@@ -78,13 +78,13 @@ for (const decision of ['allow', 'deny'] as const) {
 
         const trailingMessages = snapshot.messages.filter(message => message.seq > closingResult.seq)
         expect(trailingMessages.length).toBeGreaterThan(0)
-        let sawVisibleTrailingRow = false
+        const trailingRowSelectors = trailingMessages
+          .map(trailing => `[data-chat-row-id="${cssAttributeValue(trailing.id)}"]:visible`)
+          .join(', ')
+        await expect(chat.locator(trailingRowSelectors).first()).toBeVisible()
         for (const trailing of trailingMessages) {
-          if (await chat.locator(`[data-chat-row-id="${cssAttributeValue(trailing.id)}"]:visible`).count() > 0)
-            sawVisibleTrailingRow = true
           await expect(chat.locator(`[data-span-gap-bridges-for="${cssAttributeValue(trailing.id)}"] [data-span-gap-bridge-segment="0"]`)).toHaveCount(0)
         }
-        expect(sawVisibleTrailingRow).toBe(true)
       },
     })
   })

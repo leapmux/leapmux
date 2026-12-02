@@ -226,6 +226,7 @@ export function protoToAgentTabFields(
   // Same absence-not-undefined rule as protoToTerminalTabFields.
   assignDefined(fields, 'title', agent.title || undefined)
   assignDefined(fields, 'agentSessionId', agent.agentSessionId || undefined)
+  assignDefined(fields, 'resumeHandle', agent.resumeHandle || undefined)
   assignDefined(fields, 'createdAt', agent.createdAt || undefined)
   assignDefined(fields, 'startupError', agent.startupError || undefined)
   assignDefined(fields, 'startupMessage', agent.startupMessage || undefined)
@@ -245,6 +246,7 @@ export function protoToAgentTabFields(
 export const LIVE_STATUS_FIELDS = [
   'agentStatus',
   'agentSessionId',
+  'resumeHandle',
   'queueHeadDispatch',
   'startupError',
   'startupMessage',
@@ -573,6 +575,7 @@ export function agentTabToInfo(tab: Tab | undefined): AgentInfo | undefined {
     agentProvider: tab.agentProvider!,
     status: tab.agentStatus ?? AgentStatus.UNSPECIFIED,
     agentSessionId: tab.agentSessionId ?? '',
+    resumeHandle: tab.resumeHandle ?? '',
     optionGroups: agentTabOptionGroups(tab),
     gitStatus: undefined,
     createdAt: tab.createdAt ?? '',

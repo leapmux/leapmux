@@ -651,6 +651,7 @@ type sealingTestRootCapture struct {
 }
 
 func (c sealingTestRootCapture) Writer() agent.TranscriptServices { return c.writer }
+func (c sealingTestRootCapture) Spans() agent.SpanServices        { return nil }
 func (c sealingTestRootCapture) Complete()                        {}
 
 func TestACPNormalAndFailedTurnKeepOpenToolAcrossSealedTarget(t *testing.T) {

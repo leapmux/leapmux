@@ -789,43 +789,31 @@ func TestOrderedProviderServicesOrdersSpanMutationsBehindQueuedWrites(t *testing
 
 	t.Run("executes deferred span mutations in FIFO order on Flush without retrying failed head", func(t *testing.T) {
 		t.Parallel()
-		sink := &agenttest.Sink{}
-		sink.UpdateSessionID("initial")
-		var queue agent.OutputQueue
-		blocked := true
-		headAttempts := 0
-		queue.Append(agent.OutputWrite{Label: "block", Run: func() error {
-			headAttempts++
-			if blocked {
-				return assert.AnError
-			}
-			return nil
-		}})
-		ordered := agent.NewOrderedProviderServices(&queue, agent.NewProviderServices(sink))
+		f := newBlockedOrderedFixture()
 
-		err := ordered.PersistMessage(
+		err := f.ordered.PersistMessage(
 			leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
 			agent.MessageContent{Original: []byte(`{"tool":"s1"}`)},
 			agent.SpanInfo{SpanID: "s1", Opening: true},
 		)
 		require.True(t, agent.OutputRetained(err))
-		require.Equal(t, 1, headAttempts)
-		ordered.OpenSpan("s1", "")
-		ordered.CloseSpan("s1")
-		ordered.ResetSpans()
+		require.Equal(t, 1, f.headAttempts)
+		f.ordered.OpenSpan("s2", "")
+		f.ordered.CloseSpan("s1")
+		f.ordered.CloseSpan("s2")
+		f.ordered.ResetSpans()
 
-		assert.Equal(t, 1, headAttempts, "deferred span mutations must not trigger an unsolicited retry of a failed head write")
-		assert.Empty(t, sink.OpenSpans())
-		assert.Empty(t, sink.ClosedSpans())
-		assert.Zero(t, sink.ResetSpanCount())
+		assert.Equal(t, 1, f.headAttempts, "deferred span mutations must not trigger an unsolicited retry of a failed head write")
+		assert.Empty(t, f.sink.OpenSpans())
+		assert.Empty(t, f.sink.ClosedSpans())
+		assert.Zero(t, f.sink.ResetSpanCount())
 
-		blocked = false
-		require.NoError(t, queue.Flush())
+		f.unblockAndFlush(t)
 
-		assert.Equal(t, 2, headAttempts)
-		assert.Equal(t, []agenttest.SpanOpen{{SpanID: "s1"}}, sink.OpenSpans())
-		assert.Equal(t, []string{"s1"}, sink.ClosedSpans())
-		assert.Equal(t, 1, sink.ResetSpanCount())
+		assert.Equal(t, 2, f.headAttempts)
+		assert.Equal(t, []agenttest.SpanOpen{{SpanID: "s1"}, {SpanID: "s2"}}, f.sink.OpenSpans())
+		assert.Equal(t, []string{"s1", "s2"}, f.sink.ClosedSpans())
+		assert.Equal(t, 1, f.sink.ResetSpanCount())
 	})
 
 	t.Run("executes span mutations immediately when OutputQueue is idle", func(t *testing.T) {
@@ -846,34 +834,160 @@ func TestOrderedProviderServicesOrdersSpanMutationsBehindQueuedWrites(t *testing
 
 	t.Run("drops deferred span mutations when session is replaced before Flush", func(t *testing.T) {
 		t.Parallel()
-		sink := &agenttest.Sink{}
-		sink.UpdateSessionID("initial")
-		var queue agent.OutputQueue
-		blocked := true
-		queue.Append(agent.OutputWrite{Label: "block", Run: func() error {
-			if blocked {
-				return assert.AnError
-			}
-			return nil
-		}})
-		ordered := agent.NewOrderedProviderServices(&queue, agent.NewProviderServices(sink))
+		f := newBlockedOrderedFixture()
 
-		err := ordered.PersistMessage(
+		err := f.ordered.PersistMessage(
 			leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
 			agent.MessageContent{Original: []byte(`{"tool":"s1"}`)},
 			agent.SpanInfo{SpanID: "s1", Opening: true},
 		)
 		require.True(t, agent.OutputRetained(err))
-		ordered.OpenSpan("s1", "")
-		ordered.CloseSpan("s1")
-		ordered.ResetSpans()
+		f.ordered.OpenSpan("s1", "")
+		f.ordered.CloseSpan("s1")
+		f.ordered.ResetSpans()
 
+		f.sink.UpdateSessionID("replacement")
+		f.unblockAndFlush(t)
+
+		assert.Empty(t, f.sink.OpenSpans())
+		assert.Empty(t, f.sink.ClosedSpans())
+		assert.Zero(t, f.sink.ResetSpanCount())
+	})
+
+	t.Run("rejects span mutations from non-current owner even when OutputQueue is idle", func(t *testing.T) {
+		t.Parallel()
+		sink := &agenttest.Sink{}
+		sink.UpdateSessionID("initial")
+		expired := sink.CaptureMessage(agent.MessageContent{}, agent.SpanInfo{})
 		sink.UpdateSessionID("replacement")
-		blocked = false
-		require.NoError(t, queue.Flush())
+		var queue agent.OutputQueue
+		ordered := agent.NewOrderedProviderServices(&queue, &fixedCaptureServices{
+			ProviderServices: agent.NewProviderServices(sink),
+			captured:         expired,
+		})
+
+		ordered.OpenSpan("stale-open", "")
+		ordered.CloseSpan("stale-close")
+		ordered.ResetSpans()
 
 		assert.Empty(t, sink.OpenSpans())
 		assert.Empty(t, sink.ClosedSpans())
 		assert.Zero(t, sink.ResetSpanCount())
 	})
+
+	t.Run("preserves deferred span mutations across same-session turn scope rotation", func(t *testing.T) {
+		t.Parallel()
+		f := newBlockedOrderedFixture()
+
+		f.ordered.OpenSpan("s1", "")
+		f.ordered.CloseSpan("s1")
+		// Rotate turn scope in the same session while the span mutations wait behind the blocked write.
+		f.sink.SetTurnState(agent.TurnState{Active: true, TurnSequence: 1}, 1)
+		f.sink.SetTurnState(agent.TurnState{Active: true, TurnSequence: 2}, 2)
+
+		f.unblockAndFlush(t)
+
+		assert.Equal(t, []agenttest.SpanOpen{{SpanID: "s1"}}, f.sink.OpenSpans())
+		assert.Equal(t, []string{"s1"}, f.sink.ClosedSpans())
+	})
+
+	t.Run("restores SetSpanType after queued ResetSpans flushes", func(t *testing.T) {
+		t.Parallel()
+		f := newBlockedOrderedFixture()
+
+		f.ordered.ResetSpans()
+		f.ordered.SetSpanType("spawn-1", "Agent")
+		assert.Equal(t, "Agent", f.ordered.GetSpanType("spawn-1"))
+
+		f.unblockAndFlush(t)
+
+		assert.Equal(t, "Agent", f.ordered.GetSpanType("spawn-1"), "queued ResetSpans from prior turn must not permanently wipe next turn's SetSpanType")
+	})
+}
+
+type blockedOrderedFixture struct {
+	sink         *agenttest.Sink
+	queue        agent.OutputQueue
+	ordered      agent.ProviderServices
+	blocked      bool
+	headAttempts int
+}
+
+func newBlockedOrderedFixture() *blockedOrderedFixture {
+	f := &blockedOrderedFixture{sink: &agenttest.Sink{}, blocked: true}
+	f.sink.UpdateSessionID("initial")
+	f.queue.Append(agent.OutputWrite{Label: "block", Run: func() error {
+		f.headAttempts++
+		if f.blocked {
+			return assert.AnError
+		}
+		return nil
+	}})
+	f.ordered = agent.NewOrderedProviderServices(&f.queue, agent.NewProviderServices(f.sink))
+	return f
+}
+
+func (f *blockedOrderedFixture) unblockAndFlush(t *testing.T) {
+	t.Helper()
+	f.blocked = false
+	require.NoError(t, f.queue.Flush())
+}
+
+type fixedCaptureServices struct {
+	agent.ProviderServices
+	captured agent.MessageContent
+}
+
+func (s *fixedCaptureServices) CaptureMessage(content agent.MessageContent, _ agent.SpanInfo) agent.MessageContent {
+	content = content.Clone()
+	content.Publication = s.captured.Publication
+	return content
+}
+
+type uncomparableValueServices struct {
+	agent.ProviderServices
+	tags []string
+}
+
+func TestOutputQueueForDirectModelProgressResetSink(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.Sink{}
+	wrapped := agent.NewModelProgressResetSink(agent.NewProviderServices(sink))
+	direct := agent.DirectProviderServices(wrapped)
+	assert.Same(t, sink.OutputQueue(), agent.OutputQueueFor(direct))
+}
+
+func TestDecorateProviderServicesHandlesUncomparableValueWrapper(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.Sink{}
+	wrapper := uncomparableValueServices{
+		ProviderServices: agent.NewProviderServices(sink),
+		tags:             []string{"a"},
+	}
+	require.NotPanics(t, func() {
+		decorated := agent.DecorateProviderServices(wrapper, func(direct agent.ProviderServices) agent.ProviderServices {
+			return direct
+		})
+		require.NotNil(t, decorated)
+	})
+}
+
+func TestCaptureTranscriptClonesSpanInfoSlices(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.Sink{}
+	extraOpens := []agent.SpanOpen{{SpanID: "s2", SpanType: "Read"}}
+	extraCloses := []string{"s0"}
+	captured := agent.CaptureTranscript(
+		agent.NewProviderServices(sink),
+		agent.MessageContent{Original: []byte(`{"type":"assistant"}`)},
+		agent.SpanInfo{SpanID: "s1", Opening: true, ExtraOpens: extraOpens, ExtraCloses: extraCloses},
+	)
+	extraOpens[0].SpanID = "mutated-open"
+	extraCloses[0] = "mutated-close"
+
+	require.NoError(t, captured.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT))
+	msgs := sink.Messages()
+	require.Len(t, msgs, 1)
+	assert.Equal(t, []agent.SpanOpen{{SpanID: "s2", SpanType: "Read"}}, msgs[0].ExtraOpens)
+	assert.Equal(t, []string{"s0"}, msgs[0].ExtraCloses)
 }

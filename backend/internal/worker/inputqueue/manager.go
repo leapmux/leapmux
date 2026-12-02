@@ -799,10 +799,10 @@ func (m *Manager) Retry(ctx context.Context, agentID, inputID string, confirmUnc
 	// agent process, and the exit goroutine that a stop wakes needs this same
 	// lock to pause the queue.
 	m.unlockAndPublish(c)
-	result, dispatchErr := m.dispatcher.Dispatch(prepared.Item)
+	ready, result, dispatchErr := m.executeDispatch(ctx, *prepared)
 	c.mu.Lock()
 	if dispatchErr != nil {
-		snapshot, storeErr := m.recordDispatchFailure(c, ctx, *prepared, dispatchErr)
+		snapshot, storeErr := m.recordDispatchFailure(c, ctx, ready, dispatchErr)
 		m.unlockAndPublish(c)
 		if storeErr != nil {
 			return snapshot, storeErr
@@ -813,7 +813,7 @@ func (m *Manager) Retry(ctx context.Context, agentID, inputID string, confirmUnc
 		m.drainIfReleased(agentID, snapshot)
 		return snapshot, nil
 	}
-	snapshot, _, err = m.acceptDispatch(c, ctx, *prepared, result)
+	snapshot, _, err = m.acceptDispatch(c, ctx, ready, result)
 	if err != nil {
 		m.unlockAndPublish(c)
 		return Snapshot{}, err
@@ -823,6 +823,28 @@ func (m *Manager) Retry(ctx context.Context, agentID, inputID string, confirmUnc
 	// must dispatch too. Without this the queue stalls with no visible reason.
 	m.scheduleDrain(agentID)
 	return snapshot, nil
+}
+
+// executeDispatch runs optional two-phase context replacement and post-clear
+// slot reservation before calling Dispatcher.Dispatch. The caller must NOT hold
+// c.mu while calling executeDispatch.
+func (m *Manager) executeDispatch(ctx context.Context, prepared PreparedDispatch) (PreparedDispatch, DispatchResult, error) {
+	if prepared.NeedsContextPreparation {
+		if err := m.dispatcher.PrepareContext(prepared.Item); err != nil {
+			return prepared, DispatchResult{}, err
+		}
+		reserved, err := m.store.ReservePrepared(ctx, prepared)
+		if err != nil {
+			return prepared, DispatchResult{}, &DeliveryError{
+				Err:         err,
+				Outcome:     DispatchNotReady,
+				PauseReason: leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_STORE_FAULT,
+			}
+		}
+		prepared = reserved
+	}
+	result, err := m.dispatcher.Dispatch(prepared.Item)
+	return prepared, result, err
 }
 
 // dispatchPreparedBypassLocked dispatches an already-prepared background-work
@@ -840,18 +862,18 @@ func (m *Manager) dispatchPreparedBypassLocked(
 	m.enqueueSnapshotLocked(c, snapshot)
 	m.unlockAndPublish(c)
 
-	result, dispatchErr := m.dispatcher.Dispatch(prepared.Item)
+	ready, result, dispatchErr := m.executeDispatch(ctx, prepared)
 	recoveryAfter := hasRecovery != nil && hasRecovery(agentID)
 
 	c.mu.Lock()
 	if dispatchErr != nil {
-		failedSnapshot, storeErr := m.recordDispatchFailure(c, ctx, prepared, dispatchErr)
+		failedSnapshot, storeErr := m.recordDispatchFailure(c, ctx, ready, dispatchErr)
 		if storeErr != nil {
 			return failedSnapshot, false, recoveryAfter, storeErr
 		}
 		return failedSnapshot, false, recoveryAfter, nil
 	}
-	acceptedSnapshot, persisted, acceptErr := m.acceptDispatch(c, ctx, prepared, result)
+	acceptedSnapshot, persisted, acceptErr := m.acceptDispatch(c, ctx, ready, result)
 	if acceptErr != nil {
 		return Snapshot{}, false, recoveryAfter, acceptErr
 	}
@@ -1093,7 +1115,7 @@ func (m *Manager) finishSteerLocked(c *coordinator, ctx context.Context, prepare
 }
 
 // AcceptEchoedSteers commits the oldest echoed inputs and publishes their rows in order.
-func (m *Manager) AcceptEchoedSteers(ctx context.Context, agentID string, count int, spanLines string) (Snapshot, error) {
+func (m *Manager) AcceptEchoedSteers(ctx context.Context, agentID string, count int) (Snapshot, error) {
 	if count <= 0 {
 		return m.Snapshot(ctx, agentID)
 	}
@@ -1107,7 +1129,7 @@ func (m *Manager) AcceptEchoedSteers(ctx context.Context, agentID string, count 
 	if c.echoSteer != nil && c.echoSteer.outcome == agent.SteerOutcomePending {
 		inFlightID = c.echoSteer.inputID
 	}
-	rows, inFlight, snapshot, err := m.store.AcceptEchoedSteers(ctx, agentID, count, spanLines, inFlightID)
+	rows, inFlight, snapshot, err := m.store.AcceptEchoedSteers(ctx, agentID, count, inFlightID)
 	if err == nil {
 		if inFlight {
 			c.echoSteer.outcome = agent.SteerOutcomeEchoed
@@ -1968,13 +1990,13 @@ func (m *Manager) drain(agentID string, c *coordinator) {
 			continue
 		}
 
-		result, dispatchErr := m.dispatcher.Dispatch(prepared.Item)
+		ready, result, dispatchErr := m.executeDispatch(context.Background(), *prepared)
 
 		c.mu.Lock()
 		if dispatchErr != nil {
-			snapshot, storeErr := m.recordDispatchFailure(c, context.Background(), *prepared, dispatchErr)
+			snapshot, storeErr := m.recordDispatchFailure(c, context.Background(), ready, dispatchErr)
 			if storeErr != nil {
-				m.enqueueFailureLocked(c, "agent input queue failure persistence failed", "agent_id", agentID, "input_id", prepared.Item.ID, "error", storeErr)
+				m.enqueueFailureLocked(c, "agent input queue failure persistence failed", "agent_id", agentID, "input_id", ready.Item.ID, "error", storeErr)
 			} else if canSteerAutomatically(snapshot) {
 				// A busy ordinary dispatch can reveal a turn that accepts this answer.
 				c.drainAgain = true
@@ -1984,9 +2006,9 @@ func (m *Manager) drain(agentID string, c *coordinator) {
 			}
 			continue
 		}
-		snapshot, persisted, err := m.acceptDispatch(c, context.Background(), *prepared, result)
+		snapshot, persisted, err := m.acceptDispatch(c, context.Background(), ready, result)
 		if err != nil {
-			m.enqueueFailureLocked(c, "agent input queue acceptance persistence failed", "agent_id", agentID, "input_id", prepared.Item.ID, "error", err)
+			m.enqueueFailureLocked(c, "agent input queue acceptance persistence failed", "agent_id", agentID, "input_id", ready.Item.ID, "error", err)
 			if m.stopRoundAndPublish(c) {
 				return
 			}

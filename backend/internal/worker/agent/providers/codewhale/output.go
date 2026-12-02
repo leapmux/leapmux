@@ -795,19 +795,24 @@ func (a *Agent) closeToolCall(env codewhaleEnvelope, payload itemEventPayload, s
 		a.persistToolStart(call.lastFrame, spanID, call.name, call.spawns)
 	}
 
+	retained := false
 	if !a.IsDiscardingOutput() {
 		content := agent.MessageContent{Original: env.raw, Completion: completionFor(env.Event)}
 		if env.Event == contracts.CodewhaleEventItemCompleted {
 			content.Supplemental = a.recoverToolMedia(md, spanID, name, len(env.raw))
 
 		}
-		if err := a.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
+		err := a.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
 			content,
-			agent.SpanInfo{SpanID: spanID, SpanType: name, Closing: true}); err != nil {
+			agent.SpanInfo{SpanID: spanID, SpanType: name, Closing: true})
+		if err != nil {
 			slog.Error("codewhale persist tool result", "agent_id", a.AgentID(), "tool", name, "error", err)
 		}
+		retained = agent.OutputRetained(err)
 	}
-	a.sink.CloseSpan(spanID)
+	if !retained {
+		a.sink.CloseSpan(spanID)
+	}
 	a.sink.ReportProgress(agent.CompleteOutputProgress(spanID))
 
 	if md.DeferredToolLoaded {
@@ -859,14 +864,19 @@ func (a *Agent) persistIncompleteTools(completion agent.MessageCompletion) {
 			// its rows go in, and the closing row states that it did not finish.
 			a.persistToolStart(call.lastFrame, call.spanID, call.name, call.spawns)
 		}
+		retained := false
 		if !a.IsDiscardingOutput() && len(call.lastFrame) > 0 {
-			if err := a.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
+			err := a.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
 				agent.MessageContent{Original: call.lastFrame, Completion: completion},
-				agent.SpanInfo{SpanID: call.spanID, SpanType: call.name, Closing: true}); err != nil {
+				agent.SpanInfo{SpanID: call.spanID, SpanType: call.name, Closing: true})
+			if err != nil {
 				slog.Error("codewhale persist incomplete tool", "agent_id", a.AgentID(), "tool", call.name, "error", err)
 			}
+			retained = agent.OutputRetained(err)
 		}
-		a.sink.CloseSpan(call.spanID)
+		if !retained {
+			a.sink.CloseSpan(call.spanID)
+		}
 		a.sink.ReportProgress(agent.CompleteOutputProgress(call.spanID))
 		keys = append(keys, steerOutputKey{kind: steerToolOutput, id: call.spanID})
 	}

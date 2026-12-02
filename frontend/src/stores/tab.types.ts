@@ -92,6 +92,7 @@ export interface AgentTab extends BaseTab {
   agentProvider?: AgentProvider | undefined
   agentStatus?: AgentStatus | undefined
   agentSessionId?: string | undefined
+  resumeHandle?: string | undefined
   // Current (optimistically-updated) selections, keyed by option-group id. Every
   // axis -- model, effort, permission mode, and provider-specific options alike --
   // lives here; there are no special-cased per-axis fields.

@@ -896,6 +896,44 @@ func TestZCodeProgressSinkForTurnPreservesOuterOutputQueue(t *testing.T) {
 	assert.NotEqual(t, turnSink, agent.DirectProviderServices(turnSink), "OutputQueue must stay outermost when zcodeProgressSink decorates a.sink")
 }
 
+type zcodeCaptureSpy struct {
+	agent.ProviderServices
+	capturedSpans []agent.SpanInfo
+}
+
+func (s *zcodeCaptureSpy) CaptureMessage(content agent.MessageContent, span agent.SpanInfo) agent.MessageContent {
+	s.capturedSpans = append(s.capturedSpans, span)
+	return s.ProviderServices.CaptureMessage(content, span)
+}
+
+func TestZCodeProgressSinkCapturePreservesNonZeroSpan(t *testing.T) {
+	t.Parallel()
+	rawSink := &agenttest.Sink{}
+	rawSink.UpdateSessionID("sess-zcode")
+	source := rawSink.CaptureMessage(agent.MessageContent{}, agent.SpanInfo{})
+	spy := &zcodeCaptureSpy{ProviderServices: agent.NewProviderServices(rawSink)}
+	wrapped := zcodeProgressSink{
+		ProviderServices: spy,
+		scopes:           []string{"scope-1"},
+		source:           source,
+	}
+
+	// Zero-span capture reuses the pre-captured source publication without delegating.
+	zeroCaptured := wrapped.CaptureMessage(agent.MessageContent{Original: []byte(`{"type":"text"}`)}, agent.SpanInfo{})
+	assert.Empty(t, spy.capturedSpans, "zero-span CaptureMessage should reuse s.source.Publication")
+	assert.Equal(t, "sess-zcode", zeroCaptured.AgentSessionID)
+
+	// Non-zero span capture must delegate to inner CaptureMessage so span metadata is captured.
+	wantSpan := agent.SpanInfo{SpanID: "span-1", Opening: true}
+	spanCaptured := wrapped.CaptureMessage(agent.MessageContent{Original: []byte(`{"tool":"run"}`)}, wantSpan)
+	require.Equal(t, []agent.SpanInfo{wantSpan}, spy.capturedSpans, "non-zero span CaptureMessage must delegate to inner ProviderServices")
+	assert.Equal(t, "sess-zcode", spanCaptured.AgentSessionID)
+	require.NotNil(t, spanCaptured.Publication)
+	pub, ok := spanCaptured.Publication.(zcodeProgressPublication)
+	require.True(t, ok)
+	assert.Equal(t, []string{"scope-1"}, pub.scopes)
+}
+
 func TestZCodeClassifyDeliveryErrorPreservesWrappedCause(t *testing.T) {
 	t.Parallel()
 	sentinel := errors.New("broken pipe")

@@ -127,6 +127,13 @@ func (s *kimiLeasedChildServices) PersistNotification(source leapmuxv1.MessageSo
 	return s.ProviderServices.PersistNotification(source, content)
 }
 
+func (s *kimiLeasedChildServices) PersistWorkerNotification(content agent.MessageContent) (bool, error) {
+	if content.Publication == nil {
+		content = s.capture(content, agent.SpanInfo{})
+	}
+	return s.ProviderServices.PersistWorkerNotification(content)
+}
+
 func (s *kimiLeasedChildServices) PersistTurnEnd(content agent.MessageContent, span agent.SpanInfo) error {
 	if content.Publication == nil {
 		content = s.capture(content, span)

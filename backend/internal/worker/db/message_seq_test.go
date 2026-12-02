@@ -9,9 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
-	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	gendb "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
@@ -32,12 +30,7 @@ const messageSeqCheckFailure = "CHECK constraint failed: seq >= 1"
 func TestMessageSeqColumnRefusesSequencesBelowOne(t *testing.T) {
 	t.Parallel()
 
-	connection, err := workerdb.Open(":memory:", sqlitedb.Config{})
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, connection.Close()) })
-	require.NoError(t, workerdb.Migrate(t.Context(), connection))
-	_, err = connection.ExecContext(t.Context(), `INSERT INTO agents (id) VALUES ('agent-1')`)
-	require.NoError(t, err)
+	connection, _ := openMigratedWorkerDB(t, "agent-1")
 
 	insert := func(id string, seq int64) error {
 		_, err := connection.ExecContext(t.Context(), `
@@ -58,7 +51,7 @@ func TestMessageSeqColumnRefusesSequencesBelowOne(t *testing.T) {
 
 	// UpdateNotificationThread moves the sequence of a stored row, so the
 	// CHECK must cover an update also.
-	_, err = connection.ExecContext(t.Context(), `UPDATE messages SET seq = 0 WHERE id = 'first'`)
+	_, err := connection.ExecContext(t.Context(), `UPDATE messages SET seq = 0 WHERE id = 'first'`)
 	assert.ErrorContains(t, err, messageSeqCheckFailure, "an update to sequence 0 must be refused")
 
 	// The refused writes stored nothing, and their insert trigger did not
@@ -80,15 +73,11 @@ func TestMessageSeqColumnRefusesSequencesBelowOne(t *testing.T) {
 	assert.Equal(t, int64(1), highWater)
 }
 
-func TestCreateMessageAtSeqInsertsAtReservedPosition(t *testing.T) {
+func TestCreateMessageInsertsAtReservedPosition(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	connection, err := workerdb.Open(":memory:", sqlitedb.Config{})
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, connection.Close()) })
-	require.NoError(t, workerdb.Migrate(ctx, connection))
-	q := gendb.New(connection)
+	_, q := openMigratedWorkerDB(t)
 	require.NoError(t, q.CreateAgent(ctx, gendb.CreateAgentParams{
 		ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 	}))
@@ -110,7 +99,7 @@ func TestCreateMessageAtSeqInsertsAtReservedPosition(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(2), laterSeq)
 
-	insertedSeq, err := q.CreateMessageAtSeq(ctx, gendb.CreateMessageAtSeqParams{
+	insertedSeq, err := q.CreateMessage(ctx, gendb.CreateMessageParams{
 		ID:                             "msg-1",
 		AgentID:                        "agent-1",
 		Seq:                            reservedSeq,
@@ -128,7 +117,7 @@ func TestCreateMessageAtSeqInsertsAtReservedPosition(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), agentRow.MessageSeqHwm, "inserting at an earlier reserved seq must not lower message_seq_hwm")
 
-	_, err = q.CreateMessageAtSeq(ctx, gendb.CreateMessageAtSeqParams{
+	_, err = q.CreateMessage(ctx, gendb.CreateMessageParams{
 		ID:                             "msg-dup",
 		AgentID:                        "agent-1",
 		Seq:                            reservedSeq,

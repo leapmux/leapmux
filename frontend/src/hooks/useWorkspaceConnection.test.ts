@@ -1011,6 +1011,7 @@ describe('buildAgentStatusTabUpdate', () => {
       const sc = {
         status,
         agentSessionId: 's1',
+        resumeHandle: '/sessions/s1.jsonl',
         startupError: 'e',
         startupMessage: 'm',
         queueHeadDispatch: QueueHeadDispatch.STEER,
@@ -1019,6 +1020,15 @@ describe('buildAgentStatusTabUpdate', () => {
         written.add(key)
     }
     expect([...written].sort()).toEqual([...LIVE_STATUS_FIELDS].sort())
+  })
+
+  it('updates resumeHandle on a sparse status event without overwriting status or session ID', () => {
+    const sc = {
+      status: AgentStatus.UNSPECIFIED,
+      resumeHandle: '/moved/s1.jsonl',
+    } as unknown as AgentStatusChange
+    const update = buildAgentStatusTabUpdate(sc, false, {})
+    expect(update).toEqual({ resumeHandle: '/moved/s1.jsonl' })
   })
 
   it('derives repo identity from a gitStatus payload (a git-only push)', () => {

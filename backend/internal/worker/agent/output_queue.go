@@ -12,6 +12,11 @@ import (
 // A reentrant caller must leave its submitted writes for that caller.
 var ErrOutputInFlight = errors.New("an output write is in flight")
 
+// ErrOutputDeferred reports that a write cannot run yet because a caller holds
+// a provider lock. A concurrent FlushOwnerAfterReady retries it once, while an
+// uncontested flush still schedules the queue's retry timer as a backstop.
+var ErrOutputDeferred = errors.New("an output write is deferred")
+
 // OutputOwner identifies writes that one producer can discard, transfer, or make ready together.
 // The nonzero size gives each allocated owner a distinct address.
 type OutputOwner struct{ _ byte }
@@ -73,32 +78,54 @@ func (queue *OutputQueue) Append(writes ...OutputWrite) []*OutputTicket {
 	return tickets
 }
 
-// enqueueDeferred appends a span mutation behind any pending work and flushes
-// only when the queue was idle, so trailing span mutations never trigger an
-// unsolicited retry of a failed head write. When the queue was idle,
-// runImmediate executes directly under queue serialization; when queued behind
-// pending work, runDeferred runs on flush.
-func (queue *OutputQueue) enqueueDeferred(label string, runImmediate, runDeferred func()) {
-	queue.mu.Lock()
-	alreadyPending := queue.running || len(queue.pending) > 0
-	run := runImmediate
-	if alreadyPending {
-		run = runDeferred
-	}
-	ticket := &OutputTicket{write: OutputWrite{
-		Label: label,
-		Run: func() error {
-			run()
-			return nil
-		},
-	}}
-	ticket.queue.Store(queue)
-	queue.pending = append(queue.pending, ticket)
-	queue.mu.Unlock()
-	if alreadyPending {
+// RunOrAppendDeferred executes run synchronously under queue serialization when
+// the queue is idle, or appends it behind pending writes without flushing so
+// dependent mutations never trigger an unsolicited retry of a failed head write.
+// When run executes synchronously and concurrent callers append writes during
+// run, those newly appended writes are drained in FIFO order before returning.
+func (queue *OutputQueue) RunOrAppendDeferred(owner *OutputOwner, label string, run func()) {
+	if run == nil {
 		return
 	}
-	_ = queue.Flush()
+	queue.mu.Lock()
+	if queue.running || len(queue.pending) > 0 {
+		ticket := &OutputTicket{write: OutputWrite{
+			Owner: owner,
+			Label: label,
+			Run: func() error {
+				run()
+				return nil
+			},
+		}}
+		ticket.queue.Store(queue)
+		queue.pending = append(queue.pending, ticket)
+		queue.mu.Unlock()
+		return
+	}
+	queue.running = true
+	queue.mu.Unlock()
+	finished := false
+	defer func() {
+		if !finished {
+			queue.mu.Lock()
+			queue.finishLocked()
+			queue.mu.Unlock()
+		}
+	}()
+	run()
+	queue.mu.Lock()
+	if len(queue.pending) == 0 {
+		queue.finishLocked()
+		finished = true
+		queue.mu.Unlock()
+		return
+	}
+	queue.mu.Unlock()
+	err := queue.drainRunning()
+	finished = true
+	if err != nil && !errors.Is(err, ErrOutputInFlight) {
+		queue.requestRetry()
+	}
 }
 
 // FlushAfterReady publishes one readiness transition before attempting a flush.
@@ -147,17 +174,23 @@ func (queue *OutputQueue) Flush() (err error) {
 		return nil
 	}
 	queue.running = true
-	queue.idle = make(chan struct{})
 	queue.mu.Unlock()
+	err = queue.drainRunning()
+	if err != nil && !errors.Is(err, ErrOutputInFlight) {
+		queue.requestRetry()
+	}
+	return err
+}
+
+// drainRunning drains pending writes while the caller already owns queue.running == true,
+// and always calls finishLocked before returning (including on panic).
+func (queue *OutputQueue) drainRunning() (err error) {
 	finished := false
 	defer func() {
 		if !finished {
 			queue.mu.Lock()
 			queue.finishLocked()
 			queue.mu.Unlock()
-		}
-		if err != nil && !errors.Is(err, ErrOutputInFlight) {
-			queue.requestRetry()
 		}
 	}()
 	for {
@@ -184,7 +217,8 @@ func (queue *OutputQueue) Flush() (err error) {
 		if writeErr != nil {
 			queue.mu.Lock()
 			headChanged := len(queue.pending) == 0 || queue.pending[0] != ticket
-			if errors.Is(writeErr, ErrOutputInFlight) && (headChanged || queue.readyWake == ticket) {
+			if (errors.Is(writeErr, ErrOutputInFlight) && (headChanged || queue.readyWake == ticket)) ||
+				(errors.Is(writeErr, ErrOutputDeferred) && queue.readyWake == ticket) {
 				queue.readyWake = nil
 				queue.mu.Unlock()
 				continue
@@ -209,7 +243,10 @@ func (queue *OutputQueue) Flush() (err error) {
 func (queue *OutputQueue) finishLocked() {
 	queue.running = false
 	queue.readyWake = nil
-	close(queue.idle)
+	if queue.idle != nil {
+		close(queue.idle)
+		queue.idle = nil
+	}
 }
 
 // HasPending reports queued writes or a callback that still runs.
@@ -311,6 +348,9 @@ func (queue *OutputQueue) MoveOwnerTo(owner *OutputOwner, destination *OutputQue
 	}
 	queue.mu.Lock()
 	for queue.running {
+		if queue.idle == nil {
+			queue.idle = make(chan struct{})
+		}
 		idle := queue.idle
 		queue.mu.Unlock()
 		<-idle

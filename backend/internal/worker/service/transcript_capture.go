@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -18,12 +17,10 @@ import (
 type nativeSessionLifetime struct{ marker byte }
 
 // nativeSessionFact is the sink's sole native-session identity.
-// A changed session receives a new fact and lifetime. A same-session handle
-// update preserves lifetime and records prior handles.
+// Each session replacement receives a new fact and lifetime.
 type nativeSessionFact struct {
-	id           string
-	lifetime     *nativeSessionLifetime
-	priorHandles []string
+	id       string
+	lifetime *nativeSessionLifetime
 }
 
 func newNativeSessionFact(id string) *nativeSessionFact {
@@ -34,22 +31,25 @@ func (f *nativeSessionFact) sameLifetime(other *nativeSessionFact) bool {
 	return f != nil && other != nil && f.lifetime != nil && f.lifetime == other.lifetime
 }
 
-func (f *nativeSessionFact) withHandle(handle string) *nativeSessionFact {
-	prior := slices.Clone(f.priorHandles)
-	if f.id != "" && !slices.Contains(prior, f.id) {
-		prior = append(prior, f.id)
-	}
-	return &nativeSessionFact{id: handle, lifetime: f.lifetime, priorHandles: prior}
-}
-
-func (f *nativeSessionFact) hasHandle(id string) bool {
-	return f != nil && (f.id == id || slices.Contains(f.priorHandles, id))
-}
-
 type transcriptOwnerKey struct {
 	sink      *agentOutputSink
 	session   *nativeSessionFact
 	sessionID string
+}
+
+type transcriptCaptureMode uint8
+
+const (
+	captureLive transcriptCaptureMode = iota
+	capturePrecomputed
+	captureFrozen
+	captureHistorical
+)
+
+func (m transcriptCaptureMode) isHistorical() bool         { return m == captureHistorical }
+func (m transcriptCaptureMode) usesLiveSpanSnapshot() bool { return m == captureLive }
+func (m transcriptCaptureMode) allowsLiveSpanMutation() bool {
+	return m == captureLive || m == capturePrecomputed
 }
 
 // transcriptOwner retains the existing activity authority and its native session.
@@ -60,12 +60,10 @@ type transcriptOwner struct {
 	scope    *activityScope
 	session  *nativeSessionFact
 	// Each child capture retains the exact lease that owned its output.
-	childLease       *childSinkLifetime
-	activationLease  *childSinkLifetime
-	frameAuthority   bool
-	historical       bool
-	precomputedSpans bool
-	frozen           bool
+	childLease      *childSinkLifetime
+	activationLease *childSinkLifetime
+	frameAuthority  bool
+	captureMode     transcriptCaptureMode
 	// publisherSession protects state admission without changing transcript activity.
 	publisherSession *nativeSessionFact
 	sessionID        string
@@ -99,7 +97,7 @@ func (owner *transcriptOwner) sameLiveAuthority(other *transcriptOwner) bool {
 	return owner.sink == other.sink && owner.activity == other.activity && owner.scope == other.scope &&
 		owner.session == other.session && owner.sessionID == other.sessionID &&
 		owner.publisherSession == other.publisherSession && owner.childLease == other.childLease && owner.activationLease == other.activationLease &&
-		owner.historical == other.historical
+		owner.captureMode.isHistorical() == other.captureMode.isHistorical()
 }
 
 func isOutputProgress(op agent.ProgressOperation) bool {
@@ -107,7 +105,7 @@ func isOutputProgress(op agent.ProgressOperation) bool {
 }
 
 func (owner *transcriptOwner) outputProgressCurrentLocked() bool {
-	return !owner.historical && owner.sessionCurrentLocked() &&
+	return !owner.captureMode.isHistorical() && owner.sessionCurrentLocked() &&
 		owner.sink.childLifetime == owner.childLease &&
 		(owner.activationLease == nil || owner.sink.childLifetime == owner.activationLease) &&
 		(!owner.frameAuthority || owner.frameSessionCurrentLocked())
@@ -163,6 +161,67 @@ func (owner *transcriptOwner) IsSessionCurrent() bool {
 	owner.activity.mu.Lock()
 	defer owner.activity.mu.Unlock()
 	return owner.sessionCurrentLocked()
+}
+
+// spanCurrentLocked reports whether owner still owns the live SpanTracker for
+// span mutations and live snapshotting. Unlike currentLocked, it intentionally
+// ignores same-session activity.scope rotations (SetTurnState / PreserveOpenSpans),
+// pre-NoteAgentProcessStarted turnPublisher adoption, and explicit row session IDs
+// captured before the sink binds its first native session ID (since binding allocates
+// a new lifetime that expires pre-binding captures). It still enforces sink
+// registration, activity identity, session lifetime, bound session ID match,
+// child/activation leases, frame authority, live tracker identity, and non-closed
+// root progress.
+func (owner *transcriptOwner) spanCurrentLocked(liveTracker *SpanTracker) bool {
+	if !owner.captureMode.allowsLiveSpanMutation() || owner.sink.retired.Load() || !owner.sink.registeredCurrent() {
+		return false
+	}
+	current, exists := owner.sink.h.activity.Load(owner.sink.agentID)
+	if !exists || current != owner.activity {
+		return false
+	}
+	if owner.session == nil || !owner.sink.currentMessageSessionFact().sameLifetime(owner.session) || (owner.session.id != "" && owner.session.id != owner.sessionID) {
+		return false
+	}
+	if owner.sink.childLifetime != owner.childLease {
+		return false
+	}
+	if owner.activationLease != nil && owner.sink.childLifetime != owner.activationLease {
+		return false
+	}
+	if owner.frameAuthority && !owner.frameSessionCurrentLocked() {
+		return false
+	}
+	if liveTracker != nil && owner.tracker != nil && owner.tracker != liveTracker {
+		return false
+	}
+	rootProgress := owner.sink.turnPublisherSink().progress
+	if rootProgress == nil {
+		return false
+	}
+	rootProgress.mu.Lock()
+	closed := rootProgress.closed
+	rootProgress.mu.Unlock()
+	return !closed
+}
+
+func (owner *transcriptOwner) IsSpanCurrent() bool {
+	owner.activity.mu.Lock()
+	defer owner.activity.mu.Unlock()
+	return owner.spanCurrentLocked(owner.sink.currentSpanTracker())
+}
+
+func (owner *transcriptOwner) ownsLiveSpans(liveTracker *SpanTracker) bool {
+	owner.activity.mu.Lock()
+	defer owner.activity.mu.Unlock()
+	return owner.spanCurrentLocked(liveTracker)
+}
+
+func (owner *transcriptOwner) usesLiveSpanSnapshot(liveTracker *SpanTracker) bool {
+	if !owner.captureMode.usesLiveSpanSnapshot() {
+		return false
+	}
+	return owner.ownsLiveSpans(liveTracker)
 }
 
 func (publication *transcriptPublication) ReportProgress(update agent.ProgressUpdate) {
@@ -364,6 +423,10 @@ func (sink *agentOutputSink) captureMessageUnderMutation(content agent.MessageCo
 	activity.mu.Unlock()
 	owner := &transcriptOwner{sink: sink, activity: activity, scope: scope, session: session, publisherSession: publisherSession, sessionID: content.AgentSessionID,
 		thread: thread, childLease: sink.childLifetime, tracker: sink.currentSpanTracker()}
+	if content.AuthorityOnly {
+		content.Publication = &transcriptPublication{owner: owner}
+		return content
+	}
 	content.Publication = &transcriptPublication{owner: owner.withSpanSnapshot(owner.tracker, span)}
 	return content
 }
@@ -375,12 +438,13 @@ type spanSnapshotter interface {
 
 func (owner *transcriptOwner) withSpanSnapshot(tracker spanSnapshotter, span agent.SpanInfo) *transcriptOwner {
 	next := *owner
-	connector := resolveConnectorSpanID(span.SpanID, span.ConnectorSpanID, span.ParentSpanID, span.Closing)
-	next.depth, next.spanLines, next.spanColor = tracker.Snapshot(span.ParentSpanID, connector, span.Closing)
-	if span.SpanColor != 0 || span.NoSpan {
-		next.spanColor = span.SpanColor
+	span = span.Clone()
+	next.depth, next.spanColor, next.spanLines = snapshotSpanGeometry(tracker, span)
+	if span.IsZero() {
+		next.passthroughLines = next.spanLines
+	} else {
+		_, next.passthroughLines, _ = tracker.Snapshot("", "", false)
 	}
-	_, next.passthroughLines, _ = tracker.Snapshot("", "", false)
 	next.span = span
 	return &next
 }

@@ -50,10 +50,11 @@ func TestClearContext(t *testing.T) {
 		})
 		r.emit(`{"type":"tool_execution_start","toolCallId":"call_1","toolName":"bash","args":{"command":"sleep 9"}}`)
 
-		handle, err := r.agent.ClearContext()
+		sessionID, err := r.agent.ClearContext()
 		require.NoError(t, err)
-		assert.Equal(t, "/sessions/new.jsonl", handle)
-		assert.Equal(t, "/sessions/new.jsonl", r.sink.LastSessionID())
+		assert.Equal(t, "new-id", sessionID)
+		assert.Equal(t, "new-id", r.sink.LastSessionID())
+		assert.Equal(t, "/sessions/new.jsonl", r.sink.LastResumeHandle())
 		assert.Equal(t, 1, r.sink.GoalClears(), "the new session has no goal")
 		last := r.sink.Messages()[len(r.sink.Messages())-1]
 		assert.True(t, last.Closing, "the call the replaced session ran is closed")
@@ -214,7 +215,8 @@ func TestApplyState(t *testing.T) {
 			r.agent.thinkingLevel = tc.level
 			r.agent.Mu.Unlock()
 
-			assert.Equal(t, tc.changed, r.agent.applyState(json.RawMessage(tc.raw)))
+			update := r.agent.applyState(json.RawMessage(tc.raw))
+			assert.Equal(t, tc.changed, update.sessionChanged || update.handleChanged)
 
 			r.agent.Mu.Lock()
 			defer r.agent.Mu.Unlock()
@@ -223,16 +225,16 @@ func TestApplyState(t *testing.T) {
 	}
 }
 
-// The handle is the session FILE, which resumes even before omp wrote it. A
-// session that states no file yet is resumed by its id.
-func TestSessionHandleLocked(t *testing.T) {
+// The session identity is the immutable session ID, falling back to sessionFile
+// only when omp states no session ID.
+func TestSessionIdentityLocked(t *testing.T) {
 	t.Parallel()
 	a := &Agent{sessionID: "s1", sessionFile: "/sessions/s1.jsonl"}
-	assert.Equal(t, "/sessions/s1.jsonl", a.sessionHandleLocked())
-	a.sessionFile = ""
-	assert.Equal(t, "s1", a.sessionHandleLocked())
+	assert.Equal(t, "s1", a.sessionIdentityLocked())
 	a.sessionID = ""
-	assert.Empty(t, a.sessionHandleLocked())
+	assert.Equal(t, "/sessions/s1.jsonl", a.sessionIdentityLocked())
+	a.sessionFile = ""
+	assert.Empty(t, a.sessionIdentityLocked())
 }
 
 func TestClearContextEndsAnOpenCompactionEvenIfStateReadFails(t *testing.T) {

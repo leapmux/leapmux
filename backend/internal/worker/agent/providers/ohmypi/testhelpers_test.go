@@ -11,6 +11,7 @@ import (
 
 	"github.com/coder/quartz"
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -256,6 +257,15 @@ func (r *rig) awaitStatsRead() {
 		defer r.agent.Mu.Unlock()
 		return !r.agent.usage.statsRunning
 	})
+}
+
+func (r *rig) probeOpenSpans() []agenttest.SpanOpen {
+	r.t.Helper()
+	before := len(r.sink.Messages())
+	require.NoError(r.t, r.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"probe":true}`)}, agent.SpanInfo{}))
+	msgs := r.sink.Messages()
+	require.Len(r.t, msgs, before+1)
+	return msgs[before].SpansOpenAtPersist
 }
 
 // waitFor waits for the stated condition. Its deadline limits the wait without defining a timing window.

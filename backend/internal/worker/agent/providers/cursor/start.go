@@ -7,7 +7,6 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 var _ agent.StartFunc = Start
@@ -81,11 +80,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	})
 }
 
-func cursorControlRequestSpanID(line *providerkit.ParsedLine) string {
-	switch line.Method {
-	case contracts.CursorMethodAskQuestion, contracts.CursorMethodCreatePlan:
-		return providerkit.StringField(line.Params, "toolCallId")
-	default:
-		return ""
-	}
-}
+var cursorControlRequestSpanID = acp.ToolCallIDSpanForMethods(
+	contracts.CursorMethodAskQuestion,
+	contracts.CursorMethodCreatePlan,
+)

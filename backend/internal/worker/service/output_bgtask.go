@@ -1266,11 +1266,7 @@ func (s *agentOutputSink) rawChildSinkLocked(childAgentID string) (*agentOutputS
 	current := s.registeredCurrent() && !s.progressClosed
 	tracker := &SpanTracker{}
 	if current {
-		if s.usesLifetimeSpanTracker() {
-			tracker = s.h.trackers.replace(childAgentID, spanTrackerChild)
-		} else {
-			tracker = s.h.childTracker(childAgentID)
-		}
+		tracker = s.h.trackers.replace(childAgentID, spanTrackerChild)
 	}
 	child := &agentOutputSink{
 		h:                s.h,

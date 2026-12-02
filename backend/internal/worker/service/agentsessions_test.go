@@ -513,6 +513,54 @@ func TestMergeSessionSummaries_AClosedRowCannotReviveAnOpenHandle(t *testing.T) 
 	assert.Equal(t, []string{"other"}, summaryHandles(got))
 }
 
+func TestMergeSessionSummaries_SplitSessionIDAndResumeHandle(t *testing.T) {
+	t.Parallel()
+
+	t.Run("excludes open session matched by either UUID or file path", func(t *testing.T) {
+		t.Parallel()
+		openSplit := db.ListSessionsForResumeRow{
+			AgentSessionID: "uuid-open",
+			ResumeHandle:   "/sessions/open.jsonl",
+			Title:          "Open Pi tab",
+			LastActivity:   sqltime.SQLiteTime{Time: mergeBase},
+		}
+		got := mergeSessionSummaries(
+			[]db.ListSessionsForResumeRow{openSplit},
+			[]agent.StoredSession{
+				// Pi store returns session UUID as Handle.
+				{Handle: "uuid-open", Title: "Pi store copy", UpdatedAt: mergeBase},
+				// Oh My Pi store returns session file path as Handle.
+				{Handle: "/sessions/open.jsonl", Title: "OMP store copy", UpdatedAt: mergeBase},
+				{Handle: "uuid-other", Title: "Resumable", UpdatedAt: mergeBase.Add(-time.Hour)},
+			},
+			maxListedSessions,
+		)
+		assert.Equal(t, []string{"uuid-other"}, summaryHandles(got))
+	})
+
+	t.Run("dedupes closed split row against both UUID and file path store entries and offers ResumeHandle", func(t *testing.T) {
+		t.Parallel()
+		closedSplit := db.ListSessionsForResumeRow{
+			AgentSessionID: "uuid-closed",
+			ResumeHandle:   "/sessions/closed.jsonl",
+			Title:          "My custom tab title",
+			ClosedAt:       sqltime.SQLiteNullTime{Time: mergeBase, Valid: true},
+			LastActivity:   sqltime.SQLiteTime{Time: mergeBase},
+		}
+		got := mergeSessionSummaries(
+			[]db.ListSessionsForResumeRow{closedSplit},
+			[]agent.StoredSession{
+				{Handle: "uuid-closed", Title: "Pi store copy", UpdatedAt: mergeBase.Add(time.Minute)},
+				{Handle: "/sessions/closed.jsonl", Title: "OMP store copy", UpdatedAt: mergeBase.Add(time.Minute)},
+			},
+			maxListedSessions,
+		)
+		require.Len(t, got, 1)
+		assert.Equal(t, "/sessions/closed.jsonl", got[0].GetSessionId())
+		assert.Equal(t, "My custom tab title", got[0].GetTitle())
+	})
+}
+
 // seedSessionMessage stores one transcript row for the agent at an explicit
 // time and returns the seq the store allocated. The store allocates seq from
 // the agent's monotonic high-water mark, so the call ORDER fixes the seq order

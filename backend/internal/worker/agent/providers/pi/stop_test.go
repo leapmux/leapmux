@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/coder/quartz"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -216,7 +217,8 @@ func TestPiIdleInterruptAndStopWaitClearContextResetSpansAndProgress(t *testing.
 
 		id, err := rig.agent.ClearContext()
 		require.NoError(t, err)
-		assert.Equal(t, "/tmp/pi-clear.jsonl", id)
+		assert.Equal(t, "new-sess", id)
+		assert.Equal(t, "/tmp/pi-clear.jsonl", sink.LastResumeHandle())
 		assert.Contains(t, sink.ClosedSpans(), "tc-clear")
 		assert.Contains(t, sink.TurnLifecycle(), "reset_spans")
 		assert.Contains(t, sink.ProgressUpdates(), agent.ResetProgress())
@@ -240,6 +242,19 @@ type piBlockingCloseSink struct {
 	once       sync.Once
 	inCloseOld atomic.Bool
 	overlapped atomic.Bool
+}
+
+func (s *piBlockingCloseSink) PersistMessage(source leapmuxv1.MessageSource, content agent.MessageContent, span agent.SpanInfo) error {
+	if span.Closing && !span.NoSpan && span.SpanID == "tc-old" {
+		s.inCloseOld.Store(true)
+		defer s.inCloseOld.Store(false)
+		s.once.Do(func() { close(s.entered) })
+		<-s.release
+	}
+	if span.Opening && !span.NoSpan && span.SpanID == "tc-new" && s.inCloseOld.Load() {
+		s.overlapped.Store(true)
+	}
+	return s.ProviderServices.PersistMessage(source, content, span)
 }
 
 func (s *piBlockingCloseSink) CloseSpan(spanID string) {

@@ -309,7 +309,7 @@ func approvalOptions() []*leapmuxv1.PermissionOption {
 // safety checks below them.
 //
 // The Worker points the request at the start frame of the call when exactly
-// one call of the tool runs (approvalSourceSeq). The frame's arguments are
+// one call of the tool runs (approvalSource). The frame's arguments are
 // then the call's input, and its command wins over the title's, which omp
 // shortens.
 func approvalPrompt(payload ompControlPayload, input agent.ControlRequestInput) *leapmuxv1.PermissionPrompt {

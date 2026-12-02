@@ -797,3 +797,44 @@ func TestOpenCodeControlsPropagateSpanIDForPermissionAndQuestion(t *testing.T) {
 	assert.Equal(t, want, published[0].SpanID)
 	assert.Equal(t, want, published[1].SpanID)
 }
+
+func TestOpenCodeReconcilePendingPreservesSourceMessageIDAndInputBinding(t *testing.T) {
+	t.Parallel()
+	nativeRaw := json.RawMessage(`{"id":"per_src","sessionID":"ses_1","action":"shell","resources":[],"source":{"type":"tool","messageID":"msg_42","id":"prt-1"}}`)
+	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			assert.Equal(t, "/api/session/ses_1/permission", r.URL.Path)
+			_, _ = fmt.Fprintf(w, `{"data":[%s]}`, nativeRaw)
+			return
+		}
+		assert.Equal(t, "/api/session/ses_1/permission/per_src/reply", r.URL.Path)
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	controls, err := newOpenCodeControls(t.Context(), rpc, func() {})
+	require.NoError(t, err)
+	t.Cleanup(controls.close)
+
+	sink := &agenttest.ControlSink{}
+	owner := testControlOwner(sink)
+	var seenMessageIDs []string
+	owner.replyInputs = func(messageID string) []string {
+		seenMessageIDs = append(seenMessageIDs, messageID)
+		if messageID == "msg_42" {
+			return []string{"in-42"}
+		}
+		return nil
+	}
+	require.NoError(t, controls.publishPermission(owner, nativeRaw))
+	published := sink.PublishedControls()
+	require.Len(t, published, 1)
+	assert.Equal(t, []string{"msg_42"}, seenMessageIDs)
+
+	requestID := published[0].RequestID
+	answer := []byte(fmt.Sprintf(`{"request_id":%q,"decision":"once"}`, requestID))
+	require.ErrorIs(t, controls.answer(sink.Answer(requestID, answer)), agent.ErrDeliveryUncertain)
+	require.NoError(t, controls.reconcilePending("permission", "ses_1"))
+
+	published = sink.PublishedControls()
+	require.Len(t, published, 2)
+	assert.Equal(t, []string{"msg_42", "msg_42"}, seenMessageIDs, "reconcilePending replacement must preserve sourceMessageID for NativeInputIDs resolution")
+}

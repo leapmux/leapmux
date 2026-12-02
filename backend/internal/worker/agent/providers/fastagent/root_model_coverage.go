@@ -152,7 +152,7 @@ func (group *rootTranscriptGroup) capturedModelCoverage(entries []*rootJournalEn
 	builder := fastagentModelCoverageBuilder{prefixTokenIndex: -1}
 	hasModelText := false
 	for index, entry := range entries {
-		if entry.kind == rootRecordTurnEnd {
+		if entry.kind.isTurnEnd() {
 			continue
 		}
 		record, err := group.readEntry(entry)

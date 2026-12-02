@@ -122,6 +122,7 @@ func TestFastagentSingleTurnOpenCloseDoesNotReopenOnLiveTracker(t *testing.T) {
 		t.Helper()
 		home, cwd := t.TempDir(), t.TempDir()
 		beforeReply, allowReply := make(chan struct{}), make(chan struct{})
+		responderErr := make(chan error, 1)
 		var release sync.Once
 		allow := func() { release.Do(func() { close(allowReply) }) }
 		t.Cleanup(allow)
@@ -133,16 +134,20 @@ func TestFastagentSingleTurnOpenCloseDoesNotReopenOnLiveTracker(t *testing.T) {
 				return agenttest.RPCReply{Result: json.RawMessage("{}")}
 			}
 			current := <-ready
+			var stepErr error
 			for _, update := range updates {
 				packet, err := json.Marshal(map[string]any{
 					"jsonrpc": "2.0",
 					"method":  "session/update",
 					"params":  map[string]any{"sessionId": "session-1", "update": json.RawMessage(update)},
 				})
-				require.NoError(t, err)
+				if err != nil {
+					stepErr = err
+					break
+				}
 				current.HandleOutput(packet)
 			}
-			if writeArchive {
+			if stepErr == nil && writeArchive {
 				directory := writeFastagentRootArchive(t, home, "session-1", cwd, nil)
 				history := `{"messages":[` +
 					`{"role":"user","content":[{"type":"text","text":"Run tool."}]},` +
@@ -150,8 +155,9 @@ func TestFastagentSingleTurnOpenCloseDoesNotReopenOnLiveTracker(t *testing.T) {
 					`{"role":"user","tool_results":{"native-tool-1":{"content":[{"type":"text","text":"hi"}],"isError":false}}},` +
 					`{"role":"assistant","content":[{"type":"text","text":"Done."}],"stop_reason":"endTurn"}` +
 					`]}`
-				require.NoError(t, os.WriteFile(filepath.Join(directory, "history_agent.json"), []byte(history), 0o600))
+				stepErr = os.WriteFile(filepath.Join(directory, "history_agent.json"), []byte(history), 0o600)
 			}
+			responderErr <- stepErr
 			close(beforeReply)
 			<-allowReply
 			return agenttest.RPCReply{Result: json.RawMessage(`{"stopReason":"end_turn"}`)}
@@ -170,6 +176,7 @@ func TestFastagentSingleTurnOpenCloseDoesNotReopenOnLiveTracker(t *testing.T) {
 		ctx := testutil.DeadlineContext(t)
 		select {
 		case <-beforeReply:
+			require.NoError(t, <-responderErr)
 		case <-ctx.Done():
 			t.Fatal("the native peer did not finish its root updates")
 		}
@@ -221,8 +228,8 @@ func TestFastagentSingleTurnOpenCloseDoesNotReopenOnLiveTracker(t *testing.T) {
 			assert.Equal(t, openingRow.SpanID, closingRow.SpanID)
 			assert.True(t, openingRow.Opening)
 			assert.True(t, closingRow.Closing)
-			assert.NotContains(t, sink.OpenSpans(), agenttest.SpanOpen{SpanID: "tool-1"})
-			assert.NotContains(t, sink.OpenSpans(), agenttest.SpanOpen{SpanID: openingRow.SpanID})
+			assert.Equal(t, []agenttest.SpanOpen{{SpanID: openingRow.SpanID}}, sink.OpenSpans())
+			assert.Equal(t, []string{openingRow.SpanID}, sink.ClosedSpans())
 			assert.Empty(t, sink.ReservedColorSpans())
 
 			require.NoError(t, a.Sink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"probe":true}`)}, agent.SpanInfo{}))
@@ -255,4 +262,46 @@ func TestFastagentSingleTurnOpenCloseDoesNotReopenOnLiveTracker(t *testing.T) {
 		rows := sink.Messages()
 		assert.Equal(t, []agenttest.SpanOpen{{SpanID: "bg-survive"}}, rows[len(rows)-1].SpansOpenAtPersist)
 	})
+}
+
+func TestDeepReviewFastAgentRootCapturePosition(t *testing.T) {
+	t.Parallel()
+	home, cwd := t.TempDir(), t.TempDir()
+	a, _ := acptest.NewAgentForRPC(t, func() *Agent {
+		return &Agent{home: home, workingDir: cwd, nativeCommands: true}
+	}, func(a *Agent) *acp.Base { return &a.Base })
+	sink := &agenttest.Sink{}
+	sink.UpdateSessionID("session-1")
+	services := agent.NewOrderedProviderServices(sink.OutputQueue(), agent.NewProviderServices(sink))
+	a.SetSinkForTest(services)
+	a.ObserveCurrentMode("agent")
+	require.NoError(t, a.initializeRootArchive(false))
+	root := a.openRootTranscript(acp.RootTranscriptStart{SessionID: "session-1", NativeModeID: "agent"}, services)
+	require.NotNil(t, root)
+	require.NoError(t, root.Prepare())
+	capture := root.Reserve()
+	writer := capture.Writer()
+
+	require.NoError(t, writer.PersistTurnEndUnpublished(agent.MessageContent{
+		Original:   []byte(`{"stopReason":"end_turn"}`),
+		Completion: agent.MessageCompletionComplete,
+	}, agent.SpanInfo{}))
+	assert.Empty(t, sink.Messages(), "PersistTurnEndUnpublished must buffer in rootCapturePosition instead of writing directly to live sink")
+
+	err := writer.RetractMessagesByIdempotencyKey(agent.MessageContent{}, []string{"k1"})
+	require.Error(t, err, "RetractMessagesByIdempotencyKey must be rejected on buffered rootCapturePosition instead of bypassing to live sink")
+
+	spans := capture.Spans()
+	require.NotNil(t, spans)
+	sink.SetSpanType("prior-tool", "read")
+	spans.SetSpanType("buf-tool", "execute")
+	assert.Empty(t, sink.GetSpanType("buf-tool"), "buffered SetSpanType must not mutate live SpanTracker")
+	assert.Equal(t, "execute", spans.GetSpanType("buf-tool"), "buffered GetSpanType must read local buffered types")
+	assert.Equal(t, "read", spans.GetSpanType("prior-tool"), "buffered GetSpanType must fall back to delegate types")
+
+	capture.Complete()
+	require.NoError(t, root.Finish(acp.RootTranscriptCompletion{Reason: acp.RootTranscriptPromptEnded, Completion: agent.MessageCompletionComplete}))
+	require.NoError(t, sink.OutputQueue().WaitForAdmittedWrites(testutil.DeadlineContext(t)))
+	require.Len(t, sink.Messages(), 1)
+	assert.False(t, sink.Messages()[0].TurnEnd, "replayed PersistTurnEndUnpublished must stay unpublished")
 }

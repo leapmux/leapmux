@@ -70,7 +70,7 @@ func (svc *Service) prepareForkSource(
 		sendFailedPrecondition(sender, fmt.Sprintf("agent %s is busy; wait for the current turn to finish before forking", src.ID))
 		return nil, false
 	}
-	sourceSessionID := storedSessionID(src)
+	sourceSessionID := storedResumeHandle(src)
 	if sourceSessionID == "" {
 		sendFailedPrecondition(sender, fmt.Sprintf("agent %s has no native session to fork yet", src.ID))
 		return nil, false
@@ -396,8 +396,8 @@ func (svc *Service) restoreAgentCreation(op *creationOperation, sender channel.R
 	// forking the source session a second time. When the row has no stored
 	// session yet, preserve an unconfirmed fork intent and clear any stale
 	// resume intent.
-	if confirmedID := storedSessionID(row); confirmedID != "" {
-		runtime.Session = agent.ResumeSession(confirmedID)
+	if confirmedHandle := storedResumeHandle(row); confirmedHandle != "" {
+		runtime.Session = agent.ResumeSession(confirmedHandle)
 	} else if !runtime.Session.IsFork() {
 		runtime.Session = agent.FreshSession()
 	}

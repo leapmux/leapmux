@@ -2117,3 +2117,90 @@ func TestToolTranscriptWrapperContracts(t *testing.T) {
 	require.NotNil(t, stateLease.RetainTranscriptSpans)
 	assert.EqualValues(t, 1, spanSink.stateCalls.Load())
 }
+
+type childLeaseCaptureSpy struct {
+	*agenttest.Sink
+	leaseCaptures atomic.Int32
+}
+
+func (s *childLeaseCaptureSpy) AcquireChildSink(childID string) agent.ChildSinkLease {
+	lease := s.Sink.AcquireChildSink(childID)
+	origCapture := lease.CaptureMessage
+	lease.CaptureMessage = func(content agent.MessageContent, span agent.SpanInfo) agent.MessageContent {
+		s.leaseCaptures.Add(1)
+		return origCapture(content, span)
+	}
+	return lease
+}
+
+func TestDeepReviewToolTranscriptRegressions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("UpdateSessionHandle forwards resume handle without changing MessageSessionID or re-locating source", func(t *testing.T) {
+		t.Parallel()
+		raw := &agenttest.Sink{}
+		var located []string
+		var mu sync.Mutex
+		source := &testToolSource{
+			locateHook: func(sessionID string) Location {
+				mu.Lock()
+				located = append(located, sessionID)
+				mu.Unlock()
+				return Location{SessionKey: sessionID, Path: sessionID, Ready: true}
+			},
+			readHook: func(context.Context, map[string]agent.MessageContent, bool) map[string][]byte { return nil },
+		}
+		transcript := New(t.Context(), agent.NewProviderServices(raw), source)
+		transcript.UpdateSessionID("s1")
+		transcript.UpdateSessionHandle("/moved/s1.jsonl")
+
+		assert.Equal(t, "s1", raw.MessageSessionID())
+		assert.Equal(t, []string{"/moved/s1.jsonl"}, raw.ResumeHandles())
+		mu.Lock()
+		gotLocated := append([]string(nil), located...)
+		mu.Unlock()
+		assert.Equal(t, []string{"s1"}, gotLocated)
+	})
+
+	t.Run("OpenSpan CloseSpan ResetSpans RetractMessagesByIdempotencyKey respect OutputQueue on unordered inner sink", func(t *testing.T) {
+		t.Parallel()
+		raw := &agenttest.Sink{PersistErr: assert.AnError}
+		transcript, _ := newTestToolTranscript(t, agent.NewProviderServices(raw), func(map[string]agent.MessageContent, bool) map[string][]byte { return nil })
+
+		require.ErrorIs(t, transcript.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"first":true}`)}, agent.SpanInfo{}), assert.AnError)
+		transcript.OpenSpan("s1", "")
+		assert.Empty(t, raw.OpenSpans(), "OpenSpan must queue behind failed head write")
+
+		raw.PersistErr = nil
+		require.NoError(t, transcript.OutputQueue().Flush())
+		assert.Contains(t, raw.OpenSpans(), agenttest.SpanOpen{SpanID: "s1"})
+
+		raw.PersistErr = assert.AnError
+		require.ErrorIs(t, transcript.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"second":true}`)}, agent.SpanInfo{}), assert.AnError)
+		transcript.CloseSpan("s1")
+		assert.Empty(t, raw.ClosedSpans(), "CloseSpan must queue behind failed head write")
+		transcript.ResetSpans()
+		assert.Zero(t, raw.ResetSpanCount(), "ResetSpans must queue behind failed head write")
+
+		raw.PersistErr = nil
+		require.NoError(t, transcript.OutputQueue().Flush())
+		assert.Equal(t, []string{"s1"}, raw.ClosedSpans())
+		assert.Equal(t, 1, raw.ResetSpanCount())
+	})
+
+	t.Run("child Transcript uses childLease.CaptureMessage in adoptMessageSession and FinalizePending", func(t *testing.T) {
+		t.Parallel()
+		spy := &childLeaseCaptureSpy{Sink: &agenttest.Sink{}}
+		parent, _ := newTestToolTranscript(t, agent.NewProviderServices(spy), func(map[string]agent.MessageContent, bool) map[string][]byte { return nil })
+		lease := parent.AcquireChildSink("child-1")
+		child := lease.Sink.(*Transcript)
+
+		before := spy.leaseCaptures.Load()
+		child.UpdateSessionID("child-s1")
+		assert.Greater(t, spy.leaseCaptures.Load(), before, "adoptMessageSession must capture via childLease.CaptureMessage")
+
+		beforeFinalize := spy.leaseCaptures.Load()
+		require.NoError(t, child.FinalizePending())
+		assert.Greater(t, spy.leaseCaptures.Load(), beforeFinalize, "FinalizePending must capture via childLease.CaptureMessage")
+	})
+}

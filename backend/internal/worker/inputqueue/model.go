@@ -399,6 +399,10 @@ type PreparedDispatch struct {
 	ReservedSeq int64
 	// Steering preserves the active turn that admitted this input.
 	Steering bool
+	// NeedsContextPreparation reports that PrepareDispatch held off reserving
+	// (seq, span_lines) until Dispatcher.PrepareContext completes and
+	// Store.ReservePrepared claims the post-clear transcript slot.
+	NeedsContextPreparation bool
 }
 
 type AcceptedTranscript struct {
@@ -422,7 +426,6 @@ type AcceptedTranscript struct {
 type DispatchResult struct {
 	StartsTurn    bool
 	TurnSteerable bool
-	SpanLines     string
 	Steering      bool
 	NativeReceipt agent.NativeInputReceipt
 	// SupplementalContent stores the original provider source for frontend extraction.
@@ -474,6 +477,10 @@ func (e *DeliveryError) Unwrap() error {
 }
 
 type Dispatcher interface {
+	// PrepareContext runs context replacement (clear or restart) for an item
+	// that requires it before the store reserves its transcript seq and
+	// passthrough span lines.
+	PrepareContext(item DispatchItem) error
 	Dispatch(item DispatchItem) (DispatchResult, error)
 	Steer(item DispatchItem) (DispatchResult, error)
 	PrepareSteer(agentID string)

@@ -159,7 +159,7 @@ func (sink *agentOutputSink) buildStatusChange(row db.Agent, status leapmuxv1.Ag
 		dispatch = sink.h.queueHeadDispatch(&row, status == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE)
 	}
 	return &leapmuxv1.AgentStatusChange{
-		Status: status, AgentSessionId: sessionID,
+		Status: status, AgentSessionId: sessionID, ResumeHandle: row.ResumeHandle,
 		GitStatus: gitutil.GetGitStatus(bgCtx(), row.WorkingDir), AgentProvider: sink.agentProvider,
 		OptionGroups:      optionGroupsView(sink.h.agents, &row, nil),
 		QueueHeadDispatch: dispatch,
@@ -239,7 +239,7 @@ const (
 func sameCatalogRowInputs(first, second db.Agent) bool {
 	return first.ID == second.ID && first.ParentAgentID == second.ParentAgentID && first.AgentProvider == second.AgentProvider &&
 		first.Options == second.Options && first.OptionGroups == second.OptionGroups && first.WorkingDir == second.WorkingDir &&
-		first.AgentSessionID == second.AgentSessionID && first.ClosedAt.Valid == second.ClosedAt.Valid &&
+		first.AgentSessionID == second.AgentSessionID && first.ResumeHandle == second.ResumeHandle && first.ClosedAt.Valid == second.ClosedAt.Valid &&
 		(!first.ClosedAt.Valid || first.ClosedAt.Time.Equal(second.ClosedAt.Time))
 }
 

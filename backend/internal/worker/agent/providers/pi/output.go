@@ -308,7 +308,7 @@ func (a *Agent) handlePiAgentStartObserved(startedAt time.Time) {
 		a.interruptRequests = nil
 		a.turnGeneration++
 		if run := a.replyRun; run != nil {
-			run.started = run.receipt.SessionID == a.sessionHandleLocked()
+			run.started = run.receipt.SessionID == a.sessionIdentityLocked()
 		}
 	}
 	a.Mu.Unlock()
@@ -933,7 +933,6 @@ func (a *Agent) handlePiToolExecutionEnd(raw []byte) {
 	if endErr != nil {
 		slog.Error("pi persist tool_execution_end", "agent_id", a.AgentID(), "error", endErr)
 	}
-	a.sink.CloseSpan(env.ToolCallID)
 	a.reportPiGoalResult(env.ToolName, env.Result)
 
 	prompt := a.toolCallPrompts.Take(env.ToolCallID)
@@ -1085,14 +1084,17 @@ func (a *Agent) persistIncompletePiTools(completion agent.MessageCompletion) {
 		// The row retains the agent's native start frame and the partial result that Pi reported.
 		// LeapMux's completion column states that the call did not finish.
 		// The previous isError:true field claimed a failure that no native event reported.
-		if err := a.orderedSink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
+		err = a.orderedSink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
 			Original: tool.StartFrame, Supplemental: supplement, Completion: completion,
 		}, agent.SpanInfo{
 			SpanID: toolCallID, SpanType: tool.ToolName, Closing: true,
-		}); err != nil {
+		})
+		if err != nil {
 			slog.Error("persist incomplete pi tool", "agent_id", a.AgentID(), "tool_call_id", toolCallID, "error", err)
 		}
-		a.sink.CloseSpan(toolCallID)
+		if !agent.OutputRetained(err) {
+			a.sink.CloseSpan(toolCallID)
+		}
 	}
 }
 
@@ -1301,7 +1303,7 @@ func (a *Agent) handlePiExtensionUIRequest(raw []byte) {
 		// that the reader sends at once finds it to disarm.
 		a.dialogDeadlines.Arm(a.Clock(), head.ID, head.deadline(), func() { a.withdrawTimedOutPiDialog(head.ID) })
 		receipt := a.piReplyControlReceipt()
-		sourceSeq, spanID := a.piControlSourceSeq(question)
+		sourceSeq, spanID := a.piControlSource(question)
 		if err := a.sink.PublishControlRequest(agent.ControlRequest{
 			AgentSessionID: receipt.SessionID, NativeTurnID: receipt.TurnID, RequestID: head.ID,
 			Payload: raw, SourceSeq: sourceSeq, SpanID: spanID,

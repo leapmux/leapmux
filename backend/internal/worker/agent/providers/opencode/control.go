@@ -117,14 +117,19 @@ func (r *openCodeControls) publishPermission(owner openCodeControlOwner, raw jso
 	if permission.SessionID != owner.nativeSessionID {
 		return errors.New("the OpenCode permission belongs to another owner")
 	}
-	header := map[string]any{"tool_name": permission.Action}
-	var sourceMessageID, spanID string
-	if permission.Source != nil && permission.Source.MessageID != "" {
-		spanID = openCodeToolSpanID(permission.Source.MessageID, permission.Source.ID)
-		header["tool_use_id"] = spanID
-		sourceMessageID = permission.Source.MessageID
+	reg := openCodeControlRegistration{
+		owner:     owner,
+		nativeID:  permission.ID,
+		kind:      "permission",
+		toolName:  permission.Action,
+		eventType: contracts.OpenCodeNativeEventPermissionAsked,
+		data:      raw,
 	}
-	return r.register(owner, permission.ID, "permission", sourceMessageID, spanID, contracts.OpenCodeNativeEventPermissionAsked, raw, header)
+	if permission.Source != nil {
+		reg.sourceMessageID = permission.Source.MessageID
+		reg.sourcePartID = permission.Source.ID
+	}
+	return r.register(reg)
 }
 
 func (r *openCodeControls) publishForm(owner openCodeControlOwner, raw json.RawMessage) error {
@@ -154,29 +159,52 @@ func (r *openCodeControls) publishForm(owner openCodeControlOwner, raw json.RawM
 	if toolName == "" {
 		toolName = "form"
 	}
-	header := map[string]any{"tool_name": toolName}
-	var sourceMessageID, spanID string
-	if metadata.Tool != nil && metadata.Tool.MessageID != "" {
-		spanID = openCodeToolSpanID(metadata.Tool.MessageID, metadata.Tool.ID)
-		header["tool_use_id"] = spanID
-		sourceMessageID = metadata.Tool.MessageID
-	}
 	data, err := json.Marshal(map[string]json.RawMessage{"form": raw})
 	if err != nil {
 		return err
 	}
-	return r.register(owner, form.ID, "form", sourceMessageID, spanID, contracts.OpenCodeNativeEventFormCreated, data, header)
+	reg := openCodeControlRegistration{
+		owner:     owner,
+		nativeID:  form.ID,
+		kind:      "form",
+		toolName:  toolName,
+		eventType: contracts.OpenCodeNativeEventFormCreated,
+		data:      data,
+	}
+	if metadata.Tool != nil {
+		reg.sourceMessageID = metadata.Tool.MessageID
+		reg.sourcePartID = metadata.Tool.ID
+	}
+	return r.register(reg)
 }
 
-func (r *openCodeControls) register(owner openCodeControlOwner, nativeID, kind, sourceMessageID, spanID, eventType string, data json.RawMessage, header map[string]any) error {
+type openCodeControlRegistration struct {
+	owner           openCodeControlOwner
+	nativeID        string
+	kind            string
+	toolName        string
+	sourceMessageID string
+	sourcePartID    string
+	eventType       string
+	data            json.RawMessage
+}
+
+func (r *openCodeControls) register(reg openCodeControlRegistration) error {
+	owner := reg.owner
 	if owner.sink == nil || owner.current == nil || owner.sessionID == "" {
 		return errors.New("the OpenCode control has no publication owner")
 	}
-	payload, err := json.Marshal(map[string]any{"type": eventType, "data": data, "request": header})
+	header := map[string]any{"tool_name": reg.toolName}
+	var spanID string
+	if reg.sourceMessageID != "" {
+		spanID = openCodeToolSpanID(reg.sourceMessageID, reg.sourcePartID)
+		header["tool_use_id"] = spanID
+	}
+	payload, err := json.Marshal(map[string]any{"type": reg.eventType, "data": reg.data, "request": header})
 	if err != nil {
 		return err
 	}
-	key := openCodeControlKey(kind, owner.nativeSessionID, nativeID)
+	key := openCodeControlKey(reg.kind, owner.nativeSessionID, reg.nativeID)
 	var replaced *openCodePendingControl
 	r.mu.Lock()
 	if r.closed || !owner.current() {
@@ -189,7 +217,7 @@ func (r *openCodeControls) register(owner openCodeControlOwner, nativeID, kind, 
 			published := previous.published
 			r.mu.Unlock()
 			if published {
-				return bindOpenCodeControlInputs(previous, resolveOpenCodeControlInputs(owner, sourceMessageID))
+				return bindOpenCodeControlInputs(previous, resolveOpenCodeControlInputs(owner, reg.sourceMessageID))
 			}
 			if retry {
 				return r.publish(previous)
@@ -203,9 +231,19 @@ func (r *openCodeControls) register(owner openCodeControlOwner, nativeID, kind, 
 		replaced = previous
 	}
 	r.nextOrder++
-	record := &openCodePendingControl{owner: owner, requestID: key, nativeID: nativeID, instanceID: id.Generate(), kind: kind, sourceMessageID: sourceMessageID, spanID: spanID, payload: payload, order: r.nextOrder}
+	record := &openCodePendingControl{
+		owner:           owner,
+		requestID:       key,
+		nativeID:        reg.nativeID,
+		instanceID:      id.Generate(),
+		kind:            reg.kind,
+		sourceMessageID: reg.sourceMessageID,
+		spanID:          spanID,
+		payload:         payload,
+		order:           r.nextOrder,
+	}
 	r.pending[key] = record
-	automatic := r.autoApprove && kind == "permission"
+	automatic := r.autoApprove && reg.kind == "permission"
 	replacedPublished := replaced != nil && replaced.published
 	r.mu.Unlock()
 	if replacedPublished {
@@ -475,7 +513,7 @@ func (r *openCodeControls) reconcilePending(kind, sessionID string) error {
 			if record.uncertain {
 				replacement := &openCodePendingControl{
 					owner: record.owner, requestID: record.requestID, nativeID: record.nativeID,
-					instanceID: id.Generate(), kind: record.kind, spanID: record.spanID, payload: record.payload,
+					instanceID: id.Generate(), kind: record.kind, sourceMessageID: record.sourceMessageID, spanID: record.spanID, payload: record.payload,
 					order: record.order, automaticAttempted: record.automaticAttempted,
 				}
 				r.pending[record.requestID] = replacement

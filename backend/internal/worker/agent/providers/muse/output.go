@@ -255,15 +255,14 @@ func (a *Agent) handleItem(raw, params []byte, state *sessionState) {
 	}
 	if tool {
 		if open && !finished {
-			if a.persistItem(state, existing, current, false) && current {
-				state.sink.OpenSpan(item.Item.ID, "")
-				state.sink.SetSpanType(item.Item.ID, item.Item.Tool)
-			}
+			a.persistItem(state, existing, current, false)
 		}
 		if finished {
-			a.persistItem(state, existing, false, true)
+			persisted := a.persistItem(state, existing, false, true)
 			if current {
-				state.sink.CloseSpan(item.Item.ID)
+				if !persisted {
+					state.sink.CloseSpan(item.Item.ID)
+				}
 				state.sink.ReportProgress(agent.CompleteOutputProgress(item.Item.ID))
 			}
 		}

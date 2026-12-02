@@ -1156,12 +1156,17 @@ func TestAmpPermissionWaitsUntilOpenToolSpanFinishes(t *testing.T) {
 		Input: raw,
 	}
 	openDone := make(chan struct{})
+	defer func() {
+		unblock()
+		<-openDone
+	}()
 	go func() {
 		defer close(openDone)
 		h.agent.openToolCall(block, agent.MessageContent{Original: []byte(`{"type":"assistant"}`)})
 	}()
 
-	ctx := testutil.DeadlineContext(t)
+	ctx, cancelMatch := context.WithCancel(testutil.DeadlineContext(t))
+	defer cancelMatch()
 	select {
 	case <-entered:
 	case <-ctx.Done():
@@ -1176,7 +1181,13 @@ func TestAmpPermissionWaitsUntilOpenToolSpanFinishes(t *testing.T) {
 		sourceSeq int64
 	}
 	matched := make(chan matchResult, 1)
+	matchDone := make(chan struct{})
+	defer func() {
+		cancelMatch()
+		<-matchDone
+	}()
 	go func() {
+		defer close(matchDone)
 		id, seq := h.agent.matchToolCall(ctx, "shell_command", raw)
 		matched <- matchResult{toolUseID: id, sourceSeq: seq}
 	}()
@@ -1213,8 +1224,11 @@ func TestAmpDecidePermissionPropagatesSpanID(t *testing.T) {
 	h.agent.openToolCall(ampBlock{Type: contracts.AmpBlockTypeToolUse, ID: "amp-1", Name: "shell_command", Input: raw}, agent.MessageContent{Original: []byte(`{"type":"assistant"}`)})
 
 	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
-	defer cancel()
 	done := make(chan helperDecision, 1)
+	defer func() {
+		cancel()
+		<-done
+	}()
 	go func() {
 		done <- h.agent.decidePermission(ctx, helperRequest{Tool: "shell_command", Input: raw})
 	}()
@@ -1222,6 +1236,4 @@ func TestAmpDecidePermissionPropagatesSpanID(t *testing.T) {
 	require.Eventually(t, func() bool { return h.sink.PublishedControlCount() == 1 }, 30*time.Second, time.Millisecond)
 	published := h.sink.LastPublishedControl()
 	assert.Equal(t, "amp-1", published.SpanID)
-	cancel()
-	<-done
 }

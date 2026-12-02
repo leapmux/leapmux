@@ -1122,7 +1122,7 @@ func (a *Agent) completeZCodeControlRequest(requestID, turnID string, record *pe
 	record.payload = prepared.payload
 	record.automaticReply = prepared.automaticReply
 	record.nativeTurnID = turnID
-	record.spanID = agent.ControlToolUseID(prepared.payload)
+	record.spanID = prepared.spanID
 	record.prepared = true
 	return true
 }

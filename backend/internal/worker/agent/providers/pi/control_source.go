@@ -74,11 +74,11 @@ func (a *Agent) matchPiQuestionDialog(raw []byte) *piQuestionSource {
 	return source
 }
 
-// piControlSourceSeq uses an explicit question match or the only active tool.
+// piControlSource uses an explicit question match or the only active tool.
 // Renderers validate that tool's input before they recover omitted dialog details.
 // It returns the matched tool call's span ID whenever uniquely matched, even if
 // ReadToolRequest returns nil, and returns (0, "") when ambiguous or absent.
-func (a *Agent) piControlSourceSeq(match *piQuestionSource) (int64, string) {
+func (a *Agent) piControlSource(match *piQuestionSource) (int64, string) {
 	a.Mu.Lock()
 	callID := ""
 	if match != nil {

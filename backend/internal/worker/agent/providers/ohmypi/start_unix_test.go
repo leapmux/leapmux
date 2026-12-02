@@ -276,8 +276,9 @@ func TestStartRunsTheHandshake(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, expectedDir, actualDir)
 
-	assert.Equal(t, fakeOmpSessionFile, sink.LastSessionID(), "the handle is the session file")
-	assert.Equal(t, []string{fakeOmpSessionFile}, sink.StatusActives())
+	assert.Equal(t, fakeOmpSessionID, sink.LastSessionID(), "the session ID is immutable")
+	assert.Equal(t, fakeOmpSessionFile, sink.LastResumeHandle(), "the resume handle is the session file")
+	assert.Equal(t, []string{fakeOmpSessionID}, sink.StatusActives())
 	assert.False(t, a.startupSnapshot.Load(), "a goal reported after the start is news")
 	groups := a.OptionGroups()
 	assert.Equal(t, "mock/mock-model", groupByID(groups, agent.OptionIDModel).GetCurrentValue())

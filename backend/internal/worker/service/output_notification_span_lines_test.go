@@ -241,11 +241,11 @@ func TestAtomicCloseSpanPreventsOrphanedBarOnNotification(t *testing.T) {
 			agent.MessageContent{Original: second},
 		)
 		require.NoError(t, err)
-		require.GreaterOrEqual(t, hook.calls.Load(), int32(2), "notification must have retried after errNotificationPreparationChanged")
+		require.GreaterOrEqual(t, hook.calls.Load(), int32(3), "notification must have retried after errNotificationPreparationChanged")
 
 		rows, err := svc.Queries.ListMessagesByAgentID(ctx, db.ListMessagesByAgentIDParams{AgentID: "agent-1", Seq: 0, Limit: 20})
 		require.NoError(t, err)
-		require.GreaterOrEqual(t, len(rows), 2)
+		require.Len(t, rows, 5)
 		notifRow := rows[len(rows)-1]
 		assert.Equal(t, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, notifRow.Source)
 
@@ -262,13 +262,7 @@ func TestPersistNotificationPrecomputedScopeKeepsFrozenSpanLines(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	svc, _, _ := setupTestService(t)
-	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
-		ID:            "agent-1",
-		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-	}))
-	rawSink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	svc, rawSink, _ := newTestAgentSink(t, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 	rawSink.UpdateSessionID("sess-1")
 
 	anchor := agent.CaptureTranscript(rawSink, agent.MessageContent{AgentSessionID: "sess-1"}, agent.SpanInfo{})

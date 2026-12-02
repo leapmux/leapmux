@@ -228,9 +228,8 @@ func (a *Agent) applySessionStats(stats sessionStats, generation uint64, session
 	// A new session id is a new session: an extension replaced it, and its usage
 	// starts over. A new file for the same id is the same session, and keeps its
 	// usage; only the resume handle moves.
-	hadSession := a.sessionID != ""
 	sessionReplaced := stats.SessionID != "" && stats.SessionID != a.sessionID
-	identityChanged := a.applySessionIdentityLocked(stats.SessionID, stats.SessionFile)
+	update := a.applySessionIdentityLocked(stats.SessionID, stats.SessionFile)
 	if sessionReplaced {
 		a.usage.reset()
 	}
@@ -251,15 +250,8 @@ func (a *Agent) applySessionStats(stats sessionStats, generation uint64, session
 		}
 	}
 	snap := a.snapshotLocked()
-	handle := a.sessionHandleLocked()
 	a.Mu.Unlock()
-	if identityChanged {
-		if sessionReplaced || !hadSession {
-			a.sink.UpdateSessionID(handle)
-		} else {
-			a.sink.UpdateSessionHandle(handle)
-		}
-	}
+	update.publish(a.sink)
 	a.sessionMu.Unlock()
 	if info := snap.sessionInfo(); len(info) > 0 {
 		a.sink.BroadcastSessionInfo(info)

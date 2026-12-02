@@ -245,10 +245,13 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 	}
 
 	a.Mu.Lock()
-	handle := a.sessionHandleLocked()
+	sessionID, sessionFile := a.sessionIdentityLocked(), a.sessionFile
 	a.Mu.Unlock()
-	a.sink.UpdateSessionID(handle)
-	a.sink.BroadcastStatusActive(handle)
+	a.sink.UpdateSessionID(sessionID)
+	if sessionFile != "" {
+		a.sink.UpdateSessionHandle(sessionFile)
+	}
+	a.sink.BroadcastStatusActive(sessionID)
 	a.startupSnapshot.Store(false)
 	a.refreshSessionStatsAsync()
 	return a, nil

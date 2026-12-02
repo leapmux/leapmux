@@ -59,8 +59,10 @@ func TestPlanExecutionRetryKeepsItsPreparedSession(t *testing.T) {
 		Text: "Execute the approved plan.",
 	}}
 	adapter := &agentInputQueueAdapter{svc: svc}
+	require.NoError(t, adapter.PrepareContext(item))
 	_, err = adapter.Dispatch(item)
 	require.ErrorContains(t, err, "confirm")
+	require.NoError(t, adapter.PrepareContext(item))
 	_, err = adapter.Dispatch(item)
 	require.NoError(t, err)
 	require.Equal(t, 1, starts, "a retry must use the prepared session without clearing again")
@@ -111,7 +113,8 @@ func TestPlanExecutionResumesThePreparedSessionAfterTheProcessExits(t *testing.T
 		return agent.SettingsApplyResult{AppliedLive: true, Settlements: settlements, SurfacedOptions: options}
 	}
 
-	_, err = (&agentInputQueueAdapter{svc: svc}).Dispatch(inputqueue.DispatchItem{StoredItem: inputqueue.StoredItem{
+	adapter := &agentInputQueueAdapter{svc: svc}
+	item := inputqueue.DispatchItem{StoredItem: inputqueue.StoredItem{
 		ItemMetadata: inputqueue.ItemMetadata{
 			OrderingMetadata: inputqueue.OrderingMetadata{
 				ID:             "execute",
@@ -122,7 +125,9 @@ func TestPlanExecutionResumesThePreparedSessionAfterTheProcessExits(t *testing.T
 			TargetMode: "acceptEdits",
 		},
 		Text: "Execute the approved plan.",
-	}})
+	}}
+	require.NoError(t, adapter.PrepareContext(item))
+	_, err = adapter.Dispatch(item)
 	require.Equal(t, []string{"", "prepared-session"}, resumeIDs,
 		"the cold start resumed the session from the row that the dispatch read before the context replacement")
 	require.NoError(t, err, "the plan must run in the prepared session")

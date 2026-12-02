@@ -71,8 +71,7 @@ func (sink *Sink) acquireChildSink(childID string) (agent.ChildSinkLease, func()
 			}
 			owner := *lifetime.frozen
 			owner.spans = slices.Clone(owner.spans)
-			owner.precomputedSpans = true
-			owner.frozen = true
+			owner.captureMode = testCaptureFrozen
 			if content.AgentSessionID == "" {
 				content.AgentSessionID = owner.key.sessionID
 			}

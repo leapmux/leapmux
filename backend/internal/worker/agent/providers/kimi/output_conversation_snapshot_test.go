@@ -170,7 +170,6 @@ func TestKimiConversationSnapshotHistoricalInterruptedTurnPreservesLiveOpenTool(
 	conv := rig.agent.run(kimiMainAgentID).conversation
 	assert.Empty(t, conv.turns["current"].results, "live tool must remain open after historical interrupted replay")
 	assert.Equal(t, "Bash", rig.sink.GetSpanType(span))
-	assert.NotEmpty(t, conv.openLiveSpans)
 
 	// The live tool can still close normally when its native item.ended arrives.
 	rig.conversationFrame(t, `{"type":"item.ended","turn_id":"current","item":{`+tool+`,"status":"ended","outcome":"completed","output":"done"}}`)

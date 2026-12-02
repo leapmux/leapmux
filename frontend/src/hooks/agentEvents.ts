@@ -750,8 +750,10 @@ export function buildAgentStatusTabUpdate(
 ): Partial<AgentTab> {
   return {
     ...(hasStatus
-      ? { agentStatus: sc.status, agentSessionId: sc.agentSessionId }
-      : {}),
+      ? { agentStatus: sc.status, agentSessionId: sc.agentSessionId, resumeHandle: sc.resumeHandle }
+      : sc.resumeHandle
+        ? { resumeHandle: sc.resumeHandle }
+        : {}),
     // A full status always states the queue-head dispatch. A sparse event
     // leaves the field UNSPECIFIED, which means no update.
     ...(hasStatus
@@ -986,11 +988,12 @@ export function handleAgentStatusChange(
 
   // Skip an event that supplies none of these fields:
   // - An explicit status.
+  // - A relocated resume handle.
   // - Git data.
   // - Settings groups.
   // Continuous reconcileLaggingTails handles catch-up independently.
   // An empty status event must not allocate an update or notify reactive readers.
-  const hasPayload = hasStatus || sc.gitStatus !== undefined || sc.optionGroups.length > 0
+  const hasPayload = hasStatus || !!sc.resumeHandle || sc.gitStatus !== undefined || sc.optionGroups.length > 0
   if (!hasPayload)
     return
 

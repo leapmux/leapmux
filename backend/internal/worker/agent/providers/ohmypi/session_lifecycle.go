@@ -34,20 +34,34 @@ func resumeArgs(resumeSessionID, homeDir string) ([]string, error) {
 	return []string{"--resume", resolved}, nil
 }
 
-// sessionHandleLocked returns the durable session identifier: the session FILE,
-// else the session id. The caller holds a.Mu.
-//
-// The file wins because it resumes in every case. omp creates a session's file
-// lazily, at the first assistant message, but it reports the file's path at once,
-// and `--resume <path>` opens an empty session at a path that holds no file yet.
-// `--resume <id>` instead EXITS when no file holds the id, so an agent restarted
-// before its first reply -- a settings change, a worker restart -- would fail to
-// start at all.
-func (a *Agent) sessionHandleLocked() string {
-	if a.sessionFile != "" {
-		return a.sessionFile
+// sessionIdentityLocked returns the immutable session identity for transcript
+// rows, reply correlation, and control validation. It prefers omp's sessionId
+// (which stays constant when omp moves its JSONL file) and falls back to
+// sessionFile only when omp reports no sessionId. The caller holds a.Mu.
+func (a *Agent) sessionIdentityLocked() string {
+	if a.sessionID != "" {
+		return a.sessionID
 	}
-	return a.sessionID
+	return a.sessionFile
+}
+
+type sessionIdentityUpdate struct {
+	sessionChanged bool
+	handleChanged  bool
+	sessionID      string
+	resumeHandle   string
+}
+
+func (u sessionIdentityUpdate) publish(sink agent.SessionServices) {
+	if sink == nil {
+		return
+	}
+	if u.sessionChanged && u.sessionID != "" {
+		sink.UpdateSessionID(u.sessionID)
+	}
+	if u.handleChanged && u.resumeHandle != "" {
+		sink.UpdateSessionHandle(u.resumeHandle)
+	}
 }
 
 // sessionState takes the fields of a get_state response that the worker reads.
@@ -67,24 +81,18 @@ type sessionState struct {
 }
 
 // applyState records the native model, thinking level, fast-mode state, and session identity.
-// It reports whether the session identity changed.
 //
 // A reader's thinking level of Auto stays Auto: omp reports the level it
 // resolved, and the reader chose omp's own default rather than that level. omp
 // states no level for a model that does not reason, which runs "off".
-func (a *Agent) applyState(raw json.RawMessage) bool {
-	changed, _, _, _ := a.applyStateDetails(raw)
-	return changed
-}
-
-func (a *Agent) applyStateDetails(raw json.RawMessage) (identityChanged, sessionReplaced, hadSession bool, handle string) {
+func (a *Agent) applyState(raw json.RawMessage) sessionIdentityUpdate {
 	if len(raw) == 0 {
-		return false, false, false, ""
+		return sessionIdentityUpdate{}
 	}
 	var state sessionState
 	if err := json.Unmarshal(raw, &state); err != nil {
 		slog.Warn("omp get_state decode failed", "agent_id", a.AgentID(), "error", err)
-		return false, false, false, ""
+		return sessionIdentityUpdate{}
 	}
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
@@ -105,29 +113,33 @@ func (a *Agent) applyStateDetails(raw json.RawMessage) (identityChanged, session
 			a.thinkingLevel = level
 		}
 	}
-	hadSession = a.sessionID != ""
-	sessionReplaced = state.SessionID != "" && state.SessionID != a.sessionID
-	identityChanged = a.applySessionIdentityLocked(state.SessionID, state.SessionFile)
-	handle = a.sessionHandleLocked()
-	return identityChanged, sessionReplaced, hadSession, handle
+	return a.applySessionIdentityLocked(state.SessionID, state.SessionFile)
 }
 
 // applySessionIdentityLocked records the session id and file. The caller holds
-// a.Mu. It reports whether either changed.
+// a.Mu.
 //
 // The id and the file identify ONE session, so a new id replaces both: keeping the
 // previous file beside a new id would persist a resume handle for the session omp
 // just replaced.
-func (a *Agent) applySessionIdentityLocked(sessionID, sessionFile string) bool {
-	changed := (sessionID != "" && sessionID != a.sessionID) || (sessionFile != "" && sessionFile != a.sessionFile)
+func (a *Agent) applySessionIdentityLocked(sessionID, sessionFile string) sessionIdentityUpdate {
+	prevIdentity := a.sessionIdentityLocked()
+	prevFile := a.sessionFile
+	sessionReplaced := sessionID != "" && sessionID != a.sessionID
 	switch {
-	case sessionID != "" && sessionID != a.sessionID:
+	case sessionReplaced:
 		a.sessionID = sessionID
 		a.sessionFile = sessionFile
 	case sessionFile != "":
 		a.sessionFile = sessionFile
 	}
-	return changed
+	newIdentity := a.sessionIdentityLocked()
+	return sessionIdentityUpdate{
+		sessionChanged: newIdentity != prevIdentity,
+		handleChanged:  sessionReplaced || a.sessionFile != prevFile,
+		sessionID:      newIdentity,
+		resumeHandle:   a.sessionFile,
+	}
 }
 
 // ClearContext starts a fresh omp session on the running process.
@@ -174,15 +186,18 @@ func (a *Agent) ClearContext() (string, error) {
 	root.closedSpans.Reset()
 	a.asks.clearLocked()
 	a.usage.reset()
-	handle := a.sessionHandleLocked()
+	sessionID, sessionFile := a.sessionIdentityLocked(), a.sessionFile
 	a.Mu.Unlock()
 	a.PublishTurnActive()
 	providerkit.ResetSpansAndProgress(a.sink)
 	// A goal belongs to the session it was set in, and the new session has none.
 	a.sink.ClearGoal(false)
-	if handle == "" {
+	if sessionID == "" {
 		return "", fmt.Errorf("the new omp session has no handle")
 	}
-	a.sink.UpdateSessionID(handle)
-	return handle, nil
+	a.sink.UpdateSessionID(sessionID)
+	if sessionFile != "" {
+		a.sink.UpdateSessionHandle(sessionFile)
+	}
+	return sessionID, nil
 }

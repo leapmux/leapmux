@@ -24,20 +24,6 @@ func (publication *kimiConversationTurnOutput) toolCallState(itemID string) (ope
 	return opened, closed
 }
 
-func (publication *kimiConversationTurnOutput) sessionCurrent() bool {
-	if publication.writer == nil || publication.progress == nil {
-		return false
-	}
-	owner := publication.progress.Owner()
-	if owner == nil {
-		return false
-	}
-	if frameOwner, ok := owner.(agent.TranscriptFrameOwner); ok {
-		return frameOwner.IsTranscriptFrameCurrent()
-	}
-	return owner.IsSessionCurrent()
-}
-
 // reportProgressUpdate routes every progress update through the turn's captured
 // TranscriptPublication so the Worker enforces turn-scoped model progress and
 // session-scoped output progress in one place.

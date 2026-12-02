@@ -1288,16 +1288,21 @@ func (a *Agent) closeZCodeToolCallInto(sink providerkit.ToolLifecycleServices, e
 	if recovered != nil {
 		content = lastFrame
 	}
+	retained := false
 	if content != nil {
-		if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: content, Metadata: metadata}, agent.SpanInfo{
+		err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: content, Metadata: metadata}, agent.SpanInfo{
 			SpanID:   payload.spanID(),
 			SpanType: toolName,
 			Closing:  true,
-		}); err != nil {
+		})
+		if err != nil {
 			slog.Error("zcode persist tool result", "agent_id", a.AgentID(), "error", err)
 		}
+		retained = agent.OutputRetained(err)
 	}
-	sink.CloseSpan(payload.spanID())
+	if !retained {
+		sink.CloseSpan(payload.spanID())
+	}
 
 	if toolName == contracts.ZCodeToolNameSendMessage {
 		succeeded := payload.Kind == contracts.ZCodeToolKindResult && recovered == nil && zcodeSendMessageSucceeded(payload.Result)

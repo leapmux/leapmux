@@ -26,7 +26,7 @@ const ohMyPiPlugin: ProviderPlugin = {
   session: {
     contextUsageFromMessage: ohMyPiContextUsageFromMessage,
     compactionBoundaryFromMessage: ohMyPiCompactionBoundary,
-    // The worker reports the session FILE as the session id, so the UI shortens it to
+    // The worker reports the session FILE as resumeHandle, so the UI shortens it to
     // its base name and labels the copy action "session file path".
     sessionIdIsFilePath: true,
     validateResumeHandle: ohMyPiValidateResumeHandle,

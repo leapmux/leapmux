@@ -113,6 +113,7 @@ type Transcript struct {
 	direct        agent.ProviderServices
 	queue         *agent.OutputQueue
 	orderedWriter agent.TranscriptServices
+	orderedSpans  agent.SpanServices
 	ctx           context.Context
 	source        Source
 
@@ -259,6 +260,7 @@ func New(ctx context.Context, services agent.ProviderServices, source Source) *T
 		s.queue = &agent.OutputQueue{}
 	}
 	s.orderedWriter = agent.OrderedTranscript(s.queue, toolTranscriptWriter{s})
+	s.orderedSpans = agent.NewOrderedProviderServices(s.queue, s)
 	s.work = sync.NewCond(&s.mu)
 	s.idle = sync.NewCond(&s.mu)
 	return s
@@ -401,6 +403,26 @@ func (writer toolTranscriptWriter) IsMessageRetracted(captured agent.MessageCont
 
 func (s *Transcript) OutputQueue() *agent.OutputQueue { return s.queue }
 
+func (s *Transcript) OpenSpan(spanID, parentSpanID string) {
+	s.orderedSpans.OpenSpan(spanID, parentSpanID)
+}
+
+func (s *Transcript) CloseSpan(spanID string) {
+	s.orderedSpans.CloseSpan(spanID)
+}
+
+func (s *Transcript) ResetSpans() {
+	s.orderedSpans.ResetSpans()
+}
+
+func (s *Transcript) SetSpanType(spanID, spanType string) {
+	s.orderedSpans.SetSpanType(spanID, spanType)
+}
+
+func (s *Transcript) RetractMessagesByIdempotencyKey(captured agent.MessageContent, keys []string) error {
+	return s.orderedWriter.RetractMessagesByIdempotencyKey(captured, keys)
+}
+
 func (s *Transcript) Reset() {
 	s.sourceMu.Lock()
 	s.mu.Lock()
@@ -478,7 +500,13 @@ func (s *Transcript) adoptSource(content agent.MessageContent) (*toolSourceState
 	s.mu.Unlock()
 	keep := previous != nil && s.sourceOwnerCurrent(previous.owner)
 	var orphans []*Transcript
-	if !keep {
+	if keep {
+		if content.AgentSessionID != "" {
+			s.mu.Lock()
+			s.sessionID = content.AgentSessionID
+			s.mu.Unlock()
+		}
+	} else {
 		s.mu.Lock()
 		if previous != nil {
 			s.retainHistoricalPendingLocked()
@@ -508,6 +536,9 @@ func (s *Transcript) adoptSource(content agent.MessageContent) (*toolSourceState
 }
 
 func (s *Transcript) CaptureMessage(content agent.MessageContent, span agent.SpanInfo) agent.MessageContent {
+	if content.AuthorityOnly {
+		return s.captureLifetimeMessage(content, span)
+	}
 	initial := content.Publication == nil
 	if initial {
 		content = s.captureLifetimeMessage(content, span)
@@ -681,7 +712,6 @@ func (s *Transcript) UpdateSessionID(sessionID string) {
 
 func (s *Transcript) UpdateSessionHandle(handle string) {
 	s.ProviderServices.UpdateSessionHandle(handle)
-	s.adoptMessageSession()
 }
 
 func (s *Transcript) BindChildSessionID(sessionID string) error {
@@ -698,7 +728,7 @@ func (s *Transcript) AdoptNativeSession(sessionID string) {
 }
 
 func (s *Transcript) adoptMessageSession() {
-	content := s.ProviderServices.CaptureMessage(agent.MessageContent{}, agent.SpanInfo{})
+	content := s.captureLifetimeMessage(agent.MessageContent{AuthorityOnly: true}, agent.SpanInfo{})
 	s.sourceMu.Lock()
 	state, orphans := s.adoptSource(content)
 	s.mu.Lock()
@@ -956,7 +986,7 @@ func (s *Transcript) persistTurnEnd(content agent.MessageContent, span agent.Spa
 // FinalizePending orders final native enrichment behind all previously accepted rows.
 // It rechecks the captured session authority and the provider's concurrency policy.
 func (s *Transcript) FinalizePending() error {
-	content := s.ProviderServices.CaptureMessage(agent.MessageContent{}, agent.SpanInfo{})
+	content := s.captureLifetimeMessage(agent.MessageContent{AuthorityOnly: true}, agent.SpanInfo{})
 	queue := s.queue
 	queue.Append(agent.OutputWrite{Label: "finish native tool enrichment", Run: func() error {
 		if content.Publication == nil || !s.source.AuthorityIsCurrent(content.Publication.Owner()) || !s.source.CanFinalizeTurn() {
@@ -1355,7 +1385,7 @@ func (s *Transcript) EnrichToolSpan(spanID string, build func(original []byte) (
 // The first read fixes the exact sequence before build runs.
 // Later attempts use that sequence and cannot select a replacement row through the same span.
 func (s *Transcript) enrichSettledToolSpan(spanID string, build func(original []byte) ([]byte, error)) (bool, error) {
-	captured := s.ProviderServices.CaptureMessage(agent.MessageContent{}, agent.SpanInfo{SpanID: spanID})
+	captured := s.captureLifetimeMessage(agent.MessageContent{}, agent.SpanInfo{SpanID: spanID})
 	stored, err := s.ReadToolResultForSession(spanID, captured.AgentSessionID)
 	if err != nil {
 		return false, err

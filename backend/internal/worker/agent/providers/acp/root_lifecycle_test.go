@@ -397,3 +397,76 @@ func TestReplyReconciliationRunsBetweenTextAndTurnEnd(t *testing.T) {
 		require.Len(t, turnEndContents(sink), 1)
 	})
 }
+
+type noopRootTranscriptCapture struct {
+	spans agent.SpanServices
+}
+
+func (noopRootTranscriptCapture) Writer() agent.TranscriptServices {
+	return agent.NewProviderServices(&agenttest.Sink{})
+}
+func (c noopRootTranscriptCapture) Spans() agent.SpanServices { return c.spans }
+func (noopRootTranscriptCapture) Complete()                   {}
+
+type noopSpanServices struct{}
+
+func (noopSpanServices) OpenSpan(string, string)               {}
+func (noopSpanServices) CloseSpan(string)                      {}
+func (noopSpanServices) ResetSpans()                           {}
+func (noopSpanServices) SetSpanType(string, string)            {}
+func (noopSpanServices) GetSpanType(string) string             { return "" }
+func (noopSpanServices) ReserveSpanColor(string, string) int32 { return 0 }
+
+func TestDeepReviewACPBufferingRegressions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("admission.spans uses custom SpanServices when provided and falls back when nil", func(t *testing.T) {
+		t.Parallel()
+		sink := &agenttest.Sink{}
+		custom := noopSpanServices{}
+		withCustom := &acpTranscriptAdmission{capture: noopRootTranscriptCapture{spans: custom}}
+		assert.Equal(t, custom, withCustom.spans(sink))
+		assert.True(t, withCustom.usesCustomSpans())
+
+		withFallback := &acpTranscriptAdmission{capture: noopRootTranscriptCapture{}}
+		assert.Equal(t, sink, withFallback.spans(sink))
+		assert.False(t, withFallback.usesCustomSpans())
+	})
+
+	t.Run("buffered spawn update with custom Spans does not consume markSpanReleased before live update", func(t *testing.T) {
+		t.Parallel()
+		b, sink := newACPTurnBase(t, &agenttest.Stdin{})
+		b.hooks.SubagentFromToolCallUpdate = func(tcu ToolCallUpdateEnvelope) *SubagentObservation {
+			if tcu.ToolCallID == "late-spawn" {
+				return &SubagentObservation{RowKey: "child-1", Title: "child", RegistryOnly: true, Spawns: true}
+			}
+			return nil
+		}
+		sink.OpenSpan("late-spawn", "")
+		conv := b.main()
+		target := &acpTranscriptTarget{done: make(chan struct{}), transcript: &stubBufferedRootTranscript{spans: noopSpanServices{}}}
+		conv.out.rememberIncompleteTool("late-spawn", map[string]json.RawMessage{"toolCallId": json.RawMessage(`"late-spawn"`)}, json.RawMessage(`{"toolCallId":"late-spawn"}`), target)
+
+		update := json.RawMessage(`{"sessionUpdate":"tool_call_update","toolCallId":"late-spawn","status":"in_progress"}`)
+		conv.handleToolCallUpdate(update)
+		assert.Empty(t, sink.ClosedSpans(), "buffered spawn update with custom spans must not touch live tracker")
+
+		// Now switch the tool's target to live (unbuffered) and send another in-progress spawn update: it must still close the live span.
+		conv.out.turnMu.Lock()
+		conv.out.toolUpdateState["late-spawn"].target = nil
+		conv.out.turnMu.Unlock()
+		conv.handleToolCallUpdate(update)
+		assert.Equal(t, []string{"late-spawn"}, sink.ClosedSpans(), "live spawn update after buffered one must still close the span")
+	})
+}
+
+type stubBufferedRootTranscript struct {
+	spans agent.SpanServices
+}
+
+func (*stubBufferedRootTranscript) Prepare() error                       { return nil }
+func (*stubBufferedRootTranscript) PrepareInput([]json.RawMessage) error { return nil }
+func (s *stubBufferedRootTranscript) Reserve() RootTranscriptCapture {
+	return noopRootTranscriptCapture{spans: s.spans}
+}
+func (*stubBufferedRootTranscript) Finish(RootTranscriptCompletion) error { return nil }

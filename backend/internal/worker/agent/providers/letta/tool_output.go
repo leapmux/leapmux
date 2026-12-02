@@ -158,8 +158,9 @@ func (a *Agent) closeToolScope(subagentID string, target agent.ProviderServices,
 		if !discarding {
 			a.persistContentTo(target, agent.MessageContent{Original: tool.row, Completion: tool.closingCompletion(completion)},
 				agent.SpanInfo{SpanID: tool.spanID, SpanType: tool.name, Closing: true})
+		} else {
+			target.CloseSpan(tool.spanID)
 		}
-		target.CloseSpan(tool.spanID)
 	}
 }
 

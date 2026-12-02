@@ -91,6 +91,41 @@ describe('agent info card session ID row', () => {
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(fullPath)
   })
 
+  it('prefers resumeHandle over agentSessionId for display and copy', () => {
+    const fullPath = '/Users/me/.pi/agent/sessions/--project--/2026-04-29T10-20-30-000Z_1234.jsonl'
+    render(() => (
+      <InfoCardContent
+        agent={{
+          agentProvider: AgentProvider.PI,
+          agentSessionId: 'pi-uuid-1234',
+          resumeHandle: fullPath,
+        } as AgentInfo}
+      />
+    ))
+
+    expect(screen.getByTestId('session-id-value')).toHaveTextContent('2026-04-29T10-20-30-000Z_1234')
+
+    fireEvent.click(screen.getByTestId('session-id-copy'))
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(fullPath)
+  })
+
+  it('falls back to agentSessionId when resumeHandle is empty', () => {
+    render(() => (
+      <InfoCardContent
+        agent={{
+          agentProvider: AgentProvider.PI,
+          agentSessionId: 'pi-uuid-1234',
+          resumeHandle: '',
+        } as AgentInfo}
+      />
+    ))
+
+    expect(screen.getByTestId('session-id-value')).toHaveTextContent('pi-uuid-1234')
+
+    fireEvent.click(screen.getByTestId('session-id-copy'))
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('pi-uuid-1234')
+  })
+
   it('shows non-Pi session IDs unchanged', () => {
     render(() => <InfoCardContent agent={agent(AgentProvider.CLAUDE_CODE, 'claude-session-123')} />)
 

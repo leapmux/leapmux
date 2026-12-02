@@ -40,8 +40,8 @@ type Agent struct {
 	sink          agent.ProviderServices
 	directory     *agentdir.Dir
 
-	sessionID   string // Pi's runtime sessionId (rotates on new_session)
-	sessionFile string // Pi's persistent session file path (durable identifier)
+	sessionID   string // Pi's immutable sessionId for this session lifetime (rotates on new_session)
+	sessionFile string // Pi's persistent session file path (mutable resume handle)
 	sessionMu   sync.Mutex
 	// currentTurnActive is true while the turn is open.
 	// Each agent_end keeps it true until agent_settled ends all runs and compaction.
@@ -135,21 +135,44 @@ func (a *Agent) orderedSink() agent.ProviderServices {
 	return agent.NewOrderedProviderServices(queue, a.sink)
 }
 
-// sessionHandleLocked returns the durable session identifier.
-// It prefers sessionFile, which pi --session reopens from any directory and retains across native ID changes.
-// Without a file, it returns sessionId. Pi resolves that ID within the working directory.
-// The caller must hold a.Mu.
-func (a *Agent) sessionHandleLocked() string {
-	if a.sessionFile != "" {
-		return a.sessionFile
+// sessionIdentityLocked returns the immutable session identity for transcript
+// rows, reply correlation, and control validation. It prefers Pi's sessionId
+// (which stays constant when Pi moves its JSONL file) and falls back to
+// sessionFile only when Pi reports no sessionId. The caller must hold a.Mu.
+func (a *Agent) sessionIdentityLocked() string {
+	if a.sessionID != "" {
+		return a.sessionID
 	}
-	return a.sessionID
+	return a.sessionFile
+}
+
+type piSessionIdentityUpdate struct {
+	sessionChanged bool
+	handleChanged  bool
+	sessionID      string
+	resumeHandle   string
+}
+
+func (u piSessionIdentityUpdate) changed() bool {
+	return u.sessionChanged || u.handleChanged
+}
+
+func (u piSessionIdentityUpdate) publish(sink agent.SessionServices) {
+	if sink == nil {
+		return
+	}
+	if u.sessionChanged && u.sessionID != "" {
+		sink.UpdateSessionID(u.sessionID)
+	}
+	if u.handleChanged && u.resumeHandle != "" {
+		sink.UpdateSessionHandle(u.resumeHandle)
+	}
 }
 
 // applyStateResponse populates session/model fields from a get_state response.
-func (a *Agent) applyStateResponse(raw json.RawMessage) {
+func (a *Agent) applyStateResponse(raw json.RawMessage) piSessionIdentityUpdate {
 	if len(raw) == 0 {
-		return
+		return piSessionIdentityUpdate{}
 	}
 	var state struct {
 		Model struct {
@@ -162,7 +185,7 @@ func (a *Agent) applyStateResponse(raw json.RawMessage) {
 	}
 	if err := json.Unmarshal(raw, &state); err != nil {
 		slog.Warn("pi get_state unmarshal failed", "agent_id", a.AgentID(), "error", err)
-		return
+		return piSessionIdentityUpdate{}
 	}
 	a.goal.publishMu.Lock()
 	defer a.goal.publishMu.Unlock()
@@ -177,28 +200,38 @@ func (a *Agent) applyStateResponse(raw json.RawMessage) {
 	if state.ThinkingLevel != "" {
 		a.thinkingLevel = state.ThinkingLevel
 	}
-	a.applyPiSessionIdentityLocked(state.SessionID, state.SessionFile)
+	return a.applyPiSessionIdentityLocked(state.SessionID, state.SessionFile)
 }
 
 // applyPiSessionIdentityLocked shares native identity handling between state and usage replies.
 // The caller holds a.Mu and goal.publishMu.
-func (a *Agent) applyPiSessionIdentityLocked(sessionID, sessionFile string) bool {
-	changed := (sessionID != "" && sessionID != a.sessionID) || (sessionFile != "" && sessionFile != a.sessionFile)
+func (a *Agent) applyPiSessionIdentityLocked(sessionID, sessionFile string) piSessionIdentityUpdate {
+	prevIdentity := a.sessionIdentityLocked()
+	prevFile := a.sessionFile
+	sessionReplaced := sessionID != "" && sessionID != a.sessionID
 	// The ID and path identify one session, so a new ID replaces both.
 	// Separate guards retained the old path when a reply carried a new ID without a path.
-	// UpdateSessionID then saved the old session's resume handle.
+	// UpdateSessionHandle then kept the old session's resume handle.
 	// The goal reader's header check rejected that old file indefinitely.
 	switch {
-	case sessionID != "" && sessionID != a.sessionID:
+	case sessionReplaced:
 		a.sessionID = sessionID
 		a.sessionFile = sessionFile
 	case sessionFile != "":
 		a.sessionFile = sessionFile
 	}
-	if changed {
+	newIdentity := a.sessionIdentityLocked()
+	sessionChanged := newIdentity != prevIdentity
+	handleChanged := sessionReplaced || a.sessionFile != prevFile
+	if sessionChanged || handleChanged {
 		a.goal.revision++
 	}
-	return changed
+	return piSessionIdentityUpdate{
+		sessionChanged: sessionChanged,
+		handleChanged:  handleChanged,
+		sessionID:      newIdentity,
+		resumeHandle:   a.sessionFile,
+	}
 }
 
 // SendInput starts a regular Pi prompt. SteerInput sends explicit guidance
@@ -251,7 +284,7 @@ func (a *Agent) preparePiInput(expected *string, content string, attachments []*
 	var dispatch piInputDispatch
 	steer := steerReq != nil
 	a.Mu.Lock()
-	sessionID := a.sessionHandleLocked()
+	sessionID := a.sessionIdentityLocked()
 	if err := providerkit.CheckInputSession(expected, sessionID); err != nil {
 		a.Mu.Unlock()
 		return dispatch, err
@@ -492,19 +525,22 @@ func (a *Agent) ClearContext() (string, error) {
 	a.freshImplementationPending = false
 	a.nextToolOrder = 0
 	a.toolCallPrompts.Clear()
-	handle := a.sessionHandleLocked()
+	sessionID, sessionFile := a.sessionIdentityLocked(), a.sessionFile
 	a.Mu.Unlock()
 	a.PublishTurnActive()
 	// The session was replaced. Clear all live spans and progress before the next turn.
 	providerkit.ResetSpansAndProgress(a.sink)
-	if handle == "" {
+	if sessionID == "" {
 		return "", fmt.Errorf("the new Pi session has no handle")
 	}
-	a.sink.UpdateSessionID(handle)
+	a.sink.UpdateSessionID(sessionID)
+	if sessionFile != "" {
+		a.sink.UpdateSessionHandle(sessionFile)
+	}
 	// The replacement session can load a different extension set, so the catalog is
 	// stale with the session.
 	go a.refreshPiGoalControl()
-	return handle, nil
+	return sessionID, nil
 }
 
 func (a *Agent) SendInputForSession(sessionID, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {

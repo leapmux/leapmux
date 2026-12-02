@@ -3,6 +3,7 @@ package providerkit
 import (
 	"testing"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/stretchr/testify/assert"
@@ -64,18 +65,39 @@ func TestOpenToolSpan_ASpawnLeavesTheNextToolAtTheSameDepth(t *testing.T) {
 	assert.Empty(t, msgs[1].SpansOpenAtPersist, "the spawn contributes no rail to draw")
 }
 
-// A failed persist is reported to the caller, which logs it -- but the span
-// still opens, so a later closing message finds a column to end.
-func TestOpenToolSpan_ReturnsThePersistErrorAndStillOpensTheSpan(t *testing.T) {
+// A duplicate IdempotencyKey or failed persist must not open or resurrect a span.
+func TestOpenToolSpan_DuplicateIdempotencyKeyAndFailedPersistDoNotOpenSpan(t *testing.T) {
 	t.Parallel()
 
-	sink := &agenttest.Sink{PersistErr: assert.AnError}
-	err := OpenToolSpan(sink, agent.MessageContent{Original: []byte(`{}`)}, "tc-read", "read", false)
+	t.Run("duplicate idempotency key does not reopen closed span", func(t *testing.T) {
+		t.Parallel()
+		sink := &agenttest.Sink{}
+		sink.UpdateSessionID("s1")
+		content := agent.MessageContent{Original: []byte(`{"tool":"open"}`), IdempotencyKey: "k-1"}
+		require.NoError(t, OpenToolSpan(sink, content, "tc-dup", "read", false))
+		sink.CloseSpan("tc-dup")
 
-	require.ErrorIs(t, err, assert.AnError, "the caller logs this")
-	open := sink.OpenSpans()
-	require.Len(t, open, 1, "the span opens anyway, as every call site did before")
-	assert.Equal(t, "tc-read", open[0].SpanID)
+		// Replaying the same IdempotencyKey inserts no row and must not reopen tc-dup.
+		require.NoError(t, OpenToolSpan(sink, content, "tc-dup", "read", false))
+		assert.Equal(t, []agenttest.SpanOpen{{SpanID: "tc-dup"}}, sink.OpenSpans(),
+			"duplicate IdempotencyKey must not open a second span")
+		require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"probe":true}`)}, agent.SpanInfo{}))
+		msgs := sink.Messages()
+		assert.Empty(t, msgs[len(msgs)-1].SpansOpenAtPersist, "duplicate IdempotencyKey must not resurrect closed span in SpanTracker")
+	})
+
+	t.Run("failed persist returns error without opening span", func(t *testing.T) {
+		t.Parallel()
+		sink := &agenttest.Sink{PersistErr: assert.AnError}
+		err := OpenToolSpan(sink, agent.MessageContent{Original: []byte(`{}`)}, "tc-read", "read", false)
+
+		require.ErrorIs(t, err, assert.AnError)
+		assert.Empty(t, sink.OpenSpans(), "failed persist must not open a span")
+		sink.PersistErr = nil
+		require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"probe":true}`)}, agent.SpanInfo{}))
+		msgs := sink.Messages()
+		assert.Empty(t, msgs[len(msgs)-1].SpansOpenAtPersist, "failed persist must leave SpanTracker clean")
+	})
 }
 
 func TestOpenToolSpanWithParentKeepsTheParentAndWriteOrder(t *testing.T) {
@@ -91,13 +113,14 @@ func TestOpenToolSpanWithParentKeepsTheParentAndWriteOrder(t *testing.T) {
 			err := OpenToolSpanWithParent(sink, agent.MessageContent{Original: []byte(`{}`)}, "child", "read", "parent", false)
 			if writeFails {
 				require.ErrorIs(t, err, assert.AnError)
+				assert.Equal(t, []agenttest.SpanOpen{{SpanID: "parent", ParentSpanID: ""}}, sink.OpenSpans())
 			} else {
 				require.NoError(t, err)
 				require.Len(t, sink.Messages(), 1)
 				assert.Equal(t, "parent", sink.Messages()[0].ParentSpanID)
 				assert.Equal(t, []agenttest.SpanOpen{{SpanID: "parent", ParentSpanID: ""}}, sink.Messages()[0].SpansOpenAtPersist)
+				assert.Equal(t, []agenttest.SpanOpen{{SpanID: "parent", ParentSpanID: ""}, {SpanID: "child", ParentSpanID: "parent"}}, sink.OpenSpans())
 			}
-			assert.Equal(t, []agenttest.SpanOpen{{SpanID: "parent", ParentSpanID: ""}, {SpanID: "child", ParentSpanID: "parent"}}, sink.OpenSpans())
 			assert.Equal(t, "read", sink.GetSpanType("child"))
 		})
 	}

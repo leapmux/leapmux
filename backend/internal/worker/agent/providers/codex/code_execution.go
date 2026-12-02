@@ -766,7 +766,6 @@ func (a *Agent) persistCodexRawExecution(key codexRawExecutionKey, call *codexRa
 		{Source: leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, Content: request, Span: opening},
 		{Source: leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, Content: output, Span: closing},
 	})
-	sink.CloseSpan(key.callID)
 	if err != nil {
 		slog.Error("persist the Codex execution pair", "agent_id", a.AgentID(), "call_id", key.callID, "error", err)
 		if !agent.OutputRetained(err) {

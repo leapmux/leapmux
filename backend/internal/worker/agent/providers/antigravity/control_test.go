@@ -806,7 +806,11 @@ func (s *chronologicalControlOrderSink) snapshot() []string {
 
 func (s *chronologicalControlOrderSink) PersistMessage(source leapmuxv1.MessageSource, content agent.MessageContent, span agent.SpanInfo) error {
 	s.record("persist:" + span.SpanID)
-	return s.ProviderServices.PersistMessage(source, content, span)
+	err := s.ProviderServices.PersistMessage(source, content, span)
+	if err == nil && span.Opening && !span.NoSpan && span.SpanID != "" {
+		s.record("open:" + span.SpanID)
+	}
+	return err
 }
 
 func (s *chronologicalControlOrderSink) OpenSpan(spanID, parentSpanID string) {

@@ -1522,13 +1522,16 @@ func TestSinkUpdateSessionHandlePreservesLifetimeAndSpans(t *testing.T) {
 	captured := sink.CaptureMessage(agent.MessageContent{Original: []byte(`{"id":"c1"}`)}, agent.SpanInfo{})
 	require.NotNil(t, captured.Publication)
 
-	// Same-session resume-handle update keeps lifetime and open spans intact.
+	// Same-session resume-handle update keeps immutable session ID, lifetime, and open spans intact.
 	sink.UpdateSessionHandle("/moved/s1.jsonl")
 	assert.True(t, captured.Publication.Owner().IsCurrent(), "UpdateSessionHandle must preserve the current session lifetime")
-	assert.Equal(t, "/moved/s1.jsonl", sink.LastSessionID())
+	assert.Equal(t, "s1", sink.LastSessionID())
+	assert.Equal(t, []string{"/moved/s1.jsonl"}, sink.ResumeHandles())
+	assert.Equal(t, "/moved/s1.jsonl", sink.LastResumeHandle())
 	require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"probe":"after-handle"}`)}, agent.SpanInfo{}))
 	msgs := sink.Messages()
 	require.Len(t, msgs, 1)
+	assert.Equal(t, "s1", msgs[0].AgentSessionID)
 	assert.Equal(t, []SpanOpen{{SpanID: "span-1"}}, msgs[0].SpansOpenAtPersist)
 
 	// UpdateSessionID with a replacement ID starts a new lifetime and resets tracker without bumping ResetSpanCount.

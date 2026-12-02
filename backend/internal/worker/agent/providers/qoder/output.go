@@ -181,7 +181,7 @@ func (a *Agent) handleInboundControlRequest(raw []byte) {
 		slog.Warn("qoder: malformed control_request", "agent_id", a.AgentID(), "error", err)
 		return
 	}
-	control := agent.ControlRequest{RequestID: envelope.RequestID, Payload: raw, SpanID: agent.ControlToolUseID(raw)}
+	control := agent.ControlRequest{RequestID: envelope.RequestID, Payload: raw}
 	a.scopeInputControl(&control, envelope)
 	if err := a.sink.PublishControlRequest(control); err != nil {
 		slog.Error("qoder: publish control request", "agent_id", a.AgentID(), "request_id", envelope.RequestID, "error", err)
@@ -710,9 +710,6 @@ func (a *Agent) persistParsedNativeToolFrame(target agent.ProviderServices, chil
 				SpanID: block.CallID, SpanType: name, Closing: true, NoSpan: spawns,
 			}); err != nil {
 				slog.Error("Persist Qoder tool result", "agent_id", a.AgentID(), "tool_call_id", block.CallID, "error", err)
-			}
-			if !spawns {
-				target.CloseSpan(block.CallID)
 			}
 		}
 	}

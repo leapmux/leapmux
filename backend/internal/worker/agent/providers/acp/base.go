@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"google.golang.org/protobuf/proto"
 
@@ -142,6 +143,9 @@ type Base struct {
 	// openRows holds the registry rows that this agent opened and did not close
 	// yet, which a context clear closes. See session_retirement.go.
 	openRows acpOpenRows
+	// registryOwner tags deferred registry writes on the root OutputQueue so
+	// FlushRegistryObservations wakes a concurrent drainer that saw a lock held.
+	registryOwner atomic.Pointer[agentapi.OutputOwner]
 
 	providerkit.JSONRPCProcess
 	sink agentapi.ProviderServices

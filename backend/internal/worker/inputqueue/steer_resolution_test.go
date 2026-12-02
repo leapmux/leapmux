@@ -21,10 +21,10 @@ func TestIdentifiedSteerEchoCanPrecedeDispatchReturn(t *testing.T) {
 		report := agent.SteerResolution{
 			InputID: item.ID, AttemptID: item.SteerAttemptID, Outcome: agent.SteerOutcomeEchoed, Receipt: receipt,
 		}
-		matched, err := f.manager.ResolveSteer(t.Context(), item.AgentID, report, "[]")
+		matched, err := f.manager.ResolveSteer(t.Context(), item.AgentID, report)
 		require.NoError(t, err)
 		assert.True(t, matched)
-		matched, err = f.manager.ResolveSteer(t.Context(), item.AgentID, report, "[]")
+		matched, err = f.manager.ResolveSteer(t.Context(), item.AgentID, report)
 		require.NoError(t, err)
 		assert.False(t, matched, "a repeated echo writes no second row")
 	}
@@ -51,10 +51,10 @@ func TestIdentifiedSteerDropCanPrecedeDispatchReturn(t *testing.T) {
 		report := agent.SteerResolution{
 			InputID: item.ID, AttemptID: item.SteerAttemptID, Outcome: agent.SteerOutcomeDropped,
 		}
-		matched, err := f.manager.ResolveSteer(t.Context(), item.AgentID, report, "[]")
+		matched, err := f.manager.ResolveSteer(t.Context(), item.AgentID, report)
 		require.NoError(t, err)
 		assert.True(t, matched)
-		matched, err = f.manager.ResolveSteer(t.Context(), item.AgentID, report, "[]")
+		matched, err = f.manager.ResolveSteer(t.Context(), item.AgentID, report)
 		require.NoError(t, err)
 		assert.False(t, matched)
 	}
@@ -89,10 +89,10 @@ func TestIdentifiedSteerUncertaintyCanPrecedeDispatchReturn(t *testing.T) {
 				report := agent.SteerResolution{
 					InputID: item.ID, AttemptID: item.SteerAttemptID, Outcome: agent.SteerOutcomeUncertain,
 				}
-				matched, err := f.manager.ResolveSteer(t.Context(), item.AgentID, report, "[]")
+				matched, err := f.manager.ResolveSteer(t.Context(), item.AgentID, report)
 				require.NoError(t, err)
 				assert.True(t, matched)
-				matched, err = f.manager.ResolveSteer(t.Context(), item.AgentID, report, "[]")
+				matched, err = f.manager.ResolveSteer(t.Context(), item.AgentID, report)
 				require.NoError(t, err)
 				assert.False(t, matched)
 			}
@@ -123,7 +123,7 @@ func TestIdentifiedSteerDropPreservesInputAndRejectsPreviousAttempt(t *testing.T
 	drop := agent.SteerResolution{
 		InputID: first.Item.ID, AttemptID: first.Item.SteerAttemptID, Outcome: agent.SteerOutcomeDropped,
 	}
-	result, err := store.resolveSteer(ctx, "agent-1", drop, "", "")
+	result, err := store.resolveSteer(ctx, "agent-1", drop, "")
 	require.NoError(t, err)
 	require.True(t, result.matched)
 	require.Len(t, result.snapshot.Items, 2)
@@ -141,7 +141,7 @@ func TestIdentifiedSteerDropPreservesInputAndRejectsPreviousAttempt(t *testing.T
 		Receipt: agent.NativeInputReceipt{SessionID: "session", InputID: "second-native-input", TurnID: "second-turn"},
 	}
 	for _, stale := range []agent.SteerResolution{drop, echo} {
-		result, err = store.resolveSteer(ctx, "agent-1", stale, "", "")
+		result, err = store.resolveSteer(ctx, "agent-1", stale, "")
 		require.NoError(t, err)
 		assert.False(t, result.matched)
 		assert.Empty(t, result.accepted)
@@ -151,7 +151,7 @@ func TestIdentifiedSteerDropPreservesInputAndRejectsPreviousAttempt(t *testing.T
 		assert.Equal(t, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_AWAITING_ECHO, snapshot.Items[1].State)
 	}
 	echo.AttemptID = next.Item.SteerAttemptID
-	result, err = store.resolveSteer(ctx, "agent-1", echo, "", "")
+	result, err = store.resolveSteer(ctx, "agent-1", echo, "")
 	require.NoError(t, err)
 	require.True(t, result.matched)
 	assert.Equal(t, first.Item.ID, result.accepted.ID)
@@ -179,7 +179,7 @@ func TestResolveSteerUncertainPreventsAdvanceAutoResume(t *testing.T) {
 		if item.ID == "h1" {
 			matched, rerr := f.manager.ResolveSteer(t.Context(), "agent-1", agent.SteerResolution{
 				InputID: "e0", AttemptID: firstAttempt, Outcome: agent.SteerOutcomeUncertain,
-			}, "")
+			})
 			require.NoError(t, rerr)
 			require.True(t, matched)
 		}

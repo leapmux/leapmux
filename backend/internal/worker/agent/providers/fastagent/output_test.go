@@ -166,12 +166,14 @@ func (scope *rootFailOnceScope) CaptureTranscript(content agent.MessageContent, 
 func TestFastagentRootCaptureFailureRetainsRetryOwnership(t *testing.T) {
 	a, sink := newFastagentRootSubject(t)
 	root := openRootFixture(t, a)
-	root.group.scope = &rootFailOnceScope{TranscriptScope: root.group.scope}
+	realScope, err := root.group.delegate.TranscriptScopeFor(root.group.anchor)
+	require.NoError(t, err)
+	root.group.scope = &rootFailOnceScope{TranscriptScope: realScope}
 	appendRootFixture(t, root, `{"live":"first"}`)
 	appendRootFixture(t, root, `{"live":"second"}`)
 	finishRootFixture(t, a, root)
 	require.True(t, sink.OutputQueue().HasPending())
-	err := a.Sink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"live":"later healthy row"}`)}, agent.SpanInfo{})
+	err = a.Sink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"live":"later healthy row"}`)}, agent.SpanInfo{})
 	require.NoError(t, err, "a retryable capture must not strand an unready queue position")
 	rows := sink.Messages()
 	require.Len(t, rows, 3)
@@ -407,11 +409,11 @@ func TestFastagentNormalTurnPreservesOpenSpanAcrossTurnsAndSyncsRootSink(t *test
 	pos1.Complete()
 	finishRootFixture(t, a, root1)
 
-	// Open span must be mirrored onto the root sink and kept in a.openRootSpans across normal end_turn.
+	// Open span must commit onto the root sink's live tracker and survive normal end_turn.
 	assert.Contains(t, sink.OpenSpans(), agenttest.SpanOpen{SpanID: "bg-1"})
 	assert.Equal(t, "execute", sink.GetSpanType("bg-1"))
 
-	// Turn 2 seeds its scope from a.openRootSpans so Turn 2 messages see bg-1 open,
+	// Turn 2 seeds its scope from the live tracker so Turn 2 messages see bg-1 open,
 	// and closing bg-1 inside Turn 2 also closes it on the root sink.
 	root2 := openRootFixture(t, a)
 	pos2 := root2.Reserve()
@@ -433,6 +435,14 @@ func TestFastagentNormalTurnPreservesOpenSpanAcrossTurnsAndSyncsRootSink(t *test
 	assert.Contains(t, sink.ClosedSpans(), "bg-1")
 }
 
+func probeFastagentOpenSpans(t *testing.T, a *Agent, sink *agenttest.Sink) []agenttest.SpanOpen {
+	t.Helper()
+	require.NoError(t, a.Sink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"probe":true}`)}, agent.SpanInfo{}))
+	rows := sink.Messages()
+	require.NotEmpty(t, rows)
+	return rows[len(rows)-1].SpansOpenAtPersist
+}
+
 func countClosedSpan(closed []string, spanID string) int {
 	n := 0
 	for _, id := range closed {
@@ -444,7 +454,7 @@ func countClosedSpan(closed []string, spanID string) int {
 }
 
 func TestFastagentInterruptedAndDiscardedTurnResetSpans(t *testing.T) {
-	t.Run("interrupted turn clears mirrored spans without clobbering still-open tools", func(t *testing.T) {
+	t.Run("interrupted turn keeps live spans accurate without clobbering still-open tools", func(t *testing.T) {
 		a, sink := newFastagentRootSubject(t)
 		root1 := openRootFixture(t, a)
 		a.HandleToolCallForTest(json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"bg-1","kind":"execute","title":"Run"}`))
@@ -457,13 +467,12 @@ func TestFastagentInterruptedAndDiscardedTurnResetSpans(t *testing.T) {
 		require.Contains(t, sink.OpenSpans(), agenttest.SpanOpen{SpanID: "bg-1"})
 		require.Contains(t, sink.OpenSpans(), agenttest.SpanOpen{SpanID: "bg-live"})
 
-		// Drain only bg-1 from toolUpdateState while keeping bg-live open, then
-		// record closed-span counts BEFORE root2.Finish so we verify root2's EOF
-		// cleanup closes bg-1 on sink without touching bg-live.
+		// Off-turn completion closes bg-1 immediately on sink while keeping bg-live open.
 		a.HandleToolCallUpdateForTest(json.RawMessage(`{"sessionUpdate":"tool_call_update","toolCallId":"bg-1","status":"cancelled"}`))
 		require.False(t, a.HasOpenRootTool("bg-1"))
 		require.True(t, a.HasOpenRootTool("bg-live"))
 		bg1ClosedBefore := countClosedSpan(sink.ClosedSpans(), "bg-1")
+		require.Equal(t, 1, bg1ClosedBefore, "off-turn closing row must close bg-1 once on sink")
 		liveClosedBefore := countClosedSpan(sink.ClosedSpans(), "bg-live")
 
 		root2 := openRootFixture(t, a)
@@ -473,20 +482,17 @@ func TestFastagentInterruptedAndDiscardedTurnResetSpans(t *testing.T) {
 		require.NoError(t, root2.Finish(acp.RootTranscriptCompletion{Reason: acp.RootTranscriptPromptEnded, Completion: agent.MessageCompletionInterrupted}))
 		a.rootArchiveWG.Wait()
 
-		a.rootMu.Lock()
-		remaining := append([]fastagentOpenSpan(nil), a.openRootSpans...)
-		a.rootMu.Unlock()
-		require.Len(t, remaining, 1, "interrupted turn must preserve still-open tool bg-live in openRootSpans")
-		assert.Equal(t, "bg-live", remaining[0].spanID)
-		assert.Equal(t, bg1ClosedBefore+1, countClosedSpan(sink.ClosedSpans(), "bg-1"),
-			"interrupted EOF cleanup must close drained mirrored span bg-1 on sink")
+		assert.Equal(t, []agenttest.SpanOpen{{SpanID: "bg-live"}}, probeFastagentOpenSpans(t, a, sink),
+			"interrupted turn must keep still-open tool bg-live active on live tracker")
+		assert.Equal(t, bg1ClosedBefore, countClosedSpan(sink.ClosedSpans(), "bg-1"),
+			"interrupted EOF must not double-close already-closed bg-1")
 		assert.Equal(t, liveClosedBefore, countClosedSpan(sink.ClosedSpans(), "bg-live"),
-			"interrupted EOF cleanup must not close still-open tool bg-live on sink")
+			"interrupted EOF must not close still-open tool bg-live on sink")
 		assert.NotContains(t, sink.TurnLifecycle(), "reset_spans",
-			"interrupted EOF cleanup must not call unconditional ResetSpans on sink")
+			"interrupted EOF must not call unconditional ResetSpans on sink")
 	})
 
-	t.Run("discarded turn clears drained openRootSpans while preserving still-open tools", func(t *testing.T) {
+	t.Run("discarded turn keeps live spans accurate while preserving still-open tools", func(t *testing.T) {
 		a, sink := newFastagentRootSubject(t)
 		root1 := openRootFixture(t, a)
 		a.HandleToolCallForTest(json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"bg-2","kind":"execute","title":"Run"}`))
@@ -501,6 +507,7 @@ func TestFastagentInterruptedAndDiscardedTurnResetSpans(t *testing.T) {
 		require.False(t, a.HasOpenRootTool("bg-2"))
 		require.True(t, a.HasOpenRootTool("bg-keep"))
 		bg2ClosedBefore := countClosedSpan(sink.ClosedSpans(), "bg-2")
+		require.Equal(t, 1, bg2ClosedBefore)
 		keepClosedBefore := countClosedSpan(sink.ClosedSpans(), "bg-keep")
 
 		root2 := openRootFixture(t, a)
@@ -508,18 +515,15 @@ func TestFastagentInterruptedAndDiscardedTurnResetSpans(t *testing.T) {
 		require.NoError(t, root2.Finish(acp.RootTranscriptCompletion{Reason: acp.RootTranscriptPromptEnded, Completion: agent.MessageCompletionComplete, Discard: true}))
 		a.rootArchiveWG.Wait()
 
-		a.rootMu.Lock()
-		remaining := append([]fastagentOpenSpan(nil), a.openRootSpans...)
-		a.rootMu.Unlock()
-		require.Len(t, remaining, 1, "discarded turn must preserve still-open tool bg-keep in openRootSpans")
-		assert.Equal(t, "bg-keep", remaining[0].spanID)
-		assert.Equal(t, bg2ClosedBefore+1, countClosedSpan(sink.ClosedSpans(), "bg-2"),
-			"discarded turn must close drained mirrored span bg-2 on sink")
+		assert.Equal(t, []agenttest.SpanOpen{{SpanID: "bg-keep"}}, probeFastagentOpenSpans(t, a, sink),
+			"discarded turn must preserve still-open tool bg-keep on live tracker")
+		assert.Equal(t, bg2ClosedBefore, countClosedSpan(sink.ClosedSpans(), "bg-2"),
+			"discarded turn must not double-close already-closed bg-2")
 		assert.Equal(t, keepClosedBefore, countClosedSpan(sink.ClosedSpans(), "bg-keep"),
 			"discarded turn must not close still-open tool bg-keep on sink")
 	})
 
-	t.Run("clearProviderState clears openRootSpans and resets spans", func(t *testing.T) {
+	t.Run("clearProviderState resets live spans", func(t *testing.T) {
 		a, sink := newFastagentRootSubject(t)
 		root1 := openRootFixture(t, a)
 		a.HandleToolCallForTest(json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"bg-3","kind":"execute","title":"Run"}`))
@@ -529,11 +533,8 @@ func TestFastagentInterruptedAndDiscardedTurnResetSpans(t *testing.T) {
 		finishRootFixture(t, a, root1)
 
 		a.clearProviderState()
-		a.rootMu.Lock()
-		remaining := len(a.openRootSpans)
-		a.rootMu.Unlock()
-		assert.Zero(t, remaining)
 		assert.Contains(t, sink.TurnLifecycle(), "reset_spans")
+		assert.Empty(t, probeFastagentOpenSpans(t, a, sink))
 	})
 
 	t.Run("interrupted turn preserves surviving tool opened during the turn", func(t *testing.T) {
@@ -545,12 +546,6 @@ func TestFastagentInterruptedAndDiscardedTurnResetSpans(t *testing.T) {
 		pos1.Complete()
 		require.NoError(t, root1.Finish(acp.RootTranscriptCompletion{Reason: acp.RootTranscriptPromptEnded, Completion: agent.MessageCompletionInterrupted}))
 		a.rootArchiveWG.Wait()
-
-		a.rootMu.Lock()
-		remaining := append([]fastagentOpenSpan(nil), a.openRootSpans...)
-		a.rootMu.Unlock()
-		require.Len(t, remaining, 1)
-		assert.Equal(t, "bg-int", remaining[0].spanID)
 
 		root2 := openRootFixture(t, a)
 		pos2 := root2.Reserve()
@@ -570,7 +565,7 @@ func TestFastagentInterruptedAndDiscardedTurnResetSpans(t *testing.T) {
 	})
 }
 
-func TestFastagentTurn2SeedingPrunesStaleOpenRootSpans(t *testing.T) {
+func TestFastagentTurn2SeedingDropsOffTurnClosedSpan(t *testing.T) {
 	a, sink := newFastagentRootSubject(t)
 	root1 := openRootFixture(t, a)
 	a.HandleToolCallForTest(json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"bg-stale","kind":"execute","title":"Run"}`))
@@ -579,7 +574,7 @@ func TestFastagentTurn2SeedingPrunesStaleOpenRootSpans(t *testing.T) {
 	pos1.Complete()
 	finishRootFixture(t, a, root1)
 
-	// Tool completes off-turn between Turn 1 and Turn 2 without touching a.openRootSpans.
+	// Tool completes off-turn between Turn 1 and Turn 2, closing bg-stale on the live tracker.
 	a.HandleToolCallUpdateForTest(json.RawMessage(`{"sessionUpdate":"tool_call_update","toolCallId":"bg-stale","status":"completed"}`))
 	require.False(t, a.HasOpenRootTool("bg-stale"))
 
@@ -598,10 +593,7 @@ func TestFastagentTurn2SeedingPrunesStaleOpenRootSpans(t *testing.T) {
 	}
 	require.NotEmpty(t, turn2Msg.Content)
 	assert.Empty(t, turn2Msg.SpansOpenAtPersist, "Turn 2 scope must not seed a tool that already closed off-turn")
-	a.rootMu.Lock()
-	remaining := len(a.openRootSpans)
-	a.rootMu.Unlock()
-	assert.Zero(t, remaining)
+	assert.Equal(t, []string{"bg-stale"}, sink.ClosedSpans())
 }
 
 func TestFastagentNormalTurnsDoNotDuplicateDelegateOpenSpans(t *testing.T) {
@@ -622,17 +614,8 @@ func TestFastagentNormalTurnsDoNotDuplicateDelegateOpenSpans(t *testing.T) {
 	finishRootFixture(t, a, root2)
 
 	// Persist directly through the root sink to inspect active spans on delegate.
-	require.NoError(t, a.Sink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"direct":"probe"}`)}, agent.SpanInfo{}))
-	var probe agenttest.Message
-	for _, msg := range sink.Messages() {
-		if strings.Contains(string(msg.Content), `"direct":"probe"`) {
-			probe = msg
-			break
-		}
-	}
-	require.NotEmpty(t, probe.Content)
-	assert.Len(t, probe.SpansOpenAtPersist, 1, "delegate must keep exactly one active span across multiple normal turns")
-	assert.Equal(t, "bg-once", probe.SpansOpenAtPersist[0].SpanID)
+	assert.Equal(t, []agenttest.SpanOpen{{SpanID: "bg-once"}}, probeFastagentOpenSpans(t, a, sink),
+		"delegate must keep exactly one active span across multiple normal turns")
 }
 
 func TestFastagentAsyncStreamEOFAfterClearProviderStateDoesNotMutateNewSession(t *testing.T) {
@@ -654,34 +637,24 @@ func TestFastagentAsyncStreamEOFAfterClearProviderStateDoesNotMutateNewSession(t
 	sink.AdoptNativeSession("session-2")
 	require.NoError(t, a.initializeRootArchive(false))
 	a.HandleToolCallForTest(json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"bg-new","kind":"execute","title":"New"}`))
-	a.rootMu.Lock()
-	a.openRootSpans = []fastagentOpenSpan{{spanID: "bg-new", spanType: "execute"}}
-	a.rootMu.Unlock()
 	closedBefore := len(sink.ClosedSpans())
 
 	gate.Discard()
 	a.rootArchiveWG.Wait()
 	require.NoError(t, sink.OutputQueue().Flush())
 
-	a.rootMu.Lock()
-	remaining := append([]fastagentOpenSpan(nil), a.openRootSpans...)
-	a.rootMu.Unlock()
-	require.Len(t, remaining, 1, "stale async EOF must not overwrite the new session's openRootSpans")
-	assert.Equal(t, "bg-new", remaining[0].spanID)
+	assert.Equal(t, []agenttest.SpanOpen{{SpanID: "bg-new"}}, probeFastagentOpenSpans(t, a, sink),
+		"stale async EOF must not overwrite the new session's live spans")
 	assert.Equal(t, closedBefore, len(sink.ClosedSpans()), "stale async EOF must not close spans on delegate after clearProviderState")
 	assert.Equal(t, []agenttest.SpanOpen{{SpanID: "bg-new"}}, sink.OpenSpans(), "stale async EOF must not open spans on delegate after clearProviderState")
 }
 
-func TestFastagentIdleInterruptClearsOpenRootSpansWithoutIncompleteTools(t *testing.T) {
-	a, _ := newFastagentRootSubject(t)
-	a.rootMu.Lock()
-	a.openRootSpans = []fastagentOpenSpan{{spanID: "bg-lingering", spanType: "execute"}}
-	a.rootMu.Unlock()
+func TestFastagentIdleInterruptClearsLingeringLiveSpansWithoutIncompleteTools(t *testing.T) {
+	a, sink := newFastagentRootSubject(t)
+	sink.OpenSpan("bg-lingering", "")
 
 	require.NoError(t, a.Interrupt(agent.StopContext{}))
 
-	a.rootMu.Lock()
-	remaining := len(a.openRootSpans)
-	a.rootMu.Unlock()
-	assert.Zero(t, remaining, "idle Interrupt must clear openRootSpans even when no incompleteTools are open")
+	assert.Contains(t, sink.TurnLifecycle(), "reset_spans")
+	assert.Empty(t, probeFastagentOpenSpans(t, a, sink), "idle Interrupt must reset lingering live spans even when no incompleteTools are open")
 }

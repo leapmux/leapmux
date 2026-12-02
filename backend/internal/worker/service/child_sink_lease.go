@@ -112,9 +112,13 @@ func (s *agentOutputSink) acquireChildSink(childAgentID string) (agent.ChildSink
 			}
 			owner := *frozen.owner
 			owner.sessionID = content.AgentSessionID
+			if content.AuthorityOnly {
+				owner.captureMode = captureFrozen
+				content.Publication = &transcriptPublication{owner: &owner}
+				return content
+			}
 			capturedOwner := owner.withSpanSnapshot(frozen.tracker, span)
-			capturedOwner.precomputedSpans = true
-			capturedOwner.frozen = true
+			capturedOwner.captureMode = captureFrozen
 			content.Publication = &transcriptPublication{owner: capturedOwner}
 			return content
 		},

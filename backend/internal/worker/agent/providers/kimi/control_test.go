@@ -867,8 +867,14 @@ func TestKimiControlRequestPropagatesExactSpanID(t *testing.T) {
 		// Concurrent OutputQueue flush publishing apr_race while refreshExactControls updates spanID under dispatchMu.
 		started := make(chan struct{})
 		done := make(chan struct{})
+		var stopOnce sync.Once
+		stopRefresh := func() { stopOnce.Do(func() { close(done) }) }
 		var wg sync.WaitGroup
 		wg.Add(1)
+		defer func() {
+			stopRefresh()
+			wg.Wait()
+		}()
 		go func() {
 			defer wg.Done()
 			close(started)
@@ -894,22 +900,95 @@ func TestKimiControlRequestPropagatesExactSpanID(t *testing.T) {
 			require.NoError(t, agent.FlushPendingOutput(rig.agent.sink))
 			runtime.Gosched()
 		}
-		close(done)
+		stopRefresh()
 		wg.Wait()
 		awaitKimiTestOutput(t, rig.agent.sink)
 
-		wantUniqueKey := kimiConversationRecordView{
-			record: contracts.KimiConversationRecord{
-				Type:      contracts.KimiConversationRecordKindItem,
-				SessionID: rig.sessionID(),
-				AgentID:   kimiMainAgentID,
-				TurnID:    "t1",
-				Role:      contracts.KimiConversationRecordRoleRequest,
-			},
-			item: &kimiConversationItem{ItemID: "unique_t1"},
-		}.key()
+		wantUniqueKey := kimiToolRequestSpanID(rig.sessionID(), kimiMainAgentID, "t1", "unique_t1")
 		published = rig.sink.PublishedControls()
 		require.Len(t, published, 3)
 		assert.Equal(t, wantUniqueKey, published[2].SpanID)
+	})
+}
+
+func TestDeepReviewKimiRegressions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("refreshExactControls republishes late-resolved SpanID for already published control", func(t *testing.T) {
+		t.Parallel()
+		rig := newKimiConversationRig(t)
+		rig.startPublicTurn(t, kimiMainAgentID, "t-late", 0)
+		awaitKimiTestOutput(t, rig.agent.sink)
+
+		// Approval arrives BEFORE the tool call appears in the conversation document, so initial SpanID is empty.
+		lateEv := approvalEvent("apr_late", map[string]any{"kind": "command", "command": "pwd"})
+		lateEv["session_id"] = rig.sessionID()
+		lateEv["tool_call_id"] = "call_late"
+		rawLate, err := json.Marshal(lateEv)
+		require.NoError(t, err)
+		rig.agent.dispatchMu.Lock()
+		rig.agent.handleInteraction(rawLate)
+		rig.agent.finishDispatch()
+		awaitKimiTestOutput(t, rig.agent.sink)
+
+		published := rig.sink.PublishedControls()
+		require.Len(t, published, 1)
+		assert.Empty(t, published[0].SpanID)
+
+		// Now the tool call arrives in the conversation document; refreshExactControls must update the published SpanID.
+		rig.conversationFrame(t, `{"type":"item.started","turn_id":"t-late","item":{"type":"tool_call","item_id":"call_late","step_index":1,"name":"Shell","status":"running","stage":"executing","created_at":"2026-11-18T00:00:00Z","started_at":"2026-11-18T00:00:00Z","input":{}}}`)
+		awaitKimiTestOutput(t, rig.agent.sink)
+
+		wantSpanID := kimiConversationRecordView{
+			record: contracts.KimiConversationRecord{
+				Type: contracts.KimiConversationRecordKindItem, SessionID: rig.sessionID(), AgentID: kimiMainAgentID,
+				TurnID: "t-late", Role: contracts.KimiConversationRecordRoleRequest,
+			},
+			item: &kimiConversationItem{ItemID: "call_late"},
+		}.key()
+		published = rig.sink.PublishedControls()
+		require.GreaterOrEqual(t, len(published), 2, "late-resolved SpanID must trigger control re-publication")
+		assert.Equal(t, wantSpanID, published[len(published)-1].SpanID)
+	})
+
+	t.Run("kimiLeasedChildServices routes PersistWorkerNotification through capture", func(t *testing.T) {
+		t.Parallel()
+		raw := &agenttest.Sink{}
+		var captured atomic.Int32
+		leased := &kimiLeasedChildServices{
+			ProviderServices: agent.NewProviderServices(raw),
+			capture: func(content agent.MessageContent, span agent.SpanInfo) agent.MessageContent {
+				captured.Add(1)
+				return raw.CaptureMessage(content, span)
+			},
+		}
+		_, err := leased.PersistWorkerNotification(agent.MessageContent{Original: []byte(`{"type":"notice"}`)})
+		require.NoError(t, err)
+		assert.Equal(t, int32(1), captured.Load(), "PersistWorkerNotification must capture through child lease")
+	})
+
+	t.Run("Kimi live span update does not retry failed head write on OutputQueue", func(t *testing.T) {
+		t.Parallel()
+		rig := newKimiConversationRig(t)
+		rig.startPublicTurn(t, kimiMainAgentID, "t-q", 0)
+		awaitKimiTestOutput(t, rig.agent.sink)
+
+		queue := agent.OutputQueueFor(rig.agent.sink)
+		require.NotNil(t, queue)
+		var headCalls atomic.Int32
+		queue.Append(agent.OutputWrite{
+			Label: "failing head",
+			Run: func() error {
+				headCalls.Add(1)
+				return assert.AnError
+			},
+		})
+		require.ErrorIs(t, queue.Flush(), assert.AnError)
+		require.Equal(t, int32(1), headCalls.Load())
+		headCalls.Store(0)
+
+		rig.conversationFrame(t, `{"type":"item.started","turn_id":"t-q","item":{"type":"tool_call","item_id":"call_q","step_index":1,"name":"Shell","status":"running","stage":"executing","created_at":"2026-11-18T00:00:00Z","started_at":"2026-11-18T00:00:00Z","input":{}}}`)
+		// batch.Prepare flushes once to retain the item; commitConversationBatchState must NOT trigger a second flush.
+		assert.Equal(t, int32(1), headCalls.Load(), "Kimi live span update must not flush/retry a failed head write")
 	})
 }

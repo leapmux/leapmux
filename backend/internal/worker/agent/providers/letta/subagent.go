@@ -154,9 +154,9 @@ func (a *Agent) observeChild(native lettaNativeChild) {
 		if title == "" {
 			title = "Subagent"
 		}
-		spawnSpanID := "letta-child-" + native.ID
-		if native.ToolCallID != "" {
-			spawnSpanID = "letta-tool-" + native.ToolCallID
+		spawnSpanID := lettaToolSpanID(native.ToolCallID)
+		if spawnSpanID == "" {
+			spawnSpanID = "letta-child-" + native.ID
 		}
 		agentID, err := a.sink.EnsureChildAgent(agent.ChildAgentSpec{
 			RegistryRole: bgtask.RoleChildTask,

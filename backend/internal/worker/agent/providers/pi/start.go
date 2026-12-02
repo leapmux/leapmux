@@ -224,10 +224,13 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	}
 
 	a.Mu.Lock()
-	sessionHandle := a.sessionHandleLocked()
+	sessionID, sessionFile := a.sessionIdentityLocked(), a.sessionFile
 	a.Mu.Unlock()
-	sink.UpdateSessionID(sessionHandle)
-	sink.BroadcastStatusActive(sessionHandle)
+	sink.UpdateSessionID(sessionID)
+	if sessionFile != "" {
+		sink.UpdateSessionHandle(sessionFile)
+	}
+	sink.BroadcastStatusActive(sessionID)
 	// Best-effort: hydrate cost/context for resumed Pi sessions immediately
 	// on a goroutine so startup readiness is not gated on a usage RPC.
 	// Failures are non-fatal; message_end / agent_end keep updating usage.

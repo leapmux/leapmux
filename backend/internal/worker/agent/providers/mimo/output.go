@@ -1391,11 +1391,6 @@ func (a *Agent) openToolCall(sink agent.ProviderServices, part mimoPart, raw []b
 	if agent.OutputRetained(err) {
 		return nil
 	}
-	if !spawns {
-		// The helper opens the span even when the writer refuses the row.
-		// Close this unowned span before another destination can accept it.
-		sink.CloseSpan(part.ID)
-	}
 	return err
 }
 
@@ -1444,7 +1439,6 @@ func (a *Agent) closeToolCall(sink agent.ProviderServices, part mimoPart, raw []
 	}
 	a.ClearCumulativeOutput(part.ID)
 	sink.ReportProgress(agent.CompleteOutputProgress(part.ID))
-	sink.CloseSpan(part.ID)
 	return nil
 }
 

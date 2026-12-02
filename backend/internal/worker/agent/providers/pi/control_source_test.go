@@ -106,7 +106,7 @@ func TestPiControlSourceRejectsAmbiguousAndChangedTools(t *testing.T) {
 			case "changed arguments":
 				a.toolStates["mcp"].Args = json.RawMessage(`{"different":true}`)
 			}
-			seq, spanID := a.piControlSourceSeq(nil)
+			seq, spanID := a.piControlSource(nil)
 			assert.Zero(t, seq)
 			if change == "changed arguments" {
 				assert.Equal(t, "mcp", spanID)
@@ -133,7 +133,7 @@ func TestPiControlSourceReturnsSpanIDForUniqueAndEmptyForAmbiguous(t *testing.T)
 		sink := &agenttest.ControlSink{}
 		a := newPiAgentWithSink(agent.NewProviderServices(sink))
 		handlePiOutput(a, providerkit.ParseLine([]byte(`{"type":"tool_execution_start","toolCallId":"pi-1","toolName":"bash","args":{"cmd":"ls"}}`)))
-		seq, spanID := a.piControlSourceSeq(nil)
+		seq, spanID := a.piControlSource(nil)
 		assert.Equal(t, int64(1), seq)
 		assert.Equal(t, "pi-1", spanID)
 
@@ -149,7 +149,7 @@ func TestPiControlSourceReturnsSpanIDForUniqueAndEmptyForAmbiguous(t *testing.T)
 		sink := piNilToolRequestSink{ControlSink: &agenttest.ControlSink{}}
 		a := newPiAgentWithSink(agent.NewProviderServices(sink))
 		handlePiOutput(a, providerkit.ParseLine([]byte(`{"type":"tool_execution_start","toolCallId":"pi-1","toolName":"bash","args":{"cmd":"ls"}}`)))
-		seq, spanID := a.piControlSourceSeq(nil)
+		seq, spanID := a.piControlSource(nil)
 		assert.Zero(t, seq)
 		assert.Equal(t, "pi-1", spanID)
 	})
@@ -160,7 +160,7 @@ func TestPiControlSourceReturnsSpanIDForUniqueAndEmptyForAmbiguous(t *testing.T)
 		a := newPiAgentWithSink(agent.NewProviderServices(sink))
 		handlePiOutput(a, providerkit.ParseLine([]byte(`{"type":"tool_execution_start","toolCallId":"pi-1","toolName":"bash","args":{}}`)))
 		handlePiOutput(a, providerkit.ParseLine([]byte(`{"type":"tool_execution_start","toolCallId":"pi-2","toolName":"read","args":{}}`)))
-		seq, spanID := a.piControlSourceSeq(nil)
+		seq, spanID := a.piControlSource(nil)
 		assert.Zero(t, seq)
 		assert.Empty(t, spanID)
 	})

@@ -442,6 +442,13 @@ func (a *Agent) appendModelText(target agent.ProviderServices, subagentID string
 	target.ReportProgress(agent.ModelTextProgress(scope, text))
 }
 
+func lettaToolSpanID(toolCallID string) string {
+	if toolCallID == "" {
+		return ""
+	}
+	return "letta-tool-" + toolCallID
+}
+
 // onToolStart opens a tool span.
 func (a *Agent) onToolStart(payload []byte, delta *lettaDelta, target agent.ProviderServices, subagentID string) {
 	if delta.ToolCallID == "" || delta.ToolName == "" {
@@ -449,7 +456,7 @@ func (a *Agent) onToolStart(payload []byte, delta *lettaDelta, target agent.Prov
 	}
 	a.retryForTarget(subagentID).Resolve(target)
 	a.flushGenerationFor(subagentID, agent.MessageCompletionComplete)
-	spanID := "letta-tool-" + delta.ToolCallID
+	spanID := lettaToolSpanID(delta.ToolCallID)
 	toolKey := lettaToolKey(subagentID, delta.ToolCallID)
 	a.Mu.Lock()
 	a.closedSpans.Reopen(toolKey)
@@ -473,14 +480,14 @@ func (a *Agent) onToolStart(payload []byte, delta *lettaDelta, target agent.Prov
 		}
 		a.turnToolCallIDs[delta.ToolCallID] = struct{}{}
 	}
+	convID := a.conversationID
 	a.Mu.Unlock()
 	if previous != nil && previous.runID != delta.RunID {
 		target.ReportProgress(agent.ResetOutputProgress(spanID))
 	}
-	color := target.ReserveSpanColor(spanID, "")
-	a.persistRowTo(target, payload, agent.SpanInfo{SpanID: spanID, SpanType: delta.ToolName, SpanColor: color, Opening: true})
-	target.SetSpanType(spanID, delta.ToolName)
-	target.OpenSpan(spanID, "")
+	if err := providerkit.OpenToolSpan(target, agent.MessageContent{Original: payload, AgentSessionID: convID}, spanID, delta.ToolName, false); err != nil {
+		slog.Error("letta: persist message failed", "agent_id", a.AgentID(), "error", err)
+	}
 }
 
 // onToolReturn stores native progress or an actual result.
@@ -490,7 +497,7 @@ func (a *Agent) onToolReturn(payload []byte, delta *lettaDelta, target agent.Pro
 		return
 	}
 	_, present, valid := lettaReturnedData(delta)
-	spanID := "letta-tool-" + delta.ToolCallID
+	spanID := lettaToolSpanID(delta.ToolCallID)
 	toolKey := lettaToolKey(subagentID, delta.ToolCallID)
 	a.Mu.Lock()
 	if delta.ToolCallID != "" && a.closedSpans.WasClosed(toolKey) {
@@ -513,7 +520,6 @@ func (a *Agent) onToolReturn(payload []byte, delta *lettaDelta, target agent.Pro
 	}
 	target.ReportProgress(agent.CompleteOutputProgress(spanID))
 	a.persistRowTo(target, payload, agent.SpanInfo{SpanID: spanID, Closing: true})
-	target.CloseSpan(spanID)
 	// A subagent runs headless, so no client answers its questions.
 	if subagentID == "" {
 		a.postQuestionRequest(tool, delta)

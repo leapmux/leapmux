@@ -180,6 +180,34 @@ func (svc *Service) queueChildRouteRow(childAgentID string) (db.AgentBackgroundT
 	return row, nil
 }
 
+func (a *agentInputQueueAdapter) PrepareContext(item inputqueue.DispatchItem) error {
+	if item.Kind != leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION || !item.PrepareContext {
+		return nil
+	}
+	svc := a.svc
+	dbAgent, err := svc.queueAgentRow(item.AgentID)
+	if err != nil {
+		return err
+	}
+	resolvedInput, err := svc.resolveControlInput(item, dbAgent)
+	if err != nil {
+		return classifyQueueDeliveryError(err)
+	}
+	if svc.agentStartupFailed(&dbAgent) {
+		return errAgentStartupFailed
+	}
+	if _, err := svc.Agents.Registry().NormalizeAttachments(dbAgent.AgentProvider, providerAttachments(item.Attachments)); err != nil {
+		return err
+	}
+	if dbAgent.ParentAgentID.Valid {
+		return fmt.Errorf("subagent accepts only messages")
+	}
+	if err := svc.prepareApprovedPlanContext(item, &resolvedInput); err != nil {
+		return classifyQueueDeliveryError(err)
+	}
+	return nil
+}
+
 func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqueue.DispatchResult, error) {
 	svc := a.svc
 	dbAgent, err := svc.queueAgentRow(item.AgentID)
@@ -280,11 +308,6 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 		}
 		return inputqueue.DispatchResult{StartsTurn: true, TurnSteerable: a.SupportsSteering(item.AgentID), NativeReceipt: receipt}, nil
 	case leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION:
-		if item.PrepareContext {
-			if err := svc.prepareApprovedPlanContext(item, &resolvedInput); err != nil {
-				return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
-			}
-		}
 		if err := ensureRunning(); err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
@@ -297,13 +320,9 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 		if err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
-		planSpanLines := ""
-		if item.PrepareContext {
-			planSpanLines = "[]"
-		}
 		return inputqueue.DispatchResult{
-			StartsTurn: true, TurnSteerable: a.SupportsSteering(item.AgentID),
-			SpanLines:     planSpanLines,
+			StartsTurn:    true,
+			TurnSteerable: a.SupportsSteering(item.AgentID),
 			NativeReceipt: receipt,
 		}, nil
 	default:

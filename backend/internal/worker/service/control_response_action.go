@@ -52,7 +52,7 @@ func (svc *Service) executeControlResponse(agentID string, currentAgent db.Agent
 	if err != nil {
 		return fmt.Errorf("read the provider session before sending a control response: %w", err)
 	}
-	if !svc.Output.matchesCurrentSessionHandle(agentID, latest.AgentSessionID, plan.requestMeta.AgentSessionID) || latest.AgentProvider != currentAgent.AgentProvider {
+	if latest.AgentSessionID != plan.requestMeta.AgentSessionID || latest.AgentProvider != currentAgent.AgentProvider {
 		return errors.New("the control request belongs to a different provider session")
 	}
 	currentOwnerID, err := svc.Queries.GetRootAgentID(bgCtx(), agentID)

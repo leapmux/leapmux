@@ -430,16 +430,21 @@ func (a *Agent) handleToolFinished(t *transcript, event hubEvent, call toolEvent
 func (a *Agent) closeToolRow(t *transcript, id, name string, row []byte, completion agent.MessageCompletion) {
 	sink := a.sinkFor(t)
 	sink.ReportProgress(agent.CompleteOutputProgress(id))
+	retained := false
 	if !a.IsDiscardingOutput() {
-		if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: row, Completion: completion}, agent.SpanInfo{
+		err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: row, Completion: completion}, agent.SpanInfo{
 			SpanID:   id,
 			SpanType: name,
 			Closing:  true,
-		}); err != nil {
+		})
+		if err != nil {
 			slog.Error("cline persist tool result", "agent_id", a.AgentID(), "tool", name, "error", err)
 		}
+		retained = agent.OutputRetained(err)
 	}
-	sink.CloseSpan(id)
+	if !retained {
+		sink.CloseSpan(id)
+	}
 }
 
 // closeOpenTools closes every call that transcript t still holds open, in the

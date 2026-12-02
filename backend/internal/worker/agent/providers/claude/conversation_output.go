@@ -711,8 +711,7 @@ func (a *Agent) persistClaudeClosingToolsInSequence(
 			if _, err := sequence.Persist(*item.prepared); err != nil {
 				return err
 			}
-		}
-		if spans != nil {
+		} else if spans != nil {
 			spans.CloseSpan(item.entry.SpanID)
 		}
 		if isCurrent() {
@@ -784,7 +783,7 @@ func (a *Agent) persistClaudeRootFrame(sequence agent.TranscriptSequence, frame 
 			a.persistClaudeHandbackResult(env)
 			a.detectPlanModeFromToolResult(env)
 		}
-		claudeCloseToolResultSpans(frame.spans, env, func(id string) {
+		claudeForEachToolResultID(env, func(id string) {
 			a.openTools.completeNative("", id)
 		})
 	case claudeMsgTypeResult:

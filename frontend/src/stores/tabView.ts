@@ -414,6 +414,7 @@ export function createTabView(opts: CreateTabViewOpts) {
           agentProvider: m.agentProvider,
           agentStatus: m.agentStatus,
           agentSessionId: m.agentSessionId,
+          resumeHandle: m.resumeHandle,
           optionValues: m.optionValues,
           optionGroups: m.optionGroups,
           startupError: m.startupError,

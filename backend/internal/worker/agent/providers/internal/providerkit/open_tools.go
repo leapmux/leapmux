@@ -183,10 +183,10 @@ func (l *ToolSpanLedger[T]) DrainMatching(match func(OpenToolEntry[T]) bool) []O
 	return drained
 }
 
-// CloseToolSpans persists each closing row built with ok == true, closes its
-// span when !entry.NoSpan, and completes its output progress. CloseSpan and
-// CompleteOutputProgress still run when build returns ok == false or when
-// PersistMessage returns an error.
+// CloseToolSpans persists each closing row built with ok == true (closing its
+// span atomically through SpanInfo.Closing when !entry.NoSpan), falls back to
+// CloseSpan when build returns ok == false or PersistMessage is not retained,
+// and completes output progress for every entry.
 func CloseToolSpans[T any](
 	sink ToolLifecycleServices,
 	entries []OpenToolEntry[T],
@@ -197,6 +197,7 @@ func CloseToolSpans[T any](
 		return
 	}
 	for _, entry := range entries {
+		retained := false
 		if build != nil {
 			if content, span, ok := build(entry); ok {
 				if span.SpanID == "" {
@@ -210,10 +211,10 @@ func CloseToolSpans[T any](
 				}
 				span.Closing = true
 				content.Completion = completion
-				_ = sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, span)
+				retained = agent.OutputRetained(sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, span))
 			}
 		}
-		if !entry.NoSpan {
+		if !entry.NoSpan && !retained {
 			sink.CloseSpan(entry.SpanID)
 		}
 		sink.ReportProgress(agent.CompleteOutputProgress(entry.SpanID))

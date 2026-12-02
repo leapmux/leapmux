@@ -110,11 +110,7 @@ func (a *Agent) onRequestPermission(env *droidEnvelope) {
 		a.respond(env.ID, cancel)
 		return
 	}
-	var spanID string
-	if toolUse.ToolUse.ID != "" {
-		spanID = "droid-tool-" + toolUse.ToolUse.ID
-	}
-	record := &droidPendingControl{requestID: requestID, rpcID: env.ID, spanID: spanID, payload: payload, cancelAnswer: cancel}
+	record := &droidPendingControl{requestID: requestID, rpcID: env.ID, spanID: droidToolSpanID(toolUse.ToolUse.ID), payload: payload, cancelAnswer: cancel}
 	a.Mu.Lock()
 	record.sessionID = a.sessionID
 	a.Mu.Unlock()
@@ -233,12 +229,8 @@ func (a *Agent) onAskUser(env *droidEnvelope) {
 	if target, ok := a.outputTargetFor(a.mainSessionID()); ok {
 		a.flushPendingToolCall(target, params.ToolCallID)
 	}
-	var spanID string
-	if params.ToolCallID != "" {
-		spanID = "droid-tool-" + params.ToolCallID
-	}
 	a.registerControl(&droidPendingControl{
-		requestID: requestID, rpcID: env.ID, spanID: spanID, payload: payload, root: true,
+		requestID: requestID, rpcID: env.ID, spanID: droidToolSpanID(params.ToolCallID), payload: payload, root: true,
 		nativeTurnID: a.droidReplyTurnForTools([]string{params.ToolCallID}), cancelAnswer: droidCancelledAskUser(),
 	})
 }

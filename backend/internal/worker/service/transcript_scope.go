@@ -13,7 +13,6 @@ type capturedTranscriptScope struct {
 	retainedLive bool
 }
 
-// TODO(https://github.com/leapmux/leapmux/issues/699): Seed live span geometry in TranscriptScopeFor so Fast-Agent and Kimi keep cross-turn colors without shadow open-span slices.
 func (sink *agentOutputSink) TranscriptScopeFor(captured agent.CapturedTranscript) (agent.TranscriptScope, error) {
 	writer, owner, err := sink.transcriptScopeAnchor(captured)
 	if err != nil {
@@ -22,7 +21,11 @@ func (sink *agentOutputSink) TranscriptScopeFor(captured agent.CapturedTranscrip
 	if owner.sessionID == "" {
 		return nil, errors.New("the captured transcript has an invalid native session")
 	}
-	return &capturedTranscriptScope{writer: writer, anchor: owner, tracker: &SpanTracker{}}, nil
+	tracker := &SpanTracker{}
+	if live := sink.currentSpanTracker(); live != nil && owner.ownsLiveSpans(live) {
+		tracker = live.Clone()
+	}
+	return &capturedTranscriptScope{writer: writer, anchor: owner, tracker: tracker}, nil
 }
 
 func (sink *agentOutputSink) HistoricalTranscriptScopeFor(captured agent.CapturedTranscript) (agent.TranscriptScope, error) {
@@ -35,8 +38,7 @@ func (sink *agentOutputSink) HistoricalTranscriptScopeFor(captured agent.Capture
 	}
 	var empty SpanTracker
 	historical := owner.withSpanSnapshot(&empty, agent.SpanInfo{})
-	historical.historical = true
-	historical.precomputedSpans = true
+	historical.captureMode = captureHistorical
 	owner.activity.mu.Lock()
 	historical.scope = &activityScope{publisher: owner.scope.publisher}
 	owner.activity.mu.Unlock()
@@ -72,7 +74,9 @@ func (scope *capturedTranscriptScope) CaptureTranscript(content agent.MessageCon
 	content = content.Clone()
 	content.AgentSessionID = scope.anchor.sessionID
 	capturedOwner := scope.anchor.withSpanSnapshot(scope.tracker, span)
-	capturedOwner.precomputedSpans = true
+	if capturedOwner.captureMode == captureLive {
+		capturedOwner.captureMode = capturePrecomputed
+	}
 	content.Publication = &transcriptPublication{owner: capturedOwner}
 	var captured agent.CapturedTranscript
 	if content.WriteReceipt != nil {
@@ -151,13 +155,18 @@ func (scope *capturedTranscriptScope) ResetSpans() {
 	}
 }
 func (scope *capturedTranscriptScope) SetSpanType(id, kind string) {
-	scope.tracker.SetSpanType(id, kind)
+	if scope.isCurrentLiveSink() || scope.canMutateRetiredTracker() {
+		scope.tracker.SetSpanType(id, kind)
+	}
 }
 func (scope *capturedTranscriptScope) GetSpanType(id string) string {
 	return scope.tracker.GetSpanType(id)
 }
 func (scope *capturedTranscriptScope) ReserveSpanColor(id, parent string) int32 {
-	return scope.tracker.ReserveSpanColor(id, parent)
+	if scope.isCurrentLiveSink() || scope.canMutateRetiredTracker() {
+		return scope.tracker.ReserveSpanColor(id, parent)
+	}
+	return 0
 }
 
 // TranscriptFrameSpans supplies geometry and effects for the captured lifetime.

@@ -55,6 +55,32 @@ func TestCodexRawExecPersistsCapturedNativeLifecycle(t *testing.T) {
 	assert.Equal(t, 1, a.TurnToolUses)
 }
 
+func TestCodexRawExecSpanSurvivesSameSessionActivityScopeRotation(t *testing.T) {
+	t.Parallel()
+	sink := &codexRawExecFailingSink{failures: 1, failResult: true}
+	a := newCodexAgentWithSink(agentapi.NewProviderServices(sink))
+	a.mainTurn.id = "raw-turn"
+	request, output := codexRawExecFrames(t)
+
+	// Let the opening request commit and open raw-exec-call while the closing output fails once
+	// and remains queued on OutputQueue, then rotate activity.scope within the same session.
+	handleCodexOutput(a, providerkit.ParseLine(request))
+	handleCodexOutput(a, providerkit.ParseLine(output))
+	require.Len(t, sink.Messages(), 1, "opening request must commit while closing output waits on retry")
+
+	sink.SetTurnState(agentapi.TurnState{Active: true}, 1)
+	queue := agentapi.OutputQueueFor(a.sink)
+	require.NotNil(t, queue)
+	require.NoError(t, queue.Flush())
+	require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agentapi.MessageContent{Original: []byte(`{"trailing":true}`)}, agentapi.SpanInfo{}))
+
+	messages := sink.Messages()
+	require.Len(t, messages, 3)
+	assert.Empty(t, messages[0].SpansOpenAtPersist, "opening request must not include its own span")
+	require.Equal(t, []agenttest.SpanOpen{{SpanID: "raw-exec-call"}}, messages[1].SpansOpenAtPersist, "closing output must see the opened span for connector_end after same-session scope rotation")
+	assert.Empty(t, messages[2].SpansOpenAtPersist, "closing output must close the span without leaking it into later rows")
+}
+
 func TestCodexRawExecSuppressesDuplicatesAndUnpairedOutputs(t *testing.T) {
 	t.Parallel()
 	sink := &agenttest.Sink{}

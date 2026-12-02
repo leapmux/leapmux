@@ -165,7 +165,7 @@ func (a *Agent) publishRegisteredDialog(pending *pendingDialog) {
 	}
 	a.Mu.Unlock()
 	a.dialogDeadlines.Arm(a.Clock(), head.ID, head.deadline(), func() { a.withdrawDialog(head.ID) })
-	sourceSeq, spanID := a.approvalSourceSeq(head)
+	sourceSeq, spanID := a.approvalSource(head)
 	err := a.sink.PublishControlRequest(agent.ControlRequest{
 		RequestID:      head.ID,
 		Payload:        pending.raw,
@@ -349,15 +349,17 @@ func (a *Agent) withdrawDialog(targetID string) {
 	a.sink.CancelControlRequest(targetID)
 }
 
-// approvalSourceSeq returns the transcript row of the tool call a tool approval
-// dialog asks about, or 0.
+// approvalSource returns the transcript row sequence and span ID of the tool
+// call a tool approval dialog asks about. It returns (0, callID) when the call
+// matches uniquely but ReadToolRequest fails or returns nil, and (0, "") when
+// absent or ambiguous.
 //
 // omp's approval dialog states the tool NAME in its title ("Allow tool: bash") and
 // no call id. omp sends it after the call's tool_execution_start, so the call is
 // one of the calls in progress: when exactly one call of that name runs, it is the
 // one, and the control request carries its row so the prompt can show the call's
 // arguments (approvalArgs). With two or more, no row is stated rather than a wrong one.
-func (a *Agent) approvalSourceSeq(head dialogHeader) (int64, string) {
+func (a *Agent) approvalSource(head dialogHeader) (int64, string) {
 	name := head.approvalTool()
 	if name == "" {
 		return 0, ""

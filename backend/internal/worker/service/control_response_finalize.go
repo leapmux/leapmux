@@ -90,6 +90,9 @@ func (svc *Service) finalizeControlResponse(ctx context.Context, answer db.Contr
 	}
 	var baseWrite *messageWrite
 	if plan.needsTranscriptRow() {
+		if answer.ReservedSeq <= 0 {
+			return fmt.Errorf("control response %q has a non-positive reserved sequence %d", answer.RequestID, answer.ReservedSeq)
+		}
 		prompt := controlRequestPrompt(svc.Queries, svc.Agents.Registry().Plugin(provider), agentID, plan.requestMeta.controlRequest())
 		content, err := controlResponseMessageContent(plan, prompt)
 		if err != nil {
@@ -104,7 +107,7 @@ func (svc *Service) finalizeControlResponse(ctx context.Context, answer db.Contr
 			agent.SpanInfo{},
 			0,
 			0,
-			"[]",
+			answer.SpanLines,
 		)
 		baseWrite = &prepared
 	}
@@ -134,26 +137,11 @@ func (svc *Service) finalizeControlResponse(ctx context.Context, answer db.Contr
 			return errControlResponseAlreadyFinalized
 		}
 		if baseWrite != nil {
-			prepared := *baseWrite
-			prepared.message = proto.CloneOf(baseWrite.message)
-			if answer.ReservedSeq > 0 {
-				spanLines := answer.SpanLines
-				if spanLines == "" {
-					spanLines = "[]"
-				}
-				prepared.params.SpanLines = spanLines
-				prepared.message.SpanLines = spanLines
-				seq, err = createMessageRowAtSeq(ctx, queries, prepared.params, answer.ReservedSeq)
-			} else {
-				spanLines := svc.Output.snapshotSpanLines(answer.AgentID, "")
-				prepared.params.SpanLines = spanLines
-				prepared.message.SpanLines = spanLines
-				seq, err = createMessageRow(ctx, queries, prepared.params)
-			}
+			seq, err = createMessageRowAtSeq(ctx, queries, baseWrite.params, answer.ReservedSeq)
 			if err != nil {
 				return err
 			}
-			write = &prepared
+			write = baseWrite
 		}
 		if !answer.NonBlocking {
 			return nil
@@ -260,7 +248,7 @@ func (svc *Service) recordControlResponsePlanMode(ctx context.Context, agentID s
 	if err != nil {
 		return err
 	}
-	if current.ClosedAt.Valid || current.AgentProvider != provider || !svc.Output.matchesCurrentSessionHandle(agentID, current.AgentSessionID, plan.requestMeta.AgentSessionID) {
+	if current.ClosedAt.Valid || current.AgentProvider != provider || current.AgentSessionID != plan.requestMeta.AgentSessionID {
 		return nil
 	}
 	plugin := svc.Agents.Registry().Plugin(provider)

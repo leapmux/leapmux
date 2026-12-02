@@ -43,6 +43,7 @@ func newPendingControl(payload json.RawMessage) *pendingControl {
 	if json.Unmarshal(payload, &stored) != nil {
 		return record
 	}
+	record.spanID = stored.Request.ToolUseID
 	identity, valid := agent.NewControlRequestIdentity(stored.WireID)
 	if valid {
 		record.wireID = identity.Native

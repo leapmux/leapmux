@@ -582,7 +582,6 @@ func (a *Agent) processAssistantBlocks(env *messageEnvelope, spans agent.SpanSer
 				if clonedRaw == nil {
 					clonedRaw = bytes.Clone(raw)
 				}
-				spans.OpenSpan(block.ID, parentSpanID)
 				a.openTools.open("", block.ID, block.Name, parentSpanID, sessionID, clonedRaw)
 			}
 		}
@@ -637,32 +636,15 @@ func (a *Agent) processAssistantBlocks(env *messageEnvelope, spans agent.SpanSer
 	}
 }
 
-// claudeSpanForEnvelope resolves which span a Claude envelope belongs to.
-//
-// An assistant envelope takes the FIRST tool_use block's id and tool name; a
-// user envelope takes the first tool_result's tool_use_id and looks its type up
-// through spanTypeFor, which is the tracker of whichever transcript the row
-// lands in. Every other envelope belongs to no span.
-func claudeSpanForEnvelope(msgType string, env *messageEnvelope, spanTypeFor func(string) string) (spanID, spanType string, closing bool) {
-	switch msgType {
-	case claudeMsgTypeAssistant:
-		for _, block := range env.ContentBlocks() {
-			if block.Type == "tool_use" && block.ID != "" {
-				return block.ID, block.Name, false
-			}
-		}
-	case claudeMsgTypeUser:
-		for _, block := range env.ContentBlocks() {
-			if block.Type == "tool_result" && block.ToolUseID != "" {
-				return block.ToolUseID, spanTypeFor(block.ToolUseID), true
-			}
-		}
-	}
-	return "", "", false
-}
-
 // claudeSpanInfoFor builds the SpanInfo a Claude envelope persists with, and
 // reserves the tool_use row's color against sink.
+//
+// An assistant envelope takes the FIRST tool_use block's id and tool name as
+// its primary span and collects any remaining distinct non-spawn tool_use
+// blocks in ExtraOpens. A user envelope takes the first tool_result's
+// tool_use_id (looking up its type in sink) as its primary closing span and
+// collects any remaining distinct tool_result ids in ExtraCloses. Every other
+// envelope belongs to no span.
 //
 // Reserving (not opening) is what makes the color available at persist time
 // while the span is still closed, so the tool_use row can carry the color its
@@ -675,78 +657,75 @@ func claudeSpanForEnvelope(msgType string, env *messageEnvelope, spanTypeFor fun
 //
 // Root and child transcript writes supply their own tracker and parent span ID.
 func claudeSpanInfoFor(sink agent.SpanServices, msgType string, env *messageEnvelope, parentSpanID string) agent.SpanInfo {
-	spanID, spanType, closing := claudeSpanForEnvelope(msgType, env, sink.GetSpanType)
-	spawns := spanID != "" && claudeToolSpawnsSubagent(spanType)
-	opening := msgType == claudeMsgTypeAssistant && spanID != "" && !spawns
-
-	var spanColor int32
-	if opening {
-		spanColor = sink.ReserveSpanColor(spanID, parentSpanID)
-	}
-	var extraOpens []agent.SpanOpen
-	var extraCloses []string
+	info := agent.SpanInfo{ParentSpanID: parentSpanID}
 	switch msgType {
 	case claudeMsgTypeAssistant:
-		seen := make(map[string]struct{})
-		if opening {
-			seen[spanID] = struct{}{}
-		}
+		var seen map[string]struct{}
 		for _, block := range env.ContentBlocks() {
-			if block.Type != "tool_use" || block.ID == "" || claudeToolSpawnsSubagent(block.Name) {
+			if block.Type != "tool_use" || block.ID == "" {
 				continue
 			}
-			if block.ID == spanID && !spawns {
+			spawns := claudeToolSpawnsSubagent(block.Name)
+			if info.SpanID == "" {
+				info.SpanID = block.ID
+				info.SpanType = block.Name
+				info.NoSpan = spawns
+				info.Opening = !spawns
+				if info.Opening {
+					info.SpanColor = sink.ReserveSpanColor(info.SpanID, parentSpanID)
+				}
 				continue
+			}
+			if spawns || (info.Opening && block.ID == info.SpanID) {
+				continue
+			}
+			if seen == nil {
+				seen = make(map[string]struct{})
 			}
 			if _, duplicate := seen[block.ID]; duplicate {
 				continue
 			}
 			seen[block.ID] = struct{}{}
-			extraOpens = append(extraOpens, agent.SpanOpen{
+			info.ExtraOpens = append(info.ExtraOpens, agent.SpanOpen{
 				SpanID:       block.ID,
 				ParentSpanID: parentSpanID,
 				SpanType:     block.Name,
 			})
 		}
 	case claudeMsgTypeUser:
-		seen := make(map[string]struct{})
-		if spanID != "" {
-			seen[spanID] = struct{}{}
-		}
+		var seen map[string]struct{}
 		for _, block := range env.ContentBlocks() {
-			if block.Type != "tool_result" || block.ToolUseID == "" || block.ToolUseID == spanID {
+			if block.Type != "tool_result" || block.ToolUseID == "" {
 				continue
+			}
+			if info.SpanID == "" {
+				info.SpanID = block.ToolUseID
+				info.SpanType = sink.GetSpanType(block.ToolUseID)
+				info.Closing = true
+				continue
+			}
+			if block.ToolUseID == info.SpanID {
+				continue
+			}
+			if seen == nil {
+				seen = make(map[string]struct{})
 			}
 			if _, duplicate := seen[block.ToolUseID]; duplicate {
 				continue
 			}
 			seen[block.ToolUseID] = struct{}{}
-			extraCloses = append(extraCloses, block.ToolUseID)
+			info.ExtraCloses = append(info.ExtraCloses, block.ToolUseID)
 		}
 	}
-	return agent.SpanInfo{
-		ParentSpanID: parentSpanID,
-		SpanID:       spanID,
-		SpanType:     spanType,
-		SpanColor:    spanColor,
-		Opening:      opening,
-		Closing:      closing,
-		NoSpan:       spawns,
-		ExtraOpens:   extraOpens,
-		ExtraCloses:  extraCloses,
-	}
+	return info
 }
 
-// claudeCloseToolResultSpans closes the span of EVERY tool_result in a user
-// envelope. One user message can carry parallel tool calls, so closing only the
-// first would leak the rest until an interrupt or exit resets spans.
-func claudeCloseToolResultSpans(sink agent.SpanServices, env *messageEnvelope, onClose func(string)) {
+// claudeForEachToolResultID visits EVERY tool_result ID in a user envelope so
+// open-tool tracking clears every parallel call closed atomically by the row.
+func claudeForEachToolResultID(env *messageEnvelope, onClose func(string)) {
 	for _, block := range env.ContentBlocks() {
-		if block.Type == "tool_result" && block.ToolUseID != "" {
-			sink.CloseSpan(block.ToolUseID)
-			if onClose != nil {
-				onClose(block.ToolUseID)
-			}
+		if block.Type == "tool_result" && block.ToolUseID != "" && onClose != nil {
+			onClose(block.ToolUseID)
 		}
 	}
 }

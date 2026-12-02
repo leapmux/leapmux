@@ -99,6 +99,7 @@ type mimoControl struct {
 	childID         string
 	childSink       agent.ProviderServices
 	messageID       string
+	spanID          string
 	payload         []byte
 	ready           bool
 	published       bool
@@ -205,7 +206,7 @@ func (a *Agent) handlePermissionAsked(properties json.RawMessage) {
 	}
 	requestID := permissionRequestPrefix + asked.ID
 	a.publishControl(requestID, &mimoControl{
-		kind: controlPermission, nativeID: asked.ID, sessionID: asked.SessionID, actorID: actorID, messageID: controlMessageID(asked.Tool), payload: payload,
+		kind: controlPermission, nativeID: asked.ID, sessionID: asked.SessionID, actorID: actorID, messageID: controlMessageID(asked.Tool), spanID: spanID, payload: payload,
 	})
 }
 
@@ -243,7 +244,7 @@ func (a *Agent) handleQuestionAsked(properties json.RawMessage) {
 		return
 	}
 	a.publishControl(requestID, &mimoControl{
-		kind: kind, nativeID: asked.ID, sessionID: asked.SessionID, actorID: actorID, messageID: controlMessageID(asked.Tool), payload: payload,
+		kind: kind, nativeID: asked.ID, sessionID: asked.SessionID, actorID: actorID, messageID: controlMessageID(asked.Tool), spanID: spanID, payload: payload,
 	})
 }
 
@@ -370,7 +371,7 @@ func (a *Agent) publishRegisteredControl(requestID string, control *mimoControl)
 	sink := a.controlSink(control)
 	err := sink.PublishControlRequest(agent.ControlRequest{
 		AgentSessionID: control.sessionID, RequestID: requestID, InstanceID: control.instanceID, Payload: control.payload,
-		SpanID: agent.ControlToolUseID(control.payload),
+		SpanID: control.spanID,
 	})
 	a.Mu.Lock()
 	current := a.controls[requestID] == control

@@ -83,7 +83,7 @@ func (svc *Service) resolveControlInput(item inputqueue.DispatchItem, currentAge
 			return controlInput{}, notReadyInput(errors.New("the input's approval is not recorded yet"))
 		}
 		resolved.source = source
-		if err := resolved.validateSession(svc.Output, currentAgent); err != nil {
+		if err := resolved.validateSession(currentAgent); err != nil {
 			return controlInput{}, err
 		}
 	}
@@ -126,8 +126,8 @@ func (svc *Service) resolveControlInput(item inputqueue.DispatchItem, currentAge
 	return resolved, nil
 }
 
-func (input controlInput) validateSession(output *OutputHandler, current db.Agent) error {
-	if input.source != nil && (input.sessionID() == "" || !output.matchesCurrentSessionHandle(current.ID, current.AgentSessionID, input.sessionID())) {
+func (input controlInput) validateSession(current db.Agent) error {
+	if input.source != nil && (input.sessionID() == "" || current.AgentSessionID != input.sessionID()) {
 		return fmt.Errorf("%w: the original provider session is no longer active", agent.ErrInputSessionChanged)
 	}
 	return nil
@@ -176,7 +176,7 @@ func (svc *Service) controlInputProvider(agentID string, input controlInput) (ag
 	// A store fault can recover. A different source session cannot recover.
 	current, err := svc.queueAgentRow(agentID)
 	if err == nil {
-		err = input.validateSession(svc.Output, current)
+		err = input.validateSession(current)
 	}
 	if err != nil {
 		return nil, "", err

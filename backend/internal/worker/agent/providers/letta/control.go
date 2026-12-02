@@ -113,11 +113,7 @@ func (a *Agent) onControlRequest(scope *runtimeScope, subagentID string, body []
 	if err != nil {
 		return
 	}
-	var spanID string
-	if req.ToolCallID != "" {
-		spanID = "letta-tool-" + req.ToolCallID
-	}
-	a.registerPermission(requestID, payloadBytes, req.ToolName != "", a.inputPermissionTurnID(scope, subagentID, req.ToolCallID), spanID)
+	a.registerPermission(requestID, payloadBytes, req.ToolName != "", a.inputPermissionTurnID(scope, subagentID, req.ToolCallID), lettaToolSpanID(req.ToolCallID))
 }
 
 // lettaQuestionRequestID is the request id of the question that one call posts.

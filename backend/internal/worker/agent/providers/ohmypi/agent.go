@@ -222,7 +222,7 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 	var receipt agent.NativeInputReceipt
 	steer := steerReq != nil
 	a.Mu.Lock()
-	sessionID := a.sessionHandleLocked()
+	sessionID := a.sessionIdentityLocked()
 	if err := providerkit.CheckInputSession(expected, sessionID); err != nil {
 		a.Mu.Unlock()
 		return receipt, err

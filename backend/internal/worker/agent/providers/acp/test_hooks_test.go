@@ -5,6 +5,7 @@ import (
 	"sync"
 	"testing"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
@@ -15,6 +16,14 @@ import (
 type registryFlushSink struct {
 	agent.ProviderServices
 	onCloseSpan func()
+}
+
+func (sink *registryFlushSink) PersistMessage(source leapmuxv1.MessageSource, content agent.MessageContent, span agent.SpanInfo) error {
+	err := sink.ProviderServices.PersistMessage(source, content, span)
+	if span.Closing && sink.onCloseSpan != nil {
+		sink.onCloseSpan()
+	}
+	return err
 }
 
 func (sink *registryFlushSink) CloseSpan(spanID string) {

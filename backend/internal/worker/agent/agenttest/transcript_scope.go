@@ -10,7 +10,7 @@ import (
 type sinkTranscriptScope struct {
 	writer  agent.TranscriptServices
 	anchor  *testTranscriptOwner
-	tracker spantrack.SpanTracker
+	tracker *spantrack.SpanTracker
 }
 
 func (sink *Sink) TranscriptScopeFor(captured agent.CapturedTranscript) (agent.TranscriptScope, error) {
@@ -25,7 +25,15 @@ func (sink *Sink) TranscriptScopeFor(captured agent.CapturedTranscript) (agent.T
 	if owner.key.session == nil || owner.key.sessionID == "" || content.AgentSessionID != owner.key.session.id {
 		return nil, errors.New("the captured transcript has an invalid native session")
 	}
-	return &sinkTranscriptScope{writer: writer, anchor: owner}, nil
+	sink.mu.Lock()
+	var tracker *spantrack.SpanTracker
+	if owner.spanCurrentLocked() {
+		tracker = sink.tracker.Clone()
+	} else {
+		tracker = &spantrack.SpanTracker{}
+	}
+	sink.mu.Unlock()
+	return &sinkTranscriptScope{writer: writer, anchor: owner, tracker: tracker}, nil
 }
 
 func (sink *Sink) HistoricalTranscriptScopeFor(captured agent.CapturedTranscript) (agent.TranscriptScope, error) {
@@ -41,10 +49,10 @@ func (sink *Sink) HistoricalTranscriptScopeFor(captured agent.CapturedTranscript
 		return nil, errors.New("the captured transcript has an invalid native session")
 	}
 	historical := *owner
-	historical.historical = true
+	historical.captureMode = testCaptureHistorical
 	historical.key.scope = &testTranscriptScope{}
 	historical.spans = nil
-	return &sinkTranscriptScope{writer: writer, anchor: &historical}, nil
+	return &sinkTranscriptScope{writer: writer, anchor: &historical, tracker: &spantrack.SpanTracker{}}, nil
 }
 
 func (scope *sinkTranscriptScope) CaptureTranscript(content agent.MessageContent, span agent.SpanInfo) (agent.CapturedTranscript, error) {
@@ -55,8 +63,10 @@ func (scope *sinkTranscriptScope) CaptureTranscript(content agent.MessageContent
 		return agent.CapturedTranscript{}, errors.New("the transcript content belongs to another native session")
 	}
 	owner := *scope.anchor
-	owner.spans = openSpanSnapshot(&scope.tracker)
-	owner.precomputedSpans = true
+	owner.spans = openSpanSnapshot(scope.tracker)
+	if owner.captureMode == testCaptureLive {
+		owner.captureMode = testCapturePrecomputed
+	}
 	content = content.Clone()
 	content.AgentSessionID = owner.key.sessionID
 	content.Publication = &owner

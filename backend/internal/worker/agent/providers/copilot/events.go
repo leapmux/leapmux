@@ -609,17 +609,20 @@ func (a *Agent) closeOpenNativeTools(target *copilotNativeChild, completion agen
 	for _, id := range ids {
 		tool := matched[id]
 		sink := a.sinkFor(tool.child)
+		retained := false
 		if !discarding {
-			if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
+			err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
 				Original:       tool.startFrame,
 				AgentSessionID: a.currentNativeSessionID(),
 				Completion:     completion,
-			}, agent.SpanInfo{SpanID: id, SpanType: tool.name, Closing: true}); err != nil {
+			}, agent.SpanInfo{SpanID: id, SpanType: tool.name, Closing: true, NoSpan: tool.spawns})
+			if err != nil {
 				slog.Error("Persist Copilot incomplete tool", "agent_id", a.AgentID(), "tool_call_id", id, "error", err)
 			}
+			retained = agent.OutputRetained(err)
 		}
 		sink.ReportProgress(agent.CompleteOutputProgress(id))
-		if !tool.spawns {
+		if !tool.spawns && !retained {
 			sink.CloseSpan(id)
 		}
 	}
@@ -684,12 +687,9 @@ func (a *Agent) completeNativeTool(raw []byte, event copilotEvent) {
 	sink := a.sinkFor(child)
 	content := agent.MessageContent{Original: raw, AgentSessionID: a.currentNativeSessionID(), Completion: complete.completion()}
 	if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{
-		SpanID: complete.ToolCallID, SpanType: spanType, Closing: true,
+		SpanID: complete.ToolCallID, SpanType: spanType, Closing: true, NoSpan: spawns,
 	}); err != nil {
 		slog.Error("Persist Copilot tool result", "agent_id", a.AgentID(), "tool_call_id", complete.ToolCallID, "error", err)
-	}
-	if !spawns {
-		sink.CloseSpan(complete.ToolCallID)
 	}
 }
 

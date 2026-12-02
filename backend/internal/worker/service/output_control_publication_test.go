@@ -160,7 +160,7 @@ func TestControlPublicationWatcherCanPublishAnotherRequestSynchronously(t *testi
 					AgentID: agentID, RequestID: original.RequestID, ClaimToken: original.ClaimToken,
 					AgentSessionID: original.AgentSessionID,
 					RequestPayload: original.Payload, ResponseContent: response, ResolvedContent: response,
-				}, false, "")
+				}, true, "")
 				require.NoError(t, err)
 				require.NotEmpty(t, deliveryID)
 				recorded, lookupErr := svc.Queries.GetControlResponseAnswer(ctx, db.GetControlResponseAnswerParams{AgentID: agentID, RequestID: original.RequestID, ClaimToken: original.ClaimToken})

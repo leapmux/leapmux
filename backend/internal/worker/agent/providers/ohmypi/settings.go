@@ -360,17 +360,11 @@ func (a *Agent) applyRefreshedState(raw json.RawMessage) {
 	prevModel, prevEffort := a.model, a.thinkingLevel
 	prevFastMode := a.fastMode
 	a.Mu.Unlock()
-	identityChanged, sessionReplaced, hadSession, handle := a.applyStateDetails(raw)
+	update := a.applyState(raw)
 	a.publishSettings(func() bool {
 		return a.model != prevModel || a.thinkingLevel != prevEffort || a.fastMode != prevFastMode
 	})
-	if identityChanged {
-		if sessionReplaced || !hadSession {
-			a.sink.UpdateSessionID(handle)
-		} else {
-			a.sink.UpdateSessionHandle(handle)
-		}
-	}
+	update.publish(a.sink)
 }
 
 // handleRetryFallback records a temporary model without changing the selected primary.

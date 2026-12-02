@@ -128,9 +128,9 @@ func (a *Agent) registerChildSession(parentSessionID string, payload []byte) (st
 	if title == "" {
 		title = strings.TrimSpace(n.SubagentType)
 	}
-	spawnSpanID := "droid-child-" + n.ChildSessionID
-	if n.ToolUseID != "" {
-		spawnSpanID = "droid-tool-" + n.ToolUseID
+	spawnSpanID := droidToolSpanID(n.ToolUseID)
+	if spawnSpanID == "" {
+		spawnSpanID = "droid-child-" + n.ChildSessionID
 	}
 	childID, err := parent.sink.EnsureChildAgent(agent.ChildAgentSpec{
 		RegistryRole: bgtask.RoleChildTask,

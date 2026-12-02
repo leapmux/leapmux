@@ -142,12 +142,8 @@ func TestControlRequestPersistsSpanIDAndPreservesOnSameInstance(t *testing.T) {
 func TestControlResponsePayloadCheckRejectsInvalidReservedSeqOrSpanLines(t *testing.T) {
 	t.Parallel()
 
-	sqlDB, err := db.Open(":memory:", sqlitedb.Config{})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = sqlDB.Close() })
 	ctx := t.Context()
-	require.NoError(t, db.Migrate(ctx, sqlDB))
-	q := gendb.New(sqlDB)
+	sqlDB, q := openMigratedWorkerDB(t)
 	require.NoError(t, q.CreateAgent(ctx, gendb.CreateAgentParams{
 		ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 	}))
@@ -182,7 +178,7 @@ func TestControlResponsePayloadCheckRejectsInvalidReservedSeqOrSpanLines(t *test
 	}
 
 	claimDelivery("good-zero", "req-zero")
-	_, err = sqlDB.ExecContext(ctx,
+	_, err := sqlDB.ExecContext(ctx,
 		`INSERT INTO control_response_payloads (delivery_id, reserved_seq, span_lines) VALUES ('good-zero', 0, '[]')`,
 	)
 	require.NoError(t, err)

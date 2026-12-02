@@ -336,14 +336,14 @@ func codexIsToolCallApprovalElicitation(params json.RawMessage) bool {
 // approval is read AGAIN after the registration, so a switch to Bypass that ran
 // between the two reads still answers the request.
 func (a *Agent) publishApprovalRequest(line *providerkit.ParsedLine, cancelAnswer any) {
-	owner := a.codexControlRequestOwner(line.Params)
-	spanID := providerkit.StringField(line.Params, "itemId")
+	owner, spanID := a.codexControlRequestMetadata(line.Params)
+	request := providerkit.ControlRequestPublication{Content: line.Raw, SpanID: spanID, CancelAnswer: cancelAnswer, Owner: owner}
 	answer, approvable := codexStandingApprovalAnswer(line.Raw)
 	if !approvable {
-		a.PublishControlRequest(a.sink, providerkit.ControlRequestPublication{Content: line.Raw, SpanID: spanID, CancelAnswer: cancelAnswer, Owner: owner})
+		a.PublishControlRequest(a.sink, request)
 		return
 	}
-	request := providerkit.ControlRequestPublication{Content: line.Raw, SpanID: spanID, CancelAnswer: cancelAnswer, ApproveAnswer: answer, Owner: owner}
+	request.ApproveAnswer = answer
 	a.Mu.Lock()
 	queued := a.bypassActiveLocked() && a.ApproveUnpublishedControlRequest(a.sink, request)
 	a.Mu.Unlock()

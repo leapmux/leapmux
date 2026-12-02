@@ -33,7 +33,7 @@ func (a *Agent) settleHeldPiTurnAt(completion agent.MessageCompletion, settledAt
 	a.Mu.Lock()
 	held := a.heldDivider
 	reply := a.replyRun
-	currentReply := reply != nil && reply.receipt.SessionID == a.sessionHandleLocked()
+	currentReply := reply != nil && reply.receipt.SessionID == a.sessionIdentityLocked()
 	a.replyRun = nil
 	var abandoned agent.NativeInputReceipt
 	if !nativeSettled {

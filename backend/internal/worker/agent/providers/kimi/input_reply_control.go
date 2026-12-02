@@ -20,12 +20,23 @@ func (a *Agent) refreshExactControls(run *kimiRun) {
 		return
 	}
 	var changed []*kimiPendingControl
+	type spanUpdate struct {
+		requestID string
+		control   *kimiPendingControl
+	}
+	var spanUpdated []spanUpdate
 	for requestID, control := range a.controls {
 		if control.agentID != kimiMainAgentID {
 			continue
 		}
-		control.spanID = exactControlSpanID(run.conversation, control)
-		inputs := exactControlInputs(run.conversation, control)
+		owningTurn := exactControlOwningTurn(run.conversation, control)
+		if control.spanID == "" && owningTurn != nil {
+			control.spanID = kimiToolRequestSpanID(control.sessionID, control.agentID, owningTurn.header.TurnID, control.toolCallID)
+			if control.published && !control.answered && control.spanID != "" {
+				spanUpdated = append(spanUpdated, spanUpdate{requestID: requestID, control: control})
+			}
+		}
+		inputs := exactControlInputsForTurn(run.conversation, control, owningTurn)
 		previous := control.nativeInputs.Load()
 		if previous == nil && len(inputs) == 0 || previous != nil && slices.Equal(previous.InputIDs, inputs) {
 			continue
@@ -40,8 +51,38 @@ func (a *Agent) refreshExactControls(run *kimiRun) {
 		}
 	}
 	a.Mu.Unlock()
+	for _, update := range spanUpdated {
+		a.republishControlSpan(update.requestID, update.control)
+	}
 	for _, control := range changed {
 		a.applyExactControlInputs(control)
+	}
+}
+
+func (a *Agent) republishControlSpan(requestID string, control *kimiPendingControl) {
+	control.inputsMu.Lock()
+	defer control.inputsMu.Unlock()
+	a.Mu.Lock()
+	active := a.controls[requestID] == control && control.published && !control.answered && !a.StoppedLocked()
+	spanID := control.spanID
+	a.Mu.Unlock()
+	if !active || spanID == "" {
+		return
+	}
+	proof := control.nativeInputs.Load()
+	var nativeInputIDs []string
+	if proof != nil && len(proof.InputIDs) != 0 {
+		nativeInputIDs = slices.Clone(proof.InputIDs)
+	}
+	if err := agent.DirectProviderServices(a.sink).PublishControlRequest(agent.ControlRequest{
+		RequestID: requestID, Payload: control.payload, AgentSessionID: control.sessionID,
+		InstanceID: control.instanceID, NativeInputIDs: nativeInputIDs, SpanID: spanID,
+	}); err != nil {
+		slog.Warn("update the Kimi control span binding", "request_id", requestID, "error", err)
+		return
+	}
+	if proof != nil && (len(proof.InputIDs) != 0 || control.appliedInputs == nil || len(control.appliedInputs.InputIDs) == 0) {
+		control.appliedInputs = proof
 	}
 }
 
@@ -87,34 +128,34 @@ func (a *Agent) applyExactControlInputs(control *kimiPendingControl) {
 	control.appliedInputs = proof
 }
 
-func exactControlSpanID(output *kimiConversationOutput, control *kimiPendingControl) string {
-	if output == nil || control.sessionID != output.document.sessionID ||
-		control.toolCallID == "" || control.toolIdentityConflict {
-		return ""
-	}
-	owningTurn := exactControlToolTurn(output.document, control.toolCallID)
-	if owningTurn == nil {
-		return ""
-	}
+func kimiToolRequestSpanID(sessionID, agentID, turnID, toolCallID string) string {
 	return kimiConversationRecordView{
 		record: contracts.KimiConversationRecord{
 			Type:      contracts.KimiConversationRecordKindItem,
-			SessionID: control.sessionID,
-			AgentID:   control.agentID,
-			TurnID:    owningTurn.header.TurnID,
+			SessionID: sessionID,
+			AgentID:   agentID,
+			TurnID:    turnID,
 			Role:      contracts.KimiConversationRecordRoleRequest,
 		},
-		item: &kimiConversationItem{ItemID: control.toolCallID},
+		item: &kimiConversationItem{ItemID: toolCallID},
 	}.key()
 }
 
-func exactControlInputs(output *kimiConversationOutput, control *kimiPendingControl) []string {
+func exactControlOwningTurn(output *kimiConversationOutput, control *kimiPendingControl) *kimiConversationTurnState {
 	if output == nil || control.sessionID != output.document.sessionID ||
-		control.toolCallID == "" || control.toolIdentityConflict || control.answered {
+		control.toolCallID == "" || control.toolIdentityConflict {
 		return nil
 	}
-	owningTurn := exactControlToolTurn(output.document, control.toolCallID)
-	if owningTurn == nil || owningTurn.header.Kind != contracts.KimiConversationTurnKindAgent ||
+	return exactControlToolTurn(output.document, control.toolCallID)
+}
+
+func exactControlInputs(output *kimiConversationOutput, control *kimiPendingControl) []string {
+	return exactControlInputsForTurn(output, control, exactControlOwningTurn(output, control))
+}
+
+func exactControlInputsForTurn(output *kimiConversationOutput, control *kimiPendingControl, owningTurn *kimiConversationTurnState) []string {
+	if output == nil || control.answered || owningTurn == nil ||
+		owningTurn.header.Kind != contracts.KimiConversationTurnKindAgent ||
 		owningTurn.header.Status != contracts.KimiConversationStatusRunning {
 		return nil
 	}

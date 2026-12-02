@@ -177,7 +177,6 @@ func (a *Agent) applySessionEvent(stream *sessionStream, event sessionEvent, raw
 			return err
 		}
 		sink.SetSpanType(call.ID, call.Name)
-		sink.OpenSpan(call.ID, "")
 		a.recordReplyToolCall(stream.sessionID, call.ID, call.Turn)
 		stream.tools++
 		stream.pendingOrder = append(stream.pendingOrder, call.ID)
@@ -210,7 +209,6 @@ func (a *Agent) applySessionEvent(stream *sessionStream, event sessionEvent, raw
 		}
 		delete(stream.pending, id)
 		a.forgetReplyToolCall(stream.sessionID, id)
-		sink.CloseSpan(id)
 	case contracts.DeepseekHarnessEventTurnEnd:
 		var end struct {
 			Turn   *int64 `json:"turn"`
@@ -611,7 +609,9 @@ func (a *Agent) finishPendingTools(stream *sessionStream, completion agent.Messa
 		}
 		stream.closedSpans.MarkClosed(id)
 		if sink != nil {
-			sink.CloseSpan(id)
+			if discarding {
+				sink.CloseSpan(id)
+			}
 			sink.ReportProgress(agent.CompleteOutputProgress(id))
 		}
 		delete(stream.pending, id)

@@ -89,22 +89,31 @@ func (f *testSessionFact) sameLifetime(other *testSessionFact) bool {
 	return f != nil && other != nil && f.lifetime != nil && f.lifetime == other.lifetime
 }
 
-func (f *testSessionFact) withHandle(handle string) *testSessionFact {
-	return &testSessionFact{id: handle, lifetime: f.lifetime}
-}
-
 type testTranscriptScope struct{ active bool }
 type testTranscriptKey struct {
 	session   *testSessionFact
 	sessionID string
 	scope     *testTranscriptScope
 }
+type testCaptureMode uint8
+
+const (
+	testCaptureLive testCaptureMode = iota
+	testCapturePrecomputed
+	testCaptureFrozen
+	testCaptureHistorical
+)
+
+func (m testCaptureMode) isHistorical() bool         { return m == testCaptureHistorical }
+func (m testCaptureMode) usesLiveSpanSnapshot() bool { return m == testCaptureLive }
+func (m testCaptureMode) allowsLiveSpanMutation() bool {
+	return m == testCaptureLive || m == testCapturePrecomputed
+}
+
 type testTranscriptOwner struct {
 	childLease       *testChildSinkLifetime
 	activationLease  *testChildSinkLifetime
-	historical       bool
-	precomputedSpans bool
-	frozen           bool
+	captureMode      testCaptureMode
 	publisherSession *testSessionFact
 	sink             *Sink
 	key              testTranscriptKey
@@ -146,7 +155,7 @@ func (sink *Sink) captureMessageLocked(content agent.MessageContent) agent.Messa
 }
 
 func (owner *testTranscriptOwner) outputProgressCurrentLocked() bool {
-	return !owner.historical && owner.currentSessionLocked() &&
+	return !owner.captureMode.isHistorical() && owner.currentSessionLocked() &&
 		owner.sink.childLifetime == owner.childLease &&
 		(owner.activationLease == nil || owner.sink.childLifetime == owner.activationLease)
 }
@@ -171,10 +180,25 @@ func (owner *testTranscriptOwner) IsCurrent() bool {
 	return owner.currentLocked()
 }
 
+func (owner *testTranscriptOwner) spanCurrentLocked() bool {
+	return owner.captureMode.allowsLiveSpanMutation() &&
+		owner.key.session != nil &&
+		owner.sink.sessionFact.Load().sameLifetime(owner.key.session) &&
+		(owner.key.session.id == "" || owner.key.sessionID == owner.key.session.id) &&
+		owner.sink.childLifetime == owner.childLease &&
+		(owner.activationLease == nil || owner.sink.childLifetime == owner.activationLease)
+}
+
 func (owner *testTranscriptOwner) IsSessionCurrent() bool {
 	owner.sink.mu.Lock()
 	defer owner.sink.mu.Unlock()
 	return owner.currentSessionLocked()
+}
+
+func (owner *testTranscriptOwner) IsSpanCurrent() bool {
+	owner.sink.mu.Lock()
+	defer owner.sink.mu.Unlock()
+	return owner.spanCurrentLocked()
 }
 
 func (owner *testTranscriptOwner) PublishSessionInfo(info map[string]interface{}) bool {

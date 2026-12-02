@@ -1088,3 +1088,14 @@ func TestDroidBackgroundProcessesChangedSortsEvictionsAndReleasesDispatchMu(t *t
 		droidBackgroundProcessRowPrefix + "proc-c",
 	}, probe.closedKeys, "evicted background processes must close in deterministic sorted order")
 }
+
+func TestDroidToolResultEmptyToolUseIDLeavesSpanUnset(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newSteerAgent(t)
+	a.HandleOutput(droidAuditNotification(t, "main-session", []byte(`{"type":"tool_result","content":"orphan","isError":false}`)))
+	rows := sink.Messages()
+	require.Len(t, rows, 1)
+	assert.Empty(t, rows[0].SpanID)
+	assert.False(t, rows[0].Closing)
+	assert.Empty(t, sink.ClosedSpans())
+}

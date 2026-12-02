@@ -1000,3 +1000,60 @@ func TestMuseRetirementCancellationPanicKeepsCompletedCancellation(t *testing.T)
 	assert.Len(t, sink.requests, 1)
 	assert.Empty(t, sink.pending)
 }
+
+func TestMuseControlPublicationPropagatesAndPreservesItemIDSpanID(t *testing.T) {
+	t.Parallel()
+	a, sink := museControlPublicationAgent(t)
+
+	// 1. approval/requested carries itemId -> published ControlRequest.SpanID matches itemId.
+	approvalReq, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  contracts.MuseMethodApprovalRequested,
+		"params": map[string]any{
+			"sessionId":            "session",
+			"turnId":               "turn-1",
+			"itemId":               "item-tool-1",
+			"approvalId":           "approval-1",
+			"currentRequirementId": map[string]any{"approvalId": "approval-1", "sourceIndex": 0},
+			"availableChoices":     []map[string]any{{"choiceId": "allow", "decision": "approved", "label": "Allow once", "scope": "once"}},
+		},
+	})
+	require.NoError(t, err)
+	a.HandleOutput(approvalReq)
+	require.Len(t, sink.requests, 1)
+	assert.Equal(t, "item-tool-1", sink.requests[0].SpanID, "approval/requested must propagate itemId as SpanID")
+
+	// 2. approval/updated omits itemId -> inherits spanID from approval-1's state.
+	approvalUpdated, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  contracts.MuseMethodApprovalUpdated,
+		"params": map[string]any{
+			"sessionId":            "session",
+			"turnId":               "turn-1",
+			"approvalId":           "approval-1",
+			"currentRequirementId": map[string]any{"approvalId": "approval-1", "sourceIndex": 1},
+			"availableChoices":     []map[string]any{{"choiceId": "allow", "decision": "approved", "label": "Allow once", "scope": "once"}},
+		},
+	})
+	require.NoError(t, err)
+	a.HandleOutput(approvalUpdated)
+	require.Len(t, sink.requests, 2)
+	assert.Equal(t, "item-tool-1", sink.requests[1].SpanID, "approval/updated without itemId must preserve previous spanID")
+
+	// 3. userInput/requested carries itemId -> published ControlRequest.SpanID matches itemId.
+	userInputReq, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  contracts.MuseMethodUserInputRequested,
+		"params": map[string]any{
+			"sessionId":   "session",
+			"turnId":      "turn-1",
+			"itemId":      "item-ask-1",
+			"userInputId": "q-1",
+			"questions":   []any{},
+		},
+	})
+	require.NoError(t, err)
+	a.HandleOutput(userInputReq)
+	require.Len(t, sink.requests, 3)
+	assert.Equal(t, "item-ask-1", sink.requests[2].SpanID, "userInput/requested must propagate itemId as SpanID")
+}

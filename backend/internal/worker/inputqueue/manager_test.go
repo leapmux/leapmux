@@ -17,6 +17,8 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
+	"github.com/leapmux/leapmux/internal/worker/db/dbtest"
+	gendb "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
 // eventuallyWait limits each wait for work that the manager does on a goroutine
@@ -28,26 +30,37 @@ const eventuallyWait = 30 * time.Second
 type recordingDispatcher struct {
 	// refusedKind lets a test refuse one kind the way a subagent refuses a
 	// clear or a compact.
-	refusedKind     leapmuxv1.AgentInputKind
-	mu              sync.Mutex
-	dispatched      []string
-	dispatchRelease <-chan struct{}
-	dispatchStarted chan struct{}
-	steered         []string
-	prepared        []string
-	onPrepare       func(string)
-	policy          agent.SteerPolicy
-	policyErr       error
-	onSteer         func(DispatchItem)
-	fail            error
-	steering        bool
-	steerStarted    chan struct{}
-	steerRelease    <-chan struct{}
-	steerFail       error
-	steerReceipt    agent.NativeInputReceipt
-	interrupted     []string
-	interruptFail   error
-	preemption      bool
+	refusedKind      leapmuxv1.AgentInputKind
+	mu               sync.Mutex
+	dispatched       []string
+	dispatchRelease  <-chan struct{}
+	dispatchStarted  chan struct{}
+	steered          []string
+	prepared         []string
+	onPrepare        func(string)
+	policy           agent.SteerPolicy
+	policyErr        error
+	onSteer          func(DispatchItem)
+	fail             error
+	steering         bool
+	steerStarted     chan struct{}
+	steerRelease     <-chan struct{}
+	steerFail        error
+	steerReceipt     agent.NativeInputReceipt
+	interrupted      []string
+	interruptFail    error
+	preemption       bool
+	prepareContextFn func(DispatchItem) error
+}
+
+func (d *recordingDispatcher) PrepareContext(item DispatchItem) error {
+	d.mu.Lock()
+	fn := d.prepareContextFn
+	d.mu.Unlock()
+	if fn != nil {
+		return fn(item)
+	}
+	return nil
 }
 
 func (d *recordingDispatcher) Dispatch(item DispatchItem) (DispatchResult, error) {
@@ -312,7 +325,7 @@ func TestManagerSteerHoldsARowAtEchoSteerUntilItsEcho(t *testing.T) {
 	f.observer.mu.Lock()
 	assert.Empty(t, f.observer.accepted)
 	f.observer.mu.Unlock()
-	snapshot, err = f.manager.AcceptEchoedSteers(t.Context(), "agent-1", 1, "[]")
+	snapshot, err = f.manager.AcceptEchoedSteers(t.Context(), "agent-1", 1)
 	require.NoError(t, err)
 	assert.Empty(t, snapshot.Items)
 	f.observer.mu.Lock()
@@ -329,7 +342,7 @@ func TestManagerAcceptEchoedSteersIsFIFO(t *testing.T) {
 		_, err := f.manager.Steer(t.Context(), "agent-1", id)
 		require.NoError(t, err)
 	}
-	_, err := f.manager.AcceptEchoedSteers(t.Context(), "agent-1", 2, "[]")
+	_, err := f.manager.AcceptEchoedSteers(t.Context(), "agent-1", 2)
 	require.NoError(t, err)
 	f.observer.mu.Lock()
 	defer f.observer.mu.Unlock()
@@ -346,7 +359,7 @@ func TestManagerEchoDuringTheSteerCallWritesTheRowOnce(t *testing.T) {
 		f.enqueue(t, "steer")
 		f.dispatcher.steerFail = lateError
 		f.dispatcher.onSteer = func(DispatchItem) {
-			_, err := f.manager.AcceptEchoedSteers(t.Context(), "agent-1", 1, "[]")
+			_, err := f.manager.AcceptEchoedSteers(t.Context(), "agent-1", 1)
 			require.NoError(t, err)
 		}
 		snapshot, err := f.manager.Steer(t.Context(), "agent-1", "steer")
@@ -402,7 +415,7 @@ func TestManagerAnEarlyEchoKeepsItsReceiptWhenTheNextSteerStarts(t *testing.T) {
 		if calls != 1 {
 			return
 		}
-		_, err := f.manager.AcceptEchoedSteers(t.Context(), "agent-1", 1, "[]")
+		_, err := f.manager.AcceptEchoedSteers(t.Context(), "agent-1", 1)
 		require.NoError(t, err)
 		_, err = f.manager.Steer(t.Context(), "agent-1", "second")
 		require.NoError(t, err)
@@ -1872,7 +1885,7 @@ func TestManagerMixedSteerOutcomesKeepTheirInputIdentity(t *testing.T) {
 		_, err := f.manager.Steer(t.Context(), "agent-1", id)
 		require.NoError(t, err)
 	}
-	_, err := f.manager.AcceptEchoedSteers(t.Context(), "agent-1", 1, "[]")
+	_, err := f.manager.AcceptEchoedSteers(t.Context(), "agent-1", 1)
 	require.NoError(t, err)
 	_, err = f.manager.ResolveUnechoedSteers(t.Context(), "agent-1", 1)
 	require.NoError(t, err)
@@ -3345,4 +3358,128 @@ func TestManagerStageInitialMessage_CustomIDAndFallback(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestManagerExecuteDispatch_TwoPhasePrepareContext(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("runs PrepareContext before reserving seq and calling Dispatch", func(t *testing.T) {
+		t.Parallel()
+		database, store := newStoreFixture(t)
+		var order []string
+		var dispatchedSeq int64
+		var mu sync.Mutex
+		dispatcher := &recordingDispatcher{
+			prepareContextFn: func(item DispatchItem) error {
+				mu.Lock()
+				order = append(order, "prepare:"+item.ID)
+				mu.Unlock()
+				// No reserved sequence exists before ReservePrepared runs.
+				assert.Zero(t, item.ReservedSeq)
+				return nil
+			},
+		}
+		wrappingDispatcher := &prepareOrderDispatcher{
+			recordingDispatcher: dispatcher,
+			onDispatch: func(item DispatchItem) {
+				mu.Lock()
+				order = append(order, "dispatch:"+item.ID)
+				dispatchedSeq = item.ReservedSeq
+				mu.Unlock()
+			},
+		}
+		manager := NewManager(store, wrappingDispatcher, &recordingObserver{})
+		t.Cleanup(manager.StopAndWait)
+
+		require.NoError(t, dbtest.StoreControlResponse(ctx, database, gendb.ControlResponseAnswer{
+			AgentID:              "agent-1",
+			RequestID:            "req-plan-1",
+			ClaimToken:           "claim-1",
+			State:                leapmuxv1.ControlDeliveryState_CONTROL_DELIVERY_STATE_COMPLETED,
+			InputID:              "plan-exec-1",
+			PlanApprovalSettings: []byte(`{"clearContext":true}`),
+		}))
+		_, err := manager.Enqueue(ctx, NewItem{
+			ID:             "plan-exec-1",
+			AgentID:        "agent-1",
+			Kind:           leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION,
+			Text:           "Execute the approved plan.",
+			PrepareContext: true,
+		})
+		require.NoError(t, err)
+
+		require.Eventually(t, func() bool {
+			snapshot, snapErr := manager.Snapshot(ctx, "agent-1")
+			return snapErr == nil && len(snapshot.Items) == 0
+		}, eventuallyWait, 10*time.Millisecond)
+
+		mu.Lock()
+		gotOrder := append([]string(nil), order...)
+		gotSeq := dispatchedSeq
+		mu.Unlock()
+		assert.Equal(t, []string{"prepare:plan-exec-1", "dispatch:plan-exec-1"}, gotOrder)
+		assert.Greater(t, gotSeq, int64(0), "ReservePrepared must assign a positive sequence before Dispatch")
+
+		var storedSeq int64
+		require.NoError(t, database.QueryRowContext(ctx, `SELECT seq FROM messages WHERE agent_id = 'agent-1' ORDER BY seq DESC LIMIT 1`).Scan(&storedSeq))
+		assert.Equal(t, gotSeq, storedSeq)
+	})
+
+	t.Run("PrepareContext failure pauses item without calling Dispatch or writing a row", func(t *testing.T) {
+		t.Parallel()
+		database, store := newStoreFixture(t)
+		prepareErr := errors.New("clear context refused")
+		dispatcher := &recordingDispatcher{
+			prepareContextFn: func(DispatchItem) error {
+				return prepareErr
+			},
+		}
+		manager := NewManager(store, dispatcher, &recordingObserver{})
+		t.Cleanup(manager.StopAndWait)
+
+		require.NoError(t, dbtest.StoreControlResponse(ctx, database, gendb.ControlResponseAnswer{
+			AgentID:              "agent-1",
+			RequestID:            "req-plan-fail",
+			ClaimToken:           "claim-fail",
+			State:                leapmuxv1.ControlDeliveryState_CONTROL_DELIVERY_STATE_COMPLETED,
+			InputID:              "plan-exec-fail",
+			PlanApprovalSettings: []byte(`{"clearContext":true}`),
+		}))
+		_, err := manager.Enqueue(ctx, NewItem{
+			ID:             "plan-exec-fail",
+			AgentID:        "agent-1",
+			Kind:           leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION,
+			Text:           "Execute the approved plan.",
+			PrepareContext: true,
+		})
+		require.NoError(t, err)
+
+		require.Eventually(t, func() bool {
+			snapshot, snapErr := manager.Snapshot(ctx, "agent-1")
+			return snapErr == nil && snapshot.Paused && len(snapshot.Items) == 1 &&
+				snapshot.Items[0].State == leapmuxv1.AgentInputState_AGENT_INPUT_STATE_FAILED
+		}, eventuallyWait, 10*time.Millisecond)
+
+		dispatcher.mu.Lock()
+		dispatched := append([]string(nil), dispatcher.dispatched...)
+		dispatcher.mu.Unlock()
+		assert.Empty(t, dispatched, "Dispatch must not run when PrepareContext fails")
+
+		var msgCount int
+		require.NoError(t, database.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE agent_id = 'agent-1'`).Scan(&msgCount))
+		assert.Zero(t, msgCount, "PrepareContext failure must leave no persisted or reserved message row")
+	})
+}
+
+type prepareOrderDispatcher struct {
+	*recordingDispatcher
+	onDispatch func(DispatchItem)
+}
+
+func (d *prepareOrderDispatcher) Dispatch(item DispatchItem) (DispatchResult, error) {
+	if d.onDispatch != nil {
+		d.onDispatch(item)
+	}
+	return d.recordingDispatcher.Dispatch(item)
 }

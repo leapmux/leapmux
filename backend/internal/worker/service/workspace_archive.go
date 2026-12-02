@@ -395,6 +395,7 @@ func (svc *Service) stopArchivedTabs(changed archiveTabSet) {
 			svc.broadcastAgentInactive(&db.Agent{
 				ID:             row.ID,
 				AgentSessionID: row.AgentSessionID,
+				ResumeHandle:   row.ResumeHandle,
 				AgentProvider:  row.AgentProvider,
 			})
 		} else if !errors.Is(err, sql.ErrNoRows) {

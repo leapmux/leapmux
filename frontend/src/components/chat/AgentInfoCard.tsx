@@ -106,10 +106,12 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
       || Object.keys(info?.rateLimits ?? {}).length > 0
   }
 
-  const showInfoTrigger = () => !!agent()?.agentSessionId || hasContextInfo()
+  const sessionDisplaySource = () => agent()?.resumeHandle || agent()?.agentSessionId
+
+  const showInfoTrigger = () => !!sessionDisplaySource() || hasContextInfo()
 
   const sessionIdDisplay = createMemo(() => {
-    const sessionId = agent()?.agentSessionId
+    const sessionId = sessionDisplaySource()
     return sessionId
       ? formatAgentSessionIdForDisplay(agent()?.agentProvider, sessionId)
       : undefined
@@ -179,12 +181,12 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
           </div>
         )}
       </Show>
-      <Show when={agent()?.agentSessionId}>
+      <Show when={sessionDisplaySource()}>
         <div class={styles.infoRow}>
           <span class={styles.infoLabel}>Session ID</span>
           <span class={styles.infoValue} data-testid="session-id-value">{sessionIdDisplay()}</span>
           <CopyButton
-            getText={() => agent()?.agentSessionId}
+            getText={sessionDisplaySource}
             title={sessionIdCopyTitle()}
             testId="session-id-copy"
           />

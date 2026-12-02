@@ -17,12 +17,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
-type kimiOpenLiveSpan struct {
-	spanID       string
-	parentSpanID string
-	spanType     string
-}
-
 // The dispatcher owns the document and the publication of each native turn.
 // A correction to an older turn keeps its original publication authority.
 type kimiConversationOutput struct {
@@ -33,31 +27,6 @@ type kimiConversationOutput struct {
 	snapshotReady bool
 	// A child lifetime stays writable while a native reply needs history.
 	replyPublications int
-	// TODO(https://github.com/leapmux/leapmux/issues/699): Seed live span geometry in TranscriptScopeFor so Fast-Agent and Kimi keep cross-turn colors without shadow open-span slices.
-	openLiveSpans []kimiOpenLiveSpan
-}
-
-func (output *kimiConversationOutput) recordOpenLiveSpan(spanID, parentSpanID, spanType string) {
-	for i := range output.openLiveSpans {
-		if output.openLiveSpans[i].spanID == spanID {
-			output.openLiveSpans[i].parentSpanID = parentSpanID
-			if spanType != "" {
-				output.openLiveSpans[i].spanType = spanType
-			}
-			return
-		}
-	}
-	output.openLiveSpans = append(output.openLiveSpans, kimiOpenLiveSpan{
-		spanID:       spanID,
-		parentSpanID: parentSpanID,
-		spanType:     spanType,
-	})
-}
-
-func (output *kimiConversationOutput) removeOpenLiveSpan(spanID string) {
-	output.openLiveSpans = slices.DeleteFunc(output.openLiveSpans, func(span kimiOpenLiveSpan) bool {
-		return span.spanID == spanID
-	})
 }
 
 type kimiConversationTurnOutput struct {
@@ -122,13 +91,6 @@ func (a *Agent) conversationTurnOutput(run *kimiRun, turn *kimiConversationTurnS
 		anchor, err = scope.CaptureTranscript(agent.MessageContent{}, agent.SpanInfo{})
 		if err != nil {
 			return nil, err
-		}
-	} else {
-		for _, live := range output.openLiveSpans {
-			scope.OpenSpan(live.spanID, live.parentSpanID)
-			if live.spanType != "" {
-				scope.SetSpanType(live.spanID, live.spanType)
-			}
 		}
 	}
 	publication := &kimiConversationTurnOutput{writer: writer, scope: scope, progress: anchor.FrozenContent().Publication,
@@ -796,7 +758,7 @@ func (a *Agent) captureConversationBatch(run *kimiRun, publication *kimiConversa
 		if span.SpanID != "" && !span.NoSpan && !span.Closing {
 			span.SpanColor = publication.scope.ReserveSpanColor(span.SpanID, "")
 		}
-		span.Opening = !publication.historical && run.agentID == kimiMainAgentID && !span.Closing && !span.NoSpan && span.SpanID != ""
+		span.Opening = !publication.historical && !span.Closing && !span.NoSpan && span.SpanID != ""
 		capture, captureErr := publication.scope.CaptureTranscript(contents[index], span)
 		if captureErr != nil {
 			rollbackScope()
@@ -844,57 +806,23 @@ func (a *Agent) captureConversationBatch(run *kimiRun, publication *kimiConversa
 
 func (a *Agent) commitConversationBatchState(run *kimiRun, turn *kimiConversationTurnState, publication *kimiConversationTurnOutput, frame kimiConversationFrame, selection kimiConversationSelection, plan kimiConversationBatchPlan, spanChanges []kimiScopeSpanChange, turnEndPayload []byte) {
 	if !publication.historical {
-		var closedInBatch map[string]struct{}
-		var liveChanges []kimiScopeSpanChange
 		for _, change := range spanChanges {
 			if change.closing {
 				if change.alreadyClosed {
 					continue
 				}
 				if !change.noSpan {
-					run.conversation.removeOpenLiveSpan(change.spanID)
-					if run.agentID == kimiMainAgentID {
-						if closedInBatch == nil {
-							closedInBatch = make(map[string]struct{})
+					for _, other := range run.conversation.turns {
+						if other != publication && !other.historical && other.scope != nil {
+							other.scope.CloseSpan(change.spanID)
 						}
-						closedInBatch[change.spanID] = struct{}{}
-						liveChanges = append(liveChanges, change)
 					}
 				}
 				if publication.progress != nil {
 					publication.reportProgressUpdate(agent.CompleteOutputProgress(change.spanID))
 					publication.reportProgressUpdate(agent.CompleteModelProgress(change.spanID))
 				}
-			} else if !change.noSpan {
-				run.conversation.recordOpenLiveSpan(change.spanID, "", change.spanType)
-				if run.agentID == kimiMainAgentID {
-					liveChanges = append(liveChanges, change)
-				}
 			}
-		}
-		if len(liveChanges) > 0 {
-			queue := publication.writer.OutputQueue()
-			queue.Append(agent.OutputWrite{
-				Owner: agent.NewOutputOwner(),
-				Label: "update Kimi live spans",
-				Run: func() error {
-					if !publication.sessionCurrent() {
-						return nil
-					}
-					for _, change := range liveChanges {
-						if change.closing {
-							publication.writer.CloseSpan(change.spanID)
-							continue
-						}
-						publication.writer.SetSpanType(change.spanID, change.spanType)
-						if _, closed := closedInBatch[change.spanID]; !closed {
-							publication.writer.OpenSpan(change.spanID, "")
-						}
-					}
-					return nil
-				},
-			})
-			_ = queue.Flush()
 		}
 	}
 	for _, id := range plan.requested {
@@ -1050,7 +978,6 @@ func (a *Agent) closeOpenConversationToolsAcrossTurnsExcluding(run *kimiRun, exc
 	if !allClosed {
 		return false
 	}
-	output.openLiveSpans = nil
 	if resetProgress {
 		if run.agentID == kimiMainAgentID {
 			if a.sink != nil {

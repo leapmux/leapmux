@@ -1410,3 +1410,106 @@ func TestSpanTrackerCommitAppliesTransitionsOnlyOnSuccess(t *testing.T) {
 	require.ErrorIs(t, err, commitErr)
 	assert.Equal(t, CommitResult{}, res)
 }
+
+func TestSpanTracker_CommitWithSnapshotBlocksConcurrentResetUntilTransitionApplied(t *testing.T) {
+	t.Parallel()
+	tracker := &SpanTracker{}
+	tracker.OpenSpan("s1", "")
+
+	inCommit := make(chan struct{})
+	release := make(chan struct{})
+	resetDone := make(chan struct{})
+
+	var (
+		gotDepth     int32
+		gotSpanLines string
+	)
+	commitDone := make(chan error, 1)
+	go func() {
+		_, err := tracker.CommitWithSnapshot(
+			SpanTransition{Open: []SpanOpen{{SpanID: "s2", ParentSpanID: "s1"}}},
+			&SnapshotRequest{ParentSpanID: "s1", ConnectorSpanID: "s1"},
+			func(depth int32, spanLines string, _ int32) error {
+				gotDepth = depth
+				gotSpanLines = spanLines
+				close(inCommit)
+				<-release
+				return nil
+			},
+		)
+		commitDone <- err
+	}()
+
+	<-inCommit
+	go func() {
+		tracker.Reset()
+		close(resetDone)
+	}()
+
+	// Reset must remain blocked until CommitWithSnapshot finishes applying the transition.
+	select {
+	case <-resetDone:
+		t.Fatal("Reset completed while CommitWithSnapshot still held the tracker lock")
+	default:
+	}
+
+	close(release)
+	require.NoError(t, <-commitDone)
+	<-resetDone
+
+	assert.Equal(t, int32(1), gotDepth)
+	assert.Contains(t, gotSpanLines, `"span_id":"s1"`)
+	assert.False(t, tracker.HasActiveSpans(), "Reset must clear both s1 and s2 after CommitWithSnapshot completes")
+}
+
+func TestSpanTracker_CloneDeepCopiesLiveStateIndependently(t *testing.T) {
+	t.Parallel()
+	live := &SpanTracker{}
+	live.SetSpanType("parent", "Task")
+	parentColor := live.ReserveSpanColor("parent", "")
+	live.OpenSpan("parent", "")
+	live.SetSpanType("child", "Bash")
+	live.OpenSpan("child", "parent")
+	live.SetSpanType("closed-span", "Read")
+	live.OpenSpan("closed-span", "parent")
+	live.CloseSpan("closed-span")
+	live.ReserveSpanColor("pending-only", "")
+
+	cloned := live.Clone()
+
+	assert.Nil(t, cloned.pending, "Clone must drop unconsumed pending reservations")
+	assert.Equal(t, live.ActiveSpans(), cloned.ActiveSpans())
+	assert.Equal(t, "Task", cloned.GetSpanType("parent"))
+	assert.Equal(t, "Bash", cloned.GetSpanType("child"))
+	assert.Equal(t, "Read", cloned.GetSpanType("closed-span"))
+	assert.Equal(t, "parent", cloned.ParentOf("child"))
+	assert.Equal(t, "parent", cloned.ParentOf("closed-span"))
+
+	// Closing a span on the clone snapshots the exact color and column of the live span.
+	liveDepth, liveLines, liveColor := live.Snapshot("", "parent", true)
+	cloneDepth, cloneLines, cloneColor := cloned.Snapshot("", "parent", true)
+	assert.Equal(t, parentColor, liveColor)
+	assert.Equal(t, liveDepth, cloneDepth)
+	assert.Equal(t, liveLines, cloneLines)
+	assert.Equal(t, liveColor, cloneColor)
+
+	// Mutations on the clone do not affect the live tracker.
+	cloned.CloseSpan("child")
+	cloned.SetSpanType("parent", "Mutated")
+	cloned.OpenSpan("clone-only", "")
+	assert.True(t, live.HasSpan("child"))
+	assert.False(t, live.HasSpan("clone-only"))
+	assert.Equal(t, "Task", live.GetSpanType("parent"))
+
+	// Mutations on the live tracker do not affect the clone.
+	live.Reset()
+	assert.True(t, cloned.HasSpan("parent"))
+	assert.True(t, cloned.HasSpan("clone-only"))
+	assert.Equal(t, "Mutated", cloned.GetSpanType("parent"))
+
+	// Cloning an empty tracker returns an independent empty tracker.
+	emptyClone := (&SpanTracker{}).Clone()
+	assert.False(t, emptyClone.HasActiveSpans())
+	assert.True(t, emptyClone.OpenSpan("fresh", ""))
+	assert.True(t, emptyClone.HasSpan("fresh"))
+}

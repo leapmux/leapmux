@@ -59,6 +59,7 @@ type Sink struct {
 	progress           []agent.ProgressUpdate
 	progressCount      agent.ProgressCounter
 	sessionIDs         []string
+	resumeHandles      []string
 	sessionFact        atomic.Pointer[testSessionFact]
 	sessionObservation *sinkSessionObservationWriter
 	transcriptScope    *testTranscriptScope
@@ -308,11 +309,13 @@ func (s *Sink) persistMessageLocked(source leapmuxv1.MessageSource, content agen
 			s.messageKeys[identity] = len(s.messages)
 		}
 	}
-	liveCurrent := owner == nil || (!owner.historical && !owner.frozen && owner.currentLocked())
+	currentSessionID := s.currentSessionIDLocked()
+	liveCurrent := owner == nil && (currentSessionID == "" || content.AgentSessionID == "" || content.AgentSessionID == currentSessionID) ||
+		owner != nil && owner.spanCurrentLocked()
 	var spans []SpanOpen
-	if liveCurrent && (owner == nil || !owner.precomputedSpans) {
+	if liveCurrent && (owner == nil || owner.captureMode.usesLiveSpanSnapshot()) {
 		spans = s.liveSpansLocked()
-	} else {
+	} else if owner != nil {
 		spans = slices.Clone(owner.spans)
 	}
 	s.messages = append(s.messages, Message{Source: source, AgentSessionID: identity.sessionID, IdempotencyKey: identity.key, Content: append([]byte(nil), content.Original...), SupplementalContent: append([]byte(nil), content.Supplemental...),
@@ -322,41 +325,19 @@ func (s *Sink) persistMessageLocked(source leapmuxv1.MessageSource, content agen
 		TranscriptOnly: owner != nil && !owner.currentLocked()})
 	if s.PersistErr == nil {
 		if liveCurrent {
-			transition := testSpanTransitionFor(span)
+			transition := span.Transition()
 			if !transition.IsZero() {
 				_, _ = s.tracker.Commit(transition, func() error { return nil })
+				for _, open := range transition.Open {
+					s.openSpans = append(s.openSpans, SpanOpen{SpanID: open.SpanID, ParentSpanID: open.ParentSpanID})
+				}
+				s.closedSpans = append(s.closedSpans, transition.Close...)
 			}
 		}
 		content.WriteReceipt.RecordStoredMessage(int64(len(s.messages)))
 		content.WriteReceipt.RecordStoredWrite(true)
 	}
 	return s.PersistErr
-}
-
-func testSpanTransitionFor(span agent.SpanInfo) spantrack.SpanTransition {
-	var transition spantrack.SpanTransition
-	if span.Opening && !span.NoSpan && span.SpanID != "" {
-		transition.Open = append(transition.Open, spantrack.SpanOpen{
-			SpanID:       span.SpanID,
-			ParentSpanID: span.ParentSpanID,
-			SpanType:     span.SpanType,
-			Color:        span.SpanColor,
-		})
-	}
-	for _, extra := range span.ExtraOpens {
-		if extra.SpanID != "" {
-			transition.Open = append(transition.Open, extra)
-		}
-	}
-	if span.Closing && span.SpanID != "" {
-		transition.Close = append(transition.Close, span.SpanID)
-	}
-	for _, closeID := range span.ExtraCloses {
-		if closeID != "" {
-			transition.Close = append(transition.Close, closeID)
-		}
-	}
-	return transition
 }
 
 func (s *Sink) capturedOwnerLocked(content agent.MessageContent) (*testTranscriptOwner, error) {
@@ -1109,15 +1090,7 @@ func (s *Sink) UpdateSessionHandle(handle string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sessionIDs = append(s.sessionIDs, handle)
-	session := s.sessionFact.Load()
-	if session == nil {
-		s.sessionFact.Store(newTestSessionFact(handle))
-		return
-	}
-	if session.id != handle {
-		s.sessionFact.Store(session.withHandle(handle))
-	}
+	s.resumeHandles = append(s.resumeHandles, handle)
 }
 
 func (s *Sink) BindChildSessionID(sessionID string) error {
@@ -2158,11 +2131,29 @@ func (s *Sink) Messages() []Message {
 	return messages
 }
 
-// SessionIDCount returns the number of UpdateSessionID calls.
+// SessionIDCount returns the number of recorded session ID updates, including
+// UpdateSessionID, BindChildSessionID, and AdoptNativeSession calls.
 func (s *Sink) SessionIDCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.sessionIDs)
+}
+
+// ResumeHandles returns every handle recorded by UpdateSessionHandle in order.
+func (s *Sink) ResumeHandles() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.resumeHandles)
+}
+
+// LastResumeHandle returns the most recently recorded resume handle, or "".
+func (s *Sink) LastResumeHandle() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.resumeHandles) == 0 {
+		return ""
+	}
+	return s.resumeHandles[len(s.resumeHandles)-1]
 }
 
 // MessageSessionID is the session this sink stamps on the rows it writes.

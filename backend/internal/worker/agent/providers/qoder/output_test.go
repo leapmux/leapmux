@@ -835,7 +835,7 @@ func (w *qoderNotifyWriter) Close() error { return nil }
 
 func TestQoderIdleInterruptSerializedAgainstHandleOutput(t *testing.T) {
 	t.Parallel()
-	a, _, _ := newGoalAgent(t)
+	a, sink, _ := newGoalAgent(t)
 	writer := &qoderNotifyWriter{written: make(chan struct{})}
 	a.SetStdinForTest(writer)
 
@@ -879,7 +879,8 @@ func TestQoderIdleInterruptSerializedAgainstHandleOutput(t *testing.T) {
 	blocking.mu.Lock()
 	events := append([]string(nil), blocking.events...)
 	blocking.mu.Unlock()
-	assert.Equal(t, []string{"native_persist_done", "close_span", "reset_spans"}, events)
+	assert.Equal(t, []string{"native_persist_done", "reset_spans"}, events)
+	assert.Equal(t, []string{"call-race"}, sink.ClosedSpans())
 }
 
 type qoderCloseOrderSink struct {

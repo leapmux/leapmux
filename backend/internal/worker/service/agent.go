@@ -1770,6 +1770,7 @@ func (svc *Service) agentToProto(a *db.Agent, live agentLiveness, gs *leapmuxv1.
 		Status:            derived.status,
 		WorkingDir:        a.WorkingDir,
 		AgentSessionId:    a.AgentSessionID,
+		ResumeHandle:      a.ResumeHandle,
 		WorkerId:          svc.WorkerID,
 		CreatedAt:         timefmt.Format(a.CreatedAt.Time),
 		GitStatus:         gs,
@@ -2214,8 +2215,8 @@ func (svc *Service) relaunchForStartupSettingsChange(agentID string, provider le
 				slog.Warn("agent startup: failed to refresh agent row before fork relaunch; using fallback snapshot",
 					"agent_id", agentID, "error", readErr)
 			}
-			if confirmedID := storedSessionID(current); confirmedID != "" {
-				opts.Session = agent.ResumeSession(confirmedID)
+			if confirmedHandle := storedResumeHandle(current); confirmedHandle != "" {
+				opts.Session = agent.ResumeSession(confirmedHandle)
 			}
 		}
 		sink, sourceErr := svc.Output.NewRootSink(agentID, provider)
@@ -2319,6 +2320,7 @@ func baseAgentStatusChange(dbAgent *db.Agent, status leapmuxv1.AgentStatus, gitS
 	return &leapmuxv1.AgentStatusChange{
 		Status:            status,
 		AgentSessionId:    dbAgent.AgentSessionID,
+		ResumeHandle:      dbAgent.ResumeHandle,
 		GitStatus:         gitStatus,
 		AgentProvider:     dbAgent.AgentProvider,
 		QueueHeadDispatch: leapmuxv1.QueueHeadDispatch_QUEUE_HEAD_DISPATCH_NONE,
@@ -3933,16 +3935,26 @@ func (svc *Service) resolveResumeSessionID(agentID, currentSessionID string, res
 // resolveResumeSessionIDForAgent retries a manually selected native session
 // after a Worker crash that happened before the provider confirmed its ID.
 func (svc *Service) resolveResumeSessionIDForAgent(agentID string, row db.Agent) string {
-	return svc.resolveResumeSessionID(agentID, storedSessionID(row), row.Resumed)
+	return svc.resolveResumeSessionID(agentID, storedResumeHandle(row), row.Resumed)
 }
 
-// storedSessionID prefers the provider-confirmed ID and falls back to a
-// selected native handle whose first startup did not finish.
+// storedSessionID prefers the provider-confirmed immutable session ID and falls
+// back to a selected native handle whose first startup did not finish.
 func storedSessionID(row db.Agent) string {
 	if row.AgentSessionID != "" {
 		return row.AgentSessionID
 	}
 	return row.PendingResumeSessionID
+}
+
+// storedResumeHandle prefers a provider's mutable resume handle (such as a Pi
+// or Oh My Pi session file path), then its immutable session ID, then a
+// selected pending resume handle whose first startup did not finish.
+func storedResumeHandle(row db.Agent) string {
+	if row.ResumeHandle != "" {
+		return row.ResumeHandle
+	}
+	return storedSessionID(row)
 }
 
 // resumePolicy states which native session a cold start resumes.
@@ -3973,7 +3985,7 @@ const (
 // a fresh session.
 func (p resumePolicy) sessionID(svc *Service, row db.Agent) string {
 	if p == resumeStoredSession {
-		return storedSessionID(row)
+		return storedResumeHandle(row)
 	}
 	return svc.resolveResumeSessionIDForAgent(row.ID, row)
 }

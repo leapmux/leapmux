@@ -104,6 +104,9 @@ func (a *Agent) scopeInputControl(control *agent.ControlRequest, envelope contro
 	if !ok {
 		return
 	}
+	if toolUseID, isString := providerkit.RawString(fields["tool_use_id"]); isString && toolUseID != "" {
+		control.SpanID = toolUseID
+	}
 	if rawAgentID := fields["agent_id"]; providerkit.RawPresent(rawAgentID) {
 		agentID, isString := providerkit.RawString(rawAgentID)
 		if !isString || agentID != "" {

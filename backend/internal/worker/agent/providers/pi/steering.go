@@ -79,8 +79,8 @@ func (a *Agent) retainPiSteerResolution(resolution agent.SteerResolution) {
 // result from their respective input positions.
 func (a *Agent) observePiSteerEcho(inputID string) bool {
 	a.Mu.Lock()
+	sessionID := a.sessionIdentityLocked()
 	var completed *piReplyRun
-	sessionID := a.sessionHandleLocked()
 	completedOutcome := leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED
 	if reply := a.replyRun; reply != nil && (reply.receipt.SessionID != sessionID || reply.stop == contracts.PiStopReasonStop || reply.stop == contracts.PiStopReasonLength) {
 		completed = reply

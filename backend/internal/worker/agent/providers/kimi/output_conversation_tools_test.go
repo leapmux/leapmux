@@ -134,7 +134,7 @@ func TestKimiSingleBatchOpenClosePreservesColorAndDoesNotReopen(t *testing.T) {
 	assert.Positive(t, rows[0].SpanColor)
 	assert.True(t, rows[1].Closing)
 	assert.Zero(t, rows[1].SpanColor, "closing row must leave color 0 so service inherits the open connector color")
-	assert.NotContains(t, rig.sink.OpenSpans(), agenttest.SpanOpen{SpanID: rows[0].SpanID})
+	assert.Equal(t, []agenttest.SpanOpen{{SpanID: rows[0].SpanID}}, rig.sink.OpenSpans())
 
 	require.NoError(t, rig.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"probe":true}`)}, agent.SpanInfo{}))
 	allRows := rig.sink.Messages()

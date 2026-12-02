@@ -660,7 +660,6 @@ func (a *Agent) handleCodexItemCompletedForSink(
 		}); err != nil {
 			slog.Error("codex persist collabAgentToolCall/completed", "agent_id", agentID, "error", err)
 		}
-		sink.CloseSpan(event.itemID)
 		if collab != nil {
 			a.registerCollabReceivers(collab, event.itemID, event.threadID, true)
 			a.collabAgentsStatesToRegistry(collab)
@@ -1653,7 +1652,6 @@ func persistSharedItemCompleted(sink providerkit.ToolLifecycleServices, content 
 		} else {
 			stored = true
 		}
-		sink.CloseSpan(itemID)
 	}
 	return stored
 }
