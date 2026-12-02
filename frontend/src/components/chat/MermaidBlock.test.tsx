@@ -224,7 +224,8 @@ describe('richMarkdownCard.css', () => {
     )
     const block = extractStyleCallBlock(cssSource, 'header')
     expect(block).toContain('compactControlHeight')
-    expect(block).toMatch(/minHeight:\s*`calc\(\$\{compactControlHeight\}\s*\+\s*var\(--space-1\)\s*\*\s*2\s*\+\s*1px\)`/)
+    expect(block).toMatch(/padding:\s*'var\(--space-2\)'/)
+    expect(block).toMatch(/minHeight:\s*`calc\(\$\{compactControlHeight\}\s*\+\s*var\(--space-2\)\s*\*\s*2\s*\+\s*1px\)`/)
   })
 })
 

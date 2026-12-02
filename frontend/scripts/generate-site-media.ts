@@ -2037,7 +2037,21 @@ async function main(): Promise<void> {
           },
         },
         {
-          text: 'All retry package tests passed with `-race`.',
+          text: [
+            'All retry package tests passed with `-race`. Here is the updated retry flow:',
+            '',
+            '```mermaid',
+            'sequenceDiagram',
+            '    participant C as Client',
+            '    participant B as Backoff',
+            '    participant G as Gateway',
+            '    C->>G: POST /charge',
+            '    G-->>C: 503 Unavailable',
+            '    C->>B: CalculateBackoff(n)',
+            '    B-->>C: rand(0..ceiling)',
+            '    C->>G: Retry after jitter',
+            '```',
+          ].join('\n'),
           usage: {
             inputTokens: 51400,
             outputTokens: 140,
@@ -2301,8 +2315,11 @@ async function main(): Promise<void> {
       const bashAllowBtn = await waitForControlAllowButton(page, 15_000)
       await bashAllowBtn.click()
       await waitFor('Claude turn completed after Bash tests', async () => {
-        const text = await page.locator('[data-testid="tile"]').first().textContent()
-        return Boolean(text && text.includes('All retry package tests passed'))
+        const tile0 = page.locator('[data-testid="tile"]').first()
+        const text = await tile0.textContent()
+        if (!text || !text.includes('All retry package tests passed'))
+          return false
+        return (await tile0.locator('[data-mermaid-card] [data-mermaid-block] svg:visible').count()) > 0
       }, 45_000)
 
       console.log('Building 3-pane tiling layout (Agent | File Diff / Terminal) ...')

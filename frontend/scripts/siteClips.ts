@@ -22,7 +22,7 @@ import { tabIdSelector } from '../tests/e2e/helpers/tabSelectors'
 import { chatScrollContainer, visibleOnly } from '../tests/e2e/helpers/ui'
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
 import { FLEET_AGENTS, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, WORKSPACE_TAB_TURNS } from './siteFleetScript'
-import { activeTab, cleanupSshHostsOnGateway, CLIP_VIEWPORT, closeQuakeTerminal, composer, execFileAsync, hideSiteMediaTooltips, lightScrollRail, locatorIsEnabledQuick, MOD_KEY, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, parseSessionCookie, presentSshMediaFixture, requireBox, requireTileId, resetLeftSidebarScroll, seedTranscriptNavSteps, sendToTile, settleSyntaxColors, tileAnswered, typeComposerAndSend, unionRects, usePlainBusyText, VIDEOS_OUT_DIR, waitFor, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
+import { activeTab, cleanupSshHostsOnGateway, CLIP_VIEWPORT, closeQuakeTerminal, composer, execFileAsync, hideSiteMediaTooltips, lightScrollRail, locatorIsEnabledQuick, MOD_KEY, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, parseSessionCookie, presentSshMediaFixture, requireBox, requireTileId, resetLeftSidebarScroll, seedTranscriptNavSteps, sendToTile, settleMermaidCards, settleSyntaxColors, tileAnswered, typeComposerAndSend, unionRects, usePlainBusyText, VIDEOS_OUT_DIR, waitFor, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
 import { SiteVideoRecorder } from './siteVideoRecorder'
 
 /**
@@ -53,6 +53,7 @@ async function startClipRecording(
   await waitForTheme(page, theme)
   await resetLeftSidebarScroll(page)
   await page.waitForTimeout(settleMs)
+  await settleMermaidCards(page, `${basename(outputs.smallVideo, '.mp4')} clip`)
   await settleSyntaxColors(page, `${basename(outputs.smallVideo, '.mp4')} clip`)
   return SiteVideoRecorder.start(page, {
     workDir,

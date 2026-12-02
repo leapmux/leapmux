@@ -13,8 +13,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  min-height: 2.25rem;
-  padding: 0.25rem 0.5rem;
+  min-height: calc(var(--lm-floating-toolbar-button) + 1rem + 1px);
+  padding: 0.5rem;
   border-bottom: 1px solid var(--lm-theme-border);
   background-color: var(--lm-theme-card);
   box-sizing: border-box;
