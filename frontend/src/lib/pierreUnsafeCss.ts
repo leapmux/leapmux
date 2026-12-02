@@ -16,6 +16,20 @@ const PIERRE_SHARED_UNSAFE_CSS = `
   font-variant-ligatures: none;
 }
 
+/* Pierre declares overflow: scroll clip + scrollbar-gutter: stable +
+ * ::-webkit-scrollbar on [data-code]. WebKit coerces scroll/clip to
+ * scroll/hidden and reserves a 17px classic vertical scrollbar gutter on the
+ * right edge (ignoring ::-webkit-scrollbar width: 0), plus a 6px horizontal
+ * track at the bottom even in wrap mode. */
+[data-code] {
+  scrollbar-gutter: auto;
+}
+
+[data-overflow="wrap"] [data-code] {
+  overflow: clip;
+  padding-bottom: var(--diffs-gap-block);
+}
+
 [data-line] {
   overflow-wrap: anywhere;
 }

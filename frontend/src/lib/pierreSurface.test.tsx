@@ -598,4 +598,33 @@ describe('pierreSurface', () => {
 
     dispose()
   })
+
+  it('clears scrollbar-gutter and clips wrapped code blocks on both file and diff surfaces', () => {
+    const fileHost = createHost()
+    const diffHost = createHost()
+    let fileHandle: ReturnType<typeof createPierreFileSurface> | undefined
+    let diffHandle: ReturnType<typeof createPierreDiffSurface> | undefined
+
+    const dispose = createRoot((d) => {
+      fileHandle = createPierreFileSurface({
+        container: () => fileHost,
+        file: () => makeFile({ cacheKey: 'file:wrap-gutter:v1' }),
+        options: () => ({ disableFileHeader: true, overflow: 'wrap' }),
+      })
+      diffHandle = createPierreDiffSurface({
+        container: () => diffHost,
+        fileDiff: () => makeDiff({ cacheKey: 'diff:wrap-gutter:v1' }),
+        options: () => ({ disableFileHeader: true, overflow: 'wrap' }),
+      })
+      return d
+    })
+
+    for (const css of [fileHandle!.instance()!.options.unsafeCSS ?? '', diffHandle!.instance()!.options.unsafeCSS ?? '']) {
+      expect(css).toMatch(/\[data-code\]\s*\{[^}]*scrollbar-gutter:\s*auto;/)
+      expect(css).toMatch(/\[data-overflow="wrap"\]\s+\[data-code\]\s*\{[^}]*overflow:\s*clip;/)
+      expect(css).toMatch(/\[data-overflow="wrap"\]\s+\[data-code\]\s*\{[^}]*padding-bottom:\s*var\(--diffs-gap-block\);/)
+    }
+
+    dispose()
+  })
 })
