@@ -7,6 +7,7 @@ import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { renderListedMessageContent } from '~/test-support/messageContentRenderer'
 import { createDrawnRequestRows, createMutableTranscript } from '~/test-support/messageContext'
 import { makeMessage, makeTranscriptMessage, rawContent } from '~/test-support/messageFactory'
+import { composedTextContent } from '~/test-support/shadowDomQueries'
 import { createTranscriptScenario } from '~/test-support/transcriptScenario'
 import { createMessageContextResolver, createMessageRenderSources } from '../../messageContextResolver'
 import { classifyLettaMessage } from './classification'
@@ -465,7 +466,7 @@ describe('letta tool call that its turn outlived', () => {
       'incomplete',
       true,
     ],
-  ] as const)('ends a file change with its closing row: %s', (_name, completion, status, drawsChanges) => {
+  ] as const)('ends a file change with its closing row: %s', async (_name, completion, status, drawsChanges) => {
     const edit = {
       ...start,
       tool_call_id: 'outlived-edit',
@@ -497,11 +498,13 @@ describe('letta tool call that its turn outlived', () => {
     })
     expect(row.call.result).toBeUndefined()
     const { container } = scenario.renderBubble('edit-closing')
-    expect(container.textContent).toContain('main.ts')
+    await settleWorkerReplies()
+    const text = composedTextContent(container)
+    expect(text).toContain('main.ts')
     if (drawsChanges)
-      expect(container.textContent).toContain('NEWTEXT')
+      expect(text).toContain('NEWTEXT')
     else
-      expect(container.textContent).not.toContain('NEWTEXT')
+      expect(text).not.toContain('NEWTEXT')
   })
 
   // A native message can open the call instead of `client_tool_start`.

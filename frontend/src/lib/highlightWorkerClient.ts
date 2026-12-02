@@ -1,9 +1,9 @@
-import type { TokenizeRequest, TokenizeResponse } from './shikiWorker'
+import type { TokenizeRequest, TokenizeResponse } from './highlightWorker'
 import type { SyntaxThemePair } from './syntaxThemes'
 import type { CachedToken, InternedTokenLines } from './tokenCache'
 import type { WorkerJobPriority } from './workerPriorityGate'
 import { createPersistedArtifact } from './persistedArtifact'
-import { syntaxThemeKey, syntaxThemePair, themeStillCurrent } from './shikiThemes'
+import { syntaxThemeKey, syntaxThemePair, themeStillCurrent } from './syntaxThemeState'
 import { expandInternedTokenLines, getCachedTokens, makeKey, setCachedTokens } from './tokenCache'
 import { createWorkerClient } from './workerClient'
 import { createWorkerPriorityGate } from './workerPriorityGate'
@@ -16,7 +16,7 @@ import { createWorkerPriorityGate } from './workerPriorityGate'
 // names, not the style declarations a later session needs to re-mint them —
 // and tokenizeAsync expands it once for the cache + consumers.
 const client = createWorkerClient<TokenizeRequest, InternedTokenLines | null>({
-  spawn: () => new Worker(new URL('./shikiWorker.ts', import.meta.url), { type: 'module' }),
+  spawn: () => new Worker(new URL('./highlightWorker.ts', import.meta.url), { type: 'module' }),
   extract: (data: TokenizeResponse) => ({
     id: data.id,
     value: data.tokens,
@@ -25,11 +25,11 @@ const client = createWorkerClient<TokenizeRequest, InternedTokenLines | null>({
 })
 
 // Concurrent identical requests share one in-flight promise so the SAME (lang, code)
-// isn't tokenized twice before the first reply caches it -- a virtualized chat row
-// re-mounts ~4-5x as it scrolls in/out (and the two diff sides may carry identical
-// text), so without this each re-mount dispatches a duplicate worker tokenization on
-// a cache miss. Mirrors renderMarkdown's `inFlight` dedup. Keyed identically to the
-// token cache (`${lang}\0${code}`); each entry is dropped when its promise settles.
+// is not tokenized twice before the first reply caches it -- a virtualized chat row
+// re-mounts ~4-5x as it scrolls in/out, so without this each re-mount dispatches a
+// duplicate worker tokenization on a cache miss. Mirrors renderMarkdown's `inFlight`
+// dedup. Keyed identically to the token cache (`${lang}\0${code}`); each entry is
+// dropped when its promise settles.
 const inFlightByKey = new Map<string, Promise<CachedToken[][] | null>>()
 
 // Dispatch order gate shared by all tokenize requests: viewport code surfaces
@@ -130,7 +130,7 @@ export function tokenizeAsync(
 
   // The pair this request is answered under, captured ONCE at dispatch and
   // carried through the wire message, the coalescing key and the artifact
-  // namespace, so all four name the same theme however long the round trip takes.
+  // namespace, so all four specify the same theme however long the round trip takes.
   const pair = syntaxThemePair()
   const ns = tokenArtifactNs()
 

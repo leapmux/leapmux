@@ -57,12 +57,30 @@ import { INPUT_OR_EDITABLE_SELECTOR } from './textInputBehavior'
 const OWNED_PRESS_SELECTOR = `a, button, [role="button"], [popover], select, ${INPUT_OR_EDITABLE_SELECTOR}`
 
 function eventElement(event: Event): Element | null {
-  const target = event.target
+  const path = typeof event.composedPath === 'function'
+    ? event.composedPath()
+    : []
+  const target = path[0] ?? event.target
   if (target instanceof Element)
     return target
   return target instanceof Node
     ? target.parentElement
     : null
+}
+
+function eventMatchesOwnedPress(event: Event): boolean {
+  const path = typeof event.composedPath === 'function'
+    ? event.composedPath()
+    : []
+  if (path.length > 0) {
+    for (const node of path) {
+      if (node instanceof Element && node.matches(OWNED_PRESS_SELECTOR))
+        return true
+    }
+    return false
+  }
+  const el = eventElement(event)
+  return Boolean(el?.closest(OWNED_PRESS_SELECTOR))
 }
 
 /**
@@ -100,8 +118,7 @@ export function attachDismissSoftKeyboardOnTap(root: EventTarget = document): ()
     const movedFar = Math.hypot(event.clientX - start.x, event.clientY - start.y) > PRESS_SLOP_PX
     if (movedFar || monotonicNow() - start.at >= motion.longPress)
       return
-    const el = eventElement(event)
-    if (el?.closest(OWNED_PRESS_SELECTOR))
+    if (eventMatchesOwnedPress(event))
       return
     // Keyboard already down: do not swallow. The terminal's own mousedown
     // then focuses its helper and the keyboard comes up — the other half

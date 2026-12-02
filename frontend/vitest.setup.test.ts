@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { sliceScheduler } from '~/lib/idleSlices'
+import { getPierreWorkerPool } from '~/lib/pierreWorkerPool'
+import { syntaxThemePair } from '~/lib/syntaxThemeState'
+import { setSyntaxTheme, syntaxCodePolarity } from '~/lib/syntaxThemeStore'
 import { holdWorkerReplies, recordWorkerRequests } from '~/test-support/fakeWorker'
-import { installControlledSlices, unlimitedSliceScheduler } from '~/test-support/sliceSchedulers'
 
 afterEach(() => {
   document.body.replaceChildren()
@@ -52,46 +53,35 @@ describe('popover test stubs', () => {
   })
 })
 
-/** Every byte that a stream yields, in order. */
-async function readAll(stream: ReadableStream<Uint8Array>): Promise<number[]> {
-  const bytes: number[] = []
-  const reader = stream.getReader()
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done)
-      return bytes
-    bytes.push(...value)
-  }
-}
-
-describe('Blob stream stand-in', () => {
-  it('yields the bytes of the blob', async () => {
-    const blob = new Blob([
-      new Uint8Array([0, 1, 255]),
-      'A',
-    ])
-
-    await expect(readAll(blob.stream())).resolves.toEqual([0, 1, 255, 65])
-  })
-
-  it('yields no byte for an empty blob, and then ends', async () => {
-    await expect(readAll(new Blob([]).stream())).resolves.toEqual([])
-  })
-})
-
 // The global hooks reset this state around each test. Each run below checks the
 // state at its start, then leaves it changed, so the second run proves the reset
 // after a test that changed it:
-// - The app's own scheduler is the default of the module, so the first check
-//   fails unless the setup installs the unlimited one.
 // - A hold or a record that stays refuses a second one for its worker module.
+// - The Pierre worker pool is terminated and recreated cleanly across runs.
+// - Explicit syntax code polarity resets back to the UI theme's polarity.
 describe('per-test state of the setup', () => {
-  it.each([1, 2])('starts with the unlimited slice scheduler, and with no hold or record of a worker (run %i)', () => {
-    expect(sliceScheduler()).toBe(unlimitedSliceScheduler)
+  let firstPool: ReturnType<typeof getPierreWorkerPool> | undefined
+
+  it.each([1, 2])('resets worker stand-ins, Pierre worker pool, and syntax polarity (run %i)', async (run) => {
     expect(() => holdWorkerReplies('components/chat/diff/diffWorker.ts')).not.toThrow()
     expect(() => recordWorkerRequests('lib/markdownWorker.ts')).not.toThrow()
 
-    installControlledSlices(1)
-    expect(sliceScheduler()).not.toBe(unlimitedSliceScheduler)
+    const pool = getPierreWorkerPool()
+    expect(pool).toBeDefined()
+    if (run === 1)
+      firstPool = pool
+    else
+      expect(pool).not.toBe(firstPool)
+
+    expect(syntaxCodePolarity()).toBe('light')
+    expect(document.documentElement.getAttribute('data-code-variant')).toBeNull()
+    expect(document.documentElement.getAttribute('data-code-polarity')).toBeNull()
+    await setSyntaxTheme({
+      pair: syntaxThemePair(),
+      variant: { id: 'default-dark', polarity: 'dark' },
+    })
+    expect(syntaxCodePolarity()).toBe('dark')
+    expect(document.documentElement.getAttribute('data-code-variant')).toBe('default-dark')
+    expect(document.documentElement.getAttribute('data-code-polarity')).toBe('dark')
   })
 })

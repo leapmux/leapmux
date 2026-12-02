@@ -21,7 +21,7 @@ vi.mock('./renderArtifactStore', () => ({
   },
 }))
 
-vi.mock('./shikiThemes', () => ({
+vi.mock('./syntaxThemeState', () => ({
   syntaxThemeKey: () => themeKey,
 }))
 

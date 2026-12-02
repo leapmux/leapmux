@@ -1,7 +1,8 @@
 import type { JSX } from 'solid-js'
 import type { NumberedFileLine } from '../chat/model/readFileResult'
+import type { MarkdownRenderContext } from '~/components/chat/renderContext'
 import type { FileDisplayMode } from '~/stores/tab.types'
-import { createMemo, Show } from 'solid-js'
+import { createMemo, createSignal, Show } from 'solid-js'
 import { markdownContent } from '~/components/chat/markdownEditor/markdownContent.css'
 import { MarkdownText } from '~/components/chat/MarkdownText'
 import { ReadResultView } from '~/components/chat/results/ReadResultView'
@@ -17,6 +18,8 @@ export function MarkdownFileView(props: {
   mode: FileDisplayMode
   onQuote?: (text: string, startLine?: number, endLine?: number) => void
 }): JSX.Element {
+  const [sourceSelectionActive, setSourceSelectionActive] = createSignal(false)
+  const sourceReadContext: MarkdownRenderContext = { textSelectionActive: sourceSelectionActive }
   const text = createMemo(() => new TextDecoder().decode(props.content))
 
   const lines = createMemo((): NumberedFileLine[] => {
@@ -72,8 +75,13 @@ export function MarkdownFileView(props: {
           >
             <SelectionQuotePopover
               onQuote={(text, startLine, endLine) => props.onQuote?.(text, startLine, endLine)}
+              onSelectionActiveChange={setSourceSelectionActive}
             >
-              <ReadResultView lines={lines()} filePath={props.filePath} />
+              <ReadResultView
+                lines={lines()}
+                filePath={props.filePath}
+                context={sourceReadContext}
+              />
             </SelectionQuotePopover>
           </div>
         </div>

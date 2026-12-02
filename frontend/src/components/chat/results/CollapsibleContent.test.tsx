@@ -7,11 +7,15 @@ import { createMessageRenderCacheStore } from '~/components/chat/messageRenderCa
 import { CollapsibleContent } from '~/components/chat/results/CollapsibleContent'
 import * as safeTextDisplay from '~/components/chat/safeTextDisplay'
 import { toolResultContentAnsi, toolResultContentPre } from '~/components/chat/toolStyles.css'
+import { _resetHighlightsWasmForTest, _setHighlightsWasmAvailableForTest, highlightsStatus } from '~/lib/highlightsEngine'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 
 describe('CollapsibleContent', () => {
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
+    _setHighlightsWasmAvailableForTest(null)
+    _resetHighlightsWasmForTest()
   })
 
   it.each(['pre', 'ansi-or-pre', 'json'] as const)('does not render unused Markdown for kind="%s"', (kind) => {
@@ -194,6 +198,74 @@ describe('CollapsibleContent', () => {
     setKind('markdown-tool-result')
     expect(container.querySelector('strong')?.textContent).toBe('start')
     expect(container.textContent).not.toContain('Display limited')
+  })
+
+  it('settles cleanly in failed WASM state without a reactive retry loop or cache poisoning, then upgrades when ready', async () => {
+    const fetchMock = vi.fn(async () => new Response('<html>503</html>', { status: 503 }))
+    vi.stubGlobal('fetch', fetchMock)
+    _resetHighlightsWasmForTest({ skipSyncInit: true })
+
+    const text = '\x1B[31merror line\x1B[0m'
+    const renderCache = createMessageRenderCacheStore().forRow('ansi-cold-row')
+    const { container } = render(() => (
+      <CollapsibleContent
+        kind="ansi-or-pre"
+        text={text}
+        display={text}
+        isCollapsed={false}
+        context={{ renderCache }}
+      />
+    ))
+
+    // Wait for the single initial mount fetch to settle into 'failed'.
+    await vi.waitFor(() => {
+      expect(highlightsStatus()).toBe('failed')
+    })
+    // Allow microtasks to verify no reactive retry loop re-fires fetch.
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(container.firstElementChild?.classList.contains(toolResultContentPre)).toBe(true)
+    expect(container.querySelector('pre.highlights')).toBeNull()
+    expect(container.textContent).toBe('error line')
+
+    // When WASM later recovers to 'ready', the row upgrades to <pre class="highlights">
+    // without serving a poisoned plain-HTML entry from messageRenderCache.
+    _resetHighlightsWasmForTest()
+    expect(highlightsStatus()).toBe('ready')
+    expect(container.firstElementChild?.classList.contains(toolResultContentAnsi)).toBe(true)
+    expect(container.querySelector('pre.highlights')).not.toBeNull()
+    expect(container.querySelector('span[class^="hl-"]')).not.toBeNull()
+  })
+
+  it('does not fetch WASM in premeasureMode and triggers WASM when streamed text gains ANSI escapes after mount', async () => {
+    const fetchMock = vi.fn(() => new Promise<Response>(() => {}))
+    vi.stubGlobal('fetch', fetchMock)
+    _resetHighlightsWasmForTest({ skipSyncInit: true })
+
+    const premeasure = render(() => (
+      <CollapsibleContent
+        kind="ansi-or-pre"
+        text={'\x1B[32mgreen\x1B[0m'}
+        isCollapsed={false}
+        context={{ premeasureMode: true }}
+      />
+    ))
+    expect(fetchMock).not.toHaveBeenCalled()
+    premeasure.unmount()
+
+    const [streamed, setStreamed] = createSignal('plain chunk first')
+    render(() => (
+      <CollapsibleContent
+        kind="ansi-or-pre"
+        text={streamed()}
+        isCollapsed={false}
+      />
+    ))
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    setStreamed('plain chunk first\n\x1B[32mgreen later\x1B[0m')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })
 

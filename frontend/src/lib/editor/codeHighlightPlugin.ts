@@ -7,13 +7,13 @@ import { Plugin, PluginKey } from '@milkdown/prose/state'
 import { Mapping } from '@milkdown/prose/transform'
 import { Decoration, DecorationSet } from '@milkdown/prose/view'
 import { resolveBundledLang } from '~/lib/bundledLanguage'
-import { syntaxThemeKey, syntaxThemePair } from '~/lib/shikiThemes'
+import { syntaxThemeKey, syntaxThemePair } from '~/lib/syntaxThemeState'
 import { codeTokenKey, createCodeTokenCache } from './codeTokenCache'
 
 // ---------------------------------------------------------------------------
 // Code block highlighting in the composer
 //
-// The Shiki token worker tokenizes each code block; the main thread only turns
+// The highlight worker tokenizes each code block; the main thread only turns
 // tokens into decorations. Tokenizing on the main thread cost 36 ms per
 // keystroke in a block of 500 lines and 120 ms in one of 1,300.
 //
@@ -42,7 +42,7 @@ export const CODE_HIGHLIGHT_REFRESH = 'code-highlight-refresh'
 
 /**
  * How many times the plugin asks the worker for the tokens of one text before
- * it shows the text plain. A grammar or theme chunk that fails to load, or a
+ * it shows the text plain. A WASM fetch or theme chunk that fails to load, or a
  * worker crash, fails one request, and a later request can succeed. A text that
  * fails each time must not make the plugin ask without end.
  */
@@ -120,7 +120,7 @@ function tokenDecorations(blockPos: number, tokens: CodeTokens): Decoration[] {
     for (const token of line) {
       const to = from + token.content.length
       if (token.className !== undefined && to > from)
-        decorations.push(Decoration.inline(from, to, { class: `shiki ${token.className}` }))
+        decorations.push(Decoration.inline(from, to, { class: `syntax-token ${token.className}` }))
       from = to
     }
     // The newline between two lines.

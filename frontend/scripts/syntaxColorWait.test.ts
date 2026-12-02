@@ -61,7 +61,9 @@ describe('waitForSyntaxColors', () => {
   it('counts the elements that the app marks as syntax tokens', async () => {
     const fake = fakePage([2, 2, 2, 2])
     await waitForSyntaxColors(fake.page)
-    expect(SYNTAX_TOKEN_SELECTOR).toBe('[data-shiki-token]')
+    expect(SYNTAX_TOKEN_SELECTOR).toContain('[data-syntax-token]')
+    expect(SYNTAX_TOKEN_SELECTOR).toContain('pre.highlights span[class*="hl-"]')
+    expect(SYNTAX_TOKEN_SELECTOR).toContain('diffs-container[data-pierre-highlighted="true"] [data-line] span[style*="--diffs-token-"]')
     expect(new Set(fake.selectors)).toEqual(new Set([SYNTAX_TOKEN_SELECTOR]))
   })
 

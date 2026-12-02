@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 import process from 'node:process'
+import { fileURLToPath } from 'node:url'
 import { solidStart } from '@solidjs/start/config'
 import { vanillaExtractPlugin } from '@vanilla-extract/vite-plugin'
 import { nitro } from 'nitro/vite'
@@ -18,12 +19,21 @@ const require = createRequire(import.meta.url)
 // subpath to import directly).
 const decodeNamedCharacterReferenceNodeBuild = require.resolve('decode-named-character-reference')
 
+// `@pierre/diffs` dynamically imports Shiki (`shiki/*`) and upstream theme
+// catalogs (`@pierre/theming/themes`, `@pierre/highlights/themes/loader`), plus
+// the default `@pierre/highlights` entry (which embeds a 530 KB base64 WASM
+// copy and all upstream themes). LeapMux pins `preferredHighlighter: 'highlights'`,
+// registers every supported theme via `registerCustomTheme(..., 'zed')`, and
+// initializes `@pierre/highlights/core` from the single shared `.wasm` asset.
+// Aliasing those specifiers keeps ~28 MB of dead non-map chunks (~58 MB with
+// sourcemaps) out of `pierreDiffsWorker` and Go's embedded frontend assets.
+const disabledShikiStub = fileURLToPath(new URL('./src/lib/disabledShikiStub.ts', import.meta.url))
+const highlightsCoreEntry = require.resolve('@pierre/highlights/core')
+
 export default defineConfig({
-  // 4096 kB: the (app) chunk (the whole one-route SPA) and the two largest
-  // Shiki grammar chunks (cpp, emacs-lisp) legitimately exceed the 500 kB
-  // default. The grammars are single lazy-loaded files that cannot be split
-  // further, and the one-route SPA has no route boundaries to split along,
-  // so the default limit only reports noise.
+  // 4096 kB: the (app) chunk (the whole one-route SPA) and lazy syntax/diff
+  // chunks legitimately exceed the 500 kB default. The one-route SPA has no
+  // route boundaries to split along, so the default limit only reports noise.
   build: { sourcemap: true, chunkSizeWarningLimit: 4096 },
   plugins: [
     vanillaExtractPlugin({ identifiers: 'debug' }),
@@ -58,28 +68,28 @@ export default defineConfig({
     // through this option under vitest. A second entry in `paths` would need
     // this option in both.
     tsconfigPaths: true,
-    alias: {
+    alias: [
       // See decodeNamedCharacterReferenceNodeBuild above: keep the markdown
       // worker from importing the document-dependent browser build.
-      'decode-named-character-reference': decodeNamedCharacterReferenceNodeBuild,
-    },
+      { find: 'decode-named-character-reference', replacement: decodeNamedCharacterReferenceNodeBuild },
+      // See disabledShikiStub / highlightsCoreEntry above: strip unreachable
+      // Shiki backends, unused theme catalogs, and duplicate base64 WASM from
+      // both client and worker bundles.
+      { find: /^shiki(?:\/.*)?$/, replacement: disabledShikiStub },
+      { find: '@pierre/theming/themes', replacement: disabledShikiStub },
+      { find: '@pierre/highlights/themes/loader', replacement: disabledShikiStub },
+      { find: /^@pierre\/highlights$/, replacement: highlightsCoreEntry },
+    ],
   },
   optimizeDeps: {
     include: [
-      // Shiki syntax highlighting — many deep sub-path imports that the
-      // initial dep scan misses because they live behind lazy-loaded routes.
-      'shiki/core',
-      'shiki/engine/javascript',
-      // Oniguruma WASM engine (the workers) + inlined WASM + the lazily
-      // loaded bundled-languages map. The ~332 per-language grammar chunks are
-      // intentionally NOT listed: they must stay dynamic so Vite code-splits
-      // each into an on-demand chunk (lazy loading is the whole point).
-      'shiki/engine/oniguruma',
-      'shiki/wasm',
-      'shiki/langs',
-      '@shikijs/rehype/core',
-      '@shikijs/themes/github-dark',
-      '@shikijs/themes/github-light',
+      // Pierre syntax highlighting and diff rendering — deep sub-path imports
+      // that the initial dep scan can miss because they live behind lazy routes.
+      '@pierre/diffs',
+      '@pierre/diffs/worker',
+      '@pierre/highlights/core',
+      '@pierre/highlights/themes/github-dark',
+      '@pierre/highlights/themes/github-light',
       // Milkdown markdown editor
       '@milkdown/core',
       '@milkdown/ctx',

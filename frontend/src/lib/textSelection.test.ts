@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { paragraphRangeAt, pointIsInsideSelection, selectionInside, wordBounds, wordRangeAt } from './textSelection'
+import { mountPierreShadow } from '~/test-support/shadowDomQueries'
+import {
+  paragraphRangeAt,
+  pointIsInsideSelection,
+  selectionInside,
+  wordBounds,
+  wordRangeAt,
+} from './textSelection'
 
 /**
  * Every fixture states the two properties the code reads -- `display` and
@@ -435,5 +442,107 @@ describe('pointIsInsideSelection', () => {
     selection.removeAllRanges()
     selection.addRange(range)
     expect(pointIsInsideSelection(50, 30)).toBe(false)
+  })
+
+  it('detects a point inside a WebKit Shadow DOM selection when isCollapsed is true', () => {
+    const root = mount('')
+    const host = document.createElement('diffs-container')
+    const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' })
+    shadow.innerHTML = '<pre data-file><code data-code><div data-content><div data-line>const x = 1</div></div></code></pre>'
+    root.append(host)
+    const textNode = shadow.querySelector('[data-line]')!.firstChild as Text
+
+    const rect = {
+      left: 15,
+      right: 120,
+      top: 30,
+      bottom: 50,
+    } as DOMRect
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [rect],
+    })
+    try {
+      vi.spyOn(window, 'getSelection').mockReturnValue({
+        isCollapsed: true,
+        rangeCount: 0,
+        anchorNode: host,
+        focusNode: host,
+        toString: () => '',
+        getComposedRanges: (opts?: { shadowRoots?: ShadowRoot[] }) => {
+          expect(opts?.shadowRoots).toContain(shadow)
+          return [
+            {
+              startContainer: textNode,
+              startOffset: 0,
+              endContainer: textNode,
+              endOffset: textNode.data.length,
+              collapsed: false,
+            } as StaticRange,
+          ]
+        },
+      } as unknown as Selection)
+
+      expect(pointIsInsideSelection(50, 40)).toBe(true)
+      expect(pointIsInsideSelection(200, 40)).toBe(false)
+    }
+    finally {
+      Reflect.deleteProperty(Range.prototype, 'getClientRects')
+    }
+  })
+
+  it('detects a point on a multi-row selection spanning two sibling containers', () => {
+    const row1 = mount('<p class="block">first row</p>')
+    const row2 = mount('<p class="block">second row</p>')
+    const range = document.createRange()
+    range.setStart(textNodeWith(row1, 'first'), 0)
+    range.setEnd(textNodeWith(row2, 'second'), 6)
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+    const live = selection.getRangeAt(0) as Range & { getClientRects: () => DOMRectList }
+    live.getClientRects = () => [
+      {
+        left: 10,
+        right: 100,
+        top: 10,
+        bottom: 30,
+      },
+      {
+        left: 10,
+        right: 100,
+        top: 50,
+        bottom: 70,
+      },
+    ] as unknown as DOMRectList
+
+    expect(pointIsInsideSelection(40, 60)).toBe(true)
+    expect(pointIsInsideSelection(40, 40)).toBe(false)
+  })
+})
+
+describe('inline runs inside open Shadow DOM', () => {
+  it('computes wordRangeAt and paragraphRangeAt inside an open ShadowRoot', () => {
+    const root = mount('')
+    const { shadow } = mountPierreShadow(
+      root,
+      '<style>.line { display: block; white-space: pre; } .tok { display: inline; }</style>'
+      + '<div class="line"><span class="tok">const </span><span class="tok">value_name = 1</span></div>'
+      + '<div class="line">second line</div>',
+    )
+    const tokenText = shadow.querySelectorAll('.tok')[1]!.firstChild as Text
+    expect(wordRangeAt({ node: tokenText, offset: 3 }, root)?.toString()).toBe('value_name')
+    expect(paragraphRangeAt({ node: tokenText, offset: 3 }, root)?.toString()).toBe('const value_name = 1')
+
+    // Even when every element inside the shadow root is inline, blockAncestor
+    // stays inside the shadow root rather than climbing to light-DOM root.
+    const inlineRoot = mount('')
+    const { shadow: inlineShadow } = mountPierreShadow(
+      inlineRoot,
+      '<span style="display: inline">alpha beta</span>',
+    )
+    const inlineText = inlineShadow.querySelector('span')!.firstChild as Text
+    expect(wordRangeAt({ node: inlineText, offset: 1 }, inlineRoot)?.toString()).toBe('alpha')
+    expect(paragraphRangeAt({ node: inlineText, offset: 1 }, inlineRoot)?.toString()).toBe('alpha beta')
   })
 })

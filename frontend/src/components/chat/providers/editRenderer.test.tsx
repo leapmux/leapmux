@@ -3,6 +3,7 @@ import { render } from '@solidjs/testing-library'
 import { describe, expect, it } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import { composedTextContent } from '~/test-support/shadowDomQueries'
 import './claude/plugin'
 import '~/components/chat/providers'
 
@@ -46,7 +47,7 @@ describe('claude Edit tool_use rendering', () => {
       replace_all: true,
     })
 
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('(replace all)')
   })
 
@@ -62,7 +63,7 @@ describe('claude Edit tool_use rendering', () => {
     })
     await settleWorkerReplies()
 
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     // Header surfaces the file path.
     expect(text).toContain('example.ts')
     expect(text).toContain('Requested changes')

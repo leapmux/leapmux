@@ -1,46 +1,45 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "syntax-theme.schema.json",
-  "title": "vendored shiki/VS Code syntax theme",
-  "description": "Shape of the theme JSONs vendored under frontend/src/lib/syntaxThemes/. Upstream owns the content; this schema only pins the structural contract the syntaxThemes loader relies on (name, type, colors map, tokenColors with settings).",
+  "title": "vendored Zed syntax theme",
+  "description": "Shape of the Zed-format theme JSON files vendored under frontend/src/lib/syntaxThemes/ for @pierre/highlights and @pierre/diffs.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["name", "type", "colors", "tokenColors"],
+  "required": ["id", "name", "appearance", "style"],
   "properties": {
+    "id": { "type": "string", "minLength": 1 },
     "name": { "type": "string", "minLength": 1 },
-    "type": { "enum": ["light", "dark"] },
-    "colors": {
+    "appearance": { "enum": ["light", "dark"] },
+    "style": {
       "type": "object",
-      "additionalProperties": { "type": "string" },
-      "minProperties": 1
-    },
-    "tokenColors": {
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["settings"],
-        "properties": {
-          "name": { "type": "string" },
-          "scope": {
-            "oneOf": [
-              { "type": "string" },
-              { "type": "array", "minItems": 1, "items": { "type": "string" } }
-            ]
-          },
-          "settings": {
+      "required": ["editor.background", "editor.foreground", "syntax"],
+      "properties": {
+        "background": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$" },
+        "text": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$" },
+        "editor.background": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$" },
+        "editor.foreground": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$" },
+        "syntax": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
             "type": "object",
             "additionalProperties": false,
             "minProperties": 1,
             "properties": {
-              "foreground": { "type": "string" },
-              "background": { "type": "string" },
-              "fontStyle": { "type": "string" }
+              "color": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$" },
+              "font_style": { "enum": ["italic", "normal"] },
+              "font_weight": { "type": "integer", "minimum": 100, "maximum": 900 }
             }
           }
         }
-      }
+      },
+      "patternProperties": {
+        "^terminal\\.ansi\\.(black|red|green|yellow|blue|magenta|cyan|white|bright_black|bright_red|bright_green|bright_yellow|bright_blue|bright_magenta|bright_cyan|bright_white)$": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

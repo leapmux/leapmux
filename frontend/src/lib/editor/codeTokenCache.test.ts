@@ -6,7 +6,7 @@ import { codeTokenKey, createCodeTokenCache } from './codeTokenCache'
 function tokensOf(text: string): CodeTokens {
   return [
     [
-      { content: text, className: 'sk-a' },
+      { content: text, className: 'hl-a' },
     ],
   ]
 }

@@ -8,5 +8,8 @@ import { fileEditDiffInput } from '~/components/chat/model/fileEditDiff'
  * the diff worker computes them.
  */
 export function fileEditDrawnHunks(source: FileEditDiff): StructuredPatchHunk[] {
-  return computeDiff(fileEditDiffInput(source)).hunks
+  const input = fileEditDiffInput(source)
+  return input.kind === 'hunks'
+    ? input.hunks
+    : computeDiff(input).hunks
 }

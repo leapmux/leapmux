@@ -6,8 +6,13 @@ import { Icon } from '~/components/common/Icon'
 import { clamp } from '~/lib/clamp'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { extractLineRange, extractSelectionMarkdown } from '~/lib/quoteUtils'
+import {
+  clientRectsFromRanges,
+  resolvedSelectionHasText,
+  resolveSelectionInContainer,
+  textFromResolvedSelection,
+} from '~/lib/shadowDomSelection'
 import { attachTapSelect } from '~/lib/tapSelect'
-import { selectionInside } from '~/lib/textSelection'
 import { readViewportRect, subscribeVisualViewport } from '~/lib/visualViewport'
 import * as styles from './SelectionQuotePopover.css'
 
@@ -67,12 +72,40 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
    * question. Its only extra content is the popover's own two buttons, which hold no
    * selectable prose.
    */
-  const updateSelectionActive = (): Selection | null => {
-    const selection = wrapperRef
-      ? selectionInside(wrapperRef)
-      : null
-    setSelectionActive(Boolean(selection))
-    return selection
+  const resolveActiveSelection = () => {
+    const selection = window.getSelection()
+    if (!selection || !wrapperRef) {
+      setSelectionActive(false)
+      return null
+    }
+    const resolved = resolveSelectionInContainer(selection, wrapperRef)
+    if (!resolvedSelectionHasText(selection, resolved)) {
+      setSelectionActive(false)
+      return null
+    }
+    setSelectionActive(true)
+    return { selection, resolved }
+  }
+
+  const readSelectionPayload = () => {
+    const selection = window.getSelection()
+    if (!selection || !wrapperRef)
+      return null
+    const resolved = resolveSelectionInContainer(selection, wrapperRef)
+    if (resolved.ranges.length === 0)
+      return null
+    const lineRange = extractLineRange(selection, wrapperRef, resolved.ranges)
+    // Use plain text for file view quotes (with line ranges), markdown for chat quotes.
+    const text = lineRange
+      ? textFromResolvedSelection(selection, resolved)
+      : extractSelectionMarkdown(selection, wrapperRef, resolved.ranges)
+    return { selection, lineRange, text }
+  }
+
+  const clearSelectionAndHide = (selection: Selection) => {
+    selection.removeAllRanges()
+    setSelectionActive(false)
+    hidePopover()
   }
 
   const handleMouseDown = (e: MouseEvent) => {
@@ -112,15 +145,12 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     cancelScheduledFrames()
     selectionFrame = requestAnimationFrame(() => {
       selectionFrame = undefined
-      const selection = updateSelectionActive()
-      if (!selection)
+      const active = resolveActiveSelection()
+      if (!active)
         return
 
       // Position the popover above the end of the selection
-      const range = selection.getRangeAt(0)
-      const rects = [
-        ...range.getClientRects(),
-      ]
+      const rects = clientRectsFromRanges(active.resolved.ranges)
       if (rects.length === 0) {
         setSelectionActive(false)
         return
@@ -150,14 +180,12 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     if (!visible())
       return
     const unsubscribe = subscribeVisualViewport(() => {
-      const selection = updateSelectionActive()
-      if (!selection) {
+      const active = resolveActiveSelection()
+      if (!active) {
         hidePopover()
         return
       }
-      const rects = [
-        ...selection.getRangeAt(0).getClientRects(),
-      ]
+      const rects = clientRectsFromRanges(active.resolved.ranges)
       if (rects.length === 0) {
         setSelectionActive(false)
         hidePopover()
@@ -175,50 +203,37 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
   const handleCopyClick = async (e: MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
-    const selection = window.getSelection()
-    if (!selection || selection.isCollapsed)
+    const payload = readSelectionPayload()
+    if (!payload)
       return
 
-    const lineRange = extractLineRange(selection)
-    const text = lineRange
-      ? selection.toString()
-      : extractSelectionMarkdown(selection)
-    // AWAITED, and the three statements below run only on a write that landed.
+    // AWAITED, and the cleanup below runs only on a write that landed.
     // Clearing the highlight and closing the popover is what tells the user
     // "copied"; doing it after a failed write reported a copy that never
-    // happened. `copyTextToClipboard` has already named the cause on screen, so
-    // leaving the selection up also leaves the Copy button there to try again.
-    if (!await copyTextToClipboard(text))
+    // happened. `copyTextToClipboard` has already stated the cause on screen,
+    // so leaving the selection up also leaves the Copy button there to try again.
+    if (!await copyTextToClipboard(payload.text))
       return
-    selection.removeAllRanges()
-    setSelectionActive(false)
-    hidePopover()
+    clearSelectionAndHide(payload.selection)
   }
 
   const handleQuoteClick = (e: MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
-    const selection = window.getSelection()
-    if (!selection || selection.isCollapsed)
+    const payload = readSelectionPayload()
+    if (!payload)
       return
 
-    const lineRange = extractLineRange(selection)
-    // Use plain text for file view quotes (with line ranges), markdown for chat quotes
-    const text = lineRange
-      ? selection.toString()
-      : extractSelectionMarkdown(selection)
-    props.onQuote(text, lineRange?.startLine, lineRange?.endLine)
-    selection.removeAllRanges()
-    setSelectionActive(false)
-    hidePopover()
+    props.onQuote(payload.text, payload.lineRange?.startLine, payload.lineRange?.endLine)
+    clearSelectionAndHide(payload.selection)
   }
 
   // Hide the popover when the selection is cleared (e.g. by focusing another input).
   const handleSelectionChange = () => {
-    const selection = updateSelectionActive()
+    const active = resolveActiveSelection()
     if (!visible())
       return
-    if (!selection)
+    if (!active)
       hidePopover()
   }
 

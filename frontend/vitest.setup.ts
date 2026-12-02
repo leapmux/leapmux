@@ -8,34 +8,21 @@ import {
   setStorageAccountForTests,
 } from './src/lib/browserStorage'
 import { setCRDTBridge } from './src/lib/crdt'
-import { setSliceSchedulerForTests } from './src/lib/idleSlices'
+import * as pierreSurfaceModule from './src/lib/pierreSurface'
+import { _setPierreSurfaceImporterForTests, _setPierreSurfaceModuleForTests } from './src/lib/pierreSurfaceLoader'
+import { resetPierreWorkerPoolForTests } from './src/lib/pierreWorkerPool'
+import { _resetSyntaxThemeForTests } from './src/lib/syntaxThemeStore'
 import { settle } from './src/test-support/async'
 import { installTestBridge, TEST_USER_ID } from './src/test-support/crdtBridge'
 import { installAnsweringWorkers, resetWorkerStandIns, settleWorkerReplies } from './src/test-support/fakeWorker'
 import { installNetworkGuard } from './src/test-support/networkGuard'
-import { unlimitedSliceScheduler } from './src/test-support/sliceSchedulers'
+import { resetPierreDiffsWorkerHandlerForTests } from './src/test-support/pierreDiffsWorkerHandler'
 import '@testing-library/jest-dom/vitest'
 
 // jsdom answers window.scrollTo with a "Not implemented" stub that logs an
 // error on every call. The scroll code under test needs the call recorded,
 // not the platform behavior, so a no-op states that contract quietly.
 window.scrollTo = () => {}
-
-// jsdom's Blob has no `stream()`. The Oniguruma engine of the Markdown and the
-// Shiki workers reads its inlined WASM through it, and the stand-in Worker below
-// runs those workers here. Without it neither highlighter can start, and every
-// render would answer as after a failed start: plain, and retryable.
-if (typeof (Blob.prototype as Partial<Blob>).stream !== 'function') {
-  Blob.prototype.stream = function stream(this: Blob) {
-    const bytes = this.bytes()
-    return new ReadableStream({
-      async start(controller) {
-        controller.enqueue(await bytes)
-        controller.close()
-      },
-    })
-  }
-}
 
 // jsdom has no Worker, and no worker client has a path without one. The
 // stand-in answers each message through the real request handler of the worker
@@ -45,6 +32,10 @@ if (typeof (Blob.prototype as Partial<Blob>).stream !== 'function') {
 // replies of its worker module (`holdWorkerReplies`). A test that stubs its own
 // Worker restores this one with `vi.unstubAllGlobals()`.
 installAnsweringWorkers()
+
+// Preload the lazy Pierre surface module so synchronous-mount unit tests keep
+// deterministic timing; tests covering async chunk loading clear it explicitly.
+_setPierreSurfaceModuleForTests(pierreSurfaceModule)
 
 // Refuse every request to the jsdom document host (`http://localhost:3000`).
 // Any process on this machine can listen there, and a 401 from it signs the
@@ -110,14 +101,17 @@ beforeEach(() => {
   // whose presence says nothing about whether persistence is available:
   // `isIndexedDbAvailable` reads `indexedDB` alone.
   setStorageAccountForTests(TEST_USER_ID)
-  // Run sliced work without a budget, so that work which the app spreads over
-  // idle slices (the lines of a diff view) ends in the task that starts it. A
-  // budget in time would make a test pass or fail by the speed of the runner. A
-  // test of the slices installs its own scheduler with `installControlledSlices`.
-  setSliceSchedulerForTests(unlimitedSliceScheduler)
 })
 
 afterEach(async () => {
+  // Terminate the Pierre worker pool, reset handler state, and clear syntax
+  // polarity overrides before draining worker stand-ins so pending pool timers
+  // do not outlive jsdom teardown.
+  resetPierreWorkerPoolForTests()
+  resetPierreDiffsWorkerHandlerForTests()
+  _setPierreSurfaceImporterForTests(null)
+  _setPierreSurfaceModuleForTests(pierreSurfaceModule)
+  _resetSyntaxThemeForTests()
   // A reply of the stand-in Worker that lands after its test re-runs whatever
   // still reads it: a later test's state, or the render effects of a file whose
   // jsdom is already gone ("document is not defined"). The holds and the

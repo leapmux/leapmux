@@ -5,9 +5,8 @@ import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { raiseStackOverflowFor } from '~/test-support/markdownParseOverflow'
 import { plainMarkdownProcessor } from './markdownProcessor'
 import { _getMarkdownCacheSize, _resetMarkdownCache, requestMarkdownHtml } from './renderMarkdown'
-import { _resetShikiStyleClassesForTest } from './shikiStyleClass'
-import { readInjectedShikiRules } from './shikiStyleClass.testkit'
-import { shikiHighlighter } from './shikiSyncHighlighter'
+import { _resetSyntaxStyleClassesForTest } from './syntaxStyleClass'
+import { readInjectedSyntaxRules } from './syntaxStyleClass.testkit'
 import { syntaxPairFor } from './syntaxThemes'
 import { setSyntaxTheme } from './syntaxThemeStore'
 
@@ -30,25 +29,24 @@ async function renderedHtml(text: string): Promise<string | undefined> {
 describe('renderMarkdown shared token-style classes', () => {
   beforeEach(() => {
     _resetMarkdownCache()
-    _resetShikiStyleClassesForTest()
+    _resetSyntaxStyleClassesForTest()
   })
 
   it('renders fenced code with class-based token spans and injects the rules', async () => {
     const html = await renderedHtml('```js\nconst x = 1\n```') ?? ''
-    // Token spans carry shared classes, never inline styles. (The <pre> keeps
-    // its per-block rootStyle -- one element -- so scope the assertion to spans.)
-    expect(html).toContain('class="sk-')
+    // Token spans carry shared classes, never inline styles.
+    expect(html).toContain('class="hl-')
     expect(html).not.toContain('<span style=')
     // Every class referenced by the HTML has an injected rule defining the
     // dual-theme variables.
     const classes = [
-      ...html.matchAll(/class="(sk-[0-9a-z-]+)"/g),
+      ...html.matchAll(/class="(hl-[0-9a-z-]+)"/g),
     ].map(m => m[1])
     expect(classes.length).toBeGreaterThan(0)
     for (const className of new Set(classes))
-      expect(readInjectedShikiRules()).toContain(`.${className}{`)
-    expect(readInjectedShikiRules()).toContain('--shiki-light')
-    expect(readInjectedShikiRules()).toContain('--shiki-dark')
+      expect(readInjectedSyntaxRules()).toContain(`.${className}{`)
+    expect(readInjectedSyntaxRules()).toContain('--hls-light')
+    expect(readInjectedSyntaxRules()).toContain('--hls-dark')
   })
 })
 
@@ -81,7 +79,10 @@ describe('renderMarkdown syntax theme invalidation', () => {
 
     // Point the store at the OTHER pair, which runs the invalidators.
     const other = syntaxPairFor('nord')
-    await setSyntaxTheme(other, shikiHighlighter)
+    await setSyntaxTheme({
+      pair: other,
+      variant: { id: 'nord-light', polarity: 'light' },
+    })
     // The bump is coalesced through a microtask.
     await new Promise(resolve => queueMicrotask(() => resolve(null)))
     await Promise.resolve()
@@ -89,7 +90,10 @@ describe('renderMarkdown syntax theme invalidation', () => {
     expect(runs).toBeGreaterThan(before)
 
     // Put the module state back for the rest of the file.
-    await setSyntaxTheme(syntaxPairFor(DEFAULT_THEME_ID), shikiHighlighter)
+    await setSyntaxTheme({
+      pair: syntaxPairFor(DEFAULT_THEME_ID),
+      variant: { id: 'default-light', polarity: 'light' },
+    })
     dispose()
     await settleWorkerReplies()
   })
@@ -102,7 +106,7 @@ describe('renderMarkdown cache and gfm', () => {
 
   it('should render markdown with syntax highlighting', async () => {
     const html = await renderedHtml('```js\nconst x = 1\n```')
-    expect(html).toContain('class="shiki')
+    expect(html).toContain('class="highlights')
     expect(html).toContain('const')
     // Tokenized: the keyword sits in a span of its own.
     expect(html).not.toContain('const x = 1')
@@ -120,7 +124,7 @@ describe('renderMarkdown cache and gfm', () => {
   })
 
   it('should render code blocks with unknown languages without crashing', async () => {
-    // Unknown language should fall back gracefully (no Shiki highlighting).
+    // Unknown language should fall back gracefully without syntax highlighting.
     const html = await renderedHtml('```unknownlang123\nfoo bar\n```')
     expect(html).toContain('foo bar')
   })

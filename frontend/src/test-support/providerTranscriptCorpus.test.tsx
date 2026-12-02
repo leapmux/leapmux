@@ -13,6 +13,7 @@ import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { kimiConversationToolRecord } from '~/test-support/kimiFixtures'
 import { makeTranscriptMessage } from '~/test-support/messageFactory'
 import { openingFrame, toolFrame } from '~/test-support/mimoFixtures'
+import { composedTextContent } from '~/test-support/shadowDomQueries'
 import { providerRow } from '~/test-support/toolCallFixture'
 import { createTranscriptScenario } from '~/test-support/transcriptScenario'
 import '~/components/chat/providers'
@@ -57,12 +58,12 @@ function messages(...frames: TranscriptFrame[]): AgentChatMessage[] {
 async function bubbleText(scenario: ReturnType<typeof createTranscriptScenario>, id: string): Promise<string> {
   const rendered = scenario.renderBubble(id)
   await waitFor(() => {
-    if ((rendered.container.textContent ?? '').trim() === '')
+    if (composedTextContent(rendered.container).trim() === '')
       throw new Error('The bubble drew nothing')
   })
   // A Markdown body or a diff of the bubble shows once its worker reply lands.
   await settleWorkerReplies()
-  const text = rendered.container.textContent ?? ''
+  const text = composedTextContent(rendered.container)
   rendered.unmount()
   return text
 }
@@ -71,7 +72,7 @@ async function bubbleText(scenario: ReturnType<typeof createTranscriptScenario>,
 async function bubbleDom<T>(scenario: ReturnType<typeof createTranscriptScenario>, id: string, read: (container: HTMLElement) => T): Promise<T> {
   const rendered = scenario.renderBubble(id)
   await waitFor(() => {
-    if ((rendered.container.textContent ?? '').trim() === '')
+    if (composedTextContent(rendered.container).trim() === '')
       throw new Error('The bubble drew nothing')
   })
   // A Markdown body or a diff of the bubble shows once its worker reply lands.
@@ -927,10 +928,15 @@ describe('shared task lists and fetched Markdown', () => {
         }),
       ),
     })
-    const dom = await bubbleDom(scenario, 'reasonix-receipt', container => ({
-      diff: container.querySelector('[data-file-diff]')?.textContent ?? '',
-      text: container.textContent ?? '',
-    }))
+    const dom = await bubbleDom(scenario, 'reasonix-receipt', (container) => {
+      const diffEl = container.querySelector('[data-file-diff]')
+      return {
+        diff: diffEl === null
+          ? ''
+          : composedTextContent(diffEl),
+        text: composedTextContent(container),
+      }
+    })
     expect(dom.diff).toContain('actualAfter')
     expect(dom.text).toContain('Fuzzy match')
   })
@@ -1683,7 +1689,7 @@ describe('native file edits render their committed results', () => {
           fireEvent.click(rendered.getByRole('button', { name: 'Expand' }))
           await waitFor(() => expect(rendered.container.textContent).toContain('const value = “new”;'))
           expect(rendered.container.querySelector('[data-file-diff]')).toBeNull()
-          expect(rendered.container.textContent).not.toContain('const value = "new";')
+          expect(composedTextContent(rendered.container)).not.toContain('const value = "new";')
         }
         finally {
           rendered.unmount()
@@ -1691,7 +1697,12 @@ describe('native file edits render their committed results', () => {
         return
       }
       if (provider === AgentProvider.GEMINI_CLI) {
-        const result = await bubbleDom(scenario, 'result', container => container.querySelector('[data-file-diff]')?.textContent ?? '')
+        const result = await bubbleDom(scenario, 'result', (container) => {
+          const diffEl = container.querySelector('[data-file-diff]')
+          return diffEl === null
+            ? ''
+            : composedTextContent(diffEl)
+        })
         expect(result).toContain('return 41;')
         expect(result).toContain('return 42;')
         expect(scenario.toolRow('result').call).toMatchObject({
@@ -1714,8 +1725,14 @@ describe('native file edits render their committed results', () => {
         ? ['result']
         : ['request', 'result']
       const diffs: string[] = []
-      for (const id of rows)
-        diffs.push(await bubbleDom(scenario, id, container => container.querySelector('[data-file-diff]')?.textContent ?? ''))
+      for (const id of rows) {
+        diffs.push(await bubbleDom(scenario, id, (container) => {
+          const diffEl = container.querySelector('[data-file-diff]')
+          return diffEl === null
+            ? ''
+            : composedTextContent(diffEl)
+        }))
+      }
       const drawn = diffs.find(diff => diff.includes('const parityAfter = 2'))
       expect(drawn, `${label} draws the file diff`).toContain('const parityAfter = 2')
       expect(drawn).toContain('const parityBefore = 1')

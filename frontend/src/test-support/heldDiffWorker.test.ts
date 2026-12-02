@@ -1,4 +1,4 @@
-import type { DiffInput, StructuredPatchHunk } from '~/components/chat/diff/diffTypes'
+import type { TextsDiffInput } from '~/components/chat/diff/diffTypes'
 import type { DiffRequest } from '~/components/chat/diff/diffWorker'
 import type { HeldDiffWorker } from '~/test-support/heldDiffWorker'
 import { describe, expect, it } from 'vitest'
@@ -6,7 +6,7 @@ import { answerDiffRequest } from '~/components/chat/diff/diffWorker'
 import { CapturingWorker } from '~/test-support/fakeWorker'
 import { answerHeldDiffRequest, answerHeldDiffRequestsUntilIdle } from '~/test-support/heldDiffWorker'
 
-const TEXTS: DiffInput = { kind: 'texts', oldText: 'a\n', newText: 'b\n' }
+const TEXTS: TextsDiffInput = { kind: 'texts', oldText: 'a\n', newText: 'b\n' }
 
 /** A held worker, as a client spawns it, and each reply that the client receives from it. */
 function heldWorker(): { worker: HeldDiffWorker, replies: unknown[] } {
@@ -34,25 +34,6 @@ describe('answerHeldDiffRequest', () => {
     ])
   })
 
-  it('posts no hunks back for a patch, as the real worker does', () => {
-    const { worker, replies } = heldWorker()
-    const hunks: StructuredPatchHunk[] = [
-      {
-        oldStart: 1,
-        oldLines: 1,
-        newStart: 1,
-        newLines: 1,
-        lines: ['-a', '+b'],
-      },
-    ]
-    const input: DiffInput = { kind: 'hunks', hunks }
-    worker.postMessage({ type: 'diff', id: 1, input })
-
-    answerHeldDiffRequest(worker, input)
-
-    expect((replies[0] as ReturnType<typeof answerDiffRequest>).diff.hunks).toBeNull()
-  })
-
   it('finds the request by the identity of its input, and fails for an input that the worker holds no request for', () => {
     const { worker, replies } = heldWorker()
     worker.postMessage({ type: 'diff', id: 1, input: TEXTS })
@@ -65,7 +46,7 @@ describe('answerHeldDiffRequest', () => {
 describe('answerHeldDiffRequestsUntilIdle', () => {
   it('answers every request, and each one that the client posts in reply, until the client posts no more', async () => {
     const { worker, replies } = heldWorker()
-    const followUp: DiffInput = { kind: 'texts', oldText: 'c\n', newText: 'd\n' }
+    const followUp: TextsDiffInput = { kind: 'texts', oldText: 'c\n', newText: 'd\n' }
     worker.postMessage({ type: 'diff', id: 1, input: TEXTS })
     worker.postMessage({ type: 'diff', id: 2, input: TEXTS })
     // The client posts one more request in reply to the first answer, as a

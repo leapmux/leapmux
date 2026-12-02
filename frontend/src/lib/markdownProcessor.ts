@@ -1,34 +1,32 @@
-import type { Root } from 'hast'
+import type { Theme } from '@pierre/highlights/core'
+import type { Element, ElementContent, Root } from 'hast'
 import type { Root as MdastRoot } from 'mdast'
-import type { HighlighterCore } from 'shiki/core'
 import type { Processor } from 'unified'
-import type { SyntaxThemePair } from './syntaxThemes'
-import rehypeShikiFromHighlighter from '@shikijs/rehype/core'
 import rehypeStringify from 'rehype-stringify'
 import remarkRehype from 'remark-rehype'
 import { visit } from 'unist-util-visit'
+import { resolveHighlightsLang, tokenizeLines } from './highlightsCore'
 import { isLocalLinkHref, LOCAL_LINK_ATTRIBUTE } from './localLinks'
 import { createMarkdownParser } from './markdownParse'
 import { markdownSourceFallbackHtml } from './markdownSourceFallback'
 import { rehypeBlockRemoteImages } from './rehypeBlockRemoteImages'
-import { shikiStyleClassTransformer } from './shikiStyleClass'
-import { dualThemeTokenOptions } from './shikiThemes'
+import { mergeLineTokens, toCachedTokens } from './tokenLines'
 import { UNTRUSTED_LINK_ATTRIBUTE } from './untrustedLinkClicks'
 
 /**
- * The remark+rehype+Shiki markdown pipeline configuration of the off-thread
- * worker (markdownWorker.ts, which holds a createHighlighterCore instance on the
- * Oniguruma WASM engine, lazily loading grammars). It emits the themed
- * `pre.shiki` structure that the CSS targets (markdownContent.css.ts), with
- * `--shiki-light` / `--shiki-dark` dual-theme variables. The main thread never
- * parses Markdown (see requestMarkdownHtml in renderMarkdown.ts).
+ * The remark+rehype+`@pierre/highlights` markdown pipeline configuration of
+ * the off-thread worker (`markdownWorker.ts`). It emits the themed
+ * `pre.highlights` structure that the CSS targets (`markdownContent.css.ts`),
+ * with shared `hl-*` classes defining `--hls-light` / `--hls-dark` dual-theme
+ * variables. The main thread never parses Markdown (see `requestMarkdownHtml`
+ * in `renderMarkdown.ts`).
  */
 
 // Case-sensitive on purpose: only a lowercase `http(s)://` scheme is treated as
 // an external link (given target=_blank + a safe rel below). Anything else --
 // including a mixed-case scheme like `HttPs://`, which IS a valid http URL under
 // RFC 3986 -- falls through to the unwrap branch and becomes plain text. That is
-// the conservative outcome for a largely agent-authored (and thus
+// the conservative outcome for a largely agent-written (and thus
 // prompt-injectable) document: a scheme we did not recognize as external is not
 // turned INTO an external link. The paired image blocker
 // (rehypeBlockRemoteImages) uses a case-insensitive scheme test, so the two end
@@ -36,17 +34,9 @@ import { UNTRUSTED_LINK_ATTRIBUTE } from './untrustedLinkClicks'
 const HTTP_URL_RE = /^https?:\/\//
 
 /**
- * Remark plugin: lower-case fenced-code languages so a mixed-case fence (```JSON,
- * ```Py) resolves to Shiki's all-lowercase grammar ids instead of degrading to a
- * plain `text` block.
- *
- * Shiki's `codeToTokens`/`codeToHast` look the language up case-sensitively, so a
- * `language-JSON` class throws "Language `JSON` not found" -- which `onError` +
- * `fallbackLanguage` then silently render plain, even though the grammar IS loaded.
- * The worker already lower-cases the fence languages it pre-loads (extractFenceLanguages),
- * and the token worker (which also tokenizes the composer's code blocks) feeds
- * `codeToTokens` the lower-cased `resolveBundledLang` result; this keeps the markdown
- * fence path consistent with both.
+ * Remark plugin: lower-case fenced-code languages so a mixed-case fence
+ * (`JSON`, `Py`) emits a lowercase `language-*` class on `<code>` matching the
+ * normalized language passed to `@pierre/highlights`.
  */
 function remarkLowercaseCodeLang() {
   return (tree: MdastRoot) => {
@@ -58,7 +48,7 @@ function remarkLowercaseCodeLang() {
 }
 
 /**
- * Remark plugin: show a raw-HTML run as the literal text the author wrote.
+ * Remark plugin: show a raw-HTML run as the literal text the writer wrote.
  *
  * `remarkRehype` runs without `allowDangerousHtml`, which DROPS every `html`
  * node. That is correct for safety and wrong for the reader: a goal, a message
@@ -81,6 +71,103 @@ function remarkHtmlAsText() {
       // `html` and `text` are both literal nodes, so the value carries over and
       // only the type changes.
       ;(node as unknown as { type: string }).type = 'text'
+    })
+  }
+}
+
+function extractCodeLanguage(className: unknown): string | undefined {
+  const classes = Array.isArray(className)
+    ? className
+    : typeof className === 'string'
+      ? className.split(/\s+/)
+      : []
+  for (const item of classes) {
+    if (typeof item === 'string' && item.startsWith('language-'))
+      return item.slice('language-'.length)
+  }
+  return undefined
+}
+
+function extractElementText(node: Element): string {
+  let text = ''
+  for (const child of node.children) {
+    if (child.type === 'text')
+      text += child.value
+    else if (child.type === 'element')
+      text += extractElementText(child)
+  }
+  return text
+}
+
+/**
+ * Stateless rehype plugin that highlights `<pre><code>` blocks with
+ * `@pierre/highlights` using the provided light and dark Zed themes.
+ *
+ * Preserves `language-*` on `<code>` (required by `quoteUtils.ts`
+ * `nodeToMarkdown`) and records shared `hl-*` style classes via
+ * `recordSyntaxStyle`. When `tokenizeLines` returns `null` or throws on one
+ * block, leaves that block unhighlighted without aborting the document.
+ */
+function rehypeHighlights(themes: { light: Theme, dark: Theme }) {
+  return (tree: Root) => {
+    visit(tree, 'element', (node) => {
+      if (node.tagName !== 'pre')
+        return
+      const codeNode = node.children.find(
+        (child): child is Element => child.type === 'element' && child.tagName === 'code',
+      )
+      if (!codeNode)
+        return
+      const rawLang = extractCodeLanguage(codeNode.properties?.className)
+      if (rawLang === undefined)
+        return
+
+      const rawText = extractElementText(codeNode)
+      // `mdast-util-to-hast` appends a single trailing newline to non-empty
+      // fenced blocks; strip it before tokenization to avoid a blank last line.
+      const code = rawText.endsWith('\n')
+        ? rawText.slice(0, -1)
+        : rawText
+      const lang = resolveHighlightsLang(rawLang)
+
+      try {
+        const rawLines = tokenizeLines(code, lang, themes)
+        if (!rawLines)
+          return
+        const cachedLines = toCachedTokens(mergeLineTokens(rawLines))
+        const children: ElementContent[] = []
+        for (let i = 0; i < cachedLines.length; i++) {
+          if (i > 0)
+            children.push({ type: 'text', value: '\n' })
+          const line = cachedLines[i]!
+          for (const token of line) {
+            if (token.className === undefined) {
+              children.push({ type: 'text', value: token.content })
+            }
+            else {
+              children.push({
+                type: 'element',
+                tagName: 'span',
+                properties: {
+                  className: [token.className],
+                },
+                children: [
+                  { type: 'text', value: token.content },
+                ],
+              })
+            }
+          }
+        }
+        node.properties = {
+          ...node.properties,
+          className: ['highlights'],
+        }
+        codeNode.children = children
+      }
+      catch (error) {
+        if (import.meta.env.DEV)
+          console.warn('[markdownProcessor] failed to highlight a code block:', error)
+      }
     })
   }
 }
@@ -154,8 +241,8 @@ function rehypeStripNativeTitles() {
  * placeholder's `<a href>` is owned by the link-hardening pass.
  *
  * Centralizing the tail makes remote-image blocking a PROPERTY of any pipeline built
- * here, not a line each pipeline author must remember: a remote `<img>` is an
- * outbound request the page makes on its own, and agent-authored markdown is
+ * here, not a line each pipeline writer must remember: a remote `<img>` is an
+ * outbound request the page makes on its own, and agent-written markdown is
  * prompt-injectable, so a render path that forgot the blocker would exfiltrate
  * conversation content and the user's IP. A future third render path cannot forget
  * it as long as it ends with this helper.
@@ -169,58 +256,27 @@ function withHardeningTail<P extends Processor<any, any, Root, any, any>>(pipeli
 }
 
 /**
- * Build the full markdown->HTML processor (remark + GFM + rehype + Shiki + link
- * hardening + remote-image blocking) around a Shiki highlighter instance. Takes the
- * highlighter so the worker and tests can pass their own `HighlighterCore` instance
- * while sharing the exact same pipeline.
+ * Build the full markdown->HTML processor (remark + GFM + rehype +
+ * `@pierre/highlights` + link hardening + remote-image blocking) for one
+ * resolved light/dark theme pair.
  *
- * `pair` IS BAKED IN, so a processor belongs to exactly one syntax theme and a
- * caller that keeps one must rebuild it when the theme changes.
- * `rehypeShikiFromHighlighter` destructures its options ONCE when the plugin
- * attaches and reuses that frozen object for every `highlight()` call, so
- * spreading the live module pair here pinned every processor to whichever theme
- * happened to be current when it was built — the exact capture that
- * `dualThemeTokenOptions` is a function to prevent. Taking the pair as an
- * argument makes the dependency visible at the call site instead of hiding it
- * in module state.
+ * `themes` is closed into the plugin, so a caller that caches a processor must
+ * rebuild it when the syntax theme pair changes (see `createPairKeyedCache`).
  */
-export function createMarkdownProcessor(highlighter: HighlighterCore, pair: SyntaxThemePair) {
+export function createMarkdownProcessor(themes: { light: Theme, dark: Theme }) {
   const base = createMarkdownParser()
     .use(remarkLowercaseCodeLang)
     .use(remarkHtmlAsText)
     .use(remarkRehype)
-    .use(rehypeShikiFromHighlighter, highlighter as Parameters<typeof rehypeShikiFromHighlighter>[0], {
-      ...dualThemeTokenOptions(pair),
-      // Fewer token spans: adjacent same-style tokens collapse into one (an
-      // upstream merge that is OFF by default), and each remaining span carries
-      // a shared style class instead of a ~50-byte inline declaration (see
-      // shikiStyleClass — the worker ships the class->declaration dictionary
-      // alongside the HTML for main-thread rule injection).
-      mergeSameStyleTokens: true,
-      transformers: [
-        shikiStyleClassTransformer(),
-      ],
-      // A fence whose language is not loaded (the lazy load missed it, or the
-      // highlighter holds no grammar for it) renders as a plain `text` block
-      // instead of throwing the whole document to plain.
-      fallbackLanguage: 'text',
-      // An unknown/unloaded fence is handled by `fallbackLanguage` WITHOUT reaching
-      // here -- `onError` fires only when a LOADED grammar throws at tokenize time
-      // (an engine-version mismatch, a grammar that compiles but fails to tokenize,
-      // a Safari regex-engine blowup). That's a real regression, so surface it in
-      // development; production stays silent (the block already degraded to plain).
-      onError: (error) => {
-        if (import.meta.env.DEV)
-          console.warn('[markdownProcessor] Shiki failed to highlight a code block:', error)
-      },
-    })
+    .use(rehypeHighlights, themes)
   return withHardeningTail(base)
 }
 
 /**
- * Markdown->HTML processor WITHOUT Shiki: the fallback when Shiki throws, and the
- * worker's render when its highlighter cannot initialize. Code blocks render as
- * plain `<pre><code class="language-x">` -- container-styled but not theme-colored.
+ * Markdown->HTML processor WITHOUT syntax highlighting: the fallback when the
+ * highlighted pipeline throws or `@pierre/highlights` WASM is unavailable.
+ * Code blocks render as plain `<pre><code class="language-x">` --
+ * container-styled but not theme-colored.
  */
 export const plainMarkdownProcessor = withHardeningTail(
   createMarkdownParser()
@@ -287,13 +343,10 @@ function isStackOverflow(error: unknown): boolean {
  * escaped source when the parser overflows its stack or the plain processor throws
  * too. Never throws. Single-sources the fallback rule used by the Markdown worker.
  *
- * This is the WIDER net of the two error paths, not the narrower one. A grammar
- * that throws at tokenize time -- the Safari regex-engine case -- is raised
- * inside `codeToHast` and caught by `onError` above, which leaves the rest of the
- * document highlighted. What reaches here is everything else: a disposed or
- * mismatched highlighter, `getLoadedLanguages()` failing before the transformer's
- * own try, or any remark/rehype plugin in the chain. Those take the WHOLE
- * document down to plain, so they warn at least as loudly as the per-block case.
+ * Per-block tokenization errors are caught inside `rehypeHighlights`, leaving
+ * the rest of the document highlighted. What reaches here is a processor-wide
+ * failure that takes the whole document down to plain, so it warns in
+ * development as loudly as the per-block case.
  */
 export function renderWithPlainFallback(
   processor: ReturnType<typeof createMarkdownProcessor>,
@@ -316,30 +369,4 @@ export function renderWithPlainFallback(
       console.warn('[markdownProcessor] highlighted render failed; falling back to plain:', error)
     return renderPlainOrSource(text)
   }
-}
-
-// Opening fence: any leading whitespace and blockquote markers, then >=3 backticks
-// or tildes, then the info string's first token (the language). Closing fences carry
-// no info string so they don't match. The leading `[ \t>]*` (rather than the
-// CommonMark-strict "<=3 spaces") is deliberate: remark parses fences nested in
-// blockquotes (`> ```py`) and in lists indented past 3 spaces (nested bullets, wide
-// ordered markers) as real code nodes with a language, and the worker must pre-load
-// those grammars too -- a miss renders that block plain. Over-matching is harmless (an
-// extra grammar load at worst); under-matching costs a block its highlight.
-const FENCE_LANG_RE = /^[ \t>]*(?:`{3,}|~{3,})[ \t]*([^\s`~]+)/gm
-
-/**
- * Extract the distinct fenced-code-block languages declared in a markdown
- * document, so the worker can lazily load their grammars BEFORE the synchronous
- * `processSync` highlight (which cannot await). Returns raw info-string tokens
- * (lowercased); the caller resolves aliases / unknowns via `ensureLanguage`.
- */
-export function extractFenceLanguages(text: string): string[] {
-  const langs = new Set<string>()
-  for (const match of text.matchAll(FENCE_LANG_RE)) {
-    const lang = match[1]
-    if (lang !== undefined)
-      langs.add(lang.toLowerCase())
-  }
-  return [...langs]
 }

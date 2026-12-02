@@ -1,71 +1,255 @@
+import type { SupportedLanguages } from '@pierre/diffs'
 import type { JSX } from 'solid-js'
 import type { NumberedFileLine } from '../model/readFileResult'
-import { createMemo, For, Show } from 'solid-js'
-import { ansiSyncTokenize } from '~/lib/ansiTokenize'
+import type { MarkdownRenderContext } from '../renderContext'
+import type { PierreFileContents } from '~/lib/pierreSurface'
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { highlightsStatus } from '~/lib/highlightsEngine'
 import { guessLanguage } from '~/lib/languageMap'
+import { canUsePierreWorkerPool, PIERRE_DIFFS_TAG_NAME, sanitizePierreLine } from '~/lib/pierreConstants'
+import { pierreSurfaceModule, usePierreRuntime } from '~/lib/pierreSurfaceLoader'
+import { stripAnsi } from '~/lib/renderAnsi'
+import { dualFnv1a32 } from '~/lib/stringDigest'
 import {
   codeViewContainer,
   codeViewContent,
   codeViewLine,
   codeViewLineNumber,
 } from '../markdownEditor/codeViewStyles.css'
+import { shouldPauseSyntaxHighlighting } from '../renderContext'
 import { LIMITED_TEXT_DISPLAY_NOTICE, limitTextLinesForDisplay } from '../safeTextDisplay'
 import { toolResultPrompt } from '../toolStyles.css'
-import { useAsyncCodeTokens } from '../useAsyncCodeTokens'
-import { canHighlightBySize } from './collapse'
+
+interface ReadDomMetadata {
+  lines: readonly NumberedFileLine[]
+  lineNumWidth: string
+  outputPreview: boolean
+}
+
+function setBooleanAttribute(el: HTMLElement, name: string, present: boolean): void {
+  if (present) {
+    if (!el.hasAttribute(name))
+      el.setAttribute(name, '')
+  }
+  else if (el.hasAttribute(name)) {
+    el.removeAttribute(name)
+  }
+}
 
 /**
- * Syntax-highlighted code view for Read tool results.
- * Renders line numbers alongside Shiki-highlighted code content.
- * Tokenization runs in a Web Worker to avoid blocking the main thread.
+ * Reconcile LeapMux's `NumberedFileLine[]` gutter numbers, elision attributes,
+ * column width, and `data-tool-output-preview` onto Pierre `File`'s Shadow DOM.
+ */
+function reconcilePierreFileDom(
+  fileContainer: HTMLElement,
+  shownLines: readonly NumberedFileLine[],
+  lineNumWidth: string,
+  outputPreview: boolean,
+): void {
+  if (fileContainer.style.getPropertyValue('--diffs-min-number-column-width') !== lineNumWidth)
+    fileContainer.style.setProperty('--diffs-min-number-column-width', lineNumWidth)
+  const shadow = fileContainer.shadowRoot
+  if (shadow === null)
+    return
+
+  const numCols = shadow.querySelectorAll<HTMLElement>('[data-column-number]')
+  const codeLines = shadow.querySelectorAll<HTMLElement>('[data-line]')
+  const total = Math.max(shownLines.length, numCols.length, codeLines.length)
+
+  for (let i = 0; i < total; i++) {
+    const line = shownLines[i]
+    const numCol = numCols[i]
+    const codeLine = codeLines[i]
+
+    if (line === undefined) {
+      if (numCol !== undefined) {
+        const contentEl = numCol.querySelector<HTMLElement>('[data-line-number-content]')
+        if (contentEl !== null && contentEl.textContent !== '')
+          contentEl.textContent = ''
+        setBooleanAttribute(numCol, 'data-elision-row', false)
+      }
+      if (codeLine !== undefined) {
+        codeLine.removeAttribute('data-line-num')
+        setBooleanAttribute(codeLine, 'data-elision-row', false)
+        setBooleanAttribute(codeLine, 'data-tool-output-preview', false)
+      }
+      continue
+    }
+
+    if (line.num !== null) {
+      const label = String(line.num)
+      if (numCol !== undefined) {
+        const contentEl = numCol.querySelector<HTMLElement>('[data-line-number-content]')
+        if (contentEl !== null && contentEl.textContent !== label)
+          contentEl.textContent = label
+        setBooleanAttribute(numCol, 'data-elision-row', false)
+      }
+      if (codeLine !== undefined) {
+        if (codeLine.getAttribute('data-line-num') !== label)
+          codeLine.setAttribute('data-line-num', label)
+        setBooleanAttribute(codeLine, 'data-elision-row', false)
+      }
+    }
+    else {
+      if (numCol !== undefined) {
+        const contentEl = numCol.querySelector<HTMLElement>('[data-line-number-content]')
+        if (contentEl !== null && contentEl.textContent !== '')
+          contentEl.textContent = ''
+        setBooleanAttribute(numCol, 'data-elision-row', true)
+      }
+      if (codeLine !== undefined) {
+        if (codeLine.hasAttribute('data-line-num'))
+          codeLine.removeAttribute('data-line-num')
+        setBooleanAttribute(codeLine, 'data-elision-row', true)
+      }
+    }
+
+    if (codeLine !== undefined)
+      setBooleanAttribute(codeLine, 'data-tool-output-preview', outputPreview)
+  }
+}
+
+function PierreReadBody(props: {
+  file: PierreFileContents
+  lines: readonly NumberedFileLine[]
+  lineNumWidth: string
+  outputPreview: boolean
+  paused: () => boolean
+  selecting: () => boolean
+}): JSX.Element {
+  const host = document.createElement(PIERRE_DIFFS_TAG_NAME)
+  const metadataByCacheKey = new Map<string, ReadDomMetadata>()
+  let lastReconciled: ({ key: string } & ReadDomMetadata) | null = null
+
+  const rememberMetadata = (key: string, meta: ReadDomMetadata): void => {
+    metadataByCacheKey.set(key, meta)
+    if (metadataByCacheKey.size > 2) {
+      const keepRendered = lastReconciled?.key
+      for (const existingKey of metadataByCacheKey.keys()) {
+        if (existingKey !== key && existingKey !== keepRendered)
+          metadataByCacheKey.delete(existingKey)
+      }
+    }
+  }
+
+  const { createPierreFileSurface } = untrack(pierreSurfaceModule)!
+  const surface = createPierreFileSurface({
+    container: () => host,
+    file: () => props.file,
+    options: () => ({
+      overflow: 'wrap',
+      disableLineNumbers: false,
+      disableFileHeader: true,
+    }),
+    paused: () => props.paused(),
+    selecting: () => props.selecting(),
+    onPostRender: (fileContainer, inst) => {
+      const renderedKey = inst.renderedTarget()?.cacheKey ?? props.file.cacheKey
+      const meta = renderedKey === props.file.cacheKey
+        ? { lines: props.lines, lineNumWidth: props.lineNumWidth, outputPreview: props.outputPreview }
+        : metadataByCacheKey.get(renderedKey)
+      if (meta === undefined)
+        return
+      reconcilePierreFileDom(fileContainer, meta.lines, meta.lineNumWidth, meta.outputPreview)
+      lastReconciled = { key: renderedKey, ...meta }
+      rememberMetadata(renderedKey, meta)
+    },
+  })
+
+  // Keep gutter numbers, elision flags, and preview markers in sync when
+  // metadata props change for the ALREADY-COMMITTED file. Skip while paused,
+  // selecting, or while a replacement file's highlight is still in flight so
+  // old code rows never receive the replacement file's line numbers.
+  createEffect(() => {
+    const key = props.file.cacheKey
+    const meta: ReadDomMetadata = {
+      lines: props.lines,
+      lineNumWidth: props.lineNumWidth,
+      outputPreview: props.outputPreview,
+    }
+    rememberMetadata(key, meta)
+    if (props.paused() || props.selecting())
+      return
+    const renderedKey = surface.instance()?.renderedTarget()?.cacheKey
+    if (renderedKey === undefined || renderedKey !== key)
+      return
+    if (
+      lastReconciled !== null
+      && lastReconciled.key === renderedKey
+      && lastReconciled.lines === meta.lines
+      && lastReconciled.lineNumWidth === meta.lineNumWidth
+      && lastReconciled.outputPreview === meta.outputPreview
+    ) {
+      return
+    }
+    reconcilePierreFileDom(host, meta.lines, meta.lineNumWidth, meta.outputPreview)
+    lastReconciled = { key: renderedKey, ...meta }
+  })
+
+  return host
+}
+
+function PlainReadBody(props: {
+  lines: readonly NumberedFileLine[]
+  lineNumWidth: string
+  outputPreview: boolean
+  isAnsi: boolean
+}): JSX.Element {
+  return (
+    <For each={props.lines}>
+      {line => (
+        <div
+          class={codeViewLine}
+          data-line-num={line.num ?? undefined}
+          data-elision-row={line.num === null
+            ? ''
+            : undefined}
+        >
+          <span
+            class={codeViewLineNumber}
+            data-gutter=""
+            style={{ width: props.lineNumWidth }}
+            data-elision-row={line.num === null
+              ? ''
+              : undefined}
+          >
+            {line.num}
+          </span>
+          <span
+            class={codeViewContent}
+            data-tool-output-preview={props.outputPreview ? '' : undefined}
+          >
+            {props.isAnsi
+              ? stripAnsi(line.text)
+              : line.text}
+          </span>
+        </div>
+      )}
+    </For>
+  )
+}
+
+/**
+ * Syntax-highlighted code view for single-file source views and Read tool
+ * results. Renders through `@pierre/diffs` `File` backed by `@pierre/highlights`
+ * in the worker pool, with a plain light-DOM fallback for premeasurement,
+ * initial pause/selection holds, and unavailable WASM.
  */
 export function ReadResultView(props: {
   lines: NumberedFileLine[]
   filePath?: string
-  /** Hidden DOM premeasurement keeps line geometry but skips Shiki/token workers. */
-  premeasureMode?: boolean
-  /** Visible scrolling keeps line geometry but skips Shiki/token workers until idle. */
-  syntaxHighlightingPaused?: boolean
-  /** Active browser selection: keep existing tokens but avoid replacing text nodes. */
-  textSelectionActive?: () => boolean
-  /** Row outside the near-viewport band: tokenize at low worker priority. */
-  rowOffscreen?: () => boolean
-  /** When true, each line's text carries data-tool-output-preview. Set it only for returned tool output. */
+  context?: MarkdownRenderContext
+  /** When true, each line's content carries data-tool-output-preview. Set only for returned tool output. */
   outputPreview?: boolean
 }): JSX.Element {
-  const display = createMemo(() => {
-    const limited = limitTextLinesForDisplay<NumberedFileLine>(props.lines)
-    return { lines: limited.lines, code: limited.text, limited: limited.limited }
-  })
+  const display = createMemo(() => limitTextLinesForDisplay<NumberedFileLine>(props.lines))
   const lines = () => display().lines
   const displayLimited = () => display().limited
-  // Memoized (like useDiffTokens' `lang`) so the hook's 2-4 reads per reactive pass --
-  // both effects' currentKey(), the seed, and syncTokenize -- don't each re-run extname()
-  // + the EXT_TO_LANG lookup.
-  const lang = createMemo(() => props.filePath
-    ? guessLanguage(props.filePath)
-    : undefined)
-  // Memoized so the O(lines) join isn't rebuilt on every read -- the hook reads `code`
-  // from both effects' currentKey() plus syncTokenize (2-3x per reactive pass).
-  const code = () => display().code
 
-  const tokenizedLines = useAsyncCodeTokens({
-    lang,
-    code,
-    // Large files stay plain. The worker must not receive one short but multi-megabyte
-    // line merely because the line count is small.
-    eligible: () => lines().length > 0 && canHighlightBySize(code()),
-    gate: () => ({
-      premeasure: props.premeasureMode === true,
-      hold: props.syntaxHighlightingPaused === true || props.textSelectionActive?.() === true,
-    }),
-    // ANSI is a special Shiki built-in -- tokenize synchronously on the main thread
-    // (the worker's Oniguruma core has no `ansi` grammar). null falls through to the
-    // worker, which renders it plain. Shared with the diff sides / gap-context lines so
-    // a `.log` file highlights identically wherever it appears.
-    syncTokenize: ansiSyncTokenize,
-    rowOffscreen: () => props.rowOffscreen?.() === true,
-  })
+  const guessedLang = createMemo(() => (props.filePath
+    ? guessLanguage(props.filePath)
+    : undefined))
+  const isAnsiFile = () => guessedLang() === 'ansi'
 
   // Dynamic line number column width based on the largest line number. An elision
   // row has no number, and it can be the last row, so the width comes from the
@@ -79,44 +263,73 @@ export function ReadResultView(props: {
     return `${Math.max(String(maxNum).length, 1)}ch`
   })
 
+  const isPremeasure = () => props.context?.premeasureMode === true
+  usePierreRuntime(() => !isPremeasure() && lines().length > 0)
+
+  const canEnterPierre = (): boolean =>
+    !isPremeasure()
+    && lines().length > 0
+    && highlightsStatus() === 'ready'
+    && canUsePierreWorkerPool()
+    && pierreSurfaceModule() !== undefined
+    && !shouldPauseSyntaxHighlighting(props.context)
+    && props.context?.textSelectionActive?.() !== true
+
+  const [hasEnteredPierre, setHasEnteredPierre] = createSignal(untrack(canEnterPierre))
+
+  createEffect(() => {
+    if (!hasEnteredPierre() && canEnterPierre())
+      setHasEnteredPierre(true)
+  })
+
+  const showPierre = createMemo(() =>
+    hasEnteredPierre()
+    && !isPremeasure()
+    && lines().length > 0
+    && highlightsStatus() === 'ready'
+    && canUsePierreWorkerPool()
+    && pierreSurfaceModule() !== undefined,
+  )
+
+  const fileContents = createMemo<PierreFileContents | undefined>(() => {
+    if (!showPierre())
+      return undefined
+    const contents = lines().map(line => sanitizePierreLine(line.text)).join('\n')
+    const lang = (guessedLang() ?? 'text') as SupportedLanguages
+    return {
+      name: props.filePath ?? 'file',
+      contents,
+      lang,
+      cacheKey: `file:${lang}:${contents.length}:${dualFnv1a32(contents)}`,
+    }
+  })
+
   return (
     <div class={codeViewContainer}>
-      <For each={lines()}>
-        {(line, index) => {
-          const tokens = () => {
-            const t = tokenizedLines()
-            return t?.[index()] ?? null
-          }
-          return (
-            <div class={codeViewLine} data-line-num={line.num ?? undefined}>
-              <span
-                class={codeViewLineNumber}
-                style={{
-                  width: lineNumWidth(),
-                }}
-              >
-                {line.num}
-              </span>
-              <span class={codeViewContent} data-tool-output-preview={props.outputPreview ? '' : undefined}>
-                <Show
-                  when={tokens()}
-                  fallback={line.text}
-                >
-                  <For each={tokens()!}>
-                    {token => (
-                      // `data-shiki-token` marks THIS as a syntax token so the dual-theme
-                      // color rule targets it precisely -- not the line-number span. The
-                      // token's style lives in the shared class (shikiStyleClass). Mirrors
-                      // the Bash/JSON token markup (TokenizedCode).
-                      <span data-shiki-token class={token.className}>{token.content}</span>
-                    )}
-                  </For>
-                </Show>
-              </span>
-            </div>
-          )
-        }}
-      </For>
+      <Show when={lines().length > 0}>
+        <Show
+          when={fileContents()}
+          fallback={(
+            <PlainReadBody
+              lines={lines()}
+              lineNumWidth={lineNumWidth()}
+              outputPreview={props.outputPreview === true}
+              isAnsi={isAnsiFile()}
+            />
+          )}
+        >
+          {activeFile => (
+            <PierreReadBody
+              file={activeFile()}
+              lines={lines()}
+              lineNumWidth={lineNumWidth()}
+              outputPreview={props.outputPreview === true}
+              paused={() => shouldPauseSyntaxHighlighting(props.context)}
+              selecting={() => props.context?.textSelectionActive?.() === true}
+            />
+          )}
+        </Show>
+      </Show>
       <Show when={displayLimited()}>
         <div class={toolResultPrompt}>{LIMITED_TEXT_DISPLAY_NOTICE}</div>
       </Show>

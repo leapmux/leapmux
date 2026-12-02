@@ -1,17 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+const mockPoolInitialize = vi.fn(() => Promise.resolve())
+
 vi.mock('./markdownWorkerClient', () => ({
   renderMarkdownInWorker: vi.fn(() => Promise.resolve(null)),
 }))
-vi.mock('./shikiWorkerClient', () => ({
+vi.mock('./highlightWorkerClient', () => ({
   tokenizeAsync: vi.fn(() => Promise.resolve(null)),
+}))
+vi.mock('./highlightsEngine', () => ({
+  ensureHighlightsWasm: vi.fn(() => Promise.resolve(true)),
+}))
+vi.mock('./pierreWorkerPool', () => ({
+  getPierreWorkerPool: vi.fn(() => ({ initialize: mockPoolInitialize })),
+  resetPierreWorkerPoolForTests: vi.fn(),
 }))
 vi.mock('./renderArtifactStore', () => ({
   sweepArtifacts: vi.fn(() => Promise.resolve(0)),
 }))
 
 const { renderMarkdownInWorker } = await import('./markdownWorkerClient')
-const { tokenizeAsync } = await import('./shikiWorkerClient')
+const { tokenizeAsync } = await import('./highlightWorkerClient')
+const { ensureHighlightsWasm } = await import('./highlightsEngine')
+const { getPierreWorkerPool } = await import('./pierreWorkerPool')
 const { sweepArtifacts } = await import('./renderArtifactStore')
 const {
   _resetWarmupForTest,
@@ -26,7 +37,11 @@ describe('renderPipelineWarmup', () => {
     _resetWarmupForTest()
     vi.mocked(renderMarkdownInWorker).mockClear()
     vi.mocked(tokenizeAsync).mockClear()
+    vi.mocked(ensureHighlightsWasm).mockReset().mockResolvedValue(true)
+    vi.mocked(getPierreWorkerPool).mockClear()
+    mockPoolInitialize.mockClear()
     vi.mocked(sweepArtifacts).mockClear()
+    window.history.replaceState({}, '', '/')
     // The desktop viewport keeps these cases on the unconstrained path.
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: false,
@@ -40,11 +55,12 @@ describe('renderPipelineWarmup', () => {
   })
 
   afterEach(() => {
+    window.history.replaceState({}, '', '/')
     vi.unstubAllGlobals()
     vi.useRealTimers()
   })
 
-  it('runs one worker warm-up per surface and sweeps the render cache at idle', async () => {
+  it('warms markdown worker, highlight worker, highlights WASM, and artifact sweep at idle without spawning the Pierre pool', async () => {
     const callbacks: Array<() => void> = []
     vi.stubGlobal('requestIdleCallback', (cb: () => void) => {
       callbacks.push(cb)
@@ -53,15 +69,31 @@ describe('renderPipelineWarmup', () => {
 
     scheduleRenderPipelineWarmup()
     expect(callbacks).toHaveLength(1)
-    expect(renderMarkdownInWorker).not.toHaveBeenCalled() // deferred to idle
+    expect(renderMarkdownInWorker).not.toHaveBeenCalled()
 
     callbacks[0]!()
     await vi.waitFor(() => {
-      expect(renderMarkdownInWorker).toHaveBeenCalledTimes(1)
+      expect(ensureHighlightsWasm).toHaveBeenCalledTimes(1)
     })
+    await Promise.resolve()
     expect(vi.mocked(renderMarkdownInWorker).mock.calls[0]![0]).toContain('```ts')
     expect(tokenizeAsync).toHaveBeenCalledWith('typescript', 'const warm = 1')
+    expect(getPierreWorkerPool).not.toHaveBeenCalled()
+    expect(mockPoolInitialize).not.toHaveBeenCalled()
     expect(sweepArtifacts).toHaveBeenCalledTimes(1)
+  })
+
+  it('skips scheduling warmup on /login', () => {
+    window.history.replaceState({}, '', '/login')
+    const ric = vi.fn()
+    vi.stubGlobal('requestIdleCallback', ric)
+
+    scheduleRenderPipelineWarmup()
+
+    expect(ric).not.toHaveBeenCalled()
+    expect(renderMarkdownInWorker).not.toHaveBeenCalled()
+    expect(ensureHighlightsWasm).not.toHaveBeenCalled()
+    expect(getPierreWorkerPool).not.toHaveBeenCalled()
   })
 
   it('schedules at most once per session', () => {
@@ -75,8 +107,6 @@ describe('renderPipelineWarmup', () => {
     expect(callbacks).toHaveLength(1)
   })
 
-  // Each warm-up job resolves null where no worker can start, as every worker
-  // client does, so the schedule needs no check of its own.
   it('schedules the warm-up where no Worker exists too', () => {
     vi.stubGlobal('Worker', undefined)
     const ric = vi.fn()
@@ -92,9 +122,11 @@ describe('renderPipelineWarmup', () => {
     expect(renderMarkdownInWorker).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(WARMUP_FALLBACK_DELAY_MS)
     await vi.waitFor(() => {
-      expect(renderMarkdownInWorker).toHaveBeenCalledTimes(1)
+      expect(ensureHighlightsWasm).toHaveBeenCalledTimes(1)
     })
+    expect(renderMarkdownInWorker).toHaveBeenCalledTimes(1)
     expect(tokenizeAsync).toHaveBeenCalledTimes(1)
+    expect(getPierreWorkerPool).not.toHaveBeenCalled()
     expect(sweepArtifacts).toHaveBeenCalledTimes(1)
   })
 
@@ -120,7 +152,71 @@ describe('renderPipelineWarmup', () => {
     expect(renderMarkdownInWorker).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1)
     await vi.waitFor(() => {
-      expect(renderMarkdownInWorker).toHaveBeenCalledTimes(1)
+      expect(ensureHighlightsWasm).toHaveBeenCalledTimes(1)
     })
+    expect(getPierreWorkerPool).not.toHaveBeenCalled()
+  })
+
+  it('swallows highlights WASM initialization rejections instead of leaking unhandled rejections', async () => {
+    vi.mocked(ensureHighlightsWasm).mockRejectedValueOnce(new Error('wasm init failed'))
+    const rejections: unknown[] = []
+    const onUnhandled = (reason: unknown): void => {
+      rejections.push(reason)
+    }
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      const callbacks: Array<() => void> = []
+      vi.stubGlobal('requestIdleCallback', (cb: () => void) => {
+        callbacks.push(cb)
+        return 1
+      })
+
+      scheduleRenderPipelineWarmup()
+      callbacks[0]!()
+      await vi.waitFor(() => {
+        expect(ensureHighlightsWasm).toHaveBeenCalledTimes(1)
+      })
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(rejections).toEqual([])
+    }
+    finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
+
+  it('skips warmup on auth ceremony paths and cancels idle execution after redirect to /login', () => {
+    const callbacks: Array<() => void> = []
+    vi.stubGlobal('requestIdleCallback', (cb: () => void) => {
+      callbacks.push(cb)
+      return 1
+    })
+
+    for (const ceremonyPath of [
+      '/signup',
+      '/setup',
+      '/verify-email',
+      '/elevate',
+      '/recover-account',
+      '/auth/callback',
+    ]) {
+      window.history.replaceState({}, '', ceremonyPath)
+      scheduleRenderPipelineWarmup()
+    }
+    expect(callbacks).toHaveLength(0)
+
+    // Scheduled on '/', then redirected to '/login' before idle fires: abort and allow rescheduling later.
+    window.history.replaceState({}, '', '/')
+    scheduleRenderPipelineWarmup()
+    expect(callbacks).toHaveLength(1)
+
+    window.history.replaceState({}, '', '/login')
+    callbacks[0]!()
+    expect(renderMarkdownInWorker).not.toHaveBeenCalled()
+    expect(sweepArtifacts).not.toHaveBeenCalled()
+
+    // Returning to '/' after sign-in can schedule again.
+    window.history.replaceState({}, '', '/')
+    scheduleRenderPipelineWarmup()
+    expect(callbacks).toHaveLength(2)
   })
 })

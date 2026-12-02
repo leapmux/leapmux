@@ -105,7 +105,7 @@ function sourceLabel(source: MessageSource): string {
 function injectCopyButton(pre: HTMLPreElement): (() => void) | undefined {
   if (pre.querySelector('.copy-code-button'))
     return undefined
-  // Skip shiki <pre> inside tool messages — copy is handled by ToolHeaderActions.
+  // Skip highlighted <pre> inside tool messages — copy is handled by ToolHeaderActions.
   if (pre.closest('[data-tool-message]'))
     return undefined
   // The raw hidden-message JSON needs no guard here: it now renders as token <span>s
@@ -723,7 +723,7 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
   // token worker), shared by the `hidden` category and the unsupported-provider
   // error surface so the rendering lives in one place and can't drift. Copy is
   // handled by the row's ToolHeaderActions; rendering token <span>s (not a
-  // shiki <pre>) means the markdown copy-button injector never targets it.
+  // highlighted <pre>) means the markdown copy-button injector never targets it.
   const rawJsonBlock = () => (
     <JsonHighlightHtml class={chatStyles.hiddenMessageJson} code={prettyRawJson()} context={renderContext} />
   )

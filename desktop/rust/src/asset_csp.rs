@@ -9,7 +9,7 @@
 //! its hash, its nonce, or 'unsafe-inline' does not appear in the style-src
 //! directive". These elements need `'unsafe-inline'`:
 //!
-//! - The Shiki style-class sheet (`frontend/src/lib/shikiStyleClass.ts`), which
+//! - The syntax style-class sheet (`frontend/src/lib/syntaxStyleClass.ts`), which
 //!   gives code blocks and colored tool output their colors
 //! - xterm's viewport sheet, and the theme and dimension sheets of xterm's DOM
 //!   renderer
@@ -92,7 +92,7 @@ fn style_src_allows_inline_styles_with_no_nonce_or_hash() {
         let sources = directive_sources(&csp, "style-src");
         assert!(
             sources.iter().any(|source| source == "'unsafe-inline'"),
-            "{name}: style-src must hold 'unsafe-inline', because xterm and the Shiki \
+            "{name}: style-src must hold 'unsafe-inline', because xterm and the syntax \
              style-class sheet create <style> elements at runtime: {sources:?}"
         );
         // A nonce or a hash written into the policy would make the browser
@@ -111,15 +111,28 @@ fn style_src_allows_inline_styles_with_no_nonce_or_hash() {
 fn tauri_still_adds_hashes_to_script_src() {
     let security = security_config();
     // index.html runs inline scripts, and the release script-src is only
-    // 'self'. The scripts run only because Tauri adds their hashes to
-    // script-src, so turning off every modification instead of style-src alone
-    // would block them and leave a blank window.
+    // 'self' 'wasm-unsafe-eval'. The scripts run only because Tauri adds their
+    // hashes to script-src, so turning off every modification instead of
+    // style-src alone would block them and leave a blank window.
     assert!(
         security
             .dangerous_disable_asset_csp_modification
             .can_modify("script-src"),
         "Tauri must keep adding the hashes of the inline scripts to script-src"
     );
+}
+
+#[test]
+fn script_src_allows_wasm_compilation() {
+    let security = security_config();
+    for (name, csp) in served_policies(&security) {
+        let sources = directive_sources(&csp, "script-src");
+        assert!(
+            sources.iter().any(|source| source == "'wasm-unsafe-eval'"),
+            "{name}: script-src must hold 'wasm-unsafe-eval', because the syntax \
+             highlighter compiles WebAssembly at runtime: {sources:?}"
+        );
+    }
 }
 
 #[test]

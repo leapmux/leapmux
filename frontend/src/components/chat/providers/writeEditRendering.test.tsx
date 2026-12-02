@@ -7,6 +7,7 @@ import { AgentProvider, ContentCompression } from '~/generated/proto/leapmux/v1/
 import { parseMessageContent } from '~/lib/messageParser'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { testMessageSources } from '~/test-support/messageRenderSources'
+import { composedTextContent } from '~/test-support/shadowDomQueries'
 import { resolveMessageForRendering } from './registry'
 import './claude/plugin'
 import './codex/plugin'
@@ -147,7 +148,7 @@ describe('claude Edit/Write tool_use states its requested change', () => {
       new_string: 'newLineMarkerABC',
     })
     await settleWorkerReplies()
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('example.ts')
     expect(text).toContain('Requested changes')
     expect(text).toContain('oldLineMarkerABC')
@@ -159,7 +160,7 @@ describe('claude Edit/Write tool_use states its requested change', () => {
       file_path: '/tmp/new.ts',
       content: 'package main\n\nfunc main() {}\n',
     })
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('new.ts')
     expect(text).toContain('Requested changes')
     expect(text).toContain('package main')
@@ -200,7 +201,7 @@ describe('claude Edit tool_result diff selection', () => {
         request: () => (editToolUseParsed),
       }),
     })
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('resultPatchOldQ')
     expect(text).toContain('resultPatchNewQ')
     expect(text).not.toContain('fallbackOldZZZ')
@@ -220,7 +221,7 @@ describe('claude Edit tool_result diff selection', () => {
       }),
     })
     await settleWorkerReplies()
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('fallbackOldZZZ')
     expect(text).toContain('fallbackNewZZZ')
   })
@@ -235,7 +236,7 @@ describe('claude Edit tool_result diff selection', () => {
         request: () => (editToolUseParsed),
       }),
     })
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('Found 2 occurrences')
     expect(text).not.toContain('fallbackOldZZZ')
     expect(text).not.toContain('fallbackNewZZZ')
@@ -251,7 +252,7 @@ describe('claude Edit tool_result diff selection', () => {
         request: () => (noDiffToolUse),
       }),
     })
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('Plain text result.')
   })
 
@@ -270,7 +271,7 @@ describe('claude Edit tool_result diff selection', () => {
       ],
     }, 'Modified.')
     const { container } = renderClaudeToolResult(parsed, { spanType: 'Edit' })
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('standaloneOld')
     expect(text).toContain('standaloneNew')
   })
@@ -291,7 +292,7 @@ describe('claude Edit tool_result diff selection', () => {
         request: () => (editToolUseParsed),
       }),
     })
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('File has not been read yet')
     expect(text).not.toContain('fallbackOldZZZ')
     expect(text).not.toContain('fallbackNewZZZ')
@@ -327,7 +328,7 @@ describe('claude Write tool_result diff selection', () => {
         request: () => (writeToolUseParsed),
       }),
     })
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('resultWriteOld')
     expect(text).toContain('resultWriteNew')
     expect(text).not.toContain('fallbackWriteBodyZZZ')
@@ -345,7 +346,7 @@ describe('claude Write tool_result diff selection', () => {
         request: () => (writeToolUseParsed),
       }),
     })
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     // The fallback all-added diff renders the new file content.
     expect(text).toContain('fallbackWriteBodyZZZ')
   })
@@ -362,7 +363,7 @@ describe('claude Write tool_result diff selection', () => {
         request: () => (writeToolUseParsed),
       }),
     })
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('File has not been read yet')
     expect(text).not.toContain('fallbackWriteBodyZZZ')
     expect(text).toContain('Error')
@@ -382,7 +383,7 @@ describe('pi Edit/Write tool_use states its requested change', () => {
       ],
     })
     await settleWorkerReplies()
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('example.ts')
     expect(text).toContain('+1')
     expect(text).toContain('-1')
@@ -396,7 +397,7 @@ describe('pi Edit/Write tool_use states its requested change', () => {
       path: '/tmp/new.ts',
       content: 'piWriteToolUseMarker\n',
     })
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('new.ts')
     expect(text).toContain('piWriteToolUseMarker')
   })
@@ -420,7 +421,7 @@ describe('pi Edit tool_result diff selection', () => {
         { oldText: 'piFallbackOldMarker', newText: 'piFallbackNewMarker' },
       ],
     })
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('piResultOldMarker')
     expect(text).toContain('piResultNewMarker')
     expect(text).not.toContain('piFallbackOldMarker')
@@ -441,7 +442,7 @@ describe('pi Edit tool_result diff selection', () => {
       ],
     })
     await settleWorkerReplies()
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('piFallbackOldMarker')
     expect(text).toContain('piFallbackNewMarker')
     expect(text).not.toContain('Modified.')
@@ -459,7 +460,7 @@ describe('pi Edit tool_result diff selection', () => {
         { oldText: 'piFailedFallbackOldMarker', newText: 'piFailedFallbackNewMarker' },
       ],
     }, true)
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('Found 2 occurrences')
     expect(text).not.toContain('piFailedFallbackOldMarker')
     expect(text).not.toContain('piFailedFallbackNewMarker')
@@ -477,7 +478,7 @@ describe('pi Write tool_result diff selection', () => {
       path: '/tmp/new.ts',
       content: 'piFallbackWriteBodyMarker\n',
     })
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('piFallbackWriteBodyMarker')
     expect(text).not.toContain('Created.')
   })
@@ -492,7 +493,7 @@ describe('pi Write tool_result diff selection', () => {
       path: '/tmp/new.ts',
       content: 'piFailedFallbackWriteBodyMarker\n',
     }, true)
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('Refusing to overwrite existing file')
     expect(text).not.toContain('piFailedFallbackWriteBodyMarker')
   })
@@ -522,7 +523,7 @@ describe('codex fileChange routes through the shared diff component', () => {
         },
       ],
     })
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('codexAddedContentMARKER')
     expect(text).toContain('secondLine')
   })
@@ -544,7 +545,7 @@ describe('codex fileChange routes through the shared diff component', () => {
         },
       ],
     })
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('codexFileAOld')
     expect(text).toContain('codexFileANew')
     expect(text).toContain('codexFileBOld')
@@ -567,7 +568,7 @@ describe('codex fileChange routes through the shared diff component', () => {
         },
       ],
     })
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).not.toContain('Requested changes')
     expect(text).not.toContain('codexFailedOld')
   })
@@ -605,7 +606,7 @@ describe('kilo tool_call_update diff selection', () => {
       ],
     })
     await settleWorkerReplies()
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('opencodeContentOldX')
     expect(text).toContain('opencodeContentNewX')
   })
@@ -624,7 +625,7 @@ describe('kilo tool_call_update diff selection', () => {
       content: [],
     })
     await settleWorkerReplies()
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('opencodeRawOldY')
     expect(text).toContain('opencodeRawNewY')
   })
@@ -643,7 +644,7 @@ describe('kilo tool_call_update diff selection', () => {
         },
       ],
     })
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('opencodePlainOutputZ')
   })
 
@@ -665,7 +666,7 @@ describe('kilo tool_call_update diff selection', () => {
         },
       ],
     })
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('Could not apply patch')
     // The patch never applied, so neither side of it draws.
     expect(text).not.toContain('Requested changes')
@@ -698,7 +699,7 @@ describe('kilo tool_call_update diff selection', () => {
       ],
     })
     await settleWorkerReplies()
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('duplicateGuardOldA')
     expect(text).toContain('duplicateGuardNewA')
     expect(text).not.toContain('duplicateGuardTextB')
@@ -746,7 +747,7 @@ describe('kilo tool_call_update diff selection', () => {
       AgentProvider.KILO,
     ))
     await settleWorkerReplies()
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('No file changes occurred.')
     expect(text).toContain('Requested changes')
     expect(text).toContain('requestedBefore')

@@ -7,8 +7,8 @@ import { collectStyleFiles } from '~/test-support/styleFiles'
 // A highlighted surface is themed by TWO rules that must land on the same
 // element, and nothing in the type system ties them:
 //
-//   - `shikiDualThemeColors` paints the token spans. Shiki bakes each token's
-//     colour in at tokenize time, from the SYNTAX theme.
+//   - `syntaxDualThemeColors` paints the token spans. `@pierre/highlights`
+//     emits `--hls-*` token variables from the SYNTAX theme.
 //   - `codeSurfaceTheme` paints what those tokens land on, from the same
 //     syntax variant, and repoints --danger/--border/--faint-foreground on the
 //     subtree so the diff tints and line numbers follow too.
@@ -29,7 +29,7 @@ const srcRoot = join(frontendRoot, 'src')
 const PUBLISHER = join(srcRoot, 'styles', 'global.css.ts')
 
 /** The module that DEFINES the helpers, and so mentions them without applying them. */
-const DEFINITION = join(srcRoot, 'components', 'chat', 'shikiTokenColors.css.ts')
+const DEFINITION = join(srcRoot, 'components', 'chat', 'syntaxTokenColors.css.ts')
 
 describe('code surfaces are paired with their token colours', () => {
   it('routes every code surface through the one door', () => {
@@ -43,7 +43,7 @@ describe('code surfaces are paired with their token colours', () => {
       if (file === DEFINITION)
         continue
       const source = readFileSync(file, 'utf8')
-      if (source.includes('codeSurfaceTheme(') || source.includes('shikiDualThemeColors('))
+      if (source.includes('codeSurfaceTheme(') || source.includes('syntaxDualThemeColors('))
         direct.push(posixRelative(srcRoot, file))
     }
     expect(direct, `these call a code-surface primitive directly; use codeSurface() so the selectors cannot separate:\n  ${direct.join('\n  ')}`)
@@ -142,10 +142,10 @@ describe('the code palette is published where it is read', () => {
 
   it('publishes BOTH polarities, so a dark app is not painted light', () => {
     // `data-code-variant` is written only after `setSyntaxTheme` resolves, and
-    // for any of the 29 non-default variants that awaits a real
-    // `@shikijs/themes/*` chunk import. The delay is deliberate -- it stops the
-    // SURFACE repainting ahead of the tokens that land on it -- so the fallback
-    // governs a real window on every load rather than one frame.
+    // for non-default variants that awaits a dynamic syntax-theme chunk import.
+    // The delay is deliberate -- it stops the SURFACE repainting ahead of the
+    // tokens that land on it -- so the fallback governs a real window on every
+    // load rather than one frame.
     //
     // `~/lib/themeStore` writes `data-theme` synchronously at module import, so
     // the app is ALREADY dark at first paint. A light-only fallback therefore

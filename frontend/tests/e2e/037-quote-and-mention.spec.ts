@@ -1,13 +1,20 @@
+import { rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { frontendRoot } from '~/test-support/sourceTree'
+import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { test } from './fixtures'
+import { createWorkspaceViaAPI, openAgentViaAPI } from './helpers/api'
 import { captureClipboardText } from './helpers/clipboardCapture'
 import { selectedAgentTab } from './helpers/nativeScenario'
+import { editToolCall } from './helpers/providerToolCalls'
+import { createTestDirectory } from './helpers/runDirectory'
 import { QUICK_BROWN_FOX, sayExactly, sendScriptedTurn } from './helpers/scriptedTurn'
 import { selectedText } from './helpers/selection'
 import { waitTimeoutBeforeTestDeadline } from './helpers/testDeadline'
 import { expectToastRecorded } from './helpers/toast'
-import { agentTabs, ASSISTANT_BUBBLE_SELECTOR, clickTreeContextItem, composerEditor, firstAssistantMessageRow, treeRow } from './helpers/ui'
+import { agentTabs, ASSISTANT_BUBBLE_SELECTOR, clickTreeContextItem, composerEditor, firstAssistantMessageRow, loginViaToken, messageBubbles, openWorkspace, sendMessage, treeRow, waitForAgentIdle } from './helpers/ui'
+import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 
 test.describe('Quote and Mention', () => {
   // The mention tests reach files of the frontend directory through the file tree.
@@ -317,9 +324,12 @@ test.describe('Quote and Mention', () => {
     const fileTab = page.locator('[data-testid="tab"][data-tab-type="file"]')
     await expect(fileTab).toBeVisible()
 
-    // Wait for line-numbered content to appear (data-line-num attributes)
-    const lineElements = page.locator('[data-line-num]:visible')
+    // Wait for line-numbered content to appear inside Pierre's open Shadow DOM.
+    const lineElements = page.locator('diffs-container [data-line][data-line-num]:visible')
     await expect(lineElements.first()).toBeVisible()
+    const targetLine = lineElements.nth(2)
+    const expectedLineText = ((await targetLine.textContent()) ?? '').trim()
+    expect(expectedLineText.length).toBeGreaterThan(0)
 
     // Triple-click a line to select text, retried as ONE unit with the popover
     // it is supposed to raise. The viewer re-renders as syntax highlighting
@@ -336,7 +346,7 @@ test.describe('Quote and Mention', () => {
     const quoteButton = page.locator('[data-testid="quote-selection-button"]')
     await expect(async () => {
       if (!await quoteButton.isVisible())
-        await lineElements.nth(2).click({ clickCount: 3 })
+        await targetLine.click({ clickCount: 3 })
       expect(await quoteButton.isVisible(), 'the triple click raises the quote button').toBe(true)
     }).toPass({
       intervals: [250, 500],
@@ -349,7 +359,65 @@ test.describe('Quote and Mention', () => {
     // Wait for the agent tab to become active (tab switch + component mount)
     await expect(selectedAgentTab(page)).toBeVisible()
 
-    // Verify the editor contains the expected format with "From @" and the path
-    await expect(editor).toContainText('From')
+    // Verify the editor contains the expected format with "From @package.json (Line ...)" and the quoted text
+    await expect(editor).toContainText('From @package.json (Line ')
+    await expect(editor).toContainText(expectedLineText)
+  })
+
+  test('quotes a text selection from a chat diff view into the composer editor', async ({ page, leapmuxServer, modelScript }) => {
+    const dir = createTestDirectory('leapmux-e2e-diff-quote-')
+    try {
+      const samplePath = join(dir, 'sample.ts')
+      writeFileSync(samplePath, 'const oldQuoteValue = 1\nconst keptQuoteValue = 2\n')
+
+      const workspaceId = await createWorkspaceViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, 'Diff Quote')
+      await openAgentViaAPI(leapmuxServer, workspaceId, dir, {
+        optionValues: { permissionMode: 'bypassPermissions' },
+      })
+      await waitForAgentStartupViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, leapmuxServer.workerId, workspaceId)
+      await loginViaToken(page, leapmuxServer.adminToken)
+      await openWorkspace(page, workspaceId)
+
+      const editor = composerEditor(page)
+      await expect(editor).toBeVisible()
+
+      await modelScript.queue({
+        toolCalls: [
+          editToolCall(AgentProvider.CLAUDE_CODE, 'quote-diff-edit', {
+            path: samplePath,
+            before: 'const oldQuoteValue = 1',
+            after: 'const newQuoteValue = 42',
+          }),
+        ],
+      })
+      const done = await modelScript.queue({ text: 'Updated sample.ts.' })
+      await sendMessage(page, modelScript.prompt('Update sample.ts.'))
+      await modelScript.waitForSteps(done + 1)
+      await waitForAgentIdle(page)
+
+      const diff = messageBubbles(page).locator('[data-file-diff]:visible').first()
+      await expect(diff).toBeVisible()
+      const diffLine = diff.locator('[data-line]:visible', { hasText: 'newQuoteValue' }).first()
+      await expect(diffLine).toBeVisible()
+
+      const quoteButton = page.locator('[data-testid="quote-selection-button"]')
+      await expect(async () => {
+        if (!await quoteButton.isVisible())
+          await diffLine.click({ clickCount: 3 })
+        expect(await quoteButton.isVisible(), 'the triple click inside DiffView Shadow DOM raises the quote button').toBe(true)
+      }).toPass({
+        intervals: [250, 500],
+        timeout: waitTimeoutBeforeTestDeadline(),
+      })
+
+      await quoteButton.click()
+
+      const blockquote = editor.locator('blockquote')
+      await expect(blockquote).toBeVisible()
+      await expect(blockquote).toContainText('const newQuoteValue = 42')
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

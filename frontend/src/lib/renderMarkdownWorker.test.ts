@@ -19,12 +19,11 @@ const {
   prefetchMarkdownHtml,
   requestMarkdownHtml,
 } = await import('~/lib/renderMarkdown')
-const { syntaxThemePair } = await import('~/lib/shikiThemes')
+const { syntaxThemePair } = await import('~/lib/syntaxThemeState')
 const { MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE } = await import('~/lib/markdownSourceFallback')
 const artifactStore = await import('~/lib/renderArtifactStore')
-const shikiStyleClass = await import('~/lib/shikiStyleClass')
-const { readInjectedShikiRules } = await import('~/lib/shikiStyleClass.testkit')
-const { shikiHighlighter } = await import('~/lib/shikiSyncHighlighter')
+const syntaxStyleClass = await import('~/lib/syntaxStyleClass')
+const { readInjectedSyntaxRules } = await import('~/lib/syntaxStyleClass.testkit')
 const { syntaxPairFor } = await import('~/lib/syntaxThemes')
 const { setSyntaxTheme } = await import('~/lib/syntaxThemeStore')
 const { DEFAULT_THEME_ID } = await import('~/styles/themes')
@@ -85,11 +84,11 @@ describe('requestMarkdownHtml off-thread render path', () => {
 
   it('caches the worker result so a later (reactive) re-render returns the HTML', async () => {
     const text = '```js\nconst y = 2\n```'
-    mockWorker.mockResolvedValue({ html: '<pre class="shiki">HIGHLIGHTED</pre>', retryable: false, styles: {} })
+    mockWorker.mockResolvedValue({ html: '<pre class="highlights">HIGHLIGHTED</pre>', retryable: false, styles: {} })
     expect(requestMarkdownHtml(text)).toBeUndefined()
     await flushMicrotasks()
     // The completion filled the cache; a re-render now serves the final HTML.
-    expect(requestMarkdownHtml(text)).toBe('<pre class="shiki">HIGHLIGHTED</pre>')
+    expect(requestMarkdownHtml(text)).toBe('<pre class="highlights">HIGHLIGHTED</pre>')
     expect(mockWorker).toHaveBeenCalledTimes(1)
   })
 
@@ -181,9 +180,9 @@ describe('requestMarkdownHtml off-thread render path', () => {
   })
 
   it('does NOT cache a transiently-failed (retryable) render, so a later render re-dispatches', async () => {
-    // Unlike a worker CRASH (null -> cached source, no retry), a retryable degrade (a
-    // grammar chunk load failed transiently) must not be cached: a later render should
-    // re-dispatch and pick up the recovered grammar.
+    // Unlike a worker CRASH (null -> cached source, no retry), a retryable degrade
+    // (such as a transient WASM fetch or theme chunk load failure) must not be
+    // cached: a later render should re-dispatch and recover.
     const text = '```rust\nfn main() {}\n```'
     mockWorker.mockResolvedValue({ html: '<pre>degraded</pre>', retryable: true, styles: {} })
     requestMarkdownHtml(text)
@@ -201,7 +200,7 @@ describe('requestMarkdownHtml off-thread render path', () => {
     // First attempt degrades (retryable); the retry succeeds.
     mockWorker
       .mockResolvedValueOnce({ html: '<pre>degraded</pre>', retryable: true, styles: {} })
-      .mockResolvedValueOnce({ html: '<pre class="shiki">recovered</pre>', retryable: false, styles: {} })
+      .mockResolvedValueOnce({ html: '<pre class="highlights">recovered</pre>', retryable: false, styles: {} })
 
     let html: string | undefined
     let dispose: (() => void) | undefined
@@ -220,7 +219,7 @@ describe('requestMarkdownHtml off-thread render path', () => {
       await flushMicrotasks()
 
     expect(mockWorker).toHaveBeenCalledTimes(2)
-    expect(html).toBe('<pre class="shiki">recovered</pre>')
+    expect(html).toBe('<pre class="highlights">recovered</pre>')
     dispose?.()
   })
 
@@ -254,13 +253,16 @@ describe('requestMarkdownHtml off-thread render path', () => {
 describe('requestMarkdownHtml replies that it does not cache', () => {
   beforeEach(() => {
     _resetMarkdownCache()
-    shikiStyleClass._resetShikiStyleClassesForTest()
+    syntaxStyleClass._resetSyntaxStyleClassesForTest()
     mockWorker.mockReset()
   })
 
   afterEach(async () => {
     vi.unstubAllGlobals()
-    await setSyntaxTheme(syntaxPairFor(DEFAULT_THEME_ID), shikiHighlighter)
+    await setSyntaxTheme({
+      pair: syntaxPairFor(DEFAULT_THEME_ID),
+      variant: { id: 'default-light', polarity: 'light' },
+    })
   })
 
   /** Hand each worker call a render that this test answers through the returned list. */
@@ -281,8 +283,14 @@ describe('requestMarkdownHtml replies that it does not cache', () => {
 
   /** Change the syntax theme away and back, which abandons every render in flight. */
   async function leaveThemeAndReturn(): Promise<void> {
-    await setSyntaxTheme(syntaxPairFor('nord'), shikiHighlighter)
-    await setSyntaxTheme(syntaxPairFor(DEFAULT_THEME_ID), shikiHighlighter)
+    await setSyntaxTheme({
+      pair: syntaxPairFor('nord'),
+      variant: { id: 'nord-light', polarity: 'light' },
+    })
+    await setSyntaxTheme({
+      pair: syntaxPairFor(DEFAULT_THEME_ID),
+      variant: { id: 'default-light', polarity: 'light' },
+    })
   }
 
   it('keeps waiting for the newer render of a body when a render that a theme change abandoned lands', async () => {
@@ -313,29 +321,32 @@ describe('requestMarkdownHtml replies that it does not cache', () => {
     answer(answers, 0, {
       html: '<pre>degraded</pre>',
       retryable: true,
-      styles: { 'sk-000000c1-13': '--shiki-light:#c1c' },
+      styles: { 'hl-000000c1-13': '--hls-light:#c1c' },
     })
     await flushMicrotasks()
 
-    expect(readInjectedShikiRules()).toContain('.sk-000000c1-13{--shiki-light:#c1c}')
+    expect(readInjectedSyntaxRules()).toContain('.hl-000000c1-13{--hls-light:#c1c}')
   })
 
   it('injects the style rules of a reply that lands under another theme', async () => {
     const answers = holdRenders()
     requestMarkdownHtml('abandoned body with a new token style')
-    await setSyntaxTheme(syntaxPairFor('nord'), shikiHighlighter)
+    await setSyntaxTheme({
+      pair: syntaxPairFor('nord'),
+      variant: { id: 'nord-light', polarity: 'light' },
+    })
 
     answer(answers, 0, {
       html: '<pre>abandoned</pre>',
       retryable: false,
-      styles: { 'sk-000000c2-13': '--shiki-light:#c2c' },
+      styles: { 'hl-000000c2-13': '--hls-light:#c2c' },
     })
     await flushMicrotasks()
 
     // The HTML belongs to the theme the user left, so nothing caches it. The rule
     // stays valid under any theme, and a later render can use its class.
     expect(getCachedMarkdownHtml('abandoned body with a new token style')).toBeUndefined()
-    expect(readInjectedShikiRules()).toContain('.sk-000000c2-13{--shiki-light:#c2c}')
+    expect(readInjectedSyntaxRules()).toContain('.hl-000000c2-13{--hls-light:#c2c}')
   })
 })
 
@@ -504,14 +515,14 @@ describe('requestMarkdownHtml persisted render artifacts (indexeddb warm-start)'
   it('serves a persisted render without dispatching the worker', async () => {
     const text = '```js\nconst persisted = 1\n```'
     // The persisted shape is {h: html, s: styles}: the shared token-style class
-    // dictionary must travel with the HTML (see shikiStyleClass).
-    await artifactStore.putArtifact(markdownArtifactNs(), text, { h: '<pre class="shiki">PERSISTED</pre>', s: {} })
+    // dictionary must travel with the HTML (see syntaxStyleClass).
+    await artifactStore.putArtifact(markdownArtifactNs(), text, { h: '<pre class="highlights">PERSISTED</pre>', s: {} })
 
     // Pending while the store resolves.
     expect(requestMarkdownHtml(text)).toBeUndefined()
 
     await vi.waitFor(() => {
-      expect(requestMarkdownHtml(text)).toBe('<pre class="shiki">PERSISTED</pre>')
+      expect(requestMarkdownHtml(text)).toBe('<pre class="highlights">PERSISTED</pre>')
     })
     expect(mockWorker).not.toHaveBeenCalled()
   })
@@ -534,7 +545,7 @@ describe('requestMarkdownHtml persisted render artifacts (indexeddb warm-start)'
     const text = 'persisted body that fails to serve'
     await artifactStore.putArtifact(markdownArtifactNs(), text, { h: '<p>PERSISTED</p>', s: {} })
     // The completion throws while it injects the persisted style rules.
-    vi.spyOn(shikiStyleClass, 'ensureShikiStyleRules').mockImplementationOnce(() => {
+    vi.spyOn(syntaxStyleClass, 'ensureSyntaxStyleRules').mockImplementationOnce(() => {
       throw new Error('style injection failed')
     })
     mockWorker.mockReturnValue(new Promise(() => {}))
@@ -552,11 +563,11 @@ describe('requestMarkdownHtml persisted render artifacts (indexeddb warm-start)'
   it('ignores malformed persisted renders and falls back to the worker', async () => {
     const text = '```js\nconst fallback = 1\n```'
     await artifactStore.putArtifact(markdownArtifactNs(), text, {
-      h: '<pre class="shiki">CORRUPT</pre>',
+      h: '<pre class="highlights">CORRUPT</pre>',
       s: { 'not a generated class': 42 },
     })
     mockWorker.mockResolvedValue({
-      html: '<pre class="shiki">WORKER</pre>',
+      html: '<pre class="highlights">WORKER</pre>',
       retryable: false,
       styles: {},
     })
@@ -564,20 +575,20 @@ describe('requestMarkdownHtml persisted render artifacts (indexeddb warm-start)'
     expect(requestMarkdownHtml(text)).toBeUndefined()
 
     await vi.waitFor(() => {
-      expect(requestMarkdownHtml(text)).toBe('<pre class="shiki">WORKER</pre>')
+      expect(requestMarkdownHtml(text)).toBe('<pre class="highlights">WORKER</pre>')
     })
     expect(mockWorker).toHaveBeenCalledTimes(1)
   })
 
   it('persists a clean worker render with the declaration of each class that its HTML uses', async () => {
     const text = 'persist this body'
-    const html = '<pre class="shiki"><code><span class="sk-0000000d-13">CLEAN</span></code></pre>'
+    const html = '<pre class="highlights"><code><span class="hl-0000000d-13">CLEAN</span></code></pre>'
     mockWorker.mockResolvedValue({
       html,
       retryable: false,
       // A reply can ship a class that its HTML does not use: a render that falls back
-      // to plain Markdown after Shiki minted the class does.
-      styles: { 'sk-0000000d-13': '--shiki-light:#111', 'sk-0000000e-13': '--shiki-light:#222' },
+      // to plain Markdown after the highlighter minted the class does.
+      styles: { 'hl-0000000d-13': '--hls-light:#111', 'hl-0000000e-13': '--hls-light:#222' },
     })
     requestMarkdownHtml(text)
 
@@ -586,7 +597,7 @@ describe('requestMarkdownHtml persisted render artifacts (indexeddb warm-start)'
         .resolves
         .toEqual({
           h: html,
-          s: { 'sk-0000000d-13': '--shiki-light:#111' },
+          s: { 'hl-0000000d-13': '--hls-light:#111' },
         })
     })
   })

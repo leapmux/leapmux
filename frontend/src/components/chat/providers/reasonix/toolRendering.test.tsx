@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { todoList } from '~/components/todo/TodoList.css'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
-import { diffAdded, diffRemoved } from '../../diff/diffStyles.css'
+import { composedTextContent, queryAddedDiffLines, queryRemovedDiffLines } from '~/test-support/shadowDomQueries'
 
 import { acpTextContent, renderACPToolPair } from '../acp/testUtils'
 import '~/components/chat/providers'
@@ -142,10 +142,10 @@ describe('reasonix capability tools', () => {
       content: acpTextContent('Applied edits'),
     })
     await settleWorkerReplies()
-    expect(container.querySelectorAll(`.${diffAdded}`)).toHaveLength(2)
-    expect(container.textContent).toContain('firstAfter')
-    expect(container.textContent).toContain('secondAfter')
-    expect(container.textContent).not.toContain('2 files changed')
+    expect(queryAddedDiffLines(container)).toHaveLength(2)
+    expect(composedTextContent(container)).toContain('firstAfter')
+    expect(composedTextContent(container)).toContain('secondAfter')
+    expect(composedTextContent(container)).not.toContain('2 files changed')
   })
 
   it('prefers the actual fuzzy replacement receipt over the requested text', async () => {
@@ -157,10 +157,10 @@ describe('reasonix capability tools', () => {
       content: acpTextContent('edited /project/file.ts\nActual replacement receipt after write:\n@@ replacement 1 of 1 (1 occurrence(s), fuzzy match) @@\n-actualBefore\n+actualAfter\n'),
     })
     await settleWorkerReplies()
-    expect(container.querySelector(`.${diffRemoved}`)?.textContent).toContain('actualBefore')
-    expect(container.querySelector(`.${diffAdded}`)?.textContent).toContain('actualAfter')
-    expect(container.textContent).not.toContain('requestedBefore')
-    expect(container.textContent).toContain('Fuzzy match')
+    expect(queryRemovedDiffLines(container)[0]?.textContent).toContain('actualBefore')
+    expect(queryAddedDiffLines(container)[0]?.textContent).toContain('actualAfter')
+    expect(composedTextContent(container)).not.toContain('requestedBefore')
+    expect(composedTextContent(container)).toContain('Fuzzy match')
   })
 
   it.each(['delete_range', 'delete_symbol'])('renders the actual deletion diff from %s', (title) => {
@@ -171,8 +171,8 @@ describe('reasonix capability tools', () => {
     }, {
       content: acpTextContent('--- a/project/file.ts\n+++ b/project/file.ts\n@@ -4,3 +4,1 @@\n-removedFirst\n-removedSecond\n remaining\n'),
     })
-    expect(container.querySelectorAll(`.${diffRemoved}`)).toHaveLength(2)
-    expect(container.textContent).toContain('removedFirst')
+    expect(queryRemovedDiffLines(container)).toHaveLength(2)
+    expect(composedTextContent(container)).toContain('removedFirst')
   })
 
   it('renders a successful move with both paths', () => {
@@ -222,8 +222,8 @@ describe('reasonix capability tools', () => {
         },
       },
     })
-    expect(container.textContent).toContain('FULL_SECOND_LINE')
-    expect(container.textContent).not.toContain('chars truncated')
+    expect(composedTextContent(container)).toContain('FULL_SECOND_LINE')
+    expect(composedTextContent(container)).not.toContain('chars truncated')
   })
 
   it('ignores a saved result for a different tool call', () => {
@@ -243,8 +243,8 @@ describe('reasonix capability tools', () => {
         },
       },
     })
-    expect(container.textContent).toContain('original line')
-    expect(container.textContent).not.toContain('foreign line')
+    expect(composedTextContent(container)).toContain('original line')
+    expect(composedTextContent(container)).not.toContain('foreign line')
   })
 
   it('renders a wrapped glob as a file search', () => {

@@ -1,39 +1,37 @@
-import { describe, expect, it, vi } from 'vitest'
+import type { Theme } from '@pierre/highlights/core'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  _resetHighlightsWasmForTest,
+  _setHighlightsWasmAvailableForTest,
+  ensureHighlightsWasm,
+} from '~/lib/highlightsEngine'
 import { LOCAL_IMAGE_ATTRIBUTE, LOCAL_IMAGE_CLASS, LOCAL_LINK_ATTRIBUTE } from '~/lib/localLinks'
-import { createMarkdownProcessor, extractFenceLanguages, plainMarkdownProcessor, renderPlainOrSource, renderWithPlainFallback } from '~/lib/markdownProcessor'
+import { createMarkdownProcessor, plainMarkdownProcessor, renderPlainOrSource, renderWithPlainFallback } from '~/lib/markdownProcessor'
 import { MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE, MARKDOWN_SOURCE_FALLBACK_NOTICE } from '~/lib/markdownSourceFallback'
 import { BLOCKED_IMAGE_CHIP_TEXT } from '~/lib/rehypeBlockRemoteImages'
-import { createLazyOnigurumaHighlighter } from '~/lib/shikiLazyHighlighter'
-import { collectShikiStyles } from '~/lib/shikiStyleClass'
-import { syntaxThemePair } from '~/lib/shikiThemes'
-import { loadSyntaxTheme, syntaxPairFor } from '~/lib/syntaxThemes'
+import { _collectSyntaxStylesForTest } from '~/lib/syntaxStyleClass'
+import { loadSyntaxPair, loadSyntaxTheme, syntaxPairFor } from '~/lib/syntaxThemes'
+import { syntaxThemePair } from '~/lib/syntaxThemeState'
 import { DEFAULT_THEME_ID } from '~/styles/themes'
 import { UNTRUSTED_LINK_ATTRIBUTE } from './untrustedLinkClicks'
 
 type Processor = Parameters<typeof renderWithPlainFallback>[0]
 
-// Every processor exported here must apply the same hardening tail: the Shiki
-// one feeds the worker + the sync main-thread render, the plain one feeds the
-// Shiki-failure fallback and the worker's render when its highlighter cannot
-// initialize. Hardening one but not the other would leave the vector open on
-// whichever path happened to render the message.
-//
-// Memoized because Shiki is a singleton by design -- the production callers do
-// the same: each worker builds one highlighter at module scope
-// (`const hl = createLazyOnigurumaHighlighter()` in markdownWorker.ts and
-// shikiWorker.ts). Building one per call constructed a dozen Oniguruma WASM
-// engines per run of this file, none of them disposed, which trips Shiki's own
-// "10 instances have been created" warning.
+// Every processor exported here must apply the same hardening tail: the
+// highlighted one feeds the worker, and the plain one feeds the failure
+// fallback and the worker's render when WASM is unavailable. Hardening one but
+// not the other would leave the vector open on whichever path rendered the body.
 let sharedProcessors: Promise<[string, (md: string) => string][]> | null = null
 
 function processors(): Promise<[string, (md: string) => string][]> {
   sharedProcessors ??= (async () => {
-    const highlighter = await createLazyOnigurumaHighlighter().ensureReady()
-    const shiki = createMarkdownProcessor(highlighter, syntaxThemePair())
+    await ensureHighlightsWasm()
+    const themes = await loadSyntaxPair(syntaxThemePair())
+    const highlighted = createMarkdownProcessor(themes)
     return [
       [
         'createMarkdownProcessor',
-        (md: string) => String(shiki.processSync(md)),
+        (md: string) => String(highlighted.processSync(md)),
       ],
       [
         'plainMarkdownProcessor',
@@ -47,32 +45,29 @@ function processors(): Promise<[string, (md: string) => string][]> {
 describe('renderWithPlainFallback', () => {
   it('returns the processor output, parsed, when it succeeds', () => {
     const ok = {
-      processSync: (t: string) => `<pre class="shiki">${t}</pre>`,
+      processSync: (t: string) => `<pre class="highlights">${t}</pre>`,
     } as unknown as Processor
-    expect(renderWithPlainFallback(ok, 'const x = 1')).toEqual({ html: '<pre class="shiki">const x = 1</pre>', parsed: true })
+    expect(renderWithPlainFallback(ok, 'const x = 1')).toEqual({ html: '<pre class="highlights">const x = 1</pre>', parsed: true })
   })
 
   it('degrades to a plain (un-highlighted) render, parsed, when the processor throws', () => {
-    // Shiki's regex engine can throw on certain grammars; the fallback must still render
-    // the body (un-highlighted) rather than propagate -- this is the single-sourced rule
-    // both the main-thread sync path and the worker rely on.
     const throwing = {
       processSync: () => {
-        throw new Error('shiki regex boom')
+        throw new Error('highlighter boom')
       },
     } as unknown as Processor
     const { html, parsed } = renderWithPlainFallback(throwing, '```js\nconst x = 1\n```')
     expect(html).toContain('const x = 1')
-    expect(html).not.toContain('class="shiki')
+    expect(html).not.toContain('class="highlights')
     // The plain processor parsed the body, so a retry with the highlighter may color it.
     expect(parsed).toBe(true)
   })
 
   it('warns in development when it falls back', () => {
     // This path takes the WHOLE document down to un-highlighted plain, so it
-    // is strictly more severe than the per-block `onError` beside it -- and
-    // that one already dev-warns. Silently swallowing the broader failure left
-    // every message in a conversation degraded with no console trace.
+    // is strictly more severe than the per-block catch beside it -- and that
+    // one already dev-warns. Silently swallowing the broader failure left every
+    // message in a conversation degraded with no console trace.
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
       const throwing = {
@@ -300,11 +295,11 @@ describe('renderWithPlainFallback', () => {
 })
 
 describe('renderPlainOrSource', () => {
-  it('renders plain Markdown without Shiki, parsed', () => {
+  it('renders plain Markdown without syntax highlighting, parsed', () => {
     const { html, parsed } = renderPlainOrSource('# heading\n\n```js\nconst x = 1\n```')
     expect(html).toContain('<h1>heading</h1>')
     expect(html).toContain('language-js')
-    expect(html).not.toContain('class="shiki')
+    expect(html).not.toContain('class="highlights')
     expect(parsed).toBe(true)
   })
 
@@ -329,161 +324,115 @@ describe('renderPlainOrSource', () => {
   })
 })
 
-describe('extractFenceLanguages', () => {
-  it('collects distinct fenced-code languages (backticks and tildes)', () => {
-    const md = '```python\nx=1\n```\n\nprose\n\n~~~rust\nfn main(){}\n~~~\n'
-    expect(extractFenceLanguages(md).sort()).toEqual(['python', 'rust'])
+describe('createMarkdownProcessor with @pierre/highlights', () => {
+  afterEach(() => {
+    _resetHighlightsWasmForTest()
   })
 
-  it('ignores closing/info-less fences and dedupes repeats', () => {
-    const md = '```ts\na\n```\n```\nplain\n```\n```ts\nb\n```'
-    expect(extractFenceLanguages(md)).toEqual(['ts'])
-  })
-
-  it('lowercases the language token', () => {
-    expect(extractFenceLanguages('```Python\nx\n```')).toEqual(['python'])
-  })
-
-  it('returns empty for prose with no fences', () => {
-    expect(extractFenceLanguages('just some text')).toEqual([])
-  })
-
-  it('finds fences nested in blockquotes and lists (remark parses them; the pre-scan must too)', () => {
-    // remark treats `> ```python` and the deeply-indented list-continuation fence as
-    // real code nodes with a language. The worker pre-loads grammars from this scan
-    // before the synchronous render, so a miss here renders that block plain even
-    // though Shiki bundles the grammar. Container prefixes (`>`) and indentation deeper
-    // than 3 spaces (nested lists, wide ordered markers) must still be recognized.
-    const blockquote = '> ```python\n> print(1)\n> ```'
-    expect(extractFenceLanguages(blockquote)).toEqual(['python'])
-
-    const nestedList = '- outer\n  - inner:\n      ```js\n      x\n      ```'
-    expect(extractFenceLanguages(nestedList)).toEqual(['js'])
-
-    const wideOrdered = '10. step\n\n    ```rust\n    fn main() {}\n    ```'
-    expect(extractFenceLanguages(wideOrdered)).toEqual(['rust'])
-  })
-})
-
-describe('createMarkdownProcessor with the lazy Oniguruma highlighter', () => {
-  it('highlights a preloaded fence and degrades an unknown fence to a plain block', async () => {
-    const hl = createLazyOnigurumaHighlighter()
-    const highlighter = await hl.ensureReady()
-    await hl.ensureLanguage('python')
-    const processor = createMarkdownProcessor(highlighter, syntaxThemePair())
+  it('highlights a supported fence, preserves language-* on code, and degrades an unknown fence to plain text', async () => {
+    await ensureHighlightsWasm()
+    const themes = await loadSyntaxPair(syntaxThemePair())
+    const processor = createMarkdownProcessor(themes)
 
     const md = '```python\nprint(1)\n```\n\n```not-a-language\nstill shown\n```'
     const { html } = renderWithPlainFallback(processor, md)
 
-    // The preloaded python fence is highlighted: tokenized into separate colored
-    // spans (so `print` is isolated in its own span) with dual-theme vars.
-    expect(html).toContain('class="shiki')
-    expect(html).toContain('--shiki-light')
+    expect(html).toContain('class="highlights"')
+    expect(html).toContain('class="language-python"')
+    expect(html).toContain('class="language-not-a-language"')
     expect(html).toContain('>print<')
-    // ...while the unknown fence degrades to a single plain span (fallbackLanguage)
-    // instead of throwing the whole document to plain.
-    expect(html).toContain('<span>still shown</span>')
+    const classes = [
+      ...html.matchAll(/class="(hl-[0-9a-z-]+)"/g),
+    ].map(m => m[1]!)
+    expect(classes.length).toBeGreaterThan(0)
+    const styles = _collectSyntaxStylesForTest()
+    expect(Object.values(styles).some(decl => decl.includes('--hls-light:'))).toBe(true)
+    expect(Object.values(styles).some(decl => decl.includes('--hls-dark:'))).toBe(true)
+    // Unknown language renders as one unsplit plain token rather than failing the document.
+    expect(html).toMatch(/<span class="hl-[0-9a-z-]+">still shown<\/span>/)
   })
 
-  it('highlights a blockquoted fence whose grammar was pre-loaded from the fence scan', async () => {
-    // Regression guard: the worker loads ONLY the grammars extractFenceLanguages finds,
-    // then renders synchronously. If the scan misses a container-nested fence, that block
-    // renders plain even though Shiki bundles the grammar. Mirror the worker exactly:
-    // scan -> load only those langs -> render.
-    const hl = createLazyOnigurumaHighlighter()
-    const highlighter = await hl.ensureReady()
+  it('highlights a blockquoted fence', async () => {
+    await ensureHighlightsWasm()
+    const themes = await loadSyntaxPair(syntaxThemePair())
+    const processor = createMarkdownProcessor(themes)
+
     const md = '> ```python\n> print(1)\n> ```'
-    for (const lang of extractFenceLanguages(md))
-      await hl.ensureLanguage(lang)
-    const processor = createMarkdownProcessor(highlighter, syntaxThemePair())
-
     const { html } = renderWithPlainFallback(processor, md)
-    // python was discovered by the scan, loaded, and the block is tokenized (not plain).
-    expect(html).toContain('class="shiki')
-    expect(html).toContain('--shiki-light')
+
+    expect(html).toContain('class="highlights"')
+    expect(html).toContain('class="language-python"')
     expect(html).toContain('>print<')
   })
 
-  it('highlights an ansi fence even though `ansi` is not a bundled grammar', async () => {
-    // `ansi` is a Shiki SPECIAL language: extractFenceLanguages finds it and
-    // ensureLanguage reports 'unsupported' (there is no grammar chunk to load), but
-    // rehype-shiki's codeToHast handles ansi engine-independently -- so the fence is
-    // COLORED rather than degraded to the `text` fallback. Guards against a `.log`/ansi
-    // markdown-fence regression (the ansi escapes become per-token colors).
+  it('highlights an ansi fence using the active theme ANSI palette', async () => {
     const ESC = String.fromCharCode(27)
-    const hl = createLazyOnigurumaHighlighter()
-    const highlighter = await hl.ensureReady()
+    await ensureHighlightsWasm()
+    const themes = await loadSyntaxPair(syntaxThemePair())
+    const processor = createMarkdownProcessor(themes)
     const md = `\`\`\`ansi\n${ESC}[32mgreen${ESC}[0m plain\n\`\`\``
-    // Mirror the worker: scan -> attempt load. ansi has no bundled grammar, so this is
-    // 'unsupported' (NOT 'failed'), which is correctly, permanently non-retryable.
-    expect(extractFenceLanguages(md)).toEqual(['ansi'])
-    expect(await hl.ensureLanguage('ansi')).toBe('unsupported')
-    const processor = createMarkdownProcessor(highlighter, syntaxThemePair())
 
     const { html } = renderWithPlainFallback(processor, md)
-    // The ansi green lands on the `green` token's shared style class (see
-    // shikiStyleClass) -- proof the fence is tokenized, not rendered plain, and
-    // the escape sequences are consumed into colors.
-    expect(html).toContain('class="shiki')
+
+    expect(html).toContain('class="highlights"')
+    expect(html).toContain('class="language-ansi"')
     expect(html).toContain('>green<')
-    const greenClass = html.match(/<span class="(sk-[0-9a-z-]+)">green</)?.[1]
+    const greenClass = html.match(/<span class="(hl-[0-9a-z-]+)">green</)?.[1]
     expect(greenClass).toBeDefined()
-    // Asserted against the ACTIVE syntax theme's own ANSI green rather than a
-    // literal: an ansi fence is coloured from the theme's `terminal.ansi*`
-    // entries, so a hardcoded value would only pin whichever theme happened to
-    // be the default. Read from the theme the catalogue actually points Default
-    // at, so this case follows a change to that pairing instead of failing on
-    // one.
     const lightHalf = await loadSyntaxTheme(syntaxPairFor(DEFAULT_THEME_ID).light)
-    const ansiGreen = (lightHalf as unknown as { colors: Record<string, string> })
-      .colors['terminal.ansiGreen']!
-    expect(collectShikiStyles()[greenClass!]).toContain(ansiGreen)
+    const ansiGreen = lightHalf.style['terminal.ansi.green']!
+    expect(_collectSyntaxStylesForTest()[greenClass!]).toContain(ansiGreen)
   })
 
   it('highlights a mixed-CASE fence by lower-casing the language', async () => {
-    // Shiki looks languages up case-sensitively, so a fence opened with "Python"
-    // would throw ("Language `Python` not found") and degrade to a plain `text` block
-    // even though the grammar IS loaded. The remark pre-pass lower-cases fenced-code
-    // languages so the mixed-case fence resolves -- matching extractFenceLanguages'
-    // own lower-casing for the pre-load. Mirror the worker: scan -> load -> render.
-    const hl = createLazyOnigurumaHighlighter()
-    const highlighter = await hl.ensureReady()
-    const md = '```Python\nprint(1)\n```'
-    for (const lang of extractFenceLanguages(md))
-      await hl.ensureLanguage(lang)
-    const processor = createMarkdownProcessor(highlighter, syntaxThemePair())
+    await ensureHighlightsWasm()
+    const themes = await loadSyntaxPair(syntaxThemePair())
+    const processor = createMarkdownProcessor(themes)
 
+    const md = '```Python\nprint(1)\n```'
     const { html } = renderWithPlainFallback(processor, md)
-    // Tokenized (not the fallback single span): `print` is isolated in its own span.
-    // Before the fix this was `>print(1)<` (the whole line as one plain `text` span).
-    expect(html).toContain('class="shiki')
-    expect(html).toContain('--shiki-light')
+
+    expect(html).toContain('class="highlights"')
+    expect(html).toContain('class="language-python"')
     expect(html).toContain('>print<')
   })
 
-  it('dev-warns (instead of silently swallowing) when a loaded grammar throws at tokenize time', () => {
-    // `onError` fires only when a LOADED grammar throws inside codeToHast -- a real
-    // regression -- NOT for an unknown fence (that takes the silent fallbackLanguage
-    // path). A fake highlighter that reports `json` loaded but throws on tokenize
-    // exercises exactly that path: the error must be swallowed (the document still
-    // renders) AND surfaced via console.warn under dev. rehype-shiki only calls
-    // getLoadedLanguages + codeToHast on the highlighter, so this 2-method fake is
-    // a faithful trigger.
-    const throwingHighlighter = {
-      getLoadedLanguages: () => ['json'],
-      codeToHast: () => { throw new Error('boom: grammar tokenize failure') },
-    } as unknown as Parameters<typeof createMarkdownProcessor>[0]
+  it('leaves a block unhighlighted when WASM is unavailable without throwing', async () => {
+    const themes = await loadSyntaxPair(syntaxThemePair())
+    _setHighlightsWasmAvailableForTest(false)
+    const processor = createMarkdownProcessor(themes)
+
+    const html = String(processor.processSync('```python\nprint(1)\n```'))
+
+    expect(html).toContain('<pre><code class="language-python">print(1)\n</code></pre>')
+    expect(html).not.toContain('class="highlights"')
+  })
+
+  it('isolates a per-block tokenization error and dev-warns while highlighting the remaining blocks', async () => {
+    await ensureHighlightsWasm()
+    const realThemes = await loadSyntaxPair(syntaxThemePair())
+    let calls = 0
+    const flakyThemes = {
+      get light(): Theme {
+        calls += 1
+        if (calls === 1)
+          throw new Error('boom: single block tokenize failure')
+        return realThemes.light
+      },
+      dark: realThemes.dark,
+    }
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      const processor = createMarkdownProcessor(throwingHighlighter, syntaxThemePair())
-      // processSync must NOT throw -- onError swallows the codeToHast error -- so the
-      // block degrades to its original markup and the document still renders.
-      const html = String(processor.processSync('```json\n{"a":1}\n```'))
-      expect(html).toContain('{"a":1}')
-      // ...and the swallowed error is surfaced for diagnosis (import.meta.env.DEV is
-      // true under vitest), not lost into the old `onError: () => {}`.
+      const processor = createMarkdownProcessor(flakyThemes)
+      const html = String(processor.processSync('```json\n{"a":1}\n```\n\n```python\nprint(1)\n```'))
+
+      // Block 1 degraded to plain without aborting the document.
+      expect(html).toContain('<pre><code class="language-json">{"a":1}\n</code></pre>')
+      // Block 2 still highlighted cleanly.
+      expect(html).toContain('<pre class="highlights"><code class="language-python">')
+      expect(html).toContain('>print<')
       expect(warn).toHaveBeenCalledWith(
-        expect.stringContaining('Shiki failed to highlight'),
+        expect.stringContaining('failed to highlight a code block'),
         expect.any(Error),
       )
     }
@@ -500,7 +449,7 @@ describe('remote-image blocking in both processors', () => {
       expect(html, name).not.toContain('<img')
       expect(html, name).not.toContain('src=')
       expect(html, name).toContain(BLOCKED_IMAGE_CHIP_TEXT)
-      // The alt text (the author's own description) is the fallback and must survive.
+      // The alt text (the writer's own description) is the fallback and must survive.
       expect(html, name).toContain('>diagram<')
       // ...and the URL is reachable only through a deliberate click, hardened by the
       // sibling link pass rather than a second URL policy.
@@ -578,17 +527,7 @@ describe('remote-image blocking in both processors', () => {
     for (const [name, render] of await processors()) {
       for (const vector of vectors) {
         const html = render(vector)
-        // The URL survives as ESCAPED TEXT -- `remarkHtmlAsText` keeps the
-        // characters the author wrote, so a goal that says `Replace <old-token>`
-        // still reads. What must never appear is an ELEMENT that fetches it, so
-        // assert on the markup rather than on the substring.
-        // No ELEMENT, which is the whole invariant: every one of these tags
-        // fetches a URL, and none of them reaches the `img` branch that
-        // rehypeBlockRemoteImages guards.
         expect(html, `${name}: ${vector}`).not.toMatch(/<(?:img|video|source|audio|iframe|svg|image|embed|object|input|picture)\b/i)
-        // The author's opening angle bracket is escaped, which is what proves
-        // the run reached the stringifier as text rather than as markup. `src=`
-        // and the host still appear INSIDE that text, and are inert there.
         expect(html, `${name}: ${vector}`).toContain('&#x3C;')
       }
     }
@@ -603,11 +542,11 @@ describe('remote-image blocking in both processors', () => {
     }
   })
 
-  it('blocks remote images on the renderWithPlainFallback path when Shiki throws', () => {
+  it('blocks remote images on the renderWithPlainFallback path when highlighting throws', () => {
     // The fallback render must not become a hole in the policy.
     const throwing = {
       processSync: () => {
-        throw new Error('shiki regex boom')
+        throw new Error('highlighter boom')
       },
     } as unknown as Processor
     const { html } = renderWithPlainFallback(throwing, '![diagram](https://evil.example/x.png)')
@@ -622,10 +561,6 @@ describe('link hardening in both processors', () => {
       const html = render('[docs](https://example.com/a?b=c)')
       expect(html, name).toContain('href="https://example.com/a?b=c"')
       expect(html, name).toContain('target="_blank"')
-      // hast models a space-separated attribute as an array; this pins the
-      // SERIALIZED form, so a property-information change that reclassified
-      // `rel` as comma-separated ("noopener, noreferrer, nofollow") fails here
-      // rather than shipping a rel browsers parse as one unknown token.
       expect(html, name).toContain('rel="noopener noreferrer nofollow"')
       expect(html, name).not.toContain('noopener,')
     }
@@ -656,13 +591,8 @@ describe('link hardening in both processors', () => {
 
   it('marks every surviving link untrusted, so a click reaches the prompt', async () => {
     for (const [name, render] of await processors()) {
-      // An agent wrote both halves, so the text may state one address over a
-      // link that opens another. The mark is what routes the click through
-      // `interceptUntrustedLinkClicks`. Pinned on the pass EVERY markdown path
-      // ends with, so a new render path cannot ship without it.
       expect(render('[https://good.example](https://evil.example)'), name)
         .toContain(`${UNTRUSTED_LINK_ATTRIBUTE}=""`)
-      // A non-http(s) link is unwrapped, so there is no anchor left to mark.
       expect(render('[x](javascript:alert(1))'), name).not.toContain('<a ')
     }
   })
@@ -695,8 +625,6 @@ describe('link hardening in both processors', () => {
   })
 
   it('unwraps non-http(s), non-local, and dangerous links to plain text', async () => {
-    // Anything that is neither lowercase http(s) nor a safe local path loses its
-    // anchor entirely rather than becoming an external or local action link.
     for (const [name, render] of await processors()) {
       for (const href of [
         'mailto:a@b.example',
@@ -705,8 +633,6 @@ describe('link hardening in both processors', () => {
         '//evil.example/x',
         'file://evil.example/x',
         'file:////evil.example/share/x',
-        // CommonMark unescapes `\\` in link destinations to `\`, so literal `\\srv\share\x`
-        // requires four leading backslashes in Markdown source.
         '\\\\\\\\srv\\\\share\\\\x',
         '/\\evil.example/share/x',
         '%5c%5cevil.example%5cshare%5cx',
@@ -720,21 +646,12 @@ describe('link hardening in both processors', () => {
         expect(html, `${name}: ${href}`).not.toContain('<a')
         expect(html, `${name}: ${href}`).not.toContain(LOCAL_LINK_ATTRIBUTE)
         expect(html, `${name}: ${href}`).not.toContain(href)
-        // Unwrapping keeps the author's own text; it must not delete content.
         expect(html, `${name}: ${href}`).toContain('label')
       }
     }
   })
 
   it('hardens a link with empty text instead of dropping it', async () => {
-    // `[](url)` is the degenerate anchor remark still emits: an href with no
-    // children. It takes the hardening branch like any other http(s) link.
-    //
-    // There is deliberately no "anchor with no href" case here: every producer
-    // in this pipeline sets one (remark-rehype for `[text](url)`, GFM
-    // autolinks, and rehypeBlockRemoteImages' placeholder), and raw HTML never
-    // becomes elements, so such a node is unreachable. A test claiming to
-    // cover it would assert nothing.
     for (const [name, render] of await processors()) {
       const html = render('[](https://example.com/x)')
       expect(html, name).toContain('href="https://example.com/x"')

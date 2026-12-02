@@ -4,8 +4,8 @@ import { capMapInsertionOrder, lruGet, lruSet } from '~/lib/mapLru'
 import { markdownSourceFallbackHtml } from './markdownSourceFallback'
 import { renderMarkdownInWorker } from './markdownWorkerClient'
 import { createPersistedArtifact } from './persistedArtifact'
-import { ensureShikiStyleRules, isShikiStyleClassName, shikiStylesUsedBy } from './shikiStyleClass'
-import { syntaxThemePair, themeStillCurrent } from './shikiThemes'
+import { ensureSyntaxStyleRules, isSyntaxStyleClassName, syntaxStylesUsedBy } from './syntaxStyleClass'
+import { syntaxThemePair, themeStillCurrent } from './syntaxThemeState'
 import { onSyntaxThemeChange } from './syntaxThemeStore'
 import { createCoalescedVersion, createWorkerDemand } from './workerDemand'
 
@@ -55,8 +55,8 @@ const markdownVersion = createCoalescedVersion()
  */
 const inFlight = new Map<string, WorkerDemand>()
 
-// Per-text count of transient-failure retries (a grammar chunk load / highlighter init
-// that failed and may recover). Limits re-dispatch so a genuinely broken grammar
+// Per-text count of transient-failure retries (e.g. WASM fetch or theme chunk
+// load that failed and may recover). Limits re-dispatch so a persistent failure
 // eventually caches its degraded render instead of re-dispatching forever.
 const retryCount = new Map<string, number>()
 const MAX_MARKDOWN_RENDER_RETRIES = 3
@@ -71,8 +71,8 @@ const PERSIST_MAX_HTML_LENGTH = 512 * 1024
 
 /**
  * Persisted artifact value: the highlighted HTML plus the className ->
- * declaration dictionary for the shared token-style classes it references
- * (see shikiStyleClass). The HTML is useless without the dictionary — a later
+ * declaration dictionary for the shared token-style classes it refers to
+ * (see syntaxStyleClass). The HTML is useless without the dictionary — a later
  * session must re-inject the rules before the class names mean anything.
  */
 interface PersistedMarkdownArtifact {
@@ -89,7 +89,7 @@ function isPersistedMarkdownArtifact(value: unknown): value is PersistedMarkdown
   if (s === null || typeof s !== 'object' || Array.isArray(s))
     return false
   return Object.entries(s).every(([className, decl]) =>
-    isShikiStyleClassName(className) && typeof decl === 'string')
+    isSyntaxStyleClassName(className) && typeof decl === 'string')
 }
 
 const markdownArtifact = createPersistedArtifact<PersistedMarkdownArtifact, MarkdownRenderResult>({
@@ -111,7 +111,7 @@ function clearRenderState(): void {
   retryCount.clear()
 }
 
-// A rendered markdown body carries Shiki's baked token colours, so it is stale
+// A rendered markdown body carries the highlighter's baked token colours, so it is stale
 // the moment the syntax theme changes. The IndexedDB copies are orphaned instead
 // of dropped -- `markdownArtifactNs()` folds the theme in, so entries written
 // under the old pair are simply never looked up again, and the store's TTL sweep
@@ -215,13 +215,13 @@ function ensureRender(text: string): WorkerDemand {
   const complete = (result: MarkdownRenderResult | null): void => {
     // Inject the reply's shared token-style rules FIRST, whatever becomes of its
     // HTML: the worker minted the class names but has no document (see
-    // shikiStyleClass). The worker sends each declaration only once, so a rule
+    // syntaxStyleClass). The worker sends each declaration only once, so a rule
     // dropped here is never sent again, and a later render that uses its class
     // shows uncoloured tokens. Injection is idempotent per class. It is also the
     // one step here that can throw, so it runs before the bookkeeping below: a
     // throw leaves the render in flight, for `complete(null)` to finish.
     if (result !== null)
-      ensureShikiStyleRules(result.styles)
+      ensureSyntaxStyleRules(result.styles)
     // Only the render that owns the entry may finish the body. A theme change or
     // a reset abandons the render (see `inFlight`), and a later request may then
     // have started a newer render of the same body. An abandoned render therefore
@@ -235,10 +235,10 @@ function ensureRender(text: string): WorkerDemand {
     // The entry is released already, so a later request renders the body again.
     if (!themeStillCurrent(dispatchPair))
       return
-    // A transient degrade (a grammar chunk load or the highlighter init failed): the
-    // render is (partly) plain but a retry may recover it, so DON'T cache it. Bump the
-    // version so a re-render re-dispatches -- limited, so a grammar that never loads
-    // still caches its degraded render eventually instead of re-dispatching forever.
+    // A transient degrade (a WASM fetch or theme chunk load failed): the render
+    // is plain, but a retry may recover it, so DON'T cache it. Bump the version
+    // so a re-render re-dispatches -- limited, so a persistent failure still
+    // caches its degraded render eventually instead of re-dispatching forever.
     if (result?.retryable && (retryCount.get(text) ?? 0) < MAX_MARKDOWN_RENDER_RETRIES) {
       // delete+set moves this actively-retrying text to the most-recently-used end BEFORE
       // capping. A bare set() on an existing key keeps its original insertion position, so
@@ -278,7 +278,7 @@ function ensureRender(text: string): WorkerDemand {
   const persist = (result: MarkdownRenderResult | null): void => {
     if (result === null || result.retryable || result.html.length > PERSIST_MAX_HTML_LENGTH)
       return
-    const styles = shikiStylesUsedBy(result.html)
+    const styles = syntaxStylesUsedBy(result.html)
     if (styles !== undefined)
       markdownArtifact.write(dispatchNs, text, { h: result.html, s: styles })
   }

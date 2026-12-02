@@ -1,0 +1,108 @@
+/**
+ * Shadow DOM stylesheets injected into `@pierre/diffs` `File` and `FileDiff`
+ * hosts via `options.unsafeCSS` (evaluated inside `@layer unsafe`, outranking
+ * `@pierre/diffs`'s `@layer base`).
+ *
+ * Aligns Pierre's host surface, diff row tints, spacing, and wrapping rules
+ * with LeapMux's Warm Precision tokens (`--code-*`, `--lm-diffs-bg-*`,
+ * `--space-*`) without Pierre's double-mix or two-tone gutter seam.
+ */
+const PIERRE_SHARED_UNSAFE_CSS = `
+:host {
+  --diffs-bg: var(--code-background);
+  --diffs-fg: var(--code-foreground);
+  --diffs-gap-block: var(--space-1);
+  --diffs-gap-inline: var(--space-2);
+  font-variant-ligatures: none;
+}
+
+[data-line] {
+  overflow-wrap: anywhere;
+}
+`
+
+/** Shadow DOM overrides for `@pierre/diffs` `File` hosts (`ReadResultView`). */
+export const PIERRE_FILE_UNSAFE_CSS = `${PIERRE_SHARED_UNSAFE_CSS}
+[data-elision-row] {
+  color: var(--diffs-fg-number);
+  font-style: italic;
+}
+`
+
+/** Shadow DOM overrides for `@pierre/diffs` `FileDiff` hosts (`DiffView`). */
+export const PIERRE_DIFF_UNSAFE_CSS = `${PIERRE_SHARED_UNSAFE_CSS}
+:host {
+  --diffs-bg-deletion: var(--lm-diffs-bg-deletion);
+}
+
+[data-background] [data-line][data-line-type="change-addition"],
+[data-background] [data-column-number][data-line-type="change-addition"],
+[data-background] [data-gutter-buffer][data-line-type="change-addition"],
+[data-background] [data-no-newline][data-line-type="change-addition"] {
+  --diffs-computed-diff-line-bg: var(--lm-diffs-bg-addition);
+}
+
+[data-background] [data-line][data-line-type="change-deletion"],
+[data-background] [data-column-number][data-line-type="change-deletion"],
+[data-background] [data-gutter-buffer][data-line-type="change-deletion"],
+[data-background] [data-no-newline][data-line-type="change-deletion"] {
+  --diffs-computed-diff-line-bg: var(--lm-diffs-bg-deletion);
+}
+
+/* Reveal Pierre's built-in "Expand all" control on chunked hunk separators
+ * (gaps larger than expansionLineCount), keeping duplicated right-column and
+ * content-column copies hidden as @layer base does. */
+[data-unified] [data-gutter] [data-separator='line-info'][data-expand-index] [data-separator-wrapper]:has([data-expand-all-button]) {
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+}
+
+[data-unified] [data-gutter] [data-separator='line-info'][data-expand-index] [data-separator-wrapper][data-separator-multi-button]:has([data-expand-all-button]) {
+  grid-template-columns: 32px 32px minmax(0, 1fr) auto;
+}
+
+[data-deletions] [data-gutter] [data-separator='line-info'][data-expand-index] [data-separator-wrapper]:has([data-expand-all-button]) {
+  grid-template-columns: 32px max-content max-content;
+}
+
+[data-deletions] [data-gutter] [data-separator='line-info'][data-expand-index] [data-separator-wrapper][data-separator-multi-button]:has([data-expand-all-button]) {
+  grid-template-columns: 32px 32px max-content max-content;
+}
+
+[data-unified] [data-gutter] [data-separator='line-info'][data-expand-index] [data-separator-wrapper]:has([data-expand-all-button]) [data-separator-content] {
+  min-width: 0;
+  border-top-right-radius: unset;
+  border-bottom-right-radius: unset;
+}
+
+[data-unified] [data-gutter] [data-separator-wrapper] [data-expand-all-button],
+[data-deletions] [data-gutter] [data-separator-wrapper] [data-expand-all-button] {
+  display: flex;
+  padding: 0 1ch;
+  white-space: nowrap;
+  border-left: 2px solid var(--diffs-bg);
+}
+
+[data-unified] [data-gutter] [data-separator='line-info'] [data-separator-wrapper] [data-expand-all-button] {
+  border-right: 0;
+  border-top-right-radius: 6px;
+  border-bottom-right-radius: 6px;
+}
+
+@media (pointer: fine) {
+  [data-unified] [data-gutter] [data-separator='line-info'][data-expand-index] [data-separator-wrapper]:has([data-expand-all-button]),
+  [data-unified] [data-gutter] [data-separator='line-info'][data-expand-index] [data-separator-wrapper][data-separator-multi-button]:has([data-expand-all-button]) {
+    grid-template-columns: 34px minmax(0, 1fr) auto;
+  }
+
+  [data-deletions] [data-gutter] [data-separator='line-info'][data-expand-index] [data-separator-wrapper]:has([data-expand-all-button]),
+  [data-deletions] [data-gutter] [data-separator='line-info'][data-expand-index] [data-separator-wrapper][data-separator-multi-button]:has([data-expand-all-button]) {
+    grid-template-columns: 34px max-content max-content;
+  }
+
+  [data-unified] [data-gutter] [data-separator-wrapper][data-separator-multi-button] [data-expand-all-button],
+  [data-deletions] [data-gutter] [data-separator-wrapper][data-separator-multi-button] [data-expand-all-button] {
+    grid-column: 3;
+    grid-row: 1 / -1;
+  }
+}
+`

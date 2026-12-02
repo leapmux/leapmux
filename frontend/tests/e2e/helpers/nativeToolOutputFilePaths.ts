@@ -96,13 +96,21 @@ export function nativeOutputPathsPrecedePreview(matches: (SVGElement | HTMLEleme
     : undefined
   if (!paths || markers.length === 0 || markers.some(marker => !marker.trim()))
     return false
-  const marked = Array.from(result.querySelectorAll('[data-tool-output-preview]'))
-  if (marked.some(element => element.contains(paths) || paths.contains(element)))
+  const marked: { element: Element, positionNode: Node }[] = []
+  for (const element of result.querySelectorAll('[data-tool-output-preview]'))
+    marked.push({ element, positionNode: element })
+  for (const host of result.querySelectorAll('diffs-container')) {
+    if (!host.shadowRoot)
+      continue
+    for (const element of host.shadowRoot.querySelectorAll('[data-tool-output-preview]'))
+      marked.push({ element, positionNode: host })
+  }
+  if (marked.some(({ positionNode }) => positionNode.contains(paths) || paths.contains(positionNode)))
     return false
-  const previews = marked.filter(element => (element.textContent?.length ?? 0) > 0)
-  if (previews.length === 0 || previews.some(preview => (paths.compareDocumentPosition(preview) & Node.DOCUMENT_POSITION_FOLLOWING) === 0))
+  const previews = marked.filter(({ element }) => (element.textContent?.length ?? 0) > 0)
+  if (previews.length === 0 || previews.some(({ positionNode }) => (paths.compareDocumentPosition(positionNode) & Node.DOCUMENT_POSITION_FOLLOWING) === 0))
     return false
-  return markers.every(marker => previews.some(preview => preview.textContent?.includes(marker)))
+  return markers.every(marker => previews.some(({ element }) => element.textContent?.includes(marker)))
 }
 
 /** Require the exact native result row. The added path text opens no file. */

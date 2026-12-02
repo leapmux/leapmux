@@ -1,4 +1,4 @@
-import type { TokenizeRequest, TokenizeResponse } from '~/lib/shikiWorker'
+import type { TokenizeRequest, TokenizeResponse } from '~/lib/highlightWorker'
 import type { CapturingWorker } from '~/test-support/fakeWorker'
 import { render } from '@solidjs/testing-library'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -6,15 +6,7 @@ import { installCapturingWorkers, settleWorkerReplies } from '~/test-support/fak
 import { CommandHighlightHtml } from './syntaxHighlight'
 
 // ---------------------------------------------------------------------------
-// The answer of the Shiki worker for code that it cannot tokenize
-//
-// The worker answers null tokens for a language whose grammar it cannot load.
-// The real worker loads the grammar of every language that these components
-// ask for, so this file answers each request by hand, with the null tokens of
-// that reply. The real worker client and the real token hook take the answer.
-//
-// The client spawns its worker at its first request and keeps it for the whole
-// file, so the stub must be in place before any test of the file renders code.
+// The answer of the highlight worker for code that it cannot tokenize
 // ---------------------------------------------------------------------------
 
 let spawned: CapturingWorker<TokenizeRequest>[] = []
@@ -43,7 +35,7 @@ describe('CommandHighlightHtml', () => {
     } satisfies TokenizeResponse)
     await settleWorkerReplies()
 
-    expect(container.querySelector('[data-shiki-token]')).toBeNull()
+    expect(container.querySelector('[data-syntax-token]')).toBeNull()
     expect(container.textContent).toBe('echo hi')
   })
 })

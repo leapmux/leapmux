@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fnv1a32Hex } from './stringDigest'
+import { dualFnv1a32, fnv1a32Hex } from './stringDigest'
 
 describe('fnv1a32Hex', () => {
   it('matches the published FNV-1a 32-bit test vectors', () => {
@@ -14,5 +14,14 @@ describe('fnv1a32Hex', () => {
     expect(fnv1a32Hex(key)).toBe(fnv1a32Hex(key))
     expect(fnv1a32Hex(key)).not.toBe(fnv1a32Hex(`${key} `))
     expect(fnv1a32Hex(key)).toHaveLength(8)
+  })
+})
+
+describe('dualFnv1a32', () => {
+  it('returns a deterministic two-lane base-36 digest sensitive to content and position', () => {
+    expect(dualFnv1a32('')).toMatch(/^[0-9a-z]+-[0-9a-z]+$/)
+    expect(dualFnv1a32('const a = 1')).toBe(dualFnv1a32('const a = 1'))
+    expect(dualFnv1a32('const a = 1')).not.toBe(dualFnv1a32('const a = 2'))
+    expect(dualFnv1a32('ab')).not.toBe(dualFnv1a32('ba'))
   })
 })

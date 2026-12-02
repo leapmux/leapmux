@@ -29,7 +29,7 @@ export const RULES = [
   { include: 'backend/**/testdata/*.json' },
   // The published provider matrix and its feature definitions are E2E data.
   { include: 'frontend/tests/e2e/feature-matrix/*.json' },
-  // Vendored Shiki and VS Code themes share one schema.
+  // Vendored Zed-format syntax themes share one schema.
   {
     include: 'frontend/src/lib/syntaxThemes/*.json',
     schema: 'frontend/src/lib/syntaxThemes/syntax-theme.schema.json',

@@ -22,13 +22,13 @@ const SINGLETONS = [
     name: '@types/hast',
     // The markdown pipeline threads one hast tree through packages that each
     // depend on `@types/hast` under their own range: remark-rehype and
-    // mdast-util-to-hast build it, @shikijs/rehype annotates it,
-    // rehype-stringify and hast-util-to-html serialize it. Two copies declare
-    // structurally DIFFERENT `Root` types (3.0.5 replaced the loose
+    // mdast-util-to-hast build it, rehype-stringify and hast-util-to-html
+    // serialize it, and `@pierre/diffs` consumes HAST elements too. Two copies
+    // declare structurally DIFFERENT `Root` types (3.0.5 replaced the loose
     // `Properties` record with per-attribute types), and `tsc` rejects passing
     // one pipeline's tree to another with a wall of "Root is not assignable to
-    // Root". shiki 4.4 asking for `^3.0.5` while everyone else asked for
-    // `^3.0.0` was enough to make bun nest a second copy.
+    // Root". One dependency asking for `^3.0.5` while others asked for `^3.0.0`
+    // was enough to make bun nest a second copy.
     why: 'the markdown pipeline\'s Root types will not be assignable to each other',
     remedy: 'Restore the `overrides["@types/hast"]` entry in package.json and re-run `bun install --force`',
   },

@@ -39,25 +39,20 @@ export interface MarkdownRenderContext {
    * report here:
    * - A Markdown body while the Markdown worker renders it.
    * - An edit diff over two texts (through ToolResultRenderContext) while the
-   *   diff worker computes its hunks. A patch draws its hunks without the diff
-   *   worker, and its word highlights follow, so it does not wait for the worker.
-   * - A diff view (DiffView) until the last of its lines mounts, because it
-   *   mounts them in slices of main-thread work.
+   *   diff worker computes its hunks. A pre-parsed patch answers synchronously
+   *   from its own hunks without invoking the diff worker.
+   * - A diff view (DiffView) until Pierre paints the active `FileDiff` into
+   *   Shadow DOM (both on initial mount and on in-place diff replacements).
    * - A file image (ImageResultView) while it does not know the height of its
    *   picture: while its size read runs, and while it reads an image whose size no
    *   source gives.
-   *
-   * A diff view that switches between unified and split reports here too, as
-   * replacing its content (see RenderReadiness.trackReplacing): the copy keeps
-   * showing the old layout and stays visible, but commits no height until the
-   * new layout shows.
    *
    * Absent outside a chat row: a body that waits for a worker then shows its own
    * skeleton. The file viewer passes a scope of its own to its diff view.
    */
   readiness?: RenderReadiness | undefined
   /**
-   * The visible pass is scroll-critical: defer Shiki/worker syntax jobs until it
+   * The visible pass is scroll-critical: defer worker syntax jobs until it
    * clears. A Markdown body that shows nothing yet still dispatches its render,
    * because its row stays hidden until the render lands.
    */

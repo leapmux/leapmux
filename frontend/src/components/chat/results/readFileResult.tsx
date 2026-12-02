@@ -5,7 +5,6 @@ import type { AlertVariant } from '~/components/common/Alert'
 import { createMemo, For, Show } from 'solid-js'
 import { Alert } from '~/components/common/Alert'
 import { getToolResultExpanded } from '../messageRenderers'
-import { shouldPauseSyntaxHighlighting } from '../renderContext'
 import { toolMessage, toolResultCollapsed } from '../toolStyles.css'
 import { CollapsibleContent } from './CollapsibleContent'
 import { EMPTY_RESULT_NOTICE } from './emptyResultNotice'
@@ -96,12 +95,8 @@ export function ReadFileResultBody(props: {
           {...(props.path !== undefined
             ? { filePath: props.path }
             : {})}
-          {...(props.context?.premeasureMode !== undefined
-            ? { premeasureMode: props.context?.premeasureMode }
-            : {})}
-          syntaxHighlightingPaused={shouldPauseSyntaxHighlighting(props.context)}
-          {...(props.context?.textSelectionActive !== undefined
-            ? { textSelectionActive: props.context?.textSelectionActive }
+          {...(props.context !== undefined
+            ? { context: props.context }
             : {})}
         />
       </Show>

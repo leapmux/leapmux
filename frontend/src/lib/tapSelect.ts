@@ -1,8 +1,19 @@
 import type { TextCaret } from '~/lib/textSelection'
 import { PRESS_SLOP_PX } from '~/components/common/contextMenuGesture'
 import { monotonicNow } from '~/lib/monotonicNow'
+import {
+  collectShadowRoots,
+  composedContains,
+  isShadowRoot,
+  SKIPPED_SELECTION_SELECTOR,
+} from '~/lib/shadowDomSelection'
 import { INPUT_OR_EDITABLE_SELECTOR } from '~/lib/textInputBehavior'
-import { paragraphRangeAt, pointIsInsideSelection, selectionInside, wordRangeAt } from '~/lib/textSelection'
+import {
+  paragraphRangeAt,
+  pointIsInsideSelection,
+  selectionInside,
+  wordRangeAt,
+} from '~/lib/textSelection'
 import { motion } from '~/styles/tokens'
 
 /**
@@ -156,30 +167,168 @@ const NO_TAP_SELECT_ATTR = 'data-no-tap-select'
  * region — the quote popover, which is a child of the element this gesture
  * attaches to.
  */
-const EMBEDDED_UI_SELECTOR = `${INPUT_OR_EDITABLE_SELECTOR}, [popover], [${NO_TAP_SELECT_ATTR}], button, [role="button"], a[href], summary`
+const EMBEDDED_UI_SELECTOR = `${INPUT_OR_EDITABLE_SELECTOR}, [popover], [${NO_TAP_SELECT_ATTR}], button, [role="button"], a[href], summary, [data-expand-button], [data-separator-content], ${SKIPPED_SELECTION_SELECTOR}`
+
+function composedParentElement(el: Element): Element | null {
+  if (el.parentElement)
+    return el.parentElement
+  const parent = el.parentNode
+  if (isShadowRoot(parent))
+    return parent.host
+  return null
+}
 
 function pressBelongsToEmbeddedUi(target: Element, root: Element): boolean {
-  for (let el: Element | null = target; el && el !== root; el = el.parentElement) {
+  for (let el: Element | null = target; el && el !== root; el = composedParentElement(el)) {
     if (el.matches(EMBEDDED_UI_SELECTOR))
       return true
   }
   return false
 }
 
+type CaretPositionFromPointWithShadow = (
+  x: number,
+  y: number,
+  options?: { shadowRoots?: ShadowRoot[] },
+) => CaretPosition | null
+
+function rectPointDistance(rect: DOMRect, clientX: number, clientY: number): { dy: number, dx: number } {
+  const dy = clientY < rect.top
+    ? rect.top - clientY
+    : clientY > rect.bottom
+      ? clientY - rect.bottom
+      : 0
+  const dx = clientX < rect.left
+    ? rect.left - clientX
+    : clientX > rect.right
+      ? clientX - rect.right
+      : 0
+  return { dy, dx }
+}
+
+function isCloserRect(
+  candidate: { dy: number, dx: number },
+  best: { dy: number, dx: number } | null,
+): boolean {
+  if (best === null)
+    return true
+  if (candidate.dy !== best.dy)
+    return candidate.dy < best.dy
+  return candidate.dx < best.dx
+}
+
+/**
+ * Resolve a caret inside an open Shadow DOM target via `Range.getClientRects()`
+ * when `document.caretPositionFromPoint` is unavailable (WebKit / iOS Safari
+ * < 26.2) or does not pierce the shadow root.
+ */
+function caretInShadowAt(clientX: number, clientY: number, target: Element): TextCaret | null {
+  const scope = target.closest('[data-line]') ?? target
+  if (scope.matches(SKIPPED_SELECTION_SELECTOR))
+    return null
+
+  const range = document.createRange()
+  if (typeof range.getClientRects !== 'function')
+    return null
+  const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT)
+  let bestText: Text | null = null
+  let bestNodeDist: { dy: number, dx: number } | null = null
+
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const text = node as Text
+    if (text.data.length === 0)
+      continue
+    let skipped = false
+    for (let el: Element | null = text.parentElement; el && el !== scope; el = el.parentElement) {
+      if (el.matches(SKIPPED_SELECTION_SELECTOR)) {
+        skipped = true
+        break
+      }
+    }
+    if (skipped)
+      continue
+
+    range.setStart(text, 0)
+    range.setEnd(text, text.data.length)
+    for (const rect of Array.from(range.getClientRects())) {
+      if (rect.width <= 0 && rect.height <= 0)
+        continue
+      const dist = rectPointDistance(rect, clientX, clientY)
+      if (isCloserRect(dist, bestNodeDist)) {
+        bestNodeDist = dist
+        bestText = text
+      }
+    }
+  }
+
+  if (bestText === null)
+    return null
+
+  const data = bestText.data
+  let bestOffset: number | null = null
+  let bestCharDist: { dy: number, dx: number } | null = null
+  for (let i = 0; i < data.length;) {
+    const cp = data.codePointAt(i)!
+    const nextI = i + (cp > 0xFFFF
+      ? 2
+      : 1)
+    range.setStart(bestText, i)
+    range.setEnd(bestText, nextI)
+    for (const rect of Array.from(range.getClientRects())) {
+      if (rect.width <= 0 && rect.height <= 0)
+        continue
+      const dist = rectPointDistance(rect, clientX, clientY)
+      if (isCloserRect(dist, bestCharDist)) {
+        bestCharDist = dist
+        bestOffset = clientX < (rect.left + rect.right) / 2
+          ? i
+          : nextI
+      }
+    }
+    i = nextI
+  }
+
+  return bestOffset === null
+    ? null
+    : { node: bestText, offset: bestOffset }
+}
+
 /**
  * The caret under a point.
  *
- * `caretPositionFromPoint` is the standard spelling and `caretRangeFromPoint` is
- * the older one that WebKit shipped first; between them every engine this app
- * runs on answers. Both are absent under jsdom, which has no layout to hit-test,
- * so the gesture finds no caret there unless a test supplies one.
+ * `caretPositionFromPoint` is the standard spelling (passing open `shadowRoots`
+ * so Pierre code and diff blocks resolve directly). When a Shadow DOM press
+ * runs on an engine without `caretPositionFromPoint` (WebKit < 26.2),
+ * {@link caretInShadowAt} locates the character via `Range.getClientRects()`
+ * inside the pressed shadow target instead of letting `caretRangeFromPoint`
+ * clamp to the shadow host. Light-DOM presses still fall back to
+ * `caretRangeFromPoint`. Both platform APIs and layout rects are absent under
+ * jsdom, so the gesture finds no caret there unless a test supplies them.
  */
-function caretAt(clientX: number, clientY: number): TextCaret | null {
+function caretAt(
+  clientX: number,
+  clientY: number,
+  root: Element,
+  target: Element | null,
+): TextCaret | null {
+  const targetRoot = target?.getRootNode()
+  const targetShadow = isShadowRoot(targetRoot)
+    ? targetRoot
+    : null
   if (typeof document.caretPositionFromPoint === 'function') {
-    const position = document.caretPositionFromPoint(clientX, clientY)
-    if (position?.offsetNode)
-      return textCaret(position.offsetNode, position.offset)
+    const caretPositionFromPoint = document.caretPositionFromPoint as CaretPositionFromPointWithShadow
+    const shadowRoots = collectShadowRoots(root)
+    const position = shadowRoots.length > 0
+      ? caretPositionFromPoint.call(document, clientX, clientY, { shadowRoots })
+      : caretPositionFromPoint.call(document, clientX, clientY)
+    if (position?.offsetNode) {
+      const caret = textCaret(position.offsetNode, position.offset)
+      if (caret && (targetShadow === null || caret.node.getRootNode() === targetShadow))
+        return caret
+    }
   }
+  if (target !== null && target.isConnected && targetShadow !== null)
+    return caretInShadowAt(clientX, clientY, target)
   if (typeof document.caretRangeFromPoint === 'function') {
     const range = document.caretRangeFromPoint(clientX, clientY)
     if (range)
@@ -231,6 +380,8 @@ export interface TapSelectOptions {
 export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () => void {
   /** The touch being tracked. `null` means no press is in flight. */
   let pointerId: number | null = null
+  /** Deepest composed target element of the active press (used for Shadow DOM caret fallback). */
+  let pressTarget: Element | null = null
   let startX = 0
   let startY = 0
   /** The press travelled past the slop, so it is no longer a tap. */
@@ -270,7 +421,7 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
    * lift on the very engine whose callout this suppression exists for.
    */
   function lift(from: Element) {
-    for (let el: Element | null = from; el; el = el.parentElement) {
+    for (let el: Element | null = from; el; el = composedParentElement(el)) {
       const style = el instanceof HTMLElement
         ? getComputedStyle(el)
         : null
@@ -358,14 +509,19 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
    * first to protect that lookup would have been guarding a lookup that needs no
    * guard.
    */
-  function selectAt(clientX: number, clientY: number, granularity: TapSelectGranularity): boolean {
+  function selectAt(
+    clientX: number,
+    clientY: number,
+    granularity: TapSelectGranularity,
+    target: Element | null,
+  ): boolean {
     // Nothing may stay lifted for an attempt that selects nothing, and only what
     // THIS attempt adds may be put back: an earlier tap of the same sequence
     // owns the rest of the list.
     const before = lifted.length
 
-    const caret = caretAt(clientX, clientY)
-    if (!caret || !root.contains(caret.node))
+    const caret = caretAt(clientX, clientY, root, target)
+    if (!caret || !composedContains(root, caret.node))
       return false
     if (caret.node.parentElement)
       lift(caret.node.parentElement)
@@ -381,8 +537,14 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
       return false
     }
 
-    selection.removeAllRanges()
-    selection.addRange(range)
+    const inShadow = isShadowRoot(range.startContainer.getRootNode())
+    if (inShadow && typeof selection.setBaseAndExtent === 'function') {
+      selection.setBaseAndExtent(range.startContainer, range.startOffset, range.endContainer, range.endOffset)
+    }
+    else {
+      selection.removeAllRanges()
+      selection.addRange(range)
+    }
     guardCompatMouse()
     return true
   }
@@ -412,6 +574,7 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
 
   function endPress() {
     pointerId = null
+    pressTarget = null
     document.removeEventListener('pointermove', onPointerMove, true)
     document.removeEventListener('pointerup', onPointerUp, true)
     document.removeEventListener('pointercancel', onPointerCancel, true)
@@ -420,10 +583,13 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
   const onPointerDown = (e: PointerEvent) => {
     if (e.pointerType !== 'touch' || !e.isPrimary || e.button !== 0)
       return
-    const target = e.target instanceof Element
-      ? e.target
-      : null
-    if (!target || !root.contains(target) || pressBelongsToEmbeddedUi(target, root)) {
+    const rawTarget = e.composedPath?.()[0] ?? e.target
+    const target = rawTarget instanceof Element
+      ? rawTarget
+      : rawTarget instanceof Node
+        ? rawTarget.parentElement
+        : null
+    if (!target || !composedContains(root, target) || pressBelongsToEmbeddedUi(target, root)) {
       // The press belongs to something else on the surface. It is not a tap of
       // this sequence, and it ends the sequence rather than interrupting it.
       endPress()
@@ -446,6 +612,7 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
     }
 
     pointerId = e.pointerId
+    pressTarget = target
     startX = e.clientX
     startY = e.clientY
     pressedAt = now
@@ -463,6 +630,7 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
   function onPointerUp(e: PointerEvent) {
     if (pointerId === null || e.pointerId !== pointerId)
       return
+    const target = pressTarget
     endPress()
     const releasedAt = monotonicNow()
     if (moved || releasedAt - pressedAt >= TAP_MAX_MS) {
@@ -484,7 +652,7 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
     const granularity: TapSelectGranularity = tapCount === 2
       ? 'word'
       : 'paragraph'
-    if (selectAt(startX, startY, granularity))
+    if (selectAt(startX, startY, granularity, target))
       opts.onSelect?.(granularity)
   }
 

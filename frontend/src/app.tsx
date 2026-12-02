@@ -23,7 +23,7 @@ import { useDesktopWindowBehavior } from '~/hooks/useDesktopWindowBehavior'
 import { usePreferencesForIdentity } from '~/hooks/usePreferencesForIdentity'
 import { flushStorageWrites, initStorageCleanup } from '~/lib/browserStorage'
 import { createLogger } from '~/lib/logger'
-import { resolveSyntaxPair, resolveSyntaxVariant, setSyntaxTheme } from '~/lib/syntaxThemeStore'
+import { resolveSyntaxSelection, setSyntaxTheme } from '~/lib/syntaxThemeStore'
 import { disableTextSubstitutions } from '~/lib/textInputBehavior'
 // Importing this module is what starts the live theme: it builds its store in a
 // root of its own, which paints <html> with the default palette at the OS
@@ -68,73 +68,21 @@ const PreferencesApplier: ParentComponent = (props) => {
     applyTheme(preferences.theme())
   })
 
-  // The syntax theme, which CSS cannot apply: Shiki embeds the colours
-  // into each token, so a change loads the new TextMate themes, drops the caches
-  // that hold tokenized output, and re-renders. `shikiHighlighter` is the
-  // SYNCHRONOUS highlighter the store must register on before it switches --
-  // synchronous call sites cannot await a theme load.
-  //
-  // `data-code-variant` moves WITH the tokens, in this one effect. An effect of
-  // its own used to write it, synchronously, so the surface repainted to the
-  // new polarity while every already-rendered block still carried the old
-  // theme's tokens -- dark on dark for the length of a chunk import, which is
-  // the exact contrast failure the `--code-*` publication exists to prevent.
-  // Nothing delays the repaint in the case that has to stay fast: a UI polarity
-  // flip leaves the pair unchanged, so `setSyntaxTheme` early-returns and the
-  // write lands in a microtask, before paint. A failed import now leaves surface
-  // and tokens both on the previous theme, which is consistent, and the catch
-  // handler logs it.
-  //
-  // `syntaxAttrGen` drops stale attribute writes when a later effect run wins
-  // the race after the lazy `~/lib/shikiSyncHighlighter` import — without it an older
-  // `variant` can land on `<html>` after a newer one.
-  let syntaxAttrGen = 0
+  // The syntax theme, which CSS alone cannot apply: syntax tokens carry per-theme
+  // CSS variables from the active Zed themes, so a change loads the new themes,
+  // commits `data-code-variant` and `data-code-polarity` atomically inside
+  // `setSyntaxTheme`, drops token caches, updates the Pierre worker pool, and
+  // triggers re-renders.
   createEffect(() => {
-    const pair = resolveSyntaxPair(
-      preferences.syntaxTheme(),
-      preferences.theme(),
-      themeStore.systemMode(),
-    )
-    // Read synchronously, so `resolvedMode()` stays a tracked dependency of this
-    // effect. A read inside the `.then` does not track it.
-    const variant = resolveSyntaxVariant(
+    const selection = resolveSyntaxSelection(
       preferences.syntaxTheme(),
       preferences.theme(),
       themeStore.systemMode(),
       themeStore.resolvedMode(),
     )
-    const gen = ++syntaxAttrGen
-    // `setSyntaxTheme` now REJECTS when a theme chunk fails to load, so the
-    // catch below reports the rejection rather than drops it. Without a handler
-    // it reaches the global sink as "Something went wrong", which says nothing
-    // about the code surface that did not repaint.
-    //
-    // `shikiHighlighter` is loaded LAZILY: its module carries Shiki's core and its
-    // JavaScript regex engine, which a cold boot does not need on its
-    // modulepreload list. This effect needs the highlighter only after
-    // preferences resolve a syntax pair.
-    void import('~/lib/shikiSyncHighlighter')
-      .then(({ shikiHighlighter }) => setSyntaxTheme(pair, shikiHighlighter))
-      .then(() => {
-        if (gen !== syntaxAttrGen)
-          return
-        if (typeof document !== 'undefined') {
-          document.documentElement.setAttribute('data-code-variant', variant.id)
-          // The POLARITY beside the variant, because CSS cannot select on the
-          // value of a custom property and `--code-color-scheme` is one. It
-          // decides whether a code block's field is a translucent tint (the two
-          // polarities agree, so the field may belong to whatever hosts it) or
-          // an opaque mix (they differ, and the field has to carry the embedded
-          // tokens across the flip). Written HERE, in the same statement as the
-          // variant, so the two cannot describe different themes for a frame.
-          document.documentElement.setAttribute('data-code-polarity', variant.polarity)
-        }
-      })
-      .catch((err: unknown) => {
-        if (gen !== syntaxAttrGen)
-          return
-        console.error('[app] the syntax theme failed to load; the code surface keeps the previous one:', err)
-      })
+    void setSyntaxTheme(selection).catch((err: unknown) => {
+      console.error('[app] the syntax theme failed to load; the code surface keeps the previous one:', err)
+    })
   })
 
   return (

@@ -1,28 +1,28 @@
-import type { BundledLanguage } from 'shiki'
-import { bundledLanguages } from 'shiki/langs'
+import type { Lang } from '@pierre/highlights/core'
+import { isSupportedLanguage } from '@pierre/highlights/core'
 
-// This lookup lives apart from `shikiLazyHighlighter`, which imports the
-// Oniguruma engine that only the two Web Workers create. The composer on the
-// main thread resolves a language through this module and imports no engine.
+const NON_BUNDLED = new Set([
+  '',
+  'ansi',
+  'plain',
+  'plaintext',
+  'text',
+  'txt',
+])
 
 /**
- * Resolve a language id or alias to a Shiki bundled-language key, or undefined
- * when Shiki ships no grammar for it. Shiki's `bundledLanguages` keys ALREADY
- * include aliases (e.g. `ts`, `c++`, `rb`, `kt`), so a single membership check
- * covers both canonical ids and aliases.
+ * Resolve a language ID or alias to a `@pierre/highlights` built-in language,
+ * or `undefined` for plain text, ANSI, prototype keys, or unsupported names.
  *
- * `Object.hasOwn` (not `key in obj`): `bundledLanguages` is a plain `{...}` object,
- * so `in` would match inherited `Object.prototype` members -- `'constructor'`,
- * `'toString'`, `'__proto__'`, etc. -- and these reach here from user input (fence
- * languages, code-block attributes, file extensions). A false match would then feed
- * the `Object` constructor / prototype into `loadLanguage`, which throws. The id is
- * lower-cased first because every bundled key/alias is lowercase, so a mixed-case id
- * (a `JSON` code-block attribute, a `TS` fence) still resolves instead of falling
- * through to plain.
+ * Imports only `@pierre/highlights/core` (zero WASM) so main-thread callers
+ * such as the Milkdown composer can resolve language names without bundling
+ * any lexer engine.
  */
-export function resolveBundledLang(lang: string): BundledLanguage | undefined {
-  const key = lang.toLowerCase()
-  return Object.hasOwn(bundledLanguages, key)
-    ? (key as BundledLanguage)
+export function resolveBundledLang(lang: string): Lang | undefined {
+  const key = lang.trim().toLowerCase()
+  if (NON_BUNDLED.has(key) || key in Object.prototype)
+    return undefined
+  return isSupportedLanguage(key)
+    ? (key as Lang)
     : undefined
 }

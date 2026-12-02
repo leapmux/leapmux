@@ -26,6 +26,14 @@
  * `\n` in the DOM and no boundary at all.
  */
 
+import {
+  composedContains,
+  isShadowRoot,
+  resolvedSelectionHasText,
+  resolveSelectionInContainer,
+  selectionClientRectsInContainer,
+} from './shadowDomSelection'
+
 /** A position inside a text node. Named apart from the DOM's own `CaretPosition`. */
 export interface TextCaret {
   node: Text
@@ -124,9 +132,20 @@ function preservesNewlines(el: Element | null): boolean {
  *
  * `root` is the fallback rather than an exclusion: a caret in a bare text node
  * directly under the region still belongs to a paragraph, and that paragraph is
- * the region.
+ * the region. Inside an open `ShadowRoot`, the walk stays within that shadow
+ * tree and falls back to its highest `Element` rather than light-DOM `root`.
  */
-function blockAncestor(node: Node, root: Element): Element {
+function blockAncestor(node: Node, root: Element): Element | ShadowRoot {
+  const treeRoot = node.getRootNode()
+  if (isShadowRoot(treeRoot)) {
+    let highest: Element | null = null
+    for (let el = node.parentElement; el; el = el.parentElement) {
+      highest = el
+      if (!isInlineDisplay(el))
+        return el
+    }
+    return highest ?? treeRoot
+  }
   for (let el = node.parentElement; el && el !== root; el = el.parentElement) {
     if (!isInlineDisplay(el))
       return el
@@ -142,7 +161,7 @@ function blockAncestor(node: Node, root: Element): Element {
  * `FILTER_SKIP` would drop the element and keep walking into its children.
  * `display: none` takes the same path, so a hidden subtree contributes nothing.
  */
-function buildInlineRun(block: Element): InlineRun {
+function buildInlineRun(block: Element | ShadowRoot): InlineRun {
   const pieces: RunPiece[] = []
   const breaks: number[] = []
   let text = ''
@@ -193,7 +212,7 @@ function buildInlineRun(block: Element): InlineRun {
 
 /** The run around `caret`, and where the caret sits in it. */
 function resolveRun(caret: TextCaret, root: Element): { run: InlineRun, index: number } | null {
-  if (!root.contains(caret.node))
+  if (!composedContains(root, caret.node))
     return null
   const run = buildInlineRun(blockAncestor(caret.node, root))
   const piece = run.pieces.find(p => p.node === caret.node)
@@ -360,17 +379,12 @@ export function paragraphRangeAt(caret: TextCaret, root: Element): Range | null 
  */
 export function selectionInside(container: Node): Selection | null {
   const selection = window.getSelection()
-  if (!selection || selection.isCollapsed || selection.rangeCount === 0)
+  if (!selection)
     return null
-  const anchorNode = selection.anchorNode
-  const focusNode = selection.focusNode
-  if (!anchorNode || !focusNode || !container.contains(anchorNode) || !container.contains(focusNode))
-    return null
-  for (let i = 0; i < selection.rangeCount; i++) {
-    if (selection.getRangeAt(i).toString().trim())
-      return selection
-  }
-  return null
+  const resolved = resolveSelectionInContainer(selection, container)
+  return resolvedSelectionHasText(selection, resolved)
+    ? selection
+    : null
 }
 
 /**
@@ -392,24 +406,12 @@ export function selectionInside(container: Node): Selection | null {
  */
 export function pointIsInsideSelection(clientX: number, clientY: number, tolerancePx = 0): boolean {
   const selection = window.getSelection()
-  if (!selection || selection.isCollapsed || selection.rangeCount === 0)
+  if (!selection)
     return false
-  for (let i = 0; i < selection.rangeCount; i++) {
-    // jsdom does no layout and does not implement `Range.getClientRects` at all,
-    // so this stays optional. There, and anywhere else without geometry, the
-    // predicate reports "not on the selection" — the same answer a real browser
-    // gives for an empty rect list.
-    const rects = selection.getRangeAt(i).getClientRects?.()
-    if (!rects)
-      continue
-    for (let r = 0; r < rects.length; r++) {
-      const rect = rects[r]
-      if (rect === undefined)
-        continue
-      if (clientX >= rect.left - tolerancePx && clientX <= rect.right + tolerancePx
-        && clientY >= rect.top - tolerancePx && clientY <= rect.bottom + tolerancePx) {
-        return true
-      }
+  for (const rect of selectionClientRectsInContainer(selection, document)) {
+    if (clientX >= rect.left - tolerancePx && clientX <= rect.right + tolerancePx
+      && clientY >= rect.top - tolerancePx && clientY <= rect.bottom + tolerancePx) {
+      return true
     }
   }
   return false

@@ -14,7 +14,7 @@
  *   task generate-site-media
  */
 
-import type { Browser, BrowserContext, Page } from '@playwright/test'
+import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
 import type { ChildProcess } from 'node:child_process'
 import type { ScreenshotGroup } from './siteMediaSelection'
 import type { ClipRect } from './sitePageHelpers'
@@ -330,6 +330,32 @@ async function captureQuakeTerminalViews(
   await closeQuakeTerminal(page)
 }
 
+/**
+ * Read composed text inside `locator`, piercing open Shadow DOM hosts such as
+ * Pierre's `<diffs-container>` while skipping `<style>`, `<script>`, and `<svg>`.
+ */
+async function composedLocatorText(locator: Locator): Promise<string> {
+  return locator.evaluate((root: Element) => {
+    const collect = (node: Node): string => {
+      if (node.nodeType === 3)
+        return node.textContent ?? ''
+      if (node.nodeType === 1) {
+        const el = node as Element
+        const tag = el.tagName.toUpperCase()
+        if (tag === 'STYLE' || tag === 'SCRIPT' || el.namespaceURI === 'http://www.w3.org/2000/svg')
+          return ''
+        if (el.shadowRoot !== null)
+          return collect(el.shadowRoot)
+      }
+      let out = ''
+      for (const child of Array.from(node.childNodes))
+        out += collect(child)
+      return out
+    }
+    return collect(root)
+  })
+}
+
 async function captureMarkdownViewerViews(
   page: Page,
   channel: Awaited<ReturnType<typeof getTestChannel>>,
@@ -352,7 +378,7 @@ async function captureMarkdownViewerViews(
   await sideBySideBtn.waitFor({ state: 'visible', timeout: 15_000 })
   await sideBySideBtn.click()
   await waitFor('Markdown side-by-side rendered', async () => {
-    const text = await tile1.textContent()
+    const text = await composedLocatorText(tile1)
     return Boolean(text && text.includes('Retry policy') && text.includes('## Retry policy'))
   }, 15_000)
 
@@ -399,7 +425,7 @@ async function captureSplitDiffViews(
   await diffToolbar.getByText('Split', { exact: true }).click()
   await diffToolbar.getByText('vs Staged', { exact: true }).waitFor({ state: 'visible', timeout: 15_000 })
   await waitFor('Split diff lines rendered for webhook.go', async () => {
-    const text = await tile1.textContent()
+    const text = await composedLocatorText(tile1)
     return Boolean(text && text.includes('X-Backoff-Policy') && text.includes('X-Backoff-Cap'))
   }, 15_000)
 
@@ -1902,7 +1928,7 @@ async function main(): Promise<void> {
       await diffToolbar.waitFor({ state: 'visible', timeout: 20_000 })
       await diffToolbar.getByText('Unified', { exact: true }).click()
       await waitFor('Unified diff lines rendered', async () => {
-        const text = await tile1.textContent()
+        const text = await composedLocatorText(tile1)
         return Boolean(text && text.includes('delay := baseBackoff') && text.includes('rand.N(ceiling + 1)'))
       }, 15_000)
 
@@ -1968,7 +1994,7 @@ async function main(): Promise<void> {
       await diffToolbarAfterSplit.waitFor({ state: 'visible', timeout: 15_000 })
       await diffToolbarAfterSplit.getByText('Unified', { exact: true }).click()
       await waitFor('Unified diff lines rendered after split', async () => {
-        const text = await tile1AfterSplit.textContent()
+        const text = await composedLocatorText(tile1AfterSplit)
         return Boolean(text && text.includes('delay := baseBackoff') && text.includes('rand.N(ceiling + 1)'))
       }, 15_000)
 

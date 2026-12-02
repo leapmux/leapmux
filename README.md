@@ -893,8 +893,8 @@ See [site/README.md](site/README.md) for the full site structure, media rules, a
 - **[Milkdown](https://milkdown.dev/)** - Markdown editor
 - **[Nitro](https://nitro.build/)** - Static build output and prerendering
 - **[Oat](https://oat.ink/)** - Classless CSS framework
+- **[Pierre Diffs & Highlights](https://diffs.com/)** - Diff rendering and syntax highlighting
 - **[Playwright](https://playwright.dev/)** - End-to-end testing
-- **[Shiki](https://shiki.style/)** - Syntax highlighting
 - **[Solid DnD](https://solid-dnd.com/)** - Drag-and-drop support
 - **[SolidJS](https://www.solidjs.com/)** - Reactive UI framework
 - **[SolidStart](https://start.solidjs.com/)** - Solid meta-framework (routing, build)

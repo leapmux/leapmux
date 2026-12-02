@@ -48,7 +48,11 @@ describe('antigravityLandedChanges', () => {
       },
     ])
     expect(change.showLineNumbers).not.toBe(false)
-    const hunksOf = (input: DiffInput) => computeDiff(input).hunks
+    const hunksOf = (input: DiffInput) => (
+      input.kind === 'hunks'
+        ? input.hunks
+        : computeDiff(input).hunks
+    )
     expect(fileEditCopyableText(change, hunksOf)).toContain('+committed')
     expect(fileEditCopyableText(change, hunksOf)).not.toContain('+proposed')
   })

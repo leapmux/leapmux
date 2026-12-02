@@ -306,4 +306,31 @@ describe('attachDismissSoftKeyboardOnTap', () => {
 
     expect(document.activeElement).toBe(terminalInput)
   })
+
+  it('keeps the caret when the tap lands on a [role="button"] control inside an open ShadowRoot', () => {
+    const editor = focusedEditor()
+    const host = attach(document.createElement('diffs-container'))
+    const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' })
+    const expandBtn = document.createElement('div')
+    expandBtn.setAttribute('role', 'button')
+    expandBtn.setAttribute('data-expand-button', '')
+    const icon = document.createElement('span')
+    expandBtn.appendChild(icon)
+    shadow.appendChild(expandBtn)
+    stop = attachDismissSoftKeyboardOnTap()
+
+    const init: PointerEventInit = {
+      pointerType: 'touch',
+      pointerId: 1,
+      isPrimary: true,
+      clientX: 40,
+      clientY: 40,
+      bubbles: true,
+      composed: true,
+    }
+    icon.dispatchEvent(new PointerEvent('pointerdown', init))
+    icon.dispatchEvent(new PointerEvent('pointerup', init))
+
+    expect(document.activeElement).toBe(editor)
+  })
 })

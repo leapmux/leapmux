@@ -2,7 +2,6 @@ import type { CachedToken } from '~/lib/tokenCache'
 import { render } from '@solidjs/testing-library'
 import { createComputed, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { shikiHighlighter } from '~/lib/shikiSyncHighlighter'
 import { syntaxPairFor } from '~/lib/syntaxThemes'
 import { setSyntaxTheme } from '~/lib/syntaxThemeStore'
 import { _resetTokenCache, setCachedTokens } from '~/lib/tokenCache'
@@ -10,18 +9,18 @@ import { DEFAULT_THEME_ID } from '~/styles/themes'
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { useAsyncCodeTokens } from './useAsyncCodeTokens'
 
-// Every token request goes to the real Shiki worker, which the stand-in Worker
+// Every token request goes to the real highlight worker, which the stand-in Worker
 // runs (see ~/test-support/fakeWorker). A test that lands a result AFTER it
 // changes the inputs holds the replies of that worker.
 
-/** Hold the replies of the Shiki worker, so that each token request waits until the test releases them. */
+/** Hold the replies of the highlight worker, so that each token request waits until the test releases them. */
 function holdTokenReplies() {
-  return holdWorkerReplies('lib/shikiWorker.ts')
+  return holdWorkerReplies('lib/highlightWorker.ts')
 }
 
-/** The number of token requests that reach the Shiki worker from now on. */
+/** The number of token requests that reach the highlight worker from now on. */
 function countTokenRequests(): () => number {
-  const requests = recordWorkerRequests('lib/shikiWorker.ts')
+  const requests = recordWorkerRequests('lib/highlightWorker.ts')
   return () => requests.length
 }
 
@@ -107,7 +106,10 @@ describe('useAsyncCodeTokens', () => {
 
   afterEach(async () => {
     // The theme is module state, so put the theme of the file back for the next test.
-    await setSyntaxTheme(syntaxPairFor(DEFAULT_THEME_ID), shikiHighlighter)
+    await setSyntaxTheme({
+      pair: syntaxPairFor(DEFAULT_THEME_ID),
+      variant: { id: 'default-light', polarity: 'light' },
+    })
   })
 
   // The generation is folded into `currentKey()`, but `on(deps, fn)` tracks the
@@ -125,7 +127,10 @@ describe('useAsyncCodeTokens', () => {
     expect(requests()).toBe(1)
     expect(getByTestId('state').textContent).toBe('TOKENS')
 
-    await setSyntaxTheme(syntaxPairFor('nord'), shikiHighlighter)
+    await setSyntaxTheme({
+      pair: syntaxPairFor('nord'),
+      variant: { id: 'nord-light', polarity: 'light' },
+    })
     await settleWorkerReplies()
 
     expect(requests()).toBe(2)

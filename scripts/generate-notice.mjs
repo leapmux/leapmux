@@ -12,7 +12,7 @@
 
 import { execSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import process from 'node:process'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -69,14 +69,25 @@ export const RUST_SPDX_LICENSE_SOURCES = {
 /** Names (case-insensitive) that indicate a license file. */
 const LICENSE_NAMES_RE = /^(?:licen[cs]e|copying|notice|unlicense)(?:[-_. ].+)?$/i
 
+function isStrictlyInside(dir, boundary) {
+  const rel = relative(boundary, dir)
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
+}
+
 /**
- * Find license files in `dir`, optionally walking up parent directories
- * until `stopAt` (exclusive). Returns the paths from the first directory
- * containing at least one license file.
+ * Find license files in `dir`. When `stopAt` equals `dir` (the default),
+ * inspects only `dir`. Otherwise walks up parent directories while strictly
+ * inside `stopAt` (`stopAt` itself is exclusive). Returns the paths from the
+ * first directory containing at least one license file.
  */
-function findLicenseFiles(dir, stopAt) {
-  let current = dir
-  while (current.startsWith(stopAt)) {
+function findLicenseFiles(dir, stopAt = dir) {
+  const resolvedDir = resolve(dir)
+  const resolvedStop = resolve(stopAt)
+  const singleDirOnly = resolvedDir === resolvedStop
+  let current = resolvedDir
+  while (singleDirOnly
+    ? current === resolvedDir
+    : isStrictlyInside(current, resolvedStop)) {
     try {
       const matches = []
       for (const entry of readdirSync(current, { withFileTypes: true })) {
@@ -88,6 +99,8 @@ function findLicenseFiles(dir, stopAt) {
         return matches.sort()
     }
     catch { /* directory may not exist or be readable */ }
+    if (singleDirOnly)
+      break
     const parent = dirname(current)
     if (parent === current)
       break
@@ -98,10 +111,24 @@ function findLicenseFiles(dir, stopAt) {
 
 /**
  * Find a single license file in `dir`, optionally walking up parent directories
- * until `stopAt` (exclusive). Returns the file path or null.
+ * while strictly inside `stopAt` (`stopAt` exclusive; when `stopAt` equals
+ * `dir`, inspects only `dir`). Returns the file path or null.
  */
-function findLicenseFile(dir, stopAt) {
+function findLicenseFile(dir, stopAt = dir) {
   return findLicenseFiles(dir, stopAt)[0] ?? null
+}
+
+/**
+ * Read and combine every license or notice file in `dir` (walking up until
+ * `stopAt`) joined with `'\n\n-----\n\n'`, or return null when none exist.
+ */
+export function readCombinedLicenseFiles(dir, stopAt = dir) {
+  const files = findLicenseFiles(dir, stopAt)
+  if (files.length === 0)
+    return null
+  return files
+    .map(path => normalizeLicenseText(readFileSync(path, 'utf-8')))
+    .join('\n\n-----\n\n')
 }
 
 /** Normalize license text: strip \r, trim blank lines, remove triple+ backticks. */
@@ -861,14 +888,14 @@ function collectJsDeps() {
     }
 
     const version = meta.version ?? 'unknown'
-    const packageLicenseFile = findLicenseFile(pkgDir, nodeModules)
+    const packageLicenseText = readCombinedLicenseFiles(pkgDir, nodeModules)
     const overrideDir = join(LICENSE_OVERRIDES_JS, pkgName)
     const expectedPath = join(overrideDir, 'expected.json')
     const source = resolveJsLicenseSource({
       name: pkgName,
       version,
       declared: meta.license,
-      hasLicenseFile: packageLicenseFile !== null,
+      hasLicenseFile: packageLicenseText !== null,
       override: existsSync(expectedPath)
         ? JSON.parse(readFileSync(expectedPath, 'utf-8'))
         : undefined,
@@ -883,10 +910,10 @@ function collectJsDeps() {
       continue
     }
 
-    const licFile = source.text === 'override'
-      ? findLicenseFile(overrideDir, overrideDir)
-      : packageLicenseFile
-    if (!licFile) {
+    const licenseText = source.text === 'override'
+      ? readCombinedLicenseFiles(overrideDir, overrideDir)
+      : packageLicenseText
+    if (licenseText === null) {
       errors.push(`JS: ${pkgName}@${version} — the override in scripts/license-overrides/js/${pkgName}/ holds no license file`)
       continue
     }
@@ -895,7 +922,7 @@ function collectJsDeps() {
       name: pkgName,
       version,
       license: source.license,
-      licenseText: normalizeLicenseText(readFileSync(licFile, 'utf-8')),
+      licenseText,
     })
   }
 

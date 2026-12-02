@@ -373,7 +373,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   })
   const renderCacheStore = createMessageRenderCacheStore()
   // A syntax theme change invalidates every cached body at once: they all carry
-  // Shiki's baked token colours. The two module-level caches already register
+  // the previous syntax theme's token styles. The two module-level caches already register
   // here; this one held its entries per ROW, and the rows stay live, so nothing
   // dropped the previous generation's copies.
   onCleanup(onSyntaxThemeChange(() => renderCacheStore.clear()))
@@ -1604,9 +1604,9 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                           const upgradePhase = flingSkeletons.trackRow(rowId)
                           // This copy's asynchronous bodies (Markdown, an edit diff)
                           // report here while their worker result is pending. The row
-                          // stays hidden meanwhile (see rowLoading). A diff view that
-                          // switches its layout reports here too, as replacing its
-                          // content, which keeps the row visible. attachRow takes the
+                          // stays hidden meanwhile (see rowLoading). A fling skeleton
+                          // reports here too, as replacing its content, which keeps the
+                          // row visible until the bubble upgrades. attachRow takes the
                           // same scope: the measurer reads nothing from the copy while
                           // it is pending or replacing, and measures it again once it
                           // is measurable.

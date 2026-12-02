@@ -9,14 +9,20 @@ const oatCssDir = join(frontendRoot, 'node_modules', '@knadh', 'oat', 'css')
 const defaultThemeContractPath = resolve(frontendRoot, '..', 'contracts', 'theme-default.json')
 
 /**
- * Shiki emits these four inline CSS custom properties directly on highlighted
- * spans and code blocks when rendering dual-theme HTML.
+ * `@pierre/highlights` emits these ten CSS custom properties on dual-theme
+ * token spans and code blocks.
  */
-const SHIKI_EXTERNAL_VARS: ReadonlySet<string> = new Set([
-  '--shiki-light',
-  '--shiki-dark',
-  '--shiki-light-bg',
-  '--shiki-dark-bg',
+const HIGHLIGHTS_EXTERNAL_VARS: ReadonlySet<string> = new Set([
+  '--hls-light',
+  '--hls-dark',
+  '--hls-light-bg',
+  '--hls-dark-bg',
+  '--hls-light-font-style',
+  '--hls-dark-font-style',
+  '--hls-light-font-weight',
+  '--hls-dark-font-weight',
+  '--hls-light-text-decoration',
+  '--hls-dark-text-decoration',
 ])
 
 /**
@@ -55,7 +61,7 @@ const VAR_READ_RE = /var\(\s*(--[\w-]+)\s*(?=[),])/g
 const TEXT_COLOR_VAR_RE = /(?:^|[^\w-])(?:'color'|"color"|color)\s*:\s*['"]var\(\s*(--[\w-]+)\s*(?:,[^)]*)?\)['"]/gm
 
 function collectDeclaredCssVars(): Set<string> {
-  const declared = new Set<string>(SHIKI_EXTERNAL_VARS)
+  const declared = new Set<string>(HIGHLIGHTS_EXTERNAL_VARS)
 
   // 1. @knadh/oat CSS custom properties.
   for (const entry of readdirSync(oatCssDir)) {

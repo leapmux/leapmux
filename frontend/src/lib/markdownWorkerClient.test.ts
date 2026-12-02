@@ -14,7 +14,7 @@ const PAIR = { light: 'github-light', dark: 'github-dark' }
 async function importClient() {
   vi.resetModules()
   const client = await import('./markdownWorkerClient')
-  const { setSyntaxThemePair } = await import('./shikiThemes')
+  const { setSyntaxThemePair } = await import('./syntaxThemeState')
   setSyntaxThemePair(PAIR)
   return { ...client, setSyntaxThemePair }
 }
@@ -94,11 +94,11 @@ describe('markdownWorkerClient', () => {
     await Promise.resolve()
     expect(settled).toBe(false)
 
-    answer(captured(workers, 1), 0, '<p>second</p>', { 'sk-x-1': '--shiki-light:#abc' })
+    answer(captured(workers, 1), 0, '<p>second</p>', { 'hl-x-1': '--hls-light:#abc' })
     await expect(second).resolves.toEqual({
       html: '<p>second</p>',
       retryable: false,
-      styles: { 'sk-x-1': '--shiki-light:#abc' },
+      styles: { 'hl-x-1': '--hls-light:#abc' },
     })
   })
 
@@ -279,5 +279,27 @@ describe('markdownWorkerClient', () => {
     const { id } = captured(captured(workers, 0).messages, 0)
     captured(workers, 0).reply({ id, html: '<p>text</p>', retryable: false })
     await expect(pending).resolves.toEqual({ html: '<p>text</p>', retryable: false, styles: {} })
+  })
+
+  it('injects worker-returned syntax style deltas at the client boundary even when callers ignore the result', async () => {
+    const workers = installCapturingWorkers<MarkdownRenderRequest>()
+    const { renderMarkdownInWorker } = await importClient()
+    const { syntaxStylesUsedBy } = await import('./syntaxStyleClass')
+
+    const className = 'hl-deadbeef-10'
+    const decl = '--hls-light:#111;--hls-dark:#eee'
+    const pending = renderMarkdownInWorker('```ts\nconst x = 1\n```', PAIR)
+    const { id } = captured(captured(workers, 0).messages, 0)
+    captured(workers, 0).reply({
+      id,
+      html: `<pre class="highlights"><code><span class="${className}">const</span></code></pre>`,
+      retryable: false,
+      styles: { [className]: decl },
+    })
+    await pending
+
+    expect(syntaxStylesUsedBy(`<span class="${className}">const</span>`)).toEqual({
+      [className]: decl,
+    })
   })
 })

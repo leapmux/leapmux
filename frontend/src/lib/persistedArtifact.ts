@@ -1,5 +1,5 @@
 import { getArtifact, isArtifactStoreAvailable, putArtifact, RENDER_ARTIFACT_CACHE_VERSION } from './renderArtifactStore'
-import { syntaxThemeKey } from './shikiThemes'
+import { syntaxThemeKey } from './syntaxThemeState'
 
 /**
  * A reload warm-start cache for output that carries BAKED syntax colours.

@@ -2,7 +2,7 @@ import { globalStyle, style } from '@vanilla-extract/css'
 import { codeTypography, codeWrap } from '~/styles/codeBlock'
 import { CHAT_PAD_LEFT_VAR, CHAT_PAD_RIGHT_VAR, CHAT_RAIL_WIDTH_VAR } from './chatChromeVars'
 import { BAND_BORDER_PX } from './chatRowGeometry'
-import { codeSurface } from './shikiTokenColors.css'
+import { codeSurface } from './syntaxTokenColors.css'
 import { toolHeaderActions, toolHeaderTimestamp } from './toolStyles.css'
 import { ROW_BLEED_LEFT_VAR } from './widgets/SpanLines.geometry'
 
@@ -338,11 +338,11 @@ export const hiddenMessageJson = style({
   overflow: 'auto',
 })
 
-// JSON renders as token <span>s (data-shiki-token) directly inside this wrapper,
+// JSON renders as token <span>s (data-syntax-token) directly inside this wrapper,
 // which already owns the mono font + pre-wrap + padding/border/scroll. The spans
 // pick up dual-theme colors via CSS vars.
 codeSurface(hiddenMessageJson, 'page', [
-  { suffix: ' span[data-shiki-token]', bg: true },
+  { suffix: ' span[data-syntax-token]', bg: true },
 ])
 
 // Control response message (compact)

@@ -1,6 +1,17 @@
+import { onMount } from 'solid-js'
 import { AuthGuard } from '~/components/common/AuthGuard'
 import { AppShell } from '~/components/shell/AppShell'
 import { WorkspaceProvider } from '~/context/WorkspaceContext'
+import { scheduleRenderPipelineWarmup } from '~/lib/renderPipelineWarmup'
+
+/**
+ * Ensure idle pipeline warmup and persisted-artifact sweeping still run after
+ * client-side sign-in from `/login` (where `entry-client.tsx` skipped warmup).
+ */
+function AuthenticatedWarmup() {
+  onMount(scheduleRenderPipelineWarmup)
+  return null
+}
 
 /**
  * Authenticated app shell. `/` is the group's only route: there is no
@@ -25,6 +36,7 @@ import { WorkspaceProvider } from '~/context/WorkspaceContext'
 export default function AppLayout() {
   return (
     <AuthGuard>
+      <AuthenticatedWarmup />
       <WorkspaceProvider>
         <AppShell />
       </WorkspaceProvider>

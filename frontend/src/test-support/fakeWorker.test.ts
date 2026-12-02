@@ -1,17 +1,21 @@
+import type { InitializeWorkerRequest } from '@pierre/diffs/worker'
 import type { CapturingWorker } from './fakeWorker'
 import type { DiffRequest, DiffResponse } from '~/components/chat/diff/diffWorker'
 import type { MarkdownRenderResponse } from '~/lib/markdownWorker'
+import { DEFAULT_THEMES } from '@pierre/diffs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { computeDiff } from '~/components/chat/diff/diffSearch'
 import { answerDiffRequest } from '~/components/chat/diff/diffWorker'
 import { requestComputedDiff } from '~/components/chat/diff/diffWorkerClient'
+import { tokenizeAsync } from '~/lib/highlightWorkerClient'
 import { renderMarkdownInWorker } from '~/lib/markdownWorkerClient'
-import { syntaxThemePair } from '~/lib/shikiThemes'
-import { tokenizeAsync } from '~/lib/shikiWorkerClient'
+import * as syntaxThemes from '~/lib/syntaxThemes'
+import { syntaxThemePair } from '~/lib/syntaxThemeState'
 import { AnsweringWorker, holdWorkerReplies, installCapturingWorkers, recordWorkerRequests, resetWorkerStandIns, settleWorkerReplies } from './fakeWorker'
 
 const DIFF_WORKER_URL = new URL('../components/chat/diff/diffWorker.ts', import.meta.url)
 const MARKDOWN_WORKER_URL = new URL('../lib/markdownWorker.ts', import.meta.url)
+const PIERRE_WORKER_URL = new URL('../lib/pierreDiffsWorker.ts', import.meta.url)
 
 function diffRequest(id: number, oldText: string, newText: string): DiffRequest {
   return {
@@ -27,6 +31,38 @@ function answeringWorker(url: URL): { worker: AnsweringWorker, replies: unknown[
   const replies: unknown[] = []
   worker.onmessage = event => replies.push(event.data)
   return { worker, replies }
+}
+
+/** Attach `onmessage`, two function listeners, and an EventListenerObject to `worker`. */
+function attachMessageReceivers<Req>(worker: CapturingWorker<Req>) {
+  const onmessage = vi.fn()
+  const firstListener = vi.fn()
+  const secondListener = vi.fn()
+  const handleEvent = vi.fn()
+  worker.onmessage = onmessage
+  worker.addEventListener('message', firstListener)
+  worker.addEventListener('message', secondListener)
+  worker.addEventListener('message', { handleEvent })
+  return {
+    onmessage,
+    firstListener,
+    secondListener,
+    handleEvent,
+  }
+}
+
+/** Assert that each spy has `callCount` calls and its latest call received a `MessageEvent` with `data`. */
+function expectLatestMessageEvent(
+  spies: ReturnType<typeof vi.fn>[],
+  callCount: number,
+  data: unknown,
+): void {
+  for (const spy of spies) {
+    expect(spy).toHaveBeenCalledTimes(callCount)
+    const event = spy.mock.calls[callCount - 1]?.[0]
+    expect(event).toBeInstanceOf(MessageEvent)
+    expect((event as MessageEvent).data).toEqual(data)
+  }
 }
 
 afterEach(() => {
@@ -55,12 +91,117 @@ describe('AnsweringWorker', () => {
     expect(result?.html).toContain('<h1>Title</h1>')
   })
 
-  it('answers the token client through the real Shiki worker', async () => {
+  it('answers the token client through the real highlight worker', async () => {
     const tokens = await tokenizeAsync('typescript', 'const answer = 42')
 
     expect(tokens?.flat().map(token => token.content).join('')).toBe('const answer = 42')
-    // Tokenized: the keyword is a token of its own.
-    expect(tokens?.[0]?.[0]?.content).toBe('const')
+    // Tokenized: split into multiple styled spans, starting with the `const` keyword.
+    expect(tokens?.[0]?.length).toBeGreaterThan(1)
+    expect(tokens?.[0]?.[0]?.content.trim()).toBe('const')
+    expect(tokens?.[0]?.[0]?.className).toMatch(/^hl-/)
+  })
+
+  it('initializes the Pierre diffs worker via addEventListener and returns structured errors with a stack on bad requests', async () => {
+    const worker = new AnsweringWorker(PIERRE_WORKER_URL)
+    const received: unknown[] = []
+    const listener = (event: Event) => {
+      received.push((event as MessageEvent).data)
+    }
+    worker.addEventListener('message', listener)
+
+    worker.postMessage({
+      type: 'initialize',
+      id: 'init-1',
+      preferredHighlighter: 'highlights',
+      resolvedThemes: [],
+      renderOptions: {
+        theme: DEFAULT_THEMES,
+        useTokenTransformer: false,
+        tokenizeMaxLineLength: 1000,
+        lineDiffType: 'word-alt',
+        maxLineDiffLength: 1000,
+      },
+    } satisfies InitializeWorkerRequest, [])
+    await settleWorkerReplies()
+
+    expect(received).toEqual([
+      {
+        type: 'success',
+        requestType: 'initialize',
+        id: 'init-1',
+        sentAt: expect.any(Number),
+      },
+    ])
+
+    worker.postMessage({ type: 'unknown-op', id: 'req-1' }, [])
+    await settleWorkerReplies()
+
+    expect(received).toHaveLength(2)
+    expect(received[1]).toEqual({
+      type: 'error',
+      id: 'req-1',
+      error: expect.stringContaining('Unknown request type'),
+      stack: expect.any(String),
+    })
+    expect((received[1] as { stack: string }).stack.length).toBeGreaterThan(0)
+
+    worker.removeEventListener('message', listener)
+    worker.postMessage({ type: 'unknown-op', id: 'req-2' })
+    await settleWorkerReplies()
+    expect(received).toHaveLength(2)
+  })
+
+  it('invokes both onmessage and every registered message listener with a MessageEvent on each reply', async () => {
+    const worker = new AnsweringWorker(DIFF_WORKER_URL)
+    const { onmessage, firstListener, secondListener, handleEvent } = attachMessageReceivers(worker)
+
+    const request = diffRequest(1, 'a\n', 'b\n')
+    worker.postMessage(request)
+    await settleWorkerReplies()
+
+    expectLatestMessageEvent(
+      [
+        onmessage,
+        firstListener,
+        secondListener,
+        handleEvent,
+      ],
+      1,
+      answerDiffRequest(request),
+    )
+
+    worker.removeEventListener('message', firstListener)
+    const secondRequest = diffRequest(2, 'c\n', 'd\n')
+    worker.postMessage(secondRequest)
+    await settleWorkerReplies()
+
+    expect(firstListener).toHaveBeenCalledOnce()
+    expectLatestMessageEvent(
+      [onmessage, secondListener, handleEvent],
+      2,
+      answerDiffRequest(secondRequest),
+    )
+  })
+
+  it('dispatches ErrorEvent-compatible payloads to onerror and error listeners when a handler throws', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const worker = new AnsweringWorker(DIFF_WORKER_URL)
+    const onerror = vi.fn()
+    const errorListener = vi.fn()
+    worker.onerror = onerror
+    worker.addEventListener('error', errorListener)
+
+    worker.postMessage({ type: 'diff', id: 1 })
+    await settleWorkerReplies()
+
+    expect(error).toHaveBeenCalledOnce()
+    expect(onerror).toHaveBeenCalledOnce()
+    expect(errorListener).toHaveBeenCalledOnce()
+    const event = errorListener.mock.calls[0]?.[0] as { type?: string, error?: unknown, message?: string }
+    expect(event.type).toBe('error')
+    expect('error' in event).toBe(true)
+    expect(event.error).toBeInstanceOf(Error)
+    expect(event.message).toBeTruthy()
   })
 
   it('answers each message with a structured clone of the reply, in post order', async () => {
@@ -76,25 +217,53 @@ describe('AnsweringWorker', () => {
     expect(worker.messages[0]).toBe(first)
   })
 
-  it('answers in post order while the first message waits for a grammar', async () => {
-    const { worker, replies } = answeringWorker(MARKDOWN_WORKER_URL)
-    const syntax = syntaxThemePair()
-
-    worker.postMessage({
-      type: 'render',
-      id: 1,
-      text: '```json\n{"a": 1}\n```',
-      syntax,
+  it('answers in post order while the first message awaits an async theme load', async () => {
+    const origLoad = syntaxThemes.loadSyntaxPair
+    const loadSpy = vi.spyOn(syntaxThemes, 'loadSyntaxPair').mockImplementationOnce(async (pair) => {
+      await new Promise(resolve => setTimeout(resolve, 5))
+      return origLoad(pair)
     })
-    worker.postMessage({
-      type: 'render',
-      id: 2,
-      text: 'no fence',
-      syntax,
-    })
-    await settleWorkerReplies()
+    try {
+      const { worker, replies } = answeringWorker(MARKDOWN_WORKER_URL)
+      const syntax = syntaxThemePair()
 
-    expect(replies.map(reply => (reply as MarkdownRenderResponse).id)).toEqual([1, 2])
+      worker.postMessage({
+        type: 'render',
+        id: 1,
+        text: '```json\n{"a": 1}\n```',
+        syntax,
+      })
+      worker.postMessage({
+        type: 'render',
+        id: 2,
+        text: 'no fence',
+        syntax,
+      })
+      await settleWorkerReplies()
+
+      expect(replies.map(reply => (reply as MarkdownRenderResponse).id)).toEqual([1, 2])
+    }
+    finally {
+      loadSpy.mockRestore()
+    }
+  })
+
+  it('skips executing queued request handlers after terminate()', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const { worker, replies } = answeringWorker(DIFF_WORKER_URL)
+      // Post a request whose handler logs a warning if executed (malformed input
+      // throws inside computeDiff -> caught and logged in answerDiffRequest).
+      worker.postMessage({ type: 'diff', id: 1, input: null })
+      worker.terminate()
+      await settleWorkerReplies()
+
+      expect(replies).toEqual([])
+      expect(warnSpy).not.toHaveBeenCalled()
+    }
+    finally {
+      warnSpy.mockRestore()
+    }
   })
 
   it('answers nothing in the call that posts the message', () => {
@@ -229,25 +398,35 @@ describe('holdWorkerReplies', () => {
   })
 
   it('waits for a reply that the handler still computes before it releases the next one', async () => {
-    const hold = holdWorkerReplies('lib/markdownWorker.ts')
-    const { worker, replies } = answeringWorker(MARKDOWN_WORKER_URL)
-
-    // The fence makes the handler load a grammar first, which takes tasks of its own.
-    worker.postMessage({
-      type: 'render',
-      id: 1,
-      text: '```json\n{"a": 1}\n```',
-      syntax: syntaxThemePair(),
+    const origLoad = syntaxThemes.loadSyntaxPair
+    const loadSpy = vi.spyOn(syntaxThemes, 'loadSyntaxPair').mockImplementationOnce(async (pair) => {
+      await new Promise(resolve => setTimeout(resolve, 5))
+      return origLoad(pair)
     })
-    await hold.releaseNext()
+    try {
+      const hold = holdWorkerReplies('lib/markdownWorker.ts')
+      const { worker, replies } = answeringWorker(MARKDOWN_WORKER_URL)
 
-    expect(replies.map(reply => (reply as MarkdownRenderResponse).id)).toEqual([1])
+      // The spied theme load delays the first render across a macrotask boundary.
+      worker.postMessage({
+        type: 'render',
+        id: 1,
+        text: '```json\n{"a": 1}\n```',
+        syntax: syntaxThemePair(),
+      })
+      await hold.releaseNext()
+
+      expect(replies.map(reply => (reply as MarkdownRenderResponse).id)).toEqual([1])
+    }
+    finally {
+      loadSpy.mockRestore()
+    }
   })
 
   it('rejects a release of the next reply when it holds none', async () => {
-    const hold = holdWorkerReplies('lib/shikiWorker.ts')
+    const hold = holdWorkerReplies('lib/highlightWorker.ts')
 
-    await expect(hold.releaseNext()).rejects.toThrow('no reply of lib/shikiWorker.ts is held')
+    await expect(hold.releaseNext()).rejects.toThrow('no reply of lib/highlightWorker.ts is held')
   })
 
   it('delivers every later reply at once after the release', async () => {
@@ -334,7 +513,7 @@ describe('holdWorkerReplies', () => {
   })
 
   it('holds the replies of the real client, which waits until the release', async () => {
-    const hold = holdWorkerReplies('lib/shikiWorker.ts')
+    const hold = holdWorkerReplies('lib/highlightWorker.ts')
     let tokens: Awaited<ReturnType<typeof tokenizeAsync>> | undefined
 
     void tokenizeAsync('typescript', 'const held = 1').then((answer) => {
@@ -345,7 +524,24 @@ describe('holdWorkerReplies', () => {
     expect(tokens).toBeUndefined()
     expect(hold.pending()).toBe(1)
     await hold.release()
-    expect(tokens?.[0]?.[0]?.content).toBe('const')
+    expect(tokens?.[0]?.length).toBeGreaterThan(1)
+    expect(tokens?.[0]?.[0]?.content.trim()).toBe('const')
+  })
+
+  it('holds and records requests for lib/pierreDiffsWorker.ts', async () => {
+    const hold = holdWorkerReplies('lib/pierreDiffsWorker.ts')
+    const requests = recordWorkerRequests('lib/pierreDiffsWorker.ts')
+    const { worker, replies } = answeringWorker(PIERRE_WORKER_URL)
+
+    worker.postMessage({ type: 'unknown-op', id: 'held-1' })
+    await settleWorkerReplies()
+
+    expect(requests).toHaveLength(1)
+    expect(replies).toEqual([])
+    expect(hold.pending()).toBe(1)
+
+    await hold.release()
+    expect(replies).toHaveLength(1)
   })
 
   it('refuses a second hold on the same worker module', () => {
@@ -390,7 +586,7 @@ describe('recordWorkerRequests', () => {
   })
 
   it('records the requests of the real client', () => {
-    const requests = recordWorkerRequests('lib/shikiWorker.ts')
+    const requests = recordWorkerRequests('lib/highlightWorker.ts')
 
     void tokenizeAsync('typescript', 'const recorded = 1')
 
@@ -412,10 +608,10 @@ describe('recordWorkerRequests', () => {
   })
 
   it('refuses a second record of the same worker module', () => {
-    recordWorkerRequests('lib/shikiWorker.ts')
+    recordWorkerRequests('lib/highlightWorker.ts')
 
-    expect(() => recordWorkerRequests('lib/shikiWorker.ts'))
-      .toThrow('the requests to lib/shikiWorker.ts are recorded already')
+    expect(() => recordWorkerRequests('lib/highlightWorker.ts'))
+      .toThrow('the requests to lib/highlightWorker.ts are recorded already')
   })
 })
 
@@ -484,9 +680,38 @@ describe('installCapturingWorkers', () => {
     expect(worker.messages).toEqual([
       { id: 7 },
     ])
-    expect(onmessage).toHaveBeenCalledWith({
+    expect(onmessage).toHaveBeenCalledWith(expect.objectContaining({
       data: { id: 7, value: 'answer' },
-    })
+    }))
+  })
+
+  it('invokes both onmessage and every registered message listener with a MessageEvent on reply', () => {
+    installCapturingWorkers<{ id: number }>()
+    const worker = new Worker('file:///any.ts') as unknown as CapturingWorker<{ id: number }>
+    const { onmessage, firstListener, secondListener, handleEvent } = attachMessageReceivers(worker)
+
+    worker.reply({ id: 9, value: 'both' })
+
+    expectLatestMessageEvent(
+      [
+        onmessage,
+        firstListener,
+        secondListener,
+        handleEvent,
+      ],
+      1,
+      { id: 9, value: 'both' },
+    )
+
+    worker.removeEventListener('message', firstListener)
+    worker.reply({ id: 10, value: 'after-remove' })
+
+    expect(firstListener).toHaveBeenCalledOnce()
+    expectLatestMessageEvent(
+      [onmessage, secondListener, handleEvent],
+      2,
+      { id: 10, value: 'after-remove' },
+    )
   })
 
   it('gives the global Worker back to the answering stand-in when the test unstubs it', () => {

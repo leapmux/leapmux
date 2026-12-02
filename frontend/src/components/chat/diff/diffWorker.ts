@@ -1,12 +1,12 @@
 import type { ComputedDiff } from './diffCompute'
-import type { DiffInput, StructuredPatchHunk } from './diffTypes'
+import type { TextsDiffInput } from './diffTypes'
 import { fallbackDiff } from './diffCompute'
 import { computeDiff } from './diffSearch'
 
 // ---------------------------------------------------------------------------
 // Diff worker
 //
-// Computes the line and word diffs that a diff view draws, off the main thread
+// Computes line-level Myers diffs for `TextsDiffInput` off the main thread
 // (see diffCompute). The client limits each request with a time budget, and
 // draws a fallback diff when the worker runs past it.
 // ---------------------------------------------------------------------------
@@ -14,20 +14,13 @@ import { computeDiff } from './diffSearch'
 export interface DiffRequest {
   type: 'diff'
   id: number
-  input: DiffInput
+  input: TextsDiffInput
 }
-
-/**
- * A computed diff as the worker posts it. For a `hunks` input, `hunks` is null:
- * the client holds those hunks already, and a structured clone would copy every
- * line to the worker and back for nothing.
- */
-export type PostedDiff = Omit<ComputedDiff, 'hunks'> & { hunks: StructuredPatchHunk[] | null }
 
 export interface DiffResponse {
   type: 'diff-result'
   id: number
-  diff: PostedDiff
+  diff: ComputedDiff
 }
 
 /**
@@ -47,9 +40,7 @@ export function answerDiffRequest(request: DiffRequest): DiffResponse {
   return {
     type: 'diff-result',
     id: request.id,
-    diff: request.input.kind === 'hunks'
-      ? { ...diff, hunks: null }
-      : diff,
+    diff,
   }
 }
 

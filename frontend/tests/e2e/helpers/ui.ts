@@ -381,6 +381,33 @@ export function rowOrderProblem(rowTexts: readonly string[], texts: readonly str
 }
 
 /**
+ * Read composed text for every element matched by `locator`, piercing open
+ * Shadow DOM hosts such as Pierre's `<diffs-container>` while skipping
+ * `<style>`, `<script>`, and `<svg>`.
+ */
+async function allComposedTextContents(locator: Locator): Promise<string[]> {
+  return locator.evaluateAll((elements) => {
+    const collect = (node: Node): string => {
+      if (node.nodeType === 3)
+        return node.textContent ?? ''
+      if (node.nodeType === 1) {
+        const el = node as Element
+        const tag = el.tagName.toUpperCase()
+        if (tag === 'STYLE' || tag === 'SCRIPT' || el.namespaceURI === 'http://www.w3.org/2000/svg')
+          return ''
+        if (el.shadowRoot !== null)
+          return collect(el.shadowRoot)
+      }
+      let out = ''
+      for (const child of Array.from(node.childNodes))
+        out += collect(child)
+      return out
+    }
+    return elements.map(el => collect(el))
+  })
+}
+
+/**
  * Require each of `texts` in its own row of `rows`, in the order of `texts`.
  * An order check through `findIndex` passes when the earlier text is missing, because a missing text reads as -1.
  * This check fails for a missing text, for a reversed order, and for two texts in one row.
@@ -391,7 +418,7 @@ export async function expectRowsInOrder(rows: Locator, texts: readonly string[])
   if (texts.includes(''))
     throw new Error('A row order needs texts that are not empty, because every row holds an empty text.')
   // The poll reports the last problem as the received value.
-  await expect.poll(async () => rowOrderProblem(await rows.allTextContents(), texts), {
+  await expect.poll(async () => rowOrderProblem(await allComposedTextContents(rows), texts), {
     message: `the rows hold ${texts.map(text => JSON.stringify(text)).join(', ')} in this order`,
   }).toBe('')
 }
@@ -553,9 +580,9 @@ export async function enterControlFeedback(page: Page, reason: string): Promise<
   await enterMessageText(page, reason, 'type')
 }
 
-/** Join all visible chat content with the original single-space separator. */
+/** Join all visible chat content (including open Shadow DOM code/diff hosts) with a single-space separator. */
 export async function chatText(page: Page): Promise<string> {
-  return (await messageContents(page).allTextContents()).join(' ')
+  return (await allComposedTextContents(messageContents(page))).join(' ')
 }
 
 /** Locate every visible transcript row, including rows outside message bubbles. */

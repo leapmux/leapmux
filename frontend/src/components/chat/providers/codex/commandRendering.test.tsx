@@ -12,7 +12,7 @@ import { pngBase64 } from '~/test-support/pngFixture'
 import { createTranscriptScenario } from '~/test-support/transcriptScenario'
 import './plugin'
 
-// Each test reads which code its rows send to the Shiki worker, and a cached
+// Each test reads which code its rows send to the highlight worker, and a cached
 // token answer sends nothing.
 beforeEach(() => {
   _resetTokenCache()
@@ -23,9 +23,9 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** The language and the code of each tokenize request that reaches the Shiki worker from now on. */
+/** The language and the code of each tokenize request that reaches the highlight worker from now on. */
 function recordTokenizeRequests(): () => Array<[string, string]> {
-  const requests = recordWorkerRequests('lib/shikiWorker.ts')
+  const requests = recordWorkerRequests('lib/highlightWorker.ts')
   return () => requests.map(({ lang, code }) => [lang, code])
 }
 
@@ -230,12 +230,12 @@ describe('codex command actions', () => {
       ['bash', 'printf visible-action'],
     ])
     await settleWorkerReplies()
-    // Shiki colours the command word apart from its argument.
+    // Syntax highlighting colours the command word apart from its argument.
     const command = [
       ...container.querySelectorAll('[data-command-action] span'),
     ]
-      .find(span => span.textContent === 'printf')
-    expect(command?.className).toMatch(/^sk-/)
+      .find(span => span.textContent?.trim() === 'printf')
+    expect(command?.className).toMatch(/^hl-/)
   })
 
   it('puts one known action in the title with a highlighted command tooltip', async () => {

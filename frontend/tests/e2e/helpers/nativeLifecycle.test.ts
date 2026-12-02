@@ -107,6 +107,19 @@ function rows(kind: RowKind, texts: readonly string[] = []) {
     // The helper counts the pre-close answer bubbles through the locator's own count.
     count: async () => matching(),
     allTextContents: async () => source.filter(text => texts.every(part => text.includes(part))),
+    evaluateAll: async <T>(fn: (elements: Element[]) => T) => fn(
+      source
+        .filter(text => texts.every(part => text.includes(part)))
+        .map(text => ({
+          nodeType: 1,
+          tagName: 'DIV',
+          namespaceURI: 'http://www.w3.org/1999/xhtml',
+          shadowRoot: null,
+          childNodes: [
+            { nodeType: 3, textContent: text },
+          ],
+        }) as unknown as Element),
+    ),
     filter: ({ hasText }: { hasText: string }) => rows(kind, [...texts, hasText]),
   }
 }

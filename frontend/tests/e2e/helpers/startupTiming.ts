@@ -357,8 +357,8 @@ export function renderStartupReport(report: StartupReport): string {
  * Listen for responses and record Content-Length keyed by URL.
  * Call before `goto`. Returns maps the collector merges into Resource Timing.
  *
- * Content-Length only -- never response.body(). Worker and grammar chunks are
- * multi-megabyte; buffering them into the test process stalls the run.
+ * Content-Length only -- never response.body(). Worker and WASM assets can be
+ * large; buffering them into the test process stalls the run.
  */
 export function attachResponseSizeListener(page: Page): {
   sizes: Map<string, number>

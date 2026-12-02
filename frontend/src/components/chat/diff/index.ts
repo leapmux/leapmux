@@ -1,5 +1,6 @@
-export { computeGapMap, computeSyntheticGapMap, diffStatsFromHunks, formatUnifiedDiffText, groupByHunk } from './diffBuilder'
-export type { DiffGap, DiffGapSummary, DiffLineEntry, SplitLineEntry, StructuredPatchHunk } from './diffTypes'
+export { diffStatsFromHunks, formatUnifiedDiffText } from './diffBuilder'
+export { queryDiffChangeElements } from './diffChangeQuery'
+export type { StructuredPatchHunk } from './diffTypes'
 export { DiffView } from './DiffViewer'
 export type { ParsedUnifiedDiff } from './unifiedDiffParser'
 export { parseUnifiedDiff, parseUnifiedDiffCached } from './unifiedDiffParser'
