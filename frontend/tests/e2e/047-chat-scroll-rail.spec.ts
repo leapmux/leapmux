@@ -297,7 +297,9 @@ test.describe('chat scroll rail', () => {
     const mark = await firstReaderMarkCenter(page)
     await page.mouse.move(mark.x, mark.y)
     await expect(visibleOnly(page.locator(RAIL))).toHaveCSS('opacity', '1')
+    await expect(visibleOnly(page.locator(LENS_HINT))).toHaveText('Drag away from the rail for fine steps')
     await page.mouse.down()
+    await expect(visibleOnly(page.locator(LENS_HINT))).toHaveText('Drag away from the rail for fine steps')
     await page.mouse.move(mark.x - 80, mark.y, { steps: 4 })
     await expect(visibleOnly(page.locator(LENS_HINT))).toHaveText('Fine steps')
 

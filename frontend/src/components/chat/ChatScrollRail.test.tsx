@@ -12,6 +12,7 @@ import { ChatScrollRail } from './ChatScrollRail'
 import * as styles from './ChatScrollRail.css'
 import { makeTimelineEntry, prepOf } from './chatScrollRail.testkit'
 import { railYOfSeq } from './timeline/railLayout'
+import * as lensStyles from './timeline/RailLens.css'
 import { LENS_HOVER_CLOSE_DELAY_MS } from './timeline/railScrub'
 
 const RAIL_H = 400
@@ -590,7 +591,8 @@ describe('ChatScrollRail', () => {
 
       targetRow.dispatchEvent(makePointerEvent('pointerdown', { pointerType: 'mouse', clientY: y10 }))
       expect(rail.setPointerCapture).not.toHaveBeenCalled()
-      expect(ctx.queryByTestId('chat-rail-lens-hint')).toBeNull()
+      expect(lensCard.classList.contains(lensStyles.lensCardInteractive)).toBe(true)
+      expect(ctx.getByTestId('chat-rail-lens-hint').textContent).toBe('Drag away from the rail for fine steps')
 
       targetRow.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
       expect(ctx.jumpTo).toHaveBeenCalledTimes(1)
