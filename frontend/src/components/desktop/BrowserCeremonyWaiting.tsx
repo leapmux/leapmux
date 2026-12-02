@@ -25,6 +25,7 @@ export const BrowserCeremonyWaiting: Component<{
       </button>
       <button
         type="button"
+        class="outline"
         disabled={props.flow === null}
         onClick={() => {
           if (props.flow)
@@ -36,6 +37,7 @@ export const BrowserCeremonyWaiting: Component<{
       <Show when={props.onCancel}>
         <button
           type="button"
+          class="outline"
           disabled={props.flow === null}
           onClick={() => void props.onCancel?.()}
         >

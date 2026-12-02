@@ -171,15 +171,15 @@ describe('RegisterWorkerDialog', () => {
     expect(screen.getByTestId('registration-command')).toHaveTextContent('NEW-DIALOG-KEY')
   })
 
-  it('refuses email and clipboard actions when command validation fails', async () => {
+  it('refuses email and omits copy actions when command validation fails', async () => {
     mockWorkerHubUrl.mockReturnValue('https://hub.test/unsafe\nendpoint')
     renderDialog()
     await screen.findByText('The Hub address or registration key cannot form a safe command. Check the Hub configuration or generate a new key.')
     const email = screen.getByTestId('email-registration-instructions')
     expect(email).toBeDisabled()
     fireEvent.click(email)
-    fireEvent.click(screen.getByTestId('copy-registration-command'))
-    fireEvent.click(screen.getByTestId('copy-start-command'))
+    expect(screen.queryByTestId('copy-registration-command')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('copy-start-command')).not.toBeInTheDocument()
     expect(mockEmail).not.toHaveBeenCalled()
     expect(navigator.clipboard.writeText).not.toHaveBeenCalled()
   })
@@ -397,7 +397,9 @@ describe('RegisterWorkerDialog', () => {
         command: 'leapmux daemon worker register --hub \'http://hub.test\' --registration-key \'KEY-ABC\'',
       })
     })
-    expect(await screen.findByText(/Sent to me@example.com/)).toBeInTheDocument()
+    expect(btn).toHaveTextContent('Sent')
+    expect(btn).toBeDisabled()
+    expect(await screen.findByTestId('email-registration-sent')).toHaveTextContent('Sent to me@example.com')
   })
 
   it('shows the ssh shortcut footer button when onConnectSsh is provided', async () => {

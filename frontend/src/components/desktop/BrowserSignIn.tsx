@@ -1,8 +1,12 @@
 import type { Location } from '@solidjs/router'
 import type { Component } from 'solid-js'
 import { useLocation, useNavigate } from '@solidjs/router'
+import ArrowLeftRight from 'lucide-solid/icons/arrow-left-right'
+import ExternalLink from 'lucide-solid/icons/external-link'
+import Globe from 'lucide-solid/icons/globe'
 import { Show } from 'solid-js'
 import { DesktopResetRecovery } from '~/components/common/DesktopResetRecovery'
+import { Icon } from '~/components/common/Icon'
 import { useAuth } from '~/context/AuthContext'
 import { hubOrigin } from '~/lib/hubSite'
 import { requestDesktopSwitchMode } from '~/lib/localStopConfirm'
@@ -59,34 +63,45 @@ export const BrowserSignIn: Component<{
 
   return (
     <div class={ceremonyPage.container}>
-      <h1 class={ceremonyPage.title}>Sign in to LeapMux</h1>
-      <p class={ceremonyPage.description}>{`Hub: ${hubOrigin()}`}</p>
-      <DesktopResetRecovery />
-      <Show when={ceremony.state().phase === 'idle'}>
-        <p class={ceremonyPage.description}>
-          LeapMux signs you in through your browser.
-        </p>
-        <button type="button" class={styles.primaryButton} onClick={() => void ceremony.start()}>
-          Sign in with your browser
-        </button>
-      </Show>
-      <Show when={ceremony.state().phase !== 'idle'}>
-        <BrowserCeremonyWaiting
-          flow={waitingFlow()}
-          descriptionClass={ceremonyPage.description}
-          onCancel={ceremony.cancel}
-        />
-      </Show>
-      <Show when={failure()}>
-        <p class={ceremonyPage.error}>{failure()}</p>
-      </Show>
-      <button
-        type="button"
-        class={styles.switchMode}
-        onClick={() => void requestDesktopSwitchMode()}
-      >
-        Switch mode...
-      </button>
+      <div class={ceremonyPage.card}>
+        <div class={ceremonyPage.header}>
+          <h1 class={ceremonyPage.title}>Sign in to LeapMux</h1>
+          <p class={ceremonyPage.hubPill}>
+            <Icon icon={Globe} size="xs" class={ceremonyPage.hubIcon} />
+            <span>{`Hub: ${hubOrigin()}`}</span>
+          </p>
+        </div>
+        <DesktopResetRecovery />
+        <Show when={ceremony.state().phase === 'idle'}>
+          <p class={ceremonyPage.description}>
+            LeapMux signs you in through your browser.
+          </p>
+          <button type="button" class={styles.primaryButton} onClick={() => void ceremony.start()}>
+            <Icon icon={ExternalLink} size="sm" />
+            <span>Sign in with your browser</span>
+          </button>
+        </Show>
+        <Show when={ceremony.state().phase !== 'idle'}>
+          <BrowserCeremonyWaiting
+            flow={waitingFlow()}
+            descriptionClass={ceremonyPage.description}
+            onCancel={ceremony.cancel}
+          />
+        </Show>
+        <Show when={failure()}>
+          <p class={ceremonyPage.error}>{failure()}</p>
+        </Show>
+        <div class={ceremonyPage.footer}>
+          <button
+            type="button"
+            class={styles.switchMode}
+            onClick={() => void requestDesktopSwitchMode()}
+          >
+            <Icon icon={ArrowLeftRight} size="xs" />
+            <span>Switch mode...</span>
+          </button>
+        </div>
+      </div>
     </div>
   )
 }

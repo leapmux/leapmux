@@ -160,7 +160,7 @@ export const LoginPage: Component = () => {
     <div class={styles.container}>
       <div class={pageCard}>
         <h1>LeapMux</h1>
-        <DesktopResetRecovery />
+        <DesktopResetRecovery class={styles.resetRecovery} />
         <Show when={oauthProviders().length > 0}>
           <OAuthProviderList
             providers={oauthProviders()}

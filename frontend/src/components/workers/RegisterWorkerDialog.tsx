@@ -5,9 +5,9 @@ import { timestampDate } from '@bufbuild/protobuf/wkt'
 import Check from 'lucide-solid/icons/check'
 import Copy from 'lucide-solid/icons/copy'
 import Mail from 'lucide-solid/icons/mail'
+import Terminal from 'lucide-solid/icons/terminal'
 import { createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { workerClient } from '~/api/clients'
-import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Dialog } from '~/components/common/Dialog'
 import { Icon } from '~/components/common/Icon'
 import { PillGroup } from '~/components/common/PillGroup'
@@ -172,15 +172,17 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
   return (
     <Dialog title="Register worker" class={styles.dialog} onClose={props.onClose}>
       <section class={styles.body}>
-        <p>
-          Run the command below on the machine where the worker should run.
-        </p>
-        <p>
-          Closing this dialog asks the Hub to revoke the key.
-          If the Hub cannot be reached, the key expires automatically.
-        </p>
+        <div class={styles.intro}>
+          <p class={styles.lead}>
+            Run the command below on the machine where the worker should run.
+          </p>
+          <p class={styles.hint}>
+            Closing this dialog asks the Hub to revoke the key.
+            If the Hub cannot be reached, the key expires automatically.
+          </p>
+        </div>
 
-        <Show when={registrationKey()} fallback={<Show when={!error()}><p>Generating registration key…</p></Show>}>
+        <Show when={registrationKey()} fallback={<Show when={!error()}><p class={styles.hint}>Generating registration key…</p></Show>}>
           <div class={styles.shellRow} role="radiogroup" aria-label="Shell">
             <PillGroup
               label="Shell"
@@ -189,20 +191,92 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
               options={shellOptions}
             />
           </div>
-          <Show when={commands()} fallback={<p class={errorText}>The Hub address or registration key cannot form a safe command. Check the Hub configuration or generate a new key.</p>}>
-            <p>1. Register the worker.</p>
-            <pre class={styles.command} data-testid="registration-command">{commands()!.register}</pre>
-            <p>2. After registration succeeds, start the worker.</p>
-            <pre class={styles.command} data-testid="start-command">{commands()!.start}</pre>
-            <p>Keep this dialog open until registration completes.</p>
+          <Show
+            when={commands()}
+            fallback={(
+              <p class={errorText}>
+                The Hub address or registration key cannot form a safe command. Check the Hub configuration or generate a new key.
+              </p>
+            )}
+          >
+            {cmd => (
+              <div class={styles.steps}>
+                <div class={styles.step}>
+                  <div class={styles.stepHeader}>
+                    <p class={styles.stepTitle}>1. Register the worker.</p>
+                    <Tooltip text="Copy the registration command" ariaLabel>
+                      <button
+                        type="button"
+                        class={`outline ${styles.copyButton}${copiedRegister()
+                          ? ` ${styles.copyButtonCopied}`
+                          : ''}`}
+                        data-testid="copy-registration-command"
+                        onClick={() => void copyRegister()}
+                      >
+                        <Icon
+                          icon={copiedRegister()
+                            ? Check
+                            : Copy}
+                          size="xs"
+                        />
+                        <span>
+                          {copiedRegister()
+                            ? 'Copied'
+                            : 'Copy'}
+                        </span>
+                      </button>
+                    </Tooltip>
+                  </div>
+                  <pre class={styles.command} data-testid="registration-command">{cmd().register}</pre>
+                </div>
+
+                <div class={styles.step}>
+                  <div class={styles.stepHeader}>
+                    <p class={styles.stepTitle}>2. After registration succeeds, start the worker.</p>
+                    <Tooltip text="Copy the start command" ariaLabel>
+                      <button
+                        type="button"
+                        class={`outline ${styles.copyButton}${copiedStart()
+                          ? ` ${styles.copyButtonCopied}`
+                          : ''}`}
+                        data-testid="copy-start-command"
+                        onClick={() => void copyStart()}
+                      >
+                        <Icon
+                          icon={copiedStart()
+                            ? Check
+                            : Copy}
+                          size="xs"
+                        />
+                        <span>
+                          {copiedStart()
+                            ? 'Copied'
+                            : 'Copy'}
+                        </span>
+                      </button>
+                    </Tooltip>
+                  </div>
+                  <pre class={styles.command} data-testid="start-command">{cmd().start}</pre>
+                </div>
+
+                <p class={styles.hint}>Keep this dialog open until registration completes.</p>
+              </div>
+            )}
           </Show>
+        </Show>
+
+        <Show when={emailSent()}>
+          <p class={styles.emailSentNotice} data-testid="email-registration-sent" role="status">
+            <Icon icon={Check} size="xs" />
+            <span>{`Sent to ${auth.user()?.email ?? ''}`}</span>
+          </p>
         </Show>
 
         <Show when={error()}>
           {msg => <p class={errorText}>{msg()}</p>}
         </Show>
       </section>
-      <footer class={actionsFooter}>
+      <footer class={styles.footer}>
         <Show when={props.onConnectSsh}>
           {onConnectSsh => (
             <button
@@ -211,11 +285,11 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
               data-testid="register-worker-connect-ssh"
               onClick={() => onConnectSsh()()}
             >
-              Connect over SSH instead...
+              <Icon icon={Terminal} size="xs" />
+              <span>Connect over SSH instead...</span>
             </button>
           )}
         </Show>
-        <button type="button" class="outline" onClick={() => props.onClose()}>Cancel</button>
 
         <Show when={registrationKey()}>
           {/* Hide the action when there's no way to send mail: solo mode
@@ -233,63 +307,30 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
             >
               <button
                 type="button"
+                class={`outline ${styles.emailButton}`}
                 data-testid="email-registration-instructions"
                 disabled={!commands() || !canEmail() || emailing() || emailSent()}
                 onClick={() => void handleSendEmail()}
               >
-                <Icon icon={Mail} size="sm" />
-                {' '}
-                <Show
-                  when={emailSent()}
-                  fallback={emailing()
-                    ? 'Sending…'
-                    : 'Send email'}
-                >
-                  <span>{`Sent to ${auth.user()?.email ?? ''}`}</span>
-                </Show>
+                <Icon
+                  icon={emailSent()
+                    ? Check
+                    : Mail}
+                  size="xs"
+                />
+                <span>
+                  {emailSent()
+                    ? 'Sent'
+                    : emailing()
+                      ? 'Sending…'
+                      : 'Send email'}
+                </span>
               </button>
             </Tooltip>
           </Show>
-
-          <Tooltip text="Copy the registration command" ariaLabel>
-            <button
-              type="button"
-              data-testid="copy-registration-command"
-              disabled={!commands()}
-              onClick={() => void copyRegister()}
-            >
-              <Icon
-                icon={copiedRegister()
-                  ? Check
-                  : Copy}
-                size="sm"
-              />
-              {' '}
-              {copiedRegister()
-                ? 'Copied'
-                : 'Copy registration command'}
-            </button>
-          </Tooltip>
-          <Tooltip text="Copy the start command" ariaLabel>
-            <button
-              type="button"
-              data-testid="copy-start-command"
-              disabled={!commands()}
-              onClick={() => void copyStart()}
-            >
-              <Icon
-                icon={copiedStart()
-                  ? Check
-                  : Copy}
-                size="sm"
-              />
-              {' '}
-              {copiedStart()
-                ? 'Copied'
-                : 'Copy start command'}
-            </button>
-          </Tooltip>
         </Show>
+
+        <button type="button" class="outline" onClick={() => props.onClose()}>Cancel</button>
       </footer>
     </Dialog>
   )

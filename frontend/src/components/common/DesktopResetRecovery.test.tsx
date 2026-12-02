@@ -39,6 +39,7 @@ describe('DesktopResetRecovery', () => {
     render(() => <DesktopResetRecovery />)
     const banner = screen.getByTestId('desktop-reset-recovery')
     expect(banner).toHaveAttribute('role', 'alert')
+    expect(banner).toHaveAttribute('data-variant', 'warning')
     expect(banner).toHaveTextContent('Retry the tunnel action to finish the desktop tunnel reset. Retry desktop cleanup to finish stopping the local Worker.')
 
     const button = screen.getByRole('button', { name: 'Retry desktop cleanup' })
