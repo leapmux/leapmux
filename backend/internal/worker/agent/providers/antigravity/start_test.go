@@ -150,6 +150,8 @@ func TestAntigravityLaunchEnvPeer(t *testing.T) {
 		controlenv.CLIVariable,
 		"LEAPMUX_CONTROL_STALE",
 		"CLAUDE_CODE_SESSION_ID",
+		"CLINE_SANDBOX",
+		"CLINE_DATA_DIR",
 		contracts.EnvAgentHelper,
 		"PATH",
 	}
@@ -170,13 +172,9 @@ func TestAntigravityLaunchEnvPeer(t *testing.T) {
 	os.Exit(1)
 }
 
-func TestAntigravityStartFinalizesAgentEnvironment(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses an isolated POSIX executable")
-	}
+func runAntigravityLaunchEnvCapture(t *testing.T, pathValue string, extraEnv []string) capturedLaunchEnv {
+	t.Helper()
 	dir := t.TempDir()
-	cliDir := filepath.Join(t.TempDir(), "worker-cli")
-	require.NoError(t, os.MkdirAll(cliDir, 0o755))
 	capturePath := filepath.Join(t.TempDir(), "captured-env.json")
 
 	executable, err := os.Executable()
@@ -185,21 +183,24 @@ func TestAntigravityStartFinalizesAgentEnvironment(t *testing.T) {
 		launchEnvCapturePeer+"="+shellquote.POSIX.Quote(capturePath)+
 		" exec "+shellquote.POSIX.Quote(executable)+" -test.run=^TestAntigravityLaunchEnvPeer$ -- \"$@\"\n")
 
-	t.Setenv("PATH", dir)
+	if pathValue == "" {
+		pathValue = dir
+	} else {
+		pathValue = pathValue + string(os.PathListSeparator) + dir
+	}
+	t.Setenv("PATH", pathValue)
 	t.Setenv("LEAPMUX_WORKER", "0")
 	t.Setenv("LEAPMUX_CONTROL_STALE", "stale-from-parent")
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "parent-session")
+	t.Setenv("CLINE_SANDBOX", "1")
+	t.Setenv("CLINE_DATA_DIR", "/stale/cline-sandbox")
 	t.Setenv(contracts.EnvAgentHelper, "/stale/helper")
 
-	controlCLI := filepath.Join(cliDir, "leapmux")
 	opts := agent.Options{
 		AgentID: "antigravity-env", WorkingDir: dir, HomeDir: dir, Shell: "/bin/sh",
 		StartupTimeout: 30 * time.Second, APITimeout: 30 * time.Second,
 		AgentDirs: agentdirtest.NewDirs(t, []agentdir.Spec{{Prefix: "antigravity"}}),
-		ExtraEnv: []string{
-			"LEAPMUX_CONTROL_SOCK=unix:/fresh/antigravity.sock",
-			controlenv.CLIVariable + "=" + controlCLI,
-		},
+		ExtraEnv:  extraEnv,
 	}
 
 	started, err := Start(testutil.DeadlineContext(t), opts, agent.NewProviderServices(&agenttest.Sink{}))
@@ -210,15 +211,54 @@ func TestAntigravityStartFinalizesAgentEnvironment(t *testing.T) {
 	require.NoError(t, err, "fake agy must run and record its environment")
 	var captured capturedLaunchEnv
 	require.NoError(t, json.Unmarshal(raw, &captured))
+	return captured
+}
 
-	assert.Equal(t, "1", captured.Values["LEAPMUX_WORKER"], "LEAPMUX_WORKER=1 must be pinned")
-	assert.Equal(t, "0", captured.Values["GIT_OPTIONAL_LOCKS"], "GIT_OPTIONAL_LOCKS=0 must be pinned")
-	assert.Equal(t, "unix:/fresh/antigravity.sock", captured.Values["LEAPMUX_CONTROL_SOCK"], "fresh ExtraEnv must reach agy")
-	assert.Equal(t, controlCLI, captured.Values[controlenv.CLIVariable], "LEAPMUX_CONTROL_CLI must reach agy")
-	assert.False(t, captured.Present["LEAPMUX_CONTROL_STALE"], "inherited LEAPMUX_CONTROL_* must be stripped")
-	assert.False(t, captured.Present["CLAUDE_CODE_SESSION_ID"], "inherited harness identity must be scrubbed")
-	assert.False(t, captured.Present[contracts.EnvAgentHelper], "inherited helper variable must be scrubbed")
-	pathEntries := filepath.SplitList(captured.Values["PATH"])
-	require.NotEmpty(t, pathEntries)
-	assert.Equal(t, cliDir, pathEntries[0], "the Worker's CLI directory must lead PATH")
+func TestAntigravityStartFinalizesAgentEnvironment(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses an isolated POSIX executable")
+	}
+
+	t.Run("applies ExtraEnv, pins markers, and scrubs inherited context", func(t *testing.T) {
+		cliDir := filepath.Join(t.TempDir(), "worker-cli")
+		require.NoError(t, os.MkdirAll(cliDir, 0o755))
+		controlCLI := filepath.Join(cliDir, "leapmux")
+
+		captured := runAntigravityLaunchEnvCapture(t, "", []string{
+			"LEAPMUX_CONTROL_SOCK=unix:/fresh/antigravity.sock",
+			controlenv.CLIVariable + "=" + controlCLI,
+		})
+
+		assert.Equal(t, "1", captured.Values["LEAPMUX_WORKER"], "LEAPMUX_WORKER=1 must be pinned")
+		assert.Equal(t, "0", captured.Values["GIT_OPTIONAL_LOCKS"], "GIT_OPTIONAL_LOCKS=0 must be pinned")
+		assert.Equal(t, "unix:/fresh/antigravity.sock", captured.Values["LEAPMUX_CONTROL_SOCK"], "fresh ExtraEnv must reach agy")
+		assert.Equal(t, controlCLI, captured.Values[controlenv.CLIVariable], "LEAPMUX_CONTROL_CLI must reach agy")
+		assert.False(t, captured.Present["LEAPMUX_CONTROL_STALE"], "inherited LEAPMUX_CONTROL_* must be stripped")
+		assert.False(t, captured.Present["CLAUDE_CODE_SESSION_ID"], "inherited harness identity must be scrubbed")
+		assert.False(t, captured.Present["CLINE_SANDBOX"], "inherited sandbox marker must be scrubbed")
+		assert.False(t, captured.Present["CLINE_DATA_DIR"], "inherited sandbox data directory must be scrubbed")
+		assert.False(t, captured.Present[contracts.EnvAgentHelper], "inherited helper variable must be scrubbed")
+		pathEntries := filepath.SplitList(captured.Values["PATH"])
+		require.NotEmpty(t, pathEntries)
+		assert.Equal(t, cliDir, pathEntries[0], "the Worker's CLI directory must lead PATH")
+	})
+
+	t.Run("strips inherited control context and pins markers when ExtraEnv is empty", func(t *testing.T) {
+		parentCLIDir := filepath.Join(t.TempDir(), "parent-cli")
+		t.Setenv(controlenv.CLIVariable, filepath.Join(parentCLIDir, "leapmux"))
+
+		captured := runAntigravityLaunchEnvCapture(t, parentCLIDir, nil)
+
+		assert.Equal(t, "1", captured.Values["LEAPMUX_WORKER"], "LEAPMUX_WORKER=1 must be pinned")
+		assert.Equal(t, "0", captured.Values["GIT_OPTIONAL_LOCKS"], "GIT_OPTIONAL_LOCKS=0 must be pinned")
+		assert.False(t, captured.Present["LEAPMUX_CONTROL_SOCK"], "LEAPMUX_CONTROL_SOCK must stay unset without ExtraEnv")
+		assert.False(t, captured.Present[controlenv.CLIVariable], "inherited LEAPMUX_CONTROL_CLI must be stripped")
+		assert.False(t, captured.Present["LEAPMUX_CONTROL_STALE"], "inherited LEAPMUX_CONTROL_* must be stripped")
+		assert.False(t, captured.Present["CLAUDE_CODE_SESSION_ID"], "inherited harness identity must be scrubbed")
+		assert.False(t, captured.Present["CLINE_SANDBOX"], "inherited sandbox marker must be scrubbed")
+		assert.False(t, captured.Present["CLINE_DATA_DIR"], "inherited sandbox data directory must be scrubbed")
+		assert.False(t, captured.Present[contracts.EnvAgentHelper], "inherited helper variable must be scrubbed")
+		assert.NotContains(t, filepath.SplitList(captured.Values["PATH"]), parentCLIDir,
+			"the parent Worker's CLI directory must be removed from PATH")
+	})
 }
