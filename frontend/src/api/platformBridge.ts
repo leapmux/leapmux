@@ -1888,6 +1888,8 @@ export const platformBridge = {
     }
   },
   async checkFullDiskAccess(): Promise<boolean> {
+    if (!isTauriApp() || !getCapabilities().systemPermissions)
+      return true
     return tauriInvoke('check_full_disk_access')
   },
   async openNoticeWindow(): Promise<void> {

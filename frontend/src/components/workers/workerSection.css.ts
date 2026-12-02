@@ -137,3 +137,42 @@ export const tunnelStoppedActions = style({
   display: 'flex',
   gap: 'var(--space-2)',
 })
+
+export const emptyWrap = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-1)',
+  paddingBottom: 'var(--space-2)',
+})
+
+export const emptyLabel = style({
+  padding: 'var(--space-1) var(--space-3) 0',
+  fontSize: 'var(--text-7)',
+  color: 'var(--faint-foreground)',
+  fontStyle: 'italic',
+})
+
+export const emptyStarting = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  padding: 'var(--space-2) var(--space-4)',
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+})
+
+export const emptyActions = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  gap: 'var(--space-1)',
+  paddingInline: 'var(--space-3)',
+})
+
+export const emptyActionButton = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  padding: 'var(--space-1) var(--space-2)',
+  fontSize: 'var(--text-8)',
+  lineHeight: 1.25,
+})

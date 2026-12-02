@@ -8,6 +8,7 @@ import {
   buildSshHostByWorkerId,
   deriveCurrentSshGatewayWorkers,
   deriveSshGatewayWorkers,
+  deriveWorkerSetupState,
   hasMultipleSshGateways,
   managedSshHostKey,
   resolveGatewayName,
@@ -170,5 +171,149 @@ describe('deriveCurrentSshGatewayWorkers', () => {
       capsSpy.mockRestore()
       localIdSpy.mockRestore()
     }
+  })
+})
+
+describe('deriveWorkerSetupState', () => {
+  const baseInfo = (name: string, sshHostsEnabled?: boolean) => ({
+    name,
+    os: 'linux',
+    arch: 'amd64',
+    homeDir: '/home/dev',
+    version: '0.5.0',
+    commitHash: '',
+    buildTime: '',
+    updatedAt: 0,
+    ...(sshHostsEnabled !== undefined
+      ? { sshHostsEnabled }
+      : {}),
+  })
+
+  it('returns loading until the worker list has loaded', () => {
+    expect(deriveWorkerSetupState({
+      purpose: 'ssh',
+      workers: [],
+      workersLoaded: false,
+      gatewayWorkers: [],
+      workerInfo: () => null,
+      capabilities: { localWorker: false, localSolo: false },
+      soloMode: false,
+    })).toEqual({ kind: 'loading' })
+  })
+
+  it('returns loading for ssh while online workers have unhydrated workerInfo', () => {
+    const online = create(WorkerSchema, { id: 'w-1', online: true })
+    expect(deriveWorkerSetupState({
+      purpose: 'ssh',
+      workers: [online],
+      workersLoaded: true,
+      gatewayWorkers: [],
+      workerInfo: () => null,
+      hydratingWorkerInfo: true,
+      capabilities: { localWorker: false, localSolo: false },
+      soloMode: false,
+    })).toEqual({ kind: 'loading' })
+  })
+
+  it('returns ready when an ssh gateway or workspace online worker is available', () => {
+    const online = create(WorkerSchema, { id: 'w-1', online: true })
+    expect(deriveWorkerSetupState({
+      purpose: 'ssh',
+      workers: [online],
+      workersLoaded: true,
+      gatewayWorkers: [
+        { id: 'w-1', name: 'Dev Box' },
+      ],
+      workerInfo: () => baseInfo('Dev Box', true),
+      capabilities: { localWorker: false, localSolo: false },
+      soloMode: false,
+    })).toEqual({ kind: 'ready' })
+
+    expect(deriveWorkerSetupState({
+      purpose: 'workspace',
+      workers: [online],
+      workersLoaded: true,
+      gatewayWorkers: [],
+      workerInfo: () => null,
+      capabilities: { localWorker: false, localSolo: false },
+      soloMode: false,
+    })).toEqual({ kind: 'ready' })
+  })
+
+  it('returns bundled-offline in solo or desktop local-solo mode', () => {
+    expect(deriveWorkerSetupState({
+      purpose: 'ssh',
+      workers: [],
+      workersLoaded: true,
+      gatewayWorkers: [],
+      workerInfo: () => null,
+      capabilities: { localWorker: false, localSolo: true },
+      soloMode: false,
+    })).toEqual({ kind: 'bundled-offline' })
+
+    expect(deriveWorkerSetupState({
+      purpose: 'workspace',
+      workers: [],
+      workersLoaded: true,
+      gatewayWorkers: [],
+      workerInfo: () => null,
+      capabilities: { localWorker: false, localSolo: false },
+      soloMode: true,
+    })).toEqual({ kind: 'bundled-offline' })
+  })
+
+  it('returns local-worker on desktop distributed when no suitable worker is online', () => {
+    expect(deriveWorkerSetupState({
+      purpose: 'ssh',
+      workers: [],
+      workersLoaded: true,
+      gatewayWorkers: [],
+      workerInfo: () => null,
+      capabilities: { localWorker: true, localSolo: false },
+      soloMode: false,
+    })).toEqual({ kind: 'local-worker', variant: 'no-workers', offlineWorkerNames: [] })
+  })
+
+  it('distinguishes no-workers, all-offline, and ssh-disabled browser states', () => {
+    expect(deriveWorkerSetupState({
+      purpose: 'ssh',
+      workers: [],
+      workersLoaded: true,
+      gatewayWorkers: [],
+      workerInfo: () => null,
+      capabilities: { localWorker: false, localSolo: false },
+      soloMode: false,
+    })).toEqual({ kind: 'register', variant: 'no-workers', offlineWorkerNames: [] })
+
+    const offline = [
+      create(WorkerSchema, { id: 'w-off-1', online: false }),
+      create(WorkerSchema, { id: 'w-off-2', online: false }),
+    ]
+    expect(deriveWorkerSetupState({
+      purpose: 'workspace',
+      workers: offline,
+      workersLoaded: true,
+      gatewayWorkers: [],
+      workerInfo: id => (id === 'w-off-1'
+        ? baseInfo('Build Box')
+        : null),
+      capabilities: { localWorker: false, localSolo: false },
+      soloMode: false,
+    })).toEqual({
+      kind: 'register',
+      variant: 'all-offline',
+      offlineWorkerNames: ['Build Box'],
+    })
+
+    const onlineNoSsh = create(WorkerSchema, { id: 'w-no-ssh', online: true })
+    expect(deriveWorkerSetupState({
+      purpose: 'ssh',
+      workers: [onlineNoSsh],
+      workersLoaded: true,
+      gatewayWorkers: [],
+      workerInfo: () => baseInfo('No SSH Worker', false),
+      capabilities: { localWorker: false, localSolo: false },
+      soloMode: false,
+    })).toEqual({ kind: 'register', variant: 'ssh-disabled', offlineWorkerNames: [] })
   })
 })

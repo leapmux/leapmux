@@ -11,7 +11,7 @@ import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { isTunnelAvailable, platformBridge } from '~/api/platformBridge'
+import { getCapabilities, isTunnelAvailable, platformBridge } from '~/api/platformBridge'
 import { actionSlot, actionSlotResting } from '~/components/tree/sidebarActions.css'
 import * as listStyles from '~/components/workspace/workspaceList.css'
 import { TabTunnelProvider } from '~/context/TabTunnelContext'
@@ -54,9 +54,11 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
   return {
     ...actual,
     desktopHub: () => null,
+    getCapabilities: vi.fn(() => actual.getCapabilities()),
     isTunnelAvailable: vi.fn(() => false),
     platformBridge: {
       ...actual.platformBridge,
+      localWorkerStatus: vi.fn(() => null),
       createTunnel: vi.fn(),
       deleteTunnel: vi.fn(),
       deleteTunnels: vi.fn(),
@@ -1310,5 +1312,81 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('ssh-host-row')).not.toBeInTheDocument()
     })
+  })
+
+  it('shows compact empty-state actions and starting local-worker indicator when no workers exist', () => {
+    const onRegisterWorker = vi.fn()
+    const onOpenConnect = vi.fn()
+    const tunnelStore = createTunnelStore(authState.scope!)
+    const [loaded, setLoaded] = createSignal(false)
+
+    const first = render(() => (
+      <TunnelProvider store={tunnelStore}>
+        <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+          <WorkerSectionContent
+            workers={[]}
+            workersLoaded={loaded()}
+            workerInfo={() => null}
+            channelStatus={() => 'disconnected' as ChannelStatus}
+            onAddTunnel={vi.fn()}
+            onDeregister={vi.fn()}
+            onRegisterWorker={onRegisterWorker}
+            sshHostActions={{
+              onOpenConnect,
+              onConnect: vi.fn(),
+              onDisconnect: vi.fn(),
+              onEdit: vi.fn(),
+              onRemove: vi.fn(),
+              onVerifyKey: vi.fn(),
+            }}
+          />
+        </TabTunnelProvider>
+      </TunnelProvider>
+    ))
+
+    expect(screen.getByTestId('worker-list-empty')).toHaveTextContent('Loading workers...')
+    expect(screen.queryByTestId('worker-empty-register')).not.toBeInTheDocument()
+
+    setLoaded(true)
+    expect(screen.getByTestId('worker-list-empty')).toHaveTextContent('No workers')
+    fireEvent.click(screen.getByTestId('worker-empty-register'))
+    fireEvent.click(screen.getByTestId('worker-empty-connect-ssh'))
+    expect(onRegisterWorker).toHaveBeenCalledOnce()
+    expect(onOpenConnect).toHaveBeenCalledOnce()
+    first.unmount()
+
+    // Desktop distributed starting state shows a spinner instead of "No workers".
+    vi.mocked(getCapabilities).mockReturnValueOnce({
+      mode: 'tauri-desktop-distributed',
+      tunnels: true,
+      localWorker: true,
+      appControl: true,
+      windowControl: true,
+      systemPermissions: true,
+      localSolo: false,
+    })
+    vi.mocked(platformBridge.localWorkerStatus).mockReturnValueOnce({
+      enabled: true,
+      state: 'starting',
+      workerId: '',
+      errorMessage: '',
+      resetEpoch: 1,
+    })
+
+    render(() => (
+      <TunnelProvider store={tunnelStore}>
+        <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+          <WorkerSectionContent
+            workers={[]}
+            workersLoaded={true}
+            workerInfo={() => null}
+            channelStatus={() => 'disconnected' as ChannelStatus}
+            onAddTunnel={vi.fn()}
+            onDeregister={vi.fn()}
+          />
+        </TabTunnelProvider>
+      </TunnelProvider>
+    ))
+    expect(screen.getByTestId('worker-list-local-starting')).toHaveTextContent('Starting local Worker...')
   })
 })

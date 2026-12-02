@@ -5,9 +5,11 @@ import { breakpoints } from '~/styles/tokens'
 // Keep the dialog wide enough for long registration commands and a single-row
 // footer (Connect over SSH / Send email / Cancel).
 export const dialog = style({
+  'width': 'min(600px, 92vw)',
   'minWidth': '560px',
   '@media': {
     [`(max-width: ${breakpoints.sm - 1}px)`]: {
+      width: 'auto',
       minWidth: 'unset',
     },
   },
@@ -110,6 +112,12 @@ export const connectSshLink = style({
 })
 
 export const emailButton = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+})
+
+export const continueSshButton = style({
   display: 'inline-flex',
   alignItems: 'center',
   gap: 'var(--space-2)',

@@ -4,9 +4,11 @@ import { controlReset, fieldTrigger } from '~/styles/shared.css'
 import { breakpoints } from '~/styles/tokens'
 
 export const dialog = style({
+  'width': 'min(560px, 92vw)',
   'minWidth': '560px',
   '@media': {
     [`(max-width: ${breakpoints.sm - 1}px)`]: {
+      width: 'auto',
       minWidth: 'unset',
     },
   },
@@ -177,27 +179,23 @@ export const alertRow = style({
   gap: 'var(--space-2)',
 })
 
-export const unavailableCallout = style({
-  display: 'flex',
-  flexDirection: 'column',
+export const footerLeft = style({
+  marginRight: 'auto',
+  display: 'inline-flex',
+  alignItems: 'center',
   gap: 'var(--space-2)',
-  padding: 'var(--space-3)',
-  borderRadius: 'var(--radius-medium)',
-  backgroundColor: 'var(--card)',
-  border: '1px solid var(--border)',
-  color: 'var(--foreground)',
-  fontSize: 'var(--text-7)',
 })
 
-export const commandSnippet = style({
-  margin: 0,
-  padding: 'var(--space-2) var(--space-3)',
-  borderRadius: 'var(--radius-medium)',
-  backgroundColor: 'var(--muted)',
-  color: 'var(--foreground)',
-  fontFamily: 'var(--font-mono)',
-  fontSize: 'var(--text-7)',
-  overflowX: 'auto',
+export const srOnly = style({
+  position: 'absolute',
+  width: '1px',
+  height: '1px',
+  padding: 0,
+  margin: '-1px',
+  overflow: 'hidden',
+  clip: 'rect(0, 0, 0, 0)',
+  whiteSpace: 'nowrap',
+  border: 0,
 })
 
 export const advancedToggle = style([

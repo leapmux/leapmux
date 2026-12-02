@@ -532,6 +532,7 @@ export function buildSectionDef(
           channelStatus={ctx.channelStatusFn}
           onAddTunnel={ctx.onAddTunnel}
           onDeregister={ctx.onDeregisterWorker}
+          onRegisterWorker={ctx.onRegisterWorker}
           sshHostActions={ctx.sshHostActions}
         />
       ),

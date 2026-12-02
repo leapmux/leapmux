@@ -5,6 +5,7 @@ import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
 import { expect } from '@playwright/test'
+import { TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED } from '~/generated/contracts/desktop'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { devServerTest } from './dev-server-fixtures'
@@ -17,6 +18,7 @@ import {
 } from './helpers/api'
 import { cleanupOnFailure, finishCleanup, withCleanup } from './helpers/cleanup'
 import { mintCLITokenForAdmin, runCLI, spawnCLILive } from './helpers/cli'
+import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
 import { spawnRegisteredWorker } from './helpers/nativeWorker'
 import { stopProcess } from './helpers/process'
 import { spawnTestProcess } from './helpers/processRegistry'
@@ -739,8 +741,12 @@ const zeroGatewayTest = devServerTest<ZeroGatewayHubHandle>(async (use) => {
 })
 
 zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
-  zeroGatewayTest('shows the unavailable callout when no SSH-capable Worker is online', async ({ page, server }) => {
+  zeroGatewayTest('shows tailored browser setup, swaps to Register worker, and shrinks New workspace when zero workers are online', async ({ page, server }) => {
     await openWorkersSidebar(page, server.adminToken)
+
+    // Empty Workers sidebar offers labeled dialog-opening actions.
+    await expect(page.locator('[data-testid="worker-empty-register"]:visible').first()).toBeVisible()
+    await expect(page.locator('[data-testid="worker-empty-connect-ssh"]:visible').first()).toBeVisible()
 
     await page.locator('[data-testid="sidebar-connect-ssh"]:visible').first().click()
     const dialog = page.getByTestId('ssh-host-dialog')
@@ -748,7 +754,165 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
 
     const unavailable = dialog.getByTestId('ssh-host-unavailable')
     await expect(unavailable).toBeVisible()
-    await expect(unavailable).toContainText('Run local Worker on this device')
+    await expect(unavailable).toContainText('Browsers cannot run ssh directly')
+    await expect(unavailable).toContainText('Register an SSH-capable Worker')
     await expect(dialog.getByTestId('ssh-host-save-connect')).toHaveCount(0)
+    await expect(dialog.getByTestId('ssh-cli-instructions')).toHaveCount(0)
+
+    // Expand CLI bridge disclosure and verify copyable auth + bridge commands.
+    await dialog.getByTestId('ssh-cli-disclosure').click()
+    await expect(dialog.getByTestId('ssh-cli-auth-command')).toContainText('leapmux auth login --hub')
+    await expect(dialog.getByTestId('ssh-cli-bridge-command')).toContainText('leapmux ssh bridge <host>')
+
+    // Clicking "Register a worker..." swaps cleanly to Register worker (single modal).
+    await dialog.getByTestId('worker-setup-register-worker').click()
+    await expect(dialog).toHaveCount(0)
+    const registerDialog = page.locator('dialog[aria-label="Register worker"]')
+    await expect(registerDialog).toBeVisible()
+    await expect(registerDialog.getByTestId('registration-command')).toBeVisible()
+    await expect(registerDialog.getByTestId('register-worker-connect-ssh')).toHaveCount(0)
+    await registerDialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(registerDialog).toHaveCount(0)
+
+    // New workspace dialog uses compact zero-Worker sizing instead of 80vh tall form.
+    await openNewWorkspaceDialog(page)
+    const workspaceDialog = page.locator('dialog[aria-label="New workspace"]')
+    await expect(workspaceDialog.getByTestId('worker-setup-panel')).toBeVisible()
+    await expect(workspaceDialog.getByRole('button', { name: 'Create' })).toHaveCount(0)
+    const wsBox = await workspaceDialog.boundingBox()
+    expect(wsBox).not.toBeNull()
+    expect(wsBox!.height).toBeLessThan(550)
+    expect(wsBox!.width).toBeLessThanOrEqual(600)
+  })
+
+  zeroGatewayTest('offers inline local Worker activation in Desktop Distributed mode across SSH, Register, and New workspace dialogs', async ({ page, server }) => {
+    await installDesktopBridgeMock(page)
+    await page.addInitScript(({ localWorkerEvent }) => {
+      const win = window as unknown as {
+        __TAURI_INVOKE__: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
+        __TAURI_INTERNALS__: { emitEvent: (event: string, payload: unknown) => void }
+        __desktopZeroWorkerHarness: { setEnabledCalls: boolean[] }
+      }
+      let status = {
+        enabled: false,
+        state: 'disabled',
+        workerId: '',
+        errorMessage: '',
+        resetEpoch: 1,
+      }
+      const harness = { setEnabledCalls: [] as boolean[] }
+      win.__desktopZeroWorkerHarness = harness
+
+      win.__TAURI_INVOKE__ = (cmd, args) => {
+        switch (cmd) {
+          case 'get_runtime_state':
+            return Promise.resolve({
+              shellMode: 'distributed',
+              connected: true,
+              hubUrl: window.location.origin,
+              localWorkerRunning: status.state === 'starting' || status.state === 'connected',
+              localWorkerId: status.workerId,
+              capabilities: {
+                mode: 'tauri-desktop-distributed',
+                tunnels: true,
+                localWorker: true,
+                appControl: true,
+                windowControl: true,
+                systemPermissions: true,
+                localSolo: false,
+              },
+            })
+          case 'get_startup_info':
+            return Promise.resolve({
+              config: {
+                mode: 'distributed',
+                hub_url: window.location.origin,
+                window_width: 1280,
+                window_height: 800,
+                window_mode: 'normal',
+              },
+              build_info: {
+                version: '0.0.0-e2e',
+                commit_hash: 'e2e',
+                commit_time: '2026-01-01T00:00:00Z',
+                build_time: '2026-01-01T00:00:00Z',
+                branch: 'main',
+              },
+              launch_visibility: 'normal',
+            })
+          case 'get_local_worker_status':
+          case 'reconcile_local_worker':
+            return Promise.resolve({ ...status })
+          case 'set_local_worker_enabled': {
+            const enabled = args?.enabled === true
+            harness.setEnabledCalls.push(enabled)
+            status = enabled
+              ? {
+                  enabled: true,
+                  state: 'starting',
+                  workerId: '',
+                  errorMessage: '',
+                  resetEpoch: 1,
+                }
+              : {
+                  enabled: false,
+                  state: 'disabled',
+                  workerId: '',
+                  errorMessage: '',
+                  resetEpoch: 1,
+                }
+            win.__TAURI_INTERNALS__.emitEvent(localWorkerEvent, { ...status })
+            return Promise.resolve({ ...status })
+          }
+          case 'check_full_disk_access':
+            return Promise.resolve(true)
+          case 'list_tunnels':
+            return Promise.resolve({ tunnels: [], channelEpoch: 'epoch-1' })
+          case 'list_external_apps':
+            return Promise.resolve([])
+          case 'reset_tunnels':
+          case 'set_desktop_behavior':
+          case 'save_window_geometry':
+            return Promise.resolve()
+          default:
+            return Promise.reject(new Error(`unhandled Tauri invoke: ${cmd}`))
+        }
+      }
+    }, { localWorkerEvent: TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED })
+
+    await openWorkersSidebar(page, server.adminToken)
+
+    // Register worker shows the Option 2A inline "Use this computer instead?" offer and keeps the SSH shortcut.
+    await page.locator('[data-testid="sidebar-register-worker"]:visible').first().click()
+    const registerDialog = page.locator('dialog[aria-label="Register worker"]')
+    await expect(registerDialog.getByTestId('register-worker-local-offer')).toContainText('Use this computer instead?')
+    await expect(registerDialog.getByTestId('register-worker-connect-ssh')).toBeVisible()
+
+    // Jump into Connect SSH host, inspect explicit consent card, and enable local Worker inline.
+    await registerDialog.getByTestId('register-worker-connect-ssh').click()
+    const sshDialog = page.getByTestId('ssh-host-dialog')
+    await expect(sshDialog).toBeVisible()
+    await expect(sshDialog.getByTestId('local-worker-consent-copy')).toContainText('~/.ssh/config')
+    await expect(sshDialog.getByTestId('ssh-host-open-desktop-settings')).toBeVisible()
+
+    await sshDialog.getByTestId('worker-setup-enable-local').click()
+    await expect(sshDialog.getByTestId('local-worker-setup-starting')).toContainText('Starting local Worker...')
+    const calls = await page.evaluate(() => (
+      window as unknown as { __desktopZeroWorkerHarness: { setEnabledCalls: boolean[] } }
+    ).__desktopZeroWorkerHarness.setEnabledCalls)
+    expect(calls).toEqual([true])
+    await sshDialog.getByRole('button', { name: 'Close', exact: true }).last().click()
+    await expect(sshDialog).toHaveCount(0)
+
+    // Empty Workers sidebar reflects the starting local Worker state.
+    await expect(page.locator('[data-testid="worker-list-local-starting"]:visible').first()).toContainText('Starting local Worker...')
+
+    // Compact New workspace dialog shows the same live local Worker progress without excessive vertical padding.
+    await openNewWorkspaceDialog(page)
+    const wsDialog = page.locator('dialog[aria-label="New workspace"]')
+    await expect(wsDialog.getByTestId('local-worker-setup-starting')).toContainText('Starting local Worker...')
+    const wsBox = await wsDialog.boundingBox()
+    expect(wsBox).not.toBeNull()
+    expect(wsBox!.height).toBeLessThan(550)
   })
 })

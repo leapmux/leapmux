@@ -9,8 +9,10 @@ import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import CircleCheck from 'lucide-solid/icons/circle-check'
 import RefreshCw from 'lucide-solid/icons/refresh-cw'
+import Settings from 'lucide-solid/icons/settings'
 import ShieldAlert from 'lucide-solid/icons/shield-exclamation-point'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import { getCapabilities, localWorkerId, platformBridge } from '~/api/platformBridge'
 import {
   connectSshHost,
   createSshHost,
@@ -27,6 +29,7 @@ import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { LabeledField } from '~/components/common/LabeledField'
 import { PillGroup } from '~/components/common/PillGroup'
 import { Spinner } from '~/components/common/Spinner'
+import { openPreferences } from '~/components/shell/UserMenuState'
 import {
   SshBinarySource,
   SshErrorCode,
@@ -48,6 +51,7 @@ import {
   sshHostDisplayName,
 } from './sshHostFormat'
 import { SshHostKeyDialog } from './SshHostKeyDialog'
+import { WorkerSetupPanel } from './WorkerSetupPanel'
 
 export interface SshHostDialogProps {
   existingHost?: ManagedSshHost
@@ -55,11 +59,16 @@ export interface SshHostDialogProps {
   gatewayWorkers?: readonly SshGatewayWorker[]
   /** Known Hub Workers for speculative registration-key minting and Hub online wait. */
   workers?: readonly Worker[]
+  /** Whether the Worker list has completed its initial load. Defaults to true when omitted. */
+  workersLoaded?: boolean
   /** Optional injectable Hub worker lookup for tests. Defaults to `workerClient.getWorker`. */
   getHubWorker?: (workerId: string, opts?: HubWorkerLookupOptions) => Promise<{ worker?: { online?: boolean } }>
   onClose: () => void
   onSaved?: (entry: ManagedSshHost) => void
   onConnected?: (entry: ManagedSshHost, workerId: string) => void
+  onRefreshWorkers?: () => Promise<void> | void
+  /** Swap from zero-gateway SSH setup to RegisterWorkerDialog (Option 1A). */
+  onRegisterWorker?: () => void
 }
 
 interface HostKeyPromptState {
@@ -137,19 +146,42 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
   const [selectedGatewayId, setSelectedGatewayId] = createSignal(
     initialEntry?.gatewayWorkerId ?? untrack(() => gatewayWorkers()[0]?.id ?? ''),
   )
+  const [awaitingLocalWorker, setAwaitingLocalWorker] = createSignal(false)
+  const [lostGatewayName, setLostGatewayName] = createSignal<string | null>(null)
+  const [gatewayAnnouncement, setGatewayAnnouncement] = createSignal('')
+  let targetInputRef: HTMLInputElement | undefined
+  let lastSelectedGatewayName = untrack(() => gatewayWorkers()[0]?.name ?? '')
 
-  // Lock the initial gateway once `gatewayWorkers()` first becomes non-empty in
-  // create mode so startup reordering (e.g. local Worker hydrating after a remote
-  // gateway) does not flip gateways mid-form or re-trigger config discovery.
+  // Clear awaitingLocalWorker if Desktop's local Worker errors or returns to
+  // disabled after leaving disabled (startup was requested while status was
+  // still disabled, so ignore the initial pre-RPC disabled snapshot).
+  let localWorkerLeftDisabled = false
   createEffect(() => {
-    if (isEdit())
+    if (!awaitingLocalWorker()) {
+      localWorkerLeftDisabled = false
       return
+    }
+    const st = platformBridge.localWorkerStatus()
+    if (!st)
+      return
+    if (st.state === 'starting' || st.state === 'connected' || st.state === 'reconnecting' || st.enabled) {
+      localWorkerLeftDisabled = true
+      return
+    }
+    if (st.state === 'error' || (localWorkerLeftDisabled && st.state === 'disabled' && !st.enabled))
+      setAwaitingLocalWorker(false)
+  })
+
+  const competingGateway = createMemo<SshGatewayWorker | null>(() => {
+    if (!awaitingLocalWorker())
+      return null
     const list = gatewayWorkers()
     if (list.length === 0)
-      return
-    const current = untrack(selectedGatewayId)
-    if (!current || !list.some(gw => gw.id === current))
-      setSelectedGatewayId(list[0]!.id)
+      return null
+    const localId = localWorkerId(getCapabilities())
+    if (list.some(gw => (localId && gw.id === localId) || gw.isLocal))
+      return null
+    return list[0] ?? null
   })
 
   const activeGateway = createMemo<SshGatewayWorker | undefined>(() => {
@@ -164,14 +196,33 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
       }
     }
     const list = gatewayWorkers()
-    if (list.length === 0)
+    if (list.length === 0 || awaitingLocalWorker())
       return undefined
     const chosen = selectedGatewayId()
-    return list.find(gw => gw.id === chosen) ?? list[0]
+    if (!chosen)
+      return undefined
+    return list.find(gw => gw.id === chosen)
   })
 
   const activeGatewayId = createMemo(() => activeGateway()?.id ?? '')
-  const hasAvailableGateway = () => isEdit() || gatewayWorkers().length > 0
+  const hasAvailableGateway = () => isEdit() || (gatewayWorkers().length > 0 && !awaitingLocalWorker())
+
+  let hadUnavailableState = !untrack(hasAvailableGateway)
+  createEffect(() => {
+    const available = hasAvailableGateway()
+    if (!available) {
+      hadUnavailableState = true
+      return
+    }
+    if (hadUnavailableState) {
+      hadUnavailableState = false
+      setGatewayAnnouncement('SSH gateway Worker is ready.')
+      queueMicrotask(() => {
+        if (!disposed)
+          targetInputRef?.focus()
+      })
+    }
+  })
 
   const [target, setTarget] = createSignal(initialCfg?.target ?? '')
   const [displayName, setDisplayName] = createSignal(initialCfg?.displayName ?? '')
@@ -217,6 +268,55 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
   const [keyPrompt, setKeyPrompt] = createSignal<HostKeyPromptState | null>(null)
   const [keyPromptBusy, setKeyPromptBusy] = createSignal(false)
   const [keyPromptError, setKeyPromptError] = createSignal<string | null>(null)
+
+  // Lock the initial gateway once `gatewayWorkers()` first becomes non-empty in
+  // create mode so startup reordering does not flip gateways mid-form. When
+  // waiting on Desktop's local Worker started from this dialog, keep waiting
+  // until the local Worker arrives (unless the user picks a competing gateway).
+  // When a selected gateway disappears mid-draft, require an explicit choice
+  // rather than silently switching to another machine's ~/.ssh/config.
+  createEffect(() => {
+    if (isEdit())
+      return
+    const list = gatewayWorkers()
+    if (list.length === 0)
+      return
+
+    if (awaitingLocalWorker()) {
+      const localId = localWorkerId(getCapabilities())
+      const localGw = list.find(gw => (localId && gw.id === localId) || gw.isLocal)
+      if (localGw) {
+        setSelectedGatewayId(localGw.id)
+        lastSelectedGatewayName = localGw.name
+        setAwaitingLocalWorker(false)
+        setLostGatewayName(null)
+        setFormError(null)
+      }
+      return
+    }
+
+    const current = untrack(selectedGatewayId)
+    if (current && list.some(gw => gw.id === current)) {
+      const match = list.find(gw => gw.id === current)
+      if (match)
+        lastSelectedGatewayName = match.name
+      return
+    }
+
+    if (current) {
+      const hasDraft = untrack(target).trim() !== '' || untrack(activeHostId) !== null
+      if (hasDraft) {
+        setSelectedGatewayId('')
+        setLostGatewayName(lastSelectedGatewayName || current)
+        return
+      }
+    }
+
+    if (untrack(lostGatewayName) === null) {
+      setSelectedGatewayId(list[0]!.id)
+      lastSelectedGatewayName = list[0]!.name
+    }
+  })
 
   function cancelPendingTest(updateSignals = true): void {
     testSeq++
@@ -688,19 +788,65 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
         data-testid="ssh-host-dialog"
         onClose={handleClose}
       >
+        <span class={styles.srOnly} role="status" aria-live="polite" data-testid="ssh-host-live-announcement">
+          {gatewayAnnouncement()}
+        </span>
         <Show
           when={hasAvailableGateway()}
           fallback={(
             <div class={styles.form}>
-              <div class={styles.unavailableCallout} data-testid="ssh-host-unavailable">
-                <strong>No SSH-capable Worker is online.</strong>
-                <span>
-                  In Desktop, enable &quot;Run local Worker on this device&quot; in Preferences &rarr; Desktop. Otherwise, start a Worker or bridge directly from the CLI:
-                </span>
-                <pre class={styles.commandSnippet}>leapmux daemon worker start</pre>
-                <pre class={styles.commandSnippet}>leapmux ssh bridge &lt;host&gt;</pre>
-              </div>
+              <Show when={formError()}>
+                {msg => <div class={errorText} role="alert" data-testid="ssh-host-form-error">{msg()}</div>}
+              </Show>
+              <WorkerSetupPanel
+                purpose="ssh"
+                workers={props.workers ?? []}
+                workersLoaded={props.workersLoaded ?? true}
+                gatewayWorkers={gatewayWorkers()}
+                awaitingLocalWorker={awaitingLocalWorker()}
+                competingGateway={competingGateway()}
+                onUseCompetingGateway={(gw) => {
+                  setAwaitingLocalWorker(false)
+                  setLostGatewayName(null)
+                  setSelectedGatewayId(gw.id)
+                  lastSelectedGatewayName = gw.name
+                  setFormError(null)
+                }}
+                onLocalWorkerEnableRequested={() => {
+                  localWorkerLeftDisabled = false
+                  setAwaitingLocalWorker(true)
+                  setFormError(null)
+                }}
+                onLocalWorkerEnableFailed={() => {
+                  setAwaitingLocalWorker(false)
+                }}
+                {...(props.onRefreshWorkers
+                  ? { onRefreshWorkers: props.onRefreshWorkers }
+                  : {})}
+                {...(props.onRegisterWorker
+                  ? { onRegisterWorker: props.onRegisterWorker }
+                  : {})}
+                onOpenDesktopSettings={() => {
+                  handleClose()
+                  openPreferences('desktop')
+                }}
+                testId="ssh-host-unavailable"
+              />
               <footer class={actionsFooter}>
+                <Show when={getCapabilities().localWorker}>
+                  <button
+                    type="button"
+                    class={`outline ${styles.footerLeft}`}
+                    data-testid="ssh-host-open-desktop-settings"
+                    onClick={() => {
+                      handleClose()
+                      openPreferences('desktop')
+                    }}
+                  >
+                    <Icon icon={Settings} size="xs" />
+                    <span>Desktop settings</span>
+                  </button>
+                </Show>
                 <button type="button" class="outline" onClick={handleClose}>
                   Close
                 </button>
@@ -709,7 +855,14 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
           )}
         >
           <form class={styles.form} onSubmit={handleSubmit}>
-            <Show when={!isEdit() && gatewayWorkers().length > 1}>
+            <Show when={lostGatewayName()}>
+              {name => (
+                <Alert variant="warning" data-testid="ssh-gateway-lost-warning">
+                  {`${name()} went offline. Select another gateway Worker below to continue.`}
+                </Alert>
+              )}
+            </Show>
+            <Show when={!isEdit() && (gatewayWorkers().length > 1 || lostGatewayName() !== null)}>
               <LabeledField label="Connect via Worker *">
                 <DropdownMenu
                   class={styles.gatewayMenu}
@@ -748,6 +901,8 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                             return
                           cancelPendingTest()
                           setSelectedGatewayId(gw.id)
+                          lastSelectedGatewayName = gw.name
+                          setLostGatewayName(null)
                           setTestResult(null)
                           setTestError(null)
                           setFormError(null)
@@ -850,6 +1005,9 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
               errorId="ssh-host-target-error"
             >
               <input
+                ref={(el) => {
+                  targetInputRef = el
+                }}
                 type="text"
                 aria-label="SSH host"
                 aria-invalid={targetError()
@@ -1041,7 +1199,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                 <button
                   type="button"
                   class="outline"
-                  disabled={testing() || saving() || isConnecting()}
+                  disabled={testing() || saving() || isConnecting() || !activeGatewayId()}
                   data-testid="ssh-host-test-button"
                   onClick={() => void runTest()}
                 >
@@ -1109,7 +1267,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
               <button
                 type="button"
                 class="outline"
-                disabled={saving() || isConnecting()}
+                disabled={saving() || isConnecting() || !activeGatewayId()}
                 data-testid="ssh-host-save"
                 onClick={() => void handleSave(false)}
               >
@@ -1117,7 +1275,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
               </button>
               <button
                 type="submit"
-                disabled={saving() || isConnecting()}
+                disabled={saving() || isConnecting() || !activeGatewayId()}
                 data-testid="ssh-host-save-connect"
               >
                 <Show when={saving() || isConnecting()}>

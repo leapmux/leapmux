@@ -81,6 +81,14 @@ const mockTunnelRows = vi.fn(() => [] as Array<{ keyMismatch?: object }>)
 const mockTunnelRefresh = vi.fn()
 const mockOnEvent = vi.fn()
 const mockListTunnels = vi.fn()
+const mockLocalWorkerState = vi.hoisted(() => ({
+  get: (): import('~/api/platformBridge').LocalWorkerStatus | null => null,
+  set: (_next: import('~/api/platformBridge').LocalWorkerStatus | null) => {},
+}))
+const [mockLocalWorkerStatus, setMockLocalWorkerStatus] = createSignal<import('~/api/platformBridge').LocalWorkerStatus | null>(null)
+mockLocalWorkerState.get = mockLocalWorkerStatus
+mockLocalWorkerState.set = setMockLocalWorkerStatus
+
 vi.mock('~/api/platformBridge', async (importOriginal) => {
   const actual = await importOriginal<typeof import('~/api/platformBridge')>()
   return {
@@ -88,6 +96,7 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
     isTunnelAvailable: () => true,
     platformBridge: {
       ...actual.platformBridge,
+      localWorkerStatus: () => mockLocalWorkerState.get(),
       onEvent: (...a: unknown[]) => mockOnEvent(...a),
       listTunnels: (...a: unknown[]) => mockListTunnels(...a),
     },
@@ -1082,6 +1091,80 @@ describe('useWorkerSection', () => {
       )
 
       sshHostsStore.reset()
+      dispose()
+    })
+  })
+
+  it('coalesces overlapping refetchWorkers calls and resolves awaiters after the trailing fetch finishes', async () => {
+    const first = deferred<{ workers: Array<ReturnType<typeof create<typeof WorkerSchema>>> }>()
+    const second = deferred<{ workers: Array<ReturnType<typeof create<typeof WorkerSchema>>> }>()
+    mockListWorkers
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+
+    await createRoot(async (dispose) => {
+      const s = mount(() => 'u1')
+      // Mount schedules the initial fetch via createEffect.
+      await Promise.resolve()
+      expect(mockListWorkers).toHaveBeenCalledTimes(1)
+      expect(s.workersLoaded()).toBe(false)
+
+      // Two overlapping refetch callers share one trailing fetch.
+      let awaited1 = false
+      let awaited2 = false
+      const p1 = s.refetchWorkers().then(() => {
+        awaited1 = true
+      })
+      const p2 = s.refetchWorkers().then(() => {
+        awaited2 = true
+      })
+
+      first.resolve({ workers: [] })
+      await flush()
+      expect(mockListWorkers).toHaveBeenCalledTimes(2)
+      expect(awaited1).toBe(false)
+      expect(awaited2).toBe(false)
+
+      second.resolve({
+        workers: [
+          create(WorkerSchema, { id: 'w-new', online: true }),
+        ],
+      })
+      await Promise.all([p1, p2])
+      expect(awaited1).toBe(true)
+      expect(awaited2).toBe(true)
+      expect(s.workersLoaded()).toBe(true)
+      expect(s.workers().map(w => w.id)).toEqual(['w-new'])
+      dispose()
+    })
+  })
+
+  it('refetches workers and hydrates info when desktop local worker reports connected', async () => {
+    mockListWorkers.mockResolvedValue({ workers: [] })
+    setMockLocalWorkerStatus(null)
+
+    await createRoot(async (dispose) => {
+      mount(() => 'u1')
+      await flush()
+      expect(mockListWorkers).toHaveBeenCalledTimes(1)
+
+      mockListWorkers.mockResolvedValueOnce({
+        workers: [
+          create(WorkerSchema, { id: 'w-local', online: true }),
+        ],
+      })
+      setMockLocalWorkerStatus({
+        enabled: true,
+        state: 'connected',
+        workerId: 'w-local',
+        errorMessage: '',
+        resetEpoch: 1,
+      })
+      await flush()
+      expect(mockListWorkers).toHaveBeenCalledTimes(2)
+      expect(mockFetchWorkerInfo).toHaveBeenCalledWith('w-local')
+
+      setMockLocalWorkerStatus(null)
       dispose()
     })
   })

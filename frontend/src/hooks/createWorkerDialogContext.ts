@@ -1,6 +1,7 @@
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import { equals } from '@bufbuild/protobuf'
-import { createMemo, createSignal, getOwner, onCleanup, onMount } from 'solid-js'
+import { createEffect, createMemo, createSignal, getOwner, onCleanup, onMount, untrack } from 'solid-js'
+import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { useWorkerHomeDir } from '~/hooks/useWorkerHomeDir'
 import { formatErrorMessage } from '~/lib/errors'
@@ -56,6 +57,10 @@ export interface WorkerDialogContextOptions {
  * owns its own loading state and the spinner UX lives with the caller.
  */
 export function createWorkerDialogContext(options: WorkerDialogContextOptions = {}) {
+  const locked = options.singleWorkerId !== undefined
+  const registry = useWorkerRegistry()
+  const useRegistry = !locked && registry !== undefined
+
   // Workers come back as freshly-deserialized proto objects on every
   // listWorkers() call, even when nothing has changed. Stabilize the
   // object identity by id so the dialog's <For> doesn't unmount and
@@ -66,8 +71,20 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
     keyOf: w => w.id,
     equals: (cached, fresh) => equals(WorkerSchema, cached, fresh),
   })
-  const [allWorkers, setAllWorkers] = createSignal<Worker[]>([])
-  const [workers, setWorkers] = createSignal<Worker[]>([])
+  const [localAllWorkers, setLocalAllWorkers] = createSignal<Worker[]>([])
+  const [localWorkers, setLocalWorkers] = createSignal<Worker[]>([])
+  const [localLoaded, setLocalLoaded] = createSignal(locked)
+
+  const allWorkers = useRegistry
+    ? registry.workers
+    : localAllWorkers
+  const workers = useRegistry
+    ? createMemo(() => registry.workers().filter(b => b.online))
+    : localWorkers
+  const workersLoaded = useRegistry
+    ? registry.loaded
+    : localLoaded
+
   // singleWorkerId seeds workerId synchronously so dialogs locked to a
   // worker render against it from the first paint — no flash of empty
   // state while listWorkers would have been resolving.
@@ -106,18 +123,55 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
     })
   }
 
-  // Generation counter for fetchWorkers concurrency. The onMount fetch
-  // and refreshWorkers can overlap (refresh button enabled before
-  // refreshWorkers' setWorkersRefreshing fires, hotkey-driven refresh,
-  // re-mount races), and listWorkers has no AbortController plumbing.
-  // Without the counter, the LATER-resolving promise's setWorkers wins
-  // regardless of which call started later — a 10s-stalled mount fetch
-  // returning AFTER a fresh refresh would silently clobber the fresh
-  // list. Bump the gen on every call; only the latest generation is
-  // allowed to commit writes.
+  function applyAutoSelect(online: readonly Worker[]): void {
+    if (online.length === 0 || untrack(workerId))
+      return
+    // Prefer the caller's preselected worker when it's online; fall
+    // back to the first online worker otherwise.
+    const preferred = options.preselectedWorkerId
+      ? online.find(b => b.id === options.preselectedWorkerId)
+      : undefined
+    const chosen = preferred ?? online[0]
+    if (chosen !== undefined)
+      setWorkerId(chosen.id)
+    // The worker and the directory are ONE choice. A caller that gives both
+    // means "this directory ON THAT MACHINE"; when the machine turns out to
+    // be offline and another is substituted, the directory does not carry
+    // over -- an absolute path is a different place on a different machine,
+    // and the worse case is that it EXISTS there and is the wrong tree.
+    // Clearing it makes the dialog ask, which is the honest question.
+    if (options.preselectedWorkerId && !preferred && options.defaultWorkingDir)
+      setWorkingDir('')
+  }
+
+  if (useRegistry) {
+    createEffect(() => {
+      applyAutoSelect(workers())
+    })
+    let lastReportedError: string | null = null
+    createEffect(() => {
+      const err = registry.error()
+      if (err && err !== lastReportedError) {
+        lastReportedError = err
+        options.onError?.(err)
+      }
+      else if (!err) {
+        lastReportedError = null
+      }
+    })
+  }
+
+  // Generation counter for standalone fetchWorkers concurrency. The onMount
+  // fetch and refreshWorkers can overlap, and listWorkers has no
+  // AbortController plumbing. Bump the gen on every call; only the latest
+  // generation is allowed to commit writes.
   let fetchGen = 0
 
   const fetchWorkers = async () => {
+    if (useRegistry) {
+      await registry.refetch()
+      return workers().length > 0
+    }
     const gen = ++fetchGen
     try {
       const fetched = await listAllWorkers()
@@ -125,32 +179,16 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
         return false
       const all = workerIdentity.stabilize(fetched)
       const online = all.filter(b => b.online)
-      setAllWorkers(all)
-      setWorkers(online)
-      if (online.length > 0 && !workerId()) {
-        // Prefer the caller's preselected worker when it's online; fall
-        // back to the first online worker otherwise.
-        const preferred = options.preselectedWorkerId
-          ? online.find(b => b.id === options.preselectedWorkerId)
-          : undefined
-        // `online.length > 0` above guarantees this fallback exists.
-        const chosen = preferred ?? online[0]
-        if (chosen !== undefined)
-          setWorkerId(chosen.id)
-        // The worker and the directory are ONE choice. A caller that gives both
-        // means "this directory ON THAT MACHINE"; when the machine turns out to
-        // be offline and another is substituted, the directory does not carry
-        // over -- an absolute path is a different place on a different machine,
-        // and the worse case is that it EXISTS there and is the wrong tree.
-        // Clearing it makes the dialog ask, which is the honest question.
-        if (options.preselectedWorkerId && !preferred && options.defaultWorkingDir)
-          setWorkingDir('')
-      }
+      setLocalAllWorkers(all)
+      setLocalWorkers(online)
+      setLocalLoaded(true)
+      applyAutoSelect(online)
       return online.length > 0
     }
     catch (e) {
       if (disposed || gen !== fetchGen)
         return false
+      setLocalLoaded(true)
       options.onError?.(formatErrorMessage(e, 'Failed to load workers'))
       return false
     }
@@ -188,24 +226,18 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
     }
   }
 
-  // Locked-dialog detection: use `!== undefined` rather than a falsy
-  // check so an empty string (`singleWorkerId: ''`) still activates the
-  // lock. The setter wrap above already uses `!== undefined` and would
-  // throw on any non-empty id when locked to ''. If the truthy-check
-  // path leaked through, fetchWorkers would run AND then attempt to
-  // setWorkerId(online[0].id), which the throwing setter rejects —
-  // crashing the dialog at mount with no actionable diagnostic. The
-  // defensive parity makes the lock semantics unambiguous: "if the
-  // caller supplied a value, even '', they meant lock."
-  const locked = options.singleWorkerId !== undefined
-
-  // Fetch on mount only. When the dialog is locked to a single worker
-  // we skip the fleet listing entirely (no `listWorkers` round trip, no
-  // dropdown to populate); the createEffect above still fetches that
-  // worker's system info via the seeded `workerId`.
+  // Fetch on mount only when running standalone outside WorkerRegistryProvider.
+  // Inside AppShell, the shared registry already keeps the list live through
+  // `workersChanged` events and only needs a refresh if not yet loaded.
   onMount(async () => {
-    if (!locked)
-      await fetchWorkers()
+    if (locked)
+      return
+    if (useRegistry) {
+      if (!registry.loaded())
+        await registry.refetch()
+      return
+    }
+    await fetchWorkers()
   })
 
   const refreshWorkers = async () => {
@@ -251,6 +283,7 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
     setWorkerId,
     workers,
     allWorkers,
+    workersLoaded,
     workersRefreshing,
     refreshWorkers,
     prefetchOnlineWorkerInfos,

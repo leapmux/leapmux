@@ -1,8 +1,11 @@
+import type { WorkerRegistry } from '~/context/WorkerRegistryContext'
+import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import { create } from '@bufbuild/protobuf'
 import { timestampFromMs } from '@bufbuild/protobuf/wkt'
-import { createRoot } from 'solid-js'
+import { createComponent, createRoot, createSignal } from 'solid-js'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerClient } from '~/api/clients'
+import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { createWorkerDialogContext } from '~/hooks/createWorkerDialogContext'
 import { settle } from '~/test-support/async'
@@ -836,6 +839,48 @@ describe('createWorkerDialogContext getHomeDir accessor', () => {
       await settle()
       expect(state.workers().map(w => w.id)).toEqual(['w-online'])
       expect(state.allWorkers().map(w => w.id)).toEqual(['w-online', 'w-offline'])
+      dispose()
+    })
+  })
+
+  it('tracks live updates from WorkerRegistryProvider without standalone listWorkers calls', async () => {
+    const [workers, setWorkers] = createSignal<Worker[]>([])
+    const [loaded] = createSignal(true)
+    const refetch = vi.fn().mockResolvedValue(undefined)
+    const registry: WorkerRegistry = {
+      workers,
+      sshGatewayWorkers: () => [],
+      loaded,
+      error: () => null,
+      refetch,
+      openRegisterWorker: vi.fn(),
+      openConnectSsh: vi.fn(),
+    }
+
+    let state!: ReturnType<typeof createWorkerDialogContext>
+    await createRoot(async (dispose) => {
+      createComponent(WorkerRegistryProvider, {
+        registry,
+        get children() {
+          state = createWorkerDialogContext()
+          return null
+        },
+      })
+      await settle()
+      expect(workerClient.listWorkers).not.toHaveBeenCalled()
+      expect(state.workersLoaded()).toBe(true)
+      expect(state.workers()).toEqual([])
+      expect(state.workerId()).toBe('')
+
+      setWorkers([
+        create(WorkerSchema, { id: 'w-live', online: true }),
+      ])
+      await settle()
+      expect(state.workers().map(w => w.id)).toEqual(['w-live'])
+      expect(state.workerId()).toBe('w-live')
+
+      await state.refreshWorkers()
+      expect(refetch).toHaveBeenCalledOnce()
       dispose()
     })
   })

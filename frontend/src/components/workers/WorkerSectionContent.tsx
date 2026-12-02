@@ -11,10 +11,14 @@ import type { ChannelStatus } from '~/stores/workerChannelStatus.store'
 import ArrowBigRightDash from 'lucide-solid/icons/arrow-big-right-dash'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import ChevronsLeftRightEllipsis from 'lucide-solid/icons/chevrons-left-right-ellipsis'
+import Plus from 'lucide-solid/icons/plus'
+import Terminal from 'lucide-solid/icons/terminal'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import { getCapabilities, platformBridge } from '~/api/platformBridge'
 import { ClippedText } from '~/components/common/ClippedText'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
+import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
 import { StatusDot } from '~/components/common/StatusDot'
 import * as shared from '~/components/tree/sharedTree.css'
@@ -23,6 +27,7 @@ import * as listStyles from '~/components/workspace/workspaceList.css'
 import { useAuth } from '~/context/AuthContext'
 import { useTabTunnels } from '~/context/TabTunnelContext'
 import { useTunnel } from '~/context/TunnelContext'
+import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
 import { SshErrorCode, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { createTrustScopedConfirm } from '~/hooks/createTrustScopedConfirm'
 import { createTrustScopeGuard } from '~/hooks/createTrustScopeGuard'
@@ -51,11 +56,13 @@ import * as styles from './workerSection.css'
 
 export interface WorkerSectionContentProps {
   workers: Worker[]
+  workersLoaded?: boolean
   sshHosts?: ManagedSshHost[]
   workerInfo: (id: string) => WorkerInfo | null
   channelStatus: (id: string) => ChannelStatus
   onAddTunnel: (target: AddTunnelTarget) => void
   onDeregister: (worker: Worker) => void
+  onRegisterWorker?: () => void
   sshHostActions?: SshHostActions | undefined
 }
 
@@ -149,6 +156,17 @@ function replacementConfig(worker: Worker, stopped: TunnelInfo): TunnelConfig {
 
 export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props) => {
   const auth = useAuth()
+  const registry = useWorkerRegistry()
+  const isWorkersLoaded = () => props.workersLoaded ?? registry?.loaded() ?? true
+  // Only shown when the section itself has no rows yet: while Desktop's local
+  // Worker is starting (or connected and awaiting the first Hub list update),
+  // show a compact progress line instead of "No workers".
+  const localWorkerStarting = () => {
+    if (!getCapabilities().localWorker)
+      return false
+    const st = platformBridge.localWorkerStatus()
+    return st?.state === 'starting' || st?.state === 'connected'
+  }
   // The desktop tunnels. The shell mounts this store in the browser too, where
   // it lists no tunnel.
   const tunnel = useTunnel()
@@ -353,7 +371,55 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
     <div class={styles.workerItems} data-testid="worker-list">
       <Show
         when={props.workers.length > 0 || unlinkedSshHosts().length > 0}
-        fallback={<div class={listStyles.emptySection}>No workers</div>}
+        fallback={(
+          <Show
+            when={!localWorkerStarting()}
+            fallback={(
+              <div class={styles.emptyStarting} role="status" data-testid="worker-list-local-starting">
+                <Spinner size="xs" />
+                <span>Starting local Worker...</span>
+              </div>
+            )}
+          >
+            <div class={styles.emptyWrap} data-testid="worker-list-empty">
+              <div class={styles.emptyLabel}>
+                {isWorkersLoaded()
+                  ? 'No workers'
+                  : 'Loading workers...'}
+              </div>
+              <Show when={isWorkersLoaded() && (props.onRegisterWorker || props.sshHostActions)}>
+                <div class={styles.emptyActions}>
+                  <Show when={props.onRegisterWorker}>
+                    {onRegister => (
+                      <button
+                        type="button"
+                        class={`outline ${styles.emptyActionButton}`}
+                        data-testid="worker-empty-register"
+                        onClick={() => onRegister()()}
+                      >
+                        <Icon icon={Plus} size="xs" />
+                        <span>Register worker</span>
+                      </button>
+                    )}
+                  </Show>
+                  <Show when={props.sshHostActions}>
+                    {actions => (
+                      <button
+                        type="button"
+                        class={`outline ${styles.emptyActionButton}`}
+                        data-testid="worker-empty-connect-ssh"
+                        onClick={() => actions().onOpenConnect()}
+                      >
+                        <Icon icon={Terminal} size="xs" />
+                        <span>Connect SSH</span>
+                      </button>
+                    )}
+                  </Show>
+                </div>
+              </Show>
+            </div>
+          </Show>
+        )}
       >
         <For each={props.workers}>
           {(worker) => {

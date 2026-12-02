@@ -1,13 +1,17 @@
 import type { Component } from 'solid-js'
 import type { ShellKind } from './workerRegistrationCommands'
 import type { PillOptions } from '~/components/common/pillOptions'
+import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
+import type { SshGatewayWorker } from '~/lib/sshGateways'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
+import ArrowRight from 'lucide-solid/icons/arrow-right'
 import Check from 'lucide-solid/icons/check'
 import Copy from 'lucide-solid/icons/copy'
 import Mail from 'lucide-solid/icons/mail'
 import Terminal from 'lucide-solid/icons/terminal'
-import { createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { createMemo, createSignal, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { workerClient } from '~/api/clients'
+import { getCapabilities } from '~/api/platformBridge'
 import { Dialog } from '~/components/common/Dialog'
 import { Icon } from '~/components/common/Icon'
 import { PillGroup } from '~/components/common/PillGroup'
@@ -16,9 +20,13 @@ import { useAuth } from '~/context/AuthContext'
 import { useCopyButton } from '~/hooks/useCopyButton'
 import { hubOrigin } from '~/lib/hubSite'
 import { getWorkerHubUrl, isEmailEnabled, isSoloMode } from '~/lib/systemInfo'
+import { currentWorkerTrustScope } from '~/lib/workerTrustScope'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './RegisterWorkerDialog.css'
 import { workerRegistrationCommands } from './workerRegistrationCommands'
+import { LocalWorkerOffer } from './WorkerSetupPanel'
+import { onlineBanner } from './WorkerSetupPanel.css'
 
 const shellOptions: PillOptions<ShellKind> = [
   { key: 'posix', label: 'POSIX' },
@@ -28,6 +36,17 @@ const shellOptions: PillOptions<ShellKind> = [
 interface RegisterWorkerDialogProps {
   onClose: () => void
   onConnectSsh?: () => void
+  /** Live worker list so the dialog can announce newly registered Workers. */
+  workers?: readonly Worker[]
+  /** Live online SSH-capable gateway Workers for the return-to-SSH handoff. */
+  sshGatewayWorkers?: readonly SshGatewayWorker[]
+  /**
+   * True when opened from zero-gateway `SshHostDialog`. Surfaces an explicit
+   * "Continue to SSH" button once an SSH-capable gateway Worker comes online.
+   */
+  returnToSsh?: boolean
+  /** Invoked when the user clicks "Continue to SSH" after a gateway comes online. */
+  onContinueToSsh?: () => void
 }
 
 // Cadence (frontend, ms): how often this dialog checks whether the key is
@@ -47,6 +66,27 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
   const [emailSent, setEmailSent] = createSignal(false)
 
   const [shell, setShell] = createSignal<ShellKind>('posix')
+
+  // Capture existing worker IDs once at mount so we announce newly registered
+  // Workers coming online without falsely firing for pre-existing reconnects.
+  const initialWorkerIds = new Set(untrack(() => (props.workers ?? []).map(w => w.id)))
+  const readySshGateway = createMemo(() => props.sshGatewayWorkers?.[0] ?? null)
+  const showSshReady = createMemo(() => Boolean(props.returnToSsh && readySshGateway()))
+  const newlyOnlineWorker = createMemo(() => (props.workers ?? []).find(w => w.online && !initialWorkerIds.has(w.id)) ?? null)
+  const arrivalMessage = createMemo<string | null>(() => {
+    const gw = readySshGateway()
+    if (props.returnToSsh && gw)
+      return `${gw.name} is online and ready for SSH.`
+    const added = newlyOnlineWorker()
+    if (added) {
+      const name = workerInfoStore.workerInfo(added.id)?.name
+      return name
+        ? `${name} is online.`
+        : 'A new Worker is online.'
+    }
+    return null
+  })
+  const trustScope = () => auth.workerTrustScope?.() ?? currentWorkerTrustScope()
 
   const commands = createMemo(() => {
     const k = registrationKey()
@@ -172,6 +212,19 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
   return (
     <Dialog title="Register worker" class={styles.dialog} onClose={props.onClose}>
       <section class={styles.body}>
+        <Show when={arrivalMessage()}>
+          {msg => (
+            <div class={onlineBanner} role="status" data-testid="register-worker-online-banner">
+              <Icon icon={Check} size="xs" />
+              <span>{msg()}</span>
+            </div>
+          )}
+        </Show>
+
+        <Show when={!props.returnToSsh}>
+          <LocalWorkerOffer scope={trustScope} />
+        </Show>
+
         <div class={styles.intro}>
           <p class={styles.lead}>
             Run the command below on the machine where the worker should run.
@@ -265,6 +318,12 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
           </Show>
         </Show>
 
+        <Show when={!props.onConnectSsh && !props.returnToSsh && !getCapabilities().localWorker && !isSoloMode() && (props.sshGatewayWorkers?.length ?? 0) === 0}>
+          <p class={styles.hint} data-testid="register-worker-ssh-hint">
+            Once a worker is online, you can also connect remote machines over SSH.
+          </p>
+        </Show>
+
         <Show when={emailSent()}>
           <p class={styles.emailSentNotice} data-testid="email-registration-sent" role="status">
             <Icon icon={Check} size="xs" />
@@ -330,7 +389,23 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
           </Show>
         </Show>
 
-        <button type="button" class="outline" onClick={() => props.onClose()}>Cancel</button>
+        <button type="button" class="outline" onClick={() => props.onClose()}>
+          {arrivalMessage()
+            ? 'Close'
+            : 'Cancel'}
+        </button>
+
+        <Show when={showSshReady() && props.onContinueToSsh}>
+          <button
+            type="button"
+            class={styles.continueSshButton}
+            data-testid="register-worker-continue-ssh"
+            onClick={() => props.onContinueToSsh?.()}
+          >
+            <span>Continue to SSH</span>
+            <Icon icon={ArrowRight} size="xs" />
+          </button>
+        </Show>
       </footer>
     </Dialog>
   )

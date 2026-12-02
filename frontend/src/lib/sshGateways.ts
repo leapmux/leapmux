@@ -136,3 +136,80 @@ export function buildSshHostByWorkerId(hosts: readonly ManagedSshHost[]): Map<st
   }
   return byWorker
 }
+
+export type WorkerSetupPurpose = 'ssh' | 'workspace'
+
+export type WorkerSetupRegisterVariant = 'no-workers' | 'all-offline' | 'ssh-disabled'
+
+export type WorkerSetupState
+  = | { kind: 'loading' }
+    | { kind: 'ready' }
+    | { kind: 'local-worker', variant: WorkerSetupRegisterVariant, offlineWorkerNames: string[] }
+    | { kind: 'bundled-offline' }
+    | { kind: 'register', variant: WorkerSetupRegisterVariant, offlineWorkerNames: string[] }
+
+export interface DeriveWorkerSetupStateInput {
+  purpose: WorkerSetupPurpose
+  workers: readonly Worker[]
+  workersLoaded: boolean
+  gatewayWorkers: readonly SshGatewayWorker[]
+  workerInfo: (id: string) => WorkerInfo | null
+  /** True while an on-demand `fetchWorkerInfo` probe is still pending for an online Worker. */
+  hydratingWorkerInfo?: boolean
+  /** True while Desktop's local Worker was started from this dialog and has not come online yet. */
+  awaitingLocalWorker?: boolean
+  capabilities: { localWorker: boolean, localSolo: boolean }
+  soloMode: boolean
+}
+
+/**
+ * Pure zero-Worker / zero-gateway state derivation shared by `SshHostDialog`
+ * and the New workspace / agent / terminal dialogs.
+ */
+export function deriveWorkerSetupState(input: DeriveWorkerSetupStateInput): WorkerSetupState {
+  if (input.awaitingLocalWorker && input.capabilities.localWorker)
+    return { kind: 'local-worker', variant: 'no-workers', offlineWorkerNames: [] }
+
+  const onlineWorkers = input.workers.filter(w => w.online)
+  const ready = input.purpose === 'ssh'
+    ? input.gatewayWorkers.length > 0
+    : onlineWorkers.length > 0
+  if (ready)
+    return { kind: 'ready' }
+
+  if (!input.workersLoaded)
+    return { kind: 'loading' }
+
+  // For SSH, an online Worker whose info has not settled yet may turn out to
+  // be SSH-capable; stay in loading until the caller's info probes resolve.
+  if (input.purpose === 'ssh' && onlineWorkers.length > 0) {
+    if (input.hydratingWorkerInfo)
+      return { kind: 'loading' }
+  }
+
+  let variant: WorkerSetupRegisterVariant
+  if (onlineWorkers.length > 0)
+    variant = 'ssh-disabled'
+  else if (input.workers.length > 0)
+    variant = 'all-offline'
+  else
+    variant = 'no-workers'
+
+  const offlineWorkerNames: string[] = []
+  if (variant === 'all-offline') {
+    for (const w of input.workers) {
+      const info = input.workerInfo(w.id)
+      if (input.purpose === 'ssh' && info?.sshHostsEnabled === false)
+        continue
+      const name = info?.name?.trim()
+      if (name)
+        offlineWorkerNames.push(name)
+    }
+  }
+
+  if (input.capabilities.localWorker)
+    return { kind: 'local-worker', variant, offlineWorkerNames }
+  if (input.soloMode || input.capabilities.localSolo)
+    return { kind: 'bundled-offline' }
+  return { kind: 'register', variant, offlineWorkerNames }
+}

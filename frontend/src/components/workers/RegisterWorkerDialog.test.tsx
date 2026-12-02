@@ -1,9 +1,16 @@
 /// <reference types="vitest/globals" />
 import type { Timestamp } from '@bufbuild/protobuf/wkt'
+import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
+import type { SshGatewayWorker } from '~/lib/sshGateways'
+import { create } from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as platformBridgeModule from '~/api/platformBridge'
+import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import { deferred } from '~/test-support/async'
 
 import { RegisterWorkerDialog } from './RegisterWorkerDialog'
@@ -416,5 +423,126 @@ describe('RegisterWorkerDialog', () => {
     renderDialog()
     await screen.findByTestId('registration-command')
     expect(screen.queryByTestId('register-worker-connect-ssh')).not.toBeInTheDocument()
+    expect(screen.getByTestId('register-worker-ssh-hint')).toHaveTextContent('Once a worker is online, you can also connect remote machines over SSH.')
+  })
+
+  it('shows the inline local-worker offer on desktop distributed unless opened from returnToSsh', async () => {
+    const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue({
+      mode: 'tauri-desktop-distributed',
+      tunnels: true,
+      localWorker: true,
+      appControl: true,
+      windowControl: true,
+      systemPermissions: true,
+      localSolo: false,
+    })
+    const statusSpy = vi.spyOn(platformBridgeModule.platformBridge, 'localWorkerStatus').mockReturnValue({
+      enabled: false,
+      state: 'disabled',
+      workerId: '',
+      errorMessage: '',
+      resetEpoch: 1,
+    })
+    const getStatusSpy = vi.spyOn(platformBridgeModule.platformBridge, 'getLocalWorkerStatus').mockResolvedValue({
+      enabled: false,
+      state: 'disabled',
+      workerId: '',
+      errorMessage: '',
+      resetEpoch: 1,
+    })
+
+    try {
+      const normal = render(() => <RegisterWorkerDialog onClose={vi.fn()} />)
+      expect(await screen.findByTestId('register-worker-local-offer')).toHaveTextContent('Use this computer instead?')
+      normal.unmount()
+
+      render(() => <RegisterWorkerDialog returnToSsh={true} onClose={vi.fn()} />)
+      await screen.findByTestId('registration-command')
+      expect(screen.queryByTestId('register-worker-local-offer')).not.toBeInTheDocument()
+    }
+    finally {
+      capsSpy.mockRestore()
+      statusSpy.mockRestore()
+      getStatusSpy.mockRestore()
+    }
+  })
+
+  it('shows a non-dismissing ssh-ready banner and Continue to SSH button when opened from SshHostDialog', async () => {
+    const onClose = vi.fn()
+    const onContinueToSsh = vi.fn()
+    const [gateways, setGateways] = createSignal<SshGatewayWorker[]>([])
+
+    render(() => (
+      <RegisterWorkerDialog
+        workers={[]}
+        sshGatewayWorkers={gateways()}
+        returnToSsh={true}
+        onContinueToSsh={onContinueToSsh}
+        onClose={onClose}
+      />
+    ))
+
+    await screen.findByTestId('registration-command')
+    expect(screen.queryByTestId('register-worker-online-banner')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('register-worker-continue-ssh')).not.toBeInTheDocument()
+
+    setGateways([
+      { id: 'gw-1', name: 'build-box' },
+    ])
+
+    expect(await screen.findByTestId('register-worker-online-banner')).toHaveTextContent('build-box is online and ready for SSH.')
+    expect(onClose).not.toHaveBeenCalled()
+    expect(mockRevoke).not.toHaveBeenCalled()
+
+    const continueBtn = screen.getByTestId('register-worker-continue-ssh')
+    expect(continueBtn).toHaveTextContent('Continue to SSH')
+    fireEvent.click(continueBtn)
+    expect(onContinueToSsh).toHaveBeenCalledOnce()
+  })
+
+  it('announces a newly registered online worker without auto-closing and ignores pre-existing reconnects', async () => {
+    const onClose = vi.fn()
+    const existingOffline = create(WorkerSchema, { id: 'w-old', online: false })
+    const [workers, setWorkers] = createSignal<Worker[]>([existingOffline])
+    const infoSpy = vi.spyOn(workerInfoStore, 'workerInfo').mockImplementation(id => (id === 'w-new'
+      ? {
+          name: 'gpu-node',
+          os: 'linux',
+          arch: 'amd64',
+          homeDir: '/home/dev',
+          version: '0.5.0',
+          commitHash: '',
+          buildTime: '',
+          updatedAt: 0,
+        }
+      : null))
+
+    try {
+      render(() => (
+        <RegisterWorkerDialog
+          workers={workers()}
+          sshGatewayWorkers={[]}
+          onClose={onClose}
+        />
+      ))
+      await screen.findByTestId('registration-command')
+
+      // Pre-existing offline worker reconnecting must not trigger the new-worker banner.
+      setWorkers([
+        create(WorkerSchema, { id: 'w-old', online: true }),
+      ])
+      expect(screen.queryByTestId('register-worker-online-banner')).not.toBeInTheDocument()
+
+      // Brand-new worker ID coming online surfaces a non-dismissing banner.
+      setWorkers([
+        create(WorkerSchema, { id: 'w-old', online: true }),
+        create(WorkerSchema, { id: 'w-new', online: true }),
+      ])
+      expect(await screen.findByTestId('register-worker-online-banner')).toHaveTextContent('gpu-node is online.')
+      expect(onClose).not.toHaveBeenCalled()
+    }
+    finally {
+      infoSpy.mockRestore()
+    }
   })
 })

@@ -22,6 +22,8 @@ export interface WorkerDialogShellProps {
    * NewTerminal / NewWorkspace) get the full size with no extra prop.
    */
   compact?: boolean
+  /** Optional extra CSS class forwarded to the underlying `Dialog`. */
+  class?: string
   children: JSX.Element
   /**
    * Action shape. Pass a {@link DialogFormFooter} for the standard
@@ -67,6 +69,9 @@ export const WorkerDialogShell: Component<WorkerDialogShellProps> = (props) => {
       tall={!props.compact}
       wide={!props.compact}
       busy={props.submitting}
+      {...(props.class !== undefined
+        ? { class: props.class }
+        : {})}
       onClose={() => props.onClose()}
     >
       <Show when={props.onSubmit} fallback={body()}>

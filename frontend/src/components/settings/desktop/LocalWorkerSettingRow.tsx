@@ -1,77 +1,25 @@
 import type { Component } from 'solid-js'
-import type { LocalWorkerState, LocalWorkerStatus } from '~/api/platformBridge'
+import type { LocalWorkerStatusTone } from '~/hooks/createLocalWorkerController'
 import ShieldAlert from 'lucide-solid/icons/shield-exclamation-point'
-import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { getCapabilities, platformBridge } from '~/api/platformBridge'
 import { Alert } from '~/components/common/Alert'
 import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
 import { StatusDot } from '~/components/common/StatusDot'
 import { useAuth } from '~/context/AuthContext'
-import { formatErrorMessage } from '~/lib/errors'
-import { requestStopLocalWorkerConfirm } from '~/lib/localStopConfirm'
+import { createLocalWorkerController } from '~/hooks/createLocalWorkerController'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './LocalWorkerSettingRow.css'
 
-function formatStatusLabel(status: LocalWorkerStatus | null): {
-  label: string
-  dotClass: string
-  spinning: boolean
-  statusToken: LocalWorkerState | 'loading'
-} {
-  if (!status) {
-    return {
-      label: 'Checking status...',
-      dotClass: styles.statusWarning,
-      spinning: true,
-      statusToken: 'loading',
-    }
-  }
-  switch (status.state) {
+function dotClassForTone(tone: LocalWorkerStatusTone): string {
+  switch (tone) {
     case 'connected':
-      return {
-        label: 'Connected',
-        dotClass: styles.statusConnected,
-        spinning: false,
-        statusToken: 'connected',
-      }
-    case 'starting':
-      return {
-        label: 'Starting...',
-        dotClass: styles.statusWarning,
-        spinning: true,
-        statusToken: 'starting',
-      }
-    case 'reconnecting':
-      return {
-        label: 'Reconnecting...',
-        dotClass: styles.statusWarning,
-        spinning: false,
-        statusToken: 'reconnecting',
-      }
-    case 'stopping':
-      return {
-        label: 'Stopping...',
-        dotClass: styles.statusWarning,
-        spinning: true,
-        statusToken: 'stopping',
-      }
-    case 'error':
-      return {
-        label: status.errorMessage
-          ? `Error: ${status.errorMessage}`
-          : 'Error',
-        dotClass: styles.statusDisconnected,
-        spinning: false,
-        statusToken: 'error',
-      }
-    case 'disabled':
-      return {
-        label: 'Disabled',
-        dotClass: styles.statusDisconnected,
-        spinning: false,
-        statusToken: 'disabled',
-      }
+      return styles.statusConnected
+    case 'warning':
+      return styles.statusWarning
+    case 'disconnected':
+      return styles.statusDisconnected
   }
 }
 
@@ -85,97 +33,53 @@ function formatStatusLabel(status: LocalWorkerStatus | null): {
  */
 export const LocalWorkerSettingRow: Component = () => {
   const auth = useAuth()
-  const status = () => platformBridge.localWorkerStatus()
-  const [toggling, setToggling] = createSignal(false)
-  const [error, setError] = createSignal<string | null>(null)
+  const localWorker = createLocalWorkerController({
+    scope: auth.workerTrustScope,
+  })
   const [fdaGranted, setFdaGranted] = createSignal<boolean | null>(null)
+  const [fdaGrantedAfterOpen, setFdaGrantedAfterOpen] = createSignal(false)
 
   let disposed = false
-  let errorSeq = 0
 
-  onMount(() => {
-    if (!getCapabilities().localWorker)
+  function refreshFdaStatus(): void {
+    if (!getCapabilities().localWorker || !getCapabilities().systemPermissions)
       return
-
     void platformBridge.checkFullDiskAccess()
       .then((granted) => {
-        if (!disposed)
-          setFdaGranted(granted)
+        if (disposed)
+          return
+        if (granted && fdaGranted() === false)
+          setFdaGrantedAfterOpen(true)
+        else if (!granted)
+          setFdaGrantedAfterOpen(false)
+        setFdaGranted(granted)
       })
       .catch(() => {
         if (!disposed)
           setFdaGranted(true)
       })
+  }
+
+  onMount(() => {
+    if (!getCapabilities().localWorker)
+      return
+    refreshFdaStatus()
+    // Re-check when returning from macOS System Settings so the warning
+    // reflects a newly granted permission without reopening Preferences.
+    window.addEventListener('focus', refreshFdaStatus)
   })
 
   onCleanup(() => {
     disposed = true
+    window.removeEventListener('focus', refreshFdaStatus)
   })
 
-  createEffect(() => {
-    if (status() !== null) {
-      errorSeq++
-      setError(null)
-    }
-  })
-
-  createEffect(() => {
-    if (!getCapabilities().localWorker)
-      return
-    const scope = auth.workerTrustScope()
-    if (!scope.userId || scope.signal.aborted)
-      return
-    const seq = ++errorSeq
-    void platformBridge.getLocalWorkerStatus(scope)
-      .then(() => {
-        if (disposed || seq !== errorSeq || scope.signal.aborted)
-          return
-        setError(null)
-      })
-      .catch((err: unknown) => {
-        if (disposed || seq !== errorSeq || scope.signal.aborted)
-          return
-        setError(formatErrorMessage(err, 'Could not read local Worker status.'))
-      })
-  })
-
-  const enabled = () => status()?.enabled === true
-  const statusInfo = createMemo(() => formatStatusLabel(status()))
-
-  async function handleToggle(nextEnabled: boolean): Promise<void> {
-    if (toggling())
-      return
-    const scope = auth.workerTrustScope()
-    if (!scope.userId || scope.signal.aborted)
-      return
-    setToggling(true)
-    setError(null)
-    try {
-      if (!nextEnabled) {
-        const confirmed = await requestStopLocalWorkerConfirm()
-        if (!confirmed || disposed || scope.signal.aborted)
-          return
-      }
-      await platformBridge.setLocalWorkerEnabled(scope, nextEnabled)
-    }
-    catch (err) {
-      if (!disposed && !scope.signal.aborted) {
-        setError(formatErrorMessage(
-          err,
-          nextEnabled
-            ? 'Could not start the local Worker.'
-            : 'Could not stop the local Worker.',
-        ))
-      }
-    }
-    finally {
-      if (!disposed)
-        setToggling(false)
-    }
-  }
+  const status = localWorker.status
+  const enabled = localWorker.enabled
+  const statusInfo = localWorker.statusInfo
 
   return (
-    <Show when={getCapabilities().localWorker}>
+    <Show when={localWorker.available()}>
       <div class={styles.container} data-testid="local-worker-setting">
         <div class={styles.controlRow}>
           <input
@@ -184,11 +88,11 @@ export const LocalWorkerSettingRow: Component = () => {
             aria-label="Run local Worker on this device"
             data-testid="local-worker-toggle"
             checked={enabled()}
-            disabled={toggling() || status() === null}
+            disabled={localWorker.pending() || status() === null}
             onChange={(e) => {
               const input = e.currentTarget
               const nextEnabled = input.checked
-              void handleToggle(nextEnabled).finally(() => {
+              void localWorker.setEnabled(nextEnabled).finally(() => {
                 if (!disposed)
                   input.checked = enabled()
               })
@@ -200,7 +104,7 @@ export const LocalWorkerSettingRow: Component = () => {
               when={statusInfo().spinning}
               fallback={(
                 <StatusDot
-                  class={statusInfo().dotClass}
+                  class={dotClassForTone(statusInfo().tone)}
                   label={statusInfo().label}
                   status={statusInfo().statusToken}
                 />
@@ -222,7 +126,7 @@ export const LocalWorkerSettingRow: Component = () => {
             <div class={styles.fdaNoticeRow}>
               <span class={styles.fdaNoticeText}>
                 <Icon icon={ShieldAlert} size="sm" aria-hidden="true" />
-                <span>macOS Full Disk Access not granted</span>
+                <span>macOS Full Disk Access not granted. Restart LeapMux after granting access to browse protected folders.</span>
               </span>
               <button
                 type="button"
@@ -236,7 +140,18 @@ export const LocalWorkerSettingRow: Component = () => {
           </Alert>
         </Show>
 
-        <Show when={error()}>
+        <Show when={fdaGrantedAfterOpen()}>
+          <Alert variant="warning" data-testid="local-worker-fda-restart-notice">
+            <div class={styles.fdaNoticeRow}>
+              <span class={styles.fdaNoticeText}>
+                <Icon icon={ShieldAlert} size="sm" aria-hidden="true" />
+                <span>Full Disk Access granted. Quit and reopen LeapMux to apply it to the local Worker.</span>
+              </span>
+            </div>
+          </Alert>
+        </Show>
+
+        <Show when={localWorker.error()}>
           {msg => <div class={errorText} role="alert" data-testid="local-worker-error">{msg()}</div>}
         </Show>
       </div>

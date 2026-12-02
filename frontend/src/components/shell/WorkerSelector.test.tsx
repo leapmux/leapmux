@@ -657,6 +657,34 @@ describe('WorkerSelector', () => {
       process.off('unhandledRejection', onUnhandled)
     }
   })
+
+  it('shows Loading workers while unloaded and hides Connect SSH host at zero gateways', () => {
+    const [loaded, setLoaded] = createSignal(false)
+    render(() => (
+      <WorkerSelector
+        state={{
+          workerId: () => '',
+          setWorkerId: vi.fn(),
+          workers: () => [],
+          workersLoaded: loaded,
+          workersRefreshing: () => false,
+          refreshWorkers: vi.fn(),
+          prefetchOnlineWorkerInfos: vi.fn(),
+          sshHosts: () => [],
+          sshGatewayWorkers: () => [],
+          sshAvailable: () => false,
+          onSshWorkerConnected: vi.fn(),
+        }}
+      />
+    ))
+
+    const trigger = screen.getByRole('button', { name: 'Worker' })
+    expect(trigger).toHaveTextContent('Loading workers...')
+    setLoaded(true)
+    expect(trigger).toHaveTextContent('No workers online')
+    openMenu('worker-select-menu')
+    expect(screen.queryByText('+ Connect SSH host...')).not.toBeInTheDocument()
+  })
 })
 
 describe('encodeManagedSshHostMenuValue', () => {

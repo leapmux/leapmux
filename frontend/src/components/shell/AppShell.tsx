@@ -38,6 +38,7 @@ import { useAuth } from '~/context/AuthContext'
 import { usePreferences } from '~/context/PreferencesContext'
 import { TabTunnelProvider } from '~/context/TabTunnelContext'
 import { TunnelProvider } from '~/context/TunnelContext'
+import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { useWorkspace } from '~/context/WorkspaceContext'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
@@ -190,7 +191,9 @@ export const AppShell: Component = () => {
       void loadWorkspaces()
       void loadSections()
     },
-    onWorkersChanged: workerSection.refetchWorkers,
+    onWorkersChanged: () => {
+      void workerSection.refetchWorkers()
+    },
   })
 
   // Stores for what the CRDT does NOT carry. Tab metadata is keyed by tab id —
@@ -2044,10 +2047,11 @@ export const AppShell: Component = () => {
 
   return (
     <AvailableProvidersContext.Provider value={agentOps.providerStore}>
-      <TunnelProvider store={workerSection.tunnelStore}>
-        <TabTunnelProvider actions={tabTunnelActions}>
-          <DesktopResetRecovery />
-          {/*
+      <WorkerRegistryProvider registry={workerSection.registry}>
+        <TunnelProvider store={workerSection.tunnelStore}>
+          <TabTunnelProvider actions={tabTunnelActions}>
+            <DesktopResetRecovery />
+            {/*
         Rendered unconditionally. There used to be a "workspace not found" case
         here, for a URL identifying a workspace the user does not own. No URL identifies
         one any more: the active id is either this user's own click on their own
@@ -2060,76 +2064,77 @@ export const AppShell: Component = () => {
         underneath (visibility:hidden) so list/CRDT work continues; it becomes
         visible the moment the fade starts.
       */}
-          <div class={styles.bootShellHost}>
-            <div
-              class={styles.bootShellContent}
-              data-ready={shellChromeVisible()
-                ? ''
-                : undefined}
-              aria-hidden={shellChromeVisible()
-                ? undefined
-                : true}
-            >
-              <WorkspaceShellLayer />
-            </div>
+            <div class={styles.bootShellHost}>
+              <div
+                class={styles.bootShellContent}
+                data-ready={shellChromeVisible()
+                  ? ''
+                  : undefined}
+                aria-hidden={shellChromeVisible()
+                  ? undefined
+                  : true}
+              >
+                <WorkspaceShellLayer />
+              </div>
 
-            {/*
+              {/*
           Dialogs sit outside the visibility-hidden shell chrome so a CLI path
           prompt (or any other dialog) that opens during the boot hold stays
           visible and usable on top of the splash.
         */}
-            <tileRenderer.CloseDialogs />
-            <tileRenderer.RecoveryDialog />
-            <tileRenderer.StartupPromptDialog />
+              <tileRenderer.CloseDialogs />
+              <tileRenderer.RecoveryDialog />
+              <tileRenderer.StartupPromptDialog />
 
-            <Show when={cliPathInfo()}>
-              {info => (
-                <CliPathDialog
-                  status={info()}
-                  onClose={() => setCliPathInfo(null)}
-                />
-              )}
-            </Show>
+              <Show when={cliPathInfo()}>
+                {info => (
+                  <CliPathDialog
+                    status={info()}
+                    onClose={() => setCliPathInfo(null)}
+                  />
+                )}
+              </Show>
 
-            <AppShellDialogs
-              creation={creation}
-              dialogs={dialogs}
-              // The dialog states a refusal in its own slot, in the provider's words, so this
-              // path lets the rejection through rather than reporting it here.
-              onSetGoal={(agentId, objective) => agentOps.updateGoal(agentId, 'set', objective)}
-              busyProbe={busyProbe}
-              loadSections={loadSections}
-              onBranchChanged={(repo, newBranch) => handleBranchChanged(
-                { repoGitStore },
-                repo,
-                newBranch,
-              )}
-              activeWorkspace={activeWorkspace}
-              isWorkspaceMutatable={isWorkspaceMutatableById}
-              getCurrentTabContext={getCurrentTabContext}
-              tabOps={tabOps}
-              layoutStore={layoutStore}
-              sectionStore={sectionStore}
-              loadWorkspaces={loadWorkspaces}
-              repoGitStore={repoGitStore}
-            />
+              <AppShellDialogs
+                creation={creation}
+                dialogs={dialogs}
+                // The dialog states a refusal in its own slot, in the provider's words, so this
+                // path lets the rejection through rather than reporting it here.
+                onSetGoal={(agentId, objective) => agentOps.updateGoal(agentId, 'set', objective)}
+                busyProbe={busyProbe}
+                loadSections={loadSections}
+                onBranchChanged={(repo, newBranch) => handleBranchChanged(
+                  { repoGitStore },
+                  repo,
+                  newBranch,
+                )}
+                activeWorkspace={activeWorkspace}
+                isWorkspaceMutatable={isWorkspaceMutatableById}
+                getCurrentTabContext={getCurrentTabContext}
+                tabOps={tabOps}
+                layoutStore={layoutStore}
+                sectionStore={sectionStore}
+                loadWorkspaces={loadWorkspaces}
+                repoGitStore={repoGitStore}
+              />
 
-            <workerSection.Dialogs />
+              <workerSection.Dialogs />
 
-            <Show when={bootSplashMounted()}>
-              <div
-                class={styles.bootSplashOverlay}
-                data-exiting={shellReady()
-                  ? ''
-                  : undefined}
-                aria-hidden={shellReady() || undefined}
-              >
-                <BootSplash />
-              </div>
-            </Show>
-          </div>
-        </TabTunnelProvider>
-      </TunnelProvider>
+              <Show when={bootSplashMounted()}>
+                <div
+                  class={styles.bootSplashOverlay}
+                  data-exiting={shellReady()
+                    ? ''
+                    : undefined}
+                  aria-hidden={shellReady() || undefined}
+                >
+                  <BootSplash />
+                </div>
+              </Show>
+            </div>
+          </TabTunnelProvider>
+        </TunnelProvider>
+      </WorkerRegistryProvider>
     </AvailableProvidersContext.Provider>
   )
 }

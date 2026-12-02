@@ -6,8 +6,10 @@ import type { InternalConnectRetryRequest, InternalConnectRunner } from '~/lib/s
 import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
+import { createSignal, untrack } from 'solid-js'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as platformBridgeModule from '~/api/platformBridge'
+import * as userMenuState from '~/components/shell/UserMenuState'
 import {
   SshBinarySource,
   SshConfigHostSchema,
@@ -22,7 +24,9 @@ import {
   SshTransportMode,
 } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
+import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { sshKeyLifecycle } from '~/lib/sshKeyLifecycle'
+import * as workerTrustScopeModule from '~/lib/workerTrustScope'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { deferred, flush } from '~/test-support/async'
 import { SshHostDialog } from './SshHostDialog'
@@ -254,14 +258,28 @@ describe('SshHostDialog', () => {
     expect(await screen.findByTestId('ssh-binary-missing')).toHaveTextContent(/OpenSSH \(ssh\) was not found/)
   })
 
-  it('shows zero-gateway unavailable callout quoting Run local Worker on this device', () => {
-    render(() => <SshHostDialog gatewayWorkers={[]} onClose={vi.fn()} />)
+  it('shows tailored browser zero-gateway setup guidance with register action and collapsible cli bridge', () => {
+    const onRegisterWorker = vi.fn()
+    render(() => (
+      <SshHostDialog
+        gatewayWorkers={[]}
+        workers={[]}
+        workersLoaded={true}
+        onRegisterWorker={onRegisterWorker}
+        onClose={vi.fn()}
+      />
+    ))
 
     const callout = screen.getByTestId('ssh-host-unavailable')
-    expect(callout).toHaveTextContent('No SSH-capable Worker is online.')
-    expect(callout).toHaveTextContent('"Run local Worker on this device"')
-    expect(screen.getByText('leapmux daemon worker start')).toBeInTheDocument()
-    expect(screen.getByText('leapmux ssh bridge <host>')).toBeInTheDocument()
+    expect(callout).toHaveTextContent('Browsers cannot run ssh directly')
+    expect(callout).toHaveTextContent('Register an SSH-capable Worker')
+    expect(screen.queryByTestId('ssh-cli-instructions')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('ssh-cli-disclosure'))
+    expect(screen.getByTestId('ssh-cli-bridge-command')).toHaveTextContent('leapmux ssh bridge <host>')
+
+    fireEvent.click(screen.getByTestId('worker-setup-register-worker'))
+    expect(onRegisterWorker).toHaveBeenCalledOnce()
     expect(mockDiscover).not.toHaveBeenCalled()
   })
 
@@ -930,10 +948,18 @@ describe('SshHostDialog', () => {
     fireEvent.click(screen.getByTestId('ssh-gateway-option-gw-2'))
     expect(screen.getByTestId('ssh-gateway-picker-trigger')).toHaveTextContent('Work MacBook (local)')
 
-    // gw-1 disconnects mid-test so activeGateway shifts to gw-2.
+    // gw-1 disconnects mid-test: in-flight test cancels and prompts for an explicit replacement gateway.
     setGateways([
       { id: 'gw-2', name: 'VPC Bastion' },
     ])
+    await flush()
+    expect(screen.getByTestId('ssh-gateway-lost-warning')).toBeInTheDocument()
+    expect(screen.getByTestId('ssh-gateway-picker-trigger')).toBeEnabled()
+    expect(screen.getByTestId('ssh-host-test-button')).toBeDisabled()
+
+    // Select gw-2 explicitly -> test button re-enables.
+    fireEvent.click(screen.getByTestId('ssh-gateway-picker-trigger'))
+    fireEvent.click(screen.getByTestId('ssh-gateway-option-gw-2'))
     await flush()
     expect(screen.getByTestId('ssh-host-test-button')).toBeEnabled()
 
@@ -1071,5 +1097,232 @@ describe('SshHostDialog', () => {
       expect(onClose).toHaveBeenCalledOnce()
     })
     expect(getHubWorker).not.toHaveBeenCalled()
+  })
+
+  it('closes the dialog before opening desktop preferences from the zero-gateway footer', () => {
+    const onClose = vi.fn()
+    const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue({
+      mode: 'tauri-desktop-distributed',
+      tunnels: true,
+      localWorker: true,
+      appControl: true,
+      windowControl: true,
+      systemPermissions: true,
+      localSolo: false,
+    })
+    const statusSpy = vi.spyOn(platformBridgeModule.platformBridge, 'localWorkerStatus').mockReturnValue({
+      enabled: false,
+      state: 'disabled',
+      workerId: '',
+      errorMessage: '',
+      resetEpoch: 1,
+    })
+    const getStatusSpy = vi.spyOn(platformBridgeModule.platformBridge, 'getLocalWorkerStatus').mockResolvedValue({
+      enabled: false,
+      state: 'disabled',
+      workerId: '',
+      errorMessage: '',
+      resetEpoch: 1,
+    })
+    const openPrefsSpy = vi.spyOn(userMenuState, 'openPreferences').mockImplementation(() => {})
+
+    try {
+      render(() => (
+        <SshHostDialog
+          gatewayWorkers={[]}
+          workers={[]}
+          workersLoaded={true}
+          onClose={onClose}
+        />
+      ))
+
+      fireEvent.click(screen.getByTestId('ssh-host-open-desktop-settings'))
+      expect(onClose).toHaveBeenCalledOnce()
+      expect(openPrefsSpy).toHaveBeenCalledExactlyOnceWith('desktop')
+    }
+    finally {
+      capsSpy.mockRestore()
+      statusSpy.mockRestore()
+      getStatusSpy.mockRestore()
+      openPrefsSpy.mockRestore()
+    }
+  })
+
+  it('transitions live into the ssh form, focuses the target input, and announces gateway readiness', async () => {
+    const [gateways, setGateways] = createSignal<SshGatewayWorker[]>([])
+
+    render(() => (
+      <SshHostDialog
+        gatewayWorkers={gateways()}
+        workers={[]}
+        workersLoaded={true}
+        onClose={vi.fn()}
+      />
+    ))
+
+    expect(screen.getByTestId('ssh-host-unavailable')).toBeInTheDocument()
+
+    setGateways(SINGLE_GATEWAY)
+
+    const targetInput = await screen.findByTestId('ssh-host-target-input')
+    await waitFor(() => {
+      expect(document.activeElement).toBe(targetInput)
+    })
+    expect(screen.getByTestId('ssh-host-live-announcement')).toHaveTextContent('SSH gateway Worker is ready.')
+  })
+
+  it('keeps local worker startup visible when a competing gateway arrives and lets the user switch explicitly', async () => {
+    const scope = {
+      userId: 'user-1',
+      storageAccount: storageAccountFor(TEST_HUB, 'user-1'),
+      generation: 1,
+      signal: new AbortController().signal,
+    }
+    const [localStatus, setLocalStatus] = createSignal<platformBridgeModule.LocalWorkerStatus>({
+      enabled: false,
+      state: 'disabled',
+      workerId: '',
+      errorMessage: '',
+      resetEpoch: 1,
+    })
+    const [gateways, setGateways] = createSignal<SshGatewayWorker[]>([])
+    const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue({
+      mode: 'tauri-desktop-distributed',
+      tunnels: true,
+      localWorker: true,
+      appControl: true,
+      windowControl: true,
+      systemPermissions: true,
+      localSolo: false,
+    })
+    const statusState = { get: localStatus }
+    const statusSpy = vi.spyOn(platformBridgeModule.platformBridge, 'localWorkerStatus').mockImplementation(() => statusState.get())
+    const getStatusSpy = vi.spyOn(platformBridgeModule.platformBridge, 'getLocalWorkerStatus').mockImplementation(async () => untrack(statusState.get))
+    const setEnabledSpy = vi.spyOn(platformBridgeModule.platformBridge, 'setLocalWorkerEnabled').mockImplementation(async () => {
+      const next: platformBridgeModule.LocalWorkerStatus = {
+        enabled: true,
+        state: 'starting',
+        workerId: '',
+        errorMessage: '',
+        resetEpoch: 1,
+      }
+      setLocalStatus(next)
+      return next
+    })
+    const scopeSpy = vi.spyOn(workerTrustScopeModule, 'currentWorkerTrustScope').mockReturnValue(scope)
+
+    try {
+      render(() => (
+        <SshHostDialog
+          gatewayWorkers={gateways()}
+          workers={[]}
+          workersLoaded={true}
+          onClose={vi.fn()}
+        />
+      ))
+
+      fireEvent.click(await screen.findByTestId('worker-setup-enable-local'))
+      await waitFor(() => expect(setEnabledSpy).toHaveBeenCalledExactlyOnceWith(scope, true))
+
+      // Another gateway connects while the local Worker is still starting: stay
+      // on the setup view and offer an explicit escape hatch.
+      setGateways([
+        { id: 'gw-remote', name: 'VPC Bastion' },
+      ])
+      expect(await screen.findByTestId('worker-setup-competing-gateway')).toHaveTextContent('VPC Bastion came online')
+      expect(screen.queryByTestId('ssh-host-target-input')).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByTestId('worker-setup-use-competing-gateway'))
+      expect(await screen.findByTestId('ssh-host-target-input')).toBeInTheDocument()
+      expect(mockDiscover).toHaveBeenCalledWith('gw-remote', expect.objectContaining({
+        signal: expect.any(AbortSignal),
+      }))
+    }
+    finally {
+      capsSpy.mockRestore()
+      statusSpy.mockRestore()
+      getStatusSpy.mockRestore()
+      setEnabledSpy.mockRestore()
+      scopeSpy.mockRestore()
+    }
+  })
+
+  it('warns without silently switching gateways when the selected gateway goes offline mid-draft', async () => {
+    const [gateways, setGateways] = createSignal<SshGatewayWorker[]>(TWO_GATEWAYS)
+
+    render(() => (
+      <SshHostDialog
+        gatewayWorkers={gateways()}
+        workers={[
+          create(WorkerSchema, { id: 'gw-1', online: true }),
+          create(WorkerSchema, { id: 'gw-2', online: true }),
+        ]}
+        workersLoaded={true}
+        onClose={vi.fn()}
+      />
+    ))
+
+    await waitFor(() => expect(mockDiscover).toHaveBeenCalledExactlyOnceWith('gw-1', expect.objectContaining({
+      signal: expect.any(AbortSignal),
+    })))
+    const targetInput = screen.getByTestId('ssh-host-target-input') as HTMLInputElement
+    fireEvent.input(targetInput, {
+      target: { value: 'draft-host' },
+    })
+
+    // Selected gateway drops offline while gw-2 remains online.
+    setGateways([TWO_GATEWAYS[1]!])
+
+    expect(await screen.findByTestId('ssh-gateway-lost-warning')).toHaveTextContent('Work MacBook went offline. Select another gateway Worker below to continue.')
+    expect(targetInput.value).toBe('draft-host')
+    // Must not silently switch to gw-2 or discover gw-2's ~/.ssh/config.
+    expect(mockDiscover).toHaveBeenCalledOnce()
+    expect(screen.getByTestId('ssh-host-save-connect')).toBeDisabled()
+
+    // Picking gw-2 explicitly clears the warning and discovers gw-2.
+    fireEvent.click(screen.getByTestId('ssh-gateway-picker-trigger'))
+    fireEvent.click(screen.getByTestId('ssh-gateway-option-gw-2'))
+    await waitFor(() => {
+      expect(screen.queryByTestId('ssh-gateway-lost-warning')).not.toBeInTheDocument()
+      expect(mockDiscover).toHaveBeenCalledWith('gw-2', expect.objectContaining({
+        signal: expect.any(AbortSignal),
+      }))
+    })
+  })
+
+  it('keeps the gateway-offline error visible when the last gateway drops mid-connect', async () => {
+    const [gateways, setGateways] = createSignal<SshGatewayWorker[]>(SINGLE_GATEWAY)
+    const connectingHost = makeHost({
+      id: 'ssh-drop-last',
+      target: 'gpu-box',
+      state: SshHostState.CONNECTING,
+      generation: 1n,
+    })
+    mockCreate.mockImplementationOnce(async () => commitConnect('gw-1', connectingHost, 'rk-drop'))
+
+    render(() => (
+      <SshHostDialog
+        gatewayWorkers={gateways()}
+        workers={[
+          create(WorkerSchema, { id: 'gw-1', online: true }),
+        ]}
+        workersLoaded={true}
+        onClose={vi.fn()}
+      />
+    ))
+
+    fireEvent.input(screen.getByTestId('ssh-host-target-input'), {
+      target: { value: 'gpu-box' },
+    })
+    fireEvent.click(screen.getByTestId('ssh-host-save-connect'))
+    await flush()
+
+    // Last gateway goes offline mid-connect: dialog switches to zero-gateway
+    // setup view AND preserves the gateway_offline error banner.
+    sshHostsStore.removeGateway('gw-1')
+    setGateways([])
+
+    expect(await screen.findByTestId('ssh-host-unavailable')).toBeInTheDocument()
+    expect(await screen.findByTestId('ssh-host-form-error')).toHaveTextContent('Gateway Worker went offline while connecting.')
   })
 })

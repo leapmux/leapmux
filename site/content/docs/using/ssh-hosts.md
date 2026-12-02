@@ -22,7 +22,7 @@ The LeapMux Hub never runs `ssh` and never stores SSH host records. Every SSH ho
 | **CLI without a running Hub** (`--ssh <target>`) | Local `leapmux` CLI bridging to a temporary in-process Hub | Isolated temp file; cleaned up on command exit |
 
 {{< callout type="info" >}}
-A web browser cannot launch local `ssh` processes. When you connect to a remote Hub without an online gateway Worker, enable **Run local Worker on this device** in **LeapMux Desktop** (**Preferences → Desktop**), start a standalone Worker (`leapmux daemon worker start`), or bridge from the `leapmux` CLI (`leapmux ssh bridge <host>`).
+A web browser cannot launch local `ssh` processes. When you connect to a remote Hub without an online gateway Worker, enable **Run local Worker on this device** in **LeapMux Desktop** (inline from **Connect SSH host** or under **Preferences → Desktop**), register and start a standalone Worker (`leapmux daemon worker register` then `leapmux daemon worker start`), or bridge from the `leapmux` CLI (`leapmux auth login --hub <url>` then `leapmux ssh bridge <host>`).
 {{< /callout >}}
 
 ## Connect an SSH host in the UI
@@ -31,9 +31,12 @@ A web browser cannot launch local `ssh` processes. When you connect to a remote 
 
 ### Open the Connect SSH host dialog
 
-Open the **Workers** section in the left sidebar and click the terminal-link icon (**Connect SSH host**). You can also open **Register worker** and click **Connect over SSH instead...**, or select **+ Connect SSH host...** at the bottom of any **Worker** selector in **New Workspace**, **New Agent**, or **New Terminal**.
+Open the **Workers** section in the left sidebar and click the terminal-link icon (**Connect SSH host**). You can also open **Register worker** and click **Connect over SSH instead...** (when a gateway Worker is online or on LeapMux Desktop), or select **+ Connect SSH host...** at the bottom of any **Worker** selector in **New Workspace**, **New Agent**, or **New Terminal**.
 
-If no SSH-capable Worker is online, the dialog shows setup guidance instead of the form.
+If no SSH-capable Worker is online, the dialog guides you directly from where you are:
+
+- **LeapMux Desktop (Distributed mode):** click **Run local Worker on this device** right inside **Connect SSH host** (or in **New Workspace**, **New Agent**, **New Terminal**, or **Register worker**). Once the local Worker connects, the dialog transitions straight into the form without leaving your current flow.
+- **Web browser:** click **Register a worker...** to open **Register worker** (when a gateway Worker connects, click **Continue to SSH** to return straight to the SSH form), or expand **Or bridge a single host from the CLI** to copy `leapmux auth login --hub <url>` and `leapmux ssh bridge <host>`.
 
 ### Pick a gateway Worker and host
 

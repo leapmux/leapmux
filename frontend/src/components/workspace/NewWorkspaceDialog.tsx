@@ -13,7 +13,8 @@ import { GitOptions } from '~/components/shell/GitOptions'
 import { GitOptionsLoader } from '~/components/shell/GitOptionsLoader'
 import { ResumeSessionField } from '~/components/shell/ResumeSessionField'
 import { TitleInput } from '~/components/shell/TitleInput'
-import { DialogFormFooter, WorkerDialogShell } from '~/components/shell/WorkerDialogShell'
+import { WorkerCreationDialogShell } from '~/components/shell/WorkerCreationDialogShell'
+import { DialogFormFooter } from '~/components/shell/WorkerDialogShell'
 import { WorkerSelector } from '~/components/shell/WorkerSelector'
 import { createDirectoryTreeState } from '~/hooks/createDirectoryTreeState'
 import { createSessionIdState } from '~/hooks/createSessionIdState'
@@ -137,8 +138,9 @@ export const NewWorkspaceDialog: Component<NewWorkspaceDialogProps> = (props) =>
   })
 
   return (
-    <WorkerDialogShell
+    <WorkerCreationDialogShell
       title="New workspace"
+      worker={worker}
       submitting={submitting.loading()}
       error={error()}
       onSubmit={handleSubmit}
@@ -188,6 +190,6 @@ export const NewWorkspaceDialog: Component<NewWorkspaceDialogProps> = (props) =>
           </>
         )}
       />
-    </WorkerDialogShell>
+    </WorkerCreationDialogShell>
   )
 }

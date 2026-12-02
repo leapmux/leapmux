@@ -4,12 +4,13 @@ import type { ManagedSshHost } from '~/api/sshHosts'
 import type { AddTunnelTarget } from '~/components/workers/AddTunnelDialog'
 import type { SshHostActions } from '~/components/workers/sshHostActions'
 import type { WorkerTrustScope } from '~/context/AuthContext'
+import type { OpenRegisterWorkerOptions, WorkerRegistry } from '~/context/WorkerRegistryContext'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { DialogState } from '~/hooks/createDialogState'
 import type { SshGatewayWorker } from '~/lib/sshGateways'
 import { equals } from '@bufbuild/protobuf'
 import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
-import { isTunnelAvailable, platformBridge } from '~/api/platformBridge'
+import { getCapabilities, isTunnelAvailable, platformBridge } from '~/api/platformBridge'
 import {
   deleteSshHost,
   disconnectSshHost,
@@ -80,19 +81,21 @@ export interface UseWorkerSectionOpts {
 
 export interface WorkerSection {
   workers: () => Worker[]
+  workersLoaded: () => boolean
   sshHosts: () => ManagedSshHost[]
   sshGatewayWorkers: () => SshGatewayWorker[]
   /**
    * Re-fetches the worker list. Coalescing: at most one fetch runs, and any
-   * number of calls during it cause exactly one more fetch after it.
+   * number of calls during it share one trailing fetch after it.
    */
-  refetchWorkers: () => void
+  refetchWorkers: () => Promise<void>
+  registry: WorkerRegistry
   workerInfoFn: typeof workerInfoStore.workerInfo
   channelStatusFn: ReturnType<typeof createWorkerChannelStatusStore>['getStatus']
   tunnelStore: ReturnType<typeof createTunnelStore>
   openAddTunnel: (target: AddTunnelTarget) => void
   openWorkerSettings: (worker: Worker) => void
-  openRegisterWorker: () => void
+  openRegisterWorker: (opts?: OpenRegisterWorkerOptions) => void
   sshHostActions: SshHostActions
   Dialogs: Component
 }
@@ -107,9 +110,12 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
 
   const workerChannelStatusStore = createWorkerChannelStatusStore(channelManager)
   const [workers, setWorkers] = createSignal<Worker[]>([])
+  const [workersLoaded, setWorkersLoaded] = createSignal(false)
+  const [workersError, setWorkersError] = createSignal<string | null>(null)
   const [deregisterTarget, setDeregisterTarget] = createSignal<Worker | null>(null)
   const [addTunnelTarget, setAddTunnelTarget] = createSignal<AddTunnelTarget | null>(null)
   const [showRegisterWorker, setShowRegisterWorker] = createSignal(false)
+  const [registerReturnToSsh, setRegisterReturnToSsh] = createSignal(false)
   const [sshDialogMode, setSshDialogMode] = createSignal<SshDialogMode | null>(null)
   const [removeSshTarget, setRemoveSshTarget] = createSignal<ManagedSshHost | null>(null)
   const [removeDeregisterWorker, setRemoveDeregisterWorker] = createSignal(true)
@@ -131,61 +137,107 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     equals: (cached, fresh) => equals(WorkerSchema, cached, fresh),
   })
 
-  async function fetchWorkers() {
-    if (!opts.getUserId())
+  async function fetchWorkers(): Promise<void> {
+    const uid = opts.getUserId()
+    if (!uid)
       return
+    const capturedScope = opts.workerTrustScope()
     try {
-      const stable = workerIdentity.stabilize(await listAllWorkers())
+      const fetched = await listAllWorkers()
+      if (!isScopeLive(capturedScope) || opts.getUserId() !== uid)
+        return
+      const stable = workerIdentity.stabilize(fetched)
       setWorkers(stable)
+      setWorkersError(null)
+      setWorkersLoaded(true)
       for (const w of stable) {
         if (w.online)
           workerInfoStore.fetchWorkerInfo(w.id)
       }
     }
     catch (err) {
+      if (!isScopeLive(capturedScope) || opts.getUserId() !== uid)
+        return
       // Best effort: a failed read keeps the last successful list, which is
       // empty before the first one. The next `workersChanged` event or
       // user-events bootstrap fetches again.
+      setWorkersError(formatErrorMessage(err, 'Failed to load workers'))
+      setWorkersLoaded(true)
       log.warn('Failed to list the workers; keeping the last list', err)
     }
   }
 
-  // One fetch in flight plus at most one queued behind it. A burst of
-  // `workersChanged` events -- a worker deregistering while another registers,
-  // or a bootstrap landing beside a live event -- then costs two worker
-  // listings (`listAllWorkers` reads, one `listWorkers` call per page), and the
-  // second one still reads the state after every event in the burst.
-  let fetchInFlight = false
-  let fetchQueued = false
-  function refetchWorkers(): void {
-    if (fetchInFlight) {
-      fetchQueued = true
-      return
+  // One fetch in flight plus at most one queued behind it. Callers awaiting
+  // `refetchWorkers()` during an active fetch resolve after the trailing fetch
+  // completes so newly online Workers are visible to the awaiter.
+  let activeFetch: Promise<void> | null = null
+  let queuedFetch: Promise<void> | null = null
+  let resolveQueued: (() => void) | null = null
+  function refetchWorkers(): Promise<void> {
+    if (activeFetch) {
+      if (!queuedFetch) {
+        queuedFetch = new Promise<void>((resolve) => {
+          resolveQueued = resolve
+        })
+      }
+      return queuedFetch
     }
-    fetchInFlight = true
-    void (async () => {
+    const run = (async () => {
       try {
-        do {
-          fetchQueued = false
+        while (true) {
+          const done = resolveQueued
+          queuedFetch = null
+          resolveQueued = null
           await fetchWorkers()
-        } while (fetchQueued)
+          done?.()
+          if (!queuedFetch)
+            break
+        }
       }
       finally {
-        fetchInFlight = false
+        activeFetch = null
+        if (resolveQueued) {
+          const done = resolveQueued
+          queuedFetch = null
+          resolveQueued = null
+          done()
+        }
       }
     })()
+    activeFetch = run
+    return run
   }
 
   // Fetch workers when the authenticated user is known.
   createEffect(() => {
     void opts.getUserId()
-    refetchWorkers()
+    void refetchWorkers()
+  })
+
+  // Belt-and-suspenders alongside Hub `workersChanged`: when Desktop's local
+  // Worker reports connected before the Worker list reflects it, refresh once
+  // and eagerly hydrate its workerInfo so SSH capability becomes visible.
+  let lastConnectedLocalWorkerId = ''
+  createEffect(() => {
+    const st = platformBridge.localWorkerStatus()
+    if (st?.state === 'connected' && st.workerId) {
+      const id = st.workerId
+      const alreadyOnline = untrack(workers).some(w => w.id === id && w.online)
+      if (!alreadyOnline || lastConnectedLocalWorkerId !== id) {
+        lastConnectedLocalWorkerId = id
+        void refetchWorkers()
+        workerInfoStore.fetchWorkerInfo(id)
+      }
+    }
+    else {
+      lastConnectedLocalWorkerId = ''
+    }
   })
 
   const sshConnect = createSshConnectController({
     workers,
     onConnected: () => {
-      refetchWorkers()
+      void refetchWorkers()
     },
     onConnectError: (entry, message) => {
       showWarnToast(`Failed to connect SSH host "${sshHostDisplayName(entry.host)}": ${message}`)
@@ -265,6 +317,11 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     if (target && (target.scope !== scope || target.scope.signal.aborted))
       setAddTunnelTarget(null)
     if (lastTrustScope !== undefined && lastTrustScope !== scope) {
+      setWorkers([])
+      setWorkersLoaded(false)
+      setWorkersError(null)
+      setShowRegisterWorker(false)
+      setRegisterReturnToSsh(false)
       setSshDialogMode(null)
       sshConnect.reset()
       setRemoveSshTarget(null)
@@ -285,7 +342,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     void disconnectSshHost({ gatewayWorkerId: entry.gatewayWorkerId, id: entry.host.id })
       .then(() => {
         if (isScopeLive(capturedScope))
-          refetchWorkers()
+          void refetchWorkers()
       })
       .catch((err: unknown) => {
         if (isScopeLive(capturedScope))
@@ -325,7 +382,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
         setWorkers(prev => prev.filter(w => w.id !== entry.host.workerId))
       if (removeSshTarget() === entry)
         setRemoveSshTarget(null)
-      refetchWorkers()
+      void refetchWorkers()
     }
     catch (err) {
       if (!isScopeLive(capturedScope))
@@ -369,6 +426,28 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     }),
   ))
 
+  function openRegisterWorker(openOpts?: OpenRegisterWorkerOptions): void {
+    setSshDialogMode(null)
+    setRegisterReturnToSsh(openOpts?.returnToSsh === true)
+    setShowRegisterWorker(true)
+  }
+
+  function openConnectSsh(): void {
+    setShowRegisterWorker(false)
+    setRegisterReturnToSsh(false)
+    setSshDialogMode({ kind: 'create' })
+  }
+
+  const registry: WorkerRegistry = {
+    workers,
+    sshGatewayWorkers,
+    loaded: workersLoaded,
+    error: workersError,
+    refetch: refetchWorkers,
+    openRegisterWorker,
+    openConnectSsh,
+  }
+
   const Dialogs: Component = () => (
     <>
       <Show when={deregisterTarget()}>
@@ -407,13 +486,17 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
 
       <Show when={showRegisterWorker()}>
         <RegisterWorkerDialog
-          onClose={() => setShowRegisterWorker(false)}
-          {...(sshGatewayWorkers().length > 0
+          workers={workers()}
+          sshGatewayWorkers={sshGatewayWorkers()}
+          returnToSsh={registerReturnToSsh()}
+          onContinueToSsh={openConnectSsh}
+          onClose={() => {
+            setShowRegisterWorker(false)
+            setRegisterReturnToSsh(false)
+          }}
+          {...(!registerReturnToSsh() && (sshGatewayWorkers().length > 0 || getCapabilities().localWorker)
             ? {
-                onConnectSsh: () => {
-                  setShowRegisterWorker(false)
-                  setSshDialogMode({ kind: 'create' })
-                },
+                onConnectSsh: openConnectSsh,
               }
             : {})}
         />
@@ -424,12 +507,15 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
           <SshHostDialog
             gatewayWorkers={sshGatewayWorkers()}
             workers={workers()}
+            workersLoaded={workersLoaded()}
             {...(mode.kind === 'edit'
               ? { existingHost: mode.host }
               : {})}
             onConnected={() => {
-              refetchWorkers()
+              void refetchWorkers()
             }}
+            onRefreshWorkers={refetchWorkers}
+            onRegisterWorker={() => openRegisterWorker({ returnToSsh: true })}
             onClose={() => setSshDialogMode(null)}
           />
         )}
@@ -488,9 +574,11 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
 
   return {
     workers,
+    workersLoaded,
     sshHosts: sshHostsStore.hosts,
     sshGatewayWorkers,
     refetchWorkers,
+    registry,
     workerInfoFn: workerInfoStore.workerInfo,
     channelStatusFn: workerChannelStatusStore.getStatus,
     tunnelStore,
@@ -499,9 +587,9 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
         setAddTunnelTarget(target)
     },
     openWorkerSettings: setDeregisterTarget,
-    openRegisterWorker: () => setShowRegisterWorker(true),
+    openRegisterWorker,
     sshHostActions: {
-      onOpenConnect: () => setSshDialogMode({ kind: 'create' }),
+      onOpenConnect: openConnectSsh,
       onConnect: entry => void sshConnect.connect(entry),
       onDisconnect: handleDisconnectSshHost,
       onEdit: entry => setSshDialogMode({ kind: 'edit', host: entry }),

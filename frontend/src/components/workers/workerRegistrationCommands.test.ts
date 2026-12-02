@@ -3,7 +3,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { describe, expect, it } from 'vitest'
-import { workerRegistrationCommands } from './workerRegistrationCommands'
+import { cliAuthLoginCommand, workerRegistrationCommands } from './workerRegistrationCommands'
 
 describe('workerRegistrationCommands', () => {
   it.each([
@@ -230,5 +230,17 @@ describe('workerRegistrationCommands', () => {
   it('refuses empty arguments', () => {
     expect(workerRegistrationCommands({ hubUrl: '', registrationKey: 'k', shell: 'posix' })).toBeNull()
     expect(workerRegistrationCommands({ hubUrl: 'https://hub.example', registrationKey: '', shell: 'posix' })).toBeNull()
+  })
+})
+
+describe('cliAuthLoginCommand', () => {
+  it('quotes valid hub URLs for POSIX shells', () => {
+    expect(cliAuthLoginCommand('https://hub.example.com')).toBe(`leapmux auth login --hub 'https://hub.example.com'`)
+    expect(cliAuthLoginCommand('https://hub.example.com/a\'b')).toBe(`leapmux auth login --hub 'https://hub.example.com/a'\\''b'`)
+  })
+
+  it('refuses empty or control-character hub URLs', () => {
+    expect(cliAuthLoginCommand('')).toBeNull()
+    expect(cliAuthLoginCommand('https://hub.example.com\nrm -rf /')).toBeNull()
   })
 })

@@ -17,6 +17,7 @@ import {
   sshHostDisplayName,
 } from '~/components/workers/sshHostFormat'
 import { SshConnectKeyDialog } from '~/components/workers/SshHostKeyDialog'
+import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
 import { formatErrorMessage } from '~/lib/errors'
 import { createIdentityCache } from '~/lib/identityCache'
 import {
@@ -71,6 +72,7 @@ export interface WorkerSelectorState {
   workers: Accessor<Worker[]>
   /** All known Hub Workers (online and offline) for SSH warm-reconnect detection. */
   allWorkers?: Accessor<Worker[]>
+  workersLoaded?: Accessor<boolean>
   workersRefreshing: Accessor<boolean>
   refreshWorkers: () => Promise<void> | void
   prefetchOnlineWorkerInfos: () => void
@@ -85,6 +87,7 @@ interface WorkerSelectorProps {
 }
 
 export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
+  const registry = useWorkerRegistry()
   let disposed = false
   onCleanup(() => {
     disposed = true
@@ -92,6 +95,9 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
 
   const [showSshDialog, setShowSshDialog] = createSignal(false)
   const [sshError, setSshError] = createSignal<string | null>(null)
+  const workersLoaded = () => (props.state.workersLoaded
+    ? props.state.workersLoaded()
+    : true)
 
   const sshHosts = () => (props.state.sshHosts
     ? props.state.sshHosts()
@@ -306,6 +312,9 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
           ariaLabel="Worker"
           value={props.state.workerId()}
           onChange={handleChange}
+          {...(!workersLoaded()
+            ? { loadingLabel: 'Loading workers...' }
+            : {})}
           emptyLabel="No workers online"
           placeholder="Select a worker"
           options={options()}
@@ -332,6 +341,16 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
           <SshHostDialog
             gatewayWorkers={gatewayWorkers()}
             workers={knownHubWorkers()}
+            workersLoaded={workersLoaded()}
+            onRefreshWorkers={props.state.refreshWorkers}
+            {...(registry
+              ? {
+                  onRegisterWorker: () => {
+                    setShowSshDialog(false)
+                    registry.openRegisterWorker({ returnToSsh: true })
+                  },
+                }
+              : {})}
             onConnected={(_entry, workerId) => {
               setSshError(null)
               void selectConnectedWorker(workerId).catch((err: unknown) => {

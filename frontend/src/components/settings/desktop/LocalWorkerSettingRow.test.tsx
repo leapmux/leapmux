@@ -190,14 +190,19 @@ describe('LocalWorkerSettingRow', () => {
     })
   })
 
-  it('renders macOS Full Disk Access notice and opens System Settings on click', async () => {
-    mockCheckFda.mockResolvedValueOnce(false)
+  it('renders macOS Full Disk Access notice, opens System Settings, and rechecks on window focus', async () => {
+    mockCheckFda.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
 
     render(() => <LocalWorkerSettingRow />)
 
     expect(await screen.findByTestId('local-worker-fda-notice')).toHaveTextContent('macOS Full Disk Access not granted')
     fireEvent.click(screen.getByTestId('local-worker-open-fda'))
     expect(mockOpenFda).toHaveBeenCalledOnce()
+
+    // Returning to the app window re-checks FDA and displays manual restart guidance once granted.
+    window.dispatchEvent(new Event('focus'))
+    expect(await screen.findByTestId('local-worker-fda-restart-notice')).toHaveTextContent('Full Disk Access granted. Quit and reopen LeapMux')
+    expect(screen.queryByTestId('local-worker-fda-notice')).not.toBeInTheDocument()
   })
 
   it('clears prior errors on live status updates and ignores stale getLocalWorkerStatus rejections', async () => {
