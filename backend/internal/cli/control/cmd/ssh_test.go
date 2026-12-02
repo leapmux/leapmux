@@ -1632,6 +1632,28 @@ func TestHostKeyChangedCLIError_UsesResolvedKnownHostsEntryAndQuotesBrackets(t *
 	cliErr = nil
 	require.ErrorAs(t, errDefaultPort, &cliErr)
 	assert.Contains(t, strings.Join(cliErr.Hints, " "), `ssh-keygen -R 10.0.0.42`)
+	assert.Contains(t, strings.Join(cliErr.Hints, " "), `-f`)
+}
+
+func TestHostKeyUnknownCLIError_OnlySuggestsTrustFlagWhenCommandDeclaresIt(t *testing.T) {
+	t.Parallel()
+
+	root := NewCommand()
+	sshConnectCmd, _, err := root.Find([]string{"ssh", "connect"})
+	require.NoError(t, err)
+	fileListCmd, _, err := root.Find([]string{"file", "list"})
+	require.NoError(t, err)
+
+	errWithFlag := hostKeyUnknownCLIError(&cli.Invocation{Command: sshConnectCmd}, "gpu-box", "ssh-ed25519", "SHA256:abc")
+	var cliErr *cli.Error
+	require.ErrorAs(t, errWithFlag, &cliErr)
+	assert.Contains(t, strings.Join(cliErr.Hints, " "), "--trust-host-key")
+
+	errWithoutFlag := hostKeyUnknownCLIError(&cli.Invocation{Command: fileListCmd}, "gpu-box", "ssh-ed25519", "SHA256:abc")
+	cliErr = nil
+	require.ErrorAs(t, errWithoutFlag, &cliErr)
+	assert.Contains(t, strings.Join(cliErr.Hints, " "), `leapmux ssh trust gpu-box`)
+	assert.NotContains(t, strings.Join(cliErr.Hints, " "), "--trust-host-key")
 }
 
 // startParallelProbeHarness builds a 4-worker Hub harness (1 online gateway,

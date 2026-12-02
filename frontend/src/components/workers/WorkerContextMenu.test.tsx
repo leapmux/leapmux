@@ -79,12 +79,21 @@ describe('WorkerContextMenu', () => {
     expect(screen.queryByText('Add tunnel...')).not.toBeInTheDocument()
   })
 
-  it('"add tunnel..." visible when tunnels are available', async () => {
+  it('"add tunnel..." visible when tunnels are available and worker is online', async () => {
     const { isTunnelAvailable } = await import('~/api/platformBridge')
     vi.mocked(isTunnelAvailable).mockReturnValue(true)
 
-    renderMenu()
+    renderMenu({ online: true })
     expect(screen.getByText('Add tunnel...')).toBeInTheDocument()
+  })
+
+  it('"add tunnel..." hidden when worker is offline while keeping delete-all for existing tunnels', async () => {
+    const { isTunnelAvailable } = await import('~/api/platformBridge')
+    vi.mocked(isTunnelAvailable).mockReturnValue(true)
+
+    renderMenu({ online: false, hasTunnels: true })
+    expect(screen.queryByText('Add tunnel...')).not.toBeInTheDocument()
+    expect(screen.getByText('Delete all desktop tunnels...')).toBeInTheDocument()
   })
 
   it('clicking "add tunnel..." calls onAddTunnel', async () => {

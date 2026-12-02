@@ -90,16 +90,23 @@ func hostKeyChangedCLIError(target, knownHostsEntry, keyType, fingerprint string
 		msg += fmt.Sprintf(" (presented %s %s)", keyType, fingerprint)
 	}
 	return cli.Newf(cli.CodePermissionDenied, "%s", msg).
-		WithHint(`verify the server key with its administrator, then reset with "ssh-keygen -R %s"`, formatKnownHostsResetEntry(knownHostsEntry, target))
+		WithHint(`verify the server key with its administrator, then remove the old entry on the machine running OpenSSH with "ssh-keygen -R %s" (pass -f <file> for a custom known_hosts file)`, formatKnownHostsResetEntry(knownHostsEntry, target))
 }
 
-func hostKeyUnknownCLIError(target, keyType, fingerprint string) error {
+func commandSupportsTrustHostKeyFlag(inv *cli.Invocation) bool {
+	return inv != nil && inv.Command != nil && inv.Command.Flags().Lookup("trust-host-key") != nil
+}
+
+func hostKeyUnknownCLIError(inv *cli.Invocation, target, keyType, fingerprint string) error {
 	msg := fmt.Sprintf("SSH host key for %q is unknown", target)
 	if fingerprint != "" {
 		msg += fmt.Sprintf(" (%s %s)", keyType, fingerprint)
 	}
-	return cli.Newf(cli.CodePermissionDenied, "%s", msg).
-		WithHint(`verify and trust it with "leapmux ssh trust %s" or pass --trust-host-key`, target)
+	err := cli.Newf(cli.CodePermissionDenied, "%s", msg)
+	if fingerprint != "" && commandSupportsTrustHostKeyFlag(inv) {
+		return err.WithHint(`verify and trust it with "leapmux ssh trust %s" or pass --trust-host-key`, target)
+	}
+	return err.WithHint(`verify and trust it with "leapmux ssh trust %s"`, target)
 }
 
 func confirmTrustUnknownHostKey(
@@ -154,7 +161,7 @@ func preTrustGatewayHostKey(
 	case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN:
 		fp := hk.GetFingerprint()
 		if fp == "" {
-			return false, "", hostKeyUnknownCLIError(cfg.GetTarget(), hk.GetKeyType(), fp)
+			return false, "", hostKeyUnknownCLIError(nil, cfg.GetTarget(), hk.GetKeyType(), fp)
 		}
 		return true, fp, nil
 	case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED,
@@ -337,11 +344,11 @@ func connectOrEnsureGatewaySshHost(
 			fp := hk.GetFingerprint()
 			keyType := hk.GetKeyType()
 			if fp == "" {
-				return hostKeyUnknownCLIError(target, keyType, fp)
+				return hostKeyUnknownCLIError(inv, target, keyType, fp)
 			}
 			if err := confirmTrustUnknownHostKey(
 				inv, label, target, keyType, fp, opts.trustFlag,
-				hostKeyUnknownCLIError(target, keyType, fp),
+				hostKeyUnknownCLIError(inv, target, keyType, fp),
 				opts.abortedMsg,
 			); err != nil {
 				return err
@@ -667,11 +674,11 @@ func connectLocalSshWithPrompt(
 			}
 		}
 		if fp == "" {
-			return nil, nil, hostKeyUnknownCLIError(opts.Config.GetTarget(), keyType, fp)
+			return nil, nil, hostKeyUnknownCLIError(inv, opts.Config.GetTarget(), keyType, fp)
 		}
 		if err := confirmTrustUnknownHostKey(
 			inv, opts.Config.GetDisplayName(), opts.Config.GetTarget(), keyType, fp, opts.TrustHostKey,
-			hostKeyUnknownCLIError(opts.Config.GetTarget(), keyType, fp),
+			hostKeyUnknownCLIError(inv, opts.Config.GetTarget(), keyType, fp),
 			"host key not trusted; connection aborted",
 		); err != nil {
 			return nil, nil, err

@@ -24,6 +24,8 @@ export interface SshHostKeyDialogProps {
   hostLabel: string
   hostEndpoint: string
   knownHostsEntry?: string
+  gatewayName?: string
+  actionLabel?: string
   keyType: string
   fingerprint: string
   busy?: boolean
@@ -37,6 +39,13 @@ export const SshHostKeyDialog: Component<SshHostKeyDialogProps> = (props) => {
   const title = () => (isChanged()
     ? 'SSH host key changed'
     : 'Verify SSH host key')
+  const trustLabel = () => props.actionLabel || 'Trust & connect'
+  const resetHint = () => {
+    const gw = props.gatewayName?.trim()
+    return gw
+      ? `After verifying the key with the server administrator, remove the old entry on gateway "${gw}" (pass -f <file> if using a custom known_hosts file):`
+      : 'After verifying the key with the server administrator, remove the old entry on the machine running OpenSSH (pass -f <file> if using a custom known_hosts file):'
+  }
   const presentedSummary = createMemo(() =>
     [props.keyType, props.fingerprint].filter(Boolean).join(' '),
   )
@@ -101,7 +110,7 @@ export const SshHostKeyDialog: Component<SshHostKeyDialogProps> = (props) => {
           </Show>
 
           <div class={styles.resetSection}>
-            <span>To reset after verifying the server administrator&apos;s key:</span>
+            <span data-testid="ssh-host-key-reset-hint">{resetHint()}</span>
             <pre class={styles.command} data-testid="ssh-host-key-reset-command">{resetCommand()}</pre>
           </div>
         </Show>
@@ -134,7 +143,7 @@ export const SshHostKeyDialog: Component<SshHostKeyDialogProps> = (props) => {
                 <Show when={props.busy}>
                   <Spinner />
                 </Show>
-                Trust &amp; connect
+                {trustLabel()}
               </button>
             </>
           )}
@@ -158,6 +167,7 @@ export interface SshConnectKeyDialogProps {
     SshConnectController,
     'keyDialogHost' | 'keyDialogBusy' | 'keyDialogError' | 'trustHostKey' | 'closeKeyDialog'
   >
+  gatewayNameOf?: (gatewayWorkerId: string) => string | undefined
   portal?: boolean
 }
 
@@ -170,6 +180,7 @@ export const SshConnectKeyDialog: Component<SshConnectKeyDialogProps> = (props) 
       hostLabel={sshHostDisplayName(entry.host)}
       hostEndpoint={formatSshTargetSummary(entry.host)}
       knownHostsEntry={entry.host.status?.hostKey?.knownHostsEntry ?? ''}
+      gatewayName={props.gatewayNameOf?.(entry.gatewayWorkerId) ?? ''}
       keyType={entry.host.status?.hostKey?.keyType ?? ''}
       fingerprint={entry.host.status?.hostKey?.fingerprint ?? ''}
       busy={props.controller.keyDialogBusy()}

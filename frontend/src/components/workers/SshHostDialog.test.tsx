@@ -1374,4 +1374,28 @@ describe('SshHostDialog', () => {
     expect(input.value).toMatch(/^[A-Z][a-z]+ [A-Z][a-z]+$/)
     expect(input.value).not.toBe(first)
   })
+
+  it('labels the host-key dialog action Trust & test when opened from Test connection', async () => {
+    mockTest.mockResolvedValueOnce(create(SshTestResultSchema, {
+      reachable: false,
+      errorCode: SshErrorCode.HOST_KEY_UNKNOWN,
+      errorMessage: 'Unknown host key',
+      hostKey: create(SshHostKeyInfoSchema, {
+        keyType: 'ssh-ed25519',
+        fingerprint: 'SHA256:testonly',
+      }),
+    }))
+
+    render(() => (
+      <SshHostDialog gatewayWorkers={SINGLE_GATEWAY} onClose={vi.fn()} />
+    ))
+
+    fireEvent.input(screen.getByTestId('ssh-host-target-input'), {
+      target: { value: 'gpu-box' },
+    })
+    fireEvent.click(screen.getByTestId('ssh-host-test-button'))
+
+    expect(await screen.findByTestId('ssh-host-key-dialog')).toBeInTheDocument()
+    expect(screen.getByTestId('ssh-host-key-trust')).toHaveTextContent('Trust & test')
+  })
 })

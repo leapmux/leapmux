@@ -1323,6 +1323,10 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
             hostLabel={prompt().hostLabel}
             hostEndpoint={prompt().hostEndpoint}
             knownHostsEntry={prompt().knownHostsEntry ?? ''}
+            gatewayName={gatewayWorkers().find(gw => gw.id === prompt().gatewayWorkerId)?.name ?? ''}
+            actionLabel={prompt().action === 'test'
+              ? 'Trust & test'
+              : 'Trust & connect'}
             keyType={prompt().keyType}
             fingerprint={prompt().fingerprint}
             busy={keyPromptBusy()}

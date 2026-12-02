@@ -521,7 +521,10 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
         )}
       </Show>
 
-      <SshConnectKeyDialog controller={sshConnect} />
+      <SshConnectKeyDialog
+        controller={sshConnect}
+        gatewayNameOf={id => sshGatewayWorkers().find(gw => gw.id === id)?.name}
+      />
 
       <Show when={removeSshTarget()} keyed>
         {entry => (
@@ -550,7 +553,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
                   disabled={removeBusy()}
                   onChange={e => setRemoveDeregisterWorker(e.currentTarget.checked)}
                 />
-                <span>Deregister linked LeapMux Worker</span>
+                <span>Deregister linked LeapMux Worker (ends active remote agents/shells while connected)</span>
               </label>
               <label class={workerStyles.sshRemoveCheckbox}>
                 <input

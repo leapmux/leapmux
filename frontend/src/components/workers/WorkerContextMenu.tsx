@@ -200,15 +200,17 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
           </>
         )}
       </Show>
-      <Show when={isTunnelAvailable() && props.worker}>
+      <Show when={isTunnelAvailable() && (props.worker?.online || props.worker?.hasTunnels) && props.worker}>
         {worker => (
           <>
             <Show when={canManageSsh()}>
               <hr />
             </Show>
-            <button role="menuitem" onClick={() => worker().onAddTunnel()}>
-              Add tunnel...
-            </button>
+            <Show when={worker().online}>
+              <button role="menuitem" onClick={() => worker().onAddTunnel()}>
+                Add tunnel...
+              </button>
+            </Show>
             <Show when={worker().hasTunnels}>
               <button role="menuitem" class={dangerMenuItem} onClick={() => worker().onDeleteAllTunnels()}>
                 Delete all desktop tunnels...

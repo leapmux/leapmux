@@ -98,6 +98,37 @@ describe('SshHostKeyDialog', () => {
 
     expect(screen.getByTestId('ssh-host-key-reset-command')).toHaveTextContent('ssh-keygen -R \'[10.0.0.42]:2222\'')
   })
+
+  it('supports a custom actionLabel for test-only verification and shows gateway guidance on changed keys', () => {
+    const first = render(() => (
+      <SshHostKeyDialog
+        mode="unknown"
+        hostLabel="gpu-box"
+        hostEndpoint="10.0.0.42:22"
+        keyType="ssh-ed25519"
+        fingerprint="SHA256:test-fp"
+        actionLabel="Trust & test"
+        onTrust={vi.fn()}
+        onClose={vi.fn()}
+      />
+    ))
+    expect(screen.getByTestId('ssh-host-key-trust')).toHaveTextContent('Trust & test')
+    first.unmount()
+
+    render(() => (
+      <SshHostKeyDialog
+        mode="changed"
+        hostLabel="gpu-box"
+        hostEndpoint="10.0.0.42:22"
+        gatewayName="Workstation"
+        keyType="ssh-ed25519"
+        fingerprint="SHA256:rotated-fp"
+        onClose={vi.fn()}
+      />
+    ))
+    expect(screen.getByTestId('ssh-host-key-reset-hint')).toHaveTextContent(/gateway "Workstation"/i)
+    expect(screen.getByTestId('ssh-host-key-reset-hint')).toHaveTextContent(/-f/)
+  })
 })
 
 describe('SshConnectKeyDialog', () => {

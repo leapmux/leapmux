@@ -363,7 +363,11 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
         </Portal>
       </Show>
 
-      <SshConnectKeyDialog controller={sshConnect} portal />
+      <SshConnectKeyDialog
+        controller={sshConnect}
+        gatewayNameOf={id => props.state.sshGatewayWorkers?.().find(gw => gw.id === id)?.name}
+        portal
+      />
     </>
   )
 }
