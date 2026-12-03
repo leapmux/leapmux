@@ -6,7 +6,6 @@ import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { TabTunnelView } from '~/stores/tabTunnel.store'
 import type { TunnelStore } from '~/stores/tunnel.store'
-import type { ChannelStatus } from '~/stores/workerChannelStatus.store'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
@@ -166,7 +165,6 @@ function renderSection(opts?: {
         <WorkerSectionContent
           workers={workers}
           workerInfo={() => defaultWorkerInfo}
-          channelStatus={() => 'connected' as ChannelStatus}
           onAddTunnel={onAddTunnel}
           onDeregister={onDeregister}
         />
@@ -416,13 +414,62 @@ describe('WorkerSectionContent', () => {
     })
   })
 
-  // The dot carries the channel state as COLOUR, so it needs a text
+  // The dot carries the presence of the Worker as COLOUR, so it needs a text
   // alternative; `aria-label` needs a role to attach to.
   it('gives the status dot an accessible name, not colour alone', () => {
     const { container } = renderSection()
     const dot = container.querySelector('[data-status]')!
     expect(dot.getAttribute('role')).toBe('img')
     expect(dot.getAttribute('aria-label')).toBe('Connected')
+  })
+
+  describe('the status dot', () => {
+    it('shows a worker that the hub lists online as connected', () => {
+      const { container } = renderSection({
+        workers: [
+          makeWorker('w1'),
+        ],
+      })
+      const dot = container.querySelector('[data-status]')!
+      expect(dot.getAttribute('data-status')).toBe('connected')
+      expect(dot.getAttribute('aria-label')).toBe('Connected')
+    })
+
+    it('shows a worker that the hub lists offline as disconnected', () => {
+      const { container } = renderSection({
+        workers: [
+          create(WorkerSchema, { id: 'w1', registeredBy: 'user-1', online: false }),
+        ],
+      })
+      const dot = container.querySelector('[data-status]')!
+      expect(dot.getAttribute('data-status')).toBe('disconnected')
+      expect(dot.getAttribute('aria-label')).toBe('Disconnected')
+    })
+
+    it('turns connected when the hub reports the worker back online', () => {
+      const [workers, setWorkers] = createSignal([
+        create(WorkerSchema, { id: 'w1', registeredBy: 'user-1', online: false }),
+      ])
+      const tunnelStore = createTunnelStore(authState.scope!)
+      const { container } = render(() => (
+        <TunnelProvider store={tunnelStore}>
+          <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+            <WorkerSectionContent
+              workers={workers()}
+              workerInfo={() => defaultWorkerInfo}
+              onAddTunnel={vi.fn()}
+              onDeregister={vi.fn()}
+            />
+          </TabTunnelProvider>
+        </TunnelProvider>
+      ))
+      expect(container.querySelector('[data-status]')!.getAttribute('data-status')).toBe('disconnected')
+
+      setWorkers([
+        makeWorker('w1'),
+      ])
+      expect(container.querySelector('[data-status]')!.getAttribute('data-status')).toBe('connected')
+    })
   })
 
   it('shows dash when workerInfo is null', () => {
@@ -435,7 +482,6 @@ describe('WorkerSectionContent', () => {
               makeWorker('w1'),
             ]}
             workerInfo={() => null}
-            channelStatus={() => 'connected' as ChannelStatus}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
           />
@@ -997,7 +1043,6 @@ describe('WorkerSectionContent ssh hosts unification', () => {
               errorHost,
             ]}
             workerInfo={() => ({ ...defaultWorkerInfo, name: 'gpu-box' })}
-            channelStatus={() => 'connected' as ChannelStatus}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
             sshHostActions={{
@@ -1068,7 +1113,6 @@ describe('WorkerSectionContent ssh hosts unification', () => {
             ]}
             sshHosts={[linked, unlinked]}
             workerInfo={id => infoById[id] ?? null}
-            channelStatus={() => 'connected' as ChannelStatus}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
           />
@@ -1108,7 +1152,6 @@ describe('WorkerSectionContent ssh hosts unification', () => {
               renamedHost,
             ]}
             workerInfo={() => ({ ...defaultWorkerInfo, name: 'remote-hostname' })}
-            channelStatus={() => 'connected' as ChannelStatus}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
           />
@@ -1147,7 +1190,6 @@ describe('WorkerSectionContent ssh hosts unification', () => {
             ]}
             sshHosts={hosts()}
             workerInfo={() => ({ ...defaultWorkerInfo, name: 'remote-box' })}
-            channelStatus={() => 'disconnected' as ChannelStatus}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
           />
@@ -1221,7 +1263,6 @@ describe('WorkerSectionContent ssh hosts unification', () => {
             ]}
             sshHosts={[primaryHost, secondaryHost]}
             workerInfo={id => infoById[id] ?? null}
-            channelStatus={() => 'connected' as ChannelStatus}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
           />
@@ -1263,7 +1304,6 @@ describe('WorkerSectionContent ssh hosts unification', () => {
             workers={[]}
             sshHosts={hosts()}
             workerInfo={() => defaultWorkerInfo}
-            channelStatus={() => 'disconnected' as ChannelStatus}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
             sshHostActions={{
@@ -1327,7 +1367,6 @@ describe('WorkerSectionContent ssh hosts unification', () => {
             workers={[]}
             workersLoaded={loaded()}
             workerInfo={() => null}
-            channelStatus={() => 'disconnected' as ChannelStatus}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
             onRegisterWorker={onRegisterWorker}
@@ -1381,7 +1420,6 @@ describe('WorkerSectionContent ssh hosts unification', () => {
             workers={[]}
             workersLoaded={true}
             workerInfo={() => null}
-            channelStatus={() => 'disconnected' as ChannelStatus}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
           />
@@ -1412,7 +1450,6 @@ describe('WorkerSectionContent ssh hosts unification', () => {
               },
             ]}
             workerInfo={() => defaultWorkerInfo}
-            channelStatus={() => 'connected' as ChannelStatus}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
           />
@@ -1495,7 +1532,6 @@ describe('WorkerSectionContent ssh hosts unification', () => {
               ]}
               sshHosts={[linkedAuthRequired, unlinkedAwaitingAuth, remoteAuthRequired]}
               workerInfo={() => defaultWorkerInfo}
-              channelStatus={() => 'disconnected' as ChannelStatus}
               onAddTunnel={vi.fn()}
               onDeregister={vi.fn()}
               sshHostActions={{
@@ -1548,7 +1584,6 @@ describe('WorkerSectionContent ssh hosts unification', () => {
               ]}
               sshHosts={[linkedAuthRequired, unlinkedAwaitingAuth]}
               workerInfo={() => defaultWorkerInfo}
-              channelStatus={() => 'disconnected' as ChannelStatus}
               onAddTunnel={vi.fn()}
               onDeregister={vi.fn()}
               sshHostActions={{
@@ -1636,7 +1671,6 @@ describe('WorkerSectionContent ssh hosts unification', () => {
               ]}
               sshHosts={[linkedLocalHost, unlinkedLocalHost, unlinkedRemoteHost]}
               workerInfo={() => defaultWorkerInfo}
-              channelStatus={() => 'connected' as ChannelStatus}
               onAddTunnel={vi.fn()}
               onDeregister={vi.fn()}
               sshHostActions={{

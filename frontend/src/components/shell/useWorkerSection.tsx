@@ -15,7 +15,7 @@ import {
   deleteSshHost,
   disconnectSshHost,
 } from '~/api/sshHosts'
-import { channelManager, setConfirmKeyPin } from '~/api/workerRpc'
+import { setConfirmKeyPin } from '~/api/workerRpc'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { AddTunnelDialog } from '~/components/workers/AddTunnelDialog'
@@ -38,7 +38,6 @@ import { createLogger } from '~/lib/logger'
 import { deriveCurrentSshGatewayWorkers } from '~/lib/sshGateways'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { createTunnelStore } from '~/stores/tunnel.store'
-import { createWorkerChannelStatusStore } from '~/stores/workerChannelStatus.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { errorText } from '~/styles/shared.css'
 
@@ -90,7 +89,6 @@ export interface WorkerSection {
   refetchWorkers: () => Promise<void>
   registry: WorkerRegistry
   workerInfoFn: typeof workerInfoStore.workerInfo
-  channelStatusFn: ReturnType<typeof createWorkerChannelStatusStore>['getStatus']
   tunnelStore: ReturnType<typeof createTunnelStore>
   openAddTunnel: (target: AddTunnelTarget) => void
   openWorkerSettings: (worker: Worker) => void
@@ -107,7 +105,6 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   const isScopeLive = (scope: WorkerTrustScope): boolean =>
     !sectionDisposed && opts.workerTrustScope() === scope && !scope.signal.aborted
 
-  const workerChannelStatusStore = createWorkerChannelStatusStore(channelManager)
   const [workers, setWorkers] = createSignal<Worker[]>([])
   const [workersLoaded, setWorkersLoaded] = createSignal(false)
   const [workersError, setWorkersError] = createSignal<string | null>(null)
@@ -593,7 +590,6 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     refetchWorkers,
     registry,
     workerInfoFn: workerInfoStore.workerInfo,
-    channelStatusFn: workerChannelStatusStore.getStatus,
     tunnelStore,
     openAddTunnel: (target) => {
       if (target.scope === opts.workerTrustScope() && !target.scope.signal.aborted)

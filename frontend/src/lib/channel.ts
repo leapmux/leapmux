@@ -211,7 +211,6 @@ export class ChannelManager {
   private recoverablePoolGeneration: number | undefined
   private keyPins: KeyPinStore
 
-  private stateListeners = new Set<() => void>()
   private errorListeners = new Set<(workerId: string, error: ChannelError) => void>()
   private fatalCloseListeners = new Set<(info: FatalCloseInfo) => void>()
 
@@ -276,7 +275,6 @@ export class ChannelManager {
         : {}),
       verifySession: ch => this.verifySession(ch),
       evictGhost: (ch, reason) => this.retire(ch, reason, 'error'),
-      notifyStateChange: () => this.notifyStateChange(),
     })
 
     this.inbound = new ChannelInbound({
@@ -289,13 +287,6 @@ export class ChannelManager {
     const installWake = opts.installWakeListener ?? (typeof document !== 'undefined')
     if (installWake)
       this.installWakeListener()
-  }
-
-  onStateChange(cb: () => void): () => void {
-    this.stateListeners.add(cb)
-    return () => {
-      this.stateListeners.delete(cb)
-    }
   }
 
   onChannelError(cb: (workerId: string, error: ChannelError) => void): () => void {
@@ -366,25 +357,19 @@ export class ChannelManager {
   }
 
   /**
-   * Whether a usable channel to this worker already exists, for connection-
-   * indicator callers. Skips `'opening'` and identity-drifted channels.
+   * Whether a usable channel to this worker already exists. Skips `'opening'`
+   * and identity-drifted channels.
    *
    * A channel whose Hub-authenticated identity has drifted from who this page now is
    * (a logout/login or impersonation switch left a pooled channel authenticated as
    * another user) does NOT count either: getOrOpenChannel would reject and reopen it
-   * on the next RPC, so reporting "connected" for it would show a live link the
-   * current user cannot actually use as themselves. Age and soft-nonce rotation use
-   * in-band rekey and are deliberately NOT treated as "not open" here -- a channel
-   * mid-rekey or a minute past the age cap is still "connected" for indicator purposes.
+   * on the next RPC, so reporting it as open would claim a live link the current
+   * user cannot actually use as themselves. Age and soft-nonce rotation use in-band
+   * rekey and are deliberately NOT treated as "not open" here -- a channel mid-rekey
+   * or a minute past the age cap still counts as open.
    */
   hasOpenChannel(workerId: string): boolean {
     return this.pool.hasOpenChannel(workerId, this.captureOpenScope())
-  }
-
-  private notifyStateChange(): void {
-    for (const cb of this.stateListeners) {
-      safeCall(() => cb(), 'state change listener')
-    }
   }
 
   private notifyError(workerId: string, error: ChannelError): void {
@@ -566,8 +551,6 @@ export class ChannelManager {
       opts?.reason ?? new ChannelError('client', 'channel closed', { disconnected: true }),
       opts?.streamTermination ?? 'end',
     )
-
-    this.notifyStateChange()
 
     await ch.closeOnHub()
   }
@@ -880,7 +863,6 @@ export class ChannelManager {
     if (!ch)
       return
     this.retire(ch, new ChannelError('transport', 'channel closed by server'), 'error')
-    this.notifyStateChange()
   }
 
   /**
@@ -940,7 +922,5 @@ export class ChannelManager {
         continue
       this.retire(ch, reason, 'error')
     }
-
-    this.notifyStateChange()
   }
 }

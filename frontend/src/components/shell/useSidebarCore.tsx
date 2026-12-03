@@ -22,7 +22,6 @@ import type { createSectionStore } from '~/stores/section.store'
 import type { TabItemOps } from '~/stores/tab.types'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
-import type { ChannelStatus } from '~/stores/workerChannelStatus.store'
 
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { registerSidebarFileTreeOps } from '~/lib/fileTreeOps'
@@ -131,7 +130,6 @@ export interface SidebarCommonProps {
   workerInfoFn: (id: string) => WorkerInfo | null
   /** See `WorkspaceTabTreeProps.isWorkerStreamOnline`. */
   isWorkerStreamOnline: (workerId: string) => boolean
-  channelStatusFn: (id: string) => ChannelStatus
   onAddTunnel: (target: AddTunnelTarget) => void
   onDeregisterWorker: (worker: Worker) => void
   /** Open the "register a new worker" dialog from the Workers section header. */
@@ -304,7 +302,6 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     get localWorkerId() { return props.localWorkerId },
     workerInfoFn: props.workerInfoFn,
     isWorkerStreamOnline: props.isWorkerStreamOnline,
-    channelStatusFn: props.channelStatusFn,
     onAddTunnel: props.onAddTunnel,
     onDeregisterWorker: props.onDeregisterWorker,
     onRegisterWorker: props.onRegisterWorker,

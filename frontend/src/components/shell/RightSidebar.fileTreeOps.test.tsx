@@ -87,7 +87,6 @@ function makeProps() {
     tabItemOps: undefined,
     workers: [],
     workerInfoFn: vi.fn(),
-    channelStatusFn: vi.fn(),
     onAddTunnel: vi.fn(),
     onDeregisterWorker: vi.fn(),
   }

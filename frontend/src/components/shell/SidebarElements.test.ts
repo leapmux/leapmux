@@ -67,7 +67,6 @@ const STATIC_PASSTHROUGHS = new Set([
   'termOps',
   'gitStatusStore',
   'workerInfoFn',
-  'channelStatusFn',
   'onAddTunnel',
   'onDeregisterWorker',
   'onRegisterWorker',
@@ -170,7 +169,6 @@ function trackedOpts() {
       return ''
     },
     workerInfoFn: () => undefined,
-    channelStatusFn: () => undefined,
     onAddTunnel: noop,
     onDeregisterWorker: noop,
     onRegisterWorker: noop,

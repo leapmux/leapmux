@@ -72,7 +72,6 @@ export interface ChannelOpenDeps<T extends OpeningChannel> {
   testReassembledCeiling?: number
   verifySession: (channel: T) => Promise<void>
   evictGhost: (channel: T, reason: ChannelError) => void
-  notifyStateChange: () => void
 }
 
 export class ChannelOpen<T extends OpeningChannel = OpeningChannel> {
@@ -259,7 +258,6 @@ export class ChannelOpen<T extends OpeningChannel = OpeningChannel> {
         throw err
       }
 
-      this.deps.notifyStateChange()
       return result.channelId
     }
     finally {

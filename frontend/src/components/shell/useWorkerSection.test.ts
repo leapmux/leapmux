@@ -78,11 +78,6 @@ vi.mock('~/stores/workerInfo.store', () => ({
   },
 }))
 
-vi.mock('~/stores/workerChannelStatus.store', () => ({
-  createWorkerChannelStatusStore: () => ({
-    getStatus: vi.fn(),
-  }),
-}))
 const mockTunnelRows = vi.fn(() => [] as Array<{ keyMismatch?: object }>)
 const mockTunnelRefresh = vi.fn()
 const mockOnEvent = vi.fn()

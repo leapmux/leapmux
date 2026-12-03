@@ -489,8 +489,8 @@ test.describe('SSH hosts (UI and CLI)', () => {
     const row = await connectSshHostViaDialog(page, workersSection, server.alias, 'GPU Lenient')
     expect(readFileSync(server.knownHostsPath, 'utf8')).toContain('ssh-ed25519')
 
-    // A terminal tab keeps the browser's channel to the remote Worker, so the
-    // row's status follows the reconnected Worker.
+    // A remote shell proves that the reconnected Worker works, not only that
+    // OpenSSH connected.
     await openTerminalOnSshWorker(page, 'GPU Lenient', 'SSH Lenient Workspace', server.remoteRepoDir)
 
     await openSshRowMenu(workersSection, 'GPU Lenient')
@@ -512,6 +512,24 @@ test.describe('SSH hosts (UI and CLI)', () => {
     await expect(row.locator('[data-status="warning"]')).toHaveCount(0)
     await expect(workersSection.getByText('Host key changed')).toHaveCount(0)
     await expect(page.getByTestId('ssh-host-key-dialog')).toHaveCount(0)
+  })
+
+  test('shows a reconnected SSH Worker as connected with no tab open on it', async ({ page, server }) => {
+    const workersSection = await openWorkersSidebar(page, server.adminToken)
+    const row = await connectSshHostViaDialog(page, workersSection, server.alias, 'GPU Idle', {
+      expectHostKeyPrompt: true,
+      expectedFingerprint: server.hostKeyFingerprint,
+    })
+
+    await openSshRowMenu(workersSection, 'GPU Idle')
+    await page.getByTestId('worker-menu-disconnect-ssh').click()
+    await expect(row.locator('[data-status="disconnected"]')).toBeVisible()
+
+    // No tab uses the Worker, so the browser opens no channel to it. The dot
+    // still follows the Worker's presence on the Hub.
+    await openSshRowMenu(workersSection, 'GPU Idle')
+    await page.getByTestId('worker-menu-connect-ssh').click()
+    await expect(row.locator('[data-status="connected"]')).toBeVisible()
   })
 
   test('exercises all 10 leapmux ssh CLI leaf commands and global --ssh / --worker ssh: selectors', async ({ server }) => {

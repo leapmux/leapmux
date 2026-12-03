@@ -23,7 +23,6 @@ import type { createSectionStore } from '~/stores/section.store'
 import type { TabItemOps } from '~/stores/tab.types'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
-import type { ChannelStatus } from '~/stores/workerChannelStatus.store'
 import Plus from 'lucide-solid/icons/plus'
 import Terminal from 'lucide-solid/icons/terminal'
 import { Show } from 'solid-js'
@@ -153,7 +152,6 @@ export interface SectionDefContext {
   workerInfoFn: (id: string) => WorkerInfo | null
   /** See `WorkspaceTabTreeProps.isWorkerStreamOnline`. */
   isWorkerStreamOnline: (workerId: string) => boolean
-  channelStatusFn: (id: string) => ChannelStatus
   onAddTunnel: (target: AddTunnelTarget) => void
   onDeregisterWorker: (worker: Worker) => void
   onRegisterWorker: () => void
@@ -529,7 +527,6 @@ export function buildSectionDef(
           workers={ctx.workers}
           sshHosts={ctx.sshHosts}
           workerInfo={ctx.workerInfoFn}
-          channelStatus={ctx.channelStatusFn}
           onAddTunnel={ctx.onAddTunnel}
           onDeregister={ctx.onDeregisterWorker}
           onRegisterWorker={ctx.onRegisterWorker}

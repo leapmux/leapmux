@@ -7,7 +7,6 @@ import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
-import type { ChannelStatus } from '~/stores/workerChannelStatus.store'
 import ArrowBigRightDash from 'lucide-solid/icons/arrow-big-right-dash'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import ChevronsLeftRightEllipsis from 'lucide-solid/icons/chevrons-left-right-ellipsis'
@@ -61,20 +60,27 @@ export interface WorkerSectionContentProps {
   workersLoaded?: boolean
   sshHosts?: ManagedSshHost[]
   workerInfo: (id: string) => WorkerInfo | null
-  channelStatus: (id: string) => ChannelStatus
   onAddTunnel: (target: AddTunnelTarget) => void
   onDeregister: (worker: Worker) => void
   onRegisterWorker?: () => void
   sshHostActions?: SshHostActions | undefined
 }
 
-const statusClass: Record<ChannelStatus, string> = {
+/**
+ * Whether a Worker is connected to the Hub, as the Hub's Worker list reports
+ * it. The list refreshes when a Worker comes online or goes offline. The dot
+ * follows this presence, not the browser's channels: a channel opens only when
+ * something uses the Worker, so an online Worker can have no open channel.
+ */
+type WorkerPresence = 'connected' | 'disconnected'
+
+const statusClass: Record<WorkerPresence, string> = {
   connected: styles.statusConnected,
   disconnected: styles.statusDisconnected,
 }
 
 /** What the dot's colour means. The dot has no other way to say it. */
-const statusLabel: Record<ChannelStatus, string> = {
+const statusLabel: Record<WorkerPresence, string> = {
   connected: 'Connected',
   disconnected: 'Disconnected',
 }
@@ -496,7 +502,9 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
               || linkedSsh()?.host.config?.target
               || '\u2014',
             )
-            const status = () => props.channelStatus(worker.id)
+            const status = (): WorkerPresence => (worker.online
+              ? 'connected'
+              : 'disconnected')
             const sshBusy = () => {
               const ssh = linkedSsh()
               return ssh !== undefined && isSshInProgress(ssh.host)
