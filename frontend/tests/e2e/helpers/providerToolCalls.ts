@@ -4486,3 +4486,25 @@ export function antigravitySendMessageToolCall(id: string, recipient: string, me
     arguments: { Recipient: recipient, Message: message },
   }
 }
+
+/**
+ * One action of the Antigravity `swarm` tool, which the coordinator of a native swarm calls:
+ *
+ * - `title` names the swarm.
+ * - `add` starts a worker in a conversation of its own. The language server posts `brief` to the swarm's board and
+ *   delivers it in the worker's first message, so a scenario marker in `brief` routes the worker's turns.
+ *
+ * The contract lists no `swarm` tool, because the Worker and the browser read no `swarm` step yet.
+ */
+export type AntigravitySwarmAction
+  = | { action: 'title', title: string }
+    | { action: 'add', name: string, brief: string }
+
+/** Act on the native swarm of an Antigravity coordinator. */
+export function antigravitySwarmToolCall(id: string, request: AntigravitySwarmAction): MockModelToolCall {
+  return {
+    id,
+    name: 'swarm',
+    arguments: { ...request },
+  }
+}

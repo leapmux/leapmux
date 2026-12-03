@@ -13755,9 +13755,9 @@
         "verified": true
       },
       "antigravity-cli": {
-        "support": "agent-limit",
+        "support": "leapmux-limit",
         "userNote": "",
-        "detailNote": "Antigravity has no swarm orchestration mode. The Antigravity spec confirms that LeapMux exposes no corresponding feature.",
+        "detailNote": "Verified against agy 1.5.14 on 2026-12-03. Antigravity CLI offers a native swarm through its `/swarm` skill command (a preview since agy 1.5.5): the agent becomes a coordinator, and its `swarm` tool adds workers, each in a conversation of its own, that share a message board. LeapMux exposes no swarm setting, and its Antigravity provider does not support `/swarm` yet. The provider sends each slash command as a system command with its name only, so the model receives the literal text `/swarm` and no swarm skill. The Worker also does not stream the workers that `swarm add` starts, so no worker row appears, and a worker's first command never runs, even in Bypass. `frontend/tests/e2e/antigravity-cli/swarm-command.spec.ts` reproduces both defects. The Antigravity spec confirms that LeapMux exposes no corresponding setting.",
         "spec": "frontend/tests/e2e/antigravity-cli/swarm-mode.spec.ts",
         "audit": "covered-negative",
         "verified": true,

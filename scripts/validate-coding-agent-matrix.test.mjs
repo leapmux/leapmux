@@ -1471,13 +1471,21 @@ describe('validateCodingAgentMatrix', () => {
         verified: true,
         spec: 'frontend/tests/e2e/codebuddy-code/output-style.spec.ts',
       })
+      // agy 1.5.5 added the /swarm skill command, so the Antigravity cell is a LeapMux limit, not an agent limit.
+      expect(checklist.cells['swarm-mode']['antigravity-cli']).toMatchObject({
+        support: 'leapmux-limit',
+        audit: 'covered-negative',
+        testStatus: 'passed',
+        verified: true,
+        spec: 'frontend/tests/e2e/antigravity-cli/swarm-mode.spec.ts',
+      })
       const counts = { 'supported': 0, 'agent-limit': 0, 'leapmux-limit': 0 }
       for (const row of Object.values(checklist.cells)) {
         for (const cell of Object.values(row))
           counts[cell.support] += 1
       }
       // A deliberate change of a verdict changes these numbers. Update them with the checklist.
-      expect(counts).toEqual({ 'supported': 1237, 'agent-limit': 451, 'leapmux-limit': 17 })
+      expect(counts).toEqual({ 'supported': 1237, 'agent-limit': 450, 'leapmux-limit': 18 })
       for (const provider of [
         'claude-code',
         'codex',
