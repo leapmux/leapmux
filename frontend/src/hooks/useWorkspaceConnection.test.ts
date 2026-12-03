@@ -12,7 +12,7 @@ import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { createRoot, mapArray } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { watchEventsViaChannel, workerAgent } from '~/api/workerRpc'
-import { CATCH_UP_GAP_LIMIT, RETAINED_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
+import { CATCH_UP_GAP_LIMIT, LIVE_TAIL_MESSAGE_LIMIT, RETAINED_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
 import { ControlEditorPurpose, ControlPayloadFault, ControlPromptSchema, PermissionPromptSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import { AgentActivityState, AgentChatMessageSchema, AgentControlRequestSchema, AgentGoalAction, AgentGoalSchema, AgentGoalStatus, AgentInputKind, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, AgentStatusChangeSchema, AgentTodoSnapshotSchema, BackgroundTaskItemSchema, BackgroundTaskKind, BackgroundTaskStatus, ContentCompression, ControlResponseState, ListAgentMessagesResponseSchema, ListLandmarksResponseSchema, MessageCompletion, MessagePageAnchor, MessageSource, QueueHeadDispatch, ReconcileAgentMessagesResponseSchema, TodoItemSchema, TodoStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -33,7 +33,7 @@ import { parseMessageContent } from '~/lib/messageParser'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
 import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
-import { createChatStore, MAX_BACKGROUND_CHAT_MESSAGES, MAX_LOADED_CHAT_MESSAGES } from '~/stores/chat.store'
+import { createChatStore, MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
 import { createControlStore } from '~/stores/control.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
@@ -3760,7 +3760,7 @@ describe('useWorkspaceConnection replay ownership', () => {
   }
 
   it.each([
-    { intent: 'tail', retained: MAX_LOADED_CHAT_MESSAGES, missed: 0 },
+    { intent: 'tail', retained: LIVE_TAIL_MESSAGE_LIMIT, missed: 0 },
     { intent: 'history', retained: RETAINED_MESSAGE_LIMIT, missed: 300 },
   ] as const)('keeps the $intent window without downloading its unchanged messages', async ({ intent, retained, missed }) => {
     const state = mountReplay({
@@ -3894,6 +3894,40 @@ describe('useWorkspaceConnection replay ownership', () => {
       },
     )
     expect(state.chatStore.getLastSeq(state.agentId)).toBe(24n)
+    expect(workerAgent.reconcileAgentMessages).not.toHaveBeenCalled()
+  })
+
+  it('keeps a committed latest page when its forward fill fails', async () => {
+    const state = mountReplay({ seq: 7n, viewportHeight: 384 })
+    await flushStream()
+    acknowledgeReplay(state)
+    const latest = deferred<ReturnType<typeof pageReply>>()
+    const refusal = new Error('Forward history is unavailable.')
+    const listMessages = vi.mocked(workerAgent.listAgentMessages)
+    listMessages.mockClear().mockReturnValueOnce(latest.promise).mockRejectedValueOnce(refusal)
+    mockShowWarnToast.mockClear()
+
+    emitCatchUpStart(state, 24n, { replayPageLimit: 8, messageReplaySkipped: true })
+    const handle = state.handles.at(-1)!
+    handle.emit(receivedEvent({
+      agentId: state.agentId,
+      replay: true,
+      replayId: handle.requestId(),
+      event: {
+        case: 'catchUpComplete',
+        value: { latestSeq: 25n, startTailSeq: 24n },
+      },
+    }))
+    latest.resolve(pageReply(24n))
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(listMessages.mock.calls.map(([, request]) => [request.anchor, request.cursorSeq])).toEqual([
+      [MessagePageAnchor.LATEST, undefined],
+      [MessagePageAnchor.AFTER, 24n],
+    ])
+    expect(state.chatStore.getLastSeq(state.agentId)).toBe(24n)
+    expect(state.chatStore.hasNewerMessages(state.agentId)).toBe(true)
+    expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Failed to load chat history', refusal)
     expect(workerAgent.reconcileAgentMessages).not.toHaveBeenCalled()
   })
 
@@ -4150,6 +4184,80 @@ describe('useWorkspaceConnection replay ownership', () => {
 
     expect(listMessages).toHaveBeenCalledTimes(2)
     expect(state.chatStore.hasPendingLatestAnchor(state.agentId)).toBe(true)
+  })
+
+  it('does not let retained refresh start a third deletion recovery request', async () => {
+    const state = mountReplay({ seq: 7n })
+    await flushStream()
+    acknowledgeReplay(state)
+    const latest = deferred<ReturnType<typeof pageReply>>()
+    const refusal = new Error('Latest history is unavailable.')
+    const listMessages = vi.mocked(workerAgent.listAgentMessages)
+    listMessages.mockClear().mockReturnValueOnce(latest.promise).mockRejectedValue(refusal)
+
+    retractReplayRows(state, 7n)
+    expect(listMessages).toHaveBeenCalledTimes(1)
+    emitCatchUpStart(state, 6n)
+    await flushStream()
+    latest.reject(refusal)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(listMessages.mock.calls.map(([, request]) => request.anchor)).toEqual([
+      MessagePageAnchor.LATEST,
+      MessagePageAnchor.LATEST,
+    ])
+    expect(state.chatStore.hasPendingLatestAnchor(state.agentId)).toBe(true)
+    expect(state.chatStore.getMessages(state.agentId)).toEqual([])
+
+    listMessages.mockClear().mockResolvedValue(pageReply(6n))
+    const openWatch = vi.mocked(watchEventsViaChannel).getMockImplementation()
+    if (!openWatch)
+      throw new Error('The reconnect fixture needs a watch implementation.')
+    vi.mocked(watchEventsViaChannel).mockImplementationOnce(async (workerId, request) => {
+      const reopened = await openWatch(workerId, request)
+      const buffered: WatchEventsHandle = {
+        ...reopened,
+        onEvent(listener) {
+          reopened.onEvent(listener)
+          acknowledgeReplay(state)
+        },
+      }
+      return buffered
+    })
+    state.handles.at(-1)!.end()
+    expect(listMessages).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1000)
+    await flushStream()
+    expect(state.handles).toHaveLength(2)
+
+    expect(listMessages.mock.calls.map(([, request]) => request.anchor)).toEqual([MessagePageAnchor.LATEST])
+    expect(state.chatStore.getLastSeq(state.agentId)).toBe(6n)
+    expect(state.chatStore.hasPendingLatestAnchor(state.agentId)).toBe(false)
+  })
+
+  it('recovers a window emptied by retained refresh and preserves a concurrent live row', async () => {
+    const state = mountReplay({ seq: 7n })
+    await flushStream()
+    acknowledgeReplay(state)
+    const latest = deferred<ReturnType<typeof pageReply>>()
+    const listMessages = vi.mocked(workerAgent.listAgentMessages)
+    listMessages.mockClear().mockReturnValueOnce(latest.promise)
+    vi.mocked(workerAgent.reconcileAgentMessages).mockResolvedValueOnce(create(ReconcileAgentMessagesResponseSchema, {
+      checkedMessages: 1,
+      retractedSeqs: [7n],
+    }))
+
+    emitCatchUpStart(state, 7n)
+    await flushStream()
+    expect(state.chatStore.hasPendingLatestAnchor(state.agentId)).toBe(true)
+    expect(listMessages.mock.calls.map(([, request]) => request.anchor)).toEqual([MessagePageAnchor.LATEST])
+    state.emitMessage({ type: 'assistant' }, { seq: 8n })
+    latest.resolve(pageReply(6n))
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(state.chatStore.getMessages(state.agentId).map(row => row.seq)).toEqual([6n, 8n])
+    expect(state.chatStore.hasPendingLatestAnchor(state.agentId)).toBe(false)
+    expect(listMessages).toHaveBeenCalledTimes(1)
   })
 
   it('keeps recovering when retraction removes the entire latest reply', async () => {

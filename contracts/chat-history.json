@@ -1,6 +1,7 @@
 {
-  "_readme": "Chat history limits consumed by the Go programs and the TypeScript browser. messagePageLimit caps one history page. catchUpGapLimit lets the browser drain up to two pages before it re-anchors on the newest page. The gap counts sequence distance. A delete or a notification-thread resequence leaves a gap even when fewer than two pages of rows remain. retainedMessageLimit caps the browser history window and the number of revisions the Worker can compare in one request.",
+  "_readme": "Chat history limits consumed by the Go programs and the TypeScript browser. messagePageLimit caps one history page. catchUpGapLimit lets the browser drain up to two pages before it re-anchors on the newest page. The gap counts sequence distance. A delete or a notification-thread resequence leaves a gap even when fewer than two pages of rows remain. liveTailMessageLimit caps the browser window while following the latest messages. retainedMessageLimit caps the larger reading window and the number of revisions the Worker can compare in one request.",
   "messagePageLimit": 50,
   "catchUpGapLimit": 100,
+  "liveTailMessageLimit": 150,
   "retainedMessageLimit": 1200
 }

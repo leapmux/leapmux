@@ -5,11 +5,12 @@
   "description": "Limits for history pages, catch-up gaps, and retained messages.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["_readme", "messagePageLimit", "catchUpGapLimit", "retainedMessageLimit"],
+  "required": ["_readme", "messagePageLimit", "catchUpGapLimit", "liveTailMessageLimit", "retainedMessageLimit"],
   "properties": {
     "_readme": { "type": "string", "minLength": 1 },
     "messagePageLimit": { "type": "integer", "minimum": 1 },
     "catchUpGapLimit": { "type": "integer", "minimum": 1 },
+    "liveTailMessageLimit": { "type": "integer", "minimum": 1 },
     "retainedMessageLimit": { "type": "integer", "minimum": 1 }
   }
 }

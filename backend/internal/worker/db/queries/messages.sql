@@ -140,7 +140,7 @@ ORDER BY seq ASC
 LIMIT ?;
 
 -- name: ListMessageRevisions :many
-SELECT seq, supplemental_revision FROM messages
+SELECT seq, supplemental_revision FROM messages INDEXED BY idx_messages_revisions
 WHERE agent_id = ? AND seq IN (sqlc.slice('seqs'));
 
 -- name: ListAllMessagesByAgentID :many

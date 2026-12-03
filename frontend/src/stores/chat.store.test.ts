@@ -1,14 +1,16 @@
 import type { MessageContextResolver } from '~/components/chat/messageContextResolver'
-import type { AgentChatMessage, ListLandmarksResponse, ReconcileAgentMessagesResponse } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentChatMessage, ListLandmarksResponse, ReconcileAgentMessagesResponse, RetainedMessageRevision } from '~/generated/proto/leapmux/v1/agent_pb'
 import { create } from '@bufbuild/protobuf'
 import { createEffect, createMemo, createRoot, getOwner, runWithOwner } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createClassifiedEntryCache } from '~/components/chat/chatEntryCache'
-import { MESSAGE_PAGE_LIMIT, RETAINED_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
+import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
+import { LIVE_TAIL_MESSAGE_LIMIT, MESSAGE_PAGE_LIMIT, RETAINED_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
 import { AgentChatMessageSchema, AgentProvider, ContentCompression, LandmarkKind, LandmarkSchema, ListLandmarksResponseSchema, MessageCompletion, MessagePageAnchor, MessageSource, ReconcileAgentMessagesResponseSchema, TodoItemSchema, TodoStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { parseMessageContent } from '~/lib/messageParser'
-import { createChatStore, MAX_LOADED_CHAT_MESSAGES } from '~/stores/chat.store'
+import { createChatStore } from '~/stores/chat.store'
 import { testMessageContext } from '~/test-support/messageContext'
+import '~/components/chat/providers'
 
 // Mock workerRpc for loadInitialMessages / loadOlderMessages / loadNewerPage / catchUpToTail
 const mockListAgentMessages = vi.fn()
@@ -1469,7 +1471,7 @@ describe('createChatStore', () => {
           fill(store, 400)
           store.trimOldestToViewport('a1', 0) // following: no viewport to protect
           const trimmed = store.getMessages('a1')
-          expect(trimmed).toHaveLength(MAX_LOADED_CHAT_MESSAGES)
+          expect(trimmed).toHaveLength(LIVE_TAIL_MESSAGE_LIMIT)
           expect(trimmed.at(-1)!.seq).toBe(400n)
           dispose()
         })
@@ -1809,6 +1811,116 @@ describe('createChatStore', () => {
     })
 
     describe('refreshLoadedMessages', () => {
+      it('reports an unavailable revision after applying other retained changes', async () => {
+        const store = createChatStore()
+        const unavailable = makeMessage('unavailable', 7n)
+        const revised = {
+          ...makeMessage('revised', 9n),
+          supplementalRevision: 1n,
+        }
+        store.setMessages('a1', [
+          unavailable,
+          makeMessage('removed', 8n),
+          makeMessage('revised', 9n),
+        ])
+        mockReconcileAgentMessages.mockResolvedValueOnce(create(ReconcileAgentMessagesResponseSchema, {
+          checkedMessages: 3,
+          unavailableSeqs: [7n],
+          retractedSeqs: [8n],
+          revisedMessages: [revised],
+        }))
+
+        await expect(store.refreshLoadedMessages('w1', 'a1', new AbortController().signal)).rejects.toThrow('Some revised chat messages could not be loaded.')
+
+        expect(store.getMessages('a1')).toEqual([unavailable, revised])
+      })
+
+      it('limits continuation work and grows the request again when replies fit', async () => {
+        const store = createChatStore()
+        const rows = Array.from({ length: RETAINED_MESSAGE_LIMIT }, (_, i) => makeMessage(`m${i}`, BigInt(i + 1)))
+        store.setMessages('a1', rows)
+        const widths: number[] = []
+        let checked = 0
+        mockReconcileAgentMessages.mockImplementation(async (_worker: string, request: { retained: RetainedMessageRevision[] }) => {
+          const { retained } = request
+          widths.push(retained.length)
+          expect(retained[0]?.seq).toBe(BigInt(checked + 1))
+          const count = checked < 5
+            ? 1
+            : retained.length
+          const revisedMessages = rows.slice(checked, checked + count).map(row => ({ ...row, supplementalRevision: 1n }))
+          checked += count
+          return create(ReconcileAgentMessagesResponseSchema, { checkedMessages: count, revisedMessages })
+        })
+
+        await store.refreshLoadedMessages('w1', 'a1', new AbortController().signal)
+
+        expect(checked).toBe(rows.length)
+        expect(widths.slice(0, 7)).toEqual([
+          RETAINED_MESSAGE_LIMIT,
+          2,
+          2,
+          2,
+          2,
+          2,
+          4,
+        ])
+        expect(widths.reduce((total, width) => total + width, 0)).toBeLessThanOrEqual(3 * rows.length)
+        expect(store.getMessages('a1').filter(message => message.supplementalRevision === 1n)).toHaveLength(rows.length)
+      })
+
+      it('refreshes a cached turn-end label after a revision-only reply', async () => {
+        const cache = createLandmarkLabelCache()
+        const store = createChatStore({ landmarkLabels: cache })
+        function assistantText(text: string) {
+          return new TextEncoder().encode(JSON.stringify({
+            type: 'assistant',
+            message: {
+              content: [
+                { type: 'text', text },
+              ],
+            },
+          }))
+        }
+        const first = create(AgentChatMessageSchema, {
+          id: 'body',
+          seq: 1n,
+          source: MessageSource.AGENT,
+          agentProvider: AgentProvider.CLAUDE_CODE,
+          content: assistantText('Before revision'),
+          contentCompression: ContentCompression.NONE,
+        })
+        const end = {
+          ...makeLandmarkMessage('end', 2n, LandmarkKind.TURN_END, MessageCompletion.COMPLETE),
+          agentProvider: AgentProvider.CLAUDE_CODE,
+        }
+        store.setMessages('a1', [first, end])
+        const warm = () => cache.warm('a1', [
+          { seq: 2n, kind: LandmarkKind.TURN_END, floorSeq: 0n },
+        ], {
+          peek: () => undefined,
+          loadedEndingAt: (seq, count) => store.getLoadedMessagesEndingAt('a1', seq, count),
+          fetchMessages: async () => { throw new Error('The label must read the loaded window.') },
+        })
+        await warm()
+        expect(cache.get('a1', 2n)).toContain('Before revision')
+        mockReconcileAgentMessages.mockResolvedValueOnce(create(ReconcileAgentMessagesResponseSchema, {
+          checkedMessages: 2,
+          revisedMessages: [
+            {
+              ...first,
+              content: assistantText('After revision'),
+              supplementalRevision: 1n,
+            },
+          ],
+        }))
+
+        await store.refreshLoadedMessages('w1', 'a1', new AbortController().signal)
+        await warm()
+
+        expect(cache.get('a1', 2n)).toContain('After revision')
+      })
+
       it('stops after an in-flight page when the retained window moves out of range', async () => {
         await createRoot(async (dispose) => {
           const store = createChatStore()
@@ -1886,43 +1998,7 @@ describe('createChatStore', () => {
         expect(store.hasOlderMessages('a1')).toBe(true)
       })
 
-      it('re-anchors after the last retained row is retracted and keeps a concurrent live message', async () => {
-        const store = createChatStore()
-        store.setMessages('a1', [
-          makeMessage('removed', 10n),
-        ], true)
-        const latest = deferred<{ messages: AgentChatMessage[], hasMore: boolean }>()
-        const reanchoring = deferred<void>()
-        mockReconcileAgentMessages.mockResolvedValueOnce(create(ReconcileAgentMessagesResponseSchema, {
-          checkedMessages: 1,
-          retractedSeqs: [10n],
-        }))
-        mockListAgentMessages.mockImplementationOnce(() => {
-          reanchoring.resolve()
-          return latest.promise
-        })
-
-        const refreshed = store.refreshLoadedMessages('w1', 'a1', new AbortController().signal)
-        await Promise.race([refreshed, reanchoring.promise])
-        expect(store.getMessages('a1')).toEqual([])
-        expect(mockListAgentMessages).toHaveBeenCalledExactlyOnceWith('w1', expect.objectContaining({
-          anchor: MessagePageAnchor.LATEST,
-        }), expect.objectContaining({
-          signal: expect.any(AbortSignal),
-        }))
-        store.addMessage('a1', makeMessage('live', 11n))
-        latest.resolve({
-          messages: [
-            makeMessage('older-survivor', 2n),
-          ],
-          hasMore: false,
-        })
-        await refreshed
-
-        expect(store.getMessages('a1').map(message => message.id)).toEqual(['older-survivor', 'live'])
-      })
-
-      it('keeps an empty window eligible for refresh after the latest page fails', async () => {
+      it('marks an empty window for workspace recovery after the last retained row is retracted', async () => {
         const store = createChatStore()
         store.setMessages('a1', [
           makeMessage('removed', 10n),
@@ -1931,35 +2007,12 @@ describe('createChatStore', () => {
           checkedMessages: 1,
           retractedSeqs: [10n],
         }))
-        mockListAgentMessages
-          .mockRejectedValueOnce(new Error('Latest history unavailable'))
-          .mockResolvedValueOnce({
-            messages: [
-              makeMessage('older-survivor', 2n),
-            ],
-            hasMore: false,
-          })
-          .mockResolvedValue({ messages: [], hasMore: false })
-
-        await expect(store.refreshLoadedMessages('w1', 'a1', new AbortController().signal))
-          .rejects
-          .toThrow('Latest history unavailable')
-        expect(store.getMessages('a1')).toEqual([])
-        expect(store.isFetchingNewer('a1')).toBe(false)
 
         await store.refreshLoadedMessages('w1', 'a1', new AbortController().signal)
 
-        expect(mockListAgentMessages.mock.calls.map(([, request]) => request.anchor)).toEqual([
-          MessagePageAnchor.LATEST,
-          MessagePageAnchor.LATEST,
-          MessagePageAnchor.AFTER,
-        ])
-        expect(mockListAgentMessages).toHaveBeenNthCalledWith(2, 'w1', expect.objectContaining({
-          anchor: MessagePageAnchor.LATEST,
-        }), expect.objectContaining({
-          signal: expect.any(AbortSignal),
-        }))
-        expect(store.getMessages('a1').map(message => message.id)).toEqual(['older-survivor'])
+        expect(store.getMessages('a1')).toEqual([])
+        expect(store.hasPendingLatestAnchor('a1')).toBe(true)
+        expect(mockListAgentMessages).not.toHaveBeenCalled()
       })
 
       it('reports a missing captured row after concurrent window eviction', async () => {
@@ -2850,14 +2903,14 @@ describe('createChatStore', () => {
           // A modest window (seq 51..200): well under the ceiling, so a scroll-up
           // page GROWS the window instead of trimming back to the base -- this is
           // what lets the visible buffer accumulate in a hidden-heavy stretch.
-          const initial = Array.from({ length: MAX_LOADED_CHAT_MESSAGES }, (_, i) => makeMessage(`m${i + 50}`, BigInt(i + 51)))
+          const initial = Array.from({ length: LIVE_TAIL_MESSAGE_LIMIT }, (_, i) => makeMessage(`m${i + 50}`, BigInt(i + 51)))
           store.setMessages('a1', initial, true)
           const older = Array.from({ length: 50 }, (_, i) => makeMessage(`o${i}`, BigInt(i + 1)))
           mockListAgentMessages.mockResolvedValueOnce({ messages: older, hasMore: true })
 
           await store.loadOlderMessages('w1', 'a1')
           const msgs = store.getMessages('a1')
-          expect(msgs).toHaveLength(MAX_LOADED_CHAT_MESSAGES + 50) // grew, not capped at the base
+          expect(msgs).toHaveLength(LIVE_TAIL_MESSAGE_LIMIT + 50) // grew, not capped at the base
           expect(msgs[0]?.seq).toBe(1n)
           expect(msgs.at(-1)!.seq).toBe(200n) // newest NOT trimmed
           expect(store.hasNewerMessages('a1')).toBe(false) // nothing dropped from the newest end
@@ -3801,7 +3854,7 @@ describe('createChatStore', () => {
           // forwardFillToLiveTail trims each page to the BASE cap (150), NOT the
           // ceiling: a chat being followed at the live tail stays lean. A regression
           // capping this trim at RETAINED_MESSAGE_LIMIT would keep all 200.
-          expect(msgs.length).toBe(MAX_LOADED_CHAT_MESSAGES)
+          expect(msgs.length).toBe(LIVE_TAIL_MESSAGE_LIMIT)
           expect(msgs.at(-1)!.seq).toBe(200n) // reached the live tail
           expect(msgs[0]?.seq).toBe(51n) // oldest end trimmed to keep the newest 150
           expect(store.hasOlderMessages('a1')).toBe(true) // trimming exposed older history

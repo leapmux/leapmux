@@ -299,7 +299,7 @@ export interface HistoryPaginatorDeps {
   setLandingRefillPages: (agentId: string, pages: LandingRefillPages) => void
   /** The live-tail tracker: recorded-tail reads + the settle/empty-reset clamps. */
   liveTail: LiveTailTracker
-  /** Window cap for the live-tail-following state (MAX_LOADED_CHAT_MESSAGES). */
+  /** Window cap for the live-tail-following state (LIVE_TAIL_MESSAGE_LIMIT). */
   maxLoaded: number
   /** Raised window cap for a scrolled-away reader's buffer (RETAINED_MESSAGE_LIMIT). */
   maxLoadedCeiling: number
@@ -452,19 +452,21 @@ export function createHistoryPaginator(deps: HistoryPaginatorDeps) {
   /**
    * Reconcile retained rows after a period without FULL history delivery.
    * The Worker sends only retractions and revisions of the rows we already have.
+   * The workspace recovers the tail if retractions empty the window.
    */
   async function refreshLoadedMessages(
     workerId: string,
     agentId: string,
     signal: AbortSignal,
     handle?: WatchEventsHandle,
-    recovery?: { mayReplace: () => boolean, pageLimit?: number | undefined },
   ): Promise<void> {
     if (signal.aborted)
       return
     const captured = deps.getLoadedMessages(agentId).filter(message => message.seq > 0n).map(({ id, seq, supplementalRevision }) => ({ id, seq, supplementalRevision }))
+    let hasUnavailableRevision = false
     try {
       let checked = 0
+      let batchLimit: number = RETAINED_MESSAGE_LIMIT
       while (checked < captured.length && !signal.aborted && !deps.needsLatestAnchor(agentId)) {
         const loaded = deps.getLoadedMessages(agentId)
         const first = loaded[0]
@@ -472,11 +474,11 @@ export function createHistoryPaginator(deps: HistoryPaginatorDeps) {
         if (!first || !last)
           break
         checked = Math.max(checked, lowerBoundBySeq(captured, first.seq))
-        const end = Math.min(checked + RETAINED_MESSAGE_LIMIT, lowerBoundBySeq(captured, last.seq + 1n))
+        const end = Math.min(checked + batchLimit, lowerBoundBySeq(captured, last.seq + 1n))
         if (end <= checked)
           break
         const page = captured.slice(checked, end)
-        checked += await deps.duringHistoryRead(agentId, async (survives) => {
+        const checkedCount = await deps.duringHistoryRead(agentId, async (survives) => {
           const reply = await workerAgent.reconcileAgentMessages(workerId, {
             agentId,
             retained: page.map(({ seq, supplementalRevision }) => ({ seq, supplementalRevision })),
@@ -486,7 +488,7 @@ export function createHistoryPaginator(deps: HistoryPaginatorDeps) {
           const count = reply.checkedMessages
           if (count < 1 || count > page.length)
             throw new Error('The message revision response has an invalid checked count.')
-          if (reply.retractedSeqs.length === 0 && reply.revisedMessages.length === 0)
+          if (reply.retractedSeqs.length === 0 && reply.revisedMessages.length === 0 && reply.unavailableSeqs.length === 0)
             return count
 
           const bySeq = new Map(page.slice(0, count).map(row => [row.seq, row]))
@@ -509,21 +511,25 @@ export function createHistoryPaginator(deps: HistoryPaginatorDeps) {
               && message.id === snapshot.id && loaded?.id === snapshot.id
               && message.supplementalRevision > loaded.supplementalRevision
           })
+          hasUnavailableRevision ||= reply.unavailableSeqs.some((seq) => {
+            const snapshot = bySeq.get(seq)
+            return snapshot !== undefined && loadedAt(seq)?.id === snapshot.id && survives(snapshot)
+          })
           if (removals.length > 0 || updates.length > 0)
             deps.reconcileLoadedPage(agentId, removals, updates, handle)
           return count
         })
+        checked += checkedCount
+        // A partial reply limits repeated work. Full replies can grow the next request again.
+        batchLimit = Math.min(RETAINED_MESSAGE_LIMIT, 2 * checkedCount)
       }
     }
     catch (err) {
       if (!signal.aborted)
         throw err
     }
-    if (!signal.aborted && deps.needsLatestAnchor(agentId)) {
-      await jumpToLatestMessages(workerId, agentId, signal, recovery ?? {
-        mayReplace: () => true,
-      })
-    }
+    if (!signal.aborted && hasUnavailableRevision)
+      throw new Error('Some revised chat messages could not be loaded.')
   }
 
   /** Fetch older messages before the current window. */
@@ -942,12 +948,17 @@ export function createHistoryPaginator(deps: HistoryPaginatorDeps) {
    *
    * Resolves `true` when it replaced the window with the latest page. Resolves `false`
    * when its signal aborted before that, or when another history fetch replaced it.
+   * Background recovery reports a later forward-fill error through its callback.
    */
   async function jumpToLatestMessages(
     workerId: string,
     agentId: string,
     abortSignal?: AbortSignal,
-    recovery?: { mayReplace: () => boolean, pageLimit?: number | undefined },
+    recovery?: {
+      mayReplace: () => boolean
+      pageLimit?: number | undefined
+      reportForwardFillError: (error: unknown) => void
+    },
   ): Promise<boolean> {
     const mayReplace = recovery?.mayReplace
     if (mayReplace && (state.fetchingOlder[agentId] || state.fetchingNewer[agentId] || !mayReplace()))
@@ -996,7 +1007,16 @@ export function createHistoryPaginator(deps: HistoryPaginatorDeps) {
       }))
       if (!landed)
         return false
-      await forwardFillToLiveTail(workerId, agentId, signal, liveSeqAtEntry, survives, { pages: 1, limit, mayContinue: mayReplace })
+      try {
+        await forwardFillToLiveTail(workerId, agentId, signal, liveSeqAtEntry, survives, { pages: 1, limit, mayContinue: mayReplace })
+      }
+      catch (error) {
+        if (!recovery)
+          throw error
+        // The latest page committed. Report only the subsequent read failure.
+        if (!signal.aborted)
+          recovery.reportForwardFillError(error)
+      }
       return true
     }, abortSignal, recovery?.pageLimit)
   }

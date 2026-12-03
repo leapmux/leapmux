@@ -19,7 +19,7 @@ const { createHistoryFetchRunner, createHistoryPaginator, landingPageLimit, link
 const { MessagePageAnchor, MessageSource } = await import('~/generated/proto/leapmux/v1/agent_pb')
 
 // The harness's cap/ceiling, distinct so an assertion can prove WHICH was used. The
-// production wiring passes MAX_LOADED_CHAT_MESSAGES / RETAINED_MESSAGE_LIMIT.
+// production wiring passes LIVE_TAIL_MESSAGE_LIMIT / RETAINED_MESSAGE_LIMIT.
 const BASE = 150
 const CEILING = 1200
 

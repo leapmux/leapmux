@@ -278,7 +278,11 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     const mayReplace = () => view.getAgentTab(agentId)?.workerId === workerId && mayReplaceHistory(agentId)
     const pageLimit = replayPaging.get(agentId)?.pageLimit
     function request() {
-      return chatStore.jumpToLatestMessages(workerId, agentId, signal, { mayReplace, pageLimit })
+      return chatStore.jumpToLatestMessages(workerId, agentId, signal, {
+        mayReplace,
+        pageLimit,
+        reportForwardFillError: warnChatHistoryLoadFailed,
+      })
     }
     const result = request().catch((error: unknown) => {
       // One retry can recover a transient failure without repeatedly retrying an empty window.
@@ -436,12 +440,8 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     const pending = pendingReanchors.get(agentId)
     if (pending?.signal === signal && await pending.result.catch(() => false))
       return
-    if (!signal.aborted) {
-      await chatStore.refreshLoadedMessages(workerId, agentId, signal, handle, {
-        mayReplace: () => mayReplaceHistory(agentId),
-        pageLimit: replayPaging.get(agentId)?.pageLimit,
-      })
-    }
+    if (!signal.aborted)
+      await chatStore.refreshLoadedMessages(workerId, agentId, signal, handle)
   }
 
   /** Use the worker's root field, or a complete same-worker parent chain. */
@@ -940,6 +940,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
         if (!signal || signal.aborted)
           continue
         chatStore.notifyFullWatchPromotion(agentId, signal)
+        // A buffered FULL acknowledgment can arrive before the Worker is marked online.
         if (chatStore.hasPendingLatestAnchor(agentId))
           reanchorHistory(workerId, agentId)
         else if (!chatStore.isInitialLoadComplete(agentId))
@@ -1031,6 +1032,10 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
         pageLimit: replayPaging.get(agentId)?.pageLimit,
       }).catch(warnChatHistoryLoadFailed)
     },
-    jumpToLatest: reanchorHistory,
+    jumpToLatest: (workerId, agentId) => {
+      // The view can react to a disconnect before the watch retires its receipt.
+      if (untrack(() => params.workerOnline.isOnline(workerId)))
+        reanchorHistory(workerId, agentId)
+    },
   }))
 }

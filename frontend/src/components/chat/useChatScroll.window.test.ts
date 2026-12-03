@@ -2,7 +2,7 @@ import type { ChatScrollVirtualizer } from './useChatScroll'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
-import { MAX_LOADED_CHAT_MESSAGES } from '~/stores/chat.store'
+import { LIVE_TAIL_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
 import { inRoot } from '~/test-support/async'
 
 import { VELOCITY_IDLE_MS } from './chatScrollVelocity'
@@ -184,7 +184,7 @@ describe('useChatScroll windowing trim', () => {
       div.setClientHeight(500)
       div.setScrollTop(500) // at the bottom
       // A window already at the cap: one new tail message pushes it over.
-      const [messages, setMessages] = createSignal<AgentChatMessage[]>(mkMsgs(MAX_LOADED_CHAT_MESSAGES))
+      const [messages, setMessages] = createSignal<AgentChatMessage[]>(mkMsgs(LIVE_TAIL_MESSAGE_LIMIT))
       const { virt, setTotal } = makeGrowableVirtualizer()
       setTotal(1000)
       let trims = 0
@@ -214,7 +214,7 @@ describe('useChatScroll windowing trim', () => {
       // in-memory set grow unbounded during streaming.
       div.setScrollHeight(1100)
       setTotal(1100)
-      setMessages(mkMsgs(MAX_LOADED_CHAT_MESSAGES + 1))
+      setMessages(mkMsgs(LIVE_TAIL_MESSAGE_LIMIT + 1))
       await Promise.resolve()
       await Promise.resolve()
 
@@ -225,7 +225,7 @@ describe('useChatScroll windowing trim', () => {
       // reaping rows the filler surfaced (the trim/refetch loop). A NORMAL followed
       // tail has far more than a buffer of visible content above the bottom, so
       // keepNewest clamps to the lean base instead.
-      expect(lastKeep).toBe(MAX_LOADED_CHAT_MESSAGES + 1)
+      expect(lastKeep).toBe(LIVE_TAIL_MESSAGE_LIMIT + 1)
     }))
 
   it('trims the oldest end while SCROLLED UP at the live tail (not just while following)', () =>
@@ -234,7 +234,7 @@ describe('useChatScroll windowing trim', () => {
       div.setScrollHeight(5000)
       div.setClientHeight(500)
       div.setScrollTop(4500) // start at the bottom
-      const [messages, setMessages] = createSignal<AgentChatMessage[]>(mkMsgs(MAX_LOADED_CHAT_MESSAGES))
+      const [messages, setMessages] = createSignal<AgentChatMessage[]>(mkMsgs(LIVE_TAIL_MESSAGE_LIMIT))
       const { virt, setTotal } = makeGrowableVirtualizer()
       setTotal(5000)
       let trims = 0
@@ -261,7 +261,7 @@ describe('useChatScroll windowing trim', () => {
       // Before the fix the trim was gated behind atBottom, so the in-memory
       // window grew unbounded during a long stream. It must fire regardless of
       // scroll position -- it's the only window cap at the live tail.
-      setMessages(mkMsgs(MAX_LOADED_CHAT_MESSAGES + 1))
+      setMessages(mkMsgs(LIVE_TAIL_MESSAGE_LIMIT + 1))
       await Promise.resolve()
       await Promise.resolve()
 
@@ -310,7 +310,7 @@ describe('useChatScroll windowing trim', () => {
       div.setScrollHeight(5000)
       div.setClientHeight(500)
       div.setScrollTop(4500) // start at the bottom
-      const [messages, setMessages] = createSignal<AgentChatMessage[]>(mkIdMsgs(MAX_LOADED_CHAT_MESSAGES))
+      const [messages, setMessages] = createSignal<AgentChatMessage[]>(mkIdMsgs(LIVE_TAIL_MESSAGE_LIMIT))
       // A virtualizer that pins the viewport midpoint to row 'm50' (the reader
       // scrolled up to it). totalHeight constant so the geometry effect is quiet.
       const virt = withContentAnchors({
@@ -341,7 +341,7 @@ describe('useChatScroll windowing trim', () => {
       // A live message appends at the tail (window now 151 rows). The trim must
       // keep from the anchored row m50 (index 49) to the tail: 151 - 49 = 102,
       // so the reader's viewport rows are never dropped.
-      setMessages(mkIdMsgs(MAX_LOADED_CHAT_MESSAGES + 1))
+      setMessages(mkIdMsgs(LIVE_TAIL_MESSAGE_LIMIT + 1))
       await Promise.resolve()
       await Promise.resolve()
 
@@ -354,7 +354,7 @@ describe('useChatScroll windowing trim', () => {
       div.setScrollHeight(5000)
       div.setClientHeight(500)
       div.setScrollTop(4500)
-      const [messages, setMessages] = createSignal<AgentChatMessage[]>(mkIdMsgs(MAX_LOADED_CHAT_MESSAGES))
+      const [messages, setMessages] = createSignal<AgentChatMessage[]>(mkIdMsgs(LIVE_TAIL_MESSAGE_LIMIT))
       // The captured anchor row is NOT present in the window (deleted / reseq'd
       // out between capture and the trim), so findIndex returns -1.
       const virt = withContentAnchors({
@@ -384,11 +384,11 @@ describe('useChatScroll windowing trim', () => {
       // A displaced anchor must NOT drop keepNewest to 0 (the normal cap),
       // which could trim rows the reader can still see. Protect the whole
       // current window instead; the store clamps it to the hard ceiling.
-      setMessages(mkIdMsgs(MAX_LOADED_CHAT_MESSAGES + 1))
+      setMessages(mkIdMsgs(LIVE_TAIL_MESSAGE_LIMIT + 1))
       await Promise.resolve()
       await Promise.resolve()
 
-      expect(lastKeep).toBe(MAX_LOADED_CHAT_MESSAGES + 1)
+      expect(lastKeep).toBe(LIVE_TAIL_MESSAGE_LIMIT + 1)
     }))
 
   it('passes a keepNewest that retains the older pre-fetch buffer ABOVE the viewport, beyond the base cap', () =>
@@ -442,7 +442,7 @@ describe('useChatScroll windowing trim', () => {
       await Promise.resolve()
 
       expect(lastKeep).toBe(181)
-      expect(lastKeep).toBeGreaterThan(MAX_LOADED_CHAT_MESSAGES) // beyond the base cap -> real retention
+      expect(lastKeep).toBeGreaterThan(LIVE_TAIL_MESSAGE_LIMIT) // beyond the base cap -> real retention
     }))
 
   it('applies the lean base cap (keepNewest 0) while the tab is hidden (clientHeight 0)', () =>
@@ -451,7 +451,7 @@ describe('useChatScroll windowing trim', () => {
       div.setClientHeight(0) // hidden/inactive tab -- viewport & buffer unmeasurable
       div.setScrollHeight(5000)
       div.setScrollTop(2000)
-      const [messages, setMessages] = createSignal<AgentChatMessage[]>(mkIdMsgs(MAX_LOADED_CHAT_MESSAGES))
+      const [messages, setMessages] = createSignal<AgentChatMessage[]>(mkIdMsgs(LIVE_TAIL_MESSAGE_LIMIT))
       const virt = withContentAnchors({
         ...virtualizerNoOps(),
         totalHeight: () => 5000,
@@ -477,7 +477,7 @@ describe('useChatScroll windowing trim', () => {
       // A tail append fires the trim while the tab is hidden. The viewport/buffer
       // can't be measured, so keepNewest is the lean base (0) -- NOT a buffer-aware
       // value derived from the stale scrollTop (which would be ~131 here).
-      setMessages(mkIdMsgs(MAX_LOADED_CHAT_MESSAGES + 1))
+      setMessages(mkIdMsgs(LIVE_TAIL_MESSAGE_LIMIT + 1))
       await Promise.resolve()
       await Promise.resolve()
 

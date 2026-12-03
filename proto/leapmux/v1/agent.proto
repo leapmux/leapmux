@@ -1121,6 +1121,9 @@ message ReconcileAgentMessagesResponse {
   int32 checked_messages = 1;
   repeated int64 retracted_seqs = 2;
   repeated AgentChatMessage revised_messages = 3;
+  // The stored revision could not be decoded or cannot fit in a reply by itself.
+  // Keep the retained row for these checked sequences.
+  repeated int64 unavailable_seqs = 4;
 }
 
 // GetAgentMessages fetches rows for a batch of sequence lookups in one RPC.

@@ -267,6 +267,8 @@ CREATE TABLE messages (
     created_at          DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     UNIQUE(agent_id, seq)
 );
+-- ListMessageRevisions reads this index without visiting the message BLOBs.
+CREATE INDEX idx_messages_revisions ON messages(agent_id, seq, supplemental_revision);
 -- Serves related-message lookups in sequence order, with an optional source filter.
 -- Keep seq before source so a lookup across sources does not scan the agent's full history.
 CREATE INDEX idx_messages_span_id ON messages(agent_id, agent_session_id, span_id, seq, source) WHERE span_id <> '';

@@ -389,6 +389,21 @@ func explainPlan(t *testing.T, connection *sql.DB, query string, args []any) str
 	return strings.Join(details, "\n")
 }
 
+func TestReconcileAgentMessagesUsesCoveringRevisionIndex(t *testing.T) {
+	t.Parallel()
+	connection, err := workerdb.Open(":memory:", sqlitedb.Config{})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, connection.Close()) })
+	require.NoError(t, workerdb.Migrate(t.Context(), connection))
+	recorder := &queryRecorder{DB: connection}
+	q := queries.New(recorder)
+	for _, seqs := range [][]int64{{1}, {1, 3, 5}} {
+		_, err := q.ListMessageRevisions(t.Context(), queries.ListMessageRevisionsParams{AgentID: "agent", Seqs: seqs})
+		require.NoError(t, err)
+		assert.Contains(t, explainPlan(t, connection, recorder.query, recorder.args), "USING COVERING INDEX idx_messages_revisions")
+	}
+}
+
 // inequalityIndexPredicate matches one `column <> ”` or `column <> 0` term of a
 // partial index predicate.
 //
