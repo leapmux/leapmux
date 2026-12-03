@@ -66,23 +66,40 @@ export const PIERRE_DIFF_UNSAFE_CSS = `${PIERRE_SHARED_UNSAFE_CSS}
   --diffs-computed-diff-line-bg: var(--lm-diffs-bg-deletion);
 }
 
+/* Keep the control column and its gutter divider when the gap cannot expand. */
+:is([data-unified], [data-deletions]) [data-gutter] [data-separator='line-info']:not([data-expand-index]) [data-separator-wrapper]::before {
+  content: '';
+  box-sizing: border-box;
+  flex: 0 0 var(--lm-diffs-separator-control-width);
+  align-self: stretch;
+  background-color: var(--diffs-bg-separator);
+  border-inline-end: var(--diffs-gap-style, 2px solid var(--diffs-bg));
+  border-start-start-radius: var(--radius-small);
+  border-end-start-radius: var(--radius-small);
+}
+
+:is([data-unified], [data-deletions]) [data-gutter] [data-separator='line-info']:not([data-expand-index]) [data-separator-content] {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+
 /* Reveal Pierre's built-in "Expand all" control on chunked hunk separators
  * (gaps larger than expansionLineCount), keeping duplicated right-column and
  * content-column copies hidden as @layer base does. */
 [data-unified] [data-gutter] [data-separator='line-info'][data-expand-index] [data-separator-wrapper]:has([data-expand-all-button]) {
-  grid-template-columns: 32px minmax(0, 1fr) auto;
+  grid-template-columns: var(--lm-diffs-separator-control-width) minmax(0, 1fr) auto;
 }
 
 [data-unified] [data-gutter] [data-separator='line-info'][data-expand-index] [data-separator-wrapper][data-separator-multi-button]:has([data-expand-all-button]) {
-  grid-template-columns: 32px 32px minmax(0, 1fr) auto;
+  grid-template-columns: repeat(2, var(--lm-diffs-separator-control-width)) minmax(0, 1fr) auto;
 }
 
 [data-deletions] [data-gutter] [data-separator='line-info'][data-expand-index] [data-separator-wrapper]:has([data-expand-all-button]) {
-  grid-template-columns: 32px max-content max-content;
+  grid-template-columns: var(--lm-diffs-separator-control-width) max-content max-content;
 }
 
 [data-deletions] [data-gutter] [data-separator='line-info'][data-expand-index] [data-separator-wrapper][data-separator-multi-button]:has([data-expand-all-button]) {
-  grid-template-columns: 32px 32px max-content max-content;
+  grid-template-columns: repeat(2, var(--lm-diffs-separator-control-width)) max-content max-content;
 }
 
 [data-unified] [data-gutter] [data-separator='line-info'][data-expand-index] [data-separator-wrapper]:has([data-expand-all-button]) [data-separator-content] {
@@ -136,14 +153,12 @@ export const PIERRE_DIFF_UNSAFE_CSS = `${PIERRE_SHARED_UNSAFE_CSS}
 }
 
 @media (pointer: fine) {
-  [data-unified] [data-gutter] [data-separator='line-info'][data-expand-index] [data-separator-wrapper]:has([data-expand-all-button]),
   [data-unified] [data-gutter] [data-separator='line-info'][data-expand-index] [data-separator-wrapper][data-separator-multi-button]:has([data-expand-all-button]) {
-    grid-template-columns: 34px minmax(0, 1fr) auto;
+    grid-template-columns: var(--lm-diffs-separator-control-width) minmax(0, 1fr) auto;
   }
 
-  [data-deletions] [data-gutter] [data-separator='line-info'][data-expand-index] [data-separator-wrapper]:has([data-expand-all-button]),
   [data-deletions] [data-gutter] [data-separator='line-info'][data-expand-index] [data-separator-wrapper][data-separator-multi-button]:has([data-expand-all-button]) {
-    grid-template-columns: 34px max-content max-content;
+    grid-template-columns: var(--lm-diffs-separator-control-width) max-content max-content;
   }
 
   [data-unified] [data-gutter] [data-separator-wrapper][data-separator-multi-button] [data-expand-all-button],

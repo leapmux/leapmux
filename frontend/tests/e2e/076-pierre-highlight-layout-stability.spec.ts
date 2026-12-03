@@ -91,6 +91,18 @@ async function waitForSettledLayout(page: Page): Promise<void> {
   await settleFrames(page)
 }
 
+function readBackgroundPixel(locator: Locator): Promise<number[]> {
+  return locator.evaluate((element) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 1
+    canvas.height = 1
+    const context = canvas.getContext('2d')!
+    context.fillStyle = getComputedStyle(element).backgroundColor
+    context.fillRect(0, 0, 1, 1)
+    return Array.from(context.getImageData(0, 0, 1, 1).data)
+  })
+}
+
 /**
  * Measure container dimensions, exact viewport text coordinates of `markerTexts`
  * (piercing open Shadow DOM and token span splits), hunk separator rects, and
@@ -464,8 +476,18 @@ test.describe('pierre syntax highlight layout stability', () => {
       await openFileInDiffMode(page, 'changed', 'diff-sample.ts')
 
       const viewer = page.locator('[data-testid="file-viewer-content"]:visible')
-      await expect(viewer.locator('[data-file-diff]')).toContainText('MARKER_NEW_35')
+      const diff = viewer.locator('[data-file-diff]')
+      await expect(diff).toContainText('MARKER_NEW_35')
       await expect(viewer.locator('diffs-container')).toHaveCount(0)
+      await page.emulateMedia({ colorScheme: 'light' })
+      await expect(page.locator('html')).toHaveAttribute('data-code-variant', 'default-light')
+      const plainSeparator = diff.locator('[data-plain-diff-separator]:visible > div').first()
+      const plainBackground = await readBackgroundPixel(plainSeparator)
+      const plainControlWidth = await plainSeparator.evaluate((label) => {
+        const row = label.parentElement!
+        const padding = Number.parseFloat(getComputedStyle(row).paddingLeft)
+        return label.getBoundingClientRect().left - row.getBoundingClientRect().left - padding
+      })
 
       await expectStableHighlightTransition(
         page,
@@ -485,7 +507,7 @@ test.describe('pierre syntax highlight layout stability', () => {
         'DiffView unified',
       )
 
-      const unifiedStyle = await viewer.locator('[data-file-diff]').evaluate((el) => {
+      const unifiedStyle = await diff.evaluate((el) => {
         const shadow = el.querySelector('diffs-container')?.shadowRoot
         const code = shadow?.querySelector<HTMLElement>('[data-code]')
         const expandLine = shadow?.querySelector<HTMLElement>('[data-expand-line]')
@@ -537,6 +559,19 @@ test.describe('pierre syntax highlight layout stability', () => {
         singleBtnCorners: ['2px', '0px', '0px', '2px'],
         singleContentCorners: ['0px', '2px', '2px', '0px'],
       })
+
+      const separator = diff.locator('[data-gutter] [data-separator="line-info"] [data-separator-content]:visible').first()
+      const lightBackground = await readBackgroundPixel(separator)
+      const expandControl = diff.locator('[data-gutter] [data-separator="line-info"] [data-expand-up]:visible').first()
+      const highlightedControlWidth = await expandControl.evaluate(control => control.getBoundingClientRect().width)
+      await page.emulateMedia({ colorScheme: 'dark' })
+      await expect(page.locator('html')).toHaveAttribute('data-code-variant', 'default-dark')
+      const darkBackground = await readBackgroundPixel(separator)
+
+      expect(plainControlWidth).toBe(highlightedControlWidth)
+      expect(plainBackground).toEqual([242, 241, 239, 255])
+      expect(lightBackground).toEqual([242, 241, 239, 255])
+      expect(darkBackground).toEqual([38, 37, 35, 255])
     }
     finally {
       await wasm.release()
