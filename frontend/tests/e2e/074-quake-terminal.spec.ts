@@ -734,6 +734,8 @@ test.describe('Quake-mode terminal', () => {
    */
   test('moves the panel from the Control CLI, in every open browser', async ({ page, browser, quakeServer }) => {
     const { workspaceId, workingDir } = await openAgentTab(page, quakeServer)
+    // Let the first page hydrate its active tab before the new browser page takes focus.
+    await waitForActiveTabContext(page)
     const cli = await mintCLITokenForAdmin(quakeServer)
 
     await withExtraClients(browser, quakeServer, 1, async ([second]) => {
@@ -744,7 +746,6 @@ test.describe('Quake-mode terminal', () => {
       // A tab without hydrated metadata cannot match that directory.
       // The event is transient and has no retry, so both pages need that metadata before these commands arrive.
       // Close uses the directory key directly and does not require a matching tab.
-      await waitForActiveTabContext(page)
       await waitForActiveTabContext(second)
 
       await runCLI(cli, [
