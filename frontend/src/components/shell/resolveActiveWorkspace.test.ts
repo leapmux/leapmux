@@ -142,9 +142,10 @@ describe('resolveActiveWorkspace', () => {
     })
 
     it('keeps before the user is restored', () => {
-      expect(resolve({
+      expect(resolveActiveWorkspace({
         activeWorkspaceId: 'w-missing',
-        userId: '',
+        userId: undefined,
+        savedWorkspaceId: undefined,
         workspaceState: stateOf({
           workspaces: [
             ws('w1'),

@@ -10,12 +10,7 @@ import { themeStore } from '~/lib/themeStore'
 import * as styles from './AppShell.css'
 
 interface WorkspaceCenterFallbackProps {
-  /**
-   * True when no workspace is selected at all. The caller decides what
-   * "none" means from its own signals (an empty id AND an empty list
-   * lookup) so this component stays layout-agnostic — desktop and mobile
-   * render the same ladder from the same inputs.
-   */
+  /** True when no workspace is selected. */
   noWorkspace: boolean
   /** The watchdog fired and the bootstrap still has not delivered a workspace. */
   bootstrapTimedOut: boolean

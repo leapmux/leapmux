@@ -744,6 +744,8 @@ export function storageAccountFor(hub: string, hubUserId: string): StorageAccoun
  * the raw `user_id` the Hub reports) meets a storage account. The two never
  * compare equal: the account carries the Hub origin and is percent-encoded.
  */
+export function storageAccountUserId(account: StorageAccount): HubUserId
+export function storageAccountUserId(account: StorageAccount | null): HubUserId | null
 export function storageAccountUserId(account: StorageAccount | null): HubUserId | null {
   if (account === null)
     return null

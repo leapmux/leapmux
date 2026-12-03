@@ -61,10 +61,9 @@ export function usePreferencesForIdentity(): void {
     // sign-in, and every ordinary page load would issue a second load.
     if (auth.loading())
       return
-    const identity = auth.user()?.id ?? null
-    // The identity is what changes, not the User object. `refreshUser`
-    // replaces the object with an equal one on every call, and a reload per
-    // refresh is exactly the redundancy this guard exists to stop.
+    const identity = auth.hubUserId() ?? null
+    // Loading can change independently of the ID. React once to each settled
+    // identity.
     if (identity === loadedFor)
       return
     const previous = loadedFor

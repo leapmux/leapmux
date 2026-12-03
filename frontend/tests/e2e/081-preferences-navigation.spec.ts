@@ -1,8 +1,45 @@
+import type { Page } from '@playwright/test'
 import { expect } from '@playwright/test'
+import { WS_USER_EVENTS_ROUTE } from '../../src/generated/contracts/wire'
 import { test } from './fixtures'
-import { elevateSessionViaAPI, TEST_ADMIN_PASSWORD } from './helpers/api'
+import { createWorkspaceViaAPI, elevateSessionViaAPI, freshAdminSessionViaAPI, TEST_ADMIN_PASSWORD } from './helpers/api'
 import { openPreferencesAs } from './helpers/preferences'
-import { expectDialogStaysOpen, openAppAs, openSettingsAt, PLATFORM_MOD } from './helpers/ui'
+import { expandSidebarSection, expectDialogStaysOpen, gotoWorkspace, openAccountSettings, openAppAs, openSettingsAt, PLATFORM_MOD, sidebarSectionHeader, tabById, visibleOnly, workspaceRow } from './helpers/ui'
+import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
+import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
+
+type PreferencesTestWindow = typeof window & {
+  preferencesUserEventsSockets: WebSocket[]
+}
+
+function recordUserEventsSockets(page: Page) {
+  return page.addInitScript((route) => {
+    const sockets: WebSocket[] = []
+    const testWindow = window as PreferencesTestWindow
+    testWindow.preferencesUserEventsSockets = sockets
+    window.WebSocket = class extends WebSocket {
+      constructor(url: string | URL, protocols?: string | string[]) {
+        super(url, protocols)
+        if (new URL(this.url).pathname === route)
+          sockets.push(this)
+      }
+    }
+  }, WS_USER_EVENTS_ROUTE)
+}
+
+async function captureUserEventsConnection(page: Page) {
+  const originalSockets = await page.evaluateHandle(() => [...(window as PreferencesTestWindow).preferencesUserEventsSockets])
+  expect(await originalSockets.evaluate(sockets => sockets.at(-1)?.readyState === WebSocket.OPEN)).toBe(true)
+
+  return async () => {
+    // Native readyState changes when close() is called, before a close
+    // event can reach Playwright or a replacement can finish opening.
+    expect(await originalSockets.evaluate(sockets => ({
+      originalSocketOpen: sockets.at(-1)?.readyState === WebSocket.OPEN,
+      newSocketCount: (window as PreferencesTestWindow).preferencesUserEventsSockets.length - sockets.length,
+    })), 'the original user-events connection survives the refresh').toEqual({ originalSocketOpen: true, newSocketCount: 0 })
+  }
+}
 
 test.describe('Preferences navigation', () => {
   test('opens via the menu and via Cmd/Ctrl+Comma', async ({ page, leapmuxServer }) => {
@@ -78,6 +115,89 @@ test.describe('Preferences navigation', () => {
 
     await expect(dialog.getByTestId('preferences-nav-account')).toHaveAttribute('aria-selected', 'true')
     await expect(dialog.locator('[data-setting-id="account.profile"]')).toBeVisible()
+  })
+
+  test('keeps the workspace mounted and connected when Account refreshes the session', async ({ page, leapmuxServer }) => {
+    const { hubUrl, adminToken, workerId } = leapmuxServer
+    const { workspaceId, agentIds } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Preferences refresh', { agentCount: 2 })
+    await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId, agentIds.length)
+    const session = await freshAdminSessionViaAPI(hubUrl)
+    const recorder = await recordUserEventsSockets(page)
+
+    try {
+      await gotoWorkspace(page, session, workspaceId)
+      const expectOriginalConnection = await captureUserEventsConnection(page)
+      const [originalWorkspaceRow, originalTabs] = await Promise.all([
+        workspaceRow(page, workspaceId).elementHandle(),
+        Promise.all(agentIds.map(async agentId => ({
+          agentId,
+          element: await visibleOnly(tabById(page, agentId)).elementHandle(),
+        }))),
+      ])
+
+      // Verify the same session outside the page. The Account panel reads the
+      // new deadline when it opens and displays the End now button.
+      await elevateSessionViaAPI(hubUrl, session, TEST_ADMIN_PASSWORD)
+      const dialog = await openAccountSettings(page)
+      await expect(dialog.getByRole('button', { name: 'End now' })).toBeVisible()
+
+      await expectOriginalConnection()
+
+      // A visibility check could pass after a reload inserts replacements.
+      expect(await originalWorkspaceRow.evaluate(row => row.isConnected), 'the original sidebar row is still mounted').toBe(true)
+      for (const { agentId, element } of originalTabs) {
+        expect(await element.evaluate(tab => tab.isConnected), `the original tab ${agentId} is still mounted`).toBe(true)
+      }
+    }
+    finally {
+      await recorder.dispose()
+    }
+  })
+
+  test('recovers failed sidebar lists when Account refreshes the session', async ({ page, leapmuxServer }) => {
+    const { hubUrl, adminToken } = leapmuxServer
+    const workspaceId = await createWorkspaceViaAPI(hubUrl, adminToken, 'Preferences list recovery')
+    const session = await freshAdminSessionViaAPI(hubUrl)
+    const listMethods = ['WorkspaceService/ListWorkspaces', 'SectionService/ListSections', 'WorkerManagementService/ListWorkers']
+    const recorder = await recordUserEventsSockets(page)
+
+    try {
+      for (const method of listMethods) {
+        let attempts = 0
+        await page.route(`**/leapmux.v1.${method}`, async (route) => {
+          await route.fulfill({
+            status: 503,
+            contentType: 'application/json',
+            body: JSON.stringify({ code: 'unavailable', message: `${method} injected failure ${++attempts}` }),
+          })
+        })
+      }
+
+      // Let the mount and socket bootstrap reads fail. The second warning for
+      // each list means its loader has recorded the error while the socket is open.
+      await Promise.all([
+        ...listMethods.map(method => page.waitForEvent('console', message => message.text().includes(`${method} injected failure 2`))),
+        openAppAs(page, session),
+      ])
+      const expectOriginalConnection = await captureUserEventsConnection(page)
+      await expect(workspaceRow(page, workspaceId)).toHaveCount(0)
+      await Promise.all(listMethods.map(method => page.unroute(`**/leapmux.v1.${method}`)))
+
+      await elevateSessionViaAPI(hubUrl, session, TEST_ADMIN_PASSWORD)
+      const dialog = await openAccountSettings(page)
+      await expect(dialog.getByRole('button', { name: 'End now' })).toBeVisible()
+      await expect(workspaceRow(page, workspaceId)).toBeVisible()
+      await dialog.getByLabel('Close').click()
+      await expect(dialog).toBeHidden()
+
+      const workers = sidebarSectionHeader(page, 'workers')
+      await expandSidebarSection(workers)
+      await expect(workers.getByTestId('worker-name').filter({ hasText: /^Local$/ })).toBeVisible()
+      await expectOriginalConnection()
+    }
+    finally {
+      await recorder.dispose()
+    }
   })
 
   test('searching "volume" shows the two notifications rows with breadcrumbs', async ({ page, leapmuxServer }) => {

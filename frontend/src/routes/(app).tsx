@@ -19,12 +19,9 @@ function AuthenticatedWarmup() {
  * workspace is active lives in `WorkspaceProvider`'s signal, persisted per user
  * to browser storage by `createWorkspaceSwitcher`.
  *
- * This layout deliberately renders NO route outlet: AppShell owns the entire
- * authenticated UI, and the single leaf under `(app)/` returns null, existing
- * only to give the router a match for the path. Not passing `props.children` is
- * what keeps that arrangement honest — AppShell no longer accepts children, so
- * a new route under `(app)/` that renders real content becomes a type error
- * here rather than a page that mounts and silently shows nothing.
+ * This layout renders AppShell directly. The single leaf under `(app)/`
+ * returns null and gives the router a match for `/`. To display another leaf's
+ * content, the layout must render the router's children.
  *
  * To add such a route: give AppShell back a `children` prop and an arm that
  * renders it for non-workspace paths (`hasWorkspaceDesktopChrome` is the

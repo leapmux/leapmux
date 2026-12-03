@@ -175,7 +175,6 @@ describe('useWorkerSection', () => {
   function mount(getUserId: () => string = () => 'u1') {
     const scope = createMemo(() => trustScope(getUserId()))
     return useWorkerSection({
-      getUserId,
       workerTrustScope: scope,
       keyPinConfirmDialog: createDialogState(),
     })
@@ -518,6 +517,60 @@ describe('useWorkerSection', () => {
     })
   })
 
+  it('refreshes the worker list after successive same-user trust scope changes', async () => {
+    const outgoing = deferred<{ workers: ReturnType<typeof worker>[] }>()
+    const intermediate = deferred<{ workers: ReturnType<typeof worker>[] }>()
+    mockListWorkers
+      .mockReturnValueOnce(outgoing.promise)
+      .mockReturnValueOnce(intermediate.promise)
+      .mockResolvedValueOnce({
+        workers: [
+          worker('current'),
+        ],
+      })
+
+    await createRoot(async (dispose) => {
+      try {
+        const [scope, setScope] = createSignal(trustScope('u1'))
+        const section = useWorkerSection({
+          workerTrustScope: scope,
+          keyPinConfirmDialog: createDialogState(),
+        })
+        await flush()
+        expect(mockListWorkers).toHaveBeenCalledTimes(1)
+
+        setScope({
+          ...trustScope('u1'),
+          generation: 2,
+        })
+        outgoing.resolve({
+          workers: [
+            worker('outgoing'),
+          ],
+        })
+        await flush()
+        expect(mockListWorkers).toHaveBeenCalledTimes(2)
+        expect(section.workers()).toEqual([])
+
+        setScope({
+          ...trustScope('u1'),
+          generation: 3,
+        })
+        intermediate.resolve({
+          workers: [
+            worker('intermediate'),
+          ],
+        })
+        await flush()
+        expect(mockListWorkers).toHaveBeenCalledTimes(3)
+        expect(section.workers().map(currentWorker => currentWorker.id)).toEqual(['current'])
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
   it('keeps refetching after a failed fetch', async () => {
     await createRoot(async (dispose) => {
       const s = mount()
@@ -577,9 +630,9 @@ describe('useWorkerSection', () => {
     const successor = new AbortController()
     mockUnregisterKeyPin.mockImplementationOnce(() => outgoing.abort())
     const mountPrompt = () => createRoot((dispose) => {
+      const scope = trustScope('u1')
       useWorkerSection({
-        getUserId: () => 'u1',
-        workerTrustScope: () => trustScope('u1'),
+        workerTrustScope: () => scope,
         keyPinConfirmDialog: dialog,
       })
       return dispose

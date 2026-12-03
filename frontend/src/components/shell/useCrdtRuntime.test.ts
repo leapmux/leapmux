@@ -1,4 +1,4 @@
-import type { HubUserId, StorageAccount } from '~/lib/browserStorage'
+import type { StorageAccount } from '~/lib/browserStorage'
 import type { CheckpointRecorder, CheckpointRecorderOptions } from '~/lib/crdt/checkpointRecorder'
 import { create, toBinary } from '@bufbuild/protobuf'
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
@@ -8,7 +8,7 @@ import { channelManager } from '~/api/workerRpc'
 import { CLOSE_REASON_TOO_MANY_CONNECTIONS } from '~/generated/contracts/wire'
 import { UserCrdtStateSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import { WatchUserEventSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
-import { KEY_CLIENT_ID, sessionStorageSet, storageAccountFor, storageAccountUserId, TEST_HUB } from '~/lib/browserStorage'
+import { KEY_CLIENT_ID, sessionStorageSet, storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { PendingOpsManager } from '~/lib/crdt'
 import { fullCheckpointDelta } from '~/lib/crdt/checkpointChunks'
 import { CHECKPOINT_OP_LOG_THRESHOLD } from '~/lib/crdt/checkpointRecorder'
@@ -199,13 +199,7 @@ async function settleUntilAsync(until: () => Promise<boolean>): Promise<void> {
     await new Promise(resolve => setTimeout(resolve, 0))
 }
 
-function mountRuntime(
-  storageAccount: () => StorageAccount,
-  // The default derives the raw Hub user id from the account, so a test that
-  // passes one account runs both identity domains on it. A test about the
-  // mix-up risk passes both explicitly, as distinct values.
-  hubUserId: () => HubUserId = () => storageAccountUserId(storageAccount()) as HubUserId,
-) {
+function mountRuntime(storageAccount: () => StorageAccount | null) {
   let dispose = () => {}
   let accountEndListener: ((account: StorageAccount) => void) | null = null
   const runtime = createRoot((d) => {
@@ -219,7 +213,6 @@ function mountRuntime(
             accountEndListener = null
         }
       },
-      hubUserId,
       getWorkspaceId: () => 'ws-1',
       activeClient: createActiveClientStore(),
       onWorkspaceLifecycleChanged: () => {},
@@ -370,12 +363,12 @@ describe('useCrdtRuntime hydration gate', () => {
     await seedCheckpoint('user-b')
     // The account is composed around the raw id signal, so one identity switch
     // drives both domains across the A -> B switch.
-    const [uid, setUid] = createSignal('user-a' as HubUserId)
-    const { dispose } = mountRuntime(() => accountOf(uid()), () => uid())
+    const [uid, setUid] = createSignal('user-a')
+    const { dispose } = mountRuntime(() => accountOf(uid()))
     await settleUntil(() => userEventsSpy.ready!())
     expect(userEventsSpy.ready!()).toBe(true)
 
-    setUid('user-b' as HubUserId)
+    setUid('user-b')
     // The gate shuts immediately so the socket cannot open against the previous
     // account's state...
     expect(userEventsSpy.ready!()).toBe(false)
@@ -495,12 +488,10 @@ describe('useCrdtRuntime hydration gate', () => {
   })
 
   it('keeps the ready gate shut with no user id', async () => {
-    // The empty account is the runtime's "no identity" sentinel (`!uid`), and
-    // the empty raw id states the title's case. `accountOf('')` would be a real
-    // account whose user id is the empty string -- a different case.
-    const { dispose } = mountRuntime(() => '' as StorageAccount, () => '' as HubUserId)
+    const { dispose } = mountRuntime(() => null)
     await settle()
     expect(userEventsSpy.ready!()).toBe(false)
+    expect(userEventsSpy.userId!()).toBe('')
     dispose()
   })
 
@@ -547,14 +538,13 @@ describe('useCrdtRuntime hydration gate', () => {
     try {
       // The account is composed around the raw id signal, so one identity
       // switch drives both domains.
-      const [uid, setUid] = createSignal('user-touch-1' as HubUserId)
+      const [uid, setUid] = createSignal('user-touch-1')
       let dispose = () => {}
       createRoot((d) => {
         dispose = d
         return useCrdtRuntime({
           storageAccount: () => accountOf(uid()),
           onAccountEnd: () => () => {},
-          hubUserId: uid,
           getWorkspaceId: () => 'ws-1',
           activeClient: createActiveClientStore(),
           onWorkspaceLifecycleChanged: () => {},
@@ -563,7 +553,7 @@ describe('useCrdtRuntime hydration gate', () => {
       })
       await settleUntil(() => userEventsSpy.ready!() === true)
 
-      setUid('user-touch-2' as HubUserId)
+      setUid('user-touch-2')
       await settleUntil(() => userEventsSpy.ready!() === true)
       dispose()
 
@@ -1105,7 +1095,6 @@ describe('useCrdtRuntime worker list changes', () => {
       useCrdtRuntime({
         storageAccount: () => accountOf('user-a'),
         onAccountEnd: () => () => {},
-        hubUserId: () => 'user-a' as HubUserId,
         getWorkspaceId: () => 'ws-1',
         activeClient: createActiveClientStore(),
         ...callbacks,
@@ -1146,13 +1135,11 @@ describe('useCrdtRuntime hub identity', () => {
     vi.restoreAllMocks()
   })
 
-  // The `userId` option is the (hub, user) ACCOUNT that keys the checkpoint
-  // store. `useUserEvents` compares its identity against each frame's raw
-  // `user_id`, so handing it the account refuses every UserMaterialized frame
-  // and the CRDT never bootstraps.
+  // The composed account keys the checkpoint. Each user-events frame carries
+  // the raw Hub user ID, which the socket uses to validate the frame.
   it('hands useUserEvents the hub user id, not the storage account', () => {
     const account = storageAccountFor('https://hub.example', 'user-a')
-    const { dispose } = mountRuntime(() => account, () => 'user-a' as HubUserId)
+    const { dispose } = mountRuntime(() => account)
 
     expect(userEventsSpy.userId).not.toBeNull()
     expect(userEventsSpy.userId!()).toBe('user-a')
@@ -1166,7 +1153,7 @@ describe('useCrdtRuntime hub identity', () => {
   // split at bootstrap.
   it('seeds state.userId with the raw Hub user id, not the composed storage account', async () => {
     const account = storageAccountFor('https://hub.example', 'user-a')
-    const { runtime, dispose } = mountRuntime(() => account, () => 'user-a' as HubUserId)
+    const { runtime, dispose } = mountRuntime(() => account)
     await settleUntil(() => userEventsSpy.ready!())
 
     expect(runtime.crdtState()!.userId).toBe('user-a')
@@ -1180,7 +1167,7 @@ describe('useCrdtRuntime hub identity', () => {
   it('replays a COMPOSED-key checkpoint whose blob identifies the raw Hub user id', async () => {
     const account = storageAccountFor('https://hub.example', 'user-a')
     await writeCheckpointAndTruncateOpLog(account, CLIENT, fullCheckpointDelta(seededState('user-a')), WM, 1n)
-    const { runtime, dispose } = mountRuntime(() => account, () => 'user-a' as HubUserId)
+    const { runtime, dispose } = mountRuntime(() => account)
     await settleUntil(() => userEventsSpy.ready!())
 
     const state = runtime.crdtState()
@@ -1190,10 +1177,7 @@ describe('useCrdtRuntime hub identity', () => {
     dispose()
   })
 
-  // Two hubs behind one origin can hold the same user id. The account is the
-  // (hub, user) pair, so each hub keeps its own checkpoint: hydration of one
-  // must install that hub's state and leave the other's row alone.
-  it('keeps one checkpoint per hub when two hubs share a user id', async () => {
+  it('restores the new Hub checkpoint on a live switch with the same user ID', async () => {
     const accountA = storageAccountFor('https://hub-a.example', 'user-x')
     const accountB = storageAccountFor('https://hub-b.example', 'user-x')
     // The blob identifies the RAW Hub user id -- `bootstrap` copies it off
@@ -1216,20 +1200,26 @@ describe('useCrdtRuntime hub identity', () => {
       1n,
     )
 
-    const first = mountRuntime(() => accountA, () => 'user-x' as HubUserId)
-    await settleUntil(() => userEventsSpy.ready!())
-    const stateA = first.runtime.crdtState()
-    expect(stateA).not.toBeNull()
-    expect(Object.keys(stateA!.workspaces)).toContain('ws-1')
-    expect(Object.keys(stateA!.workspaces)).not.toContain('ws-2')
-    first.dispose()
+    const [account, setAccount] = createSignal(accountA)
+    const { runtime, dispose } = mountRuntime(account)
+    try {
+      await settleUntil(() => userEventsSpy.ready!())
+      expect(runtime.crdtState()?.userId).toBe('user-x')
+      expect(Object.keys(runtime.crdtState()!.workspaces)).toEqual(['ws-1'])
+      expect(userEventsSpy.userId!()).toBe('user-x')
 
-    const second = mountRuntime(() => accountB, () => 'user-x' as HubUserId)
-    await settleUntil(() => userEventsSpy.ready!())
-    const stateB = second.runtime.crdtState()
-    expect(stateB).not.toBeNull()
-    expect(Object.keys(stateB!.workspaces)).toContain('ws-2')
-    expect(Object.keys(stateB!.workspaces)).not.toContain('ws-1')
-    second.dispose()
+      setAccount(accountB)
+      expect(userEventsSpy.ready!()).toBe(false)
+      expect(runtime.crdtState()).toBeNull()
+
+      await settleUntil(() => userEventsSpy.ready!())
+      expect(userEventsSpy.ready!()).toBe(true)
+      expect(runtime.crdtState()?.userId).toBe('user-x')
+      expect(Object.keys(runtime.crdtState()!.workspaces)).toEqual(['ws-2'])
+      expect(userEventsSpy.userId!()).toBe('user-x')
+    }
+    finally {
+      dispose()
+    }
   })
 })
