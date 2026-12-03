@@ -382,8 +382,15 @@ func rpcDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
 const defaultWorkerProbeLimit = 8
 
 type workerProbeOptions struct {
-	limit        int
-	perWorkerTTL time.Duration
+	limit            int
+	contextForWorker func(context.Context, string) (context.Context, context.CancelFunc)
+}
+
+// workerProbeTimeout applies one timeout to a Worker's connection and probe RPCs.
+func workerProbeTimeout(timeout time.Duration) func(context.Context, string) (context.Context, context.CancelFunc) {
+	return func(ctx context.Context, _ string) (context.Context, context.CancelFunc) {
+		return context.WithTimeout(ctx, timeout)
+	}
 }
 
 // probeOnlineWorkers probes every online Worker in workers concurrently up to
@@ -412,8 +419,8 @@ func probeOnlineWorkers(
 		g.Go(func() error {
 			probeCtx := ctx
 			var cancel context.CancelFunc
-			if opts.perWorkerTTL > 0 {
-				probeCtx, cancel = context.WithTimeout(ctx, opts.perWorkerTTL)
+			if opts.contextForWorker != nil {
+				probeCtx, cancel = opts.contextForWorker(ctx, w.GetId())
 				defer cancel()
 			}
 			err := withWorkerChannel(probeCtx, peer, w.GetId(), func(call workerCall) error {

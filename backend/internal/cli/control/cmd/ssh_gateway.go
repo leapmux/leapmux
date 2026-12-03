@@ -60,8 +60,8 @@ func workerOnlineStatusMap(workers []*leapmuxv1.Worker) map[string]bool {
 
 func discoverSshGatewaysFull(ctx context.Context, peer control.Peer, includeHosts bool) (sshGatewayDiscovery, error) {
 	return discoverSshGatewaysWithOptions(ctx, peer, includeHosts, 0, workerProbeOptions{
-		limit:        sshGatewayProbeLimit,
-		perWorkerTTL: sshGatewayProbeTimeout,
+		limit:            sshGatewayProbeLimit,
+		contextForWorker: workerProbeTimeout(sshGatewayProbeTimeout),
 	})
 }
 

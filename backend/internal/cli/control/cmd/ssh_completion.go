@@ -54,8 +54,8 @@ func completeSshTargets(cmd *cobra.Command, toComplete string, includeConfigHost
 		if viaChanged {
 			entries, _, _, _ = listManagedSshHosts(ctx, c, viaRef, true)
 		} else if disc, dErr := discoverSshGatewaysWithOptions(ctx, c, true, sshCompletionMaxProbedWorkers, workerProbeOptions{
-			limit:        sshCompletionMaxProbedWorkers,
-			perWorkerTTL: sshCompletionProbeTimeout,
+			limit:            sshCompletionMaxProbedWorkers,
+			contextForWorker: workerProbeTimeout(sshCompletionProbeTimeout),
 		}); dErr == nil {
 			if len(disc.Gateways) > 0 {
 				entries = disc.Hosts

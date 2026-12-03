@@ -277,7 +277,7 @@ func TestResolveKnownHostsPath(t *testing.T) {
 		runner := &Runner{SSHConfigPath: cfgPath}
 		got, err := ResolveKnownHostsPath(ctx, runner, &leapmuxv1.SshHostConfig{Target: "matchbox"})
 		require.NoError(t, err)
-		assert.Equal(t, filepath.Join(dir, "kh_10.9.8.7"), got)
+		assert.Equal(t, filepath.Join(dir, "kh_10.9.8.7"), filepath.Clean(got))
 	})
 
 	t.Run("skips /dev/null in multi-path list and picks next writable path", func(t *testing.T) {

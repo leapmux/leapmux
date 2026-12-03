@@ -288,7 +288,7 @@ func TestServeStopsWaitingAtTheShutdownDeadline(t *testing.T) {
 		srv.backgroundLoops = append(srv.backgroundLoops, loop)
 
 		cancel, served := serveForShutdownTest(t, srv)
-		assertChannelOpen(t, deadline.Done(), "the deadline must not start before the shutdown does")
+		assert.Equal(t, time.Hour, deadline.Cap(time.Hour), "serving must not start the shutdown deadline")
 		began := time.Now()
 		cancel()
 		err := <-served
@@ -302,11 +302,9 @@ func TestServeStopsWaitingAtTheShutdownDeadline(t *testing.T) {
 		assertChannelOpen(t, loop, "the loop must still run: Serve abandoned it rather than joined it")
 		assert.GreaterOrEqual(t, elapsed, budget, "Serve must wait for the loop until the deadline")
 		assert.Less(t, elapsed, backgroundLoopDrainTimeout, "Serve must stop waiting for the loop at the deadline")
-		select {
-		case <-deadline.Done():
-		default:
-			t.Fatal("the shutdown must have started the deadline")
-		}
+		// Serve uses the remaining budget. The timer callback can close Done
+		// after Serve returns.
+		assert.Zero(t, deadline.Cap(time.Hour), "Serve must exhaust the shutdown budget")
 		assert.True(t, srv.directory.Closed(), "the lease release must still run after the deadline")
 		_, err = srv.store.Settings().Get(context.Background(), "nonexistent-key")
 		assert.ErrorContains(t, err, "database is closed", "the store close must still run after the deadline")

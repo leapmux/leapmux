@@ -18,6 +18,7 @@ const (
 	defaultSshTestTimeout         = 90 * time.Second
 	sshStopWorkerTimeout          = 60 * time.Second
 	sshGatewayProbeLimit          = 8
+	sshGatewayProbeTimeout        = contracts.SessionVerifyTimeout
 	sshCompletionMaxProbedWorkers = 4
 	sshCompletionProbeTimeout     = 500 * time.Millisecond
 	sshRegKeyDefaultTTL           = 5 * time.Minute
@@ -26,11 +27,8 @@ const (
 	sshRegKeyKeepaliveTimerTag    = "ssh.reg_key_keepalive"
 )
 
-// Test seams for deterministic unit testing without real sleeps.
-var (
-	sshGatewayProbeTimeout              = contracts.SessionVerifyTimeout
-	sshKeyClock            quartz.Clock = quartz.NewReal()
-)
+// Tests drive the registration key keepalive with a mock clock.
+var sshKeyClock quartz.Clock = quartz.NewReal()
 
 func addSshBaseFlags(fs *pflag.FlagSet) {
 	fs.String("user", "", "override SSH username")

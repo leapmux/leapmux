@@ -128,6 +128,9 @@ func hostTargetBinaryBytes(t *testing.T) []byte {
 
 func startTrustedSSHTestServer(t *testing.T, extraEnv map[string]string) (*sshtest.Server, *Runner, *leapmuxv1.SshHostConfig) {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the bootstrap fixture runs the remote host's POSIX shell locally")
+	}
 	if _, err := exec.LookPath("ssh"); err != nil {
 		t.Skip("system ssh binary not available")
 	}

@@ -23,7 +23,7 @@ import (
 func TestBuildSSHArgs(t *testing.T) {
 	t.Parallel()
 
-	t.Run("emits -l, -p, -- host, BatchMode=yes without overriding StrictHostKeyChecking, ForwardAgent default off, ControlMaster=no in bridge", func(t *testing.T) {
+	t.Run("sets client options for exec and bridge modes", func(t *testing.T) {
 		r := &Runner{
 			SSHConfigPath:  "/tmp/test_cfg",
 			KnownHostsPath: "/tmp/my dir/known%hosts",
@@ -40,7 +40,15 @@ func TestBuildSSHArgs(t *testing.T) {
 		assert.Contains(t, joined, "-o BatchMode=yes")
 		assert.NotContains(t, joined, "StrictHostKeyChecking=", "ModeExec must not override StrictHostKeyChecking from local SSH config")
 		assert.Contains(t, joined, "-o ForwardAgent=no")
-		assert.Contains(t, joined, "-o ControlMaster=auto")
+		if runtime.GOOS == "windows" {
+			assert.NotContains(t, joined, "-o ControlMaster=")
+			assert.NotContains(t, joined, "-o ControlPersist=")
+			assert.NotContains(t, joined, "-o ControlPath=")
+		} else {
+			assert.Contains(t, execArgs, "ControlMaster=auto")
+			assert.Contains(t, execArgs, "ControlPersist=60")
+			assert.Contains(t, joined, "-o ControlPath=")
+		}
 		assert.Contains(t, joined, `-o UserKnownHostsFile="/tmp/my dir/known%%hosts"`)
 		assert.Contains(t, joined, "-l user")
 		assert.Contains(t, joined, "-p 2222")
@@ -80,7 +88,12 @@ func TestBuildSSHArgs(t *testing.T) {
 		r := &Runner{KnownHostsPath: `/tmp/bad"kh`, ControlDir: t.TempDir()}
 		_, err = r.BuildSSHArgs(&leapmuxv1.SshHostConfig{Target: "devbox"}, ModeExec, "")
 		assert.Error(t, err)
+	})
 
+	t.Run("quotes the exec control path and escapes its percent signs", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Win32 OpenSSH cannot multiplex exec connections")
+		}
 		shortCtlDir, err := os.MkdirTemp("/tmp", "lmx-% ")
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = os.RemoveAll(shortCtlDir) })
@@ -96,8 +109,9 @@ func TestBuildSSHArgs(t *testing.T) {
 			}
 		}
 		require.NotEmpty(t, foundCtl)
-		assert.True(t, strings.HasPrefix(foundCtl, `ControlPath="`))
-		assert.Contains(t, foundCtl, "%%")
+		escapedDir := strings.ReplaceAll(shortCtlDir, "%", "%%")
+		assert.True(t, strings.HasPrefix(foundCtl, `ControlPath="`+escapedDir+string(filepath.Separator)))
+		assert.True(t, strings.HasSuffix(foundCtl, `"`))
 	})
 
 	t.Run("places ProbeHostKey safety options strictly before ExtraSshOptions", func(t *testing.T) {

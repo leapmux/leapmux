@@ -51,11 +51,10 @@ type fakeGatewayWorker struct {
 	hosts  []*leapmuxv1.SshHost
 
 	// Optional test hooks and gates.
-	hangSysInfoCh chan struct{}
-	onEnsure      func(ctx context.Context, req *leapmuxv1.EnsureSshHostRequest) (*leapmuxv1.EnsureSshHostResponse, error)
-	onUpdate      func(ctx context.Context, req *leapmuxv1.UpdateSshHostRequest) (*leapmuxv1.UpdateSshHostResponse, error)
-	onConnect     func(ctx context.Context, req *leapmuxv1.ConnectSshHostRequest) (*leapmuxv1.ConnectSshHostResponse, error)
-	onDelete      func(ctx context.Context, req *leapmuxv1.DeleteSshHostRequest) (*leapmuxv1.DeleteSshHostResponse, error)
+	onEnsure  func(ctx context.Context, req *leapmuxv1.EnsureSshHostRequest) (*leapmuxv1.EnsureSshHostResponse, error)
+	onUpdate  func(ctx context.Context, req *leapmuxv1.UpdateSshHostRequest) (*leapmuxv1.UpdateSshHostResponse, error)
+	onConnect func(ctx context.Context, req *leapmuxv1.ConnectSshHostRequest) (*leapmuxv1.ConnectSshHostResponse, error)
+	onDelete  func(ctx context.Context, req *leapmuxv1.DeleteSshHostRequest) (*leapmuxv1.DeleteSshHostResponse, error)
 
 	ensureResp       *leapmuxv1.SshHost
 	connectResp      *leapmuxv1.SshHost
@@ -92,17 +91,8 @@ func (gw *fakeGatewayWorker) buildDispatcherWithSysInfo(onSysInfo func(ctx conte
 	d.Handle(leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, channel.Registration{},
 		func(ctx context.Context, _ channel.Caller, _ *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
 			gw.mu.Lock()
-			hang := gw.hangSysInfoCh
 			info := gw.info
 			gw.mu.Unlock()
-			if hang != nil {
-				select {
-				case <-hang:
-				case <-ctx.Done():
-					_ = w.SendError(int32(codes.DeadlineExceeded), ctx.Err().Error())
-					return
-				}
-			}
 			if onSysInfo != nil {
 				onSysInfo(ctx)
 			}
@@ -1311,7 +1301,7 @@ func TestSshConnect_RegistrationRequiredAndStaleStateRecovery(t *testing.T) {
 	})
 }
 
-func TestSshGatewaySelection_ViaWorkerMultiGatewayAmbiguityAndHangingWorker(t *testing.T) {
+func TestSshGatewaySelectionViaWorkerAndAmbiguity(t *testing.T) {
 	t.Run("prefers sole auto_registered gateway when two gateways exist", func(t *testing.T) {
 		gwAuto := newDefaultGateway("gw-auto", "Solo Local", true)
 		gwOther := newDefaultGateway("gw-remote", "Dev Laptop", false)
@@ -1373,31 +1363,78 @@ func TestSshGatewaySelection_ViaWorkerMultiGatewayAmbiguityAndHangingWorker(t *t
 		fDisabled := runControl(t, "ssh", "list", "--via-worker", "gw-disabled", "--hub", h.url).requireFailure(t, cli.CodeUnavailable)
 		assert.Contains(t, fDisabled.Message, "ssh_hosts_enabled=false")
 	})
+}
 
-	t.Run("hanging Worker times out in discoverSshGateways without stalling ssh list", func(t *testing.T) {
-		origTimeout := sshGatewayProbeTimeout
-		sshGatewayProbeTimeout = 150 * time.Millisecond
-		t.Cleanup(func() { sshGatewayProbeTimeout = origTimeout })
-
-		hangCh := make(chan struct{})
-		t.Cleanup(func() { close(hangCh) })
-
-		gwHung := newDefaultGateway("gw-hung", "Hung GW", false)
-		gwHung.hangSysInfoCh = hangCh
-
-		gwHealthy := newDefaultGateway("gw-ok", "Healthy GW", false, &leapmuxv1.SshHost{
-			Id:       "ssh-ok-1",
-			WorkerId: "wrk-ok-1",
-			Config:   &leapmuxv1.SshHostConfig{Target: "fast-box"},
-			Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
-		})
-		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gwHung, gwHealthy})
-
-		data := runControl(t, "ssh", "list", "--hub", h.url).Data(t)
-		hosts := data["hosts"].([]any)
-		require.Len(t, hosts, 1)
-		assert.Equal(t, "ssh-ok-1", hosts[0].(map[string]any)["id"])
+func TestDiscoverSshGatewaysKeepsHealthyWorkerAfterSiblingTimesOut(t *testing.T) {
+	hung := newDefaultGateway("gw-hung", "Hung GW", false)
+	healthy := newDefaultGateway("gw-ok", "Healthy GW", false, &leapmuxv1.SshHost{
+		Id:       "ssh-ok-1",
+		WorkerId: "wrk-ok-1",
+		Config:   &leapmuxv1.SshHostConfig{Target: "fast-box"},
+		Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
 	})
+	h := startSshGatewayHarness(t, []*fakeGatewayWorker{hung, healthy})
+	client, err := control.NewClient(h.url)
+	require.NoError(t, err)
+
+	hungStarted := make(chan struct{})
+	healthyStarted := make(chan struct{})
+	releaseHealthy := make(chan struct{})
+	hungRelayClosed := make(chan struct{})
+	h.onSysInfo = func(ctx context.Context, workerID string) {
+		if workerID == hung.worker.GetId() {
+			close(hungStarted)
+			<-ctx.Done()
+			return
+		}
+		close(healthyStarted)
+		select {
+		case <-releaseHealthy:
+		case <-ctx.Done():
+		}
+	}
+	h.onRelayClose = func(workerID string) {
+		if workerID == hung.worker.GetId() {
+			close(hungRelayClosed)
+		}
+	}
+
+	clock := testutil.NewQuartzMock(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	type discoveryResult struct {
+		discovery sshGatewayDiscovery
+		err       error
+	}
+	finished := make(chan discoveryResult, 1)
+	go func() {
+		discovery, err := discoverSshGatewaysWithOptions(ctx, client, true, 0, workerProbeOptions{
+			limit: sshGatewayProbeLimit,
+			contextForWorker: func(ctx context.Context, workerID string) (context.Context, context.CancelFunc) {
+				if workerID == hung.worker.GetId() {
+					return withClockTimeout(ctx, clock, sshGatewayProbeTimeout, "ssh.gateway.probe")
+				}
+				return context.WithCancel(ctx)
+			},
+		})
+		finished <- discoveryResult{discovery: discovery, err: err}
+	}()
+
+	testutil.Receive(t, hungStarted, "the hung Worker to receive its system info request")
+	testutil.Receive(t, healthyStarted, "the healthy Worker to receive its system info request")
+	clock.Advance(sshGatewayProbeTimeout).MustWait(ctx)
+	// Keep the healthy probe in flight until the expired probe closes its relay.
+	testutil.Receive(t, hungRelayClosed, "the expired probe to close its relay")
+	close(releaseHealthy)
+
+	result := testutil.Receive(t, finished, "gateway discovery to finish")
+	require.NoError(t, result.err)
+	require.NoError(t, result.discovery.ListErr)
+	require.Len(t, result.discovery.Gateways, 1)
+	assert.Equal(t, healthy.worker.GetId(), result.discovery.Gateways[0].WorkerID)
+	require.Len(t, result.discovery.Hosts, 1)
+	assert.Equal(t, "ssh-ok-1", result.discovery.Hosts[0].Host.GetId())
+	assert.Equal(t, healthy.worker.GetId(), result.discovery.Hosts[0].Gateway.WorkerID)
 }
 
 func TestViaWorkerFlagRejectedOnOfflineAndLocalCommands(t *testing.T) {

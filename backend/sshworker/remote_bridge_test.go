@@ -1,3 +1,5 @@
+//go:build darwin || linux
+
 package sshworker
 
 import (
@@ -100,8 +102,9 @@ func helperWorkerCommand(t *testing.T, extraEnv ...string) func(dataDir, workerN
 
 func isolatedRuntimeEnv(t *testing.T) {
 	t.Helper()
-	// Keep LEAPMUX_RUNTIME_DIR short so lifecycle control Unix sockets never
-	// hit macOS 103-byte sun_path limits inside long t.TempDir paths.
+	// The remote bridge uses Unix sockets on Linux and macOS. Keep
+	// LEAPMUX_RUNTIME_DIR short so long t.TempDir paths do not exceed the
+	// macOS sun_path limit of 103 bytes.
 	rtDir, err := os.MkdirTemp("/tmp", "lmx-rt-")
 	require.NoError(t, err)
 	require.NoError(t, os.Chmod(rtDir, 0o700))
