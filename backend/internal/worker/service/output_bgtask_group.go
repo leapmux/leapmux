@@ -11,12 +11,18 @@ import (
 	"github.com/leapmux/leapmux/util/validate"
 )
 
+// identifiesStoredGroup reports whether a row can hold groupKey as its group:
+// bgtask.ValidateGroupKey accepts the empty key, which means "not grouped".
+func identifiesStoredGroup(groupKey string) bool {
+	return groupKey != "" && bgtask.ValidateGroupKey(groupKey) == nil
+}
+
 // LookupBackgroundTaskGroupLabel reads the label of the newest row of a group
-// from the table. The display cache holds only the newest rows of each kind,
-// so a group whose rows all left it still answers. A key that no row can hold
-// misses.
+// that states a label, from the table. The display cache holds only the newest
+// rows of each kind, so a group whose rows all left it still answers. A key
+// that no row can hold misses.
 func (sink *agentOutputSink) LookupBackgroundTaskGroupLabel(groupKey string) (string, bool, error) {
-	if groupKey == "" || bgtask.ValidateGroupKey(groupKey) != nil {
+	if !identifiesStoredGroup(groupKey) {
 		return "", false, nil
 	}
 	label, err := sink.h.queries.GetNewestAgentBackgroundTaskGroupLabel(sink.h.bgTaskCtx(), db.GetNewestAgentBackgroundTaskGroupLabelParams{
@@ -35,7 +41,7 @@ func (sink *agentOutputSink) LookupBackgroundTaskGroupLabel(groupKey string) (st
 // oldest first, so a row past the display cap counts. A key that no row can
 // hold lists none.
 func (sink *agentOutputSink) ListBackgroundTaskGroupRowKeys(groupKey string) ([]string, error) {
-	if groupKey == "" || bgtask.ValidateGroupKey(groupKey) != nil {
+	if !identifiesStoredGroup(groupKey) {
 		return nil, nil
 	}
 	return sink.h.queries.ListAgentBackgroundTaskRowKeysByGroup(sink.h.bgTaskCtx(), db.ListAgentBackgroundTaskRowKeysByGroupParams{
@@ -52,7 +58,7 @@ func (sink *agentOutputSink) ListBackgroundTaskGroupRowKeys(groupKey string) ([]
 // write, as it refuses every other write of a stale writer.
 func (sink *agentOutputSink) RelabelBackgroundTaskGroup(groupKey, label string) error {
 	label = validate.CleanNameTo(label, bgtask.LabelByteLimit)
-	if groupKey == "" || label == "" || bgtask.ValidateGroupKey(groupKey) != nil {
+	if !identifiesStoredGroup(groupKey) || label == "" {
 		return nil
 	}
 	generation := sink.outputGeneration

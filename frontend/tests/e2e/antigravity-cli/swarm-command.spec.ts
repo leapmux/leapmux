@@ -20,11 +20,16 @@ import { retryUntilPass } from '../helpers/retryUntilPass'
 import { printfMarkerCommand, quotePosixShellArgument, uniqueMarker } from '../helpers/shellArguments'
 import { queuedInputRow, steerButton } from '../helpers/steer'
 import { backgroundTaskRows, expandBackgroundTasksSection, expectRowBecomesFinal, openChildTabFromRow } from '../helpers/subagentRegistry'
-import { assistantBubbles, chooseSettingsOption, messageContents, sendMessage, tabById, toolCallRow, waitForAgentIdle, waitForAgentStarted, waitForSettingsIdle } from '../helpers/ui'
+import { assistantBubbles, messageContents, sendMessage, tabById, toolCallRow, waitForAgentIdle, waitForAgentStarted } from '../helpers/ui'
 import { expectRowsInWorkflowGroup, workflowGroupHeading } from '../helpers/workflowGrouping'
 import { ensureWorkerOnline, restartWorker, stopWorker, waitForWorkerOffline } from '../process-control-fixtures'
 import { createProviderProcessTest } from '../provider-fixture-factory'
-import { ANTIGRAVITY_AGENT, nativeContext } from './scenarios'
+import { ANTIGRAVITY_AGENT, bypassToolRequests, nativeContext } from './scenarios'
+
+/** The file of agy's swarm skill, which the mention of the skill in the model's request states. */
+const SWARM_SKILL_FILE = '/native_swarm/SKILL.md'
+/** The mention of the swarm skill in the model's request: the proof that the coordinator received the skill. */
+const SWARM_SKILL_MENTION = new RegExp(`<SKILL>.*${escapeRegExp(SWARM_SKILL_FILE)}</SKILL>`, 's')
 
 /**
  * Send `/swarm <task>` from the composer. The language server lists `swarm` as a skill command, and the agent becomes
@@ -32,12 +37,6 @@ import { ANTIGRAVITY_AGENT, nativeContext } from './scenarios'
  */
 async function sendSwarmCommand(context: ManagedNativeScenarioContext, task: string): Promise<void> {
   await sendMessage(context.page, `/swarm ${context.modelScript.prompt(task)}`)
-}
-
-/** Switch the agent to Bypass, so the Worker answers each permission of the coordinator and of its workers. */
-async function chooseBypass(context: ManagedNativeScenarioContext): Promise<void> {
-  await chooseSettingsOption(context.page, 'permissionMode-bypass')
-  await waitForSettingsIdle(context.page)
 }
 
 /** One worker of a scripted swarm: its name, the brief that routes its turns, and the call that adds it. */
@@ -93,7 +92,7 @@ antigravityTest('hands the native swarm skill to the model for a /swarm prompt',
   const request = await modelScript.requestAt(start)
   const prompt = lastUserText(request.protocol, request.body)
   expect(prompt, 'the task follows the command after its space').toContain(`/swarm ${task}`)
-  expect(prompt, 'the coordinator receives the swarm skill').toMatch(/<SKILL>.*\/native_swarm\/SKILL\.md<\/SKILL>/s)
+  expect(prompt, 'the coordinator receives the swarm skill').toMatch(SWARM_SKILL_MENTION)
   await expect(assistantBubbles(page).filter({ hasText: answer }).first()).toBeVisible()
 })
 
@@ -105,7 +104,7 @@ antigravityTest('hands the native swarm skill to the model for a /swarm prompt',
  */
 antigravityTest('streams the native swarm workers under their coordinator, with a command that Bypass approves, across a reload', async ({ native }) => {
   const { page, modelScript } = native
-  await chooseBypass(native)
+  await bypassToolRequests(native)
   const coordinator = await currentNativeAgent(native)
   const marker = uniqueMarker()
   const title = `Probe swarm ${marker}`
@@ -190,7 +189,7 @@ antigravityTest('streams the native swarm workers under their coordinator, with 
       await expect(row).toHaveAttribute('data-status', 'succeeded')
     }
     await expectRowsInWorkflowGroup(rows, new RegExp(escapeRegExp(title)))
-    // Each add call names its own worker, and its result holds that worker's card alone.
+    // Each add call states its own worker, and its result holds that worker's card alone.
     for (const worker of [prober, checker]) {
       await expect(toolCallRow(page, worker.addCallId, 'request')).toContainText(worker.name)
       const cards = toolCallRow(page, worker.addCallId).getByTestId('agent-run-open')
@@ -227,7 +226,7 @@ antigravityTest('streams the native swarm workers under their coordinator, with 
  */
 antigravityTest('stops a native swarm worker that its coordinator kills mid-turn', async ({ native }) => {
   const { page, modelScript } = native
-  await chooseBypass(native)
+  await bypassToolRequests(native)
   const marker = uniqueMarker()
   const prober = swarmWorker('prober', marker)
   const workerGate = `antigravity-swarm-worker-${marker.slice(-12)}`
@@ -291,7 +290,7 @@ antigravityTest('stops a native swarm worker that its coordinator kills mid-turn
       await expandBackgroundTasksSection(page)
       await expectRowBecomesFinal(page, row)
       await expect(row).toHaveAttribute('data-status', 'stopped')
-      // The card states the worker and its outcome. agy's native text of a kill names the worker too, but never in
+      // The card states the worker and its outcome. agy's native text of a kill states the worker too, but never in
       // the card's words, so a kill row that keeps its native text fails here.
       await expect(killRow.getByTestId('agent-run-open')).toHaveText(prober.name)
       await expect(killRow).toContainText(`Agent "${prober.name}" killed`)
@@ -317,7 +316,7 @@ antigravityTest('stops a native swarm worker that its coordinator kills mid-turn
  */
 antigravityTest('lets the user steer past a busy swarm worker', async ({ native }) => {
   const { page, modelScript, leapmuxServer } = native
-  await chooseBypass(native)
+  await bypassToolRequests(native)
   const coordinator = await currentNativeAgent(native)
   const marker = uniqueMarker()
   const prober = swarmWorker('prober', marker)
@@ -437,7 +436,7 @@ antigravityTest('runs a /swarm that another agent sends', async ({ native }) => 
       protocol: 'google-generative-language',
       user: [
         escapeRegExp(`/swarm ${task}`),
-        escapeRegExp('/native_swarm/SKILL.md'),
+        escapeRegExp(SWARM_SKILL_FILE),
       ],
     },
     respond: { text: answer },
@@ -454,7 +453,7 @@ antigravityTest('runs a /swarm that another agent sends', async ({ native }) => 
     throw new Error('The mock holds no record of the Antigravity agent\'s request.')
   const prompt = lastUserText(request.protocol, request.body)
   expect(prompt, 'the command reaches the provider as the sender wrote it').toContain(`/swarm ${task}`)
-  expect(prompt, 'the coordinator receives the swarm skill').toMatch(/<SKILL>.*\/native_swarm\/SKILL\.md<\/SKILL>/s)
+  expect(prompt, 'the coordinator receives the swarm skill').toMatch(SWARM_SKILL_MENTION)
   expect(prompt, 'LeapMux adds no words of its own').not.toContain('not from your operator')
   await tabById(page, coordinator.id).click()
   await expect(assistantBubbles(page).filter({ hasText: answer }).first()).toBeVisible()
@@ -469,7 +468,7 @@ const restartTest = createProviderProcessTest({ agent: ANTIGRAVITY_AGENT, native
  */
 restartTest('streams a native swarm worker that the board revives after a worker restart', async ({ native, separateHubWorker }) => {
   const { page, modelScript } = native
-  await chooseBypass(native)
+  await bypassToolRequests(native)
   const coordinator = await currentNativeAgent(native)
   const marker = uniqueMarker()
   const title = `Revived swarm ${marker}`

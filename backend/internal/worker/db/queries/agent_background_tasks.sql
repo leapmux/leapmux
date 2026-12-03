@@ -208,11 +208,14 @@ WHERE owner_agent_id = sqlc.arg(owner_agent_id)
   AND row_key = sqlc.arg(row_key);
 
 -- GetNewestAgentBackgroundTaskGroupLabel reads the label of the newest row
--- (highest seq) of a registry group. It reads the table, not the capped display
--- cache, so a group whose rows all left the cache still has its label.
+-- (highest seq) of a registry group that states a label. A row with no label
+-- does not know the group's heading, so it never hides the label of an older
+-- row. It reads the table, not the capped display cache, so a group whose rows
+-- all left the cache still has its label.
 -- name: GetNewestAgentBackgroundTaskGroupLabel :one
 SELECT group_label FROM agent_background_tasks
 WHERE owner_agent_id = sqlc.arg(owner_agent_id) AND group_key = sqlc.arg(group_key)
+  AND group_label <> ''
 ORDER BY seq DESC
 LIMIT 1;
 

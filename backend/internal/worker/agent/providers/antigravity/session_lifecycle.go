@@ -244,7 +244,7 @@ func (a *Agent) CompactContext() error {
 		a.Mu.Unlock()
 		return agent.ErrAgentBusy
 	}
-	command := a.slashCommandInfoLocked(antigravityCompactCommand)
+	command := a.systemSlashCommandInfoLocked(antigravityCompactCommand)
 	a.Mu.Unlock()
 	_, err := a.sendToStateCommand(root, "", nil, deliverPrompt, command)
 	return err

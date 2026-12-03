@@ -10,12 +10,20 @@ import { expectNoNativeControl } from '../helpers/nativeControlObservation'
 import { currentNativeAgent, managedNativeContext } from '../helpers/nativeScenario'
 import { resolveProviderStartupLaunch } from '../helpers/nativeStartupWrapper'
 import { writeToolCall } from '../helpers/providerToolCalls'
-import { assistantBubbles, sendMessage, waitForAgentIdle } from '../helpers/ui'
+import { applyPermissionPreset, assistantBubbles, sendMessage, waitForAgentIdle } from '../helpers/ui'
 import { exerciseCapabilityProbe } from '../helpers/unsupportedConfiguration'
 import { antigravityNativeToolResult } from './toolResult'
 
 /** How an Antigravity CLI agent opens. */
 export const ANTIGRAVITY_AGENT: ProviderAgent = { provider: AgentProvider.ANTIGRAVITY_CLI, prefix: 'antigravity-e2e' }
+
+/**
+ * Let each native tool run with no permission request. Antigravity CLI asks before each tool runs, also before a
+ * workflow script and a swarm worker's command, so a scenario that answers no request applies the bypass preset first.
+ */
+export async function bypassToolRequests(context: Pick<ManagedNativeScenarioContext, 'page'>): Promise<void> {
+  await applyPermissionPreset(context.page, 'bypass')
+}
 
 /** Build the scenario context of Antigravity CLI. Its native protocol needs no field beyond the provider. */
 export async function nativeContext(fixtures: NativeContextFixtures): Promise<ManagedNativeScenarioContext> {

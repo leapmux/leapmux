@@ -771,7 +771,7 @@ func TestAntigravityWorkflowAgentInputTurnWithoutFinishSucceeds(t *testing.T) {
 	t.Cleanup(func() { stopTestStreams(a) })
 	// The agent's own stream is not started: the test feeds its frames.
 	a.Mu.Lock()
-	a.root.childKeys["workflow-agent"] = &childKey{role: "Verify G01", groupKey: workflowGroupKey("cascade", 0), groupLabel: "Verify", workflowAgent: true}
+	a.root.childKeys["workflow-agent"] = &childKey{role: "Verify G01", groupKey: workflowGroupKey("cascade", 0), groupLabel: "Verify", kind: childWorkflowAgent}
 	a.Mu.Unlock()
 	child := newCascadeState("workflow-agent", a.sink.ChildSink("child-agent"), a.generation, false)
 	child.parent = a.root

@@ -2224,7 +2224,7 @@ func withAgentMessageSender(supplemental []byte, sender *AgentSender) ([]byte, e
 
 // agentMessageSenderOf reads the sender that withAgentMessageSender recorded
 // in the supplement of a transcript row, or nil when the row records none. The
-// row records the tab and the provider of the sender, never its title.
+// row records the tab and the provider of the sender.
 func agentMessageSenderOf(supplemental []byte) (*AgentSender, error) {
 	parsed, err := agent.ParseStoredMessageSupplement(supplemental)
 	if err != nil {

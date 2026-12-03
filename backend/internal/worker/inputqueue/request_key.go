@@ -41,8 +41,9 @@ const InputRequestKeyPrefix = "input:"
 //   - The input id and the agent.
 //   - The kind that the admission settled.
 //   - The sender: an input that another agent's tab sends is another input.
-//     The key holds the sender's tab and provider, not its title, so a retry
-//     from a tab that the user renamed meanwhile is the same request.
+//     The key holds the sender's tab and provider, which a rename of the tab
+//     does not change, so a retry from a tab that the user renamed meanwhile
+//     is the same request.
 //   - The text, the target mode, the preparation of the context, and whether
 //     an edit reclassifies the input.
 //   - The schedule, as an instant at the millisecond precision at which the

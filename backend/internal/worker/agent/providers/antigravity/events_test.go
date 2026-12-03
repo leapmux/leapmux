@@ -163,16 +163,20 @@ func TestAntigravityInteractionKind(t *testing.T) {
 // testdata/antigravity_agent_cards_conformance.json.
 type antigravityAgentCardsFixture struct {
 	Cases []struct {
-		Why     string          `json:"why"`
-		Generic json.RawMessage `json:"generic"`
-		Agents  []agentCard     `json:"agents"`
+		Why          string          `json:"why"`
+		Generic      json.RawMessage `json:"generic"`
+		OwnCascadeID string          `json:"ownCascadeId"`
+		Agents       []agentCard     `json:"agents"`
 	} `json:"cases"`
 }
 
 // The Worker half of testdata/antigravity_agent_cards_conformance.json. The
 // browser suite replays the same file against antigravityAgentCards, so the
 // Worker opens a child for exactly the agents that the transcript draws. Each
-// case is replayed in a step of each tool that states cards.
+// case is replayed in a step of each tool that states cards, through the
+// reader that the Worker's own consumer calls: workflowRun for a run_workflow
+// step, and agentCards for a swarm step, whose add and kill paths both read
+// it.
 func TestAntigravityAgentCardsConformance(t *testing.T) {
 	raw, err := os.ReadFile(testutil.RepoPath(t, "testdata", "antigravity_agent_cards_conformance.json"))
 	require.NoError(t, err)
@@ -180,16 +184,21 @@ func TestAntigravityAgentCardsConformance(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &fixture))
 	// A fixture that loads no case would pass while it asserts nothing.
 	require.NotEmpty(t, fixture.Cases)
-	tools := []struct{ name, arguments string }{
-		{contracts.AntigravityToolRunWorkflow, `{}`},
-		{contracts.AntigravityToolSwarm, `{"action":"add"}`},
-		{contracts.AntigravityToolSwarm, `{"action":"kill"}`},
+	tools := []struct {
+		name, arguments string
+		read            func(antigravityStep) []agentCard
+	}{
+		{contracts.AntigravityToolRunWorkflow, `{}`, func(step antigravityStep) []agentCard { return step.workflowRun().Agents }},
+		{contracts.AntigravityToolSwarm, `{"action":"add"}`, antigravityStep.agentCards},
 	}
 	for _, tc := range fixture.Cases {
 		for _, tool := range tools {
+			metadata := map[string]any{"toolCall": map[string]any{"id": "card-call", "name": tool.name, "argumentsJson": tool.arguments}}
+			if tc.OwnCascadeID != "" {
+				metadata["sourceTrajectoryStepInfo"] = map[string]any{"cascadeId": tc.OwnCascadeID}
+			}
 			step := map[string]any{
-				"type": contracts.AntigravityStepTypeGeneric, "status": contracts.AntigravityStepStatusDone,
-				"metadata": map[string]any{"toolCall": map[string]any{"id": "card-call", "name": tool.name, "argumentsJson": tool.arguments}},
+				"type": contracts.AntigravityStepTypeGeneric, "status": contracts.AntigravityStepStatusDone, "metadata": metadata,
 			}
 			if tc.Generic != nil {
 				step["generic"] = tc.Generic
@@ -198,11 +207,39 @@ func TestAntigravityAgentCardsConformance(t *testing.T) {
 			require.NoError(t, err, tc.Why)
 			decoded, err := decodeStep(encoded)
 			require.NoError(t, err, tc.Why)
-			agents := decoded.agentCards()
+			agents := tool.read(decoded)
 			if agents == nil {
 				agents = []agentCard{}
 			}
-			assert.Equal(t, tc.Agents, agents, "%s (%s %s)", tc.Why, tool.name, tool.arguments)
+			assert.Equal(t, tc.Agents, agents, "%s (%s)", tc.Why, tool.name)
 		}
+	}
+}
+
+// readSwarmCall reads what a swarm step asks for, trimmed as the browser
+// trims it. Any other step, and arguments that are not a JSON object, ask for
+// nothing, and a field that is not a string reads as empty.
+func TestAntigravityReadSwarmCall(t *testing.T) {
+	for _, scenario := range []struct {
+		name, tool, arguments string
+		want                  swarmCall
+	}{
+		{name: "add", tool: contracts.AntigravityToolSwarm, arguments: `{"action":"add","name":"prober"}`, want: swarmCall{Action: contracts.AntigravitySwarmActionAdd}},
+		{name: "title", tool: contracts.AntigravityToolSwarm, arguments: `{"action":"title","title":"  the parser rewrite "}`, want: swarmCall{Action: contracts.AntigravitySwarmActionTitle, Title: "the parser rewrite"}},
+		{name: "a title of another action", tool: contracts.AntigravityToolSwarm, arguments: `{"action":"kill","title":"ignored"}`, want: swarmCall{Action: contracts.AntigravitySwarmActionKill}},
+		{name: "U+FEFF trimmed as JavaScript trims it", tool: contracts.AntigravityToolSwarm, arguments: `{"action":"add\ufeff"}`, want: swarmCall{Action: contracts.AntigravitySwarmActionAdd}},
+		{name: "U+0085 kept as JavaScript keeps it", tool: contracts.AntigravityToolSwarm, arguments: `{"action":"\u0085add"}`, want: swarmCall{Action: "\u0085add"}},
+		{name: "an action that is not a string", tool: contracts.AntigravityToolSwarm, arguments: `{"action":7}`, want: swarmCall{}},
+		{name: "a title that is not a string", tool: contracts.AntigravityToolSwarm, arguments: `{"action":"title","title":7}`, want: swarmCall{Action: contracts.AntigravitySwarmActionTitle}},
+		{name: "arguments that are not an object", tool: contracts.AntigravityToolSwarm, arguments: `["add"]`, want: swarmCall{}},
+		{name: "unreadable arguments", tool: contracts.AntigravityToolSwarm, arguments: `{`, want: swarmCall{}},
+		{name: "another tool", tool: contracts.AntigravityToolRunWorkflow, arguments: `{"action":"add"}`, want: swarmCall{}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			var step antigravityStep
+			step.Metadata.ToolCall.Name = scenario.tool
+			step.Metadata.ToolCall.ArgumentsJSON = scenario.arguments
+			assert.Equal(t, scenario.want, step.readSwarmCall())
+		})
 	}
 }

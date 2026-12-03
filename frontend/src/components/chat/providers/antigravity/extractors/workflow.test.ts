@@ -1,37 +1,18 @@
 import type { AntigravityStep } from './toolCommon'
 import { describe, expect, it } from 'vitest'
-import { antigravityStep } from './toolCommon'
+import { antigravityGenericStep } from '~/test-support/antigravityFixtures'
 import { antigravityWorkflowRequest, antigravityWorkflowResult } from './workflow'
 
-/** A finished `run_workflow` step with the arguments and the rest of its native payload, as the parser reads it. */
-function parsedWorkflowStep(args: Record<string, unknown>, payload: Record<string, unknown>, metadata: Record<string, unknown> = {}): AntigravityStep {
-  const step = antigravityStep({
-    type: 'CORTEX_STEP_TYPE_GENERIC',
-    status: 'CORTEX_STEP_STATUS_DONE',
-    metadata: {
-      ...metadata,
-      toolCall: {
-        id: 'workflow-call',
-        name: 'run_workflow',
-        argumentsJson: JSON.stringify(args),
-      },
-    },
-    ...payload,
-  })
-  if (!step)
-    throw new Error('The workflow step does not parse.')
-  return step
-}
-
 function workflowStep(args: Record<string, unknown>, contentBlocks: unknown[] = [], metadata: Record<string, unknown> = {}): AntigravityStep {
-  return parsedWorkflowStep(args, {
+  return antigravityGenericStep('run_workflow', args, {
     generic: {
       args,
       result: {
         stepRenderInfo: { contentBlocks },
       },
     },
-  }, metadata)
+    metadata,
+  })
 }
 
 function card(conversationId: string, title: string): Record<string, unknown> {

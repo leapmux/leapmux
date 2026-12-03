@@ -896,10 +896,11 @@ type BackgroundTaskServices interface {
 	// group key; the sidebar heads it with the first label among its rows.
 
 	// LookupBackgroundTaskGroupLabel returns the group label of the newest row
-	// (highest seq) of the root that has groupKey, read from the table, so a
-	// row past the display cap counts. ok is false when no row of the root has
-	// that key. err is non-nil when the registry could not be read, which is
-	// not a miss.
+	// (highest seq) of the root that has groupKey and states a label, read from
+	// the table, so a row past the display cap counts. A row with no label
+	// never hides the label of an older row. ok is false when no row of the
+	// root has that key and a label. err is non-nil when the registry could not
+	// be read, which is not a miss.
 	LookupBackgroundTaskGroupLabel(groupKey string) (label string, ok bool, err error)
 	// RelabelBackgroundTaskGroup sets label on every row of the root that has
 	// groupKey, in the table and in the cache, and keeps each row's status and
@@ -912,6 +913,12 @@ type BackgroundTaskServices interface {
 	// root that has groupKey, oldest first (by seq), read from the table, so a
 	// row past the display cap counts. An empty groupKey returns none. err is
 	// non-nil when the registry could not be read.
+	//
+	// Each key is the stored spelling, the key that ChildSteerer receives as
+	// childKey. A provider may send it on its own wire only when the registry
+	// stores its native keys as they stand: bgtask.NewRowKey keeps a valid key
+	// without a reserved prefix as its own bytes, and derives or escapes any
+	// other key.
 	ListBackgroundTaskGroupRowKeys(groupKey string) ([]string, error)
 }
 
@@ -1292,8 +1299,9 @@ type SteerRequest struct {
 	// same input gets a new ID, so a late native report cannot resolve it.
 	AttemptID string
 	// Content is the text that the model reads. The Worker builds it from the
-	// item: a message from another agent holds the header that identifies the
-	// sender, and a control reply holds the words that state what it answers.
+	// item: a control reply holds the words that state what it answers, and
+	// every other input holds the text as its writer wrote it, a message from
+	// another agent included.
 	Content string
 	// Attachments are the files of the item, after the provider's attachment
 	// policy normalized them.

@@ -7,9 +7,9 @@ func (sink *Sink) UpdateBackgroundTaskDescription(rowKey, description string) er
 	root.bgTasksMu.Lock()
 	defer root.bgTasksMu.Unlock()
 	key := bgtask.NormalizeRowKey(rowKey)
-	if item, exists := root.bgTasks[key]; exists {
+	if item, exists := root.bgTaskLocked(key); exists {
 		item.Description = (bgtask.Upsert{Description: description}).Clean().Description
-		root.bgTasks[key] = item
+		root.putBgTaskLocked(key, item)
 	}
 	return nil
 }

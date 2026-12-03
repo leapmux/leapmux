@@ -172,7 +172,7 @@ func TestCreationRestart_RecoversALostHubAcknowledgement(t *testing.T) {
 			method, request := recoveryCreationRequest(t, kind, hub.intent(id), directory)
 			caller := channel.NewCaller(hub.owner, authscope.NonAdminGrant())
 			if open, ok := request.(*leapmuxv1.OpenAgentRequest); ok {
-				createSenderAgent(t, oldService, "Original sender")
+				createSenderAgent(t, oldService)
 				caller = channel.LocalAgentCaller(hub.owner)
 				caller.SourceTabID = senderAgentID
 				open.InitialMessage = new("Review the diff")

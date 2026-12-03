@@ -20,7 +20,7 @@ import { agentOpenOptions } from '../agentSettings'
 import { claudeTest } from '../claude-fixtures'
 import { openAgentViaAPI } from '../helpers/api'
 import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
-import { lastUserText } from '../helpers/mockModelScript'
+import { lastUserText, scenarioUserTexts } from '../helpers/mockModelScript'
 import { bashToolCall } from '../helpers/providerToolCalls'
 import { newProviderWorkingDir } from '../helpers/providerWorkingDir'
 import { quotePosixShellArgument } from '../helpers/shellArguments'
@@ -126,9 +126,10 @@ claudeTest.describe('a message between agents', () => {
     const request = (await modelScript.status()).requests.find(record => record.rule === RECIPIENT_RULE)
     if (request === undefined)
       throw new Error('The mock holds no record of the recipient\'s request.')
-    const read = lastUserText(request.protocol, request.body)
-    expect(read).toContain(message)
-    expect(read, 'LeapMux adds no words to the message').not.toContain(LEAPMUX_WORDS)
+    // One text block of the request is the message exactly, so no words come
+    // before or after it.
+    expect(scenarioUserTexts(request.protocol, request.body), 'the recipient reads the message as the sender wrote it').toContain(message)
+    expect(lastUserText(request.protocol, request.body), 'LeapMux adds no words to the message').not.toContain(LEAPMUX_WORDS)
 
     // The transcript row keeps the sender's own text, and states the sender
     // above it, where the user's own message states nothing.

@@ -1,35 +1,13 @@
 import type { AgentResult } from '../../../model/tools/agent'
-import type { AntigravityStep } from './toolCommon'
+import type { AntigravityGenericStepParts } from '~/test-support/antigravityFixtures'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { antigravityGenericStep } from '~/test-support/antigravityFixtures'
 import { antigravityAgentCards } from './agentCards'
 import { antigravitySwarmResult } from './swarm'
-import { antigravityStep } from './toolCommon'
 import { antigravityWorkflowResult } from './workflow'
-
-/** A finished generic step of the tool, with the arguments and the generic payload, as the parser reads it. */
-function parsedCardStep(tool: string, args: Record<string, unknown>, generic: unknown, metadata: Record<string, unknown> = {}): AntigravityStep {
-  const step = antigravityStep({
-    type: 'CORTEX_STEP_TYPE_GENERIC',
-    status: 'CORTEX_STEP_STATUS_DONE',
-    metadata: {
-      ...metadata,
-      toolCall: {
-        id: 'card-call',
-        name: tool,
-        argumentsJson: JSON.stringify(args),
-      },
-    },
-    ...(generic === undefined
-      ? {}
-      : { generic }),
-  })
-  if (!step)
-    throw new Error('The step does not parse.')
-  return step
-}
 
 function cardsPayload(...contentBlocks: unknown[]): unknown {
   return {
@@ -41,15 +19,17 @@ function cardsPayload(...contentBlocks: unknown[]): unknown {
 
 describe('antigravityAgentCards', () => {
   it('reads every card of any tool in block order', () => {
-    const step = parsedCardStep('swarm', { action: 'add' }, cardsPayload(
-      {
-        agent: { conversationId: 'conv-b', title: ' B ' },
-      },
-      { markdown: '> Own src/parser.rs.' },
-      {
-        agent: { conversationId: 'conv-a', title: 'A' },
-      },
-    ))
+    const step = antigravityGenericStep('swarm', { action: 'add' }, {
+      generic: cardsPayload(
+        {
+          agent: { conversationId: 'conv-b', title: ' B ' },
+        },
+        { markdown: '> Own src/parser.rs.' },
+        {
+          agent: { conversationId: 'conv-a', title: 'A' },
+        },
+      ),
+    })
     expect(antigravityAgentCards(step)).toEqual([
       { conversationId: 'conv-b', title: 'B' },
       { conversationId: 'conv-a', title: 'A' },
@@ -57,15 +37,18 @@ describe('antigravityAgentCards', () => {
   })
 
   it('skips the card of the cascade that ran the step, as the Worker does', () => {
-    const step = parsedCardStep('swarm', { action: 'add' }, cardsPayload(
-      {
-        agent: { conversationId: 'coordinator', title: 'The coordinator' },
+    const step = antigravityGenericStep('swarm', { action: 'add' }, {
+      generic: cardsPayload(
+        {
+          agent: { conversationId: 'coordinator', title: 'The coordinator' },
+        },
+        {
+          agent: { conversationId: 'conv-a', title: 'A' },
+        },
+      ),
+      metadata: {
+        sourceTrajectoryStepInfo: { cascadeId: 'coordinator' },
       },
-      {
-        agent: { conversationId: 'conv-a', title: 'A' },
-      },
-    ), {
-      sourceTrajectoryStepInfo: { cascadeId: 'coordinator' },
     })
     expect(antigravityAgentCards(step).map(card => card.conversationId)).toEqual(['conv-a'])
   })
@@ -74,6 +57,7 @@ describe('antigravityAgentCards', () => {
 interface AgentCardsCase {
   why: string
   generic?: unknown
+  ownCascadeId?: string
   agents: { conversationId: string, title: string }[]
 }
 
@@ -85,18 +69,18 @@ interface AgentCardsCase {
 describe('antigravity agent card conformance', () => {
   const fixturePath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../../../../testdata/antigravity_agent_cards_conformance.json')
   const fixture = JSON.parse(readFileSync(fixturePath, 'utf8')) as { cases: AgentCardsCase[] }
-  const readers: { name: string, read: (generic: unknown) => AgentResult | undefined }[] = [
+  const readers: { name: string, read: (parts: AntigravityGenericStepParts) => AgentResult | undefined }[] = [
     {
       name: 'run_workflow',
-      read: generic => antigravityWorkflowResult(parsedCardStep('run_workflow', {}, generic), ''),
+      read: parts => antigravityWorkflowResult(antigravityGenericStep('run_workflow', {}, parts), ''),
     },
     {
       name: 'swarm add',
-      read: generic => antigravitySwarmResult(parsedCardStep('swarm', { action: 'add' }, generic), ''),
+      read: parts => antigravitySwarmResult(antigravityGenericStep('swarm', { action: 'add' }, parts), ''),
     },
     {
       name: 'swarm kill',
-      read: generic => antigravitySwarmResult(parsedCardStep('swarm', { action: 'kill' }, generic), ''),
+      read: parts => antigravitySwarmResult(antigravityGenericStep('swarm', { action: 'kill' }, parts), ''),
     },
   ]
 
@@ -106,12 +90,21 @@ describe('antigravity agent card conformance', () => {
   })
 
   for (const reader of readers) {
-    it.each(fixture.cases)(`${reader.name}: $why`, (c) => {
-      const result = reader.read('generic' in c
-        ? c.generic
-        : undefined)
-      expect(result === undefined).toBe(c.agents.length === 0)
-      expect(result?.agents.map(agent => ({ conversationId: agent.registryKey, title: agent.description })) ?? []).toEqual(c.agents)
+    describe(reader.name, () => {
+      it.each(fixture.cases)('$why', (c) => {
+        const result = reader.read({
+          generic: 'generic' in c
+            ? c.generic
+            : undefined,
+          metadata: c.ownCascadeId === undefined
+            ? {}
+            : {
+                sourceTrajectoryStepInfo: { cascadeId: c.ownCascadeId },
+              },
+        })
+        expect(result === undefined).toBe(c.agents.length === 0)
+        expect(result?.agents.map(agent => ({ conversationId: agent.registryKey, title: agent.description })) ?? []).toEqual(c.agents)
+      })
     })
   }
 })

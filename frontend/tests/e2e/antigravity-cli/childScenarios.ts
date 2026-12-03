@@ -11,7 +11,8 @@ import { antigravityFinishToolCall, antigravityRunWorkflowToolCall, bashToolCall
 import { openRunningNativeChild } from '../helpers/runningChildProof'
 import { printfMarkerCommand, uniqueMarker } from '../helpers/shellArguments'
 import { openChildTabFromRow } from '../helpers/subagentRegistry'
-import { chooseSettingsOption, messageContents, toolCallRow, waitForSettingsIdle } from '../helpers/ui'
+import { messageContents, toolCallRow } from '../helpers/ui'
+import { bypassToolRequests } from './scenarios'
 import { antigravityNativeToolResult } from './toolResult'
 
 export interface AntigravityRunningChild extends RunningNativeChild {
@@ -28,8 +29,7 @@ export interface AntigravityRunningChild extends RunningNativeChild {
 
 /** Hold a real native child after its Read while its complete source records exist. */
 export async function openAntigravityRunningChild(context: ManagedNativeScenarioContext, index = 0): Promise<AntigravityRunningChild> {
-  await chooseSettingsOption(context.page, 'permissionMode-bypass')
-  await waitForSettingsIdle(context.page)
+  await bypassToolRequests(context)
   const parent = await currentNativeAgent(context)
   const marker = uniqueMarker()
   const task = `GEMINICHILDPROMPT${marker}: read the actual child file and complete the native task.`

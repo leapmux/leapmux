@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -52,14 +53,22 @@ func (a *Agent) buildMessageItems(content string, attachments []*leapmuxv1.Attac
 		}
 		media = append(media, antigravityMedia{MIMEType: attachment.MIMEType, InlineData: attachment.Data, DisplayName: attachment.Filename})
 	}
+	if len(command) == 0 && a.mode == contracts.AntigravityModePlan {
+		command = a.systemSlashCommandInfoLocked(antigravityPlanCommand)
+	}
 	items := []map[string]any{}
+	text := strings.Join(blocks, "\n\n")
 	if len(command) > 0 {
 		items = append(items, slashCommandItem(command))
-	} else if a.mode == contracts.AntigravityModePlan {
-		items = append(items, slashCommandItem(a.slashCommandInfoLocked(antigravityPlanCommand)))
+		// The language server renders the request as "/", the name, and the
+		// text item with nothing between them, so a text that starts with no
+		// whitespace takes a space: "/plan design it", not "/plandesign it".
+		if first, _ := utf8.DecodeRuneInString(text); text != "" && !unicode.IsSpace(first) {
+			text = " " + text
+		}
 	}
-	if len(blocks) > 0 {
-		items = append(items, map[string]any{"text": strings.Join(blocks, "\n\n")})
+	if text != "" {
+		items = append(items, map[string]any{"text": text})
 	}
 	if len(items) == 0 {
 		items = append(items, map[string]any{"text": ""})
@@ -70,10 +79,10 @@ func (a *Agent) buildMessageItems(content string, attachments []*leapmuxv1.Attac
 // slashCommand matches a typed slash command: a "/" and the name of a command
 // that GetSlashCommands listed, up to the first whitespace. It returns the
 // command's info object and the rest of the text, which keeps that whitespace,
-// because the language server renders the request as "/", the name, and the
-// text item with nothing between them. A rest of whitespace only is empty. An
-// unlisted name matches nothing, and the text stays as it stands. The caller
-// holds a.Mu.
+// so the model reads the separator that the user typed (buildMessageItems
+// adds a space only to a text that starts with none). A rest of whitespace
+// only is empty. An unlisted name matches nothing, and the text stays as it
+// stands. The caller holds a.Mu.
 func (a *Agent) slashCommand(content string) (info json.RawMessage, rest string, matched bool) {
 	if !strings.HasPrefix(content, "/") {
 		return nil, content, false
@@ -82,13 +91,12 @@ func (a *Agent) slashCommand(content string) (info json.RawMessage, rest string,
 	if end := strings.IndexFunc(name, unicode.IsSpace); end >= 0 {
 		name, rest = name[:end], name[end:]
 	}
-	for _, candidate := range a.slashCommands {
-		if name == candidate.Name {
-			if strings.TrimSpace(rest) == "" {
-				rest = ""
-			}
-			return candidate.Info, rest, true
-		}
+	info, listed := a.listedSlashCommandLocked(name, "")
+	if !listed {
+		return nil, content, false
 	}
-	return nil, content, false
+	if strings.TrimSpace(rest) == "" {
+		rest = ""
+	}
+	return info, rest, true
 }

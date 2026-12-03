@@ -36,10 +36,12 @@ type SteeredInput struct {
 //   - The queue row, while the steer is in flight. The provider took the
 //     input, and Accept has not yet written its transcript row. A provider can
 //     drop the steer in that window, for example at an interrupt that follows
-//     the steer at once. The row holds the sender with its title.
+//     the steer at once.
 //   - The transcript row, once Accept ran. Accept writes the row with the
 //     input id as its message id, and deletes the queue row, in one
-//     transaction. The row holds the sender without its title.
+//     transaction.
+//
+// Both rows hold the sender's tab and provider.
 //
 // A queue row in a state that no steer holds, such as QUEUED, and the row of an
 // input that the user removed, answer Held. An input that neither place holds

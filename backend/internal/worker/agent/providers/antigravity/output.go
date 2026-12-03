@@ -65,7 +65,7 @@ func (a *Agent) applyStep(state *cascadeState, index int, step antigravityStep, 
 	}
 	a.linkChildren(state, index, step)
 	if step.runsWorkflow() && !isOpenStepStatus(step.Status) {
-		a.retireWorkflowAgents(state, index)
+		a.retireWorkflowAgents(state, index, step.Status)
 	}
 	if step.Type == contracts.AntigravityStepTypeErrorMessage && !isOpenStepStatus(step.Status) {
 		a.Mu.Lock()
@@ -551,7 +551,7 @@ func (state *cascadeState) missedFinishLocked() bool {
 		return false
 	}
 	record := state.parent.childKeys[state.id]
-	if record == nil || !record.workflowAgent {
+	if record == nil || record.kind != childWorkflowAgent {
 		return false
 	}
 	for index := range state.turnSteps {

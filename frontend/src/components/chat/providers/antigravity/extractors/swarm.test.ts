@@ -1,28 +1,7 @@
-import type { AntigravityStep } from './toolCommon'
 import { describe, expect, it } from 'vitest'
-import { antigravityPostMessageRequest, antigravityRunsSwarm, antigravitySwarmRequest, antigravitySwarmResult } from './swarm'
-import { antigravityStep } from './toolCommon'
-
-/** A swarm step with the arguments and the generic payload, as the parser reads it. */
-function swarmStep(args: Record<string, unknown>, generic?: unknown, tool = 'swarm'): AntigravityStep {
-  const step = antigravityStep({
-    type: 'CORTEX_STEP_TYPE_GENERIC',
-    status: 'CORTEX_STEP_STATUS_DONE',
-    metadata: {
-      toolCall: {
-        id: 'swarm-call',
-        name: tool,
-        argumentsJson: JSON.stringify(args),
-      },
-    },
-    ...(generic === undefined
-      ? {}
-      : { generic }),
-  })
-  if (!step)
-    throw new Error('The swarm step does not parse.')
-  return step
-}
+import { ANTIGRAVITY_STEP_STATUS } from '~/generated/contracts/antigravity-protocol'
+import { antigravityGenericStep } from '~/test-support/antigravityFixtures'
+import { antigravityPostMessageRequest, antigravitySwarmRequest, antigravitySwarmResult } from './swarm'
 
 /** The render info of a finished swarm step, as agy 1.5.14 writes it. */
 function rendered(titlePrefix: string, title: string, contentBlocks: unknown[] = []): unknown {
@@ -44,16 +23,11 @@ const PROBER_CARD = {
 }
 const ADD = { action: 'add', name: 'prober', brief: 'Own src/parser.rs.' }
 
-describe('antigravityRunsSwarm', () => {
-  it('recognizes the swarm tool alone', () => {
-    expect(antigravityRunsSwarm(swarmStep(ADD))).toBe(true)
-    expect(antigravityRunsSwarm(swarmStep(ADD, undefined, 'run_workflow'))).toBe(false)
-  })
-})
-
 describe('antigravitySwarmRequest', () => {
   it('titles an add by the rendered title and states its brief', () => {
-    expect(antigravitySwarmRequest(swarmStep(ADD, rendered('Spawned', 'worker @prober', [PROBER_CARD])))).toEqual({
+    expect(antigravitySwarmRequest(antigravityGenericStep('swarm', ADD, {
+      generic: rendered('Spawned', 'worker @prober', [PROBER_CARD]),
+    }))).toEqual({
       description: 'Spawned worker @prober',
       agentType: 'Swarm',
       prompt: 'Own src/parser.rs.',
@@ -62,7 +36,7 @@ describe('antigravitySwarmRequest', () => {
   })
 
   it('titles a step that is not rendered yet by its action', () => {
-    expect(antigravitySwarmRequest(swarmStep(ADD))).toEqual({
+    expect(antigravitySwarmRequest(antigravityGenericStep('swarm', ADD))).toEqual({
       description: 'Swarm add',
       prompt: 'Own src/parser.rs.',
       promptLabel: 'Brief',
@@ -76,11 +50,13 @@ describe('antigravitySwarmRequest', () => {
       { action: '  ' },
       {},
     ])
-      expect(antigravitySwarmRequest(swarmStep(args))).toEqual({ description: 'Swarm', prompt: '' })
+      expect(antigravitySwarmRequest(antigravityGenericStep('swarm', args))).toEqual({ description: 'Swarm', prompt: '' })
   })
 
   it('states no brief for any other action', () => {
-    expect(antigravitySwarmRequest(swarmStep({ action: 'kill', name: 'prober', brief: 'ignored' }, rendered('Killed', 'worker @prober', [PROBER_CARD])))).toEqual({
+    expect(antigravitySwarmRequest(antigravityGenericStep('swarm', { action: 'kill', name: 'prober', brief: 'ignored' }, {
+      generic: rendered('Killed', 'worker @prober', [PROBER_CARD]),
+    }))).toEqual({
       description: 'Killed worker @prober',
       agentType: 'Swarm',
       prompt: '',
@@ -88,15 +64,17 @@ describe('antigravitySwarmRequest', () => {
   })
 
   it('joins the title parts after the prefix', () => {
-    const step = swarmStep({ action: 'title', title: 'probe' }, {
-      result: {
-        stepRenderInfo: {
-          titlePrefix: ' Titled ',
-          titleParts: [
-            { text: 'swarm ' },
-            'not a part',
-            { text: '"probe"' },
-          ],
+    const step = antigravityGenericStep('swarm', { action: 'title', title: 'probe' }, {
+      generic: {
+        result: {
+          stepRenderInfo: {
+            titlePrefix: ' Titled ',
+            titleParts: [
+              { text: 'swarm ' },
+              'not a part',
+              { text: '"probe"' },
+            ],
+          },
         },
       },
     })
@@ -106,10 +84,12 @@ describe('antigravitySwarmRequest', () => {
 
 describe('antigravitySwarmResult', () => {
   it('links the worker of an add to its row, with no outcome of its own', () => {
-    expect(antigravitySwarmResult(swarmStep(ADD, rendered('Spawned', 'worker @prober', [
-      PROBER_CARD,
-      { markdown: '> Own src/parser.rs.' },
-    ])), '')).toEqual({
+    expect(antigravitySwarmResult(antigravityGenericStep('swarm', ADD, {
+      generic: rendered('Spawned', 'worker @prober', [
+        PROBER_CARD,
+        { markdown: '> Own src/parser.rs.' },
+      ]),
+    }), '')).toEqual({
       agents: [
         {
           description: 'prober',
@@ -124,7 +104,9 @@ describe('antigravitySwarmResult', () => {
   })
 
   it('states each worker of a kill as killed', () => {
-    expect(antigravitySwarmResult(swarmStep({ action: 'kill', name: 'prober' }, rendered('Killed', 'worker @prober', [PROBER_CARD])), '')).toEqual({
+    expect(antigravitySwarmResult(antigravityGenericStep('swarm', { action: 'kill', name: 'prober' }, {
+      generic: rendered('Killed', 'worker @prober', [PROBER_CARD]),
+    }), '')).toEqual({
       agents: [
         {
           description: 'prober',
@@ -139,28 +121,59 @@ describe('antigravitySwarmResult', () => {
     })
   })
 
+  // The Worker kills a worker only for a kill that finished. A kill that the user canceled, or that failed, ended no
+  // worker, so its card states no outcome, and the worker's row states how the worker runs.
+  it('states no outcome for the workers of a kill that did not finish', () => {
+    for (const status of [ANTIGRAVITY_STEP_STATUS.Canceled, ANTIGRAVITY_STEP_STATUS.Error]) {
+      const kill = antigravityGenericStep('swarm', { action: 'kill', name: 'prober' }, {
+        generic: rendered('Killed', 'worker @prober', [PROBER_CARD]),
+        status,
+      })
+      expect(antigravitySwarmResult(kill, '')?.agents).toEqual([
+        {
+          description: 'prober',
+          registryKey: 'conv-w',
+          agentId: 'conv-w',
+          outcome: 'unknown',
+          metadata: [],
+          body: '',
+        },
+      ])
+    }
+  })
+
   it('keeps the text of a failed step beside its workers', () => {
-    expect(antigravitySwarmResult(swarmStep(ADD, rendered('Spawned', 'worker @prober', [PROBER_CARD])), 'The worker did not start.')?.launchOutput).toBe('The worker did not start.')
+    expect(antigravitySwarmResult(antigravityGenericStep('swarm', ADD, {
+      generic: rendered('Spawned', 'worker @prober', [PROBER_CARD]),
+    }), 'The worker did not start.')?.launchOutput).toBe('The worker did not start.')
   })
 
   it('states no result for a step with no card, which keeps its native text', () => {
-    expect(antigravitySwarmResult(swarmStep({ action: 'title', title: 'probe' }, rendered('Titled', 'swarm "probe"')), '')).toBeUndefined()
-    expect(antigravitySwarmResult(swarmStep({ action: 'status' }, rendered('Checked', 'swarm status', [
-      { markdown: '- **@prober** waiting' },
-    ])), '')).toBeUndefined()
+    expect(antigravitySwarmResult(antigravityGenericStep('swarm', { action: 'title', title: 'probe' }, {
+      generic: rendered('Titled', 'swarm "probe"'),
+    }), '')).toBeUndefined()
+    expect(antigravitySwarmResult(antigravityGenericStep('swarm', { action: 'status' }, {
+      generic: rendered('Checked', 'swarm status', [
+        { markdown: '- **@prober** waiting' },
+      ]),
+    }), '')).toBeUndefined()
   })
 
   it('states no worker for content blocks of another shape or a card with no cascade', () => {
-    expect(antigravitySwarmResult(swarmStep(ADD, {
-      result: {
-        stepRenderInfo: { contentBlocks: 'none' },
+    expect(antigravitySwarmResult(antigravityGenericStep('swarm', ADD, {
+      generic: {
+        result: {
+          stepRenderInfo: { contentBlocks: 'none' },
+        },
       },
     }), '')).toBeUndefined()
-    expect(antigravitySwarmResult(swarmStep(ADD, rendered('Spawned', 'worker @prober', [
-      {
-        agent: { conversationId: '', title: 'prober' },
-      },
-    ])), '')).toBeUndefined()
+    expect(antigravitySwarmResult(antigravityGenericStep('swarm', ADD, {
+      generic: rendered('Spawned', 'worker @prober', [
+        {
+          agent: { conversationId: '', title: 'prober' },
+        },
+      ]),
+    }), '')).toBeUndefined()
   })
 })
 

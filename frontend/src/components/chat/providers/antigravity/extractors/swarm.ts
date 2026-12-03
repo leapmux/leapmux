@@ -1,15 +1,10 @@
 import type { AgentRequest, AgentResult, AgentRun } from '../../../model/tools/agent'
 import type { MessageRequest } from '../../../model/tools/message'
 import type { AntigravityStep } from './toolCommon'
-import { ANTIGRAVITY_SWARM_ACTION, ANTIGRAVITY_TOOL } from '~/generated/contracts/antigravity-protocol'
-import { isObject, pickObject, pickString } from '~/lib/jsonPick'
+import { ANTIGRAVITY_STEP_STATUS, ANTIGRAVITY_SWARM_ACTION } from '~/generated/contracts/antigravity-protocol'
+import { isObject, pickString } from '~/lib/jsonPick'
 import { antigravityAgentCards } from './agentCards'
-import { antigravityToolName } from './toolCommon'
-
-/** Whether the step acts on a native swarm through the `swarm` tool: it titles the swarm, or adds or kills a worker. */
-export function antigravityRunsSwarm(step: AntigravityStep): boolean {
-  return antigravityToolName(step) === ANTIGRAVITY_TOOL.Swarm
-}
+import { antigravityRenderInfo } from './toolCommon'
 
 /** The action of a swarm step, such as `add`, or an empty string for arguments that state none. */
 function swarmAction(step: AntigravityStep): string {
@@ -21,7 +16,7 @@ function swarmAction(step: AntigravityStep): string {
  * its title parts, such as `Spawned worker @prober`. A step with no render info has no title.
  */
 function swarmRenderTitle(step: AntigravityStep): string {
-  const info = pickObject(pickObject(pickObject(step.raw, 'generic'), 'result'), 'stepRenderInfo')
+  const info = antigravityRenderInfo(step)
   const parts = Array.isArray(info?.titleParts)
     ? info.titleParts
     : []
@@ -63,16 +58,17 @@ export function antigravitySwarmRequest(step: AntigravityStep): AgentRequest {
  * The workers that a finished swarm step states, one {@link AgentRun} for each agent card, linked to the worker's
  * registry row through its cascade, so each card opens the worker's tab.
  *
- * An `add` states no outcome, because the worker's row tracks it. A `kill` states each worker as stopped. A step with no
- * card, such as a `title` or a `status`, returns undefined and keeps its native text. `failureText` is the text of a
- * step that failed, which stays beside the runs; a step that did not fail passes an empty string, because its text
- * only repeats the cards.
+ * An `add` states no outcome, because the worker's row tracks it. A `kill` that finished states each worker as
+ * stopped. A kill that did not finish, as one that the user canceled, ended no worker, as the Worker reads it, so it
+ * states no outcome either. A step with no card, such as a `title` or a `status`, returns undefined and keeps its
+ * native text. `failureText` is the text of a step that failed, which stays beside the runs; a step that did not fail
+ * passes an empty string, because its text only repeats the cards.
  */
 export function antigravitySwarmResult(step: AntigravityStep, failureText: string): AgentResult | undefined {
   const cards = antigravityAgentCards(step)
   if (cards.length === 0)
     return undefined
-  const killed = swarmAction(step) === ANTIGRAVITY_SWARM_ACTION.Kill
+  const killed = swarmAction(step) === ANTIGRAVITY_SWARM_ACTION.Kill && step.status === ANTIGRAVITY_STEP_STATUS.Done
   const agents = cards.map((card): AgentRun => ({
     description: card.title,
     registryKey: card.conversationId,

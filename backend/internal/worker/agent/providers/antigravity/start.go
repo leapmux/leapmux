@@ -124,7 +124,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 			return cleanup("resume step count", providerkit.ResumeFailedError(resumeID, err))
 		}
 	}
-	a.loadSlashCommands()
+	a.loadSlashCommands(ctx)
 	a.startCascadeStream(root)
 	if err := a.waitForRoot(ctx, root, opts.EffectiveStartupTimeout()); err != nil {
 		return cleanup("event stream", err)
@@ -139,23 +139,16 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 }
 
 func (a *Agent) seedStepCount(ctx context.Context, root *cascadeState) error {
-	var err error
-	for range 3 {
-		attemptCtx, cancel := context.WithTimeout(ctx, a.rpc.timeout)
-		var count int
-		count, err = a.rpc.readStepCount(attemptCtx, root.id)
-		cancel()
-		if err == nil {
-			a.Mu.Lock()
-			root.seededCount = count
-			a.Mu.Unlock()
-			return nil
+	return a.retryLanguageServerRead(ctx, func(ctx context.Context) error {
+		count, err := a.rpc.readStepCount(ctx, root.id)
+		if err != nil {
+			return err
 		}
-		if isStreamNotFound(err) {
-			break
-		}
-	}
-	return err
+		a.Mu.Lock()
+		root.seededCount = count
+		a.Mu.Unlock()
+		return nil
+	})
 }
 
 func (a *Agent) waitForRoot(ctx context.Context, root *cascadeState, timeout time.Duration) error {
@@ -226,8 +219,7 @@ func (a *Agent) pendingStartupCascadeLocked(root *cascadeState) (*cascadeState, 
 			return state, nil
 		}
 		for id, record := range state.childKeys {
-			// A killed swarm worker never opens (ensureOneChild).
-			if !record.refused && !record.killed && record.state == nil {
+			if record.awaitsOpenLocked() {
 				return nil, fmt.Errorf("the Antigravity subagent %s did not initialize its session", id)
 			}
 		}

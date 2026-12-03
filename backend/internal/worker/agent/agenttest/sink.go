@@ -138,7 +138,7 @@ type Sink struct {
 	// itself, which is its own registry.
 	registryRoot *Sink
 	// bgTasks records the latest registry state per row key (owner == this sink).
-	bgTasks map[string]bgtask.Item
+	bgTasks map[string]bgTaskRow
 	// bgTaskStatuses records distinct status values per row key, in order.
 	// A fast-exiting shell can Close before a test reads bgTasks, so the
 	// trail is the only way to prove Running landed first. Duplicate writes
@@ -175,16 +175,18 @@ type Sink struct {
 	// Set this field at construction. Reads require no lock.
 	SpawnSpanErr error
 	// GroupLabelErr makes LookupBackgroundTaskGroupLabel return an error, the
-	// "registry unreadable" answer, which a miss cannot stand in for. Set this
-	// field at construction. Reads require no lock.
-	GroupLabelErr error
-	// GroupRowKeysErr makes ListBackgroundTaskGroupRowKeys return an error. Set
-	// this field at construction. Reads require no lock.
+	// "registry unreadable" answer, which a miss cannot stand in for.
+	// GroupRowKeysErr makes ListBackgroundTaskGroupRowKeys return an error, and
+	// GroupRelabelErr makes RelabelBackgroundTaskGroup refuse its write and
+	// change no row. A group method of a child sink fails with the knob of the
+	// child or of its registry root (groupErr), because both read the root's
+	// registry, as a child of the real Worker reads the same table. Set these
+	// fields at construction. Reads require no lock.
+	GroupLabelErr   error
 	GroupRowKeysErr error
-	// bgTaskOrder is the insertion order of each row, stamped on the row's
-	// first write, as the registry gives a new row the next seq. A group read
-	// orders its rows by it. Guarded by bgTasksMu.
-	bgTaskOrder     map[string]uint64
+	GroupRelabelErr error
+	// bgTaskNextOrder is the insertion order of the row that the fake inserted
+	// last (bgTaskRow). Guarded by bgTasksMu.
 	bgTaskNextOrder uint64
 	// groupRelabels records every RelabelBackgroundTaskGroup call, in order.
 	// Guarded by bgTasksMu.
@@ -1232,7 +1234,7 @@ func (s *Sink) PersistSubagentReport(write agent.SubagentReportWrite) (bool, err
 	if write.RowKey != "" {
 		r := s.registry()
 		r.bgTasksMu.Lock()
-		item, ok := r.bgTasks[bgtask.NormalizeRowKey(write.RowKey)]
+		item, ok := r.bgTaskLocked(bgtask.NormalizeRowKey(write.RowKey))
 		r.bgTasksMu.Unlock()
 		if ok {
 			write.ReportID = agent.ScopeSubagentReportID(write.ReportID, item.ReviveCount)
@@ -1261,7 +1263,7 @@ func (s *Sink) PersistChildSubagentReport(write agent.ChildSubagentReportWrite) 
 	}
 	r := s.registry()
 	r.bgTasksMu.Lock()
-	item := r.bgTasks[bgtask.NormalizeRowKey(write.RowKey)]
+	item, _ := r.bgTaskLocked(bgtask.NormalizeRowKey(write.RowKey))
 	r.bgTasksMu.Unlock()
 	reportWrite := write.Write
 	reportWrite.ReportID = agent.ScopeSubagentReportID(reportWrite.ReportID, item.ReviveCount)
@@ -1497,7 +1499,7 @@ func (s *Sink) EnsureChildAgent(spec agent.ChildAgentSpec) (string, error) {
 	registry := s.registry()
 	if rowKey != "" {
 		registry.bgTasksMu.Lock()
-		childID := registry.bgTasks[rowKey].ChildAgentID
+		childID := registry.bgTasks[rowKey].item.ChildAgentID
 		registry.bgTasksMu.Unlock()
 		for _, candidate := range s.children {
 			if childID != "" && candidate.childAgentID() == childID {
@@ -1592,10 +1594,7 @@ func (s *Sink) EnsureChildAgent(spec agent.ChildAgentSpec) (string, error) {
 		}
 	}
 	if rowKey != "" {
-		if registry.bgTasks == nil {
-			registry.bgTasks = make(map[string]bgtask.Item)
-		}
-		item := registry.bgTasks[rowKey]
+		item, _ := registry.bgTaskLocked(rowKey)
 		item.RowKey, item.ChildAgentID, item.Kind = rowKey, cid, bgtask.KindSubagent
 		item.Role = spec.RegistryRole
 		if item.Status == bgtask.StatusUnspecified {
@@ -1607,8 +1606,7 @@ func (s *Sink) EnsureChildAgent(spec agent.ChildAgentSpec) (string, error) {
 		if spec.Title != "" {
 			item.Title = spec.Title
 		}
-		registry.bgTasks[rowKey] = item
-		registry.stampBgTaskOrderLocked(rowKey)
+		registry.putBgTaskLocked(rowKey, item)
 		registry.recordBgTaskStatusLocked(rowKey, item.Status)
 	}
 	return cid, nil
@@ -1762,9 +1760,6 @@ func (s *Sink) UpsertBackgroundTask(task bgtask.Upsert) error {
 	r := s.registry()
 	r.bgTasksMu.Lock()
 	defer r.bgTasksMu.Unlock()
-	if r.bgTasks == nil {
-		r.bgTasks = make(map[string]bgtask.Item)
-	}
 	// The Worker uses task.Clean().ToItem().PreservingBlanksFrom(existing).
 	// Keep the same chain here.
 	// Clean supplies the stored title. ToItem includes each new Upsert field.
@@ -1776,7 +1771,7 @@ func (s *Sink) UpsertBackgroundTask(task bgtask.Upsert) error {
 	// An unusable native key gets a derived key rather than losing the row.
 	// A test sink that retains the raw key would accept a row key that production never stores.
 	task.RowKey = bgtask.NormalizeRowKey(task.RowKey)
-	existing := r.bgTasks[task.RowKey]
+	existing, _ := r.bgTaskLocked(task.RowKey)
 	item := task.Clean().ToItem().PreservingBlanksFrom(existing)
 	// Default ParentAgentID AFTER PreservingBlanksFrom so a root-sink update
 	// without ParentAgentID keeps a grandchild's stored parent.
@@ -1800,23 +1795,42 @@ func (s *Sink) UpsertBackgroundTask(task bgtask.Upsert) error {
 	if !existing.Status.IsFinished() && item.Status.IsFinished() && item.EndedAt.IsZero() {
 		item.EndedAt = testFakeEndedAt
 	}
-	r.bgTasks[task.RowKey] = item
-	r.stampBgTaskOrderLocked(task.RowKey)
+	r.putBgTaskLocked(task.RowKey, item)
 	r.recordBgTaskStatusLocked(task.RowKey, item.Status)
 	return nil
 }
 
-// stampBgTaskOrderLocked gives a row its insertion order on its first write.
-// The caller holds bgTasksMu.
-func (s *Sink) stampBgTaskOrderLocked(rowKey string) {
-	if _, stamped := s.bgTaskOrder[rowKey]; stamped {
-		return
+// bgTaskRow is one registry row of the fake, with its insertion order. The
+// registry gives a new row the next seq, and a group read orders its rows by
+// it. The fake models no display cap, so it never re-admits an evicted row, and
+// a row keeps its first order for good, where the registry gives a re-admitted
+// row a new seq. The order is part of the row, so a delete or a rename moves
+// or drops both together.
+type bgTaskRow struct {
+	item  bgtask.Item
+	order uint64
+}
+
+// bgTaskLocked returns the item of the row rowKey. The caller holds bgTasksMu.
+func (s *Sink) bgTaskLocked(rowKey string) (bgtask.Item, bool) {
+	row, ok := s.bgTasks[rowKey]
+	return row.item, ok
+}
+
+// putBgTaskLocked stores item as the row rowKey. A new row takes the next
+// insertion order, and a row that exists keeps its own. The caller holds
+// bgTasksMu.
+func (s *Sink) putBgTaskLocked(rowKey string, item bgtask.Item) {
+	if s.bgTasks == nil {
+		s.bgTasks = make(map[string]bgTaskRow)
 	}
-	if s.bgTaskOrder == nil {
-		s.bgTaskOrder = make(map[string]uint64)
+	row, exists := s.bgTasks[rowKey]
+	if !exists {
+		s.bgTaskNextOrder++
+		row.order = s.bgTaskNextOrder
 	}
-	s.bgTaskNextOrder++
-	s.bgTaskOrder[rowKey] = s.bgTaskNextOrder
+	row.item = item
+	s.bgTasks[rowKey] = row
 }
 
 // GroupRelabel is one RelabelBackgroundTaskGroup call, as the caller made it.
@@ -1825,11 +1839,36 @@ type GroupRelabel struct {
 	Label    string
 }
 
+// groupErr returns the error that a group method of s fails with: knob of s
+// itself, or else the same knob of the registry root.
+func (s *Sink) groupErr(knob func(*Sink) error) error {
+	if err := knob(s); err != nil {
+		return err
+	}
+	return knob(s.registry())
+}
+
+// groupRowKeysLocked returns the keys of the group's rows, oldest first, as
+// the registry orders rows by seq. The caller holds bgTasksMu of the registry
+// root.
+func (s *Sink) groupRowKeysLocked(groupKey string) []string {
+	var keys []string
+	for key, row := range s.bgTasks {
+		if row.item.GroupKey == groupKey {
+			keys = append(keys, key)
+		}
+	}
+	slices.SortFunc(keys, func(left, right string) int {
+		return cmp.Or(cmp.Compare(s.bgTasks[left].order, s.bgTasks[right].order), cmp.Compare(left, right))
+	})
+	return keys
+}
+
 // LookupBackgroundTaskGroupLabel returns the label of the newest row of the
-// group, as the registry orders rows by seq.
+// group that states a label, as the registry orders rows by seq.
 func (s *Sink) LookupBackgroundTaskGroupLabel(groupKey string) (string, bool, error) {
-	if s.GroupLabelErr != nil {
-		return "", false, s.GroupLabelErr
+	if err := s.groupErr(func(s *Sink) error { return s.GroupLabelErr }); err != nil {
+		return "", false, err
 	}
 	if groupKey == "" {
 		return "", false, nil
@@ -1837,23 +1876,20 @@ func (s *Sink) LookupBackgroundTaskGroupLabel(groupKey string) (string, bool, er
 	r := s.registry()
 	r.bgTasksMu.Lock()
 	defer r.bgTasksMu.Unlock()
-	label, newest, found := "", uint64(0), false
-	for key, item := range r.bgTasks {
-		if item.GroupKey != groupKey {
-			continue
-		}
-		if order := r.bgTaskOrder[key]; !found || order > newest {
-			label, newest, found = item.GroupLabel, order, true
+	keys := r.groupRowKeysLocked(groupKey)
+	for _, key := range slices.Backward(keys) {
+		if label := r.bgTasks[key].item.GroupLabel; label != "" {
+			return label, true, nil
 		}
 	}
-	return label, found, nil
+	return "", false, nil
 }
 
 // ListBackgroundTaskGroupRowKeys returns the keys of the group's rows, oldest
 // first.
 func (s *Sink) ListBackgroundTaskGroupRowKeys(groupKey string) ([]string, error) {
-	if s.GroupRowKeysErr != nil {
-		return nil, s.GroupRowKeysErr
+	if err := s.groupErr(func(s *Sink) error { return s.GroupRowKeysErr }); err != nil {
+		return nil, err
 	}
 	if groupKey == "" {
 		return nil, nil
@@ -1861,33 +1897,28 @@ func (s *Sink) ListBackgroundTaskGroupRowKeys(groupKey string) ([]string, error)
 	r := s.registry()
 	r.bgTasksMu.Lock()
 	defer r.bgTasksMu.Unlock()
-	var keys []string
-	for key, item := range r.bgTasks {
-		if item.GroupKey == groupKey {
-			keys = append(keys, key)
-		}
-	}
-	slices.SortFunc(keys, func(left, right string) int {
-		return cmp.Or(cmp.Compare(r.bgTaskOrder[left], r.bgTaskOrder[right]), cmp.Compare(left, right))
-	})
-	return keys, nil
+	return r.groupRowKeysLocked(groupKey), nil
 }
 
 // RelabelBackgroundTaskGroup sets the cleaned label on every row of the
-// group, and keeps every other field. It records each call.
+// group, and keeps every other field. It records each call, also a refused
+// one.
 func (s *Sink) RelabelBackgroundTaskGroup(groupKey, label string) error {
 	r := s.registry()
 	r.bgTasksMu.Lock()
 	defer r.bgTasksMu.Unlock()
 	r.groupRelabels = append(r.groupRelabels, GroupRelabel{GroupKey: groupKey, Label: label})
+	if err := s.groupErr(func(s *Sink) error { return s.GroupRelabelErr }); err != nil {
+		return err
+	}
 	label = validate.CleanNameTo(label, bgtask.LabelByteLimit)
 	if groupKey == "" || label == "" {
 		return nil
 	}
-	for key, item := range r.bgTasks {
-		if item.GroupKey == groupKey {
-			item.GroupLabel = label
-			r.bgTasks[key] = item
+	for key, row := range r.bgTasks {
+		if row.item.GroupKey == groupKey {
+			row.item.GroupLabel = label
+			r.bgTasks[key] = row
 		}
 	}
 	return nil
@@ -1907,8 +1938,8 @@ func (s *Sink) validateCanonicalRegistryRowLocked(item bgtask.Item) error {
 	if !item.Role.IsCanonicalChildActivity() {
 		return nil
 	}
-	for key, existing := range s.bgTasks {
-		if key != item.RowKey && existing.ChildAgentID == item.ChildAgentID && existing.Role.IsCanonicalChildActivity() {
+	for key, row := range s.bgTasks {
+		if existing := row.item; key != item.RowKey && existing.ChildAgentID == item.ChildAgentID && existing.Role.IsCanonicalChildActivity() {
 			return fmt.Errorf("the child already has a canonical activity row")
 		}
 	}
@@ -1931,7 +1962,7 @@ func (s *Sink) UpdateBackgroundTaskStatus(rowKey string, status bgtask.Status, a
 	r := s.registry()
 	r.bgTasksMu.Lock()
 	defer r.bgTasksMu.Unlock()
-	if item, ok := r.bgTasks[rowKey]; ok {
+	if item, ok := r.bgTaskLocked(rowKey); ok {
 		// Monotonic and absorbing, as in the registry: a late or replayed
 		// non-final update must not resurrect a finished row.
 		if item.Status.IsFinished() && !status.IsFinished() {
@@ -1942,7 +1973,7 @@ func (s *Sink) UpdateBackgroundTaskStatus(rowKey string, status bgtask.Status, a
 		}
 		item.Status = status
 		item.ActiveForm = activeForm
-		r.bgTasks[rowKey] = item
+		r.putBgTaskLocked(rowKey, item)
 		r.recordBgTaskStatusLocked(rowKey, status)
 	}
 	return nil
@@ -1959,7 +1990,7 @@ func (s *Sink) CloseBackgroundTask(rowKey string, status bgtask.Status) error {
 	r := s.registry()
 	r.bgTasksMu.Lock()
 	defer r.bgTasksMu.Unlock()
-	if item, ok := r.bgTasks[rowKey]; ok {
+	if item, ok := r.bgTaskLocked(rowKey); ok {
 		// First close wins, as in the registry: a re-close cannot relabel a row
 		// that already ended.
 		if item.Status.IsFinished() {
@@ -1967,7 +1998,7 @@ func (s *Sink) CloseBackgroundTask(rowKey string, status bgtask.Status) error {
 		}
 		item.Status = status
 		item.EndedAt = testFakeEndedAt
-		r.bgTasks[rowKey] = item
+		r.putBgTaskLocked(rowKey, item)
 		r.recordBgTaskStatusLocked(rowKey, status)
 	}
 	return nil
@@ -1989,7 +2020,7 @@ func (s *Sink) LookupBackgroundTask(rowKey string) (string, bgtask.Status, bool,
 		return "", noStatus, false, nil
 	}
 	rowKey = bgtask.NormalizeRowKey(rowKey)
-	item, ok := r.bgTasks[rowKey]
+	item, ok := r.bgTaskLocked(rowKey)
 	if !ok {
 		return "", noStatus, false, nil
 	}
@@ -2002,7 +2033,7 @@ func (s *Sink) LookupBackgroundTask(rowKey string) (string, bgtask.Status, bool,
 func (s *Sink) LookupChildIdentity(identity bgtask.RowIdentity) (agent.ChildIdentity, bool, error) {
 	r := s.registry()
 	r.bgTasksMu.Lock()
-	item, found := r.bgTasks[identity.String()]
+	item, found := r.bgTaskLocked(identity.String())
 	r.bgTasksMu.Unlock()
 	if !found || item.ChildAgentID == "" {
 		return agent.ChildIdentity{}, false, nil
@@ -2040,7 +2071,7 @@ func (s *Sink) ReviveBackgroundTask(rowKey string) error {
 	r.bgTasksMu.Lock()
 	defer r.bgTasksMu.Unlock()
 	normalized := bgtask.NormalizeRowKey(rowKey)
-	item, ok := r.bgTasks[normalized]
+	item, ok := r.bgTaskLocked(normalized)
 	if !ok || !item.Status.IsFinished() {
 		return nil
 	}
@@ -2053,7 +2084,7 @@ func (s *Sink) ReviveBackgroundTask(rowKey string) error {
 	item.ActiveForm = ""
 	item.Description = ""
 	item.EndedAt = time.Time{}
-	r.bgTasks[normalized] = item
+	r.putBgTaskLocked(normalized, item)
 	r.recordBgTaskStatusLocked(normalized, item.Status)
 	r.revivedTasks = append(r.revivedTasks, normalized)
 	return nil
@@ -2067,18 +2098,17 @@ func (s *Sink) UnlinkBackgroundTask(rowKey string) {
 	r := s.registry()
 	r.bgTasksMu.Lock()
 	defer r.bgTasksMu.Unlock()
-	item, ok := r.bgTasks[rowKey]
+	item, ok := r.bgTaskLocked(rowKey)
 	if !ok {
 		return
 	}
 	if item.Role == bgtask.RoleChildActivity {
 		delete(r.bgTasks, rowKey)
-		delete(r.bgTaskOrder, rowKey)
 		return
 	}
 	item.ChildAgentID = ""
 	item.Role = bgtask.RoleTaskOutcome
-	r.bgTasks[rowKey] = item
+	r.putBgTaskLocked(rowKey, item)
 }
 
 // ChildAgentIDs lists each child transcript that this sink supplies.
@@ -2115,14 +2145,14 @@ func (s *Sink) RenameBackgroundTask(oldKey, newKey string) error {
 	r := s.registry()
 	r.bgTasksMu.Lock()
 	defer r.bgTasksMu.Unlock()
-	item, ok := r.bgTasks[oldKey]
+	item, ok := r.bgTaskLocked(oldKey)
 	if !ok || oldKey == newKey {
 		return nil
 	}
 	// An occupied alias retains the destination lifecycle. A combined child-task
 	// source transfers canonical responsibility; independent activity cannot merge
 	// into a task outcome. The same neutral resolver supplies the production rule.
-	if target, occupied := r.bgTasks[newKey]; occupied {
+	if target, occupied := r.bgTaskLocked(newKey); occupied {
 		resolved, err := item.ResolveAlias(target)
 		if err != nil {
 			return err
@@ -2130,19 +2160,16 @@ func (s *Sink) RenameBackgroundTask(oldKey, newKey string) error {
 		outcomeAlias := item.Role == bgtask.RoleTaskOutcome && target.Role == bgtask.RoleTaskOutcome
 		if outcomeAlias || item.ChildAgentID == "" || item.ChildAgentID == resolved.ChildAgentID {
 			delete(r.bgTasks, oldKey)
-			delete(r.bgTaskOrder, oldKey)
 		}
-		r.bgTasks[newKey] = resolved
+		r.putBgTaskLocked(newKey, resolved)
 		return nil
 	}
+	// The row moves with its order: a rename keeps the row's place, as the
+	// registry keeps its seq.
+	row := r.bgTasks[oldKey]
 	delete(r.bgTasks, oldKey)
-	item.RowKey = newKey
-	r.bgTasks[newKey] = item
-	// A rename keeps the row's place, as the registry keeps its seq.
-	if order, stamped := r.bgTaskOrder[oldKey]; stamped {
-		delete(r.bgTaskOrder, oldKey)
-		r.bgTaskOrder[newKey] = order
-	}
+	row.item.RowKey = newKey
+	r.bgTasks[newKey] = row
 	return nil
 }
 
@@ -2173,8 +2200,8 @@ func (s *Sink) BackgroundTasks() []bgtask.Item {
 	r.bgTasksMu.Lock()
 	defer r.bgTasksMu.Unlock()
 	out := make([]bgtask.Item, 0, len(r.bgTasks))
-	for _, item := range r.bgTasks {
-		out = append(out, item)
+	for _, row := range r.bgTasks {
+		out = append(out, row.item)
 	}
 	slices.SortFunc(out, func(a, b bgtask.Item) int { return cmp.Compare(a.RowKey, b.RowKey) })
 	return out
@@ -2606,8 +2633,7 @@ func (s *Sink) BackgroundTask(rowKey string) (bgtask.Item, bool) {
 	r := s.registry()
 	r.bgTasksMu.Lock()
 	defer r.bgTasksMu.Unlock()
-	row, ok := r.bgTasks[rowKey]
-	return row, ok
+	return r.bgTaskLocked(rowKey)
 }
 
 // BackgroundTaskStatuses returns the distinct statuses rowKey took, in order.

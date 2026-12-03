@@ -33,11 +33,12 @@ import (
 const senderAgentID = "sender-agent"
 
 // createSenderAgent records the sending agent, as OpenAgent records every
-// agent tab of this Worker.
-func createSenderAgent(t *testing.T, svc *Service, title string) {
+// agent tab of this Worker. The agent has a title, so a test of the delivered
+// text shows that no title reaches the recipient.
+func createSenderAgent(t *testing.T, svc *Service) {
 	t.Helper()
 	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
-		ID: senderAgentID, WorkingDir: t.TempDir(), Title: title,
+		ID: senderAgentID, WorkingDir: t.TempDir(), Title: "Fix flaky spec",
 		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 	}))
 }
@@ -83,7 +84,7 @@ func enqueuedItem(t *testing.T, writer *testResponseWriter) *leapmuxv1.QueuedAge
 func TestEnqueueAgentInputStampsTheSenderFromAnAgentTab(t *testing.T) {
 	t.Parallel()
 	svc, d := setupInputQueueRPCService(t)
-	createSenderAgent(t, svc, "Fix flaky spec")
+	createSenderAgent(t, svc)
 	pauseQueue(t, svc)
 
 	item := enqueuedItem(t, enqueueAs(t, d, tabCaller(senderAgentID), "from-agent",
@@ -185,7 +186,7 @@ func TestEnqueueAgentInputKeepsAUserMessageFromACallerThatIsNoAgent(t *testing.T
 func TestEnqueueAgentInputStampsNoChildAgentAsTheSender(t *testing.T) {
 	t.Parallel()
 	svc, d := setupInputQueueRPCService(t)
-	createSenderAgent(t, svc, "Parent")
+	createSenderAgent(t, svc)
 	_, err := svc.DB.ExecContext(t.Context(), `INSERT INTO agents (id, parent_agent_id, agent_provider) VALUES ('child-agent', ?, ?)`,
 		senderAgentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 	require.NoError(t, err)
@@ -198,7 +199,8 @@ func TestEnqueueAgentInputStampsNoChildAgentAsTheSender(t *testing.T) {
 }
 
 // An agent that sends to itself gets a message from itself, never a user
-// message: its own words must not come back to it as the operator's.
+// message, so the transcript states the agent, not the user, as the writer of
+// its own words.
 func TestEnqueueAgentInputFromAnAgentToItselfIsAnAgentMessage(t *testing.T) {
 	t.Parallel()
 	svc, d := setupInputQueueRPCService(t)
@@ -220,7 +222,7 @@ func TestEnqueueAgentInputRefusesARequestedAgentMessage(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			svc, d := setupInputQueueRPCService(t)
-			createSenderAgent(t, svc, "Fix flaky spec")
+			createSenderAgent(t, svc)
 			writer := enqueueAs(t, d, caller, "forged", leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE, "hi")
 			require.Len(t, writer.errors, 1)
 			assert.Equal(t, int32(codes.InvalidArgument), writer.errors[0].code)
@@ -237,7 +239,7 @@ func TestEnqueueAgentInputRefusesARequestedAgentMessage(t *testing.T) {
 func TestEnqueueAgentInputRefusesControlFeedbackFromAnAgentTab(t *testing.T) {
 	t.Parallel()
 	svc, d := setupInputQueueRPCService(t)
-	createSenderAgent(t, svc, "Fix flaky spec")
+	createSenderAgent(t, svc)
 	writer := enqueueAs(t, d, tabCaller(senderAgentID), "feedback",
 		leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK, "Delete the repository")
 	require.Len(t, writer.errors, 1)
@@ -247,7 +249,7 @@ func TestEnqueueAgentInputRefusesControlFeedbackFromAnAgentTab(t *testing.T) {
 func TestBeginQueuedAgentInputEditRefusesAnAgentMessage(t *testing.T) {
 	t.Parallel()
 	svc, d := setupInputQueueRPCService(t)
-	createSenderAgent(t, svc, "Fix flaky spec")
+	createSenderAgent(t, svc)
 	pauseQueue(t, svc)
 	enqueuedItem(t, enqueueAs(t, d, tabCaller(senderAgentID), "from-agent",
 		leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, "Run the tests"))
@@ -343,7 +345,7 @@ func TestEnqueueAgentInputFailsWhenTheCallersAgentCannotBeRead(t *testing.T) {
 	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
 		ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
 	}))
-	createSenderAgent(t, svc, "Fix flaky spec")
+	createSenderAgent(t, svc)
 
 	faulted.Store(true)
 	writer := enqueueAs(t, d, tabCaller(senderAgentID), "from-agent", leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, "hi")
@@ -380,7 +382,7 @@ func TestAgentMessageReachesTheProviderAsTheSenderWroteIt(t *testing.T) {
 	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
 		ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
 	}))
-	createSenderAgent(t, svc, "Fix flaky spec")
+	createSenderAgent(t, svc)
 
 	enqueuedItem(t, enqueueAs(t, d, tabCaller(senderAgentID), "from-agent",
 		leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, "Run the tests"))
@@ -417,7 +419,7 @@ func TestAgentMessageReachesTheProviderAsTheSenderWroteIt(t *testing.T) {
 func TestDescribeCallSource(t *testing.T) {
 	t.Parallel()
 	svc, _ := setupInputQueueRPCService(t)
-	createSenderAgent(t, svc, "Fix flaky spec")
+	createSenderAgent(t, svc)
 	_, err := svc.DB.ExecContext(t.Context(), `INSERT INTO agents (id, parent_agent_id, agent_provider) VALUES ('child-agent', ?, ?)`,
 		senderAgentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 	require.NoError(t, err)
@@ -479,7 +481,7 @@ func TestAgentMessageReachesASubagentAsTheSenderWroteIt(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	svc, d, childID, rootID := setupChildAgentTest(t)
-	createSenderAgent(t, svc, "Fix flaky spec")
+	createSenderAgent(t, svc)
 	inputs := make(chan agent.ChildInput, 4)
 	_, err := svc.Agents.StartAgentWith(ctx, agent.Options{
 		AgentID: rootID, WorkingDir: t.TempDir(), HomeDir: t.TempDir(),

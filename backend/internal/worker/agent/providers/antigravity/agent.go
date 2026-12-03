@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/quartz"
@@ -50,7 +51,7 @@ type Agent struct {
 	approvalWork       providerkit.CoalescingWork
 	accountRefreshWork providerkit.CoalescingWork
 	settingsMu         sync.Mutex
-	childSetupMu       sync.Mutex
+	childSetupMu       setupMutex
 
 	// Mu protects streamCtx, streamCancel, streamWG, and every field below.
 	// No caller holds Mu across a sink call or an HTTP request.
@@ -64,7 +65,7 @@ type Agent struct {
 	model            string
 	effort           string
 	mode             string
-	slashCommands    []slashCommand
+	slashCommands    []listedSlashCommand
 }
 
 type cascadeState struct {
@@ -137,6 +138,11 @@ type cascadeState struct {
 	// resume read back from the swarm's registry rows. Only a coordinator
 	// holds one (swarmCoordinatorLocked).
 	swarmTitle string
+	// swarmTitleUnread marks a coordinator whose resume could not read the
+	// title that the swarm's rows store. A worker row that joins meanwhile takes
+	// no label (swarmGroupLabelLocked), so it cannot hide the stored title. A
+	// title step, or a resume that finds no stored row, clears it.
+	swarmTitleUnread bool
 }
 
 type cascadeTurnPhase uint8
@@ -169,6 +175,45 @@ type stepState struct {
 	finish bool
 }
 
+// childKind is how a child cascade started. It decides what the child's turn
+// owes and which registry group its row joins.
+type childKind uint8
+
+const (
+	// childSubagent is a child that a subtrajectory, an invoke_subagent result,
+	// or a send_message step states, and a stored child that input or a
+	// message revives.
+	childSubagent childKind = iota
+	// childWorkflowAgent is an agent that a run_workflow step started
+	// (linkWorkflowAgents). It ends its turn with a finish step
+	// (missedFinishLocked).
+	childWorkflowAgent
+	// childSwarmWorker is a worker of a native swarm, which a swarm add step
+	// started (linkAddedSwarmWorkers), or a stored worker that a resume
+	// adopted (adoptStoredSwarmWorkers).
+	childSwarmWorker
+)
+
+// setupMutex is the mutex of childSetupMu, which orders the setup of a child
+// with a swarm title and a swarm kill. onWait, when a test stores a hook, runs
+// each time Lock finds the mutex held, before Lock waits: no other signal
+// states that a caller waits for a setup. Production code stores none.
+type setupMutex struct {
+	sync.Mutex
+	onWait atomic.Pointer[func()]
+}
+
+// Lock takes the mutex, and first runs the onWait hook when the mutex is held.
+func (m *setupMutex) Lock() {
+	if m.TryLock() {
+		return
+	}
+	if hook := m.onWait.Load(); hook != nil {
+		(*hook)()
+	}
+	m.Mutex.Lock()
+}
+
 type childKey struct {
 	role        string
 	spawnSpanID string
@@ -178,22 +223,19 @@ type childKey struct {
 	linked      bool
 	state       *cascadeState
 
-	// groupKey and groupLabel group the registry row of a workflow agent with
-	// the row of its workflow (workflowGroupKey), and the rows of the workers
-	// of one native swarm (swarmGroupKey). Both are empty for a subagent. An
-	// empty label under a key that the row already stores keeps the stored
-	// label.
+	kind childKind
+	// groupKey groups the registry row of a workflow agent with the row of its
+	// workflow (workflowGroupKey), and the rows of the workers of one native
+	// swarm (swarmGroupKey). It is empty for a subagent. groupLabel is the
+	// heading that the row of a workflow agent takes. The row of a swarm worker
+	// takes the label of its swarm when ensureOneChild writes it
+	// (rowLabelLocked). An empty label under a key that the row already stores
+	// keeps the stored label.
 	groupKey   string
 	groupLabel string
-	// workflowAgent marks an agent that a run_workflow step started
-	// (linkWorkflowAgents). Such an agent ends its turn with a finish step
-	// (missedFinishLocked).
-	workflowAgent bool
-	// swarmWorker marks a worker of a native swarm, which a swarm add step
-	// started (linkSwarmWorkers) or a resume adopted (adoptStoredSwarmWorkers).
-	swarmWorker bool
 	// killed marks a swarm worker that a swarm kill step ended. Its stream is
-	// retired, and ensureOneChild never opens it.
+	// retired, and the Worker never opens it on its own (awaitsOpenLocked).
+	// Input to its tab reopens it, as it reopens any retired child.
 	killed bool
 	// position is the order in which the cascade first registered the child.
 	// ensureChildren opens children in this order, so the registry lists the
@@ -547,16 +589,6 @@ func (a *Agent) applyUpdate(state *cascadeState, update agentStateUpdate, firstO
 		// cascade persists, such as the end of a background task.
 		a.Mu.Lock()
 		state.canceledExecutionID = ""
-		retireAtIdle := state.retireAtIdle
-		a.Mu.Unlock()
-		// A cascade that retires here opens the children that its last frame
-		// registered first, while it is still open: a swarm worker that its
-		// coordinator killed can add a helper in the same frame, and the helper
-		// outlives the worker.
-		if retireAtIdle {
-			a.ensureChildren(state)
-		}
-		a.Mu.Lock()
 		var retire context.CancelFunc
 		if state.retireAtIdle {
 			retire = state.retireLocked()
@@ -566,6 +598,10 @@ func (a *Agent) applyUpdate(state *cascadeState, update agentStateUpdate, firstO
 			retire()
 		}
 	}
+	// A cascade that retired, here or through a kill that landed during this
+	// frame, still opens the children that the frame registered: a swarm
+	// worker that its coordinator killed can add a helper in its last frame,
+	// and the helper outlives the worker (opensChildrenLocked).
 	a.ensureChildren(state)
 	a.Mu.Lock()
 	if a.cascadeCurrentLocked(state) && !state.closed && state.connectErr == nil {

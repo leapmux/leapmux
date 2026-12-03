@@ -29,8 +29,7 @@ func steerAgentMessage(t *testing.T, store *Store, text string, attachments []At
 	return *prepared
 }
 
-// While the steer is in flight, the queue row holds the input, with the title
-// of its sender.
+// While the steer is in flight, the queue row holds the input and its sender.
 func TestStoreSteeredInputReadsTheQueueRowOfASteerInFlight(t *testing.T) {
 	t.Parallel()
 	_, store := newStoreFixture(t)
@@ -53,7 +52,7 @@ func TestStoreSteeredInputReadsTheQueueRowOfASteerThatAwaitsItsEcho(t *testing.T
 }
 
 // Once Accept moved the input to its transcript row, the row holds it: the
-// sender's tab and provider, without a title, and the sender's text.
+// sender's tab and provider, and the sender's text.
 func TestStoreSteeredInputReadsTheTranscriptRowOfAnAcceptedSteer(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -208,7 +207,7 @@ func TestAgentMessageSenderOfReadsWhatWithAgentMessageSenderWrites(t *testing.T)
 	sender, err := agentMessageSenderOf(supplement)
 	require.NoError(t, err)
 	assert.Equal(t, &AgentSender{TabID: "sender-tab", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}, sender,
-		"the row states no title")
+		"the row states the sender's tab and provider")
 
 	sender, err = agentMessageSenderOf(nil)
 	require.NoError(t, err)

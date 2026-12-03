@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
@@ -228,6 +229,11 @@ type antigravityStep struct {
 		// CreatedAt is the time at which the language server created the step,
 		// in RFC 3339.
 		CreatedAt string `json:"createdAt"`
+		// SourceTrajectoryStepInfo states the cascade whose trajectory holds
+		// the step.
+		SourceTrajectoryStepInfo struct {
+			CascadeID string `json:"cascadeId"`
+		} `json:"sourceTrajectoryStepInfo"`
 	} `json:"metadata"`
 	RequestedInteraction json.RawMessage `json:"requestedInteraction"`
 	// The count distinguishes repeated requests of the same step.
@@ -308,8 +314,8 @@ func (step antigravityStep) runsWorkflow() bool {
 // run.
 //
 // The description is an argument of the call, which the browser reads from the
-// same field, and an unreadable description leaves the run without one. The
-// agents are the step's agent cards (agentCards).
+// same field and trims by the same rule, and an unreadable description leaves
+// the run without one. The agents are the step's agent cards (agentCards).
 func (step antigravityStep) workflowRun() workflowRun {
 	if !step.runsWorkflow() {
 		return workflowRun{}
@@ -319,7 +325,7 @@ func (step antigravityStep) workflowRun() workflowRun {
 		Description string `json:"Description"`
 	}
 	if json.Unmarshal([]byte(step.Metadata.ToolCall.ArgumentsJSON), &args) == nil {
-		run.Description = strings.TrimSpace(args.Description)
+		run.Description = agent.TrimJavaScriptSpace(args.Description)
 	}
 	run.Agents = step.agentCards()
 	return run
@@ -331,7 +337,9 @@ func (step antigravityStep) workflowRun() workflowRun {
 // for display, so the reader skips each content block that identifies no
 // agent, and reads the fields of a card one at a time: a card whose title has
 // another type still identifies its agent. A payload whose render info has
-// another shape states no agent.
+// another shape states no agent. A card of the cascade that ran the step
+// states no agent either: the step acts on other cascades. The title is
+// trimmed as the browser trims it (agent.TrimJavaScriptSpace).
 // testdata/antigravity_agent_cards_conformance.json holds this reader and the
 // browser's to one rule.
 func (step antigravityStep) agentCards() []agentCard {
@@ -345,6 +353,7 @@ func (step antigravityStep) agentCards() []agentCard {
 	if len(step.Generic) == 0 || json.Unmarshal(step.Generic, &payload) != nil {
 		return nil
 	}
+	own := step.Metadata.SourceTrajectoryStepInfo.CascadeID
 	var cards []agentCard
 	for _, raw := range payload.Result.StepRenderInfo.ContentBlocks {
 		var block struct {
@@ -355,48 +364,37 @@ func (step antigravityStep) agentCards() []agentCard {
 		}
 		conversationID, _ := providerkit.RawString(block.Agent["conversationId"])
 		title, _ := providerkit.RawString(block.Agent["title"])
-		if conversationID != "" {
-			cards = append(cards, agentCard{ConversationID: conversationID, Title: strings.TrimSpace(title)})
+		if conversationID != "" && conversationID != own {
+			cards = append(cards, agentCard{ConversationID: conversationID, Title: agent.TrimJavaScriptSpace(title)})
 		}
 	}
 	return cards
 }
 
-// swarmArguments reads the arguments of a swarm step. It reports false for any
-// other step and for arguments that are not a JSON object.
-func (step antigravityStep) swarmArguments() (map[string]json.RawMessage, bool) {
+// swarmCall is what a swarm step asks for: its action, such as
+// contracts.AntigravitySwarmActionAdd, and, for a title action, the title. Both
+// are trimmed as the browser trims them (agent.TrimJavaScriptSpace).
+type swarmCall struct {
+	Action string
+	Title  string
+}
+
+// readSwarmCall reads the arguments of a swarm step. Any other step, and
+// arguments that are not a JSON object, ask for nothing: the zero value. A
+// field that is not a string reads as empty.
+func (step antigravityStep) readSwarmCall() swarmCall {
 	if step.Metadata.ToolCall.Name != contracts.AntigravityToolSwarm {
-		return nil, false
+		return swarmCall{}
 	}
-	var args map[string]json.RawMessage
-	if json.Unmarshal([]byte(step.Metadata.ToolCall.ArgumentsJSON), &args) != nil || args == nil {
-		return nil, false
-	}
-	return args, true
-}
-
-// swarmAction returns the trimmed action of a swarm step, such as
-// contracts.AntigravitySwarmActionAdd. It returns "" for any other step, and
-// for arguments that state no readable action.
-func (step antigravityStep) swarmAction() string {
-	args, ok := step.swarmArguments()
+	args, ok := providerkit.RawObject(json.RawMessage(step.Metadata.ToolCall.ArgumentsJSON))
 	if !ok {
-		return ""
+		return swarmCall{}
 	}
-	action, _ := providerkit.RawString(args["action"])
-	return strings.TrimSpace(action)
-}
-
-// swarmTitle returns the trimmed title that a swarm title step gives the
-// swarm. It returns "" for any other step, and for a title that is not a
-// string.
-func (step antigravityStep) swarmTitle() string {
-	if step.swarmAction() != contracts.AntigravitySwarmActionTitle {
-		return ""
+	call := swarmCall{Action: agent.TrimJavaScriptSpace(providerkit.ObjectString(args, "action"))}
+	if call.Action == contracts.AntigravitySwarmActionTitle {
+		call.Title = agent.TrimJavaScriptSpace(providerkit.ObjectString(args, "title"))
 	}
-	args, _ := step.swarmArguments()
-	title, _ := providerkit.RawString(args["title"])
-	return strings.TrimSpace(title)
+	return call
 }
 
 // messageRecipient reads the cascade that a send_message step addresses, and

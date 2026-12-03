@@ -127,20 +127,20 @@ func TestAntigravityReadStepCountNotFound(t *testing.T) {
 func TestAntigravitySlashCommandsKeepEachInfo(t *testing.T) {
 	for _, scenario := range []struct {
 		name, reply string
-		want        []slashCommand
+		want        []listedSlashCommand
 	}{
 		{
 			name: "every kind of entry",
 			reply: `{"commands":[{"info":` + swarmCommandInfo + `,"title":"swarm"},{"title":"no info"},{"info":null},` +
 				`{"info":"text"},{"info":{"type":"SLASH_COMMAND_TYPE_SYSTEM"}},{"info":{"name":"","type":"SLASH_COMMAND_TYPE_SYSTEM"}},` +
 				`{"info":` + compactCommandInfo + `}]}`,
-			want: []slashCommand{
-				{Name: "swarm", Info: json.RawMessage(swarmCommandInfo)},
-				{Name: "compact", Info: json.RawMessage(compactCommandInfo)},
+			want: []listedSlashCommand{
+				{Name: "swarm", Type: "SLASH_COMMAND_TYPE_SKILL", Info: json.RawMessage(swarmCommandInfo)},
+				{Name: "compact", Type: antigravitySystemSlashCommand, Info: json.RawMessage(compactCommandInfo)},
 			},
 		},
-		{name: "an empty list", reply: `{"commands":[]}`, want: []slashCommand{}},
-		{name: "no list", reply: `{}`, want: []slashCommand{}},
+		{name: "an empty list", reply: `{"commands":[]}`, want: []listedSlashCommand{}},
+		{name: "no list", reply: `{}`, want: []listedSlashCommand{}},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			rpc := testAntigravityRPC(t, func(w http.ResponseWriter, r *http.Request) {

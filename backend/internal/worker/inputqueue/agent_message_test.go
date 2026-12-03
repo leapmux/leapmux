@@ -39,7 +39,7 @@ func TestStoreEnqueueTurnsAUserMessageFromAnAgentIntoAnAgentMessage(t *testing.T
 	require.Len(t, snapshot.Items, 1)
 	item := snapshot.Items[0]
 	assert.Equal(t, agentMessageKind, item.Kind)
-	assert.Equal(t, claudeSender(), item.Sender, "the queue keeps the sender's tab, provider and title")
+	assert.Equal(t, claudeSender(), item.Sender, "the queue keeps the sender's tab and provider")
 	assert.False(t, item.ReclassifyOnEdit, "nobody edits an agent message, so it never reclassifies")
 	assert.Equal(t, "Run the tests", item.TextPreview, "the queue keeps the text that the sender wrote")
 }

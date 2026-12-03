@@ -114,7 +114,7 @@ func (r antigravityRPC) steps(ctx context.Context, cascadeID string, offset int)
 // needs that object back unchanged to run a command: a skill command states
 // its skill only in fields beyond its name and type. A command whose info is
 // absent or states no name is skipped.
-func (r antigravityRPC) slashCommands(ctx context.Context, cascadeID string, config map[string]any) ([]slashCommand, error) {
+func (r antigravityRPC) slashCommands(ctx context.Context, cascadeID string, config map[string]any) ([]listedSlashCommand, error) {
 	var reply struct {
 		Commands []struct {
 			Info json.RawMessage `json:"info"`
@@ -123,15 +123,16 @@ func (r antigravityRPC) slashCommands(ctx context.Context, cascadeID string, con
 	if err := r.do(ctx, "GetSlashCommands", map[string]any{"cascadeId": cascadeID, "cascadeConfig": config}, &reply); err != nil {
 		return nil, err
 	}
-	commands := make([]slashCommand, 0, len(reply.Commands))
+	commands := make([]listedSlashCommand, 0, len(reply.Commands))
 	for _, command := range reply.Commands {
 		var info struct {
 			Name string `json:"name"`
+			Type string `json:"type"`
 		}
 		if len(command.Info) == 0 || json.Unmarshal(command.Info, &info) != nil || info.Name == "" {
 			continue
 		}
-		commands = append(commands, slashCommand{Name: info.Name, Info: command.Info})
+		commands = append(commands, listedSlashCommand{Name: info.Name, Type: info.Type, Info: command.Info})
 	}
 	return commands, nil
 }
@@ -180,6 +181,39 @@ func (r antigravityRPC) cascadeSummaries(ctx context.Context) (map[string]cascad
 		}
 	}
 	return summaries, nil
+}
+
+// languageServerReadAttempts is the number of tries of one read of the
+// language server (retryLanguageServerRead).
+const languageServerReadAttempts = 3
+
+// retryLanguageServerRead runs read up to languageServerReadAttempts times,
+// each try under the API timeout, and waits on the agent's clock between two
+// tries, 100 ms longer before each retry than before the last one. A "stream
+// not found" answer ends the tries at once: the cascade does not exist, and
+// asking again cannot change that. When ctx ends, it returns the error of ctx
+// and waits no more.
+func (a *Agent) retryLanguageServerRead(ctx context.Context, read func(context.Context) error) error {
+	var err error
+	for attempt := range languageServerReadAttempts {
+		attemptCtx, cancel := context.WithTimeout(ctx, a.rpc.timeout)
+		err = read(attemptCtx)
+		cancel()
+		if err == nil || isStreamNotFound(err) || attempt == languageServerReadAttempts-1 {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		timer := a.clock.NewTimer(time.Duration(attempt+1)*100*time.Millisecond, antigravityStreamReconnectTimerTag)
+		select {
+		case <-ctx.Done():
+			timer.Stop(antigravityStreamReconnectTimerTag)
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return err
 }
 
 func (r antigravityRPC) status(ctx context.Context) error {

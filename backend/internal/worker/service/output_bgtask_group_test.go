@@ -1,9 +1,7 @@
 package service
 
 import (
-	"context"
 	"fmt"
-	"strings"
 	"sync"
 	"testing"
 
@@ -21,16 +19,6 @@ const testGroup = "antigravity-swarm:cascade"
 // can hold it: it is not valid UTF-8.
 const unstorableGroupKey = "antigravity-swarm:\xff"
 
-// addGroupRoot creates another root agent beside the test root, with a sink
-// of its own.
-func addGroupRoot(t *testing.T, svc *Service, rootID string) agent.ProviderServices {
-	t.Helper()
-	require.NoError(t, svc.Queries.CreateAgent(context.Background(), db.CreateAgentParams{
-		ID: rootID, WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-	}))
-	return newTestRootOutputSink(t, svc.Output, rootID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
-}
-
 // upsertGroupRow writes a subagent row of the group with the label.
 func upsertGroupRow(t *testing.T, sink agent.ProviderServices, rowKey, groupKey, label string, status bgtask.Status) {
 	t.Helper()
@@ -40,6 +28,27 @@ func upsertGroupRow(t *testing.T, sink agent.ProviderServices, rowKey, groupKey,
 	if status.IsFinished() {
 		require.NoError(t, sink.CloseBackgroundTask(rowKey, status))
 	}
+}
+
+// seedGroupIsolationRows writes the three rows that a read or a relabel of
+// testGroup on rootID must not reach, and returns the sink of the other root:
+//
+//   - "other" is a row of another group of the root, labeled "Other title".
+//   - "foreign" is a row of testGroup under the root rootID+"-foreign", labeled
+//     "Foreign title".
+//   - "ungrouped" has the empty group key, so a read of the empty key must not
+//     find it.
+//
+// The registry numbers the rows of each root on its own, so "other" and
+// "ungrouped" are newer than every row that the caller wrote before, and
+// "foreign" is the first row of its root.
+func seedGroupIsolationRows(t *testing.T, svc *Service, sink agent.ProviderServices, rootID string) agent.ProviderServices {
+	t.Helper()
+	upsertGroupRow(t, sink, "other", "antigravity-swarm:other", "Other title", bgtask.StatusRunning)
+	foreign := newRootAgent(t, svc, rootID+"-foreign")
+	upsertGroupRow(t, foreign, "foreign", testGroup, "Foreign title", bgtask.StatusRunning)
+	upsertGroupRow(t, sink, "ungrouped", "", "", bgtask.StatusRunning)
+	return foreign
 }
 
 // groupBroadcasts counts the root's background task broadcasts, and keeps
@@ -80,18 +89,24 @@ func TestBackgroundTaskGroupLabelReadsTheNewestRowOfTheRoot(t *testing.T) {
 	svc, sink := setupRootSink(t, "group-label")
 	upsertGroupRow(t, sink, "first", testGroup, "First title", bgtask.StatusSucceeded)
 	upsertGroupRow(t, sink, "second", testGroup, "Second title", bgtask.StatusRunning)
-	upsertGroupRow(t, sink, "other", "antigravity-swarm:other", "Other title", bgtask.StatusRunning)
-	foreign := addGroupRoot(t, svc, "group-label-foreign")
-	upsertGroupRow(t, foreign, "foreign", testGroup, "Foreign title", bgtask.StatusRunning)
-	// An ungrouped row has the empty key, so a read of the empty key must not find it.
-	upsertGroupRow(t, sink, "ungrouped", "", "", bgtask.StatusRunning)
+	// A newer row that states no label does not know the heading, so it never
+	// hides the label of an older row.
+	upsertGroupRow(t, sink, "unlabeled", testGroup, "", bgtask.StatusRunning)
+	upsertGroupRow(t, sink, "unlabeled-only", "antigravity-swarm:unlabeled", "", bgtask.StatusRunning)
+	foreign := seedGroupIsolationRows(t, svc, sink, "group-label")
+	// The other root holds the only label of antigravity-swarm:unlabeled, so a
+	// read that ignores the root finds it. The foreign row of testGroup cannot
+	// show that leak: it is the first row of its root, so it is never newer
+	// than "second".
+	upsertGroupRow(t, foreign, "foreign-labeled", "antigravity-swarm:unlabeled", "Foreign title", bgtask.StatusRunning)
 
 	label, ok, err := sink.LookupBackgroundTaskGroupLabel(testGroup)
 	require.NoError(t, err)
 	assert.True(t, ok)
-	assert.Equal(t, "Second title", label, "the newest row of the root wins, not a row of another root")
-	// The empty key, an unknown key, and a key that no row can hold (invalid UTF-8) miss.
-	for _, key := range []string{"", "antigravity-swarm:missing", unstorableGroupKey} {
+	assert.Equal(t, "Second title", label, "the newest row that states a label wins")
+	// The empty key, an unknown key, a key that no row can hold (invalid
+	// UTF-8), and a group whose rows state no label miss.
+	for _, key := range []string{"", "antigravity-swarm:missing", unstorableGroupKey, "antigravity-swarm:unlabeled"} {
 		label, ok, err = sink.LookupBackgroundTaskGroupLabel(key)
 		require.NoError(t, err)
 		assert.False(t, ok, "%q", key)
@@ -103,11 +118,8 @@ func TestBackgroundTaskGroupRowKeysListTheGroupOldestFirst(t *testing.T) {
 	t.Parallel()
 	svc, sink := setupRootSink(t, "group-keys")
 	upsertGroupRow(t, sink, "worker-b", testGroup, "Swarm", bgtask.StatusSucceeded)
-	upsertGroupRow(t, sink, "other", "antigravity-swarm:other", "Other", bgtask.StatusRunning)
 	upsertGroupRow(t, sink, "worker-a", testGroup, "Swarm", bgtask.StatusRunning)
-	foreign := addGroupRoot(t, svc, "group-keys-foreign")
-	upsertGroupRow(t, foreign, "foreign", testGroup, "Swarm", bgtask.StatusRunning)
-	upsertGroupRow(t, sink, "ungrouped", "", "", bgtask.StatusRunning)
+	seedGroupIsolationRows(t, svc, sink, "group-keys")
 
 	keys, err := sink.ListBackgroundTaskGroupRowKeys(testGroup)
 	require.NoError(t, err)
@@ -161,10 +173,7 @@ func TestBackgroundTaskGroupRelabelChangesOnlyTheLabel(t *testing.T) {
 	svc, sink := setupRootSink(t, "group-relabel")
 	upsertGroupRow(t, sink, "running", testGroup, "Swarm", bgtask.StatusRunning)
 	upsertGroupRow(t, sink, "finished", testGroup, "Swarm", bgtask.StatusSucceeded)
-	upsertGroupRow(t, sink, "other", "antigravity-swarm:other", "Other", bgtask.StatusRunning)
-	foreign := addGroupRoot(t, svc, "group-relabel-foreign")
-	upsertGroupRow(t, foreign, "foreign", testGroup, "Swarm", bgtask.StatusRunning)
-	upsertGroupRow(t, sink, "ungrouped", "", "", bgtask.StatusRunning)
+	seedGroupIsolationRows(t, svc, sink, "group-relabel")
 	before := map[string]db.AgentBackgroundTask{}
 	for _, key := range []string{"running", "finished", "other", "ungrouped"} {
 		before[key] = storedRow(t, svc, "group-relabel", key)
@@ -183,7 +192,7 @@ func TestBackgroundTaskGroupRelabelChangesOnlyTheLabel(t *testing.T) {
 	}
 	assert.Equal(t, before["other"], storedRow(t, svc, "group-relabel", "other"))
 	assert.Equal(t, before["ungrouped"], storedRow(t, svc, "group-relabel", "ungrouped"))
-	assert.Equal(t, "Swarm", storedRow(t, svc, "group-relabel-foreign", "foreign").GroupLabel)
+	assert.Equal(t, "Foreign title", storedRow(t, svc, "group-relabel-foreign", "foreign").GroupLabel)
 	items, err := svc.Output.LoadBackgroundTasks(t.Context(), "group-relabel")
 	require.NoError(t, err)
 	for _, item := range items {
@@ -250,7 +259,7 @@ func TestBackgroundTaskGroupReadsReturnTheReadError(t *testing.T) {
 	_, ok, err := sink.LookupBackgroundTaskGroupLabel(testGroup)
 	require.Error(t, err)
 	assert.False(t, ok)
-	assert.True(t, strings.Contains(err.Error(), "agent_background_tasks"), err.Error())
+	assert.ErrorContains(t, err, "agent_background_tasks")
 	_, err = sink.ListBackgroundTaskGroupRowKeys(testGroup)
 	require.Error(t, err)
 }
