@@ -2,9 +2,11 @@ package antigravity
 
 import (
 	"encoding/json"
+	"os"
 	"testing"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -154,5 +156,53 @@ func TestAntigravityInteractionKind(t *testing.T) {
 			require.Error(t, err)
 			assert.ErrorContains(t, err, tc.errContains)
 		})
+	}
+}
+
+// antigravityAgentCardsFixture mirrors
+// testdata/antigravity_agent_cards_conformance.json.
+type antigravityAgentCardsFixture struct {
+	Cases []struct {
+		Why     string          `json:"why"`
+		Generic json.RawMessage `json:"generic"`
+		Agents  []agentCard     `json:"agents"`
+	} `json:"cases"`
+}
+
+// The Worker half of testdata/antigravity_agent_cards_conformance.json. The
+// browser suite replays the same file against antigravityAgentCards, so the
+// Worker opens a child for exactly the agents that the transcript draws. Each
+// case is replayed in a step of each tool that states cards.
+func TestAntigravityAgentCardsConformance(t *testing.T) {
+	raw, err := os.ReadFile(testutil.RepoPath(t, "testdata", "antigravity_agent_cards_conformance.json"))
+	require.NoError(t, err)
+	var fixture antigravityAgentCardsFixture
+	require.NoError(t, json.Unmarshal(raw, &fixture))
+	// A fixture that loads no case would pass while it asserts nothing.
+	require.NotEmpty(t, fixture.Cases)
+	tools := []struct{ name, arguments string }{
+		{contracts.AntigravityToolRunWorkflow, `{}`},
+		{contracts.AntigravityToolSwarm, `{"action":"add"}`},
+		{contracts.AntigravityToolSwarm, `{"action":"kill"}`},
+	}
+	for _, tc := range fixture.Cases {
+		for _, tool := range tools {
+			step := map[string]any{
+				"type": contracts.AntigravityStepTypeGeneric, "status": contracts.AntigravityStepStatusDone,
+				"metadata": map[string]any{"toolCall": map[string]any{"id": "card-call", "name": tool.name, "argumentsJson": tool.arguments}},
+			}
+			if tc.Generic != nil {
+				step["generic"] = tc.Generic
+			}
+			encoded, err := json.Marshal(step)
+			require.NoError(t, err, tc.Why)
+			decoded, err := decodeStep(encoded)
+			require.NoError(t, err, tc.Why)
+			agents := decoded.agentCards()
+			if agents == nil {
+				agents = []agentCard{}
+			}
+			assert.Equal(t, tc.Agents, agents, "%s (%s %s)", tc.Why, tool.name, tool.arguments)
+		}
 	}
 }

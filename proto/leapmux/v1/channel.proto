@@ -271,16 +271,10 @@ message InnerRpcRequest {
 // process, so the process cannot choose it.
 message CallSource {
   string tab_id = 1;
-  // The agent of the tab. Unset for a terminal tab.
-  CallSourceAgent agent = 2;
-}
-
-// CallSourceAgent is the agent that made a call: its provider and its title
-// when the call was made. A receiving Worker holds no row for an agent of a
-// sibling Worker, so the relaying Worker states both.
-message CallSourceAgent {
-  AgentProvider provider = 1;
-  string title = 2;
+  // The provider of the tab's agent. UNSPECIFIED for a terminal tab. A
+  // receiving Worker holds no row for an agent of a sibling Worker, so the
+  // relaying Worker states it.
+  AgentProvider agent_provider = 2;
 }
 
 // The error an inner RPC answered with. `code` is a google.rpc.Code value;

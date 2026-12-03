@@ -1,6 +1,8 @@
 package antigravity
 
 import (
+	"encoding/json"
+
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
@@ -96,10 +98,36 @@ func cascadeConfigForToken(token, workspace string) map[string]any {
 	}
 }
 
-func slashCommandItem(name string) map[string]any {
-	return map[string]any{"item": map[string]any{"slashCommand": map[string]any{
-		"info": map[string]any{"name": name, "type": antigravitySystemSlashCommand},
-	}}}
+// slashCommand is one slash command that GetSlashCommands listed: its name,
+// and the whole info object that the language server returned for it.
+type slashCommand struct {
+	Name string
+	Info json.RawMessage
+}
+
+// slashCommandItem is the input item that runs the slash command whose info
+// object is info.
+func slashCommandItem(info json.RawMessage) map[string]any {
+	return map[string]any{"item": map[string]any{"slashCommand": map[string]any{"info": info}}}
+}
+
+// slashCommandInfoLocked returns the info object of the command name, as
+// GetSlashCommands listed it. A command that the list lacks, as when the call
+// failed at startup, gets an info object that states only the name and the
+// system type, which the language server resolves by the name for a system
+// command. The caller holds a.Mu.
+func (a *Agent) slashCommandInfoLocked(name string) json.RawMessage {
+	for _, command := range a.slashCommands {
+		if command.Name == name {
+			return command.Info
+		}
+	}
+	info, err := json.Marshal(map[string]string{"name": name, "type": antigravitySystemSlashCommand})
+	if err != nil {
+		// A map of two strings always encodes.
+		panic(err)
+	}
+	return info
 }
 
 func (a *Agent) loadSlashCommands() {

@@ -169,14 +169,13 @@ type Attachment struct {
 // sibling Worker states for a call that it relays, never from the request, so
 // no caller can forge it.
 //
-// The input keeps copies of the sender's provider and title, because the
-// sender's row can be purged while the message waits, and the row of a sender
-// on a sibling Worker is never here. The title is the one that the sender had
-// when it sent the message; the header that the recipient reads states it.
+// The input keeps a copy of the sender's provider, because the sender's row
+// can be purged while the message waits, and the row of a sender on a sibling
+// Worker is never here. The browser labels the sender with the tab's current
+// title.
 type AgentSender struct {
 	TabID    string
 	Provider leapmuxv1.AgentProvider
-	Title    string
 }
 
 // Proto returns the sender as the wire states it, or nil for no sender.

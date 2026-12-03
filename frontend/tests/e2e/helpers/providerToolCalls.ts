@@ -1,3 +1,4 @@
+import type { ANTIGRAVITY_SWARM_ACTION } from '../../../src/generated/contracts/antigravity-protocol'
 import type { MockModelToolCall } from './mockModelScript'
 import { createHash } from 'node:crypto'
 import { isAbsolute } from 'node:path'
@@ -4488,23 +4489,38 @@ export function antigravitySendMessageToolCall(id: string, recipient: string, me
 }
 
 /**
- * One action of the Antigravity `swarm` tool, which the coordinator of a native swarm calls:
+ * The arguments of one action of the Antigravity `swarm` tool, which the coordinator of a native swarm calls, and a
+ * worker that adds a helper:
  *
- * - `title` names the swarm.
+ * - `title` titles the swarm.
  * - `add` starts a worker in a conversation of its own. The language server posts `brief` to the swarm's board and
  *   delivers it in the worker's first message, so a scenario marker in `brief` routes the worker's turns.
- *
- * The contract lists no `swarm` tool, because the Worker and the browser read no `swarm` step yet.
+ * - `kill` ends the worker `name`.
  */
-export type AntigravitySwarmAction
-  = | { action: 'title', title: string }
-    | { action: 'add', name: string, brief: string }
+export type AntigravitySwarmArguments
+  = | { action: typeof ANTIGRAVITY_SWARM_ACTION.Title, title: string }
+    | { action: typeof ANTIGRAVITY_SWARM_ACTION.Add, name: string, brief: string }
+    | { action: typeof ANTIGRAVITY_SWARM_ACTION.Kill, name: string }
 
 /** Act on the native swarm of an Antigravity coordinator. */
-export function antigravitySwarmToolCall(id: string, request: AntigravitySwarmAction): MockModelToolCall {
+export function antigravitySwarmToolCall(id: string, request: AntigravitySwarmArguments): MockModelToolCall {
   return {
     id,
-    name: 'swarm',
+    name: ANTIGRAVITY_TOOL.Swarm,
     arguments: { ...request },
+  }
+}
+
+/** Post to the board of a native Antigravity swarm, to the whole board or to one channel. */
+export function antigravityPostMessageToolCall(id: string, request: { text: string, channel?: string }): MockModelToolCall {
+  return {
+    id,
+    name: ANTIGRAVITY_TOOL.PostMessage,
+    arguments: {
+      text: request.text,
+      ...(request.channel === undefined
+        ? {}
+        : { channel: request.channel }),
+    },
   }
 }

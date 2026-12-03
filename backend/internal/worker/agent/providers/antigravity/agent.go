@@ -64,7 +64,7 @@ type Agent struct {
 	model            string
 	effort           string
 	mode             string
-	slashCommands    []string
+	slashCommands    []slashCommand
 }
 
 type cascadeState struct {
@@ -123,7 +123,8 @@ type cascadeState struct {
 	// rest of the agent streams on (retireLocked).
 	streamCancel context.CancelFunc
 	// retireAtIdle marks a workflow agent whose workflow ended while the agent
-	// still worked. Its idle frame retires it (retireLocked).
+	// still worked, and a swarm worker that a kill ended mid-turn. Its idle
+	// frame retires it (retireLocked).
 	retireAtIdle bool
 	// revivedAt is the time at which the language server created the
 	// send_message step that revived this stored child (linkMessageRecipient).
@@ -131,6 +132,11 @@ type cascadeState struct {
 	// created at or after it (revivalBoundary). It is zero for every other
 	// cascade.
 	revivedAt time.Time
+	// swarmTitle is the title that the coordinator of a native swarm gave the
+	// swarm with its last finished swarm title step, or the title that a
+	// resume read back from the swarm's registry rows. Only a coordinator
+	// holds one (swarmCoordinatorLocked).
+	swarmTitle string
 }
 
 type cascadeTurnPhase uint8
@@ -173,10 +179,22 @@ type childKey struct {
 	state       *cascadeState
 
 	// groupKey and groupLabel group the registry row of a workflow agent with
-	// the row of its workflow (workflowGroupKey). Both are empty for a
-	// subagent.
+	// the row of its workflow (workflowGroupKey), and the rows of the workers
+	// of one native swarm (swarmGroupKey). Both are empty for a subagent. An
+	// empty label under a key that the row already stores keeps the stored
+	// label.
 	groupKey   string
 	groupLabel string
+	// workflowAgent marks an agent that a run_workflow step started
+	// (linkWorkflowAgents). Such an agent ends its turn with a finish step
+	// (missedFinishLocked).
+	workflowAgent bool
+	// swarmWorker marks a worker of a native swarm, which a swarm add step
+	// started (linkSwarmWorkers) or a resume adopted (adoptStoredSwarmWorkers).
+	swarmWorker bool
+	// killed marks a swarm worker that a swarm kill step ended. Its stream is
+	// retired, and ensureOneChild never opens it.
+	killed bool
 	// position is the order in which the cascade first registered the child.
 	// ensureChildren opens children in this order, so the registry lists the
 	// agents of a workflow in the order of its cards.
@@ -529,6 +547,16 @@ func (a *Agent) applyUpdate(state *cascadeState, update agentStateUpdate, firstO
 		// cascade persists, such as the end of a background task.
 		a.Mu.Lock()
 		state.canceledExecutionID = ""
+		retireAtIdle := state.retireAtIdle
+		a.Mu.Unlock()
+		// A cascade that retires here opens the children that its last frame
+		// registered first, while it is still open: a swarm worker that its
+		// coordinator killed can add a helper in the same frame, and the helper
+		// outlives the worker.
+		if retireAtIdle {
+			a.ensureChildren(state)
+		}
+		a.Mu.Lock()
 		var retire context.CancelFunc
 		if state.retireAtIdle {
 			retire = state.retireLocked()

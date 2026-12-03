@@ -891,6 +891,28 @@ type BackgroundTaskServices interface {
 	// indicator for good. This method is the one deliberate exception, and the
 	// burden of proof sits with its caller.
 	ReviveBackgroundTask(rowKey string) error
+
+	// Registry groups. A group is the set of the root's rows that share a
+	// group key; the sidebar heads it with the first label among its rows.
+
+	// LookupBackgroundTaskGroupLabel returns the group label of the newest row
+	// (highest seq) of the root that has groupKey, read from the table, so a
+	// row past the display cap counts. ok is false when no row of the root has
+	// that key. err is non-nil when the registry could not be read, which is
+	// not a miss.
+	LookupBackgroundTaskGroupLabel(groupKey string) (label string, ok bool, err error)
+	// RelabelBackgroundTaskGroup sets label on every row of the root that has
+	// groupKey, in the table and in the cache, and keeps each row's status and
+	// every other field. It shares the registry lock and transaction with every
+	// other registry write, and it publishes one snapshot when a displayed row
+	// changed. A label that validate.CleanNameTo empties, or an empty groupKey,
+	// changes nothing.
+	RelabelBackgroundTaskGroup(groupKey, label string) error
+	// ListBackgroundTaskGroupRowKeys returns the row key of every row of the
+	// root that has groupKey, oldest first (by seq), read from the table, so a
+	// row past the display cap counts. An empty groupKey returns none. err is
+	// non-nil when the registry could not be read.
+	ListBackgroundTaskGroupRowKeys(groupKey string) ([]string, error)
 }
 
 // SteerOutcome states what the provider knows about one steer.

@@ -488,9 +488,7 @@ func writeProtoResponse(w channel.ResponseWriter, resp proto.Message) {
 type spawnTabSources struct{}
 
 func (spawnTabSources) DescribeCallSource(_ context.Context, tabID string) (*leapmuxv1.CallSource, error) {
-	return &leapmuxv1.CallSource{TabId: tabID, Agent: &leapmuxv1.CallSourceAgent{
-		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, Title: "Spawning agent",
-	}}, nil
+	return &leapmuxv1.CallSource{TabId: tabID, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}, nil
 }
 
 // spawnedIPC is the tab socket that startSpawnIPC started, with the store of

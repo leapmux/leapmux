@@ -1,7 +1,4 @@
 import type { AntigravityStep } from './toolCommon'
-import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { antigravityStep } from './toolCommon'
 import { antigravityWorkflowRequest, antigravityWorkflowResult } from './workflow'
@@ -258,33 +255,5 @@ describe('antigravityWorkflowResult', () => {
       sourceTrajectoryStepInfo: { cascadeId: 'parent-cascade' },
     }), '')
     expect(result?.agents.map(agent => agent.agentId)).toEqual(['conv-a'])
-  })
-})
-
-interface WorkflowAgentsCase {
-  why: string
-  generic?: unknown
-  agents: { conversationId: string, title: string }[]
-}
-
-/**
- * The browser half of `testdata/antigravity_workflow_agents_conformance.json`. The Worker suite replays the same file
- * against its own reader, so the transcript draws exactly the agents that the Worker opens.
- */
-describe('antigravity workflow agent conformance', () => {
-  const fixturePath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../../../../testdata/antigravity_workflow_agents_conformance.json')
-  const fixture = JSON.parse(readFileSync(fixturePath, 'utf8')) as { cases: WorkflowAgentsCase[] }
-
-  // A fixture that loads no case would pass while it asserts nothing.
-  it('loads the shared fixture', () => {
-    expect(fixture.cases.length).toBeGreaterThan(0)
-  })
-
-  it.each(fixture.cases)('$why', (c) => {
-    const result = antigravityWorkflowResult(parsedWorkflowStep({}, 'generic' in c
-      ? { generic: c.generic }
-      : {}), '')
-    expect(result === undefined).toBe(c.agents.length === 0)
-    expect(result?.agents.map(agent => ({ conversationId: agent.registryKey, title: agent.description })) ?? []).toEqual(c.agents)
   })
 })

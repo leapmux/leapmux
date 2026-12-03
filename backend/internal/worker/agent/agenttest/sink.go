@@ -21,6 +21,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 	"github.com/leapmux/leapmux/internal/worker/spantrack"
 	"github.com/leapmux/leapmux/internal/worker/todoevents"
+	"github.com/leapmux/leapmux/util/validate"
 )
 
 // SettingsRefresh records the arguments of a PersistSettingsRefresh call.
@@ -173,7 +174,22 @@ type Sink struct {
 	// A restart test can check the path where the spawn span cannot be read.
 	// Set this field at construction. Reads require no lock.
 	SpawnSpanErr error
-	bgTasksMu    sync.Mutex
+	// GroupLabelErr makes LookupBackgroundTaskGroupLabel return an error, the
+	// "registry unreadable" answer, which a miss cannot stand in for. Set this
+	// field at construction. Reads require no lock.
+	GroupLabelErr error
+	// GroupRowKeysErr makes ListBackgroundTaskGroupRowKeys return an error. Set
+	// this field at construction. Reads require no lock.
+	GroupRowKeysErr error
+	// bgTaskOrder is the insertion order of each row, stamped on the row's
+	// first write, as the registry gives a new row the next seq. A group read
+	// orders its rows by it. Guarded by bgTasksMu.
+	bgTaskOrder     map[string]uint64
+	bgTaskNextOrder uint64
+	// groupRelabels records every RelabelBackgroundTaskGroup call, in order.
+	// Guarded by bgTasksMu.
+	groupRelabels []GroupRelabel
+	bgTasksMu     sync.Mutex
 	// SuppressNotificationBroadcast makes PersistNotification report false. It
 	// simulates the service layer that folds a changing notification into an
 	// existing thread tail. The zero value reports a broadcast.
@@ -1592,6 +1608,7 @@ func (s *Sink) EnsureChildAgent(spec agent.ChildAgentSpec) (string, error) {
 			item.Title = spec.Title
 		}
 		registry.bgTasks[rowKey] = item
+		registry.stampBgTaskOrderLocked(rowKey)
 		registry.recordBgTaskStatusLocked(rowKey, item.Status)
 	}
 	return cid, nil
@@ -1784,8 +1801,104 @@ func (s *Sink) UpsertBackgroundTask(task bgtask.Upsert) error {
 		item.EndedAt = testFakeEndedAt
 	}
 	r.bgTasks[task.RowKey] = item
+	r.stampBgTaskOrderLocked(task.RowKey)
 	r.recordBgTaskStatusLocked(task.RowKey, item.Status)
 	return nil
+}
+
+// stampBgTaskOrderLocked gives a row its insertion order on its first write.
+// The caller holds bgTasksMu.
+func (s *Sink) stampBgTaskOrderLocked(rowKey string) {
+	if _, stamped := s.bgTaskOrder[rowKey]; stamped {
+		return
+	}
+	if s.bgTaskOrder == nil {
+		s.bgTaskOrder = make(map[string]uint64)
+	}
+	s.bgTaskNextOrder++
+	s.bgTaskOrder[rowKey] = s.bgTaskNextOrder
+}
+
+// GroupRelabel is one RelabelBackgroundTaskGroup call, as the caller made it.
+type GroupRelabel struct {
+	GroupKey string
+	Label    string
+}
+
+// LookupBackgroundTaskGroupLabel returns the label of the newest row of the
+// group, as the registry orders rows by seq.
+func (s *Sink) LookupBackgroundTaskGroupLabel(groupKey string) (string, bool, error) {
+	if s.GroupLabelErr != nil {
+		return "", false, s.GroupLabelErr
+	}
+	if groupKey == "" {
+		return "", false, nil
+	}
+	r := s.registry()
+	r.bgTasksMu.Lock()
+	defer r.bgTasksMu.Unlock()
+	label, newest, found := "", uint64(0), false
+	for key, item := range r.bgTasks {
+		if item.GroupKey != groupKey {
+			continue
+		}
+		if order := r.bgTaskOrder[key]; !found || order > newest {
+			label, newest, found = item.GroupLabel, order, true
+		}
+	}
+	return label, found, nil
+}
+
+// ListBackgroundTaskGroupRowKeys returns the keys of the group's rows, oldest
+// first.
+func (s *Sink) ListBackgroundTaskGroupRowKeys(groupKey string) ([]string, error) {
+	if s.GroupRowKeysErr != nil {
+		return nil, s.GroupRowKeysErr
+	}
+	if groupKey == "" {
+		return nil, nil
+	}
+	r := s.registry()
+	r.bgTasksMu.Lock()
+	defer r.bgTasksMu.Unlock()
+	var keys []string
+	for key, item := range r.bgTasks {
+		if item.GroupKey == groupKey {
+			keys = append(keys, key)
+		}
+	}
+	slices.SortFunc(keys, func(left, right string) int {
+		return cmp.Or(cmp.Compare(r.bgTaskOrder[left], r.bgTaskOrder[right]), cmp.Compare(left, right))
+	})
+	return keys, nil
+}
+
+// RelabelBackgroundTaskGroup sets the cleaned label on every row of the
+// group, and keeps every other field. It records each call.
+func (s *Sink) RelabelBackgroundTaskGroup(groupKey, label string) error {
+	r := s.registry()
+	r.bgTasksMu.Lock()
+	defer r.bgTasksMu.Unlock()
+	r.groupRelabels = append(r.groupRelabels, GroupRelabel{GroupKey: groupKey, Label: label})
+	label = validate.CleanNameTo(label, bgtask.LabelByteLimit)
+	if groupKey == "" || label == "" {
+		return nil
+	}
+	for key, item := range r.bgTasks {
+		if item.GroupKey == groupKey {
+			item.GroupLabel = label
+			r.bgTasks[key] = item
+		}
+	}
+	return nil
+}
+
+// GroupRelabels returns every RelabelBackgroundTaskGroup call, in order.
+func (s *Sink) GroupRelabels() []GroupRelabel {
+	r := s.registry()
+	r.bgTasksMu.Lock()
+	defer r.bgTasksMu.Unlock()
+	return append([]GroupRelabel(nil), r.groupRelabels...)
 }
 
 // validateCanonicalRegistryRowLocked matches the worker's partial unique index.
@@ -1960,6 +2073,7 @@ func (s *Sink) UnlinkBackgroundTask(rowKey string) {
 	}
 	if item.Role == bgtask.RoleChildActivity {
 		delete(r.bgTasks, rowKey)
+		delete(r.bgTaskOrder, rowKey)
 		return
 	}
 	item.ChildAgentID = ""
@@ -2016,6 +2130,7 @@ func (s *Sink) RenameBackgroundTask(oldKey, newKey string) error {
 		outcomeAlias := item.Role == bgtask.RoleTaskOutcome && target.Role == bgtask.RoleTaskOutcome
 		if outcomeAlias || item.ChildAgentID == "" || item.ChildAgentID == resolved.ChildAgentID {
 			delete(r.bgTasks, oldKey)
+			delete(r.bgTaskOrder, oldKey)
 		}
 		r.bgTasks[newKey] = resolved
 		return nil
@@ -2023,6 +2138,11 @@ func (s *Sink) RenameBackgroundTask(oldKey, newKey string) error {
 	delete(r.bgTasks, oldKey)
 	item.RowKey = newKey
 	r.bgTasks[newKey] = item
+	// A rename keeps the row's place, as the registry keeps its seq.
+	if order, stamped := r.bgTaskOrder[oldKey]; stamped {
+		delete(r.bgTaskOrder, oldKey)
+		r.bgTaskOrder[newKey] = order
+	}
 	return nil
 }
 
@@ -2398,9 +2518,14 @@ func (nop) LookupBackgroundTask(string) (string, bgtask.Status, bool, error) {
 	var noStatus bgtask.Status
 	return "", noStatus, false, nil
 }
-func (nop) ReviveBackgroundTask(string) error            { return nil }
-func (nop) PersistChildUserMessage(string, string) error { return nil }
-func (nop) CleanupChildAgent(string)                     {}
+func (nop) ReviveBackgroundTask(string) error { return nil }
+func (nop) LookupBackgroundTaskGroupLabel(string) (string, bool, error) {
+	return "", false, nil
+}
+func (nop) RelabelBackgroundTaskGroup(string, string) error         { return nil }
+func (nop) ListBackgroundTaskGroupRowKeys(string) ([]string, error) { return nil, nil }
+func (nop) PersistChildUserMessage(string, string) error            { return nil }
+func (nop) CleanupChildAgent(string)                                {}
 
 // LastSessionInfoValue returns the most recent value recorded for a session-info
 // key, and whether any payload carried it.

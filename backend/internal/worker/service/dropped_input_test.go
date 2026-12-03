@@ -139,16 +139,15 @@ func requeuedNotices(t *testing.T, svc *Service) int {
 	return len(findNotificationsByType(readAllNotifications(t, svc.Queries, "agent-1"), contracts.NotificationTypeInputRequeued))
 }
 
-// fixFlakySpec is the sender of the agent messages of these tests, with the
-// title that it had when it sent them.
-func fixFlakySpec() *inputqueue.AgentSender {
-	return &inputqueue.AgentSender{TabID: senderAgentID, Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, Title: "Fix flaky spec"}
+// messageSender is the sender of the agent messages of these tests.
+func messageSender() *inputqueue.AgentSender {
+	return &inputqueue.AgentSender{TabID: senderAgentID, Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}
 }
 
 // A dropped message from another agent comes back as that agent's message:
-// the sender, the title in its header, and the text that it wrote. It must
-// never come back as the user's message with the header inside its text. The
-// Worker finds the input in either place that a drop can meet it.
+// the sender, and the text that it wrote. It must never come back as the
+// user's message. The Worker finds the input in either place that a drop can
+// meet it.
 func TestRequeueDroppedInputKeepsTheSenderOfAnAgentMessage(t *testing.T) {
 	t.Parallel()
 	for _, order := range dropOrders {
@@ -157,10 +156,10 @@ func TestRequeueDroppedInputKeepsTheSenderOfAnAgentMessage(t *testing.T) {
 			svc, sink, provider := newDropFixture(t)
 			request := steerDropped(t, svc, provider, order, inputqueue.NewItem{
 				ID: "from-agent", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
-				Sender: fixFlakySpec(), Text: "Run the tests",
+				Sender: messageSender(), Text: "Run the tests",
 			})
-			const delivered = "[Message from agent \"Fix flaky spec\" (Claude Code), not from your operator]\n\nRun the tests"
-			require.Equal(t, delivered, request.Content, "fixture check: the provider read the header")
+			const delivered = "Run the tests"
+			require.Equal(t, delivered, request.Content, "fixture check: the provider read the sender's text as it stands")
 			if !order.inside {
 				require.NoError(t, sink.RequeueDroppedInput(request))
 			}
@@ -170,8 +169,8 @@ func TestRequeueDroppedInputKeepsTheSenderOfAnAgentMessage(t *testing.T) {
 			item := items[0]
 			assert.Equal(t, droppedInputID("agent-1", "from-agent"), item.ID)
 			assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE, item.Kind)
-			assert.Equal(t, fixFlakySpec(), item.Sender, "the copy keeps the sender and the title that the header stated")
-			assert.Equal(t, "Run the tests", item.TextPreview, "the copy holds the sender's text, without the header")
+			assert.Equal(t, messageSender(), item.Sender, "the copy keeps the sender")
+			assert.Equal(t, "Run the tests", item.TextPreview, "the copy holds the sender's text")
 			assert.False(t, item.ReclassifyOnEdit)
 			assert.Equal(t, inputqueue.ErrAgentMessageEdit.Error(), item.EditRefusal, "nobody edits the copy, as nobody edits the original")
 			assert.Equal(t, 1, requeuedNotices(t, svc))
@@ -179,43 +178,18 @@ func TestRequeueDroppedInputKeepsTheSenderOfAnAgentMessage(t *testing.T) {
 			_, err := svc.InputQueue.Steer(t.Context(), "agent-1", item.ID)
 			require.NoError(t, err)
 			copied := provider.lastRequest(t)
-			assert.Equal(t, delivered, copied.Content, "the delivery of the copy puts the header before the text once")
+			assert.Equal(t, delivered, copied.Content, "the copy delivers the sender's text as it stands")
 			assert.Equal(t, item.ID, copied.InputID)
 
 			require.NoError(t, sink.RequeueDroppedInput(copied), "a drop of the copy is another drop")
 			items = queuedItems(t, svc)
 			require.Len(t, items, 1)
 			assert.Equal(t, droppedInputID("agent-1", item.ID), items[0].ID)
-			assert.Equal(t, fixFlakySpec(), items[0].Sender, "a copy of a copy still comes from the sender")
+			assert.Equal(t, messageSender(), items[0].Sender, "a copy of a copy still comes from the sender")
 			assert.Equal(t, "Run the tests", items[0].TextPreview)
 			assert.Equal(t, 2, requeuedNotices(t, svc))
 		})
 	}
-}
-
-// A provider that hands back text other than what the Worker sent leaves the
-// title unknown: the transcript row keeps none. The copy still comes from the
-// sender, and its header identifies the sender by its tab, as for an untitled
-// sender.
-func TestRequeueDroppedAgentMessageWithChangedTextIdentifiesTheSenderByItsTab(t *testing.T) {
-	t.Parallel()
-	svc, sink, provider := newDropFixture(t)
-	request := steerDropped(t, svc, provider, dropOrders[0], inputqueue.NewItem{
-		ID: "from-agent", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
-		Sender: fixFlakySpec(), Text: "Run the tests",
-	})
-	request.Content = "Run the tests"
-	require.NoError(t, sink.RequeueDroppedInput(request))
-
-	items := queuedItems(t, svc)
-	require.Len(t, items, 1)
-	assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE, items[0].Kind)
-	assert.Equal(t, &inputqueue.AgentSender{TabID: senderAgentID, Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}, items[0].Sender)
-	assert.Equal(t, "Run the tests", items[0].TextPreview)
-	_, err := svc.InputQueue.Steer(t.Context(), "agent-1", items[0].ID)
-	require.NoError(t, err)
-	assert.Equal(t, "[Message from agent \"sender-agent\" (Claude Code), not from your operator]\n\nRun the tests",
-		provider.lastRequest(t).Content)
 }
 
 // A dropped message of the user comes back as the user's message, with its
@@ -294,7 +268,7 @@ func TestRequeueDroppedInputAddsNothingForAnInputThatTheQueueKeeps(t *testing.T)
 		t.Parallel()
 		svc, sink, provider := newDropFixture(t)
 		request := steerDropped(t, svc, provider, dropOrders[0], inputqueue.NewItem{
-			ID: "from-agent", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Sender: fixFlakySpec(), Text: "Run the tests",
+			ID: "from-agent", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Sender: messageSender(), Text: "Run the tests",
 		})
 		require.NoError(t, sink.RequeueDroppedInput(request))
 		_, err := svc.InputQueue.Delete(t.Context(), "agent-1", droppedInputID("agent-1", "from-agent"))
@@ -511,7 +485,7 @@ func TestRequeueDroppedInputAddsOneDropOnceAcrossConcurrentCalls(t *testing.T) {
 
 	svc, sink, provider := newDropFixture(t)
 	request := steerDropped(t, svc, provider, dropOrders[0], inputqueue.NewItem{
-		ID: "from-agent", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Sender: fixFlakySpec(), Text: "Run the tests",
+		ID: "from-agent", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Sender: messageSender(), Text: "Run the tests",
 	})
 	const callers = 8
 	var wg sync.WaitGroup

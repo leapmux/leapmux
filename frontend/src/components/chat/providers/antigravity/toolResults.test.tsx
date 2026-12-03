@@ -459,4 +459,76 @@ describe('antigravity tool results', () => {
     expect(container.textContent).toContain('child-cascade')
     expect(container.textContent).toContain('Continue the native task')
   })
+
+  it('reads a post to the board of a swarm, with its channel', () => {
+    const call = providerToolCall(AgentProvider.ANTIGRAVITY_CLI, {
+      type: 'CORTEX_STEP_TYPE_GENERIC',
+      status: 'CORTEX_STEP_STATUS_DONE',
+      metadata: {
+        toolCall: { id: 'swarm-post', name: 'post_message', argumentsJson: '{"text":"@coordinator [done] parser","channel":"parser"}' },
+      },
+      generic: {
+        result: { result: '{"status":"posted","seq":2}' },
+      },
+    })
+    expect(call?.kind).toBe('message')
+    expect(call?.request).toEqual({ to: '#parser', text: '@coordinator [done] parser' })
+  })
+
+  it('draws a swarm add as a launch whose card opens the worker', () => {
+    const call = callOf(ANTIGRAVITY_TOOL.Swarm)
+    if (!call)
+      throw new Error('The swarm add drew no tool row.')
+    expect(call.kind).toBe('agent')
+    expect(call.request).toMatchObject({
+      description: 'Spawned worker @prober',
+      agentType: 'Swarm',
+      prompt: 'Own src/parser.rs.',
+      promptLabel: 'Brief',
+    })
+    expect(call.result).toEqual({
+      agents: [
+        {
+          description: 'prober',
+          registryKey: 'swarm-worker-cascade',
+          agentId: 'swarm-worker-cascade',
+          outcome: 'unknown',
+          metadata: [],
+          body: '',
+        },
+      ],
+    })
+    const { container } = render(() => <ToolMessage row={toolRow(call, 'result')} />)
+    expect(container.textContent).toContain('prober')
+  })
+
+  it('keeps the native text of a swarm step that states no worker', () => {
+    const call = providerToolCall(AgentProvider.ANTIGRAVITY_CLI, {
+      type: 'CORTEX_STEP_TYPE_GENERIC',
+      status: 'CORTEX_STEP_STATUS_DONE',
+      metadata: {
+        toolCall: { id: 'swarm-title', name: 'swarm', argumentsJson: '{"action":"title","title":"probe swarm"}' },
+      },
+      generic: {
+        result: {
+          result: '{"status":"titled","title":"probe swarm"}',
+          stepRenderInfo: {
+            titlePrefix: 'Titled',
+            titleParts: [
+              { text: 'swarm "probe swarm"' },
+            ],
+          },
+        },
+      },
+    })
+    expect(call?.kind).toBe('agent')
+    expect(call?.request).toMatchObject({ description: 'Titled swarm "probe swarm"' })
+    expect(call?.result).toEqual({ unparsed: true, text: '{"status":"titled","title":"probe swarm"}' })
+  })
+
+  it('draws a swarm wait as a wait with no duration', () => {
+    const call = callOf(ANTIGRAVITY_TOOL.SwarmWait)
+    expect(call?.kind).toBe('wait')
+    expect(call?.request).toEqual({})
+  })
 })

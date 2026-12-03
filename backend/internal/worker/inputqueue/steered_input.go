@@ -16,12 +16,11 @@ import (
 // and the Worker reads this to queue the input again (see Store.SteeredInput).
 type SteeredInput struct {
 	// Sender is the agent tab that sent an agent message, and nil for every
-	// other input. Read from a transcript row, it holds no title, because the
-	// row states the sender as an AgentMessageSender, which has none.
+	// other input.
 	Sender *AgentSender
 	// Text is the text of the input as its writer wrote it, without anything
-	// that the Worker adds for the provider, such as the header of an agent
-	// message.
+	// that the Worker adds for the provider, such as the prefix of control
+	// feedback.
 	Text string
 	// Held reports that the queue keeps the input itself: it holds the input
 	// for a later delivery, or it keeps the row of an input that the user

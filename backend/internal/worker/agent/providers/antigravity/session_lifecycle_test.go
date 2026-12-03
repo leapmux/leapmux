@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -70,21 +71,142 @@ func TestAntigravitySendInputBuildsStrictRequest(t *testing.T) {
 	assert.ErrorIs(t, agenttest.SendInput(a, "busy", nil), agent.ErrAgentBusy)
 }
 
-func TestAntigravitySlashAndCompactInput(t *testing.T) {
-	rpc, requests := fakeAntigravityRPC(t)
-	a, _ := testAgent(t)
-	a.rpc = rpc
-	a.slashCommands = []string{"compact", "plan"}
-	require.NoError(t, agenttest.SendInput(a, "/compact", nil))
-	items := requests("SendUserCascadeMessage")[0]["items"].([]any)
-	assert.Len(t, items, 1)
-	assert.Contains(t, items[0], "item")
-	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusRunning})
-	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
-	require.NoError(t, a.CompactContext())
-	items = requests("SendUserCascadeMessage")[1]["items"].([]any)
-	assert.Len(t, items, 1)
-	assert.Contains(t, items[0], "item")
+// Info objects in the shape that GetSlashCommands returns on agy 1.5.14. A
+// skill command states its skill only in modelFacingText and definitionPath.
+const (
+	swarmCommandInfo   = `{"name":"swarm","modelFacingText":"<SKILL>The user requested you read and use the \"swarm\" skill. The path to the skill file is:\n/home/.gemini/antigravity-cli/builtin/skills/native_swarm/SKILL.md</SKILL>","type":"SLASH_COMMAND_TYPE_SKILL","icon":"hub","definitionPath":"/home/.gemini/antigravity-cli/builtin/skills/native_swarm/SKILL.md"}`
+	planCommandInfo    = `{"name":"plan","modelFacingText":"<PLAN>Plan before you change anything.</PLAN>","type":"SLASH_COMMAND_TYPE_SYSTEM","icon":"checklist"}`
+	compactCommandInfo = `{"name":"compact","type":"SLASH_COMMAND_TYPE_SYSTEM","icon":"collapse_all"}`
+)
+
+// listedSlashCommands is the list that loadSlashCommands keeps for the info
+// objects.
+func listedSlashCommands(t *testing.T, infos ...string) []slashCommand {
+	t.Helper()
+	commands := make([]slashCommand, 0, len(infos))
+	for _, info := range infos {
+		var named struct {
+			Name string `json:"name"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(info), &named))
+		commands = append(commands, slashCommand{Name: named.Name, Info: json.RawMessage(info)})
+	}
+	return commands
+}
+
+// commandItem is the JSON of the input item that runs the command info.
+func commandItem(info string) string {
+	return `{"item":{"slashCommand":{"info":` + info + `}}}`
+}
+
+// sentMessage returns the only SendUserCascadeMessage request, and its items
+// as JSON.
+func sentMessage(t *testing.T, requests func(string) []map[string]any) (map[string]any, string) {
+	t.Helper()
+	sent := requests("SendUserCascadeMessage")
+	require.Len(t, sent, 1)
+	items, err := json.Marshal(sent[0]["items"])
+	require.NoError(t, err)
+	return sent[0], string(items)
+}
+
+// A typed command matches only a listed name, and the language server gets
+// back the whole info object that it listed: a skill command such as /swarm
+// reaches the model only through its modelFacingText and definitionPath. The
+// language server renders "/", the name, and the text item with nothing
+// between them, so the text keeps the whitespace after the name.
+func TestAntigravityTypedSlashCommandSendsTheListedInfo(t *testing.T) {
+	everyCommand := []string{swarmCommandInfo, planCommandInfo, compactCommandInfo}
+	for _, scenario := range []struct {
+		name, content string
+		listed        []string
+		wantItems     string
+	}{
+		{name: "a skill command with a task", content: "/swarm build it", listed: everyCommand,
+			wantItems: `[` + commandItem(swarmCommandInfo) + `,{"text":" build it"}]`},
+		{name: "a newline after the name", content: "/plan\nstep one", listed: everyCommand,
+			wantItems: `[` + commandItem(planCommandInfo) + `,{"text":"\nstep one"}]`},
+		{name: "a tab after the name", content: "/swarm\tbuild it", listed: everyCommand,
+			wantItems: `[` + commandItem(swarmCommandInfo) + `,{"text":"\tbuild it"}]`},
+		{name: "a Unicode space after the name", content: "/swarm\u3000build it", listed: everyCommand,
+			wantItems: `[` + commandItem(swarmCommandInfo) + `,{"text":"\u3000build it"}]`},
+		{name: "a command alone", content: "/compact", listed: everyCommand,
+			wantItems: `[` + commandItem(compactCommandInfo) + `]`},
+		{name: "a command with whitespace only", content: "/swarm   ", listed: everyCommand,
+			wantItems: `[` + commandItem(swarmCommandInfo) + `]`},
+		{name: "a name that only starts with a listed name", content: "/swarmx task", listed: []string{swarmCommandInfo},
+			wantItems: `[{"text":"/swarmx task"}]`},
+		{name: "a slash alone", content: "/", listed: everyCommand,
+			wantItems: `[{"text":"/"}]`},
+		{name: "an empty list", content: "/swarm task",
+			wantItems: `[{"text":"/swarm task"}]`},
+		{name: "a slash after other text", content: "run /swarm task", listed: everyCommand,
+			wantItems: `[{"text":"run /swarm task"}]`},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			rpc, requests := fakeAntigravityRPC(t)
+			a, _ := testAgent(t)
+			a.rpc = rpc
+			a.slashCommands = listedSlashCommands(t, scenario.listed...)
+			require.NoError(t, agenttest.SendInput(a, scenario.content, nil))
+			request, items := sentMessage(t, requests)
+			assert.JSONEq(t, scenario.wantItems, items)
+			// A message that runs a command gets no input receipt, and any
+			// other message gets one.
+			_, receipt := request["clientMessageId"]
+			assert.Equal(t, !strings.Contains(scenario.wantItems, "slashCommand"), receipt)
+		})
+	}
+}
+
+// Plan mode asks the model to plan first through the plan command, which
+// LeapMux sends with the info that the language server listed. A list that
+// lacks it, as after a failed GetSlashCommands call, falls back to the name
+// and the system type, which the language server resolves by the name.
+func TestAntigravityPlanModePrependsThePlanCommand(t *testing.T) {
+	for _, scenario := range []struct {
+		name     string
+		listed   []string
+		wantInfo string
+	}{
+		{name: "listed", listed: []string{planCommandInfo}, wantInfo: planCommandInfo},
+		{name: "not listed", wantInfo: `{"name":"plan","type":"SLASH_COMMAND_TYPE_SYSTEM"}`},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			rpc, requests := fakeAntigravityRPC(t)
+			a, _ := testAgent(t)
+			a.rpc = rpc
+			a.mode = contracts.AntigravityModePlan
+			a.slashCommands = listedSlashCommands(t, scenario.listed...)
+			require.NoError(t, agenttest.SendInput(a, "design it", nil))
+			_, items := sentMessage(t, requests)
+			assert.JSONEq(t, `[`+commandItem(scenario.wantInfo)+`,{"text":"design it"}]`, items)
+		})
+	}
+}
+
+// CompactContext sends the compact command with the info that the language
+// server listed, else with the name and the system type.
+func TestAntigravityCompactContextSendsTheCompactCommand(t *testing.T) {
+	for _, scenario := range []struct {
+		name     string
+		listed   []string
+		wantInfo string
+	}{
+		{name: "listed", listed: []string{swarmCommandInfo, compactCommandInfo}, wantInfo: compactCommandInfo},
+		{name: "not listed", listed: []string{swarmCommandInfo}, wantInfo: `{"name":"compact","type":"SLASH_COMMAND_TYPE_SYSTEM"}`},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			rpc, requests := fakeAntigravityRPC(t)
+			a, _ := testAgent(t)
+			a.rpc = rpc
+			a.slashCommands = listedSlashCommands(t, scenario.listed...)
+			require.NoError(t, a.CompactContext())
+			request, items := sentMessage(t, requests)
+			assert.JSONEq(t, `[`+commandItem(scenario.wantInfo)+`]`, items)
+			assert.NotContains(t, request, "clientMessageId")
+		})
+	}
 }
 
 func TestAntigravityCompactionFollowsNativeCommandAndCheckpoint(t *testing.T) {
@@ -251,7 +373,7 @@ func TestAntigravitySendRefusesRetiredCascade(t *testing.T) {
 			a.generation++
 			a.installRoot("replacement", false)
 			a.Mu.Unlock()
-			_, err := a.sendToStateCommand(retired, "do not send", nil, deliverPrompt, "")
+			_, err := a.sendToStateCommand(retired, "do not send", nil, deliverPrompt, nil)
 			if childInput {
 				assert.ErrorIs(t, err, agent.ErrChildRouteNotReady)
 			} else {
@@ -327,7 +449,7 @@ func TestAntigravityTurnSnapshotRequiresAnOpenObserverForSteering(t *testing.T) 
 func TestAntigravityClosedRootDoesNotReportAChildRouteFailure(t *testing.T) {
 	a, _ := testAgent(t)
 	a.root.closed = true
-	_, err := a.sendToStateCommand(a.root, "do not send", nil, deliverPrompt, "")
+	_, err := a.sendToStateCommand(a.root, "do not send", nil, deliverPrompt, nil)
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, agent.ErrChildRouteNotReady)
 	assert.Contains(t, err.Error(), "Antigravity")

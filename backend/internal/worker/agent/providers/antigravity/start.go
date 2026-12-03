@@ -129,6 +129,9 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	if err := a.waitForRoot(ctx, root, opts.EffectiveStartupTimeout()); err != nil {
 		return cleanup("event stream", err)
 	}
+	if resumeID != "" {
+		a.adoptStoredSwarmWorkers(ctx, root)
+	}
 	a.sink.UpdateSessionID(sessionID)
 	a.sink.BroadcastStatusActive(sessionID)
 	a.PublishTurnActive()
@@ -223,7 +226,8 @@ func (a *Agent) pendingStartupCascadeLocked(root *cascadeState) (*cascadeState, 
 			return state, nil
 		}
 		for id, record := range state.childKeys {
-			if !record.refused && record.state == nil {
+			// A killed swarm worker never opens (ensureOneChild).
+			if !record.refused && !record.killed && record.state == nil {
 				return nil, fmt.Errorf("the Antigravity subagent %s did not initialize its session", id)
 			}
 		}

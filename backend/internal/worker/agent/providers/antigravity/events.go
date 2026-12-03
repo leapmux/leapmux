@@ -22,7 +22,12 @@ const (
 	pastEveryStep            = 1 << 30
 
 	antigravityCompactCommand     = "compact"
+	antigravityPlanCommand        = "plan"
 	antigravitySystemSlashCommand = "SLASH_COMMAND_TYPE_SYSTEM"
+
+	// antigravitySwarmWorkerType is the subagent type of a worker of a native
+	// swarm, as a cascade summary states it.
+	antigravitySwarmWorkerType = "worker"
 
 	// executorTerminationUserCanceled is the reason that the language server
 	// states for an execution that it canceled: a stop by the user, a kill of
@@ -266,7 +271,7 @@ type antigravityStep struct {
 	// Generic is the payload of a step in the language server's generic tool
 	// shape (CORTEX_STEP_TYPE_GENERIC). Its fields differ by tool, so it stays
 	// raw, and a reader decodes it only for the tool that it reads
-	// (workflowRun): a strict shape here would fail the decode of every
+	// (agentCards): a strict shape here would fail the decode of every
 	// generic step whose payload differs.
 	Generic      json.RawMessage         `json:"generic"`
 	Error        antigravityErrorDetails `json:"error"`
@@ -275,11 +280,12 @@ type antigravityStep struct {
 	} `json:"errorMessage"`
 }
 
-// workflowAgentCard is one agent that a run_workflow step started. Each
-// workflow agent runs in a cascade of its own, and the language server states
-// that cascade only in the agent card of the workflow step: the parent's
+// agentCard is one agent that a step states in its render info: an agent
+// that a run_workflow step started, or a worker that a swarm add or kill step
+// acts on. Each such agent runs in a cascade of its own, and the language
+// server states that cascade only in the agent card of the step: the parent's
 // subtrajectoryUpdates never lists it.
-type workflowAgentCard struct {
+type agentCard struct {
 	ConversationID string `json:"conversationId"`
 	Title          string `json:"title"`
 }
@@ -290,7 +296,7 @@ type workflowRun struct {
 	Description string
 	// Agents are the agents that the workflow started, in the order that it
 	// started them.
-	Agents []workflowAgentCard
+	Agents []agentCard
 }
 
 // runsWorkflow reports whether the step runs a workflow script.
@@ -302,14 +308,8 @@ func (step antigravityStep) runsWorkflow() bool {
 // run.
 //
 // The description is an argument of the call, which the browser reads from the
-// same field. The agents are in the step's render info, which the language
-// server writes for display, so the reader skips each content block that
-// identifies no agent, and reads the fields of a card one at a time: a card
-// whose title has another type still identifies its agent. A payload whose
-// render info has another shape states no agent, and an unreadable description
-// leaves the run without one.
-// testdata/antigravity_workflow_agents_conformance.json holds this reader and
-// the browser's to one rule.
+// same field, and an unreadable description leaves the run without one. The
+// agents are the step's agent cards (agentCards).
 func (step antigravityStep) workflowRun() workflowRun {
 	if !step.runsWorkflow() {
 		return workflowRun{}
@@ -321,6 +321,20 @@ func (step antigravityStep) workflowRun() workflowRun {
 	if json.Unmarshal([]byte(step.Metadata.ToolCall.ArgumentsJSON), &args) == nil {
 		run.Description = strings.TrimSpace(args.Description)
 	}
+	run.Agents = step.agentCards()
+	return run
+}
+
+// agentCards reads the agent cards of a generic step, in block order.
+//
+// The cards are in the step's render info, which the language server writes
+// for display, so the reader skips each content block that identifies no
+// agent, and reads the fields of a card one at a time: a card whose title has
+// another type still identifies its agent. A payload whose render info has
+// another shape states no agent.
+// testdata/antigravity_agent_cards_conformance.json holds this reader and the
+// browser's to one rule.
+func (step antigravityStep) agentCards() []agentCard {
 	var payload struct {
 		Result struct {
 			StepRenderInfo struct {
@@ -329,8 +343,9 @@ func (step antigravityStep) workflowRun() workflowRun {
 		} `json:"result"`
 	}
 	if len(step.Generic) == 0 || json.Unmarshal(step.Generic, &payload) != nil {
-		return run
+		return nil
 	}
+	var cards []agentCard
 	for _, raw := range payload.Result.StepRenderInfo.ContentBlocks {
 		var block struct {
 			Agent map[string]json.RawMessage `json:"agent"`
@@ -341,10 +356,47 @@ func (step antigravityStep) workflowRun() workflowRun {
 		conversationID, _ := providerkit.RawString(block.Agent["conversationId"])
 		title, _ := providerkit.RawString(block.Agent["title"])
 		if conversationID != "" {
-			run.Agents = append(run.Agents, workflowAgentCard{ConversationID: conversationID, Title: strings.TrimSpace(title)})
+			cards = append(cards, agentCard{ConversationID: conversationID, Title: strings.TrimSpace(title)})
 		}
 	}
-	return run
+	return cards
+}
+
+// swarmArguments reads the arguments of a swarm step. It reports false for any
+// other step and for arguments that are not a JSON object.
+func (step antigravityStep) swarmArguments() (map[string]json.RawMessage, bool) {
+	if step.Metadata.ToolCall.Name != contracts.AntigravityToolSwarm {
+		return nil, false
+	}
+	var args map[string]json.RawMessage
+	if json.Unmarshal([]byte(step.Metadata.ToolCall.ArgumentsJSON), &args) != nil || args == nil {
+		return nil, false
+	}
+	return args, true
+}
+
+// swarmAction returns the trimmed action of a swarm step, such as
+// contracts.AntigravitySwarmActionAdd. It returns "" for any other step, and
+// for arguments that state no readable action.
+func (step antigravityStep) swarmAction() string {
+	args, ok := step.swarmArguments()
+	if !ok {
+		return ""
+	}
+	action, _ := providerkit.RawString(args["action"])
+	return strings.TrimSpace(action)
+}
+
+// swarmTitle returns the trimmed title that a swarm title step gives the
+// swarm. It returns "" for any other step, and for a title that is not a
+// string.
+func (step antigravityStep) swarmTitle() string {
+	if step.swarmAction() != contracts.AntigravitySwarmActionTitle {
+		return ""
+	}
+	args, _ := step.swarmArguments()
+	title, _ := providerkit.RawString(args["title"])
+	return strings.TrimSpace(title)
 }
 
 // messageRecipient reads the cascade that a send_message step addresses, and

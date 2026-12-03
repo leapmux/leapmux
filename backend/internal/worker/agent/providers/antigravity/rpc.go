@@ -109,24 +109,77 @@ func (r antigravityRPC) steps(ctx context.Context, cascadeID string, offset int)
 	return reply.Steps, err
 }
 
-func (r antigravityRPC) slashCommands(ctx context.Context, cascadeID string, config map[string]any) ([]string, error) {
+// slashCommands lists the slash commands of the cascade, each with the whole
+// info object that the language server returned for it. The language server
+// needs that object back unchanged to run a command: a skill command states
+// its skill only in fields beyond its name and type. A command whose info is
+// absent or states no name is skipped.
+func (r antigravityRPC) slashCommands(ctx context.Context, cascadeID string, config map[string]any) ([]slashCommand, error) {
 	var reply struct {
 		Commands []struct {
-			Info struct {
-				Name string `json:"name"`
-			} `json:"info"`
+			Info json.RawMessage `json:"info"`
 		} `json:"commands"`
 	}
 	if err := r.do(ctx, "GetSlashCommands", map[string]any{"cascadeId": cascadeID, "cascadeConfig": config}, &reply); err != nil {
 		return nil, err
 	}
-	commands := make([]string, 0, len(reply.Commands))
+	commands := make([]slashCommand, 0, len(reply.Commands))
 	for _, command := range reply.Commands {
-		if command.Info.Name != "" {
-			commands = append(commands, command.Info.Name)
+		var info struct {
+			Name string `json:"name"`
 		}
+		if len(command.Info) == 0 || json.Unmarshal(command.Info, &info) != nil || info.Name == "" {
+			continue
+		}
+		commands = append(commands, slashCommand{Name: info.Name, Info: command.Info})
 	}
 	return commands, nil
+}
+
+// cascadeSummary is what GetAllCascadeTrajectories states about one cascade.
+type cascadeSummary struct {
+	// ParentID is the cascade that started this one, or "" for a root.
+	ParentID string
+	// TypeName is the type of a subagent, such as antigravitySwarmWorkerType
+	// for a worker of a native swarm.
+	TypeName string
+	// Killed reports that a swarm kill ended the cascade while it ran. A kill of
+	// an idle worker leaves it false.
+	Killed bool
+}
+
+// cascadeSummaries reads the summary of every cascade that the language
+// server has loaded. A fresh language server has loaded only the cascades that
+// something read since it started. A summary of another shape is skipped, so
+// one such summary does not hide the rest.
+func (r antigravityRPC) cascadeSummaries(ctx context.Context) (map[string]cascadeSummary, error) {
+	var reply struct {
+		TrajectorySummaries map[string]json.RawMessage `json:"trajectorySummaries"`
+	}
+	if err := r.do(ctx, "GetAllCascadeTrajectories", map[string]any{}, &reply); err != nil {
+		return nil, err
+	}
+	summaries := make(map[string]cascadeSummary, len(reply.TrajectorySummaries))
+	for id, raw := range reply.TrajectorySummaries {
+		var summary struct {
+			Killed             bool `json:"killed"`
+			TrajectoryMetadata struct {
+				ParentConversationID string `json:"parentConversationId"`
+				SubagentSpec         struct {
+					TypeName string `json:"typeName"`
+				} `json:"subagentSpec"`
+			} `json:"trajectoryMetadata"`
+		}
+		if id == "" || json.Unmarshal(raw, &summary) != nil {
+			continue
+		}
+		summaries[id] = cascadeSummary{
+			ParentID: summary.TrajectoryMetadata.ParentConversationID,
+			TypeName: summary.TrajectoryMetadata.SubagentSpec.TypeName,
+			Killed:   summary.Killed,
+		}
+	}
+	return summaries, nil
 }
 
 func (r antigravityRPC) status(ctx context.Context) error {

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "antigravity_workflow_agents_conformance.schema.json",
-  "title": "Antigravity workflow agent card conformance corpus",
-  "description": "Shared by backend/internal/worker/agent/providers/antigravity/subagent_workflow_test.go and frontend/src/components/chat/providers/antigravity/extractors/workflow.test.ts. Each case is the generic payload of one run_workflow step and the agents that both readers find in it.",
+  "$id": "antigravity_agent_cards_conformance.schema.json",
+  "title": "Antigravity agent card conformance corpus",
+  "description": "Shared by backend/internal/worker/agent/providers/antigravity/events_test.go and frontend/src/components/chat/providers/antigravity/extractors/agentCards.test.ts. Each case is the generic payload of one step that states agent cards (run_workflow, or swarm add or kill) and the agents that both readers find in it.",
   "type": "object",
   "additionalProperties": false,
   "required": ["_readme", "cases"],

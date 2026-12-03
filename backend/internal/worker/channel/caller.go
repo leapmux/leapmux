@@ -42,29 +42,18 @@ type Caller struct {
 	// call that the browser or the CLI outside a tab makes over an E2EE
 	// channel, and for a quake terminal, which has no tab.
 	SourceTabID string
-	// SourceAgent is the agent of SourceTabID when a sibling Worker relayed
-	// the call and stated it, and the zero value otherwise. This Worker holds
-	// no row for an agent of another Worker, so it reads the agent from here;
-	// for a local call it reads its own row.
-	SourceAgent SourceAgent
+	// SourceProvider is the provider of the agent of SourceTabID when a
+	// sibling Worker relayed the call and stated it, and UNSPECIFIED otherwise,
+	// as for a terminal tab. This Worker holds no row for an agent of another
+	// Worker, so it reads the provider from here; for a local call it reads
+	// its own row.
+	SourceProvider leapmuxv1.AgentProvider
 	// RelayWorkerID is the sibling Worker that opened this channel to relay
 	// the calls of the processes in its tabs, as the Hub announced it at the
 	// handshake (ChannelOpenRequest.relay_worker_id). It is empty for every
 	// other caller. Only such a caller may state a CallSource (see
 	// withSource).
 	RelayWorkerID string
-}
-
-// SourceAgent is the agent that made a relayed call: its provider and its
-// title when the call was made. The zero value states no agent.
-type SourceAgent struct {
-	Provider leapmuxv1.AgentProvider
-	Title    string
-}
-
-// IsZero reports whether a states no agent.
-func (a SourceAgent) IsZero() bool {
-	return a.Provider == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED
 }
 
 // withSource returns the caller of a request that states source, the tab of
@@ -85,16 +74,12 @@ func (c Caller) withSource(source *leapmuxv1.CallSource) (Caller, error) {
 	if source.GetTabId() == "" {
 		return Caller{}, errors.New("the call source states no tab")
 	}
-	c.SourceTabID = source.GetTabId()
-	c.SourceAgent = SourceAgent{}
-	if agent := source.GetAgent(); agent != nil {
-		provider := agent.GetProvider()
-		if _, known := leapmuxv1.AgentProvider_name[int32(provider)]; !known ||
-			provider == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED {
-			return Caller{}, fmt.Errorf("the agent of the call source states no known provider: %d", provider)
-		}
-		c.SourceAgent = SourceAgent{Provider: provider, Title: agent.GetTitle()}
+	provider := source.GetAgentProvider()
+	if _, known := leapmuxv1.AgentProvider_name[int32(provider)]; !known {
+		return Caller{}, fmt.Errorf("the call source states no known provider: %d", provider)
 	}
+	// UNSPECIFIED states a terminal tab, which no agent runs in.
+	c.SourceTabID, c.SourceProvider = source.GetTabId(), provider
 	return c, nil
 }
 

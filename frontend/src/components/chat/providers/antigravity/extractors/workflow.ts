@@ -1,7 +1,8 @@
 import type { ToolMetadataEntry } from '../../../model/toolMetadata'
 import type { AgentRequest, AgentResult, AgentRun, AgentRunStatus } from '../../../model/tools/agent'
 import type { AntigravityStep } from './toolCommon'
-import { isObject, pickObject, pickString } from '~/lib/jsonPick'
+import { pickString } from '~/lib/jsonPick'
+import { antigravityAgentCards } from './agentCards'
 import { antigravityReportMarkdown } from './report'
 
 /**
@@ -32,42 +33,6 @@ export function antigravityWorkflowRequest(step: AntigravityStep): AgentRequest 
       ? { metadata }
       : {}),
   }
-}
-
-/** One agent card of a `run_workflow` step: the cascade ID of the agent and its title. */
-interface WorkflowAgentCard {
-  conversationId: string
-  title: string
-}
-
-/**
- * The agent cards of a `run_workflow` step, in the order that the workflow started the agents.
- *
- * The language server states each workflow agent only in a card of the step's render info, which it writes for
- * display. A block of another shape identifies no agent, so the reader skips it, and so is a card of the cascade that
- * ran the workflow, as the Worker skips it. `testdata/antigravity_workflow_agents_conformance.json` holds this reader
- * and the Worker's to one rule.
- */
-function workflowAgentCards(step: AntigravityStep): WorkflowAgentCard[] {
-  const info = pickObject(pickObject(pickObject(step.raw, 'generic'), 'result'), 'stepRenderInfo')
-  const blocks = Array.isArray(info?.contentBlocks)
-    ? info.contentBlocks
-    : []
-  const ownCascadeId = pickString(pickObject(step.metadata, 'sourceTrajectoryStepInfo'), 'cascadeId')
-  const cards: WorkflowAgentCard[] = []
-  for (const block of blocks) {
-    const agent = isObject(block)
-      ? pickObject(block, 'agent')
-      : undefined
-    const conversationId = pickString(agent, 'conversationId')
-    if (conversationId && conversationId !== ownCascadeId) {
-      cards.push({
-        conversationId,
-        title: pickString(agent, 'title').trim(),
-      })
-    }
-  }
-  return cards
 }
 
 /**
@@ -161,7 +126,7 @@ function workflowAgentReport(report: string): string {
  * It returns undefined for a step with no agent card.
  */
 export function antigravityWorkflowResult(step: AntigravityStep, text: string): AgentResult | undefined {
-  const cards = workflowAgentCards(step)
+  const cards = antigravityAgentCards(step)
   if (cards.length === 0)
     return undefined
   const logs = workflowAgentLogs(text, new Set(cards.map(card => card.conversationId)))

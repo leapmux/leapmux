@@ -26,6 +26,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -200,12 +201,8 @@ func TestCreationRestart_RecoversALostHubAcknowledgement(t *testing.T) {
 				require.Len(t, queue.Items, 1, "the message must be durable before the Worker receives the publication acknowledgement")
 				assert.Equal(t, "Review the diff", queue.Items[0].TextPreview)
 				assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE, queue.Items[0].Kind)
-				require.NotNil(t, queue.Items[0].Sender)
-				assert.Equal(t, senderAgentID, queue.Items[0].Sender.TabID)
-				assert.Equal(t, "Original sender", queue.Items[0].Sender.Title)
+				assert.Equal(t, &inputqueue.AgentSender{TabID: senderAgentID, Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}, queue.Items[0].Sender)
 				initialID = queue.Items[0].ID
-				_, err = oldService.Queries.RenameAgent(ctx, db.RenameAgentParams{ID: senderAgentID, Title: "Renamed sender"})
-				require.NoError(t, err)
 			}
 			oldService.Shutdown()
 			select {
@@ -264,8 +261,8 @@ func TestCreationRestart_RecoversALostHubAcknowledgement(t *testing.T) {
 				require.Len(t, queue.Items, 1)
 				assert.Equal(t, initialID, queue.Items[0].ID)
 				assert.Equal(t, "Review the diff", queue.Items[0].TextPreview)
-				require.NotNil(t, queue.Items[0].Sender)
-				assert.Equal(t, "Original sender", queue.Items[0].Sender.Title)
+				assert.Equal(t, &inputqueue.AgentSender{TabID: senderAgentID, Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}, queue.Items[0].Sender,
+					"the recovered message keeps its sender")
 			case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 				resource, err := fresh.Queries.GetTerminal(ctx, id)
 				require.NoError(t, err)

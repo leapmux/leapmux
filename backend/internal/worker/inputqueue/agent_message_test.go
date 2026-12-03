@@ -25,7 +25,7 @@ const (
 
 // claudeSender is the agent tab that sends the messages of these tests.
 func claudeSender() *AgentSender {
-	return &AgentSender{TabID: "sender-tab", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, Title: "Fix flaky spec"}
+	return &AgentSender{TabID: "sender-tab", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}
 }
 
 func TestStoreEnqueueTurnsAUserMessageFromAnAgentIntoAnAgentMessage(t *testing.T) {
@@ -41,7 +41,7 @@ func TestStoreEnqueueTurnsAUserMessageFromAnAgentIntoAnAgentMessage(t *testing.T
 	assert.Equal(t, agentMessageKind, item.Kind)
 	assert.Equal(t, claudeSender(), item.Sender, "the queue keeps the sender's tab, provider and title")
 	assert.False(t, item.ReclassifyOnEdit, "nobody edits an agent message, so it never reclassifies")
-	assert.Equal(t, "Run the tests", item.TextPreview, "the queue keeps the sender's text; the header is added at dispatch")
+	assert.Equal(t, "Run the tests", item.TextPreview, "the queue keeps the text that the sender wrote")
 }
 
 func TestStoreEnqueueWithoutASenderKeepsAUserMessage(t *testing.T) {
@@ -143,19 +143,11 @@ func TestStoreAgentMessageRepeatComparesTheSender(t *testing.T) {
 
 			assertRepeatAddsNothing(t, store, input)
 
-			// The title displays the sender but does not identify it: a tab that
-			// the user renamed between a request and its retry is still the
-			// same sender.
-			renamed := input
-			renamed.Sender = claudeSender()
-			renamed.Sender.Title = "Renamed tab"
-			assertRepeatAddsNothing(t, store, renamed)
-
 			other := input
 			other.Sender = &AgentSender{TabID: "other-tab", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}
 			assertRepeatConflicts(t, store, other)
 			otherProvider := input
-			otherProvider.Sender = &AgentSender{TabID: "sender-tab", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, Title: "Fix flaky spec"}
+			otherProvider.Sender = &AgentSender{TabID: "sender-tab", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}
 			assertRepeatConflicts(t, store, otherProvider)
 
 			fromUser := input
@@ -237,7 +229,7 @@ func TestStoreAcceptRecordsTheSenderOfAnAgentMessage(t *testing.T) {
 	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE, transcript.LandmarkKind, "the rail marks an agent message as it marks a user message")
 	raw, err := msgcodec.Decompress(transcript.Content, transcript.ContentCompression)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"content":"Run the tests"}`, string(raw), "the row keeps the text that the sender wrote, without the header")
+	assert.JSONEq(t, `{"content":"Run the tests"}`, string(raw), "the row keeps the text that the sender wrote")
 	sender := decodeAgentMessageSender(t, transcript)
 	assert.Equal(t, "sender-tab", sender.GetTabId())
 	assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, sender.GetProvider())
@@ -331,7 +323,7 @@ func TestStoreKeepsTheSenderAcrossARestart(t *testing.T) {
 }
 
 // An agent message is steerable: the steer changes only when the recipient
-// reads it, and the dispatcher adds the header either way.
+// reads it.
 func TestStoreSnapshotOffersASteerOfAnAgentMessage(t *testing.T) {
 	t.Parallel()
 	_, store := newStoreFixture(t)

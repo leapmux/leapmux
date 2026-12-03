@@ -3307,9 +3307,7 @@ func TestCallRequestSendsTheWholeRequest(t *testing.T) {
 	want := &leapmuxv1.InnerRpcRequest{
 		Method:  leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure,
 		Payload: []byte("payload"),
-		Source: &leapmuxv1.CallSource{TabId: "agent-on-A", Agent: &leapmuxv1.CallSourceAgent{
-			Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, Title: "Fix flaky spec",
-		}},
+		Source:  &leapmuxv1.CallSource{TabId: "agent-on-A", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE},
 	}
 	called := make(chan *leapmuxv1.InnerRpcResponse, 1)
 	go func() {

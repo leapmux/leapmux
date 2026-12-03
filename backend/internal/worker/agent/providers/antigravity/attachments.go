@@ -1,8 +1,10 @@
 package antigravity
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -18,7 +20,10 @@ type antigravityMedia struct {
 	DisplayName string `json:"displayName"`
 }
 
-func (a *Agent) buildMessageItems(content string, attachments []*leapmuxv1.Attachment, command string) ([]map[string]any, []antigravityMedia, error) {
+// buildMessageItems builds the input items of a message. command is the info
+// object of the slash command that the message runs, or nil for none. The
+// caller holds a.Mu.
+func (a *Agent) buildMessageItems(content string, attachments []*leapmuxv1.Attachment, command json.RawMessage) ([]map[string]any, []antigravityMedia, error) {
 	variant, _, err := a.catalog.resolveModel(a.model, a.effort)
 	if err != nil {
 		return nil, nil, err
@@ -48,10 +53,10 @@ func (a *Agent) buildMessageItems(content string, attachments []*leapmuxv1.Attac
 		media = append(media, antigravityMedia{MIMEType: attachment.MIMEType, InlineData: attachment.Data, DisplayName: attachment.Filename})
 	}
 	items := []map[string]any{}
-	if command != "" {
+	if len(command) > 0 {
 		items = append(items, slashCommandItem(command))
 	} else if a.mode == contracts.AntigravityModePlan {
-		items = append(items, slashCommandItem("plan"))
+		items = append(items, slashCommandItem(a.slashCommandInfoLocked(antigravityPlanCommand)))
 	}
 	if len(blocks) > 0 {
 		items = append(items, map[string]any{"text": strings.Join(blocks, "\n\n")})
@@ -62,15 +67,28 @@ func (a *Agent) buildMessageItems(content string, attachments []*leapmuxv1.Attac
 	return items, media, nil
 }
 
-func (a *Agent) slashCommand(content string) (name, rest string, matched bool) {
+// slashCommand matches a typed slash command: a "/" and the name of a command
+// that GetSlashCommands listed, up to the first whitespace. It returns the
+// command's info object and the rest of the text, which keeps that whitespace,
+// because the language server renders the request as "/", the name, and the
+// text item with nothing between them. A rest of whitespace only is empty. An
+// unlisted name matches nothing, and the text stays as it stands. The caller
+// holds a.Mu.
+func (a *Agent) slashCommand(content string) (info json.RawMessage, rest string, matched bool) {
 	if !strings.HasPrefix(content, "/") {
-		return "", content, false
+		return nil, content, false
 	}
-	name, rest, _ = strings.Cut(content[1:], " ")
+	name, rest := content[1:], ""
+	if end := strings.IndexFunc(name, unicode.IsSpace); end >= 0 {
+		name, rest = name[:end], name[end:]
+	}
 	for _, candidate := range a.slashCommands {
-		if name == candidate {
-			return name, rest, true
+		if name == candidate.Name {
+			if strings.TrimSpace(rest) == "" {
+				rest = ""
+			}
+			return candidate.Info, rest, true
 		}
 	}
-	return "", content, false
+	return nil, content, false
 }

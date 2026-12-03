@@ -20,6 +20,7 @@ import { antigravityMcpRequest, antigravityMcpResult } from './mcp'
 import { antigravityQuestionRequest, antigravityQuestionResult } from './question'
 import { antigravityReadImages, antigravityReadRequest, antigravityReadResult } from './read'
 import { antigravityFinishReport } from './report'
+import { antigravityPostMessageRequest, antigravityRunsSwarm, antigravitySwarmRequest, antigravitySwarmResult } from './swarm'
 import { antigravityGenericResult, antigravityStepDeclined, antigravityStepFailed, antigravityStepOpen, antigravityToolName } from './toolCommon'
 import { antigravityWebSearchRequest, antigravityWebSearchResult } from './webSearch'
 import { antigravityWorkflowRequest, antigravityWorkflowResult } from './workflow'
@@ -101,7 +102,9 @@ export const ANTIGRAVITY_TOOL_REQUEST_OVERRIDES: ToolRequestOverrides<Antigravit
   agent: (_args, facts): ToolRequestByKind['agent'] => {
     const request = antigravityRunsWorkflow(facts.step)
       ? antigravityWorkflowRequest(facts.step)
-      : antigravityAgentRequest(facts.step)
+      : antigravityRunsSwarm(facts.step)
+        ? antigravitySwarmRequest(facts.step)
+        : antigravityAgentRequest(facts.step)
     return {
       ...request,
       ...(facts.registryKey
@@ -112,14 +115,19 @@ export const ANTIGRAVITY_TOOL_REQUEST_OVERRIDES: ToolRequestOverrides<Antigravit
     }
   },
   mcp: (_args, facts): ToolRequestByKind['mcp'] => antigravityMcpRequest(facts.step),
-  message: (args): ToolRequestByKind['message'] => ({
-    ...(pickString(args, 'Recipient')
-      ? {
-          to: pickString(args, 'Recipient'),
-        }
-      : {}),
-    text: pickString(args, 'Message'),
-  }),
+  message: (args, facts): ToolRequestByKind['message'] => {
+    // A swarm member posts to the board of its swarm; a subagent's parent sends to one cascade.
+    if (antigravityToolName(facts.step) === ANTIGRAVITY_TOOL.PostMessage)
+      return antigravityPostMessageRequest(args)
+    return {
+      ...(pickString(args, 'Recipient')
+        ? {
+            to: pickString(args, 'Recipient'),
+          }
+        : {}),
+      text: pickString(args, 'Message'),
+    }
+  },
   question: (_args, facts): ToolRequestByKind['question'] => antigravityQuestionRequest(facts.step),
   web_search: (_args, facts): ToolRequestByKind['web_search'] => antigravityWebSearchRequest(facts.step),
 }
@@ -132,11 +140,12 @@ function antigravityRunsWorkflow(step: AntigravityStep): boolean {
 /**
  * The agents that a finished launch that did not fail started.
  *
- * `invoke_subagent` states them in its own payload. A `run_workflow` step with agent cards never reaches here (the
- * `agent` reader reads its cards in every outcome), so a workflow step here states no agent and keeps its native text.
+ * `invoke_subagent` states them in its own payload. A `run_workflow` or `swarm` step with agent cards never reaches
+ * here (the `agent` reader reads its cards in every outcome), so such a step here states no agent and keeps its native
+ * text, as a swarm `title` or `status` does.
  */
 function antigravityLaunchResult(facts: AntigravityToolFacts, request: ToolRequestByKind['agent']): ToolResultByKind['agent'] | UnparsedToolResult {
-  if (antigravityRunsWorkflow(facts.step)) {
+  if (antigravityRunsWorkflow(facts.step) || antigravityRunsSwarm(facts.step)) {
     return facts.text
       ? unparsedResult(facts.text)
       : { agents: [] }
@@ -291,16 +300,23 @@ export const ANTIGRAVITY_TOOL_READERS: ToolCallSpecReaderTable<AntigravityToolFa
     const request = requestFor('agent', facts)
     // A finished workflow lists the agents that it launched in every outcome, beside its own text, so each agent stays
     // reachable from the transcript. A killed workflow ends canceled with its cards and no log, and a failed one keeps
-    // its failure text. The step's lifecycle states how the call ended.
-    const workflow = facts.answered && antigravityRunsWorkflow(facts.step)
-      ? antigravityWorkflowResult(facts.step, facts.text)
-      : undefined
-    if (workflow) {
+    // its failure text. A finished swarm add or kill lists its workers the same way. The step's lifecycle states how
+    // the call ended.
+    const launched = !facts.answered
+      ? undefined
+      : antigravityRunsWorkflow(facts.step)
+        ? antigravityWorkflowResult(facts.step, facts.text)
+        : antigravityRunsSwarm(facts.step)
+          ? antigravitySwarmResult(facts.step, facts.failed
+              ? facts.text
+              : '')
+          : undefined
+    if (launched) {
       return {
         kind: 'agent',
         request,
         title: request.description,
-        result: workflow,
+        result: launched,
       }
     }
     const initial = early('agent', facts, request)

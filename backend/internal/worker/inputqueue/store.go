@@ -351,9 +351,9 @@ func (s *Store) now() time.Time {
 // input from an agent tab then follows the rules of provenance:
 //
 //   - A user message becomes an agent message that keeps its sender, so the
-//     recipient reads it under the sender's name and never as the operator's
-//     instruction. It is not reclassified on an edit, because nobody edits it
-//     (see BeginEdit).
+//     transcript and the queue state the agent that wrote it. The recipient
+//     reads its text as the sender wrote it. It is not reclassified on an
+//     edit, because nobody edits it (see BeginEdit).
 //   - A clear or a compaction carries no words of the sender, so it keeps its
 //     kind and drops the sender. Its text must be the command itself: the
 //     Worker sends that text to a provider that cannot compact natively, and
@@ -465,8 +465,8 @@ func ValidateContent(kind leapmuxv1.AgentInputKind, text string, attachments []A
 }
 
 // steerableInputKind selects the kinds that the model can take inside a running
-// turn. An agent message is one: a steer changes when the recipient reads it,
-// and the header that identifies its sender reaches the provider either way.
+// turn. An agent message is one: a steer changes only when the recipient reads
+// it, and the transcript states its sender either way.
 func steerableInputKind(kind leapmuxv1.AgentInputKind) bool {
 	return messageKind(kind) || IsAutoRetryKind(kind) || controlReplyKind(kind)
 }
@@ -3351,10 +3351,10 @@ func getItemWithEphemeral(ctx context.Context, tx db.DBTX, agentID, inputID stri
 	var scheduled sqltime.SQLiteNullTime
 	var sender storedSender
 	err := tx.QueryRowContext(ctx, `
-		SELECT id, agent_id, kind, sender_tab_id, sender_provider, sender_title, text, target_mode, prepare_context, reclassify_on_edit, order_index,
+		SELECT id, agent_id, kind, sender_tab_id, sender_provider, text, target_mode, prepare_context, reclassify_on_edit, order_index,
 			scheduled_at, source_payload, idempotency_key, state, error, version, created_at, updated_at
 		FROM agent_input_queue_items WHERE agent_id = ? AND id = ?`, agentID, inputID).Scan(
-		&item.ID, &item.AgentID, &kind, &sender.tabID, &sender.provider, &sender.title, &item.Text, &item.TargetMode, &item.PrepareContext, &item.ReclassifyOnEdit, &item.Order,
+		&item.ID, &item.AgentID, &kind, &sender.tabID, &sender.provider, &item.Text, &item.TargetMode, &item.PrepareContext, &item.ReclassifyOnEdit, &item.Order,
 		&scheduled, &item.SourcePayload, &item.idempotencyKey, &state, &item.Error,
 		&version, &item.CreatedAt, &item.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -3518,7 +3518,7 @@ func snapshotTxWithState(ctx context.Context, tx db.DBTX, agentID string, now ti
 		snapshot.BypassBackgroundWorkInputID = ephem.bypassBackgroundWorkInputID
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, kind, sender_tab_id, sender_provider, sender_title,
+		SELECT id, kind, sender_tab_id, sender_provider,
 			CASE WHEN length(text) > ? THEN substr(text, 1, ?) || '…' ELSE text END,
 			target_mode, prepare_context, reclassify_on_edit, order_index, scheduled_at, state, error, version, created_at, updated_at
 		FROM agent_input_queue_items WHERE agent_id = ? ORDER BY order_index`,
@@ -3534,7 +3534,7 @@ func snapshotTxWithState(ctx context.Context, tx db.DBTX, agentID string, now ti
 		var scheduled sqltime.SQLiteNullTime
 		var sender storedSender
 		item.AgentID = agentID
-		if err := rows.Scan(&item.ID, &kind, &sender.tabID, &sender.provider, &sender.title, &item.TextPreview, &item.TargetMode, &item.PrepareContext, &item.ReclassifyOnEdit, &item.Order, &scheduled, &state, &item.Error, &version, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &kind, &sender.tabID, &sender.provider, &item.TextPreview, &item.TargetMode, &item.PrepareContext, &item.ReclassifyOnEdit, &item.Order, &scheduled, &state, &item.Error, &version, &item.CreatedAt, &item.UpdatedAt); err != nil {
 			_ = rows.Close()
 			return Snapshot{}, err
 		}
@@ -3838,9 +3838,9 @@ func insertQueuedItem(ctx context.Context, tx *sql.Tx, input NewItem, idempotenc
 	sender := newStoredSender(input.Sender)
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO agent_input_queue_items
-		(id, agent_id, order_index, kind, sender_tab_id, sender_provider, sender_title, text, target_mode, prepare_context, reclassify_on_edit, scheduled_at, source_payload, idempotency_key, state, version, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-		input.ID, input.AgentID, orderIndex, input.Kind, sender.tabID, sender.provider, sender.title, input.Text, input.TargetMode, input.PrepareContext, input.ReclassifyOnEdit,
+		(id, agent_id, order_index, kind, sender_tab_id, sender_provider, text, target_mode, prepare_context, reclassify_on_edit, scheduled_at, source_payload, idempotency_key, state, version, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+		input.ID, input.AgentID, orderIndex, input.Kind, sender.tabID, sender.provider, input.Text, input.TargetMode, input.PrepareContext, input.ReclassifyOnEdit,
 		sqltime.NewSQLiteNullTime(input.ScheduledAt), ptrconv.OrEmpty(input.SourcePayload), idempotencyKey,
 		leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED, created, created); err != nil {
 		return normalizeConstraintError(err)
@@ -3848,13 +3848,11 @@ func insertQueuedItem(ctx context.Context, tx *sql.Tx, input NewItem, idempotenc
 	return nil
 }
 
-// storedSender is the sender of an input as its three columns hold it: an
-// empty tab id, a NULL provider and an empty title state that no agent sent
-// the input.
+// storedSender is the sender of an input as its two columns hold it: an empty
+// tab id and a NULL provider state that no agent sent the input.
 type storedSender struct {
 	tabID    string
 	provider sql.Null[leapmuxv1.AgentProvider]
-	title    string
 }
 
 func newStoredSender(sender *AgentSender) storedSender {
@@ -3864,17 +3862,16 @@ func newStoredSender(sender *AgentSender) storedSender {
 	return storedSender{
 		tabID:    sender.TabID,
 		provider: sql.Null[leapmuxv1.AgentProvider]{V: sender.Provider, Valid: true},
-		title:    sender.Title,
 	}
 }
 
 // value returns the sender that the columns hold, or nil for none. The schema
-// ties the columns, so a row never holds a provider or a title without a tab.
+// ties the columns, so a row never holds a provider without a tab.
 func (s storedSender) value() *AgentSender {
 	if s.tabID == "" {
 		return nil
 	}
-	return &AgentSender{TabID: s.tabID, Provider: s.provider.V, Title: s.title}
+	return &AgentSender{TabID: s.tabID, Provider: s.provider.V}
 }
 
 // transcriptContent stores the original input text and independent optional fields.

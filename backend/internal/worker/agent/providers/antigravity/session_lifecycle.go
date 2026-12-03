@@ -3,6 +3,7 @@ package antigravity
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -127,18 +128,21 @@ func (a *Agent) reopenChildLocked(state *cascadeState, completed chan struct{}) 
 }
 
 func (a *Agent) sendToState(state *cascadeState, content string, attachments []*leapmuxv1.Attachment, delivery cascadeInputDelivery, allowSlash bool) (agent.NativeInputReceipt, error) {
-	command := ""
+	var command json.RawMessage
 	a.Mu.Lock()
 	if allowSlash {
-		if name, rest, matched := a.slashCommand(content); matched {
-			command, content = name, rest
+		if info, rest, matched := a.slashCommand(content); matched {
+			command, content = info, rest
 		}
 	}
 	a.Mu.Unlock()
 	return a.sendToStateCommand(state, content, attachments, delivery, command)
 }
 
-func (a *Agent) sendToStateCommand(state *cascadeState, content string, attachments []*leapmuxv1.Attachment, delivery cascadeInputDelivery, command string) (agent.NativeInputReceipt, error) {
+// sendToStateCommand sends a message to the cascade. command is the info
+// object of the slash command that the message runs, or nil for none. A
+// message that runs a command gets no input receipt.
+func (a *Agent) sendToStateCommand(state *cascadeState, content string, attachments []*leapmuxv1.Attachment, delivery cascadeInputDelivery, command json.RawMessage) (agent.NativeInputReceipt, error) {
 	a.Mu.Lock()
 	if a.StoppedLocked() {
 		a.Mu.Unlock()
@@ -191,7 +195,7 @@ func (a *Agent) sendToStateCommand(state *cascadeState, content string, attachme
 	}
 	request := map[string]any{"cascadeId": state.id, "items": items, "media": media, "cascadeConfig": config, "tags": []string{antigravityQueueInputTag}}
 	receipt := agent.NativeInputReceipt{}
-	if command == "" {
+	if len(command) == 0 {
 		receipt = agent.NativeInputReceipt{SessionID: state.id, InputID: id.Generate()}
 		if state.inputReplies == nil {
 			state.inputReplies = make(map[string]*inputReply)
@@ -240,8 +244,9 @@ func (a *Agent) CompactContext() error {
 		a.Mu.Unlock()
 		return agent.ErrAgentBusy
 	}
+	command := a.slashCommandInfoLocked(antigravityCompactCommand)
 	a.Mu.Unlock()
-	_, err := a.sendToStateCommand(root, "", nil, deliverPrompt, antigravityCompactCommand)
+	_, err := a.sendToStateCommand(root, "", nil, deliverPrompt, command)
 	return err
 }
 

@@ -356,7 +356,7 @@ func TestAntigravityMessageToAStreamedChildKeepsItsStream(t *testing.T) {
 	a, _ := testAgent(t)
 	a.streamCancel()
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
-		workflowStep(contracts.AntigravityStepStatusRunning, "workflow-call", "Verify", workflowAgentCard{ConversationID: "workflow-agent", Title: "Verify G01"}),
+		workflowStep(contracts.AntigravityStepStatusRunning, "workflow-call", "Verify", agentCard{ConversationID: "workflow-agent", Title: "Verify G01"}),
 	}))
 	a.Mu.Lock()
 	child := a.cascades["workflow-agent"]
@@ -387,7 +387,7 @@ func TestAntigravityParentMessageReopensARetiredChild(t *testing.T) {
 	assert.Equal(t, 0, receiveTestValue(t, server.attached))
 	receiveTestValue(t, child.connected)
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
-		workflowStep(contracts.AntigravityStepStatusDone, "workflow-call", "Verify", workflowAgentCard{ConversationID: "workflow-agent", Title: "Verify G01"}),
+		workflowStep(contracts.AntigravityStepStatusDone, "workflow-call", "Verify", agentCard{ConversationID: "workflow-agent", Title: "Verify G01"}),
 	}))
 	a.Mu.Lock()
 	done := child.streamDone

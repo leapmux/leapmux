@@ -178,6 +178,28 @@ const ANTIGRAVITY_FIXTURES = {
       },
     },
   }),
+  // The shape of an actual finished swarm add: the worker's card beside the brief.
+  [ANTIGRAVITY_TOOL.Swarm]: done(ANTIGRAVITY_TOOL.Swarm, { action: 'add', name: 'prober', brief: 'Own src/parser.rs.' }, {
+    generic: {
+      result: {
+        result: 'Created At: 2026-12-03T20:07:27+09:00\nCompleted At: 2026-12-03T20:07:27+09:00\n{"status":"added","name":"prober","model":"gemini-3.8-flash-high","conversation_id":"swarm-worker-cascade"}',
+        stepRenderInfo: {
+          titlePrefix: 'Spawned',
+          titleParts: [
+            { text: 'worker @prober' },
+          ],
+          contentBlocks: [
+            {
+              agent: { conversationId: 'swarm-worker-cascade', title: 'prober', subtitle: 'gemini-3.8-flash-high' },
+            },
+            { markdown: '> Own src/parser.rs.' },
+          ],
+        },
+      },
+    },
+  }),
+  [ANTIGRAVITY_TOOL.PostMessage]: done(ANTIGRAVITY_TOOL.PostMessage, { text: '@coordinator [done]', channel: 'parser' }, generic('{"status":"posted","seq":2}')),
+  [ANTIGRAVITY_TOOL.SwarmWait]: done(ANTIGRAVITY_TOOL.SwarmWait, { since: 3, mentions_only: true }, generic('{"status":"woke","latest":4}')),
   // A workflow agent ends with this step. Its output repeats the arguments, which the report already shows.
   [ANTIGRAVITY_TOOL.Finish]: done(ANTIGRAVITY_TOOL.Finish, { result: 'No defect found.' }, {
     finish: {
@@ -228,6 +250,9 @@ export const ANTIGRAVITY_TOOL_RESULTS: ToolResultCheck = {
     failed('question', ANTIGRAVITY_TOOL.AskQuestion),
     failed('mcp', ANTIGRAVITY_TOOL.CallMcpTool),
     failed('report', ANTIGRAVITY_TOOL.Finish),
+    failed('agent', ANTIGRAVITY_TOOL.Swarm),
+    failed('message', ANTIGRAVITY_TOOL.PostMessage),
+    failed('wait', ANTIGRAVITY_TOOL.SwarmWait),
   ],
   noFailure: {},
   noResult: {},
@@ -238,6 +263,8 @@ export const ANTIGRAVITY_TOOL_RESULTS: ToolResultCheck = {
     [ANTIGRAVITY_TOOL.Schedule]: 'The schedule result is native text.',
     [ANTIGRAVITY_TOOL.AskQuestion]: 'The native answer is text rather than a neutral answer list.',
     [ANTIGRAVITY_TOOL.DefineSubagent]: 'The definition result is native text rather than a child execution.',
+    [ANTIGRAVITY_TOOL.PostMessage]: 'The post result is native JSON text.',
+    [ANTIGRAVITY_TOOL.SwarmWait]: 'The wait result is native JSON text.',
   },
 }
 

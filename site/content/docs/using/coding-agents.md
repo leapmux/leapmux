@@ -102,7 +102,7 @@ With an **empty composer** while a turn runs, pressing `⌘Enter` / `Ctrl+Enter`
 
 ### Messages from other agents
 
-When another agent sends a message via `leapmux agent send`, the Worker derives sender identity from the calling tab's credentials. The recipient sees a header identifying the sending agent and provider (stating the message is not from the operator), and the transcript and queue display the sender's icon and tab title. **Edit** is disabled on agent-sent queue rows, while reordering, deletion, and steering work normally.
+When another agent sends a message via `leapmux agent send`, the Worker derives sender identity from the calling tab's credentials. The recipient reads the message exactly as the sender wrote it, so a slash command in it runs as a command, and the transcript and queue display the sender's icon and tab title beside it. **Edit** is disabled on agent-sent queue rows, while reordering, deletion, and steering work normally.
 
 ## Reading tool calls, goals, and subagents
 
