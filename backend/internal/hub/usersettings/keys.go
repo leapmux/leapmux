@@ -14,6 +14,7 @@ package usersettings
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 
@@ -125,10 +126,10 @@ func validateRange[T int64 | float64](subject, unit string, minValue, maxValue T
 		suffix = " " + unit
 	}
 	return func(v T) error {
-		if v < minValue || v > maxValue {
-			return fmt.Errorf("%s must be between %v and %v%s (got %v)", subject, minValue, maxValue, suffix, v)
+		if v >= minValue && v <= maxValue {
+			return nil
 		}
-		return nil
+		return fmt.Errorf("%s must be between %v and %v%s (got %v)", subject, minValue, maxValue, suffix, v)
 	}
 }
 
@@ -145,6 +146,17 @@ func validateEnum(allowed []settings.EnumValue) func(string) error {
 		}
 		return fmt.Errorf("must be one of %s (got %q)", strings.Join(names, ", "), echoLimit(v))
 	}
+}
+
+func validateTerminalFontSize(size float64) error {
+	if err := validateRange[float64]("terminal font size", "px", contracts.SettingTerminalFontSizeMin, contracts.SettingTerminalFontSizeMax)(size); err != nil {
+		return err
+	}
+	scale := math.Pow10(contracts.SettingTerminalFontSizeDecimalPlaces)
+	if math.Round(size*scale)/scale != size {
+		return fmt.Errorf("terminal font size must use at most %d decimal places", contracts.SettingTerminalFontSizeDecimalPlaces)
+	}
+	return nil
 }
 
 // maxEchoedValue caps what a validation error may quote back.
@@ -594,6 +606,21 @@ var (
 			}},
 		})
 
+	KeyTerminalFontSize = settings.NewKey[float64](contracts.SettingKeyTerminalFontSize).
+				WithDefault(contracts.SettingTerminalFontSizeDefault).
+				WithValidate(validateTerminalFontSize).
+				WithUI(settings.UIMeta{
+			Category: "terminal",
+			Title:    "Terminal font size",
+			Summary:  "text size in terminal tabs and the Quake terminal",
+			Fields: []settings.Field{{
+				Name: "", Kind: settings.FieldFloat, Unit: "px",
+				MinF:  ptrconv.Ptr[float64](contracts.SettingTerminalFontSizeMin),
+				MaxF:  ptrconv.Ptr[float64](contracts.SettingTerminalFontSizeMax),
+				StepF: ptrconv.Ptr(1 / math.Pow10(contracts.SettingTerminalFontSizeDecimalPlaces)),
+			}},
+		})
+
 	// --- Quake terminal ---
 	//
 	// The quake panel is the shell that slides over the centre area for one
@@ -770,6 +797,7 @@ func descriptors() []settings.Descriptor {
 		KeyDiffView,
 		KeyTurnEndSound,
 		KeyTurnEndSoundVolume,
+		KeyTerminalFontSize,
 		KeyQuakeOrientation,
 		KeyQuakeSizePercent,
 		KeyQuakeAnimationMs,

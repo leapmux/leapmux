@@ -11,11 +11,13 @@ import {
   SETTING_QUAKE_BACKGROUND_OPACITY_DEFAULT,
   SETTING_QUAKE_ORIENTATION_DEFAULT,
   SETTING_QUAKE_SIZE_PERCENT_DEFAULT,
+  SETTING_TERMINAL_FONT_SIZE_DEFAULT,
   SETTING_TURN_END_SOUND_DEFAULT,
   SETTING_TURN_END_SOUND_VOLUME_DEFAULT,
 } from '~/generated/contracts/user-settings'
 import { loadBrowserPrefs } from '~/lib/browserPreferences'
-import { accountStorageKey, deliverStorageChangeForTests, KEY_BROWSER_PREFS, KEY_DIRECTORY_SELECTOR_SHOW_HIDDEN, KEY_PREFERRED_EXTERNAL_APP, localStorageClearForTests, localStorageGet, localStorageRemove, localStorageSet, mirrorEntryForTests, resetStorageAccountForTests, setStorageAccountForTests, storageAccountFor, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
+import { accountStorageKey, deliverStorageChangeForTests, KEY_BROWSER_PREFS, KEY_DIRECTORY_SELECTOR_SHOW_HIDDEN, KEY_PREFERRED_EXTERNAL_APP, localStorageClearForTests, localStorageGet, localStorageRemove, localStorageSet, resetStorageAccountForTests, setStorageAccountForTests, storageAccountFor, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
+import { kvWriteEpoch } from '~/lib/browserStorageDb'
 import { buildFontFamily } from '~/lib/fontStack'
 import { applyTheme, DEFAULT_THEME_VALUE, themeStore } from '~/lib/themeStore'
 import { goldenAccountSchema } from '~/test-support/accountSchema'
@@ -444,6 +446,32 @@ describe('PreferencesContext — reload from API', () => {
 })
 
 describe('PreferencesContext — per-key account writes', () => {
+  it.each([false, true])('restores the confirmed value and customization after overlapping writes: %s', async (firstSucceeds) => {
+    const key = 'terminal_font_size'
+    const firstReply = deferred<{ value: ReturnType<typeof settingValue> }>()
+    const secondReply = deferred<{ value: ReturnType<typeof settingValue> }>()
+    updateUserSetting.mockReturnValueOnce(firstReply.promise).mockReturnValueOnce(secondReply.promise)
+    const size = captureContext().get().dual.terminalFontSize
+    const first = size.setAccount(14).catch((error: unknown) => error)
+    const second = size.setAccount(15)
+    if (firstSucceeds) {
+      firstReply.resolve({
+        value: settingValue(key, '14', true),
+      })
+    }
+    else {
+      firstReply.reject(new Error('First write refused'))
+    }
+    await first
+    const duringSecond = size.account()
+    secondReply.reject(new Error('Second write refused'))
+    await expect(second).rejects.toThrow('Second write refused')
+
+    expect(duringSecond).toBe(15)
+    expect(size.account()).toBe(firstSucceeds ? 14 : 13)
+    expect(size.customized()).toBe(firstSucceeds)
+  })
+
   it('writes the partial as JSON and applies the server effective value on success', async () => {
     updateUserSetting.mockResolvedValue({
       value: settingValue('turn_end_sound', '"none"', true),
@@ -943,8 +971,7 @@ describe('PreferencesContext — superseded account write replies', () => {
     expect(ctx.get().dual.turnEndSound.account()).toBe('ding-dong')
 
     first.reject(new Error('network down'))
-    // The failure travels on, marked as superseded: `newest` is what skips the rollback.
-    await expect(stale).rejects.toMatchObject({ message: 'network down', newest: false })
+    await expect(stale).rejects.toThrow('network down')
     // The value the rollback would restore is the built-in default, captured
     // before the FIRST write and already replaced by a write the user made
     // since.
@@ -1045,6 +1072,10 @@ describe('PreferencesContext — parses exactly what the hub declares', () => {
    * Reset.
    */
   const numericReaders: Record<string, { read: (p: Prefs) => unknown, fallback: number }> = {
+    terminal_font_size: {
+      read: p => p.dual.terminalFontSize.account(),
+      fallback: SETTING_TERMINAL_FONT_SIZE_DEFAULT,
+    },
     turn_end_sound_volume: {
       read: p => p.dual.turnEndSoundVolume.account(),
       fallback: SETTING_TURN_END_SOUND_VOLUME_DEFAULT,
@@ -1207,6 +1238,79 @@ describe('PreferencesContext — parses exactly what the hub declares', () => {
   it('hydrates a declared terminal renderer', () => {
     localStorageSet(KEY_BROWSER_PREFS, { terminalRenderer: 'canvas' })
     expect(captureContext().get().terminalRenderer()).toBe('canvas')
+  })
+})
+
+describe('PreferencesContext — terminalFontSize', () => {
+  it('keeps a device size of 13 px until the user restores the account default', async () => {
+    localStorageSet(KEY_BROWSER_PREFS, { terminalRenderer: 'canvas' })
+    listUserSettings.mockResolvedValue({
+      descriptors: [],
+      values: [
+        settingValue('terminal_font_size', '15.26', true),
+      ],
+    })
+    const prefs = captureContext().get()
+    const size = prefs.dual.terminalFontSize
+    await waitFor(() => expect(prefs.terminalFontSize()).toBe(15.26))
+
+    size.setBrowser(13.07)
+    expect(prefs.terminalFontSize()).toBe(13.07)
+    expect(loadBrowserPrefs()).toEqual({ terminalRenderer: 'canvas', terminalFontSize: 13.07 })
+
+    size.setBrowser(13)
+    expect(prefs.terminalFontSize()).toBe(13)
+    expect(loadBrowserPrefs()).toEqual({ terminalRenderer: 'canvas', terminalFontSize: 13 })
+
+    size.setBrowser(null)
+    expect(prefs.terminalFontSize()).toBe(15.26)
+    expect(loadBrowserPrefs()).toEqual({ terminalRenderer: 'canvas' })
+    expect(updateUserSetting).not.toHaveBeenCalled()
+  })
+
+  it.each([6, 100, 14.01])('hydrates a stored size of %s px', (size) => {
+    localStorageSet(KEY_BROWSER_PREFS, { terminalFontSize: size })
+    expect(captureContext().get().terminalFontSize()).toBe(size)
+  })
+
+  it('uses the saved account size when the stored device override has too many decimal places', async () => {
+    localStorageSet(KEY_BROWSER_PREFS, { terminalFontSize: 16.125 })
+    listUserSettings.mockResolvedValue({
+      descriptors: [],
+      values: [
+        settingValue('terminal_font_size', '18.25', true),
+      ],
+    })
+    const prefs = captureContext().get()
+    await waitFor(() => expect(prefs.terminalFontSize()).toBe(18.25))
+    expect(prefs.dual.terminalFontSize.browser()).toBeNull()
+  })
+
+  const rangeError = 'Enter a size from 6 to 100 px.'
+  it.each([
+    [0, rangeError],
+    [-1, rangeError],
+    [5.99, rangeError],
+    [100.01, rangeError],
+    [1e6, rangeError],
+    [Infinity, rangeError],
+    [NaN, rangeError],
+    [13.005, 'Use at most 2 decimal places.'],
+  ] as const)('rejects a size of %s px in either scope', async (size, message) => {
+    const prefs = captureContext().get()
+    const fontSize = prefs.dual.terminalFontSize
+    fontSize.setBrowser(14.25)
+    expect(() => fontSize.setBrowser(size)).toThrow(message)
+    await expect(fontSize.setAccount(size)).rejects.toThrow(message)
+    expect(prefs.terminalFontSize()).toBe(14.25)
+    expect(loadBrowserPrefs().terminalFontSize).toBe(14.25)
+    expect(fontSize.account()).toBe(13)
+    expect(updateUserSetting).not.toHaveBeenCalled()
+  })
+
+  it.each([0, -1, 100.01, 13.005, '13.25', null])('uses 13 px when the stored size is %s', (size) => {
+    localStorageSet(KEY_BROWSER_PREFS, { terminalFontSize: size })
+    expect(captureContext().get().terminalFontSize()).toBe(13)
   })
 })
 
@@ -1562,6 +1666,50 @@ describe('PreferencesContext — per-key request ordering', () => {
 // write between them carry identical per-key write stamps: those stamps
 // cannot separate them, and both replies applied in arrival order.
 describe('PreferencesContext — superseded reloads', () => {
+  it.each([false, true])('keeps the confirmed size when an older reload arrives after a reset: %s', async (reset) => {
+    const key = 'terminal_font_size'
+    const before = reset ? 14.25 : 13
+    const after = reset ? 13 : 14.25
+    listUserSettings.mockResolvedValue({
+      descriptors: [],
+      values: [
+        settingValue(key, String(before), reset),
+      ],
+    })
+    const ctx = captureContext().get()
+    await ctx.reload()
+
+    const mutation = deferred<{ value: ReturnType<typeof settingValue> }>()
+    if (reset)
+      resetUserSetting.mockReturnValueOnce(mutation.promise)
+    else
+      updateUserSetting.mockReturnValueOnce(mutation.promise)
+    const size = ctx.dual.terminalFontSize
+    const write = reset
+      ? size.reset()
+      : size.setAccount(after)
+    const stale = deferred<{ descriptors: never[], values: unknown[] }>()
+    listUserSettings.mockReturnValueOnce(stale.promise)
+    const reload = ctx.reload()
+
+    mutation.resolve({
+      value: settingValue(key, String(after), !reset),
+    })
+    await write
+    stale.resolve({
+      descriptors: [],
+      values: [
+        settingValue(key, String(before), reset),
+        settingValue('turn_end_sound', '"none"'),
+      ],
+    })
+    await reload
+
+    expect(size.account()).toBe(after)
+    expect(size.customized()).toBe(!reset)
+    expect(ctx.dual.turnEndSound.account()).toBe('none')
+  })
+
   it('drops a stale reload reply over the newer one', async () => {
     const stale = deferred<{ descriptors: never[], values: unknown[] }>()
     listUserSettings.mockReturnValueOnce(stale.promise)
@@ -1578,7 +1726,7 @@ describe('PreferencesContext — superseded reloads', () => {
     stale.resolve({
       descriptors: [],
       values: [
-        settingValue('turn_end_sound', '"none"'),
+        settingValue('turn_end_sound', '"ding-dong"'),
       ],
     })
     await flushMicrotasks()
@@ -1641,6 +1789,17 @@ describe('PreferencesContext — cross-tab sync', () => {
       ? null
       : new Set([key]))
   }
+
+  it('syncs a terminal font size change and reset from another tab', () => {
+    const prefs = captureContext().get()
+    localStorageSet(KEY_BROWSER_PREFS, { terminalFontSize: 16.75 })
+    announceWrite()
+    expect(prefs.terminalFontSize()).toBe(16.75)
+
+    localStorageSet(KEY_BROWSER_PREFS, {})
+    announceWrite()
+    expect(prefs.terminalFontSize()).toBe(13)
+  })
 
   it('re-reads the stored value when another tab rewrites the prefs document', async () => {
     const ctx = captureContext()
@@ -1722,19 +1881,11 @@ describe('PreferencesContext — cross-tab sync', () => {
       theme: { name: 'github', mode: 'light' },
     })
 
-    // The MIRROR ENTRY's identity, not a `Storage.prototype.setItem` spy. The
-    // document lives in IndexedDB now, so no write on this path calls `setItem`
-    // whether the bug is present or not, and that spy would pass for the wrong
-    // reason. `localStorageSet` replaces the mirror entry with a fresh object
-    // on every write, so the same object afterwards proves no write happened.
-    const stored = storedKeyFor(KEY_BROWSER_PREFS)!
-    const before = mirrorEntryForTests(stored)
-    expect(before).toBeDefined()
-
+    const before = kvWriteEpoch()
     announceWrite()
 
     expect(ctx.get().theme()).toEqual({ name: 'github', mode: 'light' })
-    expect(mirrorEntryForTests(stored)).toBe(before)
+    expect(kvWriteEpoch()).toBe(before)
   })
 
   // EVERY device-tier signal follows, not only the ones that have an account
@@ -1837,6 +1988,7 @@ describe('PreferencesContext — the device tier follows the account', () => {
       diffView: 'split',
       enterKeyMode: 'enter-sends',
       terminalRenderer: 'canvas',
+      terminalFontSize: 16.75,
       showHiddenMessages: true,
     })
     localStorageSet(KEY_PREFERRED_EXTERNAL_APP, 'vscode')
@@ -1849,6 +2001,7 @@ describe('PreferencesContext — the device tier follows the account', () => {
     expect(ctx.get().diffView()).toBe('split')
     expect(ctx.get().enterKeyMode()).toBe('enter-sends')
     expect(ctx.get().terminalRenderer()).toBe('canvas')
+    expect(ctx.get().terminalFontSize()).toBe(16.75)
     expect(ctx.get().showHiddenMessages()).toBe(true)
     expect(ctx.get().preferredExternalAppId()).toBe('vscode')
     expect(ctx.get().directoryPickerShowHidden()).toBe(false)
@@ -1865,6 +2018,7 @@ describe('PreferencesContext — the device tier follows the account', () => {
       diffView: 'split',
       enterKeyMode: 'enter-sends',
       terminalRenderer: 'canvas',
+      terminalFontSize: 16.75,
       showHiddenMessages: true,
     })
     localStorageSet(KEY_PREFERRED_EXTERNAL_APP, 'vscode')
@@ -1885,6 +2039,7 @@ describe('PreferencesContext — the device tier follows the account', () => {
     expect(ctx.get().diffView()).toBe('unified')
     expect(ctx.get().enterKeyMode()).toBe('cmd-enter-sends')
     expect(ctx.get().terminalRenderer()).toBe('auto')
+    expect(ctx.get().terminalFontSize()).toBe(13)
     expect(ctx.get().showHiddenMessages()).toBe(false)
     expect(ctx.get().preferredExternalAppId()).toBeUndefined()
     expect(ctx.get().directoryPickerShowHidden()).toBe(true)

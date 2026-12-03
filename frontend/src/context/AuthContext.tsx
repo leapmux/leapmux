@@ -526,7 +526,7 @@ export const AuthProvider: ParentComponent = (props) => {
         channelManager.closeAll()
     }
     if (next && account)
-      setStorageAccount(account)
+      setStorageAccount(account, { newSession: advanceScope })
     if (!next && outgoingAccount) {
       for (const listener of [...accountEndListeners]) {
         try {
@@ -1174,8 +1174,12 @@ export const AuthProvider: ParentComponent = (props) => {
   )
 }
 
+export function useOptionalAuth(): AuthState | undefined {
+  return useContext(AuthContext)
+}
+
 export function useAuth(): AuthState {
-  const ctx = useContext(AuthContext)
+  const ctx = useOptionalAuth()
   if (!ctx) {
     throw new Error('useAuth must be used within AuthProvider')
   }

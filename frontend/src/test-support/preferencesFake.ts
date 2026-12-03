@@ -1,5 +1,6 @@
 import type { DualPreference } from '~/context/PreferencesContext'
 import { vi } from 'vitest'
+import { SETTING_KEY_TERMINAL_FONT_SIZE, SETTING_TERMINAL_FONT_SIZE_DEFAULT } from '~/generated/contracts/user-settings'
 
 /**
  * A dual-tier preference double: every writer is a spy, both readers
@@ -40,6 +41,7 @@ export function makeFakePrefs() {
       diffView: fakeDual('diff_view', 'unified'),
       turnEndSound: fakeDual('turn_end_sound', 'ding-dong'),
       turnEndSoundVolume: fakeDual('turn_end_sound_volume', 100),
+      terminalFontSize: fakeDual(SETTING_KEY_TERMINAL_FONT_SIZE, SETTING_TERMINAL_FONT_SIZE_DEFAULT),
       quakeOrientation: fakeDual('quake_orientation', 'top'),
       quakeSizePercent: fakeDual('quake_size_percent', 65),
       quakeAnimationMs: fakeDual('quake_animation_ms', 200),

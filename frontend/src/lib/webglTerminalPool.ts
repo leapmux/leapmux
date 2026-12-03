@@ -262,10 +262,9 @@ export function createWebglTerminalPool(deps: WebglTerminalPoolDeps): WebglTermi
     const myEpoch = slot.epoch
     void (async () => {
       try {
-        // Wait until fonts have loaded before building the atlas, so the WebGL
-        // renderer never caches fallback glyphs. Re-read `fontsReady` after
-        // each await: a font-family swap replaces it mid-wait and we must
-        // rasterize with the family that will actually be shown.
+        // Wait for the current family's initial load attempts before building
+        // the atlas. A background retry clears any cached fallback glyphs.
+        // Re-read `fontsReady` after each await in case the family changed.
         let ready = instance.fontsReady
         await ready
         while (instance.fontsReady !== ready) {

@@ -1,7 +1,7 @@
 import type { Component } from 'solid-js'
 import type { SettingBinding, SettingControl, SettingDescriptor } from './types'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
-import { createMemo, createSignal, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, on, Show } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
@@ -22,11 +22,7 @@ import * as styles from './SettingRow.css'
 export interface SettingRowProps {
   descriptor: SettingDescriptor
   binding: SettingBinding
-  /**
-   * Inline write error from the owning store/user settings surface, when the
-   * row's provider records one (the preferences context surfaces its own via
-   * `lastSettingError`).
-   */
+  /** Inline write error supplied by the parent. */
   error?: string | null
 }
 
@@ -97,10 +93,11 @@ export function formatEffectiveValue(control: SettingControl, value: unknown): s
 export const SettingRow: Component<SettingRowProps> = (props) => {
   const d = () => props.descriptor
   const [menuOpen, setMenuOpen] = createSignal(false)
-  // A failed write through this row, rendered inline. The owning surface
-  // records its own copy (the context's lastSettingError or the store's
-  // writeError); this is the row-local view so a failure is never silent.
-  const [writeError, setWriteError] = createSignal<string | null>(null)
+  // Inline error from a write or reset initiated by this row.
+  const [writeError, setWriteError] = createSignal<{ message: string, numericDraft: boolean }>()
+  const [discardRevision, setDiscardRevision] = createSignal(0)
+  const errorId = createUniqueId()
+  const currentError = () => writeError()?.message ?? props.error
   let chipRef: HTMLButtonElement | undefined
 
   /** Defers the `custom` editor below; see the `custom` case of `control`. */
@@ -149,40 +146,48 @@ export const SettingRow: Component<SettingRowProps> = (props) => {
    * single counter and either supersedes the other.
    */
   const writeSeq = createKeyedSeq()
-  const reportFailure = (seq: number, err: unknown) => {
+  const reportFailure = (seq: number, err: unknown, numericDraft = false) => {
     if (!writeSeq.isNewest(undefined, seq))
       return
-    setWriteError(err instanceof Error
+    const message = err instanceof Error
       ? err.message
-      : String(err))
+      : String(err)
+    setWriteError({ message, numericDraft })
   }
 
-  /**
-   * Write `v` through the binding, and REPORT the outcome: true when the
-   * binding accepted it, false when it refused.
-   *
-   * The promise never rejects. A control that holds the typed text in the
-   * DOM (the text input) must put the stored value back
-   * when a write is refused, and it can only know to do that from the
-   * return value — Solid assigns `value` only when the tracked expression
-   * CHANGES, and a refused write leaves `props.value` exactly as it was.
-   * Callers that have nothing to repair discard the promise.
-   */
-  const commit = (v: unknown): Promise<boolean> => {
+  const discardEdit = () => {
     const seq = writeSeq.next()
-    setWriteError(null)
-    return Promise.resolve(props.binding.set(v))
-      .then(() => true)
-      .catch((err: unknown) => {
-        reportFailure(seq, err)
-        return false
-      })
+    setWriteError(undefined)
+    setDiscardRevision(revision => revision + 1)
+    return seq
+  }
+  createEffect(on(() => props.binding.overridden?.(), () => {
+    discardEdit()
+  }, { defer: true }))
+
+  /** Report whether the binding accepted the write so the control can update its draft. */
+  const commit = async (v: unknown): Promise<boolean> => {
+    const seq = writeSeq.next()
+    const numericDraft = d().control.kind === 'number'
+    setWriteError(undefined)
+    try {
+      await props.binding.set(v)
+      return true
+    }
+    catch (err) {
+      reportFailure(seq, err, numericDraft)
+      return false
+    }
   }
 
-  const runReset = () => {
-    const seq = writeSeq.next()
-    setWriteError(null)
-    void Promise.resolve(props.binding.reset?.()).catch((err: unknown) => reportFailure(seq, err))
+  const runReset = async () => {
+    const seq = discardEdit()
+    try {
+      await props.binding.reset?.()
+    }
+    catch (err) {
+      reportFailure(seq, err)
+    }
   }
 
   const control = () => {
@@ -240,6 +245,11 @@ export const SettingRow: Component<SettingRowProps> = (props) => {
             value={typeof props.binding.value() === 'number'
               ? props.binding.value() as number
               : undefined}
+            {...(writeError()?.numericDraft
+              ? { errorDescriptionId: errorId }
+              : {})}
+            discardRevision={discardRevision()}
+            onDiscard={discardEdit}
             onChange={commit}
           />
         )
@@ -442,8 +452,8 @@ export const SettingRow: Component<SettingRowProps> = (props) => {
             </Show>
           </Show>
         </Show>
-        <Show when={props.error ?? writeError()}>
-          <span class={errorText} data-testid={`setting-error-${d().id}`}>{props.error ?? writeError()}</span>
+        <Show when={currentError()}>
+          {error => <span id={errorId} class={errorText} data-testid={`setting-error-${d().id}`}>{error()}</span>}
         </Show>
         <Show when={effectiveText() !== undefined}>
           <span class={styles.effectiveNote}>

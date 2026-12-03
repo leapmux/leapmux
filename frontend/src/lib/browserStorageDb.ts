@@ -148,6 +148,14 @@ export async function readKvRow(key: string): Promise<KvRow | undefined> {
   return readOrEmpty<KvRow | undefined>(db => db[TABLE].get(key), undefined)
 }
 
+/** Reject a read failure so a caller can distinguish it from a missing row. */
+export async function readKvRowStrict(key: string): Promise<KvRow | undefined> {
+  const db = await openKv()
+  if (db === null)
+    throw new Error('Browser storage is unavailable.')
+  return db[TABLE].get(key)
+}
+
 // ---------------------------------------------------------------------------
 // Strict transactions
 // ---------------------------------------------------------------------------
@@ -306,9 +314,18 @@ interface PendingCommon {
   readonly settles: Array<(ok: boolean) => void>
 }
 
+type KvTransform = (row: KvRow | undefined) => KvRow | undefined
+interface TransformResult { row: KvRow | undefined }
+
 type PendingOp
   = | (PendingCommon & { kind: 'put', row: KvRow, monotonic: boolean })
     | (PendingCommon & { kind: 'delete', key: string })
+    | (PendingCommon & {
+      kind: 'transform'
+      key: string
+      transforms: KvTransform[]
+      settleRow: (result: TransformResult | undefined, apply: KvTransform) => void
+    })
 
 let pending = new Map<string, PendingOp>()
 let flushScheduled = false
@@ -390,6 +407,44 @@ export function enqueueKvDelete(key: string, opts: KvWriteOptions): StorageWrite
 }
 
 /**
+ * Apply a change to the durable row in the write transaction. The mirror uses
+ * the same transform for optimistic reads. Callers must use transforms for
+ * every write to a key managed this way.
+ */
+export function enqueueKvTransform(
+  key: string,
+  apply: KvTransform,
+  opts: KvWriteOptions,
+  settleRow: (result: TransformResult | undefined, apply: KvTransform) => void,
+): StorageWrite {
+  return enqueue(key, (settles, superseded) => {
+    if (superseded !== undefined && superseded.kind !== 'transform')
+      throw new Error(`Mixed storage write strategies for ${key}`)
+    const transforms = superseded?.transforms ?? []
+    transforms.push(apply)
+    return {
+      kind: 'transform',
+      key,
+      transforms,
+      settleRow,
+      publish: opts.publish || superseded?.publish === true,
+      settles,
+    }
+  })
+}
+
+export function applyKvPendingTransforms(key: string, row: KvRow | undefined): KvRow | undefined {
+  for (const op of [
+    inFlightBatch?.get(key),
+    pending.get(key),
+  ]) {
+    if (op?.kind === 'transform')
+      row = op.transforms.reduce((current, apply) => apply(current), row)
+  }
+  return row
+}
+
+/**
  * What is queued for `key`, so a read issued before the flush sees it.
  *
  * The synchronous tier does not need this -- the gateway's mirror already
@@ -403,7 +458,7 @@ export function peekKvPending(key: string): { row: KvRow } | { removed: true } |
   // the queue nor the database -- and a reader that missed it would answer with
   // the row it is about to replace.
   const op = pending.get(key) ?? inFlightBatch?.get(key)
-  if (op === undefined)
+  if (op === undefined || op.kind === 'transform')
     return undefined
   return op.kind === 'put'
     ? { row: op.row }
@@ -452,37 +507,36 @@ async function runFlush(): Promise<void> {
 
   const generation = resetGeneration
   flushInFlight = (async () => {
-    let landed: Set<string> | null = null
+    let result: Awaited<ReturnType<typeof applyBatch>> | undefined
     const db = await openKv()
     // The queue was reset while this batch was opening. `resetKvForTests`
     // settled its ops and its database is not this one's, so it must not report.
     if (generation !== resetGeneration)
       return
-    if (db === null) {
-      // Not a refusal: the environment has none. Already reported once.
-      for (const op of batch.values())
-        settleOp(op, false)
-      return
-    }
-    try {
-      landed = await applyBatch(db, batch)
-    }
-    catch (err) {
-      // A reset that lands mid-transaction closes the connection underneath it,
-      // and the failure that produces says nothing about the storage: the batch
-      // was abandoned on purpose.
-      if (generation === resetGeneration) {
-        reportWriteFailure([
-          ...batch.keys(),
-        ], err)
+    if (db !== null) {
+      try {
+        result = await applyBatch(db, batch)
+      }
+      catch (err) {
+        if (generation === resetGeneration) {
+          reportWriteFailure([
+            ...batch.keys(),
+          ], err)
+        }
       }
     }
     if (generation !== resetGeneration)
       return
-    for (const op of batch.values())
-      settleOp(op, landed !== null)
-    if (landed !== null)
-      publishCommitted(batch, landed)
+    // The committed transforms are now part of the mirror's base row.
+    // Optimistic reads replay only the writes from the next batch.
+    inFlightBatch = null
+    for (const op of batch.values()) {
+      if (op.kind === 'transform')
+        op.settleRow(result?.transformed.get(op.key), row => op.transforms.reduce((current, apply) => apply(current), row))
+      settleOp(op, result !== undefined)
+    }
+    if (result !== undefined)
+      publishCommitted(batch, result.landed)
   })()
 
   try {
@@ -499,8 +553,9 @@ async function runFlush(): Promise<void> {
 }
 
 /** Apply one batch in a single transaction. Resolves the keys that actually changed. */
-async function applyBatch(db: KvDb, batch: Map<string, PendingOp>): Promise<Set<string>> {
+async function applyBatch(db: KvDb, batch: Map<string, PendingOp>) {
   const landed = new Set<string>()
+  const transformed = new Map<string, TransformResult>()
   await db.transaction('rw', db[TABLE], async () => {
     const puts: KvRow[] = []
     const deletes: string[] = []
@@ -508,6 +563,19 @@ async function applyBatch(db: KvDb, batch: Map<string, PendingOp>): Promise<Set<
       if (op.kind === 'delete') {
         deletes.push(op.key)
         landed.add(op.key)
+        continue
+      }
+      if (op.kind === 'transform') {
+        const current = await db[TABLE].get(op.key)
+        const next = op.transforms.reduce((row, apply) => apply(row), current)
+        transformed.set(op.key, { row: next })
+        if (next !== current) {
+          landed.add(op.key)
+          if (next === undefined)
+            deletes.push(op.key)
+          else
+            puts.push(next)
+        }
         continue
       }
       if (op.monotonic) {
@@ -529,7 +597,7 @@ async function applyBatch(db: KvDb, batch: Map<string, PendingOp>): Promise<Set<
     if (puts.length > 0)
       await db[TABLE].bulkPut(puts)
   })
-  return landed
+  return { landed, transformed }
 }
 
 /**
@@ -803,18 +871,9 @@ export function publishKvInvalidations(keys: readonly string[]): void {
 }
 
 /**
- * Publish the batch's published-tier changes, AFTER the transaction committed.
- *
- * After, not before, is what lets the receiver install the value without
- * re-reading: the row it describes is already on disk.
- *
- * THE VALUE TRAVELS IN THE MESSAGE, which inverts the rule the `storage`
- * listener followed. There the payload was the raw `{v, e}` envelope, so a field
- * read straight off `event.newValue` was always undefined and the listener had
- * to re-read through the store. Here `v` is the unwrapped value, produced by the
- * same code path that wrote the row, and the re-read alternative is an
- * asynchronous IndexedDB round trip inside an event handler -- during which the
- * receiving tab's mirror would disagree with the message that woke it.
+ * Publish mirrored changes after the transaction commits. Each preference
+ * transform sends a key-only hint so peers read the latest document, even if
+ * a notification from an older commit arrives after a newer one.
  */
 function publishCommitted(batch: Map<string, PendingOp>, landed: ReadonlySet<string>): void {
   if (channel === null)
@@ -823,6 +882,11 @@ function publishCommitted(batch: Map<string, PendingOp>, landed: ReadonlySet<str
   for (const op of batch.values()) {
     if (!op.publish)
       continue
+    if (op.kind === 'transform') {
+      if (landed.has(op.key))
+        changes.push({ k: op.key, invalidate: true })
+      continue
+    }
     if (op.kind === 'delete') {
       if (landed.has(op.key))
         changes.push({ k: op.key, removed: true })

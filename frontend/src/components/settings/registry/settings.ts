@@ -15,6 +15,7 @@ import {
   SETTING_KEY_QUAKE_BACKGROUND_OPACITY,
   SETTING_KEY_QUAKE_ORIENTATION,
   SETTING_KEY_QUAKE_SIZE_PERCENT,
+  SETTING_KEY_TERMINAL_FONT_SIZE,
 } from '~/generated/contracts/user-settings'
 import { createLogger } from '~/lib/logger'
 import { isMac } from '~/lib/shortcuts/platform'
@@ -485,25 +486,13 @@ export const browserSettings: BrowserSettingDecl[] = [
 
   // --- Terminal ---
   {
-    id: 'terminal.renderer',
-    category: 'terminal',
-    label: 'Terminal renderer',
-    help: 'GPU-accelerated (WebGL) or DOM (canvas) text rendering.',
-    scope: 'browser',
-    control: {
-      kind: 'enum',
-      options: [
-        { value: 'auto', label: 'Auto' },
-        { value: 'webgl', label: 'WebGL' },
-        { value: 'canvas', label: 'Canvas' },
-      ],
-    },
+    id: 'terminal.fontSize',
+    protoKey: SETTING_KEY_TERMINAL_FONT_SIZE,
+    label: 'Terminal font size',
+    help: 'Applies to terminal tabs and the Quake terminal.',
+    scope: 'dual',
     sentinel: 'nullable',
-    bind: prefs => ({
-      value: prefs.terminalRenderer,
-      set: v => prefs.setTerminalRenderer(v as 'auto' | 'webgl' | 'canvas'),
-    }),
-    resetBrowser: prefs => prefs.setTerminalRenderer(null),
+    bind: prefs => dualScalar(prefs.dual.terminalFontSize),
   },
   // The quake rows declare no `category` and no `control`: the hub's descriptor
   // supplies both, and dualScalar's clearOverride supplies the reset. Only what
@@ -578,6 +567,27 @@ export const browserSettings: BrowserSettingDecl[] = [
     scope: 'dual',
     sentinel: 'nullable',
     bind: prefs => dualScalar(prefs.dual.quakeBackgroundOpacity),
+  },
+  {
+    id: 'terminal.renderer',
+    category: 'terminal',
+    label: 'Terminal renderer',
+    help: 'GPU-accelerated (WebGL) or DOM (canvas) text rendering.',
+    scope: 'browser',
+    control: {
+      kind: 'enum',
+      options: [
+        { value: 'auto', label: 'Auto' },
+        { value: 'webgl', label: 'WebGL' },
+        { value: 'canvas', label: 'Canvas' },
+      ],
+    },
+    sentinel: 'nullable',
+    bind: prefs => ({
+      value: prefs.terminalRenderer,
+      set: v => prefs.setTerminalRenderer(v as 'auto' | 'webgl' | 'canvas'),
+    }),
+    resetBrowser: prefs => prefs.setTerminalRenderer(null),
   },
 
   // --- Desktop ---
@@ -750,10 +760,7 @@ export const browserSettings: BrowserSettingDecl[] = [
           return undefined
         }
         if (!KNOWN_EXTERNAL_APP_IDS.has(id)) {
-          // A REJECTED promise, never a bare `throw`: `SettingRow.commit`
-          // passes `binding.set(v)` as the ARGUMENT to `Promise.resolve`, so a
-          // synchronous throw escapes the `.catch` that reports the reason and
-          // reverts the field.
+          // Report an unknown application ID as an inline write error.
           return Promise.reject(new Error(
             `No application has the id "${id}". Use one of: ${SUPPORTED_EXTERNAL_APP_IDS.join(', ')}.`,
           ))

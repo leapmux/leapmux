@@ -9,7 +9,7 @@ import { TEST_USER_ID } from '~/test-support/crdtBridge'
 import { stubDocumentFonts } from '~/test-support/documentFonts'
 import { stubMatchMedia } from '~/test-support/matchMediaStub'
 import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageSet } from './browserStorage'
-import { applyTerminalData, attachWebgl, createTerminalInstance, detachWebgl, getTerminalRendererPreference, getTerminalThemePreference, loadTerminalFonts, refreshTerminalFont, resolveTerminalRendererPreference, resolveTerminalTheme, resolveTerminalThemeMode, serializeXtermBuffer, terminalThemeFor } from './terminal'
+import { applyTerminalData, attachWebgl, createTerminalInstance, detachWebgl, getTerminalRendererPreference, getTerminalThemePreference, loadTerminalFonts, refreshTerminalFont, refreshTerminalFontMetrics, resolveTerminalRendererPreference, resolveTerminalTheme, resolveTerminalThemeMode, serializeXtermBuffer, terminalThemeFor } from './terminal'
 
 // The clipboard is mocked for the whole file, because the only thing here that
 // reaches it is copy-on-select, and its contract is the ARGUMENTS it passes.
@@ -43,6 +43,19 @@ afterEach(() => {
 })
 
 describe('createTerminalInstance', () => {
+  it('uses the supplied fractional size or the shared default', () => {
+    const fromDefault = createTerminalInstance()
+    const fromCaller = createTerminalInstance({ fontSize: 14.01 })
+    try {
+      expect(fromDefault.terminal.options.fontSize).toBe(13)
+      expect(fromCaller.terminal.options.fontSize).toBe(14.01)
+    }
+    finally {
+      fromDefault.dispose()
+      fromCaller.dispose()
+    }
+  })
+
   function openedKeyboardTerminal() {
     const instance = createTerminalInstance()
     const container = document.createElement('div')
@@ -779,7 +792,10 @@ describe('lazy WebGL renderer', () => {
     // WebGL-ineligible terminal (DOM renderer, no atlas) must not trigger it --
     // its `fontsReady` is never awaited by the pool.
     const load = vi.fn(() => Promise.resolve([]))
-    stubDocumentFonts({ load })
+    stubDocumentFonts({
+      load,
+      check: () => true,
+    })
     localStorageSet(KEY_BROWSER_PREFS, { terminalRenderer: 'canvas' })
     const canvas = createTerminalInstance()
     expect(canvas.webglAllowed).toBe(false)
@@ -792,6 +808,35 @@ describe('lazy WebGL renderer', () => {
     expect(webgl.webglAllowed).toBe(true)
     expect(load).toHaveBeenCalledTimes(4)
     webgl.dispose()
+  })
+
+  it('loads just the regular face for the glyph xterm measures and measures it once', async () => {
+    let complete!: (faces: FontFace[]) => void
+    const load = vi.fn(() => new Promise<FontFace[]>((resolve) => {
+      complete = resolve
+    }))
+    stubDocumentFonts({
+      load,
+      check: () => false,
+    })
+    localStorageSet(KEY_BROWSER_PREFS, { terminalRenderer: 'canvas' })
+    const instance = createTerminalInstance({ fontFamily: 'TestMonospace' })
+    const measure = vi.spyOn(instance.terminal, 'refreshFontMetrics')
+    const repaint = vi.spyOn(instance.terminal, 'refresh')
+    try {
+      expect(load).toHaveBeenCalledExactlyOnceWith('normal normal 13px TestMonospace', 'W')
+      refreshTerminalFontMetrics(instance.terminal)
+      expect(measure).not.toHaveBeenCalled()
+      complete([])
+      await instance.fontsReady
+      refreshTerminalFontMetrics(instance.terminal)
+      refreshTerminalFontMetrics(instance.terminal)
+      expect(measure).toHaveBeenCalledOnce()
+      expect(repaint).toHaveBeenCalledExactlyOnceWith(0, instance.terminal.rows - 1)
+    }
+    finally {
+      instance.dispose()
+    }
   })
 
   it('attaches idempotently and detaches back to the DOM renderer, without throwing', () => {
@@ -823,7 +868,10 @@ describe('lazy WebGL renderer', () => {
     instance.dispose()
   })
 
-  it('re-arms fontsReady and reports change through refreshTerminalFont only when the family actually changes', () => {
+  it('keeps font readiness on a size-only change and reloads a new family', () => {
+    const load = vi.fn(() => Promise.resolve([]))
+    stubDocumentFonts({ load })
+    localStorageSet(KEY_BROWSER_PREFS, { terminalRenderer: 'webgl' })
     const instance = createTerminalInstance()
     const before = instance.fontsReady
     const currentFamily = instance.terminal.options.fontFamily!
@@ -835,12 +883,35 @@ describe('lazy WebGL renderer', () => {
     expect(instance.fontsReady).toBe(before)
     expect(instance.terminal.options.fontFamily).toBe(currentFamily)
 
-    // A genuine family change re-arms the gate and reports `true` so the caller
-    // re-fits exactly the instances it mutated.
-    expect(refreshTerminalFont(instance, '"Some Other Mono", monospace', 13)).toBe(true)
-    expect(instance.fontsReady).not.toBe(before)
-    expect(instance.terminal.options.fontFamily).toBe('"Some Other Mono", monospace')
+    expect(refreshTerminalFont(instance, currentFamily, 13.25)).toBe(true)
+    expect(instance.fontsReady).toBe(before)
+    expect(load).toHaveBeenCalledTimes(4)
+    expect(instance.terminal.options.fontSize).toBe(13.25)
+    expect(instance.terminal.options.fontFamily).toBe(currentFamily)
 
+    const afterSizeChange = instance.fontsReady
+    expect(refreshTerminalFont(instance, '"Some Other Mono", monospace', 13.25)).toBe(true)
+    expect(instance.fontsReady).not.toBe(afterSizeChange)
+    expect(load).toHaveBeenCalledTimes(8)
+    expect(instance.terminal.options.fontFamily).toBe('"Some Other Mono", monospace')
+    expect(instance.terminal.options.fontSize).toBe(13.25)
+
+    instance.dispose()
+  })
+
+  it('updates a DOM terminal without explicitly loading glyph atlas variants', () => {
+    const load = vi.fn(() => Promise.resolve([]))
+    stubDocumentFonts({
+      load,
+      check: () => true,
+    })
+    localStorageSet(KEY_BROWSER_PREFS, { terminalRenderer: 'canvas' })
+    const instance = createTerminalInstance()
+
+    expect(refreshTerminalFont(instance, '"Some Other Mono", monospace', 13.25)).toBe(true)
+    expect(instance.terminal.options.fontSize).toBe(13.25)
+    expect(instance.terminal.options.fontFamily).toBe('"Some Other Mono", monospace')
+    expect(load).not.toHaveBeenCalled()
     instance.dispose()
   })
 })

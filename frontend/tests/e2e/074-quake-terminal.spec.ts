@@ -2,13 +2,16 @@ import type { Locator, Page } from '@playwright/test'
 import type { ServerInfo } from './fixtures'
 import type { WorkspaceFixture } from './helpers/workspace'
 import { expect } from '@playwright/test'
+import { WorkerTerminalService } from '../../src/generated/proto/leapmux/v1/terminal_pb'
 import { test as base } from './fixtures'
-import { listWorkspacesViaAPI, openAgentViaAPI } from './helpers/api'
+import { getTestChannel, listWorkspacesViaAPI, openAgentViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { withExtraClients } from './helpers/multiClient'
+import { setPreferenceScope } from './helpers/preferences'
+import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
-import { getTerminalText, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
-import { agentTabs, loginViaToken, openTerminalViaUI, openWorkspace, PLATFORM_MOD, setInitialBrowserPref, terminalTabs, visibleOnly, waitForActiveTabContext } from './helpers/ui'
+import { getTerminalRows, getTerminalText, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
+import { agentTabs, getBrowserPrefValue, loginViaToken, openPreferencesDialog, openTerminalViaUI, openWorkspace, PLATFORM_MOD, setInitialBrowserPref, terminalTabs, visibleOnly, waitForActiveTabContext } from './helpers/ui'
 import { withTestWorkspace } from './helpers/workspace'
 
 declare global {
@@ -56,6 +59,70 @@ async function toggleQuake(page: Page) {
 }
 
 const panel = (page: Page) => page.locator(PANEL)
+
+test('applies the device font size to an open Quake terminal', async ({ page, quakeServer }) => {
+  const { workingDir } = await openAgentTab(page, quakeServer)
+  const dialog = page.getByRole('dialog', { name: 'Preferences' })
+  await openPreferencesDialog(page, 'terminal')
+  await dialog.getByRole('radio', { name: 'Canvas', exact: true }).click()
+  await dialog.getByLabel('Close').click()
+  await expect(dialog).toBeHidden()
+
+  await toggleQuake(page)
+  await expect(panel(page)).toBeInViewport()
+  await waitForTerminalReady(page)
+  const rows = panel(page).locator('.xterm-rows')
+  await expect(rows).toHaveCSS('font-size', '13px')
+  const terminalId = await panel(page).locator('[data-terminal-id][data-active="true"]').getAttribute('data-terminal-id')
+  if (!terminalId)
+    throw new Error('The open Quake terminal has no ID.')
+
+  const channel = await getTestChannel(quakeServer.hubUrl, quakeServer.adminToken)
+  const workerSize = () => retryUntilPass(async () => {
+    const { terminals } = await channel.callWorker(
+      quakeServer.workerId,
+      WorkerTerminalService.method.listTerminals,
+      {
+        quakeWorkingDirs: [workingDir],
+      },
+    )
+    const terminal = terminals.find(candidate => candidate.terminalId === terminalId)
+    if (terminal === undefined)
+      throw new Error('The Worker has not published the Quake terminal.')
+    expect(terminal.rows).toBe(await getTerminalRows(page))
+    expect(terminal.rows).toBeGreaterThan(0)
+    return { cols: terminal.cols, rows: terminal.rows }
+  })
+  const initial = await workerSize()
+
+  await openPreferencesDialog(page, 'terminal')
+  await setPreferenceScope(page, 'terminal.fontSize', 'device')
+  const size = dialog.getByRole('spinbutton', { name: 'Terminal font size' })
+  await size.fill('16.75')
+  await size.blur()
+  await expect(rows).toHaveCSS('font-size', '16.75px')
+  await expect.poll(() => getBrowserPrefValue(page, quakeServer.adminUserId, 'terminalFontSize')).toBe(16.75)
+  await expect.poll(() => getTerminalRows(page)).toBeLessThan(initial.rows)
+  const resized = await retryUntilPass(async () => {
+    const size = await workerSize()
+    expect(size.cols).toBeLessThan(initial.cols)
+    expect(size.rows).toBe(await getTerminalRows(page))
+    return size
+  })
+  await dialog.getByLabel('Close').click()
+  await expect(dialog).toBeHidden()
+  if (process.platform !== 'win32') {
+    await runInQuake(page, 'printf "LMX_QSIZE_%s=" "large"; stty size', `LMX_QSIZE_large=${resized.rows} ${resized.cols}`)
+  }
+
+  await openPreferencesDialog(page, 'terminal')
+  await setPreferenceScope(page, 'terminal.fontSize', 'account')
+  await expect(rows).toHaveCSS('font-size', '13px')
+  await expect.poll(() => getBrowserPrefValue(page, quakeServer.adminUserId, 'terminalFontSize')).toBeNull()
+  await retryUntilPass(async () => {
+    expect(await workerSize()).toEqual(initial)
+  })
+})
 
 /**
  * Resolve an element's CSS background to four 8-bit channels:
@@ -667,6 +734,8 @@ test.describe('Quake-mode terminal', () => {
    */
   test('moves the panel from the Control CLI, in every open browser', async ({ page, browser, quakeServer }) => {
     const { workspaceId, workingDir } = await openAgentTab(page, quakeServer)
+    // Let the first page hydrate its active tab before the new browser page takes focus.
+    await waitForActiveTabContext(page)
     const cli = await mintCLITokenForAdmin(quakeServer)
 
     await withExtraClients(browser, quakeServer, 1, async ([second]) => {
@@ -677,7 +746,6 @@ test.describe('Quake-mode terminal', () => {
       // A tab without hydrated metadata cannot match that directory.
       // The event is transient and has no retry, so both pages need that metadata before these commands arrive.
       // Close uses the directory key directly and does not require a matching tab.
-      await waitForActiveTabContext(page)
       await waitForActiveTabContext(second)
 
       await runCLI(cli, [

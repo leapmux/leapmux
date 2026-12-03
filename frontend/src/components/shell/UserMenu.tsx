@@ -21,13 +21,12 @@ import { closePreferences, openPreferences, showPreferencesDialog } from './User
 export const UserMenuDialogs: Component = () => {
   const auth = useAuth()
   return (
-    <Show when={auth.isAuthenticated() && showPreferencesDialog()}>
-      {category => (
-        // `openPreferences` is also the dialog's own section navigation:
-        // "put Preferences on this category". The dialog is already open, so
-        // it replaces the address rather than pushing a second entry.
-        <PreferencesDialog category={category()} onCategory={openPreferences} onClose={closePreferences} />
-      )}
+    <Show keyed when={auth.isAuthenticated() && auth.workerTrustScope()}>
+      <Show when={showPreferencesDialog()}>
+        {category => (
+          <PreferencesDialog category={category()} onCategory={openPreferences} onClose={closePreferences} />
+        )}
+      </Show>
     </Show>
   )
 }

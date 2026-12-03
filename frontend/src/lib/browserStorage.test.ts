@@ -3,6 +3,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { batchBrowserPrefWrites, loadBrowserPrefs, updateBrowserPref } from '~/lib/browserPreferences'
 import { accountStorageKey, accountStorageKeyPrefix, flushStorageWrites, hasStorageAccount, hydrateStorageAccount, KEY_BROWSER_PREFS, KEY_CHANNEL_RELAY_SEQ, KEY_CLIENT_ID, KEY_MRU_AGENT_PROVIDERS, LOCAL_KEY_SPECS, localStorageDropPrefix, localStorageGet, localStorageLoad, localStorageRemove, localStorageSet, localStorageStore, mirrorEntryForTests, onStorageAccountChange, parseStoredKey, PREFIX_EDITOR_DRAFT, resetBrowserStorageForTests, resetStorageAccountForTests, SESSION_KEY_SPECS, sessionStorageClearForTests, sessionStorageGet, sessionStorageHas, sessionStorageRemove, sessionStorageSet, setStorageAccount, setStorageAccountForTests, storageAccountFor, storageAccountId, storageAccountUserId, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
+import { readKvRow, updateKvTransaction } from '~/lib/browserStorageDb'
 import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/crdtBridge'
 import { useTestStorage } from '~/test-support/persistentStorage'
 
@@ -629,6 +630,74 @@ describe('the synchronous tier hands out private copies', () => {
 
     expect(seenMidBatch).toEqual({ diffView: 'split', turnEndSound: 'chime' })
     expect(loadBrowserPrefs()).toEqual({ turnEndSound: 'chime' })
+  })
+})
+
+describe('browser preference patch persistence', () => {
+  useTestStorage()
+
+  it('preserves a different field committed before the peer notification arrives', async () => {
+    const key = accountStorageKey(ACCOUNT, KEY_BROWSER_PREFS)
+    localStorageSet(KEY_BROWSER_PREFS, { diffView: 'unified', terminalFontSize: 13 })
+    await flushStorageWrites()
+    await updateKvTransaction(tx => tx.put({
+      k: key,
+      v: { diffView: 'split', terminalFontSize: 13 },
+      e: Date.now() + YEAR_MS,
+    }))
+    expect(loadBrowserPrefs().diffView).toBe('unified')
+
+    updateBrowserPref('terminalFontSize', 16.75)
+    expect(loadBrowserPrefs().terminalFontSize).toBe(16.75)
+    await flushStorageWrites()
+
+    expect((await readKvRow(key))?.v).toEqual({ diffView: 'split', terminalFontSize: 16.75 })
+    expect(loadBrowserPrefs()).toEqual({ diffView: 'split', terminalFontSize: 16.75 })
+  })
+
+  it('refreshes the expiration without replacing a newer peer value', async () => {
+    const key = accountStorageKey(ACCOUNT, KEY_BROWSER_PREFS)
+    const now = Date.now()
+    await updateKvTransaction(tx => tx.put({
+      k: key,
+      v: { terminalFontSize: 13 },
+      e: now + 60_000,
+    }))
+    await hydrateStorageAccount(OTHER)
+    await hydrateStorageAccount(ACCOUNT)
+    await updateKvTransaction(tx => tx.put({
+      k: key,
+      v: { terminalFontSize: 16.75 },
+      e: now + 60_000,
+    }))
+
+    expect(loadBrowserPrefs().terminalFontSize).toBe(13)
+    await flushStorageWrites()
+    const row = await readKvRow(key)
+    expect(row?.v).toEqual({ terminalFontSize: 16.75 })
+    expect(row?.e).toBeGreaterThan(now + 60_000)
+    expect(loadBrowserPrefs().terminalFontSize).toBe(16.75)
+  })
+
+  it('keeps a peer deletion when applying a batch from a stale mirror', async () => {
+    const key = accountStorageKey(ACCOUNT, KEY_BROWSER_PREFS)
+    localStorageSet(KEY_BROWSER_PREFS, { diffView: 'unified', terminalFontSize: 17.25 })
+    await flushStorageWrites()
+    await updateKvTransaction(tx => tx.put({
+      k: key,
+      v: { diffView: 'unified' },
+      e: Date.now() + YEAR_MS,
+    }))
+    expect(loadBrowserPrefs().terminalFontSize).toBe(17.25)
+
+    batchBrowserPrefWrites(() => {
+      updateBrowserPref('diffView', 'split')
+      updateBrowserPref('showHiddenMessages', true)
+    })
+    await flushStorageWrites()
+
+    expect((await readKvRow(key))?.v).toEqual({ diffView: 'split', showHiddenMessages: true })
+    expect(loadBrowserPrefs()).toEqual({ diffView: 'split', showHiddenMessages: true })
   })
 })
 

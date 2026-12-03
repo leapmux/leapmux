@@ -112,8 +112,10 @@ type Field struct {
 	EnumValues []EnumValue
 	Min, Max   *int64
 	MinF, MaxF *float64
-	// Unit is "", "seconds", "bytes", "score", or "count" — rendered
-	// beside numeric inputs and used by the CLI's shape hints.
+	// StepF is the increment of a floating-point numeric input.
+	StepF *float64
+	// Unit is the display unit for a numeric setting, such as "px". An empty
+	// string omits the unit.
 	Unit        string
 	Secret      bool
 	Placeholder string
@@ -125,7 +127,7 @@ type Field struct {
 	CustomID string
 }
 
-// clone deep-copies one field: the enum list, the four bound pointers, and
+// clone deep-copies one field: the enum list, the numeric pointers, and
 // the visibility condition with its own value list.
 func (f Field) clone() Field {
 	out := f
@@ -134,6 +136,7 @@ func (f Field) clone() Field {
 	out.Max = clonePtr(f.Max)
 	out.MinF = clonePtr(f.MinF)
 	out.MaxF = clonePtr(f.MaxF)
+	out.StepF = clonePtr(f.StepF)
 	if f.DependsOn != nil {
 		cond := *f.DependsOn
 		cond.In = slices.Clone(f.DependsOn.In)
@@ -156,11 +159,8 @@ func clonePtr[T any](p *T) *T {
 // shared between the instance scope (hub settings) and the user scope
 // (account settings) so the preferences dialog can interleave both.
 type UIMeta struct {
-	// Category is one of "general", "signup", "email", "captcha",
-	// "rate-limits", "limits" (instance scope) or "appearance",
-	// "notifications", "shortcuts", "desktop" (user scope). "advanced" is
-	// declared in BOTH scopes, and the dialog renders one navigation group per
-	// scope.
+	// Category is the navigation category ID. Preferences uses the setting's
+	// scope and category ID to choose its navigation group.
 	Category string
 	Title    string
 	// Summary is the one-line description the CLI's `settings get` and

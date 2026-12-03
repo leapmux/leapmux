@@ -1,13 +1,9 @@
 /**
- * The four faces of a font family, and the guarded load of one face. The terminal
- * and the chat both load every face of their families before they measure text.
+ * Font variant specifications and a guarded load of one face.
  */
 
-// A renderer draws a separate glyph for each (weight, style) combination, so a
-// caller has to trigger fetches for all four variants -- not just the regular
-// face that it happens to paint first.
-const FONT_VARIANTS: ReadonlyArray<{ weight: string, style: string }> = [
-  { weight: 'normal', style: 'normal' },
+// A glyph atlas stores a separate glyph for each weight and style.
+const NON_REGULAR_VARIANTS: ReadonlyArray<{ weight: string, style: string }> = [
   { weight: 'bold', style: 'normal' },
   { weight: 'normal', style: 'italic' },
   { weight: 'bold', style: 'italic' },
@@ -29,7 +25,7 @@ export function fontLoadRetryDelayMs(retriesUsed: number): number {
 }
 
 /** Load one font variant, resolving to whether it settled without a fetch error. */
-export function tryLoadFontVariant(spec: string): Promise<boolean> {
+export function tryLoadFontVariant(spec: string, ...sample: [text?: string]): Promise<boolean> {
   // A resolve (even with zero matched faces, e.g. a pure system-font family)
   // means "nothing failed"; only a reject signals a matched @font-face whose
   // fetch failed and is worth retrying.
@@ -41,7 +37,7 @@ export function tryLoadFontVariant(spec: string): Promise<boolean> {
   // `fontsReady`, which throws into the pool's attach and, at construction, out
   // of createTerminalInstance itself.
   try {
-    return document.fonts.load(spec).then(() => true, () => false)
+    return document.fonts.load(spec, ...sample).then(() => true, () => false)
   }
   catch {
     return Promise.resolve(false)
@@ -52,17 +48,20 @@ export function tryLoadFontVariant(spec: string): Promise<boolean> {
  * One CSS font shorthand `<style> <weight> <size> <family>` for each face of
  * `fontFamily`. `size` is a CSS length, such as `14px` or `1em`.
  */
-export function fontVariantSpecs(fontFamily: string, size: string): string[] {
-  return FONT_VARIANTS.map(({ weight, style }) => `${style} ${weight} ${size} ${fontFamily}`)
+export function fontVariantSpecs(fontFamily: string, size: string): [regular: string, ...variants: string[]] {
+  return [
+    `normal normal ${size} ${fontFamily}`,
+    ...NON_REGULAR_VARIANTS.map(({ weight, style }) => `${style} ${weight} ${size} ${fontFamily}`),
+  ]
 }
 
 /**
  * Whether the browser can draw `spec` now, with no load. False when the document
  * has no font API, and when the font parser refuses `spec`.
  */
-export function fontVariantAvailable(spec: string): boolean {
+export function fontVariantAvailable(spec: string, ...sample: [text?: string]): boolean {
   try {
-    return document.fonts.check(spec)
+    return document.fonts.check(spec, ...sample)
   }
   catch {
     return false

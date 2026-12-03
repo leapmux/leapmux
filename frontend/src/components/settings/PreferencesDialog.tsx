@@ -237,21 +237,8 @@ export const PreferencesDialog: Component<PreferencesDialogProps> = (props) => {
   }
 
   onMount(() => {
-    // RETRY a failed account load, here, where its rows are about to be
-    // rendered. The context loads once at PROVIDER mount, and
-    // `usePreferencesForIdentity` covers the one failure that
-    // has an event to hang off: the load that answered Unauthenticated
-    // because the visitor signed in later in the same page.
-    //
-    // Every OTHER failure has none. An unreachable hub, a timeout, or a 500
-    // leaves the account rows absent for the rest of the session, because
-    // the identity never changes and nothing else asks again. Opening this
-    // dialog is where those rows matter, so it is where the retry
-    // belongs — without it the dialog stays short of the Appearance and
-    // Keyboard Shortcuts groups until the user reloads the page.
-    //
-    // Only after a FAILURE: a load that succeeded described a key set that
-    // does not change while the page is open.
+    // The identity trigger loads account settings when the session starts.
+    // Retry a failure here so the user can see the account rows.
     if (prefs.accountLoadError() !== null) {
       // `reload` records its own failure in `accountLoadError`, which the
       // banner beneath already renders, so a second failure needs nothing

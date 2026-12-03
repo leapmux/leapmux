@@ -69,11 +69,14 @@
  * IndexedDB needs a tab id plus a collector for dead tabs, and the tab id itself
  * would have to live in sessionStorage.
  */
+import type { BrowserPreferences } from './browserPreferences'
 import type { KeyInvalidationChange, KvRow, KvRowTransaction, StorageWrite } from './browserStorageDb'
 import { browserPrefBatchOpen } from './browserPreferences'
 import {
+  applyKvPendingTransforms,
   enqueueKvDelete,
   enqueueKvPut,
+  enqueueKvTransform,
   flushKvWrites,
   kvWriteEpoch,
   onKvBroadcast,
@@ -83,6 +86,7 @@ import {
   readKvPrefix,
   readKvRow,
   readKvRows,
+  readKvRowStrict,
   REFUSED_WRITE,
   resetKvForTests,
   sweepKv,
@@ -688,6 +692,11 @@ interface MirrorEntry {
  */
 const mirror = new Map<string, MirrorEntry>()
 
+// The revision protects peer reads that overlap a local commit.
+let preferenceMirrorRevision = 0
+let preferenceReadToken: object | undefined
+let preferenceHydration: { key: string, changed: boolean } | undefined
+
 /** Which account's rows the mirror holds, or null before the first hydration. */
 let mirroredAccount: StorageAccount | null = null
 
@@ -764,7 +773,7 @@ function deviceStorageKey(name: string): string {
 const accountListeners = new Set<() => void>()
 
 /**
- * Run `listener` each time the account namespace moves. Returns the unsubscribe.
+ * Notify a listener when the storage account changes or starts a new session.
  *
  * For a cache that MIRRORS an account-scoped key in memory. The mirror belongs
  * to the account it was read for, so it has to be dropped or re-read when the
@@ -797,16 +806,19 @@ export function onStorageAccountChange(listener: () => void): () => void {
  * `hasStorageAccount` answers whether a namespace exists to write into, which
  * stays true after a sign-out.
  */
-export function setStorageAccount(account: StorageAccount): void {
+export function setStorageAccount(account: StorageAccount, options: { newSession?: boolean } = {}): void {
   if (account === '')
     throw new Error('Invalid storage account id: the id must not be empty.')
-  // An unchanged id is not a move, so it neither disturbs an open batch nor
-  // needs to do anything. `refreshUser` replaces the User object on every call.
-  if (account === storageAccount)
+  // A sign-in can adopt the same account after its device settings were cleared.
+  // Ordinary user refreshes keep the current session.
+  if (account === storageAccount) {
+    if (options.newSession === true) {
+      for (const listener of accountListeners)
+        listener()
+    }
     return
-  // A batch holds ONE account's document in memory and stores it in a `finally`.
-  // Moving the namespace underneath it would write the outgoing account's whole
-  // document into the incoming account's key.
+  }
+  // The changes in an open batch belong to the current storage account.
   if (browserPrefBatchOpen())
     throw new Error('Cannot change the storage account while a browser-preference batch is open.')
   // THE MIRROR IS THE SYNCHRONOUS TIER, so pointing the namespace at an account
@@ -1228,10 +1240,16 @@ export async function prepareStorageAccount(account: StorageAccount): Promise<Pr
   // The BroadcastChannel keeps the mirror current across tabs, and the sweep
   // publishes its own evictions, so a re-read buys nothing.
   if (mirroredAccount === account) {
+    preferenceHydration = undefined
     return {
       commit: () => token === hydrationToken,
     }
   }
+  const preferences = {
+    key: accountStorageKey(account, KEY_BROWSER_PREFS),
+    changed: false,
+  }
+  preferenceHydration = preferences
   let rows: KvRow[] = []
   try {
     rows = await readSyncRows(account)
@@ -1246,7 +1264,10 @@ export async function prepareStorageAccount(account: StorageAccount): Promise<Pr
     commit: () => {
       if (token !== hydrationToken)
         return false
+      preferenceHydration = undefined
       installMirror(account, rows)
+      if (preferences.changed)
+        void reloadBrowserPreferenceMirror(preferences.key)
       return true
     },
   }
@@ -1295,6 +1316,8 @@ async function readSyncRows(account: StorageAccount): Promise<KvRow[]> {
 function installMirror(account: StorageAccount, rows: readonly KvRow[]): void {
   const now = Date.now()
   mirror.clear()
+  preferenceReadToken = undefined
+  mirroredAccount = account
   for (const row of rows) {
     // A WRITE THIS TAB ISSUED DURING THE READ WINS. The read started before it,
     // so the row it returned is older by construction -- and the write already
@@ -1302,6 +1325,13 @@ function installMirror(account: StorageAccount, rows: readonly KvRow[]): void {
     // disagreeing with what is about to be on disk. The device rows reach this
     // path in production: `persistedSeq`'s allocator runs from a channel-wrapper
     // constructor with no lifecycle hook to wait on.
+    if (isBrowserPreferencesKey(row.k)) {
+      if (row.e > now)
+        mirror.set(row.k, { v: row.v, e: row.e })
+      else
+        expireBrowserPreferences(row.k, now)
+      continue
+    }
     const queued = peekKvPending(row.k)
     if (queued !== undefined) {
       if (!('removed' in queued) && queued.row.e > now)
@@ -1314,7 +1344,6 @@ function installMirror(account: StorageAccount, rows: readonly KvRow[]): void {
     }
     mirror.set(row.k, { v: row.v, e: row.e })
   }
-  mirroredAccount = account
 }
 
 /**
@@ -1327,6 +1356,8 @@ function installMirror(account: StorageAccount, rows: readonly KvRow[]): void {
  * value, which is the property the old inner `try` existed to guarantee.
  */
 function readMirror(key: string, spec: LocalKeySpec): unknown | undefined {
+  if (spec === LOCAL_KEY_SPECS[KEY_BROWSER_PREFS])
+    return readBrowserPreferences(key, spec.ttlMs)
   const entry = mirror.get(key)
   if (entry === undefined)
     return undefined
@@ -1350,6 +1381,124 @@ function readMirror(key: string, spec: LocalKeySpec): unknown | undefined {
     })
   }
   return cloneForRead(entry.v)
+}
+
+function isBrowserPreferencesKey(key: string): boolean {
+  const parsed = parseStoredKey(key)
+  return parsed?.scope === 'account' && parsed.name === KEY_BROWSER_PREFS
+}
+
+function preferenceMirrorRow(key: string): KvRow | undefined {
+  const row = mirror.get(key)
+  return row === undefined
+    ? undefined
+    : { k: key, ...row }
+}
+
+function updatePreferenceMirror(key: string, row: KvRow | undefined): void {
+  preferenceMirrorRevision++
+  if (row === undefined)
+    mirror.delete(key)
+  else
+    mirror.set(key, { v: row.v, e: row.e })
+}
+
+function editBrowserPreferences(
+  key: string,
+  apply: (row: KvRow | undefined) => KvRow | undefined,
+  publish: boolean,
+): StorageWrite {
+  return enqueueKvTransform(key, apply, { publish }, (result, applyBatch) => {
+    if (preferenceHydration?.key === key)
+      preferenceHydration.changed = true
+    if (!isMirroredKey(key))
+      return
+    const previous = preferenceMirrorRow(key)
+    const next = result === undefined
+      ? applyBatch(previous)
+      : result.row
+    updatePreferenceMirror(key, next)
+    // A commit can discover fields this tab had not heard about yet.
+    notifyPreferenceChange(key)
+  })
+}
+
+function expireBrowserPreferences(key: string, now: number): void {
+  editBrowserPreferences(key, row => row !== undefined && row.e <= now
+    ? undefined
+    : row, true)
+}
+
+function readBrowserPreferences(key: string, ttl: number): unknown {
+  const current = applyKvPendingTransforms(key, preferenceMirrorRow(key))
+  if (current === undefined)
+    return undefined
+  const now = Date.now()
+  if (current.e <= now) {
+    expireBrowserPreferences(key, now)
+    return undefined
+  }
+  if (shouldRefreshExpiration(current.e, ttl, now)) {
+    editBrowserPreferences(key, row => row !== undefined && row.e > now && shouldRefreshExpiration(row.e, ttl, now)
+      ? { ...row, e: now + ttl }
+      : row, false)
+  }
+  return cloneForRead(current.v)
+}
+
+/** Merge only the changed fields of the active account's device preferences. */
+export function patchBrowserPreferences(changes: Readonly<BrowserPreferences>): StorageWrite {
+  const { key, ttl } = resolveLocalKey(KEY_BROWSER_PREFS, 'sync')
+  const snapshot = snapshotValue(KEY_BROWSER_PREFS, changes)
+  if (!snapshot.ok)
+    return REFUSED_WRITE
+  // The snapshot serializer may omit undefined fields. Keep deletions separate.
+  const removed = Object.entries(changes).filter(([, value]) => value === undefined).map(([name]) => name)
+  const now = Date.now()
+  return editBrowserPreferences(key, (current) => {
+    const existing = current !== undefined && current.e > now && current.v !== null
+      && typeof current.v === 'object' && !Array.isArray(current.v)
+      ? current.v
+      : {}
+    const value = {
+      ...existing,
+      ...snapshot.value as BrowserPreferences,
+    } as Record<string, unknown>
+    for (const name of removed)
+      delete value[name]
+    return { k: key, v: value, e: now + ttl }
+  }, true)
+}
+
+async function reloadBrowserPreferenceMirror(key: string): Promise<void> {
+  // A peer may change the row after another account's hydration read
+  // starts. Re-read it after that account installs its prepared snapshot.
+  if (preferenceHydration?.key === key)
+    preferenceHydration.changed = true
+  if (!isMirroredKey(key))
+    return
+  const token = {}
+  preferenceReadToken = token
+  // A peer message can arrive late. Read the current row and retry the read
+  // if a local commit installed a newer view while this request was running.
+  for (;;) {
+    const revision = preferenceMirrorRevision
+    let row
+    try {
+      row = await readKvRowStrict(key)
+    }
+    catch (err) {
+      log.warn('browser preferences could not be refreshed', err)
+      return
+    }
+    if (preferenceReadToken !== token || !isMirroredKey(key))
+      return
+    if (revision === preferenceMirrorRevision) {
+      updatePreferenceMirror(key, row)
+      notifyPreferenceChange(key)
+      return
+    }
+  }
 }
 
 /**
@@ -1459,6 +1608,8 @@ export function localStorageSet(name: SyncLocalKey, value: unknown): StorageWrit
   if (!snapshot.ok)
     return REFUSED_WRITE
   const entry: MirrorEntry = { v: snapshot.value, e: Date.now() + ttl }
+  if (name === KEY_BROWSER_PREFS)
+    return editBrowserPreferences(key, () => ({ k: key, ...entry }), true)
   // THE MIRROR OBEYS THE SAME MERGE POLICY THE TRANSACTION DOES. `applyBatch`
   // skips a monotonic put that would lower the row, and it neither publishes
   // that skip nor reports it, so a mirror updated unconditionally here keeps the
@@ -1487,6 +1638,8 @@ export function localStorageSet(name: SyncLocalKey, value: unknown): StorageWrit
  */
 export function localStorageRemove(name: SyncLocalKey): StorageWrite {
   const { key } = resolveLocalKey(name, 'sync')
+  if (name === KEY_BROWSER_PREFS)
+    return editBrowserPreferences(key, () => undefined, true)
   mirror.delete(key)
   return enqueueKvDelete(key, { publish: true })
 }
@@ -2040,7 +2193,9 @@ export function localStorageClearForTests(): void {
  * here rather than parsing something out of a store.
  */
 export function mirrorEntryForTests(storedKey: string): { v: unknown, e: number } | undefined {
-  return mirror.get(storedKey)
+  return isBrowserPreferencesKey(storedKey)
+    ? applyKvPendingTransforms(storedKey, preferenceMirrorRow(storedKey))
+    : mirror.get(storedKey)
 }
 
 /**
@@ -2051,6 +2206,8 @@ export function mirrorEntryForTests(storedKey: string): { v: unknown, e: number 
  */
 export function resetBrowserStorageForTests(): void {
   resetKvForTests()
+  preferenceReadToken = undefined
+  preferenceHydration = undefined
   mirror.clear()
   mirroredAccount = null
   hydrationToken++
@@ -2192,8 +2349,12 @@ export async function runCleanup(opts: { checkRegistrations: boolean } = { check
   const deleted = await sweepKv(now, isRegisteredLocalKey, opts)
   // Drop what the sweep deleted from the mirror, so a synchronous read cannot
   // serve a value that is no longer on disk. Pin rows are never mirrored.
-  for (const key of deleted)
-    mirror.delete(key)
+  for (const key of deleted) {
+    if (isBrowserPreferencesKey(key))
+      void reloadBrowserPreferenceMirror(key)
+    else
+      mirror.delete(key)
+  }
   // Notify peers about every preference deletion, including unmirrored rows
   // for another account. That peer may still hold the deleted row in memory.
   publishKvRemovals(deleted)
@@ -2227,6 +2388,20 @@ export async function runCleanup(opts: { checkRegistrations: boolean } = { check
 
 /** Subscribers to another tab's committed changes. */
 const changeListeners = new Set<(storedKeys: ReadonlySet<string> | null) => void>()
+
+function notifyPreferenceChange(key: string): void {
+  if (storedKeyFor(KEY_BROWSER_PREFS) === key) {
+    const keys = new Set([key])
+    for (const listener of changeListeners) {
+      try {
+        listener(keys)
+      }
+      catch (err) {
+        log.warn('browser preference listener failed', err)
+      }
+    }
+  }
+}
 
 /**
  * Subscribers to pin-only invalidation hints.
@@ -2292,17 +2467,9 @@ function deliverPinInvalidations(changes: readonly KeyInvalidationChange[]): voi
 }
 
 /**
- * Run `listener` when ANOTHER tab changes a mirrored key.
- *
- * It receives the set of STORED keys, so a subscriber matches with
- * `storedKeyFor` exactly as the `storage` listener this replaced did -- and
- * therefore ignores another account's change for the same reason. `null` means
- * the whole store changed and every entry must answer for it, which is the
- * `event.key === null` case.
- *
- * This exists because IndexedDB raises no event of its own; the transport is a
- * BroadcastChannel. See `~/lib/browserStorageDb` for why the value travels in
- * the message rather than being re-read.
+ * Notify a listener after a peer write or local preference reconciliation
+ * updates the mirror. The payload identifies stored keys, or null when the
+ * entire store changed.
  */
 export function onStorageChanged(listener: (storedKeys: ReadonlySet<string> | null) => void): () => void {
   changeListeners.add(listener)
@@ -2311,6 +2478,10 @@ export function onStorageChanged(listener: (storedKeys: ReadonlySet<string> | nu
 
 onKvBroadcast((changes) => {
   if (changes === null) {
+    if (preferenceHydration !== undefined)
+      preferenceHydration.changed = true
+    if (mirroredAccount !== null)
+      void reloadBrowserPreferenceMirror(accountStorageKey(mirroredAccount, KEY_BROWSER_PREFS))
     for (const listener of changeListeners)
       listener(null)
     // A whole-store change leaves the pin rows as unknown as everything else;
@@ -2338,6 +2509,10 @@ onKvBroadcast((changes) => {
     // pin gateway never accepts a value from this notification path.
     if (isPinStoredKey(change.k)) {
       pinHints.push({ k: change.k, invalidate: true })
+      continue
+    }
+    if (isBrowserPreferencesKey(change.k)) {
+      void reloadBrowserPreferenceMirror(change.k)
       continue
     }
     // A key-only variant for any other row is not something this build reads

@@ -67,8 +67,7 @@ export function dualScalar<T>(pref: DualPreference<T>): DualBinding {
   const members = dualOverrideMembers(pref)
   return {
     value: pref.resolved,
-    // An account write returns its promise so a refusal reaches the row.
-    // A browser write cannot fail.
+    // The row handles an account promise rejection or a synchronous browser validation error.
     set: (v) => {
       if (members.overridden()) {
         pref.setBrowser(v as T)

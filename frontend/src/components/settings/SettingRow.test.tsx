@@ -1,7 +1,8 @@
 import type { SettingBinding, SettingDescriptor } from './types'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
+import { createSignal, untrack } from 'solid-js'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { deferred, settle } from '~/test-support/async'
 import { installControllableIntersectionObserver, intersectionObservedCount, removeControllableIntersectionObserver, revealObservedElements } from '~/test-support/intersectionObserverStub'
 import { menuTriggerText, pickMenuOption } from '~/test-support/menu'
 import { formatEffectiveValue, SettingRow } from './SettingRow'
@@ -588,6 +589,149 @@ describe('SettingRow status area', () => {
     ))
     fireEvent.click(screen.getByTestId('setting-reset-test.row'))
     await vi.waitFor(() => expect(screen.getByTestId('setting-error-test.row').textContent).toContain('reset failed'))
+  })
+})
+
+describe('SettingRow numeric draft', () => {
+  const numberDescriptor = descriptor({
+    control: { kind: 'number', step: 0.01, unit: 'px' },
+    scope: 'dual',
+  })
+
+  const precisionError = 'Use at most 2 decimal places.'
+
+  function changeNumber(value: string) {
+    fireEvent.change(screen.getByRole('spinbutton'), {
+      target: { value },
+    })
+  }
+
+  function chooseDevice() {
+    fireEvent.click(screen.getByTestId('scope-chip-test.row'))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Override on this device', hidden: true }))
+  }
+
+  it('discards a rejected draft on scope change at the same stored value', async () => {
+    const [overridden, setOverridden] = createSignal(false)
+    render(() => (
+      <SettingRow
+        descriptor={numberDescriptor}
+        binding={binding({
+          value: () => 13,
+          overridden,
+          beginOverride: () => setOverridden(true),
+          set: () => { throw new Error(precisionError) },
+        })}
+      />
+    ))
+    changeNumber('13.005')
+    await screen.findByText(precisionError)
+    chooseDevice()
+    expect(screen.getByTestId('scope-chip-test.row')).toHaveTextContent('This device')
+    await waitFor(() => expect(screen.getByRole('spinbutton')).toHaveValue(13))
+    expect(screen.queryByText(precisionError)).not.toBeInTheDocument()
+  })
+
+  it('discards a rejected draft when Reset leaves the stored number unchanged', async () => {
+    const [customized, setCustomized] = createSignal(true)
+    render(() => (
+      <SettingRow
+        descriptor={numberDescriptor}
+        binding={binding({
+          value: () => 13,
+          customized,
+          reset: async () => { setCustomized(false) },
+          set: () => { throw new Error(precisionError) },
+        })}
+      />
+    ))
+    changeNumber('13.005')
+    await screen.findByText(precisionError)
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    await waitFor(() => expect(screen.getByRole('spinbutton')).toHaveValue(13))
+    expect(screen.queryByText(precisionError)).not.toBeInTheDocument()
+    expect(screen.queryByText('Customized')).not.toBeInTheDocument()
+  })
+
+  it('keeps the newer rejected draft when an earlier account write rolls back', async () => {
+    const pending = deferred<void>()
+    const [size, setSize] = createSignal(13)
+    render(() => (
+      <SettingRow
+        descriptor={numberDescriptor}
+        binding={binding({
+          value: size,
+          set: async (value) => {
+            if (value === 13.005)
+              throw new Error(precisionError)
+            setSize(14)
+            try {
+              await pending.promise
+            }
+            catch (error) {
+              setSize(13)
+              throw error
+            }
+          },
+        })}
+      />
+    ))
+    changeNumber('14')
+    changeNumber('13.005')
+    await screen.findByText(precisionError)
+    pending.reject(new Error('Write refused'))
+    await settle()
+    expect(untrack(size)).toBe(13)
+    expect(screen.getByRole('spinbutton')).toHaveValue(13.005)
+    expect(screen.getByText(precisionError)).toBeInTheDocument()
+  })
+
+  it('ignores a write refusal after changing scope', async () => {
+    const pending = deferred<void>()
+    const [overridden, setOverridden] = createSignal(false)
+    render(() => (
+      <SettingRow
+        descriptor={numberDescriptor}
+        binding={binding({
+          value: () => 13,
+          overridden,
+          beginOverride: () => setOverridden(true),
+          set: () => pending.promise,
+        })}
+      />
+    ))
+    changeNumber('14')
+    chooseDevice()
+    pending.reject(new Error('Account write refused'))
+    await settle()
+    expect(screen.getByRole('spinbutton')).toHaveValue(13)
+    expect(screen.queryByText('Account write refused')).not.toBeInTheDocument()
+  })
+
+  it('describes the unit and current draft error without marking a restored number invalid', async () => {
+    const [storeError, setStoreError] = createSignal<string>()
+    render(() => (
+      <SettingRow
+        descriptor={numberDescriptor}
+        binding={binding({
+          value: () => 13,
+          set: () => {
+            setStoreError(precisionError)
+            throw new Error(precisionError)
+          },
+        })}
+        error={storeError() ?? null}
+      />
+    ))
+    const input = screen.getByRole('spinbutton')
+    changeNumber('13.005')
+    await screen.findByText(precisionError)
+    expect(input).toHaveAccessibleDescription(`px ${precisionError}`)
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    changeNumber('')
+    expect(input).toHaveValue(13)
+    expect(input).toHaveAccessibleDescription('px')
+    expect(input).not.toHaveAttribute('aria-invalid')
   })
 })
 

@@ -226,27 +226,61 @@ afterEach(() => {
 })
 
 describe('usePreferencesForIdentity', () => {
-  // The provider loads once when it mounts above the router. That request can
-  // run before a visitor supplies credentials. This trigger applies stored
-  // preferences after the visitor signs in through the form.
-  it('reloads once after a sign-in that follows a failed anonymous load', async () => {
-    listUserSettings.mockRejectedValueOnce(unauthenticated())
+  it.each([false, true])('isolates queued and in-flight writes when the account changes: %s', async (enqueueSecond) => {
+    getCurrentUser.mockResolvedValue({
+      sessionReport: {
+        user: user('u1'),
+      },
+    })
     listUserSettings.mockResolvedValue(themeReply('dark'))
     const app = await renderBootstrapped()
+    await waitFor(() => expect(app.prefs().theme().mode).toBe('dark'))
 
-    await waitFor(() => expect(app.prefs().accountLoadError()).not.toBeNull())
-    expect(listUserSettings).toHaveBeenCalledTimes(1)
+    const response = deferred<{ value: ReturnType<typeof settingValue> }>()
+    updateUserSetting.mockReturnValueOnce(response.promise)
+    const first = app.prefs().dual.terminalFontSize.setAccount(15)
+    const second = enqueueSecond
+      ? app.prefs().dual.terminalFontSize.setAccount(16)
+      : undefined
+    await waitFor(() => expect(updateUserSetting).toHaveBeenCalledOnce())
+
+    login.mockResolvedValue({
+      sessionReport: {
+        user: user('u2'),
+      },
+    })
+    listUserSettings.mockResolvedValue({
+      descriptors: [],
+      values: [
+        settingValue('terminal_font_size', '23', true),
+      ],
+    })
+    await app.auth().login('u2', 'pw')
+    await waitFor(() => expect(app.prefs().terminalFontSize()).toBe(23))
+    response.resolve({
+      value: settingValue('terminal_font_size', '15', true),
+    })
+    await first
+    await second
+
+    expect(app.prefs().terminalFontSize()).toBe(23)
+    expect(updateUserSetting).toHaveBeenCalledOnce()
+  })
+
+  it('loads settings after sign-in and skips requests before sign-in', async () => {
+    listUserSettings.mockResolvedValue(themeReply('dark'))
+    const app = await renderBootstrapped()
+    expect(listUserSettings).not.toHaveBeenCalled()
     expect(app.prefs().theme().mode).toBe('system')
 
     await app.auth().login('u1', 'pw')
 
     await waitFor(() => expect(app.prefs().theme().mode).toBe('dark'))
-    expect(listUserSettings).toHaveBeenCalledTimes(2)
+    expect(listUserSettings).toHaveBeenCalledExactlyOnceWith({ expectedUserId: 'u1' })
     expect(app.prefs().accountLoadError()).toBeNull()
   })
 
   it('reloads when one user replaces another', async () => {
-    listUserSettings.mockRejectedValueOnce(unauthenticated())
     listUserSettings.mockResolvedValue(themeReply('dark'))
     const app = await renderBootstrapped()
 
@@ -262,34 +296,30 @@ describe('usePreferencesForIdentity', () => {
     await app.auth().login('u2', 'pw')
 
     await waitFor(() => expect(app.prefs().theme().mode).toBe('light'))
-    expect(listUserSettings).toHaveBeenCalledTimes(3)
+    expect(listUserSettings).toHaveBeenCalledTimes(2)
   })
 
   // Signing in again as the same account is still an identity change. The
   // sign-out records that no account tier is loaded, so the provider reads it
   // again.
   it('reloads after a sign-out and a sign-in as the same user', async () => {
-    listUserSettings.mockRejectedValueOnce(unauthenticated())
     listUserSettings.mockResolvedValue(themeReply('dark'))
     const app = await renderBootstrapped()
 
     await app.auth().login('u1', 'pw')
-    await waitFor(() => expect(listUserSettings).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(listUserSettings).toHaveBeenCalledTimes(1))
 
     await app.auth().logout()
     await flushMicrotasks()
     // A signed-out page has no account tier. The sign-out must not issue a
     // request that can only return Unauthenticated.
-    expect(listUserSettings).toHaveBeenCalledTimes(2)
+    expect(listUserSettings).toHaveBeenCalledTimes(1)
 
     await app.auth().login('u1', 'pw')
-    await waitFor(() => expect(listUserSettings).toHaveBeenCalledTimes(3))
+    await waitFor(() => expect(listUserSettings).toHaveBeenCalledTimes(2))
   })
 
-  // The mount request carries the session cookie that bootstrap uses. It reads
-  // this identity's settings, so another request would duplicate each normal
-  // page load.
-  it('does not reload for the identity the mount load already covered', async () => {
+  it('loads once for an account restored at bootstrap', async () => {
     getCurrentUser.mockResolvedValue({
       sessionReport: {
         user: user('u1'),
@@ -302,6 +332,62 @@ describe('usePreferencesForIdentity', () => {
     expect(app.auth().user()?.id).toBe('u1')
     await flushMicrotasks()
     expect(listUserSettings).toHaveBeenCalledTimes(1)
+  })
+
+  it('restores device overrides when the same account signs back in', async () => {
+    await seedDeviceTierFor('u1', { terminalFontSize: 16.75 })
+    const app = await renderBootstrapped()
+
+    await app.auth().login('u1', 'pw')
+    expect(app.prefs().terminalFontSize()).toBe(16.75)
+    await app.auth().logout()
+    expect(app.prefs().terminalFontSize()).toBe(13)
+    await app.auth().login('u1', 'pw')
+    expect(app.prefs().terminalFontSize()).toBe(16.75)
+  })
+
+  it('dispatches writes from the new provider only after an in-flight write from the old one', async () => {
+    getCurrentUser.mockResolvedValue({
+      sessionReport: {
+        user: user('u1'),
+      },
+    })
+    let storedSize = 13
+    listUserSettings.mockImplementation(async () => ({
+      descriptors: [],
+      values: [
+        settingValue('terminal_font_size', String(storedSize), storedSize !== 13),
+      ],
+    }))
+    const firstApp = await renderBootstrapped()
+    await waitFor(() => expect(listUserSettings).toHaveBeenCalledOnce())
+    const release = deferred<void>()
+    updateUserSetting.mockImplementationOnce(async () => {
+      await release.promise
+      storedSize = 15
+      return {
+        value: settingValue('terminal_font_size', '15', true),
+      }
+    }).mockImplementationOnce(async () => {
+      storedSize = 18
+      return {
+        value: settingValue('terminal_font_size', '18', true),
+      }
+    })
+    const first = firstApp.prefs().dual.terminalFontSize.setAccount(15)
+    const queued = firstApp.prefs().dual.terminalFontSize.setAccount(16)
+    cleanup()
+    const secondApp = await renderBootstrapped()
+    const latest = secondApp.prefs().dual.terminalFontSize.setAccount(18)
+    // The older request may have reached the Hub. Await it before the new
+    // session reads settings or dispatches its own edit of that key.
+    expect(listUserSettings).toHaveBeenCalledTimes(1)
+    expect(updateUserSetting).toHaveBeenCalledTimes(1)
+
+    release.resolve()
+    await Promise.all([first, queued, latest])
+    expect(updateUserSetting.mock.calls.map(([request]) => request.partialJson)).toEqual(['15', '18'])
+    expect(secondApp.prefs().terminalFontSize()).toBe(18)
   })
 
   // The identity controls reloads, not the User object. `refreshUser` replaces
@@ -324,49 +410,39 @@ describe('usePreferencesForIdentity', () => {
     expect(listUserSettings).toHaveBeenCalledTimes(1)
   })
 
-  // A failed login does not change the visitor's identity.
-  it('does not reload when the login is refused', async () => {
-    listUserSettings.mockRejectedValueOnce(unauthenticated())
+  it('does not load settings when the login is refused', async () => {
     const app = await renderBootstrapped()
-    expect(listUserSettings).toHaveBeenCalledTimes(1)
+    expect(listUserSettings).not.toHaveBeenCalled()
 
     login.mockRejectedValue(new Error('bad password'))
     await expect(app.auth().login('u1', 'wrong')).rejects.toThrow('bad password')
     await flushMicrotasks()
 
-    expect(listUserSettings).toHaveBeenCalledTimes(1)
+    expect(listUserSettings).not.toHaveBeenCalled()
   })
 
-  // The mount request remains active when the sign-in issues another request.
-  // Either request can finish first. `loadSeq` keeps the newer reply on screen.
-  it('drops a stale reply from the load the sign-in superseded', async () => {
+  it.each([false, true])('ignores the previous account load when it fails or succeeds: %s', async (fail) => {
     const stale = deferred<{ descriptors: never[], values: unknown[] }>()
     listUserSettings.mockReturnValueOnce(stale.promise)
     listUserSettings.mockResolvedValue(themeReply('dark'))
     const app = await renderBootstrapped()
 
     await app.auth().login('u1', 'pw')
+    await waitFor(() => expect(listUserSettings).toHaveBeenCalledExactlyOnceWith({ expectedUserId: 'u1' }))
+    login.mockResolvedValue({
+      sessionReport: {
+        user: user('u2'),
+      },
+    })
+    await app.auth().login('u2', 'pw')
     await waitFor(() => expect(app.prefs().theme().mode).toBe('dark'))
 
-    stale.resolve(themeReply('light'))
+    if (fail)
+      stale.reject(unauthenticated())
+    else
+      stale.resolve(themeReply('light'))
     await flushMicrotasks()
-    expect(app.prefs().theme().mode).toBe('dark')
-  })
-
-  // The same rule applies to a stale failure. An anonymous request can reject
-  // after the sign-in request succeeds. That rejection must not replace the
-  // settings with an error.
-  it('drops a stale failure from the load the sign-in superseded', async () => {
-    const stale = deferred<{ descriptors: never[], values: unknown[] }>()
-    listUserSettings.mockReturnValueOnce(stale.promise)
-    listUserSettings.mockResolvedValue(themeReply('dark'))
-    const app = await renderBootstrapped()
-
-    await app.auth().login('u1', 'pw')
-    await waitFor(() => expect(app.prefs().theme().mode).toBe('dark'))
-
-    stale.reject(unauthenticated())
-    await flushMicrotasks()
+    expect(listUserSettings).toHaveBeenLastCalledWith({ expectedUserId: 'u2' })
     expect(app.prefs().accountLoadError()).toBeNull()
     expect(app.prefs().theme().mode).toBe('dark')
   })
@@ -375,7 +451,6 @@ describe('usePreferencesForIdentity', () => {
   // records each key when it starts. A later write keeps its returned value.
   it('leaves a key written during the reload at the value the write returned', async () => {
     const pending = deferred<{ descriptors: never[], values: unknown[] }>()
-    listUserSettings.mockRejectedValueOnce(unauthenticated())
     listUserSettings.mockReturnValueOnce(pending.promise)
     updateUserSetting.mockResolvedValue({
       value: settingValue('theme', JSON.stringify({ name: 'default', mode: 'light' }), true),
@@ -383,7 +458,7 @@ describe('usePreferencesForIdentity', () => {
     const app = await renderBootstrapped()
 
     await app.auth().login('u1', 'pw')
-    await waitFor(() => expect(listUserSettings).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(listUserSettings).toHaveBeenCalledTimes(1))
 
     // The user picks a theme while the identity reload is still in flight.
     await app.prefs().dual.theme.setAccount({ name: 'default', mode: 'light' })
@@ -400,7 +475,7 @@ describe('usePreferencesForIdentity', () => {
   // `onStorageAccountChange`, which runs inside `setStorageAccount`. Thus, the
   // device tier changes with the identity write. These cases verify that
   // behavior through `login`.
-  it('seeds the device tier as the first identity is written, with no reload', async () => {
+  it('seeds the device tier as the first identity is written', async () => {
     listUserSettings.mockResolvedValue({ descriptors: [], values: [] })
     // Write the document for u1 before sign-in. A normal page starts without an
     // identity and receives the account later.

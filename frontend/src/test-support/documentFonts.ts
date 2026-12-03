@@ -2,8 +2,8 @@ import { onTestFinished } from 'vitest'
 
 /** The part of the `document.fonts` API that the code under test reads. */
 export interface DocumentFontsStub {
-  check?: (spec: string) => boolean
-  load?: (spec: string) => Promise<unknown>
+  check?: (spec: string, text?: string) => boolean
+  load?: (spec: string, text?: string) => Promise<unknown>
 }
 
 /**

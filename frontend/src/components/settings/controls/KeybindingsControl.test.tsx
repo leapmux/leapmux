@@ -5,6 +5,7 @@ import { PreferencesProvider } from '~/context/PreferencesContext'
 import { registerCommand, resetCommands } from '~/lib/shortcuts/commands'
 import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { getPlatform } from '~/lib/shortcuts/platform'
+import { deferred, settle } from '~/test-support/async'
 
 import { buildCommandRows, chordFromEvent, KeybindingsControl } from './KeybindingsControl'
 
@@ -180,6 +181,25 @@ describe('KeybindingsControl', () => {
     keydown({ key: '[', code: 'BracketLeft', [mac ? 'metaKey' : 'ctrlKey']: true })
     await waitFor(() => expect(screen.getByTestId('keybinding-error').textContent).toContain('app.previousTab'))
     expect(updateUserSetting).not.toHaveBeenCalled()
+  })
+
+  it('keeps the newer successful edit free of an older refusal', async () => {
+    const first = deferred<never>()
+    updateUserSetting.mockReturnValueOnce(first.promise)
+    renderControl()
+    await waitFor(() => expect(screen.getByText('New Agent')).toBeTruthy())
+
+    const binding = () => screen.getByTestId('keybinding-app.newAgent')
+    fireEvent.click(binding())
+    keydown({ key: 'F9' })
+    fireEvent.click(binding())
+    keydown({ key: 'F10' })
+    first.reject(new Error('Older edit refused'))
+    await waitFor(() => expect(updateUserSetting).toHaveBeenCalledTimes(2))
+    await settle()
+
+    expect(binding()).toHaveTextContent('F10')
+    expect(screen.queryByTestId('keybinding-error')).not.toBeInTheDocument()
   })
 
   it('resets a customized row', async () => {

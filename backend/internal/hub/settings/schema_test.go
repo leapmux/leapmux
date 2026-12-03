@@ -2,6 +2,7 @@ package settings_test
 
 import (
 	"encoding/json"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -135,6 +136,10 @@ func TestSchemaMatchesValueTypes(t *testing.T) {
 				}
 				if f.MinF != nil && f.MaxF != nil {
 					require.LessOrEqual(t, *f.MinF, *f.MaxF, "field %q: MinF exceeds MaxF", f.Name)
+				}
+				if f.StepF != nil {
+					require.Equal(t, settings.FieldFloat, f.Kind, "field %q: StepF requires a float field", f.Name)
+					require.True(t, *f.StepF > 0 && !math.IsInf(*f.StepF, 0), "field %q: StepF must be positive and finite", f.Name)
 				}
 				if f.Kind == settings.FieldEnum {
 					require.NotEmpty(t, f.EnumValues, "field %q: an enum needs values", f.Name)
@@ -526,6 +531,7 @@ func TestUIIsADeepCopy(t *testing.T) {
 					Max:       ptrconv.Ptr[int64](9),
 					MinF:      ptrconv.Ptr(0.5),
 					MaxF:      ptrconv.Ptr(1.5),
+					StepF:     ptrconv.Ptr(0.05),
 					DependsOn: &settings.FieldCondition{Field: "mode", In: []string{"a"}}},
 			},
 		})
@@ -537,6 +543,7 @@ func TestUIIsADeepCopy(t *testing.T) {
 	*got.Fields[1].Max = 99
 	*got.Fields[1].MinF = 99
 	*got.Fields[1].MaxF = 99
+	*got.Fields[1].StepF = 99
 	got.Fields[1].DependsOn.In[0] = "vandalised"
 	got.Fields[1].DependsOn.Field = "vandalised"
 
@@ -547,6 +554,7 @@ func TestUIIsADeepCopy(t *testing.T) {
 	assert.Equal(t, int64(9), *fresh.Fields[1].Max)
 	assert.InDelta(t, 0.5, *fresh.Fields[1].MinF, 0)
 	assert.InDelta(t, 1.5, *fresh.Fields[1].MaxF, 0)
+	assert.InDelta(t, 0.05, *fresh.Fields[1].StepF, 0)
 	assert.Equal(t, []string{"a"}, fresh.Fields[1].DependsOn.In)
 	assert.Equal(t, "mode", fresh.Fields[1].DependsOn.Field)
 }

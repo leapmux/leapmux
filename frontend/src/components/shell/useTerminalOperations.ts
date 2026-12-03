@@ -21,6 +21,7 @@ import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { useAvailableShells } from '~/hooks/useAvailableShells'
 import { createInflightCache } from '~/lib/inflightCache'
 import { createSharedInputQueues } from '~/lib/inputQueue'
+import { createKeyedQueue } from '~/lib/keyedQueue'
 import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS, ENTER_KEY_CR } from '~/lib/terminal'
 import { terminalDisplayStatus } from '~/stores/tab.helpers'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
@@ -41,6 +42,15 @@ import { emitRemoveTab } from '~/stores/tabOps'
 // terminal, which is the transposed-write race this queue exists to prevent.
 // The mechanism and its unit tests live in ~/lib/inputQueue.
 const terminalInputQueues = createSharedInputQueues<string, TerminalInputContext>()
+
+// A shell remount can leave a resize RPC in flight for the same terminal ID.
+const terminalResizeQueue = createKeyedQueue()
+
+interface TerminalResizeIntent {
+  cols: number
+  rows: number
+  scheduled?: Promise<void>
+}
 
 /** What the input drain needs to route one SendInput. */
 interface TerminalInputContext {
@@ -237,14 +247,12 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
     }
   }
 
-  // The terminals whose latest size did not reach their PTY: the outage held the
-  // RPC back, or the RPC failed. `resendUnsentSizes` sends each one again, because
-  // nothing else does. The ResizeObserver fires only when the size changes, so
-  // the shell would keep the old size until the next real resize.
-  const unsentSizes = new Set<string>()
+  // Hold the latest intent until its own acknowledgement arrives. An older
+  // acknowledgement cannot erase a newer size that is waiting for reconnect.
+  const unsentSizes = new Map<string, TerminalResizeIntent>()
 
   /**
-   * Send a size to the PTY of `tab`, unless no PTY can take it.
+   * Find a terminal that can receive a resize now.
    *
    * There is no PTY to signal for an EXITED or a STARTUP_FAILED terminal. Its
    * xterm still reflows in TerminalView, for a user who reads the dead output.
@@ -253,22 +261,54 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
    * the backend broadcasts READY, and the backend stashes that resize so the PTY
    * spawns at the final size.
    */
-  const sendSize = async (tab: TerminalTab, cols: number, rows: number) => {
+  const resizeTarget = (terminalId: string): TerminalTab | undefined => {
+    const tab = view.getTerminalTab(terminalId)
+    if (!tab) {
+      unsentSizes.delete(terminalId)
+      return undefined
+    }
     const status = terminalDisplayStatus(tab, props.isWorkerStreamOnline)
-    if (status === TerminalStatus.EXITED || status === TerminalStatus.STARTUP_FAILED)
-      return
-    if (status === TERMINAL_DISCONNECTED) {
-      unsentSizes.add(tab.id)
-      return
+    if (status === TerminalStatus.EXITED || status === TerminalStatus.STARTUP_FAILED) {
+      unsentSizes.delete(terminalId)
+      return undefined
     }
-    try {
-      await workerTerminal.resizeTerminal(tab.workerId ?? '', { terminalId: tab.id, cols, rows })
-      unsentSizes.delete(tab.id)
-    }
-    catch {
-      // Not worth a toast: the next reconnect sends the size again.
-      unsentSizes.add(tab.id)
-    }
+    return status === TERMINAL_DISCONNECTED
+      ? undefined
+      : tab
+  }
+
+  const sendSize = (terminalId: string, intent: TerminalResizeIntent): Promise<void> | undefined => {
+    if (intent.scheduled !== undefined || resizeTarget(terminalId) === undefined)
+      return intent.scheduled
+
+    intent.scheduled = terminalResizeQueue.run(terminalId, async () => {
+      if (unsentSizes.get(terminalId) !== intent)
+        return
+      const tab = resizeTarget(terminalId)
+      if (tab === undefined)
+        return
+
+      try {
+        await workerTerminal.resizeTerminal(tab.workerId ?? '', { terminalId, cols: intent.cols, rows: intent.rows })
+        if (unsentSizes.get(terminalId) === intent)
+          unsentSizes.delete(terminalId)
+      }
+      catch {
+        // Keep the latest size available for the next reconnect.
+      }
+    }).finally(() => {
+      delete intent.scheduled
+    })
+    return intent.scheduled
+  }
+
+  const sendLatestSize = (terminalId: string, cols: number, rows: number) => {
+    const previous = unsentSizes.get(terminalId)
+    const intent = previous?.cols === cols && previous.rows === rows
+      ? previous
+      : { cols, rows }
+    unsentSizes.set(terminalId, intent)
+    return sendSize(terminalId, intent)
   }
 
   const handleTerminalResize = async (terminalId: string, cols: number, rows: number) => {
@@ -281,28 +321,32 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
     // for EXITED tabs) so the post-exit window shrink/grow is captured.
     if (tab.cols !== cols || tab.rows !== rows)
       props.metadata.patch(terminalId, { cols, rows })
-    await sendSize(tab, cols, rows)
+    await sendLatestSize(terminalId, cols, rows)
   }
 
   /**
    * Send the current size of each terminal of `workerId` whose size did not
    * reach its PTY. For a worker that this client reconnected to.
    *
-   * It reads the size from the tab, so the resizes of one outage collapse into
-   * one RPC. It sends nothing for any other terminal, because a resize with no
-   * cause would override the size that another client set.
+   * Each terminal retains only its latest requested size, so the resizes of
+   * one outage collapse into one RPC. Other terminals keep their current size.
    */
   const resendUnsentSizes = (workerId: string) => {
     // `untrack`: a caller can run this inside an effect, and the tab list must
     // not become that effect's dependency.
     untrack(() => {
-      for (const terminalId of [...unsentSizes]) {
-        const tab = props.view.getTerminalTab(terminalId)
-        if (tab && tab.workerId !== workerId)
+      for (const terminalId of unsentSizes.keys()) {
+        const tab = view.getTerminalTab(terminalId)
+        if (tab === undefined) {
+          unsentSizes.delete(terminalId)
           continue
-        unsentSizes.delete(terminalId)
-        if (tab?.cols !== undefined && tab.rows !== undefined)
-          void sendSize(tab, tab.cols, tab.rows)
+        }
+        if (tab.workerId !== workerId)
+          continue
+        if (tab.cols === undefined || tab.rows === undefined)
+          unsentSizes.delete(terminalId)
+        else
+          void sendLatestSize(terminalId, tab.cols, tab.rows)
       }
     })
   }
@@ -314,11 +358,8 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
   // failure surfaced via toast.
   const handleTerminalClose = (terminalId: string, worktreeAction: WorktreeAction = WorktreeAction.KEEP): Promise<CloseTabResponse | undefined> => {
     const workerId = props.view.getTerminalTab(terminalId)?.workerId ?? ''
-    // Release the xterm instance (WebGL context, listeners) BEFORE the tab
-    // disappears. TerminalView's per-view ownership tracking only releases
-    // ids on unmount — explicit close must dispose here so we don't leak
-    // instances when the user closes a terminal whose tile is still
-    // on-screen.
+    unsentSizes.delete(terminalId)
+    // Release the xterm immediately on local close, before removing the tab.
     //
     // Order matters, and so does `captureScreen: false`. `emitRemoveTab`
     // applies to `speculativeState` synchronously and bumps `pendingVersion`,

@@ -55,8 +55,7 @@ message SettingField {
   optional int64 max = 7;
   optional double min_f = 8;
   optional double max_f = 9;
-  // "", "seconds", "bytes", "score", or "count" — rendered beside numeric
-  // inputs.
+  // Display unit for a numeric setting, such as "px". An empty string omits the unit.
   string unit = 10;
   // Secret fields are write-only: a stored value never leaves the hub.
   bool secret = 11;
@@ -65,6 +64,8 @@ message SettingField {
   // SETTING_FIELD_KIND_CUSTOM only: the client-side editor's id (e.g.
   // "keybindings").
   string custom_id = 14;
+  // Increment for a floating-point numeric input.
+  optional double step_f = 15;
 }
 
 // SettingDescriptor declares one setting: its presentation and its editable
@@ -72,9 +73,7 @@ message SettingField {
 // interleave hub rows and account rows in one navigation.
 message SettingDescriptor {
   string key = 1;
-  // One of the shared category ids: general, signup, email, captcha,
-  // rate-limits, limits, advanced (hub scope) or appearance, notifications,
-  // shortcuts, desktop, advanced (user scope).
+  // Navigation category ID. The RPC that returns this descriptor determines its scope.
   string category = 2;
   string title = 3;
   string summary = 4;

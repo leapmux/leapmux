@@ -52,7 +52,7 @@ export function createChatFonts(families: Accessor<readonly string[]>): ChatFont
     const current = ++run
     timers.clear()
     const specs = list.flatMap(family => fontVariantSpecs(family, FONT_SPEC_SIZE))
-    if (typeof document === 'undefined' || !document.fonts || specs.every(fontVariantAvailable)) {
+    if (typeof document === 'undefined' || !document.fonts || specs.every(spec => fontVariantAvailable(spec))) {
       batch(() => {
         setReady(true)
         setLoaded(true)

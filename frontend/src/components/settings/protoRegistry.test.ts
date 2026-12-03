@@ -205,6 +205,27 @@ describe('controlForField', () => {
       })
   })
 
+  it('uses the step configured by a float field', () => {
+    expect(controlForField(field({
+      kind: SettingFieldKind.FLOAT,
+      minF: 6,
+      maxF: 100,
+      stepF: 0.01,
+      unit: 'px',
+    }))).toEqual({
+      kind: 'number',
+      min: 6,
+      max: 100,
+      step: 0.01,
+      unit: 'px',
+    })
+  })
+
+  it.each([0, -0.01, Infinity, -Infinity, NaN])('discards an invalid float step of %s', (stepF) => {
+    expect(controlForField(field({ kind: SettingFieldKind.FLOAT, stepF })))
+      .toEqual({ kind: 'number', step: 0.05 })
+  })
+
   it('maps string to text with placeholder, secret string to secret', () => {
     expect(controlForField(field({ kind: SettingFieldKind.STRING, placeholder: 'https://hub.example.com' })))
       .toMatchObject({ kind: 'text', placeholder: 'https://hub.example.com' })

@@ -615,6 +615,42 @@ func TestUserService_ListUserSettings_Default(t *testing.T) {
 	assert.JSONEq(t, `{"enabled":false}`, byKey["ui_fonts"].GetEffectiveJson())
 }
 
+func TestUserService_RejectsSettingsAccessForDifferentExpectedUser(t *testing.T) {
+	t.Parallel()
+	env := setupUserTest(t)
+	ctx := context.Background()
+	const key = "terminal_font_size"
+	const differentUser = "different-user"
+	_, err := env.client.UpdateUserSetting(authedReq(ctx, &leapmuxv1.UpdateUserSettingRequest{
+		Key: key, PartialJson: "19.25",
+	}, env.token))
+	require.NoError(t, err)
+
+	_, err = env.client.ListUserSettings(authedReq(ctx, &leapmuxv1.ListUserSettingsRequest{
+		ExpectedUserId: differentUser,
+	}, env.token))
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	_, err = env.client.UpdateUserSetting(authedReq(ctx, &leapmuxv1.UpdateUserSettingRequest{
+		Key: key, PartialJson: "15", ExpectedUserId: differentUser,
+	}, env.token))
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	_, err = env.client.ResetUserSetting(authedReq(ctx, &leapmuxv1.ResetUserSettingRequest{
+		Key: key, ExpectedUserId: differentUser,
+	}, env.token))
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	resp, err := env.client.ListUserSettings(authedReq(ctx, &leapmuxv1.ListUserSettingsRequest{}, env.token))
+	require.NoError(t, err)
+	for _, value := range resp.GetValues() {
+		if value.GetKey() == key {
+			require.Equal(t, "19.25", value.GetEffectiveJson())
+			require.True(t, value.GetCustomized())
+			return
+		}
+	}
+	t.Fatal("terminal font size setting is absent")
+}
+
 func TestUserService_UpdateUserSetting_PerKeyMerge(t *testing.T) {
 	t.Parallel()
 

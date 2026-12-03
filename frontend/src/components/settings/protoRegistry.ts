@@ -125,7 +125,8 @@ export function controlForField(
           : {}),
       }
     }
-    case SettingFieldKind.FLOAT:
+    case SettingFieldKind.FLOAT: {
+      const step = field.stepF
       return {
         kind: 'number',
         ...(field.minF === undefined
@@ -134,11 +135,14 @@ export function controlForField(
         ...(field.maxF === undefined
           ? {}
           : { max: field.maxF }),
-        step: 0.05,
+        step: step !== undefined && Number.isFinite(step) && step > 0
+          ? step
+          : 0.05,
         ...(field.unit
           ? { unit: field.unit }
           : {}),
       }
+    }
     case SettingFieldKind.STRING:
       return {
         kind: 'text',

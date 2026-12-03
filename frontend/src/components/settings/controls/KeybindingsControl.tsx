@@ -143,21 +143,16 @@ export const KeybindingsControl: Component = () => {
 
   const rows = createMemo(() => buildCommandRows(ALL_DEFAULTS, prefs.customKeybindings(), getAllCommands()))
 
-  /**
-   * Write the override list and state a refusal inline.
-   *
-   * `setCustomKeybindings` REJECTS when the hub refuses the write, after
-   * restoring the pre-write value — so the row must catch it, or the list
-   * reverts with no reason on screen and the rejection is unhandled. Every
-   * other row gets this from `SettingRow.commit`; a `custom` editor renders
-   * bare, with no binding wrapper around it, so it does its own.
-   */
+  let writeSequence = 0
   const write = (next: UserKeybindingOverride[]) => {
+    const sequence = ++writeSequence
     setError(null)
-    void Promise.resolve(prefs.setCustomKeybindings(next)).catch((err: unknown) => {
-      setError(err instanceof Error
-        ? err.message
-        : String(err))
+    void prefs.setCustomKeybindings(next).catch((err: unknown) => {
+      if (sequence === writeSequence) {
+        setError(err instanceof Error
+          ? err.message
+          : String(err))
+      }
     })
   }
 

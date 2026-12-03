@@ -104,5 +104,8 @@
   },
   "ignoreScripts": [
     "macos-alias"
-  ]
+  ],
+  "patchedDependencies": {
+    "@xterm/xterm@6.1.0-beta.338": "patches/@xterm%2Fxterm@6.1.0-beta.338.patch"
+  }
 }
