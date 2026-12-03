@@ -19,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/locallisten"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 // completionTimeout limits the time a shell waits on Hub or pin-store reads.
@@ -45,8 +46,8 @@ func completionContext(cmd *cobra.Command) (context.Context, context.CancelFunc)
 }
 
 func formatCompletionCandidate(value, desc string) string {
-	v := cli.SanitizeSingleLine(value)
-	d := cli.SanitizeSingleLine(desc)
+	v := termsanitize.SingleLine(value)
+	d := termsanitize.SingleLine(desc)
 	if d == "" {
 		return v
 	}
@@ -182,7 +183,7 @@ func completeStoredHubs(_ *cobra.Command, _ cli.ArgSpec, word string) ([]string,
 	}
 	var matches []string
 	for _, f := range files {
-		url := cli.SanitizeSingleLine(f.HubURL)
+		url := termsanitize.SingleLine(f.HubURL)
 		if url != "" && strings.HasPrefix(url, word) {
 			matches = append(matches, formatCompletionCandidate(url, f.Username))
 		}
@@ -386,7 +387,7 @@ func completeWorkerShells(cmd *cobra.Command, word string) ([]string, cobra.Shel
 		}
 		var out []string
 		for _, sh := range resp.GetShells() {
-			clean := cli.SanitizeSingleLine(sh)
+			clean := termsanitize.SingleLine(sh)
 			if clean != "" && strings.HasPrefix(clean, word) {
 				out = append(out, formatCompletionCandidate(clean, ""))
 			}
@@ -407,7 +408,7 @@ func completeGitBranches(cmd *cobra.Command, word string) ([]string, cobra.Shell
 		}
 		var out []string
 		for _, b := range resp.GetBranches() {
-			clean := cli.SanitizeSingleLine(b.GetName())
+			clean := termsanitize.SingleLine(b.GetName())
 			if clean != "" && strings.HasPrefix(clean, word) {
 				out = append(out, formatCompletionCandidate(clean, ""))
 			}
@@ -428,7 +429,7 @@ func completeGitWorktrees(cmd *cobra.Command, word string) ([]string, cobra.Shel
 		}
 		var out []string
 		for _, wt := range resp.GetWorktrees() {
-			cleanPath := cli.SanitizeSingleLine(wt.GetPath())
+			cleanPath := termsanitize.SingleLine(wt.GetPath())
 			if cleanPath != "" && strings.HasPrefix(cleanPath, word) {
 				out = append(out, formatCompletionCandidate(cleanPath, wt.GetBranch()))
 			}
@@ -485,7 +486,7 @@ func completeAgentOptionChoices(cmd *cobra.Command, args []string, flagName, wor
 				continue
 			}
 			for _, ch := range g.GetOptions() {
-				cleanID := cli.SanitizeSingleLine(ch.GetId())
+				cleanID := termsanitize.SingleLine(ch.GetId())
 				if cleanID != "" && strings.HasPrefix(cleanID, word) {
 					out = append(out, formatCompletionCandidate(cleanID, ch.GetName()))
 				}
@@ -503,7 +504,7 @@ func completePendingRequestsForAgent(cmd *cobra.Command, agentArg, word string) 
 		}
 		var out []string
 		for _, r := range resp.GetRequests() {
-			h := cli.SanitizeSingleLine(r.GetClaimToken())
+			h := termsanitize.SingleLine(r.GetClaimToken())
 			if h != "" && strings.HasPrefix(h, word) {
 				out = append(out, formatCompletionCandidate(h, controlPromptKind(r.GetPrompt())))
 			}
@@ -620,7 +621,7 @@ func completeTargetsWithOptions(cmd *cobra.Command, kind resolve.Kind, toComplet
 		if !opts.allowSelf && id == self {
 			return
 		}
-		cleanLabel := cli.SanitizeSingleLine(rawLabel)
+		cleanLabel := termsanitize.SingleLine(rawLabel)
 		if cleanLabel == "" {
 			return
 		}
@@ -751,7 +752,7 @@ func completePinnedWorkers(cmd *cobra.Command, _ cli.ArgSpec, word string) ([]st
 	}
 	var ids []string
 	for _, pin := range entries {
-		clean := cli.SanitizeSingleLine(pin.WorkerID)
+		clean := termsanitize.SingleLine(pin.WorkerID)
 		if clean != "" && strings.HasPrefix(clean, word) {
 			ids = append(ids, formatCompletionCandidate(clean, ""))
 		}

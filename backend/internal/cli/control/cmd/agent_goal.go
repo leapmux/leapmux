@@ -15,6 +15,7 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 func newAgentGoalCommand() *cobra.Command {
@@ -343,7 +344,7 @@ type agentUsageView struct {
 }
 
 func (v agentUsageView) RenderText(w io.Writer) error {
-	if _, err := fmt.Fprintf(w, "agent_id: %s\n", cli.SanitizeSingleLine(v.AgentID)); err != nil {
+	if _, err := fmt.Fprintf(w, "agent_id: %s\n", termsanitize.SingleLine(v.AgentID)); err != nil {
 		return err
 	}
 	if v.TotalCost != nil {
@@ -374,11 +375,11 @@ func (v agentUsageView) RenderText(w io.Writer) error {
 		elapsed, hasElapsed := asFloat64(toolMap[contracts.RunningToolFieldElapsedSeconds])
 		if spanID != "" {
 			if hasElapsed {
-				if _, err := fmt.Fprintf(w, "tool:     span %s (%.0fs)\n", cli.SanitizeSingleLine(spanID), elapsed); err != nil {
+				if _, err := fmt.Fprintf(w, "tool:     span %s (%.0fs)\n", termsanitize.SingleLine(spanID), elapsed); err != nil {
 					return err
 				}
 			} else {
-				if _, err := fmt.Fprintf(w, "tool:     span %s\n", cli.SanitizeSingleLine(spanID)); err != nil {
+				if _, err := fmt.Fprintf(w, "tool:     span %s\n", termsanitize.SingleLine(spanID)); err != nil {
 					return err
 				}
 			}
@@ -386,7 +387,7 @@ func (v agentUsageView) RenderText(w io.Writer) error {
 	}
 	if limits := extractRateLimitRows(v.RateLimits); len(limits) > 0 {
 		for _, rl := range limits {
-			if _, err := fmt.Fprintf(w, "limit:    %s\n", cli.SanitizeSingleLine(rl)); err != nil {
+			if _, err := fmt.Fprintf(w, "limit:    %s\n", termsanitize.SingleLine(rl)); err != nil {
 				return err
 			}
 		}
@@ -417,7 +418,7 @@ func (v agentUsageView) RenderText(w io.Writer) error {
 		turnID, model = extractTurnRetryOffer(map[string]any{contracts.SessionInfoKeyTurnRetryOffer: v.RetryOffer})
 	}
 	if turnID != "" || model != "" {
-		if _, err := fmt.Fprintf(w, "retry:    turn=%s model=%s\n", cli.SanitizeSingleLine(turnID), cli.SanitizeSingleLine(model)); err != nil {
+		if _, err := fmt.Fprintf(w, "retry:    turn=%s model=%s\n", termsanitize.SingleLine(turnID), termsanitize.SingleLine(model)); err != nil {
 			return err
 		}
 	}

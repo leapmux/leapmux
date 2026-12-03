@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -49,7 +50,7 @@ func TestProfileCommandWindowsPowerShellAutomaticProfile(t *testing.T) {
 			installWindowsPowerShellDefaultProfile(t, profiles[0], powerShellProfileSource(native, witness, dir))
 
 			require.Equal(t, ProbeYes, CheckBinary(t.Context(), shell, true, windowsProfileAlias))
-			assertWindowsNativeProfileLaunch(t, shell, dir, true, ShellCommands(windowsProfileAlias), func(*exec.Cmd) {})
+			assertWindowsNativeProfileLaunch(t, shell, dir, true, shellwrap.ShellCommands(windowsProfileAlias), func(*exec.Cmd) {})
 			mode := "default"
 			if name == "pwsh" {
 				mode = "login"

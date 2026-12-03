@@ -17,6 +17,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
@@ -97,7 +98,7 @@ func decoyProfiles(decoyDir string) shellProfiles {
 // runWithControlCLI runs spec with the control context of cli applied after
 // Wrap, as providerkit.FinalizeAgentEnv applies it to an agent, and returns
 // what the program printed after the delimiter.
-func runWithControlCLI(t *testing.T, spec WrapSpec, cli string, env ...string) string {
+func runWithControlCLI(t *testing.T, spec shellwrap.WrapSpec, cli string, env ...string) string {
 	t.Helper()
 	return runWrappedWithControlCLI(t, spec, cli, env...).program
 }
@@ -111,7 +112,7 @@ type wrappedOutput struct {
 
 // runWrappedWithControlCLI is runWithControlCLI, and it returns each part of
 // the output.
-func runWrappedWithControlCLI(t *testing.T, spec WrapSpec, cli string, env ...string) wrappedOutput {
+func runWrappedWithControlCLI(t *testing.T, spec shellwrap.WrapSpec, cli string, env ...string) wrappedOutput {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -132,12 +133,12 @@ func runWrappedWithControlCLI(t *testing.T, spec WrapSpec, cli string, env ...st
 
 // pathReportSpec is a launch of the test binary that reports its PATH (see
 // TestControlCLIPathReport).
-func pathReportSpec(t *testing.T, shell string, login bool, home string) WrapSpec {
+func pathReportSpec(t *testing.T, shell string, login bool, home string) shellwrap.WrapSpec {
 	t.Helper()
 	executable := profileCommandExecutable(t)
-	return WrapSpec{
+	return shellwrap.WrapSpec{
 		Shell: shell, LoginShell: login,
-		Launch:     Spec{Program: executable},
+		Launch:     shellwrap.Spec{Program: executable},
 		BaseArgs:   []string{"-test.run=^TestControlCLIPathReport$"},
 		WorkingDir: home,
 	}
@@ -204,9 +205,9 @@ func TestWrapPutsTheControlCLIFirstAfterAZshLoginProfile(t *testing.T) {
 	require.NoError(t, err, "output: %q", output)
 	require.Equal(t, "decoy\n", string(output), "the profile must move the decoy first")
 
-	got := runWithControlCLI(t, WrapSpec{
+	got := runWithControlCLI(t, shellwrap.WrapSpec{
 		Shell: "/bin/zsh", LoginShell: true,
-		Launch: Spec{Program: "/bin/sh"}, BaseArgs: []string{"-c", "leapmux"},
+		Launch: shellwrap.Spec{Program: "/bin/sh"}, BaseArgs: []string{"-c", "leapmux"},
 		WorkingDir: home,
 	}, fixture.cli, homeEnv(home)...)
 
@@ -242,9 +243,9 @@ func TestWrapPutsTheControlCLIFirstAfterEveryLoginProfile(t *testing.T) {
 			writeShellProfiles(t, home, decoyProfiles(fixture.decoyDir))
 
 			t.Run("program", func(t *testing.T) {
-				got := runWithControlCLI(t, WrapSpec{
+				got := runWithControlCLI(t, shellwrap.WrapSpec{
 					Shell: shell, LoginShell: true,
-					Launch:     Spec{Program: "/bin/sh"},
+					Launch:     shellwrap.Spec{Program: "/bin/sh"},
 					BaseArgs:   []string{"-c", `printf '%s\n' "$PATH"; leapmux`},
 					WorkingDir: home,
 				}, fixture.cli, homeEnv(home)...)
@@ -253,9 +254,9 @@ func TestWrapPutsTheControlCLIFirstAfterEveryLoginProfile(t *testing.T) {
 			})
 
 			t.Run("candidates", func(t *testing.T) {
-				got := runWithControlCLI(t, WrapSpec{
+				got := runWithControlCLI(t, shellwrap.WrapSpec{
 					Shell: shell, LoginShell: true,
-					Launch:     ShellCommands("leapmux-test-absent", "leapmux"),
+					Launch:     shellwrap.ShellCommands("leapmux-test-absent", "leapmux"),
 					WorkingDir: home,
 				}, fixture.cli, homeEnv(home)...)
 
@@ -344,8 +345,8 @@ func TestWrapRunsThePosixStepPastProfileFunctions(t *testing.T) {
 				"break() { /usr/bin/printf 'profile-break\\n'; }\n"
 			require.NoError(t, os.WriteFile(filepath.Join(home, profile), []byte(source), 0o600))
 
-			got := runWrappedWithControlCLI(t, WrapSpec{
-				Shell: shell, LoginShell: true, Launch: Spec{Program: "/usr/bin/env"}, WorkingDir: home,
+			got := runWrappedWithControlCLI(t, shellwrap.WrapSpec{
+				Shell: shell, LoginShell: true, Launch: shellwrap.Spec{Program: "/usr/bin/env"}, WorkingDir: home,
 			}, fixture.cli, homeEnv(home)...)
 
 			assert.NotContains(t, got.preamble, "profile-", "no profile function runs")
@@ -398,8 +399,8 @@ func TestWrapPutsTheControlCLIFirstAfterTheXonshRCWithoutLoginFlags(t *testing.T
 	home := t.TempDir()
 	writeShellProfiles(t, home, decoyProfiles(fixture.decoyDir))
 
-	got := runWithControlCLI(t, WrapSpec{
-		Shell: shell, Launch: Spec{Program: "/bin/sh"},
+	got := runWithControlCLI(t, shellwrap.WrapSpec{
+		Shell: shell, Launch: shellwrap.Spec{Program: "/bin/sh"},
 		BaseArgs:   []string{"-c", `printf '%s\n' "$PATH"; leapmux`},
 		WorkingDir: home,
 	}, fixture.cli, homeEnv(home)...)
@@ -427,8 +428,8 @@ func TestEveryInstalledShellRunsTheEnvGate(t *testing.T) {
 				t.Run("gate="+tc.gate, func(t *testing.T) {
 					ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 					defer cancel()
-					cmd, delimiter, metaPrefix := wrapTestCommand(t, ctx, WrapSpec{
-						Shell: shell, Launch: Spec{Program: "/bin/sh"},
+					cmd, delimiter, metaPrefix := wrapTestCommand(t, ctx, shellwrap.WrapSpec{
+						Shell: shell, Launch: shellwrap.Spec{Program: "/bin/sh"},
 						BaseArgs:   []string{"-c", `printf '%s\n' "$1"`, "sh"},
 						EnvGated:   testEnvGate("gated"),
 						WorkingDir: home,

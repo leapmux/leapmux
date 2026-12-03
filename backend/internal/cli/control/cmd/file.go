@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/locallisten"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 // readLimitUsage is the help text of the --limit flag of `file read` and
@@ -187,7 +188,7 @@ func (r fileListResult) RenderTextWithOptions(w io.Writer, opts cli.TableOptions
 					return err
 				}
 			}
-			if _, err := fmt.Fprintf(w, "%s:\n", cli.SanitizeSingleLine(l.Path)); err != nil {
+			if _, err := fmt.Fprintf(w, "%s:\n", termsanitize.SingleLine(l.Path)); err != nil {
 				return err
 			}
 		}
@@ -206,7 +207,7 @@ func (r fileListResult) RenderTextWithOptions(w io.Writer, opts cli.TableOptions
 				return err
 			}
 		}
-		if _, err := fmt.Fprintf(w, "unreadable: %s (%s)\n", cli.SanitizeSingleLine(r.Unreadable.Path), cli.SanitizeSingleLine(r.Unreadable.Reason)); err != nil {
+		if _, err := fmt.Fprintf(w, "unreadable: %s (%s)\n", termsanitize.SingleLine(r.Unreadable.Path), termsanitize.SingleLine(r.Unreadable.Reason)); err != nil {
 			return err
 		}
 	}

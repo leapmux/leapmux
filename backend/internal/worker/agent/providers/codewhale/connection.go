@@ -21,6 +21,7 @@ import (
 	"github.com/shirou/gopsutil/v4/process"
 
 	"github.com/leapmux/leapmux/internal/util/envutil"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -81,7 +82,7 @@ var errStoreHeldByLiveWorker = errors.New("this Codewhale session is open in ano
 // runtimeLaunch is what launchRuntime needs to start one process.
 type runtimeLaunch struct {
 	opts  agent.Options
-	spec  launch.Spec
+	spec  shellwrap.Spec
 	store codewhaleStore
 	token string
 	clock quartz.Clock
@@ -128,7 +129,7 @@ func launchRuntimeOnce(ctx context.Context, sink agent.ProviderServices, l runti
 		return nil, err
 	}
 	processCtx, cancel := context.WithCancel(ctx)
-	prepared, err := launch.Wrap(processCtx, launch.WrapSpec{
+	prepared, err := launch.Wrap(processCtx, shellwrap.WrapSpec{
 		Shell:      l.opts.Shell,
 		LoginShell: l.opts.LoginShell,
 		Launch:     l.spec,
@@ -169,7 +170,7 @@ func launchRuntimeOnce(ctx context.Context, sink agent.ProviderServices, l runti
 		a.Stop()
 		_ = a.Wait()
 		cause := a.FinalizeStartupCause(err)
-		if errors.Is(cause, launch.ErrNoCandidate) {
+		if errors.Is(cause, shellwrap.ErrNoCandidate) {
 			return nil, a.FormatStartupError(phase, cause)
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {

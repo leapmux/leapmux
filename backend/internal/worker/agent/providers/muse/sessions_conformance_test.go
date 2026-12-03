@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
@@ -66,8 +67,8 @@ func newStoredSessionPeerCLI(t *testing.T) launch.Locator {
 	t.Helper()
 	executable, err := os.Executable()
 	require.NoError(t, err)
-	return launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
-		return launch.Spec{
+	return launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
+		return shellwrap.Spec{
 			Program:    executable,
 			PrefixArgs: []string{"-test.run=^TestMuseStoredSessionPeer$", "--"},
 			Env:        []string{museStoredSessionPeerEnv + "=1"},

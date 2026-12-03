@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/util/optionids"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
@@ -36,8 +37,8 @@ func useStartupHelper(t *testing.T, scenario string) {
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	previous := codebuddyLocator
-	codebuddyLocator = launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
-		return launch.Spec{
+	codebuddyLocator = launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
+		return shellwrap.Spec{
 			Program:    executable,
 			PrefixArgs: []string{"-test.run=^TestCodebuddyStartupHelper$", "--"},
 			Env:        []string{codebuddyStartupHelperEnv + "=" + scenario},
@@ -376,9 +377,9 @@ func TestCodebuddyStartRejectsUnknownThinkingBeforeLaunch(t *testing.T) {
 	previous := codebuddyLocator
 	called := false
 	missing := filepath.Join(t.TempDir(), "missing-agent")
-	codebuddyLocator = launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
+	codebuddyLocator = launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
 		called = true
-		return launch.Spec{Program: missing}, launch.Found
+		return shellwrap.Spec{Program: missing}, launch.Found
 	})
 	t.Cleanup(func() { codebuddyLocator = previous })
 	sink := &agenttest.Sink{}
@@ -432,9 +433,9 @@ func TestCodebuddyWaitRemovesSettingsAfterNaturalExit(t *testing.T) {
 func TestCodebuddyStartRejectsUnknownSwarmBeforeLaunch(t *testing.T) {
 	previous := codebuddyLocator
 	called := false
-	codebuddyLocator = launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
+	codebuddyLocator = launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
 		called = true
-		return launch.Spec{Program: filepath.Join(t.TempDir(), "missing-agent")}, launch.Found
+		return shellwrap.Spec{Program: filepath.Join(t.TempDir(), "missing-agent")}, launch.Found
 	})
 	t.Cleanup(func() { codebuddyLocator = previous })
 	started, err := Start(t.Context(), agent.Options{Options: map[string]string{"swarmMode": "invalid"}}, agent.NewProviderServices(&agenttest.Sink{}))

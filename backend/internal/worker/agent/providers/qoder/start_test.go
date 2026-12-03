@@ -6,11 +6,11 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir/agentdirtest"
-	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -61,6 +61,6 @@ func TestQoderStartupReportsTheMissingCommand(t *testing.T) {
 		AgentDirs: dirs, StartupTimeout: 30 * time.Second, APITimeout: 30 * time.Second,
 	}, agent.NewProviderServices(&agenttest.Sink{}))
 	require.Nil(t, started)
-	require.ErrorIs(t, err, launch.ErrNoCandidate)
+	require.ErrorIs(t, err, shellwrap.ErrNoCandidate)
 	assert.ErrorContains(t, err, "(qodercli)")
 }

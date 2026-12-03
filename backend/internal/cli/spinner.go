@@ -5,6 +5,8 @@ import (
 	"io"
 	"sync"
 	"time"
+
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
@@ -33,7 +35,7 @@ func StartSpinner(p *Printer, label string) *Spinner {
 	}
 	s.w = p.Err
 	s.active = true
-	s.label = SanitizeSingleLine(label)
+	s.label = termsanitize.SingleLine(label)
 	s.started = time.Now()
 	s.done = make(chan struct{})
 	s.closed = make(chan struct{})
@@ -46,7 +48,7 @@ func (s *Spinner) Update(label string) {
 	if s == nil || !s.active {
 		return
 	}
-	clean := SanitizeSingleLine(label)
+	clean := termsanitize.SingleLine(label)
 	s.mu.Lock()
 	s.label = clean
 	s.mu.Unlock()

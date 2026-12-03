@@ -12,6 +12,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -52,7 +53,7 @@ func TestRegistrationLocatesEachContractExecutableInOrder(t *testing.T) {
 
 			spec, err := Registration().Locator.Resolve(t.Context(), shell, false, "Codex")
 			require.NoError(t, err)
-			prepared, err := launch.Wrap(t.Context(), launch.WrapSpec{Shell: shell, Launch: spec})
+			prepared, err := launch.Wrap(t.Context(), shellwrap.WrapSpec{Shell: shell, Launch: spec})
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, prepared.Close()) })
 			output, err := prepared.Cmd.Output()

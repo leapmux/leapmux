@@ -6,6 +6,8 @@ import (
 	"io"
 	"reflect"
 	"strings"
+
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 // Format is the form of a command's output.
@@ -156,10 +158,10 @@ func (p *Printer) Event(v any) error {
 		if line, ok := v.(TextLiner); ok {
 			text := line.TextLine()
 			if strings.Contains(text, "\n") {
-				_, err := fmt.Fprintln(out, SanitizeTerminalText(text))
+				_, err := fmt.Fprintln(out, termsanitize.Text(text))
 				return err
 			}
-			_, err := fmt.Fprintln(out, SanitizeSingleLine(text))
+			_, err := fmt.Fprintln(out, termsanitize.SingleLine(text))
 			return err
 		}
 		return writeJSONLine(out, v)
@@ -173,7 +175,7 @@ func (p *Printer) Notice(format string, args ...any) error {
 	if p == nil || p.Err == nil {
 		return nil
 	}
-	msg := SanitizeTerminalText(fmt.Sprintf(format, args...))
+	msg := termsanitize.Text(fmt.Sprintf(format, args...))
 	_, err := fmt.Fprintln(completeWriter{w: p.Err}, msg)
 	return err
 }
@@ -190,7 +192,7 @@ func (p *Printer) Failure(e *Error) {
 	if p.Format != FormatText {
 		st.enabled = false
 	}
-	_, _ = fmt.Fprintf(p.Err, "%s %s: %s\n", st.errorPrefix(), SanitizeSingleLine(string(e.Code)), SanitizeTerminalText(e.Message))
+	_, _ = fmt.Fprintf(p.Err, "%s %s: %s\n", st.errorPrefix(), termsanitize.SingleLine(string(e.Code)), termsanitize.Text(e.Message))
 	if p.Format == FormatJSON || p.Format == FormatNDJSON {
 		_ = writeEnvelope(p.Out, "error", errorEnvelope{
 			Code:       e.Code,
@@ -207,7 +209,7 @@ func (p *Printer) Failure(e *Error) {
 		_ = writeTableOpts(indentWriter(p.Err, "  "), toNode(reflect.ValueOf(e.Candidates)), tableOptions{style: st})
 	}
 	for _, hint := range e.Hints {
-		_, _ = fmt.Fprintf(p.Err, "%s %s\n", st.hintPrefix(), SanitizeTerminalText(hint))
+		_, _ = fmt.Fprintf(p.Err, "%s %s\n", st.hintPrefix(), termsanitize.Text(hint))
 	}
 }
 

@@ -20,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/tunnel"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 // The places of a message in the result of `agent send --wait`.
@@ -77,7 +78,7 @@ func (r agentLaunchReplyResult) QuietLines() []string {
 func formatSanitizedReplies(replies []string) string {
 	sanitized := make([]string, len(replies))
 	for i, reply := range replies {
-		sanitized[i] = cli.SanitizeTerminalText(reply)
+		sanitized[i] = termsanitize.Text(reply)
 	}
 	return strings.Join(sanitized, "\n\n")
 }

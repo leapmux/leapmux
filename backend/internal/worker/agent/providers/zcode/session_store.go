@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/quartz"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -32,14 +33,14 @@ type zcodeStoragePathQuery interface {
 }
 
 type zcodeNativeStorageQuery struct {
-	command func(context.Context, agent.StoredSessionQuery) (*launch.PreparedLaunch, error)
+	command func(context.Context, agent.StoredSessionQuery) (*shellwrap.PreparedLaunch, error)
 	clock   quartz.Clock
 }
 
 // newZCodeStorageQuery reads native config through the official preparation command.
 // A reuse acknowledgement prevents the command from opening or changing the database.
-func newZCodeStorageQuery(resolved *launch.Spec) zcodeNativeStorageQuery {
-	return zcodeNativeStorageQuery{command: func(ctx context.Context, q agent.StoredSessionQuery) (*launch.PreparedLaunch, error) {
+func newZCodeStorageQuery(resolved *shellwrap.Spec) zcodeNativeStorageQuery {
+	return zcodeNativeStorageQuery{command: func(ctx context.Context, q agent.StoredSessionQuery) (*shellwrap.PreparedLaunch, error) {
 		environment := q.Environ()
 		if environment == nil {
 			return nil, errors.New("the ZCode storage query requires an ordered environment")
@@ -48,7 +49,7 @@ func newZCodeStorageQuery(resolved *launch.Spec) zcodeNativeStorageQuery {
 		if shell == "" {
 			shell = terminal.ResolveDefaultShell()
 		}
-		var spec launch.Spec
+		var spec shellwrap.Spec
 		if resolved == nil {
 			locator := Registration().Locator
 			if q.RuntimeLocator != nil {
@@ -74,7 +75,7 @@ func newZCodeStorageQuery(resolved *launch.Spec) zcodeNativeStorageQuery {
 		} else {
 			spec.Env = nil
 		}
-		return launch.Wrap(ctx, launch.WrapSpec{
+		return launch.Wrap(ctx, shellwrap.WrapSpec{
 			Shell: shell, LoginShell: q.LoginShell, Launch: spec,
 			BaseArgs: []string{"app-server", "--stdio", "--prepare-storage"}, WorkingDir: q.WorkingDir, Environment: environment,
 		})
@@ -134,7 +135,7 @@ func (q zcodeNativeStorageQuery) DatabasePath(ctx context.Context, query agent.S
 	if launchErr != nil {
 		launchErr = fmt.Errorf("the ZCode storage query failed: %w: %s", launchErr, strings.TrimSpace(diagnostics.String()))
 	}
-	if errors.Is(launchErr, launch.ErrNoCandidate) {
+	if errors.Is(launchErr, shellwrap.ErrNoCandidate) {
 		return "", errors.Join(launchErr, cleanupErr)
 	}
 	if readErr == nil && (!response.ready || !response.acknowledged) {

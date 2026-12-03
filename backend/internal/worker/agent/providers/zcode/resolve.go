@@ -18,6 +18,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/sessionstore"
 	"github.com/leapmux/leapmux/util/procutil"
@@ -115,7 +116,7 @@ func fileExists(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-func resolveZCodeLaunch(ctx context.Context, shellPath string, loginShell bool) (launch.Spec, launch.Resolution) {
+func resolveZCodeLaunch(ctx context.Context, shellPath string, loginShell bool) (shellwrap.Spec, launch.Resolution) {
 	return resolveZCodeLaunchWith(ctx, shellPath, loginShell, zcodeProductionDeps())
 }
 
@@ -130,16 +131,16 @@ func resolveZCodeLaunchWith(
 	shellPath string,
 	loginShell bool,
 	deps zcodeResolveDeps,
-) (launch.Spec, launch.Resolution) {
+) (shellwrap.Spec, launch.Resolution) {
 	// 1. Explicit override. It replaces discovery, so a wrong value is an error the user
 	// can see rather than a silent fall-through to a different installation.
 	if script := strings.TrimSpace(deps.getenv(zcodeScriptEnvOverride)); script != "" {
 		absoluteScript, err := absoluteOverridePath(script)
 		if err != nil {
-			return launch.Spec{}, launch.Unknown
+			return shellwrap.Spec{}, launch.Unknown
 		}
 		if !deps.fileExists(absoluteScript) {
-			return launch.Spec{}, launch.Missing
+			return shellwrap.Spec{}, launch.Missing
 		}
 		// No PATH probe ran, so nothing about it is inconclusive.
 		return resolveZCodeInterpreter(ctx, shellPath, loginShell, absoluteScript, deps, false)
@@ -148,7 +149,7 @@ func resolveZCodeLaunchWith(
 	// 2. A `zcode` launcher on PATH.
 	onPath := deps.probeName(ctx, shellPath, loginShell, zcodeBinaryCandidates[0])
 	if onPath == launch.ProbeYes {
-		spec := launch.ShellCommands(zcodeBinaryCandidates...)
+		spec := shellwrap.ShellCommands(zcodeBinaryCandidates...)
 		if script, found := findZCodeScript(deps.fileExists); found {
 			spec.Env = zcodeProviderConfigEnv(script, deps)
 		}
@@ -162,9 +163,9 @@ func resolveZCodeLaunchWith(
 		// PATH probe actually ran: a shell that could not start says nothing about
 		// whether ZCode is installed.
 		if !onPath.Settled() {
-			return launch.Spec{}, launch.Unknown
+			return shellwrap.Spec{}, launch.Unknown
 		}
-		return launch.Spec{}, launch.Missing
+		return shellwrap.Spec{}, launch.Missing
 	}
 	// Keep the result inconclusive if neither the launcher probe nor the
 	// interpreter search can establish whether ZCode is usable.
@@ -210,7 +211,7 @@ func resolveZCodeInterpreter(
 	script string,
 	deps zcodeResolveDeps,
 	sawInconclusive bool,
-) (launch.Spec, launch.Resolution) {
+) (shellwrap.Spec, launch.Resolution) {
 	search := zcodeInterpreterSearch{
 		ctx:             ctx,
 		script:          script,
@@ -223,23 +224,23 @@ func resolveZCodeInterpreter(
 		if !strings.ContainsAny(node, "/\\") && filepath.VolumeName(node) == "" {
 			path, result := deps.resolveProgramPath(ctx, shellPath, loginShell, node)
 			if result == launch.ProbeUnknown {
-				return launch.Spec{}, launch.Unknown
+				return shellwrap.Spec{}, launch.Unknown
 			}
 			if result == launch.ProbeNo {
-				return launch.Spec{}, search.result()
+				return shellwrap.Spec{}, search.result()
 			}
 			node = path
 		} else {
 			path, err := absoluteOverridePath(node)
 			if err != nil {
-				return launch.Spec{}, launch.Unknown
+				return shellwrap.Spec{}, launch.Unknown
 			}
 			node = path
 		}
 		if spec, ok := search.try(zcodeInterpreter{program: node}); ok {
 			return spec, launch.Found
 		}
-		return launch.Spec{}, search.result()
+		return shellwrap.Spec{}, search.result()
 	}
 
 	if spec, ok := search.try(bundledInterpreters(script, deps.fileExists)...); ok {
@@ -274,7 +275,7 @@ func resolveZCodeInterpreter(
 			return spec, launch.Found
 		}
 	}
-	return launch.Spec{}, search.result()
+	return shellwrap.Spec{}, search.result()
 }
 
 // zcodeInterpreterSearch accumulates the three-state answer across candidate groups, so a
@@ -287,11 +288,11 @@ type zcodeInterpreterSearch struct {
 	launchEnv       []string
 }
 
-func (s *zcodeInterpreterSearch) try(candidates ...zcodeInterpreter) (launch.Spec, bool) {
+func (s *zcodeInterpreterSearch) try(candidates ...zcodeInterpreter) (shellwrap.Spec, bool) {
 	for _, c := range candidates {
 		res := s.deps.probeInterpreter(s.ctx, c.program, c.env)
 		if res == launch.ProbeYes {
-			return launch.Spec{
+			return shellwrap.Spec{
 				Program:     c.program,
 				PrefixArgs:  []string{s.script},
 				Env:         slices.Clone(s.launchEnv),
@@ -302,7 +303,7 @@ func (s *zcodeInterpreterSearch) try(candidates ...zcodeInterpreter) (launch.Spe
 			s.sawInconclusive = true
 		}
 	}
-	return launch.Spec{}, false
+	return shellwrap.Spec{}, false
 }
 
 // zcodeProviderConfigEnv returns the provider paths that make the Node bundle
@@ -360,7 +361,7 @@ func zcodeBuiltinProviderConfigCandidates(script string) []string {
 // prefix argument (see zcodeInterpreterSearch.try). A `zcode` launcher on PATH carries
 // none, so the script comes from the install locations, as the launcher's provider
 // configuration does (resolveZCodeLaunchWith).
-func zcodeInstalledScript(spec launch.Spec, exists func(string) bool) string {
+func zcodeInstalledScript(spec shellwrap.Spec, exists func(string) bool) string {
 	if len(spec.PrefixArgs) > 0 {
 		return spec.PrefixArgs[0]
 	}

@@ -27,7 +27,7 @@ func pathFallbackAllowed(ctx context.Context) bool {
 // RefreshProbeCommandPath prepares a direct executable probe. Discovery needs
 // a fresh PATH. A launch can use the last successful read if a refresh fails.
 func RefreshProbeCommandPath(ctx context.Context, cmd *exec.Cmd) error {
-	err := RefreshCommandPath(cmd)
+	err := shellwrap.RefreshCommandPath(cmd)
 	if pathFallbackAllowed(ctx) {
 		return nil
 	}
@@ -54,7 +54,7 @@ const (
 	// Unknown: no probe established anything. The caller must treat the scan
 	// as incomplete and retryable.
 	Unknown Resolution = iota
-	// Found: the returned Spec is usable.
+	// Found: the returned shellwrap.Spec is usable.
 	Found
 	// Missing: every probe ran and the provider is not usable on this machine.
 	Missing
@@ -63,7 +63,7 @@ const (
 // ResolverFunc discovers how to launch a provider in the configured shell.
 // A resolver can use CheckBinary for a command lookup. Return Unknown when a
 // probe fails to establish an answer so a caller can retry.
-type ResolverFunc func(ctx context.Context, shellPath string, loginShell bool) (Spec, Resolution)
+type ResolverFunc func(ctx context.Context, shellPath string, loginShell bool) (shellwrap.Spec, Resolution)
 
 // CheckBinary reports whether the command resolves in a fresh shell.
 func CheckBinary(ctx context.Context, shellPath string, loginShell bool, binaryName string) ProbeResult {
@@ -143,7 +143,7 @@ func runShellProbe(ctx context.Context, shell, shellPath string, loginShell bool
 	if err != nil && !pathFallbackAllowed(ctx) {
 		return ""
 	}
-	stdout := LimitedBuffer{Limit: maxCommandProbeOutput}
+	stdout := shellwrap.LimitedBuffer{Limit: maxCommandProbeOutput}
 	cmd.Stdout = &stdout
 	owner := procutil.PrepareProcess(cmd)
 	cmd.WaitDelay = time.Second
@@ -259,7 +259,7 @@ func (l Locator) Valid() bool {
 // provider in the error a user sees.
 //
 // An ordinary locator carries the ordered names into the launch shell.
-func (l Locator) Resolve(ctx context.Context, shellPath string, loginShell bool, displayName string) (Spec, error) {
+func (l Locator) Resolve(ctx context.Context, shellPath string, loginShell bool, displayName string) (shellwrap.Spec, error) {
 	ctx = context.WithValue(ctx, launchResolutionKey{}, struct{}{})
 	if l.resolver != nil {
 		spec, res := l.resolver(ctx, shellPath, loginShell)
@@ -267,15 +267,15 @@ func (l Locator) Resolve(ctx context.Context, shellPath string, loginShell bool,
 		case Found:
 			return spec, nil
 		case Missing:
-			return Spec{}, fmt.Errorf("%s %w", displayName, ErrProviderMissing)
+			return shellwrap.Spec{}, fmt.Errorf("%s %w", displayName, ErrProviderMissing)
 		default:
-			return Spec{}, fmt.Errorf("could not determine how to launch %s (the probe did not complete)", displayName)
+			return shellwrap.Spec{}, fmt.Errorf("could not determine how to launch %s (the probe did not complete)", displayName)
 		}
 	}
 	if !shellwrap.ValidCandidates(l.binaries) {
-		return Spec{}, fmt.Errorf("no valid provider commands registered for %s", displayName)
+		return shellwrap.Spec{}, fmt.Errorf("no valid provider commands registered for %s", displayName)
 	}
-	return ShellCommands(l.binaries...), nil
+	return shellwrap.ShellCommands(l.binaries...), nil
 }
 
 func (l Locator) binaryAvailability(results map[string]ProbeResult) Resolution {

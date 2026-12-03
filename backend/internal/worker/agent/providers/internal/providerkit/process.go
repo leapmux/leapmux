@@ -20,8 +20,8 @@ import (
 	"github.com/coder/quartz"
 
 	"github.com/leapmux/leapmux/internal/util/envprobe"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
-	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/util/procutil"
 )
 
@@ -72,7 +72,7 @@ type Process struct {
 	clock quartz.Clock
 
 	stderrBuf   bytes.Buffer
-	diagnostics *launch.Diagnostics
+	diagnostics *shellwrap.Diagnostics
 	stderrMu    sync.Mutex
 	stderrDone  chan struct{}
 	// stderrDraining reports that DrainStderr started, so stderrDone closes
@@ -661,7 +661,7 @@ func (p *Process) ProcessExitError() error {
 	p.Mu.Lock()
 	waitErr, exitErr := p.waitErr, p.nativeExitErr
 	p.Mu.Unlock()
-	if errors.Is(waitErr, launch.ErrNoCandidate) {
+	if errors.Is(waitErr, shellwrap.ErrNoCandidate) {
 		return waitErr
 	}
 	if exitErr != nil {
@@ -677,7 +677,7 @@ func (p *Process) FinalizeStartupCause(cause error) error {
 	waitErr, exitErr := p.waitErr, p.nativeExitErr
 	cleanupRequested := p.intentionalStop.Load() || p.framingCancelRequested
 	p.Mu.Unlock()
-	if errors.Is(waitErr, launch.ErrNoCandidate) {
+	if errors.Is(waitErr, shellwrap.ErrNoCandidate) {
 		return waitErr
 	}
 	if cleanupRequested || exitErr == nil || errors.Is(cause, exitErr) || p.owner.CanceledWhileRunning() {

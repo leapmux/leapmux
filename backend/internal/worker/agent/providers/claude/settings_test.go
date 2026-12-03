@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -217,9 +218,9 @@ func TestClaudeModelEffortGate(t *testing.T) {
 	assert.Equal(t, "can_change_model_and_effort", gate.MetaKey)
 	assert.Equal(t, []string{"--model", "opus"}, gate.Args)
 
-	prepared, wrapErr := launch.Wrap(context.Background(), launch.WrapSpec{
+	prepared, wrapErr := launch.Wrap(context.Background(), shellwrap.WrapSpec{
 		Shell:      "/bin/sh",
-		Launch:     launch.Spec{Program: "claude"},
+		Launch:     shellwrap.Spec{Program: "claude"},
 		EnvGated:   gate,
 		WorkingDir: "/tmp",
 	})

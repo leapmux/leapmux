@@ -3,6 +3,7 @@ package agenttest
 import (
 	"context"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 )
@@ -19,18 +20,18 @@ func MustNewRegistry(regs ...agent.Registration) *agent.Registry {
 
 // AnsweringLocator is a locator whose resolver answers spec and res without
 // probing anything.
-func AnsweringLocator(spec launch.Spec, res launch.Resolution) launch.Locator {
-	return launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
+func AnsweringLocator(spec shellwrap.Spec, res launch.Resolution) launch.Locator {
+	return launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
 		return spec, res
 	})
 }
 
 // RetryableLocator reports an unknown result until the test's probe succeeds.
 func RetryableLocator(program string, probe func(context.Context) bool) launch.Locator {
-	return launch.Custom(func(ctx context.Context, _ string, _ bool) (launch.Spec, launch.Resolution) {
+	return launch.Custom(func(ctx context.Context, _ string, _ bool) (shellwrap.Spec, launch.Resolution) {
 		if !probe(ctx) {
-			return launch.Spec{}, launch.Unknown
+			return shellwrap.Spec{}, launch.Unknown
 		}
-		return launch.Spec{Program: program}, launch.Found
+		return shellwrap.Spec{Program: program}, launch.Found
 	})
 }

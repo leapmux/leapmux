@@ -18,6 +18,7 @@ import (
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -88,7 +89,7 @@ func (s *zcodeStubDeps) deps() zcodeResolveDeps {
 }
 
 // resolve runs launch resolution with these stubbed lookups.
-func (s *zcodeStubDeps) resolve(t *testing.T) (launch.Spec, launch.Resolution) {
+func (s *zcodeStubDeps) resolve(t *testing.T) (shellwrap.Spec, launch.Resolution) {
 	t.Helper()
 	return resolveZCodeLaunchWith(context.Background(), "/bin/zsh", true, s.deps())
 }
@@ -133,7 +134,7 @@ func TestResolveZCodeLaunch_PathLauncherWins(t *testing.T) {
 
 	spec, res := stub.resolve(t)
 	assert.Equal(t, launch.Found, res)
-	assert.Equal(t, launch.ShellCommands("zcode"), spec)
+	assert.Equal(t, shellwrap.ShellCommands("zcode"), spec)
 	assert.Empty(t, spec.PrefixArgs, "a launcher takes the app-server arguments directly")
 	assert.Empty(t, spec.Env)
 	assert.Empty(t, stub.calls, "a PATH launcher needs no interpreter probe at all")
@@ -806,8 +807,8 @@ func TestListAvailableProvidersUsesTheLaunchResolver(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			r := registryWithZCodeResolver(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
-				return launch.Spec{Program: "/opt/node", PrefixArgs: []string{"/opt/zcode.cjs"}}, tc.resolution
+			r := registryWithZCodeResolver(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
+				return shellwrap.Spec{Program: "/opt/node", PrefixArgs: []string{"/opt/zcode.cjs"}}, tc.resolution
 			})
 
 			providers, complete := r.ListAvailable(context.Background(), shell, false)
@@ -833,14 +834,14 @@ func TestZCodeInstalledScript(t *testing.T) {
 
 	nothing := func(string) bool { return false }
 	assert.Equal(t, "/custom/zcode.cjs",
-		zcodeInstalledScript(launch.Spec{Program: "/usr/bin/node", PrefixArgs: []string{"/custom/zcode.cjs"}}, nothing),
+		zcodeInstalledScript(shellwrap.Spec{Program: "/usr/bin/node", PrefixArgs: []string{"/custom/zcode.cjs"}}, nothing),
 		"a spec that runs the script carries it")
 
 	script, _ := zcodeStubScript()
 	installed := func(p string) bool { return p == script }
-	assert.Equal(t, script, zcodeInstalledScript(launch.Spec{Program: "zcode"}, installed),
+	assert.Equal(t, script, zcodeInstalledScript(shellwrap.Spec{Program: "zcode"}, installed),
 		"a launcher on PATH beside an installed application finds the application's script")
-	assert.Empty(t, zcodeInstalledScript(launch.Spec{Program: "zcode"}, nothing),
+	assert.Empty(t, zcodeInstalledScript(shellwrap.Spec{Program: "zcode"}, nothing),
 		"a launcher on PATH with no installed application has no script")
 }
 
@@ -1046,7 +1047,7 @@ func TestZCodeProfileWrapperRemainsCallableAtLaunch(t *testing.T) {
 
 	spec, status := resolveZCodeLaunch(t.Context(), shell, false)
 	require.Equal(t, launch.Found, status)
-	prepared, err := launch.Wrap(t.Context(), launch.WrapSpec{Shell: shell, Launch: spec, BaseArgs: []string{"app-server"}, WorkingDir: dir})
+	prepared, err := launch.Wrap(t.Context(), shellwrap.WrapSpec{Shell: shell, Launch: spec, BaseArgs: []string{"app-server"}, WorkingDir: dir})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, prepared.Close()) })
 	output, err := prepared.Cmd.CombinedOutput()
@@ -1076,7 +1077,7 @@ func TestZCodeRelativeOverridesResolveAgainstTheWorker(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, filepath.Join(cwd, "runtime", "node"), spec.Program)
 	require.Equal(t, []string{filepath.Join(cwd, "runtime", "server.cjs")}, spec.PrefixArgs)
-	prepared, err := launch.Wrap(t.Context(), launch.WrapSpec{
+	prepared, err := launch.Wrap(t.Context(), shellwrap.WrapSpec{
 		Shell: "/bin/sh", Launch: spec, BaseArgs: []string{"app-server"}, WorkingDir: checkout,
 	})
 	require.NoError(t, err)

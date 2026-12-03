@@ -18,6 +18,7 @@ import (
 
 	"os/exec"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
@@ -61,8 +62,8 @@ func museRoleLaunch(t *testing.T, spec museRoleHostSpec) (agent.Options, agent.R
 	raw, err := json.Marshal(spec)
 	require.NoError(t, err)
 	registration := Registration()
-	registration.Locator = launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
-		return launch.Spec{Program: executable, PrefixArgs: []string{"-test.run=^TestMuseRoleHostHelper$", "--"}}, launch.Found
+	registration.Locator = launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
+		return shellwrap.Spec{Program: executable, PrefixArgs: []string{"-test.run=^TestMuseRoleHostHelper$", "--"}}, launch.Found
 	})
 	opts := agent.Options{AgentID: "muse-role-test", WorkingDir: dir, Shell: terminal.ResolveDefaultShell(), StartupTimeout: 30 * time.Second, APITimeout: 30 * time.Second}
 	env := append(os.Environ(), "LEAPMUX_MUSE_ROLE_HOST="+string(raw), "MUSE_NO_AUTO_UPDATE=0", "LEAPMUX_MUSE_ROLE_MARKER=private-role-host")
@@ -159,9 +160,9 @@ func TestMuseConnectionRejectsInvalidTrustBeforeItResolvesACommand(t *testing.T)
 	opts, registration, env, _ := museRoleLaunch(t, museRoleHostSpec{})
 	opts.Options = map[string]string{"workspaceTrust": "invalid"}
 	resolved := false
-	registration.Locator = launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
+	registration.Locator = launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
 		resolved = true
-		return launch.Spec{}, launch.Missing
+		return shellwrap.Spec{}, launch.Missing
 	})
 	c, err := prepareConnection(museRoleContext(t), opts, registration, env)
 	require.ErrorContains(t, err, "workspace trust")

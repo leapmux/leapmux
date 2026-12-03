@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -51,8 +52,8 @@ func CreateSessionRuntimeFixture(t *testing.T, home, workingDir, helperPattern, 
 	}
 	// These platform variables locate OS components; see PlatformBootstrapEnv.
 	entries = PlatformBootstrapEnv(entries)
-	locator := launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
-		return launch.Spec{Program: executable, PrefixArgs: []string{"-test.run=" + helperPattern, "--"}}, launch.Found
+	locator := launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
+		return shellwrap.Spec{Program: executable, PrefixArgs: []string{"-test.run=" + helperPattern, "--"}}, launch.Found
 	})
 	return SessionRuntimeFixture{Locator: locator, EnvEntries: entries, AssertInvoked: func(t *testing.T) {
 		t.Helper()

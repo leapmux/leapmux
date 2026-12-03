@@ -18,9 +18,9 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
-	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 
 	"github.com/stretchr/testify/assert"
@@ -845,7 +845,7 @@ func TestKimiNativeMediaCancelsBeforeSendingNativeShutdown(t *testing.T) {
 		StartupTimeout: 30 * time.Second, APITimeout: time.Minute,
 		ExtraEnv: []string{"LEAPMUX_KIMI_CONFIG_PEER=" + server.URL, "LEAPMUX_KIMI_CONFIG_VALUE=kept"},
 	}
-	spec := launch.Spec{Program: program, PrefixArgs: []string{"-test.run=^TestKimiConfigDiagnosticPeer$", "--"}}
+	spec := shellwrap.Spec{Program: program, PrefixArgs: []string{"-test.run=^TestKimiConfigDiagnosticPeer$", "--"}}
 	running, err := startServer(t.Context(), opts, agent.NewProviderServices(base), spec, time.Second)
 	require.NoError(t, err)
 	a := running.(*Agent)

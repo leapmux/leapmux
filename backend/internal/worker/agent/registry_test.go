@@ -11,6 +11,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
@@ -36,7 +37,7 @@ func testRegistration(provider leapmuxv1.AgentProvider) agent.Registration {
 		Start: func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
 			return nil, errTestStart
 		},
-		Locator: agenttest.AnsweringLocator(launch.Spec{Program: "prog"}, launch.Found),
+		Locator: agenttest.AnsweringLocator(shellwrap.Spec{Program: "prog"}, launch.Found),
 	}
 }
 
@@ -380,7 +381,7 @@ func TestRegistryListAvailable(t *testing.T) {
 
 	with := func(provider leapmuxv1.AgentProvider, res launch.Resolution) agent.Registration {
 		reg := testRegistration(provider)
-		reg.Locator = agenttest.AnsweringLocator(launch.Spec{Program: "prog"}, res)
+		reg.Locator = agenttest.AnsweringLocator(shellwrap.Spec{Program: "prog"}, res)
 		return reg
 	}
 	r := agenttest.MustNewRegistry(
@@ -536,7 +537,7 @@ func TestListAvailableProvidersCompleteWhenTheShellAnswers(t *testing.T) {
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_PI,
 	} {
 		reg := testRegistration(provider)
-		reg.Locator = agenttest.AnsweringLocator(launch.Spec{}, launch.Missing)
+		reg.Locator = agenttest.AnsweringLocator(shellwrap.Spec{}, launch.Missing)
 		regs = append(regs, reg)
 	}
 	r := agenttest.MustNewRegistry(regs...)

@@ -9,6 +9,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/sshworker"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 func completeViaWorkerFlag(cmd *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
@@ -34,7 +35,7 @@ func completeSshTargets(cmd *cobra.Command, toComplete string, includeConfigHost
 	seen := map[string]struct{}{}
 	var out []string
 	add := func(value, desc string) {
-		clean := cli.SanitizeSingleLine(value)
+		clean := termsanitize.SingleLine(value)
 		if clean == "" {
 			return
 		}

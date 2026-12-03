@@ -10,6 +10,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 type gitDiffResult struct {
@@ -20,7 +21,7 @@ type gitDiffResult struct {
 
 func (r gitDiffResult) RenderText(w io.Writer) error {
 	if r.Diff != "" {
-		clean := cli.SanitizeTerminalText(r.Diff)
+		clean := termsanitize.Text(r.Diff)
 		if _, err := io.WriteString(w, clean); err != nil {
 			return err
 		}

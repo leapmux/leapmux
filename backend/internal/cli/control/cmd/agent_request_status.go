@@ -12,6 +12,7 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 func newAgentRequestStatusCommand() *cobra.Command {
@@ -56,15 +57,15 @@ func (r agentRequestStatusResult) QuietLines() []string {
 
 func (r agentRequestStatusResult) RenderText(w io.Writer) error {
 	if _, err := fmt.Fprintf(w, "status:      %s\nagent_id:    %s\nrequest_id:  %s\ninput_id:    %s\n",
-		cli.SanitizeSingleLine(r.Status),
-		cli.SanitizeSingleLine(r.AgentID),
-		cli.SanitizeSingleLine(r.RequestID),
-		cli.SanitizeSingleLine(r.InputID),
+		termsanitize.SingleLine(r.Status),
+		termsanitize.SingleLine(r.AgentID),
+		termsanitize.SingleLine(r.RequestID),
+		termsanitize.SingleLine(r.InputID),
 	); err != nil {
 		return err
 	}
 	if r.TurnOutcome != "" {
-		if _, err := fmt.Fprintf(w, "outcome:     %s\n", cli.SanitizeSingleLine(r.TurnOutcome)); err != nil {
+		if _, err := fmt.Fprintf(w, "outcome:     %s\n", termsanitize.SingleLine(r.TurnOutcome)); err != nil {
 			return err
 		}
 	}
@@ -79,7 +80,7 @@ func (r agentRequestStatusResult) RenderText(w io.Writer) error {
 		}
 	}
 	if r.QueueError != "" {
-		if _, err := fmt.Fprintf(w, "queue_error: %s\n", cli.SanitizeSingleLine(r.QueueError)); err != nil {
+		if _, err := fmt.Fprintf(w, "queue_error: %s\n", termsanitize.SingleLine(r.QueueError)); err != nil {
 			return err
 		}
 	}

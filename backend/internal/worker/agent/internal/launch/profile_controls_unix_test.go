@@ -12,6 +12,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/stretchr/testify/assert"
@@ -31,18 +32,18 @@ func TestProfileCommandProtectsBashLaunchSetup(t *testing.T) {
 	t.Setenv("PATH", dir)
 	for _, tc := range []struct {
 		label string
-		spec  Spec
+		spec  shellwrap.Spec
 		want  string
 	}{
-		{"direct", Spec{Program: path}, ""},
-		{"external", ShellCommands("leapmux-control-fixture"), ""},
-		{"callable", ShellCommands("leapmux_control_alias"), "profile-set\n"},
+		{"direct", shellwrap.Spec{Program: path}, ""},
+		{"external", shellwrap.ShellCommands("leapmux-control-fixture"), ""},
+		{"callable", shellwrap.ShellCommands("leapmux_control_alias"), "profile-set\n"},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
-			cmd, marker, meta := wrapTestCommand(t, testutil.DeadlineContext(t), WrapSpec{
+			cmd, marker, meta := wrapTestCommand(t, testutil.DeadlineContext(t), shellwrap.WrapSpec{
 				Shell: shell, Launch: tc.spec,
 				BaseArgs:     []string{"app-server", "", "has space"},
-				EnvGated:     &EnvGatedArgs{EnvVars: []string{"LEAPMUX_PRIVATE_ABSENT"}, Args: []string{"--optional"}, MetaKey: "optional"},
+				EnvGated:     &shellwrap.EnvGatedArgs{EnvVars: []string{"LEAPMUX_PRIVATE_ABSENT"}, Args: []string{"--optional"}, MetaKey: "optional"},
 				StripEnvKeys: []string{"LEAPMUX_PRIVATE_STRIP", "LEAPMUX_PRIVATE_ABSENT"},
 				SetEnv:       []string{"LEAPMUX_PRIVATE_PIN=after"},
 			})
@@ -55,15 +56,15 @@ func TestProfileCommandProtectsBashLaunchSetup(t *testing.T) {
 
 func TestProfileCommandPosixOptionalArgsWithNounset(t *testing.T) {
 	shell := useBashProfile(t, "set -u\nunset LEAPMUX_PRIVATE_OPTION\n")
-	for _, spec := range []Spec{{Program: "/usr/bin/printf"}, ShellCommands("leapmux-nounset-peer")} {
+	for _, spec := range []shellwrap.Spec{{Program: "/usr/bin/printf"}, shellwrap.ShellCommands("leapmux-nounset-peer")} {
 		dir := t.TempDir()
 		testutil.WriteExecutable(t, filepath.Join(dir, "leapmux-nounset-peer"), "#!/bin/sh\nexec /usr/bin/printf \"$@\"\n")
 		t.Setenv("PATH", dir)
 		for _, enabled := range []string{"", "profile-override"} {
 			t.Setenv("LEAPMUX_PRIVATE_ON", enabled)
-			cmd, marker, meta := wrapTestCommand(t, testutil.DeadlineContext(t), WrapSpec{
+			cmd, marker, meta := wrapTestCommand(t, testutil.DeadlineContext(t), shellwrap.WrapSpec{
 				Shell: shell, Launch: spec, BaseArgs: []string{"<%s>\n", "base"},
-				EnvGated: &EnvGatedArgs{EnvVars: []string{"LEAPMUX_PRIVATE_OPTION", "LEAPMUX_PRIVATE_ON"}, MetaKey: "optional", Args: []string{"optional"}},
+				EnvGated: &shellwrap.EnvGatedArgs{EnvVars: []string{"LEAPMUX_PRIVATE_OPTION", "LEAPMUX_PRIVATE_ON"}, MetaKey: "optional", Args: []string{"optional"}},
 			})
 			output, err := cmd.CombinedOutput()
 			require.NoError(t, err, "%s", output)
@@ -80,7 +81,7 @@ func TestProfileCandidateExhaustionUsesTheNativeExit(t *testing.T) {
 	shell := useBashProfile(t, "exit() { /usr/bin/printf 'profile-exit:%s\\n' \"$1\"; }\n")
 	t.Setenv("PATH", t.TempDir())
 	const name = "leapmux-control-missing"
-	p, err := Wrap(testutil.DeadlineContext(t), WrapSpec{Shell: shell, Launch: ShellCommands(name)})
+	p, err := Wrap(testutil.DeadlineContext(t), shellwrap.WrapSpec{Shell: shell, Launch: shellwrap.ShellCommands(name)})
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, p.Close()) })
 	diagnostics := p.NewDiagnostics(1024)
@@ -88,7 +89,7 @@ func TestProfileCandidateExhaustionUsesTheNativeExit(t *testing.T) {
 	output, waitErr := p.Cmd.Output()
 	diagnostics.Finish()
 	require.Empty(t, output)
-	require.ErrorIs(t, diagnostics.ExitError(waitErr, false), ErrNoCandidate)
+	require.ErrorIs(t, diagnostics.ExitError(waitErr, false), shellwrap.ErrNoCandidate)
 	var native *exec.ExitError
 	require.ErrorAs(t, waitErr, &native)
 	assert.Equal(t, 127, native.ExitCode())
@@ -108,7 +109,7 @@ func TestProfileCandidateUsesNativeRelativePathOperands(t *testing.T) {
 			require.NoError(t, os.MkdirAll(relative, 0o700))
 			const name = "leapmux-relative-provider"
 			testutil.WriteExecutable(t, filepath.Join(relative, name), "#!/bin/sh\nprintf 'relative provider\\n'\n")
-			cmd, marker, _ := wrapTestCommand(t, testutil.DeadlineContext(t), WrapSpec{Shell: shell, WorkingDir: dir, Launch: ShellCommands(name)})
+			cmd, marker, _ := wrapTestCommand(t, testutil.DeadlineContext(t), shellwrap.WrapSpec{Shell: shell, WorkingDir: dir, Launch: shellwrap.ShellCommands(name)})
 			output, err := cmd.CombinedOutput()
 			require.NoError(t, err, "%s", output)
 			assert.Equal(t, "\n"+marker+"\nrelative provider\n", string(output))
@@ -174,8 +175,8 @@ func TestProfileCommandZshUsesActiveAliasesAndHashes(t *testing.T) {
 			testutil.WriteExecutable(t, filepath.Join(dir, "hashed-provider"), "#!/bin/sh\nprintf 'hashed\\n'\n")
 			testutil.WriteExecutable(t, filepath.Join(dir, "leapmux-zsh-second"), "#!/bin/sh\nprintf 'fallback\\n'\n")
 			require.NoError(t, os.WriteFile(filepath.Join(dir, ".zshenv"), []byte(scenario.profile), 0o600))
-			cmd, marker, _ := wrapTestCommand(t, testutil.DeadlineContext(t), WrapSpec{
-				Shell: shell, WorkingDir: dir, Launch: ShellCommands("leapmux-zsh-first", "leapmux-zsh-second"),
+			cmd, marker, _ := wrapTestCommand(t, testutil.DeadlineContext(t), shellwrap.WrapSpec{
+				Shell: shell, WorkingDir: dir, Launch: shellwrap.ShellCommands("leapmux-zsh-first", "leapmux-zsh-second"),
 			})
 			output, err := cmd.CombinedOutput()
 			require.NoError(t, err, "%s", output)
@@ -208,8 +209,8 @@ func TestProfileCandidateNushellIgnoresShadowedCommandLookup(t *testing.T) {
 			result, status := ProgramPath(t.Context(), executable, true, candidate)
 			require.Equal(t, ProbeYes, status)
 			assert.Equal(t, canonical, result)
-			cmd, marker, _ := wrapTestCommand(t, testutil.DeadlineContext(t), WrapSpec{
-				Shell: executable, LoginShell: true, WorkingDir: dir, Launch: ShellCommands(candidate),
+			cmd, marker, _ := wrapTestCommand(t, testutil.DeadlineContext(t), shellwrap.WrapSpec{
+				Shell: executable, LoginShell: true, WorkingDir: dir, Launch: shellwrap.ShellCommands(candidate),
 			})
 			output, err := cmd.CombinedOutput()
 			require.NoError(t, err, "%s", output)
@@ -236,10 +237,10 @@ func TestWrapNushellCallsTheBuiltinsPastProfileCommands(t *testing.T) {
 		"def hide-env [--ignore-errors (-i), ...rest] { }\n"})
 	for _, launch := range []struct {
 		name string
-		spec Spec
+		spec shellwrap.Spec
 	}{
-		{"program", Spec{Program: "/bin/sh"}},
-		{"candidates", ShellCommands("leapmux-nu-missing", "sh")},
+		{"program", shellwrap.Spec{Program: "/bin/sh"}},
+		{"candidates", shellwrap.ShellCommands("leapmux-nu-missing", "sh")},
 	} {
 		for _, tc := range []struct {
 			gate     string
@@ -257,7 +258,7 @@ func TestWrapNushellCallsTheBuiltinsPastProfileCommands(t *testing.T) {
 				report := `printf '%s|%s|' "${LEAPMUX_TEST_STRIP-unset}" "${LEAPMUX_TEST_PIN-unset}"; ` +
 					`case "$(env)" in *__LEAPMUX_PIN_*) printf leaked;; *) printf clean;; esac; ` +
 					`printf '|%s\n' "$1"`
-				cmd, delimiter, meta := wrapTestCommand(t, testutil.DeadlineContext(t), WrapSpec{
+				cmd, delimiter, meta := wrapTestCommand(t, testutil.DeadlineContext(t), shellwrap.WrapSpec{
 					Shell: shell, LoginShell: true, Launch: launch.spec,
 					BaseArgs:     []string{"-c", report, "sh"},
 					StripEnvKeys: []string{"LEAPMUX_TEST_STRIP"}, SetEnv: []string{"LEAPMUX_TEST_PIN=pinned"},
@@ -305,13 +306,13 @@ func TestCshCallsTheBuiltinsPastProfileAliases(t *testing.T) {
 
 			for _, launch := range []struct {
 				name string
-				spec Spec
+				spec shellwrap.Spec
 			}{
-				{"program", Spec{Program: program}},
-				{"candidates", ShellCommands("leapmux-csh-missing", peer)},
+				{"program", shellwrap.Spec{Program: program}},
+				{"candidates", shellwrap.ShellCommands("leapmux-csh-missing", peer)},
 			} {
 				t.Run(launch.name, func(t *testing.T) {
-					cmd, delimiter, meta := wrapTestCommand(t, testutil.DeadlineContext(t), WrapSpec{
+					cmd, delimiter, meta := wrapTestCommand(t, testutil.DeadlineContext(t), shellwrap.WrapSpec{
 						Shell: shell, LoginShell: true, Launch: launch.spec, BaseArgs: []string{"base"},
 						StripEnvKeys: []string{"LEAPMUX_TEST_STRIP"}, SetEnv: []string{"LEAPMUX_TEST_PIN=pinned"},
 						EnvGated: testEnvGate("gated"), WorkingDir: home,
@@ -360,14 +361,14 @@ func TestProfileCommandUsesTheSelectedZshDispatch(t *testing.T) {
 	t.Setenv("PATH", dir)
 	for _, tc := range []struct {
 		label, want string
-		spec        Spec
+		spec        shellwrap.Spec
 	}{
-		{"direct", "native <>\nnative <one two>\n", Spec{Program: path}},
-		{"external", "native <>\nnative <one two>\n", ShellCommands(external)},
-		{"alias", "profile-eval\nalias <>\nalias <one two>\n", ShellCommands("leapmux-zsh-alias")},
+		{"direct", "native <>\nnative <one two>\n", shellwrap.Spec{Program: path}},
+		{"external", "native <>\nnative <one two>\n", shellwrap.ShellCommands(external)},
+		{"alias", "profile-eval\nalias <>\nalias <one two>\n", shellwrap.ShellCommands("leapmux-zsh-alias")},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
-			cmd, marker, _ := wrapTestCommand(t, testutil.DeadlineContext(t), WrapSpec{
+			cmd, marker, _ := wrapTestCommand(t, testutil.DeadlineContext(t), shellwrap.WrapSpec{
 				Shell: shell, Launch: tc.spec, BaseArgs: []string{"", "one two"},
 			})
 			output, err := cmd.CombinedOutput()
@@ -401,11 +402,11 @@ func TestProfileCandidateNushellPassesRequiredPositionAndRest(t *testing.T) {
 		{"leapmux-nu-fixed", []string{"app-server"}, "LEAPMUX_PRIVATE_HOLD", []string{"app-server"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd, marker, _ := wrapTestCommand(t, testutil.DeadlineContext(t), WrapSpec{
-				Shell: shell, LoginShell: true, Launch: ShellCommands(tc.name),
+			cmd, marker, _ := wrapTestCommand(t, testutil.DeadlineContext(t), shellwrap.WrapSpec{
+				Shell: shell, LoginShell: true, Launch: shellwrap.ShellCommands(tc.name),
 				StripEnvKeys: []string{"LEAPMUX_PRIVATE_ALLOW"},
 				BaseArgs:     tc.args,
-				EnvGated:     &EnvGatedArgs{EnvVars: []string{tc.optionalEnvName}, MetaKey: "optional", Args: []string{"--extra"}},
+				EnvGated:     &shellwrap.EnvGatedArgs{EnvVars: []string{tc.optionalEnvName}, MetaKey: "optional", Args: []string{"--extra"}},
 			})
 			assertProfileCommandExchange(t, cmd, marker, tc.want)
 		})

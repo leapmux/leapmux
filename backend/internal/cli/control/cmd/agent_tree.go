@@ -17,6 +17,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 func newAgentTreeCommand() *cobra.Command {
@@ -127,7 +128,7 @@ func formatAgentTreeNode(n agentTreeNode) string {
 		parts = append(parts, n.Status)
 	}
 	if n.Title != "" {
-		parts = append(parts, fmt.Sprintf("%q", cli.SanitizeSingleLine(n.Title)))
+		parts = append(parts, fmt.Sprintf("%q", termsanitize.SingleLine(n.Title)))
 	}
 	if n.Relation != "" {
 		parts = append(parts, "["+n.Relation+"]")

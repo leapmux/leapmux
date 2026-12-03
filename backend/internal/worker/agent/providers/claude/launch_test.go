@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -40,7 +41,7 @@ func TestClaudeLaunchFallsBackToItsRegisteredBinaryName(t *testing.T) {
 	directory := t.TempDir()
 	testutil.WriteExecutable(t, filepath.Join(directory, "claude"), "#!/bin/sh\nprintf 'registered claude\\n'\n")
 	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
-	prepared, err := launch.Wrap(t.Context(), launch.WrapSpec{Shell: shell, Launch: spec})
+	prepared, err := launch.Wrap(t.Context(), shellwrap.WrapSpec{Shell: shell, Launch: spec})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, prepared.Close()) })
 	output, err := prepared.Cmd.Output()

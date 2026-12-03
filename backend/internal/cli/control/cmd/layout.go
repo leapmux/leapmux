@@ -14,6 +14,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/hub/crdt"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 // Layout / tile-tree mutation commands. Every mutator follows the
@@ -465,10 +466,10 @@ func (l layoutTree) renderNode(w io.Writer, node *layoutNode, prefix string, las
 		tabConn, _ := treeBranch(nextPrefix, i == totalChildren-1)
 		tabLine := fmt.Sprintf("[%s %s]", tab.Type, cli.ShortID(tab.ID))
 		if tab.Title != "" {
-			tabLine += fmt.Sprintf(" %q", cli.SanitizeSingleLine(tab.Title))
+			tabLine += fmt.Sprintf(" %q", termsanitize.SingleLine(tab.Title))
 		}
 		if tab.State != "" {
-			tabLine += " (" + cli.SanitizeSingleLine(tab.State) + ")"
+			tabLine += " (" + termsanitize.SingleLine(tab.State) + ")"
 		}
 		if _, err := fmt.Fprintf(w, "%s%s%s\n", nextPrefix, tabConn, tabLine); err != nil {
 			return err

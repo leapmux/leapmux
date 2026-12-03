@@ -22,6 +22,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/util/envprobe"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -113,8 +114,8 @@ func TestStartAppliesTheRequestedNativePlanMode(t *testing.T) {
 	require.NoError(t, err)
 
 	previous := diracLocator
-	diracLocator = launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
-		return launch.Spec{Program: executable, Env: []string{
+	diracLocator = launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
+		return shellwrap.Spec{Program: executable, Env: []string{
 			diracStartupHelperEnv + "=1",
 			diracStartupLogEnv + "=" + logPath,
 		}}, launch.Found
@@ -228,7 +229,7 @@ func diracStartupEvents(t *testing.T, logPath, method string) []diracStartupEven
 	return events
 }
 
-func selectDiracStartupPeer(t *testing.T, logPath string, choose func(string) (launch.Spec, launch.Resolution)) {
+func selectDiracStartupPeer(t *testing.T, logPath string, choose func(string) (shellwrap.Spec, launch.Resolution)) {
 	t.Helper()
 	executable, err := os.Executable()
 	require.NoError(t, err)
@@ -236,7 +237,7 @@ func selectDiracStartupPeer(t *testing.T, logPath string, choose func(string) (l
 	t.Setenv(diracStartupLogEnv, logPath)
 	t.Setenv(diracStartupHoldPromptEnv, "1")
 	previous := diracLocator
-	diracLocator = launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
+	diracLocator = launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
 		return choose(executable)
 	})
 	t.Cleanup(func() { diracLocator = previous })
@@ -287,8 +288,8 @@ func TestDiracStopConfirmsTheLaunchedProfileBeforeEOF(t *testing.T) {
 	t.Setenv("DIRAC_DIR", workerProfile)
 	t.Setenv("BASH_ENV", profileScript)
 	require.NoError(t, os.WriteFile(profileScript, []byte("export DIRAC_DIR=launch-profile-$$\nprintf 'profile banner'\n"), 0o600))
-	selectDiracStartupPeer(t, logPath, func(executable string) (launch.Spec, launch.Resolution) {
-		return launch.Spec{Program: executable}, launch.Found
+	selectDiracStartupPeer(t, logPath, func(executable string) (shellwrap.Spec, launch.Resolution) {
+		return shellwrap.Spec{Program: executable}, launch.Found
 	})
 	clock := testutil.NewQuartzMock(t)
 	ctx := testutil.DeadlineContext(t)
@@ -380,8 +381,8 @@ dirac_test_callable() {
   "$LEAPMUX_TEST_DIRAC_PEER" "$@"
 }
 `), 0o600))
-	selectDiracStartupPeer(t, logPath, func(executable string) (launch.Spec, launch.Resolution) {
-		return launch.ShellCommands("dirac_test_callable"), launch.Found
+	selectDiracStartupPeer(t, logPath, func(executable string) (shellwrap.Spec, launch.Resolution) {
+		return shellwrap.ShellCommands("dirac_test_callable"), launch.Found
 	})
 	executable, err := os.Executable()
 	require.NoError(t, err)
@@ -420,8 +421,8 @@ export DIRAC_DIR="$LEAPMUX_TEST_DIRAC_REDIRECT"
 cd "$DIRAC_DIR" || exit
 exec "$LEAPMUX_TEST_DIRAC_PEER" "$@"
 `)
-	selectDiracStartupPeer(t, logPath, func(executable string) (launch.Spec, launch.Resolution) {
-		return launch.Spec{Program: wrapper}, launch.Found
+	selectDiracStartupPeer(t, logPath, func(executable string) (shellwrap.Spec, launch.Resolution) {
+		return shellwrap.Spec{Program: wrapper}, launch.Found
 	})
 	executable, err := os.Executable()
 	require.NoError(t, err)
@@ -474,8 +475,8 @@ DIRAC_DIR=unexported
 export HOME="$LEAPMUX_TEST_DIRAC_HOME"
 export USERPROFILE="$HOME/wrong-profile"
 `), 0o600))
-	selectDiracStartupPeer(t, logPath, func(executable string) (launch.Spec, launch.Resolution) {
-		return launch.Spec{Program: executable}, launch.Found
+	selectDiracStartupPeer(t, logPath, func(executable string) (shellwrap.Spec, launch.Resolution) {
+		return shellwrap.Spec{Program: executable}, launch.Found
 	})
 	started, err := Start(t.Context(), agent.Options{
 		AgentID: "dirac-default-profile", WorkingDir: work, HomeDir: home, Shell: shell,
@@ -505,8 +506,8 @@ func TestDiracStopDisposesAReadThatOutlivesTheDeadline(t *testing.T) {
 	profile, work := t.TempDir(), t.TempDir()
 	logPath := filepath.Join(work, "requests.jsonl")
 	t.Setenv("DIRAC_DIR", profile)
-	selectDiracStartupPeer(t, logPath, func(executable string) (launch.Spec, launch.Resolution) {
-		return launch.Spec{Program: executable}, launch.Found
+	selectDiracStartupPeer(t, logPath, func(executable string) (shellwrap.Spec, launch.Resolution) {
+		return shellwrap.Spec{Program: executable}, launch.Found
 	})
 	clock := testutil.NewQuartzMock(t)
 	ctx := testutil.DeadlineContext(t)
@@ -569,8 +570,8 @@ func TestDiracLaunchProfileMatchesTheNativePathRules(t *testing.T) {
 			profile := filepath.Join(home, "profile.sh")
 			require.NoError(t, os.WriteFile(profile, []byte("unset DIRAC_DIR\n"+tc.profile), 0o600))
 			t.Setenv("BASH_ENV", profile)
-			selectDiracStartupPeer(t, logPath, func(executable string) (launch.Spec, launch.Resolution) {
-				return launch.Spec{Program: executable}, launch.Found
+			selectDiracStartupPeer(t, logPath, func(executable string) (shellwrap.Spec, launch.Resolution) {
+				return shellwrap.Spec{Program: executable}, launch.Found
 			})
 			started, err := Start(t.Context(), agent.Options{
 				AgentID: "dirac-native-profile", WorkingDir: work, HomeDir: home, Shell: shell,
@@ -609,8 +610,8 @@ func TestDiracStopReleasesBlockedStdinAtTheCheckpointDeadline(t *testing.T) {
 			profile, work := t.TempDir(), t.TempDir()
 			logPath := filepath.Join(work, "requests.jsonl")
 			t.Setenv("DIRAC_DIR", profile)
-			selectDiracStartupPeer(t, logPath, func(executable string) (launch.Spec, launch.Resolution) {
-				return launch.Spec{Program: executable}, launch.Found
+			selectDiracStartupPeer(t, logPath, func(executable string) (shellwrap.Spec, launch.Resolution) {
+				return shellwrap.Spec{Program: executable}, launch.Found
 			})
 			logs := testutil.CaptureDefaultLogger(t)
 			clock := testutil.NewQuartzMock(t)

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
@@ -113,8 +114,8 @@ func TestStartCountsTheLiveOutputOfARunningShellCommand(t *testing.T) {
 	require.NoError(t, err)
 
 	previous := junieLocator
-	junieLocator = launch.Custom(func(_ context.Context, _ string, _ bool) (launch.Spec, launch.Resolution) {
-		return launch.Spec{Program: executable, Env: []string{junieOutputPeerEnv + "=1"}}, launch.Found
+	junieLocator = launch.Custom(func(_ context.Context, _ string, _ bool) (shellwrap.Spec, launch.Resolution) {
+		return shellwrap.Spec{Program: executable, Env: []string{junieOutputPeerEnv + "=1"}}, launch.Found
 	})
 	t.Cleanup(func() { junieLocator = previous })
 

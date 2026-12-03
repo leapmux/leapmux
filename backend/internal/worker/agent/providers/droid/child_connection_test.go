@@ -19,10 +19,10 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
-	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 )
@@ -196,7 +196,7 @@ func newDroidProcessFixture(t *testing.T, model string, extraEnv ...string) droi
 		"LEAPMUX_DROID_CHILD_PROCESS_LOG=" + logPath,
 	}
 	env = append(env, extraEnv...)
-	spec := launch.Spec{Program: binary, PrefixArgs: []string{"-test.run=^TestDroidChildProcessHelper$", "--"}, Env: env}
+	spec := shellwrap.Spec{Program: binary, PrefixArgs: []string{"-test.run=^TestDroidChildProcessHelper$", "--"}, Env: env}
 	sink := &agenttest.Sink{}
 	options := agent.Options{
 		AgentID: "root-agent", WorkingDir: work, HomeDir: home,
@@ -500,7 +500,7 @@ func TestStopRacingInFlightChildStartProcess(t *testing.T) {
 		StartupTimeout: 10 * time.Second,
 	}
 	root.launch = droidLaunch{
-		spec: launch.Spec{
+		spec: shellwrap.Spec{
 			Program:    binary,
 			PrefixArgs: []string{"-test.run=^TestDroidChildProcessHelper$", "--"},
 			Env: []string{

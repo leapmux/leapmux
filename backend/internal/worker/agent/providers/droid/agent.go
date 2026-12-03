@@ -10,8 +10,8 @@ import (
 	"github.com/google/uuid"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
-	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 )
@@ -111,7 +111,7 @@ type Agent struct {
 
 // droidLaunch keeps the resolved program and its shutdown duration together.
 type droidLaunch struct {
-	spec          launch.Spec
+	spec          shellwrap.Spec
 	shutdownGrace time.Duration
 	onTurnEnd     func(bgtask.Status)
 }

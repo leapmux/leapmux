@@ -14,6 +14,7 @@ import (
 
 	"github.com/coder/quartz"
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -180,7 +181,7 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 	if err != nil {
 		return failLaunch(err)
 	}
-	prepared, err := launch.Wrap(ctx, launch.WrapSpec{
+	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
 		Shell:        opts.Shell,
 		LoginShell:   opts.LoginShell,
 		Launch:       launchSpec,

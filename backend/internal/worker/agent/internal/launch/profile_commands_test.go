@@ -102,7 +102,7 @@ func profileCommandExecutable(t *testing.T) string {
 }
 
 // wrapTestCommand keeps the preamble available to existing renderer tests.
-func wrapTestCommand(t *testing.T, ctx context.Context, spec WrapSpec) (*exec.Cmd, string, string) {
+func wrapTestCommand(t *testing.T, ctx context.Context, spec shellwrap.WrapSpec) (*exec.Cmd, string, string) {
 	t.Helper()
 	prepared, err := Wrap(ctx, spec)
 	require.NoError(t, err)
@@ -125,7 +125,7 @@ func assertProfileCandidateExhaustion(t *testing.T, shell string, names ...strin
 	t.Helper()
 	spec, err := Binaries(names...).Resolve(t.Context(), shell, false, "Missing candidate test")
 	require.NoError(t, err)
-	prepared, err := Wrap(t.Context(), WrapSpec{Shell: shell, Launch: spec})
+	prepared, err := Wrap(t.Context(), shellwrap.WrapSpec{Shell: shell, Launch: spec})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, prepared.Close()) })
 	diagnostics := prepared.NewDiagnostics(1024)
@@ -133,7 +133,7 @@ func assertProfileCandidateExhaustion(t *testing.T, shell string, names ...strin
 	output, waitErr := prepared.Cmd.Output()
 	diagnostics.Finish()
 	err = diagnostics.ExitError(waitErr, false)
-	require.ErrorIs(t, err, ErrNoCandidate)
+	require.ErrorIs(t, err, shellwrap.ErrNoCandidate)
 	var exit *exec.ExitError
 	require.ErrorAs(t, err, &exit)
 	assert.Equal(t, 127, exit.ExitCode())

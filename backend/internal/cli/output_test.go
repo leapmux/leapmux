@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 type testRow struct {
@@ -802,7 +804,7 @@ func TestDefaultColumnHider(t *testing.T) {
 		require.NoError(t, p.Result(valueHiderList{Rows: rows, hidden: []string{"status", "age"}}))
 		lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
 		require.Len(t, lines, 3)
-		assert.Equal(t, []string{"ID", "STATUS", "AGE"}, strings.Fields(SanitizeTerminalText(lines[0])))
+		assert.Equal(t, []string{"ID", "STATUS", "AGE"}, strings.Fields(termsanitize.Text(lines[0])))
 
 		row1 := strings.Fields(lines[1])
 		require.Len(t, row1, 3)

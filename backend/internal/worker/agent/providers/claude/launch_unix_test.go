@@ -12,10 +12,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
-	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 )
 
 func TestClaudeStartupExhaustionPeer(*testing.T) { agenttest.RunInheritedWriterPeer() }
@@ -47,7 +47,7 @@ func TestClaudeStartupKeepsCandidateExhaustionAfterAnEarlyTransportError(t *test
 	cancel()
 	select {
 	case err := <-outcome:
-		require.ErrorIs(t, err, launch.ErrNoCandidate)
+		require.ErrorIs(t, err, shellwrap.ErrNoCandidate)
 		assert.ErrorContains(t, err, "(claude)")
 		assert.ErrorContains(t, err, "provider absent diagnostic")
 		assert.NotContains(t, err.Error(), "__LEAPMUX_EXHAUSTED_")

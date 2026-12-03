@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -37,9 +38,9 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 const lettaDisableAutoUpdaterEnv = "DISABLE_AUTOUPDATER=1"
 
 // startServer runs the App Server and completes the protocol_v2 handshake.
-func startServer(ctx context.Context, opts agent.Options, sink agent.ProviderServices, spec launch.Spec, shutdownGrace time.Duration) (agent.Agent, error) {
+func startServer(ctx context.Context, opts agent.Options, sink agent.ProviderServices, spec shellwrap.Spec, shutdownGrace time.Duration) (agent.Agent, error) {
 	ctx, cancel := context.WithCancel(ctx)
-	prepared, err := launch.Wrap(ctx, launch.WrapSpec{
+	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
 		Shell:      opts.Shell,
 		LoginShell: opts.LoginShell,
 		Launch:     spec,

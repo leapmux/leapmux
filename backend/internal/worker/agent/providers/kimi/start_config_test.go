@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
-	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,7 +28,7 @@ func TestKimiStartupRestoresNativeConfigDiagnostics(t *testing.T) {
 		StartupTimeout: 30 * time.Second, APITimeout: 30 * time.Second,
 		ExtraEnv: []string{"LEAPMUX_KIMI_CONFIG_PEER=" + server.URL, "LEAPMUX_KIMI_CONFIG_VALUE=kept"},
 	}
-	spec := launch.Spec{Program: program, PrefixArgs: []string{"-test.run=^TestKimiConfigDiagnosticPeer$", "--"}}
+	spec := shellwrap.Spec{Program: program, PrefixArgs: []string{"-test.run=^TestKimiConfigDiagnosticPeer$", "--"}}
 	running, err := startServer(t.Context(), opts, agent.NewProviderServices(sink), spec, time.Second)
 	require.NoError(t, err)
 	t.Cleanup(func() { running.Stop(); _ = running.Wait() })
@@ -83,7 +83,7 @@ func TestKimiStartupConfigDiagnosticsIgnoreUnusableResults(t *testing.T) {
 				Shell: terminal.ResolveDefaultShell(), WorkingDir: t.TempDir(), StartupTimeout: 30 * time.Second,
 				ExtraEnv: []string{"LEAPMUX_KIMI_CONFIG_PEER=synthetic", "LEAPMUX_KIMI_CONFIG_VALUE=kept", "LEAPMUX_KIMI_CONFIG_MODE=" + mode},
 			}
-			spec := launch.Spec{Program: program, PrefixArgs: []string{"-test.run=^TestKimiConfigDiagnosticPeer$", "--"}}
+			spec := shellwrap.Spec{Program: program, PrefixArgs: []string{"-test.run=^TestKimiConfigDiagnosticPeer$", "--"}}
 			rig.agent.persistStartupConfigDiagnostics(t.Context(), opts, spec)
 			assert.Empty(t, rig.sink.PersistedNotifications())
 		})

@@ -20,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
@@ -35,8 +36,8 @@ func fakeProgram(t *testing.T, body string) launch.Locator {
 }
 
 func directCommandLocator(path string) launch.Locator {
-	return launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
-		return launch.Spec{Program: path}, launch.Found
+	return launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
+		return shellwrap.Spec{Program: path}, launch.Found
 	})
 }
 
@@ -280,7 +281,7 @@ func TestRunCLIKeepsCandidateExhaustionWhenCanceledDuringDrain(t *testing.T) {
 	select {
 	case result := <-done:
 		require.Empty(t, result.output)
-		require.ErrorIs(t, result.err, launch.ErrNoCandidate)
+		require.ErrorIs(t, result.err, shellwrap.ErrNoCandidate)
 		assert.ErrorContains(t, result.err, "launch_test_definitely_missing, launch_test_also_missing")
 		assert.ErrorContains(t, result.err, "isolated shell diagnostic")
 		assert.NotContains(t, result.err.Error(), "__LEAPMUX_EXHAUSTED_")

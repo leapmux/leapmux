@@ -25,6 +25,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	agentapi "github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -2174,8 +2175,8 @@ type StartSpec[T any] struct {
 	ProviderName       string                // process/log name, e.g. "cursor"
 	BaseArgs           []string              // args after the binary, e.g. {"acp"}; a provider whose args depend on the launch options builds them at the call site (see reasonix.Start)
 	RCMarkerEnvKey     string                // provider rc marker stripped + re-added on a login shell (e.g. "KILO_CLIENT"); "" if none
-	ObserveEnvironment *launch.ObservationRequest
-	PinnedEnv          []string                                         // "KEY=value" assignments that REPLACE any inherited value and any value that the user's profile exports (see PinEnv and launch.WrapSpec.SetEnv); nil for none
+	ObserveEnvironment *shellwrap.ObservationRequest
+	PinnedEnv          []string                                         // "KEY=value" assignments that REPLACE any inherited value and any value that the user's profile exports (see PinEnv and shellwrap.WrapSpec.SetEnv); nil for none
 	SessionConfig      SessionConfig                                    // zero value -> acpDefaultSessionConfig
 	NewAgent           func() *T                                        // construct a zero-value concrete agent
 	Base               func(*T) *Base                                   // accessor for the agent's embedded Base
@@ -2198,7 +2199,7 @@ func Start[T any](ctx context.Context, opts agentapi.Options, sink agentapi.Prov
 		cancel()
 		return nil, err
 	}
-	wrap := launch.WrapSpec{
+	wrap := shellwrap.WrapSpec{
 		Shell:      opts.Shell,
 		LoginShell: opts.LoginShell,
 		Launch:     launchSpec,

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/coder/quartz"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -58,7 +59,7 @@ func startCopilotConnectionWithClock(parent context.Context, opts agent.Options,
 		cancel()
 		return nil, err
 	}
-	prepared, err := launch.Wrap(ctx, launch.WrapSpec{
+	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
 		Shell: opts.Shell, LoginShell: opts.LoginShell, Launch: launchSpec, WorkingDir: opts.WorkingDir,
 		BaseArgs: []string{"--server", "--stdio", "--sync-session=off"},
 		SetEnv:   []string{copilotAutoUpdateEnv},

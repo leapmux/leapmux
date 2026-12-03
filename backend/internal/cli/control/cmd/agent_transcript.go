@@ -20,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/repopaths"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 func newAgentMessageCommand() *cobra.Command {
@@ -303,7 +304,7 @@ func (w *exportStreamWriter) writeRow(msg agentMessage) error {
 				return err
 			}
 		}
-		if _, err := fmt.Fprintln(w.bw, cli.SanitizeTerminalText(msg.formatText(messageFormatOptions{full: true, markdown: w.style == "markdown"}))); err != nil {
+		if _, err := fmt.Fprintln(w.bw, termsanitize.Text(msg.formatText(messageFormatOptions{full: true, markdown: w.style == "markdown"}))); err != nil {
 			return err
 		}
 	}

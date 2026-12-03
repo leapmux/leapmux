@@ -12,6 +12,8 @@ import (
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 type sampleRow struct {
@@ -379,7 +381,7 @@ func TestTable_NarrowTerminalLongHeaderAlignment(t *testing.T) {
 		lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
 		require.Len(t, lines, 3)
 
-		stripANSI := func(s string) string { return SanitizeTerminalText(s) }
+		stripANSI := func(s string) string { return termsanitize.Text(s) }
 		headerLine := stripANSI(lines[0])
 		row1Line := stripANSI(lines[1])
 		row2Line := stripANSI(lines[2])

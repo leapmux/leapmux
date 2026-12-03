@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/util/envutil"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
 
@@ -218,8 +219,8 @@ func runWrappedPath(t *testing.T, shell, home string, path programPath, cli stri
 	executable := profileCommandExecutable(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	cmd, delimiter, _ := wrapTestCommand(t, ctx, WrapSpec{
-		Shell: shell, Launch: Spec{Program: executable},
+	cmd, delimiter, _ := wrapTestCommand(t, ctx, shellwrap.WrapSpec{
+		Shell: shell, Launch: shellwrap.Spec{Program: executable},
 		BaseArgs:   []string{"-test.run=^TestControlCLIPathReport$"},
 		WorkingDir: home,
 	})

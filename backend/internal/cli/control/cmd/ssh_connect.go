@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/sshworker"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 func canPromptSshInteractive(inv *cli.Invocation) bool {
@@ -44,10 +45,10 @@ func promptTrustHostKey(inv *cli.Invocation, label, endpoint, keyType, fingerpri
 	if in == nil {
 		in = os.Stdin
 	}
-	_, _ = fmt.Fprintf(errOut, "First time connecting to %q.\n", cli.SanitizeSingleLine(label))
-	_, _ = fmt.Fprintf(errOut, "  Host:        %s\n", cli.SanitizeSingleLine(endpoint))
-	_, _ = fmt.Fprintf(errOut, "  Key type:    %s\n", cli.SanitizeSingleLine(keyType))
-	_, _ = fmt.Fprintf(errOut, "  Fingerprint: %s\n", cli.SanitizeSingleLine(fingerprint))
+	_, _ = fmt.Fprintf(errOut, "First time connecting to %q.\n", termsanitize.SingleLine(label))
+	_, _ = fmt.Fprintf(errOut, "  Host:        %s\n", termsanitize.SingleLine(endpoint))
+	_, _ = fmt.Fprintf(errOut, "  Key type:    %s\n", termsanitize.SingleLine(keyType))
+	_, _ = fmt.Fprintf(errOut, "  Fingerprint: %s\n", termsanitize.SingleLine(fingerprint))
 	_, _ = fmt.Fprintf(errOut, "Trust this host key? [y/N]: ")
 	line, err := cli.ReadLine(inv.Context, in)
 	if err != nil && !errors.Is(err, io.EOF) {

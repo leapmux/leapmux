@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/leapmux/leapmux/internal/util/envutil"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -33,7 +34,7 @@ func prepareConnection(ctx context.Context, opts agent.Options, registration age
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	pinned := []string{"MUSE_NO_AUTO_UPDATE=1"}
-	prepared, err := launch.Wrap(ctx, launch.WrapSpec{
+	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
 		Shell: opts.Shell, LoginShell: opts.LoginShell, Launch: spec,
 		BaseArgs: args, WorkingDir: opts.WorkingDir, SetEnv: pinned, Environment: env,
 	})

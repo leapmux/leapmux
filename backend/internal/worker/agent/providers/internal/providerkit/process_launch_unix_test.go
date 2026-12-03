@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/util/envutil"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -49,22 +50,22 @@ func wrappedBashProfile(t *testing.T, body string) (string, string) {
 	return bash, profile
 }
 
-func prepareWrappedWriter(t *testing.T, spec launch.Spec, body string) *launch.PreparedLaunch {
+func prepareWrappedWriter(t *testing.T, spec shellwrap.Spec, body string) *shellwrap.PreparedLaunch {
 	t.Helper()
 	bash, profile := wrappedBashProfile(t, body)
-	prepared, err := launch.Wrap(t.Context(), launch.WrapSpec{Shell: bash, Launch: spec})
+	prepared, err := launch.Wrap(t.Context(), shellwrap.WrapSpec{Shell: bash, Launch: spec})
 	require.NoError(t, err)
 	prepared.Cmd.Env = envutil.PinEnv(prepared.Cmd.Environ(), "BASH_ENV="+profile)
 	t.Cleanup(func() { require.NoError(t, prepared.Close()) })
 	return prepared
 }
 
-func startWrappedProcess(t *testing.T, prepared *launch.PreparedLaunch, clock quartz.Clock, cancel func()) (*Process, *ProcessPipes) {
+func startWrappedProcess(t *testing.T, prepared *shellwrap.PreparedLaunch, clock quartz.Clock, cancel func()) (*Process, *ProcessPipes) {
 	t.Helper()
 	return startWrappedProcessWithExitObserver(t, prepared, clock, cancel, nil)
 }
 
-func startWrappedProcessWithExitObserver(t *testing.T, prepared *launch.PreparedLaunch, clock quartz.Clock, cancel func(), observer procutil.ProcessExitObserver) (*Process, *ProcessPipes) {
+func startWrappedProcessWithExitObserver(t *testing.T, prepared *shellwrap.PreparedLaunch, clock quartz.Clock, cancel func(), observer procutil.ProcessExitObserver) (*Process, *ProcessPipes) {
 	t.Helper()
 	pipes, err := SetupLaunchPipesWithExitObserver(prepared, cancel, observer)
 	require.NoError(t, err)
@@ -98,7 +99,7 @@ func (exits observedFixtureExits) requireExit(t *testing.T, identity procutil.Pr
 func TestWrappedProcessLateStopKeepsTheNativeExitClassification(t *testing.T) {
 	t.Parallel()
 	writer := agenttest.NewInheritedWriter(t, "TestWrappedProcessWriter")
-	prepared := prepareWrappedWriter(t, launch.ShellCommands("launch_test_wrapper"),
+	prepared := prepareWrappedWriter(t, shellwrap.ShellCommands("launch_test_wrapper"),
 		"launch_test_wrapper() { "+writer.ShellCommand+
 			" &\n  IFS= read -r release\n  printf 'last native line\\n'\n  IFS= read -r release\n  return 37\n}")
 	clock := testutil.NewQuartzMock(t)
@@ -153,7 +154,7 @@ func TestWrappedProcessLateStopKeepsTheNativeExitClassification(t *testing.T) {
 func TestWrappedProcessForcedDrainKeepsTheUnverifiedWriterAndReportsExitBeforeCancel(t *testing.T) {
 	t.Parallel()
 	writer := agenttest.NewInheritedWriter(t, "TestWrappedProcessWriter")
-	prepared := prepareWrappedWriter(t, launch.ShellCommands("launch_test_definitely_missing"),
+	prepared := prepareWrappedWriter(t, shellwrap.ShellCommands("launch_test_definitely_missing"),
 		writer.ShellCommand+" &\nIFS= read -r release\nprintf 'profile diagnostic' >&2")
 	clock := testutil.NewQuartzMock(t)
 	drain := clock.Trap().NewTimer(WrappedProcessDrainTimerTag)
@@ -183,7 +184,7 @@ func TestWrappedProcessForcedDrainKeepsTheUnverifiedWriterAndReportsExitBeforeCa
 	case <-deadline.Done():
 		t.Fatal("the process context did not end")
 	}
-	require.ErrorIs(t, process.Wait(), launch.ErrNoCandidate)
+	require.ErrorIs(t, process.Wait(), shellwrap.ErrNoCandidate)
 	var exit *exec.ExitError
 	require.ErrorAs(t, process.ProcessExitError(), &exit)
 	assert.Equal(t, 127, exit.ExitCode())
@@ -196,7 +197,7 @@ func TestWrappedProcessForcedDrainKeepsTheUnverifiedWriterAndReportsExitBeforeCa
 func TestWrappedProcessStopBeforeReadinessClosesTheAttachedWriter(t *testing.T) {
 	t.Parallel()
 	writer := agenttest.NewInheritedWriter(t, "TestWrappedProcessWriter")
-	prepared := prepareWrappedWriter(t, launch.ShellCommands("launch_test_definitely_missing"), writer.ShellCommand)
+	prepared := prepareWrappedWriter(t, shellwrap.ShellCommands("launch_test_definitely_missing"), writer.ShellCommand)
 	clock := testutil.NewQuartzMock(t)
 	stop := clock.Trap().NewTimer(ProcessStopGraceTimerTag)
 	t.Cleanup(stop.Close)
@@ -249,7 +250,7 @@ func (r *stderrReadAtClose) Close() error {
 
 func TestWrappedProcessClassifiesTheFinalStderrReadAfterForcedClosure(t *testing.T) {
 	t.Parallel()
-	prepared := prepareWrappedWriter(t, launch.ShellCommands("launch_test_definitely_missing"), "printf 'profile diagnostic' >&2")
+	prepared := prepareWrappedWriter(t, shellwrap.ShellCommands("launch_test_definitely_missing"), "printf 'profile diagnostic' >&2")
 	clock := testutil.NewQuartzMock(t)
 	wrappedDrain := clock.Trap().NewTimer(WrappedProcessDrainTimerTag)
 	t.Cleanup(wrappedDrain.Close)
@@ -283,7 +284,7 @@ func TestWrappedProcessClassifiesTheFinalStderrReadAfterForcedClosure(t *testing
 	}
 	release.Do(func() { close(reader.release) })
 	awaitProcessDone(t, deadline, &process)
-	require.ErrorIs(t, process.Wait(), launch.ErrNoCandidate)
+	require.ErrorIs(t, process.Wait(), shellwrap.ErrNoCandidate)
 	var status *exec.ExitError
 	require.ErrorAs(t, process.Wait(), &status)
 	assert.Equal(t, 127, status.ExitCode())
@@ -297,9 +298,9 @@ func TestProfileCommandPreambleAfterAnUnterminatedBanner(t *testing.T) {
 	testutil.WriteExecutable(t, shell, "#!/bin/sh\nprintf 'profile message'\nexec /bin/sh \"$@\"\n")
 	provider := filepath.Join(dir, "native-provider")
 	testutil.WriteExecutable(t, provider, "#!/bin/sh\nprintf 'first 한글 line\r\nlast line without newline'\nprintf 'provider stderr\n' >&2\n")
-	prepared, err := launch.Wrap(t.Context(), launch.WrapSpec{
-		Shell: shell, Launch: launch.Spec{Program: provider},
-		EnvGated: &launch.EnvGatedArgs{EnvVars: []string{"LEAPMUX_TEST_HIDE"}, MetaKey: "check"},
+	prepared, err := launch.Wrap(t.Context(), shellwrap.WrapSpec{
+		Shell: shell, Launch: shellwrap.Spec{Program: provider},
+		EnvGated: &shellwrap.EnvGatedArgs{EnvVars: []string{"LEAPMUX_TEST_HIDE"}, MetaKey: "check"},
 		SetEnv:   []string{"LEAPMUX_TEST_HIDE=1"},
 	})
 	require.NoError(t, err)
@@ -337,8 +338,8 @@ func TestSetupLaunchPipesReleasesNushellInvocationFiles(t *testing.T) {
 				body += "IFS= read -r release\nexit 0\n"
 			}
 			testutil.WriteExecutable(t, provider, body)
-			prepared, err := launch.Wrap(t.Context(), launch.WrapSpec{
-				Shell: nu, Launch: launch.ShellCommands("launch-artifact-provider"), SetEnv: []string{"PATH=" + dir},
+			prepared, err := launch.Wrap(t.Context(), shellwrap.WrapSpec{
+				Shell: nu, Launch: shellwrap.ShellCommands("launch-artifact-provider"), SetEnv: []string{"PATH=" + dir},
 			})
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = prepared.Close() })
@@ -397,7 +398,7 @@ func TestSetupLaunchPipesReleasesNushellInvocationFiles(t *testing.T) {
 
 func TestWrappedProcessCancelsAfterAGenuineFramingError(t *testing.T) {
 	t.Parallel()
-	prepared := prepareWrappedWriter(t, launch.ShellCommands("launch_test_wrapper"),
+	prepared := prepareWrappedWriter(t, shellwrap.ShellCommands("launch_test_wrapper"),
 		"launch_test_wrapper() { printf '%200s\\n' too-long; IFS= read -r release; return 37; }")
 	canceledAfterDone := make(chan bool, 2)
 	var process *Process
@@ -440,12 +441,12 @@ func TestWrappedProcessCapturesItsWriterBeforeDispatchingTheFirstLine(t *testing
 			t.Parallel()
 			writer := agenttest.NewInheritedWriter(t, "TestWrappedProcessWriter")
 			body := writer.ShellCommand + " &\nIFS= read -r release\nprintf 'first provider line\\n'\nIFS= read -r release\n"
-			spec := launch.ShellCommands("launch_test_wrapper")
+			spec := shellwrap.ShellCommands("launch_test_wrapper")
 			profile := "launch_test_wrapper() {\n" + body + "return 37\n}"
 			if form == "direct program" {
 				program := filepath.Join(t.TempDir(), "native-provider")
 				testutil.WriteExecutable(t, program, "#!/bin/sh\n"+body+"exit 37\n")
-				spec = launch.Spec{Program: program}
+				spec = shellwrap.Spec{Program: program}
 				profile = ""
 			}
 			prepared := prepareWrappedWriter(t, spec, profile)
@@ -482,7 +483,7 @@ func TestWrappedProcessCapturesItsWriterBeforeDispatchingTheFirstLine(t *testing
 
 func TestWrappedProcessPublishesAnObservedExitBeforeCancelingAfterFramingFailure(t *testing.T) {
 	t.Parallel()
-	prepared := prepareWrappedWriter(t, launch.ShellCommands("launch_test_wrapper"),
+	prepared := prepareWrappedWriter(t, shellwrap.ShellCommands("launch_test_wrapper"),
 		"launch_test_wrapper() { printf '%200s\\n' too-long; return 37; }")
 	canceledAfterDone := make(chan bool, 2)
 	var process *Process
@@ -526,7 +527,7 @@ func TestProcessExitErrorPreservesCleanupFailureAfterNativeSuccess(t *testing.T)
 		assert.NoError(t, nativeErr)
 		return cleanupErr
 	})
-	prepared := prepareWrappedWriter(t, launch.ShellCommands("launch_test_wrapper"), "launch_test_wrapper() { return 0; }")
+	prepared := prepareWrappedWriter(t, shellwrap.ShellCommands("launch_test_wrapper"), "launch_test_wrapper() { return 0; }")
 	pipes, err := SetupLaunchPipesWithExitObserver(prepared, nil, observer)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = pipes.Close() })
@@ -549,7 +550,7 @@ func TestProcessExitErrorPreservesCleanupFailureAfterNativeSuccess(t *testing.T)
 
 func TestFinalizeStartupCauseKeepsEarlierFailuresAfterActualCleanup(t *testing.T) {
 	t.Parallel()
-	prepared := prepareWrappedWriter(t, launch.ShellCommands("launch_test_wrapper"),
+	prepared := prepareWrappedWriter(t, shellwrap.ShellCommands("launch_test_wrapper"),
 		"launch_test_wrapper() { printf 'waiting for startup\\n'; IFS= read -r release; return 37; }")
 	process, pipes := startWrappedProcess(t, prepared, quartz.NewReal(), func() {})
 	output := captureWrappedOutput(process, pipes)
@@ -578,7 +579,7 @@ func TestFinalizeStartupCauseKeepsEarlierFailuresAfterActualCleanup(t *testing.T
 
 func TestFinalizeStartupCausePreservesTheNativeStatusAfterServerOrTransportFailure(t *testing.T) {
 	t.Parallel()
-	prepared := prepareWrappedWriter(t, launch.ShellCommands("launch_test_wrapper"),
+	prepared := prepareWrappedWriter(t, shellwrap.ShellCommands("launch_test_wrapper"),
 		"launch_test_wrapper() { printf 'native diagnostic\\n' >&2; return 37; }")
 	process, pipes := startWrappedProcess(t, prepared, quartz.NewReal(), func() {})
 	process.DrainStderr(pipes.Stderr())

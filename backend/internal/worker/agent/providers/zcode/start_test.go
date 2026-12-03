@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -155,8 +156,8 @@ func zcodeStartupFixture(t *testing.T, desktopConfig string) (agent.Options, str
 	require.NoError(t, os.WriteFile(builtin, []byte(zcodeBuiltinZAIAccountConfig), 0o600))
 	calls := filepath.Join(t.TempDir(), "calls.log")
 	previous := zcodeLocator
-	zcodeLocator = launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
-		return launch.Spec{
+	zcodeLocator = launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
+		return shellwrap.Spec{
 			Program: executable, PrefixArgs: []string{"-test.run=^TestZCodeStartupProcess$", "--"},
 			Env: []string{"LEAPMUX_ZCODE_STARTUP_FIXTURE=1",
 				"LEAPMUX_ZCODE_FIXTURE_DATABASE=" + filepath.Join(home, "native.db"), "LEAPMUX_ZCODE_FIXTURE_CALLS=" + calls,
@@ -401,7 +402,7 @@ func TestZCodeStartDoesNotTryTheBundleAfterTheSelectedProfileCommandFails(t *tes
 	}
 	require.Nil(t, started)
 	require.ErrorContains(t, err, "selected ZCode profile command failed with status 37")
-	assert.NotErrorIs(t, err, launch.ErrNoCandidate)
+	assert.NotErrorIs(t, err, shellwrap.ErrNoCandidate)
 	assert.Equal(t, "storage\nmain", zcodeStartupCalls(t, wrapperWitness))
 	assert.NoFileExists(t, bundleWitness, "the proven bundle must not be probed or invoked")
 }
@@ -447,9 +448,9 @@ func TestZCodeNushellLaunchFilesFollowTheProcessOwnership(t *testing.T) {
 			if test.storageFailure {
 				opts.ExtraEnv = append(opts.ExtraEnv, "LEAPMUX_ZCODE_FIXTURE_STORAGE_FAILURE=1")
 			}
-			spec := launch.ShellCommands(candidate)
+			spec := shellwrap.ShellCommands(candidate)
 			spec.Env = original.Env
-			zcodeLocator = launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
+			zcodeLocator = launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
 				return spec, launch.Found
 			})
 

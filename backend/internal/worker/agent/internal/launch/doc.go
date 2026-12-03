@@ -10,9 +10,9 @@
 //     After the profile, and before the command selects or starts the
 //     program, it puts the directory of the Worker's own CLI first on PATH
 //     again, because the profile ran after the Worker set PATH.
-//   - What does the environment the user's shell sets up allow? An
-//     EnvGatedArgs value makes arguments depend on variables that only the
-//     shell, after its profile runs, can see.
+//   - What does the environment the user's shell sets up allow? A
+//     shellwrap.EnvGatedArgs value makes arguments depend on variables that
+//     only the shell, after its profile runs, can see.
 //
 // The package imports no agent package. Package agent imports it, and the
 // Go internal rule keeps every caller outside the agent tree from doing so.

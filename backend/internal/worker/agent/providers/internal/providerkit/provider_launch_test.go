@@ -12,6 +12,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -23,11 +24,11 @@ import (
 // A launch reads the provider and locator from the same registration.
 func TestResolveProviderLaunch(t *testing.T) {
 	registration := agent.Registration{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE}
-	resolved := launch.Spec{Program: "zcode", PrefixArgs: []string{"--stdio"}}
+	resolved := shellwrap.Spec{Program: "zcode", PrefixArgs: []string{"--stdio"}}
 	called := false
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	registration.Locator = launch.Custom(func(received context.Context, shell string, loginShell bool) (launch.Spec, launch.Resolution) {
+	registration.Locator = launch.Custom(func(received context.Context, shell string, loginShell bool) (shellwrap.Spec, launch.Resolution) {
 		called = true
 		_, hasDeadline := received.Deadline()
 		assert.True(t, hasDeadline)
@@ -71,7 +72,7 @@ func TestResolveProviderLaunch(t *testing.T) {
 				require.NoError(t, err)
 				assert.Empty(t, spec.PrefixArgs)
 				assert.Empty(t, spec.Env)
-				prepared, err := launch.Wrap(t.Context(), launch.WrapSpec{Shell: shell, Launch: spec})
+				prepared, err := launch.Wrap(t.Context(), shellwrap.WrapSpec{Shell: shell, Launch: spec})
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, prepared.Close()) })
 				if runtime.GOOS == "windows" {
@@ -105,7 +106,7 @@ func TestResolveProviderLaunch(t *testing.T) {
 		{"inconclusive", launch.Unknown, "could not determine how to launch ZCode"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			registration.Locator = agenttest.AnsweringLocator(launch.Spec{}, tc.res)
+			registration.Locator = agenttest.AnsweringLocator(shellwrap.Spec{}, tc.res)
 			_, err := ResolveLaunch(context.Background(), agent.Options{Shell: "/bin/sh"}, registration)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.message)
@@ -116,11 +117,11 @@ func TestResolveProviderLaunch(t *testing.T) {
 func TestResolveLaunchHonorsStartupDeadline(t *testing.T) {
 	registration := agent.Registration{
 		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
-		Locator: launch.Custom(func(ctx context.Context, _ string, _ bool) (launch.Spec, launch.Resolution) {
+		Locator: launch.Custom(func(ctx context.Context, _ string, _ bool) (shellwrap.Spec, launch.Resolution) {
 			if _, present := ctx.Deadline(); assert.True(t, present, "resolution needs a deadline") {
 				<-ctx.Done()
 			}
-			return launch.Spec{Program: "fallback"}, launch.Found
+			return shellwrap.Spec{Program: "fallback"}, launch.Found
 		}),
 	}
 	ctx, cancel := context.WithCancel(context.Background())

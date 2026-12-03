@@ -13,6 +13,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/hub/ratelimit"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 // adminCompletionClient builds a short-lived admin client for shell completion.
@@ -55,7 +56,7 @@ func completeAdminItems(
 	}
 	out := make([]string, 0, len(items))
 	for _, item := range items {
-		val := cli.SanitizeSingleLine(item.value)
+		val := termsanitize.SingleLine(item.value)
 		if val != "" && strings.HasPrefix(val, toComplete) {
 			out = append(out, formatCompletionCandidate(val, item.desc))
 		}

@@ -26,6 +26,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control/streamevents"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 func TestTerminalChunkSanitizer_StreamingCases(t *testing.T) {
@@ -87,7 +88,7 @@ func TestTerminalChunkSanitizer_StreamingCases(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := cli.NewTerminalSanitizer()
+			s := termsanitize.New()
 			var got strings.Builder
 			for _, c := range tc.chunks {
 				got.WriteString(s.Write([]byte(c)))
@@ -98,7 +99,7 @@ func TestTerminalChunkSanitizer_StreamingCases(t *testing.T) {
 	}
 
 	t.Run("64 KiB OSC 52 payload split across chunks never leaks", func(t *testing.T) {
-		s := cli.NewTerminalSanitizer()
+		s := termsanitize.New()
 		var got strings.Builder
 		got.WriteString(s.Write([]byte("before\x1b]52;c;")))
 		block := bytes.Repeat([]byte("A"), 1024)
@@ -111,7 +112,7 @@ func TestTerminalChunkSanitizer_StreamingCases(t *testing.T) {
 	})
 
 	t.Run("reset clears partial UTF-8 and partial OSC state cleanly", func(t *testing.T) {
-		s := cli.NewTerminalSanitizer()
+		s := termsanitize.New()
 		assert.Equal(t, "pre", s.Write([]byte("pre\xe2\x80")))
 		s.Reset()
 		assert.Equal(t, "ok", s.Write([]byte("ok"))+s.Flush())

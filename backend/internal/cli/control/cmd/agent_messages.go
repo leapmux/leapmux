@@ -28,6 +28,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
 	"github.com/leapmux/leapmux/internal/util/backoffutil"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 // runAgentMessages prints messages for an agent. Without --follow it
@@ -304,7 +305,7 @@ type agentMessage struct {
 
 // RenderText prints the message in its default text form.
 func (m agentMessage) RenderText(w io.Writer) error {
-	_, err := fmt.Fprintln(w, cli.SanitizeTerminalText(m.TextLine()))
+	_, err := fmt.Fprintln(w, termsanitize.Text(m.TextLine()))
 	return err
 }
 
@@ -371,7 +372,7 @@ type formattedAgentMessage struct {
 func (m formattedAgentMessage) TextLine() string { return m.formatText(m.opts) }
 
 func (m formattedAgentMessage) RenderText(w io.Writer) error {
-	_, err := fmt.Fprintln(w, cli.SanitizeTerminalText(m.TextLine()))
+	_, err := fmt.Fprintln(w, termsanitize.Text(m.TextLine()))
 	return err
 }
 
@@ -450,7 +451,7 @@ func (l agentMessageList) RenderText(w io.Writer) error {
 				return err
 			}
 		}
-		if _, err := fmt.Fprintln(w, cli.SanitizeTerminalText(m.formatText(l.opts))); err != nil {
+		if _, err := fmt.Fprintln(w, termsanitize.Text(m.formatText(l.opts))); err != nil {
 			return err
 		}
 	}
@@ -459,9 +460,9 @@ func (l agentMessageList) RenderText(w io.Writer) error {
 	}
 	var summary []string
 	if l.Goal != nil && l.Goal.Objective != "" {
-		line := "goal: " + cli.SanitizeSingleLine(l.Goal.Objective)
+		line := "goal: " + termsanitize.SingleLine(l.Goal.Objective)
 		if l.Goal.Status != "" {
-			line += " [" + cli.SanitizeSingleLine(l.Goal.Status) + "]"
+			line += " [" + termsanitize.SingleLine(l.Goal.Status) + "]"
 		}
 		summary = append(summary, line)
 	}

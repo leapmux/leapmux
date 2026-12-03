@@ -11,8 +11,8 @@ import (
 	"github.com/coder/quartz"
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/envprobe"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
-	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 )
 
@@ -46,7 +46,7 @@ func startWithClock(ctx context.Context, opts agent.Options, sink agent.Provider
 		// --subagents option does not reach its ACP startup path.
 		BaseArgs:  []string{"--acp"},
 		PinnedEnv: []string{diracNoAutoUpdateEnv},
-		ObserveEnvironment: &launch.ObservationRequest{
+		ObserveEnvironment: &shellwrap.ObservationRequest{
 			PathVariables: diracProfileProbe.PathVariables,
 		},
 		SessionConfig: acp.SessionConfig{

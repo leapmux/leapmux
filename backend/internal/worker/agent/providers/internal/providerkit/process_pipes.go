@@ -12,7 +12,7 @@ import (
 
 	"github.com/coder/quartz"
 
-	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/util/procutil"
 )
 
@@ -21,7 +21,7 @@ const WrappedProcessDrainTimerTag = "wrapped-process-drain"
 
 // ProcessPipes constructs one command and its owner together. Callers cannot replace either field.
 type ProcessPipes struct {
-	prepared           *launch.PreparedLaunch
+	prepared           *shellwrap.PreparedLaunch
 	cmd                *exec.Cmd
 	owner              *procutil.ProcessOwner
 	stdin              io.WriteCloser
@@ -52,12 +52,12 @@ func SetupProcessPipesWithExitObserver(cmd *exec.Cmd, cancel func(), observer pr
 }
 
 // SetupLaunchPipes takes ownership of prepared even when pipe creation fails.
-func SetupLaunchPipes(prepared *launch.PreparedLaunch, cancel func()) (*ProcessPipes, error) {
+func SetupLaunchPipes(prepared *shellwrap.PreparedLaunch, cancel func()) (*ProcessPipes, error) {
 	return SetupLaunchPipesWithExitObserver(prepared, cancel, nil)
 }
 
 // SetupLaunchPipesWithExitObserver fixes the observer before starting the command.
-func SetupLaunchPipesWithExitObserver(prepared *launch.PreparedLaunch, cancel func(), observer procutil.ProcessExitObserver) (*ProcessPipes, error) {
+func SetupLaunchPipesWithExitObserver(prepared *shellwrap.PreparedLaunch, cancel func(), observer procutil.ProcessExitObserver) (*ProcessPipes, error) {
 	var cmd *exec.Cmd
 	if prepared != nil {
 		cmd = prepared.Cmd
@@ -65,7 +65,7 @@ func SetupLaunchPipesWithExitObserver(prepared *launch.PreparedLaunch, cancel fu
 	return setupProcessPipes(cmd, cancel, observer, prepared, true)
 }
 
-func setupProcessPipes(cmd *exec.Cmd, cancel func(), observer procutil.ProcessExitObserver, prepared *launch.PreparedLaunch, pipeStdin bool) (*ProcessPipes, error) {
+func setupProcessPipes(cmd *exec.Cmd, cancel func(), observer procutil.ProcessExitObserver, prepared *shellwrap.PreparedLaunch, pipeStdin bool) (*ProcessPipes, error) {
 	if cmd == nil {
 		if cancel != nil {
 			cancel()

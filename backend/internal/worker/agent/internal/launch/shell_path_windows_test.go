@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/leapmux/leapmux/internal/util/envutil"
+	"github.com/leapmux/leapmux/internal/util/shellenv"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
@@ -39,7 +40,7 @@ func TestWindowsScanAndLaunchUseUpdatedSavedPath(t *testing.T) {
 	assert.Equal(t, []Resolution{Missing, Found}, ScanAvailability(t.Context(), powershell, false, list))
 	// Keep the Windows shell's environment and replace only the snapshot PATH.
 	exactEnvironment := envutil.PinEnv(os.Environ(), "Path="+oldDir)
-	snapshot, result := ShellEnv(t.Context(), ShellEnvOptions{
+	snapshot, result := ShellEnv(t.Context(), shellenv.Options{
 		Shell: "powershell", Env: exactEnvironment, Variables: []string{"PATH"},
 	})
 	require.Equal(t, ProbeYes, result)
@@ -49,18 +50,18 @@ func TestWindowsScanAndLaunchUseUpdatedSavedPath(t *testing.T) {
 	assert.Equal(t, []Resolution{Unknown, Unknown}, ScanAvailability(t.Context(), powershell, false, list))
 	spec, err := Binaries(oldProvider, newProvider).Resolve(t.Context(), powershell, false, "Test provider")
 	require.NoError(t, err)
-	custom := Custom(func(ctx context.Context, shell string, login bool) (Spec, Resolution) {
+	custom := Custom(func(ctx context.Context, shell string, login bool) (shellwrap.Spec, Resolution) {
 		if CheckBinary(ctx, shell, login, newProvider) == ProbeYes {
-			return Spec{Program: newProvider}, Found
+			return shellwrap.Spec{Program: newProvider}, Found
 		}
-		return Spec{}, Unknown
+		return shellwrap.Spec{}, Unknown
 	})
 	assert.Equal(t, []Resolution{Unknown}, ScanAvailability(t.Context(), powershell, false, []Locator{custom}))
 	customSpec, err := custom.Resolve(t.Context(), powershell, false, "Custom test provider")
 	require.NoError(t, err)
 	assert.Equal(t, newProvider, customSpec.Program)
 
-	cmd, _, _ := wrapTestCommand(t, t.Context(), WrapSpec{Shell: powershell, Launch: spec})
+	cmd, _, _ := wrapTestCommand(t, t.Context(), shellwrap.WrapSpec{Shell: powershell, Launch: spec})
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s", output)
 	assert.Contains(t, string(output), "new-provider")
@@ -112,7 +113,7 @@ func TestProgramPathDoesNotStopAtAShellOnlyWindowsShim(t *testing.T) {
 					command, message = candidate+".cmd", "batch shim"
 				}
 				require.Equal(t, ProbeYes, CheckBinary(t.Context(), shell, false, command))
-				cmd, _, _ := wrapTestCommand(t, t.Context(), WrapSpec{Shell: shell, Launch: ShellCommands(command)})
+				cmd, _, _ := wrapTestCommand(t, t.Context(), shellwrap.WrapSpec{Shell: shell, Launch: shellwrap.ShellCommands(command)})
 				output, err := cmd.CombinedOutput()
 				require.NoError(t, err, "%s", output)
 				assert.Contains(t, string(output), message)

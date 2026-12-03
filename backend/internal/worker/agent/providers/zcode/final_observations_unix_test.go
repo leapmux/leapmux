@@ -11,6 +11,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/envutil"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -33,8 +34,8 @@ func TestZCodePublishesFinalObservationsAfterNativeExit(t *testing.T) {
 `), 0600))
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	prepared, err := launch.Wrap(ctx, launch.WrapSpec{
-		Shell: bash, Launch: launch.ShellCommands("native_exit_fixture"),
+	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
+		Shell: bash, Launch: shellwrap.ShellCommands("native_exit_fixture"),
 	})
 	require.NoError(t, err)
 	patch := `{"model":{"current":{"providerId":"new","modelId":"B"}},"runtime":{"stateRevision":7,"contextUsage":{"used":900}}}`

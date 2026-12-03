@@ -27,8 +27,8 @@ import (
 )
 
 // testEnvGate returns conditional arguments controlled by two neutral variables.
-func testEnvGate(args ...string) *EnvGatedArgs {
-	return &EnvGatedArgs{
+func testEnvGate(args ...string) *shellwrap.EnvGatedArgs {
+	return &shellwrap.EnvGatedArgs{
 		EnvVars: []string{"LEAPMUX_TEST_GATE_A", "LEAPMUX_TEST_GATE_B"},
 		MetaKey: "test_gate_open",
 		Args:    args,
@@ -93,7 +93,7 @@ func TestProfileCommandUsesTheAliasOrFunctionItDiscovers(t *testing.T) {
 			defer cancel()
 			spec, err := Binaries(name).Resolve(ctx, shell, false, "Profile command")
 			require.NoError(t, err)
-			cmd, delimiter, _ := wrapTestCommand(t, ctx, WrapSpec{Shell: shell, Launch: spec, BaseArgs: args})
+			cmd, delimiter, _ := wrapTestCommand(t, ctx, shellwrap.WrapSpec{Shell: shell, Launch: spec, BaseArgs: args})
 			assertProfileCommandExchange(t, cmd, delimiter, args)
 			data, err := os.ReadFile(witness)
 			require.NoError(t, err)
@@ -110,7 +110,7 @@ func TestProfileCandidateLaunchReadsTheProfileOnce(t *testing.T) {
 	testutil.WriteExecutable(t, filepath.Join(dir, "leapmux-profile-second"), "#!/bin/sh\nprintf 'second\\n'\n")
 	spec, err := Binaries("leapmux-profile-first", "leapmux-profile-second").Resolve(t.Context(), shell, false, "Profile command")
 	require.NoError(t, err)
-	cmd, delimiter, _ := wrapTestCommand(t, t.Context(), WrapSpec{Shell: shell, Launch: spec, WorkingDir: dir})
+	cmd, delimiter, _ := wrapTestCommand(t, t.Context(), shellwrap.WrapSpec{Shell: shell, Launch: spec, WorkingDir: dir})
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s", output)
 	require.Contains(t, string(output), delimiter+"\nsecond\n")
@@ -130,7 +130,7 @@ func TestProfileCandidateFindsCheckoutLocalFallback(t *testing.T) {
 	require.Equal(t, []Resolution{Missing}, ScanAvailability(t.Context(), shell, false, []Locator{locator}))
 	spec, err := locator.Resolve(t.Context(), shell, false, "Checkout command")
 	require.NoError(t, err)
-	cmd, delimiter, _ := wrapTestCommand(t, t.Context(), WrapSpec{Shell: shell, Launch: spec, WorkingDir: checkout})
+	cmd, delimiter, _ := wrapTestCommand(t, t.Context(), shellwrap.WrapSpec{Shell: shell, Launch: spec, WorkingDir: checkout})
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s", output)
 	assert.Contains(t, string(output), delimiter+"\ncheckout fallback\n")
@@ -139,7 +139,7 @@ func TestProfileCandidateFindsCheckoutLocalFallback(t *testing.T) {
 	witness := filepath.Join(pinned, "preferred-invoked")
 	testutil.WriteExecutable(t, filepath.Join(pinned, first), "#!/bin/sh\nprintf 'pinned preferred\\n'\nprintf invoked > "+
 		shellquote.POSIX.Quote(witness)+"\n")
-	cmd, delimiter, _ = wrapTestCommand(t, t.Context(), WrapSpec{
+	cmd, delimiter, _ = wrapTestCommand(t, t.Context(), shellwrap.WrapSpec{
 		Shell: shell, Launch: spec, WorkingDir: checkout, SetEnv: []string{"PATH=" + pinned},
 	})
 	output, err = cmd.CombinedOutput()
@@ -293,7 +293,7 @@ func TestProfileCandidateBashHonorsRunnableHashEntries(t *testing.T) {
 			t.Setenv("PATH", filepath.Dir(onPath))
 
 			path, result := ProgramPath(t.Context(), shell, false, interpreter)
-			cmd, delimiter, _ := wrapTestCommand(t, t.Context(), WrapSpec{Shell: shell, Launch: ShellCommands(interpreter)})
+			cmd, delimiter, _ := wrapTestCommand(t, t.Context(), shellwrap.WrapSpec{Shell: shell, Launch: shellwrap.ShellCommands(interpreter)})
 			output, err := cmd.CombinedOutput()
 			if tc.want == "" {
 				assert.Equal(t, ProbeNo, CheckBinary(t.Context(), shell, false, interpreter))
@@ -332,8 +332,8 @@ func TestProfileCommandBashProtectsFramingFromProfileFunctions(t *testing.T) {
 	testutil.WriteExecutable(t, filepath.Join(dir, name), "#!/bin/sh\nprintf 'provider started\\n'\n")
 
 	assert.Equal(t, ProbeYes, CheckBinary(t.Context(), shell, false, name))
-	for _, target := range []Spec{ShellCommands(name), {Program: filepath.Join(dir, name)}} {
-		cmd, delimiter, prefix := wrapTestCommand(t, t.Context(), WrapSpec{
+	for _, target := range []shellwrap.Spec{shellwrap.ShellCommands(name), {Program: filepath.Join(dir, name)}} {
+		cmd, delimiter, prefix := wrapTestCommand(t, t.Context(), shellwrap.WrapSpec{
 			Shell: shell, Launch: target, EnvGated: testEnvGate("optional"),
 		})
 		output, err := cmd.CombinedOutput()
@@ -379,8 +379,8 @@ func TestProfileCommandBashUsesNativeLookupWithABuiltinFunction(t *testing.T) {
 			path, result := ProgramPath(t.Context(), shell, false, candidate)
 			assert.Equal(t, ProbeYes, result)
 			assert.Equal(t, external, path)
-			cmd, delimiter, _ := wrapTestCommand(t, t.Context(), WrapSpec{
-				Shell: shell, Launch: ShellCommands(candidate), BaseArgs: []string{"", "a b"},
+			cmd, delimiter, _ := wrapTestCommand(t, t.Context(), shellwrap.WrapSpec{
+				Shell: shell, Launch: shellwrap.ShellCommands(candidate), BaseArgs: []string{"", "a b"},
 			})
 			output, err := cmd.CombinedOutput()
 			var exit *exec.ExitError
@@ -392,7 +392,7 @@ func TestProfileCommandBashUsesNativeLookupWithABuiltinFunction(t *testing.T) {
 	t.Run("external", func(t *testing.T) {
 		shell := useBashProfile(t, profile)
 		t.Setenv("PATH", dir)
-		cmd, delimiter, _ := wrapTestCommand(t, t.Context(), WrapSpec{Shell: shell, Launch: ShellCommands(candidate)})
+		cmd, delimiter, _ := wrapTestCommand(t, t.Context(), shellwrap.WrapSpec{Shell: shell, Launch: shellwrap.ShellCommands(candidate)})
 		output, err := cmd.CombinedOutput()
 		require.NoError(t, err, "%s", output)
 		assert.Equal(t, "\n"+delimiter+"\nexternal\n", string(output))
@@ -443,8 +443,8 @@ func TestProfileCommandRecordsIgnoreProfileShadows(t *testing.T) {
 			path, result := ProgramPath(t.Context(), shell, true, present)
 			assert.Equal(t, ProbeYes, result)
 			assert.Equal(t, executable, path)
-			for _, target := range []Spec{ShellCommands(missing, present), {Program: executable}} {
-				cmd, delimiter, prefix := wrapTestCommand(t, t.Context(), WrapSpec{
+			for _, target := range []shellwrap.Spec{shellwrap.ShellCommands(missing, present), {Program: executable}} {
+				cmd, delimiter, prefix := wrapTestCommand(t, t.Context(), shellwrap.WrapSpec{
 					Shell: shell, LoginShell: true, Launch: target, EnvGated: testEnvGate("optional"),
 				})
 				var stderr bytes.Buffer
@@ -457,7 +457,7 @@ func TestProfileCommandRecordsIgnoreProfileShadows(t *testing.T) {
 				assert.NotContains(t, string(output), "intercepted-")
 				assert.NotContains(t, stderr.String(), "intercepted-")
 			}
-			prepared, err := Wrap(t.Context(), WrapSpec{Shell: shell, LoginShell: true, Launch: ShellCommands(missing)})
+			prepared, err := Wrap(t.Context(), shellwrap.WrapSpec{Shell: shell, LoginShell: true, Launch: shellwrap.ShellCommands(missing)})
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, prepared.Close()) })
 			diagnostics := prepared.NewDiagnostics(1024)
@@ -465,7 +465,7 @@ func TestProfileCommandRecordsIgnoreProfileShadows(t *testing.T) {
 			out, status := prepared.Cmd.Output()
 			diagnostics.Finish()
 			assert.NotContains(t, string(out), prepared.Delimiter)
-			assert.ErrorIs(t, diagnostics.ExitError(status, false), ErrNoCandidate)
+			assert.ErrorIs(t, diagnostics.ExitError(status, false), shellwrap.ErrNoCandidate)
 		})
 	}
 }
@@ -510,11 +510,11 @@ func TestProfileCandidateXonshUsesTheCurrentPath(t *testing.T) {
 					assert.Empty(t, path)
 				}
 			}
-			candidates := ShellCommands(removed, fallback)
+			candidates := shellwrap.ShellCommands(removed, fallback)
 			if test.name == "profile reorders the directories" {
-				candidates = ShellCommands(fallback)
+				candidates = shellwrap.ShellCommands(fallback)
 			}
-			cmd, delimiter, _ := wrapTestCommand(t, t.Context(), WrapSpec{
+			cmd, delimiter, _ := wrapTestCommand(t, t.Context(), shellwrap.WrapSpec{
 				Shell: shell, LoginShell: true, Launch: candidates, SetEnv: test.pinnedEnv,
 			})
 			output, err := cmd.CombinedOutput()
@@ -540,7 +540,7 @@ func TestLaunchLocatorResolveDoesNotStartTheShell(t *testing.T) {
 	require.NoError(t, os.Remove(witness))
 	spec, err := locator.Resolve(t.Context(), shell, false, "Test provider")
 	require.NoError(t, err)
-	assert.Equal(t, ShellCommands("leapmux-resolve-missing", name), spec)
+	assert.Equal(t, shellwrap.ShellCommands("leapmux-resolve-missing", name), spec)
 	assert.NoFileExists(t, witness)
 }
 
@@ -569,8 +569,8 @@ func TestProfileCommandCshLookupPreservesTheSelectedWrappersAliases(t *testing.T
 			path, result := ProgramPath(t.Context(), shell, true, name)
 			assert.Equal(t, ProbeYes, result)
 			assert.Equal(t, executable, path)
-			cmd, delimiter, _ := wrapTestCommand(t, t.Context(), WrapSpec{
-				Shell: shell, LoginShell: true, Launch: ShellCommands("leapmux_missing_csh_alias", name),
+			cmd, delimiter, _ := wrapTestCommand(t, t.Context(), shellwrap.WrapSpec{
+				Shell: shell, LoginShell: true, Launch: shellwrap.ShellCommands("leapmux_missing_csh_alias", name),
 			})
 			output, err := cmd.CombinedOutput()
 			require.NoError(t, err, "%s", output)
@@ -602,8 +602,8 @@ func TestProfileCandidateCshRunsAnExecutableFromTheProfilePath(t *testing.T) {
 			require.Equal(t, ProbeYes, result)
 			require.Equal(t, executable, path)
 			require.Equal(t, ProbeYes, CheckBinary(t.Context(), shell, true, candidate))
-			cmd, delimiter, _ := wrapTestCommand(t, t.Context(), WrapSpec{
-				Shell: shell, LoginShell: true, Launch: ShellCommands("leapmux-missing-csh-executable", candidate),
+			cmd, delimiter, _ := wrapTestCommand(t, t.Context(), shellwrap.WrapSpec{
+				Shell: shell, LoginShell: true, Launch: shellwrap.ShellCommands("leapmux-missing-csh-executable", candidate),
 			})
 			cmd.Stdin = strings.NewReader("input from Worker\n")
 			output, err := cmd.Output()
@@ -623,7 +623,7 @@ func TestProfileCandidateStopsWhenPosixEnvironmentSetupFails(t *testing.T) {
 			shell := useBashProfile(t, "export LEAPMUX_PROFILE_READONLY=original\nreadonly LEAPMUX_PROFILE_READONLY\n"+
 				name+"() { printf 'provider received %s\\n' \"$LEAPMUX_PROFILE_READONLY\"; printf 'called' > "+
 				shellquote.POSIX.Quote(filepath.Join(dir, "provider-invoked"))+"; }\n")
-			spec := WrapSpec{Shell: shell, Launch: ShellCommands(name)}
+			spec := shellwrap.WrapSpec{Shell: shell, Launch: shellwrap.ShellCommands(name)}
 			if operation == "strip" {
 				spec.StripEnvKeys = []string{"LEAPMUX_PROFILE_READONLY"}
 			} else {
@@ -683,10 +683,10 @@ func TestProfileCommandDialectMatrix(t *testing.T) {
 					args := []string{"", "a b", `a"b`, "it's", `two\\slashes\`, "*.txt", "!event", "--flag", "한글"}
 					optionalArgs := []string{"--model", `literal # ! \ ' "$HOME" [x] *`}
 					literal := `/not a path/'quote'\tail ! $HOME *.txt 한글\`
-					cmd, delimiter, _ := wrapTestCommand(t, ctx, WrapSpec{
+					cmd, delimiter, _ := wrapTestCommand(t, ctx, shellwrap.WrapSpec{
 						Shell: shell, LoginShell: login, Launch: spec, BaseArgs: args,
 						StripEnvKeys: []string{profilePeerStripEnv}, SetEnv: []string{profilePeerLiteralEnv + "=" + literal},
-						EnvGated: &EnvGatedArgs{EnvVars: []string{tc.gateEnv}, MetaKey: "optional_argv", Args: optionalArgs},
+						EnvGated: &shellwrap.EnvGatedArgs{EnvVars: []string{tc.gateEnv}, MetaKey: "optional_argv", Args: optionalArgs},
 					})
 					wantArgs := slices.Clone(args)
 					if tc.wantOptionalArgs {
@@ -699,7 +699,7 @@ func TestProfileCommandDialectMatrix(t *testing.T) {
 
 			stopCtx, stop := context.WithTimeout(t.Context(), 30*time.Second)
 			defer stop()
-			stopped, _, _ := wrapTestCommand(t, stopCtx, WrapSpec{Shell: shell, LoginShell: login, Launch: spec})
+			stopped, _, _ := wrapTestCommand(t, stopCtx, shellwrap.WrapSpec{Shell: shell, LoginShell: login, Launch: spec})
 			assertProfileCommandCancellation(t, stopCtx, stop, stopped, true)
 			profileReads(t)
 		})
@@ -791,9 +791,9 @@ func TestProfileCommandElvishDirectProgramKeepsStreams(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv(profilePeerEnv, "1")
 	args := []string{"", "one argument", "it's quoted", `"quoted"\path`, "*.txt", "--flag", "한글"}
-	cmd, delimiter, _ := wrapTestCommand(t, t.Context(), WrapSpec{
+	cmd, delimiter, _ := wrapTestCommand(t, t.Context(), shellwrap.WrapSpec{
 		Shell:    shell,
-		Launch:   Spec{Program: profileCommandExecutable(t), PrefixArgs: []string{"-test.run=^TestProfileCommandPeer$", "--"}},
+		Launch:   shellwrap.Spec{Program: profileCommandExecutable(t), PrefixArgs: []string{"-test.run=^TestProfileCommandPeer$", "--"}},
 		BaseArgs: args,
 	})
 	assertProfileCommandExchange(t, cmd, delimiter, args)
@@ -829,7 +829,7 @@ func TestProfileCommandElvishReadsItsLoginProfile(t *testing.T) {
 	spec, err := Binaries("leapmux-elvish-missing-first", candidate).Resolve(ctx, shell, true, "Elvish profile command")
 	require.NoError(t, err)
 	args := []string{"", "profile argument", "it's literal"}
-	cmd, delimiter, _ := wrapTestCommand(t, ctx, WrapSpec{
+	cmd, delimiter, _ := wrapTestCommand(t, ctx, shellwrap.WrapSpec{
 		Shell: shell, LoginShell: true, WorkingDir: t.TempDir(), Launch: spec, BaseArgs: args,
 	})
 	assertProfileCommandExchange(t, cmd, delimiter, args)
@@ -840,10 +840,10 @@ func TestProfileCommandNushellDirectProgramKeepsStreams(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv(profilePeerEnv, "1")
 	args := []string{"", "one argument", "한글"}
-	cmd, delimiter, _ := wrapTestCommand(t, t.Context(), WrapSpec{
+	cmd, delimiter, _ := wrapTestCommand(t, t.Context(), shellwrap.WrapSpec{
 		Shell:      shell,
 		LoginShell: true,
-		Launch:     Spec{Program: profileCommandExecutable(t), PrefixArgs: []string{"-test.run=^TestProfileCommandPeer$", "--"}},
+		Launch:     shellwrap.Spec{Program: profileCommandExecutable(t), PrefixArgs: []string{"-test.run=^TestProfileCommandPeer$", "--"}},
 		BaseArgs:   args,
 	})
 	assertProfileCommandExchange(t, cmd, delimiter, args)
@@ -856,8 +856,8 @@ func TestProfileCandidateFailureDoesNotInvokeTheFallback(t *testing.T) {
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	testutil.WriteExecutable(t, filepath.Join(dir, "leapmux_fallback_candidate"),
 		"#!/bin/sh\nprintf 'started' > "+shellquote.POSIX.Quote(fallback)+"\n")
-	prepared, err := Wrap(t.Context(), WrapSpec{
-		Shell: shell, Launch: ShellCommands("leapmux_failing_candidate", "leapmux_fallback_candidate"),
+	prepared, err := Wrap(t.Context(), shellwrap.WrapSpec{
+		Shell: shell, Launch: shellwrap.ShellCommands("leapmux_failing_candidate", "leapmux_fallback_candidate"),
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, prepared.Close()) })
@@ -869,7 +869,7 @@ func TestProfileCandidateFailureDoesNotInvokeTheFallback(t *testing.T) {
 	var nativeErr *exec.ExitError
 	require.ErrorAs(t, diagnostics.ExitError(err, true), &nativeErr)
 	assert.Equal(t, 127, nativeErr.ExitCode())
-	assert.NotErrorIs(t, diagnostics.ExitError(err, true), ErrNoCandidate)
+	assert.NotErrorIs(t, diagnostics.ExitError(err, true), shellwrap.ErrNoCandidate)
 	assert.NoFileExists(t, fallback)
 }
 
@@ -886,8 +886,8 @@ func TestProfileCandidateNushellDefersAnUnselectedSignature(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o700))
 	require.NoError(t, os.WriteFile(file, []byte("def "+incompatible+" [] { exit 48 }\n"), 0o600))
 	testutil.WriteExecutable(t, filepath.Join(bin, preferred), "#!/bin/sh\nprintf 'preferred %s\\n' \"$1\"\n")
-	cmd, delimiter, _ := wrapTestCommand(t, t.Context(), WrapSpec{
-		Shell: shell, LoginShell: true, Launch: ShellCommands(preferred, incompatible), BaseArgs: []string{"--stdio"},
+	cmd, delimiter, _ := wrapTestCommand(t, t.Context(), shellwrap.WrapSpec{
+		Shell: shell, LoginShell: true, Launch: shellwrap.ShellCommands(preferred, incompatible), BaseArgs: []string{"--stdio"},
 	})
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s", output)
@@ -928,7 +928,7 @@ func TestProfileCandidatePowerShellSkipsUnresolvableAliases(t *testing.T) {
 			defer cancel()
 			args := []string{"", "--stdio", "literal fallback argv"}
 			prefix := []string{"-test.run=^TestProfileCommandPeer$", "--"}
-			cmd, delimiter, _ := wrapTestCommand(t, ctx, WrapSpec{
+			cmd, delimiter, _ := wrapTestCommand(t, ctx, shellwrap.WrapSpec{
 				Shell: shell, Launch: spec, BaseArgs: append(prefix, args...),
 			})
 			assertProfileCommandExchange(t, cmd, delimiter, args)
@@ -949,7 +949,7 @@ func TestProfileCandidateCanReplaceThePosixShellWithAnExecutable(t *testing.T) {
 			testutil.WriteExecutable(t, filepath.Join(dir, candidate), "#!/bin/sh\nprintf 'external started\\n'\nexit 37\n")
 			spec, err := Binaries("leapmux_other_external", candidate).Resolve(t.Context(), shell, false, "Profile command")
 			require.NoError(t, err)
-			cmd, delimiter, _ := wrapTestCommand(t, t.Context(), WrapSpec{Shell: shell, Launch: spec})
+			cmd, delimiter, _ := wrapTestCommand(t, t.Context(), shellwrap.WrapSpec{Shell: shell, Launch: spec})
 			output, err := cmd.CombinedOutput()
 			var exitErr *exec.ExitError
 			require.ErrorAs(t, err, &exitErr)
@@ -976,7 +976,7 @@ func TestProfileCommandZshFindsAnAliasWithoutAnExternalPrintf(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(dir, ".zshenv"),
 				[]byte(test.profile+"alias "+name+"='builtin print -r -- chosen'\n"), 0o600))
 			require.Equal(t, ProbeYes, CheckBinary(t.Context(), shell, false, name))
-			cmd, delimiter, _ := wrapTestCommand(t, t.Context(), WrapSpec{Shell: shell, Launch: ShellCommands(name)})
+			cmd, delimiter, _ := wrapTestCommand(t, t.Context(), shellwrap.WrapSpec{Shell: shell, Launch: shellwrap.ShellCommands(name)})
 			output, err := cmd.CombinedOutput()
 			require.NoError(t, err, "%s", output)
 			assert.Contains(t, string(output), delimiter+"\n"+test.want+"\n")

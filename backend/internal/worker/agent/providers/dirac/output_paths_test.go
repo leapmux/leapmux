@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
@@ -28,8 +29,8 @@ func TestDiracNativeOutputPathPreservesPreviewWithoutSavedText(t *testing.T) {
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	previous := diracLocator
-	diracLocator = launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
-		return launch.Spec{Program: executable, Env: []string{
+	diracLocator = launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
+		return shellwrap.Spec{Program: executable, Env: []string{
 			diracStartupHelperEnv + "=1",
 			diracStartupLogEnv + "=" + filepath.Join(home, "requests.jsonl"),
 		}}, launch.Found
