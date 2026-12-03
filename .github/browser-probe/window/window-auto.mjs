@@ -52,6 +52,14 @@ async function run(anti) {
   out.normal = { noViewerRafFps: await raf(), ...(await cast()), visibility: await ev('document.visibilityState') }
   await call('Browser.setWindowBounds', { windowId, bounds: { windowState: 'minimized' } }); await sleep(1000)
   out.minimized = { state: (await call('Browser.getWindowBounds', { windowId })).bounds.windowState, noViewerRafFps: await raf(), ...(await cast()), visibility: await ev('document.visibilityState') }
+  // A keep-alive screencast: one captured frame in 60, at 16x16, never sent anywhere.
+  frames = 0
+  await call('Page.startScreencast', { format: 'jpeg', quality: 10, maxWidth: 16, maxHeight: 16, everyNthFrame: 60 }, s)
+  await sleep(500)
+  const keepAliveRaf = await raf()
+  const captured = frames
+  await call('Page.stopScreencast', {}, s)
+  out.minimizedKeepAlive = { rafFps: keepAliveRaf, capturedFrames: captured, noViewerRafFpsAfterStop: await raf() }
   // Off screen: a normal window moved far outside every display.
   await call('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } }); await sleep(500)
   await call('Browser.setWindowBounds', { windowId, bounds: { left: -32000, top: -32000 } }); await sleep(1000)
