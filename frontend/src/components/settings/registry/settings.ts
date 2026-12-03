@@ -760,10 +760,7 @@ export const browserSettings: BrowserSettingDecl[] = [
           return undefined
         }
         if (!KNOWN_EXTERNAL_APP_IDS.has(id)) {
-          // A REJECTED promise, never a bare `throw`: `SettingRow.commit`
-          // passes `binding.set(v)` as the ARGUMENT to `Promise.resolve`, so a
-          // synchronous throw escapes the `.catch` that reports the reason and
-          // reverts the field.
+          // Report an unknown application ID as an inline write error.
           return Promise.reject(new Error(
             `No application has the id "${id}". Use one of: ${SUPPORTED_EXTERNAL_APP_IDS.join(', ')}.`,
           ))

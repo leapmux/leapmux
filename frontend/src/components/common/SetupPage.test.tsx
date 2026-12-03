@@ -47,6 +47,7 @@ vi.mock('~/lib/systemInfo', async () => {
 const mockSetAuth = vi.fn(async () => 'adopted')
 
 vi.mock('~/context/AuthContext', () => ({
+  useOptionalAuth: () => undefined,
   useAuth: () => ({
     user: () => null,
     loading: () => false,

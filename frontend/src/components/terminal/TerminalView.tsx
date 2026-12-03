@@ -7,11 +7,12 @@ import { StartupErrorBody, StartupSpinner } from '~/components/common/StartupPan
 import { useUntrustedLinkConfirm } from '~/components/common/untrustedLinkConfirm'
 import { usePreferences } from '~/context/PreferencesContext'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { scheduleDeferredFrame } from '~/lib/animationFrame'
 import { createKeyedRows } from '~/lib/keyedRows'
 import { createLogger } from '~/lib/logger'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { isMac } from '~/lib/shortcuts/platform'
-import { applyTerminalData, bufferHasVisibleContent, createTerminalInstance, refreshTerminalFont, resolveTerminalTheme, resolveTerminalThemeMode, serializeXtermBuffer } from '~/lib/terminal'
+import { applyTerminalData, bufferHasVisibleContent, createTerminalInstance, onTerminalGeometryChange, refreshTerminalFont, refreshTerminalFontMetrics, resolveTerminalTheme, resolveTerminalThemeMode, serializeXtermBuffer } from '~/lib/terminal'
 import { attachTerminalIme } from '~/lib/terminalIme'
 import { themeStore } from '~/lib/themeStore'
 import { webglPool } from '~/lib/webglTerminalPool'
@@ -411,12 +412,21 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
   let ref: HTMLDivElement | undefined
 
   const fitAndReportResize = (instance: TerminalInstance) => {
+    const host = ref
+    if (host === undefined || !host.isConnected
+      || instances.get(props.terminalId) !== instance || instance.terminal.element?.parentElement !== host
+      || !props.active || !props.visible || host.ownerDocument.visibilityState === 'hidden') {
+      return false
+    }
+
     const { cols, rows } = instance.terminal
+    refreshTerminalFontMetrics(instance.terminal)
     instance.fitAddon.fit()
     // A redundant resize can send SIGWINCH and redraw the prompt during snapshot restore.
     if (instance.terminal.cols !== cols || instance.terminal.rows !== rows) {
       props.onResize(props.terminalId, instance.terminal.cols, instance.terminal.rows)
     }
+    return true
   }
 
   onMount(() => {
@@ -562,49 +572,55 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
 
     // Hidden terminals update their font now and refit when they become visible.
     createEffect(on(() => [props.fontFamily, props.fontSize] as const, ([family, size]) => {
-      if (refreshTerminalFont(instance, family, size) && props.active && props.visible)
+      if (refreshTerminalFont(instance, family, size))
         fitAndReportResize(instance)
     }))
 
     const resizeObserver = createRafResizeObserver(() => {
-      if (instances.get(id) === instance && props.active && props.visible)
-        fitAndReportResize(instance)
+      fitAndReportResize(instance)
     })
     resizeObserver?.observe(ref)
+    const hostDocument = ref.ownerDocument
+    const handleDocumentVisibility = () => {
+      fitAndReportResize(instance)
+    }
+    hostDocument.addEventListener('visibilitychange', handleDocumentVisibility)
+
+    let cancelGeometryFit: (() => void) | undefined
+    const stopGeometryListener = onTerminalGeometryChange(instance.terminal, () => {
+      cancelGeometryFit?.()
+      cancelGeometryFit = scheduleDeferredFrame(() => {
+        cancelGeometryFit = undefined
+        fitAndReportResize(instance)
+      })
+    })
 
     onCleanup(() => {
+      cancelGeometryFit?.()
+      stopGeometryListener()
       resizeObserver?.disconnect()
+      hostDocument.removeEventListener('visibilitychange', handleDocumentVisibility)
+      // Let a destination container reparent the xterm during the same update.
+      queueMicrotask(() => {
+        if (instances.get(id) === instance && !instance.terminal.element?.isConnected)
+          disposeTerminalInstance(id)
+      })
     })
   })
 
-  // Re-fit when this terminal becomes active+visible. Focus is gated TWICE.
-  //
-  // On `tileFocused`, so an MRU-driven rotation (e.g. user just dragged the
-  // agent off this tile and the terminal got promoted to the active tab on the
-  // now-unfocused source tile) doesn't grab the keyboard cursor away from where
-  // the user is looking.
-  //
-  // And on `tabEditing`, because this effect re-runs on any change to
-  // active / visible / tileFocused -- a sidebar toggle, a tile closing, a
-  // layout change -- and one of those landing while the inline rename input is
-  // open would blur it, which COMMITS and unmounts it mid-rename.
-  createEffect(() => {
-    if (props.active && props.visible) {
-      const instance = instances.get(props.terminalId)
-      if (instance) {
-        const shouldFocus = props.tileFocused
-        requestAnimationFrame(() => {
-          fitAndReportResize(instance)
-          // The FIT runs either way -- it is what keeps the geometry right --
-          // and only the focus stands down. Read here rather than above,
-          // because a rename that opens after this effect ran must still
-          // suppress the focus this frame is about to take.
-          if (shouldFocus && !props.tabEditing?.())
-            instance.terminal.focus()
-        })
-      }
-    }
-  })
+  createEffect(on(() => [props.active, props.visible, props.tileFocused] as const, ([active, visible]) => {
+    if (!active || !visible)
+      return
+    const instance = instances.get(props.terminalId)
+    if (instance === undefined)
+      return
+
+    onCleanup(scheduleDeferredFrame(() => {
+      // A rename can open after this frame is scheduled. Taking focus would commit it.
+      if (fitAndReportResize(instance) && props.tileFocused && !props.tabEditing?.())
+        instance.terminal.focus()
+    }))
+  }))
 
   // Grant or relinquish a pooled WebGL context as this terminal moves on and
   // off screen. Only the visible terminal in a tile (`active && visible`)
@@ -665,7 +681,7 @@ export const TerminalView: Component<TerminalViewProps> = (props) => {
   // React to terminal/UI theme preference and OS-theme changes — all
   // three feed into the resolved theme when the user picks `match-ui`.
   //
-  // Guard on a real theme change, mirroring the font effect above:
+  // Skip redundant theme updates.
   // `resolveTerminalTheme` returns a cached ITheme per resolved variant (see
   // `terminalThemeFor`'s own cache), so a reference compare cheaply skips
   // redundant re-applies when a
@@ -719,47 +735,6 @@ export const TerminalView: Component<TerminalViewProps> = (props) => {
 
   createEffect(() => {
     lastActiveTerminalId = props.activeTerminalId
-  })
-
-  // Per-view ownership of terminal ids. The `instances` map is module-
-  // level and shared by every mounted TerminalView (one per tile). Each
-  // view tracks the ids it has rendered so it can dispose them on
-  // unmount without nuking instances owned by sibling views (which would
-  // happen if the dispose effect scanned the global `instances` map).
-  //
-  // Disposal of explicitly closed terminals is owned by
-  // useTerminalOperations.handleTerminalClose, which calls
-  // disposeTerminalInstance directly. This effect only releases ids
-  // from this view's ownership set as they leave `props.terminals` — no
-  // dispose, because the id may have moved to another tile (where the
-  // sibling view will re-parent the existing xterm element).
-  const ownedIds = new Set<string>()
-  createEffect(() => {
-    const currentIds = new Set(props.terminals.map(t => t.id))
-    for (const id of currentIds)
-      ownedIds.add(id)
-    for (const id of [...ownedIds]) {
-      if (!currentIds.has(id))
-        ownedIds.delete(id)
-    }
-  })
-
-  // On unmount (e.g. workspace switch, tile becomes empty), dispose
-  // any terminals this view still owns — but defer to a microtask so a
-  // sibling TerminalView that just mounted to take over the same id
-  // (tab moved between tiles) gets first crack at re-parenting the
-  // xterm element. We only dispose if the element is no longer attached
-  // anywhere.
-  onCleanup(() => {
-    const toCheck = [...ownedIds]
-    ownedIds.clear()
-    queueMicrotask(() => {
-      for (const id of toCheck) {
-        const inst = instances.get(id)
-        if (inst && !inst.terminal.element?.isConnected)
-          disposeTerminalInstance(id)
-      }
-    })
   })
 
   // The container's own `data-theme`, so its chrome follows the TERMINAL's mode

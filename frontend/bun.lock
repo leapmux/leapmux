@@ -84,6 +84,9 @@
       },
     },
   },
+  "patchedDependencies": {
+    "@xterm/xterm@6.1.0-beta.338": "patches/@xterm%2Fxterm@6.1.0-beta.338.patch",
+  },
   "overrides": {
     "@types/hast": "^3.0.5",
     "nan": "^2.29.0",

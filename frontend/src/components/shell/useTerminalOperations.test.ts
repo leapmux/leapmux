@@ -723,12 +723,61 @@ describe('useTerminalOperations.handleterminalinput', () => {
     expect(resizeTerminalMock.mock.calls[0]?.[1]).toMatchObject({ terminalId: 'tid-1', cols: 140 })
   })
 
+  it('sends the newest resize after the in-flight size and skips superseded sizes', async () => {
+    const { ops, view } = setup(TerminalStatus.READY)
+    const reply = deferred<Record<string, never>>()
+    resizeTerminalMock.mockImplementationOnce(() => reply.promise)
+
+    const first = ops.handleTerminalResize('tid-1', 120, 40)
+    const second = ops.handleTerminalResize('tid-1', 132, 50)
+    const latest = ops.handleTerminalResize('tid-1', 140, 55)
+    const callsBeforeReply = resizeTerminalMock.mock.calls.length
+    reply.resolve({})
+    await Promise.all([first, second, latest])
+
+    expect(view.getTerminalTab('tid-1')).toMatchObject({ cols: 140, rows: 55 })
+    expect(callsBeforeReply).toBe(1)
+    expect(resizeTerminalMock.mock.calls.map(([, dimensions]) => dimensions)).toEqual([
+      { terminalId: 'tid-1', cols: 120, rows: 40 },
+      { terminalId: 'tid-1', cols: 140, rows: 55 },
+    ])
+  })
+
   // The ResizeObserver fires only when the size changes, so nothing else sends a
   // size that the outage held back, and the shell keeps wrapping at the old width.
   describe('resendUnsentSizes', () => {
     beforeEach(() => {
       resizeTerminalMock.mockReset()
       resizeTerminalMock.mockImplementation(async () => ({}))
+    })
+
+    it.each([false, true])('keeps the offline resize when reconnect precedes the first reply: %s', async (reconnectFirst) => {
+      const { ops, view, workerOnline } = setup(TerminalStatus.READY)
+      const reply = deferred<Record<string, never>>()
+      resizeTerminalMock.mockImplementationOnce(() => reply.promise)
+      const first = ops.handleTerminalResize('tid-1', 120, 40)
+      workerOnline.setOnline('worker-1', false)
+      await ops.handleTerminalResize('tid-1', 132, 50)
+      const callsBeforeReconnect = resizeTerminalMock.mock.calls.length
+
+      const reconnect = () => {
+        workerOnline.setOnline('worker-1', true)
+        ops.resendUnsentSizes('worker-1')
+      }
+      if (reconnectFirst)
+        reconnect()
+      reply.resolve({})
+      await first
+      if (!reconnectFirst)
+        reconnect()
+      await settle()
+
+      expect(view.getTerminalTab('tid-1')).toMatchObject({ cols: 132, rows: 50 })
+      expect(callsBeforeReconnect).toBe(1)
+      expect(resizeTerminalMock.mock.calls.map(([, dimensions]) => dimensions)).toEqual([
+        { terminalId: 'tid-1', cols: 120, rows: 40 },
+        { terminalId: 'tid-1', cols: 132, rows: 50 },
+      ])
     })
 
     it('sends the current size once when the worker comes back', async () => {

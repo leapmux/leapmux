@@ -692,8 +692,21 @@ func userSettingValue(prefsJSON, key string) *leapmuxv1.SettingValue {
 	return userSettingValueToProto(key, state.Raw, state.Value, state.Customized)
 }
 
-func (s *UserService) ListUserSettings(ctx context.Context, _ *leapmuxv1.ListUserSettingsRequest) (*leapmuxv1.ListUserSettingsResponse, error) {
-	userInfo, err := auth.MustGetUser(ctx)
+// A browser request can reach the hub with a new session cookie before the
+// browser adopts that account locally.
+func settingsUser(ctx context.Context, expectedUserID string) (*auth.UserInfo, error) {
+	user, err := auth.MustGetUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if expectedUserID != "" && user.ID.String() != expectedUserID {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "the signed-in account changed")
+	}
+	return user, nil
+}
+
+func (s *UserService) ListUserSettings(ctx context.Context, req *leapmuxv1.ListUserSettingsRequest) (*leapmuxv1.ListUserSettingsResponse, error) {
+	userInfo, err := settingsUser(ctx, req.GetExpectedUserId())
 	if err != nil {
 		return nil, err
 	}
@@ -735,10 +748,10 @@ func (s *UserService) ListUserSettings(ctx context.Context, _ *leapmuxv1.ListUse
 // or a missing error branch.
 func (s *UserService) mutateUserPrefs(
 	ctx context.Context,
-	key string,
+	expectedUserID, key string,
 	mutate func(prefs string) (string, error),
 ) (*leapmuxv1.SettingValue, error) {
-	userInfo, err := auth.MustGetUser(ctx)
+	userInfo, err := settingsUser(ctx, expectedUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -786,7 +799,7 @@ func (s *UserService) mutateUserPrefs(
 
 func (s *UserService) UpdateUserSetting(ctx context.Context, req *leapmuxv1.UpdateUserSettingRequest) (*leapmuxv1.UpdateUserSettingResponse, error) {
 	key := req.GetKey()
-	value, err := s.mutateUserPrefs(ctx, key, func(prefs string) (string, error) {
+	value, err := s.mutateUserPrefs(ctx, req.GetExpectedUserId(), key, func(prefs string) (string, error) {
 		return usersettings.Default.ApplyPartial(prefs, key, json.RawMessage(req.GetPartialJson()))
 	})
 	if err != nil {
@@ -797,7 +810,7 @@ func (s *UserService) UpdateUserSetting(ctx context.Context, req *leapmuxv1.Upda
 
 func (s *UserService) ResetUserSetting(ctx context.Context, req *leapmuxv1.ResetUserSettingRequest) (*leapmuxv1.ResetUserSettingResponse, error) {
 	key := req.GetKey()
-	value, err := s.mutateUserPrefs(ctx, key, func(prefs string) (string, error) {
+	value, err := s.mutateUserPrefs(ctx, req.GetExpectedUserId(), key, func(prefs string) (string, error) {
 		return usersettings.Default.Reset(prefs, key)
 	})
 	if err != nil {

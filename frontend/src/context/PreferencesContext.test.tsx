@@ -16,7 +16,8 @@ import {
   SETTING_TURN_END_SOUND_VOLUME_DEFAULT,
 } from '~/generated/contracts/user-settings'
 import { loadBrowserPrefs } from '~/lib/browserPreferences'
-import { accountStorageKey, deliverStorageChangeForTests, KEY_BROWSER_PREFS, KEY_DIRECTORY_SELECTOR_SHOW_HIDDEN, KEY_PREFERRED_EXTERNAL_APP, localStorageClearForTests, localStorageGet, localStorageRemove, localStorageSet, mirrorEntryForTests, resetStorageAccountForTests, setStorageAccountForTests, storageAccountFor, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
+import { accountStorageKey, deliverStorageChangeForTests, KEY_BROWSER_PREFS, KEY_DIRECTORY_SELECTOR_SHOW_HIDDEN, KEY_PREFERRED_EXTERNAL_APP, localStorageClearForTests, localStorageGet, localStorageRemove, localStorageSet, resetStorageAccountForTests, setStorageAccountForTests, storageAccountFor, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
+import { kvWriteEpoch } from '~/lib/browserStorageDb'
 import { buildFontFamily } from '~/lib/fontStack'
 import { applyTheme, DEFAULT_THEME_VALUE, themeStore } from '~/lib/themeStore'
 import { goldenAccountSchema } from '~/test-support/accountSchema'
@@ -445,6 +446,32 @@ describe('PreferencesContext — reload from API', () => {
 })
 
 describe('PreferencesContext — per-key account writes', () => {
+  it.each([false, true])('restores the confirmed value and customization after overlapping writes: %s', async (firstSucceeds) => {
+    const key = 'terminal_font_size'
+    const firstReply = deferred<{ value: ReturnType<typeof settingValue> }>()
+    const secondReply = deferred<{ value: ReturnType<typeof settingValue> }>()
+    updateUserSetting.mockReturnValueOnce(firstReply.promise).mockReturnValueOnce(secondReply.promise)
+    const size = captureContext().get().dual.terminalFontSize
+    const first = size.setAccount(14).catch((error: unknown) => error)
+    const second = size.setAccount(15)
+    if (firstSucceeds) {
+      firstReply.resolve({
+        value: settingValue(key, '14', true),
+      })
+    }
+    else {
+      firstReply.reject(new Error('First write refused'))
+    }
+    await first
+    const duringSecond = size.account()
+    secondReply.reject(new Error('Second write refused'))
+    await expect(second).rejects.toThrow('Second write refused')
+
+    expect(duringSecond).toBe(15)
+    expect(size.account()).toBe(firstSucceeds ? 14 : 13)
+    expect(size.customized()).toBe(firstSucceeds)
+  })
+
   it('writes the partial as JSON and applies the server effective value on success', async () => {
     updateUserSetting.mockResolvedValue({
       value: settingValue('turn_end_sound', '"none"', true),
@@ -944,8 +971,7 @@ describe('PreferencesContext — superseded account write replies', () => {
     expect(ctx.get().dual.turnEndSound.account()).toBe('ding-dong')
 
     first.reject(new Error('network down'))
-    // The failure travels on, marked as superseded: `newest` is what skips the rollback.
-    await expect(stale).rejects.toMatchObject({ message: 'network down', newest: false })
+    await expect(stale).rejects.toThrow('network down')
     // The value the rollback would restore is the built-in default, captured
     // before the FIRST write and already replaced by a write the user made
     // since.
@@ -1269,7 +1295,7 @@ describe('PreferencesContext — terminalFontSize', () => {
     [1e6, rangeError],
     [Infinity, rangeError],
     [NaN, rangeError],
-    [13.005, 'Use at most two decimal places.'],
+    [13.005, 'Use at most 2 decimal places.'],
   ] as const)('rejects a size of %s px in either scope', async (size, message) => {
     const prefs = captureContext().get()
     const fontSize = prefs.dual.terminalFontSize
@@ -1640,6 +1666,50 @@ describe('PreferencesContext — per-key request ordering', () => {
 // write between them carry identical per-key write stamps: those stamps
 // cannot separate them, and both replies applied in arrival order.
 describe('PreferencesContext — superseded reloads', () => {
+  it.each([false, true])('keeps the confirmed size when an older reload arrives after a reset: %s', async (reset) => {
+    const key = 'terminal_font_size'
+    const before = reset ? 14.25 : 13
+    const after = reset ? 13 : 14.25
+    listUserSettings.mockResolvedValue({
+      descriptors: [],
+      values: [
+        settingValue(key, String(before), reset),
+      ],
+    })
+    const ctx = captureContext().get()
+    await ctx.reload()
+
+    const mutation = deferred<{ value: ReturnType<typeof settingValue> }>()
+    if (reset)
+      resetUserSetting.mockReturnValueOnce(mutation.promise)
+    else
+      updateUserSetting.mockReturnValueOnce(mutation.promise)
+    const size = ctx.dual.terminalFontSize
+    const write = reset
+      ? size.reset()
+      : size.setAccount(after)
+    const stale = deferred<{ descriptors: never[], values: unknown[] }>()
+    listUserSettings.mockReturnValueOnce(stale.promise)
+    const reload = ctx.reload()
+
+    mutation.resolve({
+      value: settingValue(key, String(after), !reset),
+    })
+    await write
+    stale.resolve({
+      descriptors: [],
+      values: [
+        settingValue(key, String(before), reset),
+        settingValue('turn_end_sound', '"none"'),
+      ],
+    })
+    await reload
+
+    expect(size.account()).toBe(after)
+    expect(size.customized()).toBe(!reset)
+    expect(ctx.dual.turnEndSound.account()).toBe('none')
+  })
+
   it('drops a stale reload reply over the newer one', async () => {
     const stale = deferred<{ descriptors: never[], values: unknown[] }>()
     listUserSettings.mockReturnValueOnce(stale.promise)
@@ -1656,7 +1726,7 @@ describe('PreferencesContext — superseded reloads', () => {
     stale.resolve({
       descriptors: [],
       values: [
-        settingValue('turn_end_sound', '"none"'),
+        settingValue('turn_end_sound', '"ding-dong"'),
       ],
     })
     await flushMicrotasks()
@@ -1811,19 +1881,11 @@ describe('PreferencesContext — cross-tab sync', () => {
       theme: { name: 'github', mode: 'light' },
     })
 
-    // The MIRROR ENTRY's identity, not a `Storage.prototype.setItem` spy. The
-    // document lives in IndexedDB now, so no write on this path calls `setItem`
-    // whether the bug is present or not, and that spy would pass for the wrong
-    // reason. `localStorageSet` replaces the mirror entry with a fresh object
-    // on every write, so the same object afterwards proves no write happened.
-    const stored = storedKeyFor(KEY_BROWSER_PREFS)!
-    const before = mirrorEntryForTests(stored)
-    expect(before).toBeDefined()
-
+    const before = kvWriteEpoch()
     announceWrite()
 
     expect(ctx.get().theme()).toEqual({ name: 'github', mode: 'light' })
-    expect(mirrorEntryForTests(stored)).toBe(before)
+    expect(kvWriteEpoch()).toBe(before)
   })
 
   // EVERY device-tier signal follows, not only the ones that have an account

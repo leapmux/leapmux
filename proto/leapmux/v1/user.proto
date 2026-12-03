@@ -244,7 +244,10 @@ message UnlinkOAuthProviderResponse {
   User user = 1;
 }
 
-message ListUserSettingsRequest {}
+message ListUserSettingsRequest {
+  // When supplied, require the authenticated account to match before reading.
+  string expected_user_id = 1;
+}
 
 message ListUserSettingsResponse {
   repeated SettingDescriptor descriptors = 1;
@@ -254,6 +257,8 @@ message ListUserSettingsResponse {
 message UpdateUserSettingRequest {
   string key = 1;
   string partial_json = 2;
+  // When supplied, require the authenticated account to match before writing.
+  string expected_user_id = 3;
 }
 
 message UpdateUserSettingResponse {
@@ -262,6 +267,8 @@ message UpdateUserSettingResponse {
 
 message ResetUserSettingRequest {
   string key = 1;
+  // When supplied, require the authenticated account to match before writing.
+  string expected_user_id = 2;
 }
 
 message ResetUserSettingResponse {

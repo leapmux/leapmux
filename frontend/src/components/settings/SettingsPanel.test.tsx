@@ -28,6 +28,7 @@ vi.mock('~/lib/systemInfo', () => ({
 const elevationExpiresAt = vi.hoisted(() => vi.fn((): { seconds: bigint, nanos: number } | undefined => undefined))
 
 vi.mock('~/context/AuthContext', () => ({
+  useOptionalAuth: () => undefined,
   useAuth: () => ({
     elevationExpiresAt: () => elevationExpiresAt(),
     dropElevation: vi.fn().mockResolvedValue(undefined),

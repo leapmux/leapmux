@@ -24,7 +24,7 @@
 import {
   KEY_BROWSER_PREFS,
   localStorageGet,
-  localStorageSet,
+  patchBrowserPreferences,
 } from './browserStorage'
 
 export type EnterKeyMode = 'enter-sends' | 'cmd-enter-sends'
@@ -156,77 +156,38 @@ export function loadBrowserPrefs(): BrowserPreferences {
 /** Any value a browser preference field can hold. */
 export type BrowserPrefValue = NonNullable<BrowserPreferences[keyof BrowserPreferences]>
 
-/**
- * The document every browser-preference write shares while a batch is open, or
- * null while each write owns its own read and write.
- */
-let batchedPrefs: BrowserPreferences | null = null
+/** The fields to commit when the outermost batch closes. */
+let batchedChanges: BrowserPreferences | null = null
 
-/**
- * Whether a batch is open, for `setStorageAccount`'s guard.
- *
- * A function rather than a direct read of `batchedPrefs`, because the guard sits
- * above this declaration: the account namespace is the earlier concept and
- * reads better first, and a hoisted function keeps that order without the
- * use-before-define a bare reference would be.
- */
+/** Whether a preference batch is open, for the storage account switch guard. */
 export function browserPrefBatchOpen(): boolean {
-  return batchedPrefs !== null
+  return batchedChanges !== null
 }
 
-/**
- * Update a single field in the consolidated browser preferences.
- *
- * `undefined` DELETES the field, which is what "use the account default" means
- * on disk -- storing a null instead would read back as a device override that
- * pins the value to nothing.
- *
- * This lives beside the key and the interface rather than in
- * PreferencesContext, because the document's SHAPE is this module's to state:
- * the interface above, the field-deletion rule here and the batch below are one
- * contract, and a writer that restated any part of it elsewhere could drift
- * from the reader beside it.
- */
-export function updateBrowserPref(key: keyof BrowserPreferences, value: BrowserPrefValue | undefined): void {
-  const prefs = batchedPrefs ?? loadBrowserPrefs()
-  if (value === undefined) {
-    delete prefs[key]
+/** Update one device preference. Undefined removes the override. */
+export function updateBrowserPref<K extends keyof BrowserPreferences>(key: K, value: BrowserPreferences[K]): void {
+  if (batchedChanges === null) {
+    patchBrowserPreferences({ [key]: value })
   }
   else {
-    (prefs as Record<string, unknown>)[key] = value
+    batchedChanges[key] = value
   }
-  // The batch owns the write while one is open. Storing here as well would
-  // defeat it and publish a half-applied document to the other tabs.
-  if (batchedPrefs === null)
-    localStorageSet(KEY_BROWSER_PREFS, prefs)
 }
 
-/**
- * Run `body` with every browser-preference write applied to ONE document,
- * stored once at the end.
- *
- * "Reset all browser overrides" clears every browser override, and each one is
- * otherwise a full read, parse, serialize and write of the whole document. One
- * write is also one `storage` event for the other tabs rather than one per field.
- *
- * Both guards are required. The `finally` closes the batch even when a write
- * inside `body` throws; without it every later write in the page would
- * accumulate into a document that nothing stores. The re-entrancy check holds
- * the same invariant from the other side: a nested call must not adopt a second
- * document and store it over the outer one.
- */
+/** Apply the collected changes together, including any made before a throw. */
 export function batchBrowserPrefWrites(body: () => void): void {
-  if (batchedPrefs !== null) {
+  if (batchedChanges !== null) {
     body()
     return
   }
-  batchedPrefs = loadBrowserPrefs()
+  batchedChanges = {}
   try {
     body()
   }
   finally {
-    const written = batchedPrefs
-    batchedPrefs = null
-    localStorageSet(KEY_BROWSER_PREFS, written)
+    const changes = batchedChanges
+    batchedChanges = null
+    if (Object.keys(changes).length > 0)
+      patchBrowserPreferences(changes)
   }
 }

@@ -2834,6 +2834,13 @@ describe('checkUserSettings', () => {
     )
   })
 
+  it.each([2 ** 45, 2 ** 46])('rejects an unsafe decimal grid starting at %s', (min) => {
+    expectContractError(
+      () => checkUserSettings(withSetting('terminalFontSize', { min, default: min, max: min + 1 }), DESKTOP_FOR_SETTINGS),
+      'too large to preserve every decimal step',
+    )
+  })
+
   it('rejects limits that are the wrong way round', () => {
     expectContractError(
       () => checkUserSettings(withSetting('quakeAnimationMs', { min: 2000, max: 0 }), DESKTOP_FOR_SETTINGS),

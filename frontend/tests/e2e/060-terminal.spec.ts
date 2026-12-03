@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test'
+import { deferred } from '~/test-support/async'
 import { TerminalStatus, WorkerTerminalService } from '../../src/generated/proto/leapmux/v1/terminal_pb'
 import { test } from './fixtures'
 import { getTestChannel } from './helpers/api'
@@ -6,8 +7,8 @@ import { withExtraClients } from './helpers/multiClient'
 import { openPreferencesAs, setPreferenceScope } from './helpers/preferences'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { activeXterm, focusActiveTerminal, getTerminalRows, getTerminalText, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
-import { agentTabs, getBrowserPrefValue, openPreferencesDialog, openTerminalViaUI, sidebarLeaves, terminalTabs, visibleOnly } from './helpers/ui'
+import { activeXterm, focusActiveTerminal, getTerminalRows, getTerminalText, terminalXterm, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
+import { agentTabs, getBrowserPrefValue, openPreferencesDialog, openTerminalViaUI, setInitialBrowserPref, sidebarLeaves, terminalTabs, visibleOnly } from './helpers/ui'
 import { listTerminalsViaAPI, waitForTerminalExitViaAPI, waitForWorkerTabTitle } from './helpers/workerTabs'
 
 /** The notice that the Worker writes after a shell exits with code 0, through its closing bracket. */
@@ -39,6 +40,7 @@ test.describe('Terminal', () => {
     await openPreferencesDialog(page, 'terminal')
     const size = dialog.getByRole('spinbutton', { name: 'Terminal font size' })
     await expect(size).toHaveValue('13')
+    await expect(size).toHaveAccessibleDescription('px')
     await setPreferenceScope(page, 'terminal.fontSize', 'device')
     await size.fill('19.25')
     await expect(rows).toHaveCSS('font-size', '13px')
@@ -63,11 +65,12 @@ test.describe('Terminal', () => {
     await size.blur()
     await expect(size).toHaveValue('19.26')
     await expect(rows).toHaveCSS('font-size', '19.26px')
+    const rowsWithOverride = await getTerminalRows(page)
     await expect.poll(() => getBrowserPrefValue(page, leapmuxServer.adminUserId, 'terminalFontSize')).toBe(19.26)
 
     await size.fill('13.005')
     await size.blur()
-    await expect(dialog.getByText('Use at most two decimal places.')).toBeVisible()
+    await expect(size).toHaveAccessibleDescription('px Use at most 2 decimal places.')
     await expect(size).toHaveAttribute('aria-invalid', 'true')
     await expect(rows).toHaveCSS('font-size', '19.26px')
     await size.fill('0')
@@ -76,6 +79,7 @@ test.describe('Terminal', () => {
     await size.clear()
     await size.blur()
     await expect(size).toHaveValue('19.26')
+    await expect(size).toHaveAccessibleDescription('px')
     await expect(dialog.getByText('Enter a size from 6 to 100 px.')).toBeHidden()
     await dialog.getByLabel('Close').click()
 
@@ -86,6 +90,25 @@ test.describe('Terminal', () => {
     await expect(size).toHaveValue('13')
     await expect(rows).toHaveCSS('font-size', '13px')
     await expect.poll(() => getBrowserPrefValue(page, leapmuxServer.adminUserId, 'terminalFontSize')).toBeNull()
+
+    const hiddenTerminal = terminalXterm(page, terminalId)
+    await expect(hiddenTerminal).toBeHidden()
+    await expect(hiddenTerminal.locator('.xterm-rows')).toHaveCSS('font-size', '13px')
+    await dialog.getByLabel('Close').click()
+    await expect(dialog).toBeHidden()
+    await visibleOnly(terminalTabs(page).and(page.locator(tabIdSelector(terminalId)))).first().click()
+    await waitForTerminalText(page, 'FONT_SIZE_MARKER')
+    await expect.poll(() => getTerminalRows(page)).toBeGreaterThan(rowsWithOverride)
+    await retryUntilPass(async () => {
+      const { terminals } = await channel.callWorker(
+        leapmuxServer.workerId,
+        WorkerTerminalService.method.listTerminals,
+        {
+          tabIds: [terminalId],
+        },
+      )
+      expect(terminals[0]?.rows).toBe(await getTerminalRows(page))
+    })
   })
 
   test('shares the account font size and keeps the device override local', async ({ page, browser, leapmuxServer }) => {
@@ -126,6 +149,73 @@ test.describe('Terminal', () => {
       await otherDevice.reload()
       await expect(otherSize).toHaveValue('13')
     })
+  })
+
+  test('fits the terminal and PTY after a late font changes cell width', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+    test.skip(process.platform === 'win32', 'stty requires a POSIX terminal')
+    void authenticatedWorkspace
+    const family = 'Terminal Metrics Test'
+    await setInitialBrowserPref(page, leapmuxServer.adminUserId, 'terminalRenderer', 'canvas')
+    await setInitialBrowserPref(page, leapmuxServer.adminUserId, 'monoFontOverride', {
+      enabled: true,
+      fonts: [family],
+    })
+    await page.reload()
+
+    const fontUrl = '/fonts/HackNerdFont-3.003-Regular.woff2?late-terminal-metrics'
+    const releaseFont = deferred<void>()
+    try {
+      const fontRequested = deferred<void>()
+      await page.route(url => url.pathname + url.search === fontUrl, async (route) => {
+        fontRequested.resolve()
+        await releaseFont.promise
+        await route.continue()
+      })
+      await page.addStyleTag({
+        content: `@font-face {
+          font-family: "${family}";
+          src: url("${fontUrl}");
+          font-display: swap;
+          size-adjust: 150%;
+          unicode-range: U+0057;
+        }`,
+      })
+
+      const terminalId = await openTerminalViaUI(page)
+      await waitForTerminalReady(page)
+      const channel = await getTestChannel(leapmuxServer.hubUrl, leapmuxServer.adminToken)
+      const readTerminal = async () => {
+        const { terminals } = await channel.callWorker(leapmuxServer.workerId, WorkerTerminalService.method.listTerminals, {
+          tabIds: [terminalId],
+        })
+        const terminal = terminals.find(entry => entry.terminalId === terminalId)
+        if (terminal === undefined)
+          throw new Error('The worker did not return the open terminal.')
+        return terminal
+      }
+      const readPtySize = async (marker: string) => {
+        await typeInTerminal(page, `printf 'LMX_%s=' '${marker}'; stty size`)
+        return getTerminalText(page)
+      }
+      await fontRequested.promise
+      const fallbackCols = await retryUntilPass(async () => {
+        const terminal = await readTerminal()
+        expect(terminal.rows).toBe(await getTerminalRows(page))
+        expect(await readPtySize('FALLBACK')).toContain(`LMX_FALLBACK=${terminal.rows} ${terminal.cols}`)
+        return terminal.cols
+      })
+      releaseFont.resolve()
+      await expect.poll(() => page.evaluate(family => document.fonts.check(`13px "${family}"`, 'W'), family)).toBe(true)
+      await retryUntilPass(async () => {
+        const terminal = await readTerminal()
+        expect(terminal.cols).toBeLessThan(fallbackCols)
+        expect(terminal.rows).toBe(await getTerminalRows(page))
+        expect(await readPtySize('LOADED')).toContain(`LMX_LOADED=${terminal.rows} ${terminal.cols}`)
+      })
+    }
+    finally {
+      releaseFont.resolve()
+    }
   })
 
   // Closing a terminal that is running something is the case the close guard

@@ -1,8 +1,9 @@
 import type { Accessor, ParentComponent } from 'solid-js'
+import type { WorkerTrustScope } from './AuthContext'
 import type { SettingQuakeOrientation } from '~/generated/contracts/user-settings'
 import type { SettingDescriptor, SettingValue } from '~/generated/proto/leapmux/v1/settings_pb'
 import type { BrowserPreferences, BrowserPrefValue, EnterKeyMode, TerminalRendererPreference } from '~/lib/browserPreferences'
-import type { SyncLocalKey } from '~/lib/browserStorage'
+import type { StorageAccount, SyncLocalKey } from '~/lib/browserStorage'
 import type { UserKeybindingOverride } from '~/lib/shortcuts/types'
 import type { TerminalThemeValue, ThemeValue } from '~/styles/themes'
 import { batch, createEffect, createSignal, onCleanup, onMount, useContext } from 'solid-js'
@@ -69,24 +70,9 @@ import { parseSettingJson } from '~/lib/settingJson'
 import { getTerminalRendererPreference } from '~/lib/terminal'
 import { applyTheme, DEFAULT_TERMINAL_THEME_VALUE, DEFAULT_THEME_VALUE, parseTerminalThemeValue, parseThemeValue } from '~/lib/themeStore'
 import { sanitizeName } from '~/lib/validate'
+import { useOptionalAuth } from './AuthContext'
 
 const log = createLogger('PreferencesContext')
-
-/**
- * A failed account write that also records whether it was still the newest
- * write for its key when it failed.
- *
- * A superseded failure must not roll the control back: the value it would
- * restore predates a write the user has since made.
- */
-class SupersededAwareError extends Error {
-  readonly newest: boolean
-  constructor(message: string, newest: boolean) {
-    super(message)
-    this.name = 'SupersededAwareError'
-    this.newest = newest
-  }
-}
 
 export type DiffViewPreference = 'unified' | 'split'
 export type TurnEndSoundPreference = 'none' | 'ding-dong'
@@ -265,15 +251,7 @@ export interface PreferencesState {
    */
   accountDescriptors: () => SettingDescriptor[]
 
-  /**
-   * Run `body` with every browser-preference write it makes applied to ONE
-   * consolidated document, stored once when it returns.
-   *
-   * For a caller that writes many preferences at once ("Reset all browser
-   * overrides"). Each write is otherwise a full read, parse, serialize and
-   * write of the whole document, and one `storage` event per field for the
-   * other tabs.
-   */
+  /** Apply a group of device preference edits in one storage transaction. */
   batchBrowserPrefWrites: (body: () => void) => void
 
   /**
@@ -307,6 +285,8 @@ export interface PreferencesState {
    * its own.
    */
   resetForSignOut: () => void
+  /** Clear the departing account’s settings before loading the next session. */
+  resetAccountSettings: () => void
 }
 
 const PreferencesContext = createStableContext<PreferencesState>('context/PreferencesContext')
@@ -341,7 +321,7 @@ function terminalFontSizeError(size: number): string | undefined {
 
   const scale = 10 ** SETTING_TERMINAL_FONT_SIZE_DECIMAL_PLACES
   if (Math.round(size * scale) / scale !== size)
-    return 'Use at most two decimal places.'
+    return `Use at most ${SETTING_TERMINAL_FONT_SIZE_DECIMAL_PLACES} decimal places.`
   return undefined
 }
 
@@ -437,25 +417,18 @@ interface AccountSetting<T> {
   /** The hub's stored value, or the built-in default until it answers. */
   account: Accessor<T>
   /**
-   * Write the account value, server-first: apply it at once so the control
-   * feels local, then let the hub's effective value replace it. REJECTS
-   * when the hub refuses, after restoring the pre-write value, so the row
-   * that made the write states the reason inline.
+   * Show the edit immediately and replace it with the hub's effective value.
+   * If the newest edit fails, restore the last confirmed value and reject.
    */
   setAccount: (value: T) => Promise<void>
   /** Whether the hub holds a stored value for this key. */
   customized: Accessor<boolean>
   /** Remove the stored value, returning this key to its built-in default. */
   reset: () => Promise<void>
-  /**
-   * Apply one server document onto the account signal, and report whether
-   * it was applied.
-   *
-   * A document the parse REFUSES leaves the signal at what it holds, so
-   * the caller must not then record the key as customized: the badge and
-   * the Reset button would sit over a value the row does not show.
-   */
-  applyServer: (raw: unknown) => boolean
+  /** Record a valid effective value from the hub. */
+  confirm: (raw: unknown, customized: boolean) => boolean
+  /** Display the last value and customization flag the hub confirmed. */
+  showConfirmed: () => void
   /**
    * Return the account signal to its built-in default, with no hub call.
    *
@@ -533,7 +506,32 @@ interface DualSettingOptions<T> extends AccountSettingOptions<T> {
   onBrowserWrite?: (resolved: T) => void
 }
 
+// A confirmed account can outlive this provider when the app remounts after
+// an error. Keep its in-flight mutations ordered across that remount.
+const accountWriteQueue = createKeyedQueue()
+const accountWrites = new Map<StorageAccount, Set<{
+  scope: WorkerTrustScope
+  settled: Promise<unknown>
+}>>()
+
 export const PreferencesProvider: ParentComponent = (props) => {
+  const auth = useOptionalAuth()
+  let accountEpoch = 0
+  onCleanup(() => {
+    accountEpoch++
+  })
+
+  function captureAccount() {
+    const epoch = accountEpoch
+    const scope = auth?.workerTrustScope()
+    return {
+      scope,
+      expectedUserId: scope?.userId ?? undefined,
+      current: () => epoch === accountEpoch && (scope === undefined
+        || (scope.userId !== null && !scope.signal.aborted && auth?.workerTrustScope() === scope)),
+    }
+  }
+
   /** Which account keys carry a stored value, by proto key. */
   const [accountCustomized, setAccountCustomized] = createSignal<Record<string, boolean>>({})
 
@@ -581,16 +579,13 @@ export const PreferencesProvider: ParentComponent = (props) => {
   }
 
   /**
-   * Follow the device-tier writes another tab made under `stored`.
-   *
-   * `stored` holds keys AS STORED, so the match carries the account: another
-   * account's document changing next door says nothing about this one. A null
-   * set is a whole-store change, which every entry has to answer for.
+   * Copy committed storage changes into the device tier. Stored keys carry
+   * the account, and a null set asks every entry to reread its value.
    */
-  const syncFromOtherTabs = (stored: ReadonlySet<string> | null) => {
+  const syncBrowserTier = (stored: ReadonlySet<string> | null) => {
     // No account, no document to read: every account-scoped read throws, and
     // nothing another tab wrote can belong to a page that has no identity.
-    if (!hasStorageAccount())
+    if (!hasStorageAccount() || (auth !== undefined && auth.workerTrustScope().userId === null))
       return
     const prefs = loadBrowserPrefs()
     batch(() => {
@@ -751,194 +746,169 @@ export const PreferencesProvider: ParentComponent = (props) => {
    */
   const [accountDescriptors, setAccountDescriptors] = createSignal<SettingDescriptor[]>([])
 
-  /**
-   * The newest write issued per key.
-   *
-   * Every response applies the server's effective value onto the signal, so
-   * two writes to one key that complete out of order would leave the OLDER
-   * value on screen — two fast clicks on a toggle, and it snaps back. The
-   * sequence is per key, not global: writes to different keys are
-   * independent and must not cancel each other. Same guard the stores use
-   * for `load`; the write path simply never had one.
-   *
-   * EVERY applier passes through it, the list reply included. A write is
-   * not the only thing that can carry a stale value: `reload` reads every
-   * key at once, so a list reply that lands after a faster write reply
-   * would restore the pre-write value for the key the user just changed.
-   */
-  const writeSeq = createKeyedSeq()
-
-  /**
-   * The write REQUESTS in flight per key, so the next one for a key is
-   * issued only after the previous one settles.
-   *
-   * The sequence above decides which ANSWER is applied. It cannot decide
-   * which REQUEST the hub commits first, and `mutateUserPrefs` merges the
-   * partial under a row lock, so the request that commits LAST is the one
-   * the hub keeps. Two fast clicks on "+" in a font stack could leave the
-   * hub holding the one-font document while the screen showed two.
-   */
-  const writeQueue = createKeyedQueue()
-
-  /**
-   * The newest LOAD, which is a separate rule from the write sequence.
-   *
-   * Two reloads with no write between them carry identical per-key write
-   * stamps, so those stamps cannot separate them and both replies apply in
-   * arrival order. This counter is unkeyed: a load reads the whole account
-   * at once, so there is one subject to be newest for.
-   */
+  const issuedWrites = createKeyedSeq()
+  const acceptedWrites = createKeyedSeq()
   const loadSeq = createKeyedSeq()
+  const pendingWrites = new Map<string, number>()
+  const standaloneWriteQueue = createKeyedQueue()
 
-  /**
-   * Read every account key from the hub and apply the values the caller has
-   * not written since the read was issued.
-   *
-   * The reply is stamped against the per-key write sequence taken BEFORE the
-   * request: a key whose sequence moved while the list was in flight has a
-   * newer answer already on screen, so this reply is stale for that key
-   * alone. The other keys still apply, because the list is the only source
-   * for a key the user never touched.
-   */
   const reload = async () => {
-    const mySeq = loadSeq.next()
-    const issuedAt = writeSeq.snapshot()
+    const account = captureAccount()
+    if (!account.current())
+      return
+    const load = loadSeq.next()
+    const isCurrentLoad = () => account.current() && loadSeq.isNewest(undefined, load)
+    const storageAccount = account.scope?.storageAccount
+    if (storageAccount != null) {
+      // A previous session for this account may have a request at the hub.
+      // Read after those requests settle so the new session sees their effects.
+      const retired = [
+        ...(accountWrites.get(storageAccount) ?? []),
+      ]
+        .filter(write => write.scope !== account.scope)
+        .map(write => write.settled)
+      if (retired.length > 0)
+        await Promise.allSettled(retired)
+      if (!isCurrentLoad())
+        return
+    }
+
+    const issuedAt = issuedWrites.snapshot()
+    const acceptedAt = acceptedWrites.snapshot()
     let resp
     try {
-      resp = await userClient.listUserSettings({})
+      resp = await userClient.listUserSettings(account.expectedUserId === undefined
+        ? {}
+        : { expectedUserId: account.expectedUserId })
     }
     catch (err) {
-      // RECORD, then rethrow. The failure has to be recorded HERE, in the
-      // function that owns the invariant, so `accountLoadError` is true for
-      // every caller of the exported `reload` — not only for the one call
-      // site that remembers to catch it. Only while this load is still the
-      // newest, though: a later load that already succeeded cleared the
-      // record, and nothing on the page clears it a second time.
-      if (loadSeq.isNewest(undefined, mySeq))
-        setAccountLoadError(formatErrorMessage(err, 'Failed to load account settings'))
+      if (!isCurrentLoad())
+        return
+      setAccountLoadError(formatErrorMessage(err, 'Failed to load account settings'))
       throw err
     }
-    if (!loadSeq.isNewest(undefined, mySeq))
+    if (!isCurrentLoad())
       return
-    // ONE update, not one per key. A reply carries every account key, so an
-    // un-batched apply flushed the effect queue 15+ times and every consumer of
-    // a resolved preference re-ran that often, each time over a partly-updated
-    // set. `batch` defers only the flush: it keeps the write order, and a
-    // functional updater still sees the accumulated value.
     batch(() => {
       setAccountLoadError(null)
-      // The SCHEMA, kept beside the values it describes. The settings
-      // registry joins its presentation onto these descriptors instead of
-      // restating each key's category, control kind, enum values and bounds,
-      // so discarding them here left the dialog with nothing to render an
-      // account row from.
       setAccountDescriptors(resp.descriptors)
       for (const value of resp.values) {
-        if (!writeSeq.isNewest(value.key, issuedAt.get(value.key) ?? 0))
-          continue
-        // applyAccountValue records the customized flag for the key it
-        // applies, so a skipped key keeps the flag its own newer reply set.
-        applyAccountValue(value.key, value)
+        if (issuedWrites.isNewest(value.key, issuedAt.get(value.key) ?? 0)
+          && acceptedWrites.isNewest(value.key, acceptedAt.get(value.key) ?? 0)) {
+          confirmAccountValue(value.key, value, !pendingWrites.has(value.key))
+        }
       }
     })
   }
 
-  /**
-   * Server-first per-key write. On success the server's effective value
-   * (the source of truth after validation and defaults) replaces the
-   * optimistic one.
-   *
-   * REJECTS on failure. The row that made the write is the one place the
-   * user is looking, and `SettingRow` already renders a rejected `set`
-   * inline; swallowing the rejection left the control reverting with no
-   * stated reason and only a toast that had already gone.
-   */
-  const updateUserSetting = async (key: string, partial: unknown): Promise<void> => {
-    // Both the document and the sequence are fixed at ISSUE time, before
-    // the request waits its turn: the sequence so it matches the order the
-    // user clicked in, and the JSON so the queued request sends what the
-    // caller asked for rather than whatever `partial` holds by then.
-    const partialJson = JSON.stringify(partial)
-    const seq = writeSeq.next(key)
-    try {
-      const resp = await writeQueue.run(key, () => userClient.updateUserSetting({ key, partialJson }))
-      // A superseded response is still a SUCCESS — it just no longer
-      // describes what the user last asked for, so it must not be applied.
-      if (resp.value && writeSeq.isNewest(key, seq))
-        applyAccountValue(key, resp.value)
-    }
-    catch (err) {
-      // LOG, never toast. The rejection travels to the row that made the
-      // write and `SettingRow` renders it under the control, so a toast put
-      // the same text on screen twice — and it fired before the superseded
-      // flag was even computed, so a superseded write that this path and
-      // `writeAccount` both go out of their way to suppress toasted anyway.
-      log.warn('account setting write failed', { key }, err)
-      throw new SupersededAwareError(formatErrorMessage(err, 'Failed to save setting'), writeSeq.isNewest(key, seq))
-    }
-  }
-
-  const resetUserSetting = async (key: string): Promise<void> => {
-    const seq = writeSeq.next(key)
-    try {
-      const resp = await writeQueue.run(key, () => userClient.resetUserSetting({ key }))
-      if (resp.value && writeSeq.isNewest(key, seq))
-        applyAccountValue(key, resp.value)
-    }
-    catch (err) {
-      log.warn('account setting reset failed', { key }, err)
-      throw new SupersededAwareError(formatErrorMessage(err, 'Failed to reset setting'), writeSeq.isNewest(key, seq))
-    }
-  }
-
-  /**
-   * One account write: apply the value optimistically (the control should
-   * feel local), hand it to the server, and restore the pre-write value if
-   * the server refuses. The rejection travels on so the row can state it.
-   */
-  function writeAccount<T>(
+  function mutateAccountSetting(
     key: string,
-    value: T,
-    read: () => T,
-    write: (v: T) => void,
+    request: (identity: { expectedUserId?: string }) => Promise<{ value?: SettingValue | undefined }>,
+    failureMessage: string,
+    showOptimistic?: () => void,
   ): Promise<void> {
-    const prev = read()
-    write(value)
-    return updateUserSetting(key, value).catch((err: unknown) => {
-      // Roll back only while this write is still the newest for its key.
-      // `prev` was captured before this write; a newer write has since
-      // replaced it, and restoring `prev` would revert the user's LATER
-      // selection out from under its own in-flight request.
-      if (!(err instanceof SupersededAwareError) || err.newest)
-        write(prev)
-      throw err
+    const account = captureAccount()
+    if (!account.current())
+      return Promise.resolve()
+    const seq = issuedWrites.next(key)
+    const storageAccount = account.scope?.storageAccount
+    pendingWrites.set(key, seq)
+    showOptimistic?.()
+    const queue = storageAccount == null
+      ? standaloneWriteQueue
+      : accountWriteQueue
+    const write = queue.run(JSON.stringify([storageAccount, key]), async () => {
+      // The request may have waited behind an old session's write.
+      if (!account.current())
+        return
+      try {
+        const { value } = await request(account.expectedUserId === undefined
+          ? {}
+          : { expectedUserId: account.expectedUserId })
+        if (!account.current())
+          return
+        // Even a response superseded on screen is the state to restore if
+        // the newer request fails. Record it before dispatching that request.
+        acceptedWrites.next(key)
+        if (value !== undefined)
+          confirmAccountValue(key, value, issuedWrites.isNewest(key, seq))
+      }
+      catch (err) {
+        if (!account.current())
+          return
+        if (issuedWrites.isNewest(key, seq))
+          showConfirmedAccountValue(key)
+        log.warn(failureMessage, { key }, err)
+        throw new Error(formatErrorMessage(err, failureMessage), { cause: err })
+      }
+      finally {
+        if (account.current() && pendingWrites.get(key) === seq)
+          pendingWrites.delete(key)
+      }
     })
+    if (account.scope !== undefined && storageAccount != null) {
+      const writes = accountWrites.get(storageAccount) ?? new Set()
+      const entry = { scope: account.scope, settled: write }
+      writes.add(entry)
+      accountWrites.set(storageAccount, writes)
+      const release = () => {
+        writes.delete(entry)
+        if (writes.size === 0)
+          accountWrites.delete(storageAccount)
+      }
+      void write.then(release, release)
+    }
+    return write
   }
+
+  const updateUserSetting = async (key: string, partial: unknown, showOptimistic?: () => void): Promise<void> => {
+    const partialJson = JSON.stringify(partial)
+    return mutateAccountSetting(
+      key,
+      identity => userClient.updateUserSetting({ key, partialJson, ...identity }),
+      'Failed to save setting',
+      showOptimistic,
+    )
+  }
+
+  const resetUserSetting = (key: string): Promise<void> => mutateAccountSetting(
+    key,
+    identity => userClient.resetUserSetting({ key, ...identity }),
+    'Failed to reset setting',
+  )
 
   function createAccountSetting<T>(opts: AccountSettingOptions<T>): AccountSetting<T> {
     const [account, setSignal] = createSignal<T>(opts.fallback)
     // The functional form, so a value that is itself callable would be
     // stored rather than invoked as an updater.
     const write = (value: T) => setSignal(() => value)
+    let confirmed = { value: opts.fallback, customized: false }
     return {
       protoKey: opts.protoKey,
       account,
       setAccount: (value: T) => {
         const error = opts.validationError?.(value)
         return error === undefined
-          ? writeAccount(opts.protoKey, value, account, write)
+          ? updateUserSetting(opts.protoKey, value, () => write(value))
           : Promise.reject(new Error(error))
       },
       customized: () => accountCustomized()[opts.protoKey] === true,
       reset: () => resetUserSetting(opts.protoKey),
-      applyServer: (raw: unknown) => {
+      confirm: (raw, customized) => {
         const parsed = opts.parse(raw)
         if (parsed === undefined)
           return false
-        write(parsed)
+        confirmed = { value: parsed, customized }
         return true
       },
-      clear: () => write(opts.fallback),
+      showConfirmed: () => batch(() => {
+        write(confirmed.value)
+        setAccountCustomized(prev => ({ ...prev, [opts.protoKey]: confirmed.customized }))
+      }),
+      clear: () => {
+        confirmed = { value: opts.fallback, customized: false }
+        write(confirmed.value)
+      },
     }
   }
 
@@ -1175,32 +1145,24 @@ export const PreferencesProvider: ParentComponent = (props) => {
     ].map(setting => [setting.protoKey, setting] as const),
   )
 
-  /**
-   * Apply one SettingValue's effective JSON onto its account signal.
-   *
-   * A key that no setting declares is reported, never dropped in silence:
-   * the hub declares the account keys, so an unlisted one means this file
-   * fell behind `usersettings/keys.go`, and the row would otherwise show a
-   * "Customized" badge over a value no signal holds.
-   *
-   * Declared as a function, not a const, so that hoisting resolves a loop:
-   * the write path above calls this, and the settings that this reads are
-   * themselves built on that write path.
-   */
-  function applyAccountValue(key: string, value: SettingValue) {
+  function showConfirmedAccountValue(key: string): void {
+    settingsByProtoKey.get(key)?.showConfirmed()
+  }
+
+  /** Record the hub value and publish it when the display has no newer edit. */
+  function confirmAccountValue(key: string, value: SettingValue, publish: boolean) {
     const setting = settingsByProtoKey.get(key)
     if (!setting) {
       log.warn('account setting has no local signal; ignoring', { key })
       return
     }
-    // The flag follows the APPLY. A document the parse refuses leaves the
-    // signal alone, so recording the key as customized would put a badge
-    // and a Reset button over a stored value that no row is showing.
-    if (!setting.applyServer(parseSettingJson(value.effectiveJson))) {
+    // Update the customization flag only when the value passes validation.
+    if (!setting.confirm(parseSettingJson(value.effectiveJson), value.customized)) {
       log.warn('account setting value refused by the local parse; leaving the customized flag alone', { key })
       return
     }
-    setAccountCustomized(prev => ({ ...prev, [key]: value.customized }))
+    if (publish)
+      setting.showConfirmed()
   }
 
   // --- Resolved values (browser override → account default → hardcoded) ---
@@ -1223,40 +1185,24 @@ export const PreferencesProvider: ParentComponent = (props) => {
     return buildFontFamily(tier.fonts)
   }
 
-  /**
-   * Return every tier to its built-in default. See `resetForSignOut`.
-   *
-   * Both tiers, because both hold the departing account's values: the device
-   * tier from its stored document, the account tier from its hub reply. The
-   * account half calls `clear` rather than `reset` -- there is no session left
-   * to ask the hub to remove anything.
-   *
-   * THE ACCOUNT TIER GOES FIRST. A device entry's applier paints
-   * `browser() ?? account()`, so applying while the account tier still holds the
-   * departing values would paint those values -- corrected on the next flush by
-   * `PreferencesApplier`, but a repaint to the wrong palette and back all the
-   * same.
-   */
-  const resetForSignOut = () => {
-    // Batched, so the intermediate state the paragraph above describes never
-    // reaches a consumer at all: the account tier and the device tier land as
-    // one update, and there is no flush in between to paint the wrong palette.
+  const resetAccountSettings = () => {
+    accountEpoch++
+    pendingWrites.clear()
     batch(() => {
       for (const setting of settingsByProtoKey.values())
         setting.clear()
       setAccountCustomized({})
-      for (const entry of deviceTier) {
-        entry.seed(null)
-        entry.apply?.()
-      }
+      setAccountLoadError(null)
     })
   }
-  // `accountLoadError` and `accountDescriptors` deliberately survive. Neither
-  // is a VALUE of the account that left: the error is the record of the load
-  // that failed, which the preferences dialog renders and retries, and the
-  // descriptors are the hub's schema, which does not change with the identity.
-  // The mount load of a page nobody is signed in to answers Unauthenticated,
-  // and clearing its record here would erase the one thing that reports it.
+
+  const resetForSignOut = () => batch(() => {
+    resetAccountSettings()
+    for (const entry of deviceTier) {
+      entry.seed(null)
+      entry.apply?.()
+    }
+  })
 
   // Seed from the account in force, and re-seed each time it moves.
   //
@@ -1282,58 +1228,18 @@ export const PreferencesProvider: ParentComponent = (props) => {
     setDebugEnabled(dualSettings.debugLogging.resolved())
   })
 
-  // Follow a device-tier write made in another tab.
-  //
-  // `onStorageChanged` rather than a `storage` listener: the document lives in
-  // IndexedDB now, which raises no event of its own, so `~/lib/browserStorage`
-  // carries committed changes over a BroadcastChannel and reports them here as
-  // the set of keys that moved.
-  //
-  // The notification says only WHICH keys changed; the value is read back
-  // through `loadBrowserPrefs`, so the reader takes it from the same mirror
-  // every other read here does. The transport already updated that mirror with
-  // the committed value before it called, so the read is not a second trip.
-  //
-  // It matches the key AS STORED, which carries the account: another account's
-  // document changing in another tab says nothing about this one. Before an
-  // identity resolves `storedKeyFor` answers null, which matches no key -- the
-  // right answer, and the reason it does not throw here.
-  //
-  // A null set is a whole-store change next door -- a clear, or a database the
-  // scaffold had to rebuild -- and it identifies no key, so every entry answers
-  // for it. Dropping it left the signals showing values whose document was
-  // gone, and the next write in this tab merged onto an empty one and silently
-  // discarded them.
+  // The storage gateway reconciles the mirror before notifying subscribers.
+  // This covers peer writes and local commits that incorporated newer fields.
   onMount(() => {
-    onCleanup(onStorageChanged(syncFromOtherTabs))
+    onCleanup(onStorageChanged(syncBrowserTier))
   })
 
-  onMount(() => {
-    reload().catch((err) => {
-      // The provider mounts before the session is guaranteed, so a failed
-      // load here is ORDINARY: it keeps the defaults and the next reload()
-      // converges. Debug level, not warn — an expected outcome on the mount
-      // path must not write to the console on every unauthenticated page
-      // view.
-      //
-      // `reload` already recorded it in `accountLoadError`, and the record is
-      // what the dialog reads: the store there reads this already-fetched
-      // reply rather than asking again, so it never sees an error of its
-      // own. Every account setting keeps its built-in default until a load
-      // succeeds, and `accountDescriptors` stays empty, so the dialog builds
-      // no account ROW either and says why where the rows would have been.
-      //
-      // This is the only load this provider issues on its own. Two callers
-      // ask again, and each owns a different failure:
-      // `usePreferencesForIdentity` seeds the device tier and reloads the
-      // account tier for every resolved identity, which covers both the
-      // ordinary page load and the user who signs in through the form after
-      // this attempt answered Unauthenticated; `PreferencesDialog` retries on
-      // open, which covers a failure with no identity change behind it (an
-      // unreachable hub, a timeout, a 500).
-      log.debug('account settings load failed; using defaults until the next reload', err)
+  // Standalone consumers have no identity trigger. The app waits for auth.
+  if (auth === undefined) {
+    onMount(() => {
+      reload().catch(err => log.debug('account settings load failed', err))
     })
-  })
+  }
 
   return (
     <PreferencesContext.Provider value={{
@@ -1396,6 +1302,7 @@ export const PreferencesProvider: ParentComponent = (props) => {
       resetUserSetting,
       reload,
       resetForSignOut,
+      resetAccountSettings,
       batchBrowserPrefWrites,
     }}
     >

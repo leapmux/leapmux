@@ -23,6 +23,7 @@ import {
   onStorageChanged,
   PREFIX_EDITOR_DRAFT,
   PREFIX_FILES_SHOW_HIDDEN,
+  prepareStorageAccount,
   readKeyPinState,
   resetBrowserStorageForTests,
   resetStorageAccountForTests,
@@ -34,7 +35,7 @@ import {
   TEST_HUB,
   updateKeyPinState,
 } from '~/lib/browserStorage'
-import { enqueueKvPut, kvInstanceIdForTests, peekKvPending, readKvRow, readTrustRowForTests, writeTrustRowForTests } from '~/lib/browserStorageDb'
+import { enqueueKvPut, kvInstanceIdForTests, peekKvPending, readKvRow, readTrustRowForTests, updateKvTransaction, writeTrustRowForTests } from '~/lib/browserStorageDb'
 import { IDB_NATIVE_SCHEMA_VERSION, IDB_TRUST_DATABASE_NAME } from '~/lib/idb'
 import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/crdtBridge'
 import { seedKeyPin, testKeyPinHex } from '~/test-support/keyPins'
@@ -781,6 +782,76 @@ describe('cross-tab changes', () => {
     stop()
 
     expect(heard).toEqual([])
+  })
+
+  it('reconciles a deletion that arrives after the next account snapshot was read', async () => {
+    const stored = accountStorageKey(OTHER, KEY_BROWSER_PREFS)
+    await updateKvTransaction(tx => tx.put({
+      k: stored,
+      v: { terminalFontSize: 16.75 },
+      e: Date.now() + 365 * 24 * 60 * 60_000,
+    }))
+    const prepared = await prepareStorageAccount(OTHER)
+    await updateKvTransaction(tx => tx.delete(stored))
+    await announce([
+      { k: stored, invalidate: true },
+    ])
+
+    expect(prepared.commit()).toBe(true)
+    setStorageAccount(OTHER)
+    await until('the current preferences row', () => localStorageGet(KEY_BROWSER_PREFS) === undefined)
+  })
+
+  it('preserves a preference when a peer reread fails and clears it after a confirmed deletion', async () => {
+    const key = storedKeyFor(KEY_BROWSER_PREFS)!
+    localStorageSet(KEY_BROWSER_PREFS, { terminalFontSize: 16.75 })
+    await flushStorageWrites()
+    const get = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementationOnce(() => {
+      throw new DOMException('Could not read preferences', 'UnknownError')
+    })
+    try {
+      await announce([
+        { k: key, invalidate: true },
+      ])
+      await until('the attempted preference reread', () => get.mock.calls.length > 0)
+      // The read error is delivered to the mirror before the next IndexedDB
+      // request completes. The existing value must survive that attempt.
+      expect(await readKvRow(key)).toBeDefined()
+      expect(localStorageGet(KEY_BROWSER_PREFS)).toEqual({ terminalFontSize: 16.75 })
+    }
+    finally {
+      get.mockRestore()
+    }
+
+    await updateKvTransaction(tx => tx.delete(key))
+    await announce([
+      { k: key, invalidate: true },
+    ])
+    await until('the committed deletion', () => localStorageGet(KEY_BROWSER_PREFS) === undefined)
+  })
+
+  it('settles preference writes and notifies peers when a local listener throws', async () => {
+    setStorageAccountForTests('preference-listener')
+    const key = storedKeyFor(KEY_BROWSER_PREFS)!
+    const fail = onStorageChanged((keys) => {
+      if (keys?.has(key))
+        throw new Error('Preference listener failed')
+    })
+    const heard = recordHeard(key)
+    const published = recordPublished()
+    try {
+      const preference = localStorageSet(KEY_BROWSER_PREFS, { terminalFontSize: 16.75 })
+      const independent = localStorageSet(SYNC_KEY, 'also committed')
+      await expect(Promise.all([preference.durable, independent.durable])).resolves.toEqual([true, true])
+      await published.drain()
+      expect(heard.heard).toContainEqual(new Set([key]))
+      expect(published.seen.flatMap(event => event.changes ?? [])).toContainEqual({ k: key, invalidate: true })
+    }
+    finally {
+      published.stop()
+      heard.stop()
+      fail()
+    }
   })
 
   it('ignores a change identifying an unmirrored or unregistered key', async () => {

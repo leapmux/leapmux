@@ -20,7 +20,7 @@ import { DEFAULT_THEME_ID, MATCH_UI, resolveThemeSelection, resolveVariant, them
 import { scrollbarWidthPx } from '~/styles/tokens'
 import { loadBrowserPrefs } from './browserPreferences'
 import { copyTextToClipboard } from './clipboard'
-import { FONT_LOAD_MAX_RETRIES, fontLoadRetryDelayMs, fontVariantSpecs, tryLoadFontVariant } from './fontFaces'
+import { FONT_LOAD_MAX_RETRIES, fontLoadRetryDelayMs, fontVariantAvailable, fontVariantSpecs, tryLoadFontVariant } from './fontFaces'
 import { DEFAULT_MONO_FONT_FAMILY } from './fontStack'
 import { createLogger } from './logger'
 import { sleep } from './sleep'
@@ -29,6 +29,31 @@ import { DEFAULT_TERMINAL_THEME_VALUE, DEFAULT_THEME_VALUE, parseTerminalThemeVa
 import { activateUntrustedLink } from './untrustedLinks'
 
 const log = createLogger('terminal')
+// A token distinguishes successive loads even when the user returns to an earlier family.
+const fontLoadTokens = new WeakMap<Terminal, object>()
+// xterm's DOM and canvas measurement strategies both measure this glyph.
+const MEASUREMENT_GLYPH = 'W'
+const pendingFontMeasurements = new WeakSet<Terminal>()
+const geometryListeners = new WeakMap<Terminal, () => void>()
+
+/** Subscribe the container that currently owns the terminal's layout. */
+export function onTerminalGeometryChange(terminal: Terminal, listener: () => void): () => void {
+  geometryListeners.set(terminal, listener)
+  return () => {
+    if (geometryListeners.get(terminal) === listener)
+      geometryListeners.delete(terminal)
+  }
+}
+
+/** Remeasure after a late font load, when the owning container is visible. */
+export function refreshTerminalFontMetrics(terminal: Terminal): void {
+  if (!pendingFontMeasurements.delete(terminal))
+    return
+  terminal.refreshFontMetrics()
+  // The grid can stay the same size even when the glyph spacing changes.
+  terminal.refresh(0, terminal.rows - 1)
+}
+
 // TextEncoder construction is not free, so one stateless instance serves
 // every call site in this module. (Same pattern as ~/lib/crdt/hlc.)
 const utf8Encoder = new TextEncoder()
@@ -94,10 +119,9 @@ export interface TerminalInstance {
    */
   transparentBackground: boolean
   /**
-   * Resolves once every (weight, style) variant of the current font
-   * has loaded. The WebGL renderer is only ever attached after this settles,
-   * so its glyph atlas is always rasterized with the real font -- never a
-   * fallback glyph. `refreshTerminalFont` replaces it when the family or size changes.
+   * Resolves after the initial font variant loads settle. The WebGL pool
+   * waits for this promise. A failed variant can still use a fallback until a
+   * retry succeeds. DOM-only terminals load only the regular face.
    */
   fontsReady: Promise<void>
   /**
@@ -532,20 +556,9 @@ export function createTerminalInstance(
   const preference = getTerminalRendererPreference(prefs)
   const webglAllowed = resolveTerminalRendererPreference(preference) === 'webgl'
 
-  // Web fonts (e.g. Hack NF) are declared with font-display: swap and load
-  // asynchronously. The WebGL renderer rasterizes glyphs into a texture atlas
-  // as cells paint, caching fallback-font glyphs for any (weight, style)
-  // variant that hasn't loaded yet. Kick off fetches for every variant now and
-  // expose the promise so the pool can hold WebGL attach until the real font
-  // is ready — the atlas is then always built from the loaded font.
-  //
-  // Only terminals that may receive a WebGL context need this gate: the DOM
-  // renderer has no atlas and paints via CSS font-family, so a WebGL-ineligible
-  // terminal would fetch four variants (and arm their cold-start retry timers)
-  // whose readiness `fontsReady` nobody ever awaits. Skip the fan-out for them.
-  const fontsReady = webglAllowed
-    ? loadTerminalFonts(terminal, fontFamily, fontSize)
-    : Promise.resolve()
+  // Both renderers use the regular face to measure cells. Only WebGL
+  // rasterizes every variant into an atlas that must wait for those loads.
+  const fontsReady = loadTerminalFonts(terminal, fontFamily, fontSize, { webgl: webglAllowed })
 
   // Auto-copy the selection so users don't have to press Cmd/Ctrl+C
   // (mirrors iTerm2's "Copy on Select" behavior). Empty selections
@@ -574,6 +587,9 @@ export function createTerminalInstance(
       confirmLink = confirm
     },
     dispose() {
+      fontLoadTokens.delete(terminal)
+      pendingFontMeasurements.delete(terminal)
+      geometryListeners.delete(terminal)
       terminal.dispose()
     },
   }
@@ -601,27 +617,20 @@ export function attachWebgl(instance: TerminalInstance, onContextLoss: () => voi
     const addon = new WebglAddon()
     instance.terminal.loadAddon(addon)
     addon.onContextLoss(() => {
+      if (instance.webglAddon !== addon)
+        return
       log.warn('terminal_renderer_webgl_context_lost')
-      // Drop our reference before disposing so a re-entrant detach is a no-op,
-      // then notify the pool so it can re-attach if the terminal is still on
-      // screen and within budget.
-      if (instance.webglAddon === addon)
-        delete instance.webglAddon
-      try {
-        addon.dispose()
-      }
-      catch {
-        // Already torn down by the context loss itself.
-      }
+      detachWebgl(instance)
       onContextLoss()
     })
     instance.webglAddon = addon
-    return true
   }
   catch (error) {
     log.warn('terminal_renderer', { renderer: 'canvas', reason: 'webgl_unavailable', error })
     return false
   }
+  geometryListeners.get(instance.terminal)?.()
+  return true
 }
 
 /**
@@ -639,84 +648,81 @@ export function detachWebgl(instance: TerminalInstance): void {
   catch {
     // Terminal (and its addons) may already have been disposed.
   }
+  geometryListeners.get(instance.terminal)?.()
 }
 
 /**
- * Fetch every (weight, style) variant xterm rasterizes into its glyph atlas
- * and keep `terminal`'s atlas honest across cold-start fetch failures.
- *
- * The returned promise (assigned to `fontsReady`) resolves as soon as the
- * FIRST attempt settles -- success or failure -- so the pool's WebGL attach is
- * never blocked on a slow or failing fetch. Kicking off explicit fetches is
- * more reliable than waiting on `document.fonts.ready`: that promise only
- * awaits loads already in flight, and at construction the renderer may not have
- * referenced the font yet, so `.ready` can resolve before any fetch starts.
- *
- * If a variant fails on the first attempt (a matched @font-face rejected), it
- * is retried in the background with backoff; once it finally loads, the glyph
- * atlas is cleared so a WebGL renderer that cached fallback glyphs re-paints
- * with the real font. Without this, a terminal that attached WebGL during the
- * outage would show fallback glyphs until the next font-family change or a
- * reload. `clearTextureAtlas()` is a no-op on the DOM renderer, so the retry
- * clear is harmless for terminals without a WebGL context.
+ * Start the face loads that this renderer needs. The first attempts settle
+ * before the WebGL pool attaches. Failures retry in the background.
  */
-export function loadTerminalFonts(terminal: Terminal, fontFamily: string, fontSize: number): Promise<void> {
+export function loadTerminalFonts(
+  terminal: Terminal,
+  fontFamily: string,
+  fontSize: number,
+  options: { webgl: boolean, familyChanged?: boolean } = { webgl: true },
+): Promise<void> {
+  const token = {}
+  fontLoadTokens.set(terminal, token)
+  pendingFontMeasurements.delete(terminal)
   if (typeof document === 'undefined' || !document.fonts?.load)
     return Promise.resolve()
-  // xterm rasterizes a separate glyph for each (weight, style) combination, so
-  // this fetches all four variants -- not just the regular face that the
-  // renderer happens to paint first.
-  const specs = fontVariantSpecs(fontFamily, `${fontSize}px`)
-  return Promise.all(specs.map(tryLoadFontVariant)).then((settled) => {
+  const isCurrent = () => fontLoadTokens.get(terminal) === token
+  const [regular, ...variants] = fontVariantSpecs(fontFamily, `${fontSize}px`)
+  const needsMeasurement = !fontVariantAvailable(regular, MEASUREMENT_GLYPH)
+  const load = async (spec: string) => {
+    const loaded = await (spec === regular
+      ? tryLoadFontVariant(spec, MEASUREMENT_GLYPH)
+      : tryLoadFontVariant(spec))
+    if (loaded && spec === regular && needsMeasurement && isCurrent()) {
+      pendingFontMeasurements.add(terminal)
+      geometryListeners.get(terminal)?.()
+    }
+    return loaded
+  }
+  const specs = options.webgl
+    ? [regular, ...variants]
+    : needsMeasurement
+      ? [regular]
+      : []
+  if (specs.length === 0)
+    return Promise.resolve()
+
+  return Promise.all(specs.map(load)).then((settled) => {
+    if (!isCurrent())
+      return
+    if (options.webgl && options.familyChanged)
+      scheduleAtlasClear(terminal, isCurrent)
     const failed = specs.filter((_, i) => !settled[i])
-    if (failed.length > 0)
-      void retryFontVariants(terminal, failed)
+    if (failed.length > 0) {
+      void retryFontVariants(failed, isCurrent, load, () => {
+        if (options.webgl)
+          scheduleAtlasClear(terminal, isCurrent)
+      })
+    }
   })
 }
 
-/**
- * Retry the given font-variant specs with exponential backoff until they load
- * or the attempt budget is exhausted, clearing `terminal`'s atlas whenever a
- * batch makes progress so an attached WebGL renderer drops its cached fallback
- * glyphs.
- */
-async function retryFontVariants(terminal: Terminal, specs: string[]): Promise<void> {
+async function retryFontVariants(
+  specs: string[],
+  isCurrent: () => boolean,
+  load: (spec: string) => Promise<boolean>,
+  onProgress: () => void,
+): Promise<void> {
   let pending = specs
   for (let attempt = 0; attempt < FONT_LOAD_MAX_RETRIES && pending.length > 0; attempt++) {
     await sleep(fontLoadRetryDelayMs(attempt))
-    // The document (and its FontFaceSet) can go away mid-retry during teardown;
-    // stop rather than throw into this floating promise.
-    if (typeof document === 'undefined' || !document.fonts?.load)
+    if (!isCurrent() || typeof document === 'undefined' || !document.fonts?.load)
       return
-    const settled = await Promise.all(pending.map(tryLoadFontVariant))
-    if (settled.some(Boolean))
-      scheduleAtlasClear(terminal)
+    const settled = await Promise.all(pending.map(load))
+    if (settled.some(Boolean) && isCurrent())
+      onProgress()
     pending = pending.filter((_, i) => !settled[i])
   }
 }
 
 /**
- * Update the family or size of a live terminal and replace `fontsReady` for the new variants.
- * When they load, clear the glyph atlas so an attached WebGL renderer rasterizes the new font.
- *
- * Re-arming `fontsReady` is what keeps the atlas correct across a swap: a
- * later (or in-flight) pool attach awaits the *current* `fontsReady`, so it
- * never builds the atlas from the outgoing font.
- *
- * Why a promise-based clear and not a `FontFaceSet` `loadingdone` listener:
- * when the first fetch attempt fails (e.g. Tauri's static-file server is
- * briefly unavailable on cold start) and the retry succeeds, faces
- * transition `error → loaded` and Chromium does not emit `loadingdone`.
- * `document.fonts.load(...)` resolves cleanly in that case.
- *
- * Two clear passes — once after our `load()` promises settle, once on the
- * next animation frame — cover the case where the renderer's first paint
- * rasterized fallback glyphs in the brief window between the load completing
- * and our `.then()` callback running. `clearTextureAtlas()` is a no-op on the
- * DOM renderer, so this is harmless for terminals without a WebGL context.
- *
- * Returns whether the family or size changed. Callers can skip refitting when preferences hydrate
- * to the same font or a cached terminal already uses it.
+ * Update the options on a live terminal. A family change starts new face
+ * loads. A size-only change reuses the faces and xterm measures it directly.
  */
 export function refreshTerminalFont(
   instance: TerminalInstance,
@@ -724,13 +730,17 @@ export function refreshTerminalFont(
   fontSize: number,
 ): boolean {
   const options = instance.terminal.options
-  if (options.fontFamily === fontFamily && options.fontSize === fontSize)
+  const familyChanged = options.fontFamily !== fontFamily
+  if (!familyChanged && options.fontSize === fontSize)
     return false
   options.fontFamily = fontFamily
   options.fontSize = fontSize
-  const ready = loadTerminalFonts(instance.terminal, fontFamily, fontSize)
-  instance.fontsReady = ready
-  void ready.then(() => scheduleAtlasClear(instance.terminal))
+  if (familyChanged) {
+    instance.fontsReady = loadTerminalFonts(instance.terminal, fontFamily, fontSize, {
+      webgl: instance.webglAllowed,
+      familyChanged: true,
+    })
+  }
   return true
 }
 
@@ -739,12 +749,18 @@ export function refreshTerminalFont(
  * second pass covers the window where the renderer's first paint rasterized
  * fallback glyphs between a font load completing and this callback running.
  * Shared by the font-swap path and the cold-start retry so both drop stale
- * fallback glyphs identically. A no-op on the DOM renderer (which has no atlas).
+ * fallback glyphs identically.
  */
-function scheduleAtlasClear(terminal: Terminal): void {
+function scheduleAtlasClear(terminal: Terminal, isCurrent: () => boolean): void {
+  if (!isCurrent())
+    return
   clearAtlas(terminal)
-  if (typeof requestAnimationFrame !== 'undefined')
-    requestAnimationFrame(() => clearAtlas(terminal))
+  if (typeof requestAnimationFrame !== 'undefined') {
+    requestAnimationFrame(() => {
+      if (isCurrent())
+        clearAtlas(terminal)
+    })
+  }
 }
 
 function clearAtlas(terminal: Terminal): void {

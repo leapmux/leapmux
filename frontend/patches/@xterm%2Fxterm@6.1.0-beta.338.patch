@@ -1,0 +1,48 @@
+diff --git a/lib/xterm.js b/lib/xterm.js
+index f16d72588250f7977715258ffa69b766dd466825..068b1be0b13733c4c71ce133d3e9e2187b96080a 100644
+--- a/lib/xterm.js
++++ b/lib/xterm.js
+@@ -2,1 +2,16 @@
++(() => {
++  const Terminal = typeof module === 'object' && typeof exports === 'object'
++    ? module.exports.Terminal
++    : globalThis.Terminal;
++  if (!Terminal) return;
++  // LeapMux: use the existing size-change event to update the renderer after a web font loads.
++  Object.defineProperty(Terminal.prototype, 'refreshFontMetrics', {
++    configurable: true,
++    writable: true,
++    value() {
++      this._core._charSizeService?.measure();
++    },
++  });
++})();
++
+ //# sourceMappingURL=xterm.js.map
+\ No newline at end of file
+diff --git a/lib/xterm.mjs b/lib/xterm.mjs
+index 2c2af2236b00f6d4af71facbf5d960f8278225aa..b682ae011baf5ad8e564f1eaed826631a96747de 100644
+--- a/lib/xterm.mjs
++++ b/lib/xterm.mjs
+@@ -27,1 +27,10 @@
++// LeapMux: use the existing size-change event to update the renderer after a web font loads.
++Object.defineProperty(Tn.prototype, 'refreshFontMetrics', {
++  configurable: true,
++  writable: true,
++  value() {
++    this._core._charSizeService?.measure();
++  },
++});
++
+ //# sourceMappingURL=xterm.mjs.map
+diff --git a/typings/xterm.d.ts b/typings/xterm.d.ts
+index c66a52e85ce563caa3e37f27cbddca9f1f2b4d3c..c9dc6ddf5238cd49a25c92dc9058649822726654 100644
+--- a/typings/xterm.d.ts
++++ b/typings/xterm.d.ts
+@@ -1419,1 +1419,6 @@ declare module '@xterm/xterm' {
+     clearTextureAtlas(): void;
++
++    /**
++     * Remeasure cells after the current font becomes available.
++     */
++    refreshFontMetrics(): void;

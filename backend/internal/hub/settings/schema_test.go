@@ -2,6 +2,7 @@ package settings_test
 
 import (
 	"encoding/json"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -135,6 +136,10 @@ func TestSchemaMatchesValueTypes(t *testing.T) {
 				}
 				if f.MinF != nil && f.MaxF != nil {
 					require.LessOrEqual(t, *f.MinF, *f.MaxF, "field %q: MinF exceeds MaxF", f.Name)
+				}
+				if f.StepF != nil {
+					require.Equal(t, settings.FieldFloat, f.Kind, "field %q: StepF requires a float field", f.Name)
+					require.True(t, *f.StepF > 0 && !math.IsInf(*f.StepF, 0), "field %q: StepF must be positive and finite", f.Name)
 				}
 				if f.Kind == settings.FieldEnum {
 					require.NotEmpty(t, f.EnumValues, "field %q: an enum needs values", f.Name)

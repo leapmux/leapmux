@@ -60,6 +60,7 @@ vi.mock('~/context/AuthContext', async () => {
     return Promise.resolve()
   })
   return {
+    useOptionalAuth: () => undefined,
     useAuth: () => ({
       user: () => ({
         ...account(),

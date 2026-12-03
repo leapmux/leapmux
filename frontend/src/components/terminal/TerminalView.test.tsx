@@ -1,18 +1,19 @@
 import type { TerminalInstance } from '~/lib/terminal'
 import type { TerminalTab } from '~/stores/tab.types'
 import { render, waitFor } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
+import { createSignal, untrack } from 'solid-js'
 import { createStore } from 'solid-js/store'
 import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkConfirm'
-import { PreferencesProvider } from '~/context/PreferencesContext'
+import { PreferencesProvider, usePreferences } from '~/context/PreferencesContext'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
-import { darkTerminalTheme, lightTerminalTheme } from '~/lib/terminal'
+import { attachWebgl, darkTerminalTheme, detachWebgl, lightTerminalTheme } from '~/lib/terminal'
 import { applyTheme, DEFAULT_THEME_VALUE } from '~/lib/themeStore'
 import { webglPool } from '~/lib/webglTerminalPool'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { compositionPreview } from '~/test-support/compositionPreview'
+import { createManualFrames } from '~/test-support/manualFrames'
 import { stubMatchMedia } from '~/test-support/matchMediaStub'
 
 const mockCreateTerminalInstance = vi.fn()
@@ -1344,8 +1345,145 @@ describe('TerminalView IME wiring', () => {
 // input commits on BLUR, so anything that takes the keyboard from it ends the
 // rename -- and this effect re-runs on any change to active / visible /
 // tileFocused, which a sidebar toggle or a closing tile produces at any moment.
+describe('TerminalView font resize and ownership', () => {
+  const tab = (id: string): TerminalTab => ({
+    id,
+    type: TabType.TERMINAL,
+    workspaceId: 'ws-1',
+    screen: new Uint8Array(),
+  })
+
+  it('refits after renderer changes without a host resize', () => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    const instance = makeMockTerminalInstance()
+    onTestFinished(() => {
+      detachWebgl(instance)
+      vi.unstubAllGlobals()
+    })
+    mockCreateTerminalInstance.mockReturnValue(instance)
+    vi.mocked(instance.fitAddon.fit).mockImplementation(() => {
+      Object.assign(instance.terminal, {
+        cols: instance.webglAddon ? 88 : 80,
+      })
+    })
+    const report = vi.fn()
+    render(() => (
+      <PreferencesProvider>
+        <TerminalView
+          isWorkerStreamOnline={() => true}
+          terminals={[
+            tab('renderer-fit'),
+          ]}
+          activeTerminalId="renderer-fit"
+          visible
+          tileFocused={false}
+          onInput={vi.fn()}
+          onResize={report}
+          onContentReady={vi.fn()}
+        />
+      </PreferencesProvider>
+    ))
+    frames.runFrames()
+    instance.webglAllowed = true
+    expect(attachWebgl(instance, () => {})).toBe(true)
+    frames.runFrames()
+
+    detachWebgl(instance)
+    frames.runFrames()
+
+    expect(report.mock.calls).toEqual([
+      ['renderer-fit', 88, 24],
+      ['renderer-fit', 80, 24],
+    ])
+  })
+
+  it('waits for the browser document to become visible before reporting a font resize', () => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    onTestFinished(() => {
+      visibility.mockRestore()
+      vi.unstubAllGlobals()
+    })
+    const instance = makeMockTerminalInstance()
+    mockCreateTerminalInstance.mockReturnValue(instance)
+    vi.mocked(instance.fitAddon.fit).mockImplementation(() => {
+      if (instance.terminal.options.fontSize === 19.25)
+        Object.assign(instance.terminal, { cols: 70, rows: 20 })
+    })
+    const report = vi.fn()
+    let changeSize: ((size: number) => void) | undefined
+    function View() {
+      changeSize = usePreferences().dual.terminalFontSize.setBrowser
+      return (
+        <TerminalView
+          isWorkerStreamOnline={() => true}
+          terminals={[
+            tab('document-visibility'),
+          ]}
+          activeTerminalId="document-visibility"
+          visible
+          tileFocused={false}
+          onInput={vi.fn()}
+          onResize={report}
+          onContentReady={vi.fn()}
+        />
+      )
+    }
+    render(() => <PreferencesProvider><View /></PreferencesProvider>)
+    frames.runFrames()
+    visibility.mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    if (!changeSize)
+      throw new Error('The terminal preference setter is not mounted.')
+    changeSize(19.25)
+    frames.runFrames()
+    expect(instance.terminal.options.fontSize).toBe(19.25)
+    expect(report).not.toHaveBeenCalled()
+
+    visibility.mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    frames.runFrames()
+
+    expect(report).toHaveBeenCalledExactlyOnceWith('document-visibility', 70, 20)
+  })
+
+  it('releases a detached terminal while another tab keeps the view mounted', async () => {
+    const removed = makeMockTerminalInstance()
+    const survivor = makeMockTerminalInstance()
+    mockCreateTerminalInstance.mockReturnValueOnce(removed).mockReturnValueOnce(survivor)
+    const [tabs, setTabs] = createSignal([
+      tab('peer-closed'),
+      tab('survivor'),
+    ])
+    render(() => (
+      <PreferencesProvider>
+        <TerminalView
+          isWorkerStreamOnline={() => true}
+          terminals={tabs()}
+          activeTerminalId="survivor"
+          visible
+          tileFocused={false}
+          onInput={vi.fn()}
+          onResize={vi.fn()}
+          onContentReady={vi.fn()}
+        />
+      </PreferencesProvider>
+    ))
+    expect(getTerminalInstance('peer-closed')).toBe(removed)
+    setTabs(current => [current[1]!])
+
+    await waitFor(() => expect(getTerminalInstance('peer-closed')).toBeUndefined())
+    expect(removed.dispose).toHaveBeenCalledOnce()
+    expect(getTerminalInstance('survivor')).toBe(survivor)
+  })
+})
+
 describe('TerminalView focus while a tab is being renamed', () => {
-  function renderWith(tabEditing: () => boolean) {
+  function renderWith(tabEditing: () => boolean, tileFocused = () => true) {
     const instance = makeMockTerminalInstance()
     mockCreateTerminalInstance.mockReturnValue(instance)
     const baseTab = {
@@ -1362,7 +1500,7 @@ describe('TerminalView focus while a tab is being renamed', () => {
           ]}
           activeTerminalId="focus-guard"
           visible
-          tileFocused
+          tileFocused={tileFocused()}
           tabEditing={tabEditing}
           onInput={vi.fn()}
           onResize={vi.fn()}
@@ -1378,13 +1516,37 @@ describe('TerminalView focus while a tab is being renamed', () => {
     await waitFor(() => expect(instance.terminal.focus).toHaveBeenCalled())
   })
 
-  it('leaves the keyboard alone while a rename is open', async () => {
-    const instance = renderWith(() => true)
-    // The FIT still runs -- the geometry has to stay right either way -- so
-    // waiting on it is what proves the frame happened and the focus was
-    // deliberately skipped, rather than the assertion racing an effect that
-    // never ran.
-    await waitFor(() => expect(instance.fitAddon.fit).toHaveBeenCalled())
+  it('leaves the keyboard alone while a rename is open', () => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+    const [editing, setEditing] = createSignal(false)
+    const instance = untrack(() => renderWith(editing))
+    const fitsBeforeFrame = vi.mocked(instance.fitAddon.fit).mock.calls.length
+
+    setEditing(true)
+    frames.runFrames()
+
+    expect(instance.fitAddon.fit).toHaveBeenCalledTimes(fitsBeforeFrame + 1)
+    expect(instance.terminal.focus).not.toHaveBeenCalled()
+  })
+
+  it('does not take focus after the tile loses focus before the frame', () => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+    const [focused, setFocused] = createSignal(true)
+    const instance = untrack(() => renderWith(() => false, focused))
+
+    setFocused(false)
+    frames.runFrames()
+
     expect(instance.terminal.focus).not.toHaveBeenCalled()
   })
 

@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import { Show } from 'solid-js'
+import { createEffect, createSignal, createUniqueId, on, Show } from 'solid-js'
 import * as styles from '../SettingRow.css'
 
 export interface NumberControlProps {
@@ -9,9 +9,10 @@ export interface NumberControlProps {
   step?: number
   unit?: string
   ariaLabel: string
-  invalid?: boolean
+  errorDescriptionId?: string
+  discardRevision: number
   onDiscard?: () => void
-  onChange: (value: number) => void
+  onChange: (value: number) => Promise<boolean>
 }
 
 /**
@@ -19,13 +20,33 @@ export interface NumberControlProps {
  * (the unit is a label, not part of the value the field edits).
  */
 export const NumberControl: Component<NumberControlProps> = (props) => {
+  const unitId = createUniqueId()
+  const [draft, setDraft] = createSignal<string>()
+  let input: HTMLInputElement | undefined
+  let editRevision = 0
+
+  const restoreValue = () => {
+    editRevision++
+    setDraft(undefined)
+    if (input !== undefined)
+      input.value = String(props.value ?? '')
+  }
+  createEffect(on(() => props.discardRevision, restoreValue, { defer: true }))
+
+  const description = () => [
+    props.unit ? unitId : undefined,
+    props.errorDescriptionId,
+  ].filter(id => id !== undefined).join(' ') || undefined
+
   return (
     <span class={styles.numberRow}>
       <input
+        ref={input}
         type="number"
         class={styles.numberInput}
         aria-label={props.ariaLabel}
-        aria-invalid={props.invalid || undefined}
+        aria-describedby={description()}
+        aria-invalid={props.errorDescriptionId !== undefined || undefined}
         inputMode={props.step !== undefined && !Number.isInteger(props.step)
           ? 'decimal'
           : undefined}
@@ -34,7 +55,8 @@ export const NumberControl: Component<NumberControlProps> = (props) => {
         step={props.step}
         // An unset/empty field must not coerce to 0 on the wire; undefined
         // keeps the control controlled-but-empty until a number is typed.
-        value={props.value ?? ''}
+        value={draft() ?? props.value ?? ''}
+        onInput={() => { editRevision++ }}
         // `valueAsNumber` is NaN for a blank or unparseable field, where
         // `Number('')` is 0. Several keys read 0 as a real setting — a
         // per-user cap of 0 means unlimited, a queue budget of 0 means
@@ -43,22 +65,23 @@ export const NumberControl: Component<NumberControlProps> = (props) => {
         // nothing.
         onChange={(e) => {
           const next = e.currentTarget.valueAsNumber
-          if (!Number.isNaN(next)) {
-            props.onChange(next)
+          if (Number.isNaN(next)) {
+            restoreValue()
+            props.onDiscard?.()
             return
           }
-          // The commit is dropped, so put the stored number back. Solid
-          // assigns `value` only when the tracked expression CHANGES, and
-          // `props.value` did not change — so without this the field keeps
-          // showing a blank the store never accepted, for the life of the
-          // dialog, with no error to explain it.
-          e.currentTarget.value = props.value === undefined
-            ? ''
-            : String(props.value)
-          props.onDiscard?.()
+
+          // An older account reply can change the stored value during this edit.
+          // Keep the submitted text until this write succeeds or the user discards it.
+          const revision = ++editRevision
+          setDraft(e.currentTarget.value)
+          void props.onChange(next).then((accepted) => {
+            if (accepted && editRevision === revision)
+              restoreValue()
+          })
         }}
       />
-      <Show when={props.unit}><span class={styles.unitLabel}>{props.unit}</span></Show>
+      <Show when={props.unit}><span id={unitId} class={styles.unitLabel}>{props.unit}</span></Show>
     </span>
   )
 }

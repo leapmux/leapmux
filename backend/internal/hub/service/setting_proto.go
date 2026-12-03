@@ -27,23 +27,15 @@ func settingDescriptorToProto(d settings.Descriptor) *leapmuxv1.SettingDescripto
 			Label:       f.Label,
 			Help:        f.Help,
 			Kind:        settingFieldKindToProto(f.Kind),
+			Min:         f.Min,
+			Max:         f.Max,
+			MinF:        f.MinF,
+			MaxF:        f.MaxF,
 			StepF:       f.StepF,
 			Unit:        f.Unit,
 			Secret:      f.Secret,
 			Placeholder: f.Placeholder,
 			CustomId:    f.CustomID,
-		}
-		if f.Min != nil {
-			pf.Min = f.Min
-		}
-		if f.Max != nil {
-			pf.Max = f.Max
-		}
-		if f.MinF != nil {
-			pf.MinF = f.MinF
-		}
-		if f.MaxF != nil {
-			pf.MaxF = f.MaxF
 		}
 		for _, ev := range f.EnumValues {
 			pf.EnumValues = append(pf.EnumValues, &leapmuxv1.SettingEnumValue{

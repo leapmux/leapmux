@@ -69,6 +69,7 @@ vi.mock('~/components/shell/TabDragContext', () => ({
 }))
 
 vi.mock('~/context/AuthContext', () => ({
+  useOptionalAuth: () => undefined,
   useAuth: () => ({
     logout: vi.fn(async () => {}),
     user: () => ({ username: 'admin', isAdmin: false }),

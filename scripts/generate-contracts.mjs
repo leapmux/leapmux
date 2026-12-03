@@ -437,6 +437,8 @@ export function checkUserSettings(u, desktop) {
         for (const field of ['default', 'min', 'max']) {
           const units = Math.round(s[field] * scale)
           mustBe(Number.isSafeInteger(units) && units / scale === s[field], 'user-settings.json', `${where}: ${field} must fit in ${s.decimalPlaces} decimal places`)
+          // Below 2**51, dividing and scaling a grid point stays within a quarter unit.
+          mustBe(s.decimalPlaces === 0 || Math.abs(units) < 2 ** 51, 'user-settings.json', `${where}: ${field} is too large to preserve every decimal step`)
         }
       }
     }
