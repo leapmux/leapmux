@@ -1,8 +1,9 @@
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { elevateSessionViaAPI, TEST_ADMIN_PASSWORD } from './helpers/api'
+import { elevateSessionViaAPI, freshAdminSessionViaAPI, TEST_ADMIN_PASSWORD } from './helpers/api'
 import { openPreferencesAs } from './helpers/preferences'
-import { expectDialogStaysOpen, openAppAs, openSettingsAt, PLATFORM_MOD } from './helpers/ui'
+import { agentTabs, expectDialogStaysOpen, gotoWorkspace, openAppAs, openSettingsAt, PLATFORM_MOD, visibleOnly, workspaceRow } from './helpers/ui'
+import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 
 test.describe('Preferences navigation', () => {
   test('opens via the menu and via Cmd/Ctrl+Comma', async ({ page, leapmuxServer }) => {
@@ -78,6 +79,29 @@ test.describe('Preferences navigation', () => {
 
     await expect(dialog.getByTestId('preferences-nav-account')).toHaveAttribute('aria-selected', 'true')
     await expect(dialog.locator('[data-setting-id="account.profile"]')).toBeVisible()
+  })
+
+  test('keeps the sidebar and tabs mounted when Account refreshes the session', async ({ page, leapmuxServer }) => {
+    const { workspaceId } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Preferences refresh', { agentCount: 2 })
+    const session = await freshAdminSessionViaAPI(leapmuxServer.hubUrl)
+    await gotoWorkspace(page, session, workspaceId)
+    const tabs = visibleOnly(agentTabs(page))
+    await expect(tabs).toHaveCount(2)
+    const [originalWorkspaceRow, originalTabs] = await Promise.all([
+      workspaceRow(page, workspaceId).elementHandle(),
+      tabs.elementHandles(),
+    ])
+
+    // Verify the same session outside the page. The Account panel reads the
+    // new deadline when it opens and displays the End now button.
+    await elevateSessionViaAPI(leapmuxServer.hubUrl, session, TEST_ADMIN_PASSWORD)
+    const dialog = await openSettingsAt(page)
+    await expect(dialog.getByRole('button', { name: 'End now' })).toBeVisible()
+
+    // The lists can reload before an ordinary visibility assertion runs.
+    // Check the original nodes so that their replacements cannot pass.
+    expect(await originalWorkspaceRow.evaluate(row => row.isConnected), 'the original sidebar row is still mounted').toBe(true)
+    expect(await Promise.all(originalTabs.map(tab => tab.evaluate(element => element.isConnected))), 'both original tabs are still mounted').toEqual([true, true])
   })
 
   test('searching "volume" shows the two notifications rows with breadcrumbs', async ({ page, leapmuxServer }) => {

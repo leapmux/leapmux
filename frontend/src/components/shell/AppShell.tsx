@@ -142,7 +142,9 @@ const log = createLogger('shell')
 
 export const AppShell: Component = () => {
   const auth = useAuth()
-  const userId = (): HubUserId => (auth.user()?.id ?? '') as HubUserId
+  // Account-owned stores reset on ID changes. A profile refresh replaces the
+  // user object and keeps the same ID.
+  const userId = createMemo(() => (auth.user()?.id ?? '') as HubUserId)
   const workspace = useWorkspace()
   const preferences = usePreferences()
   const [searchParams, setSearchParams] = useSearchParams()
