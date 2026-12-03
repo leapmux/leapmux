@@ -5,13 +5,15 @@ import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { SshKeyLifecycleAbortReason } from '~/lib/sshKeyLifecycle'
 import type { HubWorkerLookupOptions } from '~/lib/waitForHubWorkerOnline'
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
+import { getCapabilities, localWorkerId } from '~/api/platformBridge'
 import { connectSshHost } from '~/api/sshHosts'
 import { formatErrorMessage } from '~/lib/errors'
 import { createLogger } from '~/lib/logger'
 import { sshKeyLifecycle } from '~/lib/sshKeyLifecycle'
 import { waitForHubWorkerOnline } from '~/lib/waitForHubWorkerOnline'
+import { isLocalWorker } from '~/lib/workerLocality'
 import { sshHostsStore } from '~/stores/sshHosts.store'
-import { isSshHostKeyError } from './sshHostFormat'
+import { isSshAuthRequired, isSshHostKeyError } from './sshHostFormat'
 
 const log = createLogger('sshConnectController')
 
@@ -194,6 +196,10 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
           setKeyDialogHost(entry)
         }
       }
+      else if (!state.errorMessage && isSshAuthRequired(state.host)) {
+        // Actionable sign-in state is shown inline in the sidebar without
+        // unexpected-error dialog spam.
+      }
       else {
         untrack(() => opts.onConnectError?.(
           entry,
@@ -287,10 +293,18 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
     setStartingHost(target)
     try {
       const known = knownHubWorkerIds()
+      const caps = getCapabilities()
+      const isLocalGateway = isLocalWorker(
+        opts.workers?.() ?? [],
+        gatewayWorkerId,
+        caps.localSolo,
+        localWorkerId(caps),
+      )
       const updated = await connectSshHost({
         gatewayWorkerId,
         id: host.id,
         host,
+        isLocalGateway,
         ...(known !== undefined
           ? { knownHubWorkerIds: known }
           : {}),

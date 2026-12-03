@@ -1530,6 +1530,7 @@ async function captureSshHostViews(
                 windowControl: true,
                 systemPermissions: true,
                 localSolo: false,
+                sshInteractiveAuth: true,
               },
             })
           case 'get_startup_info':

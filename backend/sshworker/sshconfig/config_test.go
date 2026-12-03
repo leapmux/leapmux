@@ -74,3 +74,33 @@ func TestPayloadToProtoDefaultsUnspecifiedEnumsAndHandlesNil(t *testing.T) {
 	assert.Equal(t, leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO, out.GetTransportMode())
 	assert.False(t, out.GetAutoConnect())
 }
+
+func TestPayloadNonInteractiveOnlyRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	cfg := &leapmuxv1.SshHostConfig{
+		Target:             "batchbox",
+		NonInteractiveOnly: true,
+	}
+	payload := FromProto(cfg)
+	assert.True(t, payload.NonInteractiveOnly)
+
+	raw, err := json.Marshal(payload)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"non_interactive_only":true`)
+
+	var decoded Payload
+	require.NoError(t, json.Unmarshal(raw, &decoded))
+	out := decoded.ToProto(
+		leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
+		leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
+		false,
+	)
+	assert.True(t, out.GetNonInteractiveOnly())
+
+	// Legacy JSON without non_interactive_only decodes cleanly as false.
+	var legacy Payload
+	require.NoError(t, json.Unmarshal([]byte(`{"target":"legacybox"}`), &legacy))
+	assert.False(t, legacy.NonInteractiveOnly)
+	assert.False(t, legacy.ToProto(0, 0, false).GetNonInteractiveOnly())
+}

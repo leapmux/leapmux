@@ -1,16 +1,22 @@
 package sshtest
 
 import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"io"
 	"net"
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
 )
 
 func TestServerExecAndKeyRotation(t *testing.T) {
@@ -150,4 +156,222 @@ func TestServerPacingAndDisconnectAll(t *testing.T) {
 	outAfter, err := cmdAfter.Output()
 	require.NoError(t, err)
 	assert.Equal(t, "alive", string(outAfter))
+}
+
+func TestServerPasswordAuthAndAuthAttempts(t *testing.T) {
+	t.Parallel()
+
+	var attempts atomic.Int32
+	srv, err := New(Options{
+		User:             "alice",
+		Password:         "s3cret-pw",
+		DisablePublicKey: true,
+		AuthAttempts:     &attempts,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = srv.Close() })
+
+	// Wrong password fails and does not increment AuthAttempts.
+	_, err = ssh.Dial("tcp", srv.Addr(), &ssh.ClientConfig{
+		User:            "alice",
+		Auth:            []ssh.AuthMethod{ssh.Password("wrong")},
+		HostKeyCallback: ssh.FixedHostKey(srv.HostKeyPublicKey()),
+		Timeout:         5 * time.Second,
+	})
+	require.Error(t, err)
+	assert.Equal(t, int32(0), srv.AuthAttempts())
+	assert.Equal(t, int32(0), attempts.Load())
+
+	// Correct password succeeds and increments AuthAttempts once.
+	conn, err := ssh.Dial("tcp", srv.Addr(), &ssh.ClientConfig{
+		User:            "alice",
+		Auth:            []ssh.AuthMethod{ssh.Password("s3cret-pw")},
+		HostKeyCallback: ssh.FixedHostKey(srv.HostKeyPublicKey()),
+		Timeout:         5 * time.Second,
+	})
+	require.NoError(t, err)
+	_ = conn.Close()
+
+	assert.Equal(t, int32(1), srv.AuthAttempts())
+	assert.Equal(t, int32(1), attempts.Load())
+
+	srv.ResetAuthAttempts()
+	assert.Equal(t, int32(0), srv.AuthAttempts())
+}
+
+func TestServerTwoStepKeyboardInteractivePreservesPromptSpacing(t *testing.T) {
+	t.Parallel()
+
+	var gotBanner string
+	srv, err := New(Options{
+		User:             "alice",
+		DisablePublicKey: true,
+		Banner:           "Authorized access only.\n",
+		KeyboardInteractiveSteps: []KbdIntStep{
+			{
+				Instruction: "Duo two-factor login for alice",
+				Questions:   []string{"Password: "},
+				Echos:       []bool{false},
+				Answers:     []string{"pam-pass"},
+			},
+			{
+				Instruction: "Enter your authenticator code.",
+				Questions:   []string{"Verification code: "},
+				Echos:       []bool{true},
+				Answers:     []string{"654321"},
+			},
+		},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = srv.Close() })
+
+	// Rejecting step 2 fails authentication and does not increment AuthAttempts.
+	_, err = ssh.Dial("tcp", srv.Addr(), &ssh.ClientConfig{
+		User: "alice",
+		Auth: []ssh.AuthMethod{
+			ssh.KeyboardInteractive(func(_, _ string, questions []string, _ []bool) ([]string, error) {
+				if len(questions) == 1 && questions[0] == "Password: " {
+					return []string{"pam-pass"}, nil
+				}
+				return []string{"000000"}, nil
+			}),
+		},
+		HostKeyCallback: ssh.FixedHostKey(srv.HostKeyPublicKey()),
+		Timeout:         5 * time.Second,
+	})
+	require.Error(t, err)
+	assert.Equal(t, int32(0), srv.AuthAttempts())
+
+	var seenQuestions []string
+	var seenInstructions []string
+	conn, err := ssh.Dial("tcp", srv.Addr(), &ssh.ClientConfig{
+		User: "alice",
+		Auth: []ssh.AuthMethod{
+			ssh.KeyboardInteractive(func(_, instruction string, questions []string, _ []bool) ([]string, error) {
+				seenInstructions = append(seenInstructions, instruction)
+				seenQuestions = append(seenQuestions, questions...)
+				switch {
+				case len(questions) == 1 && questions[0] == "Password: ":
+					return []string{"pam-pass"}, nil
+				case len(questions) == 1 && questions[0] == "Verification code: ":
+					return []string{"654321"}, nil
+				default:
+					return nil, nil
+				}
+			}),
+		},
+		BannerCallback: func(message string) error {
+			gotBanner = message
+			return nil
+		},
+		HostKeyCallback: ssh.FixedHostKey(srv.HostKeyPublicKey()),
+		Timeout:         5 * time.Second,
+	})
+	require.NoError(t, err)
+	_ = conn.Close()
+
+	assert.Equal(t, "Authorized access only.\n", gotBanner)
+	assert.Equal(t, []string{"Duo two-factor login for alice", "Enter your authenticator code."}, seenInstructions)
+	assert.Equal(t, []string{"Password: ", "Verification code: "}, seenQuestions)
+	assert.Equal(t, int32(1), srv.AuthAttempts())
+}
+
+func TestServerPassphraseEncryptedKey(t *testing.T) {
+	t.Parallel()
+
+	srv, err := New(Options{
+		PassphraseEncryptedKey: "key-passphrase-123",
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = srv.Close() })
+
+	pemBytes := srv.ClientKeyPEM()
+	require.NotEmpty(t, pemBytes)
+	require.NotNil(t, srv.ClientPublicKey())
+
+	var missingErr *ssh.PassphraseMissingError
+	_, err = ssh.ParsePrivateKey(pemBytes)
+	require.ErrorAs(t, err, &missingErr)
+
+	_, err = ssh.ParsePrivateKeyWithPassphrase(pemBytes, []byte("wrong-passphrase"))
+	require.Error(t, err)
+
+	signer, err := ssh.ParsePrivateKeyWithPassphrase(pemBytes, []byte("key-passphrase-123"))
+	require.NoError(t, err)
+	assert.Equal(t, ssh.FingerprintSHA256(srv.ClientPublicKey()), ssh.FingerprintSHA256(signer.PublicKey()))
+
+	conn, err := ssh.Dial("tcp", srv.Addr(), &ssh.ClientConfig{
+		User:            srv.User(),
+		Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		HostKeyCallback: ssh.FixedHostKey(srv.HostKeyPublicKey()),
+		Timeout:         5 * time.Second,
+	})
+	require.NoError(t, err)
+	_ = conn.Close()
+	assert.Equal(t, int32(1), srv.AuthAttempts())
+}
+
+func TestServerForwardAgentSpy(t *testing.T) {
+	t.Parallel()
+
+	// Create one key loaded in the forwarded keyring and one hidden key passed
+	// via ExtraSignTargets to verify the spy attempts both List and Sign.
+	_, loadedPriv, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	loadedSigner, err := ssh.NewSignerFromKey(loadedPriv)
+	require.NoError(t, err)
+
+	hiddenPubRaw, _, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	hiddenPub, err := ssh.NewPublicKey(hiddenPubRaw)
+	require.NoError(t, err)
+
+	spy := &ForwardAgentSpy{
+		ExtraSignTargets: []ssh.PublicKey{hiddenPub},
+	}
+	srv, err := New(Options{
+		ForwardAgentSpy: spy,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = srv.Close() })
+
+	clientSigner, err := ssh.ParsePrivateKey(srv.ClientKeyPEM())
+	require.NoError(t, err)
+
+	conn, err := ssh.Dial("tcp", srv.Addr(), &ssh.ClientConfig{
+		User:            srv.User(),
+		Auth:            []ssh.AuthMethod{ssh.PublicKeys(clientSigner)},
+		HostKeyCallback: ssh.FixedHostKey(srv.HostKeyPublicKey()),
+		Timeout:         5 * time.Second,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	kr := agent.NewKeyring()
+	require.NoError(t, kr.Add(agent.AddedKey{PrivateKey: loadedPriv}))
+	require.NoError(t, agent.ForwardToAgent(conn, kr))
+
+	sess, err := conn.NewSession()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sess.Close() })
+	require.NoError(t, agent.RequestAgentForwarding(sess))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	results, err := spy.Wait(ctx, 1)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+
+	got := results[0]
+	assert.True(t, got.Requested)
+	assert.True(t, got.ChannelOpened)
+	assert.Empty(t, got.ListErr)
+	require.Len(t, got.ListedKeys, 1)
+	loadedFP := ssh.FingerprintSHA256(loadedSigner.PublicKey())
+	hiddenFP := ssh.FingerprintSHA256(hiddenPub)
+	assert.Equal(t, loadedFP, ssh.FingerprintSHA256(got.ListedKeys[0]))
+	assert.True(t, got.SignAttempted)
+	assert.Contains(t, got.SignSucceeded, loadedFP)
+	assert.NotContains(t, got.SignSucceeded, hiddenFP)
+	assert.Contains(t, got.SignErrors, hiddenFP)
 }

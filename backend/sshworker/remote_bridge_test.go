@@ -3,6 +3,7 @@
 package sshworker
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -1306,5 +1307,339 @@ func TestRemoteBridgePendingRefusalRetentionAndCanonicalHubURL(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, obs.Process.PID)
 		assert.Equal(t, origPID, *obs.Process.PID, "running worker must not be restarted for a canonically equivalent Hub URL")
+	})
+}
+
+func TestRunRemoteBridgeRejectsEphemeralDirect(t *testing.T) {
+	isolatedRuntimeEnv(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	var spawned atomic.Bool
+	env := BootstrapEnvelope{
+		HubKey:          "1122334455667788",
+		WorkerName:      "ephem-direct",
+		RegistrationKey: "reg-1",
+		TransportMode:   BridgeTransportDirect,
+		DirectHubURL:    "https://hub.example.test",
+		Ephemeral:       true,
+		EphemeralRunID:  "run-ephem-direct",
+	}
+	envJSON, err := json.Marshal(env)
+	require.NoError(t, err)
+
+	var out bytes.Buffer
+	runErr := RunRemoteBridge(context.Background(), bytes.NewReader(append(envJSON, '\n')), &out, RemoteBridgeOptions{
+		WorkerCommand: func(dataDir, workerName, encryptionMode, configPath string) *exec.Cmd {
+			spawned.Store(true)
+			return helperWorkerCommand(t)(dataDir, workerName, encryptionMode, configPath)
+		},
+		RegisterFunc: func(_ context.Context, _ *hubtransport.Endpoint, _ workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error) {
+			return &workerhub.RegistrationResult{WorkerID: "wrk-ephem-direct", AuthToken: "tok"}, nil
+		},
+		StartupObserveTimeout: 10 * time.Second,
+	})
+	require.Error(t, runErr)
+	assert.False(t, spawned.Load(), "ephemeral direct mode must be rejected before spawning any Worker")
+
+	var reply BridgeSingleShotReply
+	require.NoError(t, json.Unmarshal(bytes.TrimSpace(out.Bytes()), &reply))
+	assert.False(t, reply.OK)
+	assert.Equal(t, BridgeErrorInvalidRequest, reply.ErrorCode)
+}
+
+func TestRunRemoteBridgeInBandRetryRegisterBridgeAndDirect(t *testing.T) {
+	t.Run("bridge mode handles ErrRegistrationRequired retry_register and post-start stale reset retry_register with Seq echo on one process", func(t *testing.T) {
+		isolatedRuntimeEnv(t)
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		shortXDG, err := os.MkdirTemp("/tmp", "lmx-ibr-")
+		require.NoError(t, err)
+		require.NoError(t, os.Chmod(shortXDG, 0o700))
+		t.Cleanup(func() { _ = os.RemoveAll(shortXDG) })
+		t.Setenv("XDG_RUNTIME_DIR", shortXDG)
+
+		hubKey := "abcdef0123456789"
+		env := BootstrapEnvelope{
+			HubKey:                 hubKey,
+			WorkerName:             "inband-bridge",
+			TransportMode:          BridgeTransportBridge,
+			AwaitRegistrationRetry: true,
+		}
+		dataDir, err := RemoteDataDirPath(env)
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_, _ = lifecycle.Stop(context.Background(), lifecycle.RoleWorker, dataDir)
+		})
+
+		var regCount atomic.Int32
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+		bridgeDone := make(chan error, 1)
+		go func() {
+			bridgeDone <- RunRemoteBridge(context.Background(), inR, outW, RemoteBridgeOptions{
+				WorkerCommand: helperWorkerCommand(t),
+				RegisterFunc: func(_ context.Context, _ *hubtransport.Endpoint, opts workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error) {
+					n := regCount.Add(1)
+					return &workerhub.RegistrationResult{
+						WorkerID:  fmt.Sprintf("wrk-ib-%d-%s", n, opts.RegistrationKey),
+						AuthToken: fmt.Sprintf("tok-ib-%d", n),
+					}, nil
+				},
+				KeepaliveInterval:     -1,
+				KeepaliveTimeout:      -1,
+				LivenessPollInterval:  25 * time.Millisecond,
+				StartupObserveTimeout: 10 * time.Second,
+				InBandControlTimeout:  10 * time.Second,
+			})
+			_ = outW.Close()
+		}()
+
+		envJSON, err := json.Marshal(env)
+		require.NoError(t, err)
+		_, err = inW.Write(append(envJSON, '\n'))
+		require.NoError(t, err)
+
+		metaBytes, restR, err := mux.SkipPreamble(outR, MuxSentinel, mux.DefaultMaxPreambleBytes)
+		require.NoError(t, err)
+		var meta BridgeStartupMeta
+		require.NoError(t, json.Unmarshal(metaBytes, &meta))
+		assert.True(t, meta.InBandControl)
+
+		eventsCh := make(chan BridgeControlEvent, 16)
+		clientMux := mux.New(restR, inW, mux.Config{
+			IsServer:          false,
+			KeepaliveInterval: -1,
+			KeepaliveTimeout:  -1,
+			OnControl: func(p []byte) {
+				var ev BridgeControlEvent
+				if json.Unmarshal(p, &ev) == nil {
+					eventsCh <- ev
+				}
+			},
+		})
+		t.Cleanup(func() {
+			_ = clientMux.Close()
+			_ = inW.Close()
+			clientMux.Wait()
+		})
+
+		// 1. Keyless initial attempt emits registration_required with AwaitingRetry=true, Seq=0.
+		ev1 := <-eventsCh
+		assert.Equal(t, BridgeEventError, ev1.Event)
+		assert.Equal(t, BridgeErrorRegistrationRequired, ev1.ErrorCode)
+		assert.True(t, ev1.AwaitingRetry)
+		assert.Equal(t, uint64(0), ev1.Seq)
+
+		// 2. Send in-band retry_register with Seq=1; bridge registers and starts Worker on same process.
+		cmd1, _ := json.Marshal(BridgeControlCommand{
+			Command:         BridgeCmdRetryRegister,
+			RegistrationKey: "key1",
+			Seq:             1,
+		})
+		require.NoError(t, clientMux.SendControl(cmd1))
+
+		evReg1 := <-eventsCh
+		assert.Equal(t, BridgeEventRegistered, evReg1.Event)
+		assert.Equal(t, "wrk-ib-1-key1", evReg1.WorkerID)
+		assert.Equal(t, uint64(1), evReg1.Seq)
+
+		evStart1 := <-eventsCh
+		assert.Equal(t, BridgeEventWorkerStarted, evStart1.Event)
+		assert.Equal(t, "wrk-ib-1-key1", evStart1.WorkerID)
+		assert.Equal(t, uint64(1), evStart1.Seq)
+
+		// 3. Send post-start stale reset retry_register with Seq=2; liveness monitor
+		// must be canceled and joined before stopping the stale Worker (zero spurious worker_deleted).
+		cmd2, _ := json.Marshal(BridgeControlCommand{
+			Command:                BridgeCmdRetryRegister,
+			RegistrationKey:        "key2",
+			ResetStaleRegistration: true,
+			Seq:                    2,
+		})
+		require.NoError(t, clientMux.SendControl(cmd2))
+
+		evReg2 := <-eventsCh
+		assert.Equal(t, BridgeEventRegistered, evReg2.Event)
+		assert.Equal(t, "wrk-ib-2-key2", evReg2.WorkerID)
+		assert.Equal(t, uint64(2), evReg2.Seq)
+
+		evStart2 := <-eventsCh
+		assert.Equal(t, BridgeEventWorkerStarted, evStart2.Event)
+		assert.Equal(t, "wrk-ib-2-key2", evStart2.WorkerID)
+		assert.Equal(t, uint64(2), evStart2.Seq)
+
+		_ = clientMux.Close()
+		_ = inW.Close()
+		clientMux.Wait()
+		require.NoError(t, <-bridgeDone)
+	})
+
+	t.Run("direct mode handles AwaitingRetry and AwaitingAck proceed/retry_register in-band on one process", func(t *testing.T) {
+		isolatedRuntimeEnv(t)
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+
+		hubKey := "0123456789abcdef"
+		env := BootstrapEnvelope{
+			HubKey:                 hubKey,
+			WorkerName:             "inband-direct",
+			TransportMode:          BridgeTransportDirect,
+			DirectHubURL:           "https://hub.example.test",
+			AwaitRegistrationRetry: true,
+			AwaitRegistrationAck:   true,
+		}
+		dataDir, err := RemoteDataDirPath(env)
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_, _ = lifecycle.Stop(context.Background(), lifecycle.RoleWorker, dataDir)
+		})
+
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+		done := make(chan error, 1)
+		go func() {
+			done <- RunRemoteBridge(context.Background(), inR, outW, RemoteBridgeOptions{
+				WorkerCommand: helperWorkerCommand(t),
+				RegisterFunc: func(_ context.Context, _ *hubtransport.Endpoint, opts workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error) {
+					return &workerhub.RegistrationResult{
+						WorkerID:  "wrk-dir-" + opts.RegistrationKey,
+						AuthToken: "tok-dir",
+					}, nil
+				},
+				StartupObserveTimeout: 10 * time.Second,
+				InBandControlTimeout:  10 * time.Second,
+			})
+			_ = outW.Close()
+		}()
+
+		envJSON, err := json.Marshal(env)
+		require.NoError(t, err)
+		_, err = inW.Write(append(envJSON, '\n'))
+		require.NoError(t, err)
+
+		br := bufio.NewReader(outR)
+		readReply := func() BridgeSingleShotReply {
+			line, readErr := br.ReadBytes('\n')
+			require.NoError(t, readErr)
+			var r BridgeSingleShotReply
+			require.NoError(t, json.Unmarshal(bytes.TrimSpace(line), &r))
+			return r
+		}
+
+		// 1. Keyless start returns registration_required with AwaitingRetry=true.
+		r1 := readReply()
+		assert.False(t, r1.OK)
+		assert.Equal(t, BridgeErrorRegistrationRequired, r1.ErrorCode)
+		assert.True(t, r1.AwaitingRetry)
+
+		// 2. Send retry_register -> returns OK with AwaitingAck=true.
+		cmdRetry, _ := json.Marshal(BridgeControlCommand{Command: BridgeCmdRetryRegister, RegistrationKey: "dkey1"})
+		_, err = inW.Write(append(cmdRetry, '\n'))
+		require.NoError(t, err)
+
+		r2 := readReply()
+		assert.True(t, r2.OK)
+		assert.Equal(t, "wrk-dir-dkey1", r2.WorkerID)
+		assert.True(t, r2.AwaitingAck)
+
+		// 3. Send proceed -> spawns detached Worker and returns final OK reply.
+		cmdProceed, _ := json.Marshal(BridgeControlCommand{Command: BridgeCmdProceed})
+		_, err = inW.Write(append(cmdProceed, '\n'))
+		require.NoError(t, err)
+		_ = inW.Close()
+
+		r3 := readReply()
+		assert.True(t, r3.OK)
+		assert.Equal(t, "wrk-dir-dkey1", r3.WorkerID)
+		assert.False(t, r3.AwaitingAck)
+		require.NoError(t, <-done)
+	})
+
+	t.Run("direct mode handles AwaitingAck retry_register stale reset in-band on one process", func(t *testing.T) {
+		isolatedRuntimeEnv(t)
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+
+		hubKey := "fedcba9876543210"
+		env := BootstrapEnvelope{
+			HubKey:                 hubKey,
+			WorkerName:             "inband-direct-reset",
+			TransportMode:          BridgeTransportDirect,
+			DirectHubURL:           "https://hub.example.test",
+			AwaitRegistrationRetry: true,
+			AwaitRegistrationAck:   true,
+		}
+		dataDir, err := RemoteDataDirPath(env)
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_, _ = lifecycle.Stop(context.Background(), lifecycle.RoleWorker, dataDir)
+		})
+
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+		done := make(chan error, 1)
+		go func() {
+			done <- RunRemoteBridge(context.Background(), inR, outW, RemoteBridgeOptions{
+				WorkerCommand: helperWorkerCommand(t),
+				RegisterFunc: func(_ context.Context, _ *hubtransport.Endpoint, opts workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error) {
+					return &workerhub.RegistrationResult{
+						WorkerID:  "wrk-dir-" + opts.RegistrationKey,
+						AuthToken: "tok-dir",
+					}, nil
+				},
+				StartupObserveTimeout: 10 * time.Second,
+				InBandControlTimeout:  10 * time.Second,
+			})
+			_ = outW.Close()
+		}()
+
+		envJSON, err := json.Marshal(env)
+		require.NoError(t, err)
+		_, err = inW.Write(append(envJSON, '\n'))
+		require.NoError(t, err)
+
+		br := bufio.NewReader(outR)
+		readReply := func() BridgeSingleShotReply {
+			line, readErr := br.ReadBytes('\n')
+			require.NoError(t, readErr)
+			var r BridgeSingleShotReply
+			require.NoError(t, json.Unmarshal(bytes.TrimSpace(line), &r))
+			return r
+		}
+
+		// 1. Keyless start returns registration_required with AwaitingRetry=true.
+		r1 := readReply()
+		assert.False(t, r1.OK)
+		assert.Equal(t, BridgeErrorRegistrationRequired, r1.ErrorCode)
+		assert.True(t, r1.AwaitingRetry)
+
+		// 2. Send retry_register -> returns OK with AwaitingAck=true.
+		cmdRetry, _ := json.Marshal(BridgeControlCommand{Command: BridgeCmdRetryRegister, RegistrationKey: "dkey1"})
+		_, err = inW.Write(append(cmdRetry, '\n'))
+		require.NoError(t, err)
+
+		r2 := readReply()
+		assert.True(t, r2.OK)
+		assert.Equal(t, "wrk-dir-dkey1", r2.WorkerID)
+		assert.True(t, r2.AwaitingAck)
+
+		// 3. While AwaitingAck, send retry_register with ResetStaleRegistration ->
+		// re-registers in-band, spawns the detached Worker, and returns the final OK reply.
+		cmdStaleReset, _ := json.Marshal(BridgeControlCommand{
+			Command:                BridgeCmdRetryRegister,
+			RegistrationKey:        "dkey2",
+			ResetStaleRegistration: true,
+		})
+		_, err = inW.Write(append(cmdStaleReset, '\n'))
+		require.NoError(t, err)
+		_ = inW.Close()
+
+		r3 := readReply()
+		assert.True(t, r3.OK)
+		assert.Equal(t, "wrk-dir-dkey2", r3.WorkerID)
+		assert.False(t, r3.ReusedState)
+		assert.False(t, r3.AwaitingAck)
+		require.NoError(t, <-done)
 	})
 }

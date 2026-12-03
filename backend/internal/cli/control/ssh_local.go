@@ -610,7 +610,10 @@ func (m *LocalSshManager) Test(ctx context.Context, cfg *leapmuxv1.SshHostConfig
 		_ = sup.Shutdown(context.Background())
 		closeEndpoint()
 	}()
-	return sup.Test(ctx, cfg, trustHostKey, expectedFingerprint)
+	return sup.Test(ctx, cfg, sshworker.TestOptions{
+		TrustHostKey:               trustHostKey,
+		ExpectedHostKeyFingerprint: expectedFingerprint,
+	})
 }
 
 // LocalConnectOptions configures a local Distributed SSH connect or bridge call.

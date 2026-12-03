@@ -1,9 +1,15 @@
 import type { Page } from '@playwright/test'
-import type { LocalBusyWork, LocalWorkerStatus } from '../../src/api/platformBridge'
+import type {
+  LocalBusyWork,
+  LocalWorkerStatus,
+  SshAuthDiagnostics,
+  SshAuthSettings,
+} from '../../src/api/platformBridge'
 import { expect } from '@playwright/test'
 import {
   TAURI_EVENT_APP_CONFIRM_QUIT,
   TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED,
+  TAURI_EVENT_SSH_AUTH_STATE_CHANGED,
 } from '../../src/generated/contracts/desktop'
 import { CliPathStatusResponse_State } from '../../src/generated/proto/leapmux/desktop/v1/frame_pb'
 import { test } from './fixtures'
@@ -24,7 +30,12 @@ interface SoloStopHarness {
   resolutions: Array<{ promptId: number, confirm: boolean }>
   switchModeCalls: number
   externalAppOpens: { appId: string, path: string }[]
+  sshAuthSettings: SshAuthSettings
+  sshAuthDiagnostics: SshAuthDiagnostics
+  sshAuthUpdateCalls: SshAuthSettings[]
+  sshAuthLockCalls: number
   emitQuitConfirm: (promptId: number, busyWork: LocalBusyWork) => void
+  emitSshAuthStateChanged: (next: SshAuthDiagnostics) => void
   setBusyWork: (busyWork: LocalBusyWork) => void
 }
 
@@ -61,7 +72,7 @@ const EMPTY_BUSY_WORK: LocalBusyWork = {
  */
 async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: LocalBusyWork, cliPathError?: string) {
   await installDesktopBridgeMock(page)
-  await page.addInitScript(({ quitEvent, initialBusyWork, cliPathError, cliPathUnavailable }) => {
+  await page.addInitScript(({ quitEvent, sshAuthStateEvent, initialBusyWork, cliPathError, cliPathUnavailable }) => {
     const win = window as any
     let connected = true
     let shellMode: 'solo' | 'launcher' = 'solo'
@@ -72,8 +83,32 @@ async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: LocalBu
       resolutions: [],
       switchModeCalls: 0,
       externalAppOpens: [],
+      sshAuthSettings: {
+        interactiveAuthEnabled: true,
+        idleTimeout: '4h',
+        maxLifetime: '12h',
+        lockOnSleepOrScreenLock: false,
+      },
+      sshAuthDiagnostics: {
+        sshAvailable: true,
+        sshVersion: 'OpenSSH_9.9p1',
+        interactiveSupported: true,
+        agentSource: 'login_shell',
+        agentDetail: '/tmp/ssh-agent.sock',
+        keyringAvailable: true,
+        keyringLabel: 'macOS Keychain',
+        keyringUnavailableReason: '',
+        unlockedKeyCount: 2,
+        sessionPasswordCount: 1,
+      },
+      sshAuthUpdateCalls: [],
+      sshAuthLockCalls: 0,
       emitQuitConfirm: (promptId, busyWork) => {
         win.__TAURI_INTERNALS__.emitEvent(quitEvent, { promptId, busyWork })
+      },
+      emitSshAuthStateChanged: (next) => {
+        harness.sshAuthDiagnostics = { ...next }
+        win.__TAURI_INTERNALS__.emitEvent(sshAuthStateEvent, harness.sshAuthDiagnostics)
       },
       setBusyWork: (busyWork) => {
         harness.busyWork = busyWork
@@ -100,8 +135,30 @@ async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: LocalBu
               windowControl: true,
               systemPermissions: true,
               localSolo: true,
+              sshInteractiveAuth: true,
             },
           })
+        case 'get_ssh_auth_settings':
+          return Promise.resolve({
+            settings: { ...harness.sshAuthSettings },
+            diagnostics: { ...harness.sshAuthDiagnostics },
+          })
+        case 'update_ssh_auth_settings':
+          harness.sshAuthSettings = { ...args.settings }
+          harness.sshAuthUpdateCalls.push({ ...args.settings })
+          return Promise.resolve({
+            settings: { ...harness.sshAuthSettings },
+            diagnostics: { ...harness.sshAuthDiagnostics },
+          })
+        case 'lock_ssh_credentials':
+          harness.sshAuthLockCalls++
+          harness.sshAuthDiagnostics = {
+            ...harness.sshAuthDiagnostics,
+            unlockedKeyCount: 0,
+            sessionPasswordCount: 0,
+          }
+          win.__TAURI_INTERNALS__.emitEvent(sshAuthStateEvent, harness.sshAuthDiagnostics)
+          return Promise.resolve({ ...harness.sshAuthDiagnostics })
         case 'get_startup_info':
           return Promise.resolve({
             config: {
@@ -175,6 +232,7 @@ async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: LocalBu
     }
   }, {
     quitEvent: TAURI_EVENT_APP_CONFIRM_QUIT,
+    sshAuthStateEvent: TAURI_EVENT_SSH_AUTH_STATE_CHANGED,
     initialBusyWork,
     cliPathError,
     cliPathUnavailable: CliPathStatusResponse_State.UNAVAILABLE,
@@ -400,6 +458,59 @@ test.describe('desktop Solo stop confirmation', () => {
     await aboutDialog.getByRole('button', { name: 'Close' }).click()
     await expect(aboutDialog).not.toBeVisible()
   })
+
+  test('manages Interactive SSH authentication settings, live unlocked counts, and Lock now in Preferences Desktop', async ({ page }) => {
+    await page.getByTestId('app-menu-trigger').click()
+    await page.getByRole('menuitem', { name: 'Preferences...' }).click()
+    await page.getByTestId('preferences-nav-desktop').click()
+
+    const sshAuthRow = page.getByTestId('ssh-auth-setting')
+    await expect(sshAuthRow).toBeVisible()
+    await expect(sshAuthRow.getByTestId('ssh-auth-enabled-toggle')).toBeChecked()
+    await expect(sshAuthRow.getByTestId('ssh-auth-unlocked-summary')).toContainText('Unlocked: 2 keys · 1 password')
+    await expect(sshAuthRow.getByTestId('ssh-auth-diag-openssh')).toContainText('OpenSSH_9.9p1 (interactive supported)')
+
+    // Change idle timeout, max lifetime, and lock-on-sleep settings.
+    await sshAuthRow.getByRole('radio', { name: '1 hour' }).click()
+    await sshAuthRow.getByRole('radio', { name: '8 hours' }).click()
+    await sshAuthRow.getByTestId('ssh-auth-lock-on-sleep-toggle').click()
+
+    await expect.poll(async () => {
+      return page.evaluate(() => {
+        const h = (window as unknown as { __soloStopHarness: SoloStopHarness }).__soloStopHarness
+        return h.sshAuthSettings
+      })
+    }).toEqual({
+      interactiveAuthEnabled: true,
+      idleTimeout: '1h',
+      maxLifetime: '8h',
+      lockOnSleepOrScreenLock: true,
+    })
+
+    // Live ssh-auth:state-changed event updates unlocked count immediately.
+    await page.evaluate(() => {
+      const h = (window as unknown as { __soloStopHarness: SoloStopHarness }).__soloStopHarness
+      h.emitSshAuthStateChanged({
+        ...h.sshAuthDiagnostics,
+        unlockedKeyCount: 3,
+        sessionPasswordCount: 0,
+      })
+    })
+    await expect(sshAuthRow.getByTestId('ssh-auth-unlocked-summary')).toContainText('Unlocked: 3 keys · 0 passwords')
+
+    // Lock now invokes lock_ssh_credentials and resets unlocked counts to zero.
+    await sshAuthRow.getByTestId('ssh-auth-lock-now').click()
+    await expect(sshAuthRow.getByTestId('ssh-auth-unlocked-summary')).toContainText('Unlocked: 0 keys · 0 passwords')
+    const lockCalls = await page.evaluate(() => (
+      window as unknown as { __soloStopHarness: SoloStopHarness }
+    ).__soloStopHarness.sshAuthLockCalls)
+    expect(lockCalls).toBe(1)
+
+    // Toggling Interactive SSH authentication OFF hides active controls.
+    await sshAuthRow.getByTestId('ssh-auth-enabled-toggle').click()
+    await expect(sshAuthRow.getByTestId('ssh-auth-enabled-toggle')).not.toBeChecked()
+    await expect(sshAuthRow.getByTestId('ssh-auth-active-controls')).toHaveCount(0)
+  })
 })
 
 interface DistributedLocalWorkerHarness {
@@ -502,7 +613,58 @@ async function addDistributedDesktopMockInitScript(
               windowControl: true,
               systemPermissions: true,
               localSolo: false,
+              sshInteractiveAuth: true,
             },
+          })
+        case 'get_ssh_auth_settings':
+          return Promise.resolve({
+            settings: {
+              interactiveAuthEnabled: true,
+              idleTimeout: '4h',
+              maxLifetime: '12h',
+              lockOnSleepOrScreenLock: false,
+            },
+            diagnostics: {
+              sshAvailable: true,
+              sshVersion: 'OpenSSH_9.9p1',
+              interactiveSupported: true,
+              agentSource: 'login_shell',
+              agentDetail: '/tmp/ssh-agent.sock',
+              keyringAvailable: true,
+              keyringLabel: 'macOS Keychain',
+              keyringUnavailableReason: '',
+              unlockedKeyCount: 0,
+              sessionPasswordCount: 0,
+            },
+          })
+        case 'update_ssh_auth_settings':
+          return Promise.resolve({
+            settings: { ...args.settings },
+            diagnostics: {
+              sshAvailable: true,
+              sshVersion: 'OpenSSH_9.9p1',
+              interactiveSupported: true,
+              agentSource: 'login_shell',
+              agentDetail: '/tmp/ssh-agent.sock',
+              keyringAvailable: true,
+              keyringLabel: 'macOS Keychain',
+              keyringUnavailableReason: '',
+              unlockedKeyCount: 0,
+              sessionPasswordCount: 0,
+            },
+          })
+        case 'lock_ssh_credentials':
+          return Promise.resolve({
+            sshAvailable: true,
+            sshVersion: 'OpenSSH_9.9p1',
+            interactiveSupported: true,
+            agentSource: 'login_shell',
+            agentDetail: '/tmp/ssh-agent.sock',
+            keyringAvailable: true,
+            keyringLabel: 'macOS Keychain',
+            keyringUnavailableReason: '',
+            unlockedKeyCount: 0,
+            sessionPasswordCount: 0,
           })
         case 'get_startup_info':
           return Promise.resolve({

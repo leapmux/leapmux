@@ -14,7 +14,7 @@ import ChevronsLeftRightEllipsis from 'lucide-solid/icons/chevrons-left-right-el
 import Plus from 'lucide-solid/icons/plus'
 import Terminal from 'lucide-solid/icons/terminal'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
-import { getCapabilities, platformBridge } from '~/api/platformBridge'
+import { getCapabilities, localWorkerId, platformBridge } from '~/api/platformBridge'
 import { ClippedText } from '~/components/common/ClippedText'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
@@ -40,10 +40,12 @@ import {
   managedSshHostKey,
   resolveGatewayName,
 } from '~/lib/sshGateways'
+import { isLocalWorker } from '~/lib/workerLocality'
 import { errorText } from '~/styles/shared.css'
 import {
   formatSshProgress,
   formatSshTargetSummary,
+  isSshAuthRequired,
   isSshHostKeyError,
   isSshInProgress,
   sshHostDisplayName,
@@ -87,6 +89,7 @@ function formatSshSubtitle(host: SshHost): {
   text: string
   tone: 'muted' | 'warning' | 'error'
   showVerifyKey: boolean
+  showSignIn: boolean
 } {
   const status = host.status
   const state = status?.state
@@ -95,23 +98,55 @@ function formatSshSubtitle(host: SshHost): {
       text: formatSshProgress(host),
       tone: 'muted',
       showVerifyKey: false,
+      showSignIn: false,
+    }
+  }
+  if (isSshAuthRequired(host)) {
+    return {
+      text: 'Sign-in required',
+      tone: 'warning',
+      showVerifyKey: false,
+      showSignIn: true,
     }
   }
   if (state === SshHostState.ERROR) {
-    if (status?.errorCode === SshErrorCode.HOST_KEY_UNKNOWN)
-      return { text: 'Unknown host key', tone: 'warning', showVerifyKey: true }
-    if (status?.errorCode === SshErrorCode.HOST_KEY_CHANGED)
-      return { text: 'Host key changed', tone: 'error', showVerifyKey: true }
-    return { text: status?.errorMessage || 'SSH connection error', tone: 'error', showVerifyKey: false }
+    if (status?.errorCode === SshErrorCode.HOST_KEY_UNKNOWN) {
+      return {
+        text: 'Unknown host key',
+        tone: 'warning',
+        showVerifyKey: true,
+        showSignIn: false,
+      }
+    }
+    if (status?.errorCode === SshErrorCode.HOST_KEY_CHANGED) {
+      return {
+        text: 'Host key changed',
+        tone: 'error',
+        showVerifyKey: true,
+        showSignIn: false,
+      }
+    }
+    return {
+      text: status?.errorMessage || 'SSH connection error',
+      tone: 'error',
+      showVerifyKey: false,
+      showSignIn: false,
+    }
   }
   if (state === SshHostState.CONNECTED) {
     return {
       text: formatSshTargetSummary(host),
       tone: 'muted',
       showVerifyKey: false,
+      showSignIn: false,
     }
   }
-  return { text: 'SSH disconnected', tone: 'muted', showVerifyKey: false }
+  return {
+    text: 'SSH disconnected',
+    tone: 'muted',
+    showVerifyKey: false,
+    showSignIn: false,
+  }
 }
 
 const SshConnectingSpinner: Component = () => (
@@ -203,6 +238,11 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
 
   const gatewayNameFor = (gatewayWorkerId: string): string =>
     resolveGatewayName(gatewayWorkerId, props.workerInfo)
+
+  const isLocalGatewayFor = (gatewayWorkerId: string): boolean => {
+    const caps = getCapabilities()
+    return isLocalWorker(props.workers, gatewayWorkerId, caps.localSolo, localWorkerId(caps))
+  }
 
   // Only the winning `(gatewayWorkerId, host.id)` entry attached to each
   // visible Worker row is excluded from `unlinkedSshHosts`, so a second
@@ -353,6 +393,19 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
               }}
             >
               Verify key
+            </button>
+          </Show>
+          <Show when={info().showSignIn}>
+            <button
+              type="button"
+              class={`outline ${styles.sshInlineAction}`}
+              data-testid="ssh-sign-in"
+              onClick={(e) => {
+                e.stopPropagation()
+                props.sshHostActions?.onConnect(getEntry())
+              }}
+            >
+              Sign in
             </button>
           </Show>
         </div>
@@ -507,6 +560,9 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                           onDeregister: () => props.onDeregister(worker),
                         }}
                         sshHost={linkedSsh()}
+                        isLocalGateway={linkedSsh()
+                          ? isLocalGatewayFor(linkedSsh()!.gatewayWorkerId)
+                          : false}
                         gatewayName={showGatewayLabel() && linkedSsh()
                           ? gatewayNameFor(linkedSsh()!.gatewayWorkerId)
                           : undefined}
@@ -663,6 +719,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                       <WorkerContextMenu
                         contextMenuFor={rowEl}
                         sshHost={entry()}
+                        isLocalGateway={isLocalGatewayFor(entry().gatewayWorkerId)}
                         gatewayName={showGatewayLabel()
                           ? gatewayNameFor(entry().gatewayWorkerId)
                           : undefined}

@@ -3876,6 +3876,9 @@ describe('checkWorkerVocab / checkDesktop', () => {
     tunnelsChanged: 't:c',
     localWorkerStatusChanged: 'l:w',
     appConfirmQuit: 'a:q',
+    sshAuthPrompt: 's:p',
+    sshAuthPromptClosed: 's:c',
+    sshAuthStateChanged: 's:s',
   })
 
   const ipcHeaders = () => ({
@@ -3893,6 +3896,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
         binaryHash: 'B_Y',
         devFrontend: 'C_Z',
         agentHelper: 'E_V',
+        sshAskpassHelper: 'F_U',
       },
       devFrontendUrl: 'http://localhost:4328',
       sessionCookies: cookies(),
@@ -3910,6 +3914,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
         binaryHash: 'B_Y',
         devFrontend: 'C_Z',
         agentHelper: 'E_V',
+        sshAskpassHelper: 'F_U',
       },
       sessionCookies: cookies(),
       tauriEvents: events(),
@@ -3924,6 +3929,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
         binaryHash: 'B_Y',
         devFrontend: 'C_Z',
         agentHelper: 'E_V',
+        sshAskpassHelper: 'F_U',
       },
       devFrontendUrl: '',
       sessionCookies: cookies(),
@@ -4007,6 +4013,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
         binaryHash: 'B_Y',
         devFrontend: 'C_Z',
         agentHelper: 'E_V',
+        sshAskpassHelper: 'F_U',
       },
       devFrontendUrl: 'http://localhost:4328',
       sessionCookies: cookies(),
@@ -4029,6 +4036,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
         binaryHash: 'SAME_X',
         devFrontend: 'C_Z',
         agentHelper: 'E_V',
+        sshAskpassHelper: 'F_U',
       },
       devFrontendUrl: 'http://localhost:4328',
       sessionCookies: cookies(),
@@ -4047,6 +4055,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
         binaryHash: 'B_Y',
         devFrontend: 'C_Z',
         agentHelper: 'E_V',
+        sshAskpassHelper: 'F_U',
         extra: 'D_W',
       },
       devFrontendUrl: 'http://localhost:4328',
@@ -4063,6 +4072,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
         binaryHash: 'B_Y',
         devFrontend: 'C_Z',
         agentHelper: 'E_V',
+        sshAskpassHelper: 'F_U',
       },
       devFrontendUrl: 'http://localhost:4328',
       sessionCookies: cookies(),
@@ -4081,6 +4091,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
         binaryHash: 'B_Y',
         devFrontend: 'C_Z',
         agentHelper: 'E_V',
+        sshAskpassHelper: 'F_U',
       },
       devFrontendUrl: 'http://localhost:4328',
       sessionCookies: cookies(),
@@ -4106,6 +4117,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
           binaryHash: 'B_Y',
           devFrontend: 'C_Z',
           agentHelper: 'E_V',
+          sshAskpassHelper: 'F_U',
         },
         devFrontendUrl: 'http://localhost:4328',
         sessionCookies: cookies(),
@@ -4127,6 +4139,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
         binaryHash: 'B_Y',
         devFrontend: 'C_Z',
         agentHelper: 'E_V',
+        sshAskpassHelper: 'F_U',
       },
       devFrontendUrl: 'http://localhost:4328',
       sessionCookies: cookies(),
@@ -4151,6 +4164,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
         binaryHash: 'B_Y',
         devFrontend: 'C_Z',
         agentHelper: 'E_V',
+        sshAskpassHelper: 'F_U',
       },
       devFrontendUrl: 'http://localhost:4328',
       sessionCookies: cookies(),
@@ -4184,6 +4198,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
         binaryHash: 'B_Y',
         devFrontend: 'C_Z',
         agentHelper: 'E_V',
+        sshAskpassHelper: 'F_U',
       },
       devFrontendUrl: 'http://localhost:4328',
       sessionCookies: cookies(),
@@ -4205,6 +4220,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
         binaryHash: 'B_Y',
         devFrontend: 'C_Z',
         agentHelper: 'E_V',
+        sshAskpassHelper: 'F_U',
       },
       devFrontendUrl: 'http://localhost:4328',
       sessionCookies: cookies(),
@@ -4229,6 +4245,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
         binaryHash: 'B_Y',
         devFrontend: 'C_Z',
         agentHelper: 'E_V',
+        sshAskpassHelper: 'F_U',
       },
       devFrontendUrl: 'http://localhost:4328',
       sessionCookies: cookies(),
@@ -4274,11 +4291,11 @@ describe('checkWorkerVocab / checkDesktop', () => {
     // single-page application.
     const d = readContract('desktop')
     expect(d.envVars.devFrontend).toBe('LEAPMUX_HUB_DEV_FRONTEND')
-    expect(emitGoDesktop(d)).toContain('EnvDevFrontend = "LEAPMUX_HUB_DEV_FRONTEND"')
+    expect(emitGoDesktop(d)).toMatch(/EnvDevFrontend += "LEAPMUX_HUB_DEV_FRONTEND"/)
     expect(emitRsDesktop(d)).toContain('pub const ENV_DEV_FRONTEND: &str = "LEAPMUX_HUB_DEV_FRONTEND"')
   })
 
-  it('emits the Hub session-cookie names to Go and Rust', () => {
+  it('emits the Hub session-cookie names to Go only', () => {
     const d = readContract('desktop')
     expect(d.sessionCookies).toEqual({
       plain: 'leapmux-session',
@@ -4286,18 +4303,34 @@ describe('checkWorkerVocab / checkDesktop', () => {
     })
     expect(emitGoDesktop(d)).toMatch(/SessionCookieName += "leapmux-session"/)
     expect(emitGoDesktop(d)).toMatch(/SecureSessionCookieName += "__Host-leapmux-session"/)
-    expect(emitRsDesktop(d)).toContain('pub const SESSION_COOKIE_NAME: &str = "leapmux-session";')
-    expect(emitRsDesktop(d)).toContain('pub const SECURE_SESSION_COOKIE_NAME: &str = "__Host-leapmux-session";')
+    expect(emitRsDesktop(d)).not.toContain('SESSION_COOKIE_NAME')
+    expect(emitRsDesktop(d)).not.toContain('SECURE_SESSION_COOKIE_NAME')
   })
 
-  it('emits the agent helper env var to Go and Rust', () => {
-    // The worker sets it for an agent whose CLI starts the worker's executable again
-    // as a helper, and the Rust shell removes an inherited copy from the sidecar. A
-    // one-sided change lets that copy turn the sidecar into a helper.
+  it('emits the agent helper and SSH askpass helper env vars to Go and Rust', () => {
+    // The worker sets these for internal helpers (Amp permission hooks and
+    // OpenSSH SSH_ASKPASS), and the Rust shell removes inherited copies from
+    // the sidecar. A one-sided change lets an inherited env var turn the
+    // sidecar into a helper.
     const d = readContract('desktop')
     expect(d.envVars.agentHelper).toBe('LEAPMUX_AGENT_HELPER')
-    expect(emitGoDesktop(d)).toContain('EnvAgentHelper = "LEAPMUX_AGENT_HELPER"')
+    expect(d.envVars.sshAskpassHelper).toBe('LEAPMUX_SSH_ASKPASS_HELPER')
+    expect(emitGoDesktop(d)).toContain('EnvAgentHelper      = "LEAPMUX_AGENT_HELPER"')
+    expect(emitGoDesktop(d)).toContain('EnvSshAskpassHelper = "LEAPMUX_SSH_ASKPASS_HELPER"')
     expect(emitRsDesktop(d)).toContain('pub const ENV_AGENT_HELPER: &str = "LEAPMUX_AGENT_HELPER"')
+    expect(emitRsDesktop(d)).toContain('pub const ENV_SSH_ASKPASS_HELPER: &str = "LEAPMUX_SSH_ASKPASS_HELPER"')
+  })
+
+  it('emits the interactive SSH auth events to Rust and TypeScript', () => {
+    const d = readContract('desktop')
+    const rs = emitRsDesktop(d)
+    const ts = emitTsDesktop(d)
+    expect(rs).toContain('pub const EVENT_SSH_AUTH_PROMPT: &str = "ssh-auth:prompt";')
+    expect(rs).toContain('pub const EVENT_SSH_AUTH_PROMPT_CLOSED: &str = "ssh-auth:prompt-closed";')
+    expect(rs).toContain('pub const EVENT_SSH_AUTH_STATE_CHANGED: &str = "ssh-auth:state-changed";')
+    expect(ts).toContain('export const TAURI_EVENT_SSH_AUTH_PROMPT = "ssh-auth:prompt" as const')
+    expect(ts).toContain('export const TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED = "ssh-auth:prompt-closed" as const')
+    expect(ts).toContain('export const TAURI_EVENT_SSH_AUTH_STATE_CHANGED = "ssh-auth:state-changed" as const')
   })
 
   it('emits the frame cap to Go and Rust from one contract value', () => {

@@ -12,6 +12,7 @@ pub(crate) mod leapmux {
         include!(concat!(env!("OUT_DIR"), "/leapmux.v1.rs"));
     }
     pub(crate) mod desktop {
+        #[allow(clippy::enum_variant_names)]
         pub(crate) mod v1 {
             include!(concat!(env!("OUT_DIR"), "/leapmux.desktop.v1.rs"));
         }
@@ -47,6 +48,7 @@ mod sidecar;
 
 mod login_item;
 mod quit_guard;
+mod session_lock;
 mod shutdown;
 
 // macOS: intercept `terminate:` at `applicationShouldTerminate:` so the Dock,
@@ -100,8 +102,9 @@ use crate::sidecar::connect_and_handshake_dev_sidecar;
 use std::os::unix::net::UnixStream;
 use std::{
     collections::{HashMap, VecDeque},
+    fs,
     io::{self, BufReader, Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Child,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -211,14 +214,10 @@ impl RawInvokeRegistry {
 // targets do not trip `-D unused-imports`.
 #[cfg(target_os = "macos")]
 use std::process::Command;
-// `OsStr`, `Path`, and `Instant` are referenced unqualified only by the test
-// module below (plus the `Path`/`OsStr`/`Instant` save code, now in
-// `file_save`). `fs` is referenced unqualified only by the unix socket tests.
+// `OsStr` and `Instant` are used unqualified only by the test module below.
 // Gate them so the production binary stays warning-free on every platform.
-#[cfg(all(unix, test))]
-use std::fs;
 #[cfg(test)]
-use std::{ffi::OsStr, path::Path, time::Instant};
+use std::{ffi::OsStr, time::Instant};
 #[cfg(target_os = "macos")]
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu, HELP_SUBMENU_ID};
 use tauri::{
@@ -300,8 +299,8 @@ mod contracts_generated {
 }
 pub(crate) use contracts_generated::{
     DEV_FRONTEND_URL, ENV_AGENT_HELPER, ENV_BINARY_HASH, ENV_DEV_ENDPOINT, ENV_DEV_FRONTEND,
-    IPC_HEADER_HEADERS, IPC_HEADER_METHOD, IPC_HEADER_PATH, IPC_HEADER_RELAY_ID,
-    IPC_HEADER_REQUEST_ID, MAX_FRAME_SIZE_BYTES,
+    ENV_SSH_ASKPASS_HELPER, IPC_HEADER_HEADERS, IPC_HEADER_METHOD, IPC_HEADER_PATH,
+    IPC_HEADER_RELAY_ID, IPC_HEADER_REQUEST_ID, MAX_FRAME_SIZE_BYTES,
 };
 
 /// The shell's own record of the dev sidecar it last bootstrapped, written for
@@ -351,6 +350,7 @@ struct PlatformCapabilities {
     window_control: bool,
     system_permissions: bool,
     local_solo: bool,
+    ssh_interactive_auth: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -467,10 +467,248 @@ struct TunnelConfigInput {
     expected_worker_keys_hex: String,
     expected_user_id: String,
     channel_epoch: String,
-    #[serde(skip)]
-    hub_cookie_header: String,
-    #[serde(skip)]
-    hub_cookie_origin: String,
+}
+
+// --- Interactive SSH authentication payloads ---
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SshSignInActionToken {
+    Connect,
+    Test,
+    AdoptTest,
+}
+
+impl SshSignInActionToken {
+    fn to_proto(self) -> proto::SshSignInAction {
+        match self {
+            Self::Connect => proto::SshSignInAction::Connect,
+            Self::Test => proto::SshSignInAction::Test,
+            Self::AdoptTest => proto::SshSignInAction::AdoptTest,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SshAuthPromptKindToken {
+    KeyPassphrase,
+    ServerPassword,
+    KeyboardInteractive,
+    SecurityKeyTouch,
+    HardwarePin,
+}
+
+impl SshAuthPromptKindToken {
+    fn from_proto(kind: proto::SshAuthPromptKind) -> Option<Self> {
+        match kind {
+            proto::SshAuthPromptKind::KeyPassphrase => Some(Self::KeyPassphrase),
+            proto::SshAuthPromptKind::ServerPassword => Some(Self::ServerPassword),
+            proto::SshAuthPromptKind::KeyboardInteractive => Some(Self::KeyboardInteractive),
+            proto::SshAuthPromptKind::SecurityKeyTouch => Some(Self::SecurityKeyTouch),
+            proto::SshAuthPromptKind::HardwarePin => Some(Self::HardwarePin),
+            proto::SshAuthPromptKind::Unspecified => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SshCredentialPersistenceToken {
+    Once,
+    Session,
+    OsKeyring,
+}
+
+impl SshCredentialPersistenceToken {
+    fn from_proto(persistence: proto::SshCredentialPersistence) -> Self {
+        match persistence {
+            proto::SshCredentialPersistence::Session => Self::Session,
+            proto::SshCredentialPersistence::OsKeyring => Self::OsKeyring,
+            proto::SshCredentialPersistence::Once
+            | proto::SshCredentialPersistence::Unspecified => Self::Once,
+        }
+    }
+
+    fn to_proto(self) -> proto::SshCredentialPersistence {
+        match self {
+            Self::Once => proto::SshCredentialPersistence::Once,
+            Self::Session => proto::SshCredentialPersistence::Session,
+            Self::OsKeyring => proto::SshCredentialPersistence::OsKeyring,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum SshKeyIdleTimeoutToken {
+    #[serde(rename = "15m")]
+    M15,
+    #[serde(rename = "1h")]
+    H1,
+    #[serde(rename = "4h")]
+    H4,
+    #[serde(rename = "until-quit")]
+    UntilQuit,
+}
+
+impl SshKeyIdleTimeoutToken {
+    fn from_proto(timeout: proto::SshKeyIdleTimeout) -> Self {
+        match timeout {
+            proto::SshKeyIdleTimeout::SshKeyIdleTimeout15m => Self::M15,
+            proto::SshKeyIdleTimeout::SshKeyIdleTimeout1h => Self::H1,
+            proto::SshKeyIdleTimeout::UntilQuit => Self::UntilQuit,
+            proto::SshKeyIdleTimeout::SshKeyIdleTimeout4h
+            | proto::SshKeyIdleTimeout::Unspecified => Self::H4,
+        }
+    }
+
+    fn to_proto(self) -> proto::SshKeyIdleTimeout {
+        match self {
+            Self::M15 => proto::SshKeyIdleTimeout::SshKeyIdleTimeout15m,
+            Self::H1 => proto::SshKeyIdleTimeout::SshKeyIdleTimeout1h,
+            Self::H4 => proto::SshKeyIdleTimeout::SshKeyIdleTimeout4h,
+            Self::UntilQuit => proto::SshKeyIdleTimeout::UntilQuit,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum SshKeyMaxLifetimeToken {
+    #[serde(rename = "4h")]
+    H4,
+    #[serde(rename = "8h")]
+    H8,
+    #[serde(rename = "12h")]
+    H12,
+    #[serde(rename = "until-quit")]
+    UntilQuit,
+}
+
+impl SshKeyMaxLifetimeToken {
+    fn from_proto(lifetime: proto::SshKeyMaxLifetime) -> Self {
+        match lifetime {
+            proto::SshKeyMaxLifetime::SshKeyMaxLifetime4h => Self::H4,
+            proto::SshKeyMaxLifetime::SshKeyMaxLifetime8h => Self::H8,
+            proto::SshKeyMaxLifetime::UntilQuit => Self::UntilQuit,
+            proto::SshKeyMaxLifetime::SshKeyMaxLifetime12h
+            | proto::SshKeyMaxLifetime::Unspecified => Self::H12,
+        }
+    }
+
+    fn to_proto(self) -> proto::SshKeyMaxLifetime {
+        match self {
+            Self::H4 => proto::SshKeyMaxLifetime::SshKeyMaxLifetime4h,
+            Self::H8 => proto::SshKeyMaxLifetime::SshKeyMaxLifetime8h,
+            Self::H12 => proto::SshKeyMaxLifetime::SshKeyMaxLifetime12h,
+            Self::UntilQuit => proto::SshKeyMaxLifetime::UntilQuit,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SshAgentSourceToken {
+    None,
+    SshConfig,
+    LoginShell,
+    ProcessEnv,
+    OsDefault,
+}
+
+impl SshAgentSourceToken {
+    fn from_proto(source: proto::SshAgentSource) -> Self {
+        match source {
+            proto::SshAgentSource::SshConfig => Self::SshConfig,
+            proto::SshAgentSource::LoginShell => Self::LoginShell,
+            proto::SshAgentSource::ProcessEnv => Self::ProcessEnv,
+            proto::SshAgentSource::OsDefault => Self::OsDefault,
+            proto::SshAgentSource::None | proto::SshAgentSource::Unspecified => Self::None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BeginSshSignInInput {
+    gateway_worker_id: String,
+    #[serde(default)]
+    host_id: String,
+    target: String,
+    action: SshSignInActionToken,
+    #[serde(default)]
+    linked_test_grant_id: String,
+    #[serde(default)]
+    user: String,
+    #[serde(default)]
+    port: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BeginSshSignInPayload {
+    grant_id: String,
+    expires_at_ms: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RespondSshAuthPromptInput {
+    prompt_id: String,
+    cancelled: bool,
+    #[serde(default)]
+    secret: String,
+    #[serde(default)]
+    persistence: Option<SshCredentialPersistenceToken>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SshAuthSettingsPayload {
+    interactive_auth_enabled: bool,
+    idle_timeout: SshKeyIdleTimeoutToken,
+    max_lifetime: SshKeyMaxLifetimeToken,
+    lock_on_sleep_or_screen_lock: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SshAuthDiagnosticsPayload {
+    ssh_available: bool,
+    ssh_version: String,
+    interactive_supported: bool,
+    agent_source: SshAgentSourceToken,
+    agent_detail: String,
+    keyring_available: bool,
+    keyring_label: String,
+    keyring_unavailable_reason: String,
+    unlocked_key_count: i32,
+    session_password_count: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SshAuthSettingsStatePayload {
+    settings: SshAuthSettingsPayload,
+    diagnostics: SshAuthDiagnosticsPayload,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SshAuthPromptPayload {
+    prompt_id: String,
+    grant_id: String,
+    host_label: String,
+    hop_label: String,
+    kind: SshAuthPromptKindToken,
+    prompt_text: String,
+    remote_notice: String,
+    key_path: String,
+    key_fingerprint: String,
+    default_persistence: SshCredentialPersistenceToken,
+    allow_session_persistence: bool,
+    allow_keyring_persistence: bool,
+    keyring_label: String,
+    inline_error: String,
 }
 
 // --- Sidecar process ---
@@ -539,7 +777,7 @@ struct SidecarProcess {
     next_id: AtomicU64,
 }
 
-struct SidecarSession {
+pub(crate) struct SidecarSession {
     sidecar: SidecarProcess,
     // Locks recover from poisoning rather than wedging shell state; see the
     // `recover` helper and PendingMap comment above, and
@@ -547,9 +785,9 @@ struct SidecarSession {
     state: Mutex<ShellState>,
 }
 
-struct DesktopShell {
+pub(crate) struct DesktopShell {
     app_handle: AppHandle,
-    session: SidecarSession,
+    pub(crate) session: SidecarSession,
     close_in_progress: AtomicBool,
     quit_guard: quit_guard::QuitGuard,
     webview_zoom: AtomicU64,
@@ -610,7 +848,7 @@ fn start_sidecar_writer_thread(
 }
 
 impl SidecarSession {
-    async fn send_request_async(
+    pub(crate) async fn send_request_async(
         &self,
         method: proto::request::Method,
     ) -> Result<proto::Response, String> {
@@ -700,6 +938,167 @@ impl SidecarSession {
                 local_worker_status_response(r.status, "reconcile_local_worker")
             }
             _ => Err("unexpected response for reconcile_local_worker".to_string()),
+        }
+    }
+
+    async fn create_tunnel(
+        &self,
+        config: TunnelConfigInput,
+    ) -> Result<CreateTunnelOutcome, String> {
+        let resp = check_response(
+            self.send_request_async(create_tunnel_request(config))
+                .await?,
+        )?;
+        create_tunnel_outcome(resp.result)
+    }
+
+    async fn begin_ssh_sign_in(
+        &self,
+        input: BeginSshSignInInput,
+    ) -> Result<BeginSshSignInPayload, String> {
+        let resp = check_response(
+            self.send_request_async(proto::request::Method::BeginSshSignIn(
+                proto::BeginSshSignInRequest {
+                    gateway_worker_id: input.gateway_worker_id,
+                    host_id: input.host_id,
+                    target: input.target,
+                    action: input.action.to_proto() as i32,
+                    linked_test_grant_id: input.linked_test_grant_id,
+                    user: input.user,
+                    port: input.port,
+                },
+            ))
+            .await?,
+        )?;
+        match resp.result {
+            Some(proto::response::Result::BeginSshSignIn(r)) => Ok(BeginSshSignInPayload {
+                grant_id: r.grant_id,
+                expires_at_ms: r.expires_at_ms,
+            }),
+            _ => Err("unexpected response for begin_ssh_sign_in".to_string()),
+        }
+    }
+
+    async fn cancel_ssh_sign_in(
+        &self,
+        grant_id: String,
+        close_parked_test: bool,
+    ) -> Result<(), String> {
+        check_response(
+            self.send_request_async(proto::request::Method::CancelSshSignIn(
+                proto::CancelSshSignInRequest {
+                    grant_id,
+                    close_parked_test,
+                },
+            ))
+            .await?,
+        )?;
+        Ok(())
+    }
+
+    async fn respond_ssh_auth_prompt(
+        &self,
+        input: RespondSshAuthPromptInput,
+    ) -> Result<(), String> {
+        let persistence = input
+            .persistence
+            .map(SshCredentialPersistenceToken::to_proto)
+            .unwrap_or(proto::SshCredentialPersistence::Unspecified)
+            as i32;
+        check_response(
+            self.send_request_async(proto::request::Method::RespondSshAuthPrompt(
+                proto::RespondSshAuthPromptRequest {
+                    prompt_id: input.prompt_id,
+                    cancelled: input.cancelled,
+                    secret: input.secret,
+                    persistence,
+                },
+            ))
+            .await?,
+        )?;
+        Ok(())
+    }
+
+    async fn get_ssh_auth_settings(
+        &self,
+        refresh_diagnostics: bool,
+    ) -> Result<SshAuthSettingsStatePayload, String> {
+        let resp = check_response(
+            self.send_request_async(proto::request::Method::GetSshAuthSettings(
+                proto::GetSshAuthSettingsRequest {
+                    refresh_diagnostics,
+                },
+            ))
+            .await?,
+        )?;
+        match resp.result {
+            Some(proto::response::Result::GetSshAuthSettings(r)) => {
+                Ok(SshAuthSettingsStatePayload {
+                    settings: ssh_auth_settings_from_proto(r.settings.unwrap_or_default()),
+                    diagnostics: ssh_auth_diagnostics_from_proto(
+                        &r.diagnostics.unwrap_or_default(),
+                    ),
+                })
+            }
+            _ => Err("unexpected response for get_ssh_auth_settings".to_string()),
+        }
+    }
+
+    async fn update_ssh_auth_settings(
+        &self,
+        settings: SshAuthSettingsPayload,
+    ) -> Result<SshAuthSettingsStatePayload, String> {
+        let resp = check_response(
+            self.send_request_async(proto::request::Method::UpdateSshAuthSettings(
+                proto::UpdateSshAuthSettingsRequest {
+                    settings: Some(ssh_auth_settings_to_proto(&settings)),
+                },
+            ))
+            .await?,
+        )?;
+        match resp.result {
+            Some(proto::response::Result::UpdateSshAuthSettings(r)) => {
+                Ok(SshAuthSettingsStatePayload {
+                    settings: ssh_auth_settings_from_proto(r.settings.unwrap_or_default()),
+                    diagnostics: ssh_auth_diagnostics_from_proto(
+                        &r.diagnostics.unwrap_or_default(),
+                    ),
+                })
+            }
+            _ => Err("unexpected response for update_ssh_auth_settings".to_string()),
+        }
+    }
+
+    async fn lock_ssh_credentials(&self) -> Result<SshAuthDiagnosticsPayload, String> {
+        let resp = check_response(
+            self.send_request_async(proto::request::Method::LockSshCredentials(
+                proto::LockSshCredentialsRequest {},
+            ))
+            .await?,
+        )?;
+        match resp.result {
+            Some(proto::response::Result::LockSshCredentials(r)) => Ok(
+                ssh_auth_diagnostics_from_proto(&r.diagnostics.unwrap_or_default()),
+            ),
+            _ => Err("unexpected response for lock_ssh_credentials".to_string()),
+        }
+    }
+
+    async fn forget_ssh_host_credentials(
+        &self,
+        host_id: String,
+    ) -> Result<SshAuthDiagnosticsPayload, String> {
+        let resp = check_response(
+            self.send_request_async(proto::request::Method::ForgetSshHostCredentials(
+                proto::ForgetSshHostCredentialsRequest { host_id },
+            ))
+            .await?,
+        )?;
+        match resp.result {
+            Some(proto::response::Result::ForgetSshHostCredentials(r)) => Ok(
+                ssh_auth_diagnostics_from_proto(&r.diagnostics.unwrap_or_default()),
+            ),
+            _ => Err("unexpected response for forget_ssh_host_credentials".to_string()),
         }
     }
 }
@@ -1152,6 +1551,99 @@ fn handle_sidecar_event(app_handle: &AppHandle, event: proto::Event) {
                 }
             }
         }
+        proto::event::Payload::SshAuthPrompt(_)
+        | proto::event::Payload::SshAuthPromptClosed(_)
+        | proto::event::Payload::SshAuthStateChanged(_) => {
+            if let Some((event_name, event_payload)) = ssh_auth_event_for_main_window(&payload) {
+                // Emit strictly to the main window so secondary windows such as
+                // NOTICE.html never receive SSH auth prompts or diagnostics.
+                let _ = app_handle.emit_to(MAIN_WINDOW_LABEL, event_name, event_payload);
+            }
+        }
+    }
+}
+
+fn ssh_auth_settings_from_proto(settings: proto::SshAuthSettings) -> SshAuthSettingsPayload {
+    SshAuthSettingsPayload {
+        interactive_auth_enabled: settings.interactive_auth_enabled,
+        idle_timeout: SshKeyIdleTimeoutToken::from_proto(settings.idle_timeout()),
+        max_lifetime: SshKeyMaxLifetimeToken::from_proto(settings.max_lifetime()),
+        lock_on_sleep_or_screen_lock: settings.lock_on_sleep_or_screen_lock,
+    }
+}
+
+fn ssh_auth_settings_to_proto(settings: &SshAuthSettingsPayload) -> proto::SshAuthSettings {
+    proto::SshAuthSettings {
+        interactive_auth_enabled: settings.interactive_auth_enabled,
+        idle_timeout: settings.idle_timeout.to_proto() as i32,
+        max_lifetime: settings.max_lifetime.to_proto() as i32,
+        lock_on_sleep_or_screen_lock: settings.lock_on_sleep_or_screen_lock,
+    }
+}
+
+fn ssh_auth_diagnostics_from_proto(
+    diagnostics: &proto::SshAuthDiagnostics,
+) -> SshAuthDiagnosticsPayload {
+    SshAuthDiagnosticsPayload {
+        ssh_available: diagnostics.ssh_available,
+        ssh_version: diagnostics.ssh_version.clone(),
+        interactive_supported: diagnostics.interactive_supported,
+        agent_source: SshAgentSourceToken::from_proto(diagnostics.agent_source()),
+        agent_detail: diagnostics.agent_detail.clone(),
+        keyring_available: diagnostics.keyring_available,
+        keyring_label: diagnostics.keyring_label.clone(),
+        keyring_unavailable_reason: diagnostics.keyring_unavailable_reason.clone(),
+        unlocked_key_count: diagnostics.unlocked_key_count,
+        session_password_count: diagnostics.session_password_count,
+    }
+}
+
+fn ssh_auth_prompt_from_proto(evt: &proto::SshAuthPromptEvent) -> Option<SshAuthPromptPayload> {
+    let kind = SshAuthPromptKindToken::from_proto(evt.kind())?;
+    Some(SshAuthPromptPayload {
+        prompt_id: evt.prompt_id.clone(),
+        grant_id: evt.grant_id.clone(),
+        host_label: evt.host_label.clone(),
+        hop_label: evt.hop_label.clone(),
+        kind,
+        prompt_text: evt.prompt_text.clone(),
+        remote_notice: evt.remote_notice.clone(),
+        key_path: evt.key_path.clone(),
+        key_fingerprint: evt.key_fingerprint.clone(),
+        default_persistence: SshCredentialPersistenceToken::from_proto(evt.default_persistence()),
+        allow_session_persistence: evt.allow_session_persistence,
+        allow_keyring_persistence: evt.allow_keyring_persistence,
+        keyring_label: evt.keyring_label.clone(),
+        inline_error: evt.inline_error.clone(),
+    })
+}
+
+fn ssh_auth_event_for_main_window(
+    payload: &proto::event::Payload,
+) -> Option<(&'static str, serde_json::Value)> {
+    match payload {
+        proto::event::Payload::SshAuthPrompt(evt) => {
+            let prompt = ssh_auth_prompt_from_proto(evt)?;
+            Some((
+                contracts_generated::EVENT_SSH_AUTH_PROMPT,
+                serde_json::to_value(prompt).ok()?,
+            ))
+        }
+        proto::event::Payload::SshAuthPromptClosed(evt) => Some((
+            contracts_generated::EVENT_SSH_AUTH_PROMPT_CLOSED,
+            json!({
+                "promptId": evt.prompt_id,
+                "reason": evt.reason,
+            }),
+        )),
+        proto::event::Payload::SshAuthStateChanged(evt) => {
+            let diagnostics = evt.diagnostics.as_ref()?;
+            Some((
+                contracts_generated::EVENT_SSH_AUTH_STATE_CHANGED,
+                serde_json::to_value(ssh_auth_diagnostics_from_proto(diagnostics)).ok()?,
+            ))
+        }
+        _ => None,
     }
 }
 
@@ -1209,6 +1701,7 @@ fn capabilities_for(state: &ShellState) -> PlatformCapabilities {
             window_control: true,
             system_permissions: true,
             local_solo: true,
+            ssh_interactive_auth: state.shell_mode == ShellMode::Solo,
         },
         ShellMode::Distributed => PlatformCapabilities {
             mode: PlatformMode::TauriDesktopDistributed,
@@ -1218,6 +1711,7 @@ fn capabilities_for(state: &ShellState) -> PlatformCapabilities {
             window_control: true,
             system_permissions: true,
             local_solo: false,
+            ssh_interactive_auth: state.connected,
         },
     }
 }
@@ -2039,63 +2533,8 @@ fn create_tunnel_request(config: TunnelConfigInput) -> proto::request::Method {
             expected_worker_keys_hex: config.expected_worker_keys_hex,
             expected_user_id: config.expected_user_id,
             channel_epoch: config.channel_epoch,
-            hub_cookie_header: config.hub_cookie_header,
-            hub_cookie_origin: config.hub_cookie_origin,
         }),
     })
-}
-
-async fn distributed_tunnel_cookie_header(
-    shell: &DesktopShell,
-    window: &WebviewWindow,
-) -> Result<(String, String), String> {
-    let runtime = shell.runtime_state();
-    if runtime.shell_mode != ShellMode::Distributed {
-        return Ok((String::new(), String::new()));
-    }
-    if !runtime.connected {
-        return Err("the distributed desktop is not connected".to_string());
-    }
-    let hub_url = Url::parse(&runtime.hub_url).map_err(|err| format!("parse Hub URL: {err}"))?;
-    let page_url = window
-        .url()
-        .map_err(|err| format!("read webview URL: {err}"))?;
-    require_same_hub_origin(&page_url, &hub_url)?;
-    let hub_origin = hub_url.origin().ascii_serialization();
-    let window = window.clone();
-    let cookies = tokio::task::spawn_blocking(move || window.cookies_for_url(hub_url))
-        .await
-        .map_err(|err| format!("read Hub cookies task: {err}"))?
-        .map_err(|err| format!("read Hub cookies: {err}"))?;
-    let pairs = cookies
-        .into_iter()
-        .map(|cookie| (cookie.name().to_string(), cookie.value().to_string()))
-        .collect::<Vec<_>>();
-    let header = format_cookie_header(&pairs);
-    if header.is_empty() {
-        return Err("the authenticated Hub session cookie is missing".to_string());
-    }
-    Ok((header, hub_origin))
-}
-
-fn require_same_hub_origin(page_url: &Url, hub_url: &Url) -> Result<(), String> {
-    if page_url.origin() != hub_url.origin() {
-        return Err("the webview origin does not match the connected Hub".to_string());
-    }
-    Ok(())
-}
-
-fn format_cookie_header(cookies: &[(String, String)]) -> String {
-    cookies
-        .iter()
-        .filter(|(name, value)| {
-            !value.is_empty()
-                && (name == contracts_generated::SESSION_COOKIE_NAME
-                    || name == contracts_generated::SECURE_SESSION_COOKIE_NAME)
-        })
-        .map(|(name, value)| format!("{name}={value}"))
-        .collect::<Vec<_>>()
-        .join("; ")
 }
 
 fn delete_tunnel_request(
@@ -2121,19 +2560,9 @@ fn list_tunnels_request(expected_user_id: String) -> proto::request::Method {
 #[tauri::command]
 async fn create_tunnel(
     shell: State<'_, Arc<DesktopShell>>,
-    window: WebviewWindow,
     config: TunnelConfigInput,
 ) -> Result<CreateTunnelOutcome, String> {
-    let mut config = config;
-    let (cookie_header, cookie_origin) = distributed_tunnel_cookie_header(&shell, &window).await?;
-    config.hub_cookie_header = cookie_header;
-    config.hub_cookie_origin = cookie_origin;
-    let resp = check_response(
-        shell
-            .send_request_async(create_tunnel_request(config))
-            .await?,
-    )?;
-    create_tunnel_outcome(resp.result)
+    shell.session.create_tunnel(config).await
 }
 
 fn create_tunnel_outcome(
@@ -2840,6 +3269,178 @@ async fn cancel_browser_auth(
     Ok(())
 }
 
+// --- Interactive SSH authentication commands ---
+
+#[tauri::command]
+async fn begin_ssh_sign_in(
+    shell: State<'_, Arc<DesktopShell>>,
+    request: BeginSshSignInInput,
+) -> Result<BeginSshSignInPayload, String> {
+    shell.session.begin_ssh_sign_in(request).await
+}
+
+#[tauri::command]
+async fn cancel_ssh_sign_in(
+    shell: State<'_, Arc<DesktopShell>>,
+    grant_id: String,
+    close_parked_test: bool,
+) -> Result<(), String> {
+    shell
+        .session
+        .cancel_ssh_sign_in(grant_id, close_parked_test)
+        .await
+}
+
+#[tauri::command]
+async fn respond_ssh_auth_prompt(
+    shell: State<'_, Arc<DesktopShell>>,
+    request: RespondSshAuthPromptInput,
+) -> Result<(), String> {
+    shell.session.respond_ssh_auth_prompt(request).await
+}
+
+#[tauri::command]
+async fn get_ssh_auth_settings(
+    shell: State<'_, Arc<DesktopShell>>,
+    refresh_diagnostics: Option<bool>,
+) -> Result<SshAuthSettingsStatePayload, String> {
+    shell
+        .session
+        .get_ssh_auth_settings(refresh_diagnostics.unwrap_or(false))
+        .await
+}
+
+#[tauri::command]
+async fn update_ssh_auth_settings(
+    shell: State<'_, Arc<DesktopShell>>,
+    settings: SshAuthSettingsPayload,
+) -> Result<SshAuthSettingsStatePayload, String> {
+    shell.session.update_ssh_auth_settings(settings).await
+}
+
+#[tauri::command]
+async fn lock_ssh_credentials(
+    shell: State<'_, Arc<DesktopShell>>,
+) -> Result<SshAuthDiagnosticsPayload, String> {
+    shell.session.lock_ssh_credentials().await
+}
+
+#[tauri::command]
+async fn forget_ssh_host_credentials(
+    shell: State<'_, Arc<DesktopShell>>,
+    host_id: String,
+) -> Result<SshAuthDiagnosticsPayload, String> {
+    shell.session.forget_ssh_host_credentials(host_id).await
+}
+
+/// Creates missing parent directories with private (`0700` on Unix) permissions
+/// without modifying permissions of any directory that already exists.
+fn create_missing_dirs_private(dir: &Path) -> Result<(), String> {
+    let mut missing: Vec<&Path> = Vec::new();
+    let mut cursor = Some(dir);
+    while let Some(path) = cursor {
+        if path.as_os_str().is_empty() || fs::symlink_metadata(path).is_ok() {
+            break;
+        }
+        missing.push(path);
+        cursor = path.parent();
+    }
+
+    for path in missing.into_iter().rev() {
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        match builder.create(path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(err) => {
+                return Err(format!(
+                    "create SSH config directory {}: {err}",
+                    path.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Resolves the SSH config file path (`LEAPMUX_SSH_CONFIG` or `~/.ssh/config`),
+/// creates missing parent directories (`0700`) and file (`0600`) safely without
+/// touching existing parent permissions, and verifies the resolved target is a
+/// regular file (allowing symlinks to regular files, rejecting directories,
+/// device nodes such as `/dev/null`, FIFOs, sockets, and dangling symlinks).
+fn prepare_ssh_config_path(
+    env_override: Option<&str>,
+    home_dir: Option<PathBuf>,
+) -> Result<PathBuf, String> {
+    let path = match env_override.map(str::trim).filter(|raw| !raw.is_empty()) {
+        Some(raw) => {
+            if raw.eq_ignore_ascii_case("none")
+                || raw.eq_ignore_ascii_case("nul")
+                || raw.eq_ignore_ascii_case(r"\\.\nul")
+            {
+                return Err(format!("SSH config path {raw:?} is disabled"));
+            }
+            PathBuf::from(raw)
+        }
+        None => {
+            let home = home_dir
+                .filter(|dir| !dir.as_os_str().is_empty())
+                .ok_or_else(|| {
+                    "cannot resolve user home directory for ~/.ssh/config".to_string()
+                })?;
+            home.join(".ssh").join("config")
+        }
+    };
+
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            create_missing_dirs_private(parent)?;
+        }
+    }
+
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    match opts.open(&path) {
+        Ok(_) => {}
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(err) => return Err(format!("create SSH config {}: {err}", path.display())),
+    }
+
+    let meta = fs::metadata(&path)
+        .map_err(|err| format!("inspect SSH config {}: {err}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!(
+            "SSH config path {} is not a regular file",
+            path.display()
+        ));
+    }
+    Ok(path)
+}
+
+#[tauri::command]
+async fn open_ssh_config(app_handle: AppHandle) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let env_override = std::env::var("LEAPMUX_SSH_CONFIG").ok();
+    let path = prepare_ssh_config_path(env_override.as_deref(), dirs::home_dir())?;
+    let path_str = path
+        .to_str()
+        .ok_or_else(|| "SSH config path is not valid UTF-8".to_string())?;
+    app_handle
+        .opener()
+        .open_path(path_str, None::<&str>)
+        .map_err(|err| format!("open SSH config: {err}"))
+}
+
 // --- Window/app helpers ---
 
 fn open_main_web_inspector(app: &AppHandle) {
@@ -3467,6 +4068,7 @@ fn main() {
             if let Err(err) = terminate_macos::install(shell.clone()) {
                 shell_log!("a quit cannot run the cooperative shutdown: {err}");
             }
+            session_lock::install(shell.clone());
             app.manage(shell);
 
             let save_registry = Arc::new(SaveStreamRegistry::new());
@@ -3539,6 +4141,14 @@ fn main() {
             set_desktop_behavior,
             start_browser_auth,
             cancel_browser_auth,
+            begin_ssh_sign_in,
+            cancel_ssh_sign_in,
+            respond_ssh_auth_prompt,
+            get_ssh_auth_settings,
+            update_ssh_auth_settings,
+            lock_ssh_credentials,
+            forget_ssh_host_credentials,
+            open_ssh_config,
             quit_app,
             begin_switch_mode,
             resolve_switch_mode_confirmation,
@@ -4045,7 +4655,7 @@ mod tests {
 
     #[test]
     fn tunnel_requests_preserve_trust_and_epoch_from_the_webview() {
-        let mut config: TunnelConfigInput = serde_json::from_value(json!({
+        let config: TunnelConfigInput = serde_json::from_value(json!({
             "workerId": "worker-a",
             "type": "port_forward",
             "targetAddr": "target",
@@ -4058,11 +4668,7 @@ mod tests {
             "hubCookieHeader": "attacker-controlled",
             "hubCookieOrigin": "https://attacker.example"
         }))
-        .expect("deserialize the webview configuration");
-        assert!(config.hub_cookie_header.is_empty());
-        assert!(config.hub_cookie_origin.is_empty());
-        config.hub_cookie_header = "leapmux-session=native".to_string();
-        config.hub_cookie_origin = "https://hub.example.com".to_string();
+        .expect("deserialize the webview configuration ignoring extra cookie fields");
 
         assert_eq!(
             create_tunnel_request(config),
@@ -4077,8 +4683,6 @@ mod tests {
                     expected_worker_keys_hex: "010203".into(),
                     expected_user_id: "user-a".into(),
                     channel_epoch: "epoch-a".into(),
-                    hub_cookie_header: "leapmux-session=native".into(),
-                    hub_cookie_origin: "https://hub.example.com".into(),
                 }),
             })
         );
@@ -4105,26 +4709,60 @@ mod tests {
     }
 
     #[test]
-    fn distributed_tunnel_credentials_require_the_connected_hub_origin() {
-        let hub = Url::parse("https://hub.example.com:8443/base").unwrap();
-        let same = Url::parse("https://hub.example.com:8443/workspace").unwrap();
-        let other_port = Url::parse("https://hub.example.com/workspace").unwrap();
-        let other_scheme = Url::parse("http://hub.example.com:8443/workspace").unwrap();
-        require_same_hub_origin(&same, &hub).unwrap();
-        assert!(require_same_hub_origin(&other_port, &hub).is_err());
-        assert!(require_same_hub_origin(&other_scheme, &hub).is_err());
-    }
+    fn create_tunnel_succeeds_in_distributed_mode_without_webview_cookies() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("current-thread runtime");
 
-    #[test]
-    fn distributed_tunnel_cookie_header_keeps_only_nonempty_cookies() {
-        assert_eq!(
-            format_cookie_header(&[
-                ("leapmux-session".into(), "token".into()),
-                ("empty".into(), String::new()),
-                ("preference".into(), "value".into()),
-            ]),
-            "leapmux-session=token"
-        );
+        runtime.block_on(async {
+            let (session, mut writer_rx) = distributed_sidecar_session(false, "");
+            let config = TunnelConfigInput {
+                worker_id: "worker-a".into(),
+                r#type: "port_forward".into(),
+                target_addr: "target".into(),
+                target_port: 3000,
+                bind_addr: "127.0.0.1".into(),
+                bind_port: 3001,
+                expected_worker_keys_hex: "010203".into(),
+                expected_user_id: "user-a".into(),
+                channel_epoch: "epoch-a".into(),
+            };
+            let fut = session.create_tunnel(config);
+            tokio::pin!(fut);
+
+            std::future::poll_fn(|cx| {
+                let _ = fut.as_mut().poll(cx);
+                std::task::Poll::Ready(())
+            })
+            .await;
+
+            let req = resolve_test_request(
+                &session,
+                &mut writer_rx,
+                proto::Response {
+                    id: 0,
+                    error: String::new(),
+                    result: Some(proto::response::Result::CreateTunnel(
+                        proto::CreateTunnelResponse {
+                            result: Some(
+                                proto::create_tunnel_response::Result::Info(tunnel_info()),
+                            ),
+                        },
+                    )),
+                },
+            );
+            assert!(matches!(
+                req.method,
+                Some(proto::request::Method::CreateTunnel(_))
+            ));
+
+            let outcome = fut
+                .await
+                .expect("distributed create_tunnel succeeds without webview cookies");
+            let val = serde_json::to_value(outcome).expect("serialize outcome");
+            assert_eq!(val["kind"], json!("created"));
+            assert_eq!(val["info"]["id"], json!("tunnel-a"));
+        });
     }
 
     fn tunnel_info() -> proto::TunnelInfo {
@@ -4694,11 +5332,11 @@ mod tests {
     // no transport field for the webview to read.
     #[test]
     fn capabilities_of_each_mode_carry_no_transport_field() {
-        for (shell_mode, connected, local_solo, local_worker) in [
-            (ShellMode::Launcher, false, true, false),
-            (ShellMode::Solo, true, true, false),
-            (ShellMode::Distributed, false, false, false),
-            (ShellMode::Distributed, true, false, true),
+        for (shell_mode, connected, local_solo, local_worker, ssh_interactive_auth) in [
+            (ShellMode::Launcher, false, true, false, false),
+            (ShellMode::Solo, true, true, false, true),
+            (ShellMode::Distributed, false, false, false, false),
+            (ShellMode::Distributed, true, false, true, true),
         ] {
             let state = ShellState {
                 shell_mode,
@@ -4728,6 +5366,11 @@ mod tests {
                 Some(&serde_json::Value::Bool(local_worker)),
                 "{shell_mode:?} connected={connected}: local_worker is true for connected distributed only"
             );
+            assert_eq!(
+                json.get("sshInteractiveAuth"),
+                Some(&serde_json::Value::Bool(ssh_interactive_auth)),
+                "{shell_mode:?} connected={connected}: sshInteractiveAuth must match mode and connection state"
+            );
         }
     }
 
@@ -4753,6 +5396,7 @@ mod tests {
         assert_eq!(val["localWorkerRunning"], json!(true));
         assert_eq!(val["localWorkerId"], json!("wrk-local-1"));
         assert_eq!(val["capabilities"]["localWorker"], json!(true));
+        assert_eq!(val["capabilities"]["sshInteractiveAuth"], json!(true));
     }
 
     #[test]
@@ -4875,7 +5519,7 @@ mod tests {
         }
     }
 
-    fn distributed_sidecar_session(
+    pub(crate) fn distributed_sidecar_session(
         local_worker_running: bool,
         local_worker_id: &str,
     ) -> (SidecarSession, mpsc::UnboundedReceiver<proto::Frame>) {
@@ -4897,6 +5541,521 @@ mod tests {
             }),
         };
         (session, writer_rx)
+    }
+
+    pub(crate) fn resolve_test_request(
+        session: &SidecarSession,
+        writer_rx: &mut mpsc::UnboundedReceiver<proto::Frame>,
+        mut response: proto::Response,
+    ) -> proto::Request {
+        let frame = writer_rx
+            .try_recv()
+            .expect("command must write a request frame before suspending");
+        let req = match frame.message {
+            Some(proto::frame::Message::Request(req)) => req,
+            other => panic!("expected request frame, got {other:?}"),
+        };
+        response.id = req.id;
+        resolve_sidecar_response(&session.sidecar.pending, response);
+        req
+    }
+
+    #[test]
+    fn ssh_auth_rpc_methods_translate_all_seven_requests_and_responses() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("current-thread runtime");
+
+        let sample_settings_proto = proto::SshAuthSettings {
+            interactive_auth_enabled: true,
+            idle_timeout: proto::SshKeyIdleTimeout::SshKeyIdleTimeout1h as i32,
+            max_lifetime: proto::SshKeyMaxLifetime::SshKeyMaxLifetime8h as i32,
+            lock_on_sleep_or_screen_lock: true,
+        };
+        let sample_diag_proto = proto::SshAuthDiagnostics {
+            ssh_available: true,
+            ssh_version: "OpenSSH_9.9p1".to_string(),
+            interactive_supported: true,
+            agent_source: proto::SshAgentSource::LoginShell as i32,
+            agent_detail: "/tmp/agent.sock".to_string(),
+            keyring_available: true,
+            keyring_label: "macOS Keychain".to_string(),
+            keyring_unavailable_reason: String::new(),
+            unlocked_key_count: 2,
+            session_password_count: 1,
+        };
+
+        runtime.block_on(async {
+            // 1. begin_ssh_sign_in
+            {
+                let (session, mut writer_rx) = distributed_sidecar_session(true, "wrk-local");
+                let input: BeginSshSignInInput = serde_json::from_value(json!({
+                    "gatewayWorkerId": "wrk-local",
+                    "hostId": "host-1",
+                    "target": "prod.example",
+                    "action": "adopt_test",
+                    "linkedTestGrantId": "grant-test-1",
+                    "user": "alice",
+                    "port": 2222
+                }))
+                .expect("deserialize BeginSshSignInInput");
+                let fut = session.begin_ssh_sign_in(input);
+                tokio::pin!(fut);
+                std::future::poll_fn(|cx| {
+                    let _ = fut.as_mut().poll(cx);
+                    std::task::Poll::Ready(())
+                })
+                .await;
+                let req = resolve_test_request(
+                    &session,
+                    &mut writer_rx,
+                    proto::Response {
+                        id: 0,
+                        error: String::new(),
+                        result: Some(proto::response::Result::BeginSshSignIn(
+                            proto::BeginSshSignInResponse {
+                                grant_id: "grant-adopt-1".to_string(),
+                                expires_at_ms: 1700000030000,
+                            },
+                        )),
+                    },
+                );
+                assert_eq!(
+                    req.method,
+                    Some(proto::request::Method::BeginSshSignIn(
+                        proto::BeginSshSignInRequest {
+                            gateway_worker_id: "wrk-local".to_string(),
+                            host_id: "host-1".to_string(),
+                            target: "prod.example".to_string(),
+                            action: proto::SshSignInAction::AdoptTest as i32,
+                            linked_test_grant_id: "grant-test-1".to_string(),
+                            user: "alice".to_string(),
+                            port: 2222,
+                        }
+                    ))
+                );
+                let out = fut.await.expect("begin_ssh_sign_in succeeds");
+                assert_eq!(out.grant_id, "grant-adopt-1");
+                assert_eq!(out.expires_at_ms, 1700000030000);
+            }
+
+            // 2. cancel_ssh_sign_in
+            {
+                let (session, mut writer_rx) = distributed_sidecar_session(true, "wrk-local");
+                let fut = session.cancel_ssh_sign_in("grant-1".to_string(), true);
+                tokio::pin!(fut);
+                std::future::poll_fn(|cx| {
+                    let _ = fut.as_mut().poll(cx);
+                    std::task::Poll::Ready(())
+                })
+                .await;
+                let req = resolve_test_request(
+                    &session,
+                    &mut writer_rx,
+                    proto::Response {
+                        id: 0,
+                        error: String::new(),
+                        result: None,
+                    },
+                );
+                assert_eq!(
+                    req.method,
+                    Some(proto::request::Method::CancelSshSignIn(
+                        proto::CancelSshSignInRequest {
+                            grant_id: "grant-1".to_string(),
+                            close_parked_test: true,
+                        }
+                    ))
+                );
+                fut.await.expect("cancel_ssh_sign_in succeeds");
+            }
+
+            // 3. respond_ssh_auth_prompt
+            {
+                let (session, mut writer_rx) = distributed_sidecar_session(true, "wrk-local");
+                let input: RespondSshAuthPromptInput = serde_json::from_value(json!({
+                    "promptId": "prompt-7",
+                    "cancelled": false,
+                    "secret": "top-secret",
+                    "persistence": "os_keyring"
+                }))
+                .expect("deserialize RespondSshAuthPromptInput");
+                let fut = session.respond_ssh_auth_prompt(input);
+                tokio::pin!(fut);
+                std::future::poll_fn(|cx| {
+                    let _ = fut.as_mut().poll(cx);
+                    std::task::Poll::Ready(())
+                })
+                .await;
+                let req = resolve_test_request(
+                    &session,
+                    &mut writer_rx,
+                    proto::Response {
+                        id: 0,
+                        error: String::new(),
+                        result: None,
+                    },
+                );
+                assert_eq!(
+                    req.method,
+                    Some(proto::request::Method::RespondSshAuthPrompt(
+                        proto::RespondSshAuthPromptRequest {
+                            prompt_id: "prompt-7".to_string(),
+                            cancelled: false,
+                            secret: "top-secret".to_string(),
+                            persistence: proto::SshCredentialPersistence::OsKeyring as i32,
+                        }
+                    ))
+                );
+                fut.await.expect("respond_ssh_auth_prompt succeeds");
+            }
+
+            // 4. get_ssh_auth_settings
+            {
+                let (session, mut writer_rx) = distributed_sidecar_session(true, "wrk-local");
+                let fut = session.get_ssh_auth_settings(true);
+                tokio::pin!(fut);
+                std::future::poll_fn(|cx| {
+                    let _ = fut.as_mut().poll(cx);
+                    std::task::Poll::Ready(())
+                })
+                .await;
+                let req = resolve_test_request(
+                    &session,
+                    &mut writer_rx,
+                    proto::Response {
+                        id: 0,
+                        error: String::new(),
+                        result: Some(proto::response::Result::GetSshAuthSettings(
+                            proto::GetSshAuthSettingsResponse {
+                                settings: Some(sample_settings_proto),
+                                diagnostics: Some(sample_diag_proto.clone()),
+                            },
+                        )),
+                    },
+                );
+                assert_eq!(
+                    req.method,
+                    Some(proto::request::Method::GetSshAuthSettings(
+                        proto::GetSshAuthSettingsRequest {
+                            refresh_diagnostics: true,
+                        }
+                    ))
+                );
+                let out = fut.await.expect("get_ssh_auth_settings succeeds");
+                let val = serde_json::to_value(out).expect("serialize settings state");
+                assert_eq!(val["settings"]["idleTimeout"], json!("1h"));
+                assert_eq!(val["settings"]["maxLifetime"], json!("8h"));
+                assert_eq!(val["diagnostics"]["agentSource"], json!("login_shell"));
+                assert_eq!(val["diagnostics"]["unlockedKeyCount"], json!(2));
+            }
+
+            // 5. update_ssh_auth_settings
+            {
+                let (session, mut writer_rx) = distributed_sidecar_session(true, "wrk-local");
+                let next_settings: SshAuthSettingsPayload = serde_json::from_value(json!({
+                    "interactiveAuthEnabled": false,
+                    "idleTimeout": "until-quit",
+                    "maxLifetime": "until-quit",
+                    "lockOnSleepOrScreenLock": false
+                }))
+                .expect("deserialize SshAuthSettingsPayload");
+                let fut = session.update_ssh_auth_settings(next_settings);
+                tokio::pin!(fut);
+                std::future::poll_fn(|cx| {
+                    let _ = fut.as_mut().poll(cx);
+                    std::task::Poll::Ready(())
+                })
+                .await;
+                let req = resolve_test_request(
+                    &session,
+                    &mut writer_rx,
+                    proto::Response {
+                        id: 0,
+                        error: String::new(),
+                        result: Some(proto::response::Result::UpdateSshAuthSettings(
+                            proto::UpdateSshAuthSettingsResponse {
+                                settings: Some(proto::SshAuthSettings {
+                                    interactive_auth_enabled: false,
+                                    idle_timeout: proto::SshKeyIdleTimeout::UntilQuit as i32,
+                                    max_lifetime: proto::SshKeyMaxLifetime::UntilQuit as i32,
+                                    lock_on_sleep_or_screen_lock: false,
+                                }),
+                                diagnostics: Some(sample_diag_proto.clone()),
+                            },
+                        )),
+                    },
+                );
+                assert_eq!(
+                    req.method,
+                    Some(proto::request::Method::UpdateSshAuthSettings(
+                        proto::UpdateSshAuthSettingsRequest {
+                            settings: Some(proto::SshAuthSettings {
+                                interactive_auth_enabled: false,
+                                idle_timeout: proto::SshKeyIdleTimeout::UntilQuit as i32,
+                                max_lifetime: proto::SshKeyMaxLifetime::UntilQuit as i32,
+                                lock_on_sleep_or_screen_lock: false,
+                            }),
+                        }
+                    ))
+                );
+                let out = fut.await.expect("update_ssh_auth_settings succeeds");
+                assert!(!out.settings.interactive_auth_enabled);
+                assert_eq!(out.settings.idle_timeout, SshKeyIdleTimeoutToken::UntilQuit);
+                assert_eq!(out.settings.max_lifetime, SshKeyMaxLifetimeToken::UntilQuit);
+            }
+
+            // 6. lock_ssh_credentials
+            {
+                let (session, mut writer_rx) = distributed_sidecar_session(true, "wrk-local");
+                let fut = session.lock_ssh_credentials();
+                tokio::pin!(fut);
+                std::future::poll_fn(|cx| {
+                    let _ = fut.as_mut().poll(cx);
+                    std::task::Poll::Ready(())
+                })
+                .await;
+                let req = resolve_test_request(
+                    &session,
+                    &mut writer_rx,
+                    proto::Response {
+                        id: 0,
+                        error: String::new(),
+                        result: Some(proto::response::Result::LockSshCredentials(
+                            proto::LockSshCredentialsResponse {
+                                diagnostics: Some(proto::SshAuthDiagnostics {
+                                    unlocked_key_count: 0,
+                                    session_password_count: 0,
+                                    ..sample_diag_proto.clone()
+                                }),
+                            },
+                        )),
+                    },
+                );
+                assert_eq!(
+                    req.method,
+                    Some(proto::request::Method::LockSshCredentials(
+                        proto::LockSshCredentialsRequest {}
+                    ))
+                );
+                let diag = fut.await.expect("lock_ssh_credentials succeeds");
+                assert_eq!(diag.unlocked_key_count, 0);
+                assert_eq!(diag.session_password_count, 0);
+            }
+
+            // 7. forget_ssh_host_credentials
+            {
+                let (session, mut writer_rx) = distributed_sidecar_session(true, "wrk-local");
+                let fut = session.forget_ssh_host_credentials("host-99".to_string());
+                tokio::pin!(fut);
+                std::future::poll_fn(|cx| {
+                    let _ = fut.as_mut().poll(cx);
+                    std::task::Poll::Ready(())
+                })
+                .await;
+                let req = resolve_test_request(
+                    &session,
+                    &mut writer_rx,
+                    proto::Response {
+                        id: 0,
+                        error: String::new(),
+                        result: Some(proto::response::Result::ForgetSshHostCredentials(
+                            proto::ForgetSshHostCredentialsResponse {
+                                diagnostics: Some(sample_diag_proto.clone()),
+                            },
+                        )),
+                    },
+                );
+                assert_eq!(
+                    req.method,
+                    Some(proto::request::Method::ForgetSshHostCredentials(
+                        proto::ForgetSshHostCredentialsRequest {
+                            host_id: "host-99".to_string(),
+                        }
+                    ))
+                );
+                let diag = fut.await.expect("forget_ssh_host_credentials succeeds");
+                assert_eq!(diag.keyring_label, "macOS Keychain");
+            }
+        });
+    }
+
+    #[test]
+    fn ssh_auth_event_for_main_window_formats_all_three_events() {
+        let prompt = proto::event::Payload::SshAuthPrompt(proto::SshAuthPromptEvent {
+            prompt_id: "p-1".to_string(),
+            grant_id: "g-1".to_string(),
+            host_label: "prod-api".to_string(),
+            hop_label: "alice@10.0.0.42".to_string(),
+            kind: proto::SshAuthPromptKind::KeyboardInteractive as i32,
+            prompt_text: "Password: ".to_string(),
+            remote_notice: "Enter Duo code".to_string(),
+            key_path: String::new(),
+            key_fingerprint: String::new(),
+            default_persistence: proto::SshCredentialPersistence::Once as i32,
+            allow_session_persistence: true,
+            allow_keyring_persistence: true,
+            keyring_label: "macOS Keychain".to_string(),
+            inline_error: String::new(),
+        });
+        let (name, payload) =
+            ssh_auth_event_for_main_window(&prompt).expect("prompt event translates");
+        assert_eq!(name, contracts_generated::EVENT_SSH_AUTH_PROMPT);
+        assert_eq!(payload["promptId"], json!("p-1"));
+        assert_eq!(payload["kind"], json!("keyboard_interactive"));
+        assert_eq!(payload["defaultPersistence"], json!("once"));
+        assert_eq!(payload["remoteNotice"], json!("Enter Duo code"));
+
+        let closed = proto::event::Payload::SshAuthPromptClosed(proto::SshAuthPromptClosedEvent {
+            prompt_id: "p-1".to_string(),
+            reason: "completed".to_string(),
+        });
+        let (name, payload) =
+            ssh_auth_event_for_main_window(&closed).expect("prompt closed event translates");
+        assert_eq!(name, contracts_generated::EVENT_SSH_AUTH_PROMPT_CLOSED);
+        assert_eq!(payload["promptId"], json!("p-1"));
+        assert_eq!(payload["reason"], json!("completed"));
+
+        let state_changed =
+            proto::event::Payload::SshAuthStateChanged(proto::SshAuthStateChangedEvent {
+                diagnostics: Some(proto::SshAuthDiagnostics {
+                    ssh_available: true,
+                    ssh_version: "OpenSSH_9.9p1".to_string(),
+                    interactive_supported: true,
+                    agent_source: proto::SshAgentSource::SshConfig as i32,
+                    agent_detail: "~/.1password/agent.sock".to_string(),
+                    keyring_available: true,
+                    keyring_label: "macOS Keychain".to_string(),
+                    keyring_unavailable_reason: String::new(),
+                    unlocked_key_count: 1,
+                    session_password_count: 2,
+                }),
+            });
+        let (name, payload) =
+            ssh_auth_event_for_main_window(&state_changed).expect("state changed event translates");
+        assert_eq!(name, contracts_generated::EVENT_SSH_AUTH_STATE_CHANGED);
+        assert_eq!(payload["agentSource"], json!("ssh_config"));
+        assert_eq!(payload["unlockedKeyCount"], json!(1));
+        assert_eq!(payload["sessionPasswordCount"], json!(2));
+
+        // Unspecified prompt kind or missing diagnostics are dropped safely.
+        assert!(
+            ssh_auth_event_for_main_window(&proto::event::Payload::SshAuthPrompt(
+                proto::SshAuthPromptEvent::default(),
+            ))
+            .is_none()
+        );
+        assert!(
+            ssh_auth_event_for_main_window(&proto::event::Payload::SshAuthStateChanged(
+                proto::SshAuthStateChangedEvent { diagnostics: None },
+            ))
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn prepare_ssh_config_path_enforces_security_and_permissions() {
+        let base = std::env::temp_dir().join(format!(
+            "lmx-open-ssh-cfg-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&base).expect("create temp test root");
+
+        // 1. Unresolvable home with unset or blank override fails.
+        assert!(prepare_ssh_config_path(None, None).is_err());
+        assert!(prepare_ssh_config_path(Some("   "), None).is_err());
+
+        // 2. Disabled sentinels rejected case-insensitively.
+        for disabled in ["none", "NONE", "nul", "NUL", r"\\.\nul", r"\\.\NUL"] {
+            assert!(
+                prepare_ssh_config_path(Some(disabled), Some(base.clone())).is_err(),
+                "{disabled} must be rejected"
+            );
+        }
+
+        // 3. Unset and blank LEAPMUX_SSH_CONFIG fall back to <home>/.ssh/config,
+        // creating missing parent dir with 0700 and file with 0600 on Unix.
+        let home1 = base.join("home1");
+        fs::create_dir_all(&home1).expect("create home1");
+        let resolved = prepare_ssh_config_path(None, Some(home1.clone()))
+            .expect("unset override creates ~/.ssh/config");
+        assert_eq!(resolved, home1.join(".ssh").join("config"));
+        assert!(fs::metadata(&resolved).unwrap().is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir_mode = fs::metadata(home1.join(".ssh"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            let file_mode = fs::metadata(&resolved).unwrap().permissions().mode() & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            assert_eq!(file_mode, 0o600);
+        }
+
+        let home2 = base.join("home2");
+        fs::create_dir_all(&home2).expect("create home2");
+        let resolved_blank = prepare_ssh_config_path(Some("  \t "), Some(home2.clone()))
+            .expect("blank override falls back to ~/.ssh/config");
+        assert_eq!(resolved_blank, home2.join(".ssh").join("config"));
+
+        // 4. Existing parent directory permissions are NOT modified.
+        let existing_parent = base.join("existing-parent");
+        fs::create_dir_all(&existing_parent).expect("create existing parent");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&existing_parent, fs::Permissions::from_mode(0o755))
+                .expect("set 0755 on existing parent");
+        }
+        let nested_cfg = existing_parent.join("custom_config");
+        let resolved_existing =
+            prepare_ssh_config_path(nested_cfg.to_str(), Some(base.clone())).expect("create file");
+        assert_eq!(resolved_existing, nested_cfg);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let parent_mode = fs::metadata(&existing_parent).unwrap().permissions().mode() & 0o777;
+            let file_mode = fs::metadata(&nested_cfg).unwrap().permissions().mode() & 0o777;
+            assert_eq!(
+                parent_mode, 0o755,
+                "existing parent dir must not be chmodded"
+            );
+            assert_eq!(file_mode, 0o600);
+        }
+
+        // 5. Reject a directory path.
+        let dir_target = base.join("dir-target");
+        fs::create_dir_all(&dir_target).expect("create dir target");
+        assert!(prepare_ssh_config_path(dir_target.to_str(), Some(base.clone())).is_err());
+
+        // 6. Unix-specific checks: reject /dev/null and dangling symlink; accept symlink to regular file.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+
+            assert!(prepare_ssh_config_path(Some("/dev/null"), Some(base.clone())).is_err());
+
+            let dangling = base.join("dangling-link");
+            symlink(base.join("does-not-exist"), &dangling).expect("create dangling symlink");
+            assert!(prepare_ssh_config_path(dangling.to_str(), Some(base.clone())).is_err());
+
+            let real_target = base.join("real-ssh-config");
+            fs::write(&real_target, "Host test\n").expect("write real target");
+            let valid_link = base.join("valid-link");
+            symlink(&real_target, &valid_link).expect("create valid symlink");
+            let linked = prepare_ssh_config_path(valid_link.to_str(), Some(base.clone()))
+                .expect("symlink to regular file must be accepted");
+            assert_eq!(linked, valid_link);
+            assert_eq!(fs::read_to_string(&real_target).unwrap(), "Host test\n");
+        }
+
+        let _ = fs::remove_dir_all(&base);
     }
 
     fn take_request_id(writer_rx: &mut mpsc::UnboundedReceiver<proto::Frame>) -> u64 {

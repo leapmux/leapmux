@@ -144,13 +144,11 @@ func startTrustedSSHTestServer(t *testing.T, extraEnv map[string]string) (*sshte
 	runner := &Runner{
 		SSHConfigPath:  cfgPath,
 		KnownHostsPath: khPath,
-		ControlDir:     filepath.Join(dir, "ctl"),
 	}
 	cfg := &leapmuxv1.SshHostConfig{Target: "bootbox"}
 	probe, err := ProbeHostKey(context.Background(), runner, cfg)
 	require.NoError(t, err)
 	require.NoError(t, TrustHostKey(context.Background(), runner, cfg, probe.Fingerprint))
-	t.Cleanup(func() { runner.CloseMaster(context.Background(), cfg) })
 	return srv, runner, cfg
 }
 
@@ -759,12 +757,17 @@ func TestProbeRemoteUsesExplicitFallbackCacheVerAndPromotesCrossPlatform(t *test
 	}
 	fallbackPath := "/remote/data/bin/9.8.7-dev-local/leapmux"
 	testutil.WriteExecutable(t, fakeSSH, fmt.Sprintf("#!/bin/sh\n"+
-		"cat > %s\n"+
-		"printf 'LMX_OS=%s\\nLMX_ARCH=%s\\nLMX_HOST=crossbox\\nLMX_HOME=/remote\\nLMX_DATA_DIR=/remote/data\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=\\nLMX_FALLBACK_CACHED=%s\\n'\n",
-		shellquote.POSIX.Arg(capturedScript), crossOS, crossArch, fallbackPath,
+		"if [ ! -f %s ]; then\n"+
+		"  while IFS= read -r line; do\n"+
+		"    printf '%%s\\n' \"$line\" >> %s\n"+
+		"    [ \"$line\" = \"}\" ] && break\n"+
+		"  done\n"+
+		"fi\n"+
+		"printf 'LMX_OS=%s\\nLMX_ARCH=%s\\nLMX_HOST=crossbox\\nLMX_HOME=/remote\\nLMX_DATA_DIR=/remote/data\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=\\nLMX_FALLBACK_CACHED=%s\\n__LEAPMUX_PROBE_END__\\n'\n",
+		shellquote.POSIX.Arg(capturedScript), shellquote.POSIX.Arg(capturedScript), crossOS, crossArch, fallbackPath,
 	))
 
-	runner := &Runner{SSHBinary: fakeSSH, ControlDir: t.TempDir()}
+	runner := &Runner{SSHBinary: fakeSSH}
 	cfg := &leapmuxv1.SshHostConfig{Target: "crossbox"}
 
 	probe, err := ProbeRemote(context.Background(), runner, cfg, "9.8.7-dev-abcdef012345", "9.8.7-dev-local")
@@ -784,7 +787,7 @@ func TestProbeRemoteUsesExplicitFallbackCacheVerAndPromotesCrossPlatform(t *test
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
 
-	res, err := sup.Test(context.Background(), cfg, false, "")
+	res, err := sup.Test(context.Background(), cfg, TestOptions{})
 	require.NoError(t, err)
 	assert.True(t, res.GetReachable())
 	assert.Equal(t, fallbackPath, res.GetExistingWorkerPath())

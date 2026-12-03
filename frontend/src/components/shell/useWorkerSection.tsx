@@ -17,7 +17,7 @@ import {
 } from '~/api/sshHosts'
 import { channelManager, setConfirmKeyPin } from '~/api/workerRpc'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
-import { showWarnToast } from '~/components/common/Toast'
+import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { AddTunnelDialog } from '~/components/workers/AddTunnelDialog'
 import { createSshConnectController } from '~/components/workers/createSshConnectController'
 import { RegisterWorkerDialog } from '~/components/workers/RegisterWorkerDialog'
@@ -347,6 +347,19 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
       })
   }
 
+  function handleForgetSshHostPassword(entry: ManagedSshHost): void {
+    const capturedScope = opts.workerTrustScope()
+    void platformBridge.forgetSshHostCredentials(entry.host.id)
+      .then(() => {
+        if (isScopeLive(capturedScope))
+          showInfoToast(`Cleared saved SSH passwords for "${sshHostDisplayName(entry.host)}".`)
+      })
+      .catch((err: unknown) => {
+        if (isScopeLive(capturedScope))
+          showWarnToast(`Failed to clear saved SSH passwords for "${sshHostDisplayName(entry.host)}": ${formatErrorMessage(err)}`)
+      })
+  }
+
   function openRemoveSshHost(entry: ManagedSshHost): void {
     setRemoveDeregisterWorker(true)
     setRemoveStopRemoteWorker(false)
@@ -595,6 +608,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
       onEdit: entry => setSshDialogMode({ kind: 'edit', host: entry }),
       onRemove: openRemoveSshHost,
       onVerifyKey: sshConnect.openKeyDialog,
+      onForgetPassword: handleForgetSshHostPassword,
     },
     Dialogs,
   }

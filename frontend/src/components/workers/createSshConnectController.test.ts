@@ -6,6 +6,7 @@ import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as platformBridgeModule from '~/api/platformBridge'
 import {
   SshErrorCode,
   SshHostConfigSchema,
@@ -190,6 +191,7 @@ describe('createSshConnectController', () => {
       gatewayWorkerId: 'gw-1',
       id: 'host-1',
       host: unknownHost,
+      isLocalGateway: false,
       trustHostKey: true,
       expectedHostKeyFingerprint: 'SHA256:fresh-fp',
     })
@@ -848,5 +850,71 @@ describe('createSshConnectController', () => {
     })
 
     dispose()
+  })
+
+  it('computes isLocalGateway for Desktop Solo bundled vs remote workers and suppresses dialog spam on AUTH_REQUIRED', async () => {
+    const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue({
+      mode: 'tauri-desktop-solo',
+      tunnels: true,
+      localWorker: false,
+      appControl: true,
+      windowControl: true,
+      systemPermissions: true,
+      localSolo: true,
+      sshInteractiveAuth: true,
+    })
+    const localWorker = create(WorkerSchema, { id: 'gw-solo', online: true, autoRegistered: true })
+    const remoteWorker = create(WorkerSchema, { id: 'gw-remote', online: true, autoRegistered: false })
+
+    const onConnectError = vi.fn()
+    let dispose!: () => void
+    const controller = createRoot((d) => {
+      dispose = d
+      return createSshConnectController({
+        workers: () => [localWorker, remoteWorker],
+        onConnectError,
+      })
+    })
+
+    try {
+      const localHost = makeHost({ id: 'h-local', state: SshHostState.DISCONNECTED, generation: 1n })
+      mockConnectSshHost.mockImplementationOnce(async () => commitHost('gw-solo', makeHost({
+        id: 'h-local',
+        state: SshHostState.CONNECTING,
+        generation: 2n,
+      })))
+      await controller.connect(managed(localHost, 'gw-solo'))
+      expect(mockConnectSshHost).toHaveBeenLastCalledWith(expect.objectContaining({
+        gatewayWorkerId: 'gw-solo',
+        isLocalGateway: true,
+      }))
+
+      // Transition to AUTH_REQUIRED must settle cleanly without firing onConnectError.
+      sshHostsStore.upsertHost('gw-solo', makeHost({
+        id: 'h-local',
+        state: SshHostState.ERROR,
+        errorCode: SshErrorCode.AUTH_REQUIRED,
+        generation: 2n,
+      }))
+      await flushMicrotasks()
+      expect(controller.connectingHost()).toBeNull()
+      expect(onConnectError).not.toHaveBeenCalled()
+
+      const remoteHost = makeHost({ id: 'h-remote', state: SshHostState.DISCONNECTED, generation: 1n })
+      mockConnectSshHost.mockImplementationOnce(async () => commitHost('gw-remote', makeHost({
+        id: 'h-remote',
+        state: SshHostState.CONNECTING,
+        generation: 2n,
+      })))
+      await controller.connect(managed(remoteHost, 'gw-remote'))
+      expect(mockConnectSshHost).toHaveBeenLastCalledWith(expect.objectContaining({
+        gatewayWorkerId: 'gw-remote',
+        isLocalGateway: false,
+      }))
+    }
+    finally {
+      dispose()
+      capsSpy.mockRestore()
+    }
   })
 })

@@ -329,18 +329,19 @@ func NormalizeAndValidateConfig(in *leapmuxv1.SshHostConfig) (*leapmuxv1.SshHost
 		return nil, "", errors.New("ssh host config is required")
 	}
 	cfg := &leapmuxv1.SshHostConfig{
-		Target:          strings.TrimSpace(in.GetTarget()),
-		DisplayName:     strings.TrimSpace(in.GetDisplayName()),
-		User:            strings.TrimSpace(in.GetUser()),
-		Port:            in.GetPort(),
-		IdentityFile:    strings.TrimSpace(in.GetIdentityFile()),
-		ProxyJump:       strings.TrimSpace(in.GetProxyJump()),
-		RemoteDataDir:   strings.TrimSpace(in.GetRemoteDataDir()),
-		BinarySource:    in.GetBinarySource(),
-		TransportMode:   in.GetTransportMode(),
-		AutoConnect:     in.GetAutoConnect(),
-		ForwardAgent:    in.GetForwardAgent(),
-		ExtraSshOptions: slices.Clone(in.GetExtraSshOptions()),
+		Target:             strings.TrimSpace(in.GetTarget()),
+		DisplayName:        strings.TrimSpace(in.GetDisplayName()),
+		User:               strings.TrimSpace(in.GetUser()),
+		Port:               in.GetPort(),
+		IdentityFile:       strings.TrimSpace(in.GetIdentityFile()),
+		ProxyJump:          strings.TrimSpace(in.GetProxyJump()),
+		RemoteDataDir:      strings.TrimSpace(in.GetRemoteDataDir()),
+		BinarySource:       in.GetBinarySource(),
+		TransportMode:      in.GetTransportMode(),
+		AutoConnect:        in.GetAutoConnect(),
+		ForwardAgent:       in.GetForwardAgent(),
+		ExtraSshOptions:    slices.Clone(in.GetExtraSshOptions()),
+		NonInteractiveOnly: in.GetNonInteractiveOnly(),
 	}
 	if cfg.BinarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_UNSPECIFIED {
 		cfg.BinarySource = leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO
@@ -371,7 +372,8 @@ func ConnectionFieldsChanged(prev, next *leapmuxv1.SshHostConfig) bool {
 		prev.GetForwardAgent() != next.GetForwardAgent() ||
 		!slices.Equal(prev.GetExtraSshOptions(), next.GetExtraSshOptions()) ||
 		prev.GetBinarySource() != next.GetBinarySource() ||
-		prev.GetTransportMode() != next.GetTransportMode()
+		prev.GetTransportMode() != next.GetTransportMode() ||
+		prev.GetNonInteractiveOnly() != next.GetNonInteractiveOnly()
 }
 
 // ValidateTrustHostKey enforces that trust_host_key=true always supplies a

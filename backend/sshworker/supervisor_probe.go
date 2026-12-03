@@ -124,28 +124,132 @@ func sshTestErrorResult(err error, latency time.Duration) *leapmuxv1.SshTestResu
 	return res
 }
 
+// TestOptions configures a Supervisor.Test probe invocation.
+type TestOptions struct {
+	TrustHostKey               bool
+	ExpectedHostKeyFingerprint string
+	DesktopAuthGrantID         string
+	OwnerUserID                string
+	HubScope                   string
+}
+
 // Test probes connectivity, host-key status, platform metadata, existing
-// Worker binary, and installed coding agents on cfg.
-func (s *Supervisor) Test(ctx context.Context, cfg *leapmuxv1.SshHostConfig, trustHostKey bool, expectedFingerprint string) (*leapmuxv1.SshTestResult, error) {
+// Worker binary, and installed coding agents on cfg. When authorized by a
+// single-use Desktop TEST grant, the authenticated `/bin/sh -s` session is
+// parked for 60 seconds so a follow-up Save & connect (ADOPT_TEST) reuses it
+// without re-authenticating.
+func (s *Supervisor) Test(ctx context.Context, cfg *leapmuxv1.SshHostConfig, opts TestOptions) (*leapmuxv1.SshTestResult, error) {
 	if err := ValidateConfig(cfg); err != nil {
+		return nil, err
+	}
+	if err := ValidateTrustHostKey(opts.TrustHostKey, opts.ExpectedHostKeyFingerprint); err != nil {
 		return nil, err
 	}
 	start := s.clock.Now()
 
-	// Only run TrustHostKey ahead of ProbeRemote when the caller explicitly
-	// asks to pin a fingerprint; otherwise ProbeRemote runs under BatchMode=yes
-	// (honoring StrictHostKeyChecking from local SSH config and failing closed
-	// on unknown/changed keys by default) in one round-trip.
-	if trustHostKey {
-		if _, _, err := trustHostKeyWithResult(ctx, s.runner, cfg, expectedFingerprint); err != nil {
+	// Pin an explicit host-key fingerprint BEFORE PrepareAttempt so known_hosts
+	// already contains the trusted entry when the broker scans known_hosts.
+	if opts.TrustHostKey {
+		if _, _, err := trustHostKeyWithResult(ctx, s.runner, cfg, opts.ExpectedHostKeyFingerprint); err != nil {
 			return sshTestErrorResult(err, s.clock.Now().Sub(start)), nil
 		}
 	}
 
-	cacheVer, fallbackVer := s.cacheVersions()
-	probe, err := ProbeRemote(ctx, s.runner, cfg, cacheVer, fallbackVer)
+	var (
+		claimedGrant *ClaimedGrant
+		authHandle   *AttemptHandle
+		execCfg      *AttemptExecConfig
+		attemptCtx   = ctx
+	)
+	if s.authBroker != nil {
+		if grantID := opts.DesktopAuthGrantID; grantID != "" {
+			if cg, ok := s.authBroker.ConsumeGrant(grantID, s.gatewayWorkerID, "", cfg, []SignInAction{SignInActionTest}); ok {
+				claimedGrant = cg
+			}
+		}
+		var prepErr error
+		authHandle, prepErr = s.authBroker.PrepareAttempt(ctx, PrepareAttemptRequest{
+			Runner:       s.runner,
+			Config:       cfg,
+			HostLabel:    workerDisplayName(cfg),
+			OwnerUserID:  opts.OwnerUserID,
+			HubScope:     cmp.Or(opts.HubScope, s.hubScope),
+			ClaimedGrant: claimedGrant,
+		})
+		if prepErr != nil {
+			return sshTestErrorResult(prepErr, s.clock.Now().Sub(start)), nil
+		}
+		if authHandle != nil {
+			if authHandle.Close != nil {
+				defer authHandle.Close()
+			}
+			if authHandle.AttemptCtx != nil {
+				attemptCtx = authHandle.AttemptCtx
+			}
+			execCfg = authHandle.ExecConfig
+		}
+	}
+
+	sess, err := OpenSingleSession(attemptCtx, s.runner, cfg, execCfg)
 	if err != nil {
+		if ErrorCodeOf(err) == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED && authHandle != nil && authHandle.OnAuthFailed != nil {
+			authHandle.OnAuthFailed()
+		}
 		return sshTestErrorResult(err, s.clock.Now().Sub(start)), nil
+	}
+	detach := sess.AttachContext(attemptCtx)
+	cacheVer, fallbackVer := s.cacheVersions()
+	probe, err := sess.Probe(attemptCtx, cacheVer, fallbackVer)
+	detach()
+	if err != nil {
+		_ = sess.Close()
+		if ErrorCodeOf(err) == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED && authHandle != nil && authHandle.OnAuthFailed != nil {
+			authHandle.OnAuthFailed()
+		}
+		return sshTestErrorResult(err, s.clock.Now().Sub(start)), nil
+	}
+	if authHandle != nil && authHandle.CommitPendingSaves != nil {
+		_ = authHandle.CommitPendingSaves(attemptCtx)
+	}
+
+	var (
+		parkedReady     bool
+		parkedExpiresMs int64
+	)
+	if claimedGrant != nil && s.parkedTests != nil {
+		var usedKeys []string
+		if authHandle != nil && authHandle.UsedKeyIDs != nil {
+			usedKeys = authHandle.UsedKeyIDs()
+		}
+		if len(usedKeys) > 0 && s.authBroker != nil {
+			s.authBroker.AcquireBridgeUse(usedKeys...)
+			sess.SetUsedKeyIDs(usedKeys)
+		}
+		verifiedFPs := ""
+		if authHandle != nil {
+			verifiedFPs = authHandle.VerifiedHopFingerprints
+		}
+		expiresAt, parkErr := s.parkedTests.Park(&ParkedTestEntry{
+			Key: ParkedTestKey{
+				OwnerUserID:             opts.OwnerUserID,
+				HubScope:                cmp.Or(opts.HubScope, s.hubScope),
+				ConfigHash:              ParkedTestConfigHash(cfg),
+				VerifiedHopFingerprints: verifiedFPs,
+				LinkedTestGrantID:       claimedGrant.GrantID,
+			},
+			Session:    sess,
+			Probe:      probe,
+			UsedKeyIDs: usedKeys,
+		})
+		if parkErr == nil {
+			parkedReady = true
+			parkedExpiresMs = expiresAt.UnixMilli()
+		} else {
+			_ = sess.CloseGraceful(DefaultPersistentCloseTimeout)
+			s.releaseUsedKeys(usedKeys)
+		}
+	} else {
+		_ = sess.CloseGraceful(DefaultPersistentCloseTimeout)
 	}
 
 	existingPath := probe.CachedBinaryPath
@@ -156,14 +260,16 @@ func (s *Supervisor) Test(ctx context.Context, cfg *leapmuxv1.SshHostConfig, tru
 	}
 
 	return &leapmuxv1.SshTestResult{
-		Reachable:             true,
-		RemoteOs:              probe.OS,
-		RemoteArch:            probe.Arch,
-		RemoteHostname:        probe.Hostname,
-		ExistingWorkerVersion: existingVer,
-		ExistingWorkerPath:    existingPath,
-		DetectedAgents:        probe.DetectedAgents,
-		LatencyMs:             s.clock.Now().Sub(start).Milliseconds(),
+		Reachable:                true,
+		RemoteOs:                 probe.OS,
+		RemoteArch:               probe.Arch,
+		RemoteHostname:           probe.Hostname,
+		ExistingWorkerVersion:    existingVer,
+		ExistingWorkerPath:       existingPath,
+		DetectedAgents:           probe.DetectedAgents,
+		LatencyMs:                s.clock.Now().Sub(start).Milliseconds(),
+		ParkedSessionReady:       parkedReady,
+		ParkedSessionExpiresAtMs: parkedExpiresMs,
 	}, nil
 }
 

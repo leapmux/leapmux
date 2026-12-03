@@ -11,34 +11,37 @@ import (
 	"github.com/leapmux/leapmux/internal/util/envprobe"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/bootstrap"
+	"github.com/leapmux/leapmux/sshworker/sshauth"
 )
 
-// RunAgentHelper runs a native environment probe or a provider helper, and
-// reports whether it did. Every executable that can run the
+// RunAgentHelper runs the SSH askpass helper, a native environment probe, or a
+// provider helper, and reports whether it did. Every executable that can run the
 // worker calls it first in main, before it sets up logging or reads its
-// arguments: the helper's stderr reaches the provider's CLI as a message, so a
-// log line there would reach it too.
+// arguments: the helper's stderr reaches the calling CLI as a message, so a log
+// line there would reach it too.
 //
-// A provider helper starts with NO argument and
-// contracts.EnvAgentHelper is set. The provider's CLI starts the helper with no
-// argument. The leapmux CLI needs an argument for everything else it does. The
-// desktop sidecar starts with no argument too, and the desktop shell removes an
-// inherited copy of the variable when it spawns the sidecar, so the executable
-// never mistakes either run for a helper.
+// An SSH askpass helper starts with contracts.EnvSshAskpassHelper == "1" and
+// receives the prompt string in args[0]. A provider helper starts with NO
+// argument and contracts.EnvAgentHelper set. The desktop shell removes
+// inherited copies of both variables when it spawns the sidecar, so normal runs
+// never mistake themselves for a helper.
 //
 // A helper ends when the process receives an interrupt or a termination
 // signal, which is what a CLI sends a helper it no longer waits for.
 //
-// A run that is not a helper removes the variable from its own environment.
-// Every process that the run starts then inherits no spec path of another
-// agent: a terminal, a nested worker, and any other child alike.
+// A run that is not a helper removes the helper variables from its own
+// environment so no child process inherits them.
 func RunAgentHelper(args []string, stdin io.Reader, stdout, stderr io.Writer) (exitCode int, handled bool) {
+	if code, ok := sshauth.RunAskpassHelper(args, stdout, stderr); ok {
+		return code, true
+	}
 	if code, probe := envprobe.Run(args, stdout, stderr); probe {
 		return code, true
 	}
 	exitCode, handled = runAgentHelper(args, os.Getenv, stdin, stdout, stderr, bootstrap.RunAgentHelper)
 	if !handled {
 		_ = os.Unsetenv(contracts.EnvAgentHelper)
+		sshauth.UnsetAskpassHelperEnv()
 	}
 	return exitCode, handled
 }

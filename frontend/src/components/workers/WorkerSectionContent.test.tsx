@@ -1364,6 +1364,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
       windowControl: true,
       systemPermissions: true,
       localSolo: false,
+      sshInteractiveAuth: true,
     })
     vi.mocked(platformBridge.localWorkerStatus).mockReturnValueOnce({
       enabled: true,
@@ -1425,5 +1426,171 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     expect(spacer).not.toBeNull()
     expect(spacer).toHaveAttribute('aria-hidden', 'true')
     expect(spacer!.nextElementSibling?.contains(nameEl)).toBe(true)
+  })
+
+  it('renders inline Sign in button for AUTH_REQUIRED and AWAITING_AUTH and invokes onConnect', () => {
+    const tunnelStore = createTunnelStore(authState.scope!)
+    const onConnect = vi.fn()
+    const linkedAuthRequired = {
+      gatewayWorkerId: 'gw-local',
+      host: create(SshHostSchema, {
+        id: 'ssh-linked-auth',
+        workerId: 'w-linked',
+        config: create(SshHostConfigSchema, { target: 'prod-api', displayName: 'Prod API' }),
+        status: create(SshHostStatusSchema, {
+          state: SshHostState.ERROR,
+          errorCode: SshErrorCode.AUTH_REQUIRED,
+          stage: SshHostStage.AWAITING_AUTH,
+        }),
+      }),
+    }
+    const unlinkedAwaitingAuth = {
+      gatewayWorkerId: 'gw-local',
+      host: create(SshHostSchema, {
+        id: 'ssh-unlinked-auth',
+        workerId: '',
+        config: create(SshHostConfigSchema, { target: 'staging', displayName: 'Staging' }),
+        status: create(SshHostStatusSchema, {
+          state: SshHostState.ERROR,
+          stage: SshHostStage.AWAITING_AUTH,
+        }),
+      }),
+    }
+
+    render(() => (
+      <TunnelProvider store={tunnelStore}>
+        <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+          <WorkerSectionContent
+            workers={[
+              makeWorker('w-linked'),
+            ]}
+            sshHosts={[linkedAuthRequired, unlinkedAwaitingAuth]}
+            workerInfo={() => defaultWorkerInfo}
+            channelStatus={() => 'disconnected' as ChannelStatus}
+            onAddTunnel={vi.fn()}
+            onDeregister={vi.fn()}
+            sshHostActions={{
+              onOpenConnect: vi.fn(),
+              onConnect,
+              onDisconnect: vi.fn(),
+              onEdit: vi.fn(),
+              onRemove: vi.fn(),
+              onVerifyKey: vi.fn(),
+            }}
+          />
+        </TabTunnelProvider>
+      </TunnelProvider>
+    ))
+
+    const signInButtons = screen.getAllByTestId('ssh-sign-in')
+    expect(signInButtons).toHaveLength(2)
+    expect(screen.getAllByTestId('ssh-host-stage').map(el => el.textContent)).toEqual([
+      'Sign-in required',
+      'Sign-in required',
+    ])
+    expect(screen.queryByTestId('ssh-verify-key')).not.toBeInTheDocument()
+
+    fireEvent.click(signInButtons[0]!)
+    fireEvent.click(signInButtons[1]!)
+    expect(onConnect).toHaveBeenNthCalledWith(1, linkedAuthRequired)
+    expect(onConnect).toHaveBeenNthCalledWith(2, unlinkedAwaitingAuth)
+  })
+
+  it('passes computed isLocalGateway to both linked and unlinked WorkerContextMenu sites', () => {
+    const tunnelStore = createTunnelStore(authState.scope!)
+    const onForgetPassword = vi.fn()
+    vi.mocked(getCapabilities).mockReturnValue({
+      mode: 'tauri-desktop-solo',
+      tunnels: true,
+      localWorker: false,
+      appControl: true,
+      windowControl: true,
+      systemPermissions: true,
+      localSolo: true,
+      sshInteractiveAuth: true,
+    })
+
+    const localGateway = create(WorkerSchema, { id: 'gw-local', online: true, autoRegistered: true })
+    const remoteGateway = create(WorkerSchema, { id: 'gw-remote', online: true, autoRegistered: false })
+    const linkedLocalHost = {
+      gatewayWorkerId: 'gw-local',
+      host: create(SshHostSchema, {
+        id: 'ssh-linked-local',
+        workerId: 'w-linked-local',
+        config: create(SshHostConfigSchema, { target: 'local-target', displayName: 'Linked Local' }),
+        status: create(SshHostStatusSchema, { state: SshHostState.CONNECTED }),
+      }),
+    }
+    const unlinkedLocalHost = {
+      gatewayWorkerId: 'gw-local',
+      host: create(SshHostSchema, {
+        id: 'ssh-unlinked-local',
+        workerId: '',
+        config: create(SshHostConfigSchema, { target: 'unlinked-local', displayName: 'Unlinked Local' }),
+        status: create(SshHostStatusSchema, { state: SshHostState.DISCONNECTED }),
+      }),
+    }
+    const unlinkedRemoteHost = {
+      gatewayWorkerId: 'gw-remote',
+      host: create(SshHostSchema, {
+        id: 'ssh-unlinked-remote',
+        workerId: '',
+        config: create(SshHostConfigSchema, { target: 'unlinked-remote', displayName: 'Unlinked Remote' }),
+        status: create(SshHostStatusSchema, { state: SshHostState.DISCONNECTED }),
+      }),
+    }
+
+    try {
+      render(() => (
+        <TunnelProvider store={tunnelStore}>
+          <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+            <WorkerSectionContent
+              workers={[
+                localGateway,
+                remoteGateway,
+                makeWorker('w-linked-local'),
+              ]}
+              sshHosts={[linkedLocalHost, unlinkedLocalHost, unlinkedRemoteHost]}
+              workerInfo={() => defaultWorkerInfo}
+              channelStatus={() => 'connected' as ChannelStatus}
+              onAddTunnel={vi.fn()}
+              onDeregister={vi.fn()}
+              sshHostActions={{
+                onOpenConnect: vi.fn(),
+                onConnect: vi.fn(),
+                onDisconnect: vi.fn(),
+                onEdit: vi.fn(),
+                onRemove: vi.fn(),
+                onVerifyKey: vi.fn(),
+                onForgetPassword,
+              }}
+            />
+          </TabTunnelProvider>
+        </TunnelProvider>
+      ))
+
+      // Linked local SSH row and unlinked local SSH row both render Forget saved password;
+      // unlinked remote SSH row must not.
+      const forgetItems = screen.getAllByTestId('worker-menu-forget-ssh-password')
+      expect(forgetItems).toHaveLength(2)
+
+      fireEvent.click(forgetItems[0]!)
+      fireEvent.click(forgetItems[1]!)
+      expect(onForgetPassword).toHaveBeenNthCalledWith(1, linkedLocalHost)
+      expect(onForgetPassword).toHaveBeenNthCalledWith(2, unlinkedLocalHost)
+    }
+    finally {
+      vi.mocked(getCapabilities).mockReset()
+      vi.mocked(getCapabilities).mockImplementation(() => ({
+        mode: 'web',
+        tunnels: false,
+        localWorker: false,
+        appControl: false,
+        windowControl: false,
+        systemPermissions: false,
+        localSolo: false,
+        sshInteractiveAuth: false,
+      }))
+    }
   })
 })

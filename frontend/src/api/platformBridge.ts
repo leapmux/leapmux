@@ -11,6 +11,9 @@ import {
   TAURI_EVENT_APP_CONFIRM_QUIT,
   TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED,
   TAURI_EVENT_SIDECAR_LOG,
+  TAURI_EVENT_SSH_AUTH_PROMPT,
+  TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED,
+  TAURI_EVENT_SSH_AUTH_STATE_CHANGED,
   TAURI_IPC_HEADER_HEADERS,
   TAURI_IPC_HEADER_METHOD,
   TAURI_IPC_HEADER_PATH,
@@ -43,6 +46,7 @@ export interface PlatformCapabilities {
   windowControl: boolean
   systemPermissions: boolean
   localSolo: boolean
+  sshInteractiveAuth: boolean
 }
 
 /**
@@ -283,6 +287,92 @@ export interface LocalWorkerStatus {
   workerId: string
   errorMessage: string
   resetEpoch: number
+}
+
+export type SshSignInAction = 'connect' | 'test' | 'adopt_test'
+
+export type SshAuthPromptKind
+  = | 'key_passphrase'
+    | 'server_password'
+    | 'keyboard_interactive'
+    | 'security_key_touch'
+    | 'hardware_pin'
+
+export type SshCredentialPersistence = 'once' | 'session' | 'os_keyring'
+
+export type SshKeyIdleTimeout = '15m' | '1h' | '4h' | 'until-quit'
+
+export type SshKeyMaxLifetime = '4h' | '8h' | '12h' | 'until-quit'
+
+export type SshAgentSource = 'none' | 'ssh_config' | 'login_shell' | 'process_env' | 'os_default'
+
+export interface BeginSshSignInRequest {
+  gatewayWorkerId: string
+  hostId?: string
+  target: string
+  action: SshSignInAction
+  linkedTestGrantId?: string
+  user?: string
+  port?: number
+}
+
+export interface BeginSshSignInResult {
+  grantId: string
+  expiresAtMs: number
+}
+
+export interface RespondSshAuthPromptRequest {
+  promptId: string
+  cancelled: boolean
+  secret?: string
+  persistence?: SshCredentialPersistence
+}
+
+export interface SshAuthPromptEvent {
+  promptId: string
+  grantId: string
+  hostLabel: string
+  hopLabel: string
+  kind: SshAuthPromptKind
+  promptText: string
+  remoteNotice: string
+  keyPath: string
+  keyFingerprint: string
+  defaultPersistence: SshCredentialPersistence
+  allowSessionPersistence: boolean
+  allowKeyringPersistence: boolean
+  keyringLabel: string
+  inlineError: string
+}
+
+export interface SshAuthPromptClosedEvent {
+  promptId: string
+  reason: string
+}
+
+export interface SshAuthSettings {
+  interactiveAuthEnabled: boolean
+  idleTimeout: SshKeyIdleTimeout
+  maxLifetime: SshKeyMaxLifetime
+  lockOnSleepOrScreenLock: boolean
+}
+
+export interface SshAuthDiagnostics {
+  sshAvailable: boolean
+  sshVersion: string
+  interactiveSupported: boolean
+  agentSource: SshAgentSource
+  agentDetail: string
+  keyringAvailable: boolean
+  keyringLabel: string
+  keyringUnavailableReason: string
+  unlockedKeyCount: number
+  sessionPasswordCount: number
+}
+
+export interface SshAuthSettingsState {
+  settings: SshAuthSettings
+  diagnostics: SshAuthDiagnostics
 }
 
 /**
@@ -572,6 +662,7 @@ export function desktopHub(): { kind: 'solo' } | { kind: 'remote', url: string }
 let runtimeStateFetch: Promise<DesktopRuntimeState> | null = null
 let runtimeStateGen = 0
 let sidecarLogListening = false
+let sidecarLogListenerGen = 0
 let localWorkerStatusListening = false
 let localWorkerListenerGen = 0
 let localWorkerStatusVersion = 0
@@ -695,6 +786,7 @@ function caps(mode: PlatformMode, overrides: Partial<Omit<PlatformCapabilities, 
     windowControl: false,
     systemPermissions: false,
     localSolo: false,
+    sshInteractiveAuth: false,
     ...overrides,
   }
 }
@@ -781,19 +873,157 @@ interface SidecarLogPayload {
   attrs?: string[]
 }
 
+const SIDECAR_LOG_LEVELS = new Set<SidecarLogPayload['level']>(['debug', 'info', 'warn', 'error'])
+
+const SSH_AUTH_PROMPT_KINDS = new Set<SshAuthPromptKind>([
+  'key_passphrase',
+  'server_password',
+  'keyboard_interactive',
+  'security_key_touch',
+  'hardware_pin',
+])
+
+const SSH_CREDENTIAL_PERSISTENCES = new Set<SshCredentialPersistence>([
+  'once',
+  'session',
+  'os_keyring',
+])
+
+const SSH_AGENT_SOURCES = new Set<SshAgentSource>([
+  'none',
+  'ssh_config',
+  'login_shell',
+  'process_env',
+  'os_default',
+])
+
+function isSshAuthPromptKind(value: unknown): value is SshAuthPromptKind {
+  return typeof value === 'string' && SSH_AUTH_PROMPT_KINDS.has(value as SshAuthPromptKind)
+}
+
+function isSshCredentialPersistence(value: unknown): value is SshCredentialPersistence {
+  return typeof value === 'string' && SSH_CREDENTIAL_PERSISTENCES.has(value as SshCredentialPersistence)
+}
+
+function isSshAgentSource(value: unknown): value is SshAgentSource {
+  return typeof value === 'string' && SSH_AGENT_SOURCES.has(value as SshAgentSource)
+}
+
+function parseSshAuthPromptEvent(raw: unknown): SshAuthPromptEvent | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
+    return null
+  const record = raw as Record<string, unknown>
+  if (typeof record.promptId !== 'string' || !record.promptId || !isSshAuthPromptKind(record.kind))
+    return null
+  return {
+    promptId: record.promptId,
+    grantId: typeof record.grantId === 'string'
+      ? record.grantId
+      : '',
+    hostLabel: typeof record.hostLabel === 'string'
+      ? record.hostLabel
+      : '',
+    hopLabel: typeof record.hopLabel === 'string'
+      ? record.hopLabel
+      : '',
+    kind: record.kind,
+    promptText: typeof record.promptText === 'string'
+      ? record.promptText
+      : '',
+    remoteNotice: typeof record.remoteNotice === 'string'
+      ? record.remoteNotice
+      : '',
+    keyPath: typeof record.keyPath === 'string'
+      ? record.keyPath
+      : '',
+    keyFingerprint: typeof record.keyFingerprint === 'string'
+      ? record.keyFingerprint
+      : '',
+    defaultPersistence: isSshCredentialPersistence(record.defaultPersistence)
+      ? record.defaultPersistence
+      : 'once',
+    allowSessionPersistence: record.allowSessionPersistence === true,
+    allowKeyringPersistence: record.allowKeyringPersistence === true,
+    keyringLabel: typeof record.keyringLabel === 'string'
+      ? record.keyringLabel
+      : '',
+    inlineError: typeof record.inlineError === 'string'
+      ? record.inlineError
+      : '',
+  }
+}
+
+function parseSshAuthPromptClosedEvent(raw: unknown): SshAuthPromptClosedEvent | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
+    return null
+  const record = raw as Record<string, unknown>
+  if (typeof record.promptId !== 'string' || !record.promptId)
+    return null
+  return {
+    promptId: record.promptId,
+    reason: typeof record.reason === 'string'
+      ? record.reason
+      : '',
+  }
+}
+
+function parseSshAuthDiagnostics(raw: unknown): SshAuthDiagnostics | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
+    return null
+  const record = raw as Record<string, unknown>
+  return {
+    sshAvailable: record.sshAvailable === true,
+    sshVersion: typeof record.sshVersion === 'string'
+      ? record.sshVersion
+      : '',
+    interactiveSupported: record.interactiveSupported === true,
+    agentSource: isSshAgentSource(record.agentSource)
+      ? record.agentSource
+      : 'none',
+    agentDetail: typeof record.agentDetail === 'string'
+      ? record.agentDetail
+      : '',
+    keyringAvailable: record.keyringAvailable === true,
+    keyringLabel: typeof record.keyringLabel === 'string'
+      ? record.keyringLabel
+      : '',
+    keyringUnavailableReason: typeof record.keyringUnavailableReason === 'string'
+      ? record.keyringUnavailableReason
+      : '',
+    unlockedKeyCount: typeof record.unlockedKeyCount === 'number' && Number.isFinite(record.unlockedKeyCount)
+      ? record.unlockedKeyCount
+      : 0,
+    sessionPasswordCount: typeof record.sessionPasswordCount === 'number' && Number.isFinite(record.sessionPasswordCount)
+      ? record.sessionPasswordCount
+      : 0,
+  }
+}
+
 function installSidecarLogListener(): void {
   if (sidecarLogListening || !isTauriApp())
     return
   sidecarLogListening = true
+  const gen = sidecarLogListenerGen
 
-  loadTauriEvents().then(({ listen }) => {
-    listen<SidecarLogPayload>(TAURI_EVENT_SIDECAR_LOG, (event) => {
-      const { level, time, message, attrs } = event.payload
-      const args: unknown[] = [time, message]
-      if (attrs)
+  void loadTauriEvents().then(({ listen }) => {
+    if (gen !== sidecarLogListenerGen)
+      return undefined
+    return listen<unknown>(TAURI_EVENT_SIDECAR_LOG, (event) => {
+      if (gen !== sidecarLogListenerGen)
+        return
+      if (typeof event.payload !== 'object' || event.payload === null || Array.isArray(event.payload))
+        return
+      const { level, time, message, attrs } = event.payload as Partial<SidecarLogPayload>
+      if (typeof level !== 'string' || !SIDECAR_LOG_LEVELS.has(level as SidecarLogPayload['level']))
+        return
+      const args: unknown[] = [time ?? '', message ?? '']
+      if (Array.isArray(attrs))
         args.push(...attrs)
-      sidecarLog[level](...args)
+      sidecarLog[level as SidecarLogPayload['level']](...args)
     })
+  }).catch(() => {
+    if (gen === sidecarLogListenerGen)
+      sidecarLogListening = false
   })
 }
 
@@ -1738,6 +1968,8 @@ export async function refreshRuntimeState(): Promise<DesktopRuntimeState> {
 export function resetDesktopBridgeStateForTests(): void {
   tunnelSession.resetForTests()
   localWorkerSession.resetForTests()
+  sidecarLogListenerGen++
+  sidecarLogListening = false
   localWorkerListenerGen++
   localWorkerStatusListening = false
   latestLocalWorkerResetEpoch = 0
@@ -2051,6 +2283,51 @@ export const platformBridge = {
   },
   async openInExternalApp(appId: string, path: string): Promise<void> {
     await tauriInvoke('open_in_external_app', { appId, path })
+  },
+  async beginSshSignIn(request: BeginSshSignInRequest): Promise<BeginSshSignInResult> {
+    return tauriInvoke<BeginSshSignInResult>('begin_ssh_sign_in', { request })
+  },
+  async cancelSshSignIn(grantId: string, closeParkedTest = false): Promise<void> {
+    await tauriInvoke('cancel_ssh_sign_in', { grantId, closeParkedTest })
+  },
+  async respondSshAuthPrompt(request: RespondSshAuthPromptRequest): Promise<void> {
+    await tauriInvoke('respond_ssh_auth_prompt', { request })
+  },
+  async getSshAuthSettings(refreshDiagnostics = false): Promise<SshAuthSettingsState> {
+    return tauriInvoke<SshAuthSettingsState>('get_ssh_auth_settings', { refreshDiagnostics })
+  },
+  async updateSshAuthSettings(settings: SshAuthSettings): Promise<SshAuthSettingsState> {
+    return tauriInvoke<SshAuthSettingsState>('update_ssh_auth_settings', { settings })
+  },
+  async lockSshCredentials(): Promise<SshAuthDiagnostics> {
+    return tauriInvoke<SshAuthDiagnostics>('lock_ssh_credentials')
+  },
+  async forgetSshHostCredentials(hostId: string): Promise<SshAuthDiagnostics> {
+    return tauriInvoke<SshAuthDiagnostics>('forget_ssh_host_credentials', { hostId })
+  },
+  async openSshConfig(): Promise<void> {
+    await tauriInvoke('open_ssh_config')
+  },
+  onSshAuthPrompt(callback: (event: SshAuthPromptEvent) => void): Promise<() => void> {
+    return this.onEvent(TAURI_EVENT_SSH_AUTH_PROMPT, (raw) => {
+      const parsed = parseSshAuthPromptEvent(raw)
+      if (parsed)
+        callback(parsed)
+    })
+  },
+  onSshAuthPromptClosed(callback: (event: SshAuthPromptClosedEvent) => void): Promise<() => void> {
+    return this.onEvent(TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED, (raw) => {
+      const parsed = parseSshAuthPromptClosedEvent(raw)
+      if (parsed)
+        callback(parsed)
+    })
+  },
+  onSshAuthStateChanged(callback: (diagnostics: SshAuthDiagnostics) => void): Promise<() => void> {
+    return this.onEvent(TAURI_EVENT_SSH_AUTH_STATE_CHANGED, (raw) => {
+      const parsed = parseSshAuthDiagnostics(raw)
+      if (parsed)
+        callback(parsed)
+    })
   },
   async onEvent(event: string, callback: (...args: unknown[]) => void): Promise<() => void> {
     if (!isTauriApp())

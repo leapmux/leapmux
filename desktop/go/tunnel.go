@@ -52,15 +52,13 @@ var channelOpenTimeout = tunnelpkg.DefaultChannelOpenTimeout
 // injected from the authenticated desktop connection, never accepted from the
 // frontend request.
 type TunnelConfig struct {
-	WorkerID        string
-	Type            string // "port_forward" or "socks5"
-	TargetAddr      string // port_forward only
-	TargetPort      int    // port_forward only
-	BindAddr        string
-	BindPort        int
-	HubURL          string
-	HubCookieHeader string
-	HubCookieOrigin string
+	WorkerID   string
+	Type       string // "port_forward" or "socks5"
+	TargetAddr string // port_forward only
+	TargetPort int    // port_forward only
+	BindAddr   string
+	BindPort   int
+	HubURL     string
 	// The Worker identity this tunnel admits: the user every channel must
 	// authenticate as and the exact Worker keys the Hub must announce (the
 	// composite hex NewExpectedWorkerKeyPin decodes). Both come from the
@@ -69,7 +67,6 @@ type TunnelConfig struct {
 	ExpectedUserID        string
 	ExpectedWorkerKeysHex string
 	expectedWorkerKeyPin  tunnelpkg.KeyPinStore
-	channelOptions        *tunnelpkg.OpenChannelOptions
 	credentialKey         [32]byte
 	// ChannelEpoch is the channel epoch the caller read from a tunnel
 	// listing. The create is admitted against that exact epoch: a submission
@@ -364,11 +361,10 @@ func (m *TunnelManager) CreateTunnel(operationCtx, lifetimeCtx context.Context, 
 		return nil, err
 	}
 	expect := channelExpectation{
-		userID:         cfg.ExpectedUserID,
-		keysHex:        cfg.ExpectedWorkerKeysHex,
-		pin:            cfg.expectedWorkerKeyPin,
-		channelOptions: cfg.channelOptions,
-		credentialKey:  cfg.credentialKey,
+		userID:        cfg.ExpectedUserID,
+		keysHex:       cfg.ExpectedWorkerKeysHex,
+		pin:           cfg.expectedWorkerKeyPin,
+		credentialKey: cfg.credentialKey,
 	}
 
 	// Ensure we have an E2EE channel to the worker.
@@ -545,18 +541,21 @@ func (m *TunnelManager) ListTunnels(expectedUser string) (string, []TunnelInfo, 
 
 // CloseAll retires the current epoch and joins all earlier cleanup.
 func (m *TunnelManager) CloseAll() {
-	m.resetTunnelEpoch(nil, m.pool.rotate)
+	_ = m.resetTunnelEpoch(nil, m.pool.rotate)
 }
 
-// ResetTunnels retires the requested epoch. A replay joins any cleanup still
-// running for that epoch and leaves the successor unchanged.
-func (m *TunnelManager) ResetTunnels(channelEpoch string) {
-	m.resetTunnelEpoch(&channelEpoch, m.pool.rotate)
+// ResetTunnels retires the requested epoch and reports whether an epoch
+// rotation actually occurred (false for a retired-epoch replay). A replay joins
+// any cleanup still running for that epoch and leaves the successor unchanged.
+func (m *TunnelManager) ResetTunnels(channelEpoch string) bool {
+	return m.resetTunnelEpoch(&channelEpoch, m.pool.rotate)
 }
 
 // resetTunnelEpoch rotates the pool, detaches the tunnel records, and
-// publishes the shared cleanup completion under the same manager lock.
-func (m *TunnelManager) resetTunnelEpoch(expectedEpoch *string, rotate func() *channelEpoch) {
+// publishes the shared cleanup completion under the same manager lock. It
+// returns true when the epoch rotated and false when expectedEpoch was already
+// retired (replay).
+func (m *TunnelManager) resetTunnelEpoch(expectedEpoch *string, rotate func() *channelEpoch) bool {
 	m.mu.Lock()
 	epoch := m.pool.currentEpoch()
 	if expectedEpoch != nil && *expectedEpoch != epoch {
@@ -565,7 +564,7 @@ func (m *TunnelManager) resetTunnelEpoch(expectedEpoch *string, rotate func() *c
 		if done != nil {
 			<-done
 		}
-		return
+		return false
 	}
 
 	// Every reset joins its predecessor. Waiting for the latest reset also
@@ -602,6 +601,7 @@ func (m *TunnelManager) resetTunnelEpoch(expectedEpoch *string, rotate func() *c
 	if len(tunnels) > 0 {
 		slog.Info("all tunnels closed", "count", len(tunnels))
 	}
+	return true
 }
 
 // serveSocks5 runs a SOCKS5 server on the tunnel's listener.

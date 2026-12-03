@@ -142,6 +142,7 @@ describe('deriveCurrentSshGatewayWorkers', () => {
       windowControl: true,
       systemPermissions: true,
       localSolo: false,
+      sshInteractiveAuth: true,
     })
     const localIdSpy = vi.spyOn(platformBridgeModule, 'localWorkerId').mockReturnValue('gw-local')
     try {

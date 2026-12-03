@@ -88,7 +88,7 @@ func ProbeHostKey(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostCon
 	cmd := runner.newSSHCommand(ctx, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	runErr := cmd.Run()
+	runErr := runOwnedSSHCommand(cmd)
 
 	raw, readErr := os.ReadFile(tempKH)
 	if readErr != nil {
@@ -143,6 +143,65 @@ func ResolveKnownHostsPath(ctx context.Context, runner *Runner, cfg *leapmuxv1.S
 		return "", err
 	}
 	return resolveKnownHostsPathFromResolved(runner, cfg, resolved)
+}
+
+// ResolveKnownHostsPathsFromResolved returns all non-null, non-"none" user and
+// global known_hosts paths that OpenSSH evaluates for cfg, splitting `ssh -G`'s
+// space-joined `userknownhostsfile` and `globalknownhostsfile` values and
+// expanding `~/`.
+func ResolveKnownHostsPathsFromResolved(runner *Runner, cfg *leapmuxv1.SshHostConfig, resolved map[string]string) []string {
+	if runner == nil {
+		runner = &Runner{}
+	}
+	homeDir, _ := os.UserHomeDir()
+	var out []string
+	seen := make(map[string]struct{})
+	addPath := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" || strings.EqualFold(p, "none") || isNullKnownHostsPath(p) {
+			return
+		}
+		expanded := pathutil.ExpandHome(p, homeDir)
+		if _, dup := seen[expanded]; dup {
+			return
+		}
+		seen[expanded] = struct{}{}
+		out = append(out, expanded)
+	}
+
+	if envKH := runner.effectiveKnownHostsPath(); envKH != "" {
+		addPath(envKH)
+	} else {
+		rawUser := strings.TrimSpace(resolved["userknownhostsfile"])
+		if rawUser == "" {
+			if homeDir != "" {
+				addPath(filepath.Join(homeDir, ".ssh", "known_hosts"))
+				addPath(filepath.Join(homeDir, ".ssh", "known_hosts2"))
+			}
+		} else if !strings.EqualFold(rawUser, "none") && !isNullKnownHostsPath(rawUser) {
+			var candidates []string
+			if strings.Contains(rawUser, " ") && cfg != nil {
+				if disambiguated, ok := disambiguateKnownHostsFromConfig(runner.effectiveConfigPath(), cfg.GetTarget(), rawUser, homeDir); ok {
+					candidates = disambiguated
+				}
+			}
+			if len(candidates) == 0 {
+				candidates = splitKnownHostsPaths(rawUser)
+			}
+			for _, c := range candidates {
+				addPath(c)
+			}
+		}
+	}
+
+	if rawGlobal := strings.TrimSpace(resolved["globalknownhostsfile"]); rawGlobal != "" &&
+		!strings.EqualFold(rawGlobal, "none") &&
+		!isNullKnownHostsPath(rawGlobal) {
+		for _, c := range splitKnownHostsPaths(rawGlobal) {
+			addPath(c)
+		}
+	}
+	return out
 }
 
 func resolveKnownHostsPathFromResolved(runner *Runner, cfg *leapmuxv1.SshHostConfig, resolved map[string]string) (string, error) {
@@ -313,7 +372,10 @@ func isKnownHostsPathWritable(path string) bool {
 	return errors.Is(pErr, os.ErrNotExist)
 }
 
-func knownHostsEntryFromResolved(resolved map[string]string) string {
+// KnownHostsEntryFromResolved computes the OpenSSH known_hosts host token from
+// `ssh -G` output: HostKeyAlias when set, else "[hostname]:port" for non-22
+// ports, else "hostname".
+func KnownHostsEntryFromResolved(resolved map[string]string) string {
 	targetHostname := strings.ToLower(strings.TrimSpace(resolved["hostname"]))
 	targetPort := strings.TrimSpace(resolved["port"])
 	if targetPort == "" {
@@ -346,7 +408,7 @@ func ResolveKnownHostsEntry(ctx context.Context, runner *Runner, cfg *leapmuxv1.
 	if err != nil {
 		return ""
 	}
-	return knownHostsEntryFromResolved(resolved)
+	return KnownHostsEntryFromResolved(resolved)
 }
 
 func knownHostsEntryOf(err error) string {
@@ -357,26 +419,30 @@ func knownHostsEntryOf(err error) string {
 	return ""
 }
 
-type hostKeyCheckingPolicy uint8
+// HostKeyCheckingPolicy classifies OpenSSH's resolved StrictHostKeyChecking setting.
+type HostKeyCheckingPolicy uint8
 
 const (
-	hostKeyCheckingStrict hostKeyCheckingPolicy = iota
-	hostKeyCheckingAcceptNew
-	hostKeyCheckingDisabled
+	// HostKeyCheckingStrict requires an existing matching entry in known_hosts.
+	HostKeyCheckingStrict HostKeyCheckingPolicy = iota
+	// HostKeyCheckingAcceptNew records unknown keys while failing closed on key changes.
+	HostKeyCheckingAcceptNew
+	// HostKeyCheckingDisabled disables OpenSSH host-key enforcement (no / off / false).
+	HostKeyCheckingDisabled
 )
 
-// resolveHostKeyCheckingPolicy parses `ssh -G`'s `stricthostkeychecking` value.
+// ResolveHostKeyCheckingPolicy parses `ssh -G`'s `stricthostkeychecking` value.
 // OpenSSH 9+ prints "false"/"true" while older builds print "no"/"yes";
 // "off" is an OpenSSH synonym for "no". Unset, "ask", "yes", and "true" stay
 // strict under BatchMode=yes.
-func resolveHostKeyCheckingPolicy(resolved map[string]string) hostKeyCheckingPolicy {
+func ResolveHostKeyCheckingPolicy(resolved map[string]string) HostKeyCheckingPolicy {
 	switch strings.ToLower(strings.TrimSpace(resolved["stricthostkeychecking"])) {
 	case "no", "off", "false":
-		return hostKeyCheckingDisabled
+		return HostKeyCheckingDisabled
 	case "accept-new":
-		return hostKeyCheckingAcceptNew
+		return HostKeyCheckingAcceptNew
 	default:
-		return hostKeyCheckingStrict
+		return HostKeyCheckingStrict
 	}
 }
 
@@ -442,10 +508,10 @@ func checkHostKeyWithPolicy(ctx context.Context, runner *Runner, cfg *leapmuxv1.
 	if hostKeyAlias == "none" {
 		hostKeyAlias = ""
 	}
-	expectedTargetHost := knownHostsEntryFromResolved(resolved)
-	policy := resolveHostKeyCheckingPolicy(resolved)
+	expectedTargetHost := KnownHostsEntryFromResolved(resolved)
+	policy := ResolveHostKeyCheckingPolicy(resolved)
 	if forceStrict {
-		policy = hostKeyCheckingStrict
+		policy = HostKeyCheckingStrict
 	}
 
 	args, err := buildCheckHostKeyArgs(runner, cfg, forceStrict)
@@ -455,7 +521,7 @@ func checkHostKeyWithPolicy(ctx context.Context, runner *Runner, cfg *leapmuxv1.
 	cmd := runner.newSSHCommand(ctx, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	runErr := cmd.Run()
+	runErr := runOwnedSSHCommand(cmd)
 	if runErr != nil && ctx.Err() != nil {
 		return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED, HostKeyProbe{KnownHostsEntry: expectedTargetHost}, classifyCommandError(ctx, stderr.String(), runErr, false)
 	}
@@ -488,7 +554,7 @@ func extractServerHostKeyFromStderr(section string) (keyType, fingerprint string
 	return keyType, fingerprint
 }
 
-func classifyCheckHostKeyStderr(stderr string, runErr error, targetHostname, targetPort, hostKeyAlias, expectedTargetHost string, policy hostKeyCheckingPolicy) (leapmuxv1.SshHostKeyState, error) {
+func classifyCheckHostKeyStderr(stderr string, runErr error, targetHostname, targetPort, hostKeyAlias, expectedTargetHost string, policy HostKeyCheckingPolicy) (leapmuxv1.SshHostKeyState, error) {
 	lower := strings.ToLower(stderr)
 
 	// Scope verification to the target handshake section after the target's
@@ -517,7 +583,7 @@ func classifyCheckHostKeyStderr(stderr string, runErr error, targetHostname, tar
 	// target authentication with zero transport errors. Requiring
 	// matchedTargetAuth prevents a failing ProxyJump or ProxyCommand hop from
 	// satisfying this branch before OpenSSH reaches the target.
-	if policy == hostKeyCheckingDisabled && matchedTargetAuth && !hasFatalTransport && authProgressed {
+	if policy == HostKeyCheckingDisabled && matchedTargetAuth && !hasFatalTransport && authProgressed {
 		return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED, nil
 	}
 
@@ -546,7 +612,7 @@ func classifyCheckHostKeyStderr(stderr string, runErr error, targetHostname, tar
 	}
 
 	keyMatched := matchesTargetHostKey(targetLower, expectedTargetHost, targetHostname, targetPort, hostKeyAlias)
-	if !keyMatched && policy == hostKeyCheckingAcceptNew {
+	if !keyMatched && policy == HostKeyCheckingAcceptNew {
 		keyMatched = matchesTargetPermanentlyAdded(targetLower, expectedTargetHost, targetHostname)
 	}
 	if keyMatched && authProgressed {
@@ -651,14 +717,14 @@ func trustHostKeyWithResult(ctx context.Context, runner *Runner, cfg *leapmuxv1.
 	if err != nil {
 		return HostKeyProbe{}, false, err
 	}
-	entry := knownHostsEntryFromResolved(resolved)
-	policy := resolveHostKeyCheckingPolicy(resolved)
+	entry := KnownHostsEntryFromResolved(resolved)
+	policy := ResolveHostKeyCheckingPolicy(resolved)
 
 	// Pre-check against real known_hosts outside the lock: never bypass
 	// HOST_KEY_CHANGED, avoid a second network probe when already trusted (or
 	// when StrictHostKeyChecking no/off disables verification), and keep
 	// accept-new strict here so mismatched expectedFingerprint never writes.
-	state, checkedProbe, checkErr := checkHostKeyWithPolicy(ctx, runner, cfg, resolved, policy != hostKeyCheckingDisabled)
+	state, checkedProbe, checkErr := checkHostKeyWithPolicy(ctx, runner, cfg, resolved, policy != HostKeyCheckingDisabled)
 	switch state {
 	case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED:
 		_ = fillHostKeyProbeDetails(ctx, runner, cfg, &checkedProbe)

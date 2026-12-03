@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -91,6 +92,8 @@ func TestDiscoverSSHConfigHosts(t *testing.T) {
 	t.Run("missing ssh binary reports ssh_available=false without error", func(t *testing.T) {
 		emptyBin := t.TempDir()
 		t.Setenv("PATH", emptyBin)
+		t.Setenv("SystemRoot", emptyBin)
+		t.Setenv("WINDIR", emptyBin)
 		resp, err := DiscoverSSHConfigHosts(context.Background(), "")
 		require.NoError(t, err)
 		assert.False(t, resp.GetSshAvailable())
@@ -182,7 +185,7 @@ func TestDiscoverSSHConfigHosts_CapsAliasesAndCachesUnchangedConfig(t *testing.T
 		"  exit 0\n"+
 		"fi\n"+
 		"printf 'hostname 10.0.0.1\\nuser ops\\nport 22\\n'\n")
-	t.Setenv("PATH", binDir)
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	var cfgBuf strings.Builder
 	for i := range maxDiscoveredSSHConfigAliases + 15 {
@@ -217,4 +220,48 @@ func TestDiscoverSSHConfigHosts_CapsAliasesAndCachesUnchangedConfig(t *testing.T
 	require.NoError(t, err)
 	require.Len(t, resp3.GetHosts(), 1)
 	assert.Equal(t, "refreshed", resp3.GetHosts()[0].GetAlias())
+}
+
+func TestDiscoverSSHConfigHostsReturnsCancelError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake ssh script")
+	}
+
+	dir := t.TempDir()
+	binDir := filepath.Join(dir, "bin")
+	require.NoError(t, os.MkdirAll(binDir, 0o700))
+	startedFile := filepath.Join(dir, "started")
+	fakeSSH := filepath.Join(binDir, "ssh")
+	testutil.WriteExecutable(t, fakeSSH, "#!/bin/sh\n"+
+		"if [ \"$1\" = \"-V\" ]; then\n"+
+		"  printf 'OpenSSH_9.9p1\\n' >&2\n"+
+		"  exit 0\n"+
+		"fi\n"+
+		"printf '1\\n' > '"+startedFile+"'\n"+
+		"exec sleep 30\n")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	cfgPath := filepath.Join(dir, "config")
+	require.NoError(t, os.WriteFile(cfgPath, []byte("Host alpha\n  HostName 10.0.0.1\nHost beta\n  HostName 10.0.0.2\n"), 0o600))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	type result struct {
+		resp *leapmuxv1.DiscoverSshConfigHostsResponse
+		err  error
+	}
+	resCh := make(chan result, 1)
+	go func() {
+		resp, err := DiscoverSSHConfigHosts(ctx, cfgPath)
+		resCh <- result{resp: resp, err: err}
+	}()
+
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(startedFile)
+		return err == nil
+	}, 10*time.Second, 5*time.Millisecond)
+	cancel()
+
+	got := <-resCh
+	assert.ErrorIs(t, got.err, context.Canceled)
+	assert.Nil(t, got.resp)
 }

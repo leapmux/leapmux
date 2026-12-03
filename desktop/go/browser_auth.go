@@ -272,8 +272,11 @@ func (a *App) retireConnectionRelays(connection *desktopConnection) {
 		a.tunnels.CloseAll()
 	}
 	a.lifecycleMu.Unlock()
-	if matched && a.localWorker != nil {
-		a.localWorker.ResetConnectionSession(connection.proxy)
+	if matched {
+		if a.localWorker != nil {
+			a.localWorker.ResetConnectionSession(connection.proxy)
+		}
+		a.lockSshCredentials()
 	}
 }
 

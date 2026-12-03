@@ -653,6 +653,10 @@ type Config struct {
 	EncryptionMode string
 	// SshEnabled enables Worker-hosted SshHostService supervision.
 	SshEnabled bool
+	// SshAuthBroker, when non-nil, supplies Desktop interactive SSH sign-in
+	// grants, local askpass IPC, conditional HostAgentProxy, and session/OS
+	// keyring credentials. Nil on headless/remote Workers (strict BatchMode=yes).
+	SshAuthBroker sshworker.InteractiveAuthBroker
 	// HubBridgeDial, when non-nil, takes precedence over HubEndpoint as the SSH
 	// bridge proxy upstream so Solo Workers never dial local IPC.
 	HubBridgeDial func(context.Context) (net.Conn, error)

@@ -3,6 +3,7 @@ package service
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -553,6 +554,17 @@ func TestSshHostService_HubBridgeDialTakesStrictPrecedenceOverHubEndpoint(t *tes
 		"    ;;\n" +
 		"esac\n" +
 		"case \"$*\" in\n" +
+		"  *\"/bin/sh -s\"*)\n" +
+		"    printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=bridgebox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.leapmux\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/fake-leapmux\\n__LEAPMUX_PROBE_END__\\n'\n" +
+		"    while IFS= read -r line; do\n" +
+		"      case \"$line\" in\n" +
+		"        'EXEC_BRIDGE '*) LEAPMUX_SSH_SERVICE_BRIDGE_HELPER=1 exec " + shellquote.POSIX.Arg(exe) + " -test.run=^TestHelperSshBridgeDialPrecedence$ ;;\n" +
+		"        'PING') printf '__LEAPMUX_PONG__\\n' ;;\n" +
+		"        'QUIT') exit 0 ;;\n" +
+		"      esac\n" +
+		"    done\n" +
+		"    exit 0\n" +
+		"    ;;\n" +
 		"  *_ssh-bridge*)\n" +
 		"    LEAPMUX_SSH_SERVICE_BRIDGE_HELPER=1 exec " + shellquote.POSIX.Arg(exe) + " -test.run=^TestHelperSshBridgeDialPrecedence$\n" +
 		"    ;;\n" +
@@ -1142,6 +1154,22 @@ func TestSshHostService_UpdateConnectionFieldsClearsStaleWorkerID(t *testing.T) 
 			"  *\" -O exit \"*) exit 0 ;;\n" +
 			"esac\n" +
 			"case \"$*\" in\n" +
+			"  *\"/bin/sh -s\"*)\n" +
+			"    printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=box\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.leapmux\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/fake-leapmux\\n__LEAPMUX_PROBE_END__\\n'\n" +
+			"    while IFS= read -r line; do\n" +
+			"      case \"$line\" in\n" +
+			"        'EXEC_BRIDGE '*)\n" +
+			"          case \"$*\" in\n" +
+			"            *server-b.internal*) LEAPMUX_SSH_UPDATE_BRIDGE_MODE=reg_required exec " + shellquote.POSIX.Arg(exe) + " -test.run=^TestHelperSshUpdateBridge$ ;;\n" +
+			"            *) LEAPMUX_SSH_UPDATE_BRIDGE_MODE=connect exec " + shellquote.POSIX.Arg(exe) + " -test.run=^TestHelperSshUpdateBridge$ ;;\n" +
+			"          esac\n" +
+			"          ;;\n" +
+			"        'PING') printf '__LEAPMUX_PONG__\\n' ;;\n" +
+			"        'QUIT') exit 0 ;;\n" +
+			"      esac\n" +
+			"    done\n" +
+			"    exit 0\n" +
+			"    ;;\n" +
 			"  *_ssh-bridge*)\n" +
 			"    case \"$*\" in\n" +
 			"      *server-b.internal*)\n" +
@@ -1277,6 +1305,22 @@ func TestSshHostService_RejectsLocalIPCHubEndpointWithoutHubBridgeDial(t *testin
 		"  *\" -O exit \"*) exit 0 ;;\n" +
 		"esac\n" +
 		"case \"$*\" in\n" +
+		"  *\"/bin/sh -s\"*)\n" +
+		"    printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=localbox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.leapmux\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/fake-leapmux\\n__LEAPMUX_PROBE_END__\\n'\n" +
+		"    while IFS= read -r line; do\n" +
+		"      case \"$line\" in\n" +
+		"        'EXEC_BRIDGE '*)\n" +
+		"          IFS= read -r _\n" +
+		"          printf '%s%s\\n' '" + sshworker.MuxSentinel + "' '" + metaJSON + "'\n" +
+		"          cat >/dev/null\n" +
+		"          exit 0\n" +
+		"          ;;\n" +
+		"        'PING') printf '__LEAPMUX_PONG__\\n' ;;\n" +
+		"        'QUIT') exit 0 ;;\n" +
+		"      esac\n" +
+		"    done\n" +
+		"    exit 0\n" +
+		"    ;;\n" +
 		"  *_ssh-bridge*)\n" +
 		"    IFS= read -r _\n" +
 		"    printf '%s%s\\n' '" + sshworker.MuxSentinel + "' '" + metaJSON + "'\n" +
@@ -1802,6 +1846,20 @@ func TestSshHostService_ConnectForceReconnect(t *testing.T) {
 		"  *\" -O exit \"*) exit 0 ;;\n" +
 		"esac\n" +
 		"case \"$*\" in\n" +
+		"  *\"/bin/sh -s\"*)\n" +
+		"    printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=forcebox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.leapmux\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/fake-leapmux\\n__LEAPMUX_PROBE_END__\\n'\n" +
+		"    while IFS= read -r line; do\n" +
+		"      case \"$line\" in\n" +
+		"        'EXEC_BRIDGE '*)\n" +
+		"          printf 'launch\\n' >> " + shellquote.POSIX.Arg(launchesFile) + "\n" +
+		"          LEAPMUX_SSH_UPDATE_BRIDGE_MODE=connect exec " + shellquote.POSIX.Arg(exe) + " -test.run=^TestHelperSshUpdateBridge$\n" +
+		"          ;;\n" +
+		"        'PING') printf '__LEAPMUX_PONG__\\n' ;;\n" +
+		"        'QUIT') exit 0 ;;\n" +
+		"      esac\n" +
+		"    done\n" +
+		"    exit 0\n" +
+		"    ;;\n" +
 		"  *_ssh-bridge*)\n" +
 		"    printf 'launch\\n' >> " + shellquote.POSIX.Arg(launchesFile) + "\n" +
 		"    LEAPMUX_SSH_UPDATE_BRIDGE_MODE=connect exec " + shellquote.POSIX.Arg(exe) + " -test.run=^TestHelperSshUpdateBridge$\n" +
@@ -2030,6 +2088,19 @@ func TestSshHostService_CreateConnectNowHonorsConnectOptions(t *testing.T) {
 		"  *\" -O exit \"*) exit 0 ;;\n" +
 		"esac\n" +
 		"case \"$*\" in\n" +
+		"  *\"/bin/sh -s\"*)\n" +
+		"    printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=createbox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.leapmux\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/fake-leapmux\\n__LEAPMUX_PROBE_END__\\n'\n" +
+		"    while IFS= read -r line; do\n" +
+		"      case \"$line\" in\n" +
+		"        'EXEC_BRIDGE '*)\n" +
+		"          LEAPMUX_SSH_UPDATE_BRIDGE_MODE=connect LEAPMUX_SSH_CAPTURE_ENVELOPE=" + shellquote.POSIX.Arg(envelopeFile) + " exec " + shellquote.POSIX.Arg(exe) + " -test.run=^TestHelperSshUpdateBridge$\n" +
+		"          ;;\n" +
+		"        'PING') printf '__LEAPMUX_PONG__\\n' ;;\n" +
+		"        'QUIT') exit 0 ;;\n" +
+		"      esac\n" +
+		"    done\n" +
+		"    exit 0\n" +
+		"    ;;\n" +
 		"  *_ssh-bridge*)\n" +
 		"    LEAPMUX_SSH_UPDATE_BRIDGE_MODE=connect LEAPMUX_SSH_CAPTURE_ENVELOPE=" + shellquote.POSIX.Arg(envelopeFile) + " exec " + shellquote.POSIX.Arg(exe) + " -test.run=^TestHelperSshUpdateBridge$\n" +
 		"    ;;\n" +
@@ -2083,4 +2154,531 @@ func TestSshHostService_CreateConnectNowHonorsConnectOptions(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rawEnvelope, &env))
 	assert.Equal(t, "reg-key-create", env.RegistrationKey)
 	assert.True(t, env.ResetStaleRegistration)
+}
+
+type recordedConsumeCall struct {
+	grantID         string
+	gatewayWorkerID string
+	hostID          string
+	allowedActions  []sshworker.SignInAction
+}
+
+type recordedPrepareCall struct {
+	hostRowID             string
+	ownerUserID           string
+	hubScope              string
+	claimedGrantID        string
+	claimedAction         sshworker.SignInAction
+	allowSilentVaultReuse bool
+}
+
+type recordingServiceAuthBroker struct {
+	mu           sync.Mutex
+	grants       map[string]sshworker.ClaimedGrant
+	consumeCalls []recordedConsumeCall
+	prepareCalls []recordedPrepareCall
+	forgetCalls  []string
+	forgetHook   func(ctx context.Context, hostRowID string) error
+}
+
+func newRecordingServiceAuthBroker() *recordingServiceAuthBroker {
+	return &recordingServiceAuthBroker{
+		grants: make(map[string]sshworker.ClaimedGrant),
+	}
+}
+
+func (b *recordingServiceAuthBroker) AddGrant(g sshworker.ClaimedGrant) {
+	b.mu.Lock()
+	b.grants[g.GrantID] = g
+	b.mu.Unlock()
+}
+
+func (b *recordingServiceAuthBroker) HasValidGrant(grantID, gatewayWorkerID, hostID string, _ *leapmuxv1.SshHostConfig, allowedActions []sshworker.SignInAction) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	g, ok := b.grants[grantID]
+	if !ok || g.GatewayWorkerID != gatewayWorkerID {
+		return false
+	}
+	if g.HostID != "" && g.HostID != hostID {
+		return false
+	}
+	for _, a := range allowedActions {
+		if a == g.Action {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *recordingServiceAuthBroker) ConsumeGrant(grantID, gatewayWorkerID, hostID string, cfg *leapmuxv1.SshHostConfig, allowedActions []sshworker.SignInAction) (*sshworker.ClaimedGrant, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.consumeCalls = append(b.consumeCalls, recordedConsumeCall{
+		grantID:         grantID,
+		gatewayWorkerID: gatewayWorkerID,
+		hostID:          hostID,
+		allowedActions:  append([]sshworker.SignInAction(nil), allowedActions...),
+	})
+	_ = cfg
+	g, ok := b.grants[grantID]
+	if !ok || g.GatewayWorkerID != gatewayWorkerID {
+		return nil, false
+	}
+	if g.HostID != "" && g.HostID != hostID {
+		return nil, false
+	}
+	matched := false
+	for _, a := range allowedActions {
+		if a == g.Action {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return nil, false
+	}
+	delete(b.grants, grantID)
+	cp := g
+	return &cp, true
+}
+
+func (b *recordingServiceAuthBroker) PrepareAttempt(ctx context.Context, req sshworker.PrepareAttemptRequest) (*sshworker.AttemptHandle, error) {
+	rec := recordedPrepareCall{
+		hostRowID:             req.HostRowID,
+		ownerUserID:           req.OwnerUserID,
+		hubScope:              req.HubScope,
+		allowSilentVaultReuse: req.AllowSilentVaultReuse,
+	}
+	if req.ClaimedGrant != nil {
+		rec.claimedGrantID = req.ClaimedGrant.GrantID
+		rec.claimedAction = req.ClaimedGrant.Action
+	}
+	b.mu.Lock()
+	b.prepareCalls = append(b.prepareCalls, rec)
+	b.mu.Unlock()
+	return &sshworker.AttemptHandle{
+		AttemptCtx:              ctx,
+		InteractiveEligible:     true,
+		VerifiedHopFingerprints: "fp-test",
+		UsedKeyIDs:              func() []string { return nil },
+		CommitPendingSaves:      func(context.Context) error { return nil },
+		OnAuthFailed:            func() {},
+		Close:                   func() {},
+	}, nil
+}
+
+func (b *recordingServiceAuthBroker) AcquireBridgeUse(...string) {}
+func (b *recordingServiceAuthBroker) ReleaseBridgeUse(...string) {}
+
+func (b *recordingServiceAuthBroker) ForgetHostCredentials(ctx context.Context, hostRowID string) error {
+	b.mu.Lock()
+	b.forgetCalls = append(b.forgetCalls, hostRowID)
+	hook := b.forgetHook
+	b.mu.Unlock()
+	if hook != nil {
+		return hook(ctx, hostRowID)
+	}
+	return nil
+}
+
+func (b *recordingServiceAuthBroker) RegisterParkedTestCanceller(func(string) bool, func()) {}
+
+func writeFakeSingleSessionSSH(t *testing.T, launchesFile, quitFile string) string {
+	t.Helper()
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	fakeSSH := filepath.Join(t.TempDir(), "fake-ssh")
+	logLaunch := ""
+	if launchesFile != "" {
+		logLaunch = "printf 'launch\\n' >> " + shellquote.POSIX.Arg(launchesFile) + "\n"
+	}
+	logQuit := ""
+	if quitFile != "" {
+		logQuit = "printf 'quit\\n' >> " + shellquote.POSIX.Arg(quitFile) + "\n"
+	}
+	script := "#!/bin/sh\n" +
+		"case \"$1\" in\n" +
+		"  -G)\n" +
+		"    printf 'hostname testbox.internal\\nport 22\\nuser alice\\n'\n" +
+		"    exit 0\n" +
+		"    ;;\n" +
+		"  -v)\n" +
+		"    printf \"debug1: Host 'testbox.internal' is known and matches the ED25519 host key.\\nPermission denied (publickey).\\n\" >&2\n" +
+		"    exit 255\n" +
+		"    ;;\n" +
+		"esac\n" +
+		"case \"$*\" in\n" +
+		"  *\"/bin/sh -s\"*)\n" +
+		"    " + logLaunch +
+		"    printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=testbox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.leapmux\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/fake-leapmux\\n__LEAPMUX_PROBE_END__\\n'\n" +
+		"    while IFS= read -r line; do\n" +
+		"      case \"$line\" in\n" +
+		"        'EXEC_BRIDGE '*) LEAPMUX_SSH_UPDATE_BRIDGE_MODE=connect exec " + shellquote.POSIX.Arg(exe) + " -test.run=^TestHelperSshUpdateBridge$ ;;\n" +
+		"        'PING') printf '__LEAPMUX_PONG__\\n' ;;\n" +
+		"        'QUIT') " + logQuit + " exit 0 ;;\n" +
+		"      esac\n" +
+		"    done\n" +
+		"    exit 0\n" +
+		"    ;;\n" +
+		"esac\n" +
+		"exit 0\n"
+	testutil.WriteExecutable(t, fakeSSH, script)
+	return fakeSSH
+}
+
+func TestHandleConnectAndTestForwardDesktopAuthGrant(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake ssh script")
+	}
+	t.Parallel()
+
+	// 1. hasAnySshConnectOption & parseSshConnectOptions forward grant ID and never set AllowSilentVaultReuse.
+	assert.True(t, hasAnySshConnectOption(&leapmuxv1.SshConnectOptions{DesktopAuthGrantId: "grant-1"}))
+	wCheck := newTestWriter()
+	parsed, ok := parseSshConnectOptions(&leapmuxv1.SshConnectOptions{DesktopAuthGrantId: "  grant-1  "}, wCheck)
+	require.True(t, ok)
+	assert.Equal(t, "grant-1", parsed.DesktopAuthGrantID)
+	assert.False(t, parsed.AllowSilentVaultReuse, "external RPCs must never set AllowSilentVaultReuse")
+
+	broker := newRecordingServiceAuthBroker()
+	hubSrv := hubtransporttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	svc, d := setupSshTestService(t, hubSrv.URL, true, func(cfg *Config) {
+		cfg.SshAuthBroker = broker
+	})
+	fakeSSH := writeFakeSingleSessionSSH(t, "", "")
+	sup, err := sshworker.NewSupervisor(sshworker.SupervisorConfig{
+		Runner:          &sshworker.Runner{SSHBinary: fakeSSH, ConfineIdentityFileToSSHDir: true},
+		GatewayWorkerID: svc.WorkerID,
+		HubScope:        svc.sshHubScopeURL(),
+		AuthBroker:      broker,
+		Endpoint:        svc.HubEndpoint,
+		PersistWorkerID: svc.persistSshHostWorkerID,
+		OnStatusChange:  svc.handleSshStatusChange,
+	})
+	require.NoError(t, err)
+	oldSup := svc.sshSupervisor
+	svc.sshSupervisor = sup
+	require.NoError(t, oldSup.Shutdown(context.Background()))
+
+	// CreateSshHost with connect_now=false rejects desktop_auth_grant_id.
+	badCreate := dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceCreateSshHostProcedure, &leapmuxv1.CreateSshHostRequest{
+		Config:     &leapmuxv1.SshHostConfig{Target: "rejectbox.internal"},
+		ConnectNow: false,
+		Options:    &leapmuxv1.SshConnectOptions{DesktopAuthGrantId: "grant-reject"},
+	})
+	require.Len(t, badCreate.errors, 1)
+	assert.Equal(t, int32(codes.InvalidArgument), badCreate.errors[0].code)
+
+	// 2. TestSshHost forwards grant, owner, and hub scope, and parks session.
+	broker.AddGrant(sshworker.ClaimedGrant{
+		GrantID:         "grant-test-1",
+		GatewayWorkerID: svc.WorkerID,
+		Action:          sshworker.SignInActionTest,
+	})
+	testW := dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceTestSshHostProcedure, &leapmuxv1.TestSshHostRequest{
+		Config:             &leapmuxv1.SshHostConfig{Target: "testbox.internal"},
+		DesktopAuthGrantId: "  grant-test-1  ",
+	})
+	require.Empty(t, testW.errors)
+	var testResp leapmuxv1.TestSshHostResponse
+	require.NoError(t, proto.Unmarshal(testW.responses[0].GetPayload(), &testResp))
+	assert.True(t, testResp.GetResult().GetReachable())
+	assert.True(t, testResp.GetResult().GetParkedSessionReady())
+
+	broker.mu.Lock()
+	require.Len(t, broker.consumeCalls, 1)
+	assert.Equal(t, "grant-test-1", broker.consumeCalls[0].grantID)
+	assert.Equal(t, svc.WorkerID, broker.consumeCalls[0].gatewayWorkerID)
+	assert.Equal(t, []sshworker.SignInAction{sshworker.SignInActionTest}, broker.consumeCalls[0].allowedActions)
+	require.Len(t, broker.prepareCalls, 1)
+	assert.Equal(t, "user-1", broker.prepareCalls[0].ownerUserID)
+	assert.Equal(t, svc.sshHubScopeURL(), broker.prepareCalls[0].hubScope)
+	assert.Equal(t, "grant-test-1", broker.prepareCalls[0].claimedGrantID)
+	assert.False(t, broker.prepareCalls[0].allowSilentVaultReuse)
+	broker.mu.Unlock()
+
+	// 3. ConnectSshHost forwards grant and never sets AllowSilentVaultReuse.
+	createW := dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceCreateSshHostProcedure, &leapmuxv1.CreateSshHostRequest{
+		Config: &leapmuxv1.SshHostConfig{
+			Target:        "connbox.internal",
+			TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_BRIDGE,
+			AutoConnect:   true,
+		},
+	})
+	require.Empty(t, createW.errors)
+	var createResp leapmuxv1.CreateSshHostResponse
+	require.NoError(t, proto.Unmarshal(createW.responses[0].GetPayload(), &createResp))
+	hostID := createResp.GetHost().GetId()
+
+	broker.AddGrant(sshworker.ClaimedGrant{
+		GrantID:         "grant-conn-1",
+		GatewayWorkerID: svc.WorkerID,
+		HostID:          hostID,
+		Action:          sshworker.SignInActionConnect,
+	})
+	connW := dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceConnectSshHostProcedure, &leapmuxv1.ConnectSshHostRequest{
+		Id: hostID,
+		Options: &leapmuxv1.SshConnectOptions{
+			WaitBootstrapped:   true,
+			DesktopAuthGrantId: "grant-conn-1",
+		},
+	})
+	require.Empty(t, connW.errors)
+
+	broker.mu.Lock()
+	require.Len(t, broker.consumeCalls, 2)
+	assert.Equal(t, "grant-conn-1", broker.consumeCalls[1].grantID)
+	assert.Equal(t, []sshworker.SignInAction{sshworker.SignInActionConnect, sshworker.SignInActionAdoptTest}, broker.consumeCalls[1].allowedActions)
+	require.Len(t, broker.prepareCalls, 2)
+	assert.Equal(t, "grant-conn-1", broker.prepareCalls[1].claimedGrantID)
+	assert.Equal(t, svc.sshHubScopeURL(), broker.prepareCalls[1].hubScope)
+	assert.False(t, broker.prepareCalls[1].allowSilentVaultReuse)
+	broker.mu.Unlock()
+
+	// 4. Internal runSshAutoConnect sets AllowSilentVaultReuse=true with no grant.
+	require.NoError(t, svc.sshSupervisor.Disconnect(context.Background(), hostID, false))
+	svc.runSshAutoConnect(context.Background(), userid.MustNew("user-1"), svc.sshHubScopeURL())
+	require.Eventually(t, func() bool {
+		broker.mu.Lock()
+		defer broker.mu.Unlock()
+		return len(broker.prepareCalls) >= 3
+	}, 5*time.Second, 20*time.Millisecond)
+
+	broker.mu.Lock()
+	autoCall := broker.prepareCalls[len(broker.prepareCalls)-1]
+	broker.mu.Unlock()
+	assert.True(t, autoCall.allowSilentVaultReuse, "runSshAutoConnect must enable silent vault reuse")
+	assert.Empty(t, autoCall.claimedGrantID)
+}
+
+func TestHandleUpdateSshHostSkipReconnectAndSelectiveParkInvalidation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake ssh script")
+	}
+	t.Parallel()
+
+	broker := newRecordingServiceAuthBroker()
+	hubSrv := hubtransporttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	svc, d := setupSshTestService(t, hubSrv.URL, true, func(cfg *Config) {
+		cfg.SshAuthBroker = broker
+	})
+	launchesFile := filepath.Join(t.TempDir(), "launches.log")
+	fakeSSH := writeFakeSingleSessionSSH(t, launchesFile, "")
+	sup, err := sshworker.NewSupervisor(sshworker.SupervisorConfig{
+		Runner:          &sshworker.Runner{SSHBinary: fakeSSH, ConfineIdentityFileToSSHDir: true},
+		GatewayWorkerID: svc.WorkerID,
+		HubScope:        svc.sshHubScopeURL(),
+		AuthBroker:      broker,
+		Endpoint:        svc.HubEndpoint,
+		PersistWorkerID: svc.persistSshHostWorkerID,
+		OnStatusChange:  svc.handleSshStatusChange,
+	})
+	require.NoError(t, err)
+	oldSup := svc.sshSupervisor
+	svc.sshSupervisor = sup
+	require.NoError(t, oldSup.Shutdown(context.Background()))
+
+	launchCount := func() int {
+		raw, readErr := os.ReadFile(launchesFile)
+		if errors.Is(readErr, os.ErrNotExist) {
+			return 0
+		}
+		require.NoError(t, readErr)
+		trimmed := strings.TrimSpace(string(raw))
+		if trimmed == "" {
+			return 0
+		}
+		return len(strings.Split(trimmed, "\n"))
+	}
+
+	// Create and connect host on old target so wasActive is true.
+	oldCfg := &leapmuxv1.SshHostConfig{
+		Target:        "old.internal",
+		TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_BRIDGE,
+	}
+	createW := dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceCreateSshHostProcedure, &leapmuxv1.CreateSshHostRequest{
+		Config:     oldCfg,
+		ConnectNow: true,
+		Options:    &leapmuxv1.SshConnectOptions{WaitBootstrapped: true},
+	})
+	require.Empty(t, createW.errors)
+	var createResp leapmuxv1.CreateSshHostResponse
+	require.NoError(t, proto.Unmarshal(createW.responses[0].GetPayload(), &createResp))
+	hostID := createResp.GetHost().GetId()
+	require.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, createResp.GetHost().GetStatus().GetState())
+
+	// Park three Test sessions: old config, new config (fresh edit-mode Test), and unrelated config.
+	newCfg := &leapmuxv1.SshHostConfig{
+		Target:        "new.internal",
+		TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_BRIDGE,
+	}
+	otherCfg := &leapmuxv1.SshHostConfig{
+		Target:        "other.internal",
+		TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_BRIDGE,
+	}
+	for _, tc := range []struct {
+		grantID string
+		cfg     *leapmuxv1.SshHostConfig
+	}{
+		{"grant-park-old", oldCfg},
+		{"grant-park-new", newCfg},
+		{"grant-park-other", otherCfg},
+	} {
+		broker.AddGrant(sshworker.ClaimedGrant{
+			GrantID:         tc.grantID,
+			GatewayWorkerID: svc.WorkerID,
+			Action:          sshworker.SignInActionTest,
+		})
+		tw := dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceTestSshHostProcedure, &leapmuxv1.TestSshHostRequest{
+			Config:             tc.cfg,
+			DesktopAuthGrantId: tc.grantID,
+		})
+		require.Empty(t, tw.errors)
+		var tr leapmuxv1.TestSshHostResponse
+		require.NoError(t, proto.Unmarshal(tw.responses[0].GetPayload(), &tr))
+		require.True(t, tr.GetResult().GetParkedSessionReady())
+	}
+
+	launchesBeforeUpdate := launchCount()
+
+	// Update host to newCfg with SkipReconnect=true.
+	updW := dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceUpdateSshHostProcedure, &leapmuxv1.UpdateSshHostRequest{
+		Id:            hostID,
+		Config:        newCfg,
+		SkipReconnect: true,
+	})
+	require.Empty(t, updW.errors)
+	var updResp leapmuxv1.UpdateSshHostResponse
+	require.NoError(t, proto.Unmarshal(updW.responses[0].GetPayload(), &updResp))
+	assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED, updResp.GetHost().GetStatus().GetState())
+	assert.Equal(t, launchesBeforeUpdate, launchCount(), "SkipReconnect=true must not start an automatic reconnect")
+
+	// Old parked session must already have been cancelled; other host's parked session must survive.
+	oldNorm, _, err := sshworker.NormalizeAndValidateConfig(oldCfg)
+	require.NoError(t, err)
+	otherNorm, _, err := sshworker.NormalizeAndValidateConfig(otherCfg)
+	require.NoError(t, err)
+	assert.Zero(t, svc.sshSupervisor.CancelParkedTestByConfigHash("user-1", svc.sshHubScopeURL(), sshworker.ParkedTestConfigHash(oldNorm)),
+		"old config parked session must have been invalidated on UpdateSshHost")
+
+	// New parked session must survive and be adopted by linked ADOPT_TEST Connect with ZERO extra ssh launch.
+	broker.AddGrant(sshworker.ClaimedGrant{
+		GrantID:           "grant-adopt-new",
+		GatewayWorkerID:   svc.WorkerID,
+		HostID:            hostID,
+		Action:            sshworker.SignInActionAdoptTest,
+		LinkedTestGrantID: "grant-park-new",
+	})
+	adoptW := dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceConnectSshHostProcedure, &leapmuxv1.ConnectSshHostRequest{
+		Id: hostID,
+		Options: &leapmuxv1.SshConnectOptions{
+			WaitBootstrapped:   true,
+			DesktopAuthGrantId: "grant-adopt-new",
+		},
+	})
+	require.Empty(t, adoptW.errors)
+	var adoptResp leapmuxv1.ConnectSshHostResponse
+	require.NoError(t, proto.Unmarshal(adoptW.responses[0].GetPayload(), &adoptResp))
+	assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, adoptResp.GetHost().GetStatus().GetState())
+	assert.Equal(t, launchesBeforeUpdate, launchCount(), "ADOPT_TEST must reuse freshly parked Test session without opening a new SSH process")
+
+	// Unrelated host's parked session must still be present until explicitly cancelled.
+	assert.Equal(t, 1, svc.sshSupervisor.CancelParkedTestByConfigHash("user-1", svc.sshHubScopeURL(), sshworker.ParkedTestConfigHash(otherNorm)),
+		"unrelated host's parked session must not be affected by UpdateSshHost")
+}
+
+func TestHandleDeleteSshHostForgetsHostCredentialsAndClearsParkedTests(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake ssh script")
+	}
+	t.Parallel()
+
+	broker := newRecordingServiceAuthBroker()
+	hubSrv := hubtransporttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	svc, d := setupSshTestService(t, hubSrv.URL, true, func(cfg *Config) {
+		cfg.SshAuthBroker = broker
+	})
+	fakeSSH := writeFakeSingleSessionSSH(t, "", "")
+	sup, err := sshworker.NewSupervisor(sshworker.SupervisorConfig{
+		Runner:          &sshworker.Runner{SSHBinary: fakeSSH, ConfineIdentityFileToSSHDir: true},
+		GatewayWorkerID: svc.WorkerID,
+		HubScope:        svc.sshHubScopeURL(),
+		AuthBroker:      broker,
+		Endpoint:        svc.HubEndpoint,
+		PersistWorkerID: svc.persistSshHostWorkerID,
+		OnStatusChange:  svc.handleSshStatusChange,
+	})
+	require.NoError(t, err)
+	oldSup := svc.sshSupervisor
+	svc.sshSupervisor = sup
+	require.NoError(t, oldSup.Shutdown(context.Background()))
+
+	delCfg := &leapmuxv1.SshHostConfig{Target: "delete-me.internal"}
+	keepCfg := &leapmuxv1.SshHostConfig{Target: "keep-me.internal"}
+	createW := dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceCreateSshHostProcedure, &leapmuxv1.CreateSshHostRequest{
+		Config: delCfg,
+	})
+	require.Empty(t, createW.errors)
+	var createResp leapmuxv1.CreateSshHostResponse
+	require.NoError(t, proto.Unmarshal(createW.responses[0].GetPayload(), &createResp))
+	hostID := createResp.GetHost().GetId()
+
+	// Park sessions for both the deleted host and an unrelated host.
+	for _, tc := range []struct {
+		grantID string
+		cfg     *leapmuxv1.SshHostConfig
+	}{
+		{"grant-del-park", delCfg},
+		{"grant-keep-park", keepCfg},
+	} {
+		broker.AddGrant(sshworker.ClaimedGrant{
+			GrantID:         tc.grantID,
+			GatewayWorkerID: svc.WorkerID,
+			Action:          sshworker.SignInActionTest,
+		})
+		tw := dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceTestSshHostProcedure, &leapmuxv1.TestSshHostRequest{
+			Config:             tc.cfg,
+			DesktopAuthGrantId: tc.grantID,
+		})
+		require.Empty(t, tw.errors)
+	}
+
+	// Verify ForgetHostCredentials runs strictly AFTER DeleteSshHost commits, and
+	// that a keyring warning does not fail the DeleteSshHost RPC.
+	var rowGoneWhenForgetRan bool
+	broker.forgetHook = func(ctx context.Context, forgetID string) error {
+		_, getErr := svc.Queries.GetSshHostByID(ctx, db.GetSshHostByIDParams{
+			ID:          forgetID,
+			OwnerUserID: "user-1",
+			HubUrl:      svc.sshHubScopeURL(),
+		})
+		rowGoneWhenForgetRan = errors.Is(getErr, sql.ErrNoRows)
+		return errors.New("simulated keyring unavailable")
+	}
+
+	delW := dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceDeleteSshHostProcedure, &leapmuxv1.DeleteSshHostRequest{
+		Id: hostID,
+	})
+	require.Empty(t, delW.errors, "keyring forget error must be logged as warning, not fail DeleteSshHost")
+	assert.True(t, rowGoneWhenForgetRan, "ForgetHostCredentials must run strictly after SQLite delete commits")
+
+	broker.mu.Lock()
+	assert.Equal(t, []string{hostID}, broker.forgetCalls)
+	broker.mu.Unlock()
+
+	delNorm, _, err := sshworker.NormalizeAndValidateConfig(delCfg)
+	require.NoError(t, err)
+	keepNorm, _, err := sshworker.NormalizeAndValidateConfig(keepCfg)
+	require.NoError(t, err)
+	assert.Zero(t, svc.sshSupervisor.CancelParkedTestByConfigHash("user-1", svc.sshHubScopeURL(), sshworker.ParkedTestConfigHash(delNorm)),
+		"deleted host's parked session must be cleared on DeleteSshHost")
+	assert.Equal(t, 1, svc.sshSupervisor.CancelParkedTestByConfigHash("user-1", svc.sshHubScopeURL(), sshworker.ParkedTestConfigHash(keepNorm)),
+		"unrelated host's parked session must remain untouched")
 }

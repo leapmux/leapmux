@@ -50,11 +50,55 @@ var (
 // DetectSSH locates the local OpenSSH client binary and returns its path,
 // first-line version banner, and availability.
 func DetectSSH(ctx context.Context) (sshBin, sshVersion string, available bool) {
-	bin, err := exec.LookPath("ssh")
-	if err != nil {
+	bin := ResolveSSHBinary()
+	if bin == "" {
 		return "", "", false
 	}
 	return bin, detectSSHVersion(ctx, bin), true
+}
+
+// ParseOpenSSHVersion extracts (major, minor) from an `ssh -V` version banner
+// such as "OpenSSH_9.9p1, LibreSSL 3.3.6" or "OpenSSH_for_Windows_9.5p1".
+func ParseOpenSSHVersion(banner string) (major, minor int, ok bool) {
+	idx := strings.Index(banner, "OpenSSH_")
+	if idx < 0 {
+		return 0, 0, false
+	}
+	rest := banner[idx+len("OpenSSH_"):]
+	rest = strings.TrimPrefix(rest, "for_Windows_")
+
+	dot := strings.IndexByte(rest, '.')
+	if dot <= 0 {
+		return 0, 0, false
+	}
+	maj, err := strconv.Atoi(rest[:dot])
+	if err != nil || maj <= 0 {
+		return 0, 0, false
+	}
+	minorPart := rest[dot+1:]
+	end := 0
+	for end < len(minorPart) && minorPart[end] >= '0' && minorPart[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0, 0, false
+	}
+	minVal, err := strconv.Atoi(minorPart[:end])
+	if err != nil || minVal < 0 {
+		return 0, 0, false
+	}
+	return maj, minVal, true
+}
+
+// SupportsInteractiveAuth reports whether banner describes OpenSSH 8.5 or newer
+// (SSH_ASKPASS_REQUIRE=force landed in 8.4; the client-enforced
+// "(<user>@<host>) " prefix for keyboard-interactive prompts landed in 8.5).
+func SupportsInteractiveAuth(banner string) bool {
+	major, minor, ok := ParseOpenSSHVersion(banner)
+	if !ok {
+		return false
+	}
+	return major > 8 || (major == 8 && minor >= 5)
 }
 
 // DiscoverSSHConfigAliases returns concrete Host aliases from ~/.ssh/config
@@ -90,7 +134,13 @@ func DiscoverSSHConfigAliases(sshConfigPath, prefix string) []string {
 // When the OpenSSH `ssh` binary is absent, returns ssh_available=false with a
 // nil error so UI and CLI callers can display clear setup instructions.
 func DiscoverSSHConfigHosts(ctx context.Context, sshConfigPath string) (*leapmuxv1.DiscoverSshConfigHostsResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	sshBin, version, ok := DetectSSH(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if !ok {
 		return &leapmuxv1.DiscoverSshConfigHostsResponse{
 			SshAvailable: false,
@@ -164,10 +214,11 @@ func DiscoverSSHConfigHosts(ctx context.Context, sshConfigPath string) (*leapmux
 		}()
 	}
 	wg.Wait()
-	resp.Hosts = hosts
-	if ctx.Err() == nil {
-		storeDiscoverCache(cacheKey, resp)
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
+	resp.Hosts = hosts
+	storeDiscoverCache(cacheKey, resp)
 	return resp, nil
 }
 

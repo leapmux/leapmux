@@ -1,7 +1,8 @@
 // Command sshtestd runs an in-process OpenSSH-compatible test server for
 // Playwright E2E tests and site media capture, printing one JSON readiness line
 // on stdout and exposing a loopback HTTP control endpoint for
-// POST /rotate-host-key, POST /pacing, and POST /disconnect-all.
+// POST /rotate-host-key, POST /pacing, POST /disconnect-all,
+// GET /auth-attempts, POST /reset-auth-attempts, and POST /auth-config.
 package main
 
 import (
@@ -18,16 +19,19 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/leapmux/leapmux/sshworker/sshtest"
 )
 
 type readyPayload struct {
-	Addr               string `json:"addr"`
-	ControlURL         string `json:"control_url"`
-	HostKeyFingerprint string `json:"host_key_fingerprint"`
-	KeyPath            string `json:"key_path"`
-	RemoteHome         string `json:"remote_home"`
-	User               string `json:"user"`
+	Addr                 string `json:"addr"`
+	ControlURL           string `json:"control_url"`
+	HostKeyFingerprint   string `json:"host_key_fingerprint"`
+	KeyPath              string `json:"key_path"`
+	ClientKeyFingerprint string `json:"client_key_fingerprint,omitempty"`
+	RemoteHome           string `json:"remote_home"`
+	User                 string `json:"user"`
 }
 
 func main() {
@@ -39,10 +43,16 @@ func main() {
 
 func run() error {
 	var (
-		remoteHome = flag.String("remote-home", "", "directory exported as remote HOME (defaults to temp dir)")
-		envFile    = flag.String("env-file", "", "path to JSON map of extra environment variables for remote exec")
-		keyOut     = flag.String("key-out", "", "path to write the generated client Ed25519 private key")
-		user       = flag.String("user", "testuser", "SSH username")
+		remoteHome       = flag.String("remote-home", "", "directory exported as remote HOME (defaults to temp dir)")
+		envFile          = flag.String("env-file", "", "path to JSON map of extra environment variables for remote exec")
+		keyOut           = flag.String("key-out", "", "path to write the generated client Ed25519 private key")
+		user             = flag.String("user", "testuser", "SSH username")
+		password         = flag.String("password", "", "enable SSH password authentication accepting this secret")
+		passphrase       = flag.String("passphrase", "", "encrypt the generated client Ed25519 private key with this passphrase")
+		kbdIntFile       = flag.String("kbdint-file", "", "path to JSON array of keyboard-interactive steps")
+		kbdIntJSON       = flag.String("kbdint-json", "", "inline JSON array of keyboard-interactive steps")
+		banner           = flag.String("banner", "", "optional SSH pre-auth banner text")
+		disablePublicKey = flag.Bool("disable-public-key", false, "disable public-key authentication")
 	)
 	flag.Parse()
 
@@ -57,10 +67,30 @@ func run() error {
 		}
 	}
 
+	var kbdSteps []sshtest.KbdIntStep
+	if *kbdIntFile != "" {
+		raw, err := os.ReadFile(*kbdIntFile)
+		if err != nil {
+			return fmt.Errorf("read --kbdint-file: %w", err)
+		}
+		if err := json.Unmarshal(raw, &kbdSteps); err != nil {
+			return fmt.Errorf("parse --kbdint-file JSON: %w", err)
+		}
+	} else if *kbdIntJSON != "" {
+		if err := json.Unmarshal([]byte(*kbdIntJSON), &kbdSteps); err != nil {
+			return fmt.Errorf("parse --kbdint-json: %w", err)
+		}
+	}
+
 	srv, err := sshtest.New(sshtest.Options{
-		RemoteHome: *remoteHome,
-		ExtraEnv:   extraEnv,
-		User:       *user,
+		RemoteHome:               *remoteHome,
+		ExtraEnv:                 extraEnv,
+		User:                     *user,
+		Password:                 *password,
+		PassphraseEncryptedKey:   *passphrase,
+		KeyboardInteractiveSteps: kbdSteps,
+		Banner:                   *banner,
+		DisablePublicKey:         *disablePublicKey,
 	})
 	if err != nil {
 		return err
@@ -89,6 +119,49 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("listen control endpoint: %w", err)
 	}
+	controlMux := newControlMux(srv)
+	ctrlSrv := &http.Server{
+		Handler:           controlMux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	go func() {
+		if serveErr := ctrlSrv.Serve(ctrlLn); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			fmt.Fprintf(os.Stderr, "sshtestd control server error: %v\n", serveErr)
+		}
+	}()
+
+	var clientKeyFP string
+	if pub := srv.ClientPublicKey(); pub != nil {
+		clientKeyFP = ssh.FingerprintSHA256(pub)
+	}
+	ready := readyPayload{
+		Addr:                 srv.Addr(),
+		ControlURL:           "http://" + ctrlLn.Addr().String(),
+		HostKeyFingerprint:   srv.HostKeyFingerprint(),
+		KeyPath:              keyPath,
+		ClientKeyFingerprint: clientKeyFP,
+		RemoteHome:           srv.RemoteHome(),
+		User:                 srv.User(),
+	}
+	line, err := json.Marshal(ready)
+	if err != nil {
+		return fmt.Errorf("marshal ready payload: %w", err)
+	}
+	if _, err := fmt.Fprintln(os.Stdout, string(line)); err != nil {
+		return fmt.Errorf("write ready payload: %w", err)
+	}
+
+	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	<-sigCtx.Done()
+
+	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = ctrlSrv.Shutdown(shutCtx)
+	return nil
+}
+
+func newControlMux(srv *sshtest.Server) *http.ServeMux {
 	controlMux := http.NewServeMux()
 	controlMux.HandleFunc("POST /rotate-host-key", func(w http.ResponseWriter, _ *http.Request) {
 		fp, rotErr := srv.RotateHostKey()
@@ -130,38 +203,28 @@ func run() error {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 	})
-	ctrlSrv := &http.Server{
-		Handler:           controlMux,
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-	go func() {
-		if serveErr := ctrlSrv.Serve(ctrlLn); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-			fmt.Fprintf(os.Stderr, "sshtestd control server error: %v\n", serveErr)
+	controlMux.HandleFunc("GET /auth-attempts", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]int32{
+			"auth_attempts": srv.AuthAttempts(),
+		})
+	})
+	controlMux.HandleFunc("POST /reset-auth-attempts", func(w http.ResponseWriter, _ *http.Request) {
+		srv.ResetAuthAttempts()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]int32{
+			"auth_attempts": srv.AuthAttempts(),
+		})
+	})
+	controlMux.HandleFunc("POST /auth-config", func(w http.ResponseWriter, r *http.Request) {
+		var req sshtest.AuthConfig
+		if decErr := json.NewDecoder(r.Body).Decode(&req); decErr != nil {
+			http.Error(w, fmt.Sprintf("invalid auth-config JSON: %v", decErr), http.StatusBadRequest)
+			return
 		}
-	}()
-
-	ready := readyPayload{
-		Addr:               srv.Addr(),
-		ControlURL:         "http://" + ctrlLn.Addr().String(),
-		HostKeyFingerprint: srv.HostKeyFingerprint(),
-		KeyPath:            keyPath,
-		RemoteHome:         srv.RemoteHome(),
-		User:               srv.User(),
-	}
-	line, err := json.Marshal(ready)
-	if err != nil {
-		return fmt.Errorf("marshal ready payload: %w", err)
-	}
-	if _, err := fmt.Fprintln(os.Stdout, string(line)); err != nil {
-		return fmt.Errorf("write ready payload: %w", err)
-	}
-
-	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	<-sigCtx.Done()
-
-	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = ctrlSrv.Shutdown(shutCtx)
-	return nil
+		srv.SetAuthConfig(req)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(srv.AuthConfig())
+	})
+	return controlMux
 }

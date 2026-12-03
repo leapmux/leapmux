@@ -18,6 +18,7 @@ import {
 import { sshKeyLifecycle } from '~/lib/sshKeyLifecycle'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { deferred, flush } from '~/test-support/async'
+import * as platformBridgeModule from './platformBridge'
 import {
   connectSshHost,
   createSshHost,
@@ -73,14 +74,19 @@ function makeHost(
     stage?: SshHostStage
     errorCode?: SshErrorCode
     generation?: bigint
+    target?: string
+    user?: string
+    port?: number
   } = {},
 ): SshHost {
   return create(SshHostSchema, {
     id,
     workerId: opts.workerId ?? '',
     config: create(SshHostConfigSchema, {
-      target: 'gpu-box',
+      target: opts.target ?? 'gpu-box',
       displayName: 'GPU Box',
+      user: opts.user ?? '',
+      port: opts.port ?? 0,
       binarySource: SshBinarySource.AUTO,
       transportMode: SshTransportMode.AUTO,
     }),
@@ -94,6 +100,35 @@ function makeHost(
     updatedAtMs: 1000n,
     lastConnectedAtMs: 0n,
   })
+}
+
+function mockDesktopSshAuthBridge() {
+  const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue({
+    mode: 'tauri-desktop-solo',
+    tunnels: true,
+    localWorker: false,
+    appControl: true,
+    windowControl: true,
+    systemPermissions: true,
+    localSolo: true,
+    sshInteractiveAuth: true,
+  })
+  let grantSeq = 0
+  const beginSpy = vi.spyOn(platformBridgeModule.platformBridge, 'beginSshSignIn').mockImplementation(async () => ({
+    grantId: `grant-${++grantSeq}`,
+    expiresAtMs: Date.now() + 30_000,
+  }))
+  const cancelSpy = vi.spyOn(platformBridgeModule.platformBridge, 'cancelSshSignIn').mockResolvedValue(undefined)
+  return {
+    capsSpy,
+    beginSpy,
+    cancelSpy,
+    restore() {
+      capsSpy.mockRestore()
+      beginSpy.mockRestore()
+      cancelSpy.mockRestore()
+    },
+  }
 }
 
 describe('sshHosts gateway-Worker API', () => {
@@ -174,7 +209,8 @@ describe('sshHosts gateway-Worker API', () => {
       trustHostKey: true,
       expectedHostKeyFingerprint: 'SHA256:abc',
     })
-    expect(testRes.reachable).toBe(true)
+    expect(testRes.result.reachable).toBe(true)
+    expect(testRes.desktopAuthGrantId).toBeUndefined()
     expect(mocks.workerTest).toHaveBeenCalledWith(
       'gw-1',
       expect.objectContaining({ trustHostKey: true, expectedHostKeyFingerprint: 'SHA256:abc' }),
@@ -599,5 +635,790 @@ describe('sshHosts gateway-Worker API', () => {
     await expect(first).rejects.toThrow(/canceled or superseded/)
     expect(mocks.revokeRegistrationKey).toHaveBeenCalledExactlyOnceWith({ registrationKey: 'reg-displaced-1' })
     expect(mocks.workerConnect).toHaveBeenCalledTimes(1)
+  })
+
+  it('mints and cancels Desktop auth grants for local gateways while skipping remote and browser sessions', async () => {
+    const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue({
+      mode: 'tauri-desktop-solo',
+      tunnels: true,
+      localWorker: false,
+      appControl: true,
+      windowControl: true,
+      systemPermissions: true,
+      localSolo: true,
+      sshInteractiveAuth: true,
+    })
+    let grantSeq = 0
+    const beginSpy = vi.spyOn(platformBridgeModule.platformBridge, 'beginSshSignIn').mockImplementation(async () => ({
+      grantId: `grant-${++grantSeq}`,
+      expiresAtMs: Date.now() + 30_000,
+    }))
+    const cancelSpy = vi.spyOn(platformBridgeModule.platformBridge, 'cancelSshSignIn').mockResolvedValue(undefined)
+
+    try {
+      // 1. Local testSshHost with parkedSessionReady keeps the grant ID and does not cancel.
+      mocks.workerTest.mockResolvedValueOnce({
+        result: create(SshTestResultSchema, {
+          reachable: true,
+          parkedSessionReady: true,
+          parkedSessionExpiresAtMs: BigInt(Date.now() + 60_000),
+        }),
+      })
+      const parked = await testSshHost({
+        gatewayWorkerId: 'gw-local',
+        config: {
+          target: 'prod.example',
+          user: 'alice',
+          port: 2222,
+          nonInteractiveOnly: true,
+        },
+        isLocalGateway: true,
+      })
+      expect(parked.desktopAuthGrantId).toBe('grant-1')
+      expect(beginSpy).toHaveBeenLastCalledWith({
+        gatewayWorkerId: 'gw-local',
+        hostId: '',
+        target: 'prod.example',
+        action: 'test',
+        user: 'alice',
+        port: 2222,
+      })
+      expect(mocks.workerTest).toHaveBeenLastCalledWith(
+        'gw-local',
+        expect.objectContaining({
+          desktopAuthGrantId: 'grant-1',
+          config: expect.objectContaining({ nonInteractiveOnly: true }),
+        }),
+        { timeoutMs: 90_000 },
+      )
+      expect(cancelSpy).not.toHaveBeenCalled()
+
+      // 2. Local testSshHost without parkedSessionReady cancels the grant with closeParkedTest=false.
+      mocks.workerTest.mockResolvedValueOnce({
+        result: create(SshTestResultSchema, { reachable: false, parkedSessionReady: false }),
+      })
+      const unparked = await testSshHost({
+        gatewayWorkerId: 'gw-local',
+        config: { target: 'prod.example' },
+        isLocalGateway: true,
+      })
+      expect(unparked.desktopAuthGrantId).toBeUndefined()
+      expect(cancelSpy).toHaveBeenLastCalledWith('grant-2', false)
+
+      // 3. Local createSshHost adopting a parked Test mints ADOPT_TEST and cleans up with closeParkedTest=true in finally.
+      mocks.workerCreate.mockResolvedValueOnce({
+        host: makeHost('h-adopted', { state: SshHostState.CONNECTING, generation: 1n }),
+      })
+      await createSshHost({
+        gatewayWorkerId: 'gw-local',
+        config: {
+          target: 'prod.example',
+          user: 'alice',
+          port: 2222,
+          nonInteractiveOnly: true,
+        },
+        connectNow: true,
+        isLocalGateway: true,
+        linkedTestGrantId: 'grant-1',
+      })
+      expect(beginSpy).toHaveBeenLastCalledWith({
+        gatewayWorkerId: 'gw-local',
+        hostId: '',
+        target: 'prod.example',
+        action: 'adopt_test',
+        linkedTestGrantId: 'grant-1',
+        user: 'alice',
+        port: 2222,
+      })
+      expect(mocks.workerCreate).toHaveBeenLastCalledWith(
+        'gw-local',
+        expect.objectContaining({
+          config: expect.objectContaining({ nonInteractiveOnly: true }),
+          options: expect.objectContaining({ desktopAuthGrantId: 'grant-3' }),
+        }),
+        undefined,
+      )
+      expect(cancelSpy).toHaveBeenLastCalledWith('grant-3', true)
+
+      // 4. Remote gateway never mints a Desktop grant.
+      beginSpy.mockClear()
+      mocks.workerTest.mockResolvedValueOnce({
+        result: create(SshTestResultSchema, { reachable: true }),
+      })
+      await testSshHost({
+        gatewayWorkerId: 'gw-remote',
+        config: { target: 'prod.example' },
+        isLocalGateway: false,
+      })
+      expect(beginSpy).not.toHaveBeenCalled()
+
+      // 5. Browser mode (sshInteractiveAuth: false) never mints a Desktop grant even if isLocalGateway is true.
+      capsSpy.mockReturnValue({
+        mode: 'web',
+        tunnels: false,
+        localWorker: false,
+        appControl: false,
+        windowControl: false,
+        systemPermissions: false,
+        localSolo: false,
+        sshInteractiveAuth: false,
+      })
+      mocks.workerTest.mockResolvedValueOnce({
+        result: create(SshTestResultSchema, { reachable: true }),
+      })
+      await testSshHost({
+        gatewayWorkerId: 'gw-local',
+        config: { target: 'prod.example' },
+        isLocalGateway: true,
+      })
+      expect(beginSpy).not.toHaveBeenCalled()
+    }
+    finally {
+      capsSpy.mockRestore()
+      beginSpy.mockRestore()
+      cancelSpy.mockRestore()
+    }
+  })
+
+  it('handles updateSshHost(skipReconnect) lifecycle reset vs active connecting edit and bypasses coalescing for linkedTestGrantId', async () => {
+    const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue({
+      mode: 'tauri-desktop-solo',
+      tunnels: true,
+      localWorker: false,
+      appControl: true,
+      windowControl: true,
+      systemPermissions: true,
+      localSolo: true,
+      sshInteractiveAuth: true,
+    })
+    const beginSpy = vi.spyOn(platformBridgeModule.platformBridge, 'beginSshSignIn').mockResolvedValue({
+      grantId: 'grant-adopt',
+      expiresAtMs: Date.now() + 30_000,
+    })
+    const cancelSpy = vi.spyOn(platformBridgeModule.platformBridge, 'cancelSshSignIn').mockResolvedValue(undefined)
+
+    try {
+      // Seed an active connecting attempt with a live registration key.
+      const connecting = makeHost('h-edit', { state: SshHostState.CONNECTING, generation: 1n })
+      sshHostsStore.setGatewayHosts('gw-local', [connecting])
+      const handle = sshKeyLifecycle.trackAttempt('gw-local', 'h-edit', {
+        registrationKey: 'live-reg-key',
+        expiresAt: Date.now() + 300_000,
+      })
+      handle.commit(connecting)
+
+      // Non-connection edit returns CONNECTING (generation: 1n) -> must NOT cancel lifecycle or revoke live-reg-key.
+      mocks.workerUpdate.mockResolvedValueOnce({
+        host: makeHost('h-edit', { state: SshHostState.CONNECTING, generation: 1n }),
+      })
+      await updateSshHost({
+        gatewayWorkerId: 'gw-local',
+        id: 'h-edit',
+        config: { target: 'gpu-box', displayName: 'Renamed', nonInteractiveOnly: true },
+        skipReconnect: true,
+      })
+      expect(mocks.workerUpdate).toHaveBeenLastCalledWith(
+        'gw-local',
+        expect.objectContaining({
+          id: 'h-edit',
+          skipReconnect: true,
+          config: expect.objectContaining({ nonInteractiveOnly: true }),
+        }),
+      )
+      expect(mocks.revokeRegistrationKey).not.toHaveBeenCalled()
+      expect(sshKeyLifecycle.activeAttemptOf('gw-local', 'h-edit')).toBeDefined()
+
+      // Connection-field edit returns DISCONNECTED (generation: 0n) -> cancels lifecycle and still upserts host.
+      const resetHost = makeHost('h-edit', { state: SshHostState.DISCONNECTED, generation: 0n })
+      mocks.workerUpdate.mockResolvedValueOnce({ host: resetHost })
+      await updateSshHost({
+        gatewayWorkerId: 'gw-local',
+        id: 'h-edit',
+        config: { target: 'gpu-box-2' },
+        skipReconnect: true,
+      })
+      expect(sshKeyLifecycle.activeAttemptOf('gw-local', 'h-edit')).toBeUndefined()
+      expect(sshHostsStore.hostById('gw-local', 'h-edit')?.status?.state).toBe(SshHostState.DISCONNECTED)
+
+      // After the generation reset, follow-up connectSshHost with linkedTestGrantId dispatches a fresh ADOPT_TEST RPC.
+      mocks.workerConnect.mockResolvedValueOnce({
+        host: makeHost('h-edit', { state: SshHostState.CONNECTING, generation: 1n }),
+      })
+      await connectSshHost({
+        gatewayWorkerId: 'gw-local',
+        id: 'h-edit',
+        host: resetHost,
+        isLocalGateway: true,
+        linkedTestGrantId: 'grant-test-1',
+      })
+      expect(beginSpy).toHaveBeenCalledWith(expect.objectContaining({
+        gatewayWorkerId: 'gw-local',
+        hostId: 'h-edit',
+        action: 'adopt_test',
+        linkedTestGrantId: 'grant-test-1',
+      }))
+      expect(mocks.workerConnect).toHaveBeenCalledWith(
+        'gw-local',
+        expect.objectContaining({
+          id: 'h-edit',
+          options: expect.objectContaining({ desktopAuthGrantId: 'grant-adopt' }),
+        }),
+        undefined,
+      )
+      expect(cancelSpy).toHaveBeenCalledWith('grant-adopt', true)
+    }
+    finally {
+      capsSpy.mockRestore()
+      beginSpy.mockRestore()
+      cancelSpy.mockRestore()
+    }
+  })
+
+  it('cancels Desktop auth grants on testSshHost and createSshHost RPC failures without masking errors', async () => {
+    const bridge = mockDesktopSshAuthBridge()
+    try {
+      // 1. testSshHost RPC rejection cancels the TEST grant with closeParkedTest=false and never masks the error.
+      mocks.workerTest.mockRejectedValueOnce(new Error('ssh test rpc failed'))
+      bridge.cancelSpy.mockRejectedValueOnce(new Error('cancel failed'))
+      await expect(testSshHost({
+        gatewayWorkerId: 'gw-local',
+        config: { target: 'prod.example', user: 'alice', port: 2222 },
+        isLocalGateway: true,
+      })).rejects.toThrow('ssh test rpc failed')
+      expect(bridge.beginSpy).toHaveBeenLastCalledWith({
+        gatewayWorkerId: 'gw-local',
+        hostId: '',
+        target: 'prod.example',
+        action: 'test',
+        user: 'alice',
+        port: 2222,
+      })
+      expect(bridge.cancelSpy).toHaveBeenLastCalledWith('grant-1', false)
+
+      // 2. createSshHost RPC rejection with linkedTestGrantId cancels ADOPT_TEST grant with closeParkedTest=true.
+      mocks.workerCreate.mockRejectedValueOnce(new Error('adopt create rpc failed'))
+      await expect(createSshHost({
+        gatewayWorkerId: 'gw-local',
+        config: { target: 'prod.example', user: 'alice', port: 2222 },
+        connectNow: true,
+        isLocalGateway: true,
+        linkedTestGrantId: 'grant-parked-1',
+      })).rejects.toThrow('adopt create rpc failed')
+      expect(bridge.beginSpy).toHaveBeenLastCalledWith({
+        gatewayWorkerId: 'gw-local',
+        hostId: '',
+        target: 'prod.example',
+        action: 'adopt_test',
+        linkedTestGrantId: 'grant-parked-1',
+        user: 'alice',
+        port: 2222,
+      })
+      expect(bridge.cancelSpy).toHaveBeenLastCalledWith('grant-2', true)
+
+      // 3. createSshHost RPC rejection without linkedTestGrantId cancels CONNECT grant with closeParkedTest=false.
+      mocks.workerCreate.mockRejectedValueOnce(new Error('plain create rpc failed'))
+      await expect(createSshHost({
+        gatewayWorkerId: 'gw-local',
+        config: { target: 'prod.example', user: 'alice', port: 2222 },
+        connectNow: true,
+        isLocalGateway: true,
+      })).rejects.toThrow('plain create rpc failed')
+      expect(bridge.beginSpy).toHaveBeenLastCalledWith({
+        gatewayWorkerId: 'gw-local',
+        hostId: '',
+        target: 'prod.example',
+        action: 'connect',
+        user: 'alice',
+        port: 2222,
+      })
+      expect(bridge.cancelSpy).toHaveBeenLastCalledWith('grant-3', false)
+
+      // 4. Non-local createSshHost never mints or cancels a Desktop grant.
+      bridge.beginSpy.mockClear()
+      bridge.cancelSpy.mockClear()
+      mocks.workerCreate.mockResolvedValueOnce({
+        host: makeHost('h-remote-create', { state: SshHostState.CONNECTING, generation: 1n }),
+      })
+      await createSshHost({
+        gatewayWorkerId: 'gw-remote',
+        config: { target: 'prod.example', user: 'alice', port: 2222 },
+        connectNow: true,
+        isLocalGateway: false,
+      })
+      expect(bridge.beginSpy).not.toHaveBeenCalled()
+      expect(bridge.cancelSpy).not.toHaveBeenCalled()
+      expect(mocks.workerCreate).toHaveBeenLastCalledWith(
+        'gw-remote',
+        expect.objectContaining({
+          options: expect.objectContaining({ desktopAuthGrantId: '' }),
+        }),
+        undefined,
+      )
+    }
+    finally {
+      bridge.restore()
+    }
+  })
+
+  it('mints and cancels Desktop auth grants on connectSshHost for local gateways and skips remote gateways', async () => {
+    const bridge = mockDesktopSshAuthBridge()
+    try {
+      // 1. Plain local connectSshHost (no linkedTestGrantId) mints CONNECT and cancels with closeParkedTest=false.
+      sshHostsStore.setGatewayHosts('gw-local', [
+        makeHost('h-conn', {
+          target: 'prod.example',
+          user: 'alice',
+          port: 2222,
+          state: SshHostState.DISCONNECTED,
+          generation: 0n,
+        }),
+      ])
+      mocks.workerConnect.mockResolvedValueOnce({
+        host: makeHost('h-conn', {
+          target: 'prod.example',
+          user: 'alice',
+          port: 2222,
+          state: SshHostState.CONNECTING,
+          generation: 1n,
+        }),
+      })
+      await connectSshHost({
+        gatewayWorkerId: 'gw-local',
+        id: 'h-conn',
+        isLocalGateway: true,
+      })
+      expect(bridge.beginSpy).toHaveBeenLastCalledWith({
+        gatewayWorkerId: 'gw-local',
+        hostId: 'h-conn',
+        target: 'prod.example',
+        action: 'connect',
+        user: 'alice',
+        port: 2222,
+      })
+      expect(mocks.workerConnect).toHaveBeenLastCalledWith(
+        'gw-local',
+        expect.objectContaining({
+          id: 'h-conn',
+          options: expect.objectContaining({ desktopAuthGrantId: 'grant-1' }),
+        }),
+        undefined,
+      )
+      expect(bridge.cancelSpy).toHaveBeenLastCalledWith('grant-1', false)
+
+      // 2. Local connectSshHost RPC rejection cancels the CONNECT grant with closeParkedTest=false and rolls back.
+      sshHostsStore.setGatewayHosts('gw-local', [
+        makeHost('h-conn-fail', {
+          target: 'fail.example',
+          user: 'bob',
+          port: 2200,
+          state: SshHostState.DISCONNECTED,
+          generation: 0n,
+        }),
+      ])
+      mocks.workerConnect.mockRejectedValueOnce(new Error('connect rpc failed'))
+      await expect(connectSshHost({
+        gatewayWorkerId: 'gw-local',
+        id: 'h-conn-fail',
+        isLocalGateway: true,
+      })).rejects.toThrow('connect rpc failed')
+      expect(bridge.beginSpy).toHaveBeenLastCalledWith({
+        gatewayWorkerId: 'gw-local',
+        hostId: 'h-conn-fail',
+        target: 'fail.example',
+        action: 'connect',
+        user: 'bob',
+        port: 2200,
+      })
+      expect(bridge.cancelSpy).toHaveBeenLastCalledWith('grant-2', false)
+      expect(sshKeyLifecycle.activeAttemptOf('gw-local', 'h-conn-fail')).toBeUndefined()
+
+      // 3. Non-local connectSshHost skips beginSshSignIn and sends an empty desktopAuthGrantId.
+      bridge.beginSpy.mockClear()
+      bridge.cancelSpy.mockClear()
+      sshHostsStore.setGatewayHosts('gw-remote', [
+        makeHost('h-conn-remote', {
+          target: 'remote.example',
+          user: 'carol',
+          port: 2222,
+          state: SshHostState.DISCONNECTED,
+          generation: 0n,
+        }),
+      ])
+      mocks.workerConnect.mockResolvedValueOnce({
+        host: makeHost('h-conn-remote', {
+          target: 'remote.example',
+          user: 'carol',
+          port: 2222,
+          state: SshHostState.CONNECTING,
+          generation: 1n,
+        }),
+      })
+      await connectSshHost({
+        gatewayWorkerId: 'gw-remote',
+        id: 'h-conn-remote',
+        isLocalGateway: false,
+      })
+      expect(bridge.beginSpy).not.toHaveBeenCalled()
+      expect(bridge.cancelSpy).not.toHaveBeenCalled()
+      expect(mocks.workerConnect).toHaveBeenLastCalledWith(
+        'gw-remote',
+        expect.objectContaining({
+          id: 'h-conn-remote',
+          options: expect.objectContaining({ desktopAuthGrantId: '' }),
+        }),
+        undefined,
+      )
+    }
+    finally {
+      bridge.restore()
+    }
+  })
+
+  it('mints and cancels Desktop auth grants on REGISTRATION_REQUIRED retries for local gateways only', async () => {
+    const bridge = mockDesktopSshAuthBridge()
+    try {
+      // 1. Local gateway REGISTRATION_REQUIRED retry mints a fresh CONNECT grant, passes it on retry RPC, and cancels it.
+      sshHostsStore.setGatewayHosts('gw-local', [
+        makeHost('h-retry', {
+          target: 'prod.example',
+          user: 'alice',
+          port: 2222,
+          workerId: 'wrk-existing',
+          state: SshHostState.DISCONNECTED,
+          generation: 0n,
+        }),
+      ])
+      mocks.workerConnect.mockResolvedValueOnce({
+        host: makeHost('h-retry', {
+          target: 'prod.example',
+          user: 'alice',
+          port: 2222,
+          workerId: 'wrk-existing',
+          state: SshHostState.CONNECTING,
+          generation: 1n,
+        }),
+      })
+      await connectSshHost({
+        gatewayWorkerId: 'gw-local',
+        id: 'h-retry',
+        knownHubWorkerIds: new Set(['wrk-existing']),
+        isLocalGateway: true,
+      })
+      bridge.beginSpy.mockClear()
+      bridge.cancelSpy.mockClear()
+      mocks.workerConnect.mockClear()
+
+      mocks.workerConnect.mockResolvedValueOnce({
+        host: makeHost('h-retry', {
+          target: 'prod.example',
+          user: 'alice',
+          port: 2222,
+          state: SshHostState.CONNECTING,
+          generation: 2n,
+        }),
+      })
+      sshHostsStore.upsertHost('gw-local', makeHost('h-retry', {
+        target: 'prod.example',
+        user: 'alice',
+        port: 2222,
+        state: SshHostState.ERROR,
+        errorCode: SshErrorCode.REGISTRATION_REQUIRED,
+        generation: 1n,
+      }))
+      await vi.waitFor(() => expect(bridge.cancelSpy).toHaveBeenCalledTimes(1))
+      expect(bridge.beginSpy).toHaveBeenCalledExactlyOnceWith({
+        gatewayWorkerId: 'gw-local',
+        hostId: 'h-retry',
+        target: 'prod.example',
+        action: 'connect',
+        user: 'alice',
+        port: 2222,
+      })
+      expect(mocks.workerConnect).toHaveBeenCalledExactlyOnceWith(
+        'gw-local',
+        expect.objectContaining({
+          id: 'h-retry',
+          options: expect.objectContaining({
+            desktopAuthGrantId: 'grant-2',
+            registrationKey: 'reg-key-1',
+          }),
+        }),
+        undefined,
+      )
+      expect(bridge.cancelSpy).toHaveBeenCalledExactlyOnceWith('grant-2', false)
+
+      // 2. Local gateway retry RPC failure still cancels the retry grant with closeParkedTest=false.
+      sshHostsStore.setGatewayHosts('gw-local', [
+        makeHost('h-retry-err', {
+          target: 'err.example',
+          user: 'bob',
+          port: 2200,
+          workerId: 'wrk-existing',
+          state: SshHostState.DISCONNECTED,
+          generation: 0n,
+        }),
+      ])
+      mocks.workerConnect.mockResolvedValueOnce({
+        host: makeHost('h-retry-err', {
+          target: 'err.example',
+          user: 'bob',
+          port: 2200,
+          workerId: 'wrk-existing',
+          state: SshHostState.CONNECTING,
+          generation: 1n,
+        }),
+      })
+      await connectSshHost({
+        gatewayWorkerId: 'gw-local',
+        id: 'h-retry-err',
+        knownHubWorkerIds: new Set(['wrk-existing']),
+        isLocalGateway: true,
+      })
+      bridge.beginSpy.mockClear()
+      bridge.cancelSpy.mockClear()
+      mocks.workerConnect.mockClear()
+
+      mocks.workerConnect.mockRejectedValueOnce(new Error('retry connect rpc failed'))
+      sshHostsStore.upsertHost('gw-local', makeHost('h-retry-err', {
+        target: 'err.example',
+        user: 'bob',
+        port: 2200,
+        state: SshHostState.ERROR,
+        errorCode: SshErrorCode.REGISTRATION_REQUIRED,
+        generation: 1n,
+      }))
+      await vi.waitFor(() => expect(bridge.cancelSpy).toHaveBeenCalledTimes(1))
+      expect(bridge.beginSpy).toHaveBeenCalledExactlyOnceWith({
+        gatewayWorkerId: 'gw-local',
+        hostId: 'h-retry-err',
+        target: 'err.example',
+        action: 'connect',
+        user: 'bob',
+        port: 2200,
+      })
+      expect(bridge.cancelSpy).toHaveBeenCalledExactlyOnceWith('grant-4', false)
+      await vi.waitFor(() => expect(sshKeyLifecycle.stateOf('gw-local', 'h-retry-err')).toEqual(
+        expect.objectContaining({
+          kind: 'error',
+          errorMessage: 'retry connect rpc failed',
+        }),
+      ))
+
+      // 3. Non-local gateway REGISTRATION_REQUIRED retry skips beginSshSignIn and sends empty desktopAuthGrantId.
+      sshHostsStore.setGatewayHosts('gw-remote', [
+        makeHost('h-retry-remote', {
+          target: 'remote.example',
+          user: 'carol',
+          port: 2222,
+          workerId: 'wrk-existing',
+          state: SshHostState.DISCONNECTED,
+          generation: 0n,
+        }),
+      ])
+      mocks.workerConnect.mockResolvedValueOnce({
+        host: makeHost('h-retry-remote', {
+          target: 'remote.example',
+          user: 'carol',
+          port: 2222,
+          workerId: 'wrk-existing',
+          state: SshHostState.CONNECTING,
+          generation: 1n,
+        }),
+      })
+      await connectSshHost({
+        gatewayWorkerId: 'gw-remote',
+        id: 'h-retry-remote',
+        knownHubWorkerIds: new Set(['wrk-existing']),
+        isLocalGateway: false,
+      })
+      bridge.beginSpy.mockClear()
+      bridge.cancelSpy.mockClear()
+      mocks.workerConnect.mockClear()
+
+      mocks.workerConnect.mockResolvedValueOnce({
+        host: makeHost('h-retry-remote', {
+          target: 'remote.example',
+          user: 'carol',
+          port: 2222,
+          state: SshHostState.CONNECTING,
+          generation: 2n,
+        }),
+      })
+      sshHostsStore.upsertHost('gw-remote', makeHost('h-retry-remote', {
+        target: 'remote.example',
+        user: 'carol',
+        port: 2222,
+        state: SshHostState.ERROR,
+        errorCode: SshErrorCode.REGISTRATION_REQUIRED,
+        generation: 1n,
+      }))
+      await vi.waitFor(() => expect(mocks.workerConnect).toHaveBeenCalledTimes(1))
+      await flush()
+      expect(bridge.beginSpy).not.toHaveBeenCalled()
+      expect(bridge.cancelSpy).not.toHaveBeenCalled()
+      expect(mocks.workerConnect).toHaveBeenCalledExactlyOnceWith(
+        'gw-remote',
+        expect.objectContaining({
+          id: 'h-retry-remote',
+          options: expect.objectContaining({ desktopAuthGrantId: '' }),
+        }),
+        undefined,
+      )
+    }
+    finally {
+      bridge.restore()
+    }
+  })
+
+  it('bypasses active-attempt coalescing when connectSshHost carries linkedTestGrantId', async () => {
+    const bridge = mockDesktopSshAuthBridge()
+    try {
+      // 1. Active connecting attempt: plain connectSshHost coalesces, while linkedTestGrantId dispatches a fresh ADOPT_TEST RPC.
+      sshHostsStore.setGatewayHosts('gw-local', [
+        makeHost('h-active', {
+          target: 'prod.example',
+          user: 'alice',
+          port: 2222,
+          state: SshHostState.DISCONNECTED,
+          generation: 0n,
+        }),
+      ])
+      mocks.workerConnect.mockResolvedValueOnce({
+        host: makeHost('h-active', {
+          target: 'prod.example',
+          user: 'alice',
+          port: 2222,
+          state: SshHostState.CONNECTING,
+          generation: 1n,
+        }),
+      })
+      await connectSshHost({
+        gatewayWorkerId: 'gw-local',
+        id: 'h-active',
+        isLocalGateway: true,
+      })
+      expect(sshKeyLifecycle.activeAttemptOf('gw-local', 'h-active')?.phase).toBe('connecting')
+      bridge.beginSpy.mockClear()
+      bridge.cancelSpy.mockClear()
+      mocks.workerConnect.mockClear()
+
+      await connectSshHost({
+        gatewayWorkerId: 'gw-local',
+        id: 'h-active',
+        isLocalGateway: true,
+      })
+      expect(bridge.beginSpy).not.toHaveBeenCalled()
+      expect(mocks.workerConnect).not.toHaveBeenCalled()
+
+      mocks.workerConnect.mockResolvedValueOnce({
+        host: makeHost('h-active', {
+          target: 'prod.example',
+          user: 'alice',
+          port: 2222,
+          state: SshHostState.CONNECTING,
+          generation: 2n,
+        }),
+      })
+      const adopted = await connectSshHost({
+        gatewayWorkerId: 'gw-local',
+        id: 'h-active',
+        isLocalGateway: true,
+        linkedTestGrantId: 'grant-test-connecting',
+      })
+      expect(adopted.status?.generation).toBe(2n)
+      expect(bridge.beginSpy).toHaveBeenCalledExactlyOnceWith({
+        gatewayWorkerId: 'gw-local',
+        hostId: 'h-active',
+        target: 'prod.example',
+        action: 'adopt_test',
+        linkedTestGrantId: 'grant-test-connecting',
+        user: 'alice',
+        port: 2222,
+      })
+      expect(mocks.workerConnect).toHaveBeenCalledExactlyOnceWith(
+        'gw-local',
+        expect.objectContaining({
+          id: 'h-active',
+          options: expect.objectContaining({ desktopAuthGrantId: 'grant-2' }),
+        }),
+        undefined,
+      )
+      expect(bridge.cancelSpy).toHaveBeenCalledExactlyOnceWith('grant-2', true)
+
+      // 2. Active dispatching attempt: linkedTestGrantId bypasses the in-flight dispatchPromise and dispatches a second RPC.
+      sshHostsStore.setGatewayHosts('gw-local', [
+        makeHost('h-dispatch', {
+          target: 'dispatch.example',
+          user: 'bob',
+          port: 2200,
+          state: SshHostState.DISCONNECTED,
+          generation: 0n,
+        }),
+      ])
+      const firstConnect = deferred<{ host: SshHost }>()
+      mocks.workerConnect.mockClear()
+      mocks.workerConnect.mockReturnValueOnce(firstConnect.promise)
+
+      const pendingFirst = connectSshHost({
+        gatewayWorkerId: 'gw-local',
+        id: 'h-dispatch',
+        isLocalGateway: true,
+      })
+      await vi.waitFor(() => expect(mocks.workerConnect).toHaveBeenCalledTimes(1))
+      expect(sshKeyLifecycle.activeAttemptOf('gw-local', 'h-dispatch')?.phase).toBe('dispatching')
+
+      bridge.beginSpy.mockClear()
+      bridge.cancelSpy.mockClear()
+      mocks.workerConnect.mockResolvedValueOnce({
+        host: makeHost('h-dispatch', {
+          target: 'dispatch.example',
+          user: 'bob',
+          port: 2200,
+          state: SshHostState.CONNECTING,
+          generation: 2n,
+        }),
+      })
+      const adoptedWhileDispatching = await connectSshHost({
+        gatewayWorkerId: 'gw-local',
+        id: 'h-dispatch',
+        isLocalGateway: true,
+        linkedTestGrantId: 'grant-test-dispatching',
+      })
+      expect(adoptedWhileDispatching.status?.generation).toBe(2n)
+      expect(bridge.beginSpy).toHaveBeenCalledExactlyOnceWith({
+        gatewayWorkerId: 'gw-local',
+        hostId: 'h-dispatch',
+        target: 'dispatch.example',
+        action: 'adopt_test',
+        linkedTestGrantId: 'grant-test-dispatching',
+        user: 'bob',
+        port: 2200,
+      })
+      expect(mocks.workerConnect).toHaveBeenCalledTimes(2)
+      expect(mocks.workerConnect).toHaveBeenLastCalledWith(
+        'gw-local',
+        expect.objectContaining({
+          id: 'h-dispatch',
+          options: expect.objectContaining({ desktopAuthGrantId: 'grant-4' }),
+        }),
+        undefined,
+      )
+      expect(bridge.cancelSpy).toHaveBeenCalledExactlyOnceWith('grant-4', true)
+
+      firstConnect.resolve({
+        host: makeHost('h-dispatch', {
+          target: 'dispatch.example',
+          user: 'bob',
+          port: 2200,
+          state: SshHostState.CONNECTING,
+          generation: 1n,
+        }),
+      })
+      await pendingFirst
+      expect(bridge.cancelSpy).toHaveBeenCalledWith('grant-3', false)
+    }
+    finally {
+      bridge.restore()
+    }
   })
 })

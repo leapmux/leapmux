@@ -19,6 +19,7 @@ const BROWSER_CAPS: PlatformCapabilities = {
   windowControl: false,
   systemPermissions: false,
   localSolo: false,
+  sshInteractiveAuth: false,
 }
 
 const DESKTOP_DISTRIBUTED_CAPS: PlatformCapabilities = {
@@ -29,6 +30,7 @@ const DESKTOP_DISTRIBUTED_CAPS: PlatformCapabilities = {
   windowControl: true,
   systemPermissions: true,
   localSolo: false,
+  sshInteractiveAuth: true,
 }
 
 const mockCaps = vi.hoisted(() => ({
@@ -40,6 +42,7 @@ const mockCaps = vi.hoisted(() => ({
     windowControl: false,
     systemPermissions: false,
     localSolo: false,
+    sshInteractiveAuth: false,
   } as PlatformCapabilities,
 }))
 const mockGetStatus = vi.hoisted(() => vi.fn())

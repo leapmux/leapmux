@@ -267,6 +267,9 @@ func TestConnectionFieldsChanged(t *testing.T) {
 		{"transport_mode", func(c *leapmuxv1.SshHostConfig) {
 			c.TransportMode = leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_BRIDGE
 		}},
+		{"non_interactive_only", func(c *leapmuxv1.SshHostConfig) {
+			c.NonInteractiveOnly = true
+		}},
 	}
 	for _, tc := range mutations {
 		t.Run(tc.name, func(t *testing.T) {
@@ -275,4 +278,16 @@ func TestConnectionFieldsChanged(t *testing.T) {
 			assert.True(t, ConnectionFieldsChanged(base(), next))
 		})
 	}
+}
+
+func TestConnectionFieldsChangedNonInteractiveOnly(t *testing.T) {
+	t.Parallel()
+
+	prev := &leapmuxv1.SshHostConfig{Target: "devbox", NonInteractiveOnly: false}
+	next := &leapmuxv1.SshHostConfig{Target: "devbox", NonInteractiveOnly: true}
+	assert.True(t, ConnectionFieldsChanged(prev, next))
+
+	norm, _, err := NormalizeAndValidateConfig(next)
+	require.NoError(t, err)
+	assert.True(t, norm.GetNonInteractiveOnly())
 }

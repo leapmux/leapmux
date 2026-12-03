@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -13,7 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf16"
+
+	"github.com/leapmux/leapmux/util/oskeyring"
 )
 
 const (
@@ -150,6 +150,17 @@ func zcodeIsValidEncodedOSKey(value string) bool {
 	return len(value) == zcodeOSKeyEncodedLen && zcodeIsBase64URLChars(value)
 }
 
+func zcodeAccessStateFromOSKeyring(state oskeyring.AccessState) zcodeOSKeyAccessState {
+	switch state {
+	case oskeyring.AccessNotFound:
+		return zcodeOSKeyAccessNotFound
+	case oskeyring.AccessMayPrompt:
+		return zcodeOSKeyAccessMayPrompt
+	default:
+		return zcodeOSKeyAccessSilent
+	}
+}
+
 // zcodeDecodeWindowsCredentialBlob decodes a Windows Credential Manager blob
 // written by @napi-rs/keyring / keyring-rs. A ZCode key is always 43 ASCII
 // base64url bytes: UTF-8 blobs carry those 43 bytes directly, while UTF-16LE
@@ -158,17 +169,7 @@ func zcodeDecodeWindowsCredentialBlob(blob []byte) string {
 	if zcodeIsValidEncodedOSKey(string(blob)) {
 		return string(blob)
 	}
-	if len(blob) == 0 || len(blob)%2 != 0 {
-		return string(blob)
-	}
-	units := make([]uint16, len(blob)/2)
-	for i := range units {
-		units[i] = binary.LittleEndian.Uint16(blob[i*2 : i*2+2])
-	}
-	if len(units) > 0 && units[len(units)-1] == 0 {
-		units = units[:len(units)-1]
-	}
-	return string(utf16.Decode(units))
+	return oskeyring.DecodeWindowsCredentialBlob(blob)
 }
 
 type zcodeOSKeyCacheEntry struct {

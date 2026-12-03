@@ -1,7 +1,6 @@
 package sshworker
 
 import (
-	"bytes"
 	"cmp"
 	"compress/gzip"
 	"context"
@@ -47,7 +46,6 @@ type RemoteProbe struct {
 	ExistingBinaryVersion    string
 	CachedBinaryPath         string
 	FallbackCachedBinaryPath string
-	AnyCachedBinaryPath      string
 	DetectedAgents           []string
 }
 
@@ -230,139 +228,18 @@ fi`, fileVar, fileVar, missingFallback)
 // CacheVersion(ver, commit, "")) checked when cacheVer includes a host-arch
 // binary hash; empty defaults to CacheVersion(version.Value, version.CommitHash, "").
 func ProbeRemote(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostConfig, cacheVer, fallbackCacheVer string) (*RemoteProbe, error) {
-	if runner == nil {
-		runner = &Runner{}
-	}
-	if err := ValidateConfig(cfg); err != nil {
-		return nil, err
-	}
-	dataDir := effectiveRemoteDataDir(cfg)
-	if cacheVer == "" {
-		cacheVer = CacheVersion(version.Value, version.CommitHash, "")
-	}
-	if fallbackCacheVer == "" {
-		fallbackCacheVer = CacheVersion(version.Value, version.CommitHash, "")
-	}
-	sh := shellquote.ForOS("linux")
-	dataDirExpr := remoteDataDirExpr(dataDir)
-	cacheVerArg := sh.Arg(cacheVer)
-	fallbackCacheVerArg := sh.Arg(fallbackCacheVer)
-	agentsList := probeAgentExecutablesList()
-
-	script := fmt.Sprintf(`set -u
-OS=$(uname -s 2>/dev/null || echo unknown)
-ARCH=$(uname -m 2>/dev/null || echo unknown)
-if [ "$OS" = "Darwin" ] && [ "$ARCH" = "x86_64" ]; then
-  if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = "1" ]; then
-    ARCH=arm64
-  fi
-fi
-HOST=$(hostname 2>/dev/null || uname -n 2>/dev/null || echo unknown)
-DATA_DIR=%s
-CACHE_VER=%s
-FALLBACK_VER=%s
-printf 'LMX_OS=%%s\n' "$OS"
-printf 'LMX_ARCH=%%s\n' "$ARCH"
-printf 'LMX_HOST=%%s\n' "$HOST"
-printf 'LMX_HOME=%%s\n' "$HOME"
-printf 'LMX_DATA_DIR=%%s\n' "$DATA_DIR"
-WRITABLE=0
-NOEXEC=0
-if mkdir -p "$DATA_DIR/bin" 2>/dev/null; then
-  PROBE="$DATA_DIR/.lmx-probe-$$"
-  if printf '#!/bin/sh\necho ok\n' > "$PROBE" 2>/dev/null; then
-    WRITABLE=1
-    chmod 700 "$PROBE" 2>/dev/null || true
-    if [ "$("$PROBE" 2>/dev/null || true)" != "ok" ]; then
-      NOEXEC=1
-    fi
-    rm -f "$PROBE" 2>/dev/null || true
-  fi
-fi
-printf 'LMX_WRITABLE=%%s\n' "$WRITABLE"
-printf 'LMX_NOEXEC=%%s\n' "$NOEXEC"
-has() { command -v "$1" >/dev/null 2>&1 && echo 1 || echo 0; }
-printf 'LMX_CURL=%%s\n' "$(has curl)"
-printf 'LMX_WGET=%%s\n' "$(has wget)"
-printf 'LMX_TAR=%%s\n' "$(has tar)"
-printf 'LMX_GZIP=%%s\n' "$(has gzip)"
-if command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1; then
-  printf 'LMX_SHA256=1\n'
-else
-  printf 'LMX_SHA256=0\n'
-fi
-CACHED="$DATA_DIR/bin/$CACHE_VER/leapmux"
-if [ -x "$CACHED" ]; then
-  printf 'LMX_CACHED=%%s\n' "$CACHED"
-else
-  printf 'LMX_CACHED=\n'
-fi
-FALLBACK_CACHED="$DATA_DIR/bin/$FALLBACK_VER/leapmux"
-if [ -x "$FALLBACK_CACHED" ]; then
-  printf 'LMX_FALLBACK_CACHED=%%s\n' "$FALLBACK_CACHED"
-else
-  printf 'LMX_FALLBACK_CACHED=\n'
-fi
-ANY_BIN=""
-for b in "$DATA_DIR/bin/"*/leapmux; do
-  if [ -x "$b" ]; then
-    ANY_BIN="$b"
-  fi
-done
-printf 'LMX_ANY_BIN=%%s\n' "$ANY_BIN"
-EXIST=""
-if command -v leapmux >/dev/null 2>&1; then
-  EXIST=$(command -v leapmux)
-elif [ -x "$HOME/.local/bin/leapmux" ]; then
-  EXIST="$HOME/.local/bin/leapmux"
-fi
-printf 'LMX_EXIST=%%s\n' "$EXIST"
-EVER=""
-if [ -n "$EXIST" ]; then
-  EVER=$("$EXIST" version 2>/dev/null | head -n 1 || true)
-fi
-printf 'LMX_EXIST_VER=%%s\n' "$EVER"
-AGENTS=""
-for a in %s; do
-  if command -v "$a" >/dev/null 2>&1; then
-    AGENTS="${AGENTS}${AGENTS:+,}$a"
-  fi
-done
-printf 'LMX_AGENTS=%%s\n' "$AGENTS"
-`, dataDirExpr, cacheVerArg, fallbackCacheVerArg, agentsList)
-
-	stdout, stderr, err := runner.Exec(ctx, cfg, "/bin/sh -s", strings.NewReader(script))
-	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			return nil, err
-		}
-		// If the host key is unknown or changed, enrich with ProbeHostKey details.
-		var se *SshError
-		if errors.As(err, &se) {
-			if se.Code == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN || se.Code == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED {
-				return nil, enrichHostKeyError(ctx, runner, cfg, se)
-			}
-			return nil, se
-		}
-		if len(bytes.TrimSpace(stdout)) == 0 {
-			return nil, ClassifyStderr(string(stderr), err)
-		}
-		return nil, err
-	}
-
-	probe, err := parseRemoteProbeForSource(string(stdout), cfg.GetBinarySource())
+	sess, err := OpenSingleSession(ctx, runner, cfg, nil)
 	if err != nil {
 		return nil, err
 	}
-	// On cross-platform dev builds without a commit hash, EnsureRemoteBinary
-	// caches under fallbackCacheVer rather than cacheVer (which hashes the local
-	// host-arch binary). Promote it here so every caller (Test, Connect, status
-	// updates) observes the reusable cached binary consistently.
-	if probe.CachedBinaryPath == "" && probe.FallbackCachedBinaryPath != "" &&
-		fallbackCacheVer != cacheVer &&
-		(probe.OS != runtime.GOOS || probe.Arch != runtime.GOARCH) {
-		probe.CachedBinaryPath = probe.FallbackCachedBinaryPath
+	detach := sess.AttachContext(ctx)
+	probe, err := sess.Probe(ctx, cacheVer, fallbackCacheVer)
+	detach()
+	if err != nil {
+		_ = sess.Close()
+		return nil, err
 	}
+	_ = sess.CloseGraceful(DefaultPersistentCloseTimeout)
 	return probe, nil
 }
 
@@ -417,7 +294,6 @@ func parseRemoteProbeForSource(output string, binarySource leapmuxv1.SshBinarySo
 		ExistingBinaryVersion:    strings.TrimSpace(kv["LMX_EXIST_VER"]),
 		CachedBinaryPath:         strings.TrimSpace(kv["LMX_CACHED"]),
 		FallbackCachedBinaryPath: strings.TrimSpace(kv["LMX_FALLBACK_CACHED"]),
-		AnyCachedBinaryPath:      strings.TrimSpace(kv["LMX_ANY_BIN"]),
 	}
 	if agents := strings.TrimSpace(kv["LMX_AGENTS"]); agents != "" {
 		probe.DetectedAgents = strings.Split(agents, ",")
@@ -471,6 +347,12 @@ func normalizePlatform(rawOS, rawArch string) (string, string, error) {
 	return normOS, normArch, nil
 }
 
+type remoteBinaryOps struct {
+	checkOverride func(ctx context.Context, subdir, expectedSHA string) (string, bool)
+	upload        func(ctx context.Context, probe *RemoteProbe, localPath, expectedSHA, versionDir string, onProgress ProgressFunc) (string, error)
+	download      func(ctx context.Context, probe *RemoteProbe, provider *BinaryProvider, cacheVer string, onProgress ProgressFunc) (string, *ReleaseEntry, error)
+}
+
 // EnsureRemoteBinary executes LeapMux's zero-preinstall binary provisioning
 // waterfall and returns the remote executable path ready for `_ssh-bridge`.
 func EnsureRemoteBinary(
@@ -484,6 +366,49 @@ func EnsureRemoteBinary(
 	if runner == nil {
 		runner = &Runner{}
 	}
+	dataDir := effectiveRemoteDataDir(cfg)
+	return ensureRemoteBinaryWithOps(ctx, remoteBinaryOps{
+		checkOverride: func(ctx context.Context, subdir, expectedSHA string) (string, bool) {
+			return checkRemoteOverrideHash(ctx, runner, cfg, dataDir, subdir, expectedSHA)
+		},
+		upload: func(ctx context.Context, probe *RemoteProbe, localPath, expectedSHA, versionDir string, onProgress ProgressFunc) (string, error) {
+			return uploadBinaryOverSSH(ctx, runner, cfg, probe, localPath, expectedSHA, dataDir, versionDir, onProgress)
+		},
+		download: func(ctx context.Context, probe *RemoteProbe, provider *BinaryProvider, cacheVer string, onProgress ProgressFunc) (string, *ReleaseEntry, error) {
+			return downloadBinaryDirectlyOnRemote(ctx, runner, cfg, probe, provider, dataDir, cacheVer, onProgress)
+		},
+	}, cfg, probe, opts, onProgress)
+}
+
+// ensureRemoteBinaryOnSession executes the exact same binary provisioning
+// waterfall over an already-authenticated SingleSession without opening
+// additional SSH connections.
+func ensureRemoteBinaryOnSession(
+	ctx context.Context,
+	sess *SingleSession,
+	cfg *leapmuxv1.SshHostConfig,
+	probe *RemoteProbe,
+	opts BootstrapOptions,
+	onProgress ProgressFunc,
+) (string, error) {
+	if sess == nil {
+		return "", errors.New("single session is required")
+	}
+	return ensureRemoteBinaryWithOps(ctx, remoteBinaryOps{
+		checkOverride: sess.CheckOverrideHash,
+		upload:        sess.UploadBinary,
+		download:      sess.DownloadBinary,
+	}, cfg, probe, opts, onProgress)
+}
+
+func ensureRemoteBinaryWithOps(
+	ctx context.Context,
+	ops remoteBinaryOps,
+	cfg *leapmuxv1.SshHostConfig,
+	probe *RemoteProbe,
+	opts BootstrapOptions,
+	onProgress ProgressFunc,
+) (string, error) {
 	if probe == nil {
 		return "", errors.New("remote probe is required")
 	}
@@ -513,7 +438,6 @@ func EnsureRemoteBinary(
 		expectedCommit = version.CommitHash
 	}
 	cacheVer := CacheVersion(expectedVer, expectedCommit, opts.LocalBinaryPath)
-	dataDir := effectiveRemoteDataDir(cfg)
 
 	overridePath := strings.TrimSpace(opts.OverrideBinaryPath)
 	if overridePath == "" {
@@ -532,10 +456,10 @@ func EnsureRemoteBinary(
 			return "", fmt.Errorf("hash override worker binary: %w", err)
 		}
 		overrideSubdir := "override-" + sum[:12]
-		if existing, ok := checkRemoteOverrideHash(ctx, runner, cfg, dataDir, overrideSubdir, sum); ok {
+		if existing, ok := ops.checkOverride(ctx, overrideSubdir, sum); ok {
 			return existing, nil
 		}
-		return uploadBinaryOverSSH(ctx, runner, cfg, probe, overridePath, sum, dataDir, overrideSubdir, onProgress)
+		return ops.upload(ctx, probe, overridePath, sum, overrideSubdir, onProgress)
 	}
 
 	// Step 1: Reuse cached version-matched binary (not used under EXISTING).
@@ -571,7 +495,7 @@ func EnsureRemoteBinary(
 			if hashErr != nil {
 				return "", fmt.Errorf("hash local worker binary: %w", hashErr)
 			}
-			return uploadBinaryOverSSH(ctx, runner, cfg, probe, opts.LocalBinaryPath, sum, dataDir, cacheVer, onProgress)
+			return ops.upload(ctx, probe, opts.LocalBinaryPath, sum, cacheVer, onProgress)
 		}
 	}
 
@@ -583,7 +507,7 @@ func EnsureRemoteBinary(
 	// Step 4: Remote direct HTTPS download when binary_source is AUTO or DOWNLOAD.
 	var prefetchedEntry *ReleaseEntry
 	if binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO || binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_DOWNLOAD {
-		remotePath, fetched, dlErr := downloadBinaryDirectlyOnRemote(ctx, runner, cfg, probe, provider, dataDir, cacheVer, onProgress)
+		remotePath, fetched, dlErr := ops.download(ctx, probe, provider, cacheVer, onProgress)
 		if dlErr == nil {
 			return remotePath, nil
 		}
@@ -624,7 +548,7 @@ func EnsureRemoteBinary(
 	if err != nil {
 		return "", fmt.Errorf("hash locally cached binary: %w", err)
 	}
-	return uploadBinaryOverSSH(ctx, runner, cfg, probe, localBin, sum, dataDir, cacheVer, onProgress)
+	return ops.upload(ctx, probe, localBin, sum, cacheVer, onProgress)
 }
 
 // isExistingBinaryCompatible reports whether a remote `leapmux version` banner

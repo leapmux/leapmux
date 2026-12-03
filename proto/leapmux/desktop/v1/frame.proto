@@ -65,6 +65,14 @@ message Request {
     SetLocalWorkerEnabledRequest set_local_worker_enabled = 40;
     ReconcileLocalWorkerRequest reconcile_local_worker = 41;
     ResetLocalWorkerRequest reset_local_worker = 42;
+    BeginSshSignInRequest begin_ssh_sign_in = 43;
+    CancelSshSignInRequest cancel_ssh_sign_in = 44;
+    RespondSshAuthPromptRequest respond_ssh_auth_prompt = 45;
+    GetSshAuthSettingsRequest get_ssh_auth_settings = 46;
+    UpdateSshAuthSettingsRequest update_ssh_auth_settings = 47;
+    LockSshCredentialsRequest lock_ssh_credentials = 48;
+    ForgetSshHostCredentialsRequest forget_ssh_host_credentials = 49;
+    NotifyOsSessionLockedRequest notify_os_session_locked = 50;
   }
 }
 
@@ -283,6 +291,11 @@ message Response {
     SetLocalWorkerEnabledResponse set_local_worker_enabled = 26;
     ReconcileLocalWorkerResponse reconcile_local_worker = 27;
     ResetLocalWorkerResponse reset_local_worker = 28;
+    BeginSshSignInResponse begin_ssh_sign_in = 29;
+    GetSshAuthSettingsResponse get_ssh_auth_settings = 30;
+    UpdateSshAuthSettingsResponse update_ssh_auth_settings = 31;
+    LockSshCredentialsResponse lock_ssh_credentials = 32;
+    ForgetSshHostCredentialsResponse forget_ssh_host_credentials = 33;
   }
 }
 
@@ -470,6 +483,9 @@ message Event {
     // LocalWorkerStatusChanged notifies the webview that the Distributed
     // opt-in local Worker changed state.
     LocalWorkerStatusChangedEvent local_worker_status_changed = 9;
+    SshAuthPromptEvent ssh_auth_prompt = 10;
+    SshAuthPromptClosedEvent ssh_auth_prompt_closed = 11;
+    SshAuthStateChangedEvent ssh_auth_state_changed = 12;
   }
   // The owner at emission time for a relay frame or close. Zero identifies
   // an event unrelated to a relay.
@@ -587,12 +603,6 @@ message TunnelConfig {
   string expected_worker_keys_hex = 7;
   string expected_user_id = 8;
   string channel_epoch = 9;
-  // Set only by the trusted Rust shell from cookies for the configured Hub
-  // origin. The webview cannot supply or read this value.
-  string hub_cookie_header = 10;
-  // The canonical origin that supplied hub_cookie_header. The Go sidecar
-  // compares it with the current connection before it constructs a client.
-  string hub_cookie_origin = 11;
 }
 
 message TunnelInfo {
@@ -664,4 +674,175 @@ message ResetLocalWorkerResponse {
 
 message LocalWorkerStatusChangedEvent {
   LocalWorkerStatus status = 1;
+}
+
+// --- Desktop interactive SSH authentication ---
+
+enum SshSignInAction {
+  SSH_SIGN_IN_ACTION_UNSPECIFIED = 0;
+  SSH_SIGN_IN_ACTION_CONNECT = 1;
+  SSH_SIGN_IN_ACTION_TEST = 2;
+  SSH_SIGN_IN_ACTION_ADOPT_TEST = 3;
+}
+
+enum SshAuthPromptKind {
+  SSH_AUTH_PROMPT_KIND_UNSPECIFIED = 0;
+  SSH_AUTH_PROMPT_KIND_KEY_PASSPHRASE = 1;
+  SSH_AUTH_PROMPT_KIND_SERVER_PASSWORD = 2;
+  SSH_AUTH_PROMPT_KIND_KEYBOARD_INTERACTIVE = 3;
+  SSH_AUTH_PROMPT_KIND_SECURITY_KEY_TOUCH = 4;
+  SSH_AUTH_PROMPT_KIND_HARDWARE_PIN = 5;
+}
+
+enum SshCredentialPersistence {
+  SSH_CREDENTIAL_PERSISTENCE_UNSPECIFIED = 0;
+  SSH_CREDENTIAL_PERSISTENCE_ONCE = 1;
+  SSH_CREDENTIAL_PERSISTENCE_SESSION = 2;
+  SSH_CREDENTIAL_PERSISTENCE_OS_KEYRING = 3;
+}
+
+enum SshKeyIdleTimeout {
+  SSH_KEY_IDLE_TIMEOUT_UNSPECIFIED = 0;
+  SSH_KEY_IDLE_TIMEOUT_15M = 1;
+  SSH_KEY_IDLE_TIMEOUT_1H = 2;
+  SSH_KEY_IDLE_TIMEOUT_4H = 3;
+  SSH_KEY_IDLE_TIMEOUT_UNTIL_QUIT = 4;
+}
+
+enum SshKeyMaxLifetime {
+  SSH_KEY_MAX_LIFETIME_UNSPECIFIED = 0;
+  SSH_KEY_MAX_LIFETIME_4H = 1;
+  SSH_KEY_MAX_LIFETIME_8H = 2;
+  SSH_KEY_MAX_LIFETIME_12H = 3;
+  SSH_KEY_MAX_LIFETIME_UNTIL_QUIT = 4;
+}
+
+enum SshAgentSource {
+  SSH_AGENT_SOURCE_UNSPECIFIED = 0;
+  SSH_AGENT_SOURCE_NONE = 1;
+  SSH_AGENT_SOURCE_SSH_CONFIG = 2;
+  SSH_AGENT_SOURCE_LOGIN_SHELL = 3;
+  SSH_AGENT_SOURCE_PROCESS_ENV = 4;
+  SSH_AGENT_SOURCE_OS_DEFAULT = 5;
+}
+
+message BeginSshSignInRequest {
+  string gateway_worker_id = 1;
+  // Saved ssh_hosts.id when connecting an existing host; empty for Test or new create.
+  string host_id = 2;
+  // Raw host target plus optional explicit user and port so the Go sidecar
+  // canonicalizes them with sshworker.CanonicalTarget identically to Connect/Test.
+  string target = 3;
+  SshSignInAction action = 4;
+  // Required when action == SSH_SIGN_IN_ACTION_ADOPT_TEST; links to the prior Test grant.
+  string linked_test_grant_id = 5;
+  string user = 6;
+  int32 port = 7;
+}
+
+message BeginSshSignInResponse {
+  string grant_id = 1;
+  int64 expires_at_ms = 2;
+}
+
+message CancelSshSignInRequest {
+  string grant_id = 1;
+  // When true, also close any parked Test session owned by grant_id.
+  bool close_parked_test = 2;
+}
+
+message RespondSshAuthPromptRequest {
+  string prompt_id = 1;
+  bool cancelled = 2;
+  string secret = 3;
+  SshCredentialPersistence persistence = 4;
+}
+
+message SshAuthPromptEvent {
+  string prompt_id = 1;
+  string grant_id = 2;
+  string host_label = 3;
+  string hop_label = 4;
+  SshAuthPromptKind kind = 5;
+  // Sanitized prompt label (for keys: key file path; for server/PAM: raw server text).
+  string prompt_text = 6;
+  // Sanitized pre-auth stderr instructions from the remote server (Duo/PAM notices).
+  string remote_notice = 7;
+  // For KEY_PASSPHRASE prompts: file path and key fingerprint if readable from .pub/header.
+  string key_path = 8;
+  string key_fingerprint = 9;
+  SshCredentialPersistence default_persistence = 10;
+  bool allow_session_persistence = 11;
+  bool allow_keyring_persistence = 12;
+  string keyring_label = 13; // e.g. "macOS Keychain", "Windows Credential Manager", "Secret Service"
+  // Non-empty when a previous typed passphrase failed local key decryption or a saved credential was stale.
+  string inline_error = 14;
+}
+
+message SshAuthPromptClosedEvent {
+  string prompt_id = 1;
+  string reason = 2; // "answered" | "cancelled" | "expired" | "completed"
+}
+
+message SshAuthDiagnostics {
+  bool ssh_available = 1;
+  string ssh_version = 2;
+  bool interactive_supported = 3; // true iff OpenSSH >= 8.5
+  SshAgentSource agent_source = 4;
+  string agent_detail = 5;
+  bool keyring_available = 6;
+  string keyring_label = 7;
+  string keyring_unavailable_reason = 8;
+  int32 unlocked_key_count = 9;
+  int32 session_password_count = 10;
+}
+
+message SshAuthSettings {
+  bool interactive_auth_enabled = 1;
+  SshKeyIdleTimeout idle_timeout = 2;
+  SshKeyMaxLifetime max_lifetime = 3;
+  bool lock_on_sleep_or_screen_lock = 4;
+}
+
+message GetSshAuthSettingsRequest {
+  // When true, refreshes the cached 2s login-shell SSH_AUTH_SOCK probe.
+  bool refresh_diagnostics = 1;
+}
+
+message GetSshAuthSettingsResponse {
+  SshAuthSettings settings = 1;
+  SshAuthDiagnostics diagnostics = 2;
+}
+
+message UpdateSshAuthSettingsRequest {
+  SshAuthSettings settings = 1;
+}
+
+message UpdateSshAuthSettingsResponse {
+  SshAuthSettings settings = 1;
+  SshAuthDiagnostics diagnostics = 2;
+}
+
+message LockSshCredentialsRequest {}
+
+message LockSshCredentialsResponse {
+  SshAuthDiagnostics diagnostics = 1;
+}
+
+message ForgetSshHostCredentialsRequest {
+  // Deletes all host-scoped pwd-v1: OS keyring entries (and session passwords)
+  // for this ssh_hosts.id without touching shared key-v1: passphrases.
+  string host_id = 1;
+}
+
+message ForgetSshHostCredentialsResponse {
+  SshAuthDiagnostics diagnostics = 1;
+}
+
+message SshAuthStateChangedEvent {
+  SshAuthDiagnostics diagnostics = 1;
+}
+
+message NotifyOsSessionLockedRequest {
+  string reason = 1; // "sleep" | "screen_lock"
 }

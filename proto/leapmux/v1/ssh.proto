@@ -66,6 +66,10 @@ message SshConnectOptions {
   // remote state.json replaced using registration_key (rejected unless
   // registration_key is non-empty).
   bool reset_stale_registration = 5;
+  // Single-use 256-bit local Desktop grant ID minted by BeginSshSignIn.
+  // Ignored on remote gateways; required to permit interactive prompts on the
+  // Desktop local Worker.
+  string desktop_auth_grant_id = 6;
 }
 
 message CreateSshHostRequest {
@@ -82,6 +86,10 @@ message CreateSshHostResponse {
 message UpdateSshHostRequest {
   string id = 1;
   SshHostConfig config = 2;
+  // When true, skip the automatic background reconnect after a connection-field
+  // change because the caller will issue ConnectSshHost immediately (e.g.
+  // edit-mode Save & connect adopting a parked Test session).
+  bool skip_reconnect = 3;
 }
 message UpdateSshHostResponse {
   SshHost host = 1;
@@ -116,6 +124,8 @@ message TestSshHostRequest {
   SshHostConfig config = 1;
   bool trust_host_key = 2;
   string expected_host_key_fingerprint = 3;
+  // Single-use 256-bit local Desktop grant ID minted by BeginSshSignIn.
+  string desktop_auth_grant_id = 4;
 }
 message TestSshHostResponse {
   SshTestResult result = 1;

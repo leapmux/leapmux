@@ -4,13 +4,21 @@ package zcode
 
 import (
 	"context"
-	"errors"
+
+	"github.com/leapmux/leapmux/util/oskeyring"
 )
 
-func readZCodeOSKey(context.Context, string, string) (string, bool, error) {
-	return "", false, errors.New("OS credential storage is not supported on this platform")
+func readZCodeOSKey(ctx context.Context, service, account string) (string, bool, error) {
+	_, _, err := oskeyring.Get(ctx, oskeyring.Key{
+		Service: service,
+		Account: account,
+	})
+	return "", false, err
 }
 
-func probeZCodeOSKeyAccess(string, string) zcodeOSKeyAccessState {
-	return zcodeOSKeyAccessSilent
+func probeZCodeOSKeyAccess(service, account string) zcodeOSKeyAccessState {
+	return zcodeAccessStateFromOSKeyring(oskeyring.ProbeAccess(oskeyring.Key{
+		Service: service,
+		Account: account,
+	}))
 }

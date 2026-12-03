@@ -18,6 +18,7 @@ import (
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/internal/worker/hub"
 	"github.com/leapmux/leapmux/lifecycle"
+	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/util/drain"
 	"github.com/leapmux/leapmux/util/huburl"
 	"github.com/leapmux/leapmux/worker/busywork"
@@ -48,6 +49,9 @@ type ManagedConfig struct {
 	EncryptionMode leapmuxv1.EncryptionMode
 	// SshEnabled enables Worker-hosted SshHostService supervision.
 	SshEnabled bool
+	// SshAuthBroker, when non-nil, wires the Desktop sidecar's interactive SSH
+	// authentication broker into the managed Worker's SSH supervisor.
+	SshAuthBroker sshworker.InteractiveAuthBroker
 	// MintRegistrationKey mints a one-time Hub registration key when no reusable
 	// state.json or pending-registration.json exists.
 	MintRegistrationKey func(ctx context.Context) (registrationKey string, err error)
@@ -223,6 +227,7 @@ func startManaged(ctx context.Context, cfg ManagedConfig, deps managedDeps) (*Ma
 		EncryptionMode:   encMode,
 		UseLoginShell:    true,
 		SshEnabled:       cfg.SshEnabled,
+		SshAuthBroker:    cfg.SshAuthBroker,
 		ControlCLI:       cfg.ControlCLI,
 		ShutdownDeadline: shutdownDeadline,
 		Drained:          func() {},

@@ -27,8 +27,24 @@ interface ReadyPayload {
   control_url: string
   host_key_fingerprint: string
   key_path: string
+  client_key_fingerprint?: string
   remote_home: string
   user: string
+}
+
+export interface SshTestKbdIntStep {
+  name?: string
+  instruction?: string
+  questions: string[]
+  echos?: boolean[]
+  answers: string[]
+}
+
+export interface SshTestAuthConfig {
+  password?: string
+  keyboard_interactive_steps?: SshTestKbdIntStep[]
+  banner?: string
+  disable_public_key?: boolean
 }
 
 export interface SshTestDaemonOptions {
@@ -50,6 +66,22 @@ export interface SshTestDaemonOptions {
   trackDir?: string
   /** When true, writes minimal .zshrc and .bashrc in remoteHome so remote PTY prompts never leak the local machine name. */
   cleanShellPrompt?: boolean
+  /** Optional password accepted by sshtestd password auth. */
+  password?: string
+  /** Optional passphrase encrypting the generated Ed25519 client private key. */
+  passphrase?: string
+  /** Optional keyboard-interactive PAM steps accepted by sshtestd. */
+  kbdIntSteps?: readonly SshTestKbdIntStep[]
+  /** Optional SSH pre-auth banner text emitted by sshtestd. */
+  banner?: string
+  /** Disable public-key authentication on sshtestd (for password/PAM/opt-out tests). */
+  disablePublicKey?: boolean
+  /** Omit `BatchMode yes` from the generated ssh_config for interactive SSH auth specs. */
+  interactiveConfig?: boolean
+  /** Omit `IdentityFile` and `IdentitiesOnly yes` and write `IdentityAgent none` in ssh_config. */
+  omitIdentityFile?: boolean
+  /** Write `IdentityAgent none` in ssh_config even when `IdentityFile` is present. */
+  identityAgentNone?: boolean
 }
 
 export interface SshTestDaemonPacing {
@@ -66,6 +98,10 @@ export interface SshTestDaemonHandle {
   sshUser: string
   /** Initial Ed25519 SHA-256 host key fingerprint reported by sshtestd. */
   hostKeyFingerprint: string
+  /** Path to the generated client private key written by sshtestd. */
+  keyPath: string
+  /** SHA-256 fingerprint of the generated client public key, if any. */
+  clientKeyFingerprint: string
   /** Path to the disposable OpenSSH config file (never developer ~/.ssh/config). */
   sshConfigPath: string
   /** Path to the disposable OpenSSH known_hosts file (never developer ~/.ssh/known_hosts). */
@@ -82,6 +118,12 @@ export interface SshTestDaemonHandle {
   setPacing: (pacing: SshTestDaemonPacing) => Promise<void>
   /** Close all active client TCP connections (such as persisted ControlMaster sockets). */
   disconnectAll: () => Promise<void>
+  /** Read the total completed SSH auth attempts observed by sshtestd. */
+  getAuthAttempts: () => Promise<number>
+  /** Reset sshtestd's completed SSH auth attempt counter back to zero. */
+  resetAuthAttempts: () => Promise<void>
+  /** Update sshtestd's live authentication configuration. */
+  setAuthConfig: (cfg: SshTestAuthConfig) => Promise<void>
   /** Remove cached remote LeapMux binaries under remoteHome so the next connect uploads fresh. */
   clearRemoteBinaryCache: () => void
   /** Truncate the disposable known_hosts file so subsequent connections trigger first-contact TOFU. */
@@ -296,12 +338,19 @@ function readReadyLine(proc: ChildProcess): Promise<ReadyPayload> {
   })
 }
 
+interface DisposableSshConfigOptions {
+  distinctHostKeyAliases?: boolean
+  interactiveConfig?: boolean
+  omitIdentityFile?: boolean
+  identityAgentNone?: boolean
+}
+
 function writeDisposableSshConfig(
   configPath: string,
   knownHostsPath: string,
   ready: ReadyPayload,
   aliases: readonly string[],
-  distinctHostKeyAliases = false,
+  options: DisposableSshConfigOptions = {},
 ): void {
   const sep = ready.addr.lastIndexOf(':')
   const host = ready.addr.slice(0, sep)
@@ -312,13 +361,23 @@ function writeDisposableSshConfig(
       `  HostName ${host}`,
       `  Port ${port}`,
       `  User ${ready.user}`,
-      `  IdentityFile "${ready.key_path}"`,
-      '  IdentitiesOnly yes',
-      '  BatchMode yes',
+    ]
+    if (options.omitIdentityFile) {
+      lines.push('  IdentityAgent none')
+    }
+    else {
+      lines.push(`  IdentityFile "${ready.key_path}"`)
+      lines.push('  IdentitiesOnly yes')
+      if (options.identityAgentNone)
+        lines.push('  IdentityAgent none')
+    }
+    if (!options.interactiveConfig)
+      lines.push('  BatchMode yes')
+    lines.push(
       '  ControlMaster no',
       `  UserKnownHostsFile "${knownHostsPath}"`,
-    ]
-    if (distinctHostKeyAliases)
+    )
+    if (options.distinctHostKeyAliases)
       lines.push(`  HostKeyAlias ${alias}.internal`)
     lines.push('')
     return lines.join('\n')
@@ -390,7 +449,7 @@ export async function startSshTestDaemon(options: SshTestDaemonOptions): Promise
     forwardedEnv.ZDOTDIR = remoteHome
     writeFileSync(envFilePath, JSON.stringify(forwardedEnv, null, 2), { mode: 0o600 })
 
-    sshtestdProc = spawnTestProcess(sshtestdBin, [
+    const sshtestdArgs = [
       '--remote-home',
       remoteHome,
       '--env-file',
@@ -399,13 +458,38 @@ export async function startSshTestDaemon(options: SshTestDaemonOptions): Promise
       keyOutPath,
       '--user',
       sshUser,
-    ], {
+    ]
+    if (options.password)
+      sshtestdArgs.push('--password', options.password)
+    if (options.passphrase)
+      sshtestdArgs.push('--passphrase', options.passphrase)
+    if (options.kbdIntSteps && options.kbdIntSteps.length > 0)
+      sshtestdArgs.push('--kbdint-json', JSON.stringify(options.kbdIntSteps))
+    if (options.banner)
+      sshtestdArgs.push('--banner', options.banner)
+    if (options.disablePublicKey)
+      sshtestdArgs.push('--disable-public-key')
+
+    sshtestdProc = spawnTestProcess(sshtestdBin, sshtestdArgs, {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: process.env,
     }, options.trackDir ?? workDir)
 
+    const configOpts: DisposableSshConfigOptions = {
+      distinctHostKeyAliases,
+      ...(options.interactiveConfig !== undefined
+        ? { interactiveConfig: options.interactiveConfig }
+        : {}),
+      ...(options.omitIdentityFile !== undefined
+        ? { omitIdentityFile: options.omitIdentityFile }
+        : {}),
+      ...(options.identityAgentNone !== undefined
+        ? { identityAgentNone: options.identityAgentNone }
+        : {}),
+    }
+
     const ready = await readReadyLine(sshtestdProc)
-    writeDisposableSshConfig(sshConfigPath, knownHostsPath, ready, aliases, distinctHostKeyAliases)
+    writeDisposableSshConfig(sshConfigPath, knownHostsPath, ready, aliases, configOpts)
 
     const rotateHostKey = async (): Promise<string> => {
       const response = await fetch(`${ready.control_url}/rotate-host-key`, { method: 'POST' })
@@ -436,6 +520,30 @@ export async function startSshTestDaemon(options: SshTestDaemonOptions): Promise
         throw new Error(`POST /disconnect-all failed with HTTP ${response.status}: ${await response.text()}`)
     }
 
+    const getAuthAttempts = async (): Promise<number> => {
+      const response = await fetch(`${ready.control_url}/auth-attempts`)
+      if (!response.ok)
+        throw new Error(`GET /auth-attempts failed with HTTP ${response.status}: ${await response.text()}`)
+      const body = await response.json() as { auth_attempts?: number }
+      return body.auth_attempts ?? 0
+    }
+
+    const resetAuthAttempts = async (): Promise<void> => {
+      const response = await fetch(`${ready.control_url}/reset-auth-attempts`, { method: 'POST' })
+      if (!response.ok)
+        throw new Error(`POST /reset-auth-attempts failed with HTTP ${response.status}: ${await response.text()}`)
+    }
+
+    const setAuthConfig = async (cfg: SshTestAuthConfig): Promise<void> => {
+      const response = await fetch(`${ready.control_url}/auth-config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cfg),
+      })
+      if (!response.ok)
+        throw new Error(`POST /auth-config failed with HTTP ${response.status}: ${await response.text()}`)
+    }
+
     const clearRemoteBinaryCache = (): void => {
       rmSync(join(remoteHome, '.local', 'share', 'leapmux', 'ssh-worker', 'bin'), {
         recursive: true,
@@ -444,13 +552,15 @@ export async function startSshTestDaemon(options: SshTestDaemonOptions): Promise
     }
 
     const writeConfigForAliases = (configPath: string, nextAliases: readonly string[]): void => {
-      writeDisposableSshConfig(configPath, knownHostsPath, ready, nextAliases, distinctHostKeyAliases)
+      writeDisposableSshConfig(configPath, knownHostsPath, ready, nextAliases, configOpts)
     }
 
     return {
       addr: ready.addr,
       sshUser: ready.user,
       hostKeyFingerprint: ready.host_key_fingerprint,
+      keyPath: ready.key_path,
+      clientKeyFingerprint: ready.client_key_fingerprint ?? '',
       sshConfigPath,
       knownHostsPath,
       remoteHome,
@@ -463,6 +573,9 @@ export async function startSshTestDaemon(options: SshTestDaemonOptions): Promise
       rotateHostKey,
       setPacing,
       disconnectAll,
+      getAuthAttempts,
+      resetAuthAttempts,
+      setAuthConfig,
       clearRemoteBinaryCache,
       resetKnownHosts,
       writeConfigForAliases,

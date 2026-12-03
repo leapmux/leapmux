@@ -1,0 +1,1013 @@
+import type { Page } from '@playwright/test'
+import type { ChildProcess } from 'node:child_process'
+import type {
+  BeginSshSignInRequest,
+  BeginSshSignInResult,
+  RespondSshAuthPromptRequest,
+  SshAgentSource as SshAgentSourceToken,
+  SshAuthDiagnostics as SshAuthDiagnosticsPayload,
+  SshAuthPromptClosedEvent as SshAuthPromptClosedPayload,
+  SshAuthPromptKind as SshAuthPromptKindToken,
+  SshAuthPromptEvent as SshAuthPromptPayload,
+  SshAuthSettings as SshAuthSettingsPayload,
+  SshAuthSettingsState,
+  SshCredentialPersistence as SshCredentialPersistenceToken,
+  SshKeyIdleTimeout as SshKeyIdleTimeoutToken,
+  SshKeyMaxLifetime as SshKeyMaxLifetimeToken,
+  SshSignInAction as SshSignInActionToken,
+} from '../../../src/api/platformBridge'
+import type {
+  Event as DesktopEvent,
+  Request as DesktopRequest,
+  Response as DesktopResponse,
+  SshAuthDiagnostics as ProtoSshAuthDiagnostics,
+  SshAuthPromptEvent as ProtoSshAuthPromptEvent,
+  SshAuthSettings as ProtoSshAuthSettings,
+} from '../../../src/generated/proto/leapmux/desktop/v1/frame_pb'
+import type { SshTestDaemonHandle, SshTestDaemonOptions } from './sshFixture'
+import { Buffer } from 'node:buffer'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import process from 'node:process'
+import { fileURLToPath } from 'node:url'
+import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
+import {
+  TAURI_EVENT_SSH_AUTH_PROMPT,
+  TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED,
+  TAURI_EVENT_SSH_AUTH_STATE_CHANGED,
+  TAURI_IPC_HEADER_HEADERS,
+  TAURI_IPC_HEADER_METHOD,
+  TAURI_IPC_HEADER_PATH,
+  TAURI_IPC_HEADER_RELAY_ID,
+  TAURI_IPC_HEADER_REQUEST_ID,
+} from '../../../src/generated/contracts/desktop'
+import {
+  BeginSshSignInRequestSchema,
+  CancelProxyHttpRequestSchema,
+  CancelSshSignInRequestSchema,
+  CloseChannelRelayRequestSchema,
+  CloseUserEventsRelayRequestSchema,
+  ConnectSoloRequestSchema,
+  ForgetSshHostCredentialsRequestSchema,
+  FrameSchema,
+  GetSshAuthSettingsRequestSchema,
+  LockSshCredentialsRequestSchema,
+  OpenChannelRelayRequestSchema,
+  OpenUserEventsRelayRequestSchema,
+  ProxyHttpRequestSchema,
+  ProxyHttpResponseSchema,
+  RequestSchema,
+  RespondSshAuthPromptRequestSchema,
+  SendChannelMessageRequestSchema,
+  ShutdownRequestSchema,
+  SshAgentSource,
+  SshAuthPromptKind,
+  SshAuthSettingsSchema,
+  SshCredentialPersistence,
+  SshKeyIdleTimeout,
+  SshKeyMaxLifetime,
+  SshSignInAction,
+  UpdateSshAuthSettingsRequestSchema,
+} from '../../../src/generated/proto/leapmux/desktop/v1/frame_pb'
+import { cleanupOnFailure, finishCleanup } from './cleanup'
+import { encodeDesktopRelayRead, installDesktopBridgeMock } from './desktopProxyMock'
+import { stopProcess } from './process'
+import { spawnTestProcess } from './processRegistry'
+import { getGlobalState, hubSpawnEnv } from './server'
+import { startSshTestDaemon } from './sshFixture'
+
+const HELPERS_DIR = dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = resolve(HELPERS_DIR, '..', '..', '..', '..')
+const DESKTOP_SIDECAR_NAME = process.platform === 'win32'
+  ? 'leapmux-desktop-e2e.exe'
+  : 'leapmux-desktop-e2e'
+
+/**
+ * Returns true when the host machine's `ssh` binary reports OpenSSH 8.5 or newer
+ * (the minimum version supporting `SSH_ASKPASS_REQUIRE=force`).
+ */
+export function systemOpenSshSupportsInteractiveAuth(): boolean {
+  const res = spawnSync('ssh', ['-V'], { encoding: 'utf8' })
+  if (res.error)
+    return false
+  const text = `${res.stderr ?? ''}\n${res.stdout ?? ''}`
+  const match = /OpenSSH_(\d+)\.(\d+)/.exec(text)
+  if (!match)
+    return false
+  const major = Number(match[1])
+  const minor = Number(match[2])
+  return major > 8 || (major === 8 && minor >= 5)
+}
+
+function createShortWorkDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'lm-'))
+  // Keep `<workDir>/.config/leapmux/solo/hub/hub.sock` under macOS's 103-byte
+  // sockaddr_un.sun_path limit even when $TMPDIR is a long /var/folders/... path.
+  if (process.platform !== 'win32' && join(dir, '.config', 'leapmux', 'solo', 'hub', 'hub.sock').length > 100) {
+    rmSync(dir, { recursive: true, force: true })
+    return mkdtempSync('/tmp/lm-')
+  }
+  return dir
+}
+
+function buildDesktopSidecarBinary(workDir: string): string {
+  const outPath = join(workDir, DESKTOP_SIDECAR_NAME)
+  execFileSync('go', [
+    'build',
+    '-o',
+    outPath,
+    '.',
+  ], {
+    cwd: join(REPO_ROOT, 'desktop', 'go'),
+    stdio: 'pipe',
+  })
+  return outPath
+}
+
+function encodeVarint(len: number): Uint8Array {
+  const out: number[] = []
+  let value = len >>> 0
+  while (value >= 0x80) {
+    out.push((value & 0x7F) | 0x80)
+    value >>>= 7
+  }
+  out.push(value)
+  return Uint8Array.from(out)
+}
+
+function decodeVarint(buf: Buffer): { length: number, headerBytes: number } | null {
+  let result = 0
+  let shift = 0
+  for (let i = 0; i < buf.length && i < 5; i++) {
+    const byte = buf[i]!
+    result |= (byte & 0x7F) << shift
+    if ((byte & 0x80) === 0)
+      return { length: result >>> 0, headerBytes: i + 1 }
+    shift += 7
+  }
+  if (buf.length >= 5)
+    throw new Error('invalid varint length prefix in desktop sidecar frame stream')
+  return null
+}
+
+function actionToProto(action: SshSignInActionToken): SshSignInAction {
+  switch (action) {
+    case 'connect': return SshSignInAction.CONNECT
+    case 'test': return SshSignInAction.TEST
+    case 'adopt_test': return SshSignInAction.ADOPT_TEST
+  }
+}
+
+function persistenceToProto(persistence?: SshCredentialPersistenceToken): SshCredentialPersistence {
+  switch (persistence) {
+    case 'once': return SshCredentialPersistence.ONCE
+    case 'session': return SshCredentialPersistence.SESSION
+    case 'os_keyring': return SshCredentialPersistence.OS_KEYRING
+    default: return SshCredentialPersistence.UNSPECIFIED
+  }
+}
+
+function persistenceFromProto(value: SshCredentialPersistence): SshCredentialPersistenceToken {
+  switch (value) {
+    case SshCredentialPersistence.SESSION: return 'session'
+    case SshCredentialPersistence.OS_KEYRING: return 'os_keyring'
+    default: return 'once'
+  }
+}
+
+function promptKindFromProto(value: SshAuthPromptKind): SshAuthPromptKindToken {
+  switch (value) {
+    case SshAuthPromptKind.KEY_PASSPHRASE: return 'key_passphrase'
+    case SshAuthPromptKind.SERVER_PASSWORD: return 'server_password'
+    case SshAuthPromptKind.KEYBOARD_INTERACTIVE: return 'keyboard_interactive'
+    case SshAuthPromptKind.SECURITY_KEY_TOUCH: return 'security_key_touch'
+    case SshAuthPromptKind.HARDWARE_PIN: return 'hardware_pin'
+    default: return 'server_password'
+  }
+}
+
+function idleTimeoutToProto(value: SshKeyIdleTimeoutToken): SshKeyIdleTimeout {
+  switch (value) {
+    case '15m': return SshKeyIdleTimeout.SSH_KEY_IDLE_TIMEOUT_15M
+    case '1h': return SshKeyIdleTimeout.SSH_KEY_IDLE_TIMEOUT_1H
+    case '4h': return SshKeyIdleTimeout.SSH_KEY_IDLE_TIMEOUT_4H
+    case 'until-quit': return SshKeyIdleTimeout.SSH_KEY_IDLE_TIMEOUT_UNTIL_QUIT
+  }
+}
+
+function idleTimeoutFromProto(value: SshKeyIdleTimeout): SshKeyIdleTimeoutToken {
+  switch (value) {
+    case SshKeyIdleTimeout.SSH_KEY_IDLE_TIMEOUT_15M: return '15m'
+    case SshKeyIdleTimeout.SSH_KEY_IDLE_TIMEOUT_1H: return '1h'
+    case SshKeyIdleTimeout.SSH_KEY_IDLE_TIMEOUT_UNTIL_QUIT: return 'until-quit'
+    default: return '4h'
+  }
+}
+
+function maxLifetimeToProto(value: SshKeyMaxLifetimeToken): SshKeyMaxLifetime {
+  switch (value) {
+    case '4h': return SshKeyMaxLifetime.SSH_KEY_MAX_LIFETIME_4H
+    case '8h': return SshKeyMaxLifetime.SSH_KEY_MAX_LIFETIME_8H
+    case '12h': return SshKeyMaxLifetime.SSH_KEY_MAX_LIFETIME_12H
+    case 'until-quit': return SshKeyMaxLifetime.SSH_KEY_MAX_LIFETIME_UNTIL_QUIT
+  }
+}
+
+function maxLifetimeFromProto(value: SshKeyMaxLifetime): SshKeyMaxLifetimeToken {
+  switch (value) {
+    case SshKeyMaxLifetime.SSH_KEY_MAX_LIFETIME_4H: return '4h'
+    case SshKeyMaxLifetime.SSH_KEY_MAX_LIFETIME_8H: return '8h'
+    case SshKeyMaxLifetime.SSH_KEY_MAX_LIFETIME_UNTIL_QUIT: return 'until-quit'
+    default: return '12h'
+  }
+}
+
+function agentSourceFromProto(value: SshAgentSource): SshAgentSourceToken {
+  switch (value) {
+    case SshAgentSource.SSH_CONFIG: return 'ssh_config'
+    case SshAgentSource.LOGIN_SHELL: return 'login_shell'
+    case SshAgentSource.PROCESS_ENV: return 'process_env'
+    case SshAgentSource.OS_DEFAULT: return 'os_default'
+    default: return 'none'
+  }
+}
+
+function settingsFromProto(pb: ProtoSshAuthSettings | undefined): SshAuthSettingsPayload {
+  return {
+    interactiveAuthEnabled: pb?.interactiveAuthEnabled ?? true,
+    idleTimeout: idleTimeoutFromProto(pb?.idleTimeout ?? SshKeyIdleTimeout.SSH_KEY_IDLE_TIMEOUT_4H),
+    maxLifetime: maxLifetimeFromProto(pb?.maxLifetime ?? SshKeyMaxLifetime.SSH_KEY_MAX_LIFETIME_12H),
+    lockOnSleepOrScreenLock: pb?.lockOnSleepOrScreenLock ?? false,
+  }
+}
+
+function diagnosticsFromProto(pb: ProtoSshAuthDiagnostics | undefined): SshAuthDiagnosticsPayload {
+  return {
+    sshAvailable: pb?.sshAvailable ?? false,
+    sshVersion: pb?.sshVersion ?? '',
+    interactiveSupported: pb?.interactiveSupported ?? false,
+    agentSource: agentSourceFromProto(pb?.agentSource ?? SshAgentSource.NONE),
+    agentDetail: pb?.agentDetail ?? '',
+    keyringAvailable: pb?.keyringAvailable ?? false,
+    keyringLabel: pb?.keyringLabel ?? '',
+    keyringUnavailableReason: pb?.keyringUnavailableReason ?? '',
+    unlockedKeyCount: pb?.unlockedKeyCount ?? 0,
+    sessionPasswordCount: pb?.sessionPasswordCount ?? 0,
+  }
+}
+
+function promptEventFromProto(pb: ProtoSshAuthPromptEvent): SshAuthPromptPayload {
+  return {
+    promptId: pb.promptId,
+    grantId: pb.grantId,
+    hostLabel: pb.hostLabel,
+    hopLabel: pb.hopLabel,
+    kind: promptKindFromProto(pb.kind),
+    promptText: pb.promptText,
+    remoteNotice: pb.remoteNotice,
+    keyPath: pb.keyPath,
+    keyFingerprint: pb.keyFingerprint,
+    defaultPersistence: persistenceFromProto(pb.defaultPersistence),
+    allowSessionPersistence: pb.allowSessionPersistence,
+    allowKeyringPersistence: pb.allowKeyringPersistence,
+    keyringLabel: pb.keyringLabel,
+    inlineError: pb.inlineError,
+  }
+}
+
+type RelayItem = { data: Uint8Array } | { close: { code: number, reason: string, wasClean: boolean } }
+
+interface RelayQueue {
+  nextCursor: bigint
+  deliveries: Array<{ cursor: bigint, item: RelayItem }>
+  waiters: Set<() => void>
+  closed: boolean
+}
+
+function makeRelayQueue(): RelayQueue {
+  return {
+    nextCursor: 1n,
+    deliveries: [],
+    waiters: new Set(),
+    closed: false,
+  }
+}
+
+function pushRelayQueue(queue: RelayQueue, item: RelayItem): void {
+  queue.deliveries.push({ cursor: queue.nextCursor++, item })
+  for (const wake of queue.waiters)
+    wake()
+  queue.waiters.clear()
+}
+
+function closeRelayQueue(queue: RelayQueue | undefined): void {
+  if (!queue)
+    return
+  queue.closed = true
+  for (const wake of queue.waiters)
+    wake()
+  queue.waiters.clear()
+}
+
+export interface DesktopSidecarFixtureOptions {
+  /** Options forwarded to `startSshTestDaemon` (minus workDir/binaryPath/trackDir). */
+  ssh?: Omit<SshTestDaemonOptions, 'workDir' | 'binaryPath' | 'trackDir'>
+  /** Optional explicit `SSH_AUTH_SOCK` injected into the sidecar environment (omitted by default). */
+  sshAuthSock?: string
+  /** Optional extra environment variables passed to the spawned `desktop/go` sidecar. */
+  extraEnv?: Record<string, string>
+}
+
+export interface DesktopSidecarFixtureHandle {
+  /** Short isolated temp directory used as HOME and USERPROFILE for the sidecar. */
+  workDir: string
+  /** Primary SSH alias configured in the disposable ssh_config. */
+  alias: string
+  /** Secondary SSH alias configured in the disposable ssh_config. */
+  secondaryAlias: string
+  /** Backing in-process OpenSSH test daemon (`sshtestd`). */
+  sshtestd: SshTestDaemonHandle
+  /** HTTP URL of the suite's static frontend server (used by `page.goto` to load the SPA). */
+  frontendUrl: string
+  /** Number of times the page invoked `open_ssh_config`. */
+  openSshConfigCalls: () => number
+  /** Install the Tauri bridge and connect this Playwright page to the real `desktop/go` sidecar. */
+  attachPage: (page: Page) => Promise<void>
+  /** Wipe all in-memory unlocked SSH credentials in the running sidecar without touching OS keyring. */
+  lockSshCredentials: () => Promise<SshAuthDiagnosticsPayload>
+  /** Fetch current SSH auth settings and diagnostics directly from the sidecar. */
+  getSshAuthSettings: (refreshDiagnostics?: boolean) => Promise<SshAuthSettingsState>
+  /** Shut down the real `desktop/go` sidecar, stop `sshtestd` and detached remote Workers, and remove `workDir`. */
+  stop: () => Promise<void>
+}
+
+/**
+ * Starts a real `desktop/go` sidecar in Solo mode over stdio (speaking
+ * varint-length-delimited `desktop.v1.Frame` protobuf messages) paired with an
+ * in-process `sshtestd` OpenSSH fixture, isolated `HOME`/`USERPROFILE`, and
+ * stripped `SSH_AUTH_SOCK`.
+ */
+export async function startDesktopSidecarFixture(
+  options: DesktopSidecarFixtureOptions = {},
+): Promise<DesktopSidecarFixtureHandle> {
+  const globalState = getGlobalState()
+  const workDir = createShortWorkDir()
+  const aliases = options.ssh?.aliases ?? ['gpu-box', 'staging-box']
+  const alias = aliases[0] ?? 'gpu-box'
+  const secondaryAlias = aliases[1] ?? 'staging-box'
+
+  let sshtestd: SshTestDaemonHandle | undefined
+  let sidecarProc: ChildProcess | undefined
+  let stopping = false
+  let stderrTail = ''
+  let nextReqId = 1n
+  let attachedPage: Page | undefined
+  let openSshConfigCount = 0
+  let eventDispatchChain: Promise<void> = Promise.resolve()
+
+  const pending = new Map<bigint, {
+    resolve: (resp: DesktopResponse) => void
+    reject: (err: Error) => void
+  }>()
+  const channelRelays = new Map<bigint, RelayQueue>()
+  const userEventsRelays = new Map<bigint, RelayQueue>()
+
+  function failAllPending(reason: Error): void {
+    for (const waiter of pending.values())
+      waiter.reject(reason)
+    pending.clear()
+    for (const queue of channelRelays.values())
+      closeRelayQueue(queue)
+    channelRelays.clear()
+    for (const queue of userEventsRelays.values())
+      closeRelayQueue(queue)
+    userEventsRelays.clear()
+  }
+
+  function sendRequest(method: DesktopRequest['method']): Promise<DesktopResponse> {
+    if (
+      !sidecarProc?.stdin
+      || sidecarProc.exitCode !== null
+      || sidecarProc.stdin.destroyed
+      || sidecarProc.stdin.writableEnded
+      || (stopping && method.case !== 'shutdown')
+    ) {
+      return Promise.reject(new Error(`desktop sidecar is not running\nstderr:\n${stderrTail}`))
+    }
+    const id = nextReqId++
+    const frame = create(FrameSchema, {
+      message: {
+        case: 'request',
+        value: create(RequestSchema, { id, method }),
+      },
+    })
+    const payload = toBinary(FrameSchema, frame)
+    const lengthPrefix = encodeVarint(payload.byteLength)
+    return new Promise<DesktopResponse>((resolveResp, rejectResp) => {
+      pending.set(id, { resolve: resolveResp, reject: rejectResp })
+      try {
+        sidecarProc!.stdin!.write(Buffer.concat([lengthPrefix, payload]), (err) => {
+          if (err) {
+            const entry = pending.get(id)
+            if (entry) {
+              pending.delete(id)
+              entry.reject(err)
+            }
+          }
+        })
+      }
+      catch (err) {
+        const entry = pending.get(id)
+        if (entry) {
+          pending.delete(id)
+          entry.reject(err instanceof Error
+            ? err
+            : new Error(String(err)))
+        }
+      }
+    })
+  }
+
+  function dispatchPageEvent(event: string, payload: unknown): void {
+    const page = attachedPage
+    if (!page || page.isClosed())
+      return
+    eventDispatchChain = eventDispatchChain
+      .then(async () => {
+        if (!page || page.isClosed())
+          return
+        await page.evaluate(({ ev, data }) => {
+          const win = window as unknown as {
+            __TAURI_INTERNALS__?: { emitEvent?: (name: string, payload: unknown) => void }
+          }
+          win.__TAURI_INTERNALS__?.emitEvent?.(ev, data)
+        }, { ev: event, data: payload })
+      })
+      .catch(() => {
+        // Ignore transient navigation/close races during teardown.
+      })
+  }
+
+  function handleSidecarEvent(ev: DesktopEvent): void {
+    const relayId = ev.relayId
+    switch (ev.payload.case) {
+      case 'channelMessage': {
+        const queue = channelRelays.get(relayId)
+        if (queue)
+          pushRelayQueue(queue, { data: ev.payload.value.data })
+        break
+      }
+      case 'channelClose': {
+        const queue = channelRelays.get(relayId)
+        if (queue) {
+          pushRelayQueue(queue, {
+            close: {
+              code: ev.payload.value.code,
+              reason: ev.payload.value.reason,
+              wasClean: ev.payload.value.wasClean,
+            },
+          })
+        }
+        break
+      }
+      case 'userEventsMessage': {
+        const queue = userEventsRelays.get(relayId)
+        if (queue)
+          pushRelayQueue(queue, { data: ev.payload.value.data })
+        break
+      }
+      case 'userEventsClose': {
+        const queue = userEventsRelays.get(relayId)
+        if (queue) {
+          pushRelayQueue(queue, {
+            close: {
+              code: ev.payload.value.code,
+              reason: ev.payload.value.reason,
+              wasClean: ev.payload.value.wasClean,
+            },
+          })
+        }
+        break
+      }
+      case 'sshAuthPrompt':
+        dispatchPageEvent(TAURI_EVENT_SSH_AUTH_PROMPT, promptEventFromProto(ev.payload.value))
+        break
+      case 'sshAuthPromptClosed': {
+        const closedPayload: SshAuthPromptClosedPayload = {
+          promptId: ev.payload.value.promptId,
+          reason: ev.payload.value.reason,
+        }
+        dispatchPageEvent(TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED, closedPayload)
+        break
+      }
+      case 'sshAuthStateChanged':
+        dispatchPageEvent(
+          TAURI_EVENT_SSH_AUTH_STATE_CHANGED,
+          diagnosticsFromProto(ev.payload.value.diagnostics),
+        )
+        break
+    }
+  }
+
+  async function readRelay(
+    relays: Map<bigint, RelayQueue>,
+    relayIdNum: number,
+    afterCursorStr: string,
+  ): Promise<number[]> {
+    const relayId = BigInt(relayIdNum)
+    const acknowledged = BigInt(afterCursorStr)
+    while (true) {
+      const queue = relays.get(relayId)
+      if (!queue || queue.closed)
+        throw new Error('relay receiver is closed or superseded')
+      while (queue.deliveries.length > 0 && queue.deliveries[0]!.cursor <= acknowledged)
+        queue.deliveries.shift()
+      const delivery = queue.deliveries[0]
+      if (delivery)
+        return Array.from(new Uint8Array(encodeDesktopRelayRead(delivery.cursor, delivery.item)))
+      await new Promise<void>(resolveWait => queue.waiters.add(resolveWait))
+    }
+  }
+
+  async function invokeSidecarCommand(
+    cmd: string,
+    args: any,
+    options?: { headers?: Record<string, string> },
+  ): Promise<unknown> {
+    if (
+      stopping
+      && (cmd === 'close_channel_relay'
+        || cmd === 'close_userevents_relay'
+        || cmd === 'cancel_proxy_http'
+        || cmd === 'cancel_ssh_sign_in')
+    ) {
+      return
+    }
+    switch (cmd) {
+      case 'get_runtime_state':
+        return {
+          shellMode: 'solo',
+          connected: true,
+          hubUrl: globalState.hubUrl,
+          localWorkerRunning: false,
+          localWorkerId: '',
+          capabilities: {
+            mode: 'tauri-desktop-solo',
+            tunnels: true,
+            localWorker: false,
+            appControl: true,
+            windowControl: true,
+            systemPermissions: true,
+            localSolo: true,
+            sshInteractiveAuth: true,
+          },
+        }
+      case 'get_startup_info':
+        return {
+          config: {
+            mode: 'solo',
+            hub_url: '',
+            window_width: 1280,
+            window_height: 800,
+            window_mode: 'normal',
+          },
+          build_info: {
+            version: '0.0.0-e2e',
+            commit_hash: 'e2e',
+            commit_time: '2026-01-01T00:00:00Z',
+            build_time: '2026-01-01T00:00:00Z',
+            branch: 'main',
+          },
+          launch_visibility: 'normal',
+        }
+      case 'proxy_http': {
+        const method = options?.headers?.[TAURI_IPC_HEADER_METHOD] ?? 'POST'
+        const path = options?.headers?.[TAURI_IPC_HEADER_PATH] ?? '/'
+        const headersB64 = options?.headers?.[TAURI_IPC_HEADER_HEADERS] ?? ''
+        const requestId = options?.headers?.[TAURI_IPC_HEADER_REQUEST_ID] ?? crypto.randomUUID()
+        const headers = headersB64
+          ? JSON.parse(Buffer.from(headersB64, 'base64').toString('utf8')) as Record<string, string>
+          : {}
+        const body = Array.isArray(args)
+          ? Uint8Array.from(args)
+          : new Uint8Array(0)
+        const resp = await sendRequest({
+          case: 'proxyHttp',
+          value: create(ProxyHttpRequestSchema, {
+            method,
+            path,
+            headers,
+            body,
+            requestId,
+          }),
+        })
+        if (resp.error)
+          throw new Error(resp.error)
+        if (resp.result.case !== 'proxyHttp')
+          throw new Error(`unexpected proxy_http sidecar response: ${resp.result.case ?? 'empty'}`)
+        return Array.from(toBinary(ProxyHttpResponseSchema, resp.result.value))
+      }
+      case 'cancel_proxy_http': {
+        const resp = await sendRequest({
+          case: 'cancelProxyHttp',
+          value: create(CancelProxyHttpRequestSchema, {
+            requestId: String(args?.requestId ?? ''),
+          }),
+        })
+        if (resp.error)
+          throw new Error(resp.error)
+        return
+      }
+      case 'open_channel_relay': {
+        const relayId = BigInt(args.relayId)
+        for (const [id, existing] of channelRelays.entries()) {
+          if (id !== relayId) {
+            closeRelayQueue(existing)
+            channelRelays.delete(id)
+          }
+        }
+        channelRelays.set(relayId, makeRelayQueue())
+        const resp = await sendRequest({
+          case: 'openChannelRelay',
+          value: create(OpenChannelRelayRequestSchema, { relayId }),
+        })
+        if (resp.error) {
+          closeRelayQueue(channelRelays.get(relayId))
+          channelRelays.delete(relayId)
+          throw new Error(resp.error)
+        }
+        return
+      }
+      case 'read_channel_relay':
+        return readRelay(channelRelays, Number(args.relayId), String(args.afterCursor ?? '0'))
+      case 'send_channel_message': {
+        const relayId = BigInt(options?.headers?.[TAURI_IPC_HEADER_RELAY_ID] ?? '0')
+        const data = Array.isArray(args)
+          ? Uint8Array.from(args)
+          : new Uint8Array(0)
+        const resp = await sendRequest({
+          case: 'sendChannelMessage',
+          value: create(SendChannelMessageRequestSchema, { relayId, data }),
+        })
+        if (resp.error)
+          throw new Error(resp.error)
+        return
+      }
+      case 'close_channel_relay': {
+        const relayId = BigInt(args.relayId)
+        closeRelayQueue(channelRelays.get(relayId))
+        channelRelays.delete(relayId)
+        const resp = await sendRequest({
+          case: 'closeChannelRelay',
+          value: create(CloseChannelRelayRequestSchema, { relayId }),
+        })
+        if (resp.error)
+          throw new Error(resp.error)
+        return
+      }
+      case 'open_userevents_relay': {
+        const relayId = BigInt(args.relayId)
+        for (const [id, existing] of userEventsRelays.entries()) {
+          if (id !== relayId) {
+            closeRelayQueue(existing)
+            userEventsRelays.delete(id)
+          }
+        }
+        userEventsRelays.set(relayId, makeRelayQueue())
+        const resp = await sendRequest({
+          case: 'openUserEventsRelay',
+          value: create(OpenUserEventsRelayRequestSchema, {
+            relayId,
+            workspaceIds: Array.isArray(args.workspaceIds)
+              ? args.workspaceIds
+              : [],
+            ...(typeof args.resumeHlc === 'string' && args.resumeHlc
+              ? { resumeHlc: args.resumeHlc }
+              : {}),
+            ...(typeof args.resumeEpoch === 'string' && args.resumeEpoch
+              ? { resumeEpoch: args.resumeEpoch }
+              : {}),
+          }),
+        })
+        if (resp.error) {
+          closeRelayQueue(userEventsRelays.get(relayId))
+          userEventsRelays.delete(relayId)
+          throw new Error(resp.error)
+        }
+        return
+      }
+      case 'read_userevents_relay':
+        return readRelay(userEventsRelays, Number(args.relayId), String(args.afterCursor ?? '0'))
+      case 'close_userevents_relay': {
+        const relayId = BigInt(args.relayId)
+        closeRelayQueue(userEventsRelays.get(relayId))
+        userEventsRelays.delete(relayId)
+        const resp = await sendRequest({
+          case: 'closeUserEventsRelay',
+          value: create(CloseUserEventsRelayRequestSchema, { relayId }),
+        })
+        if (resp.error)
+          throw new Error(resp.error)
+        return
+      }
+      case 'begin_ssh_sign_in': {
+        const req = args.request as BeginSshSignInRequest
+        const resp = await sendRequest({
+          case: 'beginSshSignIn',
+          value: create(BeginSshSignInRequestSchema, {
+            gatewayWorkerId: req.gatewayWorkerId,
+            hostId: req.hostId ?? '',
+            target: req.target,
+            action: actionToProto(req.action),
+            linkedTestGrantId: req.linkedTestGrantId ?? '',
+            user: req.user ?? '',
+            port: req.port ?? 0,
+          }),
+        })
+        if (resp.error)
+          throw new Error(resp.error)
+        if (resp.result.case !== 'beginSshSignIn')
+          throw new Error(`unexpected begin_ssh_sign_in response: ${resp.result.case ?? 'empty'}`)
+        const out: BeginSshSignInResult = {
+          grantId: resp.result.value.grantId,
+          expiresAtMs: Number(resp.result.value.expiresAtMs),
+        }
+        return out
+      }
+      case 'cancel_ssh_sign_in': {
+        const resp = await sendRequest({
+          case: 'cancelSshSignIn',
+          value: create(CancelSshSignInRequestSchema, {
+            grantId: String(args.grantId ?? ''),
+            closeParkedTest: args.closeParkedTest === true,
+          }),
+        })
+        if (resp.error)
+          throw new Error(resp.error)
+        return
+      }
+      case 'respond_ssh_auth_prompt': {
+        const req = args.request as RespondSshAuthPromptRequest
+        const resp = await sendRequest({
+          case: 'respondSshAuthPrompt',
+          value: create(RespondSshAuthPromptRequestSchema, {
+            promptId: req.promptId,
+            cancelled: req.cancelled,
+            secret: req.secret ?? '',
+            persistence: persistenceToProto(req.persistence),
+          }),
+        })
+        if (resp.error)
+          throw new Error(resp.error)
+        return
+      }
+      case 'get_ssh_auth_settings': {
+        const resp = await sendRequest({
+          case: 'getSshAuthSettings',
+          value: create(GetSshAuthSettingsRequestSchema, {
+            refreshDiagnostics: args?.refreshDiagnostics === true,
+          }),
+        })
+        if (resp.error)
+          throw new Error(resp.error)
+        if (resp.result.case !== 'getSshAuthSettings')
+          throw new Error(`unexpected get_ssh_auth_settings response: ${resp.result.case ?? 'empty'}`)
+        return {
+          settings: settingsFromProto(resp.result.value.settings),
+          diagnostics: diagnosticsFromProto(resp.result.value.diagnostics),
+        } satisfies SshAuthSettingsState
+      }
+      case 'update_ssh_auth_settings': {
+        const next = args.settings as SshAuthSettingsPayload
+        const resp = await sendRequest({
+          case: 'updateSshAuthSettings',
+          value: create(UpdateSshAuthSettingsRequestSchema, {
+            settings: create(SshAuthSettingsSchema, {
+              interactiveAuthEnabled: next.interactiveAuthEnabled,
+              idleTimeout: idleTimeoutToProto(next.idleTimeout),
+              maxLifetime: maxLifetimeToProto(next.maxLifetime),
+              lockOnSleepOrScreenLock: next.lockOnSleepOrScreenLock,
+            }),
+          }),
+        })
+        if (resp.error)
+          throw new Error(resp.error)
+        if (resp.result.case !== 'updateSshAuthSettings')
+          throw new Error(`unexpected update_ssh_auth_settings response: ${resp.result.case ?? 'empty'}`)
+        return {
+          settings: settingsFromProto(resp.result.value.settings),
+          diagnostics: diagnosticsFromProto(resp.result.value.diagnostics),
+        } satisfies SshAuthSettingsState
+      }
+      case 'lock_ssh_credentials': {
+        const resp = await sendRequest({
+          case: 'lockSshCredentials',
+          value: create(LockSshCredentialsRequestSchema, {}),
+        })
+        if (resp.error)
+          throw new Error(resp.error)
+        if (resp.result.case !== 'lockSshCredentials')
+          throw new Error(`unexpected lock_ssh_credentials response: ${resp.result.case ?? 'empty'}`)
+        return diagnosticsFromProto(resp.result.value.diagnostics)
+      }
+      case 'forget_ssh_host_credentials': {
+        const resp = await sendRequest({
+          case: 'forgetSshHostCredentials',
+          value: create(ForgetSshHostCredentialsRequestSchema, {
+            hostId: String(args?.hostId ?? ''),
+          }),
+        })
+        if (resp.error)
+          throw new Error(resp.error)
+        if (resp.result.case !== 'forgetSshHostCredentials')
+          throw new Error(`unexpected forget_ssh_host_credentials response: ${resp.result.case ?? 'empty'}`)
+        return diagnosticsFromProto(resp.result.value.diagnostics)
+      }
+      case 'open_ssh_config':
+        openSshConfigCount++
+        return
+      case 'list_tunnels':
+        return { tunnels: [], channelEpoch: 'epoch-1' }
+      case 'reset_tunnels':
+      case 'set_desktop_behavior':
+      case 'save_window_geometry':
+        return
+      case 'check_full_disk_access':
+        return true
+      case 'list_external_apps':
+        return []
+      case 'inspect_local_busy_work':
+        return { agents: [], terminals: [] }
+      default:
+        throw new Error(`unhandled desktop sidecar Tauri invoke: ${cmd}`)
+    }
+  }
+
+  const stop = async (): Promise<void> => {
+    stopping = true
+    attachedPage = undefined
+    try {
+      if (sidecarProc && sidecarProc.exitCode === null) {
+        await Promise.race([
+          sendRequest({
+            case: 'shutdown',
+            value: create(ShutdownRequestSchema, {}),
+          }).catch(() => undefined),
+          new Promise<void>(resolveTimeout => setTimeout(resolveTimeout, 10_000)),
+        ])
+      }
+    }
+    finally {
+      failAllPending(new Error('desktop sidecar stopped'))
+      await finishCleanup([
+        sidecarProc
+          ? stopProcess(sidecarProc)
+          : Promise.resolve(),
+        sshtestd
+          ? sshtestd.stopDaemon()
+          : Promise.resolve(),
+      ])
+      try {
+        sshtestd?.stopDetachedWorkers()
+      }
+      finally {
+        rmSync(workDir, { recursive: true, force: true })
+      }
+    }
+  }
+
+  return cleanupOnFailure(async () => {
+    sshtestd = await startSshTestDaemon({
+      workDir: join(workDir, 's'),
+      trackDir: globalState.tmpDir,
+      binaryPath: globalState.binaryPath,
+      agentEnv: globalState.agentEnv,
+      aliases,
+      interactiveConfig: true,
+      ...options.ssh,
+    })
+
+    const sidecarBin = buildDesktopSidecarBinary(workDir)
+    const rawEnv = hubSpawnEnv({
+      HOME: workDir,
+      USERPROFILE: workDir,
+      ZDOTDIR: workDir,
+      ...sshtestd.workerEnv,
+      ...(options.extraEnv ?? {}),
+      ...(options.sshAuthSock !== undefined
+        ? { SSH_AUTH_SOCK: options.sshAuthSock }
+        : { SSH_AUTH_SOCK: undefined }),
+      LEAPMUX_SSH_ASKPASS_HELPER: undefined,
+      LEAPMUX_DESKTOP_DEV_ENDPOINT: undefined,
+      LEAPMUX_HUB_LISTEN: undefined,
+      LEAPMUX_DATA_DIR: undefined,
+    })
+    const cleanEnv: NodeJS.ProcessEnv = {}
+    for (const [key, value] of Object.entries(rawEnv)) {
+      if (value !== undefined)
+        cleanEnv[key] = value
+    }
+
+    sidecarProc = spawnTestProcess(sidecarBin, [], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: cleanEnv,
+    }, globalState.tmpDir)
+
+    let rxBuf = Buffer.alloc(0)
+    sidecarProc.stdout?.on('data', (chunk: Buffer) => {
+      rxBuf = Buffer.concat([rxBuf, chunk])
+      while (rxBuf.length > 0) {
+        let parsed: { length: number, headerBytes: number } | null
+        try {
+          parsed = decodeVarint(rxBuf)
+        }
+        catch (err) {
+          failAllPending(err instanceof Error
+            ? err
+            : new Error(String(err)))
+          return
+        }
+        if (!parsed || rxBuf.length < parsed.headerBytes + parsed.length)
+          break
+        const payload = rxBuf.subarray(parsed.headerBytes, parsed.headerBytes + parsed.length)
+        rxBuf = rxBuf.subarray(parsed.headerBytes + parsed.length)
+        const frame = fromBinary(FrameSchema, payload)
+        if (frame.message.case === 'response') {
+          const resp = frame.message.value
+          const waiter = pending.get(resp.id)
+          if (waiter) {
+            pending.delete(resp.id)
+            waiter.resolve(resp)
+          }
+        }
+        else if (frame.message.case === 'event') {
+          handleSidecarEvent(frame.message.value)
+        }
+      }
+    })
+    sidecarProc.stdin?.on('error', () => {
+      // Ignore EPIPE races if the browser fires teardown commands during Shutdown.
+    })
+    sidecarProc.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
+      stderrTail = (stderrTail + chunk).slice(-8192)
+    })
+    sidecarProc.once('exit', (code, signal) => {
+      failAllPending(new Error(`desktop sidecar exited (code=${code ?? 'none'}, signal=${signal ?? 'none'})\nstderr:\n${stderrTail}`))
+    })
+    sidecarProc.once('error', (err) => {
+      failAllPending(err)
+    })
+
+    const soloResp = await sendRequest({
+      case: 'connectSolo',
+      value: create(ConnectSoloRequestSchema, {}),
+    })
+    if (soloResp.error)
+      throw new Error(`desktop sidecar ConnectSolo failed: ${soloResp.error}\nstderr:\n${stderrTail}`)
+
+    const attachPage = async (page: Page): Promise<void> => {
+      attachedPage = page
+      await installDesktopBridgeMock(page, { delegateSharedCommands: true })
+      const invokeBinding = `__leapmuxSidecarInvoke${crypto.randomUUID().replaceAll('-', '')}`
+      await page.exposeFunction(invokeBinding, async (
+        cmd: string,
+        args: unknown,
+        invokeOptions?: { headers?: Record<string, string> },
+      ) => invokeSidecarCommand(cmd, args, invokeOptions))
+      await page.addInitScript(({ invokeBinding }) => {
+        const win = window as any
+        win.__TAURI_INVOKE__ = (cmd: string, args: unknown = {}, options?: { headers?: Record<string, string> }) => {
+          let serializedArgs = args
+          if (args instanceof Uint8Array)
+            serializedArgs = Array.from(args)
+          else if (args instanceof ArrayBuffer)
+            serializedArgs = Array.from(new Uint8Array(args))
+          return win[invokeBinding](cmd, serializedArgs, options)
+        }
+      }, { invokeBinding })
+    }
+
+    const lockSshCredentials = async (): Promise<SshAuthDiagnosticsPayload> => {
+      return await invokeSidecarCommand('lock_ssh_credentials', {}) as SshAuthDiagnosticsPayload
+    }
+
+    const getSshAuthSettings = async (refreshDiagnostics = false): Promise<SshAuthSettingsState> => {
+      return await invokeSidecarCommand('get_ssh_auth_settings', { refreshDiagnostics }) as SshAuthSettingsState
+    }
+
+    return {
+      workDir,
+      alias,
+      secondaryAlias,
+      sshtestd,
+      frontendUrl: globalState.hubUrl,
+      openSshConfigCalls: () => openSshConfigCount,
+      attachPage,
+      lockSshCredentials,
+      getSshAuthSettings,
+      stop,
+    }
+  }, stop)
+}

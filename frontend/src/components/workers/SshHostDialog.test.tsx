@@ -96,6 +96,7 @@ function makeHost(overrides: {
   binarySource?: SshBinarySource
   forwardAgent?: boolean
   autoConnect?: boolean
+  nonInteractiveOnly?: boolean
   port?: number
 } = {}): SshHost {
   const hasHostKey = overrides.keyType || overrides.fingerprint || overrides.knownHostsEntry
@@ -110,6 +111,7 @@ function makeHost(overrides: {
       transportMode: overrides.transportMode ?? SshTransportMode.AUTO,
       forwardAgent: overrides.forwardAgent ?? false,
       autoConnect: overrides.autoConnect ?? false,
+      nonInteractiveOnly: overrides.nonInteractiveOnly ?? false,
     }),
     status: create(SshHostStatusSchema, {
       state: overrides.state ?? SshHostState.DISCONNECTED,
@@ -297,13 +299,15 @@ describe('SshHostDialog', () => {
   })
 
   it('tests connection and shows remote os, bootstrap status, and detected agents', async () => {
-    mockTest.mockResolvedValueOnce(create(SshTestResultSchema, {
-      reachable: true,
-      remoteOs: 'linux',
-      remoteArch: 'arm64',
-      existingWorkerVersion: '',
-      detectedAgents: ['claude', 'codex'],
-    }))
+    mockTest.mockResolvedValueOnce({
+      result: create(SshTestResultSchema, {
+        reachable: true,
+        remoteOs: 'linux',
+        remoteArch: 'arm64',
+        existingWorkerVersion: '',
+        detectedAgents: ['claude', 'codex'],
+      }),
+    })
     render(() => <SshHostDialog gatewayWorkers={SINGLE_GATEWAY} onClose={vi.fn()} />)
 
     fireEvent.input(screen.getByTestId('ssh-host-target-input'), {
@@ -928,7 +932,7 @@ describe('SshHostDialog', () => {
   })
 
   it('disables gateway switching while testing and discards stale testSshHost responses after gateway changes', async () => {
-    const firstTest = deferred<ReturnType<typeof create<typeof SshTestResultSchema>>>()
+    const firstTest = deferred<{ result: ReturnType<typeof create<typeof SshTestResultSchema>>, desktopAuthGrantId?: string }>()
     mockTest.mockReturnValueOnce(firstTest.promise)
 
     const [gateways, setGateways] = createSignal<SshGatewayWorker[]>(TWO_GATEWAYS)
@@ -964,15 +968,17 @@ describe('SshHostDialog', () => {
     expect(screen.getByTestId('ssh-host-test-button')).toBeEnabled()
 
     // Stale gw-1 test response carrying HOST_KEY_UNKNOWN must NOT commit keyPrompt, testResult, or testError.
-    firstTest.resolve(create(SshTestResultSchema, {
-      reachable: false,
-      errorCode: SshErrorCode.HOST_KEY_UNKNOWN,
-      errorMessage: 'unknown host key from gw-1',
-      hostKey: create(SshHostKeyInfoSchema, {
-        keyType: 'ssh-ed25519',
-        fingerprint: 'SHA256:stale-gw1',
+    firstTest.resolve({
+      result: create(SshTestResultSchema, {
+        reachable: false,
+        errorCode: SshErrorCode.HOST_KEY_UNKNOWN,
+        errorMessage: 'unknown host key from gw-1',
+        hostKey: create(SshHostKeyInfoSchema, {
+          keyType: 'ssh-ed25519',
+          fingerprint: 'SHA256:stale-gw1',
+        }),
       }),
-    }))
+    })
     await flush()
     await flush()
 
@@ -1109,6 +1115,7 @@ describe('SshHostDialog', () => {
       windowControl: true,
       systemPermissions: true,
       localSolo: false,
+      sshInteractiveAuth: true,
     })
     const statusSpy = vi.spyOn(platformBridgeModule.platformBridge, 'localWorkerStatus').mockReturnValue({
       enabled: false,
@@ -1194,6 +1201,7 @@ describe('SshHostDialog', () => {
       windowControl: true,
       systemPermissions: true,
       localSolo: false,
+      sshInteractiveAuth: true,
     })
     const statusState = { get: localStatus }
     const statusSpy = vi.spyOn(platformBridgeModule.platformBridge, 'localWorkerStatus').mockImplementation(() => statusState.get())
@@ -1376,15 +1384,17 @@ describe('SshHostDialog', () => {
   })
 
   it('labels the host-key dialog action Trust & test when opened from Test connection', async () => {
-    mockTest.mockResolvedValueOnce(create(SshTestResultSchema, {
-      reachable: false,
-      errorCode: SshErrorCode.HOST_KEY_UNKNOWN,
-      errorMessage: 'Unknown host key',
-      hostKey: create(SshHostKeyInfoSchema, {
-        keyType: 'ssh-ed25519',
-        fingerprint: 'SHA256:testonly',
+    mockTest.mockResolvedValueOnce({
+      result: create(SshTestResultSchema, {
+        reachable: false,
+        errorCode: SshErrorCode.HOST_KEY_UNKNOWN,
+        errorMessage: 'Unknown host key',
+        hostKey: create(SshHostKeyInfoSchema, {
+          keyType: 'ssh-ed25519',
+          fingerprint: 'SHA256:testonly',
+        }),
       }),
-    }))
+    })
 
     render(() => (
       <SshHostDialog gatewayWorkers={SINGLE_GATEWAY} onClose={vi.fn()} />
@@ -1684,5 +1694,600 @@ describe('SshHostDialog', () => {
     finally {
       vi.useRealTimers()
     }
+  })
+
+  describe('interactive SSH auth, parked Test adoption, and diagnostics', () => {
+    const LOCAL_SOLO_CAPS: platformBridgeModule.PlatformCapabilities = {
+      mode: 'tauri-desktop-solo',
+      tunnels: true,
+      localWorker: false,
+      appControl: true,
+      windowControl: true,
+      systemPermissions: true,
+      localSolo: true,
+      sshInteractiveAuth: true,
+    }
+
+    const LOCAL_SOLO_WORKERS = [
+      create(WorkerSchema, { id: 'gw-1', online: true, autoRegistered: true }),
+      create(WorkerSchema, { id: 'gw-2', online: true, autoRegistered: false }),
+    ]
+
+    function defaultDiagnostics(
+      overrides: Partial<platformBridgeModule.SshAuthDiagnostics> = {},
+    ): platformBridgeModule.SshAuthSettingsState {
+      return {
+        settings: {
+          interactiveAuthEnabled: true,
+          idleTimeout: '4h',
+          maxLifetime: '12h',
+          lockOnSleepOrScreenLock: false,
+        },
+        diagnostics: {
+          sshAvailable: true,
+          sshVersion: 'OpenSSH_9.9p1',
+          interactiveSupported: true,
+          agentSource: 'login_shell',
+          agentDetail: '/tmp/agent.sock',
+          keyringAvailable: true,
+          keyringLabel: 'macOS Keychain',
+          keyringUnavailableReason: '',
+          unlockedKeyCount: 0,
+          sessionPasswordCount: 0,
+          ...overrides,
+        },
+      }
+    }
+
+    it('toggles nonInteractiveOnly and auto-expands advanced options in edit mode', async () => {
+      mockCreate.mockResolvedValueOnce(makeHost({ id: 'ssh-batch', nonInteractiveOnly: true }))
+      const onClose = vi.fn()
+      const first = render(() => (
+        <SshHostDialog gatewayWorkers={SINGLE_GATEWAY} onClose={onClose} />
+      ))
+
+      fireEvent.input(screen.getByTestId('ssh-host-target-input'), {
+        target: { value: 'batch-box' },
+      })
+      fireEvent.click(screen.getByTestId('ssh-host-advanced-toggle'))
+      fireEvent.click(screen.getByTestId('ssh-host-non-interactive'))
+      fireEvent.click(screen.getByTestId('ssh-host-save'))
+
+      await waitFor(() => {
+        expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({
+          config: expect.objectContaining({
+            target: 'batch-box',
+            nonInteractiveOnly: true,
+          }),
+        }))
+      })
+      first.unmount()
+
+      const existing: ManagedSshHost = {
+        gatewayWorkerId: 'gw-1',
+        host: makeHost({ id: 'ssh-batch', target: 'batch-box', nonInteractiveOnly: true }),
+      }
+      render(() => (
+        <SshHostDialog existingHost={existing} gatewayWorkers={SINGLE_GATEWAY} onClose={vi.fn()} />
+      ))
+
+      expect(screen.getByTestId('ssh-host-advanced-panel')).toBeInTheDocument()
+      expect((screen.getByTestId('ssh-host-non-interactive') as HTMLInputElement).checked).toBe(true)
+    })
+
+    it('adopts a parked Test session on create-mode Save & connect without cancelling it on close', async () => {
+      const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue(LOCAL_SOLO_CAPS)
+      const diagSpy = vi.spyOn(platformBridgeModule.platformBridge, 'getSshAuthSettings').mockResolvedValue(defaultDiagnostics())
+      const cancelSpy = vi.spyOn(platformBridgeModule.platformBridge, 'cancelSshSignIn').mockResolvedValue(undefined)
+      const onClose = vi.fn()
+      const connected = makeHost({
+        id: 'ssh-parked-create',
+        target: 'gpu-box',
+        workerId: 'wrk-parked',
+        state: SshHostState.CONNECTED,
+        generation: 1n,
+      })
+      mockTest.mockResolvedValueOnce({
+        result: create(SshTestResultSchema, {
+          reachable: true,
+          remoteOs: 'linux',
+          remoteArch: 'amd64',
+          parkedSessionReady: true,
+          parkedSessionExpiresAtMs: BigInt(Date.now() + 58_000),
+        }),
+        desktopAuthGrantId: 'grant-test-1',
+      })
+      mockCreate.mockImplementationOnce(async () => commitConnect('gw-1', connected, 'rk-parked'))
+      mockGetWorker.mockResolvedValueOnce({
+        worker: create(WorkerSchema, { id: 'wrk-parked', online: true }),
+      })
+
+      try {
+        render(() => (
+          <SshHostDialog
+            gatewayWorkers={SINGLE_GATEWAY}
+            workers={[
+              ...LOCAL_SOLO_WORKERS,
+              create(WorkerSchema, { id: 'wrk-parked', online: true }),
+            ]}
+            onClose={onClose}
+          />
+        ))
+
+        fireEvent.input(screen.getByTestId('ssh-host-target-input'), {
+          target: { value: 'gpu-box' },
+        })
+        fireEvent.click(screen.getByTestId('ssh-host-test-button'))
+
+        expect(await screen.findByTestId('ssh-host-parked-ready')).toHaveTextContent(/Test passed · Ready to connect \(\d+s\)/)
+        expect(mockTest).toHaveBeenCalledWith(expect.objectContaining({
+          gatewayWorkerId: 'gw-1',
+          isLocalGateway: true,
+        }))
+
+        fireEvent.click(screen.getByTestId('ssh-host-save-connect'))
+        await waitFor(() => {
+          expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({
+            gatewayWorkerId: 'gw-1',
+            connectNow: true,
+            isLocalGateway: true,
+            linkedTestGrantId: 'grant-test-1',
+          }))
+        })
+        await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+        expect(cancelSpy).not.toHaveBeenCalled()
+      }
+      finally {
+        capsSpy.mockRestore()
+        diagSpy.mockRestore()
+        cancelSpy.mockRestore()
+      }
+    })
+
+    it('adopts a parked Test session on edit-mode Save & connect via skipReconnect and cancels it if updateSshHost fails', async () => {
+      const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue(LOCAL_SOLO_CAPS)
+      const diagSpy = vi.spyOn(platformBridgeModule.platformBridge, 'getSshAuthSettings').mockResolvedValue(defaultDiagnostics())
+      const cancelSpy = vi.spyOn(platformBridgeModule.platformBridge, 'cancelSshSignIn').mockResolvedValue(undefined)
+
+      const existing: ManagedSshHost = {
+        gatewayWorkerId: 'gw-1',
+        host: makeHost({ id: 'ssh-edit-parked', target: 'gpu-box', state: SshHostState.DISCONNECTED }),
+      }
+      const updated = makeHost({
+        id: 'ssh-edit-parked',
+        target: 'gpu-box',
+        port: 2222,
+        state: SshHostState.DISCONNECTED,
+        generation: 0n,
+      })
+      const connecting = makeHost({
+        id: 'ssh-edit-parked',
+        target: 'gpu-box',
+        port: 2222,
+        state: SshHostState.CONNECTING,
+        generation: 1n,
+      })
+
+      mockTest.mockResolvedValueOnce({
+        result: create(SshTestResultSchema, {
+          reachable: true,
+          remoteOs: 'linux',
+          remoteArch: 'amd64',
+          parkedSessionReady: true,
+          parkedSessionExpiresAtMs: BigInt(Date.now() + 55_000),
+        }),
+        desktopAuthGrantId: 'grant-edit-1',
+      })
+      mockUpdate.mockResolvedValueOnce(updated)
+      mockConnect.mockImplementationOnce(async () => commitConnect('gw-1', connecting, 'rk-edit'))
+
+      try {
+        const first = render(() => (
+          <SshHostDialog
+            existingHost={existing}
+            gatewayWorkers={SINGLE_GATEWAY}
+            workers={LOCAL_SOLO_WORKERS}
+            onClose={vi.fn()}
+          />
+        ))
+
+        fireEvent.click(screen.getByTestId('ssh-host-advanced-toggle'))
+        fireEvent.input(screen.getByTestId('ssh-host-port-input'), {
+          target: { value: '2222' },
+        })
+        fireEvent.click(screen.getByTestId('ssh-host-test-button'))
+        expect(await screen.findByTestId('ssh-host-parked-ready')).toBeInTheDocument()
+
+        fireEvent.click(screen.getByTestId('ssh-host-save-connect'))
+        await waitFor(() => {
+          expect(mockUpdate).toHaveBeenCalledWith(expect.objectContaining({
+            gatewayWorkerId: 'gw-1',
+            id: 'ssh-edit-parked',
+            skipReconnect: true,
+          }))
+          expect(mockConnect).toHaveBeenCalledWith(expect.objectContaining({
+            gatewayWorkerId: 'gw-1',
+            id: 'ssh-edit-parked',
+            isLocalGateway: true,
+            linkedTestGrantId: 'grant-edit-1',
+          }))
+        })
+        expect(cancelSpy).not.toHaveBeenCalled()
+        first.unmount()
+
+        // When updateSshHost fails before connectSshHost, adopted grant must be cancelled.
+        mockTest.mockResolvedValueOnce({
+          result: create(SshTestResultSchema, {
+            reachable: true,
+            remoteOs: 'linux',
+            remoteArch: 'amd64',
+            parkedSessionReady: true,
+            parkedSessionExpiresAtMs: BigInt(Date.now() + 55_000),
+          }),
+          desktopAuthGrantId: 'grant-edit-fail',
+        })
+        mockUpdate.mockRejectedValueOnce(new Error('save failed'))
+        mockConnect.mockClear()
+
+        render(() => (
+          <SshHostDialog
+            existingHost={existing}
+            gatewayWorkers={SINGLE_GATEWAY}
+            workers={LOCAL_SOLO_WORKERS}
+            onClose={vi.fn()}
+          />
+        ))
+        fireEvent.click(screen.getByTestId('ssh-host-test-button'))
+        expect(await screen.findByTestId('ssh-host-parked-ready')).toBeInTheDocument()
+
+        fireEvent.click(screen.getByTestId('ssh-host-save-connect'))
+        expect(await screen.findByTestId('ssh-host-form-error')).toHaveTextContent('save failed')
+        expect(cancelSpy).toHaveBeenCalledExactlyOnceWith('grant-edit-fail', true)
+        expect(mockConnect).not.toHaveBeenCalled()
+      }
+      finally {
+        capsSpy.mockRestore()
+        diagSpy.mockRestore()
+        cancelSpy.mockRestore()
+      }
+    })
+
+    it('reconnects with skipReconnect on edit-mode Save when an active local host changes connection fields and cancels parked test when saving without reconnect', async () => {
+      const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue(LOCAL_SOLO_CAPS)
+      const diagSpy = vi.spyOn(platformBridgeModule.platformBridge, 'getSshAuthSettings').mockResolvedValue(defaultDiagnostics())
+      const cancelSpy = vi.spyOn(platformBridgeModule.platformBridge, 'cancelSshSignIn').mockResolvedValue(undefined)
+
+      const activeHost = makeHost({
+        id: 'ssh-active-save',
+        target: 'gpu-box',
+        state: SshHostState.CONNECTED,
+        generation: 2n,
+      })
+      sshHostsStore.setGatewayHosts('gw-1', [activeHost])
+      const updatedReset = makeHost({
+        id: 'ssh-active-save',
+        target: 'gpu-box',
+        nonInteractiveOnly: true,
+        state: SshHostState.DISCONNECTED,
+        generation: 0n,
+      })
+      const reconnecting = makeHost({
+        id: 'ssh-active-save',
+        target: 'gpu-box',
+        nonInteractiveOnly: true,
+        state: SshHostState.CONNECTING,
+        generation: 1n,
+      })
+      mockUpdate.mockResolvedValueOnce(updatedReset)
+      mockConnect.mockResolvedValueOnce(reconnecting)
+
+      try {
+        const onSaved = vi.fn()
+        const onClose = vi.fn()
+        const first = render(() => (
+          <SshHostDialog
+            existingHost={{ gatewayWorkerId: 'gw-1', host: activeHost }}
+            gatewayWorkers={SINGLE_GATEWAY}
+            workers={LOCAL_SOLO_WORKERS}
+            onSaved={onSaved}
+            onClose={onClose}
+          />
+        ))
+
+        // Toggle nonInteractiveOnly (one of the 11 connection fields) and click plain Save.
+        fireEvent.click(screen.getByTestId('ssh-host-advanced-toggle'))
+        fireEvent.click(screen.getByTestId('ssh-host-non-interactive'))
+        fireEvent.click(screen.getByTestId('ssh-host-save'))
+
+        await waitFor(() => {
+          expect(mockUpdate).toHaveBeenCalledWith(expect.objectContaining({
+            id: 'ssh-active-save',
+            skipReconnect: true,
+          }))
+          expect(mockConnect).toHaveBeenCalledWith(expect.objectContaining({
+            id: 'ssh-active-save',
+            isLocalGateway: true,
+          }))
+          expect(onSaved).toHaveBeenCalledWith({ gatewayWorkerId: 'gw-1', host: reconnecting })
+          expect(onClose).toHaveBeenCalledOnce()
+        })
+        first.unmount()
+
+        // Display-name-only edit on active host does NOT reconnect and cancels any held parked test.
+        mockUpdate.mockClear()
+        mockConnect.mockClear()
+        mockTest.mockResolvedValueOnce({
+          result: create(SshTestResultSchema, {
+            reachable: true,
+            remoteOs: 'linux',
+            remoteArch: 'amd64',
+            parkedSessionReady: true,
+            parkedSessionExpiresAtMs: BigInt(Date.now() + 55_000),
+          }),
+          desktopAuthGrantId: 'grant-unused-save',
+        })
+        mockUpdate.mockResolvedValueOnce(makeHost({
+          id: 'ssh-active-save',
+          target: 'gpu-box',
+          displayName: 'Renamed',
+          state: SshHostState.CONNECTED,
+        }))
+
+        render(() => (
+          <SshHostDialog
+            existingHost={{ gatewayWorkerId: 'gw-1', host: activeHost }}
+            gatewayWorkers={SINGLE_GATEWAY}
+            workers={LOCAL_SOLO_WORKERS}
+            onClose={vi.fn()}
+          />
+        ))
+
+        fireEvent.click(screen.getByTestId('ssh-host-test-button'))
+        expect(await screen.findByTestId('ssh-host-parked-ready')).toBeInTheDocument()
+
+        // Editing displayName preserves the parked badge until Save without reconnect cancels it.
+        fireEvent.input(screen.getByTestId('ssh-host-display-name-input'), {
+          target: { value: 'Renamed' },
+        })
+        expect(screen.getByTestId('ssh-host-parked-ready')).toBeInTheDocument()
+
+        fireEvent.click(screen.getByTestId('ssh-host-save'))
+        await waitFor(() => {
+          expect(cancelSpy).toHaveBeenCalledExactlyOnceWith('grant-unused-save', true)
+          expect(mockUpdate).toHaveBeenCalledOnce()
+          expect(mockUpdate.mock.calls[0]?.[0]).not.toHaveProperty('skipReconnect', true)
+          expect(mockConnect).not.toHaveBeenCalled()
+        })
+      }
+      finally {
+        capsSpy.mockRestore()
+        diagSpy.mockRestore()
+        cancelSpy.mockRestore()
+      }
+    })
+
+    it('cancels late-resolving or superseded Test grants and held parked sessions on edit, gateway switch, close, and unmount', async () => {
+      const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue(LOCAL_SOLO_CAPS)
+      const diagSpy = vi.spyOn(platformBridgeModule.platformBridge, 'getSshAuthSettings').mockResolvedValue(defaultDiagnostics())
+      const cancelSpy = vi.spyOn(platformBridgeModule.platformBridge, 'cancelSshSignIn').mockResolvedValue(undefined)
+
+      try {
+        // 1. Re-running Test cancels prior parked grant; editing a connection field cancels parked grant; switching gateway cancels parked grant.
+        mockTest
+          .mockResolvedValueOnce({
+            result: create(SshTestResultSchema, {
+              reachable: true,
+              parkedSessionReady: true,
+              parkedSessionExpiresAtMs: BigInt(Date.now() + 55_000),
+            }),
+            desktopAuthGrantId: 'grant-first',
+          })
+          .mockResolvedValueOnce({
+            result: create(SshTestResultSchema, {
+              reachable: true,
+              parkedSessionReady: true,
+              parkedSessionExpiresAtMs: BigInt(Date.now() + 55_000),
+            }),
+            desktopAuthGrantId: 'grant-second',
+          })
+          .mockResolvedValueOnce({
+            result: create(SshTestResultSchema, {
+              reachable: true,
+              parkedSessionReady: true,
+              parkedSessionExpiresAtMs: BigInt(Date.now() + 55_000),
+            }),
+            desktopAuthGrantId: 'grant-third',
+          })
+
+        const first = render(() => (
+          <SshHostDialog
+            gatewayWorkers={TWO_GATEWAYS}
+            workers={LOCAL_SOLO_WORKERS}
+            onClose={vi.fn()}
+          />
+        ))
+
+        fireEvent.input(screen.getByTestId('ssh-host-target-input'), {
+          target: { value: 'gpu-box' },
+        })
+        fireEvent.click(screen.getByTestId('ssh-host-test-button'))
+        expect(await screen.findByTestId('ssh-host-parked-ready')).toBeInTheDocument()
+
+        // Re-test cancels grant-first before running grant-second.
+        fireEvent.click(screen.getByTestId('ssh-host-test-button'))
+        await waitFor(() => expect(cancelSpy).toHaveBeenCalledWith('grant-first', true))
+
+        // Editing a connection field cancels grant-second immediately.
+        fireEvent.input(screen.getByTestId('ssh-host-target-input'), {
+          target: { value: 'gpu-box-2' },
+        })
+        expect(cancelSpy).toHaveBeenCalledWith('grant-second', true)
+        expect(screen.queryByTestId('ssh-host-parked-ready')).not.toBeInTheDocument()
+
+        // Switching gateways cancels grant-third immediately.
+        fireEvent.click(screen.getByTestId('ssh-host-test-button'))
+        expect(await screen.findByTestId('ssh-host-parked-ready')).toBeInTheDocument()
+        fireEvent.click(screen.getByTestId('ssh-gateway-picker-trigger'))
+        fireEvent.click(screen.getByTestId('ssh-gateway-option-gw-2'))
+        expect(cancelSpy).toHaveBeenCalledWith('grant-third', true)
+        first.unmount()
+
+        // 2. Late-resolving runTest after dialog close cancels its parked grant, and unmount cancels held grant.
+        cancelSpy.mockClear()
+        const lateTest = deferred<{ result: ReturnType<typeof create<typeof SshTestResultSchema>>, desktopAuthGrantId?: string }>()
+        mockTest.mockReturnValueOnce(lateTest.promise)
+        const onClose = vi.fn()
+        const second = render(() => (
+          <SshHostDialog gatewayWorkers={SINGLE_GATEWAY} workers={LOCAL_SOLO_WORKERS} onClose={onClose} />
+        ))
+
+        fireEvent.input(screen.getByTestId('ssh-host-target-input'), {
+          target: { value: 'gpu-box' },
+        })
+        fireEvent.click(screen.getByTestId('ssh-host-test-button'))
+        fireEvent.click(screen.getByTestId('ssh-host-cancel'))
+        expect(onClose).toHaveBeenCalledOnce()
+
+        lateTest.resolve({
+          result: create(SshTestResultSchema, {
+            reachable: true,
+            parkedSessionReady: true,
+            parkedSessionExpiresAtMs: BigInt(Date.now() + 55_000),
+          }),
+          desktopAuthGrantId: 'grant-late',
+        })
+        await flush()
+        expect(cancelSpy).toHaveBeenCalledExactlyOnceWith('grant-late', true)
+        second.unmount()
+
+        // 3. Unmount while holding a parked grant cancels it in onCleanup.
+        cancelSpy.mockClear()
+        mockTest.mockResolvedValueOnce({
+          result: create(SshTestResultSchema, {
+            reachable: true,
+            parkedSessionReady: true,
+            parkedSessionExpiresAtMs: BigInt(Date.now() + 55_000),
+          }),
+          desktopAuthGrantId: 'grant-unmount',
+        })
+        const third = render(() => (
+          <SshHostDialog gatewayWorkers={SINGLE_GATEWAY} workers={LOCAL_SOLO_WORKERS} onClose={vi.fn()} />
+        ))
+        fireEvent.input(screen.getByTestId('ssh-host-target-input'), {
+          target: { value: 'gpu-box' },
+        })
+        fireEvent.click(screen.getByTestId('ssh-host-test-button'))
+        expect(await screen.findByTestId('ssh-host-parked-ready')).toBeInTheDocument()
+
+        third.unmount()
+        expect(cancelSpy).toHaveBeenCalledExactlyOnceWith('grant-unmount', true)
+      }
+      finally {
+        capsSpy.mockRestore()
+        diagSpy.mockRestore()
+        cancelSpy.mockRestore()
+      }
+    })
+
+    it('passes isLocalGateway into connectSshHost from handleTrustHostKey', async () => {
+      const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue(LOCAL_SOLO_CAPS)
+      const diagSpy = vi.spyOn(platformBridgeModule.platformBridge, 'getSshAuthSettings').mockResolvedValue(defaultDiagnostics())
+      const unknownHost = makeHost({
+        id: 'ssh-trust-local',
+        target: 'gpu-box',
+        state: SshHostState.ERROR,
+        generation: 1n,
+        errorCode: SshErrorCode.HOST_KEY_UNKNOWN,
+        keyType: 'ssh-ed25519',
+        fingerprint: 'SHA256:localpin',
+      })
+      const connectingHost = makeHost({
+        id: 'ssh-trust-local',
+        target: 'gpu-box',
+        state: SshHostState.CONNECTING,
+        generation: 2n,
+      })
+      mockCreate.mockImplementationOnce(async () => commitConnect('gw-1', unknownHost))
+      mockConnect.mockImplementationOnce(async () => commitConnect('gw-1', connectingHost, 'rk-trust-local'))
+
+      try {
+        render(() => (
+          <SshHostDialog
+            gatewayWorkers={SINGLE_GATEWAY}
+            workers={LOCAL_SOLO_WORKERS}
+            onClose={vi.fn()}
+          />
+        ))
+
+        fireEvent.input(screen.getByTestId('ssh-host-target-input'), {
+          target: { value: 'gpu-box' },
+        })
+        fireEvent.click(screen.getByTestId('ssh-host-save-connect'))
+        expect(await screen.findByTestId('ssh-host-key-dialog')).toBeInTheDocument()
+
+        fireEvent.click(screen.getByTestId('ssh-host-key-trust'))
+        await waitFor(() => {
+          expect(mockConnect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+            gatewayWorkerId: 'gw-1',
+            id: 'ssh-trust-local',
+            isLocalGateway: true,
+            trustHostKey: true,
+            expectedHostKeyFingerprint: 'SHA256:localpin',
+          }))
+        })
+      }
+      finally {
+        capsSpy.mockRestore()
+        diagSpy.mockRestore()
+      }
+    })
+
+    it('shows OpenSSH < 8.5 warning alert and guided IdentityAgent snippet with Open ~/.ssh/config on auth failure', async () => {
+      const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue(LOCAL_SOLO_CAPS)
+      const diagSpy = vi.spyOn(platformBridgeModule.platformBridge, 'getSshAuthSettings').mockResolvedValue(defaultDiagnostics({
+        sshAvailable: true,
+        sshVersion: 'OpenSSH_8.4p1',
+        interactiveSupported: false,
+        agentSource: 'none',
+        agentDetail: '',
+      }))
+      const openConfigSpy = vi.spyOn(platformBridgeModule.platformBridge, 'openSshConfig').mockResolvedValue(undefined)
+      mockTest.mockResolvedValueOnce({
+        result: create(SshTestResultSchema, {
+          reachable: false,
+          errorCode: SshErrorCode.AUTH_FAILED,
+          errorMessage: 'Permission denied (publickey).',
+        }),
+      })
+
+      try {
+        render(() => (
+          <SshHostDialog
+            gatewayWorkers={SINGLE_GATEWAY}
+            workers={LOCAL_SOLO_WORKERS}
+            onClose={vi.fn()}
+          />
+        ))
+
+        expect(await screen.findByTestId('ssh-openssh-unsupported-warning')).toHaveTextContent(/OpenSSH_8\.4p1.*OpenSSH 8\.5/)
+
+        fireEvent.input(screen.getByTestId('ssh-host-target-input'), {
+          target: { value: 'prod-api' },
+        })
+        fireEvent.click(screen.getByTestId('ssh-host-test-button'))
+
+        expect(await screen.findByTestId('ssh-host-agent-hint')).toBeInTheDocument()
+        expect(screen.getByTestId('ssh-host-agent-hint-code')).toHaveTextContent('Host prod-api')
+        expect(screen.getByTestId('ssh-host-agent-hint-code')).toHaveTextContent('IdentityAgent ~/.1password/agent.sock')
+
+        fireEvent.click(screen.getByTestId('ssh-host-open-config'))
+        await waitFor(() => expect(openConfigSpy).toHaveBeenCalledOnce())
+      }
+      finally {
+        capsSpy.mockRestore()
+        diagSpy.mockRestore()
+        openConfigSpy.mockRestore()
+      }
+    })
   })
 })

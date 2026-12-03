@@ -17,7 +17,7 @@ The Hub never runs `ssh` and never stores SSH host records or SSH credentials. O
 | --- | --- |
 | **Supported remote platforms** | `linux/amd64`, `linux/arm64`, and Apple Silicon macOS (`darwin/arm64`). Intel macOS (`darwin/amd64`) and Windows remote hosts are unsupported over SSH — register Windows or Intel macOS machines manually with [Managing Workers](/docs/admin/managing-workers/). |
 | **Reachable SSH service** | Your gateway Worker (or local `leapmux` CLI) must reach the remote host over OpenSSH (`ssh` on `PATH`), directly or via `ProxyJump`. For a devbox behind NAT with no reachable SSH port, use [Connect a Remote Devbox Behind NAT](/docs/recipes/remote-devbox/). |
-| **Non-interactive authentication** | LeapMux always invokes OpenSSH with `BatchMode=yes`. Password, keyboard-interactive OTP, and uncached passphrase prompts fail; use key-based authentication (with `ssh-agent` running for passphrase-protected keys). |
+| **Authentication** | In **LeapMux Desktop** (Solo mode, or Distributed mode with the local Worker) on **OpenSSH 8.5 or newer**, **Interactive SSH authentication** is enabled by default. LeapMux prompts for encrypted key passphrases, server passwords, PAM `keyboard-interactive` challenges (including one-time codes), and FIDO2 security-key touches or PINs, and also detects your system or password-manager SSH agent (such as 1Password, Secretive, or Bitwarden). Turn off interactive prompts globally in **Preferences → Desktop** or per host under **Advanced options** (**Require non-interactive SSH only (`BatchMode=yes`)**). Standalone gateway Workers, CLI runs, and hosts with OpenSSH older than 8.5 always run OpenSSH with `BatchMode=yes` and require key-based authentication. |
 | **Remote directory permissions** | The remote data directory (`~/.local/share/leapmux/ssh-worker` by default) must be writable and mounted without `noexec`, unless you set **Binary source** to `Existing` and provide `leapmux` on `PATH` or `~/.local/bin/leapmux`. |
 | **Coding-agent CLIs** | Install and sign in to your coding-agent CLIs (for example `claude`, `codex`, or `agy`) on the remote machine, because agents execute there. |
 
@@ -55,7 +55,7 @@ When **Verify SSH host key** opens during **Test connection**, the button reads 
 
 {{< screenshot src="workers-sidebar-ssh" alt="LeapMux Workers sidebar showing Local, outbound gpu-devbox, connected SSH Worker ml-train with an SSH badge, and offline staging-box with an Unknown host key status and inline Verify key button" caption="Connected SSH hosts appear in the Workers sidebar with a green dot and SSH badge; saved hosts awaiting verification show an inline Verify key action." >}}
 
-Once connected, the host appears in the **Workers** sidebar with a green status dot and an **SSH** badge. Saved hosts that are offline or awaiting trust stay visible with status labels (**SSH disconnected**, **Unknown host key** with **Verify key**, or **Host key changed**).
+Once connected, the host appears in the **Workers** sidebar with a green status dot and an **SSH** badge. Saved hosts that are offline or awaiting action stay visible with status labels (**SSH disconnected**, **Sign-in required** with **Sign in**, **Unknown host key** with **Verify key**, or **Host key changed**).
 
 When multiple gateways exist, LeapMux disambiguates SSH hosts with `via <gateway>` in the sidebar and on offline **SAVED SSH HOSTS** in the **Worker** selector, and shows `Gateway: <name>` in the row's context menu.
 
@@ -105,7 +105,7 @@ Do not confuse an **SSH bridge** with a **Worker TCP tunnel**:
 
 The remote Worker runs as a detached daemon under `~/.local/share/leapmux/ssh-worker/hubs/<host-key>/` (isolated per account and SSH host record). Each connected SSH host counts as a registered Worker toward `limits.max_workers_per_user`.
 
-If your laptop sleeps or the network drops, a supervised SSH bridge reconnects automatically with exponential backoff (`1s` to `60s`, `±20%` jitter) while remote agents and terminals stay alive. Reconnect stops on permanent errors such as authentication failure or a changed host key.
+If your laptop sleeps or the network drops, a supervised SSH bridge reconnects automatically with exponential backoff (`1s` to `60s`, `±20%` jitter) while remote agents and terminals stay alive. Unattended auto-connect and background reconnects never open a password prompt or steal focus. When an unlocked key or eligible saved credential is available, reconnect succeeds silently; otherwise the host stops retrying and enters **Sign-in required** (`AUTH_REQUIRED`) with an inline **Sign in** button (and **Sign in via SSH** in the context menu). Reconnect also stops on permanent errors such as authentication failure or a changed host key.
 
 {{< callout type="warning" >}}
 **Removing an SSH host deregisters its linked Worker by default.** When the remote Worker is connected, deregistration tells it to exit and ends its running remote agents and terminals — even if **Stop remote Worker daemon** is unchecked. Clear **Deregister linked LeapMux Worker** in the UI (or pass `--keep-worker` in the CLI) if you want to remove only the saved SSH entry.
@@ -134,7 +134,8 @@ Expand **Advanced options** in **Connect SSH host** to customize the OpenSSH con
 | **Transport mode** | `--transport` | `Auto` | Selects `Auto`, `SSH bridge`, or `Direct` (see [Transport modes](#transport-modes)). |
 | **Binary source** | `--binary-source` | `Auto` | Controls how LeapMux obtains the remote `leapmux` binary (see [Zero-install Worker binary provisioning](#zero-install-worker-binary-provisioning)). |
 | **Auto-connect when LeapMux starts** | `--auto-connect` | Off | Automatically connects this SSH host when the gateway Worker starts and receives its owner identity (at sign-in for Desktop's local Worker). |
-| **Forward local SSH agent (agents inherit SSH keys)** | `--forward-agent` | Off (`ForwardAgent=no`) | Forwards the gateway's SSH agent (`-o ForwardAgent=yes`). Enable only on trusted hosts. |
+| **Forward local SSH agent (agents inherit SSH keys)** | `--forward-agent` | Off (`ForwardAgent=no`) | Forwards the gateway's upstream SSH agent (`-o ForwardAgent=yes` or the upstream agent socket). LeapMux-unlocked keys are never forwarded. Enable only on trusted hosts. |
+| **Require non-interactive SSH only (`BatchMode=yes`)** | — | Off | Forces OpenSSH `BatchMode=yes` for this host and disables interactive prompts even when **Interactive SSH authentication** is enabled in LeapMux Desktop. |
 | *(CLI only)* | `--ssh-option Key=Value` | — | Repeatable safe OpenSSH `-o` option from the strict allowlist (preserved if already set when editing in the UI). |
 
 ### Transport modes
@@ -196,7 +197,13 @@ You can also target any Worker-scoped control command directly with `--ssh <targ
 
 ## Host-key verification and security
 
-LeapMux delegates SSH authentication and host-key checks to OpenSSH (`BatchMode=yes`), honors `StrictHostKeyChecking` from the gateway's `~/.ssh/config`, and blocks `StrictHostKeyChecking` and `UserKnownHostsFile` in `--ssh-option`:
+LeapMux delegates SSH authentication and host-key checks to OpenSSH, honors `StrictHostKeyChecking` from the gateway's `~/.ssh/config`, and blocks `StrictHostKeyChecking` and `UserKnownHostsFile` in `--ssh-option`. Standalone gateway Workers, CLI runs, hosts with OpenSSH older than 8.5, and hosts with interactive authentication disabled always run with `BatchMode=yes`.
+
+In **LeapMux Desktop** (with **Interactive SSH authentication** enabled and OpenSSH 8.5 or newer), user-initiated **Test connection** and **Connect** / **Sign in** flows use a local-only `SSH_ASKPASS` bridge authorized by a single-use grant from the Desktop sidecar:
+
+- **Strict TOFU separation:** Host-key confirmation prompts never route through `SSH_ASKPASS`. LeapMux rejects `SSH_ASKPASS_PROMPT=confirm` unconditionally, so unknown host keys always open **Verify SSH host key** and changed host keys are always refused.
+- **System and third-party SSH agents:** When no key is unlocked in LeapMux's in-memory session vault, LeapMux leaves your system or password-manager `SSH_AUTH_SOCK` and `IdentityAgent` untouched (for example 1Password, Secretive, Bitwarden, or YubiKey agents). When LeapMux unlocks a passphrase-protected key into its in-memory vault, it interposes a read-only local agent proxy (`IdentityAgent`), passes `AddKeysToAgent=no` and `UpdateHostKeys=no`, and prevents LeapMux-unlocked keys from being used over forwarded agent sessions (`ForwardAgent`).
+- **Opt-in OS keyring saving:** Key passphrases default to **Until LeapMux quits** (in-memory vault) when connecting, and **Use once** during standalone **Test connection**. Server passwords and recognized single-step or password-step PAM prompts default to **Use once**. One-time codes and hardware PINs never offer saving. If you choose **Save in OS Keychain / Credential Manager / Secret Service**, LeapMux stores the secret in your OS keyring (never in `worker.db`) and keeps non-secret metadata in `ssh-keyring-index.json` (mode `0600`) so you can delete a host's saved passwords from the context menu (**Forget saved password**) or by removing the host. Saved passwords require a verified `known_hosts` fingerprint and exact prompt match before auto-fill.
 
 | Gateway `StrictHostKeyChecking` | Unknown host key | Changed host key |
 | --- | --- | --- |
@@ -208,7 +215,7 @@ LeapMux delegates SSH authentication and host-key checks to OpenSSH (`BatchMode=
 
 When a host key changes, verify the new fingerprint independently with the server administrator before running `ssh-keygen -R <host>` **on the gateway machine** (pass `-f <file>` if using a custom `UserKnownHostsFile` or `LEAPMUX_SSH_KNOWN_HOSTS`). Note that `ProxyJump` bastion keys cannot be trusted through LeapMux's host-key dialog — trust the bastion directly in OpenSSH on the gateway first.
 
-LeapMux stores **zero SSH secrets** in `ssh_hosts` (only connection settings and file paths; OpenSSH keeps private keys and `known_hosts` on the gateway). Every SSH host still passes **two independent TOFU checks**: OpenSSH host-key verification (`SHA256:` in `known_hosts`) and LeapMux's `Noise_NK` Worker-key pin (4-word fingerprint in IndexedDB or `pins.json`). For the dual-TOFU sequence diagram, SSH bridge allowlist, `extra_ssh_options` policy, and blast-radius threat model, see [Security & Authentication — SSH hosts and gateways](/docs/admin/security-and-auth/#ssh-hosts-and-gateways).
+LeapMux stores **zero SSH secrets** in `ssh_hosts` (only connection settings and file paths; OpenSSH keeps private keys and `known_hosts` on the gateway, and opt-in saved credentials stay in your OS keyring). Every SSH host still passes **two independent TOFU checks**: OpenSSH host-key verification (`SHA256:` in `known_hosts`) and LeapMux's `Noise_NK` Worker-key pin (4-word fingerprint in IndexedDB or `pins.json`). For the dual-TOFU sequence diagram, interactive authentication isolation, SSH bridge allowlist, `extra_ssh_options` policy, and blast-radius threat model, see [Security & Authentication — SSH hosts and gateways](/docs/admin/security-and-auth/#ssh-hosts-and-gateways).
 
 ## Related chapters
 

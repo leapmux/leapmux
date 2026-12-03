@@ -593,8 +593,6 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 			ExpectedUserID:        cfg.ExpectedUserId,
 			ExpectedWorkerKeysHex: cfg.ExpectedWorkerKeysHex,
 			ChannelEpoch:          cfg.ChannelEpoch,
-			HubCookieHeader:       cfg.HubCookieHeader,
-			HubCookieOrigin:       cfg.HubCookieOrigin,
 		})
 		if err != nil {
 			// A typed Worker key mismatch is a RESULT, not an error response:
@@ -777,6 +775,70 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 			Id:     id,
 			Result: &desktoppb.Response_ResetLocalWorker{ResetLocalWorker: resp},
 		})
+
+	case *desktoppb.Request_BeginSshSignIn:
+		resp, err := s.app.BeginSshSignIn(m.BeginSshSignIn)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{
+			Id:     id,
+			Result: &desktoppb.Response_BeginSshSignIn{BeginSshSignIn: resp},
+		})
+
+	case *desktoppb.Request_CancelSshSignIn:
+		s.writeErrOrOK(id, s.app.CancelSshSignIn(m.CancelSshSignIn))
+
+	case *desktoppb.Request_RespondSshAuthPrompt:
+		s.writeErrOrOK(id, s.app.RespondSshAuthPrompt(m.RespondSshAuthPrompt))
+
+	case *desktoppb.Request_GetSshAuthSettings:
+		resp, err := s.app.GetSshAuthSettings(ctx, m.GetSshAuthSettings)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{
+			Id:     id,
+			Result: &desktoppb.Response_GetSshAuthSettings{GetSshAuthSettings: resp},
+		})
+
+	case *desktoppb.Request_UpdateSshAuthSettings:
+		resp, err := s.app.UpdateSshAuthSettings(ctx, m.UpdateSshAuthSettings)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{
+			Id:     id,
+			Result: &desktoppb.Response_UpdateSshAuthSettings{UpdateSshAuthSettings: resp},
+		})
+
+	case *desktoppb.Request_LockSshCredentials:
+		resp, err := s.app.LockSshCredentials(ctx)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{
+			Id:     id,
+			Result: &desktoppb.Response_LockSshCredentials{LockSshCredentials: resp},
+		})
+
+	case *desktoppb.Request_ForgetSshHostCredentials:
+		resp, err := s.app.ForgetSshHostCredentials(ctx, m.ForgetSshHostCredentials)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{
+			Id:     id,
+			Result: &desktoppb.Response_ForgetSshHostCredentials{ForgetSshHostCredentials: resp},
+		})
+
+	case *desktoppb.Request_NotifyOsSessionLocked:
+		s.writeErrOrOK(id, s.app.NotifyOsSessionLocked(m.NotifyOsSessionLocked))
 
 	default:
 		s.writeError(id, fmt.Errorf("unknown method: %T", req.Method))

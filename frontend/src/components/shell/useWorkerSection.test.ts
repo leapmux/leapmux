@@ -19,8 +19,10 @@ import { deferred } from '~/test-support/async'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
 import { useWorkerSection } from './useWorkerSection'
 
+const mockShowInfoToast = vi.fn()
 const mockShowWarnToast = vi.fn()
 vi.mock('~/components/common/Toast', () => ({
+  showInfoToast: (...a: unknown[]) => mockShowInfoToast(...a),
   showWarnToast: (...a: unknown[]) => mockShowWarnToast(...a),
 }))
 
@@ -81,6 +83,7 @@ const mockTunnelRows = vi.fn(() => [] as Array<{ keyMismatch?: object }>)
 const mockTunnelRefresh = vi.fn()
 const mockOnEvent = vi.fn()
 const mockListTunnels = vi.fn()
+const mockForgetSshHostCredentials = vi.fn()
 const mockLocalWorkerState = vi.hoisted(() => ({
   get: (): import('~/api/platformBridge').LocalWorkerStatus | null => null,
   set: (_next: import('~/api/platformBridge').LocalWorkerStatus | null) => {},
@@ -99,6 +102,7 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
       localWorkerStatus: () => mockLocalWorkerState.get(),
       onEvent: (...a: unknown[]) => mockOnEvent(...a),
       listTunnels: (...a: unknown[]) => mockListTunnels(...a),
+      forgetSshHostCredentials: (...a: unknown[]) => mockForgetSshHostCredentials(...a),
     },
   }
 })
@@ -1218,6 +1222,51 @@ describe('useWorkerSection', () => {
       expect(mockFetchWorkerInfo).toHaveBeenCalledWith('w-local')
 
       setMockLocalWorkerStatus(null)
+      dispose()
+    })
+  })
+
+  it('wires onForgetPassword on sshHostActions to platformBridge.forgetSshHostCredentials with toast feedback', async () => {
+    mockShowInfoToast.mockReset()
+    mockShowWarnToast.mockReset()
+    mockForgetSshHostCredentials.mockReset()
+    mockForgetSshHostCredentials.mockResolvedValueOnce({
+      sshAvailable: true,
+      sshVersion: 'OpenSSH_9.9p1',
+      interactiveSupported: true,
+      agentSource: 'none',
+      agentDetail: '',
+      keyringAvailable: true,
+      keyringLabel: 'macOS Keychain',
+      keyringUnavailableReason: '',
+      unlockedKeyCount: 0,
+      sessionPasswordCount: 0,
+    })
+
+    const entry = {
+      gatewayWorkerId: 'gw-1',
+      host: create(SshHostSchema, {
+        id: 'ssh-forget-1',
+        workerId: '',
+        config: create(SshHostConfigSchema, { target: 'prod-api', displayName: 'Prod API' }),
+        status: create(SshHostStatusSchema, { state: SshHostState.DISCONNECTED }),
+      }),
+    }
+
+    await createRoot(async (dispose) => {
+      const s = mount(() => 'u1')
+      await flush()
+
+      s.sshHostActions.onForgetPassword?.(entry)
+      await flush()
+      expect(mockForgetSshHostCredentials).toHaveBeenCalledExactlyOnceWith('ssh-forget-1')
+      expect(mockShowInfoToast).toHaveBeenCalledExactlyOnceWith('Cleared saved SSH passwords for "Prod API".')
+
+      mockForgetSshHostCredentials.mockRejectedValueOnce(new Error('keychain locked'))
+      s.sshHostActions.onForgetPassword?.(entry)
+      await flush()
+      expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Failed to clear saved SSH passwords for "Prod API": keychain locked')
+
       dispose()
     })
   })

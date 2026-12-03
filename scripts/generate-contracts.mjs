@@ -2438,6 +2438,7 @@ export const DESKTOP_GO_ENV_NAMES = {
   binaryHash: 'EnvBinaryHash',
   devFrontend: 'EnvDevFrontend',
   agentHelper: 'EnvAgentHelper',
+  sshAskpassHelper: 'EnvSshAskpassHelper',
 }
 
 export const DESKTOP_RS_ENV_NAMES = {
@@ -2445,6 +2446,7 @@ export const DESKTOP_RS_ENV_NAMES = {
   binaryHash: 'ENV_BINARY_HASH',
   devFrontend: 'ENV_DEV_FRONTEND',
   agentHelper: 'ENV_AGENT_HELPER',
+  sshAskpassHelper: 'ENV_SSH_ASKPASS_HELPER',
 }
 
 export const DESKTOP_RS_EVENT_NAMES = {
@@ -2455,16 +2457,14 @@ export const DESKTOP_RS_EVENT_NAMES = {
   tunnelsChanged: 'EVENT_TUNNELS_CHANGED',
   localWorkerStatusChanged: 'EVENT_LOCAL_WORKER_STATUS_CHANGED',
   appConfirmQuit: 'EVENT_APP_CONFIRM_QUIT',
+  sshAuthPrompt: 'EVENT_SSH_AUTH_PROMPT',
+  sshAuthPromptClosed: 'EVENT_SSH_AUTH_PROMPT_CLOSED',
+  sshAuthStateChanged: 'EVENT_SSH_AUTH_STATE_CHANGED',
 }
 
 export const DESKTOP_GO_SESSION_COOKIE_NAMES = {
   plain: 'SessionCookieName',
   secure: 'SecureSessionCookieName',
-}
-
-export const DESKTOP_RS_SESSION_COOKIE_NAMES = {
-  plain: 'SESSION_COOKIE_NAME',
-  secure: 'SECURE_SESSION_COOKIE_NAME',
 }
 
 // Tauri events whose only Rust emission sites sit inside
@@ -2481,6 +2481,9 @@ export const DESKTOP_TS_EVENT_NAMES = {
   tunnelsChanged: 'TAURI_EVENT_TUNNELS_CHANGED',
   localWorkerStatusChanged: 'TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED',
   appConfirmQuit: 'TAURI_EVENT_APP_CONFIRM_QUIT',
+  sshAuthPrompt: 'TAURI_EVENT_SSH_AUTH_PROMPT',
+  sshAuthPromptClosed: 'TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED',
+  sshAuthStateChanged: 'TAURI_EVENT_SSH_AUTH_STATE_CHANGED',
 }
 
 export const DESKTOP_RS_IPC_HEADER_NAMES = {
@@ -2608,7 +2611,6 @@ export function checkDesktop(d) {
   ])
   checkTableCoverage('desktop.json', 'sessionCookies', Object.keys(d.sessionCookies), [
     ['DESKTOP_GO_SESSION_COOKIE_NAMES', DESKTOP_GO_SESSION_COOKIE_NAMES],
-    ['DESKTOP_RS_SESSION_COOKIE_NAMES', DESKTOP_RS_SESSION_COOKIE_NAMES],
   ])
   mustBe(
     d.ipcHeaders && typeof d.ipcHeaders === 'object' && !Array.isArray(d.ipcHeaders),
@@ -2771,9 +2773,6 @@ export function emitRsDesktop(d) {
   const ipcHeaders = Object.keys(DESKTOP_RS_IPC_HEADER_NAMES)
     .map(k => `pub const ${DESKTOP_RS_IPC_HEADER_NAMES[k]}: &str = ${rustString(d.ipcHeaders[k])};`)
     .join('\n')
-  const sessionCookies = Object.keys(DESKTOP_RS_SESSION_COOKIE_NAMES)
-    .map(k => `pub const ${DESKTOP_RS_SESSION_COOKIE_NAMES[k]}: &str = ${rustString(d.sessionCookies[k])};`)
-    .join('\n')
   const behavior = Object.entries(flattenBehavior(d.windowBehavior))
     .map(([k, v]) => `pub const ${DESKTOP_RS_BEHAVIOR_NAMES[k]}: &str = ${rustString(v)};`)
     .join('\n')
@@ -2798,9 +2797,6 @@ ${events}
 /// Header names of raw Tauri invokes. The TypeScript sender imports the same
 /// values from its generated desktop contract.
 ${ipcHeaders}
-
-/// Session cookie spellings shared with the Go Hub.
-${sessionCookies}
 
 /// Frame cap the shell enforces on the sidecar IPC wire (the Go twin is
 /// contracts.MaxFrameSizeBytes).

@@ -152,7 +152,7 @@ describe('browserSettings registry', () => {
     const customRows = browserSettings.filter(
       decl => decl.protoKey === undefined && decl.control.kind === 'custom',
     )
-    expect(customRows.length).toBe(10)
+    expect(customRows.length).toBe(11)
     for (const decl of customRows)
       expect(decl.bind(prefs), `row "${decl.id}"`).toBe(CUSTOM_EDITOR_OWNS_ITS_VALUE)
   })
@@ -1104,6 +1104,7 @@ describe('createBrowserRows visibility', () => {
   })
 
   const DESKTOP_ROWS = [
+    'desktop.sshAuth',
     'desktop.trayEnabled',
     'desktop.trayOnClose',
     'desktop.trayOnMinimize',

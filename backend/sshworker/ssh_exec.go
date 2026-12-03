@@ -4,25 +4,23 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/quartz"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/locallisten"
-	"github.com/leapmux/leapmux/util/atomicfile"
+	"github.com/leapmux/leapmux/util/procutil"
 )
 
 const (
@@ -34,10 +32,10 @@ const (
 type RunMode int
 
 const (
-	// ModeExec runs short-lived commands (probe, upload, control) with
-	// ControlMaster=auto for fast reuse.
+	// ModeExec runs short-lived commands (probe, upload, stop) with
+	// ControlMaster=no and ControlPath=none.
 	ModeExec RunMode = iota
-	// ModeBridge runs a long-lived stdio bridge with ControlMaster=no.
+	// ModeBridge runs a long-lived stdio session or bridge with ControlMaster=no.
 	ModeBridge
 	// ModeProbeHostKey runs a read-only host-key probe writing into an
 	// isolated temp known_hosts file.
@@ -49,13 +47,12 @@ const (
 	ModeResolveConfig
 )
 
-// Runner executes system OpenSSH (`ssh`) commands with strict option hygiene,
-// short hashed ControlPath sockets, and deterministic stderr classification.
+// Runner executes system OpenSSH (`ssh`) commands with strict option hygiene
+// and deterministic stderr classification.
 type Runner struct {
 	SSHBinary      string
 	SSHConfigPath  string
 	KnownHostsPath string
-	ControlDir     string
 	Env            []string
 	// ConfineIdentityFileToSSHDir rejects identity_file paths that do not
 	// resolve inside ~/.ssh (including post-save symlink swaps) when building
@@ -68,9 +65,44 @@ type Runner struct {
 // pipes to close after an SSH process exits or is killed.
 const sshCommandWaitDelay = 5 * time.Second
 
+// ResolveSSHBinary locates the local OpenSSH `ssh` executable. On Windows it
+// prefers `%SystemRoot%\System32\OpenSSH\ssh.exe` (native Win32-OpenSSH that
+// supports Windows named-pipe agents) before falling back to `PATH` (which can
+// list Git for Windows MSYS `ssh.exe` first). Returns "" when no binary is found.
+func ResolveSSHBinary() string {
+	return resolveSSHBinaryWith(runtime.GOOS, os.Getenv, os.Stat, exec.LookPath)
+}
+
+func resolveSSHBinaryWith(
+	goos string,
+	getenv func(string) string,
+	stat func(string) (os.FileInfo, error),
+	lookPath func(string) (string, error),
+) string {
+	if goos == "windows" {
+		sysRoot := strings.TrimSpace(getenv("SystemRoot"))
+		if sysRoot == "" {
+			sysRoot = strings.TrimSpace(getenv("WINDIR"))
+		}
+		if sysRoot != "" {
+			candidate := strings.TrimRight(sysRoot, `\/`) + `\System32\OpenSSH\ssh.exe`
+			if info, err := stat(candidate); err == nil && !info.IsDir() {
+				return candidate
+			}
+		}
+	}
+	if bin, err := lookPath("ssh"); err == nil {
+		return bin
+	}
+	return ""
+}
+
 func (r *Runner) sshBin() string {
 	if r != nil && r.SSHBinary != "" {
 		return r.SSHBinary
+	}
+	if bin := ResolveSSHBinary(); bin != "" {
+		return bin
 	}
 	return "ssh"
 }
@@ -90,6 +122,10 @@ func (r *Runner) effectiveKnownHostsPath() string {
 }
 
 func (r *Runner) cmdEnv() []string {
+	return r.cmdEnvWith(nil, false)
+}
+
+func (r *Runner) cmdEnvWith(envOverrides []string, interactive bool) []string {
 	var base []string
 	if r != nil && len(r.Env) > 0 {
 		base = r.Env
@@ -97,7 +133,14 @@ func (r *Runner) cmdEnv() []string {
 		base = os.Environ()
 	}
 
-	out := make([]string, 0, len(base)+3)
+	overrideKeys := make(map[string]struct{}, len(envOverrides))
+	for _, entry := range envOverrides {
+		if k, _, ok := strings.Cut(entry, "="); ok {
+			overrideKeys[strings.ToUpper(k)] = struct{}{}
+		}
+	}
+
+	out := make([]string, 0, len(base)+len(envOverrides)+4)
 	var origLCAll string
 	hasLCCType := false
 	for _, entry := range base {
@@ -106,16 +149,27 @@ func (r *Runner) cmdEnv() []string {
 			out = append(out, entry)
 			continue
 		}
-		switch strings.ToUpper(k) {
-		case "LC_ALL":
+		upper := strings.ToUpper(k)
+		if _, replaced := overrideKeys[upper]; replaced {
+			continue
+		}
+		switch {
+		case upper == "LC_ALL":
 			origLCAll = v
 			continue
-		case "LC_MESSAGES", "LANGUAGE":
+		case upper == "LC_MESSAGES" || upper == "LANGUAGE":
 			continue
-		case "LC_CTYPE":
+		case upper == "LC_CTYPE":
 			if v != "" {
 				hasLCCType = true
 			}
+		case upper == "SSH_ASKPASS" ||
+			upper == "SSH_ASKPASS_PROMPT" ||
+			upper == "SSH_ASKPASS_REQUIRE" ||
+			strings.HasPrefix(upper, "LEAPMUX_SSH_ASKPASS_"):
+			continue
+		case !interactive && upper == "DISPLAY":
+			continue
 		}
 		out = append(out, entry)
 	}
@@ -123,14 +177,33 @@ func (r *Runner) cmdEnv() []string {
 		out = append(out, "LC_CTYPE="+origLCAll)
 	}
 	out = append(out, "LC_MESSAGES=C", "LANGUAGE=C")
+	if !interactive {
+		out = append(out, "SSH_ASKPASS_REQUIRE=never")
+	}
+	out = append(out, envOverrides...)
 	return out
 }
 
 func (r *Runner) newSSHCommand(ctx context.Context, args ...string) *exec.Cmd {
+	return r.newSSHCommandWithEnv(ctx, nil, false, args...)
+}
+
+func (r *Runner) newSSHCommandWithEnv(ctx context.Context, envOverrides []string, interactive bool, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, r.sshBin(), args...)
-	cmd.Env = r.cmdEnv()
+	cmd.Env = r.cmdEnvWith(envOverrides, interactive)
 	configureSSHCommand(cmd)
 	return cmd
+}
+
+func runOwnedSSHCommand(cmd *exec.Cmd) error {
+	owner := procutil.PrepareProcess(cmd)
+	if err := owner.Start(); err != nil {
+		_ = owner.Close()
+		return err
+	}
+	waitErr := owner.Wait()
+	_ = owner.Close()
+	return waitErr
 }
 
 // EscapeOpenSSHOptionPath validates and escapes a filesystem path for use in
@@ -147,77 +220,16 @@ func EscapeOpenSSHOptionPath(path string) (string, error) {
 	return `"` + escaped + `"`, nil
 }
 
-// ControlPath computes a short (< 104 bytes on macOS) hashed OpenSSH
-// ControlPath keyed on all connection-affecting fields so changing any option
-// (including ForwardAgent or ExtraSshOptions) never reuses a stale master.
-func (r *Runner) ControlPath(cfg *leapmuxv1.SshHostConfig) (string, error) {
-	if err := ValidateConfig(cfg); err != nil {
-		return "", err
-	}
-	h := sha256.New()
-	writeField := func(k, v string) {
-		h.Write([]byte(k))
-		h.Write([]byte{0})
-		h.Write([]byte(v))
-		h.Write([]byte{0})
-	}
-	writeField("target", cfg.GetTarget())
-	writeField("user", cfg.GetUser())
-	writeField("port", strconv.Itoa(int(cfg.GetPort())))
-	writeField("identity", cfg.GetIdentityFile())
-	writeField("proxy_jump", cfg.GetProxyJump())
-	writeField("forward_agent", strconv.FormatBool(cfg.GetForwardAgent()))
-	writeField("config", r.effectiveConfigPath())
-	writeField("known_hosts", r.effectiveKnownHostsPath())
-	for _, opt := range cfg.GetExtraSshOptions() {
-		writeField("extra", opt)
-	}
-	name := "c-" + hex.EncodeToString(h.Sum(nil)[:8])
-
-	// OpenSSH appends a random ~17-byte temp suffix when binding ControlPath,
-	// and Unix sun_path is capped at MaxUnixSocketPathBytes() (103 on macOS,
-	// 107 on Linux). Keep ControlPath well under 104 bytes (<= 84 bytes when
-	// possible, always < 104).
-	maxControlPath := locallisten.MaxUnixSocketPathBytes()
-	if maxControlPath > 103 {
-		maxControlPath = 103
-	}
-	// Reserve 18 bytes for OpenSSH's own control-socket bind suffix.
-	preferredMax := maxControlPath - 18
-
-	var candidates []string
-	if r != nil && r.ControlDir != "" {
-		candidates = append(candidates, r.ControlDir)
-	}
-	uid := strconv.Itoa(os.Getuid())
-	if tmp := os.TempDir(); tmp != "" {
-		candidates = append(candidates, filepath.Join(tmp, "lmx-c-"+uid))
-	}
-	candidates = append(candidates, filepath.Join("/tmp", "lmx-c-"+uid))
-
-	for _, dir := range candidates {
-		p := filepath.Join(dir, name)
-		if len(p) <= preferredMax {
-			if err := atomicfile.MkdirAllPrivate(dir); err == nil {
-				return p, nil
-			}
-		}
-	}
-	// Last resort: check strict < 104 limit.
-	for _, dir := range candidates {
-		p := filepath.Join(dir, name)
-		if len(p) < 104 {
-			if err := atomicfile.MkdirAllPrivate(dir); err == nil {
-				return p, nil
-			}
-		}
-	}
-	return "", fmt.Errorf("cannot build ControlPath under %d bytes", maxControlPath)
-}
-
-// BuildSSHArgs builds the complete OpenSSH argument vector for cfg and mode.
+// BuildSSHArgs builds the complete OpenSSH argument vector for cfg and mode in
+// strict non-interactive BatchMode=yes.
 // tempKnownHostsPath is required only when mode == ModeProbeHostKey.
 func (r *Runner) BuildSSHArgs(cfg *leapmuxv1.SshHostConfig, mode RunMode, tempKnownHostsPath string) ([]string, error) {
+	return r.BuildSSHArgsWithConfig(cfg, mode, tempKnownHostsPath, nil)
+}
+
+// BuildSSHArgsWithConfig builds the OpenSSH argument vector for cfg and mode,
+// applying optional per-attempt interactive/agent settings from execCfg.
+func (r *Runner) BuildSSHArgsWithConfig(cfg *leapmuxv1.SshHostConfig, mode RunMode, tempKnownHostsPath string, execCfg *AttemptExecConfig) ([]string, error) {
 	if err := ValidateConfig(cfg); err != nil {
 		return nil, err
 	}
@@ -250,42 +262,40 @@ func (r *Runner) BuildSSHArgs(cfg *leapmuxv1.SshHostConfig, mode RunMode, tempKn
 	}
 
 	switch mode {
-	case ModeExec:
-		// Omit StrictHostKeyChecking so ~/.ssh/config controls host-key policy
-		// per host (including ProxyJump hops): under BatchMode=yes, OpenSSH
-		// rejects unknown keys when StrictHostKeyChecking is unset (ask) or
-		// yes, while honoring accept-new, no, and off from local SSH config.
-		// ExtraSshOptions still forbids StrictHostKeyChecking and
-		// UserKnownHostsFile so RPC callers cannot weaken verification.
-		args = append(args,
-			"-o", "BatchMode=yes",
-		)
-		// Win32-OpenSSH does not support ControlMaster/ControlPersist multiplexing.
-		if runtime.GOOS != "windows" {
-			ctlPath, ctlErr := r.ControlPath(cfg)
-			if ctlErr != nil {
-				return nil, ctlErr
-			}
-			escapedCtl, escErr := EscapeOpenSSHOptionPath(ctlPath)
-			if escErr != nil {
-				return nil, fmt.Errorf("invalid ControlPath: %w", escErr)
-			}
-			args = append(args,
-				"-o", "ControlMaster=auto",
-				"-o", "ControlPersist=60",
-				"-o", "ControlPath="+escapedCtl,
-			)
+	case ModeExec, ModeBridge:
+		// Omit StrictHostKeyChecking unless execCfg explicitly requests
+		// StrictHostKeyChecking=yes (when interactive auth runs on a host whose
+		// ssh -G resolved ask/unset so host-key prompts never enter askpass).
+		if execCfg == nil || !execCfg.Interactive {
+			args = append(args, "-o", "BatchMode=yes")
 		}
 		args = append(args,
-			"-o", "ForwardAgent="+boolYesNo(cfg.GetForwardAgent()),
-		)
-	case ModeBridge:
-		args = append(args,
-			"-o", "BatchMode=yes",
 			"-o", "ControlMaster=no",
 			"-o", "ControlPath=none",
-			"-o", "ForwardAgent="+boolYesNo(cfg.GetForwardAgent()),
 		)
+		if execCfg != nil {
+			if execCfg.StrictHostKeyCheckingYes {
+				args = append(args, "-o", "StrictHostKeyChecking=yes")
+			}
+			if execCfg.AddKeysToAgentNo {
+				args = append(args, "-o", "AddKeysToAgent=no")
+			}
+			if execCfg.UpdateHostKeysNo {
+				args = append(args, "-o", "UpdateHostKeys=no")
+			}
+			if execCfg.IdentityAgentPath != "" {
+				escapedAgent, escErr := EscapeOpenSSHOptionPath(execCfg.IdentityAgentPath)
+				if escErr != nil {
+					return nil, fmt.Errorf("invalid IdentityAgent path: %w", escErr)
+				}
+				args = append(args, "-o", "IdentityAgent="+escapedAgent)
+			}
+		}
+		fwdVal := boolYesNo(cfg.GetForwardAgent())
+		if execCfg != nil && execCfg.ForwardAgentValue != "" {
+			fwdVal = execCfg.ForwardAgentValue
+		}
+		args = append(args, "-o", "ForwardAgent="+fwdVal)
 	case ModeProbeHostKey:
 		escapedTemp, escErr := EscapeOpenSSHOptionPath(tempKnownHostsPath)
 		if escErr != nil {
@@ -363,9 +373,17 @@ func boolYesNo(v bool) string {
 	return "no"
 }
 
-// ResolveSSHConfig invokes `ssh -G` for cfg and returns the evaluated key-value
-// pairs (first occurrence per lowercase key, matching OpenSSH precedence).
-func (r *Runner) ResolveSSHConfig(ctx context.Context, cfg *leapmuxv1.SshHostConfig) (map[string]string, error) {
+// ResolvedSSHConfig holds the evaluated output of `ssh -G`, keeping both the
+// first-wins value per lowercase key and the ordered list of all occurrences
+// for repeated directives such as `identityfile` and `certificatefile`.
+type ResolvedSSHConfig struct {
+	Values map[string]string
+	Multi  map[string][]string
+}
+
+// ResolveSSHConfigFull invokes `ssh -G` for cfg and returns both first-wins
+// values and all repeated directive occurrences in OpenSSH evaluation order.
+func (r *Runner) ResolveSSHConfigFull(ctx context.Context, cfg *leapmuxv1.SshHostConfig) (*ResolvedSSHConfig, error) {
 	args, err := r.BuildSSHArgs(cfg, ModeResolveConfig, "")
 	if err != nil {
 		return nil, err
@@ -374,11 +392,14 @@ func (r *Runner) ResolveSSHConfig(ctx context.Context, cfg *leapmuxv1.SshHostCon
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	if err := runOwnedSSHCommand(cmd); err != nil {
 		return nil, classifyCommandError(ctx, stderr.String(), err, false)
 	}
 
-	out := make(map[string]string)
+	res := &ResolvedSSHConfig{
+		Values: make(map[string]string),
+		Multi:  make(map[string][]string),
+	}
 	for _, line := range strings.Split(stdout.String(), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -389,29 +410,73 @@ func (r *Runner) ResolveSSHConfig(ctx context.Context, cfg *leapmuxv1.SshHostCon
 			continue
 		}
 		lk := strings.ToLower(k)
-		if _, exists := out[lk]; !exists {
-			out[lk] = strings.TrimSpace(v)
+		val := strings.TrimSpace(v)
+		if _, exists := res.Values[lk]; !exists {
+			res.Values[lk] = val
 		}
+		res.Multi[lk] = append(res.Multi[lk], val)
 	}
-	return out, nil
+	return res, nil
 }
 
-// Exec runs remoteCmd over SSH in ModeExec and returns stdout, stderr, and any
-// classified SSH/exit error.
+// ResolveSSHConfig invokes `ssh -G` for cfg and returns the evaluated key-value
+// pairs (first occurrence per lowercase key, matching OpenSSH precedence).
+func (r *Runner) ResolveSSHConfig(ctx context.Context, cfg *leapmuxv1.SshHostConfig) (map[string]string, error) {
+	full, err := r.ResolveSSHConfigFull(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return full.Values, nil
+}
+
+func execEnvOverrides(execCfg *AttemptExecConfig) ([]string, bool) {
+	if execCfg == nil {
+		return nil, false
+	}
+	var overrides []string
+	if execCfg.SSHAuthSock != "" {
+		overrides = append(overrides, "SSH_AUTH_SOCK="+execCfg.SSHAuthSock)
+	}
+	if len(execCfg.AskpassEnv) > 0 {
+		keys := make([]string, 0, len(execCfg.AskpassEnv))
+		for k := range execCfg.AskpassEnv {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			overrides = append(overrides, k+"="+execCfg.AskpassEnv[k])
+		}
+	}
+	return overrides, execCfg.Interactive
+}
+
+// Exec runs remoteCmd over SSH in ModeExec (strict BatchMode=yes) and returns
+// stdout, stderr, and any classified SSH/exit error.
 func (r *Runner) Exec(ctx context.Context, cfg *leapmuxv1.SshHostConfig, remoteCmd string, stdin io.Reader) (stdout, stderr []byte, err error) {
-	args, err := r.BuildSSHArgs(cfg, ModeExec, "")
+	return r.ExecWithConfig(ctx, cfg, remoteCmd, stdin, nil)
+}
+
+// ExecWithConfig runs remoteCmd over SSH in ModeExec applying optional
+// per-attempt agent or interactive settings from execCfg.
+func (r *Runner) ExecWithConfig(ctx context.Context, cfg *leapmuxv1.SshHostConfig, remoteCmd string, stdin io.Reader, execCfg *AttemptExecConfig) (stdout, stderr []byte, err error) {
+	args, err := r.BuildSSHArgsWithConfig(cfg, ModeExec, "", execCfg)
 	if err != nil {
 		return nil, nil, err
 	}
 	args = append(args, remoteCmd)
 
-	cmd := r.newSSHCommand(ctx, args...)
+	envOverrides, interactive := execEnvOverrides(execCfg)
+	cmd := r.newSSHCommandWithEnv(ctx, envOverrides, interactive, args...)
 	cmd.Stdin = stdin
 	var outBuf, errBuf bytes.Buffer
 	cmd.Stdout = &outBuf
-	cmd.Stderr = &errBuf
+	if execCfg != nil && execCfg.StderrSink != nil {
+		cmd.Stderr = io.MultiWriter(&errBuf, execCfg.StderrSink)
+	} else {
+		cmd.Stderr = &errBuf
+	}
 
-	runErr := cmd.Run()
+	runErr := runOwnedSSHCommand(cmd)
 	if runErr != nil {
 		return outBuf.Bytes(), errBuf.Bytes(), classifyCommandError(ctx, errBuf.String(), runErr, true)
 	}
@@ -450,9 +515,25 @@ type BridgeProcess struct {
 	Stdin  io.WriteCloser
 	Stdout io.ReadCloser
 
-	waitOnce sync.Once
-	waitErr  error
-	stderr   cappedBuffer
+	owner          *procutil.ProcessOwner
+	ownerCloseOnce sync.Once
+	onOwnerClose   func() // test hook invoked once when owner.Close() runs
+	waitOnce       sync.Once
+	waitErr        error
+	reaped         atomic.Bool
+	stderr         cappedBuffer
+}
+
+func (p *BridgeProcess) closeOwner() {
+	if p.owner == nil {
+		return
+	}
+	p.ownerCloseOnce.Do(func() {
+		_ = p.owner.Close()
+		if p.onOwnerClose != nil {
+			p.onOwnerClose()
+		}
+	})
 }
 
 // Stderr returns all captured stderr bytes from the SSH process.
@@ -460,21 +541,35 @@ func (p *BridgeProcess) Stderr() string {
 	return p.stderr.String()
 }
 
-// Wait reaps the SSH child process. Safe to call multiple times or concurrently.
+// Wait reaps the SSH child process and releases its ProcessOwner immediately
+// (closing Windows Job Object handles and terminating any surviving jump or
+// askpass children). Safe to call multiple times or concurrently.
 func (p *BridgeProcess) Wait() error {
 	p.waitOnce.Do(func() {
+		if p.owner != nil {
+			p.waitErr = p.owner.Wait()
+			p.closeOwner()
+			p.reaped.Store(true)
+			return
+		}
 		p.waitErr = p.Cmd.Wait()
+		p.reaped.Store(true)
 	})
 	return p.waitErr
 }
 
-// Close closes stdin and kills the SSH process group if still running.
+// Close closes stdin and terminates the verified SSH process tree if still
+// running. Calling Close after Wait emits no OS signals.
 func (p *BridgeProcess) Close() error {
 	if p.Stdin != nil {
 		_ = p.Stdin.Close()
 	}
-	if p.Cmd != nil && p.Cmd.Process != nil {
-		_ = killSSHProcessGroup(p.Cmd)
+	if p.owner != nil {
+		p.closeOwner()
+		return nil
+	}
+	if !p.reaped.Load() && p.Cmd != nil && p.Cmd.Process != nil {
+		_ = p.Cmd.Process.Kill()
 	}
 	return nil
 }
@@ -514,15 +609,23 @@ func (p *BridgeProcess) gracefulCloseWithClock(waitTimeout time.Duration, clk qu
 }
 
 // StartBridge launches a long-lived SSH process (ControlMaster=no) executing
-// remoteCmd and returns handles to its stdin, stdout, and captured stderr.
+// remoteCmd in strict BatchMode=yes and returns handles to its stdin, stdout,
+// and captured stderr.
 func (r *Runner) StartBridge(ctx context.Context, cfg *leapmuxv1.SshHostConfig, remoteCmd string) (*BridgeProcess, error) {
-	args, err := r.BuildSSHArgs(cfg, ModeBridge, "")
+	return r.StartBridgeWithConfig(ctx, cfg, remoteCmd, nil)
+}
+
+// StartBridgeWithConfig launches a long-lived SSH process executing remoteCmd
+// with optional per-attempt interactive/agent settings from execCfg.
+func (r *Runner) StartBridgeWithConfig(ctx context.Context, cfg *leapmuxv1.SshHostConfig, remoteCmd string, execCfg *AttemptExecConfig) (*BridgeProcess, error) {
+	args, err := r.BuildSSHArgsWithConfig(cfg, ModeBridge, "", execCfg)
 	if err != nil {
 		return nil, err
 	}
 	args = append(args, remoteCmd)
 
-	cmd := r.newSSHCommand(ctx, args...)
+	envOverrides, interactive := execEnvOverrides(execCfg)
+	cmd := r.newSSHCommandWithEnv(ctx, envOverrides, interactive, args...)
 	stdinPipe, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, fmt.Errorf("ssh bridge stdin pipe: %w", err)
@@ -533,15 +636,22 @@ func (r *Runner) StartBridge(ctx context.Context, cfg *leapmuxv1.SshHostConfig, 
 		return nil, fmt.Errorf("ssh bridge stdout pipe: %w", err)
 	}
 
+	owner := procutil.PrepareProcess(cmd)
 	bp := &BridgeProcess{
 		Cmd:    cmd,
 		Stdin:  stdinPipe,
 		Stdout: stdoutPipe,
+		owner:  owner,
 		stderr: cappedBuffer{max: 64 * 1024},
 	}
-	cmd.Stderr = &bp.stderr
+	if execCfg != nil && execCfg.StderrSink != nil {
+		cmd.Stderr = io.MultiWriter(&bp.stderr, execCfg.StderrSink)
+	} else {
+		cmd.Stderr = &bp.stderr
+	}
 
-	if err := cmd.Start(); err != nil {
+	if err := owner.Start(); err != nil {
+		_ = owner.Close()
 		_ = stdinPipe.Close()
 		_ = stdoutPipe.Close()
 		return nil, classifyCommandError(ctx, "", err, false)
@@ -549,33 +659,11 @@ func (r *Runner) StartBridge(ctx context.Context, cfg *leapmuxv1.SshHostConfig, 
 	return bp, nil
 }
 
-// CloseMaster cleanly asks any active OpenSSH ControlMaster for cfg to exit.
-func (r *Runner) CloseMaster(ctx context.Context, cfg *leapmuxv1.SshHostConfig) {
-	if runtime.GOOS == "windows" {
-		return
-	}
-	ctlPath, err := r.ControlPath(cfg)
-	if err != nil {
-		return
-	}
-	if _, statErr := os.Stat(ctlPath); statErr != nil {
-		return
-	}
-	escapedCtl, err := EscapeOpenSSHOptionPath(ctlPath)
-	if err != nil {
-		return
-	}
-	parsed, err := ParseTarget(cfg.GetTarget())
-	if err != nil {
-		return
-	}
-	args := []string{"-O", "exit", "-o", "ControlPath=" + escapedCtl}
-	if cfgPath := r.effectiveConfigPath(); cfgPath != "" {
-		args = append(args, "-F", cfgPath)
-	}
-	args = append(args, "--", parsed.Host)
-	cmd := r.newSSHCommand(ctx, args...)
-	_ = cmd.Run()
+// StartSession launches a long-lived SSH process executing POSIX `/bin/sh -s`
+// on context.Background() so caller cancellation can be attached and detached
+// cleanly without tearing down a parked Test session or promoted live bridge.
+func (r *Runner) StartSession(cfg *leapmuxv1.SshHostConfig, execCfg *AttemptExecConfig) (*BridgeProcess, error) {
+	return r.StartBridgeWithConfig(context.Background(), cfg, "/bin/sh -s", execCfg)
 }
 
 // classifyCommandError checks ctx.Err() first so mid-flight CommandContext

@@ -4,7 +4,7 @@ import type { SshFixtureHandle } from './helpers/sshFixture'
 import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
-import { expect } from '@playwright/test'
+import { test as base, expect } from '@playwright/test'
 import { TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED } from '~/generated/contracts/desktop'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
@@ -19,6 +19,10 @@ import {
 import { cleanupOnFailure, finishCleanup, withCleanup } from './helpers/cleanup'
 import { mintCLITokenForAdmin, runCLI, spawnCLILive } from './helpers/cli'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
+import {
+  startDesktopSidecarFixture,
+  systemOpenSshSupportsInteractiveAuth,
+} from './helpers/desktopSidecarFixture'
 import { spawnRegisteredWorker } from './helpers/nativeWorker'
 import { stopProcess } from './helpers/process'
 import { spawnTestProcess } from './helpers/processRegistry'
@@ -434,7 +438,10 @@ test.describe('SSH hosts (UI and CLI)', () => {
     await changedDialog.getByTestId('ssh-host-key-close').click()
     await expect(changedDialog).toHaveCount(0)
 
-    // Remove the SSH host via the confirmation dialog with stop-remote-worker checked.
+    // Remove the SSH host via the confirmation dialog. With the server host key
+    // rotated (and ControlMaster retired), stopping the remote daemon over SSH
+    // must refuse rather than bypass host-key verification; unchecking
+    // stop-remote-worker then removes the host and deregisters its Worker cleanly.
     await openSshRowMenu(workersSection, 'GPU Resilient')
     await page.getByTestId('worker-menu-remove-ssh').click()
     const removeDialog = page.getByTestId('remove-ssh-host-dialog')
@@ -442,6 +449,11 @@ test.describe('SSH hosts (UI and CLI)', () => {
     await expect(removeDialog.getByTestId('remove-ssh-deregister-worker')).toBeChecked()
     await removeDialog.getByTestId('remove-ssh-stop-remote-worker').check()
     const confirmRemove = removeDialog.getByTestId('confirm-remove-ssh-host')
+    await confirmRemove.click() // arm danger ConfirmButton
+    await confirmRemove.click() // attempt removal with rotated host key
+    await expect(removeDialog.getByRole('alert')).toContainText(/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/i)
+
+    await removeDialog.getByTestId('remove-ssh-stop-remote-worker').uncheck()
     await confirmRemove.click() // arm danger ConfirmButton
     await confirmRemove.click() // confirm removal
     await expect(removeDialog).toHaveCount(0)
@@ -844,6 +856,7 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
                 windowControl: true,
                 systemPermissions: true,
                 localSolo: false,
+                sshInteractiveAuth: true,
               },
             })
           case 'get_startup_info':
@@ -938,5 +951,329 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
     const wsBox = await wsDialog.boundingBox()
     expect(wsBox).not.toBeNull()
     expect(wsBox!.height).toBeLessThan(550)
+  })
+})
+
+/** Open the Desktop Solo SPA backed by a real `desktop/go` sidecar and expand Workers. */
+async function openDesktopSoloWorkersSidebar(
+  page: Page,
+  fixture: Awaited<ReturnType<typeof startDesktopSidecarFixture>>,
+): Promise<Locator> {
+  await fixture.attachPage(page)
+  await page.goto(fixture.frontendUrl)
+  const workersSection = sidebarSectionHeader(page, 'workers')
+  await expandSidebarSection(workersSection)
+  await expect(workersSection.getByTestId('worker-list')).toBeVisible()
+  await expect(workersSection.locator('[data-testid="worker-row"]:visible').first()).toBeVisible()
+  return workersSection
+}
+
+base.describe('SSH interactive authentication (Desktop Solo sidecar)', () => {
+  base.skip(!systemOpenSshSupportsInteractiveAuth(), 'Requires OpenSSH 8.5 or newer on the test host')
+
+  base('unlocks a passphrase-protected key on Test, adopts the parked session on Save & connect with 1 auth attempt, and reconnects silently', async ({ page }) => {
+    const passphrase = 'correct-horse-battery-staple'
+    const fixture = await startDesktopSidecarFixture({
+      ssh: {
+        passphrase,
+        identityAgentNone: true,
+      },
+    })
+    try {
+      const workersSection = await openDesktopSoloWorkersSidebar(page, fixture)
+
+      await page.locator('[data-testid="sidebar-connect-ssh"]:visible').first().click()
+      const dialog = page.getByTestId('ssh-host-dialog')
+      await expect(dialog).toBeVisible()
+      await dialog.getByTestId(`ssh-config-host-${fixture.alias}`).click()
+      await dialog.getByTestId('ssh-host-display-name-input').fill('Encrypted Key Box')
+
+      // First Test triggers TOFU host-key verification before auth.
+      await dialog.getByTestId('ssh-host-test-button').click()
+      const keyDialog = page.getByTestId('ssh-host-key-dialog')
+      await expect(keyDialog).toBeVisible()
+      await expect(keyDialog.getByTestId('ssh-host-key-fingerprint')).toHaveText(fixture.sshtestd.hostKeyFingerprint)
+      await keyDialog.getByTestId('ssh-host-key-trust').click()
+      await expect(keyDialog).toHaveCount(0)
+
+      // OpenSSH asks for the private key passphrase via SSH_ASKPASS -> SshAuthDialog opens.
+      // Standalone Test defaults key unlock persistence to Use once; switch to Until LeapMux quits
+      // so the subsequent disconnect/reconnect flow exercises silent session-vault reuse.
+      const authDialog = page.getByTestId('ssh-auth-dialog')
+      await expect(authDialog).toBeVisible()
+      await expect(authDialog.getByRole('heading', { name: 'Unlock SSH key' })).toBeVisible()
+      await expect(authDialog.getByRole('radio', { name: 'Use once' })).toHaveAttribute('aria-checked', 'true')
+      await authDialog.getByRole('radio', { name: 'Until LeapMux quits' }).click()
+      await expect(authDialog.getByRole('radio', { name: 'Until LeapMux quits' })).toHaveAttribute('aria-checked', 'true')
+      await authDialog.getByTestId('ssh-auth-secret-input').fill(passphrase)
+      await authDialog.getByTestId('ssh-auth-submit').click()
+      await expect(authDialog).toHaveCount(0)
+
+      // Test succeeds and holds a parked session ready for Save & connect adoption.
+      await expect(dialog.getByTestId('ssh-host-parked-ready')).toContainText('Test passed · Ready to connect')
+
+      // Save & connect adopts the parked session without prompting again (AuthAttempts === 1).
+      await dialog.getByTestId('ssh-host-save-connect').click()
+      await expect(dialog).toHaveCount(0)
+      await expect(page.getByTestId('ssh-auth-dialog')).toHaveCount(0)
+
+      const row = workersSection
+        .locator('[data-testid="worker-row"][data-ssh-host-id]:visible')
+        .filter({ hasText: 'Encrypted Key Box' })
+        .first()
+      const subtitle = row.locator('+ [data-testid="ssh-host-subtitle"]')
+      await expect(row).toBeVisible()
+      await expect(row.locator('[data-status="connected"]')).toBeVisible()
+      await expect(subtitle.getByTestId('ssh-host-stage')).toHaveText(fixture.alias)
+      expect(await fixture.sshtestd.getAuthAttempts()).toBe(1)
+
+      // Disconnect and reconnect via the context menu: unlocked session signer authenticates silently.
+      await openSshRowMenu(workersSection, 'Encrypted Key Box')
+      await page.getByTestId('worker-menu-disconnect-ssh').click()
+      await expect(row.locator('[data-status="disconnected"]')).toBeVisible()
+      await expect(subtitle.getByTestId('ssh-host-stage')).toHaveText('SSH disconnected')
+
+      await openSshRowMenu(workersSection, 'Encrypted Key Box')
+      await page.getByTestId('worker-menu-connect-ssh').click()
+      await expect(subtitle.getByTestId('ssh-host-stage')).toHaveText(fixture.alias)
+      await expect(page.getByTestId('ssh-auth-dialog')).toHaveCount(0)
+      expect(await fixture.sshtestd.getAuthAttempts()).toBe(2)
+    }
+    finally {
+      await fixture.stop()
+    }
+  })
+
+  base('adopts a parked Test session in edit mode via skipReconnect with 1 auth attempt', async ({ page }) => {
+    const passphrase = 'edit-adopt-passphrase'
+    const fixture = await startDesktopSidecarFixture({
+      ssh: {
+        passphrase,
+        identityAgentNone: true,
+      },
+    })
+    try {
+      const workersSection = await openDesktopSoloWorkersSidebar(page, fixture)
+
+      // Connect initial host (trust host key + unlock passphrase).
+      await page.locator('[data-testid="sidebar-connect-ssh"]:visible').first().click()
+      const createDialog = page.getByTestId('ssh-host-dialog')
+      await expect(createDialog).toBeVisible()
+      await createDialog.getByTestId(`ssh-config-host-${fixture.alias}`).click()
+      await createDialog.getByTestId('ssh-host-display-name-input').fill('Edit Adopt Box')
+      await createDialog.getByTestId('ssh-host-save-connect').click()
+
+      const keyDialog = page.getByTestId('ssh-host-key-dialog')
+      await expect(keyDialog).toBeVisible()
+      await keyDialog.getByTestId('ssh-host-key-trust').click()
+      await expect(keyDialog).toHaveCount(0)
+
+      const authDialog = page.getByTestId('ssh-auth-dialog')
+      await expect(authDialog).toBeVisible()
+      await authDialog.getByTestId('ssh-auth-secret-input').fill(passphrase)
+      await authDialog.getByTestId('ssh-auth-submit').click()
+      await expect(authDialog).toHaveCount(0)
+      await expect(createDialog).toHaveCount(0)
+
+      const row = workersSection
+        .locator('[data-testid="worker-row"][data-ssh-host-id]:visible')
+        .filter({ hasText: 'Edit Adopt Box' })
+        .first()
+      await expect(row.locator('[data-status="connected"]')).toBeVisible()
+
+      // Lock credentials and reset sshtestd auth counter before edit-mode Test -> Save & connect.
+      await fixture.lockSshCredentials()
+      await fixture.sshtestd.resetAuthAttempts()
+
+      await openSshRowMenu(workersSection, 'Edit Adopt Box')
+      await page.getByTestId('worker-menu-edit-ssh').click()
+      const editDialog = page.getByTestId('ssh-host-dialog')
+      await expect(editDialog).toBeVisible()
+
+      // Change a connection-affecting option and test it.
+      await editDialog.getByTestId('ssh-host-advanced-toggle').click()
+      await editDialog.getByTestId('ssh-host-remote-dir-input').fill('~/.local/share/leapmux/ssh-worker-edit')
+      await editDialog.getByTestId('ssh-host-test-button').click()
+
+      await expect(authDialog).toBeVisible()
+      await authDialog.getByTestId('ssh-auth-secret-input').fill(passphrase)
+      await authDialog.getByTestId('ssh-auth-submit').click()
+      await expect(authDialog).toHaveCount(0)
+
+      await expect(editDialog.getByTestId('ssh-host-parked-ready')).toContainText('Test passed · Ready to connect')
+
+      // Save & connect adopts the parked Test session via skipReconnect with exactly 1 SSH auth attempt.
+      await editDialog.getByTestId('ssh-host-save-connect').click()
+      await expect(editDialog).toHaveCount(0)
+      await expect(row.locator('[data-status="connected"]')).toBeVisible()
+      expect(await fixture.sshtestd.getAuthAttempts()).toBe(1)
+    }
+    finally {
+      await fixture.stop()
+    }
+  })
+
+  base('handles 2-step PAM keyboard-interactive with framed server notice, Save on Password, and no Save on OTP', async ({ page }) => {
+    const fixture = await startDesktopSidecarFixture({
+      ssh: {
+        disablePublicKey: true,
+        omitIdentityFile: true,
+        banner: 'Duo two-factor login for testuser',
+        kbdIntSteps: [
+          {
+            questions: ['Password: '],
+            echos: [false],
+            answers: ['pam-secret-123'],
+          },
+          {
+            questions: ['Verification code: '],
+            echos: [false],
+            answers: ['654321'],
+          },
+        ],
+      },
+    })
+    try {
+      const workersSection = await openDesktopSoloWorkersSidebar(page, fixture)
+
+      await page.locator('[data-testid="sidebar-connect-ssh"]:visible').first().click()
+      const dialog = page.getByTestId('ssh-host-dialog')
+      await expect(dialog).toBeVisible()
+      await dialog.getByTestId(`ssh-config-host-${fixture.alias}`).click()
+      await dialog.getByTestId('ssh-host-display-name-input').fill('PAM 2FA Box')
+      await dialog.getByTestId('ssh-host-save-connect').click()
+
+      const keyDialog = page.getByTestId('ssh-host-key-dialog')
+      await expect(keyDialog).toBeVisible()
+      await keyDialog.getByTestId('ssh-host-key-trust').click()
+      await expect(keyDialog).toHaveCount(0)
+
+      // Step 1: Password prompt shows framed server notice and Save options defaulting to Use once.
+      const authDialog = page.getByTestId('ssh-auth-dialog')
+      await expect(authDialog).toBeVisible()
+      await expect(authDialog.getByTestId('ssh-auth-remote-notice')).toContainText('Message from remote server')
+      await expect(authDialog.getByTestId('ssh-auth-remote-notice')).toContainText('Duo two-factor login for testuser')
+      await expect(authDialog.getByTestId('ssh-auth-persistence')).toBeVisible()
+      await expect(authDialog.getByRole('radio', { name: 'Use once' })).toHaveAttribute('aria-checked', 'true')
+      await authDialog.getByTestId('ssh-auth-secret-input').fill('pam-secret-123')
+      await authDialog.getByTestId('ssh-auth-submit').click()
+
+      // Step 2: Verification code (OTP) prompt MUST hide the Remember / Save control.
+      await expect(authDialog).toContainText('Verification code:')
+      await expect(authDialog.getByTestId('ssh-auth-persistence')).toHaveCount(0)
+      await authDialog.getByTestId('ssh-auth-secret-input').fill('654321')
+      await authDialog.getByTestId('ssh-auth-submit').click()
+      await expect(authDialog).toHaveCount(0)
+      await expect(dialog).toHaveCount(0)
+
+      const row = workersSection
+        .locator('[data-testid="worker-row"][data-ssh-host-id]:visible')
+        .filter({ hasText: 'PAM 2FA Box' })
+        .first()
+      await expect(row).toBeVisible()
+      await expect(row.locator('[data-status="connected"]')).toBeVisible()
+    }
+    finally {
+      await fixture.stop()
+    }
+  })
+
+  base('surfaces Sign-in required without stealing focus on unattended reconnect and reconnects on Sign in click', async ({ page }) => {
+    const passphrase = 'unattended-reconnect-pass'
+    const fixture = await startDesktopSidecarFixture({
+      ssh: {
+        passphrase,
+        identityAgentNone: true,
+      },
+    })
+    try {
+      const workersSection = await openDesktopSoloWorkersSidebar(page, fixture)
+
+      // Initial interactive connect.
+      await page.locator('[data-testid="sidebar-connect-ssh"]:visible').first().click()
+      const dialog = page.getByTestId('ssh-host-dialog')
+      await expect(dialog).toBeVisible()
+      await dialog.getByTestId(`ssh-config-host-${fixture.alias}`).click()
+      await dialog.getByTestId('ssh-host-display-name-input').fill('Auto Auth Box')
+      await dialog.getByTestId('ssh-host-save-connect').click()
+
+      const keyDialog = page.getByTestId('ssh-host-key-dialog')
+      await expect(keyDialog).toBeVisible()
+      await keyDialog.getByTestId('ssh-host-key-trust').click()
+      await expect(keyDialog).toHaveCount(0)
+
+      const authDialog = page.getByTestId('ssh-auth-dialog')
+      await expect(authDialog).toBeVisible()
+      await authDialog.getByTestId('ssh-auth-secret-input').fill(passphrase)
+      await authDialog.getByTestId('ssh-auth-submit').click()
+      await expect(authDialog).toHaveCount(0)
+      await expect(dialog).toHaveCount(0)
+
+      const row = workersSection
+        .locator('[data-testid="worker-row"][data-ssh-host-id]:visible')
+        .filter({ hasText: 'Auto Auth Box' })
+        .first()
+      const subtitle = row.locator('+ [data-testid="ssh-host-subtitle"]')
+      await expect(row.locator('[data-status="connected"]')).toBeVisible()
+      await expect(subtitle.getByTestId('ssh-host-stage')).toHaveText(fixture.alias)
+
+      // Wipe in-memory unlocked key and force the SSH bridge to drop so
+      // watchBridgeAndReconnect runs unattended without a Desktop grant.
+      await fixture.lockSshCredentials()
+      await fixture.sshtestd.disconnectAll()
+
+      await expect(subtitle.getByTestId('ssh-host-stage')).toHaveText('Sign-in required')
+      await expect(subtitle.getByTestId('ssh-sign-in')).toBeVisible()
+      await expect(page.getByTestId('ssh-auth-dialog')).toHaveCount(0)
+
+      // Explicit Sign in click mints a local grant, prompts once, and reconnects.
+      await subtitle.getByTestId('ssh-sign-in').click()
+      await expect(authDialog).toBeVisible()
+      await authDialog.getByTestId('ssh-auth-secret-input').fill(passphrase)
+      await authDialog.getByTestId('ssh-auth-submit').click()
+      await expect(authDialog).toHaveCount(0)
+
+      await expect(subtitle.getByTestId('ssh-host-stage')).toHaveText(fixture.alias)
+      await expect(subtitle.getByTestId('ssh-sign-in')).toHaveCount(0)
+      expect(await fixture.sshtestd.getAuthAttempts()).toBe(2)
+    }
+    finally {
+      await fixture.stop()
+    }
+  })
+
+  base('enforces per-host nonInteractiveOnly (BatchMode=yes) opt-out without opening SshAuthDialog', async ({ page }) => {
+    const fixture = await startDesktopSidecarFixture({
+      ssh: {
+        disablePublicKey: true,
+        omitIdentityFile: true,
+        password: 'batch-rejected-password',
+      },
+    })
+    try {
+      await openDesktopSoloWorkersSidebar(page, fixture)
+
+      await page.locator('[data-testid="sidebar-connect-ssh"]:visible').first().click()
+      const dialog = page.getByTestId('ssh-host-dialog')
+      await expect(dialog).toBeVisible()
+      await dialog.getByTestId(`ssh-config-host-${fixture.alias}`).click()
+      await dialog.getByTestId('ssh-host-display-name-input').fill('Batch Opt-Out Box')
+
+      await dialog.getByTestId('ssh-host-advanced-toggle').click()
+      await dialog.getByTestId('ssh-host-non-interactive').check()
+
+      // First Test triggers TOFU trust, then re-runs Test under strict BatchMode=yes.
+      await dialog.getByTestId('ssh-host-test-button').click()
+      const keyDialog = page.getByTestId('ssh-host-key-dialog')
+      await expect(keyDialog).toBeVisible()
+      await keyDialog.getByTestId('ssh-host-key-trust').click()
+      await expect(keyDialog).toHaveCount(0)
+
+      await expect(dialog.getByTestId('ssh-host-test-error')).toBeVisible()
+      await expect(page.getByTestId('ssh-auth-dialog')).toHaveCount(0)
+    }
+    finally {
+      await fixture.stop()
+    }
   })
 })

@@ -3,12 +3,15 @@ package sshworker
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +21,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/util/procutil"
 )
 
 func TestBuildSSHArgs(t *testing.T) {
@@ -27,7 +31,6 @@ func TestBuildSSHArgs(t *testing.T) {
 		r := &Runner{
 			SSHConfigPath:  "/tmp/test_cfg",
 			KnownHostsPath: "/tmp/my dir/known%hosts",
-			ControlDir:     t.TempDir(),
 		}
 		cfg := &leapmuxv1.SshHostConfig{
 			Target:          "user@10.0.0.5:2222",
@@ -40,15 +43,8 @@ func TestBuildSSHArgs(t *testing.T) {
 		assert.Contains(t, joined, "-o BatchMode=yes")
 		assert.NotContains(t, joined, "StrictHostKeyChecking=", "ModeExec must not override StrictHostKeyChecking from local SSH config")
 		assert.Contains(t, joined, "-o ForwardAgent=no")
-		if runtime.GOOS == "windows" {
-			assert.NotContains(t, joined, "-o ControlMaster=")
-			assert.NotContains(t, joined, "-o ControlPersist=")
-			assert.NotContains(t, joined, "-o ControlPath=")
-		} else {
-			assert.Contains(t, execArgs, "ControlMaster=auto")
-			assert.Contains(t, execArgs, "ControlPersist=60")
-			assert.Contains(t, joined, "-o ControlPath=")
-		}
+		assert.Contains(t, joined, "-o ControlMaster=no")
+		assert.Contains(t, joined, "-o ControlPath=none")
 		assert.Contains(t, joined, `-o UserKnownHostsFile="/tmp/my dir/known%%hosts"`)
 		assert.Contains(t, joined, "-l user")
 		assert.Contains(t, joined, "-p 2222")
@@ -67,7 +63,7 @@ func TestBuildSSHArgs(t *testing.T) {
 	})
 
 	t.Run("handles IPv6 bracket target cleanly", func(t *testing.T) {
-		r := &Runner{ControlDir: t.TempDir()}
+		r := &Runner{}
 		cfg := &leapmuxv1.SshHostConfig{Target: "[::1]:2222"}
 		args, err := r.BuildSSHArgs(cfg, ModeBridge, "")
 		require.NoError(t, err)
@@ -85,33 +81,9 @@ func TestBuildSSHArgs(t *testing.T) {
 		_, err = EscapeOpenSSHOptionPath("/tmp/bad\nnewline")
 		assert.Error(t, err)
 
-		r := &Runner{KnownHostsPath: `/tmp/bad"kh`, ControlDir: t.TempDir()}
+		r := &Runner{KnownHostsPath: `/tmp/bad"kh`}
 		_, err = r.BuildSSHArgs(&leapmuxv1.SshHostConfig{Target: "devbox"}, ModeExec, "")
 		assert.Error(t, err)
-	})
-
-	t.Run("quotes the exec control path and escapes its percent signs", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("Win32 OpenSSH cannot multiplex exec connections")
-		}
-		shortCtlDir, err := os.MkdirTemp("/tmp", "lmx-% ")
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = os.RemoveAll(shortCtlDir) })
-		require.NoError(t, os.Chmod(shortCtlDir, 0o700))
-
-		r2 := &Runner{ControlDir: shortCtlDir}
-		args, err := r2.BuildSSHArgs(&leapmuxv1.SshHostConfig{Target: "devbox"}, ModeExec, "")
-		require.NoError(t, err)
-		var foundCtl string
-		for _, a := range args {
-			if strings.HasPrefix(a, "ControlPath=") {
-				foundCtl = a
-			}
-		}
-		require.NotEmpty(t, foundCtl)
-		escapedDir := strings.ReplaceAll(shortCtlDir, "%", "%%")
-		assert.True(t, strings.HasPrefix(foundCtl, `ControlPath="`+escapedDir+string(filepath.Separator)))
-		assert.True(t, strings.HasSuffix(foundCtl, `"`))
 	})
 
 	t.Run("places ProbeHostKey safety options strictly before ExtraSshOptions", func(t *testing.T) {
@@ -140,7 +112,7 @@ func TestBuildSSHArgs(t *testing.T) {
 	})
 
 	t.Run("allows ExtraSshOptions to override default ServerAliveInterval and ServerAliveCountMax", func(t *testing.T) {
-		r := &Runner{ControlDir: t.TempDir()}
+		r := &Runner{}
 		cfg := &leapmuxv1.SshHostConfig{
 			Target:          "devbox",
 			ExtraSshOptions: []string{"ServerAliveInterval=30", "ServerAliveCountMax=5"},
@@ -174,23 +146,6 @@ func TestBuildSSHArgs(t *testing.T) {
 			}
 		}
 	})
-}
-
-func TestControlPathLength(t *testing.T) {
-	t.Parallel()
-	r := &Runner{}
-	longTarget := strings.Repeat("a", 200) + ".example.com"
-	cfgOff := &leapmuxv1.SshHostConfig{Target: longTarget, ForwardAgent: false}
-	cfgOn := &leapmuxv1.SshHostConfig{Target: longTarget, ForwardAgent: true}
-
-	pOff, err := r.ControlPath(cfgOff)
-	require.NoError(t, err)
-	pOn, err := r.ControlPath(cfgOn)
-	require.NoError(t, err)
-
-	assert.Less(t, len(pOff), 104)
-	assert.Less(t, len(pOn), 104)
-	assert.NotEqual(t, pOff, pOn, "ControlPath must vary when ForwardAgent flips")
 }
 
 func TestClassifyStderr(t *testing.T) {
@@ -232,8 +187,8 @@ func TestBuildSSHArgsConfineIdentityFileToSSHDir(t *testing.T) {
 	outsideKey := filepath.Join(home, "outside.key")
 	require.NoError(t, os.WriteFile(outsideKey, []byte("secret"), 0o600))
 
-	confined := &Runner{ControlDir: t.TempDir(), ConfineIdentityFileToSSHDir: true}
-	unconfined := &Runner{ControlDir: t.TempDir(), ConfineIdentityFileToSSHDir: false}
+	confined := &Runner{ConfineIdentityFileToSSHDir: true}
+	unconfined := &Runner{ConfineIdentityFileToSSHDir: false}
 
 	// Valid key inside ~/.ssh succeeds in all execution modes.
 	cfgInSSH := &leapmuxv1.SshHostConfig{Target: "devbox", IdentityFile: keyInSSH}
@@ -310,7 +265,7 @@ func TestRunnerMidFlightContextTimeoutAndCancel(t *testing.T) {
 
 	t.Run("Runner.Exec maps mid-flight DeadlineExceeded to TIMEOUT and propagates Canceled", func(t *testing.T) {
 		fakeSSH, ready := makeHangingSSH(t)
-		r := &Runner{SSHBinary: fakeSSH, ControlDir: t.TempDir()}
+		r := &Runner{SSHBinary: fakeSSH}
 
 		baseCtx, cancel := context.WithCancel(context.Background())
 		dlCtx := manualDeadlineContext{Context: baseCtx}
@@ -343,9 +298,8 @@ func TestRunnerMidFlightContextTimeoutAndCancel(t *testing.T) {
 	t.Run("Runner.ResolveSSHConfig maps mid-flight DeadlineExceeded to TIMEOUT and propagates Canceled", func(t *testing.T) {
 		fakeSSH, ready := makeHangingSSH(t)
 		r := &Runner{
-			SSHBinary:  fakeSSH,
-			ControlDir: t.TempDir(),
-			Env:        append(os.Environ(), "LEAPMUX_TEST_HANG_ON_G=1"),
+			SSHBinary: fakeSSH,
+			Env:       append(os.Environ(), "LEAPMUX_TEST_HANG_ON_G=1"),
 		}
 
 		baseCtx, cancel := context.WithCancel(context.Background())
@@ -377,7 +331,7 @@ func TestRunnerMidFlightContextTimeoutAndCancel(t *testing.T) {
 
 	t.Run("ProbeHostKey and CheckHostKey map mid-flight DeadlineExceeded to TIMEOUT and propagate Canceled", func(t *testing.T) {
 		fakeSSH, ready := makeHangingSSH(t)
-		r := &Runner{SSHBinary: fakeSSH, ControlDir: t.TempDir()}
+		r := &Runner{SSHBinary: fakeSSH}
 
 		// ProbeHostKey deadline.
 		baseCtx, cancel := context.WithCancel(context.Background())
@@ -435,77 +389,131 @@ func TestRunnerMidFlightContextTimeoutAndCancel(t *testing.T) {
 	})
 }
 
-func TestRunnerAndBridgeProcessKillGrandchildrenOnCancelAndClose(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix process-group grandchild isolation test")
+func init() {
+	switch os.Getenv("LEAPMUX_TEST_GRANDCHILD_SSH_ROLE") {
+	case "parent":
+		exe, err := os.Executable()
+		if err != nil {
+			os.Exit(2)
+		}
+		child := exec.Command(exe)
+		child.Env = append(os.Environ(), "LEAPMUX_TEST_GRANDCHILD_SSH_ROLE=grandchild")
+		child.Stderr = os.Stderr
+		if err := child.Start(); err != nil {
+			os.Exit(3)
+		}
+		if pidFile := os.Getenv("LEAPMUX_TEST_GRANDCHILD_PID_FILE"); pidFile != "" {
+			tmp := pidFile + ".tmp"
+			if err := os.WriteFile(tmp, []byte(strconv.Itoa(child.Process.Pid)+"\n"), 0o600); err == nil {
+				_ = os.Rename(tmp, pidFile)
+			}
+		}
+		_ = child.Wait()
+		os.Exit(0)
+	case "wait-stdin-detached-grandchild":
+		exe, err := os.Executable()
+		if err != nil {
+			os.Exit(2)
+		}
+		child := exec.Command(exe)
+		child.Env = append(os.Environ(), "LEAPMUX_TEST_GRANDCHILD_SSH_ROLE=grandchild")
+		// Leave child stdio detached from the bridge pipes so parent exit lets
+		// Wait() return immediately while the detached grandchild still runs.
+		if err := child.Start(); err != nil {
+			os.Exit(3)
+		}
+		if pidFile := os.Getenv("LEAPMUX_TEST_GRANDCHILD_PID_FILE"); pidFile != "" {
+			tmp := pidFile + ".tmp"
+			if err := os.WriteFile(tmp, []byte(strconv.Itoa(child.Process.Pid)+"\n"), 0o600); err == nil {
+				_ = os.Rename(tmp, pidFile)
+			}
+		}
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
+	case "grandchild":
+		select {}
 	}
+}
 
-	makeGrandchildSSH := func(t *testing.T) (string, string) {
+func waitTestGrandchild(t *testing.T, pidFile string) procutil.ProcessIdentity {
+	t.Helper()
+	var pid int
+	require.Eventually(t, func() bool {
+		raw, readErr := os.ReadFile(pidFile)
+		if readErr != nil {
+			return false
+		}
+		parsed, convErr := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if convErr != nil || parsed <= 0 {
+			return false
+		}
+		pid = parsed
+		return true
+	}, 10*time.Second, 5*time.Millisecond)
+	grandchild, ok := procutil.IdentifyProcess(pid)
+	require.True(t, ok, "grandchild PID %d must be identifiable before teardown", pid)
+	t.Cleanup(func() {
+		_, _ = grandchild.Kill()
+	})
+	return grandchild
+}
+
+func TestRunnerAndBridgeProcessKillGrandchildrenOnCancelAndClose(t *testing.T) {
+	testExe, err := os.Executable()
+	require.NoError(t, err)
+
+	makeGrandchildRunner := func(t *testing.T) (*Runner, string) {
 		t.Helper()
 		dir := t.TempDir()
 		pidFile := filepath.Join(dir, "grandchild.pid")
-		fakeSSH := filepath.Join(dir, "fake-ssh")
-		// Spawn a background grandchild inheriting stderr, record its PID, and block.
-		script := fmt.Sprintf("#!/bin/sh\n"+
-			"sleep 60 &\n"+
-			"GPID=$!\n"+
-			"echo \"$GPID\" > %s\n"+
-			"wait\n",
-			shellquote.POSIX.Arg(pidFile),
-		)
-		testutil.WriteExecutable(t, fakeSSH, script)
-		t.Cleanup(func() {
-			if raw, err := os.ReadFile(pidFile); err == nil {
-				if pid, convErr := strconv.Atoi(strings.TrimSpace(string(raw))); convErr == nil && pid > 0 {
-					if p, findErr := os.FindProcess(pid); findErr == nil {
-						_ = p.Kill()
-					}
-				}
-			}
-		})
-		return fakeSSH, pidFile
-	}
-
-	waitPID := func(t *testing.T, pidFile string) {
-		t.Helper()
-		require.Eventually(t, func() bool {
-			raw, err := os.ReadFile(pidFile)
-			return err == nil && strings.TrimSpace(string(raw)) != ""
-		}, 10*time.Second, 5*time.Millisecond)
+		r := &Runner{
+			SSHBinary: testExe,
+			Env: append(os.Environ(),
+				"LEAPMUX_TEST_GRANDCHILD_SSH_ROLE=parent",
+				"LEAPMUX_TEST_GRANDCHILD_PID_FILE="+pidFile,
+			),
+		}
+		return r, pidFile
 	}
 
 	cfg := &leapmuxv1.SshHostConfig{Target: "devbox"}
 
 	t.Run("Runner.Exec terminates grandchild holding stderr on ctx cancel", func(t *testing.T) {
-		fakeSSH, pidFile := makeGrandchildSSH(t)
-		r := &Runner{SSHBinary: fakeSSH, ControlDir: t.TempDir()}
+		r, pidFile := makeGrandchildRunner(t)
 
 		testCtx := testutil.DeadlineContext(t)
 		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 		done := make(chan error, 1)
 		go func() {
-			_, _, err := r.Exec(ctx, cfg, "noop", nil)
-			done <- err
+			_, _, execErr := r.Exec(ctx, cfg, "noop", nil)
+			done <- execErr
 		}()
-		waitPID(t, pidFile)
+		grandchild := waitTestGrandchild(t, pidFile)
 		cancel()
 
 		select {
-		case err := <-done:
-			require.Error(t, err)
+		case execErr := <-done:
+			require.Error(t, execErr)
+			assert.NotErrorIs(t, execErr, exec.ErrWaitDelay)
 		case <-testCtx.Done():
 			t.Fatal("Runner.Exec hung waiting on grandchild holding stderr pipe open")
 		}
+		assert.Eventually(t, func() bool { return !grandchild.Runs() }, 10*time.Second, 10*time.Millisecond,
+			"grandchild PID %d must exit when Runner.Exec is canceled", grandchild.PID)
 	})
 
 	t.Run("BridgeProcess.Close terminates grandchild holding stderr so Wait returns promptly", func(t *testing.T) {
-		fakeSSH, pidFile := makeGrandchildSSH(t)
-		r := &Runner{SSHBinary: fakeSSH, ControlDir: t.TempDir()}
+		r, pidFile := makeGrandchildRunner(t)
 
 		testCtx := testutil.DeadlineContext(t)
-		bp, err := r.StartBridge(context.Background(), cfg, "noop")
-		require.NoError(t, err)
-		waitPID(t, pidFile)
+		bp, startErr := r.StartBridge(context.Background(), cfg, "noop")
+		require.NoError(t, startErr)
+		t.Cleanup(func() {
+			_ = bp.Close()
+			_ = bp.Wait()
+		})
+		grandchild := waitTestGrandchild(t, pidFile)
 
 		waitDone := make(chan error, 1)
 		go func() {
@@ -514,11 +522,14 @@ func TestRunnerAndBridgeProcessKillGrandchildrenOnCancelAndClose(t *testing.T) {
 		require.NoError(t, bp.Close())
 
 		select {
-		case err := <-waitDone:
-			require.Error(t, err)
+		case waitErr := <-waitDone:
+			require.Error(t, waitErr)
+			assert.NotErrorIs(t, waitErr, exec.ErrWaitDelay)
 		case <-testCtx.Done():
 			t.Fatal("BridgeProcess.Wait hung waiting on grandchild holding stderr pipe open")
 		}
+		assert.Eventually(t, func() bool { return !grandchild.Runs() }, 10*time.Second, 10*time.Millisecond,
+			"grandchild PID %d must exit when BridgeProcess.Close runs", grandchild.PID)
 	})
 }
 
@@ -544,4 +555,351 @@ func TestRunnerCmdEnvForcesEnglishMessagesAndPreservesCType(t *testing.T) {
 	assert.Equal(t, "fr_FR.UTF-8", envMap["LC_CTYPE"], "UTF-8 LC_CTYPE from LC_ALL must be preserved")
 	assert.Equal(t, "C", envMap["LC_MESSAGES"])
 	assert.Equal(t, "C", envMap["LANGUAGE"])
+}
+
+func TestRunnerCmdEnvStrictBatchMode(t *testing.T) {
+	t.Parallel()
+
+	r := &Runner{
+		Env: []string{
+			"PATH=/usr/bin",
+			"SSH_ASKPASS=/evil/askpass",
+			"SSH_ASKPASS_PROMPT=confirm",
+			"SSH_ASKPASS_REQUIRE=force",
+			"DISPLAY=:0",
+			"LEAPMUX_SSH_ASKPASS_HELPER=1",
+			"LEAPMUX_SSH_ASKPASS_TOKEN=tok",
+			"LEAPMUX_SSH_ASKPASS_ENDPOINT=/tmp/sock",
+		},
+	}
+	env := r.cmdEnv()
+	envMap := make(map[string]string, len(env))
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			envMap[k] = v
+		}
+	}
+	for _, forbidden := range []string{
+		"SSH_ASKPASS",
+		"SSH_ASKPASS_PROMPT",
+		"DISPLAY",
+		"LEAPMUX_SSH_ASKPASS_HELPER",
+		"LEAPMUX_SSH_ASKPASS_TOKEN",
+		"LEAPMUX_SSH_ASKPASS_ENDPOINT",
+	} {
+		_, present := envMap[forbidden]
+		assert.False(t, present, "%s must be stripped in strict batch mode", forbidden)
+	}
+	assert.Equal(t, "never", envMap["SSH_ASKPASS_REQUIRE"])
+}
+
+func TestBridgeProcessCloseAfterWaitNoSignal(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Wait closes ProcessOwner immediately before Close", func(t *testing.T) {
+		t.Parallel()
+
+		testExe, err := os.Executable()
+		require.NoError(t, err)
+		pidFile := filepath.Join(t.TempDir(), "grandchild.pid")
+
+		r := &Runner{
+			SSHBinary: testExe,
+			Env: append(os.Environ(),
+				"LEAPMUX_TEST_GRANDCHILD_SSH_ROLE=wait-stdin-detached-grandchild",
+				"LEAPMUX_TEST_GRANDCHILD_PID_FILE="+pidFile,
+			),
+		}
+		bp, err := r.StartBridge(context.Background(), &leapmuxv1.SshHostConfig{Target: "devbox"}, "noop")
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_ = bp.Close()
+			_ = bp.Wait()
+		})
+		require.NotNil(t, bp.owner)
+
+		var ownerCloses atomic.Int32
+		bp.onOwnerClose = func() {
+			ownerCloses.Add(1)
+		}
+
+		grandchild := waitTestGrandchild(t, pidFile)
+		assert.Equal(t, int32(0), ownerCloses.Load())
+		require.Eventually(t, func() bool {
+			ids, obsErr := bp.owner.ObserveTree(t.Context())
+			return obsErr == nil && slices.Contains(ids, grandchild)
+		}, 10*time.Second, 10*time.Millisecond, "ProcessOwner must remain open and track children before Wait")
+
+		require.NoError(t, bp.Stdin.Close())
+		require.NoError(t, bp.Wait())
+
+		// Wait() must close ProcessOwner immediately without waiting for Close().
+		assert.Equal(t, int32(1), ownerCloses.Load(), "Wait must close ProcessOwner immediately")
+		idsAfterWait, obsErr := bp.owner.ObserveTree(t.Context())
+		require.NoError(t, obsErr)
+		assert.Empty(t, idsAfterWait, "ProcessOwner must be closed immediately after Wait")
+		assert.Eventually(t, func() bool { return !grandchild.Runs() }, 10*time.Second, 10*time.Millisecond,
+			"Wait must terminate surviving children via owner.Close before Close runs")
+
+		// Start an unrelated live process and verify Close() after Wait()
+		// returns nil without signaling it or closing ProcessOwner again.
+		decoy := exec.CommandContext(t.Context(), testExe)
+		decoy.Env = append(os.Environ(), "LEAPMUX_TEST_GRANDCHILD_SSH_ROLE=grandchild")
+		require.NoError(t, decoy.Start())
+		decoyExited := make(chan struct{})
+		var decoyWaitErr error
+		go func() {
+			decoyWaitErr = decoy.Wait()
+			close(decoyExited)
+		}()
+		var decoyID procutil.ProcessIdentity
+		t.Cleanup(func() {
+			if !decoyID.IsZero() {
+				_, _ = decoyID.Kill()
+			} else if decoy.Process != nil {
+				_ = decoy.Process.Kill()
+			}
+			<-decoyExited
+		})
+		var identified bool
+		decoyID, identified = procutil.IdentifyProcess(decoy.Process.Pid)
+		require.True(t, identified)
+
+		bp.Cmd.Process = decoy.Process
+		require.NoError(t, bp.Close())
+		require.NoError(t, bp.Close())
+		assert.Equal(t, int32(1), ownerCloses.Load(), "Close after Wait must not close ProcessOwner again")
+		select {
+		case <-decoyExited:
+			t.Fatalf("Close() after Wait() killed unrelated process: %v", decoyWaitErr)
+		default:
+			assert.True(t, decoyID.Runs(), "unrelated process must stay alive after Close() following Wait()")
+		}
+	})
+
+	t.Run("Unix Setsid PID reuse does not signal unrelated process", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Unix Setsid PID-reuse reproduction")
+		}
+		t.Parallel()
+
+		dir := t.TempDir()
+		shortSSH := filepath.Join(dir, "short-ssh")
+		testutil.WriteExecutable(t, shortSSH, "#!/bin/sh\nexit 0\n")
+
+		r := &Runner{SSHBinary: shortSSH}
+		bp, err := r.StartBridge(context.Background(), &leapmuxv1.SshHostConfig{Target: "devbox"}, "noop")
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_ = bp.Close()
+			_ = bp.Wait()
+		})
+		require.NotNil(t, bp.owner)
+		var ownerCloses atomic.Int32
+		bp.onOwnerClose = func() {
+			ownerCloses.Add(1)
+		}
+		require.NoError(t, bp.Wait())
+		assert.Equal(t, int32(1), ownerCloses.Load(), "Wait must close ProcessOwner immediately")
+		idsAfterWait, obsErr := bp.owner.ObserveTree(t.Context())
+		require.NoError(t, obsErr)
+		assert.Empty(t, idsAfterWait)
+
+		// Start an unrelated process in its own session (simulating PID reuse after Wait).
+		decoy := exec.CommandContext(t.Context(), "/bin/sh", "-c", "sleep 30")
+		configureSSHCommand(decoy)
+		require.NoError(t, decoy.Start())
+		decoyExited := make(chan struct{})
+		var decoyWaitErr error
+		go func() {
+			decoyWaitErr = decoy.Wait()
+			close(decoyExited)
+		}()
+		t.Cleanup(func() {
+			if decoy.Process != nil {
+				_ = decoy.Process.Kill()
+			}
+			<-decoyExited
+		})
+
+		// Point bp.Cmd.Process at the decoy to simulate the OS reassigning the reaped PID.
+		bp.Cmd.Process = decoy.Process
+		require.NoError(t, bp.Close())
+		assert.Equal(t, int32(1), ownerCloses.Load(), "Close after Wait must not close ProcessOwner again")
+
+		// Decoy must still be alive: Close() after Wait() must never signal a reaped PID.
+		select {
+		case <-decoyExited:
+			t.Fatalf("Close() after Wait() killed unrelated process (simulated PID reuse): %v", decoyWaitErr)
+		case <-time.After(150 * time.Millisecond):
+			// Still alive as expected; cleanup kills and reaps it.
+		}
+	})
+}
+
+func TestResolveSSHConfigFullRepeatedIdentityFiles(t *testing.T) {
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("system ssh binary not available")
+	}
+	t.Parallel()
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config")
+	kh1 := filepath.Join(dir, "kh1")
+	kh2 := filepath.Join(dir, "kh2")
+	gkh := filepath.Join(dir, "global_kh")
+	require.NoError(t, os.WriteFile(cfgPath, []byte(
+		"Host multibox\n"+
+			"  HostName 10.0.0.42\n"+
+			"  User alice\n"+
+			"  IdentityFile ~/.ssh/id_first\n"+
+			"  IdentityFile ~/.ssh/id_second\n"+
+			"  CertificateFile ~/.ssh/id_first-cert.pub\n"+
+			"  CertificateFile ~/.ssh/id_second-cert.pub\n"+
+			"  UserKnownHostsFile "+kh1+" "+kh2+"\n"+
+			"  GlobalKnownHostsFile "+gkh+"\n",
+	), 0o600))
+
+	r := &Runner{SSHConfigPath: cfgPath}
+	cfg := &leapmuxv1.SshHostConfig{Target: "multibox"}
+	full, err := r.ResolveSSHConfigFull(t.Context(), cfg)
+	require.NoError(t, err)
+	assert.Equal(t, "10.0.0.42", full.Values["hostname"])
+	assert.Equal(t, "~/.ssh/id_first", full.Values["identityfile"])
+	assert.Equal(t, []string{"~/.ssh/id_first", "~/.ssh/id_second"}, full.Multi["identityfile"])
+	assert.Equal(t, []string{"~/.ssh/id_first-cert.pub", "~/.ssh/id_second-cert.pub"}, full.Multi["certificatefile"])
+
+	khPaths := ResolveKnownHostsPathsFromResolved(r, cfg, full.Values)
+	assert.Equal(t, []string{kh1, kh2, gkh}, khPaths)
+}
+
+func TestResolveSSHBinaryPrefersWindowsSystem32OpenSSH(t *testing.T) {
+	t.Parallel()
+
+	fakeFileInfo := func(t *testing.T) os.FileInfo {
+		t.Helper()
+		f := filepath.Join(t.TempDir(), "ssh.exe")
+		require.NoError(t, os.WriteFile(f, []byte("exe"), 0o600))
+		info, err := os.Stat(f)
+		require.NoError(t, err)
+		return info
+	}(t)
+
+	got := resolveSSHBinaryWith(
+		"windows",
+		func(k string) string {
+			if k == "SystemRoot" {
+				return `C:\Windows`
+			}
+			return ""
+		},
+		func(p string) (os.FileInfo, error) {
+			if p == `C:\Windows\System32\OpenSSH\ssh.exe` {
+				return fakeFileInfo, nil
+			}
+			return nil, os.ErrNotExist
+		},
+		func(string) (string, error) {
+			return `C:\Program Files\Git\usr\bin\ssh.exe`, nil
+		},
+	)
+	assert.Equal(t, `C:\Windows\System32\OpenSSH\ssh.exe`, got)
+
+	// Falls back to PATH when System32 OpenSSH is absent.
+	fallback := resolveSSHBinaryWith(
+		"windows",
+		func(string) string { return `C:\Windows` },
+		func(string) (os.FileInfo, error) { return nil, os.ErrNotExist },
+		func(string) (string, error) { return `C:\Program Files\Git\usr\bin\ssh.exe`, nil },
+	)
+	assert.Equal(t, `C:\Program Files\Git\usr\bin\ssh.exe`, fallback)
+}
+
+func TestParseOpenSSHVersion(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		banner  string
+		wantMaj int
+		wantMin int
+		wantOK  bool
+		wantSup bool
+	}{
+		{"OpenSSH_8.4p1, LibreSSL 3.3.6", 8, 4, true, false},
+		{"OpenSSH_8.5p1 Ubuntu-4", 8, 5, true, true},
+		{"OpenSSH_9.9p1, LibreSSL 3.3.6", 9, 9, true, true},
+		{"OpenSSH_10.5p1, LibreSSL 3.3.6", 10, 5, true, true},
+		{"OpenSSH_for_Windows_9.5p1, LibreSSL 3.8.2", 9, 5, true, true},
+		{"", 0, 0, false, false},
+		{"garbage", 0, 0, false, false},
+	}
+	for _, tc := range cases {
+		maj, minVal, ok := ParseOpenSSHVersion(tc.banner)
+		assert.Equal(t, tc.wantOK, ok, tc.banner)
+		assert.Equal(t, tc.wantMaj, maj, tc.banner)
+		assert.Equal(t, tc.wantMin, minVal, tc.banner)
+		assert.Equal(t, tc.wantSup, SupportsInteractiveAuth(tc.banner), tc.banner)
+	}
+}
+
+func TestStartSessionInteractiveFlags(t *testing.T) {
+	t.Parallel()
+
+	r := &Runner{SSHConfigPath: "/tmp/ssh_cfg"}
+	cfg := &leapmuxv1.SshHostConfig{Target: "prod-box", ForwardAgent: true}
+
+	// 1. StrictHostKeyCheckingYes=true (when ssh -G resolved ask/unset):
+	// omits BatchMode=yes, emits StrictHostKeyChecking=yes, AddKeysToAgent=no,
+	// UpdateHostKeys=no, IdentityAgent, ForwardAgentValue, ControlMaster=no/ControlPath=none.
+	argsStrict, err := r.BuildSSHArgsWithConfig(cfg, ModeBridge, "", &AttemptExecConfig{
+		Interactive:              true,
+		StrictHostKeyCheckingYes: true,
+		AddKeysToAgentNo:         true,
+		UpdateHostKeysNo:         true,
+		IdentityAgentPath:        "/tmp/lmx-ag/proxy.sock",
+		SSHAuthSock:              "/tmp/lmx-ag/proxy.sock",
+		ForwardAgentValue:        `"/tmp/upstream.sock"`,
+	})
+	require.NoError(t, err)
+	joinedStrict := strings.Join(argsStrict, " ")
+	assert.NotContains(t, joinedStrict, "BatchMode=yes")
+	assert.Contains(t, joinedStrict, "-o StrictHostKeyChecking=yes")
+	assert.Contains(t, joinedStrict, "-o AddKeysToAgent=no")
+	assert.Contains(t, joinedStrict, "-o UpdateHostKeys=no")
+	assert.Contains(t, joinedStrict, `-o IdentityAgent="/tmp/lmx-ag/proxy.sock"`)
+	assert.Contains(t, joinedStrict, `-o ForwardAgent="/tmp/upstream.sock"`)
+	assert.Contains(t, joinedStrict, "-o ControlMaster=no")
+	assert.Contains(t, joinedStrict, "-o ControlPath=none")
+
+	// 2. StrictHostKeyCheckingYes=false (preserves explicit accept-new/no/off from ssh_config):
+	argsRelaxed, err := r.BuildSSHArgsWithConfig(cfg, ModeBridge, "", &AttemptExecConfig{
+		Interactive:              true,
+		StrictHostKeyCheckingYes: false,
+		AddKeysToAgentNo:         true,
+		UpdateHostKeysNo:         true,
+		ForwardAgentValue:        "no",
+	})
+	require.NoError(t, err)
+	joinedRelaxed := strings.Join(argsRelaxed, " ")
+	assert.NotContains(t, joinedRelaxed, "StrictHostKeyChecking=yes")
+	assert.Contains(t, joinedRelaxed, "-o AddKeysToAgent=no")
+	assert.Contains(t, joinedRelaxed, "-o UpdateHostKeys=no")
+	assert.NotContains(t, joinedRelaxed, "IdentityAgent=")
+	assert.Contains(t, joinedRelaxed, "-o ForwardAgent=no")
+
+	// 3. Verify SSH_AUTH_SOCK and AskpassEnv populate cmd.Env cleanly.
+	overrides, interactive := execEnvOverrides(&AttemptExecConfig{
+		Interactive: true,
+		SSHAuthSock: "/tmp/login-shell.sock",
+		AskpassEnv: map[string]string{
+			"SSH_ASKPASS":         "/usr/local/bin/leapmux",
+			"SSH_ASKPASS_REQUIRE": "force",
+		},
+	})
+	assert.True(t, interactive)
+	env := r.cmdEnvWith(overrides, interactive)
+	assert.Contains(t, env, "SSH_AUTH_SOCK=/tmp/login-shell.sock")
+	assert.Contains(t, env, "SSH_ASKPASS=/usr/local/bin/leapmux")
+	assert.Contains(t, env, "SSH_ASKPASS_REQUIRE=force")
+	assert.NotContains(t, env, "SSH_ASKPASS_REQUIRE=never")
 }

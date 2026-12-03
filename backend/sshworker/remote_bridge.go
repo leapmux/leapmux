@@ -2,6 +2,7 @@ package sshworker
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -99,15 +100,40 @@ type BootstrapEnvelope struct {
 	EphemeralRunID         string              `json:"ephemeral_run_id,omitempty"`
 	StopWorker             bool                `json:"stop_worker,omitempty"`
 	ResetStaleRegistration bool                `json:"reset_stale_registration,omitempty"`
+	AwaitRegistrationAck   bool                `json:"await_registration_ack,omitempty"`
+	AwaitRegistrationRetry bool                `json:"await_registration_retry,omitempty"`
 }
 
 // BridgeStartupMeta is the JSON object appended after MuxSentinel before
 // binary mux framing begins.
 type BridgeStartupMeta struct {
-	Protocol     int    `json:"protocol"`
-	Version      string `json:"version"`
-	HubKey       string `json:"hub_key"`
-	BridgeSocket string `json:"bridge_socket"`
+	Protocol      int    `json:"protocol"`
+	Version       string `json:"version"`
+	HubKey        string `json:"hub_key"`
+	BridgeSocket  string `json:"bridge_socket"`
+	InBandControl bool   `json:"in_band_control,omitempty"`
+}
+
+const (
+	// BridgeCmdProceed directs `_ssh-bridge` to launch or wake the remote
+	// Worker after the local Supervisor has verified the registered WorkerID.
+	BridgeCmdProceed = "proceed"
+	// BridgeCmdRetryRegister directs `_ssh-bridge` to re-run remote
+	// registration in-band using a fresh RegistrationKey (and optional stale
+	// state reset) on the same authenticated SSH session.
+	BridgeCmdRetryRegister = "retry_register"
+
+	defaultInBandControlTimeout = 30 * time.Second
+)
+
+// BridgeControlCommand is a JSON directive sent from the local Supervisor to
+// `_ssh-bridge` on mux FrameControl StreamID 0 in bridge mode or as a
+// newline-terminated JSON line on stdin in direct mode.
+type BridgeControlCommand struct {
+	Command                string `json:"command"`
+	RegistrationKey        string `json:"registration_key,omitempty"`
+	ResetStaleRegistration bool   `json:"reset_stale_registration,omitempty"`
+	Seq                    uint64 `json:"seq,omitempty"`
 }
 
 // BridgeControlEvent is a JSON payload carried on mux FrameControl (StreamID 0)
@@ -120,6 +146,8 @@ type BridgeControlEvent struct {
 	Reason                BridgeExitReason `json:"reason,omitempty"`
 	ErrorCode             BridgeErrorCode  `json:"error_code,omitempty"`
 	Message               string           `json:"message,omitempty"`
+	AwaitingRetry         bool             `json:"awaiting_retry,omitempty"`
+	Seq                   uint64           `json:"seq,omitempty"`
 }
 
 // BridgeSingleShotReply is the single JSON stdout line emitted by `_ssh-bridge`
@@ -132,6 +160,8 @@ type BridgeSingleShotReply struct {
 	Stopped               bool            `json:"stopped,omitempty"`
 	ErrorCode             BridgeErrorCode `json:"error_code,omitempty"`
 	Message               string          `json:"message,omitempty"`
+	AwaitingAck           bool            `json:"awaiting_ack,omitempty"`
+	AwaitingRetry         bool            `json:"awaiting_retry,omitempty"`
 }
 
 func classifyBridgeError(err error, fallback BridgeErrorCode) BridgeErrorCode {
@@ -172,6 +202,17 @@ type RemoteBridgeOptions struct {
 	// LivenessPollInterval overrides the polling cadence used when watching an
 	// already-running remote Worker's runtime.lock (defaults to 1s).
 	LivenessPollInterval time.Duration
+
+	// InBandControlTimeout caps how long `_ssh-bridge` holds open awaiting a
+	// follow-up proceed or retry_register command (defaults to 30s).
+	InBandControlTimeout time.Duration
+}
+
+func (o RemoteBridgeOptions) inBandControlTimeout() time.Duration {
+	if o.InBandControlTimeout > 0 {
+		return o.InBandControlTimeout
+	}
+	return defaultInBandControlTimeout
 }
 
 // BridgeSocketPath computes and validates the short 0700 runtime directory and
@@ -298,7 +339,10 @@ func RunRemoteBridge(ctx context.Context, stdin io.Reader, stdout io.Writer, opt
 		env.TransportMode = BridgeTransportBridge
 	}
 	if env.EncryptionMode == "" {
-		env.EncryptionMode = "post-quantum"
+		env.EncryptionMode = DefaultEncryptionMode
+	}
+	if env.Ephemeral && !env.StopWorker && env.TransportMode == BridgeTransportDirect {
+		return writeSingleShotIfNeeded(env, stdout, errors.New("ephemeral mode is not supported with direct transport"))
 	}
 
 	dataDir, err := RemoteDataDirPath(env)
@@ -358,7 +402,7 @@ func RunRemoteBridge(ctx context.Context, stdin io.Reader, stdout io.Writer, opt
 	case BridgeTransportBridge:
 		return runBridgeMode(ctx, br, stdinCloser, stdinNonPollableFile, stdout, env, canonicalDir, paths, opts, registerFn)
 	case BridgeTransportDirect:
-		return runDirectMode(ctx, stdout, env, canonicalDir, paths, opts, registerFn)
+		return runDirectMode(ctx, br, stdout, env, canonicalDir, paths, opts, registerFn)
 	}
 	return fmt.Errorf("unsupported transport_mode %q", env.TransportMode)
 }
@@ -395,6 +439,7 @@ func writeSingleShotJSON(w io.Writer, reply BridgeSingleShotReply) error {
 
 func runDirectMode(
 	ctx context.Context,
+	br *bufio.Reader,
 	stdout io.Writer,
 	env BootstrapEnvelope,
 	dataDir string,
@@ -408,14 +453,107 @@ func runDirectMode(
 		return err
 	}
 
-	state, reusedState, unusedKey, err := ensureRemoteRegistration(ctx, env, dataDir, paths, env.DirectHubURL, opts, registerFn)
-	if err != nil {
-		_ = writeSingleShotJSON(stdout, BridgeSingleShotReply{
-			OK:        false,
-			ErrorCode: classifyBridgeError(err, BridgeErrorRegistrationFailed),
-			Message:   err.Error(),
+	var (
+		cmdOnce sync.Once
+		cmdCh   chan BridgeControlCommand
+	)
+	waitDirectCmd := func() (BridgeControlCommand, bool) {
+		cmdOnce.Do(func() {
+			cmdCh = make(chan BridgeControlCommand, 4)
+			go func() {
+				defer close(cmdCh)
+				for {
+					raw, readErr := br.ReadBytes('\n')
+					trimmed := strings.TrimSpace(string(raw))
+					if trimmed != "" {
+						var cmd BridgeControlCommand
+						if json.Unmarshal([]byte(trimmed), &cmd) == nil && cmd.Command != "" {
+							cmdCh <- cmd
+						}
+					}
+					if readErr != nil {
+						return
+					}
+				}
+			}()
 		})
-		return err
+		timer := time.NewTimer(opts.inBandControlTimeout())
+		defer timer.Stop()
+		select {
+		case cmd, ok := <-cmdCh:
+			return cmd, ok
+		case <-timer.C:
+			return BridgeControlCommand{}, false
+		case <-ctx.Done():
+			return BridgeControlCommand{}, false
+		}
+	}
+
+	var (
+		state       *workerconfig.State
+		reusedState bool
+		unusedKey   bool
+		err         error
+	)
+	for {
+		state, reusedState, unusedKey, err = ensureRemoteRegistration(ctx, env, dataDir, paths, env.DirectHubURL, opts, registerFn)
+		if err != nil {
+			if env.AwaitRegistrationRetry && errors.Is(err, ErrRegistrationRequired) {
+				_ = writeSingleShotJSON(stdout, BridgeSingleShotReply{
+					OK:            false,
+					ErrorCode:     BridgeErrorRegistrationRequired,
+					Message:       err.Error(),
+					AwaitingRetry: true,
+				})
+				cmd, ok := waitDirectCmd()
+				if !ok || cmd.Command != BridgeCmdRetryRegister {
+					return err
+				}
+				env.RegistrationKey = cmd.RegistrationKey
+				env.ResetStaleRegistration = cmd.ResetStaleRegistration
+				env.AwaitRegistrationRetry = false
+				continue
+			}
+			_ = writeSingleShotJSON(stdout, BridgeSingleShotReply{
+				OK:        false,
+				ErrorCode: classifyBridgeError(err, BridgeErrorRegistrationFailed),
+				Message:   err.Error(),
+			})
+			return err
+		}
+
+		if env.AwaitRegistrationAck {
+			if writeErr := writeSingleShotJSON(stdout, BridgeSingleShotReply{
+				OK:                    true,
+				WorkerID:              state.WorkerID,
+				ReusedState:           reusedState,
+				UnusedRegistrationKey: unusedKey,
+				AwaitingAck:           true,
+			}); writeErr != nil {
+				return writeErr
+			}
+			cmd, ok := waitDirectCmd()
+			if !ok {
+				return errors.New("timed out or closed while awaiting direct registration acknowledgement")
+			}
+			if cmd.Command == BridgeCmdRetryRegister {
+				env.RegistrationKey = cmd.RegistrationKey
+				env.ResetStaleRegistration = cmd.ResetStaleRegistration
+				env.AwaitRegistrationAck = false
+				env.AwaitRegistrationRetry = false
+				continue
+			}
+			if cmd.Command != BridgeCmdProceed {
+				ackErr := fmt.Errorf("unexpected direct bridge control command %q", cmd.Command)
+				_ = writeSingleShotJSON(stdout, BridgeSingleShotReply{
+					OK:        false,
+					ErrorCode: BridgeErrorInvalidRequest,
+					Message:   ackErr.Error(),
+				})
+				return ackErr
+			}
+		}
+		break
 	}
 
 	if err := wakeOrSpawnDetachedWorker(ctx, env, dataDir, paths, opts); err != nil {
@@ -460,10 +598,11 @@ func runBridgeMode(
 
 	// Emit startup sentinel line before entering binary mux framing on stdout.
 	meta := BridgeStartupMeta{
-		Protocol:     int(mux.ProtocolVersion),
-		Version:      version.Value,
-		HubKey:       env.HubKey,
-		BridgeSocket: socketPath,
+		Protocol:      int(mux.ProtocolVersion),
+		Version:       version.Value,
+		HubKey:        env.HubKey,
+		BridgeSocket:  socketPath,
+		InBandControl: true,
 	}
 	metaJSON, err := json.Marshal(meta)
 	if err != nil {
@@ -480,11 +619,22 @@ func runBridgeMode(
 	if stdinNonPollableFile {
 		muxCloser = nil
 	}
+	cmdCh := make(chan BridgeControlCommand, 8)
 	sess := mux.New(stdin, stdout, mux.Config{
 		IsServer:          true,
 		Closer:            muxCloser,
 		KeepaliveInterval: opts.KeepaliveInterval,
 		KeepaliveTimeout:  opts.KeepaliveTimeout,
+		OnControl: func(payload []byte) {
+			var cmd BridgeControlCommand
+			if json.Unmarshal(payload, &cmd) != nil || cmd.Command == "" {
+				return
+			}
+			select {
+			case cmdCh <- cmd:
+			default:
+			}
+		},
 	})
 	defer func() {
 		_ = sess.Close()
@@ -537,30 +687,102 @@ func runBridgeMode(
 		}
 	}
 
-	targetHubURL := "unix:" + socketPath
-	state, reusedState, unusedKey, err := ensureRemoteRegistration(muxCtx, env, dataDir, paths, targetHubURL, opts, registerFn)
-	if err != nil {
-		sendEvent(BridgeControlEvent{
-			Event:     BridgeEventError,
-			ErrorCode: classifyBridgeError(err, BridgeErrorRegistrationFailed),
-			Message:   err.Error(),
-		})
-		stopAcceptLoop()
-		return err
+	waitBridgeCmd := func(timeout time.Duration) (BridgeControlCommand, bool) {
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		select {
+		case cmd := <-cmdCh:
+			return cmd, true
+		case <-timer.C:
+			return BridgeControlCommand{}, false
+		case <-sess.Done():
+			return BridgeControlCommand{}, false
+		case <-muxCtx.Done():
+			return BridgeControlCommand{}, false
+		}
 	}
 
-	sendEvent(BridgeControlEvent{
-		Event:                 BridgeEventRegistered,
-		WorkerID:              state.WorkerID,
-		ReusedState:           reusedState,
-		UnusedRegistrationKey: unusedKey,
-	})
+	targetHubURL := "unix:" + socketPath
+	var (
+		currentSeq  uint64
+		state       *workerconfig.State
+		reusedState bool
+		unusedKey   bool
+	)
+	for {
+		state, reusedState, unusedKey, err = ensureRemoteRegistration(muxCtx, env, dataDir, paths, targetHubURL, opts, registerFn)
+		if err != nil {
+			if env.AwaitRegistrationRetry && errors.Is(err, ErrRegistrationRequired) {
+				sendEvent(BridgeControlEvent{
+					Event:         BridgeEventError,
+					ErrorCode:     BridgeErrorRegistrationRequired,
+					Message:       err.Error(),
+					AwaitingRetry: true,
+					Seq:           currentSeq,
+				})
+				cmd, ok := waitBridgeCmd(opts.inBandControlTimeout())
+				if !ok || cmd.Command != BridgeCmdRetryRegister {
+					stopAcceptLoop()
+					return err
+				}
+				currentSeq = cmd.Seq
+				env.RegistrationKey = cmd.RegistrationKey
+				env.ResetStaleRegistration = cmd.ResetStaleRegistration
+				env.AwaitRegistrationRetry = false
+				continue
+			}
+			sendEvent(BridgeControlEvent{
+				Event:     BridgeEventError,
+				ErrorCode: classifyBridgeError(err, BridgeErrorRegistrationFailed),
+				Message:   err.Error(),
+				Seq:       currentSeq,
+			})
+			stopAcceptLoop()
+			return err
+		}
+
+		sendEvent(BridgeControlEvent{
+			Event:                 BridgeEventRegistered,
+			WorkerID:              state.WorkerID,
+			ReusedState:           reusedState,
+			UnusedRegistrationKey: unusedKey,
+			Seq:                   currentSeq,
+		})
+
+		if env.AwaitRegistrationAck {
+			cmd, ok := waitBridgeCmd(opts.inBandControlTimeout())
+			if !ok {
+				stopAcceptLoop()
+				return cmp.Or(muxCtx.Err(), io.EOF)
+			}
+			if cmd.Command == BridgeCmdRetryRegister {
+				currentSeq = cmd.Seq
+				env.RegistrationKey = cmd.RegistrationKey
+				env.ResetStaleRegistration = cmd.ResetStaleRegistration
+				env.AwaitRegistrationRetry = false
+				continue
+			}
+			if cmd.Command != BridgeCmdProceed {
+				ackErr := fmt.Errorf("unexpected bridge control command %q", cmd.Command)
+				sendEvent(BridgeControlEvent{
+					Event:     BridgeEventError,
+					ErrorCode: BridgeErrorInvalidRequest,
+					Message:   ackErr.Error(),
+					Seq:       currentSeq,
+				})
+				stopAcceptLoop()
+				return ackErr
+			}
+		}
+		break
+	}
 
 	if err := wakeOrSpawnDetachedWorker(muxCtx, env, dataDir, paths, opts); err != nil {
 		sendEvent(BridgeControlEvent{
 			Event:     BridgeEventError,
 			ErrorCode: classifyBridgeError(err, BridgeErrorWorkerStartFailed),
 			Message:   err.Error(),
+			Seq:       currentSeq,
 		})
 		stopAcceptLoop()
 		return err
@@ -569,26 +791,89 @@ func runBridgeMode(
 	sendEvent(BridgeControlEvent{
 		Event:    BridgeEventWorkerStarted,
 		WorkerID: state.WorkerID,
+		Seq:      currentSeq,
 	})
 
-	// Monitor Worker liveness while the bridge stays alive; distinguish
-	// hub-driven deregistration (state.json deleted by OnDeregister) from a
-	// normal/crash exit.
-	monitorDone := make(chan struct{})
-	go func() {
-		defer close(monitorDone)
-		monitorWorkerLiveness(muxCtx, dataDir, paths, opts.LivenessPollInterval, sendEvent)
-	}()
-
-	// Serve muxed streams until stdin EOF (SSH disconnect), keepalive timeout,
-	// or ctx cancellation.
-	select {
-	case <-sess.Done():
-	case <-ctx.Done():
+	startLivenessMonitor := func(seq uint64) (context.CancelFunc, chan struct{}) {
+		livenessCtx, livenessCancel := context.WithCancel(muxCtx)
+		livenessDone := make(chan struct{})
+		go func() {
+			defer close(livenessDone)
+			monitorWorkerLiveness(livenessCtx, dataDir, paths, opts.LivenessPollInterval, func(ev BridgeControlEvent) {
+				ev.Seq = seq
+				sendEvent(ev)
+			})
+		}()
+		return livenessCancel, livenessDone
 	}
-	stopAcceptLoop()
-	<-monitorDone
-	return nil
+
+	// Monitor Worker liveness on a per-run cancelable sub-context so a
+	// post-start in-band `retry_register` can cancel and join it BEFORE
+	// stopping the stale Worker and clearing state.json.
+	livenessCancel, livenessDone := startLivenessMonitor(currentSeq)
+
+	// Serve muxed streams and post-start in-band `retry_register` commands
+	// until stdin EOF (SSH disconnect), keepalive timeout, or ctx cancellation.
+	for {
+		select {
+		case <-sess.Done():
+			livenessCancel()
+			<-livenessDone
+			stopAcceptLoop()
+			return nil
+		case <-ctx.Done():
+			livenessCancel()
+			<-livenessDone
+			stopAcceptLoop()
+			return nil
+		case cmd := <-cmdCh:
+			if cmd.Command != BridgeCmdRetryRegister {
+				continue
+			}
+			livenessCancel()
+			<-livenessDone
+
+			currentSeq = cmd.Seq
+			env.RegistrationKey = cmd.RegistrationKey
+			env.ResetStaleRegistration = cmd.ResetStaleRegistration
+
+			newState, newReused, newUnused, retryErr := ensureRemoteRegistration(muxCtx, env, dataDir, paths, targetHubURL, opts, registerFn)
+			if retryErr != nil {
+				sendEvent(BridgeControlEvent{
+					Event:     BridgeEventError,
+					ErrorCode: classifyBridgeError(retryErr, BridgeErrorRegistrationFailed),
+					Message:   retryErr.Error(),
+					Seq:       currentSeq,
+				})
+				stopAcceptLoop()
+				return retryErr
+			}
+			state = newState
+			sendEvent(BridgeControlEvent{
+				Event:                 BridgeEventRegistered,
+				WorkerID:              state.WorkerID,
+				ReusedState:           newReused,
+				UnusedRegistrationKey: newUnused,
+				Seq:                   currentSeq,
+			})
+			if startErr := wakeOrSpawnDetachedWorker(muxCtx, env, dataDir, paths, opts); startErr != nil {
+				sendEvent(BridgeControlEvent{
+					Event:     BridgeEventError,
+					ErrorCode: classifyBridgeError(startErr, BridgeErrorWorkerStartFailed),
+					Message:   startErr.Error(),
+					Seq:       currentSeq,
+				})
+				stopAcceptLoop()
+				return startErr
+			}
+			sendEvent(BridgeControlEvent{
+				Event:    BridgeEventWorkerStarted,
+				WorkerID: state.WorkerID,
+				Seq:      currentSeq,
+			})
+			livenessCancel, livenessDone = startLivenessMonitor(currentSeq)
+		}
+	}
 }
 
 // bindAndSwapBridgeSocket acquires bridge.lock ONLY during temp Unix socket

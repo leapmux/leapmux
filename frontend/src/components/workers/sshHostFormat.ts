@@ -130,6 +130,11 @@ export function isSshHostKeyError(host: SshHost): boolean {
   return code === SshErrorCode.HOST_KEY_UNKNOWN || code === SshErrorCode.HOST_KEY_CHANGED
 }
 
+export function isSshAuthRequired(host: SshHost): boolean {
+  return host.status?.errorCode === SshErrorCode.AUTH_REQUIRED
+    || host.status?.stage === SshHostStage.AWAITING_AUTH
+}
+
 export function isSshInProgress(host: SshHost): boolean {
   const state = host.status?.state
   return state === SshHostState.CONNECTING || state === SshHostState.RECONNECTING
@@ -147,6 +152,7 @@ const SSH_HOST_STAGE_LABELS: Record<SshHostStage, string> = {
   [SshHostStage.READY]: 'Ready',
   [SshHostStage.RECONNECTING]: 'Reconnecting...',
   [SshHostStage.WORKER_DELETED]: 'Worker removed',
+  [SshHostStage.AWAITING_AUTH]: 'Sign-in required',
 }
 
 export function sshHostStageLabel(stage: SshHostStage | undefined): string {

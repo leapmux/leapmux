@@ -177,6 +177,7 @@ async function addTunnelMockInitScript(page: Page, expectedUserId: string) {
               windowControl: true,
               systemPermissions: true,
               localSolo: false,
+              sshInteractiveAuth: true,
             },
           })
         default:

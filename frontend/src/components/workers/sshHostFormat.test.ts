@@ -1,10 +1,11 @@
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
-import { SshHostSchema, SshHostStage, SshHostState, SshHostStatusSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import { SshErrorCode, SshHostSchema, SshHostStage, SshHostState, SshHostStatusSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import {
   formatKeygenRemoveCommand,
   formatSshEndpoint,
   formatSshProgress,
+  isSshAuthRequired,
   sshHostStageLabel,
 } from './sshHostFormat'
 
@@ -50,9 +51,40 @@ describe('sshHostStageLabel', () => {
       SshHostStage.READY,
       SshHostStage.RECONNECTING,
       SshHostStage.WORKER_DELETED,
+      SshHostStage.AWAITING_AUTH,
     ]
     for (const stage of definedStages)
       expect(sshHostStageLabel(stage).length).toBeGreaterThan(0)
+    expect(sshHostStageLabel(SshHostStage.AWAITING_AUTH)).toBe('Sign-in required')
+  })
+})
+
+describe('isSshAuthRequired', () => {
+  it('returns true for AUTH_REQUIRED or AWAITING_AUTH and false for AUTH_FAILED', () => {
+    const byCode = create(SshHostSchema, {
+      id: 'h1',
+      status: create(SshHostStatusSchema, {
+        state: SshHostState.ERROR,
+        errorCode: SshErrorCode.AUTH_REQUIRED,
+      }),
+    })
+    const byStage = create(SshHostSchema, {
+      id: 'h2',
+      status: create(SshHostStatusSchema, {
+        state: SshHostState.ERROR,
+        stage: SshHostStage.AWAITING_AUTH,
+      }),
+    })
+    const authFailed = create(SshHostSchema, {
+      id: 'h3',
+      status: create(SshHostStatusSchema, {
+        state: SshHostState.ERROR,
+        errorCode: SshErrorCode.AUTH_FAILED,
+      }),
+    })
+    expect(isSshAuthRequired(byCode)).toBe(true)
+    expect(isSshAuthRequired(byStage)).toBe(true)
+    expect(isSshAuthRequired(authFailed)).toBe(false)
   })
 })
 

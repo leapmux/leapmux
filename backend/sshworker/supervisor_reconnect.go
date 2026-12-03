@@ -15,13 +15,17 @@ import (
 )
 
 type liveBridge struct {
-	proc      *BridgeProcess
-	sess      *mux.Session
-	proxy     *BridgeProxy
-	proxyDone chan struct{}
-	controlCh chan BridgeControlEvent
-	ephemeral bool
-	clock     quartz.Clock // optional; nil uses real wall-clock time
+	proc          *BridgeProcess
+	sess          *mux.Session
+	proxy         *BridgeProxy
+	proxyDone     chan struct{}
+	controlCh     chan BridgeControlEvent
+	ephemeral     bool
+	inBandControl bool
+	nextSeq       uint64
+	usedKeyIDs    []string
+	onClose       func(usedKeyIDs []string)
+	clock         quartz.Clock // optional; nil uses real wall-clock time
 
 	closeOnce sync.Once
 }
@@ -84,18 +88,24 @@ func (b *liveBridge) close(timeout time.Duration) {
 			}
 			_ = b.proc.gracefulCloseWithClock(rem, clk)
 		}
+		if b.onClose != nil && len(b.usedKeyIDs) > 0 {
+			b.onClose(b.usedKeyIDs)
+		}
 	})
 }
 
 // watchBridgeAndReconnect monitors a live bridge session for control events or
 // unexpected SSH drops and auto-reconnects with exponential backoff when
-// appropriate.
+// appropriate. handoff is a per-invocation flag allocated fresh by the caller;
+// when Connect sets *handoff = true before canceling ctx, this loop returns
+// without closing current or mutating h so the replacement attempt owns it.
 func (s *Supervisor) watchBridgeAndReconnect(
 	ctx context.Context,
 	h *managedHost,
 	spec HostSpec,
 	gen uint64,
 	bridge *liveBridge,
+	handoff *bool,
 ) {
 	current := bridge
 	attempt := int32(0)
@@ -105,6 +115,21 @@ func (s *Supervisor) watchBridgeAndReconnect(
 		// Monitor the currently active bridge until a control event stops it,
 		// the bridge drops, or the loop context is canceled.
 		workerDeletedMsg, exited, droppedErr := s.monitorLiveBridge(ctx, current)
+
+		// Check handoff under s.mu IMMEDIATELY before closing current or
+		// mutating h; when not handed off, clear h.live under s.mu BEFORE
+		// closing current outside s.mu so a concurrent Connect cannot hand off
+		// a dying bridge.
+		s.mu.Lock()
+		if handoff != nil && *handoff {
+			s.mu.Unlock()
+			return
+		}
+		if h.live == current {
+			h.live = nil
+		}
+		s.mu.Unlock()
+
 		current.close(s.closeTimeoutFor(current.ephemeral))
 
 		if exited {
@@ -142,9 +167,6 @@ func (s *Supervisor) watchBridgeAndReconnect(
 		// Check whether auto-reconnect should run.
 		s.mu.Lock()
 		stopReconnect := h.generation != gen || h.explicitDisconnect || h.workerDeleted || s.draining || s.shutdown || spec.EphemeralRunID != ""
-		if h.live == current {
-			h.live = nil
-		}
 		if stopReconnect {
 			if h.generation == gen && !h.explicitDisconnect && !s.draining && !s.shutdown {
 				st := cloneStatus(h.status)
@@ -222,9 +244,16 @@ func (s *Supervisor) watchBridgeAndReconnect(
 			latestSpec = cloneHostSpec(h.spec)
 			s.mu.Unlock()
 
-			// Reconnect never trusts an unknown or changed host key automatically
-			// and supplies no registration key so remote state.json is reused.
-			newWorkerID, newBridge, recErr := s.runConnectAttempt(ctx, latestSpec, gen, ConnectOptions{WaitOnline: true})
+			// Reconnect never trusts an unknown or changed host key automatically,
+			// supplies no registration key so remote state.json is reused, and
+			// allows silent vault/keyring credential reuse with zero UI modal.
+			newWorkerID, newBridge, newAwaiting, recErr := s.runConnectAttempt(ctx, latestSpec, gen, ConnectOptions{
+				WaitOnline:            true,
+				AllowSilentVaultReuse: true,
+			}, nil)
+			if newAwaiting != nil {
+				newAwaiting.close(s)
+			}
 			if recErr == nil && newBridge != nil {
 				s.mu.Lock()
 				if h.generation != gen || h.explicitDisconnect || s.shutdown {
@@ -299,6 +328,9 @@ func applyErrorStatusLocked(h *managedHost, err error) *leapmuxv1.SshHostStatus 
 	st.StageDetail = ""
 	st.ProgressPercent = -1
 	st.ErrorCode = ErrorCodeOf(err)
+	if st.ErrorCode == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_REQUIRED {
+		st.Stage = leapmuxv1.SshHostStage_SSH_HOST_STAGE_AWAITING_AUTH
+	}
 	st.ErrorMessage = err.Error()
 	st.HostKey = nil
 	st.NextRetryAtMs = 0
@@ -327,9 +359,13 @@ func handleMonitoredControlEvent(ev BridgeControlEvent) (handled bool, workerDel
 }
 
 func (s *Supervisor) monitorLiveBridge(ctx context.Context, live *liveBridge) (workerDeletedMsg string, ctxCanceled bool, droppedErr error) {
+	minSeq := live.nextSeq
 	for {
 		select {
 		case ev := <-live.controlCh:
+			if ev.Event == BridgeEventWorkerExited && ev.Seq < minSeq {
+				continue
+			}
 			if handled, delMsg, err := handleMonitoredControlEvent(ev); handled {
 				return delMsg, false, err
 			}
@@ -337,6 +373,9 @@ func (s *Supervisor) monitorLiveBridge(ctx context.Context, live *liveBridge) (w
 			for {
 				select {
 				case ev := <-live.controlCh:
+					if ev.Event == BridgeEventWorkerExited && ev.Seq < minSeq {
+						continue
+					}
 					if handled, delMsg, err := handleMonitoredControlEvent(ev); handled {
 						return delMsg, false, err
 					}
@@ -414,6 +453,7 @@ func isPermanentReconnectError(code leapmuxv1.SshErrorCode) bool {
 	case leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
 		leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED,
 		leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED,
+		leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_REQUIRED,
 		leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSUPPORTED_PLATFORM,
 		leapmuxv1.SshErrorCode_SSH_ERROR_CODE_REMOTE_NOEXEC,
 		leapmuxv1.SshErrorCode_SSH_ERROR_CODE_REGISTRATION_REQUIRED:
