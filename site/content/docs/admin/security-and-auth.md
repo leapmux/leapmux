@@ -98,6 +98,8 @@ sequenceDiagram
 | **First contact** | Explicit prompt (**Verify SSH host key**); pins the exact displayed fingerprint | Pinned automatically on first verified `Noise_NK` handshake |
 | **Changed key** | Refused (**SSH host key changed**, no bypass); remove on the gateway with `ssh-keygen -R` (`-f <file>` for custom `known_hosts`) after out-of-band verification | Halts (**Worker public key changed** in browser; hard abort in CLI) |
 
+The Layer 1 column describes OpenSSH's default `StrictHostKeyChecking` policy. A gateway `~/.ssh/config` that sets `accept-new`, `no`, or `off` for a host relaxes these checks for that host, as [Host-key verification and security](/docs/using/ssh-hosts/#host-key-verification-and-security) describes.
+
 ### Gateway trust boundaries and hardening
 
 - **Zero stored SSH secrets:** Saved SSH host rows in the gateway Worker's `worker.db` (and local CLI `ssh-hosts.json`, mode `0600`) store connection metadata and identity file paths only — never private key material or passphrases.

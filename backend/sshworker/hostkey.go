@@ -788,7 +788,9 @@ func classifyCheckHostKeyStderr(stderr string, runErr error, targetHostname, tar
 	}
 
 	// Host-key changed always fails closed for strict and accept-new policies.
-	if isHostKeyChangedStderr(lower) {
+	// Under no or off, OpenSSH only warns about a changed key and continues, so
+	// the warning alone reports no changed key here.
+	if isHostKeyChangeRefusedStderr(lower) {
 		se := ClassifyStderr(stderr, runErr)
 		if se != nil && se.HostKeyKnownHostsEntry == "" {
 			se.HostKeyKnownHostsEntry = expectedTargetHost

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -89,6 +90,13 @@ func runSupervisorBridgeHelper() {
 		out, _ := json.Marshal(BridgeSingleShotReply{OK: true, Stopped: true})
 		_, _ = os.Stdout.Write(append(out, '\n'))
 		os.Exit(0)
+	}
+
+	// The remote bridge fails after OpenSSH completed the handshake, as a
+	// remote start error does.
+	if scenario == "bridge_start_fails" {
+		fmt.Fprintln(os.Stderr, "remote bridge failed to start: simulated failure")
+		os.Exit(1)
 	}
 
 	// Direct mode scenarios.
@@ -908,6 +916,68 @@ func TestSupervisorHostKeyTestAndRotation(t *testing.T) {
 	}, ConnectOptions{TrustHostKey: true, ExpectedHostKeyFingerprint: newFP})
 	require.Error(t, connErr)
 	assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED, ErrorCodeOf(connErr))
+}
+
+// TestSupervisorConnectIgnoresStaleHostKeyUnderDisabledChecking runs the real
+// OpenSSH client against a server whose host key no longer matches its
+// known_hosts entry. Under StrictHostKeyChecking no, OpenSSH warns about the
+// stale entry and continues, so the host status must never report
+// HOST_KEY_CHANGED.
+func TestSupervisorConnectIgnoresStaleHostKeyUnderDisabledChecking(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("OpenSSH shell helper test runs on Unix")
+	}
+	// With password and keyboard-interactive authentication off, OpenSSH
+	// prints its warning and no notice after it.
+	const disabledChecking = "  StrictHostKeyChecking no\n" +
+		"  PasswordAuthentication no\n" +
+		"  KbdInteractiveAuthentication no\n"
+
+	newSupervisorWithStaleHostKey := func(t *testing.T, scenario string) (*Supervisor, *leapmuxv1.SshHostConfig) {
+		t.Helper()
+		srv, runner, cfg, _, endpoint := setupSupervisorHarness(t, scenario, nil)
+		sshConfig, err := os.OpenFile(runner.SSHConfigPath, os.O_APPEND|os.O_WRONLY, 0)
+		require.NoError(t, err)
+		_, err = sshConfig.WriteString(disabledChecking)
+		require.NoError(t, errors.Join(err, sshConfig.Close()))
+
+		// Record the current key, then rotate it so the entry is stale.
+		probe, err := ProbeHostKey(context.Background(), runner, cfg)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(runner.KnownHostsPath, []byte(probe.KnownHostsLine+"\n"), 0o600))
+		_, err = srv.RotateHostKey()
+		require.NoError(t, err)
+
+		sup, err := NewSupervisor(SupervisorConfig{
+			Runner:    runner,
+			Endpoint:  endpoint,
+			Version:   "0.4.0",
+			Callbacks: newFakeRegCallbacks(),
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+		return sup, cfg
+	}
+
+	t.Run("connects without a host key error", func(t *testing.T) {
+		sup, cfg := newSupervisorWithStaleHostKey(t, "ok")
+		res, err := sup.Connect(context.Background(), HostSpec{ID: "host-stale-ok", OwnerUserID: "usr-1", Config: cfg}, ConnectOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, res.Status.GetState())
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED, res.Status.GetErrorCode())
+	})
+
+	t.Run("reports a remote failure after the handshake instead of a changed host key", func(t *testing.T) {
+		sup, cfg := newSupervisorWithStaleHostKey(t, "bridge_start_fails")
+		res, err := sup.Connect(context.Background(), HostSpec{ID: "host-stale-fails", OwnerUserID: "usr-1", Config: cfg}, ConnectOptions{})
+		require.Error(t, err)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE, ErrorCodeOf(err))
+		assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_ERROR, res.Status.GetState())
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE, res.Status.GetErrorCode())
+		assert.Contains(t, res.Status.GetErrorMessage(), "remote bridge failed to start: simulated failure")
+		assert.NotContains(t, res.Status.GetErrorMessage(), "REMOTE HOST IDENTIFICATION HAS CHANGED")
+		assert.Nil(t, res.Status.GetHostKey(), "a remote failure carries no host key to verify")
+	})
 }
 
 func TestSupervisorBridgeAndProxyFilter(t *testing.T) {

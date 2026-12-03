@@ -746,10 +746,72 @@ func classifyExecError(stderr string, err error) error {
 	return ClassifyStderr(stderr, err)
 }
 
+// isHostKeyChangedStderr reports whether OpenSSH warned that the host key
+// differs from its known_hosts entry. OpenSSH prints this warning under every
+// StrictHostKeyChecking policy, so the warning alone does not mean that
+// OpenSSH refused the connection. isHostKeyChangeRefusedStderr decides that.
 func isHostKeyChangedStderr(lower string) bool {
 	return strings.Contains(lower, "remote host identification has changed") ||
 		strings.Contains(lower, "possible dns spoofing") ||
 		(strings.Contains(lower, "offending ") && strings.Contains(lower, "key in "))
+}
+
+// isHostKeyChangeRefusedStderr reports whether OpenSSH stopped the connection
+// because the host key changed. After its changed-key warning, OpenSSH stops
+// only when it also prints one of these lines:
+//   - "... has changed and you have requested strict checking." under
+//     StrictHostKeyChecking yes, ask, or accept-new
+//   - "Host key verification failed." after it refuses any host key
+//   - "Error: forwarding disabled due to host key check failure" under
+//     StrictHostKeyChecking no or off with ExitOnForwardFailure yes
+//
+// Without one of these lines, OpenSSH continued past the host key check, and
+// the warning is only a warning.
+func isHostKeyChangeRefusedStderr(lower string) bool {
+	return isHostKeyChangedStderr(lower) &&
+		(strings.Contains(lower, "requested strict checking") ||
+			strings.Contains(lower, "host key verification failed") ||
+			strings.Contains(lower, "forwarding disabled due to host key check failure"))
+}
+
+// withoutAcceptedHostKeyWarning removes the changed-key warning that OpenSSH
+// printed before it continued under StrictHostKeyChecking no or off. It
+// removes these lines:
+//   - Each warning block. A block starts at a line framed by '@' and ends at
+//     the "Offending ... key in <file>:<line>" line. A DNS spoofing block
+//     directly before the changed-key block ends the same way.
+//   - Each notice about a feature that OpenSSH turned off because it does not
+//     trust the host key.
+//
+// It keeps a block that has no "Offending" line, because then the end of the
+// block is unknown and the error that follows it could be lost.
+func withoutAcceptedHostKeyWarning(stderr string) string {
+	var kept, block []string
+	inBlock := false
+	for _, line := range strings.Split(stderr, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		lower := strings.ToLower(strings.TrimSpace(line))
+		if inBlock {
+			block = append(block, line)
+			if strings.HasPrefix(lower, "offending ") {
+				inBlock = false
+				block = nil
+			}
+			continue
+		}
+		switch {
+		case len(lower) > 1 && strings.HasPrefix(lower, "@") && strings.HasSuffix(lower, "@"):
+			inBlock = true
+			block = []string{line}
+		case strings.Contains(lower, "disabled to avoid man-in-the-middle attacks"),
+			strings.Contains(lower, "updatehostkeys is disabled because the host key is not trusted"):
+			// A notice about a feature that OpenSSH turned off. Drop it.
+		default:
+			kept = append(kept, line)
+		}
+	}
+	kept = append(kept, block...)
+	return strings.Join(kept, "\n")
 }
 
 func isHostKeyUnknownStderr(lower string) bool {
@@ -778,6 +840,21 @@ func ClassifyStderr(stderr string, cause error) *SshError {
 	}
 
 	lower := strings.ToLower(stderr)
+	// Host key changed must take priority over generic host key verification failure.
+	if isHostKeyChangeRefusedStderr(lower) {
+		return &SshError{
+			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED,
+			Message: cmp.Or(strings.TrimSpace(stderr), "Remote SSH host key has changed"),
+			Cause:   cause,
+		}
+	}
+	// Under StrictHostKeyChecking no or off, OpenSSH warns about a stale
+	// known_hosts entry and continues the connection. The user accepted that
+	// risk, so classify the failure that follows, without the warning.
+	if isHostKeyChangedStderr(lower) {
+		stderr = withoutAcceptedHostKeyWarning(stderr)
+		lower = strings.ToLower(stderr)
+	}
 	trimmed := strings.TrimSpace(stderr)
 
 	authFailed := strings.Contains(lower, "permission denied") ||
@@ -785,25 +862,6 @@ func ClassifyStderr(stderr string, cause error) *SshError {
 		strings.Contains(lower, "no more authentication methods to try") ||
 		strings.Contains(lower, "too many authentication failures")
 
-	// Under StrictHostKeyChecking no/off with a stale known_hosts entry,
-	// OpenSSH prints the REMOTE HOST IDENTIFICATION HAS CHANGED banner and
-	// "disabled to avoid man-in-the-middle attacks" / "updatehostkeys is
-	// disabled" notices, then proceeds past host-key checking. Treat that
-	// warning as non-fatal when OpenSSH did not abort host-key verification.
-	hostKeyWarningOnly := !strings.Contains(lower, "host key verification failed") &&
-		!strings.Contains(lower, "requested strict checking") &&
-		(authFailed ||
-			strings.Contains(lower, "disabled to avoid man-in-the-middle attacks") ||
-			strings.Contains(lower, "updatehostkeys is disabled"))
-
-	// Host key changed must take priority over generic host key verification failure.
-	if isHostKeyChangedStderr(lower) && !hostKeyWarningOnly {
-		return &SshError{
-			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED,
-			Message: cmp.Or(trimmed, "Remote SSH host key has changed"),
-			Cause:   cause,
-		}
-	}
 	if isHostKeyUnknownStderr(lower) {
 		return &SshError{
 			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,

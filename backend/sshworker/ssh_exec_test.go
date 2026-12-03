@@ -2,6 +2,7 @@ package sshworker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -148,6 +149,23 @@ func TestBuildSSHArgs(t *testing.T) {
 	})
 }
 
+// openSSHChangedHostKeyWarning is the warning that OpenSSH 10.5 prints for a
+// host key that differs from its known_hosts entry. OpenSSH prints it under
+// every StrictHostKeyChecking policy. Under `no` or `off` it then continues
+// the connection.
+const openSSHChangedHostKeyWarning = `@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+IT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!
+Someone could be eavesdropping on you right now (man-in-the-middle attack)!
+It is also possible that a host key has just been changed.
+The fingerprint for the ED25519 key sent by the remote host is
+SHA256:rCy0o8Kr/BGsR/nIjQTyJC8U9wlwEuAr+QwcaEzzen0.
+Please contact your system administrator.
+Add correct host key in /home/alice/.ssh/known_hosts to get rid of this message.
+Offending ED25519 key in /home/alice/.ssh/known_hosts:3
+`
+
 func TestClassifyStderr(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -159,8 +177,16 @@ func TestClassifyStderr(t *testing.T) {
 		{"missing ssh", "", exec.ErrNotFound, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_SSH_UNAVAILABLE},
 		{"deadline", "", context.DeadlineExceeded, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_TIMEOUT},
 		{"changed key", "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key verification failed.", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED},
+		{"changed key under strict checking", openSSHChangedHostKeyWarning + "Host key for [10.0.0.5]:2222 has changed and you have requested strict checking.\nHost key verification failed.\n", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED},
+		{"changed key that cancels forwarding under ExitOnForwardFailure", openSSHChangedHostKeyWarning + "Password authentication is disabled to avoid man-in-the-middle attacks.\nError: forwarding disabled due to host key check failure\n", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED},
 		{"stale key warning then auth failed under StrictHostKeyChecking no", "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nPassword authentication is disabled to avoid man-in-the-middle attacks.\nuser@devbox: Permission denied (publickey).", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED},
 		{"stale key warning then remote crash under StrictHostKeyChecking no", "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nPassword authentication is disabled to avoid man-in-the-middle attacks.\nUpdateHostkeys is disabled because the host key is not trusted.\nremote bridge exited unexpectedly", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE},
+		// With PasswordAuthentication, KbdInteractiveAuthentication, and
+		// UpdateHostKeys all off, OpenSSH prints the warning and no notice
+		// after it, then continues the connection.
+		{"stale key warning without notices then remote crash under StrictHostKeyChecking no", openSSHChangedHostKeyWarning + "remote bridge exited unexpectedly\n", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE},
+		{"stale key warning without notices then dropped connection under StrictHostKeyChecking no", openSSHChangedHostKeyWarning + "Connection to 10.0.0.5 closed by remote host.\n", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE},
+		{"stale key warning without notices then timeout under StrictHostKeyChecking no", openSSHChangedHostKeyWarning + "Timeout, server 10.0.0.5 not responding.\nssh: connect timed out\n", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_TIMEOUT},
 		{"unknown key", "No ED25519 host key is known for devbox and you have requested strict checking.\nHost key verification failed.", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN},
 		{"auth failed", "user@devbox: Permission denied (publickey).", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED},
 		{"keychain passphrase not found", "Passphrase not found in the keychain.\nuser@devbox: Permission denied (publickey).", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED},
@@ -173,6 +199,69 @@ func TestClassifyStderr(t *testing.T) {
 			assert.Equal(t, tc.want, got.Code)
 		})
 	}
+}
+
+func TestClassifyStderrMessageUnderDisabledHostKeyChecking(t *testing.T) {
+	t.Parallel()
+
+	t.Run("omits the changed host key warning that OpenSSH continued past", func(t *testing.T) {
+		stderr := openSSHChangedHostKeyWarning +
+			"Password authentication is disabled to avoid man-in-the-middle attacks.\n" +
+			"Keyboard-interactive authentication is disabled to avoid man-in-the-middle attacks.\n" +
+			"UpdateHostkeys is disabled because the host key is not trusted.\n" +
+			"remote bridge exited unexpectedly\n"
+		got := ClassifyStderr(stderr, nil)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE, got.Code)
+		assert.Equal(t, "remote bridge exited unexpectedly", got.Message)
+	})
+
+	t.Run("omits the warning before an authentication failure", func(t *testing.T) {
+		got := ClassifyStderr(openSSHChangedHostKeyWarning+"alice@10.0.0.5: Permission denied (publickey).\n", nil)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED, got.Code)
+		assert.Equal(t, "alice@10.0.0.5: Permission denied (publickey).", got.Message)
+	})
+
+	t.Run("omits the DNS spoofing warning that precedes the changed key warning", func(t *testing.T) {
+		stderr := "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n" +
+			"@       WARNING: POSSIBLE DNS SPOOFING DETECTED!          @\n" +
+			"@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n" +
+			"The ED25519 host key for devbox has changed,\n" +
+			"and the key for the corresponding IP address 10.0.0.5\n" +
+			"is unchanged. This could either mean that\n" +
+			"DNS SPOOFING is happening or the IP address for the host\n" +
+			"and its host key have changed at the same time.\n" +
+			"Offending key for IP in /home/alice/.ssh/known_hosts:7\n" +
+			openSSHChangedHostKeyWarning +
+			"remote bridge exited unexpectedly\n"
+		got := ClassifyStderr(stderr, nil)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE, got.Code)
+		assert.Equal(t, "remote bridge exited unexpectedly", got.Message)
+	})
+
+	t.Run("falls back to a generic message when only the warning remains", func(t *testing.T) {
+		got := ClassifyStderr(openSSHChangedHostKeyWarning, errors.New("exit status 255"))
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE, got.Code)
+		assert.NotContains(t, got.Message, "REMOTE HOST IDENTIFICATION HAS CHANGED")
+		assert.NotEmpty(t, got.Message)
+	})
+
+	t.Run("keeps an unterminated warning, because the end of the block is unknown", func(t *testing.T) {
+		stderr := "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n" +
+			"@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n" +
+			"@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n" +
+			"Password authentication is disabled to avoid man-in-the-middle attacks.\n" +
+			"remote bridge exited unexpectedly\n"
+		got := ClassifyStderr(stderr, nil)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE, got.Code)
+		assert.Contains(t, got.Message, "remote bridge exited unexpectedly")
+	})
+
+	t.Run("keeps the warning when OpenSSH refused the changed key", func(t *testing.T) {
+		stderr := openSSHChangedHostKeyWarning + "Host key for devbox has changed and you have requested strict checking.\nHost key verification failed.\n"
+		got := ClassifyStderr(stderr, nil)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED, got.Code)
+		assert.Contains(t, got.Message, "REMOTE HOST IDENTIFICATION HAS CHANGED")
+	})
 }
 
 func TestBuildSSHArgsConfineIdentityFileToSSHDir(t *testing.T) {

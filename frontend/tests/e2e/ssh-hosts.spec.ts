@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import type { ChildProcess } from 'node:child_process'
 import type { SshFixtureHandle } from './helpers/sshFixture'
-import { existsSync, rmSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
 import { test as base, expect } from '@playwright/test'
@@ -129,6 +129,30 @@ async function connectSshHostViaDialog(
   await expect(row.getByTestId('worker-ssh-badge')).toHaveText('SSH')
   await expect(row.locator('[data-status="connected"]')).toBeVisible()
   return row
+}
+
+/**
+ * Create a workspace on the SSH-backed Worker shown as `hostLabel`, then open
+ * a terminal tab in it and wait for the remote shell.
+ */
+async function openTerminalOnSshWorker(page: Page, hostLabel: string, workspaceTitle: string, workingDir: string): Promise<void> {
+  await openNewWorkspaceDialog(page)
+  const wsDialog = page.getByRole('dialog')
+  await openMenu(wsDialog, 'worker-select-menu')
+  const sshOption = wsDialog.getByTestId('worker-select-menu').getByRole('menuitemradio').filter({ hasText: hostLabel }).first()
+  await sshOption.click()
+  await fillWorkspaceTitle(page, workspaceTitle)
+  await setWorkingDir(page, workingDir)
+  await selectClaudeProvider(wsDialog)
+  await submitNewWorkspaceDialog(page, workspaceTitle)
+  await waitForWorkspaceReady(page)
+
+  await openNewTerminalDialog(page)
+  const termDialog = page.getByRole('dialog')
+  await termDialog.getByRole('button', { name: 'Create', exact: true }).click()
+  await expect(termDialog).toHaveCount(0)
+  await expect(activeXterm(page)).toBeVisible()
+  await waitForTerminalReady(page)
 }
 
 /** Select Claude Code inside a New Workspace or New Agent dialog. */
@@ -375,23 +399,7 @@ test.describe('SSH hosts (UI and CLI)', () => {
     })
 
     // Create a workspace on the SSH Worker and open a terminal with stateful shell env.
-    await openNewWorkspaceDialog(page)
-    const wsDialog = page.getByRole('dialog')
-    await openMenu(wsDialog, 'worker-select-menu')
-    const sshOption = wsDialog.getByTestId('worker-select-menu').getByRole('menuitemradio').filter({ hasText: 'GPU Resilient' }).first()
-    await sshOption.click()
-    await fillWorkspaceTitle(page, 'SSH Survival Workspace')
-    await setWorkingDir(page, server.remoteRepoDir)
-    await selectClaudeProvider(wsDialog)
-    await submitNewWorkspaceDialog(page, 'SSH Survival Workspace')
-    await waitForWorkspaceReady(page)
-
-    await openNewTerminalDialog(page)
-    const termDialog = page.getByRole('dialog')
-    await termDialog.getByRole('button', { name: 'Create', exact: true }).click()
-    await expect(termDialog).toHaveCount(0)
-    await expect(activeXterm(page)).toBeVisible()
-    await waitForTerminalReady(page)
+    await openTerminalOnSshWorker(page, 'GPU Resilient', 'SSH Survival Workspace', server.remoteRepoDir)
     await typeInTerminal(page, 'export SSH_SURVIVED_TOKEN=still_alive_42 && echo SET_DONE')
     await waitForTerminalText(page, 'SET_DONE')
 
@@ -459,6 +467,51 @@ test.describe('SSH hosts (UI and CLI)', () => {
     await expect(removeDialog).toHaveCount(0)
 
     await expect(workersSection.locator('[data-ssh-host-id]:visible').filter({ hasText: 'GPU Resilient' })).toHaveCount(0)
+  })
+
+  test('reconnects a host with StrictHostKeyChecking no after its host key rotates, with no host key warning', async ({ page, server }) => {
+    // OpenSSH uses the first value that it reads for each option, and the
+    // fixture's block for this alias sets none of these, so a second block for
+    // the same alias supplies them. With password and keyboard-interactive
+    // authentication off, OpenSSH prints its changed-key warning and no notice
+    // after it.
+    appendFileSync(server.sshConfigPath, [
+      '',
+      `Host ${server.alias}`,
+      '  StrictHostKeyChecking no',
+      '  PasswordAuthentication no',
+      '  KbdInteractiveAuthentication no',
+      '',
+    ].join('\n'))
+    const workersSection = await openWorkersSidebar(page, server.adminToken)
+
+    // StrictHostKeyChecking no records the first key without a prompt.
+    const row = await connectSshHostViaDialog(page, workersSection, server.alias, 'GPU Lenient')
+    expect(readFileSync(server.knownHostsPath, 'utf8')).toContain('ssh-ed25519')
+
+    // A terminal tab keeps the browser's channel to the remote Worker, so the
+    // row's status follows the reconnected Worker.
+    await openTerminalOnSshWorker(page, 'GPU Lenient', 'SSH Lenient Workspace', server.remoteRepoDir)
+
+    await openSshRowMenu(workersSection, 'GPU Lenient')
+    await page.getByTestId('worker-menu-disconnect-ssh').click()
+    await expect(row.locator('[data-status="disconnected"]')).toBeVisible()
+
+    // The recorded known_hosts entry no longer matches the server's key.
+    const rotatedFingerprint = await server.rotateHostKey()
+    expect(rotatedFingerprint).not.toBe(server.hostKeyFingerprint)
+
+    await openSshRowMenu(workersSection, 'GPU Lenient')
+    await page.getByTestId('worker-menu-connect-ssh').click()
+    await expect(row.locator('[data-status="connected"]')).toBeVisible()
+    await expect(terminalTabs(page)).not.toHaveAttribute('data-terminal-status', TERMINAL_DISCONNECTED)
+    await waitForTerminalReady(page)
+    await typeInTerminal(page, 'echo "LENIENT_$((6 * 7))"')
+    await waitForTerminalText(page, 'LENIENT_42')
+
+    await expect(row.locator('[data-status="warning"]')).toHaveCount(0)
+    await expect(workersSection.getByText('Host key changed')).toHaveCount(0)
+    await expect(page.getByTestId('ssh-host-key-dialog')).toHaveCount(0)
   })
 
   test('exercises all 10 leapmux ssh CLI leaf commands and global --ssh / --worker ssh: selectors', async ({ server }) => {

@@ -714,6 +714,31 @@ func TestStrictHostKeyCheckingConfigPolicies(t *testing.T) {
 		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED, state)
 		assert.Error(t, err)
 	})
+
+	t.Run("StrictHostKeyChecking no does not report a changed key when the target closes the connection", func(t *testing.T) {
+		// OpenSSH warns about the stale known_hosts entry, continues past the
+		// host key check, and then loses the connection before authentication.
+		stderr := "debug1: Authenticating to 10.0.0.5:22 as 'alice'\n" +
+			"debug1: Server host key: ssh-ed25519 SHA256:rCy0o8Kr/BGsR/nIjQTyJC8U9wlwEuAr+QwcaEzzen0\n" +
+			openSSHChangedHostKeyWarning +
+			"debug1: SSH2_MSG_NEWKEYS sent\n" +
+			"Connection closed by 10.0.0.5 port 22\n"
+		state, err := classifyCheckHostKeyStderr(stderr, errors.New("exit status 255"), "10.0.0.5", "22", "", "10.0.0.5", HostKeyCheckingDisabled)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED, state)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE, ErrorCodeOf(err))
+		assert.NotContains(t, err.Error(), "REMOTE HOST IDENTIFICATION HAS CHANGED")
+	})
+
+	t.Run("strict checking still reports a changed key", func(t *testing.T) {
+		stderr := "debug1: Authenticating to 10.0.0.5:22 as 'alice'\n" +
+			"debug1: Server host key: ssh-ed25519 SHA256:rCy0o8Kr/BGsR/nIjQTyJC8U9wlwEuAr+QwcaEzzen0\n" +
+			openSSHChangedHostKeyWarning +
+			"Host key for 10.0.0.5 has changed and you have requested strict checking.\n" +
+			"Host key verification failed.\n"
+		state, err := classifyCheckHostKeyStderr(stderr, errors.New("exit status 255"), "10.0.0.5", "22", "", "10.0.0.5", HostKeyCheckingStrict)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED, state)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED, ErrorCodeOf(err))
+	})
 }
 
 func TestIsDefaultKnownHostsPairAndConfigWalkSkip(t *testing.T) {
