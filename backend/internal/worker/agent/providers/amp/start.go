@@ -12,6 +12,7 @@ import (
 	"github.com/coder/quartz"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/shellenv"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
@@ -109,7 +110,7 @@ func startWithThreadExporter(ctx context.Context, opts agent.Options, sink agent
 // up, the shell that starts every `amp` process of the agent.
 func shellEnvOf(opts agent.Options) func(ctx context.Context, names []string) (map[string]string, launch.ProbeResult) {
 	return func(ctx context.Context, names []string) (map[string]string, launch.ProbeResult) {
-		snapshot, result := launch.ShellEnv(ctx, launch.ShellEnvOptions{Shell: opts.Shell, LoginShell: opts.LoginShell, Variables: names})
+		snapshot, result := launch.ShellEnv(ctx, shellenv.Options{Shell: opts.Shell, LoginShell: opts.LoginShell, Variables: names})
 		return snapshot.Values, result
 	}
 }

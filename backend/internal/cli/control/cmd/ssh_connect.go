@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/sshworker"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 func canPromptSshInteractive(inv *cli.Invocation) bool {
@@ -44,10 +45,10 @@ func promptTrustHostKey(inv *cli.Invocation, label, endpoint, keyType, fingerpri
 	if in == nil {
 		in = os.Stdin
 	}
-	_, _ = fmt.Fprintf(errOut, "First time connecting to %q.\n", cli.SanitizeSingleLine(label))
-	_, _ = fmt.Fprintf(errOut, "  Host:        %s\n", cli.SanitizeSingleLine(endpoint))
-	_, _ = fmt.Fprintf(errOut, "  Key type:    %s\n", cli.SanitizeSingleLine(keyType))
-	_, _ = fmt.Fprintf(errOut, "  Fingerprint: %s\n", cli.SanitizeSingleLine(fingerprint))
+	_, _ = fmt.Fprintf(errOut, "First time connecting to %q.\n", termsanitize.SingleLine(label))
+	_, _ = fmt.Fprintf(errOut, "  Host:        %s\n", termsanitize.SingleLine(endpoint))
+	_, _ = fmt.Fprintf(errOut, "  Key type:    %s\n", termsanitize.SingleLine(keyType))
+	_, _ = fmt.Fprintf(errOut, "  Fingerprint: %s\n", termsanitize.SingleLine(fingerprint))
 	_, _ = fmt.Fprintf(errOut, "Trust this host key? [y/N]: ")
 	line, err := cli.ReadLine(inv.Context, in)
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -184,12 +185,12 @@ type gatewayConnectOptions struct {
 	abortedMsg     string
 }
 
-// connectOrEnsureGatewaySshHost runs EnsureSshHost, UpdateSshHost+ConnectSshHost,
-// or ConnectSshHost on a gateway over ONE shared E2EE channel with client-side
-// registration key minting, expiresAt-driven keepalive extension, deferred
-// revocation, host-key TOFU confirmation, REGISTRATION_REQUIRED retry,
-// GetWorker stale-state verification & one-shot reset_stale_registration retry,
-// and Hub online liveness waiting.
+// connectOrEnsureGatewaySshHost runs EnsureSshHost, UpdateSshHost (with
+// connect_now), or ConnectSshHost on a gateway over ONE shared E2EE channel
+// with client-side registration key minting, expiresAt-driven keepalive
+// extension, deferred revocation, host-key TOFU confirmation,
+// REGISTRATION_REQUIRED retry, GetWorker stale-state verification & one-shot
+// reset_stale_registration retry, and Hub online liveness waiting.
 func connectOrEnsureGatewaySshHost(
 	ctx context.Context,
 	inv *cli.Invocation,
@@ -264,29 +265,17 @@ func connectOrEnsureGatewaySshHost(
 			return wid, nil
 		}
 
-		effectiveExisting := opts.existing
 		needUpdate := opts.useEnsure && opts.existing != nil && opts.config != nil && !proto.Equal(opts.existing.GetConfig(), opts.config)
-		if needUpdate {
-			var updResp leapmuxv1.UpdateSshHostResponse
-			if err := call.Call(ctx, leapmuxv1connect.SshHostServiceUpdateSshHostProcedure, &leapmuxv1.UpdateSshHostRequest{
-				Id:     opts.existing.GetId(),
-				Config: opts.config,
-			}, &updResp); err != nil {
-				return err
-			}
-			if updResp.GetHost() != nil {
-				effectiveExisting = updResp.GetHost()
-			}
-		}
 
 		// Mint a registration key proactively when the host has no known
-		// registered Hub Worker yet; start keyless when existing.worker_id is
-		// present in the Hub Worker list so warm reconnects never mint an
-		// unnecessary key.
+		// registered Hub Worker yet (or when connection fields are changing and
+		// will clear the previous server's worker_id); start keyless when
+		// existing.worker_id is present in the Hub Worker list so warm
+		// reconnects never mint an unnecessary key.
 		var regKey string
 		existingWorkerID := ""
-		if effectiveExisting != nil {
-			existingWorkerID = strings.TrimSpace(effectiveExisting.GetWorkerId())
+		if opts.existing != nil && (!needUpdate || !sshworker.ConnectionFieldsChanged(opts.existing.GetConfig(), opts.config)) {
+			existingWorkerID = strings.TrimSpace(opts.existing.GetWorkerId())
 		}
 		if _, known := opts.workerOnline[existingWorkerID]; existingWorkerID == "" || !known {
 			var kErr error
@@ -314,7 +303,22 @@ func connectOrEnsureGatewaySshHost(
 			WaitBootstrapped:           opts.waitOnline,
 			RegistrationKey:            regKey,
 		}
-		if opts.useEnsure && !needUpdate {
+		switch {
+		case needUpdate:
+			var resp leapmuxv1.UpdateSshHostResponse
+			if err := call.Call(ctx, leapmuxv1connect.SshHostServiceUpdateSshHostProcedure, &leapmuxv1.UpdateSshHostRequest{
+				Id:         opts.existing.GetId(),
+				Config:     opts.config,
+				ConnectNow: true,
+				Options:    initConnectOpts,
+			}, &resp); err != nil {
+				return err
+			}
+			host = resp.GetHost()
+			if err := checkHostResponse(host); err != nil {
+				return err
+			}
+		case opts.useEnsure:
 			var resp leapmuxv1.EnsureSshHostResponse
 			if err := call.Call(ctx, leapmuxv1connect.SshHostServiceEnsureSshHostProcedure, &leapmuxv1.EnsureSshHostRequest{
 				Config:  opts.config,
@@ -326,10 +330,10 @@ func connectOrEnsureGatewaySshHost(
 			if err := checkHostResponse(host); err != nil {
 				return err
 			}
-		} else {
+		default:
 			var cErr error
 			host, cErr = connectHost(&leapmuxv1.ConnectSshHostRequest{
-				Id:             effectiveExisting.GetId(),
+				Id:             opts.existing.GetId(),
 				Options:        initConnectOpts,
 				ForceReconnect: opts.forceReconnect,
 			})

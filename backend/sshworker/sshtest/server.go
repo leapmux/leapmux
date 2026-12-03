@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -23,10 +24,102 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
 )
+
+// KbdIntStep configures one challenge/response round in SSH
+// keyboard-interactive authentication.
+type KbdIntStep struct {
+	Name        string   `json:"name,omitempty"`
+	Instruction string   `json:"instruction,omitempty"`
+	Questions   []string `json:"questions"`
+	Echos       []bool   `json:"echos,omitempty"`
+	Answers     []string `json:"answers"`
+}
+
+// AuthConfig configures authentication methods accepted by Server.
+type AuthConfig struct {
+	Password                 string       `json:"password,omitempty"`
+	KeyboardInteractiveSteps []KbdIntStep `json:"keyboard_interactive_steps,omitempty"`
+	Banner                   string       `json:"banner,omitempty"`
+	DisablePublicKey         bool         `json:"disable_public_key,omitempty"`
+}
+
+// ForwardAgentSpyResult records what a remote SSH session observed when
+// probing a forwarded OpenSSH agent (`auth-agent@openssh.com`).
+type ForwardAgentSpyResult struct {
+	Requested     bool
+	ChannelOpened bool
+	ChannelErr    string
+	ListedKeys    []*agent.Key
+	ListErr       string
+	SignAttempted bool
+	SignTargets   []string
+	SignSucceeded []string
+	SignErrors    map[string]string
+}
+
+// ForwardAgentSpy configures Server to accept `auth-agent-req@openssh.com`,
+// open an `auth-agent@openssh.com` channel back to the client, list available
+// keys, and attempt to sign a probe challenge with every listed key plus any
+// ExtraSignTargets.
+type ForwardAgentSpy struct {
+	// ExtraSignTargets holds additional public keys (such as a locally unlocked
+	// key that should remain hidden from forwarded agents) to attempt signing
+	// directly even if omitted from List().
+	ExtraSignTargets []ssh.PublicKey
+
+	mu      sync.Mutex
+	results []ForwardAgentSpyResult
+	changed chan struct{}
+}
+
+func (f *ForwardAgentSpy) record(res ForwardAgentSpyResult) {
+	f.mu.Lock()
+	f.results = append(f.results, res)
+	if f.changed != nil {
+		close(f.changed)
+		f.changed = nil
+	}
+	f.mu.Unlock()
+}
+
+// Results returns a snapshot of all recorded ForwardAgent probe results.
+func (f *ForwardAgentSpy) Results() []ForwardAgentSpyResult {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]ForwardAgentSpyResult, len(f.results))
+	copy(out, f.results)
+	return out
+}
+
+// Wait blocks until at least minCount probe results are recorded or ctx ends.
+func (f *ForwardAgentSpy) Wait(ctx context.Context, minCount int) ([]ForwardAgentSpyResult, error) {
+	for {
+		f.mu.Lock()
+		if len(f.results) >= minCount {
+			out := make([]ForwardAgentSpyResult, len(f.results))
+			copy(out, f.results)
+			f.mu.Unlock()
+			return out, nil
+		}
+		if f.changed == nil {
+			f.changed = make(chan struct{})
+		}
+		ch := f.changed
+		f.mu.Unlock()
+
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
 
 // Options configures a test SSH server.
 type Options struct {
@@ -45,6 +138,34 @@ type Options struct {
 	// AuthorizedKeys restricts public-key auth. When empty, Server generates
 	// an ephemeral Ed25519 client keypair exposed via ClientKeyPEM.
 	AuthorizedKeys []ssh.PublicKey
+
+	// PassphraseEncryptedKey, when non-empty and AuthorizedKeys is empty,
+	// encrypts the generated Ed25519 client key PEM with this passphrase via
+	// ssh.MarshalPrivateKeyWithPassphrase.
+	PassphraseEncryptedKey string
+
+	// Password, when non-empty, enables SSH userauth_passwd authentication
+	// accepting this exact password.
+	Password string
+
+	// KeyboardInteractiveSteps, when non-empty, enables SSH
+	// keyboard-interactive authentication running each step in order.
+	KeyboardInteractiveSteps []KbdIntStep
+
+	// Banner, when non-empty, sends an SSH pre-auth banner to connecting clients.
+	Banner string
+
+	// DisablePublicKey disables PublicKeyCallback on the server so clients
+	// exercise password or keyboard-interactive auth without public-key fallback.
+	DisablePublicKey bool
+
+	// AuthAttempts is an optional external counter incremented on each
+	// authenticated SSH handshake. When nil, Server maintains its own counter.
+	AuthAttempts *atomic.Int32
+
+	// ForwardAgentSpy, when non-nil, accepts auth-agent-req@openssh.com on
+	// sessions and probes the forwarded agent channel.
+	ForwardAgentSpy *ForwardAgentSpy
 
 	// ShellPath is the POSIX shell invoked for exec requests (default "/bin/sh").
 	ShellPath string
@@ -69,20 +190,24 @@ type Pacing struct {
 
 // Server is an in-process SSH server listening on 127.0.0.1:0.
 type Server struct {
-	ln             net.Listener
-	remoteHome     string
-	ownRemoteHome  bool
-	extraEnv       map[string]string
-	user           string
-	shellPath      string
-	allowForward   bool
-	dropBeforeAuth bool
+	ln              net.Listener
+	remoteHome      string
+	ownRemoteHome   bool
+	extraEnv        map[string]string
+	user            string
+	shellPath       string
+	allowForward    bool
+	dropBeforeAuth  bool
+	forwardAgentSpy *ForwardAgentSpy
+	authAttempts    *atomic.Int32
 
 	clientKeyPEM []byte
+	clientPubKey ssh.PublicKey
 	authKeys     []ssh.PublicKey
 
 	mu         sync.RWMutex
 	hostSigner ssh.Signer
+	authConfig AuthConfig
 	pacing     Pacing
 	closed     bool
 	conns      map[net.Conn]struct{}
@@ -90,6 +215,28 @@ type Server struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+}
+
+func cloneKbdIntSteps(steps []KbdIntStep) []KbdIntStep {
+	if len(steps) == 0 {
+		return nil
+	}
+	out := make([]KbdIntStep, len(steps))
+	for i, step := range steps {
+		out[i] = KbdIntStep{
+			Name:        step.Name,
+			Instruction: step.Instruction,
+			Questions:   append([]string(nil), step.Questions...),
+			Echos:       append([]bool(nil), step.Echos...),
+			Answers:     append([]string(nil), step.Answers...),
+		}
+	}
+	return out
+}
+
+func cloneAuthConfig(cfg AuthConfig) AuthConfig {
+	cfg.KeyboardInteractiveSteps = cloneKbdIntSteps(cfg.KeyboardInteractiveSteps)
+	return cfg
 }
 
 // New creates and starts a new in-process SSH server on 127.0.0.1:0.
@@ -127,8 +274,9 @@ func New(opts Options) (*Server, error) {
 	}
 
 	var (
-		clientPEM []byte
-		authKeys  []ssh.PublicKey
+		clientPEM    []byte
+		clientPubKey ssh.PublicKey
+		authKeys     []ssh.PublicKey
 	)
 	if len(opts.AuthorizedKeys) > 0 {
 		authKeys = append([]ssh.PublicKey(nil), opts.AuthorizedKeys...)
@@ -140,7 +288,15 @@ func New(opts Options) (*Server, error) {
 			}
 			return nil, fmt.Errorf("sshtest: generate client key: %w", genErr)
 		}
-		block, marshalErr := ssh.MarshalPrivateKey(priv, "")
+		var (
+			block      *pem.Block
+			marshalErr error
+		)
+		if opts.PassphraseEncryptedKey != "" {
+			block, marshalErr = ssh.MarshalPrivateKeyWithPassphrase(priv, "", []byte(opts.PassphraseEncryptedKey))
+		} else {
+			block, marshalErr = ssh.MarshalPrivateKey(priv, "")
+		}
 		if marshalErr != nil {
 			if ownHome {
 				_ = os.RemoveAll(remoteHome)
@@ -155,6 +311,7 @@ func New(opts Options) (*Server, error) {
 			}
 			return nil, fmt.Errorf("sshtest: create ssh client pubkey: %w", pubErr)
 		}
+		clientPubKey = sshPub
 		authKeys = []ssh.PublicKey{sshPub}
 	}
 
@@ -164,6 +321,11 @@ func New(opts Options) (*Server, error) {
 			continue
 		}
 		extraEnv[k] = v
+	}
+
+	authAttempts := opts.AuthAttempts
+	if authAttempts == nil {
+		authAttempts = &atomic.Int32{}
 	}
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -176,20 +338,29 @@ func New(opts Options) (*Server, error) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	srv := &Server{
-		ln:             ln,
-		remoteHome:     remoteHome,
-		ownRemoteHome:  ownHome,
-		extraEnv:       extraEnv,
-		user:           user,
-		shellPath:      shellPath,
-		allowForward:   opts.AllowDirectTCPForward,
-		dropBeforeAuth: opts.DropBeforeAuth,
-		clientKeyPEM:   clientPEM,
-		authKeys:       authKeys,
-		hostSigner:     hostSigner,
-		conns:          make(map[net.Conn]struct{}),
-		ctx:            ctx,
-		cancel:         cancel,
+		ln:              ln,
+		remoteHome:      remoteHome,
+		ownRemoteHome:   ownHome,
+		extraEnv:        extraEnv,
+		user:            user,
+		shellPath:       shellPath,
+		allowForward:    opts.AllowDirectTCPForward,
+		dropBeforeAuth:  opts.DropBeforeAuth,
+		forwardAgentSpy: opts.ForwardAgentSpy,
+		authAttempts:    authAttempts,
+		clientKeyPEM:    clientPEM,
+		clientPubKey:    clientPubKey,
+		authKeys:        authKeys,
+		hostSigner:      hostSigner,
+		authConfig: cloneAuthConfig(AuthConfig{
+			Password:                 opts.Password,
+			KeyboardInteractiveSteps: opts.KeyboardInteractiveSteps,
+			Banner:                   opts.Banner,
+			DisablePublicKey:         opts.DisablePublicKey,
+		}),
+		conns:  make(map[net.Conn]struct{}),
+		ctx:    ctx,
+		cancel: cancel,
 	}
 
 	srv.wg.Add(1)
@@ -233,6 +404,31 @@ func (s *Server) RemoteHome() string { return s.remoteHome }
 
 // ClientKeyPEM returns the generated OpenSSH private key PEM bytes, if any.
 func (s *Server) ClientKeyPEM() []byte { return append([]byte(nil), s.clientKeyPEM...) }
+
+// ClientPublicKey returns the generated client public key, if any.
+func (s *Server) ClientPublicKey() ssh.PublicKey { return s.clientPubKey }
+
+// AuthAttempts returns the number of authenticated SSH handshakes completed by
+// this server.
+func (s *Server) AuthAttempts() int32 { return s.authAttempts.Load() }
+
+// ResetAuthAttempts resets the authenticated handshake counter to zero.
+func (s *Server) ResetAuthAttempts() { s.authAttempts.Store(0) }
+
+// SetAuthConfig updates password, keyboard-interactive, banner, and public-key
+// auth settings for future connections.
+func (s *Server) SetAuthConfig(cfg AuthConfig) {
+	s.mu.Lock()
+	s.authConfig = cloneAuthConfig(cfg)
+	s.mu.Unlock()
+}
+
+// AuthConfig returns a snapshot of the active authentication settings.
+func (s *Server) AuthConfig() AuthConfig {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return cloneAuthConfig(s.authConfig)
+}
 
 // HostKeyPublicKey returns the current server host public key.
 func (s *Server) HostKeyPublicKey() ssh.PublicKey {
@@ -408,10 +604,12 @@ func (s *Server) acceptLoop() {
 func (s *Server) sshConfig() *ssh.ServerConfig {
 	s.mu.RLock()
 	signer := s.hostSigner
+	authCfg := cloneAuthConfig(s.authConfig)
 	s.mu.RUnlock()
 
-	cfg := &ssh.ServerConfig{
-		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+	cfg := &ssh.ServerConfig{}
+	if !authCfg.DisablePublicKey {
+		cfg.PublicKeyCallback = func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			marshaled := key.Marshal()
 			for _, allowed := range s.authKeys {
 				if bytes.Equal(allowed.Marshal(), marshaled) {
@@ -419,7 +617,44 @@ func (s *Server) sshConfig() *ssh.ServerConfig {
 				}
 			}
 			return nil, errors.New("public key not authorized")
-		},
+		}
+	}
+	if authCfg.Password != "" {
+		expected := authCfg.Password
+		cfg.PasswordCallback = func(_ ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
+			if subtle.ConstantTimeCompare(password, []byte(expected)) == 1 {
+				return &ssh.Permissions{}, nil
+			}
+			return nil, errors.New("invalid password")
+		}
+	}
+	if len(authCfg.KeyboardInteractiveSteps) > 0 {
+		steps := authCfg.KeyboardInteractiveSteps
+		cfg.KeyboardInteractiveCallback = func(_ ssh.ConnMetadata, client ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+			for _, step := range steps {
+				echos := make([]bool, len(step.Questions))
+				copy(echos, step.Echos)
+				answers, err := client(step.Name, step.Instruction, step.Questions, echos)
+				if err != nil {
+					return nil, err
+				}
+				if len(answers) != len(step.Answers) {
+					return nil, errors.New("keyboard-interactive answer count mismatch")
+				}
+				for i, want := range step.Answers {
+					if subtle.ConstantTimeCompare([]byte(answers[i]), []byte(want)) != 1 {
+						return nil, errors.New("keyboard-interactive authentication failed")
+					}
+				}
+			}
+			return &ssh.Permissions{}, nil
+		}
+	}
+	if authCfg.Banner != "" {
+		banner := authCfg.Banner
+		cfg.BannerCallback = func(_ ssh.ConnMetadata) string {
+			return banner
+		}
 	}
 	cfg.AddHostKey(signer)
 	return cfg
@@ -442,6 +677,7 @@ func (s *Server) handleConn(rawConn net.Conn) {
 	if err != nil {
 		return
 	}
+	s.authAttempts.Add(1)
 	defer func() { _ = sshConn.Close() }()
 
 	connCtx, connCancel := context.WithCancel(s.ctx)
@@ -460,7 +696,7 @@ func (s *Server) handleConn(rawConn net.Conn) {
 			connWG.Add(1)
 			go func() {
 				defer connWG.Done()
-				s.handleSession(connCtx, ch, chReqs)
+				s.handleSession(connCtx, sshConn, ch, chReqs)
 			}()
 		case "direct-tcpip":
 			if !s.allowForward {
@@ -544,8 +780,11 @@ type envPayload struct {
 	Value string
 }
 
-func (s *Server) handleSession(connCtx context.Context, ch ssh.Channel, reqs <-chan *ssh.Request) {
+func (s *Server) handleSession(connCtx context.Context, sshConn *ssh.ServerConn, ch ssh.Channel, reqs <-chan *ssh.Request) {
 	defer func() { _ = ch.Close() }()
+
+	var spyWG sync.WaitGroup
+	defer spyWG.Wait()
 
 	reqEnv := make(map[string]string)
 	for req := range reqs {
@@ -558,6 +797,21 @@ func (s *Server) handleSession(connCtx context.Context, ch ssh.Channel, reqs <-c
 			if req.WantReply {
 				_ = req.Reply(true, nil)
 			}
+		case "auth-agent-req@openssh.com":
+			if s.forwardAgentSpy == nil {
+				if req.WantReply {
+					_ = req.Reply(false, nil)
+				}
+				continue
+			}
+			if req.WantReply {
+				_ = req.Reply(true, nil)
+			}
+			spyWG.Add(1)
+			go func() {
+				defer spyWG.Done()
+				s.runForwardAgentSpy(sshConn)
+			}()
 		case "exec":
 			var ep execPayload
 			if err := ssh.Unmarshal(req.Payload, &ep); err != nil {
@@ -570,6 +824,9 @@ func (s *Server) handleSession(connCtx context.Context, ch ssh.Channel, reqs <-c
 				_ = req.Reply(true, nil)
 			}
 			code := s.runExec(connCtx, ch, ep.Command, reqEnv)
+			// Wait for any in-flight ForwardAgent spy before signaling session
+			// completion so OpenSSH keeps servicing auth-agent@openssh.com.
+			spyWG.Wait()
 			var status struct{ Status uint32 }
 			status.Status = code
 			_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(&status))
@@ -580,6 +837,57 @@ func (s *Server) handleSession(connCtx context.Context, ch ssh.Channel, reqs <-c
 			}
 		}
 	}
+}
+
+func (s *Server) runForwardAgentSpy(sshConn *ssh.ServerConn) {
+	spy := s.forwardAgentSpy
+	res := ForwardAgentSpyResult{
+		Requested:  true,
+		SignErrors: make(map[string]string),
+	}
+	agentCh, agentReqs, err := sshConn.OpenChannel("auth-agent@openssh.com", nil)
+	if err != nil {
+		res.ChannelErr = err.Error()
+		spy.record(res)
+		return
+	}
+	defer func() { _ = agentCh.Close() }()
+	go ssh.DiscardRequests(agentReqs)
+
+	res.ChannelOpened = true
+	client := agent.NewClient(agentCh)
+	keys, listErr := client.List()
+	if listErr != nil {
+		res.ListErr = listErr.Error()
+	} else {
+		res.ListedKeys = keys
+	}
+
+	seen := make(map[string]struct{})
+	attemptSign := func(pub ssh.PublicKey) {
+		if pub == nil {
+			return
+		}
+		fp := ssh.FingerprintSHA256(pub)
+		if _, dup := seen[fp]; dup {
+			return
+		}
+		seen[fp] = struct{}{}
+		res.SignAttempted = true
+		res.SignTargets = append(res.SignTargets, fp)
+		if _, signErr := client.Sign(pub, []byte("sshtest-forward-agent-probe")); signErr != nil {
+			res.SignErrors[fp] = signErr.Error()
+		} else {
+			res.SignSucceeded = append(res.SignSucceeded, fp)
+		}
+	}
+	for _, k := range keys {
+		attemptSign(k)
+	}
+	for _, extra := range spy.ExtraSignTargets {
+		attemptSign(extra)
+	}
+	spy.record(res)
 }
 
 func (s *Server) runExec(connCtx context.Context, ch ssh.Channel, command string, reqEnv map[string]string) uint32 {

@@ -2,12 +2,15 @@ package sshworker
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +18,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/filelock"
@@ -53,7 +58,6 @@ func TestProbeAndTrustHostKey(t *testing.T) {
 		runner := &Runner{
 			SSHConfigPath:  cfgPath,
 			KnownHostsPath: khPath,
-			ControlDir:     filepath.Join(base, "ctl"),
 		}
 		cfg := &leapmuxv1.SshHostConfig{
 			Target:          "devbox",
@@ -103,12 +107,10 @@ func TestProbeAndTrustHostKey(t *testing.T) {
 		lines := nonEmptyLines(string(raw))
 		require.Len(t, lines, 1, "already-trusted key must not be duplicated")
 
-		// 5. CheckHostKey now returns trusted, and stays trusted even with an
-		// active ControlMaster socket open.
+		// 5. CheckHostKey now returns trusted after a real Exec command.
 		out, _, execErr := runner.Exec(ctx, cfg, "echo alive", nil)
 		require.NoError(t, execErr)
 		assert.Equal(t, "alive\n", string(out))
-		t.Cleanup(func() { runner.CloseMaster(ctx, cfg) })
 
 		state, checkErr = CheckHostKey(ctx, runner, cfg)
 		require.NoError(t, checkErr)
@@ -322,14 +324,14 @@ func TestResolveKnownHostsPath(t *testing.T) {
 			"alice@10.0.0.5: Permission denied (publickey).",
 			"Connection closed by 10.0.0.5 port 22",
 		}, "\n")
-		state, err := classifyCheckHostKeyStderr(stderr, errors.New("exit status 255"), "10.0.0.5", "22", "", "10.0.0.5", hostKeyCheckingStrict)
+		state, err := classifyCheckHostKeyStderr(stderr, errors.New("exit status 255"), "10.0.0.5", "22", "", "10.0.0.5", HostKeyCheckingStrict)
 		assert.NoError(t, err)
 		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED, state)
 	})
 
 	t.Run("classifyCheckHostKeyStderr returns UNSPECIFIED on Connection refused", func(t *testing.T) {
 		stderr := "ssh: connect to host 10.0.0.9 port 22: Connection refused\n"
-		state, err := classifyCheckHostKeyStderr(stderr, errors.New("exit status 255"), "10.0.0.9", "22", "", "10.0.0.9", hostKeyCheckingStrict)
+		state, err := classifyCheckHostKeyStderr(stderr, errors.New("exit status 255"), "10.0.0.9", "22", "", "10.0.0.9", HostKeyCheckingStrict)
 		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED, state)
 		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE, ErrorCodeOf(err))
 	})
@@ -471,10 +473,8 @@ func TestStrictHostKeyCheckingConfigPolicies(t *testing.T) {
 			cfgPath, _ := writeHostConfig(t, srv, "awsbox", fmt.Sprintf("  StrictHostKeyChecking %s\n  UserKnownHostsFile /dev/null\n", directive))
 			runner := &Runner{
 				SSHConfigPath: cfgPath,
-				ControlDir:    t.TempDir(),
 			}
 			cfg := &leapmuxv1.SshHostConfig{Target: "awsbox"}
-			t.Cleanup(func() { runner.CloseMaster(ctx, cfg) })
 
 			state, checkErr := CheckHostKey(ctx, runner, cfg)
 			require.NoError(t, checkErr)
@@ -491,12 +491,11 @@ func TestStrictHostKeyCheckingConfigPolicies(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
 
-			res, err := sup.Test(ctx, cfg, false, "")
+			res, err := sup.Test(ctx, cfg, TestOptions{})
 			require.NoError(t, err)
 			assert.True(t, res.GetReachable(), "error: %s", res.GetErrorMessage())
 
 			// Rotate the host key (simulating EC2 instance replacement on the same IP/alias).
-			runner.CloseMaster(ctx, cfg)
 			_, err = srv.RotateHostKey()
 			require.NoError(t, err)
 
@@ -504,7 +503,7 @@ func TestStrictHostKeyCheckingConfigPolicies(t *testing.T) {
 			require.NoError(t, checkErrAfter)
 			assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED, stateAfter)
 
-			resAfter, err := sup.Test(ctx, cfg, false, "")
+			resAfter, err := sup.Test(ctx, cfg, TestOptions{})
 			require.NoError(t, err)
 			assert.True(t, resAfter.GetReachable(), "error: %s", resAfter.GetErrorMessage())
 		})
@@ -521,7 +520,7 @@ func TestStrictHostKeyCheckingConfigPolicies(t *testing.T) {
 		cfgPath, _ := writeHostConfig(t, srv, "ec2stale", fmt.Sprintf("  StrictHostKeyChecking no\n  UserKnownHostsFile %q\n", khPath))
 
 		// Seed known_hosts with the initial key, then rotate the server key.
-		runner := &Runner{SSHConfigPath: cfgPath, ControlDir: t.TempDir()}
+		runner := &Runner{SSHConfigPath: cfgPath}
 		cfg := &leapmuxv1.SshHostConfig{Target: "ec2stale"}
 		probe, err := ProbeHostKey(ctx, runner, cfg)
 		require.NoError(t, err)
@@ -537,7 +536,6 @@ func TestStrictHostKeyCheckingConfigPolicies(t *testing.T) {
 		out, _, execErr := runner.Exec(ctx, cfg, "echo stale-ok", nil)
 		require.NoError(t, execErr)
 		assert.Equal(t, "stale-ok\n", string(out))
-		t.Cleanup(func() { runner.CloseMaster(ctx, cfg) })
 
 		// If auth fails on a StrictHostKeyChecking no host with a stale known_hosts
 		// entry, ClassifyStderr must report AUTH_FAILED, not HOST_KEY_CHANGED.
@@ -553,7 +551,7 @@ func TestStrictHostKeyCheckingConfigPolicies(t *testing.T) {
 			srv.Host(), srv.Port(), srv.User(), khPath,
 		)
 		require.NoError(t, os.WriteFile(badCfgPath, []byte(badCfgText), 0o600))
-		badRunner := &Runner{SSHConfigPath: badCfgPath, ControlDir: t.TempDir()}
+		badRunner := &Runner{SSHConfigPath: badCfgPath}
 		_, _, badExecErr := badRunner.Exec(ctx, &leapmuxv1.SshHostConfig{Target: "ec2stale-badauth"}, "echo nope", nil)
 		require.Error(t, badExecErr)
 		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED, ErrorCodeOf(badExecErr))
@@ -599,9 +597,8 @@ func TestStrictHostKeyCheckingConfigPolicies(t *testing.T) {
 		)
 		require.NoError(t, os.WriteFile(cfgPath, []byte(cfgText), 0o600))
 
-		runner := &Runner{SSHConfigPath: cfgPath, ControlDir: t.TempDir()}
+		runner := &Runner{SSHConfigPath: cfgPath}
 		targetCfg := &leapmuxv1.SshHostConfig{Target: "aws-behind-bastion"}
-		t.Cleanup(func() { runner.CloseMaster(ctx, targetCfg) })
 
 		// Untrusted bastion must still fail closed with HOST_KEY_UNKNOWN.
 		state, checkErr := CheckHostKey(ctx, runner, targetCfg)
@@ -633,9 +630,8 @@ func TestStrictHostKeyCheckingConfigPolicies(t *testing.T) {
 		require.NoError(t, os.WriteFile(khPath, nil, 0o600))
 		cfgPath, _ := writeHostConfig(t, srv, "acceptbox", fmt.Sprintf("  StrictHostKeyChecking accept-new\n  UserKnownHostsFile %q\n", khPath))
 
-		runner := &Runner{SSHConfigPath: cfgPath, ControlDir: t.TempDir()}
+		runner := &Runner{SSHConfigPath: cfgPath}
 		cfg := &leapmuxv1.SshHostConfig{Target: "acceptbox"}
-		t.Cleanup(func() { runner.CloseMaster(ctx, cfg) })
 
 		// Explicit TrustHostKey with a mismatched fingerprint must STILL fail closed without writing.
 		err = TrustHostKey(ctx, runner, cfg, "SHA256:wrongfingerprint")
@@ -656,12 +652,11 @@ func TestStrictHostKeyCheckingConfigPolicies(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
 
-		res, err := sup.Test(ctx, cfg, false, "")
+		res, err := sup.Test(ctx, cfg, TestOptions{})
 		require.NoError(t, err)
 		assert.True(t, res.GetReachable(), "error: %s", res.GetErrorMessage())
 
 		// Rotating the host key must STILL fail closed with HOST_KEY_CHANGED under accept-new!
-		runner.CloseMaster(ctx, cfg)
 		_, err = srv.RotateHostKey()
 		require.NoError(t, err)
 
@@ -669,7 +664,7 @@ func TestStrictHostKeyCheckingConfigPolicies(t *testing.T) {
 		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED, rotState)
 		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED, ErrorCodeOf(rotErr))
 
-		resAfter, err := sup.Test(ctx, cfg, false, "")
+		resAfter, err := sup.Test(ctx, cfg, TestOptions{})
 		require.NoError(t, err)
 		assert.False(t, resAfter.GetReachable())
 		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED, resAfter.GetErrorCode())
@@ -681,9 +676,8 @@ func TestStrictHostKeyCheckingConfigPolicies(t *testing.T) {
 		t.Cleanup(func() { _ = srv.Close() })
 
 		cfgPath, _ := writeHostConfig(t, srv, "acceptnull", "  StrictHostKeyChecking accept-new\n  UserKnownHostsFile /dev/null\n")
-		runner := &Runner{SSHConfigPath: cfgPath, ControlDir: t.TempDir()}
+		runner := &Runner{SSHConfigPath: cfgPath}
 		cfg := &leapmuxv1.SshHostConfig{Target: "acceptnull"}
-		t.Cleanup(func() { runner.CloseMaster(ctx, cfg) })
 
 		state, checkErr := CheckHostKey(ctx, runner, cfg)
 		require.NoError(t, checkErr)
@@ -693,7 +687,7 @@ func TestStrictHostKeyCheckingConfigPolicies(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
 
-		res, err := sup.Test(ctx, cfg, false, "")
+		res, err := sup.Test(ctx, cfg, TestOptions{})
 		require.NoError(t, err)
 		assert.True(t, res.GetReachable(), "error: %s", res.GetErrorMessage())
 	})
@@ -705,9 +699,8 @@ func TestStrictHostKeyCheckingConfigPolicies(t *testing.T) {
 			t.Cleanup(func() { _ = srv.Close() })
 
 			cfgPath, _ := writeHostConfig(t, srv, "khnone", fmt.Sprintf("  StrictHostKeyChecking %s\n  UserKnownHostsFile none\n", directive))
-			runner := &Runner{SSHConfigPath: cfgPath, ControlDir: t.TempDir()}
+			runner := &Runner{SSHConfigPath: cfgPath}
 			cfg := &leapmuxv1.SshHostConfig{Target: "khnone"}
-			t.Cleanup(func() { runner.CloseMaster(ctx, cfg) })
 
 			state, checkErr := CheckHostKey(ctx, runner, cfg)
 			assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN, state)
@@ -717,8 +710,146 @@ func TestStrictHostKeyCheckingConfigPolicies(t *testing.T) {
 
 	t.Run("StrictHostKeyChecking no does not treat pre-target auth rejection as trusted", func(t *testing.T) {
 		stderr := "bastion@10.0.0.1: Permission denied (publickey).\n"
-		state, err := classifyCheckHostKeyStderr(stderr, errors.New("exit status 255"), "10.0.0.5", "22", "", "10.0.0.5", hostKeyCheckingDisabled)
+		state, err := classifyCheckHostKeyStderr(stderr, errors.New("exit status 255"), "10.0.0.5", "22", "", "10.0.0.5", HostKeyCheckingDisabled)
 		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED, state)
 		assert.Error(t, err)
 	})
+
+	t.Run("StrictHostKeyChecking no does not report a changed key when the target closes the connection", func(t *testing.T) {
+		// OpenSSH warns about the stale known_hosts entry, continues past the
+		// host key check, and then loses the connection before authentication.
+		stderr := "debug1: Authenticating to 10.0.0.5:22 as 'alice'\n" +
+			"debug1: Server host key: ssh-ed25519 SHA256:rCy0o8Kr/BGsR/nIjQTyJC8U9wlwEuAr+QwcaEzzen0\n" +
+			openSSHChangedHostKeyWarning +
+			"debug1: SSH2_MSG_NEWKEYS sent\n" +
+			"Connection closed by 10.0.0.5 port 22\n"
+		state, err := classifyCheckHostKeyStderr(stderr, errors.New("exit status 255"), "10.0.0.5", "22", "", "10.0.0.5", HostKeyCheckingDisabled)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED, state)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE, ErrorCodeOf(err))
+		assert.NotContains(t, err.Error(), "REMOTE HOST IDENTIFICATION HAS CHANGED")
+	})
+
+	t.Run("strict checking still reports a changed key", func(t *testing.T) {
+		stderr := "debug1: Authenticating to 10.0.0.5:22 as 'alice'\n" +
+			"debug1: Server host key: ssh-ed25519 SHA256:rCy0o8Kr/BGsR/nIjQTyJC8U9wlwEuAr+QwcaEzzen0\n" +
+			openSSHChangedHostKeyWarning +
+			"Host key for 10.0.0.5 has changed and you have requested strict checking.\n" +
+			"Host key verification failed.\n"
+		state, err := classifyCheckHostKeyStderr(stderr, errors.New("exit status 255"), "10.0.0.5", "22", "", "10.0.0.5", HostKeyCheckingStrict)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED, state)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED, ErrorCodeOf(err))
+	})
+}
+
+func TestIsDefaultKnownHostsPairAndConfigWalkSkip(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "alice")
+	p1 := filepath.Join(home, ".ssh", "known_hosts")
+	p2 := filepath.Join(home, ".ssh", "known_hosts2")
+
+	assert.True(t, isDefaultKnownHostsPair("~/.ssh/known_hosts ~/.ssh/known_hosts2", home))
+	assert.True(t, isDefaultKnownHostsPair("~/.ssh/known_hosts ~/.ssh/known_hosts2", ""))
+	assert.True(t, isDefaultKnownHostsPair(p1+" "+p2, home))
+	assert.True(t, isDefaultKnownHostsPair(filepath.ToSlash(p1)+" "+filepath.ToSlash(p2), home))
+
+	assert.False(t, isDefaultKnownHostsPair(p1+" "+p2, ""))
+	assert.False(t, isDefaultKnownHostsPair("/home/my user/.ssh/known_hosts /home/my user/.ssh/known_hosts2", "/home/my user"))
+	assert.False(t, isDefaultKnownHostsPair("~/.ssh/known_hosts2 ~/.ssh/known_hosts", home))
+	assert.False(t, isDefaultKnownHostsPair("~/.ssh/known_hosts", home))
+	assert.False(t, isDefaultKnownHostsPair("/custom/known_hosts /custom/known_hosts2", home))
+
+	// Confirm resolveUserKnownHostsCandidates skips walking SSHConfigPath when
+	// userknownhostsfile matches the default two-file pair. Even if the config
+	// file points to an unreadable directory or has custom quoted tokens, the
+	// default pair resolves directly to [p1, p2].
+	unreadableCfgDir := t.TempDir()
+	runner := &Runner{SSHConfigPath: unreadableCfgDir}
+	cfg := &leapmuxv1.SshHostConfig{Target: "devbox"}
+	paths, rawUser, disabled := resolveUserKnownHostsCandidates(
+		runner,
+		cfg,
+		map[string]string{"userknownhostsfile": "~/.ssh/known_hosts ~/.ssh/known_hosts2"},
+		home,
+	)
+	assert.False(t, disabled)
+	assert.Equal(t, "~/.ssh/known_hosts ~/.ssh/known_hosts2", rawUser)
+	assert.Equal(t, []string{p1, p2}, paths)
+}
+
+func TestScanKnownHostsFingerprintsForTargets(t *testing.T) {
+	t.Parallel()
+
+	newPub := func(t *testing.T) (ssh.PublicKey, string, string) {
+		t.Helper()
+		pub, _, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		sshPub, err := ssh.NewPublicKey(pub)
+		require.NoError(t, err)
+		fp := ssh.FingerprintSHA256(sshPub)
+		wire := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub)))
+		return sshPub, fp, wire
+	}
+
+	_, fpAlpha1, wireAlpha1 := newPub(t)
+	_, fpAlpha2, wireAlpha2 := newPub(t)
+	_, fpPort, wirePort := newPub(t)
+	_, fpWild, wireWild := newPub(t)
+	_, fpHashed, wireHashed := newPub(t)
+	_, fpRevoked, wireRevoked := newPub(t)
+	_, _, wireCA := newPub(t)
+
+	dir := t.TempDir()
+	kh1 := filepath.Join(dir, "known_hosts")
+	kh2 := filepath.Join(dir, "known_hosts2")
+	missing := filepath.Join(dir, "does_not_exist")
+
+	hashedHost := knownhosts.HashHostname("hashed.example.test")
+
+	file1 := strings.Join([]string{
+		"# comment line",
+		"not a valid known_hosts line",
+		"alpha.example.test " + wireAlpha1,
+		"alpha.example.test " + wireAlpha1, // duplicate must deduplicate
+		"[portbox.example.test]:2222 " + wirePort,
+		"*.wild.example.test,!blocked.wild.example.test " + wireWild,
+		hashedHost + " " + wireHashed,
+		"alpha.example.test " + wireRevoked,
+		"@cert-authority *.example.test " + wireCA,
+	}, "\n") + "\n"
+
+	file2 := strings.Join([]string{
+		"alpha.example.test " + wireAlpha2,
+		"@revoked * " + wireRevoked, // revokes wireRevoked globally across files
+	}, "\n") + "\n"
+
+	require.NoError(t, os.WriteFile(kh1, []byte(file1), 0o600))
+	require.NoError(t, os.WriteFile(kh2, []byte(file2), 0o600))
+
+	// Empty inputs return nil.
+	assert.Nil(t, ScanKnownHostsFingerprintsForTargets(nil, []string{"alpha.example.test"}))
+	assert.Nil(t, ScanKnownHostsFingerprintsForTargets([]string{kh1}, nil))
+	assert.Nil(t, ScanKnownHostsFingerprintsForTargets([]string{kh1}, []string{"   "}))
+
+	got := ScanKnownHostsFingerprintsForTargets(
+		[]string{kh1, missing, kh1, kh2},
+		[]string{
+			" ALPHA.EXAMPLE.TEST ",
+			"[portbox.example.test]:2222",
+			"ok.wild.example.test",
+			"blocked.wild.example.test",
+			"hashed.example.test",
+			"unknown.example.test",
+		},
+	)
+
+	wantAlpha := []string{fpAlpha1, fpAlpha2}
+	slices.Sort(wantAlpha)
+	assert.Equal(t, wantAlpha, got["alpha.example.test"], "alpha must include sorted unique non-revoked keys across both files")
+	assert.Equal(t, []string{fpPort}, got["[portbox.example.test]:2222"])
+	assert.Equal(t, []string{fpWild}, got["ok.wild.example.test"])
+	assert.Empty(t, got["blocked.wild.example.test"], "negated wildcard host must not match")
+	assert.Equal(t, []string{fpHashed}, got["hashed.example.test"], "salted |1| hashed hostname must match")
+	assert.Empty(t, got["unknown.example.test"])
+	assert.NotContains(t, got["alpha.example.test"], fpRevoked, "globally @revoked key must be excluded")
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/skills"
 	"github.com/leapmux/leapmux/internal/util/ptrconv"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 const (
@@ -207,7 +208,7 @@ func (rows skillTargetStatusRows) TextValue() string {
 	}
 	parts := make([]string, 0, len(rows))
 	for _, row := range rows {
-		parts = append(parts, cli.SanitizeSingleLine(row.Target)+":"+cli.SanitizeSingleLine(row.State))
+		parts = append(parts, termsanitize.SingleLine(row.Target)+":"+termsanitize.SingleLine(row.State))
 	}
 	return strings.Join(parts, ", ")
 }
@@ -295,12 +296,12 @@ func (r skillStatusResult) RenderTextWithOptions(w io.Writer, opts cli.TableOpti
 
 func writeSkillSummary(w io.Writer, scope, workerID string, autoSync *bool, targets []string, primaryDir string) error {
 	if scope != "" {
-		if _, err := fmt.Fprintf(w, "Scope: %s\n", cli.SanitizeSingleLine(scope)); err != nil {
+		if _, err := fmt.Fprintf(w, "Scope: %s\n", termsanitize.SingleLine(scope)); err != nil {
 			return err
 		}
 	}
 	if workerID != "" {
-		if _, err := fmt.Fprintf(w, "Worker: %s\n", cli.SanitizeSingleLine(workerID)); err != nil {
+		if _, err := fmt.Fprintf(w, "Worker: %s\n", termsanitize.SingleLine(workerID)); err != nil {
 			return err
 		}
 	}
@@ -316,14 +317,14 @@ func writeSkillSummary(w io.Writer, scope, workerID string, autoSync *bool, targ
 	if len(targets) > 0 {
 		clean := make([]string, len(targets))
 		for i, t := range targets {
-			clean[i] = cli.SanitizeSingleLine(t)
+			clean[i] = termsanitize.SingleLine(t)
 		}
 		if _, err := fmt.Fprintf(w, "Targets: %s\n", strings.Join(clean, ", ")); err != nil {
 			return err
 		}
 	}
 	if primaryDir != "" {
-		if _, err := fmt.Fprintf(w, "Primary dir: %s\n", cli.SanitizeSingleLine(primaryDir)); err != nil {
+		if _, err := fmt.Fprintf(w, "Primary dir: %s\n", termsanitize.SingleLine(primaryDir)); err != nil {
 			return err
 		}
 	}
@@ -449,27 +450,27 @@ func (r skillDiffResult) RenderText(w io.Writer) error {
 			target = r.Targets[0]
 		}
 		if _, err := fmt.Fprintf(w, "=== %s (%s, %s) ===\n",
-			cli.SanitizeSingleLine(d.Name),
-			cli.SanitizeSingleLine(target),
-			cli.SanitizeSingleLine(string(d.State)),
+			termsanitize.SingleLine(d.Name),
+			termsanitize.SingleLine(target),
+			termsanitize.SingleLine(string(d.State)),
 		); err != nil {
 			return err
 		}
 		if d.State == skills.StateNotInstalled {
-			if _, err := fmt.Fprintf(w, "not installed (%s)\n", cli.SanitizeSingleLine(d.Path)); err != nil {
+			if _, err := fmt.Fprintf(w, "not installed (%s)\n", termsanitize.SingleLine(d.Path)); err != nil {
 				return err
 			}
 			continue
 		}
 		if len(d.Files) == 0 {
-			if _, err := fmt.Fprintf(w, "status: %s\n", cli.SanitizeSingleLine(string(d.State))); err != nil {
+			if _, err := fmt.Fprintf(w, "status: %s\n", termsanitize.SingleLine(string(d.State))); err != nil {
 				return err
 			}
 			continue
 		}
 		for _, f := range d.Files {
 			if f.Diff != "" {
-				clean := cli.SanitizeTerminalText(f.Diff)
+				clean := termsanitize.Text(f.Diff)
 				if _, err := io.WriteString(w, clean); err != nil {
 					return err
 				}
@@ -480,7 +481,7 @@ func (r skillDiffResult) RenderText(w io.Writer) error {
 				}
 				continue
 			}
-			if _, err := fmt.Fprintf(w, "%s: %s\n", cli.SanitizeSingleLine(f.Status), cli.SanitizeSingleLine(f.RelPath)); err != nil {
+			if _, err := fmt.Fprintf(w, "%s: %s\n", termsanitize.SingleLine(f.Status), termsanitize.SingleLine(f.RelPath)); err != nil {
 				return err
 			}
 		}

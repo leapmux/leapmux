@@ -7,7 +7,6 @@ import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
-import type { ChannelStatus } from '~/stores/workerChannelStatus.store'
 import ArrowBigRightDash from 'lucide-solid/icons/arrow-big-right-dash'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import ChevronsLeftRightEllipsis from 'lucide-solid/icons/chevrons-left-right-ellipsis'
@@ -37,6 +36,7 @@ import {
   buildSshHostByWorkerId,
   deriveSshGatewayWorkers,
   hasMultipleSshGateways,
+  isCurrentLocalWorker,
   managedSshHostKey,
   resolveGatewayName,
 } from '~/lib/sshGateways'
@@ -44,6 +44,7 @@ import { errorText } from '~/styles/shared.css'
 import {
   formatSshProgress,
   formatSshTargetSummary,
+  isSshAuthRequired,
   isSshHostKeyError,
   isSshInProgress,
   sshHostDisplayName,
@@ -59,20 +60,27 @@ export interface WorkerSectionContentProps {
   workersLoaded?: boolean
   sshHosts?: ManagedSshHost[]
   workerInfo: (id: string) => WorkerInfo | null
-  channelStatus: (id: string) => ChannelStatus
   onAddTunnel: (target: AddTunnelTarget) => void
   onDeregister: (worker: Worker) => void
   onRegisterWorker?: () => void
   sshHostActions?: SshHostActions | undefined
 }
 
-const statusClass: Record<ChannelStatus, string> = {
+/**
+ * Whether a Worker is connected to the Hub, as the Hub's Worker list reports
+ * it. The list refreshes when a Worker comes online or goes offline. The dot
+ * follows this presence, not the browser's channels: a channel opens only when
+ * something uses the Worker, so an online Worker can have no open channel.
+ */
+type WorkerPresence = 'connected' | 'disconnected'
+
+const statusClass: Record<WorkerPresence, string> = {
   connected: styles.statusConnected,
   disconnected: styles.statusDisconnected,
 }
 
 /** What the dot's colour means. The dot has no other way to say it. */
-const statusLabel: Record<ChannelStatus, string> = {
+const statusLabel: Record<WorkerPresence, string> = {
   connected: 'Connected',
   disconnected: 'Disconnected',
 }
@@ -83,10 +91,11 @@ interface TunnelReview {
   scope: WorkerTrustScope
 }
 
-function formatSshSubtitle(host: SshHost): {
+function formatSshSubtitle(host: SshHost, canInteractiveSignIn: boolean): {
   text: string
   tone: 'muted' | 'warning' | 'error'
   showVerifyKey: boolean
+  showSignIn: boolean
 } {
   const status = host.status
   const state = status?.state
@@ -95,23 +104,65 @@ function formatSshSubtitle(host: SshHost): {
       text: formatSshProgress(host),
       tone: 'muted',
       showVerifyKey: false,
+      showSignIn: false,
+    }
+  }
+  if (isSshAuthRequired(host)) {
+    if (canInteractiveSignIn) {
+      return {
+        text: 'Sign-in required',
+        tone: 'warning',
+        showVerifyKey: false,
+        showSignIn: true,
+      }
+    }
+    return {
+      text: status?.errorMessage || 'Sign-in required',
+      tone: state === SshHostState.ERROR
+        ? 'error'
+        : 'warning',
+      showVerifyKey: false,
+      showSignIn: false,
     }
   }
   if (state === SshHostState.ERROR) {
-    if (status?.errorCode === SshErrorCode.HOST_KEY_UNKNOWN)
-      return { text: 'Unknown host key', tone: 'warning', showVerifyKey: true }
-    if (status?.errorCode === SshErrorCode.HOST_KEY_CHANGED)
-      return { text: 'Host key changed', tone: 'error', showVerifyKey: true }
-    return { text: status?.errorMessage || 'SSH connection error', tone: 'error', showVerifyKey: false }
+    if (status?.errorCode === SshErrorCode.HOST_KEY_UNKNOWN) {
+      return {
+        text: 'Unknown host key',
+        tone: 'warning',
+        showVerifyKey: true,
+        showSignIn: false,
+      }
+    }
+    if (status?.errorCode === SshErrorCode.HOST_KEY_CHANGED) {
+      return {
+        text: 'Host key changed',
+        tone: 'error',
+        showVerifyKey: true,
+        showSignIn: false,
+      }
+    }
+    return {
+      text: status?.errorMessage || 'SSH connection error',
+      tone: 'error',
+      showVerifyKey: false,
+      showSignIn: false,
+    }
   }
   if (state === SshHostState.CONNECTED) {
     return {
       text: formatSshTargetSummary(host),
       tone: 'muted',
       showVerifyKey: false,
+      showSignIn: false,
     }
   }
-  return { text: 'SSH disconnected', tone: 'muted', showVerifyKey: false }
+  return {
+    text: 'SSH disconnected',
+    tone: 'muted',
+    showVerifyKey: false,
+    showSignIn: false,
+  }
 }
 
 const SshConnectingSpinner: Component = () => (
@@ -203,6 +254,9 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
 
   const gatewayNameFor = (gatewayWorkerId: string): string =>
     resolveGatewayName(gatewayWorkerId, props.workerInfo)
+
+  const isLocalGatewayFor = (gatewayWorkerId: string): boolean =>
+    isCurrentLocalWorker(props.workers, gatewayWorkerId)
 
   // Only the winning `(gatewayWorkerId, host.id)` entry attached to each
   // visible Worker row is excluded from `unlinkedSshHosts`, so a second
@@ -330,7 +384,11 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
   }
 
   function renderSshSubtitle(getEntry: () => ManagedSshHost) {
-    const info = createMemo(() => formatSshSubtitle(getEntry().host))
+    const info = createMemo(() => {
+      const entry = getEntry()
+      const canInteractiveSignIn = getCapabilities().sshInteractiveAuth && isLocalGatewayFor(entry.gatewayWorkerId)
+      return formatSshSubtitle(entry.host, canInteractiveSignIn)
+    })
     const toneClass = () => (info().tone === 'warning'
       ? styles.sshSubtitleWarning
       : info().tone === 'error'
@@ -353,6 +411,19 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
               }}
             >
               Verify key
+            </button>
+          </Show>
+          <Show when={info().showSignIn}>
+            <button
+              type="button"
+              class={`outline ${styles.sshInlineAction}`}
+              data-testid="ssh-sign-in"
+              onClick={(e) => {
+                e.stopPropagation()
+                props.sshHostActions?.onConnect(getEntry())
+              }}
+            >
+              Sign in
             </button>
           </Show>
         </div>
@@ -431,7 +502,9 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
               || linkedSsh()?.host.config?.target
               || '\u2014',
             )
-            const status = () => props.channelStatus(worker.id)
+            const status = (): WorkerPresence => (worker.online
+              ? 'connected'
+              : 'disconnected')
             const sshBusy = () => {
               const ssh = linkedSsh()
               return ssh !== undefined && isSshInProgress(ssh.host)
@@ -507,6 +580,9 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                           onDeregister: () => props.onDeregister(worker),
                         }}
                         sshHost={linkedSsh()}
+                        isLocalGateway={linkedSsh()
+                          ? isLocalGatewayFor(linkedSsh()!.gatewayWorkerId)
+                          : false}
                         gatewayName={showGatewayLabel() && linkedSsh()
                           ? gatewayNameFor(linkedSsh()!.gatewayWorkerId)
                           : undefined}
@@ -663,6 +739,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                       <WorkerContextMenu
                         contextMenuFor={rowEl}
                         sshHost={entry()}
+                        isLocalGateway={isLocalGatewayFor(entry().gatewayWorkerId)}
                         gatewayName={showGatewayLabel()
                           ? gatewayNameFor(entry().gatewayWorkerId)
                           : undefined}

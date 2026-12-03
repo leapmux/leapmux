@@ -58,7 +58,7 @@ func (r ProbeRun) Values(key string) []string {
 }
 
 // NewEnvProbe writes the fake, named binary, into a new directory. Pass
-// Program to a start that takes a launch.Spec, so no PATH lookup can find the
+// Program to a start that takes a shellwrap.Spec, so no PATH lookup can find the
 // real CLI in its place.
 //
 // A run whose first argument is a key of answers prints that value and exits

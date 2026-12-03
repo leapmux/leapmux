@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/stretchr/testify/assert"
@@ -57,9 +58,9 @@ func TestProfileCommandWindowsPowerShellExplicitProfile(t *testing.T) {
 						assertWindowsPowerShellFunction(t, shell, dir, configure)
 						return
 					}
-					spec := ShellCommands(candidate)
+					spec := shellwrap.ShellCommands(candidate)
 					if candidate == windowsProfileNative {
-						spec = Spec{Program: native}
+						spec = shellwrap.Spec{Program: native}
 					}
 					assertWindowsNativeProfileLaunch(t, shell, dir, false, spec, configure)
 				})
@@ -109,7 +110,7 @@ printf '%s\t%s\t%s\t%s\n' "$BASH_VERSION" "$BASH" "$OSTYPE" "$leapmux_profile_mo
 			for _, candidate := range []string{windowsProfileNative, windowsProfileAlias, windowsProfileFunction} {
 				t.Run(candidate, func(t *testing.T) {
 					require.Equal(t, ProbeYes, CheckBinary(t.Context(), shell, mode.login, candidate))
-					assertWindowsNativeProfileLaunch(t, shell, home, mode.login, ShellCommands(candidate), func(*exec.Cmd) {})
+					assertWindowsNativeProfileLaunch(t, shell, home, mode.login, shellwrap.ShellCommands(candidate), func(*exec.Cmd) {})
 				})
 			}
 			assertWindowsGitBashProfileReads(t, witness, mode.name, mode.profile, 9)
@@ -141,12 +142,12 @@ func windowsProfileArguments() []string {
 	return []string{"", "a b", `a"b`, "it's", `two\\slashes\`, `spaced path\`, "*.txt", "!event", "$a;&|()", "--flag", "/literal/argument", "한글"}
 }
 
-func windowsProfileExchangeSpec(shell, directory string, login bool, spec Spec, args []string) WrapSpec {
-	return WrapSpec{
+func windowsProfileExchangeSpec(shell, directory string, login bool, spec shellwrap.Spec, args []string) shellwrap.WrapSpec {
+	return shellwrap.WrapSpec{
 		Shell: shell, WorkingDir: directory, LoginShell: login, Launch: spec, BaseArgs: args,
 		StripEnvKeys: []string{profilePeerStripEnv},
 		SetEnv:       []string{profilePeerLiteralEnv + "=" + windowsProfileLiteral},
-		EnvGated: &EnvGatedArgs{
+		EnvGated: &shellwrap.EnvGatedArgs{
 			EnvVars: []string{profilePeerStripEnv},
 			MetaKey: "windows_test_gate",
 			Args:    []string{"--gated"},
@@ -154,7 +155,7 @@ func windowsProfileExchangeSpec(shell, directory string, login bool, spec Spec, 
 	}
 }
 
-func assertWindowsNativeProfileLaunch(t *testing.T, shell, directory string, login bool, spec Spec, configure func(*exec.Cmd)) {
+func assertWindowsNativeProfileLaunch(t *testing.T, shell, directory string, login bool, spec shellwrap.Spec, configure func(*exec.Cmd)) {
 	t.Helper()
 	const selectPeer = "-test.run=^TestProfileCommandPeer$"
 	args := windowsProfileArguments()
@@ -167,7 +168,7 @@ func assertWindowsNativeProfileLaunch(t *testing.T, shell, directory string, log
 
 	stopCtx, stop := context.WithTimeout(t.Context(), 30*time.Second)
 	defer stop()
-	stopped, _, _ := wrapTestCommand(t, stopCtx, WrapSpec{
+	stopped, _, _ := wrapTestCommand(t, stopCtx, shellwrap.WrapSpec{
 		Shell: shell, WorkingDir: directory, LoginShell: login, Launch: spec, BaseArgs: []string{selectPeer, "--"},
 	})
 	configure(stopped)
@@ -181,7 +182,7 @@ func assertWindowsPowerShellExplicitDiscovery(t *testing.T, shell, directory, ca
 	names := []string{missing, candidate}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	probe, err := newShellCommand(ctx, shell, false, renderCommandProbe(terminal.ShellBaseName(shell), nonce, names, false, false), directory, nil)
+	probe, err := shellwrap.NewShellCommand(ctx, shell, false, shellwrap.RenderCommandProbe(terminal.ShellBaseName(shell), nonce, names, false, false), directory, nil)
 	require.NoError(t, err)
 	configure(probe)
 	output, err := probe.CombinedOutput()
@@ -195,7 +196,7 @@ func assertWindowsPowerShellFunction(t *testing.T, shell, directory string, conf
 	args := windowsProfileArguments()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	cmd, delimiter, _ := wrapTestCommand(t, ctx, windowsProfileExchangeSpec(shell, directory, false, ShellCommands(windowsProfileFunction), args))
+	cmd, delimiter, _ := wrapTestCommand(t, ctx, windowsProfileExchangeSpec(shell, directory, false, shellwrap.ShellCommands(windowsProfileFunction), args))
 	configure(cmd)
 	literal := windowsProfileLiteral
 	assertProfileCommandExchangeWithEnvironment(t, cmd, delimiter, append(args, "--gated"), &profilePeerEnvironment{Literal: &literal})

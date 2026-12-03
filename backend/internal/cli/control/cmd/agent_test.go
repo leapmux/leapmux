@@ -23,6 +23,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 // TestResolveProvider_KnownAliasShortCircuits pins the happy path:
@@ -450,7 +451,7 @@ func TestRunAgentList_StatusColumnVisibilityAndStability(t *testing.T) {
 		require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
 		lines := strings.Split(strings.TrimRight(out.Stdout, "\n"), "\n")
 		require.Len(t, lines, 2)
-		assert.Equal(t, []string{"ID", "STATUS"}, strings.Fields(cli.SanitizeTerminalText(lines[0])))
+		assert.Equal(t, []string{"ID", "STATUS"}, strings.Fields(termsanitize.Text(lines[0])))
 		assert.Contains(t, lines[1], "\x1b[32mactive\x1b[0m", "status column must retain ,state green ANSI styling")
 	})
 

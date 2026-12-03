@@ -24,6 +24,8 @@ Do not confuse at-rest encryption with end-to-end encryption (E2EE):
 | **Zero-gateway CLI SSH host records** | Control CLI `<ConfigDir>/ssh-hosts.json` | Unencrypted JSON (mode `0600`, config metadata only — no SSH secrets). |
 | **SSH-bootstrapped remote Worker state** | Remote `~/.local/share/leapmux/ssh-worker/{bin,hubs/<host-key>,ephemeral}/` | Same per-Worker SQLite (`worker.db`) and `state.json` (mode `0600`) on the remote host, isolated per owner and SSH host record; `ephemeral/` is removed on CLI exit. |
 | **OpenSSH host-key trust** | Gateway Worker or local CLI `~/.ssh/known_hosts` (or `LEAPMUX_SSH_KNOWN_HOSTS`) | Standard OpenSSH `known_hosts` file owned by the OS user running `ssh`. |
+| **Desktop SSH auth settings & keyring metadata** | LeapMux Desktop `~/.config/leapmux/desktop/desktop.json` and `ssh-keyring-index.json` | Unencrypted local JSON (mode `0600`, parent directory `0700` on Unix) holding device-local preferences and hashed keyring lookup metadata only — zero secrets and zero raw server prompts. |
+| **Opt-in saved SSH credentials** | OS keyring (macOS Keychain, Windows Credential Manager, Linux Secret Service) under `LeapMux SSH Credentials` | Protected by your operating system's credential store. Never stored in `worker.db`, `hub.db`, or plaintext fallback files. Remove per-host saved passwords with **Forget saved password** or by removing the host. |
 
 ### What stays in the browser
 

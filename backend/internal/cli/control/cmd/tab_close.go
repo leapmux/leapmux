@@ -16,6 +16,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/hub/crdt"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 // newTabCloseLeafFor builds `tab close`, `agent close`, or `terminal close`.
@@ -292,7 +293,7 @@ func (r *tabCloseResult) RenderText(w io.Writer) error {
 	if r.Status == "partial_failure" {
 		line += " [partial_failure]"
 	}
-	if _, err := fmt.Fprintln(w, cli.SanitizeSingleLine(line)); err != nil {
+	if _, err := fmt.Fprintln(w, termsanitize.SingleLine(line)); err != nil {
 		return err
 	}
 	if r.WorkerCloseFailure != "" {
@@ -300,22 +301,22 @@ func (r *tabCloseResult) RenderText(w io.Writer) error {
 		if r.WorkerCloseFailureDetail != "" {
 			msg += ": " + r.WorkerCloseFailureDetail
 		}
-		if _, err := fmt.Fprintln(w, cli.SanitizeSingleLine(msg)); err != nil {
+		if _, err := fmt.Fprintln(w, termsanitize.SingleLine(msg)); err != nil {
 			return err
 		}
 	}
 	if r.WorkerCloseError != "" {
-		if _, err := fmt.Fprintf(w, "warning: worker teardown error: %s\n", cli.SanitizeSingleLine(r.WorkerCloseError)); err != nil {
+		if _, err := fmt.Fprintf(w, "warning: worker teardown error: %s\n", termsanitize.SingleLine(r.WorkerCloseError)); err != nil {
 			return err
 		}
 	}
 	if r.SubagentCloseError != "" {
-		if _, err := fmt.Fprintf(w, "warning: subagent teardown error: %s\n", cli.SanitizeSingleLine(r.SubagentCloseError)); err != nil {
+		if _, err := fmt.Fprintf(w, "warning: subagent teardown error: %s\n", termsanitize.SingleLine(r.SubagentCloseError)); err != nil {
 			return err
 		}
 	}
 	if r.InspectHint != "" {
-		if _, err := fmt.Fprintf(w, "hint: %s\n", cli.SanitizeSingleLine(r.InspectHint)); err != nil {
+		if _, err := fmt.Fprintf(w, "hint: %s\n", termsanitize.SingleLine(r.InspectHint)); err != nil {
 			return err
 		}
 	}

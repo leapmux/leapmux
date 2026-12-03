@@ -79,7 +79,9 @@ func desktopSoloConfigFromEnv() solo.Config {
 // which is a function field so tests can substitute a blocking startup and
 // assert lifecycleMu is not held across it.
 func (a *App) defaultStartSolo(ctx context.Context) (*soloRuntime, error) {
-	inst, err := solo.Start(ctx, desktopSoloConfigFromEnv())
+	cfg := desktopSoloConfigFromEnv()
+	cfg.SshAuthBroker = a.sshAuthBrokerForWorker()
+	inst, err := solo.Start(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}

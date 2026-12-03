@@ -267,12 +267,48 @@ func TestConnectionFieldsChanged(t *testing.T) {
 		{"transport_mode", func(c *leapmuxv1.SshHostConfig) {
 			c.TransportMode = leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_BRIDGE
 		}},
+		{"non_interactive_only", func(c *leapmuxv1.SshHostConfig) {
+			c.NonInteractiveOnly = true
+		}},
 	}
 	for _, tc := range mutations {
 		t.Run(tc.name, func(t *testing.T) {
 			next := base()
 			tc.mutate(next)
 			assert.True(t, ConnectionFieldsChanged(base(), next))
+			assert.NotEqual(t, ParkedTestConfigHash(base()), ParkedTestConfigHash(next))
 		})
 	}
+
+	assert.Equal(t, ParkedTestConfigHash(base()), ParkedTestConfigHash(metaOnly))
+	assert.Equal(t, ParkedTestConfigHash(nil), ParkedTestConfigHash(&leapmuxv1.SshHostConfig{}))
+	assert.False(t, ConnectionFieldsChanged(nil, &leapmuxv1.SshHostConfig{}))
+
+	// Guard against adding a field to SshHostConfig without updating the
+	// mutation matrix or supporting a non-scalar field in ParkedTestConfigHash.
+	covered := make(map[string]bool, len(mutations)+2)
+	covered["display_name"] = true
+	covered["auto_connect"] = true
+	for _, tc := range mutations {
+		covered[tc.name] = true
+	}
+	fds := (&leapmuxv1.SshHostConfig{}).ProtoReflect().Descriptor().Fields()
+	for i := range fds.Len() {
+		fd := fds.Get(i)
+		assert.False(t, fd.IsMap(), "ParkedTestConfigHash requires map handling for %s", fd.Name())
+		assert.NotEqual(t, "message", fd.Kind().String(), "ParkedTestConfigHash requires message handling for %s", fd.Name())
+		assert.True(t, covered[string(fd.Name())], "SshHostConfig field %q missing from TestConnectionFieldsChanged", fd.Name())
+	}
+}
+
+func TestConnectionFieldsChangedNonInteractiveOnly(t *testing.T) {
+	t.Parallel()
+
+	prev := &leapmuxv1.SshHostConfig{Target: "devbox", NonInteractiveOnly: false}
+	next := &leapmuxv1.SshHostConfig{Target: "devbox", NonInteractiveOnly: true}
+	assert.True(t, ConnectionFieldsChanged(prev, next))
+
+	norm, _, err := NormalizeAndValidateConfig(next)
+	require.NoError(t, err)
+	assert.True(t, norm.GetNonInteractiveOnly())
 }

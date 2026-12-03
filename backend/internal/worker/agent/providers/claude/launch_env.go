@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 )
 
 // thirdPartyProviderEnvVars are the env vars that indicate a third-party LLM
@@ -28,8 +28,8 @@ const claudeMetaCanChangeModelAndEffort = "can_change_model_and_effort"
 // visible to neither. So the check runs inside the shell, and a default-model launch
 // with no arguments to send still asks for it: its answer is what decides whether
 // the model/effort UI shows.
-func claudeModelEffortGate(modelEffortArgs []string) *launch.EnvGatedArgs {
-	return &launch.EnvGatedArgs{
+func claudeModelEffortGate(modelEffortArgs []string) *shellwrap.EnvGatedArgs {
+	return &shellwrap.EnvGatedArgs{
 		EnvVars: thirdPartyProviderEnvVars,
 		MetaKey: claudeMetaCanChangeModelAndEffort,
 		Args:    modelEffortArgs,

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 // eventPrinter prints the events that --kind selects on stdout, and tracks
@@ -78,5 +79,5 @@ func (e *eventPrinter) writeSelected(event streamEvent) error {
 }
 
 func (e *eventPrinter) writeNotice(event streamEvent) error {
-	return e.p.Notice("%s", cli.SanitizeSingleLine(event.TextLine()))
+	return e.p.Notice("%s", termsanitize.SingleLine(event.TextLine()))
 }

@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 var quietLineReplacer = strings.NewReplacer("\r", " ", "\n", " ")
@@ -40,7 +42,7 @@ func renderTextOpts(w io.Writer, v any, opts tableOptions) error {
 	case nodeNull:
 		return nil
 	case nodeScalar:
-		_, err := fmt.Fprintln(w, SanitizeTerminalText(n.scalar))
+		_, err := fmt.Fprintln(w, termsanitize.Text(n.scalar))
 		return err
 	case nodeList:
 		return writeListOpts(w, n, opts)
@@ -112,7 +114,7 @@ func renderTSV(w io.Writer, v any, opts tableOptions) error {
 	case nodeNull:
 		return nil
 	case nodeScalar:
-		_, err := fmt.Fprintln(w, SanitizeSingleLine(n.scalar))
+		_, err := fmt.Fprintln(w, termsanitize.SingleLine(n.scalar))
 		return err
 	case nodeList:
 		return writeTSVList(w, n, opts)
@@ -130,7 +132,7 @@ func writeTSVRecord(w io.Writer, n node, fields []string) error {
 		n = filterObjectFields(n, fieldSet(fields))
 	}
 	for _, f := range n.fields {
-		if _, err := fmt.Fprintf(w, "%s\t%s\n", SanitizeSingleLine(f.key), SanitizeSingleLine(inlineValue(f.value))); err != nil {
+		if _, err := fmt.Fprintf(w, "%s\t%s\n", termsanitize.SingleLine(f.key), termsanitize.SingleLine(inlineValue(f.value))); err != nil {
 			return err
 		}
 	}
@@ -161,7 +163,7 @@ func writeStructuredTSVRecord(w io.Writer, v any, fields []string) error {
 func renderTSVEvent(w io.Writer, v any, opts tableOptions) error {
 	n := toNode(reflect.ValueOf(v))
 	if n.kind != nodeObject {
-		_, err := fmt.Fprintln(w, SanitizeSingleLine(inlineValue(n)))
+		_, err := fmt.Fprintln(w, termsanitize.SingleLine(inlineValue(n)))
 		return err
 	}
 	if len(opts.fields) > 0 {
@@ -169,7 +171,7 @@ func renderTSVEvent(w io.Writer, v any, opts tableOptions) error {
 	}
 	cells := make([]string, 0, len(n.fields))
 	for _, f := range n.fields {
-		cells = append(cells, SanitizeSingleLine(inlineValue(f.value)))
+		cells = append(cells, termsanitize.SingleLine(inlineValue(f.value)))
 	}
 	_, err := fmt.Fprintln(w, strings.Join(cells, "\t"))
 	return err
@@ -178,7 +180,7 @@ func renderTSVEvent(w io.Writer, v any, opts tableOptions) error {
 func writeTSVList(w io.Writer, n node, opts tableOptions) error {
 	if isScalarList(n) {
 		for _, item := range n.items {
-			if _, err := fmt.Fprintln(w, SanitizeSingleLine(item.scalar)); err != nil {
+			if _, err := fmt.Fprintln(w, termsanitize.SingleLine(item.scalar)); err != nil {
 				return err
 			}
 		}
@@ -222,7 +224,7 @@ func writeTSVList(w io.Writer, n node, opts tableOptions) error {
 func writeListOpts(w io.Writer, n node, opts tableOptions) error {
 	if isScalarList(n) {
 		for _, item := range n.items {
-			if _, err := fmt.Fprintln(w, SanitizeTerminalText(item.scalar)); err != nil {
+			if _, err := fmt.Fprintln(w, termsanitize.Text(item.scalar)); err != nil {
 				return err
 			}
 		}
@@ -254,10 +256,10 @@ func writeObjectOpts(w io.Writer, n node, opts tableOptions) error {
 	}
 	for _, f := range n.fields {
 		if inline(f.value) {
-			value := SanitizeTerminalText(inlineValue(f.value))
+			value := termsanitize.Text(inlineValue(f.value))
 			pad := strings.Repeat(" ", width-utf8.RuneCountInString(f.key))
 			lines := strings.Split(value, "\n")
-			if _, err := fmt.Fprintf(w, "%s:%s %s\n", SanitizeSingleLine(f.key), pad, lines[0]); err != nil {
+			if _, err := fmt.Fprintf(w, "%s:%s %s\n", termsanitize.SingleLine(f.key), pad, lines[0]); err != nil {
 				return err
 			}
 			cont := strings.Repeat(" ", width+2)
@@ -268,7 +270,7 @@ func writeObjectOpts(w io.Writer, n node, opts tableOptions) error {
 			}
 			continue
 		}
-		if _, err := fmt.Fprintf(w, "%s:\n", SanitizeSingleLine(f.key)); err != nil {
+		if _, err := fmt.Fprintf(w, "%s:\n", termsanitize.SingleLine(f.key)); err != nil {
 			return err
 		}
 		iw := indentWriter(w, "  ")
@@ -328,7 +330,7 @@ func inlineValue(n node) string {
 // sanitizeQuietLine strips terminal escape sequences and line breaks while
 // preserving intentional tab separators (such as "<agent_id>\t<handle>").
 func sanitizeQuietLine(s string) string {
-	return quietLineReplacer.Replace(SanitizeTerminalText(s))
+	return quietLineReplacer.Replace(termsanitize.Text(s))
 }
 
 // writeIDs prints the id of the result, or the id of each element of the

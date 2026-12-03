@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -28,9 +29,9 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 }
 
 // startServer launches the native server and completes its authenticated handshake.
-func startServer(ctx context.Context, opts agent.Options, sink agent.ProviderServices, spec launch.Spec, shutdownGrace time.Duration) (agent.Agent, error) {
+func startServer(ctx context.Context, opts agent.Options, sink agent.ProviderServices, spec shellwrap.Spec, shutdownGrace time.Duration) (agent.Agent, error) {
 	ctx, cancel := context.WithCancel(ctx)
-	prepared, err := launch.Wrap(ctx, launch.WrapSpec{
+	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
 		Shell:      opts.Shell,
 		LoginShell: opts.LoginShell,
 		Launch:     spec,

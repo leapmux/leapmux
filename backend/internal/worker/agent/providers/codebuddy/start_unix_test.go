@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir/agentdirtest"
-	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -131,7 +131,7 @@ func TestCodebuddyStartupKeepsCandidateExhaustionAfterInitializationFails(t *tes
 	drainCall.MustRelease(deadline)
 	require.NoError(t, writer.CloseWrite())
 	startupErr := agenttest.AwaitStartupOutcome(t, deadline, outcome)
-	require.ErrorIs(t, startupErr, launch.ErrNoCandidate)
+	require.ErrorIs(t, startupErr, shellwrap.ErrNoCandidate)
 	assert.ErrorContains(t, startupErr, "(codebuddy, cbc)")
 	assert.ErrorContains(t, startupErr, "provider absent diagnostic")
 	var status *exec.ExitError

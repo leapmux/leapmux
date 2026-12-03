@@ -2438,6 +2438,8 @@ export const DESKTOP_GO_ENV_NAMES = {
   binaryHash: 'EnvBinaryHash',
   devFrontend: 'EnvDevFrontend',
   agentHelper: 'EnvAgentHelper',
+  sshAskpassHelper: 'EnvSshAskpassHelper',
+  sshConfig: 'EnvSshConfig',
 }
 
 export const DESKTOP_RS_ENV_NAMES = {
@@ -2445,6 +2447,8 @@ export const DESKTOP_RS_ENV_NAMES = {
   binaryHash: 'ENV_BINARY_HASH',
   devFrontend: 'ENV_DEV_FRONTEND',
   agentHelper: 'ENV_AGENT_HELPER',
+  sshAskpassHelper: 'ENV_SSH_ASKPASS_HELPER',
+  sshConfig: 'ENV_SSH_CONFIG',
 }
 
 export const DESKTOP_RS_EVENT_NAMES = {
@@ -2455,16 +2459,14 @@ export const DESKTOP_RS_EVENT_NAMES = {
   tunnelsChanged: 'EVENT_TUNNELS_CHANGED',
   localWorkerStatusChanged: 'EVENT_LOCAL_WORKER_STATUS_CHANGED',
   appConfirmQuit: 'EVENT_APP_CONFIRM_QUIT',
+  sshAuthPrompt: 'EVENT_SSH_AUTH_PROMPT',
+  sshAuthPromptClosed: 'EVENT_SSH_AUTH_PROMPT_CLOSED',
+  sshAuthStateChanged: 'EVENT_SSH_AUTH_STATE_CHANGED',
 }
 
 export const DESKTOP_GO_SESSION_COOKIE_NAMES = {
   plain: 'SessionCookieName',
   secure: 'SecureSessionCookieName',
-}
-
-export const DESKTOP_RS_SESSION_COOKIE_NAMES = {
-  plain: 'SESSION_COOKIE_NAME',
-  secure: 'SECURE_SESSION_COOKIE_NAME',
 }
 
 // Tauri events whose only Rust emission sites sit inside
@@ -2481,6 +2483,9 @@ export const DESKTOP_TS_EVENT_NAMES = {
   tunnelsChanged: 'TAURI_EVENT_TUNNELS_CHANGED',
   localWorkerStatusChanged: 'TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED',
   appConfirmQuit: 'TAURI_EVENT_APP_CONFIRM_QUIT',
+  sshAuthPrompt: 'TAURI_EVENT_SSH_AUTH_PROMPT',
+  sshAuthPromptClosed: 'TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED',
+  sshAuthStateChanged: 'TAURI_EVENT_SSH_AUTH_STATE_CHANGED',
 }
 
 export const DESKTOP_RS_IPC_HEADER_NAMES = {
@@ -2588,6 +2593,74 @@ export const DESKTOP_TS_WINDOW_MODE_NAMES = {
   fullscreen: 'WINDOW_MODE_FULLSCREEN',
 }
 
+// Desktop interactive SSH authentication enum tokens. keyIdleTimeout,
+// keyMaxLifetime, and signInAction cross Go, Rust, and TypeScript; promptKind,
+// credentialPersistence, and agentSource cross Rust and TypeScript on Tauri IPC.
+export const DESKTOP_GO_SSH_AUTH_NAMES = {
+  keyIdleTimeoutM15: 'SshKeyIdleTimeout15m',
+  keyIdleTimeoutH1: 'SshKeyIdleTimeout1h',
+  keyIdleTimeoutH4: 'SshKeyIdleTimeout4h',
+  keyIdleTimeoutUntilQuit: 'SshKeyIdleTimeoutUntilQuit',
+  keyMaxLifetimeH4: 'SshKeyMaxLifetime4h',
+  keyMaxLifetimeH8: 'SshKeyMaxLifetime8h',
+  keyMaxLifetimeH12: 'SshKeyMaxLifetime12h',
+  keyMaxLifetimeUntilQuit: 'SshKeyMaxLifetimeUntilQuit',
+  signInActionConnect: 'SshSignInActionConnect',
+  signInActionTest: 'SshSignInActionTest',
+  signInActionAdoptTest: 'SshSignInActionAdoptTest',
+}
+
+export const DESKTOP_RS_SSH_AUTH_NAMES = {
+  keyIdleTimeoutM15: 'SSH_KEY_IDLE_TIMEOUT_15M',
+  keyIdleTimeoutH1: 'SSH_KEY_IDLE_TIMEOUT_1H',
+  keyIdleTimeoutH4: 'SSH_KEY_IDLE_TIMEOUT_4H',
+  keyIdleTimeoutUntilQuit: 'SSH_KEY_IDLE_TIMEOUT_UNTIL_QUIT',
+  keyMaxLifetimeH4: 'SSH_KEY_MAX_LIFETIME_4H',
+  keyMaxLifetimeH8: 'SSH_KEY_MAX_LIFETIME_8H',
+  keyMaxLifetimeH12: 'SSH_KEY_MAX_LIFETIME_12H',
+  keyMaxLifetimeUntilQuit: 'SSH_KEY_MAX_LIFETIME_UNTIL_QUIT',
+  signInActionConnect: 'SSH_SIGN_IN_ACTION_CONNECT',
+  signInActionTest: 'SSH_SIGN_IN_ACTION_TEST',
+  signInActionAdoptTest: 'SSH_SIGN_IN_ACTION_ADOPT_TEST',
+  promptKindKeyPassphrase: 'SSH_AUTH_PROMPT_KIND_KEY_PASSPHRASE',
+  promptKindServerPassword: 'SSH_AUTH_PROMPT_KIND_SERVER_PASSWORD',
+  promptKindKeyboardInteractive: 'SSH_AUTH_PROMPT_KIND_KEYBOARD_INTERACTIVE',
+  promptKindSecurityKeyTouch: 'SSH_AUTH_PROMPT_KIND_SECURITY_KEY_TOUCH',
+  promptKindHardwarePin: 'SSH_AUTH_PROMPT_KIND_HARDWARE_PIN',
+  credentialPersistenceOnce: 'SSH_CREDENTIAL_PERSISTENCE_ONCE',
+  credentialPersistenceSession: 'SSH_CREDENTIAL_PERSISTENCE_SESSION',
+  credentialPersistenceOsKeyring: 'SSH_CREDENTIAL_PERSISTENCE_OS_KEYRING',
+  agentSourceNone: 'SSH_AGENT_SOURCE_NONE',
+  agentSourceSshConfig: 'SSH_AGENT_SOURCE_SSH_CONFIG',
+  agentSourceLoginShell: 'SSH_AGENT_SOURCE_LOGIN_SHELL',
+  agentSourceProcessEnv: 'SSH_AGENT_SOURCE_PROCESS_ENV',
+  agentSourceOsDefault: 'SSH_AGENT_SOURCE_OS_DEFAULT',
+  promptCloseReasonCancelled: 'SSH_AUTH_PROMPT_CLOSE_REASON_CANCELLED',
+  promptCloseReasonExpired: 'SSH_AUTH_PROMPT_CLOSE_REASON_EXPIRED',
+  promptCloseReasonCompleted: 'SSH_AUTH_PROMPT_CLOSE_REASON_COMPLETED',
+  promptCloseReasonSuperseded: 'SSH_AUTH_PROMPT_CLOSE_REASON_SUPERSEDED',
+}
+
+export const DESKTOP_TS_SSH_AUTH_NAMES = { ...DESKTOP_RS_SSH_AUTH_NAMES }
+
+const DESKTOP_GO_SSH_AUTH_GROUPS = ['keyIdleTimeout', 'keyMaxLifetime', 'signInAction']
+
+function flattenNestedTokenGroups(groups) {
+  return Object.fromEntries(
+    Object.entries(groups).flatMap(([group, tokens]) =>
+      Object.entries(tokens).map(([value, token]) =>
+        [`${group}${value[0].toUpperCase()}${value.slice(1)}`, token])),
+  )
+}
+
+function flattenGoSshAuth(sshAuth) {
+  return flattenNestedTokenGroups(
+    Object.fromEntries(
+      DESKTOP_GO_SSH_AUTH_GROUPS.filter(g => g in sshAuth).map(g => [g, sshAuth[g]]),
+    ),
+  )
+}
+
 export function checkDesktop(d) {
   const envNames = Object.values(d.envVars)
   mustBe(new Set(envNames).size === envNames.length, 'desktop.json', 'two env vars share one name')
@@ -2608,7 +2681,6 @@ export function checkDesktop(d) {
   ])
   checkTableCoverage('desktop.json', 'sessionCookies', Object.keys(d.sessionCookies), [
     ['DESKTOP_GO_SESSION_COOKIE_NAMES', DESKTOP_GO_SESSION_COOKIE_NAMES],
-    ['DESKTOP_RS_SESSION_COOKIE_NAMES', DESKTOP_RS_SESSION_COOKIE_NAMES],
   ])
   mustBe(
     d.ipcHeaders && typeof d.ipcHeaders === 'object' && !Array.isArray(d.ipcHeaders),
@@ -2637,6 +2709,13 @@ export function checkDesktop(d) {
     checkTokenBlock(`windowBehavior.${setting}`, tokens)
   checkTokenBlock('launchVisibility', d.launchVisibility)
   checkTokenBlock('windowMode', d.windowMode)
+  mustBe(
+    d.sshAuth && typeof d.sshAuth === 'object' && !Array.isArray(d.sshAuth),
+    'desktop.json',
+    'sshAuth must be an object',
+  )
+  for (const [group, tokens] of Object.entries(d.sshAuth))
+    checkTokenBlock(`sshAuth.${group}`, tokens)
 
   checkTableCoverage('desktop.json', 'windowBehavior', Object.keys(flattenBehavior(d.windowBehavior)), [
     ['DESKTOP_GO_BEHAVIOR_NAMES', DESKTOP_GO_BEHAVIOR_NAMES],
@@ -2651,6 +2730,13 @@ export function checkDesktop(d) {
     ['DESKTOP_GO_WINDOW_MODE_NAMES', DESKTOP_GO_WINDOW_MODE_NAMES],
     ['DESKTOP_RS_WINDOW_MODE_NAMES', DESKTOP_RS_WINDOW_MODE_NAMES],
     ['DESKTOP_TS_WINDOW_MODE_NAMES', DESKTOP_TS_WINDOW_MODE_NAMES],
+  ])
+  checkTableCoverage('desktop.json', 'sshAuth (Go)', Object.keys(flattenGoSshAuth(d.sshAuth)), [
+    ['DESKTOP_GO_SSH_AUTH_NAMES', DESKTOP_GO_SSH_AUTH_NAMES],
+  ])
+  checkTableCoverage('desktop.json', 'sshAuth', Object.keys(flattenNestedTokenGroups(d.sshAuth)), [
+    ['DESKTOP_RS_SSH_AUTH_NAMES', DESKTOP_RS_SSH_AUTH_NAMES],
+    ['DESKTOP_TS_SSH_AUTH_NAMES', DESKTOP_TS_SSH_AUTH_NAMES],
   ])
   mustBe(
     typeof d.devFrontendUrl === 'string' && d.devFrontendUrl.length > 0,
@@ -2712,6 +2798,15 @@ ${goConstBlock(Object.keys(DESKTOP_GO_WINDOW_MODE_NAMES).map(k => ({
   value: jsonString(d.windowMode[k]),
 })))}
 )
+
+// Cross-language Desktop interactive SSH auth tokens shared by Go, Rust, and
+// TypeScript (persisted in desktop.json and passed on sign-in grants).
+const (
+${goConstBlock(Object.entries(flattenGoSshAuth(d.sshAuth)).map(([k, v]) => ({
+  name: DESKTOP_GO_SSH_AUTH_NAMES[k],
+  value: jsonString(v),
+})))}
+)
 `
 }
 
@@ -2730,6 +2825,9 @@ export function emitTsDesktop(d) {
     .join('')
   const windowMode = Object.keys(DESKTOP_TS_WINDOW_MODE_NAMES)
     .map(k => `export const ${DESKTOP_TS_WINDOW_MODE_NAMES[k]} = ${jsonString(d.windowMode[k])} as const\n`)
+    .join('')
+  const sshAuth = Object.entries(flattenNestedTokenGroups(d.sshAuth))
+    .map(([k, v]) => `export const ${DESKTOP_TS_SSH_AUTH_NAMES[k]} = ${jsonString(v)} as const\n`)
     .join('')
   return `${TS_HEADER('desktop.json')}
 // Tauri events the desktop shell emits and the webview listens for,
@@ -2753,7 +2851,10 @@ ${launch}
 // The saved display state of the main window. \`WindowMode\` derives from these,
 // so the union cannot drift from the token the Go config persists and the Rust
 // shell matches.
-${windowMode}`
+${windowMode}
+// Desktop interactive SSH authentication enum tokens shared with Rust (and
+// Go for desktop.json settings and sign-in actions).
+${sshAuth}`
 }
 
 export function emitRsDesktop(d) {
@@ -2771,9 +2872,6 @@ export function emitRsDesktop(d) {
   const ipcHeaders = Object.keys(DESKTOP_RS_IPC_HEADER_NAMES)
     .map(k => `pub const ${DESKTOP_RS_IPC_HEADER_NAMES[k]}: &str = ${rustString(d.ipcHeaders[k])};`)
     .join('\n')
-  const sessionCookies = Object.keys(DESKTOP_RS_SESSION_COOKIE_NAMES)
-    .map(k => `pub const ${DESKTOP_RS_SESSION_COOKIE_NAMES[k]}: &str = ${rustString(d.sessionCookies[k])};`)
-    .join('\n')
   const behavior = Object.entries(flattenBehavior(d.windowBehavior))
     .map(([k, v]) => `pub const ${DESKTOP_RS_BEHAVIOR_NAMES[k]}: &str = ${rustString(v)};`)
     .join('\n')
@@ -2782,6 +2880,9 @@ export function emitRsDesktop(d) {
     .join('\n')
   const windowMode = Object.keys(DESKTOP_RS_WINDOW_MODE_NAMES)
     .map(k => `pub const ${DESKTOP_RS_WINDOW_MODE_NAMES[k]}: &str = ${rustString(d.windowMode[k])};`)
+    .join('\n')
+  const sshAuth = Object.entries(flattenNestedTokenGroups(d.sshAuth))
+    .map(([k, v]) => `pub const ${DESKTOP_RS_SSH_AUTH_NAMES[k]}: &str = ${rustString(v)};`)
     .join('\n')
   return `// Code generated by scripts/generate-contracts.mjs from contracts/desktop.json. DO NOT EDIT.
 
@@ -2798,9 +2899,6 @@ ${events}
 /// Header names of raw Tauri invokes. The TypeScript sender imports the same
 /// values from its generated desktop contract.
 ${ipcHeaders}
-
-/// Session cookie spellings shared with the Go Hub.
-${sessionCookies}
 
 /// Frame cap the shell enforces on the sidecar IPC wire (the Go twin is
 /// contracts.MaxFrameSizeBytes).
@@ -2824,6 +2922,10 @@ ${launch}
 /// contracts.WindowMode* family). The sidecar persists one of these tokens
 /// verbatim, so the wire carries no second spelling of them.
 ${windowMode}
+
+/// Desktop interactive SSH authentication enum tokens shared with Go and
+/// TypeScript.
+${sshAuth}
 `
 }
 

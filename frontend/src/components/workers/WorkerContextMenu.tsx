@@ -5,7 +5,7 @@ import type { ContextMenuTargetProps } from '~/components/common/DropdownMenu'
 import type { MenuInfoRow } from '~/components/common/MenuInfoRows'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import { createMemo, Show } from 'solid-js'
-import { isTunnelAvailable } from '~/api/platformBridge'
+import { getCapabilities, isTunnelAvailable } from '~/api/platformBridge'
 import { RelativeTimeAgo } from '~/components/chat/RelativeTime'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { MenuInfoButton } from '~/components/common/MenuInfoRows'
@@ -13,7 +13,7 @@ import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger
 import { SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { prettifyJson } from '~/lib/jsonFormat'
 import { dangerMenuItem } from '~/styles/shared.css'
-import { formatSshTargetSummary, sshHostDisplayName } from './sshHostFormat'
+import { formatSshTargetSummary, isSshAuthRequired, sshHostDisplayName } from './sshHostFormat'
 
 export interface WorkerContextMenuWorker {
   info: WorkerInfo | null
@@ -37,8 +37,10 @@ export interface WorkerContextMenuProps extends ContextMenuTargetProps {
   sshHost?: ManagedSshHost | undefined
   /** Gateway Worker display name shown in info panel and copied JSON when >1 gateway exists. */
   gatewayName?: string | undefined
+  /** True when the SSH host belongs to this device's local Desktop gateway Worker. */
+  isLocalGateway?: boolean | undefined
   /** SSH host lifecycle actions; omitted when SSH management is unavailable to the current user. */
-  sshActions?: Pick<SshHostActions, 'onConnect' | 'onDisconnect' | 'onEdit' | 'onRemove'> | undefined
+  sshActions?: Pick<SshHostActions, 'onConnect' | 'onDisconnect' | 'onEdit' | 'onRemove' | 'onForgetPassword'> | undefined
 }
 
 export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
@@ -148,9 +150,16 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
       || state === SshHostState.RECONNECTING
   }
 
-  const sshConnectLabel = () => (props.sshHost?.host.status?.state === SshHostState.ERROR
-    ? 'Reconnect SSH'
-    : 'Connect SSH')
+  const canInteractiveSignIn = () => Boolean(getCapabilities().sshInteractiveAuth && props.isLocalGateway)
+
+  const sshConnectLabel = () => {
+    const ssh = props.sshHost?.host
+    if (ssh && isSshAuthRequired(ssh) && canInteractiveSignIn())
+      return 'Sign in via SSH'
+    return ssh?.status?.state === SshHostState.ERROR
+      ? 'Reconnect SSH'
+      : 'Connect SSH'
+  }
 
   const canManageSsh = () => Boolean(props.sshHost && props.sshActions)
 
@@ -197,6 +206,15 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
             >
               Edit SSH host...
             </button>
+            <Show when={canInteractiveSignIn() && props.sshActions?.onForgetPassword}>
+              <button
+                role="menuitem"
+                data-testid="worker-menu-forget-ssh-password"
+                onClick={() => props.sshActions?.onForgetPassword?.(host())}
+              >
+                Forget saved password
+              </button>
+            </Show>
           </>
         )}
       </Show>

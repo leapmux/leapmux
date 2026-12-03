@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/util/envutil"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
 
@@ -76,75 +77,6 @@ func homeEnv(home string) []string {
 		"XONSHRC=" + filepath.Join(home, "xonsh", "rc.xsh") + string(os.PathListSeparator) + filepath.Join(home, ".xonshrc"),
 		"XONSHRC_DIR=" + filepath.Join(home, "xonsh", "rc.d"),
 		"XONSH_HISTORY_BACKEND=dummy",
-	}
-}
-
-// Every dialect runs the step that puts the Worker's CLI first on PATH once.
-// It runs inside the command, which the shell runs after its profile, and
-// before each statement that strips or pins a variable, checks the env gate,
-// selects a candidate, prints the delimiter or starts the program:
-//
-//   - A PATH that a provider pins through SetEnv reaches the program unchanged.
-//   - The candidate lookup sees the Worker's CLI first.
-//
-// Only setup comes before the step, such as the definitions of functions and
-// the statements that protect the builtins from the profile. The csh command
-// and the Git Bash command run from an invocation file, which
-// renderedWrapScript reads.
-func TestWrapRunsTheControlCLIStepBeforeTheLaunchInEveryDialect(t *testing.T) {
-	posix := func(shell string) string { return posixReprependControlCLI(posixBuiltinPrefix(shell)) }
-	const program, absent = "leapmux-test-program", "leapmux-test-absent"
-	for _, tc := range []struct {
-		shell string
-		step  string
-	}{
-		{"/bin/sh", posix("sh")},
-		{"/bin/bash", posix("bash")},
-		{"/bin/zsh", posix("zsh")},
-		{"/bin/dash", posix("dash")},
-		{"/bin/ksh", posix("ksh")},
-		{"/usr/bin/profile-shim", posix("profile-shim")},
-		{"/usr/bin/fish", fishReprependControlCLI},
-		{"/usr/bin/nu", nuReprependControlCLI},
-		{"/usr/bin/elvish", elvishReprependControlCLI},
-		{"/bin/tcsh", cshReprependControlCLI},
-		{"/bin/csh", cshReprependControlCLI},
-		{"/usr/bin/pwsh", pwshReprependControlCLI},
-		{"/usr/bin/powershell", pwshReprependControlCLI},
-		{"/usr/bin/xonsh", xonshReprependControlCLI},
-	} {
-		for _, launch := range []struct {
-			name  string
-			spec  Spec
-			first string // the first name that the selection or the launch reads
-		}{
-			{"program", Spec{Program: program}, program},
-			{"candidates", ShellCommands(absent, program), absent},
-		} {
-			for _, login := range []bool{false, true} {
-				for _, gate := range []*EnvGatedArgs{nil, testEnvGate("--gated")} {
-					t.Run(fmt.Sprintf("%s/%s/login=%t/gated=%t", tc.shell, launch.name, login, gate != nil), func(t *testing.T) {
-						cmd, delimiter, _ := wrapTestCommand(t, t.Context(), WrapSpec{
-							Shell: tc.shell, LoginShell: login, Launch: launch.spec,
-							StripEnvKeys: []string{"LEAPMUX_TEST_STRIP"}, SetEnv: []string{"LEAPMUX_TEST_PIN=1"},
-							EnvGated: gate, WorkingDir: "/tmp",
-						})
-						script := renderedWrapScript(t, cmd)
-						require.Equal(t, 1, strings.Count(script, tc.step), "the step runs once: %q", script)
-						end := strings.Index(script, tc.step) + len(tc.step)
-						later := []string{"LEAPMUX_TEST_STRIP", "LEAPMUX_TEST_PIN", launch.first, delimiter}
-						if gate != nil {
-							later = append(later, gate.EnvVars[0])
-						}
-						for _, text := range later {
-							index := strings.Index(script, text)
-							require.NotEqual(t, -1, index, "the script holds %q: %q", text, script)
-							assert.GreaterOrEqual(t, index, end, "the step runs before %q: %q", text, script)
-						}
-					})
-				}
-			}
-		}
 	}
 }
 
@@ -287,8 +219,8 @@ func runWrappedPath(t *testing.T, shell, home string, path programPath, cli stri
 	executable := profileCommandExecutable(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	cmd, delimiter, _ := wrapTestCommand(t, ctx, WrapSpec{
-		Shell: shell, Launch: Spec{Program: executable},
+	cmd, delimiter, _ := wrapTestCommand(t, ctx, shellwrap.WrapSpec{
+		Shell: shell, Launch: shellwrap.Spec{Program: executable},
 		BaseArgs:   []string{"-test.run=^TestControlCLIPathReport$"},
 		WorkingDir: home,
 	})

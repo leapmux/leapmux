@@ -4,16 +4,11 @@ package launch
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
-	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -22,6 +17,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
@@ -92,17 +88,17 @@ func decoyProfiles(decoyDir string) shellProfiles {
 		posix:  "PATH=" + shellquote.POSIX.Quote(decoyDir) + ":\"$PATH\"; export PATH\n",
 		csh:    "setenv PATH " + shellquote.POSIX.Quote(decoyDir) + "\":$PATH\"\n",
 		fish:   "set --global --export PATH " + shellquote.POSIX.Quote(decoyDir) + " $PATH\n",
-		nu:     "$env.PATH = ($env.PATH | split row (char esep) | prepend " + nuQuote(decoyDir) + ")\n",
-		elvish: "set E:PATH = " + elvishQuote(decoyDir+":") + "$E:PATH\n",
+		nu:     "$env.PATH = ($env.PATH | split row (char esep) | prepend " + shellquote.Nushell.Quote(decoyDir) + ")\n",
+		elvish: "set E:PATH = " + shellquote.Elvish.Quote(decoyDir+":") + "$E:PATH\n",
 		pwsh:   "$env:PATH = " + shellquote.PowerShell.Quote(decoyDir+":") + " + $env:PATH\n",
-		xonsh:  "$PATH.insert(0, " + pythonString(decoyDir) + ")\n",
+		xonsh:  "$PATH.insert(0, " + shellquote.PythonString(decoyDir) + ")\n",
 	}
 }
 
 // runWithControlCLI runs spec with the control context of cli applied after
 // Wrap, as providerkit.FinalizeAgentEnv applies it to an agent, and returns
 // what the program printed after the delimiter.
-func runWithControlCLI(t *testing.T, spec WrapSpec, cli string, env ...string) string {
+func runWithControlCLI(t *testing.T, spec shellwrap.WrapSpec, cli string, env ...string) string {
 	t.Helper()
 	return runWrappedWithControlCLI(t, spec, cli, env...).program
 }
@@ -116,7 +112,7 @@ type wrappedOutput struct {
 
 // runWrappedWithControlCLI is runWithControlCLI, and it returns each part of
 // the output.
-func runWrappedWithControlCLI(t *testing.T, spec WrapSpec, cli string, env ...string) wrappedOutput {
+func runWrappedWithControlCLI(t *testing.T, spec shellwrap.WrapSpec, cli string, env ...string) wrappedOutput {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -137,12 +133,12 @@ func runWrappedWithControlCLI(t *testing.T, spec WrapSpec, cli string, env ...st
 
 // pathReportSpec is a launch of the test binary that reports its PATH (see
 // TestControlCLIPathReport).
-func pathReportSpec(t *testing.T, shell string, login bool, home string) WrapSpec {
+func pathReportSpec(t *testing.T, shell string, login bool, home string) shellwrap.WrapSpec {
 	t.Helper()
 	executable := profileCommandExecutable(t)
-	return WrapSpec{
+	return shellwrap.WrapSpec{
 		Shell: shell, LoginShell: login,
-		Launch:     Spec{Program: executable},
+		Launch:     shellwrap.Spec{Program: executable},
 		BaseArgs:   []string{"-test.run=^TestControlCLIPathReport$"},
 		WorkingDir: home,
 	}
@@ -209,9 +205,9 @@ func TestWrapPutsTheControlCLIFirstAfterAZshLoginProfile(t *testing.T) {
 	require.NoError(t, err, "output: %q", output)
 	require.Equal(t, "decoy\n", string(output), "the profile must move the decoy first")
 
-	got := runWithControlCLI(t, WrapSpec{
+	got := runWithControlCLI(t, shellwrap.WrapSpec{
 		Shell: "/bin/zsh", LoginShell: true,
-		Launch: Spec{Program: "/bin/sh"}, BaseArgs: []string{"-c", "leapmux"},
+		Launch: shellwrap.Spec{Program: "/bin/sh"}, BaseArgs: []string{"-c", "leapmux"},
 		WorkingDir: home,
 	}, fixture.cli, homeEnv(home)...)
 
@@ -247,9 +243,9 @@ func TestWrapPutsTheControlCLIFirstAfterEveryLoginProfile(t *testing.T) {
 			writeShellProfiles(t, home, decoyProfiles(fixture.decoyDir))
 
 			t.Run("program", func(t *testing.T) {
-				got := runWithControlCLI(t, WrapSpec{
+				got := runWithControlCLI(t, shellwrap.WrapSpec{
 					Shell: shell, LoginShell: true,
-					Launch:     Spec{Program: "/bin/sh"},
+					Launch:     shellwrap.Spec{Program: "/bin/sh"},
 					BaseArgs:   []string{"-c", `printf '%s\n' "$PATH"; leapmux`},
 					WorkingDir: home,
 				}, fixture.cli, homeEnv(home)...)
@@ -258,9 +254,9 @@ func TestWrapPutsTheControlCLIFirstAfterEveryLoginProfile(t *testing.T) {
 			})
 
 			t.Run("candidates", func(t *testing.T) {
-				got := runWithControlCLI(t, WrapSpec{
+				got := runWithControlCLI(t, shellwrap.WrapSpec{
 					Shell: shell, LoginShell: true,
-					Launch:     ShellCommands("leapmux-test-absent", "leapmux"),
+					Launch:     shellwrap.ShellCommands("leapmux-test-absent", "leapmux"),
 					WorkingDir: home,
 				}, fixture.cli, homeEnv(home)...)
 
@@ -349,8 +345,8 @@ func TestWrapRunsThePosixStepPastProfileFunctions(t *testing.T) {
 				"break() { /usr/bin/printf 'profile-break\\n'; }\n"
 			require.NoError(t, os.WriteFile(filepath.Join(home, profile), []byte(source), 0o600))
 
-			got := runWrappedWithControlCLI(t, WrapSpec{
-				Shell: shell, LoginShell: true, Launch: Spec{Program: "/usr/bin/env"}, WorkingDir: home,
+			got := runWrappedWithControlCLI(t, shellwrap.WrapSpec{
+				Shell: shell, LoginShell: true, Launch: shellwrap.Spec{Program: "/usr/bin/env"}, WorkingDir: home,
 			}, fixture.cli, homeEnv(home)...)
 
 			assert.NotContains(t, got.preamble, "profile-", "no profile function runs")
@@ -394,84 +390,6 @@ func TestWrapLeavesAReadonlyPathAlone(t *testing.T) {
 	}
 }
 
-// An interactive shell with job control on puts each child that it forks into
-// a process group of its own, and the child calls setpgid for itself too. bash
-// 3.2, which is /bin/sh and /bin/bash on macOS, keeps job control on without a
-// terminal, and that call of the child fails there now and then with EPERM.
-// bash then prints "child setpgid (...): Operation not permitted" before the
-// child applies the redirections of its command, so a redirection of the
-// subshell alone does not discard it. The step forks one subshell to test
-// whether PATH is readonly, and the step must print nothing, whatever that
-// fork prints.
-//
-// One fork rarely meets the race, so each shell runs the step many times, and
-// many shells run at once. A probe that redirects the subshell alone prints
-// the error in about one shell of ten. A shell that turns job control off
-// without a terminal, as bash 5.3, dash and zsh do, puts no child into a group
-// of its own, so the test skips it.
-func TestWrapControlCLIStepDiscardsWhatItsForkPrints(t *testing.T) {
-	t.Parallel()
-	const shells, stepsPerShell = 100, 50
-	for _, name := range []string{"sh", "bash", "ash", "dash", "ksh", "zsh"} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			shell := requireProfileShell(t, name, name)
-			fixture := newControlCLIFixture(t)
-			home := t.TempDir()
-			env := append(homeEnv(home), "PATH=/usr/bin:/bin")
-			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-			defer cancel()
-
-			mode, _, err := runLoginShell(ctx, shell, "case $- in *m*) printf on;; *) printf off;; esac", home, env)
-			require.NoError(t, err)
-			if mode != "on" {
-				t.Skipf("%s turns job control off without a terminal, so it puts no child into a group of its own", shell)
-			}
-
-			script := fmt.Sprintf("__lm_test_step=0\nwhile [ \"$__lm_test_step\" -lt %d ]; do\n%s__lm_test_step=$((__lm_test_step + 1))\ndone\n",
-				stepsPerShell, posixReprependControlCLI(posixBuiltinPrefix(name)))
-			// Without the variable, the step forks nothing.
-			_, baseline, err := runLoginShell(ctx, shell, script, home, env)
-			require.NoError(t, err)
-
-			withCLI := append(slices.Clone(env), controlenv.CLIVariable+"="+fixture.cli)
-			stderrs := make([]string, shells)
-			errs := make([]error, shells)
-			slots := make(chan struct{}, runtime.NumCPU())
-			var wg sync.WaitGroup
-			for index := range shells {
-				wg.Go(func() {
-					slots <- struct{}{}
-					defer func() { <-slots }()
-					_, stderrs[index], errs[index] = runLoginShell(ctx, shell, script, home, withCLI)
-				})
-			}
-			wg.Wait()
-
-			require.NoError(t, errors.Join(errs...))
-			for index, stderr := range stderrs {
-				assert.Equal(t, baseline, stderr, "shell %d of %d", index+1, shells)
-			}
-		})
-	}
-}
-
-// runLoginShell runs script in a login shell, as Wrap starts one, and returns
-// what the shell prints on stdout and on stderr. It reports a failure as an
-// error, so a goroutine can call it.
-func runLoginShell(ctx context.Context, shell, script, dir string, env []string) (string, string, error) {
-	cmd, err := newShellCommand(ctx, shell, true, script, dir, env)
-	if err != nil {
-		return "", "", err
-	}
-	var stdout, stderr strings.Builder
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		return stdout.String(), stderr.String(), fmt.Errorf("%s exited: %w: stderr %q", shell, err, stderr.String())
-	}
-	return stdout.String(), stderr.String(), nil
-}
-
 // xonsh reads rc.xsh also for `-c` without the login flags, where sh reads no
 // profile. The step still puts the directory first after that file moved it.
 func TestWrapPutsTheControlCLIFirstAfterTheXonshRCWithoutLoginFlags(t *testing.T) {
@@ -481,8 +399,8 @@ func TestWrapPutsTheControlCLIFirstAfterTheXonshRCWithoutLoginFlags(t *testing.T
 	home := t.TempDir()
 	writeShellProfiles(t, home, decoyProfiles(fixture.decoyDir))
 
-	got := runWithControlCLI(t, WrapSpec{
-		Shell: shell, Launch: Spec{Program: "/bin/sh"},
+	got := runWithControlCLI(t, shellwrap.WrapSpec{
+		Shell: shell, Launch: shellwrap.Spec{Program: "/bin/sh"},
 		BaseArgs:   []string{"-c", `printf '%s\n' "$PATH"; leapmux`},
 		WorkingDir: home,
 	}, fixture.cli, homeEnv(home)...)
@@ -510,8 +428,8 @@ func TestEveryInstalledShellRunsTheEnvGate(t *testing.T) {
 				t.Run("gate="+tc.gate, func(t *testing.T) {
 					ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 					defer cancel()
-					cmd, delimiter, metaPrefix := wrapTestCommand(t, ctx, WrapSpec{
-						Shell: shell, Launch: Spec{Program: "/bin/sh"},
+					cmd, delimiter, metaPrefix := wrapTestCommand(t, ctx, shellwrap.WrapSpec{
+						Shell: shell, Launch: shellwrap.Spec{Program: "/bin/sh"},
 						BaseArgs:   []string{"-c", `printf '%s\n' "$1"`, "sh"},
 						EnvGated:   testEnvGate("gated"),
 						WorkingDir: home,

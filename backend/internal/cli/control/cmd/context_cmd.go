@@ -12,6 +12,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 func newContextCommand() *cobra.Command {
@@ -105,7 +106,7 @@ func (r contextShowResult) RenderText(w io.Writer) error {
 			if v == "" {
 				return nil
 			}
-			_, err := fmt.Fprintf(w, "%-10s %s\n", k+":", cli.SanitizeSingleLine(v))
+			_, err := fmt.Fprintf(w, "%-10s %s\n", k+":", termsanitize.SingleLine(v))
 			return err
 		}
 		for _, kv := range [][2]string{
@@ -127,17 +128,17 @@ func (r contextShowResult) RenderText(w io.Writer) error {
 	}
 	if r.EnvHub != "" {
 		if r.ActiveTabSocket {
-			if _, err := fmt.Fprintf(w, "note: $LEAPMUX_HUB (%s) is set, but $LEAPMUX_CONTROL_SOCK takes precedence inside a tab\n", cli.SanitizeSingleLine(r.EnvHub)); err != nil {
+			if _, err := fmt.Fprintf(w, "note: $LEAPMUX_HUB (%s) is set, but $LEAPMUX_CONTROL_SOCK takes precedence inside a tab\n", termsanitize.SingleLine(r.EnvHub)); err != nil {
 				return err
 			}
 		} else {
-			if _, err := fmt.Fprintf(w, "note: $LEAPMUX_HUB (%s) supersedes the saved hub default\n", cli.SanitizeSingleLine(r.EnvHub)); err != nil {
+			if _, err := fmt.Fprintf(w, "note: $LEAPMUX_HUB (%s) supersedes the saved hub default\n", termsanitize.SingleLine(r.EnvHub)); err != nil {
 				return err
 			}
 		}
 	}
 	if r.EnvSSH != "" {
-		if _, err := fmt.Fprintf(w, "note: $LEAPMUX_SSH (%s) supersedes the saved ssh default\n", cli.SanitizeSingleLine(r.EnvSSH)); err != nil {
+		if _, err := fmt.Fprintf(w, "note: $LEAPMUX_SSH (%s) supersedes the saved ssh default\n", termsanitize.SingleLine(r.EnvSSH)); err != nil {
 			return err
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"os/user"
 	"runtime"
 
+	"github.com/leapmux/leapmux/internal/util/shellenv"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 )
@@ -25,7 +26,7 @@ func resolveZCodeAccountEnvironment(ctx context.Context, opts agent.Options, env
 	}
 	ctx, cancel := context.WithTimeout(ctx, opts.EffectiveStartupTimeout())
 	defer cancel()
-	snapshot, result := launch.ShellEnv(ctx, launch.ShellEnvOptions{
+	snapshot, result := launch.ShellEnv(ctx, shellenv.Options{
 		Shell: opts.Shell, LoginShell: opts.LoginShell, WorkingDir: opts.WorkingDir,
 		Env: environment, Variables: []string{homeVariable, zcodeCredentialSecretEnv},
 		PathVariables: map[string]string{

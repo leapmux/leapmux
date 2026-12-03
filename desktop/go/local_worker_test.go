@@ -2347,7 +2347,7 @@ func TestDesktopLocalWorker_DisableOtherAccountDoesNotDeadlockOrClobberActiveWor
 }
 
 func TestDesktopLocalWorker_ResetEpochProxyActionsAndValidation(t *testing.T) {
-	mgr := NewDesktopLocalWorkerManager("")
+	mgr := NewDesktopLocalWorkerManager("", nil, nil)
 	proxyA := &HubProxy{baseURL: "https://hub-a.example.test"}
 	proxyB := &HubProxy{baseURL: "https://hub-b.example.test"}
 

@@ -1824,7 +1824,6 @@ export const AppShell: Component = () => {
     get localWorkerId() { return distributedLocalWorkerId() },
     workerInfoFn: workerSection.workerInfoFn,
     isWorkerStreamOnline: workerOnline.isOnline,
-    channelStatusFn: workerSection.channelStatusFn,
     onAddTunnel: workerSection.openAddTunnel,
     onDeregisterWorker: workerSection.openWorkerSettings,
     onRegisterWorker: workerSection.openRegisterWorker,

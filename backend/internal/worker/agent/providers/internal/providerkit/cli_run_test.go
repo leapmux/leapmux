@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/stretchr/testify/assert"
@@ -45,8 +46,8 @@ func TestRunCLIPreservesLaunchRequirementsWithAnExactEnvironment(t *testing.T) {
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	home := t.TempDir()
-	locator := launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
-		return launch.Spec{Program: executable, PrefixArgs: []string{"-test.run=^TestRunCLIEnvironmentPeer$", "--"}, Env: []string{"LEAPMUX_REQUIRED_LAUNCH=required"}}, launch.Found
+	locator := launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
+		return shellwrap.Spec{Program: executable, PrefixArgs: []string{"-test.run=^TestRunCLIEnvironmentPeer$", "--"}, Env: []string{"LEAPMUX_REQUIRED_LAUNCH=required"}}, launch.Found
 	})
 	snapshot := agenttest.PlatformBootstrapEnv([]string{"HOME=" + home, "USERPROFILE=" + home, "ZDOTDIR=" + home, "PATH=" + os.Getenv("PATH"), "LEAPMUX_CLI_ENV_PEER=1", "PRIVATE_TOKEN=snapshot-value"})
 	output, err := RunCLI(t.Context(), CLIRun{

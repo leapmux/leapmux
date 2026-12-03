@@ -20,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/cli/control/streamevents"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 // terminalWaitLong is the help of `terminal wait`.
@@ -327,11 +328,11 @@ func (r terminalWaitResult) RenderText(w io.Writer) error {
 		}
 	case terminalWaitChange:
 		if r.Reached && r.Screen != "" {
-			_, err = fmt.Fprintln(w, cli.SanitizeTerminalText(r.Screen))
+			_, err = fmt.Fprintln(w, termsanitize.Text(r.Screen))
 		}
 	case terminalWaitText:
 		if r.Reached {
-			_, err = fmt.Fprintln(w, cli.SanitizeTerminalText(r.Line))
+			_, err = fmt.Fprintln(w, termsanitize.Text(r.Line))
 		}
 	}
 	return err

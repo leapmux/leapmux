@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -18,6 +20,7 @@ import (
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
+	tunnelpkg "github.com/leapmux/leapmux/tunnel"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/worker/busywork"
 	"github.com/stretchr/testify/assert"
@@ -460,6 +463,7 @@ func TestSwitchModeStopsSoloBeforeClosingTheRelay(t *testing.T) {
 func TestDisconnectClaimsTheConnectionSoOnlyOneTeardownStopsSolo(t *testing.T) {
 	setTestHome(t)
 	app := NewApp("")
+	t.Cleanup(func() { _ = app.Shutdown() })
 
 	var stops, reentries atomic.Int32
 	var nestedErr error
@@ -789,30 +793,127 @@ func TestResetTunnelsReplayOfRetiredEpochIsANoOp(t *testing.T) {
 		"a replay must not rotate the successor epoch")
 }
 
-func TestCreateTunnelRejectsCookieFromPreviousHubOrigin(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	var requests atomic.Int32
-	hub := hubtransporttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requests.Add(1)
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	t.Cleanup(hub.Close)
-	proxy := mustNewProxy(t, hub.URL)
+func TestResetTunnelsReplayDoesNotLockSshCredentials(t *testing.T) {
+	setTestHome(t)
 	app := NewApp("")
-	installTestConnection(app, proxy, nil, hub.URL)
 	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
 
-	_, err := app.CreateTunnel(t.Context(), TunnelConfig{
-		WorkerID:        "worker",
-		Type:            tunnelTypeSocks5,
-		BindAddr:        "127.0.0.1",
-		ExpectedUserID:  testTunnelOwner,
-		ChannelEpoch:    app.tunnels.currentEpoch(),
-		HubCookieHeader: "leapmux-session=old-session",
-		HubCookieOrigin: "https://previous.example",
+	retired := app.tunnels.currentEpoch()
+	require.NoError(t, app.ResetTunnels(retired))
+
+	// Unlock a credential AFTER the first reset rotated the epoch.
+	seedVaultPasswordForTest(t, app.sshAuth, "host-keep", "fresh-secret")
+	_, pwds := app.sshAuth.Counts()
+	require.Equal(t, 1, pwds)
+
+	// Replaying the retired epoch must NOT lock the new session's SSH credentials.
+	require.NoError(t, app.ResetTunnels(retired))
+	_, pwds = app.sshAuth.Counts()
+	assert.Equal(t, 1, pwds, "retired-epoch ResetTunnels replay must not lock SSH credentials")
+
+	// Resetting the active epoch MUST lock SSH credentials.
+	require.NoError(t, app.ResetTunnels(app.tunnels.currentEpoch()))
+	_, pwds = app.sshAuth.Counts()
+	assert.Zero(t, pwds, "active-epoch ResetTunnels must lock SSH credentials")
+}
+
+func TestCreateTunnelDistributedPartitionsChannelByProxyJarCookie(t *testing.T) {
+	setTestHome(t)
+
+	var seenCookies []string
+	var seenMu sync.Mutex
+	hub := hubtransporttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenMu.Lock()
+		seenCookies = append(seenCookies, r.Header.Get("Cookie"))
+		seenMu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(hub.Close)
+
+	proxy := mustNewProxy(t, hub.URL)
+	hubURLParsed, err := url.Parse(hub.URL)
+	require.NoError(t, err)
+	proxy.client.Jar.SetCookies(hubURLParsed, []*http.Cookie{{
+		Name:  contracts.SessionCookieName,
+		Value: "session-A",
+		Path:  "/",
+	}})
+
+	app := NewApp("")
+	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+	installTestConnection(app, proxy, nil, hub.URL)
+	app.applyProxyToTunnels(proxy)
+
+	app.tunnels.listen = func(network, _ string) (net.Listener, error) {
+		return net.Listen(network, "127.0.0.1:0")
+	}
+
+	var openCalls atomic.Int32
+	app.tunnels.pool.openCh = func(ctx context.Context, _ string, _ string, opts *tunnelpkg.OpenChannelOptions) (*managedChannel, error) {
+		openCalls.Add(1)
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, hub.URL+"/probe", nil)
+		if reqErr != nil {
+			return nil, reqErr
+		}
+		resp, doErr := opts.HTTPClient.Do(req)
+		if doErr != nil {
+			return nil, doErr
+		}
+		_ = resp.Body.Close()
+		ch, _ := newTestManagedChannel()
+		return ch, nil
+	}
+
+	epoch := app.tunnels.currentEpoch()
+	t1, err := app.CreateTunnel(t.Context(), TunnelConfig{
+		WorkerID:              "worker-1",
+		Type:                  tunnelTypeSocks5,
+		BindAddr:              "127.0.0.1",
+		BindPort:              0,
+		ExpectedUserID:        testTunnelOwner,
+		ExpectedWorkerKeysHex: testExpectedWorkerKeysHex,
+		ChannelEpoch:          epoch,
 	})
-	require.ErrorContains(t, err, "cookie source does not match")
-	assert.Zero(t, requests.Load(), "the current Hub must not receive a credential from another origin")
+	require.NoError(t, err)
+	require.NotNil(t, t1)
+	assert.Equal(t, int32(1), openCalls.Load())
+
+	wantKeyA := sha256.Sum256([]byte(contracts.SessionCookieName + "=session-A"))
+	app.tunnels.mu.Lock()
+	tun1 := app.tunnels.tunnels[t1.ID]
+	app.tunnels.mu.Unlock()
+	require.NotNil(t, tun1)
+	assert.Equal(t, wantKeyA, tun1.expect.credentialKey,
+		"CreateTunnel must partition pooled channel by sha256 of proxy jar Cookie header")
+
+	// Rotate proxy jar cookie to session-B; next CreateTunnel must open a distinct
+	// channel rather than reusing session-A's cached channel.
+	proxy.client.Jar.SetCookies(hubURLParsed, []*http.Cookie{{
+		Name:  contracts.SessionCookieName,
+		Value: "session-B",
+		Path:  "/",
+	}})
+
+	t2, err := app.CreateTunnel(t.Context(), TunnelConfig{
+		WorkerID:              "worker-1",
+		Type:                  tunnelTypeSocks5,
+		BindAddr:              "127.0.0.1",
+		BindPort:              0,
+		ExpectedUserID:        testTunnelOwner,
+		ExpectedWorkerKeysHex: testExpectedWorkerKeysHex,
+		ChannelEpoch:          epoch,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, t2)
+	assert.Equal(t, int32(2), openCalls.Load(),
+		"rotating proxy jar cookie must open a distinct pooled channel instead of reusing session-A")
+
+	seenMu.Lock()
+	assert.Equal(t, []string{
+		contracts.SessionCookieName + "=session-A",
+		contracts.SessionCookieName + "=session-B",
+	}, seenCookies)
+	seenMu.Unlock()
 }
 
 // TestResetTunnelsRejectedDuringShutdown confirms the reset rides the same

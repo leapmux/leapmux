@@ -12,6 +12,7 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/hub/crdt"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 // guardBulkCloseTabs checks active work and dirty or unpushed git checkouts for
@@ -101,7 +102,7 @@ func guardBulkCloseTabs(printer *cli.Printer, cc *crdtCall, tabs []crdt.TabRef, 
 	}
 	for _, result := range results {
 		for _, advisory := range result.advisories {
-			_ = printer.Notice("warning: %s", cli.SanitizeSingleLine(advisory))
+			_ = printer.Notice("warning: %s", termsanitize.SingleLine(advisory))
 		}
 	}
 	return nil

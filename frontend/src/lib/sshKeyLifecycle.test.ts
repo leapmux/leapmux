@@ -1093,4 +1093,40 @@ describe('sshKeyLifecycle', () => {
     lifecycle.cancelHost('gw-1', 'h-runner')
     expect(lifecycle.trackInternalRetry('gw-1', 'h-runner', h1.attemptId)).toBeNull()
   })
+
+  it('settles AUTH_REQUIRED without retrying and forwards isLocalGateway on REGISTRATION_REQUIRED retries', async () => {
+    const connectRunner = vi.fn<(_req: InternalConnectRetryRequest) => Promise<SshHost | undefined>>()
+    const lifecycle = createSshKeyLifecycle({ connectRunner })
+
+    const authHandle = lifecycle.trackAttempt('gw-local', 'h-auth', undefined, connectRunner, { isLocalGateway: true })
+    authHandle.commit(makeHost('h-auth', { state: SshHostState.CONNECTING, generation: 1n }))
+    const authRequiredHost = makeHost('h-auth', {
+      state: SshHostState.ERROR,
+      stage: SshHostStage.AWAITING_AUTH,
+      errorCode: SshErrorCode.AUTH_REQUIRED,
+      generation: 1n,
+    })
+    lifecycle.observeHostUpdate('gw-local', authRequiredHost)
+    await flush()
+    expect(connectRunner).not.toHaveBeenCalled()
+    expect(lifecycle.stateOf('gw-local', 'h-auth')).toEqual({ kind: 'error', host: authRequiredHost })
+
+    connectRunner.mockResolvedValueOnce(makeHost('h-reg', { state: SshHostState.CONNECTING, generation: 2n }))
+    const regHandle = lifecycle.trackAttempt('gw-local', 'h-reg', undefined, connectRunner, { isLocalGateway: true })
+    regHandle.commit(makeHost('h-reg', { state: SshHostState.CONNECTING, generation: 1n }))
+    lifecycle.observeHostUpdate('gw-local', makeHost('h-reg', {
+      state: SshHostState.ERROR,
+      errorCode: SshErrorCode.REGISTRATION_REQUIRED,
+      generation: 1n,
+    }))
+    await flush()
+
+    expect(connectRunner).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      gatewayWorkerId: 'gw-local',
+      id: 'h-reg',
+      forceMintKey: true,
+      isLocalGateway: true,
+    }))
+    lifecycle.resetAll()
+  })
 })

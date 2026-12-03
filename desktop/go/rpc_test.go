@@ -380,6 +380,7 @@ func TestSwitchModeResponseCarriesLauncherStateWithCleanupError(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	wantErr := errors.New("lease release failed")
 	app := NewApp("")
+	t.Cleanup(func() { _ = app.Shutdown() })
 	installTestConnection(app, mustNewProxy(t, "http://localhost"), failingSoloInstance{err: wantErr}, "")
 	app.config.Mode = "solo"
 	var output bytes.Buffer
@@ -583,6 +584,7 @@ func TestDrainHandlersSharesOneBudgetAcrossBothPhases(t *testing.T) {
 // side alone.
 func TestDrainHandlersDoesNotLeakWaiterOnAbandonedStraggler(t *testing.T) {
 	app := NewApp("")
+	t.Cleanup(func() { _ = app.Shutdown() })
 	var output bytes.Buffer
 	session := NewRPCSession(app, bytes.NewReader(nil), &output, nil)
 	session.handlerDrain.timeout = time.Millisecond
@@ -642,6 +644,7 @@ func TestRPCSessionClosesRelayOnUndeliverableEventFrame(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	app := NewApp("")
+	t.Cleanup(func() { _ = app.Shutdown() })
 	installTestConnection(app, mustNewProxy(t, "http://localhost"), nil, "")
 
 	wsURL := "ws" + server.URL[len("http"):]
@@ -695,6 +698,15 @@ func TestRPCSessionClosesRelayOnUndeliverableEventFrame(t *testing.T) {
 // The close uses the event's owner id to leave the successor's relay alone.
 func TestCloseRelayForUndeliverableEvent_LeavesSuccessorRelayAlone(t *testing.T) {
 	app := NewApp("")
+	t.Cleanup(func() {
+		// Detach the synthetic nil-ws relay before Shutdown calls closeChannelRelayOn.
+		app.lifecycleMu.Lock()
+		if app.connection != nil {
+			app.connection.relay = nil
+		}
+		app.lifecycleMu.Unlock()
+		_ = app.Shutdown()
+	})
 	installTestConnection(app, mustNewProxy(t, "http://localhost"), nil, "")
 
 	// Install the successor relay (owner 2) the way a later open would. The
@@ -749,6 +761,7 @@ func TestRPCSessionWaitsForAdmittedHandlers(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	blocking := blockingSoloInstance{entered: make(chan struct{}), release: make(chan struct{})}
 	app := NewApp("")
+	t.Cleanup(func() { _ = app.Shutdown() })
 	installTestConnection(app, mustNewProxy(t, "http://localhost"), blocking, "")
 	app.config.Mode = "solo"
 	serverConn, clientConn := net.Pipe()
@@ -1251,8 +1264,11 @@ func TestRPCSessionDrainAbandonsHandlerIgnoringSessionContext(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 
 	blocking := blockingSoloInstance{entered: make(chan struct{}), release: make(chan struct{})}
-	t.Cleanup(func() { close(blocking.release) }) // let the abandoned handler exit
 	app := NewApp("")
+	// Registered before release cleanup so LIFO releases the abandoned handler
+	// first and then shuts down the app without waiting on operationDrainTimeout.
+	t.Cleanup(func() { _ = app.Shutdown() })
+	t.Cleanup(func() { close(blocking.release) }) // let the abandoned handler exit
 	installTestConnection(app, mustNewProxy(t, "http://localhost"), blocking, "")
 	app.config.Mode = "solo"
 	serverConn, clientConn := net.Pipe()

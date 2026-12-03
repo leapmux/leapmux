@@ -10,6 +10,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 func newFileSearchCommand() *cobra.Command {
@@ -68,7 +69,7 @@ type fileSearchResult struct {
 
 func (r fileSearchResult) RenderText(w io.Writer) error {
 	for _, m := range r.Hits {
-		if _, err := fmt.Fprintf(w, "%s:%d:%s\n", cli.SanitizeSingleLine(m.Path), m.Line, cli.SanitizeSingleLine(m.Text)); err != nil {
+		if _, err := fmt.Fprintf(w, "%s:%d:%s\n", termsanitize.SingleLine(m.Path), m.Line, termsanitize.SingleLine(m.Text)); err != nil {
 			return err
 		}
 	}
@@ -146,7 +147,7 @@ type fileGlobResult struct {
 
 func (r fileGlobResult) RenderText(w io.Writer) error {
 	for _, p := range r.Paths {
-		if _, err := fmt.Fprintln(w, cli.SanitizeSingleLine(p)); err != nil {
+		if _, err := fmt.Fprintln(w, termsanitize.SingleLine(p)); err != nil {
 			return err
 		}
 	}

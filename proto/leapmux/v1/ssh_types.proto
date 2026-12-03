@@ -46,6 +46,9 @@ enum SshHostStage {
   SSH_HOST_STAGE_READY = 8;
   SSH_HOST_STAGE_RECONNECTING = 9;
   SSH_HOST_STAGE_WORKER_DELETED = 10;
+  // Unattended auto-connect or reconnect stopped because interactive SSH
+  // authentication (key passphrase, password, or security key) is required.
+  SSH_HOST_STAGE_AWAITING_AUTH = 11;
 }
 
 // SshHostKeyState reports the host-key verification outcome against known_hosts.
@@ -73,6 +76,8 @@ enum SshErrorCode {
   // Remote state.json is missing or revoked on the Hub and no registration key
   // was supplied (for example, during unattended auto-connect or reconnect).
   SSH_ERROR_CODE_REGISTRATION_REQUIRED = 12;
+  // Interactive SSH sign-in is required on the local Desktop gateway.
+  SSH_ERROR_CODE_AUTH_REQUIRED = 13;
 }
 
 // SshHostConfig holds the user-configured connection and bootstrap settings.
@@ -100,6 +105,9 @@ message SshHostConfig {
   bool forward_agent = 11;
   // Additional safe OpenSSH -o Key=Value options from a closed allowlist.
   repeated string extra_ssh_options = 12;
+  // Force strict non-interactive BatchMode=yes even when Desktop interactive
+  // SSH authentication is enabled globally.
+  bool non_interactive_only = 13;
 }
 
 // SshHostKeyInfo carries a probed SSH server host key and its OpenSSH
@@ -167,6 +175,11 @@ message SshTestResult {
   string existing_worker_path = 9;
   repeated string detected_agents = 10; // e.g. ["claude", "codex", "gemini"]
   int64 latency_ms = 11;
+  // True when the local Desktop gateway parked the authenticated Test session
+  // for one-shot adoption by Save & connect.
+  bool parked_session_ready = 12;
+  // Wall-clock expiry (Unix ms) of the parked Test session when ready.
+  int64 parked_session_expires_at_ms = 13;
 }
 
 // SshHostKeyResult reports host-key state and key metadata for an SSH target

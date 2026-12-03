@@ -18,7 +18,7 @@ import (
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/util/procutil"
 )
 
@@ -86,7 +86,7 @@ func TestPipeCloseCapturesChildrenBeforeClosingInput(t *testing.T) {
 			exits := make(observedFixtureExits)
 			var pipes *ProcessPipes
 			if prepared {
-				pipes, err = SetupLaunchPipesWithExitObserver(&launch.PreparedLaunch{Cmd: cmd}, nil, exits)
+				pipes, err = SetupLaunchPipesWithExitObserver(&shellwrap.PreparedLaunch{Cmd: cmd}, nil, exits)
 			} else {
 				pipes, err = SetupProcessPipesWithExitObserver(cmd, nil, exits)
 			}

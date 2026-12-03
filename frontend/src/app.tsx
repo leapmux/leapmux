@@ -10,6 +10,7 @@ import { SetupGate } from '~/components/common/SetupGate'
 import { SignInRecoveryGate } from '~/components/common/SignInRecoveryGate'
 import { LauncherView } from '~/components/desktop/LauncherView'
 import { LocalStopConfirmHost } from '~/components/desktop/LocalStopConfirmHost'
+import { SshAuthDialogHost } from '~/components/desktop/SshAuthDialogHost'
 import { AboutDialog } from '~/components/shell/AboutDialog'
 import { DesktopMinimalChrome, DesktopRouteChrome } from '~/components/shell/DesktopChrome'
 import { UserMenuDialogs } from '~/components/shell/UserMenu'
@@ -325,6 +326,7 @@ export default function App() {
           <AboutDialog onClose={() => setShowAboutDialog(false)} />
         </Show>
         <LocalStopConfirmHost />
+        <SshAuthDialogHost />
       </div>
     </ErrorBoundary>
   )

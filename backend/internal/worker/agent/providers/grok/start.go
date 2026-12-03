@@ -7,8 +7,8 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/envprobe"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
-	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
@@ -50,7 +50,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		ProviderName: "grok",
 		BaseArgs:     []string{"agent", "--no-leader", "stdio"},
 		PinnedEnv:    []string{grokDisableAutoUpdaterEnv, grokActiveAgentMessagesEnv},
-		ObserveEnvironment: &launch.ObservationRequest{
+		ObserveEnvironment: &shellwrap.ObservationRequest{
 			PathVariables: grokStoreProfile.PathVariables,
 		},
 		SessionConfig: acp.SessionConfig{NewMethod: acp.MethodSessionNew, ResumeMethod: acp.MethodSessionResume},

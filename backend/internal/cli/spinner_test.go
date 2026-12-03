@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 type gatedEraseWriter struct {
@@ -55,7 +57,7 @@ func TestSpinner_ConcurrentStopWaitsForErase(t *testing.T) {
 	s := &Spinner{
 		w:       w,
 		active:  true,
-		label:   SanitizeSingleLine("waiting\x1b[31m\nnow"),
+		label:   termsanitize.SingleLine("waiting\x1b[31m\nnow"),
 		started: time.Now(),
 		done:    make(chan struct{}),
 		closed:  make(chan struct{}),

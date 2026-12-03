@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -281,8 +282,8 @@ func TestMuseStoredSessionsOnlyHidesConclusiveProviderAbsence(t *testing.T) {
 		empty                   bool
 	}{
 		{"completed selection without Muse", "/bin/sh", dir, missing, true},
-		{"completed custom lookup without Muse", "/bin/sh", dir, agenttest.AnsweringLocator(launch.Spec{}, launch.Missing), true},
-		{"failed custom lookup", "/bin/sh", dir, agenttest.AnsweringLocator(launch.Spec{}, launch.Unknown), false},
+		{"completed custom lookup without Muse", "/bin/sh", dir, agenttest.AnsweringLocator(shellwrap.Spec{}, launch.Missing), true},
+		{"failed custom lookup", "/bin/sh", dir, agenttest.AnsweringLocator(shellwrap.Spec{}, launch.Unknown), false},
 		{"failed shell start", filepath.Join(dir, "missing-shell"), dir, selected, false},
 		{"missing checkout", "/bin/sh", filepath.Join(dir, "missing-checkout"), selected, false},
 		{"selected provider exits with 127", "/bin/sh", dir, selected, false},
@@ -296,7 +297,7 @@ func TestMuseStoredSessionsOnlyHidesConclusiveProviderAbsence(t *testing.T) {
 				require.NoError(t, err)
 			} else {
 				require.Error(t, err)
-				assert.NotErrorIs(t, err, launch.ErrNoCandidate)
+				assert.NotErrorIs(t, err, shellwrap.ErrNoCandidate)
 			}
 			assert.Empty(t, sessions)
 		})

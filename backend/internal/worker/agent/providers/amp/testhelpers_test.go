@@ -16,10 +16,10 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir/agentdirtest"
-	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/util/procutil"
 )
@@ -74,7 +74,7 @@ func newHarness(t *testing.T, opts ...harnessOption) *harness {
 	h := &harness{t: t, sink: sink, events: events, clock: clock, started: make(chan *fakeProc, 16)}
 	h.agent = newAgent(options, agent.NewProviderServices(events), launchConfig{
 		opts:          options,
-		spec:          launch.Spec{Program: "amp"},
+		spec:          shellwrap.Spec{Program: "amp"},
 		helperProgram: "/opt/leapmux/leapmux",
 		getenv:        func(string) string { return "" },
 		home:          t.TempDir(),

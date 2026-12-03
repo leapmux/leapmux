@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -15,9 +16,9 @@ import (
 
 // The native server emits startup diagnostics before it accepts subscriptions.
 // Its read-only validator supplies the same diagnostics without opening a session.
-func (a *Agent) persistStartupConfigDiagnostics(ctx context.Context, opts agent.Options, spec launch.Spec) {
+func (a *Agent) persistStartupConfigDiagnostics(ctx context.Context, opts agent.Options, spec shellwrap.Spec) {
 	output, err := providerkit.RunCLI(ctx, providerkit.CLIRun{
-		Locator: launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) { return spec, launch.Found }),
+		Locator: launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) { return spec, launch.Found }),
 		Label:   "Kimi Code", Shell: opts.Shell, LoginShell: opts.LoginShell,
 		Args: []string{"doctor", "config"}, WorkingDir: opts.WorkingDir,
 		SetEnv: []string{kimiNoAutoUpdateEnv}, Timeout: opts.EffectiveStartupTimeout(), MaxOutput: 1 << 20,

@@ -22,6 +22,7 @@ import (
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/sshworker"
+	"github.com/leapmux/leapmux/util/termsanitize"
 	"github.com/leapmux/leapmux/util/version"
 )
 
@@ -87,16 +88,16 @@ type doctorReport struct {
 }
 
 func (r doctorReport) RenderText(w io.Writer) error {
-	if _, err := fmt.Fprintf(w, "LeapMux doctor (CLI %s)\n\n", cli.SanitizeSingleLine(r.CLIVersion)); err != nil {
+	if _, err := fmt.Fprintf(w, "LeapMux doctor (CLI %s)\n\n", termsanitize.SingleLine(r.CLIVersion)); err != nil {
 		return err
 	}
 	for _, chk := range r.Checks {
 		tag := "[" + chk.Status + "]"
-		if _, err := fmt.Fprintf(w, "  %-6s %-18s %s\n", tag, cli.SanitizeSingleLine(chk.Name), cli.SanitizeSingleLine(chk.Detail)); err != nil {
+		if _, err := fmt.Fprintf(w, "  %-6s %-18s %s\n", tag, termsanitize.SingleLine(chk.Name), termsanitize.SingleLine(chk.Detail)); err != nil {
 			return err
 		}
 		if chk.Fix != "" {
-			if _, err := fmt.Fprintf(w, "         fix: %s\n", cli.SanitizeSingleLine(chk.Fix)); err != nil {
+			if _, err := fmt.Fprintf(w, "         fix: %s\n", termsanitize.SingleLine(chk.Fix)); err != nil {
 				return err
 			}
 		}
@@ -111,13 +112,13 @@ func (r doctorReport) RenderText(w io.Writer) error {
 				label = cli.ShortID(wk.ID)
 			}
 			if !wk.Online {
-				if _, err := fmt.Fprintf(w, "  [warn] %-18s offline\n", cli.SanitizeSingleLine(label)); err != nil {
+				if _, err := fmt.Fprintf(w, "  [warn] %-18s offline\n", termsanitize.SingleLine(label)); err != nil {
 					return err
 				}
 				continue
 			}
 			if wk.Error != "" {
-				if _, err := fmt.Fprintf(w, "  [fail] %-18s %s\n", cli.SanitizeSingleLine(label), cli.SanitizeSingleLine(wk.Error)); err != nil {
+				if _, err := fmt.Fprintf(w, "  [fail] %-18s %s\n", termsanitize.SingleLine(label), termsanitize.SingleLine(wk.Error)); err != nil {
 					return err
 				}
 				continue
@@ -134,13 +135,13 @@ func (r doctorReport) RenderText(w io.Writer) error {
 				parts = append(parts, fmt.Sprintf("shells=%d", *wk.Shells))
 			}
 			if wk.Version != "" {
-				parts = append(parts, "version="+cli.SanitizeSingleLine(wk.Version))
+				parts = append(parts, "version="+termsanitize.SingleLine(wk.Version))
 			}
-			if _, err := fmt.Fprintf(w, "  %-6s %-18s %s\n", tag, cli.SanitizeSingleLine(label), strings.Join(parts, "  ")); err != nil {
+			if _, err := fmt.Fprintf(w, "  %-6s %-18s %s\n", tag, termsanitize.SingleLine(label), strings.Join(parts, "  ")); err != nil {
 				return err
 			}
 			if wk.Status == "warn" && wk.Version != "" && wk.Version != r.CLIVersion {
-				if _, err := fmt.Fprintf(w, "         fix: upgrade worker or CLI so versions match (CLI is %s)\n", cli.SanitizeSingleLine(r.CLIVersion)); err != nil {
+				if _, err := fmt.Fprintf(w, "         fix: upgrade worker or CLI so versions match (CLI is %s)\n", termsanitize.SingleLine(r.CLIVersion)); err != nil {
 					return err
 				}
 			}
@@ -171,7 +172,7 @@ func (r doctorReport) RenderText(w io.Writer) error {
 			if host.Error != "" {
 				detail += " (" + host.Error + ")"
 			}
-			if _, err := fmt.Fprintf(w, "  %-6s %-18s %s\n", tag, cli.SanitizeSingleLine(label), cli.SanitizeSingleLine(detail)); err != nil {
+			if _, err := fmt.Fprintf(w, "  %-6s %-18s %s\n", tag, termsanitize.SingleLine(label), termsanitize.SingleLine(detail)); err != nil {
 				return err
 			}
 		}

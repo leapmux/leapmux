@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/util/procutil"
 
 	"github.com/coder/quartz"
@@ -230,7 +231,7 @@ var errAddressInUse = errors.New("the port of the Cline hub is in use")
 // startDaemonProcess starts the daemon and waits for its discovery record. It
 // tries a second port once when another process took the first one in the
 // moment between the choice and the bind.
-func startDaemonProcess(ctx context.Context, opts agent.Options, spec launch.Spec, dir string, clock quartz.Clock) (*daemonStart, error) {
+func startDaemonProcess(ctx context.Context, opts agent.Options, spec shellwrap.Spec, dir string, clock quartz.Clock) (*daemonStart, error) {
 	return retryDaemonPort(ctx, opts.AgentID, freePort, func(port int) (*daemonStart, error) {
 		return startDaemonOnPort(ctx, opts, spec, dir, port, clock)
 	})
@@ -265,10 +266,10 @@ func retryDaemonPort(ctx context.Context, agentID string, choosePort func() (int
 
 // startDaemonOnPort starts one daemon on port and waits for its discovery
 // record.
-func startDaemonOnPort(ctx context.Context, opts agent.Options, spec launch.Spec, dir string, port int, clock quartz.Clock) (*daemonStart, error) {
+func startDaemonOnPort(ctx context.Context, opts agent.Options, spec shellwrap.Spec, dir string, port int, clock quartz.Clock) (*daemonStart, error) {
 	registration := Registration()
 	procCtx, cancel := context.WithCancel(context.Background())
-	prepared, err := launch.Wrap(procCtx, launch.WrapSpec{
+	prepared, err := launch.Wrap(procCtx, shellwrap.WrapSpec{
 		Shell:      opts.Shell,
 		LoginShell: opts.LoginShell,
 		Launch:     spec,
@@ -307,7 +308,7 @@ func startDaemonOnPort(ctx context.Context, opts agent.Options, spec launch.Spec
 	if err != nil {
 		process.Stop()
 		waitErr := process.Wait()
-		if errors.Is(waitErr, launch.ErrNoCandidate) {
+		if errors.Is(waitErr, shellwrap.ErrNoCandidate) {
 			return nil, process.FormatStartupError("hub start", waitErr)
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {

@@ -15,11 +15,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	agentapi "github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir/agentdirtest"
-	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 )
 
 const fakeAmpThreadID = "T-00000000-0000-4000-8000-000000000001"
@@ -118,7 +118,7 @@ func newProcessHarnessWithShell(t *testing.T, shell string) *processHarness {
 	require.NoError(t, err)
 	h.agent = newAgent(options, agentapi.NewProviderServices(h.sink), launchConfig{
 		opts:          options,
-		spec:          launch.Spec{Program: program},
+		spec:          shellwrap.Spec{Program: program},
 		helperEnv:     contracts.EnvAgentHelper + "=" + filepath.Join(agentDir.Path(), helperSpecFileName),
 		helperProgram: "/opt/leapmux/leapmux",
 		getenv:        envOf(nil),

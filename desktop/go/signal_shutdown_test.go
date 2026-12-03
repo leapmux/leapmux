@@ -39,6 +39,7 @@ func TestSwitchModeClearsStateWhenSoloStopFails(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	wantErr := errors.New("lease release failed")
 	app := NewApp("")
+	t.Cleanup(func() { _ = app.Shutdown() })
 	installTestConnection(app, mustNewProxy(t, "https://stale.example"), failingSoloInstance{err: wantErr}, "https://stale.example")
 	app.config.Mode = "solo"
 	app.config.HubURL = "https://stale.example"

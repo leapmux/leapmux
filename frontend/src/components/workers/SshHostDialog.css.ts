@@ -306,6 +306,45 @@ export const testAgents = style({
   color: 'var(--foreground)',
 })
 
+export const parkedReadyBadge = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  fontWeight: 'var(--font-medium)',
+  color: 'var(--success-text)',
+})
+
+export const agentHintBox = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-2)',
+  padding: 'var(--space-2) var(--space-3)',
+  borderRadius: 'var(--radius-medium)',
+  backgroundColor: 'var(--card)',
+  border: '1px solid var(--border)',
+  fontSize: 'var(--text-8)',
+  color: 'var(--foreground)',
+})
+
+export const agentHintCode = style({
+  margin: 0,
+  padding: 'var(--space-2)',
+  borderRadius: 'var(--radius-small)',
+  backgroundColor: 'var(--faint)',
+  border: '1px solid var(--border)',
+  fontFamily: 'var(--font-mono)',
+  fontSize: 'var(--text-8)',
+  color: 'var(--foreground)',
+  overflowX: 'auto',
+})
+
+export const agentHintActions = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  flexWrap: 'wrap',
+})
+
 export const progressBox = style({
   display: 'flex',
   flexDirection: 'column',

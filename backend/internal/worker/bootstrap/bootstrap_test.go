@@ -1364,6 +1364,21 @@ func TestWire_ForwardsEncryptionModeToSshSupervisor(t *testing.T) {
 		"    ;;\n" +
 		"esac\n" +
 		"case \"$*\" in\n" +
+		"  *\"/bin/sh -s\"*)\n" +
+		"    printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=classicbox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.leapmux\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/fake-leapmux\\n__LEAPMUX_PROBE_END__\\n'\n" +
+		"    while IFS= read -r line; do\n" +
+		"      case \"$line\" in\n" +
+		"        'EXEC_BRIDGE '*)\n" +
+		"          IFS= read -r envline\n" +
+		"          printf '%s\\n' \"$envline\" > '" + envelopeFile + "'\n" +
+		"          exit 1\n" +
+		"          ;;\n" +
+		"        'PING') printf '__LEAPMUX_PONG__\\n' ;;\n" +
+		"        'QUIT') exit 0 ;;\n" +
+		"      esac\n" +
+		"    done\n" +
+		"    exit 0\n" +
+		"    ;;\n" +
 		"  *_ssh-bridge*)\n" +
 		"    IFS= read -r line\n" +
 		"    printf '%s\\n' \"$line\" > '" + envelopeFile + "'\n" +

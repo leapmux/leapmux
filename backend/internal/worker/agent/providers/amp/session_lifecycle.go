@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -74,7 +75,7 @@ func (a *Agent) runCLI(ctx context.Context, args []string, timeout time.Duration
 	locator := ampLocator
 	if a.launch.spec.Program != "" {
 		spec := a.launch.spec
-		locator = launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
+		locator = launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
 			return spec, launch.Found
 		})
 	}

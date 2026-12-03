@@ -206,8 +206,6 @@ test.describe('Worker List Updates', () => {
 
 test.describe('Worker Status Indicator', () => {
   test('should show red status dot when worker goes offline and green when back online', async ({ page, authenticatedWorkspace, separateHubWorker }) => {
-    // Navigate to a workspace so E2EE channels are established
-    // (channel status requires E2EE, which isn't available on the app home alone).
     const workersSection = sidebarSectionHeader(page, 'workers')
     await expandSidebarSection(workersSection)
 
@@ -221,14 +219,9 @@ test.describe('Worker Status Indicator', () => {
     // Status dot should change to disconnected (red)
     await expect(workersSection.locator('[data-status="disconnected"]')).toBeVisible()
 
-    // Restart the worker
+    // Restart the worker. The dot follows the Hub's presence for the worker, so
+    // it turns green without a reload.
     await restartWorker(separateHubWorker)
-
-    // Reload the page so the frontend re-fetches workers and re-establishes
-    // E2EE channels (channel status reflects E2EE state, not backend online/offline).
-    // The section locator finds the header of the reloaded page.
-    await page.reload()
-    await expandSidebarSection(workersSection)
 
     // Status dot should change back to connected (green)
     await expect(workersSection.locator('[data-status="connected"]')).toBeVisible()

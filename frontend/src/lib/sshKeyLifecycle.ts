@@ -61,6 +61,7 @@ export interface InternalConnectRetryRequest {
   forceMintKey?: boolean
   resetStaleRegistration?: boolean
   registrationKey?: RegistrationKeyLease
+  isLocalGateway: boolean
 }
 
 export type InternalConnectRunner = (req: InternalConnectRetryRequest) => Promise<SshHost | undefined>
@@ -211,6 +212,7 @@ interface AttemptEntry {
   lastHost: SshHost | undefined
   retriedRegistrationRequired: boolean
   retriedStaleState: boolean
+  isLocalGateway: boolean
   verifying: boolean
   prior: AttemptEntry | undefined
   deferredOutcome: (() => void) | undefined
@@ -496,6 +498,7 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
         ...(heldLease !== undefined
           ? { registrationKey: heldLease }
           : {}),
+        isLocalGateway: entry.isLocalGateway,
       })
       return
     }
@@ -568,6 +571,7 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
           id: host.id,
           expectedAttemptId: entry.attemptId,
           forceMintKey: true,
+          isLocalGateway: entry.isLocalGateway,
         })
         return
       }
@@ -684,6 +688,7 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
     hostId: string,
     keyLease?: RegistrationKeyLease,
     connectRunner?: InternalConnectRunner,
+    opts?: { isLocalGateway?: boolean },
   ): TrackAttemptHandle {
     const key = entryKey(gatewayWorkerId, hostId)
     const normalizedLease = keyLease?.registrationKey
@@ -711,6 +716,7 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
       lastHost: prior?.lastHost,
       retriedRegistrationRequired: false,
       retriedStaleState: false,
+      isLocalGateway: opts?.isLocalGateway ?? false,
       verifying: false,
       prior,
       deferredOutcome: undefined,

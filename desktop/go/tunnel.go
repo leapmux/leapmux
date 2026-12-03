@@ -52,15 +52,13 @@ var channelOpenTimeout = tunnelpkg.DefaultChannelOpenTimeout
 // injected from the authenticated desktop connection, never accepted from the
 // frontend request.
 type TunnelConfig struct {
-	WorkerID        string
-	Type            string // "port_forward" or "socks5"
-	TargetAddr      string // port_forward only
-	TargetPort      int    // port_forward only
-	BindAddr        string
-	BindPort        int
-	HubURL          string
-	HubCookieHeader string
-	HubCookieOrigin string
+	WorkerID   string
+	Type       string // "port_forward" or "socks5"
+	TargetAddr string // port_forward only
+	TargetPort int    // port_forward only
+	BindAddr   string
+	BindPort   int
+	HubURL     string
 	// The Worker identity this tunnel admits: the user every channel must
 	// authenticate as and the exact Worker keys the Hub must announce (the
 	// composite hex NewExpectedWorkerKeyPin decodes). Both come from the
@@ -69,7 +67,6 @@ type TunnelConfig struct {
 	ExpectedUserID        string
 	ExpectedWorkerKeysHex string
 	expectedWorkerKeyPin  tunnelpkg.KeyPinStore
-	channelOptions        *tunnelpkg.OpenChannelOptions
 	credentialKey         [32]byte
 	// ChannelEpoch is the channel epoch the caller read from a tunnel
 	// listing. The create is admitted against that exact epoch: a submission
@@ -310,6 +307,26 @@ type TunnelManager struct {
 	// transition) so the webview re-reads the tunnel list. Set by NewApp
 	// before any tunnel exists; nil in a bare manager (tests).
 	onChanged func()
+	// onBeforeResetComplete runs outside mu on each non-replay epoch rotation
+	// BEFORE retiringEpochs/latestReset are cleared and done is closed.
+	onBeforeResetComplete func()
+}
+
+// SetOnBeforeResetComplete installs a hook invoked outside m.mu on each
+// non-replay epoch rotation before waiting admissions and replays unblock.
+func (m *TunnelManager) SetOnBeforeResetComplete(fn func()) {
+	m.mu.Lock()
+	m.onBeforeResetComplete = fn
+	m.mu.Unlock()
+}
+
+func (m *TunnelManager) invokeBeforeResetComplete() {
+	m.mu.Lock()
+	fn := m.onBeforeResetComplete
+	m.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 // NewTunnelManager creates a new TunnelManager.
@@ -364,11 +381,10 @@ func (m *TunnelManager) CreateTunnel(operationCtx, lifetimeCtx context.Context, 
 		return nil, err
 	}
 	expect := channelExpectation{
-		userID:         cfg.ExpectedUserID,
-		keysHex:        cfg.ExpectedWorkerKeysHex,
-		pin:            cfg.expectedWorkerKeyPin,
-		channelOptions: cfg.channelOptions,
-		credentialKey:  cfg.credentialKey,
+		userID:        cfg.ExpectedUserID,
+		keysHex:       cfg.ExpectedWorkerKeysHex,
+		pin:           cfg.expectedWorkerKeyPin,
+		credentialKey: cfg.credentialKey,
 	}
 
 	// Ensure we have an E2EE channel to the worker.
@@ -548,14 +564,17 @@ func (m *TunnelManager) CloseAll() {
 	m.resetTunnelEpoch(nil, m.pool.rotate)
 }
 
-// ResetTunnels retires the requested epoch. A replay joins any cleanup still
-// running for that epoch and leaves the successor unchanged.
+// ResetTunnels retires the requested epoch. A replay of an epoch that is
+// already retired joins any cleanup still running for that epoch and leaves the
+// successor unchanged.
 func (m *TunnelManager) ResetTunnels(channelEpoch string) {
 	m.resetTunnelEpoch(&channelEpoch, m.pool.rotate)
 }
 
 // resetTunnelEpoch rotates the pool, detaches the tunnel records, and
-// publishes the shared cleanup completion under the same manager lock.
+// publishes the shared cleanup completion under the same manager lock. When
+// expectedEpoch was already retired (a replay), it only waits for that epoch's
+// cleanup.
 func (m *TunnelManager) resetTunnelEpoch(expectedEpoch *string, rotate func() *channelEpoch) {
 	m.mu.Lock()
 	epoch := m.pool.currentEpoch()
@@ -591,6 +610,11 @@ func (m *TunnelManager) resetTunnelEpoch(expectedEpoch *string, rotate func() *c
 	if predecessor != nil {
 		<-predecessor
 	}
+
+	// Run the pre-completion hook (such as locking SSH credentials) outside
+	// m.mu BEFORE clearing retiringEpochs/latestReset and closing done so
+	// replayed resets and waiting CreateTunnel admissions cannot unblock early.
+	m.invokeBeforeResetComplete()
 
 	m.mu.Lock()
 	delete(m.retiringEpochs, epoch)

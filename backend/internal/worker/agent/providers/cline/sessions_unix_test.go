@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -46,8 +47,8 @@ func newFakeHistoryCLI(t *testing.T, body string) fakeHistoryCLI {
 }
 
 func (c fakeHistoryCLI) plugin() clineProvider {
-	return clineProvider{cli: launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
-		return launch.Spec{Program: c.program}, launch.Found
+	return clineProvider{cli: launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
+		return shellwrap.Spec{Program: c.program}, launch.Found
 	})}
 }
 

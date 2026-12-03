@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/leapmux/leapmux/internal/util/shellenv"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,7 +31,7 @@ func TestShellEnvReadsTheShellsValues(t *testing.T) {
 	t.Setenv("LEAPMUX_PROBE_WORKER_ONLY", "from-the-worker")
 	shell := profileShell(t, "export LEAPMUX_PROBE_FILE='/a path/with = signs'\nunset LEAPMUX_PROBE_WORKER_ONLY")
 
-	values, result := ShellEnv(context.Background(), ShellEnvOptions{Shell: shell, Variables: []string{"LEAPMUX_PROBE_FILE", "LEAPMUX_PROBE_WORKER_ONLY", "LEAPMUX_PROBE_UNSET"}})
+	values, result := ShellEnv(context.Background(), shellenv.Options{Shell: shell, Variables: []string{"LEAPMUX_PROBE_FILE", "LEAPMUX_PROBE_WORKER_ONLY", "LEAPMUX_PROBE_UNSET"}})
 	require.Equal(t, ProbeYes, result)
 	assert.Equal(t, map[string]string{
 		"LEAPMUX_PROBE_FILE":        "/a path/with = signs",
@@ -43,7 +44,7 @@ func TestShellEnvReadsTheShellsValues(t *testing.T) {
 // native child reads the variable without evaluating its value.
 func TestShellEnvKeepsSpecialCharacters(t *testing.T) {
 	shell := profileShell(t, `export LEAPMUX_PROBE_FILE='it'"'"'s $HOME/%s'`)
-	values, result := ShellEnv(context.Background(), ShellEnvOptions{Shell: shell, Variables: []string{"LEAPMUX_PROBE_FILE"}})
+	values, result := ShellEnv(context.Background(), shellenv.Options{Shell: shell, Variables: []string{"LEAPMUX_PROBE_FILE"}})
 	require.Equal(t, ProbeYes, result)
 	assert.Equal(t, `it's $HOME/%s`, values.Values["LEAPMUX_PROBE_FILE"])
 }
@@ -52,24 +53,24 @@ func TestShellEnvKeepsSpecialCharacters(t *testing.T) {
 // that cannot start.
 func TestShellEnvInconclusive(t *testing.T) {
 	stub := profileShell(t, "exit 0")
-	_, result := ShellEnv(context.Background(), ShellEnvOptions{Shell: stub, LoginShell: true, Variables: []string{"HOME"}})
+	_, result := ShellEnv(context.Background(), shellenv.Options{Shell: stub, LoginShell: true, Variables: []string{"HOME"}})
 	assert.Equal(t, ProbeUnknown, result)
 
-	_, result = ShellEnv(context.Background(), ShellEnvOptions{Shell: filepath.Join(t.TempDir(), "no-such-shell"), Variables: []string{"HOME"}})
+	_, result = ShellEnv(context.Background(), shellenv.Options{Shell: filepath.Join(t.TempDir(), "no-such-shell"), Variables: []string{"HOME"}})
 	assert.Equal(t, ProbeUnknown, result)
 
 	shell, err := exec.LookPath("sh")
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, result = ShellEnv(ctx, ShellEnvOptions{Shell: shell, Variables: []string{"HOME"}})
+	_, result = ShellEnv(ctx, shellenv.Options{Shell: shell, Variables: []string{"HOME"}})
 	assert.Equal(t, ProbeUnknown, result)
 }
 
 func TestShellEnvRefusesANameThatIsNotAnIdentifier(t *testing.T) {
 	t.Parallel()
 	assert.Panics(t, func() {
-		ShellEnv(context.Background(), ShellEnvOptions{Shell: "/bin/sh", Variables: []string{"HOME; rm -rf /"}})
+		ShellEnv(context.Background(), shellenv.Options{Shell: "/bin/sh", Variables: []string{"HOME; rm -rf /"}})
 	})
 }
 
@@ -78,7 +79,7 @@ func TestShellEnvWithNoVariablesReportsTheProcessDirectory(t *testing.T) {
 	t.Parallel()
 	shell, err := exec.LookPath("sh")
 	require.NoError(t, err)
-	values, result := ShellEnv(context.Background(), ShellEnvOptions{Shell: shell})
+	values, result := ShellEnv(context.Background(), shellenv.Options{Shell: shell})
 	require.Equal(t, ProbeYes, result)
 	assert.NotNil(t, values.Values)
 	assert.Empty(t, values.Values)
@@ -93,7 +94,7 @@ func TestShellEnvReadsTheValuesThroughCsh(t *testing.T) {
 	}
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("LEAPMUX_PROBE_SET", "/a path/with = signs")
-	values, result := ShellEnv(context.Background(), ShellEnvOptions{Shell: "/bin/tcsh", Variables: []string{"LEAPMUX_PROBE_SET", "LEAPMUX_PROBE_UNSET"}})
+	values, result := ShellEnv(context.Background(), shellenv.Options{Shell: "/bin/tcsh", Variables: []string{"LEAPMUX_PROBE_SET", "LEAPMUX_PROBE_UNSET"}})
 	require.Equal(t, ProbeYes, result)
 	assert.Equal(t, map[string]string{
 		"LEAPMUX_PROBE_SET":   "/a path/with = signs",
@@ -103,7 +104,7 @@ func TestShellEnvReadsTheValuesThroughCsh(t *testing.T) {
 
 func TestShellEnvPreservesMultilineValues(t *testing.T) {
 	shell := profileShell(t, "export LEAPMUX_PROBE_FILE='first\nsecond\r\n'")
-	values, result := ShellEnv(t.Context(), ShellEnvOptions{Shell: shell, Variables: []string{"LEAPMUX_PROBE_FILE"}})
+	values, result := ShellEnv(t.Context(), shellenv.Options{Shell: shell, Variables: []string{"LEAPMUX_PROBE_FILE"}})
 	require.Equal(t, ProbeYes, result)
 	assert.Equal(t, "first\nsecond\r\n", values.Values["LEAPMUX_PROBE_FILE"])
 }
@@ -118,7 +119,7 @@ func TestShellEnvUsesNativeUnicodeValuesThroughAvailableShells(t *testing.T) {
 			home := t.TempDir()
 			env := append(append(os.Environ(), homeEnv(home)...), "USERPROFILE="+home,
 				"LEAPMUX_NATIVE_VALUE=overridden", "LEAPMUX_NATIVE_VALUE=日本語=é\nsecond\r\n%$'", "LEAPMUX_NATIVE_EMPTY=")
-			snapshot, result := ShellEnv(t.Context(), ShellEnvOptions{Shell: shell, Env: env, WorkingDir: home,
+			snapshot, result := ShellEnv(t.Context(), shellenv.Options{Shell: shell, Env: env, WorkingDir: home,
 				Variables: []string{"LEAPMUX_NATIVE_VALUE", "LEAPMUX_NATIVE_EMPTY"}})
 			require.Equal(t, ProbeYes, result)
 			assert.Equal(t, "日本語=é\nsecond\r\n%$'", snapshot.Values["LEAPMUX_NATIVE_VALUE"])
@@ -135,7 +136,7 @@ func TestShellEnvPreservesExplicitAppImageSnapshot(t *testing.T) {
 	t.Setenv("APPIMAGE", filepath.Join(appDir, "worker.AppImage"))
 	path := filepath.Join(appDir, "usr", "bin") + string(os.PathListSeparator) + "/usr/bin"
 	image := filepath.Join(appDir, "snapshot.AppImage")
-	snapshot, result := ShellEnv(t.Context(), ShellEnvOptions{
+	snapshot, result := ShellEnv(t.Context(), shellenv.Options{
 		Shell:     shell,
 		Env:       []string{"PATH=" + path, "APPIMAGE=" + image},
 		Variables: []string{"PATH", "APPIMAGE"},

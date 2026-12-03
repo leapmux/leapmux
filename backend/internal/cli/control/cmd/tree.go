@@ -19,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 func newTreeCommand() *cobra.Command {
@@ -126,13 +127,13 @@ func (r treeResult) RenderText(w io.Writer) error {
 			}
 		}
 		if sec.Name != "" {
-			if _, err := fmt.Fprintln(w, cli.SanitizeSingleLine(sec.Name)); err != nil {
+			if _, err := fmt.Fprintln(w, termsanitize.SingleLine(sec.Name)); err != nil {
 				return err
 			}
 		}
 		for wIdx, ws := range sec.Workspaces {
 			wsConn, wsPrefix := treeBranch("", wIdx == len(sec.Workspaces)-1)
-			header := fmt.Sprintf("%sworkspace %s  %q", wsConn, cli.ShortID(ws.ID), cli.SanitizeSingleLine(ws.Title))
+			header := fmt.Sprintf("%sworkspace %s  %q", wsConn, cli.ShortID(ws.ID), termsanitize.SingleLine(ws.Title))
 			if ws.Archived {
 				header += " [archived]"
 			}
@@ -196,20 +197,20 @@ func formatTreeTabLine(tab treeTab) string {
 		parts = append(parts, tab.State)
 	}
 	if tab.Branch != "" {
-		br := cli.SanitizeSingleLine(tab.Branch)
+		br := termsanitize.SingleLine(tab.Branch)
 		if tab.Dirty {
 			br += " *"
 		}
 		parts = append(parts, "["+br+"]")
 	}
 	if tab.Title != "" {
-		parts = append(parts, fmt.Sprintf("%q", cli.SanitizeSingleLine(tab.Title)))
+		parts = append(parts, fmt.Sprintf("%q", termsanitize.SingleLine(tab.Title)))
 	}
 	if len(tab.PendingRequests) > 0 {
 		parts = append(parts, fmt.Sprintf("[%s: %s]", pluralize(len(tab.PendingRequests), "request"), strings.Join(tab.PendingRequests, ", ")))
 	}
 	if len(tab.RunningCommands) > 0 {
-		parts = append(parts, "(running: "+cli.SanitizeSingleLine(strings.Join(tab.RunningCommands, ", "))+")")
+		parts = append(parts, "(running: "+termsanitize.SingleLine(strings.Join(tab.RunningCommands, ", "))+")")
 	}
 	if len(tab.Children) > 0 {
 		parts = append(parts, fmt.Sprintf("(%s)", pluralize(len(tab.Children), "subagent")))

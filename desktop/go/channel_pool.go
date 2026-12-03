@@ -104,10 +104,9 @@ type channelKey struct {
 // the exact Worker key set the Hub must announce. Two opens share a cached
 // channel only when their expectations are equal.
 type channelExpectation struct {
-	userID         string
-	pin            tunnelpkg.KeyPinStore
-	channelOptions *tunnelpkg.OpenChannelOptions
-	credentialKey  [32]byte
+	userID        string
+	pin           tunnelpkg.KeyPinStore
+	credentialKey [32]byte
 	// keysHex is the composite encoding NewExpectedWorkerKeyPin decodes. It is
 	// the input for the per-open pin and, once normalized to lowercase, for
 	// the cache identity. Empty means no expectation:
@@ -289,9 +288,7 @@ func (p *channelPool) getOrOpen(
 		activeEpoch.inflight[key] = open
 		activeEpoch.opening.Add(1)
 		opts := tunnelpkg.OpenChannelOptions{}
-		if expect.channelOptions != nil {
-			opts = *expect.channelOptions
-		} else if activeEpoch.chanOpts != nil {
+		if activeEpoch.chanOpts != nil {
 			opts = *activeEpoch.chanOpts
 		}
 		opts.LifetimeContext = activeEpoch.ctx

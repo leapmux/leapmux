@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -177,8 +178,8 @@ func zcodeStoragePeerCommand(ctx context.Context, q agent.StoredSessionQuery, pa
 }
 
 func newZCodeTestStorageQuery(path, scenario, receipt string) zcodeNativeStorageQuery {
-	return zcodeNativeStorageQuery{command: func(ctx context.Context, q agent.StoredSessionQuery) (*launch.PreparedLaunch, error) {
-		return &launch.PreparedLaunch{Cmd: zcodeStoragePeerCommand(ctx, q, path, scenario, receipt)}, nil
+	return zcodeNativeStorageQuery{command: func(ctx context.Context, q agent.StoredSessionQuery) (*shellwrap.PreparedLaunch, error) {
+		return &shellwrap.PreparedLaunch{Cmd: zcodeStoragePeerCommand(ctx, q, path, scenario, receipt)}, nil
 	}}
 }
 
@@ -234,7 +235,7 @@ func TestZCodeStorageQueryPreservesItsRealLaunchArgumentsAndEnvironment(t *testi
 	home, directory := t.TempDir(), t.TempDir()
 	path := filepath.Join(home, "native-query.db")
 	receipt := filepath.Join(home, "query-receipt.json")
-	spec := launch.Spec{Program: os.Args[0], PrefixArgs: []string{"-test.run=^TestZCodeStoragePeer$", "--"}}
+	spec := shellwrap.Spec{Program: os.Args[0], PrefixArgs: []string{"-test.run=^TestZCodeStoragePeer$", "--"}}
 	q := agent.StoredSessionQuery{HomeDir: home, WorkingDir: directory, Shell: terminal.ResolveDefaultShell(), EnvEntries: []string{
 		"PATH=" + os.Getenv("PATH"), "ZDOTDIR=" + home, "HOME=" + home, "USERPROFILE=" + home, zcodeStoragePeerEnv + "=1", "LEAPMUX_ZCODE_STORAGE_PEER_PATH=" + path,
 		"LEAPMUX_ZCODE_STORAGE_PEER_RECEIPT=" + receipt, "LEAPMUX_ZCODE_STORAGE_TEST_FIRST=older", "LEAPMUX_ZCODE_STORAGE_TEST_SECOND=second",
@@ -285,7 +286,7 @@ func TestZCodeStorageQueryCancelsAnUnfinishedNativePeer(t *testing.T) {
 	defer cancel()
 	query := newZCodeTestStorageQuery(filepath.Join(t.TempDir(), "native.db"), "wait-for-cancel", "")
 	makeCommand := query.command
-	query.command = func(ctx context.Context, q agent.StoredSessionQuery) (*launch.PreparedLaunch, error) {
+	query.command = func(ctx context.Context, q agent.StoredSessionQuery) (*shellwrap.PreparedLaunch, error) {
 		command, err := makeCommand(ctx, q)
 		if err == nil {
 			command.Cmd.Env = append(command.Cmd.Env, "LEAPMUX_ZCODE_STORAGE_PEER_READY="+listener.Addr().String())
@@ -325,7 +326,7 @@ func TestZCodeStorageQueryCancellationPreservesAnotherNativePeer(t *testing.T) {
 		home := t.TempDir()
 		query := newZCodeTestStorageQuery(path, "wait-for-cancel", "")
 		makeCommand := query.command
-		query.command = func(ctx context.Context, q agent.StoredSessionQuery) (*launch.PreparedLaunch, error) {
+		query.command = func(ctx context.Context, q agent.StoredSessionQuery) (*shellwrap.PreparedLaunch, error) {
 			command, err := makeCommand(ctx, q)
 			if err == nil {
 				command.Cmd.Env = append(command.Cmd.Env, "LEAPMUX_ZCODE_STORAGE_PEER_READY="+listener.Addr().String())
@@ -378,7 +379,7 @@ func TestZCodeStorageQueryKeepsTheFinalizedProcessEnvironment(t *testing.T) {
 	directory := t.TempDir()
 	path := filepath.Join(actualHome, "native-finalized.db")
 	receipt := filepath.Join(actualHome, "query-receipt.json")
-	spec := launch.Spec{
+	spec := shellwrap.Spec{
 		Program: os.Args[0], PrefixArgs: []string{"-test.run=^TestZCodeStoragePeer$", "--"},
 		Env: []string{"HOME=" + locatorHome, "USERPROFILE=" + locatorHome, "LEAPMUX_ZCODE_STORAGE_TEST_FIRST=locator-value"},
 	}
@@ -409,8 +410,8 @@ func TestZCodeStorageQueryUsesTheProvidedRuntimeLocator(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()
 	path := filepath.Join(home, "controlled-native.db")
-	locator := launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
-		return launch.Spec{Program: os.Args[0], PrefixArgs: []string{"-test.run=^TestZCodeStoragePeer$", "--"}}, launch.Found
+	locator := launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
+		return shellwrap.Spec{Program: os.Args[0], PrefixArgs: []string{"-test.run=^TestZCodeStoragePeer$", "--"}}, launch.Found
 	})
 	q := agent.StoredSessionQuery{HomeDir: home, WorkingDir: t.TempDir(), RuntimeLocator: &locator, Shell: terminal.ResolveDefaultShell(),
 		EnvEntries: agenttest.PlatformBootstrapEnv([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "USERPROFILE=" + home, "ZDOTDIR=" + home,
@@ -431,13 +432,13 @@ func TestZCodeStorageQueryRejectsAbsentInputsAndStartupFailure(t *testing.T) {
 	require.Error(t, err)
 	_, err = (zcodeNativeStorageQuery{}).DatabasePath(t.Context(), agent.StoredSessionQuery{})
 	require.Error(t, err)
-	query := zcodeNativeStorageQuery{command: func(context.Context, agent.StoredSessionQuery) (*launch.PreparedLaunch, error) {
+	query := zcodeNativeStorageQuery{command: func(context.Context, agent.StoredSessionQuery) (*shellwrap.PreparedLaunch, error) {
 		return nil, errors.New("controlled native command failure")
 	}}
 	_, err = query.DatabasePath(t.Context(), agent.StoredSessionQuery{})
 	require.EqualError(t, err, "controlled native command failure")
-	query.command = func(ctx context.Context, _ agent.StoredSessionQuery) (*launch.PreparedLaunch, error) {
-		return &launch.PreparedLaunch{Cmd: exec.CommandContext(ctx, filepath.Join(t.TempDir(), "absent-native-command"))}, nil
+	query.command = func(ctx context.Context, _ agent.StoredSessionQuery) (*shellwrap.PreparedLaunch, error) {
+		return &shellwrap.PreparedLaunch{Cmd: exec.CommandContext(ctx, filepath.Join(t.TempDir(), "absent-native-command"))}, nil
 	}
 	_, err = query.DatabasePath(t.Context(), agent.StoredSessionQuery{})
 	require.Error(t, err)
@@ -511,7 +512,7 @@ func TestZCodeStorageReportsSelectedExitWithoutAcknowledgement(t *testing.T) {
 			}
 			executable, err := os.Executable()
 			require.NoError(t, err)
-			spec := launch.Spec{Program: executable, PrefixArgs: []string{"-test.run=^TestZCodeStoragePeer$", "--"}}
+			spec := shellwrap.Spec{Program: executable, PrefixArgs: []string{"-test.run=^TestZCodeStoragePeer$", "--"}}
 			storage := newZCodeStorageQuery(&spec)
 			var releaseWriter func(net.Conn)
 			if test.exceed {
@@ -594,7 +595,7 @@ func TestZCodeStorageReportsExhaustionWhileAProfileWriterHoldsStdout(t *testing.
 	select {
 	case got := <-result:
 		require.Empty(t, got.path)
-		require.ErrorIs(t, got.err, launch.ErrNoCandidate)
+		require.ErrorIs(t, got.err, shellwrap.ErrNoCandidate)
 		assert.ErrorContains(t, got.err, "zcode-absent-storage-first, zcode-absent-storage-second")
 		var exit *exec.ExitError
 		require.ErrorAs(t, got.err, &exit)
@@ -618,7 +619,7 @@ func TestZCodeStorageQueryStopsAnActiveProfileAtTheOutputLimit(t *testing.T) {
 	dir := t.TempDir()
 	profile := filepath.Join(dir, "profile")
 	require.NoError(t, os.WriteFile(profile, []byte(shellquote.POSIX.Quote(executable)+" -test.run=^TestZCodeInheritedStorageWriter$\n"), 0o600))
-	spec := launch.Spec{Program: executable, PrefixArgs: []string{"-test.run=^TestZCodeStoragePeer$", "--"}}
+	spec := shellwrap.Spec{Program: executable, PrefixArgs: []string{"-test.run=^TestZCodeStoragePeer$", "--"}}
 	request := agent.StoredSessionQuery{
 		Shell: shell, WorkingDir: dir,
 		EnvEntries: append(os.Environ(), "BASH_ENV="+profile, inheritedStorageWriterEnv+"="+listener.Addr().String(), activeStorageWriterEnv+"=1"),

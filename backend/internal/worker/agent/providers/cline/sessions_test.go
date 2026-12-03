@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 )
@@ -31,14 +32,14 @@ func TestClineSessionQueryUsesTheOrderedEnvironmentWithoutInheritedData(t *testi
 func TestClineSessionQueryUsesTheProvidedRuntimeLocator(t *testing.T) {
 	t.Parallel()
 	var legacyCalls, runtimeCalls atomic.Int32
-	legacy := launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
+	legacy := launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
 		legacyCalls.Add(1)
-		return launch.Spec{}, launch.Missing
+		return shellwrap.Spec{}, launch.Missing
 	})
 	directory := t.TempDir()
-	controlled := launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
+	controlled := launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
 		runtimeCalls.Add(1)
-		return launch.Spec{Program: filepath.Join(directory, "controlled-absent-runtime")}, launch.Found
+		return shellwrap.Spec{Program: filepath.Join(directory, "controlled-absent-runtime")}, launch.Found
 	})
 	_, err := (clineProvider{cli: legacy}).ListStoredSessions(t.Context(), agent.StoredSessionQuery{
 		HomeDir: t.TempDir(), WorkingDir: directory, EnvEntries: []string{}, RuntimeLocator: &controlled,
@@ -50,8 +51,8 @@ func TestClineSessionQueryUsesTheProvidedRuntimeLocator(t *testing.T) {
 
 func TestClineSessionQueryRejectsAnExplicitInvalidRuntimeLocator(t *testing.T) {
 	t.Parallel()
-	controlledDefault := launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
-		return launch.Spec{}, launch.Missing
+	controlledDefault := launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
+		return shellwrap.Spec{}, launch.Missing
 	})
 	_, err := (clineProvider{cli: controlledDefault}).ListStoredSessions(t.Context(), agent.StoredSessionQuery{
 		HomeDir: t.TempDir(), WorkingDir: t.TempDir(), EnvEntries: []string{}, RuntimeLocator: new(launch.Locator),

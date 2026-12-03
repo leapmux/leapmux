@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/util/procutil"
 	"github.com/stretchr/testify/assert"
@@ -101,7 +102,7 @@ func profileCommandExecutable(t *testing.T) string {
 }
 
 // wrapTestCommand keeps the preamble available to existing renderer tests.
-func wrapTestCommand(t *testing.T, ctx context.Context, spec WrapSpec) (*exec.Cmd, string, string) {
+func wrapTestCommand(t *testing.T, ctx context.Context, spec shellwrap.WrapSpec) (*exec.Cmd, string, string) {
 	t.Helper()
 	prepared, err := Wrap(ctx, spec)
 	require.NoError(t, err)
@@ -109,39 +110,22 @@ func wrapTestCommand(t *testing.T, ctx context.Context, spec WrapSpec) (*exec.Cm
 	return prepared.Cmd, prepared.Delimiter, prepared.MetaPrefix
 }
 
-func bashInvocationPath(t *testing.T, command string) (string, bool) {
-	t.Helper()
-	quoted, found := strings.CutPrefix(command, bashInvocationPrefix)
-	if !found {
-		return "", false
-	}
-	require.GreaterOrEqual(t, len(quoted), 2)
-	require.True(t, strings.HasPrefix(quoted, "'") && strings.HasSuffix(quoted, "'"))
-	return filepath.FromSlash(strings.ReplaceAll(quoted[1:len(quoted)-1], `'\''`, "'")), true
-}
-
-func renderedWrapScript(t *testing.T, cmd *exec.Cmd) string {
-	t.Helper()
-	script := cmd.Args[len(cmd.Args)-1]
-	path, found := bashInvocationPath(t, script)
-	if !found {
-		quotedPath, sourcedCsh := strings.CutPrefix(script, cshInvocationPrefix)
-		if !sourcedCsh {
-			return script
+func testPinVariableNames() []string {
+	var names []string
+	for _, entry := range os.Environ() {
+		if strings.HasPrefix(entry, "__LEAPMUX_PIN_") {
+			name, _, _ := strings.Cut(entry, "=")
+			names = append(names, name)
 		}
-		require.True(t, strings.HasPrefix(quotedPath, "'") && strings.HasSuffix(quotedPath, "'"))
-		path = strings.NewReplacer("'\\''", "'", "\\!", "!").Replace(quotedPath[1 : len(quotedPath)-1])
 	}
-	file, err := os.ReadFile(path)
-	require.NoError(t, err)
-	return string(file)
+	return names
 }
 
 func assertProfileCandidateExhaustion(t *testing.T, shell string, names ...string) string {
 	t.Helper()
 	spec, err := Binaries(names...).Resolve(t.Context(), shell, false, "Missing candidate test")
 	require.NoError(t, err)
-	prepared, err := Wrap(t.Context(), WrapSpec{Shell: shell, Launch: spec})
+	prepared, err := Wrap(t.Context(), shellwrap.WrapSpec{Shell: shell, Launch: spec})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, prepared.Close()) })
 	diagnostics := prepared.NewDiagnostics(1024)
@@ -149,7 +133,7 @@ func assertProfileCandidateExhaustion(t *testing.T, shell string, names ...strin
 	output, waitErr := prepared.Cmd.Output()
 	diagnostics.Finish()
 	err = diagnostics.ExitError(waitErr, false)
-	require.ErrorIs(t, err, ErrNoCandidate)
+	require.ErrorIs(t, err, shellwrap.ErrNoCandidate)
 	var exit *exec.ExitError
 	require.ErrorAs(t, err, &exit)
 	assert.Equal(t, 127, exit.ExitCode())
@@ -210,8 +194,8 @@ func TestProfileCommandPowerShellRegistrySizedProbe(t *testing.T) {
 
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
-			script := renderCommandProbe(terminal.ShellBaseName(shell), nonce, names, false, false)
-			cmd, err := newShellCommand(ctx, shell, false, script, t.TempDir(), nil)
+			script := shellwrap.RenderCommandProbe(terminal.ShellBaseName(shell), nonce, names, false, false)
+			cmd, err := shellwrap.NewShellCommand(ctx, shell, false, script, t.TempDir(), nil)
 			require.NoError(t, err)
 			quote := shellquote.PowerShell.Quote
 			prependPowerShellProfile(cmd, "$env:PATH = "+quote(filepath.Dir(shell))+"\n"+

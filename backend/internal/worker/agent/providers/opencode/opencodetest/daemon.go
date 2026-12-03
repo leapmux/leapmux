@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -150,9 +151,9 @@ func AssertRcMarkerNeverReachesTheDaemon(t *testing.T, binary, marker, flag stri
 	}
 	program := filepath.Join(t.TempDir(), binary)
 	testutil.WriteExecutable(t, program, script)
-	prepared, err := launch.Wrap(testutil.DeadlineContext(t), launch.WrapSpec{
+	prepared, err := launch.Wrap(testutil.DeadlineContext(t), shellwrap.WrapSpec{
 		Shell:        shell,
-		Launch:       launch.Spec{Program: program},
+		Launch:       shellwrap.Spec{Program: program},
 		StripEnvKeys: []string{marker},
 		BaseArgs:     baseArgs,
 	})

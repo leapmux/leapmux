@@ -194,6 +194,9 @@ func newWorkerSshSupervisor(svc *Service) *sshworker.Supervisor {
 		Version:         version.Value,
 		Commit:          version.CommitHash,
 		EncryptionMode:  svc.EncryptionMode,
+		GatewayWorkerID: svc.WorkerID,
+		HubScope:        svc.sshHubScopeURL(),
+		AuthBroker:      svc.SshAuthBroker,
 		DialPipe:        dialPipe,
 		Endpoint:        endpoint,
 		Clock:           svc.Clock,
@@ -366,7 +369,8 @@ func (svc *Service) runSshAutoConnect(ctx context.Context, owner userid.UserID, 
 		}
 		row := rows[i]
 		if _, err := svc.sshSupervisor.Connect(ctx, svc.sshHostSpec(ctx, &row), sshworker.ConnectOptions{
-			Async: true,
+			Async:                 true,
+			AllowSilentVaultReuse: true,
 		}); err != nil {
 			if !errors.Is(err, sshworker.ErrSupervisorDraining) && ctx.Err() == nil {
 				slog.Warn("failed to start auto-connect ssh host",
@@ -487,7 +491,8 @@ func hasAnySshConnectOption(opts *leapmuxv1.SshConnectOptions) bool {
 		opts.GetExpectedHostKeyFingerprint() != "" ||
 		opts.GetWaitBootstrapped() ||
 		opts.GetRegistrationKey() != "" ||
-		opts.GetResetStaleRegistration()
+		opts.GetResetStaleRegistration() ||
+		strings.TrimSpace(opts.GetDesktopAuthGrantId()) != ""
 }
 
 func parseSshConnectOptions(opts *leapmuxv1.SshConnectOptions, sender channel.ResponseWriter) (sshworker.ConnectOptions, bool) {
@@ -505,6 +510,7 @@ func parseSshConnectOptions(opts *leapmuxv1.SshConnectOptions, sender channel.Re
 		ExpectedHostKeyFingerprint: opts.GetExpectedHostKeyFingerprint(),
 		RegistrationKey:            regKey,
 		ResetStaleRegistration:     opts.GetResetStaleRegistration(),
+		DesktopAuthGrantID:         strings.TrimSpace(opts.GetDesktopAuthGrantId()),
 		Async:                      !opts.GetWaitBootstrapped(),
 	}, true
 }
@@ -594,6 +600,17 @@ func (svc *Service) handleUpdateSshHost(ctx context.Context, caller channel.Call
 	if !svc.requireSshEnabled(sender) || svc.refuseIfShuttingDown(sender) {
 		return
 	}
+	var connectOpts sshworker.ConnectOptions
+	if req.GetConnectNow() {
+		var ok bool
+		connectOpts, ok = parseSshConnectOptions(req.GetOptions(), sender)
+		if !ok {
+			return
+		}
+	} else if hasAnySshConnectOption(req.GetOptions()) {
+		sendInvalidArgument(sender, "connect options require connect_now to be true")
+		return
+	}
 	existing, ok := svc.loadOwnedSshHost(ctx, caller.UserID, req.GetId(), sender)
 	if !ok {
 		return
@@ -618,7 +635,10 @@ func (svc *Service) handleUpdateSshHost(ctx context.Context, caller channel.Call
 		return
 	}
 
-	connChanged := sshworker.ConnectionFieldsChanged(sshRowToConfig(&existing), cfg)
+	oldCfg := sshRowToConfig(&existing)
+	oldHash := sshworker.ParkedTestConfigHash(oldCfg)
+	newHash := sshworker.ParkedTestConfigHash(cfg)
+	connChanged := oldHash != newHash
 	updateParams := db.UpdateSshHostConfigParams{
 		TargetHash:    sshTargetHash(canonicalTarget),
 		ConfigPayload: payloadJSON,
@@ -670,8 +690,11 @@ func (svc *Service) handleUpdateSshHost(ctx context.Context, caller channel.Call
 		return
 	}
 	svc.sshHostsCache.invalidate()
+	if oldHash != newHash {
+		svc.sshSupervisor.CancelParkedTestByConfigHash(ownerFilter, hubScope, oldHash)
+	}
 
-	if connChanged {
+	if connChanged || req.GetConnectNow() {
 		finishPublish := svc.beginSshPublishBatch(caller.UserID, existing.ID)
 		defer finishPublish(bgCtx(), true)
 
@@ -679,25 +702,43 @@ func (svc *Service) handleUpdateSshHost(ctx context.Context, caller channel.Call
 		wasActive := st.GetState() == leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED ||
 			st.GetState() == leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTING ||
 			st.GetState() == leapmuxv1.SshHostState_SSH_HOST_STATE_RECONNECTING
-		// Remove stops any active bridge or connect attempt and drops the old
-		// supervisor HostSpec (including the previous server's WorkerID) so
-		// neither a disconnected snapshot nor a fresh Connect can retain it.
-		_ = svc.sshSupervisor.Remove(ctx, existing.ID)
-		// Clear worker_id again after Remove joins any in-flight attempt so a
-		// late persistSshHostWorkerID from the stopped attempt cannot survive.
-		if _, clearErr := svc.Queries.ClearSshHostWorkerLink(bgCtx(), db.ClearSshHostWorkerLinkParams{
-			ID:          existing.ID,
-			OwnerUserID: ownerFilter,
-			HubUrl:      hubScope,
-		}); clearErr != nil {
-			slog.Warn("failed to re-clear ssh host worker link after connection change",
-				"ssh_host_id", existing.ID, "error", clearErr)
+		if connChanged {
+			// ResetHostConfig stops any active bridge or connect attempt and
+			// clears the old supervisor HostSpec (including the previous
+			// server's WorkerID) while keeping the host entry so generation
+			// increases monotonically.
+			svc.sshSupervisor.ResetHostConfig(ctx, existing.ID)
+			// Clear worker_id again after ResetHostConfig joins any in-flight
+			// attempt so a late persistSshHostWorkerID from the stopped attempt
+			// cannot survive.
+			if _, clearErr := svc.Queries.ClearSshHostWorkerLink(bgCtx(), db.ClearSshHostWorkerLinkParams{
+				ID:          existing.ID,
+				OwnerUserID: ownerFilter,
+				HubUrl:      hubScope,
+			}); clearErr != nil {
+				slog.Warn("failed to re-clear ssh host worker link after connection change",
+					"ssh_host_id", existing.ID, "error", clearErr)
+			}
+			updated.WorkerID = ""
+			svc.sshHostsCache.invalidate()
 		}
-		updated.WorkerID = ""
-		svc.sshHostsCache.invalidate()
-		if wasActive {
+
+		if req.GetConnectNow() {
+			if !connChanged && wasActive {
+				connectOpts.ForceReconnect = true
+			}
+			if !svc.connectSshHost(ctx, &updated, connectOpts, sender) {
+				return
+			}
+			if !connectOpts.Async {
+				if reloaded, reloadErr := svc.getOwnedSshHost(ctx, caller.UserID, updated.ID); reloadErr == nil {
+					updated = reloaded
+				}
+			}
+		} else if connChanged && wasActive {
 			_, _ = svc.sshSupervisor.Connect(ctx, svc.sshHostSpec(ctx, &updated), sshworker.ConnectOptions{
-				Async: true,
+				Async:                 true,
+				AllowSilentVaultReuse: true,
 			})
 		}
 		finishPublish(bgCtx(), true)
@@ -747,6 +788,16 @@ func (svc *Service) handleDeleteSshHost(ctx context.Context, caller channel.Call
 		return
 	}
 	svc.sshHostsCache.invalidate()
+	oldHash := sshworker.ParkedTestConfigHash(sshRowToConfig(&host))
+	svc.sshSupervisor.CancelParkedTestByConfigHash(ownerFilter, hubScope, oldHash)
+	if svc.SshAuthBroker != nil {
+		forgetCtx, forgetCancel := context.WithTimeout(bgCtx(), 10*time.Second)
+		defer forgetCancel()
+		if err := svc.SshAuthBroker.ForgetHostCredentials(forgetCtx, host.ID); err != nil {
+			slog.Warn("failed to forget saved SSH host credentials after host deletion",
+				"ssh_host_id", host.ID, "error", err)
+		}
+	}
 	if finishPublish != nil {
 		finishPublish(bgCtx(), true)
 	} else {
@@ -806,7 +857,7 @@ func (svc *Service) handleDisconnectSshHost(ctx context.Context, caller channel.
 	sendProtoResponse(sender, &leapmuxv1.DisconnectSshHostResponse{Host: svc.sshHostToProto(&host)})
 }
 
-func (svc *Service) handleTestSshHost(ctx context.Context, _ channel.Caller, req *leapmuxv1.TestSshHostRequest, sender channel.ResponseWriter) {
+func (svc *Service) handleTestSshHost(ctx context.Context, caller channel.Caller, req *leapmuxv1.TestSshHostRequest, sender channel.ResponseWriter) {
 	if !svc.requireSshEnabled(sender) || svc.refuseIfShuttingDown(sender) {
 		return
 	}
@@ -818,7 +869,19 @@ func (svc *Service) handleTestSshHost(ctx context.Context, _ channel.Caller, req
 	if !ok {
 		return
 	}
-	res, err := svc.sshSupervisor.Test(ctx, cfg, req.GetTrustHostKey(), req.GetExpectedHostKeyFingerprint())
+	ownerFilter, ok := userid.OwnerFilter(caller.UserID)
+	if !ok {
+		sendPermissionDenied(sender, workerOwnerDenial)
+		return
+	}
+	hubScope := svc.sshHubScopeURL()
+	res, err := svc.sshSupervisor.Test(ctx, cfg, sshworker.TestOptions{
+		TrustHostKey:               req.GetTrustHostKey(),
+		ExpectedHostKeyFingerprint: req.GetExpectedHostKeyFingerprint(),
+		DesktopAuthGrantID:         strings.TrimSpace(req.GetDesktopAuthGrantId()),
+		OwnerUserID:                ownerFilter,
+		HubScope:                   hubScope,
+	})
 	if err != nil {
 		sendSshError(sender, err)
 		return
@@ -1106,6 +1169,7 @@ func (svc *Service) sshHostSpec(ctx context.Context, row *db.SshHost) sshworker.
 	return sshworker.HostSpec{
 		ID:                 row.ID,
 		OwnerUserID:        row.OwnerUserID,
+		HubScope:           row.HubUrl,
 		Config:             sshRowToConfig(row),
 		WorkerID:           row.WorkerID,
 		OverrideBinaryPath: strings.TrimSpace(os.Getenv(sshworker.EnvSSHWorkerBinary)),

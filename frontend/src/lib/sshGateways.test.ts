@@ -10,6 +10,7 @@ import {
   deriveSshGatewayWorkers,
   deriveWorkerSetupState,
   hasMultipleSshGateways,
+  isCurrentLocalWorker,
   managedSshHostKey,
   resolveGatewayName,
 } from './sshGateways'
@@ -142,6 +143,7 @@ describe('deriveCurrentSshGatewayWorkers', () => {
       windowControl: true,
       systemPermissions: true,
       localSolo: false,
+      sshInteractiveAuth: true,
     })
     const localIdSpy = vi.spyOn(platformBridgeModule, 'localWorkerId').mockReturnValue('gw-local')
     try {
@@ -166,6 +168,9 @@ describe('deriveCurrentSshGatewayWorkers', () => {
         { id: 'gw-local', name: 'Local Mac', isLocal: true },
         { id: 'gw-remote', name: 'Remote Box' },
       ])
+      expect(isCurrentLocalWorker(workers, 'gw-local')).toBe(true)
+      expect(isCurrentLocalWorker(workers, 'gw-remote')).toBe(false)
+      expect(isCurrentLocalWorker(workers, '')).toBe(false)
     }
     finally {
       capsSpy.mockRestore()

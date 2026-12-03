@@ -30,6 +30,7 @@ import (
 	"github.com/leapmux/leapmux/internal/workerkeys"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten"
+	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/worker"
 	"github.com/leapmux/leapmux/worker/busywork"
@@ -249,6 +250,9 @@ type Config struct {
 	// `leapmux control` for the Worker; see worker.RunConfig.ControlCLI. ""
 	// gives the Worker's spawns no CLI.
 	ControlCLI string
+	// SshAuthBroker, when non-nil, wires the Desktop sidecar's interactive SSH
+	// authentication broker into the embedded Solo Worker's SSH supervisor.
+	SshAuthBroker sshworker.InteractiveAuthBroker
 }
 
 // Instance represents a running solo Hub+Worker pair.
@@ -1022,6 +1026,7 @@ func start(ctx context.Context, cfg Config, d deps, prepared *PreparedConfig, ro
 			hubCfg:           hubCfg,
 			listenURL:        listenURL,
 			controlCLI:       cfg.ControlCLI,
+			sshAuthBroker:    cfg.SshAuthBroker,
 			runWorker:        d.runWorker,
 			onExit:           func(cause error) { inst.workerExited(workerCtx, cause) },
 			onStarting:       inst.markWorkerStarting,
@@ -1189,6 +1194,7 @@ type workerBringUp struct {
 	listenURL   string
 	// controlCLI is Config.ControlCLI, which worker.Run receives unchanged.
 	controlCLI      string
+	sshAuthBroker   sshworker.InteractiveAuthBroker
 	runWorker       func(ctx context.Context, cfg worker.RunConfig) error
 	onExit          func(error)
 	onStarting      func(lifecycle.RegistrationStatus)
@@ -1287,6 +1293,7 @@ func bringUpLocalWorker(ctx context.Context, p workerBringUp) error {
 			EncryptionMode:          workerconfig.ParseEncryptionMode(p.hubCfg.ExtraString("encryption_mode", "")),
 			UseLoginShell:           p.hubCfg.ExtraBool("use_login_shell", true),
 			SshEnabled:              true,
+			SshAuthBroker:           p.sshAuthBroker,
 			HubBridgeDial:           p.server.BridgeDial,
 			DirectHubURL:            func(context.Context) string { return p.server.AdvertisedNetworkURL() },
 			ControlCLI:              p.controlCLI,

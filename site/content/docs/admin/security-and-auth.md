@@ -77,7 +77,7 @@ sequenceDiagram
   FE->>H: Mint single-use registration key
   FE->>GW: Connect SSH host over E2EE
   Note over GW,SSH: Layer 1 - OpenSSH host-key TOFU (known_hosts, SHA-256)
-  GW->>SSH: OpenSSH connect (BatchMode=yes)
+  GW->>SSH: OpenSSH connect (BatchMode=yes, or Desktop local-grant askpass)
   SSH-->>GW: Server host key (SHA-256)
   alt Key is unknown
     GW-->>FE: Show Verify SSH host key dialog
@@ -98,6 +98,8 @@ sequenceDiagram
 | **First contact** | Explicit prompt (**Verify SSH host key**); pins the exact displayed fingerprint | Pinned automatically on first verified `Noise_NK` handshake |
 | **Changed key** | Refused (**SSH host key changed**, no bypass); remove on the gateway with `ssh-keygen -R` (`-f <file>` for custom `known_hosts`) after out-of-band verification | Halts (**Worker public key changed** in browser; hard abort in CLI) |
 
+The Layer 1 column describes OpenSSH's default `StrictHostKeyChecking` policy. A gateway `~/.ssh/config` that sets `accept-new`, `no`, or `off` for a host relaxes these checks for that host, as [Host-key verification and security](/docs/using/ssh-hosts/#host-key-verification-and-security) describes.
+
 ### Gateway trust boundaries and hardening
 
 - **Zero stored SSH secrets:** Saved SSH host rows in the gateway Worker's `worker.db` (and local CLI `ssh-hosts.json`, mode `0600`) store connection metadata and identity file paths only — never private key material or passphrases.
@@ -106,6 +108,16 @@ sequenceDiagram
 - **Agent forwarding off by default:** LeapMux passes `ForwardAgent=no` unless **Forward local SSH agent** (`--forward-agent`) is explicitly enabled for a host.
 - **SSH bridge isolation:** The framed SSH bridge exposes only allowlisted Worker connector/channel endpoints, delegation-token endpoints, `/ws/userevents`, and registered Hub RPCs authenticated with `lmx_` bearer tokens. It strips `Cookie`, `Origin`, `Forwarded`, `X-Forwarded-*`, `X-Real-IP`, and response `Set-Cookie`, rejects `Connection: Authorization` smuggling, and never grants Solo local-IPC privileges to bridged connections.
 - **No recursive gateways:** SSH-bootstrapped remote Workers always launch with `--ssh-enabled=false`, and `BridgeProxy` rejects local-IPC upstream endpoints.
+
+### Interactive SSH authentication in LeapMux Desktop
+
+In **LeapMux Desktop** (Solo mode, or Distributed mode using the local Worker) on **OpenSSH 8.5 or newer**, interactive SSH authentication is enabled by default and can be turned off globally in **Preferences → Desktop** or per host with **Require non-interactive SSH only (`BatchMode=yes`)**. Remote standalone gateway Workers, web browsers, CLI runs, and hosts with OpenSSH older than 8.5 always run `BatchMode=yes` with zero vault or keyring access.
+
+- **Local-only sidecar IPC and single-use grants:** User-initiated **Test connection** and **Connect** / **Sign in** flows mint a single-use grant (30-second lifetime) directly over the Desktop sidecar IPC channel. Each grant is restricted to one gateway Worker, host record, canonical target, and action (`TEST`, `CONNECT`, or `ADOPT_TEST`). The `SSH_ASKPASS` helper communicates only over a peer-UID-verified local socket (or current-user Windows named pipe) with a 256-bit per-attempt token; prompts and secrets never travel through the Hub or appear in sidecar logs.
+- **Strict TOFU separation:** `SSH_ASKPASS_PROMPT=confirm` and host-key prompts are rejected unconditionally before reaching the UI. Unknown host keys always route through **Verify SSH host key** (Layer 1), and changed host keys are refused with no bypass. Layer 2 (`Noise_NK` Worker pinning) remains separate.
+- **Conditional `IdentityAgent` and `ForwardAgent` / `AddKeysToAgent` isolation:** When zero keys are unlocked in LeapMux's in-memory session vault, LeapMux leaves your system or password-manager `SSH_AUTH_SOCK` and `IdentityAgent` untouched (for example 1Password, Secretive, Bitwarden, or YubiKey agents). When LeapMux unlocks an encrypted key into its in-memory vault, it interposes a read-only local `HostAgentProxy` via `IdentityAgent`, passes `AddKeysToAgent=no` and `UpdateHostKeys=no`, inspects OpenSSH `session-bind@openssh.com` `is_forwarding` metadata to hide LeapMux-unlocked keys from forwarded sessions, and points `ForwardAgent` only at the upstream agent when enabled.
+- **OS keyring consent pinning and `ssh-keyring-index.json`:** Key passphrases default to **Until LeapMux quits** (in-memory vault) when connecting, and **Use once** during standalone **Test connection**. Server passwords and recognized single-step or password-step PAM prompts default to **Use once**. One-time codes and hardware PINs never offer saving. Opt-in OS keyring entries (macOS Keychain, Windows Credential Manager, Linux Secret Service) pin Hub scope, owner user ID, host row ID, hop tuple, verified `known_hosts` host-key fingerprint, authentication method, and exact prompt text. Non-secret lookup metadata lives in `ssh-keyring-index.json` (mode `0600`) so **Forget saved password** and host deletion remove only that host's password entries without touching shared key passphrases. LeapMux never falls back to plaintext files when the OS keyring is unavailable.
+- **Silent unattended reconnects and vault locking:** Unattended auto-connect and post-sleep reconnects never open a prompt or steal focus. When no unlocked credential or eligible OS keyring entry applies, the host enters **Sign-in required** (`AUTH_REQUIRED`) and stops retrying until you click **Sign in**. The in-memory session vault wipes on **Lock now**, idle timeout (paused while an active bridge uses the key), wall-clock max lifetime, optional OS sleep or screen lock, sign-out, mode switch, local Worker stop or reset, and app quit.
 
 ## Solo mode: a reduced threat model
 

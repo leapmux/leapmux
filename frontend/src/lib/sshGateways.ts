@@ -61,6 +61,21 @@ export function deriveSshGatewayWorkers(
 }
 
 /**
+ * Returns true when `workerId` identifies this device's local Desktop Worker
+ * (bundled Solo Worker or connected Distributed local Worker) under the
+ * current platform capabilities.
+ */
+export function isCurrentLocalWorker(
+  workers: readonly Worker[],
+  workerId: string,
+): boolean {
+  if (!workerId)
+    return false
+  const caps = getCapabilities()
+  return isLocalWorker(workers, workerId, caps.localSolo, localWorkerId(caps))
+}
+
+/**
  * Derives online SSH-capable gateway Workers using the current platform
  * capabilities, reactive Distributed `localWorkerId`, and `workerInfoStore`.
  */

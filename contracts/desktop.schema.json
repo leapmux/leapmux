@@ -15,6 +15,7 @@
     "windowBehavior",
     "launchVisibility",
     "windowMode",
+    "sshAuth",
     "maxFrameSizeBytes"
   ],
   "properties": {
@@ -22,12 +23,14 @@
     "envVars": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["devEndpoint", "binaryHash", "devFrontend", "agentHelper"],
+      "required": ["devEndpoint", "binaryHash", "devFrontend", "agentHelper", "sshAskpassHelper", "sshConfig"],
       "properties": {
         "devEndpoint": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
         "binaryHash": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
         "devFrontend": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
-        "agentHelper": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
+        "agentHelper": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+        "sshAskpassHelper": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+        "sshConfig": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
       }
     },
     "devFrontendUrl": {
@@ -47,7 +50,7 @@
     "tauriEvents": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["sidecarLog", "browserAuthResult", "menuShowAbout", "menuShowPreferences", "tunnelsChanged", "localWorkerStatusChanged", "appConfirmQuit"],
+      "required": ["sidecarLog", "browserAuthResult", "menuShowAbout", "menuShowPreferences", "tunnelsChanged", "localWorkerStatusChanged", "appConfirmQuit", "sshAuthPrompt", "sshAuthPromptClosed", "sshAuthStateChanged"],
       "properties": {
         "sidecarLog": { "$ref": "#/$defs/tauriEvent" },
         "browserAuthResult": { "$ref": "#/$defs/tauriEvent" },
@@ -55,7 +58,10 @@
         "menuShowPreferences": { "$ref": "#/$defs/tauriEvent" },
         "tunnelsChanged": { "$ref": "#/$defs/tauriEvent" },
         "localWorkerStatusChanged": { "$ref": "#/$defs/tauriEvent" },
-        "appConfirmQuit": { "$ref": "#/$defs/tauriEvent" }
+        "appConfirmQuit": { "$ref": "#/$defs/tauriEvent" },
+        "sshAuthPrompt": { "$ref": "#/$defs/tauriEvent" },
+        "sshAuthPromptClosed": { "$ref": "#/$defs/tauriEvent" },
+        "sshAuthStateChanged": { "$ref": "#/$defs/tauriEvent" }
       }
     },
     "ipcHeaders": {
@@ -127,6 +133,91 @@
         "fullscreen": { "$ref": "#/$defs/settingToken" }
       }
     },
+    "sshAuth": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Cross-language enum tokens for Desktop interactive SSH authentication. keyIdleTimeout, keyMaxLifetime, and signInAction are shared across Go, Rust, and TypeScript; promptKind, credentialPersistence, and agentSource are shared across Rust and TypeScript.",
+      "required": ["keyIdleTimeout", "keyMaxLifetime", "signInAction", "promptKind", "credentialPersistence", "agentSource", "promptCloseReason"],
+      "properties": {
+        "keyIdleTimeout": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["m15", "h1", "h4", "untilQuit"],
+          "properties": {
+            "m15": { "$ref": "#/$defs/sshAuthToken" },
+            "h1": { "$ref": "#/$defs/sshAuthToken" },
+            "h4": { "$ref": "#/$defs/sshAuthToken" },
+            "untilQuit": { "$ref": "#/$defs/sshAuthToken" }
+          }
+        },
+        "keyMaxLifetime": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["h4", "h8", "h12", "untilQuit"],
+          "properties": {
+            "h4": { "$ref": "#/$defs/sshAuthToken" },
+            "h8": { "$ref": "#/$defs/sshAuthToken" },
+            "h12": { "$ref": "#/$defs/sshAuthToken" },
+            "untilQuit": { "$ref": "#/$defs/sshAuthToken" }
+          }
+        },
+        "signInAction": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["connect", "test", "adoptTest"],
+          "properties": {
+            "connect": { "$ref": "#/$defs/sshAuthToken" },
+            "test": { "$ref": "#/$defs/sshAuthToken" },
+            "adoptTest": { "$ref": "#/$defs/sshAuthToken" }
+          }
+        },
+        "promptKind": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["keyPassphrase", "serverPassword", "keyboardInteractive", "securityKeyTouch", "hardwarePin"],
+          "properties": {
+            "keyPassphrase": { "$ref": "#/$defs/sshAuthToken" },
+            "serverPassword": { "$ref": "#/$defs/sshAuthToken" },
+            "keyboardInteractive": { "$ref": "#/$defs/sshAuthToken" },
+            "securityKeyTouch": { "$ref": "#/$defs/sshAuthToken" },
+            "hardwarePin": { "$ref": "#/$defs/sshAuthToken" }
+          }
+        },
+        "credentialPersistence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["once", "session", "osKeyring"],
+          "properties": {
+            "once": { "$ref": "#/$defs/sshAuthToken" },
+            "session": { "$ref": "#/$defs/sshAuthToken" },
+            "osKeyring": { "$ref": "#/$defs/sshAuthToken" }
+          }
+        },
+        "agentSource": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["none", "sshConfig", "loginShell", "processEnv", "osDefault"],
+          "properties": {
+            "none": { "$ref": "#/$defs/sshAuthToken" },
+            "sshConfig": { "$ref": "#/$defs/sshAuthToken" },
+            "loginShell": { "$ref": "#/$defs/sshAuthToken" },
+            "processEnv": { "$ref": "#/$defs/sshAuthToken" },
+            "osDefault": { "$ref": "#/$defs/sshAuthToken" }
+          }
+        },
+        "promptCloseReason": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cancelled", "expired", "completed", "superseded"],
+          "properties": {
+            "cancelled": { "$ref": "#/$defs/sshAuthToken" },
+            "expired": { "$ref": "#/$defs/sshAuthToken" },
+            "completed": { "$ref": "#/$defs/sshAuthToken" },
+            "superseded": { "$ref": "#/$defs/sshAuthToken" }
+          }
+        }
+      }
+    },
     "maxFrameSizeBytes": {
       "type": "integer",
       "minimum": 1048576,
@@ -136,6 +227,7 @@
   "$defs": {
     "ipcHeader": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
     "tauriEvent": { "type": "string", "pattern": "^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$" },
-    "settingToken": { "type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "maxLength": 32 }
+    "settingToken": { "type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "maxLength": 32 },
+    "sshAuthToken": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$", "maxLength": 32 }
   }
 }

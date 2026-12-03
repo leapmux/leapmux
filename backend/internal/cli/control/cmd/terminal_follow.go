@@ -10,6 +10,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 type terminalFollowChunk struct {
@@ -144,7 +145,7 @@ func followTerminalFromSource(inv *cli.Invocation, parentCtx context.Context, so
 	items := make(chan screenFeedItem, 32)
 	startTerminalOutputFeed(ctx, &wg, source, terminalID, info.GetScreenEndOffset(), items)
 
-	sanitizer := cli.NewTerminalSanitizer()
+	sanitizer := termsanitize.New()
 	defer func() {
 		if !opts.raw {
 			if ferr := emitText(sanitizer.Flush()); err == nil && ferr != nil {

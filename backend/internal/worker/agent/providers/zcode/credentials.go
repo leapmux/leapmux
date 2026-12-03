@@ -20,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/sessionstore"
+	"github.com/leapmux/leapmux/util/oskeyring"
 )
 
 // The ZCode desktop and its app-server share one credential store,
@@ -296,8 +297,8 @@ func (s zcodeCredentialStore) resolveOSKeyProbe() zcodeOSKeyAccessProbe {
 	}
 	// Tests that inject a fake osKeyReader without an explicit probe must not
 	// inspect the host machine's Keychain.
-	return func(string, string) zcodeOSKeyAccessState {
-		return zcodeOSKeyAccessSilent
+	return func(string, string) oskeyring.AccessState {
+		return oskeyring.AccessSilent
 	}
 }
 
@@ -349,16 +350,16 @@ func (s zcodeCredentialStore) prepareOSKeyForStartup(ctx context.Context, confir
 		return nil
 	}
 	switch s.resolveOSKeyProbe()(zcodeOSKeyringService, zcodeOSKeyringAccount(absPath)) {
-	case zcodeOSKeyAccessNotFound:
+	case oskeyring.AccessNotFound:
 		return nil
-	case zcodeOSKeyAccessSilent:
+	case oskeyring.AccessSilent:
 		if confirm != nil {
 			_, _ = cache.loadFresh(ctx, absPath, req.osFingerprints, reader)
 		} else {
 			_, _ = cache.load(ctx, absPath, req.osFingerprints, reader)
 		}
 		return nil
-	case zcodeOSKeyAccessMayPrompt:
+	case oskeyring.AccessMayPrompt:
 	}
 	if confirm == nil {
 		return fmt.Errorf("%w: macOS Keychain access for ZCode credentials requires interactive authorization; open the agent or send a message to authorize, or configure ZCODE_CREDENTIAL_SECRET_FILE", agent.ErrStartupCanceled)
@@ -456,13 +457,13 @@ func (s zcodeCredentialStore) resolveKeys(ctx context.Context, out *zcodeCredent
 			reader, cache := s.osKeyReaderAndCache()
 			if !cache.hasCachedOutcome(absPath, req.osFingerprints) {
 				switch s.resolveOSKeyProbe()(zcodeOSKeyringService, zcodeOSKeyringAccount(absPath)) {
-				case zcodeOSKeyAccessMayPrompt:
+				case oskeyring.AccessMayPrompt:
 					out.v2Err = fmt.Errorf("%w: macOS Keychain authorization is required; reopen or restart the ZCode agent to authorize", errZCodeCredentialStoreUnavailable)
 					return
-				case zcodeOSKeyAccessNotFound:
+				case oskeyring.AccessNotFound:
 					out.v2Err = fmt.Errorf("%w: %w", errZCodeCredentialStoreUnavailable, errZCodeOSKeyNotFound)
 					return
-				case zcodeOSKeyAccessSilent:
+				case oskeyring.AccessSilent:
 				}
 			}
 			key, err := cache.load(ctx, absPath, req.osFingerprints, reader)

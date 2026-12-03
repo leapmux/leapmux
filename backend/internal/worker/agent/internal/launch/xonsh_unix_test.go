@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/util/envutil"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
@@ -157,7 +158,7 @@ type xonshRun struct {
 // runXonsh runs spec with env pinned over the inherited environment. A
 // non-empty cli applies the control context of that CLI after Wrap, as
 // providerkit.FinalizeAgentEnv applies it to an agent.
-func runXonsh(t *testing.T, spec WrapSpec, cli string, env ...string) xonshRun {
+func runXonsh(t *testing.T, spec shellwrap.WrapSpec, cli string, env ...string) xonshRun {
 	t.Helper()
 	ctx := testutil.DeadlineContext(t)
 	cmd, delimiter, meta := wrapTestCommand(t, ctx, spec)
@@ -248,9 +249,9 @@ func TestWrapXonshStripsAVariableWithoutPrintingIt(t *testing.T) {
 		t.Run("login="+strconv.FormatBool(login), func(t *testing.T) {
 			t.Parallel()
 			home := t.TempDir()
-			run := runXonsh(t, WrapSpec{
+			run := runXonsh(t, shellwrap.WrapSpec{
 				Shell: shell, LoginShell: login,
-				Launch:       Spec{Program: profileCommandExecutable(t), PrefixArgs: xonshReportPrefixArgs},
+				Launch:       shellwrap.Spec{Program: profileCommandExecutable(t), PrefixArgs: xonshReportPrefixArgs},
 				StripEnvKeys: []string{"LEAPMUX_TEST_SECRET", "LEAPMUX_TEST_ABSENT"},
 				SetEnv:       []string{"LEAPMUX_TEST_PIN=pinned"},
 				EnvGated:     testEnvGate("gated"),
@@ -285,19 +286,19 @@ func TestWrapXonshPassesArgumentsAndTheProgramPathExactly(t *testing.T) {
 	candidates := reportCandidateDirectory(t)
 	for _, tc := range []struct {
 		name    string
-		launch  Spec
+		launch  shellwrap.Spec
 		base    []string
 		program string // the argv[0] that the program receives
 	}{
-		{"program", Spec{Program: program, PrefixArgs: xonshReportPrefixArgs}, xonshOddArgs, program},
-		{"candidates", ShellCommands("leapmux-xonsh-missing", xonshReportCandidate), append(slices.Clone(xonshReportPrefixArgs), xonshOddArgs...),
+		{"program", shellwrap.Spec{Program: program, PrefixArgs: xonshReportPrefixArgs}, xonshOddArgs, program},
+		{"candidates", shellwrap.ShellCommands("leapmux-xonsh-missing", xonshReportCandidate), append(slices.Clone(xonshReportPrefixArgs), xonshOddArgs...),
 			filepath.Join(candidates, xonshReportCandidate)},
 	} {
 		for _, gate := range []string{"", "set"} {
 			t.Run(tc.name+"/gate="+gate, func(t *testing.T) {
 				t.Parallel()
 				home := t.TempDir()
-				run := runXonsh(t, WrapSpec{
+				run := runXonsh(t, shellwrap.WrapSpec{
 					Shell: shell, LoginShell: true, Launch: tc.launch, BaseArgs: tc.base,
 					EnvGated: testEnvGate(xonshOddArgs...), WorkingDir: home,
 				}, "", append(xonshReportEnvironment(home),
@@ -378,19 +379,19 @@ func TestWrapXonshSetsEachPinExactly(t *testing.T) {
 		"aliases['leapmux-report-spawn'] = _leapmux_report_spawn\n"
 	for _, tc := range []struct {
 		name   string
-		launch Spec
+		launch shellwrap.Spec
 		base   []string
 	}{
-		{"program", Spec{Program: executable, PrefixArgs: xonshReportPrefixArgs}, nil},
-		{"external candidate", ShellCommands("leapmux-xonsh-missing", xonshReportCandidate), xonshReportPrefixArgs},
-		{"alias through os.environ", ShellCommands("leapmux-report-environ"), nil},
-		{"alias through a xonsh command", ShellCommands("leapmux-report-spawn"), nil},
+		{"program", shellwrap.Spec{Program: executable, PrefixArgs: xonshReportPrefixArgs}, nil},
+		{"external candidate", shellwrap.ShellCommands("leapmux-xonsh-missing", xonshReportCandidate), xonshReportPrefixArgs},
+		{"alias through os.environ", shellwrap.ShellCommands("leapmux-report-environ"), nil},
+		{"alias through a xonsh command", shellwrap.ShellCommands("leapmux-report-spawn"), nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			home := t.TempDir()
 			writeXonshRC(t, home, profile)
-			run := runXonsh(t, WrapSpec{
+			run := runXonsh(t, shellwrap.WrapSpec{
 				Shell: shell, LoginShell: true, Launch: tc.launch, BaseArgs: tc.base, SetEnv: pins, WorkingDir: home,
 			}, fixture.cli, append(xonshReportEnvironment(home, names...), "LEAPMUX_TEST_FOO_PATH=inherited", "AUTO_CD=0")...)
 
@@ -421,8 +422,8 @@ func TestWrapXonshCallsTheBuiltinsPastProfileDefinitions(t *testing.T) {
 		t.Parallel()
 		home := t.TempDir()
 		writeXonshRC(t, home, profile)
-		run := runXonsh(t, WrapSpec{
-			Shell: shell, LoginShell: true, Launch: ShellCommands("leapmux-xonsh-missing", xonshReportCandidate),
+		run := runXonsh(t, shellwrap.WrapSpec{
+			Shell: shell, LoginShell: true, Launch: shellwrap.ShellCommands("leapmux-xonsh-missing", xonshReportCandidate),
 			BaseArgs: xonshReportPrefixArgs, EnvGated: testEnvGate("gated"), WorkingDir: home,
 		}, "", append(xonshReportEnvironment(home), "PATH="+candidates+":/usr/bin:/bin",
 			xonshReportExitEnv+"=37", "LEAPMUX_TEST_GATE_A=", "LEAPMUX_TEST_GATE_B=")...)
@@ -435,7 +436,7 @@ func TestWrapXonshCallsTheBuiltinsPastProfileDefinitions(t *testing.T) {
 		t.Parallel()
 		home := t.TempDir()
 		writeXonshRC(t, home, profile)
-		prepared, err := Wrap(testutil.DeadlineContext(t), WrapSpec{Shell: shell, LoginShell: true, Launch: ShellCommands("leapmux-xonsh-missing"), WorkingDir: home})
+		prepared, err := Wrap(testutil.DeadlineContext(t), shellwrap.WrapSpec{Shell: shell, LoginShell: true, Launch: shellwrap.ShellCommands("leapmux-xonsh-missing"), WorkingDir: home})
 		require.NoError(t, err)
 		t.Cleanup(func() { assert.NoError(t, prepared.Close()) })
 		prepared.Cmd.Env = envutil.PinEnv(prepared.Cmd.Environ(), append(xonshReportEnvironment(home), "PATH=/usr/bin:/bin")...)
@@ -444,7 +445,7 @@ func TestWrapXonshCallsTheBuiltinsPastProfileDefinitions(t *testing.T) {
 		_, status := prepared.Cmd.Output()
 		diagnostics.Finish()
 		err = diagnostics.ExitError(status, false)
-		require.ErrorIs(t, err, ErrNoCandidate, "stderr: %q", diagnostics.String())
+		require.ErrorIs(t, err, shellwrap.ErrNoCandidate, "stderr: %q", diagnostics.String())
 		var exit *exec.ExitError
 		require.ErrorAs(t, err, &exit)
 		assert.Equal(t, 127, exit.ExitCode())

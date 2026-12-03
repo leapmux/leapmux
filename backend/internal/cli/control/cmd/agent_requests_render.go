@@ -8,7 +8,7 @@ import (
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 // RenderText prints each request as a block. A table would cut a command
@@ -22,7 +22,7 @@ func (l controlRequestList) RenderText(w io.Writer) error {
 		}
 		row.writeText(&buf)
 	}
-	_, err := io.WriteString(w, cli.SanitizeTerminalText(buf.String()))
+	_, err := io.WriteString(w, termsanitize.Text(buf.String()))
 	return err
 }
 

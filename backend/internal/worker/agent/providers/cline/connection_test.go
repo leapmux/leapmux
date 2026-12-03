@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/util/procutil"
 
 	"github.com/coder/quartz"
@@ -31,7 +32,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir/agentdirtest"
-	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 )
 
 // Each record states the core of Cline 3.0.64, so each case checks the
@@ -751,8 +751,8 @@ func TestClineDoesNotRetryCandidateExhaustion(t *testing.T) {
 		"\nprintf 'Error: listen EADDRINUSE: address already in use 127.0.0.1\\n' >&2"+
 		"\nfor command do :; done\nexec /bin/sh -c \"$command\"\n")
 	_, err := startDaemonProcess(t.Context(), agent.Options{Shell: shell, WorkingDir: dir, StartupTimeout: 30 * time.Second},
-		launch.ShellCommands("cline-absent-first", "cline-absent-second"), dir, quartz.NewReal())
-	require.ErrorIs(t, err, launch.ErrNoCandidate)
+		shellwrap.ShellCommands("cline-absent-first", "cline-absent-second"), dir, quartz.NewReal())
+	require.ErrorIs(t, err, shellwrap.ErrNoCandidate)
 	assert.ErrorContains(t, err, "cline-absent-first, cline-absent-second")
 	data, err := os.ReadFile(calls)
 	require.NoError(t, err)
@@ -811,7 +811,7 @@ func TestClineDoesNotRetryABindFailureAfterCancellation(t *testing.T) {
 	started, err := retryDaemonPort(ctx, opts.AgentID, choosePort, func(port int) (*daemonStart, error) {
 		attempts++
 		require.Equal(t, 1, attempts, "the retry loop must check the canceled context before invoking another attempt")
-		started, err := startDaemonOnPort(ctx, opts, launch.Spec{Program: daemon}, dir, port, quartz.NewReal())
+		started, err := startDaemonOnPort(ctx, opts, shellwrap.Spec{Program: daemon}, dir, port, quartz.NewReal())
 		require.Nil(t, started)
 		require.ErrorIs(t, err, errAddressInUse, "the real invocation must finish and qualify for a retry before cancellation")
 		cancel()
@@ -841,7 +841,7 @@ func TestClineReportsTheNativeStatusOfTheLastBindFailure(t *testing.T) {
 	started, err := retryDaemonPort(t.Context(), opts.AgentID, choosePort, func(port int) (*daemonStart, error) {
 		attemptedPorts = append(attemptedPorts, port)
 		opts.ExtraEnv = []string{failedBindWitnessEnv + "=" + strconv.Itoa(36+len(attemptedPorts))}
-		return startDaemonOnPort(t.Context(), opts, launch.Spec{Program: daemon}, dir, port, quartz.NewReal())
+		return startDaemonOnPort(t.Context(), opts, shellwrap.Spec{Program: daemon}, dir, port, quartz.NewReal())
 	})
 	require.Nil(t, started)
 	require.Len(t, attemptedPorts, 2)

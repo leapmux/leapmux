@@ -47,6 +47,16 @@ export function encodeDesktopRelayRead(
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
 }
 
+export interface InstallDesktopBridgeMockOptions {
+  /**
+   * When true, skip the browser-side `handleSharedCommand` proxy/relay shim and
+   * route `proxy_http` and all seven channel/user-events relay commands through
+   * `window.__TAURI_INVOKE__` (used by `desktopSidecarFixture` when backed by
+   * a real `desktop/go` sidecar process).
+   */
+  delegateSharedCommands?: boolean
+}
+
 /**
  * Installs the shared Tauri v2 desktop bridge mock (`__TAURI_INTERNALS__`,
  * `__TAURI_EVENT_PLUGIN_INTERNALS__`, `proxy_http`, and the channel and
@@ -55,27 +65,33 @@ export function encodeDesktopRelayRead(
  * Spec-specific Tauri commands delegate to `window.__TAURI_INVOKE__`, which
  * each spec registers in its own init script.
  */
-export async function installDesktopBridgeMock(page: Page): Promise<void> {
+export async function installDesktopBridgeMock(
+  page: Page,
+  options: InstallDesktopBridgeMockOptions = {},
+): Promise<void> {
+  const delegateSharedCommands = options.delegateSharedCommands === true
   const encoderBinding = `__leapmuxEncodeProxyResponse${crypto.randomUUID().replaceAll('-', '')}`
   const relayEncoderBinding = `__leapmuxEncodeRelayRead${crypto.randomUUID().replaceAll('-', '')}`
-  await page.exposeFunction(encoderBinding, (response: {
-    status: number
-    headers: Record<string, string[]>
-    body: number[]
-  }) => Array.from(new Uint8Array(encodeDesktopProxyResponse({
-    ...response,
-    body: Uint8Array.from(response.body),
-  }))))
-  await page.exposeFunction(relayEncoderBinding, (delivery: RelayDeliveryForEncoding) => Array.from(new Uint8Array(encodeDesktopRelayRead(
-    BigInt(delivery.cursor),
-    'data' in delivery
-      ? {
-          data: Uint8Array.from(delivery.data),
-        }
-      : { close: delivery.close },
-  ))))
+  if (!delegateSharedCommands) {
+    await page.exposeFunction(encoderBinding, (response: {
+      status: number
+      headers: Record<string, string[]>
+      body: number[]
+    }) => Array.from(new Uint8Array(encodeDesktopProxyResponse({
+      ...response,
+      body: Uint8Array.from(response.body),
+    }))))
+    await page.exposeFunction(relayEncoderBinding, (delivery: RelayDeliveryForEncoding) => Array.from(new Uint8Array(encodeDesktopRelayRead(
+      BigInt(delivery.cursor),
+      'data' in delivery
+        ? {
+            data: Uint8Array.from(delivery.data),
+          }
+        : { close: delivery.close },
+    ))))
+  }
 
-  await page.addInitScript(({ encoderBinding, relayEncoderBinding }) => {
+  await page.addInitScript(({ encoderBinding, relayEncoderBinding, delegateSharedCommands }) => {
     const win = window as any
 
     interface RelaySocket {
@@ -313,9 +329,11 @@ export async function installDesktopBridgeMock(page: Page): Promise<void> {
           return Promise.resolve(false)
         if (cmd.startsWith('plugin:window|'))
           return Promise.resolve()
-        const shared = handleSharedCommand(cmd, args, options)
-        if (shared !== null)
-          return shared
+        if (!delegateSharedCommands) {
+          const shared = handleSharedCommand(cmd, args, options)
+          if (shared !== null)
+            return shared
+        }
         if (typeof win.__TAURI_INVOKE__ === 'function')
           return win.__TAURI_INVOKE__(cmd, args, options)
         return Promise.reject(new Error(`unhandled Tauri invoke: ${cmd}`))
@@ -325,5 +343,6 @@ export async function installDesktopBridgeMock(page: Page): Promise<void> {
   }, {
     encoderBinding,
     relayEncoderBinding,
+    delegateSharedCommands,
   })
 }

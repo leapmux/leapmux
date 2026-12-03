@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/util/oskeyring"
 )
 
 func TestZCodeLegacyFallbackSecret(t *testing.T) {
@@ -722,105 +723,6 @@ func TestZCodeCredentials_PinnedOSSkipsKeyringForEnvEntriesAndAvoidsMismatchLoop
 	})
 }
 
-func TestZCodeEvaluateDarwinKeychainACL(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		name     string
-		unlocked bool
-		acls     []zcodeDarwinACLInfo
-		want     zcodeOSKeyAccessState
-	}{
-		{
-			name:     "locked keychain always may prompt even with allow-all ACL",
-			unlocked: false,
-			acls: []zcodeDarwinACLInfo{{
-				authorizations: []string{"ACLAuthorizationDecrypt"},
-				allowAllApps:   true,
-			}},
-			want: zcodeOSKeyAccessMayPrompt,
-		},
-		{
-			name:     "unlocked allow-all ACL authorizing decrypt is silent",
-			unlocked: true,
-			acls: []zcodeDarwinACLInfo{{
-				authorizations: []string{"ACLAuthorizationDecrypt"},
-				allowAllApps:   true,
-			}},
-			want: zcodeOSKeyAccessSilent,
-		},
-		{
-			name:     "unlocked allow-all ACL authorizing any is silent",
-			unlocked: true,
-			acls: []zcodeDarwinACLInfo{{
-				authorizations: []string{"ACLAuthorizationAny"},
-				allowAllApps:   true,
-			}},
-			want: zcodeOSKeyAccessSilent,
-		},
-		{
-			name:     "unlocked ACL trusting /usr/bin/security is silent",
-			unlocked: true,
-			acls: []zcodeDarwinACLInfo{{
-				authorizations:  []string{"ACLAuthorizationDecrypt"},
-				trustedAppPaths: []string{"/Applications/ZCode.app", "/usr/bin/security"},
-			}},
-			want: zcodeOSKeyAccessSilent,
-		},
-		{
-			name:     "unlocked ACL trusting only ZCode.app may prompt",
-			unlocked: true,
-			acls: []zcodeDarwinACLInfo{{
-				authorizations:  []string{"ACLAuthorizationDecrypt"},
-				trustedAppPaths: []string{"/Applications/ZCode.app"},
-			}},
-			want: zcodeOSKeyAccessMayPrompt,
-		},
-		{
-			name:     "unlocked ACL requiring passphrase may prompt even for /usr/bin/security",
-			unlocked: true,
-			acls: []zcodeDarwinACLInfo{{
-				authorizations:  []string{"ACLAuthorizationDecrypt"},
-				trustedAppPaths: []string{"/usr/bin/security"},
-				promptSelector:  kSecKeychainPromptRequirePassphase,
-			}},
-			want: zcodeOSKeyAccessMayPrompt,
-		},
-		{
-			name:     "unlocked ACL authorizing only encrypt may prompt",
-			unlocked: true,
-			acls: []zcodeDarwinACLInfo{{
-				authorizations:  []string{"ACLAuthorizationEncrypt"},
-				trustedAppPaths: []string{"/usr/bin/security"},
-			}},
-			want: zcodeOSKeyAccessMayPrompt,
-		},
-		{
-			name:     "empty ACL list may prompt",
-			unlocked: true,
-			acls:     nil,
-			want:     zcodeOSKeyAccessMayPrompt,
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tc.want, zcodeEvaluateDarwinKeychainACL(tc.unlocked, tc.acls))
-		})
-	}
-}
-
-func TestZCodeParseDarwinTrustedAppPath(t *testing.T) {
-	t.Parallel()
-
-	assert.Equal(t, "", zcodeParseDarwinTrustedAppPath(nil))
-	assert.Equal(t, "", zcodeParseDarwinTrustedAppPath([]byte{0, 0}))
-	assert.Equal(t, "/usr/bin/security", zcodeParseDarwinTrustedAppPath([]byte("/usr/bin/security\x00")))
-	assert.Equal(t, "/usr/bin/security", zcodeParseDarwinTrustedAppPath([]byte("/usr/bin/security")))
-	assert.Equal(t, "/Applications/ZCode.app", zcodeParseDarwinTrustedAppPath([]byte("/Applications/ZCode.app\x00\x00")))
-}
-
 func TestZCodeCredentialStore_PrepareOSKeyForStartup(t *testing.T) {
 	t.Parallel()
 
@@ -836,9 +738,9 @@ func TestZCodeCredentialStore_PrepareOSKeyForStartup(t *testing.T) {
 			home := t.TempDir()
 			store := newZCodeCredentialStore(home, nil)
 			store.osKeyCache = &zcodeOSKeyCache{}
-			store.osKeyProbe = func(string, string) zcodeOSKeyAccessState {
+			store.osKeyProbe = func(string, string) oskeyring.AccessState {
 				t.Fatalf("%s: probe must not be called", mode)
-				return zcodeOSKeyAccessMayPrompt
+				return oskeyring.AccessMayPrompt
 			}
 			store.osKeyReader = func(context.Context, string, string) (string, bool, error) {
 				t.Fatalf("%s: reader must not be called", mode)
@@ -874,9 +776,9 @@ func TestZCodeCredentialStore_PrepareOSKeyForStartup(t *testing.T) {
 			home := t.TempDir()
 			store := newZCodeCredentialStore(home, func(k string) string { return tc.env[k] })
 			store.osKeyCache = &zcodeOSKeyCache{}
-			store.osKeyProbe = func(string, string) zcodeOSKeyAccessState {
+			store.osKeyProbe = func(string, string) oskeyring.AccessState {
 				t.Fatalf("%s: probe must not be called", tc.name)
-				return zcodeOSKeyAccessMayPrompt
+				return oskeyring.AccessMayPrompt
 			}
 			store.osKeyReader = func(context.Context, string, string) (string, bool, error) {
 				t.Fatalf("%s: reader must not be called", tc.name)
@@ -897,9 +799,9 @@ func TestZCodeCredentialStore_PrepareOSKeyForStartup(t *testing.T) {
 		osKey, _ := zcodeTestRandomOSKey(t)
 		store := newZCodeCredentialStore(home, nil)
 		store.osKeyCache = &zcodeOSKeyCache{}
-		store.osKeyProbe = func(string, string) zcodeOSKeyAccessState {
+		store.osKeyProbe = func(string, string) oskeyring.AccessState {
 			t.Fatal("probe must not be called")
-			return zcodeOSKeyAccessMayPrompt
+			return oskeyring.AccessMayPrompt
 		}
 		store.osKeyReader = func(context.Context, string, string) (string, bool, error) {
 			t.Fatal("reader must not be called")
@@ -927,9 +829,9 @@ func TestZCodeCredentialStore_PrepareOSKeyForStartup(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		store.osKeyProbe = func(string, string) zcodeOSKeyAccessState {
+		store.osKeyProbe = func(string, string) oskeyring.AccessState {
 			t.Fatal("probe must not be called when cache hits")
-			return zcodeOSKeyAccessMayPrompt
+			return oskeyring.AccessMayPrompt
 		}
 		store.osKeyReader = func(context.Context, string, string) (string, bool, error) {
 			t.Fatal("reader must not be called when cache hits")
@@ -961,9 +863,9 @@ func TestZCodeCredentialStore_PrepareOSKeyForStartup(t *testing.T) {
 		assert.NotEqual(t, zcodeKeyFingerprint(oldKey), zcodeKeyFingerprint(newKey))
 
 		var probeCalls, confirmCalls, readerCalls int
-		store.osKeyProbe = func(string, string) zcodeOSKeyAccessState {
+		store.osKeyProbe = func(string, string) oskeyring.AccessState {
 			probeCalls++
-			return zcodeOSKeyAccessMayPrompt
+			return oskeyring.AccessMayPrompt
 		}
 		store.osKeyReader = func(context.Context, string, string) (string, bool, error) {
 			readerCalls++
@@ -989,7 +891,7 @@ func TestZCodeCredentialStore_PrepareOSKeyForStartup(t *testing.T) {
 		home := t.TempDir()
 		store := newZCodeCredentialStore(home, nil)
 		store.osKeyCache = &zcodeOSKeyCache{}
-		store.osKeyProbe = func(string, string) zcodeOSKeyAccessState { return zcodeOSKeyAccessSilent }
+		store.osKeyProbe = func(string, string) oskeyring.AccessState { return oskeyring.AccessSilent }
 		readerCalls := 0
 		store.osKeyReader = func(context.Context, string, string) (string, bool, error) {
 			readerCalls++
@@ -1007,7 +909,7 @@ func TestZCodeCredentialStore_PrepareOSKeyForStartup(t *testing.T) {
 		home2 := t.TempDir()
 		store2 := newZCodeCredentialStore(home2, nil)
 		store2.osKeyCache = &zcodeOSKeyCache{}
-		store2.osKeyProbe = func(string, string) zcodeOSKeyAccessState { return zcodeOSKeyAccessSilent }
+		store2.osKeyProbe = func(string, string) oskeyring.AccessState { return oskeyring.AccessSilent }
 		store2.osKeyReader = func(context.Context, string, string) (string, bool, error) {
 			return "", false, errors.New("secret-tool missing")
 		}
@@ -1031,7 +933,7 @@ func TestZCodeCredentialStore_PrepareOSKeyForStartup(t *testing.T) {
 		require.Error(t, err)
 
 		readerCalls := 0
-		store.osKeyProbe = func(string, string) zcodeOSKeyAccessState { return zcodeOSKeyAccessSilent }
+		store.osKeyProbe = func(string, string) oskeyring.AccessState { return oskeyring.AccessSilent }
 		store.osKeyReader = func(context.Context, string, string) (string, bool, error) {
 			readerCalls++
 			return encoded, true, nil
@@ -1053,7 +955,7 @@ func TestZCodeCredentialStore_PrepareOSKeyForStartup(t *testing.T) {
 			home := t.TempDir()
 			s := newZCodeCredentialStore(home, nil)
 			s.osKeyCache = &zcodeOSKeyCache{}
-			s.osKeyProbe = func(string, string) zcodeOSKeyAccessState { return zcodeOSKeyAccessMayPrompt }
+			s.osKeyProbe = func(string, string) oskeyring.AccessState { return oskeyring.AccessMayPrompt }
 			calls := 0
 			s.osKeyReader = func(context.Context, string, string) (string, bool, error) {
 				calls++
@@ -1084,9 +986,9 @@ func TestZCodeCredentialStore_PrepareOSKeyForStartup(t *testing.T) {
 		// 11. confirm returns (true, nil) -> caches key; subsequent call skips probe & confirm.
 		s11, r11 := newStore()
 		probeCalls := 0
-		s11.osKeyProbe = func(string, string) zcodeOSKeyAccessState {
+		s11.osKeyProbe = func(string, string) oskeyring.AccessState {
 			probeCalls++
-			return zcodeOSKeyAccessMayPrompt
+			return oskeyring.AccessMayPrompt
 		}
 		confirmCalls := 0
 		confirm := func(context.Context, agent.StartupPrompt) (bool, error) {
@@ -1135,9 +1037,9 @@ func TestZCodeCredentialStore_ResolveKeysSkipsPromptingOSReadAtRuntime(t *testin
 	store := newZCodeCredentialStore(home, nil)
 	store.osKeyCache = cache
 	probeCalls := 0
-	store.osKeyProbe = func(string, string) zcodeOSKeyAccessState {
+	store.osKeyProbe = func(string, string) oskeyring.AccessState {
 		probeCalls++
-		return zcodeOSKeyAccessMayPrompt
+		return oskeyring.AccessMayPrompt
 	}
 	readerCalls := 0
 	store.osKeyReader = func(context.Context, string, string) (string, bool, error) {
@@ -1191,9 +1093,9 @@ func TestZCodeCredentialStore_ResolveKeysUsesCachedOutcomeOnStaleFingerprintAndF
 		store := newZCodeCredentialStore(subHome, nil)
 		store.osKeyCache = cache
 		probeCalls := 0
-		store.osKeyProbe = func(string, string) zcodeOSKeyAccessState {
+		store.osKeyProbe = func(string, string) oskeyring.AccessState {
 			probeCalls++
-			return zcodeOSKeyAccessMayPrompt
+			return oskeyring.AccessMayPrompt
 		}
 		readerCalls := 0
 		store.osKeyReader = func(context.Context, string, string) (string, bool, error) {
@@ -1228,9 +1130,9 @@ func TestZCodeCredentialStore_ResolveKeysUsesCachedOutcomeOnStaleFingerprintAndF
 		store := newZCodeCredentialStore(subHome, nil)
 		store.osKeyCache = cache
 		probeCalls := 0
-		store.osKeyProbe = func(string, string) zcodeOSKeyAccessState {
+		store.osKeyProbe = func(string, string) oskeyring.AccessState {
 			probeCalls++
-			return zcodeOSKeyAccessSilent
+			return oskeyring.AccessSilent
 		}
 		readerCalls := 0
 		store.osKeyReader = func(context.Context, string, string) (string, bool, error) {
@@ -1264,9 +1166,9 @@ func TestZCodeCredentialStore_ResolveKeysUsesCachedOutcomeOnStaleFingerprintAndF
 		store := newZCodeCredentialStore(subHome, nil)
 		store.osKeyCache = cache
 		probeCalls := 0
-		store.osKeyProbe = func(string, string) zcodeOSKeyAccessState {
+		store.osKeyProbe = func(string, string) oskeyring.AccessState {
 			probeCalls++
-			return zcodeOSKeyAccessNotFound
+			return oskeyring.AccessNotFound
 		}
 		readerCalls := 0
 		store.osKeyReader = func(context.Context, string, string) (string, bool, error) {

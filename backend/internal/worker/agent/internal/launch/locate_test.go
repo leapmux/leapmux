@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 
 	"github.com/stretchr/testify/assert"
@@ -168,7 +169,7 @@ func TestParseCommandProbe(t *testing.T) {
 func TestLaunchLocatorValid(t *testing.T) {
 	t.Parallel()
 
-	resolver := func(context.Context, string, bool) (Spec, Resolution) { return Spec{}, Found }
+	resolver := func(context.Context, string, bool) (shellwrap.Spec, Resolution) { return shellwrap.Spec{}, Found }
 	assert.True(t, Binaries("claude").Valid())
 	assert.True(t, Custom(resolver).Valid())
 	assert.False(t, Locator{}.Valid(), "a zero locator states no way to find the program")
@@ -192,11 +193,12 @@ func TestLaunchLocatorBinariesCopiesTheNames(t *testing.T) {
 	names[0] = "changed"
 	first, err := l.Resolve(t.Context(), "unused", true, "Tool")
 	require.NoError(t, err)
-	require.Equal(t, []string{"first", "second"}, first.candidates)
-	first.candidates[1] = "changed"
+	gotFirst := first.Candidates()
+	require.Equal(t, []string{"first", "second"}, gotFirst)
+	gotFirst[1] = "changed"
 	second, err := l.Resolve(t.Context(), "unused", true, "Tool")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"first", "second"}, second.candidates)
+	assert.Equal(t, []string{"first", "second"}, second.Candidates())
 }
 
 // TestLaunchLocatorCandidates pins that Candidates returns the probed names in
@@ -211,7 +213,7 @@ func TestLaunchLocatorCandidates(t *testing.T) {
 	got[0] = "changed"
 	assert.Equal(t, []string{"preferred", "fallback"}, l.Candidates(), "a caller must not change what the locator probes")
 
-	resolver := func(context.Context, string, bool) (Spec, Resolution) { return Spec{}, Found }
+	resolver := func(context.Context, string, bool) (shellwrap.Spec, Resolution) { return shellwrap.Spec{}, Found }
 	assert.Nil(t, Custom(resolver).Candidates(), "a resolver states no bare names")
 	assert.Nil(t, Locator{}.Candidates(), "a zero locator states no bare names")
 }
@@ -221,7 +223,7 @@ func TestScanAvailabilityForwardsTheResolverAnswer(t *testing.T) {
 	t.Parallel()
 
 	for _, res := range []Resolution{Found, Missing, Unknown} {
-		l := Custom(func(context.Context, string, bool) (Spec, Resolution) { return Spec{}, res })
+		l := Custom(func(context.Context, string, bool) (shellwrap.Spec, Resolution) { return shellwrap.Spec{}, res })
 		assert.Equal(t, res, ScanAvailability(t.Context(), "/bin/sh", false, []Locator{l})[0])
 	}
 }
@@ -265,8 +267,8 @@ func TestLaunchLocatorResolve(t *testing.T) {
 	t.Parallel()
 
 	t.Run("a found resolver answer is used verbatim", func(t *testing.T) {
-		want := Spec{Program: "/opt/node", PrefixArgs: []string{"/opt/tool.cjs"}, Env: []string{"K=V"}}
-		l := Custom(func(context.Context, string, bool) (Spec, Resolution) { return want, Found })
+		want := shellwrap.Spec{Program: "/opt/node", PrefixArgs: []string{"/opt/tool.cjs"}, Env: []string{"K=V"}}
+		l := Custom(func(context.Context, string, bool) (shellwrap.Spec, Resolution) { return want, Found })
 		got, err := l.Resolve(context.Background(), "/bin/sh", false, "Tool")
 		require.NoError(t, err)
 		assert.Equal(t, want, got)
@@ -280,7 +282,7 @@ func TestLaunchLocatorResolve(t *testing.T) {
 		{"unknown", Unknown, "could not determine how to launch Tool"},
 	} {
 		t.Run(tc.name+" is an error naming the provider", func(t *testing.T) {
-			l := Custom(func(context.Context, string, bool) (Spec, Resolution) { return Spec{}, tc.res })
+			l := Custom(func(context.Context, string, bool) (shellwrap.Spec, Resolution) { return shellwrap.Spec{}, tc.res })
 			_, err := l.Resolve(context.Background(), "/bin/sh", false, "Tool")
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.want)
@@ -295,6 +297,6 @@ func TestLaunchLocatorResolve(t *testing.T) {
 		missing := filepath.Join(t.TempDir(), "no-such-shell")
 		got, err := Binaries("preferred", "other").Resolve(context.Background(), missing, false, "Tool")
 		require.NoError(t, err, "the shell reports a missing command; the locator does not")
-		assert.Equal(t, ShellCommands("preferred", "other"), got)
+		assert.Equal(t, shellwrap.ShellCommands("preferred", "other"), got)
 	})
 }

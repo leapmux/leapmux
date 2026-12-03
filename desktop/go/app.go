@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,6 +16,7 @@ import (
 	"github.com/coder/websocket"
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	"github.com/leapmux/leapmux/hubtransport"
+	"github.com/leapmux/leapmux/sshworker/sshauth"
 	tunnelpkg "github.com/leapmux/leapmux/tunnel"
 	"github.com/leapmux/leapmux/util/ctxutil"
 	"github.com/leapmux/leapmux/util/drain"
@@ -44,15 +46,20 @@ type App struct {
 	// ctxutil.Mutex rather than a sync.Mutex because Shutdown must be able to GIVE
 	// UP on acquiring it. Its zero value is a usable unlocked mutex, so a
 	// bare-struct App keeps working.
-	transitionMu ctxutil.Mutex
-	lifecycleMu  sync.RWMutex
-	shutdownErr  error
-	configMu     sync.RWMutex
-	config       *DesktopConfig
-	connection   *desktopConnection
-	tunnels      *TunnelManager
-	localWorker  *DesktopLocalWorkerManager
-	externalApps *ExternalAppRegistry
+	transitionMu           ctxutil.Mutex
+	lifecycleMu            sync.RWMutex
+	shutdownErr            error
+	configMu               sync.RWMutex
+	config                 *DesktopConfig
+	connection             *desktopConnection
+	tunnels                *TunnelManager
+	localWorker            *DesktopLocalWorkerManager
+	sshAuth                *sshauth.Broker
+	sshAuthSettingsMu      ctxutil.Mutex
+	sshAuthSweepMu         sync.Mutex
+	sshAuthSweepStop       func()
+	afterSshAuthConfigSave func()
+	externalApps           *ExternalAppRegistry
 	// startSolo launches the in-process Hub+Worker. A function field (mirroring
 	// TunnelManager.openCh/dial) so tests can block startup and assert
 	// lifecycleMu is released across it rather than held for the whole boot.
@@ -93,17 +100,19 @@ func NewApp(binaryHash string) *App {
 		ctx:              ctx,
 		cancel:           cancel,
 		tunnels:          NewTunnelManager(),
-		localWorker:      NewDesktopLocalWorkerManager(bundledCliPath()),
 		externalApps:     defaultExternalAppRegistry(),
 		binaryHash:       binaryHash,
 		browserAuthClock: quartz.NewReal(),
 	}
+	app.localWorker = NewDesktopLocalWorkerManager(bundledCliPath(), app.sshAuthBrokerForWorker, app.lockSshCredentials)
 	// A mismatch transition stops a tunnel inside the manager; the hint that
 	// tells the webview to re-read the tunnel list rides the app's event sink.
 	app.tunnels.onChanged = app.emitTunnelsChanged
+	app.tunnels.SetOnBeforeResetComplete(app.lockSshCredentials)
 	app.localWorker.onStatus = app.emitLocalWorkerStatusChanged
 	app.startSolo = app.defaultStartSolo
 	app.startup()
+	app.setSshAuthBroker(newDesktopSshAuthBroker(app, app.config))
 	return app
 }
 
@@ -146,6 +155,7 @@ func (a *App) Shutdown() error {
 		// Shut the gate and cancel under one lock, so no operation can be admitted
 		// after cancellation; admitted network operations then unwind on a.ctx.
 		a.ops.Close(a.cancel)
+		a.stopSshAuthSweep()
 		// ONE deadline spans the drain AND the transition-gate acquisition below.
 		// They wait on the same straggler -- a transition's beginOperation done()
 		// runs after its endTransition (defers unwind LIFO), so the drain can only
@@ -622,6 +632,7 @@ func (a *App) disconnectAndStopLocalRuntime() error {
 	if a.localWorker != nil {
 		a.localWorker.CloseAll()
 	}
+	a.lockSshCredentials()
 	return soloErr
 }
 
@@ -1024,17 +1035,8 @@ func (a *App) CreateTunnel(requestCtx context.Context, config TunnelConfig) (*Tu
 		return nil, fmt.Errorf("not connected")
 	}
 	config.HubURL = connection.proxy.baseURL
-	if (config.HubCookieHeader == "") != (config.HubCookieOrigin == "") {
-		unlock()
-		return nil, fmt.Errorf("the Hub cookie and its source origin must be supplied together")
-	}
-	if config.HubCookieHeader != "" {
-		cookieOrigin, parseErr := url.Parse(config.HubCookieOrigin)
-		if parseErr != nil || !huburl.SameOrigin(cookieOrigin, connection.proxy.base) {
-			unlock()
-			return nil, fmt.Errorf("the Hub cookie source does not match the current connection")
-		}
-		config.channelOptions, config.credentialKey = connection.proxy.tunnelChannelOptions(config.HubCookieHeader)
+	if cookieHeader := connection.proxy.cookieHeader().Get("Cookie"); cookieHeader != "" {
+		config.credentialKey = sha256.Sum256([]byte(cookieHeader))
 	}
 	lifetimeCtx := connection.ctx
 	// The returned unlock, not a bare RUnlock: mixing the two here is what

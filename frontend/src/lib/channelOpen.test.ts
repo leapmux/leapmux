@@ -107,7 +107,6 @@ function openHarness(overrides?: {
       steps.push('verifySession')
     },
     evictGhost,
-    notifyStateChange: () => {},
   })
   const scope: ChannelOpenScope = {
     identity: undefined,

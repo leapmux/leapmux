@@ -27,6 +27,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/wakelock"
 	"github.com/leapmux/leapmux/internal/workerkeys"
 	"github.com/leapmux/leapmux/lifecycle"
+	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/util/clockjump"
 	"github.com/leapmux/leapmux/util/ctxutil"
 	"github.com/leapmux/leapmux/util/drain"
@@ -69,6 +70,10 @@ type RunConfig struct {
 	UseLoginShell           bool                     // Wrap claude invocation in user's login shell
 	// SshEnabled enables Worker-hosted SshHostService supervision.
 	SshEnabled bool
+	// SshAuthBroker, when non-nil, supplies Desktop interactive SSH sign-in
+	// grants, local askpass IPC, conditional HostAgentProxy, and session/OS
+	// keyring credentials. Nil on headless/remote Workers.
+	SshAuthBroker sshworker.InteractiveAuthBroker
 	// HubBridgeDial, when non-nil, dials the Hub's non-IPC bridge listener for
 	// SSH bridge proxying (used by Solo mode so local Workers never tunnel SSH
 	// over peer.IsLocalIPC == true).
@@ -335,6 +340,7 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		AgentStartupConcurrency: cfg.AgentStartupConcurrency,
 		UseLoginShell:           cfg.UseLoginShell,
 		SshEnabled:              cfg.SshEnabled,
+		SshAuthBroker:           cfg.SshAuthBroker,
 		HubBridgeDial:           cfg.HubBridgeDial,
 		DirectHubURL:            cfg.DirectHubURL,
 		WakeLock:                wakeLockTracker,

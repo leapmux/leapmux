@@ -9,6 +9,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 func newAdminNetworkStatus() *cobra.Command {
@@ -57,7 +58,7 @@ func (r adminNetworkStatusResult) RenderText(w io.Writer) error {
 func joinSanitized(addrs []string) string {
 	clean := make([]string, len(addrs))
 	for i, addr := range addrs {
-		clean[i] = strings.TrimSpace(cli.SanitizeSingleLine(addr))
+		clean[i] = strings.TrimSpace(termsanitize.SingleLine(addr))
 	}
 	return strings.Join(clean, ", ")
 }
@@ -115,13 +116,13 @@ func (r adminNetworkStatusResult) RenderTextWithOptions(w io.Writer, opts cli.Ta
 			}
 			ips := make([]string, 0, len(iface.Addresses))
 			for _, a := range iface.Addresses {
-				tag := cli.SanitizeSingleLine(a.IP)
+				tag := termsanitize.SingleLine(a.IP)
 				if a.Loopback {
 					tag += " (loopback)"
 				}
 				ips = append(ips, tag)
 			}
-			if _, err := fmt.Fprintf(w, "  %-10s %-4s %s\n", cli.SanitizeSingleLine(iface.Name), state, strings.Join(ips, ", ")); err != nil {
+			if _, err := fmt.Fprintf(w, "  %-10s %-4s %s\n", termsanitize.SingleLine(iface.Name), state, strings.Join(ips, ", ")); err != nil {
 				return err
 			}
 		}

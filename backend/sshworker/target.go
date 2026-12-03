@@ -17,8 +17,10 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/util/pathutil"
+	"google.golang.org/protobuf/proto"
 )
 
 // DefaultRemoteDataDir is the default remote directory storing SSH Worker
@@ -26,7 +28,7 @@ import (
 const DefaultRemoteDataDir = "~/.local/share/leapmux/ssh-worker"
 
 // EnvSSHConfig overrides ~/.ssh/config for SSH discovery and connections.
-const EnvSSHConfig = "LEAPMUX_SSH_CONFIG"
+const EnvSSHConfig = contracts.EnvSshConfig
 
 // EnvSSHKnownHosts overrides OpenSSH UserKnownHostsFile for isolation.
 const EnvSSHKnownHosts = "LEAPMUX_SSH_KNOWN_HOSTS"
@@ -329,18 +331,19 @@ func NormalizeAndValidateConfig(in *leapmuxv1.SshHostConfig) (*leapmuxv1.SshHost
 		return nil, "", errors.New("ssh host config is required")
 	}
 	cfg := &leapmuxv1.SshHostConfig{
-		Target:          strings.TrimSpace(in.GetTarget()),
-		DisplayName:     strings.TrimSpace(in.GetDisplayName()),
-		User:            strings.TrimSpace(in.GetUser()),
-		Port:            in.GetPort(),
-		IdentityFile:    strings.TrimSpace(in.GetIdentityFile()),
-		ProxyJump:       strings.TrimSpace(in.GetProxyJump()),
-		RemoteDataDir:   strings.TrimSpace(in.GetRemoteDataDir()),
-		BinarySource:    in.GetBinarySource(),
-		TransportMode:   in.GetTransportMode(),
-		AutoConnect:     in.GetAutoConnect(),
-		ForwardAgent:    in.GetForwardAgent(),
-		ExtraSshOptions: slices.Clone(in.GetExtraSshOptions()),
+		Target:             strings.TrimSpace(in.GetTarget()),
+		DisplayName:        strings.TrimSpace(in.GetDisplayName()),
+		User:               strings.TrimSpace(in.GetUser()),
+		Port:               in.GetPort(),
+		IdentityFile:       strings.TrimSpace(in.GetIdentityFile()),
+		ProxyJump:          strings.TrimSpace(in.GetProxyJump()),
+		RemoteDataDir:      strings.TrimSpace(in.GetRemoteDataDir()),
+		BinarySource:       in.GetBinarySource(),
+		TransportMode:      in.GetTransportMode(),
+		AutoConnect:        in.GetAutoConnect(),
+		ForwardAgent:       in.GetForwardAgent(),
+		ExtraSshOptions:    slices.Clone(in.GetExtraSshOptions()),
+		NonInteractiveOnly: in.GetNonInteractiveOnly(),
 	}
 	if cfg.BinarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_UNSPECIFIED {
 		cfg.BinarySource = leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO
@@ -358,20 +361,24 @@ func NormalizeAndValidateConfig(in *leapmuxv1.SshHostConfig) (*leapmuxv1.SshHost
 	return cfg, canonical, nil
 }
 
+// connectionOnlyConfig returns a cloned SshHostConfig with metadata-only
+// fields (DisplayName and AutoConnect) cleared so ConnectionFieldsChanged
+// and ParkedTestConfigHash share one canonical definition.
+func connectionOnlyConfig(cfg *leapmuxv1.SshHostConfig) *leapmuxv1.SshHostConfig {
+	if cfg == nil {
+		return &leapmuxv1.SshHostConfig{}
+	}
+	cp := proto.CloneOf(cfg)
+	cp.DisplayName = ""
+	cp.AutoConnect = false
+	return cp
+}
+
 // ConnectionFieldsChanged reports whether any field that affects an active SSH
 // connection or remote Worker bootstrap differs between prev and next
 // (ignoring display-only metadata such as DisplayName and AutoConnect).
 func ConnectionFieldsChanged(prev, next *leapmuxv1.SshHostConfig) bool {
-	return prev.GetTarget() != next.GetTarget() ||
-		prev.GetUser() != next.GetUser() ||
-		prev.GetPort() != next.GetPort() ||
-		prev.GetIdentityFile() != next.GetIdentityFile() ||
-		prev.GetProxyJump() != next.GetProxyJump() ||
-		prev.GetRemoteDataDir() != next.GetRemoteDataDir() ||
-		prev.GetForwardAgent() != next.GetForwardAgent() ||
-		!slices.Equal(prev.GetExtraSshOptions(), next.GetExtraSshOptions()) ||
-		prev.GetBinarySource() != next.GetBinarySource() ||
-		prev.GetTransportMode() != next.GetTransportMode()
+	return !proto.Equal(connectionOnlyConfig(prev), connectionOnlyConfig(next))
 }
 
 // ValidateTrustHostKey enforces that trust_host_key=true always supplies a

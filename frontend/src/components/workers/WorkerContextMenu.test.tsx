@@ -2,7 +2,15 @@
 import { create } from '@bufbuild/protobuf'
 import { render, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { SshHostConfigSchema, SshHostSchema, SshHostState, SshHostStatusSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import * as platformBridgeModule from '~/api/platformBridge'
+import {
+  SshErrorCode,
+  SshHostConfigSchema,
+  SshHostSchema,
+  SshHostStage,
+  SshHostState,
+  SshHostStatusSchema,
+} from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerContextMenu } from './WorkerContextMenu'
 
 const showInfoToast = vi.hoisted(() => vi.fn())
@@ -311,6 +319,114 @@ describe('WorkerContextMenu', () => {
       expect(screen.getByText(expectedLabel)).toBeInTheDocument()
       screen.getByText(expectedLabel).click()
       expect(onConnect).toHaveBeenCalledExactlyOnceWith(entry)
+    })
+
+    it('renders Sign in via SSH when auth is required and restricts Forget saved password to local desktop gateways', () => {
+      const authRequiredEntry = {
+        gatewayWorkerId: 'gw-local',
+        host: create(SshHostSchema, {
+          id: 'ssh-auth',
+          workerId: 'w-1',
+          config: create(SshHostConfigSchema, { target: 'prod-api', displayName: 'Prod API' }),
+          status: create(SshHostStatusSchema, {
+            state: SshHostState.ERROR,
+            errorCode: SshErrorCode.AUTH_REQUIRED,
+            stage: SshHostStage.AWAITING_AUTH,
+          }),
+        }),
+      }
+      const onConnect = vi.fn()
+      const onForgetPassword = vi.fn()
+      const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue({
+        mode: 'tauri-desktop-solo',
+        tunnels: true,
+        localWorker: false,
+        appControl: true,
+        windowControl: true,
+        systemPermissions: true,
+        localSolo: true,
+        sshInteractiveAuth: true,
+      })
+
+      try {
+        const localRender = render(() => (
+          <WorkerContextMenu
+            sshHost={authRequiredEntry}
+            isLocalGateway={true}
+            sshActions={{
+              onConnect,
+              onDisconnect: vi.fn(),
+              onEdit: vi.fn(),
+              onRemove: vi.fn(),
+              onForgetPassword,
+            }}
+          />
+        ))
+        screen.getByRole('button').click()
+
+        expect(screen.getByText('Sign in via SSH')).toBeInTheDocument()
+        expect(screen.queryByText('Reconnect SSH')).not.toBeInTheDocument()
+        const forgetBtn = screen.getByTestId('worker-menu-forget-ssh-password')
+        expect(forgetBtn).toHaveTextContent('Forget saved password')
+
+        screen.getByText('Sign in via SSH').click()
+        forgetBtn.click()
+        expect(onConnect).toHaveBeenCalledExactlyOnceWith(authRequiredEntry)
+        expect(onForgetPassword).toHaveBeenCalledExactlyOnceWith(authRequiredEntry)
+        localRender.unmount()
+
+        // Remote gateway keeps Reconnect SSH and hides Forget saved password even when sshInteractiveAuth is true.
+        const remoteRender = render(() => (
+          <WorkerContextMenu
+            sshHost={authRequiredEntry}
+            isLocalGateway={false}
+            sshActions={{
+              onConnect,
+              onDisconnect: vi.fn(),
+              onEdit: vi.fn(),
+              onRemove: vi.fn(),
+              onForgetPassword,
+            }}
+          />
+        ))
+        screen.getByRole('button').click()
+        expect(screen.getByText('Reconnect SSH')).toBeInTheDocument()
+        expect(screen.queryByText('Sign in via SSH')).not.toBeInTheDocument()
+        expect(screen.queryByTestId('worker-menu-forget-ssh-password')).not.toBeInTheDocument()
+        remoteRender.unmount()
+
+        // Non-interactive capability keeps Reconnect SSH and hides Forget saved password even on local gateway.
+        capsSpy.mockReturnValue({
+          mode: 'web',
+          tunnels: false,
+          localWorker: false,
+          appControl: false,
+          windowControl: false,
+          systemPermissions: false,
+          localSolo: false,
+          sshInteractiveAuth: false,
+        })
+        render(() => (
+          <WorkerContextMenu
+            sshHost={authRequiredEntry}
+            isLocalGateway={true}
+            sshActions={{
+              onConnect,
+              onDisconnect: vi.fn(),
+              onEdit: vi.fn(),
+              onRemove: vi.fn(),
+              onForgetPassword,
+            }}
+          />
+        ))
+        screen.getByRole('button').click()
+        expect(screen.getByText('Reconnect SSH')).toBeInTheDocument()
+        expect(screen.queryByText('Sign in via SSH')).not.toBeInTheDocument()
+        expect(screen.queryByTestId('worker-menu-forget-ssh-password')).not.toBeInTheDocument()
+      }
+      finally {
+        capsSpy.mockRestore()
+      }
     })
   })
 })

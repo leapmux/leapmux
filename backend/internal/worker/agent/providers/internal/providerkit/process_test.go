@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
-	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -92,6 +92,6 @@ func TestFinalizeStartupCauseKeepsTheProtocolErrorUnlessSelectionFailedWithoutAN
 	timeout := errors.New("test request timed out")
 	process.recordProcessExit(errors.New("cleanup terminated shell"))
 	assert.ErrorIs(t, process.FinalizeStartupCause(timeout), timeout)
-	process.recordProcessExit(fmt.Errorf("the shell did not find first or second: %w", launch.ErrNoCandidate))
-	assert.ErrorIs(t, process.FinalizeStartupCause(errors.New("broken pipe")), launch.ErrNoCandidate)
+	process.recordProcessExit(fmt.Errorf("the shell did not find first or second: %w", shellwrap.ErrNoCandidate))
+	assert.ErrorIs(t, process.FinalizeStartupCause(errors.New("broken pipe")), shellwrap.ErrNoCandidate)
 }

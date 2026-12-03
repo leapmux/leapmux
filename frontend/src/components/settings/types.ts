@@ -34,6 +34,7 @@ export const CUSTOM_EDITOR_IDS = [
   'syntaxTheme',
   'agentSkills',
   'desktopLocalWorker',
+  'desktopSshAuth',
 ] as const
 
 export type CustomEditorId = typeof CUSTOM_EDITOR_IDS[number]

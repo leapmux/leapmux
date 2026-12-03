@@ -540,52 +540,6 @@ describe('ChannelManager webSocket connection failure', () => {
   })
 })
 
-describe('ChannelManager observability hooks onStateChange', () => {
-  const h = new ChannelManagerTestHarness()
-  beforeEach(() => h.setup())
-  afterEach(() => h.teardown())
-
-  it('should fire after openChannel succeeds', async () => {
-    const cb = vi.fn()
-    h.mgr.onStateChange(cb)
-    await h.openTestChannel('w1')
-    expect(cb).toHaveBeenCalledOnce()
-  })
-
-  it('should fire after closeChannel', async () => {
-    const channelId = await h.openTestChannel('w1')
-    const cb = vi.fn()
-    h.mgr.onStateChange(cb)
-    await h.mgr.closeChannel(channelId)
-    expect(cb).toHaveBeenCalledOnce()
-  })
-
-  it('should fire on WebSocket close (all channels torn down)', async () => {
-    await h.openTestChannel('w1')
-    await h.openTestChannel('w2')
-    const cb = vi.fn()
-    h.mgr.onStateChange(cb)
-    h.mockWs.simulateClose()
-    expect(cb).toHaveBeenCalledOnce()
-  })
-
-  it('should fire on CLOSE sentinel', async () => {
-    const channelId = await h.openTestChannel('w1')
-    const cb = vi.fn()
-    h.mgr.onStateChange(cb)
-    h.mockWs.simulateMessage(encodeCloseMessage(channelId))
-    expect(cb).toHaveBeenCalledOnce()
-  })
-
-  it('should not fire after unsubscribe', async () => {
-    const cb = vi.fn()
-    const unsub = h.mgr.onStateChange(cb)
-    unsub()
-    await h.openTestChannel('w1')
-    expect(cb).not.toHaveBeenCalled()
-  })
-})
-
 describe('ChannelManager observability hooks hasOpenChannel', () => {
   const h = new ChannelManagerTestHarness()
   beforeEach(() => h.setup())

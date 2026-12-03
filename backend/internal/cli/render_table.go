@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 // maxCellRunes caps one table cell, so that a long title cannot push the
@@ -297,7 +299,7 @@ func derivedColumns(n node) []column {
 }
 
 func formatCellValue(v node, c column, wide bool) string {
-	value := SanitizeSingleLine(inlineValue(v))
+	value := termsanitize.SingleLine(inlineValue(v))
 	if value == "" {
 		value = "-"
 	}

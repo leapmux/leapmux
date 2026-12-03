@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/util/shellenv"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/util/procutil"
 )
@@ -36,7 +37,7 @@ func TestShellEnvReadsTheValuesThroughPowerShellLegacyArgumentPassing(t *testing
 	env := append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+home,
 		`LEAPMUX_PROBE_VALUE=say "hi" to C:\Program Files\`, "LEAPMUX_PROBE_PATH= relative/file ")
 
-	snapshot, result := ShellEnv(t.Context(), ShellEnvOptions{Shell: shell, Env: env, WorkingDir: home,
+	snapshot, result := ShellEnv(t.Context(), shellenv.Options{Shell: shell, Env: env, WorkingDir: home,
 		Variables:     []string{"LEAPMUX_PROBE_MODE", "LEAPMUX_PROBE_VALUE", "LEAPMUX_PROBE_UNSET"},
 		PathVariables: map[string]string{"LEAPMUX_PROBE_PATH": " "}})
 	require.Equal(t, ProbeYes, result)
@@ -108,7 +109,7 @@ func TestShellEnvReturnsWhileADescendantRetainsOutput(t *testing.T) {
 			started = true
 			go func() {
 				defer close(finished)
-				values, probe := ShellEnv(ctx, ShellEnvOptions{
+				values, probe := ShellEnv(ctx, shellenv.Options{
 					Shell: shell, Variables: []string{"LEAPMUX_SHELL_ENV_VALUE"},
 					Env: append(os.Environ(), "LEAPMUX_SHELL_ENV_EXECUTABLE="+executable,
 						"LEAPMUX_SHELL_ENV_READY="+listener.Addr().String(), "LEAPMUX_SHELL_ENV_VALUE=complete"),

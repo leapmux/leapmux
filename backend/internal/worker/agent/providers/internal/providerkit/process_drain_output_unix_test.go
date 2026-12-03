@@ -10,13 +10,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/util/envutil"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
-	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 )
 
 func TestWrappedProcessKeepsTheFinalLineWhileAnEarlierHandlerWaits(t *testing.T) {
-	prepared := prepareWrappedWriter(t, launch.ShellCommands("launch_test_wrapper"),
+	prepared := prepareWrappedWriter(t, shellwrap.ShellCommands("launch_test_wrapper"),
 		"launch_test_wrapper() { printf 'first line\\n'; IFS= read -r release; printf 'final line\\n'; return 0; }")
 	clock := testutil.NewQuartzMock(t)
 	started := clock.Trap().NewTimer(WrappedProcessDrainTimerTag)
@@ -63,7 +63,7 @@ func TestWrappedProcessKeepsTheFinalLineWhileAnEarlierHandlerWaits(t *testing.T)
 func TestWrappedProcessRejectsAnIncompleteLineOnForcedDrain(t *testing.T) {
 	t.Parallel()
 	writer := agenttest.NewInheritedWriter(t, "TestWrappedProcessWriter")
-	prepared := prepareWrappedWriter(t, launch.ShellCommands("launch_test_wrapper"),
+	prepared := prepareWrappedWriter(t, shellwrap.ShellCommands("launch_test_wrapper"),
 		writer.ShellCommand+" &\nIFS= read -r release\n"+
 			"launch_test_wrapper() { printf '%s' '{\"final\":true}'; return 37; }")
 	clock := testutil.NewQuartzMock(t)
@@ -96,7 +96,7 @@ func TestWrappedProcessRequiresAnExactCompleteReadinessRecord(t *testing.T) {
 		{"whitespace padding", "printf ' %s \\n' \"$LEAPMUX_PRIVATE_READY\"; exit 0"},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
-			prepared := prepareWrappedWriter(t, launch.ShellCommands("launch_test_missing"), tc.profile)
+			prepared := prepareWrappedWriter(t, shellwrap.ShellCommands("launch_test_missing"), tc.profile)
 			prepared.Cmd.Env = envutil.PinEnv(prepared.Cmd.Environ(), "LEAPMUX_PRIVATE_READY="+prepared.Delimiter)
 			process, pipes := startWrappedProcess(t, prepared, realClock, func() {})
 			process.DrainStderr(pipes.Stderr())

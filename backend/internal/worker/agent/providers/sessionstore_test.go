@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -55,9 +56,9 @@ func TestEveryRegisteredProviderTreatsAnAbsentStoreAsEmpty(t *testing.T) {
 				HomeDir:    home,
 				EnvEntries: []string{"HOME=" + home, "USERPROFILE=" + home},
 			}
-			denied := launch.Custom(func(context.Context, string, bool) (launch.Spec, launch.Resolution) {
+			denied := launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
 				t.Errorf("%v attempted an uncontrolled native session launch", id)
-				return launch.Spec{}, launch.Missing
+				return shellwrap.Spec{}, launch.Missing
 			})
 			query.RuntimeLocator = &denied
 			var fixture *agenttest.SessionRuntimeFixture

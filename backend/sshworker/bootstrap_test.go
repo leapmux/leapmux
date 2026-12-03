@@ -144,13 +144,11 @@ func startTrustedSSHTestServer(t *testing.T, extraEnv map[string]string) (*sshte
 	runner := &Runner{
 		SSHConfigPath:  cfgPath,
 		KnownHostsPath: khPath,
-		ControlDir:     filepath.Join(dir, "ctl"),
 	}
 	cfg := &leapmuxv1.SshHostConfig{Target: "bootbox"}
 	probe, err := ProbeHostKey(context.Background(), runner, cfg)
 	require.NoError(t, err)
 	require.NoError(t, TrustHostKey(context.Background(), runner, cfg, probe.Fingerprint))
-	t.Cleanup(func() { runner.CloseMaster(context.Background(), cfg) })
 	return srv, runner, cfg
 }
 
@@ -269,15 +267,32 @@ func TestBinaryProviderHTTPSOnly(t *testing.T) {
 	})
 }
 
+func openProbedSession(
+	t *testing.T,
+	ctx context.Context,
+	runner *Runner,
+	cfg *leapmuxv1.SshHostConfig,
+	cacheVer, fallbackCacheVer string,
+) (*SingleSession, *RemoteProbe) {
+	t.Helper()
+	sess, err := OpenSingleSession(ctx, runner, cfg, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sess.CloseGraceful(DefaultPersistentCloseTimeout) })
+	detach := sess.AttachContext(ctx)
+	probe, err := sess.Probe(ctx, cacheVer, fallbackCacheVer)
+	detach()
+	require.NoError(t, err)
+	return sess, probe
+}
+
 func TestBootstrapWaterfall(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("exercises override preemption, cache reuse, EXISTING matching, and UPLOAD modes", func(t *testing.T) {
 		srv, runner, cfg := startTrustedSSHTestServer(t, nil)
 
-		// Initial probe on clean remote home.
-		probe, err := ProbeRemote(ctx, runner, cfg, "1.2.3", "1.2.3")
-		require.NoError(t, err)
+		// Initial probe on clean remote home over SingleSession.
+		sess, probe := openProbedSession(t, ctx, runner, cfg, "1.2.3", "1.2.3")
 		assert.Equal(t, runtime.GOOS, probe.OS)
 		assert.Equal(t, runtime.GOARCH, probe.Arch)
 		assert.True(t, probe.HomeWritable)
@@ -288,7 +303,7 @@ func TestBootstrapWaterfall(t *testing.T) {
 		cfgExisting := &leapmuxv1.SshHostConfig{Target: "bootbox", BinarySource: leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_EXISTING}
 		probeNoPath := *probe
 		probeNoPath.ExistingBinaryPath = ""
-		_, err = EnsureRemoteBinary(ctx, runner, cfgExisting, &probeNoPath, BootstrapOptions{ExpectedVersion: "1.2.3"}, nil)
+		_, err := ensureRemoteBinaryOnSession(ctx, sess, cfgExisting, &probeNoPath, BootstrapOptions{ExpectedVersion: "1.2.3"}, nil)
 		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE, ErrorCodeOf(err))
 
 		// LocalBinaryPath upload (gzip path).
@@ -297,7 +312,7 @@ func TestBootstrapWaterfall(t *testing.T) {
 		require.NoError(t, os.WriteFile(localBin, localBinBytes, 0o600))
 
 		var stages []leapmuxv1.SshHostStage
-		uploadedPath, err := EnsureRemoteBinary(ctx, runner, cfg, &probeNoPath, BootstrapOptions{
+		uploadedPath, err := ensureRemoteBinaryOnSession(ctx, sess, cfg, &probeNoPath, BootstrapOptions{
 			LocalBinaryPath: localBin,
 			ExpectedVersion: "1.2.3",
 		}, func(stage leapmuxv1.SshHostStage, _ string, _ int32) {
@@ -314,10 +329,10 @@ func TestBootstrapWaterfall(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "leapmux", linkTarget)
 
-		// Raw upload path (HasGzip = false).
+		// Raw upload path (HasGzip = false) on the same SingleSession.
 		probeRaw := probeNoPath
 		probeRaw.HasGzip = false
-		rawPath, err := EnsureRemoteBinary(ctx, runner, cfg, &probeRaw, BootstrapOptions{
+		rawPath, err := ensureRemoteBinaryOnSession(ctx, sess, cfg, &probeRaw, BootstrapOptions{
 			LocalBinaryPath: localBin,
 			ExpectedVersion: "1.2.4",
 		}, nil)
@@ -327,10 +342,9 @@ func TestBootstrapWaterfall(t *testing.T) {
 		assert.Equal(t, localBinBytes, gotRaw)
 
 		// Re-probing finds cached 1.2.3 binary and reuses it without uploading.
-		probe2, err := ProbeRemote(ctx, runner, cfg, "1.2.3", "1.2.3")
-		require.NoError(t, err)
+		sess2, probe2 := openProbedSession(t, ctx, runner, cfg, "1.2.3", "1.2.3")
 		assert.Equal(t, uploadedPath, probe2.CachedBinaryPath)
-		reused, err := EnsureRemoteBinary(ctx, runner, cfg, probe2, BootstrapOptions{ExpectedVersion: "1.2.3"}, nil)
+		reused, err := ensureRemoteBinaryOnSession(ctx, sess2, cfg, probe2, BootstrapOptions{ExpectedVersion: "1.2.3"}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, uploadedPath, reused)
 
@@ -348,18 +362,18 @@ func TestBootstrapWaterfall(t *testing.T) {
 		probeWithExist.ExistingBinaryVersion = "0.9.0"
 
 		// Incompatible version on PATH is rejected by EXISTING and skipped by AUTO.
-		_, err = EnsureRemoteBinary(ctx, runner, cfgExisting, &probeWithExist, BootstrapOptions{ExpectedVersion: "9.9.9"}, nil)
+		_, err = ensureRemoteBinaryOnSession(ctx, sess2, cfgExisting, &probeWithExist, BootstrapOptions{ExpectedVersion: "9.9.9"}, nil)
 		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE, ErrorCodeOf(err))
 
 		// Compatible version on PATH succeeds under EXISTING even when data dir is noexec.
 		probeNoExecExist := probeWithExist
 		probeNoExecExist.HomeNoExec = true
-		gotExist, err := EnsureRemoteBinary(ctx, runner, cfgExisting, &probeNoExecExist, BootstrapOptions{ExpectedVersion: "0.9.0"}, nil)
+		gotExist, err := ensureRemoteBinaryOnSession(ctx, sess2, cfgExisting, &probeNoExecExist, BootstrapOptions{ExpectedVersion: "0.9.0"}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, existingPath, gotExist)
 
 		cfgUpload := &leapmuxv1.SshHostConfig{Target: "bootbox", BinarySource: leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_UPLOAD}
-		gotUpload, err := EnsureRemoteBinary(ctx, runner, cfgUpload, &probeWithExist, BootstrapOptions{
+		gotUpload, err := ensureRemoteBinaryOnSession(ctx, sess2, cfgUpload, &probeWithExist, BootstrapOptions{
 			LocalBinaryPath: localBin,
 			ExpectedVersion: "9.9.9",
 		}, nil)
@@ -373,8 +387,10 @@ func TestBootstrapWaterfall(t *testing.T) {
 			RemoteDataDir: `~/data\dir`,
 			BinarySource:  leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_UPLOAD,
 		}
-		probeBackslash := probeNoPath
-		bsPath, err := EnsureRemoteBinary(ctx, runner, cfgBackslash, &probeBackslash, BootstrapOptions{
+		sessBackslash, probeBackslash := openProbedSession(t, ctx, runner, cfgBackslash, "1.2.5", "1.2.5")
+		probeBackslash.CachedBinaryPath = ""
+		probeBackslash.ExistingBinaryPath = ""
+		bsPath, err := ensureRemoteBinaryOnSession(ctx, sessBackslash, cfgBackslash, probeBackslash, BootstrapOptions{
 			LocalBinaryPath: localBin,
 			ExpectedVersion: "1.2.5",
 		}, nil)
@@ -388,7 +404,7 @@ func TestBootstrapWaterfall(t *testing.T) {
 		overrideBytes := append(hostTargetBinaryBytes(t), []byte("override-payload-v2")...)
 		require.NoError(t, os.WriteFile(overrideBin, overrideBytes, 0o600))
 
-		overrideRemote, err := EnsureRemoteBinary(ctx, runner, cfg, probe2, BootstrapOptions{
+		overrideRemote, err := ensureRemoteBinaryOnSession(ctx, sess2, cfg, probe2, BootstrapOptions{
 			OverrideBinaryPath: overrideBin,
 			LocalBinaryPath:    localBin,
 			ExpectedVersion:    "1.2.3",
@@ -399,10 +415,23 @@ func TestBootstrapWaterfall(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, overrideBytes, gotOverride)
 
+		// A second override check reuses the already-uploaded override via CHECK_OVERRIDE.
+		var overrideStages []leapmuxv1.SshHostStage
+		overrideReused, err := ensureRemoteBinaryOnSession(ctx, sess2, cfg, probe2, BootstrapOptions{
+			OverrideBinaryPath: overrideBin,
+			LocalBinaryPath:    localBin,
+			ExpectedVersion:    "1.2.3",
+		}, func(stage leapmuxv1.SshHostStage, _ string, _ int32) {
+			overrideStages = append(overrideStages, stage)
+		})
+		require.NoError(t, err)
+		assert.Equal(t, overrideRemote, overrideReused)
+		assert.Empty(t, overrideStages, "cached override binary must be reused without re-uploading")
+
 		// Mismatched override binary fails fast before uploading.
 		wrongBin := filepath.Join(t.TempDir(), "wrong-arch")
 		require.NoError(t, os.WriteFile(wrongBin, []byte("not-an-exec"), 0o600))
-		_, err = EnsureRemoteBinary(ctx, runner, cfg, probe2, BootstrapOptions{
+		_, err = ensureRemoteBinaryOnSession(ctx, sess2, cfg, probe2, BootstrapOptions{
 			OverrideBinaryPath: wrongBin,
 			ExpectedVersion:    "1.2.3",
 		}, nil)
@@ -469,14 +498,13 @@ func TestBootstrapWaterfall(t *testing.T) {
 		localBin := filepath.Join(t.TempDir(), "local-distinct")
 		require.NoError(t, os.WriteFile(localBin, append(hostTargetBinaryBytes(t), []byte("LOCAL-MARKER")...), 0o600))
 
-		probe, err := ProbeRemote(ctx, runner, cfg, "2.0.0", "2.0.0")
-		require.NoError(t, err)
+		sess, probe := openProbedSession(t, ctx, runner, cfg, "2.0.0", "2.0.0")
 		probe.CachedBinaryPath = ""
 		probe.ExistingBinaryPath = ""
 
 		// 1. binary_source=DOWNLOAD skips LocalBinaryPath and downloads remotely.
 		cfgDownload := &leapmuxv1.SshHostConfig{Target: "bootbox", BinarySource: leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_DOWNLOAD}
-		dlPath, err := EnsureRemoteBinary(ctx, runner, cfgDownload, probe, BootstrapOptions{
+		dlPath, err := ensureRemoteBinaryOnSession(ctx, sess, cfgDownload, probe, BootstrapOptions{
 			LocalBinaryPath: localBin,
 			BinaryProvider:  provider,
 			ExpectedVersion: "2.0.0",
@@ -493,7 +521,7 @@ func TestBootstrapWaterfall(t *testing.T) {
 		crossProbe.Arch = crossArch
 		crossProbe.HasCurl = false
 		crossProbe.HasWget = false
-		crossPath, err := EnsureRemoteBinary(ctx, runner, cfg, &crossProbe, BootstrapOptions{
+		crossPath, err := ensureRemoteBinaryOnSession(ctx, sess, cfg, &crossProbe, BootstrapOptions{
 			LocalBinaryPath: localBin,
 			BinaryProvider:  provider,
 			ExpectedVersion: "2.1.0",
@@ -688,7 +716,7 @@ func TestBinaryProviderConcurrentColdCacheDownloadSingleFlights(t *testing.T) {
 	assert.Equal(t, int32(1), archiveHits.Load(), "concurrent cold-cache downloads for the same target must serialize and download once")
 }
 
-func TestEnsureRemoteBinaryFallsBackWithoutFetchingReleaseIndexTwice(t *testing.T) {
+func TestEnsureRemoteBinaryOnSessionFallsBackWithoutFetchingReleaseIndexTwice(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("OpenSSH shell helper test runs on Unix")
 	}
@@ -716,7 +744,7 @@ func TestEnsureRemoteBinaryFallsBackWithoutFetchingReleaseIndexTwice(t *testing.
 	srvURL = ts.URL
 
 	// Remote does NOT trust the self-signed test CA, so Step 4 remote curl fails
-	// and EnsureRemoteBinary falls back to Step 5 local download + SSH upload.
+	// and ensureRemoteBinaryOnSession falls back to Step 5 local download + SSH upload.
 	_, runner, cfg := startTrustedSSHTestServer(t, map[string]string{
 		"CURL_CA_BUNDLE": filepath.Join(t.TempDir(), "nonexistent-ca.pem"),
 	})
@@ -726,14 +754,13 @@ func TestEnsureRemoteBinaryFallsBackWithoutFetchingReleaseIndexTwice(t *testing.
 		CacheDir:    t.TempDir(),
 	}
 
-	probe, err := ProbeRemote(ctx, runner, cfg, "3.0.0", "3.0.0")
-	require.NoError(t, err)
+	sess, probe := openProbedSession(t, ctx, runner, cfg, "3.0.0", "3.0.0")
 	probe.CachedBinaryPath = ""
 	probe.ExistingBinaryPath = ""
 	probe.HasCurl = true
 	probe.HasTar = true
 
-	gotPath, err := EnsureRemoteBinary(ctx, runner, cfg, probe, BootstrapOptions{
+	gotPath, err := ensureRemoteBinaryOnSession(ctx, sess, cfg, probe, BootstrapOptions{
 		BinaryProvider:  provider,
 		ExpectedVersion: "3.0.0",
 	}, nil)
@@ -744,7 +771,7 @@ func TestEnsureRemoteBinaryFallsBackWithoutFetchingReleaseIndexTwice(t *testing.
 	assert.Equal(t, int32(1), indexHits.Load(), "fallback from Step 4 to Step 5 must not fetch <channel>.txt twice")
 }
 
-func TestProbeRemoteUsesExplicitFallbackCacheVerAndPromotesCrossPlatform(t *testing.T) {
+func TestSingleSessionProbeUsesExplicitFallbackCacheVerAndPromotesCrossPlatform(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX fake ssh script")
 	}
@@ -759,21 +786,25 @@ func TestProbeRemoteUsesExplicitFallbackCacheVerAndPromotesCrossPlatform(t *test
 	}
 	fallbackPath := "/remote/data/bin/9.8.7-dev-local/leapmux"
 	testutil.WriteExecutable(t, fakeSSH, fmt.Sprintf("#!/bin/sh\n"+
-		"cat > %s\n"+
-		"printf 'LMX_OS=%s\\nLMX_ARCH=%s\\nLMX_HOST=crossbox\\nLMX_HOME=/remote\\nLMX_DATA_DIR=/remote/data\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=\\nLMX_FALLBACK_CACHED=%s\\n'\n",
-		shellquote.POSIX.Arg(capturedScript), crossOS, crossArch, fallbackPath,
+		"if [ ! -f %s ]; then\n"+
+		"  while IFS= read -r line; do\n"+
+		"    printf '%%s\\n' \"$line\" >> %s\n"+
+		"    [ \"$line\" = \"}\" ] && break\n"+
+		"  done\n"+
+		"fi\n"+
+		"printf 'LMX_OS=%s\\nLMX_ARCH=%s\\nLMX_HOST=crossbox\\nLMX_HOME=/remote\\nLMX_DATA_DIR=/remote/data\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=\\nLMX_FALLBACK_CACHED=%s\\n__LEAPMUX_PROBE_END__\\n'\n",
+		shellquote.POSIX.Arg(capturedScript), shellquote.POSIX.Arg(capturedScript), crossOS, crossArch, fallbackPath,
 	))
 
-	runner := &Runner{SSHBinary: fakeSSH, ControlDir: t.TempDir()}
+	runner := &Runner{SSHBinary: fakeSSH}
 	cfg := &leapmuxv1.SshHostConfig{Target: "crossbox"}
 
-	probe, err := ProbeRemote(context.Background(), runner, cfg, "9.8.7-dev-abcdef012345", "9.8.7-dev-local")
-	require.NoError(t, err)
+	_, probe := openProbedSession(t, context.Background(), runner, cfg, "9.8.7-dev-abcdef012345", "9.8.7-dev-local")
 
 	rawScript, err := os.ReadFile(capturedScript)
 	require.NoError(t, err)
-	assert.Contains(t, string(rawScript), "FALLBACK_VER="+shellquote.POSIX.Arg("9.8.7-dev-local")+"\n", "ProbeRemote must pass caller fallbackCacheVer instead of hardcoding global version.Value")
-	assert.Equal(t, fallbackPath, probe.CachedBinaryPath, "ProbeRemote must promote FallbackCachedBinaryPath for cross-platform remote hosts")
+	assert.Contains(t, string(rawScript), "FALLBACK_VER="+shellquote.POSIX.Arg("9.8.7-dev-local")+"\n", "SingleSession.Probe must pass caller fallbackCacheVer instead of hardcoding global version.Value")
+	assert.Equal(t, fallbackPath, probe.CachedBinaryPath, "SingleSession.Probe must promote FallbackCachedBinaryPath for cross-platform remote hosts")
 
 	// Supervisor.Test must also report the promoted fallback cached binary path.
 	sup, err := NewSupervisor(SupervisorConfig{
@@ -784,7 +815,7 @@ func TestProbeRemoteUsesExplicitFallbackCacheVerAndPromotesCrossPlatform(t *test
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
 
-	res, err := sup.Test(context.Background(), cfg, false, "")
+	res, err := sup.Test(context.Background(), cfg, TestOptions{})
 	require.NoError(t, err)
 	assert.True(t, res.GetReachable())
 	assert.Equal(t, fallbackPath, res.GetExistingWorkerPath())

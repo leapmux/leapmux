@@ -15,6 +15,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/util/backoffutil"
+	"github.com/leapmux/leapmux/sshworker/mux"
 	"github.com/leapmux/leapmux/util/ctxutil"
 	"github.com/leapmux/leapmux/util/version"
 )
@@ -54,6 +55,7 @@ var ErrSupervisorDraining = errors.New("ssh supervisor is draining")
 type HostSpec struct {
 	ID          string
 	OwnerUserID string
+	HubScope    string
 	Config      *leapmuxv1.SshHostConfig
 	WorkerID    string
 
@@ -127,9 +129,18 @@ type SupervisorConfig struct {
 	// bridges before escalating to SIGKILL. Defaults to DefaultEphemeralStopTimeout.
 	EphemeralStopTimeout time.Duration
 
-	// RemoteCommandBuilder overrides how the remote `_ssh-bridge` shell command
-	// is formatted from the resolved remote binary path.
-	RemoteCommandBuilder func(remoteBinPath string) string
+	// GatewayWorkerID identifies the local gateway Worker running this
+	// Supervisor (used to bind Desktop interactive SSH sign-in grants).
+	GatewayWorkerID string
+
+	// HubScope identifies the canonical Hub URL scope for this Supervisor's
+	// SSH hosts (used for origin-locked credential and parked Test binding).
+	HubScope string
+
+	// AuthBroker wires Desktop interactive SSH authentication (Solo and
+	// Distributed local Worker). Nil on headless/remote Workers so they stay
+	// strictly non-interactive (BatchMode=yes).
+	AuthBroker InteractiveAuthBroker
 }
 
 // ConnectOptions controls one Connect or Reconnect call.
@@ -150,6 +161,14 @@ type ConnectOptions struct {
 	// Async schedules the connect attempt on the supervisor's background
 	// lifecycle context and returns immediately with CONNECTING state.
 	Async bool
+	// DesktopAuthGrantID carries an optional single-use local Desktop sign-in
+	// grant minted via BeginSshSignIn (CONNECT or ADOPT_TEST).
+	DesktopAuthGrantID string
+	// AllowSilentVaultReuse is an internal-only flag (never accepted from RPCs)
+	// set by unattended auto_connect and background reconnects to reuse
+	// already-unlocked session keys and consent-pinned OS keyring credentials
+	// without showing a UI modal.
+	AllowSilentVaultReuse bool
 }
 
 // ConnectResult is the snapshot returned by Connect and Reconnect.
@@ -160,13 +179,14 @@ type ConnectResult struct {
 }
 
 type connectAttempt struct {
-	done       chan struct{}
-	cancel     context.CancelFunc
-	opts       ConnectOptions // immutable after launch; RegistrationKey trimmed, WaitOnline holds effective waitOnline
-	async      bool
-	superseded bool
-	waiters    int
-	err        error
+	done            chan struct{}
+	cancel          context.CancelFunc
+	opts            ConnectOptions // immutable after launch; RegistrationKey trimmed, WaitOnline holds effective waitOnline
+	hasClaimedGrant bool           // true strictly when ConsumeGrant succeeded for this attempt
+	async           bool
+	superseded      bool
+	waiters         int
+	err             error
 }
 
 type managedHost struct {
@@ -179,6 +199,8 @@ type managedHost struct {
 	live              *liveBridge
 	loopCancel        context.CancelFunc
 	loopDone          chan struct{}
+	loopHandoff       *bool
+	awaitingReg       *awaitingRegSession
 
 	lastProgressNotify  time.Time
 	lastProgressPercent int32
@@ -199,22 +221,26 @@ func clearPendingSupersederLocked(h *managedHost) {
 // Supervisor manages SSH host probing, binary provisioning, Worker
 // registration, stdio bridge proxies, and automatic reconnection.
 type Supervisor struct {
-	runner                 *Runner
-	binaryProvider         *BinaryProvider
-	localBinaryPath        string
-	version                string
-	commit                 string
-	encryptionMode         string
-	dialPipe               func(ctx context.Context) (net.Conn, error)
-	endpoint               *hubtransport.Endpoint
-	callbacks              RegistrationCallbacks
-	persistWorkerID        func(ctx context.Context, ownerUserID, sshHostID, workerID string) error
-	onStatusChange         func(ownerUserID, sshHostID, workerID string, status *leapmuxv1.SshHostStatus, lastConnectedAtMs int64)
-	clock                  quartz.Clock
-	newReconnectBackoff    func() *backoffutil.Backoff
-	ephemeralStopTimeout   time.Duration
-	remoteCmdBuilder       func(remoteBinPath string) string
-	customRemoteCmdBuilder bool
+	runner                    *Runner
+	binaryProvider            *BinaryProvider
+	localBinaryPath           string
+	version                   string
+	commit                    string
+	encryptionMode            string
+	dialPipe                  func(ctx context.Context) (net.Conn, error)
+	endpoint                  *hubtransport.Endpoint
+	callbacks                 RegistrationCallbacks
+	persistWorkerID           func(ctx context.Context, ownerUserID, sshHostID, workerID string) error
+	onStatusChange            func(ownerUserID, sshHostID, workerID string, status *leapmuxv1.SshHostStatus, lastConnectedAtMs int64)
+	clock                     quartz.Clock
+	newReconnectBackoff       func() *backoffutil.Backoff
+	sendControlCmd            func(sess *mux.Session, cmd BridgeControlCommand) error
+	ephemeralStopTimeout      time.Duration
+	gatewayWorkerID           string
+	hubScope                  string
+	authBroker                InteractiveAuthBroker
+	parkedTests               *ParkedTestStore
+	unregisterParkedCanceller func()
 
 	baseCtx    context.Context
 	baseCancel context.CancelFunc
@@ -252,14 +278,9 @@ func NewSupervisor(cfg SupervisorConfig) (*Supervisor, error) {
 		ephemTimeout = DefaultEphemeralStopTimeout
 	}
 	provider := cfg.BinaryProvider
-	cmdBuilder := cfg.RemoteCommandBuilder
-	customCmdBuilder := cmdBuilder != nil
-	if cmdBuilder == nil {
-		cmdBuilder = remoteBridgeCommand
-	}
 
 	baseCtx, baseCancel := context.WithCancel(context.Background())
-	return &Supervisor{
+	sup := &Supervisor{
 		runner:          runner,
 		binaryProvider:  provider,
 		localBinaryPath: cfg.LocalBinaryPath,
@@ -275,14 +296,31 @@ func NewSupervisor(cfg SupervisorConfig) (*Supervisor, error) {
 		newReconnectBackoff: func() *backoffutil.Backoff {
 			return backoffutil.NewBackoff(DefaultReconnectInitialDelay, DefaultReconnectMaxDelay, defaultReconnectJitter)
 		},
-		ephemeralStopTimeout:   ephemTimeout,
-		remoteCmdBuilder:       cmdBuilder,
-		customRemoteCmdBuilder: customCmdBuilder,
-		baseCtx:                baseCtx,
-		baseCancel:             baseCancel,
-		drainCh:                make(chan struct{}),
-		hosts:                  make(map[string]*managedHost),
-	}, nil
+		sendControlCmd:       sendBridgeControlCmd,
+		ephemeralStopTimeout: ephemTimeout,
+		gatewayWorkerID:      cfg.GatewayWorkerID,
+		hubScope:             cfg.HubScope,
+		authBroker:           cfg.AuthBroker,
+		baseCtx:              baseCtx,
+		baseCancel:           baseCancel,
+		drainCh:              make(chan struct{}),
+		hosts:                make(map[string]*managedHost),
+	}
+	sup.parkedTests = NewParkedTestStore(clk, DefaultParkedTestTTL, sup.releaseUsedKeys)
+	if sup.authBroker != nil {
+		sup.unregisterParkedCanceller = sup.authBroker.RegisterParkedTestCanceller(sup.parkedTests.CancelByGrant, sup.parkedTests.CloseAllActive)
+	}
+	return sup, nil
+}
+
+// CancelParkedTestByConfigHash closes every parked Test session matching
+// (ownerUserID, hubScope, configHash), leaving unrelated hosts and freshly
+// parked sessions for other configs untouched.
+func (s *Supervisor) CancelParkedTestByConfigHash(ownerUserID, hubScope, configHash string) int {
+	if s == nil || s.parkedTests == nil {
+		return 0
+	}
+	return s.parkedTests.CancelByConfigHash(ownerUserID, cmp.Or(hubScope, s.hubScope), configHash)
 }
 
 // Status returns a cloned snapshot of the host's live SshHostStatus.
@@ -328,6 +366,8 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 		return ConnectResult{}, err
 	}
 	trimmedRegKey := strings.TrimSpace(opts.RegistrationKey)
+	trimmedGrantID := strings.TrimSpace(opts.DesktopAuthGrantID)
+	connectAllowedActions := []SignInAction{SignInActionConnect, SignInActionAdoptTest}
 	if opts.ResetStaleRegistration && trimmedRegKey == "" && s.callbacks == nil {
 		return ConnectResult{}, errors.New("ssh supervisor: reset_stale_registration requires a non-empty registration_key")
 	}
@@ -408,7 +448,7 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 			}
 		}
 
-		h := s.getOrCreateHostLocked(spec)
+		h := s.getOrCreateHostWithoutMutatingLocked(spec)
 
 		// If another caller reserved the superseder slot for this host, wait
 		// until it installs its replacement attempt or aborts so a superseded
@@ -467,10 +507,13 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 				continue
 			}
 
+			hasValidGrant := trimmedGrantID != "" && s.authBroker != nil &&
+				s.authBroker.HasValidGrant(trimmedGrantID, s.gatewayWorkerID, spec.ID, spec.Config, connectAllowedActions)
 			shouldSupersede := forcePending ||
 				(trimmedRegKey != "" && existing.opts.RegistrationKey == "") ||
 				(opts.ResetStaleRegistration && (!existing.opts.ResetStaleRegistration || (trimmedRegKey != "" && trimmedRegKey != existing.opts.RegistrationKey))) ||
-				(opts.TrustHostKey && (!existing.opts.TrustHostKey || opts.ExpectedHostKeyFingerprint != existing.opts.ExpectedHostKeyFingerprint))
+				(opts.TrustHostKey && (!existing.opts.TrustHostKey || opts.ExpectedHostKeyFingerprint != existing.opts.ExpectedHostKeyFingerprint)) ||
+				(hasValidGrant && !existing.hasClaimedGrant)
 			if shouldSupersede {
 				releaseSupersedeHandoffLocked()
 				if opts.ForceReconnect {
@@ -537,15 +580,74 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 			}
 		}
 
-		// Stop any prior reconnect loop or live bridge before starting this
-		// Connect, while reserving activeAttempt atomically so concurrent
-		// callers join us.
-		prevLoopCancel := h.loopCancel
-		prevLoopDone := h.loopDone
-		prevLive := h.live
-		h.loopCancel = nil
-		h.loopDone = nil
-		h.live = nil
+		// Decide whether an existing open bridge (h.live) or paused
+		// REGISTRATION_REQUIRED session (h.awaitingReg) can be handed off for
+		// in-band retry_register before updating h.spec.
+		var (
+			handoffLive     *liveBridge
+			handoffAwaiting *awaitingRegSession
+			prevLoopCancel  context.CancelFunc
+			prevLoopDone    chan struct{}
+			prevLive        *liveBridge
+			prevAwaiting    *awaitingRegSession
+		)
+		canHandoffLive := !opts.TrustHostKey &&
+			h.live != nil &&
+			!forcePending &&
+			opts.ResetStaleRegistration &&
+			(trimmedRegKey != "" || s.callbacks != nil) &&
+			!ConnectionFieldsChanged(h.spec.Config, spec.Config)
+		if canHandoffLive {
+			if h.loopHandoff != nil {
+				*h.loopHandoff = true
+			}
+			handoffLive = h.live
+			prevLoopCancel = h.loopCancel
+			prevLoopDone = h.loopDone
+			h.live = nil
+			h.loopCancel = nil
+			h.loopDone = nil
+			h.loopHandoff = nil
+		} else {
+			prevLoopCancel = h.loopCancel
+			prevLoopDone = h.loopDone
+			prevLive = h.live
+			h.loopCancel = nil
+			h.loopDone = nil
+			h.live = nil
+			h.loopHandoff = nil
+		}
+
+		canHandoffAwaiting := handoffLive == nil &&
+			!opts.TrustHostKey &&
+			h.awaitingReg != nil &&
+			!forcePending &&
+			trimmedRegKey != "" &&
+			h.awaitingReg.configHash == ParkedTestConfigHash(spec.Config)
+		if canHandoffAwaiting {
+			handoffAwaiting = h.awaitingReg
+			h.awaitingReg = nil
+			handoffAwaiting.stopTimer()
+		} else if h.awaitingReg != nil {
+			prevAwaiting = h.awaitingReg
+			h.awaitingReg = nil
+			prevAwaiting.stopTimer()
+		}
+
+		// Claim any Desktop interactive sign-in grant synchronously BEFORE
+		// returning initialSnap so async callers (and any subsequent
+		// CancelSignIn(grantID, closeParkedTest=true)) observe the grant as
+		// already consumed.
+		var claimedGrant *ClaimedGrant
+		if trimmedGrantID != "" && s.authBroker != nil {
+			if cg, ok := s.authBroker.ConsumeGrant(trimmedGrantID, s.gatewayWorkerID, spec.ID, spec.Config, connectAllowedActions); ok {
+				claimedGrant = cg
+			}
+		}
+
+		// Only update h.spec once this caller actually owns the new attempt.
+		updateHostSpecLocked(h, spec)
+
 		h.explicitDisconnect = false
 		h.workerDeleted = false
 		h.generation++
@@ -559,13 +661,15 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 		waitOnline := opts.WaitOnline || opts.Async
 		attemptOpts := opts
 		attemptOpts.RegistrationKey = trimmedRegKey
+		attemptOpts.DesktopAuthGrantID = trimmedGrantID
 		attemptOpts.WaitOnline = waitOnline
 
 		attempt := &connectAttempt{
-			done:   make(chan struct{}),
-			cancel: attemptCancel,
-			opts:   attemptOpts,
-			async:  opts.Async,
+			done:            make(chan struct{}),
+			cancel:          attemptCancel,
+			opts:            attemptOpts,
+			hasClaimedGrant: claimedGrant != nil,
+			async:           opts.Async,
 		}
 		if !opts.Async {
 			attempt.waiters = 1
@@ -603,8 +707,36 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 			if prevLoopDone != nil {
 				<-prevLoopDone
 			}
+			if prevAwaiting != nil {
+				prevAwaiting.close(s)
+			}
 
-			workerID, bridge, err := s.runConnectAttempt(attemptCtx, specCopy, gen, attemptOpts)
+			var (
+				workerID string
+				bridge   *liveBridge
+				awaiting *awaitingRegSession
+				err      error
+			)
+			switch {
+			case handoffLive != nil:
+				workerID, bridge, err = s.retryRegisterOnLiveBridge(attemptCtx, specCopy, gen, attemptOpts, handoffLive)
+				if errors.Is(err, errHandoffTransportDead) {
+					handoffLive.close(s.closeTimeoutFor(handoffLive.ephemeral))
+					workerID, bridge, awaiting, err = s.runConnectAttempt(attemptCtx, specCopy, gen, attemptOpts, claimedGrant)
+				} else if err != nil {
+					handoffLive.close(s.closeTimeoutFor(handoffLive.ephemeral))
+				}
+			case handoffAwaiting != nil:
+				workerID, bridge, err = s.retryRegisterOnAwaiting(attemptCtx, specCopy, gen, attemptOpts, handoffAwaiting)
+				if errors.Is(err, errHandoffTransportDead) {
+					handoffAwaiting.close(s)
+					workerID, bridge, awaiting, err = s.runConnectAttempt(attemptCtx, specCopy, gen, attemptOpts, claimedGrant)
+				} else if err != nil {
+					handoffAwaiting.close(s)
+				}
+			default:
+				workerID, bridge, awaiting, err = s.runConnectAttempt(attemptCtx, specCopy, gen, attemptOpts, claimedGrant)
+			}
 			attempt.err = err
 
 			s.mu.Lock()
@@ -612,9 +744,22 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 				h.activeAttempt = nil
 			}
 			if err != nil {
-				if bridge != nil {
+				var closeAwaiting *awaitingRegSession
+				if awaiting != nil {
+					if h.generation == gen && !h.explicitDisconnect && !s.shutdown && !s.draining {
+						s.installAwaitingRegLocked(h, awaiting)
+					} else {
+						closeAwaiting = awaiting
+					}
+				}
+				if bridge != nil || closeAwaiting != nil {
 					s.mu.Unlock()
-					bridge.close(s.closeTimeoutFor(bridge.ephemeral))
+					if bridge != nil {
+						bridge.close(s.closeTimeoutFor(bridge.ephemeral))
+					}
+					if closeAwaiting != nil {
+						closeAwaiting.close(s)
+					}
 					s.mu.Lock()
 				}
 				// Only write ERROR status if this generation is still current and
@@ -639,6 +784,9 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 				if bridge != nil {
 					bridge.close(s.closeTimeoutFor(bridge.ephemeral))
 				}
+				if awaiting != nil {
+					awaiting.close(s)
+				}
 				return
 			}
 
@@ -654,9 +802,11 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 			if bridge != nil {
 				loopCtx, loopCancel := ctxutil.WithLinkedCancel(context.WithoutCancel(ctx), s.baseCtx)
 				loopDone := make(chan struct{})
+				loopHandoff := new(bool)
 				h.live = bridge
 				h.loopCancel = loopCancel
 				h.loopDone = loopDone
+				h.loopHandoff = loopHandoff
 				s.wg.Add(1)
 				finalSpec := cloneHostSpec(h.spec)
 				s.mu.Unlock()
@@ -666,7 +816,7 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 					defer s.wg.Done()
 					defer loopCancel()
 					defer close(loopDone)
-					s.watchBridgeAndReconnect(loopCtx, h, finalSpec, gen, bridge)
+					s.watchBridgeAndReconnect(loopCtx, h, finalSpec, gen, bridge, loopHandoff)
 				}()
 				return
 			}
@@ -723,28 +873,45 @@ func (s *Supervisor) Reconnect(ctx context.Context, spec HostSpec, opts ConnectO
 	return s.Connect(ctx, spec, opts)
 }
 
+type stopHostMode int
+
+const (
+	stopHostDisconnect stopHostMode = iota
+	stopHostResetConfig
+	stopHostRemove
+)
+
 // Disconnect stops any active connect attempt, bridge, or reconnect loop for
 // sshHostID. When stopRemoteWorker is true, it also asks the remote host to
 // stop its detached Worker cleanly via `leapmux _ssh-bridge`.
 func (s *Supervisor) Disconnect(ctx context.Context, sshHostID string, stopRemoteWorker bool) error {
-	spec, hasSpec := s.stopHost(sshHostID, false)
+	spec, hasSpec := s.stopHost(sshHostID, stopHostDisconnect)
 	if stopRemoteWorker && hasSpec {
 		return s.StopRemoteWorker(ctx, spec)
 	}
 	return nil
 }
 
+// ResetHostConfig stops any active connect attempt, bridge, reconnect loop, or
+// paused registration session for sshHostID after its connection config
+// changes. Unlike Remove, it preserves the host entry in s.hosts so its
+// generation increases monotonically, clears the stale HostSpec and WorkerID,
+// resets status to DISCONNECTED, and notifies OnStatusChange.
+func (s *Supervisor) ResetHostConfig(_ context.Context, sshHostID string) {
+	s.stopHost(sshHostID, stopHostResetConfig)
+}
+
 // Remove disconnects any active session for sshHostID and deletes its runtime
 // entry from the supervisor.
 func (s *Supervisor) Remove(_ context.Context, sshHostID string) error {
-	s.stopHost(sshHostID, true)
+	s.stopHost(sshHostID, stopHostRemove)
 	return nil
 }
 
 // stopHost cancels active work for sshHostID, waits for teardown to complete,
-// resets status to DISCONNECTED (or removes the host map entry if removeEntry),
-// and returns the last known HostSpec.
-func (s *Supervisor) stopHost(sshHostID string, removeEntry bool) (HostSpec, bool) {
+// updates or removes the host map entry according to mode, and returns the
+// last known HostSpec.
+func (s *Supervisor) stopHost(sshHostID string, mode stopHostMode) (HostSpec, bool) {
 	s.mu.Lock()
 	h, ok := s.hosts[sshHostID]
 	if !ok {
@@ -758,21 +925,47 @@ func (s *Supervisor) stopHost(sshHostID string, removeEntry bool) (HostSpec, boo
 	loopCancel := h.loopCancel
 	loopDone := h.loopDone
 	live := h.live
+	awaiting := h.awaitingReg
 	h.loopCancel = nil
 	h.loopDone = nil
+	h.loopHandoff = nil
 	h.live = nil
+	h.awaitingReg = nil
+	if awaiting != nil {
+		awaiting.stopTimer()
+	}
 	spec := cloneHostSpec(h.spec)
+	notifyWorkerID := spec.WorkerID
+	lastMs := h.lastConnectedAtMs
 	var notifySt *leapmuxv1.SshHostStatus
-	if removeEntry {
+	switch mode {
+	case stopHostRemove:
 		delete(s.hosts, sshHostID)
-	} else {
+	case stopHostResetConfig:
+		h.spec = HostSpec{
+			ID:          h.spec.ID,
+			OwnerUserID: h.spec.OwnerUserID,
+			HubScope:    h.spec.HubScope,
+		}
+		h.lastConnectedAtMs = 0
+		h.workerDeleted = false
+		h.lastProgressNotify = time.Time{}
+		h.lastProgressPercent = 0
+		h.lastProgressStage = leapmuxv1.SshHostStage_SSH_HOST_STAGE_UNSPECIFIED
+		h.status = &leapmuxv1.SshHostStatus{
+			State:      leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED,
+			Generation: h.generation,
+		}
+		notifySt = snapshotStatusLocked(h)
+		notifyWorkerID = ""
+		lastMs = 0
+	case stopHostDisconnect:
 		h.status = &leapmuxv1.SshHostStatus{
 			State:      leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED,
 			Generation: h.generation,
 		}
 		notifySt = snapshotStatusLocked(h)
 	}
-	lastMs := h.lastConnectedAtMs
 	s.mu.Unlock()
 
 	if attempt != nil {
@@ -784,6 +977,9 @@ func (s *Supervisor) stopHost(sshHostID string, removeEntry bool) (HostSpec, boo
 	if live != nil {
 		live.close(s.closeTimeoutFor(live.ephemeral))
 	}
+	if awaiting != nil {
+		awaiting.close(s)
+	}
 	if attempt != nil {
 		<-attempt.done
 	}
@@ -791,8 +987,8 @@ func (s *Supervisor) stopHost(sshHostID string, removeEntry bool) (HostSpec, boo
 		<-loopDone
 	}
 
-	if !removeEntry {
-		s.notifyStatus(spec.OwnerUserID, spec.ID, spec.WorkerID, notifySt, lastMs)
+	if mode != stopHostRemove {
+		s.notifyStatus(spec.OwnerUserID, spec.ID, notifyWorkerID, notifySt, lastMs)
 	}
 	return spec, true
 }
@@ -807,15 +1003,17 @@ func (s *Supervisor) BeginDrain() {
 	s.drainOnce.Do(func() { close(s.drainCh) })
 }
 
-// Shutdown drains and closes all active SSH bridges, waits for ephemeral hosts
-// to clean up under a fresh detached timeout, closes ControlMaster sockets
-// best-effort, and waits for every supervisor goroutine to exit.
-// If ctx carries a deadline, each close and wait is capped by the remaining
-// budget so callers with a shutdown deadline cannot stall past it.
+// Shutdown drains and closes all active SSH bridges, paused registration
+// sessions, and parked Test sessions, waits for ephemeral hosts to clean up
+// under a fresh detached timeout, and waits for every supervisor goroutine to
+// exit. If ctx carries a deadline and expires before supervisor goroutines
+// finish draining, Shutdown returns ctx.Err().
 func (s *Supervisor) Shutdown(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	_, hasDeadline := ctx.Deadline()
+	alreadyCanceledNoDeadline := !hasDeadline && ctx.Err() != nil
 	s.BeginDrain()
 
 	s.mu.Lock()
@@ -825,22 +1023,33 @@ func (s *Supervisor) Shutdown(ctx context.Context) error {
 		attempt    *connectAttempt
 		loopCancel context.CancelFunc
 		live       *liveBridge
+		awaiting   *awaitingRegSession
 	}
 	handles := make([]hostHandle, 0, len(s.hosts))
 	for _, h := range s.hosts {
 		h.explicitDisconnect = true
 		h.generation++
 		clearPendingSupersederLocked(h)
+		if h.awaitingReg != nil {
+			h.awaitingReg.stopTimer()
+		}
 		handles = append(handles, hostHandle{
 			spec:       cloneHostSpec(h.spec),
 			attempt:    h.activeAttempt,
 			loopCancel: h.loopCancel,
 			live:       h.live,
+			awaiting:   h.awaitingReg,
 		})
 		h.loopCancel = nil
+		h.loopHandoff = nil
 		h.live = nil
+		h.awaitingReg = nil
 	}
 	s.mu.Unlock()
+
+	if s.unregisterParkedCanceller != nil {
+		s.unregisterParkedCanceller()
+	}
 
 	s.baseCancel()
 
@@ -860,6 +1069,14 @@ func (s *Supervisor) Shutdown(ctx context.Context) error {
 	}
 
 	var closeWG sync.WaitGroup
+	if s.parkedTests != nil {
+		timeout := capTimeout(DefaultPersistentCloseTimeout)
+		closeWG.Add(1)
+		go func() {
+			defer closeWG.Done()
+			s.parkedTests.CloseAllWithTimeout(timeout)
+		}()
+	}
 	for _, hh := range handles {
 		if hh.attempt != nil {
 			hh.attempt.cancel()
@@ -876,6 +1093,19 @@ func (s *Supervisor) Shutdown(ctx context.Context) error {
 				live.close(timeout)
 			}()
 		}
+		if hh.awaiting != nil {
+			ar := hh.awaiting
+			base := DefaultPersistentCloseTimeout
+			if ar.live != nil {
+				base = s.closeTimeoutFor(ar.live.ephemeral)
+			}
+			timeout := capTimeout(base)
+			closeWG.Add(1)
+			go func() {
+				defer closeWG.Done()
+				ar.closeWithTimeout(s, timeout)
+			}()
+		}
 	}
 	closeWG.Wait()
 
@@ -884,28 +1114,56 @@ func (s *Supervisor) Shutdown(ctx context.Context) error {
 		defer close(wgDone)
 		s.wg.Wait()
 	}()
+	// When ctx has no deadline and was already canceled on entry (for example
+	// during signal-driven teardown after the parent context closes), detach
+	// from ctx.Done() just like capTimeout does so ephemeral bridge cleanup and
+	// watcher goroutines finish without returning a spurious context.Canceled.
+	if alreadyCanceledNoDeadline {
+		<-wgDone
+		return nil
+	}
 	select {
 	case <-wgDone:
+		return nil
 	case <-ctx.Done():
+		return ctx.Err()
 	}
+}
 
-	// Close any ControlMaster sockets best-effort concurrently under a short detached timeout.
-	masterTimeout := capTimeout(3 * time.Second)
-	masterCtx, masterCancel := context.WithTimeout(context.Background(), masterTimeout)
-	defer masterCancel()
-	var masterWG sync.WaitGroup
-	for _, hh := range handles {
-		if hh.spec.Config != nil {
-			cfg := hh.spec.Config
-			masterWG.Add(1)
-			go func() {
-				defer masterWG.Done()
-				s.runner.CloseMaster(masterCtx, cfg)
-			}()
-		}
+// installAwaitingRegLocked attaches ar to h and starts its 30s expiry timer
+// goroutine tracked by s.wg. Expects s.mu held.
+func (s *Supervisor) installAwaitingRegLocked(h *managedHost, ar *awaitingRegSession) {
+	if h.awaitingReg != nil {
+		prev := h.awaitingReg
+		prev.stopTimer()
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			prev.close(s)
+		}()
 	}
-	masterWG.Wait()
-	return nil
+	ar.stopCh = make(chan struct{})
+	ar.timer = s.clock.NewTimer(defaultAwaitingRegTimeout, AwaitingRegTimerTag)
+	h.awaitingReg = ar
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		select {
+		case <-ar.timer.C:
+			s.mu.Lock()
+			if h.awaitingReg != ar {
+				s.mu.Unlock()
+				return
+			}
+			h.awaitingReg = nil
+			s.mu.Unlock()
+			ar.close(s)
+		case <-ar.stopCh:
+			ar.timer.Stop()
+		case <-s.baseCtx.Done():
+			ar.timer.Stop()
+		}
+	}()
 }
 
 func (s *Supervisor) cacheVersions() (cacheVer, fallbackVer string) {
@@ -921,7 +1179,7 @@ func (s *Supervisor) closeTimeoutFor(ephemeral bool) time.Duration {
 	return DefaultPersistentCloseTimeout
 }
 
-func (s *Supervisor) getOrCreateHostLocked(spec HostSpec) *managedHost {
+func (s *Supervisor) getOrCreateHostWithoutMutatingLocked(spec HostSpec) *managedHost {
 	h, ok := s.hosts[spec.ID]
 	if !ok {
 		h = &managedHost{
@@ -931,8 +1189,11 @@ func (s *Supervisor) getOrCreateHostLocked(spec HostSpec) *managedHost {
 			},
 		}
 		s.hosts[spec.ID] = h
-		return h
 	}
+	return h
+}
+
+func updateHostSpecLocked(h *managedHost, spec HostSpec) {
 	// Preserve previously learned WorkerID if the caller passed an empty one,
 	// otherwise take the latest spec.
 	prevWorkerID := h.spec.WorkerID
@@ -940,7 +1201,6 @@ func (s *Supervisor) getOrCreateHostLocked(spec HostSpec) *managedHost {
 	if h.spec.WorkerID == "" {
 		h.spec.WorkerID = prevWorkerID
 	}
-	return h
 }
 
 func (s *Supervisor) notifyStatus(ownerUserID, sshHostID, workerID string, status *leapmuxv1.SshHostStatus, lastConnectedAtMs int64) {

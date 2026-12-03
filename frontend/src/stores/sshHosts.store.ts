@@ -65,7 +65,10 @@ export function createSshHostsStore(lifecycle: Pick<SshKeyLifecycle, 'observeHos
       lifecycle.observeHostUpdate(gatewayWorkerId, entry.host)
   }
 
-  function upsertHost(gatewayWorkerId: string, incoming: SshHost): void {
+  function upsertHost(
+    gatewayWorkerId: string,
+    incoming: SshHost,
+  ): void {
     const currentList = hostsByGateway().get(gatewayWorkerId) ?? []
     const existingIndex = currentList.findIndex(entry => entry.host.id === incoming.id)
     const existing = existingIndex >= 0

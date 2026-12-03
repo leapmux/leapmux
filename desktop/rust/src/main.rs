@@ -12,6 +12,7 @@ pub(crate) mod leapmux {
         include!(concat!(env!("OUT_DIR"), "/leapmux.v1.rs"));
     }
     pub(crate) mod desktop {
+        #[allow(clippy::enum_variant_names)]
         pub(crate) mod v1 {
             include!(concat!(env!("OUT_DIR"), "/leapmux.desktop.v1.rs"));
         }
@@ -47,7 +48,9 @@ mod sidecar;
 
 mod login_item;
 mod quit_guard;
+mod session_lock;
 mod shutdown;
+mod ssh_auth;
 
 // macOS: intercept `terminate:` at `applicationShouldTerminate:` so the Dock,
 // Cmd+Q, an AppleScript quit and a logout take the cooperative shutdown like
@@ -82,6 +85,11 @@ use crate::file_save::{
 };
 use crate::frame::{get_sidecar_info_request, read_frame, write_frame};
 use crate::sidecar::bootstrap_sidecar;
+use crate::ssh_auth::{
+    begin_ssh_sign_in, cancel_ssh_sign_in, forget_ssh_host_credentials, get_ssh_auth_settings,
+    lock_ssh_credentials, open_ssh_config, respond_ssh_auth_prompt, ssh_auth_event_for_main_window,
+    update_ssh_auth_settings,
+};
 // The Windows-only connect/handshake surface (and its windows-only imports)
 // lives in `windows_impl`, behind a single module-level `#[cfg(windows)]` --
 // see `mod windows_impl` above -- so the next windows-only import lands there
@@ -211,14 +219,10 @@ impl RawInvokeRegistry {
 // targets do not trip `-D unused-imports`.
 #[cfg(target_os = "macos")]
 use std::process::Command;
-// `OsStr`, `Path`, and `Instant` are referenced unqualified only by the test
-// module below (plus the `Path`/`OsStr`/`Instant` save code, now in
-// `file_save`). `fs` is referenced unqualified only by the unix socket tests.
+// `OsStr` and `Instant` are used unqualified only by the test module below.
 // Gate them so the production binary stays warning-free on every platform.
-#[cfg(all(unix, test))]
-use std::fs;
 #[cfg(test)]
-use std::{ffi::OsStr, path::Path, time::Instant};
+use std::{ffi::OsStr, time::Instant};
 #[cfg(target_os = "macos")]
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu, HELP_SUBMENU_ID};
 use tauri::{
@@ -295,13 +299,13 @@ const CACHED_CONFIG_TIMEOUT: Duration = Duration::from_secs(5);
 // token this binary does not use must not fail its build. Relay frames use raw
 // acknowledged reads, so the older event vocabulary remains unused here.
 #[allow(dead_code)]
-mod contracts_generated {
+pub(crate) mod contracts_generated {
     include!("generated/contracts.rs");
 }
 pub(crate) use contracts_generated::{
     DEV_FRONTEND_URL, ENV_AGENT_HELPER, ENV_BINARY_HASH, ENV_DEV_ENDPOINT, ENV_DEV_FRONTEND,
-    IPC_HEADER_HEADERS, IPC_HEADER_METHOD, IPC_HEADER_PATH, IPC_HEADER_RELAY_ID,
-    IPC_HEADER_REQUEST_ID, MAX_FRAME_SIZE_BYTES,
+    ENV_SSH_ASKPASS_HELPER, IPC_HEADER_HEADERS, IPC_HEADER_METHOD, IPC_HEADER_PATH,
+    IPC_HEADER_RELAY_ID, IPC_HEADER_REQUEST_ID, MAX_FRAME_SIZE_BYTES,
 };
 
 /// The shell's own record of the dev sidecar it last bootstrapped, written for
@@ -351,6 +355,7 @@ struct PlatformCapabilities {
     window_control: bool,
     system_permissions: bool,
     local_solo: bool,
+    ssh_interactive_auth: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -467,10 +472,6 @@ struct TunnelConfigInput {
     expected_worker_keys_hex: String,
     expected_user_id: String,
     channel_epoch: String,
-    #[serde(skip)]
-    hub_cookie_header: String,
-    #[serde(skip)]
-    hub_cookie_origin: String,
 }
 
 // --- Sidecar process ---
@@ -539,7 +540,7 @@ struct SidecarProcess {
     next_id: AtomicU64,
 }
 
-struct SidecarSession {
+pub(crate) struct SidecarSession {
     sidecar: SidecarProcess,
     // Locks recover from poisoning rather than wedging shell state; see the
     // `recover` helper and PendingMap comment above, and
@@ -547,9 +548,9 @@ struct SidecarSession {
     state: Mutex<ShellState>,
 }
 
-struct DesktopShell {
+pub(crate) struct DesktopShell {
     app_handle: AppHandle,
-    session: SidecarSession,
+    pub(crate) session: SidecarSession,
     close_in_progress: AtomicBool,
     quit_guard: quit_guard::QuitGuard,
     webview_zoom: AtomicU64,
@@ -610,7 +611,7 @@ fn start_sidecar_writer_thread(
 }
 
 impl SidecarSession {
-    async fn send_request_async(
+    pub(crate) async fn send_request_async(
         &self,
         method: proto::request::Method,
     ) -> Result<proto::Response, String> {
@@ -701,6 +702,17 @@ impl SidecarSession {
             }
             _ => Err("unexpected response for reconcile_local_worker".to_string()),
         }
+    }
+
+    async fn create_tunnel(
+        &self,
+        config: TunnelConfigInput,
+    ) -> Result<CreateTunnelOutcome, String> {
+        let resp = check_response(
+            self.send_request_async(create_tunnel_request(config))
+                .await?,
+        )?;
+        create_tunnel_outcome(resp.result)
     }
 }
 
@@ -1152,6 +1164,15 @@ fn handle_sidecar_event(app_handle: &AppHandle, event: proto::Event) {
                 }
             }
         }
+        proto::event::Payload::SshAuthPrompt(_)
+        | proto::event::Payload::SshAuthPromptClosed(_)
+        | proto::event::Payload::SshAuthStateChanged(_) => {
+            if let Some((event_name, event_payload)) = ssh_auth_event_for_main_window(&payload) {
+                // Emit strictly to the main window so secondary windows such as
+                // NOTICE.html never receive SSH auth prompts or diagnostics.
+                let _ = app_handle.emit_to(MAIN_WINDOW_LABEL, event_name, event_payload);
+            }
+        }
     }
 }
 
@@ -1209,6 +1230,7 @@ fn capabilities_for(state: &ShellState) -> PlatformCapabilities {
             window_control: true,
             system_permissions: true,
             local_solo: true,
+            ssh_interactive_auth: state.shell_mode == ShellMode::Solo,
         },
         ShellMode::Distributed => PlatformCapabilities {
             mode: PlatformMode::TauriDesktopDistributed,
@@ -1218,6 +1240,7 @@ fn capabilities_for(state: &ShellState) -> PlatformCapabilities {
             window_control: true,
             system_permissions: true,
             local_solo: false,
+            ssh_interactive_auth: state.connected,
         },
     }
 }
@@ -2039,63 +2062,8 @@ fn create_tunnel_request(config: TunnelConfigInput) -> proto::request::Method {
             expected_worker_keys_hex: config.expected_worker_keys_hex,
             expected_user_id: config.expected_user_id,
             channel_epoch: config.channel_epoch,
-            hub_cookie_header: config.hub_cookie_header,
-            hub_cookie_origin: config.hub_cookie_origin,
         }),
     })
-}
-
-async fn distributed_tunnel_cookie_header(
-    shell: &DesktopShell,
-    window: &WebviewWindow,
-) -> Result<(String, String), String> {
-    let runtime = shell.runtime_state();
-    if runtime.shell_mode != ShellMode::Distributed {
-        return Ok((String::new(), String::new()));
-    }
-    if !runtime.connected {
-        return Err("the distributed desktop is not connected".to_string());
-    }
-    let hub_url = Url::parse(&runtime.hub_url).map_err(|err| format!("parse Hub URL: {err}"))?;
-    let page_url = window
-        .url()
-        .map_err(|err| format!("read webview URL: {err}"))?;
-    require_same_hub_origin(&page_url, &hub_url)?;
-    let hub_origin = hub_url.origin().ascii_serialization();
-    let window = window.clone();
-    let cookies = tokio::task::spawn_blocking(move || window.cookies_for_url(hub_url))
-        .await
-        .map_err(|err| format!("read Hub cookies task: {err}"))?
-        .map_err(|err| format!("read Hub cookies: {err}"))?;
-    let pairs = cookies
-        .into_iter()
-        .map(|cookie| (cookie.name().to_string(), cookie.value().to_string()))
-        .collect::<Vec<_>>();
-    let header = format_cookie_header(&pairs);
-    if header.is_empty() {
-        return Err("the authenticated Hub session cookie is missing".to_string());
-    }
-    Ok((header, hub_origin))
-}
-
-fn require_same_hub_origin(page_url: &Url, hub_url: &Url) -> Result<(), String> {
-    if page_url.origin() != hub_url.origin() {
-        return Err("the webview origin does not match the connected Hub".to_string());
-    }
-    Ok(())
-}
-
-fn format_cookie_header(cookies: &[(String, String)]) -> String {
-    cookies
-        .iter()
-        .filter(|(name, value)| {
-            !value.is_empty()
-                && (name == contracts_generated::SESSION_COOKIE_NAME
-                    || name == contracts_generated::SECURE_SESSION_COOKIE_NAME)
-        })
-        .map(|(name, value)| format!("{name}={value}"))
-        .collect::<Vec<_>>()
-        .join("; ")
 }
 
 fn delete_tunnel_request(
@@ -2121,19 +2089,9 @@ fn list_tunnels_request(expected_user_id: String) -> proto::request::Method {
 #[tauri::command]
 async fn create_tunnel(
     shell: State<'_, Arc<DesktopShell>>,
-    window: WebviewWindow,
     config: TunnelConfigInput,
 ) -> Result<CreateTunnelOutcome, String> {
-    let mut config = config;
-    let (cookie_header, cookie_origin) = distributed_tunnel_cookie_header(&shell, &window).await?;
-    config.hub_cookie_header = cookie_header;
-    config.hub_cookie_origin = cookie_origin;
-    let resp = check_response(
-        shell
-            .send_request_async(create_tunnel_request(config))
-            .await?,
-    )?;
-    create_tunnel_outcome(resp.result)
+    shell.session.create_tunnel(config).await
 }
 
 fn create_tunnel_outcome(
@@ -3467,6 +3425,7 @@ fn main() {
             if let Err(err) = terminate_macos::install(shell.clone()) {
                 shell_log!("a quit cannot run the cooperative shutdown: {err}");
             }
+            session_lock::install(shell.clone());
             app.manage(shell);
 
             let save_registry = Arc::new(SaveStreamRegistry::new());
@@ -3539,6 +3498,14 @@ fn main() {
             set_desktop_behavior,
             start_browser_auth,
             cancel_browser_auth,
+            begin_ssh_sign_in,
+            cancel_ssh_sign_in,
+            respond_ssh_auth_prompt,
+            get_ssh_auth_settings,
+            update_ssh_auth_settings,
+            lock_ssh_credentials,
+            forget_ssh_host_credentials,
+            open_ssh_config,
             quit_app,
             begin_switch_mode,
             resolve_switch_mode_confirmation,
@@ -3618,8 +3585,11 @@ mod tests {
     };
     use std::future::Future;
     use std::io;
+    use std::path::Path;
     use std::sync::atomic::AtomicU64;
 
+    #[cfg(unix)]
+    use std::fs;
     #[cfg(unix)]
     use std::os::unix::net::UnixListener;
     // SystemTime backs the unix unique_test_socket_path helper; the windows twin
@@ -4045,7 +4015,7 @@ mod tests {
 
     #[test]
     fn tunnel_requests_preserve_trust_and_epoch_from_the_webview() {
-        let mut config: TunnelConfigInput = serde_json::from_value(json!({
+        let config: TunnelConfigInput = serde_json::from_value(json!({
             "workerId": "worker-a",
             "type": "port_forward",
             "targetAddr": "target",
@@ -4058,11 +4028,7 @@ mod tests {
             "hubCookieHeader": "attacker-controlled",
             "hubCookieOrigin": "https://attacker.example"
         }))
-        .expect("deserialize the webview configuration");
-        assert!(config.hub_cookie_header.is_empty());
-        assert!(config.hub_cookie_origin.is_empty());
-        config.hub_cookie_header = "leapmux-session=native".to_string();
-        config.hub_cookie_origin = "https://hub.example.com".to_string();
+        .expect("deserialize the webview configuration ignoring extra cookie fields");
 
         assert_eq!(
             create_tunnel_request(config),
@@ -4077,8 +4043,6 @@ mod tests {
                     expected_worker_keys_hex: "010203".into(),
                     expected_user_id: "user-a".into(),
                     channel_epoch: "epoch-a".into(),
-                    hub_cookie_header: "leapmux-session=native".into(),
-                    hub_cookie_origin: "https://hub.example.com".into(),
                 }),
             })
         );
@@ -4105,26 +4069,60 @@ mod tests {
     }
 
     #[test]
-    fn distributed_tunnel_credentials_require_the_connected_hub_origin() {
-        let hub = Url::parse("https://hub.example.com:8443/base").unwrap();
-        let same = Url::parse("https://hub.example.com:8443/workspace").unwrap();
-        let other_port = Url::parse("https://hub.example.com/workspace").unwrap();
-        let other_scheme = Url::parse("http://hub.example.com:8443/workspace").unwrap();
-        require_same_hub_origin(&same, &hub).unwrap();
-        assert!(require_same_hub_origin(&other_port, &hub).is_err());
-        assert!(require_same_hub_origin(&other_scheme, &hub).is_err());
-    }
+    fn create_tunnel_succeeds_in_distributed_mode_without_webview_cookies() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("current-thread runtime");
 
-    #[test]
-    fn distributed_tunnel_cookie_header_keeps_only_nonempty_cookies() {
-        assert_eq!(
-            format_cookie_header(&[
-                ("leapmux-session".into(), "token".into()),
-                ("empty".into(), String::new()),
-                ("preference".into(), "value".into()),
-            ]),
-            "leapmux-session=token"
-        );
+        runtime.block_on(async {
+            let (session, mut writer_rx) = distributed_sidecar_session(false, "");
+            let config = TunnelConfigInput {
+                worker_id: "worker-a".into(),
+                r#type: "port_forward".into(),
+                target_addr: "target".into(),
+                target_port: 3000,
+                bind_addr: "127.0.0.1".into(),
+                bind_port: 3001,
+                expected_worker_keys_hex: "010203".into(),
+                expected_user_id: "user-a".into(),
+                channel_epoch: "epoch-a".into(),
+            };
+            let fut = session.create_tunnel(config);
+            tokio::pin!(fut);
+
+            std::future::poll_fn(|cx| {
+                let _ = fut.as_mut().poll(cx);
+                std::task::Poll::Ready(())
+            })
+            .await;
+
+            let req = resolve_test_request(
+                &session,
+                &mut writer_rx,
+                proto::Response {
+                    id: 0,
+                    error: String::new(),
+                    result: Some(proto::response::Result::CreateTunnel(
+                        proto::CreateTunnelResponse {
+                            result: Some(
+                                proto::create_tunnel_response::Result::Info(tunnel_info()),
+                            ),
+                        },
+                    )),
+                },
+            );
+            assert!(matches!(
+                req.method,
+                Some(proto::request::Method::CreateTunnel(_))
+            ));
+
+            let outcome = fut
+                .await
+                .expect("distributed create_tunnel succeeds without webview cookies");
+            let val = serde_json::to_value(outcome).expect("serialize outcome");
+            assert_eq!(val["kind"], json!("created"));
+            assert_eq!(val["info"]["id"], json!("tunnel-a"));
+        });
     }
 
     fn tunnel_info() -> proto::TunnelInfo {
@@ -4694,11 +4692,11 @@ mod tests {
     // no transport field for the webview to read.
     #[test]
     fn capabilities_of_each_mode_carry_no_transport_field() {
-        for (shell_mode, connected, local_solo, local_worker) in [
-            (ShellMode::Launcher, false, true, false),
-            (ShellMode::Solo, true, true, false),
-            (ShellMode::Distributed, false, false, false),
-            (ShellMode::Distributed, true, false, true),
+        for (shell_mode, connected, local_solo, local_worker, ssh_interactive_auth) in [
+            (ShellMode::Launcher, false, true, false, false),
+            (ShellMode::Solo, true, true, false, true),
+            (ShellMode::Distributed, false, false, false, false),
+            (ShellMode::Distributed, true, false, true, true),
         ] {
             let state = ShellState {
                 shell_mode,
@@ -4728,6 +4726,11 @@ mod tests {
                 Some(&serde_json::Value::Bool(local_worker)),
                 "{shell_mode:?} connected={connected}: local_worker is true for connected distributed only"
             );
+            assert_eq!(
+                json.get("sshInteractiveAuth"),
+                Some(&serde_json::Value::Bool(ssh_interactive_auth)),
+                "{shell_mode:?} connected={connected}: sshInteractiveAuth must match mode and connection state"
+            );
         }
     }
 
@@ -4753,6 +4756,7 @@ mod tests {
         assert_eq!(val["localWorkerRunning"], json!(true));
         assert_eq!(val["localWorkerId"], json!("wrk-local-1"));
         assert_eq!(val["capabilities"]["localWorker"], json!(true));
+        assert_eq!(val["capabilities"]["sshInteractiveAuth"], json!(true));
     }
 
     #[test]
@@ -4875,7 +4879,7 @@ mod tests {
         }
     }
 
-    fn distributed_sidecar_session(
+    pub(crate) fn distributed_sidecar_session(
         local_worker_running: bool,
         local_worker_id: &str,
     ) -> (SidecarSession, mpsc::UnboundedReceiver<proto::Frame>) {
@@ -4897,6 +4901,23 @@ mod tests {
             }),
         };
         (session, writer_rx)
+    }
+
+    pub(crate) fn resolve_test_request(
+        session: &SidecarSession,
+        writer_rx: &mut mpsc::UnboundedReceiver<proto::Frame>,
+        mut response: proto::Response,
+    ) -> proto::Request {
+        let frame = writer_rx
+            .try_recv()
+            .expect("command must write a request frame before suspending");
+        let req = match frame.message {
+            Some(proto::frame::Message::Request(req)) => req,
+            other => panic!("expected request frame, got {other:?}"),
+        };
+        response.id = req.id;
+        resolve_sidecar_response(&session.sidecar.pending, response);
+        req
     }
 
     fn take_request_id(writer_rx: &mut mpsc::UnboundedReceiver<proto::Frame>) -> u64 {

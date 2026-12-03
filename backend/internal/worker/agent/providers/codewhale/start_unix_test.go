@@ -19,10 +19,10 @@ import (
 
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
-	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 )
 
 // startHome makes a home whose Codewhale state the test owns, so a start never
@@ -168,11 +168,11 @@ func TestRuntimeDoesNotRetryExhaustionAfterABindWarning(t *testing.T) {
 	t.Setenv("PATH", dir)
 	opts := agent.Options{AgentID: "cw-bind-warning", Shell: shell, WorkingDir: dir, StartupTimeout: 30 * time.Second}
 	started, err := launchRuntime(t.Context(), agent.NewProviderServices(&agenttest.ControlSink{}), runtimeLaunch{
-		opts: opts, spec: launch.ShellCommands("leapmux-codewhale-missing"), store: codewhaleStore{dir: dir},
+		opts: opts, spec: shellwrap.ShellCommands("leapmux-codewhale-missing"), store: codewhaleStore{dir: dir},
 		token: "test-token", clock: quartz.NewReal(),
 	})
 	require.Nil(t, started)
-	require.ErrorIs(t, err, launch.ErrNoCandidate)
+	require.ErrorIs(t, err, shellwrap.ErrNoCandidate)
 	assert.ErrorContains(t, err, "leapmux-codewhale-missing")
 	assert.ErrorContains(t, err, "Failed to bind during profile setup")
 	var exit *exec.ExitError

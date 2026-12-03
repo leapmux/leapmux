@@ -19,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/locallisten"
+	"github.com/leapmux/leapmux/util/termsanitize"
 	"github.com/leapmux/leapmux/util/version"
 )
 
@@ -46,27 +47,27 @@ func newVersionCommandWithOverride(override func() string) *cobra.Command {
 // is connected, or aligned cli/hub/worker lines when connected.
 func (r versionResult) RenderText(w io.Writer) error {
 	if r.Hub == nil && r.HubError == "" && r.Worker == nil && r.WorkerError == "" {
-		_, err := fmt.Fprintln(w, cli.SanitizeSingleLine(r.CLI.Formatted))
+		_, err := fmt.Fprintln(w, termsanitize.SingleLine(r.CLI.Formatted))
 		return err
 	}
-	if _, err := fmt.Fprintf(w, "cli:    %s\n", cli.SanitizeSingleLine(r.CLI.Formatted)); err != nil {
+	if _, err := fmt.Fprintf(w, "cli:    %s\n", termsanitize.SingleLine(r.CLI.Formatted)); err != nil {
 		return err
 	}
 	if r.Hub != nil {
-		if _, err := fmt.Fprintf(w, "hub:    %s\n", cli.SanitizeSingleLine(r.Hub.Formatted)); err != nil {
+		if _, err := fmt.Fprintf(w, "hub:    %s\n", termsanitize.SingleLine(r.Hub.Formatted)); err != nil {
 			return err
 		}
 	} else if r.HubError != "" {
-		if _, err := fmt.Fprintf(w, "hub:    error (%s)\n", cli.SanitizeSingleLine(r.HubError)); err != nil {
+		if _, err := fmt.Fprintf(w, "hub:    error (%s)\n", termsanitize.SingleLine(r.HubError)); err != nil {
 			return err
 		}
 	}
 	if r.Worker != nil {
-		if _, err := fmt.Fprintf(w, "worker: %s\n", cli.SanitizeSingleLine(r.Worker.Formatted)); err != nil {
+		if _, err := fmt.Fprintf(w, "worker: %s\n", termsanitize.SingleLine(r.Worker.Formatted)); err != nil {
 			return err
 		}
 	} else if r.WorkerError != "" {
-		if _, err := fmt.Fprintf(w, "worker: error (%s)\n", cli.SanitizeSingleLine(r.WorkerError)); err != nil {
+		if _, err := fmt.Fprintf(w, "worker: error (%s)\n", termsanitize.SingleLine(r.WorkerError)); err != nil {
 			return err
 		}
 	}

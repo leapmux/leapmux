@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/coder/quartz"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,7 +23,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
-	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 )
 
 // C-M5 end to end: a start finds the agent directory of a crashed worker,
@@ -84,11 +84,11 @@ func TestClineReportsTheSelectedCommandExitStatus(t *testing.T) {
 	testutil.WriteExecutable(t, filepath.Join(dir, candidate), "#!/bin/sh\nprintf 'selected command ran\\n' >&2\nexit 127\n")
 
 	started, err := startDaemonProcess(t.Context(), agent.Options{Shell: "/bin/sh", WorkingDir: dir, StartupTimeout: 30 * time.Second},
-		launch.ShellCommands(candidate), dir, quartz.NewReal())
+		shellwrap.ShellCommands(candidate), dir, quartz.NewReal())
 	require.Nil(t, started)
 	require.ErrorContains(t, err, "stderr: selected command ran")
 	require.ErrorIs(t, err, errDaemonExited)
-	require.NotErrorIs(t, err, launch.ErrNoCandidate)
+	require.NotErrorIs(t, err, shellwrap.ErrNoCandidate)
 	var native *exec.ExitError
 	require.ErrorAs(t, err, &native)
 	assert.Equal(t, 127, native.ExitCode())
@@ -99,7 +99,7 @@ func TestClineStartupExhaustionPeer(*testing.T) { agenttest.RunInheritedWriterPe
 func TestClinePreservesFinalLaunchFailureAfterCancellation(t *testing.T) {
 	t.Run("candidate exhaustion", func(t *testing.T) {
 		err := cancelClineWhileDraining(t, "leapmux_cline_provider", "")
-		require.ErrorIs(t, err, launch.ErrNoCandidate)
+		require.ErrorIs(t, err, shellwrap.ErrNoCandidate)
 		assert.ErrorContains(t, err, "(leapmux_cline_provider)")
 		assert.True(t, strings.HasSuffix(err.Error(), "stderr: provider absent diagnostic"), "%v", err)
 		var native *exec.ExitError
@@ -110,7 +110,7 @@ func TestClinePreservesFinalLaunchFailureAfterCancellation(t *testing.T) {
 		err := cancelClineWhileDraining(t, "leapmux_cline_provider",
 			"leapmux_cline_provider() { printf '\\nEADDRINUSE from selected provider\\n' >&2; return 37; }\n")
 		require.ErrorIs(t, err, context.Canceled)
-		assert.NotErrorIs(t, err, launch.ErrNoCandidate)
+		assert.NotErrorIs(t, err, shellwrap.ErrNoCandidate)
 		assert.ErrorContains(t, err, "EADDRINUSE from selected provider")
 		var native *exec.ExitError
 		require.ErrorAs(t, err, &native)
@@ -142,7 +142,7 @@ func cancelClineWhileDraining(t *testing.T, candidate, wrapper string) error {
 		opts := agent.Options{Shell: profile.Shell, WorkingDir: dir, StartupTimeout: 30 * time.Second}
 		_, err := retryDaemonPort(ctx, opts.AgentID, freePort, func(port int) (*daemonStart, error) {
 			attempts++
-			return startDaemonOnPort(ctx, opts, launch.ShellCommands(candidate), dir, port, clock)
+			return startDaemonOnPort(ctx, opts, shellwrap.ShellCommands(candidate), dir, port, clock)
 		})
 		outcome <- err
 	}()
@@ -183,7 +183,7 @@ func TestClineKeepsAnObservedBindFailureAfterItsDiscoveryDeadline(t *testing.T) 
 	opts := agent.Options{Shell: profile.Shell, WorkingDir: dir, StartupTimeout: timeout}
 	outcome := make(chan error, 1)
 	go func() {
-		_, err := startDaemonOnPort(deadline, opts, launch.ShellCommands("leapmux_cline_bind"), dir, port, clock)
+		_, err := startDaemonOnPort(deadline, opts, shellwrap.ShellCommands("leapmux_cline_bind"), dir, port, clock)
 		outcome <- err
 	}()
 	require.Equal(t, timeout, testutil.WaitForTimer(t, deadline, discovery))

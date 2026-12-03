@@ -20,6 +20,7 @@ import (
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/ctxutil"
 	"github.com/leapmux/leapmux/util/huburl"
@@ -92,6 +93,11 @@ type DesktopLocalWorkerManager struct {
 	newSnapshotClient func(proxy *HubProxy) (*http.Client, error)
 	onStatus          func(*desktoppb.LocalWorkerStatus)
 	onJoinWatcher     func()
+	// sshAuthBroker returns the broker that a new managed Worker receives, or
+	// nil. lockSshCredentials locks the sidecar's in-memory SSH credentials.
+	// Both are fixed at construction, and either can be nil.
+	sshAuthBroker      func() sshworker.InteractiveAuthBroker
+	lockSshCredentials func()
 
 	opMu   ctxutil.Mutex
 	emitMu ctxutil.Mutex
@@ -114,12 +120,17 @@ type DesktopLocalWorkerManager struct {
 }
 
 // NewDesktopLocalWorkerManager creates a manager ready for Distributed-mode
-// connections.
-func NewDesktopLocalWorkerManager(controlCLI string) *DesktopLocalWorkerManager {
+// connections. sshAuthBroker supplies the interactive SSH authentication broker
+// of each managed Worker it starts, and lockSshCredentials locks the
+// credentials when the active Worker stops. Either can be nil, for a manager
+// without interactive SSH authentication.
+func NewDesktopLocalWorkerManager(controlCLI string, sshAuthBroker func() sshworker.InteractiveAuthBroker, lockSshCredentials func()) *DesktopLocalWorkerManager {
 	epCtx, epCancel := context.WithCancel(context.Background())
 	return &DesktopLocalWorkerManager{
-		controlCLI: controlCLI,
-		workersDir: defaultDesktopWorkersDir,
+		controlCLI:         controlCLI,
+		sshAuthBroker:      sshAuthBroker,
+		lockSshCredentials: lockSshCredentials,
+		workersDir:         defaultDesktopWorkersDir,
 		startManaged: func(ctx context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error) {
 			return worker.StartManaged(ctx, cfg)
 		},
@@ -132,6 +143,19 @@ func NewDesktopLocalWorkerManager(controlCLI string) *DesktopLocalWorkerManager 
 		retiringEpochs: make(map[uint64]chan struct{}),
 		activeWatchers: make(map[*managedEntry]struct{}),
 		state:          desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED,
+	}
+}
+
+func (m *DesktopLocalWorkerManager) getSshAuthBroker() sshworker.InteractiveAuthBroker {
+	if m.sshAuthBroker == nil {
+		return nil
+	}
+	return m.sshAuthBroker()
+}
+
+func (m *DesktopLocalWorkerManager) invokeSshAuthLock() {
+	if m.lockSshCredentials != nil {
+		m.lockSshCredentials()
 	}
 }
 
@@ -324,6 +348,12 @@ func (m *DesktopLocalWorkerManager) resetEpoch(req resetEpochRequest) (uint64, e
 	if predecessor != nil {
 		<-predecessor
 	}
+
+	// Lock SSH credentials outside stateMu BEFORE clearing retiringEpochs /
+	// latestReset and closing done so replayed resets, chained resets, and
+	// successor acquireEpochOp waiters cannot unblock while unlocked vault
+	// credentials remain.
+	m.invokeSshAuthLock()
 
 	m.stateMu.Lock()
 	delete(m.retiringEpochs, oldEp.id)
@@ -710,6 +740,7 @@ func (m *DesktopLocalWorkerManager) runDisable(
 	m.stateMu.Unlock()
 
 	m.flushStatuses()
+	m.invokeSshAuthLock()
 	return status, nil
 }
 
@@ -917,10 +948,11 @@ func (m *DesktopLocalWorkerManager) buildManagedWorkerConfig(
 	rpcClient := connect.NewClient(connecthttp.NewTransport(snapshotClient, proxy.baseURL, connecthttp.WithReadMaxBytes(0)))
 	workerMgmtClient := leapmuxv1connect.NewWorkerManagementServiceClient(rpcClient)
 	return worker.ManagedConfig{
-		DataDir:     dataDir,
-		HubEndpoint: proxy.endpoint, // Cookie-free endpoint.
-		ControlCLI:  m.controlCLI,
-		SshEnabled:  true,
+		DataDir:       dataDir,
+		HubEndpoint:   proxy.endpoint, // Cookie-free endpoint.
+		ControlCLI:    m.controlCLI,
+		SshEnabled:    true,
+		SshAuthBroker: m.getSshAuthBroker(),
 		MintRegistrationKey: func(mintCtx context.Context) (string, error) {
 			callCtx, cancel := context.WithTimeout(mintCtx, localWorkerHubTimeout)
 			defer cancel()
@@ -991,8 +1023,10 @@ func (m *DesktopLocalWorkerManager) watchEntry(entry *managedEntry) {
 		}
 	}
 
+	var wasActive bool
 	m.stateMu.Lock()
 	if m.activeInstance == entry {
+		wasActive = true
 		m.activeInstance = nil
 		m.workerID = ""
 		if waitErr != nil && !entry.stopRequested.Load() && !entry.deregistered.Load() {
@@ -1008,6 +1042,10 @@ func (m *DesktopLocalWorkerManager) watchEntry(entry *managedEntry) {
 		m.enqueueStatusLocked(m.statusSnapshotLocked())
 	}
 	m.stateMu.Unlock()
+
+	if wasActive {
+		m.invokeSshAuthLock()
+	}
 
 	// Flush the final status BEFORE removing entry from activeWatchers and
 	// closing watcherDone so any subsequent SetLocalWorkerEnabled(true) joining

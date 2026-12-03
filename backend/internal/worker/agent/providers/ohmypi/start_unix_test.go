@@ -17,6 +17,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -33,8 +34,8 @@ func TestStopAfterProcessExitKeepsTheToolFailure(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	script := "printf '%s\\n' '{\"type\":\"agent_start\"}' " + shellquote.POSIX.Quote(frameBashStart) + "; exit 37"
-	prepared, err := launch.Wrap(ctx, launch.WrapSpec{Shell: "/bin/sh",
-		Launch: launch.Spec{Program: "/bin/sh", PrefixArgs: []string{"-c", script}},
+	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{Shell: "/bin/sh",
+		Launch: shellwrap.Spec{Program: "/bin/sh", PrefixArgs: []string{"-c", script}},
 	})
 	require.NoError(t, err)
 	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
@@ -453,7 +454,7 @@ func TestOmpStartupKeepsCandidateExhaustionAfterReadinessFails(t *testing.T) {
 	testutil.WaitForTimer(t, deadline, stop)
 	require.NoError(t, writer.CloseWrite())
 	err := agenttest.AwaitStartupOutcome(t, deadline, outcome)
-	require.ErrorIs(t, err, launch.ErrNoCandidate)
+	require.ErrorIs(t, err, shellwrap.ErrNoCandidate)
 	assert.ErrorContains(t, err, "(omp)")
 	assert.ErrorContains(t, err, "provider absent diagnostic")
 	var status *exec.ExitError

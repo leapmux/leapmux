@@ -6,7 +6,13 @@ import { create, toBinary } from '@bufbuild/protobuf'
 import { emit } from '@tauri-apps/api/event'
 import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED } from '~/generated/contracts/desktop'
+import {
+  TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED,
+  TAURI_EVENT_SIDECAR_LOG,
+  TAURI_EVENT_SSH_AUTH_PROMPT,
+  TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED,
+  TAURI_EVENT_SSH_AUTH_STATE_CHANGED,
+} from '~/generated/contracts/desktop'
 import {
   BrowserAuthKind,
   HeaderValuesSchema,
@@ -2001,6 +2007,7 @@ describe('getCapabilities', () => {
       windowControl: false,
       systemPermissions: false,
       localSolo: false,
+      sshInteractiveAuth: false,
     })
   })
 })
@@ -3250,5 +3257,305 @@ describe('desktop local worker', () => {
       stopStatus()
       disposeScope()
     }
+  })
+})
+
+describe('sidecar log listener resilience', () => {
+  beforeEach(() => {
+    (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {}
+    resetPlatformRuntimeState()
+    resetDesktopBridgeStateForTests()
+  })
+
+  afterEach(() => {
+    clearMocks()
+    resetPlatformRuntimeState()
+    resetDesktopBridgeStateForTests()
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+  })
+
+  it('resets listener state on listen failure and ignores unknown log levels', async () => {
+    let sidecarLogListenAttempts = 0
+    let failFirstListen = true
+
+    mockIPC((cmd, args) => {
+      if (cmd === 'get_runtime_state') {
+        return {
+          shellMode: 'solo',
+          connected: true,
+          hubUrl: '',
+          localWorkerRunning: false,
+          localWorkerId: '',
+          capabilities: {
+            mode: 'tauri-desktop-solo',
+            tunnels: true,
+            localWorker: false,
+            appControl: true,
+            windowControl: true,
+            systemPermissions: true,
+            localSolo: true,
+            sshInteractiveAuth: true,
+          },
+        }
+      }
+      if (cmd === 'plugin:event|listen') {
+        const record = args as { event?: string }
+        if (record.event === TAURI_EVENT_SIDECAR_LOG) {
+          sidecarLogListenAttempts++
+          if (failFirstListen) {
+            failFirstListen = false
+            throw new Error('event bridge unavailable')
+          }
+        }
+        return 1
+      }
+      return undefined
+    })
+
+    // First call triggers installSidecarLogListener which fails once.
+    await platformBridge.getRuntimeState()
+    await settle()
+    expect(sidecarLogListenAttempts).toBe(1)
+
+    // Second call (after resetting runtime state cache) must retry because
+    // the failed listen reset sidecarLogListening instead of leaving it stuck.
+    resetPlatformRuntimeState()
+    clearMocks()
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    mockIPC((cmd) => {
+      if (cmd === 'get_runtime_state') {
+        return {
+          shellMode: 'solo',
+          connected: true,
+          hubUrl: '',
+          localWorkerRunning: false,
+          localWorkerId: '',
+          capabilities: {
+            mode: 'tauri-desktop-solo',
+            tunnels: true,
+            localWorker: false,
+            appControl: true,
+            windowControl: true,
+            systemPermissions: true,
+            localSolo: true,
+            sshInteractiveAuth: true,
+          },
+        }
+      }
+      return undefined
+    }, { shouldMockEvents: true })
+
+    try {
+      await platformBridge.getRuntimeState()
+      // Verify the recovered listener actually receives valid sidecar logs.
+      await vi.waitFor(async () => {
+        await emit(TAURI_EVENT_SIDECAR_LOG, {
+          level: 'warn',
+          time: '2026-01-01T00:00:00Z',
+          message: 'recovered sidecar listener',
+        })
+        expect(warnSpy).toHaveBeenCalled()
+      })
+
+      // Emitting an unknown level must not throw TypeError inside the listener.
+      await expect(
+        emit(TAURI_EVENT_SIDECAR_LOG, {
+          level: 'bogus',
+          time: '2026-01-01T00:00:00Z',
+          message: 'unknown level should be ignored',
+        }),
+      ).resolves.toBeUndefined()
+    }
+    finally {
+      warnSpy.mockRestore()
+    }
+  })
+})
+
+describe('desktop interactive SSH authentication', () => {
+  beforeEach(() => {
+    (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {}
+    resetPlatformRuntimeState()
+    resetDesktopBridgeStateForTests()
+  })
+
+  afterEach(() => {
+    clearMocks()
+    resetPlatformRuntimeState()
+    resetDesktopBridgeStateForTests()
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+  })
+
+  it('forwards all eight SSH auth commands and parses all three SSH auth events', async () => {
+    const calls: Array<{ cmd: string, args: unknown }> = []
+    const sampleSettings = {
+      interactiveAuthEnabled: true,
+      idleTimeout: '4h' as const,
+      maxLifetime: '12h' as const,
+      lockOnSleepOrScreenLock: false,
+    }
+    const sampleDiagnostics = {
+      sshAvailable: true,
+      sshVersion: 'OpenSSH_9.9p1',
+      interactiveSupported: true,
+      agentSource: 'login_shell' as const,
+      agentDetail: '/tmp/agent.sock',
+      keyringAvailable: true,
+      keyringLabel: 'macOS Keychain',
+      keyringUnavailableReason: '',
+      unlockedKeyCount: 1,
+      sessionPasswordCount: 0,
+    }
+
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args })
+      if (cmd === 'begin_ssh_sign_in')
+        return { grantId: 'grant-1', expiresAtMs: 1700000030000 }
+      if (cmd === 'get_ssh_auth_settings' || cmd === 'update_ssh_auth_settings')
+        return { settings: sampleSettings, diagnostics: sampleDiagnostics }
+      if (cmd === 'lock_ssh_credentials' || cmd === 'forget_ssh_host_credentials')
+        return { ...sampleDiagnostics, unlockedKeyCount: 0 }
+      return undefined
+    }, { shouldMockEvents: true })
+
+    const grant = await platformBridge.beginSshSignIn({
+      gatewayWorkerId: 'gw-local',
+      hostId: 'host-1',
+      target: 'prod.example',
+      action: 'connect',
+      user: 'alice',
+      port: 2222,
+    })
+    expect(grant).toEqual({ grantId: 'grant-1', expiresAtMs: 1700000030000 })
+
+    await platformBridge.cancelSshSignIn('grant-1', true)
+    await platformBridge.respondSshAuthPrompt({
+      promptId: 'prompt-1',
+      cancelled: false,
+      secret: 'pw',
+      persistence: 'session',
+    })
+    const loaded = await platformBridge.getSshAuthSettings(true)
+    expect(loaded.settings).toEqual(sampleSettings)
+    const updated = await platformBridge.updateSshAuthSettings({
+      ...sampleSettings,
+      lockOnSleepOrScreenLock: true,
+    })
+    expect(updated.diagnostics.sshVersion).toBe('OpenSSH_9.9p1')
+    const locked = await platformBridge.lockSshCredentials()
+    expect(locked.unlockedKeyCount).toBe(0)
+    const forgotten = await platformBridge.forgetSshHostCredentials('host-1')
+    expect(forgotten.unlockedKeyCount).toBe(0)
+    await platformBridge.openSshConfig()
+
+    const invokeNames = calls.filter(c => !c.cmd.startsWith('plugin:event|')).map(c => c.cmd)
+    expect(invokeNames).toEqual([
+      'begin_ssh_sign_in',
+      'cancel_ssh_sign_in',
+      'respond_ssh_auth_prompt',
+      'get_ssh_auth_settings',
+      'update_ssh_auth_settings',
+      'lock_ssh_credentials',
+      'forget_ssh_host_credentials',
+      'open_ssh_config',
+    ])
+
+    const prompts: unknown[] = []
+    const closed: unknown[] = []
+    const states: unknown[] = []
+    const stopPrompt = await platformBridge.onSshAuthPrompt(evt => prompts.push(evt))
+    const stopClosed = await platformBridge.onSshAuthPromptClosed(evt => closed.push(evt))
+    const stopState = await platformBridge.onSshAuthStateChanged(diag => states.push(diag))
+
+    await emit(TAURI_EVENT_SSH_AUTH_PROMPT, {
+      promptId: 'p-1',
+      grantId: 'g-1',
+      hostLabel: 'Prod',
+      hopLabel: 'alice@prod',
+      kind: 'key_passphrase',
+      promptText: '/Users/alice/.ssh/id_ed25519',
+      remoteNotice: '',
+      keyPath: '/Users/alice/.ssh/id_ed25519',
+      keyFingerprint: 'SHA256:abc',
+      defaultPersistence: 'session',
+      allowSessionPersistence: true,
+      allowKeyringPersistence: true,
+      keyringLabel: 'macOS Keychain',
+      inlineError: '',
+    })
+    // Malformed prompt payload is dropped safely.
+    await emit(TAURI_EVENT_SSH_AUTH_PROMPT, { promptId: '', kind: 'unknown' })
+    await emit(TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED, { promptId: 'p-1', reason: 'completed' })
+    await emit(TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED, { promptId: 'p-2', reason: 'cancelled' })
+    await emit(TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED, { promptId: 'p-3', reason: 'expired' })
+    await emit(TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED, { promptId: 'p-4', reason: 'superseded' })
+    // Unknown, empty, or missing close reasons and empty promptIds are dropped safely.
+    await emit(TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED, { promptId: 'p-bad-1', reason: 'answered' })
+    await emit(TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED, { promptId: 'p-bad-2', reason: '' })
+    await emit(TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED, { promptId: 'p-bad-3' })
+    await emit(TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED, { promptId: '', reason: 'cancelled' })
+    await emit(TAURI_EVENT_SSH_AUTH_STATE_CHANGED, sampleDiagnostics)
+
+    await vi.waitFor(() => {
+      expect(prompts).toHaveLength(1)
+      expect(closed).toHaveLength(4)
+      expect(states).toHaveLength(1)
+    })
+    expect(closed).toEqual([
+      { promptId: 'p-1', reason: 'completed' },
+      { promptId: 'p-2', reason: 'cancelled' },
+      { promptId: 'p-3', reason: 'expired' },
+      { promptId: 'p-4', reason: 'superseded' },
+    ])
+    expect(states[0]).toEqual(sampleDiagnostics)
+
+    stopPrompt()
+    stopClosed()
+    stopState()
+  })
+
+  it('normalizes unknown SSH auth enum tokens and rejects invalid sign-in actions at the IPC boundary', async () => {
+    mockIPC((cmd) => {
+      if (cmd === 'get_ssh_auth_settings') {
+        return {
+          settings: {
+            interactiveAuthEnabled: true,
+            idleTimeout: 'bogus-timeout',
+            maxLifetime: 'bogus-lifetime',
+            lockOnSleepOrScreenLock: true,
+          },
+          diagnostics: {
+            sshAvailable: true,
+            sshVersion: 'OpenSSH_9.9p1',
+            interactiveSupported: true,
+            agentSource: 'bogus-source',
+            agentDetail: '',
+            keyringAvailable: false,
+            keyringLabel: '',
+            keyringUnavailableReason: '',
+            unlockedKeyCount: Number.NaN,
+            sessionPasswordCount: 2,
+          },
+        }
+      }
+      return undefined
+    })
+
+    const state = await platformBridge.getSshAuthSettings(false)
+    expect(state.settings).toEqual({
+      interactiveAuthEnabled: true,
+      idleTimeout: '4h',
+      maxLifetime: '12h',
+      lockOnSleepOrScreenLock: true,
+    })
+    expect(state.diagnostics.agentSource).toBe('none')
+    expect(state.diagnostics.unlockedKeyCount).toBe(0)
+    expect(state.diagnostics.sessionPasswordCount).toBe(2)
+
+    await expect(platformBridge.beginSshSignIn({
+      gatewayWorkerId: 'gw-local',
+      target: 'prod.example',
+      action: 'bogus' as never,
+    })).rejects.toThrow(/Invalid SSH sign-in action/)
   })
 })

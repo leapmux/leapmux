@@ -8,6 +8,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
@@ -26,7 +27,7 @@ func TestEveryRegisteredProviderResolvesALaunch(t *testing.T) {
 		for _, provider := range registry.Providers() {
 			reg, _ := registry.Registration(provider)
 			require.True(t, reg.Locator.Valid(), "provider %v needs a valid registered locator", provider)
-			reg.Locator = agenttest.AnsweringLocator(launch.Spec{Program: "/controlled/provider"}, launch.Found)
+			reg.Locator = agenttest.AnsweringLocator(shellwrap.Spec{Program: "/controlled/provider"}, launch.Found)
 			spec, err := providerkit.ResolveLaunch(context.Background(), agent.Options{}, reg)
 			require.NoError(t, err)
 			assert.Equal(t, "/controlled/provider", spec.Program)

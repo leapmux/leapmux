@@ -32,7 +32,7 @@ use crate::sidecar_ipc::{
 use crate::sidecar_ipc::{finalize_sidecar_streams, SidecarReader, SidecarWriter};
 use crate::{
     SidecarMetadata, DEV_SIDECAR_CONNECT_TIMEOUT, ENV_AGENT_HELPER, ENV_BINARY_HASH,
-    ENV_DEV_ENDPOINT, ENV_DEV_FRONTEND, SIDECAR_PROTOCOL_VERSION,
+    ENV_DEV_ENDPOINT, ENV_DEV_FRONTEND, ENV_SSH_ASKPASS_HELPER, SIDECAR_PROTOCOL_VERSION,
 };
 // `get_sidecar_info_request` / `check_response` / `sidecar_info_from_response`
 // back the unix `fetch_sidecar_info` handshake; the Windows twin lives in
@@ -63,9 +63,9 @@ pub(crate) fn bootstrap_sidecar(sidecar_path: &Path) -> Result<SidecarBootstrap,
     spawn_stdio_sidecar(sidecar_path)
 }
 
-// bootstrap_dev_sidecar tries to reuse a live dev sidecar at the well-known
-// endpoint (unix socket on Unix, named pipe on Windows) and falls back to
-// spawning a fresh one when the endpoint is stale, incompatible, or missing.
+// bootstrap_dev_sidecar reclaims the well-known dev endpoint (asking any live
+// peer to shut down, or falling back to a private endpoint when it cannot be
+// reclaimed) and spawns a fresh dev sidecar with LEAPMUX_HUB_DEV_FRONTEND set.
 #[cfg(any(unix, windows))]
 fn bootstrap_dev_sidecar(sidecar_path: &Path) -> Result<SidecarBootstrap, String> {
     #[cfg(unix)]
@@ -81,37 +81,12 @@ fn bootstrap_dev_sidecar(sidecar_path: &Path) -> Result<SidecarBootstrap, String
     // arbitrary-process-kill primitive `force_kill_sidecar` used to be. When we cannot
     // reclaim the endpoint we move to a private one instead, so a stale or foreign
     // holder is routed around rather than blocking the launch.
-    let mut endpoint = endpoint;
-    match try_connect_dev_sidecar(&endpoint) {
-        Ok(Some((reader, writer, info)))
-            if info.protocol_version == SIDECAR_PROTOCOL_VERSION
-                && info.binary_hash == binary_hash =>
-        {
-            // Do not reuse: a live process from before LEAPMUX_HUB_DEV_FRONTEND
-            // (or started without it) would keep TCP extras on the embedded SPA.
-            // Drop the streams and ask it to exit so the spawn below sets the env.
-            drop((reader, writer));
-            if !request_sidecar_shutdown(&endpoint) {
-                endpoint = private_endpoint;
-            }
-        }
-        // Ours, but a stale build or protocol. Ask it to go; if it ignores us, leave
-        // it holding the path.
-        Ok(Some(_)) => {
-            if !request_sidecar_shutdown(&endpoint) {
-                endpoint = private_endpoint;
-            }
-        }
-        // Nothing is listening: the endpoint is ours to take.
-        Ok(None) => {}
-        // Unreachable or answered by another user (see require_same_user_peer). Their
-        // socket is not ours to unlink -- /tmp is sticky -- so binding here would just
-        // fail. Take a private endpoint.
-        Err(err) => {
-            crate::shell_log!("cannot use dev sidecar endpoint {endpoint}: {err}");
-            endpoint = private_endpoint;
-        }
-    }
+    let endpoint = reclaim_dev_sidecar_endpoint(
+        endpoint,
+        private_endpoint,
+        try_connect_dev_sidecar,
+        request_sidecar_shutdown,
+    );
     cleanup_dev_sidecar_artifacts(&endpoint, &metadata_path);
 
     let child = dev_sidecar_command(sidecar_path, &endpoint, &binary_hash)
@@ -149,6 +124,41 @@ fn bootstrap_dev_sidecar(sidecar_path: &Path) -> Result<SidecarBootstrap, String
     }
 }
 
+#[cfg(any(unix, windows))]
+fn reclaim_dev_sidecar_endpoint<FProbe, FShutdown>(
+    endpoint: String,
+    private_endpoint: String,
+    probe: FProbe,
+    shutdown: FShutdown,
+) -> String
+where
+    FProbe: FnOnce(&str) -> Result<Option<DevSidecarConnection>, String>,
+    FShutdown: FnOnce(&str) -> bool,
+{
+    match probe(&endpoint) {
+        // Do not reuse any live dev sidecar (matching or stale): a prior process
+        // might lack LEAPMUX_HUB_DEV_FRONTEND or run an older build/protocol.
+        // Drop the probe streams before asking it to shut down so it does not
+        // hold the connection open while the shutdown request arrives.
+        Ok(Some((reader, writer, _))) => {
+            drop((reader, writer));
+            if !shutdown(&endpoint) {
+                return private_endpoint;
+            }
+        }
+        // Nothing is listening: the endpoint is ours to take.
+        Ok(None) => {}
+        // Unreachable or answered by another user (see require_same_user_peer). Their
+        // socket is not ours to unlink -- /tmp is sticky -- so binding here would just
+        // fail. Take a private endpoint.
+        Err(err) => {
+            crate::shell_log!("cannot use dev sidecar endpoint {endpoint}: {err}");
+            return private_endpoint;
+        }
+    }
+    endpoint
+}
+
 /// The command that starts the dev sidecar at `endpoint`.
 #[cfg(any(unix, windows))]
 fn dev_sidecar_command(sidecar_path: &Path, endpoint: &str, binary_hash: &str) -> Command {
@@ -156,8 +166,10 @@ fn dev_sidecar_command(sidecar_path: &Path, endpoint: &str, binary_hash: &str) -
     // The sidecar starts with no argument, which is exactly how an agent's CLI
     // starts the worker's executable as a provider helper. An inherited
     // LEAPMUX_AGENT_HELPER -- a shell of an Amp agent that launched this app --
-    // would turn the sidecar into that helper, so it never reaches the sidecar.
+    // or LEAPMUX_SSH_ASKPASS_HELPER would turn the sidecar into that helper, so
+    // it never reaches the sidecar.
     command.env_remove(ENV_AGENT_HELPER);
+    command.env_remove(ENV_SSH_ASKPASS_HELPER);
     // Same URL as tauri.conf.json build.devUrl and contracts.devFrontendUrl
     // (crate::DEV_FRONTEND_URL). Without it, TCP extra listen addresses serve
     // the embedded SPA from the sidecar binary instead of the Vite/Bun server.
@@ -179,8 +191,9 @@ fn stdio_sidecar_command(sidecar_path: &Path) -> Command {
     // not running. Debug spawn sets the env explicitly in dev_sidecar_command.
     command.env_remove(ENV_DEV_FRONTEND);
     // See dev_sidecar_command: an inherited helper variable would turn the
-    // sidecar into a provider helper.
+    // sidecar into a provider or SSH askpass helper.
     command.env_remove(ENV_AGENT_HELPER);
+    command.env_remove(ENV_SSH_ASKPASS_HELPER);
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -395,6 +408,88 @@ mod tests {
             &dev_sidecar_command(path, "endpoint", "hash"),
             ENV_AGENT_HELPER
         ));
+    }
+
+    #[test]
+    fn every_sidecar_spawn_removes_the_ssh_askpass_helper_variable() {
+        let path = Path::new("leapmux-desktop-sidecar");
+        assert!(removes_env(
+            &stdio_sidecar_command(path),
+            ENV_SSH_ASKPASS_HELPER
+        ));
+        #[cfg(any(unix, windows))]
+        assert!(removes_env(
+            &dev_sidecar_command(path, "endpoint", "hash"),
+            ENV_SSH_ASKPASS_HELPER
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reclaim_dev_sidecar_endpoint_drops_probe_stream_before_shutdown() {
+        use std::os::unix::net::UnixListener;
+        use std::sync::mpsc;
+
+        let sock_path = std::env::temp_dir().join(format!(
+            "lmx-reclaim-{}-{}.sock",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_file(&sock_path);
+        let listener = UnixListener::bind(&sock_path).expect("bind temp unix socket");
+        let endpoint = sock_path.to_string_lossy().into_owned();
+
+        let (eof_tx, eof_rx) = mpsc::sync_channel::<bool>(1);
+        let server = thread::spawn(move || {
+            let (mut conn, _) = listener.accept().expect("accept probe connection");
+            let req_frame = read_frame(&mut conn).expect("read GetSidecarInfo request");
+            let req_id = match req_frame.message {
+                Some(proto::frame::Message::Request(req)) => req.id,
+                other => panic!("expected request frame, got {other:?}"),
+            };
+            let resp = proto::Frame {
+                message: Some(proto::frame::Message::Response(proto::Response {
+                    id: req_id,
+                    error: String::new(),
+                    result: Some(proto::response::Result::SidecarInfo(proto::SidecarInfo {
+                        protocol_version: SIDECAR_PROTOCOL_VERSION.to_string(),
+                        binary_hash: "stale-binary-hash".to_string(),
+                        ..Default::default()
+                    })),
+                })),
+            };
+            write_frame(&mut conn, &resp).expect("write mismatched SidecarInfo");
+
+            // Wait briefly for the client to drop the probe stream before shutdown.
+            conn.set_read_timeout(Some(Duration::from_millis(300)))
+                .expect("set read timeout");
+            let mut buf = [0u8; 16];
+            let saw_eof = matches!(conn.read(&mut buf), Ok(0));
+            let _ = eof_tx.send(saw_eof);
+        });
+
+        let selected = reclaim_dev_sidecar_endpoint(
+            endpoint.clone(),
+            "/tmp/private-fallback.sock".to_string(),
+            try_connect_dev_sidecar,
+            |_ep| {
+                let saw_eof = eof_rx
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("server reported probe stream state");
+                assert!(
+                    saw_eof,
+                    "probe stream must see EOF before request_sidecar_shutdown runs"
+                );
+                true
+            },
+        );
+
+        server.join().expect("server thread finished");
+        let _ = fs::remove_file(&sock_path);
+        assert_eq!(selected, endpoint);
     }
 
     #[test]

@@ -21,6 +21,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/agentenv"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 // The creation commands -- `agent open`, `terminal open` and `file open` --
@@ -368,10 +369,10 @@ func (o openedTab) RenderText(w io.Writer) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "opened %s %s", o.Type, cli.ShortID(o.ID))
 	if o.Title != "" {
-		fmt.Fprintf(&b, " %q", cli.SanitizeSingleLine(o.Title))
+		fmt.Fprintf(&b, " %q", termsanitize.SingleLine(o.Title))
 	}
 	if o.Path != "" {
-		fmt.Fprintf(&b, " (%s)", cli.SanitizeSingleLine(o.Path))
+		fmt.Fprintf(&b, " (%s)", termsanitize.SingleLine(o.Path))
 	}
 	if o.WorkspaceID != "" {
 		fmt.Fprintf(&b, " in workspace %s", cli.ShortID(o.WorkspaceID))

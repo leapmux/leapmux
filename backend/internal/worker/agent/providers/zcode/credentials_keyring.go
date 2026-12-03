@@ -1,19 +1,19 @@
 package zcode
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"slices"
+	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf16"
+
+	"github.com/leapmux/leapmux/util/oskeyring"
 )
 
 const (
@@ -37,84 +37,14 @@ var errZCodeOSKeyNotFound = errors.New("the OS credential store holds no ZCode e
 // found is false when the entry is definitively absent.
 type zcodeOSKeyReader func(ctx context.Context, service, account string) (value string, found bool, err error)
 
-// zcodeOSKeyAccessState reports whether reading the OS credential store item
-// via the platform helper is expected to complete silently or prompt the user.
-type zcodeOSKeyAccessState uint8
-
-const (
-	// zcodeOSKeyAccessSilent means reading the item will not prompt the user
-	// (the platform has no per-app Keychain prompt, or the ACL already trusts
-	// /usr/bin/security).
-	zcodeOSKeyAccessSilent zcodeOSKeyAccessState = iota
-	// zcodeOSKeyAccessNotFound means the silent probe confirmed no Keychain item
-	// exists for (service, account), so spawning the OS helper is unnecessary.
-	zcodeOSKeyAccessNotFound
-	// zcodeOSKeyAccessMayPrompt means reading the item may show an interactive
-	// OS dialog (such as macOS Keychain authorization or unlock).
-	zcodeOSKeyAccessMayPrompt
-)
-
 // zcodeOSKeyAccessProbe silently inspects whether reading (service, account)
 // from the OS credential store may prompt the user.
-type zcodeOSKeyAccessProbe func(service, account string) zcodeOSKeyAccessState
+type zcodeOSKeyAccessProbe func(service, account string) oskeyring.AccessState
 
 // zcodeDefaultOSKeyProbe is the package-level seam for probeZCodeOSKeyAccess,
 // analogous to zcodeLocator, so Start tests can control the silent Keychain
 // probe without touching the host Keychain.
 var zcodeDefaultOSKeyProbe zcodeOSKeyAccessProbe = probeZCodeOSKeyAccess
-
-const (
-	// kSecKeychainPromptRequirePassphase matches Apple's SecACL.h constant
-	// (SecKeychainPromptSelector bit 0) requiring a password prompt even for a
-	// trusted application.
-	kSecKeychainPromptRequirePassphase uint16 = 0x0001
-	darwinSecurityBinaryPath                  = "/usr/bin/security"
-)
-
-// zcodeDarwinACLInfo holds the decoded fields of one macOS SecACLRef needed to
-// decide whether /usr/bin/security can decrypt the item without prompting.
-type zcodeDarwinACLInfo struct {
-	authorizations  []string
-	allowAllApps    bool
-	trustedAppPaths []string
-	promptSelector  uint16
-}
-
-func zcodeHasDarwinDecryptAuthorization(auths []string) bool {
-	return slices.Contains(auths, "ACLAuthorizationDecrypt") ||
-		slices.Contains(auths, "ACLAuthorizationAny")
-}
-
-// zcodeEvaluateDarwinKeychainACL returns zcodeOSKeyAccessSilent only when the
-// keychain is unlocked and at least one ACL authorizes decryption (or any
-// operation) without requiring a passphrase and trusts either all applications
-// or /usr/bin/security.
-func zcodeEvaluateDarwinKeychainACL(unlocked bool, acls []zcodeDarwinACLInfo) zcodeOSKeyAccessState {
-	if !unlocked {
-		return zcodeOSKeyAccessMayPrompt
-	}
-	for _, acl := range acls {
-		if !zcodeHasDarwinDecryptAuthorization(acl.authorizations) {
-			continue
-		}
-		if acl.promptSelector&kSecKeychainPromptRequirePassphase != 0 {
-			continue
-		}
-		if acl.allowAllApps || slices.Contains(acl.trustedAppPaths, darwinSecurityBinaryPath) {
-			return zcodeOSKeyAccessSilent
-		}
-	}
-	return zcodeOSKeyAccessMayPrompt
-}
-
-// zcodeParseDarwinTrustedAppPath decodes the NUL-terminated path returned by
-// SecTrustedApplicationCopyData.
-func zcodeParseDarwinTrustedAppPath(raw []byte) string {
-	if i := bytes.IndexByte(raw, 0); i >= 0 {
-		raw = raw[:i]
-	}
-	return string(raw)
-}
 
 // zcodeOSKeyringAccount returns the account identifier that ZCode stores its OS
 // encryption key under: the lowercase hex SHA-256 of the resolved credentials.json
@@ -150,6 +80,48 @@ func zcodeIsValidEncodedOSKey(value string) bool {
 	return len(value) == zcodeOSKeyEncodedLen && zcodeIsBase64URLChars(value)
 }
 
+func zcodeOSKeyringKey(service, account string) oskeyring.Key {
+	return oskeyring.Key{
+		Service:           service,
+		Account:           account,
+		LinuxAccountAttr:  "username",
+		WindowsTargetName: account + "." + service,
+	}
+}
+
+// probeZCodeOSKeyAccess silently checks whether reading (service, account) from
+// the OS credential store may prompt the user.
+func probeZCodeOSKeyAccess(service, account string) oskeyring.AccessState {
+	return oskeyring.ProbeAccess(zcodeOSKeyringKey(service, account))
+}
+
+// readZCodeOSKey reads ZCode's encryption key from the OS credential store via
+// oskeyring.
+func readZCodeOSKey(ctx context.Context, service, account string) (string, bool, error) {
+	raw, found, err := oskeyring.Get(ctx, zcodeOSKeyringKey(service, account))
+	defer clear(raw)
+	if err != nil {
+		if errors.Is(err, oskeyring.ErrUnsupported) {
+			return "", false, err
+		}
+		if runtime.GOOS == "linux" && errors.Is(err, exec.ErrNotFound) {
+			return "", false, errors.New("secret-tool is not installed; install libsecret-tools or configure ZCODE_CREDENTIAL_SECRET_FILE")
+		}
+		return "", false, fmt.Errorf("read OS keyring item for ZCode credentials: %w", err)
+	}
+	if !found || len(raw) == 0 {
+		return "", false, nil
+	}
+	if runtime.GOOS == "windows" {
+		return zcodeDecodeWindowsCredentialBlob(raw), true, nil
+	}
+	value := strings.TrimRight(string(raw), "\r\n")
+	if value == "" {
+		return "", false, nil
+	}
+	return value, true, nil
+}
+
 // zcodeDecodeWindowsCredentialBlob decodes a Windows Credential Manager blob
 // written by @napi-rs/keyring / keyring-rs. A ZCode key is always 43 ASCII
 // base64url bytes: UTF-8 blobs carry those 43 bytes directly, while UTF-16LE
@@ -158,17 +130,7 @@ func zcodeDecodeWindowsCredentialBlob(blob []byte) string {
 	if zcodeIsValidEncodedOSKey(string(blob)) {
 		return string(blob)
 	}
-	if len(blob) == 0 || len(blob)%2 != 0 {
-		return string(blob)
-	}
-	units := make([]uint16, len(blob)/2)
-	for i := range units {
-		units[i] = binary.LittleEndian.Uint16(blob[i*2 : i*2+2])
-	}
-	if len(units) > 0 && units[len(units)-1] == 0 {
-		units = units[:len(units)-1]
-	}
-	return string(utf16.Decode(units))
+	return oskeyring.DecodeWindowsCredentialBlob(blob)
 }
 
 type zcodeOSKeyCacheEntry struct {

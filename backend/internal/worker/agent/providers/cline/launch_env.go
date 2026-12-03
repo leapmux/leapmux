@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/shellenv"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
@@ -269,7 +270,7 @@ func isClineDateTime(value string) bool {
 // shell once; a probe that establishes nothing falls back to getenv and home.
 func settingsEnvironment(ctx context.Context, shell string, loginShell bool, getenv func(string) string, home string) (func(string) string, string) {
 	names := append([]string{homeEnvName()}, dataEnvKeys...)
-	snapshot, result := launch.ShellEnv(ctx, launch.ShellEnvOptions{Shell: shell, LoginShell: loginShell, Variables: names})
+	snapshot, result := launch.ShellEnv(ctx, shellenv.Options{Shell: shell, LoginShell: loginShell, Variables: names})
 	if result != launch.ProbeYes {
 		return getenv, home
 	}

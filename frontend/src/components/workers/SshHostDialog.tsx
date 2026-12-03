@@ -1,7 +1,7 @@
 import type { Component } from 'solid-js'
-import type { DiscoverSshConfigHostsResult, ManagedSshHost, SshHostConfigInput } from '~/api/sshHosts'
+import type { ManagedSshHost, SshHostConfigInput } from '~/api/sshHosts'
 import type { PillOptions } from '~/components/common/pillOptions'
-import type { SshConfigHost, SshHost, SshTestResult } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import type { SshConfigHost, SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { SshGatewayWorker } from '~/lib/sshGateways'
 import type { SshKeyLifecycleState } from '~/lib/sshKeyLifecycle'
@@ -9,17 +9,14 @@ import type { HubWorkerLookupOptions } from '~/lib/waitForHubWorkerOnline'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import CircleCheck from 'lucide-solid/icons/circle-check'
-import RefreshCw from 'lucide-solid/icons/refresh-cw'
 import Settings from 'lucide-solid/icons/settings'
-import ShieldAlert from 'lucide-solid/icons/shield-exclamation-point'
 import { generateSlug } from 'random-word-slugs'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { getCapabilities, localWorkerId, platformBridge } from '~/api/platformBridge'
 import {
   connectSshHost,
   createSshHost,
-  discoverSshConfigHosts,
-  testSshHost,
+  sshConnectionFieldsChanged,
   updateSshHost,
 } from '~/api/sshHosts'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
@@ -27,7 +24,6 @@ import { Alert } from '~/components/common/Alert'
 import { Dialog } from '~/components/common/Dialog'
 import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
-import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { LabeledField } from '~/components/common/LabeledField'
 import { PillGroup } from '~/components/common/PillGroup'
 import { RefreshButton } from '~/components/common/RefreshButton'
@@ -37,15 +33,18 @@ import {
   SshBinarySource,
   SshErrorCode,
   SshHostStage,
+  SshHostState,
   SshTransportMode,
 } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { formatErrorMessage } from '~/lib/errors'
-import { deriveCurrentSshGatewayWorkers, resolveGatewayName } from '~/lib/sshGateways'
+import { deriveCurrentSshGatewayWorkers, isCurrentLocalWorker, resolveGatewayName } from '~/lib/sshGateways'
 import { sshKeyLifecycle } from '~/lib/sshKeyLifecycle'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { errorText, fieldTriggerChevron } from '~/styles/shared.css'
 import { createSshConnectController } from './createSshConnectController'
+import { createSshTestController } from './createSshTestController'
+import { SshConfigDiscoverySection } from './SshConfigDiscoverySection'
 import * as styles from './SshHostDialog.css'
 import {
   formatGatewayOptionLabel,
@@ -55,6 +54,7 @@ import {
   sshHostDisplayName,
 } from './sshHostFormat'
 import { SshHostKeyDialog } from './SshHostKeyDialog'
+import { SshTestSection } from './SshTestSection'
 import { WorkerSetupPanel } from './WorkerSetupPanel'
 
 export interface SshHostDialogProps {
@@ -113,16 +113,9 @@ function hasNonDefaultAdvanced(host: SshHost | undefined): boolean {
     || (cfg.binarySource !== SshBinarySource.UNSPECIFIED && cfg.binarySource !== SshBinarySource.AUTO)
     || (cfg.transportMode !== SshTransportMode.UNSPECIFIED && cfg.transportMode !== SshTransportMode.AUTO)
     || cfg.autoConnect
-    || cfg.forwardAgent,
+    || cfg.forwardAgent
+    || cfg.nonInteractiveOnly,
   )
-}
-
-function formatConfigHostEndpoint(host: SshConfigHost): string {
-  return formatSshEndpoint({
-    target: host.hostname || host.alias,
-    user: host.user,
-    port: host.port,
-  }, host.alias)
 }
 
 const CONNECT_COMPLETE_CLOSE_DELAY_MS = 450
@@ -166,12 +159,7 @@ function stageProgressPercent(
 
 export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
   let disposed = false
-  let discoverSeq = 0
-  let discoverAbort: AbortController | undefined
-  let testSeq = 0
-  let testAbort: AbortController | undefined
   let connectSeq = 0
-  const discoveryCache = new Map<string, DiscoverSshConfigHostsResult>()
 
   const isEdit = () => props.existingHost !== undefined
   const initialEntry = untrack(() => props.existingHost)
@@ -195,7 +183,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
   let targetInputRef: HTMLInputElement | undefined
   let lastSelectedGatewayName = untrack(() => gatewayWorkers()[0]?.name ?? '')
 
-  // Clear awaitingLocalWorker if Desktop's local Worker errors or returns to
+  // Clear awaitingLocalWorker if Desktop's local Worker fails or returns to
   // disabled after leaving disabled (startup was requested while status was
   // still disabled, so ignore the initial pre-RPC disabled snapshot).
   let localWorkerLeftDisabled = false
@@ -286,23 +274,20 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
   )
   const [autoConnect, setAutoConnect] = createSignal(initialCfg?.autoConnect ?? false)
   const [forwardAgent, setForwardAgent] = createSignal(initialCfg?.forwardAgent ?? false)
+  const [nonInteractiveOnly, setNonInteractiveOnly] = createSignal(initialCfg?.nonInteractiveOnly ?? false)
   const [advancedOpen, setAdvancedOpen] = createSignal(hasNonDefaultAdvanced(initialHost))
-
-  // ~/.ssh/config discovery state (create mode).
-  const [discoveredHosts, setDiscoveredHosts] = createSignal<SshConfigHost[]>([])
-  const [sshAvailable, setSshAvailable] = createSignal(true)
-  const [discoverLoading, setDiscoverLoading] = createSignal(false)
-  const [discoverError, setDiscoverError] = createSignal<string | null>(null)
-  const [configFilter, setConfigFilter] = createSignal('')
 
   // Validation and request state.
   const [targetError, setTargetError] = createSignal<string | null>(null)
   const [portError, setPortError] = createSignal<string | null>(null)
   const [formError, setFormError] = createSignal<string | null>(null)
-  const [testing, setTesting] = createSignal(false)
-  const [testResult, setTestResult] = createSignal<SshTestResult | null>(null)
-  const [testError, setTestError] = createSignal<string | null>(null)
   const [saving, setSaving] = createSignal(false)
+
+  function isLocalGatewayFor(gwId: string): boolean {
+    return isCurrentLocalWorker(props.workers ?? [], gwId)
+  }
+
+  const isLocalGatewayActive = createMemo(() => isLocalGatewayFor(activeGatewayId()))
 
   // Reactive connection progress tracking via shared createSshConnectController.
   const [activeHostId, setActiveHostId] = createSignal<string | null>(initialHost?.id ?? null)
@@ -361,18 +346,80 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
     }
   })
 
-  function cancelPendingTest(updateSignals = true): void {
-    testSeq++
-    testAbort?.abort()
-    testAbort = undefined
-    if (updateSignals && !disposed) {
-      setTesting(false)
+  function buildConfig(): SshHostConfigInput | null {
+    setTargetError(null)
+    setPortError(null)
+    const trimmedTarget = target().trim()
+    if (!trimmedTarget) {
+      setTargetError('SSH host target is required.')
+      return null
+    }
+    let port = 0
+    const rawPort = portText().trim()
+    if (rawPort) {
+      const parsed = Number(rawPort)
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+        setPortError('Port must be an integer between 1 and 65535.')
+        setAdvancedOpen(true)
+        return null
+      }
+      port = parsed
+    }
+    return {
+      target: trimmedTarget,
+      displayName: displayName().trim(),
+      user: user().trim(),
+      port,
+      identityFile: identityFile().trim(),
+      proxyJump: proxyJump().trim(),
+      remoteDataDir: remoteDataDir().trim(),
+      binarySource: binarySource(),
+      transportMode: transportMode(),
+      autoConnect: autoConnect(),
+      forwardAgent: forwardAgent(),
+      nonInteractiveOnly: nonInteractiveOnly(),
+      extraSshOptions: props.existingHost?.host.config?.extraSshOptions
+        ? [
+            ...props.existingHost.host.config.extraSshOptions,
+          ]
+        : [],
+    }
+  }
+
+  function hostEndpointLabel(): string {
+    const parsedPort = Number(portText().trim())
+    return formatSshEndpoint({
+      target: target(),
+      user: user(),
+      port: Number.isInteger(parsedPort) && parsedPort > 0
+        ? parsedPort
+        : 0,
+    })
+  }
+
+  const testController = createSshTestController({
+    activeGatewayId,
+    isLocalGatewayActive,
+    isLocalGatewayFor,
+    target,
+    displayName,
+    nonInteractiveOnly,
+    buildConfig,
+    hostEndpointLabel,
+    onHostKeyPrompt: (prompt) => {
+      setKeyPromptError(null)
+      setKeyPrompt({
+        action: 'test',
+        ...prompt,
+      })
+    },
+    onCancelTestHostKeyPrompt: () => {
       if (keyPrompt()?.action === 'test') {
         setKeyPrompt(null)
         setKeyPromptError(null)
       }
-    }
-  }
+    },
+  })
 
   const [connectCompleted, setConnectCompleted] = createSignal(false)
   const [highWaterProgress, setHighWaterProgress] = createSignal(0)
@@ -388,7 +435,8 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
 
   function handleClose(): void {
     clearCloseAfterCompleteTimer()
-    cancelPendingTest()
+    testController.cancelPendingTest()
+    testController.cancelHeldParkedTest()
     if (closed)
       return
     closed = true
@@ -452,13 +500,11 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
     },
   })
 
-  // Cleanup stops only this modal's UI observers and discovery/test requests.
+  // Cleanup stops only this modal's UI observers and pending timers.
   // Never cancel or revoke registration keys tracked by sshKeyLifecycle.
   onCleanup(() => {
     disposed = true
     clearCloseAfterCompleteTimer()
-    discoverAbort?.abort()
-    cancelPendingTest(false)
   })
 
   const liveHost = createMemo(() => {
@@ -471,19 +517,6 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
         return fromStore
     }
     return lastReturnedHost()
-  })
-
-  const filteredConfigHosts = createMemo(() => {
-    const q = configFilter().trim().toLowerCase()
-    const list = discoveredHosts()
-    if (!q)
-      return list
-    return list.filter(host =>
-      host.alias.toLowerCase().includes(q)
-      || host.hostname.toLowerCase().includes(q)
-      || host.user.toLowerCase().includes(q)
-      || host.proxyJump.toLowerCase().includes(q),
-    )
   })
 
   const isConnecting = createMemo(() => {
@@ -552,196 +585,17 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
     return Math.max(highWaterProgress(), rawStageProgress())
   })
 
-  async function loadConfigHosts(gwId: string, opts?: { force?: boolean }) {
-    if (!gwId)
-      return
-    if (!opts?.force) {
-      const cached = discoveryCache.get(gwId)
-      if (cached) {
-        discoverAbort?.abort()
-        discoverAbort = undefined
-        ++discoverSeq
-        setDiscoverLoading(false)
-        setDiscoverError(null)
-        setSshAvailable(cached.sshAvailable)
-        setDiscoveredHosts(cached.hosts)
-        return
-      }
-    }
-    discoverAbort?.abort()
-    const controller = new AbortController()
-    discoverAbort = controller
-    const seq = ++discoverSeq
-    if (!opts?.force) {
-      setDiscoveredHosts([])
-      setSshAvailable(true)
-    }
-    setDiscoverLoading(true)
-    setDiscoverError(null)
-    try {
-      const res = await discoverSshConfigHosts(gwId, { signal: controller.signal })
-      if (disposed || seq !== discoverSeq)
-        return
-      discoveryCache.set(gwId, res)
-      setSshAvailable(res.sshAvailable)
-      setDiscoveredHosts(res.hosts)
-    }
-    catch (err) {
-      if (disposed || seq !== discoverSeq)
-        return
-      setDiscoverError(formatErrorMessage(err, 'Failed to read ~/.ssh/config.'))
-    }
-    finally {
-      if (!disposed && seq === discoverSeq)
-        setDiscoverLoading(false)
-    }
-  }
-
-  // Invalidate any in-flight connection test if the active gateway changes
-  // (e.g. user switch or the selected gateway going offline).
-  let lastActiveGatewayId = untrack(activeGatewayId)
-  createEffect(() => {
-    const gwId = activeGatewayId()
-    if (lastActiveGatewayId && gwId !== lastActiveGatewayId) {
-      cancelPendingTest()
-      setTestResult(null)
-      setTestError(null)
-    }
-    lastActiveGatewayId = gwId
-  })
-
-  // Discover ~/.ssh/config in create mode whenever the selected gateway changes.
-  createEffect(() => {
-    if (isEdit())
-      return
-    const gwId = activeGatewayId()
-    if (!gwId)
-      return
-    void loadConfigHosts(gwId)
-  })
-
   function knownHubWorkerIds(): ReadonlySet<string> | undefined {
     if (props.workers === undefined)
       return undefined
     return new Set(props.workers.map(w => w.id))
   }
 
-  function buildConfig(): SshHostConfigInput | null {
-    setTargetError(null)
-    setPortError(null)
-    const trimmedTarget = target().trim()
-    if (!trimmedTarget) {
-      setTargetError('SSH host target is required.')
-      return null
-    }
-    let port = 0
-    const rawPort = portText().trim()
-    if (rawPort) {
-      const parsed = Number(rawPort)
-      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
-        setPortError('Port must be an integer between 1 and 65535.')
-        setAdvancedOpen(true)
-        return null
-      }
-      port = parsed
-    }
-    return {
-      target: trimmedTarget,
-      displayName: displayName().trim(),
-      user: user().trim(),
-      port,
-      identityFile: identityFile().trim(),
-      proxyJump: proxyJump().trim(),
-      remoteDataDir: remoteDataDir().trim(),
-      binarySource: binarySource(),
-      transportMode: transportMode(),
-      autoConnect: autoConnect(),
-      forwardAgent: forwardAgent(),
-      extraSshOptions: props.existingHost?.host.config?.extraSshOptions
-        ? [
-            ...props.existingHost.host.config.extraSshOptions,
-          ]
-        : [],
-    }
-  }
-
   function applyConfigHost(host: SshConfigHost) {
     setTarget(host.alias)
+    testController.resetTestState()
     setTargetError(null)
-    setTestResult(null)
-    setTestError(null)
     setFormError(null)
-  }
-
-  function hostEndpointLabel(): string {
-    const parsedPort = Number(portText().trim())
-    return formatSshEndpoint({
-      target: target(),
-      user: user(),
-      port: Number.isInteger(parsedPort) && parsedPort > 0
-        ? parsedPort
-        : 0,
-    })
-  }
-
-  async function runTest(opts?: { trustHostKey?: boolean, expectedHostKeyFingerprint?: string }) {
-    const gwId = activeGatewayId()
-    if (!gwId)
-      return
-    const config = buildConfig()
-    if (!config)
-      return
-    testAbort?.abort()
-    const controller = new AbortController()
-    testAbort = controller
-    const seq = ++testSeq
-    setTesting(true)
-    setTestError(null)
-    setTestResult(null)
-    try {
-      const result = await testSshHost({
-        gatewayWorkerId: gwId,
-        config,
-        ...(opts?.trustHostKey !== undefined
-          ? { trustHostKey: opts.trustHostKey }
-          : {}),
-        ...(opts?.expectedHostKeyFingerprint !== undefined
-          ? { expectedHostKeyFingerprint: opts.expectedHostKeyFingerprint }
-          : {}),
-      })
-      if (disposed || seq !== testSeq || controller.signal.aborted)
-        return
-      if (result.reachable) {
-        setTestResult(result)
-        return
-      }
-      if (result.errorCode === SshErrorCode.HOST_KEY_UNKNOWN || result.errorCode === SshErrorCode.HOST_KEY_CHANGED) {
-        setKeyPromptError(null)
-        setKeyPrompt({
-          action: 'test',
-          mode: result.errorCode === SshErrorCode.HOST_KEY_CHANGED
-            ? 'changed'
-            : 'unknown',
-          gatewayWorkerId: gwId,
-          hostLabel: displayName().trim() || config.target,
-          hostEndpoint: hostEndpointLabel(),
-          knownHostsEntry: result.hostKey?.knownHostsEntry ?? '',
-          keyType: result.hostKey?.keyType ?? '',
-          fingerprint: result.hostKey?.fingerprint ?? '',
-        })
-      }
-      setTestError(result.errorMessage || 'SSH connection test failed.')
-    }
-    catch (err) {
-      if (!disposed && seq === testSeq && !controller.signal.aborted)
-        setTestError(formatErrorMessage(err, 'SSH connection test failed.'))
-    }
-    finally {
-      if (testAbort === controller)
-        testAbort = undefined
-      if (!disposed && seq === testSeq && !controller.signal.aborted)
-        setTesting(false)
-    }
   }
 
   async function handleSave(connectNow: boolean) {
@@ -751,7 +605,27 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
     const config = buildConfig()
     if (!config)
       return
-    cancelPendingTest()
+    testController.cancelPendingTest()
+    const isLocalGateway = isLocalGatewayFor(gwId)
+    // Edit mode updates `props.existingHost`; re-attempting after an earlier
+    // Save & connect created the host (for example after dismissing a host-key
+    // prompt and editing config) updates `activeHostId()`.
+    const existingId = isEdit()
+      ? props.existingHost?.host.id
+      : activeHostId()
+    const liveEntry = existingId
+      ? (sshHostsStore.hostById(gwId, existingId) ?? props.existingHost?.host ?? lastReturnedHost())
+      : undefined
+    const liveState = liveEntry?.status?.state
+    const isActive = (
+      liveState === SshHostState.CONNECTED
+      || liveState === SshHostState.CONNECTING
+      || liveState === SshHostState.RECONNECTING
+    )
+    const connChanged = Boolean(existingId) && sshConnectionFieldsChanged(liveEntry?.config, config)
+    const willReconnect = connectNow || (Boolean(existingId) && isLocalGateway && isActive && connChanged)
+    const adoptedTestGrantId = testController.takeParkedGrantForAdopt(willReconnect)
+
     const seq = ++connectSeq
     sshConnect.cancelPending()
     clearCloseAfterCompleteTimer()
@@ -761,28 +635,35 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
     setFormError(null)
     try {
       let host: SshHost
-      // Edit mode updates `props.existingHost`; re-attempting after an earlier
-      // Save & connect created the host (for example after dismissing a host-key
-      // prompt and editing config) updates `activeHostId()`.
-      const existingId = isEdit()
-        ? props.existingHost?.host.id
-        : activeHostId()
       if (existingId) {
-        host = await updateSshHost({ gatewayWorkerId: gwId, id: existingId, config })
-        if (connectNow) {
-          const known = knownHubWorkerIds()
-          host = await connectSshHost({
-            gatewayWorkerId: gwId,
-            id: host.id,
-            host,
-            ...(known !== undefined
-              ? { knownHubWorkerIds: known }
-              : {}),
-          })
-        }
+        const known = knownHubWorkerIds()
+        host = await updateSshHost({
+          gatewayWorkerId: gwId,
+          id: existingId,
+          config,
+          connectNow: willReconnect,
+          isLocalGateway,
+          ...(willReconnect && liveEntry !== undefined
+            ? { host: liveEntry }
+            : {}),
+          ...(willReconnect && adoptedTestGrantId !== undefined
+            ? { linkedTestGrantId: adoptedTestGrantId }
+            : {}),
+          ...(willReconnect && known !== undefined
+            ? { knownHubWorkerIds: known }
+            : {}),
+        })
       }
       else {
-        host = await createSshHost({ gatewayWorkerId: gwId, config, connectNow })
+        host = await createSshHost({
+          gatewayWorkerId: gwId,
+          config,
+          connectNow,
+          isLocalGateway,
+          ...(adoptedTestGrantId !== undefined
+            ? { linkedTestGrantId: adoptedTestGrantId }
+            : {}),
+        })
       }
 
       if (disposed || seq !== connectSeq)
@@ -821,7 +702,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
     try {
       if (prompt.action === 'test') {
         setKeyPrompt(null)
-        await runTest({ trustHostKey: true, expectedHostKeyFingerprint: fingerprint })
+        await testController.runTest({ trustHostKey: true, expectedHostKeyFingerprint: fingerprint })
         return
       }
       const gwId = prompt.gatewayWorkerId || activeHostGatewayId() || activeGatewayId()
@@ -835,9 +716,11 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
       setHighWaterProgress(0)
       const known = knownHubWorkerIds()
       const currentHost = sshHostsStore.hostById(gwId, hostId) ?? lastReturnedHost()
+      const isLocalGateway = isLocalGatewayFor(gwId)
       const updated = await connectSshHost({
         gatewayWorkerId: gwId,
         id: hostId,
+        isLocalGateway,
         ...(currentHost !== undefined
           ? { host: currentHost }
           : {}),
@@ -882,13 +765,6 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
   const title = () => (isEdit()
     ? 'Edit SSH host'
     : 'Connect SSH host')
-
-  const discoveryHeading = () => {
-    const gw = activeGateway()
-    return gw?.name
-      ? `From ~/.ssh/config (on ${gw.name})`
-      : 'From ~/.ssh/config'
-  }
 
   return (
     <>
@@ -991,7 +867,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                           class={styles.gatewayTrigger}
                           aria-label="Connect via Worker"
                           aria-expanded={triggerProps['aria-expanded']}
-                          disabled={saving() || isConnecting() || testing() || activeHostId() !== null}
+                          disabled={saving() || isConnecting() || testController.testing() || activeHostId() !== null}
                           data-testid="ssh-gateway-picker-trigger"
                           ref={triggerProps.ref}
                           onPointerDown={triggerProps.onPointerDown}
@@ -1014,14 +890,12 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                             checked={gw.id === activeGatewayId()}
                             data-testid={`ssh-gateway-option-${gw.id}`}
                             onSelect={() => {
-                              if (testing() || saving() || isConnecting() || activeHostId() !== null || gw.id === activeGatewayId())
+                              if (testController.testing() || saving() || isConnecting() || activeHostId() !== null || gw.id === activeGatewayId())
                                 return
-                              cancelPendingTest()
+                              testController.resetTestState()
                               setSelectedGatewayId(gw.id)
                               lastSelectedGatewayName = gw.name
                               setLostGatewayName(null)
-                              setTestResult(null)
-                              setTestError(null)
                               setFormError(null)
                             }}
                           />
@@ -1035,85 +909,12 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                 </Show>
 
                 <Show when={!isEdit()}>
-                  <div class={styles.discoverySection}>
-                    <div class={styles.discoveryHeader}>
-                      <span class={styles.discoveryTitle} data-testid="ssh-config-heading">{discoveryHeading()}</span>
-                      <div class={styles.discoveryControls}>
-                        <input
-                          type="text"
-                          class={styles.discoveryFilter}
-                          placeholder="Filter..."
-                          aria-label="Filter SSH config hosts"
-                          data-testid="ssh-config-filter"
-                          value={configFilter()}
-                          onInput={e => setConfigFilter(e.currentTarget.value)}
-                        />
-                        <IconButton
-                          icon={RefreshCw}
-                          size="sm"
-                          title="Refresh SSH config"
-                          data-testid="ssh-config-refresh"
-                          state={discoverLoading()
-                            ? IconButtonState.Loading
-                            : IconButtonState.Enabled}
-                          onClick={() => void loadConfigHosts(activeGatewayId(), { force: true })}
-                        />
-                      </div>
-                    </div>
-
-                    <Show when={!sshAvailable()}>
-                      <Alert variant="warning" data-testid="ssh-binary-missing">
-                        <div class={styles.alertRow}>
-                          <Icon icon={ShieldAlert} size="md" aria-hidden="true" />
-                          <span>OpenSSH (ssh) was not found in PATH. Install OpenSSH before connecting over SSH.</span>
-                        </div>
-                      </Alert>
-                    </Show>
-
-                    <Show when={discoverError()}>
-                      {msg => <div class={errorText} role="alert">{msg()}</div>}
-                    </Show>
-
-                    <Show when={sshAvailable()}>
-                      <div class={styles.discoveryList} data-testid="ssh-config-list">
-                        <Show
-                          when={filteredConfigHosts().length > 0}
-                          fallback={(
-                            <div class={styles.discoveryEmpty}>
-                              {discoverLoading()
-                                ? 'Reading ~/.ssh/config...'
-                                : 'No hosts found in ~/.ssh/config'}
-                            </div>
-                          )}
-                        >
-                          <For each={filteredConfigHosts()}>
-                            {host => (
-                              <button
-                                type="button"
-                                class={styles.discoveryItem}
-                                classList={{
-                                  [styles.discoveryItemSelected]: target().trim() === host.alias,
-                                }}
-                                data-testid={`ssh-config-host-${host.alias}`}
-                                onClick={() => applyConfigHost(host)}
-                              >
-                                <span class={styles.discoveryAlias}>{host.alias}</span>
-                                <span class={styles.discoveryMeta}>
-                                  <span>{formatConfigHostEndpoint(host)}</span>
-                                  <Show when={host.proxyJump}>
-                                    <span>{`via ${host.proxyJump}`}</span>
-                                  </Show>
-                                  <Show when={host.alreadySaved}>
-                                    <span class={styles.savedBadge}>Saved</span>
-                                  </Show>
-                                </span>
-                              </button>
-                            )}
-                          </For>
-                        </Show>
-                      </div>
-                    </Show>
-                  </div>
+                  <SshConfigDiscoverySection
+                    gatewayId={activeGatewayId()}
+                    gatewayName={activeGateway()?.name ?? ''}
+                    selectedTarget={target()}
+                    onSelectHost={applyConfigHost}
+                  />
                 </Show>
 
                 <LabeledField
@@ -1139,6 +940,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                     disabled={saving() || isConnecting()}
                     onInput={(e) => {
                       setTarget(e.currentTarget.value)
+                      testController.onConnectionFieldEdited()
                       if (targetError())
                         setTargetError(null)
                     }}
@@ -1200,7 +1002,10 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                           data-testid="ssh-host-user-input"
                           value={user()}
                           disabled={saving() || isConnecting()}
-                          onInput={e => setUser(e.currentTarget.value)}
+                          onInput={(e) => {
+                            setUser(e.currentTarget.value)
+                            testController.onConnectionFieldEdited()
+                          }}
                         />
                       </LabeledField>
                       <LabeledField
@@ -1225,6 +1030,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                           disabled={saving() || isConnecting()}
                           onInput={(e) => {
                             setPortText(e.currentTarget.value)
+                            testController.onConnectionFieldEdited()
                             if (portError())
                               setPortError(null)
                           }}
@@ -1240,7 +1046,10 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                         data-testid="ssh-host-identity-input"
                         value={identityFile()}
                         disabled={saving() || isConnecting()}
-                        onInput={e => setIdentityFile(e.currentTarget.value)}
+                        onInput={(e) => {
+                          setIdentityFile(e.currentTarget.value)
+                          testController.onConnectionFieldEdited()
+                        }}
                       />
                     </LabeledField>
 
@@ -1252,7 +1061,10 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                         data-testid="ssh-host-proxy-jump-input"
                         value={proxyJump()}
                         disabled={saving() || isConnecting()}
-                        onInput={e => setProxyJump(e.currentTarget.value)}
+                        onInput={(e) => {
+                          setProxyJump(e.currentTarget.value)
+                          testController.onConnectionFieldEdited()
+                        }}
                       />
                     </LabeledField>
 
@@ -1264,7 +1076,10 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                         data-testid="ssh-host-remote-dir-input"
                         value={remoteDataDir()}
                         disabled={saving() || isConnecting()}
-                        onInput={e => setRemoteDataDir(e.currentTarget.value)}
+                        onInput={(e) => {
+                          setRemoteDataDir(e.currentTarget.value)
+                          testController.onConnectionFieldEdited()
+                        }}
                       />
                     </LabeledField>
 
@@ -1273,7 +1088,10 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                         label="Binary source"
                         options={BINARY_SOURCE_OPTIONS}
                         selectedKey={binarySource()}
-                        onSelect={setBinarySource}
+                        onSelect={(next) => {
+                          setBinarySource(next)
+                          testController.onConnectionFieldEdited()
+                        }}
                         disabled={saving() || isConnecting()}
                         small
                       />
@@ -1284,7 +1102,10 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                         label="Transport"
                         options={TRANSPORT_MODE_OPTIONS}
                         selectedKey={transportMode()}
-                        onSelect={setTransportMode}
+                        onSelect={(next) => {
+                          setTransportMode(next)
+                          testController.onConnectionFieldEdited()
+                        }}
                         disabled={saving() || isConnecting()}
                         small
                       />
@@ -1307,7 +1128,10 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                         data-testid="ssh-host-forward-agent"
                         checked={forwardAgent()}
                         disabled={saving() || isConnecting()}
-                        onChange={e => setForwardAgent(e.currentTarget.checked)}
+                        onChange={(e) => {
+                          setForwardAgent(e.currentTarget.checked)
+                          testController.onConnectionFieldEdited()
+                        }}
                       />
                       <span>
                         Forward local SSH agent (agents inherit SSH keys)
@@ -1318,52 +1142,27 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                         </Show>
                       </span>
                     </label>
+
+                    <label class={styles.checkboxRow}>
+                      <input
+                        type="checkbox"
+                        data-testid="ssh-host-non-interactive"
+                        checked={nonInteractiveOnly()}
+                        disabled={saving() || isConnecting()}
+                        onChange={(e) => {
+                          setNonInteractiveOnly(e.currentTarget.checked)
+                          testController.onConnectionFieldEdited()
+                        }}
+                      />
+                      <span>Require non-interactive SSH only (BatchMode=yes)</span>
+                    </label>
                   </div>
                 </Show>
 
-                <div class={styles.testSection}>
-                  <div class={styles.testActions}>
-                    <button
-                      type="button"
-                      class="outline"
-                      disabled={testing() || saving() || isConnecting() || connectCompleted() || !activeGatewayId()}
-                      data-testid="ssh-host-test-button"
-                      onClick={() => void runTest()}
-                    >
-                      <Show when={testing()}>
-                        <Spinner />
-                      </Show>
-                      Test connection
-                    </button>
-                  </div>
-
-                  <Show when={testResult()}>
-                    {res => (
-                      <div class={styles.testSuccess} data-testid="ssh-host-test-result">
-                        <div class={styles.testSuccessHeader}>
-                          <Icon icon={CircleCheck} size="sm" aria-hidden="true" />
-                          <span>
-                            {[
-                              [res().remoteOs, res().remoteArch].filter(Boolean).join(' '),
-                              res().existingWorkerVersion
-                                ? `leapmux ${res().existingWorkerVersion} installed`
-                                : 'leapmux not installed (will bootstrap)',
-                            ].filter(Boolean).join(' \u00B7 ')}
-                          </span>
-                        </div>
-                        <Show when={res().detectedAgents.length > 0}>
-                          <div class={styles.testAgents} data-testid="ssh-host-detected-agents">
-                            {`Detected agents: ${res().detectedAgents.join(', ')}`}
-                          </div>
-                        </Show>
-                      </div>
-                    )}
-                  </Show>
-
-                  <Show when={testError()}>
-                    {msg => <div class={errorText} role="alert" data-testid="ssh-host-test-error">{msg()}</div>}
-                  </Show>
-                </div>
+                <SshTestSection
+                  controller={testController}
+                  disabled={saving() || isConnecting() || connectCompleted() || !activeGatewayId()}
+                />
 
                 <Show when={isConnecting() || connectCompleted()}>
                   <div class={styles.progressBox} data-testid="ssh-host-progress">

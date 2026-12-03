@@ -20,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envutil"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	agentapi "github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -1073,10 +1074,10 @@ func TestAgent_LeapMuxWorkerEnvAlwaysSet(t *testing.T) {
 	assert.False(t, foundClaudeCode, "CLAUDECODE=1 should NOT be in env without login shell")
 
 	// With login shell - verify the env is set on the command.
-	prepared, wrapErr := launch.Wrap(ctx, launch.WrapSpec{
+	prepared, wrapErr := launch.Wrap(ctx, shellwrap.WrapSpec{
 		Shell:        testutil.TestShell(),
 		LoginShell:   true,
-		Launch:       launch.Spec{Program: "claude"},
+		Launch:       shellwrap.Spec{Program: "claude"},
 		StripEnvKeys: []string{"CLAUDECODE"},
 		BaseArgs:     []string{"--output-format", "stream-json"},
 		EnvGated:     claudeModelEffortGate([]string{"--model", "test"}),

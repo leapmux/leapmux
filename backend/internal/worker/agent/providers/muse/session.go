@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -14,7 +15,7 @@ import (
 )
 
 func absentMuseHost(err error) bool {
-	return errors.Is(err, launch.ErrNoCandidate) || errors.Is(err, launch.ErrProviderMissing)
+	return errors.Is(err, shellwrap.ErrNoCandidate) || errors.Is(err, launch.ErrProviderMissing)
 }
 
 func storedSessions(ctx context.Context, q agent.StoredSessionQuery, locator *launch.Locator) (sessions []agent.StoredSession, err error) {

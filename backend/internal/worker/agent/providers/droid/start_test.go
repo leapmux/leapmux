@@ -11,9 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
-	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 )
 
@@ -133,7 +133,7 @@ func TestDroidOutputPathStartupDoesNotRequireAWorkerReaderRoot(t *testing.T) {
 	logPath := filepath.Join(home, "native-invocations.log")
 	binary, err := os.Executable()
 	require.NoError(t, err)
-	spec := launch.Spec{
+	spec := shellwrap.Spec{
 		Program:    binary,
 		PrefixArgs: []string{"-test.run=^TestDroidChildProcessHelper$", "--"},
 		Env: []string{
@@ -182,6 +182,6 @@ func TestDroidStartupReportsTheMissingCommand(t *testing.T) {
 		StartupTimeout: 30 * time.Second, APITimeout: 30 * time.Second,
 	}, agent.NewProviderServices(&agenttest.Sink{}))
 	require.Nil(t, started)
-	require.ErrorIs(t, err, launch.ErrNoCandidate)
+	require.ErrorIs(t, err, shellwrap.ErrNoCandidate)
 	assert.ErrorContains(t, err, "(droid)")
 }

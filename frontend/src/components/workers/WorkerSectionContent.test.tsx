@@ -6,7 +6,6 @@ import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { TabTunnelView } from '~/stores/tabTunnel.store'
 import type { TunnelStore } from '~/stores/tunnel.store'
-import type { ChannelStatus } from '~/stores/workerChannelStatus.store'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
@@ -166,7 +165,6 @@ function renderSection(opts?: {
         <WorkerSectionContent
           workers={workers}
           workerInfo={() => defaultWorkerInfo}
-          channelStatus={() => 'connected' as ChannelStatus}
           onAddTunnel={onAddTunnel}
           onDeregister={onDeregister}
         />
@@ -416,13 +414,62 @@ describe('WorkerSectionContent', () => {
     })
   })
 
-  // The dot carries the channel state as COLOUR, so it needs a text
+  // The dot carries the presence of the Worker as COLOUR, so it needs a text
   // alternative; `aria-label` needs a role to attach to.
   it('gives the status dot an accessible name, not colour alone', () => {
     const { container } = renderSection()
     const dot = container.querySelector('[data-status]')!
     expect(dot.getAttribute('role')).toBe('img')
     expect(dot.getAttribute('aria-label')).toBe('Connected')
+  })
+
+  describe('the status dot', () => {
+    it('shows a worker that the hub lists online as connected', () => {
+      const { container } = renderSection({
+        workers: [
+          makeWorker('w1'),
+        ],
+      })
+      const dot = container.querySelector('[data-status]')!
+      expect(dot.getAttribute('data-status')).toBe('connected')
+      expect(dot.getAttribute('aria-label')).toBe('Connected')
+    })
+
+    it('shows a worker that the hub lists offline as disconnected', () => {
+      const { container } = renderSection({
+        workers: [
+          create(WorkerSchema, { id: 'w1', registeredBy: 'user-1', online: false }),
+        ],
+      })
+      const dot = container.querySelector('[data-status]')!
+      expect(dot.getAttribute('data-status')).toBe('disconnected')
+      expect(dot.getAttribute('aria-label')).toBe('Disconnected')
+    })
+
+    it('turns connected when the hub reports the worker back online', () => {
+      const [workers, setWorkers] = createSignal([
+        create(WorkerSchema, { id: 'w1', registeredBy: 'user-1', online: false }),
+      ])
+      const tunnelStore = createTunnelStore(authState.scope!)
+      const { container } = render(() => (
+        <TunnelProvider store={tunnelStore}>
+          <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+            <WorkerSectionContent
+              workers={workers()}
+              workerInfo={() => defaultWorkerInfo}
+              onAddTunnel={vi.fn()}
+              onDeregister={vi.fn()}
+            />
+          </TabTunnelProvider>
+        </TunnelProvider>
+      ))
+      expect(container.querySelector('[data-status]')!.getAttribute('data-status')).toBe('disconnected')
+
+      setWorkers([
+        makeWorker('w1'),
+      ])
+      expect(container.querySelector('[data-status]')!.getAttribute('data-status')).toBe('connected')
+    })
   })
 
   it('shows dash when workerInfo is null', () => {
@@ -435,7 +482,6 @@ describe('WorkerSectionContent', () => {
               makeWorker('w1'),
             ]}
             workerInfo={() => null}
-            channelStatus={() => 'connected' as ChannelStatus}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
           />
@@ -997,7 +1043,6 @@ describe('WorkerSectionContent ssh hosts unification', () => {
               errorHost,
             ]}
             workerInfo={() => ({ ...defaultWorkerInfo, name: 'gpu-box' })}
-            channelStatus={() => 'connected' as ChannelStatus}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
             sshHostActions={{
@@ -1068,7 +1113,6 @@ describe('WorkerSectionContent ssh hosts unification', () => {
             ]}
             sshHosts={[linked, unlinked]}
             workerInfo={id => infoById[id] ?? null}
-            channelStatus={() => 'connected' as ChannelStatus}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
           />
@@ -1108,7 +1152,6 @@ describe('WorkerSectionContent ssh hosts unification', () => {
               renamedHost,
             ]}
             workerInfo={() => ({ ...defaultWorkerInfo, name: 'remote-hostname' })}
-            channelStatus={() => 'connected' as ChannelStatus}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
           />
@@ -1147,7 +1190,6 @@ describe('WorkerSectionContent ssh hosts unification', () => {
             ]}
             sshHosts={hosts()}
             workerInfo={() => ({ ...defaultWorkerInfo, name: 'remote-box' })}
-            channelStatus={() => 'disconnected' as ChannelStatus}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
           />
@@ -1221,7 +1263,6 @@ describe('WorkerSectionContent ssh hosts unification', () => {
             ]}
             sshHosts={[primaryHost, secondaryHost]}
             workerInfo={id => infoById[id] ?? null}
-            channelStatus={() => 'connected' as ChannelStatus}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
           />
@@ -1263,7 +1304,6 @@ describe('WorkerSectionContent ssh hosts unification', () => {
             workers={[]}
             sshHosts={hosts()}
             workerInfo={() => defaultWorkerInfo}
-            channelStatus={() => 'disconnected' as ChannelStatus}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
             sshHostActions={{
@@ -1327,7 +1367,6 @@ describe('WorkerSectionContent ssh hosts unification', () => {
             workers={[]}
             workersLoaded={loaded()}
             workerInfo={() => null}
-            channelStatus={() => 'disconnected' as ChannelStatus}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
             onRegisterWorker={onRegisterWorker}
@@ -1364,6 +1403,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
       windowControl: true,
       systemPermissions: true,
       localSolo: false,
+      sshInteractiveAuth: true,
     })
     vi.mocked(platformBridge.localWorkerStatus).mockReturnValueOnce({
       enabled: true,
@@ -1380,7 +1420,6 @@ describe('WorkerSectionContent ssh hosts unification', () => {
             workers={[]}
             workersLoaded={true}
             workerInfo={() => null}
-            channelStatus={() => 'disconnected' as ChannelStatus}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
           />
@@ -1411,7 +1450,6 @@ describe('WorkerSectionContent ssh hosts unification', () => {
               },
             ]}
             workerInfo={() => defaultWorkerInfo}
-            channelStatus={() => 'connected' as ChannelStatus}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
           />
@@ -1425,5 +1463,252 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     expect(spacer).not.toBeNull()
     expect(spacer).toHaveAttribute('aria-hidden', 'true')
     expect(spacer!.nextElementSibling?.contains(nameEl)).toBe(true)
+  })
+
+  it('renders inline Sign in button for AUTH_REQUIRED only on local Desktop gateways and hides it for remote gateways or browsers', () => {
+    const tunnelStore = createTunnelStore(authState.scope!)
+    const onConnect = vi.fn()
+    const localGateway = create(WorkerSchema, { id: 'gw-local', online: true, autoRegistered: true })
+    const remoteGateway = create(WorkerSchema, { id: 'gw-remote', online: true, autoRegistered: false })
+    const linkedAuthRequired = {
+      gatewayWorkerId: 'gw-local',
+      host: create(SshHostSchema, {
+        id: 'ssh-linked-auth',
+        workerId: 'w-linked',
+        config: create(SshHostConfigSchema, { target: 'prod-api', displayName: 'Prod API' }),
+        status: create(SshHostStatusSchema, {
+          state: SshHostState.ERROR,
+          errorCode: SshErrorCode.AUTH_REQUIRED,
+          stage: SshHostStage.AWAITING_AUTH,
+        }),
+      }),
+    }
+    const unlinkedAwaitingAuth = {
+      gatewayWorkerId: 'gw-local',
+      host: create(SshHostSchema, {
+        id: 'ssh-unlinked-auth',
+        workerId: '',
+        config: create(SshHostConfigSchema, { target: 'staging', displayName: 'Staging' }),
+        status: create(SshHostStatusSchema, {
+          state: SshHostState.ERROR,
+          stage: SshHostStage.AWAITING_AUTH,
+        }),
+      }),
+    }
+    const remoteAuthRequired = {
+      gatewayWorkerId: 'gw-remote',
+      host: create(SshHostSchema, {
+        id: 'ssh-remote-auth',
+        workerId: '',
+        config: create(SshHostConfigSchema, { target: 'remote-box', displayName: 'Remote Box' }),
+        status: create(SshHostStatusSchema, {
+          state: SshHostState.ERROR,
+          errorCode: SshErrorCode.AUTH_REQUIRED,
+          errorMessage: 'SSH authentication required on remote gateway.',
+        }),
+      }),
+    }
+
+    vi.mocked(getCapabilities).mockReturnValue({
+      mode: 'tauri-desktop-solo',
+      tunnels: true,
+      localWorker: false,
+      appControl: true,
+      windowControl: true,
+      systemPermissions: true,
+      localSolo: true,
+      sshInteractiveAuth: true,
+    })
+
+    try {
+      const desktopRender = render(() => (
+        <TunnelProvider store={tunnelStore}>
+          <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+            <WorkerSectionContent
+              workers={[
+                localGateway,
+                remoteGateway,
+                makeWorker('w-linked'),
+              ]}
+              sshHosts={[linkedAuthRequired, unlinkedAwaitingAuth, remoteAuthRequired]}
+              workerInfo={() => defaultWorkerInfo}
+              onAddTunnel={vi.fn()}
+              onDeregister={vi.fn()}
+              sshHostActions={{
+                onOpenConnect: vi.fn(),
+                onConnect,
+                onDisconnect: vi.fn(),
+                onEdit: vi.fn(),
+                onRemove: vi.fn(),
+                onVerifyKey: vi.fn(),
+              }}
+            />
+          </TabTunnelProvider>
+        </TunnelProvider>
+      ))
+
+      // Local Desktop gateway rows get inline Sign in; remote gateway row does not.
+      const signInButtons = screen.getAllByTestId('ssh-sign-in')
+      expect(signInButtons).toHaveLength(2)
+      expect(screen.getAllByTestId('ssh-host-stage').map(el => el.textContent)).toEqual([
+        'Sign-in required',
+        'Sign-in required',
+        'SSH authentication required on remote gateway.',
+      ])
+      expect(screen.queryByTestId('ssh-verify-key')).not.toBeInTheDocument()
+
+      fireEvent.click(signInButtons[0]!)
+      fireEvent.click(signInButtons[1]!)
+      expect(onConnect).toHaveBeenNthCalledWith(1, linkedAuthRequired)
+      expect(onConnect).toHaveBeenNthCalledWith(2, unlinkedAwaitingAuth)
+      desktopRender.unmount()
+
+      // Browser mode (sshInteractiveAuth: false) hides inline Sign in for every gateway.
+      vi.mocked(getCapabilities).mockReturnValue({
+        mode: 'web',
+        tunnels: false,
+        localWorker: false,
+        appControl: false,
+        windowControl: false,
+        systemPermissions: false,
+        localSolo: false,
+        sshInteractiveAuth: false,
+      })
+      render(() => (
+        <TunnelProvider store={tunnelStore}>
+          <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+            <WorkerSectionContent
+              workers={[
+                localGateway,
+                makeWorker('w-linked'),
+              ]}
+              sshHosts={[linkedAuthRequired, unlinkedAwaitingAuth]}
+              workerInfo={() => defaultWorkerInfo}
+              onAddTunnel={vi.fn()}
+              onDeregister={vi.fn()}
+              sshHostActions={{
+                onOpenConnect: vi.fn(),
+                onConnect,
+                onDisconnect: vi.fn(),
+                onEdit: vi.fn(),
+                onRemove: vi.fn(),
+                onVerifyKey: vi.fn(),
+              }}
+            />
+          </TabTunnelProvider>
+        </TunnelProvider>
+      ))
+      expect(screen.queryByTestId('ssh-sign-in')).not.toBeInTheDocument()
+    }
+    finally {
+      vi.mocked(getCapabilities).mockReset()
+      vi.mocked(getCapabilities).mockImplementation(() => ({
+        mode: 'web',
+        tunnels: false,
+        localWorker: false,
+        appControl: false,
+        windowControl: false,
+        systemPermissions: false,
+        localSolo: false,
+        sshInteractiveAuth: false,
+      }))
+    }
+  })
+
+  it('passes computed isLocalGateway to both linked and unlinked WorkerContextMenu sites', () => {
+    const tunnelStore = createTunnelStore(authState.scope!)
+    const onForgetPassword = vi.fn()
+    vi.mocked(getCapabilities).mockReturnValue({
+      mode: 'tauri-desktop-solo',
+      tunnels: true,
+      localWorker: false,
+      appControl: true,
+      windowControl: true,
+      systemPermissions: true,
+      localSolo: true,
+      sshInteractiveAuth: true,
+    })
+
+    const localGateway = create(WorkerSchema, { id: 'gw-local', online: true, autoRegistered: true })
+    const remoteGateway = create(WorkerSchema, { id: 'gw-remote', online: true, autoRegistered: false })
+    const linkedLocalHost = {
+      gatewayWorkerId: 'gw-local',
+      host: create(SshHostSchema, {
+        id: 'ssh-linked-local',
+        workerId: 'w-linked-local',
+        config: create(SshHostConfigSchema, { target: 'local-target', displayName: 'Linked Local' }),
+        status: create(SshHostStatusSchema, { state: SshHostState.CONNECTED }),
+      }),
+    }
+    const unlinkedLocalHost = {
+      gatewayWorkerId: 'gw-local',
+      host: create(SshHostSchema, {
+        id: 'ssh-unlinked-local',
+        workerId: '',
+        config: create(SshHostConfigSchema, { target: 'unlinked-local', displayName: 'Unlinked Local' }),
+        status: create(SshHostStatusSchema, { state: SshHostState.DISCONNECTED }),
+      }),
+    }
+    const unlinkedRemoteHost = {
+      gatewayWorkerId: 'gw-remote',
+      host: create(SshHostSchema, {
+        id: 'ssh-unlinked-remote',
+        workerId: '',
+        config: create(SshHostConfigSchema, { target: 'unlinked-remote', displayName: 'Unlinked Remote' }),
+        status: create(SshHostStatusSchema, { state: SshHostState.DISCONNECTED }),
+      }),
+    }
+
+    try {
+      render(() => (
+        <TunnelProvider store={tunnelStore}>
+          <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+            <WorkerSectionContent
+              workers={[
+                localGateway,
+                remoteGateway,
+                makeWorker('w-linked-local'),
+              ]}
+              sshHosts={[linkedLocalHost, unlinkedLocalHost, unlinkedRemoteHost]}
+              workerInfo={() => defaultWorkerInfo}
+              onAddTunnel={vi.fn()}
+              onDeregister={vi.fn()}
+              sshHostActions={{
+                onOpenConnect: vi.fn(),
+                onConnect: vi.fn(),
+                onDisconnect: vi.fn(),
+                onEdit: vi.fn(),
+                onRemove: vi.fn(),
+                onVerifyKey: vi.fn(),
+                onForgetPassword,
+              }}
+            />
+          </TabTunnelProvider>
+        </TunnelProvider>
+      ))
+
+      // Linked local SSH row and unlinked local SSH row both render Forget saved password;
+      // unlinked remote SSH row must not.
+      const forgetItems = screen.getAllByTestId('worker-menu-forget-ssh-password')
+      expect(forgetItems).toHaveLength(2)
+
+      fireEvent.click(forgetItems[0]!)
+      fireEvent.click(forgetItems[1]!)
+      expect(onForgetPassword).toHaveBeenNthCalledWith(1, linkedLocalHost)
+      expect(onForgetPassword).toHaveBeenNthCalledWith(2, unlinkedLocalHost)
+    }
+    finally {
+      vi.mocked(getCapabilities).mockReset()
+      vi.mocked(getCapabilities).mockImplementation(() => ({
+        mode: 'web',
+        tunnels: false,
+        localWorker: false,
+        appControl: false,
+        windowControl: false,
+        systemPermissions: false,
+        localSolo: false,
+        sshInteractiveAuth: false,
+      }))
+    }
   })
 })

@@ -8,6 +8,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 // B14: argUsages must keep the variadic "..." marker in the Arguments section
@@ -62,11 +64,11 @@ func TestRenderText_SanitizesTerminalEscapeAndBiDiSequences(t *testing.T) {
 
 func TestSanitizeTerminalText_InvalidUTF8AndC1StringSequences(t *testing.T) {
 	// Invalid UTF-8 byte must not eat the following 2 valid bytes or hide a following ESC.
-	assert.Equal(t, "\uFFFDAB", SanitizeTerminalText("\xffAB"))
-	assert.Equal(t, "\uFFFDred", SanitizeTerminalText("\xff\x1b[31mred\x1b[0m"))
+	assert.Equal(t, "\uFFFDAB", termsanitize.Text("\xffAB"))
+	assert.Equal(t, "\uFFFDred", termsanitize.Text("\xff\x1b[31mred\x1b[0m"))
 	// 8-bit C1 OSC terminated by BEL and 8-bit ST (0xC2 0x9C).
-	assert.Equal(t, "ok", SanitizeTerminalText("\xc2\x9d52;c;YWJj\x07ok"))
-	assert.Equal(t, "ok", SanitizeTerminalText("\xc2\x9d52;c;YWJj\xc2\x9cok"))
+	assert.Equal(t, "ok", termsanitize.Text("\xc2\x9d52;c;YWJj\x07ok"))
+	assert.Equal(t, "ok", termsanitize.Text("\xc2\x9d52;c;YWJj\xc2\x9cok"))
 }
 
 func TestExecute_ErrorPathHonorsFormatColorAndQuiet(t *testing.T) {

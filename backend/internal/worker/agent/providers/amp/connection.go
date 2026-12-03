@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -26,7 +27,7 @@ var ampIdentityEnvKeys = []string{envThreadID, "AMP_CURRENT_THREAD_ID", "AGENT_T
 // launchConfig is what every process of one agent starts from.
 type launchConfig struct {
 	opts agent.Options
-	spec launch.Spec
+	spec shellwrap.Spec
 	// stateDir is the path of the directory that the worker owns for this agent
 	// (Agent.dir): the generated settings file and the helper spec live in it.
 	// newAgent sets it from that directory.
@@ -185,7 +186,7 @@ func (c launchConfig) processEnv(inherited []string) []string {
 
 // setEnv is what the shell sets after the user's profile, just before `amp`
 // starts: the helper spec that Amp's delegate rule reads, and the update-check
-// switch. A profile export cannot replace either (launch.WrapSpec.SetEnv). A
+// switch. A profile export cannot replace either (shellwrap.WrapSpec.SetEnv). A
 // replaced helper spec would send each permission decision elsewhere.
 func (c launchConfig) setEnv() []string {
 	return []string{c.helperEnv, envSkipUpdateCheck + "=1"}
@@ -205,7 +206,7 @@ func (a *Agent) startProcess(threadID string, config threadConfiguration, settin
 	}
 
 	ctx, cancel := context.WithCancel(a.ctx)
-	prepared, err := launch.Wrap(ctx, launch.WrapSpec{
+	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
 		Shell:        a.launch.opts.Shell,
 		LoginShell:   a.launch.opts.LoginShell,
 		Launch:       a.launch.spec,

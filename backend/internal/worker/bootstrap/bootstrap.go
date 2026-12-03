@@ -102,6 +102,7 @@ type Params struct {
 	AgentStartupConcurrency int
 	UseLoginShell           bool
 	SshEnabled              bool
+	SshAuthBroker           sshworker.InteractiveAuthBroker
 	HubBridgeDial           func(context.Context) (net.Conn, error)
 	DirectHubURL            func(context.Context) string
 	WakeLock                *wakelock.ActivityTracker
@@ -300,6 +301,7 @@ func Wire(p Params) *Wiring {
 		APITimeout:          p.APITimeout,
 		UseLoginShell:       p.UseLoginShell,
 		SshEnabled:          p.SshEnabled,
+		SshAuthBroker:       p.SshAuthBroker,
 		HubBridgeDial:       p.HubBridgeDial,
 		DirectHubURL:        p.DirectHubURL,
 		WakeLock:            p.WakeLock,

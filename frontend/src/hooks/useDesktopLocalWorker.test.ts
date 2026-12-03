@@ -16,6 +16,7 @@ const DISTRIBUTED_CAPS: PlatformCapabilities = {
   windowControl: true,
   systemPermissions: true,
   localSolo: false,
+  sshInteractiveAuth: true,
 }
 
 const mockIsTauri = vi.hoisted(() => ({ value: true }))
@@ -28,6 +29,7 @@ const mockCaps = vi.hoisted(() => ({
     windowControl: true,
     systemPermissions: true,
     localSolo: false,
+    sshInteractiveAuth: true,
   } as PlatformCapabilities,
 }))
 

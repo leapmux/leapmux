@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 func TestContextUse_RejectsEmptyFlagsAndClearRemovesFields(t *testing.T) {
@@ -150,7 +151,7 @@ func TestTabClose_WorktreeDiscardFailureAndBatchRenderText(t *testing.T) {
 }
 
 func TestTerminalChunkSanitizer_HandlesSplitSequences(t *testing.T) {
-	s := cli.NewTerminalSanitizer()
+	s := termsanitize.New()
 	// Split 8-bit C1 CSI and split DCS across two chunks.
 	out1 := s.Write([]byte("hello\xc2\x9b31"))
 	out2 := s.Write([]byte("mworld\x1bPpayload"))
@@ -159,7 +160,7 @@ func TestTerminalChunkSanitizer_HandlesSplitSequences(t *testing.T) {
 	assert.Equal(t, "helloworld!", out1+out2+out3+rem)
 
 	// Split long OSC (>256 bytes) across chunks.
-	s2 := cli.NewTerminalSanitizer()
+	s2 := termsanitize.New()
 	longPayload := strings.Repeat("A", 300)
 	a := s2.Write([]byte("pre\x1b]52;c;" + longPayload))
 	b := s2.Write([]byte("end\x07post"))

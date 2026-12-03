@@ -13,6 +13,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 // terminalReadLong is the help of `terminal read`. The scrollback limit
@@ -181,7 +182,7 @@ type screenCursor struct {
 
 func (r renderedScreen) RenderText(w io.Writer) error {
 	for _, line := range r.Lines {
-		if _, err := io.WriteString(w, cli.SanitizeTerminalText(line)+"\n"); err != nil {
+		if _, err := io.WriteString(w, termsanitize.Text(line)+"\n"); err != nil {
 			return err
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
@@ -38,7 +39,7 @@ type CLIRun struct {
 	StripEnvKeys []string
 	// SetEnv are set by the shell wrapper after the profile runs and after
 	// StripEnvKeys are removed, just before the program starts. Each entry is
-	// `NAME=VALUE`, and launch.WrapSpec.SetEnv states the rules. Put here a
+	// `NAME=VALUE`, and shellwrap.WrapSpec.SetEnv states the rules. Put here a
 	// value that must reach the program unchanged: a profile export can replace
 	// a value that Env sets, because the shell runs the profile after it.
 	SetEnv []string
@@ -81,7 +82,7 @@ func RunCLI(ctx context.Context, run CLIRun) (output []byte, resultErr error) {
 	if env == nil {
 		env = []string{}
 	}
-	prepared, err := launch.Wrap(ctx, launch.WrapSpec{
+	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
 		Shell:        shell,
 		LoginShell:   run.LoginShell,
 		Launch:       spec,
@@ -105,7 +106,7 @@ func RunCLI(ctx context.Context, run CLIRun) (output []byte, resultErr error) {
 			output, resultErr = nil, errors.Join(resultErr, err)
 		}
 	}()
-	stdout := launch.LimitedBuffer{Limit: run.MaxOutput}
+	stdout := shellwrap.LimitedBuffer{Limit: run.MaxOutput}
 	stderr := prepared.NewDiagnostics(maxCLIStderr)
 	// Observe the native exit without waiting for inherited writers to close.
 	// Keep the CLI's output drain limit, even when the command has exited.
@@ -128,7 +129,7 @@ func RunCLI(ctx context.Context, run CLIRun) (output []byte, resultErr error) {
 	body, ready := AfterPreamble(stdout.Bytes(), delimiter)
 	runErr = stderr.ExitError(runErr, ready)
 	if err := errors.Join(runErr, cleanupErr); err != nil {
-		if ctx.Err() != nil && (startErr != nil || pipes.owner.CanceledWhileRunning()) && !errors.Is(runErr, launch.ErrNoCandidate) {
+		if ctx.Err() != nil && (startErr != nil || pipes.owner.CanceledWhileRunning()) && !errors.Is(runErr, shellwrap.ErrNoCandidate) {
 			return nil, fmt.Errorf("`%s` did not answer within %s", strings.Join(append([]string{run.Label}, run.Args...), " "), run.Timeout)
 		}
 		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
