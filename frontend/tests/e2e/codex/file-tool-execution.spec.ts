@@ -122,58 +122,67 @@ codexTest('reads edits and creates private files with native result and reload p
   await exerciseFileToolExecution(codexExecContext(native))
 })
 
-codexTest('keeps space for the expand control beside a non-expandable gap in both diff views', async ({ native }) => {
-  const { page } = native
-  const { workingDir } = await currentNativeAgent(native)
-  const path = join(workingDir, 'gap.ts')
-  const lines = Array.from({ length: 32 }, (_, index) => `const line${index + 1} = ${index + 1}`)
-  writeFileSync(path, `${lines.join('\n')}\n`)
-  await runNativeToolTurn(codexExecContext(native), {
-    toolCalls: [
-      codexApplyPatch('edit-gap', [
-        '*** Begin Patch',
-        `*** Update File: ${path}`,
-        '@@',
-        '-const line8 = 8',
-        '+const line8 = 80',
-        '@@',
-        '-const line26 = 26',
-        '+const line26 = 260',
-        '*** End Patch',
-        '',
-      ].join('\n')),
-    ],
-    prompt: 'Apply the two scripted changes to gap.ts.',
-    answer: 'Both changes were applied.',
-  })
+for (const { pointer, hasTouch, labelOffset } of [
+  { pointer: 'mouse', hasTouch: false, labelOffset: 34 },
+  { pointer: 'touch', hasTouch: true, labelOffset: 32 },
+]) {
+  codexTest.describe(`non-expandable gaps with a ${pointer} pointer`, () => {
+    codexTest.use({ hasTouch })
 
-  const result = messageBubbles(page).filter({
-    has: page.locator(`[data-file-diff][data-file-path="${cssAttributeValue(path)}"]:visible`),
-  }).first()
-  const diff = result.locator('[data-file-diff]:visible')
-  const gap = diff.locator(':is([data-unified], [data-deletions]) [data-gutter] [data-separator="line-info"] [data-separator-wrapper]:visible').last()
-  for (const view of ['single', 'split']) {
-    await expect(diff.locator('pre[data-diff-type]')).toHaveAttribute('data-diff-type', view)
-    await expect(gap.locator('[data-unmodified-lines]')).toBeVisible()
-    await expect(gap.locator('[data-expand-button]')).toHaveCount(0)
-    const geometry = await readAttached(gap.locator('[data-separator-content]'), 'non-expandable separator geometry', (matches) => {
-      const label = matches.find(element => element.isConnected)
-      const wrapper = label?.parentElement
-      if (!label || !wrapper)
-        return null
-      const padding = Number.parseFloat(getComputedStyle(wrapper).paddingLeft)
-      return {
-        labelOffset: label.getBoundingClientRect().left - wrapper.getBoundingClientRect().left - padding,
-        dividerWidth: getComputedStyle(wrapper, '::before').borderInlineEndWidth,
+    codexTest('keeps space for the expand control beside a non-expandable gap in both diff views', async ({ native }) => {
+      const { page } = native
+      const { workingDir } = await currentNativeAgent(native)
+      const path = join(workingDir, 'gap.ts')
+      const lines = Array.from({ length: 32 }, (_, index) => `const line${index + 1} = ${index + 1}`)
+      writeFileSync(path, `${lines.join('\n')}\n`)
+      await runNativeToolTurn(codexExecContext(native), {
+        toolCalls: [
+          codexApplyPatch('edit-gap', [
+            '*** Begin Patch',
+            `*** Update File: ${path}`,
+            '@@',
+            '-const line8 = 8',
+            '+const line8 = 80',
+            '@@',
+            '-const line26 = 26',
+            '+const line26 = 260',
+            '*** End Patch',
+            '',
+          ].join('\n')),
+        ],
+        prompt: 'Apply the two scripted changes to gap.ts.',
+        answer: 'Both changes were applied.',
+      })
+
+      const result = messageBubbles(page).filter({
+        has: page.locator(`[data-file-diff][data-file-path="${cssAttributeValue(path)}"]:visible`),
+      }).first()
+      const diff = result.locator('[data-file-diff]:visible')
+      const gap = diff.locator(':is([data-unified], [data-deletions]) [data-gutter] [data-separator="line-info"] [data-separator-wrapper]:visible').last()
+      for (const view of ['single', 'split']) {
+        await expect(diff.locator('pre[data-diff-type]')).toHaveAttribute('data-diff-type', view)
+        await expect(gap.locator('[data-unmodified-lines]')).toBeVisible()
+        await expect(gap.locator('[data-expand-button]')).toHaveCount(0)
+        const geometry = await readAttached(gap.locator('[data-separator-content]'), 'non-expandable separator geometry', (matches) => {
+          const label = matches.find(element => element.isConnected)
+          const wrapper = label?.parentElement
+          if (!label || !wrapper)
+            return null
+          const padding = Number.parseFloat(getComputedStyle(wrapper).paddingLeft)
+          return {
+            labelOffset: label.getBoundingClientRect().left - wrapper.getBoundingClientRect().left - padding,
+            dividerWidth: getComputedStyle(wrapper, '::before').borderInlineEndWidth,
+          }
+        })
+        expect(geometry).toEqual({ labelOffset, dividerWidth: '2px' })
+        if (view === 'single') {
+          await diff.click({ button: 'right' })
+          await page.getByRole('menuitem', { name: 'Switch to split view' }).click()
+        }
       }
     })
-    expect(geometry).toEqual({ labelOffset: 34, dividerWidth: '2px' })
-    if (view === 'single') {
-      await diff.click({ button: 'right' })
-      await page.getByRole('menuitem', { name: 'Switch to split view' }).click()
-    }
-  }
-})
+  })
+}
 
 codexTest('renders the native rename destination from the current tagged update record', async ({ native }) => {
   const agent = await currentNativeAgent(native)
