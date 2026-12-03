@@ -9,7 +9,7 @@ import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { DialogState } from '~/hooks/createDialogState'
 import type { SshGatewayWorker } from '~/lib/sshGateways'
 import { equals } from '@bufbuild/protobuf'
-import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from 'solid-js'
 import { getCapabilities, isTunnelAvailable, platformBridge } from '~/api/platformBridge'
 import {
   deleteSshHost,
@@ -54,8 +54,8 @@ type SshDialogMode = { kind: 'create' } | { kind: 'edit', host: ManagedSshHost }
  * and the dialogs that mutate them.
  *
  * Lifted out of `AppShell` because it shares nothing with the rest of that
- * component — no tabs, no layout, no projection, no CRDT. It receives the user
- * ID for the registry and the identity lifetime for tunnels. Leaving it inline
+ * component — no tabs, no layout, no projection, no CRDT. It receives one trust
+ * scope for Worker registry and tunnel operations. Leaving it inline
  * meant a change to how workers are
  * listed landed in the same 1300-line file that owns the CRDT bootstrap, the
  * tab join, git-status orchestration and routing policy.
@@ -66,7 +66,6 @@ type SshDialogMode = { kind: 'create' } | { kind: 'edit', host: ManagedSshHost }
  * has no other use for.
  */
 export interface UseWorkerSectionOpts {
-  getUserId: () => string
   workerTrustScope: () => WorkerTrustScope
   /**
    * Where a TOFU key-pin mismatch is surfaced. Owned by the caller because it
@@ -138,13 +137,12 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   })
 
   async function fetchWorkers(): Promise<void> {
-    const uid = opts.getUserId()
-    if (!uid)
-      return
     const capturedScope = opts.workerTrustScope()
+    if (!capturedScope.userId || !isScopeLive(capturedScope))
+      return
     try {
       const fetched = await listAllWorkers()
-      if (!isScopeLive(capturedScope) || opts.getUserId() !== uid)
+      if (!isScopeLive(capturedScope))
         return
       const stable = workerIdentity.stabilize(fetched)
       setWorkers(stable)
@@ -156,7 +154,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
       }
     }
     catch (err) {
-      if (!isScopeLive(capturedScope) || opts.getUserId() !== uid)
+      if (!isScopeLive(capturedScope))
         return
       // Best effort: a failed read keeps the last successful list, which is
       // empty before the first one. The next `workersChanged` event or
@@ -208,11 +206,10 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     return run
   }
 
-  // Fetch workers when the authenticated user is known.
-  createEffect(() => {
-    void opts.getUserId()
+  // Track scope changes even when a fetch queues behind an active request.
+  createEffect(on(opts.workerTrustScope, () => {
     void refetchWorkers()
-  })
+  }))
 
   // Belt-and-suspenders alongside Hub `workersChanged`: when Desktop's local
   // Worker reports connected before the Worker list reflects it, refresh once

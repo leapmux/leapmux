@@ -3,8 +3,8 @@ import type { createWorkspaceStore } from '~/stores/workspace.store'
 export interface ResolveActiveWorkspaceArgs {
   /** Currently active workspace, or null when nothing is selected yet. */
   activeWorkspaceId: string | null
-  /** Authenticated user id. Empty until the session restore finishes. */
-  userId: string
+  /** The authenticated user ID, if the session has one. */
+  userId: string | undefined
   workspaceState: ReturnType<typeof createWorkspaceStore>['state']
   /**
    * The workspace this user was last on, read from browser storage. Undefined

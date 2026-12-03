@@ -29,10 +29,9 @@ import { activeTabKey, focusedTileKey, tileActiveTabsKey } from './tabPersistenc
  * workspace. The gate matters because before it lands the projected tree is a
  * placeholder, so there is nothing worth recording.
  *
- * It asks the projection directly rather than riding `workspaceLoading`, which
- * is the PAINT gate: a watchdog clears that one on a timer so a wedged
- * bootstrap still renders a shell instead of a blank pane. Sharing it here
- * meant the timer also authorised these writes against an empty projection.
+ * The watchdog can show the bootstrap failure while the workspace is still
+ * absent from the projection. The writers still wait for `hasWorkspace` so
+ * they cannot clear saved choices before the restore reads them.
  *
  * Writers and {@link restoreTabSelection} share no ordering guarantee — both
  * gate on `hasWorkspace`, but the restore carries its own extra conditions (a

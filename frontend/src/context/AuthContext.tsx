@@ -2,7 +2,7 @@ import type { Timestamp } from '@bufbuild/protobuf/wkt'
 import type { Location } from '@solidjs/router'
 import type { ParentComponent } from 'solid-js'
 import type { EmailVerificationStatus, GetCurrentUserResponse, SessionReport, User } from '~/generated/proto/leapmux/v1/auth_pb'
-import type { StorageAccount } from '~/lib/browserStorage'
+import type { HubUserId, StorageAccount } from '~/lib/browserStorage'
 import type { CaptchaRequestFields } from '~/lib/captchaForm'
 import type { WorkerTrustScope } from '~/lib/workerTrustScope'
 import { create } from '@bufbuild/protobuf'
@@ -15,7 +15,7 @@ import { advanceAuthSessionEpoch, loadTimeouts, setElevationAdoptionOpener, setO
 import { channelManager } from '~/api/workerRpc'
 import { LoginRequestSchema } from '~/generated/proto/leapmux/v1/auth_pb'
 import { setBootPhase, setBootShell } from '~/lib/bootSplashTheme'
-import { prepareStorageAccount, setStorageAccount, storageAccountFor } from '~/lib/browserStorage'
+import { prepareStorageAccount, setStorageAccount, storageAccountFor, storageAccountUserId } from '~/lib/browserStorage'
 import { createStableContext } from '~/lib/createStableContext'
 import { dropElevation as dropElevationRequest, elevateWithPasskey as elevateWithPasskeyRequest, elevateWithPassword as elevateWithPasswordRequest } from '~/lib/elevation'
 import { formatErrorMessage } from '~/lib/errors'
@@ -135,6 +135,8 @@ export type { WorkerTrustScope } from '~/lib/workerTrustScope'
 
 export interface AuthState {
   user: () => User | null
+  /** The adopted Hub user ID, with updates only when the ID changes. */
+  hubUserId: () => HubUserId | undefined
   /** The hydrated browser-storage identity published with `user`. */
   storageAccount: () => StorageAccount | null
   /** Subscribe to an authenticated account ending before its shell unmounts. */
@@ -270,6 +272,7 @@ export const AuthProvider: ParentComponent = (props) => {
   const [identity, setIdentity] = createSignal<{ user: User, storageAccount: StorageAccount } | null>(null)
   const user = createMemo(() => identity()?.user ?? null)
   const storageAccount = createMemo(() => identity()?.storageAccount ?? null)
+  const hubUserId = createMemo(() => storageAccountUserId(storageAccount()) ?? undefined)
   const accountEndListeners = new Set<(account: StorageAccount) => void>()
   const onAccountEnd = (listener: (account: StorageAccount) => void): (() => void) => {
     accountEndListeners.add(listener)
@@ -1135,6 +1138,7 @@ export const AuthProvider: ParentComponent = (props) => {
 
   const state: AuthState = {
     user,
+    hubUserId,
     storageAccount,
     onAccountEnd,
     loading,

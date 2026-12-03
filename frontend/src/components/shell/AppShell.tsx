@@ -14,7 +14,6 @@ import type { BranchRef } from '~/components/workspace/workspaceTabTree.model'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { LinkConfirmState } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
-import type { HubUserId } from '~/lib/browserStorage'
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
 import type { Tab } from '~/stores/tab.types'
@@ -142,9 +141,7 @@ const log = createLogger('shell')
 
 export const AppShell: Component = () => {
   const auth = useAuth()
-  // Account-owned stores reset on ID changes. A profile refresh replaces the
-  // user object and keeps the same ID.
-  const userId = createMemo(() => (auth.user()?.id ?? '') as HubUserId)
+  const { hubUserId } = auth
   const workspace = useWorkspace()
   const preferences = usePreferences()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -164,17 +161,29 @@ export const AppShell: Component = () => {
   // its user events. Neither one reads anything that the runtime creates.
   const keyPinConfirmDialog = createDialogState<KeyPinConfirmState>()
   const workerSection = useWorkerSection({
-    getUserId: () => userId(),
     workerTrustScope: auth.workerTrustScope,
     keyPinConfirmDialog,
   })
 
   // Workspace & section loading
   const { loadWorkspaces, loadSections, handleMoveSection, handleMoveSectionServer } = useWorkspaceLoader({
-    userId,
+    userId: hubUserId,
     workspaceStore,
     sectionStore,
   })
+
+  // A successful profile refresh gives failed lists another chance to load.
+  // The account ID still controls when the stores and connection reset.
+  createEffect(on(auth.user, (current, previous) => {
+    if (!current?.id || current.id !== previous?.id)
+      return
+    if (workspaceStore.state.error !== null)
+      void loadWorkspaces()
+    if (sectionStore.state.error !== null)
+      void loadSections()
+    if (workerSection.registry.error() !== null)
+      void workerSection.refetchWorkers()
+  }))
 
   const {
     crdtState,
@@ -185,7 +194,6 @@ export const AppShell: Component = () => {
   } = useCrdtRuntime({
     storageAccount: auth.storageAccount,
     onAccountEnd: auth.onAccountEnd,
-    hubUserId: userId,
     getWorkspaceId: () => workspace.activeWorkspaceId() ?? null,
     activeClient,
     // Created/renamed/deleted events on the user WS stream refresh the sidebar
@@ -380,8 +388,7 @@ export const AppShell: Component = () => {
     applySwipe: applyMobileSwipe,
   } = mobileOverlayState
 
-  // Shared turn-end signal: bumped when an agent turn ends.
-  // Drives sound playback, git file status refresh, and directory tree refresh.
+  // Refresh Git file status and the directory tree after eligible agent turns end.
   const [turnEndTrigger, setTurnEndTrigger] = createSignal(0)
 
   // No reconciler. `tabView` joins the projection with `tabMetadata` on read, so
@@ -395,12 +402,11 @@ export const AppShell: Component = () => {
   // tab to them, so the routine make-grid race is gone; see `tabView.ts` for
   // what genuinely remains.
 
-  // Hydrate CRDT-projected tabs whose worker-side metadata (file path,
-  // agent record, terminal title) hasn't arrived yet. The hook fires
-  // off one best-effort fetch per pending tab; see useTabHydrators for
-  // the per-type predicates.
+  // Hydrate CRDT-projected tabs from their workers. The hook fetches file and
+  // image payloads per tab and batches agent and terminal requests by worker.
+  // It limits retries for failed requests and batches that leave tabs pending.
   const tabHydrators = useTabHydrators({
-    hubUserId: userId,
+    hubUserId,
     view: tabView,
     metadata: tabMetadata,
     repoGitStore,
@@ -437,7 +443,7 @@ export const AppShell: Component = () => {
   })
 
   const creation = useTabCreation({
-    userId: () => userId(),
+    userId: hubUserId,
     state: crdtState,
     activeWorkspaceId: () => workspace.activeWorkspaceId(),
     view: tabView,
@@ -569,15 +575,10 @@ export const AppShell: Component = () => {
     }
   })
 
-  // Constant-true today: `(app).tsx` has exactly one leaf (`/`) and
-  // hasWorkspaceDesktopChrome matches it, so every guard below always passes.
-  // It is kept, not inlined away, because it is the predicate the documented
-  // extension path in `(app).tsx` describes: adding a non-workspace leaf under
-  // `(app)/` is a type error at the layout (AppShell takes no children), but
-  // nothing would stop these three EFFECTS from running on it -- and one of
-  // them activates a workspace, mounting the whole per-workspace machinery
-  // (CRDT bootstrap, tab fetch, presence heartbeat) on a route that wanted
-  // none of it. Deleting them would make that extension silently hostile.
+  // The authenticated layout currently has one route, `/`. If it gains another
+  // route, this check keeps the CLI PATH check, automatic workspace selection,
+  // and page title updates on the workspace route. The CRDT stream and tab
+  // metadata hydration run for the account.
   const isWorkspaceRoute = createMemo(() => hasWorkspaceDesktopChrome(location.pathname))
 
   // macOS-only: when the user enters the workspace view in Solo mode, ask
@@ -604,7 +605,7 @@ export const AppShell: Component = () => {
         return
       if (status.state === 'missing' || status.state === 'mismatch')
         setCliPathInfo(status)
-    })()
+    })().catch(err => log.warn('Could not check whether the LeapMux CLI is on PATH', err))
   })
 
   // The only writer of WorkspaceContext's activeWorkspaceId. It flips the
@@ -663,7 +664,7 @@ export const AppShell: Component = () => {
     // before the agent tab exists and select a fallback tab.
     if (newWorkspaceDialog.value())
       return
-    const uid = userId()
+    const uid = hubUserId()
     const decision = resolveActiveWorkspace({
       activeWorkspaceId: workspace.activeWorkspaceId(),
       userId: uid,
@@ -708,16 +709,17 @@ export const AppShell: Component = () => {
     return workspaceStore.state.workspaces.find(s => s.id === id) ?? null
   })
 
-  // Whether the active workspace is in an archived section
-  const isActiveWorkspaceArchived = createMemo(() => {
-    const wsId = workspace.activeWorkspaceId()
-    if (!wsId)
-      return false
-    const sectionId = sectionStore.getSectionForWorkspace(wsId)
+  function isWorkspaceArchived(workspaceId: string): boolean {
+    const sectionId = sectionStore.getSectionForWorkspace(workspaceId)
     if (!sectionId)
       return false
     const section = sectionStore.state.sections.find(s => s.id === sectionId)
     return section?.sectionType === SectionType.WORKSPACES_ARCHIVED
+  }
+
+  const isActiveWorkspaceArchived = createMemo(() => {
+    const workspaceId = workspace.activeWorkspaceId()
+    return !!workspaceId && isWorkspaceArchived(workspaceId)
   })
 
   // Whether ONE NAMED workspace can be mutated. Per id, because a dialog can
@@ -737,11 +739,7 @@ export const AppShell: Component = () => {
     // the id, so only it can test for presence.
     if (!workspaceStore.state.workspaces.some(w => w.id === workspaceId))
       return false
-    const sectionId = sectionStore.getSectionForWorkspace(workspaceId)
-    const archived = sectionId
-      ? sectionStore.state.sections.find(s => s.id === sectionId)?.sectionType === SectionType.WORKSPACES_ARCHIVED
-      : false
-    return isWorkspaceMutatable(archived)
+    return isWorkspaceMutatable(isWorkspaceArchived(workspaceId))
   }
 
   /**
@@ -779,12 +777,8 @@ export const AppShell: Component = () => {
   })
   const activeTabType = createMemo(() => activeTab()?.type ?? null)
 
-  // Whether the active tab's working tree is settled enough to query git
-  // status. Used to gate every repoGitStore.refresh — both the workspace-list
-  // tab fields and the Files section's per-row badges read from the same
-  // store, so a single gate protects both. See isTabReadyForGitStatus
-  // for the rationale on why we defer during a STARTING tab's phase-0
-  // window.
+  // Automatic Git status refreshes from AppShell wait until the active tab's
+  // working tree is ready. See isTabReadyForGitStatus for the startup checks.
   const activeTabReady = createMemo(() => {
     const tab = activeTab() ?? undefined
     return isTabReadyForGitStatus(tab, agentTabToInfo(tab))
@@ -867,7 +861,7 @@ export const AppShell: Component = () => {
    * Two effects need exactly this — a turn ending, and the active tab's
    * context changing — and each used to hand-write the same three steps 460
    * lines apart. The gate is the subtle part: another agent's turn can fire
-   * while the active tab is still inside its phase-0 window, so both must
+   * while the active tab is still starting, so both must
    * defer until `activeTabReady` (see its definition for why).
    *
    * A context change to a tab with no working tree leaves nothing to refresh;
@@ -982,9 +976,6 @@ export const AppShell: Component = () => {
   })
   resendUnsentSizesRef = termOps.resendUnsentSizes
 
-  // Answers "would closing this tab interrupt running work". Reads the pushed
-  // activity state for an agent and asks the worker for a terminal's process
-  // tree; see the probe's own header for why the two differ.
   // One definition of "this tab's registry rows", and one instance of it. The
   // tab chip and the close guard must not scope the same question differently,
   // so the renderer takes this object rather than building a second one from
@@ -994,6 +985,9 @@ export const AppShell: Component = () => {
     tasksForRoot: (rootId: string) => chatStore.backgroundTasks.get(rootId),
   })
 
+  // The close guard asks the Worker for exact root-agent activity and running
+  // terminal processes. The published activity in the reply updates the
+  // display. The task scope supplies titles for agent warnings.
   const busyProbe = createTabBusyProbe({
     tasksFor: taskScope.tasksForTab,
     seedActivity: agentActivityStore.seedPublished,
@@ -1042,9 +1036,8 @@ export const AppShell: Component = () => {
   // Filled in once `tileRenderer` exists, matching `activeQuakeKeyIdRef` above.
   let isFocusedChatOutlineOpenRef: (() => boolean) | undefined
 
-  // A function declaration, not a const: `tabOps` is declared below and this is
-  // only ever CALLED from a later event, so hoisting is what lets the guard sit
-  // beside the ref it wraps rather than a hundred lines further down.
+  // Hoist this declaration so the hooks above can receive it during setup.
+  // Callers invoke it after tabOps is initialized.
   // Checking both tab rename and an open chat outline keeps automatic composer
   // focus from stealing focus out of either surface.
   function focusEditor(): void {
@@ -1107,19 +1100,11 @@ export const AppShell: Component = () => {
 
   createEffect(() => {
     const wsId = workspace.activeWorkspaceId()
-    if (!wsId || !userId())
+    if (!wsId || !hubUserId())
       return
-    // Reads the projection, so this effect re-runs as the CRDT bootstrap lands
-    // and the restore gets a real chance rather than one against an empty tree.
+    // The workspace list can select a workspace before CRDT delivers it.
+    // The restore reads the projection so this effect can retry after delivery.
     restoreTabSelection(wsId)
-    // Only AFTER the bootstrap has actually delivered this workspace.
-    //
-    // `activeWorkspaceId` comes from the `listWorkspaces` HTTP response, which
-    // normally lands BEFORE the CRDT bootstrap arrives over the userevents
-    // socket, so clearing the flag on that first pass would paint a placeholder
-    // tree as a real one — and `DesktopLayout`'s action handlers would emit ops
-    // identifying a node the hub has never heard of.
-    //
   })
 
   /**
@@ -1151,8 +1136,7 @@ export const AppShell: Component = () => {
    */
   const centerReady = createMemo(() => !!activeWorkspace() && workspaceReady())
 
-  /** The shared "nothing to tile" input: no selection AND no saved id. */
-  const centerNoWorkspace = createMemo(() => !activeWorkspace() && !workspace.activeWorkspaceId())
+  const centerNoWorkspace = createMemo(() => !workspace.activeWorkspaceId())
 
   /**
    * Hold BootSplash over the shell until lists and (when applicable) tabs are
@@ -1281,12 +1265,10 @@ export const AppShell: Component = () => {
   })
   useLayoutFocusSweep(() => projection(), layoutStore)
 
-  // Mirror the selection / focus pointers to sessionStorage so the restore path
-  // above can re-activate the user's last tab and tile after a refresh. Gated
-  // on the same `hasWorkspace` the restore waits for — NOT on `workspaceLoading`,
-  // which the watchdog clears on a timer: that would let a wedged bootstrap
-  // authorise writes against empty state and delete the keys the restore has
-  // not read yet.
+  // Save tab and tile selection to sessionStorage for the next page load.
+  // Persistence and restore both require the workspace in the projection.
+  // A bootstrap timeout can reveal the shell while those saved keys still
+  // need protection from writes against an empty projection.
   useTabPersistence({
     selection,
     layoutStore,
@@ -1873,19 +1855,12 @@ export const AppShell: Component = () => {
     onActivateLocalLink: handleActivateLocalLink,
   })
 
-  // Refresh git status only when workerId or workingDir actually changes
-  // (not on every tab switch within the same worker context). Including
-  // activeTabReady in the dep key lets the effect re-fire when a STARTING
-  // tab finishes its phase-0 window — see activeTabReady for why we defer.
-  createEffect(on(
-    () => {
-      const ctx = getCurrentTabContext()
-      return `${ctx.workerId}\0${ctx.gitToplevel}\0${ctx.workingDir}\0${activeTabReady()
-        ? '1'
-        : '0'}`
-    },
-    () => refreshGitStatusForActiveTab(),
-  ))
+  // Refresh when the active Git context changes, including when the tab finishes starting.
+  const gitStatusContextKey = createMemo(() => {
+    const ctx = getCurrentTabContext()
+    return `${ctx.workerId}\0${ctx.gitToplevel}\0${ctx.workingDir}\0${activeTabReady()}`
+  })
+  createEffect(on(gitStatusContextKey, refreshGitStatusForActiveTab))
 
   // The layer components close over the parent's scope so the outer JSX
   // stays flat — no nested `<Show>` ladders, no need to thread the dozens
@@ -2052,12 +2027,10 @@ export const AppShell: Component = () => {
             <UntrustedLinkConfirmProvider value={confirmLink}>
               <DesktopResetRecovery />
               {/*
-          Rendered unconditionally. There used to be a "workspace not found" case
-          here, for a URL identifying a workspace the user does not own. No URL identifies
-          one any more: the active id is either this user's own click on their own
-          sidebar, or a saved id that `resolveActiveWorkspace` has already checked
-          against the loaded list — so the dead-end 404 has no way to be reached,
-          and the missing-workspace case became a fallback instead of a page.
+          Workspace selection lives inside the shell. When there is no valid
+          selection, `resolveActiveWorkspace` can adopt a saved or first loaded
+          workspace. The center shows its own fallback when it has no workspace
+          to render.
 
           BootSplash sits as an absolute overlay until `shellReady`, then fades
           out over the revealed chrome (exit crossfade). The shell mounts

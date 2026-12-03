@@ -1,17 +1,56 @@
+import type { RpcMark } from './helpers/timingFixture'
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
+import { WorkerAgentService } from '../../src/generated/proto/leapmux/v1/agent_pb'
+import { WorkerGitService } from '../../src/generated/proto/leapmux/v1/git_pb'
+import { procedureOf } from '../../src/lib/rpcProcedure'
 import { test } from './fixtures'
+import { sentRpcMethods } from './helpers/notificationCopy'
+import { installRpcListeners } from './helpers/timingFixture'
 import {
   branchGroupRow,
   clickBranchMenuItem,
   pickMenuOption,
+  renameTabViaUI,
+  tabById,
+  visibleOnly,
 } from './helpers/ui'
+import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { showWorkspaceWithAgents } from './helpers/workspace'
 import { commitFile, createGitRepo } from './helpers/worktree'
 
 test.describe('Repo git focused key alignment', () => {
+  test('does not request Git status again when renaming the active tab', async ({ page, leapmuxServer }) => {
+    const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+    const repoDir = createGitRepo(dataDir, 'rename-git-status')
+    commitFile(repoDir, 'tracked.txt', 'original\n', 'add tracked file')
+    writeFileSync(join(repoDir, 'tracked.txt'), 'changed\n')
+    const { workspaceId, agentIds: [agentId] } = await showWorkspaceWithAgents(page, leapmuxServer, 'Rename Git status', { workingDir: repoDir })
+    await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
+    await expect(visibleOnly(page.getByTestId('files-filter-tab-bar')).first()).toBeVisible()
+    const tab = visibleOnly(tabById(page, agentId!))
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+
+    async function expectRpcSuccess(method: string) {
+      await expect.poll(() => page.evaluate((procedure) => {
+        const browser = window as Window & { __rpcMarks?: RpcMark[] }
+        return browser.__rpcMarks?.some(mark => mark.type === 'rpc-recv' && mark.method === procedure && mark.ok === true)
+      }, method)).toBe(true)
+    }
+
+    const getGitFileStatus = procedureOf(WorkerGitService.method.getGitFileStatus)
+    await installRpcListeners(page)
+    await visibleOnly(page.getByTestId('files-refresh')).first().click()
+    await expectRpcSuccess(getGitFileStatus)
+
+    await installRpcListeners(page)
+    await renameTabViaUI(page, tab, 'Renamed Git tab')
+    await expectRpcSuccess(procedureOf(WorkerAgentService.method.renameAgent))
+    expect(await sentRpcMethods(page)).not.toContain(getGitFileStatus)
+  })
+
   test('subdir agent shows git files UI and relabels after branch change', async ({
     page,
     leapmuxServer,

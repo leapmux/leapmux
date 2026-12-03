@@ -1309,6 +1309,48 @@ describe('AuthContext', () => {
       expect(adopted.signal.aborted).toBe(false)
     })
 
+    it('publishes the Hub user ID only on identity changes', async () => {
+      mockGetCurrentUser.mockReset().mockResolvedValue({
+        sessionReport: {
+          user: { id: 'u1', username: 'alice', isAdmin: false },
+        },
+      })
+      const { auth } = renderWithAuthCapture()
+      const observed: Array<string | undefined> = []
+      const dispose = createRoot((dispose) => {
+        createEffect(() => {
+          observed.push(auth().hubUserId())
+        })
+        return dispose
+      })
+      try {
+        expect(observed).toEqual([undefined])
+        await untilTrue(() => !auth().loading())
+        expect(observed).toEqual([undefined, 'u1'])
+
+        mockGetCurrentUser.mockResolvedValue({
+          sessionReport: {
+            user: { id: 'u1', username: 'alice-updated', isAdmin: false },
+          },
+        })
+        await auth().refreshUser()
+        expect(auth().user()?.username).toBe('alice-updated')
+        expect(observed).toEqual([undefined, 'u1'])
+
+        mockGetCurrentUser.mockResolvedValue({
+          sessionReport: {
+            user: { id: 'u2', username: 'bob', isAdmin: false },
+          },
+        })
+        await auth().refreshUser()
+        await auth().logout()
+        expect(observed).toEqual([undefined, 'u1', 'u2', undefined])
+      }
+      finally {
+        dispose()
+      }
+    })
+
     it('advances on sign-out and on sign-in as the same user', async () => {
       mockGetCurrentUser.mockResolvedValue({
         sessionReport: {

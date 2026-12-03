@@ -1,6 +1,6 @@
 import type { UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import type { WatchUserEvent } from '~/generated/proto/leapmux/v1/user_ops_pb'
-import type { HubUserId, StorageAccount } from '~/lib/browserStorage'
+import type { StorageAccount } from '~/lib/browserStorage'
 import type { Projection } from '~/lib/crdt'
 import type { CheckpointRecorder, CheckpointRecorderOptions, HydratedBase } from '~/lib/crdt/checkpointRecorder'
 import type { HydrationPayload, PersistedBase } from '~/lib/crdt/hydrate'
@@ -9,6 +9,7 @@ import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { channelManager } from '~/api/workerRpc'
 import { showStickyWarnToast, showWarnToast } from '~/components/common/Toast'
+import { storageAccountUserId } from '~/lib/browserStorage'
 import { createProjectionMemo, HLCClock, PendingOpsManager, setCRDTBridge } from '~/lib/crdt'
 import { CHECKPOINT_OP_LOG_THRESHOLD, createCheckpointRecorder } from '~/lib/crdt/checkpointRecorder'
 import { clearCheckpointAndOpLog, clearOwnerCheckpointAndOpLog, OWNER_TOUCH_INTERVAL_MS, sweepAbandonedCheckpoints, touchOwner } from '~/lib/crdt/checkpointStore'
@@ -41,19 +42,12 @@ const log = createLogger('useCrdtRuntime')
  */
 export interface UseCrdtRuntimeOpts {
   /**
-   * The storage account (hub + user id) that keys the checkpoint store; empty
-   * until the session restores. NOT the identity the Hub reports.
+   * The storage account that keys the checkpoint store. The runtime derives
+   * the raw user ID from it for the Hub stream and the pending manager.
    */
   storageAccount: () => StorageAccount | null
   /** Runs cleanup before AuthGuard disposes this runtime on logout. */
   onAccountEnd: (listener: (account: StorageAccount) => void) => () => void
-  /**
-   * The authenticated user id the Hub reports on each frame; empty until the
-   * session restores. `useUserEvents` compares it against every frame's
-   * `user_id`, so it must stay the raw id — a storage account here refuses
-   * every `UserMaterialized` frame and the CRDT never bootstraps.
-   */
-  hubUserId: () => HubUserId
   /** Which workspace new ops are attributed to. Read live by the bridge. */
   getWorkspaceId: () => string | null
   /**
@@ -195,13 +189,8 @@ export function useCrdtRuntime(opts: UseCrdtRuntimeOpts): CrdtRuntime {
    * Construct the manager. One definition so the hydrate path and the
    * hydrate-failure fallback cannot be given different constructor arguments.
    */
-  function makeManager(): PendingOpsManager {
-    // The constructor seeds `UserCrdtState.userId`, whose domain is the RAW Hub
-    // user id -- what `bootstrap` copies off `UserMaterialized` and what the
-    // checkpoint header persists. NOT `opts.storageAccount()`, which is the
-    // composed STORAGE account that keys the checkpoint store: seeding that
-    // would put two identity domains in one field, split at bootstrap.
-    return new PendingOpsManager(opts.hubUserId(), new HLCClock(ownClientId()), bumpPending)
+  function makeManager(account: StorageAccount): PendingOpsManager {
+    return new PendingOpsManager(storageAccountUserId(account), new HLCClock(ownClientId()), bumpPending)
   }
 
   /**
@@ -454,7 +443,7 @@ export function useCrdtRuntime(opts: UseCrdtRuntimeOpts): CrdtRuntime {
     // live was safe only because the re-mint's signal write happens to run this
     // effect's cleanup synchronously first -- a scheduling property, not an
     // invariant, and not one a future refactor would know it was relying on.
-    const coldStart = (): void => installObserverAndManager(makeManager(), uid, clientId, undefined)
+    const coldStart = (): void => installObserverAndManager(makeManager(uid), uid, clientId, undefined)
     try {
       if (payload && hydrateInto(uid, clientId, payload))
         return
@@ -483,7 +472,7 @@ export function useCrdtRuntime(opts: UseCrdtRuntimeOpts): CrdtRuntime {
    * the caller then cold-starts.
    */
   function hydrateInto(uid: StorageAccount, clientId: string, payload: HydrationPayload): boolean {
-    const mgr = makeManager()
+    const mgr = makeManager(uid)
     try {
       mgr.hydrate(payload)
     }
@@ -617,8 +606,9 @@ export function useCrdtRuntime(opts: UseCrdtRuntimeOpts): CrdtRuntime {
   // Open the per-user `/ws/userevents` subscription once the user id is
   // known. The hook stays live across workspace switches; per-
   // workspace stores slice the materialized state instead.
+  const socketUserId = createMemo(() => storageAccountUserId(opts.storageAccount()) ?? '')
   const userEvents = useUserEvents({
-    userId: () => opts.hubUserId(),
+    userId: socketUserId,
     activeClient: opts.activeClient,
     pending: () => pendingMgr(),
     // Gate the WS open on hydration so the resume cursor resolves against
