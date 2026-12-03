@@ -4,7 +4,7 @@
 // agent click through Input.setIgnoreInputEvents lifted for each call.
 // Usage: node window-auto.mjs <chrome executable> <scratch dir>
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -21,8 +21,14 @@ async function run(anti) {
   const dir = mkdtempSync(join(scratch, 'profile-'))
   const chrome = spawn(chromePath, [...BASE, ...(anti ? ANTI : []), '--remote-debugging-port=0', `--user-data-dir=${dir}`], { stdio: 'ignore' })
   const portFile = join(dir, 'DevToolsActivePort')
-  for (let i = 0; i < 300 && !existsSync(portFile); i++) await sleep(100)
-  const [port, path] = readFileSync(portFile, 'utf8').trim().split('\n')
+  // Chromium writes the file in two steps, and Windows refuses a read while the
+  // writer holds it (EBUSY), so read until both lines are there.
+  let port, path
+  for (let i = 0; i < 300 && !path; i++) {
+    try { [port, path] = readFileSync(portFile, 'utf8').trim().split('\n') }
+    catch {}
+    if (!path) await sleep(100)
+  }
   const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`)
   await new Promise(r => ws.addEventListener('open', r, { once: true }))
   let id = 1; const pending = new Map(); let frames = 0; let s
