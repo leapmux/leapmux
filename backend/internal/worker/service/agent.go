@@ -86,6 +86,7 @@ func deduplicateNonEmpty(ids []string) []string {
 
 // registerAgentHandlers registers all agent-related inner RPC handlers.
 func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
+	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceReconcileAgentMessagesProcedure, svc.reconcileAgentMessages)
 	registerAgentInputQueueHandlers(d, svc)
 	registerAgentSearchHandlers(d, svc)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, dispatchTracked,

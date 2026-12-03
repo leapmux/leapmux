@@ -11,7 +11,7 @@ import { toBinary } from '@bufbuild/protobuf'
 import { batch, untrack } from 'solid-js'
 import { createStore, produce, unwrap } from 'solid-js/store'
 import { invalidateMessageClassificationCache } from '~/components/chat/messageClassifier'
-import { MESSAGE_PAGE_LIMIT } from '~/generated/contracts/chat-history'
+import { LIVE_TAIL_MESSAGE_LIMIT, MESSAGE_PAGE_LIMIT, RETAINED_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
 import { AgentChatMessageSchema, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { lowerBoundBySeq } from '~/lib/binarySearch'
 import { invalidateMessageParseCache } from '~/lib/messageParser'
@@ -32,29 +32,12 @@ import { createTodoStore } from './chatTodoStore'
 import { createToolProgressStore } from './chatToolProgress'
 import { createTurnRetryOfferStore } from './chatTurnRetryOffer'
 
-/**
- * Limit the loaded messages while following the live tail. The reader can scroll
- * through this retained history before the buffer fetches an older page.
- */
-export const MAX_LOADED_CHAT_MESSAGES = 150
-
 /** What happened to messages that a resolver may hold outside the loaded window. */
 export type ChatWindowChange
   = | { kind: 'eviction', dropped: readonly AgentChatMessage[], kept: readonly AgentChatMessage[] }
     | { kind: 'retraction', includes: (message: Pick<AgentChatMessage, 'id' | 'seq'>) => boolean }
     | { kind: 'promotion', signal: AbortSignal }
 
-/**
- * Limit the loaded window while the reader scrolls above the live tail or the scroll hook fetches visible content.
- * loadOlderMessages and loadNewerPage use this ceiling instead of the base limit.
- * Hidden rows have zero scroll height, so three screens of visible content can require many more received rows.
- * Eight times the base limit accommodates stretches with approximately 90 percent hidden rows.
- * The Show hidden control exposes the remaining content after this ceiling applies.
- *
- * The base limit still controls a window that follows the live tail.
- * The larger window serves the reader above the tail.
- */
-export const MAX_LOADED_CHAT_MESSAGES_CEILING = 8 * MAX_LOADED_CHAT_MESSAGES
 /** Max number of loaded messages to keep for hidden/background agent tabs. */
 export const MAX_BACKGROUND_CHAT_MESSAGES = 50
 
@@ -354,7 +337,7 @@ export function createChatStore(opts?: ChatStoreOptions) {
       if (next !== previous) {
         if (next !== surviving) {
           publishWindowReplacement(agentId, surviving, next)
-          invalidateNewSupplements(surviving, next)
+          invalidateNewSupplements(agentId, surviving, next)
           reclaimDroppedRows(surviving, next)
         }
         spanIdx.reindex(agentId, next)
@@ -364,10 +347,8 @@ export function createChatStore(opts?: ChatStoreOptions) {
       landmarkLabels?.invalidate(agentId, seqs)
       notifyWindowObservers(agentId, { kind: 'retraction', includes })
       contentVersions.forget(removedIds)
-      if (revisions.length > 0) {
+      if (revisions.length > 0)
         syncLandmarksForMessages(agentId, revisions)
-        landmarkLabels?.invalidate(agentId, revisions.map(message => message.seq))
-      }
       for (const message of revisions) {
         notifyMessageObservers(agentId, message)
         liveTail.bump(agentId, message.seq)
@@ -388,16 +369,19 @@ export function createChatStore(opts?: ChatStoreOptions) {
   }
 
   function reconcileLoadedPage(agentId: string, sequences: readonly bigint[], revisions: AgentChatMessage[], handle?: WatchEventsHandle): void {
-    const seqs = new Set(sequences.filter(seq => seq > 0n))
-    if (seqs.size > 0)
-      commitRetraction(agentId, seqs, message => seqs.has(message.seq), handle, revisions)
-    else
-      mergeFetchedMessages(agentId, revisions, 'newer')
+    commitExactMessageChanges(agentId, sequences, handle, revisions)
   }
 
   function retractMessages(agentId: string, sequences: readonly bigint[], handle?: WatchEventsHandle): boolean {
+    return commitExactMessageChanges(agentId, sequences, handle)
+  }
+
+  function commitExactMessageChanges(agentId: string, sequences: readonly bigint[], handle?: WatchEventsHandle, revisions: AgentChatMessage[] = []): boolean {
     const seqs = new Set(sequences.filter(seq => seq > 0n))
-    return seqs.size > 0 && commitRetraction(agentId, seqs, message => seqs.has(message.seq), handle)
+    if (seqs.size > 0)
+      return commitRetraction(agentId, seqs, message => seqs.has(message.seq), handle, revisions)
+    mergeFetchedMessages(agentId, revisions, 'newer')
+    return false
   }
 
   const hasPendingLatestAnchor = (agentId: string): boolean => pendingLatestAnchors.get(agentId) === true
@@ -557,13 +541,18 @@ export function createChatStore(opts?: ChatStoreOptions) {
     contentVersions.bump(message.id)
   }
 
-  function invalidateNewSupplements(previous: AgentChatMessage[], next: AgentChatMessage[]): void {
+  function invalidateNewSupplements(agentId: string, previous: AgentChatMessage[], next: AgentChatMessage[]): void {
     const previousById = new Map(previous.map(message => [message.id, message]))
+    const revisedSeqs: bigint[] = []
     for (const message of next) {
       const old = previousById.get(message.id)
-      if (old && old.seq === message.seq && message.supplementalRevision > old.supplementalRevision)
+      if (old && old.seq === message.seq && message.supplementalRevision > old.supplementalRevision) {
         invalidateRenderedMessage(old)
+        revisedSeqs.push(message.seq)
+      }
     }
+    if (revisedSeqs.length > 0)
+      landmarkLabels?.invalidate(agentId, revisedSeqs)
   }
 
   /**
@@ -650,7 +639,7 @@ export function createChatStore(opts?: ChatStoreOptions) {
       const next = mergeWindow(prevWindow, fetched, side)
       publishWindowReplacement(agentId, prevWindow, next)
       if (next !== prevWindow) {
-        invalidateNewSupplements(prevWindow, next)
+        invalidateNewSupplements(agentId, prevWindow, next)
         setState('messagesByAgent', agentId, next)
         reindexSpans(agentId)
         reclaimDroppedRows(prevWindow, next)
@@ -680,7 +669,7 @@ export function createChatStore(opts?: ChatStoreOptions) {
           : message
       })
       publishWindowReplacement(agentId, prevRows, finalMessages)
-      invalidateNewSupplements(prevRows, finalMessages)
+      invalidateNewSupplements(agentId, prevRows, finalMessages)
       // Reclaim content versions for rows that leave the window.
       reclaimDroppedRows(prevRows, finalMessages)
       // Rebuild the span index before the update wakes reactive computations.
@@ -1097,16 +1086,17 @@ export function createChatStore(opts?: ChatStoreOptions) {
      * Trim the oldest rows while protecting the reader's current viewport.
      * minKeepNewest counts the rows from the viewport's top anchor through the tail.
      * The scroll hook calculates it so a normal trim preserves visible rows.
+     * Hidden rows have zero height, so three screens of visible content can require many more loaded rows.
      * Use these limits:
-     * - At the tail, zero selects MAX_LOADED_CHAT_MESSAGES.
+     * - At the tail, zero selects LIVE_TAIL_MESSAGE_LIMIT.
      * - Above the tail, a larger count protects the viewport.
-     * - MAX_LOADED_CHAT_MESSAGES_CEILING remains the maximum even when the viewport needs more rows.
+     * - RETAINED_MESSAGE_LIMIT remains the maximum even when the viewport needs more rows.
      * At that maximum, the trim can remove visible oldest rows and move the reader's position.
      */
     trimOldestToViewport(agentId: string, minKeepNewest: number) {
       const target = Math.min(
-        MAX_LOADED_CHAT_MESSAGES_CEILING,
-        Math.max(MAX_LOADED_CHAT_MESSAGES, minKeepNewest),
+        RETAINED_MESSAGE_LIMIT,
+        Math.max(LIVE_TAIL_MESSAGE_LIMIT, minKeepNewest),
       )
       this.trimOldestEnd(agentId, target)
     },
@@ -1174,12 +1164,12 @@ export function createChatStore(opts?: ChatStoreOptions) {
     /**
      * Stop visible-buffer fetches when the window comes within one page of its maximum row count.
      * A further page could force a trim on the opposite side and remove the visible buffer or live tail.
-     * Use MAX_LOADED_CHAT_MESSAGES_CEILING - MESSAGE_PAGE_LIMIT as the threshold.
+     * Use RETAINED_MESSAGE_LIMIT - MESSAGE_PAGE_LIMIT as the threshold.
      * Stopping at the ceiling itself could permit a final page to exceed it before trimNewestEnd sets hasMoreNewer.
      * The one-page margin prevents that final fetch from removing the live tail.
      */
     atWindowCeiling(agentId: string): boolean {
-      return loadedRows(agentId).length >= MAX_LOADED_CHAT_MESSAGES_CEILING - MESSAGE_PAGE_LIMIT
+      return loadedRows(agentId).length >= RETAINED_MESSAGE_LIMIT - MESSAGE_PAGE_LIMIT
     },
 
     isFetchingOlder(agentId: string): boolean {
@@ -1215,10 +1205,11 @@ export function createChatStore(opts?: ChatStoreOptions) {
     applyMessages,
     setLandingRefillPages: landingRefillPages.set,
     liveTail,
-    maxLoaded: MAX_LOADED_CHAT_MESSAGES,
-    maxLoadedCeiling: MAX_LOADED_CHAT_MESSAGES_CEILING,
+    maxLoaded: LIVE_TAIL_MESSAGE_LIMIT,
+    maxLoadedCeiling: RETAINED_MESSAGE_LIMIT,
     getFirstSeq: agentId => baseStore.getFirstSeq(agentId),
     getLastSeq: agentId => baseStore.getLastSeq(agentId),
+    getLoadedMessages: loadedRows,
     getFirstMessageSeq: agentId => firstMessageSeq(state.messagesByAgent[agentId] ?? []),
     getLastMessageSeq: agentId => lastMessageSeq(state.messagesByAgent[agentId] ?? []),
     caughtUpToLiveTail: agentId => baseStore.caughtUpToLiveTail(agentId),

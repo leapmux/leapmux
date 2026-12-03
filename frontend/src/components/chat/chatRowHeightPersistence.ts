@@ -3,10 +3,10 @@ import type { RowHeightCache, RowHeightCommitEntry } from './chatRowHeightCache'
 import type { ChatRowItem } from './chatRowItem'
 import type { AsyncLocalKey } from '~/lib/browserStorage'
 import { createEffect, onCleanup, untrack } from 'solid-js'
+import { RETAINED_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
 import { localStorageDrop, localStorageLoad, localStorageStore, onStorageAccountChange, PREFIX_CHAT_ROW_HEIGHTS, storageAccountId } from '~/lib/browserStorage'
 import { capMapInsertionOrder } from '~/lib/mapLru'
 import { fnv1a32Hex } from '~/lib/stringDigest'
-import { MAX_LOADED_CHAT_MESSAGES_CEILING } from '~/stores/chat.store'
 
 /**
  * Reload warm-start for the measured-height cache of the chat rows.
@@ -79,10 +79,10 @@ interface StoredRowHeights {
 
 /**
  * Storage cap, matching the in-memory window ceiling
- * (MAX_LOADED_CHAT_MESSAGES_CEILING): persisting more than the window can
+ * (RETAINED_MESSAGE_LIMIT): persisting more than the window can
  * ever hold buys nothing.
  */
-export const PERSISTED_ROW_HEIGHTS_MAX = MAX_LOADED_CHAT_MESSAGES_CEILING
+export const PERSISTED_ROW_HEIGHTS_MAX = RETAINED_MESSAGE_LIMIT
 
 /**
  * Save debounce. Measurements arrive in bursts (a premeasure band, a resize

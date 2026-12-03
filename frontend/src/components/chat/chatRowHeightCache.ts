@@ -1,6 +1,7 @@
 import type { Accessor } from 'solid-js'
 import type { ChatRowItem } from './chatRowItem'
 import { createSignal } from 'solid-js'
+import { RETAINED_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
 import { emitDevEvent } from '~/lib/devInstrument'
 import { capMapInsertionOrder } from '~/lib/mapLru'
 import { MEASURE_EPSILON_PX } from './createRowMeasurer'
@@ -58,13 +59,13 @@ export interface MeasurementCommitInfo {
  * heights of the rows that left the loaded window: a scroll-through-everything session
  * that churns far more rows than the window holds still limits memory, and a row that
  * returns to the window soon needs no new measure. The cap stays above the ceiling of the
- * loaded window (MAX_LOADED_CHAT_MESSAGES_CEILING = 8 * 150 = 1200), so that it leaves
+ * loaded window (RETAINED_MESSAGE_LIMIT), so that it leaves
  * room for such rows beside a full window.
  *
  * Exported so the eviction test derives its loop limit from the real
  * value instead of hard-coding it (and silently breaking when the cap changes).
  */
-export const HEIGHT_CACHE_MAX = 2400
+export const HEIGHT_CACHE_MAX = 2 * RETAINED_MESSAGE_LIMIT
 
 /**
  * The number of entries below the cap that one eviction frees. An eviction builds the set
@@ -73,7 +74,7 @@ export const HEIGHT_CACHE_MAX = 2400
  * newly measured rows would build 150 sets of up to 1200 ids. So one eviction drops this
  * many of the least recently measured entries, and the next ones need no eviction.
  */
-export const HEIGHT_CACHE_EVICTION_BATCH = 240
+export const HEIGHT_CACHE_EVICTION_BATCH = Math.floor(HEIGHT_CACHE_MAX / 10)
 
 /** Reject a height that cannot enter the cumulative offset map. */
 function isUsableHeight(n: number): boolean {

@@ -139,6 +139,10 @@ WHERE agent_id = ? AND seq > ?
 ORDER BY seq ASC
 LIMIT ?;
 
+-- name: ListMessageRevisions :many
+SELECT seq, supplemental_revision FROM messages INDEXED BY idx_messages_revisions
+WHERE agent_id = ? AND seq IN (sqlc.slice('seqs'));
+
 -- name: ListAllMessagesByAgentID :many
 SELECT * FROM messages
 WHERE agent_id = ? AND seq > ?
@@ -205,6 +209,7 @@ RETURNING seq;
 UPDATE messages
 SET supplemental_content = COALESCE(CAST(sqlc.arg(supplemental_content) AS BLOB), X''),
     supplemental_content_compression = sqlc.arg(supplemental_content_compression),
+    supplemental_revision = supplemental_revision + (transcript_only <> sqlc.arg(transcript_only)),
     transcript_only = sqlc.arg(transcript_only)
 WHERE id = sqlc.arg(id) AND agent_id = sqlc.arg(agent_id);
 

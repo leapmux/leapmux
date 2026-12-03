@@ -6,7 +6,7 @@ import type { WatchEventsHandle } from '~/api/workerRpc'
 import type { AgentChatMessage, ListAgentMessagesResponse, AgentGoal as ProtoAgentGoal, AgentGoalAction as ProtoAgentGoalAction, BackgroundTaskItem as ProtoBackgroundTaskItem, TodoItem as ProtoTodoItem } from '~/generated/proto/leapmux/v1/agent_pb'
 import { batch, untrack } from 'solid-js'
 import { workerAgent } from '~/api/workerRpc'
-import { CATCH_UP_GAP_LIMIT, MESSAGE_PAGE_LIMIT } from '~/generated/contracts/chat-history'
+import { CATCH_UP_GAP_LIMIT, MESSAGE_PAGE_LIMIT, RETAINED_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
 import { MessagePageAnchor } from '~/generated/proto/leapmux/v1/agent_pb'
 import { lowerBoundBySeq } from '~/lib/binarySearch'
 import { clamp } from '~/lib/clamp'
@@ -299,13 +299,14 @@ export interface HistoryPaginatorDeps {
   setLandingRefillPages: (agentId: string, pages: LandingRefillPages) => void
   /** The live-tail tracker: recorded-tail reads + the settle/empty-reset clamps. */
   liveTail: LiveTailTracker
-  /** Window cap for the live-tail-following state (MAX_LOADED_CHAT_MESSAGES). */
+  /** Window cap for the live-tail-following state (LIVE_TAIL_MESSAGE_LIMIT). */
   maxLoaded: number
-  /** Raised window cap for a scrolled-away reader's buffer (MAX_LOADED_CHAT_MESSAGES_CEILING). */
+  /** Raised window cap for a scrolled-away reader's buffer (RETAINED_MESSAGE_LIMIT). */
   maxLoadedCeiling: number
   // --- cross-method store API ---
   getFirstSeq: (agentId: string) => bigint
   getLastSeq: (agentId: string) => bigint
+  getLoadedMessages: (agentId: string) => readonly AgentChatMessage[]
   /**
    * The window's first and last persisted sequence, or `undefined` when the window
    * is empty. The re-anchor guards read this honest pair, because getFirstSeq and
@@ -449,96 +450,86 @@ export function createHistoryPaginator(deps: HistoryPaginatorDeps) {
   }
 
   /**
-   * Reconcile loaded rows after a period without FULL history delivery. Each
-   * valid page proves that any missing sequence in its covered range is absent.
-   * The watch owns this read independently of the reader's paging.
+   * Reconcile retained rows after a period without FULL history delivery.
+   * The Worker sends only retractions and revisions of the rows we already have.
+   * The workspace recovers the tail if retractions empty the window.
    */
   async function refreshLoadedMessages(
     workerId: string,
     agentId: string,
     signal: AbortSignal,
     handle?: WatchEventsHandle,
-    recovery?: { mayReplace: () => boolean, pageLimit?: number | undefined },
   ): Promise<void> {
     if (signal.aborted)
       return
-    const captured = (state.messagesByAgent[agentId] ?? []).filter(message => message.seq > 0n).map(({ id, seq }) => ({ id, seq }))
-    const first = captured[0]
-    const last = captured.at(-1)
-    if (!deps.needsLatestAnchor(agentId) && first && last) {
-      let cursor = first.seq - 1n
-      let nextCaptured = 0
-      try {
-        while (!signal.aborted && !deps.needsLatestAnchor(agentId)) {
-          const firstLoaded = deps.getFirstMessageSeq(agentId)
-          const lastLoaded = deps.getLastMessageSeq(agentId)
-          if (firstLoaded === undefined || lastLoaded === undefined)
-            break
-          while (nextCaptured < captured.length && captured[nextCaptured]!.seq < firstLoaded)
-            nextCaptured++
-          const next = captured[nextCaptured]
-          if (!next || next.seq > lastLoaded)
-            break
-          const coveredStart = next.seq - 1n > cursor
-            ? next.seq - 1n
-            : cursor
-          cursor = coveredStart
-          const done = await deps.duringHistoryRead(agentId, async (survives) => {
-            const limit = Math.min(MESSAGE_PAGE_LIMIT, captured.length - nextCaptured)
-            const resp = await listMessagesAfter(workerId, agentId, coveredStart, signal, limit)
-            if (signal.aborted)
-              return true
-            const bySeq = new Map<bigint, AgentChatMessage>()
-            for (const message of resp.messages) {
-              if (message.seq <= cursor)
-                throw new Error('The message revision page repeats or misorders a sequence.')
-              cursor = message.seq
-              bySeq.set(message.seq, message)
-            }
-            if (resp.hasMore && cursor === coveredStart)
-              throw new Error('The message revision page does not advance its cursor.')
-            const coveredEnd = resp.hasMore && cursor < last.seq
-              ? cursor
-              : last.seq
-            const current = state.messagesByAgent[agentId] ?? []
-            const removals: bigint[] = []
-            const updates: AgentChatMessage[] = []
-            while (nextCaptured < captured.length) {
-              const snapshot = captured[nextCaptured]!
-              if (snapshot.seq > coveredEnd)
-                break
-              nextCaptured++
-              if (snapshot.seq <= coveredStart || !survives(snapshot))
-                continue
-              const loaded = current[lowerBoundBySeq(current, snapshot.seq)]
-              const currentId = loaded?.seq === snapshot.seq
-                ? loaded.id
-                : undefined
-              if (currentId !== undefined && currentId !== snapshot.id)
-                continue
-              const stored = bySeq.get(snapshot.seq)
-              if (stored === undefined)
-                removals.push(snapshot.seq)
-              else if (currentId === stored.id)
-                updates.push(stored)
-            }
-            deps.reconcileLoadedPage(agentId, removals, updates, handle)
-            return !resp.hasMore || cursor >= last.seq
+    const captured = deps.getLoadedMessages(agentId).filter(message => message.seq > 0n).map(({ id, seq, supplementalRevision }) => ({ id, seq, supplementalRevision }))
+    let hasUnavailableRevision = false
+    try {
+      let checked = 0
+      let batchLimit: number = RETAINED_MESSAGE_LIMIT
+      while (checked < captured.length && !signal.aborted && !deps.needsLatestAnchor(agentId)) {
+        const loaded = deps.getLoadedMessages(agentId)
+        const first = loaded[0]
+        const last = loaded.at(-1)
+        if (!first || !last)
+          break
+        checked = Math.max(checked, lowerBoundBySeq(captured, first.seq))
+        const end = Math.min(checked + batchLimit, lowerBoundBySeq(captured, last.seq + 1n))
+        if (end <= checked)
+          break
+        const page = captured.slice(checked, end)
+        const checkedCount = await deps.duringHistoryRead(agentId, async (survives) => {
+          const reply = await workerAgent.reconcileAgentMessages(workerId, {
+            agentId,
+            retained: page.map(({ seq, supplementalRevision }) => ({ seq, supplementalRevision })),
+          }, { signal })
+          if (signal.aborted)
+            return 0
+          const count = reply.checkedMessages
+          if (count < 1 || count > page.length)
+            throw new Error('The message revision response has an invalid checked count.')
+          if (reply.retractedSeqs.length === 0 && reply.revisedMessages.length === 0 && reply.unavailableSeqs.length === 0)
+            return count
+
+          const bySeq = new Map(page.slice(0, count).map(row => [row.seq, row]))
+          const current = deps.getLoadedMessages(agentId)
+          function loadedAt(seq: bigint) {
+            const row = current[lowerBoundBySeq(current, seq)]
+            return row?.seq === seq
+              ? row
+              : undefined
+          }
+          const removals = reply.retractedSeqs.filter((seq) => {
+            const snapshot = bySeq.get(seq)
+            const loaded = loadedAt(seq)
+            return snapshot !== undefined && survives(snapshot) && (loaded === undefined || loaded.id === snapshot.id)
           })
-          if (done)
-            break
-        }
-      }
-      catch (err) {
-        if (!signal.aborted)
-          throw err
+          const updates = reply.revisedMessages.filter((message) => {
+            const snapshot = bySeq.get(message.seq)
+            const loaded = loadedAt(message.seq)
+            return snapshot !== undefined && survives(snapshot)
+              && message.id === snapshot.id && loaded?.id === snapshot.id
+              && message.supplementalRevision > loaded.supplementalRevision
+          })
+          hasUnavailableRevision ||= reply.unavailableSeqs.some((seq) => {
+            const snapshot = bySeq.get(seq)
+            return snapshot !== undefined && loadedAt(seq)?.id === snapshot.id && survives(snapshot)
+          })
+          if (removals.length > 0 || updates.length > 0)
+            deps.reconcileLoadedPage(agentId, removals, updates, handle)
+          return count
+        })
+        checked += checkedCount
+        // A partial reply limits repeated work. Full replies can grow the next request again.
+        batchLimit = Math.min(RETAINED_MESSAGE_LIMIT, 2 * checkedCount)
       }
     }
-    if (!signal.aborted && deps.needsLatestAnchor(agentId)) {
-      await jumpToLatestMessages(workerId, agentId, signal, recovery ?? {
-        mayReplace: () => true,
-      })
+    catch (err) {
+      if (!signal.aborted)
+        throw err
     }
+    if (!signal.aborted && hasUnavailableRevision)
+      throw new Error('Some revised chat messages could not be loaded.')
   }
 
   /** Fetch older messages before the current window. */
@@ -957,12 +948,17 @@ export function createHistoryPaginator(deps: HistoryPaginatorDeps) {
    *
    * Resolves `true` when it replaced the window with the latest page. Resolves `false`
    * when its signal aborted before that, or when another history fetch replaced it.
+   * Background recovery reports a later forward-fill error through its callback.
    */
   async function jumpToLatestMessages(
     workerId: string,
     agentId: string,
     abortSignal?: AbortSignal,
-    recovery?: { mayReplace: () => boolean, pageLimit?: number | undefined },
+    recovery?: {
+      mayReplace: () => boolean
+      pageLimit?: number | undefined
+      reportForwardFillError: (error: unknown) => void
+    },
   ): Promise<boolean> {
     const mayReplace = recovery?.mayReplace
     if (mayReplace && (state.fetchingOlder[agentId] || state.fetchingNewer[agentId] || !mayReplace()))
@@ -1011,7 +1007,16 @@ export function createHistoryPaginator(deps: HistoryPaginatorDeps) {
       }))
       if (!landed)
         return false
-      await forwardFillToLiveTail(workerId, agentId, signal, liveSeqAtEntry, survives, { pages: 1, limit, mayContinue: mayReplace })
+      try {
+        await forwardFillToLiveTail(workerId, agentId, signal, liveSeqAtEntry, survives, { pages: 1, limit, mayContinue: mayReplace })
+      }
+      catch (error) {
+        if (!recovery)
+          throw error
+        // The latest page committed. Report only the subsequent read failure.
+        if (!signal.aborted)
+          recovery.reportForwardFillError(error)
+      }
       return true
     }, abortSignal, recovery?.pageLimit)
   }

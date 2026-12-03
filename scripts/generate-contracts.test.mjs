@@ -480,26 +480,28 @@ describe('checkFileRead', () => {
 })
 
 describe('checkChatHistory', () => {
+  const checkHistory = (history, wire = WIRE) => checkChatHistory(history, wire)
+
   it('accepts the shipped contract', () => {
-    expect(() => checkChatHistory(CHAT_HISTORY)).not.toThrow()
+    expect(() => checkHistory(CHAT_HISTORY)).not.toThrow()
   })
 
   it('rejects a non-positive message page limit', () => {
     expectContractError(
-      () => checkChatHistory({ ...CHAT_HISTORY, messagePageLimit: 0 }),
+      () => checkHistory({ ...CHAT_HISTORY, messagePageLimit: 0 }),
       'messagePageLimit must be a positive safe integer',
     )
   })
 
   it('rejects a catch-up gap below one page', () => {
     expectContractError(
-      () => checkChatHistory({ ...CHAT_HISTORY, catchUpGapLimit: CHAT_HISTORY.messagePageLimit - 1 }),
+      () => checkHistory({ ...CHAT_HISTORY, catchUpGapLimit: CHAT_HISTORY.messagePageLimit - 1 }),
       'catchUpGapLimit must be a safe integer >= messagePageLimit',
     )
   })
 
   it('accepts a catch-up gap equal to one page', () => {
-    expect(() => checkChatHistory({
+    expect(() => checkHistory({
       ...CHAT_HISTORY,
       catchUpGapLimit: CHAT_HISTORY.messagePageLimit,
     })).not.toThrow()
@@ -507,18 +509,50 @@ describe('checkChatHistory', () => {
 
   it('rejects a catch-up gap above two pages', () => {
     expectContractError(
-      () => checkChatHistory({ ...CHAT_HISTORY, catchUpGapLimit: 2 * CHAT_HISTORY.messagePageLimit + 1 }),
+      () => checkHistory({ ...CHAT_HISTORY, catchUpGapLimit: 2 * CHAT_HISTORY.messagePageLimit + 1 }),
       'catchUpGapLimit must fit in two message pages',
+    )
+  })
+
+  it('rejects a retained window smaller than one history page', () => {
+    expectContractError(
+      () => checkHistory({ ...CHAT_HISTORY, retainedMessageLimit: CHAT_HISTORY.messagePageLimit - 1 }),
+      'retainedMessageLimit must leave room for a page beyond the live tail',
+    )
+  })
+
+  it('leaves refill headroom above a full live-tail window', () => {
+    const limits = CHAT_HISTORY
+    expectContractError(
+      () => checkHistory({ ...limits, retainedMessageLimit: 200 }),
+      'retainedMessageLimit must leave room for a page beyond the live tail',
+    )
+    expect(() => checkHistory({ ...limits, retainedMessageLimit: 201 })).not.toThrow()
+  })
+
+  it('rejects a retained window whose comparison exceeds the minimum payload budget', () => {
+    expectContractError(
+      () => checkHistory({ ...CHAT_HISTORY, retainedMessageLimit: 32765 }),
+      'retainedMessageLimit must fit the minimum channel payload',
+    )
+  })
+
+  it('reserves a SQLite parameter for the agent ID', () => {
+    const wideWire = { ...WIRE, maxCiphertextForChunkBytes: 1_000_000 }
+    expect(() => checkHistory({ ...CHAT_HISTORY, retainedMessageLimit: 32765 }, wideWire)).not.toThrow()
+    expectContractError(
+      () => checkHistory({ ...CHAT_HISTORY, retainedMessageLimit: 32766 }, wideWire),
+      'leave a SQLite parameter for the agent ID',
     )
   })
 
   it('rejects fractional limits', () => {
     expectContractError(
-      () => checkChatHistory({ ...CHAT_HISTORY, messagePageLimit: 1.5 }),
+      () => checkHistory({ ...CHAT_HISTORY, messagePageLimit: 1.5 }),
       'messagePageLimit must be a positive safe integer',
     )
     expectContractError(
-      () => checkChatHistory({ ...CHAT_HISTORY, catchUpGapLimit: CHAT_HISTORY.catchUpGapLimit + 0.5 }),
+      () => checkHistory({ ...CHAT_HISTORY, catchUpGapLimit: CHAT_HISTORY.catchUpGapLimit + 0.5 }),
       'catchUpGapLimit must be a safe integer >= messagePageLimit',
     )
   })
@@ -527,11 +561,11 @@ describe('checkChatHistory', () => {
     // 1e21 stringifies as '1e+21', so an emitted `CATCH_UP_GAP_LIMIT = 1e+21n`
     // would not parse; values past 2^53 - 1 silently round.
     expectContractError(
-      () => checkChatHistory({ ...CHAT_HISTORY, catchUpGapLimit: 1e21 }),
+      () => checkHistory({ ...CHAT_HISTORY, catchUpGapLimit: 1e21 }),
       'catchUpGapLimit must be a safe integer >= messagePageLimit',
     )
     expectContractError(
-      () => checkChatHistory({ ...CHAT_HISTORY, messagePageLimit: 2 ** 53 }),
+      () => checkHistory({ ...CHAT_HISTORY, messagePageLimit: 2 ** 53 }),
       'messagePageLimit must be a positive safe integer',
     )
   })
@@ -667,11 +701,14 @@ describe('emitters', () => {
 
   it('emits the chat history limits for Go and TypeScript', () => {
     const go = emitGoChatHistory(CHAT_HISTORY)
-    expect(go).toContain('MessagePageLimit = 50')
-    expect(go).toContain('CatchUpGapLimit  = 100')
+    expect(go).toMatch(/^\s*MessagePageLimit += 50$/mu)
+    expect(go).toMatch(/^\s*CatchUpGapLimit += 100$/mu)
+    expect(go).toMatch(/^\s*RetainedMessageLimit += 1200$/mu)
     const ts = emitTsChatHistory(CHAT_HISTORY)
     expect(ts).toContain('MESSAGE_PAGE_LIMIT = 50 as const')
     expect(ts).toContain('CATCH_UP_GAP_LIMIT = 100n')
+    expect(ts).toContain('LIVE_TAIL_MESSAGE_LIMIT = 150 as const')
+    expect(ts).toContain('RETAINED_MESSAGE_LIMIT = 1200 as const')
   })
 
   it('emits the multiplier on the Go side too, so both sides can consume it', () => {

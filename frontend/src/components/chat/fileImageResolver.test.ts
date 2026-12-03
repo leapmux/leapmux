@@ -1,7 +1,7 @@
 import type { FileImageReader, FileImageSizeReader } from './fileImageResolver'
 import type { ImageDimensions } from '~/lib/imageDimensions'
 import { describe, expect, it, vi } from 'vitest'
-import { MAX_LOADED_CHAT_MESSAGES_CEILING } from '~/stores/chat.store'
+import { RETAINED_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
 import { deferred } from '~/test-support/async'
 import { createFileImageResolver, FILE_IMAGE_SIZE_CACHE_MAX, FileImageRefusedError, NO_FILE_IMAGES, settledFileImageSize } from './fileImageResolver'
 
@@ -461,7 +461,7 @@ describe('file image resolution', () => {
 
   it('keeps more sizes than the largest loaded window has rows', () => {
     // Otherwise a window of image rows would drop the size of a row that is still loaded.
-    expect(FILE_IMAGE_SIZE_CACHE_MAX).toBeGreaterThan(MAX_LOADED_CHAT_MESSAGES_CEILING)
+    expect(FILE_IMAGE_SIZE_CACHE_MAX).toBeGreaterThan(RETAINED_MESSAGE_LIMIT)
   })
 })
 

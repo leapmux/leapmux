@@ -154,6 +154,9 @@ var agentHandlerCases = []agentHandlerCase{
 	{leapmuxv1connect.WorkerAgentServiceGetAgentMessagesProcedure, func(id string) proto.Message {
 		return &leapmuxv1.GetAgentMessagesRequest{AgentId: id, Lookups: []*leapmuxv1.AgentMessageLookup{{Seq: 1}}}
 	}},
+	{leapmuxv1connect.WorkerAgentServiceReconcileAgentMessagesProcedure, func(id string) proto.Message {
+		return &leapmuxv1.ReconcileAgentMessagesRequest{AgentId: id, Retained: []*leapmuxv1.RetainedMessageRevision{{Seq: 1}}}
+	}},
 	{leapmuxv1connect.WorkerAgentServiceGetAgentSpanMessagesProcedure, func(id string) proto.Message {
 		return &leapmuxv1.GetAgentSpanMessagesRequest{AgentId: id, SpanId: "call"}
 	}},

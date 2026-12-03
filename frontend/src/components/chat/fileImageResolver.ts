@@ -1,6 +1,7 @@
 import type { ImageResultSource } from '~/lib/imageBlocks'
 import type { ImageDimensions } from '~/lib/imageDimensions'
 import { createSignal, untrack } from 'solid-js'
+import { RETAINED_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
 import { imageRenderInfo, MAX_INLINE_IMAGE_BASE64_LEN } from '~/lib/imageBlocks'
 import { lruGet, lruSet } from '~/lib/mapLru'
 
@@ -86,11 +87,11 @@ export const NO_FILE_IMAGES: FileImageSource = {
 
 /**
  * The most image sizes that a resolver keeps, and the most refusals. It is above the
- * largest loaded window of a chat (MAX_LOADED_CHAT_MESSAGES_CEILING, which the test of
+ * largest loaded window of a chat (RETAINED_MESSAGE_LIMIT, which the test of
  * this module compares it with), so a window whose rows hold one image each keeps the
  * size of each. The resolver drops the sizes that no caller asked for the longest.
  */
-export const FILE_IMAGE_SIZE_CACHE_MAX = 2400
+export const FILE_IMAGE_SIZE_CACHE_MAX = 2 * RETAINED_MESSAGE_LIMIT
 
 /**
  * The key of one image file in each map of a resolver. The reference identifies the tool

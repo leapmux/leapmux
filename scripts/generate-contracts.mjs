@@ -548,13 +548,21 @@ ${rest}
 // chat-history: cross-language page and catch-up limits
 // ---------------------------------------------------------------------------
 
-export function checkChatHistory(v) {
+export function checkChatHistory(v, wire) {
   // Safe integers only: the TS emitter writes the raw value into a bigint
   // literal, and an unsafe value such as 1e21 stringifies as `1e+21n`, which
   // is not a valid TypeScript literal.
   mustBe(Number.isSafeInteger(v.messagePageLimit) && v.messagePageLimit > 0, 'chat-history.json', 'messagePageLimit must be a positive safe integer')
   mustBe(Number.isSafeInteger(v.catchUpGapLimit) && v.catchUpGapLimit >= v.messagePageLimit, 'chat-history.json', 'catchUpGapLimit must be a safe integer >= messagePageLimit')
   mustBe(v.catchUpGapLimit <= 2 * v.messagePageLimit, 'chat-history.json', 'catchUpGapLimit must fit in two message pages')
+  mustBe(Number.isSafeInteger(v.liveTailMessageLimit) && v.liveTailMessageLimit >= v.messagePageLimit, 'chat-history.json', 'liveTailMessageLimit must fit at least one message page')
+  mustBe(Number.isSafeInteger(v.retainedMessageLimit) && v.retainedMessageLimit - v.messagePageLimit > v.liveTailMessageLimit, 'chat-history.json', 'retainedMessageLimit must leave room for a page beyond the live tail')
+  // SQLite binds the agent ID and one sequence per retained message.
+  mustBe(v.retainedMessageLimit < 32766, 'chat-history.json', 'retainedMessageLimit must leave a SQLite parameter for the agent ID')
+  // A retained entry holds two non-negative int64s with tags and a message header.
+  // Reserve space for the agent ID and the RPC envelope in the minimum payload.
+  const retainedRequestBytes = 256 + 22 * v.retainedMessageLimit
+  mustBe(retainedRequestBytes <= deriveWire(wire).maxPlaintextPerChunkBytes, 'chat-history.json', 'retainedMessageLimit must fit the minimum channel payload')
   return {}
 }
 
@@ -8138,6 +8146,10 @@ ${goConstBlock([
     name: 'CatchUpGapLimit',
     value: String(v.catchUpGapLimit),
   },
+  {
+    name: 'RetainedMessageLimit',
+    value: String(v.retainedMessageLimit),
+  },
 ])}
 )
 `
@@ -8150,6 +8162,12 @@ export const MESSAGE_PAGE_LIMIT = ${v.messagePageLimit} as const
 
 /** The largest sequence gap that the browser drains before it re-anchors. */
 export const CATCH_UP_GAP_LIMIT = ${v.catchUpGapLimit}n
+
+/** The maximum number of rows to keep while following the live tail. */
+export const LIVE_TAIL_MESSAGE_LIMIT = ${v.liveTailMessageLimit} as const
+
+/** The maximum number of rows to retain in the chat window or compare in one request. */
+export const RETAINED_MESSAGE_LIMIT = ${v.retainedMessageLimit} as const
 `
 }
 
@@ -8512,9 +8530,10 @@ const DOMAINS = [
   },
   {
     name: 'chat-history',
+    reads: ['wire'],
     emit(out, read) {
       const v = read('chat-history')
-      checkChatHistory(v)
+      checkChatHistory(v, read('wire'))
       out['backend/generated/contracts/chat-history.go'] = emitGoChatHistory(v)
       out['frontend/src/generated/contracts/chat-history.ts'] = emitTsChatHistory(v)
     },
