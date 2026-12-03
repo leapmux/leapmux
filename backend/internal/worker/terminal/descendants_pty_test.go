@@ -40,7 +40,7 @@ func startShellPastInit(t *testing.T, m *Manager, id string) string {
 	command, err := testutil.TestShellOutputCommand(marker)
 	require.NoError(t, err)
 	require.NoError(t, m.SendInput(id, terminput.Input{Data: []byte(command + testutil.TestShellEnter())}))
-	testutil.RequireEventually(t, func() bool {
+	requireShellEventually(t, func() bool {
 		screen, _, _, _ := m.ScreenSnapshotSince(id, 0)
 		return bytes.Contains(screen, []byte(marker))
 	}, "expected the shell to execute the marker command")
@@ -270,7 +270,7 @@ func TestProcessGroupOf_ShellAndItsJobsAreInDifferentGroups(t *testing.T) {
 		childGroup, result := processGroupOf(pid)
 		return result == processGroupFound && childGroup != shellGroup
 	}, "a background job must have its own process group"))
-	testutil.RequireEventually(t, func() bool {
+	requireShellEventually(t, func() bool {
 		table, _ := procutil.SnapshotProcessTable(t.Context())
 		for _, record := range table.Records() {
 			if record.PID == childPID && record.PPID == shellPID {
@@ -280,7 +280,7 @@ func TestProcessGroupOf_ShellAndItsJobsAreInDifferentGroups(t *testing.T) {
 		return false
 	}, "expected the raw process table to retain the child's actual parent")
 
-	testutil.RequireEventually(t, func() bool {
+	requireShellEventually(t, func() bool {
 		procs, _, err := oneTerminal(t, m, id)
 		if err != nil {
 			return false

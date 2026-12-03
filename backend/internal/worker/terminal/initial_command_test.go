@@ -108,7 +108,7 @@ func TestReapInitialCommandLaunchesRemovesOnlyAbandonedLaunches(t *testing.T) {
 
 func assertInitialCommandExits(t *testing.T, opts Options, wantCode int, label string) {
 	t.Helper()
-	ctx := testutil.DeadlineContext(t)
+	ctx := realShellContext(t)
 	var output testutil.LogBuffer
 	term, err := Start(ctx, opts, quartz.NewReal(), func(chunk Output) {
 		_, _ = output.Write(chunk.Data)
@@ -140,7 +140,7 @@ func assertInitialCommandRefusalKeepsPrivate(t *testing.T, opts Options, witness
 		}
 		return refused
 	}
-	term, err := Start(testutil.DeadlineContext(t), opts, quartz.NewReal(), func(Output) {})
+	term, err := Start(realShellContext(t), opts, quartz.NewReal(), func(Output) {})
 	if term != nil {
 		t.Cleanup(func() {
 			term.Stop()

@@ -64,7 +64,7 @@ func TestTerminal_ShellRunsTheWorkerCLIByName(t *testing.T) {
 		term.Wait()
 	})
 
-	testutil.AssertEventually(t, func() bool {
+	assertShellEventually(t, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return strings.Contains(output.String(), "</RAN>")

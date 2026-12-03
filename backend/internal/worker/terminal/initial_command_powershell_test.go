@@ -11,8 +11,6 @@ import (
 
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/require"
-
-	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 func TestInitialCommandPreservesThePowerShellRunspace(t *testing.T) {
@@ -48,11 +46,11 @@ func TestInitialCommandPreservesThePowerShellRunspace(t *testing.T) {
 		}
 		return string(screen)
 	}
-	testutil.RequireEventually(t, func() bool {
+	requireShellEventually(t, func() bool {
 		return strings.Contains(replyToCursorQueries(), "LEAPMUX_PS_READY")
 	}, "the PowerShell runspace should reach its first prompt")
 	require.NoError(t, term.SendInput([]byte("[IO.File]::WriteAllText($env:LEAPMUX_TEST_RECEIPT, $leapmuxProbeState)\r")))
-	testutil.RequireEventually(t, func() bool {
+	requireShellEventually(t, func() bool {
 		replyToCursorQueries()
 		result, err := os.ReadFile(receipt)
 		return err == nil && string(result) == "retained in PowerShell"

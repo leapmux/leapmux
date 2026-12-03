@@ -157,7 +157,7 @@ func TestInitialCommandRunsInTheOriginalShellAndKeepsItsState(t *testing.T) {
 	})
 	require.NoError(t, term.SendInput([]byte(`printf '%s:%s' "$$" "$leapmux_example_state" > "$LEAPMUX_TEST_SHELL_STATE"`+"\r")))
 	want := fmt.Sprintf("%d:chosen value with spaces", term.shellPID)
-	testutil.RequireEventually(t, func() bool {
+	requireShellEventually(t, func() bool {
 		data, err := os.ReadFile(out)
 		return err == nil && string(data) == want
 	}, "the original shell should retain the initial command's variable")
@@ -224,7 +224,7 @@ func TestInitialCommandPreservesExpandedPOSIXEnvironmentProfile(t *testing.T) {
 		term.Stop()
 		term.Wait()
 	})
-	testutil.RequireEventually(t, func() bool {
+	requireShellEventually(t, func() bool {
 		_, err := os.Stat(receipt)
 		return err == nil
 	}, "the shell should write its receipt")
@@ -255,7 +255,7 @@ func TestInitialCommandKeepsZshTypesetState(t *testing.T) {
 		term.Wait()
 	})
 	require.NoError(t, term.SendInput([]byte(`printf '%s' "$leapmux_probe_state" > "$LEAPMUX_TEST_RECEIPT.pending" && mv "$LEAPMUX_TEST_RECEIPT.pending" "$LEAPMUX_TEST_RECEIPT"`+"\r")))
-	testutil.RequireEventually(t, func() bool {
+	requireShellEventually(t, func() bool {
 		_, err := os.Stat(receipt)
 		return err == nil
 	}, "the shell should write its receipt")
@@ -296,7 +296,7 @@ fi
 				term.Wait()
 			})
 			require.NoError(t, term.SendInput([]byte(`printf '%s:%s' "$LEAPMUX_TEST_COMMAND_STATE" "$LEAPMUX_TEST_PROMPT_STATE" > "$LEAPMUX_TEST_RECEIPT"`+"\r")))
-			testutil.RequireEventually(t, func() bool {
+			requireShellEventually(t, func() bool {
 				got, err := os.ReadFile(receipt)
 				return err == nil && string(got) == "profile-command:first-second"
 			}, "the initial command must see the profile and leave the prompt hook intact")
@@ -326,12 +326,12 @@ func TestInitialCommandKeepsFishLocalState(t *testing.T) {
 		term.Stop()
 		term.Wait()
 	})
-	testutil.RequireEventually(t, func() bool {
+	requireShellEventually(t, func() bool {
 		screen, _ := term.ScreenSnapshot()
 		return strings.Contains(string(screen), prompt)
 	}, "fish should finish configuring its first prompt")
 	require.NoError(t, term.SendInput([]byte(`printf '%s' "$leapmux_probe_state" > "$LEAPMUX_TEST_RECEIPT"`+"\r")))
-	testutil.RequireEventually(t, func() bool {
+	requireShellEventually(t, func() bool {
 		got, err := os.ReadFile(receipt)
 		return err == nil && string(got) == "retained"
 	}, "the initial command's local assignment must live at the interactive level")
@@ -356,7 +356,7 @@ func TestInitialCommandPreservesQuotesInPOSIXEnvironmentPaths(t *testing.T) {
 		term.Stop()
 		term.Wait()
 	})
-	testutil.RequireEventually(t, func() bool {
+	requireShellEventually(t, func() bool {
 		result, err := os.ReadFile(receipt)
 		return err == nil && string(result) == "quoted"
 	}, "the original ENV path can contain a literal double quote")
@@ -395,7 +395,7 @@ done
 	for range 2 {
 		go func() { results <- manager.StartTerminal(ctx, opts, func(Output) {}, nil) }()
 	}
-	testutil.RequireEventually(t, func() bool {
+	requireShellEventually(t, func() bool {
 		entries, err := os.ReadDir(markers)
 		return err == nil && len(entries) == 2
 	}, "both shells are waiting before either can register")
@@ -424,7 +424,7 @@ func TestInitialCommandPreservesExitStatusAndResistsShadowedPrintf(t *testing.T)
 	profile := filepath.Join(dir, "profile")
 	require.NoError(t, os.WriteFile(profile, []byte("printf() { return 99; }\n"), 0o600))
 	receipt := filepath.Join(dir, "status")
-	term, err := Start(testutil.DeadlineContext(t), Options{
+	term, err := Start(realShellContext(t), Options{
 		ID: "status-and-printf", Shell: "/bin/sh", WorkingDir: dir, InitialCommandDir: dir,
 		InitialCommand: "(exit 42)",
 		ExtraEnv:       []string{"ENV=" + profile, "LEAPMUX_TEST_RECEIPT=" + receipt},
@@ -435,7 +435,7 @@ func TestInitialCommandPreservesExitStatusAndResistsShadowedPrintf(t *testing.T)
 		term.Wait()
 	})
 	require.NoError(t, term.SendInput([]byte(`command printf '%s' "$?" > "$LEAPMUX_TEST_RECEIPT"`+"\r")))
-	testutil.RequireEventually(t, func() bool {
+	requireShellEventually(t, func() bool {
 		got, err := os.ReadFile(receipt)
 		return err == nil && string(got) == "42"
 	}, "initial command exit status must survive handoff and shadowed printf must not break handoff")
@@ -446,7 +446,7 @@ func TestRestartTerminal_InitialCommandSeesRegisteredTerminalAndRestoresOnFailur
 	dir := t.TempDir()
 	manager := NewManager()
 	const id = "restart-initial"
-	require.NoError(t, manager.StartTerminal(testutil.DeadlineContext(t), Options{
+	require.NoError(t, manager.StartTerminal(realShellContext(t), Options{
 		ID: id, Shell: "/bin/sh", WorkingDir: dir, Title: "Build Shell", InitialCommandDir: dir,
 		InitialCommand: "exit 0", ExtraEnv: []string{"ENV="},
 	}, func(Output) {}, nil))
@@ -460,7 +460,7 @@ func TestRestartTerminal_InitialCommandSeesRegisteredTerminalAndRestoresOnFailur
 	refused := errors.New("refused restart release")
 	var sawRegistered bool
 	var sawTitle string
-	err := manager.RestartTerminal(testutil.DeadlineContext(t), Options{
+	err := manager.RestartTerminal(realShellContext(t), Options{
 		ID: id, Shell: "/bin/sh", WorkingDir: dir, Title: "Build Shell", InitialCommandDir: dir,
 		InitialCommand: "printf restarted", ExtraEnv: []string{"ENV="},
 		ReleaseInitialCommand: func(context.Context, func() error) error {

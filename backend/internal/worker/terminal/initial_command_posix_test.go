@@ -13,8 +13,6 @@ import (
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 func TestPOSIXInitialCommandHonorsEnvironmentSelectedByLogin(t *testing.T) {
@@ -77,7 +75,7 @@ leapmux_profile_value="$leapmux_profile_value-selected"
 					require.NoError(t, os.WriteFile(filepath.Join(shadow, filepath.Base(selected)), []byte(`printf 'shadow\n' >> "$LEAPMUX_TEST_PROFILE_TRACE"
 leapmux_profile_value="$leapmux_profile_value-shadow"
 `), 0o600))
-					term, err := Start(testutil.DeadlineContext(t), Options{
+					term, err := Start(realShellContext(t), Options{
 						ID: "posix-profile", Shell: shell, WorkingDir: home, InitialCommandDir: worker,
 						ExtraEnv: []string{
 							"HOME=" + home, "ENV=" + inherited,
@@ -103,12 +101,12 @@ printf '%s|%s|%s' "$$" "$leapmux_startup_value" "$HOME" > "$LEAPMUX_TEST_INITIAL
 						term.Wait()
 					})
 					want := fmt.Sprintf("%d|%s|%s", term.shellPID, wantValue, home)
-					testutil.RequireEventually(t, func() bool {
+					requireShellEventually(t, func() bool {
 						got, err := os.ReadFile(initial)
 						return err == nil && string(got) == want
 					}, "the initial command runs in the shell that loaded the profiles")
 					require.NoError(t, term.SendInput([]byte(`printf '%s|%s|%s' "$$" "$leapmux_startup_value" "$HOME" > "$LEAPMUX_TEST_NEXT"`+"\r")))
-					testutil.RequireEventually(t, func() bool {
+					requireShellEventually(t, func() bool {
 						got, err := os.ReadFile(next)
 						return err == nil && string(got) == want
 					}, "the interactive prompt retains the initial command state")
