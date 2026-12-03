@@ -1,10 +1,10 @@
 package sshworker
 
 import (
+	"bufio"
 	"cmp"
 	"compress/gzip"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -28,7 +28,7 @@ import (
 type ProgressFunc func(stage leapmuxv1.SshHostStage, detail string, percent int32)
 
 // RemoteProbe holds the platform, environment, and tool discovery returned by
-// ProbeRemote over a single POSIX sh round-trip.
+// SingleSession.Probe over a single POSIX sh round-trip.
 type RemoteProbe struct {
 	OS                       string
 	Arch                     string
@@ -49,7 +49,7 @@ type RemoteProbe struct {
 	DetectedAgents           []string
 }
 
-// BootstrapOptions configures EnsureRemoteBinary.
+// BootstrapOptions configures ensureRemoteBinaryOnSession.
 type BootstrapOptions struct {
 	// LocalBinaryPath is the host-arch leapmux CLI binary passed explicitly by
 	// Hub, Solo, Desktop, or CLI callers. Uploaded ONLY when binary_source is
@@ -200,49 +200,6 @@ func probeAgentExecutablesList() string {
 	return strings.Join(quoted, " ")
 }
 
-func randomHexSuffix() string {
-	var randBuf [6]byte
-	_, _ = rand.Read(randBuf[:])
-	return hex.EncodeToString(randBuf[:])
-}
-
-// posixSha256StdinSnippet emits a POSIX sh snippet that computes the SHA-256
-// digest of fileVar via stdin redirection (`< "$VAR"`), preventing GNU
-// sha256sum from prepending an escape backslash on paths containing `\`.
-func posixSha256StdinSnippet(fileVar, missingFallback string) string {
-	return fmt.Sprintf(`if command -v sha256sum >/dev/null 2>&1; then
-  GOT=$(sha256sum < "$%s" | cut -d " " -f 1)
-elif command -v shasum >/dev/null 2>&1; then
-  GOT=$(shasum -a 256 < "$%s" | cut -d " " -f 1)
-else
-  %s
-fi`, fileVar, fileVar, missingFallback)
-}
-
-// ProbeRemote probes the remote host's OS, CPU architecture, tools, directory
-// executability/writability, existing/cached LeapMux binaries, and coding
-// agents in one POSIX `/bin/sh -s` invocation (safe across bash, zsh, fish,
-// tcsh, csh, and nu login shells).
-//
-// fallbackCacheVer specifies the cross-platform cache token (such as
-// CacheVersion(ver, commit, "")) checked when cacheVer includes a host-arch
-// binary hash; empty defaults to CacheVersion(version.Value, version.CommitHash, "").
-func ProbeRemote(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostConfig, cacheVer, fallbackCacheVer string) (*RemoteProbe, error) {
-	sess, err := OpenSingleSession(ctx, runner, cfg, nil)
-	if err != nil {
-		return nil, err
-	}
-	detach := sess.AttachContext(ctx)
-	probe, err := sess.Probe(ctx, cacheVer, fallbackCacheVer)
-	detach()
-	if err != nil {
-		_ = sess.Close()
-		return nil, err
-	}
-	_ = sess.CloseGraceful(DefaultPersistentCloseTimeout)
-	return probe, nil
-}
-
 func enrichHostKeyError(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostConfig, se *SshError) error {
 	if hk, hkErr := ProbeHostKey(ctx, runner, cfg); hkErr == nil {
 		se.HostKeyType = hk.KeyType
@@ -347,42 +304,10 @@ func normalizePlatform(rawOS, rawArch string) (string, string, error) {
 	return normOS, normArch, nil
 }
 
-type remoteBinaryOps struct {
-	checkOverride func(ctx context.Context, subdir, expectedSHA string) (string, bool)
-	upload        func(ctx context.Context, probe *RemoteProbe, localPath, expectedSHA, versionDir string, onProgress ProgressFunc) (string, error)
-	download      func(ctx context.Context, probe *RemoteProbe, provider *BinaryProvider, cacheVer string, onProgress ProgressFunc) (string, *ReleaseEntry, error)
-}
-
-// EnsureRemoteBinary executes LeapMux's zero-preinstall binary provisioning
-// waterfall and returns the remote executable path ready for `_ssh-bridge`.
-func EnsureRemoteBinary(
-	ctx context.Context,
-	runner *Runner,
-	cfg *leapmuxv1.SshHostConfig,
-	probe *RemoteProbe,
-	opts BootstrapOptions,
-	onProgress ProgressFunc,
-) (string, error) {
-	if runner == nil {
-		runner = &Runner{}
-	}
-	dataDir := effectiveRemoteDataDir(cfg)
-	return ensureRemoteBinaryWithOps(ctx, remoteBinaryOps{
-		checkOverride: func(ctx context.Context, subdir, expectedSHA string) (string, bool) {
-			return checkRemoteOverrideHash(ctx, runner, cfg, dataDir, subdir, expectedSHA)
-		},
-		upload: func(ctx context.Context, probe *RemoteProbe, localPath, expectedSHA, versionDir string, onProgress ProgressFunc) (string, error) {
-			return uploadBinaryOverSSH(ctx, runner, cfg, probe, localPath, expectedSHA, dataDir, versionDir, onProgress)
-		},
-		download: func(ctx context.Context, probe *RemoteProbe, provider *BinaryProvider, cacheVer string, onProgress ProgressFunc) (string, *ReleaseEntry, error) {
-			return downloadBinaryDirectlyOnRemote(ctx, runner, cfg, probe, provider, dataDir, cacheVer, onProgress)
-		},
-	}, cfg, probe, opts, onProgress)
-}
-
-// ensureRemoteBinaryOnSession executes the exact same binary provisioning
-// waterfall over an already-authenticated SingleSession without opening
-// additional SSH connections.
+// ensureRemoteBinaryOnSession executes LeapMux's zero-preinstall binary
+// provisioning waterfall over an already-authenticated SingleSession without
+// opening additional SSH connections, and returns the remote executable path
+// ready for `_ssh-bridge`.
 func ensureRemoteBinaryOnSession(
 	ctx context.Context,
 	sess *SingleSession,
@@ -394,21 +319,6 @@ func ensureRemoteBinaryOnSession(
 	if sess == nil {
 		return "", errors.New("single session is required")
 	}
-	return ensureRemoteBinaryWithOps(ctx, remoteBinaryOps{
-		checkOverride: sess.CheckOverrideHash,
-		upload:        sess.UploadBinary,
-		download:      sess.DownloadBinary,
-	}, cfg, probe, opts, onProgress)
-}
-
-func ensureRemoteBinaryWithOps(
-	ctx context.Context,
-	ops remoteBinaryOps,
-	cfg *leapmuxv1.SshHostConfig,
-	probe *RemoteProbe,
-	opts BootstrapOptions,
-	onProgress ProgressFunc,
-) (string, error) {
 	if probe == nil {
 		return "", errors.New("remote probe is required")
 	}
@@ -456,10 +366,10 @@ func ensureRemoteBinaryWithOps(
 			return "", fmt.Errorf("hash override worker binary: %w", err)
 		}
 		overrideSubdir := "override-" + sum[:12]
-		if existing, ok := ops.checkOverride(ctx, overrideSubdir, sum); ok {
+		if existing, ok := sess.CheckOverrideHash(ctx, overrideSubdir, sum); ok {
 			return existing, nil
 		}
-		return ops.upload(ctx, probe, overridePath, sum, overrideSubdir, onProgress)
+		return sess.UploadBinary(ctx, probe, overridePath, sum, overrideSubdir, onProgress)
 	}
 
 	// Step 1: Reuse cached version-matched binary (not used under EXISTING).
@@ -495,7 +405,7 @@ func ensureRemoteBinaryWithOps(
 			if hashErr != nil {
 				return "", fmt.Errorf("hash local worker binary: %w", hashErr)
 			}
-			return ops.upload(ctx, probe, opts.LocalBinaryPath, sum, cacheVer, onProgress)
+			return sess.UploadBinary(ctx, probe, opts.LocalBinaryPath, sum, cacheVer, onProgress)
 		}
 	}
 
@@ -507,7 +417,7 @@ func ensureRemoteBinaryWithOps(
 	// Step 4: Remote direct HTTPS download when binary_source is AUTO or DOWNLOAD.
 	var prefetchedEntry *ReleaseEntry
 	if binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO || binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_DOWNLOAD {
-		remotePath, fetched, dlErr := ops.download(ctx, probe, provider, cacheVer, onProgress)
+		remotePath, fetched, dlErr := sess.DownloadBinary(ctx, probe, provider, cacheVer, onProgress)
 		if dlErr == nil {
 			return remotePath, nil
 		}
@@ -548,7 +458,7 @@ func ensureRemoteBinaryWithOps(
 	if err != nil {
 		return "", fmt.Errorf("hash locally cached binary: %w", err)
 	}
-	return ops.upload(ctx, probe, localBin, sum, cacheVer, onProgress)
+	return sess.UploadBinary(ctx, probe, localBin, sum, cacheVer, onProgress)
 }
 
 // isExistingBinaryCompatible reports whether a remote `leapmux version` banner
@@ -582,184 +492,6 @@ func parseVersionToken(banner string) string {
 		}
 	}
 	return ""
-}
-
-func checkRemoteOverrideHash(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostConfig, dataDir, subdir, expectedSHA string) (string, bool) {
-	sh := shellquote.ForOS("linux")
-	script := fmt.Sprintf(`set -eu
-DATA_DIR=%s
-TARGET="$DATA_DIR/bin/"%s"/leapmux"
-[ -x "$TARGET" ] || exit 1
-%s
-[ "$GOT" = %s ] || exit 1
-printf '%%s\n' "$TARGET"
-`, remoteDataDirExpr(dataDir), sh.Arg(subdir), posixSha256StdinSnippet("TARGET", "exit 1"), sh.Arg(expectedSHA))
-
-	stdout, _, err := runner.Exec(ctx, cfg, "/bin/sh -s", strings.NewReader(script))
-	if err != nil {
-		return "", false
-	}
-	p := strings.TrimSpace(string(stdout))
-	if p == "" {
-		return "", false
-	}
-	return p, true
-}
-
-func uploadBinaryOverSSH(
-	ctx context.Context,
-	runner *Runner,
-	cfg *leapmuxv1.SshHostConfig,
-	probe *RemoteProbe,
-	localPath, expectedSHA, dataDir, versionDir string,
-	onProgress ProgressFunc,
-) (string, error) {
-	info, err := os.Stat(localPath)
-	if err != nil {
-		return "", fmt.Errorf("stat local binary: %w", err)
-	}
-	rawFile, err := os.Open(localPath)
-	if err != nil {
-		return "", fmt.Errorf("open local binary: %w", err)
-	}
-	defer func() { _ = rawFile.Close() }()
-
-	if onProgress != nil {
-		onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_UPLOADING_BINARY, fmt.Sprintf("Uploading leapmux (%s/%s)", probe.OS, probe.Arch), 0)
-	}
-
-	randSuffix := randomHexSuffix()
-	safeVersionDir := sanitizePathToken(versionDir)
-	unpackCmd := `cat > "$TMP"`
-	if probe.HasGzip {
-		unpackCmd = `gzip -dc > "$TMP"`
-	}
-
-	// Build a single-line POSIX sh script containing ZERO single quotes, ZERO
-	// backslashes, and ZERO newlines so `/bin/sh -c '...'` works identically
-	// under bash, zsh, dash, fish, tcsh, csh, and nu login shells while stdin
-	// remains free to carry the binary stream.
-	innerScript := fmt.Sprintf(
-		`set -eu; DATA_DIR=%s; BIN_DIR="$DATA_DIR/bin/%s"; TARGET="$BIN_DIR/leapmux"; TMP="$TARGET.tmp.%s"; cleanup() { rm -f "$TMP"; }; trap cleanup EXIT; mkdir -p "$BIN_DIR"; %s; if command -v sha256sum >/dev/null 2>&1; then GOT=$(sha256sum < "$TMP" | cut -d " " -f 1); elif command -v shasum >/dev/null 2>&1; then GOT=$(shasum -a 256 < "$TMP" | cut -d " " -f 1); else GOT=%s; fi; if [ "$GOT" != %s ]; then echo "uploaded binary sha256 mismatch: got $GOT" >&2; exit 1; fi; chmod 755 "$TMP"; mv -f "$TMP" "$TARGET"; ln -sf leapmux "$BIN_DIR/lmx"; trap - EXIT; echo "$TARGET"`,
-		remoteDataDirUploadExpr(dataDir), safeVersionDir, randSuffix, unpackCmd, expectedSHA, expectedSHA,
-	)
-	remoteCmd := "/bin/sh -c '" + innerScript + "'"
-
-	progressReader := &countingReader{
-		r:     rawFile,
-		total: info.Size(),
-		onPercent: func(pct int32) {
-			if onProgress != nil {
-				onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_UPLOADING_BINARY, fmt.Sprintf("Uploading leapmux (%s/%s)", probe.OS, probe.Arch), pct)
-			}
-		},
-	}
-
-	var stdinReader io.Reader = progressReader
-	if probe.HasGzip {
-		pr, pw := io.Pipe()
-		gzipDone := make(chan struct{})
-		go func() {
-			defer close(gzipDone)
-			gz := gzip.NewWriter(pw)
-			_, copyErr := io.Copy(gz, progressReader)
-			closeErr := gz.Close()
-			if copyErr != nil {
-				_ = pw.CloseWithError(copyErr)
-				return
-			}
-			_ = pw.CloseWithError(closeErr)
-		}()
-		stdinReader = pr
-		// Close pr and wait for the gzip goroutine to exit BEFORE rawFile.Close()
-		// runs and before returning so no late onProgress callback or rawFile read
-		// can race with caller teardown.
-		defer func() {
-			_ = pr.Close()
-			<-gzipDone
-		}()
-	}
-
-	stdout, stderr, err := runner.Exec(ctx, cfg, remoteCmd, stdinReader)
-	if err != nil {
-		return "", fmt.Errorf("upload leapmux binary over SSH: %w (stderr: %s)", err, strings.TrimSpace(string(stderr)))
-	}
-	if onProgress != nil {
-		onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_UPLOADING_BINARY, "Upload verified", 100)
-	}
-	remotePath := strings.TrimSpace(string(stdout))
-	if remotePath == "" {
-		return "", errors.New("remote upload script returned empty binary path")
-	}
-	return remotePath, nil
-}
-
-func downloadBinaryDirectlyOnRemote(
-	ctx context.Context,
-	runner *Runner,
-	cfg *leapmuxv1.SshHostConfig,
-	probe *RemoteProbe,
-	provider *BinaryProvider,
-	dataDir, cacheVer string,
-	onProgress ProgressFunc,
-) (string, *ReleaseEntry, error) {
-	if !probe.HasTar || (!probe.HasCurl && !probe.HasWget) {
-		return "", nil, errors.New("remote host lacks tar or curl/wget for direct download")
-	}
-	entry, err := provider.FetchReleaseEntry(ctx, probe.OS, probe.Arch)
-	if err != nil {
-		return "", nil, err
-	}
-	if onProgress != nil {
-		onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_DOWNLOADING_BINARY, fmt.Sprintf("Downloading %s on remote host", entry.Role), -1)
-	}
-
-	randSuffix := randomHexSuffix()
-	sh := shellquote.ForOS("linux")
-
-	var fetchCmd string
-	if probe.HasCurl {
-		fetchCmd = fmt.Sprintf(`curl -fsSL --retry 2 --proto '=https' --proto-redir '=https' -o "$ARCHIVE" %s`, sh.Arg(entry.URL))
-	} else {
-		fetchCmd = fmt.Sprintf(`wget -q -O "$ARCHIVE" %s`, sh.Arg(entry.URL))
-	}
-
-	remoteScript := fmt.Sprintf(`set -eu
-DATA_DIR=%s
-BIN_DIR="$DATA_DIR/bin/"%s
-TARGET="$BIN_DIR/leapmux"
-WORK="$DATA_DIR/.dl-tmp-"%s
-cleanup() { rm -rf "$WORK"; }
-trap cleanup EXIT
-mkdir -p "$BIN_DIR" "$WORK"
-ARCHIVE="$WORK/release.tar.gz"
-%s
-%s
-if [ "$GOT" != %s ]; then
-  echo "remote archive sha256 mismatch: got $GOT" >&2
-  exit 1
-fi
-tar -xzf "$ARCHIVE" -C "$WORK"
-EXTRACTED=$(find "$WORK" -type f -name leapmux | head -n 1)
-[ -n "$EXTRACTED" ] || { echo "archive missing leapmux binary" >&2; exit 1; }
-chmod 755 "$EXTRACTED"
-mv -f "$EXTRACTED" "$TARGET"
-ln -sf leapmux "$BIN_DIR/lmx"
-printf '%%s\n' "$TARGET"
-`, remoteDataDirExpr(dataDir), sh.Arg(cacheVer), sh.Arg(randSuffix), fetchCmd, posixSha256StdinSnippet("ARCHIVE", `echo "remote host lacks sha256sum and shasum" >&2; exit 1`), sh.Arg(entry.SHA256))
-
-	stdout, stderr, err := runner.Exec(ctx, cfg, "/bin/sh -s", strings.NewReader(remoteScript))
-	if err != nil {
-		return "", &entry, fmt.Errorf("%w: %s", err, strings.TrimSpace(string(stderr)))
-	}
-	remotePath := strings.TrimSpace(string(stdout))
-	if remotePath == "" {
-		return "", &entry, errors.New("remote download script returned empty binary path")
-	}
-	if onProgress != nil {
-		onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_DOWNLOADING_BINARY, "Remote download verified", 100)
-	}
-	return remotePath, &entry, nil
 }
 
 type sha256CacheEntry struct {
@@ -832,4 +564,88 @@ func (c *countingReader) Read(p []byte) (int, error) {
 		}
 	}
 	return n, err
+}
+
+type uploadStream struct {
+	reader io.Reader
+	pr     *io.PipeReader
+	done   chan struct{}
+	err    error
+}
+
+// newUploadStream wraps src with upload progress reporting and, when
+// probe.HasGzip is true, streams it through a buffered BestSpeed gzip pipe.
+// Callers must defer Close() before closing src and call Wait() after draining
+// reader to retrieve any compression error.
+func newUploadStream(
+	src io.Reader,
+	totalBytes int64,
+	probe *RemoteProbe,
+	onProgress ProgressFunc,
+) *uploadStream {
+	progressReader := &countingReader{
+		r:     src,
+		total: totalBytes,
+		onPercent: func(pct int32) {
+			if onProgress != nil {
+				onProgress(
+					leapmuxv1.SshHostStage_SSH_HOST_STAGE_UPLOADING_BINARY,
+					fmt.Sprintf("Uploading leapmux (%s/%s)", probe.OS, probe.Arch),
+					pct,
+				)
+			}
+		},
+	}
+	us := &uploadStream{reader: progressReader}
+	if !probe.HasGzip {
+		return us
+	}
+
+	pr, pw := io.Pipe()
+	us.pr = pr
+	us.done = make(chan struct{})
+	us.reader = pr
+	go func() {
+		defer close(us.done)
+		// Buffer deflate's small internal writes (~240 bytes) before crossing
+		// the unbuffered io.Pipe boundary.
+		bw := bufio.NewWriterSize(pw, uploadPipeBufSize)
+		gz, lvlErr := gzip.NewWriterLevel(bw, gzip.BestSpeed)
+		if lvlErr != nil {
+			us.err = lvlErr
+			_ = pw.CloseWithError(lvlErr)
+			return
+		}
+		_, copyErr := io.Copy(gz, progressReader)
+		closeErr := gz.Close()
+		if copyErr != nil {
+			us.err = copyErr
+			_ = pw.CloseWithError(copyErr)
+			return
+		}
+		if closeErr != nil {
+			us.err = closeErr
+			_ = pw.CloseWithError(closeErr)
+			return
+		}
+		flushErr := bw.Flush()
+		us.err = flushErr
+		_ = pw.CloseWithError(flushErr)
+	}()
+	return us
+}
+
+func (u *uploadStream) Close() {
+	if u.pr != nil {
+		_ = u.pr.Close()
+		<-u.done
+	}
+}
+
+func (u *uploadStream) Wait() error {
+	if u.done == nil {
+		return nil
+	}
+	<-u.done
+	return u.err
 }

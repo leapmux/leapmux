@@ -10,16 +10,16 @@ import (
 
 func prepareCmdExeCommand(
 	ctx context.Context,
-	shellPath string,
+	program string,
 	loginShell bool,
 	executable string,
 	probeArgs []string,
 ) (*exec.Cmd, bool) {
-	cmdLine, ok := buildCmdExeCommandLine(shellPath, loginShell, executable, probeArgs)
+	cmdLine, ok := buildCmdExeCommandLine(program, loginShell, executable, probeArgs)
 	if !ok {
 		return nil, false
 	}
-	cmd := exec.CommandContext(ctx, shellPath)
+	cmd := exec.CommandContext(ctx, program)
 	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: cmdLine}
 	return cmd, true
 }

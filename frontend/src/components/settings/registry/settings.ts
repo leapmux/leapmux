@@ -624,7 +624,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     scope: 'browser',
     control: { kind: 'custom', id: 'desktopSshAuth' },
     sentinel: 'default-on',
-    hidden: () => !isDesktopApp(),
+    hidden: () => !getCapabilities().sshInteractiveAuth,
     bind: () => CUSTOM_EDITOR_OWNS_ITS_VALUE,
   },
   {

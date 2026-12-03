@@ -8,10 +8,15 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/leapmux/leapmux/internal/util/envprobe"
+	"github.com/leapmux/leapmux/internal/util/shellenv"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// Compile-time guard that ShellEnvOptions stays a type alias for shellenv.Options.
+var _ func(context.Context, shellenv.Options) (envprobe.Snapshot, ProbeResult) = ShellEnv
 
 // profileShell writes a shell that exports AMP_SETTINGS_FILE, as a profile
 // would, and then runs /bin/sh with its own arguments.

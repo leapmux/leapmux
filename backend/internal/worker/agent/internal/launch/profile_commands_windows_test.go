@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/stretchr/testify/assert"
@@ -181,7 +182,7 @@ func assertWindowsPowerShellExplicitDiscovery(t *testing.T, shell, directory, ca
 	names := []string{missing, candidate}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	probe, err := newShellCommand(ctx, shell, false, renderCommandProbe(terminal.ShellBaseName(shell), nonce, names, false, false), directory, nil)
+	probe, err := shellwrap.NewShellCommand(ctx, shell, false, shellwrap.RenderCommandProbe(terminal.ShellBaseName(shell), nonce, names, false, false), directory, nil)
 	require.NoError(t, err)
 	configure(probe)
 	output, err := probe.CombinedOutput()

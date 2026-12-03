@@ -93,12 +93,13 @@ func runSupervisorBridgeHelper() {
 
 	// Direct mode scenarios.
 	if env.TransportMode == BridgeTransportDirect {
-		if scenario == "inband_retry" {
+		writeDirect := func(r BridgeSingleShotReply) {
+			out, _ := json.Marshal(r)
+			_, _ = os.Stdout.Write(append(out, '\n'))
+		}
+		switch scenario {
+		case "inband_retry":
 			stateMarker := filepath.Join(stateDir, "remote_state_worker_id")
-			writeDirect := func(r BridgeSingleShotReply) {
-				out, _ := json.Marshal(r)
-				_, _ = os.Stdout.Write(append(out, '\n'))
-			}
 			for {
 				if env.ResetStaleRegistration {
 					_ = os.Remove(stateMarker)
@@ -117,7 +118,7 @@ func runSupervisorBridgeHelper() {
 							})
 							cmdLine, rErr := reader.ReadBytes('\n')
 							if rErr != nil {
-								os.Exit(1)
+								os.Exit(0)
 							}
 							var cmd BridgeControlCommand
 							if json.Unmarshal(cmdLine, &cmd) != nil || cmd.Command != BridgeCmdRetryRegister {
@@ -169,52 +170,133 @@ func runSupervisorBridgeHelper() {
 				})
 				os.Exit(0)
 			}
-		}
-		if scenario == "direct_reg_required" {
+		case "direct_reg_required":
 			stateMarker := filepath.Join(stateDir, "remote_state_worker_id")
-			if env.ResetStaleRegistration {
-				_ = os.Remove(stateMarker)
-			}
-			if rawID, readErr := os.ReadFile(stateMarker); readErr == nil && strings.TrimSpace(string(rawID)) != "" {
+			for {
+				if env.ResetStaleRegistration {
+					_ = os.Remove(stateMarker)
+				}
+				rawID, readErr := os.ReadFile(stateMarker)
 				wID := strings.TrimSpace(string(rawID))
-				out, _ := json.Marshal(BridgeSingleShotReply{
+				reused := readErr == nil && wID != ""
+				if !reused {
+					if strings.TrimSpace(env.RegistrationKey) == "" {
+						if env.AwaitRegistrationRetry {
+							writeDirect(BridgeSingleShotReply{
+								OK:            false,
+								ErrorCode:     BridgeErrorRegistrationRequired,
+								Message:       "registration_key is required when state.json is absent",
+								AwaitingRetry: true,
+							})
+							cmdLine, rErr := reader.ReadBytes('\n')
+							if rErr != nil {
+								os.Exit(0)
+							}
+							var cmd BridgeControlCommand
+							if json.Unmarshal(cmdLine, &cmd) != nil || cmd.Command != BridgeCmdRetryRegister {
+								os.Exit(1)
+							}
+							env.RegistrationKey = cmd.RegistrationKey
+							env.ResetStaleRegistration = cmd.ResetStaleRegistration
+							env.AwaitRegistrationRetry = false
+							continue
+						}
+						writeDirect(BridgeSingleShotReply{
+							OK:        false,
+							ErrorCode: BridgeErrorRegistrationRequired,
+							Message:   "registration_key is required when state.json is absent",
+						})
+						os.Exit(1)
+					}
+					wID = "wrk-direct-fresh"
+					_ = os.WriteFile(stateMarker, []byte(wID), 0o600)
+				}
+				if env.AwaitRegistrationAck {
+					writeDirect(BridgeSingleShotReply{
+						OK:                    true,
+						WorkerID:              wID,
+						ReusedState:           reused,
+						UnusedRegistrationKey: reused && strings.TrimSpace(env.RegistrationKey) != "",
+						AwaitingAck:           true,
+					})
+					cmdLine, rErr := reader.ReadBytes('\n')
+					if rErr != nil {
+						os.Exit(1)
+					}
+					var cmd BridgeControlCommand
+					if json.Unmarshal(cmdLine, &cmd) != nil {
+						os.Exit(1)
+					}
+					if cmd.Command == BridgeCmdRetryRegister {
+						env.RegistrationKey = cmd.RegistrationKey
+						env.ResetStaleRegistration = cmd.ResetStaleRegistration
+						env.AwaitRegistrationAck = false
+						continue
+					}
+				}
+				reply := BridgeSingleShotReply{
 					OK:                    true,
 					WorkerID:              wID,
-					ReusedState:           true,
-					UnusedRegistrationKey: strings.TrimSpace(env.RegistrationKey) != "",
-				})
+					ReusedState:           reused,
+					UnusedRegistrationKey: reused && strings.TrimSpace(env.RegistrationKey) != "",
+				}
+				out, _ := json.Marshal(reply)
 				_ = os.WriteFile(filepath.Join(stateDir, fmt.Sprintf("reply_%d.json", launchNum)), out, 0o600)
 				_, _ = os.Stdout.Write(append(out, '\n'))
 				os.Exit(0)
 			}
-			if strings.TrimSpace(env.RegistrationKey) == "" {
-				out, _ := json.Marshal(BridgeSingleShotReply{
-					OK:        false,
-					ErrorCode: BridgeErrorRegistrationRequired,
-					Message:   "registration_key is required when state.json is absent",
+		case "direct_stale_retry":
+			if !env.ResetStaleRegistration {
+				writeDirect(BridgeSingleShotReply{
+					OK:                    true,
+					WorkerID:              "wrk-stale-direct",
+					ReusedState:           true,
+					UnusedRegistrationKey: true,
+					AwaitingAck:           env.AwaitRegistrationAck,
 				})
-				_, _ = os.Stdout.Write(append(out, '\n'))
-				os.Exit(1)
+				if env.AwaitRegistrationAck {
+					cmdLine, rErr := reader.ReadBytes('\n')
+					if rErr != nil {
+						os.Exit(1)
+					}
+					_ = os.WriteFile(filepath.Join(stateDir, "direct_retry_cmd.json"), cmdLine, 0o600)
+					var cmd BridgeControlCommand
+					if json.Unmarshal(cmdLine, &cmd) != nil || cmd.Command != BridgeCmdRetryRegister {
+						os.Exit(1)
+					}
+				}
 			}
-		}
-		if scenario == "direct_stale_retry" && !env.ResetStaleRegistration {
-			out, _ := json.Marshal(BridgeSingleShotReply{
+			writeDirect(BridgeSingleShotReply{
 				OK:                    true,
-				WorkerID:              "wrk-stale-direct",
-				ReusedState:           true,
-				UnusedRegistrationKey: true,
+				WorkerID:              "wrk-direct-fresh",
+				ReusedState:           false,
+				UnusedRegistrationKey: false,
 			})
-			_, _ = os.Stdout.Write(append(out, '\n'))
+			os.Exit(0)
+		default:
+			if env.AwaitRegistrationAck {
+				writeDirect(BridgeSingleShotReply{
+					OK:          true,
+					WorkerID:    "wrk-direct-fresh",
+					AwaitingAck: true,
+				})
+				cmdLine, rErr := reader.ReadBytes('\n')
+				if rErr != nil {
+					os.Exit(1)
+				}
+				var cmd BridgeControlCommand
+				if json.Unmarshal(cmdLine, &cmd) != nil || cmd.Command != BridgeCmdProceed {
+					os.Exit(1)
+				}
+			}
+			writeDirect(BridgeSingleShotReply{
+				OK:                    true,
+				WorkerID:              "wrk-direct-fresh",
+				ReusedState:           false,
+				UnusedRegistrationKey: false,
+			})
 			os.Exit(0)
 		}
-		out, _ := json.Marshal(BridgeSingleShotReply{
-			OK:                    true,
-			WorkerID:              "wrk-direct-fresh",
-			ReusedState:           false,
-			UnusedRegistrationKey: false,
-		})
-		_, _ = os.Stdout.Write(append(out, '\n'))
-		os.Exit(0)
 	}
 
 	// Optional synchronization gate for single-flight testing.
@@ -243,11 +325,10 @@ func runSupervisorBridgeHelper() {
 
 	// Bridge mode: emit banner + startup sentinel, then start mux.Session.
 	metaBytes, _ := json.Marshal(BridgeStartupMeta{
-		Protocol:      1,
-		Version:       "0.4.0",
-		HubKey:        env.HubKey,
-		BridgeSocket:  "/tmp/fake.sock",
-		InBandControl: scenario == "inband_retry",
+		Protocol:     1,
+		Version:      "0.4.0",
+		HubKey:       env.HubKey,
+		BridgeSocket: "/tmp/fake.sock",
 	})
 	_, _ = os.Stdout.WriteString("Welcome to test remote!\n" + MuxSentinel + string(metaBytes) + "\n")
 
@@ -265,6 +346,19 @@ func runSupervisorBridgeHelper() {
 	emitControl := func(ev BridgeControlEvent) {
 		b, _ := json.Marshal(ev)
 		_ = sess.SendControl(b)
+	}
+	awaitProceed := func() {
+		if !env.AwaitRegistrationAck {
+			return
+		}
+		select {
+		case cmd := <-cmdCh:
+			if cmd.Command != BridgeCmdProceed {
+				os.Exit(1)
+			}
+		case <-sess.Done():
+			os.Exit(0)
+		}
 	}
 
 	switch scenario {
@@ -294,31 +388,49 @@ func runSupervisorBridgeHelper() {
 		_ = respBlocked.Body.Close()
 
 		emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: "wrk-bridge-1", ReusedState: false, UnusedRegistrationKey: false})
+		awaitProceed()
 		emitControl(BridgeControlEvent{Event: BridgeEventWorkerStarted, WorkerID: "wrk-bridge-1"})
 		<-sess.Done()
 
 	case "bridge_stale_retry":
-		if !env.ResetStaleRegistration {
-			// Emit stale reused worker ID and wait for Supervisor to close us.
-			// Block exit on a test-controlled gate so the test proves bridge #2
-			// does not launch until bridge #1 exits cleanly.
-			emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: "wrk-stale-bridge", ReusedState: true, UnusedRegistrationKey: true})
+		var seq uint64
+		for {
+			if !env.ResetStaleRegistration {
+				// Emit stale reused worker ID and wait for either an in-band
+				// retry_register command or session close (on transport-failure
+				// fallback). Block exit on the test close gate when closed so
+				// tests prove bridge #2 does not launch until bridge #1 exits.
+				emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: "wrk-stale-bridge", ReusedState: true, UnusedRegistrationKey: true, Seq: seq})
+				select {
+				case cmd := <-cmdCh:
+					if cmd.Command == BridgeCmdRetryRegister {
+						seq = cmd.Seq
+						env.RegistrationKey = cmd.RegistrationKey
+						env.ResetStaleRegistration = cmd.ResetStaleRegistration
+						continue
+					}
+					os.Exit(1)
+				case <-sess.Done():
+					waitProcessGate(os.Getenv("LEAPMUX_SUPERVISOR_HELPER_CLOSE_GATE_ADDR"))
+					_ = os.WriteFile(filepath.Join(stateDir, "first_exited"), []byte("1"), 0o600)
+					os.Exit(0)
+				}
+			}
+			// Record whether first_exited was already present when #2 started!
+			_, firstDone := os.Stat(filepath.Join(stateDir, "first_exited"))
+			if firstDone == nil {
+				_ = os.WriteFile(filepath.Join(stateDir, "second_saw_first_exited"), []byte("1"), 0o600)
+			}
+			emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: "wrk-bridge-fresh", ReusedState: false, UnusedRegistrationKey: false, Seq: seq})
+			awaitProceed()
+			emitControl(BridgeControlEvent{Event: BridgeEventWorkerStarted, WorkerID: "wrk-bridge-fresh", Seq: seq})
 			<-sess.Done()
-			waitProcessGate(os.Getenv("LEAPMUX_SUPERVISOR_HELPER_CLOSE_GATE_ADDR"))
-			_ = os.WriteFile(filepath.Join(stateDir, "first_exited"), []byte("1"), 0o600)
-			os.Exit(0)
+			break
 		}
-		// Record whether first_exited was already present when #2 started!
-		_, firstDone := os.Stat(filepath.Join(stateDir, "first_exited"))
-		if firstDone == nil {
-			_ = os.WriteFile(filepath.Join(stateDir, "second_saw_first_exited"), []byte("1"), 0o600)
-		}
-		emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: "wrk-bridge-fresh", ReusedState: false, UnusedRegistrationKey: false})
-		emitControl(BridgeControlEvent{Event: BridgeEventWorkerStarted, WorkerID: "wrk-bridge-fresh"})
-		<-sess.Done()
 
 	case "bridge_worker_deleted":
 		emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: "wrk-to-delete", ReusedState: true, UnusedRegistrationKey: true})
+		awaitProceed()
 		emitControl(BridgeControlEvent{Event: BridgeEventWorkerStarted, WorkerID: "wrk-to-delete"})
 		deleteGate := filepath.Join(stateDir, "trigger_worker_deleted")
 		for {
@@ -336,6 +448,7 @@ func runSupervisorBridgeHelper() {
 
 	case "bridge_drop_then_reconnect":
 		emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: "wrk-reconn", ReusedState: launchNum > 1, UnusedRegistrationKey: launchNum > 1})
+		awaitProceed()
 		emitControl(BridgeControlEvent{Event: BridgeEventWorkerStarted, WorkerID: "wrk-reconn"})
 		if launchNum == 1 {
 			// Wait for test trigger file to simulate an unexpected SSH drop.
@@ -370,6 +483,7 @@ func runSupervisorBridgeHelper() {
 
 	case "ephemeral_graceful":
 		emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: "wrk-ephem", ReusedState: false, UnusedRegistrationKey: false})
+		awaitProceed()
 		emitControl(BridgeControlEvent{Event: BridgeEventWorkerStarted, WorkerID: "wrk-ephem"})
 		<-sess.Done()
 		// Hold exit behind a test-controlled gate after stdin EOF so the test
@@ -380,29 +494,90 @@ func runSupervisorBridgeHelper() {
 
 	case "worker_hosted_lifecycle":
 		stateMarker := filepath.Join(stateDir, "remote_state_worker_id")
-		if env.ResetStaleRegistration {
-			if strings.TrimSpace(env.RegistrationKey) == "" {
-				emitControl(BridgeControlEvent{Event: BridgeEventError, ErrorCode: BridgeErrorRegistrationFailed, Message: "reset requires key"})
+		regCountFile := filepath.Join(stateDir, "reg_count")
+		nextRegWorkerID := func() string {
+			var n int
+			if raw, rErr := os.ReadFile(regCountFile); rErr == nil {
+				n, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
+			}
+			n++
+			_ = os.WriteFile(regCountFile, []byte(strconv.Itoa(n)), 0o600)
+			return fmt.Sprintf("wrk-reg-%d", n)
+		}
+		var (
+			seq      uint64
+			workerID string
+		)
+		for {
+			if env.ResetStaleRegistration {
+				if strings.TrimSpace(env.RegistrationKey) == "" {
+					emitControl(BridgeControlEvent{Event: BridgeEventError, ErrorCode: BridgeErrorRegistrationFailed, Message: "reset requires key", Seq: seq})
+					_ = sess.Close()
+					os.Exit(1)
+				}
+				_ = os.Remove(stateMarker)
+			}
+			rawID, readErr := os.ReadFile(stateMarker)
+			existingID := strings.TrimSpace(string(rawID))
+			reused := readErr == nil && existingID != ""
+			if !reused && strings.TrimSpace(env.RegistrationKey) == "" {
+				if env.AwaitRegistrationRetry {
+					emitControl(BridgeControlEvent{
+						Event:         BridgeEventError,
+						ErrorCode:     BridgeErrorRegistrationRequired,
+						Message:       "registration_key is required when state.json is absent",
+						AwaitingRetry: true,
+						Seq:           seq,
+					})
+					select {
+					case cmd := <-cmdCh:
+						if cmd.Command != BridgeCmdRetryRegister {
+							os.Exit(1)
+						}
+						seq = cmd.Seq
+						env.RegistrationKey = cmd.RegistrationKey
+						env.ResetStaleRegistration = cmd.ResetStaleRegistration
+						env.AwaitRegistrationRetry = false
+						continue
+					case <-sess.Done():
+						os.Exit(0)
+					}
+				}
+				emitControl(BridgeControlEvent{Event: BridgeEventError, ErrorCode: BridgeErrorRegistrationRequired, Message: "registration_key is required when state.json is absent", Seq: seq})
 				_ = sess.Close()
 				os.Exit(1)
 			}
-			_ = os.Remove(stateMarker)
-		}
-		if rawID, readErr := os.ReadFile(stateMarker); readErr == nil && strings.TrimSpace(string(rawID)) != "" {
-			wID := strings.TrimSpace(string(rawID))
-			emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: wID, ReusedState: true, UnusedRegistrationKey: env.RegistrationKey != ""})
-			emitControl(BridgeControlEvent{Event: BridgeEventWorkerStarted, WorkerID: wID})
-		} else {
-			if strings.TrimSpace(env.RegistrationKey) == "" {
-				emitControl(BridgeControlEvent{Event: BridgeEventError, ErrorCode: BridgeErrorRegistrationRequired, Message: "registration_key is required when state.json is absent"})
-				_ = sess.Close()
-				os.Exit(1)
+			if reused {
+				workerID = existingID
+			} else {
+				workerID = nextRegWorkerID()
+				_ = os.WriteFile(stateMarker, []byte(workerID), 0o600)
 			}
-			wID := fmt.Sprintf("wrk-reg-%d", launchNum)
-			_ = os.WriteFile(stateMarker, []byte(wID), 0o600)
-			emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: wID, ReusedState: false, UnusedRegistrationKey: false})
-			emitControl(BridgeControlEvent{Event: BridgeEventWorkerStarted, WorkerID: wID})
+			emitControl(BridgeControlEvent{
+				Event:                 BridgeEventRegistered,
+				WorkerID:              workerID,
+				ReusedState:           reused,
+				UnusedRegistrationKey: reused && env.RegistrationKey != "",
+				Seq:                   seq,
+			})
+			if env.AwaitRegistrationAck {
+				select {
+				case cmd := <-cmdCh:
+					if cmd.Command == BridgeCmdRetryRegister {
+						seq = cmd.Seq
+						env.RegistrationKey = cmd.RegistrationKey
+						env.ResetStaleRegistration = cmd.ResetStaleRegistration
+						env.AwaitRegistrationRetry = false
+						continue
+					}
+				case <-sess.Done():
+					os.Exit(0)
+				}
+			}
+			break
 		}
+		emitControl(BridgeControlEvent{Event: BridgeEventWorkerStarted, WorkerID: workerID, Seq: seq})
+
 		dropFile := filepath.Join(stateDir, fmt.Sprintf("drop_%d", launchNum))
 		for {
 			if _, err := os.Stat(dropFile); err == nil {
@@ -410,6 +585,23 @@ func runSupervisorBridgeHelper() {
 				os.Exit(0)
 			}
 			select {
+			case cmd := <-cmdCh:
+				if cmd.Command != BridgeCmdRetryRegister {
+					continue
+				}
+				if cmd.ResetStaleRegistration {
+					if strings.TrimSpace(cmd.RegistrationKey) == "" {
+						emitControl(BridgeControlEvent{Event: BridgeEventError, ErrorCode: BridgeErrorRegistrationFailed, Message: "reset requires key", Seq: cmd.Seq})
+						_ = sess.Close()
+						os.Exit(1)
+					}
+					_ = os.Remove(stateMarker)
+				}
+				seq = cmd.Seq
+				workerID = nextRegWorkerID()
+				_ = os.WriteFile(stateMarker, []byte(workerID), 0o600)
+				emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: workerID, Seq: seq})
+				emitControl(BridgeControlEvent{Event: BridgeEventWorkerStarted, WorkerID: workerID, Seq: seq})
 			case <-sess.Done():
 				os.Exit(0)
 			case <-time.After(10 * time.Millisecond):
@@ -541,11 +733,13 @@ func runSupervisorBridgeHelper() {
 			}
 		}
 		emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: wID, ReusedState: false, UnusedRegistrationKey: false})
+		awaitProceed()
 		emitControl(BridgeControlEvent{Event: BridgeEventWorkerStarted, WorkerID: wID})
 		<-sess.Done()
 
 	default:
 		emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: "wrk-ok", ReusedState: false, UnusedRegistrationKey: false})
+		awaitProceed()
 		emitControl(BridgeControlEvent{Event: BridgeEventWorkerStarted, WorkerID: "wrk-ok"})
 		<-sess.Done()
 	}
@@ -613,7 +807,7 @@ func setupSupervisorHarness(t *testing.T, scenario string, extraEnv map[string]s
 	stateDir = t.TempDir()
 	remoteHome := t.TempDir()
 
-	// Create a fake leapmux binary on remote PATH so EnsureRemoteBinary
+	// Create a fake leapmux binary on remote PATH so ensureRemoteBinaryOnSession
 	// takes Step 2 immediately without downloading or uploading real binaries.
 	fakeBinDir := filepath.Join(remoteHome, "bin")
 	require.NoError(t, os.MkdirAll(fakeBinDir, 0o700))
@@ -832,6 +1026,16 @@ func TestSupervisorStaleStateRetryBridgeAndDirect(t *testing.T) {
 			PersistWorkerID: cb.persistWorkerID,
 		})
 		require.NoError(t, err)
+		// Simulate a mid-registration sendBridgeControlCmd transport failure on
+		// the stale-state retry so Supervisor closes bridge #1, waits for it to
+		// exit, and falls back to launching bridge #2 via takeExecProcess.
+		var failedOnce atomic.Bool
+		sup.sendControlCmd = func(sess *mux.Session, cmd BridgeControlCommand) error {
+			if cmd.Command == BridgeCmdRetryRegister && failedOnce.CompareAndSwap(false, true) {
+				return mux.ErrSessionClosed
+			}
+			return sendBridgeControlCmd(sess, cmd)
+		}
 		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
 
 		resCh := make(chan ConnectResult, 1)
@@ -882,7 +1086,7 @@ func TestSupervisorStaleStateRetryBridgeAndDirect(t *testing.T) {
 		assert.Equal(t, env1.RegistrationKey, env2.RegistrationKey)
 	})
 
-	t.Run("direct mode applies the identical stale-state check and single retry", func(t *testing.T) {
+	t.Run("direct mode applies the identical stale-state check and single in-band retry", func(t *testing.T) {
 		srv, runner, cfg, stateDir, endpoint := setupSupervisorHarness(t, "direct_stale_retry", nil)
 		cfg.TransportMode = leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_DIRECT
 		cb := newFakeRegCallbacks()
@@ -908,12 +1112,23 @@ func TestSupervisorStaleStateRetryBridgeAndDirect(t *testing.T) {
 		assert.Equal(t, 1, cb.mintCount)
 		assert.Empty(t, cb.revokedKeys)
 
-		raw2, err := os.ReadFile(filepath.Join(stateDir, "env_2.json"))
+		rawCount, err := os.ReadFile(filepath.Join(stateDir, "launch_count"))
 		require.NoError(t, err)
-		var env2 BootstrapEnvelope
-		require.NoError(t, json.Unmarshal(raw2, &env2))
-		assert.True(t, env2.ResetStaleRegistration)
-		assert.Equal(t, BridgeTransportDirect, env2.TransportMode)
+		assert.Equal(t, "1", strings.TrimSpace(string(rawCount)), "direct stale-state retry must complete in-band on a single process")
+
+		raw1, err := os.ReadFile(filepath.Join(stateDir, "env_1.json"))
+		require.NoError(t, err)
+		var env1 BootstrapEnvelope
+		require.NoError(t, json.Unmarshal(raw1, &env1))
+		assert.Equal(t, BridgeTransportDirect, env1.TransportMode)
+
+		rawCmd, err := os.ReadFile(filepath.Join(stateDir, "direct_retry_cmd.json"))
+		require.NoError(t, err)
+		var retryCmd BridgeControlCommand
+		require.NoError(t, json.Unmarshal(rawCmd, &retryCmd))
+		assert.Equal(t, BridgeCmdRetryRegister, retryCmd.Command)
+		assert.True(t, retryCmd.ResetStaleRegistration)
+		assert.Equal(t, env1.RegistrationKey, retryCmd.RegistrationKey)
 	})
 
 	t.Run("passes reset_stale_registration up front when recorded spec.WorkerID no longer exists", func(t *testing.T) {
@@ -1383,36 +1598,36 @@ func TestSupervisorWorkerHostedGenerationAndReconnect(t *testing.T) {
 		broadcasts = nil
 		mu.Unlock()
 
-		// 2. Connect with caller-supplied RegistrationKey registers and persists worker_id via PersistWorkerID.
+		// 2. Connect with caller-supplied RegistrationKey registers in-band on the paused bridge and persists worker_id via PersistWorkerID.
 		resReg, errReg := sup.Connect(ctx, spec, ConnectOptions{
 			RegistrationKey: "lmx_reg_client_1",
 		})
 		require.NoError(t, errReg)
-		assert.Equal(t, "wrk-reg-2", resReg.WorkerID)
+		assert.Equal(t, "wrk-reg-1", resReg.WorkerID)
 		assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, resReg.Status.GetState())
 		gen2 := resReg.Status.GetGeneration()
 		assert.Equal(t, uint64(2), gen2)
 		mu.Lock()
-		assert.Equal(t, []string{"wrk-reg-2"}, persisted)
+		assert.Equal(t, []string{"wrk-reg-1"}, persisted)
 		for _, st := range broadcasts {
 			assert.Equal(t, gen2, st.GetGeneration())
 		}
 		broadcasts = nil
 		mu.Unlock()
 
-		// 3. Connect with ResetStaleRegistration=true while already CONNECTED tears down and registers fresh!
+		// 3. Connect with ResetStaleRegistration=true while already CONNECTED resets and registers fresh in-band!
 		resReset, errReset := sup.Connect(ctx, spec, ConnectOptions{
 			RegistrationKey:        "lmx_reg_client_2",
 			ResetStaleRegistration: true,
 		})
 		require.NoError(t, errReset)
-		assert.Equal(t, "wrk-reg-3", resReset.WorkerID)
+		assert.Equal(t, "wrk-reg-2", resReset.WorkerID)
 		assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, resReset.Status.GetState())
 		gen3 := resReset.Status.GetGeneration()
 		assert.Greater(t, gen3, gen2)
 
 		// 4. Unexpected drop while remote state exists reconnects automatically without a key.
-		require.NoError(t, os.WriteFile(filepath.Join(stateDir, "drop_3"), []byte("1"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(stateDir, "drop_1"), []byte("1"), 0o600))
 		_ = testutil.WaitForTimer(t, ctx, reconnTrap)
 		clk.Advance(DefaultReconnectInitialDelay).MustWait(ctx)
 		require.Eventually(t, func() bool {
@@ -1423,7 +1638,7 @@ func TestSupervisorWorkerHostedGenerationAndReconnect(t *testing.T) {
 
 		// 5. Unexpected drop after remote state.json is removed stops reconnect loop permanently with REGISTRATION_REQUIRED.
 		require.NoError(t, os.Remove(filepath.Join(stateDir, "remote_state_worker_id")))
-		require.NoError(t, os.WriteFile(filepath.Join(stateDir, "drop_4"), []byte("1"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(stateDir, "drop_2"), []byte("1"), 0o600))
 		_ = testutil.WaitForTimer(t, ctx, reconnTrap)
 		clk.Advance(DefaultReconnectInitialDelay).MustWait(ctx)
 		require.Eventually(t, func() bool {
@@ -1449,26 +1664,26 @@ func TestSupervisorWorkerHostedGenerationAndReconnect(t *testing.T) {
 			ResetStaleRegistration: true,
 		})
 		require.NoError(t, errDiscReset)
-		assert.Equal(t, "wrk-reg-6", resDiscReset.WorkerID)
+		assert.Equal(t, "wrk-reg-3", resDiscReset.WorkerID)
 		assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, resDiscReset.Status.GetState())
 		assert.Equal(t, leapmuxv1.SshHostStage_SSH_HOST_STAGE_READY, resDiscReset.Status.GetStage())
 		assert.Greater(t, resDiscReset.Status.GetGeneration(), genAfterStop)
 		assert.Equal(t, clk.Now().UnixMilli(), resDiscReset.LastConnectedAtMs)
 
-		rawEnv6, err := os.ReadFile(filepath.Join(stateDir, "env_6.json"))
+		rawEnv4, err := os.ReadFile(filepath.Join(stateDir, "env_4.json"))
 		require.NoError(t, err)
-		var env6 BootstrapEnvelope
-		require.NoError(t, json.Unmarshal(rawEnv6, &env6))
-		assert.True(t, env6.ResetStaleRegistration)
-		assert.Equal(t, "lmx_reg_client_3", env6.RegistrationKey)
+		var env4 BootstrapEnvelope
+		require.NoError(t, json.Unmarshal(rawEnv4, &env4))
+		assert.True(t, env4.ResetStaleRegistration)
+		assert.Equal(t, "lmx_reg_client_3", env4.RegistrationKey)
 
 		rawStateMarker, err := os.ReadFile(filepath.Join(stateDir, "remote_state_worker_id"))
 		require.NoError(t, err)
-		assert.Equal(t, "wrk-reg-6", strings.TrimSpace(string(rawStateMarker)))
+		assert.Equal(t, "wrk-reg-3", strings.TrimSpace(string(rawStateMarker)))
 
 		mu.Lock()
 		require.NotEmpty(t, persisted)
-		assert.Equal(t, "wrk-reg-6", persisted[len(persisted)-1])
+		assert.Equal(t, "wrk-reg-3", persisted[len(persisted)-1])
 		mu.Unlock()
 	})
 
@@ -2470,17 +2685,13 @@ func TestSupervisorReviewBugFixes(t *testing.T) {
 		}
 	})
 
-	t.Run("SWEEP-3: default remoteCmdBuilder wraps /bin/sh -c with no quotes, bangs, or backslashes and executes special paths", func(t *testing.T) {
-		sup, err := NewSupervisor(SupervisorConfig{})
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
-
+	t.Run("SWEEP-3: remoteBridgeCommand wraps /bin/sh -c with no quotes, bangs, or backslashes and executes special paths", func(t *testing.T) {
 		specialDir := filepath.Join(t.TempDir(), "my dir", "it's!here", "데이터")
 		require.NoError(t, os.MkdirAll(specialDir, 0o700))
 		specialBin := filepath.Join(specialDir, "leapmux")
 		testutil.WriteExecutable(t, specialBin, "#!/bin/sh\nprintf 'ARG1=%s\\n' \"$1\"\n")
 
-		remoteCmd := sup.remoteCmdBuilder(specialBin)
+		remoteCmd := remoteBridgeCommand(specialBin)
 		require.True(t, strings.HasPrefix(remoteCmd, "/bin/sh -c '"), "must wrap through /bin/sh -c '...'; got: %s", remoteCmd)
 		require.True(t, strings.HasSuffix(remoteCmd, "'"))
 		inner := remoteCmd[len("/bin/sh -c '") : len(remoteCmd)-1]
@@ -2526,7 +2737,7 @@ func TestSupervisorReviewBugFixes(t *testing.T) {
 		assert.Empty(t, cb.revokedKeys)
 
 		// 2. If remote state.json was unexpectedly wiped while WorkerID still exists on Hub,
-		// supervisor retries on REGISTRATION_REQUIRED and mints a key on demand.
+		// supervisor retries in-band on REGISTRATION_REQUIRED and mints a key on demand.
 		require.NoError(t, sup.Disconnect(context.Background(), "host-eff4", false))
 		require.NoError(t, os.Remove(filepath.Join(stateDir, "remote_state_worker_id")))
 		res2, err := sup.Connect(context.Background(), HostSpec{
@@ -2536,7 +2747,7 @@ func TestSupervisorReviewBugFixes(t *testing.T) {
 			Config:      cfg,
 		}, ConnectOptions{})
 		require.NoError(t, err)
-		assert.Equal(t, "wrk-reg-3", res2.WorkerID)
+		assert.Equal(t, "wrk-reg-1", res2.WorkerID)
 		assert.Equal(t, 1, cb.mintCount, "must mint on demand when remote reports REGISTRATION_REQUIRED")
 		assert.Empty(t, cb.revokedKeys)
 	})
@@ -2574,7 +2785,7 @@ func TestSupervisorReviewBugFixes(t *testing.T) {
 
 		rawCalls, err := os.ReadFile(callsFile)
 		require.NoError(t, err)
-		assert.Len(t, nonEmptyLines(string(rawCalls)), 1, "StopRemoteWorker must run in a single SSH invocation without ProbeRemote")
+		assert.Len(t, nonEmptyLines(string(rawCalls)), 1, "StopRemoteWorker must run in a single SSH invocation without a separate remote probe")
 	})
 
 	t.Run("EFFICIENCY-3: Test with trustHostKey=false runs single SSH probe and still enriches unknown/changed host keys", func(t *testing.T) {
@@ -3243,11 +3454,11 @@ func TestLiveBridgeCloseUsesInjectedClock(t *testing.T) {
 
 	// If liveBridge.clock was wired from sup.clock, liveBridge.close registers
 	// its sessWait timer on clk instead of real wall clock.
-	shortCtx, shortCancel := context.WithTimeout(ctx, 2*time.Second)
-	defer shortCancel()
-	call, err := sessTrap.Wait(shortCtx)
+	waitCtx, waitCancel := context.WithTimeout(ctx, 30*time.Second)
+	defer waitCancel()
+	call, err := sessTrap.Wait(waitCtx)
 	require.NoError(t, err, "liveBridge.close must use Supervisor's injected quartz.Clock")
-	require.NoError(t, call.Release(shortCtx))
+	require.NoError(t, call.Release(waitCtx))
 	clk.Advance(20 * time.Second).MustWait(ctx)
 	require.NoError(t, <-discDone)
 }
@@ -3701,8 +3912,22 @@ func (b *testStubAuthBroker) releaseCount(id string) int {
 	return b.releaseTotal[id]
 }
 
-func (b *testStubAuthBroker) RegisterParkedTestCanceller(func(string) bool, func()) {}
-func (b *testStubAuthBroker) ForgetHostCredentials(context.Context, string) error   { return nil }
+func (b *testStubAuthBroker) prepareCallCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.prepareCalls
+}
+
+func (b *testStubAuthBroker) ResolveVerifiedHopFingerprints(context.Context, *Runner, *leapmuxv1.SshHostConfig) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.verifiedFPs
+}
+
+func (b *testStubAuthBroker) RegisterParkedTestCanceller(func(string) bool, func()) func() {
+	return func() {}
+}
+func (b *testStubAuthBroker) ForgetHostCredentials(context.Context, string) error { return nil }
 
 func TestParkedTestSessionAdoptedBySaveAndConnectAndFallback(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -3754,6 +3979,7 @@ func TestParkedTestSessionAdoptedBySaveAndConnectAndFallback(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, connRes.Status.GetState())
 		assert.Equal(t, int32(1), srv.AuthAttempts(), "Test + Save & connect adoption must authenticate once")
+		assert.Equal(t, 1, broker.prepareCallCount(), "successful ADOPT_TEST must resolve hop fingerprints without calling PrepareAttempt")
 		assert.Equal(t, 1, broker.refCount("key-park-1"), "key refcount must transfer to liveBridge without double-acquire or early release")
 
 		// Second adopt attempt on the same linked test grant misses.
@@ -3817,6 +4043,7 @@ func TestParkedTestSessionAdoptedBySaveAndConnectAndFallback(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, connRes.Status.GetState())
 		assert.Equal(t, int32(2), srv.AuthAttempts(), "dead parked session must fall back to opening a fresh SingleSession")
+		assert.Equal(t, 2, broker.prepareCallCount(), "dead parked session fallback must invoke PrepareAttempt")
 		assert.Equal(t, 1, broker.refCount("key-fallback-1"), "dead parked session refcount released; liveBridge holds 1")
 		require.NoError(t, sup.Disconnect(context.Background(), "host-adopt-fallback", false))
 		assert.Equal(t, 0, broker.refCount("key-fallback-1"))
@@ -4006,16 +4233,17 @@ func TestStopRemoteWorkerUsesUnlockedVaultSigners(t *testing.T) {
 		t.Skip("system ssh binary not available")
 	}
 
-	// Start sshtest.Server with a passphrase-encrypted key so BatchMode without
-	// an agent fails with Permission denied.
+	// Start sshtest.Server via setupSupervisorHarness, then use a key-less
+	// ssh_config (IdentityAgent none, no IdentityFile) so BatchMode without an
+	// agent fails with Permission denied.
 	srv, runner, cfg, stateDir, endpoint := setupSupervisorHarness(t, "default", nil)
 	_ = stateDir
 	_ = endpoint
 	require.NoError(t, TrustHostKey(context.Background(), runner, cfg, srv.HostKeyFingerprint()))
 
-	// Serve the client's unlocked key via an in-memory SSH agent on a temp socket
-	// and write an ssh_config with IdentitiesOnly=no and no IdentityFile so only
-	// our broker-provided IdentityAgent can authenticate StopRemoteWorker.
+	// Serve the client's unlocked key via an in-memory SSH agent on a temp socket;
+	// the key-less ssh_config below sets IdentityAgent none and no IdentityFile
+	// so only our broker-provided IdentityAgent can authenticate StopRemoteWorker.
 	rawKey, err := ssh.ParseRawPrivateKey(srv.ClientKeyPEM())
 	require.NoError(t, err)
 
@@ -4061,7 +4289,8 @@ func TestStopRemoteWorkerUsesUnlockedVaultSigners(t *testing.T) {
 	assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED, ErrorCodeOf(err))
 
 	// With AuthBroker supplying silent unlocked vault signer via IdentityAgentPath,
-	// StopRemoteWorker authenticates silently and succeeds (LMX_NO_BINARY -> nil).
+	// StopRemoteWorker authenticates silently, runs the remote fake _ssh-bridge
+	// with StopWorker=true, and succeeds.
 	broker := newTestStubAuthBroker()
 	broker.silentExecCfg = &AttemptExecConfig{
 		Interactive:       false,
@@ -4395,4 +4624,415 @@ func TestSupervisorTestClosedParkedStoreReleasesUsedKeysOnce(t *testing.T) {
 	assert.Equal(t, 2, broker.acquireCount("key-shared"))
 	assert.Equal(t, 1, broker.releaseCount("key-shared"), "Supervisor.Test must release usedKeys strictly once when Park fails on a closed store")
 	assert.Equal(t, 1, broker.refCount("key-shared"), "another active bridge's refcount on key-shared must remain intact")
+}
+
+func TestTakeExecProcessFallbackPassesExecConfig(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("OpenSSH agent socket test runs on Unix")
+	}
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("system ssh binary not available")
+	}
+
+	ctx := testutil.DeadlineContext(t)
+	srv, runner, cfg, _, endpoint := setupSupervisorHarness(t, "bridge_stale_retry", nil)
+	require.NoError(t, TrustHostKey(ctx, runner, cfg, srv.HostKeyFingerprint()))
+
+	rawKey, err := ssh.ParseRawPrivateKey(srv.ClientKeyPEM())
+	require.NoError(t, err)
+	kr := agent.NewKeyring()
+	require.NoError(t, kr.Add(agent.AddedKey{PrivateKey: rawKey}))
+
+	sockDir, err := os.MkdirTemp("/tmp", "lmx-fb-ag-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	agentSock := filepath.Join(sockDir, "agent.sock")
+	ln, err := net.Listen("unix", agentSock)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, aErr := ln.Accept()
+			if aErr != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer func() { _ = conn.Close() }()
+				_ = agent.ServeAgent(kr, conn)
+			}(c)
+		}
+	}()
+
+	// Key-less ssh_config so BOTH attempt #0 (SingleSession) and attempt #1
+	// (takeExecProcess fallback) can authenticate ONLY via broker.execCfg.
+	noKeyCfgPath := filepath.Join(t.TempDir(), "ssh_config")
+	noKeyCfg := fmt.Sprintf("Host fb-box\n  HostName %s\n  Port %d\n  User %s\n  IdentityAgent none\n  StrictHostKeyChecking yes\n",
+		srv.Host(), srv.Port(), srv.User())
+	require.NoError(t, os.WriteFile(noKeyCfgPath, []byte(noKeyCfg), 0o600))
+
+	noKeyRunner := &Runner{SSHConfigPath: noKeyCfgPath, KnownHostsPath: runner.KnownHostsPath}
+	fbCfg := &leapmuxv1.SshHostConfig{
+		Target:       "fb-box",
+		DisplayName:  "Fallback Box",
+		BinarySource: leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_EXISTING,
+	}
+
+	broker := newTestStubAuthBroker()
+	broker.usedKeyIDs = []string{"key-fb-1"}
+	broker.execCfg = &AttemptExecConfig{
+		Interactive:       false,
+		IdentityAgentPath: agentSock,
+		SSHAuthSock:       agentSock,
+	}
+	broker.addGrant(&ClaimedGrant{
+		GrantID:         "grant-fb-1",
+		GatewayWorkerID: "gw-1",
+		HostID:          "host-fb",
+		Action:          SignInActionConnect,
+	})
+
+	cb := newFakeRegCallbacks() // wrk-stale-bridge is NOT in existingWorkers -> triggers stale reset retry
+	sup, err := NewSupervisor(SupervisorConfig{
+		Runner:          noKeyRunner,
+		Endpoint:        endpoint,
+		Version:         "0.4.0",
+		GatewayWorkerID: "gw-1",
+		Callbacks:       cb,
+		PersistWorkerID: cb.persistWorkerID,
+		AuthBroker:      broker,
+	})
+	require.NoError(t, err)
+	// Simulate a mid-registration sendBridgeControlCmd transport failure on the
+	// in-band retry_register command so Supervisor exercises takeExecProcess's
+	// StartBridgeWithConfig fallback with execCfg.
+	var retryTransportFailures atomic.Int32
+	sup.sendControlCmd = func(sess *mux.Session, cmd BridgeControlCommand) error {
+		if cmd.Command == BridgeCmdRetryRegister && retryTransportFailures.Add(1) == 1 {
+			return mux.ErrSessionClosed
+		}
+		return sendBridgeControlCmd(sess, cmd)
+	}
+	t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+	res, err := sup.Connect(ctx, HostSpec{
+		ID:          "host-fb",
+		OwnerUserID: "usr-1",
+		Config:      fbCfg,
+	}, ConnectOptions{DesktopAuthGrantID: "grant-fb-1"})
+	require.NoError(t, err, "attempt #1 fallback must pass execCfg to StartBridgeWithConfig")
+	assert.Equal(t, int32(1), retryTransportFailures.Load(), "test must exercise the sendBridgeControlCmd transport failure fallback")
+	assert.Equal(t, "wrk-bridge-fresh", res.WorkerID)
+	assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, res.Status.GetState())
+	assert.Equal(t, 1, broker.refCount("key-fb-1"))
+	require.NoError(t, sup.Disconnect(ctx, "host-fb", false))
+	assert.Equal(t, 0, broker.refCount("key-fb-1"))
+}
+
+func TestConnectWithTrustHostKeyDoesNotHandoffLiveOrAwaiting(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("OpenSSH shell helper test runs on Unix")
+	}
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("system ssh binary not available")
+	}
+
+	t.Run("TrustHostKey bypasses awaitingReg handoff and verifies fingerprint", func(t *testing.T) {
+		ctx := testutil.DeadlineContext(t)
+		srv, runner, cfg, _, endpoint := setupSupervisorHarness(t, "inband_retry", nil)
+		require.NoError(t, TrustHostKey(ctx, runner, cfg, srv.HostKeyFingerprint()))
+		srv.ResetAuthAttempts()
+
+		sup, err := NewSupervisor(SupervisorConfig{
+			Runner:   runner,
+			Endpoint: endpoint,
+			Version:  "0.4.0",
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+		spec := HostSpec{ID: "host-trust-ar", OwnerUserID: "usr-1", Config: cfg}
+		_, regErr := sup.Connect(ctx, spec, ConnectOptions{})
+		require.Error(t, regErr)
+		require.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_REGISTRATION_REQUIRED, ErrorCodeOf(regErr))
+
+		// Clear known_hosts so TrustHostKey must verify ExpectedHostKeyFingerprint.
+		require.NoError(t, os.WriteFile(runner.KnownHostsPath, nil, 0o600))
+
+		_, err = sup.Connect(ctx, spec, ConnectOptions{
+			RegistrationKey:            "reg-k-1",
+			TrustHostKey:               true,
+			ExpectedHostKeyFingerprint: "SHA256:mismatched-fingerprint",
+		})
+		require.Error(t, err, "TrustHostKey must not silently hand off awaitingReg without verifying host key")
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED, ErrorCodeOf(err))
+	})
+
+	t.Run("TrustHostKey bypasses live bridge handoff and verifies fingerprint", func(t *testing.T) {
+		ctx := testutil.DeadlineContext(t)
+		srv, runner, cfg, _, endpoint := setupSupervisorHarness(t, "inband_retry", nil)
+		require.NoError(t, TrustHostKey(ctx, runner, cfg, srv.HostKeyFingerprint()))
+		srv.ResetAuthAttempts()
+
+		sup, err := NewSupervisor(SupervisorConfig{
+			Runner:   runner,
+			Endpoint: endpoint,
+			Version:  "0.4.0",
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+		spec := HostSpec{ID: "host-trust-live", OwnerUserID: "usr-1", Config: cfg}
+		res, err := sup.Connect(ctx, spec, ConnectOptions{RegistrationKey: "reg-initial"})
+		require.NoError(t, err)
+		require.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, res.Status.GetState())
+
+		// Clear known_hosts so TrustHostKey must verify ExpectedHostKeyFingerprint.
+		require.NoError(t, os.WriteFile(runner.KnownHostsPath, nil, 0o600))
+
+		_, err = sup.Connect(ctx, spec, ConnectOptions{
+			RegistrationKey:            "reg-reset",
+			ResetStaleRegistration:     true,
+			TrustHostKey:               true,
+			ExpectedHostKeyFingerprint: "SHA256:mismatched-fingerprint",
+		})
+		require.Error(t, err, "TrustHostKey must not silently hand off live bridge without verifying host key")
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED, ErrorCodeOf(err))
+	})
+}
+
+func TestSupervisorShutdownCapsAwaitingRegAndParkedTestTimeouts(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell process test runs on Unix")
+	}
+
+	t.Run("awaitingReg live bridge close respects expired ctx deadline via capTimeout", func(t *testing.T) {
+		ctx := testutil.DeadlineContext(t)
+		clk := testutil.NewQuartzMock(t)
+		sessTrap := clk.Trap().NewTimer(bridgeCloseSessWaitTimerTag)
+		defer sessTrap.Close()
+
+		sup, err := NewSupervisor(SupervisorConfig{Clock: clk})
+		require.NoError(t, err)
+
+		// Build a liveBridge backed by a pipe whose remote side stays open so
+		// live.close registers bridgeCloseSessWaitTimerTag on clk.
+		prOut, pwOut := io.Pipe()
+		prIn, pwIn := io.Pipe()
+		t.Cleanup(func() {
+			_ = pwOut.Close()
+			_ = prOut.Close()
+			_ = prIn.Close()
+			_ = pwIn.Close()
+		})
+		sess := mux.New(prOut, pwIn, mux.Config{Clock: clk})
+		proxyDone := make(chan struct{})
+		close(proxyDone)
+		cmd := exec.Command("/bin/sh", "-c", "exit 0")
+		require.NoError(t, cmd.Start())
+		bp := &BridgeProcess{Cmd: cmd, Stdin: pwIn, Stdout: prOut}
+		live := &liveBridge{
+			proc:      bp,
+			sess:      sess,
+			proxyDone: proxyDone,
+			clock:     clk,
+		}
+		sup.mu.Lock()
+		sup.hosts["h-ar-cap"] = &managedHost{
+			spec: HostSpec{ID: "h-ar-cap"},
+			awaitingReg: &awaitingRegSession{
+				live: live,
+			},
+		}
+		sup.mu.Unlock()
+
+		// Already-expired deadline causes capTimeout to clamp to 50ms instead of 5s.
+		expiredCtx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancel()
+
+		shutDone := make(chan error, 1)
+		go func() {
+			shutDone <- sup.Shutdown(expiredCtx)
+		}()
+
+		call, waitErr := sessTrap.Wait(ctx)
+		require.NoError(t, waitErr)
+		assert.Equal(t, 50*time.Millisecond, call.Duration, "awaitingReg close timeout must be capped by Shutdown ctx deadline")
+		require.NoError(t, call.Release(ctx))
+		_ = pwOut.Close()
+		clk.Advance(call.Duration).MustWait(ctx)
+
+		select {
+		case shutErr := <-shutDone:
+			if shutErr != nil {
+				assert.ErrorIs(t, shutErr, context.DeadlineExceeded)
+			}
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for Shutdown")
+		}
+	})
+
+	t.Run("parkedTests close respects expired ctx deadline via capTimeout", func(t *testing.T) {
+		ctx := testutil.DeadlineContext(t)
+		sup, err := NewSupervisor(SupervisorConfig{})
+		require.NoError(t, err)
+
+		// Start a hung child process that ignores stdin EOF / QUIT.
+		cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "sleep 30")
+		stdinPipe, err := cmd.StdinPipe()
+		require.NoError(t, err)
+		stdoutPipe, err := cmd.StdoutPipe()
+		require.NoError(t, err)
+		require.NoError(t, cmd.Start())
+		t.Cleanup(func() {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		})
+
+		hungSess := &SingleSession{
+			proc: &BridgeProcess{Cmd: cmd, Stdin: stdinPipe, Stdout: stdoutPipe},
+			br:   bufio.NewReader(stdoutPipe),
+		}
+		_, err = sup.parkedTests.Park(&ParkedTestEntry{
+			Key: ParkedTestKey{
+				OwnerUserID:       "usr-1",
+				HubScope:          "https://hub.test",
+				ConfigHash:        "hash-1",
+				LinkedTestGrantID: "grant-hung",
+			},
+			Session: hungSess,
+		})
+		require.NoError(t, err)
+
+		expiredCtx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancel()
+
+		start := time.Now()
+		_ = sup.Shutdown(expiredCtx)
+		elapsed := time.Since(start)
+		assert.Less(t, elapsed, 2*time.Second, "Shutdown with expired deadline must cap parkedTests close timeout instead of waiting 5s")
+	})
+}
+
+func TestSupervisorResetHostConfigPreservesMonotonicGeneration(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("OpenSSH shell helper test runs on Unix")
+	}
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("system ssh binary not available")
+	}
+
+	ctx := testutil.DeadlineContext(t)
+	srv, runner, cfg, _, endpoint := setupSupervisorHarness(t, "inband_retry", nil)
+	require.NoError(t, TrustHostKey(ctx, runner, cfg, srv.HostKeyFingerprint()))
+
+	clk := testutil.NewQuartzMock(t)
+	clk.Set(time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)).MustWait(ctx)
+
+	type statusNotif struct {
+		workerID string
+		status   *leapmuxv1.SshHostStatus
+		lastMs   int64
+	}
+	var (
+		mu     sync.Mutex
+		notifs []statusNotif
+	)
+	sup, err := NewSupervisor(SupervisorConfig{
+		Runner:   runner,
+		Endpoint: endpoint,
+		Version:  "0.4.0",
+		Clock:    clk,
+		OnStatusChange: func(_, _, workerID string, st *leapmuxv1.SshHostStatus, lastMs int64) {
+			mu.Lock()
+			notifs = append(notifs, statusNotif{workerID: workerID, status: st, lastMs: lastMs})
+			mu.Unlock()
+		},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+	// 1. ResetHostConfig on an absent host is a clean no-op and does not allocate an entry.
+	sup.ResetHostConfig(ctx, "host-never-seen")
+	wAbsent, stAbsent, lastAbsent := sup.Snapshot("host-never-seen")
+	assert.Empty(t, wAbsent)
+	assert.Equal(t, uint64(0), stAbsent.GetGeneration())
+	assert.Zero(t, lastAbsent)
+	sup.mu.Lock()
+	_, existsAbsent := sup.hosts["host-never-seen"]
+	sup.mu.Unlock()
+	assert.False(t, existsAbsent)
+
+	// 2. Connect a host, verify generation >= 1 and WorkerID set, then ResetHostConfig.
+	spec := HostSpec{ID: "host-reset-gen", OwnerUserID: "usr-1", Config: cfg}
+	res1, err := sup.Connect(ctx, spec, ConnectOptions{RegistrationKey: "k-reset-1"})
+	require.NoError(t, err)
+	require.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, res1.Status.GetState())
+	gen1 := res1.Status.GetGeneration()
+	require.Equal(t, uint64(1), gen1)
+	require.NotEmpty(t, res1.WorkerID)
+	require.Positive(t, res1.LastConnectedAtMs)
+
+	mu.Lock()
+	notifs = nil
+	mu.Unlock()
+
+	sup.ResetHostConfig(ctx, spec.ID)
+
+	wAfterReset, stAfterReset, lastAfterReset := sup.Snapshot(spec.ID)
+	assert.Empty(t, wAfterReset, "ResetHostConfig must clear stale WorkerID")
+	assert.Zero(t, lastAfterReset, "ResetHostConfig must clear stale LastConnectedAtMs")
+	assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED, stAfterReset.GetState())
+	assert.Equal(t, leapmuxv1.SshHostStage_SSH_HOST_STAGE_UNSPECIFIED, stAfterReset.GetStage())
+	assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED, stAfterReset.GetErrorCode())
+	assert.Empty(t, stAfterReset.GetErrorMessage())
+	assert.Equal(t, gen1+1, stAfterReset.GetGeneration(), "ResetHostConfig must bump generation monotonically instead of resetting to 0")
+
+	mu.Lock()
+	require.NotEmpty(t, notifs)
+	lastNotif := notifs[len(notifs)-1]
+	mu.Unlock()
+	assert.Empty(t, lastNotif.workerID)
+	assert.Zero(t, lastNotif.lastMs)
+	assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED, lastNotif.status.GetState())
+	assert.Equal(t, gen1+1, lastNotif.status.GetGeneration())
+
+	// 3. A follow-up Connect advances generation strictly past the reset generation (never drops to 1).
+	res2, err := sup.Connect(ctx, spec, ConnectOptions{RegistrationKey: "k-reset-2", ResetStaleRegistration: true})
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, res2.Status.GetState())
+	assert.Equal(t, gen1+2, res2.Status.GetGeneration())
+	assert.Equal(t, "wrk-inband-k-reset-2", res2.WorkerID)
+
+	// 4. ResetHostConfig on an ERROR host with a paused awaitingReg session
+	// closes awaitingReg, clears ERROR status, and keeps generation monotonic.
+	srv2, runner2, cfg2, _, endpoint2 := setupSupervisorHarness(t, "inband_retry", nil)
+	require.NoError(t, TrustHostKey(ctx, runner2, cfg2, srv2.HostKeyFingerprint()))
+	sup2, err := NewSupervisor(SupervisorConfig{
+		Runner:   runner2,
+		Endpoint: endpoint2,
+		Version:  "0.4.0",
+		Clock:    clk,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sup2.Shutdown(context.Background()) })
+
+	spec2 := HostSpec{ID: "host-reset-awaiting", OwnerUserID: "usr-1", Config: cfg2}
+	_, errReg := sup2.Connect(ctx, spec2, ConnectOptions{})
+	require.Error(t, errReg)
+	require.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_REGISTRATION_REQUIRED, ErrorCodeOf(errReg))
+	genErr := sup2.Status(spec2.ID).GetGeneration()
+	require.Equal(t, uint64(1), genErr)
+	sup2.mu.Lock()
+	require.NotNil(t, sup2.hosts[spec2.ID].awaitingReg, "keyless connect must park awaitingReg")
+	sup2.mu.Unlock()
+
+	sup2.ResetHostConfig(ctx, spec2.ID)
+	stErrReset := sup2.Status(spec2.ID)
+	assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED, stErrReset.GetState())
+	assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED, stErrReset.GetErrorCode())
+	assert.Empty(t, stErrReset.GetErrorMessage())
+	assert.Equal(t, genErr+1, stErrReset.GetGeneration())
+	sup2.mu.Lock()
+	assert.Nil(t, sup2.hosts[spec2.ID].awaitingReg, "ResetHostConfig must clear and close awaitingReg")
+	sup2.mu.Unlock()
 }

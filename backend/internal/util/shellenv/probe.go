@@ -7,52 +7,31 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
-	"runtime"
-	"strconv"
+	"slices"
 	"strings"
 
 	"github.com/leapmux/leapmux/internal/util/envprobe"
 	"github.com/leapmux/leapmux/internal/util/envutil"
-	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/util/procutil"
 )
 
 // Options configures a shell environment probe.
 type Options struct {
-	// Shell is the shell executable path or name. When empty, DefaultShell() is used.
+	// Shell is the shell executable path or name. When empty,
+	// terminal.ResolveDefaultShell() is used.
 	Shell      string
 	LoginShell bool
 	WorkingDir string
 	// Env is ordered, with the last duplicate winning. Nil inherits the current
-	// process environment with AppImage variables scrubbed.
+	// process environment with AppImage variables scrubbed and Windows PATH refreshed.
 	Env       []string
 	Variables []string
 	// PathVariables maps a variable to the characters its consumer trims.
 	PathVariables map[string]string
-}
-
-// DefaultShell returns the fallback interactive shell for the host OS.
-func DefaultShell() string {
-	if runtime.GOOS == "windows" {
-		if pwsh, err := exec.LookPath("pwsh"); err == nil {
-			return pwsh
-		}
-		if ps, err := exec.LookPath("powershell"); err == nil {
-			return ps
-		}
-		if comspec := strings.TrimSpace(os.Getenv("COMSPEC")); comspec != "" {
-			return comspec
-		}
-		return "cmd.exe"
-	}
-	if sh := strings.TrimSpace(os.Getenv("SHELL")); sh != "" {
-		return sh
-	}
-	return "/bin/sh"
 }
 
 // Probe runs the user's shell (optionally as an interactive login shell) to
@@ -74,25 +53,37 @@ func Probe(ctx context.Context, opts Options) (envprobe.Snapshot, bool) {
 	}
 	shellPath := opts.Shell
 	if shellPath == "" {
-		shellPath = DefaultShell()
+		shellPath = terminal.ResolveDefaultShell()
 	}
 	workingDir := opts.WorkingDir
 	if workingDir == "" {
 		workingDir = os.TempDir()
 	}
 
-	cmd, ok := prepareProbeCommand(ctx, shellPath, opts.LoginShell, executable, probeArgs)
-	if !ok {
-		return envprobe.Snapshot{}, false
-	}
-	cmd.Dir = workingDir
-	if opts.Env != nil {
-		cmd.Env = append([]string{}, opts.Env...)
+	var (
+		cmd     *exec.Cmd
+		cleanup func() error
+		ok      bool
+	)
+	if terminal.ShellBaseName(shellPath) == "cmd" {
+		program, preparedEnv, envOK := prepareCmdExeEnvironment(shellPath, workingDir, opts.Env)
+		if !envOK {
+			return envprobe.Snapshot{}, false
+		}
+		cmd, ok = prepareCmdExeCommand(ctx, program, opts.LoginShell, executable, probeArgs)
+		if !ok {
+			return envprobe.Snapshot{}, false
+		}
+		cmd.Dir = workingDir
+		cmd.Env = preparedEnv
+		procutil.HideConsoleWindow(cmd)
+		procutil.DetachFromTerminal(cmd)
 	} else {
-		envutil.ScrubAppImageEnv(cmd)
+		cmd, cleanup, ok = prepareWrappedProbeCommand(ctx, shellPath, opts.LoginShell, workingDir, opts.Env, executable, probeArgs)
+		if !ok {
+			return envprobe.Snapshot{}, false
+		}
 	}
-	procutil.HideConsoleWindow(cmd)
-	procutil.DetachFromTerminal(cmd)
 
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
@@ -105,7 +96,7 @@ func Probe(ctx context.Context, opts Options) (envprobe.Snapshot, bool) {
 	if runErr == nil {
 		runErr = owner.Wait()
 	}
-	cleanupErr := owner.Close()
+	cleanupErr := errors.Join(owner.Close(), closeProbeFiles(cleanup))
 	if errors.Is(runErr, exec.ErrWaitDelay) {
 		runErr = nil
 	}
@@ -124,20 +115,86 @@ func Probe(ctx context.Context, opts Options) (envprobe.Snapshot, bool) {
 	return snapshot, true
 }
 
+func prepareCmdExeEnvironment(shellPath, workingDir string, explicitEnv []string) (program string, env []string, ok bool) {
+	if explicitEnv != nil {
+		env = slices.Clone(explicitEnv)
+		resolved, err := shellwrap.ResolvePreparedShell(&exec.Cmd{Dir: workingDir, Env: env}, shellPath)
+		if err != nil {
+			// Fall back to the refreshed host PATH when the explicit snapshot
+			// narrows PATH (for example, to a test directory without the shell).
+			host := &exec.Cmd{Dir: workingDir}
+			_ = shellwrap.RefreshCommandPath(host)
+			resolved, err = shellwrap.ResolvePreparedShell(host, shellPath)
+			if err != nil {
+				return "", nil, false
+			}
+		}
+		return resolved, env, true
+	}
+
+	host := &exec.Cmd{Dir: workingDir}
+	// A Windows PATH refresh failure falls back to the last known PATH.
+	_ = shellwrap.RefreshCommandPath(host)
+	envutil.ScrubAppImageEnv(host)
+	resolved, err := shellwrap.ResolvePreparedShell(host, shellPath)
+	if err != nil {
+		return "", nil, false
+	}
+	return resolved, host.Env, true
+}
+
+func prepareWrappedProbeCommand(
+	ctx context.Context,
+	shellPath string,
+	loginShell bool,
+	workingDir string,
+	explicitEnv []string,
+	executable string,
+	probeArgs []string,
+) (*exec.Cmd, func() error, bool) {
+	resolvedShell := shellPath
+	if explicitEnv != nil {
+		if resolved, err := shellwrap.ResolvePreparedShell(&exec.Cmd{Dir: workingDir, Env: explicitEnv}, shellPath); err == nil {
+			resolvedShell = resolved
+		}
+	}
+	spec := shellwrap.WrapSpec{
+		Shell:      resolvedShell,
+		LoginShell: loginShell,
+		WorkingDir: workingDir,
+		Launch:     shellwrap.Spec{Program: executable},
+		BaseArgs:   probeArgs,
+	}
+	prepared, err := shellwrap.Wrap(ctx, spec)
+	if err != nil {
+		return nil, nil, false
+	}
+	cmd := prepared.Cmd
+	if explicitEnv != nil {
+		cmd.Env = slices.Clone(explicitEnv)
+	}
+	return cmd, prepared.Close, true
+}
+
+func closeProbeFiles(cleanup func() error) error {
+	if cleanup == nil {
+		return nil
+	}
+	return cleanup()
+}
+
 func prepareProbeCommand(
 	ctx context.Context,
 	shellPath string,
 	loginShell bool,
 	executable string,
 	probeArgs []string,
-) (*exec.Cmd, bool) {
-	shellName := terminal.ShellBaseName(shellPath)
-	if shellName == "cmd" {
-		return prepareCmdExeCommand(ctx, shellPath, loginShell, executable, probeArgs)
+) (*exec.Cmd, func() error, bool) {
+	if terminal.ShellBaseName(shellPath) == "cmd" {
+		cmd, ok := prepareCmdExeCommand(ctx, shellPath, loginShell, executable, probeArgs)
+		return cmd, nil, ok
 	}
-	command := buildProbeCommand(shellName, executable, probeArgs)
-	shellArgs := terminal.CommandArgs(shellPath, loginShell, command)
-	return exec.CommandContext(ctx, shellPath, shellArgs...), true
+	return prepareWrappedProbeCommand(ctx, shellPath, loginShell, "", nil, executable, probeArgs)
 }
 
 // buildCmdExeCommandLine formats a raw Win32 CreateProcess command line for
@@ -195,78 +252,4 @@ func quoteCmdExeArgument(s string) string {
 	}
 	trailingSlashes := len(s) - len(strings.TrimRight(s, `\`))
 	return `"` + s + strings.Repeat(`\`, trailingSlashes) + `"`
-}
-
-func buildProbeCommand(shellName, executable string, probeArgs []string) string {
-	switch {
-	case terminal.IsPwsh(shellName):
-		parts := make([]string, 0, len(probeArgs)+2)
-		parts = append(parts, "&", shellquote.PowerShell.Quote(executable))
-		for _, arg := range probeArgs {
-			parts = append(parts, shellquote.PowerShell.Quote(arg))
-		}
-		return strings.Join(parts, " ")
-	case shellName == "nu":
-		parts := make([]string, 0, len(probeArgs)+1)
-		parts = append(parts, "^"+nuQuote(executable))
-		for _, arg := range probeArgs {
-			parts = append(parts, nuQuote(arg))
-		}
-		return strings.Join(parts, " ")
-	case shellName == "elvish":
-		parts := make([]string, 0, len(probeArgs)+1)
-		parts = append(parts, "(builtin:external "+elvishQuote(executable)+")")
-		for _, arg := range probeArgs {
-			parts = append(parts, elvishQuote(arg))
-		}
-		return "use builtin; " + strings.Join(parts, " ")
-	case shellName == "xonsh":
-		quoted := make([]string, 0, len(probeArgs)+1)
-		quoted = append(quoted, strconv.Quote(executable))
-		for _, arg := range probeArgs {
-			quoted = append(quoted, strconv.Quote(arg))
-		}
-		return fmt.Sprintf(
-			"import subprocess as __lm_sp, sys as __lm_sys; __lm_sys.exit(__lm_sp.call([%s], env=__xonsh__.env.detype()))",
-			strings.Join(quoted, ", "),
-		)
-	case shellName == "csh" || shellName == "tcsh":
-		parts := make([]string, 0, len(probeArgs)+1)
-		parts = append(parts, cshQuote(executable))
-		for _, arg := range probeArgs {
-			parts = append(parts, cshQuote(arg))
-		}
-		return strings.Join(parts, " ")
-	default:
-		return "exec " + shellquote.POSIX.Command(executable, probeArgs...)
-	}
-}
-
-var nuReplacer = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
-
-func nuQuote(s string) string {
-	return `"` + nuReplacer.Replace(s) + `"`
-}
-
-func elvishQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
-}
-
-func cshQuote(s string) string {
-	// csh single-quoted strings interpret ! for history expansion unless escaped.
-	var b strings.Builder
-	b.Grow(len(s) + 2)
-	b.WriteByte('\'')
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '\'':
-			b.WriteString(`'\''`)
-		case '!':
-			b.WriteString(`'\!'`)
-		default:
-			b.WriteByte(s[i])
-		}
-	}
-	b.WriteByte('\'')
-	return b.String()
 }

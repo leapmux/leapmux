@@ -70,14 +70,25 @@ func (a *awaitingRegSession) close(s *Supervisor) {
 	if a == nil {
 		return
 	}
+	timeout := DefaultPersistentCloseTimeout
+	if a.live != nil {
+		timeout = s.closeTimeoutFor(a.live.ephemeral)
+	}
+	a.closeWithTimeout(s, timeout)
+}
+
+func (a *awaitingRegSession) closeWithTimeout(_ *Supervisor, timeout time.Duration) {
+	if a == nil {
+		return
+	}
 	a.stopTimer()
 	a.closeOnce.Do(func() {
 		if a.live != nil {
-			a.live.close(s.closeTimeoutFor(a.live.ephemeral))
+			a.live.close(timeout)
 			return
 		}
 		if a.directProc != nil {
-			_ = a.directProc.GracefulClose(DefaultPersistentCloseTimeout)
+			_ = a.directProc.GracefulClose(timeout)
 		}
 		if a.onRelease != nil && len(a.usedKeyIDs) > 0 {
 			a.onRelease(a.usedKeyIDs)
@@ -89,17 +100,7 @@ func attachLiveBridgeAttemptCancel(ctx context.Context, live *liveBridge) (detac
 	if ctx == nil || live == nil {
 		return func() {}
 	}
-	var (
-		mu       sync.Mutex
-		detached bool
-	)
-	stop := context.AfterFunc(ctx, func() {
-		mu.Lock()
-		if detached {
-			mu.Unlock()
-			return
-		}
-		mu.Unlock()
+	return attachDetachableCancel(ctx, func() {
 		if live.sess != nil {
 			_ = live.sess.Close()
 		}
@@ -115,37 +116,15 @@ func attachLiveBridgeAttemptCancel(ctx context.Context, live *liveBridge) (detac
 			_ = live.proc.Close()
 		}
 	})
-	return func() {
-		mu.Lock()
-		detached = true
-		mu.Unlock()
-		stop()
-	}
 }
 
 func attachBridgeProcessAttemptCancel(ctx context.Context, proc *BridgeProcess) (detach func()) {
 	if ctx == nil || proc == nil {
 		return func() {}
 	}
-	var (
-		mu       sync.Mutex
-		detached bool
-	)
-	stop := context.AfterFunc(ctx, func() {
-		mu.Lock()
-		if detached {
-			mu.Unlock()
-			return
-		}
-		mu.Unlock()
+	return attachDetachableCancel(ctx, func() {
 		_ = proc.Close()
 	})
-	return func() {
-		mu.Lock()
-		detached = true
-		mu.Unlock()
-		stop()
-	}
 }
 
 func drainControlChannel(ch chan BridgeControlEvent) {
@@ -166,6 +145,13 @@ func sendBridgeControlCmd(sess *mux.Session, cmd BridgeControlCommand) error {
 	return sess.SendControl(payload)
 }
 
+func (s *Supervisor) sendControl(sess *mux.Session, cmd BridgeControlCommand) error {
+	if s.sendControlCmd != nil {
+		return s.sendControlCmd(sess, cmd)
+	}
+	return sendBridgeControlCmd(sess, cmd)
+}
+
 // remoteBridgeCommand builds a POSIX `/bin/sh -c '...'` command executing
 // `remoteBinPath _ssh-bridge` via `exec` (no extra shell stays alive) with zero
 // single quotes, backslashes, bangs, or newlines inside the single-quoted body
@@ -177,13 +163,14 @@ func remoteBridgeCommand(remoteBinPath string) string {
 	return `/bin/sh -c 'BIN=` + posixAwkBytesExpr(remoteBinPath) + `; exec "$BIN" _ssh-bridge'`
 }
 
-// remoteStopBridgeCommand resolves an existing remote leapmux binary and runs
-// `exec "$BIN" _ssh-bridge` in a single POSIX `/bin/sh -c '...'` invocation
-// without running the full remote environment/agent probe.
-func remoteStopBridgeCommand(dataDir, overrideDir, cacheVer, fallbackVer string) string {
+// remoteBinaryLookupSnippet builds a single-line POSIX sh fragment (with zero
+// single quotes, backslashes, or newlines) that sets DATA_DIR and resolves BIN
+// to the first executable remote leapmux binary among dirs, PATH,
+// ~/.local/bin/leapmux, or any cached version under DATA_DIR/bin.
+func remoteBinaryLookupSnippet(dataDirExpr string, dirs ...string) string {
 	var candidates []string
-	seen := make(map[string]struct{}, 3)
-	for _, d := range []string{overrideDir, cacheVer, fallbackVer} {
+	seen := make(map[string]struct{}, len(dirs))
+	for _, d := range dirs {
 		if d == "" {
 			continue
 		}
@@ -194,11 +181,18 @@ func remoteStopBridgeCommand(dataDir, overrideDir, cacheVer, fallbackVer string)
 		seen[tok] = struct{}{}
 		candidates = append(candidates, tok)
 	}
-	inner := fmt.Sprintf(
-		`DATA_DIR=%s; BIN=""; for d in %s; do if [ -x "$DATA_DIR/bin/$d/leapmux" ]; then BIN="$DATA_DIR/bin/$d/leapmux"; break; fi; done; if [ -z "$BIN" ]; then if command -v leapmux >/dev/null 2>&1; then BIN=$(command -v leapmux); elif [ -x "$HOME/.local/bin/leapmux" ]; then BIN="$HOME/.local/bin/leapmux"; else for b in "$DATA_DIR/bin/"*/leapmux; do if [ -x "$b" ]; then BIN="$b"; fi; done; fi; fi; if [ -z "$BIN" ]; then echo LMX_NO_BINARY; exit 0; fi; exec "$BIN" _ssh-bridge`,
-		remoteDataDirUploadExpr(dataDir), strings.Join(candidates, " "),
+	return fmt.Sprintf(
+		`DATA_DIR=%s; BIN=""; for d in %s; do if [ -x "$DATA_DIR/bin/$d/leapmux" ]; then BIN="$DATA_DIR/bin/$d/leapmux"; break; fi; done; if [ -z "$BIN" ]; then if command -v leapmux >/dev/null 2>&1; then BIN=$(command -v leapmux); elif [ -x "$HOME/.local/bin/leapmux" ]; then BIN="$HOME/.local/bin/leapmux"; else for b in "$DATA_DIR/bin/"*/leapmux; do if [ -x "$b" ]; then BIN="$b"; fi; done; fi; fi`,
+		dataDirExpr, strings.Join(candidates, " "),
 	)
-	return "/bin/sh -c '" + inner + "'"
+}
+
+// remoteStopBridgeCommand resolves an existing remote leapmux binary and runs
+// `exec "$BIN" _ssh-bridge` in a single POSIX `/bin/sh -c '...'` invocation
+// without running the full remote environment/agent probe.
+func remoteStopBridgeCommand(dataDir, overrideDir, cacheVer, fallbackVer string) string {
+	lookup := remoteBinaryLookupSnippet(remoteDataDirUploadExpr(dataDir), overrideDir, cacheVer, fallbackVer)
+	return "/bin/sh -c '" + lookup + `; if [ -z "$BIN" ]; then echo LMX_NO_BINARY; exit 0; fi; exec "$BIN" _ssh-bridge'`
 }
 
 // StopRemoteWorker connects over SSH and asks `leapmux _ssh-bridge` to
@@ -227,51 +221,32 @@ func (s *Supervisor) StopRemoteWorker(ctx context.Context, spec HostSpec) error 
 		StopWorker:     true,
 	}
 
-	var (
-		reply BridgeSingleShotReply
-		err   error
-	)
-	if !s.customRemoteCmdBuilder {
-		envBytes, mErr := json.Marshal(env)
-		if mErr != nil {
-			return fmt.Errorf("marshal bootstrap envelope: %w", mErr)
+	envBytes, mErr := json.Marshal(env)
+	if mErr != nil {
+		return fmt.Errorf("marshal bootstrap envelope: %w", mErr)
+	}
+	execCfg, cleanupExec := s.prepareSilentAgentExec(ctx, spec.Config)
+	defer cleanupExec()
+	stopCmd := remoteStopBridgeCommand(effectiveRemoteDataDir(spec.Config), overrideDir, cacheVer, fallbackVer)
+	stdout, stderr, execErr := s.runner.ExecWithConfig(ctx, spec.Config, stopCmd, bytes.NewReader(append(envBytes, '\n')), execCfg)
+	if bytes.Contains(stdout, []byte("LMX_NO_BINARY")) {
+		// No remote binary exists, so no remote Worker is installed to stop.
+		return nil
+	}
+	var reply BridgeSingleShotReply
+	if parsed, ok := parseSingleShotReply(stdout); ok {
+		reply = parsed
+	} else if execErr != nil {
+		if errors.Is(execErr, context.Canceled) {
+			return execErr
 		}
-		execCfg, cleanupExec := s.prepareSilentAgentExec(ctx, spec.Config)
-		defer cleanupExec()
-		stopCmd := remoteStopBridgeCommand(effectiveRemoteDataDir(spec.Config), overrideDir, cacheVer, fallbackVer)
-		stdout, stderr, execErr := s.runner.ExecWithConfig(ctx, spec.Config, stopCmd, bytes.NewReader(append(envBytes, '\n')), execCfg)
-		if bytes.Contains(stdout, []byte("LMX_NO_BINARY")) {
-			// No remote binary exists, so no remote Worker is installed to stop.
-			return nil
+		var se *SshError
+		if errors.As(execErr, &se) {
+			return se
 		}
-		if parsed, ok := parseSingleShotReply(stdout); ok {
-			reply = parsed
-		} else if execErr != nil {
-			if errors.Is(execErr, context.Canceled) {
-				return execErr
-			}
-			var se *SshError
-			if errors.As(execErr, &se) {
-				return se
-			}
-			return ClassifyStderr(string(stderr), execErr)
-		} else {
-			return fmt.Errorf("unexpected response from remote _ssh-bridge: %q", strings.TrimSpace(string(stdout)))
-		}
+		return ClassifyStderr(string(stderr), execErr)
 	} else {
-		// Custom RemoteCommandBuilder path: locate any existing remote binary
-		// with a lightweight lookup, then invoke s.remoteCmdBuilder(remoteBin).
-		remoteBin, locErr := s.locateRemoteBinaryForStop(ctx, spec.Config, overrideDir, cacheVer, fallbackVer)
-		if locErr != nil {
-			return locErr
-		}
-		if remoteBin == "" {
-			return nil
-		}
-		reply, err = s.runDirectBridge(ctx, spec.Config, remoteBin, env)
-		if err != nil {
-			return err
-		}
+		return fmt.Errorf("unexpected response from remote _ssh-bridge: %q", strings.TrimSpace(string(stdout)))
 	}
 
 	if !reply.OK {
@@ -281,53 +256,6 @@ func (s *Supervisor) StopRemoteWorker(ctx context.Context, spec HostSpec) error 
 		}
 	}
 	return nil
-}
-
-func (s *Supervisor) locateRemoteBinaryForStop(ctx context.Context, cfg *leapmuxv1.SshHostConfig, overrideDir, cacheVer, fallbackVer string) (string, error) {
-	var candidates []string
-	for _, d := range []string{overrideDir, cacheVer, fallbackVer} {
-		if d != "" {
-			candidates = append(candidates, sanitizePathToken(d))
-		}
-	}
-	script := fmt.Sprintf(`set -u
-DATA_DIR=%s
-BIN=""
-for d in %s; do
-  if [ -x "$DATA_DIR/bin/$d/leapmux" ]; then
-    BIN="$DATA_DIR/bin/$d/leapmux"
-    break
-  fi
-done
-if [ -z "$BIN" ]; then
-  if command -v leapmux >/dev/null 2>&1; then
-    BIN=$(command -v leapmux)
-  elif [ -x "$HOME/.local/bin/leapmux" ]; then
-    BIN="$HOME/.local/bin/leapmux"
-  else
-    for b in "$DATA_DIR/bin/"*/leapmux; do
-      if [ -x "$b" ]; then
-        BIN="$b"
-      fi
-    done
-  fi
-fi
-printf '%%s\n' "$BIN"
-`, remoteDataDirExpr(effectiveRemoteDataDir(cfg)), strings.Join(candidates, " "))
-	execCfg, cleanupExec := s.prepareSilentAgentExec(ctx, cfg)
-	defer cleanupExec()
-	stdout, stderr, err := s.runner.ExecWithConfig(ctx, cfg, "/bin/sh -s", strings.NewReader(script), execCfg)
-	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			return "", err
-		}
-		var se *SshError
-		if errors.As(err, &se) {
-			return "", se
-		}
-		return "", ClassifyStderr(string(stderr), err)
-	}
-	return strings.TrimSpace(string(stdout)), nil
 }
 
 func (s *Supervisor) prepareSilentAgentExec(ctx context.Context, cfg *leapmuxv1.SshHostConfig) (*AttemptExecConfig, func()) {
@@ -349,6 +277,124 @@ func (s *Supervisor) prepareSilentAgentExec(ctx context.Context, cfg *leapmuxv1.
 	return handle.ExecConfig, cleanup
 }
 
+type regKeyTracker struct {
+	callbacks RegistrationCallbacks
+	key       string
+	minted    string
+	consumed  bool
+	revoked   bool
+}
+
+func newRegKeyTracker(callbacks RegistrationCallbacks, initialKey string) *regKeyTracker {
+	return &regKeyTracker{
+		callbacks: callbacks,
+		key:       strings.TrimSpace(initialKey),
+	}
+}
+
+func (t *regKeyTracker) ensureMinted(ctx context.Context) error {
+	if t.callbacks == nil || t.key != "" {
+		return nil
+	}
+	key, err := t.callbacks.MintRegistrationKey(ctx)
+	if err != nil {
+		return &SshError{
+			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_REGISTRATION_FAILED,
+			Message: fmt.Sprintf("mint registration key: %v", err),
+			Cause:   err,
+		}
+	}
+	t.minted = key
+	t.key = key
+	return nil
+}
+
+func (t *regKeyTracker) markOutcome(ctx context.Context, unused bool) {
+	if unused {
+		t.revokeIfUnused(ctx)
+		return
+	}
+	if t.minted != "" {
+		t.consumed = true
+	}
+}
+
+func (t *regKeyTracker) revokeIfUnused(ctx context.Context) {
+	if t.consumed || t.revoked || t.minted == "" || t.callbacks == nil {
+		return
+	}
+	t.revoked = true
+	revCtx, revCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer revCancel()
+	_ = t.callbacks.RevokeRegistrationKey(revCtx, t.minted)
+}
+
+// verifyReusedRegistration checks whether a reused remote workerID still exists
+// on the Hub. On attemptIdx == 0, a missing worker mints a registration key if
+// needed and returns needsReset=true so the caller can retry with
+// ResetStaleRegistration.
+func (s *Supervisor) verifyReusedRegistration(
+	ctx context.Context,
+	spec HostSpec,
+	workerID string,
+	reusedState bool,
+	attemptIdx int,
+	keys *regKeyTracker,
+) (needsReset bool, err error) {
+	if !reusedState || s.callbacks == nil {
+		return false, nil
+	}
+	exists, checkErr := s.callbacks.CheckWorkerExists(ctx, spec.ID, workerID)
+	if checkErr != nil {
+		return false, fmt.Errorf("verify reused remote worker %q: %w", workerID, checkErr)
+	}
+	if exists {
+		return false, nil
+	}
+	if attemptIdx == 0 {
+		if err := keys.ensureMinted(ctx); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	return false, &SshError{
+		Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_REGISTRATION_FAILED,
+		Message: fmt.Sprintf("reused remote worker %q is invalid on this Hub after reset", workerID),
+	}
+}
+
+func (s *Supervisor) finalizeRegistration(
+	ctx context.Context,
+	spec HostSpec,
+	workerID string,
+	unusedRegKey bool,
+	keys *regKeyTracker,
+) error {
+	if workerID != "" && s.persistWorkerID != nil {
+		if err := s.persistWorkerID(ctx, spec.OwnerUserID, spec.ID, workerID); err != nil {
+			return fmt.Errorf("persist ssh host worker link %q: %w", workerID, err)
+		}
+	}
+	if keys != nil {
+		keys.markOutcome(ctx, unusedRegKey)
+	}
+	return nil
+}
+
+func (s *Supervisor) waitWorkerOnline(
+	ctx context.Context,
+	spec HostSpec,
+	gen uint64,
+	opts ConnectOptions,
+	workerID string,
+) error {
+	if !opts.WaitOnline || s.callbacks == nil || workerID == "" {
+		return nil
+	}
+	s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_CONNECTING_CHANNEL, "Waiting for Worker channel", -1, nil)
+	return s.callbacks.WaitWorkerOnline(ctx, workerID)
+}
+
 func (s *Supervisor) runConnectAttempt(
 	ctx context.Context,
 	spec HostSpec,
@@ -358,9 +404,9 @@ func (s *Supervisor) runConnectAttempt(
 ) (string, *liveBridge, *awaitingRegSession, error) {
 	cfg := spec.Config
 
-	// 1. Explicit TOFU host-key pinning BEFORE PrepareAttempt so known_hosts
-	// already contains the newly trusted fingerprint when the broker scans
-	// known_hosts for this hop.
+	// 1. Explicit TOFU host-key pinning BEFORE resolving known_hosts or calling
+	// PrepareAttempt so known_hosts already contains the newly trusted
+	// fingerprint when scanning hops.
 	if opts.TrustHostKey {
 		s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_PROBING, "Verifying SSH host key", -1, nil)
 		if _, _, err := trustHostKeyWithResult(ctx, s.runner, cfg, opts.ExpectedHostKeyFingerprint); err != nil {
@@ -370,12 +416,20 @@ func (s *Supervisor) runConnectAttempt(
 
 	attemptCtx := ctx
 	var (
-		authHandle *AttemptHandle
-		execCfg    *AttemptExecConfig
+		authHandle        *AttemptHandle
+		execCfg           *AttemptExecConfig
+		cleanupAuthHandle func()
 	)
-	if s.authBroker != nil {
-		var prepErr error
-		authHandle, prepErr = s.authBroker.PrepareAttempt(ctx, PrepareAttemptRequest{
+	defer func() {
+		if cleanupAuthHandle != nil {
+			cleanupAuthHandle()
+		}
+	}()
+	prepareAuth := func() error {
+		if s.authBroker == nil || authHandle != nil {
+			return nil
+		}
+		handle, prepErr := s.authBroker.PrepareAttempt(ctx, PrepareAttemptRequest{
 			Runner:                s.runner,
 			Config:                cfg,
 			HostRowID:             spec.ID,
@@ -386,17 +440,19 @@ func (s *Supervisor) runConnectAttempt(
 			AllowSilentVaultReuse: opts.AllowSilentVaultReuse,
 		})
 		if prepErr != nil {
-			return "", nil, nil, prepErr
+			return prepErr
 		}
+		authHandle = handle
 		if authHandle != nil {
 			if authHandle.Close != nil {
-				defer authHandle.Close()
+				cleanupAuthHandle = authHandle.Close
 			}
 			if authHandle.AttemptCtx != nil {
 				attemptCtx = authHandle.AttemptCtx
 			}
 			execCfg = authHandle.ExecConfig
 		}
+		return nil
 	}
 
 	classifyAuthErr := func(inErr error) error {
@@ -419,7 +475,8 @@ func (s *Supervisor) runConnectAttempt(
 	}
 
 	// 2 & 3. Remote environment probe + binary provisioning on one session
-	// (adopting a parked Test session when ADOPT_TEST matches and stays alive).
+	// (adopting a parked Test session when ADOPT_TEST matches and stays alive,
+	// avoiding PrepareAttempt's askpass/agent-proxy setup on cache hit).
 	s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_PROBING, "Probing remote host", -1, nil)
 	cacheVer, fallbackVer := s.cacheVersions()
 
@@ -440,14 +497,13 @@ func (s *Supervisor) runConnectAttempt(
 		}
 	}()
 
-	if !s.customRemoteCmdBuilder &&
-		claimedGrant != nil &&
+	if claimedGrant != nil &&
 		claimedGrant.Action == SignInActionAdoptTest &&
 		claimedGrant.LinkedTestGrantID != "" &&
 		s.parkedTests != nil {
 		verifiedFPs := ""
-		if authHandle != nil {
-			verifiedFPs = authHandle.VerifiedHopFingerprints
+		if s.authBroker != nil {
+			verifiedFPs = s.authBroker.ResolveVerifiedHopFingerprints(ctx, s.runner, cfg)
 		}
 		adoptKey := ParkedTestKey{
 			OwnerUserID:             spec.OwnerUserID,
@@ -457,8 +513,8 @@ func (s *Supervisor) runConnectAttempt(
 			LinkedTestGrantID:       claimedGrant.LinkedTestGrantID,
 		}
 		if adopted, ok := s.parkedTests.Adopt(adoptKey); ok && adopted != nil && adopted.Session != nil {
-			detachAdopted := adopted.Session.AttachContext(attemptCtx)
-			if pingErr := adopted.Session.Ping(attemptCtx); pingErr == nil {
+			detachAdopted := adopted.Session.AttachContext(ctx)
+			if pingErr := adopted.Session.Ping(ctx); pingErr == nil {
 				session = adopted.Session
 				detachSession = detachAdopted
 				probe = adopted.Probe
@@ -473,35 +529,31 @@ func (s *Supervisor) runConnectAttempt(
 	}
 
 	if !adoptedSession {
-		if !s.customRemoteCmdBuilder {
-			session, err = OpenSingleSession(attemptCtx, s.runner, cfg, execCfg)
-			if err != nil {
-				return "", nil, nil, classifyAuthErr(err)
-			}
-			detachSession = session.AttachContext(attemptCtx)
-			sessionOwned = true
-			probe, err = session.Probe(attemptCtx, cacheVer, fallbackVer)
-			if err != nil {
-				return "", nil, nil, classifyAuthErr(err)
-			}
-			// SSH authentication succeeded as soon as __LEAPMUX_PROBE_END__
-			// arrived: commit any pending server password / PAM saves now so
-			// REGISTRATION_REQUIRED on attempt #1 still persists them.
-			if authHandle != nil && authHandle.CommitPendingSaves != nil {
-				_ = authHandle.CommitPendingSaves(attemptCtx)
-			}
-			if authHandle != nil && authHandle.UsedKeyIDs != nil {
-				if usedKeys := authHandle.UsedKeyIDs(); len(usedKeys) > 0 {
-					if s.authBroker != nil {
-						s.authBroker.AcquireBridgeUse(usedKeys...)
-					}
-					session.SetUsedKeyIDs(usedKeys)
+		if prepErr := prepareAuth(); prepErr != nil {
+			return "", nil, nil, prepErr
+		}
+		session, err = OpenSingleSession(attemptCtx, s.runner, cfg, execCfg)
+		if err != nil {
+			return "", nil, nil, classifyAuthErr(err)
+		}
+		detachSession = session.AttachContext(attemptCtx)
+		sessionOwned = true
+		probe, err = session.Probe(attemptCtx, cacheVer, fallbackVer)
+		if err != nil {
+			return "", nil, nil, classifyAuthErr(err)
+		}
+		// SSH authentication succeeded as soon as __LEAPMUX_PROBE_END__
+		// arrived: commit any pending server password / PAM saves now so
+		// REGISTRATION_REQUIRED on attempt #1 still persists them.
+		if authHandle != nil && authHandle.CommitPendingSaves != nil {
+			_ = authHandle.CommitPendingSaves(attemptCtx)
+		}
+		if authHandle != nil && authHandle.UsedKeyIDs != nil {
+			if usedKeys := authHandle.UsedKeyIDs(); len(usedKeys) > 0 {
+				if s.authBroker != nil {
+					s.authBroker.AcquireBridgeUse(usedKeys...)
 				}
-			}
-		} else {
-			probe, err = ProbeRemote(attemptCtx, s.runner, cfg, cacheVer, fallbackVer)
-			if err != nil {
-				return "", nil, nil, classifyAuthErr(err)
+				session.SetUsedKeyIDs(usedKeys)
 			}
 		}
 	}
@@ -535,12 +587,7 @@ func (s *Supervisor) runConnectAttempt(
 	onProgress := func(stage leapmuxv1.SshHostStage, detail string, percent int32) {
 		s.updateHostStage(spec, gen, stage, detail, percent, nil)
 	}
-	var remoteBin string
-	if sessionOwned {
-		remoteBin, err = ensureRemoteBinaryOnSession(ctx, session, cfg, probe, bootOpts, onProgress)
-	} else {
-		remoteBin, err = EnsureRemoteBinary(ctx, s.runner, cfg, probe, bootOpts, onProgress)
-	}
+	remoteBin, err := ensureRemoteBinaryOnSession(ctx, session, cfg, probe, bootOpts, onProgress)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -578,52 +625,20 @@ func (s *Supervisor) runConnectAttempt(
 	// registration is likely needed (cold host, stale reset, or ephemeral) —
 	// warm reconnects and auto-reconnect retries skip speculative mint/revoke
 	// RPCs and mint on demand if remote reports REGISTRATION_REQUIRED.
-	var (
-		mintedRegKey string
-		regKey       = strings.TrimSpace(opts.RegistrationKey)
-		keyConsumed  bool
-		keyRevoked   bool
-	)
-	ensureRegKeyMinted := func() error {
-		if s.callbacks == nil || regKey != "" {
-			return nil
-		}
-		key, mintErr := s.callbacks.MintRegistrationKey(ctx)
-		if mintErr != nil {
-			return &SshError{
-				Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_REGISTRATION_FAILED,
-				Message: fmt.Sprintf("mint registration key: %v", mintErr),
-				Cause:   mintErr,
-			}
-		}
-		mintedRegKey = key
-		regKey = key
-		return nil
-	}
-	if s.callbacks != nil && regKey == "" && (spec.WorkerID == "" || resetStale || spec.EphemeralRunID != "") {
-		if err := ensureRegKeyMinted(); err != nil {
+	keys := newRegKeyTracker(s.callbacks, opts.RegistrationKey)
+	if s.callbacks != nil && keys.key == "" && (spec.WorkerID == "" || resetStale || spec.EphemeralRunID != "") {
+		if err := keys.ensureMinted(ctx); err != nil {
 			return "", nil, nil, err
 		}
 	}
-	revokeUnusedKey := func() {
-		if keyRevoked || mintedRegKey == "" || s.callbacks == nil {
-			return
-		}
-		keyRevoked = true
-		revCtx, revCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer revCancel()
-		_ = s.callbacks.RevokeRegistrationKey(revCtx, mintedRegKey)
-	}
 	defer func() {
-		if !keyConsumed {
-			revokeUnusedKey()
-		}
+		keys.revokeIfUnused(ctx)
 	}()
 
 	env := BootstrapEnvelope{
 		HubKey:                 HubKey(spec.OwnerUserID, spec.ID),
 		WorkerName:             workerDisplayName(cfg),
-		RegistrationKey:        regKey,
+		RegistrationKey:        keys.key,
 		EncryptionMode:         s.encryptionMode,
 		TransportMode:          transportMode,
 		DirectHubURL:           spec.DirectHubURL,
@@ -650,23 +665,35 @@ func (s *Supervisor) runConnectAttempt(
 			}
 			return proc, br, usedKeys, nil
 		}
-		proc, startErr := s.runner.StartBridge(context.Background(), cfg, s.remoteCmdBuilder(remoteBin))
+		if prepErr := prepareAuth(); prepErr != nil {
+			return nil, nil, nil, prepErr
+		}
+		ctx = attemptCtx
+		proc, startErr := s.runner.StartBridgeWithConfig(context.Background(), cfg, remoteBridgeCommand(remoteBin), execCfg)
 		if startErr != nil {
 			return nil, nil, nil, startErr
 		}
-		return proc, proc.Stdout, nil, nil
+		var usedKeys []string
+		if authHandle != nil && authHandle.UsedKeyIDs != nil {
+			if ids := authHandle.UsedKeyIDs(); len(ids) > 0 {
+				if s.authBroker != nil {
+					s.authBroker.AcquireBridgeUse(ids...)
+				}
+				usedKeys = ids
+			}
+		}
+		return proc, proc.Stdout, usedKeys, nil
 	}
 
-	// 6. Launch `_ssh-bridge` (reusing the same authenticated session for
-	// in-band registration ack/retry whenever supported, with fallback for
-	// legacy test stubs).
+	// 6. Launch `_ssh-bridge` on the authenticated session and run the in-band
+	// registration ack/retry handshake.
 	var (
 		reportedWorkerID string
 		live             *liveBridge
 	)
 	if transportMode == BridgeTransportBridge {
 		for attemptIdx := range 2 {
-			env.RegistrationKey = regKey
+			env.RegistrationKey = keys.key
 			if live == nil {
 				proc, stdoutReader, usedKeys, procErr := takeExecProcess()
 				if procErr != nil {
@@ -682,37 +709,28 @@ func (s *Supervisor) runConnectAttempt(
 			ev, waitErr := awaitBridgeControlEvent(ctx, live, BridgeEventRegistered, live.nextSeq)
 			if waitErr != nil {
 				if ev.Event == BridgeEventError && ev.ErrorCode == BridgeErrorRegistrationRequired {
-					if ev.AwaitingRetry {
-						if s.callbacks == nil {
-							ar := &awaitingRegSession{
-								live:       live,
-								usedKeyIDs: append([]string(nil), live.usedKeyIDs...),
-								configHash: ParkedTestConfigHash(cfg),
-							}
-							return "", nil, ar, controlEventError(ev)
+					if s.callbacks == nil {
+						ar := &awaitingRegSession{
+							live:       live,
+							usedKeyIDs: append([]string(nil), live.usedKeyIDs...),
+							configHash: ParkedTestConfigHash(cfg),
 						}
-						if attemptIdx == 0 && regKey == "" {
-							if err := ensureRegKeyMinted(); err != nil {
-								live.close(s.closeTimeoutFor(live.ephemeral))
-								return "", nil, nil, err
-							}
-							live.nextSeq++
-							if sendErr := sendBridgeControlCmd(live.sess, BridgeControlCommand{
-								Command:         BridgeCmdRetryRegister,
-								RegistrationKey: regKey,
-								Seq:             live.nextSeq,
-							}); sendErr != nil {
-								live.close(s.closeTimeoutFor(live.ephemeral))
-								live = nil
-								continue
-							}
-							continue
-						}
-					} else if attemptIdx == 0 && s.callbacks != nil && regKey == "" {
-						live.close(s.closeTimeoutFor(live.ephemeral))
-						live = nil
-						if err := ensureRegKeyMinted(); err != nil {
+						return "", nil, ar, controlEventError(ev)
+					}
+					if attemptIdx == 0 && keys.key == "" {
+						if err := keys.ensureMinted(ctx); err != nil {
+							live.close(s.closeTimeoutFor(live.ephemeral))
 							return "", nil, nil, err
+						}
+						live.nextSeq++
+						if sendErr := s.sendControl(live.sess, BridgeControlCommand{
+							Command:         BridgeCmdRetryRegister,
+							RegistrationKey: keys.key,
+							Seq:             live.nextSeq,
+						}); sendErr != nil {
+							live.close(s.closeTimeoutFor(live.ephemeral))
+							live = nil
+							continue
 						}
 						continue
 					}
@@ -722,58 +740,33 @@ func (s *Supervisor) runConnectAttempt(
 			}
 
 			reportedWorkerID = ev.WorkerID
-			reusedState := ev.ReusedState
-			unusedRegKey := ev.UnusedRegistrationKey
-
-			if reusedState && s.callbacks != nil {
-				exists, checkErr := s.callbacks.CheckWorkerExists(ctx, spec.ID, reportedWorkerID)
-				if checkErr != nil {
-					live.close(s.closeTimeoutFor(live.ephemeral))
-					return "", nil, nil, fmt.Errorf("verify reused remote worker %q: %w", reportedWorkerID, checkErr)
+			needsReset, verifyErr := s.verifyReusedRegistration(ctx, spec, reportedWorkerID, ev.ReusedState, attemptIdx, keys)
+			if verifyErr != nil {
+				live.close(s.closeTimeoutFor(live.ephemeral))
+				return "", nil, nil, verifyErr
+			}
+			if needsReset {
+				live.nextSeq++
+				if sendErr := s.sendControl(live.sess, BridgeControlCommand{
+					Command:                BridgeCmdRetryRegister,
+					RegistrationKey:        keys.key,
+					ResetStaleRegistration: true,
+					Seq:                    live.nextSeq,
+				}); sendErr == nil {
+					continue
 				}
-				if !exists {
-					if attemptIdx == 0 {
-						if err := ensureRegKeyMinted(); err != nil {
-							live.close(s.closeTimeoutFor(live.ephemeral))
-							return "", nil, nil, err
-						}
-						if live.inBandControl {
-							live.nextSeq++
-							if sendErr := sendBridgeControlCmd(live.sess, BridgeControlCommand{
-								Command:                BridgeCmdRetryRegister,
-								RegistrationKey:        regKey,
-								ResetStaleRegistration: true,
-								Seq:                    live.nextSeq,
-							}); sendErr == nil {
-								continue
-							}
-						}
-						live.close(s.closeTimeoutFor(live.ephemeral))
-						live = nil
-						env.ResetStaleRegistration = true
-						continue
-					}
-					live.close(s.closeTimeoutFor(live.ephemeral))
-					return "", nil, nil, &SshError{
-						Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_REGISTRATION_FAILED,
-						Message: fmt.Sprintf("reused remote worker %q is invalid on this Hub after reset", reportedWorkerID),
-					}
-				}
+				live.close(s.closeTimeoutFor(live.ephemeral))
+				live = nil
+				env.ResetStaleRegistration = true
+				continue
 			}
 
-			if reportedWorkerID != "" && s.persistWorkerID != nil {
-				if persistErr := s.persistWorkerID(ctx, spec.OwnerUserID, spec.ID, reportedWorkerID); persistErr != nil {
-					live.close(s.closeTimeoutFor(live.ephemeral))
-					return "", nil, nil, fmt.Errorf("persist ssh host worker link %q: %w", reportedWorkerID, persistErr)
-				}
+			if err := s.finalizeRegistration(ctx, spec, reportedWorkerID, ev.UnusedRegistrationKey, keys); err != nil {
+				live.close(s.closeTimeoutFor(live.ephemeral))
+				return "", nil, nil, err
 			}
-			if unusedRegKey {
-				revokeUnusedKey()
-			} else if mintedRegKey != "" {
-				keyConsumed = true
-			}
-			if live.inBandControl && env.AwaitRegistrationAck {
-				if sendErr := sendBridgeControlCmd(live.sess, BridgeControlCommand{
+			if env.AwaitRegistrationAck {
+				if sendErr := s.sendControl(live.sess, BridgeControlCommand{
 					Command: BridgeCmdProceed,
 					Seq:     live.nextSeq,
 				}); sendErr != nil {
@@ -784,29 +777,21 @@ func (s *Supervisor) runConnectAttempt(
 			break
 		}
 	} else {
+		proc, brReader, usedKeys, procErr := takeExecProcess()
+		if procErr != nil {
+			return "", nil, nil, procErr
+		}
+		br, ok := brReader.(*bufio.Reader)
+		if !ok {
+			br = bufio.NewReaderSize(brReader, 64*1024)
+		}
 		var (
 			directAwaiting *awaitingRegSession
 			directErr      error
 		)
-		if sessionOwned {
-			proc, brReader, usedKeys, procErr := takeExecProcess()
-			if procErr != nil {
-				return "", nil, nil, procErr
-			}
-			br, ok := brReader.(*bufio.Reader)
-			if !ok {
-				br = bufio.NewReaderSize(brReader, 64*1024)
-			}
-			reportedWorkerID, directAwaiting, directErr = s.runDirectOnProcess(
-				ctx, spec, cfg, remoteBin, proc, br, env, usedKeys,
-				&regKey, &mintedRegKey, &keyConsumed, ensureRegKeyMinted, revokeUnusedKey,
-			)
-		} else {
-			reportedWorkerID, directErr = s.runDirectLegacyLoop(
-				ctx, spec, cfg, remoteBin, env,
-				&regKey, &mintedRegKey, &keyConsumed, ensureRegKeyMinted, revokeUnusedKey,
-			)
-		}
+		reportedWorkerID, directAwaiting, directErr = s.runDirectOnProcess(
+			ctx, spec, cfg, proc, br, env, usedKeys, keys,
+		)
 		if directErr != nil {
 			return "", nil, directAwaiting, directErr
 		}
@@ -823,14 +808,11 @@ func (s *Supervisor) runConnectAttempt(
 
 	// 8. Optionally wait for the remote Worker's WebSocket channel to appear
 	// online on the Hub.
-	if opts.WaitOnline && s.callbacks != nil && reportedWorkerID != "" {
-		s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_CONNECTING_CHANNEL, "Waiting for Worker channel", -1, nil)
-		if err := s.callbacks.WaitWorkerOnline(ctx, reportedWorkerID); err != nil {
-			if live != nil {
-				live.close(s.closeTimeoutFor(live.ephemeral))
-			}
-			return "", nil, nil, err
+	if err := s.waitWorkerOnline(ctx, spec, gen, opts, reportedWorkerID); err != nil {
+		if live != nil {
+			live.close(s.closeTimeoutFor(live.ephemeral))
 		}
+		return "", nil, nil, err
 	}
 
 	return reportedWorkerID, live, nil, nil
@@ -840,16 +822,11 @@ func (s *Supervisor) runDirectOnProcess(
 	ctx context.Context,
 	spec HostSpec,
 	cfg *leapmuxv1.SshHostConfig,
-	remoteBin string,
 	proc *BridgeProcess,
 	br *bufio.Reader,
 	env BootstrapEnvelope,
 	usedKeys []string,
-	regKey *string,
-	mintedRegKey *string,
-	keyConsumed *bool,
-	ensureRegKeyMinted func() error,
-	revokeUnusedKey func(),
+	keys *regKeyTracker,
 ) (string, *awaitingRegSession, error) {
 	detachProc := attachBridgeProcessAttemptCancel(ctx, proc)
 	procOwned := true
@@ -869,10 +846,8 @@ func (s *Supervisor) runDirectOnProcess(
 		return "", nil, ClassifyStderr(proc.Stderr(), fmt.Errorf("write bootstrap envelope: %w", err))
 	}
 
-	var (
-		reportedWorkerID string
-		fallbackReset    bool
-	)
+	var reportedWorkerID string
+	awaitingAck := env.AwaitRegistrationAck
 	for attemptIdx := range 2 {
 		reply, readErr := readSingleShotReplyLine(ctx, s.runner, cfg, proc, br)
 		if readErr != nil {
@@ -880,50 +855,36 @@ func (s *Supervisor) runDirectOnProcess(
 		}
 		if !reply.OK {
 			if reply.ErrorCode == BridgeErrorRegistrationRequired {
-				if reply.AwaitingRetry {
-					if s.callbacks == nil {
-						// Detach attempt cancel hook STRICTLY BEFORE handing proc
-						// to h.awaitingReg so caller cancellation never kills the
-						// paused direct-mode bridge.
-						detachProc()
-						procOwned = false
-						ar := &awaitingRegSession{
-							directProc: proc,
-							directBr:   br,
-							usedKeyIDs: append([]string(nil), usedKeys...),
-							onRelease:  s.releaseUsedKeys,
-							configHash: ParkedTestConfigHash(cfg),
-						}
-						return "", ar, &SshError{
-							Code:    bridgeErrorCode(reply.ErrorCode),
-							Message: cmp.Or(reply.Message, "remote direct registration failed"),
-						}
+				if s.callbacks == nil {
+					// Detach attempt cancel hook STRICTLY BEFORE handing proc
+					// to h.awaitingReg so caller cancellation never kills the
+					// paused direct-mode bridge.
+					detachProc()
+					procOwned = false
+					ar := &awaitingRegSession{
+						directProc: proc,
+						directBr:   br,
+						usedKeyIDs: append([]string(nil), usedKeys...),
+						onRelease:  s.releaseUsedKeys,
+						configHash: ParkedTestConfigHash(cfg),
 					}
-					if attemptIdx == 0 && *regKey == "" {
-						if err := ensureRegKeyMinted(); err != nil {
-							return "", nil, err
-						}
-						cmdBytes, _ := json.Marshal(BridgeControlCommand{
-							Command:         BridgeCmdRetryRegister,
-							RegistrationKey: *regKey,
-						})
-						if _, wErr := proc.Stdin.Write(append(cmdBytes, '\n')); wErr != nil {
-							return "", nil, ClassifyStderr(proc.Stderr(), wErr)
-						}
-						continue
+					return "", ar, &SshError{
+						Code:    bridgeErrorCode(reply.ErrorCode),
+						Message: cmp.Or(reply.Message, "remote direct registration failed"),
 					}
-				} else if attemptIdx == 0 && s.callbacks != nil && *regKey == "" {
-					// Legacy direct stub exited without AwaitingRetry; fall back.
-					if err := ensureRegKeyMinted(); err != nil {
+				}
+				if attemptIdx == 0 && keys.key == "" {
+					if err := keys.ensureMinted(ctx); err != nil {
 						return "", nil, err
 					}
-					detachProc()
-					_ = proc.GracefulClose(DefaultPersistentCloseTimeout)
-					s.releaseUsedKeys(usedKeys)
-					procOwned = false
-					env.RegistrationKey = *regKey
-					wID, fbErr := s.runDirectLegacyLoop(ctx, spec, cfg, remoteBin, env, regKey, mintedRegKey, keyConsumed, ensureRegKeyMinted, revokeUnusedKey)
-					return wID, nil, fbErr
+					cmdBytes, _ := json.Marshal(BridgeControlCommand{
+						Command:         BridgeCmdRetryRegister,
+						RegistrationKey: keys.key,
+					})
+					if _, wErr := proc.Stdin.Write(append(cmdBytes, '\n')); wErr != nil {
+						return "", nil, ClassifyStderr(proc.Stderr(), wErr)
+					}
+					continue
 				}
 			}
 			return "", nil, &SshError{
@@ -933,52 +894,30 @@ func (s *Supervisor) runDirectOnProcess(
 		}
 
 		reportedWorkerID = reply.WorkerID
-		reusedState := reply.ReusedState
-		unusedRegKey := reply.UnusedRegistrationKey
-
-		if reusedState && s.callbacks != nil {
-			exists, checkErr := s.callbacks.CheckWorkerExists(ctx, spec.ID, reportedWorkerID)
-			if checkErr != nil {
-				return "", nil, fmt.Errorf("verify reused remote worker %q: %w", reportedWorkerID, checkErr)
+		needsReset, verifyErr := s.verifyReusedRegistration(ctx, spec, reportedWorkerID, reply.ReusedState, attemptIdx, keys)
+		if verifyErr != nil {
+			return "", nil, verifyErr
+		}
+		if needsReset {
+			cmdBytes, _ := json.Marshal(BridgeControlCommand{
+				Command:                BridgeCmdRetryRegister,
+				RegistrationKey:        keys.key,
+				ResetStaleRegistration: true,
+			})
+			if _, wErr := proc.Stdin.Write(append(cmdBytes, '\n')); wErr != nil {
+				return "", nil, ClassifyStderr(proc.Stderr(), wErr)
 			}
-			if !exists {
-				if attemptIdx == 0 {
-					if err := ensureRegKeyMinted(); err != nil {
-						return "", nil, err
-					}
-					if reply.AwaitingAck {
-						cmdBytes, _ := json.Marshal(BridgeControlCommand{
-							Command:                BridgeCmdRetryRegister,
-							RegistrationKey:        *regKey,
-							ResetStaleRegistration: true,
-						})
-						if _, wErr := proc.Stdin.Write(append(cmdBytes, '\n')); wErr != nil {
-							return "", nil, ClassifyStderr(proc.Stderr(), wErr)
-						}
-						continue
-					}
-					fallbackReset = true
-					break
-				}
-				return "", nil, &SshError{
-					Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_REGISTRATION_FAILED,
-					Message: fmt.Sprintf("reused remote worker %q is invalid on this Hub after reset", reportedWorkerID),
-				}
-			}
+			// Direct mode clears AwaitRegistrationAck on stale-reset retry so
+			// the next reply completes startup without a proceed round-trip.
+			awaitingAck = false
+			continue
 		}
 
-		if reportedWorkerID != "" && s.persistWorkerID != nil {
-			if persistErr := s.persistWorkerID(ctx, spec.OwnerUserID, spec.ID, reportedWorkerID); persistErr != nil {
-				return "", nil, fmt.Errorf("persist ssh host worker link %q: %w", reportedWorkerID, persistErr)
-			}
-		}
-		if unusedRegKey {
-			revokeUnusedKey()
-		} else if *mintedRegKey != "" {
-			*keyConsumed = true
+		if err := s.finalizeRegistration(ctx, spec, reportedWorkerID, reply.UnusedRegistrationKey, keys); err != nil {
+			return "", nil, err
 		}
 
-		if reply.AwaitingAck {
+		if awaitingAck {
 			cmdBytes, _ := json.Marshal(BridgeControlCommand{Command: BridgeCmdProceed})
 			if _, wErr := proc.Stdin.Write(append(cmdBytes, '\n')); wErr != nil {
 				return "", nil, ClassifyStderr(proc.Stderr(), wErr)
@@ -998,86 +937,7 @@ func (s *Supervisor) runDirectOnProcess(
 		return reportedWorkerID, nil, nil
 	}
 
-	if fallbackReset {
-		detachProc()
-		_ = proc.GracefulClose(DefaultPersistentCloseTimeout)
-		s.releaseUsedKeys(usedKeys)
-		procOwned = false
-		env.RegistrationKey = *regKey
-		env.ResetStaleRegistration = true
-		wID, fbErr := s.runDirectLegacyLoop(ctx, spec, cfg, remoteBin, env, regKey, mintedRegKey, keyConsumed, ensureRegKeyMinted, revokeUnusedKey)
-		return wID, nil, fbErr
-	}
 	return reportedWorkerID, nil, nil
-}
-
-func (s *Supervisor) runDirectLegacyLoop(
-	ctx context.Context,
-	spec HostSpec,
-	cfg *leapmuxv1.SshHostConfig,
-	remoteBin string,
-	env BootstrapEnvelope,
-	regKey *string,
-	mintedRegKey *string,
-	keyConsumed *bool,
-	ensureRegKeyMinted func() error,
-	revokeUnusedKey func(),
-) (string, error) {
-	env.AwaitRegistrationAck = false
-	env.AwaitRegistrationRetry = false
-	var reportedWorkerID string
-	for attemptIdx := range 2 {
-		env.RegistrationKey = *regKey
-		reply, startErr := s.runDirectBridge(ctx, cfg, remoteBin, env)
-		if startErr == nil && !reply.OK {
-			startErr = &SshError{
-				Code:    bridgeErrorCode(reply.ErrorCode),
-				Message: cmp.Or(reply.Message, "remote direct registration failed"),
-			}
-		}
-		if startErr != nil {
-			if attemptIdx == 0 && s.callbacks != nil && *regKey == "" &&
-				ErrorCodeOf(startErr) == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_REGISTRATION_REQUIRED {
-				if err := ensureRegKeyMinted(); err != nil {
-					return "", err
-				}
-				continue
-			}
-			return "", startErr
-		}
-		reportedWorkerID = reply.WorkerID
-		if reply.ReusedState && s.callbacks != nil {
-			exists, checkErr := s.callbacks.CheckWorkerExists(ctx, spec.ID, reportedWorkerID)
-			if checkErr != nil {
-				return "", fmt.Errorf("verify reused remote worker %q: %w", reportedWorkerID, checkErr)
-			}
-			if !exists {
-				if attemptIdx == 0 {
-					if err := ensureRegKeyMinted(); err != nil {
-						return "", err
-					}
-					env.ResetStaleRegistration = true
-					continue
-				}
-				return "", &SshError{
-					Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_REGISTRATION_FAILED,
-					Message: fmt.Sprintf("reused remote worker %q is invalid on this Hub after reset", reportedWorkerID),
-				}
-			}
-		}
-		if reportedWorkerID != "" && s.persistWorkerID != nil {
-			if persistErr := s.persistWorkerID(ctx, spec.OwnerUserID, spec.ID, reportedWorkerID); persistErr != nil {
-				return "", fmt.Errorf("persist ssh host worker link %q: %w", reportedWorkerID, persistErr)
-			}
-		}
-		if reply.UnusedRegistrationKey {
-			revokeUnusedKey()
-		} else if *mintedRegKey != "" {
-			*keyConsumed = true
-		}
-		return reportedWorkerID, nil
-	}
-	return reportedWorkerID, nil
 }
 
 func readSingleShotReplyLine(
@@ -1092,7 +952,7 @@ func readSingleShotReplyLine(
 		line, err := readSessionLine(br)
 		if err != nil {
 			if ctx != nil && ctx.Err() != nil {
-				return BridgeSingleShotReply{}, ctx.Err()
+				return BridgeSingleShotReply{}, classifyContextError(proc.Stderr(), ctx.Err())
 			}
 			waitErr := proc.Wait()
 			classified := ClassifyStderr(proc.Stderr(), cmp.Or(waitErr, err))
@@ -1127,30 +987,11 @@ func (s *Supervisor) retryRegisterOnLiveBridge(
 ) (string, *liveBridge, error) {
 	s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_REGISTERING, "Registering remote Worker", -1, nil)
 
-	regKey := strings.TrimSpace(opts.RegistrationKey)
-	var (
-		mintedRegKey string
-		keyConsumed  bool
-	)
-	if s.callbacks != nil && regKey == "" {
-		key, mintErr := s.callbacks.MintRegistrationKey(ctx)
-		if mintErr != nil {
-			return "", nil, &SshError{
-				Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_REGISTRATION_FAILED,
-				Message: fmt.Sprintf("mint registration key: %v", mintErr),
-				Cause:   mintErr,
-			}
-		}
-		mintedRegKey = key
-		regKey = key
+	keys := newRegKeyTracker(s.callbacks, opts.RegistrationKey)
+	if err := keys.ensureMinted(ctx); err != nil {
+		return "", nil, err
 	}
-	defer func() {
-		if !keyConsumed && mintedRegKey != "" && s.callbacks != nil {
-			revCtx, revCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer revCancel()
-			_ = s.callbacks.RevokeRegistrationKey(revCtx, mintedRegKey)
-		}
-	}()
+	defer keys.revokeIfUnused(ctx)
 
 	detach := attachLiveBridgeAttemptCancel(ctx, live)
 	defer detach()
@@ -1160,14 +1001,14 @@ func (s *Supervisor) retryRegisterOnLiveBridge(
 	live.nextSeq++
 	seq := live.nextSeq
 
-	if sendErr := sendBridgeControlCmd(live.sess, BridgeControlCommand{
+	if sendErr := s.sendControl(live.sess, BridgeControlCommand{
 		Command:                BridgeCmdRetryRegister,
-		RegistrationKey:        regKey,
+		RegistrationKey:        keys.key,
 		ResetStaleRegistration: opts.ResetStaleRegistration,
 		Seq:                    seq,
 	}); sendErr != nil {
 		if ctx.Err() != nil {
-			return "", nil, ctx.Err()
+			return "", nil, classifyContextError(live.proc.Stderr(), ctx.Err())
 		}
 		return "", nil, errHandoffTransportDead
 	}
@@ -1175,7 +1016,7 @@ func (s *Supervisor) retryRegisterOnLiveBridge(
 	ev, waitErr := awaitBridgeControlEvent(ctx, live, BridgeEventRegistered, seq)
 	if waitErr != nil {
 		if ctx.Err() != nil {
-			return "", nil, ctx.Err()
+			return "", nil, classifyContextError(live.proc.Stderr(), ctx.Err())
 		}
 		if ev.Event == BridgeEventError {
 			return "", nil, waitErr
@@ -1184,13 +1025,8 @@ func (s *Supervisor) retryRegisterOnLiveBridge(
 	}
 
 	reportedWorkerID := ev.WorkerID
-	if reportedWorkerID != "" && s.persistWorkerID != nil {
-		if persistErr := s.persistWorkerID(ctx, spec.OwnerUserID, spec.ID, reportedWorkerID); persistErr != nil {
-			return "", nil, fmt.Errorf("persist ssh host worker link %q: %w", reportedWorkerID, persistErr)
-		}
-	}
-	if !ev.UnusedRegistrationKey && mintedRegKey != "" {
-		keyConsumed = true
+	if err := s.finalizeRegistration(ctx, spec, reportedWorkerID, ev.UnusedRegistrationKey, keys); err != nil {
+		return "", nil, err
 	}
 
 	s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_STARTING_WORKER, "Starting remote Worker", -1, nil)
@@ -1198,11 +1034,8 @@ func (s *Supervisor) retryRegisterOnLiveBridge(
 		return "", nil, startErr
 	}
 
-	if opts.WaitOnline && s.callbacks != nil && reportedWorkerID != "" {
-		s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_CONNECTING_CHANNEL, "Waiting for Worker channel", -1, nil)
-		if err := s.callbacks.WaitWorkerOnline(ctx, reportedWorkerID); err != nil {
-			return "", nil, err
-		}
+	if err := s.waitWorkerOnline(ctx, spec, gen, opts, reportedWorkerID); err != nil {
+		return "", nil, err
 	}
 
 	// Detach attempt cancel hook STRICTLY BEFORE returning live for promotion
@@ -1239,7 +1072,7 @@ func (s *Supervisor) retryRegisterOnAwaiting(
 	}
 	if _, wErr := awaiting.directProc.Stdin.Write(append(cmdBytes, '\n')); wErr != nil {
 		if ctx.Err() != nil {
-			return "", nil, ctx.Err()
+			return "", nil, classifyContextError(awaiting.directProc.Stderr(), ctx.Err())
 		}
 		return "", nil, errHandoffTransportDead
 	}
@@ -1247,7 +1080,7 @@ func (s *Supervisor) retryRegisterOnAwaiting(
 	reply, readErr := readSingleShotReplyLine(ctx, s.runner, spec.Config, awaiting.directProc, awaiting.directBr)
 	if readErr != nil {
 		if ctx.Err() != nil {
-			return "", nil, ctx.Err()
+			return "", nil, classifyContextError(awaiting.directProc.Stderr(), ctx.Err())
 		}
 		return "", nil, errHandoffTransportDead
 	}
@@ -1263,16 +1096,11 @@ func (s *Supervisor) retryRegisterOnAwaiting(
 			Message: cmp.Or(reply.Message, "remote direct registration failed"),
 		}
 	}
-	if reply.WorkerID != "" && s.persistWorkerID != nil {
-		if persistErr := s.persistWorkerID(ctx, spec.OwnerUserID, spec.ID, reply.WorkerID); persistErr != nil {
-			return "", nil, fmt.Errorf("persist ssh host worker link %q: %w", reply.WorkerID, persistErr)
-		}
+	if err := s.finalizeRegistration(ctx, spec, reply.WorkerID, false, nil); err != nil {
+		return "", nil, err
 	}
-	if opts.WaitOnline && s.callbacks != nil && reply.WorkerID != "" {
-		s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_CONNECTING_CHANNEL, "Waiting for Worker channel", -1, nil)
-		if err := s.callbacks.WaitWorkerOnline(ctx, reply.WorkerID); err != nil {
-			return "", nil, err
-		}
+	if err := s.waitWorkerOnline(ctx, spec, gen, opts, reply.WorkerID); err != nil {
+		return "", nil, err
 	}
 	return reply.WorkerID, nil, nil
 }
@@ -1306,40 +1134,47 @@ func (s *Supervisor) startBridgeOnProcess(
 	// timeout using s.clock so a stalled pre-exec OpenSSH process cannot hang
 	// SkipPreamble.
 	var (
-		abortMu       sync.Mutex
-		preambleDone  bool
-		escalateTimer *quartz.Timer
-		abortDeadline time.Time
+		escalateMu      sync.Mutex
+		escalateStopped bool
+		escalateStarted bool
+		escalateTimer   *quartz.Timer
+		escalateDone    chan struct{}
+		abortDeadline   time.Time
 	)
-	stopAbort := context.AfterFunc(ctx, func() {
-		abortMu.Lock()
-		if preambleDone {
-			abortMu.Unlock()
-			return
-		}
+	detachAbort := attachDetachableCancel(ctx, func() {
 		if !env.Ephemeral {
-			abortMu.Unlock()
 			_ = proc.Close()
 			return
 		}
 		_ = proc.Stdin.Close()
 		timeout := s.closeTimeoutFor(true)
 		abortDeadline = s.clock.Now().Add(timeout)
+		doneCh := make(chan struct{})
+		escalateDone = doneCh
 		escalateTimer = s.clock.AfterFunc(timeout, func() {
+			escalateMu.Lock()
+			if escalateStopped {
+				escalateMu.Unlock()
+				return
+			}
+			escalateStarted = true
+			escalateMu.Unlock()
+			defer close(doneCh)
 			_ = proc.Close()
 		}, bridgePreambleAbortTimerTag)
-		abortMu.Unlock()
 	})
 	cancelAbort := func() time.Time {
-		stopAbort()
-		abortMu.Lock()
-		preambleDone = true
-		if escalateTimer != nil {
-			escalateTimer.Stop()
+		detachAbort()
+		if escalateTimer != nil && !escalateTimer.Stop() {
+			escalateMu.Lock()
+			escalateStopped = true
+			waitForEscalate := escalateStarted
+			escalateMu.Unlock()
+			if waitForEscalate {
+				<-escalateDone
+			}
 		}
-		dl := abortDeadline
-		abortMu.Unlock()
-		return dl
+		return abortDeadline
 	}
 
 	if _, writeErr := proc.Stdin.Write(envLine); writeErr != nil {
@@ -1360,7 +1195,7 @@ func (s *Supervisor) startBridgeOnProcess(
 		_ = proc.gracefulCloseWithClock(closeTimeout, s.clock)
 		s.releaseUsedKeys(usedKeyIDs)
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, classifyContextError(proc.Stderr(), ctx.Err())
 		}
 		classified := ClassifyStderr(proc.Stderr(), fmt.Errorf("read ssh bridge preamble: %w", preambleErr))
 		if classified.Code == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN || classified.Code == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED {
@@ -1413,16 +1248,15 @@ func (s *Supervisor) startBridgeOnProcess(
 	}()
 
 	return &liveBridge{
-		proc:          proc,
-		sess:          sess,
-		proxy:         proxy,
-		proxyDone:     proxyDone,
-		controlCh:     controlCh,
-		ephemeral:     env.Ephemeral,
-		inBandControl: meta.InBandControl,
-		usedKeyIDs:    append([]string(nil), usedKeyIDs...),
-		onClose:       s.releaseUsedKeys,
-		clock:         s.clock,
+		proc:       proc,
+		sess:       sess,
+		proxy:      proxy,
+		proxyDone:  proxyDone,
+		controlCh:  controlCh,
+		ephemeral:  env.Ephemeral,
+		usedKeyIDs: append([]string(nil), usedKeyIDs...),
+		onClose:    s.releaseUsedKeys,
+		clock:      s.clock,
 	}, nil
 }
 
@@ -1474,41 +1308,9 @@ func awaitBridgeControlEvent(ctx context.Context, live *liveBridge, wantEvent Br
 				}
 			}
 		case <-ctx.Done():
-			return BridgeControlEvent{}, ctx.Err()
+			return BridgeControlEvent{}, classifyContextError(live.proc.Stderr(), ctx.Err())
 		}
 	}
-}
-
-func (s *Supervisor) runDirectBridge(
-	ctx context.Context,
-	cfg *leapmuxv1.SshHostConfig,
-	remoteBin string,
-	env BootstrapEnvelope,
-) (BridgeSingleShotReply, error) {
-	envBytes, err := json.Marshal(env)
-	if err != nil {
-		return BridgeSingleShotReply{}, fmt.Errorf("marshal bootstrap envelope: %w", err)
-	}
-	execCfg, cleanupExec := s.prepareSilentAgentExec(ctx, cfg)
-	defer cleanupExec()
-	stdout, stderr, err := s.runner.ExecWithConfig(ctx, cfg, s.remoteCmdBuilder(remoteBin), bytes.NewReader(append(envBytes, '\n')), execCfg)
-	if reply, ok := parseSingleShotReply(stdout); ok {
-		return reply, nil
-	}
-	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			return BridgeSingleShotReply{}, err
-		}
-		var se *SshError
-		if errors.As(err, &se) {
-			if se.Code == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN || se.Code == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED {
-				return BridgeSingleShotReply{}, enrichHostKeyError(ctx, s.runner, cfg, se)
-			}
-			return BridgeSingleShotReply{}, se
-		}
-		return BridgeSingleShotReply{}, ClassifyStderr(string(stderr), err)
-	}
-	return BridgeSingleShotReply{}, fmt.Errorf("unexpected response from remote _ssh-bridge: %q", strings.TrimSpace(string(stdout)))
 }
 
 func parseSingleShotReply(stdout []byte) (BridgeSingleShotReply, bool) {

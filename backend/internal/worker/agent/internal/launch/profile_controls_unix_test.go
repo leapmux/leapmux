@@ -18,35 +18,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBashInvocationSourcesExactArgumentsAfterProfile(t *testing.T) {
-	shell := useBashProfile(t, "function . { printf 'profile dot\\n'; }\nfunction set { printf 'profile set\\n'; }\n")
-	parent := filepath.Join(t.TempDir(), "directory with 'quotes'")
-	require.NoError(t, os.Mkdir(parent, 0o700))
-	t.Setenv("TMPDIR", parent)
-
-	const source = `printf '%s\n' "$SHELLOPTS" 'two\\slashes\'`
-	prepared := &PreparedLaunch{}
-	entry, err := prepared.writeBashInvocation(source)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, prepared.Close()) })
-	path, found := bashInvocationPath(t, entry)
-	require.True(t, found)
-	require.FileExists(t, path)
-	assert.NotContains(t, entry, source)
-	assert.True(t, strings.HasSuffix(renderedWrapScript(t, &exec.Cmd{Args: []string{entry}}), source))
-
-	output, err := exec.CommandContext(testutil.DeadlineContext(t), shell, "-c", entry).CombinedOutput()
-	require.NoError(t, err, "%s", output)
-	lines := strings.Split(strings.TrimSuffix(string(output), "\n"), "\n")
-	require.Len(t, lines, 2, "%s", output)
-	assert.NotContains(t, strings.Split(lines[0], ":"), "posix")
-	assert.Equal(t, `two\\slashes\`, lines[1])
-
-	require.NoError(t, prepared.Close())
-	_, err = os.Stat(filepath.Dir(path))
-	require.ErrorIs(t, err, os.ErrNotExist)
-}
-
 func TestProfileCommandProtectsBashLaunchSetup(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "leapmux-control-fixture")
@@ -284,7 +255,7 @@ func TestWrapNushellCallsTheBuiltinsPastProfileCommands(t *testing.T) {
 				// environment holds a private pin variable, and the conditional
 				// argument.
 				report := `printf '%s|%s|' "${LEAPMUX_TEST_STRIP-unset}" "${LEAPMUX_TEST_PIN-unset}"; ` +
-					`case "$(env)" in *` + environmentPinPrefix + `*) printf leaked;; *) printf clean;; esac; ` +
+					`case "$(env)" in *__LEAPMUX_PIN_*) printf leaked;; *) printf clean;; esac; ` +
 					`printf '|%s\n' "$1"`
 				cmd, delimiter, meta := wrapTestCommand(t, testutil.DeadlineContext(t), WrapSpec{
 					Shell: shell, LoginShell: true, Launch: launch.spec,
@@ -415,7 +386,7 @@ func TestProfileCandidateNushellPassesRequiredPositionAndRest(t *testing.T) {
 	t.Setenv(profilePeerEnv, "1")
 	file := filepath.Join(dir, "nushell", "config.nu")
 	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o700))
-	peer := "^" + nuQuote(profileCommandExecutable(t)) + " '-test.run=^TestProfileCommandPeer$' '--'"
+	peer := "^" + shellquote.Nushell.Quote(profileCommandExecutable(t)) + " '-test.run=^TestProfileCommandPeer$' '--'"
 	profile := "def leapmux-nu-rest [verb: string, ...tail: string] { " + peer + " $verb ...$tail }\n" +
 		"def leapmux-nu-fixed [verb: string] { " + peer + " $verb }\n" +
 		"$env.LEAPMUX_PRIVATE_HOLD = 'set by the profile'\n"

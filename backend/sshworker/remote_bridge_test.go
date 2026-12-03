@@ -1404,7 +1404,7 @@ func TestRunRemoteBridgeInBandRetryRegisterBridgeAndDirect(t *testing.T) {
 		require.NoError(t, err)
 		var meta BridgeStartupMeta
 		require.NoError(t, json.Unmarshal(metaBytes, &meta))
-		assert.True(t, meta.InBandControl)
+		assert.Equal(t, int(mux.ProtocolVersion), meta.Protocol)
 
 		eventsCh := make(chan BridgeControlEvent, 16)
 		clientMux := mux.New(restR, inW, mux.Config{

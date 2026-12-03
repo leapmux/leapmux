@@ -150,9 +150,11 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
       || state === SshHostState.RECONNECTING
   }
 
+  const canInteractiveSignIn = () => Boolean(getCapabilities().sshInteractiveAuth && props.isLocalGateway)
+
   const sshConnectLabel = () => {
     const ssh = props.sshHost?.host
-    if (ssh && isSshAuthRequired(ssh))
+    if (ssh && isSshAuthRequired(ssh) && canInteractiveSignIn())
       return 'Sign in via SSH'
     return ssh?.status?.state === SshHostState.ERROR
       ? 'Reconnect SSH'
@@ -204,7 +206,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
             >
               Edit SSH host...
             </button>
-            <Show when={getCapabilities().sshInteractiveAuth && props.isLocalGateway && props.sshActions?.onForgetPassword}>
+            <Show when={canInteractiveSignIn() && props.sshActions?.onForgetPassword}>
               <button
                 role="menuitem"
                 data-testid="worker-menu-forget-ssh-password"

@@ -307,6 +307,26 @@ type TunnelManager struct {
 	// transition) so the webview re-reads the tunnel list. Set by NewApp
 	// before any tunnel exists; nil in a bare manager (tests).
 	onChanged func()
+	// onBeforeResetComplete runs outside mu on each non-replay epoch rotation
+	// BEFORE retiringEpochs/latestReset are cleared and done is closed.
+	onBeforeResetComplete func()
+}
+
+// SetOnBeforeResetComplete installs a hook invoked outside m.mu on each
+// non-replay epoch rotation before waiting admissions and replays unblock.
+func (m *TunnelManager) SetOnBeforeResetComplete(fn func()) {
+	m.mu.Lock()
+	m.onBeforeResetComplete = fn
+	m.mu.Unlock()
+}
+
+func (m *TunnelManager) invokeBeforeResetComplete() {
+	m.mu.Lock()
+	fn := m.onBeforeResetComplete
+	m.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 // NewTunnelManager creates a new TunnelManager.
@@ -590,6 +610,11 @@ func (m *TunnelManager) resetTunnelEpoch(expectedEpoch *string, rotate func() *c
 	if predecessor != nil {
 		<-predecessor
 	}
+
+	// Run the pre-completion hook (such as locking SSH credentials) outside
+	// m.mu BEFORE clearing retiringEpochs/latestReset and closing done so
+	// replayed resets and waiting CreateTunnel admissions cannot unblock early.
+	m.invokeBeforeResetComplete()
 
 	m.mu.Lock()
 	delete(m.retiringEpochs, epoch)

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -313,4 +314,279 @@ func TestHostAgentProxyIsolationRSASHA2ReadOnlyAndPerConnUpstream(t *testing.T) 
 	sigLocalStillOK, err := client1.Sign(localEd.PublicKey, []byte("still-local"))
 	require.NoError(t, err)
 	require.NoError(t, localEd.PublicKey.Verify([]byte("still-local"), sigLocalStillOK))
+}
+
+func TestHostAgentProxyCloseWhileClientOpenAndUpstreamStalled(t *testing.T) {
+	t.Parallel()
+
+	t.Run("active client connection held open", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		vault := NewCredentialVault(VaultOptions{})
+		_, edPriv, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		localEd, err := vault.StoreKey("key-open", "/home/alice/.ssh/id_ed25519", edPriv)
+		require.NoError(t, err)
+
+		proxy, err := NewHostAgentProxy(HostAgentProxyOptions{
+			InitialKeys: []*UnlockedKey{localEd},
+		})
+		require.NoError(t, err)
+
+		conn, err := dialUpstreamAgent(ctx, proxy.SocketPath())
+		require.NoError(t, err)
+		defer func() { _ = conn.Close() }()
+
+		// Complete one List RPC so we know the proxy accepted and is actively serving conn.
+		keys, err := agent.NewClient(conn).List()
+		require.NoError(t, err)
+		require.Len(t, keys, 1)
+
+		// Keep conn open and close the proxy: Close must close active conns and return promptly.
+		closeDone := make(chan error, 1)
+		go func() {
+			closeDone <- proxy.Close()
+		}()
+		select {
+		case closeErr := <-closeDone:
+			require.NoError(t, closeErr)
+		case <-ctx.Done():
+			t.Fatal("HostAgentProxy.Close deadlocked while a client connection stayed open")
+		}
+	})
+
+	t.Run("stalled upstream dial cancels immediately on Close", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		dialStarted := make(chan struct{}, 1)
+		dialCanceled := make(chan struct{}, 1)
+		releaseDial := make(chan struct{})
+		defer close(releaseDial)
+
+		proxy, err := NewHostAgentProxy(HostAgentProxyOptions{
+			UpstreamSocket: "stalled-upstream",
+			DialUpstream: func(dialCtx context.Context, _ string) (net.Conn, error) {
+				select {
+				case dialStarted <- struct{}{}:
+				default:
+				}
+				select {
+				case <-dialCtx.Done():
+					select {
+					case dialCanceled <- struct{}{}:
+					default:
+					}
+					return nil, dialCtx.Err()
+				case <-releaseDial:
+					return nil, net.ErrClosed
+				}
+			},
+		})
+		require.NoError(t, err)
+
+		conn, err := dialUpstreamAgent(ctx, proxy.SocketPath())
+		require.NoError(t, err)
+		defer func() { _ = conn.Close() }()
+
+		go func() {
+			_, _ = agent.NewClient(conn).List()
+		}()
+
+		select {
+		case <-dialStarted:
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for upstream dial to start")
+		}
+
+		closeDone := make(chan error, 1)
+		go func() {
+			closeDone <- proxy.Close()
+		}()
+
+		select {
+		case <-dialCanceled:
+		case <-ctx.Done():
+			t.Fatal("HostAgentProxy.Close did not cancel stalled upstream dial context")
+		}
+		select {
+		case closeErr := <-closeDone:
+			require.NoError(t, closeErr)
+		case <-ctx.Done():
+			t.Fatal("HostAgentProxy.Close deadlocked on stalled upstream dial")
+		}
+	})
+}
+
+func TestHostAgentProxyLocalSignSkipsUpstreamAndNegativeCachesFailedDial(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	vault := NewCredentialVault(VaultOptions{})
+	_, edPriv, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	localEd, err := vault.StoreKey("key-local-only", "/home/alice/.ssh/id_ed25519", edPriv)
+	require.NoError(t, err)
+
+	var upstreamDials atomic.Int32
+	proxy, err := NewHostAgentProxy(HostAgentProxyOptions{
+		InitialKeys:    []*UnlockedKey{localEd},
+		UpstreamSocket: "dead-upstream",
+		DialUpstream: func(_ context.Context, _ string) (net.Conn, error) {
+			upstreamDials.Add(1)
+			return nil, net.ErrClosed
+		},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = proxy.Close() })
+
+	conn, err := dialUpstreamAgent(ctx, proxy.SocketPath())
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	client := agent.NewClient(conn)
+
+	// Local signing must succeed without dialing upstream.
+	sig, err := client.SignWithFlags(localEd.PublicKey, []byte("challenge"), 0)
+	require.NoError(t, err)
+	require.NoError(t, localEd.PublicKey.Verify([]byte("challenge"), sig))
+	assert.Zero(t, upstreamDials.Load(), "signing a local key must not dial upstream")
+
+	// Calling List twice on the same connection after an upstream dial failure
+	// must negative-cache the failure and dial upstream only once.
+	keys1, err := client.List()
+	require.NoError(t, err)
+	require.Len(t, keys1, 1)
+	keys2, err := client.List()
+	require.NoError(t, err)
+	require.Len(t, keys2, 1)
+	assert.Equal(t, int32(1), upstreamDials.Load(), "failed upstream dial must be negative-cached per connection")
+}
+
+func TestUpstreamAgentResolverSingleflightAndInvalidateDuringProbe(t *testing.T) {
+	t.Parallel()
+
+	t.Run("concurrent Resolve calls coalesce into a single login-shell probe", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		var probeCalls atomic.Int32
+		probeStarted := make(chan struct{}, 1)
+		releaseProbe := make(chan struct{})
+		var releaseOnce sync.Once
+		doRelease := func() { releaseOnce.Do(func() { close(releaseProbe) }) }
+		defer doRelease()
+
+		resolver := &UpstreamAgentResolver{
+			probeLoginShell: func(probeCtx context.Context) (string, bool) {
+				probeCalls.Add(1)
+				select {
+				case probeStarted <- struct{}{}:
+				default:
+				}
+				select {
+				case <-releaseProbe:
+					return "/tmp/coalesced.sock", true
+				case <-probeCtx.Done():
+					return "", false
+				}
+			},
+			getenv:      func(string) string { return "" },
+			userHomeDir: func() (string, error) { return "/Users/alice", nil },
+		}
+
+		const workers = 5
+		results := make([]UpstreamAgentResult, workers)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for i := range workers {
+			go func(idx int) {
+				defer wg.Done()
+				results[idx] = resolver.Resolve(ctx, "")
+			}(i)
+		}
+
+		select {
+		case <-probeStarted:
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for login-shell probe to start")
+		}
+		extraDone := make(chan UpstreamAgentResult, 1)
+		go func() {
+			extraDone <- resolver.Resolve(ctx, "")
+		}()
+
+		doRelease()
+
+		wg.Wait()
+		extraRes := <-extraDone
+
+		assert.Equal(t, int32(1), probeCalls.Load(), "concurrent Resolve calls must share a single login-shell probe")
+		for i, res := range results {
+			assert.Equal(t, "/tmp/coalesced.sock", res.SocketPath, "caller %d", i)
+		}
+		assert.Equal(t, "/tmp/coalesced.sock", extraRes.SocketPath)
+	})
+
+	t.Run("InvalidateCache during an in-flight probe discards stale result", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		var probeCalls atomic.Int32
+		firstStarted := make(chan struct{}, 1)
+		releaseFirst := make(chan struct{})
+		var releaseOnce sync.Once
+		doRelease := func() { releaseOnce.Do(func() { close(releaseFirst) }) }
+		defer doRelease()
+
+		resolver := &UpstreamAgentResolver{
+			probeLoginShell: func(probeCtx context.Context) (string, bool) {
+				n := probeCalls.Add(1)
+				if n == 1 {
+					select {
+					case firstStarted <- struct{}{}:
+					default:
+					}
+					select {
+					case <-releaseFirst:
+						return "/tmp/stale-agent.sock", true
+					case <-probeCtx.Done():
+						return "", false
+					}
+				}
+				return "/tmp/fresh-agent.sock", true
+			},
+			getenv:      func(string) string { return "" },
+			userHomeDir: func() (string, error) { return "/Users/alice", nil },
+		}
+
+		firstDone := make(chan UpstreamAgentResult, 1)
+		go func() {
+			firstDone <- resolver.Resolve(ctx, "")
+		}()
+
+		select {
+		case <-firstStarted:
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for first probe to start")
+		}
+
+		// Invalidate while the first probe is still blocked in flight.
+		resolver.InvalidateCache()
+
+		// Release the first probe; its stale result must NOT populate the cache.
+		doRelease()
+		<-firstDone
+
+		// Next Resolve must run a fresh probe and return the fresh socket.
+		fresh := resolver.Resolve(ctx, "")
+		assert.Equal(t, "/tmp/fresh-agent.sock", fresh.SocketPath, "stale in-flight probe must not repopulate cache after InvalidateCache")
+		assert.Equal(t, int32(2), probeCalls.Load())
+	})
 }

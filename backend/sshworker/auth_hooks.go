@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
@@ -12,9 +13,9 @@ import (
 type SignInAction string
 
 const (
-	SignInActionConnect   SignInAction = "connect"
-	SignInActionTest      SignInAction = "test"
-	SignInActionAdoptTest SignInAction = "adopt_test"
+	SignInActionConnect   SignInAction = contracts.SshSignInActionConnect
+	SignInActionTest      SignInAction = contracts.SshSignInActionTest
+	SignInActionAdoptTest SignInAction = contracts.SshSignInActionAdoptTest
 )
 
 // ClaimedGrant represents an atomically consumed single-use Desktop sign-in
@@ -30,7 +31,7 @@ type ClaimedGrant struct {
 
 // AttemptExecConfig overrides OpenSSH invocation flags and environment for one
 // SSH process (granted interactive attempt, silent unattended vault/keyring
-// reuse, or silent agent-only Stop/Direct helper).
+// reuse, or silent agent-only StopRemoteWorker helper).
 type AttemptExecConfig struct {
 	// Interactive omits `-o BatchMode=yes` and allows SSH_ASKPASS_REQUIRE=force.
 	Interactive bool
@@ -69,7 +70,7 @@ type PrepareAttemptRequest struct {
 	AllowSilentVaultReuse bool
 	// SilentAgentOnly attaches already-unlocked vault signers and resolved
 	// upstream SSH_AUTH_SOCK under BatchMode=yes with zero askpass server (used
-	// for StopRemoteWorker, locateRemoteBinaryForStop, and runDirectBridge).
+	// for StopRemoteWorker).
 	SilentAgentOnly bool
 }
 
@@ -111,8 +112,12 @@ type InteractiveAuthBroker interface {
 	HasValidGrant(grantID, gatewayWorkerID, hostID string, cfg *leapmuxv1.SshHostConfig, allowedActions []SignInAction) bool
 	ConsumeGrant(grantID, gatewayWorkerID, hostID string, cfg *leapmuxv1.SshHostConfig, allowedActions []SignInAction) (*ClaimedGrant, bool)
 	PrepareAttempt(ctx context.Context, req PrepareAttemptRequest) (*AttemptHandle, error)
+	// ResolveVerifiedHopFingerprints computes the verified known_hosts
+	// fingerprint digest for cfg without starting askpass or agent-proxy IPC
+	// listeners (used before ParkedTestStore.Adopt on ADOPT_TEST).
+	ResolveVerifiedHopFingerprints(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostConfig) string
 	AcquireBridgeUse(keyIDs ...string)
 	ReleaseBridgeUse(keyIDs ...string)
-	RegisterParkedTestCanceller(cancelByGrant func(grantID string) bool, closeAll func())
+	RegisterParkedTestCanceller(cancelByGrant func(grantID string) bool, closeAll func()) func()
 	ForgetHostCredentials(ctx context.Context, hostRowID string) error
 }

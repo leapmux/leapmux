@@ -176,6 +176,7 @@ describe('sshHosts gateway-Worker API', () => {
       connectNow: false,
       trustHostKey: true,
       expectedHostKeyFingerprint: 'SHA256:ignored-when-not-connecting',
+      isLocalGateway: false,
     })
     expect(created.id).toBe('h1')
     expect(mocks.createRegistrationKey).not.toHaveBeenCalled()
@@ -190,8 +191,10 @@ describe('sshHosts gateway-Worker API', () => {
       gatewayWorkerId: 'gw-1',
       id: 'h1',
       config: { target: 'gpu-box', displayName: 'Renamed' },
+      isLocalGateway: false,
     })
-    expect(mocks.workerUpdate).toHaveBeenCalledWith('gw-1', expect.objectContaining({ id: 'h1' }))
+    expect(mocks.workerUpdate).toHaveBeenCalledWith('gw-1', expect.objectContaining({ id: 'h1', connectNow: false }))
+    expect(mocks.workerUpdate.mock.calls[0]?.[1]).not.toHaveProperty('options')
 
     await disconnectSshHost({ gatewayWorkerId: 'gw-1', id: 'h1', stopRemoteWorker: false })
     expect(mocks.workerDisconnect).toHaveBeenCalledWith('gw-1', { id: 'h1', stopRemoteWorker: false }, undefined)
@@ -208,6 +211,7 @@ describe('sshHosts gateway-Worker API', () => {
       config: { target: 'gpu-box' },
       trustHostKey: true,
       expectedHostKeyFingerprint: 'SHA256:abc',
+      isLocalGateway: false,
     })
     expect(testRes.result.reachable).toBe(true)
     expect(testRes.desktopAuthGrantId).toBeUndefined()
@@ -232,6 +236,7 @@ describe('sshHosts gateway-Worker API', () => {
       connectNow: true,
       trustHostKey: true,
       expectedHostKeyFingerprint: 'SHA256:create-fp',
+      isLocalGateway: false,
     })).rejects.toThrow('ssh target already exists')
     expect(mocks.workerCreate).toHaveBeenCalledWith(
       'gw-1',
@@ -254,6 +259,7 @@ describe('sshHosts gateway-Worker API', () => {
       gatewayWorkerId: 'gw-1',
       config: { target: 'gpu-box' },
       connectNow: true,
+      isLocalGateway: false,
     })
     await vi.waitFor(() => expect(mocks.workerCreate).toHaveBeenCalledTimes(2))
     sshKeyLifecycle.clearGateway('gw-1')
@@ -277,6 +283,7 @@ describe('sshHosts gateway-Worker API', () => {
       gatewayWorkerId: 'gw-1',
       id: 'h1',
       knownHubWorkerIds: new Set(['wrk-other']),
+      isLocalGateway: false,
     })
 
     expect(mocks.createRegistrationKey).toHaveBeenCalledTimes(1)
@@ -306,6 +313,7 @@ describe('sshHosts gateway-Worker API', () => {
       id: 'h1',
       knownHubWorkerIds: new Set(['wrk-1']),
       resetStaleRegistration: true,
+      isLocalGateway: false,
     })
 
     expect(mocks.createRegistrationKey).toHaveBeenCalledTimes(1)
@@ -325,11 +333,11 @@ describe('sshHosts gateway-Worker API', () => {
     const connectDeferred = deferred<{ host: SshHost }>()
     mocks.workerConnect.mockReturnValueOnce(connectDeferred.promise)
 
-    const p1 = connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h1' })
+    const p1 = connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h1', isLocalGateway: false })
     await vi.waitFor(() => expect(mocks.workerConnect).toHaveBeenCalledTimes(1))
 
     // Second non-superseding call during dispatching awaits the same dispatchPromise.
-    const p2 = connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h1' })
+    const p2 = connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h1', isLocalGateway: false })
     expect(mocks.workerConnect).toHaveBeenCalledTimes(1)
 
     const connectingHost = makeHost('h1', { state: SshHostState.CONNECTING, generation: 2n })
@@ -339,7 +347,7 @@ describe('sshHosts gateway-Worker API', () => {
     expect(r2).toBe(connectingHost)
 
     // Third non-superseding call while connecting returns active host without issuing a second RPC.
-    const r3 = await connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h1' })
+    const r3 = await connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h1', isLocalGateway: false })
     expect(r3.id).toBe('h1')
     expect(mocks.workerConnect).toHaveBeenCalledTimes(1)
   })
@@ -348,7 +356,7 @@ describe('sshHosts gateway-Worker API', () => {
     mocks.workerConnect.mockResolvedValueOnce({
       host: makeHost('h1', { state: SshHostState.CONNECTING, generation: 1n }),
     })
-    await connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h1' })
+    await connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h1', isLocalGateway: false })
     const firstAttemptId = sshKeyLifecycle.activeAttemptOf('gw-1', 'h1')?.attemptId
 
     mocks.workerConnect.mockRejectedValueOnce(new Error('trust check failed'))
@@ -358,6 +366,7 @@ describe('sshHosts gateway-Worker API', () => {
       trustHostKey: true,
       expectedHostKeyFingerprint: 'SHA256:bad',
       forceMintKey: true,
+      isLocalGateway: false,
     })).rejects.toThrow('trust check failed')
 
     expect(sshKeyLifecycle.activeAttemptOf('gw-1', 'h1')?.attemptId).toBe(firstAttemptId)
@@ -373,7 +382,7 @@ describe('sshHosts gateway-Worker API', () => {
     const connectDeferred = deferred<{ host: SshHost }>()
     mocks.workerConnect.mockReturnValueOnce(connectDeferred.promise)
 
-    const pending = connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h1' })
+    const pending = connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h1', isLocalGateway: false })
     await vi.waitFor(() => expect(mocks.workerConnect).toHaveBeenCalledTimes(1))
 
     // Fast WatchWorkerPrivateEvents push arrives with generation=2n CONNECTED before unary returns.
@@ -440,6 +449,7 @@ describe('sshHosts gateway-Worker API', () => {
       gatewayWorkerId: 'gw-1',
       id: 'h-race',
       knownHubWorkerIds: new Set(['wrk-existing']),
+      isLocalGateway: false,
     })
     mocks.workerConnect.mockClear()
 
@@ -476,6 +486,7 @@ describe('sshHosts gateway-Worker API', () => {
       gatewayWorkerId: 'gw-1',
       id: 'h-upd',
       config: { target: 'gpu-1' },
+      isLocalGateway: false,
     })
     await vi.waitFor(() => expect(mocks.workerUpdate).toHaveBeenCalledTimes(1))
 
@@ -514,8 +525,8 @@ describe('sshHosts gateway-Worker API', () => {
     const connectDeferred = deferred<{ host: SshHost }>()
     mocks.workerConnect.mockReturnValueOnce(connectDeferred.promise)
 
-    const p1 = connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h-concurrent' })
-    const p2 = connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h-concurrent' })
+    const p1 = connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h-concurrent', isLocalGateway: false })
+    const p2 = connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h-concurrent', isLocalGateway: false })
 
     await vi.waitFor(() => expect(mocks.createRegistrationKey).toHaveBeenCalledTimes(1))
     expect(mocks.createRegistrationKey).toHaveBeenCalledTimes(1)
@@ -545,7 +556,7 @@ describe('sshHosts gateway-Worker API', () => {
     mocks.workerConnect.mockReturnValueOnce(connectDeferred.promise)
     mocks.workerDelete.mockResolvedValue({})
 
-    const pendingConnect = connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h-del' })
+    const pendingConnect = connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h-del', isLocalGateway: false })
     await vi.waitFor(() => expect(mocks.workerConnect).toHaveBeenCalledTimes(1))
 
     await deleteSshHost({ gatewayWorkerId: 'gw-1', id: 'h-del', deregisterWorker: false })
@@ -568,6 +579,7 @@ describe('sshHosts gateway-Worker API', () => {
       gatewayWorkerId: 'gw-1',
       id: 'h-del-upd',
       config: { target: 'gpu-updated' },
+      isLocalGateway: false,
     })
     await vi.waitFor(() => expect(mocks.workerUpdate).toHaveBeenCalledTimes(1))
 
@@ -610,13 +622,14 @@ describe('sshHosts gateway-Worker API', () => {
       host: makeHost('h-sup-mint', { state: SshHostState.CONNECTING, generation: 2n }),
     })
 
-    const first = connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h-sup-mint' })
+    const first = connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h-sup-mint', isLocalGateway: false })
     const second = connectSshHost({
       gatewayWorkerId: 'gw-1',
       id: 'h-sup-mint',
       trustHostKey: true,
       expectedHostKeyFingerprint: 'SHA256:trusted',
       forceMintKey: true,
+      isLocalGateway: false,
     })
 
     // Superseding connect mints and dispatches first.
@@ -780,23 +793,8 @@ describe('sshHosts gateway-Worker API', () => {
     }
   })
 
-  it('handles updateSshHost(skipReconnect) lifecycle reset vs active connecting edit and bypasses coalescing for linkedTestGrantId', async () => {
-    const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue({
-      mode: 'tauri-desktop-solo',
-      tunnels: true,
-      localWorker: false,
-      appControl: true,
-      windowControl: true,
-      systemPermissions: true,
-      localSolo: true,
-      sshInteractiveAuth: true,
-    })
-    const beginSpy = vi.spyOn(platformBridgeModule.platformBridge, 'beginSshSignIn').mockResolvedValue({
-      grantId: 'grant-adopt',
-      expiresAtMs: Date.now() + 30_000,
-    })
-    const cancelSpy = vi.spyOn(platformBridgeModule.platformBridge, 'cancelSshSignIn').mockResolvedValue(undefined)
-
+  it('preserves active lifecycle on non-connection updateSshHost and adopts parked Test atomically on connectNow', async () => {
+    const bridge = mockDesktopSshAuthBridge()
     try {
       // Seed an active connecting attempt with a live registration key.
       const connecting = makeHost('h-edit', { state: SshHostState.CONNECTING, generation: 1n })
@@ -807,7 +805,7 @@ describe('sshHosts gateway-Worker API', () => {
       })
       handle.commit(connecting)
 
-      // Non-connection edit returns CONNECTING (generation: 1n) -> must NOT cancel lifecycle or revoke live-reg-key.
+      // Non-connection edit with connectNow: false returns CONNECTING (generation: 1n) -> keeps lifecycle and live-reg-key.
       mocks.workerUpdate.mockResolvedValueOnce({
         host: makeHost('h-edit', { state: SshHostState.CONNECTING, generation: 1n }),
       })
@@ -815,69 +813,184 @@ describe('sshHosts gateway-Worker API', () => {
         gatewayWorkerId: 'gw-local',
         id: 'h-edit',
         config: { target: 'gpu-box', displayName: 'Renamed', nonInteractiveOnly: true },
-        skipReconnect: true,
+        connectNow: false,
+        isLocalGateway: true,
       })
       expect(mocks.workerUpdate).toHaveBeenLastCalledWith(
         'gw-local',
         expect.objectContaining({
           id: 'h-edit',
-          skipReconnect: true,
+          connectNow: false,
           config: expect.objectContaining({ nonInteractiveOnly: true }),
         }),
       )
+      expect(mocks.workerUpdate.mock.calls[0]?.[1]).not.toHaveProperty('options')
       expect(mocks.revokeRegistrationKey).not.toHaveBeenCalled()
       expect(sshKeyLifecycle.activeAttemptOf('gw-local', 'h-edit')).toBeDefined()
 
-      // Connection-field edit returns DISCONNECTED (generation: 0n) -> cancels lifecycle and still upserts host.
-      const resetHost = makeHost('h-edit', { state: SshHostState.DISCONNECTED, generation: 0n })
-      mocks.workerUpdate.mockResolvedValueOnce({ host: resetHost })
-      await updateSshHost({
+      // Atomic connectNow edit with linkedTestGrantId mints a fresh key + ADOPT_TEST grant,
+      // passes both in UpdateSshHostRequest.options, commits the new generation, and revokes the replaced key.
+      const reconnecting = makeHost('h-edit', {
+        target: 'gpu-box-2',
+        user: 'alice',
+        port: 2222,
+        state: SshHostState.CONNECTING,
+        generation: 2n,
+      })
+      mocks.workerUpdate.mockResolvedValueOnce({ host: reconnecting })
+      const updated = await updateSshHost({
         gatewayWorkerId: 'gw-local',
         id: 'h-edit',
-        config: { target: 'gpu-box-2' },
-        skipReconnect: true,
-      })
-      expect(sshKeyLifecycle.activeAttemptOf('gw-local', 'h-edit')).toBeUndefined()
-      expect(sshHostsStore.hostById('gw-local', 'h-edit')?.status?.state).toBe(SshHostState.DISCONNECTED)
-
-      // After the generation reset, follow-up connectSshHost with linkedTestGrantId dispatches a fresh ADOPT_TEST RPC.
-      mocks.workerConnect.mockResolvedValueOnce({
-        host: makeHost('h-edit', { state: SshHostState.CONNECTING, generation: 1n }),
-      })
-      await connectSshHost({
-        gatewayWorkerId: 'gw-local',
-        id: 'h-edit',
-        host: resetHost,
+        config: { target: 'gpu-box-2', user: 'alice', port: 2222 },
+        connectNow: true,
         isLocalGateway: true,
         linkedTestGrantId: 'grant-test-1',
       })
-      expect(beginSpy).toHaveBeenCalledWith(expect.objectContaining({
+      expect(updated.status?.generation).toBe(2n)
+      expect(bridge.beginSpy).toHaveBeenCalledExactlyOnceWith({
         gatewayWorkerId: 'gw-local',
         hostId: 'h-edit',
+        target: 'gpu-box-2',
+        user: 'alice',
+        port: 2222,
         action: 'adopt_test',
         linkedTestGrantId: 'grant-test-1',
-      }))
-      expect(mocks.workerConnect).toHaveBeenCalledWith(
+      })
+      expect(mocks.workerUpdate).toHaveBeenLastCalledWith(
         'gw-local',
         expect.objectContaining({
           id: 'h-edit',
-          options: expect.objectContaining({ desktopAuthGrantId: 'grant-adopt' }),
+          connectNow: true,
+          options: expect.objectContaining({
+            waitBootstrapped: false,
+            registrationKey: 'reg-key-1',
+            desktopAuthGrantId: 'grant-1',
+          }),
         }),
         undefined,
       )
-      expect(cancelSpy).toHaveBeenCalledWith('grant-adopt', true)
+      expect(mocks.workerConnect).not.toHaveBeenCalled()
+      expect(mocks.revokeRegistrationKey).toHaveBeenCalledWith({ registrationKey: 'live-reg-key' })
+      expect(bridge.cancelSpy).toHaveBeenCalledExactlyOnceWith('grant-1', true)
+      expect(sshKeyLifecycle.activeAttemptOf('gw-local', 'h-edit')?.phase).toBe('connecting')
+      expect(sshHostsStore.hostById('gw-local', 'h-edit')?.config?.target).toBe('gpu-box-2')
     }
     finally {
-      capsSpy.mockRestore()
-      beginSpy.mockRestore()
-      cancelSpy.mockRestore()
+      bridge.restore()
+    }
+  })
+
+  it('auto-mints keys on atomic updateSshHost only when needed, passes trust timeout, and rolls back on failure', async () => {
+    const bridge = mockDesktopSshAuthBridge()
+    try {
+      const existing = makeHost('h-upd-conn', {
+        workerId: 'wrk-known',
+        target: 'prod.example',
+        state: SshHostState.DISCONNECTED,
+        generation: 2n,
+      })
+      sshHostsStore.setGatewayHosts('gw-local', [existing])
+
+      // 1. Display-name-only atomic updateSshHost with a known Hub worker skips minting a registration key.
+      mocks.workerUpdate.mockResolvedValueOnce({
+        host: makeHost('h-upd-conn', {
+          workerId: 'wrk-known',
+          target: 'prod.example',
+          state: SshHostState.CONNECTING,
+          generation: 3n,
+        }),
+      })
+      await updateSshHost({
+        gatewayWorkerId: 'gw-local',
+        id: 'h-upd-conn',
+        config: { target: 'prod.example', displayName: 'Renamed Only' },
+        connectNow: true,
+        knownHubWorkerIds: new Set(['wrk-known']),
+        isLocalGateway: true,
+      })
+      expect(mocks.createRegistrationKey).not.toHaveBeenCalled()
+      expect(mocks.workerUpdate).toHaveBeenLastCalledWith(
+        'gw-local',
+        expect.objectContaining({
+          id: 'h-upd-conn',
+          connectNow: true,
+          options: expect.objectContaining({
+            registrationKey: '',
+            desktopAuthGrantId: 'grant-1',
+          }),
+        }),
+        undefined,
+      )
+      expect(bridge.cancelSpy).toHaveBeenLastCalledWith('grant-1', false)
+      const activeBeforeFail = sshKeyLifecycle.activeAttemptOf('gw-local', 'h-upd-conn')?.attemptId
+
+      // 2. Connection-field atomic updateSshHost with trustHostKey auto-mints a key, sets 90s timeout,
+      // and on RPC rejection revokes the minted key, restores prior attempt, and cancels the ADOPT_TEST grant.
+      mocks.workerUpdate.mockRejectedValueOnce(new Error('duplicate target'))
+      await expect(updateSshHost({
+        gatewayWorkerId: 'gw-local',
+        id: 'h-upd-conn',
+        config: { target: 'new-prod.example', port: 2222 },
+        connectNow: true,
+        trustHostKey: true,
+        expectedHostKeyFingerprint: 'SHA256:upd-fp',
+        knownHubWorkerIds: new Set(['wrk-known']),
+        isLocalGateway: true,
+        linkedTestGrantId: 'grant-parked-upd',
+      })).rejects.toThrow('duplicate target')
+      expect(mocks.workerUpdate).toHaveBeenLastCalledWith(
+        'gw-local',
+        expect.objectContaining({
+          id: 'h-upd-conn',
+          connectNow: true,
+          options: expect.objectContaining({
+            trustHostKey: true,
+            expectedHostKeyFingerprint: 'SHA256:upd-fp',
+            registrationKey: 'reg-key-1',
+            desktopAuthGrantId: 'grant-2',
+          }),
+        }),
+        { timeoutMs: 90_000 },
+      )
+      expect(mocks.revokeRegistrationKey).toHaveBeenCalledExactlyOnceWith({ registrationKey: 'reg-key-1' })
+      expect(bridge.cancelSpy).toHaveBeenLastCalledWith('grant-2', true)
+      expect(sshKeyLifecycle.activeAttemptOf('gw-local', 'h-upd-conn')?.attemptId).toBe(activeBeforeFail)
+
+      // 3. Early failures before beginSshSignIn completes cancel linkedTestGrantId with closeParkedTest=true.
+      bridge.cancelSpy.mockClear()
+      mocks.createRegistrationKey.mockRejectedValueOnce(new Error('update key mint failed'))
+      await expect(updateSshHost({
+        gatewayWorkerId: 'gw-local',
+        id: 'h-upd-conn',
+        config: { target: 'another.example' },
+        connectNow: true,
+        isLocalGateway: true,
+        linkedTestGrantId: 'grant-parked-upd-key',
+      })).rejects.toThrow('update key mint failed')
+      expect(bridge.cancelSpy).toHaveBeenCalledExactlyOnceWith('grant-parked-upd-key', true)
+
+      bridge.cancelSpy.mockClear()
+      bridge.beginSpy.mockRejectedValueOnce(new Error('update adopt grant failed'))
+      await expect(updateSshHost({
+        gatewayWorkerId: 'gw-local',
+        id: 'h-upd-conn',
+        config: { target: 'another.example' },
+        connectNow: true,
+        isLocalGateway: true,
+        linkedTestGrantId: 'grant-parked-upd-begin',
+      })).rejects.toThrow('update adopt grant failed')
+      expect(bridge.cancelSpy).toHaveBeenCalledExactlyOnceWith('grant-parked-upd-begin', true)
+      expect(mocks.revokeRegistrationKey).toHaveBeenCalledWith({ registrationKey: 'reg-key-2' })
+    }
+    finally {
+      bridge.restore()
     }
   })
 
   it('cancels Desktop auth grants on testSshHost and createSshHost RPC failures without masking errors', async () => {
     const bridge = mockDesktopSshAuthBridge()
     try {
-      // 1. testSshHost RPC rejection cancels the TEST grant with closeParkedTest=false and never masks the error.
+      // 1. testSshHost RPC rejection cancels the TEST grant with closeParkedTest=true and never masks the error.
       mocks.workerTest.mockRejectedValueOnce(new Error('ssh test rpc failed'))
       bridge.cancelSpy.mockRejectedValueOnce(new Error('cancel failed'))
       await expect(testSshHost({
@@ -893,7 +1006,7 @@ describe('sshHosts gateway-Worker API', () => {
         user: 'alice',
         port: 2222,
       })
-      expect(bridge.cancelSpy).toHaveBeenLastCalledWith('grant-1', false)
+      expect(bridge.cancelSpy).toHaveBeenLastCalledWith('grant-1', true)
 
       // 2. createSshHost RPC rejection with linkedTestGrantId cancels ADOPT_TEST grant with closeParkedTest=true.
       mocks.workerCreate.mockRejectedValueOnce(new Error('adopt create rpc failed'))
@@ -1420,5 +1533,126 @@ describe('sshHosts gateway-Worker API', () => {
     finally {
       bridge.restore()
     }
+  })
+
+  it('cancels linkedTestGrantId with closeParkedTest=true when createSshHost or connectSshHost fails before minting an adopt grant', async () => {
+    const bridge = mockDesktopSshAuthBridge()
+    try {
+      // 1. createSshHost fails during beginSshSignIn before desktopAuthGrantId is minted.
+      bridge.beginSpy.mockRejectedValueOnce(new Error('sidecar grant failed'))
+      await expect(createSshHost({
+        gatewayWorkerId: 'gw-local',
+        config: { target: 'prod.example' },
+        connectNow: true,
+        isLocalGateway: true,
+        linkedTestGrantId: 'grant-parked-create-begin',
+      })).rejects.toThrow('sidecar grant failed')
+      expect(bridge.cancelSpy).toHaveBeenLastCalledWith('grant-parked-create-begin', true)
+
+      // 2. createSshHost fails during mintRegistrationKey before entering beginSshSignIn.
+      bridge.cancelSpy.mockClear()
+      mocks.createRegistrationKey.mockRejectedValueOnce(new Error('hub key mint failed'))
+      await expect(createSshHost({
+        gatewayWorkerId: 'gw-local',
+        config: { target: 'prod.example' },
+        connectNow: true,
+        isLocalGateway: true,
+        linkedTestGrantId: 'grant-parked-create-key',
+      })).rejects.toThrow('hub key mint failed')
+      expect(bridge.cancelSpy).toHaveBeenLastCalledWith('grant-parked-create-key', true)
+
+      // 3. connectSshHost fails during beginSshSignIn before desktopAuthGrantId is minted.
+      bridge.cancelSpy.mockClear()
+      sshHostsStore.setGatewayHosts('gw-local', [
+        makeHost('h-early-fail', { target: 'prod.example', state: SshHostState.DISCONNECTED, generation: 0n }),
+      ])
+      bridge.beginSpy.mockRejectedValueOnce(new Error('adopt grant rejected'))
+      await expect(connectSshHost({
+        gatewayWorkerId: 'gw-local',
+        id: 'h-early-fail',
+        isLocalGateway: true,
+        linkedTestGrantId: 'grant-parked-connect-begin',
+      })).rejects.toThrow('adopt grant rejected')
+      expect(bridge.cancelSpy).toHaveBeenLastCalledWith('grant-parked-connect-begin', true)
+
+      // 4. connectSshHost fails during mintRegistrationKey before beginSshSignIn.
+      bridge.cancelSpy.mockClear()
+      mocks.createRegistrationKey.mockRejectedValueOnce(new Error('connect key mint failed'))
+      await expect(connectSshHost({
+        gatewayWorkerId: 'gw-local',
+        id: 'h-early-fail',
+        isLocalGateway: true,
+        linkedTestGrantId: 'grant-parked-connect-key',
+      })).rejects.toThrow('connect key mint failed')
+      expect(bridge.cancelSpy).toHaveBeenLastCalledWith('grant-parked-connect-key', true)
+    }
+    finally {
+      bridge.restore()
+    }
+  })
+
+  it('enforces monotonic generations on updateSshHost replies without allowGenerationReset', async () => {
+    const existing = makeHost('h-monotonic', {
+      target: 'old.example',
+      state: SshHostState.CONNECTED,
+      generation: 4n,
+    })
+    sshHostsStore.setGatewayHosts('gw-1', [existing])
+
+    // Active connection-field edit with connectNow: false: backend bumps generation monotonically to 5n.
+    mocks.workerUpdate.mockResolvedValueOnce({
+      host: makeHost('h-monotonic', {
+        target: 'new.example',
+        state: SshHostState.CONNECTING,
+        generation: 5n,
+      }),
+    })
+    await updateSshHost({
+      gatewayWorkerId: 'gw-1',
+      id: 'h-monotonic',
+      config: { target: 'new.example' },
+      connectNow: false,
+      isLocalGateway: false,
+    })
+    expect(sshHostsStore.hostById('gw-1', 'h-monotonic')?.config?.target).toBe('new.example')
+    expect(sshHostsStore.hostById('gw-1', 'h-monotonic')?.status?.state).toBe(SshHostState.CONNECTING)
+    expect(sshHostsStore.hostById('gw-1', 'h-monotonic')?.status?.generation).toBe(5n)
+
+    // Inactive edit with monotonically higher generation 6n updates to DISCONNECTED cleanly.
+    mocks.workerUpdate.mockResolvedValueOnce({
+      host: makeHost('h-monotonic', {
+        target: 'newer.example',
+        state: SshHostState.DISCONNECTED,
+        generation: 6n,
+      }),
+    })
+    await updateSshHost({
+      gatewayWorkerId: 'gw-1',
+      id: 'h-monotonic',
+      config: { target: 'newer.example' },
+      connectNow: false,
+      isLocalGateway: false,
+    })
+    expect(sshHostsStore.hostById('gw-1', 'h-monotonic')?.config?.target).toBe('newer.example')
+    expect(sshHostsStore.hostById('gw-1', 'h-monotonic')?.status?.state).toBe(SshHostState.DISCONNECTED)
+    expect(sshHostsStore.hostById('gw-1', 'h-monotonic')?.status?.generation).toBe(6n)
+
+    // Stale lower-generation updateSshHost reply is ignored by strict store monotonicity.
+    mocks.workerUpdate.mockResolvedValueOnce({
+      host: makeHost('h-monotonic', {
+        target: 'stale.example',
+        state: SshHostState.DISCONNECTED,
+        generation: 2n,
+      }),
+    })
+    await updateSshHost({
+      gatewayWorkerId: 'gw-1',
+      id: 'h-monotonic',
+      config: { target: 'stale.example' },
+      connectNow: false,
+      isLocalGateway: false,
+    })
+    expect(sshHostsStore.hostById('gw-1', 'h-monotonic')?.config?.target).toBe('newer.example')
+    expect(sshHostsStore.hostById('gw-1', 'h-monotonic')?.status?.generation).toBe(6n)
   })
 })

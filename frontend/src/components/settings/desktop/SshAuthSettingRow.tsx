@@ -16,30 +16,45 @@ import { Alert } from '~/components/common/Alert'
 import { Icon } from '~/components/common/Icon'
 import { PillGroup } from '~/components/common/PillGroup'
 import { Spinner } from '~/components/common/Spinner'
+import {
+  SSH_AGENT_SOURCE_LOGIN_SHELL,
+  SSH_AGENT_SOURCE_NONE,
+  SSH_AGENT_SOURCE_OS_DEFAULT,
+  SSH_AGENT_SOURCE_PROCESS_ENV,
+  SSH_AGENT_SOURCE_SSH_CONFIG,
+  SSH_KEY_IDLE_TIMEOUT_1H,
+  SSH_KEY_IDLE_TIMEOUT_4H,
+  SSH_KEY_IDLE_TIMEOUT_15M,
+  SSH_KEY_IDLE_TIMEOUT_UNTIL_QUIT,
+  SSH_KEY_MAX_LIFETIME_4H,
+  SSH_KEY_MAX_LIFETIME_8H,
+  SSH_KEY_MAX_LIFETIME_12H,
+  SSH_KEY_MAX_LIFETIME_UNTIL_QUIT,
+} from '~/generated/contracts/desktop'
 import { formatErrorMessage } from '~/lib/errors'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './SshAuthSettingRow.css'
 
 const IDLE_TIMEOUT_OPTIONS: PillOptions<SshKeyIdleTimeout> = [
-  { key: '15m', label: '15 min' },
-  { key: '1h', label: '1 hour' },
-  { key: '4h', label: '4 hours' },
-  { key: 'until-quit', label: 'Until quit' },
+  { key: SSH_KEY_IDLE_TIMEOUT_15M, label: '15 min' },
+  { key: SSH_KEY_IDLE_TIMEOUT_1H, label: '1 hour' },
+  { key: SSH_KEY_IDLE_TIMEOUT_4H, label: '4 hours' },
+  { key: SSH_KEY_IDLE_TIMEOUT_UNTIL_QUIT, label: 'Until quit' },
 ]
 
 const MAX_LIFETIME_OPTIONS: PillOptions<SshKeyMaxLifetime> = [
-  { key: '4h', label: '4 hours' },
-  { key: '8h', label: '8 hours' },
-  { key: '12h', label: '12 hours' },
-  { key: 'until-quit', label: 'Until quit' },
+  { key: SSH_KEY_MAX_LIFETIME_4H, label: '4 hours' },
+  { key: SSH_KEY_MAX_LIFETIME_8H, label: '8 hours' },
+  { key: SSH_KEY_MAX_LIFETIME_12H, label: '12 hours' },
+  { key: SSH_KEY_MAX_LIFETIME_UNTIL_QUIT, label: 'Until quit' },
 ]
 
 const AGENT_SOURCE_LABELS: Record<SshAgentSource, string> = {
-  none: 'Not detected',
-  ssh_config: 'SSH config IdentityAgent',
-  login_shell: 'Login shell SSH_AUTH_SOCK',
-  process_env: 'Process SSH_AUTH_SOCK',
-  os_default: 'OS default SSH agent',
+  [SSH_AGENT_SOURCE_NONE]: 'Not detected',
+  [SSH_AGENT_SOURCE_SSH_CONFIG]: 'SSH config IdentityAgent',
+  [SSH_AGENT_SOURCE_LOGIN_SHELL]: 'Login shell SSH_AUTH_SOCK',
+  [SSH_AGENT_SOURCE_PROCESS_ENV]: 'Process SSH_AUTH_SOCK',
+  [SSH_AGENT_SOURCE_OS_DEFAULT]: 'OS default SSH agent',
 }
 
 function formatOpenSshStatus(diag: SshAuthDiagnostics): string {
@@ -91,12 +106,16 @@ export const SshAuthSettingRow: Component = () => {
 
   let disposed = false
   let settingsSeq = 0
+  let activeRefreshes = 0
+  let activeMutations = 0
   let unlistenState: (() => void) | undefined
 
   async function loadSettings(refreshDiagnostics: boolean): Promise<void> {
     const seq = ++settingsSeq
-    if (refreshDiagnostics)
+    if (refreshDiagnostics) {
+      activeRefreshes++
       setRefreshing(true)
+    }
     setError(null)
     try {
       const state = await platformBridge.getSshAuthSettings(refreshDiagnostics)
@@ -110,13 +129,17 @@ export const SshAuthSettingRow: Component = () => {
         setError(formatErrorMessage(err, 'Failed to load SSH authentication settings.'))
     }
     finally {
-      if (!disposed && seq === settingsSeq)
-        setRefreshing(false)
+      if (refreshDiagnostics) {
+        activeRefreshes--
+        if (!disposed && activeRefreshes === 0)
+          setRefreshing(false)
+      }
     }
   }
 
   async function applySettings(next: SshAuthSettings): Promise<void> {
     const seq = ++settingsSeq
+    activeMutations++
     setBusy(true)
     setError(null)
     try {
@@ -131,27 +154,48 @@ export const SshAuthSettingRow: Component = () => {
         setError(formatErrorMessage(err, 'Failed to update SSH authentication settings.'))
     }
     finally {
-      if (!disposed && seq === settingsSeq)
+      activeMutations--
+      if (!disposed && activeMutations === 0)
         setBusy(false)
     }
   }
 
   async function handleLockNow(): Promise<void> {
+    const seq = ++settingsSeq
+    activeMutations++
     setBusy(true)
     setError(null)
     try {
       const nextDiag = await platformBridge.lockSshCredentials()
-      if (!disposed)
+      if (!disposed && seq === settingsSeq)
         setDiagnostics(nextDiag)
     }
     catch (err) {
-      if (!disposed)
+      if (!disposed && seq === settingsSeq)
         setError(formatErrorMessage(err, 'Failed to lock SSH credentials.'))
     }
     finally {
-      if (!disposed)
+      activeMutations--
+      if (!disposed && activeMutations === 0)
         setBusy(false)
     }
+  }
+
+  function toggleBooleanSetting(
+    key: 'interactiveAuthEnabled' | 'lockOnSleepOrScreenLock',
+    input: HTMLInputElement,
+  ): void {
+    const current = settings()
+    if (!current)
+      return
+    const nextValue = input.checked
+    void applySettings({
+      ...current,
+      [key]: nextValue,
+    }).finally(() => {
+      if (!disposed)
+        input.checked = settings()?.[key] ?? current[key]
+    })
   }
 
   onMount(() => {
@@ -189,20 +233,7 @@ export const SshAuthSettingRow: Component = () => {
             data-testid="ssh-auth-enabled-toggle"
             checked={settings()?.interactiveAuthEnabled ?? true}
             disabled={busy() || settings() === null}
-            onChange={(e) => {
-              const current = settings()
-              if (!current)
-                return
-              const input = e.currentTarget
-              const nextEnabled = input.checked
-              void applySettings({
-                ...current,
-                interactiveAuthEnabled: nextEnabled,
-              }).finally(() => {
-                if (!disposed)
-                  input.checked = settings()?.interactiveAuthEnabled ?? current.interactiveAuthEnabled
-              })
-            }}
+            onChange={e => toggleBooleanSetting('interactiveAuthEnabled', e.currentTarget)}
           />
         </div>
 
@@ -252,20 +283,7 @@ export const SshAuthSettingRow: Component = () => {
                 data-testid="ssh-auth-lock-on-sleep-toggle"
                 checked={settings()!.lockOnSleepOrScreenLock}
                 disabled={busy()}
-                onChange={(e) => {
-                  const current = settings()
-                  if (!current)
-                    return
-                  const input = e.currentTarget
-                  const lockOnSleepOrScreenLock = input.checked
-                  void applySettings({
-                    ...current,
-                    lockOnSleepOrScreenLock,
-                  }).finally(() => {
-                    if (!disposed)
-                      input.checked = settings()?.lockOnSleepOrScreenLock ?? current.lockOnSleepOrScreenLock
-                  })
-                }}
+                onChange={e => toggleBooleanSetting('lockOnSleepOrScreenLock', e.currentTarget)}
               />
             </div>
 

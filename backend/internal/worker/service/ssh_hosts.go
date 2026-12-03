@@ -600,6 +600,17 @@ func (svc *Service) handleUpdateSshHost(ctx context.Context, caller channel.Call
 	if !svc.requireSshEnabled(sender) || svc.refuseIfShuttingDown(sender) {
 		return
 	}
+	var connectOpts sshworker.ConnectOptions
+	if req.GetConnectNow() {
+		var ok bool
+		connectOpts, ok = parseSshConnectOptions(req.GetOptions(), sender)
+		if !ok {
+			return
+		}
+	} else if hasAnySshConnectOption(req.GetOptions()) {
+		sendInvalidArgument(sender, "connect options require connect_now to be true")
+		return
+	}
 	existing, ok := svc.loadOwnedSshHost(ctx, caller.UserID, req.GetId(), sender)
 	if !ok {
 		return
@@ -627,7 +638,7 @@ func (svc *Service) handleUpdateSshHost(ctx context.Context, caller channel.Call
 	oldCfg := sshRowToConfig(&existing)
 	oldHash := sshworker.ParkedTestConfigHash(oldCfg)
 	newHash := sshworker.ParkedTestConfigHash(cfg)
-	connChanged := sshworker.ConnectionFieldsChanged(oldCfg, cfg)
+	connChanged := oldHash != newHash
 	updateParams := db.UpdateSshHostConfigParams{
 		TargetHash:    sshTargetHash(canonicalTarget),
 		ConfigPayload: payloadJSON,
@@ -683,7 +694,7 @@ func (svc *Service) handleUpdateSshHost(ctx context.Context, caller channel.Call
 		svc.sshSupervisor.CancelParkedTestByConfigHash(ownerFilter, hubScope, oldHash)
 	}
 
-	if connChanged {
+	if connChanged || req.GetConnectNow() {
 		finishPublish := svc.beginSshPublishBatch(caller.UserID, existing.ID)
 		defer finishPublish(bgCtx(), true)
 
@@ -691,25 +702,43 @@ func (svc *Service) handleUpdateSshHost(ctx context.Context, caller channel.Call
 		wasActive := st.GetState() == leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED ||
 			st.GetState() == leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTING ||
 			st.GetState() == leapmuxv1.SshHostState_SSH_HOST_STATE_RECONNECTING
-		// Remove stops any active bridge or connect attempt and drops the old
-		// supervisor HostSpec (including the previous server's WorkerID) so
-		// neither a disconnected snapshot nor a fresh Connect can retain it.
-		_ = svc.sshSupervisor.Remove(ctx, existing.ID)
-		// Clear worker_id again after Remove joins any in-flight attempt so a
-		// late persistSshHostWorkerID from the stopped attempt cannot survive.
-		if _, clearErr := svc.Queries.ClearSshHostWorkerLink(bgCtx(), db.ClearSshHostWorkerLinkParams{
-			ID:          existing.ID,
-			OwnerUserID: ownerFilter,
-			HubUrl:      hubScope,
-		}); clearErr != nil {
-			slog.Warn("failed to re-clear ssh host worker link after connection change",
-				"ssh_host_id", existing.ID, "error", clearErr)
+		if connChanged {
+			// ResetHostConfig stops any active bridge or connect attempt and
+			// clears the old supervisor HostSpec (including the previous
+			// server's WorkerID) while keeping the host entry so generation
+			// increases monotonically.
+			svc.sshSupervisor.ResetHostConfig(ctx, existing.ID)
+			// Clear worker_id again after ResetHostConfig joins any in-flight
+			// attempt so a late persistSshHostWorkerID from the stopped attempt
+			// cannot survive.
+			if _, clearErr := svc.Queries.ClearSshHostWorkerLink(bgCtx(), db.ClearSshHostWorkerLinkParams{
+				ID:          existing.ID,
+				OwnerUserID: ownerFilter,
+				HubUrl:      hubScope,
+			}); clearErr != nil {
+				slog.Warn("failed to re-clear ssh host worker link after connection change",
+					"ssh_host_id", existing.ID, "error", clearErr)
+			}
+			updated.WorkerID = ""
+			svc.sshHostsCache.invalidate()
 		}
-		updated.WorkerID = ""
-		svc.sshHostsCache.invalidate()
-		if wasActive && !req.GetSkipReconnect() {
+
+		if req.GetConnectNow() {
+			if !connChanged && wasActive {
+				connectOpts.ForceReconnect = true
+			}
+			if !svc.connectSshHost(ctx, &updated, connectOpts, sender) {
+				return
+			}
+			if !connectOpts.Async {
+				if reloaded, reloadErr := svc.getOwnedSshHost(ctx, caller.UserID, updated.ID); reloadErr == nil {
+					updated = reloaded
+				}
+			}
+		} else if connChanged && wasActive {
 			_, _ = svc.sshSupervisor.Connect(ctx, svc.sshHostSpec(ctx, &updated), sshworker.ConnectOptions{
-				Async: true,
+				Async:                 true,
+				AllowSilentVaultReuse: true,
 			})
 		}
 		finishPublish(bgCtx(), true)

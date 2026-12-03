@@ -1428,9 +1428,11 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     expect(spacer!.nextElementSibling?.contains(nameEl)).toBe(true)
   })
 
-  it('renders inline Sign in button for AUTH_REQUIRED and AWAITING_AUTH and invokes onConnect', () => {
+  it('renders inline Sign in button for AUTH_REQUIRED only on local Desktop gateways and hides it for remote gateways or browsers', () => {
     const tunnelStore = createTunnelStore(authState.scope!)
     const onConnect = vi.fn()
+    const localGateway = create(WorkerSchema, { id: 'gw-local', online: true, autoRegistered: true })
+    const remoteGateway = create(WorkerSchema, { id: 'gw-remote', online: true, autoRegistered: false })
     const linkedAuthRequired = {
       gatewayWorkerId: 'gw-local',
       host: create(SshHostSchema, {
@@ -1456,44 +1458,126 @@ describe('WorkerSectionContent ssh hosts unification', () => {
         }),
       }),
     }
+    const remoteAuthRequired = {
+      gatewayWorkerId: 'gw-remote',
+      host: create(SshHostSchema, {
+        id: 'ssh-remote-auth',
+        workerId: '',
+        config: create(SshHostConfigSchema, { target: 'remote-box', displayName: 'Remote Box' }),
+        status: create(SshHostStatusSchema, {
+          state: SshHostState.ERROR,
+          errorCode: SshErrorCode.AUTH_REQUIRED,
+          errorMessage: 'SSH authentication required on remote gateway.',
+        }),
+      }),
+    }
 
-    render(() => (
-      <TunnelProvider store={tunnelStore}>
-        <TabTunnelProvider actions={NO_TAB_TUNNELS}>
-          <WorkerSectionContent
-            workers={[
-              makeWorker('w-linked'),
-            ]}
-            sshHosts={[linkedAuthRequired, unlinkedAwaitingAuth]}
-            workerInfo={() => defaultWorkerInfo}
-            channelStatus={() => 'disconnected' as ChannelStatus}
-            onAddTunnel={vi.fn()}
-            onDeregister={vi.fn()}
-            sshHostActions={{
-              onOpenConnect: vi.fn(),
-              onConnect,
-              onDisconnect: vi.fn(),
-              onEdit: vi.fn(),
-              onRemove: vi.fn(),
-              onVerifyKey: vi.fn(),
-            }}
-          />
-        </TabTunnelProvider>
-      </TunnelProvider>
-    ))
+    vi.mocked(getCapabilities).mockReturnValue({
+      mode: 'tauri-desktop-solo',
+      tunnels: true,
+      localWorker: false,
+      appControl: true,
+      windowControl: true,
+      systemPermissions: true,
+      localSolo: true,
+      sshInteractiveAuth: true,
+    })
 
-    const signInButtons = screen.getAllByTestId('ssh-sign-in')
-    expect(signInButtons).toHaveLength(2)
-    expect(screen.getAllByTestId('ssh-host-stage').map(el => el.textContent)).toEqual([
-      'Sign-in required',
-      'Sign-in required',
-    ])
-    expect(screen.queryByTestId('ssh-verify-key')).not.toBeInTheDocument()
+    try {
+      const desktopRender = render(() => (
+        <TunnelProvider store={tunnelStore}>
+          <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+            <WorkerSectionContent
+              workers={[
+                localGateway,
+                remoteGateway,
+                makeWorker('w-linked'),
+              ]}
+              sshHosts={[linkedAuthRequired, unlinkedAwaitingAuth, remoteAuthRequired]}
+              workerInfo={() => defaultWorkerInfo}
+              channelStatus={() => 'disconnected' as ChannelStatus}
+              onAddTunnel={vi.fn()}
+              onDeregister={vi.fn()}
+              sshHostActions={{
+                onOpenConnect: vi.fn(),
+                onConnect,
+                onDisconnect: vi.fn(),
+                onEdit: vi.fn(),
+                onRemove: vi.fn(),
+                onVerifyKey: vi.fn(),
+              }}
+            />
+          </TabTunnelProvider>
+        </TunnelProvider>
+      ))
 
-    fireEvent.click(signInButtons[0]!)
-    fireEvent.click(signInButtons[1]!)
-    expect(onConnect).toHaveBeenNthCalledWith(1, linkedAuthRequired)
-    expect(onConnect).toHaveBeenNthCalledWith(2, unlinkedAwaitingAuth)
+      // Local Desktop gateway rows get inline Sign in; remote gateway row does not.
+      const signInButtons = screen.getAllByTestId('ssh-sign-in')
+      expect(signInButtons).toHaveLength(2)
+      expect(screen.getAllByTestId('ssh-host-stage').map(el => el.textContent)).toEqual([
+        'Sign-in required',
+        'Sign-in required',
+        'SSH authentication required on remote gateway.',
+      ])
+      expect(screen.queryByTestId('ssh-verify-key')).not.toBeInTheDocument()
+
+      fireEvent.click(signInButtons[0]!)
+      fireEvent.click(signInButtons[1]!)
+      expect(onConnect).toHaveBeenNthCalledWith(1, linkedAuthRequired)
+      expect(onConnect).toHaveBeenNthCalledWith(2, unlinkedAwaitingAuth)
+      desktopRender.unmount()
+
+      // Browser mode (sshInteractiveAuth: false) hides inline Sign in for every gateway.
+      vi.mocked(getCapabilities).mockReturnValue({
+        mode: 'web',
+        tunnels: false,
+        localWorker: false,
+        appControl: false,
+        windowControl: false,
+        systemPermissions: false,
+        localSolo: false,
+        sshInteractiveAuth: false,
+      })
+      render(() => (
+        <TunnelProvider store={tunnelStore}>
+          <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+            <WorkerSectionContent
+              workers={[
+                localGateway,
+                makeWorker('w-linked'),
+              ]}
+              sshHosts={[linkedAuthRequired, unlinkedAwaitingAuth]}
+              workerInfo={() => defaultWorkerInfo}
+              channelStatus={() => 'disconnected' as ChannelStatus}
+              onAddTunnel={vi.fn()}
+              onDeregister={vi.fn()}
+              sshHostActions={{
+                onOpenConnect: vi.fn(),
+                onConnect,
+                onDisconnect: vi.fn(),
+                onEdit: vi.fn(),
+                onRemove: vi.fn(),
+                onVerifyKey: vi.fn(),
+              }}
+            />
+          </TabTunnelProvider>
+        </TunnelProvider>
+      ))
+      expect(screen.queryByTestId('ssh-sign-in')).not.toBeInTheDocument()
+    }
+    finally {
+      vi.mocked(getCapabilities).mockReset()
+      vi.mocked(getCapabilities).mockImplementation(() => ({
+        mode: 'web',
+        tunnels: false,
+        localWorker: false,
+        appControl: false,
+        windowControl: false,
+        systemPermissions: false,
+        localSolo: false,
+        sshInteractiveAuth: false,
+      }))
+    }
   })
 
   it('passes computed isLocalGateway to both linked and unlinked WorkerContextMenu sites', () => {

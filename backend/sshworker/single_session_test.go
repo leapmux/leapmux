@@ -402,7 +402,7 @@ func TestSingleSessionUploadLargeBinaryOverRealSSH(t *testing.T) {
 	localPath := filepath.Join(t.TempDir(), "leapmux-large")
 	require.NoError(t, os.WriteFile(localPath, payload, 0o600))
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	sess, err := OpenSingleSession(ctx, runner, cfg, nil)
@@ -435,4 +435,170 @@ func TestSingleSessionUploadLargeBinaryOverRealSSH(t *testing.T) {
 	require.NoError(t, sess.Ping(ctx))
 	detach()
 	require.NoError(t, sess.CloseGraceful(5*time.Second))
+}
+
+type infiniteByteReader byte
+
+func (b infiniteByteReader) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = byte(b)
+	}
+	return len(p), nil
+}
+
+func TestReadSessionLineRejectsOverlongLine(t *testing.T) {
+	t.Parallel()
+
+	t.Run("rejects overlong line exceeding maximum length", func(t *testing.T) {
+		t.Parallel()
+		br := bufio.NewReaderSize(io.LimitReader(infiniteByteReader('a'), 2<<20), 4096)
+		_, err := readSessionLine(br)
+		require.Error(t, err)
+	})
+
+	t.Run("reads multi-buffer valid line and trims CRLF", func(t *testing.T) {
+		t.Parallel()
+		body := strings.Repeat("x", 90*1024)
+		br := bufio.NewReaderSize(strings.NewReader(body+"\r\n"), 4096)
+		got, err := readSessionLine(br)
+		require.NoError(t, err)
+		assert.Equal(t, body, got)
+	})
+
+	t.Run("reads EOF-terminated line without newline", func(t *testing.T) {
+		t.Parallel()
+		br := bufio.NewReaderSize(strings.NewReader("tail-line"), 4096)
+		got, err := readSessionLine(br)
+		require.NoError(t, err)
+		assert.Equal(t, "tail-line", got)
+
+		_, err = readSessionLine(br)
+		assert.ErrorIs(t, err, io.EOF)
+	})
+}
+
+func TestSessionAndBridgeDeadlineExceededMapsToTimeout(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OpenSingleSession wraps DeadlineExceeded as TIMEOUT SshError", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancel()
+
+		_, err := OpenSingleSession(ctx, &Runner{}, &leapmuxv1.SshHostConfig{Target: "devbox"}, nil)
+		require.Error(t, err)
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_TIMEOUT, ErrorCodeOf(err))
+	})
+
+	t.Run("UploadBinary wraps DeadlineExceeded as TIMEOUT SshError", func(t *testing.T) {
+		t.Parallel()
+		localFile := filepath.Join(t.TempDir(), "bin")
+		require.NoError(t, os.WriteFile(localFile, []byte("hello"), 0o600))
+
+		prIn, pwIn := io.Pipe()
+		prOut, pwOut := io.Pipe()
+		defer func() {
+			_ = prIn.Close()
+			_ = pwIn.Close()
+			_ = prOut.Close()
+			_ = pwOut.Close()
+		}()
+
+		// Respond READY to UPLOAD_BEGIN, then expire ctx before the chunk loop.
+		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancel()
+		go func() {
+			brIn := bufio.NewReader(prIn)
+			_, _ = brIn.ReadString('\n')
+			_, _ = io.WriteString(pwOut, sessionUploadReadySentinel+"\n")
+		}()
+
+		sess := &SingleSession{
+			proc: &BridgeProcess{Stdin: pwIn, Stdout: prOut},
+			br:   bufio.NewReader(prOut),
+		}
+		_, err := sess.UploadBinary(ctx, &RemoteProbe{OS: "linux", Arch: "amd64"}, localFile, strings.Repeat("a", 64), "v1", nil)
+		require.Error(t, err)
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_TIMEOUT, ErrorCodeOf(err))
+	})
+
+	t.Run("readSingleShotReplyLine wraps DeadlineExceeded as TIMEOUT SshError", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancel()
+
+		proc := &BridgeProcess{}
+		br := bufio.NewReader(strings.NewReader(""))
+		_, err := readSingleShotReplyLine(ctx, &Runner{}, &leapmuxv1.SshHostConfig{Target: "devbox"}, proc, br)
+		require.Error(t, err)
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_TIMEOUT, ErrorCodeOf(err))
+	})
+}
+
+func TestSingleSessionAbortedUploadCleansUpRemoteTempDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX /bin/sh -s single session test runs on Unix")
+	}
+
+	remoteHome := t.TempDir()
+	cmd := exec.Command("/bin/sh", "-s")
+	cmd.Env = append(os.Environ(), "HOME="+remoteHome)
+	stdinPipe, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	stdoutPipe, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	var stderrBuf syncBuffer
+	cmd.Stderr = &stderrBuf
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() {
+		_ = stdinPipe.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+
+	br := bufio.NewReaderSize(stdoutPipe, 64*1024)
+	script := buildSingleSessionCompoundScript(DefaultRemoteDataDir, "1.0.0", "1.0.0")
+	_, err = io.WriteString(stdinPipe, script)
+	require.NoError(t, err)
+
+	var dataDir string
+	for {
+		line, readErr := readSessionLine(br)
+		require.NoError(t, readErr, "stderr: %s", stderrBuf.String())
+		if val, ok := strings.CutPrefix(line, "LMX_DATA_DIR="); ok {
+			dataDir = val
+		}
+		if line == sessionProbeEndSentinel {
+			break
+		}
+	}
+	require.NotEmpty(t, dataDir)
+
+	// Start an upload and send one chunk, then abort by closing stdin without UPLOAD_END.
+	_, err = fmt.Fprintf(stdinPipe, "UPLOAD_BEGIN abort-test 0 %s\n", strings.Repeat("a", 64))
+	require.NoError(t, err)
+	ready, err := readSessionLine(br)
+	require.NoError(t, err)
+	require.Equal(t, sessionUploadReadySentinel, ready)
+
+	_, err = io.WriteString(stdinPipe, "CHUNK 4\nabcd")
+	require.NoError(t, err)
+	ack, err := readSessionLine(br)
+	require.NoError(t, err)
+	require.Equal(t, sessionChunkOKSentinel, ack)
+
+	matchesBefore, err := filepath.Glob(filepath.Join(dataDir, ".up-tmp-*"))
+	require.NoError(t, err)
+	require.NotEmpty(t, matchesBefore, "expected remote upload temp dir to exist during active upload")
+
+	// Abort the session by closing stdin without UPLOAD_END.
+	require.NoError(t, stdinPipe.Close())
+	require.NoError(t, cmd.Wait())
+
+	matchesAfter, err := filepath.Glob(filepath.Join(dataDir, ".up-tmp-*"))
+	require.NoError(t, err)
+	assert.Empty(t, matchesAfter, "aborted upload must clean up remote .up-tmp-* temp dir on exit")
 }

@@ -12,8 +12,19 @@ import { Alert } from '~/components/common/Alert'
 import { Dialog } from '~/components/common/Dialog'
 import { Icon } from '~/components/common/Icon'
 import { PillGroup } from '~/components/common/PillGroup'
+import { isPillOptions } from '~/components/common/pillOptions'
 import { Spinner } from '~/components/common/Spinner'
 import { Tooltip } from '~/components/common/Tooltip'
+import {
+  SSH_AUTH_PROMPT_KIND_HARDWARE_PIN,
+  SSH_AUTH_PROMPT_KIND_KEY_PASSPHRASE,
+  SSH_AUTH_PROMPT_KIND_KEYBOARD_INTERACTIVE,
+  SSH_AUTH_PROMPT_KIND_SECURITY_KEY_TOUCH,
+  SSH_AUTH_PROMPT_KIND_SERVER_PASSWORD,
+  SSH_CREDENTIAL_PERSISTENCE_ONCE,
+  SSH_CREDENTIAL_PERSISTENCE_OS_KEYRING,
+  SSH_CREDENTIAL_PERSISTENCE_SESSION,
+} from '~/generated/contracts/desktop'
 import * as styles from './SshAuthDialog.css'
 
 export interface SshAuthDialogProps {
@@ -24,11 +35,11 @@ export interface SshAuthDialogProps {
 }
 
 function resolveInitialPersistence(prompt: SshAuthPromptEvent): SshCredentialPersistence {
-  if (prompt.defaultPersistence === 'os_keyring' && prompt.allowKeyringPersistence)
-    return 'os_keyring'
-  if (prompt.defaultPersistence === 'session' && prompt.allowSessionPersistence)
-    return 'session'
-  return 'once'
+  if (prompt.defaultPersistence === SSH_CREDENTIAL_PERSISTENCE_OS_KEYRING && prompt.allowKeyringPersistence)
+    return SSH_CREDENTIAL_PERSISTENCE_OS_KEYRING
+  if (prompt.defaultPersistence === SSH_CREDENTIAL_PERSISTENCE_SESSION && prompt.allowSessionPersistence)
+    return SSH_CREDENTIAL_PERSISTENCE_SESSION
+  return SSH_CREDENTIAL_PERSISTENCE_ONCE
 }
 
 export const SshAuthDialog: Component<SshAuthDialogProps> = (props) => {
@@ -52,11 +63,12 @@ export const SshAuthDialog: Component<SshAuthDialogProps> = (props) => {
     secretInputRef?.focus()
   })
 
-  const isKeyPassphrase = () => props.prompt.kind === 'key_passphrase'
-  const isSecurityKeyTouch = () => props.prompt.kind === 'security_key_touch'
-  const isHardwarePin = () => props.prompt.kind === 'hardware_pin'
+  const isKeyPassphrase = () => props.prompt.kind === SSH_AUTH_PROMPT_KIND_KEY_PASSPHRASE
+  const isSecurityKeyTouch = () => props.prompt.kind === SSH_AUTH_PROMPT_KIND_SECURITY_KEY_TOUCH
+  const isHardwarePin = () => props.prompt.kind === SSH_AUTH_PROMPT_KIND_HARDWARE_PIN
   const isServerSecret = () =>
-    props.prompt.kind === 'server_password' || props.prompt.kind === 'keyboard_interactive'
+    props.prompt.kind === SSH_AUTH_PROMPT_KIND_SERVER_PASSWORD
+    || props.prompt.kind === SSH_AUTH_PROMPT_KIND_KEYBOARD_INTERACTIVE
 
   const title = createMemo(() => {
     if (isKeyPassphrase())
@@ -111,11 +123,11 @@ export const SshAuthDialog: Component<SshAuthDialogProps> = (props) => {
     if (!props.prompt.allowSessionPersistence && !props.prompt.allowKeyringPersistence)
       return null
     const opts: Array<{ key: SshCredentialPersistence, label: string }> = [
-      { key: 'once', label: 'Use once' },
+      { key: SSH_CREDENTIAL_PERSISTENCE_ONCE, label: 'Use once' },
     ]
     if (props.prompt.allowSessionPersistence) {
       opts.push({
-        key: 'session',
+        key: SSH_CREDENTIAL_PERSISTENCE_SESSION,
         label: isKeyPassphrase()
           ? 'Until LeapMux quits'
           : 'This session',
@@ -123,11 +135,13 @@ export const SshAuthDialog: Component<SshAuthDialogProps> = (props) => {
     }
     if (props.prompt.allowKeyringPersistence) {
       opts.push({
-        key: 'os_keyring',
+        key: SSH_CREDENTIAL_PERSISTENCE_OS_KEYRING,
         label: props.prompt.keyringLabel.trim() || 'OS Keyring',
       })
     }
-    return opts as unknown as PillOptions<SshCredentialPersistence>
+    return isPillOptions(opts)
+      ? opts
+      : null
   })
 
   const handleCancel = () => {
@@ -143,7 +157,7 @@ export const SshAuthDialog: Component<SshAuthDialogProps> = (props) => {
     const currentSecret = secret()
     const currentPersistence = persistenceOptions()
       ? persistence()
-      : 'once'
+      : SSH_CREDENTIAL_PERSISTENCE_ONCE
     try {
       await props.onSubmit(currentSecret, currentPersistence)
     }

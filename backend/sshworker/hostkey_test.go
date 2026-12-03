@@ -2,12 +2,15 @@ package sshworker
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +18,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/filelock"
@@ -709,4 +714,117 @@ func TestStrictHostKeyCheckingConfigPolicies(t *testing.T) {
 		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED, state)
 		assert.Error(t, err)
 	})
+}
+
+func TestIsDefaultKnownHostsPairAndConfigWalkSkip(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "alice")
+	p1 := filepath.Join(home, ".ssh", "known_hosts")
+	p2 := filepath.Join(home, ".ssh", "known_hosts2")
+
+	assert.True(t, isDefaultKnownHostsPair("~/.ssh/known_hosts ~/.ssh/known_hosts2", home))
+	assert.True(t, isDefaultKnownHostsPair("~/.ssh/known_hosts ~/.ssh/known_hosts2", ""))
+	assert.True(t, isDefaultKnownHostsPair(p1+" "+p2, home))
+	assert.True(t, isDefaultKnownHostsPair(filepath.ToSlash(p1)+" "+filepath.ToSlash(p2), home))
+
+	assert.False(t, isDefaultKnownHostsPair(p1+" "+p2, ""))
+	assert.False(t, isDefaultKnownHostsPair("/home/my user/.ssh/known_hosts /home/my user/.ssh/known_hosts2", "/home/my user"))
+	assert.False(t, isDefaultKnownHostsPair("~/.ssh/known_hosts2 ~/.ssh/known_hosts", home))
+	assert.False(t, isDefaultKnownHostsPair("~/.ssh/known_hosts", home))
+	assert.False(t, isDefaultKnownHostsPair("/custom/known_hosts /custom/known_hosts2", home))
+
+	// Confirm resolveUserKnownHostsCandidates skips walking SSHConfigPath when
+	// userknownhostsfile matches the default two-file pair. Even if the config
+	// file points to an unreadable directory or has custom quoted tokens, the
+	// default pair resolves directly to [p1, p2].
+	unreadableCfgDir := t.TempDir()
+	runner := &Runner{SSHConfigPath: unreadableCfgDir}
+	cfg := &leapmuxv1.SshHostConfig{Target: "devbox"}
+	paths, rawUser, disabled := resolveUserKnownHostsCandidates(
+		runner,
+		cfg,
+		map[string]string{"userknownhostsfile": "~/.ssh/known_hosts ~/.ssh/known_hosts2"},
+		home,
+	)
+	assert.False(t, disabled)
+	assert.Equal(t, "~/.ssh/known_hosts ~/.ssh/known_hosts2", rawUser)
+	assert.Equal(t, []string{p1, p2}, paths)
+}
+
+func TestScanKnownHostsFingerprintsForTargets(t *testing.T) {
+	t.Parallel()
+
+	newPub := func(t *testing.T) (ssh.PublicKey, string, string) {
+		t.Helper()
+		pub, _, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		sshPub, err := ssh.NewPublicKey(pub)
+		require.NoError(t, err)
+		fp := ssh.FingerprintSHA256(sshPub)
+		wire := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub)))
+		return sshPub, fp, wire
+	}
+
+	_, fpAlpha1, wireAlpha1 := newPub(t)
+	_, fpAlpha2, wireAlpha2 := newPub(t)
+	_, fpPort, wirePort := newPub(t)
+	_, fpWild, wireWild := newPub(t)
+	_, fpHashed, wireHashed := newPub(t)
+	_, fpRevoked, wireRevoked := newPub(t)
+	_, _, wireCA := newPub(t)
+
+	dir := t.TempDir()
+	kh1 := filepath.Join(dir, "known_hosts")
+	kh2 := filepath.Join(dir, "known_hosts2")
+	missing := filepath.Join(dir, "does_not_exist")
+
+	hashedHost := knownhosts.HashHostname("hashed.example.test")
+
+	file1 := strings.Join([]string{
+		"# comment line",
+		"not a valid known_hosts line",
+		"alpha.example.test " + wireAlpha1,
+		"alpha.example.test " + wireAlpha1, // duplicate must deduplicate
+		"[portbox.example.test]:2222 " + wirePort,
+		"*.wild.example.test,!blocked.wild.example.test " + wireWild,
+		hashedHost + " " + wireHashed,
+		"alpha.example.test " + wireRevoked,
+		"@cert-authority *.example.test " + wireCA,
+	}, "\n") + "\n"
+
+	file2 := strings.Join([]string{
+		"alpha.example.test " + wireAlpha2,
+		"@revoked * " + wireRevoked, // revokes wireRevoked globally across files
+	}, "\n") + "\n"
+
+	require.NoError(t, os.WriteFile(kh1, []byte(file1), 0o600))
+	require.NoError(t, os.WriteFile(kh2, []byte(file2), 0o600))
+
+	// Empty inputs return nil.
+	assert.Nil(t, ScanKnownHostsFingerprintsForTargets(nil, []string{"alpha.example.test"}))
+	assert.Nil(t, ScanKnownHostsFingerprintsForTargets([]string{kh1}, nil))
+	assert.Nil(t, ScanKnownHostsFingerprintsForTargets([]string{kh1}, []string{"   "}))
+
+	got := ScanKnownHostsFingerprintsForTargets(
+		[]string{kh1, missing, kh1, kh2},
+		[]string{
+			" ALPHA.EXAMPLE.TEST ",
+			"[portbox.example.test]:2222",
+			"ok.wild.example.test",
+			"blocked.wild.example.test",
+			"hashed.example.test",
+			"unknown.example.test",
+		},
+	)
+
+	wantAlpha := []string{fpAlpha1, fpAlpha2}
+	slices.Sort(wantAlpha)
+	assert.Equal(t, wantAlpha, got["alpha.example.test"], "alpha must include sorted unique non-revoked keys across both files")
+	assert.Equal(t, []string{fpPort}, got["[portbox.example.test]:2222"])
+	assert.Equal(t, []string{fpWild}, got["ok.wild.example.test"])
+	assert.Empty(t, got["blocked.wild.example.test"], "negated wildcard host must not match")
+	assert.Equal(t, []string{fpHashed}, got["hashed.example.test"], "salted |1| hashed hostname must match")
+	assert.Empty(t, got["unknown.example.test"])
+	assert.NotContains(t, got["alpha.example.test"], fpRevoked, "globally @revoked key must be excluded")
 }

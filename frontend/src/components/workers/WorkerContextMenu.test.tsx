@@ -375,7 +375,7 @@ describe('WorkerContextMenu', () => {
         expect(onForgetPassword).toHaveBeenCalledExactlyOnceWith(authRequiredEntry)
         localRender.unmount()
 
-        // Remote gateway hides Forget saved password even when sshInteractiveAuth is true.
+        // Remote gateway keeps Reconnect SSH and hides Forget saved password even when sshInteractiveAuth is true.
         const remoteRender = render(() => (
           <WorkerContextMenu
             sshHost={authRequiredEntry}
@@ -390,10 +390,12 @@ describe('WorkerContextMenu', () => {
           />
         ))
         screen.getByRole('button').click()
+        expect(screen.getByText('Reconnect SSH')).toBeInTheDocument()
+        expect(screen.queryByText('Sign in via SSH')).not.toBeInTheDocument()
         expect(screen.queryByTestId('worker-menu-forget-ssh-password')).not.toBeInTheDocument()
         remoteRender.unmount()
 
-        // Non-interactive capability hides Forget saved password even on local gateway.
+        // Non-interactive capability keeps Reconnect SSH and hides Forget saved password even on local gateway.
         capsSpy.mockReturnValue({
           mode: 'web',
           tunnels: false,
@@ -418,6 +420,8 @@ describe('WorkerContextMenu', () => {
           />
         ))
         screen.getByRole('button').click()
+        expect(screen.getByText('Reconnect SSH')).toBeInTheDocument()
+        expect(screen.queryByText('Sign in via SSH')).not.toBeInTheDocument()
         expect(screen.queryByTestId('worker-menu-forget-ssh-password')).not.toBeInTheDocument()
       }
       finally {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/util/procutil"
 )
@@ -31,40 +32,6 @@ func RefreshProbeCommandPath(ctx context.Context, cmd *exec.Cmd) error {
 		return nil
 	}
 	return err
-}
-
-// Spec describes the target of a provider launch. Ordinary locators supply
-// ordered commands. A custom resolver can supply a program and its interpreter arguments.
-type Spec struct {
-	candidates []string
-	// Program is an explicit path or program word. An ordered command spec
-	// leaves Program empty and lets the shell choose among its candidates.
-	Program string
-	// PrefixArgs precede the provider's own BaseArgs -- the script path an
-	// interpreter must receive before the script's own arguments.
-	PrefixArgs []string
-	// Env supplies provider defaults to the shell before the profile runs.
-	Env []string
-	// RequiredEnv states interpreter requirements that must survive the profile.
-	// It takes precedence over other post-profile assignments for the same key.
-	RequiredEnv []string
-}
-
-// ShellCommands prepares an ordered choice without consulting the profile.
-func ShellCommands(names ...string) Spec {
-	return Spec{candidates: slices.Clone(names)}
-}
-
-func validCandidates(names []string) bool {
-	if len(names) == 0 {
-		return false
-	}
-	for _, name := range names {
-		if !providerCommandName.MatchString(name) {
-			return false
-		}
-	}
-	return true
 }
 
 // ErrProviderMissing reports a conclusive absence from a custom resolver.
@@ -142,7 +109,7 @@ func ProgramPath(ctx context.Context, shellPath string, loginShell bool, name st
 }
 
 func probeCommands(ctx context.Context, shellPath string, loginShell bool, names []string, nativeOnly bool) (map[string]ProbeResult, string) {
-	validNames := validCandidates(names)
+	validNames := shellwrap.ValidCandidates(names)
 	if nativeOnly {
 		validNames = len(names) == 1 && validNativeProgramName(names[0])
 	}
@@ -153,9 +120,8 @@ func probeCommands(ctx context.Context, shellPath string, loginShell bool, names
 	if shell == "cmd" {
 		return nil, ""
 	}
-	dialect := resolveDialect(shell)
 	nonce := "__LEAPMUX_PROBE_" + id.Short() + "__"
-	output := runShellProbe(ctx, dialect, shellPath, loginShell, dialect.renderProbe(nonce, names, nativeOnly, loginShell))
+	output := runShellProbe(ctx, shell, shellPath, loginShell, shellwrap.RenderCommandProbe(shell, nonce, names, nativeOnly, loginShell))
 	return parseCommandProbe(output, nonce, names, nativeOnly)
 }
 
@@ -165,15 +131,15 @@ func validNativeProgramName(name string) bool {
 
 const maxCommandProbeOutput = 1 << 20
 
-func runShellProbe(ctx context.Context, dialect shellDialect, shellPath string, loginShell bool, script string) string {
-	script, cleanup, err := dialect.prepareProbeScript(script)
+func runShellProbe(ctx context.Context, shell, shellPath string, loginShell bool, script string) string {
+	script, cleanup, err := shellwrap.PrepareProbeScript(shell, script)
 	if err != nil {
 		return ""
 	}
 	if cleanup != nil {
 		defer cleanup()
 	}
-	cmd, err := newShellCommand(ctx, shellPath, loginShell, script, os.TempDir(), nil)
+	cmd, err := shellwrap.NewShellCommand(ctx, shellPath, loginShell, script, os.TempDir(), nil)
 	if err != nil && !pathFallbackAllowed(ctx) {
 		return ""
 	}
@@ -286,7 +252,7 @@ func (l Locator) Candidates() []string {
 
 // Valid reports whether the locator states exactly one way to find the program.
 func (l Locator) Valid() bool {
-	return (len(l.binaries) == 0 && l.resolver != nil) || (l.resolver == nil && validCandidates(l.binaries))
+	return (len(l.binaries) == 0 && l.resolver != nil) || (l.resolver == nil && shellwrap.ValidCandidates(l.binaries))
 }
 
 // Resolve says how to start the program at spawn time. displayName names the
@@ -306,7 +272,7 @@ func (l Locator) Resolve(ctx context.Context, shellPath string, loginShell bool,
 			return Spec{}, fmt.Errorf("could not determine how to launch %s (the probe did not complete)", displayName)
 		}
 	}
-	if !validCandidates(l.binaries) {
+	if !shellwrap.ValidCandidates(l.binaries) {
 		return Spec{}, fmt.Errorf("no valid provider commands registered for %s", displayName)
 	}
 	return ShellCommands(l.binaries...), nil

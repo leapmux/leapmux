@@ -838,7 +838,7 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 		})
 
 	case *desktoppb.Request_NotifyOsSessionLocked:
-		s.writeErrOrOK(id, s.app.NotifyOsSessionLocked(m.NotifyOsSessionLocked))
+		s.writeErrOrOK(id, s.app.NotifyOsSessionLocked())
 
 	default:
 		s.writeError(id, fmt.Errorf("unknown method: %T", req.Method))

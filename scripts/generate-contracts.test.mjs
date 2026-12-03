@@ -3862,6 +3862,50 @@ describe('checkWorkerVocab / checkDesktop', () => {
     maximized: 'maximized',
     fullscreen: 'fullscreen',
   })
+  const sshAuth = () => ({
+    keyIdleTimeout: {
+      m15: '15m',
+      h1: '1h',
+      h4: '4h',
+      untilQuit: 'until-quit',
+    },
+    keyMaxLifetime: {
+      h4: '4h',
+      h8: '8h',
+      h12: '12h',
+      untilQuit: 'until-quit',
+    },
+    signInAction: { connect: 'connect', test: 'test', adoptTest: 'adopt_test' },
+    promptKind: {
+      keyPassphrase: 'key_passphrase',
+      serverPassword: 'server_password',
+      keyboardInteractive: 'keyboard_interactive',
+      securityKeyTouch: 'security_key_touch',
+      hardwarePin: 'hardware_pin',
+    },
+    credentialPersistence: { once: 'once', session: 'session', osKeyring: 'os_keyring' },
+    agentSource: {
+      none: 'none',
+      sshConfig: 'ssh_config',
+      loginShell: 'login_shell',
+      processEnv: 'process_env',
+      osDefault: 'os_default',
+    },
+    promptCloseReason: {
+      cancelled: 'cancelled',
+      expired: 'expired',
+      completed: 'completed',
+      superseded: 'superseded',
+    },
+  })
+  const envVars = () => ({
+    devEndpoint: 'A_X',
+    binaryHash: 'B_Y',
+    devFrontend: 'C_Z',
+    agentHelper: 'E_V',
+    sshAskpassHelper: 'F_U',
+    sshConfig: 'G_T',
+  })
   const cookies = () => ({
     plain: 'session',
     secure: '__Host-session',
@@ -3891,46 +3935,30 @@ describe('checkWorkerVocab / checkDesktop', () => {
 
   it('rejects a missing IPC header table with a contract error', () => {
     expectContractError(() => checkDesktop({
-      envVars: {
-        devEndpoint: 'A_X',
-        binaryHash: 'B_Y',
-        devFrontend: 'C_Z',
-        agentHelper: 'E_V',
-        sshAskpassHelper: 'F_U',
-      },
+      envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
       sessionCookies: cookies(),
       tauriEvents: events(),
       windowBehavior: behavior(),
       launchVisibility: launch(),
       windowMode: windowMode(),
+      sshAuth: sshAuth(),
     }), 'ipcHeaders must be an object')
   })
 
   it('rejects a missing or empty DEV frontend URL', () => {
     expectContractError(() => checkDesktop({
-      envVars: {
-        devEndpoint: 'A_X',
-        binaryHash: 'B_Y',
-        devFrontend: 'C_Z',
-        agentHelper: 'E_V',
-        sshAskpassHelper: 'F_U',
-      },
+      envVars: envVars(),
       sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
       launchVisibility: launch(),
       windowMode: windowMode(),
+      sshAuth: sshAuth(),
     }), 'devFrontendUrl must be a non-empty URL string')
     expectContractError(() => checkDesktop({
-      envVars: {
-        devEndpoint: 'A_X',
-        binaryHash: 'B_Y',
-        devFrontend: 'C_Z',
-        agentHelper: 'E_V',
-        sshAskpassHelper: 'F_U',
-      },
+      envVars: envVars(),
       devFrontendUrl: '',
       sessionCookies: cookies(),
       tauriEvents: events(),
@@ -3938,6 +3966,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
       windowBehavior: behavior(),
       launchVisibility: launch(),
       windowMode: windowMode(),
+      sshAuth: sshAuth(),
     }), 'devFrontendUrl must be a non-empty URL string')
   })
 
@@ -4008,13 +4037,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
 
   it('rejects two Tauri events sharing one name', () => {
     expectContractError(() => checkDesktop({
-      envVars: {
-        devEndpoint: 'A_X',
-        binaryHash: 'B_Y',
-        devFrontend: 'C_Z',
-        agentHelper: 'E_V',
-        sshAskpassHelper: 'F_U',
-      },
+      envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
       sessionCookies: cookies(),
       tauriEvents: {
@@ -4026,17 +4049,16 @@ describe('checkWorkerVocab / checkDesktop', () => {
       windowBehavior: behavior(),
       launchVisibility: launch(),
       windowMode: windowMode(),
+      sshAuth: sshAuth(),
     }), 'share one name')
   })
 
   it('rejects two desktop env vars sharing one name', () => {
     expectContractError(() => checkDesktop({
       envVars: {
+        ...envVars(),
         devEndpoint: 'SAME_X',
         binaryHash: 'SAME_X',
-        devFrontend: 'C_Z',
-        agentHelper: 'E_V',
-        sshAskpassHelper: 'F_U',
       },
       devFrontendUrl: 'http://localhost:4328',
       sessionCookies: cookies(),
@@ -4045,17 +4067,14 @@ describe('checkWorkerVocab / checkDesktop', () => {
       windowBehavior: behavior(),
       launchVisibility: launch(),
       windowMode: windowMode(),
+      sshAuth: sshAuth(),
     }), 'two env vars share one name')
   })
 
   it('rejects a desktop value with no name-table entry instead of emitting nothing', () => {
     expectContractError(() => checkDesktop({
       envVars: {
-        devEndpoint: 'A_X',
-        binaryHash: 'B_Y',
-        devFrontend: 'C_Z',
-        agentHelper: 'E_V',
-        sshAskpassHelper: 'F_U',
+        ...envVars(),
         extra: 'D_W',
       },
       devFrontendUrl: 'http://localhost:4328',
@@ -4065,15 +4084,10 @@ describe('checkWorkerVocab / checkDesktop', () => {
       windowBehavior: behavior(),
       launchVisibility: launch(),
       windowMode: windowMode(),
+      sshAuth: sshAuth(),
     }), 'has no DESKTOP_GO_ENV_NAMES entry')
     expectContractError(() => checkDesktop({
-      envVars: {
-        devEndpoint: 'A_X',
-        binaryHash: 'B_Y',
-        devFrontend: 'C_Z',
-        agentHelper: 'E_V',
-        sshAskpassHelper: 'F_U',
-      },
+      envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
       sessionCookies: cookies(),
       tauriEvents: {
@@ -4084,15 +4098,10 @@ describe('checkWorkerVocab / checkDesktop', () => {
       windowBehavior: behavior(),
       launchVisibility: launch(),
       windowMode: windowMode(),
+      sshAuth: sshAuth(),
     }), 'has no DESKTOP_RS_EVENT_NAMES entry')
     expectContractError(() => checkDesktop({
-      envVars: {
-        devEndpoint: 'A_X',
-        binaryHash: 'B_Y',
-        devFrontend: 'C_Z',
-        agentHelper: 'E_V',
-        sshAskpassHelper: 'F_U',
-      },
+      envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
       sessionCookies: cookies(),
       tauriEvents: events(),
@@ -4103,6 +4112,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
       },
       launchVisibility: launch(),
       windowMode: windowMode(),
+      sshAuth: sshAuth(),
     }), 'has no DESKTOP_GO_BEHAVIOR_NAMES entry')
   })
 
@@ -4112,18 +4122,15 @@ describe('checkWorkerVocab / checkDesktop', () => {
     DESKTOP_RS_MACOS_ONLY_EVENTS.add('noSuchEvent')
     try {
       expectContractError(() => checkDesktop({
-        envVars: {
-          devEndpoint: 'A_X',
-          binaryHash: 'B_Y',
-          devFrontend: 'C_Z',
-          agentHelper: 'E_V',
-          sshAskpassHelper: 'F_U',
-        },
+        envVars: envVars(),
         devFrontendUrl: 'http://localhost:4328',
         sessionCookies: cookies(),
         tauriEvents: events(),
         ipcHeaders: ipcHeaders(),
         windowBehavior: behavior(),
+        launchVisibility: launch(),
+        windowMode: windowMode(),
+        sshAuth: sshAuth(),
       }), 'missing from DESKTOP_RS_EVENT_NAMES')
     }
     finally {
@@ -4134,13 +4141,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
   it('rejects one setting whose two tokens are the same string', () => {
     // Equal tokens give the pill group two options that store one value.
     expectContractError(() => checkDesktop({
-      envVars: {
-        devEndpoint: 'A_X',
-        binaryHash: 'B_Y',
-        devFrontend: 'C_Z',
-        agentHelper: 'E_V',
-        sshAskpassHelper: 'F_U',
-      },
+      envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
       sessionCookies: cookies(),
       tauriEvents: events(),
@@ -4151,6 +4152,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
       },
       launchVisibility: launch(),
       windowMode: windowMode(),
+      sshAuth: sshAuth(),
     }), 'windowBehavior.trayOnClose declares one token twice')
   })
 
@@ -4159,13 +4161,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
   // that setting.
   it('checks token uniqueness for a setting no name table knows yet', () => {
     expectContractError(() => checkDesktop({
-      envVars: {
-        devEndpoint: 'A_X',
-        binaryHash: 'B_Y',
-        devFrontend: 'C_Z',
-        agentHelper: 'E_V',
-        sshAskpassHelper: 'F_U',
-      },
+      envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
       sessionCookies: cookies(),
       tauriEvents: events(),
@@ -4176,6 +4172,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
       },
       launchVisibility: launch(),
       windowMode: windowMode(),
+      sshAuth: sshAuth(),
     }), 'windowBehavior.closeToDock declares one token twice')
   })
 
@@ -4193,13 +4190,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
   // wrong state.
   it('rejects two launch-visibility states sharing one token', () => {
     expectContractError(() => checkDesktop({
-      envVars: {
-        devEndpoint: 'A_X',
-        binaryHash: 'B_Y',
-        devFrontend: 'C_Z',
-        agentHelper: 'E_V',
-        sshAskpassHelper: 'F_U',
-      },
+      envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
       sessionCookies: cookies(),
       tauriEvents: events(),
@@ -4210,18 +4201,13 @@ describe('checkWorkerVocab / checkDesktop', () => {
         hidden: 'normal',
       },
       windowMode: windowMode(),
+      sshAuth: sshAuth(),
     }), 'launchVisibility declares one token twice')
   })
 
   it('rejects a launch-visibility key with no name-table entry', () => {
     expectContractError(() => checkDesktop({
-      envVars: {
-        devEndpoint: 'A_X',
-        binaryHash: 'B_Y',
-        devFrontend: 'C_Z',
-        agentHelper: 'E_V',
-        sshAskpassHelper: 'F_U',
-      },
+      envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
       sessionCookies: cookies(),
       tauriEvents: events(),
@@ -4232,6 +4218,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
         extra: 'x',
       },
       windowMode: windowMode(),
+      sshAuth: sshAuth(),
     }), 'has no DESKTOP_RS_LAUNCH_NAMES entry')
   })
 
@@ -4240,13 +4227,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
   // replaces three manual copies.
   it('rejects two window modes sharing one token', () => {
     expectContractError(() => checkDesktop({
-      envVars: {
-        devEndpoint: 'A_X',
-        binaryHash: 'B_Y',
-        devFrontend: 'C_Z',
-        agentHelper: 'E_V',
-        sshAskpassHelper: 'F_U',
-      },
+      envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
       sessionCookies: cookies(),
       tauriEvents: events(),
@@ -4257,7 +4238,25 @@ describe('checkWorkerVocab / checkDesktop', () => {
         ...windowMode(),
         fullscreen: 'maximized',
       },
+      sshAuth: sshAuth(),
     }), 'windowMode declares one token twice')
+  })
+
+  it('rejects duplicate tokens inside an sshAuth group', () => {
+    expectContractError(() => checkDesktop({
+      envVars: envVars(),
+      devFrontendUrl: 'http://localhost:4328',
+      sessionCookies: cookies(),
+      tauriEvents: events(),
+      ipcHeaders: ipcHeaders(),
+      windowBehavior: behavior(),
+      launchVisibility: launch(),
+      windowMode: windowMode(),
+      sshAuth: {
+        ...sshAuth(),
+        signInAction: { connect: 'connect', test: 'connect', adoptTest: 'adopt_test' },
+      },
+    }), 'sshAuth.signInAction declares one token twice')
   })
 
   it('emits the window-mode tokens to all three languages', () => {
@@ -4315,10 +4314,31 @@ describe('checkWorkerVocab / checkDesktop', () => {
     const d = readContract('desktop')
     expect(d.envVars.agentHelper).toBe('LEAPMUX_AGENT_HELPER')
     expect(d.envVars.sshAskpassHelper).toBe('LEAPMUX_SSH_ASKPASS_HELPER')
+    expect(d.envVars.sshConfig).toBe('LEAPMUX_SSH_CONFIG')
     expect(emitGoDesktop(d)).toContain('EnvAgentHelper      = "LEAPMUX_AGENT_HELPER"')
     expect(emitGoDesktop(d)).toContain('EnvSshAskpassHelper = "LEAPMUX_SSH_ASKPASS_HELPER"')
+    expect(emitGoDesktop(d)).toContain('EnvSshConfig        = "LEAPMUX_SSH_CONFIG"')
     expect(emitRsDesktop(d)).toContain('pub const ENV_AGENT_HELPER: &str = "LEAPMUX_AGENT_HELPER"')
     expect(emitRsDesktop(d)).toContain('pub const ENV_SSH_ASKPASS_HELPER: &str = "LEAPMUX_SSH_ASKPASS_HELPER"')
+    expect(emitRsDesktop(d)).toContain('pub const ENV_SSH_CONFIG: &str = "LEAPMUX_SSH_CONFIG"')
+  })
+
+  it('emits the interactive SSH auth enum tokens across Go, Rust, and TypeScript', () => {
+    const d = readContract('desktop')
+    const go = emitGoDesktop(d)
+    const rs = emitRsDesktop(d)
+    const ts = emitTsDesktop(d)
+    expect(go).toMatch(/SshKeyIdleTimeout15m += "15m"/)
+    expect(go).toMatch(/SshKeyMaxLifetime12h += "12h"/)
+    expect(go).toMatch(/SshSignInActionAdoptTest += "adopt_test"/)
+    expect(go).not.toContain('SshAuthPromptKind')
+    expect(rs).toContain('pub const SSH_KEY_IDLE_TIMEOUT_UNTIL_QUIT: &str = "until-quit";')
+    expect(rs).toContain('pub const SSH_AUTH_PROMPT_KIND_SECURITY_KEY_TOUCH: &str = "security_key_touch";')
+    expect(rs).toContain('pub const SSH_AGENT_SOURCE_SSH_CONFIG: &str = "ssh_config";')
+    expect(rs).toContain('pub const SSH_AUTH_PROMPT_CLOSE_REASON_SUPERSEDED: &str = "superseded";')
+    expect(ts).toContain('export const SSH_KEY_MAX_LIFETIME_UNTIL_QUIT = "until-quit" as const')
+    expect(ts).toContain('export const SSH_CREDENTIAL_PERSISTENCE_OS_KEYRING = "os_keyring" as const')
+    expect(ts).toContain('export const SSH_AUTH_PROMPT_CLOSE_REASON_EXPIRED = "expired" as const')
   })
 
   it('emits the interactive SSH auth events to Rust and TypeScript', () => {

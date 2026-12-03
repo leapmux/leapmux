@@ -3,6 +3,7 @@ import type { PreferencesState } from '~/context/PreferencesContext'
 import type { SettingDescriptor as ProtoSettingDescriptor } from '~/generated/proto/leapmux/v1/settings_pb'
 import { createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import * as platformBridgeModule from '~/api/platformBridge'
 import { desktopShellRefusals, reportDesktopShellRefusals } from '~/lib/desktopShellStatus'
 import { accountWireDescriptors, goldenAccountSchema } from '~/test-support/accountSchema'
 import { makeFakePrefs } from '~/test-support/preferencesFake'
@@ -1104,7 +1105,6 @@ describe('createBrowserRows visibility', () => {
   })
 
   const DESKTOP_ROWS = [
-    'desktop.sshAuth',
     'desktop.trayEnabled',
     'desktop.trayOnClose',
     'desktop.trayOnMinimize',
@@ -1126,6 +1126,39 @@ describe('createBrowserRows visibility', () => {
     const prefs = prefsWith({})
     for (const id of DESKTOP_ROWS)
       expect(visible(prefs, id), id).toBe(true)
+  })
+
+  it('hides desktop.sshAuth when capabilities.sshInteractiveAuth is false even inside the desktop app', () => {
+    const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue({
+      mode: 'tauri-desktop-distributed',
+      tunnels: false,
+      localWorker: false,
+      appControl: true,
+      windowControl: true,
+      systemPermissions: true,
+      localSolo: false,
+      sshInteractiveAuth: false,
+    })
+    try {
+      const prefs = prefsWith({})
+      desktop.mockReturnValue(true)
+      expect(visible(prefs, 'desktop.sshAuth')).toBe(false)
+
+      capsSpy.mockReturnValue({
+        mode: 'tauri-desktop-solo',
+        tunnels: true,
+        localWorker: false,
+        appControl: true,
+        windowControl: true,
+        systemPermissions: true,
+        localSolo: true,
+        sshInteractiveAuth: true,
+      })
+      expect(visible(prefs, 'desktop.sshAuth')).toBe(true)
+    }
+    finally {
+      capsSpy.mockRestore()
+    }
   })
 
   it('hides the close and minimize rows while the tray is off on both tiers', () => {

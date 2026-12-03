@@ -3485,19 +3485,77 @@ describe('desktop interactive SSH authentication', () => {
     })
     // Malformed prompt payload is dropped safely.
     await emit(TAURI_EVENT_SSH_AUTH_PROMPT, { promptId: '', kind: 'unknown' })
-    await emit(TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED, { promptId: 'p-1', reason: 'answered' })
+    await emit(TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED, { promptId: 'p-1', reason: 'completed' })
+    await emit(TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED, { promptId: 'p-2', reason: 'cancelled' })
+    await emit(TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED, { promptId: 'p-3', reason: 'expired' })
+    await emit(TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED, { promptId: 'p-4', reason: 'superseded' })
+    // Unknown, empty, or missing close reasons and empty promptIds are dropped safely.
+    await emit(TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED, { promptId: 'p-bad-1', reason: 'answered' })
+    await emit(TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED, { promptId: 'p-bad-2', reason: '' })
+    await emit(TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED, { promptId: 'p-bad-3' })
+    await emit(TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED, { promptId: '', reason: 'cancelled' })
     await emit(TAURI_EVENT_SSH_AUTH_STATE_CHANGED, sampleDiagnostics)
 
     await vi.waitFor(() => {
       expect(prompts).toHaveLength(1)
-      expect(closed).toHaveLength(1)
+      expect(closed).toHaveLength(4)
       expect(states).toHaveLength(1)
     })
-    expect(closed[0]).toEqual({ promptId: 'p-1', reason: 'answered' })
+    expect(closed).toEqual([
+      { promptId: 'p-1', reason: 'completed' },
+      { promptId: 'p-2', reason: 'cancelled' },
+      { promptId: 'p-3', reason: 'expired' },
+      { promptId: 'p-4', reason: 'superseded' },
+    ])
     expect(states[0]).toEqual(sampleDiagnostics)
 
     stopPrompt()
     stopClosed()
     stopState()
+  })
+
+  it('normalizes unknown SSH auth enum tokens and rejects invalid sign-in actions at the IPC boundary', async () => {
+    mockIPC((cmd) => {
+      if (cmd === 'get_ssh_auth_settings') {
+        return {
+          settings: {
+            interactiveAuthEnabled: true,
+            idleTimeout: 'bogus-timeout',
+            maxLifetime: 'bogus-lifetime',
+            lockOnSleepOrScreenLock: true,
+          },
+          diagnostics: {
+            sshAvailable: true,
+            sshVersion: 'OpenSSH_9.9p1',
+            interactiveSupported: true,
+            agentSource: 'bogus-source',
+            agentDetail: '',
+            keyringAvailable: false,
+            keyringLabel: '',
+            keyringUnavailableReason: '',
+            unlockedKeyCount: Number.NaN,
+            sessionPasswordCount: 2,
+          },
+        }
+      }
+      return undefined
+    })
+
+    const state = await platformBridge.getSshAuthSettings(false)
+    expect(state.settings).toEqual({
+      interactiveAuthEnabled: true,
+      idleTimeout: '4h',
+      maxLifetime: '12h',
+      lockOnSleepOrScreenLock: true,
+    })
+    expect(state.diagnostics.agentSource).toBe('none')
+    expect(state.diagnostics.unlockedKeyCount).toBe(0)
+    expect(state.diagnostics.sessionPasswordCount).toBe(2)
+
+    await expect(platformBridge.beginSshSignIn({
+      gatewayWorkerId: 'gw-local',
+      target: 'prod.example',
+      action: 'bogus' as never,
+    })).rejects.toThrow(/Invalid SSH sign-in action/)
   })
 })

@@ -1,11 +1,11 @@
 package sshworker
 
 import (
-	"bufio"
 	"bytes"
 	"os/exec"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,47 +16,44 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
-func newMockSingleSession(t *testing.T) (*SingleSession, *bytes.Buffer, func() string) {
+type lockedBytesBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBytesBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBytesBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func newMockSingleSession(t *testing.T) (*SingleSession, func() string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell mock single session test runs on Unix")
 	}
 
+	// Assign an io.Writer to cmd.Stdout instead of cmd.StdoutPipe so os/exec
+	// drains all child output before Cmd.Wait returns during CloseGraceful.
+	seenOut := &lockedBytesBuffer{}
 	cmd := exec.Command("/bin/sh", "-c", "while IFS= read -r line; do printf '%s\n' \"$line\"; [ \"$line\" = \"QUIT\" ] && exit 0; done")
+	cmd.Stdout = seenOut
 	stdinPipe, err := cmd.StdinPipe()
-	require.NoError(t, err)
-	stdoutPipe, err := cmd.StdoutPipe()
 	require.NoError(t, err)
 	require.NoError(t, cmd.Start())
 
-	var (
-		mu      sync.Mutex
-		seenOut bytes.Buffer
-		done    = make(chan struct{})
-	)
-	go func() {
-		defer close(done)
-		sc := bufio.NewScanner(stdoutPipe)
-		for sc.Scan() {
-			mu.Lock()
-			seenOut.WriteString(sc.Text())
-			seenOut.WriteByte('\n')
-			mu.Unlock()
-		}
-	}()
-
-	bp := &BridgeProcess{Cmd: cmd, Stdin: stdinPipe, Stdout: stdoutPipe}
-	sess := &SingleSession{proc: bp, br: bufio.NewReader(stdoutPipe)}
+	bp := &BridgeProcess{Cmd: cmd, Stdin: stdinPipe}
+	sess := &SingleSession{proc: bp}
 	t.Cleanup(func() {
 		_ = sess.Close()
-		<-done
 	})
-	return sess, &seenOut, func() string {
-		<-done
-		mu.Lock()
-		defer mu.Unlock()
-		return seenOut.String()
-	}
+	return sess, seenOut.String
 }
 
 func TestParkedTestStoreLifecycleAndBindingValidation(t *testing.T) {
@@ -89,7 +86,7 @@ func TestParkedTestStoreLifecycleAndBindingValidation(t *testing.T) {
 	assert.Equal(t, hashA, ParkedTestConfigHash(cfgADisplay))
 
 	// 1. Park + binding mismatch rejections + exact Adopt (once only).
-	sess1, _, _ := newMockSingleSession(t)
+	sess1, _ := newMockSingleSession(t)
 	key1 := ParkedTestKey{
 		OwnerUserID:             "usr-1",
 		HubScope:                "https://hub.example.test",
@@ -129,7 +126,7 @@ func TestParkedTestStoreLifecycleAndBindingValidation(t *testing.T) {
 	require.NoError(t, sess1.CloseGraceful(5*time.Second))
 
 	// 2. 61s wall-clock expiry evicts cleanly, sends QUIT, and fires onEvict.
-	sess2, _, readOut2 := newMockSingleSession(t)
+	sess2, readOut2 := newMockSingleSession(t)
 	key2 := ParkedTestKey{
 		OwnerUserID:             "usr-1",
 		HubScope:                "https://hub.example.test",
@@ -160,7 +157,7 @@ func TestParkedTestStoreLifecycleAndBindingValidation(t *testing.T) {
 	assert.False(t, ok)
 
 	// 3. CancelByGrant sends QUIT and fires onEvict.
-	sess3, _, readOut3 := newMockSingleSession(t)
+	sess3, readOut3 := newMockSingleSession(t)
 	key3 := ParkedTestKey{
 		OwnerUserID:             "usr-1",
 		HubScope:                "https://hub.example.test",
@@ -181,9 +178,9 @@ func TestParkedTestStoreLifecycleAndBindingValidation(t *testing.T) {
 
 	// 4. CancelByConfigHash closes only matching (owner, hubScope, configHash),
 	// leaving entries with different hashes or owners untouched.
-	sessMatch, _, readOutMatch := newMockSingleSession(t)
-	sessDiffHash, _, _ := newMockSingleSession(t)
-	sessDiffOwner, _, _ := newMockSingleSession(t)
+	sessMatch, readOutMatch := newMockSingleSession(t)
+	sessDiffHash, _ := newMockSingleSession(t)
+	sessDiffOwner, _ := newMockSingleSession(t)
 
 	kMatch := ParkedTestKey{OwnerUserID: "usr-1", HubScope: "hub-1", ConfigHash: hashA, VerifiedHopFingerprints: "fp", LinkedTestGrantID: "g-match"}
 	kDiffHash := ParkedTestKey{OwnerUserID: "usr-1", HubScope: "hub-1", ConfigHash: hashB, VerifiedHopFingerprints: "fp", LinkedTestGrantID: "g-diff-hash"}
@@ -227,7 +224,7 @@ func TestParkedTestStoreParkOnClosedStoreLeavesCleanupToCaller(t *testing.T) {
 	})
 	store.CloseAll()
 
-	sess, _, readOut := newMockSingleSession(t)
+	sess, readOut := newMockSingleSession(t)
 	_, err := store.Park(&ParkedTestEntry{
 		Key: ParkedTestKey{
 			OwnerUserID:             "usr-1",
@@ -253,4 +250,80 @@ func TestParkedTestStoreParkOnClosedStoreLeavesCleanupToCaller(t *testing.T) {
 
 	require.NoError(t, sess.CloseGraceful(5*time.Second))
 	assert.Contains(t, readOut(), "QUIT")
+}
+
+type barrierWriteCloser struct {
+	arrived *atomic.Int32
+	target  int32
+	allIn   chan struct{}
+	once    *sync.Once
+}
+
+func (*barrierWriteCloser) Write(p []byte) (int, error) { return len(p), nil }
+
+func (b *barrierWriteCloser) Close() error {
+	if b.arrived.Add(1) >= b.target {
+		b.once.Do(func() { close(b.allIn) })
+	}
+	<-b.allIn
+	return nil
+}
+
+func TestParkedTestStoreClosesMultipleEvictionsConcurrently(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell mock single session test runs on Unix")
+	}
+
+	ctx := testutil.DeadlineContext(t)
+	clk := testutil.NewQuartzMock(t)
+	store := NewParkedTestStore(clk, DefaultParkedTestTTL, nil)
+
+	var arrived atomic.Int32
+	allIn := make(chan struct{})
+	var barrierOnce sync.Once
+
+	makeBarrierSession := func() *SingleSession {
+		cmd := exec.Command("/bin/sh", "-c", "exit 0")
+		require.NoError(t, cmd.Start())
+		t.Cleanup(func() { _ = cmd.Wait() })
+		bwc := &barrierWriteCloser{
+			arrived: &arrived,
+			target:  2,
+			allIn:   allIn,
+			once:    &barrierOnce,
+		}
+		return &SingleSession{
+			proc: &BridgeProcess{Cmd: cmd, Stdin: bwc},
+		}
+	}
+
+	for i, grantID := range []string{"g-par-1", "g-par-2"} {
+		_, err := store.Park(&ParkedTestEntry{
+			Key: ParkedTestKey{
+				OwnerUserID:       "usr-1",
+				HubScope:          "hub-1",
+				ConfigHash:        "same-hash",
+				LinkedTestGrantID: grantID,
+			},
+			Session:    makeBarrierSession(),
+			UsedKeyIDs: []string{grantID},
+		})
+		require.NoError(t, err, "park %d", i)
+	}
+
+	// Both sessions' Stdin.Close block on the 2-party barrier; serial eviction
+	// would deadlock, while concurrent eviction opens the barrier immediately.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		store.CloseAllWithTimeout(50 * time.Millisecond)
+	}()
+
+	select {
+	case <-done:
+	case <-ctx.Done():
+		barrierOnce.Do(func() { close(allIn) })
+		t.Fatal("CloseAllWithTimeout did not close multiple evicted sessions concurrently")
+	}
+	assert.Equal(t, int32(2), arrived.Load())
 }

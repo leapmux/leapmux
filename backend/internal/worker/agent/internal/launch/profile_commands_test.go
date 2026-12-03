@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/util/procutil"
 	"github.com/stretchr/testify/assert"
@@ -109,32 +110,15 @@ func wrapTestCommand(t *testing.T, ctx context.Context, spec WrapSpec) (*exec.Cm
 	return prepared.Cmd, prepared.Delimiter, prepared.MetaPrefix
 }
 
-func bashInvocationPath(t *testing.T, command string) (string, bool) {
-	t.Helper()
-	quoted, found := strings.CutPrefix(command, bashInvocationPrefix)
-	if !found {
-		return "", false
-	}
-	require.GreaterOrEqual(t, len(quoted), 2)
-	require.True(t, strings.HasPrefix(quoted, "'") && strings.HasSuffix(quoted, "'"))
-	return filepath.FromSlash(strings.ReplaceAll(quoted[1:len(quoted)-1], `'\''`, "'")), true
-}
-
-func renderedWrapScript(t *testing.T, cmd *exec.Cmd) string {
-	t.Helper()
-	script := cmd.Args[len(cmd.Args)-1]
-	path, found := bashInvocationPath(t, script)
-	if !found {
-		quotedPath, sourcedCsh := strings.CutPrefix(script, cshInvocationPrefix)
-		if !sourcedCsh {
-			return script
+func testPinVariableNames() []string {
+	var names []string
+	for _, entry := range os.Environ() {
+		if strings.HasPrefix(entry, "__LEAPMUX_PIN_") {
+			name, _, _ := strings.Cut(entry, "=")
+			names = append(names, name)
 		}
-		require.True(t, strings.HasPrefix(quotedPath, "'") && strings.HasSuffix(quotedPath, "'"))
-		path = strings.NewReplacer("'\\''", "'", "\\!", "!").Replace(quotedPath[1 : len(quotedPath)-1])
 	}
-	file, err := os.ReadFile(path)
-	require.NoError(t, err)
-	return string(file)
+	return names
 }
 
 func assertProfileCandidateExhaustion(t *testing.T, shell string, names ...string) string {
@@ -210,8 +194,8 @@ func TestProfileCommandPowerShellRegistrySizedProbe(t *testing.T) {
 
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
-			script := renderCommandProbe(terminal.ShellBaseName(shell), nonce, names, false, false)
-			cmd, err := newShellCommand(ctx, shell, false, script, t.TempDir(), nil)
+			script := shellwrap.RenderCommandProbe(terminal.ShellBaseName(shell), nonce, names, false, false)
+			cmd, err := shellwrap.NewShellCommand(ctx, shell, false, script, t.TempDir(), nil)
 			require.NoError(t, err)
 			quote := shellquote.PowerShell.Quote
 			prependPowerShellProfile(cmd, "$env:PATH = "+quote(filepath.Dir(shell))+"\n"+

@@ -25,16 +25,11 @@ pub(crate) fn install(shell: Arc<DesktopShell>) {
 }
 
 /// Sends a single `NotifyOsSessionLockedRequest` over `session`.
-pub(crate) async fn notify_os_session_locked(
-    session: &SidecarSession,
-    reason: &str,
-) -> Result<(), String> {
+pub(crate) async fn notify_os_session_locked(session: &SidecarSession) -> Result<(), String> {
     check_response(
         session
             .send_request_async(proto::request::Method::NotifyOsSessionLocked(
-                proto::NotifyOsSessionLockedRequest {
-                    reason: reason.to_string(),
-                },
+                proto::NotifyOsSessionLockedRequest {},
             ))
             .await?,
     )?;
@@ -45,8 +40,8 @@ pub(crate) async fn notify_os_session_locked(
 /// platform callback thread without blocking AppKit, Win32, or GLib.
 pub(crate) fn spawn_notify_os_session_locked(shell: Arc<DesktopShell>, reason: &'static str) {
     tauri::async_runtime::spawn(async move {
-        if let Err(err) = notify_os_session_locked(&shell.session, reason).await {
-            crate::shell_log!("notify sidecar of OS {reason}: {err}");
+        if let Err(err) = notify_os_session_locked(&shell.session).await {
+            crate::shell_log!("failed to notify sidecar of OS session lock ({reason}): {err}");
         }
     });
 }
@@ -59,43 +54,39 @@ mod tests {
     use crate::tests::{distributed_sidecar_session, resolve_test_request};
 
     #[test]
-    fn notify_os_session_locked_delivers_sleep_and_screen_lock_requests() {
+    fn notify_os_session_locked_delivers_empty_session_lock_request() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("current-thread runtime");
 
         runtime.block_on(async {
-            for reason in ["sleep", "screen_lock"] {
-                let (session, mut writer_rx) = distributed_sidecar_session(true, "wrk-local");
-                let fut = notify_os_session_locked(&session, reason);
-                tokio::pin!(fut);
+            let (session, mut writer_rx) = distributed_sidecar_session(true, "wrk-local");
+            let fut = notify_os_session_locked(&session);
+            tokio::pin!(fut);
 
-                let polled = std::future::poll_fn(|cx| {
-                    let _ = fut.as_mut().poll(cx);
-                    std::task::Poll::Ready(())
-                });
-                polled.await;
+            let polled = std::future::poll_fn(|cx| {
+                let _ = fut.as_mut().poll(cx);
+                std::task::Poll::Ready(())
+            });
+            polled.await;
 
-                let req = resolve_test_request(
-                    &session,
-                    &mut writer_rx,
-                    proto::Response {
-                        id: 0,
-                        error: String::new(),
-                        result: None,
-                    },
-                );
-                assert_eq!(
-                    req.method,
-                    Some(proto::request::Method::NotifyOsSessionLocked(
-                        proto::NotifyOsSessionLockedRequest {
-                            reason: reason.to_string(),
-                        }
-                    ))
-                );
+            let req = resolve_test_request(
+                &session,
+                &mut writer_rx,
+                proto::Response {
+                    id: 0,
+                    error: String::new(),
+                    result: None,
+                },
+            );
+            assert_eq!(
+                req.method,
+                Some(proto::request::Method::NotifyOsSessionLocked(
+                    proto::NotifyOsSessionLockedRequest {}
+                ))
+            );
 
-                fut.await.expect("notify_os_session_locked succeeds");
-            }
+            fut.await.expect("notify_os_session_locked succeeds");
         });
     }
 }

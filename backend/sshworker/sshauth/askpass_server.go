@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -24,7 +25,11 @@ import (
 	desktopv1 "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 )
 
-const maxAskpassLineBytes = 64 * 1024
+const (
+	maxAskpassLineBytes = 64 * 1024
+	askpassReadTimeout  = 10 * time.Second
+	askpassWriteTimeout = 5 * time.Second
+)
 
 type askpassRequest struct {
 	Token            string `json:"token"`
@@ -48,12 +53,12 @@ type PromptReply struct {
 
 // PromptHandler presents an interactive prompt to the Desktop UI and waits for
 // the user's reply (or context cancellation). For SECURITY_KEY_TOUCH prompts,
-// AskpassServer invokes OnTouchPrompt instead so the hold_open IPC response can
+// AskpassServer invokes EmitPrompt instead so the hold_open IPC response can
 // be returned immediately while allowing the user to click Cancel.
 type PromptHandler interface {
 	PromptUser(ctx context.Context, event *desktopv1.SshAuthPromptEvent) (PromptReply, error)
 	EmitPrompt(event *desktopv1.SshAuthPromptEvent)
-	EmitPromptClosed(promptID, reason string)
+	EmitPromptClosed(promptID string, reason desktopv1.SshAuthPromptCloseReason)
 }
 
 // AskpassServerOptions configures a per-attempt AskpassServer.
@@ -90,6 +95,12 @@ type AskpassServer struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
+	connMu      sync.Mutex
+	closed      bool
+	activeConns map[net.Conn]struct{}
+	closeOnce   sync.Once
+	closeErr    error
+
 	promptSeq atomic.Uint64
 
 	stateMu          sync.Mutex
@@ -113,11 +124,11 @@ type activeTouchPrompt struct {
 	cancelCh chan struct{}
 	closedCh chan struct{}
 	reasonMu sync.Mutex
-	reason   string
+	reason   desktopv1.SshAuthPromptCloseReason
 	once     sync.Once
 }
 
-func (a *activeTouchPrompt) cancel(reason string) {
+func (a *activeTouchPrompt) cancel(reason desktopv1.SshAuthPromptCloseReason) {
 	a.once.Do(func() {
 		a.reasonMu.Lock()
 		a.reason = reason
@@ -126,13 +137,24 @@ func (a *activeTouchPrompt) cancel(reason string) {
 	})
 }
 
-func (a *activeTouchPrompt) cancelReason() string {
+func (a *activeTouchPrompt) cancelReason() desktopv1.SshAuthPromptCloseReason {
 	a.reasonMu.Lock()
 	defer a.reasonMu.Unlock()
-	if a.reason == "" {
-		return "cancelled"
+	if a.reason == desktopv1.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_UNSPECIFIED {
+		return desktopv1.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_CANCELLED
 	}
 	return a.reason
+}
+
+func touchCancelError(reason desktopv1.SshAuthPromptCloseReason) (string, bool) {
+	switch reason {
+	case desktopv1.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_CANCELLED:
+		return "cancelled", true
+	case desktopv1.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_EXPIRED:
+		return "expired", true
+	default:
+		return "", false
+	}
 }
 
 // NewAskpassServer binds a private local IPC listener and starts accepting
@@ -162,6 +184,7 @@ func NewAskpassServer(parentCtx context.Context, opts AskpassServerOptions) (*As
 		cleanupDir:       cleanupDir,
 		ctx:              ctx,
 		cancel:           cancel,
+		activeConns:      make(map[net.Conn]struct{}),
 		triedAutoPrompts: make(map[string]*triedAutoPrompt),
 		usedKeyIDs:       make(map[string]struct{}),
 	}
@@ -220,9 +243,9 @@ func (s *AskpassServer) CancelTouchPrompt(promptID string) bool {
 	s.touchMu.Unlock()
 
 	// Wait for handleTouchPrompt to send the cancellation reply frame and emit
-	// SshAuthPromptClosedEvent("cancelled") BEFORE CancelAttempt cancels
+	// SshAuthPromptClosedEvent(CANCELLED) BEFORE CancelAttempt cancels
 	// parentCtx so s.ctx.Done() cannot race active.cancelCh.
-	active.cancel("cancelled")
+	active.cancel(desktopv1.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_CANCELLED)
 	<-active.closedCh
 	if s.opts.CancelAttempt != nil {
 		s.opts.CancelAttempt()
@@ -260,21 +283,34 @@ func (s *AskpassServer) InvalidateTriedAutoCredentials() {
 	s.evictAndMarkStaleAccounts(toInvalidate)
 }
 
-// Close shuts down the askpass listener, closes any held touch prompt, waits
-// for active connection handlers, and removes the temporary socket file.
+// Close shuts down the askpass listener, closes any held touch prompt and
+// active peer connections, waits for connection handlers, and removes the
+// temporary socket file.
 func (s *AskpassServer) Close() error {
-	closeReason := "cancelled"
-	if errors.Is(s.ctx.Err(), context.DeadlineExceeded) {
-		closeReason = "expired"
-	}
-	s.dismissActiveTouch(closeReason)
-	s.cancel()
-	err := s.listener.Close()
-	s.wg.Wait()
-	if s.cleanupDir != nil {
-		s.cleanupDir()
-	}
-	return err
+	s.closeOnce.Do(func() {
+		closeReason := desktopv1.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_CANCELLED
+		if errors.Is(s.ctx.Err(), context.DeadlineExceeded) {
+			closeReason = desktopv1.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_EXPIRED
+		}
+		s.dismissActiveTouch(closeReason)
+		s.cancel()
+		s.closeErr = s.listener.Close()
+
+		s.connMu.Lock()
+		s.closed = true
+		conns := s.activeConns
+		s.activeConns = nil
+		s.connMu.Unlock()
+		for c := range conns {
+			_ = c.Close()
+		}
+
+		s.wg.Wait()
+		if s.cleanupDir != nil {
+			s.cleanupDir()
+		}
+	})
+	return s.closeErr
 }
 
 func (s *AskpassServer) nextPromptID() string {
@@ -295,9 +331,23 @@ func (s *AskpassServer) acceptLoop() {
 		// Dispatch each accepted IPC connection in its own goroutine so an
 		// active hold_open (SECURITY_KEY_TOUCH) connection never blocks
 		// accepting a subsequent prompt.
+		s.connMu.Lock()
+		if s.closed {
+			s.connMu.Unlock()
+			_ = conn.Close()
+			return
+		}
+		s.activeConns[conn] = struct{}{}
 		s.wg.Add(1)
+		s.connMu.Unlock()
+
 		go func(c net.Conn) {
 			defer s.wg.Done()
+			defer func() {
+				s.connMu.Lock()
+				delete(s.activeConns, c)
+				s.connMu.Unlock()
+			}()
 			s.handleConn(c)
 		}(conn)
 	}
@@ -313,12 +363,15 @@ func (s *AskpassServer) handleConn(conn net.Conn) {
 		}
 	}
 
+	_ = conn.SetReadDeadline(time.Now().Add(askpassReadTimeout))
 	br := bufio.NewReaderSize(conn, 8192)
 	line, err := readLimitedLine(br, maxAskpassLineBytes)
 	if err != nil {
 		writeAskpassResponse(conn, askpassResponse{OK: false, Error: "invalid askpass request"})
 		return
 	}
+	_ = conn.SetReadDeadline(time.Time{})
+
 	var req askpassRequest
 	if err := json.Unmarshal(line, &req); err != nil {
 		writeAskpassResponse(conn, askpassResponse{OK: false, Error: "malformed askpass request"})
@@ -337,7 +390,7 @@ func (s *AskpassServer) handleConn(conn net.Conn) {
 
 	// Any subsequent askpass prompt immediately supersedes and dismisses any
 	// active SECURITY_KEY_TOUCH prompt so the UI never FIFO-deadlocks.
-	s.dismissActiveTouch("superseded")
+	s.dismissActiveTouch(desktopv1.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_SUPERSEDED)
 
 	if cls.HoldOpen {
 		s.handleTouchPrompt(conn, br, cls)
@@ -357,13 +410,49 @@ func (s *AskpassServer) handleConn(conn net.Conn) {
 	}
 }
 
+func (s *AskpassServer) rejectIfSilent(conn net.Conn) bool {
+	if !s.opts.SilentOnly && s.opts.PromptHandler != nil {
+		return false
+	}
+	writeAskpassResponse(conn, askpassResponse{OK: false, Error: "interactive prompt disabled in silent mode"})
+	return true
+}
+
+func (s *AskpassServer) buildPromptEvent(cls ClassifiedPrompt, remoteNotice, inlineError string) *desktopv1.SshAuthPromptEvent {
+	return &desktopv1.SshAuthPromptEvent{
+		PromptId:                s.nextPromptID(),
+		GrantId:                 s.opts.GrantID,
+		HostLabel:               s.opts.ClassifyCtx.HostLabel,
+		HopLabel:                cls.HopLabel,
+		Kind:                    cls.Kind,
+		PromptText:              cls.PromptText,
+		RemoteNotice:            remoteNotice,
+		KeyPath:                 cls.KeyPath,
+		KeyFingerprint:          cls.KeyFingerprint,
+		DefaultPersistence:      cls.DefaultPersistence,
+		AllowSessionPersistence: cls.AllowSessionPersistence,
+		AllowKeyringPersistence: cls.AllowKeyringPersistence,
+		KeyringLabel:            s.opts.ClassifyCtx.KeyringLabel,
+		InlineError:             inlineError,
+	}
+}
+
+func (s *AskpassServer) promptUserOrCancel(conn net.Conn, ev *desktopv1.SshAuthPromptEvent) (PromptReply, bool) {
+	reply, err := s.opts.PromptHandler.PromptUser(s.ctx, ev)
+	if err != nil || reply.Cancelled {
+		writeAskpassResponse(conn, askpassResponse{OK: false, Error: "cancelled"})
+		return PromptReply{}, false
+	}
+	return reply, true
+}
+
 func (s *AskpassServer) handleTouchPrompt(conn net.Conn, br *bufio.Reader, cls ClassifiedPrompt) {
-	if s.opts.SilentOnly || s.opts.PromptHandler == nil {
-		writeAskpassResponse(conn, askpassResponse{OK: false, Error: "interactive prompt disabled in silent mode"})
+	if s.rejectIfSilent(conn) {
 		return
 	}
 
-	promptID := s.nextPromptID()
+	ev := s.buildPromptEvent(cls, "", "")
+	promptID := ev.GetPromptId()
 	active := &activeTouchPrompt{
 		promptID: promptID,
 		cancelCh: make(chan struct{}),
@@ -375,17 +464,7 @@ func (s *AskpassServer) handleTouchPrompt(conn net.Conn, br *bufio.Reader, cls C
 	s.activeTouch = active
 	s.touchMu.Unlock()
 
-	s.opts.PromptHandler.EmitPrompt(&desktopv1.SshAuthPromptEvent{
-		PromptId:                promptID,
-		GrantId:                 s.opts.GrantID,
-		HostLabel:               s.opts.ClassifyCtx.HostLabel,
-		HopLabel:                cls.HopLabel,
-		Kind:                    cls.Kind,
-		PromptText:              cls.PromptText,
-		DefaultPersistence:      desktopv1.SshCredentialPersistence_SSH_CREDENTIAL_PERSISTENCE_ONCE,
-		AllowSessionPersistence: false,
-		AllowKeyringPersistence: false,
-	})
+	s.opts.PromptHandler.EmitPrompt(ev)
 
 	writeAskpassResponse(conn, askpassResponse{OK: true, HoldOpen: true})
 
@@ -398,12 +477,12 @@ func (s *AskpassServer) handleTouchPrompt(conn net.Conn, br *bufio.Reader, cls C
 		_, _ = io.Copy(io.Discard, br)
 	}()
 
-	reason := "completed"
+	reason := desktopv1.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_COMPLETED
 	select {
 	case <-active.cancelCh:
 		reason = active.cancelReason()
-		if reason == "cancelled" || reason == "expired" {
-			writeAskpassResponse(conn, askpassResponse{OK: false, Error: reason})
+		if errText, sendErr := touchCancelError(reason); sendErr {
+			writeAskpassResponse(conn, askpassResponse{OK: false, Error: errText})
 		}
 		_ = conn.Close()
 		<-eofCh
@@ -412,22 +491,24 @@ func (s *AskpassServer) handleTouchPrompt(conn net.Conn, br *bufio.Reader, cls C
 		case <-active.cancelCh:
 			reason = active.cancelReason()
 		default:
-			reason = "completed"
+			reason = desktopv1.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_COMPLETED
 		}
 	case <-s.ctx.Done():
 		select {
 		case <-active.cancelCh:
 			reason = active.cancelReason()
-			if reason == "cancelled" || reason == "expired" {
-				writeAskpassResponse(conn, askpassResponse{OK: false, Error: reason})
+			if errText, sendErr := touchCancelError(reason); sendErr {
+				writeAskpassResponse(conn, askpassResponse{OK: false, Error: errText})
 			}
 		default:
 			if errors.Is(s.ctx.Err(), context.DeadlineExceeded) {
-				reason = "expired"
+				reason = desktopv1.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_EXPIRED
 			} else {
-				reason = "cancelled"
+				reason = desktopv1.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_CANCELLED
 			}
-			writeAskpassResponse(conn, askpassResponse{OK: false, Error: reason})
+			if errText, sendErr := touchCancelError(reason); sendErr {
+				writeAskpassResponse(conn, askpassResponse{OK: false, Error: errText})
+			}
 		}
 		_ = conn.Close()
 		<-eofCh
@@ -442,7 +523,7 @@ func (s *AskpassServer) handleTouchPrompt(conn net.Conn, br *bufio.Reader, cls C
 	s.opts.PromptHandler.EmitPromptClosed(promptID, reason)
 }
 
-func (s *AskpassServer) dismissActiveTouch(reason string) {
+func (s *AskpassServer) dismissActiveTouch(reason desktopv1.SshAuthPromptCloseReason) {
 	s.touchMu.Lock()
 	active := s.activeTouch
 	s.activeTouch = nil
@@ -455,8 +536,7 @@ func (s *AskpassServer) dismissActiveTouch(reason string) {
 }
 
 func (s *AskpassServer) handleKeyPassphrase(conn net.Conn, cls ClassifiedPrompt) {
-	if s.opts.SilentOnly || s.opts.PromptHandler == nil {
-		writeAskpassResponse(conn, askpassResponse{OK: false, Error: "interactive prompt disabled in silent mode"})
+	if s.rejectIfSilent(conn) {
 		return
 	}
 
@@ -464,26 +544,9 @@ func (s *AskpassServer) handleKeyPassphrase(conn net.Conn, cls ClassifiedPrompt)
 	// are pre-loaded into HostAgentProxy before launching ssh.
 	inlineError := ""
 	for {
-		promptID := s.nextPromptID()
-		ev := &desktopv1.SshAuthPromptEvent{
-			PromptId:                promptID,
-			GrantId:                 s.opts.GrantID,
-			HostLabel:               s.opts.ClassifyCtx.HostLabel,
-			HopLabel:                cls.HopLabel,
-			Kind:                    cls.Kind,
-			PromptText:              cls.PromptText,
-			KeyPath:                 cls.KeyPath,
-			KeyFingerprint:          cls.KeyFingerprint,
-			DefaultPersistence:      cls.DefaultPersistence,
-			AllowSessionPersistence: cls.AllowSessionPersistence,
-			AllowKeyringPersistence: cls.AllowKeyringPersistence,
-			KeyringLabel:            s.opts.ClassifyCtx.KeyringLabel,
-			InlineError:             inlineError,
-		}
-
-		reply, err := s.opts.PromptHandler.PromptUser(s.ctx, ev)
-		if err != nil || reply.Cancelled {
-			writeAskpassResponse(conn, askpassResponse{OK: false, Error: "cancelled"})
+		ev := s.buildPromptEvent(cls, "", inlineError)
+		reply, ok := s.promptUserOrCancel(conn, ev)
+		if !ok {
 			return
 		}
 
@@ -513,9 +576,11 @@ func (s *AskpassServer) handleKeyPassphrase(conn net.Conn, cls ClassifiedPrompt)
 				inlineError = "Incorrect passphrase. Please try again."
 				continue
 			}
-			// OpenSSH-container hardware/PQ key: decryption succeeded if Go's
-			// ssh parser only complains about an unhandled inner key algorithm.
-			if cls.KeyFormat == KeyFormatOpenSSHUnsupported && isUnhandledSSHKeyTypeError(parseErr) {
+			// Unsupported cipher/KDF/rounds/PEM type, or an OpenSSH-container
+			// hardware/PQ key whose decryption succeeded before hitting an
+			// unhandled inner key algorithm: fall back to Once passthrough so
+			// OpenSSH handles decryption instead of looping.
+			if isUnsupportedLocalKeyError(parseErr) || (cls.KeyFormat == KeyFormatOpenSSHUnsupported && isUnhandledSSHKeyTypeError(parseErr)) {
 				writeAskpassResponse(conn, askpassResponse{OK: true, Secret: reply.Secret})
 				clear(secretBytes)
 				return
@@ -548,7 +613,9 @@ func (s *AskpassServer) handleKeyPassphrase(conn net.Conn, cls ClassifiedPrompt)
 				}
 				if persistence == desktopv1.SshCredentialPersistence_SSH_CREDENTIAL_PERSISTENCE_OS_KEYRING && s.opts.Keyring != nil {
 					label := fmt.Sprintf("SSH key %s", cls.KeyPath)
-					_, _ = s.opts.Keyring.SaveKeyPassphrase(s.ctx, cls.CanonicalKeyPath, fp, label, secretBytes)
+					if _, saveErr := s.opts.Keyring.SaveKeyPassphrase(s.ctx, cls.CanonicalKeyPath, fp, label, secretBytes); saveErr != nil {
+						slog.Warn("failed to save SSH key passphrase to OS keyring", "key_path", cls.CanonicalKeyPath, "err", saveErr)
+					}
 				}
 			}
 		}
@@ -622,8 +689,7 @@ func (s *AskpassServer) handleServerPrompt(conn net.Conn, cls ClassifiedPrompt) 
 		}
 	}
 
-	if s.opts.SilentOnly || s.opts.PromptHandler == nil {
-		writeAskpassResponse(conn, askpassResponse{OK: false, Error: "interactive prompt disabled in silent mode"})
+	if s.rejectIfSilent(conn) {
 		return
 	}
 
@@ -632,24 +698,9 @@ func (s *AskpassServer) handleServerPrompt(conn net.Conn, cls ClassifiedPrompt) 
 		remoteNotice = s.opts.StderrRelay.Notice()
 	}
 
-	ev := &desktopv1.SshAuthPromptEvent{
-		PromptId:                s.nextPromptID(),
-		GrantId:                 s.opts.GrantID,
-		HostLabel:               s.opts.ClassifyCtx.HostLabel,
-		HopLabel:                cls.HopLabel,
-		Kind:                    cls.Kind,
-		PromptText:              cls.PromptText,
-		RemoteNotice:            remoteNotice,
-		DefaultPersistence:      cls.DefaultPersistence,
-		AllowSessionPersistence: cls.AllowSessionPersistence,
-		AllowKeyringPersistence: cls.AllowKeyringPersistence,
-		KeyringLabel:            s.opts.ClassifyCtx.KeyringLabel,
-		InlineError:             inlineError,
-	}
-
-	reply, err := s.opts.PromptHandler.PromptUser(s.ctx, ev)
-	if err != nil || reply.Cancelled {
-		writeAskpassResponse(conn, askpassResponse{OK: false, Error: "cancelled"})
+	ev := s.buildPromptEvent(cls, remoteNotice, inlineError)
+	reply, ok := s.promptUserOrCancel(conn, ev)
+	if !ok {
 		return
 	}
 
@@ -688,25 +739,13 @@ func (s *AskpassServer) handleServerPrompt(conn net.Conn, cls ClassifiedPrompt) 
 }
 
 func (s *AskpassServer) handleHardwarePIN(conn net.Conn, cls ClassifiedPrompt) {
-	if s.opts.SilentOnly || s.opts.PromptHandler == nil {
-		writeAskpassResponse(conn, askpassResponse{OK: false, Error: "interactive prompt disabled in silent mode"})
+	if s.rejectIfSilent(conn) {
 		return
 	}
 
-	ev := &desktopv1.SshAuthPromptEvent{
-		PromptId:                s.nextPromptID(),
-		GrantId:                 s.opts.GrantID,
-		HostLabel:               s.opts.ClassifyCtx.HostLabel,
-		HopLabel:                cls.HopLabel,
-		Kind:                    cls.Kind,
-		PromptText:              cls.PromptText,
-		DefaultPersistence:      desktopv1.SshCredentialPersistence_SSH_CREDENTIAL_PERSISTENCE_ONCE,
-		AllowSessionPersistence: false,
-		AllowKeyringPersistence: false,
-	}
-	reply, err := s.opts.PromptHandler.PromptUser(s.ctx, ev)
-	if err != nil || reply.Cancelled {
-		writeAskpassResponse(conn, askpassResponse{OK: false, Error: "cancelled"})
+	ev := s.buildPromptEvent(cls, "", "")
+	reply, ok := s.promptUserOrCancel(conn, ev)
+	if !ok {
 		return
 	}
 	writeAskpassResponse(conn, askpassResponse{OK: true, Secret: reply.Secret})
@@ -719,7 +758,7 @@ func (s *AskpassServer) lookupSavedPassword(lookup PasswordLookup, trustedFinger
 		}
 	}
 	if s.opts.Keyring != nil {
-		sec, acct, ok, err := s.opts.Keyring.LoadHostPassword(s.ctx, lookup, trustedFingerprints)
+		sec, acct, ok, err := s.opts.Keyring.LoadHostPassword(s.ctx, lookup, trustedFingerprints, s.opts.SilentOnly)
 		if err == nil && ok {
 			return sec, acct, true
 		}
@@ -792,13 +831,36 @@ func isUnhandledSSHKeyTypeError(err error) bool {
 	return err != nil && strings.Contains(strings.ToLower(err.Error()), "unhandled key type")
 }
 
+func isUnsupportedLocalKeyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, token := range []string{
+		"unknown cipher",
+		"unknown kdf",
+		"bcrypt kdf rounds",
+		"unsupported key type",
+		"unsupported curve",
+		"not supported",
+		"cannot decode encrypted private keys",
+	} {
+		if strings.Contains(msg, token) {
+			return true
+		}
+	}
+	return false
+}
+
 func writeAskpassResponse(conn net.Conn, resp askpassResponse) {
 	data, err := json.Marshal(resp)
 	if err != nil {
 		return
 	}
 	data = append(data, '\n')
+	_ = conn.SetWriteDeadline(time.Now().Add(askpassWriteTimeout))
 	_, _ = conn.Write(data)
+	_ = conn.SetWriteDeadline(time.Time{})
 	clear(data)
 }
 

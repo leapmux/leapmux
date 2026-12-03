@@ -45,30 +45,33 @@ type ParkedTestEntry struct {
 }
 
 // ParkedTestConfigHash computes a deterministic SHA-256 hex digest over all
-// connection-affecting fields of cfg (matching ConnectionFieldsChanged:
-// excluding DisplayName and AutoConnect).
+// connection-affecting fields of cfg (derived from connectionOnlyConfig so
+// ConnectionFieldsChanged and ParkedTestConfigHash never drift).
 func ParkedTestConfigHash(cfg *leapmuxv1.SshHostConfig) string {
 	h := sha256.New()
 	writeField := func(k, v string) {
 		h.Write([]byte(k))
 		h.Write([]byte{0})
+		h.Write([]byte(strconv.Itoa(len(v))))
+		h.Write([]byte{':'})
 		h.Write([]byte(v))
 		h.Write([]byte{0})
 	}
-	if cfg != nil {
-		writeField("target", cfg.GetTarget())
-		writeField("user", cfg.GetUser())
-		writeField("port", strconv.Itoa(int(cfg.GetPort())))
-		writeField("identity_file", cfg.GetIdentityFile())
-		writeField("proxy_jump", cfg.GetProxyJump())
-		writeField("remote_data_dir", cfg.GetRemoteDataDir())
-		writeField("forward_agent", strconv.FormatBool(cfg.GetForwardAgent()))
-		writeField("binary_source", strconv.Itoa(int(cfg.GetBinarySource())))
-		writeField("transport_mode", strconv.Itoa(int(cfg.GetTransportMode())))
-		writeField("non_interactive_only", strconv.FormatBool(cfg.GetNonInteractiveOnly()))
-		for _, opt := range cfg.GetExtraSshOptions() {
-			writeField("extra", opt)
+	m := connectionOnlyConfig(cfg).ProtoReflect()
+	fds := m.Descriptor().Fields()
+	for i := range fds.Len() {
+		fd := fds.Get(i)
+		name := string(fd.Name())
+		v := m.Get(fd)
+		if fd.IsList() {
+			list := v.List()
+			writeField(name+":len", strconv.Itoa(list.Len()))
+			for j := range list.Len() {
+				writeField(name, list.Get(j).String())
+			}
+			continue
 		}
+		writeField(name, v.String())
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -94,7 +97,8 @@ type ParkedTestStore struct {
 
 // NewParkedTestStore constructs a ParkedTestStore using clk (defaults to real
 // wall clock) and ttl (defaults to DefaultParkedTestTTL). onEvict runs outside
-// the store mutex whenever an entry expires or is canceled without adoption.
+// the store mutex whenever an entry expires or is canceled without adoption,
+// and may be called concurrently when multiple entries are evicted together.
 func NewParkedTestStore(clk quartz.Clock, ttl time.Duration, onEvict func(usedKeyIDs []string)) *ParkedTestStore {
 	if clk == nil {
 		clk = quartz.NewReal()
@@ -108,14 +112,6 @@ func NewParkedTestStore(clk quartz.Clock, ttl time.Duration, onEvict func(usedKe
 		onEvict: onEvict,
 		entries: make(map[string]*parkedSlot),
 	}
-}
-
-// SetEvictHook replaces the eviction callback invoked when parked entries
-// expire or are canceled without adoption.
-func (s *ParkedTestStore) SetEvictHook(fn func(usedKeyIDs []string)) {
-	s.mu.Lock()
-	s.onEvict = fn
-	s.mu.Unlock()
 }
 
 // Park stores entry under entry.Key.LinkedTestGrantID and schedules its
@@ -162,12 +158,11 @@ func (s *ParkedTestStore) Park(entry *ParkedTestEntry) (time.Time, error) {
 	}
 	s.entries[grantID] = slot
 	s.wg.Add(1)
-	onEvict := s.onEvict
 	s.mu.Unlock()
 
 	if replaced != nil {
 		s.stopSlot(replaced)
-		s.closeEvicted(replaced.entry, onEvict)
+		s.closeEvictedWithTimeout(replaced.entry, DefaultPersistentCloseTimeout)
 	}
 
 	go func() {
@@ -201,10 +196,9 @@ func (s *ParkedTestStore) Adopt(key ParkedTestKey) (*ParkedTestEntry, bool) {
 	}
 	if !now.Before(slot.entry.ExpiresAt) {
 		delete(s.entries, key.LinkedTestGrantID)
-		onEvict := s.onEvict
 		s.mu.Unlock()
 		s.stopSlot(slot)
-		s.closeEvicted(slot.entry, onEvict)
+		s.closeEvictedWithTimeout(slot.entry, DefaultPersistentCloseTimeout)
 		return nil, false
 	}
 	if slot.entry.Key != key {
@@ -230,11 +224,10 @@ func (s *ParkedTestStore) CancelByGrant(grantID string) bool {
 		return false
 	}
 	delete(s.entries, grantID)
-	onEvict := s.onEvict
 	s.mu.Unlock()
 
 	s.stopSlot(slot)
-	s.closeEvicted(slot.entry, onEvict)
+	s.closeEvictedWithTimeout(slot.entry, DefaultPersistentCloseTimeout)
 	return true
 }
 
@@ -245,83 +238,46 @@ func (s *ParkedTestStore) CancelByConfigHash(ownerUserID, hubScope, configHash s
 	if configHash == "" {
 		return 0
 	}
-	s.mu.Lock()
-	var removed []*parkedSlot
-	for id, slot := range s.entries {
-		k := slot.entry.Key
-		if k.OwnerUserID == ownerUserID && k.HubScope == hubScope && k.ConfigHash == configHash {
-			removed = append(removed, slot)
-			delete(s.entries, id)
-		}
-	}
-	onEvict := s.onEvict
-	s.mu.Unlock()
-
-	for _, slot := range removed {
-		s.stopSlot(slot)
-		s.closeEvicted(slot.entry, onEvict)
-	}
-	return len(removed)
+	evicted := s.evictMatching(func(e *ParkedTestEntry) bool {
+		k := e.Key
+		return k.OwnerUserID == ownerUserID && k.HubScope == hubScope && k.ConfigHash == configHash
+	})
+	s.closeEvictedBatch(evicted, DefaultPersistentCloseTimeout)
+	return len(evicted)
 }
 
 // SweepExpired removes and closes every entry whose wall-clock ExpiresAt is at
 // or before clock.Now().Round(0).
 func (s *ParkedTestStore) SweepExpired() int {
 	now := s.clock.Now().Round(0)
-	s.mu.Lock()
-	var expired []*parkedSlot
-	for id, slot := range s.entries {
-		if !now.Before(slot.entry.ExpiresAt) {
-			expired = append(expired, slot)
-			delete(s.entries, id)
-		}
-	}
-	onEvict := s.onEvict
-	s.mu.Unlock()
-
-	for _, slot := range expired {
-		s.stopSlot(slot)
-		s.closeEvicted(slot.entry, onEvict)
-	}
-	return len(expired)
+	evicted := s.evictMatching(func(e *ParkedTestEntry) bool {
+		return !now.Before(e.ExpiresAt)
+	})
+	s.closeEvictedBatch(evicted, DefaultPersistentCloseTimeout)
+	return len(evicted)
 }
 
-// CloseAll cancels and closes every parked session and waits for all expiry
-// goroutines to exit. Future Park calls fail once closed.
+// CloseAll cancels and closes every parked session using
+// DefaultPersistentCloseTimeout and waits for all expiry goroutines to exit.
+// Future Park calls fail once closed.
 func (s *ParkedTestStore) CloseAll() {
-	s.mu.Lock()
-	s.closed = true
-	removed := make([]*parkedSlot, 0, len(s.entries))
-	for id, slot := range s.entries {
-		removed = append(removed, slot)
-		delete(s.entries, id)
-	}
-	onEvict := s.onEvict
-	s.mu.Unlock()
+	s.CloseAllWithTimeout(DefaultPersistentCloseTimeout)
+}
 
-	for _, slot := range removed {
-		s.stopSlot(slot)
-		s.closeEvicted(slot.entry, onEvict)
-	}
+// CloseAllWithTimeout cancels and closes every parked session concurrently
+// using timeout and waits for all expiry goroutines to exit. Future Park calls
+// fail once closed.
+func (s *ParkedTestStore) CloseAllWithTimeout(timeout time.Duration) {
+	evicted := s.evictMatchingAndMaybeClose(true, func(*ParkedTestEntry) bool { return true })
+	s.closeEvictedBatch(evicted, timeout)
 	s.wg.Wait()
 }
 
 // CloseAllActive cancels and closes every currently parked session without
 // permanently closing the store (used by LockCredentials).
 func (s *ParkedTestStore) CloseAllActive() {
-	s.mu.Lock()
-	removed := make([]*parkedSlot, 0, len(s.entries))
-	for id, slot := range s.entries {
-		removed = append(removed, slot)
-		delete(s.entries, id)
-	}
-	onEvict := s.onEvict
-	s.mu.Unlock()
-
-	for _, slot := range removed {
-		s.stopSlot(slot)
-		s.closeEvicted(slot.entry, onEvict)
-	}
+	evicted := s.evictMatching(func(*ParkedTestEntry) bool { return true })
+	s.closeEvictedBatch(evicted, DefaultPersistentCloseTimeout)
 }
 
 // Len returns the number of currently parked entries.
@@ -331,6 +287,32 @@ func (s *ParkedTestStore) Len() int {
 	return len(s.entries)
 }
 
+func (s *ParkedTestStore) evictMatching(pred func(*ParkedTestEntry) bool) []*ParkedTestEntry {
+	return s.evictMatchingAndMaybeClose(false, pred)
+}
+
+func (s *ParkedTestStore) evictMatchingAndMaybeClose(markClosed bool, pred func(*ParkedTestEntry) bool) []*ParkedTestEntry {
+	s.mu.Lock()
+	if markClosed {
+		s.closed = true
+	}
+	var removed []*parkedSlot
+	for id, slot := range s.entries {
+		if pred(slot.entry) {
+			removed = append(removed, slot)
+			delete(s.entries, id)
+		}
+	}
+	s.mu.Unlock()
+
+	entries := make([]*ParkedTestEntry, len(removed))
+	for i, slot := range removed {
+		s.stopSlot(slot)
+		entries[i] = slot.entry
+	}
+	return entries
+}
+
 func (s *ParkedTestStore) expireSlot(grantID string, slot *parkedSlot) {
 	s.mu.Lock()
 	if s.entries[grantID] != slot {
@@ -338,10 +320,9 @@ func (s *ParkedTestStore) expireSlot(grantID string, slot *parkedSlot) {
 		return
 	}
 	delete(s.entries, grantID)
-	onEvict := s.onEvict
 	s.mu.Unlock()
 
-	s.closeEvicted(slot.entry, onEvict)
+	s.closeEvictedWithTimeout(slot.entry, DefaultPersistentCloseTimeout)
 }
 
 func (s *ParkedTestStore) stopSlot(slot *parkedSlot) {
@@ -353,14 +334,33 @@ func (s *ParkedTestStore) stopSlot(slot *parkedSlot) {
 	slot.timer.Stop()
 }
 
-func (s *ParkedTestStore) closeEvicted(entry *ParkedTestEntry, onEvict func(usedKeyIDs []string)) {
+func (s *ParkedTestStore) closeEvictedBatch(entries []*ParkedTestEntry, timeout time.Duration) {
+	switch len(entries) {
+	case 0:
+		return
+	case 1:
+		s.closeEvictedWithTimeout(entries[0], timeout)
+		return
+	}
+	var wg sync.WaitGroup
+	for _, entry := range entries {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.closeEvictedWithTimeout(entry, timeout)
+		}()
+	}
+	wg.Wait()
+}
+
+func (s *ParkedTestStore) closeEvictedWithTimeout(entry *ParkedTestEntry, timeout time.Duration) {
 	if entry == nil {
 		return
 	}
 	if entry.Session != nil {
-		_ = entry.Session.CloseGraceful(DefaultPersistentCloseTimeout)
+		_ = entry.Session.CloseGraceful(timeout)
 	}
-	if onEvict != nil && len(entry.UsedKeyIDs) > 0 {
-		onEvict(entry.UsedKeyIDs)
+	if s.onEvict != nil && len(entry.UsedKeyIDs) > 0 {
+		s.onEvict(entry.UsedKeyIDs)
 	}
 }

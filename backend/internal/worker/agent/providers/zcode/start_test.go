@@ -22,6 +22,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
+	"github.com/leapmux/leapmux/util/oskeyring"
 )
 
 const zcodePersonalSessionFixture = `{"session":{"sessionId":"native-personal","target":null},"settings":{"model":{"current":{"providerId":"personal:work","modelId":"m"},"available":[{"ref":{"providerId":"personal:work","modelId":"m"},"label":"M","providerLabel":"Personal","properties":{"inputFormat":{"supportsText":true}}}]}},"runtime":{"eventSeq":0,"stateRevision":1}}`
@@ -512,8 +513,8 @@ func TestStart_FailsBeforeSpawningSubprocessWhenStartupPromptCanceled(t *testing
 	require.NoError(t, os.WriteFile(credPath, []byte(`{"zcodejwttoken":"`+ct+`"}`), 0o600))
 
 	prevProbe := zcodeDefaultOSKeyProbe
-	zcodeDefaultOSKeyProbe = func(string, string) zcodeOSKeyAccessState {
-		return zcodeOSKeyAccessMayPrompt
+	zcodeDefaultOSKeyProbe = func(string, string) oskeyring.AccessState {
+		return oskeyring.AccessMayPrompt
 	}
 	t.Cleanup(func() { zcodeDefaultOSKeyProbe = prevProbe })
 

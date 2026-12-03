@@ -73,28 +73,6 @@ func applySshAuthSettingsToConfig(cfg *DesktopConfig, s sshauth.Settings) {
 	cfg.SshLockOnSleepOrScreenLock = norm.LockOnSleepOrScreenLock
 }
 
-func sshAuthSettingsToProto(s sshauth.Settings) *desktoppb.SshAuthSettings {
-	norm := sshauth.NormalizeSettings(s)
-	return &desktoppb.SshAuthSettings{
-		InteractiveAuthEnabled:  norm.InteractiveAuthEnabled,
-		IdleTimeout:             norm.IdleTimeout,
-		MaxLifetime:             norm.MaxLifetime,
-		LockOnSleepOrScreenLock: norm.LockOnSleepOrScreenLock,
-	}
-}
-
-func sshAuthSettingsFromProto(pb *desktoppb.SshAuthSettings) sshauth.Settings {
-	if pb == nil {
-		return sshauth.DefaultSettings()
-	}
-	return sshauth.NormalizeSettings(sshauth.Settings{
-		InteractiveAuthEnabled:  pb.GetInteractiveAuthEnabled(),
-		IdleTimeout:             pb.GetIdleTimeout(),
-		MaxLifetime:             pb.GetMaxLifetime(),
-		LockOnSleepOrScreenLock: pb.GetLockOnSleepOrScreenLock(),
-	})
-}
-
 func sshSignInActionFromProto(a desktoppb.SshSignInAction) (sshworker.SignInAction, error) {
 	switch a {
 	case desktoppb.SshSignInAction_SSH_SIGN_IN_ACTION_CONNECT:
@@ -136,6 +114,9 @@ func (a *App) setSshAuthBroker(broker *sshauth.Broker) {
 	if a.localWorker != nil {
 		a.localWorker.SetSshAuth(broker, a.lockSshCredentials)
 	}
+	if a.tunnels != nil {
+		a.tunnels.SetOnBeforeResetComplete(a.lockSshCredentials)
+	}
 }
 
 func (a *App) stopSshAuthSweep() {
@@ -159,7 +140,7 @@ func (a *App) emitSshAuthPrompt(ev *desktoppb.SshAuthPromptEvent) {
 	})
 }
 
-func (a *App) emitSshAuthPromptClosed(promptID, reason string) {
+func (a *App) emitSshAuthPromptClosed(promptID string, reason desktoppb.SshAuthPromptCloseReason) {
 	a.EmitEvent(&desktoppb.Event{
 		Payload: &desktoppb.Event_SshAuthPromptClosed{
 			SshAuthPromptClosed: &desktoppb.SshAuthPromptClosedEvent{
@@ -171,14 +152,12 @@ func (a *App) emitSshAuthPromptClosed(promptID, reason string) {
 }
 
 func (a *App) emitSshAuthStateChanged(unlockedKeys, unlockedPasswords int) {
-	var diag *desktoppb.SshAuthDiagnostics
-	if a.sshAuth != nil {
-		diag = a.sshAuth.SnapshotDiagnostics(unlockedKeys, unlockedPasswords)
-	} else {
-		diag = &desktoppb.SshAuthDiagnostics{
-			UnlockedKeyCount:     int32(unlockedKeys),
-			SessionPasswordCount: int32(unlockedPasswords),
-		}
+	if a.sshAuth == nil {
+		return
+	}
+	diag := a.sshAuth.SnapshotDiagnostics(unlockedKeys, unlockedPasswords)
+	if diag == nil {
+		return
 	}
 	a.EmitEvent(&desktoppb.Event{
 		Payload: &desktoppb.Event_SshAuthStateChanged{
@@ -290,7 +269,7 @@ func (a *App) GetSshAuthSettings(ctx context.Context, req *desktoppb.GetSshAuthS
 		return nil, err
 	}
 	return &desktoppb.GetSshAuthSettingsResponse{
-		Settings:    sshAuthSettingsToProto(broker.Settings()),
+		Settings:    broker.Settings().ToProto(),
 		Diagnostics: broker.Diagnostics(ctx, nil, req.GetRefreshDiagnostics()),
 	}, nil
 }
@@ -308,15 +287,31 @@ func (a *App) UpdateSshAuthSettings(ctx context.Context, req *desktoppb.UpdateSs
 	if err != nil {
 		return nil, err
 	}
-	next := sshAuthSettingsFromProto(req.GetSettings())
-	if err := a.updateConfig(func(cfg *DesktopConfig) {
-		applySshAuthSettingsToConfig(cfg, next)
-	}); err != nil {
-		return nil, fmt.Errorf("save desktop SSH auth settings: %w", err)
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	broker.UpdateSettings(next)
+	next := sshauth.SettingsFromProto(req.GetSettings())
+	if err := a.sshAuthSettingsMu.Lock(ctx); err != nil {
+		return nil, err
+	}
+	applied, err := func() (sshauth.Settings, error) {
+		defer a.sshAuthSettingsMu.Unlock()
+		if err := a.updateConfig(func(cfg *DesktopConfig) {
+			applySshAuthSettingsToConfig(cfg, next)
+		}); err != nil {
+			return sshauth.Settings{}, fmt.Errorf("save desktop SSH auth settings: %w", err)
+		}
+		if a.afterSshAuthConfigSave != nil {
+			a.afterSshAuthConfigSave()
+		}
+		broker.UpdateSettings(next)
+		return broker.Settings(), nil
+	}()
+	if err != nil {
+		return nil, err
+	}
 	return &desktoppb.UpdateSshAuthSettingsResponse{
-		Settings:    sshAuthSettingsToProto(broker.Settings()),
+		Settings:    applied.ToProto(),
 		Diagnostics: broker.Diagnostics(ctx, nil, false),
 	}, nil
 }
@@ -367,7 +362,7 @@ func (a *App) ForgetSshHostCredentials(ctx context.Context, req *desktoppb.Forge
 
 // NotifyOsSessionLocked notifies the SSH credential vault that the host OS is
 // entering sleep or screen lock.
-func (a *App) NotifyOsSessionLocked(req *desktoppb.NotifyOsSessionLockedRequest) error {
+func (a *App) NotifyOsSessionLocked() error {
 	done, err := a.beginOperation()
 	if err != nil {
 		return err
@@ -378,6 +373,6 @@ func (a *App) NotifyOsSessionLocked(req *desktoppb.NotifyOsSessionLockedRequest)
 	if err != nil {
 		return err
 	}
-	broker.NotifyOsSessionLocked(req.GetReason())
+	broker.NotifyOsSessionLocked()
 	return nil
 }

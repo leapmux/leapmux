@@ -1,4 +1,5 @@
 import type { SshSignInAction } from './platformBridge'
+import type { SshConnectOptions } from '~/generated/proto/leapmux/v1/ssh_pb'
 import type {
   SshConfigHost,
   SshHost,
@@ -7,17 +8,20 @@ import type {
 } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type {
   InternalConnectRetryRequest,
-  InternalRetryHandle,
   RegistrationKeyLease,
 } from '~/lib/sshKeyLifecycle'
-import { create } from '@bufbuild/protobuf'
+import { create, equals } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
+import {
+  SSH_SIGN_IN_ACTION_ADOPT_TEST,
+  SSH_SIGN_IN_ACTION_CONNECT,
+  SSH_SIGN_IN_ACTION_TEST,
+} from '~/generated/contracts/desktop'
 import { SshConnectOptionsSchema } from '~/generated/proto/leapmux/v1/ssh_pb'
 import {
   SshBinarySource,
   SshErrorCode,
   SshHostConfigSchema,
-  SshHostState,
   SshTransportMode,
 } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import {
@@ -67,7 +71,7 @@ export interface TestSshHostResult {
   desktopAuthGrantId?: string
 }
 
-function toProtoConfig(input: SshHostConfigInput): SshHostConfig {
+export function toSshHostConfig(input: SshHostConfigInput): SshHostConfig {
   return create(SshHostConfigSchema, {
     target: input.target.trim(),
     displayName: (input.displayName ?? '').trim(),
@@ -76,8 +80,8 @@ function toProtoConfig(input: SshHostConfigInput): SshHostConfig {
     identityFile: (input.identityFile ?? '').trim(),
     proxyJump: (input.proxyJump ?? '').trim(),
     remoteDataDir: (input.remoteDataDir ?? '').trim(),
-    binarySource: input.binarySource ?? SshBinarySource.AUTO,
-    transportMode: input.transportMode ?? SshTransportMode.AUTO,
+    binarySource: input.binarySource || SshBinarySource.AUTO,
+    transportMode: input.transportMode || SshTransportMode.AUTO,
     autoConnect: input.autoConnect ?? false,
     forwardAgent: input.forwardAgent ?? false,
     extraSshOptions: input.extraSshOptions
@@ -87,8 +91,26 @@ function toProtoConfig(input: SshHostConfigInput): SshHostConfig {
   })
 }
 
+/**
+ * Matches backend `sshworker.ParkedTestConfigHash` by comparing the canonical
+ * protobuf `SshHostConfig` with display-only metadata (`displayName` and
+ * `autoConnect`) cleared.
+ */
+export function sshConnectionFieldsChanged(
+  prev: SshHostConfig | undefined,
+  next: SshHostConfigInput,
+): boolean {
+  if (!prev)
+    return true
+  return !equals(
+    SshHostConfigSchema,
+    toSshHostConfig({ ...prev, displayName: '', autoConnect: false }),
+    toSshHostConfig({ ...next, displayName: '', autoConnect: false }),
+  )
+}
+
 async function mintDesktopAuthGrantIfEligible(params: {
-  isLocalGateway?: boolean | undefined
+  isLocalGateway: boolean
   gatewayWorkerId: string
   hostId: string
   target?: string | undefined
@@ -133,6 +155,16 @@ async function cancelDesktopAuthGrantBestEffort(grantId: string | undefined, clo
   }
 }
 
+async function cleanupDesktopAuthGrant(
+  desktopAuthGrantId: string,
+  linkedTestGrantId: string | undefined,
+): Promise<void> {
+  if (desktopAuthGrantId)
+    await cancelDesktopAuthGrantBestEffort(desktopAuthGrantId, Boolean(linkedTestGrantId))
+  else if (linkedTestGrantId)
+    await cancelDesktopAuthGrantBestEffort(linkedTestGrantId, true)
+}
+
 function requireHost(host: SshHost | undefined, op: string): SshHost {
   if (!host)
     throw new Error(`${op} returned an empty SSH host response.`)
@@ -159,7 +191,7 @@ export async function createSshHost(params: {
   trustHostKey?: boolean
   expectedHostKeyFingerprint?: string
   registrationKey?: string | RegistrationKeyLease
-  isLocalGateway?: boolean
+  isLocalGateway: boolean
   linkedTestGrantId?: string
 }): Promise<SshHost> {
   const { gatewayWorkerId } = params
@@ -172,16 +204,14 @@ export async function createSshHost(params: {
   let keyLease = normalizeKeyLease(params.registrationKey)
   let mintedFreshKey = false
   let desktopAuthGrantId = ''
-  if (connectNow && !keyLease) {
-    keyLease = await mintRegistrationKey()
-    mintedFreshKey = true
-    if (sshKeyLifecycle.gatewayGenerationOf(gatewayWorkerId) !== gwGen) {
-      await revokeRegistrationKeyBestEffort(keyLease.registrationKey)
-      throw new Error('Gateway Worker disconnected before SSH host was created.')
-    }
-  }
 
   try {
+    if (connectNow && !keyLease) {
+      keyLease = await mintRegistrationKey()
+      mintedFreshKey = true
+      if (sshKeyLifecycle.gatewayGenerationOf(gatewayWorkerId) !== gwGen)
+        throw new Error('Gateway Worker disconnected before SSH host was created.')
+    }
     if (connectNow) {
       desktopAuthGrantId = await mintDesktopAuthGrantIfEligible({
         isLocalGateway: params.isLocalGateway,
@@ -190,7 +220,9 @@ export async function createSshHost(params: {
         target: params.config.target,
         user: params.config.user,
         port: params.config.port,
-        action: linkedTestGrantId ? 'adopt_test' : 'connect',
+        action: linkedTestGrantId
+          ? SSH_SIGN_IN_ACTION_ADOPT_TEST
+          : SSH_SIGN_IN_ACTION_CONNECT,
         linkedTestGrantId,
       })
       if (sshKeyLifecycle.gatewayGenerationOf(gatewayWorkerId) !== gwGen)
@@ -207,7 +239,7 @@ export async function createSshHost(params: {
     const resp = await workerSshHost.createSshHost(
       gatewayWorkerId,
       {
-        config: toProtoConfig(params.config),
+        config: toSshHostConfig(params.config),
         connectNow,
         ...(connectOptions !== undefined
           ? { options: connectOptions }
@@ -231,9 +263,7 @@ export async function createSshHost(params: {
         host.id,
         keyLease,
         retryConnectSshHost,
-        params.isLocalGateway !== undefined
-          ? { isLocalGateway: params.isLocalGateway }
-          : undefined,
+        { isLocalGateway: params.isLocalGateway },
       )
       handle.commit(host, sshHostsStore.hostById(gatewayWorkerId, host.id))
     }
@@ -245,37 +275,84 @@ export async function createSshHost(params: {
     throw err
   }
   finally {
-    await cancelDesktopAuthGrantBestEffort(desktopAuthGrantId, Boolean(linkedTestGrantId))
+    await cleanupDesktopAuthGrant(desktopAuthGrantId, linkedTestGrantId)
   }
 }
 
-export async function updateSshHost(params: {
+export interface UpdateSshHostParams {
   gatewayWorkerId: string
   id: string
   config: SshHostConfigInput
-  skipReconnect?: boolean
-}): Promise<SshHost> {
-  const hostGen = sshKeyLifecycle.hostGenerationOf(params.gatewayWorkerId, params.id)
-  const resp = await workerSshHost.updateSshHost(params.gatewayWorkerId, {
-    id: params.id,
-    config: toProtoConfig(params.config),
-    skipReconnect: params.skipReconnect ?? false,
-  })
-  const host = requireHost(resp.host, 'UpdateSshHost')
-  const sameHostGen = sshKeyLifecycle.hostGenerationOf(params.gatewayWorkerId, params.id) === hostGen
-  const isGenerationReset = Boolean(
-    params.skipReconnect
-    && host.status?.state === SshHostState.DISCONNECTED
-    && (host.status?.generation ?? 0n) === 0n,
-  )
-  if (isGenerationReset)
-    sshKeyLifecycle.cancelHost(params.gatewayWorkerId, params.id)
-  if (sameHostGen) {
-    sshHostsStore.upsertHost(params.gatewayWorkerId, host, isGenerationReset
-      ? { allowGenerationReset: true }
-      : undefined)
+  connectNow?: boolean
+  host?: SshHost
+  knownHubWorkerIds?: ReadonlySet<string>
+  trustHostKey?: boolean
+  expectedHostKeyFingerprint?: string
+  registrationKey?: string | RegistrationKeyLease
+  isLocalGateway: boolean
+  linkedTestGrantId?: string
+}
+
+export async function updateSshHost(params: UpdateSshHostParams): Promise<SshHost> {
+  const { gatewayWorkerId, id } = params
+  const connectNow = params.connectNow ?? false
+  const linkedTestGrantId = params.linkedTestGrantId?.trim() || undefined
+
+  if (!connectNow) {
+    try {
+      const hostGen = sshKeyLifecycle.hostGenerationOf(gatewayWorkerId, id)
+      const resp = await workerSshHost.updateSshHost(gatewayWorkerId, {
+        id,
+        config: toSshHostConfig(params.config),
+        connectNow: false,
+      })
+      const host = requireHost(resp.host, 'UpdateSshHost')
+      if (sshKeyLifecycle.hostGenerationOf(gatewayWorkerId, id) === hostGen)
+        sshHostsStore.upsertHost(gatewayWorkerId, host)
+      return host
+    }
+    finally {
+      if (linkedTestGrantId)
+        await cancelDesktopAuthGrantBestEffort(linkedTestGrantId, true)
+    }
   }
-  return host
+
+  const trustHostKey = params.trustHostKey ?? false
+  const expectedHostKeyFingerprint = params.expectedHostKeyFingerprint ?? ''
+  const suppliedKey = normalizeKeyLease(params.registrationKey)
+  const currentHost = params.host ?? sshHostsStore.hostById(gatewayWorkerId, id)
+  const shouldAutoMint = !suppliedKey && (
+    !currentHost?.workerId
+    || sshConnectionFieldsChanged(currentHost.config, params.config)
+    || (params.knownHubWorkerIds !== undefined && !params.knownHubWorkerIds.has(currentHost.workerId))
+    || currentHost.status?.errorCode === SshErrorCode.REGISTRATION_REQUIRED
+  )
+
+  return await dispatchTrackedHostConnect({
+    op: 'UpdateSshHost',
+    gatewayWorkerId,
+    id,
+    isLocalGateway: params.isLocalGateway,
+    suppliedKey,
+    shouldAutoMint,
+    authConfig: params.config,
+    linkedTestGrantId,
+    trustHostKey,
+    expectedHostKeyFingerprint,
+    resetStaleRegistration: false,
+    disconnectErrorMessage: 'Gateway Worker disconnected before SSH host was updated.',
+    sendRpc: (options, callOpts) =>
+      workerSshHost.updateSshHost(
+        gatewayWorkerId,
+        {
+          id,
+          config: toSshHostConfig(params.config),
+          connectNow: true,
+          options,
+        },
+        callOpts,
+      ),
+  })
 }
 
 export async function deleteSshHost(params: {
@@ -319,45 +396,8 @@ export interface ConnectSshHostParams {
   registrationKey?: string | RegistrationKeyLease
   forceMintKey?: boolean
   resetStaleRegistration?: boolean
-  isLocalGateway?: boolean
+  isLocalGateway: boolean
   linkedTestGrantId?: string
-}
-
-async function sendConnectSshHostRpc(params: {
-  gatewayWorkerId: string
-  id: string
-  hostGen: string
-  trustHostKey: boolean
-  expectedHostKeyFingerprint: string
-  keyLease: RegistrationKeyLease | undefined
-  resetStaleRegistration: boolean
-  desktopAuthGrantId: string
-  handle: InternalRetryHandle
-}): Promise<SshHost> {
-  // Always use waitBootstrapped: false so slow remote uploads/downloads report
-  // live status through WatchWorkerPrivateEvents instead of hitting RPC timeouts.
-  const resp = await workerSshHost.connectSshHost(
-    params.gatewayWorkerId,
-    {
-      id: params.id,
-      options: create(SshConnectOptionsSchema, {
-        trustHostKey: params.trustHostKey,
-        waitBootstrapped: false,
-        expectedHostKeyFingerprint: params.expectedHostKeyFingerprint,
-        registrationKey: params.keyLease?.registrationKey ?? '',
-        resetStaleRegistration: params.resetStaleRegistration,
-        desktopAuthGrantId: params.desktopAuthGrantId,
-      }),
-    },
-    params.trustHostKey
-      ? { timeoutMs: SSH_TEST_TIMEOUT_MS }
-      : undefined,
-  )
-  const host = requireHost(resp.host, 'ConnectSshHost')
-  if (sshKeyLifecycle.hostGenerationOf(params.gatewayWorkerId, params.id) === params.hostGen)
-    sshHostsStore.upsertHost(params.gatewayWorkerId, host)
-  params.handle.commit(host, sshHostsStore.hostById(params.gatewayWorkerId, params.id))
-  return host
 }
 
 async function retryConnectSshHost(req: InternalConnectRetryRequest): Promise<SshHost> {
@@ -416,21 +456,32 @@ async function retryConnectSshHost(req: InternalConnectRetryRequest): Promise<Ss
         target: currentHost?.config?.target,
         user: currentHost?.config?.user,
         port: currentHost?.config?.port,
-        action: 'connect',
+        action: SSH_SIGN_IN_ACTION_CONNECT,
       })
       if (!sshKeyLifecycle.isAttemptActive(gatewayWorkerId, id, expectedAttemptId))
         throw new Error('SSH connect retry was canceled or superseded.')
-      return await sendConnectSshHostRpc({
+      // Always use waitBootstrapped: false so slow remote uploads/downloads report
+      // live status through WatchWorkerPrivateEvents instead of hitting RPC timeouts.
+      const resp = await workerSshHost.connectSshHost(
         gatewayWorkerId,
-        id,
-        hostGen,
-        trustHostKey: false,
-        expectedHostKeyFingerprint: '',
-        keyLease,
-        resetStaleRegistration,
-        desktopAuthGrantId,
-        handle,
-      })
+        {
+          id,
+          options: create(SshConnectOptionsSchema, {
+            trustHostKey: false,
+            waitBootstrapped: false,
+            expectedHostKeyFingerprint: '',
+            registrationKey: keyLease?.registrationKey ?? '',
+            resetStaleRegistration,
+            desktopAuthGrantId,
+          }),
+        },
+        undefined,
+      )
+      const host = requireHost(resp.host, 'ConnectSshHost')
+      if (sshKeyLifecycle.hostGenerationOf(gatewayWorkerId, id) === hostGen)
+        sshHostsStore.upsertHost(gatewayWorkerId, host)
+      handle.commit(host, sshHostsStore.hostById(gatewayWorkerId, id))
+      return host
     }
     catch (err) {
       handle.rollback()
@@ -438,6 +489,109 @@ async function retryConnectSshHost(req: InternalConnectRetryRequest): Promise<Ss
     }
     finally {
       await cancelDesktopAuthGrantBestEffort(desktopAuthGrantId, false)
+    }
+  })()
+  handle.setDispatchPromise(rpcPromise)
+  return await rpcPromise
+}
+
+async function dispatchTrackedHostConnect(params: {
+  op: 'ConnectSshHost' | 'UpdateSshHost'
+  gatewayWorkerId: string
+  id: string
+  isLocalGateway: boolean
+  suppliedKey: RegistrationKeyLease | undefined
+  shouldAutoMint: boolean
+  authConfig: { target?: string | undefined, user?: string | undefined, port?: number | undefined } | undefined
+  linkedTestGrantId: string | undefined
+  trustHostKey: boolean
+  expectedHostKeyFingerprint: string
+  resetStaleRegistration: boolean
+  disconnectErrorMessage: string
+  sendRpc: (
+    options: SshConnectOptions,
+    callOpts: { timeoutMs: number } | undefined,
+  ) => Promise<{ host?: SshHost | undefined }>
+}): Promise<SshHost> {
+  const { gatewayWorkerId, id } = params
+  const gwGen = sshKeyLifecycle.gatewayGenerationOf(gatewayWorkerId)
+  const hostGen = sshKeyLifecycle.hostGenerationOf(gatewayWorkerId, id)
+
+  // Claim the dispatching slot synchronously before awaiting key minting so
+  // concurrent non-superseding callers coalesce onto one key and one RPC.
+  const handle = sshKeyLifecycle.trackAttempt(
+    gatewayWorkerId,
+    id,
+    params.suppliedKey,
+    retryConnectSshHost,
+    { isLocalGateway: params.isLocalGateway },
+  )
+  const rpcPromise = (async (): Promise<SshHost> => {
+    let keyLease = params.suppliedKey
+    let unattachedMintedKey: string | undefined
+    let desktopAuthGrantId = ''
+    try {
+      if (params.shouldAutoMint) {
+        keyLease = await mintRegistrationKey()
+        unattachedMintedKey = keyLease.registrationKey
+        if (sshKeyLifecycle.gatewayGenerationOf(gatewayWorkerId) !== gwGen)
+          throw new Error(params.disconnectErrorMessage)
+        if (sshKeyLifecycle.hostGenerationOf(gatewayWorkerId, id) !== hostGen || !handle.attachKeyLease(keyLease))
+          throw new Error('SSH connect attempt was canceled or superseded.')
+        unattachedMintedKey = undefined
+      }
+
+      desktopAuthGrantId = await mintDesktopAuthGrantIfEligible({
+        isLocalGateway: params.isLocalGateway,
+        gatewayWorkerId,
+        hostId: id,
+        target: params.authConfig?.target,
+        user: params.authConfig?.user,
+        port: params.authConfig?.port,
+        action: params.linkedTestGrantId
+          ? SSH_SIGN_IN_ACTION_ADOPT_TEST
+          : SSH_SIGN_IN_ACTION_CONNECT,
+        linkedTestGrantId: params.linkedTestGrantId,
+      })
+      if (sshKeyLifecycle.gatewayGenerationOf(gatewayWorkerId) !== gwGen)
+        throw new Error(params.disconnectErrorMessage)
+      if (
+        sshKeyLifecycle.hostGenerationOf(gatewayWorkerId, id) !== hostGen
+        || !sshKeyLifecycle.isAttemptActive(gatewayWorkerId, id, handle.attemptId)
+      ) {
+        throw new Error('SSH connect attempt was canceled or superseded.')
+      }
+
+      // Always use waitBootstrapped: false so slow remote uploads/downloads report
+      // live status through WatchWorkerPrivateEvents instead of hitting RPC timeouts.
+      const options = create(SshConnectOptionsSchema, {
+        trustHostKey: params.trustHostKey,
+        waitBootstrapped: false,
+        expectedHostKeyFingerprint: params.expectedHostKeyFingerprint,
+        registrationKey: keyLease?.registrationKey ?? '',
+        resetStaleRegistration: params.resetStaleRegistration,
+        desktopAuthGrantId,
+      })
+      const resp = await params.sendRpc(
+        options,
+        params.trustHostKey
+          ? { timeoutMs: SSH_TEST_TIMEOUT_MS }
+          : undefined,
+      )
+      const host = requireHost(resp.host, params.op)
+      if (sshKeyLifecycle.hostGenerationOf(gatewayWorkerId, id) === hostGen)
+        sshHostsStore.upsertHost(gatewayWorkerId, host)
+      handle.commit(host, sshHostsStore.hostById(gatewayWorkerId, id))
+      return host
+    }
+    catch (err) {
+      if (unattachedMintedKey)
+        await revokeRegistrationKeyBestEffort(unattachedMintedKey)
+      handle.rollback()
+      throw err
+    }
+    finally {
+      await cleanupDesktopAuthGrant(desktopAuthGrantId, params.linkedTestGrantId)
     }
   })()
   handle.setDispatchPromise(rpcPromise)
@@ -464,8 +618,6 @@ export async function connectSshHost(params: ConnectSshHostParams): Promise<SshH
     }
   }
 
-  const gwGen = sshKeyLifecycle.gatewayGenerationOf(gatewayWorkerId)
-  const hostGen = sshKeyLifecycle.hostGenerationOf(gatewayWorkerId, id)
   const currentHost = params.host ?? sshHostsStore.hostById(gatewayWorkerId, id)
   const shouldAutoMint = !suppliedKey && (
     forceMintKey
@@ -475,71 +627,29 @@ export async function connectSshHost(params: ConnectSshHostParams): Promise<SshH
     || currentHost?.status?.errorCode === SshErrorCode.REGISTRATION_REQUIRED
   )
 
-  // Claim the dispatching slot synchronously before awaiting key minting so
-  // concurrent non-superseding callers coalesce onto one key and one RPC.
-  const handle = sshKeyLifecycle.trackAttempt(
+  return await dispatchTrackedHostConnect({
+    op: 'ConnectSshHost',
     gatewayWorkerId,
     id,
+    isLocalGateway: params.isLocalGateway,
     suppliedKey,
-    retryConnectSshHost,
-    params.isLocalGateway !== undefined
-      ? { isLocalGateway: params.isLocalGateway }
-      : undefined,
-  )
-  const rpcPromise = (async (): Promise<SshHost> => {
-    let keyLease = suppliedKey
-    let unattachedMintedKey: string | undefined
-    let desktopAuthGrantId = ''
-    try {
-      if (shouldAutoMint) {
-        keyLease = await mintRegistrationKey()
-        unattachedMintedKey = keyLease.registrationKey
-        if (sshKeyLifecycle.gatewayGenerationOf(gatewayWorkerId) !== gwGen)
-          throw new Error('Gateway Worker disconnected before SSH host connected.')
-        if (sshKeyLifecycle.hostGenerationOf(gatewayWorkerId, id) !== hostGen || !handle.attachKeyLease(keyLease))
-          throw new Error('SSH connect attempt was canceled or superseded.')
-        unattachedMintedKey = undefined
-      }
-
-      desktopAuthGrantId = await mintDesktopAuthGrantIfEligible({
-        isLocalGateway: params.isLocalGateway,
+    shouldAutoMint,
+    authConfig: currentHost?.config,
+    linkedTestGrantId,
+    trustHostKey,
+    expectedHostKeyFingerprint,
+    resetStaleRegistration,
+    disconnectErrorMessage: 'Gateway Worker disconnected before SSH host connected.',
+    sendRpc: (options, callOpts) =>
+      workerSshHost.connectSshHost(
         gatewayWorkerId,
-        hostId: id,
-        target: currentHost?.config?.target,
-        user: currentHost?.config?.user,
-        port: currentHost?.config?.port,
-        action: linkedTestGrantId ? 'adopt_test' : 'connect',
-        linkedTestGrantId,
-      })
-      if (sshKeyLifecycle.gatewayGenerationOf(gatewayWorkerId) !== gwGen)
-        throw new Error('Gateway Worker disconnected before SSH host connected.')
-      if (sshKeyLifecycle.hostGenerationOf(gatewayWorkerId, id) !== hostGen)
-        throw new Error('SSH connect attempt was canceled or superseded.')
-
-      return await sendConnectSshHostRpc({
-        gatewayWorkerId,
-        id,
-        hostGen,
-        trustHostKey,
-        expectedHostKeyFingerprint,
-        keyLease,
-        resetStaleRegistration,
-        desktopAuthGrantId,
-        handle,
-      })
-    }
-    catch (err) {
-      if (unattachedMintedKey)
-        await revokeRegistrationKeyBestEffort(unattachedMintedKey)
-      handle.rollback()
-      throw err
-    }
-    finally {
-      await cancelDesktopAuthGrantBestEffort(desktopAuthGrantId, Boolean(linkedTestGrantId))
-    }
-  })()
-  handle.setDispatchPromise(rpcPromise)
-  return await rpcPromise
+        {
+          id,
+          options,
+        },
+        callOpts,
+      ),
+  })
 }
 
 export async function disconnectSshHost(params: {
@@ -571,7 +681,7 @@ export async function testSshHost(params: {
   config: SshHostConfigInput
   trustHostKey?: boolean
   expectedHostKeyFingerprint?: string
-  isLocalGateway?: boolean
+  isLocalGateway: boolean
 }): Promise<TestSshHostResult> {
   const desktopAuthGrantId = await mintDesktopAuthGrantIfEligible({
     isLocalGateway: params.isLocalGateway,
@@ -580,14 +690,14 @@ export async function testSshHost(params: {
     target: params.config.target,
     user: params.config.user,
     port: params.config.port,
-    action: 'test',
+    action: SSH_SIGN_IN_ACTION_TEST,
   })
 
   try {
     const resp = await workerSshHost.testSshHost(
       params.gatewayWorkerId,
       {
-        config: toProtoConfig(params.config),
+        config: toSshHostConfig(params.config),
         trustHostKey: params.trustHostKey ?? false,
         expectedHostKeyFingerprint: params.expectedHostKeyFingerprint ?? '',
         desktopAuthGrantId,
@@ -606,7 +716,7 @@ export async function testSshHost(params: {
     }
   }
   catch (err) {
-    await cancelDesktopAuthGrantBestEffort(desktopAuthGrantId, false)
+    await cancelDesktopAuthGrantBestEffort(desktopAuthGrantId, true)
     throw err
   }
 }

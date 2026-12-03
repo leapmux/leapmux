@@ -7,6 +7,7 @@ import type {
 } from '~/api/platformBridge'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { deferred } from '~/test-support/async'
 import { SshAuthSettingRow } from './SshAuthSettingRow'
 
 const SOLO_CAPS: PlatformCapabilities = {
@@ -211,5 +212,63 @@ describe('SshAuthSettingRow', () => {
     fireEvent.click(toggle)
     expect(await screen.findByTestId('ssh-auth-error')).toHaveTextContent('disk full')
     await waitFor(() => expect(toggle.checked).toBe(true))
+  })
+
+  it('clears refreshing when a setting toggle overlaps an in-flight diagnostics refresh', async () => {
+    render(() => <SshAuthSettingRow />)
+
+    const refreshBtn = await screen.findByTestId('ssh-auth-refresh-diagnostics') as HTMLButtonElement
+    const lockToggle = await screen.findByTestId('ssh-auth-lock-on-sleep-toggle') as HTMLInputElement
+    await waitFor(() => expect(refreshBtn).not.toBeDisabled())
+
+    const refreshGate = deferred<SshAuthSettingsState>()
+    mockGetSettings.mockReturnValueOnce(refreshGate.promise)
+    fireEvent.click(refreshBtn)
+    await waitFor(() => expect(refreshBtn).toBeDisabled())
+
+    // Overlapping settings update completes while Refresh is still in flight.
+    fireEvent.click(lockToggle)
+    await waitFor(() => {
+      expect(mockUpdateSettings).toHaveBeenCalledWith(expect.objectContaining({
+        lockOnSleepOrScreenLock: true,
+      }))
+    })
+
+    // Once Refresh settles, its refreshing flag must clear so Refresh becomes enabled again.
+    refreshGate.resolve(makeState({ lockOnSleepOrScreenLock: false }))
+    await waitFor(() => expect(refreshBtn).not.toBeDisabled())
+    // Stale Refresh must not overwrite the newer toggle value.
+    expect(lockToggle.checked).toBe(true)
+  })
+
+  it('prevents a stale in-flight refresh from overwriting Lock now zero counts and clears refreshing', async () => {
+    render(() => <SshAuthSettingRow />)
+
+    const refreshBtn = await screen.findByTestId('ssh-auth-refresh-diagnostics') as HTMLButtonElement
+    const lockNowBtn = await screen.findByTestId('ssh-auth-lock-now') as HTMLButtonElement
+    expect(await screen.findByTestId('ssh-auth-unlocked-summary')).toHaveTextContent('Unlocked: 2 keys · 1 password')
+
+    const staleRefresh = deferred<SshAuthSettingsState>()
+    mockGetSettings.mockReturnValueOnce(staleRefresh.promise)
+    mockLockCredentials.mockResolvedValueOnce({
+      ...makeState().diagnostics,
+      unlockedKeyCount: 0,
+      sessionPasswordCount: 0,
+    })
+
+    // Start Refresh, then click Lock now before Refresh resolves.
+    fireEvent.click(refreshBtn)
+    await waitFor(() => expect(refreshBtn).toBeDisabled())
+
+    fireEvent.click(lockNowBtn)
+    await waitFor(() => {
+      expect(mockLockCredentials).toHaveBeenCalledOnce()
+      expect(screen.getByTestId('ssh-auth-unlocked-summary')).toHaveTextContent('Unlocked: 0 keys · 0 passwords')
+    })
+
+    // Pre-lock Refresh resolves afterwards with stale non-zero counts.
+    staleRefresh.resolve(makeState({}, { unlockedKeyCount: 2, sessionPasswordCount: 1 }))
+    await waitFor(() => expect(refreshBtn).not.toBeDisabled())
+    expect(screen.getByTestId('ssh-auth-unlocked-summary')).toHaveTextContent('Unlocked: 0 keys · 0 passwords')
   })
 })

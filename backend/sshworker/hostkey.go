@@ -4,11 +4,16 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/hmac"
+	"crypto/sha1" //nolint:gosec // RFC/OpenSSH known_hosts |1| host hashing mandates HMAC-SHA1.
+	"crypto/subtle"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -145,6 +150,72 @@ func ResolveKnownHostsPath(ctx context.Context, runner *Runner, cfg *leapmuxv1.S
 	return resolveKnownHostsPathFromResolved(runner, cfg, resolved)
 }
 
+// resolveUserKnownHostsCandidates extracts and expands non-empty, non-"none",
+// non-null UserKnownHostsFile paths from resolved, skipping ~/.ssh/config tree
+// walks when rawUser matches OpenSSH's default two-file value.
+func resolveUserKnownHostsCandidates(runner *Runner, cfg *leapmuxv1.SshHostConfig, resolved map[string]string, homeDir string) (paths []string, rawUser string, disabled bool) {
+	rawUser = strings.TrimSpace(resolved["userknownhostsfile"])
+	if rawUser == "" {
+		if homeDir != "" {
+			return []string{
+				filepath.Join(homeDir, ".ssh", "known_hosts"),
+				filepath.Join(homeDir, ".ssh", "known_hosts2"),
+			}, "", false
+		}
+		return nil, "", false
+	}
+	if strings.EqualFold(rawUser, "none") || isNullKnownHostsPath(rawUser) {
+		return nil, rawUser, true
+	}
+
+	var candidates []string
+	if strings.Contains(rawUser, " ") && !isDefaultKnownHostsPair(rawUser, homeDir) && cfg != nil {
+		if disambiguated, ok := disambiguateKnownHostsFromConfig(runner.effectiveConfigPath(), cfg.GetTarget(), rawUser, homeDir); ok {
+			candidates = disambiguated
+		}
+	}
+	if len(candidates) == 0 {
+		candidates = splitKnownHostsPaths(rawUser)
+	}
+
+	seen := make(map[string]struct{}, len(candidates))
+	for _, c := range candidates {
+		c = strings.TrimSpace(c)
+		if c == "" || strings.EqualFold(c, "none") || isNullKnownHostsPath(c) {
+			continue
+		}
+		expanded := pathutil.ExpandHome(c, homeDir)
+		if _, dup := seen[expanded]; dup {
+			continue
+		}
+		seen[expanded] = struct{}{}
+		paths = append(paths, expanded)
+	}
+	return paths, rawUser, false
+}
+
+// isDefaultKnownHostsPair returns true when rawUser is OpenSSH's default
+// two-path UserKnownHostsFile string ("~/.ssh/known_hosts ~/.ssh/known_hosts2"
+// or its home-expanded equivalent), avoiding a full ~/.ssh/config Include tree
+// walk on the common path.
+func isDefaultKnownHostsPair(rawUser, homeDir string) bool {
+	if rawUser == "~/.ssh/known_hosts ~/.ssh/known_hosts2" {
+		return true
+	}
+	if homeDir == "" || strings.Contains(homeDir, " ") {
+		return false
+	}
+	p1 := filepath.Join(homeDir, ".ssh", "known_hosts")
+	p2 := filepath.Join(homeDir, ".ssh", "known_hosts2")
+	if rawUser == p1+" "+p2 {
+		return true
+	}
+	if slash1, slash2 := filepath.ToSlash(p1), filepath.ToSlash(p2); rawUser == slash1+" "+slash2 {
+		return true
+	}
+	return false
+}
+
 // ResolveKnownHostsPathsFromResolved returns all non-null, non-"none" user and
 // global known_hosts paths that OpenSSH evaluates for cfg, splitting `ssh -G`'s
 // space-joined `userknownhostsfile` and `globalknownhostsfile` values and
@@ -172,25 +243,9 @@ func ResolveKnownHostsPathsFromResolved(runner *Runner, cfg *leapmuxv1.SshHostCo
 	if envKH := runner.effectiveKnownHostsPath(); envKH != "" {
 		addPath(envKH)
 	} else {
-		rawUser := strings.TrimSpace(resolved["userknownhostsfile"])
-		if rawUser == "" {
-			if homeDir != "" {
-				addPath(filepath.Join(homeDir, ".ssh", "known_hosts"))
-				addPath(filepath.Join(homeDir, ".ssh", "known_hosts2"))
-			}
-		} else if !strings.EqualFold(rawUser, "none") && !isNullKnownHostsPath(rawUser) {
-			var candidates []string
-			if strings.Contains(rawUser, " ") && cfg != nil {
-				if disambiguated, ok := disambiguateKnownHostsFromConfig(runner.effectiveConfigPath(), cfg.GetTarget(), rawUser, homeDir); ok {
-					candidates = disambiguated
-				}
-			}
-			if len(candidates) == 0 {
-				candidates = splitKnownHostsPaths(rawUser)
-			}
-			for _, c := range candidates {
-				addPath(c)
-			}
+		userPaths, _, _ := resolveUserKnownHostsCandidates(runner, cfg, resolved, homeDir)
+		for _, p := range userPaths {
+			addPath(p)
 		}
 	}
 
@@ -217,34 +272,12 @@ func resolveKnownHostsPathFromResolved(runner *Runner, cfg *leapmuxv1.SshHostCon
 		return pathutil.ExpandHome(envKH, homeDir), nil
 	}
 
-	raw := strings.TrimSpace(resolved["userknownhostsfile"])
-	if raw == "" {
-		if homeDir == "" {
-			return "", errors.New("cannot resolve user home directory for ~/.ssh/known_hosts")
-		}
-		return filepath.Join(homeDir, ".ssh", "known_hosts"), nil
+	nonNull, raw, disabled := resolveUserKnownHostsCandidates(runner, cfg, resolved, homeDir)
+	if raw == "" && len(nonNull) == 0 {
+		return "", errors.New("cannot resolve user home directory for ~/.ssh/known_hosts")
 	}
-	if strings.EqualFold(raw, "none") || isNullKnownHostsPath(raw) {
+	if disabled {
 		return "", fmt.Errorf("SSH UserKnownHostsFile is disabled (%s); configure a writable known_hosts file or set %s", raw, EnvSSHKnownHosts)
-	}
-
-	var candidates []string
-	if strings.Contains(raw, " ") {
-		if disambiguated, ok := disambiguateKnownHostsFromConfig(runner.effectiveConfigPath(), cfg.GetTarget(), raw, homeDir); ok {
-			candidates = disambiguated
-		}
-	}
-	if len(candidates) == 0 {
-		candidates = splitKnownHostsPaths(raw)
-	}
-
-	var nonNull []string
-	for _, c := range candidates {
-		c = strings.TrimSpace(c)
-		if c == "" || isNullKnownHostsPath(c) {
-			continue
-		}
-		nonNull = append(nonNull, pathutil.ExpandHome(c, homeDir))
 	}
 	if len(nonNull) == 0 {
 		return "", fmt.Errorf("SSH UserKnownHostsFile resolved only to a null device; configure a writable known_hosts file or set %s", EnvSSHKnownHosts)
@@ -256,6 +289,173 @@ func resolveKnownHostsPathFromResolved(runner *Runner, cfg *leapmuxv1.SshHostCon
 		}
 	}
 	return "", fmt.Errorf("no writable UserKnownHostsFile path found among: %s", strings.Join(nonNull, ", "))
+}
+
+// ScanKnownHostsFingerprints scans all resolved OpenSSH known_hosts files for
+// trusted, non-revoked host-key SHA-256 fingerprints matching (hostToken, port).
+// For resolved `ssh -G` hops that may set HostKeyAlias on a non-22 port, pass
+// KnownHostsEntryFromResolved to ScanKnownHostsFingerprintsForTarget instead.
+func ScanKnownHostsFingerprints(paths []string, hostToken string, port int) []string {
+	cleanHost := strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(hostToken), "["), "]"))
+	if cleanHost == "" || len(paths) == 0 {
+		return nil
+	}
+	target := cleanHost
+	if port > 0 && port != 22 {
+		target = fmt.Sprintf("[%s]:%d", cleanHost, port)
+	}
+	return ScanKnownHostsFingerprintsForTarget(paths, target)
+}
+
+// ScanKnownHostsFingerprintsForTarget scans all resolved OpenSSH known_hosts
+// files for trusted, non-revoked host-key SHA-256 fingerprints matching an
+// already-formatted OpenSSH known_hosts target token (such as "example.com",
+// "[example.com]:2222", or a portless HostKeyAlias from
+// KnownHostsEntryFromResolved).
+func ScanKnownHostsFingerprintsForTarget(paths []string, knownHostsTarget string) []string {
+	target := strings.ToLower(strings.TrimSpace(knownHostsTarget))
+	if target == "" || len(paths) == 0 {
+		return nil
+	}
+	res := ScanKnownHostsFingerprintsForTargets(paths, []string{target})
+	return res[target]
+}
+
+// ScanKnownHostsFingerprintsForTargets reads each unique known_hosts file once
+// and returns sorted, deduplicated non-revoked SHA-256 fingerprints keyed by
+// lowercased target token. It skips missing files, advances past malformed
+// lines, ignores @cert-authority lines, excludes @revoked keys globally across
+// the scanned files, and matches plaintext, wildcard, negated, and salted |1|
+// hashed patterns directly without invoking random-salt knownhosts.HashHostname.
+func ScanKnownHostsFingerprintsForTargets(paths []string, targets []string) map[string][]string {
+	if len(paths) == 0 || len(targets) == 0 {
+		return nil
+	}
+	normTargets := make([]string, 0, len(targets))
+	seenTarget := make(map[string]struct{}, len(targets))
+	for _, t := range targets {
+		norm := strings.ToLower(strings.TrimSpace(t))
+		if norm == "" {
+			continue
+		}
+		if _, dup := seenTarget[norm]; dup {
+			continue
+		}
+		seenTarget[norm] = struct{}{}
+		normTargets = append(normTargets, norm)
+	}
+	if len(normTargets) == 0 {
+		return nil
+	}
+
+	revokedBlobs := make(map[string]struct{})
+	candidatesByTarget := make(map[string][]ssh.PublicKey, len(normTargets))
+	seenPath := make(map[string]struct{}, len(paths))
+
+	for _, p := range paths {
+		if _, dup := seenPath[p]; dup {
+			continue
+		}
+		seenPath[p] = struct{}{}
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		rest := raw
+		for len(rest) > 0 {
+			marker, hosts, pubKey, _, nextRest, parseErr := ssh.ParseKnownHosts(rest)
+			if parseErr != nil {
+				nl := bytes.IndexByte(rest, '\n')
+				if nl < 0 {
+					break
+				}
+				rest = rest[nl+1:]
+				continue
+			}
+			rest = nextRest
+			if pubKey == nil {
+				continue
+			}
+			switch strings.ToLower(strings.TrimSpace(marker)) {
+			case "cert-authority":
+				continue
+			case "revoked":
+				revokedBlobs[string(pubKey.Marshal())] = struct{}{}
+			case "":
+				for _, target := range normTargets {
+					if knownHostsLineMatches(hosts, target) {
+						candidatesByTarget[target] = append(candidatesByTarget[target], pubKey)
+					}
+				}
+			}
+		}
+	}
+
+	out := make(map[string][]string, len(normTargets))
+	for _, target := range normTargets {
+		cands := candidatesByTarget[target]
+		if len(cands) == 0 {
+			continue
+		}
+		seenFP := make(map[string]struct{}, len(cands))
+		var fps []string
+		for _, pub := range cands {
+			if _, revoked := revokedBlobs[string(pub.Marshal())]; revoked {
+				continue
+			}
+			fp := ssh.FingerprintSHA256(pub)
+			if _, dup := seenFP[fp]; dup {
+				continue
+			}
+			seenFP[fp] = struct{}{}
+			fps = append(fps, fp)
+		}
+		slices.Sort(fps)
+		if len(fps) > 0 {
+			out[target] = fps
+		}
+	}
+	return out
+}
+
+func knownHostsLineMatches(patterns []string, target string) bool {
+	matched := false
+	for _, pat := range patterns {
+		pat = strings.TrimSpace(pat)
+		if pat == "" {
+			continue
+		}
+		if strings.HasPrefix(pat, "!") {
+			if matchKnownHostsHostPattern(pat[1:], target) {
+				return false
+			}
+			continue
+		}
+		if matchKnownHostsHostPattern(pat, target) {
+			matched = true
+		}
+	}
+	return matched
+}
+
+func matchKnownHostsHostPattern(pattern, target string) bool {
+	if strings.HasPrefix(pattern, "|1|") {
+		rest := pattern[3:]
+		saltB64, hashB64, ok := strings.Cut(rest, "|")
+		if !ok || saltB64 == "" || hashB64 == "" {
+			return false
+		}
+		salt, err1 := base64.StdEncoding.DecodeString(saltB64)
+		expected, err2 := base64.StdEncoding.DecodeString(hashB64)
+		if err1 != nil || err2 != nil || len(salt) == 0 || len(expected) == 0 {
+			return false
+		}
+		mac := hmac.New(sha1.New, salt)
+		_, _ = mac.Write([]byte(target))
+		actual := mac.Sum(nil)
+		return len(actual) == len(expected) && subtle.ConstantTimeCompare(actual, expected) == 1
+	}
+	return sshWildcardMatch(strings.ToLower(pattern), target)
 }
 
 // disambiguateKnownHostsFromConfig uses quoted UserKnownHostsFile tokens from

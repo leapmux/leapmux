@@ -71,15 +71,15 @@ const (
 	SshInteractiveAuthModeEnabled  SshInteractiveAuthMode = "enabled"
 	SshInteractiveAuthModeDisabled SshInteractiveAuthMode = "disabled"
 
-	SshKeyIdleTimeout15m       SshKeyIdleTimeout = "15m"
-	SshKeyIdleTimeout1h        SshKeyIdleTimeout = "1h"
-	SshKeyIdleTimeout4h        SshKeyIdleTimeout = "4h"
-	SshKeyIdleTimeoutUntilQuit SshKeyIdleTimeout = "until-quit"
+	SshKeyIdleTimeout15m       SshKeyIdleTimeout = contracts.SshKeyIdleTimeout15m
+	SshKeyIdleTimeout1h        SshKeyIdleTimeout = contracts.SshKeyIdleTimeout1h
+	SshKeyIdleTimeout4h        SshKeyIdleTimeout = contracts.SshKeyIdleTimeout4h
+	SshKeyIdleTimeoutUntilQuit SshKeyIdleTimeout = contracts.SshKeyIdleTimeoutUntilQuit
 
-	SshKeyMaxLifetime4h        SshKeyMaxLifetime = "4h"
-	SshKeyMaxLifetime8h        SshKeyMaxLifetime = "8h"
-	SshKeyMaxLifetime12h       SshKeyMaxLifetime = "12h"
-	SshKeyMaxLifetimeUntilQuit SshKeyMaxLifetime = "until-quit"
+	SshKeyMaxLifetime4h        SshKeyMaxLifetime = contracts.SshKeyMaxLifetime4h
+	SshKeyMaxLifetime8h        SshKeyMaxLifetime = contracts.SshKeyMaxLifetime8h
+	SshKeyMaxLifetime12h       SshKeyMaxLifetime = contracts.SshKeyMaxLifetime12h
+	SshKeyMaxLifetimeUntilQuit SshKeyMaxLifetime = contracts.SshKeyMaxLifetimeUntilQuit
 )
 
 // DesktopBehavior is the window-behaviour cache as one value.

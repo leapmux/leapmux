@@ -15,17 +15,16 @@ import (
 )
 
 type liveBridge struct {
-	proc          *BridgeProcess
-	sess          *mux.Session
-	proxy         *BridgeProxy
-	proxyDone     chan struct{}
-	controlCh     chan BridgeControlEvent
-	ephemeral     bool
-	inBandControl bool
-	nextSeq       uint64
-	usedKeyIDs    []string
-	onClose       func(usedKeyIDs []string)
-	clock         quartz.Clock // optional; nil uses real wall-clock time
+	proc       *BridgeProcess
+	sess       *mux.Session
+	proxy      *BridgeProxy
+	proxyDone  chan struct{}
+	controlCh  chan BridgeControlEvent
+	ephemeral  bool
+	nextSeq    uint64
+	usedKeyIDs []string
+	onClose    func(usedKeyIDs []string)
+	clock      quartz.Clock // optional; nil uses real wall-clock time
 
 	closeOnce sync.Once
 }

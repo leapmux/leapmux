@@ -20,7 +20,7 @@ export function formatGatewayOptionLabel(gw: SshGatewayWorker): string {
     : gw.name
 }
 
-interface ParsedSshTarget {
+export interface ParsedSshTarget {
   user: string
   host: string
   port: string
@@ -28,7 +28,7 @@ interface ParsedSshTarget {
   isIPv6: boolean
 }
 
-function parseSshTarget(input: string): ParsedSshTarget {
+export function parseSshTarget(input: string): ParsedSshTarget {
   let raw = input.trim().replace(SSH_SCHEME_RE, '')
   const slashIdx = raw.indexOf('/')
   if (slashIdx >= 0)

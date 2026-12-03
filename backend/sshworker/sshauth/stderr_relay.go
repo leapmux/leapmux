@@ -5,14 +5,16 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 const maxRemoteNoticeBytes = 4096
 
-// PreAuthStderrRelay inspects pre-auth stderr bytes from ssh, strips ANSI
-// escape sequences and control characters, caps retained remote notice text at
-// 4 KiB, detects `Permission denied` lines for PendingSaveTracker, and never
-// writes any content to slog.
+// PreAuthStderrRelay inspects pre-auth stderr bytes from ssh, strips ECMA-48
+// escape sequences, control characters, and Unicode BiDi overrides, caps
+// retained remote notice text at 4 KiB, detects `Permission denied` lines for
+// PendingSaveTracker, and never writes any content to slog.
 type PreAuthStderrRelay struct {
 	mu                 sync.Mutex
 	stopped            bool
@@ -69,11 +71,14 @@ func (r *PreAuthStderrRelay) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Stop stops relaying stderr once SSH authentication has succeeded.
+// Stop stops relaying stderr once SSH authentication has succeeded and releases
+// retained pre-auth notice buffers and callbacks.
 func (r *PreAuthStderrRelay) Stop() {
 	r.mu.Lock()
 	r.stopped = true
 	r.partial.Reset()
+	r.notice.Reset()
+	r.onPermissionDenied = nil
 	r.mu.Unlock()
 }
 
@@ -168,68 +173,5 @@ func isNoiseStderrLine(line string) bool {
 }
 
 func sanitizeNoticeLine(raw string) string {
-	stripped := stripANSISequences(raw)
-	var b strings.Builder
-	b.Grow(len(stripped))
-	for _, r := range stripped {
-		if r == '\t' {
-			b.WriteByte(' ')
-			continue
-		}
-		if r < 0x20 || r == 0x7f {
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return strings.TrimSpace(b.String())
-}
-
-// stripANSISequences removes ANSI CSI (`\x1b[...`), OSC (`\x1b]...(\x07|\x1b\\)`),
-// and two-byte ESC escape sequences from raw terminal text.
-func stripANSISequences(s string) string {
-	if !strings.ContainsRune(s, '\x1b') {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); {
-		if s[i] != '\x1b' {
-			b.WriteByte(s[i])
-			i++
-			continue
-		}
-		if i+1 >= len(s) {
-			break
-		}
-		next := s[i+1]
-		switch next {
-		case '[':
-			// CSI sequence: ESC [ <param/intermediate bytes 0x20..0x3f>* <final byte 0x40..0x7e>
-			i += 2
-			for i < len(s) && (s[i] < 0x40 || s[i] > 0x7e) {
-				i++
-			}
-			if i < len(s) {
-				i++
-			}
-		case ']':
-			// OSC sequence: ESC ] ... (BEL | ESC \)
-			i += 2
-			for i < len(s) {
-				if s[i] == '\x07' {
-					i++
-					break
-				}
-				if s[i] == '\x1b' && i+1 < len(s) && s[i+1] == '\\' {
-					i += 2
-					break
-				}
-				i++
-			}
-		default:
-			// Two-byte ESC sequence.
-			i += 2
-		}
-	}
-	return b.String()
+	return strings.TrimSpace(termsanitize.SingleLine(raw))
 }

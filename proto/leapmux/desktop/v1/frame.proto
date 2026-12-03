@@ -726,6 +726,14 @@ enum SshAgentSource {
   SSH_AGENT_SOURCE_OS_DEFAULT = 5;
 }
 
+enum SshAuthPromptCloseReason {
+  SSH_AUTH_PROMPT_CLOSE_REASON_UNSPECIFIED = 0;
+  SSH_AUTH_PROMPT_CLOSE_REASON_CANCELLED = 1;
+  SSH_AUTH_PROMPT_CLOSE_REASON_EXPIRED = 2;
+  SSH_AUTH_PROMPT_CLOSE_REASON_COMPLETED = 3;
+  SSH_AUTH_PROMPT_CLOSE_REASON_SUPERSEDED = 4;
+}
+
 message BeginSshSignInRequest {
   string gateway_worker_id = 1;
   // Saved ssh_hosts.id when connecting an existing host; empty for Test or new create.
@@ -781,7 +789,7 @@ message SshAuthPromptEvent {
 
 message SshAuthPromptClosedEvent {
   string prompt_id = 1;
-  string reason = 2; // "answered" | "cancelled" | "expired" | "completed"
+  SshAuthPromptCloseReason reason = 2;
 }
 
 message SshAuthDiagnostics {
@@ -843,6 +851,4 @@ message SshAuthStateChangedEvent {
   SshAuthDiagnostics diagnostics = 1;
 }
 
-message NotifyOsSessionLockedRequest {
-  string reason = 1; // "sleep" | "screen_lock"
-}
+message NotifyOsSessionLockedRequest {}

@@ -6,8 +6,42 @@ import {
   formatSshEndpoint,
   formatSshProgress,
   isSshAuthRequired,
+  parseSshTarget,
   sshHostStageLabel,
 } from './sshHostFormat'
+
+describe('parseSshTarget', () => {
+  it('parses bare IPv6 literals, bracketed IPv6, and portless ssh:// URLs with trailing slashes', () => {
+    expect(parseSshTarget('2001:db8::1')).toEqual({
+      user: '',
+      host: '2001:db8::1',
+      port: '',
+      bracketed: false,
+      isIPv6: true,
+    })
+    expect(parseSshTarget('::1')).toEqual({
+      user: '',
+      host: '::1',
+      port: '',
+      bracketed: false,
+      isIPv6: true,
+    })
+    expect(parseSshTarget('ssh://alice@prod.example/')).toEqual({
+      user: 'alice',
+      host: 'prod.example',
+      port: '',
+      bracketed: false,
+      isIPv6: false,
+    })
+    expect(parseSshTarget('SSH://bob@[::1]:2222/path')).toEqual({
+      user: 'bob',
+      host: '::1',
+      port: '2222',
+      bracketed: true,
+      isIPv6: true,
+    })
+  })
+})
 
 describe('formatSshEndpoint', () => {
   it('appends separate user and port onto aliases, ssh:// URLs, and IPv6 addresses and lets explicit overrides win', () => {

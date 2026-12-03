@@ -27,6 +27,16 @@ type UpstreamAgentResult struct {
 	ExplicitNone bool
 }
 
+type loginShellProbeCall struct {
+	done              chan struct{}
+	sock              string
+	ok                bool
+	gen               uint64
+	waiters           int
+	canceledByWaiters bool
+	cancelProbe       context.CancelFunc
+}
+
 // UpstreamAgentResolver discovers the user's upstream SSH agent socket across
 // ssh_config IdentityAgent, the user's interactive login shell, process
 // SSH_AUTH_SOCK, and the Windows OpenSSH agent pipe default.
@@ -34,6 +44,8 @@ type UpstreamAgentResolver struct {
 	mu          sync.Mutex
 	shellProbed bool
 	shellSock   string
+	cacheGen    uint64
+	inFlight    *loginShellProbeCall
 
 	// Injectable test seams (defaulting to real OS probes).
 	probeLoginShell func(ctx context.Context) (string, bool)
@@ -56,11 +68,14 @@ func NewUpstreamAgentResolver() *UpstreamAgentResolver {
 }
 
 // InvalidateCache clears the cached lazy login-shell SSH_AUTH_SOCK probe so the
-// next Resolve or DiscoverDiagnostics re-probes the user's shell.
+// next Resolve or DiscoverDiagnostics re-probes the user's shell. Any probe
+// already in flight discards its stale result instead of repopulating the cache.
 func (r *UpstreamAgentResolver) InvalidateCache() {
 	r.mu.Lock()
+	r.cacheGen++
 	r.shellProbed = false
 	r.shellSock = ""
+	r.inFlight = nil
 	r.mu.Unlock()
 }
 
@@ -76,8 +91,10 @@ func (r *UpstreamAgentResolver) DiscoverDiagnostics(ctx context.Context, refresh
 
 // Resolve finds the upstream SSH agent socket following the 4-tier priority
 // order:
-//  1. ssh -G `identityagent` (honoring `none` as explicit disable; treating
-//     literal `SSH_AUTH_SOCK` as fallthrough to tiers 2-4; expanding ~/ and $ENV)
+//  1. ssh -G `identityagent`:
+//     - treats `none` as an explicit disable
+//     - falls through to tiers 2-4 when set to literal `SSH_AUTH_SOCK`
+//     - expands `~/` and environment variables
 //  2. Lazy cached 2s-capped login-shell `SSH_AUTH_SOCK` probe
 //  3. Process `SSH_AUTH_SOCK`
 //  4. Windows default `\\.\pipe\openssh-ssh-agent`
@@ -161,39 +178,89 @@ func (r *UpstreamAgentResolver) Resolve(ctx context.Context, identityAgentFromSS
 }
 
 func (r *UpstreamAgentResolver) resolveLoginShellAuthSock(ctx context.Context) string {
+	if ctx.Err() != nil {
+		return ""
+	}
+
 	r.mu.Lock()
 	if r.shellProbed {
 		sock := r.shellSock
 		r.mu.Unlock()
 		return sock
 	}
-	probeFn := r.probeLoginShell
-	r.mu.Unlock()
 
-	if probeFn == nil {
-		probeFn = defaultProbeLoginShellAuthSock
+	call := r.inFlight
+	if call != nil {
+		call.waiters++
+		r.mu.Unlock()
+	} else {
+		probeFn := r.probeLoginShell
+		if probeFn == nil {
+			probeFn = defaultProbeLoginShellAuthSock
+		}
+		probeCtx, cancelProbe := context.WithTimeout(context.WithoutCancel(ctx), loginShellProbeTimeout)
+		call = &loginShellProbeCall{
+			done:        make(chan struct{}),
+			gen:         r.cacheGen,
+			waiters:     1,
+			cancelProbe: cancelProbe,
+		}
+		r.inFlight = call
+		r.mu.Unlock()
+
+		go func() {
+			defer cancelProbe()
+			sock, ok := probeFn(probeCtx)
+			sock = strings.TrimSpace(sock)
+
+			r.mu.Lock()
+			if r.inFlight == call {
+				r.inFlight = nil
+			}
+			// Populate the cache only if no caller invalidated the cache while
+			// the probe ran and at least one waiter remained active.
+			if !call.canceledByWaiters && r.cacheGen == call.gen {
+				r.shellProbed = true
+				if ok {
+					r.shellSock = sock
+				} else {
+					r.shellSock = ""
+				}
+			}
+			call.sock = sock
+			call.ok = ok
+			close(call.done)
+			r.mu.Unlock()
+		}()
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, loginShellProbeTimeout)
-	defer cancel()
 
-	sock, ok := probeFn(probeCtx)
-	sock = strings.TrimSpace(sock)
-
-	// Cache only if the caller context was not canceled while probing.
-	if ctx.Err() == nil {
+	select {
+	case <-call.done:
+		if !call.ok {
+			return ""
+		}
+		return call.sock
+	case <-ctx.Done():
 		r.mu.Lock()
-		r.shellProbed = true
-		if ok {
-			r.shellSock = sock
-		} else {
-			r.shellSock = ""
+		call.waiters--
+		var cancelFn context.CancelFunc
+		select {
+		case <-call.done:
+		default:
+			if call.waiters == 0 {
+				call.canceledByWaiters = true
+				if r.inFlight == call {
+					r.inFlight = nil
+				}
+				cancelFn = call.cancelProbe
+			}
 		}
 		r.mu.Unlock()
-	}
-	if !ok {
+		if cancelFn != nil {
+			cancelFn()
+		}
 		return ""
 	}
-	return sock
 }
 
 // ExpandAgentPath expands $VAR / ${VAR} references and a leading ~/ in an

@@ -11,19 +11,19 @@ import (
 
 func prepareCmdExeCommand(
 	ctx context.Context,
-	shellPath string,
+	program string,
 	loginShell bool,
 	executable string,
 	probeArgs []string,
 ) (*exec.Cmd, bool) {
-	if _, ok := buildCmdExeCommandLine(shellPath, loginShell, executable, probeArgs); !ok {
+	if _, ok := buildCmdExeCommandLine(program, loginShell, executable, probeArgs); !ok {
 		return nil, false
 	}
 	args := make([]string, 0, len(probeArgs)+3)
 	if loginShell {
-		args = append(args, terminal.LoginShellArgs(shellPath)...)
+		args = append(args, terminal.LoginShellArgs(program)...)
 	}
 	args = append(args, "/C", executable)
 	args = append(args, probeArgs...)
-	return exec.CommandContext(ctx, shellPath, args...), true
+	return exec.CommandContext(ctx, program, args...), true
 }

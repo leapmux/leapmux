@@ -66,13 +66,26 @@ const EMPTY_BUSY_WORK: LocalBusyWork = {
   terminals: [],
 }
 
+const DEFAULT_SSH_AUTH_DIAGNOSTICS: SshAuthDiagnostics = {
+  sshAvailable: true,
+  sshVersion: 'OpenSSH_9.9p1',
+  interactiveSupported: true,
+  agentSource: 'login_shell',
+  agentDetail: '/tmp/ssh-agent.sock',
+  keyringAvailable: true,
+  keyringLabel: 'macOS Keychain',
+  keyringUnavailableReason: '',
+  unlockedKeyCount: 0,
+  sessionPasswordCount: 0,
+}
+
 /**
  * Installs a mock Tauri Solo-mode bridge before page load so the desktop shell
  * UI, quit-confirmation host, and switch-mode menu item run under Playwright.
  */
 async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: LocalBusyWork, cliPathError?: string) {
   await installDesktopBridgeMock(page)
-  await page.addInitScript(({ quitEvent, sshAuthStateEvent, initialBusyWork, cliPathError, cliPathUnavailable }) => {
+  await page.addInitScript(({ quitEvent, sshAuthStateEvent, initialBusyWork, defaultSshAuthDiagnostics, cliPathError, cliPathUnavailable }) => {
     const win = window as any
     let connected = true
     let shellMode: 'solo' | 'launcher' = 'solo'
@@ -90,14 +103,7 @@ async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: LocalBu
         lockOnSleepOrScreenLock: false,
       },
       sshAuthDiagnostics: {
-        sshAvailable: true,
-        sshVersion: 'OpenSSH_9.9p1',
-        interactiveSupported: true,
-        agentSource: 'login_shell',
-        agentDetail: '/tmp/ssh-agent.sock',
-        keyringAvailable: true,
-        keyringLabel: 'macOS Keychain',
-        keyringUnavailableReason: '',
+        ...defaultSshAuthDiagnostics,
         unlockedKeyCount: 2,
         sessionPasswordCount: 1,
       },
@@ -234,6 +240,7 @@ async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: LocalBu
     quitEvent: TAURI_EVENT_APP_CONFIRM_QUIT,
     sshAuthStateEvent: TAURI_EVENT_SSH_AUTH_STATE_CHANGED,
     initialBusyWork,
+    defaultSshAuthDiagnostics: DEFAULT_SSH_AUTH_DIAGNOSTICS,
     cliPathError,
     cliPathUnavailable: CliPathStatusResponse_State.UNAVAILABLE,
   })
@@ -563,6 +570,7 @@ async function addDistributedDesktopMockInitScript(
     initialBusyWork,
     fdaGranted,
     failFirstLocalWorkerReset,
+    defaultSshAuthDiagnostics,
   }) => {
     const win = window as any
     let pendingResetFailure: string | null = failFirstLocalWorkerReset
@@ -624,48 +632,15 @@ async function addDistributedDesktopMockInitScript(
               maxLifetime: '12h',
               lockOnSleepOrScreenLock: false,
             },
-            diagnostics: {
-              sshAvailable: true,
-              sshVersion: 'OpenSSH_9.9p1',
-              interactiveSupported: true,
-              agentSource: 'login_shell',
-              agentDetail: '/tmp/ssh-agent.sock',
-              keyringAvailable: true,
-              keyringLabel: 'macOS Keychain',
-              keyringUnavailableReason: '',
-              unlockedKeyCount: 0,
-              sessionPasswordCount: 0,
-            },
+            diagnostics: { ...defaultSshAuthDiagnostics },
           })
         case 'update_ssh_auth_settings':
           return Promise.resolve({
             settings: { ...args.settings },
-            diagnostics: {
-              sshAvailable: true,
-              sshVersion: 'OpenSSH_9.9p1',
-              interactiveSupported: true,
-              agentSource: 'login_shell',
-              agentDetail: '/tmp/ssh-agent.sock',
-              keyringAvailable: true,
-              keyringLabel: 'macOS Keychain',
-              keyringUnavailableReason: '',
-              unlockedKeyCount: 0,
-              sessionPasswordCount: 0,
-            },
+            diagnostics: { ...defaultSshAuthDiagnostics },
           })
         case 'lock_ssh_credentials':
-          return Promise.resolve({
-            sshAvailable: true,
-            sshVersion: 'OpenSSH_9.9p1',
-            interactiveSupported: true,
-            agentSource: 'login_shell',
-            agentDetail: '/tmp/ssh-agent.sock',
-            keyringAvailable: true,
-            keyringLabel: 'macOS Keychain',
-            keyringUnavailableReason: '',
-            unlockedKeyCount: 0,
-            sessionPasswordCount: 0,
-          })
+          return Promise.resolve({ ...defaultSshAuthDiagnostics })
         case 'get_startup_info':
           return Promise.resolve({
             config: {
@@ -776,6 +751,7 @@ async function addDistributedDesktopMockInitScript(
     initialBusyWork,
     fdaGranted,
     failFirstLocalWorkerReset,
+    defaultSshAuthDiagnostics: DEFAULT_SSH_AUTH_DIAGNOSTICS,
   })
 }
 

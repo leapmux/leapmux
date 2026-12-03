@@ -12,51 +12,15 @@ import (
 	"testing"
 
 	"github.com/leapmux/leapmux/internal/util/envutil"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestWindowsShellPathReadsWorkerAccount(t *testing.T) {
-	t.Parallel()
-	_, err := readWindowsAccountPath()
-	require.NoError(t, err)
-}
-
-func TestWindowsShellPathPreservesTheRestOfTheEnvironment(t *testing.T) {
-	t.Parallel()
-	saved := []string{"C:\\Old"}
-	refresher := newWindowsPathRefresh(func() ([]string, error) { return saved, nil })
-	saved = []string{"C:\\New;Tools"}
-	original := []string{"USERPROFILE=C:\\Test", "PaTh=C:\\Launcher;C:\\Old"}
-	cmd := exec.CommandContext(t.Context(), "unused")
-	cmd.Env = original
-	require.NoError(t, refresher.apply(cmd))
-
-	path, present := windowsEnvironmentPath(cmd.Environ())
-	require.True(t, present)
-	assert.Equal(t, "C:\\Launcher;\"C:\\New;Tools\"", path)
-	assert.Contains(t, cmd.Environ(), "USERPROFILE=C:\\Test")
-	assert.Equal(t, []string{"USERPROFILE=C:\\Test", "PaTh=C:\\Launcher;C:\\Old"}, original)
-}
-
-func TestWindowsShellPathKeepsExplicitEnvironmentWithoutPath(t *testing.T) {
-	t.Parallel()
-	saved := []string{"C:\\Old"}
-	refresher := newWindowsPathRefresh(func() ([]string, error) { return saved, nil })
-	saved = []string{"C:\\New"}
-	cmd := exec.CommandContext(t.Context(), "unused")
-	cmd.Env = []string{}
-	require.NoError(t, refresher.apply(cmd))
-	_, present := windowsEnvironmentPath(cmd.Env)
-	assert.False(t, present)
-}
-
 func TestWindowsScanAndLaunchUseUpdatedSavedPath(t *testing.T) {
 	powershell, err := exec.LookPath("powershell")
 	require.NoError(t, err)
-	previous := workerWindowsPath
-	t.Cleanup(func() { workerWindowsPath = previous })
 	oldDir, newDir, launcher := t.TempDir(), t.TempDir(), t.TempDir()
 	const oldProvider = "leapmux-old-provider.cmd"
 	const newProvider = "leapmux-new-provider.cmd"
@@ -66,7 +30,8 @@ func TestWindowsScanAndLaunchUseUpdatedSavedPath(t *testing.T) {
 
 	saved := []string{oldDir}
 	var readErr error
-	workerWindowsPath = newWindowsPathRefresh(func() ([]string, error) { return saved, readErr })
+	restore := shellwrap.OverrideWindowsPathReaderForTest(func() ([]string, error) { return saved, readErr })
+	t.Cleanup(restore)
 	list := []Locator{Binaries(oldProvider), Binaries(newProvider)}
 	assert.Equal(t, []Resolution{Found, Missing}, ScanAvailability(t.Context(), powershell, false, list))
 
@@ -101,23 +66,6 @@ func TestWindowsScanAndLaunchUseUpdatedSavedPath(t *testing.T) {
 	assert.Contains(t, string(output), "new-provider")
 }
 
-func TestPreparedWindowsShellResolvesTheRefreshedPath(t *testing.T) {
-	oldDir, newDir := t.TempDir(), t.TempDir()
-	const name = "leapmux-test-shell.exe"
-	testutil.WriteExecutable(t, filepath.Join(oldDir, name), "old")
-	testutil.WriteExecutable(t, filepath.Join(newDir, name), "new")
-	t.Setenv("PATH", oldDir+";"+os.Getenv("PATH"))
-	cmd := &exec.Cmd{Env: []string{"Path=" + newDir}}
-
-	path, err := resolvePreparedShell(cmd, name)
-	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(newDir, name), path)
-
-	cmd.Env = []string{"Path=" + t.TempDir()}
-	_, err = resolvePreparedShell(cmd, name)
-	require.ErrorIs(t, err, exec.ErrNotFound)
-}
-
 func TestProgramPathDoesNotStopAtAShellOnlyWindowsShim(t *testing.T) {
 	for _, name := range []string{"powershell", "git-bash", "nu", "xonsh"} {
 		t.Run(name, func(t *testing.T) {
@@ -137,8 +85,6 @@ func TestProgramPathDoesNotStopAtAShellOnlyWindowsShim(t *testing.T) {
 			}
 
 			shims, programs := t.TempDir(), t.TempDir()
-			original := workerWindowsPath
-			t.Cleanup(func() { workerWindowsPath = original })
 			const candidate = "leapmux-probe-native-interpreter"
 			testutil.WriteExecutable(t, filepath.Join(shims, candidate+".cmd"), "@echo off\r\necho batch shim\r\n")
 			testutil.WriteExecutable(t, filepath.Join(shims, candidate+".ps1"), "exit 0\r\n")
@@ -147,7 +93,8 @@ func TestProgramPathDoesNotStopAtAShellOnlyWindowsShim(t *testing.T) {
 			}
 			executable := installWindowsProfilePeer(t, programs, candidate+".exe")
 			saved := []string{shims, programs}
-			workerWindowsPath = newWindowsPathRefresh(func() ([]string, error) { return saved, nil })
+			restore := shellwrap.OverrideWindowsPathReaderForTest(func() ([]string, error) { return saved, nil })
+			t.Cleanup(restore)
 			t.Setenv("PATH", strings.Join(append(saved, os.Getenv("PATH")), ";"))
 			t.Setenv("PATHEXT", ".CMD;.BAT;.EXE;.COM")
 

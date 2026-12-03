@@ -2,7 +2,6 @@ package sshworker
 
 import (
 	"bufio"
-	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -30,9 +29,12 @@ const (
 	sessionErrPrefix            = "__LEAPMUX_ERR__ "
 
 	maxSessionProbeBytes = 256 * 1024
+	maxSessionLineBytes  = 1 << 20
 	uploadChunkSize      = 4 * 1024 * 1024
 	uploadPipeBufSize    = 256 * 1024
 )
+
+var errSessionLineTooLong = errors.New("ssh session output line exceeded maximum length")
 
 // SingleSession drives one authenticated OpenSSH `/bin/sh -s` process across
 // remote probing, optional binary provisioning, and final `exec _ssh-bridge`
@@ -62,7 +64,7 @@ func OpenSingleSession(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHo
 	}
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, classifyContextError("", err)
 		}
 	}
 	proc, err := runner.StartSession(cfg, execCfg)
@@ -84,25 +86,9 @@ func (s *SingleSession) AttachContext(ctx context.Context) (detach func()) {
 	if s == nil || ctx == nil {
 		return func() {}
 	}
-	var (
-		mu       sync.Mutex
-		detached bool
-	)
-	stop := context.AfterFunc(ctx, func() {
-		mu.Lock()
-		if detached {
-			mu.Unlock()
-			return
-		}
-		mu.Unlock()
+	return attachDetachableCancel(ctx, func() {
 		_ = s.proc.Close()
 	})
-	return func() {
-		mu.Lock()
-		detached = true
-		mu.Unlock()
-		stop()
-	}
 }
 
 // UsedKeyIDs returns a copy of vault key IDs associated with this session.
@@ -153,6 +139,15 @@ fi
 printf 'LMX_WRITABLE=%s\n' "$WRITABLE"
 printf 'LMX_NOEXEC=%s\n' "$NOEXEC"
 has() { command -v "$1" >/dev/null 2>&1 && echo 1 || echo 0; }
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum < "$1" | cut -d " " -f 1
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 < "$1" | cut -d " " -f 1
+  else
+    return 1
+  fi
+}
 printf 'LMX_CURL=%s\n' "$(has curl)"
 printf 'LMX_WGET=%s\n' "$(has wget)"
 printf 'LMX_TAR=%s\n' "$(has tar)"
@@ -206,6 +201,7 @@ _up_work=""
 _up_raw=""
 _up_part=""
 _up_expect=0
+trap 'if [ -n "$_up_work" ]; then rm -rf -- "$_up_work" 2>/dev/null || true; fi' EXIT
 while IFS= read -r _lmx_line; do
   case "$_lmx_line" in
     *" "*)
@@ -225,13 +221,7 @@ while IFS= read -r _lmx_line; do
         set -eu
         TARGET="$DATA_DIR/bin/$_sub/leapmux"
         [ -x "$TARGET" ] || exit 1
-        if command -v sha256sum >/dev/null 2>&1; then
-          GOT=$(sha256sum < "$TARGET" | cut -d " " -f 1)
-        elif command -v shasum >/dev/null 2>&1; then
-          GOT=$(shasum -a 256 < "$TARGET" | cut -d " " -f 1)
-        else
-          exit 1
-        fi
+        GOT=$(sha256_file "$TARGET") || exit 1
         [ "$GOT" = "$_sha" ] || exit 1
         printf '%s' "$TARGET"
       ) 2>/dev/null ); then
@@ -241,6 +231,9 @@ while IFS= read -r _lmx_line; do
       fi
       ;;
     UPLOAD_BEGIN)
+      if [ -n "$_up_work" ]; then
+        rm -rf -- "$_up_work" 2>/dev/null || true
+      fi
       _up_sub="${_lmx_rest%% *}"
       _rem1="${_lmx_rest#* }"
       _up_gz="${_rem1%% *}"
@@ -252,7 +245,8 @@ while IFS= read -r _lmx_line; do
       _errf="$DATA_DIR/.err-$$"
       if (
         set -eu
-        rm -rf "$_up_work"
+        trap - EXIT
+        rm -rf -- "$_up_work"
         mkdir -p "$DATA_DIR/bin/$_up_sub" "$_up_work"
         : > "$_up_raw"
       ) 2>"$_errf"; then
@@ -261,6 +255,8 @@ while IFS= read -r _lmx_line; do
       else
         _msg=$(tr '\r\n' '  ' < "$_errf" 2>/dev/null || true)
         rm -f "$_errf" 2>/dev/null || true
+        rm -rf -- "$_up_work" 2>/dev/null || true
+        _up_work=""
         printf '__LEAPMUX_ERR__ %s\n' "${_msg:-upload init failed}"
       fi
       ;;
@@ -296,7 +292,8 @@ while IFS= read -r _lmx_line; do
         done
       fi
       if [ "$_up_ok" -ne 1 ]; then
-        rm -rf "$_up_work" 2>/dev/null || true
+        rm -rf -- "$_up_work" 2>/dev/null || true
+        _up_work=""
         printf '__LEAPMUX_ERR__ chunk read failed\n'
         exit 1
       fi
@@ -309,20 +306,14 @@ while IFS= read -r _lmx_line; do
         BIN_DIR="$DATA_DIR/bin/$_up_sub"
         TARGET="$BIN_DIR/leapmux"
         TMP="$TARGET.tmp.$$"
-        cleanup() { rm -f "$TMP"; rm -rf "$_up_work"; }
+        cleanup() { rm -f "$TMP"; rm -rf -- "$_up_work"; }
         trap cleanup EXIT
         if [ "$_up_gz" = "1" ]; then
           gzip -dc < "$_up_raw" > "$TMP"
         else
           mv -f "$_up_raw" "$TMP"
         fi
-        if command -v sha256sum >/dev/null 2>&1; then
-          GOT=$(sha256sum < "$TMP" | cut -d " " -f 1)
-        elif command -v shasum >/dev/null 2>&1; then
-          GOT=$(shasum -a 256 < "$TMP" | cut -d " " -f 1)
-        else
-          GOT="$_up_sha"
-        fi
+        GOT=$(sha256_file "$TMP") || GOT="$_up_sha"
         if [ "$GOT" != "$_up_sha" ]; then
           echo "uploaded binary sha256 mismatch: got $GOT" >&2
           exit 1
@@ -330,16 +321,18 @@ while IFS= read -r _lmx_line; do
         chmod 755 "$TMP"
         mv -f "$TMP" "$TARGET"
         ln -sf leapmux "$BIN_DIR/lmx"
-        rm -rf "$_up_work"
+        rm -rf -- "$_up_work"
         trap - EXIT
         printf '%s' "$TARGET"
       ) 2>"$_errf" ); then
         rm -f "$_errf" 2>/dev/null || true
+        _up_work=""
         printf '__LEAPMUX_UPLOAD_OK__ %s\n' "$_out"
       else
         _msg=$(tr '\r\n' '  ' < "$_errf" 2>/dev/null || true)
         rm -f "$_errf" 2>/dev/null || true
-        rm -rf "$_up_work" 2>/dev/null || true
+        rm -rf -- "$_up_work" 2>/dev/null || true
+        _up_work=""
         printf '__LEAPMUX_ERR__ %s\n' "${_msg:-upload failed}"
       fi
       ;;
@@ -365,14 +358,7 @@ while IFS= read -r _lmx_line; do
         else
           wget -q -O "$ARCHIVE" "$_dl_url"
         fi
-        if command -v sha256sum >/dev/null 2>&1; then
-          GOT=$(sha256sum < "$ARCHIVE" | cut -d " " -f 1)
-        elif command -v shasum >/dev/null 2>&1; then
-          GOT=$(shasum -a 256 < "$ARCHIVE" | cut -d " " -f 1)
-        else
-          echo "remote host lacks sha256sum and shasum" >&2
-          exit 1
-        fi
+        GOT=$(sha256_file "$ARCHIVE") || { echo "remote host lacks sha256sum and shasum" >&2; exit 1; }
         if [ "$GOT" != "$_dl_sha" ]; then
           echo "remote archive sha256 mismatch: got $GOT" >&2
           exit 1
@@ -500,7 +486,7 @@ func (s *SingleSession) Probe(ctx context.Context, cacheVer, fallbackCacheVer st
 // remote shell is still alive before proceeding).
 func (s *SingleSession) Ping(ctx context.Context) error {
 	if ctx != nil && ctx.Err() != nil {
-		return ctx.Err()
+		return classifyContextError(s.proc.Stderr(), ctx.Err())
 	}
 	s.mu.Lock()
 	if s.closed || s.handedOff {
@@ -586,68 +572,17 @@ func (s *SingleSession) UploadBinary(
 		return "", fmt.Errorf("unexpected UPLOAD_BEGIN reply %q", readyLine)
 	}
 
-	progressReader := &countingReader{
-		r:     rawFile,
-		total: info.Size(),
-		onPercent: func(pct int32) {
-			if onProgress != nil {
-				onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_UPLOADING_BINARY, fmt.Sprintf("Uploading leapmux (%s/%s)", probe.OS, probe.Arch), pct)
-			}
-		},
-	}
-
-	var (
-		streamReader io.Reader = progressReader
-		gzipErr      error
-		gzipDone     chan struct{}
-		pr           *io.PipeReader
-	)
-	if probe.HasGzip {
-		var pw *io.PipeWriter
-		pr, pw = io.Pipe()
-		gzipDone = make(chan struct{})
-		go func() {
-			defer close(gzipDone)
-			// Buffer deflate's small internal writes (~240 bytes) before crossing
-			// the unbuffered io.Pipe boundary.
-			bw := bufio.NewWriterSize(pw, uploadPipeBufSize)
-			gz, lvlErr := gzip.NewWriterLevel(bw, gzip.BestSpeed)
-			if lvlErr != nil {
-				gzipErr = lvlErr
-				_ = pw.CloseWithError(lvlErr)
-				return
-			}
-			_, copyErr := io.Copy(gz, progressReader)
-			closeErr := gz.Close()
-			if copyErr != nil {
-				gzipErr = copyErr
-				_ = pw.CloseWithError(copyErr)
-				return
-			}
-			if closeErr != nil {
-				gzipErr = closeErr
-				_ = pw.CloseWithError(closeErr)
-				return
-			}
-			flushErr := bw.Flush()
-			gzipErr = flushErr
-			_ = pw.CloseWithError(flushErr)
-		}()
-		streamReader = pr
-		defer func() {
-			_ = pr.Close()
-			<-gzipDone
-		}()
-	}
+	stream := newUploadStream(rawFile, info.Size(), probe, onProgress)
+	defer stream.Close()
 
 	buf := make([]byte, uploadChunkSize)
 	for {
 		if ctx != nil && ctx.Err() != nil {
-			return "", ctx.Err()
+			return "", classifyContextError(s.proc.Stderr(), ctx.Err())
 		}
 		// Coalesce reads into full uploadChunkSize chunks so remote framing
 		// executes only a handful of `head -c` / `dd` invocations per binary.
-		n, readErr := io.ReadFull(streamReader, buf)
+		n, readErr := io.ReadFull(stream.reader, buf)
 		if n > 0 {
 			if _, err := fmt.Fprintf(s.proc.Stdin, "CHUNK %d\n", n); err != nil {
 				return "", s.classifyFailure(ctx, fmt.Errorf("write CHUNK header: %w", err))
@@ -676,11 +611,8 @@ func (s *SingleSession) UploadBinary(
 			return "", fmt.Errorf("read local binary stream: %w", readErr)
 		}
 	}
-	if gzipDone != nil {
-		<-gzipDone
-		if gzipErr != nil {
-			return "", fmt.Errorf("compress local binary: %w", gzipErr)
-		}
+	if err := stream.Wait(); err != nil {
+		return "", fmt.Errorf("compress local binary: %w", err)
 	}
 
 	if _, err := io.WriteString(s.proc.Stdin, "UPLOAD_END\n"); err != nil {
@@ -822,10 +754,7 @@ func (s *SingleSession) classifyFailure(ctx context.Context, cause error) error 
 	_ = s.proc.Close()
 	waitErr := s.proc.Wait()
 	if ctx != nil && ctx.Err() != nil {
-		if errors.Is(ctx.Err(), context.Canceled) {
-			return ctx.Err()
-		}
-		return ClassifyStderr(s.proc.Stderr(), ctx.Err())
+		return classifyContextError(s.proc.Stderr(), ctx.Err())
 	}
 	effectiveErr := waitErr
 	if effectiveErr == nil {
@@ -840,12 +769,34 @@ func (s *SingleSession) classifyFailure(ctx context.Context, cause error) error 
 }
 
 func readSessionLine(br *bufio.Reader) (string, error) {
-	line, err := br.ReadString('\n')
-	if err != nil {
-		if errors.Is(err, io.EOF) && len(line) > 0 {
-			return strings.TrimRight(line, "\r\n"), nil
+	return readSessionLineLimit(br, maxSessionLineBytes)
+}
+
+func readSessionLineLimit(br *bufio.Reader, maxBytes int) (string, error) {
+	var buf strings.Builder
+	for {
+		frag, err := br.ReadSlice('\n')
+		if buf.Len()+len(frag) > maxBytes {
+			return "", fmt.Errorf("%w (%d bytes)", errSessionLineTooLong, maxBytes)
+		}
+		if err == nil {
+			if buf.Len() == 0 {
+				return strings.TrimRight(string(frag), "\r\n"), nil
+			}
+			buf.Write(frag)
+			return strings.TrimRight(buf.String(), "\r\n"), nil
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			buf.Write(frag)
+			continue
+		}
+		if errors.Is(err, io.EOF) {
+			if buf.Len() == 0 && len(frag) == 0 {
+				return "", io.EOF
+			}
+			buf.Write(frag)
+			return strings.TrimRight(buf.String(), "\r\n"), nil
 		}
 		return "", err
 	}
-	return strings.TrimRight(line, "\r\n"), nil
 }

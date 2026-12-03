@@ -66,11 +66,22 @@ type Runner struct {
 const sshCommandWaitDelay = 5 * time.Second
 
 // ResolveSSHBinary locates the local OpenSSH `ssh` executable. On Windows it
-// prefers `%SystemRoot%\System32\OpenSSH\ssh.exe` (native Win32-OpenSSH that
-// supports Windows named-pipe agents) before falling back to `PATH` (which can
-// list Git for Windows MSYS `ssh.exe` first). Returns "" when no binary is found.
+// honors a native Win32 OpenSSH binary on PATH first, skips Unix-emulation
+// builds (Git for Windows, MSYS2, Cygwin) in favor of
+// `%SystemRoot%\System32\OpenSSH\ssh.exe` when present (because those builds
+// cannot speak Windows named-pipe agents), and falls back to the PATH binary
+// if System32 OpenSSH is absent. Returns "" when no binary is found.
 func ResolveSSHBinary() string {
 	return resolveSSHBinaryWith(runtime.GOOS, os.Getenv, os.Stat, exec.LookPath)
+}
+
+func isWindowsUnixEmulationSSH(bin string) bool {
+	p := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(bin), "/", `\`))
+	return strings.Contains(p, `\usr\bin\`) ||
+		strings.Contains(p, `\git\`) ||
+		strings.Contains(p, `\msys`) ||
+		strings.Contains(p, `\cygwin`) ||
+		strings.Contains(p, `\mingw`)
 }
 
 func resolveSSHBinaryWith(
@@ -79,20 +90,28 @@ func resolveSSHBinaryWith(
 	stat func(string) (os.FileInfo, error),
 	lookPath func(string) (string, error),
 ) string {
-	if goos == "windows" {
-		sysRoot := strings.TrimSpace(getenv("SystemRoot"))
-		if sysRoot == "" {
-			sysRoot = strings.TrimSpace(getenv("WINDIR"))
+	pathBin, pathErr := lookPath("ssh")
+	if goos != "windows" {
+		if pathErr == nil {
+			return pathBin
 		}
-		if sysRoot != "" {
-			candidate := strings.TrimRight(sysRoot, `\/`) + `\System32\OpenSSH\ssh.exe`
-			if info, err := stat(candidate); err == nil && !info.IsDir() {
-				return candidate
-			}
+		return ""
+	}
+	if pathErr == nil && pathBin != "" && !isWindowsUnixEmulationSSH(pathBin) {
+		return pathBin
+	}
+	sysRoot := strings.TrimSpace(getenv("SystemRoot"))
+	if sysRoot == "" {
+		sysRoot = strings.TrimSpace(getenv("WINDIR"))
+	}
+	if sysRoot != "" {
+		candidate := strings.TrimRight(sysRoot, `\/`) + `\System32\OpenSSH\ssh.exe`
+		if info, err := stat(candidate); err == nil && !info.IsDir() {
+			return candidate
 		}
 	}
-	if bin, err := lookPath("ssh"); err == nil {
-		return bin
+	if pathErr == nil {
+		return pathBin
 	}
 	return ""
 }
@@ -186,6 +205,17 @@ func (r *Runner) cmdEnvWith(envOverrides []string, interactive bool) []string {
 
 func (r *Runner) newSSHCommand(ctx context.Context, args ...string) *exec.Cmd {
 	return r.newSSHCommandWithEnv(ctx, nil, false, args...)
+}
+
+func configureSSHCommand(cmd *exec.Cmd) {
+	// On Unix, DetachFromTerminal starts the child in a new session (Setsid) so
+	// ProxyJump child `ssh -W` processes (which do not inherit `-o BatchMode=yes`)
+	// detach from /dev/tty and fail immediately instead of blocking on a TTY prompt.
+	// On Windows, HideConsoleWindow suppresses console allocation and
+	// DetachFromTerminal is a no-op. ProcessOwner owns process-tree teardown.
+	procutil.DetachFromTerminal(cmd)
+	procutil.HideConsoleWindow(cmd)
+	cmd.WaitDelay = sshCommandWaitDelay
 }
 
 func (r *Runner) newSSHCommandWithEnv(ctx context.Context, envOverrides []string, interactive bool, args ...string) *exec.Cmd {
@@ -538,6 +568,9 @@ func (p *BridgeProcess) closeOwner() {
 
 // Stderr returns all captured stderr bytes from the SSH process.
 func (p *BridgeProcess) Stderr() string {
+	if p == nil {
+		return ""
+	}
 	return p.stderr.String()
 }
 
@@ -666,6 +699,15 @@ func (r *Runner) StartSession(cfg *leapmuxv1.SshHostConfig, execCfg *AttemptExec
 	return r.StartBridgeWithConfig(context.Background(), cfg, "/bin/sh -s", execCfg)
 }
 
+// classifyContextError wraps context.DeadlineExceeded as a TIMEOUT *SshError
+// (preserving DeadlineExceeded via Unwrap) and returns context.Canceled as-is.
+func classifyContextError(stderr string, ctxErr error) error {
+	if errors.Is(ctxErr, context.DeadlineExceeded) {
+		return ClassifyStderr(stderr, ctxErr)
+	}
+	return ctxErr
+}
+
 // classifyCommandError checks ctx.Err() first so mid-flight CommandContext
 // termination returns TIMEOUT on DeadlineExceeded and propagates Canceled
 // cleanly instead of misclassifying the signal-killed *exec.ExitError (-1).
@@ -675,10 +717,7 @@ func classifyCommandError(ctx context.Context, stderr string, err error, allowRe
 	}
 	if ctx != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			if errors.Is(ctxErr, context.DeadlineExceeded) {
-				return ClassifyStderr(stderr, ctxErr)
-			}
-			return ctxErr
+			return classifyContextError(stderr, ctxErr)
 		}
 	}
 	if allowRemoteExit {

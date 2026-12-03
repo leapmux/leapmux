@@ -31,13 +31,17 @@ const mockCreate = vi.hoisted(() => vi.fn())
 const mockDiscover = vi.hoisted(() => vi.fn())
 const mockGetWorker = vi.hoisted(() => vi.fn())
 
-vi.mock('~/api/sshHosts', () => ({
-  connectSshHost: (...a: unknown[]) => mockConnect(...a),
-  createSshHost: (...a: unknown[]) => mockCreate(...a),
-  discoverSshConfigHosts: (...a: unknown[]) => mockDiscover(...a),
-  testSshHost: vi.fn(),
-  updateSshHost: vi.fn(),
-}))
+vi.mock('~/api/sshHosts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/api/sshHosts')>()
+  return {
+    ...actual,
+    connectSshHost: (...a: unknown[]) => mockConnect(...a),
+    createSshHost: (...a: unknown[]) => mockCreate(...a),
+    discoverSshConfigHosts: (...a: unknown[]) => mockDiscover(...a),
+    testSshHost: vi.fn(),
+    updateSshHost: vi.fn(),
+  }
+})
 
 vi.mock('~/api/clients', () => ({
   workerClient: {

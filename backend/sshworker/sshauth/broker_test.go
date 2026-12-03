@@ -3,11 +3,17 @@ package sshauth
 import (
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/ed25519"
 	"crypto/hmac"
+	"crypto/md5" //nolint:gosec // RFC 1423 legacy PEM key derivation test fixture requires MD5.
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha1" //nolint:gosec // RFC/OpenSSH known_hosts |1| host hashing mandates HMAC-SHA1.
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/pem"
 	"fmt"
 	"net"
@@ -32,6 +38,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/sshworker/sshtest"
+	"github.com/leapmux/leapmux/util/oskeyring"
 )
 
 // TestMain intercepts self-re-exec SSH_ASKPASS helper invocations so real
@@ -328,7 +335,7 @@ func TestBrokerOptOutKnownHostsScannerLockAndForget(t *testing.T) {
 		require.NoError(t, os.WriteFile(kh1, []byte(kh1Content), 0o600))
 		require.NoError(t, os.WriteFile(khGlobal, []byte(khGlobalContent), 0o600))
 
-		got := ScanKnownHostsFingerprints([]string{kh1, khMissing, khGlobal}, "10.0.0.42", 2222)
+		got := sshworker.ScanKnownHostsFingerprints([]string{kh1, khMissing, khGlobal}, "10.0.0.42", 2222)
 		assert.Contains(t, got, fpValidPlain, "valid entry after unparseable line must be scanned")
 		assert.Contains(t, got, fpValidHashed, "salted |1| hashed entry must match")
 		assert.NotContains(t, got, fpRevoked, "@revoked entry in second file must revoke matching key from first file")
@@ -374,7 +381,7 @@ func TestBrokerOptOutKnownHostsScannerLockAndForget(t *testing.T) {
 		kCnt, pCnt := b.LockCredentials()
 		assert.Zero(t, kCnt)
 		assert.Zero(t, pCnt)
-		_, _, keyStillInKR, err := b.Keyring().LoadKeyPassphrase(ctx, "/k", "SHA256:k1")
+		_, _, keyStillInKR, err := b.Keyring().LoadKeyPassphrase(ctx, "/k", "SHA256:k1", false)
 		require.NoError(t, err)
 		assert.True(t, keyStillInKR)
 
@@ -386,6 +393,13 @@ func TestBrokerOptOutKnownHostsScannerLockAndForget(t *testing.T) {
 		assert.Len(t, idx.Hosts["host-B"], 1)
 		assert.Len(t, idx.Keys, 1)
 	})
+}
+
+func generousTestContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	t.Cleanup(cancel)
+	return ctx
 }
 
 func requireOpenSSH85Plus(t *testing.T) {
@@ -405,7 +419,7 @@ func TestBrokerRealSSHInteractiveEndToEnd(t *testing.T) {
 	// 1. Passphrase-protected Ed25519 key -> interactive unlock -> vault ->
 	// silent reconnect + StopRemoteWorker with zero second prompt.
 	t.Run("passphrase-protected key unlock, silent reuse, and StopRemoteWorker", func(t *testing.T) {
-		ctx := testutil.DeadlineContext(t)
+		ctx := generousTestContext(t)
 		srv, err := sshtest.New(sshtest.Options{
 			PassphraseEncryptedKey: "key-unlock-42",
 		})
@@ -497,7 +511,7 @@ func TestBrokerRealSSHInteractiveEndToEnd(t *testing.T) {
 
 	// 2. Password authentication (userauth_passwd) + session save + silent reuse.
 	t.Run("userauth_passwd interactive sign-in and session save", func(t *testing.T) {
-		ctx := testutil.DeadlineContext(t)
+		ctx := generousTestContext(t)
 		srv, err := sshtest.New(sshtest.Options{
 			DisablePublicKey: true,
 			Password:         "server-pass-99",
@@ -601,7 +615,7 @@ func TestBrokerRealSSHInteractiveEndToEnd(t *testing.T) {
 				steps = append(steps, sshtest.KbdIntStep{Questions: []string{"Verification code: "}, Answers: []string{"654321"}})
 			}
 			t.Run(name, func(t *testing.T) {
-				ctx := testutil.DeadlineContext(t)
+				ctx := generousTestContext(t)
 				srv, err := sshtest.New(sshtest.Options{
 					DisablePublicKey:         true,
 					KeyboardInteractiveSteps: steps,
@@ -700,7 +714,7 @@ func TestBrokerRealSSHInteractiveEndToEnd(t *testing.T) {
 
 	// 5. Login-shell SSH_AUTH_SOCK without proxy interposition (IdentityAgentPath == "").
 	t.Run("login-shell SSH_AUTH_SOCK authenticates without HostAgentProxy interposition", func(t *testing.T) {
-		ctx := testutil.DeadlineContext(t)
+		ctx := generousTestContext(t)
 		srv, err := sshtest.New(sshtest.Options{})
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = srv.Close() })
@@ -776,7 +790,7 @@ func TestBrokerRealSSHInteractiveEndToEnd(t *testing.T) {
 	// 6. ProxyJump jump-hop auth using a vault-unlocked key (reaches HostAgentProxy
 	// via SSH_AUTH_SOCK even though OpenSSH drops -o IdentityAgent on -J children).
 	t.Run("ProxyJump jump-hop authenticates via vault-unlocked key over SSH_AUTH_SOCK", func(t *testing.T) {
-		ctx := testutil.DeadlineContext(t)
+		ctx := generousTestContext(t)
 		bastion, err := sshtest.New(sshtest.Options{
 			PassphraseEncryptedKey: "jump-key-pass",
 			AllowDirectTCPForward:  true,
@@ -1154,7 +1168,7 @@ func TestBrokerResolveHopsHostKeyAliasNon22PortKnownHosts(t *testing.T) {
 		DetectSSH: func(context.Context, *sshworker.Runner) (string, bool) { return "OpenSSH_9.9p1", true },
 	})
 	runner := &sshworker.Runner{SSHConfigPath: sshCfgPath, KnownHostsPath: khPath}
-	hops, _, _, verifiedFPs := broker.resolveHopsAndIdentityFiles(ctx, runner, &leapmuxv1.SshHostConfig{Target: "aliasbox"})
+	hops, _, _, verifiedFPs := broker.resolveHopsAndIdentityFiles(ctx, runner, &leapmuxv1.SshHostConfig{Target: "aliasbox"}, true)
 	require.Len(t, hops, 1)
 	assert.Contains(t, hops[0].TrustedFingerprints, fpPlainAlias, "portless plaintext HostKeyAlias entry must match even on port 2222")
 	assert.Contains(t, hops[0].TrustedFingerprints, fpHashedAlias, "portless |1| hashed HostKeyAlias entry must match even on port 2222")
@@ -1202,7 +1216,7 @@ func TestScanKnownHostsFingerprintsForTargetHostKeyAlias(t *testing.T) {
 	})
 	assert.Equal(t, "prod-alias", target)
 
-	got := ScanKnownHostsFingerprintsForTarget([]string{khPath}, target)
+	got := sshworker.ScanKnownHostsFingerprintsForTarget([]string{khPath}, target)
 	assert.Contains(t, got, fpPlain)
 	assert.Contains(t, got, fpHashed)
 	assert.NotContains(t, got, fpBracketed)
@@ -1285,4 +1299,849 @@ func TestBrokerPreloadsKeyringPassphraseIntoHostAgentProxyWithoutAskpassStdout(t
 	code, out := runHelperAgainstEnv(handle.ExecConfig.AskpassEnv, "Enter passphrase for key '"+keyPath+"': ", "")
 	assert.Equal(t, 1, code)
 	assert.Empty(t, out)
+}
+
+func TestBrokerSilentReconnectSkipsKeyringGetWhenProbeMayPrompt(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	blk, err := ssh.MarshalPrivateKeyWithPassphrase(priv, "silent-probe", []byte("key-secret"))
+	require.NoError(t, err)
+	keyPath := filepath.Join(dir, "id_ed25519")
+	require.NoError(t, os.WriteFile(keyPath, pem.EncodeToMemory(blk), 0o600))
+
+	backend := newMemKeyringBackend()
+	broker := NewBroker(BrokerOptions{
+		KeyringIndexPath: filepath.Join(t.TempDir(), "desktop", "ssh-keyring-index.json"),
+		KeyringBackend:   backend,
+		AgentResolver: &UpstreamAgentResolver{
+			probeLoginShell: func(context.Context) (string, bool) { return "", false },
+			getenv:          func(string) string { return "" },
+		},
+		DetectSSH: func(context.Context, *sshworker.Runner) (string, bool) {
+			return "OpenSSH_9.9p1", true
+		},
+	})
+
+	info := InspectLocalKeyFile(keyPath)
+	require.NotEmpty(t, info.PublicKeyFingerprint)
+	acct, err := broker.Keyring().SaveKeyPassphrase(ctx, info.CanonicalPath, info.PublicKeyFingerprint, "Silent Key", []byte("key-secret"))
+	require.NoError(t, err)
+
+	runner := &sshworker.Runner{SSHBinary: filepath.Join(dir, "missing-ssh")}
+	cfg := &leapmuxv1.SshHostConfig{Target: "box.example.com", IdentityFile: keyPath}
+
+	// 1. Silent reconnect (ClaimedGrant == nil) + AccessMayPrompt must NOT call backend.Get.
+	backend.setProbeAccess(acct, oskeyring.AccessMayPrompt)
+	hSilentBlocked, err := broker.PrepareAttempt(ctx, sshworker.PrepareAttemptRequest{
+		Runner:                runner,
+		Config:                cfg,
+		AllowSilentVaultReuse: true,
+	})
+	require.NoError(t, err)
+	assert.Empty(t, hSilentBlocked.ExecConfig.IdentityAgentPath)
+	assert.Zero(t, backend.getCalls.Load(), "silent reconnect must skip backend.Get when ProbeAccess returns AccessMayPrompt")
+	hSilentBlocked.Close()
+
+	// 2. Silent reconnect + AccessSilent calls backend.Get and preloads into HostAgentProxy.
+	backend.setProbeAccess(acct, oskeyring.AccessSilent)
+	hSilentOK, err := broker.PrepareAttempt(ctx, sshworker.PrepareAttemptRequest{
+		Runner:                runner,
+		Config:                cfg,
+		AllowSilentVaultReuse: true,
+	})
+	require.NoError(t, err)
+	assert.NotEmpty(t, hSilentOK.ExecConfig.IdentityAgentPath)
+	assert.Equal(t, int32(1), backend.getCalls.Load())
+	hSilentOK.Close()
+
+	// 3. Wipe vault and run interactive sign-in (ClaimedGrant != nil) with AccessMayPrompt:
+	// backend.Get IS permitted during interactive sign-in.
+	broker.LockCredentials()
+	backend.setProbeAccess(acct, oskeyring.AccessMayPrompt)
+	hInteractive, err := broker.PrepareAttempt(ctx, sshworker.PrepareAttemptRequest{
+		Runner:       runner,
+		Config:       cfg,
+		ClaimedGrant: &sshworker.ClaimedGrant{GrantID: "g-inter", Action: sshworker.SignInActionConnect},
+	})
+	require.NoError(t, err)
+	assert.NotEmpty(t, hInteractive.ExecConfig.IdentityAgentPath)
+	assert.Equal(t, int32(2), backend.getCalls.Load())
+	hInteractive.Close()
+}
+
+func TestBrokerFullLockdownAcrossAllTriggers(t *testing.T) {
+	t.Parallel()
+
+	seedActiveBrokerState := func(t *testing.T, b *Broker) (grantID string, promptDone chan PromptReply, promptClosed chan promptClosedRecord, closeAllCnt *atomic.Int32) {
+		t.Helper()
+		ctx := generousTestContext(t)
+		promptShown := make(chan string, 1)
+		promptClosed = make(chan promptClosedRecord, 4)
+		var closeAll atomic.Int32
+
+		b.onPrompt = func(ev *desktopv1.SshAuthPromptEvent) {
+			promptShown <- ev.GetPromptId()
+		}
+		b.onPromptClosed = func(promptID string, reason desktopv1.SshAuthPromptCloseReason) {
+			promptClosed <- promptClosedRecord{promptID: promptID, reason: reason}
+		}
+		b.RegisterParkedTestCanceller(nil, func() {
+			closeAll.Add(1)
+		})
+
+		gid, _, err := b.BeginSignIn(GrantRequest{
+			GatewayWorkerID: "gw-lock",
+			HostID:          "host-lock",
+			Target:          "lock.example.com",
+			Action:          sshworker.SignInActionConnect,
+		})
+		require.NoError(t, err)
+
+		_, edPriv, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		_, err = b.Vault().StoreKey("key-lock", "/k/lock", edPriv)
+		require.NoError(t, err)
+
+		promptDone = make(chan PromptReply, 1)
+		go func() {
+			adapter := &brokerPromptAdapter{broker: b}
+			reply, _ := adapter.PromptUser(ctx, &desktopv1.SshAuthPromptEvent{
+				PromptId: "p-lock-1",
+				Kind:     desktopv1.SshAuthPromptKind_SSH_AUTH_PROMPT_KIND_SERVER_PASSWORD,
+			})
+			promptDone <- reply
+		}()
+		select {
+		case <-promptShown:
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for pending prompt to register")
+		}
+		return gid, promptDone, promptClosed, &closeAll
+	}
+
+	cfg := &leapmuxv1.SshHostConfig{Target: "lock.example.com"}
+
+	t.Run("LockCredentials clears grants, pending prompts, parked tests, and vault", func(t *testing.T) {
+		t.Parallel()
+		ctx := generousTestContext(t)
+		b := NewBroker(BrokerOptions{})
+		gid, promptDone, promptClosed, closeAll := seedActiveBrokerState(t, b)
+
+		keys, pwds := b.LockCredentials()
+		assert.Zero(t, keys)
+		assert.Zero(t, pwds)
+		assert.Equal(t, int32(1), closeAll.Load())
+		assert.False(t, b.HasValidGrant(gid, "gw-lock", "host-lock", cfg, []sshworker.SignInAction{sshworker.SignInActionConnect}),
+			"LockCredentials must delete unconsumed grants")
+
+		select {
+		case reply := <-promptDone:
+			assert.True(t, reply.Cancelled, "LockCredentials must cancel pending prompts")
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for pending prompt cancellation on LockCredentials")
+		}
+		select {
+		case closed := <-promptClosed:
+			assert.Equal(t, "p-lock-1", closed.promptID)
+			assert.Equal(t, desktopv1.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_CANCELLED, closed.reason)
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for OnPromptClosed on LockCredentials")
+		}
+	})
+
+	t.Run("NotifyOsSessionLocked honors LockOnSleepOrScreenLock policy", func(t *testing.T) {
+		t.Parallel()
+		ctx := generousTestContext(t)
+		s := DefaultSettings()
+		s.LockOnSleepOrScreenLock = false
+		b := NewBroker(BrokerOptions{Settings: &s})
+		gid, promptDone, promptClosed, closeAll := seedActiveBrokerState(t, b)
+
+		// Disabled: NotifyOsSessionLocked must NOT wipe or cancel anything.
+		b.NotifyOsSessionLocked()
+		assert.True(t, b.HasValidGrant(gid, "gw-lock", "host-lock", cfg, []sshworker.SignInAction{sshworker.SignInActionConnect}))
+		assert.Zero(t, closeAll.Load())
+		kCnt, _ := b.Counts()
+		assert.Equal(t, 1, kCnt)
+		select {
+		case ev := <-promptClosed:
+			t.Fatalf("unexpected prompt close when LockOnSleepOrScreenLock is false: %+v", ev)
+		default:
+		}
+
+		// Enabled: NotifyOsSessionLocked runs full lockdown.
+		s.LockOnSleepOrScreenLock = true
+		b.UpdateSettings(s)
+		b.NotifyOsSessionLocked()
+
+		kCnt, pCnt := b.Counts()
+		assert.Zero(t, kCnt)
+		assert.Zero(t, pCnt)
+		assert.Equal(t, int32(1), closeAll.Load())
+		assert.False(t, b.HasValidGrant(gid, "gw-lock", "host-lock", cfg, []sshworker.SignInAction{sshworker.SignInActionConnect}))
+		select {
+		case reply := <-promptDone:
+			assert.True(t, reply.Cancelled)
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for pending prompt cancellation on NotifyOsSessionLocked")
+		}
+		select {
+		case closed := <-promptClosed:
+			assert.Equal(t, "p-lock-1", closed.promptID)
+			assert.Equal(t, desktopv1.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_CANCELLED, closed.reason)
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for OnPromptClosed on NotifyOsSessionLocked")
+		}
+	})
+
+	t.Run("vault sleep-skew eviction triggers full lockdown including grants, prompts, and parked tests", func(t *testing.T) {
+		t.Parallel()
+		ctx := generousTestContext(t)
+		clk := newFakeVaultClock(time.Date(2026, 6, 1, 8, 0, 0, 0, time.UTC))
+		s := DefaultSettings()
+		s.LockOnSleepOrScreenLock = true
+		b := NewBroker(BrokerOptions{Settings: &s, VaultClock: clk})
+		gid, promptDone, promptClosed, closeAll := seedActiveBrokerState(t, b)
+
+		// Sleep past threshold and trigger vault check.
+		clk.Sleep(SleepSkewThreshold)
+		kCnt, pCnt := b.Counts()
+		assert.Zero(t, kCnt)
+		assert.Zero(t, pCnt)
+		assert.Equal(t, int32(1), closeAll.Load())
+		assert.False(t, b.HasValidGrant(gid, "gw-lock", "host-lock", cfg, []sshworker.SignInAction{sshworker.SignInActionConnect}))
+		select {
+		case reply := <-promptDone:
+			assert.True(t, reply.Cancelled)
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for pending prompt cancellation on sleep skew")
+		}
+		select {
+		case closed := <-promptClosed:
+			assert.Equal(t, "p-lock-1", closed.promptID)
+			assert.Equal(t, desktopv1.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_CANCELLED, closed.reason)
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for OnPromptClosed on sleep skew")
+		}
+
+		// Even with an empty vault, another sleep skew must still clear new grants & parked tests.
+		gid2, _, err := b.BeginSignIn(GrantRequest{
+			GatewayWorkerID: "gw-lock",
+			HostID:          "host-lock",
+			Target:          "lock.example.com",
+			Action:          sshworker.SignInActionConnect,
+		})
+		require.NoError(t, err)
+		clk.Sleep(SleepSkewThreshold)
+		b.Counts()
+		assert.Equal(t, int32(2), closeAll.Load())
+		assert.False(t, b.HasValidGrant(gid2, "gw-lock", "host-lock", cfg, []sshworker.SignInAction{sshworker.SignInActionConnect}))
+	})
+}
+
+func TestBrokerSubmitPromptNonCancelTouchLeavesPromptCancellable(t *testing.T) {
+	t.Parallel()
+
+	ctx := generousTestContext(t)
+	promptShown := make(chan string, 1)
+	promptClosed := make(chan promptClosedRecord, 1)
+
+	b := NewBroker(BrokerOptions{
+		AgentResolver: &UpstreamAgentResolver{
+			probeLoginShell: func(context.Context) (string, bool) { return "", false },
+			getenv:          func(string) string { return "" },
+		},
+		DetectSSH: func(context.Context, *sshworker.Runner) (string, bool) { return "OpenSSH_9.9p1", true },
+		OnPrompt: func(ev *desktopv1.SshAuthPromptEvent) {
+			promptShown <- ev.GetPromptId()
+		},
+		OnPromptClosed: func(promptID string, reason desktopv1.SshAuthPromptCloseReason) {
+			promptClosed <- promptClosedRecord{promptID: promptID, reason: reason}
+		},
+	})
+
+	runner := &sshworker.Runner{SSHBinary: filepath.Join(t.TempDir(), "missing-ssh")}
+	handle, err := b.PrepareAttempt(ctx, sshworker.PrepareAttemptRequest{
+		Runner:       runner,
+		Config:       &leapmuxv1.SshHostConfig{Target: "sk.example.com"},
+		ClaimedGrant: &sshworker.ClaimedGrant{GrantID: "g-touch", Action: sshworker.SignInActionConnect},
+	})
+	require.NoError(t, err)
+	defer handle.Close()
+
+	helperDone := make(chan int, 1)
+	go func() {
+		code, _ := runHelperAgainstEnv(handle.ExecConfig.AskpassEnv, "Confirm user presence for key ED25519-SK", "none")
+		helperDone <- code
+	}()
+
+	var promptID string
+	select {
+	case promptID = <-promptShown:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for SECURITY_KEY_TOUCH prompt")
+	}
+
+	// Non-cancel SubmitPrompt on a touch prompt must be a no-op that preserves
+	// the pending prompt entry so a subsequent cancel still succeeds.
+	require.NoError(t, b.SubmitPrompt(promptID, "", desktopv1.SshCredentialPersistence_SSH_CREDENTIAL_PERSISTENCE_ONCE, false))
+	require.NoError(t, b.SubmitPrompt(promptID, "", desktopv1.SshCredentialPersistence_SSH_CREDENTIAL_PERSISTENCE_ONCE, true))
+
+	select {
+	case closed := <-promptClosed:
+		assert.Equal(t, promptID, closed.promptID)
+		assert.Equal(t, desktopv1.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_CANCELLED, closed.reason)
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for touch prompt closed event")
+	}
+	select {
+	case code := <-helperDone:
+		assert.Equal(t, 1, code)
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for touch helper to exit after cancel")
+	}
+}
+
+func TestBrokerPromptAdapterEmitsExpiredOnDeadlineExceeded(t *testing.T) {
+	t.Parallel()
+
+	var closed promptClosedRecord
+	b := NewBroker(BrokerOptions{
+		OnPrompt: func(*desktopv1.SshAuthPromptEvent) {},
+		OnPromptClosed: func(promptID string, reason desktopv1.SshAuthPromptCloseReason) {
+			closed = promptClosedRecord{promptID: promptID, reason: reason}
+		},
+	})
+
+	expiredCtx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+
+	adapter := &brokerPromptAdapter{broker: b}
+	reply, err := adapter.PromptUser(expiredCtx, &desktopv1.SshAuthPromptEvent{PromptId: "p-deadline"})
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.True(t, reply.Cancelled)
+	assert.Equal(t, "p-deadline", closed.promptID)
+	assert.Equal(t, desktopv1.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_EXPIRED, closed.reason)
+}
+
+func TestBrokerDiagnosticsCachingParallelProbesAndSnapshot(t *testing.T) {
+	t.Parallel()
+
+	ctx := generousTestContext(t)
+	var (
+		sshCalls      atomic.Int32
+		agentCalls    atomic.Int32
+		entered       atomic.Int32
+		allEntered    = make(chan struct{})
+		barrierActive atomic.Bool
+	)
+	barrierActive.Store(true)
+
+	waitBarrier := func(probeCtx context.Context) {
+		if !barrierActive.Load() {
+			return
+		}
+		if entered.Add(1) == 3 {
+			close(allEntered)
+		}
+		select {
+		case <-allEntered:
+		case <-probeCtx.Done():
+		}
+	}
+
+	backend := newMemKeyringBackend()
+	backend.onCheckAvail = func(probeCtx context.Context) {
+		waitBarrier(probeCtx)
+	}
+
+	b := NewBroker(BrokerOptions{
+		KeyringIndexPath: filepath.Join(t.TempDir(), "desktop", "ssh-keyring-index.json"),
+		KeyringBackend:   backend,
+		DetectSSH: func(probeCtx context.Context, _ *sshworker.Runner) (string, bool) {
+			sshCalls.Add(1)
+			waitBarrier(probeCtx)
+			return "OpenSSH_9.9p1", true
+		},
+		AgentResolver: &UpstreamAgentResolver{
+			probeLoginShell: func(probeCtx context.Context) (string, bool) {
+				agentCalls.Add(1)
+				waitBarrier(probeCtx)
+				return "/tmp/diag-agent.sock", true
+			},
+			getenv:      func(string) string { return "" },
+			userHomeDir: func() (string, error) { return "/Users/alice", nil },
+		},
+	})
+
+	// 1. Cold SnapshotDiagnostics must return nil rather than fabricating zeroed probe fields.
+	assert.Nil(t, b.SnapshotDiagnostics(1, 2), "cold SnapshotDiagnostics must return nil")
+
+	// 2. First Diagnostics call runs all 3 probes in parallel (passes 3-party barrier).
+	diag1 := b.Diagnostics(ctx, nil, false)
+	require.NotNil(t, diag1)
+	assert.True(t, diag1.GetSshAvailable())
+	assert.Equal(t, "OpenSSH_9.9p1", diag1.GetSshVersion())
+	assert.True(t, diag1.GetInteractiveSupported())
+	assert.Equal(t, desktopv1.SshAgentSource_SSH_AGENT_SOURCE_LOGIN_SHELL, diag1.GetAgentSource())
+	assert.True(t, diag1.GetKeyringAvailable())
+	assert.Equal(t, int32(1), sshCalls.Load())
+	assert.Equal(t, int32(1), agentCalls.Load())
+	assert.Equal(t, int32(1), backend.availCalls.Load())
+
+	barrierActive.Store(false)
+
+	// 3. Warm SnapshotDiagnostics overlays live counts onto cached probes.
+	snap := b.SnapshotDiagnostics(3, 4)
+	require.NotNil(t, snap)
+	assert.True(t, snap.GetSshAvailable())
+	assert.True(t, snap.GetKeyringAvailable())
+	assert.Equal(t, int32(3), snap.GetUnlockedKeyCount())
+	assert.Equal(t, int32(4), snap.GetSessionPasswordCount())
+
+	// 4. Non-refresh Diagnostics(ctx, nil, false) returns cached probes without re-probing,
+	// while still filling live vault counts.
+	_, edPriv, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	_, err = b.Vault().StoreKey("k-diag", "/k/diag", edPriv)
+	require.NoError(t, err)
+
+	diagCached := b.Diagnostics(ctx, nil, false)
+	require.NotNil(t, diagCached)
+	assert.Equal(t, int32(1), diagCached.GetUnlockedKeyCount())
+	assert.Equal(t, int32(1), sshCalls.Load(), "non-refresh Diagnostics must reuse cached DetectSSH")
+	assert.Equal(t, int32(1), agentCalls.Load(), "non-refresh Diagnostics must reuse cached agent probe")
+	assert.Equal(t, int32(1), backend.availCalls.Load(), "non-refresh Diagnostics must reuse cached keyring status")
+
+	// 5. Refresh Diagnostics(ctx, nil, true) re-runs all 3 probes.
+	diagRefreshed := b.Diagnostics(ctx, nil, true)
+	require.NotNil(t, diagRefreshed)
+	assert.Equal(t, int32(1), diagRefreshed.GetUnlockedKeyCount())
+	assert.Equal(t, int32(2), sshCalls.Load())
+	assert.Equal(t, int32(2), agentCalls.Load())
+	assert.Equal(t, int32(2), backend.availCalls.Load())
+
+	// 6. PrepareAttempt skips CheckAvailability in SilentOnly mode and caches it across interactive attempts.
+	krBackend2 := newMemKeyringBackend()
+	b2 := NewBroker(BrokerOptions{
+		KeyringIndexPath: filepath.Join(t.TempDir(), "desktop", "ssh-keyring-index.json"),
+		KeyringBackend:   krBackend2,
+		DetectSSH:        func(context.Context, *sshworker.Runner) (string, bool) { return "OpenSSH_9.9p1", true },
+		AgentResolver: &UpstreamAgentResolver{
+			probeLoginShell: func(context.Context) (string, bool) { return "", false },
+			getenv:          func(string) string { return "" },
+		},
+	})
+	runner := &sshworker.Runner{SSHBinary: filepath.Join(t.TempDir(), "missing-ssh")}
+	cfg := &leapmuxv1.SshHostConfig{Target: "avail.example.com"}
+
+	hSilent, err := b2.PrepareAttempt(ctx, sshworker.PrepareAttemptRequest{
+		Runner:                runner,
+		Config:                cfg,
+		AllowSilentVaultReuse: true,
+	})
+	require.NoError(t, err)
+	hSilent.Close()
+	assert.Zero(t, krBackend2.availCalls.Load(), "SilentOnly PrepareAttempt must skip keyring CheckAvailability")
+
+	hInter1, err := b2.PrepareAttempt(ctx, sshworker.PrepareAttemptRequest{
+		Runner:       runner,
+		Config:       cfg,
+		ClaimedGrant: &sshworker.ClaimedGrant{GrantID: "g-av-1", Action: sshworker.SignInActionConnect},
+	})
+	require.NoError(t, err)
+	hInter1.Close()
+	hInter2, err := b2.PrepareAttempt(ctx, sshworker.PrepareAttemptRequest{
+		Runner:       runner,
+		Config:       cfg,
+		ClaimedGrant: &sshworker.ClaimedGrant{GrantID: "g-av-2", Action: sshworker.SignInActionConnect},
+	})
+	require.NoError(t, err)
+	hInter2.Close()
+	assert.Equal(t, int32(1), krBackend2.availCalls.Load(), "interactive PrepareAttempt must reuse cached keyring CheckAvailability")
+}
+
+func TestBrokerSilentAgentOnlyRequiresInteractiveEligible(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dir := t.TempDir()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	blk, err := ssh.MarshalPrivateKeyWithPassphrase(priv, "silent-check", []byte("pass"))
+	require.NoError(t, err)
+	keyPath := filepath.Join(dir, "id_ed25519")
+	require.NoError(t, os.WriteFile(keyPath, pem.EncodeToMemory(blk), 0o600))
+	info := InspectLocalKeyFile(keyPath)
+	runner := &sshworker.Runner{SSHBinary: filepath.Join(dir, "missing-ssh")}
+	cfg := &leapmuxv1.SshHostConfig{Target: "box.example.com", IdentityFile: keyPath}
+
+	cases := []struct {
+		name     string
+		settings *Settings
+		banner   string
+	}{
+		{
+			name:     "InteractiveAuthEnabled=false",
+			settings: &Settings{InteractiveAuthEnabled: false},
+			banner:   "OpenSSH_9.9p1",
+		},
+		{
+			name:   "OpenSSH < 8.5",
+			banner: "OpenSSH_8.4p1",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b := NewBroker(BrokerOptions{
+				Settings: tc.settings,
+				DetectSSH: func(context.Context, *sshworker.Runner) (string, bool) {
+					return tc.banner, true
+				},
+				AgentResolver: &UpstreamAgentResolver{
+					probeLoginShell: func(context.Context) (string, bool) { return "", false },
+					getenv:          func(string) string { return "" },
+				},
+			})
+			_, storeErr := b.Vault().StoreKey(KeyAccount(info.CanonicalPath, info.PublicKeyFingerprint), info.CanonicalPath, priv)
+			require.NoError(t, storeErr)
+
+			h, pErr := b.PrepareAttempt(ctx, sshworker.PrepareAttemptRequest{
+				Runner:          runner,
+				Config:          cfg,
+				SilentAgentOnly: true,
+			})
+			require.NoError(t, pErr)
+			defer h.Close()
+			assert.False(t, h.InteractiveEligible)
+			assert.Nil(t, h.ExecConfig, "SilentAgentOnly must return noop handle when interactive auth is ineligible")
+		})
+	}
+}
+
+func TestBrokerNestedProxyJumpCyclesAndSilentAgentEmptyVaultFastPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake ssh script test runs on Unix")
+	}
+	t.Parallel()
+
+	ctx := generousTestContext(t)
+	newPub := func() (string, string) {
+		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		signer, err := ssh.NewSignerFromKey(priv)
+		require.NoError(t, err)
+		pub := signer.PublicKey()
+		return ssh.FingerprintSHA256(pub), strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))
+	}
+
+	t.Run("nested and multi-hop ProxyJump chains resolve recursively in hop order", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		khPath := filepath.Join(dir, "known_hosts")
+		fpOuter, authOuter := newPub()
+		fpMid, authMid := newPub()
+		fpSide, authSide := newPub()
+		fpTarget, authTarget := newPub()
+		require.NoError(t, os.WriteFile(khPath, []byte(strings.Join([]string{
+			"outer.internal " + authOuter,
+			"mid.internal " + authMid,
+			"side.internal " + authSide,
+			"target.internal " + authTarget,
+		}, "\n")+"\n"), 0o600))
+
+		fakeSSH := filepath.Join(dir, "fake-ssh")
+		script := fmt.Sprintf(`#!/bin/sh
+target=""
+for arg in "$@"; do
+  target="$arg"
+done
+case "$target" in
+  target)
+    printf 'user alice\nhostname target.internal\nport 22\nproxyjump mid,side\nidentityfile /keys/target\nuserknownhostsfile %s\nglobalknownhostsfile none\n'
+    ;;
+  mid)
+    printf 'user bob\nhostname mid.internal\nport 22\nproxyjump outer\nidentityfile /keys/mid\nuserknownhostsfile %s\nglobalknownhostsfile none\n'
+    ;;
+  outer)
+    printf 'user carol\nhostname outer.internal\nport 22\nproxyjump none\nidentityfile /keys/outer\nuserknownhostsfile %s\nglobalknownhostsfile none\n'
+    ;;
+  side)
+    printf 'user dave\nhostname side.internal\nport 22\nproxyjump none\nidentityfile /keys/side\nuserknownhostsfile %s\nglobalknownhostsfile none\n'
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+`, khPath, khPath, khPath, khPath)
+		testutil.WriteExecutable(t, fakeSSH, script)
+
+		b := NewBroker(BrokerOptions{})
+		runner := &sshworker.Runner{SSHBinary: fakeSSH}
+		hops, _, idFiles, verifiedFPs := b.resolveHopsAndIdentityFiles(ctx, runner, &leapmuxv1.SshHostConfig{Target: "target"}, true)
+
+		require.Len(t, hops, 4, "must resolve nested outer -> mid, sibling side, and target")
+		assert.Equal(t, "outer.internal", hops[0].Hostname)
+		assert.Equal(t, []string{fpOuter}, hops[0].TrustedFingerprints)
+		assert.Equal(t, "mid.internal", hops[1].Hostname)
+		assert.Equal(t, []string{fpMid}, hops[1].TrustedFingerprints)
+		assert.Equal(t, "side.internal", hops[2].Hostname)
+		assert.Equal(t, []string{fpSide}, hops[2].TrustedFingerprints)
+		assert.Equal(t, "target.internal", hops[3].Hostname)
+		assert.Equal(t, []string{fpTarget}, hops[3].TrustedFingerprints)
+
+		assert.Contains(t, idFiles, "/keys/outer")
+		assert.Contains(t, idFiles, "/keys/mid")
+		assert.Contains(t, idFiles, "/keys/side")
+		assert.Contains(t, idFiles, "/keys/target")
+		assert.Contains(t, verifiedFPs, fpOuter)
+		assert.Contains(t, verifiedFPs, fpTarget)
+	})
+
+	t.Run("cyclic ProxyJump terminates cleanly", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		fakeSSH := filepath.Join(dir, "fake-ssh-cycle")
+		script := `#!/bin/sh
+target=""
+for arg in "$@"; do
+  target="$arg"
+done
+case "$target" in
+  hopA)
+    printf 'user alice\nhostname hopa.internal\nport 22\nproxyjump hopB\nuserknownhostsfile /dev/null\nglobalknownhostsfile none\n'
+    ;;
+  hopB)
+    printf 'user bob\nhostname hopb.internal\nport 22\nproxyjump hopA\nuserknownhostsfile /dev/null\nglobalknownhostsfile none\n'
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+`
+		testutil.WriteExecutable(t, fakeSSH, script)
+
+		b := NewBroker(BrokerOptions{})
+		runner := &sshworker.Runner{SSHBinary: fakeSSH}
+		hops, _, _, _ := b.resolveHopsAndIdentityFiles(ctx, runner, &leapmuxv1.SshHostConfig{Target: "hopA"}, true)
+		require.Len(t, hops, 2)
+		assert.Equal(t, "hopb.internal", hops[0].Hostname)
+		assert.Equal(t, "hopa.internal", hops[1].Hostname)
+	})
+
+	t.Run("prepareSilentAgentOnly skips ProxyJump and known_hosts when vault has zero unlocked keys", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		logPath := filepath.Join(dir, "ssh-g-calls.log")
+		khPath := filepath.Join(dir, "known_hosts")
+		_, authTarget := newPub()
+		require.NoError(t, os.WriteFile(khPath, []byte("target.internal "+authTarget+"\n"), 0o600))
+
+		fakeSSH := filepath.Join(dir, "fake-ssh-fast")
+		script := fmt.Sprintf(`#!/bin/sh
+target=""
+for arg in "$@"; do
+  target="$arg"
+done
+printf '%%s\n' "$target" >> %q
+case "$target" in
+  target)
+    printf 'user alice\nhostname target.internal\nport 22\nproxyjump bastion\nidentityagent none\nuserknownhostsfile %s\nglobalknownhostsfile none\n'
+    ;;
+  bastion)
+    printf 'user bob\nhostname bastion.internal\nport 22\nproxyjump none\nuserknownhostsfile %s\nglobalknownhostsfile none\n'
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+`, logPath, khPath, khPath)
+		testutil.WriteExecutable(t, fakeSSH, script)
+
+		b := NewBroker(BrokerOptions{
+			DetectSSH: func(context.Context, *sshworker.Runner) (string, bool) { return "OpenSSH_9.9p1", true },
+			AgentResolver: &UpstreamAgentResolver{
+				probeLoginShell: func(context.Context) (string, bool) { return "", false },
+				getenv:          func(string) string { return "" },
+			},
+		})
+		runner := &sshworker.Runner{SSHBinary: fakeSSH}
+		h, err := b.PrepareAttempt(ctx, sshworker.PrepareAttemptRequest{
+			Runner:          runner,
+			Config:          &leapmuxv1.SshHostConfig{Target: "target"},
+			SilentAgentOnly: true,
+		})
+		require.NoError(t, err)
+		defer h.Close()
+
+		assert.Empty(t, h.VerifiedHopFingerprints, "empty-vault SilentAgentOnly must skip known_hosts scan")
+		logged, readErr := os.ReadFile(logPath)
+		require.NoError(t, readErr)
+		assert.NotContains(t, string(logged), "bastion", "empty-vault SilentAgentOnly must skip ProxyJump hop resolution")
+	})
+}
+
+// buildEncryptedLegacyRSAPEM creates an RFC 1423 AES-128-CBC encrypted legacy
+// "RSA PRIVATE KEY" PEM without calling deprecated x509.EncryptPEMBlock.
+func buildEncryptedLegacyRSAPEM(t *testing.T, priv *rsa.PrivateKey, passphrase string) []byte {
+	t.Helper()
+	der := x509.MarshalPKCS1PrivateKey(priv)
+	iv := make([]byte, aes.BlockSize)
+	_, err := rand.Read(iv)
+	require.NoError(t, err)
+
+	sum := md5.Sum(append([]byte(passphrase), iv[:8]...)) //nolint:gosec // RFC 1423 EVP_BytesToKey MD5
+	blk, err := aes.NewCipher(sum[:])
+	require.NoError(t, err)
+
+	padLen := aes.BlockSize - (len(der) % aes.BlockSize)
+	padded := append(append([]byte(nil), der...), bytes.Repeat([]byte{byte(padLen)}, padLen)...)
+	enc := make([]byte, len(padded))
+	cipher.NewCBCEncrypter(blk, iv).CryptBlocks(enc, padded)
+
+	return pem.EncodeToMemory(&pem.Block{
+		Type: "RSA PRIVATE KEY",
+		Headers: map[string]string{
+			"Proc-Type": "4,ENCRYPTED",
+			"DEK-Info":  "AES-128-CBC," + strings.ToUpper(hex.EncodeToString(iv)),
+		},
+		Bytes: enc,
+	})
+}
+
+func TestBrokerPublessLegacyPEMReuseAndSkipKeyringForUnencryptedOrPubOnly(t *testing.T) {
+	t.Parallel()
+
+	t.Run("pub-less encrypted legacy RSA PEM key unlocked in vault is reused by silent reconnect and SilentAgentOnly", func(t *testing.T) {
+		t.Parallel()
+		ctx := generousTestContext(t)
+		dir := t.TempDir()
+
+		rsaPriv, err := rsa.GenerateKey(rand.Reader, 2048)
+		require.NoError(t, err)
+		expectedSigner, err := ssh.NewSignerFromKey(rsaPriv)
+		require.NoError(t, err)
+		expectedPub := expectedSigner.PublicKey()
+
+		// Write ONLY the encrypted legacy PEM private key (no sibling .pub file).
+		legacyPath := filepath.Join(dir, "id_rsa_legacy")
+		require.NoError(t, os.WriteFile(legacyPath, buildEncryptedLegacyRSAPEM(t, rsaPriv, "legacy-pass"), 0o600))
+
+		info := InspectLocalKeyFile(legacyPath)
+		assert.Empty(t, info.PublicKeyFingerprint, "legacy PEM without .pub has no pre-decryption fingerprint")
+		assert.True(t, info.Encrypted)
+		assert.True(t, info.CanVerifyLocally)
+
+		var broker *Broker
+		broker = NewBroker(BrokerOptions{
+			KeyringIndexPath: filepath.Join(t.TempDir(), "desktop", "ssh-keyring-index.json"),
+			KeyringBackend:   newMemKeyringBackend(),
+			DetectSSH:        func(context.Context, *sshworker.Runner) (string, bool) { return "OpenSSH_9.9p1", true },
+			AgentResolver: &UpstreamAgentResolver{
+				probeLoginShell: func(context.Context) (string, bool) { return "", false },
+				getenv:          func(string) string { return "" },
+			},
+			OnPrompt: func(ev *desktopv1.SshAuthPromptEvent) {
+				go func() {
+					_ = broker.SubmitPrompt(ev.GetPromptId(), "legacy-pass", desktopv1.SshCredentialPersistence_SSH_CREDENTIAL_PERSISTENCE_SESSION, false)
+				}()
+			},
+		})
+
+		runner := &sshworker.Runner{SSHBinary: filepath.Join(dir, "missing-ssh")}
+		cfg := &leapmuxv1.SshHostConfig{Target: "legacy.example.com", IdentityFile: legacyPath}
+
+		// Step 1: Unlock the .pub-less encrypted legacy PEM key interactively into the vault.
+		h1, err := broker.PrepareAttempt(ctx, sshworker.PrepareAttemptRequest{
+			Runner:       runner,
+			Config:       cfg,
+			ClaimedGrant: &sshworker.ClaimedGrant{GrantID: "g-legacy-1", Action: sshworker.SignInActionConnect},
+		})
+		require.NoError(t, err)
+		code, out := runHelperAgainstEnv(h1.ExecConfig.AskpassEnv, "Enter passphrase for key '"+legacyPath+"': ", "")
+		assert.Equal(t, 0, code)
+		assert.Equal(t, "legacy-pass", out)
+		h1.Close()
+
+		kCnt, _ := broker.Vault().Counts()
+		require.Equal(t, 1, kCnt, "unlocked .pub-less legacy PEM key must be stored in vault")
+
+		// Step 2: Silent reconnect must preload the unlocked key by canonical path into HostAgentProxy.
+		hSilent, err := broker.PrepareAttempt(ctx, sshworker.PrepareAttemptRequest{
+			Runner:                runner,
+			Config:                cfg,
+			AllowSilentVaultReuse: true,
+		})
+		require.NoError(t, err)
+		defer hSilent.Close()
+		require.NotNil(t, hSilent.ExecConfig)
+		require.NotEmpty(t, hSilent.ExecConfig.IdentityAgentPath, "silent reconnect must preload .pub-less legacy PEM key from vault")
+
+		conn, err := dialUpstreamAgent(ctx, hSilent.ExecConfig.IdentityAgentPath)
+		require.NoError(t, err)
+		defer func() { _ = conn.Close() }()
+		listed, err := agent.NewClient(conn).List()
+		require.NoError(t, err)
+		require.Len(t, listed, 1)
+		assert.Equal(t, expectedPub.Marshal(), listed[0].Blob)
+
+		// Step 3: SilentAgentOnly (StopRemoteWorker) must also preload the key by canonical path.
+		hStop, err := broker.PrepareAttempt(ctx, sshworker.PrepareAttemptRequest{
+			Runner:          runner,
+			Config:          cfg,
+			SilentAgentOnly: true,
+		})
+		require.NoError(t, err)
+		defer hStop.Close()
+		require.NotNil(t, hStop.ExecConfig)
+		assert.NotEmpty(t, hStop.ExecConfig.IdentityAgentPath, "SilentAgentOnly must preload .pub-less legacy PEM key from vault")
+	})
+
+	t.Run("unencrypted and pub-only keys skip keyring lookups completely", func(t *testing.T) {
+		t.Parallel()
+		ctx := context.Background()
+		dir := t.TempDir()
+
+		// 1. Unencrypted OpenSSH Ed25519 key.
+		_, priv1, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		unencBlk, err := ssh.MarshalPrivateKey(priv1, "unenc")
+		require.NoError(t, err)
+		unencPath := filepath.Join(dir, "id_unenc")
+		require.NoError(t, os.WriteFile(unencPath, pem.EncodeToMemory(unencBlk), 0o600))
+
+		// 2. .pub-only key (no private key file exists).
+		_, priv2, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		pub2Signer, err := ssh.NewSignerFromKey(priv2)
+		require.NoError(t, err)
+		pubOnlyBase := filepath.Join(dir, "id_pubonly")
+		require.NoError(t, os.WriteFile(pubOnlyBase+".pub", ssh.MarshalAuthorizedKey(pub2Signer.PublicKey()), 0o600))
+
+		// Use IndexPath: "" so index filtering does not mask whether preloadCandidateKeys
+		// itself skips keyring lookups for unencrypted and .pub-only keys.
+		backend := newMemKeyringBackend()
+		broker := NewBroker(BrokerOptions{
+			KeyringIndexPath: "",
+			KeyringBackend:   backend,
+			DetectSSH:        func(context.Context, *sshworker.Runner) (string, bool) { return "OpenSSH_9.9p1", true },
+			AgentResolver: &UpstreamAgentResolver{
+				probeLoginShell: func(context.Context) (string, bool) { return "", false },
+				getenv:          func(string) string { return "" },
+			},
+		})
+
+		keys, keyIDs := broker.preloadCandidateKeys(ctx, []string{unencPath, pubOnlyBase}, true, false)
+		assert.Empty(t, keys)
+		assert.Empty(t, keyIDs)
+		assert.Zero(t, backend.getCalls.Load(), "unencrypted and .pub-only keys must never call keyring Get")
+		assert.Zero(t, backend.probeCalls.Load(), "unencrypted and .pub-only keys must never call keyring ProbeAccess")
+	})
 }

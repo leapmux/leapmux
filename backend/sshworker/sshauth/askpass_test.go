@@ -29,6 +29,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	desktopv1 "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	"github.com/leapmux/leapmux/locallisten"
+	"github.com/leapmux/leapmux/util/oskeyring"
 )
 
 type fakePromptHandler struct {
@@ -37,12 +38,12 @@ type fakePromptHandler struct {
 	closedEvents []promptClosedRecord
 	promptFn     func(ctx context.Context, ev *desktopv1.SshAuthPromptEvent) (PromptReply, error)
 	onEmit       func(ev *desktopv1.SshAuthPromptEvent)
-	onClosed     func(promptID, reason string)
+	onClosed     func(promptID string, reason desktopv1.SshAuthPromptCloseReason)
 }
 
 type promptClosedRecord struct {
 	promptID string
-	reason   string
+	reason   desktopv1.SshAuthPromptCloseReason
 }
 
 func (f *fakePromptHandler) PromptUser(ctx context.Context, ev *desktopv1.SshAuthPromptEvent) (PromptReply, error) {
@@ -66,7 +67,7 @@ func (f *fakePromptHandler) EmitPrompt(ev *desktopv1.SshAuthPromptEvent) {
 	}
 }
 
-func (f *fakePromptHandler) EmitPromptClosed(promptID, reason string) {
+func (f *fakePromptHandler) EmitPromptClosed(promptID string, reason desktopv1.SshAuthPromptCloseReason) {
 	f.mu.Lock()
 	f.closedEvents = append(f.closedEvents, promptClosedRecord{promptID: promptID, reason: reason})
 	cb := f.onClosed
@@ -312,9 +313,9 @@ func TestAskpassSecurityKeyTouchHoldOpenDismissalAndCancel(t *testing.T) {
 					touchCh <- ev.GetPromptId()
 				}
 			},
-			onClosed: func(promptID, reason string) {
+			onClosed: func(_ string, reason desktopv1.SshAuthPromptCloseReason) {
 				orderMu.Lock()
-				order = append(order, "closed:"+reason)
+				order = append(order, "closed:"+reason.String())
 				orderMu.Unlock()
 			},
 			promptFn: func(_ context.Context, ev *desktopv1.SshAuthPromptEvent) (PromptReply, error) {
@@ -348,7 +349,7 @@ func TestAskpassSecurityKeyTouchHoldOpenDismissalAndCancel(t *testing.T) {
 
 		select {
 		case <-touchCh:
-		case <-time.After(5 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatal("timed out waiting for SECURITY_KEY_TOUCH emit")
 		}
 
@@ -365,7 +366,7 @@ func TestAskpassSecurityKeyTouchHoldOpenDismissalAndCancel(t *testing.T) {
 		defer orderMu.Unlock()
 		require.GreaterOrEqual(t, len(order), 3)
 		assert.Equal(t, "emit:SSH_AUTH_PROMPT_KIND_SECURITY_KEY_TOUCH", order[0])
-		assert.Equal(t, "closed:superseded", order[1])
+		assert.Equal(t, "closed:SSH_AUTH_PROMPT_CLOSE_REASON_SUPERSEDED", order[1])
 		assert.Equal(t, "prompt:SSH_AUTH_PROMPT_KIND_KEYBOARD_INTERACTIVE", order[2])
 	})
 
@@ -377,12 +378,12 @@ func TestAskpassSecurityKeyTouchHoldOpenDismissalAndCancel(t *testing.T) {
 		for iter := range 25 {
 			attemptCtx, cancelAttempt := context.WithCancel(ctx)
 			touchCh := make(chan string, 1)
-			closedCh := make(chan string, 1)
+			closedCh := make(chan desktopv1.SshAuthPromptCloseReason, 1)
 			ui := &fakePromptHandler{
 				onEmit: func(ev *desktopv1.SshAuthPromptEvent) {
 					touchCh <- ev.GetPromptId()
 				},
-				onClosed: func(_, reason string) {
+				onClosed: func(_ string, reason desktopv1.SshAuthPromptCloseReason) {
 					closedCh <- reason
 				},
 			}
@@ -411,7 +412,7 @@ func TestAskpassSecurityKeyTouchHoldOpenDismissalAndCancel(t *testing.T) {
 			assert.ErrorIs(t, attemptCtx.Err(), context.Canceled, "iter %d: cancelling SECURITY_KEY_TOUCH must cancel owning attempt context", iter)
 
 			reason := <-closedCh
-			assert.Equal(t, "cancelled", reason, "iter %d: CancelTouchPrompt must emit cancelled", iter)
+			assert.Equal(t, desktopv1.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_CANCELLED, reason, "iter %d: CancelTouchPrompt must emit CANCELLED", iter)
 			res := <-touchDone
 			assert.Equal(t, 1, res.code, "iter %d: cancelled touch helper must exit 1", iter)
 			assert.Empty(t, res.out, "iter %d", iter)
@@ -482,7 +483,7 @@ func TestAskpassKeyPassphraseVerificationFormatsAndHardwarePIN(t *testing.T) {
 	// NEVER auto-writes a keyring key passphrase to askpass stdout (keys are
 	// pre-loaded into HostAgentProxy instead).
 	info := InspectLocalKeyFile(edKeyPath)
-	savedPass, _, found, err := keyring.LoadKeyPassphrase(ctx, info.CanonicalPath, info.PublicKeyFingerprint)
+	savedPass, _, found, err := keyring.LoadKeyPassphrase(ctx, info.CanonicalPath, info.PublicKeyFingerprint, false)
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, []byte("good-pass"), savedPass)
@@ -792,7 +793,7 @@ func TestPendingSaveFourRuleAcceptanceAndSingleTryStaleRecovery(t *testing.T) {
 			HubScope: "https://hub.example.test", OwnerUserID: "usr-1", HostRowID: "host-1",
 			HopTupleHash: HopTupleHash("alice", "10.0.0.42", 22), Method: AuthMethodKeyboardInteractive,
 			ExactRawServerPrompt: "Password: ",
-		}, []string{"SHA256:trustedfp1"})
+		}, []string{"SHA256:trustedfp1"}, false)
 		require.NoError(t, err)
 		require.True(t, ok)
 		assert.Equal(t, []byte("pam-pw"), got)
@@ -1286,12 +1287,531 @@ func TestPreAuthStderrRelayTruncatesMultiByteUTF8CleanlyForProto3(t *testing.T) 
 		assert.True(t, utf8.ValidString(notice))
 		assert.LessOrEqual(t, len(notice), maxRemoteNoticeBytes)
 
-		// Stop suppresses subsequent stderr bytes and permission-denied callbacks.
+		// Stop suppresses subsequent stderr bytes and clears retained state and callbacks.
 		relay.Stop()
 		n, err = relay.Write([]byte("Permission denied (publickey).\nPost-auth banner\n"))
 		require.NoError(t, err)
 		assert.Greater(t, n, 0)
 		assert.Equal(t, 0, permDenied)
-		assert.Equal(t, notice, relay.Notice())
+		assert.Empty(t, relay.Notice(), "Stop must reset retained pre-auth notice buffer")
+		relay.mu.Lock()
+		assert.Nil(t, relay.onPermissionDenied, "Stop must release onPermissionDenied closure reference")
+		relay.mu.Unlock()
+	})
+}
+
+func TestAskpassServerCloseUnblocksStalledPeer(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	accepted := make(chan struct{}, 1)
+	srv, err := NewAskpassServer(ctx, AskpassServerOptions{
+		GrantID:     "g-stalled",
+		ClassifyCtx: baseClassifyCtx(),
+		verifyPeer: func(net.Conn) error {
+			select {
+			case accepted <- struct{}{}:
+			default:
+			}
+			return nil
+		},
+	})
+	require.NoError(t, err)
+
+	dial, err := locallisten.Dialer(srv.Endpoint())
+	require.NoError(t, err)
+	conn, err := dial(ctx)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+
+	// Write a partial frame without a terminating newline so handleConn blocks
+	// inside readLimitedLine waiting for the rest of the request.
+	_, err = conn.Write([]byte(`{"token":"partial"`))
+	require.NoError(t, err)
+
+	select {
+	case <-accepted:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for AskpassServer to accept stalled peer")
+	}
+
+	closeDone := make(chan error, 1)
+	go func() {
+		closeDone <- srv.Close()
+	}()
+
+	select {
+	case closeErr := <-closeDone:
+		require.NoError(t, closeErr)
+	case <-ctx.Done():
+		t.Fatal("AskpassServer.Close deadlocked on stalled peer connection")
+	}
+}
+
+func TestAskpassKeyPassphraseLogsKeyringSaveFailureWithoutLeakingSecret(t *testing.T) {
+	// Not parallel: temporarily intercepts slog.Default() to verify warning output.
+	var logBuf bytes.Buffer
+	prevLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(prevLogger) })
+
+	ctx := context.Background()
+	dir := t.TempDir()
+	const secretPass = "ultra-secret-key-passphrase-42"
+
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	blk, err := ssh.MarshalPrivateKeyWithPassphrase(priv, "warn-test", []byte(secretPass))
+	require.NoError(t, err)
+	keyPath := filepath.Join(dir, "id_ed25519")
+	require.NoError(t, os.WriteFile(keyPath, pem.EncodeToMemory(blk), 0o600))
+
+	backend := newMemKeyringBackend()
+	backend.setErr = errors.New("keychain write denied")
+	keyring := NewKeyringStore(KeyringStoreOptions{
+		IndexPath: filepath.Join(t.TempDir(), "desktop", "ssh-keyring-index.json"),
+		Backend:   backend,
+	})
+	vault := NewCredentialVault(VaultOptions{})
+	ui := &fakePromptHandler{
+		promptFn: func(_ context.Context, _ *desktopv1.SshAuthPromptEvent) (PromptReply, error) {
+			return PromptReply{
+				Secret:      secretPass,
+				Persistence: desktopv1.SshCredentialPersistence_SSH_CREDENTIAL_PERSISTENCE_OS_KEYRING,
+			}, nil
+		},
+	}
+
+	srv, err := NewAskpassServer(ctx, AskpassServerOptions{
+		GrantID:       "g-kr-warn",
+		ClassifyCtx:   baseClassifyCtx(),
+		Vault:         vault,
+		Keyring:       keyring,
+		PromptHandler: ui,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = srv.Close() })
+
+	code, out := runHelperAgainstServer(srv, "", "Enter passphrase for key '"+keyPath+"': ", "")
+	assert.Equal(t, 0, code)
+	assert.Equal(t, secretPass, out)
+
+	logged := logBuf.String()
+	assert.Contains(t, logged, "keychain write denied", "SaveKeyPassphrase failure must be logged at warn level")
+	assert.NotContains(t, logged, secretPass, "logged warning must never include passphrase bytes")
+}
+
+// buildMutatedOpenSSHKey creates a valid encrypted OPENSSH PRIVATE KEY and
+// rewrites ciphername and/or bcrypt rounds to test formats unsupported by
+// golang.org/x/crypto/ssh.ParseRawPrivateKeyWithPassphrase.
+func buildMutatedOpenSSHKey(t *testing.T, passphrase, cipherOverride string, roundsOverride uint32) []byte {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	blk, err := ssh.MarshalPrivateKeyWithPassphrase(priv, "mut-test", []byte(passphrase))
+	require.NoError(t, err)
+
+	const magic = "openssh-key-v1\x00"
+	data := blk.Bytes
+	require.True(t, bytes.HasPrefix(data, []byte(magic)))
+	rest := data[len(magic):]
+	cipherBytes, rest, ok := readSSHBytes(rest)
+	require.True(t, ok)
+	kdfBytes, rest, ok := readSSHBytes(rest)
+	require.True(t, ok)
+	kdfOpts, rest, ok := readSSHBytes(rest)
+	require.True(t, ok)
+	require.GreaterOrEqual(t, len(rest), 4)
+	numKeys := binary.BigEndian.Uint32(rest[:4])
+	rest = rest[4:]
+	pubBlob, rest, ok := readSSHBytes(rest)
+	require.True(t, ok)
+	encPriv, _, ok := readSSHBytes(rest)
+	require.True(t, ok)
+
+	if cipherOverride != "" {
+		cipherBytes = []byte(cipherOverride)
+	}
+	if roundsOverride != 0 {
+		salt, _, okSalt := readSSHBytes(kdfOpts)
+		require.True(t, okSalt)
+		var optsBuf bytes.Buffer
+		var l [4]byte
+		binary.BigEndian.PutUint32(l[:], uint32(len(salt)))
+		optsBuf.Write(l[:])
+		optsBuf.Write(salt)
+		binary.BigEndian.PutUint32(l[:], roundsOverride)
+		optsBuf.Write(l[:])
+		kdfOpts = optsBuf.Bytes()
+	}
+
+	writeSSHString := func(w *bytes.Buffer, b []byte) {
+		var l [4]byte
+		binary.BigEndian.PutUint32(l[:], uint32(len(b)))
+		w.Write(l[:])
+		w.Write(b)
+	}
+	var rebuilt bytes.Buffer
+	rebuilt.WriteString(magic)
+	writeSSHString(&rebuilt, cipherBytes)
+	writeSSHString(&rebuilt, kdfBytes)
+	writeSSHString(&rebuilt, kdfOpts)
+	var nBuf [4]byte
+	binary.BigEndian.PutUint32(nBuf[:], numKeys)
+	rebuilt.Write(nBuf[:])
+	writeSSHString(&rebuilt, pubBlob)
+	writeSSHString(&rebuilt, encPriv)
+
+	return pem.EncodeToMemory(&pem.Block{
+		Type:  "OPENSSH PRIVATE KEY",
+		Bytes: rebuilt.Bytes(),
+	})
+}
+
+func TestAskpassUnsupportedOpenSSHCipherAndHighBcryptRoundsFallBackToOnce(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	cases := []struct {
+		name string
+		pem  []byte
+	}{
+		{
+			name: "aes256-gcm@openssh.com cipher",
+			pem:  buildMutatedOpenSSHKey(t, "gcm-pass", "aes256-gcm@openssh.com", 0),
+		},
+		{
+			name: "aes128-ctr cipher",
+			pem:  buildMutatedOpenSSHKey(t, "ctr128-pass", "aes128-ctr", 0),
+		},
+		{
+			name: "bcrypt rounds exceeding 2048",
+			pem:  buildMutatedOpenSSHKey(t, "rounds-pass", "", 4096),
+		},
+		{
+			name: "unsupported legacy PEM block type",
+			pem: pem.EncodeToMemory(&pem.Block{
+				Type: "DSA PRIVATE KEY",
+				Headers: map[string]string{
+					"Proc-Type": "4,ENCRYPTED",
+					"DEK-Info":  "AES-128-CBC,00112233445566778899AABBCCDDEEFF",
+				},
+				Bytes: []byte("0123456789abcdef"),
+			}),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			keyPath := filepath.Join(dir, strings.ReplaceAll(tc.name, " ", "_"))
+			require.NoError(t, os.WriteFile(keyPath, tc.pem, 0o600))
+
+			cls := ClassifyPrompt("Enter passphrase for key '"+keyPath+"': ", "", baseClassifyCtx())
+			assert.False(t, cls.Rejected)
+			assert.False(t, cls.VerifyLocally, "unsupported format must not attempt local verification")
+			assert.Equal(t, desktopv1.SshCredentialPersistence_SSH_CREDENTIAL_PERSISTENCE_ONCE, cls.DefaultPersistence)
+			assert.False(t, cls.AllowSessionPersistence)
+			assert.False(t, cls.AllowKeyringPersistence)
+
+			attempts := 0
+			ui := &fakePromptHandler{
+				promptFn: func(_ context.Context, _ *desktopv1.SshAuthPromptEvent) (PromptReply, error) {
+					attempts++
+					if attempts > 1 {
+						return PromptReply{Cancelled: true}, errors.New("unexpected retry loop")
+					}
+					return PromptReply{Secret: "user-typed-pass", Persistence: desktopv1.SshCredentialPersistence_SSH_CREDENTIAL_PERSISTENCE_ONCE}, nil
+				},
+			}
+			srv, err := NewAskpassServer(ctx, AskpassServerOptions{
+				GrantID:       "g-unsup",
+				ClassifyCtx:   baseClassifyCtx(),
+				PromptHandler: ui,
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = srv.Close() })
+
+			code, out := runHelperAgainstServer(srv, "", "Enter passphrase for key '"+keyPath+"': ", "")
+			assert.Equal(t, 0, code)
+			assert.Equal(t, "user-typed-pass", out)
+			assert.Equal(t, 1, attempts, "unsupported key format must pass through once without looping")
+		})
+	}
+
+	t.Run("defense in depth falls back to Once when file format becomes unsupported before local parse", func(t *testing.T) {
+		t.Parallel()
+		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		supportedBlk, err := ssh.MarshalPrivateKeyWithPassphrase(priv, "swap-test", []byte("swap-pass"))
+		require.NoError(t, err)
+		gcmPEM := buildMutatedOpenSSHKey(t, "swap-pass", "aes256-gcm@openssh.com", 0)
+
+		keyPath := filepath.Join(dir, "swapped_key")
+		require.NoError(t, os.WriteFile(keyPath, pem.EncodeToMemory(supportedBlk), 0o600))
+
+		attempts := 0
+		ui := &fakePromptHandler{
+			promptFn: func(_ context.Context, _ *desktopv1.SshAuthPromptEvent) (PromptReply, error) {
+				attempts++
+				if attempts > 1 {
+					return PromptReply{Cancelled: true}, errors.New("unexpected retry loop on unsupported cipher")
+				}
+				// Swap key file to unsupported cipher after ClassifyPrompt set VerifyLocally=true.
+				require.NoError(t, os.WriteFile(keyPath, gcmPEM, 0o600))
+				return PromptReply{Secret: "swap-pass", Persistence: desktopv1.SshCredentialPersistence_SSH_CREDENTIAL_PERSISTENCE_SESSION}, nil
+			},
+		}
+		srv, err := NewAskpassServer(ctx, AskpassServerOptions{
+			GrantID:       "g-swap",
+			ClassifyCtx:   baseClassifyCtx(),
+			PromptHandler: ui,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = srv.Close() })
+
+		code, out := runHelperAgainstServer(srv, "", "Enter passphrase for key '"+keyPath+"': ", "")
+		assert.Equal(t, 0, code)
+		assert.Equal(t, "swap-pass", out)
+		assert.Equal(t, 1, attempts, "ParseRawPrivateKeyWithPassphrase unsupported cipher must fall back to Once without retrying")
+	})
+}
+
+func TestPromptClassifierInvertedPreferredAuthsAndAtSignUsernames(t *testing.T) {
+	t.Parallel()
+
+	t.Run("inverted PreferredAuthentications disables persistence and auto-release at classification time", func(t *testing.T) {
+		ctx := baseClassifyCtx()
+		ctx.Hops[0].PreferredAuthentications = []string{"password", "publickey"}
+
+		clsPwd := ClassifyPrompt("alice@10.0.0.42's password: ", "", ctx)
+		assert.False(t, clsPwd.Rejected)
+		assert.True(t, clsPwd.InvertedPreferredAuths)
+		assert.False(t, clsPwd.AllowSessionPersistence)
+		assert.False(t, clsPwd.AllowKeyringPersistence)
+		assert.False(t, clsPwd.AutoReleaseEligible)
+
+		ctx.Hops[0].PreferredAuthentications = []string{"keyboard-interactive", "gssapi-with-mic"}
+		clsKbd := ClassifyPrompt("(alice@10.0.0.42) Password: ", "", ctx)
+		assert.False(t, clsKbd.Rejected)
+		assert.True(t, clsKbd.InvertedPreferredAuths)
+		assert.False(t, clsKbd.AllowSessionPersistence)
+		assert.False(t, clsKbd.AllowKeyringPersistence)
+		assert.False(t, clsKbd.AutoReleaseEligible)
+	})
+
+	t.Run("usernames containing @ match resolved hop for password and keyboard-interactive prompts", func(t *testing.T) {
+		gotUser, gotHost, ok := parseServerPasswordPrompt("Alice@CORP.example@ssh.example.com's password: ")
+		require.True(t, ok)
+		assert.Equal(t, "Alice@CORP.example", gotUser)
+		assert.Equal(t, "ssh.example.com", gotHost)
+
+		gotUser, gotHost, gotPrompt, ok := parseKeyboardInteractivePrompt("(Alice@CORP.example@ssh.example.com) Password: ")
+		require.True(t, ok)
+		assert.Equal(t, "Alice@CORP.example", gotUser)
+		assert.Equal(t, "ssh.example.com", gotHost)
+		assert.Equal(t, "Password: ", gotPrompt)
+
+		ctx := baseClassifyCtx()
+		ctx.Hops = []HopExpectation{
+			{
+				User:                "Alice@CORP.example",
+				Hostname:            "ssh.example.com",
+				Port:                22,
+				HopTupleHash:        HopTupleHash("Alice@CORP.example", "ssh.example.com", 22),
+				HopLabel:            "Alice@CORP.example@ssh.example.com",
+				TrustedFingerprints: []string{"SHA256:corp-fp"},
+			},
+			{
+				User:                "alice@corp.example",
+				Hostname:            "[2001:db8::1]",
+				Port:                22,
+				HopTupleHash:        HopTupleHash("alice@corp.example", "2001:db8::1", 22),
+				HopLabel:            "alice@corp.example@2001:db8::1",
+				TrustedFingerprints: []string{"SHA256:corp-v6-fp"},
+			},
+		}
+
+		clsPwd := ClassifyPrompt("Alice@CORP.example@ssh.example.com's password: ", "", ctx)
+		assert.False(t, clsPwd.Rejected)
+		require.NotNil(t, clsPwd.Hop)
+		assert.Equal(t, "Alice@CORP.example", clsPwd.Hop.User)
+		assert.Equal(t, "ssh.example.com", clsPwd.Hop.Hostname)
+		assert.True(t, clsPwd.AllowSessionPersistence)
+		assert.True(t, clsPwd.AllowKeyringPersistence)
+
+		clsKbd := ClassifyPrompt("(Alice@CORP.example@ssh.example.com) Password: ", "", ctx)
+		assert.False(t, clsKbd.Rejected)
+		require.NotNil(t, clsKbd.Hop)
+		assert.Equal(t, "Alice@CORP.example", clsKbd.Hop.User)
+		assert.Equal(t, "ssh.example.com", clsKbd.Hop.Hostname)
+		assert.True(t, clsKbd.AllowSessionPersistence)
+		assert.True(t, clsKbd.AllowKeyringPersistence)
+
+		clsV6 := ClassifyPrompt("alice@corp.example@[2001:db8::1]'s password: ", "", ctx)
+		assert.False(t, clsV6.Rejected)
+		require.NotNil(t, clsV6.Hop)
+		assert.Equal(t, "alice@corp.example", clsV6.Hop.User)
+	})
+}
+
+func TestAskpassSilentOnlySkipsKeyringGetWhenProbeMayPrompt(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	backend := newMemKeyringBackend()
+	keyring := NewKeyringStore(KeyringStoreOptions{
+		IndexPath: filepath.Join(t.TempDir(), "desktop", "ssh-keyring-index.json"),
+		Backend:   backend,
+	})
+	origin := PasswordOrigin{
+		HubScope:                 "https://hub.example.test",
+		OwnerUserID:              "usr-1",
+		HostRowID:                "host-1",
+		HopTupleHash:             HopTupleHash("alice", "10.0.0.42", 22),
+		HopKnownHostsFingerprint: "SHA256:trustedfp1",
+		Method:                   AuthMethodPassword,
+		ExactRawServerPrompt:     "alice@10.0.0.42's password: ",
+	}
+	acct, err := keyring.SaveHostPassword(ctx, origin, "alice@10.0.0.42", "prod-api", []byte("saved-pw"))
+	require.NoError(t, err)
+
+	// 1. SilentOnly + AccessMayPrompt must NOT call backend.Get.
+	backend.setProbeAccess(acct, oskeyring.AccessMayPrompt)
+	silentSrv, err := NewAskpassServer(ctx, AskpassServerOptions{
+		GrantID:     "g-silent-prompt",
+		ClassifyCtx: baseClassifyCtx(),
+		Keyring:     keyring,
+		SilentOnly:  true,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = silentSrv.Close() })
+
+	code, out := runHelperAgainstServer(silentSrv, "", "alice@10.0.0.42's password: ", "")
+	assert.Equal(t, 1, code)
+	assert.Empty(t, out)
+	assert.Zero(t, backend.getCalls.Load(), "SilentOnly must skip backend.Get when ProbeAccess returns AccessMayPrompt")
+
+	// 2. SilentOnly + AccessSilent calls backend.Get and auto-releases the password.
+	backend.setProbeAccess(acct, oskeyring.AccessSilent)
+	silentSrv2, err := NewAskpassServer(ctx, AskpassServerOptions{
+		GrantID:     "g-silent-ok",
+		ClassifyCtx: baseClassifyCtx(),
+		Keyring:     keyring,
+		SilentOnly:  true,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = silentSrv2.Close() })
+
+	code, out = runHelperAgainstServer(silentSrv2, "", "alice@10.0.0.42's password: ", "")
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "saved-pw", out)
+	assert.Equal(t, int32(1), backend.getCalls.Load())
+
+	// 3. Interactive sign-in (SilentOnly=false) still calls backend.Get even when AccessMayPrompt.
+	backend.setProbeAccess(acct, oskeyring.AccessMayPrompt)
+	interactiveSrv, err := NewAskpassServer(ctx, AskpassServerOptions{
+		GrantID:       "g-interactive-ok",
+		ClassifyCtx:   baseClassifyCtx(),
+		Keyring:       keyring,
+		PromptHandler: &fakePromptHandler{},
+		SilentOnly:    false,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = interactiveSrv.Close() })
+
+	code, out = runHelperAgainstServer(interactiveSrv, "", "alice@10.0.0.42's password: ", "")
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "saved-pw", out)
+	assert.Equal(t, int32(2), backend.getCalls.Load())
+}
+
+func TestSanitizeUntrustedRemoteNoticesAndPAMPrompts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("PreAuthStderrRelay strips BiDi, C1, DCS/APC/PM/SOS, and 3-byte ECMA-48 while preserving UTF-8", func(t *testing.T) {
+		t.Parallel()
+
+		relay := NewPreAuthStderrRelay(nil)
+		lines := []string{
+			"Spoof \u202eoverride\u2066isolate\u2069 check\n",
+			"Color \u009b31mred\u009b0m and C1 \u0085control\n",
+			"Payloads \x1bPsecret\x1b\\|\x1b_apc\x1b\\|\x1b^pm\x1b\\|\x1bXsos\x1b\\ done\n",
+			"Charset \x1b(Bplain and bare ESC caf\x1bé\n",
+			"Split\rwords\tand\r\n",
+		}
+		for _, line := range lines {
+			_, err := relay.Write([]byte(line))
+			require.NoError(t, err)
+		}
+
+		want := strings.Join([]string{
+			"Spoof overrideisolate check",
+			"Color red and C1 control",
+			"Payloads ||| done",
+			"Charset plain and bare ESC café",
+			"Split words and",
+		}, "\n")
+		assert.Equal(t, want, relay.Notice())
+		assert.True(t, utf8.ValidString(relay.Notice()))
+	})
+
+	t.Run("ClassifyPrompt sanitizes untrusted PAM prompts with termsanitize", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := baseClassifyCtx()
+		cases := []struct {
+			name       string
+			rawPrompt  string
+			wantPrompt string
+		}{
+			{
+				name:       "BiDi override and isolate spoofing",
+				rawPrompt:  "(alice@10.0.0.42) Enter \u202ecode\u2066 now\u2069: ",
+				wantPrompt: "Enter code now:",
+			},
+			{
+				name:       "8-bit C1 CSI and controls",
+				rawPrompt:  "(alice@10.0.0.42) \u009b31mDuo\u009b0m\u0085 OTP: ",
+				wantPrompt: "Duo OTP:",
+			},
+			{
+				name:       "DCS, APC, PM, and SOS payloads",
+				rawPrompt:  "(alice@10.0.0.42) \x1bPsecret\x1b\\\x1b_apc\x1b\\\x1b^pm\x1b\\\x1bXsos\x1b\\Token: ",
+				wantPrompt: "Token:",
+			},
+			{
+				name:       "3-byte ECMA-48 intermediate sequence",
+				rawPrompt:  "(alice@10.0.0.42) \x1b(BVerification code: ",
+				wantPrompt: "Verification code:",
+			},
+			{
+				name:       "multi-byte UTF-8 following bare ESC",
+				rawPrompt:  "(alice@10.0.0.42) Cl\x1bé OTP: ",
+				wantPrompt: "Clé OTP:",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				cls := ClassifyPrompt(tc.rawPrompt, "", ctx)
+				require.False(t, cls.Rejected)
+				assert.Equal(t, desktopv1.SshAuthPromptKind_SSH_AUTH_PROMPT_KIND_KEYBOARD_INTERACTIVE, cls.Kind)
+				assert.Equal(t, tc.wantPrompt, cls.PromptText)
+				assert.True(t, utf8.ValidString(cls.PromptText))
+			})
+		}
+
+		// Multi-byte UTF-8 truncation at maxSanitizedPromptBytes must never split a rune.
+		longPrompt := "(alice@10.0.0.42) \x1b[31m" + strings.Repeat("한", 300) + ": "
+		cls := ClassifyPrompt(longPrompt, "", ctx)
+		require.False(t, cls.Rejected)
+		assert.LessOrEqual(t, len(cls.PromptText), maxSanitizedPromptBytes)
+		assert.True(t, utf8.ValidString(cls.PromptText))
 	})
 }

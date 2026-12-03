@@ -192,11 +192,12 @@ func TestLaunchLocatorBinariesCopiesTheNames(t *testing.T) {
 	names[0] = "changed"
 	first, err := l.Resolve(t.Context(), "unused", true, "Tool")
 	require.NoError(t, err)
-	require.Equal(t, []string{"first", "second"}, first.candidates)
-	first.candidates[1] = "changed"
+	gotFirst := first.Candidates()
+	require.Equal(t, []string{"first", "second"}, gotFirst)
+	gotFirst[1] = "changed"
 	second, err := l.Resolve(t.Context(), "unused", true, "Tool")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"first", "second"}, second.candidates)
+	assert.Equal(t, []string{"first", "second"}, second.Candidates())
 }
 
 // TestLaunchLocatorCandidates pins that Candidates returns the probed names in

@@ -14,7 +14,7 @@ import ChevronsLeftRightEllipsis from 'lucide-solid/icons/chevrons-left-right-el
 import Plus from 'lucide-solid/icons/plus'
 import Terminal from 'lucide-solid/icons/terminal'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
-import { getCapabilities, localWorkerId, platformBridge } from '~/api/platformBridge'
+import { getCapabilities, platformBridge } from '~/api/platformBridge'
 import { ClippedText } from '~/components/common/ClippedText'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
@@ -37,10 +37,10 @@ import {
   buildSshHostByWorkerId,
   deriveSshGatewayWorkers,
   hasMultipleSshGateways,
+  isCurrentLocalWorker,
   managedSshHostKey,
   resolveGatewayName,
 } from '~/lib/sshGateways'
-import { isLocalWorker } from '~/lib/workerLocality'
 import { errorText } from '~/styles/shared.css'
 import {
   formatSshProgress,
@@ -85,7 +85,7 @@ interface TunnelReview {
   scope: WorkerTrustScope
 }
 
-function formatSshSubtitle(host: SshHost): {
+function formatSshSubtitle(host: SshHost, canInteractiveSignIn: boolean): {
   text: string
   tone: 'muted' | 'warning' | 'error'
   showVerifyKey: boolean
@@ -102,11 +102,21 @@ function formatSshSubtitle(host: SshHost): {
     }
   }
   if (isSshAuthRequired(host)) {
+    if (canInteractiveSignIn) {
+      return {
+        text: 'Sign-in required',
+        tone: 'warning',
+        showVerifyKey: false,
+        showSignIn: true,
+      }
+    }
     return {
-      text: 'Sign-in required',
-      tone: 'warning',
+      text: status?.errorMessage || 'Sign-in required',
+      tone: state === SshHostState.ERROR
+        ? 'error'
+        : 'warning',
       showVerifyKey: false,
-      showSignIn: true,
+      showSignIn: false,
     }
   }
   if (state === SshHostState.ERROR) {
@@ -239,10 +249,8 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
   const gatewayNameFor = (gatewayWorkerId: string): string =>
     resolveGatewayName(gatewayWorkerId, props.workerInfo)
 
-  const isLocalGatewayFor = (gatewayWorkerId: string): boolean => {
-    const caps = getCapabilities()
-    return isLocalWorker(props.workers, gatewayWorkerId, caps.localSolo, localWorkerId(caps))
-  }
+  const isLocalGatewayFor = (gatewayWorkerId: string): boolean =>
+    isCurrentLocalWorker(props.workers, gatewayWorkerId)
 
   // Only the winning `(gatewayWorkerId, host.id)` entry attached to each
   // visible Worker row is excluded from `unlinkedSshHosts`, so a second
@@ -370,7 +378,11 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
   }
 
   function renderSshSubtitle(getEntry: () => ManagedSshHost) {
-    const info = createMemo(() => formatSshSubtitle(getEntry().host))
+    const info = createMemo(() => {
+      const entry = getEntry()
+      const canInteractiveSignIn = getCapabilities().sshInteractiveAuth && isLocalGatewayFor(entry.gatewayWorkerId)
+      return formatSshSubtitle(entry.host, canInteractiveSignIn)
+    })
     const toneClass = () => (info().tone === 'warning'
       ? styles.sshSubtitleWarning
       : info().tone === 'error'

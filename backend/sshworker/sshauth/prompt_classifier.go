@@ -18,6 +18,7 @@ import (
 
 	desktopv1 "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	"github.com/leapmux/leapmux/util/pathutil"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 const (
@@ -261,7 +262,7 @@ func canPersistServerSecret(ctx PromptClassificationContext, hop *HopExpectation
 	if ctx.HostRowID == "" || hop == nil || duplicateHop {
 		return false
 	}
-	if hop.HostKeyCheckingDisabled || hop.OpaqueProxyCommand {
+	if hop.HostKeyCheckingDisabled || hop.OpaqueProxyCommand || hop.HasPasswordBeforePublicKey() {
 		return false
 	}
 	if len(hop.TrustedFingerprints) == 0 {
@@ -320,7 +321,7 @@ func parseServerPasswordPrompt(raw string) (user, hostToken string, ok bool) {
 	if body == "" || strings.HasPrefix(body, "(") {
 		return "", "", false
 	}
-	at := strings.IndexByte(body, '@')
+	at := strings.LastIndexByte(body, '@')
 	if at <= 0 || at == len(body)-1 {
 		return "", "", false
 	}
@@ -345,7 +346,7 @@ func parseKeyboardInteractivePrompt(raw string) (user, hostToken, serverPrompt s
 	if serverPrompt == "" {
 		return "", "", "", false
 	}
-	at := strings.IndexByte(inside, '@')
+	at := strings.LastIndexByte(inside, '@')
 	if at <= 0 || at == len(inside)-1 {
 		return "", "", "", false
 	}
@@ -436,36 +437,26 @@ func hopDisplayLabel(h *HopExpectation) string {
 }
 
 func sanitizeSinglePrompt(raw string) string {
-	cleaned := stripANSISequences(raw)
-	var b strings.Builder
-	b.Grow(min(len(cleaned), maxSanitizedPromptBytes))
-	for _, r := range cleaned {
-		if r == '\r' || r == '\n' {
-			b.WriteByte(' ')
-			continue
-		}
-		if r == '\t' {
-			b.WriteByte(' ')
-			continue
-		}
-		if r < 0x20 || r == 0x7f {
-			continue
-		}
-		if b.Len()+len(string(r)) > maxSanitizedPromptBytes {
-			break
-		}
-		b.WriteRune(r)
-	}
-	return strings.TrimSpace(b.String())
+	return strings.TrimSpace(truncateUTF8(termsanitize.SingleLine(raw), maxSanitizedPromptBytes))
 }
 
+// maxLocalOpenSSHBcryptRounds matches golang.org/x/crypto/ssh's bcrypt round cap
+// (2048). Keys exceeding this cap fall back to Once passthrough so OpenSSH
+// decrypts them directly instead of hitting a local parse failure.
+const maxLocalOpenSSHBcryptRounds = 1 << 11
+
 // KeyFileInspection describes a local private key file's canonical path,
-// public-key fingerprint (if readable without decrypting), and key format.
+// public-key fingerprint (if readable without decrypting), key format,
+// encryption state, local-verification capability, and raw PEM bytes.
 type KeyFileInspection struct {
 	CanonicalPath        string
 	PublicKeyFingerprint string
 	KeyAlgorithm         string
 	Format               KeyFormatKind
+	PrivateKeyReadable   bool
+	Encrypted            bool
+	CanVerifyLocally     bool
+	PEMBytes             []byte
 }
 
 // InspectLocalKeyFile inspects keyPath (and its sibling .pub if needed) without
@@ -504,6 +495,8 @@ func InspectLocalKeyFile(keyPath string) KeyFileInspection {
 		}
 		return res
 	}
+	res.PrivateKeyReadable = true
+	res.PEMBytes = raw
 
 	block, _ := pem.Decode(raw)
 	if block == nil {
@@ -513,25 +506,49 @@ func InspectLocalKeyFile(keyPath string) KeyFileInspection {
 	switch block.Type {
 	case "ENCRYPTED PRIVATE KEY":
 		res.Format = KeyFormatEncryptedPKCS8
+		res.Encrypted = true
 		return res
 	case "OPENSSH PRIVATE KEY":
-		if keyType, fp, ok := parseOpenSSHPublicSection(block.Bytes); ok {
-			res.KeyAlgorithm = keyType
-			if fp != "" {
-				res.PublicKeyFingerprint = fp
+		hdr := parseOpenSSHHeader(block.Bytes)
+		if hdr.ok {
+			res.KeyAlgorithm = hdr.keyType
+			if hdr.fingerprint != "" {
+				res.PublicKeyFingerprint = hdr.fingerprint
 			}
-			if !isSupportedSoftwareKeyAlgo(keyType) {
+			res.Encrypted = hdr.cipherName != "none" || hdr.kdfName != "none"
+			res.CanVerifyLocally = hdr.canVerifyLocally()
+			if !isSupportedSoftwareKeyAlgo(hdr.keyType) {
 				res.Format = KeyFormatOpenSSHUnsupported
 			}
 		} else if res.KeyAlgorithm != "" && !isSupportedSoftwareKeyAlgo(res.KeyAlgorithm) {
 			res.Format = KeyFormatOpenSSHUnsupported
 		}
 		return res
+	case "RSA PRIVATE KEY", "EC PRIVATE KEY":
+		res.Encrypted = strings.Contains(block.Headers["Proc-Type"], "ENCRYPTED")
+		if res.KeyAlgorithm != "" && !isSupportedSoftwareKeyAlgo(res.KeyAlgorithm) {
+			res.Format = KeyFormatOpenSSHUnsupported
+		}
+		res.CanVerifyLocally = res.Encrypted &&
+			isSupportedLegacyPEMCipher(block.Headers["DEK-Info"]) &&
+			res.Format == KeyFormatSoftware
+		return res
 	default:
+		res.Encrypted = strings.Contains(block.Headers["Proc-Type"], "ENCRYPTED")
 		if res.KeyAlgorithm != "" && !isSupportedSoftwareKeyAlgo(res.KeyAlgorithm) {
 			res.Format = KeyFormatOpenSSHUnsupported
 		}
 		return res
+	}
+}
+
+func isSupportedLegacyPEMCipher(dekInfo string) bool {
+	cipherName, _, _ := strings.Cut(strings.TrimSpace(dekInfo), ",")
+	switch strings.ToUpper(strings.TrimSpace(cipherName)) {
+	case "DES-CBC", "DES-EDE3-CBC", "AES-128-CBC", "AES-192-CBC", "AES-256-CBC":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -548,42 +565,83 @@ func isSupportedSoftwareKeyAlgo(algo string) bool {
 	}
 }
 
-// parseOpenSSHPublicSection parses the unencrypted public key header of an
-// `openssh-key-v1` private key blob to extract its key type and SHA-256
-// fingerprint without decrypting the private key section.
-func parseOpenSSHPublicSection(data []byte) (keyType, fingerprint string, ok bool) {
+type openSSHKeyHeader struct {
+	cipherName   string
+	kdfName      string
+	bcryptValid  bool
+	bcryptRounds uint32
+	numKeys      uint32
+	keyType      string
+	fingerprint  string
+	ok           bool
+}
+
+func (h openSSHKeyHeader) canVerifyLocally() bool {
+	if !h.ok || h.numKeys != 1 {
+		return false
+	}
+	if h.cipherName != "aes256-ctr" && h.cipherName != "aes256-cbc" {
+		return false
+	}
+	if h.kdfName != "bcrypt" || !h.bcryptValid {
+		return false
+	}
+	return h.bcryptRounds >= 1 && h.bcryptRounds <= maxLocalOpenSSHBcryptRounds
+}
+
+// parseOpenSSHHeader parses the unencrypted header and public key section of an
+// `openssh-key-v1` private key blob without decrypting the private key section.
+func parseOpenSSHHeader(data []byte) openSSHKeyHeader {
 	const magic = "openssh-key-v1\x00"
 	if !bytes.HasPrefix(data, []byte(magic)) {
-		return "", "", false
+		return openSSHKeyHeader{}
 	}
 	rest := data[len(magic):]
-	// Skip ciphername, kdfname, kdfoptions.
-	for range 3 {
-		var okRead bool
-		_, rest, okRead = readSSHBytes(rest)
-		if !okRead {
-			return "", "", false
-		}
+	cipherBytes, rest, ok := readSSHBytes(rest)
+	if !ok {
+		return openSSHKeyHeader{}
+	}
+	kdfBytes, rest, ok := readSSHBytes(rest)
+	if !ok {
+		return openSSHKeyHeader{}
+	}
+	kdfOpts, rest, ok := readSSHBytes(rest)
+	if !ok {
+		return openSSHKeyHeader{}
 	}
 	if len(rest) < 4 {
-		return "", "", false
+		return openSSHKeyHeader{}
 	}
 	numKeys := binary.BigEndian.Uint32(rest[:4])
 	rest = rest[4:]
 	if numKeys == 0 {
-		return "", "", false
+		return openSSHKeyHeader{}
 	}
 	pubBlob, _, okRead := readSSHBytes(rest)
 	if !okRead || len(pubBlob) == 0 {
-		return "", "", false
+		return openSSHKeyHeader{}
 	}
 	algoBytes, _, okAlgo := readSSHBytes(pubBlob)
 	if !okAlgo || len(algoBytes) == 0 {
-		return "", "", false
+		return openSSHKeyHeader{}
 	}
 	sum := sha256.Sum256(pubBlob)
-	fp := "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
-	return string(algoBytes), fp, true
+	hdr := openSSHKeyHeader{
+		cipherName:  string(cipherBytes),
+		kdfName:     string(kdfBytes),
+		numKeys:     numKeys,
+		keyType:     string(algoBytes),
+		fingerprint: "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:]),
+		ok:          true,
+	}
+	if hdr.kdfName == "bcrypt" {
+		salt, rem, okSalt := readSSHBytes(kdfOpts)
+		if okSalt && len(salt) > 0 && len(rem) == 4 {
+			hdr.bcryptRounds = binary.BigEndian.Uint32(rem)
+			hdr.bcryptValid = true
+		}
+	}
+	return hdr
 }
 
 func readSSHBytes(b []byte) (val, rest []byte, ok bool) {
@@ -660,7 +718,7 @@ func classifyKeyPassphrasePrompt(keyPath string, ctx PromptClassificationContext
 
 	switch info.Format {
 	case KeyFormatSoftware:
-		if _, err := os.Stat(info.CanonicalPath); err != nil {
+		if !info.PrivateKeyReadable || !info.CanVerifyLocally {
 			base.VerifyLocally = false
 			base.RegisterInProxy = false
 			base.DefaultPersistence = desktopv1.SshCredentialPersistence_SSH_CREDENTIAL_PERSISTENCE_ONCE
@@ -678,7 +736,7 @@ func classifyKeyPassphrasePrompt(keyPath string, ctx PromptClassificationContext
 		base.AllowSessionPersistence = true
 		base.AllowKeyringPersistence = ctx.KeyringAvailable && info.PublicKeyFingerprint != ""
 	case KeyFormatOpenSSHUnsupported:
-		base.VerifyLocally = true
+		base.VerifyLocally = info.PrivateKeyReadable && info.CanVerifyLocally
 		base.RegisterInProxy = false
 		base.DefaultPersistence = desktopv1.SshCredentialPersistence_SSH_CREDENTIAL_PERSISTENCE_ONCE
 		base.AllowSessionPersistence = false

@@ -29,7 +29,18 @@ const (
 	kSecKeychainPromptRequirePassphase uint16 = 0x0001
 
 	linuxAvailabilityProbeTimeout = 2 * time.Second
+
+	// windowsCredBlobMaxSizeBytes matches Win32 CRED_MAX_CREDENTIAL_BLOB_SIZE
+	// (5 * 512 bytes in wincred.h).
+	windowsCredBlobMaxSizeBytes = 2560
 )
+
+func validateWindowsCredBlobSize(size uint64) error {
+	if size > windowsCredBlobMaxSizeBytes {
+		return fmt.Errorf("credential blob exceeds Windows limit of %d bytes", windowsCredBlobMaxSizeBytes)
+	}
+	return nil
+}
 
 // ErrUnsupported reports that the current operating system has no supported OS
 // keyring implementation.
@@ -174,12 +185,8 @@ func formatDarwinSecurityAddCommand(key Key, secret []byte) ([]byte, error) {
 		}
 	}
 
-	hexBuf := make([]byte, hex.EncodedLen(len(secret)))
-	defer clear(hexBuf)
-	hex.Encode(hexBuf, secret)
-
 	var buf bytes.Buffer
-	buf.Grow(64 + len(key.Service) + len(key.Account) + len(key.Label) + len(hexBuf))
+	buf.Grow(64 + len(key.Service) + len(key.Account) + len(key.Label) + hex.EncodedLen(len(secret)))
 	buf.WriteString(`add-generic-password -U -s "`)
 	buf.WriteString(key.Service)
 	buf.WriteString(`" -a "`)
@@ -190,20 +197,78 @@ func formatDarwinSecurityAddCommand(key Key, secret []byte) ([]byte, error) {
 		buf.WriteString(key.Label)
 		buf.WriteByte('"')
 	}
-	buf.WriteString(" -X ")
-	buf.Write(hexBuf)
+	if len(secret) == 0 {
+		// `/usr/bin/security -i` rejects bare `-X` with no argument; `-w ""`
+		// stores an empty secret cleanly without exposing any secret bytes.
+		buf.WriteString(` -w ""`)
+	} else {
+		hexBuf := make([]byte, hex.EncodedLen(len(secret)))
+		defer clear(hexBuf)
+		hex.Encode(hexBuf, secret)
+		buf.WriteString(" -X ")
+		buf.Write(hexBuf)
+	}
 	buf.WriteByte('\n')
 	return buf.Bytes(), nil
 }
 
+// parseDarwinSecurityPassword extracts the exact raw secret bytes from the
+// stderr output of `/usr/bin/security find-generic-password -g`.
+//
+// Unlike `-w` (which prints lowercase hex without a prefix for non-printable
+// bytes and is therefore ambiguous with literal hex strings such as
+// "deadbeef"), `-g` formats the password line unambiguously:
+//   - empty secret:            `password: `
+//   - printable ASCII (no \):  `password: "<raw bytes>"`
+//   - any other byte sequence: `password: 0x<HEX> ...`
+func parseDarwinSecurityPassword(stderr []byte) ([]byte, error) {
+	const prefix = "password: "
+	lines := bytes.Split(stderr, []byte{'\n'})
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := bytes.TrimSuffix(lines[i], []byte{'\r'})
+		if !bytes.HasPrefix(line, []byte(prefix)) {
+			continue
+		}
+		body := line[len(prefix):]
+		if len(body) == 0 {
+			return []byte{}, nil
+		}
+		if len(body) >= 2 && body[0] == '"' && body[len(body)-1] == '"' {
+			raw := body[1 : len(body)-1]
+			out := make([]byte, len(raw))
+			copy(out, raw)
+			return out, nil
+		}
+		if bytes.HasPrefix(body, []byte("0x")) {
+			hexPart := body[2:]
+			if sp := bytes.IndexByte(hexPart, ' '); sp >= 0 {
+				hexPart = hexPart[:sp]
+			}
+			if len(hexPart) == 0 || len(hexPart)%2 != 0 {
+				return nil, errors.New("malformed macOS Keychain hex password output")
+			}
+			out := make([]byte, hex.DecodedLen(len(hexPart)))
+			n, err := hex.Decode(out, hexPart)
+			if err != nil {
+				clear(out)
+				return nil, errors.New("malformed macOS Keychain hex password output")
+			}
+			return out[:n], nil
+		}
+		return nil, errors.New("unexpected macOS Keychain password format")
+	}
+	return nil, errors.New("missing password field in macOS Keychain output")
+}
+
 func darwinGetWithBinary(ctx context.Context, binaryPath string, key Key) ([]byte, bool, error) {
-	cmd := exec.CommandContext(ctx, binaryPath, "find-generic-password", "-s", key.Service, "-a", key.Account, "-w")
+	cmd := exec.CommandContext(ctx, binaryPath, "find-generic-password", "-s", key.Service, "-a", key.Account, "-g")
 	cmd.Stdin = nil
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 	defer clear(stdout.Bytes())
+	defer clear(stderr.Bytes())
 	if ctx.Err() != nil {
 		return nil, false, ctx.Err()
 	}
@@ -217,15 +282,10 @@ func darwinGetWithBinary(ctx context.Context, binaryPath string, key Key) ([]byt
 		}
 		return nil, false, fmt.Errorf("run %s: %w", binaryPath, err)
 	}
-	raw := stdout.Bytes()
-	// `/usr/bin/security -w` appends a single trailing newline to the value.
-	raw = bytes.TrimSuffix(raw, []byte("\n"))
-	raw = bytes.TrimSuffix(raw, []byte("\r"))
-	if len(raw) == 0 {
-		return nil, false, nil
+	out, parseErr := parseDarwinSecurityPassword(stderr.Bytes())
+	if parseErr != nil {
+		return nil, false, parseErr
 	}
-	out := make([]byte, len(raw))
-	copy(out, raw)
 	return out, true, nil
 }
 
@@ -242,6 +302,8 @@ func darwinSetWithBinary(ctx context.Context, binaryPath string, key Key, secret
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	runErr := cmd.Run()
+	defer clear(stdout.Bytes())
+	defer clear(stderr.Bytes())
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -252,8 +314,8 @@ func darwinSetWithBinary(ctx context.Context, binaryPath string, key Key, secret
 		}
 		return fmt.Errorf("run %s: %w", binaryPath, runErr)
 	}
-	if msg := strings.TrimSpace(stderr.String()); msg != "" {
-		return fmt.Errorf("write macOS Keychain item: %s", msg)
+	if len(bytes.TrimSpace(stderr.Bytes())) > 0 {
+		return errors.New("write macOS Keychain item: interactive security command failed")
 	}
 	return nil
 }
@@ -303,9 +365,6 @@ func linuxGetWithBinary(ctx context.Context, binaryPath string, key Key) ([]byte
 		return nil, false, fmt.Errorf("read Linux Secret Service item: %w", err)
 	}
 	raw := stdout.Bytes()
-	if len(raw) == 0 {
-		return nil, false, nil
-	}
 	out := make([]byte, len(raw))
 	copy(out, raw)
 	return out, true, nil

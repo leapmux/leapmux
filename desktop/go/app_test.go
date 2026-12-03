@@ -463,6 +463,7 @@ func TestSwitchModeStopsSoloBeforeClosingTheRelay(t *testing.T) {
 func TestDisconnectClaimsTheConnectionSoOnlyOneTeardownStopsSolo(t *testing.T) {
 	setTestHome(t)
 	app := NewApp("")
+	t.Cleanup(func() { _ = app.Shutdown() })
 
 	var stops, reentries atomic.Int32
 	var nestedErr error

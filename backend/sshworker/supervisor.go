@@ -15,6 +15,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/util/backoffutil"
+	"github.com/leapmux/leapmux/sshworker/mux"
 	"github.com/leapmux/leapmux/util/ctxutil"
 	"github.com/leapmux/leapmux/util/version"
 )
@@ -128,10 +129,6 @@ type SupervisorConfig struct {
 	// bridges before escalating to SIGKILL. Defaults to DefaultEphemeralStopTimeout.
 	EphemeralStopTimeout time.Duration
 
-	// RemoteCommandBuilder overrides how the remote `_ssh-bridge` shell command
-	// is formatted from the resolved remote binary path.
-	RemoteCommandBuilder func(remoteBinPath string) string
-
 	// GatewayWorkerID identifies the local gateway Worker running this
 	// Supervisor (used to bind Desktop interactive SSH sign-in grants).
 	GatewayWorkerID string
@@ -224,26 +221,26 @@ func clearPendingSupersederLocked(h *managedHost) {
 // Supervisor manages SSH host probing, binary provisioning, Worker
 // registration, stdio bridge proxies, and automatic reconnection.
 type Supervisor struct {
-	runner                 *Runner
-	binaryProvider         *BinaryProvider
-	localBinaryPath        string
-	version                string
-	commit                 string
-	encryptionMode         string
-	dialPipe               func(ctx context.Context) (net.Conn, error)
-	endpoint               *hubtransport.Endpoint
-	callbacks              RegistrationCallbacks
-	persistWorkerID        func(ctx context.Context, ownerUserID, sshHostID, workerID string) error
-	onStatusChange         func(ownerUserID, sshHostID, workerID string, status *leapmuxv1.SshHostStatus, lastConnectedAtMs int64)
-	clock                  quartz.Clock
-	newReconnectBackoff    func() *backoffutil.Backoff
-	ephemeralStopTimeout   time.Duration
-	remoteCmdBuilder       func(remoteBinPath string) string
-	customRemoteCmdBuilder bool
-	gatewayWorkerID        string
-	hubScope               string
-	authBroker             InteractiveAuthBroker
-	parkedTests            *ParkedTestStore
+	runner                    *Runner
+	binaryProvider            *BinaryProvider
+	localBinaryPath           string
+	version                   string
+	commit                    string
+	encryptionMode            string
+	dialPipe                  func(ctx context.Context) (net.Conn, error)
+	endpoint                  *hubtransport.Endpoint
+	callbacks                 RegistrationCallbacks
+	persistWorkerID           func(ctx context.Context, ownerUserID, sshHostID, workerID string) error
+	onStatusChange            func(ownerUserID, sshHostID, workerID string, status *leapmuxv1.SshHostStatus, lastConnectedAtMs int64)
+	clock                     quartz.Clock
+	newReconnectBackoff       func() *backoffutil.Backoff
+	sendControlCmd            func(sess *mux.Session, cmd BridgeControlCommand) error
+	ephemeralStopTimeout      time.Duration
+	gatewayWorkerID           string
+	hubScope                  string
+	authBroker                InteractiveAuthBroker
+	parkedTests               *ParkedTestStore
+	unregisterParkedCanceller func()
 
 	baseCtx    context.Context
 	baseCancel context.CancelFunc
@@ -281,11 +278,6 @@ func NewSupervisor(cfg SupervisorConfig) (*Supervisor, error) {
 		ephemTimeout = DefaultEphemeralStopTimeout
 	}
 	provider := cfg.BinaryProvider
-	cmdBuilder := cfg.RemoteCommandBuilder
-	customCmdBuilder := cmdBuilder != nil
-	if cmdBuilder == nil {
-		cmdBuilder = remoteBridgeCommand
-	}
 
 	baseCtx, baseCancel := context.WithCancel(context.Background())
 	sup := &Supervisor{
@@ -304,20 +296,19 @@ func NewSupervisor(cfg SupervisorConfig) (*Supervisor, error) {
 		newReconnectBackoff: func() *backoffutil.Backoff {
 			return backoffutil.NewBackoff(DefaultReconnectInitialDelay, DefaultReconnectMaxDelay, defaultReconnectJitter)
 		},
-		ephemeralStopTimeout:   ephemTimeout,
-		remoteCmdBuilder:       cmdBuilder,
-		customRemoteCmdBuilder: customCmdBuilder,
-		gatewayWorkerID:        cfg.GatewayWorkerID,
-		hubScope:               cfg.HubScope,
-		authBroker:             cfg.AuthBroker,
-		baseCtx:                baseCtx,
-		baseCancel:             baseCancel,
-		drainCh:                make(chan struct{}),
-		hosts:                  make(map[string]*managedHost),
+		sendControlCmd:       sendBridgeControlCmd,
+		ephemeralStopTimeout: ephemTimeout,
+		gatewayWorkerID:      cfg.GatewayWorkerID,
+		hubScope:             cfg.HubScope,
+		authBroker:           cfg.AuthBroker,
+		baseCtx:              baseCtx,
+		baseCancel:           baseCancel,
+		drainCh:              make(chan struct{}),
+		hosts:                make(map[string]*managedHost),
 	}
 	sup.parkedTests = NewParkedTestStore(clk, DefaultParkedTestTTL, sup.releaseUsedKeys)
 	if sup.authBroker != nil {
-		sup.authBroker.RegisterParkedTestCanceller(sup.parkedTests.CancelByGrant, sup.parkedTests.CloseAllActive)
+		sup.unregisterParkedCanceller = sup.authBroker.RegisterParkedTestCanceller(sup.parkedTests.CancelByGrant, sup.parkedTests.CloseAllActive)
 	}
 	return sup, nil
 }
@@ -600,9 +591,8 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 			prevLive        *liveBridge
 			prevAwaiting    *awaitingRegSession
 		)
-		canHandoffLive := !s.customRemoteCmdBuilder &&
+		canHandoffLive := !opts.TrustHostKey &&
 			h.live != nil &&
-			h.live.inBandControl &&
 			!forcePending &&
 			opts.ResetStaleRegistration &&
 			(trimmedRegKey != "" || s.callbacks != nil) &&
@@ -629,7 +619,7 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 		}
 
 		canHandoffAwaiting := handoffLive == nil &&
-			!s.customRemoteCmdBuilder &&
+			!opts.TrustHostKey &&
 			h.awaitingReg != nil &&
 			!forcePending &&
 			trimmedRegKey != "" &&
@@ -883,28 +873,45 @@ func (s *Supervisor) Reconnect(ctx context.Context, spec HostSpec, opts ConnectO
 	return s.Connect(ctx, spec, opts)
 }
 
+type stopHostMode int
+
+const (
+	stopHostDisconnect stopHostMode = iota
+	stopHostResetConfig
+	stopHostRemove
+)
+
 // Disconnect stops any active connect attempt, bridge, or reconnect loop for
 // sshHostID. When stopRemoteWorker is true, it also asks the remote host to
 // stop its detached Worker cleanly via `leapmux _ssh-bridge`.
 func (s *Supervisor) Disconnect(ctx context.Context, sshHostID string, stopRemoteWorker bool) error {
-	spec, hasSpec := s.stopHost(sshHostID, false)
+	spec, hasSpec := s.stopHost(sshHostID, stopHostDisconnect)
 	if stopRemoteWorker && hasSpec {
 		return s.StopRemoteWorker(ctx, spec)
 	}
 	return nil
 }
 
+// ResetHostConfig stops any active connect attempt, bridge, reconnect loop, or
+// paused registration session for sshHostID after its connection config
+// changes. Unlike Remove, it preserves the host entry in s.hosts so its
+// generation increases monotonically, clears the stale HostSpec and WorkerID,
+// resets status to DISCONNECTED, and notifies OnStatusChange.
+func (s *Supervisor) ResetHostConfig(_ context.Context, sshHostID string) {
+	s.stopHost(sshHostID, stopHostResetConfig)
+}
+
 // Remove disconnects any active session for sshHostID and deletes its runtime
 // entry from the supervisor.
 func (s *Supervisor) Remove(_ context.Context, sshHostID string) error {
-	s.stopHost(sshHostID, true)
+	s.stopHost(sshHostID, stopHostRemove)
 	return nil
 }
 
 // stopHost cancels active work for sshHostID, waits for teardown to complete,
-// resets status to DISCONNECTED (or removes the host map entry if removeEntry),
-// and returns the last known HostSpec.
-func (s *Supervisor) stopHost(sshHostID string, removeEntry bool) (HostSpec, bool) {
+// updates or removes the host map entry according to mode, and returns the
+// last known HostSpec.
+func (s *Supervisor) stopHost(sshHostID string, mode stopHostMode) (HostSpec, bool) {
 	s.mu.Lock()
 	h, ok := s.hosts[sshHostID]
 	if !ok {
@@ -928,17 +935,37 @@ func (s *Supervisor) stopHost(sshHostID string, removeEntry bool) (HostSpec, boo
 		awaiting.stopTimer()
 	}
 	spec := cloneHostSpec(h.spec)
+	notifyWorkerID := spec.WorkerID
+	lastMs := h.lastConnectedAtMs
 	var notifySt *leapmuxv1.SshHostStatus
-	if removeEntry {
+	switch mode {
+	case stopHostRemove:
 		delete(s.hosts, sshHostID)
-	} else {
+	case stopHostResetConfig:
+		h.spec = HostSpec{
+			ID:          h.spec.ID,
+			OwnerUserID: h.spec.OwnerUserID,
+			HubScope:    h.spec.HubScope,
+		}
+		h.lastConnectedAtMs = 0
+		h.workerDeleted = false
+		h.lastProgressNotify = time.Time{}
+		h.lastProgressPercent = 0
+		h.lastProgressStage = leapmuxv1.SshHostStage_SSH_HOST_STAGE_UNSPECIFIED
+		h.status = &leapmuxv1.SshHostStatus{
+			State:      leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED,
+			Generation: h.generation,
+		}
+		notifySt = snapshotStatusLocked(h)
+		notifyWorkerID = ""
+		lastMs = 0
+	case stopHostDisconnect:
 		h.status = &leapmuxv1.SshHostStatus{
 			State:      leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED,
 			Generation: h.generation,
 		}
 		notifySt = snapshotStatusLocked(h)
 	}
-	lastMs := h.lastConnectedAtMs
 	s.mu.Unlock()
 
 	if attempt != nil {
@@ -960,8 +987,8 @@ func (s *Supervisor) stopHost(sshHostID string, removeEntry bool) (HostSpec, boo
 		<-loopDone
 	}
 
-	if !removeEntry {
-		s.notifyStatus(spec.OwnerUserID, spec.ID, spec.WorkerID, notifySt, lastMs)
+	if mode != stopHostRemove {
+		s.notifyStatus(spec.OwnerUserID, spec.ID, notifyWorkerID, notifySt, lastMs)
 	}
 	return spec, true
 }
@@ -1020,6 +1047,10 @@ func (s *Supervisor) Shutdown(ctx context.Context) error {
 	}
 	s.mu.Unlock()
 
+	if s.unregisterParkedCanceller != nil {
+		s.unregisterParkedCanceller()
+	}
+
 	s.baseCancel()
 
 	capTimeout := func(base time.Duration) time.Duration {
@@ -1039,10 +1070,11 @@ func (s *Supervisor) Shutdown(ctx context.Context) error {
 
 	var closeWG sync.WaitGroup
 	if s.parkedTests != nil {
+		timeout := capTimeout(DefaultPersistentCloseTimeout)
 		closeWG.Add(1)
 		go func() {
 			defer closeWG.Done()
-			s.parkedTests.CloseAll()
+			s.parkedTests.CloseAllWithTimeout(timeout)
 		}()
 	}
 	for _, hh := range handles {
@@ -1063,10 +1095,15 @@ func (s *Supervisor) Shutdown(ctx context.Context) error {
 		}
 		if hh.awaiting != nil {
 			ar := hh.awaiting
+			base := DefaultPersistentCloseTimeout
+			if ar.live != nil {
+				base = s.closeTimeoutFor(ar.live.ephemeral)
+			}
+			timeout := capTimeout(base)
 			closeWG.Add(1)
 			go func() {
 				defer closeWG.Done()
-				ar.close(s)
+				ar.closeWithTimeout(s, timeout)
 			}()
 		}
 	}

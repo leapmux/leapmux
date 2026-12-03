@@ -7,6 +7,7 @@ import (
 	"crypto/rsa"
 	"encoding/pem"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -568,4 +569,87 @@ func TestPolicySettingsNormalizationAndPresetDurations(t *testing.T) {
 		assert.Equal(t, tc.wantDur, dur)
 		assert.Equal(t, tc.wantOn, ok)
 	}
+}
+
+func TestVaultOnStateChangeSerializedAndNeverOverwritesWithStaleCounts(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	var (
+		callSeq       atomic.Int32
+		activeInCb    atomic.Int32
+		maxConcurrent atomic.Int32
+		lastMu        sync.Mutex
+		lastReported  [2]int
+		enteredFirst  = make(chan struct{})
+		releaseFirst  = make(chan struct{})
+		lockFinished  = make(chan struct{})
+	)
+
+	v := NewCredentialVault(VaultOptions{
+		OnStateChange: func(keys, pwds int) {
+			cur := activeInCb.Add(1)
+			for {
+				prev := maxConcurrent.Load()
+				if cur <= prev || maxConcurrent.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			defer activeInCb.Add(-1)
+
+			if callSeq.Add(1) == 1 {
+				close(enteredFirst)
+				<-releaseFirst
+			}
+			lastMu.Lock()
+			lastReported = [2]int{keys, pwds}
+			lastMu.Unlock()
+		},
+	})
+
+	storeDone := make(chan error, 1)
+	go func() {
+		_, err := v.StoreKey("key-serial", "/k/serial", generateTestEd25519Key(t))
+		storeDone <- err
+	}()
+
+	select {
+	case <-enteredFirst:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for first OnStateChange callback")
+	}
+
+	// Trigger LockAll while the first callback is still in flight.
+	go func() {
+		defer close(lockFinished)
+		v.LockAll()
+	}()
+
+	// Wait until LockAll has wiped the vault (so without notifyMu it would already
+	// have entered OnStateChange(0, 0) concurrently and finished ahead of StoreKey).
+	require.Eventually(t, func() bool {
+		return len(v.ActiveKeyIDs()) == 0
+	}, 30*time.Second, time.Millisecond)
+
+	// Wait briefly only if LockAll already ran its callback unserialized; with notifyMu
+	// LockAll is blocked waiting on notifyMu until releaseFirst is closed.
+	close(releaseFirst)
+
+	select {
+	case err := <-storeDone:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for StoreKey to finish")
+	}
+	select {
+	case <-lockFinished:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for LockAll to finish")
+	}
+
+	assert.Equal(t, int32(1), maxConcurrent.Load(), "OnStateChange callbacks must never run concurrently")
+	lastMu.Lock()
+	defer lastMu.Unlock()
+	assert.Equal(t, [2]int{0, 0}, lastReported, "final reported state must reflect latest (0, 0) counts, never stale (1, 0)")
 }

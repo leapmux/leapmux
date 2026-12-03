@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,22 +20,28 @@ import (
 )
 
 type memKeyringBackend struct {
-	mu          sync.Mutex
-	items       map[string][]byte
-	labels      map[string]string
-	setErr      error
-	deleteErrs  map[string]error
-	onSet       func(oskeyring.Key, []byte) error
-	onDelete    func(oskeyring.Key) error
-	availStatus oskeyring.Status
+	mu             sync.Mutex
+	items          map[string][]byte
+	labels         map[string]string
+	probeOverrides map[string]oskeyring.AccessState
+	setErr         error
+	deleteErrs     map[string]error
+	onSet          func(oskeyring.Key, []byte) error
+	onDelete       func(oskeyring.Key) error
+	onCheckAvail   func(context.Context)
+	availStatus    oskeyring.Status
+	getCalls       atomic.Int32
+	probeCalls     atomic.Int32
+	availCalls     atomic.Int32
 }
 
 func newMemKeyringBackend() *memKeyringBackend {
 	return &memKeyringBackend{
-		items:       make(map[string][]byte),
-		labels:      make(map[string]string),
-		deleteErrs:  make(map[string]error),
-		availStatus: oskeyring.Status{Available: true, Label: "Test Keyring"},
+		items:          make(map[string][]byte),
+		labels:         make(map[string]string),
+		probeOverrides: make(map[string]oskeyring.AccessState),
+		deleteErrs:     make(map[string]error),
+		availStatus:    oskeyring.Status{Available: true, Label: "Test Keyring"},
 	}
 }
 
@@ -42,7 +49,14 @@ func (m *memKeyringBackend) mapKey(k oskeyring.Key) string {
 	return k.Service + "\x00" + k.Account
 }
 
+func (m *memKeyringBackend) setProbeAccess(account string, state oskeyring.AccessState) {
+	m.mu.Lock()
+	m.probeOverrides[account] = state
+	m.mu.Unlock()
+}
+
 func (m *memKeyringBackend) Get(_ context.Context, key oskeyring.Key) ([]byte, bool, error) {
+	m.getCalls.Add(1)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	val, ok := m.items[m.mapKey(key)]
@@ -89,15 +103,23 @@ func (m *memKeyringBackend) Delete(_ context.Context, key oskeyring.Key) error {
 }
 
 func (m *memKeyringBackend) ProbeAccess(key oskeyring.Key) oskeyring.AccessState {
+	m.probeCalls.Add(1)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if state, ok := m.probeOverrides[key.Account]; ok {
+		return state
+	}
 	if _, ok := m.items[m.mapKey(key)]; ok {
 		return oskeyring.AccessSilent
 	}
 	return oskeyring.AccessNotFound
 }
 
-func (m *memKeyringBackend) CheckAvailability(_ context.Context) oskeyring.Status {
+func (m *memKeyringBackend) CheckAvailability(ctx context.Context) oskeyring.Status {
+	m.availCalls.Add(1)
+	if m.onCheckAvail != nil {
+		m.onCheckAvail(ctx)
+	}
 	return m.availStatus
 }
 
@@ -135,7 +157,7 @@ func TestKeyringStoreBase64EnvelopeRoundTrip(t *testing.T) {
 			assert.True(t, b >= 0x20 && b < 0x7f, "encoded keyring payload must be printable ASCII")
 		}
 
-		got, gotAcct, found, err := store.LoadKeyPassphrase(ctx, path, fp)
+		got, gotAcct, found, err := store.LoadKeyPassphrase(ctx, path, fp, false)
 		require.NoError(t, err)
 		require.True(t, found)
 		assert.Equal(t, acct, gotAcct)
@@ -180,7 +202,7 @@ func TestKeyringStoreOriginTupleIsolationAndMultiKeyLookup(t *testing.T) {
 
 	// Multi-key lookup (e.g. UpdateHostKeys appended a second RSA key alongside
 	// the pinned Ed25519 key) still matches as long as the pinned key stays trusted.
-	got, matchedAcct, ok, err := store.LoadHostPassword(ctx, toLookup(base), []string{"SHA256:fp-rsa-new", "SHA256:fp-ed25519"})
+	got, matchedAcct, ok, err := store.LoadHostPassword(ctx, toLookup(base), []string{"SHA256:fp-rsa-new", "SHA256:fp-ed25519"}, false)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, acct, matchedAcct)
@@ -207,7 +229,7 @@ func TestKeyringStoreOriginTupleIsolationAndMultiKeyLookup(t *testing.T) {
 	}
 	for _, tc := range mutations {
 		t.Run(tc.name, func(t *testing.T) {
-			sec, _, found, loadErr := store.LoadHostPassword(ctx, tc.query, tc.fps)
+			sec, _, found, loadErr := store.LoadHostPassword(ctx, tc.query, tc.fps, false)
 			require.NoError(t, loadErr)
 			assert.False(t, found)
 			assert.Nil(t, sec)
@@ -216,13 +238,13 @@ func TestKeyringStoreOriginTupleIsolationAndMultiKeyLookup(t *testing.T) {
 
 	// Single-try stale marking blocks lookup until overwritten by a fresh Save.
 	store.MarkStale(acct)
-	_, _, found, err := store.LoadHostPassword(ctx, toLookup(base), []string{base.HopKnownHostsFingerprint})
+	_, _, found, err := store.LoadHostPassword(ctx, toLookup(base), []string{base.HopKnownHostsFingerprint}, false)
 	require.NoError(t, err)
 	assert.False(t, found)
 
 	_, err = store.SaveHostPassword(ctx, base, "alice@10.0.0.42", "Prod API", []byte("new-secret"))
 	require.NoError(t, err)
-	sec, _, found, err := store.LoadHostPassword(ctx, toLookup(base), []string{base.HopKnownHostsFingerprint})
+	sec, _, found, err := store.LoadHostPassword(ctx, toLookup(base), []string{base.HopKnownHostsFingerprint}, false)
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, []byte("new-secret"), sec)
@@ -369,4 +391,145 @@ func TestKeyringStoreForgetHostIsolationPartialFailureRollbackAndLabelSanitizati
 		}()
 	}
 	wg.Wait()
+}
+
+func TestKeyringStoreSilentOnlyProbeIndexSkipAndParallelForget(t *testing.T) {
+	t.Parallel()
+
+	t.Run("silentOnly checks ProbeAccess and unindexed accounts skip backend Get", func(t *testing.T) {
+		t.Parallel()
+		ctx := context.Background()
+		backend := newMemKeyringBackend()
+		store := NewKeyringStore(KeyringStoreOptions{
+			IndexPath: filepath.Join(t.TempDir(), "desktop", "ssh-keyring-index.json"),
+			Backend:   backend,
+		})
+
+		// Unindexed key and host lookups must not touch backend.Get or ProbeAccess.
+		_, _, found, err := store.LoadKeyPassphrase(ctx, "/missing/key", "SHA256:unindexed", true)
+		require.NoError(t, err)
+		assert.False(t, found)
+		_, _, found, err = store.LoadHostPassword(ctx, PasswordLookup{
+			HubScope: "https://hub", OwnerUserID: "usr-1", HostRowID: "host-missing",
+			HopTupleHash: "h", Method: AuthMethodPassword, ExactRawServerPrompt: "p",
+		}, []string{"SHA256:fp"}, true)
+		require.NoError(t, err)
+		assert.False(t, found)
+		assert.Zero(t, backend.getCalls.Load(), "unindexed accounts must skip backend.Get")
+		assert.Zero(t, backend.probeCalls.Load(), "unindexed accounts must skip backend.ProbeAccess")
+
+		keyAcct, err := store.SaveKeyPassphrase(ctx, "/home/alice/.ssh/id_ed25519", "SHA256:fp1", "Key 1", []byte("kp-1"))
+		require.NoError(t, err)
+		origin := PasswordOrigin{
+			HubScope: "https://hub", OwnerUserID: "usr-1", HostRowID: "host-1",
+			HopTupleHash: HopTupleHash("alice", "10.0.0.1", 22), HopKnownHostsFingerprint: "SHA256:hfp1",
+			Method: AuthMethodPassword, ExactRawServerPrompt: "alice@10.0.0.1's password: ",
+		}
+		pwdAcct, err := store.SaveHostPassword(ctx, origin, "alice@10.0.0.1", "Host 1", []byte("pw-1"))
+		require.NoError(t, err)
+		lookup := PasswordLookup{
+			HubScope: origin.HubScope, OwnerUserID: origin.OwnerUserID, HostRowID: origin.HostRowID,
+			HopTupleHash: origin.HopTupleHash, Method: origin.Method, ExactRawServerPrompt: origin.ExactRawServerPrompt,
+		}
+
+		// AccessMayPrompt with silentOnly=true skips backend.Get.
+		backend.setProbeAccess(keyAcct, oskeyring.AccessMayPrompt)
+		backend.setProbeAccess(pwdAcct, oskeyring.AccessMayPrompt)
+
+		sec, gotAcct, found, err := store.LoadKeyPassphrase(ctx, "/home/alice/.ssh/id_ed25519", "SHA256:fp1", true)
+		require.NoError(t, err)
+		assert.False(t, found)
+		assert.Empty(t, gotAcct)
+		assert.Nil(t, sec)
+
+		sec, gotAcct, found, err = store.LoadHostPassword(ctx, lookup, []string{origin.HopKnownHostsFingerprint}, true)
+		require.NoError(t, err)
+		assert.False(t, found)
+		assert.Empty(t, gotAcct)
+		assert.Nil(t, sec)
+		assert.Zero(t, backend.getCalls.Load(), "silentOnly=true must skip backend.Get on AccessMayPrompt")
+
+		// silentOnly=false calls backend.Get even when AccessMayPrompt.
+		sec, gotAcct, found, err = store.LoadKeyPassphrase(ctx, "/home/alice/.ssh/id_ed25519", "SHA256:fp1", false)
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, keyAcct, gotAcct)
+		assert.Equal(t, []byte("kp-1"), sec)
+
+		sec, gotAcct, found, err = store.LoadHostPassword(ctx, lookup, []string{origin.HopKnownHostsFingerprint}, false)
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, pwdAcct, gotAcct)
+		assert.Equal(t, []byte("pw-1"), sec)
+		assert.Equal(t, int32(2), backend.getCalls.Load())
+	})
+
+	t.Run("ForgetHost deletes entries concurrently and slow Set does not block ReadIndex", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		backend := newMemKeyringBackend()
+		store := NewKeyringStore(KeyringStoreOptions{
+			IndexPath: filepath.Join(t.TempDir(), "desktop", "ssh-keyring-index.json"),
+			Backend:   backend,
+		})
+
+		base := PasswordOrigin{
+			HubScope: "https://hub", OwnerUserID: "usr-1", HostRowID: "host-par",
+			HopTupleHash: HopTupleHash("alice", "10.0.0.9", 22), HopKnownHostsFingerprint: "SHA256:fp9",
+			Method: AuthMethodPassword, ExactRawServerPrompt: "p1",
+		}
+		_, err := store.SaveHostPassword(ctx, base, "alice@10.0.0.9", "Host Par 1", []byte("s1"))
+		require.NoError(t, err)
+		base2 := base
+		base2.ExactRawServerPrompt = "p2"
+		_, err = store.SaveHostPassword(ctx, base2, "alice@10.0.0.9", "Host Par 2", []byte("s2"))
+		require.NoError(t, err)
+
+		// Barrier proving both Delete calls enter simultaneously.
+		var entered atomic.Int32
+		bothEntered := make(chan struct{})
+		backend.onDelete = func(oskeyring.Key) error {
+			if entered.Add(1) == 2 {
+				close(bothEntered)
+			}
+			select {
+			case <-bothEntered:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+
+		require.NoError(t, store.ForgetHost(ctx, "host-par"))
+		assert.Equal(t, int32(2), entered.Load())
+
+		// Slow backend.Set on one key must not block ReadIndex.
+		setStarted := make(chan struct{})
+		releaseSet := make(chan struct{})
+		backend.onSet = func(oskeyring.Key, []byte) error {
+			close(setStarted)
+			<-releaseSet
+			return nil
+		}
+		saveDone := make(chan error, 1)
+		go func() {
+			_, sErr := store.SaveKeyPassphrase(ctx, "/home/alice/.ssh/slow", "SHA256:slow", "Slow", []byte("p"))
+			saveDone <- sErr
+		}()
+		select {
+		case <-setStarted:
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for SaveKeyPassphrase backend.Set")
+		}
+
+		// ReadIndex must complete without waiting for backend.Set to finish.
+		idx, err := store.ReadIndex()
+		require.NoError(t, err)
+		assert.Len(t, idx.Keys, 1)
+
+		close(releaseSet)
+		require.NoError(t, <-saveDone)
+	})
 }

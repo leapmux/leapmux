@@ -42,13 +42,17 @@ const unavailableConnectRunner: InternalConnectRunner = () =>
   Promise.reject(new Error('SSH reconnect handler is unavailable.'))
 const mockRetryConnect = vi.fn<InternalConnectRunner>()
 
-vi.mock('~/api/sshHosts', () => ({
-  discoverSshConfigHosts: (...a: unknown[]) => mockDiscover(...a),
-  testSshHost: (...a: unknown[]) => mockTest(...a),
-  createSshHost: (...a: unknown[]) => mockCreate(...a),
-  updateSshHost: (...a: unknown[]) => mockUpdate(...a),
-  connectSshHost: (...a: unknown[]) => mockConnect(...a),
-}))
+vi.mock('~/api/sshHosts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/api/sshHosts')>()
+  return {
+    ...actual,
+    discoverSshConfigHosts: (...a: unknown[]) => mockDiscover(...a),
+    testSshHost: (...a: unknown[]) => mockTest(...a),
+    createSshHost: (...a: unknown[]) => mockCreate(...a),
+    updateSshHost: (...a: unknown[]) => mockUpdate(...a),
+    connectSshHost: (...a: unknown[]) => mockConnect(...a),
+  }
+})
 
 vi.mock('~/api/clients', () => ({
   workerClient: {
@@ -473,7 +477,6 @@ describe('SshHostDialog', () => {
       sshHostsStore.setGatewayHosts('gw-1', [connecting])
       return commitConnect('gw-1', connecting)
     })
-    mockUpdate.mockImplementation(async () => connecting)
 
     render(() => <SshHostDialog gatewayWorkers={SINGLE_GATEWAY} onClose={vi.fn()} />)
 
@@ -495,7 +498,7 @@ describe('SshHostDialog', () => {
       state: SshHostState.CONNECTING,
       generation: 2n,
     })
-    mockConnect.mockImplementationOnce(async () => commitConnect('gw-1', connecting2))
+    mockUpdate.mockImplementationOnce(async () => commitConnect('gw-1', connecting2))
     fireEvent.click(screen.getByTestId('ssh-host-save-connect'))
     expect(await screen.findByTestId('ssh-host-progress')).toBeInTheDocument()
 
@@ -515,7 +518,7 @@ describe('SshHostDialog', () => {
       state: SshHostState.CONNECTING,
       generation: 3n,
     })
-    mockConnect.mockImplementationOnce(async () => commitConnect('gw-1', connecting3))
+    mockUpdate.mockImplementationOnce(async () => commitConnect('gw-1', connecting3))
     fireEvent.click(screen.getByTestId('ssh-host-save-connect'))
     expect(await screen.findByTestId('ssh-host-progress')).toBeInTheDocument()
 
@@ -532,7 +535,7 @@ describe('SshHostDialog', () => {
       state: SshHostState.CONNECTING,
       generation: 4n,
     })
-    mockConnect.mockImplementationOnce(async () => commitConnect('gw-1', connecting4))
+    mockUpdate.mockImplementationOnce(async () => commitConnect('gw-1', connecting4))
     fireEvent.click(screen.getByTestId('ssh-host-save-connect'))
     expect(await screen.findByTestId('ssh-host-progress')).toBeInTheDocument()
 
@@ -1615,8 +1618,7 @@ describe('SshHostDialog', () => {
       progressPercent: -1,
     })
     mockCreate.mockImplementationOnce(async () => commitConnect('gw-1', starting, 'rk-retry-1'))
-    mockUpdate.mockResolvedValueOnce(failed)
-    mockConnect.mockImplementationOnce(async () => commitConnect('gw-1', retryProbing, 'rk-retry-2'))
+    mockUpdate.mockImplementationOnce(async () => commitConnect('gw-1', retryProbing, 'rk-retry-2'))
 
     render(() => (
       <SshHostDialog gatewayWorkers={SINGLE_GATEWAY} onClose={onClose} />
@@ -1844,7 +1846,7 @@ describe('SshHostDialog', () => {
       }
     })
 
-    it('adopts a parked Test session on edit-mode Save & connect via skipReconnect and cancels it if updateSshHost fails', async () => {
+    it('adopts a parked Test session on edit-mode Save & connect atomically via updateSshHost', async () => {
       const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue(LOCAL_SOLO_CAPS)
       const diagSpy = vi.spyOn(platformBridgeModule.platformBridge, 'getSshAuthSettings').mockResolvedValue(defaultDiagnostics())
       const cancelSpy = vi.spyOn(platformBridgeModule.platformBridge, 'cancelSshSignIn').mockResolvedValue(undefined)
@@ -1853,19 +1855,12 @@ describe('SshHostDialog', () => {
         gatewayWorkerId: 'gw-1',
         host: makeHost({ id: 'ssh-edit-parked', target: 'gpu-box', state: SshHostState.DISCONNECTED }),
       }
-      const updated = makeHost({
-        id: 'ssh-edit-parked',
-        target: 'gpu-box',
-        port: 2222,
-        state: SshHostState.DISCONNECTED,
-        generation: 0n,
-      })
       const connecting = makeHost({
         id: 'ssh-edit-parked',
         target: 'gpu-box',
         port: 2222,
         state: SshHostState.CONNECTING,
-        generation: 1n,
+        generation: 2n,
       })
 
       mockTest.mockResolvedValueOnce({
@@ -1878,8 +1873,7 @@ describe('SshHostDialog', () => {
         }),
         desktopAuthGrantId: 'grant-edit-1',
       })
-      mockUpdate.mockResolvedValueOnce(updated)
-      mockConnect.mockImplementationOnce(async () => commitConnect('gw-1', connecting, 'rk-edit'))
+      mockUpdate.mockImplementationOnce(async () => commitConnect('gw-1', connecting, 'rk-edit'))
 
       try {
         const first = render(() => (
@@ -1903,19 +1897,17 @@ describe('SshHostDialog', () => {
           expect(mockUpdate).toHaveBeenCalledWith(expect.objectContaining({
             gatewayWorkerId: 'gw-1',
             id: 'ssh-edit-parked',
-            skipReconnect: true,
-          }))
-          expect(mockConnect).toHaveBeenCalledWith(expect.objectContaining({
-            gatewayWorkerId: 'gw-1',
-            id: 'ssh-edit-parked',
+            connectNow: true,
             isLocalGateway: true,
             linkedTestGrantId: 'grant-edit-1',
           }))
         })
+        expect(mockConnect).not.toHaveBeenCalled()
         expect(cancelSpy).not.toHaveBeenCalled()
         first.unmount()
 
-        // When updateSshHost fails before connectSshHost, adopted grant must be cancelled.
+        // When atomic updateSshHost fails, error renders and no separate connectSshHost runs;
+        // parked grant ownership was handed off to updateSshHost so dialog close does not double-cancel it.
         mockTest.mockResolvedValueOnce({
           result: create(SshTestResultSchema, {
             reachable: true,
@@ -1942,7 +1934,14 @@ describe('SshHostDialog', () => {
 
         fireEvent.click(screen.getByTestId('ssh-host-save-connect'))
         expect(await screen.findByTestId('ssh-host-form-error')).toHaveTextContent('save failed')
-        expect(cancelSpy).toHaveBeenCalledExactlyOnceWith('grant-edit-fail', true)
+        expect(mockUpdate).toHaveBeenLastCalledWith(expect.objectContaining({
+          gatewayWorkerId: 'gw-1',
+          id: 'ssh-edit-parked',
+          connectNow: true,
+          isLocalGateway: true,
+          linkedTestGrantId: 'grant-edit-fail',
+        }))
+        expect(screen.queryByTestId('ssh-host-parked-ready')).not.toBeInTheDocument()
         expect(mockConnect).not.toHaveBeenCalled()
       }
       finally {
@@ -1952,7 +1951,7 @@ describe('SshHostDialog', () => {
       }
     })
 
-    it('reconnects with skipReconnect on edit-mode Save when an active local host changes connection fields and cancels parked test when saving without reconnect', async () => {
+    it('reconnects atomically via updateSshHost on edit-mode Save when an active local host changes connection fields and cancels parked test when saving without reconnect', async () => {
       const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue(LOCAL_SOLO_CAPS)
       const diagSpy = vi.spyOn(platformBridgeModule.platformBridge, 'getSshAuthSettings').mockResolvedValue(defaultDiagnostics())
       const cancelSpy = vi.spyOn(platformBridgeModule.platformBridge, 'cancelSshSignIn').mockResolvedValue(undefined)
@@ -1964,22 +1963,14 @@ describe('SshHostDialog', () => {
         generation: 2n,
       })
       sshHostsStore.setGatewayHosts('gw-1', [activeHost])
-      const updatedReset = makeHost({
-        id: 'ssh-active-save',
-        target: 'gpu-box',
-        nonInteractiveOnly: true,
-        state: SshHostState.DISCONNECTED,
-        generation: 0n,
-      })
       const reconnecting = makeHost({
         id: 'ssh-active-save',
         target: 'gpu-box',
         nonInteractiveOnly: true,
         state: SshHostState.CONNECTING,
-        generation: 1n,
+        generation: 3n,
       })
-      mockUpdate.mockResolvedValueOnce(updatedReset)
-      mockConnect.mockResolvedValueOnce(reconnecting)
+      mockUpdate.mockResolvedValueOnce(reconnecting)
 
       try {
         const onSaved = vi.fn()
@@ -2002,12 +1993,10 @@ describe('SshHostDialog', () => {
         await waitFor(() => {
           expect(mockUpdate).toHaveBeenCalledWith(expect.objectContaining({
             id: 'ssh-active-save',
-            skipReconnect: true,
-          }))
-          expect(mockConnect).toHaveBeenCalledWith(expect.objectContaining({
-            id: 'ssh-active-save',
+            connectNow: true,
             isLocalGateway: true,
           }))
+          expect(mockConnect).not.toHaveBeenCalled()
           expect(onSaved).toHaveBeenCalledWith({ gatewayWorkerId: 'gw-1', host: reconnecting })
           expect(onClose).toHaveBeenCalledOnce()
         })
@@ -2055,7 +2044,11 @@ describe('SshHostDialog', () => {
         await waitFor(() => {
           expect(cancelSpy).toHaveBeenCalledExactlyOnceWith('grant-unused-save', true)
           expect(mockUpdate).toHaveBeenCalledOnce()
-          expect(mockUpdate.mock.calls[0]?.[0]).not.toHaveProperty('skipReconnect', true)
+          expect(mockUpdate).toHaveBeenCalledWith(expect.objectContaining({
+            id: 'ssh-active-save',
+            connectNow: false,
+            isLocalGateway: true,
+          }))
           expect(mockConnect).not.toHaveBeenCalled()
         })
       }
@@ -2072,7 +2065,10 @@ describe('SshHostDialog', () => {
       const cancelSpy = vi.spyOn(platformBridgeModule.platformBridge, 'cancelSshSignIn').mockResolvedValue(undefined)
 
       try {
-        // 1. Re-running Test cancels prior parked grant; editing a connection field cancels parked grant; switching gateway cancels parked grant.
+        // 1. Verify parked-grant cancellation across three triggers:
+        // - Re-running Test cancels the prior parked grant.
+        // - Editing a connection field cancels the parked grant.
+        // - Switching the gateway cancels the parked grant.
         mockTest
           .mockResolvedValueOnce({
             result: create(SshTestResultSchema, {
@@ -2287,6 +2283,67 @@ describe('SshHostDialog', () => {
         capsSpy.mockRestore()
         diagSpy.mockRestore()
         openConfigSpy.mockRestore()
+      }
+    })
+
+    it('formats valid Host patterns in IdentityAgent snippet for bare IPv6 targets and portless ssh:// URLs', async () => {
+      const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue(LOCAL_SOLO_CAPS)
+      const diagSpy = vi.spyOn(platformBridgeModule.platformBridge, 'getSshAuthSettings').mockResolvedValue(defaultDiagnostics({
+        sshAvailable: true,
+        sshVersion: 'OpenSSH_9.9p1',
+        interactiveSupported: true,
+        agentSource: 'none',
+        agentDetail: '',
+      }))
+      mockTest
+        .mockResolvedValueOnce({
+          result: create(SshTestResultSchema, {
+            reachable: false,
+            errorCode: SshErrorCode.AUTH_FAILED,
+            errorMessage: 'Permission denied (publickey).',
+          }),
+        })
+        .mockResolvedValueOnce({
+          result: create(SshTestResultSchema, {
+            reachable: false,
+            errorCode: SshErrorCode.AUTH_FAILED,
+            errorMessage: 'Permission denied (publickey).',
+          }),
+        })
+
+      try {
+        render(() => (
+          <SshHostDialog
+            gatewayWorkers={SINGLE_GATEWAY}
+            workers={LOCAL_SOLO_WORKERS}
+            onClose={vi.fn()}
+          />
+        ))
+
+        const targetInput = screen.getByTestId('ssh-host-target-input')
+        const testBtn = screen.getByTestId('ssh-host-test-button')
+
+        // Bare IPv6 literal must keep the full address instead of truncating at the first colon.
+        fireEvent.input(targetInput, {
+          target: { value: '2001:db8::1' },
+        })
+        fireEvent.click(testBtn)
+        expect((await screen.findByTestId('ssh-host-agent-hint-code')).textContent).toBe(
+          'Host 2001:db8::1\n  IdentityAgent ~/.1password/agent.sock',
+        )
+
+        // Portless ssh:// URL with trailing slash must strip the slash.
+        fireEvent.input(targetInput, {
+          target: { value: 'ssh://alice@prod.example/' },
+        })
+        fireEvent.click(testBtn)
+        expect((await screen.findByTestId('ssh-host-agent-hint-code')).textContent).toBe(
+          'Host prod.example\n  IdentityAgent ~/.1password/agent.sock',
+        )
+      }
+      finally {
+        capsSpy.mockRestore()
+        diagSpy.mockRestore()
       }
     })
   })

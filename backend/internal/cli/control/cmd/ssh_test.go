@@ -181,11 +181,17 @@ func (gw *fakeGatewayWorker) buildDispatcherWithSysInfo(onSysInfo func(ctx conte
 				return
 			}
 			if existingHost == nil {
+				state := leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED
+				if in.GetConnectNow() {
+					state = leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED
+				}
 				existingHost = &leapmuxv1.SshHost{
 					Id:     in.GetId(),
 					Config: proto.CloneOf(in.GetConfig()),
-					Status: &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED},
+					Status: &leapmuxv1.SshHostStatus{State: state},
 				}
+			} else if in.GetConnectNow() {
+				existingHost.Status = &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED}
 			}
 			writeProtoResponse(w, &leapmuxv1.UpdateSshHostResponse{Host: existingHost})
 		})
@@ -1794,11 +1800,11 @@ func TestSshConnect_UpdatesExistingGatewayHostOnFlagChange(t *testing.T) {
 		Status: &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED},
 	}
 	gw := newDefaultGateway("gw-upd", "Update GW", true, saved)
-	gw.onConnect = func(_ context.Context, req *leapmuxv1.ConnectSshHostRequest) (*leapmuxv1.ConnectSshHostResponse, error) {
+	gw.onUpdate = func(_ context.Context, req *leapmuxv1.UpdateSshHostRequest) (*leapmuxv1.UpdateSshHostResponse, error) {
 		gw.mu.Lock()
 		cfg := proto.CloneOf(gw.hosts[0].GetConfig())
 		gw.mu.Unlock()
-		return &leapmuxv1.ConnectSshHostResponse{
+		return &leapmuxv1.UpdateSshHostResponse{
 			Host: &leapmuxv1.SshHost{
 				Id:       req.GetId(),
 				WorkerId: "wrk-existing-1",
@@ -1809,8 +1815,31 @@ func TestSshConnect_UpdatesExistingGatewayHostOnFlagChange(t *testing.T) {
 	}
 	h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: "wrk-existing-1", Online: true})
 
-	// 1. Non-target flag changes (--name, --auto-connect, --proxy-jump, --forward-agent)
-	// must call UpdateSshHost + ConnectSshHost instead of dropping changes in EnsureSshHost.
+	// 1. Display-only flag changes (--name, --auto-connect) must call a single
+	// atomic UpdateSshHost(ConnectNow=true) without minting an unnecessary key
+	// or issuing a separate ConnectSshHost RPC.
+	data0 := runControl(t, "ssh", "connect", "gpu-box",
+		"--name", "GPU Display Only",
+		"--auto-connect",
+		"--hub", h.url,
+	).Data(t)
+	assert.Equal(t, "ssh-existing-1", data0["id"])
+	assert.Equal(t, "GPU Display Only", data0["name"])
+	assert.Equal(t, true, data0["auto_connect"])
+
+	gw.mu.Lock()
+	assert.Equal(t, 1, gw.updateCalls, "display-only update on existing host must call UpdateSshHost atomically")
+	assert.Zero(t, gw.ensureCalls, "updated existing host must not call EnsureSshHost")
+	assert.Zero(t, gw.connectCalls, "atomic UpdateSshHost(ConnectNow=true) must not issue a separate ConnectSshHost RPC")
+	require.NotNil(t, gw.lastUpdateReq)
+	assert.True(t, gw.lastUpdateReq.GetConnectNow())
+	assert.True(t, gw.lastUpdateReq.GetOptions().GetWaitBootstrapped())
+	assert.Empty(t, gw.lastUpdateReq.GetOptions().GetRegistrationKey(), "display-only update on known online worker must not mint a registration key")
+	gw.mu.Unlock()
+
+	// 2. Connection flag changes (--proxy-jump, --forward-agent) must call
+	// UpdateSshHost(ConnectNow=true) with a proactively minted registration key
+	// and zero separate ConnectSshHost RPC.
 	data := runControl(t, "ssh", "connect", "gpu-box",
 		"--name", "GPU Updated",
 		"--proxy-jump", "bastion",
@@ -1824,29 +1853,52 @@ func TestSshConnect_UpdatesExistingGatewayHostOnFlagChange(t *testing.T) {
 	assert.Equal(t, true, data["forward_agent"])
 
 	gw.mu.Lock()
-	assert.Equal(t, 1, gw.updateCalls, "updated non-target flags on existing host must call UpdateSshHost")
+	assert.Equal(t, 2, gw.updateCalls, "updated connection flags on existing host must call UpdateSshHost")
 	assert.Zero(t, gw.ensureCalls, "updated existing host must not call EnsureSshHost")
-	assert.Equal(t, 1, gw.connectCalls)
+	assert.Zero(t, gw.connectCalls, "atomic UpdateSshHost(ConnectNow=true) must not issue a separate ConnectSshHost RPC")
 	require.NotNil(t, gw.lastUpdateReq)
 	assert.Equal(t, "ssh-existing-1", gw.lastUpdateReq.GetId())
+	assert.True(t, gw.lastUpdateReq.GetConnectNow())
+	assert.True(t, gw.lastUpdateReq.GetOptions().GetWaitBootstrapped())
+	assert.NotEmpty(t, gw.lastUpdateReq.GetOptions().GetRegistrationKey(), "connection-field change must proactively mint a registration key")
 	assert.Equal(t, "GPU Updated", gw.lastUpdateReq.GetConfig().GetDisplayName())
 	assert.Equal(t, "bastion", gw.lastUpdateReq.GetConfig().GetProxyJump())
 	assert.True(t, gw.lastUpdateReq.GetConfig().GetAutoConnect())
 	assert.True(t, gw.lastUpdateReq.GetConfig().GetForwardAgent())
 	gw.mu.Unlock()
 
-	// 2. Target-changing flags (--user, --port) must update the existing host in place
-	// via UpdateSshHost rather than inserting a duplicate row via EnsureSshHost.
+	// 3. Target-changing flags (--user, --port) must update and connect the existing
+	// host in place atomically via UpdateSshHost(ConnectNow=true).
 	data2 := runControl(t, "ssh", "connect", "GPU Updated", "--user", "bob", "--port", "2222", "--hub", h.url).Data(t)
 	assert.Equal(t, "ssh-existing-1", data2["id"])
 	assert.Equal(t, "bob@gpu-box:2222", data2["target"])
 
 	gw.mu.Lock()
-	assert.Equal(t, 2, gw.updateCalls, "updated --user/--port on existing host must call UpdateSshHost")
+	assert.Equal(t, 3, gw.updateCalls, "updated --user/--port on existing host must call UpdateSshHost")
 	assert.Zero(t, gw.ensureCalls, "updated --user/--port must not call EnsureSshHost")
-	assert.Equal(t, 2, gw.connectCalls)
+	assert.Zero(t, gw.connectCalls, "atomic UpdateSshHost(ConnectNow=true) must not issue a separate ConnectSshHost RPC")
+	assert.True(t, gw.lastUpdateReq.GetConnectNow())
 	assert.Equal(t, "bob", gw.lastUpdateReq.GetConfig().GetUser())
 	assert.Equal(t, int32(2222), gw.lastUpdateReq.GetConfig().GetPort())
+	gw.mu.Unlock()
+
+	// 4. Async --no-wait --trust-host-key on updated existing host passes
+	// TrustHostKey + ExpectedHostKeyFingerprint directly in UpdateSshHostRequest.Options.
+	gw.trustInspectResp = &leapmuxv1.SshHostKeyResult{
+		State: leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN,
+		HostKey: &leapmuxv1.SshHostKeyInfo{
+			KeyType:     "ssh-ed25519",
+			Fingerprint: "SHA256:pretrusted-update-fp",
+		},
+	}
+	_ = runControl(t, "ssh", "connect", "GPU Updated", "--port", "2223", "--no-wait", "--trust-host-key", "--hub", h.url).Data(t)
+	gw.mu.Lock()
+	assert.Equal(t, 4, gw.updateCalls)
+	assert.Zero(t, gw.connectCalls)
+	assert.True(t, gw.lastUpdateReq.GetConnectNow())
+	assert.False(t, gw.lastUpdateReq.GetOptions().GetWaitBootstrapped())
+	assert.True(t, gw.lastUpdateReq.GetOptions().GetTrustHostKey())
+	assert.Equal(t, "SHA256:pretrusted-update-fp", gw.lastUpdateReq.GetOptions().GetExpectedHostKeyFingerprint())
 	gw.mu.Unlock()
 }
 

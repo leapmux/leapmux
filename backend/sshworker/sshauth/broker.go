@@ -1,14 +1,9 @@
 package sshauth
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha1" //nolint:gosec // RFC/OpenSSH known_hosts |1| host hashing mandates HMAC-SHA1.
-	"crypto/subtle"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -26,10 +21,15 @@ import (
 	desktopv1 "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/sshworker"
+	"github.com/leapmux/leapmux/util/oskeyring"
 	"github.com/leapmux/leapmux/util/pathutil"
 )
 
-const defaultSignInGrantTTL = 30 * time.Second
+const (
+	defaultSignInGrantTTL = 30 * time.Second
+	maxProxyJumpDepth     = 8
+	maxResolvedHops       = 16
+)
 
 // Ensure *Broker implements sshworker.InteractiveAuthBroker at compile time.
 var _ sshworker.InteractiveAuthBroker = (*Broker)(nil)
@@ -52,6 +52,7 @@ type storedGrant struct {
 }
 
 type parkedCanceller struct {
+	id            uint64
 	cancelByGrant func(grantID string) bool
 	closeAll      func()
 }
@@ -72,7 +73,7 @@ type BrokerOptions struct {
 	HelperExecPath   string
 	DetectSSH        func(ctx context.Context, runner *sshworker.Runner) (banner string, available bool)
 	OnPrompt         func(*desktopv1.SshAuthPromptEvent)
-	OnPromptClosed   func(promptID, reason string)
+	OnPromptClosed   func(promptID string, reason desktopv1.SshAuthPromptCloseReason)
 	OnStateChanged   func(unlockedKeys, unlockedPasswords int)
 }
 
@@ -87,14 +88,17 @@ type Broker struct {
 	helperExecPath string
 	detectSSH      func(ctx context.Context, runner *sshworker.Runner) (string, bool)
 	onPrompt       func(*desktopv1.SshAuthPromptEvent)
-	onPromptClosed func(promptID, reason string)
+	onPromptClosed func(promptID string, reason desktopv1.SshAuthPromptCloseReason)
 	onStateChanged func(unlockedKeys, unlockedPasswords int)
 
 	mu               sync.Mutex
 	grants           map[string]*storedGrant
 	pendingPrompts   map[string]*pendingPromptWaiter
+	nextCancellerID  uint64
 	parkedCancellers []parkedCanceller
 	lastDiagnostics  *desktopv1.SshAuthDiagnostics
+	keyringStatus    oskeyring.Status
+	keyringStatusSet bool
 }
 
 // NewBroker creates a Broker configured with opts.
@@ -142,6 +146,7 @@ func NewBroker(opts BrokerOptions) *Broker {
 				b.onStateChanged(keys, pwds)
 			}
 		},
+		OnSleepSkewLock: b.lockSessionState,
 	})
 	b.keyring = NewKeyringStore(KeyringStoreOptions{
 		IndexPath: opts.KeyringIndexPath,
@@ -199,16 +204,42 @@ func (b *Broker) ReleaseBridgeUse(keyIDs ...string) {
 
 // RegisterParkedTestCanceller links a Supervisor's ParkedTestStore so
 // CancelSignIn and LockCredentials close active parked Test sessions cleanly.
-func (b *Broker) RegisterParkedTestCanceller(cancelByGrant func(grantID string) bool, closeAll func()) {
+// Call the returned unregister function from Supervisor.Shutdown so retired
+// stores and supervisors are not retained by a process-wide Broker.
+func (b *Broker) RegisterParkedTestCanceller(cancelByGrant func(grantID string) bool, closeAll func()) func() {
 	if cancelByGrant == nil && closeAll == nil {
-		return
+		return func() {}
 	}
 	b.mu.Lock()
+	b.nextCancellerID++
+	id := b.nextCancellerID
 	b.parkedCancellers = append(b.parkedCancellers, parkedCanceller{
+		id:            id,
 		cancelByGrant: cancelByGrant,
 		closeAll:      closeAll,
 	})
 	b.mu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			b.mu.Lock()
+			b.parkedCancellers = slices.DeleteFunc(b.parkedCancellers, func(c parkedCanceller) bool {
+				return c.id == id
+			})
+			b.mu.Unlock()
+		})
+	}
+}
+
+// ResolveVerifiedHopFingerprints computes the verified known_hosts fingerprint
+// digest for cfg without starting askpass or agent-proxy IPC listeners.
+func (b *Broker) ResolveVerifiedHopFingerprints(ctx context.Context, runner *sshworker.Runner, cfg *leapmuxv1.SshHostConfig) string {
+	if runner == nil {
+		runner = &sshworker.Runner{}
+	}
+	_, _, _, verifiedFPs := b.resolveHopsAndIdentityFiles(ctx, runner, cfg, true)
+	return verifiedFPs
 }
 
 // BeginSignIn mints a single-use 256-bit sign-in grant (30s TTL) bound to
@@ -306,28 +337,21 @@ func (b *Broker) CancelSignIn(grantID string, closeParkedTest bool) bool {
 // HasValidGrant performs a read-only validity check on grantID without
 // consuming it.
 func (b *Broker) HasValidGrant(grantID, gatewayWorkerID, hostID string, cfg *leapmuxv1.SshHostConfig, allowedActions []sshworker.SignInAction) bool {
-	grantID = strings.TrimSpace(grantID)
-	if grantID == "" || cfg == nil {
-		return false
-	}
-	canonTarget, err := sshworker.CanonicalTarget(cfg)
-	if err != nil {
-		return false
-	}
-
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	now := b.clock.Now()
-	b.sweepExpiredGrantsLocked(now)
-	sg, ok := b.grants[grantID]
-	if !ok {
-		return false
-	}
-	return grantMatches(sg.grant, gatewayWorkerID, hostID, canonTarget, allowedActions)
+	_, ok := b.lookupGrant(grantID, gatewayWorkerID, hostID, cfg, allowedActions, false)
+	return ok
 }
 
 // ConsumeGrant atomically validates and consumes a single-use grant.
 func (b *Broker) ConsumeGrant(grantID, gatewayWorkerID, hostID string, cfg *leapmuxv1.SshHostConfig, allowedActions []sshworker.SignInAction) (*sshworker.ClaimedGrant, bool) {
+	return b.lookupGrant(grantID, gatewayWorkerID, hostID, cfg, allowedActions, true)
+}
+
+func (b *Broker) lookupGrant(
+	grantID, gatewayWorkerID, hostID string,
+	cfg *leapmuxv1.SshHostConfig,
+	allowedActions []sshworker.SignInAction,
+	consume bool,
+) (*sshworker.ClaimedGrant, bool) {
 	grantID = strings.TrimSpace(grantID)
 	if grantID == "" || cfg == nil {
 		return nil, false
@@ -342,13 +366,12 @@ func (b *Broker) ConsumeGrant(grantID, gatewayWorkerID, hostID string, cfg *leap
 	now := b.clock.Now()
 	b.sweepExpiredGrantsLocked(now)
 	sg, ok := b.grants[grantID]
-	if !ok {
+	if !ok || !grantMatches(sg.grant, gatewayWorkerID, hostID, canonTarget, allowedActions) {
 		return nil, false
 	}
-	if !grantMatches(sg.grant, gatewayWorkerID, hostID, canonTarget, allowedActions) {
-		return nil, false
+	if consume {
+		delete(b.grants, grantID)
 	}
-	delete(b.grants, grantID)
 	cp := sg.grant
 	return &cp, true
 }
@@ -388,6 +411,10 @@ func (b *Broker) SubmitPrompt(promptID, secret string, persistence desktopv1.Ssh
 	b.mu.Lock()
 	w, ok := b.pendingPrompts[promptID]
 	if ok {
+		if w.touch != nil && !cancelled {
+			b.mu.Unlock()
+			return nil
+		}
 		delete(b.pendingPrompts, promptID)
 	}
 	b.mu.Unlock()
@@ -396,9 +423,7 @@ func (b *Broker) SubmitPrompt(promptID, secret string, persistence desktopv1.Ssh
 		return fmt.Errorf("unknown or already-resolved SSH auth prompt %q", promptID)
 	}
 	if w.touch != nil {
-		if cancelled {
-			w.touch.CancelTouchPrompt(promptID)
-		}
+		w.touch.CancelTouchPrompt(promptID)
 		return nil
 	}
 	if w.replyCh != nil {
@@ -411,19 +436,44 @@ func (b *Broker) SubmitPrompt(promptID, secret string, persistence desktopv1.Ssh
 	return nil
 }
 
-// LockCredentials closes all active parked Test sessions and wipes all
-// in-memory unlocked keys and session passwords without touching OS keyring
-// entries.
-func (b *Broker) LockCredentials() (unlockedKeys, unlockedPasswords int) {
+// lockSessionState deletes all unconsumed sign-in grants, cancels all active
+// pending prompts, and closes all parked Test sessions. Callers must not hold
+// b.mu or b.vault.mu.
+func (b *Broker) lockSessionState() {
 	b.mu.Lock()
+	clear(b.grants)
+	prompts := b.pendingPrompts
+	b.pendingPrompts = make(map[string]*pendingPromptWaiter)
 	cancellers := append([]parkedCanceller(nil), b.parkedCancellers...)
 	b.mu.Unlock()
 
+	for promptID, w := range prompts {
+		if w.touch != nil {
+			w.touch.CancelTouchPrompt(promptID)
+			continue
+		}
+		if w.replyCh != nil {
+			select {
+			case w.replyCh <- PromptReply{Cancelled: true}:
+			default:
+			}
+		}
+		if b.onPromptClosed != nil {
+			b.onPromptClosed(promptID, desktopv1.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_CANCELLED)
+		}
+	}
 	for _, c := range cancellers {
 		if c.closeAll != nil {
 			c.closeAll()
 		}
 	}
+}
+
+// LockCredentials clears all unconsumed grants, cancels active pending prompts,
+// closes all parked Test sessions, and wipes all in-memory unlocked keys and
+// session passwords without touching OS keyring entries.
+func (b *Broker) LockCredentials() (unlockedKeys, unlockedPasswords int) {
+	b.lockSessionState()
 	b.vault.LockAll()
 	return b.vault.Counts()
 }
@@ -436,70 +486,119 @@ func (b *Broker) ForgetHostCredentials(ctx context.Context, hostRowID string) er
 }
 
 // NotifyOsSessionLocked notifies the vault of an OS sleep or screen-lock event.
-func (b *Broker) NotifyOsSessionLocked(_ string) {
+// When LockOnSleepOrScreenLock is enabled, the vault wipes in-memory entries
+// and invokes lockSessionState to clear grants, prompts, and parked sessions.
+func (b *Broker) NotifyOsSessionLocked() {
 	b.vault.NotifySleepOrScreenLock()
 }
 
-// Diagnostics gathers live local OpenSSH, SSH agent, OS keyring, and vault
-// counts for Preferences -> Desktop diagnostics.
+func cloneDiagnosticsWithCounts(base *desktopv1.SshAuthDiagnostics, unlockedKeys, unlockedPasswords int) *desktopv1.SshAuthDiagnostics {
+	return &desktopv1.SshAuthDiagnostics{
+		SshAvailable:             base.GetSshAvailable(),
+		SshVersion:               base.GetSshVersion(),
+		InteractiveSupported:     base.GetInteractiveSupported(),
+		AgentSource:              base.GetAgentSource(),
+		AgentDetail:              base.GetAgentDetail(),
+		KeyringAvailable:         base.GetKeyringAvailable(),
+		KeyringLabel:             base.GetKeyringLabel(),
+		KeyringUnavailableReason: base.GetKeyringUnavailableReason(),
+		UnlockedKeyCount:         int32(unlockedKeys),
+		SessionPasswordCount:     int32(unlockedPasswords),
+	}
+}
+
+// Diagnostics gathers local OpenSSH, SSH agent, OS keyring, and vault counts
+// for Preferences -> Desktop diagnostics. When refresh is false and runner is
+// nil, it serves cached probe metadata with fresh vault counts if available.
 func (b *Broker) Diagnostics(ctx context.Context, runner *sshworker.Runner, refresh bool) *desktopv1.SshAuthDiagnostics {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	banner, available := b.detectSSH(ctx, runner)
-	supported := available && sshworker.SupportsInteractiveAuth(banner)
-	agentRes := b.agentResolver.DiscoverDiagnostics(ctx, refresh)
-	krStatus := b.keyring.CheckAvailability(ctx)
-	keys, pwds := b.vault.Counts()
-	diag := &desktopv1.SshAuthDiagnostics{
+	if !refresh && runner == nil {
+		b.mu.Lock()
+		cached := b.lastDiagnostics
+		b.mu.Unlock()
+		if cached != nil {
+			keys, pwds := b.vault.Counts()
+			return cloneDiagnosticsWithCounts(cached, keys, pwds)
+		}
+	}
+
+	var (
+		banner    string
+		available bool
+		agentRes  UpstreamAgentResult
+		krStatus  oskeyring.Status
+		wg        sync.WaitGroup
+	)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		banner, available = b.detectSSH(ctx, runner)
+	}()
+	go func() {
+		defer wg.Done()
+		agentRes = b.agentResolver.DiscoverDiagnostics(ctx, refresh)
+	}()
+	go func() {
+		defer wg.Done()
+		krStatus = b.keyring.CheckAvailability(ctx)
+	}()
+	wg.Wait()
+
+	probed := &desktopv1.SshAuthDiagnostics{
 		SshAvailable:             available,
 		SshVersion:               banner,
-		InteractiveSupported:     supported,
+		InteractiveSupported:     available && sshworker.SupportsInteractiveAuth(banner),
 		AgentSource:              agentRes.Source,
 		AgentDetail:              agentRes.Detail,
 		KeyringAvailable:         krStatus.Available,
 		KeyringLabel:             krStatus.Label,
 		KeyringUnavailableReason: krStatus.UnavailableReason,
-		UnlockedKeyCount:         int32(keys),
-		SessionPasswordCount:     int32(pwds),
 	}
+
+	// Store lastDiagnostics BEFORE reading final vault counts so concurrent
+	// vault updates observed via SnapshotDiagnostics linearize cleanly.
 	b.mu.Lock()
-	b.lastDiagnostics = &desktopv1.SshAuthDiagnostics{
-		SshAvailable:             diag.SshAvailable,
-		SshVersion:               diag.SshVersion,
-		InteractiveSupported:     diag.InteractiveSupported,
-		AgentSource:              diag.AgentSource,
-		AgentDetail:              diag.AgentDetail,
-		KeyringAvailable:         diag.KeyringAvailable,
-		KeyringLabel:             diag.KeyringLabel,
-		KeyringUnavailableReason: diag.KeyringUnavailableReason,
-	}
+	b.lastDiagnostics = probed
+	b.keyringStatus = krStatus
+	b.keyringStatusSet = true
 	b.mu.Unlock()
-	return diag
+
+	keys, pwds := b.vault.Counts()
+	return cloneDiagnosticsWithCounts(probed, keys, pwds)
 }
 
 // SnapshotDiagnostics builds an SshAuthDiagnostics carrying the live vault
 // counts overlaid onto the last cached probe result without spawning external
 // subprocesses (safe to call from synchronous vault state-change callbacks).
+// Returns nil when Diagnostics has not probed yet so callers never emit
+// fabricated zeroed probe metadata.
 func (b *Broker) SnapshotDiagnostics(unlockedKeys, unlockedPasswords int) *desktopv1.SshAuthDiagnostics {
 	b.mu.Lock()
 	cached := b.lastDiagnostics
 	b.mu.Unlock()
-	out := &desktopv1.SshAuthDiagnostics{
-		UnlockedKeyCount:     int32(unlockedKeys),
-		SessionPasswordCount: int32(unlockedPasswords),
+	if cached == nil {
+		return nil
 	}
-	if cached != nil {
-		out.SshAvailable = cached.SshAvailable
-		out.SshVersion = cached.SshVersion
-		out.InteractiveSupported = cached.InteractiveSupported
-		out.AgentSource = cached.AgentSource
-		out.AgentDetail = cached.AgentDetail
-		out.KeyringAvailable = cached.KeyringAvailable
-		out.KeyringLabel = cached.KeyringLabel
-		out.KeyringUnavailableReason = cached.KeyringUnavailableReason
+	return cloneDiagnosticsWithCounts(cached, unlockedKeys, unlockedPasswords)
+}
+
+func (b *Broker) cachedKeyringStatus(ctx context.Context) oskeyring.Status {
+	b.mu.Lock()
+	if b.keyringStatusSet {
+		st := b.keyringStatus
+		b.mu.Unlock()
+		return st
 	}
-	return out
+	b.mu.Unlock()
+
+	st := b.keyring.CheckAvailability(ctx)
+	b.mu.Lock()
+	b.keyringStatus = st
+	b.keyringStatusSet = true
+	b.mu.Unlock()
+	return st
 }
 
 // PrepareAttempt builds the per-attempt authentication environment (strict
@@ -520,11 +619,11 @@ func (b *Broker) PrepareAttempt(ctx context.Context, req sshworker.PrepareAttemp
 	openSSHOK := sshAvail && sshworker.SupportsInteractiveAuth(banner)
 	eligible := settings.InteractiveAuthEnabled && !nonInteractive && openSSHOK
 
-	// SilentAgentOnly (StopRemoteWorker / locateRemoteBinaryForStop / runDirectBridge):
-	// attach already-unlocked vault keys + resolved upstream SSH_AUTH_SOCK under
-	// strict BatchMode=yes without spawning an askpass server.
+	// SilentAgentOnly (StopRemoteWorker): attach already-unlocked vault keys
+	// plus resolved upstream SSH_AUTH_SOCK under strict BatchMode=yes without
+	// spawning an askpass server.
 	if req.SilentAgentOnly {
-		if nonInteractive {
+		if !eligible {
 			return noopAttemptHandle(ctx, eligible), nil
 		}
 		return b.prepareSilentAgentOnly(ctx, runner, req.Config, eligible)
@@ -538,35 +637,18 @@ func (b *Broker) PrepareAttempt(ctx context.Context, req sshworker.PrepareAttemp
 
 	// Resolve target + any ProxyJump hops, scan known_hosts, and collect
 	// candidate identity files.
-	hops, targetResolved, candidateIDFiles, verifiedFPs := b.resolveHopsAndIdentityFiles(ctx, runner, req.Config)
+	hops, targetResolved, candidateIDFiles, verifiedFPs := b.resolveHopsAndIdentityFiles(ctx, runner, req.Config, true)
 
 	// Pre-load already-unlocked vault keys and consent-pinned keyring keys into
 	// memory (never flowing key passphrases through askpass stdout).
-	preloadedKeys, preloadedKeyIDs := b.preloadCandidateKeys(ctx, candidateIDFiles, true)
-
-	// Resolve upstream SSH agent socket.
-	identityAgentCfg := ""
-	if targetResolved != nil {
-		identityAgentCfg = targetResolved.Values["identityagent"]
+	silentOnly := req.ClaimedGrant == nil
+	sess, err := b.prepareAgentSession(ctx, candidateIDFiles, targetResolved, req.Config, true, silentOnly)
+	if err != nil {
+		return nil, err
 	}
-	upstream := b.agentResolver.Resolve(ctx, identityAgentCfg)
-
-	var (
-		proxy         *HostAgentProxy
-		proxySockPath string
-	)
-	if len(preloadedKeys) > 0 {
-		p, err := NewHostAgentProxy(HostAgentProxyOptions{
-			InitialKeys:    preloadedKeys,
-			UpstreamSocket: upstream.SocketPath,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("start local SSH agent proxy: %w", err)
-		}
-		proxy = p
-		proxySockPath = p.SocketPath()
-	}
-	plan := PlanAgentOptions(len(preloadedKeys), proxySockPath, upstream, req.Config.GetForwardAgent())
+	proxy := sess.proxy
+	plan := sess.plan
+	preloadedKeyIDs := sess.preloadedKeyIDs
 
 	attemptCtx, cancelAttempt := context.WithCancel(ctx)
 	pendingSaves := NewPendingSaveTracker()
@@ -585,7 +667,10 @@ func (b *Broker) PrepareAttempt(ctx context.Context, req sshworker.PrepareAttemp
 		isTest = req.ClaimedGrant.Action == sshworker.SignInActionTest
 	}
 
-	krStatus := b.keyring.CheckAvailability(ctx)
+	var krStatus oskeyring.Status
+	if !silentOnly {
+		krStatus = b.cachedKeyringStatus(ctx)
+	}
 	classifyCtx := PromptClassificationContext{
 		HubScope:          req.HubScope,
 		OwnerUserID:       req.OwnerUserID,
@@ -602,7 +687,7 @@ func (b *Broker) PrepareAttempt(ctx context.Context, req sshworker.PrepareAttemp
 		askpassSrv *AskpassServer
 		bridgeUI   = &brokerPromptAdapter{broker: b}
 	)
-	askpassSrv, err := NewAskpassServer(attemptCtx, AskpassServerOptions{
+	askpassSrv, err = NewAskpassServer(attemptCtx, AskpassServerOptions{
 		GrantID:       grantID,
 		ClassifyCtx:   classifyCtx,
 		Vault:         b.vault,
@@ -610,7 +695,7 @@ func (b *Broker) PrepareAttempt(ctx context.Context, req sshworker.PrepareAttemp
 		PendingSaves:  pendingSaves,
 		StderrRelay:   stderrRelay,
 		PromptHandler: bridgeUI,
-		SilentOnly:    req.ClaimedGrant == nil,
+		SilentOnly:    silentOnly,
 		CancelAttempt: cancelAttempt,
 		OnKeyUnlocked: func(u *UnlockedKey) {
 			if proxy != nil {
@@ -691,16 +776,27 @@ func (b *Broker) PrepareAttempt(ctx context.Context, req sshworker.PrepareAttemp
 	}, nil
 }
 
-func (b *Broker) prepareSilentAgentOnly(
+type agentSession struct {
+	proxy           *HostAgentProxy
+	plan            AgentPlan
+	preloadedKeyIDs []string
+}
+
+func (b *Broker) prepareAgentSession(
 	ctx context.Context,
-	runner *sshworker.Runner,
+	candidateIDFiles []string,
+	targetResolved *sshworker.ResolvedSSHConfig,
 	cfg *leapmuxv1.SshHostConfig,
-	eligible bool,
-) (*sshworker.AttemptHandle, error) {
-	_, targetResolved, candidateIDFiles, verifiedFPs := b.resolveHopsAndIdentityFiles(ctx, runner, cfg)
-	// Reuse already-unlocked session vault signers (do not trigger keyring I/O
-	// on stop/helper commands unless already unlocked).
-	preloadedKeys, preloadedKeyIDs := b.preloadCandidateKeys(ctx, candidateIDFiles, false)
+	allowKeyringLoad bool,
+	silentOnly bool,
+) (agentSession, error) {
+	var (
+		preloadedKeys   []*UnlockedKey
+		preloadedKeyIDs []string
+	)
+	if len(candidateIDFiles) > 0 {
+		preloadedKeys, preloadedKeyIDs = b.preloadCandidateKeys(ctx, candidateIDFiles, allowKeyringLoad, silentOnly)
+	}
 
 	identityAgentCfg := ""
 	if targetResolved != nil {
@@ -718,12 +814,51 @@ func (b *Broker) prepareSilentAgentOnly(
 			UpstreamSocket: upstream.SocketPath,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("start local SSH agent proxy: %w", err)
+			return agentSession{}, fmt.Errorf("start local SSH agent proxy: %w", err)
 		}
 		proxy = p
 		proxySockPath = p.SocketPath()
 	}
 	plan := PlanAgentOptions(len(preloadedKeys), proxySockPath, upstream, cfg.GetForwardAgent())
+	return agentSession{
+		proxy:           proxy,
+		plan:            plan,
+		preloadedKeyIDs: preloadedKeyIDs,
+	}, nil
+}
+
+func (b *Broker) prepareSilentAgentOnly(
+	ctx context.Context,
+	runner *sshworker.Runner,
+	cfg *leapmuxv1.SshHostConfig,
+	eligible bool,
+) (*sshworker.AttemptHandle, error) {
+	var (
+		targetResolved   *sshworker.ResolvedSSHConfig
+		candidateIDFiles []string
+		verifiedFPs      string
+	)
+	unlockedKeys, _ := b.vault.Counts()
+	if unlockedKeys == 0 {
+		// Empty-vault fast path: skip ProxyJump hop resolution, known_hosts
+		// scanning, and identity-file inspection; only resolve target config
+		// for IdentityAgent.
+		if res, err := runner.ResolveSSHConfigFull(ctx, cfg); err == nil {
+			targetResolved = res
+		}
+	} else {
+		_, targetResolved, candidateIDFiles, verifiedFPs = b.resolveHopsAndIdentityFiles(ctx, runner, cfg, false)
+	}
+
+	// Reuse already-unlocked session vault signers (do not trigger keyring I/O
+	// on stop/helper commands unless already unlocked).
+	sess, err := b.prepareAgentSession(ctx, candidateIDFiles, targetResolved, cfg, false, true)
+	if err != nil {
+		return nil, err
+	}
+	proxy := sess.proxy
+	plan := sess.plan
+	preloadedKeyIDs := sess.preloadedKeyIDs
 
 	var execCfg *sshworker.AttemptExecConfig
 	if plan.IdentityAgentPath != "" || plan.SSHAuthSockEnv != "" || plan.ForwardAgentValue != "" {
@@ -769,10 +904,169 @@ func noopAttemptHandle(ctx context.Context, eligible bool) *sshworker.AttemptHan
 	}
 }
 
+type resolvedHopRecord struct {
+	cfg          *leapmuxv1.SshHostConfig
+	resolved     *sshworker.ResolvedSSHConfig
+	hasProxyJump bool
+}
+
+func parseProxyJumpSpecs(resolved *sshworker.ResolvedSSHConfig, fallback string) []string {
+	proxyJump := ""
+	if resolved != nil {
+		proxyJump = strings.TrimSpace(resolved.Values["proxyjump"])
+	}
+	if proxyJump == "" {
+		proxyJump = strings.TrimSpace(fallback)
+	}
+	if proxyJump == "" || strings.EqualFold(proxyJump, "none") {
+		return nil
+	}
+	var specs []string
+	for _, part := range strings.Split(proxyJump, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			specs = append(specs, part)
+		}
+	}
+	return specs
+}
+
+func resolveJumpChain(
+	ctx context.Context,
+	runner *sshworker.Runner,
+	jumpSpecs []string,
+	depth int,
+	ancestors map[string]struct{},
+) []resolvedHopRecord {
+	if len(jumpSpecs) == 0 || depth >= maxProxyJumpDepth {
+		return nil
+	}
+
+	var filtered []string
+	for _, spec := range jumpSpecs {
+		key := strings.ToLower(strings.TrimSpace(spec))
+		if key == "" {
+			continue
+		}
+		if _, visited := ancestors[key]; visited {
+			continue
+		}
+		filtered = append(filtered, spec)
+	}
+	if len(filtered) == 0 {
+		return nil
+	}
+
+	resolveOne := func(spec string) []resolvedHopRecord {
+		nextAncestors := make(map[string]struct{}, len(ancestors)+1)
+		for k := range ancestors {
+			nextAncestors[k] = struct{}{}
+		}
+		nextAncestors[strings.ToLower(strings.TrimSpace(spec))] = struct{}{}
+
+		jumpCfg := &leapmuxv1.SshHostConfig{Target: spec}
+		jumpRes, jErr := runner.ResolveSSHConfigFull(ctx, jumpCfg)
+		if jErr != nil || jumpRes == nil {
+			return nil
+		}
+		nestedSpecs := parseProxyJumpSpecs(jumpRes, "")
+		nested := resolveJumpChain(ctx, runner, nestedSpecs, depth+1, nextAncestors)
+		return append(nested, resolvedHopRecord{
+			cfg:          jumpCfg,
+			resolved:     jumpRes,
+			hasProxyJump: len(nestedSpecs) > 0,
+		})
+	}
+
+	if len(filtered) == 1 {
+		return resolveOne(filtered[0])
+	}
+
+	// Resolve independent jump hops in a comma-separated ProxyJump list concurrently
+	// while preserving their configured order.
+	perSpec := make([][]resolvedHopRecord, len(filtered))
+	var wg sync.WaitGroup
+	wg.Add(len(filtered))
+	for i, spec := range filtered {
+		go func(idx int, s string) {
+			defer wg.Done()
+			perSpec[idx] = resolveOne(s)
+		}(i, spec)
+	}
+	wg.Wait()
+
+	var out []resolvedHopRecord
+	for _, list := range perSpec {
+		out = append(out, list...)
+	}
+	return out
+}
+
+func hopKnownHostsTarget(hop HopExpectation, values map[string]string) string {
+	if khTarget := sshworker.KnownHostsEntryFromResolved(values); khTarget != "" {
+		return khTarget
+	}
+	if hop.HostKeyAlias != "" {
+		return strings.ToLower(strings.TrimSpace(hop.HostKeyAlias))
+	}
+	cleanHost := strings.ToLower(strings.TrimSpace(hop.HostToken()))
+	if cleanHost == "" {
+		return ""
+	}
+	if hop.Port > 0 && hop.Port != 22 {
+		return fmt.Sprintf("[%s]:%d", cleanHost, hop.Port)
+	}
+	return cleanHost
+}
+
+func buildHopExpectation(rec resolvedHopRecord) HopExpectation {
+	hopCfg := rec.cfg
+	hopRes := rec.resolved
+
+	user := strings.TrimSpace(hopRes.Values["user"])
+	hostname := strings.TrimSpace(hopRes.Values["hostname"])
+	if hostname == "" {
+		if parsed, pErr := sshworker.ParseTarget(hopCfg.GetTarget()); pErr == nil {
+			hostname = parsed.Host
+		}
+	}
+	hostKeyAlias := strings.TrimSpace(hopRes.Values["hostkeyalias"])
+	if strings.EqualFold(hostKeyAlias, "none") {
+		hostKeyAlias = ""
+	}
+	port := 22
+	if p, pErr := strconv.Atoi(strings.TrimSpace(hopRes.Values["port"])); pErr == nil && p > 0 {
+		port = p
+	}
+	proxyCmd := strings.TrimSpace(hopRes.Values["proxycommand"])
+	opaqueProxyCmd := proxyCmd != "" && !strings.EqualFold(proxyCmd, "none") && !rec.hasProxyJump
+
+	var prefAuths []string
+	if rawPref := strings.TrimSpace(hopRes.Values["preferredauthentications"]); rawPref != "" {
+		for _, m := range strings.Split(rawPref, ",") {
+			if m = strings.TrimSpace(m); m != "" {
+				prefAuths = append(prefAuths, m)
+			}
+		}
+	}
+
+	return HopExpectation{
+		User:                     user,
+		Hostname:                 hostname,
+		HostKeyAlias:             hostKeyAlias,
+		Port:                     port,
+		HopTupleHash:             HopTupleHash(user, cmp.Or(hostKeyAlias, hostname), port),
+		HopLabel:                 formatHopLabel(user, cmp.Or(hostKeyAlias, hostname)),
+		HostKeyCheckingDisabled:  sshworker.ResolveHostKeyCheckingPolicy(hopRes.Values) == sshworker.HostKeyCheckingDisabled,
+		OpaqueProxyCommand:       opaqueProxyCmd,
+		PreferredAuthentications: prefAuths,
+	}
+}
+
 func (b *Broker) resolveHopsAndIdentityFiles(
 	ctx context.Context,
 	runner *sshworker.Runner,
 	cfg *leapmuxv1.SshHostConfig,
+	scanKnownHosts bool,
 ) (hops []HopExpectation, targetResolved *sshworker.ResolvedSSHConfig, idFiles []string, verifiedFPs string) {
 	resolved, err := runner.ResolveSSHConfigFull(ctx, cfg)
 	if err != nil || resolved == nil {
@@ -813,81 +1107,77 @@ func (b *Broker) resolveHopsAndIdentityFiles(
 		addIDFile(cfg.GetIdentityFile())
 	}
 
-	// Resolve any ProxyJump chain first so jump hops precede the target hop.
-	proxyJump := strings.TrimSpace(resolved.Values["proxyjump"])
-	if proxyJump == "" {
-		proxyJump = strings.TrimSpace(cfg.GetProxyJump())
+	// Recursively resolve any ProxyJump chain with a visited-ancestor cycle
+	// guard and hop-depth cap so jump hops precede the target hop.
+	jumpSpecs := parseProxyJumpSpecs(resolved, cfg.GetProxyJump())
+	ancestors := make(map[string]struct{}, 1)
+	if targetKey := strings.ToLower(strings.TrimSpace(cfg.GetTarget())); targetKey != "" {
+		ancestors[targetKey] = struct{}{}
 	}
-	var jumpSpecs []string
-	if proxyJump != "" && !strings.EqualFold(proxyJump, "none") {
-		for _, part := range strings.Split(proxyJump, ",") {
-			if part = strings.TrimSpace(part); part != "" {
-				jumpSpecs = append(jumpSpecs, part)
-			}
-		}
+	jumpRecords := resolveJumpChain(ctx, runner, jumpSpecs, 0, ancestors)
+	if len(jumpRecords) >= maxResolvedHops {
+		jumpRecords = jumpRecords[:maxResolvedHops-1]
 	}
 
-	buildHop := func(hopCfg *leapmuxv1.SshHostConfig, hopRes *sshworker.ResolvedSSHConfig, hasProxyJump bool) HopExpectation {
-		user := strings.TrimSpace(hopRes.Values["user"])
-		hostname := strings.TrimSpace(hopRes.Values["hostname"])
-		if hostname == "" {
-			if parsed, pErr := sshworker.ParseTarget(hopCfg.GetTarget()); pErr == nil {
-				hostname = parsed.Host
-			}
-		}
-		hostKeyAlias := strings.TrimSpace(hopRes.Values["hostkeyalias"])
-		if strings.EqualFold(hostKeyAlias, "none") {
-			hostKeyAlias = ""
-		}
-		port := 22
-		if p, pErr := strconv.Atoi(strings.TrimSpace(hopRes.Values["port"])); pErr == nil && p > 0 {
-			port = p
-		}
-		proxyCmd := strings.TrimSpace(hopRes.Values["proxycommand"])
-		opaqueProxyCmd := proxyCmd != "" && !strings.EqualFold(proxyCmd, "none") && !hasProxyJump
+	allRecords := make([]resolvedHopRecord, 0, len(jumpRecords)+1)
+	allRecords = append(allRecords, jumpRecords...)
+	allRecords = append(allRecords, resolvedHopRecord{
+		cfg:          cfg,
+		resolved:     resolved,
+		hasProxyJump: len(jumpSpecs) > 0,
+	})
 
-		var prefAuths []string
-		if rawPref := strings.TrimSpace(hopRes.Values["preferredauthentications"]); rawPref != "" {
-			for _, m := range strings.Split(rawPref, ",") {
-				if m = strings.TrimSpace(m); m != "" {
-					prefAuths = append(prefAuths, m)
-				}
-			}
-		}
-
-		hop := HopExpectation{
-			User:                     user,
-			Hostname:                 hostname,
-			HostKeyAlias:             hostKeyAlias,
-			Port:                     port,
-			HopTupleHash:             HopTupleHash(user, cmp.Or(hostKeyAlias, hostname), port),
-			HopLabel:                 formatHopLabel(user, cmp.Or(hostKeyAlias, hostname)),
-			HostKeyCheckingDisabled:  sshworker.ResolveHostKeyCheckingPolicy(hopRes.Values) == sshworker.HostKeyCheckingDisabled,
-			OpaqueProxyCommand:       opaqueProxyCmd,
-			PreferredAuthentications: prefAuths,
-		}
-		khPaths := sshworker.ResolveKnownHostsPathsFromResolved(runner, hopCfg, hopRes.Values)
-		if khTarget := sshworker.KnownHostsEntryFromResolved(hopRes.Values); khTarget != "" {
-			hop.TrustedFingerprints = ScanKnownHostsFingerprintsForTarget(khPaths, khTarget)
-		} else if hop.HostKeyAlias != "" {
-			hop.TrustedFingerprints = ScanKnownHostsFingerprintsForTarget(khPaths, hop.HostKeyAlias)
-		} else {
-			hop.TrustedFingerprints = ScanKnownHostsFingerprints(khPaths, hop.HostToken(), hop.Port)
-		}
-		for _, idf := range hopRes.Multi["identityfile"] {
+	hops = make([]HopExpectation, len(allRecords))
+	for i, rec := range allRecords {
+		hops[i] = buildHopExpectation(rec)
+		for _, idf := range rec.resolved.Multi["identityfile"] {
 			addIDFile(idf)
 		}
-		return hop
 	}
 
-	for _, jumpTarget := range jumpSpecs {
-		jumpCfg := &leapmuxv1.SshHostConfig{Target: jumpTarget}
-		jumpRes, jErr := runner.ResolveSSHConfigFull(ctx, jumpCfg)
-		if jErr == nil && jumpRes != nil {
-			hops = append(hops, buildHop(jumpCfg, jumpRes, false))
+	if scanKnownHosts {
+		type khScanGroup struct {
+			paths   []string
+			targets []string
+			indices []int
+			hopTgt  map[int]string
+		}
+		groups := make(map[string]*khScanGroup)
+		var groupOrder []string
+
+		for i, rec := range allRecords {
+			khTarget := hopKnownHostsTarget(hops[i], rec.resolved.Values)
+			if khTarget == "" {
+				continue
+			}
+			khPaths := sshworker.ResolveKnownHostsPathsFromResolved(runner, rec.cfg, rec.resolved.Values)
+			if len(khPaths) == 0 {
+				continue
+			}
+			pathKey := strings.Join(khPaths, "\x00")
+			grp := groups[pathKey]
+			if grp == nil {
+				grp = &khScanGroup{
+					paths:  khPaths,
+					hopTgt: make(map[int]string),
+				}
+				groups[pathKey] = grp
+				groupOrder = append(groupOrder, pathKey)
+			}
+			grp.indices = append(grp.indices, i)
+			grp.targets = append(grp.targets, khTarget)
+			grp.hopTgt[i] = strings.ToLower(strings.TrimSpace(khTarget))
+		}
+
+		// Scan each distinct known_hosts file set once across all hops sharing it.
+		for _, key := range groupOrder {
+			grp := groups[key]
+			scanned := sshworker.ScanKnownHostsFingerprintsForTargets(grp.paths, grp.targets)
+			for _, hopIdx := range grp.indices {
+				hops[hopIdx].TrustedFingerprints = scanned[grp.hopTgt[hopIdx]]
+			}
 		}
 	}
-	hops = append(hops, buildHop(cfg, resolved, len(jumpSpecs) > 0))
 
 	// Build a deterministic fingerprint digest string across all hops.
 	var fpParts []string
@@ -908,7 +1198,7 @@ func formatHopLabel(user, host string) string {
 	return host
 }
 
-func (b *Broker) preloadCandidateKeys(ctx context.Context, candidateIDFiles []string, allowKeyringLoad bool) ([]*UnlockedKey, []string) {
+func (b *Broker) preloadCandidateKeys(ctx context.Context, candidateIDFiles []string, allowKeyringLoad, silentOnly bool) ([]*UnlockedKey, []string) {
 	homeDir, _ := os.UserHomeDir()
 	var (
 		keys   []*UnlockedKey
@@ -918,9 +1208,23 @@ func (b *Broker) preloadCandidateKeys(ctx context.Context, candidateIDFiles []st
 	for _, rawPath := range candidateIDFiles {
 		expanded := pathutil.ExpandHome(rawPath, homeDir)
 		info := InspectLocalKeyFile(expanded)
-		if info.Format != KeyFormatSoftware || info.PublicKeyFingerprint == "" {
+		if info.Format != KeyFormatSoftware || !info.PrivateKeyReadable || !info.Encrypted || !info.CanVerifyLocally {
 			continue
 		}
+
+		if info.PublicKeyFingerprint == "" {
+			// .pub-less encrypted legacy PEM key: look up by canonical path in
+			// the session vault without querying the OS keyring.
+			if uk, ok := b.vault.GetKeyByPath(info.CanonicalPath); ok {
+				if _, dup := seen[uk.KeyID]; !dup {
+					seen[uk.KeyID] = struct{}{}
+					keys = append(keys, uk)
+					keyIDs = append(keyIDs, uk.KeyID)
+				}
+			}
+			continue
+		}
+
 		keyID := KeyAccount(info.CanonicalPath, info.PublicKeyFingerprint)
 		if _, dup := seen[keyID]; dup {
 			continue
@@ -936,16 +1240,11 @@ func (b *Broker) preloadCandidateKeys(ctx context.Context, candidateIDFiles []st
 		if !allowKeyringLoad || b.keyring == nil {
 			continue
 		}
-		pass, acct, found, err := b.keyring.LoadKeyPassphrase(ctx, info.CanonicalPath, info.PublicKeyFingerprint)
+		pass, acct, found, err := b.keyring.LoadKeyPassphrase(ctx, info.CanonicalPath, info.PublicKeyFingerprint, silentOnly)
 		if err != nil || !found {
 			continue
 		}
-		pemBytes, readErr := os.ReadFile(info.CanonicalPath)
-		if readErr != nil {
-			clear(pass)
-			continue
-		}
-		rawKey, parseErr := ssh.ParseRawPrivateKeyWithPassphrase(pemBytes, pass)
+		rawKey, parseErr := ssh.ParseRawPrivateKeyWithPassphrase(info.PEMBytes, pass)
 		clear(pass)
 		if parseErr != nil {
 			// Saved passphrase is stale/wrong: mark stale so we escalate to UI
@@ -997,7 +1296,11 @@ func (a *brokerPromptAdapter) PromptUser(ctx context.Context, ev *desktopv1.SshA
 	case reply := <-replyCh:
 		return reply, nil
 	case <-ctx.Done():
-		a.EmitPromptClosed(ev.GetPromptId(), "cancelled")
+		reason := desktopv1.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_CANCELLED
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			reason = desktopv1.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_EXPIRED
+		}
+		a.EmitPromptClosed(ev.GetPromptId(), reason)
 		return PromptReply{Cancelled: true}, ctx.Err()
 	}
 }
@@ -1016,7 +1319,7 @@ func (a *brokerPromptAdapter) EmitPrompt(ev *desktopv1.SshAuthPromptEvent) {
 	}
 }
 
-func (a *brokerPromptAdapter) EmitPromptClosed(promptID, reason string) {
+func (a *brokerPromptAdapter) EmitPromptClosed(promptID string, reason desktopv1.SshAuthPromptCloseReason) {
 	a.broker.mu.Lock()
 	delete(a.broker.pendingPrompts, promptID)
 	a.broker.mu.Unlock()
@@ -1024,159 +1327,4 @@ func (a *brokerPromptAdapter) EmitPromptClosed(promptID, reason string) {
 	if a.broker.onPromptClosed != nil {
 		a.broker.onPromptClosed(promptID, reason)
 	}
-}
-
-// ScanKnownHostsFingerprints scans all resolved OpenSSH known_hosts files for
-// trusted, non-revoked host-key SHA-256 fingerprints matching (hostToken, port).
-// For resolved `ssh -G` hops that may set HostKeyAlias on a non-22 port, pass
-// sshworker.KnownHostsEntryFromResolved to ScanKnownHostsFingerprintsForTarget
-// instead.
-func ScanKnownHostsFingerprints(paths []string, hostToken string, port int) []string {
-	cleanHost := strings.ToLower(unbracketHost(strings.TrimSpace(hostToken)))
-	if cleanHost == "" || len(paths) == 0 {
-		return nil
-	}
-	target := cleanHost
-	if port > 0 && port != 22 {
-		target = fmt.Sprintf("[%s]:%d", cleanHost, port)
-	}
-	return ScanKnownHostsFingerprintsForTarget(paths, target)
-}
-
-// ScanKnownHostsFingerprintsForTarget scans all resolved OpenSSH known_hosts
-// files for trusted, non-revoked host-key SHA-256 fingerprints matching an
-// already-formatted OpenSSH known_hosts target token (such as "example.com",
-// "[example.com]:2222", or a portless HostKeyAlias from
-// sshworker.KnownHostsEntryFromResolved). It skips missing files, advances past
-// unparseable lines via ssh.ParseKnownHosts's rest, ignores @cert-authority
-// lines, excludes any key marked @revoked in any file, and matches plaintext,
-// wildcard, negated, and salted |1| hashed patterns directly without invoking
-// random-salt knownhosts.HashHostname.
-func ScanKnownHostsFingerprintsForTarget(paths []string, knownHostsTarget string) []string {
-	target := strings.ToLower(strings.TrimSpace(knownHostsTarget))
-	if target == "" || len(paths) == 0 {
-		return nil
-	}
-
-	revokedBlobs := make(map[string]struct{})
-	var candidates []ssh.PublicKey
-
-	for _, p := range paths {
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			// Skip missing or unreadable known_hosts files (e.g. ~/.ssh/known_hosts2).
-			continue
-		}
-		rest := raw
-		for len(rest) > 0 {
-			marker, hosts, pubKey, _, nextRest, parseErr := ssh.ParseKnownHosts(rest)
-			if parseErr != nil {
-				// Advance strictly past the malformed line so subsequent valid
-				// entries in the same file are still read.
-				nl := bytes.IndexByte(rest, '\n')
-				if nl < 0 {
-					break
-				}
-				rest = rest[nl+1:]
-				continue
-			}
-			rest = nextRest
-			if pubKey == nil {
-				continue
-			}
-			switch strings.ToLower(strings.TrimSpace(marker)) {
-			case "cert-authority":
-				continue
-			case "revoked":
-				revokedBlobs[string(pubKey.Marshal())] = struct{}{}
-			case "":
-				if knownHostsLineMatches(hosts, target) {
-					candidates = append(candidates, pubKey)
-				}
-			}
-		}
-	}
-
-	seenFP := make(map[string]struct{}, len(candidates))
-	var out []string
-	for _, pub := range candidates {
-		if _, revoked := revokedBlobs[string(pub.Marshal())]; revoked {
-			continue
-		}
-		fp := ssh.FingerprintSHA256(pub)
-		if _, dup := seenFP[fp]; dup {
-			continue
-		}
-		seenFP[fp] = struct{}{}
-		out = append(out, fp)
-	}
-	slices.Sort(out)
-	return out
-}
-
-func knownHostsLineMatches(patterns []string, target string) bool {
-	matched := false
-	for _, pat := range patterns {
-		pat = strings.TrimSpace(pat)
-		if pat == "" {
-			continue
-		}
-		if strings.HasPrefix(pat, "!") {
-			if matchKnownHostsHostPattern(pat[1:], target) {
-				return false
-			}
-			continue
-		}
-		if matchKnownHostsHostPattern(pat, target) {
-			matched = true
-		}
-	}
-	return matched
-}
-
-func matchKnownHostsHostPattern(pattern, target string) bool {
-	if strings.HasPrefix(pattern, "|1|") {
-		rest := pattern[3:]
-		saltB64, hashB64, ok := strings.Cut(rest, "|")
-		if !ok || saltB64 == "" || hashB64 == "" {
-			return false
-		}
-		salt, err1 := base64.StdEncoding.DecodeString(saltB64)
-		expected, err2 := base64.StdEncoding.DecodeString(hashB64)
-		if err1 != nil || err2 != nil || len(salt) == 0 || len(expected) == 0 {
-			return false
-		}
-		mac := hmac.New(sha1.New, salt)
-		_, _ = mac.Write([]byte(target))
-		actual := mac.Sum(nil)
-		return len(actual) == len(expected) && subtle.ConstantTimeCompare(actual, expected) == 1
-	}
-	return matchSSHGlob(strings.ToLower(pattern), target)
-}
-
-// matchSSHGlob matches OpenSSH known_hosts wildcard patterns supporting '*'
-// (zero or more arbitrary characters) and '?' (any single character).
-func matchSSHGlob(pattern, s string) bool {
-	pi, si := 0, 0
-	starIdx, matchIdx := -1, 0
-	for si < len(s) {
-		if pi < len(pattern) && (pattern[pi] == '?' || pattern[pi] == s[si]) {
-			pi++
-			si++
-		} else if pi < len(pattern) && pattern[pi] == '*' {
-			starIdx = pi
-			matchIdx = si
-			pi++
-		} else if starIdx != -1 {
-			pi = starIdx + 1
-			matchIdx++
-			si = matchIdx
-		} else {
-			return false
-		}
-	}
-	for pi < len(pattern) && pattern[pi] == '*' {
-		pi++
-	}
-	return pi == len(pattern)
 }

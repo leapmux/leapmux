@@ -63,9 +63,9 @@ pub(crate) fn bootstrap_sidecar(sidecar_path: &Path) -> Result<SidecarBootstrap,
     spawn_stdio_sidecar(sidecar_path)
 }
 
-// bootstrap_dev_sidecar tries to reuse a live dev sidecar at the well-known
-// endpoint (unix socket on Unix, named pipe on Windows) and falls back to
-// spawning a fresh one when the endpoint is stale, incompatible, or missing.
+// bootstrap_dev_sidecar reclaims the well-known dev endpoint (asking any live
+// peer to shut down, or falling back to a private endpoint when it cannot be
+// reclaimed) and spawns a fresh dev sidecar with LEAPMUX_HUB_DEV_FRONTEND set.
 #[cfg(any(unix, windows))]
 fn bootstrap_dev_sidecar(sidecar_path: &Path) -> Result<SidecarBootstrap, String> {
     #[cfg(unix)]
@@ -84,7 +84,6 @@ fn bootstrap_dev_sidecar(sidecar_path: &Path) -> Result<SidecarBootstrap, String
     let endpoint = reclaim_dev_sidecar_endpoint(
         endpoint,
         private_endpoint,
-        &binary_hash,
         try_connect_dev_sidecar,
         request_sidecar_shutdown,
     );
@@ -129,7 +128,6 @@ fn bootstrap_dev_sidecar(sidecar_path: &Path) -> Result<SidecarBootstrap, String
 fn reclaim_dev_sidecar_endpoint<FProbe, FShutdown>(
     endpoint: String,
     private_endpoint: String,
-    binary_hash: &str,
     probe: FProbe,
     shutdown: FShutdown,
 ) -> String
@@ -138,21 +136,10 @@ where
     FShutdown: FnOnce(&str) -> bool,
 {
     match probe(&endpoint) {
-        Ok(Some((reader, writer, info)))
-            if info.protocol_version == SIDECAR_PROTOCOL_VERSION
-                && info.binary_hash == binary_hash =>
-        {
-            // Do not reuse: a live process from before LEAPMUX_HUB_DEV_FRONTEND
-            // (or started without it) would keep TCP extras on the embedded SPA.
-            // Drop the streams and ask it to exit so the spawn below sets the env.
-            drop((reader, writer));
-            if !shutdown(&endpoint) {
-                return private_endpoint;
-            }
-        }
-        // Ours, but a stale build or protocol. Drop the probe streams before
-        // asking it to shut down so it does not hold the connection open while
-        // the shutdown request arrives.
+        // Do not reuse any live dev sidecar (matching or stale): a prior process
+        // might lack LEAPMUX_HUB_DEV_FRONTEND or run an older build/protocol.
+        // Drop the probe streams before asking it to shut down so it does not
+        // hold the connection open while the shutdown request arrives.
         Ok(Some((reader, writer, _))) => {
             drop((reader, writer));
             if !shutdown(&endpoint) {
@@ -487,7 +474,6 @@ mod tests {
         let selected = reclaim_dev_sidecar_endpoint(
             endpoint.clone(),
             "/tmp/private-fallback.sock".to_string(),
-            "current-binary-hash",
             try_connect_dev_sidecar,
             |_ep| {
                 let saw_eof = eof_rx

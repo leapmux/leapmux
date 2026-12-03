@@ -7,6 +7,7 @@ import type {
   SshAgentSource as SshAgentSourceToken,
   SshAuthDiagnostics as SshAuthDiagnosticsPayload,
   SshAuthPromptClosedEvent as SshAuthPromptClosedPayload,
+  SshAuthPromptCloseReason as SshAuthPromptCloseReasonToken,
   SshAuthPromptKind as SshAuthPromptKindToken,
   SshAuthPromptEvent as SshAuthPromptPayload,
   SshAuthSettings as SshAuthSettingsPayload,
@@ -34,6 +35,34 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import {
+  SSH_AGENT_SOURCE_LOGIN_SHELL,
+  SSH_AGENT_SOURCE_NONE,
+  SSH_AGENT_SOURCE_OS_DEFAULT,
+  SSH_AGENT_SOURCE_PROCESS_ENV,
+  SSH_AGENT_SOURCE_SSH_CONFIG,
+  SSH_AUTH_PROMPT_CLOSE_REASON_CANCELLED,
+  SSH_AUTH_PROMPT_CLOSE_REASON_COMPLETED,
+  SSH_AUTH_PROMPT_CLOSE_REASON_EXPIRED,
+  SSH_AUTH_PROMPT_CLOSE_REASON_SUPERSEDED,
+  SSH_AUTH_PROMPT_KIND_HARDWARE_PIN,
+  SSH_AUTH_PROMPT_KIND_KEY_PASSPHRASE,
+  SSH_AUTH_PROMPT_KIND_KEYBOARD_INTERACTIVE,
+  SSH_AUTH_PROMPT_KIND_SECURITY_KEY_TOUCH,
+  SSH_AUTH_PROMPT_KIND_SERVER_PASSWORD,
+  SSH_CREDENTIAL_PERSISTENCE_ONCE,
+  SSH_CREDENTIAL_PERSISTENCE_OS_KEYRING,
+  SSH_CREDENTIAL_PERSISTENCE_SESSION,
+  SSH_KEY_IDLE_TIMEOUT_1H,
+  SSH_KEY_IDLE_TIMEOUT_4H,
+  SSH_KEY_IDLE_TIMEOUT_15M,
+  SSH_KEY_IDLE_TIMEOUT_UNTIL_QUIT,
+  SSH_KEY_MAX_LIFETIME_4H,
+  SSH_KEY_MAX_LIFETIME_8H,
+  SSH_KEY_MAX_LIFETIME_12H,
+  SSH_KEY_MAX_LIFETIME_UNTIL_QUIT,
+  SSH_SIGN_IN_ACTION_ADOPT_TEST,
+  SSH_SIGN_IN_ACTION_CONNECT,
+  SSH_SIGN_IN_ACTION_TEST,
   TAURI_EVENT_SSH_AUTH_PROMPT,
   TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED,
   TAURI_EVENT_SSH_AUTH_STATE_CHANGED,
@@ -63,6 +92,7 @@ import {
   SendChannelMessageRequestSchema,
   ShutdownRequestSchema,
   SshAgentSource,
+  SshAuthPromptCloseReason,
   SshAuthPromptKind,
   SshAuthSettingsSchema,
   SshCredentialPersistence,
@@ -85,20 +115,31 @@ const DESKTOP_SIDECAR_NAME = process.platform === 'win32'
   : 'leapmux-desktop-e2e'
 
 /**
- * Returns true when the host machine's `ssh` binary reports OpenSSH 8.5 or newer
- * (the minimum version supporting `SSH_ASKPASS_REQUIRE=force`).
+ * Returns true when `versionText` (from `ssh -V`) reports OpenSSH 8.5 or newer.
+ * OpenSSH 8.4 added `SSH_ASKPASS_REQUIRE=force`, and OpenSSH 8.5 added the
+ * client-enforced `(<user>@<host>) ` prefix required for origin-verified prompt
+ * classification.
  */
-export function systemOpenSshSupportsInteractiveAuth(): boolean {
-  const res = spawnSync('ssh', ['-V'], { encoding: 'utf8' })
-  if (res.error)
-    return false
-  const text = `${res.stderr ?? ''}\n${res.stdout ?? ''}`
-  const match = /OpenSSH_(\d+)\.(\d+)/.exec(text)
+export function parseOpenSshInteractiveSupport(versionText: string): boolean {
+  const match = /OpenSSH_(?:for_Windows_)?(\d+)\.(\d+)/.exec(versionText)
   if (!match)
     return false
   const major = Number(match[1])
   const minor = Number(match[2])
   return major > 8 || (major === 8 && minor >= 5)
+}
+
+/**
+ * Returns true when the host machine's `ssh` binary reports OpenSSH 8.5 or newer.
+ * OpenSSH 8.4 added `SSH_ASKPASS_REQUIRE=force`, and OpenSSH 8.5 added the
+ * client-enforced `(<user>@<host>) ` prefix required for origin-verified prompt
+ * classification.
+ */
+export function systemOpenSshSupportsInteractiveAuth(): boolean {
+  const res = spawnSync('ssh', ['-V'], { encoding: 'utf8' })
+  if (res.error)
+    return false
+  return parseOpenSshInteractiveSupport(`${res.stderr ?? ''}\n${res.stdout ?? ''}`)
 }
 
 function createShortWorkDir(): string {
@@ -154,83 +195,92 @@ function decodeVarint(buf: Buffer): { length: number, headerBytes: number } | nu
 
 function actionToProto(action: SshSignInActionToken): SshSignInAction {
   switch (action) {
-    case 'connect': return SshSignInAction.CONNECT
-    case 'test': return SshSignInAction.TEST
-    case 'adopt_test': return SshSignInAction.ADOPT_TEST
+    case SSH_SIGN_IN_ACTION_CONNECT: return SshSignInAction.CONNECT
+    case SSH_SIGN_IN_ACTION_TEST: return SshSignInAction.TEST
+    case SSH_SIGN_IN_ACTION_ADOPT_TEST: return SshSignInAction.ADOPT_TEST
   }
 }
 
 function persistenceToProto(persistence?: SshCredentialPersistenceToken): SshCredentialPersistence {
   switch (persistence) {
-    case 'once': return SshCredentialPersistence.ONCE
-    case 'session': return SshCredentialPersistence.SESSION
-    case 'os_keyring': return SshCredentialPersistence.OS_KEYRING
+    case SSH_CREDENTIAL_PERSISTENCE_ONCE: return SshCredentialPersistence.ONCE
+    case SSH_CREDENTIAL_PERSISTENCE_SESSION: return SshCredentialPersistence.SESSION
+    case SSH_CREDENTIAL_PERSISTENCE_OS_KEYRING: return SshCredentialPersistence.OS_KEYRING
     default: return SshCredentialPersistence.UNSPECIFIED
   }
 }
 
 function persistenceFromProto(value: SshCredentialPersistence): SshCredentialPersistenceToken {
   switch (value) {
-    case SshCredentialPersistence.SESSION: return 'session'
-    case SshCredentialPersistence.OS_KEYRING: return 'os_keyring'
-    default: return 'once'
+    case SshCredentialPersistence.SESSION: return SSH_CREDENTIAL_PERSISTENCE_SESSION
+    case SshCredentialPersistence.OS_KEYRING: return SSH_CREDENTIAL_PERSISTENCE_OS_KEYRING
+    default: return SSH_CREDENTIAL_PERSISTENCE_ONCE
   }
 }
 
 function promptKindFromProto(value: SshAuthPromptKind): SshAuthPromptKindToken {
   switch (value) {
-    case SshAuthPromptKind.KEY_PASSPHRASE: return 'key_passphrase'
-    case SshAuthPromptKind.SERVER_PASSWORD: return 'server_password'
-    case SshAuthPromptKind.KEYBOARD_INTERACTIVE: return 'keyboard_interactive'
-    case SshAuthPromptKind.SECURITY_KEY_TOUCH: return 'security_key_touch'
-    case SshAuthPromptKind.HARDWARE_PIN: return 'hardware_pin'
-    default: return 'server_password'
+    case SshAuthPromptKind.KEY_PASSPHRASE: return SSH_AUTH_PROMPT_KIND_KEY_PASSPHRASE
+    case SshAuthPromptKind.SERVER_PASSWORD: return SSH_AUTH_PROMPT_KIND_SERVER_PASSWORD
+    case SshAuthPromptKind.KEYBOARD_INTERACTIVE: return SSH_AUTH_PROMPT_KIND_KEYBOARD_INTERACTIVE
+    case SshAuthPromptKind.SECURITY_KEY_TOUCH: return SSH_AUTH_PROMPT_KIND_SECURITY_KEY_TOUCH
+    case SshAuthPromptKind.HARDWARE_PIN: return SSH_AUTH_PROMPT_KIND_HARDWARE_PIN
+    default: return SSH_AUTH_PROMPT_KIND_SERVER_PASSWORD
+  }
+}
+
+function promptCloseReasonFromProto(value: SshAuthPromptCloseReason): SshAuthPromptCloseReasonToken {
+  switch (value) {
+    case SshAuthPromptCloseReason.EXPIRED: return SSH_AUTH_PROMPT_CLOSE_REASON_EXPIRED
+    case SshAuthPromptCloseReason.COMPLETED: return SSH_AUTH_PROMPT_CLOSE_REASON_COMPLETED
+    case SshAuthPromptCloseReason.SUPERSEDED: return SSH_AUTH_PROMPT_CLOSE_REASON_SUPERSEDED
+    default: return SSH_AUTH_PROMPT_CLOSE_REASON_CANCELLED
   }
 }
 
 function idleTimeoutToProto(value: SshKeyIdleTimeoutToken): SshKeyIdleTimeout {
   switch (value) {
-    case '15m': return SshKeyIdleTimeout.SSH_KEY_IDLE_TIMEOUT_15M
-    case '1h': return SshKeyIdleTimeout.SSH_KEY_IDLE_TIMEOUT_1H
-    case '4h': return SshKeyIdleTimeout.SSH_KEY_IDLE_TIMEOUT_4H
-    case 'until-quit': return SshKeyIdleTimeout.SSH_KEY_IDLE_TIMEOUT_UNTIL_QUIT
+    case SSH_KEY_IDLE_TIMEOUT_15M: return SshKeyIdleTimeout.SSH_KEY_IDLE_TIMEOUT_15M
+    case SSH_KEY_IDLE_TIMEOUT_1H: return SshKeyIdleTimeout.SSH_KEY_IDLE_TIMEOUT_1H
+    case SSH_KEY_IDLE_TIMEOUT_4H: return SshKeyIdleTimeout.SSH_KEY_IDLE_TIMEOUT_4H
+    case SSH_KEY_IDLE_TIMEOUT_UNTIL_QUIT: return SshKeyIdleTimeout.SSH_KEY_IDLE_TIMEOUT_UNTIL_QUIT
   }
 }
 
 function idleTimeoutFromProto(value: SshKeyIdleTimeout): SshKeyIdleTimeoutToken {
   switch (value) {
-    case SshKeyIdleTimeout.SSH_KEY_IDLE_TIMEOUT_15M: return '15m'
-    case SshKeyIdleTimeout.SSH_KEY_IDLE_TIMEOUT_1H: return '1h'
-    case SshKeyIdleTimeout.SSH_KEY_IDLE_TIMEOUT_UNTIL_QUIT: return 'until-quit'
-    default: return '4h'
+    case SshKeyIdleTimeout.SSH_KEY_IDLE_TIMEOUT_15M: return SSH_KEY_IDLE_TIMEOUT_15M
+    case SshKeyIdleTimeout.SSH_KEY_IDLE_TIMEOUT_1H: return SSH_KEY_IDLE_TIMEOUT_1H
+    case SshKeyIdleTimeout.SSH_KEY_IDLE_TIMEOUT_UNTIL_QUIT: return SSH_KEY_IDLE_TIMEOUT_UNTIL_QUIT
+    default: return SSH_KEY_IDLE_TIMEOUT_4H
   }
 }
 
 function maxLifetimeToProto(value: SshKeyMaxLifetimeToken): SshKeyMaxLifetime {
   switch (value) {
-    case '4h': return SshKeyMaxLifetime.SSH_KEY_MAX_LIFETIME_4H
-    case '8h': return SshKeyMaxLifetime.SSH_KEY_MAX_LIFETIME_8H
-    case '12h': return SshKeyMaxLifetime.SSH_KEY_MAX_LIFETIME_12H
-    case 'until-quit': return SshKeyMaxLifetime.SSH_KEY_MAX_LIFETIME_UNTIL_QUIT
+    case SSH_KEY_MAX_LIFETIME_4H: return SshKeyMaxLifetime.SSH_KEY_MAX_LIFETIME_4H
+    case SSH_KEY_MAX_LIFETIME_8H: return SshKeyMaxLifetime.SSH_KEY_MAX_LIFETIME_8H
+    case SSH_KEY_MAX_LIFETIME_12H: return SshKeyMaxLifetime.SSH_KEY_MAX_LIFETIME_12H
+    case SSH_KEY_MAX_LIFETIME_UNTIL_QUIT: return SshKeyMaxLifetime.SSH_KEY_MAX_LIFETIME_UNTIL_QUIT
   }
 }
 
 function maxLifetimeFromProto(value: SshKeyMaxLifetime): SshKeyMaxLifetimeToken {
   switch (value) {
-    case SshKeyMaxLifetime.SSH_KEY_MAX_LIFETIME_4H: return '4h'
-    case SshKeyMaxLifetime.SSH_KEY_MAX_LIFETIME_8H: return '8h'
-    case SshKeyMaxLifetime.SSH_KEY_MAX_LIFETIME_UNTIL_QUIT: return 'until-quit'
-    default: return '12h'
+    case SshKeyMaxLifetime.SSH_KEY_MAX_LIFETIME_4H: return SSH_KEY_MAX_LIFETIME_4H
+    case SshKeyMaxLifetime.SSH_KEY_MAX_LIFETIME_8H: return SSH_KEY_MAX_LIFETIME_8H
+    case SshKeyMaxLifetime.SSH_KEY_MAX_LIFETIME_UNTIL_QUIT: return SSH_KEY_MAX_LIFETIME_UNTIL_QUIT
+    default: return SSH_KEY_MAX_LIFETIME_12H
   }
 }
 
 function agentSourceFromProto(value: SshAgentSource): SshAgentSourceToken {
   switch (value) {
-    case SshAgentSource.SSH_CONFIG: return 'ssh_config'
-    case SshAgentSource.LOGIN_SHELL: return 'login_shell'
-    case SshAgentSource.PROCESS_ENV: return 'process_env'
-    case SshAgentSource.OS_DEFAULT: return 'os_default'
-    default: return 'none'
+    case SshAgentSource.SSH_CONFIG: return SSH_AGENT_SOURCE_SSH_CONFIG
+    case SshAgentSource.LOGIN_SHELL: return SSH_AGENT_SOURCE_LOGIN_SHELL
+    case SshAgentSource.PROCESS_ENV: return SSH_AGENT_SOURCE_PROCESS_ENV
+    case SshAgentSource.OS_DEFAULT: return SSH_AGENT_SOURCE_OS_DEFAULT
+    default: return SSH_AGENT_SOURCE_NONE
   }
 }
 
@@ -311,6 +361,50 @@ function closeRelayQueue(queue: RelayQueue | undefined): void {
   queue.waiters.clear()
 }
 
+function pushRelayData(relays: Map<bigint, RelayQueue>, relayId: bigint, data: Uint8Array): void {
+  const queue = relays.get(relayId)
+  if (queue)
+    pushRelayQueue(queue, { data })
+}
+
+function pushRelayClose(
+  relays: Map<bigint, RelayQueue>,
+  relayId: bigint,
+  close: { code: number, reason: string, wasClean: boolean },
+): void {
+  const queue = relays.get(relayId)
+  if (queue) {
+    pushRelayQueue(queue, {
+      close: {
+        code: close.code,
+        reason: close.reason,
+        wasClean: close.wasClean,
+      },
+    })
+  }
+}
+
+function replaceRelay(relays: Map<bigint, RelayQueue>, relayId: bigint): void {
+  for (const [id, existing] of relays.entries()) {
+    if (id !== relayId) {
+      closeRelayQueue(existing)
+      relays.delete(id)
+    }
+  }
+  relays.set(relayId, makeRelayQueue())
+}
+
+function deleteRelay(relays: Map<bigint, RelayQueue>, relayId: bigint): void {
+  closeRelayQueue(relays.get(relayId))
+  relays.delete(relayId)
+}
+
+function clearRelayMap(relays: Map<bigint, RelayQueue>): void {
+  for (const queue of relays.values())
+    closeRelayQueue(queue)
+  relays.clear()
+}
+
 export interface DesktopSidecarFixtureOptions {
   /** Options forwarded to `startSshTestDaemon` (minus workDir/binaryPath/trackDir). */
   ssh?: Omit<SshTestDaemonOptions, 'workDir' | 'binaryPath' | 'trackDir'>
@@ -378,12 +472,8 @@ export async function startDesktopSidecarFixture(
     for (const waiter of pending.values())
       waiter.reject(reason)
     pending.clear()
-    for (const queue of channelRelays.values())
-      closeRelayQueue(queue)
-    channelRelays.clear()
-    for (const queue of userEventsRelays.values())
-      closeRelayQueue(queue)
-    userEventsRelays.clear()
+    clearRelayMap(channelRelays)
+    clearRelayMap(userEventsRelays)
   }
 
   function sendRequest(method: DesktopRequest['method']): Promise<DesktopResponse> {
@@ -453,51 +543,25 @@ export async function startDesktopSidecarFixture(
   function handleSidecarEvent(ev: DesktopEvent): void {
     const relayId = ev.relayId
     switch (ev.payload.case) {
-      case 'channelMessage': {
-        const queue = channelRelays.get(relayId)
-        if (queue)
-          pushRelayQueue(queue, { data: ev.payload.value.data })
+      case 'channelMessage':
+        pushRelayData(channelRelays, relayId, ev.payload.value.data)
         break
-      }
-      case 'channelClose': {
-        const queue = channelRelays.get(relayId)
-        if (queue) {
-          pushRelayQueue(queue, {
-            close: {
-              code: ev.payload.value.code,
-              reason: ev.payload.value.reason,
-              wasClean: ev.payload.value.wasClean,
-            },
-          })
-        }
+      case 'channelClose':
+        pushRelayClose(channelRelays, relayId, ev.payload.value)
         break
-      }
-      case 'userEventsMessage': {
-        const queue = userEventsRelays.get(relayId)
-        if (queue)
-          pushRelayQueue(queue, { data: ev.payload.value.data })
+      case 'userEventsMessage':
+        pushRelayData(userEventsRelays, relayId, ev.payload.value.data)
         break
-      }
-      case 'userEventsClose': {
-        const queue = userEventsRelays.get(relayId)
-        if (queue) {
-          pushRelayQueue(queue, {
-            close: {
-              code: ev.payload.value.code,
-              reason: ev.payload.value.reason,
-              wasClean: ev.payload.value.wasClean,
-            },
-          })
-        }
+      case 'userEventsClose':
+        pushRelayClose(userEventsRelays, relayId, ev.payload.value)
         break
-      }
       case 'sshAuthPrompt':
         dispatchPageEvent(TAURI_EVENT_SSH_AUTH_PROMPT, promptEventFromProto(ev.payload.value))
         break
       case 'sshAuthPromptClosed': {
         const closedPayload: SshAuthPromptClosedPayload = {
           promptId: ev.payload.value.promptId,
-          reason: ev.payload.value.reason,
+          reason: promptCloseReasonFromProto(ev.payload.value.reason),
         }
         dispatchPageEvent(TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED, closedPayload)
         break
@@ -622,20 +686,13 @@ export async function startDesktopSidecarFixture(
       }
       case 'open_channel_relay': {
         const relayId = BigInt(args.relayId)
-        for (const [id, existing] of channelRelays.entries()) {
-          if (id !== relayId) {
-            closeRelayQueue(existing)
-            channelRelays.delete(id)
-          }
-        }
-        channelRelays.set(relayId, makeRelayQueue())
+        replaceRelay(channelRelays, relayId)
         const resp = await sendRequest({
           case: 'openChannelRelay',
           value: create(OpenChannelRelayRequestSchema, { relayId }),
         })
         if (resp.error) {
-          closeRelayQueue(channelRelays.get(relayId))
-          channelRelays.delete(relayId)
+          deleteRelay(channelRelays, relayId)
           throw new Error(resp.error)
         }
         return
@@ -657,8 +714,7 @@ export async function startDesktopSidecarFixture(
       }
       case 'close_channel_relay': {
         const relayId = BigInt(args.relayId)
-        closeRelayQueue(channelRelays.get(relayId))
-        channelRelays.delete(relayId)
+        deleteRelay(channelRelays, relayId)
         const resp = await sendRequest({
           case: 'closeChannelRelay',
           value: create(CloseChannelRelayRequestSchema, { relayId }),
@@ -669,13 +725,7 @@ export async function startDesktopSidecarFixture(
       }
       case 'open_userevents_relay': {
         const relayId = BigInt(args.relayId)
-        for (const [id, existing] of userEventsRelays.entries()) {
-          if (id !== relayId) {
-            closeRelayQueue(existing)
-            userEventsRelays.delete(id)
-          }
-        }
-        userEventsRelays.set(relayId, makeRelayQueue())
+        replaceRelay(userEventsRelays, relayId)
         const resp = await sendRequest({
           case: 'openUserEventsRelay',
           value: create(OpenUserEventsRelayRequestSchema, {
@@ -692,8 +742,7 @@ export async function startDesktopSidecarFixture(
           }),
         })
         if (resp.error) {
-          closeRelayQueue(userEventsRelays.get(relayId))
-          userEventsRelays.delete(relayId)
+          deleteRelay(userEventsRelays, relayId)
           throw new Error(resp.error)
         }
         return
@@ -702,8 +751,7 @@ export async function startDesktopSidecarFixture(
         return readRelay(userEventsRelays, Number(args.relayId), String(args.afterCursor ?? '0'))
       case 'close_userevents_relay': {
         const relayId = BigInt(args.relayId)
-        closeRelayQueue(userEventsRelays.get(relayId))
-        userEventsRelays.delete(relayId)
+        deleteRelay(userEventsRelays, relayId)
         const resp = await sendRequest({
           case: 'closeUserEventsRelay',
           value: create(CloseUserEventsRelayRequestSchema, { relayId }),

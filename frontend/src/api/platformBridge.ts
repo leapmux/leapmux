@@ -8,6 +8,34 @@ import {
   LAUNCH_VISIBILITY_HIDDEN,
   LAUNCH_VISIBILITY_MINIMIZED,
   LAUNCH_VISIBILITY_NORMAL,
+  SSH_AGENT_SOURCE_LOGIN_SHELL,
+  SSH_AGENT_SOURCE_NONE,
+  SSH_AGENT_SOURCE_OS_DEFAULT,
+  SSH_AGENT_SOURCE_PROCESS_ENV,
+  SSH_AGENT_SOURCE_SSH_CONFIG,
+  SSH_AUTH_PROMPT_CLOSE_REASON_CANCELLED,
+  SSH_AUTH_PROMPT_CLOSE_REASON_COMPLETED,
+  SSH_AUTH_PROMPT_CLOSE_REASON_EXPIRED,
+  SSH_AUTH_PROMPT_CLOSE_REASON_SUPERSEDED,
+  SSH_AUTH_PROMPT_KIND_HARDWARE_PIN,
+  SSH_AUTH_PROMPT_KIND_KEY_PASSPHRASE,
+  SSH_AUTH_PROMPT_KIND_KEYBOARD_INTERACTIVE,
+  SSH_AUTH_PROMPT_KIND_SECURITY_KEY_TOUCH,
+  SSH_AUTH_PROMPT_KIND_SERVER_PASSWORD,
+  SSH_CREDENTIAL_PERSISTENCE_ONCE,
+  SSH_CREDENTIAL_PERSISTENCE_OS_KEYRING,
+  SSH_CREDENTIAL_PERSISTENCE_SESSION,
+  SSH_KEY_IDLE_TIMEOUT_1H,
+  SSH_KEY_IDLE_TIMEOUT_4H,
+  SSH_KEY_IDLE_TIMEOUT_15M,
+  SSH_KEY_IDLE_TIMEOUT_UNTIL_QUIT,
+  SSH_KEY_MAX_LIFETIME_4H,
+  SSH_KEY_MAX_LIFETIME_8H,
+  SSH_KEY_MAX_LIFETIME_12H,
+  SSH_KEY_MAX_LIFETIME_UNTIL_QUIT,
+  SSH_SIGN_IN_ACTION_ADOPT_TEST,
+  SSH_SIGN_IN_ACTION_CONNECT,
+  SSH_SIGN_IN_ACTION_TEST,
   TAURI_EVENT_APP_CONFIRM_QUIT,
   TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED,
   TAURI_EVENT_SIDECAR_LOG,
@@ -289,22 +317,68 @@ export interface LocalWorkerStatus {
   resetEpoch: number
 }
 
-export type SshSignInAction = 'connect' | 'test' | 'adopt_test'
+const SSH_SIGN_IN_ACTION_VALUES = [
+  SSH_SIGN_IN_ACTION_CONNECT,
+  SSH_SIGN_IN_ACTION_TEST,
+  SSH_SIGN_IN_ACTION_ADOPT_TEST,
+] as const
 
-export type SshAuthPromptKind
-  = | 'key_passphrase'
-    | 'server_password'
-    | 'keyboard_interactive'
-    | 'security_key_touch'
-    | 'hardware_pin'
+export type SshSignInAction = (typeof SSH_SIGN_IN_ACTION_VALUES)[number]
 
-export type SshCredentialPersistence = 'once' | 'session' | 'os_keyring'
+const SSH_AUTH_PROMPT_KIND_VALUES = [
+  SSH_AUTH_PROMPT_KIND_KEY_PASSPHRASE,
+  SSH_AUTH_PROMPT_KIND_SERVER_PASSWORD,
+  SSH_AUTH_PROMPT_KIND_KEYBOARD_INTERACTIVE,
+  SSH_AUTH_PROMPT_KIND_SECURITY_KEY_TOUCH,
+  SSH_AUTH_PROMPT_KIND_HARDWARE_PIN,
+] as const
 
-export type SshKeyIdleTimeout = '15m' | '1h' | '4h' | 'until-quit'
+export type SshAuthPromptKind = (typeof SSH_AUTH_PROMPT_KIND_VALUES)[number]
 
-export type SshKeyMaxLifetime = '4h' | '8h' | '12h' | 'until-quit'
+const SSH_CREDENTIAL_PERSISTENCE_VALUES = [
+  SSH_CREDENTIAL_PERSISTENCE_ONCE,
+  SSH_CREDENTIAL_PERSISTENCE_SESSION,
+  SSH_CREDENTIAL_PERSISTENCE_OS_KEYRING,
+] as const
 
-export type SshAgentSource = 'none' | 'ssh_config' | 'login_shell' | 'process_env' | 'os_default'
+export type SshCredentialPersistence = (typeof SSH_CREDENTIAL_PERSISTENCE_VALUES)[number]
+
+const SSH_KEY_IDLE_TIMEOUT_VALUES = [
+  SSH_KEY_IDLE_TIMEOUT_15M,
+  SSH_KEY_IDLE_TIMEOUT_1H,
+  SSH_KEY_IDLE_TIMEOUT_4H,
+  SSH_KEY_IDLE_TIMEOUT_UNTIL_QUIT,
+] as const
+
+export type SshKeyIdleTimeout = (typeof SSH_KEY_IDLE_TIMEOUT_VALUES)[number]
+
+const SSH_KEY_MAX_LIFETIME_VALUES = [
+  SSH_KEY_MAX_LIFETIME_4H,
+  SSH_KEY_MAX_LIFETIME_8H,
+  SSH_KEY_MAX_LIFETIME_12H,
+  SSH_KEY_MAX_LIFETIME_UNTIL_QUIT,
+] as const
+
+export type SshKeyMaxLifetime = (typeof SSH_KEY_MAX_LIFETIME_VALUES)[number]
+
+const SSH_AGENT_SOURCE_VALUES = [
+  SSH_AGENT_SOURCE_NONE,
+  SSH_AGENT_SOURCE_SSH_CONFIG,
+  SSH_AGENT_SOURCE_LOGIN_SHELL,
+  SSH_AGENT_SOURCE_PROCESS_ENV,
+  SSH_AGENT_SOURCE_OS_DEFAULT,
+] as const
+
+export type SshAgentSource = (typeof SSH_AGENT_SOURCE_VALUES)[number]
+
+const SSH_AUTH_PROMPT_CLOSE_REASON_VALUES = [
+  SSH_AUTH_PROMPT_CLOSE_REASON_CANCELLED,
+  SSH_AUTH_PROMPT_CLOSE_REASON_EXPIRED,
+  SSH_AUTH_PROMPT_CLOSE_REASON_COMPLETED,
+  SSH_AUTH_PROMPT_CLOSE_REASON_SUPERSEDED,
+] as const
+
+export type SshAuthPromptCloseReason = (typeof SSH_AUTH_PROMPT_CLOSE_REASON_VALUES)[number]
 
 export interface BeginSshSignInRequest {
   gatewayWorkerId: string
@@ -347,7 +421,7 @@ export interface SshAuthPromptEvent {
 
 export interface SshAuthPromptClosedEvent {
   promptId: string
-  reason: string
+  reason: SshAuthPromptCloseReason
 }
 
 export interface SshAuthSettings {
@@ -422,6 +496,24 @@ export type SwitchModeStartResult
     | { kind: 'confirm', promptId: number, busyWork: LocalBusyWork }
     | { kind: 'blocked' }
 
+function asRecord(raw: unknown): Record<string, unknown> | null {
+  return typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+    ? raw as Record<string, unknown>
+    : null
+}
+
+function asString(value: unknown, fallback = ''): string {
+  return typeof value === 'string'
+    ? value
+    : fallback
+}
+
+function asFiniteNumber(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? value
+    : fallback
+}
+
 function normalizePositiveId(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
     ? value
@@ -435,22 +527,18 @@ function normalizeStringArray(value: unknown): string[] {
 }
 
 function normalizeLocalBusyWork(raw: unknown): LocalBusyWork {
-  if (typeof raw !== 'object' || raw === null)
+  const record = asRecord(raw)
+  if (!record)
     return { agents: [], terminals: [] }
-  const record = raw as Record<string, unknown>
   const agents: BusyAgentWork[] = Array.isArray(record.agents)
     ? record.agents.flatMap((entry) => {
-        if (typeof entry !== 'object' || entry === null)
+        const agent = asRecord(entry)
+        if (!agent)
           return []
-        const agent = entry as Record<string, unknown>
         return [
           {
-            tabId: typeof agent.tabId === 'string'
-              ? agent.tabId
-              : '',
-            title: typeof agent.title === 'string'
-              ? agent.title
-              : '',
+            tabId: asString(agent.tabId),
+            title: asString(agent.title),
             activeBackgroundTasks: normalizeStringArray(agent.activeBackgroundTasks),
             activeChildAgents: normalizeStringArray(agent.activeChildAgents),
           },
@@ -459,37 +547,27 @@ function normalizeLocalBusyWork(raw: unknown): LocalBusyWork {
     : []
   const terminals: BusyTerminalWork[] = Array.isArray(record.terminals)
     ? record.terminals.flatMap((entry) => {
-        if (typeof entry !== 'object' || entry === null)
+        const term = asRecord(entry)
+        if (!term)
           return []
-        const term = entry as Record<string, unknown>
         const processes: BusyTerminalProcessWork[] = Array.isArray(term.processes)
           ? term.processes.flatMap((procEntry) => {
-              if (typeof procEntry !== 'object' || procEntry === null)
+              const proc = asRecord(procEntry)
+              if (!proc)
                 return []
-              const proc = procEntry as Record<string, unknown>
               return [
                 {
-                  pid: typeof proc.pid === 'number' && Number.isFinite(proc.pid)
-                    ? proc.pid
-                    : 0,
-                  name: typeof proc.name === 'string'
-                    ? proc.name
-                    : '',
+                  pid: asFiniteNumber(proc.pid),
+                  name: asString(proc.name),
                 },
               ]
             })
           : []
-        const totalCount = typeof term.totalCount === 'number' && Number.isFinite(term.totalCount)
-          ? term.totalCount
-          : processes.length
+        const totalCount = asFiniteNumber(term.totalCount, processes.length)
         return [
           {
-            tabId: typeof term.tabId === 'string'
-              ? term.tabId
-              : '',
-            title: typeof term.title === 'string'
-              ? term.title
-              : '',
+            tabId: asString(term.tabId),
+            title: asString(term.title),
             processes,
             totalCount,
           },
@@ -505,15 +583,15 @@ function normalizeLocalBusyWork(raw: unknown): LocalBusyWork {
  * never renders a broken or "0 tabs" confirmation dialog.
  */
 export function parseQuitConfirmEvent(raw: unknown): QuitConfirmEvent | null {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
+  const record = asRecord(raw)
+  if (!record)
     return null
-  const record = raw as Record<string, unknown>
   const promptId = normalizePositiveId(record.promptId)
   if (promptId === null)
     return null
-  if (typeof record.busyWork !== 'object' || record.busyWork === null || Array.isArray(record.busyWork))
+  const rawBusy = asRecord(record.busyWork)
+  if (!rawBusy)
     return null
-  const rawBusy = record.busyWork as Record<string, unknown>
   if (!Array.isArray(rawBusy.agents) || !Array.isArray(rawBusy.terminals))
     return null
   const busyWork = normalizeLocalBusyWork(rawBusy)
@@ -531,9 +609,9 @@ export function parseQuitConfirmEvent(raw: unknown): QuitConfirmEvent | null {
  * a broken dialog or calls `switch_mode` with an invalid token.
  */
 export function parseSwitchModeStartResult(raw: unknown): SwitchModeStartResult {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
+  const record = asRecord(raw)
+  if (!record)
     return { kind: 'blocked' }
-  const record = raw as Record<string, unknown>
   if (record.kind === 'proceed') {
     const switchId = normalizePositiveId(record.switchId)
     return switchId !== null
@@ -698,9 +776,9 @@ function parseLocalWorkerResetEpoch(epoch: unknown): number {
 }
 
 function parseLocalWorkerStatus(raw: unknown): LocalWorkerStatus | null {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
+  const record = asRecord(raw)
+  if (!record)
     return null
-  const record = raw as Record<string, unknown>
   if (typeof record.enabled !== 'boolean' || !isLocalWorkerState(record.state))
     return null
   if (typeof record.resetEpoch !== 'number' || !Number.isSafeInteger(record.resetEpoch) || record.resetEpoch < 1)
@@ -708,12 +786,8 @@ function parseLocalWorkerStatus(raw: unknown): LocalWorkerStatus | null {
   return {
     enabled: record.enabled,
     state: record.state,
-    workerId: typeof record.workerId === 'string'
-      ? record.workerId
-      : '',
-    errorMessage: typeof record.errorMessage === 'string'
-      ? record.errorMessage
-      : '',
+    workerId: asString(record.workerId),
+    errorMessage: asString(record.errorMessage),
     resetEpoch: record.resetEpoch,
   }
 }
@@ -875,27 +949,17 @@ interface SidecarLogPayload {
 
 const SIDECAR_LOG_LEVELS = new Set<SidecarLogPayload['level']>(['debug', 'info', 'warn', 'error'])
 
-const SSH_AUTH_PROMPT_KINDS = new Set<SshAuthPromptKind>([
-  'key_passphrase',
-  'server_password',
-  'keyboard_interactive',
-  'security_key_touch',
-  'hardware_pin',
-])
+const SSH_SIGN_IN_ACTIONS = new Set<SshSignInAction>(SSH_SIGN_IN_ACTION_VALUES)
+const SSH_AUTH_PROMPT_KINDS = new Set<SshAuthPromptKind>(SSH_AUTH_PROMPT_KIND_VALUES)
+const SSH_CREDENTIAL_PERSISTENCES = new Set<SshCredentialPersistence>(SSH_CREDENTIAL_PERSISTENCE_VALUES)
+const SSH_KEY_IDLE_TIMEOUTS = new Set<SshKeyIdleTimeout>(SSH_KEY_IDLE_TIMEOUT_VALUES)
+const SSH_KEY_MAX_LIFETIMES = new Set<SshKeyMaxLifetime>(SSH_KEY_MAX_LIFETIME_VALUES)
+const SSH_AGENT_SOURCES = new Set<SshAgentSource>(SSH_AGENT_SOURCE_VALUES)
+const SSH_AUTH_PROMPT_CLOSE_REASONS = new Set<SshAuthPromptCloseReason>(SSH_AUTH_PROMPT_CLOSE_REASON_VALUES)
 
-const SSH_CREDENTIAL_PERSISTENCES = new Set<SshCredentialPersistence>([
-  'once',
-  'session',
-  'os_keyring',
-])
-
-const SSH_AGENT_SOURCES = new Set<SshAgentSource>([
-  'none',
-  'ssh_config',
-  'login_shell',
-  'process_env',
-  'os_default',
-])
+function isSshSignInAction(value: unknown): value is SshSignInAction {
+  return typeof value === 'string' && SSH_SIGN_IN_ACTIONS.has(value as SshSignInAction)
+}
 
 function isSshAuthPromptKind(value: unknown): value is SshAuthPromptKind {
   return typeof value === 'string' && SSH_AUTH_PROMPT_KINDS.has(value as SshAuthPromptKind)
@@ -905,98 +969,125 @@ function isSshCredentialPersistence(value: unknown): value is SshCredentialPersi
   return typeof value === 'string' && SSH_CREDENTIAL_PERSISTENCES.has(value as SshCredentialPersistence)
 }
 
+function isSshKeyIdleTimeout(value: unknown): value is SshKeyIdleTimeout {
+  return typeof value === 'string' && SSH_KEY_IDLE_TIMEOUTS.has(value as SshKeyIdleTimeout)
+}
+
+function isSshKeyMaxLifetime(value: unknown): value is SshKeyMaxLifetime {
+  return typeof value === 'string' && SSH_KEY_MAX_LIFETIMES.has(value as SshKeyMaxLifetime)
+}
+
 function isSshAgentSource(value: unknown): value is SshAgentSource {
   return typeof value === 'string' && SSH_AGENT_SOURCES.has(value as SshAgentSource)
 }
 
+function isSshAuthPromptCloseReason(value: unknown): value is SshAuthPromptCloseReason {
+  return typeof value === 'string' && SSH_AUTH_PROMPT_CLOSE_REASONS.has(value as SshAuthPromptCloseReason)
+}
+
 function parseSshAuthPromptEvent(raw: unknown): SshAuthPromptEvent | null {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
+  const record = asRecord(raw)
+  if (!record)
     return null
-  const record = raw as Record<string, unknown>
-  if (typeof record.promptId !== 'string' || !record.promptId || !isSshAuthPromptKind(record.kind))
+  const promptId = asString(record.promptId)
+  if (!promptId || !isSshAuthPromptKind(record.kind))
     return null
   return {
-    promptId: record.promptId,
-    grantId: typeof record.grantId === 'string'
-      ? record.grantId
-      : '',
-    hostLabel: typeof record.hostLabel === 'string'
-      ? record.hostLabel
-      : '',
-    hopLabel: typeof record.hopLabel === 'string'
-      ? record.hopLabel
-      : '',
+    promptId,
+    grantId: asString(record.grantId),
+    hostLabel: asString(record.hostLabel),
+    hopLabel: asString(record.hopLabel),
     kind: record.kind,
-    promptText: typeof record.promptText === 'string'
-      ? record.promptText
-      : '',
-    remoteNotice: typeof record.remoteNotice === 'string'
-      ? record.remoteNotice
-      : '',
-    keyPath: typeof record.keyPath === 'string'
-      ? record.keyPath
-      : '',
-    keyFingerprint: typeof record.keyFingerprint === 'string'
-      ? record.keyFingerprint
-      : '',
+    promptText: asString(record.promptText),
+    remoteNotice: asString(record.remoteNotice),
+    keyPath: asString(record.keyPath),
+    keyFingerprint: asString(record.keyFingerprint),
     defaultPersistence: isSshCredentialPersistence(record.defaultPersistence)
       ? record.defaultPersistence
-      : 'once',
+      : SSH_CREDENTIAL_PERSISTENCE_ONCE,
     allowSessionPersistence: record.allowSessionPersistence === true,
     allowKeyringPersistence: record.allowKeyringPersistence === true,
-    keyringLabel: typeof record.keyringLabel === 'string'
-      ? record.keyringLabel
-      : '',
-    inlineError: typeof record.inlineError === 'string'
-      ? record.inlineError
-      : '',
+    keyringLabel: asString(record.keyringLabel),
+    inlineError: asString(record.inlineError),
   }
 }
 
 function parseSshAuthPromptClosedEvent(raw: unknown): SshAuthPromptClosedEvent | null {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
+  const record = asRecord(raw)
+  if (!record)
     return null
-  const record = raw as Record<string, unknown>
-  if (typeof record.promptId !== 'string' || !record.promptId)
+  const promptId = asString(record.promptId)
+  if (!promptId || !isSshAuthPromptCloseReason(record.reason))
     return null
   return {
-    promptId: record.promptId,
-    reason: typeof record.reason === 'string'
-      ? record.reason
-      : '',
+    promptId,
+    reason: record.reason,
+  }
+}
+
+function parseSshAuthSettings(raw: unknown): SshAuthSettings | null {
+  const record = asRecord(raw)
+  if (!record)
+    return null
+  return {
+    interactiveAuthEnabled: record.interactiveAuthEnabled !== false,
+    idleTimeout: isSshKeyIdleTimeout(record.idleTimeout)
+      ? record.idleTimeout
+      : SSH_KEY_IDLE_TIMEOUT_4H,
+    maxLifetime: isSshKeyMaxLifetime(record.maxLifetime)
+      ? record.maxLifetime
+      : SSH_KEY_MAX_LIFETIME_12H,
+    lockOnSleepOrScreenLock: record.lockOnSleepOrScreenLock === true,
   }
 }
 
 function parseSshAuthDiagnostics(raw: unknown): SshAuthDiagnostics | null {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
+  const record = asRecord(raw)
+  if (!record)
     return null
-  const record = raw as Record<string, unknown>
   return {
     sshAvailable: record.sshAvailable === true,
-    sshVersion: typeof record.sshVersion === 'string'
-      ? record.sshVersion
-      : '',
+    sshVersion: asString(record.sshVersion),
     interactiveSupported: record.interactiveSupported === true,
     agentSource: isSshAgentSource(record.agentSource)
       ? record.agentSource
-      : 'none',
-    agentDetail: typeof record.agentDetail === 'string'
-      ? record.agentDetail
-      : '',
+      : SSH_AGENT_SOURCE_NONE,
+    agentDetail: asString(record.agentDetail),
     keyringAvailable: record.keyringAvailable === true,
-    keyringLabel: typeof record.keyringLabel === 'string'
-      ? record.keyringLabel
-      : '',
-    keyringUnavailableReason: typeof record.keyringUnavailableReason === 'string'
-      ? record.keyringUnavailableReason
-      : '',
-    unlockedKeyCount: typeof record.unlockedKeyCount === 'number' && Number.isFinite(record.unlockedKeyCount)
-      ? record.unlockedKeyCount
-      : 0,
-    sessionPasswordCount: typeof record.sessionPasswordCount === 'number' && Number.isFinite(record.sessionPasswordCount)
-      ? record.sessionPasswordCount
-      : 0,
+    keyringLabel: asString(record.keyringLabel),
+    keyringUnavailableReason: asString(record.keyringUnavailableReason),
+    unlockedKeyCount: asFiniteNumber(record.unlockedKeyCount),
+    sessionPasswordCount: asFiniteNumber(record.sessionPasswordCount),
   }
+}
+
+function parseSshAuthSettingsState(raw: unknown): SshAuthSettingsState {
+  const record = asRecord(raw)
+  const settings = parseSshAuthSettings(record?.settings)
+  const diagnostics = parseSshAuthDiagnostics(record?.diagnostics)
+  if (!settings || !diagnostics)
+    throw new Error('Could not read desktop SSH authentication settings.')
+  return { settings, diagnostics }
+}
+
+function requireSshAuthDiagnostics(raw: unknown): SshAuthDiagnostics {
+  const diagnostics = parseSshAuthDiagnostics(raw)
+  if (!diagnostics)
+    throw new Error('Could not read desktop SSH authentication diagnostics.')
+  return diagnostics
+}
+
+function subscribeParsedEvent<T>(
+  onEvent: typeof platformBridge.onEvent,
+  event: string,
+  parse: (raw: unknown) => T | null,
+  callback: (parsed: T) => void,
+): Promise<() => void> {
+  return onEvent(event, (raw) => {
+    const parsed = parse(raw)
+    if (parsed !== null)
+      callback(parsed)
+  })
 }
 
 function installSidecarLogListener(): void {
@@ -2199,11 +2290,7 @@ export const platformBridge = {
     }
   },
   onQuitConfirmation(callback: (event: QuitConfirmEvent) => void): Promise<() => void> {
-    return this.onEvent(TAURI_EVENT_APP_CONFIRM_QUIT, (raw) => {
-      const parsed = parseQuitConfirmEvent(raw)
-      if (parsed)
-        callback(parsed)
-    })
+    return subscribeParsedEvent(this.onEvent.bind(this), TAURI_EVENT_APP_CONFIRM_QUIT, parseQuitConfirmEvent, callback)
   },
   setWorkerTrustScope,
   onDesktopResetStatusChange,
@@ -2285,6 +2372,8 @@ export const platformBridge = {
     await tauriInvoke('open_in_external_app', { appId, path })
   },
   async beginSshSignIn(request: BeginSshSignInRequest): Promise<BeginSshSignInResult> {
+    if (!isSshSignInAction(request.action))
+      throw new Error(`Invalid SSH sign-in action: ${String(request.action)}`)
     return tauriInvoke<BeginSshSignInResult>('begin_ssh_sign_in', { request })
   },
   async cancelSshSignIn(grantId: string, closeParkedTest = false): Promise<void> {
@@ -2294,40 +2383,28 @@ export const platformBridge = {
     await tauriInvoke('respond_ssh_auth_prompt', { request })
   },
   async getSshAuthSettings(refreshDiagnostics = false): Promise<SshAuthSettingsState> {
-    return tauriInvoke<SshAuthSettingsState>('get_ssh_auth_settings', { refreshDiagnostics })
+    return parseSshAuthSettingsState(await tauriInvoke<unknown>('get_ssh_auth_settings', { refreshDiagnostics }))
   },
   async updateSshAuthSettings(settings: SshAuthSettings): Promise<SshAuthSettingsState> {
-    return tauriInvoke<SshAuthSettingsState>('update_ssh_auth_settings', { settings })
+    return parseSshAuthSettingsState(await tauriInvoke<unknown>('update_ssh_auth_settings', { settings }))
   },
   async lockSshCredentials(): Promise<SshAuthDiagnostics> {
-    return tauriInvoke<SshAuthDiagnostics>('lock_ssh_credentials')
+    return requireSshAuthDiagnostics(await tauriInvoke<unknown>('lock_ssh_credentials'))
   },
   async forgetSshHostCredentials(hostId: string): Promise<SshAuthDiagnostics> {
-    return tauriInvoke<SshAuthDiagnostics>('forget_ssh_host_credentials', { hostId })
+    return requireSshAuthDiagnostics(await tauriInvoke<unknown>('forget_ssh_host_credentials', { hostId }))
   },
   async openSshConfig(): Promise<void> {
     await tauriInvoke('open_ssh_config')
   },
   onSshAuthPrompt(callback: (event: SshAuthPromptEvent) => void): Promise<() => void> {
-    return this.onEvent(TAURI_EVENT_SSH_AUTH_PROMPT, (raw) => {
-      const parsed = parseSshAuthPromptEvent(raw)
-      if (parsed)
-        callback(parsed)
-    })
+    return subscribeParsedEvent(this.onEvent.bind(this), TAURI_EVENT_SSH_AUTH_PROMPT, parseSshAuthPromptEvent, callback)
   },
   onSshAuthPromptClosed(callback: (event: SshAuthPromptClosedEvent) => void): Promise<() => void> {
-    return this.onEvent(TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED, (raw) => {
-      const parsed = parseSshAuthPromptClosedEvent(raw)
-      if (parsed)
-        callback(parsed)
-    })
+    return subscribeParsedEvent(this.onEvent.bind(this), TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED, parseSshAuthPromptClosedEvent, callback)
   },
   onSshAuthStateChanged(callback: (diagnostics: SshAuthDiagnostics) => void): Promise<() => void> {
-    return this.onEvent(TAURI_EVENT_SSH_AUTH_STATE_CHANGED, (raw) => {
-      const parsed = parseSshAuthDiagnostics(raw)
-      if (parsed)
-        callback(parsed)
-    })
+    return subscribeParsedEvent(this.onEvent.bind(this), TAURI_EVENT_SSH_AUTH_STATE_CHANGED, parseSshAuthDiagnostics, callback)
   },
   async onEvent(event: string, callback: (...args: unknown[]) => void): Promise<() => void> {
     if (!isTauriApp())

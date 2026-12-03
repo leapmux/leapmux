@@ -64,10 +64,11 @@ type VaultOptions struct {
 	// Settings specifies the initial retention policy. When nil, DefaultSettings()
 	// is used; when non-nil, its exact InteractiveAuthEnabled flag is preserved
 	// while unspecified timeout presets resolve to their defaults.
-	Settings      *Settings
-	Clock         VaultClock
-	SweepClock    quartz.Clock
-	OnStateChange func(unlockedKeys, unlockedPasswords int)
+	Settings        *Settings
+	Clock           VaultClock
+	SweepClock      quartz.Clock
+	OnStateChange   func(unlockedKeys, unlockedPasswords int)
+	OnSleepSkewLock func()
 }
 
 // UnlockedKey holds an in-memory decrypted SSH private key along with an
@@ -102,11 +103,13 @@ type vaultPasswordEntry struct {
 // server passwords in memory, enforcing connection-aware idle eviction,
 // wall-clock maximum lifetime, and optional lock-on-sleep/screen-lock wiping.
 type CredentialVault struct {
-	mu            sync.Mutex
-	clock         VaultClock
-	sweepClock    quartz.Clock
-	settings      Settings
-	onStateChange func(unlockedKeys, unlockedPasswords int)
+	mu              sync.Mutex
+	notifyMu        sync.Mutex
+	clock           VaultClock
+	sweepClock      quartz.Clock
+	settings        Settings
+	onStateChange   func(unlockedKeys, unlockedPasswords int)
+	onSleepSkewLock func()
 
 	lastWall time.Time
 	lastMono time.Duration
@@ -130,14 +133,42 @@ func NewCredentialVault(opts VaultOptions) *CredentialVault {
 		settings = NormalizeSettings(*opts.Settings)
 	}
 	return &CredentialVault{
-		clock:         clk,
-		sweepClock:    sweepClk,
-		settings:      settings,
-		onStateChange: opts.OnStateChange,
-		lastWall:      clk.WallNow().Round(0),
-		lastMono:      clk.MonoNow(),
-		keys:          make(map[string]*vaultKeyEntry),
-		passwords:     make(map[string]*vaultPasswordEntry),
+		clock:           clk,
+		sweepClock:      sweepClk,
+		settings:        settings,
+		onStateChange:   opts.OnStateChange,
+		onSleepSkewLock: opts.OnSleepSkewLock,
+		lastWall:        clk.WallNow().Round(0),
+		lastMono:        clk.MonoNow(),
+		keys:            make(map[string]*vaultKeyEntry),
+		passwords:       make(map[string]*vaultPasswordEntry),
+	}
+}
+
+// notifyStateChange serializes onStateChange callbacks under notifyMu (outside
+// v.mu) and reads fresh counts right before invoking the callback so concurrent
+// mutations never overwrite newer UI counts with stale values.
+func (v *CredentialVault) notifyStateChange() {
+	cb := v.onStateChange
+	if cb == nil {
+		return
+	}
+	v.notifyMu.Lock()
+	defer v.notifyMu.Unlock()
+
+	v.mu.Lock()
+	keys, pwds := len(v.keys), len(v.passwords)
+	v.mu.Unlock()
+
+	cb(keys, pwds)
+}
+
+func (v *CredentialVault) finishMutation(changed, sleepLock bool) {
+	if sleepLock && v.onSleepSkewLock != nil {
+		v.onSleepSkewLock()
+	}
+	if changed {
+		v.notifyStateChange()
 	}
 }
 
@@ -154,13 +185,10 @@ func (v *CredentialVault) Settings() Settings {
 func (v *CredentialVault) UpdateSettings(s Settings) {
 	v.mu.Lock()
 	v.settings = NormalizeSettings(s)
-	changed, keys, pwds := v.evictExpiredLocked()
-	cb := v.onStateChange
+	changed, sleepSkewed, _, _ := v.evictExpiredLocked()
 	v.mu.Unlock()
 
-	if changed && cb != nil {
-		cb(keys, pwds)
-	}
+	v.finishMutation(changed, sleepSkewed)
 }
 
 // StoreKey parses rawKey (as returned by ssh.ParseRawPrivateKeyWithPassphrase)
@@ -209,7 +237,7 @@ func (v *CredentialVault) StoreKey(keyID, keyPath string, rawKey any) (*Unlocked
 	v.mu.Lock()
 	// Check sleep skew and evict expired entries before storing the fresh key
 	// so a just-unlocked key is never immediately evicted by prior sleep skew.
-	v.evictExpiredLocked()
+	_, sleepSkewed, _, _ := v.evictExpiredLocked()
 	nowWall := v.clock.WallNow().Round(0)
 	var prevActive int
 	if existing, ok := v.keys[keyID]; ok {
@@ -226,13 +254,9 @@ func (v *CredentialVault) StoreKey(keyID, keyPath string, rawKey any) (*Unlocked
 		entry.idleSinceWall = nowWall
 	}
 	v.keys[keyID] = entry
-	keyCount, pwdCount := len(v.keys), len(v.passwords)
-	cb := v.onStateChange
 	v.mu.Unlock()
 
-	if cb != nil {
-		cb(keyCount, pwdCount)
-	}
+	v.finishMutation(true, sleepSkewed)
 	copyVal := unlocked
 	return &copyVal, nil
 }
@@ -241,7 +265,7 @@ func (v *CredentialVault) StoreKey(keyID, keyPath string, rawKey any) (*Unlocked
 // Sleep skew and expiration are evaluated synchronously before returning.
 func (v *CredentialVault) GetKey(keyID string) (*UnlockedKey, bool) {
 	v.mu.Lock()
-	changed, keyCount, pwdCount := v.evictExpiredLocked()
+	changed, sleepSkewed, _, _ := v.evictExpiredLocked()
 	entry, ok := v.keys[keyID]
 	var out *UnlockedKey
 	if ok {
@@ -251,31 +275,42 @@ func (v *CredentialVault) GetKey(keyID string) (*UnlockedKey, bool) {
 		copyVal := entry.key
 		out = &copyVal
 	}
-	cb := v.onStateChange
 	v.mu.Unlock()
 
-	if changed && cb != nil {
-		cb(keyCount, pwdCount)
-	}
+	v.finishMutation(changed, sleepSkewed)
 	return out, ok
 }
 
-// ListKeys returns all currently valid unlocked keys after running synchronous
-// sleep-skew and expiration checks.
-func (v *CredentialVault) ListKeys() []UnlockedKey {
-	v.mu.Lock()
-	changed, keyCount, pwdCount := v.evictExpiredLocked()
-	out := make([]UnlockedKey, 0, len(v.keys))
-	for _, entry := range v.keys {
-		out = append(out, entry.key)
+// GetKeyByPath returns the most recently unlocked valid key matching
+// canonicalPath, enabling vault reuse for .pub-less encrypted legacy PEM keys
+// whose public key fingerprint is unknown prior to decryption.
+func (v *CredentialVault) GetKeyByPath(canonicalPath string) (*UnlockedKey, bool) {
+	if canonicalPath == "" {
+		return nil, false
 	}
-	cb := v.onStateChange
+	v.mu.Lock()
+	changed, sleepSkewed, _, _ := v.evictExpiredLocked()
+	var matched *vaultKeyEntry
+	for _, entry := range v.keys {
+		if entry.key.KeyPath != canonicalPath {
+			continue
+		}
+		if matched == nil || entry.unlockedAtWall.After(matched.unlockedAtWall) {
+			matched = entry
+		}
+	}
+	var out *UnlockedKey
+	if matched != nil {
+		if matched.activeBridges == 0 {
+			matched.idleSinceWall = v.clock.WallNow().Round(0)
+		}
+		copyVal := matched.key
+		out = &copyVal
+	}
 	v.mu.Unlock()
 
-	if changed && cb != nil {
-		cb(keyCount, pwdCount)
-	}
-	return out
+	v.finishMutation(changed, sleepSkewed)
+	return out, out != nil
 }
 
 // AcquireBridgeUse increments the active bridge/parked-session reference count
@@ -285,19 +320,16 @@ func (v *CredentialVault) AcquireBridgeUse(keyIDs ...string) {
 		return
 	}
 	v.mu.Lock()
-	changed, keyCount, pwdCount := v.evictExpiredLocked()
+	changed, sleepSkewed, _, _ := v.evictExpiredLocked()
 	for _, id := range keyIDs {
 		if entry, ok := v.keys[id]; ok {
 			entry.activeBridges++
 			entry.idleSinceWall = time.Time{}
 		}
 	}
-	cb := v.onStateChange
 	v.mu.Unlock()
 
-	if changed && cb != nil {
-		cb(keyCount, pwdCount)
-	}
+	v.finishMutation(changed, sleepSkewed)
 }
 
 // ReleaseBridgeUse decrements the active bridge/parked-session reference count
@@ -308,7 +340,7 @@ func (v *CredentialVault) ReleaseBridgeUse(keyIDs ...string) {
 		return
 	}
 	v.mu.Lock()
-	changed, keyCount, pwdCount := v.evictExpiredLocked()
+	changed, sleepSkewed, _, _ := v.evictExpiredLocked()
 	nowWall := v.clock.WallNow().Round(0)
 	for _, id := range keyIDs {
 		entry, ok := v.keys[id]
@@ -322,12 +354,9 @@ func (v *CredentialVault) ReleaseBridgeUse(keyIDs ...string) {
 			entry.idleSinceWall = nowWall
 		}
 	}
-	cb := v.onStateChange
 	v.mu.Unlock()
 
-	if changed && cb != nil {
-		cb(keyCount, pwdCount)
-	}
+	v.finishMutation(changed, sleepSkewed)
 }
 
 // StorePassword stores an opt-in session server password or PAM response in
@@ -341,7 +370,7 @@ func (v *CredentialVault) StorePassword(origin PasswordOrigin, secret []byte) (s
 	copy(secretCopy, secret)
 
 	v.mu.Lock()
-	v.evictExpiredLocked()
+	_, sleepSkewed, _, _ := v.evictExpiredLocked()
 	nowWall := v.clock.WallNow().Round(0)
 	if prev, ok := v.passwords[account]; ok {
 		clear(prev.secret)
@@ -353,13 +382,9 @@ func (v *CredentialVault) StorePassword(origin PasswordOrigin, secret []byte) (s
 		unlockedAtWall: nowWall,
 		lastUsedWall:   nowWall,
 	}
-	keyCount, pwdCount := len(v.keys), len(v.passwords)
-	cb := v.onStateChange
 	v.mu.Unlock()
 
-	if cb != nil {
-		cb(keyCount, pwdCount)
-	}
+	v.finishMutation(true, sleepSkewed)
 	return account, nil
 }
 
@@ -371,7 +396,7 @@ func (v *CredentialVault) LookupPassword(query PasswordLookup, trustedFingerprin
 		return nil, "", false
 	}
 	v.mu.Lock()
-	changed, keyCount, pwdCount := v.evictExpiredLocked()
+	changed, sleepSkewed, _, _ := v.evictExpiredLocked()
 	var (
 		matchedSecret  []byte
 		matchedAccount string
@@ -395,12 +420,9 @@ func (v *CredentialVault) LookupPassword(query PasswordLookup, trustedFingerprin
 		found = true
 		break
 	}
-	cb := v.onStateChange
 	v.mu.Unlock()
 
-	if changed && cb != nil {
-		cb(keyCount, pwdCount)
-	}
+	v.finishMutation(changed, sleepSkewed)
 	return matchedSecret, matchedAccount, found
 }
 
@@ -415,13 +437,9 @@ func (v *CredentialVault) EvictPassword(account string) bool {
 		clear(entry.secret)
 		delete(v.passwords, account)
 	}
-	keyCount, pwdCount := len(v.keys), len(v.passwords)
-	cb := v.onStateChange
 	v.mu.Unlock()
 
-	if ok && cb != nil {
-		cb(keyCount, pwdCount)
-	}
+	v.finishMutation(ok, false)
 	return ok
 }
 
@@ -440,13 +458,9 @@ func (v *CredentialVault) EvictHostPasswords(hostRowID string) int {
 			removed++
 		}
 	}
-	keyCount, pwdCount := len(v.keys), len(v.passwords)
-	cb := v.onStateChange
 	v.mu.Unlock()
 
-	if removed > 0 && cb != nil {
-		cb(keyCount, pwdCount)
-	}
+	v.finishMutation(removed > 0, false)
 	return removed
 }
 
@@ -455,21 +469,18 @@ func (v *CredentialVault) EvictHostPasswords(hostRowID string) int {
 // baselines and only evicts credentials that exceeded wall-clock limits.
 func (v *CredentialVault) NotifySleepOrScreenLock() bool {
 	v.mu.Lock()
-	var changed bool
+	var changed, lockedByPolicy, sleepSkewed bool
 	if v.settings.LockOnSleepOrScreenLock {
 		changed = v.wipeAllLocked()
 		v.lastWall = v.clock.WallNow().Round(0)
 		v.lastMono = v.clock.MonoNow()
+		lockedByPolicy = true
 	} else {
-		changed, _, _ = v.evictExpiredLocked()
+		changed, sleepSkewed, _, _ = v.evictExpiredLocked()
 	}
-	keyCount, pwdCount := len(v.keys), len(v.passwords)
-	cb := v.onStateChange
 	v.mu.Unlock()
 
-	if changed && cb != nil {
-		cb(keyCount, pwdCount)
-	}
+	v.finishMutation(changed, lockedByPolicy || sleepSkewed)
 	return changed
 }
 
@@ -480,25 +491,19 @@ func (v *CredentialVault) LockAll() {
 	changed := v.wipeAllLocked()
 	v.lastWall = v.clock.WallNow().Round(0)
 	v.lastMono = v.clock.MonoNow()
-	cb := v.onStateChange
 	v.mu.Unlock()
 
-	if changed && cb != nil {
-		cb(0, 0)
-	}
+	v.finishMutation(changed, false)
 }
 
 // Sweep runs sleep-skew and expiration eviction and notifies listeners if any
 // entries were removed.
 func (v *CredentialVault) Sweep() (unlockedKeys, unlockedPasswords int) {
 	v.mu.Lock()
-	changed, keys, pwds := v.evictExpiredLocked()
-	cb := v.onStateChange
+	changed, sleepSkewed, keys, pwds := v.evictExpiredLocked()
 	v.mu.Unlock()
 
-	if changed && cb != nil {
-		cb(keys, pwds)
-	}
+	v.finishMutation(changed, sleepSkewed)
 	return keys, pwds
 }
 
@@ -547,7 +552,7 @@ func (v *CredentialVault) Counts() (unlockedKeys, unlockedPasswords int) {
 
 // evictExpiredLocked checks sleep skew, wall-clock maximum lifetime, and
 // connection-aware idle timeout. Caller must hold v.mu.
-func (v *CredentialVault) evictExpiredLocked() (changed bool, keys, pwds int) {
+func (v *CredentialVault) evictExpiredLocked() (changed, sleepSkewed bool, keys, pwds int) {
 	wallNow := v.clock.WallNow().Round(0)
 	monoNow := v.clock.MonoNow()
 
@@ -562,7 +567,7 @@ func (v *CredentialVault) evictExpiredLocked() (changed bool, keys, pwds int) {
 
 	if v.settings.LockOnSleepOrScreenLock && wallDelta-monoDelta >= SleepSkewThreshold {
 		changed = v.wipeAllLocked()
-		return changed, len(v.keys), len(v.passwords)
+		return changed, true, len(v.keys), len(v.passwords)
 	}
 
 	maxDur, hasMax := MaxLifetimeDuration(v.settings.MaxLifetime)
@@ -588,7 +593,7 @@ func (v *CredentialVault) evictExpiredLocked() (changed bool, keys, pwds int) {
 		}
 	}
 
-	return changed, len(v.keys), len(v.passwords)
+	return changed, false, len(v.keys), len(v.passwords)
 }
 
 func (v *CredentialVault) wipeAllLocked() bool {

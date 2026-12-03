@@ -276,7 +276,28 @@ func TestConnectionFieldsChanged(t *testing.T) {
 			next := base()
 			tc.mutate(next)
 			assert.True(t, ConnectionFieldsChanged(base(), next))
+			assert.NotEqual(t, ParkedTestConfigHash(base()), ParkedTestConfigHash(next))
 		})
+	}
+
+	assert.Equal(t, ParkedTestConfigHash(base()), ParkedTestConfigHash(metaOnly))
+	assert.Equal(t, ParkedTestConfigHash(nil), ParkedTestConfigHash(&leapmuxv1.SshHostConfig{}))
+	assert.False(t, ConnectionFieldsChanged(nil, &leapmuxv1.SshHostConfig{}))
+
+	// Guard against adding a field to SshHostConfig without updating the
+	// mutation matrix or supporting a non-scalar field in ParkedTestConfigHash.
+	covered := make(map[string]bool, len(mutations)+2)
+	covered["display_name"] = true
+	covered["auto_connect"] = true
+	for _, tc := range mutations {
+		covered[tc.name] = true
+	}
+	fds := (&leapmuxv1.SshHostConfig{}).ProtoReflect().Descriptor().Fields()
+	for i := range fds.Len() {
+		fd := fds.Get(i)
+		assert.False(t, fd.IsMap(), "ParkedTestConfigHash requires map handling for %s", fd.Name())
+		assert.NotEqual(t, "message", fd.Kind().String(), "ParkedTestConfigHash requires message handling for %s", fd.Name())
+		assert.True(t, covered[string(fd.Name())], "SshHostConfig field %q missing from TestConnectionFieldsChanged", fd.Name())
 	}
 }
 

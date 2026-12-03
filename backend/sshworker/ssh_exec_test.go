@@ -785,34 +785,65 @@ func TestResolveSSHBinaryPrefersWindowsSystem32OpenSSH(t *testing.T) {
 		return info
 	}(t)
 
-	got := resolveSSHBinaryWith(
-		"windows",
-		func(k string) string {
-			if k == "SystemRoot" {
-				return `C:\Windows`
-			}
-			return ""
-		},
-		func(p string) (os.FileInfo, error) {
-			if p == `C:\Windows\System32\OpenSSH\ssh.exe` {
-				return fakeFileInfo, nil
-			}
-			return nil, os.ErrNotExist
-		},
-		func(string) (string, error) {
-			return `C:\Program Files\Git\usr\bin\ssh.exe`, nil
-		},
-	)
-	assert.Equal(t, `C:\Windows\System32\OpenSSH\ssh.exe`, got)
+	sysRootEnv := func(k string) string {
+		if k == "SystemRoot" {
+			return `C:\Windows`
+		}
+		return ""
+	}
+	sys32Stat := func(p string) (os.FileInfo, error) {
+		if p == `C:\Windows\System32\OpenSSH\ssh.exe` {
+			return fakeFileInfo, nil
+		}
+		return nil, os.ErrNotExist
+	}
+	missingStat := func(string) (os.FileInfo, error) { return nil, os.ErrNotExist }
 
-	// Falls back to PATH when System32 OpenSSH is absent.
-	fallback := resolveSSHBinaryWith(
-		"windows",
-		func(string) string { return `C:\Windows` },
-		func(string) (os.FileInfo, error) { return nil, os.ErrNotExist },
-		func(string) (string, error) { return `C:\Program Files\Git\usr\bin\ssh.exe`, nil },
-	)
-	assert.Equal(t, `C:\Program Files\Git\usr\bin\ssh.exe`, fallback)
+	t.Run("honors native Win32 OpenSSH on PATH over legacy System32", func(t *testing.T) {
+		got := resolveSSHBinaryWith(
+			"windows",
+			sysRootEnv,
+			sys32Stat,
+			func(string) (string, error) { return `C:\Program Files\OpenSSH\ssh.exe`, nil },
+		)
+		assert.Equal(t, `C:\Program Files\OpenSSH\ssh.exe`, got)
+	})
+
+	t.Run("prefers System32 over Git for Windows, MSYS2, and Cygwin ssh.exe on PATH", func(t *testing.T) {
+		for _, unixEmuPath := range []string{
+			`C:\Program Files\Git\usr\bin\ssh.exe`,
+			`C:\msys64\usr\bin\ssh.exe`,
+			`C:\cygwin64\bin\ssh.exe`,
+		} {
+			got := resolveSSHBinaryWith(
+				"windows",
+				sysRootEnv,
+				sys32Stat,
+				func(string) (string, error) { return unixEmuPath, nil },
+			)
+			assert.Equal(t, `C:\Windows\System32\OpenSSH\ssh.exe`, got, unixEmuPath)
+		}
+	})
+
+	t.Run("falls back to Git for Windows on PATH when System32 OpenSSH is absent", func(t *testing.T) {
+		fallback := resolveSSHBinaryWith(
+			"windows",
+			sysRootEnv,
+			missingStat,
+			func(string) (string, error) { return `C:\Program Files\Git\usr\bin\ssh.exe`, nil },
+		)
+		assert.Equal(t, `C:\Program Files\Git\usr\bin\ssh.exe`, fallback)
+	})
+
+	t.Run("uses System32 when ssh is not on PATH", func(t *testing.T) {
+		got := resolveSSHBinaryWith(
+			"windows",
+			sysRootEnv,
+			sys32Stat,
+			func(string) (string, error) { return "", exec.ErrNotFound },
+		)
+		assert.Equal(t, `C:\Windows\System32\OpenSSH\ssh.exe`, got)
+	})
 }
 
 func TestParseOpenSSHVersion(t *testing.T) {

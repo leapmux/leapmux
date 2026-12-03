@@ -4,6 +4,7 @@ package oskeyring
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"unsafe"
@@ -14,7 +15,6 @@ import (
 const (
 	windowsCredTypeGeneric         = 1
 	windowsCredPersistLocalMachine = 2
-	windowsCredBlobMaxSizeBytes    = 4096
 )
 
 type windowsCredential struct {
@@ -72,11 +72,14 @@ func platformGet(ctx context.Context, key Key) ([]byte, bool, error) {
 		_, _, _ = credFree.Call(uintptr(unsafe.Pointer(cred)))
 	}()
 
-	if cred.BlobSize == 0 || cred.Blob == nil {
-		return nil, false, nil
+	if cred.BlobSize == 0 {
+		return []byte{}, true, nil
 	}
-	if cred.BlobSize > windowsCredBlobMaxSizeBytes {
-		return nil, false, fmt.Errorf("Windows credential blob exceeds %d bytes", windowsCredBlobMaxSizeBytes)
+	if cred.Blob == nil {
+		return nil, false, errors.New("credential has non-zero blob size with nil pointer")
+	}
+	if err := validateWindowsCredBlobSize(uint64(cred.BlobSize)); err != nil {
+		return nil, false, err
 	}
 	raw := make([]byte, cred.BlobSize)
 	copy(raw, unsafe.Slice(cred.Blob, cred.BlobSize))
@@ -87,8 +90,8 @@ func platformSet(ctx context.Context, key Key, secret []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if len(secret) > windowsCredBlobMaxSizeBytes {
-		return fmt.Errorf("Windows credential blob exceeds %d bytes", windowsCredBlobMaxSizeBytes)
+	if err := validateWindowsCredBlobSize(uint64(len(secret))); err != nil {
+		return err
 	}
 	target, err := windows.UTF16PtrFromString(key.windowsTargetName())
 	if err != nil {

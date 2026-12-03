@@ -46,18 +46,20 @@ type App struct {
 	// ctxutil.Mutex rather than a sync.Mutex because Shutdown must be able to GIVE
 	// UP on acquiring it. Its zero value is a usable unlocked mutex, so a
 	// bare-struct App keeps working.
-	transitionMu     ctxutil.Mutex
-	lifecycleMu      sync.RWMutex
-	shutdownErr      error
-	configMu         sync.RWMutex
-	config           *DesktopConfig
-	connection       *desktopConnection
-	tunnels          *TunnelManager
-	localWorker      *DesktopLocalWorkerManager
-	sshAuth          *sshauth.Broker
-	sshAuthSweepMu   sync.Mutex
-	sshAuthSweepStop func()
-	externalApps     *ExternalAppRegistry
+	transitionMu           ctxutil.Mutex
+	lifecycleMu            sync.RWMutex
+	shutdownErr            error
+	configMu               sync.RWMutex
+	config                 *DesktopConfig
+	connection             *desktopConnection
+	tunnels                *TunnelManager
+	localWorker            *DesktopLocalWorkerManager
+	sshAuth                *sshauth.Broker
+	sshAuthSettingsMu      ctxutil.Mutex
+	sshAuthSweepMu         sync.Mutex
+	sshAuthSweepStop       func()
+	afterSshAuthConfigSave func()
+	externalApps           *ExternalAppRegistry
 	// startSolo launches the in-process Hub+Worker. A function field (mirroring
 	// TunnelManager.openCh/dial) so tests can block startup and assert
 	// lifecycleMu is released across it rather than held for the whole boot.
@@ -106,6 +108,7 @@ func NewApp(binaryHash string) *App {
 	// A mismatch transition stops a tunnel inside the manager; the hint that
 	// tells the webview to re-read the tunnel list rides the app's event sink.
 	app.tunnels.onChanged = app.emitTunnelsChanged
+	app.tunnels.SetOnBeforeResetComplete(app.lockSshCredentials)
 	app.localWorker.onStatus = app.emitLocalWorkerStatusChanged
 	app.startSolo = app.defaultStartSolo
 	app.startup()
@@ -1092,9 +1095,7 @@ func (a *App) ResetTunnels(channelEpoch string) error {
 		return err
 	}
 	defer done()
-	if a.tunnels.ResetTunnels(channelEpoch) {
-		a.lockSshCredentials()
-	}
+	a.tunnels.ResetTunnels(channelEpoch)
 	return nil
 }
 

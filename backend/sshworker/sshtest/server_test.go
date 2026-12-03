@@ -342,7 +342,7 @@ func TestServerForwardAgentSpy(t *testing.T) {
 		User:            srv.User(),
 		Auth:            []ssh.AuthMethod{ssh.PublicKeys(clientSigner)},
 		HostKeyCallback: ssh.FixedHostKey(srv.HostKeyPublicKey()),
-		Timeout:         5 * time.Second,
+		Timeout:         30 * time.Second,
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
@@ -356,7 +356,7 @@ func TestServerForwardAgentSpy(t *testing.T) {
 	t.Cleanup(func() { _ = sess.Close() })
 	require.NoError(t, agent.RequestAgentForwarding(sess))
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	results, err := spy.Wait(ctx, 1)
 	require.NoError(t, err)

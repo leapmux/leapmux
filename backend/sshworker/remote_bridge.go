@@ -107,11 +107,10 @@ type BootstrapEnvelope struct {
 // BridgeStartupMeta is the JSON object appended after MuxSentinel before
 // binary mux framing begins.
 type BridgeStartupMeta struct {
-	Protocol      int    `json:"protocol"`
-	Version       string `json:"version"`
-	HubKey        string `json:"hub_key"`
-	BridgeSocket  string `json:"bridge_socket"`
-	InBandControl bool   `json:"in_band_control,omitempty"`
+	Protocol     int    `json:"protocol"`
+	Version      string `json:"version"`
+	HubKey       string `json:"hub_key"`
+	BridgeSocket string `json:"bridge_socket"`
 }
 
 const (
@@ -598,11 +597,10 @@ func runBridgeMode(
 
 	// Emit startup sentinel line before entering binary mux framing on stdout.
 	meta := BridgeStartupMeta{
-		Protocol:      int(mux.ProtocolVersion),
-		Version:       version.Value,
-		HubKey:        env.HubKey,
-		BridgeSocket:  socketPath,
-		InBandControl: true,
+		Protocol:     int(mux.ProtocolVersion),
+		Version:      version.Value,
+		HubKey:       env.HubKey,
+		BridgeSocket: socketPath,
 	}
 	metaJSON, err := json.Marshal(meta)
 	if err != nil {
@@ -777,22 +775,28 @@ func runBridgeMode(
 		break
 	}
 
-	if err := wakeOrSpawnDetachedWorker(muxCtx, env, dataDir, paths, opts); err != nil {
+	startWorkerAndNotify := func(curEnv BootstrapEnvelope, workerID string, seq uint64) error {
+		if startErr := wakeOrSpawnDetachedWorker(muxCtx, curEnv, dataDir, paths, opts); startErr != nil {
+			sendEvent(BridgeControlEvent{
+				Event:     BridgeEventError,
+				ErrorCode: classifyBridgeError(startErr, BridgeErrorWorkerStartFailed),
+				Message:   startErr.Error(),
+				Seq:       seq,
+			})
+			stopAcceptLoop()
+			return startErr
+		}
 		sendEvent(BridgeControlEvent{
-			Event:     BridgeEventError,
-			ErrorCode: classifyBridgeError(err, BridgeErrorWorkerStartFailed),
-			Message:   err.Error(),
-			Seq:       currentSeq,
+			Event:    BridgeEventWorkerStarted,
+			WorkerID: workerID,
+			Seq:      seq,
 		})
-		stopAcceptLoop()
-		return err
+		return nil
 	}
 
-	sendEvent(BridgeControlEvent{
-		Event:    BridgeEventWorkerStarted,
-		WorkerID: state.WorkerID,
-		Seq:      currentSeq,
-	})
+	if err := startWorkerAndNotify(env, state.WorkerID, currentSeq); err != nil {
+		return err
+	}
 
 	startLivenessMonitor := func(seq uint64) (context.CancelFunc, chan struct{}) {
 		livenessCtx, livenessCancel := context.WithCancel(muxCtx)
@@ -816,12 +820,7 @@ func runBridgeMode(
 	// until stdin EOF (SSH disconnect), keepalive timeout, or ctx cancellation.
 	for {
 		select {
-		case <-sess.Done():
-			livenessCancel()
-			<-livenessDone
-			stopAcceptLoop()
-			return nil
-		case <-ctx.Done():
+		case <-muxCtx.Done():
 			livenessCancel()
 			<-livenessDone
 			stopAcceptLoop()
@@ -856,21 +855,9 @@ func runBridgeMode(
 				UnusedRegistrationKey: newUnused,
 				Seq:                   currentSeq,
 			})
-			if startErr := wakeOrSpawnDetachedWorker(muxCtx, env, dataDir, paths, opts); startErr != nil {
-				sendEvent(BridgeControlEvent{
-					Event:     BridgeEventError,
-					ErrorCode: classifyBridgeError(startErr, BridgeErrorWorkerStartFailed),
-					Message:   startErr.Error(),
-					Seq:       currentSeq,
-				})
-				stopAcceptLoop()
+			if startErr := startWorkerAndNotify(env, state.WorkerID, currentSeq); startErr != nil {
 				return startErr
 			}
-			sendEvent(BridgeControlEvent{
-				Event:    BridgeEventWorkerStarted,
-				WorkerID: state.WorkerID,
-				Seq:      currentSeq,
-			})
 			livenessCancel, livenessDone = startLivenessMonitor(currentSeq)
 		}
 	}

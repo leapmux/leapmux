@@ -353,6 +353,12 @@ func (m *DesktopLocalWorkerManager) resetEpoch(req resetEpochRequest) (uint64, e
 		<-predecessor
 	}
 
+	// Lock SSH credentials outside stateMu BEFORE clearing retiringEpochs /
+	// latestReset and closing done so replayed resets, chained resets, and
+	// successor acquireEpochOp waiters cannot unblock while unlocked vault
+	// credentials remain.
+	m.invokeSshAuthLock()
+
 	m.stateMu.Lock()
 	delete(m.retiringEpochs, oldEp.id)
 	if m.latestReset == done {
@@ -376,7 +382,6 @@ func (m *DesktopLocalWorkerManager) resetEpoch(req resetEpochRequest) (uint64, e
 	m.stateMu.Unlock()
 
 	m.flushStatuses()
-	m.invokeSshAuthLock()
 	return latest, nil
 }
 

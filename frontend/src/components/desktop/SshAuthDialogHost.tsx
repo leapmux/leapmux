@@ -3,6 +3,10 @@ import type { SshAuthPromptClosedEvent, SshAuthPromptEvent, SshCredentialPersist
 import { createSignal, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { platformBridge } from '~/api/platformBridge'
 import { createModalCover } from '~/components/common/modalCover'
+import {
+  TAURI_EVENT_SSH_AUTH_PROMPT,
+  TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED,
+} from '~/generated/contracts/desktop'
 import { createLogger } from '~/lib/logger'
 import { SshAuthDialog } from './SshAuthDialog'
 
@@ -22,8 +26,7 @@ export const SshAuthDialogHost: Component = () => {
 
   const modalCover = createModalCover()
   let disposed = false
-  let unlistenPrompt: (() => void) | null = null
-  let unlistenClosed: (() => void) | null = null
+  const unlisteners: Array<() => void> = []
 
   const activePrompt = () => queue()[0] ?? null
 
@@ -106,12 +109,8 @@ export const SshAuthDialogHost: Component = () => {
     disposed = true
     if (typeof window !== 'undefined')
       window.removeEventListener('pagehide', teardown)
-    const stopPrompt = unlistenPrompt
-    const stopClosed = unlistenClosed
-    unlistenPrompt = null
-    unlistenClosed = null
-    stopPrompt?.()
-    stopClosed?.()
+    for (const stop of unlisteners.splice(0))
+      stop()
     const remaining = untrack(queue)
     setQueue([])
     setSubmittingPromptId(null)
@@ -125,29 +124,23 @@ export const SshAuthDialogHost: Component = () => {
   }
 
   onMount(() => {
+    const subscribe = (pending: Promise<() => void>, label: string) => {
+      pending
+        .then((stop) => {
+          if (disposed) {
+            stop()
+            return
+          }
+          unlisteners.push(stop)
+        })
+        .catch((err) => {
+          log.warn(`failed to subscribe to ${label}`, err)
+        })
+    }
+
     window.addEventListener('pagehide', teardown)
-    platformBridge.onSshAuthPrompt(handlePromptEvent)
-      .then((stop) => {
-        if (disposed) {
-          stop()
-          return
-        }
-        unlistenPrompt = stop
-      })
-      .catch((err) => {
-        log.warn('failed to subscribe to ssh-auth:prompt', err)
-      })
-    platformBridge.onSshAuthPromptClosed(handlePromptClosed)
-      .then((stop) => {
-        if (disposed) {
-          stop()
-          return
-        }
-        unlistenClosed = stop
-      })
-      .catch((err) => {
-        log.warn('failed to subscribe to ssh-auth:prompt-closed', err)
-      })
+    subscribe(platformBridge.onSshAuthPrompt(handlePromptEvent), TAURI_EVENT_SSH_AUTH_PROMPT)
+    subscribe(platformBridge.onSshAuthPromptClosed(handlePromptClosed), TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED)
     onCleanup(teardown)
   })
 

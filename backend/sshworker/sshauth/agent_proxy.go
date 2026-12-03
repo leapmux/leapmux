@@ -90,11 +90,20 @@ type HostAgentProxy struct {
 	upstreamSocket string
 	dialUpstream   func(ctx context.Context, addr string) (net.Conn, error)
 
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	connMu      sync.Mutex
+	closed      bool
+	activeConns map[net.Conn]*connAgent
+
 	listener   net.Listener
 	socketPath string
 	cleanup    func()
 
-	wg sync.WaitGroup
+	closeOnce sync.Once
+	closeErr  error
+	wg        sync.WaitGroup
 }
 
 // NewHostAgentProxy opens a private local agent listener (0600 Unix domain
@@ -110,10 +119,14 @@ func NewHostAgentProxy(opts HostAgentProxyOptions) (*HostAgentProxy, error) {
 		dialFn = dialUpstreamAgent
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
 	p := &HostAgentProxy{
 		localByBlob:    make(map[string]*UnlockedKey),
 		upstreamSocket: opts.UpstreamSocket,
 		dialUpstream:   dialFn,
+		ctx:            ctx,
+		cancel:         cancel,
+		activeConns:    make(map[net.Conn]*connAgent),
 		listener:       ln,
 		socketPath:     socketPath,
 		cleanup:        cleanup,
@@ -142,6 +155,10 @@ func (p *HostAgentProxy) AddKey(key *UnlockedKey) {
 	cp := *key
 
 	p.mu.Lock()
+	if p.localByBlob == nil {
+		p.mu.Unlock()
+		return
+	}
 	if _, exists := p.localByBlob[blobKey]; !exists {
 		p.localOrder = append(p.localOrder, blobKey)
 	}
@@ -149,23 +166,37 @@ func (p *HostAgentProxy) AddKey(key *UnlockedKey) {
 	p.mu.Unlock()
 }
 
-// LocalKeyCount reports how many LeapMux-managed signers are currently held by
-// this proxy.
-func (p *HostAgentProxy) LocalKeyCount() int {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	return len(p.localByBlob)
-}
-
-// Close stops accepting new client connections, closes active listeners, waits
-// for connection handlers to exit, and removes the temporary Unix socket file.
+// Close stops accepting new client connections, closes all active client and
+// upstream connections, waits for handlers to exit, clears local key state, and
+// removes the temporary Unix socket file.
 func (p *HostAgentProxy) Close() error {
-	err := p.listener.Close()
-	p.wg.Wait()
-	if p.cleanup != nil {
-		p.cleanup()
-	}
-	return err
+	p.closeOnce.Do(func() {
+		p.cancel()
+		p.closeErr = p.listener.Close()
+
+		p.connMu.Lock()
+		p.closed = true
+		conns := p.activeConns
+		p.activeConns = nil
+		p.connMu.Unlock()
+
+		for c, ca := range conns {
+			ca.close()
+			_ = c.Close()
+		}
+
+		p.wg.Wait()
+
+		p.mu.Lock()
+		p.localByBlob = nil
+		p.localOrder = nil
+		p.mu.Unlock()
+
+		if p.cleanup != nil {
+			p.cleanup()
+		}
+	})
+	return p.closeErr
 }
 
 func (p *HostAgentProxy) acceptLoop() {
@@ -175,14 +206,28 @@ func (p *HostAgentProxy) acceptLoop() {
 		if err != nil {
 			return
 		}
+		ca := &connAgent{proxy: p}
+		p.connMu.Lock()
+		if p.closed {
+			p.connMu.Unlock()
+			_ = conn.Close()
+			return
+		}
+		p.activeConns[conn] = ca
 		p.wg.Add(1)
-		go func(c net.Conn) {
+		p.connMu.Unlock()
+
+		go func(c net.Conn, a *connAgent) {
 			defer p.wg.Done()
-			ca := &connAgent{proxy: p}
-			defer ca.close()
-			defer func() { _ = c.Close() }()
-			_ = agent.ServeAgent(ca, c)
-		}(conn)
+			defer func() {
+				p.connMu.Lock()
+				delete(p.activeConns, c)
+				p.connMu.Unlock()
+				a.close()
+				_ = c.Close()
+			}()
+			_ = agent.ServeAgent(a, c)
+		}(conn, ca)
 	}
 }
 
@@ -225,14 +270,18 @@ type sessionBindPayload struct {
 type connAgent struct {
 	proxy *HostAgentProxy
 
-	mu           sync.Mutex
-	isForwarding bool
-	upstreamConn net.Conn
-	upstream     agent.ExtendedAgent
+	mu             sync.Mutex
+	closed         bool
+	isForwarding   bool
+	upstreamConn   net.Conn
+	upstream       agent.ExtendedAgent
+	upstreamFailed bool
+	dialing        chan struct{}
 }
 
 func (c *connAgent) close() {
 	c.mu.Lock()
+	c.closed = true
 	uc := c.upstreamConn
 	c.upstreamConn = nil
 	c.upstream = nil
@@ -242,29 +291,65 @@ func (c *connAgent) close() {
 	}
 }
 
-func (c *connAgent) ensureUpstreamLocked() agent.ExtendedAgent {
-	if c.upstream != nil {
-		return c.upstream
-	}
+func (c *connAgent) ensureUpstream() agent.ExtendedAgent {
 	if c.proxy.upstreamSocket == "" {
 		return nil
 	}
-	dialCtx, cancel := context.WithTimeout(context.Background(), upstreamAgentDialTimeout)
-	defer cancel()
-	conn, err := c.proxy.dialUpstream(dialCtx, c.proxy.upstreamSocket)
-	if err != nil {
-		return nil
+	for {
+		c.mu.Lock()
+		if c.closed || c.upstreamFailed {
+			c.mu.Unlock()
+			return nil
+		}
+		if c.upstream != nil {
+			up := c.upstream
+			c.mu.Unlock()
+			return up
+		}
+		if c.dialing != nil {
+			waitCh := c.dialing
+			c.mu.Unlock()
+			select {
+			case <-waitCh:
+				continue
+			case <-c.proxy.ctx.Done():
+				return nil
+			}
+		}
+		waitCh := make(chan struct{})
+		c.dialing = waitCh
+		c.mu.Unlock()
+
+		dialCtx, cancel := context.WithTimeout(c.proxy.ctx, upstreamAgentDialTimeout)
+		conn, err := c.proxy.dialUpstream(dialCtx, c.proxy.upstreamSocket)
+		cancel()
+
+		c.mu.Lock()
+		c.dialing = nil
+		close(waitCh)
+		if err != nil {
+			c.upstreamFailed = true
+			c.mu.Unlock()
+			return nil
+		}
+		if c.closed {
+			c.mu.Unlock()
+			_ = conn.Close()
+			return nil
+		}
+		c.upstreamConn = conn
+		c.upstream = agent.NewClient(conn)
+		up := c.upstream
+		c.mu.Unlock()
+		return up
 	}
-	c.upstreamConn = conn
-	c.upstream = agent.NewClient(conn)
-	return c.upstream
 }
 
 func (c *connAgent) List() ([]*agent.Key, error) {
 	c.mu.Lock()
 	forwarding := c.isForwarding
-	up := c.ensureUpstreamLocked()
 	c.mu.Unlock()
+	up := c.ensureUpstream()
 
 	localKeys, localBlobs := c.proxy.snapshotLocalKeys()
 	var out []*agent.Key
@@ -315,18 +400,17 @@ func (c *connAgent) Sign(key ssh.PublicKey, data []byte) (*ssh.Signature, error)
 }
 
 func (c *connAgent) SignWithFlags(key ssh.PublicKey, data []byte, flags agent.SignatureFlags) (*ssh.Signature, error) {
-	c.mu.Lock()
-	forwarding := c.isForwarding
-	up := c.ensureUpstreamLocked()
-	c.mu.Unlock()
-
 	if uk, isLocal := c.proxy.lookupLocalKey(key); isLocal {
+		c.mu.Lock()
+		forwarding := c.isForwarding
+		c.mu.Unlock()
 		if forwarding {
 			return nil, errAgentForwardingBlock
 		}
 		return uk.Keyring.SignWithFlags(key, data, flags)
 	}
 
+	up := c.ensureUpstream()
 	if up == nil {
 		return nil, errors.New("agent refused operation: key not found")
 	}
@@ -343,13 +427,12 @@ func (c *connAgent) Extension(extensionType string, contents []byte) ([]byte, er
 			c.mu.Unlock()
 			return nil, err
 		}
-		c.mu.Lock()
 		if msg.IsForwarding {
+			c.mu.Lock()
 			c.isForwarding = true
+			c.mu.Unlock()
 		}
-		up := c.ensureUpstreamLocked()
-		c.mu.Unlock()
-
+		up := c.ensureUpstream()
 		if up != nil {
 			reply, err := up.Extension(extensionType, contents)
 			if err != nil && !errors.Is(err, agent.ErrExtensionUnsupported) {
@@ -360,9 +443,7 @@ func (c *connAgent) Extension(extensionType string, contents []byte) ([]byte, er
 		return nil, nil
 	}
 
-	c.mu.Lock()
-	up := c.ensureUpstreamLocked()
-	c.mu.Unlock()
+	up := c.ensureUpstream()
 	if up == nil {
 		return nil, agent.ErrExtensionUnsupported
 	}

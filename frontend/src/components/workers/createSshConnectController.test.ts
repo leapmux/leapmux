@@ -911,6 +911,48 @@ describe('createSshConnectController', () => {
         gatewayWorkerId: 'gw-remote',
         isLocalGateway: false,
       }))
+
+      // Remote gateway cannot launch Desktop interactive sign-in, so AUTH_REQUIRED must fire onConnectError.
+      sshHostsStore.upsertHost('gw-remote', makeHost({
+        id: 'h-remote',
+        state: SshHostState.ERROR,
+        errorCode: SshErrorCode.AUTH_REQUIRED,
+        errorMessage: 'Remote SSH host requires non-interactive auth.',
+        generation: 2n,
+      }))
+      await flushMicrotasks()
+      expect(controller.connectingHost()).toBeNull()
+      expect(onConnectError).toHaveBeenCalledTimes(1)
+      expect(onConnectError.mock.calls[0]?.[1]).toBe('Remote SSH host requires non-interactive auth.')
+
+      // Browser mode (sshInteractiveAuth: false) also reports AUTH_REQUIRED via onConnectError.
+      onConnectError.mockClear()
+      capsSpy.mockReturnValue({
+        mode: 'web',
+        tunnels: false,
+        localWorker: false,
+        appControl: false,
+        windowControl: false,
+        systemPermissions: false,
+        localSolo: false,
+        sshInteractiveAuth: false,
+      })
+      const browserHost = makeHost({ id: 'h-browser', state: SshHostState.DISCONNECTED, generation: 1n })
+      mockConnectSshHost.mockImplementationOnce(async () => commitHost('gw-solo', makeHost({
+        id: 'h-browser',
+        state: SshHostState.CONNECTING,
+        generation: 2n,
+      })))
+      await controller.connect(managed(browserHost, 'gw-solo'))
+      sshHostsStore.upsertHost('gw-solo', makeHost({
+        id: 'h-browser',
+        state: SshHostState.ERROR,
+        errorCode: SshErrorCode.AUTH_REQUIRED,
+        generation: 2n,
+      }))
+      await flushMicrotasks()
+      expect(onConnectError).toHaveBeenCalledTimes(1)
+      expect(onConnectError.mock.calls[0]?.[1]).toBeTruthy()
     }
     finally {
       dispose()

@@ -116,8 +116,8 @@ func (h staticAskpassHandler) PromptUser(_ context.Context, _ *desktopv1.SshAuth
 	return sshauth.PromptReply{Secret: h.secret}, nil
 }
 
-func (staticAskpassHandler) EmitPrompt(*desktopv1.SshAuthPromptEvent) {}
-func (staticAskpassHandler) EmitPromptClosed(string, string)          {}
+func (staticAskpassHandler) EmitPrompt(*desktopv1.SshAuthPromptEvent)                    {}
+func (staticAskpassHandler) EmitPromptClosed(string, desktopv1.SshAuthPromptCloseReason) {}
 
 func TestRunAgentHelperDispatchesAskpassWithPromptArg(t *testing.T) {
 	srv, err := sshauth.NewAskpassServer(context.Background(), sshauth.AskpassServerOptions{

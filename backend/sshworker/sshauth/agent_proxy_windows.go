@@ -7,7 +7,7 @@ import (
 	"net"
 	"strings"
 
-	"github.com/Microsoft/go-winio"
+	"github.com/leapmux/leapmux/locallisten"
 )
 
 func listenAgentProxyEndpoint() (net.Listener, string, func(), error) {
@@ -20,13 +20,17 @@ func listenAgentProxyEndpoint() (net.Listener, string, func(), error) {
 }
 
 func dialUpstreamAgent(ctx context.Context, addr string) (net.Conn, error) {
-	return winio.DialPipeContext(ctx, addr)
+	dial, err := locallisten.Dialer("npipe:" + addr)
+	if err != nil {
+		return nil, err
+	}
+	return dial(ctx)
 }
 
 func defaultAgentPipeExists(path string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), upstreamAgentDialTimeout)
 	defer cancel()
-	conn, err := winio.DialPipeContext(ctx, path)
+	conn, err := dialUpstreamAgent(ctx, path)
 	if err != nil {
 		return false
 	}

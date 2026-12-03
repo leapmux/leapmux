@@ -28,15 +28,19 @@ vi.mock('~/components/common/Toast', () => ({
 
 const mockConnectSshHost = vi.fn()
 const mockDeleteSshHost = vi.fn()
-vi.mock('~/api/sshHosts', () => ({
-  deleteSshHost: (...a: unknown[]) => mockDeleteSshHost(...a),
-  connectSshHost: (...a: unknown[]) => mockConnectSshHost(...a),
-  disconnectSshHost: vi.fn(),
-  createSshHost: vi.fn(),
-  updateSshHost: vi.fn(),
-  testSshHost: vi.fn(),
-  discoverSshConfigHosts: vi.fn(),
-}))
+vi.mock('~/api/sshHosts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/api/sshHosts')>()
+  return {
+    ...actual,
+    deleteSshHost: (...a: unknown[]) => mockDeleteSshHost(...a),
+    connectSshHost: (...a: unknown[]) => mockConnectSshHost(...a),
+    disconnectSshHost: vi.fn(),
+    createSshHost: vi.fn(),
+    updateSshHost: vi.fn(),
+    testSshHost: vi.fn(),
+    discoverSshConfigHosts: vi.fn(),
+  }
+})
 
 const mockListWorkers = vi.fn()
 const mockDeregisterWorker = vi.fn()

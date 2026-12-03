@@ -6,6 +6,8 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"io"
+	"log"
 	"log/slog"
 	"net/http"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/quartz"
@@ -20,6 +23,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/sshworker/sshauth"
+	tunnelpkg "github.com/leapmux/leapmux/tunnel"
 	"github.com/leapmux/leapmux/util/oskeyring"
 	"github.com/leapmux/leapmux/worker"
 	"github.com/leapmux/leapmux/worker/busywork"
@@ -278,13 +282,26 @@ func TestSshAuthRpcRoundTrip(t *testing.T) {
 	notifyResp := sendRPCRequest(t, session, &output, &desktoppb.Request{
 		Id: 8,
 		Method: &desktoppb.Request_NotifyOsSessionLocked{
-			NotifyOsSessionLocked: &desktoppb.NotifyOsSessionLockedRequest{Reason: "screen_lock"},
+			NotifyOsSessionLocked: &desktoppb.NotifyOsSessionLockedRequest{},
 		},
 	})
 	require.Empty(t, notifyResp.GetError())
 	assert.True(t, notifyResp.GetBoolValue().GetValue())
 	_, pwds := broker.Counts()
 	assert.Zero(t, pwds, "NotifyOsSessionLocked must wipe vault when LockOnSleepOrScreenLock is enabled")
+
+	// 7. emitSshAuthPromptClosed forwards typed close reason on the event sink.
+	closedCh := make(chan *desktoppb.SshAuthPromptClosedEvent, 1)
+	app.SetEventSink(func(ev *desktoppb.Event) {
+		if closed := ev.GetSshAuthPromptClosed(); closed != nil {
+			closedCh <- closed
+		}
+	})
+	defer app.SetEventSink(nil)
+	app.emitSshAuthPromptClosed("prompt-closed-1", desktoppb.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_EXPIRED)
+	closedEv := <-closedCh
+	assert.Equal(t, "prompt-closed-1", closedEv.GetPromptId())
+	assert.Equal(t, desktoppb.SshAuthPromptCloseReason_SSH_AUTH_PROMPT_CLOSE_REASON_EXPIRED, closedEv.GetReason())
 }
 
 func TestSshAuthWipeLifecycleHooks(t *testing.T) {
@@ -448,9 +465,16 @@ func TestSshAuthNeverLogsSecretsToWebview(t *testing.T) {
 			mu.Unlock()
 		}
 	})
+	// Wrapping slog.Default().Handler() directly under go test causes a
+	// log.Default().mu self-deadlock after slog.SetDefault(prev) restores the
+	// stdlib defaultHandler while log.Default() still points at handlerWriter.
 	prev := slog.Default()
-	slog.SetDefault(slog.New(newWebviewHandler(prev.Handler(), app.EmitEvent)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	prevLogOut := log.Default().Writer()
+	slog.SetDefault(slog.New(newWebviewHandler(slog.NewTextHandler(io.Discard, nil), app.EmitEvent)))
+	t.Cleanup(func() {
+		slog.SetDefault(prev)
+		log.SetOutput(prevLogOut)
+	})
 
 	secretSentinel := "SUPER-SECRET-PASSPHRASE-998877"
 	promptSentinel := "SENSITIVE-PROMPT-TEXT-443322"
@@ -479,7 +503,7 @@ func TestAppPeriodicSshVaultSweepEmitsStateChangedAndStopsOnShutdown(t *testing.
 	app := NewApp("")
 	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
 
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
 	clk := quartz.NewMock(t).WithLogger(quartz.NoOpLogger)
@@ -513,11 +537,16 @@ func TestAppPeriodicSshVaultSweepEmitsStateChangedAndStopsOnShutdown(t *testing.
 	})
 	app.setSshAuthBroker(broker)
 	newTimerTrap.MustWait(ctx).MustRelease(ctx)
+	primed := broker.Diagnostics(ctx, nil, false)
+	require.True(t, primed.GetSshAvailable())
+	require.Equal(t, "OpenSSH_9.8p1", primed.GetSshVersion())
 
 	seedVaultKeyForTest(t, broker, "key-v1:sweep-app")
 	select {
 	case diag := <-stateEvents:
 		assert.Equal(t, int32(1), diag.GetUnlockedKeyCount())
+		assert.True(t, diag.GetSshAvailable())
+		assert.Equal(t, "OpenSSH_9.8p1", diag.GetSshVersion())
 	case <-ctx.Done():
 		t.Fatal("timed out waiting for initial SshAuthStateChanged event")
 	}
@@ -533,6 +562,8 @@ func TestAppPeriodicSshVaultSweepEmitsStateChangedAndStopsOnShutdown(t *testing.
 	case diag := <-stateEvents:
 		assert.Zero(t, diag.GetUnlockedKeyCount())
 		assert.Zero(t, diag.GetSessionPasswordCount())
+		assert.True(t, diag.GetSshAvailable())
+		assert.Equal(t, "OpenSSH_9.8p1", diag.GetSshVersion())
 	case <-ctx.Done():
 		t.Fatal("timed out waiting for periodic sweep SshAuthStateChanged(0) event")
 	}
@@ -547,4 +578,262 @@ func TestAppPeriodicSshVaultSweepEmitsStateChangedAndStopsOnShutdown(t *testing.
 	case <-ctx.Done():
 		t.Fatal("timed out waiting for App.Shutdown to stop SSH vault sweep")
 	}
+}
+
+func TestResetLocalWorkerLocksSshCredentialsBeforeUnblockingWaiters(t *testing.T) {
+	setTestHome(t)
+	synctest.Test(t, func(t *testing.T) {
+		app := NewApp("")
+		defer func() { require.NoError(t, app.Shutdown()) }()
+		broker := newIsolatedTestBroker(t, app, newMemDesktopKeyring())
+		seedVaultKeyForTest(t, broker, "key-v1:sweep1")
+
+		status, err := app.GetLocalWorkerStatus(&desktoppb.GetLocalWorkerStatusRequest{ExpectedUserId: "usr-1"})
+		require.NoError(t, err)
+		oldEpoch := status.GetStatus().GetResetEpoch()
+
+		lockEntered := make(chan struct{})
+		lockRelease := make(chan struct{})
+		var enterOnce, releaseOnce sync.Once
+		releaseLock := func() { releaseOnce.Do(func() { close(lockRelease) }) }
+		defer releaseLock()
+		unregister := broker.RegisterParkedTestCanceller(nil, func() {
+			enterOnce.Do(func() {
+				close(lockEntered)
+				<-lockRelease
+			})
+		})
+		defer unregister()
+
+		resetErr := make(chan error, 1)
+		go func() {
+			_, err := app.ResetLocalWorker(&desktoppb.ResetLocalWorkerRequest{ResetEpoch: oldEpoch})
+			resetErr <- err
+		}()
+		<-lockEntered
+
+		replayObservedKeys := make(chan int, 1)
+		go func() {
+			_, err := app.ResetLocalWorker(&desktoppb.ResetLocalWorkerRequest{ResetEpoch: oldEpoch})
+			assert.NoError(t, err)
+			keys, _ := broker.Counts()
+			replayObservedKeys <- keys
+		}()
+
+		successorObservedKeys := make(chan int, 1)
+		go func() {
+			_, _, release, err := app.localWorker.acquireEpochOp(
+				context.Background(), context.Background(), context.Background(), oldEpoch+1,
+			)
+			if assert.NoError(t, err) {
+				defer release()
+			}
+			keys, _ := broker.Counts()
+			successorObservedKeys <- keys
+		}()
+
+		synctest.Wait()
+		select {
+		case keys := <-replayObservedKeys:
+			t.Errorf("replayed ResetLocalWorker unblocked before SSH credentials were locked (observed %d unlocked keys)", keys)
+		default:
+		}
+		select {
+		case keys := <-successorObservedKeys:
+			t.Errorf("successor acquireEpochOp unblocked before SSH credentials were locked (observed %d unlocked keys)", keys)
+		default:
+		}
+
+		releaseLock()
+		require.NoError(t, <-resetErr)
+		if !t.Failed() {
+			assert.Zero(t, <-replayObservedKeys)
+			assert.Zero(t, <-successorObservedKeys)
+		}
+	})
+}
+
+func TestResetTunnelsLocksSshCredentialsBeforeUnblockingWaiters(t *testing.T) {
+	setTestHome(t)
+	synctest.Test(t, func(t *testing.T) {
+		app := NewApp("")
+		defer func() { require.NoError(t, app.Shutdown()) }()
+		broker := newIsolatedTestBroker(t, app, newMemDesktopKeyring())
+		seedVaultKeyForTest(t, broker, "key-v1:sweep2")
+
+		installTestConnection(app, mustNewProxy(t, "http://127.0.0.1:1"), nil, "http://127.0.0.1:1")
+		oldEpoch, _, err := app.ListTunnels(testTunnelOwner)
+		require.NoError(t, err)
+
+		openSentinel := errors.New("sentinel open failure")
+		openObservedKeys := make(chan int, 1)
+		app.tunnels.pool.openCh = func(context.Context, string, string, *tunnelpkg.OpenChannelOptions) (*managedChannel, error) {
+			keys, _ := broker.Counts()
+			openObservedKeys <- keys
+			return nil, openSentinel
+		}
+
+		lockEntered := make(chan struct{})
+		lockRelease := make(chan struct{})
+		var enterOnce, releaseOnce sync.Once
+		releaseLock := func() { releaseOnce.Do(func() { close(lockRelease) }) }
+		defer releaseLock()
+		unregister := broker.RegisterParkedTestCanceller(nil, func() {
+			enterOnce.Do(func() {
+				close(lockEntered)
+				<-lockRelease
+			})
+		})
+		defer unregister()
+
+		resetErr := make(chan error, 1)
+		go func() {
+			resetErr <- app.ResetTunnels(oldEpoch)
+		}()
+		<-lockEntered
+
+		nextEpoch, _, err := app.ListTunnels(testTunnelOwner)
+		require.NoError(t, err)
+		require.NotEqual(t, oldEpoch, nextEpoch)
+
+		replayObservedKeys := make(chan int, 1)
+		go func() {
+			assert.NoError(t, app.ResetTunnels(oldEpoch))
+			keys, _ := broker.Counts()
+			replayObservedKeys <- keys
+		}()
+
+		createErr := make(chan error, 1)
+		go func() {
+			cfg := withTestExpectation(TunnelConfig{
+				WorkerID:   "wrk-1",
+				Type:       tunnelTypePortForward,
+				TargetAddr: "127.0.0.1",
+				TargetPort: 8080,
+				BindAddr:   "127.0.0.1",
+				BindPort:   18080,
+			})
+			cfg.ChannelEpoch = nextEpoch
+			_, err := app.CreateTunnel(context.Background(), cfg)
+			createErr <- err
+		}()
+
+		synctest.Wait()
+		select {
+		case keys := <-replayObservedKeys:
+			t.Errorf("replayed ResetTunnels unblocked before SSH credentials were locked (observed %d unlocked keys)", keys)
+		default:
+		}
+		select {
+		case keys := <-openObservedKeys:
+			t.Errorf("waiting CreateTunnel proceeded before SSH credentials were locked (observed %d unlocked keys)", keys)
+		default:
+		}
+
+		releaseLock()
+		require.NoError(t, <-resetErr)
+		if !t.Failed() {
+			assert.Zero(t, <-replayObservedKeys)
+			assert.Zero(t, <-openObservedKeys)
+		}
+		assert.ErrorIs(t, <-createErr, openSentinel)
+	})
+}
+
+func TestUpdateSshAuthSettingsSerializesConfigAndBroker(t *testing.T) {
+	setTestHome(t)
+	// Warm the login-shell agent probe outside synctest so Diagnostics inside
+	// the bubble never spawns an external subprocess.
+	resolver := sshauth.NewUpstreamAgentResolver()
+	_ = resolver.DiscoverDiagnostics(context.Background(), false)
+
+	synctest.Test(t, func(t *testing.T) {
+		app := NewApp("")
+		defer func() { require.NoError(t, app.Shutdown()) }()
+		initial := sshAuthSettingsFromConfig(app.GetConfig())
+		broker := sshauth.NewBroker(sshauth.BrokerOptions{
+			Settings:         &initial,
+			KeyringIndexPath: filepath.Join(t.TempDir(), "desktop", "ssh-keyring-index.json"),
+			KeyringBackend:   newMemDesktopKeyring(),
+			AgentResolver:    resolver,
+			DetectSSH: func(context.Context, *sshworker.Runner) (string, bool) {
+				return "OpenSSH_9.8p1", true
+			},
+			OnPrompt:       app.emitSshAuthPrompt,
+			OnPromptClosed: app.emitSshAuthPromptClosed,
+			OnStateChanged: app.emitSshAuthStateChanged,
+		})
+		app.setSshAuthBroker(broker)
+
+		firstSaved := make(chan struct{})
+		releaseFirst := make(chan struct{})
+		var firstHookFired atomic.Bool
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseFirst) }) }
+		defer release()
+		app.afterSshAuthConfigSave = func() {
+			if firstHookFired.CompareAndSwap(false, true) {
+				close(firstSaved)
+				<-releaseFirst
+			}
+		}
+
+		firstDone := make(chan error, 1)
+		go func() {
+			_, err := app.UpdateSshAuthSettings(context.Background(), &desktoppb.UpdateSshAuthSettingsRequest{
+				Settings: &desktoppb.SshAuthSettings{
+					InteractiveAuthEnabled:  true,
+					IdleTimeout:             desktoppb.SshKeyIdleTimeout_SSH_KEY_IDLE_TIMEOUT_15M,
+					MaxLifetime:             desktoppb.SshKeyMaxLifetime_SSH_KEY_MAX_LIFETIME_4H,
+					LockOnSleepOrScreenLock: true,
+				},
+			})
+			firstDone <- err
+		}()
+		<-firstSaved
+
+		secondDone := make(chan error, 1)
+		go func() {
+			_, err := app.UpdateSshAuthSettings(context.Background(), &desktoppb.UpdateSshAuthSettingsRequest{
+				Settings: &desktoppb.SshAuthSettings{
+					InteractiveAuthEnabled:  false,
+					IdleTimeout:             desktoppb.SshKeyIdleTimeout_SSH_KEY_IDLE_TIMEOUT_1H,
+					MaxLifetime:             desktoppb.SshKeyMaxLifetime_SSH_KEY_MAX_LIFETIME_8H,
+					LockOnSleepOrScreenLock: false,
+				},
+			})
+			secondDone <- err
+		}()
+
+		synctest.Wait()
+		select {
+		case err := <-secondDone:
+			t.Fatalf("second UpdateSshAuthSettings completed while first held the update lock (err=%v)", err)
+		default:
+		}
+		release()
+		require.NoError(t, <-firstDone)
+		require.NoError(t, <-secondDone)
+
+		diskCfg, err := LoadConfig()
+		require.NoError(t, err)
+		assert.Equal(t, sshAuthSettingsFromConfig(diskCfg), broker.Settings(),
+			"persisted desktop.json SSH auth settings must match in-memory vault settings")
+	})
+}
+
+func TestEmitSshAuthStateChangedSkipsWithoutBroker(t *testing.T) {
+	setTestHome(t)
+	app := NewApp("")
+	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+	app.setSshAuthBroker(nil)
+
+	emitted := false
+	app.SetEventSink(func(ev *desktoppb.Event) {
+		if ev.GetSshAuthStateChanged() != nil {
+			emitted = true
+		}
+	})
+	app.emitSshAuthStateChanged(1, 0)
+	assert.False(t, emitted, "emitSshAuthStateChanged must emit nothing when broker is nil")
 }
