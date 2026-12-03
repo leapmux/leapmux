@@ -1082,6 +1082,7 @@ func TestSupervisorStaleStateRetryBridgeAndDirect(t *testing.T) {
 	t.Run("bridge mode verifies reused_state even when spec.WorkerID is empty, waits for bridge #1 exit, and retries with same key", func(t *testing.T) {
 		ctx := testutil.DeadlineContext(t)
 		gateAddr, enteredClose, releaseClose := startProcessGate(t)
+		defer releaseClose()
 		srv, runner, cfg, stateDir, endpoint := setupSupervisorHarness(t, "bridge_stale_retry", map[string]string{
 			"LEAPMUX_SUPERVISOR_HELPER_CLOSE_GATE_ADDR": gateAddr,
 		})
@@ -1398,6 +1399,7 @@ func TestSupervisorReconnectBackoffBeginDrainAndEphemeralShutdown(t *testing.T) 
 	t.Run("ephemeral Shutdown closes stdin gracefully and waits under a detached timeout even when caller ctx is canceled", func(t *testing.T) {
 		ctx := testutil.DeadlineContext(t)
 		gateAddr, enteredClose, releaseClose := startProcessGate(t)
+		defer releaseClose()
 		srv, runner, cfg, stateDir, endpoint := setupSupervisorHarness(t, "ephemeral_graceful", map[string]string{
 			"LEAPMUX_SUPERVISOR_HELPER_CLOSE_GATE_ADDR": gateAddr,
 		})
@@ -3487,7 +3489,9 @@ func TestLiveBridgeCloseUsesInjectedClock(t *testing.T) {
 	defer sessTrap.Close()
 
 	gateAddr, enteredClose, releaseClose := startProcessGate(t)
-	t.Cleanup(releaseClose)
+	// The test server waits for the remote helper even after the local SSH
+	// process exits. Release the helper before the server's test cleanup runs.
+	defer releaseClose()
 	srv, runner, cfg, _, endpoint := setupSupervisorHarness(t, "ephemeral_graceful", map[string]string{
 		"LEAPMUX_SUPERVISOR_HELPER_CLOSE_GATE_ADDR": gateAddr,
 	})
@@ -3524,13 +3528,15 @@ func TestLiveBridgeCloseUsesInjectedClock(t *testing.T) {
 
 	// If liveBridge.clock was wired from sup.clock, liveBridge.close registers
 	// its sessWait timer on clk instead of real wall clock.
-	waitCtx, waitCancel := context.WithTimeout(ctx, 30*time.Second)
-	defer waitCancel()
-	call, err := sessTrap.Wait(waitCtx)
-	require.NoError(t, err, "liveBridge.close must use Supervisor's injected quartz.Clock")
-	require.NoError(t, call.Release(waitCtx))
-	clk.Advance(20 * time.Second).MustWait(ctx)
-	require.NoError(t, <-discDone)
+	closeDelay := testutil.WaitForTimer(t, ctx, sessTrap)
+	require.Equal(t, 20*time.Second, closeDelay)
+	clk.Advance(closeDelay).MustWait(ctx)
+	select {
+	case err := <-discDone:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal("Disconnect did not finish after the bridge close timer expired")
+	}
 }
 
 func TestInBandStaleRegistrationResetAuthenticatesOnce(t *testing.T) {

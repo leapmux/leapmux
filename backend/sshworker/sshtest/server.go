@@ -159,8 +159,8 @@ type Options struct {
 	// exercise password or keyboard-interactive auth without public-key fallback.
 	DisablePublicKey bool
 
-	// AuthAttempts is an optional external counter incremented on each
-	// authenticated SSH handshake. When nil, Server maintains its own counter.
+	// AuthAttempts is an optional external counter of successful SSH
+	// authentications. When nil, Server maintains its own counter.
 	AuthAttempts *atomic.Int32
 
 	// ForwardAgentSpy, when non-nil, accepts auth-agent-req@openssh.com on
@@ -408,11 +408,10 @@ func (s *Server) ClientKeyPEM() []byte { return append([]byte(nil), s.clientKeyP
 // ClientPublicKey returns the generated client public key, if any.
 func (s *Server) ClientPublicKey() ssh.PublicKey { return s.clientPubKey }
 
-// AuthAttempts returns the number of authenticated SSH handshakes completed by
-// this server.
+// AuthAttempts returns the number of SSH authentications this server accepted.
 func (s *Server) AuthAttempts() int32 { return s.authAttempts.Load() }
 
-// ResetAuthAttempts resets the authenticated handshake counter to zero.
+// ResetAuthAttempts resets the successful authentication counter to zero.
 func (s *Server) ResetAuthAttempts() { s.authAttempts.Store(0) }
 
 // SetAuthConfig updates password, keyboard-interactive, banner, and public-key
@@ -607,7 +606,14 @@ func (s *Server) sshConfig() *ssh.ServerConfig {
 	authCfg := cloneAuthConfig(s.authConfig)
 	s.mu.RUnlock()
 
-	cfg := &ssh.ServerConfig{}
+	cfg := &ssh.ServerConfig{
+		AuthLogCallback: func(_ ssh.ConnMetadata, _ string, err error) {
+			// Record success before the client can receive the authentication reply.
+			if err == nil {
+				s.authAttempts.Add(1)
+			}
+		},
+	}
 	if !authCfg.DisablePublicKey {
 		cfg.PublicKeyCallback = func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			marshaled := key.Marshal()
@@ -677,7 +683,6 @@ func (s *Server) handleConn(rawConn net.Conn) {
 	if err != nil {
 		return
 	}
-	s.authAttempts.Add(1)
 	defer func() { _ = sshConn.Close() }()
 
 	connCtx, connCancel := context.WithCancel(s.ctx)

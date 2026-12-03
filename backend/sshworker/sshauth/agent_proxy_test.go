@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"net"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -87,6 +88,7 @@ func TestUpstreamAgentResolverPriorityExpansionAndCacheRefresh(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
+	home := t.TempDir()
 	var shellProbeCalls atomic.Int32
 	shellVal := "/tmp/login-shell-1.sock"
 	var shellMu sync.Mutex
@@ -104,7 +106,7 @@ func TestUpstreamAgentResolverPriorityExpansionAndCacheRefresh(t *testing.T) {
 			return shellVal, shellVal != ""
 		},
 		getenv:      func(k string) string { return envMap[k] },
-		userHomeDir: func() (string, error) { return "/Users/alice", nil },
+		userHomeDir: func() (string, error) { return home, nil },
 		goos:        "windows",
 		pipeExists:  func(path string) bool { return path == windowsOpenSSHAgent },
 	}
@@ -118,7 +120,7 @@ func TestUpstreamAgentResolverPriorityExpansionAndCacheRefresh(t *testing.T) {
 
 	// Tier 1b: ssh_config IdentityAgent expands ~/ and $ENV.
 	res = resolver.Resolve(ctx, "~/Library/Group Containers/agent.sock")
-	assert.Equal(t, "/Users/alice/Library/Group Containers/agent.sock", res.SocketPath)
+	assert.Equal(t, filepath.Join(home, "Library", "Group Containers", "agent.sock"), res.SocketPath)
 	assert.Equal(t, desktopv1.SshAgentSource_SSH_AGENT_SOURCE_SSH_CONFIG, res.Source)
 
 	res = resolver.Resolve(ctx, "$CUSTOM_DIR/agent.sock")

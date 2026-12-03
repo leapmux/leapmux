@@ -19,14 +19,20 @@ import (
 
 type rootTurnObserver struct {
 	*agenttest.Sink
-	ended chan struct{}
-	once  sync.Once
+	ended          chan struct{}
+	resumeInactive <-chan struct{}
+	once           sync.Once
 }
 
 func (sink *rootTurnObserver) SetTurnState(state agent.TurnState, seq uint64) {
 	sink.Sink.SetTurnState(state, seq)
 	if !state.Active {
-		sink.once.Do(func() { close(sink.ended) })
+		sink.once.Do(func() {
+			close(sink.ended)
+			if sink.resumeInactive != nil {
+				<-sink.resumeInactive
+			}
+		})
 	}
 }
 
@@ -118,14 +124,14 @@ func TestFastagentRootTurnKeepsTheCompleteNativeConversationOrder(t *testing.T) 
 }
 
 func TestFastagentSingleTurnOpenCloseDoesNotReopenOnLiveTracker(t *testing.T) {
-	runTurn := func(t *testing.T, updates []string, writeArchive bool, onBeforeReply func(t *testing.T, sink *rootTurnObserver)) (*Agent, *rootTurnObserver) {
+	runTurn := func(t *testing.T, updates []string, writeArchive bool, onBeforeReply func(t *testing.T, sink *rootTurnObserver)) (*rootTurnObserver, agenttest.Message) {
 		t.Helper()
 		home, cwd := t.TempDir(), t.TempDir()
 		beforeReply, allowReply := make(chan struct{}), make(chan struct{})
 		responderErr := make(chan error, 1)
 		var release sync.Once
 		allow := func() { release.Do(func() { close(allowReply) }) }
-		t.Cleanup(allow)
+		defer allow()
 		ready := make(chan *Agent, 1)
 		a, _ := acptest.NewAgentForRPCWithRequestResponder(t, func() *Agent {
 			return &Agent{home: home, workingDir: cwd, nativeCommands: true, bypassPermissions: true}
@@ -162,7 +168,10 @@ func TestFastagentSingleTurnOpenCloseDoesNotReopenOnLiveTracker(t *testing.T) {
 			<-allowReply
 			return agenttest.RPCReply{Result: json.RawMessage(`{"stopReason":"end_turn"}`)}
 		})
-		sink := &rootTurnObserver{Sink: &agenttest.Sink{}, ended: make(chan struct{})}
+		resumeInactive := make(chan struct{})
+		resume := sync.OnceFunc(func() { close(resumeInactive) })
+		defer resume()
+		sink := &rootTurnObserver{Sink: &agenttest.Sink{}, ended: make(chan struct{}), resumeInactive: resumeInactive}
 		sink.UpdateSessionID("session-1")
 		services := agent.NewOrderedProviderServices(sink.OutputQueue(), agent.NewProviderServices(sink))
 		a.SetSinkForTest(services)
@@ -189,7 +198,19 @@ func TestFastagentSingleTurnOpenCloseDoesNotReopenOnLiveTracker(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal("the completed root turn did not release its transcript")
 		}
-		return a, sink
+
+		// The inactive state callback still owns the output queue. Submit a
+		// message behind it to observe the span state when the probe persists.
+		rowsBeforeProbe := len(sink.Messages())
+		const probe = `{"probe":true}`
+		err = a.Sink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(probe)}, agent.SpanInfo{})
+		require.ErrorIs(t, err, agent.ErrOutputInFlight)
+		resume()
+		require.NoError(t, sink.OutputQueue().WaitForAdmittedWrites(ctx))
+		rows := sink.Messages()
+		require.Len(t, rows, rowsBeforeProbe+1)
+		require.JSONEq(t, probe, string(rows[rowsBeforeProbe].Content))
+		return sink, rows[rowsBeforeProbe]
 	}
 
 	for _, tc := range []struct {
@@ -200,14 +221,13 @@ func TestFastagentSingleTurnOpenCloseDoesNotReopenOnLiveTracker(t *testing.T) {
 		{name: "archive backed", writeArchive: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a, sink := runTurn(t, []string{
+			sink, probe := runTurn(t, []string{
 				`{"sessionUpdate":"tool_call","toolCallId":"tool-1","title":"bash","kind":"execute","status":"in_progress"}`,
 				`{"sessionUpdate":"tool_call_update","toolCallId":"tool-1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"hi"}}]}`,
 			}, tc.writeArchive, nil)
 
 			var openingRow, closingRow *agenttest.Message
-			for i := range sink.Messages() {
-				msg := sink.Messages()[i]
+			for _, msg := range sink.Messages() {
 				if msg.SpanID == "" {
 					continue
 				}
@@ -232,14 +252,12 @@ func TestFastagentSingleTurnOpenCloseDoesNotReopenOnLiveTracker(t *testing.T) {
 			assert.Equal(t, []string{openingRow.SpanID}, sink.ClosedSpans())
 			assert.Empty(t, sink.ReservedColorSpans())
 
-			require.NoError(t, a.Sink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"probe":true}`)}, agent.SpanInfo{}))
-			rows := sink.Messages()
-			assert.Empty(t, rows[len(rows)-1].SpansOpenAtPersist)
+			assert.Empty(t, probe.SpansOpenAtPersist)
 		})
 	}
 
 	t.Run("surviving tool mirrors onto liveTracker only at EOF", func(t *testing.T) {
-		a, sink := runTurn(t, []string{
+		sink, probe := runTurn(t, []string{
 			`{"sessionUpdate":"tool_call","toolCallId":"bg-survive","title":"bash","kind":"execute","status":"in_progress"}`,
 		}, false, func(t *testing.T, sink *rootTurnObserver) {
 			assert.Empty(t, sink.OpenSpans())
@@ -247,8 +265,7 @@ func TestFastagentSingleTurnOpenCloseDoesNotReopenOnLiveTracker(t *testing.T) {
 		})
 
 		var openingRow *agenttest.Message
-		for i := range sink.Messages() {
-			msg := sink.Messages()[i]
+		for _, msg := range sink.Messages() {
 			if msg.SpanID == "bg-survive" && !msg.Closing {
 				openingRow = &msg
 				break
@@ -258,9 +275,7 @@ func TestFastagentSingleTurnOpenCloseDoesNotReopenOnLiveTracker(t *testing.T) {
 		assert.True(t, openingRow.Opening)
 		assert.Contains(t, sink.OpenSpans(), agenttest.SpanOpen{SpanID: "bg-survive"})
 
-		require.NoError(t, a.Sink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"probe":true}`)}, agent.SpanInfo{}))
-		rows := sink.Messages()
-		assert.Equal(t, []agenttest.SpanOpen{{SpanID: "bg-survive"}}, rows[len(rows)-1].SpansOpenAtPersist)
+		assert.Equal(t, []agenttest.SpanOpen{{SpanID: "bg-survive"}}, probe.SpansOpenAtPersist)
 	})
 }
 

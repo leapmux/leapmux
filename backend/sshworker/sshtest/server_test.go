@@ -17,6 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
+
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 func TestServerExecAndKeyRotation(t *testing.T) {
@@ -197,6 +199,54 @@ func TestServerPasswordAuthAndAuthAttempts(t *testing.T) {
 
 	srv.ResetAuthAttempts()
 	assert.Equal(t, int32(0), srv.AuthAttempts())
+}
+
+func TestServerSSHConfigCountsSuccessfulAuthentication(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.DeadlineContext(t)
+	deadline, _ := ctx.Deadline()
+	srv, err := New(Options{Password: "test-password", DisablePublicKey: true})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = srv.Close() })
+
+	listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	defer func() { _ = listener.Close() }()
+	require.NoError(t, listener.SetDeadline(deadline))
+
+	// Exercise the authentication configuration with a standalone handshake.
+	// The fixture's connection handler can run after the client receives success.
+	clientConfig := &ssh.ClientConfig{
+		User:            srv.User(),
+		Auth:            []ssh.AuthMethod{ssh.Password("test-password")},
+		HostKeyCallback: ssh.FixedHostKey(srv.HostKeyPublicKey()),
+		Timeout:         time.Until(deadline),
+	}
+	clientDone := make(chan error, 1)
+	go func() {
+		conn, dialErr := ssh.Dial("tcp", listener.Addr().String(), clientConfig)
+		if dialErr == nil {
+			defer func() { _ = conn.Close() }()
+		}
+		clientDone <- dialErr
+	}()
+
+	raw, err := listener.Accept()
+	require.NoError(t, err)
+	defer func() { _ = raw.Close() }()
+	require.NoError(t, raw.SetDeadline(deadline))
+	conn, _, _, err := ssh.NewServerConn(raw, srv.sshConfig())
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+
+	select {
+	case err := <-clientDone:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal("SSH client did not complete authentication")
+	}
+	assert.Equal(t, int32(1), srv.AuthAttempts())
 }
 
 func TestServerTwoStepKeyboardInteractivePreservesPromptSpacing(t *testing.T) {

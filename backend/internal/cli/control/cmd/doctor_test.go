@@ -830,7 +830,11 @@ func TestDoctor_OpenSSHAndConfiguredSshHosts(t *testing.T) {
 
 	t.Run("missing ssh binary reports info without failing health", func(t *testing.T) {
 		isolateCLIEnv(t)
-		t.Setenv("PATH", t.TempDir())
+		emptyDir := t.TempDir()
+		t.Setenv("PATH", emptyDir)
+		// Windows also looks for OpenSSH under SystemRoot and in the working directory.
+		t.Setenv("SystemRoot", emptyDir)
+		t.Setenv("NoDefaultCurrentDirectoryInExePath", "1")
 		h := &doctorTestHub{}
 		srv := startDoctorHubServer(t, h)
 		liveCredentialFor(t, srv.URL)
