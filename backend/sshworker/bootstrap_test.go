@@ -786,14 +786,13 @@ func TestSingleSessionProbeUsesExplicitFallbackCacheVerAndPromotesCrossPlatform(
 	}
 	fallbackPath := "/remote/data/bin/9.8.7-dev-local/leapmux"
 	testutil.WriteExecutable(t, fakeSSH, fmt.Sprintf("#!/bin/sh\n"+
-		"if [ ! -f %s ]; then\n"+
-		"  while IFS= read -r line; do\n"+
-		"    printf '%%s\\n' \"$line\" >> %s\n"+
-		"    [ \"$line\" = \"}\" ] && break\n"+
-		"  done\n"+
-		"fi\n"+
-		"printf 'LMX_OS=%s\\nLMX_ARCH=%s\\nLMX_HOST=crossbox\\nLMX_HOME=/remote\\nLMX_DATA_DIR=/remote/data\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=\\nLMX_FALLBACK_CACHED=%s\\n__LEAPMUX_PROBE_END__\\n'\n",
-		shellquote.POSIX.Arg(capturedScript), shellquote.POSIX.Arg(capturedScript), crossOS, crossArch, fallbackPath,
+		"while IFS= read -r line; do\n"+
+		"  printf '%%s\\n' \"$line\"\n"+
+		"  [ \"$line\" = \"}\" ] && break\n"+
+		"done > %s\n"+
+		"printf 'LMX_OS=%s\\nLMX_ARCH=%s\\nLMX_HOST=crossbox\\nLMX_HOME=/remote\\nLMX_DATA_DIR=/remote/data\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=\\nLMX_FALLBACK_CACHED=%s\\n__LEAPMUX_PROBE_END__\\n'\n"+
+		"exec cat >/dev/null\n",
+		shellquote.POSIX.Arg(capturedScript), crossOS, crossArch, fallbackPath,
 	))
 
 	runner := &Runner{SSHBinary: fakeSSH}
@@ -815,9 +814,9 @@ func TestSingleSessionProbeUsesExplicitFallbackCacheVerAndPromotesCrossPlatform(
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
 
-	res, err := sup.Test(context.Background(), cfg, TestOptions{})
+	res, err := sup.Test(testutil.DeadlineContext(t), cfg, TestOptions{})
 	require.NoError(t, err)
-	assert.True(t, res.GetReachable())
+	require.True(t, res.GetReachable(), "SSH probe failed with %s", res.GetErrorMessage())
 	assert.Equal(t, fallbackPath, res.GetExistingWorkerPath())
 	assert.Equal(t, "9.8.7-dev", res.GetExistingWorkerVersion())
 }

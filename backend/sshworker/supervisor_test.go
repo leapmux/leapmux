@@ -2863,12 +2863,15 @@ func TestSupervisorReviewBugFixes(t *testing.T) {
 	t.Run("EFFICIENCY-3: Test with trustHostKey=false runs single SSH probe and still enriches unknown/changed host keys", func(t *testing.T) {
 		// 1. Trusted host path: fake ssh records all invocations; Test with
 		// trustHostKey=false must run exactly 1 ssh invocation (no ssh -G or ssh -v pre-check).
+		// The fake waits for the probe script and reads stdin until the session closes.
 		dir := t.TempDir()
 		argsLog := filepath.Join(dir, "ssh_args.log")
 		fakeSSH := filepath.Join(dir, "fake-ssh")
 		script := fmt.Sprintf("#!/bin/sh\n"+
 			"printf '%%s\\n' \"$*\" >> %s\n"+
-			"printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=fastbox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.lmx\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/leapmux\\n__LEAPMUX_PROBE_END__\\n'\n",
+			"IFS= read -r line || exit 1\n"+
+			"printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=fastbox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.lmx\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/leapmux\\n__LEAPMUX_PROBE_END__\\n'\n"+
+			"exec cat >/dev/null\n",
 			shellquote.POSIX.Arg(argsLog),
 		)
 		testutil.WriteExecutable(t, fakeSSH, script)
@@ -2880,9 +2883,9 @@ func TestSupervisorReviewBugFixes(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = supFast.Shutdown(context.Background()) })
 
-		fastRes, err := supFast.Test(context.Background(), &leapmuxv1.SshHostConfig{Target: "fastbox"}, TestOptions{})
+		fastRes, err := supFast.Test(testutil.DeadlineContext(t), &leapmuxv1.SshHostConfig{Target: "fastbox"}, TestOptions{})
 		require.NoError(t, err)
-		require.True(t, fastRes.GetReachable())
+		require.True(t, fastRes.GetReachable(), "SSH probe failed with %s", fastRes.GetErrorMessage())
 
 		rawLog, err := os.ReadFile(argsLog)
 		require.NoError(t, err)
