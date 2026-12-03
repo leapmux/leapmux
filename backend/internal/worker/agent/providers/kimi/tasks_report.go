@@ -18,7 +18,7 @@ func (a *Agent) nativeTaskReportCurrent(sessionID string, address kimiTaskAddres
 	return a.Context().Err() == nil && !a.StoppedLocked() && a.sessionID == sessionID && a.tasks[address] == task && task.ended && !task.reportComplete
 }
 
-// scheduleNativeTaskReport runs under dispatchMu after the registry outcome closes.
+// scheduleNativeTaskReport runs under dispatchMu after the provider queues the task outcome.
 func (a *Agent) scheduleNativeTaskReport(address kimiTaskAddress) {
 	a.Mu.Lock()
 	task := a.tasks[address]
