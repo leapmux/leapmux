@@ -634,8 +634,15 @@ func TestBrowserAuthCancelReleasesTheLifecycleLockBeforeClosingTheListener(t *te
 	}()
 
 	stopping := stops.MustWait(browserAuthTestContext(t))
-	if assert.True(t, app.lifecycleMu.TryRLock(), "listener cleanup must run outside lifecycleMu") {
-		app.lifecycleMu.RUnlock()
+	info := make(chan *desktoppb.SidecarInfo, 1)
+	go func() { info <- app.SidecarInfo() }()
+	// The sign-in goroutine may briefly take lifecycleMu after cancellation.
+	// A reader must still finish before the listener can finish closing.
+	select {
+	case sidecar := <-info:
+		assert.True(t, sidecar.GetConnected())
+	case <-browserAuthTestContext(t).Done():
+		t.Error("SidecarInfo blocked while listener cleanup was paused")
 	}
 	stopping.MustRelease(browserAuthTestContext(t))
 	select {
