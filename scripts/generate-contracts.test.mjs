@@ -512,6 +512,21 @@ describe('checkChatHistory', () => {
     )
   })
 
+  it('rejects a retained window smaller than one history page', () => {
+    expectContractError(
+      () => checkChatHistory({ ...CHAT_HISTORY, retainedMessageLimit: CHAT_HISTORY.messagePageLimit - 1 }),
+      'retainedMessageLimit must fit at least one message page',
+    )
+  })
+
+  it('reserves a SQLite parameter for the agent ID', () => {
+    expect(() => checkChatHistory({ ...CHAT_HISTORY, retainedMessageLimit: 32765 })).not.toThrow()
+    expectContractError(
+      () => checkChatHistory({ ...CHAT_HISTORY, retainedMessageLimit: 32766 }),
+      'leave a SQLite parameter for the agent ID',
+    )
+  })
+
   it('rejects fractional limits', () => {
     expectContractError(
       () => checkChatHistory({ ...CHAT_HISTORY, messagePageLimit: 1.5 }),
@@ -667,11 +682,13 @@ describe('emitters', () => {
 
   it('emits the chat history limits for Go and TypeScript', () => {
     const go = emitGoChatHistory(CHAT_HISTORY)
-    expect(go).toContain('MessagePageLimit = 50')
-    expect(go).toContain('CatchUpGapLimit  = 100')
+    expect(go).toMatch(/^\s*MessagePageLimit += 50$/mu)
+    expect(go).toMatch(/^\s*CatchUpGapLimit += 100$/mu)
+    expect(go).toMatch(/^\s*RetainedMessageLimit += 1200$/mu)
     const ts = emitTsChatHistory(CHAT_HISTORY)
     expect(ts).toContain('MESSAGE_PAGE_LIMIT = 50 as const')
     expect(ts).toContain('CATCH_UP_GAP_LIMIT = 100n')
+    expect(ts).toContain('RETAINED_MESSAGE_LIMIT = 1200 as const')
   })
 
   it('emits the multiplier on the Go side too, so both sides can consume it', () => {

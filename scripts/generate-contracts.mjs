@@ -555,6 +555,8 @@ export function checkChatHistory(v) {
   mustBe(Number.isSafeInteger(v.messagePageLimit) && v.messagePageLimit > 0, 'chat-history.json', 'messagePageLimit must be a positive safe integer')
   mustBe(Number.isSafeInteger(v.catchUpGapLimit) && v.catchUpGapLimit >= v.messagePageLimit, 'chat-history.json', 'catchUpGapLimit must be a safe integer >= messagePageLimit')
   mustBe(v.catchUpGapLimit <= 2 * v.messagePageLimit, 'chat-history.json', 'catchUpGapLimit must fit in two message pages')
+  // The revision query binds the agent ID and one sequence per retained message.
+  mustBe(Number.isSafeInteger(v.retainedMessageLimit) && v.retainedMessageLimit >= v.messagePageLimit && v.retainedMessageLimit < 32766, 'chat-history.json', 'retainedMessageLimit must fit at least one message page and leave a SQLite parameter for the agent ID')
   return {}
 }
 
@@ -8138,6 +8140,10 @@ ${goConstBlock([
     name: 'CatchUpGapLimit',
     value: String(v.catchUpGapLimit),
   },
+  {
+    name: 'RetainedMessageLimit',
+    value: String(v.retainedMessageLimit),
+  },
 ])}
 )
 `
@@ -8150,6 +8156,9 @@ export const MESSAGE_PAGE_LIMIT = ${v.messagePageLimit} as const
 
 /** The largest sequence gap that the browser drains before it re-anchors. */
 export const CATCH_UP_GAP_LIMIT = ${v.catchUpGapLimit}n
+
+/** The maximum number of rows to retain in the chat window or compare in one request. */
+export const RETAINED_MESSAGE_LIMIT = ${v.retainedMessageLimit} as const
 `
 }
 

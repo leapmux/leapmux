@@ -59,6 +59,9 @@ service WorkerAgentService {
   rpc GetAgentMessages(GetAgentMessagesRequest) returns (GetAgentMessagesResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
   }
+  rpc ReconcileAgentMessages(ReconcileAgentMessagesRequest) returns (ReconcileAgentMessagesResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
   rpc GetAgentSpanMessages(GetAgentSpanMessagesRequest) returns (GetAgentSpanMessagesResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
   }
@@ -1099,6 +1102,25 @@ message ListAgentMessagesResponse {
 message AgentMessageLookup {
   int64 seq = 1;
   int32 preceding_rows = 2;
+}
+
+message RetainedMessageRevision {
+  int64 seq = 1;
+  int64 supplemental_revision = 2;
+}
+
+message ReconcileAgentMessagesRequest {
+  string agent_id = 1;
+  // At most contracts.RetainedMessageLimit rows in strictly increasing sequence order.
+  repeated RetainedMessageRevision retained = 2;
+}
+
+message ReconcileAgentMessagesResponse {
+  // Number of entries checked from the start of retained. The Worker can stop
+  // early if the next changed message would exceed the response payload limit.
+  int32 checked_messages = 1;
+  repeated int64 retracted_seqs = 2;
+  repeated AgentChatMessage revised_messages = 3;
 }
 
 // GetAgentMessages fetches rows for a batch of sequence lookups in one RPC.

@@ -58,7 +58,7 @@ export interface MeasurementCommitInfo {
  * heights of the rows that left the loaded window: a scroll-through-everything session
  * that churns far more rows than the window holds still limits memory, and a row that
  * returns to the window soon needs no new measure. The cap stays above the ceiling of the
- * loaded window (MAX_LOADED_CHAT_MESSAGES_CEILING = 8 * 150 = 1200), so that it leaves
+ * loaded window (RETAINED_MESSAGE_LIMIT), so that it leaves
  * room for such rows beside a full window.
  *
  * Exported so the eviction test derives its loop limit from the real

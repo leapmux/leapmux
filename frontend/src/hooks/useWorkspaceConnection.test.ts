@@ -1,6 +1,6 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { WatchEventsHandle } from '~/api/workerRpc'
-import type { AgentChatMessage, AgentControlRequest, AgentStatusChange, AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentChatMessage, AgentControlRequest, AgentStatusChange, AvailableOptionGroup, ReconcileAgentMessagesResponse } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { TerminalStatusChange } from '~/generated/proto/leapmux/v1/terminal_pb'
 import type {
   AgentEvent,
@@ -12,9 +12,9 @@ import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { createRoot, mapArray } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { watchEventsViaChannel, workerAgent } from '~/api/workerRpc'
-import { CATCH_UP_GAP_LIMIT } from '~/generated/contracts/chat-history'
+import { CATCH_UP_GAP_LIMIT, RETAINED_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
 import { ControlEditorPurpose, ControlPayloadFault, ControlPromptSchema, PermissionPromptSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
-import { AgentActivityState, AgentChatMessageSchema, AgentControlRequestSchema, AgentGoalAction, AgentGoalSchema, AgentGoalStatus, AgentInputKind, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, AgentStatusChangeSchema, AgentTodoSnapshotSchema, BackgroundTaskItemSchema, BackgroundTaskKind, BackgroundTaskStatus, ContentCompression, ControlResponseState, ListAgentMessagesResponseSchema, ListLandmarksResponseSchema, MessageCompletion, MessagePageAnchor, MessageSource, QueueHeadDispatch, TodoItemSchema, TodoStatus } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentChatMessageSchema, AgentControlRequestSchema, AgentGoalAction, AgentGoalSchema, AgentGoalStatus, AgentInputKind, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, AgentStatusChangeSchema, AgentTodoSnapshotSchema, BackgroundTaskItemSchema, BackgroundTaskKind, BackgroundTaskStatus, ContentCompression, ControlResponseState, ListAgentMessagesResponseSchema, ListLandmarksResponseSchema, MessageCompletion, MessagePageAnchor, MessageSource, QueueHeadDispatch, ReconcileAgentMessagesResponseSchema, TodoItemSchema, TodoStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus, TerminalStatusChangeSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import {
@@ -33,7 +33,7 @@ import { parseMessageContent } from '~/lib/messageParser'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
 import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
-import { createChatStore, MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
+import { createChatStore, MAX_BACKGROUND_CHAT_MESSAGES, MAX_LOADED_CHAT_MESSAGES } from '~/stores/chat.store'
 import { createControlStore } from '~/stores/control.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
@@ -57,6 +57,7 @@ vi.mock('~/api/workerRpc', async (importOriginal) => {
       // failure without opening a real channel.
 
       listAgentMessages: vi.fn(),
+      reconcileAgentMessages: vi.fn(),
     },
     // This module calls only getOrOpenChannel. Its fake must not attempt a real handshake.
     channelManager: {
@@ -95,6 +96,8 @@ vi.mock('~/components/common/Toast', async (importOriginal) => {
 })
 
 beforeEach(() => {
+  vi.mocked(workerAgent.reconcileAgentMessages).mockReset().mockImplementation(async (_workerId, request) =>
+    create(ReconcileAgentMessagesResponseSchema, { checkedMessages: request.retained?.length ?? 0 }))
   previousToastHost = window.ot
   mockToastHost.mockClear()
   window.ot = {
@@ -3756,6 +3759,121 @@ describe('useWorkspaceConnection replay ownership', () => {
     }))
   }
 
+  it.each([
+    { intent: 'tail', retained: MAX_LOADED_CHAT_MESSAGES, missed: 0 },
+    { intent: 'history', retained: RETAINED_MESSAGE_LIMIT, missed: 300 },
+  ] as const)('keeps the $intent window without downloading its unchanged messages', async ({ intent, retained, missed }) => {
+    const state = mountReplay({
+      seq: BigInt(retained),
+      viewportHeight: 384,
+    })
+    const { agentId, chatStore } = state
+    const latestSeq = BigInt(retained + missed)
+    const serverRows = Array.from({ length: retained + missed }, (_, index) => create(AgentChatMessageSchema, {
+      id: `row-${index + 1}`,
+      seq: BigInt(index + 1),
+      source: MessageSource.USER,
+    }))
+    chatStore.setMessages(agentId, serverRows.slice(0, retained))
+    chatStore.registerViewportReader(agentId, () => intent)
+    await flushStream()
+    acknowledgeReplay(state)
+    state.handles[0]!.end()
+    await vi.advanceTimersByTimeAsync(1000)
+    await flushStream()
+    acknowledgeReplay(state)
+    const entry = state.transmitted.at(-1)?.agents.find(agent => agent.agentId === agentId)
+    expect(state.handles).toHaveLength(2)
+    expect(entry?.replayPageLimit).toBe(8)
+
+    const listMessages = vi.mocked(workerAgent.listAgentMessages)
+    listMessages.mockClear().mockImplementation(async (_worker, request) => {
+      const start = Number(request.cursorSeq)
+      const end = start + request.limit!
+      return create(ListAgentMessagesResponseSchema, {
+        messages: serverRows.slice(start, end),
+        hasMore: end < serverRows.length,
+        latestSeq,
+      })
+    })
+
+    emitCatchUpStart(state, latestSeq, { replayPageLimit: 8, messageReplaySkipped: missed > 16 })
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(listMessages).not.toHaveBeenCalled()
+    expect(workerAgent.reconcileAgentMessages).toHaveBeenCalledExactlyOnceWith('w1', {
+      agentId,
+      retained: serverRows.slice(0, retained).map(({ seq, supplementalRevision }) => ({ seq, supplementalRevision })),
+    }, {
+      signal: expect.any(AbortSignal),
+    })
+    expect(chatStore.getLastSeq(agentId)).toBe(BigInt(retained))
+    expect(chatStore.hasNewerMessages(agentId)).toBe(missed > 0)
+  })
+
+  it('reconciles the unchecked suffix and keeps a newer live revision', async () => {
+    const state = mountReplay({ seq: 9n })
+    const { agentId, chatStore } = state
+    const rows = [7n, 8n, 9n].map(seq => create(AgentChatMessageSchema, {
+      id: `row-${seq}`,
+      seq,
+      source: MessageSource.USER,
+    }))
+    chatStore.setMessages(agentId, rows)
+    await flushStream()
+    acknowledgeReplay(state)
+    const revised = { ...rows[1]!, supplementalRevision: 1n, completion: MessageCompletion.INTERRUPTED }
+    const live = { ...rows[2]!, supplementalRevision: 2n, completion: MessageCompletion.COMPLETE }
+    const second = deferred<ReconcileAgentMessagesResponse>()
+    const reconcile = vi.mocked(workerAgent.reconcileAgentMessages)
+    reconcile.mockResolvedValueOnce(create(ReconcileAgentMessagesResponseSchema, {
+      checkedMessages: 1,
+      retractedSeqs: [7n],
+    }))
+      .mockReturnValueOnce(second.promise)
+
+    emitCatchUpStart(state, 9n)
+    await flushStream()
+    expect(chatStore.getMessages(agentId).map(message => message.seq)).toEqual([8n, 9n])
+    expect(reconcile.mock.calls.map(([, request]) => request.retained?.map(row => row.seq))).toEqual([
+      [7n, 8n, 9n],
+      [8n, 9n],
+    ])
+    chatStore.addMessage(agentId, live)
+    second.resolve(create(ReconcileAgentMessagesResponseSchema, {
+      checkedMessages: 2,
+      revisedMessages: [
+        revised,
+        { ...rows[2]!, supplementalRevision: 1n, completion: MessageCompletion.ERROR },
+      ],
+    }))
+    await flushStream()
+
+    expect(chatStore.getMessages(agentId)).toEqual([revised, live])
+  })
+
+  it('discards a retained revision response after its watch closes', async () => {
+    const state = mountReplay({ seq: 7n })
+    await flushStream()
+    acknowledgeReplay(state)
+    const pending = deferred<ReconcileAgentMessagesResponse>()
+    const reconcile = vi.mocked(workerAgent.reconcileAgentMessages).mockReturnValueOnce(pending.promise)
+    emitCatchUpStart(state, 7n)
+    await flushStream()
+    const signal = reconcile.mock.calls[0]![2]?.signal
+
+    state.handles[0]!.end()
+    expect(signal?.aborted).toBe(true)
+    pending.resolve(create(ReconcileAgentMessagesResponseSchema, {
+      checkedMessages: 1,
+      retractedSeqs: [7n],
+    }))
+    await flushStream()
+
+    expect(state.chatStore.getLastSeq(state.agentId)).toBe(7n)
+    expect(reconcile).toHaveBeenCalledTimes(1)
+  })
+
   it('re-anchors with the effective replay size when a small-pane gap exceeds two pages', async () => {
     const state = mountReplay({ seq: 7n, viewportHeight: 384 })
     await flushStream()
@@ -3776,6 +3894,7 @@ describe('useWorkspaceConnection replay ownership', () => {
       },
     )
     expect(state.chatStore.getLastSeq(state.agentId)).toBe(24n)
+    expect(workerAgent.reconcileAgentMessages).not.toHaveBeenCalled()
   })
 
   it('samples the loaded sequence again when a resized pane reconnects', async () => {
@@ -4103,11 +4222,11 @@ describe('useWorkspaceConnection replay ownership', () => {
     const original = state.chatStore.getMessages(state.agentId)[0]!
     const revised = { ...original, supplementalRevision: 1n }
     const listMessages = vi.mocked(workerAgent.listAgentMessages)
-    listMessages.mockClear().mockImplementation((_worker, request) => request.anchor === MessagePageAnchor.LATEST
-      ? latest.promise
-      : Promise.resolve(create(ListAgentMessagesResponseSchema, {
-          messages: [revised],
-        })))
+    listMessages.mockClear().mockReturnValueOnce(latest.promise)
+    vi.mocked(workerAgent.reconcileAgentMessages).mockResolvedValueOnce(create(ReconcileAgentMessagesResponseSchema, {
+      checkedMessages: 1,
+      revisedMessages: [revised],
+    }))
 
     const liveSeq = 7n + CATCH_UP_GAP_LIMIT + 1n
     emitCatchUpStart(state, liveSeq)
@@ -4118,6 +4237,8 @@ describe('useWorkspaceConnection replay ownership', () => {
 
     expect(state.chatStore.getMessages(state.agentId)).toEqual([revised])
     expect(state.chatStore.hasNewerMessages(state.agentId)).toBe(true)
+    expect(listMessages).toHaveBeenCalledTimes(1)
+    expect(workerAgent.reconcileAgentMessages).toHaveBeenCalledTimes(1)
   })
 
   it('accepts a deleted sequence hole in the current ordered replay only', async () => {
@@ -5908,9 +6029,9 @@ describe('useWorkspaceConnection replay ownership', () => {
   })
 
   it.each([
-    { gap: 0n, anchor: MessagePageAnchor.AFTER, limit: 1 },
-    { gap: CATCH_UP_GAP_LIMIT + 1n, anchor: MessagePageAnchor.LATEST, limit: 24 },
-  ])('reads the needed history when its watch returns with a sequence gap of $gap', async ({ gap, anchor, limit }) => {
+    { gap: 0n },
+    { gap: CATCH_UP_GAP_LIMIT + 1n },
+  ])('reads the needed history when its watch returns with a sequence gap of $gap', async ({ gap }) => {
     const state = mountReplay({ seq: 7n })
     await flushStream()
     state.chatStore.reportViewport('a1', 1152, true)
@@ -5925,6 +6046,10 @@ describe('useWorkspaceConnection replay ownership', () => {
       messages: [returned],
       hasMore: false,
       latestSeq,
+    }))
+    vi.mocked(workerAgent.reconcileAgentMessages).mockResolvedValueOnce(create(ReconcileAgentMessagesResponseSchema, {
+      checkedMessages: 1,
+      revisedMessages: [returned],
     }))
     const handle = state.handles[0]!
     const emitResponse = vi.mocked(handle.handle.onEvent).mock.calls[0]?.[0]
@@ -5948,9 +6073,22 @@ describe('useWorkspaceConnection replay ownership', () => {
       },
     }))
     await flushStream()
-    expect(listMessages).toHaveBeenCalledExactlyOnceWith('w1', expect.objectContaining({ anchor, limit }), expect.anything())
+    if (gap === 0n) {
+      expect(listMessages).not.toHaveBeenCalled()
+      expect(workerAgent.reconcileAgentMessages).toHaveBeenCalledTimes(1)
+    }
+    else {
+      expect(listMessages).toHaveBeenCalledExactlyOnceWith('w1', {
+        agentId: 'a1',
+        anchor: MessagePageAnchor.LATEST,
+        limit: 24,
+      }, {
+        signal: expect.any(AbortSignal),
+      })
+      expect(workerAgent.reconcileAgentMessages).not.toHaveBeenCalled()
+    }
     expect(state.chatStore.getMessages('a1')).toEqual([returned])
-    expect(state.chatStore.landingRefillPages.get('a1')).toBe(anchor === MessagePageAnchor.LATEST
+    expect(state.chatStore.landingRefillPages.get('a1')).toBe(gap > 0n
       ? 1
       : undefined)
   })

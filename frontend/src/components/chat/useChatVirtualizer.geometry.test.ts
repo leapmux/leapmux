@@ -3,7 +3,7 @@ import type { RowHeightCache } from './chatRowHeightCache'
 import type { ChatRowItem } from './chatRowItem'
 import { batch, createEffect, createMemo, createRenderEffect, createRoot, createSignal, on } from 'solid-js'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { MAX_LOADED_CHAT_MESSAGES_CEILING } from '~/stores/chat.store'
+import { RETAINED_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
 import { createManualFrames } from '~/test-support/manualFrames'
 import { BAND_BORDER_PX } from './chatRowGeometry'
 import { HEIGHT_CACHE_MAX } from './chatRowHeightCache'
@@ -491,7 +491,7 @@ describe('useChatVirtualizer geometry', () => {
     // The eviction of the height cache never drops a loaded row, so the cap limits the
     // heights of the rows that left the window. It must exceed the largest in-memory
     // window, or it would leave no room for such a row beside a full window.
-    expect(HEIGHT_CACHE_MAX).toBeGreaterThan(MAX_LOADED_CHAT_MESSAGES_CEILING)
+    expect(HEIGHT_CACHE_MAX).toBeGreaterThan(RETAINED_MESSAGE_LIMIT)
   })
 
   it('records a previous height on a re-measure only, not on the first commit', () => {

@@ -11,7 +11,7 @@ import { toBinary } from '@bufbuild/protobuf'
 import { batch, untrack } from 'solid-js'
 import { createStore, produce, unwrap } from 'solid-js/store'
 import { invalidateMessageClassificationCache } from '~/components/chat/messageClassifier'
-import { MESSAGE_PAGE_LIMIT } from '~/generated/contracts/chat-history'
+import { MESSAGE_PAGE_LIMIT, RETAINED_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
 import { AgentChatMessageSchema, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { lowerBoundBySeq } from '~/lib/binarySearch'
 import { invalidateMessageParseCache } from '~/lib/messageParser'
@@ -44,17 +44,6 @@ export type ChatWindowChange
     | { kind: 'retraction', includes: (message: Pick<AgentChatMessage, 'id' | 'seq'>) => boolean }
     | { kind: 'promotion', signal: AbortSignal }
 
-/**
- * Limit the loaded window while the reader scrolls above the live tail or the scroll hook fetches visible content.
- * loadOlderMessages and loadNewerPage use this ceiling instead of the base limit.
- * Hidden rows have zero scroll height, so three screens of visible content can require many more received rows.
- * Eight times the base limit accommodates stretches with approximately 90 percent hidden rows.
- * The Show hidden control exposes the remaining content after this ceiling applies.
- *
- * The base limit still controls a window that follows the live tail.
- * The larger window serves the reader above the tail.
- */
-export const MAX_LOADED_CHAT_MESSAGES_CEILING = 8 * MAX_LOADED_CHAT_MESSAGES
 /** Max number of loaded messages to keep for hidden/background agent tabs. */
 export const MAX_BACKGROUND_CHAT_MESSAGES = 50
 
@@ -1097,15 +1086,16 @@ export function createChatStore(opts?: ChatStoreOptions) {
      * Trim the oldest rows while protecting the reader's current viewport.
      * minKeepNewest counts the rows from the viewport's top anchor through the tail.
      * The scroll hook calculates it so a normal trim preserves visible rows.
+   * Hidden rows have zero height, so three screens of visible content can require many more loaded rows.
      * Use these limits:
      * - At the tail, zero selects MAX_LOADED_CHAT_MESSAGES.
      * - Above the tail, a larger count protects the viewport.
-     * - MAX_LOADED_CHAT_MESSAGES_CEILING remains the maximum even when the viewport needs more rows.
+     * - RETAINED_MESSAGE_LIMIT remains the maximum even when the viewport needs more rows.
      * At that maximum, the trim can remove visible oldest rows and move the reader's position.
      */
     trimOldestToViewport(agentId: string, minKeepNewest: number) {
       const target = Math.min(
-        MAX_LOADED_CHAT_MESSAGES_CEILING,
+        RETAINED_MESSAGE_LIMIT,
         Math.max(MAX_LOADED_CHAT_MESSAGES, minKeepNewest),
       )
       this.trimOldestEnd(agentId, target)
@@ -1174,12 +1164,12 @@ export function createChatStore(opts?: ChatStoreOptions) {
     /**
      * Stop visible-buffer fetches when the window comes within one page of its maximum row count.
      * A further page could force a trim on the opposite side and remove the visible buffer or live tail.
-     * Use MAX_LOADED_CHAT_MESSAGES_CEILING - MESSAGE_PAGE_LIMIT as the threshold.
+     * Use RETAINED_MESSAGE_LIMIT - MESSAGE_PAGE_LIMIT as the threshold.
      * Stopping at the ceiling itself could permit a final page to exceed it before trimNewestEnd sets hasMoreNewer.
      * The one-page margin prevents that final fetch from removing the live tail.
      */
     atWindowCeiling(agentId: string): boolean {
-      return loadedRows(agentId).length >= MAX_LOADED_CHAT_MESSAGES_CEILING - MESSAGE_PAGE_LIMIT
+      return loadedRows(agentId).length >= RETAINED_MESSAGE_LIMIT - MESSAGE_PAGE_LIMIT
     },
 
     isFetchingOlder(agentId: string): boolean {
@@ -1216,9 +1206,10 @@ export function createChatStore(opts?: ChatStoreOptions) {
     setLandingRefillPages: landingRefillPages.set,
     liveTail,
     maxLoaded: MAX_LOADED_CHAT_MESSAGES,
-    maxLoadedCeiling: MAX_LOADED_CHAT_MESSAGES_CEILING,
+    maxLoadedCeiling: RETAINED_MESSAGE_LIMIT,
     getFirstSeq: agentId => baseStore.getFirstSeq(agentId),
     getLastSeq: agentId => baseStore.getLastSeq(agentId),
+    getLoadedMessages: loadedRows,
     getFirstMessageSeq: agentId => firstMessageSeq(state.messagesByAgent[agentId] ?? []),
     getLastMessageSeq: agentId => lastMessageSeq(state.messagesByAgent[agentId] ?? []),
     caughtUpToLiveTail: agentId => baseStore.caughtUpToLiveTail(agentId),

@@ -218,6 +218,8 @@ CREATE TABLE messages (
     ) STORED NOT NULL
         CHECK (typeof(notification_entry_count) = 'integer')
         CHECK (notification_entry_count >= -1),
+    -- An update that changes a message on the wire must advance its revision
+    -- or move it to a new sequence. Reconnect compares the stored revisions.
     supplemental_revision INTEGER NOT NULL DEFAULT 0
         CHECK (typeof(supplemental_revision) = 'integer' AND supplemental_revision >= 0),
     -- A non-empty key identifies a message-producing operation that must stay
