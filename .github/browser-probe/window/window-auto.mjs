@@ -46,6 +46,22 @@ async function run(anti) {
   out.normal = { noViewerRafFps: await raf(), ...(await cast()), visibility: await ev('document.visibilityState') }
   await call('Browser.setWindowBounds', { windowId, bounds: { windowState: 'minimized' } }); await sleep(1000)
   out.minimized = { state: (await call('Browser.getWindowBounds', { windowId })).bounds.windowState, noViewerRafFps: await raf(), ...(await cast()), visibility: await ev('document.visibilityState') }
+  // Off screen: a normal window moved far outside every display.
+  await call('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } }); await sleep(500)
+  await call('Browser.setWindowBounds', { windowId, bounds: { left: -32000, top: -32000 } }); await sleep(1000)
+  out.offscreen = { bounds: (await call('Browser.getWindowBounds', { windowId })).bounds, noViewerRafFps: await raf(), ...(await cast()), visibility: await ev('document.visibilityState') }
+  // Covered: a second window of the same browser on top, at the same bounds.
+  await call('Browser.setWindowBounds', { windowId, bounds: { left: 100, top: 100, width: 900, height: 700 } }); await sleep(500)
+  const cover = await call('Target.createTarget', { url: 'about:blank', browserContextId, newWindow: true, left: 100, top: 100, width: 900, height: 700 })
+  await call('Target.activateTarget', { targetId: cover.targetId }); await sleep(1000)
+  out.covered = { noViewerRafFps: await raf(), ...(await cast()), visibility: await ev('document.visibilityState') }
+  await call('Target.closeTarget', { targetId: cover.targetId })
+  // Minimized again, with the page's lifecycle state forced to active.
+  await call('Browser.setWindowBounds', { windowId, bounds: { windowState: 'minimized' } }); await sleep(1000)
+  await call('Page.setWebLifecycleState', { state: 'active' }, s).catch(() => {})
+  out.minimizedLifecycleActive = { noViewerRafFps: await raf() }
+  await call('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } }); await sleep(500)
+  await call('Browser.setWindowBounds', { windowId, bounds: { windowState: 'minimized' } }); await sleep(1000)
   // An agent click with the ignore flag lifted for each call, in the minimized window.
   await call('Input.setIgnoreInputEvents', { ignore: true }, s)
   const box = await ev(`(()=>{const r=document.getElementById('b').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
