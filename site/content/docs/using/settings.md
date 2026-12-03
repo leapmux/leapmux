@@ -61,7 +61,7 @@ These settings control chat display, composer behavior, and Worker-installed Age
 | **Show hidden messages** | This device | Off | Tab bar **+** → **Advanced** | Reveals hidden developer/bookkeeping chat rows. |
 | **Enter key behavior** | This device | `⌘Enter` / `Ctrl+Enter` sends | Composer **[+]** menu | Switches between `⌘Enter` / `Ctrl+Enter` sends and plain `Enter` sends. |
 | **Composer status bar** | This device | On | Composer **[+]** menu | Shows or hides the branch, model, effort, and mode chips below the composer. |
-| **Agent skills** | Account (per Worker) | None enabled | `leapmux skill` CLI | Installs and optionally auto-syncs curated LeapMux skills on each connected Worker across `~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills`, `~/.cursor/skills`, and `~/.gemini/skills`. See [Agent Skills](/docs/using/agent-skills/). |
+| **Agent skills** | Per destination | None enabled | **Developer tools** | Opens the shared setup form for CLI commands, shell completion and Agent Skills. Each Worker keeps its own startup refresh policy. [Agent Skills](/docs/using/agent-skills/) |
 
 ## Terminal
 

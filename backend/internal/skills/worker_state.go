@@ -8,9 +8,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
-const workerStateFileName = "skills-state.json"
+const WorkerStateFileName = "skills-state.json"
 
 // ErrInvalidWorkerStateUpdate marks a caller-supplied skill or target error in
 // ApplyWorkerStateUpdate so RPC handlers can distinguish invalid arguments from
@@ -20,10 +22,11 @@ var ErrInvalidWorkerStateUpdate = errors.New("invalid worker skills update")
 // TargetOutcome reports what ApplyWorkerStateUpdate did for one skill in one
 // target directory.
 type TargetOutcome struct {
-	Name   string `json:"name"`
-	Target Target `json:"target"`
-	Action Action `json:"action"`
-	Path   string `json:"path"`
+	BackupPath string `json:"backup_path,omitempty"`
+	Name       string `json:"name"`
+	Target     Target `json:"target"`
+	Action     Action `json:"action"`
+	Path       string `json:"path"`
 }
 
 // WorkerStateUpdate describes a replacement or atomic delta update to a
@@ -46,7 +49,17 @@ type WorkerStateUpdate struct {
 
 // WorkerState persists per-Worker skill auto-sync preferences under the
 // Worker's DataDir.
+type PinnedRoot struct {
+	Path        string `json:"path"`
+	Volume      string `json:"volume"`
+	DirectoryID string `json:"directory_id"`
+	ParentID    string `json:"parent_id"`
+}
+
 type WorkerState struct {
+	PolicyBinding *leapmuxv1.SetupPolicyBinding `json:"policy_binding,omitempty"`
+	ResolvedRoots map[Target]PinnedRoot         `json:"resolved_roots,omitempty"`
+
 	AutoSync bool     `json:"auto_sync"`
 	Enabled  []string `json:"enabled"`
 	Targets  []Target `json:"targets"`
@@ -66,7 +79,7 @@ func LoadWorkerState(dataDir string) (WorkerState, error) {
 	if strings.TrimSpace(dataDir) == "" {
 		return defaultWorkerState(), nil
 	}
-	statePath := filepath.Join(dataDir, workerStateFileName)
+	statePath := filepath.Join(dataDir, WorkerStateFileName)
 	raw, err := os.ReadFile(statePath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -74,6 +87,12 @@ func LoadWorkerState(dataDir string) (WorkerState, error) {
 		}
 		return WorkerState{}, fmt.Errorf("read worker skills state: %w", err)
 	}
+	return DecodeWorkerState(raw)
+}
+
+// DecodeWorkerState preserves the distinction between an explicitly empty
+// selection and an absent target list.
+func DecodeWorkerState(raw []byte) (WorkerState, error) {
 	var st *WorkerState
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return WorkerState{}, fmt.Errorf("parse worker skills state: %w", err)
@@ -91,7 +110,7 @@ func saveWorkerState(dataDir string, st WorkerState) error {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return fmt.Errorf("create worker data directory: %w", err)
 	}
-	return writeJSONAtomic(filepath.Join(dataDir, workerStateFileName), normalizeWorkerState(st), 0o600)
+	return writeJSONAtomic(filepath.Join(dataDir, WorkerStateFileName), normalizeWorkerState(st), 0o600)
 }
 
 func normalizeWorkerState(st WorkerState) WorkerState {
@@ -107,10 +126,11 @@ func normalizeWorkerState(st WorkerState) WorkerState {
 			validTargets = appendUnique(validTargets, norm)
 		}
 	}
-	if len(validTargets) == 0 {
+	if st.Targets == nil {
 		validTargets = []Target{TargetAgents}
 	}
 	return WorkerState{
+		PolicyBinding: st.PolicyBinding, ResolvedRoots: st.ResolvedRoots,
 		AutoSync: st.AutoSync,
 		Enabled:  validEnabled,
 		Targets:  validTargets,

@@ -74,13 +74,7 @@ func newAuthCommand() *cobra.Command {
 				// and in the generated docs, with the name of this machine.
 				fs.String("device-name", "", "a label for this credential; the account's list of connected apps shows it (default: <user>@<host> of this machine)")
 				fs.Bool("device-code", false, "sign in with a code that you enter on any device with a browser (for SSH and containers)")
-				// The grant. EMPTY asks for everything except the admin
-				// scopes, which is what an ordinary login has always meant --
-				// so the credential file this leaves on disk for months can
-				// do everything its owner can do EXCEPT administer the hub,
-				// and an administering credential exists only when somebody
-				// asked for one.
-				fs.String("scope", "", `permissions to ask for, separated by spaces or commas, such as "file:read git:read" (default: everything except admin:*)`)
+				fs.String("scope", "", `permissions to ask for, separated by spaces or commas, such as "file:read git:read" (omitting this flag excludes admin:* and worker:setup)`)
 			},
 			Run: runAuthLogin,
 		}),

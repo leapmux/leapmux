@@ -3,6 +3,8 @@ import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   accountStorageKey,
+  addSetupBatch,
+  appendSetupVerification,
   discardCorruptKeyPinMap,
   flushStorageWrites,
   hydrateStorageAccount,
@@ -11,6 +13,7 @@ import {
   KEY_KEY_PINS,
   KEY_KEY_PINS_REMOVAL_REVISION,
   KeyPinMissingReviewError,
+  listSetupBatches,
   LOCAL_KEY_SPECS,
   localStorageGet,
   localStorageLoad,
@@ -36,7 +39,7 @@ import {
   updateKeyPinState,
 } from '~/lib/browserStorage'
 import { enqueueKvPut, kvInstanceIdForTests, peekKvPending, readKvRow, readTrustRowForTests, updateKvTransaction, writeTrustRowForTests } from '~/lib/browserStorageDb'
-import { IDB_NATIVE_SCHEMA_VERSION, IDB_TRUST_DATABASE_NAME } from '~/lib/idb'
+import { IDB_NATIVE_SCHEMA_VERSION, IDB_SETUP_HISTORY_DATABASE_NAME, IDB_TRUST_DATABASE_NAME } from '~/lib/idb'
 import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/crdtBridge'
 import { seedKeyPin, testKeyPinHex } from '~/test-support/keyPins'
 
@@ -1830,5 +1833,103 @@ describe('the pin gateway', () => {
       stopHealthy()
       stopFailure()
     }
+  })
+})
+
+describe('developer tools batch history', () => {
+  const batch = {
+    batchId: 'one',
+    destinations: [
+      { destinationId: 'local', operationId: 'op' },
+    ],
+  }
+
+  it('preserves concurrent records and rejects a dispatch from a stale tab', async () => {
+    const writes = await Promise.allSettled([
+      addSetupBatch(ACCOUNT, batch, []),
+      addSetupBatch(ACCOUNT, { ...batch, batchId: 'two' }, []),
+    ])
+    expect(writes.filter(w => w.status === 'fulfilled')).toHaveLength(1)
+    const initial = await listSetupBatches(ACCOUNT)
+    expect(initial).toHaveLength(1)
+    await addSetupBatch(ACCOUNT, { ...batch, batchId: 'three' }, initial)
+    await runCleanup()
+    expect(await listSetupBatches(ACCOUNT)).toHaveLength(2)
+    await hydrateStorageAccount(OTHER)
+    setStorageAccount(OTHER)
+    expect(() => listSetupBatches(ACCOUNT)).toThrow(/different account/)
+    expect(await listSetupBatches(OTHER)).toEqual([])
+  })
+
+  it('appends an attempt to its original member and rejects a stale write after another window adds an attempt', async () => {
+    const pair = {
+      batchId: 'pair',
+      destinations: [
+        ...batch.destinations,
+        { destinationId: 'remote', workerId: 'w', operationId: 'other' },
+      ],
+    }
+    await addSetupBatch(ACCOUNT, pair, [])
+    const saved = await appendSetupVerification(ACCOUNT, 'pair', pair.destinations[0]!, 'new', [pair])
+    expect(saved.destinations).toEqual([
+      {
+        ...pair.destinations[0],
+        verificationOperationIds: ['new'],
+      },
+      pair.destinations[1],
+    ])
+    await expect(appendSetupVerification(ACCOUNT, 'pair', pair.destinations[0]!, 'stale', [pair])).rejects.toThrow(/another window/)
+    await expect(addSetupBatch(ACCOUNT, batch, [pair])).rejects.toThrow(/another window/)
+    expect(await listSetupBatches(ACCOUNT)).toEqual([saved])
+  })
+
+  it('observes another tab committing a batch through its own database connection', async () => {
+    await addSetupBatch(ACCOUNT, batch, [])
+    const previous = await listSetupBatches(ACCOUNT)
+    const otherTab = await idbRequestResult(indexedDB.open(IDB_SETUP_HISTORY_DATABASE_NAME))
+    try {
+      const transaction = otherTab.transaction('entries', 'readwrite')
+      const committed = new Promise<void>((resolve, reject) => {
+        transaction.oncomplete = () => resolve()
+        transaction.onabort = () => reject(transaction.error)
+      })
+      transaction.objectStore('entries').add({ ...batch, account: ACCOUNT, batchId: 'second-tab' })
+      await committed
+      await expect(addSetupBatch(ACCOUNT, { ...batch, batchId: 'stale' }, previous)).rejects.toThrow(/another window/)
+      expect((await listSetupBatches(ACCOUNT)).map(b => b.batchId).toSorted()).toEqual(['one', 'second-tab'])
+    }
+    finally {
+      otherTab.close()
+    }
+  })
+
+  it('rejects an incompatible collection without replacing the original records', async () => {
+    const open = indexedDB.open(IDB_SETUP_HISTORY_DATABASE_NAME, IDB_NATIVE_SCHEMA_VERSION)
+    open.onupgradeneeded = () => open.result.createObjectStore('entries', { keyPath: 'batchId' }).put(batch)
+    const original = await idbRequestResult(open)
+    original.close()
+    const mismatch = { message: `IndexedDB schema does not match the declaration for ${IDB_SETUP_HISTORY_DATABASE_NAME}.` }
+    await expect(listSetupBatches(ACCOUNT)).rejects.toMatchObject(mismatch)
+    await expect(addSetupBatch(ACCOUNT, batch, [])).rejects.toMatchObject(mismatch)
+    const db = await idbRequestResult(indexedDB.open(IDB_SETUP_HISTORY_DATABASE_NAME))
+    try {
+      expect(await idbRequestResult(db.transaction('entries').objectStore('entries').get('one'))).toEqual(batch)
+    }
+    finally {
+      db.close()
+    }
+  })
+
+  it('reports a failed insert without losing earlier batches', async () => {
+    await addSetupBatch(ACCOUNT, batch, [])
+    const put = vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementationOnce(() => {
+      throw new DOMException('Storage is full', 'QuotaExceededError')
+    })
+    await expect(addSetupBatch(ACCOUNT, { ...batch, batchId: 'two' }, [batch])).rejects.toMatchObject({
+      name: 'QuotaExceededError',
+      message: expect.stringContaining('Storage is full'),
+    })
+    put.mockRestore()
+    expect(await listSetupBatches(ACCOUNT)).toEqual([batch])
   })
 })

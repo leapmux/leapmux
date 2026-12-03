@@ -1,0 +1,185 @@
+import type { ReviewedDestination } from './SetupReview'
+import type { SetupChange, SetupReceipt, SetupResultItem } from '~/generated/proto/leapmux/v1/setup_pb'
+import type { SetupMember } from '~/lib/developerToolsReceipts'
+import { For, onMount, Show } from 'solid-js'
+import { SetupOutcome, SetupRecovery, SetupRunState } from '~/generated/proto/leapmux/v1/setup_pb'
+import { useCopyButton } from '~/hooks/useCopyButton'
+import * as styles from './DeveloperTools.css'
+
+export interface MemberResult {
+  member: SetupMember
+  label: string
+  receipt?: SetupReceipt
+  error?: string
+  verifications?: MemberResult[]
+}
+const recoveryLabels: Record<SetupRecovery, string> = {
+  [SetupRecovery.UNSPECIFIED]: '',
+  [SetupRecovery.VERIFY]: 'Verify both commands',
+  [SetupRecovery.REVIEW_EDIT]: 'Review local file',
+  [SetupRecovery.MANUAL_LINK]: 'Check manual link',
+  [SetupRecovery.RESOLVE_PROFILE]: 'Inspect profile',
+  [SetupRecovery.REINSPECT]: 'Refresh status',
+  [SetupRecovery.RECONNECT]: 'Reconnect',
+  [SetupRecovery.RESUME]: 'Resume approved changes',
+  [SetupRecovery.REVIEW_AGAIN]: 'Review remaining changes',
+}
+function outcomeText(outcome: SetupOutcome) {
+  return SetupOutcome[outcome]?.toLowerCase().replaceAll('_', ' ')
+}
+export function verificationReceipt(receipt: SetupReceipt | undefined): boolean {
+  return receipt?.verificationParentOperationId !== undefined
+}
+
+function latestVerification(row: MemberResult, item: SetupResultItem) {
+  return row.verifications?.findLast(v => v.receipt?.items.some(i => i.resourceId === item.resourceId && i.expectedRevision === item.expectedRevision))
+}
+function hasOutstanding(row: MemberResult) {
+  if (!row.receipt || row.verifications?.some(v => !v.receipt))
+    return true
+  const interrupted = row.receipt.state === SetupRunState.INTERRUPTED
+  if (interrupted && !verificationReceipt(row.receipt))
+    return true
+  return row.receipt.items.some(i => (i.nextAction !== SetupRecovery.UNSPECIFIED || interrupted)
+    && !latestVerification(row, i)?.receipt?.items.some(item => item.resourceId === i.resourceId && item.verifiedRevision === i.expectedRevision && item.outcome === SetupOutcome.APPLIED))
+}
+function blocked(change: SetupChange) {
+  return change.nextAction !== SetupRecovery.UNSPECIFIED || change.outcome === SetupOutcome.NEEDS_REVIEW || change.outcome === SetupOutcome.FAILED || change.outcome === SetupOutcome.NEEDS_PERMISSION
+}
+function ManualStep(props: { command: string }) {
+  const copy = useCopyButton(() => props.command)
+  return (
+    <>
+      <pre class={styles.pre}>{props.command}</pre>
+      <button type="button" class="outline" onClick={() => void copy.copy()}>
+        {copy.copied()
+          ? 'Copied'
+          : 'Copy shell step'}
+      </button>
+    </>
+  )
+}
+export function SetupResults(props: {
+  rows: MemberResult[]
+  unapplied?: ReviewedDestination[]
+  inspect?: (entry: ReviewedDestination, change?: SetupChange) => void
+  disabled: boolean
+  recover: (result: MemberResult, item?: SetupResultItem) => void
+  compare: (row: MemberResult, id: string) => void
+  retire: (row: MemberResult) => void
+  refresh: () => void
+  history: () => void
+  status: () => void
+}) {
+  let heading!: HTMLHeadingElement
+  onMount(() => heading.focus())
+  const remaining = () => props.rows.filter(hasOutstanding).length + (props.unapplied?.filter(r => r.error || r.preview?.changes.some(blocked)).length ?? 0)
+  return (
+    <>
+      <h3 ref={heading} tabIndex="-1">Results by destination</h3>
+      <p>
+        {remaining()}
+        {' '}
+        of
+        {' '}
+        {props.rows.length + (props.unapplied?.length ?? 0)}
+        {' '}
+        destinations have steps to review.
+      </p>
+      <For each={props.rows}>
+        {row => (
+          <section class={styles.card}>
+            <h4>{row.label}</h4>
+            <Show when={row.member.workerId}>
+              <div class={styles.metadata}>
+                Worker ·
+                <code>{row.member.workerId}</code>
+              </div>
+            </Show>
+            <code>{row.member.operationId}</code>
+            <Show when={row.error}><p role="status">{row.error}</p></Show>
+            <Show when={!row.receipt}>
+              <p>The destination has not confirmed this operation.</p>
+              <button type="button" class="outline" disabled={props.disabled} onClick={() => props.retire(row)}>Check admission and retire an unstarted operation</button>
+            </Show>
+            <Show when={row.receipt?.state === SetupRunState.RETIRED}><p>The destination retired this operation before it started.</p></Show>
+            <Show when={row.receipt?.state === SetupRunState.INTERRUPTED && !verificationReceipt(row.receipt)}><button type="button" disabled={props.disabled} onClick={() => props.recover(row)}>Resume approved changes</button></Show>
+            <For each={row.receipt?.items}>
+              {item => (
+                <article class={styles.item}>
+                  <strong>{item.detail || outcomeText(item.outcome)}</strong>
+                  <div class={styles.metadata}>{outcomeText(item.outcome)}</div>
+                  <For each={item.paths}>{path => <div><code>{path}</code></div>}</For>
+                  <Show when={item.backupPath}>
+                    <div>
+                      Backup ·
+                      <code>{item.backupPath}</code>
+                    </div>
+                  </Show>
+                  <Show when={item.backupResourceId}><button type="button" class="outline" disabled={props.disabled} onClick={() => props.compare(row, item.backupResourceId)}>Compare with backup</button></Show>
+                  <Show when={item.manualCommand}><ManualStep command={item.manualCommand} /></Show>
+                  <Show when={(item.nextAction !== SetupRecovery.UNSPECIFIED || (verificationReceipt(row.receipt) && row.receipt?.state === SetupRunState.INTERRUPTED)) && !latestVerification(row, item)}>
+                    <button type="button" class="outline" disabled={props.disabled} onClick={() => props.recover(row, item)}>
+                      {verificationReceipt(row.receipt)
+                        ? 'Retry verification'
+                        : recoveryLabels[item.nextAction]}
+                    </button>
+                  </Show>
+                </article>
+              )}
+            </For>
+            <For each={row.verifications}>
+              {attempt => (
+                <article class={styles.item}>
+                  <strong>Verification</strong>
+                  {' '}
+                  <code>{attempt.member.operationId}</code>
+                  <Show when={attempt.error}><p>{attempt.error}</p></Show>
+                  <Show when={!attempt.receipt}>
+                    <button type="button" class="outline" disabled={props.disabled} onClick={() => props.retire(attempt)}>Check verification admission</button>
+                  </Show>
+                  <Show when={attempt.receipt?.state === SetupRunState.RETIRED}><p>Verification retired before it started.</p></Show>
+                  <For each={attempt.receipt?.items}>
+                    {item => (
+                      <div>
+                        <p>{item.detail || outcomeText(item.outcome)}</p>
+                        <Show when={row.receipt && latestVerification(row, item) === attempt && (item.nextAction === SetupRecovery.VERIFY || attempt.receipt?.state === SetupRunState.INTERRUPTED)}>
+                          <button type="button" class="outline" disabled={props.disabled} onClick={() => props.recover(row, item)}>Retry verification</button>
+                        </Show>
+                      </div>
+                    )}
+                  </For>
+                </article>
+              )}
+            </For>
+          </section>
+        )}
+      </For>
+      <For each={props.unapplied}>
+        {entry => (
+          <section class={styles.card}>
+            <h4>{entry.destination.label}</h4>
+            <Show when={entry.error}><p>{entry.error}</p></Show>
+            <For each={entry.preview?.notes}>{note => <p>{note}</p>}</For>
+            <For each={entry.preview?.changes}>
+              {change => (
+                <article class={styles.item}>
+                  <strong>{change.summary}</strong>
+                  <For each={change.paths}>{path => <div><code>{path}</code></div>}</For>
+                  <Show when={blocked(change)}><button type="button" class="outline" disabled={props.disabled} onClick={() => props.inspect?.(entry, change)}>{recoveryLabels[change.nextAction] || 'Inspect destination'}</button></Show>
+                </article>
+              )}
+            </For>
+            <Show when={!entry.error && !entry.preview?.changes.some(blocked)}><p>No changes were needed.</p></Show>
+            <Show when={entry.error}><button type="button" class="outline" disabled={props.disabled} onClick={() => props.inspect?.(entry)}>Inspect destination</button></Show>
+          </section>
+        )}
+      </For>
+      <div class={styles.actions}>
+        <button type="button" class="outline" disabled={props.disabled} onClick={() => props.refresh()}>Refresh results</button>
+        <button type="button" class="outline" onClick={() => props.history()}>Earlier results</button>
+        <button type="button" onClick={() => props.status()}>Current status</button>
+      </div>
+    </>
+  )
+}

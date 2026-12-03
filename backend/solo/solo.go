@@ -17,6 +17,7 @@ import (
 
 	"github.com/coder/quartz"
 
+	"github.com/leapmux/leapmux/developertools"
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hub"
@@ -341,6 +342,7 @@ type Instance struct {
 	// the Worker wires it, and clears when the Worker exits. Usable at its zero
 	// value for bare &Instance{} tests and before deferred dev-mode bring-up.
 	busyInspector atomic.Pointer[busywork.Inspector]
+	association   atomic.Pointer[developertools.SetupAssociation]
 }
 
 type workerStartupPhase uint8
@@ -492,6 +494,11 @@ func (i *Instance) AccessURL() string {
 	return i.accessURL
 }
 
+// SetupAssociation returns the embedded Worker's live setup handle.
+func (i *Instance) SetupAssociation() *developertools.SetupAssociation {
+	return i.association.Load()
+}
+
 func (i *Instance) setBusyInspector(fn busywork.Inspector) {
 	if fn == nil {
 		i.busyInspector.Store(nil)
@@ -584,6 +591,9 @@ func (i *Instance) shutdown() {
 	i.shutdownOnce.Do(func() {
 		// The combined shutdown begins here, for the Hub and the Worker alike.
 		i.shutdownDeadline.Start()
+		if association := i.association.Load(); association != nil {
+			association.Close()
+		}
 		if i.cancelWorker != nil {
 			i.cancelWorker()
 		}
@@ -1018,20 +1028,21 @@ func start(ctx context.Context, cfg Config, d deps, prepared *PreparedConfig, ro
 	// until /setup completes.
 	setupWorker := func(ctx context.Context) error {
 		return d.bringUpWorker(ctx, workerBringUp{
-			work:             &inst.workerWork,
-			drained:          &inst.workerDrained,
-			shutdownDeadline: inst.shutdownDeadline,
-			server:           server,
-			workerLease:      workerLease,
-			hubCfg:           hubCfg,
-			listenURL:        listenURL,
-			controlCLI:       cfg.ControlCLI,
-			sshAuthBroker:    cfg.SshAuthBroker,
-			runWorker:        d.runWorker,
-			onExit:           func(cause error) { inst.workerExited(workerCtx, cause) },
-			onStarting:       inst.markWorkerStarting,
-			onConnection:     inst.updateWorkerConnection,
-			onBusyInspector:  inst.setBusyInspector,
+			work:               &inst.workerWork,
+			drained:            &inst.workerDrained,
+			shutdownDeadline:   inst.shutdownDeadline,
+			server:             server,
+			workerLease:        workerLease,
+			hubCfg:             hubCfg,
+			listenURL:          listenURL,
+			controlCLI:         cfg.ControlCLI,
+			sshAuthBroker:      cfg.SshAuthBroker,
+			runWorker:          d.runWorker,
+			onExit:             func(cause error) { inst.workerExited(workerCtx, cause) },
+			onStarting:         inst.markWorkerStarting,
+			onConnection:       inst.updateWorkerConnection,
+			onBusyInspector:    inst.setBusyInspector,
+			onSetupAssociation: inst.association.Store,
 		})
 	}
 	// Hold a Worker-side token ACROSS bring-up. Without it a caller cancelling
@@ -1193,13 +1204,14 @@ type workerBringUp struct {
 	hubCfg      *hubconfig.Config
 	listenURL   string
 	// controlCLI is Config.ControlCLI, which worker.Run receives unchanged.
-	controlCLI      string
-	sshAuthBroker   sshworker.InteractiveAuthBroker
-	runWorker       func(ctx context.Context, cfg worker.RunConfig) error
-	onExit          func(error)
-	onStarting      func(lifecycle.RegistrationStatus)
-	onConnection    func(worker.ConnectionState)
-	onBusyInspector func(busywork.Inspector)
+	controlCLI         string
+	sshAuthBroker      sshworker.InteractiveAuthBroker
+	runWorker          func(ctx context.Context, cfg worker.RunConfig) error
+	onExit             func(error)
+	onStarting         func(lifecycle.RegistrationStatus)
+	onConnection       func(worker.ConnectionState)
+	onBusyInspector    func(busywork.Inspector)
+	onSetupAssociation func(*developertools.SetupAssociation)
 }
 
 // bringUpLocalWorker loads (or creates, then persists) the local worker's
@@ -1267,6 +1279,7 @@ func bringUpLocalWorker(ctx context.Context, p workerBringUp) error {
 			HubURL:              p.listenURL,
 			Directory:           p.workerLease,
 			OnBusyWorkInspector: p.onBusyInspector,
+			OnSetupAssociation:  p.onSetupAssociation,
 			OnReady:             func() { reportReady(true) },
 			OnConnectionState: func(state worker.ConnectionState) {
 				if p.onConnection != nil {

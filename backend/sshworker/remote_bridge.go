@@ -1275,6 +1275,11 @@ func wakeOrSpawnDetachedWorker(
 		cmd = exec.Command(exe, args...)
 	}
 
+	// This Worker loses its route and data directory when the bridge session ends.
+	// A durable setup receipt therefore cannot be recovered through this registration.
+	if env.Ephemeral {
+		cmd.Env = append(cmd.Environ(), EphemeralSetupEnv+"=1")
+	}
 	logPath := filepath.Join(dataDir, "worker.log")
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
@@ -1419,3 +1424,6 @@ func sleepContext(ctx context.Context, d time.Duration) bool {
 		return true
 	}
 }
+
+// EphemeralSetupEnv identifies a bridge-owned registration with a session lifetime.
+const EphemeralSetupEnv = "LEAPMUX_SSH_EPHEMERAL_WORKER"

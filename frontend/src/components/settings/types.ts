@@ -3,9 +3,9 @@ import type { Component } from 'solid-js'
 /**
  * Where a setting's value lives. `dual` settings have a browser-tier
  * override over an account-tier default (the scope chip picks the tier the
- * control edits); `hub` rows edit hub-instance settings via the admin RPCs.
+ * control edits). Hub rows use admin RPCs. Destination rows edit the selected OS accounts.
  */
-export type SettingScope = 'browser' | 'account' | 'dual' | 'hub'
+export type SettingScope = 'browser' | 'account' | 'dual' | 'hub' | 'destination'
 
 /**
  * The bespoke editors that render a whole setting beyond one scalar control.
@@ -33,6 +33,7 @@ export const CUSTOM_EDITOR_IDS = [
   'terminalTheme',
   'syntaxTheme',
   'agentSkills',
+  'developerTools',
   'desktopLocalWorker',
   'desktopSshAuth',
 ] as const
@@ -205,7 +206,7 @@ export interface SettingRowModel {
   binding: SettingBinding
 }
 
-export type CategoryId = 'appearance' | 'notifications' | 'chat' | 'terminal' | 'desktop' | 'files' | 'shortcuts' | 'advanced' | 'account' | 'general' | 'signup' | 'email' | 'captcha' | 'rate-limits' | 'limits' | 'apps' | 'network'
+export type CategoryId = 'developer-tools' | 'appearance' | 'notifications' | 'chat' | 'terminal' | 'desktop' | 'files' | 'shortcuts' | 'advanced' | 'account' | 'general' | 'signup' | 'email' | 'captcha' | 'rate-limits' | 'limits' | 'apps' | 'network'
 
 /**
  * A component rendering the whole-setting editor for a CustomEditorId.

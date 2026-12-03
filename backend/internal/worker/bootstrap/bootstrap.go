@@ -23,9 +23,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"os"
 	"sync/atomic"
 	"time"
 
+	"github.com/leapmux/leapmux/developertools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -270,6 +272,10 @@ func Wire(p Params) *Wiring {
 		panic(fmt.Sprintf("bootstrap: %v", err))
 	}
 
+	var hubURL string
+	if p.Client != nil && p.Client.Endpoint() != nil {
+		hubURL = p.Client.Endpoint().URL()
+	}
 	svc := service.New(service.Config{
 		CheckNotificationWorkspace: func(ctx context.Context, workspaceID string) error {
 			return p.Client.CheckNotificationWorkspace(ctx, p.AuthToken, workspaceID)
@@ -294,6 +300,9 @@ func Wire(p Params) *Wiring {
 		WorkerID:            p.WorkerID,
 		Name:                p.Name,
 		ControlCLI:          p.ControlCLI,
+		SetupAuthority:      hubURL,
+		SetupCommandSource:  developertools.StableWorkerCLI(p.ControlCLI, p.DataDir),
+		EphemeralSetup:      os.Getenv(sshworker.EphemeralSetupEnv) == "1",
 		HubEndpoint:         p.Client.Endpoint(),
 		EncryptionMode:      encryptionModeString(p.EncryptionMode),
 		SeedRegisteredBy:    p.SeedRegisteredBy,
@@ -313,7 +322,6 @@ func Wire(p Params) *Wiring {
 		slog.Warn("remove abandoned terminal command handoffs failed", "error", err)
 	}
 	svc.RestoreState()
-	svc.SyncConfiguredSkills()
 
 	// WatchEvents stream teardown owns UnwatchAll via watchSession.OnCancel
 	// (stream cancel / channel releaseAll). Do not also wire UnwatchAll here
@@ -450,10 +458,6 @@ func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Di
 		hubBridge = controlipc.NewHubUnaryBridge(p.Client.Endpoint(), delegation)
 	}
 
-	var hubURL string
-	if p.Client != nil && p.Client.Endpoint() != nil {
-		hubURL = p.Client.Endpoint().URL()
-	}
 	factory := &controlipc.Factory{
 		WorkerID:      p.WorkerID,
 		Dispatcher:    dispatcher,
@@ -466,7 +470,7 @@ func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Di
 		TabTunnels:    svc.TabTunnels,
 		Delegation:    delegation,
 		OwnerUsername: svc.OwnerUsername,
-		HubURL:        hubURL,
+		HubURL:        svc.SetupAuthority,
 		// The tab sockets close only after the service stopped, so a tunnel
 		// session of a tab reads the end of this lifetime to state that this
 		// Worker stops.
@@ -682,7 +686,11 @@ func stopPeriodicLoops(cancel context.CancelFunc, stopped []<-chan struct{}, dea
 // So the handler reports the owner, not the outcome of this delivery.
 func nudgeOnNewOwner(svc *service.Service, nudge func()) func(*leapmuxv1.WorkerIdentity) bool {
 	return func(identity *leapmuxv1.WorkerIdentity) bool {
-		if svc.ApplyWorkerIdentity(identity) == service.IdentityNewOwner {
+		outcome := svc.ApplyWorkerIdentity(identity)
+		if outcome != service.IdentityRefused {
+			svc.AcceptSetupIdentity(context.Background(), identity.GetRegisteredBy())
+		}
+		if outcome == service.IdentityNewOwner {
 			nudge()
 		}
 		return !svc.RegisteredBy().IsZero()

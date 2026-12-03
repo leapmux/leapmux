@@ -1,0 +1,377 @@
+package cmd
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/leapmux/leapmux/developertools"
+	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+	"golang.org/x/sync/errgroup"
+)
+
+func newSetupCommand() *cobra.Command {
+	root := cli.NewLeaf(cli.Leaf{Use: "setup", Examples: []cli.Example{{Command: "leapmux setup"}, {Command: "leapmux setup --worker name:build-box --path --dry-run --json"}}, Short: "Select, review, and install developer tools on this computer or Workers", Mutates: true, QuietUnsupported: true, Flags: addSetupFlags, Run: func(inv *cli.Invocation) (any, error) { return runSetup(inv, false) }})
+	status := cli.NewLeaf(cli.Leaf{Use: "status", Examples: []cli.Example{{Command: "leapmux setup status"}}, Short: "Inspect installed tools and outstanding recovery actions", Flags: addDestinationFlags, Run: func(inv *cli.Invocation) (any, error) { return setupStatus(inv, false) }})
+	root.AddCommand(status, newSetupRepair(), newSetupRecovery("history"), newSetupRecovery("result"), newSetupRecovery("resume"), newSetupRecovery("retire"), newSetupRecovery("verify"), newSetupProfile(), newSetupReconcile())
+	cli.MarkLocalUnlessFlags(root, "worker", "ssh", "all-destinations")
+	return withSshPolicy(root, commandSshPolicy{temporary: temporarySshAllow})
+}
+
+// AddCompletionManagement registers installed-file management under the raw
+// generator. Only the generator itself rejects remote routes.
+func AddCompletionManagement(root *cobra.Command) {
+	for _, verb := range []string{"status", "install", "uninstall"} {
+		leaf := cli.NewLeaf(cli.Leaf{Use: verb + " [shell]", Examples: []cli.Example{{Command: "leapmux completion " + verb + " zsh"}}, Short: map[string]string{"status": "Inspect completion scripts and startup files", "install": "Review and install shell completion", "uninstall": "Review and remove owned completion files"}[verb], Mutates: verb != "status", QuietUnsupported: true,
+			Args: map[string]string{"shell": "shell family; defaults to the installed default shell"},
+			Flags: func(f *pflag.FlagSet) {
+				addDestinationFlags(f)
+				f.StringArray("shell", nil, "select a shell family; repeat for multiple shells")
+				f.Bool("all-shells", false, "select every detected shell")
+				if verb != "status" {
+					addApplyFlags(f)
+					f.StringArray("startup-file", nil, "enable startup edits for a shell")
+					f.StringArray("no-startup-file", nil, "omit startup edits for a shell")
+				}
+			},
+			Run: func(inv *cli.Invocation) (any, error) {
+				if verb == "status" {
+					return setupStatus(inv, true)
+				}
+				return runSetup(inv, true)
+			},
+		})
+		cli.MarkLocalUnlessFlags(leaf, "worker", "ssh", "all-destinations")
+		root.AddCommand(withSshPolicy(leaf, commandSshPolicy{temporary: temporarySshAllow}))
+	}
+}
+
+// A repair binds one resource and one revision. pflag.String accepts repeated
+// values and uses the last one, which would discard part of the requested scope.
+type repairArgument struct {
+	flag, value string
+	supplied    bool
+}
+
+func (v *repairArgument) Set(s string) error {
+	if v.supplied {
+		return fmt.Errorf("--%s can be supplied only once", v.flag)
+	}
+	v.value, v.supplied = s, true
+	return nil
+}
+func (v *repairArgument) String() string { return v.value }
+func (*repairArgument) Type() string     { return "string" }
+func newSetupRepair() *cobra.Command {
+	return cli.NewLeaf(cli.Leaf{Use: "repair", Examples: []cli.Example{{Command: "leapmux setup repair --resource \"$resource_id\" --revision \"$revision\" --keep --dry-run"}}, Short: "Review and resolve one protected resource at its exact revision", Mutates: true, QuietUnsupported: true,
+		Flags: func(f *pflag.FlagSet) {
+			addDestinationFlags(f)
+			addApplyFlags(f)
+			f.Var(&repairArgument{flag: "resource"}, "resource", "one resource ID from setup status")
+			f.Var(&repairArgument{flag: "revision"}, "revision", "exact inspected resource revision")
+			f.Bool("keep", false, "keep this version of the edited file")
+			f.Bool("force", false, "back up and replace this version")
+		},
+		Run: func(inv *cli.Invocation) (any, error) {
+			keep, force := boolFlag(inv, "keep"), boolFlag(inv, "force")
+			id, rev := stringFlag(inv, "resource"), stringFlag(inv, "revision")
+			if keep == force || id == "" || rev == "" {
+				return nil, cli.Usagef("repair requires --resource, --revision, and exactly one of --keep or --force")
+			}
+			decision := pb.SetupEditDecision_SETUP_EDIT_DECISION_KEEP
+			if force {
+				decision = pb.SetupEditDecision_SETUP_EDIT_DECISION_BACK_UP_AND_REPLACE
+			}
+			return runReviewedSetup(inv, setupSelection{mode: pb.SetupMode_SETUP_MODE_CONFIGURE, repair: &pb.SetupRepair{ResourceId: id, Revision: rev, Decision: decision}}, false)
+		}})
+}
+
+func runSetup(inv *cli.Invocation, completion bool) (any, error) {
+	sel, err := parseSelection(inv, completion)
+	if err != nil {
+		return nil, err
+	}
+	choose := !sel.allTools && len(sel.tools) == 0 && len(sel.choices) == 0 && sel.repair == nil
+	if choose && !cli.SetupInteractive(inv) {
+		return nil, cli.Usagef("select tools explicitly with --all, --path, --completion, or --skills")
+	}
+	if choose && !inv.Changed("worker") && !inv.Changed("ssh") && !inv.Changed("this-computer") && !inv.Changed("all-destinations") {
+		answer, err := setupAnswer(inv, "Include Workers from your current Hub in the destination chooser? [y/N] ")
+		if err != nil {
+			return nil, err
+		}
+		switch strings.ToLower(answer) {
+		case "yes", "y":
+			if err = inv.Command.Flags().Set("all-destinations", "true"); err != nil {
+				return nil, err
+			}
+		case "", "n", "no":
+		default:
+			return nil, cli.Usagef("enter yes or no")
+		}
+	}
+	return runReviewedSetup(inv, sel, choose)
+}
+
+func parallelDestinations(routes *setupRoutes, run func(int, setupDestination)) {
+	var group errgroup.Group
+	group.SetLimit(4)
+	for i, d := range routes.destinations {
+		group.Go(func() error { run(i, d); return nil })
+	}
+	_ = group.Wait()
+}
+func inspectDestinations(ctx context.Context, r *setupRoutes) setupReport {
+	report := setupReport{Destinations: make([]*setupDestinationResult, len(r.destinations))}
+	parallelDestinations(r, func(i int, d setupDestination) {
+		row := &setupDestinationResult{WorkerID: d.worker}
+		report.Destinations[i] = row
+		if d.offline {
+			row.Skipped = "Worker offline"
+			return
+		}
+		reply, err := d.inspect(ctx)
+		if err != nil {
+			row.Error = err.Error()
+			return
+		}
+		if reply.DestinationId == "" || reply.WorkerId != d.worker {
+			row.Error = "The inspected destination identity differs from the selected route."
+			return
+		}
+		row.Status, row.DestinationID = reply, reply.DestinationId
+	})
+	return report
+}
+func runReviewedSetup(inv *cli.Invocation, sel setupSelection, choose bool) (any, error) {
+	dry := boolFlag(inv, "dry-run")
+	if !dry && !boolFlag(inv, "yes") && !cli.SetupInteractive(inv) {
+		return nil, cli.Usagef("pass --yes outside an interactive terminal, or use --dry-run")
+	}
+	r, err := openSetupRoutes(inv, !dry, "")
+	if err != nil {
+		return nil, err
+	}
+	defer r.close()
+	if sel.repair != nil && len(r.destinations) != 1 {
+		return nil, cli.Usagef("select exactly one destination for this repair")
+	}
+	if choose {
+		if err = chooseDestinations(inv, r); err != nil {
+			return nil, err
+		}
+	}
+	report := inspectDestinations(inv.Context, r)
+	if choose {
+		if err = chooseSetupOptions(inv, report.Destinations, &sel); err != nil {
+			return nil, err
+		}
+	}
+	if err = sel.validateOptions(report.Destinations); err != nil {
+		return nil, err
+	}
+	saved, err := r.host.ListOutgoing(inv.Context, r.authority)
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range selectedHistory(saved, r) {
+		for _, d := range b.Destinations {
+			if d.Admission == "unknown" {
+				for _, row := range report.Destinations {
+					if row.WorkerID == d.WorkerID && row.DestinationID == d.DestinationID {
+						row.Error = fmt.Sprintf("Dispatch %s has uncertain admission. Run leapmux setup retire %s --yes before reviewing another change.", d.OperationID, d.OperationID)
+					}
+				}
+			}
+		}
+	}
+	seen := map[string]int{}
+	for i, row := range report.Destinations {
+		if row.Status == nil {
+			continue
+		}
+		if prev, ok := seen[row.DestinationID]; ok {
+			reason := "The selected routes reach the same OS account. Select one route for this operation."
+			report.Destinations[prev].Error = reason
+			row.Error = reason
+		}
+		seen[row.DestinationID] = i
+	}
+	parallelDestinations(r, func(i int, d setupDestination) {
+		row := report.Destinations[i]
+		if row.Status == nil || row.Error != "" {
+			return
+		}
+		row.Blocked = sel.blockedReasons(row.Status)
+		row.intent = sel.intent(row.Status)
+		review, e := d.preview(inv.Context, row.intent)
+		if e != nil {
+			row.Error = e.Error()
+			return
+		}
+		if review.DestinationId != row.DestinationID {
+			row.Error = "The review belongs to another destination."
+			return
+		}
+		row.Review = review
+		for _, c := range review.Changes {
+			if c.Actionable {
+				row.approved = append(row.approved, &pb.SetupApproval{ChangeId: c.Id, Precondition: c.Precondition})
+			}
+		}
+	})
+	if dry {
+		return finishSetup(inv, report)
+	}
+	batch := developertools.OutgoingBatch{BatchID: uuid.NewString(), AuthorityID: r.authority}
+	for i, row := range report.Destinations {
+		if len(row.approved) == 0 {
+			continue
+		}
+		row.OperationID = uuid.NewString()
+		route := r.origin
+		if r.destinations[i].worker == "" {
+			route = "local"
+		}
+		batch.Destinations = append(batch.Destinations, developertools.OutgoingDestination{OperationID: row.OperationID, DestinationID: row.DestinationID, WorkerID: row.WorkerID, Route: route, Admission: "unknown"})
+	}
+	if len(batch.Destinations) == 0 {
+		return finishSetup(inv, report)
+	}
+	if !boolFlag(inv, "yes") {
+		if err = report.RenderText(inv.Printer.Err); err != nil {
+			return nil, err
+		}
+		question := "Save the reviewed manual step?"
+		for _, row := range report.Destinations {
+			if slices.ContainsFunc(row.Review.GetChanges(), func(c *pb.SetupChange) bool {
+				return c.Actionable && c.Action != pb.SetupAction_SETUP_ACTION_MANUAL_STEP
+			}) {
+				question = "Apply the reviewed changes?"
+				break
+			}
+		}
+		confirmed, e := confirmSetup(inv, question)
+		if e != nil {
+			return nil, e
+		}
+		if !confirmed {
+			return nil, nil
+		}
+	}
+	if err = r.host.SaveOutgoing(inv.Context, batch); err != nil {
+		return nil, fmt.Errorf("save outgoing setup batch: %w", err)
+	}
+	report.BatchID = batch.BatchID
+	parallelDestinations(r, func(i int, d setupDestination) {
+		row := report.Destinations[i]
+		if row.OperationID == "" {
+			return
+		}
+		res, e := d.apply(inv.Context, &pb.ApplySetupRequest{Intent: row.intent, OperationId: row.OperationID, ReviewDigest: row.Review.ReviewDigest, Approved: row.approved})
+		if e != nil {
+			row.Error = e.Error()
+			return
+		}
+		if e = recordSetupReceipt(inv.Context, r, row, res.GetReceipt()); e != nil {
+			row.Error = e.Error()
+		}
+	})
+	return finishSetup(inv, report)
+}
+func recordSetupReceipt(ctx context.Context, r *setupRoutes, row *setupDestinationResult, receipt *pb.SetupReceipt) error {
+	if receipt == nil || receipt.OperationId != row.OperationID || receipt.DestinationId != row.DestinationID {
+		return fmt.Errorf("the receipt does not identify the reviewed operation")
+	}
+	row.Receipt = receipt
+	admission := "admitted"
+	if receipt.State == pb.SetupRunState_SETUP_RUN_STATE_RETIRED {
+		admission = "retired"
+	}
+	return r.host.ConfirmOutgoing(ctx, r.authority, row.OperationID, admission)
+}
+func setupStatus(inv *cli.Invocation, completion bool) (any, error) {
+	var shells []pb.SetupShell
+	if completion {
+		raw := inv.StringArray("shell")
+		if arg := inv.Arg("shell"); arg != "" {
+			raw = append(raw, arg)
+		}
+		if len(raw) > 0 && boolFlag(inv, "all-shells") {
+			return nil, cli.Usagef("--all-shells excludes explicit shell families")
+		}
+		for _, v := range raw {
+			f, e := parseSetupShell(v)
+			if e != nil {
+				return nil, e
+			}
+			shells = append(shells, f)
+		}
+	}
+	r, err := openSetupRoutes(inv, false, "")
+	if err != nil {
+		return nil, err
+	}
+	defer r.close()
+	report := inspectDestinations(inv.Context, r)
+	report.showStatus = true
+	parallelDestinations(r, func(i int, d setupDestination) {
+		row := report.Destinations[i]
+		if row.Status == nil {
+			return
+		}
+		hs, e := d.history(inv.Context, row.DestinationID)
+		if e != nil {
+			row.Error = e.Error()
+			return
+		}
+		for _, h := range hs {
+			if h.OutstandingItems > 0 {
+				row.History = append(row.History, h)
+				resp, e := d.result(inv.Context, row.DestinationID, h.OperationId)
+				if e != nil {
+					row.Error = e.Error()
+					return
+				}
+				for _, item := range resp.GetReceipt().GetItems() {
+					if item.NextAction == 0 {
+						continue
+					}
+					if completion && item.Key.GetCompletion() == 0 && item.Key.GetStartupFile() == 0 && item.Key.GetStartupProfileId() == "" {
+						continue
+					}
+					row.Outstanding = append(row.Outstanding, setupOutstandingItem{OperationID: h.OperationId, ResourceID: item.ResourceId, Revision: item.ExpectedRevision, NextAction: item.NextAction.String(), Detail: item.Detail, Paths: item.Paths, BackupPath: item.BackupPath, ManualCommand: item.ManualCommand})
+				}
+			}
+		}
+		if completion {
+			filterCompletionStatus(row.Status, shells, boolFlag(inv, "all-shells"))
+		}
+	})
+	return finishSetup(inv, report)
+}
+func filterCompletionStatus(s *pb.InspectSetupResponse, families []pb.SetupShell, all bool) {
+	families = slices.Clone(families)
+	if !all && len(families) == 0 {
+		for _, p := range s.InstalledShells {
+			if p.IsDefault {
+				families = append(families, p.Shell)
+			}
+		}
+	}
+	s.InstalledShells = slices.DeleteFunc(s.InstalledShells, func(p *pb.SetupShellInstallation) bool { return !all && !slices.Contains(families, p.Shell) })
+	matches := func(k *pb.SetupKey) bool {
+		family := k.GetCompletion()
+		if family == 0 {
+			family = k.GetStartupFile()
+		}
+		return family != 0 && (all || slices.Contains(families, family)) || k.GetStartupProfileId() != "" && slices.ContainsFunc(s.InstalledShells, func(p *pb.SetupShellInstallation) bool { return p.ProfileId == k.GetStartupProfileId() })
+	}
+	s.Options = slices.DeleteFunc(s.Options, func(o *pb.SetupOption) bool { return !matches(o.Key) })
+	s.Resources = slices.DeleteFunc(s.Resources, func(r *pb.SetupResource) bool { return !matches(r.Key) })
+}

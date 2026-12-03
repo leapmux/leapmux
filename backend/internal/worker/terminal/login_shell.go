@@ -2,13 +2,11 @@ package terminal
 
 import (
 	"regexp"
-	"strings"
+
+	"github.com/leapmux/leapmux/internal/shelldiscovery"
 )
 
-const (
-	nushellExecutable      = "nu"
-	nushellExecutableAlias = "nushell"
-)
+const nushellExecutable = "nu"
 
 var (
 	pwshPattern = regexp.MustCompile(`^(?:pwsh|powershell)(?:-preview)?$`)
@@ -29,20 +27,8 @@ func IsPwsh(name string) bool {
 // `.exe`-stripped, splitting on both "/" and "\" regardless of host OS so
 // Windows paths compare correctly on Unix builds (where filepath.Base would
 // leave `C:\...\pwsh.exe` intact).
-func ShellBaseName(p string) string {
-	base := p
-	if i := strings.LastIndexAny(p, `/\`); i >= 0 {
-		base = p[i+1:]
-	}
-	name := strings.TrimSuffix(strings.ToLower(base), ".exe")
-	switch name {
-	case "bsd-csh":
-		return "csh"
-	case nushellExecutableAlias:
-		return nushellExecutable
-	default:
-		return name
-	}
+func ShellBaseName(path string) string {
+	return shelldiscovery.BaseName(path)
 }
 
 // LoginShellArgs returns the flags needed to start the given shell as an

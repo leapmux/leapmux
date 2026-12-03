@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+var cliBinaryName = cliBinaryNameFor(runtime.GOOS)
+
 // writeExec writes a file with mode in dir, creating dir if needed.
 func writeExec(t *testing.T, dir, name string, contents []byte, mode os.FileMode) string {
 	t.Helper()

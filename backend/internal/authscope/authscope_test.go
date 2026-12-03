@@ -331,21 +331,18 @@ func TestAdminScopesCoverEveryAdminToken(t *testing.T) {
 	assert.Len(t, listed, len(authscope.AdminScopes()))
 }
 
-// TestNonAdminGrantIsEverythingExceptAdministration pins the default both mint
-// surfaces take, which is the property the deleted api_tokens.admin_scope
-// column defended.
 func TestNonAdminGrantIsEverythingExceptAdministration(t *testing.T) {
 	grant := authscope.NonAdminGrant()
-	assert.False(t, grant.IsUnscoped(), "the default must be a FINITE set, so a ceiling can narrow it")
+	assert.False(t, grant.IsUnscoped(), "the non-admin grant must be a finite set, so a ceiling can narrow it")
 	for _, scope := range authscope.AdminScopes() {
-		assert.Falsef(t, grant.Allows(scope), "the default grant must not carry %s", scope)
+		assert.Falsef(t, grant.Allows(scope), "the non-admin grant must not carry %s", scope)
 	}
 	for _, scope := range authscope.Grantable() {
 		token, _ := authscope.Token(scope)
 		if strings.HasPrefix(token, "admin:") {
 			continue
 		}
-		assert.Truef(t, grant.Allows(scope), "the default grant must carry %s", scope)
+		assert.Truef(t, grant.Allows(scope), "the non-admin grant must carry %s", scope)
 	}
 }
 
@@ -395,4 +392,21 @@ func TestDelegationCeilingExcludesWorkerAdmin(t *testing.T) {
 	for _, adminScope := range authscope.AdminScopes() {
 		assert.Falsef(t, ceiling.Allows(adminScope), "delegation ceiling must exclude %s", adminScope)
 	}
+}
+
+func TestWorkerSetupScope(t *testing.T) {
+	t.Parallel()
+	setup := leapmuxv1.Scope_SCOPE_WORKER_SETUP
+	read := leapmuxv1.Scope_SCOPE_WORKER_READ
+	granted, err := authscope.Parse("worker:setup")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []leapmuxv1.Scope{read, setup}, granted.Close().Scopes())
+	assert.False(t, authscope.DelegationCeiling().Allows(setup))
+	for _, ceiling := range []authscope.ScopeSet{authscope.UnscopedGrant(), authscope.EveryGrantableScope(), granted.Close()} {
+		defaults := authscope.DefaultGrant(ceiling)
+		assert.False(t, defaults.Allows(setup))
+		assert.True(t, defaults.Allows(read))
+		assert.True(t, ceiling.Contains(defaults))
+	}
+	assert.True(t, authscope.DefaultGrant(authscope.ScopeSet{}).IsEmpty())
 }

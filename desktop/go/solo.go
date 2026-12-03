@@ -6,6 +6,7 @@ import (
 	"os"
 	"sync"
 
+	"github.com/leapmux/leapmux/developertools"
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/solo"
 	"github.com/leapmux/leapmux/worker/busywork"
@@ -19,6 +20,7 @@ type soloInstance interface {
 	// teardowns this process asked for.
 	Wait() error
 	InspectBusyWork(ctx context.Context) busywork.Snapshot
+	SetupAssociation() *developertools.SetupAssociation
 }
 
 type soloRuntime struct {

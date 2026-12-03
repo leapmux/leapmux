@@ -26,7 +26,7 @@ Choose whichever method fits your workflow — all three install the same bundle
 
 {{< tab name="LeapMux CLI" selected=true >}}
 
-The `leapmux` binary bundles all six skills offline so installed playbooks always match your CLI version. Local commands default to `--target auto`, which always manages `~/.agents/skills` and automatically includes `~/.claude/skills` when `~/.claude` exists (plus `~/.codex/skills`, `~/.cursor/skills`, and `~/.gemini/skills` when those directories already exist):
+The CLI bundles the six LeapMux skills for offline installation. The shared user directory is `~/.agents/skills`. The `auto` target also detects user directories for installed harnesses. Claude uses its configured `CLAUDE_CONFIG_DIR` or `~/.claude`. Antigravity's user directory is `~/.gemini/config/skills`. For a remote request, the selected Worker resolves its own directories.
 
 ```sh
 # Install all skills into auto-detected targets (~/.agents/skills, plus ~/.claude/skills when present)
@@ -41,7 +41,7 @@ leapmux skill install leapmux leapmux-delegate --scope project
 # Install and enable startup auto-sync on a remote Worker
 leapmux skill install --all --worker name:build-box --auto-sync
 
-# Stop syncing skills to one target directory on a remote Worker
+# Uninstall managed copies from the Claude target on the Worker
 leapmux skill uninstall --worker name:build-box --target claude
 
 # Inspect installed status, diff local changes, view a skill, or remove one
@@ -53,21 +53,16 @@ leapmux skill uninstall leapmux-council
 
 {{< /tab >}}
 
-{{< tab name="Preferences (Auto-Sync)" >}}
+{{< tab name="Preferences" >}}
 
-{{< screenshot src="preferences-agent-skills" alt="LeapMux Preferences Chat and Composer Agent skills panel showing Worker selector, auto-sync switch, target directories, and curated LeapMux skills" caption="Manage Agent Skills per connected Worker and target directory under Preferences → Chat & Composer → Agent skills." >}}
+Open **Preferences → Developer tools**. **Chat & Composer → Agent skills** opens the same page.
 
-Open **Preferences → Chat & Composer → Agent skills**:
+{{< screenshot src="preferences-agent-skills" alt="Agent Skills entry in Preferences linking to Developer tools" caption="Return to Developer tools to change an existing skill selection." >}}
 
-1. Choose a connected Worker.
-2. Select one or more target directories:
-   - `~/.agents/skills` — universal default (Codex, OpenCode, Gemini CLI, Antigravity, Cursor)
-   - `~/.claude/skills` — Claude Code
-   - `~/.codex/skills` — legacy Codex directory
-   - `~/.cursor/skills` — Cursor-specific directory
-   - `~/.gemini/skills` — Gemini CLI-specific directory
-3. Enable the skills you want installed on that Worker.
-4. Optionally turn on **Refresh enabled skills automatically on Worker startup** so LeapMux upgrades keep unmodified skills current automatically.
+1. Select the destinations and open **Review setup**.
+2. Choose **Agent Skills**, the skills, and their target directories. Selecting only Claude's directory writes only there. The review identifies existing copies when two harnesses discover the same skill.
+3. Choose whether to update skills at Worker startup. Each Worker keeps its own choice. Removing a skill or directory from this selection retains the files already installed there.
+4. Review the resolved directories and files on each machine. Apply the changes. To remove an installed copy, explicitly run `leapmux skill uninstall` for its target.
 
 {{< /tab >}}
 
@@ -88,6 +83,14 @@ Use `leapmux skill install --all` or Preferences auto-sync when you want skills 
 {{< /tabs >}}
 
 ## Safe upgrades and local edits
+
+Use a dry run to inspect the effect of an explicit install or uninstall. Compare a remote copy with that Worker's bundled version before deciding what to keep.
+
+```sh
+leapmux skill install leapmux-review --target claude --dry-run
+leapmux skill diff leapmux-review --worker name:build-box --target claude
+leapmux skill uninstall leapmux-review --target claude --dry-run
+```
 
 LeapMux tracks installed skill versions and file checksums so updates stay safe:
 

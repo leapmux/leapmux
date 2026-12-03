@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"errors"
 	"io"
 	"strings"
 
@@ -37,13 +38,17 @@ Drive workspaces, agents, terminals, files, and layouts directly with
 		newDownCommand(runners.modes),
 		newRecoverCommand(),
 		newCommandsCommand(root),
-		newCompletionCommand(root),
 	}
 	for _, c := range localCmds {
 		cli.DisallowInheritedFlags(c, "hub", "ssh", "via-worker")
 		cli.MarkLocalOnly(c)
 	}
 	root.AddCommand(localCmds...)
+	completion := newCompletionCommand(root)
+	cli.DisallowInheritedFlagsHere(completion, "hub", "ssh", "via-worker")
+	cmdcontrol.AddCompletionManagement(completion)
+	cli.MarkLocalUnlessFlags(completion, "worker", "all-destinations", "ssh")
+	root.AddCommand(completion)
 	root.AddCommand(newSshBridgeCommand())
 	assignRootCommandGroups(root)
 	for _, child := range root.Commands() {
@@ -84,6 +89,7 @@ func assignRootCommandGroups(root *cobra.Command) {
 		"context":      "Fleet & Auth",
 		"settings":     "Fleet & Auth",
 		"doctor":       "Fleet & Auth",
+		"setup":        "Fleet & Auth",
 		"up":           "Local Daemon",
 		"down":         "Local Daemon",
 		"daemon":       "Local Daemon",
@@ -211,10 +217,17 @@ func writeCompletion(root *cobra.Command, shell string, w io.Writer) error {
 		_, err := io.WriteString(w, "\nif [[ $(type -t compopt) = \"builtin\" ]]; then\n    complete -o default -F __start_leapmux lmx\nelse\n    complete -o default -o nospace -F __start_leapmux lmx\nfi\n")
 		return err
 	case "zsh":
-		if err := root.GenZshCompletion(w); err != nil {
+		var script bytes.Buffer
+		if err := root.GenZshCompletion(&script); err != nil {
 			return err
 		}
-		_, err := io.WriteString(w, "\ncompdef _leapmux lmx\n")
+		// compinit scans only the first line of an autoload file. The second
+		// line registers the same commands when a user sources stdout directly.
+		body, ok := strings.CutPrefix(script.String(), "#compdef leapmux\ncompdef _leapmux leapmux\n")
+		if !ok {
+			return errors.New("the generated zsh script has an unrecognized completion declaration")
+		}
+		_, err := io.WriteString(w, "#compdef leapmux lmx\ncompdef _leapmux leapmux lmx\n"+body)
 		return err
 	case "fish":
 		if err := root.GenFishCompletion(w, true); err != nil {

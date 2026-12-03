@@ -1,0 +1,177 @@
+package developertools
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"sync"
+
+	"github.com/leapmux/leapmux/util/drain"
+)
+
+// SetupDescriptor identifies the verified Worker running in this process.
+// Only native code receives the policy directory and the trusted CLI paths.
+type SetupDescriptor struct {
+	AuthorityID, WorkerID, OwnerID string
+	PolicyDirectory, PolicyStoreID string
+	AccountID, InstallationID      string
+	Generator, CommandSource       string
+	Generation                     uint64
+}
+
+type SetupAssociation struct {
+	mu       sync.Mutex
+	current  SetupDescriptor
+	host     *Host
+	online   bool
+	closed   bool
+	admitted drain.Counter
+	epoch    uint64
+}
+
+func (a *SetupAssociation) Publish(ctx context.Context, h *Host, hub, owner string) (SetupDescriptor, bool, error) {
+	if hub == "" || owner == "" || h.config.WorkerID == "" {
+		return SetupDescriptor{}, false, errors.New("the Worker registration is incomplete")
+	}
+	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		return SetupDescriptor{}, false, ErrReviewChanged
+	}
+	a.epoch++
+	epoch := a.epoch
+	if a.current.WorkerID != h.config.WorkerID || a.current.OwnerID != owner || a.current.AuthorityID != hub {
+		a.online = false
+	}
+	a.mu.Unlock()
+	account, err := h.config.Account(ctx)
+	if err != nil {
+		return SetupDescriptor{}, false, err
+	}
+	if !checkAccount(account) {
+		return SetupDescriptor{}, false, errors.New("cannot identify the Worker OS account")
+	}
+	dir, err := filepath.EvalSymlinks(h.config.PolicyDirectory)
+	if err != nil {
+		return SetupDescriptor{}, false, err
+	}
+	store, err := PolicyStoreIdentity(dir)
+	if err != nil {
+		return SetupDescriptor{}, false, err
+	}
+	next := SetupDescriptor{AuthorityID: hub, WorkerID: h.config.WorkerID, OwnerID: owner, PolicyDirectory: dir, PolicyStoreID: store, AccountID: account.ID, InstallationID: account.InstallationID, Generator: h.config.Generator, CommandSource: h.config.CommandSource}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closed || epoch != a.epoch {
+		return SetupDescriptor{}, false, ErrReviewChanged
+	}
+	next.Generation = a.current.Generation
+	if a.online && a.current == next {
+		return next, false, nil
+	}
+	next.Generation++
+	host := *h
+	host.config.PolicyDirectory = dir
+	a.current = next
+	a.host = &host
+	a.online = true
+	return next, true, nil
+}
+
+func (a *SetupAssociation) Current() (SetupDescriptor, bool) {
+	if a == nil {
+		return SetupDescriptor{}, false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.current, a.online && !a.closed
+}
+
+// Disconnect closes admission before a stop or identity change. Already
+// admitted units retain their lease until they publish their durable result.
+func (a *SetupAssociation) Disconnect() { a.mu.Lock(); a.online = false; a.epoch++; a.mu.Unlock() }
+func (a *SetupAssociation) Stop() <-chan struct{} {
+	a.mu.Lock()
+	a.closed = true
+	a.online = false
+	a.epoch++
+	a.mu.Unlock()
+	return a.admitted.DoneChan()
+}
+func (a *SetupAssociation) Close() { <-a.Stop() }
+
+func (a *SetupAssociation) admit(want SetupDescriptor) (func(), error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.online || a.closed || a.current != want {
+		return nil, ErrReviewChanged
+	}
+	a.admitted.Add()
+	return a.admitted.Done, nil
+}
+
+func (a *SetupAssociation) Bind(want SetupDescriptor, kind, principal, session string, readFiles bool) (*Host, error) {
+	if a == nil {
+		return nil, ErrReviewChanged
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.online || a.closed || a.current != want || principal != want.OwnerID {
+		return nil, ErrReviewChanged
+	}
+	p := Principal{Kind: kind, AuthorityID: want.AuthorityID, UserID: principal, WorkerID: want.WorkerID, PolicyOwnerID: want.OwnerID, PolicyStoreID: want.PolicyStoreID, DesktopSession: session, CanReadFiles: readFiles}
+	h := a.host.ForPrincipal(p)
+	h.config.AdmitUnit = func(_ context.Context, _ Principal) (func(), error) {
+		id, err := PolicyStoreIdentity(want.PolicyDirectory)
+		if err != nil || id != want.PolicyStoreID {
+			return nil, ErrReviewChanged
+		}
+		return a.admit(want)
+	}
+	return h, nil
+}
+
+// WithAdmission also requires a native session lease before a Worker-associated
+// Desktop unit can enter the filesystem coordinator.
+func (h *Host) WithAdmission(acquire func(context.Context) (func(), error)) *Host {
+	result := *h
+	previous := h.config.AdmitUnit
+	result.config.AdmitUnit = func(ctx context.Context, p Principal) (func(), error) {
+		done, err := acquire(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if previous == nil {
+			return done, nil
+		}
+		release, err := previous(ctx, p)
+		if err != nil {
+			done()
+			return nil, err
+		}
+		return func() { release(); done() }, nil
+	}
+	return &result
+}
+
+func (h *Host) MatchesAccount(ctx context.Context, d SetupDescriptor) bool {
+	a, err := h.config.Account(ctx)
+	return err == nil && a.ID == d.AccountID && a.InstallationID == d.InstallationID
+}
+
+func (h *Host) withAdmission(ctx context.Context, p Principal, run func() error) error {
+	if h.config.EphemeralRegistration {
+		return errPersistentWorker
+	}
+	if h.config.AdmitUnit == nil {
+		return run()
+	}
+	release, err := h.config.AdmitUnit(ctx, p)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return run()
+}
+
+var errPersistentWorker = errors.New("select a persistent Worker to apply setup and recover its results")

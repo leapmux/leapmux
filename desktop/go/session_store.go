@@ -264,6 +264,31 @@ func (j *persistentJar) snapshot() http.CookieJar {
 	return snapshot
 }
 
+// clearSession removes all spellings, paths and domains of the Hub credential.
+// Auxiliary cookies such as a reverse proxy login stay available.
+func (j *persistentJar) clearSession() error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	var expired []*http.Cookie
+	for key, record := range j.record {
+		if !sessioncookie.IsName(record.Name) {
+			continue
+		}
+		cookie := record.toHTTP()
+		cookie.MaxAge = -1
+		expired = append(expired, &cookie)
+		delete(j.record, key)
+		delete(j.order, key)
+	}
+	j.inner.SetCookies(j.base, expired)
+	j.diskDirty = true
+	j.persistLocked()
+	if j.diskDirty {
+		return fmt.Errorf("could not remove the saved Desktop session")
+	}
+	return nil
+}
+
 // persistLocked writes or removes the session file. The caller holds j.mu.
 func (j *persistentJar) persistLocked() {
 	if j.path == "" {

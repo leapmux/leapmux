@@ -8,6 +8,8 @@ mod frame;
 // `leapmux.desktop.v1` to the shared build message as
 // `super::super::v1::BuildInfo`.
 pub(crate) mod leapmux {
+    // The shared schema also defines Worker and on-disk journal messages.
+    #[allow(dead_code)]
     pub(crate) mod v1 {
         include!(concat!(env!("OUT_DIR"), "/leapmux.v1.rs"));
     }
@@ -236,6 +238,8 @@ const APP_SUBMENU_ID: &str = "leapmux-app-menu";
 const SHOW_ABOUT_MENU_ID: &str = "show-about";
 #[cfg(target_os = "macos")]
 const SHOW_PREFERENCES_MENU_ID: &str = "show-preferences";
+#[cfg(target_os = "macos")]
+const SHOW_DEVELOPER_TOOLS_MENU_ID: &str = "show-developer-tools";
 #[cfg(target_os = "macos")]
 const QUIT_APP_MENU_ID: &str = "quit-app";
 #[cfg(target_os = "macos")]
@@ -916,6 +920,15 @@ async fn send_sidecar_request(
     sidecar: &SidecarProcess,
     method: proto::request::Method,
 ) -> Result<proto::Response, String> {
+    send_session_request(sidecar, method, String::new(), String::new()).await
+}
+
+async fn send_session_request(
+    sidecar: &SidecarProcess,
+    method: proto::request::Method,
+    expected_session_binding: String,
+    request_id: String,
+) -> Result<proto::Response, String> {
     struct PendingRequestGuard<'a> {
         pending: &'a PendingMap,
         id: u64,
@@ -942,6 +955,8 @@ async fn send_sidecar_request(
     let frame = proto::Frame {
         message: Some(proto::frame::Message::Request(proto::Request {
             id,
+            expected_session_binding,
+            request_id,
             method: Some(method),
         })),
     };
@@ -1430,7 +1445,10 @@ async fn connect_distributed(
 
 fn read_raw_invoke_body(request: &tauri::ipc::Request<'_>) -> Result<Vec<u8>, String> {
     match request.body() {
-        tauri::ipc::InvokeBody::Raw(bytes) => Ok(bytes.clone()),
+        tauri::ipc::InvokeBody::Raw(bytes) if bytes.len() <= MAX_FRAME_SIZE_BYTES as usize => {
+            Ok(bytes.clone())
+        }
+        tauri::ipc::InvokeBody::Raw(_) => Err("raw invoke exceeds the sidecar frame limit".into()),
         tauri::ipc::InvokeBody::Json(serde_json::Value::Array(values)) => json_bytes(values),
         _ => Err("expected raw bytes body".to_string()),
     }
@@ -1502,15 +1520,18 @@ async fn proxy_http(
 
     let result = async {
         let resp = check_response(
-            shell
-                .send_request_async(proto::request::Method::ProxyHttp(proto::ProxyHttpRequest {
+            send_session_request(
+                &shell.session.sidecar,
+                proto::request::Method::ProxyHttp(proto::ProxyHttpRequest {
                     method,
                     path,
                     headers,
                     body,
-                    request_id: request_id.clone(),
-                }))
-                .await?,
+                }),
+                String::new(),
+                request_id.clone(),
+            )
+            .await?,
         )?;
         match resp.result {
             Some(proto::response::Result::ProxyHttp(r)) => Ok(r.encode_to_vec()),
@@ -1523,87 +1544,130 @@ async fn proxy_http(
 }
 
 #[tauri::command]
-async fn cancel_proxy_http(
+async fn cancel_request(
     shell: State<'_, Arc<DesktopShell>>,
     request_id: String,
 ) -> Result<(), String> {
     check_response(
         shell
-            .send_request_async(proto::request::Method::CancelProxyHttp(
-                proto::CancelProxyHttpRequest { request_id },
+            .send_request_async(proto::request::Method::CancelRequest(
+                proto::CancelRequest { request_id },
             ))
             .await?,
     )?;
     Ok(())
 }
 
-// --- CLI PATH integration (macOS only at the sidecar level) ---
-
-#[derive(Serialize)]
-struct CliPathStatusPayload {
-    state: i32,
-    bundled: String,
-    resolved: String,
-    target: String,
-    #[serde(rename = "targetKind")]
-    target_kind: i32,
-}
-
-#[tauri::command]
-async fn cli_path_status(
-    shell: State<'_, Arc<DesktopShell>>,
-) -> Result<CliPathStatusPayload, String> {
-    let resp = check_response(
-        shell
-            .send_request_async(proto::request::Method::CliPathStatus(
-                proto::CliPathStatusRequest {},
-            ))
-            .await?,
-    )?;
-
-    match resp.result {
-        Some(proto::response::Result::CliPathStatus(r)) => Ok(CliPathStatusPayload {
-            state: r.state,
-            bundled: r.bundled,
-            resolved: r.resolved,
-            target: r.target,
-            target_kind: r.target_kind,
-        }),
-        _ => Err("unexpected response for cli_path_status".to_string()),
+fn require_setup_workspace(window: &WebviewWindow, state: &RuntimeState) -> Result<(), String> {
+    let url = window.url().map_err(|err| err.to_string())?;
+    let app_origin = window
+        .convert_file_src("", Some("tauri"))
+        .ok()
+        .and_then(|u| Url::parse(&u).ok());
+    let dev_url = tauri::is_dev()
+        .then(|| window.config().build.dev_url.clone())
+        .flatten();
+    if !is_setup_workspace(
+        window.label(),
+        &url,
+        app_origin.as_ref(),
+        dev_url.as_ref(),
+        state,
+    ) {
+        return Err("Open a connected workspace to use developer tools".into());
     }
+    Ok(())
 }
 
-#[derive(Serialize)]
-struct CliInstallSymlinkPayload {
-    result: i32,
-    command: String,
-    path: String,
-    message: String,
+fn is_setup_workspace(
+    label: &str,
+    url: &Url,
+    origin: Option<&Url>,
+    dev: Option<&Url>,
+    state: &RuntimeState,
+) -> bool {
+    label == MAIN_WINDOW_LABEL
+        && state.connected
+        && state.shell_mode != ShellMode::Launcher
+        && url.scheme() != "about"
+        && navigation::is_app_url(url, origin, dev)
 }
 
-#[tauri::command]
-async fn cli_install_symlink(
-    shell: State<'_, Arc<DesktopShell>>,
-    force: bool,
-) -> Result<CliInstallSymlinkPayload, String> {
-    let resp = check_response(
-        shell
-            .send_request_async(proto::request::Method::CliInstallSymlink(
-                proto::CliInstallSymlinkRequest { force },
-            ))
-            .await?,
-    )?;
-
-    match resp.result {
-        Some(proto::response::Result::CliInstallSymlink(r)) => Ok(CliInstallSymlinkPayload {
-            result: r.result,
-            command: r.command,
-            path: r.path,
-            message: r.message,
-        }),
-        _ => Err("unexpected response for cli_install_symlink".to_string()),
-    }
+// Each command decodes its own generated request and accepts only its paired
+// response. Both Tauri IPC implementations can carry these protobuf bytes.
+macro_rules! setup_command {
+    ($command:ident, $request:ty, $variant:ident) => {
+        #[tauri::command]
+        async fn $command(
+            window: WebviewWindow,
+            shell: State<'_, Arc<DesktopShell>>,
+            request: tauri::ipc::Request<'_>,
+        ) -> Result<tauri::ipc::Response, String> {
+            require_setup_workspace(&window, &shell.runtime_state())?;
+            let bytes = read_raw_invoke_body(&request)?;
+            let payload = <$request>::decode(bytes.as_slice()).map_err(|err| err.to_string())?;
+            let response = check_response(
+                send_session_request(
+                    &shell.session.sidecar,
+                    proto::request::Method::$variant(payload),
+                    read_header_str(&request, contracts_generated::IPC_HEADER_SESSION_BINDING)?
+                        .to_owned(),
+                    request
+                        .headers()
+                        .get(IPC_HEADER_REQUEST_ID)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or_default()
+                        .to_owned(),
+                )
+                .await?,
+            )?;
+            match response.result {
+                Some(proto::response::Result::$variant(result)) => {
+                    Ok(raw_response(result.encode_to_vec()))
+                }
+                _ => Err(format!(
+                    "unexpected sidecar response for {}",
+                    stringify!($command)
+                )),
+            }
+        }
+    };
 }
+
+setup_command!(
+    inspect_setup,
+    leapmux::v1::InspectSetupRequest,
+    InspectSetup
+);
+setup_command!(
+    preview_setup,
+    leapmux::v1::PreviewSetupRequest,
+    PreviewSetup
+);
+setup_command!(apply_setup, leapmux::v1::ApplySetupRequest, ApplySetup);
+setup_command!(
+    get_setup_result,
+    leapmux::v1::GetSetupResultRequest,
+    GetSetupResult
+);
+setup_command!(
+    list_setup_results,
+    leapmux::v1::ListSetupResultsRequest,
+    ListSetupResults
+);
+setup_command!(verify_setup, leapmux::v1::VerifySetupRequest, VerifySetup);
+setup_command!(resume_setup, leapmux::v1::ResumeSetupRequest, ResumeSetup);
+setup_command!(retire_setup, leapmux::v1::RetireSetupRequest, RetireSetup);
+setup_command!(
+    claim_setup_suggestion,
+    proto::ClaimSetupSuggestionRequest,
+    ClaimSetupSuggestion
+);
+setup_command!(
+    end_desktop_session,
+    proto::EndDesktopSessionRequest,
+    EndDesktopSession
+);
 
 const NOTICE_WINDOW_LABEL: &str = "notice";
 
@@ -3085,6 +3149,14 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         None::<&str>,
     )?;
 
+    let show_developer_tools = MenuItem::with_id(
+        app,
+        SHOW_DEVELOPER_TOOLS_MENU_ID,
+        "Developer tools…",
+        true,
+        None::<&str>,
+    )?;
+
     let open_web_inspector = MenuItem::with_id(
         app,
         OPEN_WEB_INSPECTOR_MENU_ID,
@@ -3109,6 +3181,7 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &show_about,
             &show_preferences,
+            &show_developer_tools,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::services(app, None)?,
             &PredefinedMenuItem::separator(app)?,
@@ -3230,6 +3303,8 @@ fn main() {
             #[cfg(target_os = "macos")]
             if event.id() == SHOW_ABOUT_MENU_ID {
                 let _ = app.emit(contracts_generated::EVENT_MENU_SHOW_ABOUT, ());
+            } else if event.id() == SHOW_DEVELOPER_TOOLS_MENU_ID {
+                let _ = app.emit(contracts_generated::EVENT_MENU_SHOW_DEVELOPER_TOOLS, ());
             } else if event.id() == SHOW_PREFERENCES_MENU_ID {
                 let _ = app.emit(contracts_generated::EVENT_MENU_SHOW_PREFERENCES, ());
             } else if event.id() == QUIT_APP_MENU_ID {
@@ -3464,9 +3539,17 @@ fn main() {
             connect_solo,
             connect_distributed,
             proxy_http,
-            cancel_proxy_http,
-            cli_path_status,
-            cli_install_symlink,
+            cancel_request,
+            inspect_setup,
+            preview_setup,
+            apply_setup,
+            get_setup_result,
+            list_setup_results,
+            verify_setup,
+            resume_setup,
+            retire_setup,
+            claim_setup_suggestion,
+            end_desktop_session,
             open_notice_window,
             open_channel_relay,
             read_channel_relay,
@@ -3627,6 +3710,7 @@ mod tests {
                     values: vec!["one".to_string(), "two".to_string()],
                 },
             )]),
+            session_binding: "native binding".into(),
             body: prost::bytes::Bytes::from_static(b"payload"),
         };
         let wire = response.encode_to_vec();
@@ -3641,6 +3725,42 @@ mod tests {
                 assert_eq!(decoded.body.as_ref(), b"payload");
             }
             tauri::ipc::InvokeResponseBody::Json(_) => panic!("expected a raw response body"),
+        }
+    }
+
+    #[test]
+    fn developer_tools_require_the_connected_main_app_window() {
+        let shell = fresh_state().into_inner().expect("shell state");
+        let mut state = RuntimeState {
+            shell_mode: ShellMode::Launcher,
+            connected: false,
+            hub_url: String::new(),
+            local_worker_running: false,
+            local_worker_id: String::new(),
+            capabilities: capabilities_for(&shell),
+        };
+        let origin = Url::parse("tauri://localhost").unwrap();
+        let workspace = Url::parse("tauri://localhost/o/team").unwrap();
+        let check = |label: &str, url: &Url, state: &RuntimeState| {
+            is_setup_workspace(label, url, Some(&origin), None, state)
+        };
+        assert!(!check(MAIN_WINDOW_LABEL, &workspace, &state));
+        state.connected = true;
+        assert!(!check(MAIN_WINDOW_LABEL, &workspace, &state));
+        for mode in [ShellMode::Solo, ShellMode::Distributed] {
+            state.shell_mode = mode;
+            assert!(check(MAIN_WINDOW_LABEL, &workspace, &state));
+            assert!(!check(NOTICE_WINDOW_LABEL, &workspace, &state));
+            assert!(!check(
+                MAIN_WINDOW_LABEL,
+                &Url::parse("about:blank").unwrap(),
+                &state
+            ));
+            assert!(!check(
+                MAIN_WINDOW_LABEL,
+                &Url::parse("https://hub.example/test").unwrap(),
+                &state
+            ));
         }
     }
 
@@ -4503,6 +4623,52 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn setup_request_keeps_the_initiating_session_through_the_sidecar_frame() {
+        let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
+        let (writer_tx, mut receiver) = mpsc::unbounded_channel();
+        let sidecar = SidecarProcess {
+            _child: None,
+            writer_tx,
+            pending: pending.clone(),
+            next_id: AtomicU64::new(1),
+        };
+        let peer = thread::spawn(move || {
+            let frame = receiver.blocking_recv().expect("setup frame");
+            let Some(proto::frame::Message::Request(request)) = frame.message else {
+                panic!("expected request");
+            };
+            assert_eq!(request.expected_session_binding, "initiating-session");
+            let Some(proto::request::Method::RetireSetup(retire)) = request.method else {
+                panic!("expected retire");
+            };
+            assert_eq!(retire.operation_id, "approved-operation");
+            let response = proto::Response {
+                id: request.id,
+                ..Default::default()
+            };
+            pending
+                .lock()
+                .unwrap()
+                .remove(&request.id)
+                .unwrap()
+                .send(Ok(response))
+                .unwrap();
+        });
+        let request = leapmux::v1::RetireSetupRequest {
+            destination_id: "machine".into(),
+            operation_id: "approved-operation".into(),
+        };
+        tauri::async_runtime::block_on(send_session_request(
+            &sidecar,
+            proto::request::Method::RetireSetup(request),
+            "initiating-session".into(),
+            String::new(),
+        ))
+        .expect("sidecar response");
+        peer.join().expect("peer");
     }
 
     #[test]
@@ -5442,6 +5608,8 @@ mod tests {
             .send(proto::Frame {
                 message: Some(proto::frame::Message::Request(proto::Request {
                     id: 1,
+                    expected_session_binding: String::new(),
+                    request_id: String::new(),
                     method: Some(proto::request::Method::Shutdown(proto::ShutdownRequest {})),
                 })),
             })

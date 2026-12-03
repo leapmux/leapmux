@@ -436,7 +436,7 @@ func TestLocalCommandsRejectInheritedHubFlag(t *testing.T) {
 func TestCompletionRegistersLmxAliasInEveryShell(t *testing.T) {
 	expected := map[string]string{
 		"bash":       "complete -o default -F __start_leapmux lmx",
-		"zsh":        "compdef _leapmux lmx",
+		"zsh":        "compdef _leapmux leapmux lmx",
 		"fish":       "complete -c lmx -w leapmux",
 		"powershell": "Register-ArgumentCompleter -CommandName 'lmx'",
 		"elvish":     "set edit:completion:arg-completer[lmx]",

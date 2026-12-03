@@ -158,7 +158,7 @@ leapmux admin api-token issue ci-bot --installation-name "ci-runner-3" --ttl 360
 
 - **Omit `--ttl` (or pass `0`):** mints a renewing credential (access token {{< duration access-token >}} + refresh token, up to {{< duration absolute-cap >}}), unless issued by another CLI credential.
 - **Pass `--ttl <seconds>`:** mints a fixed-lifetime service credential with no refresh token (up to {{< duration absolute-cap >}}).
-- **`--scope`:** omitting `--scope` grants all non-admin owner permissions. Admin scopes require both the target user and the issuer to hold them; a credential can never issue one wider than itself.
+- **`--scope`:** omitting `--scope` excludes Hub administration and `worker:setup`. Request `worker:setup` explicitly to configure developer tools. Admin scopes require both the target user and the issuer to hold them. The issued credential must fit within the issuer’s grant.
 
 {{< callout type="info" >}}
 When SMTP is configured and the target user's email is verified, the Hub emails the user whenever an administrator issues a token for their account, listing the installation name and every granted scope.

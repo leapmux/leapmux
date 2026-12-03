@@ -50,12 +50,13 @@
     "tauriEvents": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["sidecarLog", "browserAuthResult", "menuShowAbout", "menuShowPreferences", "tunnelsChanged", "localWorkerStatusChanged", "appConfirmQuit", "sshAuthPrompt", "sshAuthPromptClosed", "sshAuthStateChanged"],
+      "required": ["sidecarLog", "browserAuthResult", "menuShowAbout", "menuShowPreferences", "menuShowDeveloperTools", "tunnelsChanged", "localWorkerStatusChanged", "appConfirmQuit", "sshAuthPrompt", "sshAuthPromptClosed", "sshAuthStateChanged"],
       "properties": {
         "sidecarLog": { "$ref": "#/$defs/tauriEvent" },
         "browserAuthResult": { "$ref": "#/$defs/tauriEvent" },
         "menuShowAbout": { "$ref": "#/$defs/tauriEvent" },
         "menuShowPreferences": { "$ref": "#/$defs/tauriEvent" },
+        "menuShowDeveloperTools": { "$ref": "#/$defs/tauriEvent" },
         "tunnelsChanged": { "$ref": "#/$defs/tauriEvent" },
         "localWorkerStatusChanged": { "$ref": "#/$defs/tauriEvent" },
         "appConfirmQuit": { "$ref": "#/$defs/tauriEvent" },
@@ -67,13 +68,14 @@
     "ipcHeaders": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["method", "path", "headers", "relayId", "requestId"],
+      "required": ["method", "path", "headers", "relayId", "requestId", "sessionBinding"],
       "properties": {
         "method": { "$ref": "#/$defs/ipcHeader" },
         "path": { "$ref": "#/$defs/ipcHeader" },
         "headers": { "$ref": "#/$defs/ipcHeader" },
         "relayId": { "$ref": "#/$defs/ipcHeader" },
-        "requestId": { "$ref": "#/$defs/ipcHeader" }
+        "requestId": { "$ref": "#/$defs/ipcHeader" },
+        "sessionBinding": { "$ref": "#/$defs/ipcHeader" }
       }
     },
     "windowBehavior": {

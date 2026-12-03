@@ -26,7 +26,7 @@ type diffEdit struct {
 // unifiedDiff produces a GNU unified diff between oldText (fromName) and
 // newText (toName) with 3 lines of context. It returns "" when both texts are
 // byte-identical.
-func unifiedDiff(fromName, toName, oldText, newText string) string {
+func UnifiedDiff(fromName, toName, oldText, newText string) string {
 	if oldText == newText {
 		return ""
 	}

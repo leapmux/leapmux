@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -34,9 +35,8 @@ import (
 // and sends two SIGHUPs meanwhile. The child must save the rotated credential
 // first, and only then end by the hang-up.
 func TestControlCommandSavesARotationBeforeAHangUpEndsIt(t *testing.T) {
-	// The child reads the credential file under the sandbox home. Clear each
-	// variable that selects another directory, and each variable of a LeapMux
-	// tab: inside a tab, the child would hand the command to the Worker's CLI.
+	// Use the sandbox credential directory and disable the tab CLI handoff
+	// so the child executes this binary against the fixture Hub.
 	locallistentest.SandboxHome(t)
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", "")
@@ -66,6 +66,11 @@ func TestControlCommandSavesARotationBeforeAHangUpEndsIt(t *testing.T) {
 			"token_id":           "tok-1",
 		})
 	})
+	// After rotation, workspace list sends both RPCs concurrently. A response
+	// could end the command before the OS delivers the re-raised SIGHUP.
+	waitForDisconnect := func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
+	mux.HandleFunc(leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, waitForDisconnect)
+	mux.HandleFunc(leapmuxv1connect.SectionServiceListSectionsProcedure, waitForDisconnect)
 	hub := hubtransporttest.NewServer(t, mux)
 	t.Cleanup(hub.Close)
 	// The access token is inside the renewal window, so the command refreshes
@@ -125,6 +130,6 @@ func TestControlCommandSavesARotationBeforeAHangUpEndsIt(t *testing.T) {
 	require.True(t, errors.As(waitErr, &exitErr), "the command must end by the signal, got: %v\nstderr: %s", waitErr, stderr.String())
 	status, ok := exitErr.Sys().(syscall.WaitStatus)
 	require.True(t, ok)
-	require.True(t, status.Signaled(), "the command exited with code %d, not by a signal", status.ExitStatus())
+	require.True(t, status.Signaled(), "the command exited with code %d before SIGHUP ended it\nstderr: %s", status.ExitStatus(), stderr.String())
 	assert.Equal(t, syscall.SIGHUP, status.Signal())
 }

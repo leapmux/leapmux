@@ -2,6 +2,7 @@ syntax = "proto3";
 package leapmux.desktop.v1;
 
 import "leapmux/v1/build_info.proto";
+import "leapmux/v1/setup.proto";
 
 // --- Top-level wire message ---
 
@@ -17,6 +18,10 @@ message Frame {
 
 message Request {
   uint64 id = 1;
+  // Setup admission compares the session of the initiating webview operation.
+  string expected_session_binding = 2;
+  // A renderer ID correlates a cancellable read before the Rust frame ID exists.
+  string request_id = 3;
   oneof method {
     GetConfigRequest get_config = 10;
     SetWindowSizeRequest set_window_size = 11;
@@ -44,8 +49,8 @@ message Request {
     // is read-only — the frontend never writes to /ws/userevents.
     OpenUserEventsRelayRequest open_user_events_relay = 29;
     CloseUserEventsRelayRequest close_user_events_relay = 30;
-    CliPathStatusRequest cli_path_status = 31;
-    CliInstallSymlinkRequest cli_install_symlink = 32;
+    leapmux.v1.InspectSetupRequest inspect_setup = 31;
+    leapmux.v1.ApplySetupRequest apply_setup = 32;
     // Tear down every tunnel and its pooled E2EE channels WITHOUT dropping the
     // sidecar<->Hub connection. The frontend fires this on a logout / auth
     // change so a distributed-mode user switch cannot leave the previous user's
@@ -59,7 +64,7 @@ message Request {
     // BrowserAuthKind. A new start ends the ceremony in progress.
     StartBrowserAuthRequest start_browser_auth = 35;
     CancelBrowserAuthRequest cancel_browser_auth = 36;
-    CancelProxyHttpRequest cancel_proxy_http = 37;
+    CancelRequest cancel_request = 37;
     InspectLocalBusyWorkRequest inspect_local_busy_work = 38;
     GetLocalWorkerStatusRequest get_local_worker_status = 39;
     SetLocalWorkerEnabledRequest set_local_worker_enabled = 40;
@@ -73,6 +78,14 @@ message Request {
     LockSshCredentialsRequest lock_ssh_credentials = 48;
     ForgetSshHostCredentialsRequest forget_ssh_host_credentials = 49;
     NotifyOsSessionLockedRequest notify_os_session_locked = 50;
+    leapmux.v1.PreviewSetupRequest preview_setup = 51;
+    leapmux.v1.GetSetupResultRequest get_setup_result = 52;
+    leapmux.v1.VerifySetupRequest verify_setup = 53;
+    leapmux.v1.ListSetupResultsRequest list_setup_results = 54;
+    leapmux.v1.ResumeSetupRequest resume_setup = 55;
+    leapmux.v1.RetireSetupRequest retire_setup = 56;
+    EndDesktopSessionRequest end_desktop_session = 57;
+    ClaimSetupSuggestionRequest claim_setup_suggestion = 58;
   }
 }
 
@@ -95,10 +108,10 @@ message CancelBrowserAuthRequest {
   string ceremony_id = 1;
 }
 
-// Cancels the proxied HTTP request that carries the same renderer request id.
+// Cancels the proxied HTTP request or native setup read with this renderer ID.
 // Cancellation can arrive before request admission, so the sidecar retains a
 // short pre-cancel tombstone.
-message CancelProxyHttpRequest {
+message CancelRequest {
   string request_id = 1;
 }
 
@@ -141,20 +154,6 @@ message ResetTunnelsRequest {
 }
 message ShutdownRequest {}
 message InspectLocalBusyWorkRequest {}
-message CliPathStatusRequest {}
-
-// CliInstallSymlinkRequest creates the on-PATH symlink for the bundled
-// `leapmux` CLI. `force` controls overwriting an existing entry at the
-// symlink destination: when false (default), a regular (non-symlink) file
-// at the destination causes RESULT_ALREADY_EXISTS_REAL_FILE so the UI can
-// confirm with the user before clobbering it. When true, any existing file
-// or symlink is removed before the new symlink is created. Either way, a
-// dangling/outdated symlink is silently replaced — the prompt only guards
-// against clobbering a real file the user explicitly put there.
-message CliInstallSymlinkRequest {
-  bool force = 1;
-}
-
 // OpenUserEventsRelay names the user subscription the sidecar should
 // establish. `workspace_ids` is empty for the standard "all my
 // workspaces" subscription; non-empty narrows the filter exactly
@@ -220,12 +219,25 @@ message ConnectDistributedRequest {
   string hub_url = 1;
 }
 
+message ClaimSetupSuggestionRequest {}
+
+message ClaimSetupSuggestionResponse {
+  bool claimed = 1;
+}
+
+message EndDesktopSessionRequest {
+  string expected_session_binding = 1;
+}
+
+message EndDesktopSessionResponse {
+  bool hub_logout_confirmed = 1;
+}
+
 message ProxyHttpRequest {
   string method = 1;
   string path = 2;
   map<string, string> headers = 3;
   bytes body = 4;
-  string request_id = 5;
 }
 
 message SendChannelMessageRequest {
@@ -282,8 +294,8 @@ message Response {
     StartupInfo startup_info = 17;
     SidecarInfo sidecar_info = 18;
     ListExternalAppsResponse list_external_apps = 19;
-    CliPathStatusResponse cli_path_status = 20;
-    CliInstallSymlinkResponse cli_install_symlink = 21;
+    leapmux.v1.InspectSetupResponse inspect_setup = 20;
+    leapmux.v1.ApplySetupResponse apply_setup = 21;
     SetDesktopBehaviorResponse set_desktop_behavior = 22;
     StartBrowserAuthResponse start_browser_auth = 23;
     InspectLocalBusyWorkResponse inspect_local_busy_work = 24;
@@ -296,6 +308,14 @@ message Response {
     UpdateSshAuthSettingsResponse update_ssh_auth_settings = 31;
     LockSshCredentialsResponse lock_ssh_credentials = 32;
     ForgetSshHostCredentialsResponse forget_ssh_host_credentials = 33;
+    leapmux.v1.PreviewSetupResponse preview_setup = 34;
+    leapmux.v1.GetSetupResultResponse get_setup_result = 35;
+    leapmux.v1.VerifySetupResponse verify_setup = 36;
+    leapmux.v1.ListSetupResultsResponse list_setup_results = 37;
+    leapmux.v1.ResumeSetupResponse resume_setup = 38;
+    leapmux.v1.RetireSetupResponse retire_setup = 39;
+    EndDesktopSessionResponse end_desktop_session = 40;
+    ClaimSetupSuggestionResponse claim_setup_suggestion = 41;
   }
 }
 
@@ -334,58 +354,6 @@ message StartBrowserAuthResponse {
   string authorize_url = 2;
 }
 
-// --- CLI PATH integration (macOS) ---
-//
-// CliPathStatusResponse classifies whether the `leapmux` CLI shipped inside
-// the desktop app bundle is discoverable on the user's PATH. Used by the
-// frontend to offer a one-click symlink install at /usr/local/bin/leapmux.
-// On non-darwin builds the sidecar always returns STATE_UNAVAILABLE.
-message CliPathStatusResponse {
-  enum State {
-    STATE_UNSPECIFIED = 0;
-    STATE_OK = 1;          // leapmux on PATH and (realpath or sha256) matches the bundled binary
-    STATE_MISSING = 2;     // leapmux not on PATH; symlink target reported in `target`
-    STATE_MISMATCH = 3;    // leapmux on PATH but is a different binary (different content); path reported in `resolved`
-    STATE_UNAVAILABLE = 4; // not applicable (non-macOS, or bundled binary absent — dev runs)
-  }
-  // TargetKind describes what (if anything) currently exists at the
-  // install destination (`target` below). The UI uses this to decide
-  // upfront whether the Install button needs a "replaces existing file"
-  // warning and whether to send `force=true` — without it, MISSING +
-  // non-exec real file at the destination requires a two-click flow
-  // (Install → ALREADY_EXISTS_REAL_FILE → Replace).
-  enum TargetKind {
-    TARGET_KIND_UNSPECIFIED = 0;  // permission error or unclassifiable; clients should treat as REGULAR_FILE (safer prompt)
-    TARGET_KIND_ABSENT = 1;       // nothing at target path
-    TARGET_KIND_SYMLINK = 2;      // any symlink (valid, dangling, points elsewhere)
-    TARGET_KIND_REGULAR_FILE = 3; // user-placed file (non-symlink)
-  }
-  State state = 1;
-  string bundled = 2;    // absolute path to the bundled leapmux inside the .app
-  string resolved = 3;   // absolute on-PATH path; only set when state = STATE_MISMATCH
-  string target = 4;     // suggested install destination; only set when state = STATE_MISSING
-  TargetKind target_kind = 5; // populated for every state; describes what's at `target` (or cliSymlinkDst when target is empty)
-}
-
-// CliInstallSymlinkResponse reports the outcome of attempting to create the
-// symlink at /usr/local/bin/leapmux. NEEDS_SUDO surfaces the exact sudo
-// command for the UI to display; PARENT_MISSING fires when /usr/local/bin
-// itself is absent (clean Apple Silicon without Homebrew).
-message CliInstallSymlinkResponse {
-  enum Result {
-    RESULT_UNSPECIFIED = 0;
-    RESULT_OK = 1;
-    RESULT_NEEDS_SUDO = 2;
-    RESULT_ALREADY_EXISTS_REAL_FILE = 3;
-    RESULT_PARENT_MISSING = 4;
-    RESULT_IO_ERROR = 5;
-  }
-  Result result = 1;
-  string command = 2; // populated for NEEDS_SUDO / PARENT_MISSING (suggested sudo command)
-  string path = 3;    // populated for ALREADY_EXISTS_REAL_FILE / PARENT_MISSING
-  string message = 4; // populated for IO_ERROR
-}
-
 message SetWindowSizeResponse {}
 message SetDesktopBehaviorResponse {}
 message BoolValue { bool value = 1; }
@@ -404,6 +372,7 @@ message ProxyHttpResponse {
   int32 status = 1;
   map<string, HeaderValues> headers = 2;
   bytes body = 3;
+  string session_binding = 4;
 }
 
 message CreateTunnelResponse {

@@ -1515,3 +1515,34 @@ describe('PreferencesDialog verified-session state', () => {
     expect(screen.queryByTestId('elevation-status')).toBeNull()
   })
 })
+
+describe('PreferencesDialog developer tools navigation', () => {
+  it('routes tool names and shell searches to the permanent user category', async () => {
+    const select = vi.fn()
+    render(() => <PreferencesProvider><PreferencesDialog category="appearance" onCategory={select} onClose={() => {}} /></PreferencesProvider>)
+    await settle()
+    const search = screen.getByRole('searchbox', { name: 'Search settings' })
+    for (const query of [
+      'CLI',
+      'lmx',
+      'PATH',
+      'completion',
+      'Bash',
+      'zsh',
+      'fish',
+      'Nushell',
+      'Elvish',
+      'PowerShell',
+      'Agent Skills',
+      'startup updates',
+    ]) {
+      select.mockClear()
+      fireEvent.input(search, {
+        target: { value: query },
+      })
+      const link = screen.getByRole('button', { name: /Developer tools.*Developer tools/i })
+      fireEvent.click(link)
+      expect(select).toHaveBeenLastCalledWith('developer-tools')
+    }
+  })
+})

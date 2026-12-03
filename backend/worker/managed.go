@@ -12,6 +12,7 @@ import (
 
 	"github.com/coder/quartz"
 
+	"github.com/leapmux/leapmux/developertools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
@@ -73,6 +74,7 @@ type ManagedInstance struct {
 	stopOnce         sync.Once
 	runDone          chan struct{}
 	runErr           error
+	association      atomic.Pointer[developertools.SetupAssociation]
 	inspector        atomic.Pointer[busywork.Inspector]
 }
 
@@ -82,6 +84,14 @@ func (m *ManagedInstance) WorkerID() string {
 		return ""
 	}
 	return m.workerID
+}
+
+// SetupAssociation exposes the current registration for native setup admission.
+func (m *ManagedInstance) SetupAssociation() *developertools.SetupAssociation {
+	if m == nil {
+		return nil
+	}
+	return m.association.Load()
 }
 
 // InspectBusyWork returns active agent and terminal work on this Worker.
@@ -105,6 +115,9 @@ func (m *ManagedInstance) Stop() error {
 	}
 	m.stopOnce.Do(func() {
 		m.shutdownDeadline.Start()
+		if association := m.association.Load(); association != nil {
+			association.Close()
+		}
 		m.cancelRun()
 	})
 	<-m.runDone
@@ -218,19 +231,20 @@ func startManaged(ctx context.Context, cfg ManagedConfig, deps managedDeps) (*Ma
 	leaseDataDir := wcfg.DataDir
 	onDeregister := cfg.OnDeregister
 	runCfg := RunConfig{
-		HubEndpoint:      cfg.HubEndpoint,
-		Directory:        lease,
-		AuthToken:        state.AuthToken,
-		CompositeKey:     compositeKey,
-		WorkerID:         state.WorkerID,
-		Name:             cfg.Name,
-		EncryptionMode:   encMode,
-		UseLoginShell:    true,
-		SshEnabled:       cfg.SshEnabled,
-		SshAuthBroker:    cfg.SshAuthBroker,
-		ControlCLI:       cfg.ControlCLI,
-		ShutdownDeadline: shutdownDeadline,
-		Drained:          func() {},
+		HubEndpoint:        cfg.HubEndpoint,
+		Directory:          lease,
+		AuthToken:          state.AuthToken,
+		CompositeKey:       compositeKey,
+		WorkerID:           state.WorkerID,
+		Name:               cfg.Name,
+		EncryptionMode:     encMode,
+		UseLoginShell:      true,
+		SshEnabled:         cfg.SshEnabled,
+		SshAuthBroker:      cfg.SshAuthBroker,
+		ControlCLI:         cfg.ControlCLI,
+		ShutdownDeadline:   shutdownDeadline,
+		Drained:            func() {},
+		OnSetupAssociation: inst.association.Store,
 		OnBusyWorkInspector: func(fn busywork.Inspector) {
 			if fn != nil {
 				inst.inspector.Store(&fn)

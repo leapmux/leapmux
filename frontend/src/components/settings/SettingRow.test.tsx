@@ -736,6 +736,11 @@ describe('SettingRow numeric draft', () => {
 })
 
 describe('SettingRow scope chip', () => {
+  it('identifies values owned by the selected destinations', () => {
+    render(() => <SettingRow descriptor={descriptor({ scope: 'destination' })} binding={binding()} />)
+    expect(screen.getByText('Per destination')).toBeVisible()
+  })
+
   it('dual rows open the tier menu and switch tiers', async () => {
     const clearOverride = vi.fn()
     const beginOverride = vi.fn()

@@ -11,6 +11,7 @@ function isBalanceMode(value: string): value is BalanceMode {
 
 export interface E2EOptions {
   workers: number
+  fileFilters?: string[]
   playwrightArgs: string[]
   reporters?: string
   outputDir?: string
@@ -329,6 +330,9 @@ export function parseE2EOptions(args: readonly string[], capacity = availablePar
     reporters = [reporters ?? 'list', ...additionalReporters].join(',')
   return {
     workers: serial ? 1 : workers,
+    ...(positionals.length
+      ? { fileFilters: positionals }
+      : {}),
     playwrightArgs,
     ...(reporters === undefined
       ? {}

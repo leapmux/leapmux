@@ -142,4 +142,5 @@ enum Scope {
   // authorization code redirects must be separable from one that may change
   // the hub's own security policy.
   SCOPE_ADMIN_APPS = 21;
+  SCOPE_WORKER_SETUP = 22;
 }

@@ -67,7 +67,7 @@ func TestMyAPITokenToProto(t *testing.T) {
 	assert.Equal(t, []string{
 		"account:read", "account:write", "agent:read", "agent:write",
 		"file:read", "git:read", "git:write", "terminal:read", "terminal:write",
-		"tunnel:open", "worker:admin", "worker:read",
+		"tunnel:open", "worker:admin", "worker:read", "worker:setup",
 		"workspace:read", "workspace:write",
 	}, out.GetGrantedScopes())
 	assert.True(t, out.GetCurrent())

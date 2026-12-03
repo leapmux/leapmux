@@ -255,6 +255,7 @@ mod tests {
                         status: 200,
                         headers: Default::default(),
                         body: prost::bytes::Bytes::from(payload.clone()),
+                        session_binding: String::new(),
                     },
                 )),
                 ..Default::default()

@@ -1,0 +1,502 @@
+syntax = "proto3";
+package leapmux.v1;
+
+enum SetupTool {
+  SETUP_TOOL_UNSPECIFIED = 0;
+  SETUP_TOOL_COMMANDS = 1;
+  SETUP_TOOL_COMPLETION = 2;
+  SETUP_TOOL_SKILLS = 3;
+}
+
+enum SetupShell {
+  SETUP_SHELL_UNSPECIFIED = 0;
+  SETUP_SHELL_BASH = 1;
+  SETUP_SHELL_ZSH = 2;
+  SETUP_SHELL_FISH = 3;
+  SETUP_SHELL_NUSHELL = 4;
+  SETUP_SHELL_ELVISH = 5;
+  SETUP_SHELL_POWERSHELL = 6;
+}
+
+enum SetupDirectory {
+  SETUP_DIRECTORY_UNSPECIFIED = 0;
+  SETUP_DIRECTORY_USER = 1;
+  SETUP_DIRECTORY_SYSTEM = 2;
+}
+
+enum SetupMode {
+  SETUP_MODE_UNSPECIFIED = 0;
+  SETUP_MODE_CONFIGURE = 1;
+  SETUP_MODE_UNINSTALL_COMPLETION = 2;
+  SETUP_MODE_UNINSTALL_SKILLS = 3;
+}
+
+enum SetupState {
+  SETUP_STATE_UNSPECIFIED = 0;
+  SETUP_STATE_ABSENT = 1;
+  SETUP_STATE_CURRENT = 2;
+  SETUP_STATE_OUTDATED = 3;
+  SETUP_STATE_MODIFIED = 4;
+  SETUP_STATE_UNMANAGED = 5;
+  SETUP_STATE_OWNED_BROKEN = 6;
+  SETUP_STATE_SHADOWED = 7;
+  SETUP_STATE_PACKAGE_MANAGED = 8;
+  SETUP_STATE_UNVERIFIED = 9;
+  SETUP_STATE_VERIFIED = 10;
+  SETUP_STATE_NEEDS_REVIEW = 11;
+  SETUP_STATE_UNAVAILABLE = 12;
+}
+
+enum SetupAction {
+  SETUP_ACTION_UNSPECIFIED = 0;
+  SETUP_ACTION_INSTALL_COMMAND = 1;
+  SETUP_ACTION_WRITE_COMPLETION = 2;
+  SETUP_ACTION_EDIT_PROFILE = 3;
+  SETUP_ACTION_INSTALL_SKILL = 4;
+  SETUP_ACTION_SAVE_SKILL_SELECTION = 5;
+  SETUP_ACTION_BACK_UP_AND_REPLACE = 6;
+  SETUP_ACTION_KEEP_EDIT = 7;
+  SETUP_ACTION_REMOVE_OWNED = 8;
+  SETUP_ACTION_VERIFY_SHELL = 9;
+  SETUP_ACTION_MANUAL_STEP = 10;
+  SETUP_ACTION_SUGGESTIONS = 11;
+}
+
+enum SetupOutcome {
+  SETUP_OUTCOME_UNSPECIFIED = 0;
+  SETUP_OUTCOME_APPLIED = 1;
+  SETUP_OUTCOME_UNCHANGED = 2;
+  SETUP_OUTCOME_SKIPPED = 3;
+  SETUP_OUTCOME_KEPT = 4;
+  SETUP_OUTCOME_NEEDS_PERMISSION = 5;
+  SETUP_OUTCOME_NEEDS_REVIEW = 6;
+  SETUP_OUTCOME_FAILED = 7;
+  SETUP_OUTCOME_NOT_STARTED = 8;
+}
+
+enum SetupSuggestion {
+  SETUP_SUGGESTION_UNSPECIFIED = 0;
+  SETUP_SUGGESTION_AVAILABLE = 1;
+  SETUP_SUGGESTION_CONSUMED = 2;
+  SETUP_SUGGESTION_MUTED = 3;
+}
+
+enum SetupEditDecision {
+  SETUP_EDIT_DECISION_UNSPECIFIED = 0;
+  SETUP_EDIT_DECISION_KEEP = 1;
+  SETUP_EDIT_DECISION_BACK_UP_AND_REPLACE = 2;
+}
+
+enum SetupRunState {
+  SETUP_RUN_STATE_UNSPECIFIED = 0;
+  SETUP_RUN_STATE_IN_PROGRESS = 1;
+  SETUP_RUN_STATE_COMPLETE = 2;
+  SETUP_RUN_STATE_INTERRUPTED = 3;
+  SETUP_RUN_STATE_RETIRED = 4;
+}
+
+message SetupUnit {}
+
+message SetupKey {
+  oneof option {
+    SetupTool tool = 1;
+    SetupShell completion = 2;
+    SetupShell startup_file = 3;
+    SetupDirectory cli_directory = 4;
+    string skill_name = 5;
+    string skill_target = 6;
+    SetupUnit startup_updates = 7;
+    string startup_profile_id = 8;
+  }
+}
+
+message SetupChoice {
+  SetupKey key = 1;
+  bool selected = 2;
+}
+
+message SetupOption {
+  SetupKey key = 1;
+  bool applicable = 2;
+  bool selected_by_default = 3;
+  optional bool saved_choice = 4;
+  string reason = 5;
+  repeated string resolved_paths = 6;
+}
+
+message SetupResource {
+  string id = 1;
+  SetupKey key = 2;
+  string name = 3;
+  string path = 4;
+  string resolved_path = 5;
+  string owner = 6;
+  SetupState state = 7;
+  string reason = 8;
+  string revision = 9;
+  repeated SetupKey qualifiers = 10;
+}
+
+message SetupShellInstallation {
+  SetupShell shell = 1;
+  string executable = 2;
+  bool is_default = 3;
+  string interactive_profile = 4;
+  bool profile_resolved = 5;
+  string profile_id = 6;
+  string profile_scope = 7;
+  string edition = 8;
+}
+
+message InspectSetupRequest {}
+
+message InspectSetupResponse {
+  string destination_id = 1;
+  string worker_id = 2;
+  string hostname = 3;
+  string account = 4;
+  string os = 5;
+  string home = 6;
+  string revision = 7;
+  repeated SetupOption options = 8;
+  repeated SetupResource resources = 9;
+  SetupSuggestion suggestions = 10;
+  bool has_actionable_setup = 11;
+  repeated SetupShellInstallation installed_shells = 12;
+  repeated string other_detected_shells = 13;
+}
+
+message SetupRepair {
+  string resource_id = 1;
+  string revision = 2;
+  SetupEditDecision decision = 3;
+}
+
+message SetupPredecessor {
+  string operation_id = 1;
+  string unit_id = 2;
+  string journal_revision = 3;
+}
+
+message SetupIntent {
+  string destination_id = 1;
+  SetupMode mode = 2;
+  repeated SetupChoice changes = 3;
+  repeated SetupRepair repairs = 4;
+  SetupSuggestion set_suggestions = 5;
+  repeated SetupTool tools = 6;
+  repeated string compare_resource_ids = 7;
+  repeated SetupPredecessor predecessors = 8;
+}
+
+message PreviewSetupRequest {
+  SetupIntent intent = 1;
+}
+
+message SetupChange {
+  string id = 1;
+  SetupAction action = 2;
+  SetupKey key = 3;
+  repeated string paths = 4;
+  string summary = 5;
+  string diff = 6;
+  bool diff_truncated = 7;
+  string before = 8;
+  string after = 9;
+  repeated string files_joining_updates = 10;
+  repeated string files_leaving_updates = 11;
+  repeated string retained_files = 12;
+  string precondition = 13;
+  string unit_id = 14;
+  string resource_id = 15;
+  bool actionable = 16;
+  SetupOutcome outcome = 17;
+  SetupRecovery next_action = 18;
+  string manual_command = 19;
+}
+
+message PreviewSetupResponse {
+  string destination_id = 1;
+  string review_digest = 2;
+  repeated SetupChange changes = 3;
+  repeated string notes = 4;
+}
+
+message SetupApproval {
+  string change_id = 1;
+  string precondition = 2;
+}
+
+message ApplySetupRequest {
+  SetupIntent intent = 1;
+  string operation_id = 2;
+  string review_digest = 3;
+  repeated SetupApproval approved = 4;
+}
+
+enum SetupRecovery {
+  SETUP_RECOVERY_UNSPECIFIED = 0;
+  SETUP_RECOVERY_VERIFY = 1;
+  SETUP_RECOVERY_REVIEW_EDIT = 2;
+  SETUP_RECOVERY_MANUAL_LINK = 3;
+  SETUP_RECOVERY_RESOLVE_PROFILE = 4;
+  SETUP_RECOVERY_REINSPECT = 5;
+  SETUP_RECOVERY_RECONNECT = 6;
+  SETUP_RECOVERY_RESUME = 7;
+  SETUP_RECOVERY_REVIEW_AGAIN = 8;
+}
+
+message SetupResultItem {
+  string change_id = 1;
+  SetupAction action = 2;
+  SetupOutcome outcome = 3;
+  repeated string paths = 4;
+  string detail = 5;
+  string backup_path = 6;
+  string manual_command = 7;
+  string resource_id = 8;
+  SetupKey key = 9;
+  SetupRecovery next_action = 10;
+  string verified_revision = 11;
+  string expected_revision = 12;
+  string unit_id = 13;
+  string successor_operation_id = 14;
+  string backup_resource_id = 15;
+}
+
+message SetupReceipt {
+  string destination_id = 1;
+  string operation_id = 2;
+  SetupRunState state = 3;
+  repeated SetupResultItem items = 4;
+  int64 created_unix_millis = 5;
+  string journal_revision = 6;
+  // Present for verification receipts. An empty value identifies a standalone check.
+  optional string verification_parent_operation_id = 7;
+}
+
+message ApplySetupResponse {
+  SetupReceipt receipt = 1;
+}
+
+message GetSetupResultRequest {
+  string destination_id = 1;
+  string operation_id = 2;
+}
+
+message GetSetupResultResponse {
+  SetupReceipt receipt = 1;
+}
+
+message ListSetupResultsRequest {
+  string destination_id = 1;
+  string cursor = 2;
+  uint32 limit = 3;
+}
+
+message SetupResultSummary {
+  string operation_id = 1;
+  SetupRunState state = 2;
+  int64 created_unix_millis = 3;
+  uint32 outstanding_items = 4;
+}
+
+message ListSetupResultsResponse {
+  repeated SetupResultSummary results = 1;
+  string next_cursor = 2;
+}
+
+message ResumeSetupRequest {
+  string destination_id = 1;
+  string operation_id = 2;
+}
+
+message ResumeSetupResponse {
+  SetupReceipt receipt = 1;
+}
+
+message RetireSetupRequest {
+  string destination_id = 1;
+  string operation_id = 2;
+}
+
+message RetireSetupResponse {
+  SetupReceipt receipt = 1;
+}
+
+message VerifySetupRequest {
+  string destination_id = 1;
+  string operation_id = 2;
+  string resource_id = 3;
+  string resource_revision = 4;
+  string parent_operation_id = 5;
+}
+
+message VerifySetupResponse {
+  SetupReceipt receipt = 1;
+}
+
+message DiffWorkerSkillsRequest {
+  repeated string skill_names = 1;
+  repeated string targets = 2;
+  bool include_missing = 3;
+}
+
+message SetupSkillDiff {
+  string target = 1;
+  string name = 2;
+  string path = 3;
+  string state = 4;
+  string relative_file = 5;
+  string unified_diff = 6;
+  bool truncated = 7;
+}
+
+message DiffWorkerSkillsResponse {
+  repeated SetupSkillDiff files = 1;
+}
+
+message SetupManagedFile {
+  string resource_id = 1;
+  string path = 2;
+  string installed_digest = 3;
+  string link_target = 4;
+  string bundle_version = 5;
+  string kept_revision = 6;
+  // Native identity of the directory entry published by this installation.
+  string installed_object_id = 7;
+}
+
+message SetupAccountState {
+  SetupSuggestion suggestions = 1;
+  repeated string declined_profile_ids = 2;
+  repeated SetupManagedFile managed_files = 3;
+  SetupStandaloneSkills standalone_skills = 4;
+  repeated SetupInteractiveProfile confirmed_profiles = 5;
+  repeated SetupPolicyBinding suspended_policies = 6;
+}
+
+message SetupInteractiveProfile {
+  SetupShell shell = 1;
+  string executable = 2;
+  string profile_scope = 3;
+  string absolute_path = 4;
+  string parent_identity = 5;
+  string profile_id = 6;
+  string executable_identity = 7;
+  string context_revision = 8;
+}
+
+message SetupStandaloneSkills {
+  repeated string selected_skills = 1;
+  repeated string selected_targets = 2;
+}
+
+enum SetupFileProgress {
+  SETUP_FILE_PROGRESS_UNSPECIFIED = 0;
+  SETUP_FILE_PROGRESS_PREPARED = 1;
+  SETUP_FILE_PROGRESS_CAPTURED = 2;
+  SETUP_FILE_PROGRESS_PUBLISHED = 3;
+  SETUP_FILE_PROGRESS_RECORDED = 4;
+}
+
+enum SetupReservationState {
+  SETUP_RESERVATION_STATE_UNSPECIFIED = 0;
+  SETUP_RESERVATION_STATE_REJECTED = 1;
+  SETUP_RESERVATION_STATE_HELD = 2;
+  SETUP_RESERVATION_STATE_RECONCILED = 3;
+}
+
+message SetupJournalUnit {
+  string unit_id = 1;
+  repeated string physical_reservation_keys = 2;
+  SetupPredecessor accepted_predecessor = 3;
+  SetupReservationState reservation_state = 4;
+  SetupOrphanEvidence orphan_evidence = 5;
+}
+
+enum SetupOrphanReason {
+  SETUP_ORPHAN_REASON_UNSPECIFIED = 0;
+  SETUP_ORPHAN_REASON_REGISTRATION_DELETED = 1;
+  SETUP_ORPHAN_REASON_REGISTRATION_REPLACED = 2;
+  SETUP_ORPHAN_REASON_OWNER_CHANGED = 3;
+}
+
+message SetupPolicyBinding {
+  string authority_id = 1;
+  string worker_id = 2;
+  string owner_id = 3;
+  string store_id = 4;
+}
+
+message SetupOrphanEvidence {
+  SetupOrphanReason reason = 1;
+  SetupPolicyBinding original = 2;
+  SetupPolicyBinding replacement = 3;
+}
+
+message SetupJournalStep {
+  string change_id = 1;
+  string path = 2;
+  string before_identity = 3;
+  string after_identity = 4;
+  string backup_path = 5;
+  string capture_path = 6;
+  string unit_id = 7;
+  bytes reviewed_payload = 8;
+  string parent_identity = 9;
+  string capture_placeholder_identity = 10;
+  SetupFileProgress progress = 11;
+  // The prepared entry supplies the post-publication identity after a restart.
+  string staged_path = 12;
+  SetupManagedFile managed_after = 13;
+  bool remove_managed_record = 14;
+  string expected_digest = 15;
+  string stable_source = 16;
+  string source_revision = 17;
+  repeated SetupChoice saved_choices = 18;
+  string before_object_id = 19;
+  string before_digest = 20;
+  repeated string missing_parent_components = 21;
+  bool remove_file = 22;
+  bool file_read_required = 23;
+  repeated string physical_keys = 24;
+  string create_skill_root = 25;
+  SetupStandaloneSkills standalone_selection = 26;
+  SetupPolicyBinding confirm_policy = 27;
+}
+
+message SetupStartupRefresh {
+  SetupPolicyBinding binding = 1;
+  string policy_revision = 2;
+}
+
+message SetupLocalReconciliation {
+  string reservation_id = 1;
+  string observed_revision = 2;
+}
+
+message SetupCreatedDirectory {
+  string path = 1;
+  string parent_identity = 2;
+  string object_id = 3;
+}
+
+message SetupJournal {
+  oneof input {
+    ApplySetupRequest request = 1;
+    VerifySetupRequest verification = 2;
+    RetireSetupRequest retirement = 3;
+    SetupStartupRefresh startup_refresh = 4;
+    SetupLocalReconciliation local_reconciliation = 5;
+  }
+  string principal_id = 6;
+  repeated SetupJournalStep steps = 7;
+  SetupReceipt receipt = 8;
+  string authority_id = 9;
+  string desktop_session_binding = 10;
+  repeated SetupJournalUnit units = 11;
+  repeated SetupCreatedDirectory created_directories = 12;
+  string bundle_identity = 13;
+  SetupPolicyBinding policy_binding = 14;
+}

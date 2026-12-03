@@ -16,6 +16,7 @@ import (
 	"time"
 
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
+	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/util/ctxutil"
 	"github.com/leapmux/leapmux/util/huburl"
@@ -24,8 +25,9 @@ import (
 // ProxyResponse is the response metadata returned from ProxyHTTP.
 // The response body is returned separately as raw bytes.
 type ProxyResponse struct {
-	Status  int
-	Headers http.Header
+	SessionBinding string
+	Status         int
+	Headers        http.Header
 }
 
 // HubProxy proxies ConnectRPC requests from the frontend to the Hub.
@@ -51,6 +53,9 @@ type HubProxy struct {
 // cookie operation that already entered the delegate, so reopening the same
 // Hub always observes its completed state.
 type connectionJar struct {
+	binding    string
+	sessionKey [sha256.Size]byte
+	logouts    map[string]*logoutOutcome
 	mu         sync.RWMutex
 	active     bool
 	generation uint64
@@ -75,16 +80,25 @@ func (j *connectionJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.active {
-		j.owner.SetCookies(u, cookies)
-		j.generation++
+		j.setCookiesLocked(u, cookies)
 	}
 }
 
-func (j *connectionJar) requestJar(seed *url.URL) http.CookieJar {
-	j.mu.RLock()
-	defer j.mu.RUnlock()
+// The caller holds j.mu. A change to the credential retires native setup
+// admission immediately, even if the webview never receives this response.
+func (j *connectionJar) setCookiesLocked(u *url.URL, cookies []*http.Cookie) {
+	j.bindingLocked()
+	j.owner.SetCookies(u, cookies)
+	j.bindingLocked()
+	j.generation++
+}
+
+func (j *connectionJar) requestJar(seed *url.URL) *requestCookieJar {
+	j.mu.Lock()
+	defer j.mu.Unlock()
 	return &requestCookieJar{
 		connection: j,
+		binding:    j.bindingLocked(),
 		view:       j.snapshotLocked(seed),
 		generation: j.generation,
 	}
@@ -108,15 +122,14 @@ func (j *connectionJar) snapshotLocked(seed *url.URL) http.CookieJar {
 	return view
 }
 
-func (j *connectionJar) apply(generation uint64, u *url.URL, cookies []*http.Cookie) (uint64, bool) {
+func (j *connectionJar) apply(generation uint64, u *url.URL, cookies []*http.Cookie) (uint64, string, bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if !j.active || j.generation != generation {
-		return j.generation, false
+		return j.generation, "", false
 	}
-	j.owner.SetCookies(u, cookies)
-	j.generation++
-	return j.generation, true
+	j.setCookiesLocked(u, cookies)
+	return j.generation, j.binding, true
 }
 
 func (j *connectionJar) retire() {
@@ -126,6 +139,7 @@ func (j *connectionJar) retire() {
 }
 
 type requestCookieJar struct {
+	binding    string
 	connection *connectionJar
 	view       http.CookieJar
 	generation uint64
@@ -137,7 +151,9 @@ func (j *requestCookieJar) Cookies(u *url.URL) []*http.Cookie {
 
 func (j *requestCookieJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 	j.view.SetCookies(u, cookies)
-	if generation, accepted := j.connection.apply(j.generation, u, cookies); accepted {
+	generation, binding, accepted := j.connection.apply(j.generation, u, cookies)
+	j.binding = binding
+	if accepted {
 		j.generation = generation
 	}
 }
@@ -450,13 +466,28 @@ func (p *HubProxy) Do(ctx context.Context, method, path string, headers map[stri
 		return nil, nil, fmt.Errorf("create request: %w", err)
 	}
 
+	if isHubLogout(req.URL) {
+		return nil, nil, errors.New("use the native Desktop logout command")
+	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
 
 	client := *p.client
+	redirect := client.CheckRedirect
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if isHubLogout(next.URL) {
+			return errors.New("use the native Desktop logout command")
+		}
+		if redirect != nil {
+			return redirect(next, via)
+		}
+		return pinRedirectsToOrigin(base.String())(next, via)
+	}
+	var session *requestCookieJar
 	if p.jar != nil {
-		client.Jar = p.jar.requestJar(req.URL)
+		session = p.jar.requestJar(req.URL)
+		client.Jar = session
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -473,7 +504,20 @@ func (p *HubProxy) Do(ctx context.Context, method, path string, headers map[stri
 	// copied out by headerValuesToProto in the same handler call -- so use it
 	// directly rather than deep-copying the whole header map on the proxy hot
 	// path.
+	var binding string
+	if session != nil && resp.StatusCode == http.StatusOK && (resp.Request == nil || req.URL.Path == resp.Request.URL.Path) {
+		switch req.URL.Path {
+		case leapmuxv1connect.AuthServiceLoginProcedure, leapmuxv1connect.AuthServiceGetCurrentUserProcedure, leapmuxv1connect.AuthServiceFinishPasskeyLoginProcedure:
+			if session.binding == "" {
+				return nil, nil, errDesktopSessionChanged
+			}
+			binding = session.binding
+		}
+	}
 	bodyBudget := proxyResponseBodyBudget(resp.Header)
+	if binding != "" {
+		bodyBudget -= len(binding) + 6
+	}
 	if bodyBudget < 0 {
 		// The headers alone do not fit, so NO body does -- not even an empty one.
 		// Refusing here is what keeps the budget a true upper bound: clamping it to
@@ -493,9 +537,19 @@ func (p *HubProxy) Do(ctx context.Context, method, path string, headers map[stri
 		return nil, nil, fmt.Errorf("proxy response body exceeds %d-byte frame budget", bodyBudget)
 	}
 
+	if binding != "" {
+		p.jar.mu.Lock()
+		current := p.jar.bindingLocked()
+		p.jar.mu.Unlock()
+		if current != binding {
+			return nil, nil, errDesktopSessionChanged
+		}
+	}
+
 	return &ProxyResponse{
-		Status:  resp.StatusCode,
-		Headers: resp.Header,
+		Status:         resp.StatusCode,
+		SessionBinding: binding,
+		Headers:        resp.Header,
 	}, respBody, nil
 }
 

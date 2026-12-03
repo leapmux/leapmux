@@ -17,6 +17,7 @@ import (
 	"github.com/coder/quartz"
 
 	"github.com/leapmux/leapmux/channelwire"
+	"github.com/leapmux/leapmux/developertools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
@@ -118,6 +119,9 @@ type RunConfig struct {
 	// the wired Worker service before OnReady runs. In-process launchers use it
 	// to check whether quitting or switching mode would stop local work.
 	OnBusyWorkInspector func(busywork.Inspector)
+	// OnSetupAssociation receives the service's live identity handle. A nil
+	// handle removes it after the Worker stops.
+	OnSetupAssociation func(*developertools.SetupAssociation)
 	// OnReady, when non-nil, runs after local database initialization
 	// and runtime wiring complete: the point at which the worker is
 	// locally ready whatever its Hub connection is doing. It runs at
@@ -366,6 +370,11 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 	}
 	defer stopInspect()
 
+	if cfg.OnSetupAssociation != nil {
+		cfg.OnSetupAssociation(wiring.Service.SetupAssociation())
+		defer cfg.OnSetupAssociation(nil)
+	}
+
 	if cfg.OnBusyWorkInspector != nil {
 		cfg.OnBusyWorkInspector(func(reqCtx context.Context) busywork.Snapshot {
 			release, ok := inspectGate.Begin(nil)
@@ -430,6 +439,7 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 
 	var deregisterErr error
 	client.OnDeregister = func() {
+		wiring.Service.RetireSetupRegistration(runCtx)
 		if cfg.OnDeregister != nil {
 			if err := cfg.OnDeregister(); err != nil {
 				deregisterErr = errors.Join(deregisterErr, err)
@@ -477,8 +487,11 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 
 	// The connection transitions reach the launcher before the stream
 	// loop takes over.
-	if cfg.OnConnectionState != nil {
-		client.OnConnectionState = func(connected bool, err error) {
+	client.OnConnectionState = func(connected bool, err error) {
+		if !connected {
+			wiring.Service.DisconnectSetup()
+		}
+		if cfg.OnConnectionState != nil {
 			cfg.OnConnectionState(ConnectionState{Connected: connected, HubURL: hubEndpoint.URL(), Err: err})
 		}
 	}

@@ -34,7 +34,7 @@ leapmux auth login --hub https://leapmux.example.com
 # Headless, SSH, or Unix/named-pipe socket login
 leapmux auth login --hub https://leapmux.example.com --device-code
 
-# Narrow or administrative scopes (admin scopes are never requested by default)
+# Narrow or administrative scopes (admin scopes and worker:setup require explicit requests)
 leapmux auth login --hub https://leapmux.example.com --scope "file:read git:read"
 ```
 
@@ -51,6 +51,38 @@ Every command uses `leapmux <group> <command> [args] [flags]`. Place values star
 - **Canonical aliases:** `lmx`, `ag`, `term`, `ws`, `wt`, `wk`, `win`, `ev`, `notif`, `ctx`, `tun`, `pref`/`prefs`, `q`, `req`, `msg`, `skills`, `overview`/`ps`, `grep`/`find`, `fwd`/`nc`, `ls`, `rm`, `mv`, `cat`. Use full names or canonical aliases in scripts rather than ad-hoc prefixes.
 - **Self-documentation:** Every command supports `--help`. Agents can inspect bundled guidance with `leapmux guide` and the machine-readable schema with `leapmux commands --json`.
 - **Shell completion:** Run `leapmux completion <bash|zsh|fish|powershell|elvish|nushell>` for command, flag, and live target ID completion.
+
+## Set up developer tools
+
+Open **Preferences → Developer tools** to inspect commands, shell completion and Agent Skills on each machine. Desktop also offers setup from the workspace invitation and the app menu. You can dismiss the invitation and return through Preferences. A browser connects to the Workers you own. For the computer running the browser, run `leapmux setup` in its terminal.
+
+{{< screenshot src="preferences-developer-tools" alt="Developer tools in Preferences showing setup status and the selected machines" caption="Choose which machines to inspect or configure in Developer tools." >}}
+
+1. Select one or more destinations and choose **Review setup**.
+2. Choose the CLI directories, shells and skill directories to configure. **All detected shells** includes each supported shell installed on each selected machine. A count such as **2 of 3** shows availability. **Mixed** means the machines have different settings. Leave a mixed setting untouched to preserve each machine's choice.
+3. Choose **Review changes**. Each destination shows its account, absolute paths and proposed edits. An eligible startup-file edit starts selected. Clear that option to install the completion script alone.
+4. Choose **Apply selected**. Read the result for each machine. A result can include a backup path, a permission step or a shell that still needs verification. **Verify** starts a fresh shell on that machine and checks both `leapmux` and `lmx`.
+
+{{< screenshot src="developer-tools-review" alt="Review grouped by destination, with the command and profile paths resolved for each operating system" caption="Check the account and paths for each destination before applying the shared choices." >}}
+
+If LeapMux cannot identify a shell's active profile, it leaves the file for review and can finish the other selected work. In the intended shell on that machine, use `setup resolve-profile` to confirm the configuration path. When several editions are installed, pass the profile ID shown for that executable. For example, in the intended PowerShell host run `leapmux setup resolve-profile --shell powershell --profile-id <id> --profile-path $PROFILE.CurrentUserAllHosts`. Reopen the review before applying the edit.
+
+```sh
+leapmux setup status
+leapmux setup --completion --all-shells --dry-run
+leapmux setup --worker name:build-box --worker name:studio --completion --shell zsh --yes
+leapmux completion install zsh --no-startup-file zsh --yes
+```
+
+A remote CLI credential needs the explicit `worker:setup` permission. Request `file:read` too when comparing or replacing a protected skill file or reviewing backup contents. A replacement login uses the scopes you request. Include the other permissions you need in that login.
+
+```sh
+leapmux auth login --hub https://hub.example.com --scope "worker:setup file:read"
+leapmux setup history
+leapmux setup result <operation-id>
+```
+
+**Status** inspects the current installation. **History** records earlier operations, including work interrupted by a disconnect. Reopen the result before retrying. **Keep** acknowledges the reviewed local edit. A confirmed replacement backs up the original file first.
 
 ## Selecting targets
 

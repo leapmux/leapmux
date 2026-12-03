@@ -100,6 +100,11 @@
       "token": "admin:apps",
       "description": "Register, edit, vouch, retire and delete the hub's app registrations.",
       "consentSentence": "Register, edit, vouch, retire and delete the hub's app registrations."
+    },
+    "SCOPE_WORKER_SETUP": {
+      "token": "worker:setup",
+      "description": "Inspect and configure developer tools on your workers, including shell startup files.",
+      "consentSentence": "Inspect and update command-line tools, shell startup files and agent skills on your workers."
     }
   },
   "categories": [
@@ -121,7 +126,8 @@
       "label": "Worker",
       "scopes": [
         "SCOPE_WORKER_READ",
-        "SCOPE_WORKER_ADMIN"
+        "SCOPE_WORKER_ADMIN",
+        "SCOPE_WORKER_SETUP"
       ]
     },
     {
@@ -216,6 +222,9 @@
     ],
     "SCOPE_ADMIN_APPS": [
       "SCOPE_ADMIN_READ"
+    ],
+    "SCOPE_WORKER_SETUP": [
+      "SCOPE_WORKER_READ"
     ]
   }
 }

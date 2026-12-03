@@ -1,19 +1,37 @@
 package service
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/leapmux/leapmux/developertools"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/authscope"
+	"github.com/leapmux/leapmux/internal/skills"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
-
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
-	"github.com/leapmux/leapmux/internal/skills"
 )
+
+func configureSkillFixture(t *testing.T, svc *Service) {
+	t.Helper()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	svc.HomeDir, svc.DataDir = home, dir
+	svc.WorkerID = "fixture-worker"
+	svc.SetupAuthority = "fixture-hub"
+	svc.SetupAccount = func(context.Context) (developertools.Account, error) {
+		return developertools.Account{ID: "test", Name: "test", Home: home, InstallationID: "test", LocalData: home, RoamingData: home, Documents: home}, nil
+	}
+	svc.AcceptSetupIdentity(t.Context(), svc.RegisteredBy().String())
+}
 
 func getWorkerSkills(t *testing.T, d *testServiceDispatcher) *leapmuxv1.GetWorkerSkillsResponse {
 	t.Helper()
@@ -50,8 +68,7 @@ func findSkillStatus(t *testing.T, resp *leapmuxv1.GetWorkerSkillsResponse, name
 
 func TestWorkerSkills_GetUpdateAndStartupSync(t *testing.T) {
 	svc, d, _ := setupTestService(t)
-	svc.HomeDir = t.TempDir()
-	svc.DataDir = t.TempDir()
+	configureSkillFixture(t, svc)
 
 	// Initial state: auto-sync off, all bundled skills not_installed.
 	initial := getWorkerSkills(t, d)
@@ -103,8 +120,7 @@ func TestWorkerSkills_GetUpdateAndStartupSync(t *testing.T) {
 
 func TestWorkerSkills_GetReportsReferencesAndAggregatesPerTargetDrift(t *testing.T) {
 	svc, d, _ := setupTestService(t)
-	svc.HomeDir = t.TempDir()
-	svc.DataDir = t.TempDir()
+	configureSkillFixture(t, svc)
 
 	updateWorkerSkillsOK(t, d, &leapmuxv1.UpdateWorkerSkillsRequest{
 		AddSkills:  []string{"leapmux", "leapmux-review"},
@@ -162,8 +178,7 @@ func TestWorkerSkills_GetReportsReferencesAndAggregatesPerTargetDrift(t *testing
 
 func TestWorkerSkills_AtomicDeltasAndOutcomes(t *testing.T) {
 	svc, d, _ := setupTestService(t)
-	svc.HomeDir = t.TempDir()
-	svc.DataDir = t.TempDir()
+	configureSkillFixture(t, svc)
 
 	agentsDir := filepath.Join(svc.HomeDir, ".agents", "skills")
 	claudeDir := filepath.Join(svc.HomeDir, ".claude", "skills")
@@ -254,8 +269,7 @@ func TestWorkerSkills_StrictConflictsAndErrorCodes(t *testing.T) {
 	require.Len(t, w.errors, 1)
 	assert.Equal(t, int32(codes.FailedPrecondition), w.errors[0].code)
 
-	svc.HomeDir = t.TempDir()
-	svc.DataDir = t.TempDir()
+	configureSkillFixture(t, svc)
 
 	// Unknown skill returns NotFound.
 	w = newTestWriter()
@@ -374,8 +388,8 @@ func TestWorkerSkills_EmptyHomeDirAndNilRequest(t *testing.T) {
 	}
 
 	// updateWorkerSkills tolerates a nil request once HomeDir and DataDir are set.
-	svc.HomeDir = t.TempDir()
-	got, code, err := svc.updateWorkerSkills(nil)
+	configureSkillFixture(t, svc)
+	got, code, err := svc.updateWorkerSkills(t.Context(), channel.NewCaller(svc.RegisteredBy(), authscope.UnscopedGrant()), nil)
 	require.NoError(t, err)
 	assert.Equal(t, codes.OK, code)
 	assert.Empty(t, got.GetOutcomes())

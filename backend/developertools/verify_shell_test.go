@@ -1,0 +1,133 @@
+package developertools
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"testing"
+
+	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestNuVerificationChecksTheExternAndExecutable(t *testing.T) {
+	nu, err := exec.LookPath("nu")
+	if err != nil {
+		t.Skip("requires Nushell")
+	}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	managed := filepath.Join(home, "leapmux-completion.nu")
+	foreign := filepath.Join(home, "foreign.nu")
+	const module = "def candidates [place: record] { ['completion'] }\nexport extern lmx [...args: string@candidates]\n"
+	for _, path := range []string{managed, foreign} {
+		require.NoError(t, os.WriteFile(path, []byte(module), 0600))
+	}
+	for _, tc := range []struct {
+		name, source           string
+		shadow, wrongExe, want bool
+	}{
+		{"managed extern and matching executable", managed, false, false, true},
+		{"foreign extern supplies the same completion", foreign, false, false, false},
+		{"alias hides the managed extern", managed, true, false, false},
+		{"another executable wins on PATH", managed, false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			winner := filepath.Join(home, commandFilename("lmx"))
+			testutil.WriteExecutable(t, winner, "fixture")
+			expected := winner
+			if tc.wrongExe {
+				expected = filepath.Join(t.TempDir(), commandFilename("lmx"))
+				testutil.WriteExecutable(t, expected, "other fixture")
+			}
+			rc := "use " + strconv.Quote(filepath.ToSlash(tc.source)) + " *\n"
+			if tc.shadow {
+				rc += "alias lmx = ^nu\n"
+			}
+			config := filepath.Join(home, "config.nu")
+			require.NoError(t, os.WriteFile(config, []byte(rc), 0600))
+			cmd := exec.CommandContext(t.Context(), nu, "--config", config, "--interactive", "--commands", checkNu)
+			cmd.Env = append(os.Environ(), "PATH="+home+string(os.PathListSeparator)+os.Getenv("PATH"), "LEAPMUX_SETUP_CHECK_NAME=lmx", "LEAPMUX_SETUP_CHECK_EXE="+expected, "LEAPMUX_SETUP_CHECK_MODULE="+managed, "LEAPMUX_SETUP_CHECK_MARK=setup-ok")
+			out, err := cmd.CombinedOutput()
+			if tc.want {
+				require.NoError(t, err, string(out))
+				assert.Contains(t, string(out), "setup-ok")
+			} else {
+				require.Error(t, err, string(out))
+				assert.NotContains(t, string(out), "setup-ok")
+			}
+		})
+	}
+}
+
+func TestPowerShellVerificationAcceptsCobraSpaceAndRejectsShadowing(t *testing.T) {
+	shell, err := exec.LookPath("pwsh")
+	if err != nil {
+		t.Skip("requires PowerShell")
+	}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	winner := filepath.Join(home, commandFilename("lmx"))
+	testutil.WriteExecutable(t, winner, "fixture")
+	for _, tc := range []struct {
+		name, candidate       string
+		alias, wrongExe, want bool
+	}{
+		{"exact candidate", "completion", false, false, true},
+		{"Cobra appends its insertion space", "completion ", false, false, true},
+		{"another token shares the prefix", "completion-more", false, false, false},
+		{"alias hides the application", "completion ", true, false, false},
+		{"a different application wins", "completion ", false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			expected := winner
+			if tc.wrongExe {
+				expected = filepath.Join(t.TempDir(), commandFilename("lmx"))
+				testutil.WriteExecutable(t, expected, "other fixture")
+			}
+			input := `Register-ArgumentCompleter -Native -CommandName 'lmx' -ScriptBlock { [System.Management.Automation.CompletionResult]::new($env:QA_CANDIDATE, 'completion', 'ParameterValue', 'test') }` + "\n"
+			if tc.alias {
+				input += "Set-Alias lmx Get-Date\n"
+			}
+			cmd := exec.CommandContext(t.Context(), shell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", input+checkPwsh)
+			cmd.Env = append(os.Environ(), "PATH="+home+string(os.PathListSeparator)+os.Getenv("PATH"), "QA_CANDIDATE="+tc.candidate, "LEAPMUX_SETUP_CHECK_NAME=lmx", "LEAPMUX_SETUP_CHECK_EXE="+expected, "LEAPMUX_SETUP_CHECK_MARK=setup-ok")
+			out, err := cmd.CombinedOutput()
+			if tc.want {
+				require.NoError(t, err, string(out))
+				assert.Equal(t, "setup-ok", strings.TrimSpace(string(out)))
+			} else {
+				require.Error(t, err, string(out))
+				assert.NotContains(t, string(out), "setup-ok")
+			}
+		})
+	}
+}
+
+func TestBashVerificationUsesTheReviewedStartupScope(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX executable to record Bash startup arguments")
+	}
+	h, a := newTestHost(t)
+	executable := filepath.Join(a.Home, "bash")
+	testutil.WriteExecutable(t, executable, "#!/bin/sh\nfor arg do printf '%s\\n' \"$arg\"; done > \"$HOME/bash-args\"\nprintf '%s\\n' \"$LEAPMUX_SETUP_CHECK_MARK\"\n")
+	for _, tc := range []struct {
+		scope  string
+		prefix []string
+	}{
+		{"interactive", []string{"-i", "-c"}},
+		{"login", []string{"-i", "-l", "-c"}},
+	} {
+		t.Run(tc.scope, func(t *testing.T) {
+			v := shellVerification{winners: map[string]string{"lmx": "/bin/lmx"}, profile: &shellProfile{installation: &pb.SetupShellInstallation{Executable: executable, Shell: pb.SetupShell_SETUP_SHELL_BASH, ProfileScope: tc.scope}}}
+			require.NoError(t, verifySpelling(t.Context(), h, a, v, "lmx"))
+			args, err := os.ReadFile(filepath.Join(a.Home, "bash-args"))
+			require.NoError(t, err)
+			assert.True(t, strings.HasPrefix(string(args), strings.Join(tc.prefix, "\n")+"\n\n"), "received %q", strings.SplitN(string(args), "\n\n", 2)[0])
+		})
+	}
+}

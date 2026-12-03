@@ -1,0 +1,214 @@
+package developertools
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+type OutgoingDestination struct {
+	DestinationID string `json:"destinationId"`
+	WorkerID      string `json:"workerId,omitempty"`
+	OperationID   string `json:"operationId"`
+	Route         string `json:"route"`
+	Admission     string `json:"admission"`
+}
+
+type OutgoingBatch struct {
+	BatchID      string                `json:"batchId"`
+	AuthorityID  string                `json:"authorityId"`
+	Destinations []OutgoingDestination `json:"destinations"`
+}
+
+func validateOutgoing(b OutgoingBatch) error {
+	if !canonicalUUID(b.BatchID) || strings.TrimSpace(b.AuthorityID) == "" || len(b.Destinations) == 0 {
+		return errors.New("incomplete outgoing setup batch")
+	}
+	ops := map[string]bool{}
+	locations := map[string]bool{}
+	for _, d := range b.Destinations {
+		if d.DestinationID == "" || !canonicalUUID(d.OperationID) || ops[d.OperationID] {
+			return errors.New("missing or duplicate outgoing setup operation")
+		}
+		ops[d.OperationID] = true
+		if d.Route != "local" {
+			u, err := url.Parse(d.Route)
+			if err != nil || d.WorkerID == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+				return errors.New("invalid outgoing Worker route")
+			}
+			switch u.Scheme {
+			case "http", "https":
+				if u.Host == "" {
+					return errors.New("missing outgoing Hub host")
+				}
+			case "unix", "npipe":
+			default:
+				return errors.New("unknown outgoing Hub route")
+			}
+		} else if d.WorkerID != "" {
+			return errors.New("a local outgoing setup cannot specify a Worker")
+		}
+		k := digestParts(d.Route, d.WorkerID, d.DestinationID)
+		if locations[k] {
+			return errors.New("duplicate outgoing destination")
+		}
+		locations[k] = true
+		switch d.Admission {
+		case "unknown", "admitted", "retired":
+		default:
+			return errors.New("invalid setup admission state")
+		}
+	}
+	return nil
+}
+
+func (h *Host) outgoingAccount(ctx context.Context, authority string) (Account, error) {
+	a, p, err := h.destination(ctx)
+	if err != nil {
+		return a, err
+	}
+	if p.Kind != "local" || strings.TrimSpace(authority) == "" {
+		return a, errors.New("outgoing setup history requires a local CLI authority")
+	}
+	return a, nil
+}
+func outgoingPath(a Account, id string) string {
+	return filepath.Join(a.stateRoot(), "outgoing", id+".json")
+}
+
+func outgoingBatches(ctx context.Context, a Account, authority string) ([]OutgoingBatch, error) {
+	dir, err := privateParent(outgoingPath(a, "listing"), false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer dir.parent.close()
+	names, err := dir.parent.dir.Readdirnames(-1)
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(names)
+	var out []OutgoingBatch
+	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		id, ok := strings.CutSuffix(name, ".json")
+		if !ok {
+			continue
+		}
+		if !canonicalUUID(id) {
+			return nil, errors.New("outgoing setup history contains an invalid record name")
+		}
+		raw, err := readPrivateBytes(outgoingPath(a, id))
+		if err != nil {
+			return nil, err
+		}
+		var b OutgoingBatch
+		if err = json.Unmarshal(raw, &b); err != nil || b.BatchID != id {
+			return nil, errors.New("outgoing setup history contains a damaged record")
+		}
+		if b.AuthorityID != authority {
+			continue
+		}
+		if err := validateOutgoing(b); err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, dir.check()
+}
+
+func (h *Host) ListOutgoing(ctx context.Context, authorityID string) ([]OutgoingBatch, error) {
+	a, err := h.outgoingAccount(ctx, authorityID)
+	if err != nil {
+		return nil, err
+	}
+	return outgoingBatches(ctx, a, authorityID)
+}
+func (h *Host) SaveOutgoing(ctx context.Context, batch OutgoingBatch) error {
+	if err := validateOutgoing(batch); err != nil {
+		return err
+	}
+	for _, d := range batch.Destinations {
+		if d.Admission != "unknown" {
+			return errors.New("a new setup batch requires unconfirmed admissions")
+		}
+	}
+	a, err := h.outgoingAccount(ctx, batch.AuthorityID)
+	if err != nil {
+		return err
+	}
+	return withAccountLock(ctx, a, func() error {
+		current, e := outgoingBatches(ctx, a, batch.AuthorityID)
+		if e != nil {
+			return e
+		}
+		prior := map[string]bool{}
+		unknown := map[string]string{}
+		for _, b := range current {
+			for _, d := range b.Destinations {
+				prior[d.OperationID] = true
+				if d.Admission == "unknown" {
+					unknown[digestParts(d.DestinationID, d.WorkerID, d.Route)] = d.OperationID
+				}
+			}
+		}
+		for _, d := range batch.Destinations {
+			if op := unknown[digestParts(d.DestinationID, d.WorkerID, d.Route)]; op != "" {
+				return fmt.Errorf("confirm or retire pending operation %s before dispatching another setup request", op)
+			}
+			if prior[d.OperationID] {
+				return ErrOperationConflict
+			}
+		}
+		data, e := json.Marshal(batch)
+		if e != nil {
+			return e
+		}
+		return savePrivateBytes(outgoingPath(a, batch.BatchID), data, true)
+	})
+}
+func (h *Host) ConfirmOutgoing(ctx context.Context, authorityID, operationID, admission string) error {
+	if !canonicalUUID(operationID) || admission != "admitted" && admission != "retired" {
+		return errors.New("invalid setup admission confirmation")
+	}
+	a, err := h.outgoingAccount(ctx, authorityID)
+	if err != nil {
+		return err
+	}
+	return withAccountLock(ctx, a, func() error {
+		list, e := outgoingBatches(ctx, a, authorityID)
+		if e != nil {
+			return e
+		}
+		for _, b := range list {
+			for i, d := range b.Destinations {
+				if d.OperationID != operationID {
+					continue
+				}
+				if d.Admission == admission {
+					return nil
+				}
+				if d.Admission != "unknown" {
+					return ErrOperationConflict
+				}
+				b.Destinations[i].Admission = admission
+				data, e := json.Marshal(b)
+				if e != nil {
+					return e
+				}
+				return savePrivateBytes(outgoingPath(a, b.BatchID), data, false)
+			}
+		}
+		return ErrResultUnavailable
+	})
+}

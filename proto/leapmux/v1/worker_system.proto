@@ -3,6 +3,7 @@ package leapmux.v1;
 
 import "leapmux/v1/access.proto";
 import "leapmux/v1/build_info.proto";
+import "leapmux/v1/setup.proto";
 
 // WorkerSystemService answers questions about the Worker itself. Served by the
 // Worker inside an E2EE channel.
@@ -21,6 +22,33 @@ service WorkerSystemService {
   }
   rpc UpdateWorkerSkills(UpdateWorkerSkillsRequest) returns (UpdateWorkerSkillsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+  }
+  rpc InspectSetup(InspectSetupRequest) returns (InspectSetupResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_SETUP };
+  }
+  rpc PreviewSetup(PreviewSetupRequest) returns (PreviewSetupResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_SETUP };
+  }
+  rpc ApplySetup(ApplySetupRequest) returns (ApplySetupResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_SETUP };
+  }
+  rpc GetSetupResult(GetSetupResultRequest) returns (GetSetupResultResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_SETUP };
+  }
+  rpc VerifySetup(VerifySetupRequest) returns (VerifySetupResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_SETUP };
+  }
+  rpc ListSetupResults(ListSetupResultsRequest) returns (ListSetupResultsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_SETUP };
+  }
+  rpc ResumeSetup(ResumeSetupRequest) returns (ResumeSetupResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_SETUP };
+  }
+  rpc RetireSetup(RetireSetupRequest) returns (RetireSetupResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_SETUP };
+  }
+  rpc DiffWorkerSkills(DiffWorkerSkillsRequest) returns (DiffWorkerSkillsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_FILE_READ };
   }
 }
 
@@ -42,7 +70,9 @@ message GetWorkerSystemInfoResponse {
   bool ssh_available = 7;
 }
 
-message GetWorkerSkillsRequest {}
+message GetWorkerSkillsRequest {
+  repeated string targets = 1;
+}
 
 message WorkerSkillTargetStatus {
   string target = 1;
@@ -80,6 +110,7 @@ message WorkerSkillOutcome {
   string target = 2;
   string action = 3;
   string path = 4;
+  string backup_path = 5;
 }
 
 message UpdateWorkerSkillsRequest {
@@ -103,6 +134,7 @@ message UpdateWorkerSkillsRequest {
   // When true, fail with conflict instead of skipping locally modified or
   // unmanaged skills (unless force is also true).
   bool strict_conflicts = 13;
+  bool dry_run = 14;
 }
 
 message UpdateWorkerSkillsResponse {

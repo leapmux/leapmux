@@ -20,11 +20,7 @@ import (
 	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
-const (
-	localSkillTargetUsage = "local target directory: auto (default; detects installed targets: agents, plus claude, codex, cursor, gemini when present), agents, claude, codex, cursor, gemini, or dir:<path>; repeat for multiple"
-	listSkillTargetUsage  = "local target directory: auto (default; local only, rejected with --worker), agents, claude, codex, cursor, gemini, or dir:<path>; repeat for multiple"
-	skillTargetUsage      = "target directory: auto (default locally; detects installed targets: agents, plus claude, codex, cursor, gemini when present), agents, claude, codex, cursor, gemini, or dir:<path> (local only); repeat for multiple"
-)
+const skillTargetUsage = "skill root ID, auto to discover installed roots, or dir:<path> locally (repeat for multiple roots)"
 
 func newSkillCommand() *cobra.Command {
 	showCmd := cli.NewLeaf(cli.Leaf{
@@ -57,14 +53,12 @@ func newSkillCommand() *cobra.Command {
 			{Comment: "Diff every bundled skill in the current repository.", Command: "leapmux skill diff --all --scope project"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
-			addLocalSkillScopeFlags(fs, localSkillTargetUsage)
+			addSkillScopeFlags(fs, skillTargetUsage)
 			fs.Bool("all", false, "include every bundled skill, including uninstalled skills")
 		},
 		Complete: completeSkillNames,
 		Run:      runSkillDiff,
 	})
-	cli.DisallowInheritedFlags(diffCmd, "hub", "ssh", "via-worker")
-	cli.MarkLocalOnly(diffCmd)
 
 	skillRemotePolicy := commandSshPolicy{temporary: temporarySshAllow}
 	cmd := cli.SetAliases(cli.Group("skill", "Inspect and install LeapMux agent skills locally or on a Worker",
@@ -78,7 +72,7 @@ func newSkillCommand() *cobra.Command {
 				{Comment: "Inspect project-scoped skills in the current repository.", Command: "leapmux skill list --scope project"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
-				addSkillScopeFlags(fs, listSkillTargetUsage)
+				addSkillScopeFlags(fs, skillTargetUsage)
 			},
 			Run: runSkillList,
 		}), skillRemotePolicy),
@@ -91,11 +85,11 @@ func newSkillCommand() *cobra.Command {
 				{Command: "leapmux skill status --worker name:build-box --json"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
-				addSkillScopeFlags(fs, listSkillTargetUsage)
+				addSkillScopeFlags(fs, skillTargetUsage)
 			},
 			Run: runSkillStatus,
 		}), skillRemotePolicy),
-		diffCmd,
+		withSshPolicy(diffCmd, skillRemotePolicy),
 		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:     "install [skill]...",
 			Aliases: []string{"add"},
@@ -111,7 +105,7 @@ By default, local installs use --target auto, which targets ~/.agents/skills
 and Cursor) plus ~/.claude/skills when ~/.claude exists and any existing
 tool-specific skills directories (codex, cursor, gemini). Pass --target
 auto|agents|claude|codex|cursor|gemini|dir:<path> or --scope project to target
-another location (auto and dir:<path> apply to local installation only). Pass
+another location. A custom dir:<path> applies only to local installation. Pass
 --worker <worker> to enable and sync skills on a remote Worker over E2EE (with
 optional --auto-sync to keep them updated on Worker startup).
 
@@ -129,6 +123,7 @@ is passed.`,
 			Flags: func(fs *pflag.FlagSet) {
 				addSkillScopeFlags(fs, skillTargetUsage)
 				fs.Bool("all", false, "select every bundled skill")
+				fs.Bool("dry-run", false, "preview changes without writing any files or settings")
 				fs.Bool("force", false, "overwrite locally modified or unmanaged skill files")
 				fs.Bool("auto-sync", false, "with --worker, keep enabled skills refreshed automatically on Worker startup")
 				fs.Bool("no-auto-sync", false, "with --worker, disable automatic skill refresh on Worker startup")
@@ -151,6 +146,7 @@ is passed.`,
 			Flags: func(fs *pflag.FlagSet) {
 				addSkillScopeFlags(fs, skillTargetUsage)
 				fs.Bool("all", false, "select every bundled skill")
+				fs.Bool("dry-run", false, "preview changes without writing any files or settings")
 				fs.Bool("force", false, "also remove locally modified or unmanaged skill files")
 				fs.Bool("no-auto-sync", false, "with --worker, disable automatic skill refresh on Worker startup")
 			},
@@ -166,6 +162,8 @@ func addLocalSkillScopeFlags(fs *pflag.FlagSet, targetUsage string) {
 	fs.StringArray("target", nil, targetUsage)
 	fs.String("scope", "user", "local install scope: user (home directory) or project (current working directory)")
 	cli.SetEnum(fs, "scope", "user", "project")
+	cli.SetFlagGroup(fs, "scope", "Destination")
+	cli.SetFlagGroup(fs, "target", "Destination")
 }
 
 func addSkillScopeFlags(fs *pflag.FlagSet, targetUsage string) {
@@ -368,10 +366,11 @@ func (r skillReferencesResult) RenderText(w io.Writer) error {
 func (r skillReferencesResult) QuietLines() []string { return r.References }
 
 type skillMutationRow struct {
-	Name   string `json:"name" table:"SKILL"`
-	Target string `json:"target,omitempty" table:"TARGET"`
-	Action string `json:"action" table:"ACTION"`
-	Path   string `json:"path,omitempty" table:"PATH"`
+	BackupPath string `json:"backup_path,omitempty" table:"BACKUP"`
+	Name       string `json:"name" table:"SKILL"`
+	Target     string `json:"target,omitempty" table:"TARGET"`
+	Action     string `json:"action" table:"ACTION"`
+	Path       string `json:"path,omitempty" table:"PATH"`
 }
 
 type skillMutationRows []skillMutationRow
@@ -556,7 +555,11 @@ func resolveLocalSkillTargets(inv *cli.Invocation, targets []string, forceVerb s
 		scope = "custom"
 	}
 
-	dirs, labels, err = skills.ResolveLocalTargetDirs(baseDir, targets)
+	if scope == "project" {
+		dirs, labels, err = skills.ResolveProjectTargetDirs(baseDir, targets)
+	} else {
+		dirs, labels, err = skills.ResolveLocalTargetDirs(baseDir, targets)
+	}
 	if err != nil {
 		return "", nil, nil, mapSkillDiskError(err, forceVerb)
 	}
@@ -652,8 +655,9 @@ func fetchSkillList(inv *cli.Invocation) (skillListResult, error) {
 		if inv.Changed("scope") {
 			return skillListResult{}, cli.Usagef("--scope applies only to local skill inspection (omit it with --worker or --ssh)")
 		}
-		if inv.Changed("target") {
-			return skillListResult{}, cli.Usagef("--target applies only to local skill inspection (omit it with --worker or --ssh)")
+		targets, err := normalizeRemoteSkillTargets(inv)
+		if err != nil {
+			return skillListResult{}, err
 		}
 		s, err := openSession(inv)
 		if err != nil {
@@ -668,7 +672,7 @@ func fetchSkillList(inv *cli.Invocation) (skillListResult, error) {
 			return skillListResult{}, err
 		}
 		var resp leapmuxv1.GetWorkerSkillsResponse
-		if err := callInnerRPC(s.ctx, s.c, workerID, leapmuxv1connect.WorkerSystemServiceGetWorkerSkillsProcedure, &leapmuxv1.GetWorkerSkillsRequest{}, &resp); err != nil {
+		if err := callInnerRPC(s.ctx, s.c, workerID, leapmuxv1connect.WorkerSystemServiceGetWorkerSkillsProcedure, &leapmuxv1.GetWorkerSkillsRequest{Targets: targets}, &resp); err != nil {
 			return skillListResult{}, err
 		}
 		return skillListResultFromProto(workerID, &resp), nil
@@ -744,6 +748,16 @@ func runSkillStatus(inv *cli.Invocation) (any, error) {
 }
 
 func runSkillDiff(inv *cli.Invocation) (any, error) {
+	remote, err := skillRemoteMode(inv)
+	if err != nil {
+		return nil, err
+	}
+	if remote {
+		return remoteSkillDiff(inv)
+	}
+	if inv.Changed("hub") || inv.Changed(viaWorkerFlag) {
+		return nil, cli.Usagef("--hub and --via-worker require --worker or --ssh")
+	}
 	all := boolFlag(inv, "all")
 	args := inv.Variadic("skill")
 	if all && len(args) > 0 {
@@ -836,8 +850,8 @@ func skillMutationResultFromProto(workerID string, resp *leapmuxv1.UpdateWorkerS
 		rows = append(rows, skillMutationRow{
 			Name:   o.GetName(),
 			Target: o.GetTarget(),
-			Action: o.GetAction(),
-			Path:   o.GetPath(),
+			Action: o.GetAction(), BackupPath: o.GetBackupPath(),
+			Path: o.GetPath(),
 		})
 	}
 	var autoSync *bool
@@ -914,28 +928,21 @@ func runLocalSkillMutation(
 	targets []string,
 	force bool,
 	forceVerb string,
-	apply func(dirs []string, names []string, opts skills.Options) ([][]skills.InstallOutcome, error),
+	remove bool,
 ) (skillMutationResult, error) {
-	scope, dirs, normTargets, err := resolveLocalSkillTargets(inv, targets, forceVerb)
+	scope, dirs, labels, err := resolveLocalSkillTargets(inv, targets, forceVerb)
 	if err != nil {
 		return skillMutationResult{}, err
 	}
-	perTarget, err := apply(dirs, names, skills.Options{Force: force})
+	outcomes, err := cli.LocalSetupHost(inv.Context).LocalSkillOutcomes(inv.Context, dirs, labels, names, remove, force, boolFlag(inv, "dry-run"))
 	if err != nil {
 		return skillMutationResult{}, mapSkillDiskError(err, forceVerb)
 	}
-	rows := make([]skillMutationRow, 0, len(dirs)*len(names))
-	for i, outcomes := range perTarget {
-		for _, o := range outcomes {
-			rows = append(rows, skillMutationRow{
-				Name:   o.Name,
-				Target: normTargets[i],
-				Action: string(o.Action),
-				Path:   o.Path,
-			})
-		}
+	rows := make([]skillMutationRow, 0, len(outcomes))
+	for _, o := range outcomes {
+		rows = append(rows, skillMutationRow{Name: o.Name, Target: string(o.Target), Action: string(o.Action), Path: o.Path, BackupPath: o.BackupPath})
 	}
-	return skillMutationResult{Scope: scope, Targets: normTargets, Results: rows}, nil
+	return skillMutationResult{Scope: scope, Targets: labels, Results: rows}, nil
 }
 
 func mutateWorkerSkills(
@@ -943,7 +950,11 @@ func mutateWorkerSkills(
 	req *leapmuxv1.UpdateWorkerSkillsRequest,
 	forceVerb string,
 ) (skillMutationResult, error) {
-	s, err := openSession(inv)
+	intent, err := extractWorkerTargetIntent(inv)
+	if err != nil {
+		return skillMutationResult{}, err
+	}
+	s, err := openSessionForIntent(inv, intent, rpcDeadline, req.DryRun)
 	if err != nil {
 		return skillMutationResult{}, err
 	}
@@ -966,13 +977,19 @@ func normalizeRemoteSkillTargets(inv *cli.Invocation) ([]string, error) {
 	if !inv.Changed("target") {
 		return nil, nil
 	}
-	normTargets, err := skills.NormalizeTargets(inv.StringArray("target"))
-	if err != nil {
-		return nil, cli.Usagef("%v", err)
-	}
-	out := make([]string, len(normTargets))
-	for i, t := range normTargets {
-		out[i] = string(t)
+	var out []string
+	for _, raw := range inv.StringArray("target") {
+		target := strings.ToLower(strings.TrimSpace(raw))
+		if target != string(skills.TargetAuto) {
+			t, err := skills.NormalizeTarget(target)
+			if err != nil {
+				return nil, cli.Usagef("%v", err)
+			}
+			target = string(t)
+		}
+		if !slices.Contains(out, target) {
+			out = append(out, target)
+		}
 	}
 	return out, nil
 }
@@ -1028,7 +1045,7 @@ func runSkillInstall(inv *cli.Invocation) (any, error) {
 			AddTargets:      addTargets,
 			SyncNow:         all || len(rawNames) > 0 || len(addTargets) > 0,
 			Force:           force,
-			StrictConflicts: !force,
+			StrictConflicts: !force, DryRun: boolFlag(inv, "dry-run"),
 		}
 		if !all {
 			req.AddSkills = rawNames
@@ -1040,7 +1057,7 @@ func runSkillInstall(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return runLocalSkillMutation(inv, names, inv.StringArray("target"), force, "overwrite", skills.InstallTargets)
+	return runLocalSkillMutation(inv, names, inv.StringArray("target"), force, "overwrite", false)
 }
 
 func runSkillUninstall(inv *cli.Invocation) (any, error) {
@@ -1089,7 +1106,7 @@ func runSkillUninstall(inv *cli.Invocation) (any, error) {
 			RemoveTargets:   removeTargets,
 			AutoSync:        autoSyncPtr,
 			Force:           force,
-			StrictConflicts: !force,
+			StrictConflicts: !force, DryRun: boolFlag(inv, "dry-run"),
 		}
 		if !all {
 			req.RemoveSkills = rawNames
@@ -1101,5 +1118,64 @@ func runSkillUninstall(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return runLocalSkillMutation(inv, names, inv.StringArray("target"), force, "remove", skills.UninstallTargets)
+	return runLocalSkillMutation(inv, names, inv.StringArray("target"), force, "remove", true)
+}
+
+type workerSkillDiff struct {
+	WorkerID string                      `json:"worker_id"`
+	Files    []*leapmuxv1.SetupSkillDiff `json:"files"`
+}
+
+func (r workerSkillDiff) RenderText(w io.Writer) error {
+	if len(r.Files) == 0 {
+		_, err := fmt.Fprintln(w, "No differences on the selected Worker.")
+		return err
+	}
+	for _, f := range r.Files {
+		if _, err := fmt.Fprintf(w, "%s · %s · %s\n%s\n", cli.SanitizeSingleLine(f.Target), cli.SanitizeSingleLine(f.Name), cli.SanitizeSingleLine(f.Path), cli.SanitizeTerminalText(f.UnifiedDiff)); err != nil {
+			return err
+		}
+		if f.Truncated {
+			if _, err := fmt.Fprintln(w, "The Worker truncated this diff."); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+func (r workerSkillDiff) QuietLines() []string {
+	var out []string
+	for _, f := range r.Files {
+		if !slices.Contains(out, f.Name) {
+			out = append(out, f.Name)
+		}
+	}
+	return out
+}
+func remoteSkillDiff(inv *cli.Invocation) (any, error) {
+	if inv.Changed("scope") {
+		return nil, cli.Usagef("--scope applies only to local skills")
+	}
+	all, names, err := parseRemoteSkillNames(inv)
+	if err != nil {
+		return nil, err
+	}
+	targets, err := normalizeRemoteSkillTargets(inv)
+	if err != nil {
+		return nil, err
+	}
+	s, err := openSession(inv)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+	worker, err := s.workerScope()
+	if err != nil {
+		return nil, err
+	}
+	var reply leapmuxv1.DiffWorkerSkillsResponse
+	if err = callInnerRPC(s.ctx, s.c, worker, leapmuxv1connect.WorkerSystemServiceDiffWorkerSkillsProcedure, &leapmuxv1.DiffWorkerSkillsRequest{SkillNames: names, Targets: targets, IncludeMissing: all || len(names) > 0}, &reply); err != nil {
+		return nil, err
+	}
+	return workerSkillDiff{worker, ptrconv.NonNil(reply.Files)}, nil
 }

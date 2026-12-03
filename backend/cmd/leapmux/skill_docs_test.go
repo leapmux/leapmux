@@ -114,7 +114,7 @@ func resolveCommand(root *cobra.Command, source string, parts []string) (*cobra.
 	if cmd == nil || cmd == root {
 		return nil, fmt.Errorf("%s refers to unresolved command %q (rest=%v)", source, strings.Join(parts, " "), rest)
 	}
-	if cmd.HasAvailableSubCommands() && len(rest) > 0 {
+	if cmd.HasAvailableSubCommands() && len(rest) > 0 && len(cli.ParseArgSpecs(cmd.Use)) == 0 {
 		return nil, fmt.Errorf("%s refers to unknown subcommand %q under %q", source, rest[0], cmd.CommandPath())
 	}
 	return cmd, nil

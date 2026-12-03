@@ -756,6 +756,13 @@ tasks:
       - cd frontend && LEAPMUX_VERSION={{.VERSION | shellQuote}} LEAPMUX_COMMIT_HASH={{.COMMIT_HASH | shellQuote}} LEAPMUX_COMMIT_TIME={{.COMMIT_TIME | shellQuote}} LEAPMUX_BUILD_TIME={{.EFFECTIVE_BUILD_TIME | shellQuote}} LEAPMUX_BRANCH={{.BRANCH | shellQuote}} bun run build
       - *record_artifacts
 
+  build-setup-e2e:
+    desc: Build the setup acceptance CLI for a disposable E2E run
+    requires:
+      vars: [SETUP_E2E_BINARY]
+    cmds:
+      - cd backend && go build -tags setup_e2e -ldflags {{.VERSION_LDFLAGS | shellQuote}} -o {{.SETUP_E2E_BINARY | shellQuote}} ./cmd/leapmux
+
   build-backend:
     desc: Build backend
     deps: [prepare-backend]
@@ -1273,6 +1280,18 @@ tasks:
         '{{.SERVICE_ACCOUNT_FILE}}'
     cmds:
       - cd backend && node ../scripts/run-go-tool.mjs gotestsum --format pkgname-and-test-fails -- -vet=off ./internal/servicelaunch/... {{.CLI_ARGS}}
+
+  test-native-setup:
+    desc: Verify developer tools through the shipped Desktop package and CLI on a disposable native runner
+    platforms: [darwin, windows]
+    preconditions:
+      - sh: node scripts/native-cli-ci.mjs --assert-hosted
+        msg: Native setup acceptance writes the disposable runner's actual command directory and shell profiles.
+    deps: [build-desktop]
+    env:
+      LEAPMUX_NATIVE_SETUP_CHECKOUT: '{{.ROOT_DIR}}'
+    cmds:
+      - cd desktop/go && node ../../scripts/run-go-tool.mjs gotestsum --format standard-verbose -- -vet=off -count=1 -timeout=10m -run '^TestHostedDeveloperToolsSetup$' .
 
   assert-service-account-file:
     internal: true

@@ -225,3 +225,13 @@ func TestApplyWorkerStateUpdate_RemoveTargetsUninstallsManagedSkills(t *testing.
 		assert.FileExists(t, filepath.Join(claudeDir, "leapmux", "SKILL.md"))
 	})
 }
+
+func TestWorkerStatePreservesAnExplicitlyEmptySelection(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "skills-state.json"), []byte(`{"auto_sync":true,"enabled":["leapmux"],"targets":[]}`), 0o600))
+	state, err := LoadWorkerState(dir)
+	require.NoError(t, err)
+	assert.NotNil(t, state.Targets)
+	assert.Empty(t, state.Targets)
+}

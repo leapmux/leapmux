@@ -642,6 +642,7 @@ describe('emitters', () => {
     const ts = emitTsDesktop(d)
     expect(ts).toContain('TAURI_EVENT_SIDECAR_LOG = "sidecar:log"')
     expect(ts).toContain('TAURI_EVENT_MENU_SHOW_PREFERENCES = "menu:show-preferences"')
+    expect(ts).toContain('TAURI_EVENT_MENU_SHOW_DEVELOPER_TOOLS = "menu:show-developer-tools"')
     expect(ts).toContain('TAURI_IPC_HEADER_REQUEST_ID = "request-id"')
   })
 
@@ -653,6 +654,7 @@ describe('emitters', () => {
     const rs = emitRsDesktop(d)
     expect(rs).toContain('#[cfg_attr(not(target_os = "macos"), allow(dead_code))]\npub const EVENT_MENU_SHOW_ABOUT: &str = "menu:show-about"')
     expect(rs).toContain('#[cfg_attr(not(target_os = "macos"), allow(dead_code))]\npub const EVENT_MENU_SHOW_PREFERENCES: &str = "menu:show-preferences"')
+    expect(rs).toContain('#[cfg_attr(not(target_os = "macos"), allow(dead_code))]\npub const EVENT_MENU_SHOW_DEVELOPER_TOOLS: &str = "menu:show-developer-tools"')
     expect(rs).not.toContain('#[cfg_attr(not(target_os = "macos"), allow(dead_code))]\npub const EVENT_BROWSER_AUTH_RESULT')
   })
 
@@ -3931,6 +3933,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
     browserAuthResult: 'b:r',
     menuShowAbout: 'm:a',
     menuShowPreferences: 'm:p',
+    menuShowDeveloperTools: 'm:d',
     tunnelsChanged: 't:c',
     localWorkerStatusChanged: 'l:w',
     appConfirmQuit: 'a:q',
@@ -3945,6 +3948,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
     headers: 'x-headers',
     relayId: 'x-relay-id',
     requestId: 'x-request-id',
+    sessionBinding: 'x-session-binding',
   })
 
   it('rejects a missing IPC header table with a contract error', () => {

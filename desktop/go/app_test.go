@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/leapmux/leapmux/developertools"
 	"github.com/leapmux/leapmux/generated/contracts"
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	"github.com/leapmux/leapmux/hubtransport"
@@ -321,6 +322,7 @@ func TestConnectDistributedWithStoredSessionCarriesTheCookieOnTheFirstProxiedReq
 }
 
 type recordingSoloInstance struct {
+	association     *developertools.SetupAssociation
 	stops           int
 	inspectBusyWork func(context.Context) busywork.Snapshot
 }
@@ -1239,3 +1241,9 @@ func TestAppInspectLocalBusyWork_ShutdownInProgress(t *testing.T) {
 	assert.Contains(t, err.Error(), "shutting down")
 	assert.Zero(t, got)
 }
+
+func (w *recordingSoloInstance) SetupAssociation() *developertools.SetupAssociation {
+	return w.association
+}
+
+func (*inspectingSoloInstance) SetupAssociation() *developertools.SetupAssociation { return nil }

@@ -50,7 +50,7 @@ Run `leapmux --help` or `leapmux help <command>` for live usage. Unambiguous com
 | Daily Work | `tree`, `workspace`, `section`, `tab`, `agent`, `terminal`, `events`, `notify`, `notification` | [Workspaces & Tabs](/docs/reference/commands/workspaces-and-tabs/), [Agents](/docs/reference/commands/agents/), [Terminals](/docs/reference/commands/terminals/) |
 | Files & Git | `file`, `git`, `worktree` | [Git & Files](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`, `window`, `layout` | [Layout & Windows](/docs/reference/commands/layout-and-windows/) |
-| Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `ssh`, `tunnel` | [Auth & Session](/docs/reference/commands/auth-and-session/), [Workers & Events](/docs/reference/commands/workers-and-events/) |
+| Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `ssh`, `tunnel`, `setup` | [Auth & Session](/docs/reference/commands/auth-and-session/), [Workers & Events](/docs/reference/commands/workers-and-events/) |
 | Admin & Recovery | `admin`, `rpc`, `recover` | [Admin](/docs/reference/commands/admin/), [Recovery](/docs/admin/recover/) |
 | Meta | `guide`, `skill`, `version`, `commands`, `completion`, `help` | [CLI Guide](/docs/using/cli-guide/) |
 | Local Daemon | `daemon`, `up` (`daemon solo start`), `down` (`daemon solo stop`) | [Mode commands](#mode-commands) |
@@ -202,7 +202,9 @@ Standalone outbound-only Worker (`daemon worker register` once, then `start`/`re
 | `db` | `path`, `migrate`, `version` |
 
 - **`commands [prefix...] [--depth <n>] [--compact] [--json]`:** Print command tree or JSON schema (`--depth 0` = unlimited; `--compact` omits flags, arg help, and examples in JSON).
-- **`completion <shell>`:** Generate completion scripts for `leapmux`/`lmx` (`bash`, `zsh`, `fish`, `powershell`, `elvish`, `nushell`), e.g. `leapmux completion zsh > "${fpath[1]}/_leapmux"`.
+- **`completion <shell>`** prints the raw completion script for Bash, zsh, fish, Nushell, Elvish or PowerShell. Use `completion status`, `completion install` and `completion uninstall` to manage installed scripts for both command spellings.
+- **`setup`** opens the local interactive chooser. Use `setup status` for a read-only inspection. Repeat `--worker` to select several Workers, or add `--this-computer` to include the local OS account. Outside a terminal, specify the desired tools and pass `--yes` to apply them. Use `--dry-run` to review paths and effects first.
+- **`setup history`** lists earlier dispatches and receipts. Use the operation ID with `setup result`, `setup resume` or `setup retire`. For file-specific repair, select one destination and use the resource ID and revision supplied by status. [Developer tools setup](/docs/using/cli-guide/#set-up-developer-tools)
 
 ## Environment variables
 

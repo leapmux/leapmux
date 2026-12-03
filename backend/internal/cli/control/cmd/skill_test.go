@@ -25,7 +25,7 @@ import (
 )
 
 func TestSkillCLI_LocalLifecycleAndDriftGuard(t *testing.T) {
-	targetDir := filepath.Join(t.TempDir(), "custom-skills")
+	targetDir := filepath.Join(setupTestDir(t), "custom-skills")
 	targetFlag := "dir:" + targetDir
 
 	// List shows all bundled skills as not_installed and reports custom scope for dir:<path>.
@@ -129,7 +129,7 @@ func TestSkillCLI_ShowValidationAndHubGuard(t *testing.T) {
 }
 
 func TestSkillCLI_LocalTextRenderingAndColumnHiding(t *testing.T) {
-	targetDir := filepath.Join(t.TempDir(), "skills")
+	targetDir := filepath.Join(setupTestDir(t), "skills")
 	targetFlag := "dir:" + targetDir
 
 	// Local list prints only the table (no summary header), hides ENABLED and INSTALLED, and tones STATE.
@@ -159,7 +159,7 @@ func TestSkillCLI_LocalTextRenderingAndColumnHiding(t *testing.T) {
 	assert.Contains(t, lines[1], "installed")
 
 	// Multi-target local install shows TARGET column and deduplicates -q quiet lines.
-	targetDir2 := filepath.Join(t.TempDir(), "skills-2")
+	targetDir2 := filepath.Join(setupTestDir(t), "skills-2")
 	targetFlag2 := "dir:" + targetDir2
 	o = runControlText(t, "skill", "install", "leapmux", "leapmux-review", "--target", targetFlag, "--target", targetFlag2)
 	require.Equal(t, cli.ExitOK, o.Code, o.Stderr)
@@ -219,7 +219,7 @@ func TestSkillStateClassifier_MapsSkillStates(t *testing.T) {
 }
 
 func TestSkillCLI_LocalTargetValidationDedupAndErrorMapping(t *testing.T) {
-	fakeHome := t.TempDir()
+	fakeHome := setupTestDir(t)
 	t.Setenv("HOME", fakeHome)
 	t.Setenv("USERPROFILE", fakeHome)
 
@@ -243,15 +243,15 @@ func TestSkillCLI_LocalTargetValidationDedupAndErrorMapping(t *testing.T) {
 	assert.Equal(t, "agents", mutEnv.Data.Results[0].Target)
 
 	// I/O failure (targetDir blocked by regular file) maps to CodeInternal, not CodeConflict.
-	blocker := filepath.Join(t.TempDir(), "not-a-dir")
+	blocker := filepath.Join(setupTestDir(t), "not-a-dir")
 	require.NoError(t, os.WriteFile(blocker, []byte("blocker"), 0o644))
 	o = runControl(t, "skill", "install", "leapmux", "--target", "dir:"+blocker)
 	o.requireFailure(t, cli.CodeInternal)
 
 	// Unsafe symlink returns CodeConflict without a --force hint.
 	if runtime.GOOS != "windows" {
-		symTargetDir := filepath.Join(t.TempDir(), "sym-skills")
-		outside := t.TempDir()
+		symTargetDir := filepath.Join(setupTestDir(t), "sym-skills")
+		outside := setupTestDir(t)
 		require.NoError(t, os.MkdirAll(symTargetDir, 0o755))
 		require.NoError(t, os.Symlink(outside, filepath.Join(symTargetDir, "leapmux")))
 
@@ -261,7 +261,7 @@ func TestSkillCLI_LocalTargetValidationDedupAndErrorMapping(t *testing.T) {
 	}
 
 	// Uninstall conflict on modified skill suggests --force to remove.
-	modDir := filepath.Join(t.TempDir(), "mod-skills")
+	modDir := filepath.Join(setupTestDir(t), "mod-skills")
 	o = runControl(t, "skill", "install", "leapmux", "--target", "dir:"+modDir)
 	require.Equal(t, cli.ExitOK, o.Code, o.Stderr)
 	require.NoError(t, os.WriteFile(filepath.Join(modDir, "leapmux", "SKILL.md"), []byte("# edited\n"), 0o644))
@@ -301,7 +301,7 @@ func TestSkillCLI_LocalFlagGuards(t *testing.T) {
 	}
 
 	// Explicit --scope combined with dir:<path> fails with CodeUsage across all local subcommands.
-	customTarget := "dir:" + filepath.Join(t.TempDir(), "custom-guard")
+	customTarget := "dir:" + filepath.Join(setupTestDir(t), "custom-guard")
 	for _, args := range [][]string{
 		{"skill", "list", "--scope", "project", "--target", customTarget},
 		{"skill", "list", "--scope", "user", "--target", customTarget},
@@ -320,7 +320,6 @@ func TestSkillCLI_LocalFlagGuards(t *testing.T) {
 	// Remote --worker flag guards (invalid target, auto target, --all + args, empty skill name, --scope).
 	for _, args := range [][]string{
 		{"skill", "install", "leapmux", "--worker", "worker-A", "--target", customTarget},
-		{"skill", "install", "leapmux", "--worker", "worker-A", "--target", "auto"},
 		{"skill", "install", "--all", "leapmux", "--worker", "worker-A"},
 		{"skill", "install", "   ", "--worker", "worker-A"},
 		{"skill", "install", "leapmux", "--worker", "worker-A", "--scope", "project"},
@@ -340,7 +339,7 @@ func TestSkillCLI_LocalFlagGuards(t *testing.T) {
 
 	// LEAPMUX_CONTROL_WORKER_ID must not silently route `skill list` to a remote Worker.
 	t.Setenv(controlenv.WorkerIDVariable, "worker-env-should-be-ignored")
-	o = runControl(t, "skill", "list", "--target", "dir:"+filepath.Join(t.TempDir(), "local"))
+	o = runControl(t, "skill", "list", "--target", "dir:"+filepath.Join(setupTestDir(t), "local"))
 	require.Equal(t, cli.ExitOK, o.Code, o.Stderr)
 	var listEnv struct {
 		Data skillListResult `json:"data"`
@@ -357,9 +356,10 @@ type fakeWorkerSkill struct {
 }
 
 type skillWorkerDispatcher struct {
-	mu      sync.Mutex
-	methods []string
-	updates []*leapmuxv1.UpdateWorkerSkillsRequest
+	mu          sync.Mutex
+	methods     []string
+	updates     []*leapmuxv1.UpdateWorkerSkillsRequest
+	inspections []*leapmuxv1.GetWorkerSkillsRequest
 
 	autoSync       bool
 	targets        []string
@@ -367,6 +367,7 @@ type skillWorkerDispatcher struct {
 	catalog        []fakeWorkerSkill
 	targetOverride map[string]map[string]string // skill -> target -> state
 
+	diffDir     string
 	nextErrCode codes.Code
 	nextErrMsg  string
 }
@@ -466,7 +467,31 @@ func (d *skillWorkerDispatcher) DispatchWith(_ context.Context, _ channel.Caller
 	defer d.mu.Unlock()
 	d.methods = append(d.methods, req.GetMethod())
 	switch req.GetMethod() {
+	case leapmuxv1connect.WorkerSystemServiceDiffWorkerSkillsProcedure:
+		var query leapmuxv1.DiffWorkerSkillsRequest
+		if err := proto.Unmarshal(req.Payload, &query); err != nil {
+			_ = w.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		diffs, err := skills.DiffAll(d.diffDir, query.SkillNames, skills.DiffOptions{SkipNotInstalled: !query.IncludeMissing})
+		if err != nil {
+			_ = w.SendError(int32(codes.Internal), err.Error())
+			return
+		}
+		reply := &leapmuxv1.DiffWorkerSkillsResponse{}
+		for _, diff := range diffs {
+			for _, f := range diff.Files {
+				reply.Files = append(reply.Files, &leapmuxv1.SetupSkillDiff{Target: "agents", Name: diff.Name, Path: diff.Path, State: string(diff.State), RelativeFile: f.RelPath, UnifiedDiff: f.Diff})
+			}
+		}
+		writeProtoResponse(w, reply)
 	case leapmuxv1connect.WorkerSystemServiceGetWorkerSkillsProcedure:
+		var query leapmuxv1.GetWorkerSkillsRequest
+		if err := proto.Unmarshal(req.Payload, &query); err != nil {
+			_ = w.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		d.inspections = append(d.inspections, &query)
 		writeProtoResponse(w, d.stateLocked())
 	case leapmuxv1connect.WorkerSystemServiceUpdateWorkerSkillsProcedure:
 		var in leapmuxv1.UpdateWorkerSkillsRequest
@@ -890,11 +915,11 @@ func TestSkillCLI_FlagHelpAndWorkerEnvDefault(t *testing.T) {
 		contains string
 		hasWork  bool
 	}{
-		{[]string{"skill", "list"}, "local target directory: auto", true},
-		{[]string{"skill", "status"}, "local target directory: auto", true},
-		{[]string{"skill", "diff"}, "local target directory: auto", false},
-		{[]string{"skill", "install"}, "target directory: auto", true},
-		{[]string{"skill", "uninstall"}, "target directory: auto", true},
+		{[]string{"skill", "list"}, "auto to discover installed roots", true},
+		{[]string{"skill", "status"}, "auto to discover installed roots", true},
+		{[]string{"skill", "diff"}, "auto to discover installed roots", true},
+		{[]string{"skill", "install"}, "auto to discover installed roots", true},
+		{[]string{"skill", "uninstall"}, "auto to discover installed roots", true},
 	} {
 		cmd, _, err := root.Find(tc.path)
 		require.NoError(t, err)
@@ -915,7 +940,7 @@ func TestSkillCLI_FlagHelpAndWorkerEnvDefault(t *testing.T) {
 
 func TestSkillCLI_AutoTargetDetectionAndMultiTargetStatus(t *testing.T) {
 	t.Run("clean home defaults to agents only", func(t *testing.T) {
-		fakeHome := t.TempDir()
+		fakeHome := setupTestDir(t)
 		t.Setenv("HOME", fakeHome)
 		t.Setenv("USERPROFILE", fakeHome)
 
@@ -939,7 +964,7 @@ func TestSkillCLI_AutoTargetDetectionAndMultiTargetStatus(t *testing.T) {
 	})
 
 	t.Run("home with .claude and .codex/skills auto-detects and surfaces per-target drift", func(t *testing.T) {
-		fakeHome := t.TempDir()
+		fakeHome := setupTestDir(t)
 		t.Setenv("HOME", fakeHome)
 		t.Setenv("USERPROFILE", fakeHome)
 		require.NoError(t, os.MkdirAll(filepath.Join(fakeHome, ".claude"), 0o755))
@@ -992,8 +1017,8 @@ func TestSkillCLI_AutoTargetDetectionAndMultiTargetStatus(t *testing.T) {
 }
 
 func TestSkillCLI_CrossTargetAtomicPreflight(t *testing.T) {
-	dir1 := filepath.Join(t.TempDir(), "target-1")
-	dir2 := filepath.Join(t.TempDir(), "target-2")
+	dir1 := filepath.Join(setupTestDir(t), "target-1")
+	dir2 := filepath.Join(setupTestDir(t), "target-2")
 	t1 := "dir:" + dir1
 	t2 := "dir:" + dir2
 
@@ -1018,7 +1043,7 @@ func TestSkillCLI_CrossTargetAtomicPreflight(t *testing.T) {
 }
 
 func TestSkillCLI_Diff(t *testing.T) {
-	targetDir := filepath.Join(t.TempDir(), "diff-skills")
+	targetDir := filepath.Join(setupTestDir(t), "diff-skills")
 	targetFlag := "dir:" + targetDir
 
 	// Install one skill cleanly; default diff reports clean even when other bundled skills are uninstalled.
@@ -1076,7 +1101,7 @@ func TestSkillCLI_Diff(t *testing.T) {
 	o.requireFailure(t, cli.CodeNotFound)
 
 	// Auto-detected multi-target diff reports only the target that drifted.
-	fakeHome := t.TempDir()
+	fakeHome := setupTestDir(t)
 	t.Setenv("HOME", fakeHome)
 	t.Setenv("USERPROFILE", fakeHome)
 	require.NoError(t, os.MkdirAll(filepath.Join(fakeHome, ".claude"), 0o755))
@@ -1092,8 +1117,8 @@ func TestSkillCLI_Diff(t *testing.T) {
 
 	// Unsafe symlink fails with CodeConflict and no --force hint.
 	if runtime.GOOS != "windows" {
-		symDir := filepath.Join(t.TempDir(), "sym-diff")
-		outside := t.TempDir()
+		symDir := filepath.Join(setupTestDir(t), "sym-diff")
+		outside := setupTestDir(t)
 		require.NoError(t, os.MkdirAll(symDir, 0o755))
 		require.NoError(t, os.Symlink(outside, filepath.Join(symDir, "leapmux")))
 
@@ -1104,7 +1129,7 @@ func TestSkillCLI_Diff(t *testing.T) {
 }
 
 func TestSkillCLI_DiffSanitizesTerminalEscapes(t *testing.T) {
-	targetDir := filepath.Join(t.TempDir(), "escape-diff")
+	targetDir := filepath.Join(setupTestDir(t), "escape-diff")
 	targetFlag := "dir:" + targetDir
 
 	o := runControl(t, "skill", "install", "leapmux", "--target", targetFlag)
@@ -1125,10 +1150,75 @@ func TestSkillCLI_DiffSanitizesTerminalEscapes(t *testing.T) {
 }
 
 func TestSkillCLI_DiffWhenNoSkillsInstalledPrintsInstallHint(t *testing.T) {
-	emptyDir := filepath.Join(t.TempDir(), "empty-skills")
+	emptyDir := filepath.Join(setupTestDir(t), "empty-skills")
 	o := runControlText(t, "skill", "diff", "--target", "dir:"+emptyDir)
 	require.Equal(t, cli.ExitOK, o.Code, o.Stderr)
 	assert.Contains(t, o.Stdout, "No LeapMux skills are installed in the selected targets")
 	assert.Contains(t, o.Stdout, "leapmux skill install --all")
 	assert.NotContains(t, o.Stdout, "All installed skills match")
+}
+
+func TestSkillCLIRemoteDiffReadsSelectedWorker(t *testing.T) {
+	home, remote := setupTestDir(t), setupTestDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	local := filepath.Join(home, ".agents", "skills")
+	for dir, content := range map[string]string{local: "# local only", remote: "# worker only"} {
+		_, err := skills.InstallTargets([]string{dir}, []string{"leapmux"}, skills.Options{})
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "leapmux", "SKILL.md"), []byte(content+"\n"), 0600))
+	}
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, &skillWorkerDispatcher{diffDir: remote})
+	out := runControlText(t, "skill", "diff", "leapmux", "--worker", "worker-A", "--target", "agents")
+	require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+	assert.Contains(t, out.Stdout, "-# worker only")
+	assert.Contains(t, out.Stdout, "+name: leapmux")
+	assert.NotContains(t, out.Stdout, "# local only")
+	for dir, content := range map[string]string{local: "# local only", remote: "# worker only"} {
+		raw, err := os.ReadFile(filepath.Join(dir, "leapmux", "SKILL.md"))
+		require.NoError(t, err)
+		assert.Equal(t, content+"\n", string(raw))
+	}
+}
+
+func TestSkillCLIWorkerReceivesTargetFiltersAndDryRun(t *testing.T) {
+	disp := &skillWorkerDispatcher{targets: []string{"agents"}, enabled: []string{"leapmux"}}
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, disp)
+	for _, args := range [][]string{
+		{"skill", "status", "--target", "auto", "--target", "claude", "--target", "claude"},
+		{"skill", "install", "leapmux-review", "--target", "auto", "--dry-run"},
+		{"skill", "uninstall", "leapmux", "--dry-run"},
+	} {
+		out := runControl(t, append(args, "--worker", "worker-A")...)
+		require.Equal(t, cli.ExitOK, out.Code, out.Stdout+out.Stderr)
+	}
+	disp.mu.Lock()
+	defer disp.mu.Unlock()
+	require.Len(t, disp.inspections, 1)
+	assert.Equal(t, []string{"auto", "claude"}, disp.inspections[0].Targets)
+	require.Len(t, disp.updates, 2)
+	assert.True(t, disp.updates[0].DryRun)
+	assert.Equal(t, []string{"auto"}, disp.updates[0].AddTargets)
+	assert.True(t, disp.updates[1].DryRun)
+	assert.Equal(t, []string{"leapmux"}, disp.updates[1].RemoveSkills)
+}
+
+func TestSkillCLILocalDryRunKeepsInstalledFiles(t *testing.T) {
+	root := setupTestDir(t)
+	dir := filepath.Join(root, "skills")
+	args := []string{"leapmux", "--target", "dir:" + dir}
+	for _, verb := range []string{"install", "uninstall"} {
+		preview := runControl(t, append(append([]string{"skill", verb}, args...), "--dry-run")...)
+		require.Equal(t, cli.ExitOK, preview.Code, preview.Stdout+preview.Stderr)
+		path := filepath.Join(dir, "leapmux", "SKILL.md")
+		if verb == "install" {
+			assert.NoFileExists(t, path)
+			applied := runControl(t, append([]string{"skill", "install"}, args...)...)
+			require.Equal(t, 0, applied.Code, applied.Stdout)
+		} else {
+			raw, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Contains(t, string(raw), "name: leapmux")
+		}
+	}
 }

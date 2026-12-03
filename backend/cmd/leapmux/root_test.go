@@ -314,6 +314,7 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"  worker        List workers, read what they report, and register new ones\n" +
 	"  ssh           Connect, inspect, and manage zero-install SSH-hosted Workers\n" +
 	"  tunnel        Forward TCP ports or connect stdio to a host on a worker over E2EE\n" +
+	"  setup         Select, review, and install developer tools on this computer or Workers\n" +
 	"\n" +
 	"Admin & Recovery:\n" +
 	"  admin         Administer the hub; needs an administrator's login (offline repair: \"leapmux recover\")\n" +
@@ -844,11 +845,11 @@ var controlReferenceGroups = []controlReferenceGroup{
 	{
 		slug:        "auth-and-session",
 		title:       "Auth & Session",
-		description: "Reference for leapmux auth, context, settings, whoami, doctor, skill, guide, version, and rpc commands.",
+		description: "Reference for leapmux auth, context, settings, whoami, doctor, setup, completion, skill, guide, version, and rpc commands.",
 		icon:        "key",
 		subtitle:    "Sign in, set CLI context and preferences, run diagnostics, inspect skills, and call RPCs.",
 		weight:      7,
-		commands:    []string{"auth", "context", "settings", "whoami", "doctor", "skill", "guide", "version", "rpc"},
+		commands:    []string{"auth", "context", "settings", "whoami", "doctor", "setup", "completion", "skill", "guide", "version", "rpc"},
 	},
 	{
 		slug:        "admin",
@@ -930,13 +931,12 @@ func renderControlReferenceGroup(tree cli.CommandTree, g controlReferenceGroup, 
 // record of the grammar: a change to a command shows in their diff.
 func TestControlReference_IsCurrent(t *testing.T) {
 	exclude := map[string]bool{
-		"daemon":     true,
-		"up":         true,
-		"down":       true,
-		"recover":    true,
-		"commands":   true,
-		"completion": true,
-		"help":       true,
+		"daemon":   true,
+		"up":       true,
+		"down":     true,
+		"recover":  true,
+		"commands": true,
+		"help":     true,
 	}
 	root := newRootCommand(testCLIRunners(t))
 	tree := cli.Describe(root)
@@ -1075,4 +1075,43 @@ func hostname(t *testing.T) string {
 		return ""
 	}
 	return name
+}
+
+func TestZshCompletionAutoloadsEachSpellingFirst(t *testing.T) {
+	zsh, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("zsh is unavailable")
+	}
+	dir := t.TempDir()
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	for _, name := range []string{"lmx", "leapmux"} {
+		require.NoError(t, os.Symlink(exe, filepath.Join(dir, name)))
+	}
+	generated := runTestCLI(t, "completion", "zsh")
+	require.Equal(t, cli.ExitOK, generated.code, generated.stderr)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "_leapmux"), []byte(generated.stdout), 0o600))
+
+	// compinit discovers the file in fpath. Capture the candidates at _describe,
+	// where an interactive zsh would present them to the user.
+	const probe = `
+fpath=("$1" $fpath)
+autoload -Uz compinit
+compinit -D -i
+words=("$2" completi)
+CURRENT=2
+[[ -n ${_comps[$2]} ]] || { print -u2 "No completion registered for $2"; exit 1; }
+_describe() { print -rl -- "${completions[@]}"; }
+"${_comps[$2]}"
+`
+	for _, name := range []string{"lmx", "leapmux"} {
+		t.Run(name, func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), zsh, "-f", "-c", probe, "zsh", dir, name)
+			cmd.Dir = dir
+			cmd.Env = []string{"HOME=" + dir, "ZDOTDIR=" + dir, "PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"), runMainEnv + "=1"}
+			output, err := cmd.CombinedOutput()
+			require.NoError(t, err, "%s", output)
+			assert.Contains(t, string(output), "completion:")
+		})
+	}
 }

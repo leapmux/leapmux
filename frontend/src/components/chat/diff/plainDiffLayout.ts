@@ -1,11 +1,11 @@
 import type { FileDiffMetadata } from '@pierre/diffs'
 import type { PlainDiffSource, StructuredHunksToFileDiffParams } from './pierreDiffMetadata'
+import { stripAnsiPrefix } from '~/lib/ansiControls'
 import {
   formatPierrePlainLine,
   PIERRE_COLLAPSED_CONTEXT_THRESHOLD,
   PIERRE_TOKENIZE_MAX_LINE_LENGTH,
 } from '~/lib/pierreConstants'
-import { stripAnsiPrefix } from '~/lib/renderAnsi'
 import {
   buildPlainDiffSourceFromHunks,
   getHunkSideEndBoundary,

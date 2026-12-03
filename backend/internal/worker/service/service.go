@@ -21,6 +21,7 @@ import (
 
 	"github.com/coder/quartz"
 	"github.com/leapmux/leapmux/channelwire"
+	"github.com/leapmux/leapmux/developertools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
@@ -54,6 +55,13 @@ type SendFunc func(msg *leapmuxv1.ConnectRequest) error
 // worker-side RPC handler. Its methods ARE the handlers; RegisterAll wires
 // them into the inner-RPC dispatcher.
 type Service struct {
+	setupAssociation    developertools.SetupAssociation
+	setupLifecycle      sync.Mutex
+	setupRefresh        drain.Counter
+	setupRefreshBinding string
+	setupContext        context.Context
+	cancelSetup         context.CancelFunc
+
 	// ---- Injected wiring: assigned during construction and bootstrap
 	// (New, then the worker entry points cmd/leapmux/worker.go and
 	// worker/runner.go; test setup additionally substitutes the function
@@ -617,6 +625,11 @@ func (svc *Service) agentAPITimeout() time.Duration {
 // grown past what positional arguments can keep readable. Service embeds
 // it, so every field below is readable as svc.<Field>.
 type Config struct {
+	EphemeralSetup     bool
+	SetupAccount       func(context.Context) (developertools.Account, error)
+	SetupAuthority     string
+	SetupCommandSource string
+
 	ResolveTabPublication func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error)
 	// PublishTab and CancelTabPublication use this Worker's captured Hub credential.
 	PublishTab           func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error)
@@ -742,7 +755,8 @@ func New(cfg Config) *Service {
 	output := NewOutputHandler(cfg.DB, queries, watchers, cfg.Agents, cfg.WakeLock, cfg.Clock)
 	output.DataDir = cfg.DataDir
 	sshAutoConnectCtx, sshAutoConnectCancel := context.WithCancel(context.Background())
-	svc := &Service{
+	setupContext, cancelSetup := context.WithCancel(context.Background())
+	svc := &Service{setupContext: setupContext, cancelSetup: cancelSetup,
 		Config:               cfg,
 		Queries:              queries,
 		Watchers:             watchers,
@@ -1258,6 +1272,13 @@ func (svc *Service) Shutdown() {
 }
 
 func (svc *Service) shutdown() {
+	svc.setupLifecycle.Lock()
+	svc.setupAssociation.Disconnect()
+	svc.setupLifecycle.Unlock()
+	svc.cancelSetup()
+	svc.ShutdownDeadline.Wait(svc.setupAssociation.Stop(), "developer tools writes did not finish before Worker shutdown")
+	svc.ShutdownDeadline.Wait(svc.setupRefresh.DoneChan(), "skill refresh did not finish before Worker shutdown")
+
 	// Set the Output-level shutdown latch too: a shutdown-driven StopAll below
 	// must leave background-task rows ACTIVE so the NEXT boot's RestoreState
 	// sweep labels them 'interrupted' (a truthful "worker restart" label)
@@ -1764,6 +1785,9 @@ func (svc *Service) ApplyWorkerIdentity(identity *leapmuxv1.WorkerIdentity) Iden
 				"previous", prev.id, "current", uid)
 		}
 	}
+	if outcome == IdentityNewOwner {
+		svc.setupAssociation.Disconnect()
+	}
 	svc.owner.Store(next)
 	svc.ownerChangeMu.Unlock()
 	svc.bindSemanticEvents()
@@ -1998,6 +2022,10 @@ func lazyProtoJSON(msg proto.Message) protoJSONValue {
 // sendProtoResponse is a helper that serializes a proto response and sends it.
 func sendProtoResponse(sender channel.ResponseWriter, msg proto.Message) {
 	slog.Debug("response payload", "payload", lazyProtoJSON(msg))
+	sendMetadataOnlyResponse(sender, msg)
+}
+
+func sendMetadataOnlyResponse(sender channel.ResponseWriter, msg proto.Message) {
 	data, err := proto.Marshal(msg)
 	if err != nil {
 		slog.Error("failed to marshal response", "error", err)
@@ -2034,6 +2062,10 @@ func sendInnerResponse(sender channel.ResponseWriter, response *leapmuxv1.InnerR
 func unmarshalRequest(req *leapmuxv1.InnerRpcRequest, msg proto.Message) error {
 	if err := proto.Unmarshal(req.GetPayload(), msg); err != nil {
 		return err
+	}
+	if sensitiveSetupProcedure(req.GetMethod()) {
+		slog.Debug("setup request", "method", req.GetMethod(), "bytes", len(req.GetPayload()))
+		return nil
 	}
 	slog.Debug("request payload",
 		"method", req.GetMethod(),

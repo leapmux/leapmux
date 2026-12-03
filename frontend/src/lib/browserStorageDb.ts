@@ -28,9 +28,10 @@
  */
 import type { Table } from 'dexie'
 import type Dexie from 'dexie'
+import type { SetupBatch, SetupMember } from './developerToolsReceipts'
 import type { IdbConnection } from './idb'
 import { tryCreateBroadcastChannel } from './broadcastChannel'
-import { createIdbConnection, IDB_TRUST_DATABASE_NAME, isIndexedDbAvailable } from './idb'
+import { createIdbConnection, IDB_SETUP_HISTORY_DATABASE_NAME, IDB_TRUST_DATABASE_NAME, isIndexedDbAvailable } from './idb'
 import { randomUUID } from './idGenerator'
 import { createLogger } from './logger'
 
@@ -69,6 +70,70 @@ const STORES = {
 
 const connection = createIdbConnection<KvDb>(DB_NAME, STORES)
 const trustConnection = createIdbConnection<KvDb>(IDB_TRUST_DATABASE_NAME, STORES, { onSchemaMismatch: 'reject' })
+
+type SetupHistoryDb = Dexie & { entries: Table<SetupBatch & { account: string }, [string, string]> }
+const historyConnection = createIdbConnection<SetupHistoryDb>(
+  IDB_SETUP_HISTORY_DATABASE_NAME,
+  { entries: '[account+batchId], account' },
+  { onSchemaMismatch: 'reject' },
+)
+
+export async function readSetupHistory(account: string): Promise<SetupBatch[]> {
+  const db = await historyConnection.open()
+  const rows = await db.entries.where('account').equals(account).toArray()
+  return rows.map(({ batchId, destinations }) => ({ batchId, destinations }))
+}
+
+function sameMember(a: SetupMember, b: SetupMember) {
+  return a.operationId === b.operationId && a.destinationId === b.destinationId && a.workerId === b.workerId
+}
+
+/** Compare every attempt as well as every primary operation inside the write transaction. */
+async function checkSetupHistory(db: SetupHistoryDb, account: string, known: SetupBatch[]) {
+  const current = await db.entries.where('account').equals(account).toArray()
+  const byBatch = new Map(known.map(b => [b.batchId, b.destinations]))
+  const matches = current.length === byBatch.size && current.every((row) => {
+    const previous = byBatch.get(row.batchId)
+    return previous && previous.length === row.destinations.length && row.destinations.every((m, i) => {
+      const old = previous[i]!
+      const attempts = old.verificationOperationIds ?? []
+      return sameMember(old, m) && attempts.length === (m.verificationOperationIds?.length ?? 0)
+        && attempts.every((id, j) => m.verificationOperationIds?.[j] === id)
+    })
+  })
+  if (!matches)
+    throw new Error('Setup history changed in another window. Refresh the results before continuing.')
+}
+
+export async function insertSetupHistory(account: string, batch: SetupBatch, known: SetupBatch[]): Promise<void> {
+  const db = await historyConnection.open()
+  await db.transaction('rw', db.entries, async () => {
+    await checkSetupHistory(db, account, known)
+    await db.entries.add({ account, batchId: batch.batchId, destinations: batch.destinations })
+  })
+}
+
+export async function appendVerificationHistory(account: string, batchId: string, parent: SetupMember, operationId: string, known: SetupBatch[]): Promise<SetupBatch> {
+  const db = await historyConnection.open()
+  return db.transaction('rw', db.entries, async () => {
+    await checkSetupHistory(db, account, known)
+    const batch = await db.entries.get([account, batchId])
+    const member = batch?.destinations.find(m => sameMember(m, parent))
+    if (!batch || !member)
+      throw new Error('The original destination is absent from this batch.')
+    member.verificationOperationIds = [
+      ...member.verificationOperationIds ?? [],
+      operationId,
+    ]
+    await db.entries.put(batch)
+    return { batchId, destinations: batch.destinations }
+  })
+}
+
+export async function removeSetupHistory(account: string, batchId: string): Promise<void> {
+  const db = await historyConnection.open()
+  await db.entries.delete([account, batchId])
+}
 
 /**
  * Whether the environment reported that it has no IndexedDB at all, or an open
@@ -931,4 +996,5 @@ export function resetKvForTests(): void {
   loggedUnavailable = false
   connection.reset()
   trustConnection.reset()
+  historyConnection.reset()
 }

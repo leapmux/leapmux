@@ -303,8 +303,8 @@ func inspectCommandLine(root *cobra.Command, args []string) (expanded []string, 
 		if !expandPath || !cur.HasSubCommands() {
 			continue
 		}
-		next, err := matchSubcommand(cur, a)
-		if err != nil {
+		next, err := matchCommandToken(cur, a, !inHelp && len(ParseArgSpecs(cur.Use)) > 0)
+		if next == nil {
 			pathError = err
 			expandPath = false
 			continue
@@ -499,6 +499,11 @@ func lookupShorthand(cmd *cobra.Command, short string) *pflag.Flag {
 
 // matchSubcommand resolves token against the subcommands of cmd.
 func matchSubcommand(cmd *cobra.Command, token string) (*cobra.Command, error) {
+	return matchCommandToken(cmd, token, false)
+}
+
+// A runnable parent may accept a positional argument when no subcommand matches.
+func matchCommandToken(cmd *cobra.Command, token string, acceptArgument bool) (*cobra.Command, error) {
 	if token == "" {
 		return nil, unknownCommand(cmd, token)
 	}
@@ -520,6 +525,9 @@ func matchSubcommand(cmd *cobra.Command, token string) (*cobra.Command, error) {
 	case 1:
 		return matches[0], nil
 	case 0:
+		if acceptArgument {
+			return nil, nil
+		}
 		return nil, unknownCommand(cmd, token)
 	}
 	names := make([]string, len(matches))
@@ -595,9 +603,9 @@ const helpTemplate = `{{with (or .Long .Short)}}{{. | trimTrailingWhitespaces}}
 
 {{end}}{{if or .Runnable .HasSubCommands}}{{.UsageString}}{{end}}`
 
-const usageTemplate = `Usage:{{if and .Runnable (not .HasAvailableSubCommands)}}
+const usageTemplate = `Usage:{{if or (declaresInvocation .) (and .Runnable (not .HasAvailableSubCommands))}}
   {{.UseLine}}{{end}}{{if .HasAvailableSubCommands}}
-  {{.CommandPath}} <command>{{end}}{{if and .Runnable (not .HasAvailableSubCommands)}}{{with argUsages .}}
+  {{.CommandPath}} <command>{{end}}{{if or (declaresInvocation .) (and .Runnable (not .HasAvailableSubCommands))}}{{with argUsages .}}
 
 Arguments:
 {{.}}{{end}}{{end}}{{if gt (len .Aliases) 0}}

@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join } from 'node:path'
 import process from 'node:process'
 import { runBinaryPath } from './helpers/runBinary'
 import { isInsideDirectory, RUN_ROOT_ENV } from './helpers/runRoot'
+import { SETUP_BINARY_ENV } from './helpers/setupFixture'
 import { startSuiteServer } from './helpers/suiteServer'
 
 const runnerRequired = 'Run end-to-end tests with `bun run test:e2e` so the launcher verifies the build.'
@@ -35,9 +36,15 @@ export default async function globalSetup(): Promise<(() => Promise<void>) | und
   const runRoot = process.env[RUN_ROOT_ENV]
   if (!runRoot || !isAbsolute(runRoot) || !isInsideDirectory(tmpDir, runRoot))
     throw new Error(runnerRequired)
+  const fixtureBinary = process.env[SETUP_BINARY_ENV]
+  if (fixtureBinary && (!isInsideDirectory(fixtureBinary, tmpDir) || fixtureBinary !== runBinaryPath(join(tmpDir, 'setup-bin'))))
+    throw new Error(runnerRequired)
   const baseState = {
     // Never the build output at the repository root. See runBinaryPath.
-    binaryPath: runBinaryPath(tmpDir),
+    binaryPath: fixtureBinary || runBinaryPath(tmpDir),
+    ...(fixtureBinary
+      ? { setupAccount: expectedNonce }
+      : {}),
     tmpDir,
     runRoot,
   }

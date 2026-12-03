@@ -289,6 +289,8 @@ fn request_sidecar_shutdown(endpoint: &str) -> bool {
         let frame = proto::Frame {
             message: Some(proto::frame::Message::Request(proto::Request {
                 id: 1,
+                expected_session_binding: String::new(),
+                request_id: String::new(),
                 method: Some(proto::request::Method::Shutdown(proto::ShutdownRequest {})),
             })),
         };
@@ -331,6 +333,8 @@ fn fetch_sidecar_info(
     let frame = proto::Frame {
         message: Some(proto::frame::Message::Request(proto::Request {
             id: 1,
+            expected_session_binding: String::new(),
+            request_id: String::new(),
             method: Some(get_sidecar_info_request()),
         })),
     };

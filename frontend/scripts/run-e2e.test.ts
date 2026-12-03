@@ -11,7 +11,7 @@ import { ANCESTOR_INSTRUCTION_FILES, ANCESTOR_INSTRUCTION_SENTINEL } from '../te
 import { copyRunBinary, LEAPMUX_BINARY_NAME, runBinaryPath } from '../tests/e2e/helpers/runBinary'
 import { RUN_ROOT_ENV } from '../tests/e2e/helpers/runRoot'
 import { initGitRepo } from '../tests/e2e/helpers/worktree'
-import { runE2E, runRootParent } from './run-e2e'
+import { needsSetupFixture, runE2E, runRootParent } from './run-e2e'
 import { spawnWindowsCommandJob } from './windowsCommandJob'
 
 vi.mock('node:child_process', async (importOriginal) => {
@@ -1224,5 +1224,17 @@ describe('end-to-end launcher', () => {
     expect(runDirs.size).toBe(1)
     for (const dir of runDirs)
       expect(existsSync(dir)).toBe(false)
+  })
+})
+
+describe('needsSetupFixture', () => {
+  it('includes unfiltered, partial name, and targeted setup selections', () => {
+    const dir = join(projectRoot, 'frontend', 'tests', 'e2e')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, '428-developer-tools-cli.spec.ts'), '')
+    expect(needsSetupFixture(projectRoot)).toBe(true)
+    expect(needsSetupFixture(projectRoot, ['428-developer'])).toBe(true)
+    expect(needsSetupFixture(projectRoot, ['tests/e2e/428-developer-tools-cli.spec.ts:25'])).toBe(true)
+    expect(needsSetupFixture(projectRoot, ['081-preferences-navigation.spec.ts'])).toBe(false)
   })
 })

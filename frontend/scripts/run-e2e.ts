@@ -1,6 +1,6 @@
 import type { CommandProcess } from './e2eCommandProcess'
 import type { ChildSelection } from './e2eOptions'
-import { constants, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
@@ -47,12 +47,36 @@ export function runRootParent(env: NodeJS.ProcessEnv = process.env, platform: No
     : '/tmp')
 }
 
+const setupSpecs = ['233-control-cli-auth-settings-skills.spec.ts', '427-developer-tools.spec.ts', '428-developer-tools-cli.spec.ts']
+
+export function needsSetupFixture(projectRoot: string, filters?: string[]): boolean {
+  const present = setupSpecs.filter(file => existsSync(join(projectRoot, 'frontend', 'tests', 'e2e', file)))
+  if (!filters?.length)
+    return present.length > 0
+  // Playwright treats positional filters as regular expressions against the full file path.
+  return filters.some((filter) => {
+    try {
+      const pattern = new RegExp(filter.replace(/:\d+(?::\d+)?$/, ''), 'i')
+      return present.some(file => pattern.test(join(projectRoot, 'frontend', 'tests', 'e2e', file).replaceAll('\\', '/')))
+    }
+    catch {
+      return present.length > 0
+    }
+  })
+}
+
 /**
  * Build the environment of a Playwright test run that owns the private run directory `runDir`, which is the run root
  * itself or a shard directory in it. The run states `runRoot` to the mock model server, whose guard refuses an
  * instruction file outside it (`tests/e2e/helpers/ancestorInstructions.ts`).
  */
 function privateRunEnvironment(env: NodeJS.ProcessEnv, runDir: string, runRoot: string): NodeJS.ProcessEnv {
+  let fixtureBinary: string | undefined
+  if (env.LEAPMUX_E2E_SETUP_SOURCE) {
+    const directory = join(runDir, 'setup-bin')
+    mkdirSync(directory, { mode: 0o700 })
+    fixtureBinary = copyRunBinary(env.LEAPMUX_E2E_SETUP_SOURCE, directory)
+  }
   const noncePath = join(runDir, 'nonce')
   const nonce = crypto.randomUUID()
   // Global setup verifies this nonce before it starts any fixture.
@@ -61,6 +85,8 @@ function privateRunEnvironment(env: NodeJS.ProcessEnv, runDir: string, runRoot: 
   // through a parent directory.
   return deleteRepositoryGitEnv({
     ...env,
+    LEAPMUX_E2E_SETUP_BINARY: fixtureBinary,
+    LEAPMUX_E2E_SETUP_SOURCE: undefined,
     E2E_STATE_PATH: undefined,
     LEAPMUX_E2E_OUTPUT_FILE_DIR: undefined,
     LEAPMUX_E2E_NONCE_PATH: noncePath,
@@ -216,6 +242,8 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       LEAPMUX_DEV: '1',
+      LEAPMUX_E2E_SETUP_SOURCE: undefined,
+      LEAPMUX_E2E_SETUP_BINARY: undefined,
       E2E_STATE_PATH: undefined,
       LEAPMUX_E2E_OUTPUT_FILE_DIR: undefined,
       LEAPMUX_E2E_NONCE_PATH: undefined,
@@ -233,6 +261,15 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
     writeAncestorInstructionSentinels(runDir)
     // Copy the binary before another Task pipeline can replace the root build.
     const binary = copyRunBinary(join(projectRoot, LEAPMUX_BINARY_NAME), runDir)
+    if (needsSetupFixture(projectRoot, failedFiles?.files ?? options.fileFilters)) {
+      const fixtureDir = join(runDir, 'tagged')
+      mkdirSync(fixtureDir, { mode: 0o700 })
+      const source = join(fixtureDir, LEAPMUX_BINARY_NAME)
+      const code = await command(resolveTaskBin(), ['build-setup-e2e', `SETUP_E2E_BINARY=${source}`], { cwd: projectRoot, env })
+      if (interrupted || code !== 0)
+        return interrupted || code
+      env.LEAPMUX_E2E_SETUP_SOURCE = source
+    }
     const outputFileDir = join(outputRoot, 'runs', `e2e-${basename(runDir).slice(RUN_ROOT_PREFIX.length)}`)
     mkdirSync(outputFileDir, { recursive: true })
     let failedFilesList: string | undefined

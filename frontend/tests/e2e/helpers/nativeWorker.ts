@@ -14,6 +14,7 @@ import { createServerOutput } from './serverOutput'
 
 /** The command line, the environment, and the output capture of one Worker process. */
 export interface WorkerProcessOptions {
+  binaryPath?: string
   /** The Hub endpoint saved by registration. Runtime takes no endpoint flag. */
   hubUrl: string
   /** The Worker name. The Worker reads it from `LEAPMUX_WORKER_NAME`, and the output capture uses it as the label. */
@@ -40,7 +41,7 @@ export interface WorkerProcessOptions {
 export function spawnWorkerProcess(options: WorkerProcessOptions): ChildProcess {
   // Runtime execution: the saved registration in the data directory is
   // the only credential source, so this process RUNS the worker.
-  const proc = spawnTestProcess(getGlobalState().binaryPath, [
+  const proc = spawnTestProcess(options.binaryPath ?? getGlobalState().binaryPath, [
     'daemon',
     'worker',
     'run',
@@ -100,7 +101,7 @@ export async function spawnRegisteredWorker(hub: WorkerHub, options: RegisteredW
   const cancellation = watchCancellation(options.signal)
   try {
     const { onSpawn, onRegistrationSpawn, signal, extraArgs = [], ...processOptions } = options
-    const registerProc = spawnTestProcess(getGlobalState().binaryPath, [
+    const registerProc = spawnTestProcess(options.binaryPath ?? getGlobalState().binaryPath, [
       'daemon',
       'worker',
       'register',

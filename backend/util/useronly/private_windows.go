@@ -202,3 +202,8 @@ func CreateTemp(parent, pattern string) (*os.File, error) {
 	}
 	return nil, fmt.Errorf("cannot create a unique private temporary file")
 }
+
+// VerifyOpen checks the owner and access list on the file or directory already open.
+func VerifyOpen(file *os.File) error {
+	return verifyHandle(windows.Handle(file.Fd()), file.Name())
+}

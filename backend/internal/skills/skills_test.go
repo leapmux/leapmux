@@ -752,7 +752,7 @@ func TestInspectOne_MarkerlessForeignAndInvalidMarkersAreUnmanaged(t *testing.T)
 		dir := t.TempDir()
 		_, err := Install(dir, []string{s.Name}, Options{})
 		require.NoError(t, err)
-		foreign, err := json.Marshal(skillMarker{
+		foreign, err := json.Marshal(Marker{
 			Name:      s.Name,
 			ManagedBy: "other-tool",
 			Version:   "1.0.0",
@@ -775,7 +775,7 @@ func TestInspectOne_MarkerlessForeignAndInvalidMarkersAreUnmanaged(t *testing.T)
 		dir := t.TempDir()
 		_, err := Install(dir, []string{s.Name}, Options{})
 		require.NoError(t, err)
-		wrongName, err := json.Marshal(skillMarker{
+		wrongName, err := json.Marshal(Marker{
 			Name:      "leapmux-review",
 			ManagedBy: "leapmux",
 			Version:   "1.0.0",
@@ -792,7 +792,7 @@ func TestInspectOne_MarkerlessForeignAndInvalidMarkersAreUnmanaged(t *testing.T)
 		require.NoError(t, os.MkdirAll(skillDir, 0o755))
 		oldMD := []byte("---\nname: leapmux\ndescription: old\n---\n# old\n")
 		require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), oldMD, 0o644))
-		emptyFiles, err := json.Marshal(skillMarker{
+		emptyFiles, err := json.Marshal(Marker{
 			Name:        s.Name,
 			ManagedBy:   "leapmux",
 			Version:     "0.1.0",
@@ -807,7 +807,7 @@ func TestInspectOne_MarkerlessForeignAndInvalidMarkersAreUnmanaged(t *testing.T)
 		dir := t.TempDir()
 		_, err := Install(dir, []string{s.Name}, Options{})
 		require.NoError(t, err)
-		badKey, err := json.Marshal(skillMarker{
+		badKey, err := json.Marshal(Marker{
 			Name:      s.Name,
 			ManagedBy: "leapmux",
 			Version:   "1.0.0",
@@ -833,7 +833,7 @@ func TestInspectOne_NewBundledFileCollisionReturnsModified(t *testing.T) {
 	skillDir := filepath.Join(dir, review.Name)
 	rawMarker, err := os.ReadFile(filepath.Join(skillDir, MarkerFileName))
 	require.NoError(t, err)
-	var m skillMarker
+	var m Marker
 	require.NoError(t, json.Unmarshal(rawMarker, &m))
 	delete(m.Files, "references/review-schemas.md")
 	updatedMarker, err := json.Marshal(m)
@@ -883,7 +883,7 @@ func TestInspectOne_LateUnsafeSymlinkAndNonRegularFileNotMasked(t *testing.T) {
 func TestLoadWorkerState_RejectsJSONNull(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dataDir, workerStateFileName), []byte("null\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, WorkerStateFileName), []byte("null\n"), 0o600))
 	_, err := LoadWorkerState(dataDir)
 	require.Error(t, err)
 }
@@ -899,7 +899,7 @@ func TestWriteSkillFiles_NonCanonicalKeyAndSkipsUnchangedFiles(t *testing.T) {
 	skillDir := filepath.Join(dir, review.Name)
 	rawMarker, err := os.ReadFile(filepath.Join(skillDir, MarkerFileName))
 	require.NoError(t, err)
-	var m skillMarker
+	var m Marker
 	require.NoError(t, json.Unmarshal(rawMarker, &m))
 	// Store SKILL.md under a non-canonical "./SKILL.md" key with the current hash.
 	skillHash := m.Files["SKILL.md"]
@@ -1016,7 +1016,7 @@ func TestTargets_NormalizeAndResolveHelpers(t *testing.T) {
 
 	// StandardTargets returns an immutable copy.
 	targets := StandardTargets()
-	require.Equal(t, []Target{TargetAgents, TargetClaude, TargetCodex, TargetCursor, TargetGemini}, targets)
+	require.Equal(t, []Target{TargetAgents, TargetClaude, TargetCodex, TargetCursor, TargetGemini, TargetAntigravity}, targets)
 	targets[0] = "mutated"
 	assert.Equal(t, TargetAgents, StandardTargets()[0])
 
@@ -1464,4 +1464,19 @@ func TestInstallTargetsAndUninstallTargets_CrossTargetAtomicPreflight(t *testing
 		require.NoError(t, err)
 		assert.Nil(t, res)
 	})
+}
+
+func TestDiscoverConfiguredClaudeAndAntigravityRoots(t *testing.T) {
+	home := t.TempDir()
+	claude := filepath.Join(home, "custom claude")
+	t.Setenv("CLAUDE_CONFIG_DIR", claude)
+	require.NoError(t, os.MkdirAll(claude, 0o700))
+	agy := filepath.Join(home, ".gemini", "config", "skills")
+	require.NoError(t, os.MkdirAll(agy, 0o700))
+	available := DetectInstalledTargets(home)
+	assert.Contains(t, available, TargetClaude)
+	assert.Contains(t, available, Target("antigravity"))
+	resolved, err := ResolveStandardTargetDir(home, TargetClaude)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(claude, "skills"), resolved)
 }

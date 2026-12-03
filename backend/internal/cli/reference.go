@@ -340,7 +340,7 @@ func (rw *referenceWriter) sharedFlags(flags []FlagInfo, intro string) {
 
 func (rw *referenceWriter) commands(cmds []CommandInfo, globalNames map[string]bool) {
 	for _, c := range cmds {
-		if c.Group {
+		if c.Group && !c.RunsWithoutSubcommand {
 			rw.group(c)
 			continue
 		}

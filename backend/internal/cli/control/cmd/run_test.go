@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/developertools"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/util/id"
 )
@@ -62,7 +64,15 @@ func runControlIn(t *testing.T, stdin string, args ...string) cliOutcome {
 func runTree(t *testing.T, tree *cobra.Command, stdin string, args ...string) cliOutcome {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	code := cli.Execute(context.Background(), leapmuxRoot(tree), args, strings.NewReader(stdin), &out, &errOut)
+	ctx := context.Background()
+	if len(args) > 0 && (args[0] == "skill" || args[0] == "skills" || args[0] == "setup") {
+		home := setupTestDir(t)
+		h := developertools.New(developertools.Config{Account: func(context.Context) (developertools.Account, error) {
+			return developertools.Account{ID: "cli-test", Name: "test", Home: home, InstallationID: "test", LocalData: home}, nil
+		}})
+		ctx = cli.WithLocalSetupHost(ctx, h)
+	}
+	code := cli.Execute(ctx, leapmuxRoot(tree), args, strings.NewReader(stdin), &out, &errOut)
 	return cliOutcome{Stdout: out.String(), Stderr: errOut.String(), Code: code}
 }
 
@@ -266,4 +276,11 @@ func (o cliOutcome) failed(t *testing.T) []byte {
 	t.Helper()
 	require.NotEqual(t, cli.ExitOK, o.Code, "the command succeeded:\nstdout: %s", o.Stdout)
 	return []byte(o.Stdout)
+}
+
+func setupTestDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	return dir
 }

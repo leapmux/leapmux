@@ -21,6 +21,7 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
+	"github.com/leapmux/leapmux/internal/setupfs"
 	"github.com/leapmux/leapmux/internal/skills/generated/catalog"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/pathutil"
@@ -35,12 +36,13 @@ const MarkerFileName = ".leapmux-skill.json"
 type Target string
 
 const (
-	TargetAuto   Target = "auto"
-	TargetAgents Target = "agents"
-	TargetClaude Target = "claude"
-	TargetCodex  Target = "codex"
-	TargetCursor Target = "cursor"
-	TargetGemini Target = "gemini"
+	TargetAuto        Target = "auto"
+	TargetAgents      Target = "agents"
+	TargetClaude      Target = "claude"
+	TargetCodex       Target = "codex"
+	TargetCursor      Target = "cursor"
+	TargetGemini      Target = "gemini"
+	TargetAntigravity Target = "antigravity"
 )
 
 type targetSpec struct {
@@ -54,6 +56,7 @@ var targetSpecs = []targetSpec{
 	{target: TargetCodex, relDirs: []string{".codex", "skills"}},
 	{target: TargetCursor, relDirs: []string{".cursor", "skills"}},
 	{target: TargetGemini, relDirs: []string{".gemini", "skills"}},
+	{target: TargetAntigravity, relDirs: []string{".gemini", "config", "skills"}},
 }
 
 // StandardTargets returns the supported standard skill targets in display order.
@@ -74,11 +77,16 @@ func StandardTargets() []Target {
 // installs stay in sync without creating unused dot-directories on fresh
 // machines.
 func DetectInstalledTargets(baseDir string) []Target {
+	return DiscoverUserTargets(baseDir, os.Getenv)
+}
+
+func DiscoverUserTargets(baseDir string, getenv func(string) string) []Target {
 	out := []Target{TargetAgents}
 	if strings.TrimSpace(baseDir) == "" {
 		return out
 	}
-	if isExistingDir(filepath.Join(baseDir, ".claude")) {
+	claude, e := UserTargetDir(baseDir, TargetClaude, getenv)
+	if e == nil && isExistingDir(filepath.Dir(claude)) {
 		out = append(out, TargetClaude)
 	}
 	for _, spec := range targetSpecs {
@@ -239,7 +247,7 @@ type SkillStatus struct {
 	References       []string `json:"references,omitempty"`
 }
 
-type skillMarker struct {
+type Marker struct {
 	Name        string            `json:"name"`
 	ManagedBy   string            `json:"managed_by"`
 	Version     string            `json:"version"`
@@ -476,6 +484,23 @@ func NormalizeTargets(raw []string) ([]Target, error) {
 // ResolveStandardTargetDir resolves one validated standard Target against a
 // non-empty baseDir via the target registry.
 func ResolveStandardTargetDir(baseDir string, target Target) (string, error) {
+	return UserTargetDir(baseDir, target, os.Getenv)
+}
+
+// UserTargetDir applies a harness's user configuration on the destination.
+func UserTargetDir(baseDir string, target Target, getenv func(string) string) (string, error) {
+	if target == TargetClaude {
+		if cfg := getenv("CLAUDE_CONFIG_DIR"); cfg != "" {
+			if !filepath.IsAbs(cfg) {
+				return "", errors.New("CLAUDE_CONFIG_DIR must specify an absolute user configuration directory")
+			}
+			return filepath.Join(cfg, "skills"), nil
+		}
+	}
+	return standardTargetDir(baseDir, target)
+}
+
+func standardTargetDir(baseDir string, target Target) (string, error) {
 	spec, ok := lookupTargetSpec(target)
 	if !ok {
 		return "", fmt.Errorf("%w: unknown skill target %q (expected one of: %s)", ErrInvalidTarget, target, standardTargetNames())
@@ -499,6 +524,10 @@ func IsCustomTarget(raw string) bool {
 // or CWD/home for "dir:<path>". It returns the resolved directory path and a
 // normalized display label.
 func ResolveLocalTargetDir(baseDir, raw string) (dir string, label string, err error) {
+	return resolveLocalTargetDir(baseDir, raw, os.Getenv)
+}
+
+func resolveLocalTargetDir(baseDir, raw string, getenv func(string) string) (dir string, label string, err error) {
 	trimmed := strings.TrimSpace(raw)
 	if custom, ok := strings.CutPrefix(trimmed, "dir:"); ok {
 		custom = strings.TrimSpace(custom)
@@ -519,7 +548,7 @@ func ResolveLocalTargetDir(baseDir, raw string) (dir string, label string, err e
 	if err != nil {
 		return "", "", err
 	}
-	dir, err = ResolveStandardTargetDir(baseDir, norm)
+	dir, err = UserTargetDir(baseDir, norm, getenv)
 	if err != nil {
 		return "", "", err
 	}
@@ -531,6 +560,16 @@ func ResolveLocalTargetDir(baseDir, raw string) (dir string, label string, err e
 // directory path, and deduplicates resolved paths using pathutil.SamePath while
 // preserving first-seen order.
 func ResolveLocalTargetDirs(baseDir string, raw []string) (dirs []string, labels []string, err error) {
+	return resolveLocalTargetDirs(baseDir, raw, os.Getenv)
+}
+
+// ResolveProjectTargetDirs keeps project skill directories under the selected
+// repository even when the user's harness configuration lives elsewhere.
+func ResolveProjectTargetDirs(baseDir string, raw []string) ([]string, []string, error) {
+	return resolveLocalTargetDirs(baseDir, raw, func(string) string { return "" })
+}
+
+func resolveLocalTargetDirs(baseDir string, raw []string, getenv func(string) string) (dirs []string, labels []string, err error) {
 	dirs = make([]string, 0, len(raw))
 	labels = make([]string, 0, len(raw))
 	appendResolved := func(dir, label string) {
@@ -544,8 +583,8 @@ func ResolveLocalTargetDirs(baseDir string, raw []string) (dirs []string, labels
 	}
 	for _, item := range raw {
 		if strings.EqualFold(strings.TrimSpace(item), string(TargetAuto)) {
-			for _, detected := range DetectInstalledTargets(baseDir) {
-				dir, rErr := ResolveStandardTargetDir(baseDir, detected)
+			for _, detected := range DiscoverUserTargets(baseDir, getenv) {
+				dir, rErr := UserTargetDir(baseDir, detected, getenv)
 				if rErr != nil {
 					return nil, nil, rErr
 				}
@@ -553,7 +592,7 @@ func ResolveLocalTargetDirs(baseDir string, raw []string) (dirs []string, labels
 			}
 			continue
 		}
-		dir, label, rErr := ResolveLocalTargetDir(baseDir, item)
+		dir, label, rErr := resolveLocalTargetDir(baseDir, item, getenv)
 		if rErr != nil {
 			return nil, nil, rErr
 		}
@@ -591,11 +630,34 @@ func openSkillRoot(targetRoot *os.Root, skillName string) (skillRoot *os.Root, e
 	if !fi.IsDir() {
 		return nil, true, fmt.Errorf("%w: non-directory skill path %s", ErrSkillUnmanaged, fullPath)
 	}
+	parent, err := targetRoot.Open(".")
+	if err != nil {
+		return nil, true, err
+	}
+	defer func() { _ = parent.Close() }()
+	verified, err := setupfs.OpenEntry(parent, skillName, true)
+	if err != nil {
+		return nil, true, fmt.Errorf("%w: %s: %w", ErrUnsafeSymlink, fullPath, err)
+	}
+	defer func() { _ = verified.Close() }()
+	info, err := verified.Stat()
+	if err != nil {
+		return nil, true, err
+	}
+	if !os.SameFile(fi, info) {
+		return nil, true, fmt.Errorf("%w: directory changed at %s", ErrUnsafeSymlink, fullPath)
+	}
 	skillRoot, err = targetRoot.OpenRoot(skillName)
 	if err != nil {
 		return nil, true, err
 	}
+	opened, err := skillRoot.Stat(".")
+	if err != nil || !os.SameFile(info, opened) {
+		_ = skillRoot.Close()
+		return nil, true, fmt.Errorf("%w: directory changed at %s", ErrUnsafeSymlink, fullPath)
+	}
 	return skillRoot, true, nil
+
 }
 
 func cleanManagedRelPath(rel string) (string, error) {
@@ -652,7 +714,7 @@ func readSafeManagedInRoot(skillRoot *os.Root, rel string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := skillRoot.Open(osRel)
+	f, err := setupfs.OpenRegular(skillRoot, osRel)
 	if err != nil {
 		return nil, err
 	}
@@ -674,12 +736,16 @@ func readSafeManagedInRoot(skillRoot *os.Root, rel string) ([]byte, error) {
 	return data, nil
 }
 
-func readSkillMarkerInRoot(skillRoot *os.Root, wantName string) (*skillMarker, error) {
+func readSkillMarkerInRoot(skillRoot *os.Root, wantName string) (*Marker, error) {
 	raw, err := readSafeManagedInRoot(skillRoot, MarkerFileName)
 	if err != nil {
 		return nil, err
 	}
-	var m skillMarker
+	return DecodeMarker(raw, wantName)
+}
+
+func DecodeMarker(raw []byte, wantName string) (*Marker, error) {
+	var m Marker
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, err
 	}
@@ -694,7 +760,7 @@ func readSkillMarkerInRoot(skillRoot *os.Root, wantName string) (*skillMarker, e
 	}
 	for rel := range m.Files {
 		clean, cleanErr := cleanManagedRelPath(rel)
-		if cleanErr != nil || clean == MarkerFileName {
+		if cleanErr != nil || clean != rel || clean == MarkerFileName {
 			return nil, fmt.Errorf("%w: invalid marker file path %q", ErrSkillUnmanaged, rel)
 		}
 	}
@@ -714,12 +780,33 @@ func defaultSkillStatus(targetDir string, s Skill) SkillStatus {
 
 type skillInspection struct {
 	status    SkillStatus
-	marker    *skillMarker
+	marker    *Marker
 	diskBytes map[string][]byte
 }
 
 func inspectSkillRoot(skillRoot *os.Root, s Skill, st SkillStatus) SkillStatus {
 	return inspectSkillRootDetailed(skillRoot, s, st, false).status
+}
+
+func skillTreeHasEntries(root *os.Root, s Skill) bool {
+	parents := map[string]bool{}
+	for _, f := range s.Files {
+		for p := path.Dir(f.RelPath); p != "."; p = path.Dir(p) {
+			parents[p] = true
+		}
+	}
+	present := false
+	err := fs.WalkDir(root.FS(), ".", func(name string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if name != "." && (!e.IsDir() || !parents[name]) {
+			present = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return err != nil || present
 }
 
 func inspectSkillRootDetailed(skillRoot *os.Root, s Skill, st SkillStatus, retainBytes bool) skillInspection {
@@ -734,6 +821,9 @@ func inspectSkillRootDetailed(skillRoot *os.Root, s Skill, st SkillStatus, retai
 
 	marker, markerErr := readSkillMarkerInRoot(skillRoot, s.Name)
 	if markerErr != nil {
+		if errors.Is(markerErr, os.ErrNotExist) && !skillTreeHasEntries(skillRoot, s) {
+			return skillInspection{status: st}
+		}
 		st.State = StateUnmanaged
 		return skillInspection{status: st}
 	}
@@ -1392,13 +1482,7 @@ func writeSkillFiles(targetDir string, s Skill) error {
 
 	// Commit the new marker before pruning retired files so any failure during
 	// cleanup never leaves a stale manifest that classifies the skill as modified.
-	if err := writeJSONAtomicInRoot(skillRoot, MarkerFileName, skillMarker{
-		Name:        s.Name,
-		ManagedBy:   "leapmux",
-		Version:     BundledVersion(),
-		ContentHash: s.ContentHash,
-		Files:       nextHashes,
-	}, 0o644); err != nil {
+	if err := writeJSONAtomicInRoot(skillRoot, MarkerFileName, NewMarker(s, nextHashes), 0o644); err != nil {
 		return fmt.Errorf("write marker for %s: %w", s.Name, err)
 	}
 
@@ -1428,20 +1512,18 @@ func writeSkillFiles(targetDir string, s Skill) error {
 }
 
 func writeJSONAtomic(filePath string, v any, mode os.FileMode) error {
-	raw, err := json.MarshalIndent(v, "", "  ")
+	raw, err := RecordBytes(v)
 	if err != nil {
 		return err
 	}
-	raw = append(raw, '\n')
 	return atomicfile.WriteFile(filePath, raw, mode)
 }
 
 func writeJSONAtomicInRoot(root *os.Root, rel string, v any, mode os.FileMode) error {
-	raw, err := json.MarshalIndent(v, "", "  ")
+	raw, err := RecordBytes(v)
 	if err != nil {
 		return err
 	}
-	raw = append(raw, '\n')
 	return atomicfile.WriteFileInRoot(root, rel, raw, mode)
 }
 

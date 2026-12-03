@@ -4,7 +4,6 @@ import type { SectionNamePayload } from './SectionNameDialog'
 import type { SectionActions } from './sectionUtils'
 import type { SidebarElementsOpts } from './SidebarElements'
 import type { TabContext } from './tabContext'
-import type { CliPathStatus } from '~/api/platformBridge'
 import type { SetGoalState } from '~/components/shell/AppShellDialogs'
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
 import type { BranchRefActions } from '~/components/workspace/branchActions'
@@ -20,7 +19,7 @@ import type { Tab } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import { useLocation, useSearchParams } from '@solidjs/router'
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
-import { isTauriApp, localWorkerId, platformBridge } from '~/api/platformBridge'
+import { isTauriApp, localWorkerId } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { workerFile } from '~/api/workerRpc'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
@@ -30,7 +29,7 @@ import { BootSplash } from '~/components/common/BootSplash'
 import { DesktopResetRecovery } from '~/components/common/DesktopResetRecovery'
 import { showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkConfirm'
-import { CliPathDialog } from '~/components/desktop/CliPathDialog'
+import { DeveloperToolsInvitation } from '~/components/desktop/DeveloperToolsInvitation'
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
 import { focusedTerminalId, setTerminalScreenSink, writeToFocusedTerminal } from '~/components/terminal/TerminalView'
 import { createTabTunnelActions } from '~/components/workers/tabTunnelActions'
@@ -54,7 +53,7 @@ import { useVisualViewportInset } from '~/hooks/useVisualViewportInset'
 import { useWorkspaceConnection } from '~/hooks/useWorkspaceConnection'
 import { assertNever } from '~/lib/assertNever'
 import { BOOT_PHASE_READY, BOOT_SPLASH_ENTER_MS, setBootPhase, setBootShell } from '~/lib/bootSplashTheme'
-import { KEY_ACTIVE_WORKSPACE, KEY_CLI_PATH_CHECKED, localStorageGet, onStorageAccountChange, sessionStorageGet, sessionStorageSet } from '~/lib/browserStorage'
+import { KEY_ACTIVE_WORKSPACE, localStorageGet, onStorageAccountChange } from '~/lib/browserStorage'
 import { getCRDTBridge } from '~/lib/crdt'
 import { hasWorkspaceDesktopChrome } from '~/lib/desktopChrome'
 import { attachDismissSoftKeyboardOnTap } from '~/lib/dismissSoftKeyboardOnTap'
@@ -66,7 +65,6 @@ import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { claimPresenceWhenReady, mountPresenceHeartbeat } from '~/lib/presence/heartbeat'
 import { sameKeys } from '~/lib/sameKeys'
-import { isMac } from '~/lib/shortcuts/platform'
 import { printConsoleBanner } from '~/lib/systemInfo'
 import { interceptUntrustedLinkClicks } from '~/lib/untrustedLinkClicks'
 import { isWorkerKnownOnline, onlineWorkerIdSet, workerOnlineState } from '~/lib/workerLiveness'
@@ -353,10 +351,6 @@ export const AppShell: Component = () => {
     isWorktree: ref.isWorktree,
     tabs: ref.tabs,
   })
-  // Set to a `missing` / `mismatch` status when the macOS PATH check should
-  // show its dialog. `null` keeps the dialog unmounted (ok / unavailable /
-  // not-yet-checked / non-macOS).
-  const [cliPathInfo, setCliPathInfo] = createSignal<(CliPathStatus & { state: 'missing' | 'mismatch' }) | null>(null)
 
   // Every untrusted anchor the app renders, wherever it lands. `document.body`
   // rather than a chat container, because a dialog and a tooltip portal out of
@@ -576,37 +570,10 @@ export const AppShell: Component = () => {
   })
 
   // The authenticated layout currently has one route, `/`. If it gains another
-  // route, this check keeps the CLI PATH check, automatic workspace selection,
+  // route, this check keeps the setup invitation, automatic workspace selection,
   // and page title updates on the workspace route. The CRDT stream and tab
   // metadata hydration run for the account.
   const isWorkspaceRoute = createMemo(() => hasWorkspaceDesktopChrome(location.pathname))
-
-  // macOS-only: when the user enters the workspace view in Solo mode, ask
-  // the sidecar whether the bundled `leapmux` CLI is reachable on PATH.
-  // Solo is the only mode where users invoke leapmux against the local hub
-  // from a shell. The sessionStorage flag is set BEFORE the IPC so a slow
-  // sidecar can't trigger duplicate prompts if the route flips during the
-  // await — accepted trade-off: a transient sidecar failure suppresses the
-  // prompt for the rest of the session.
-  createEffect(() => {
-    if (!isWorkspaceRoute())
-      return
-    if (!isTauriApp() || !isMac())
-      return
-    if (sessionStorageGet<boolean>(KEY_CLI_PATH_CHECKED))
-      return
-    void (async () => {
-      const runtime = await platformBridge.getRuntimeState()
-      if (runtime.shellMode !== 'solo')
-        return
-      sessionStorageSet(KEY_CLI_PATH_CHECKED, true)
-      const status = await platformBridge.cliPathStatus()
-      if (!status)
-        return
-      if (status.state === 'missing' || status.state === 'mismatch')
-        setCliPathInfo(status)
-    })().catch(err => log.warn('Could not check whether the LeapMux CLI is on PATH', err))
-  })
 
   // The only writer of WorkspaceContext's activeWorkspaceId. It flips the
   // signal and persists the new selection — see workspaceSwitcher for why the
@@ -1888,6 +1855,8 @@ export const AppShell: Component = () => {
     />
   )
 
+  const invitation = <Show when={isTauriApp() && centerReady() && isWorkspaceRoute()}><DeveloperToolsInvitation /></Show>
+
   const MobileShellLayer = () => (
     <MobileLayout
       overlay={mobileOverlay()}
@@ -1896,6 +1865,7 @@ export const AppShell: Component = () => {
       leftSidebarElement={createLeftSidebarElement(sidebarOpts())}
       rightSidebarElement={createRightSidebarElement(sidebarOpts())}
       tabBarElement={tileRenderer.tabBarElement()}
+      setupInvitation={invitation}
       // Only while an overlay is not depending on the bar: a drawer and the
       // tab sheet both close through its toggles, and the sheet carries text
       // fields of its own, so the keyboard being up is not sufficient there.
@@ -1938,6 +1908,7 @@ export const AppShell: Component = () => {
         rightSidebarVisible={rightSidebarVisible()}
         localWorkingDir={getLocalActiveWorkingDir}
       />
+      {invitation}
       <div class={titlebarStyles.titlebarContent}>
         <DesktopLayout
           setToggleLeftSidebar={fn => toggleLeftSidebarRef.set(fn)}
@@ -2057,15 +2028,6 @@ export const AppShell: Component = () => {
                 <tileRenderer.CloseDialogs />
                 <tileRenderer.RecoveryDialog />
                 <tileRenderer.StartupPromptDialog />
-
-                <Show when={cliPathInfo()}>
-                  {info => (
-                    <CliPathDialog
-                      status={info()}
-                      onClose={() => setCliPathInfo(null)}
-                    />
-                  )}
-                </Show>
 
                 <AppShellDialogs
                   creation={creation}

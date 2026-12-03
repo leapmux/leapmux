@@ -4,6 +4,7 @@ import type { NumberedFileLine } from '../model/readFileResult'
 import type { MarkdownRenderContext } from '../renderContext'
 import type { PierreFileContents } from '~/lib/pierreSurface'
 import { createEffect, createMemo, For, Show, untrack } from 'solid-js'
+import { stripAnsiPrefix } from '~/lib/ansiControls'
 import { joinClassNames } from '~/lib/classNames'
 import { guessLanguage } from '~/lib/languageMap'
 import {
@@ -12,7 +13,6 @@ import {
   sanitizePierreLine,
 } from '~/lib/pierreConstants'
 import { pierreSurfaceModule } from '~/lib/pierreSurfaceLoader'
-import { stripAnsiPrefix } from '~/lib/renderAnsi'
 import { dualFnv1a32 } from '~/lib/stringDigest'
 import {
   codeViewContainer,

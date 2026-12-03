@@ -1,3 +1,4 @@
+import type { CallOptions } from '@connectrpc/connect'
 import type { JSX } from 'solid-js'
 import type { GetCurrentUserResponse } from '~/generated/proto/leapmux/v1/auth_pb'
 import type { BrowserAuthFlow } from '~/lib/browserAuth'
@@ -10,6 +11,7 @@ import { createMemoryHistory, MemoryRouter, Route, useBeforeLeave, useNavigate }
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { onMount } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { DESKTOP_SESSION_HEADER } from '~/api/platformBridge'
 import { SignInRecoveryGate } from '~/components/common/SignInRecoveryGate'
 import { AuthProvider, useAuth } from '~/context/AuthContext'
 import { GetCurrentUserResponseSchema } from '~/generated/proto/leapmux/v1/auth_pb'
@@ -58,7 +60,12 @@ vi.mock('~/api/clients', () => ({
     completeOAuthSignup: vi.fn(),
     login: vi.fn(),
     logout: vi.fn(),
-    getCurrentUser,
+    getCurrentUser: async (_request: unknown, options?: CallOptions) => {
+      const response = await getCurrentUser()
+      if (ceremoniesInBrowser())
+        options?.onHeader?.(new Headers({ [DESKTOP_SESSION_HEADER]: 'ceremony-session' }))
+      return response
+    },
   },
 }))
 
@@ -70,23 +77,31 @@ vi.mock('~/lib/clipboard', () => ({
   copyTextToClipboard: vi.fn(async () => true),
 }))
 
-vi.mock('~/api/platformBridge', () => ({
-  desktopHub: () => ({ kind: 'remote', url: 'https://hub.example' }),
-  openExternalUrl: vi.fn(async () => {}),
-  platformBridge: {
-    setWorkerTrustScope: vi.fn(() => vi.fn()),
-    onDesktopResetStatusChange: vi.fn((listener: (failure: unknown | null) => void) => {
-      listener(null)
-      return vi.fn()
-    }),
-    startBrowserAuth: vi.fn(),
-    cancelBrowserAuth: vi.fn(),
-    switchMode: vi.fn(),
-    resetTunnels: vi.fn(async () => {}),
-    resetLocalWorker: vi.fn(async () => {}),
-    onEvent: vi.fn(async () => vi.fn(() => {})),
-  },
-}))
+vi.mock('~/api/platformBridge', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/api/platformBridge')>()
+  return {
+    DESKTOP_SESSION_HEADER: actual.DESKTOP_SESSION_HEADER,
+    isTauriApp: ceremoniesInBrowser,
+    desktopHub: () => ceremoniesInBrowser()
+      ? { kind: 'remote', url: 'https://hub.example' }
+      : null,
+    openExternalUrl: vi.fn(async () => {}),
+    platformBridge: {
+      adoptSetupSession: actual.platformBridge.adoptSetupSession,
+      setWorkerTrustScope: vi.fn(() => vi.fn()),
+      onDesktopResetStatusChange: vi.fn((listener: (failure: unknown | null) => void) => {
+        listener(null)
+        return vi.fn()
+      }),
+      startBrowserAuth: vi.fn(),
+      cancelBrowserAuth: vi.fn(),
+      switchMode: vi.fn(),
+      resetTunnels: vi.fn(async () => {}),
+      resetLocalWorker: vi.fn(async () => {}),
+      onEvent: vi.fn(async () => vi.fn(() => {})),
+    },
+  }
+})
 
 // The route modules pull their pages in; the render tests below stub the
 // child route, so the real pages only need to import without touching the

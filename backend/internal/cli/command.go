@@ -24,6 +24,7 @@ type commandMeta struct {
 	footer           string
 	commandGroup     string
 	disallowedFlags  map[string]bool
+	leaf             bool
 	mutates          bool
 	destructive      bool
 	quietUnsupported bool
@@ -155,22 +156,21 @@ func NewLeaf(l Leaf) *cobra.Command {
 		Example: formatExamples(l.Examples),
 		Args:    argsValidator(specs),
 	}
-	if len(l.Examples) > 0 || len(l.Args) > 0 || l.Mutates || l.Destructive || l.QuietUnsupported || len(l.Next) > 0 {
-		editCommandMeta(cmd, func(m *commandMeta) {
-			if len(l.Examples) > 0 {
-				m.examples = slices.Clone(l.Examples)
-			}
-			if len(l.Args) > 0 {
-				m.args = maps.Clone(l.Args)
-			}
-			m.mutates = l.Mutates
-			m.destructive = l.Destructive
-			m.quietUnsupported = l.QuietUnsupported
-			if len(l.Next) > 0 {
-				m.next = slices.Clone(l.Next)
-			}
-		})
-	}
+	editCommandMeta(cmd, func(m *commandMeta) {
+		m.leaf = true
+		if len(l.Examples) > 0 {
+			m.examples = slices.Clone(l.Examples)
+		}
+		if len(l.Args) > 0 {
+			m.args = maps.Clone(l.Args)
+		}
+		m.mutates = l.Mutates
+		m.destructive = l.Destructive
+		m.quietUnsupported = l.QuietUnsupported
+		if len(l.Next) > 0 {
+			m.next = slices.Clone(l.Next)
+		}
+	})
 	cmd.Flags().SortFlags = false
 	if l.Flags != nil {
 		l.Flags(cmd.Flags())
@@ -379,6 +379,15 @@ func LocalUnlessFlags(cmd *cobra.Command) []string {
 // the same name. Disallowed flags are omitted from help, shell completion, and
 // `commands --json`, and rejected as unknown flags at run time.
 func DisallowInheritedFlags(cmd *cobra.Command, names ...string) {
+	setInheritedFlagRestrictions(cmd, true, names)
+}
+
+// DisallowInheritedFlagsHere rejects flags on the parent invocation while its
+// children keep their own routing rules.
+func DisallowInheritedFlagsHere(cmd *cobra.Command, names ...string) {
+	setInheritedFlagRestrictions(cmd, false, names)
+}
+func setInheritedFlagRestrictions(cmd *cobra.Command, descendants bool, names []string) {
 	if cmd == nil || len(names) == 0 {
 		return
 	}
@@ -389,7 +398,7 @@ func DisallowInheritedFlags(cmd *cobra.Command, names ...string) {
 		for _, item := range names {
 			item = strings.TrimSpace(item)
 			if item != "" {
-				m.disallowedFlags[item] = true
+				m.disallowedFlags[item] = descendants
 			}
 		}
 	})
@@ -403,8 +412,10 @@ func IsInheritedFlagDisallowed(cmd *cobra.Command, name string) bool {
 	commandMetaMu.RLock()
 	defer commandMetaMu.RUnlock()
 	for c := cmd; c != nil; c = c.Parent() {
-		if m := commandMetaStore[weak.Make(c)]; m != nil && m.disallowedFlags[name] {
-			return true
+		if m := commandMetaStore[weak.Make(c)]; m != nil {
+			if descendants, exists := m.disallowedFlags[name]; exists && (c == cmd || descendants) {
+				return true
+			}
 		}
 	}
 	return false

@@ -2,7 +2,7 @@ import type { LocalWorkerStatus, TunnelConfig } from './platformBridge'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { create, toBinary } from '@bufbuild/protobuf'
+import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { emit } from '@tauri-apps/api/event'
 import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,27 +15,19 @@ import {
 } from '~/generated/contracts/desktop'
 import {
   BrowserAuthKind,
+  EndDesktopSessionRequestSchema,
+  EndDesktopSessionResponseSchema,
   HeaderValuesSchema,
   ProxyHttpResponseSchema,
   RelayCloseSchema,
   RelayReadResponseSchema,
 } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
+import { RetireSetupRequestSchema, RetireSetupResponseSchema } from '~/generated/proto/leapmux/v1/setup_pb'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { deferred, settle } from '~/test-support/async'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
-import { decodeProxyResponse as decodeProxyResponseEnvelope, desktopFetch, desktopHub, getCapabilities, localWorkerId, localWorkerStatus, observeWindowMode, openExternalUrl, parseDesktopBehaviorRefusals, parseLaunchVisibility, parseQuitConfirmEvent, parseRelayClosePayload, platformBridge, readClipboardImage, resetDesktopBridgeStateForTests, resetPlatformRuntimeState, restoreWindowGeometry, windowExitFullscreen } from './platformBridge'
+import { decodeProxyResponse as decodeProxyResponseEnvelope, DESKTOP_SESSION_HEADER, desktopFetch, desktopHub, desktopSetup, getCapabilities, localWorkerId, localWorkerStatus, observeWindowMode, openExternalUrl, parseDesktopBehaviorRefusals, parseLaunchVisibility, parseQuitConfirmEvent, parseRelayClosePayload, platformBridge, readClipboardImage, resetDesktopBridgeStateForTests, resetPlatformRuntimeState, restoreWindowGeometry, windowExitFullscreen } from './platformBridge'
 import { TauriRelayWebSocket } from './tauriRelaySocket'
-
-// isMac() in ~/lib/shortcuts/platform caches the UA-detected platform on
-// first call, so flipping navigator.userAgent between tests doesn't actually
-// flip its return value. Mock it directly so each test controls the gate.
-const isMacMock = vi.hoisted(() => vi.fn<() => boolean>())
-vi.mock('~/lib/shortcuts/platform', () => ({
-  isMac: isMacMock,
-  getPlatform: () => (isMacMock()
-    ? 'mac'
-    : 'linux'),
-}))
 
 // Only `openExternalUrl` reaches a toast from this module, and its contract is
 // the MESSAGE it reports -- not oat's DOM, which jsdom has no host for.
@@ -157,7 +149,7 @@ describe('desktopFetch', () => {
           started.resolve()
           return reply.promise
         }
-        if (cmd === 'cancel_proxy_http') {
+        if (cmd === 'cancel_request') {
           cancelledRequestId = (args as { requestId: string }).requestId
           cancelled.resolve()
           return Promise.resolve(null)
@@ -426,255 +418,81 @@ describe('readClipboardImage', () => {
   })
 })
 
-describe('cliPathStatus', () => {
-  beforeEach(() => {
-    (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {}
-    isMacMock.mockReturnValue(true)
-  })
-
+describe('desktopSetup', () => {
   afterEach(() => {
+    platformBridge.adoptSetupSession('')
     clearMocks()
-    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
-    isMacMock.mockReset()
   })
 
-  it('returns null when not running in Tauri', async () => {
-    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
-    expect(await platformBridge.cliPathStatus()).toBeNull()
-  })
-
-  it('returns null when running on a non-macOS platform', async () => {
-    isMacMock.mockReturnValue(false)
-    expect(await platformBridge.cliPathStatus()).toBeNull()
-  })
-
-  it('decodes STATE_OK (1) into { state: "ok", bundled }', async () => {
-    mockIPC((cmd) => {
-      if (cmd === 'cli_path_status') {
-        return {
-          state: 1,
-          bundled: '/Applications/X.app/Contents/MacOS/leapmux',
-          resolved: '',
-          target: '',
-          targetKind: 2,
-        }
+  it('cancels a native inspection while the sidecar is still reading', async () => {
+    platformBridge.adoptSetupSession('reading-session')
+    const entered = deferred<void>()
+    const reply = deferred<ArrayBuffer>()
+    const cancel = vi.fn()
+    mockIPC((command, payload) => {
+      if (command === 'inspect_setup') {
+        entered.resolve()
+        return reply.promise
       }
-      throw new Error(`unmocked: ${cmd}`)
+      if (command === 'cancel_request')
+        return cancel(payload)
+      throw new Error(`Unexpected native command ${command}`)
     })
-    const got = await platformBridge.cliPathStatus()
-    expect(got).toEqual({ state: 'ok', bundled: '/Applications/X.app/Contents/MacOS/leapmux' })
-  })
-
-  it('decodes STATE_MISSING (2) and surfaces install target + targetKind', async () => {
-    mockIPC((cmd) => {
-      if (cmd === 'cli_path_status') {
-        return {
-          state: 2,
-          bundled: '/b/leapmux',
-          resolved: '',
-          target: '/usr/local/bin/leapmux',
-          targetKind: 1,
-        }
-      }
-      throw new Error(`unmocked: ${cmd}`)
-    })
-    const got = await platformBridge.cliPathStatus()
-    expect(got).toEqual({
-      state: 'missing',
-      bundled: '/b/leapmux',
-      target: '/usr/local/bin/leapmux',
-      targetKind: 'absent',
-    })
-  })
-
-  it('decodes STATE_MISMATCH (3) and surfaces resolved + targetKind', async () => {
-    mockIPC((cmd) => {
-      if (cmd === 'cli_path_status') {
-        return {
-          state: 3,
-          bundled: '/b/leapmux',
-          resolved: '/opt/homebrew/bin/leapmux',
-          target: '',
-          targetKind: 3,
-        }
-      }
-      throw new Error(`unmocked: ${cmd}`)
-    })
-    const got = await platformBridge.cliPathStatus()
-    expect(got).toEqual({
-      state: 'mismatch',
-      bundled: '/b/leapmux',
-      resolved: '/opt/homebrew/bin/leapmux',
-      targetKind: 'regular_file',
-    })
-  })
-
-  it('decodes each targetKind variant', async () => {
-    const cases = [
-      { code: 1, decoded: 'absent' },
-      { code: 2, decoded: 'symlink' },
-      { code: 3, decoded: 'regular_file' },
-      { code: 0, decoded: 'unknown' },
-      { code: 99, decoded: 'unknown' },
-    ]
-    for (const c of cases) {
-      mockIPC((cmd) => {
-        if (cmd === 'cli_path_status') {
-          return {
-            state: 2,
-            bundled: '/b/leapmux',
-            resolved: '',
-            target: '/usr/local/bin/leapmux',
-            targetKind: c.code,
-          }
-        }
-        throw new Error(`unmocked: ${cmd}`)
-      })
-      const got = await platformBridge.cliPathStatus()
-      expect(got).toMatchObject({ state: 'missing', targetKind: c.decoded })
+    const controller = new AbortController()
+    const read = desktopSetup.inspectSetup({}, { signal: controller.signal }).catch((err: unknown) => err)
+    await entered.promise
+    controller.abort()
+    try {
+      await vi.waitFor(() => expect(cancel).toHaveBeenCalledWith({
+        requestId: expect.any(String),
+      }))
     }
-  })
-
-  it('decodes STATE_UNAVAILABLE (4) and an unknown numeric value into "unavailable"', async () => {
-    mockIPC((cmd) => {
-      if (cmd === 'cli_path_status') {
-        return {
-          state: 4,
-          bundled: '',
-          resolved: '',
-          target: '',
-          targetKind: 0,
-        }
-      }
-      throw new Error(`unmocked: ${cmd}`)
-    })
-    expect(await platformBridge.cliPathStatus()).toEqual({ state: 'unavailable' })
-
-    mockIPC((cmd) => {
-      if (cmd === 'cli_path_status') {
-        return {
-          state: 99,
-          bundled: '',
-          resolved: '',
-          target: '',
-          targetKind: 0,
-        }
-      }
-      throw new Error(`unmocked: ${cmd}`)
-    })
-    expect(await platformBridge.cliPathStatus()).toEqual({ state: 'unavailable' })
-  })
-})
-
-describe('cliInstallSymlink', () => {
-  beforeEach(() => {
-    (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {}
-  })
-
-  afterEach(() => {
-    clearMocks()
-    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
-  })
-
-  it('decodes each tagged result variant', async () => {
-    const cases = [
-      {
-        in: {
-          result: 1,
-          command: '',
-          path: '',
-          message: '',
-        },
-        out: { result: 'ok' },
-      },
-      {
-        in: {
-          result: 2,
-          command: 'sudo ln -sf a b',
-          path: '',
-          message: '',
-        },
-        out: { result: 'needs_sudo', command: 'sudo ln -sf a b' },
-      },
-      {
-        in: {
-          result: 3,
-          command: '',
-          path: '/usr/local/bin/leapmux',
-          message: '',
-        },
-        out: { result: 'already_exists_real_file', path: '/usr/local/bin/leapmux' },
-      },
-      {
-        in: {
-          result: 4,
-          command: 'sudo mkdir -p /usr/local/bin && ...',
-          path: '/usr/local/bin',
-          message: '',
-        },
-        out: { result: 'parent_missing', path: '/usr/local/bin', command: 'sudo mkdir -p /usr/local/bin && ...' },
-      },
-      {
-        in: {
-          result: 5,
-          command: '',
-          path: '',
-          message: 'disk full',
-        },
-        out: { result: 'io_error', message: 'disk full' },
-      },
-    ]
-    for (const c of cases) {
-      mockIPC((cmd) => {
-        if (cmd === 'cli_install_symlink')
-          return c.in
-        throw new Error(`unmocked: ${cmd}`)
-      })
-      expect(await platformBridge.cliInstallSymlink()).toEqual(c.out)
+    finally {
+      reply.resolve(new ArrayBuffer(0))
     }
+    expect(await read).toMatchObject({ name: 'AbortError' })
   })
 
-  it('forwards the force flag to the Rust forwarder', async () => {
-    const received: { force: boolean }[] = []
-    mockIPC((cmd, args) => {
-      if (cmd === 'cli_install_symlink') {
-        received.push(args as { force: boolean })
-        return {
-          result: 1,
-          command: '',
-          path: '',
-          message: '',
-        }
-      }
-      throw new Error(`unmocked: ${cmd}`)
+  it('sends typed protobuf and reads back a receipt', async () => {
+    platformBridge.adoptSetupSession('first-session')
+    mockIPC((command, payload) => {
+      expect(command).toBe('retire_setup')
+      const request = fromBinary(RetireSetupRequestSchema, payload as Uint8Array)
+      expect(request.operationId).toBe('operation')
+      return toBinary(RetireSetupResponseSchema, create(RetireSetupResponseSchema, {
+        receipt: { operationId: request.operationId, destinationId: request.destinationId },
+      }))
     })
-
-    await platformBridge.cliInstallSymlink()
-    await platformBridge.cliInstallSymlink(true)
-    await platformBridge.cliInstallSymlink(false)
-    expect(received).toEqual([
-      { force: false },
-      { force: true },
-      { force: false },
-    ])
+    const result = await desktopSetup.retireSetup({ operationId: 'operation', destinationId: 'machine' })
+    expect(result.receipt?.destinationId).toBe('machine')
   })
 
-  it('falls back to an io_error for unknown result codes', async () => {
-    mockIPC((cmd) => {
-      if (cmd === 'cli_install_symlink') {
-        return {
-          result: 0,
-          command: '',
-          path: '',
-          message: '',
-        }
-      }
-      throw new Error(`unmocked: ${cmd}`)
+  it('refuses the retired binding even when the webview reads the old session again', async () => {
+    platformBridge.adoptSetupSession('outgoing')
+    mockIPC((command, payload) => {
+      expect(command).toBe('end_desktop_session')
+      expect(fromBinary(EndDesktopSessionRequestSchema, payload as Uint8Array).expectedSessionBinding).toBe('outgoing')
+      return toBinary(EndDesktopSessionResponseSchema, create(EndDesktopSessionResponseSchema, { hubLogoutConfirmed: true }))
     })
-    expect(await platformBridge.cliInstallSymlink()).toEqual({
-      result: 'io_error',
-      message: 'unknown sidecar response',
-    })
+    await platformBridge.endDesktopSession('outgoing')
+    platformBridge.adoptSetupSession('outgoing')
+    await expect(desktopSetup.inspectSetup({})).rejects.toThrow('Sign in again')
+  })
+
+  it('accepts a session binding only from the private envelope', async () => {
+    const encoded = (binding: string) => toBinary(ProxyHttpResponseSchema, create(ProxyHttpResponseSchema, {
+      status: 200,
+      headers: {
+        [DESKTOP_SESSION_HEADER]: {
+          values: ['hub-supplied'],
+        },
+      },
+      sessionBinding: binding,
+    }))
+    mockIPC(() => encoded('native-binding'))
+    expect((await desktopFetch('https://hub.example/current')).headers.get(DESKTOP_SESSION_HEADER)).toBe('native-binding')
+    mockIPC(() => encoded(''))
+    expect((await desktopFetch('https://hub.example/current')).headers.has(DESKTOP_SESSION_HEADER)).toBe(false)
   })
 })
 
