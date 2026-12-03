@@ -41,14 +41,13 @@ export function setupEditorRefHandlers(opts: EditorRefHandlersOptions): void {
     (text: string) => {
       try {
         editor.action(replaceAll(text))
-        // If the document ends with a blockquote, insert an empty paragraph
-        // after it so the cursor lands outside the blockquote.  ProseMirror
-        // does not create a trailing paragraph from trailing \n\n in markdown.
+        // The Markdown parser drops trailing blank lines. Add a paragraph
+        // after a structured block so the user can continue typing below it.
         editor.action((ctx: Ctx) => {
           const view = ctx.get(editorViewCtx)
           const { doc, schema } = view.state
           const lastChild = doc.lastChild
-          if (lastChild && lastChild.type.name === 'blockquote') {
+          if (lastChild && lastChild.type !== schema.nodes.paragraph) {
             const insertPos = doc.content.size
             // The prose schema always registers `paragraph` for this editor;
             // `?.` is the type-level guard alone.

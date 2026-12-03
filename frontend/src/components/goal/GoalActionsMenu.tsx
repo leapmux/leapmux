@@ -1,6 +1,7 @@
 import type { Component } from 'solid-js'
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
 import { createMemo, For, Show } from 'solid-js'
+import { ContextSelectionActions } from '~/components/common/ContextSelectionActions'
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { moreHorizontalTrigger } from '~/components/common/moreHorizontalTrigger'
@@ -43,6 +44,15 @@ export const GoalActionsMenu: Component<GoalActionsMenuProps> = (props) => {
         aria-label="Goal actions"
         data-testid="goal-actions-menu"
       >
+        <Show when={props.goal.current?.objective}>
+          {objective => (
+            <ContextSelectionActions
+              subject="goal"
+              text={objective}
+              testIdPrefix="goal-reference"
+            />
+          )}
+        </Show>
         <For each={offered()}>
           {(item, index) => {
             // Read capabilities reactively so the disabled state and its reason stay consistent after a process restart.

@@ -1,0 +1,47 @@
+import type { JSX } from 'solid-js'
+import ClipboardPaste from 'lucide-solid/icons/clipboard-paste'
+import Copy from 'lucide-solid/icons/copy'
+import Quote from 'lucide-solid/icons/quote'
+import { For } from 'solid-js'
+import { IconButton, IconButtonState } from './IconButton'
+import * as styles from './SelectionQuotePopover.css'
+
+export type SelectionAction = 'quote' | 'copy' | 'paste'
+
+export const selectionActions = [
+  { action: 'quote', icon: Quote, label: 'Quote' },
+  { action: 'copy', icon: Copy, label: 'Copy' },
+  { action: 'paste', icon: ClipboardPaste, label: 'Paste into chat' },
+] as const
+
+export function SelectionActions(props: {
+  subject: string
+  canInsert: boolean
+  testId: (action: SelectionAction) => string
+  onAction: (action: SelectionAction, event: MouseEvent) => void
+}): JSX.Element {
+  return (
+    <div class={styles.actions} role="group" aria-label={props.subject}>
+      <For each={selectionActions}>
+        {({ action, icon, label }) => {
+          const enabled = () => action === 'copy' || props.canInsert
+          return (
+            <IconButton
+              class={styles.actionButton}
+              icon={icon}
+              title={label}
+              aria-description={enabled()
+                ? undefined
+                : 'No agent in this workspace accepts messages.'}
+              state={enabled()
+                ? IconButtonState.Enabled
+                : IconButtonState.Disabled}
+              data-testid={props.testId(action)}
+              onClick={event => props.onAction(action, event)}
+            />
+          )
+        }}
+      </For>
+    </div>
+  )
+}

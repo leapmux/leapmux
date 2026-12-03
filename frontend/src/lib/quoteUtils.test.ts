@@ -2,13 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createComposedSelectionStub, mountPierreShadow } from '~/test-support/shadowDomQueries'
 import {
   extractLineRange,
-  extractSelectionMarkdown,
+  extractSelectionExcerpt,
   formatChatQuote,
   formatFileMention,
-  formatFileQuote,
+  formatSelectionExcerpt,
   nodeToMarkdown,
 } from './quoteUtils'
-import { selectionTextInContainer } from './shadowDomSelection'
 
 /** Helper: parse an HTML string into a DocumentFragment for nodeToMarkdown tests. */
 function html(str: string): DocumentFragment {
@@ -17,23 +16,19 @@ function html(str: string): DocumentFragment {
   return template.content
 }
 
-describe('formatFileQuote', () => {
-  it('formats single-line selection with @mention and (Line N)', () => {
-    expect(formatFileQuote('src/main.ts', 10, 10, 'const x = 1')).toBe(
-      'From @src/main.ts (Line 10):\n\n> ```\n> const x = 1\n> ```',
+describe('formatSelectionExcerpt', () => {
+  it('quotes a code excerpt after its source path and range', () => {
+    const excerpt = {
+      markdown: '```\na\n\nb\n```',
+      source: {
+        filePath: 'src/main.ts',
+        lines: { startLine: 10, endLine: 12 },
+      },
+    }
+    expect(formatSelectionExcerpt(excerpt, true)).toBe(
+      'From @src/main.ts (Line 10-12):\n\n> ```\n> a\n> \n> b\n> ```\n\n',
     )
-  })
-
-  it('formats multi-line selection with @mention and (Line N-M)', () => {
-    expect(formatFileQuote('src/main.ts', 10, 12, 'line1\nline2\nline3')).toBe(
-      'From @src/main.ts (Line 10-12):\n\n> ```\n> line1\n> line2\n> line3\n> ```',
-    )
-  })
-
-  it('preserves empty lines in selected text', () => {
-    expect(formatFileQuote('test.ts', 1, 3, 'a\n\nb')).toBe(
-      'From @test.ts (Line 1-3):\n\n> ```\n> a\n> \n> b\n> ```',
-    )
+    expect(formatSelectionExcerpt(excerpt, false)).toBe('From @src/main.ts (Line 10-12):\n\n```\na\n\nb\n```')
   })
 })
 
@@ -253,7 +248,7 @@ describe('nodeToMarkdown', () => {
   })
 })
 
-describe('extractLineRange and extractSelectionMarkdown', () => {
+describe('extractLineRange and extractSelectionExcerpt', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     document.body.innerHTML = ''
@@ -261,6 +256,72 @@ describe('extractLineRange and extractSelectionMarkdown', () => {
   })
 
   const composedSelection = (sr: StaticRange): Selection => createComposedSelectionStub([sr])
+
+  it('fences a partial Markdown code selection and retains its indentation', () => {
+    const root = document.createElement('div')
+    root.innerHTML = '<pre><code class="language-c"><span>  if (x) {</span>\n<span>    x++;</span>\n}</code></pre>'
+    document.body.append(root)
+    const spans = root.querySelectorAll('span')
+    const range = document.createRange()
+    range.setStart(spans[0]!.firstChild!, 0)
+    range.setEnd(spans[1]!.firstChild!, 8)
+    const selection = window.getSelection()!
+    selection.addRange(range)
+
+    expect(extractSelectionExcerpt(selection, root).markdown).toBe('```c\n  if (x) {\n    x++;\n```')
+  })
+
+  it('fences a partial Pierre diff selection and retains blank lines', () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const { shadow } = mountPierreShadow(root, '<pre data-diff><code data-code><div data-content>'
+      + '<div data-line="21">  first()</div><div data-line="22">\n</div><div data-line="23">  last()</div>'
+      + '</div></code></pre>')
+    const lines = shadow.querySelectorAll('[data-line]')
+    const selection = composedSelection({
+      startContainer: lines[0]!.firstChild!,
+      startOffset: 0,
+      endContainer: lines[2]!.firstChild!,
+      endOffset: 6,
+      collapsed: false,
+    } as StaticRange)
+
+    expect(extractSelectionExcerpt(selection, root).markdown).toBe('```\n  first()\n\n  last\n```')
+  })
+
+  it('uses a longer fence for selected backticks and normalizes CRLF', () => {
+    const root = document.createElement('div')
+    const code = document.createElement('pre')
+    code.textContent = '\t  ```example\r\n\t  data'
+    root.append(code)
+    document.body.append(root)
+    const range = document.createRange()
+    range.selectNodeContents(code)
+    const selection = window.getSelection()!
+    selection.addRange(range)
+
+    expect(extractSelectionExcerpt(selection, root).markdown).toBe('````\n\t  ```example\n\t  data\n````')
+  })
+
+  it('preserves old and new diff lines without reporting a single range', () => {
+    const root = document.createElement('div')
+    root.dataset.filePath = 'sample.ts'
+    document.body.append(root)
+    const { shadow } = mountPierreShadow(root, '<pre data-diff><code data-code><div data-content>'
+      + '<div data-line="5" data-line-type="change-deletion">old()</div>'
+      + '<div data-line="7" data-line-type="change-addition">  new()</div>'
+      + '</div></code></pre>')
+    const lines = shadow.querySelectorAll('[data-line]')
+    const selection = composedSelection({
+      startContainer: lines[0]!.firstChild!,
+      startOffset: 0,
+      endContainer: lines[1]!.firstChild!,
+      endOffset: 7,
+      collapsed: false,
+    } as StaticRange)
+    const excerpt = extractSelectionExcerpt(selection, root)
+    expect(formatSelectionExcerpt(excerpt, false)).toBe('From @sample.ts:\n\n```diff\n-old()\n+  new()\n```')
+  })
 
   it('extracts line ranges across [data-content] endpoints and elision rows without leaking later lines', () => {
     const root = document.createElement('div')
@@ -349,9 +410,9 @@ describe('extractLineRange and extractSelectionMarkdown', () => {
 
     const range = extractLineRange(sel, root)
     expect(range).toEqual({ startLine: 10, endLine: 12 })
-    const text = selectionTextInContainer(sel, root)
-    expect(formatFileQuote('file', range!.startLine, range!.endLine, text)).toBe(
-      'From @file (Line 10-12):\n\n> ```\n> line 10\n> \n> line 12\n> ```',
+    const excerpt = extractSelectionExcerpt(sel, root)
+    expect(formatSelectionExcerpt(excerpt, true, 'file')).toBe(
+      'From @file (Line 10-12):\n\n> ```\n> line 10\n> \n> line 12\n> ```\n\n',
     )
   })
 
@@ -374,10 +435,10 @@ describe('extractLineRange and extractSelectionMarkdown', () => {
     } as StaticRange)
 
     expect(extractLineRange(sel, root)).toBeNull()
-    expect(extractSelectionMarkdown(sel, root)).toBe('Summary prose\n\ncode line')
+    expect(extractSelectionExcerpt(sel, root).markdown).toBe('Summary prose\n\n```\ncode line\n```')
   })
 
-  it('preserves enclosed diffs-container code and skips chrome in extractSelectionMarkdown', () => {
+  it('preserves enclosed diffs-container code and skips chrome in extractSelectionExcerpt', () => {
     const root = document.createElement('div')
     root.innerHTML = '<p>Before <strong>bold</strong></p><div id="diff-slot"></div><p>After</p>'
     document.body.append(root)
@@ -401,8 +462,8 @@ describe('extractLineRange and extractSelectionMarkdown', () => {
     selection.removeAllRanges()
     selection.addRange(range)
 
-    expect(extractSelectionMarkdown(selection, root)).toBe(
-      'Before **bold**\n\nconst a = 1\n\nconst b = 2\n\nAfter',
+    expect(extractSelectionExcerpt(selection, root).markdown).toBe(
+      'Before **bold**\n\n```\nconst a = 1\n\nconst b = 2\n```\n\nAfter',
     )
   })
 
@@ -421,6 +482,6 @@ describe('extractLineRange and extractSelectionMarkdown', () => {
     selection.addRange(range)
 
     expect(extractLineRange(selection, root)).toEqual({ startLine: 1, endLine: 2 })
-    expect(extractSelectionMarkdown(selection, root)).toBe('first line\nsecond line')
+    expect(extractSelectionExcerpt(selection, root).markdown).toBe('first line\nsecond line')
   })
 })

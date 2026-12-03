@@ -58,6 +58,8 @@ export function WorkingTreeChip(props: WorkingTreeChipProps): JSX.Element {
         <BranchContextMenu
           isWorktree={props.workingTree.isWorktree}
           workerId={props.workerId}
+          branchName={chip().name}
+          checkoutPath={props.workingTree.directory}
           actions={chip().actions}
           {...(props.disabledReason === undefined
             ? {}

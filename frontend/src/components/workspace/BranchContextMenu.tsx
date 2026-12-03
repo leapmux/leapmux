@@ -4,6 +4,7 @@ import type { RepositoryCheckout } from './RepositoryMenuItems'
 import type { ContextMenuTargetProps, DropdownTriggerProps } from '~/components/common/DropdownMenu'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
 import { createSignal, Show } from 'solid-js'
+import { ContextSelectionActions } from '~/components/common/ContextSelectionActions'
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
@@ -25,6 +26,8 @@ interface BranchContextMenuProps extends ContextMenuTargetProps {
    * and that is a different machine whenever the row is on another one.
    */
   'workerId': string
+  'branchName'?: string | undefined
+  'checkoutPath'?: string | undefined
   /**
    * True iff the row's checkout is a linked worktree. It labels the DELETE item
    * only: deleting a worktree removes a whole directory, and calling that
@@ -138,6 +141,21 @@ export const BranchContextMenu: Component<BranchContextMenuProps> = (props) => {
           radio label plus the three dots an item that opens a dialog carries.
           One table, so the item the user picks states what they then see -- and
           renaming a radio cannot leave this menu stating the old name. */}
+      <Show when={menuOpen() && props.branchName}>
+        {branchName => (
+          <ContextSelectionActions
+            subject={props.isWorktree ? 'worktree reference' : 'branch reference'}
+            text={() => {
+              const branch = `Branch ${branchName()}`
+              return props.checkoutPath
+                ? `${branch}
+Checkout ${props.checkoutPath}`
+                : branch
+            }}
+            testIdPrefix="branch-reference"
+          />
+        )}
+      </Show>
       {changeItem(GitMode.SwitchBranch)}
       {changeItem(GitMode.CreateBranch)}
       {changeItem(GitMode.CreateWorktree)}

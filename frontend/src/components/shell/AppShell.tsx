@@ -27,6 +27,7 @@ import { createAgentComposerActionStateStore } from '~/components/chat/agentComp
 import { pluginFor } from '~/components/chat/providers/registry'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
 import { BootSplash } from '~/components/common/BootSplash'
+import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { DesktopResetRecovery } from '~/components/common/DesktopResetRecovery'
 import { showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkConfirm'
@@ -78,6 +79,7 @@ import { createChatStore } from '~/stores/chat.store'
 import { createTabTaskScope, shouldShowBackgroundTasksSection } from '~/stores/chatBackgroundTasks'
 import { hasGoalSurface, shouldShowGoalsAndTodosSection } from '~/stores/chatGoal'
 import { createControlStore } from '~/stores/control.store'
+import { insertIntoMruAgentEditor } from '~/stores/editorRef.store'
 import { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import { createLayoutStore, useLayoutFocusSweep } from '~/stores/layout.store'
 import { createQuakeTerminalStore, quakeKeyForTab, quakeKeyId } from '~/stores/quakeTerminal.store'
@@ -899,15 +901,16 @@ export const AppShell: Component = () => {
   })
 
   // Get working directory and home directory from the MRU agent tab
-  const getMruAgentContext = (): Pick<TabContext, 'workingDir' | 'homeDir'> => {
+  const getMruAgentContext = (): Pick<TabContext, 'workerId' | 'workingDir' | 'homeDir'> => {
     // Straight `.find` on the sorted tabs. Mapping every tab to a `${type}:${id}`
     // key first, matching that on a string prefix, then slicing the id back out
     // to re-look-up the tab allocated one string per tab and a second lookup for
     // the winner -- `mruOrder` already returns the assembled `Tab` objects.
     const agent = mruSteerableAgentTab(tabView.mruOrder(workspace.activeWorkspaceId() ?? ''))
     if (!agent)
-      return { workingDir: '', homeDir: '' }
+      return { workerId: '', workingDir: '', homeDir: '' }
     return {
+      workerId: agent.workerId ?? '',
       workingDir: agent.workingDir ?? '',
       homeDir: workerInfoStore.getHomeDir(agent.workerId ?? ''),
     }
@@ -2009,9 +2012,15 @@ export const AppShell: Component = () => {
             lookupTileIdForTab={tileDrag.lookupTileIdForTab}
             renderDragOverlay={tileDrag.renderDragOverlay}
           >
-            <Show when={!isMobileLayout()} fallback={<MobileShellLayer />}>
-              <DesktopShellLayer />
-            </Show>
+            <ContextSelectionComposer.Provider value={{
+              available: () => !isActiveWorkspaceArchived() && mruSteerableAgentTab(mruEditorDeps.mruTabs()) !== undefined,
+              insert: text => insertIntoMruAgentEditor(mruEditorDeps, text),
+            }}
+            >
+              <Show when={!isMobileLayout()} fallback={<MobileShellLayer />}>
+                <DesktopShellLayer />
+              </Show>
+            </ContextSelectionComposer.Provider>
           </TabDragProvider>
         </SectionDragProvider>
       </div>

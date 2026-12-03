@@ -11,6 +11,7 @@ import TerminalIcon from 'lucide-solid/icons/terminal'
 import { createMemo, createSignal, getOwner, runWithOwner, Show } from 'solid-js'
 import { isTauriApp } from '~/api/platformBridge'
 import { RelativeTimeAgo } from '~/components/chat/RelativeTime'
+import { ContextSelectionActions } from '~/components/common/ContextSelectionActions'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { createFileSaveActions } from '~/components/common/fileSaveActions'
 import { Icon } from '~/components/common/Icon'
@@ -20,6 +21,7 @@ import { copyTextToClipboard } from '~/lib/clipboard'
 import { formatBytes } from '~/lib/formatBytes'
 import { prettifyJson } from '~/lib/jsonFormat'
 import { isFilesystemRoot, relativizePath } from '~/lib/paths'
+import { formatFileMention } from '~/lib/quoteUtils'
 
 /**
  * Shared file/dir actions context menu. Hosts the size/modified info block,
@@ -202,6 +204,11 @@ export const FileActionsMenu: Component<FileActionsMenuProps> = (props) => {
         <Show when={infoRows().length > 0}>
           <hr />
         </Show>
+        <ContextSelectionActions
+          subject={props.isDir ? 'directory reference' : 'file reference'}
+          text={() => formatFileMention(props.path)}
+          testIdPrefix={tid('reference')}
+        />
         <Show when={props.onMention}>
           <button
             role="menuitem"

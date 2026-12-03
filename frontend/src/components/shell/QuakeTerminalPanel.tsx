@@ -4,7 +4,7 @@ import type { TerminalTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabView } from '~/stores/tabView'
 import { X } from 'lucide-solid'
-import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
 import { IconButton } from '~/components/common/IconButton'
 import { TerminalView } from '~/components/terminal/TerminalView'
 import { usePreferences } from '~/context/PreferencesContext'
@@ -93,6 +93,7 @@ export const QuakeTerminalPanel: Component<QuakeTerminalPanelProps> = (props) =>
   const [firstSlideArmed, setFirstSlideArmed] = createSignal(false)
 
   const open = () => firstSlideArmed() && entry()?.open === true
+  const [focusRequested, setFocusRequested] = createSignal(false)
 
   /**
    * Two jobs the panel element owns, both of which need the element itself.
@@ -130,6 +131,32 @@ export const QuakeTerminalPanel: Component<QuakeTerminalPanelProps> = (props) =>
       else
         el.setAttribute('inert', '')
     })
+    createEffect(on(open, (isOpen) => {
+      setFocusRequested(isOpen)
+      if (!isOpen)
+        return
+
+      // The terminal may mount after the Worker answers. An outside click
+      // cancels the request even if the element it hits already has focus.
+      const document = el.ownerDocument
+      const outsidePanel = (target: EventTarget | null) => target instanceof Node && !el.contains(target)
+      const onPointerDown = (event: PointerEvent) => {
+        if (event.target instanceof Element && !event.target.closest('button'))
+          setFocusRequested(!outsidePanel(event.target))
+        else if (outsidePanel(event.target))
+          setFocusRequested(false)
+      }
+      const onFocusIn = (event: FocusEvent) => {
+        if (outsidePanel(event.target))
+          setFocusRequested(false)
+      }
+      document.addEventListener('pointerdown', onPointerDown, true)
+      document.addEventListener('focusin', onFocusIn, true)
+      onCleanup(() => {
+        document.removeEventListener('pointerdown', onPointerDown, true)
+        document.removeEventListener('focusin', onFocusIn, true)
+      })
+    }))
   }
 
   // The panel exists as soon as ANY directory has one, not just the focused
@@ -196,9 +223,7 @@ export const QuakeTerminalPanel: Component<QuakeTerminalPanelProps> = (props) =>
               isWorkerStreamOnline={props.isWorkerStreamOnline}
               activeTerminalId={entry()?.terminalId || null}
               visible={open()}
-              // The panel takes focus while it is open, which is what makes
-              // TerminalView focus the xterm on the way in.
-              tileFocused={open()}
+              tileFocused={open() && focusRequested()}
               {...(props.tabEditing !== undefined
                 ? { tabEditing: props.tabEditing }
                 : {})}

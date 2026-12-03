@@ -478,49 +478,6 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
   // Whether the MarkdownEditor has fully initialized (draft loaded, cursor restored).
   const [editorReady, setEditorReady] = createSignal(false)
 
-  // Track the agent ID for which the editor ref is registered.  props.agentId
-  // is a reactive getter that may return null/undefined at cleanup time (e.g.
-  // when the <Show> that controls this component unmounts because the focused
-  // agent changed), so we must track the registered ID non-reactively.
-  let registeredAgentId: string | null = null
-
-  /** Register the editor ref if the editor is ready and both refs are available. */
-  const tryRegisterEditorRef = (agentId: string) => {
-    if (editorReady() && editorContentRef && editorFocusFn) {
-      // `writable` reads the SAME predicate that drives the disabled placeholder,
-      // the send button, and the Enter-to-send plugin, so every surface agrees
-      // about whether this composer takes input. It is passed as a thunk because
-      // `disabledReason` is reactive: a subagent tab resolves it again once the
-      // worker's authoritative acceptsMessages arrives.
-      registerEditorRef(agentId, {
-        get: editorContentRef.get,
-        set: editorContentRef.set,
-        focus: editorFocusFn,
-        insert: text => editorInsertFn?.(text),
-        writable: () => !disabled(),
-      })
-      registeredAgentId = agentId
-    }
-  }
-
-  // Register/unregister editor refs with the global registry.
-  onMount(() => {
-    onCleanup(() => {
-      if (registeredAgentId) {
-        unregisterEditorRef(registeredAgentId)
-        registeredAgentId = null
-      }
-    })
-  })
-  createEffect(on(() => props.agentId, (agentId, prevAgentId) => {
-    if (prevAgentId) {
-      unregisterEditorRef(prevAgentId)
-      if (registeredAgentId === prevAgentId)
-        registeredAgentId = null
-    }
-    tryRegisterEditorRef(agentId)
-  }))
-
   // Current (optimistically-updated) selections, derived from the option-group
   // catalog the agent reports: each well-known axis's `currentValue`. The proto
   // AgentInfo no longer carries scalar model/effort/permissionMode fields, so the
@@ -784,6 +741,24 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
       ? `-q-${answerState.currentPage()}`
       : ''
     return `${props.agentId}-ctrl-${requestInstanceId(request)}${pageSuffix}`
+  })
+  createEffect(() => {
+    const agentId = props.agentId
+    const draftKey = activeDraftKey()
+    const content = editorContentRef
+    const focus = editorFocusFn
+    // A mounted editor can still hold the previous agent's document while
+    // the next draft loads. Park insertions until this draft owns the view.
+    if (!draftKey || documentDraftKey() !== draftKey || !editorReady() || !content || !focus)
+      return
+    untrack(() => registerEditorRef(agentId, {
+      get: content.get,
+      set: content.set,
+      focus,
+      insert: text => editorInsertFn?.(text),
+      writable: () => !disabled(),
+    }))
+    onCleanup(() => unregisterEditorRef(agentId))
   })
   let triggerSend: (() => void | Promise<void>) | undefined
 
@@ -1053,7 +1028,6 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
               if (pending !== undefined)
                 editorContentRef?.set(pending)
               setEditorReady(true)
-              tryRegisterEditorRef(props.agentId)
             },
           }}
           // `acceptsAttachments` decides whether a control request blocks an

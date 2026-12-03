@@ -7,6 +7,7 @@ import type { WorkerInfo } from '~/lib/workerInfoCache'
 import { createMemo, Show } from 'solid-js'
 import { getCapabilities, isTunnelAvailable } from '~/api/platformBridge'
 import { RelativeTimeAgo } from '~/components/chat/RelativeTime'
+import { ContextSelectionActions } from '~/components/common/ContextSelectionActions'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { MenuInfoButton } from '~/components/common/MenuInfoRows'
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
@@ -33,6 +34,7 @@ export interface WorkerContextMenuWorker {
 export interface WorkerContextMenuProps extends ContextMenuTargetProps {
   /** Linked registered Worker details and actions; omitted for an unlinked SSH host row. */
   worker?: WorkerContextMenuWorker | undefined
+  workerReference?: string | undefined
   /** Linked SSH host configuration & status paired with its gateway Worker ID. */
   sshHost?: ManagedSshHost | undefined
   /** Gateway Worker display name shown in info panel and copied JSON when >1 gateway exists. */
@@ -170,6 +172,15 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
         ? { contextMenuFor: props.contextMenuFor }
         : {})}
     >
+      <Show when={props.workerReference}>
+        {reference => (
+          <ContextSelectionActions
+            subject="worker reference"
+            text={reference}
+            testIdPrefix="worker-reference"
+          />
+        )}
+      </Show>
       <MenuInfoButton
         rows={infoRows()}
         copyText={infoJson}

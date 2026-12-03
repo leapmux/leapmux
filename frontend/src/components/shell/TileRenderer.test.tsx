@@ -144,10 +144,22 @@ vi.mock('./agentInputQueueOperations', async (importOriginal) => {
 })
 
 vi.mock('~/components/fileviewer/FileViewer', () => ({
-  FileViewer: (props: { rootPath?: string, homeDir?: string }) => {
+  FileViewer: (props: {
+    rootPath?: string
+    homeDir?: string
+    filePath: string
+    formatSelectionPath?: (path: string) => string
+  }) => {
     localLinkCaptures.fileMounts += 1
     localLinkCaptures.file = useMarkdownLocalLinks()
-    return <div data-testid="file-viewer" data-root={props.rootPath} data-home={props.homeDir} />
+    return (
+      <div
+        data-testid="file-viewer"
+        data-root={props.rootPath}
+        data-home={props.homeDir}
+        data-selection-path={props.formatSelectionPath?.(props.filePath)}
+      />
+    )
   },
 }))
 
@@ -238,7 +250,7 @@ interface RenderRendererOptions {
   controlStore?: ReturnType<typeof createControlStore>
   /** The renderer object itself, for tests that read its shell helpers. */
   onRenderer?: (renderer: ReturnType<typeof createTileRenderer>) => void
-  getMruAgentContext?: () => { workingDir: string, homeDir: string }
+  getMruAgentContext?: () => { workerId: string, workingDir: string, homeDir: string }
   /** The shell's "scroll the transcript to the tail" ref, so a test can spy on it. */
   forceScrollToBottomRef?: ImperativeRef<() => void>
   /**
@@ -261,7 +273,7 @@ interface RenderRendererOptions {
 }
 
 function renderRenderer(s: RendererSetup, focusedTileId: string, options: RenderRendererOptions = {}) {
-  const getMruAgentContext = options.getMruAgentContext ?? (() => ({ workingDir: '/repo', homeDir: '/home/me' }))
+  const getMruAgentContext = options.getMruAgentContext ?? (() => ({ workerId: 'w1', workingDir: '/repo', homeDir: '/home/me' }))
   const forceScrollToBottomRef = options.forceScrollToBottomRef ?? createImperativeRef<() => void>()
   return render(() => {
     const r = createTileRenderer({
@@ -563,12 +575,32 @@ describe('message contexts in tiles', () => {
  * join was restructured to eliminate.
  */
 describe('TileRenderer mru agent context', () => {
+  it('stops relativizing a selection path after the destination changes Workers', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addFile('f1', tileId)
+    const [workerId, setWorkerId] = createSignal('worker-1')
+
+    renderRenderer(s, tileId, {
+      getMruAgentContext: () => ({
+        workerId: workerId(),
+        workingDir: '/repo',
+        homeDir: '/home/me',
+      }),
+    })
+    const viewer = await screen.findByTestId('file-viewer')
+    expect(viewer).toHaveAttribute('data-selection-path', 'f1.ts')
+
+    setWorkerId('worker-2')
+    expect(viewer).toHaveAttribute('data-selection-path', '/repo/f1.ts')
+  })
+
   it('walks the MRU order once per tick, not once per file pane', async () => {
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!
     s.addFile('f1', tileId)
     s.addFile('f2', tileId)
-    const getMruAgentContext = vi.fn(() => ({ workingDir: '/repo', homeDir: '/home/me' }))
+    const getMruAgentContext = vi.fn(() => ({ workerId: 'w1', workingDir: '/repo', homeDir: '/home/me' }))
 
     renderRenderer(s, tileId, { getMruAgentContext })
     await screen.findAllByTestId('file-viewer')
@@ -591,7 +623,7 @@ describe('TileRenderer mru agent context', () => {
     const tileId = s.layoutStore.focusedTileId()!
     s.addFile('f1', tileId)
     // No agent anywhere, so the old MRU base would have been ''.
-    const getMruAgentContext = vi.fn(() => ({ workingDir: '', homeDir: '' }))
+    const getMruAgentContext = vi.fn(() => ({ workerId: '', workingDir: '', homeDir: '' }))
 
     renderRenderer(s, tileId, { getMruAgentContext })
     const viewer = await screen.findByTestId('file-viewer')

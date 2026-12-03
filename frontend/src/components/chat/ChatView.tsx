@@ -28,7 +28,6 @@ import { Tooltip } from '~/components/common/Tooltip'
 import { usePreferences } from '~/context/PreferencesContext'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { messageSpanIdentity } from '~/lib/messageSpan'
-import { formatChatQuote } from '~/lib/quoteUtils'
 import { onSyntaxThemeChange } from '~/lib/syntaxThemeStore'
 import { motion } from '~/styles/tokens'
 import { AgentStartupBanner } from './AgentStartupBanner'
@@ -285,8 +284,9 @@ interface ChatViewProps {
   onScrollApiReady?: (api: ChatScrollApi) => void
   /** Monotonic counter that increments on every addMessage (including thread merges). */
   messageVersion?: number
-  /** Called when the user quotes selected text in a chat message. */
-  onQuote?: (text: string) => void
+  /** Insert a quoted or pasted selection into the receiving composer. */
+  onInsertSelection?: ((markdown: string) => void) | undefined
+  formatSelectionPath?: ((path: string) => string) | undefined
   /** Called when the user clicks the reply button on an assistant message. */
   onReply?: (quotedText: string) => void
   /** Shared message and entity resolver for this agent. */
@@ -986,6 +986,9 @@ export const ChatView: Component<ChatViewProps> = (props) => {
       {...(props.homeDir !== undefined
         ? { homeDir: props.homeDir }
         : {})}
+      {...(props.onInsertSelection !== undefined
+        ? { onPaste: props.onInsertSelection }
+        : {})}
       {...(props.onReply !== undefined
         ? { onReply: props.onReply }
         : {})}
@@ -1509,7 +1512,8 @@ export const ChatView: Component<ChatViewProps> = (props) => {
               <div class={styles.messageListSpacer} />
               <SelectionQuotePopover
                 class={styles.messageListSelectionRoot}
-                onQuote={text => props.onQuote?.(formatChatQuote(text))}
+                onInsert={props.onInsertSelection}
+                formatSourcePath={props.formatSelectionPath}
                 onSelectionActiveChange={setTextSelectionActive}
               >
                 <div class={styles.messageListContent}>

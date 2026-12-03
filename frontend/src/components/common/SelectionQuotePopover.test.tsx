@@ -51,7 +51,7 @@ describe('selection quote popover', () => {
     const onSelectionActiveChange = vi.fn()
     render(() => (
       <SelectionQuotePopover
-        onQuote={vi.fn()}
+        onInsert={vi.fn()}
         onSelectionActiveChange={onSelectionActiveChange}
       >
         <p data-testid="selectable">selected text</p>
@@ -125,7 +125,7 @@ describe('selection quote popover', () => {
 
     it('selects a word and offers to copy or quote it', () => {
       render(() => (
-        <SelectionQuotePopover onQuote={vi.fn()}>
+        <SelectionQuotePopover onInsert={vi.fn()}>
           <p data-testid="selectable">{TEXT}</p>
         </SelectionQuotePopover>
       ))
@@ -139,9 +139,9 @@ describe('selection quote popover', () => {
     })
 
     it('quotes what the gesture selected', () => {
-      const onQuote = vi.fn()
+      const onInsert = vi.fn()
       render(() => (
-        <SelectionQuotePopover onQuote={onQuote}>
+        <SelectionQuotePopover onInsert={onInsert}>
           <p data-testid="selectable">{TEXT}</p>
         </SelectionQuotePopover>
       ))
@@ -151,16 +151,90 @@ describe('selection quote popover', () => {
       doubleTap(paragraph, TEXT.indexOf('brown') + 2)
       fireEvent.click(screen.getByTestId('quote-selection-button'))
 
-      // No line range: a chat quote carries markdown, and only the file views
-      // report the `startLine`/`endLine` the other two arguments hold.
-      expect(onQuote).toHaveBeenCalledWith('brown', undefined, undefined)
+      expect(onInsert).toHaveBeenCalledWith('> brown\n\n')
+    })
+
+    it('pastes the selected text without an outer blockquote', () => {
+      const insert = vi.fn()
+      render(() => (
+        <SelectionQuotePopover onInsert={insert}>
+          <p data-testid="selectable">{TEXT}</p>
+        </SelectionQuotePopover>
+      ))
+      const paragraph = screen.getByTestId('selectable')
+      withLayout(paragraph.firstChild as Text)
+      doubleTap(paragraph, TEXT.indexOf('brown') + 2)
+      fireEvent.click(screen.getByRole('button', { name: 'Paste into chat' }))
+      expect(insert).toHaveBeenCalledWith('brown')
+    })
+
+    it('keeps the selected text when keyboard focus enters the toolbar', () => {
+      const insert = vi.fn()
+      render(() => (
+        <SelectionQuotePopover onInsert={insert}>
+          <p data-testid="selectable">{TEXT}</p>
+        </SelectionQuotePopover>
+      ))
+      const paragraph = screen.getByTestId('selectable')
+      withLayout(paragraph.firstChild as Text)
+      doubleTap(paragraph, TEXT.indexOf('brown') + 2)
+      fireEvent.keyDown(document, { key: 'Tab' })
+
+      const quote = screen.getByRole('button', { name: 'Quote' })
+      expect(quote).toHaveFocus()
+      window.getSelection()?.removeAllRanges()
+      document.dispatchEvent(new Event('selectionchange'))
+      fireEvent.click(quote)
+      expect(insert).toHaveBeenCalledWith('> brown\n\n')
+    })
+
+    it('keeps copy available with no chat destination', () => {
+      render(() => (
+        <SelectionQuotePopover>
+          <p data-testid="selectable">{TEXT}</p>
+        </SelectionQuotePopover>
+      ))
+      const paragraph = screen.getByTestId('selectable')
+      withLayout(paragraph.firstChild as Text)
+      doubleTap(paragraph, TEXT.indexOf('brown') + 2)
+      expect(screen.getByRole('button', { name: 'Copy' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Quote' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Paste into chat' })).toBeDisabled()
+    })
+
+    it('preserves the caret placed in the composer by the quote action', () => {
+      const composer = document.createElement('div')
+      composer.tabIndex = 0
+      composer.append(document.createElement('p'))
+      document.body.append(composer)
+      try {
+        render(() => (
+          <SelectionQuotePopover onInsert={() => {
+            composer.focus()
+            window.getSelection()?.collapse(composer.firstChild!, 0)
+          }}
+          >
+            <p data-testid="selectable">{TEXT}</p>
+          </SelectionQuotePopover>
+        ))
+        const paragraph = screen.getByTestId('selectable')
+        withLayout(paragraph.firstChild as Text)
+        doubleTap(paragraph, TEXT.indexOf('brown') + 2)
+        fireEvent.click(screen.getByTestId('quote-selection-button'))
+
+        expect(composer).toHaveFocus()
+        expect(window.getSelection()?.anchorNode).toBe(composer.firstChild)
+      }
+      finally {
+        composer.remove()
+      }
     })
 
     // The popover is a CHILD of the element the gesture attaches to, so a third
     // tap that lands on it would otherwise select its own button label.
     it('keeps the gesture off its own buttons', () => {
       render(() => (
-        <SelectionQuotePopover onQuote={vi.fn()}>
+        <SelectionQuotePopover onInsert={vi.fn()}>
           <p data-testid="selectable">{TEXT}</p>
         </SelectionQuotePopover>
       ))
@@ -173,7 +247,7 @@ describe('selection quote popover', () => {
 
     it('drops the gesture when it unmounts', () => {
       const rendered = render(() => (
-        <SelectionQuotePopover onQuote={vi.fn()}>
+        <SelectionQuotePopover onInsert={vi.fn()}>
           <p data-testid="selectable">{TEXT}</p>
         </SelectionQuotePopover>
       ))
@@ -191,7 +265,7 @@ describe('selection quote popover', () => {
     const { container } = render(() => (
       <SelectionQuotePopover
         class="non-shrinking-scroll-root"
-        onQuote={vi.fn()}
+        onInsert={vi.fn()}
       >
         <p>content</p>
       </SelectionQuotePopover>
@@ -214,7 +288,7 @@ describe('selection quote popover', () => {
     const onSelectionActiveChange = vi.fn()
     const rendered = render(() => (
       <SelectionQuotePopover
-        onQuote={vi.fn()}
+        onInsert={vi.fn()}
         onSelectionActiveChange={onSelectionActiveChange}
       >
         <p data-testid="selectable">selected text</p>
@@ -270,7 +344,7 @@ describe('selection quote popover', () => {
     try {
       render(() => (
         <SelectionQuotePopover
-          onQuote={vi.fn()}
+          onInsert={vi.fn()}
           onSelectionActiveChange={onSelectionActiveChange}
         >
           <p data-testid="selectable">selected text</p>
@@ -343,7 +417,7 @@ describe('selection quote popover', () => {
     try {
       render(() => (
         <SelectionQuotePopover
-          onQuote={vi.fn()}
+          onInsert={vi.fn()}
           onSelectionActiveChange={onSelectionActiveChange}
         >
           <p data-testid="selectable">selected text</p>
@@ -400,12 +474,13 @@ describe('selection quote popover', () => {
     vi.stubGlobal('innerWidth', 390)
     vi.stubGlobal('innerHeight', 262)
     vi.stubGlobal('visualViewport', vv)
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })))
     onTestFinished(() => {
       vi.unstubAllGlobals()
     })
 
     render(() => (
-      <SelectionQuotePopover onQuote={vi.fn()}>
+      <SelectionQuotePopover onInsert={vi.fn()}>
         <p data-testid="selectable">selected text</p>
       </SelectionQuotePopover>
     ))
@@ -478,12 +553,12 @@ describe('selection quote popover', () => {
         },
       ],
     })
-    const onQuote = vi.fn()
+    const onInsert = vi.fn()
     const removeAllRanges = vi.fn()
 
     try {
       const { container } = render(() => (
-        <SelectionQuotePopover onQuote={onQuote}>
+        <SelectionQuotePopover onInsert={onInsert} sourceFilePath="sample.ts">
           <div data-testid="pierre-slot" />
         </SelectionQuotePopover>
       ))
@@ -526,14 +601,14 @@ describe('selection quote popover', () => {
       expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
       fireEvent.click(screen.getByTestId('copy-selection-button'))
       await flush()
-      expect(writeText).toHaveBeenCalledWith('const first = 1\n\nconst third = 3')
+      expect(writeText).toHaveBeenCalledWith('From @sample.ts (Line 10-12):\n\n```\nconst first = 1\n\nconst third = 3\n```')
       expect(removeAllRanges).toHaveBeenCalledTimes(1)
 
-      // 2. Quote calls onQuote with (text, 10, 12).
+      // Quote adds a blockquote around the same fenced content.
       stubWebKitSelection()
       fireEvent.mouseUp(slot)
       fireEvent.click(screen.getByTestId('quote-selection-button'))
-      expect(onQuote).toHaveBeenCalledWith('const first = 1\n\nconst third = 3', 10, 12)
+      expect(onInsert).toHaveBeenCalledWith('From @sample.ts (Line 10-12):\n\n> ```\n> const first = 1\n> \n> const third = 3\n> ```\n\n')
       expect(removeAllRanges).toHaveBeenCalledTimes(2)
     }
     finally {

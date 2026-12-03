@@ -11,7 +11,7 @@ import { setPreferenceScope } from './helpers/preferences'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
 import { getTerminalRows, getTerminalText, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
-import { agentTabs, getBrowserPrefValue, loginViaToken, openPreferencesDialog, openTerminalViaUI, openWorkspace, PLATFORM_MOD, setInitialBrowserPref, terminalTabs, visibleOnly, waitForActiveTabContext } from './helpers/ui'
+import { agentTabs, composerEditor, getBrowserPrefValue, loginViaToken, openPreferencesDialog, openTerminalViaUI, openWorkspace, PLATFORM_MOD, setInitialBrowserPref, terminalTabs, visibleOnly, waitForActiveTabContext } from './helpers/ui'
 import { withTestWorkspace } from './helpers/workspace'
 
 declare global {
@@ -249,6 +249,41 @@ async function runInQuake(page: Page, command: string, expected: string) {
   await page.keyboard.press('Enter')
   await expect.poll(() => getQuakeTerminalText(page), { message: `the quake shell prints ${expected}` }).toContain(expected)
 }
+
+test('keeps composer focus when a cold Quake terminal mounts', async ({ page, quakeServer }) => {
+  await openAgentTab(page, quakeServer)
+  await waitForActiveTabContext(page)
+  const editor = composerEditor(page).and(page.locator('[contenteditable="true"]'))
+  await expect(editor).toBeVisible()
+
+  // Dispatch both interactions in one browser task so the Worker cannot
+  // resolve the terminal between opening the panel and moving focus.
+  const terminalPending = await editor.evaluate((element, selector) => {
+    const composer = element as HTMLElement
+    composer.blur()
+    document.body.dispatchEvent(new KeyboardEvent('keydown', {
+      key: '`',
+      code: 'Backquote',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    }))
+    const quakePanel = document.querySelector(selector)
+    composer.focus()
+    return quakePanel !== null && quakePanel.querySelector('[data-terminal-id]') === null
+  }, PANEL)
+  expect(terminalPending).toBe(true)
+  await expect(panel(page)).toBeInViewport()
+  await expect(quakeXterm(page)).toBeVisible()
+  await expect.poll(async () => (await getQuakeTerminalText(page)).trim()).not.toBe('')
+  // TerminalView schedules its initial focus on the next animation frame.
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+  }))
+  await expect(editor).toBeFocused()
+  await page.keyboard.type('focus stayed here')
+  await expect(editor).toContainText('focus stayed here')
+})
 
 test.describe('Quake-mode terminal', () => {
   let initialWorkspaceIds: string[] | undefined

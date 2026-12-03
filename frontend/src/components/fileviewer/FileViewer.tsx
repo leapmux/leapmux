@@ -174,7 +174,8 @@ export const FileViewer: Component<{
   filePath: string
   displayMode?: string
   onDisplayModeChange?: (mode: string) => void
-  onQuote?: (text: string, startLine?: number, endLine?: number) => void
+  onInsertSelection?: ((markdown: string) => void) | undefined
+  formatSelectionPath?: ((path: string) => string) | undefined
   onMention?: () => void
   /**
    * Worker-root path, threaded through to the FileActionsMenu so its
@@ -942,9 +943,8 @@ export const FileViewer: Component<{
                     content={version().bytes}
                     filePath={filePathValue()}
                     totalSize={version().bytes.length}
-                    {...(props.onQuote !== undefined
-                      ? { onQuote: props.onQuote }
-                      : {})}
+                    onInsertSelection={props.onInsertSelection}
+                    formatSelectionPath={props.formatSelectionPath}
                   />
                 )}
               </Show>
@@ -969,6 +969,8 @@ export const FileViewer: Component<{
                 filePath={filePathValue()}
                 readLimit={FILE_READ_LIMIT_BYTES}
                 readiness={diffReadiness}
+                onInsertSelection={props.onInsertSelection}
+                formatSelectionPath={props.formatSelectionPath}
               />
             )}
           </Show>
@@ -1007,9 +1009,8 @@ export const FileViewer: Component<{
                       content={content()!}
                       filePath={filePathValue()}
                       totalSize={totalSize()}
-                      {...(props.onQuote !== undefined
-                        ? { onQuote: props.onQuote }
-                        : {})}
+                      onInsertSelection={props.onInsertSelection}
+                      formatSelectionPath={props.formatSelectionPath}
                     />
                   </Match>
                   <Match when={viewMode() === 'markdown' && content()}>
@@ -1018,9 +1019,8 @@ export const FileViewer: Component<{
                       filePath={filePathValue()}
                       totalSize={totalSize()}
                       mode={displayMode()}
-                      {...(props.onQuote !== undefined
-                        ? { onQuote: props.onQuote }
-                        : {})}
+                      onInsertSelection={props.onInsertSelection}
+                      formatSelectionPath={props.formatSelectionPath}
                     />
                   </Match>
                   <Match when={viewMode() === 'image' && content()}>
@@ -1029,9 +1029,8 @@ export const FileViewer: Component<{
                       filePath={filePathValue()}
                       totalSize={totalSize()}
                       mode={displayMode()}
-                      {...(props.onQuote !== undefined
-                        ? { onQuote: props.onQuote }
-                        : {})}
+                      onInsertSelection={props.onInsertSelection}
+                      formatSelectionPath={props.formatSelectionPath}
                     />
                   </Match>
                 </Switch>

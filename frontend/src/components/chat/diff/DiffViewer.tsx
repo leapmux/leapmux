@@ -225,6 +225,10 @@ function renderPlainDiffSlot(
       <div
         class={cellContentClass(diffPlainContent, slot.lineKind, isLeft)}
         data-plain-line=""
+        data-line-num={slot.lineNumber}
+        data-selection-diff-side={isLeft
+          ? 'before'
+          : isRight ? 'after' : undefined}
         data-plain-diff-change={changeAttr}
       >
         {slot.text === '' && !slot.cut

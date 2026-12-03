@@ -112,6 +112,7 @@ function injectCopyButton(pre: HTMLPreElement): (() => void) | undefined {
 
   const host = document.createElement('div')
   host.style.display = 'contents'
+  host.setAttribute('data-selection-skip', '')
 
   const dispose = render(() => {
     const { copied, copy } = useCopyButton(() => {
@@ -275,6 +276,7 @@ interface MessageBubbleProps {
   workingDir?: string
   homeDir?: string
   onReply?: (quotedText: string) => void
+  onPaste?: (markdown: string) => void
   /** Lifted state and lookups owned by the parent ChatView. */
   host?: MessageBubbleHost
   /** Hidden premeasurement pass: keep layout structure, skip interactive/expensive chrome. */
@@ -879,6 +881,15 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
             onReply: props.premeasureMode
               ? () => {}
               : handleReply,
+          }
+        : {}),
+      ...(quotableText() && props.onPaste
+        ? {
+            onPaste: () => {
+              const text = quotableText()
+              if (!props.premeasureMode && text)
+                props.onPaste?.(text)
+            },
           }
         : {}),
       ...(proseText()

@@ -7,7 +7,7 @@ import { frontendRoot } from '~/test-support/sourceTree'
 import { test } from './fixtures'
 import { domSamplesDuring } from './helpers/domSamples'
 import { createTestDirectory } from './helpers/runDirectory'
-import { openFileInDiffMode, treeRow, visibleOnly, visibleText } from './helpers/ui'
+import { composerEditor, openFileInDiffMode, treeRow, visibleOnly, visibleText } from './helpers/ui'
 import { showWorkspaceWithAgents } from './helpers/workspace'
 import { commitFile, initGitRepo } from './helpers/worktree'
 
@@ -503,6 +503,32 @@ test.describe('git diff context', () => {
 
       await page.getByTestId('diff-mode-split').click()
       await expect(pre).toHaveAttribute('data-diff-type', 'split')
+
+      const additions = host.locator('[data-additions] [data-content]')
+      await expect(additions.locator('[data-line-type="change-addition"]')).toHaveCount(2)
+      await additions.evaluate((column) => {
+        const lines = column.querySelectorAll('[data-line-type="change-addition"]')
+        const range = document.createRange()
+        range.setStart(lines[0]!, 0)
+        range.setEnd(lines[1]!, lines[1]!.childNodes.length)
+        const selection = window.getSelection()!
+        selection.removeAllRanges()
+        selection.addRange(range)
+        column.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, composed: true }))
+      })
+      await page.getByTestId('paste-selection-button').click()
+      const editor = composerEditor(page)
+      await expect(editor).toBeFocused()
+      await expect(editor).toContainText('From @example.ts (Line 1-2)')
+      const pastedCode = editor.locator(':scope > pre code')
+      const pastedText = await pastedCode.evaluate((element) => {
+        const code = element.cloneNode(true) as Element
+        code.querySelector('.code-lang-label')?.remove()
+        return code.textContent
+      })
+      expect(pastedText).toBe('export const answer = 42\nexport const label = "after"')
+      await page.keyboard.type('Use the new version')
+      await expect(editor.locator(':scope > p').last()).toHaveText('Use the new version')
     }
     finally {
       rmSync(dir, { recursive: true, force: true })

@@ -14,11 +14,12 @@ import { QuakeTerminalPanel } from './QuakeTerminalPanel'
 // The terminal itself is out of scope here: its own suite covers the xterm
 // lifecycle, and mounting one would pull the WebGL pool into a DOM test.
 vi.mock('~/components/terminal/TerminalView', () => ({
-  TerminalView: (props: { activeTerminalId: string | null, visible: boolean }) => (
+  TerminalView: (props: { activeTerminalId: string | null, visible: boolean, tileFocused: boolean }) => (
     <div
       data-testid="terminal-view"
       data-active-terminal={props.activeTerminalId ?? ''}
       data-visible={String(props.visible)}
+      data-focus-requested={String(props.tileFocused)}
     />
   ),
 }))
@@ -229,6 +230,30 @@ describe('QuakeTerminalPanel', () => {
   it('marks the panel so a focus restore can ask whether focus is inside it', () => {
     const { getByTestId } = mount({ entry: OPEN })
     expect(getByTestId('quake-panel').hasAttribute('data-quake-panel')).toBe(true)
+  })
+
+  it('withdraws the terminal focus request when the user focuses the composer during startup', () => {
+    const { getByTestId } = mount({
+      entry: {
+        keyId: KEY,
+        workerId: 'w1',
+        workingDir: '/repo',
+        workspaceId: 'ws1',
+        open: true,
+      },
+    })
+    const composer = document.createElement('textarea')
+    document.body.append(composer)
+    try {
+      const terminal = getByTestId('terminal-view')
+      expect(terminal).toHaveAttribute('data-focus-requested', 'true')
+      composer.focus()
+      expect(terminal).toHaveAttribute('data-focus-requested', 'false')
+      expect(composer).toHaveFocus()
+    }
+    finally {
+      composer.remove()
+    }
   })
 
   it('passes the active owner terminal to the view, and marks it visible', () => {

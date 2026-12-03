@@ -2,6 +2,7 @@ import type { Component } from 'solid-js'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
 import Braces from 'lucide-solid/icons/braces'
 import Check from 'lucide-solid/icons/check'
+import ClipboardPaste from 'lucide-solid/icons/clipboard-paste'
 import Columns2 from 'lucide-solid/icons/columns-2'
 import Copy from 'lucide-solid/icons/copy'
 import FoldVertical from 'lucide-solid/icons/fold-vertical'
@@ -21,6 +22,7 @@ export interface ToolHeaderActionsCallerProps {
   contentCopied?: boolean
   copyContentLabel?: string
   onReply?: () => void
+  onPaste?: () => void
   onCopyMarkdown?: () => void
   markdownCopied?: boolean
 }
@@ -53,6 +55,7 @@ export type MessageActionId
     | 'copy-markdown'
     | 'copy-content'
     | 'quote'
+    | 'paste'
     | 'diff-view'
     | 'expand'
 
@@ -87,7 +90,7 @@ export interface MessageAction {
  * to close.
  *
  * The order is broadest copy to narrowest (whole envelope, rendered markdown, tool
- * content), then Quote, then the view toggles. The toolbar reorders it for a
+ * content), then Paste and Quote, then the view toggles. The toolbar reorders it for a
  * mirrored row; see the grid note there.
  *
  * Provider-specific extraction stays where it belongs, and `MessageBubble` resolves
@@ -139,6 +142,16 @@ export function buildMessageActions(
     })
   }
 
+  if (caller?.onPaste) {
+    actions.push({
+      id: 'paste',
+      label: 'Paste into chat',
+      icon: ClipboardPaste,
+      testId: 'message-paste',
+      run: caller.onPaste,
+    })
+  }
+
   if (caller?.onReply) {
     actions.push({
       id: 'quote',
@@ -178,8 +191,7 @@ export function buildMessageActions(
  * The action ids of the toolbar's leading group, in the order they appear ON
  * SCREEN, for the two row flavors.
  *
- * A mirrored row moves Quote only, from last to second, so it lands nearest the
- * bubble on its right. Everything else keeps its place. The trailing view toggles
+ * A mirrored row puts Quote and Paste nearest the bubble on its right. The trailing view toggles
  * (`diff-view`, `expand`) sit outside this group and never move.
  */
 const SCREEN_ORDER: Record<'mirrored' | 'normal', MessageActionId[]> = {
@@ -187,10 +199,12 @@ const SCREEN_ORDER: Record<'mirrored' | 'normal', MessageActionId[]> = {
     'copy-json',
     'copy-markdown',
     'copy-content',
+    'paste',
     'quote',
   ],
   mirrored: [
     'quote',
+    'paste',
     'copy-json',
     'copy-markdown',
     'copy-content',

@@ -10,7 +10,7 @@ import {
 } from '~/lib/highlightsEngine'
 import { PIERRE_TOKENIZE_MAX_LINE_LENGTH } from '~/lib/pierreConstants'
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
-import { extractLineRange, extractSelectionMarkdown } from '~/lib/quoteUtils'
+import { extractLineRange, extractSelectionExcerpt } from '~/lib/quoteUtils'
 import { serializePierreNodeText } from '~/lib/shadowDomSelection'
 import { _resetSyntaxThemeForTests, setSyntaxTheme } from '~/lib/syntaxThemeStore'
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
@@ -1047,7 +1047,7 @@ describe('ReadResultView', () => {
     sel.removeAllRanges()
     sel.addRange(range)
 
-    expect(extractSelectionMarkdown(sel, container)).toBe('alpha\n\nbeta')
+    expect(extractSelectionExcerpt(sel, container).markdown).toBe('```\nalpha\n\nbeta\n```')
     expect(serializePierreNodeText(container)).toBe('alpha\n\nbeta')
 
     // Selection starting inside gutter of line 10 and ending at (row 12, offset 1) between gutter and content.

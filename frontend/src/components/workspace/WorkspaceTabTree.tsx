@@ -606,6 +606,8 @@ const BranchGroupRow: Component<{
                 contextMenuFor={rowEl}
                 isWorktree={props.branch().isWorktree}
                 workerId={props.branch().workerId}
+                branchName={props.branch().branchName ?? undefined}
+                checkoutPath={props.branch().gitToplevel}
                 repository={() => ({
                   gitToplevel: props.branch().gitToplevel,
                   originUrl: repoOriginUrlFromKey(props.repoKey),

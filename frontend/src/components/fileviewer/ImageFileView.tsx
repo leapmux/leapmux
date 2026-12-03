@@ -18,7 +18,8 @@ export function ImageFileView(props: {
    * directly).
    */
   mode: FileDisplayMode
-  onQuote?: (text: string, startLine?: number, endLine?: number) => void
+  onInsertSelection?: ((markdown: string) => void) | undefined
+  formatSelectionPath?: ((path: string) => string) | undefined
 }): JSX.Element {
   const isSvg = () => isSvgExtension(props.filePath)
   const [zoom, setZoom] = createSignal<ZoomMode>('fit')
@@ -38,9 +39,8 @@ export function ImageFileView(props: {
       content={props.content}
       filePath={props.filePath}
       totalSize={props.totalSize ?? props.content.length}
-      {...(props.onQuote !== undefined
-        ? { onQuote: props.onQuote }
-        : {})}
+      onInsertSelection={props.onInsertSelection}
+      formatSelectionPath={props.formatSelectionPath}
     />
   )
 

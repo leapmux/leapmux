@@ -64,11 +64,11 @@ import { createImperativeRef } from '~/lib/imperativeRef'
 import { createStableKeys } from '~/lib/keyedRows'
 import { parentDirectory, relativizePath } from '~/lib/paths'
 import { pluralize } from '~/lib/plural'
-import { formatFileMention, formatFileQuote } from '~/lib/quoteUtils'
+import { formatFileMention } from '~/lib/quoteUtils'
 import { hasGoalSurface } from '~/stores/chatGoal'
 import { insertIntoAgentEditor, insertIntoMruAgentEditor } from '~/stores/editorRef.store'
 import { buildTilePredicateMap, CLOSE_MODE_NONE } from '~/stores/layout.store'
-import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab } from '~/stores/tab.helpers'
+import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab, mruSteerableAgentTab } from '~/stores/tab.helpers'
 import { emitMergeTabsIntoTile, emitReassignTabsToTile } from '~/stores/tabOps'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { warningText } from '~/styles/shared.css'
@@ -144,7 +144,7 @@ interface TileRendererOpts {
     isActiveWorkspaceMutatable: () => boolean
     isActiveWorkspaceArchived: () => boolean
     activeWorkspace: () => { id: string } | null
-    getMruAgentContext: () => Pick<TabContext, 'workingDir' | 'homeDir'>
+    getMruAgentContext: () => Pick<TabContext, 'workerId' | 'workingDir' | 'homeDir'>
   }
   /**
    * Wiring for "insert this text into the MRU agent's editor", built once by
@@ -325,11 +325,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
   // getters' tracked sources include the account-wide tab join, so any tab's MRU
   // stamp or title rename re-ran all of them.
   //
-  // The `equals` compares the two FIELDS rather than the fresh object the getter
-  // mints, so an unchanged answer also stops the read from invalidating
-  // `FileViewer`.
+  // Reuse the context while its Worker and directories match. Two Workers can
+  // have identical paths but need different file references.
   const mruAgentContext = createMemo(() => getMruAgentContext(), undefined, {
-    equals: (a, b) => a.workingDir === b.workingDir && a.homeDir === b.homeDir,
+    equals: (a, b) => a.workerId === b.workerId && a.workingDir === b.workingDir && a.homeDir === b.homeDir,
   })
 
   const getActiveTabForTile = (tileId: string): Tab | null =>
@@ -1218,7 +1217,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
             // through the MRU resolution would collapse the branch and is wrong:
             // mruOrder is workspace-wide, so with split tiles its head can be an
             // agent in a different tile than the tile the user reads.
-            const quoteIntoComposer = (text: string) => {
+            const insertIntoComposer = (text: string) => {
               if (isSubagentReadOnly(agentId)) {
                 insertIntoMruAgentEditor(mruEditorDeps, text)
                 return
@@ -1314,9 +1313,23 @@ export function createTileRenderer(opts: TileRendererOpts) {
                       tabTitle={agentTabTitle}
                       // Archived workspaces keep the transcript read-only: the
                       // quote/reply hooks stay omitted rather than undefined.
-                      {...(isActiveWorkspaceArchived()
+                      {...(isActiveWorkspaceArchived() || (isSubagentReadOnly(agentId) && !mruSteerableAgentTab(mruEditorDeps.mruTabs()))
                         ? {}
-                        : { onQuote: quoteIntoComposer, onReply: quoteIntoComposer })}
+                        : { onInsertSelection: insertIntoComposer, onReply: insertIntoComposer })}
+                      formatSelectionPath={(path) => {
+                        const source = agent()
+                        const workerId = source?.workerId ?? ''
+                        const destination = isSubagentReadOnly(agentId)
+                          ? mruAgentContext()
+                          : {
+                              workerId,
+                              workingDir: source?.workingDir ?? '',
+                              homeDir: workerInfoStore.getHomeDir(workerId),
+                            }
+                        return workerId === destination.workerId
+                          ? relativizePath(path, destination.workingDir, destination.homeDir)
+                          : path
+                      }}
                       agentLifecycle={agentLifecycle}
                     />
                   </MarkdownLocalLinkProvider>
@@ -1346,9 +1359,11 @@ export function createTileRenderer(opts: TileRendererOpts) {
             // MRU-agent-relative, deliberately UNLIKE `rootPath` below. This
             // string is typed into that agent's editor (`insertIntoMruAgentEditor`),
             // so the agent's own dir is the base that makes it resolvable there.
-            const fileRelPath = () => {
+            const fileRelPath = (path: string) => {
               const ctx = mruAgentContext()
-              return relativizePath(filePath(), ctx.workingDir, ctx.homeDir)
+              return ft()?.workerId === ctx.workerId
+                ? relativizePath(path, ctx.workingDir, ctx.homeDir)
+                : path
             }
             // The TAB's own dir, unlike `fileRelPath` above. This one reaches
             // FileActionsMenu's "Copy relative path", which is about the file the
@@ -1391,20 +1406,17 @@ export function createTileRenderer(opts: TileRendererOpts) {
                     homeDir={fileHomeDir()}
                     {...optionalProp('displayMode', ft()?.displayMode)}
                     onDisplayModeChange={mode => metadata.patch(fileTabId, { displayMode: mode })}
-                    {...(isActiveWorkspaceArchived()
+                    {...(isActiveWorkspaceArchived() || !mruSteerableAgentTab(mruEditorDeps.mruTabs())
                       ? {}
                       : {
-                          onQuote: (text: string, startLine?: number, endLine?: number) => {
-                            if (startLine != null && endLine != null) {
-                              insertIntoMruAgentEditor(mruEditorDeps, formatFileQuote(fileRelPath(), startLine, endLine, text))
-                            }
-                          },
+                          onInsertSelection: (text: string) => insertIntoMruAgentEditor(mruEditorDeps, text),
                         })}
+                    formatSelectionPath={fileRelPath}
                     {...(isActiveWorkspaceArchived()
                       ? {}
                       : {
                           onMention: () => {
-                            insertIntoMruAgentEditor(mruEditorDeps, formatFileMention(fileRelPath()), 'inline')
+                            insertIntoMruAgentEditor(mruEditorDeps, formatFileMention(fileRelPath(filePath())), 'inline')
                           },
                         })}
                     {...optionalProp('fileViewMode', ft()?.fileViewMode)}

@@ -4,20 +4,44 @@ import {
   LOCAL_LINK_ATTRIBUTE,
 } from './localLinks'
 import {
+  isShadowRoot,
   selectionRangesInContainer,
   serializePierreNodeText,
   SKIPPED_SELECTION_SELECTOR,
 } from './shadowDomSelection'
 
-/**
- * Format a file quote with path, line range, and selected text in a fenced code block blockquote.
- */
-export function formatFileQuote(filePath: string, startLine: number, endLine: number, selectedText: string): string {
-  const lineRef = startLine === endLine
-    ? `Line ${startLine}`
-    : `Line ${startLine}-${endLine}`
-  const quotedLines = selectedText.split('\n').map(line => `> ${line}`)
-  return `From @${filePath} (${lineRef}):\n\n> \`\`\`\n${quotedLines.join('\n')}\n> \`\`\``
+interface LineRange {
+  startLine: number
+  endLine: number
+  beforeChange?: boolean
+}
+
+export interface SelectionExcerpt {
+  markdown: string
+  source?: {
+    filePath?: string | undefined
+    lines?: LineRange | undefined
+  }
+}
+
+export function formatSelectionExcerpt(
+  excerpt: SelectionExcerpt,
+  quote: boolean,
+  filePath?: string,
+): string {
+  const body = quote
+    ? formatChatQuote(excerpt.markdown)
+    : excerpt.markdown
+  const path = filePath ?? excerpt.source?.filePath
+  if (!path)
+    return body
+  const lines = excerpt.source?.lines
+  const location = lines
+    ? ` (Line ${lines.startLine}${lines.startLine === lines.endLine
+      ? ''
+      : `-${lines.endLine}`}${lines.beforeChange ? ', before change' : ''})`
+    : ''
+  return `From ${formatFileMention(path)}${location}:\n\n${body}`
 }
 
 /**
@@ -35,6 +59,135 @@ export function formatFileMention(relativePath: string): string {
 }
 
 const TRAILING_NEWLINES_RE = /\n+$/
+const CODE_CONTAINER_SELECTOR = 'pre, [data-plain-read-grid], [data-plain-diff-type]'
+const BACKTICK_RUN_RE = /`+/g
+const DIFF_SELECTOR = 'pre[data-diff], [data-plain-diff-type]'
+
+function fenceCode(text: string, language = ''): string {
+  let fenceLength = 3
+  for (const run of text.matchAll(BACKTICK_RUN_RE))
+    fenceLength = Math.max(fenceLength, run[0].length + 1)
+  const fence = '`'.repeat(fenceLength)
+  return `${fence}${language}\n${text.replace(/\r\n?/g, '\n')}\n${fence}`
+}
+
+function codeLanguage(node: Element): string {
+  return [
+    ...node.querySelector('code')?.classList ?? [],
+  ]
+    .find(name => name.startsWith('language-'))
+    ?.slice('language-'.length) ?? ''
+}
+
+function codeContainerForRange(range: Range): Element | null {
+  const ancestor = range.commonAncestorContainer
+  const element = ancestor instanceof Element
+    ? ancestor
+    : ancestor?.parentElement
+  return element?.closest(CODE_CONTAINER_SELECTOR) ?? null
+}
+
+function codeFilePath(code: Element): string | undefined {
+  let element = code
+  for (;;) {
+    const path = element.closest('[data-file-path]')?.getAttribute('data-file-path')
+    if (path)
+      return path
+    const root = element.getRootNode()
+    if (!isShadowRoot(root))
+      return undefined
+    element = root.host
+  }
+}
+
+function diffChangeMarker(line: Element): string {
+  const kind = line.getAttribute('data-line-type') ?? line.getAttribute('data-plain-diff-change')
+  if (kind === 'change-deletion' || kind === 'deletion')
+    return '-'
+  if (kind === 'change-addition' || kind === 'addition')
+    return '+'
+  return ' '
+}
+
+function diffLineSide(line: Element): 'before' | 'after' | undefined {
+  const marker = diffChangeMarker(line)
+  if (marker === '-' || line.closest('[data-deletions], [data-selection-diff-side="before"]'))
+    return 'before'
+  if (marker === '+' || line.closest('[data-additions], [data-selection-diff-side="after"]'))
+    return 'after'
+  return undefined
+}
+
+/** Intersect the browser's ranges with each code line, excluding diff chrome. */
+function selectedDiffLines(code: Element, ranges: readonly Range[]) {
+  const rows = code.querySelectorAll('[data-line], [data-plain-line][data-line-num]')
+  const selected = []
+  for (const row of rows) {
+    if (row.closest(SKIPPED_SELECTION_SELECTOR))
+      continue
+    for (const range of ranges) {
+      if (!range.intersectsNode(row))
+        continue
+      const rowRange = row.ownerDocument.createRange()
+      rowRange.selectNodeContents(row)
+      const clipped = range.cloneRange()
+      if (range.compareBoundaryPoints(Range.START_TO_START, rowRange) < 0)
+        clipped.setStart(row, 0)
+      if (range.compareBoundaryPoints(Range.END_TO_END, rowRange) > 0)
+        clipped.setEnd(row, row.childNodes.length)
+      if (!clipped.collapsed) {
+        selected.push({
+          row,
+          range: clipped,
+          side: diffLineSide(row),
+        })
+      }
+    }
+  }
+  return selected
+}
+
+function diffLineRange(lines: ReturnType<typeof selectedDiffLines>, beforeChange: boolean): LineRange | undefined {
+  const numbers = lines.map(({ row, side }) => {
+    const alternate = beforeChange && side === undefined
+      ? row.getAttribute('data-alt-line')
+      : null
+    return Number(alternate ?? row.getAttribute('data-line-num') ?? row.getAttribute('data-line'))
+  })
+  const first = numbers[0]
+  if (first === undefined || first <= 0 || numbers.some((line, index) => !Number.isSafeInteger(line) || line !== first + index))
+    return undefined
+  return { startLine: first, endLine: first + numbers.length - 1, beforeChange }
+}
+
+function codeExcerpt(code: Element, ranges: readonly Range[]): SelectionExcerpt {
+  const source = {
+    filePath: codeFilePath(code),
+  }
+  let lines: LineRange | undefined
+  if (code.matches(DIFF_SELECTOR)) {
+    const selected = selectedDiffLines(code, ranges)
+    const sides = new Set(selected.map(line => line.side))
+    if (sides.has('before') && sides.has('after')) {
+      const text = selected.map(({ row, range }) =>
+        diffChangeMarker(row) + serializePierreNodeText(range.cloneContents()).replace(/\n$/, ''),
+      ).join('\n')
+      return {
+        markdown: fenceCode(text, 'diff'),
+        source,
+      }
+    }
+    lines = diffLineRange(selected, sides.has('before'))
+  }
+  else {
+    lines = lineRangeForRanges(ranges) ?? undefined
+  }
+  const text = ranges.map(range => serializePierreNodeText(range.cloneContents())).join('\n')
+  return {
+    markdown: fenceCode(text, codeLanguage(code)),
+    source: { ...source, lines },
+  }
+}
 
 /**
  * Extract markdown-like text from a DOM selection, preserving inline formatting
@@ -42,22 +195,32 @@ const TRAILING_NEWLINES_RE = /\n+$/
  * Falls back to plain `selection.toString()` when no container is passed and
  * no range is available.
  */
-export function extractSelectionMarkdown(
+export function extractSelectionExcerpt(
   selection: Selection,
   container?: Node,
   preResolvedRanges?: readonly Range[],
-): string {
+): SelectionExcerpt {
   const ranges = preResolvedRanges ?? selectionRangesInContainer(selection, container ?? document)
   if (ranges.length === 0) {
-    return container
-      ? ''
-      : selection.toString()
+    return {
+      markdown: container
+        ? ''
+        : selection.toString(),
+    }
   }
+
+  const firstCode = codeContainerForRange(ranges[0]!)
+  if (firstCode && ranges.every(range => codeContainerForRange(range) === firstCode))
+    return codeExcerpt(firstCode, ranges)
 
   const parts: string[] = []
   for (const range of ranges) {
     if (typeof range.cloneContents === 'function') {
-      const md = nodeToMarkdown(range.cloneContents()).trim()
+      const fragment = range.cloneContents()
+      const code = codeContainerForRange(range)
+      const md = code
+        ? codeExcerpt(code, [range]).markdown
+        : nodeToMarkdown(fragment).trim()
       if (md)
         parts.push(md)
     }
@@ -69,7 +232,9 @@ export function extractSelectionMarkdown(
         parts.push(text)
     }
   }
-  return parts.join('\n\n')
+  return {
+    markdown: parts.join('\n\n'),
+  }
 }
 
 function isPierreLineElement(node: Node): boolean {
@@ -119,6 +284,20 @@ export function nodeToMarkdown(node: Node): string {
   if (node instanceof Element) {
     if (node.matches(SKIPPED_SELECTION_SELECTOR))
       return ''
+    if (node.matches(CODE_CONTAINER_SELECTOR)) {
+      if (node.matches(DIFF_SELECTOR)) {
+        const range = node.ownerDocument.createRange()
+        range.selectNodeContents(node)
+        return `\n${codeExcerpt(node, [range]).markdown}\n`
+      }
+      const code = node.querySelector('code')
+      const text = node.matches('pre:not([data-file], [data-diff])')
+        ? code?.textContent ?? node.textContent ?? ''
+        : serializePierreNodeText(node)
+      return text.length > 0
+        ? `\n${fenceCode(text, codeLanguage(node))}\n`
+        : ''
+    }
     if (isPierreBlockElement(node))
       return serializePierreNodeText(node)
   }
@@ -142,24 +321,6 @@ export function nodeToMarkdown(node: Node): string {
       // Inline code (not inside <pre> and not Pierre's <code data-code>)
       const text = node.textContent ?? ''
       return `\`${text}\``
-    }
-    case 'pre': {
-      if (node instanceof Element && (node.hasAttribute('data-diff') || node.hasAttribute('data-file'))) {
-        const text = serializePierreNodeText(node)
-        return text
-          ? `\n\`\`\`\n${text}\n\`\`\`\n`
-          : ''
-      }
-      // Code block — extract language hint from <code> child class
-      const codeChild = (node as Element).querySelector('code')
-      const text = codeChild?.textContent ?? node.textContent ?? ''
-      let lang = ''
-      if (codeChild) {
-        const cls = [...codeChild.classList].find(c => c.startsWith('language-'))
-        if (cls)
-          lang = cls.slice('language-'.length)
-      }
-      return `\n\`\`\`${lang}\n${text}\n\`\`\`\n`
     }
     case 'a': {
       const href = (node as HTMLAnchorElement).getAttribute('href') ?? ''
@@ -235,16 +396,20 @@ export function extractLineRange(
   preResolvedRanges?: readonly Range[],
 ): { startLine: number, endLine: number } | null {
   const ranges = preResolvedRanges ?? selectionRangesInContainer(selection, container ?? document)
-  if (ranges.length === 0)
+  return lineRangeForRanges(ranges, selection)
+}
+
+function lineRangeForRanges(ranges: readonly Range[], selection?: Selection): LineRange | null {
+  const first = ranges[0]
+  const last = ranges.at(-1)
+  if (!first || !last)
     return null
-  const first = ranges[0]!
-  const last = ranges[ranges.length - 1]!
   const startLine = first.startContainer
     ? resolveStartLine(first)
-    : findAncestorLineNum(selection.anchorNode)
+    : findAncestorLineNum(selection?.anchorNode ?? null)
   const endLine = last.endContainer
     ? resolveEndLine(last)
-    : findAncestorLineNum(selection.focusNode)
+    : findAncestorLineNum(selection?.focusNode ?? null)
   if (startLine === null || endLine === null)
     return null
   return {

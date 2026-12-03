@@ -17,10 +17,11 @@ import { flushStorageWrites, localStorageLoad, localStorageStore, PREFIX_CONTROL
 import { clearDraft, loadDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { formatResetTimestamp } from '~/lib/rateLimitUtils'
 import { createControlStore } from '~/stores/control.store'
-import { getEditorRef } from '~/stores/editorRef.store'
+import { getEditorRef, insertIntoAgentEditor } from '~/stores/editorRef.store'
 import { getActiveChatPanel } from '~/stores/focusedChatPanel.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
+import { deferred } from '~/test-support/async'
 import { stubBranchMenuActions } from '~/test-support/branchMenu'
 import { hoverForTooltip } from '~/test-support/clipStub'
 import { ALLOW_DENY_OPTIONS, testControlRequest } from '~/test-support/controlRequests'
@@ -1927,6 +1928,45 @@ describe('agent editor panel', () => {
     expect(getAttachments('a2')).toEqual([attachmentB])
   })
 
+  it('keeps an insertion queued until the destination draft loads', async () => {
+    vi.useRealTimers()
+    const [agentId, setAgentId] = createSignal('a1')
+    const releaseDraft = deferred<void>()
+    const hydrate = scheduleDrafts.hydrateScheduleDraft
+    const draftRead = vi.spyOn(scheduleDrafts, 'hydrateScheduleDraft').mockImplementation(async (key) => {
+      if (key === 'a2')
+        await releaseDraft.promise
+      return hydrate(key)
+    })
+    try {
+      saveDraft('a1', 'First agent draft', -1)
+      saveDraft('a2', 'Second agent draft', -1)
+      render(() => (
+        <PreferencesProvider>
+          <AgentEditorPanel
+            agentId={agentId()}
+            agent={agent()}
+            repoGitStore={createRepoGitStore()}
+            onSendMessage={() => {}}
+          />
+        </PreferencesProvider>
+      ))
+      await waitFor(() => expect(getEditorRef('a1')?.get()).toBe('First agent draft'))
+      setAgentId('a2')
+      expect(insertIntoAgentEditor('a2', '> Selected excerpt')).toBe('queued')
+      releaseDraft.resolve()
+
+      await waitFor(() => expect(getEditorRef('a2')?.get()).toContain('> Selected excerpt'))
+      expect(getEditorRef('a2')?.get()).toContain('Second agent draft')
+      expect((await loadDraft('a1')).content).toBe('First agent draft')
+      expect(document.querySelector('[data-testid="composer-editor"] .ProseMirror')).toHaveFocus()
+    }
+    finally {
+      releaseDraft.resolve()
+      draftRead.mockRestore()
+    }
+  })
+
   it('does not clear a new agent queue edit when the old save finishes', async () => {
     vi.useRealTimers()
     const [agentId, setAgentId] = createSignal('a1')
@@ -2352,7 +2392,9 @@ describe('agent editor panel schedule send', () => {
     await waitFor(() => expect(getEditorRef('a1')).toBeDefined())
     expect(screen.getByTestId('schedule-send-trigger')).not.toHaveAttribute('data-scheduled')
     getEditorRef('a1')?.set('hello now')
-    fireEvent.click(screen.getByTestId('send-button'))
+    const send = screen.getByTestId('send-button')
+    expect(send).toBeEnabled()
+    fireEvent.click(send)
     await waitFor(() => expect(onSendMessage).toHaveBeenCalled())
     expect(onSendMessage.mock.calls[0]?.[2]).toBe('')
   })

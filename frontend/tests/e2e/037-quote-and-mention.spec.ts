@@ -72,6 +72,18 @@ test.describe('Quote and Mention', () => {
     expect(blockquoteText).not.toContain('my follow-up')
   })
 
+  test('pastes a whole assistant message into the draft', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await sendScriptedTurn(page, modelScript, sayExactly(QUICK_BROWN_FOX))
+    const message = firstAssistantMessageRow(page)
+    await message.hover()
+    await message.getByTestId('message-paste').click()
+
+    const editor = composerEditor(page)
+    await expect(editor).toBeFocused()
+    await expect(editor).toContainText(QUICK_BROWN_FOX)
+    await expect(editor.locator('blockquote')).toHaveCount(0)
+  })
+
   test('text selection copy button copies to clipboard', async ({ page, authenticatedWorkspace, modelScript }) => {
     // Send a message and wait for the assistant to reply
     await sendScriptedTurn(page, modelScript, sayExactly(QUICK_BROWN_FOX))
@@ -178,6 +190,9 @@ test.describe('Quote and Mention', () => {
 
     // Verify the editor now contains a blockquote (Milkdown renders > text as <blockquote>)
     await expect(editor.locator('blockquote')).toBeVisible()
+    await expect(editor).toBeFocused()
+    await page.keyboard.type('My question about the selection')
+    await expect(editor.locator(':scope > p').last()).toHaveText('My question about the selection')
   })
 
   test('AtSign mention button in DirectoryTree context menu', async ({ page, authenticatedWorkspace }) => {
@@ -197,6 +212,21 @@ test.describe('Quote and Mention', () => {
 
     // Verify the editor contains @package.json (the path is relative to cwd)
     await expect(editor).toContainText('@package.json')
+  })
+
+  test('pastes a file reference from the tree into the current agent draft', async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
+    const editor = composerEditor(page)
+    await expect(editor).toBeEditable()
+    await editor.fill('Review this file')
+    const row = treeRow(page, 'package.json')
+    await expect(row).toBeVisible()
+    await clickTreeContextItem(row, 'tree-reference-paste')
+
+    await expect(editor).toBeFocused()
+    await expect(editor).toContainText('Review this file')
+    await expect(editor).toContainText(`@${join(frontendRoot, 'package.json')}`)
+    await expect(editor.locator('blockquote')).toHaveCount(0)
   })
 
   test('AtSign mention button in file view toolbar', async ({ page, authenticatedWorkspace }) => {
@@ -362,6 +392,9 @@ test.describe('Quote and Mention', () => {
     // Verify the editor contains the expected format with "From @package.json (Line ...)" and the quoted text
     await expect(editor).toContainText('From @package.json (Line ')
     await expect(editor).toContainText(expectedLineText)
+    await expect(editor).toBeFocused()
+    await page.keyboard.type('Review this selection')
+    await expect(editor.locator(':scope > p').last()).toHaveText('Review this selection')
   })
 
   test('quotes a text selection from a chat diff view into the composer editor', async ({ page, leapmuxServer, modelScript }) => {
@@ -414,7 +447,8 @@ test.describe('Quote and Mention', () => {
 
       const blockquote = editor.locator('blockquote')
       await expect(blockquote).toBeVisible()
-      await expect(blockquote).toContainText('const newQuoteValue = 42')
+      await expect(blockquote.locator('pre code')).toContainText('const newQuoteValue = 42')
+      await expect(editor).toContainText('From @sample.ts (Line 1)')
     }
     finally {
       rmSync(dir, { recursive: true, force: true })

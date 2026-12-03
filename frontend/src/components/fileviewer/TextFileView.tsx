@@ -10,7 +10,8 @@ export function TextFileView(props: {
   content: Uint8Array
   filePath: string
   totalSize: number
-  onQuote?: (text: string, startLine?: number, endLine?: number) => void
+  onInsertSelection?: ((markdown: string) => void) | undefined
+  formatSelectionPath?: ((path: string) => string) | undefined
 }): JSX.Element {
   const [textSelectionActive, setTextSelectionActive] = createSignal(false)
   const readContext: MarkdownRenderContext = { textSelectionActive }
@@ -30,7 +31,9 @@ export function TextFileView(props: {
   return (
     <div class={styles.textViewContainer}>
       <SelectionQuotePopover
-        onQuote={(text, startLine, endLine) => props.onQuote?.(text, startLine, endLine)}
+        onInsert={props.onInsertSelection}
+        sourceFilePath={props.filePath}
+        formatSourcePath={props.formatSelectionPath}
         onSelectionActiveChange={setTextSelectionActive}
       >
         <ReadResultView

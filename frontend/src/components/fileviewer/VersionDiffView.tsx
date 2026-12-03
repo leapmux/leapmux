@@ -3,9 +3,10 @@ import type { ShownVersionDiff } from './versionDiff'
 import type { MarkdownRenderContext } from '~/components/chat/renderContext'
 import type { RenderReadinessScope } from '~/components/chat/renderReadiness'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
-import { createMemo, Show } from 'solid-js'
+import { createSignal, Show } from 'solid-js'
 import { DiffView } from '~/components/chat/diff'
 import { diffTruncationNotice } from '~/components/chat/diff/diffStyles.css'
+import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { formatBytes } from '~/lib/formatBytes'
 import { equalVersionsNotice, versionDiffMounting } from './VersionDiffView.css'
 
@@ -31,9 +32,15 @@ export function VersionDiffView(props: {
   readLimit: number
   /** Where the diff reports that its initial paint is pending. */
   readiness: RenderReadinessScope
+  onInsertSelection?: ((markdown: string) => void) | undefined
+  formatSelectionPath?: ((path: string) => string) | undefined
 }): JSX.Element {
   const readLimitNote = () => `It reads only the first ${formatBytes(props.readLimit)} of each version.`
-  const context = createMemo((): MarkdownRenderContext => ({ readiness: props.readiness }))
+  const [textSelectionActive, setTextSelectionActive] = createSignal(false)
+  const context: MarkdownRenderContext = {
+    get readiness() { return props.readiness },
+    textSelectionActive,
+  }
   return (
     <Show
       when={props.shown.diff.hunks.length > 0}
@@ -53,13 +60,20 @@ export function VersionDiffView(props: {
           ? 'true'
           : undefined}
       >
-        <DiffView
-          diff={props.shown.diff}
-          view={props.view}
-          filePath={props.filePath}
-          originalFile={props.shown.originalFile}
-          context={context()}
-        />
+        <SelectionQuotePopover
+          onInsert={props.onInsertSelection}
+          sourceFilePath={props.filePath}
+          formatSourcePath={props.formatSelectionPath}
+          onSelectionActiveChange={setTextSelectionActive}
+        >
+          <DiffView
+            diff={props.shown.diff}
+            view={props.view}
+            filePath={props.filePath}
+            originalFile={props.shown.originalFile}
+            context={context}
+          />
+        </SelectionQuotePopover>
         <Show when={props.shown.stopsAtCut}>
           <div class={diffTruncationNotice} data-testid="diff-stop-notice">
             {`The diff stops where the viewer stops reading one of the versions. ${readLimitNote()}`}

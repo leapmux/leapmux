@@ -1,6 +1,7 @@
 import type { Component } from 'solid-js'
 import { Show } from 'solid-js'
 import { revealInFileManager } from '~/api/platformBridge'
+import { ContextSelectionActions } from '~/components/common/ContextSelectionActions'
 import { ExternalAppMenuItems } from '~/components/common/ExternalAppMenuItems'
 import { SubMenu } from '~/components/common/SubMenu'
 import { useExternalApps } from '~/hooks/useExternalApps'
@@ -60,6 +61,11 @@ export const RepositoryMenuItems: Component<RepositoryMenuItemsProps> = (props) 
   return (
     <>
       <li class={menuSectionHeader}>Repository</li>
+      <ContextSelectionActions
+        subject="repository reference"
+        text={() => `Repository ${toplevel()}`}
+        testIdPrefix="repository-reference"
+      />
 
       {/* Hidden with no origin: there is no URL to copy. */}
       <Show when={props.checkout().originUrl}>
