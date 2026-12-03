@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -21,7 +20,6 @@ import (
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	tunnelpkg "github.com/leapmux/leapmux/tunnel"
-	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/worker/busywork"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -304,13 +302,9 @@ func TestConnectDistributedWithStoredSessionCarriesTheCookieOnTheFirstProxiedReq
 	base := mustParse(t, hub.URL)
 	dir := sessionsDir()
 	require.NotEmpty(t, dir)
-	require.NoError(t, os.MkdirAll(dir, 0o700))
-	data, err := json.Marshal(sessionFile{
-		HubURL:  base.String(),
-		Cookies: []persistedCookie{{Name: testSessionCookieName, Value: "abc123", Path: "/"}},
-	})
-	require.NoError(t, err)
-	require.NoError(t, atomicfile.WriteFile(filepath.Join(dir, sessionFileName(base)), data, 0o600))
+	jar := openPersistentJar(base, dir)
+	jar.SetCookies(base, []*http.Cookie{cookieFor(testSessionCookieName, "abc123")})
+	require.FileExists(t, filepath.Join(dir, sessionFileName(base)))
 
 	app := NewApp("")
 	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })

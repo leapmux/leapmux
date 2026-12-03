@@ -2,6 +2,7 @@ package storetest
 
 import (
 	"testing"
+	"time"
 
 	"github.com/leapmux/leapmux/internal/util/userid"
 
@@ -65,10 +66,31 @@ func (s *Suite) testOAuthProviders(t *testing.T) {
 		gotFP, err := st.OAuthProviders().GetByID(ctx, formPostID)
 		require.NoError(t, err)
 		assert.Equal(t, leapmuxv1.OAuthResponseMode_O_AUTH_RESPONSE_MODE_FORM_POST, gotFP.ResponseMode)
-		all, err := st.OAuthProviders().ListAll(ctx)
-		require.NoError(t, err)
-		require.Len(t, all, 2)
-		assert.Equal(t, leapmuxv1.OAuthResponseMode_O_AUTH_RESPONSE_MODE_FORM_POST, all[1].ResponseMode)
+
+		for _, tc := range []struct {
+			name           string
+			formPostOffset time.Duration
+		}{
+			{name: "form-post provider is older", formPostOffset: -time.Minute},
+			{name: "providers share a creation timestamp"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				createdAt := prov.CreatedAt.Add(tc.formPostOffset)
+				require.NoError(t, st.TestHelper().SetCreatedAt(ctx, store.EntityOAuthProviders, formPostID, createdAt))
+
+				all, err := st.OAuthProviders().ListAll(ctx)
+				require.NoError(t, err)
+				require.Len(t, all, 2)
+				modesByID := make(map[string]leapmuxv1.OAuthResponseMode, len(all))
+				for _, listed := range all {
+					modesByID[listed.ID] = listed.ResponseMode
+				}
+				assert.Equal(t, map[string]leapmuxv1.OAuthResponseMode{
+					provID:     leapmuxv1.OAuthResponseMode_O_AUTH_RESPONSE_MODE_QUERY,
+					formPostID: leapmuxv1.OAuthResponseMode_O_AUTH_RESPONSE_MODE_FORM_POST,
+				}, modesByID)
+			})
+		}
 	})
 
 	t.Run("get by id not found", func(t *testing.T) {
@@ -84,7 +106,7 @@ func (s *Suite) testOAuthProviders(t *testing.T) {
 
 		enabled, err := st.OAuthProviders().ListEnabled(ctx)
 		require.NoError(t, err)
-		assert.Len(t, enabled, 1)
+		require.Len(t, enabled, 1)
 		assert.Equal(t, "enabled-prov", enabled[0].Name)
 	})
 

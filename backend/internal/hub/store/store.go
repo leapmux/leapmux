@@ -1071,6 +1071,7 @@ const (
 	EntityWorkers                TestEntity = "workers"
 	EntityWorkerRegistrationKeys TestEntity = "worker_registration_keys"
 	EntityWorkspaces             TestEntity = "workspaces"
+	EntityOAuthProviders         TestEntity = "oauth_providers"
 	EntityAPITokens              TestEntity = "api_tokens"
 	EntityDelegationTokens       TestEntity = "delegation_tokens"
 )
@@ -1083,6 +1084,7 @@ var validEntities = map[TestEntity]bool{
 	EntityWorkers:                true,
 	EntityWorkerRegistrationKeys: true,
 	EntityWorkspaces:             true,
+	EntityOAuthProviders:         true,
 	EntityAPITokens:              true,
 	EntityDelegationTokens:       true,
 }
