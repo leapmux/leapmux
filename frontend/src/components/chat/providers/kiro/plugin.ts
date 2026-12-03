@@ -6,7 +6,6 @@ import { kiroAgentTurnEnd } from './classification'
 import { kiroOutputFilePaths } from './extractors/outputFilePaths'
 import { kiroToolCallAdapter } from './extractors/toolCall'
 import { kiroNativeNotifications } from './notification'
-import { kiroPermissionPresets } from './permissionPresets'
 
 registerACPProvider({
   outputFilePaths: kiroOutputFilePaths,
@@ -15,9 +14,6 @@ registerACPProvider({
   toolCallAdapter: kiroToolCallAdapter,
   defaultPermissionMode: KIRO_MODE.Default,
   planValue: KIRO_MODE.Plan,
-  // Kiro's policy preset is a LeapMux option, because Kiro never reports it back.
-  // Kiro has no preset between its own rules and every call, so Smart has no match.
-  permissionPresets: kiroPermissionPresets,
   // Match the worker's ValidateAttachment policy:
   // - Text.
   // - Images.

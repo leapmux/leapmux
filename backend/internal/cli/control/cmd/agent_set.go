@@ -2,14 +2,46 @@ package cmd
 
 import (
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
+
+	"github.com/spf13/pflag"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
+	"github.com/leapmux/leapmux/internal/util/optionids"
 )
+
+// permissionsFlag selects a standard permission preset on `agent open`,
+// `agent fork`, and `agent set`.
+const permissionsFlag = "permissions"
+
+// addPermissionsFlag registers --permissions.
+func addPermissionsFlag(fs *pflag.FlagSet) {
+	fs.String(permissionsFlag, "", "a standard permission preset, which the Worker turns into the settings of the agent's provider")
+	cli.SetEnum(fs, permissionsFlag, optionids.PermissionPresetNames()...)
+}
+
+// permissionPresetFlag reads --permissions. Without the flag it returns
+// UNSPECIFIED, which selects no preset.
+func permissionPresetFlag(inv *cli.Invocation) (leapmuxv1.PermissionPresetKind, error) {
+	if !inv.Changed(permissionsFlag) {
+		return leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED, nil
+	}
+	raw := strings.TrimSpace(stringFlag(inv, permissionsFlag))
+	if raw == "" {
+		return leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED, cli.Usagef("--%s is empty", permissionsFlag)
+	}
+	kind, ok := optionids.ParsePermissionPreset(raw)
+	if !ok {
+		return leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED,
+			cli.Usagef("--%s is %q; use %s", permissionsFlag, raw, strings.Join(optionids.PermissionPresetNames(), " or "))
+	}
+	return kind, nil
+}
 
 // agentSetResult is the result of `agent set`.
 type agentSetResult struct {
@@ -25,7 +57,7 @@ type agentSetResult struct {
 }
 
 // runAgentSet updates --model / --effort / --permission-mode /
-// --option key=value (repeatable).
+// --option key=value (repeatable) / --permissions.
 func runAgentSet(inv *cli.Invocation) (any, error) {
 	for _, name := range []string{"model", "effort", "permission-mode"} {
 		if inv.Changed(name) && strings.TrimSpace(stringFlag(inv, name)) == "" {
@@ -42,9 +74,13 @@ func runAgentSet(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, cli.Wrap(cli.CodeUsage, err, "")
 	}
-	if len(opts) == 0 {
+	preset, err := permissionPresetFlag(inv)
+	if err != nil {
+		return nil, err
+	}
+	if len(opts) == 0 && preset == leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
 		return nil, cli.Usagef("nothing to set").
-			WithHint("pass --model, --effort, --permission-mode or --option")
+			WithHint("pass --model, --effort, --permission-mode, --option or --permissions")
 	}
 	s, err := openSession(inv)
 	if err != nil {
@@ -58,7 +94,7 @@ func runAgentSet(inv *cli.Invocation) (any, error) {
 	if err := maybePreflightWorker(s.ctx, s.c, got.WorkerID); err != nil {
 		return nil, err
 	}
-	settings := &leapmuxv1.AgentSettings{Options: opts}
+	settings := &leapmuxv1.AgentSettings{Options: opts, PermissionPreset: preset}
 	resp := &leapmuxv1.UpdateAgentSettingsResponse{}
 	if err := callInnerRPC(s.ctx, s.c, got.WorkerID, leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure, &leapmuxv1.UpdateAgentSettingsRequest{
 		AgentId:  got.ID,
@@ -66,7 +102,18 @@ func runAgentSet(inv *cli.Invocation) (any, error) {
 	}, resp); err != nil {
 		return nil, err
 	}
-	applied, notApplied, unresolved := appliedFromSettlements(settings.GetOptions(), resp.GetOptionSettlements())
+	requested := maps.Clone(opts)
+	if preset != leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
+		// The Worker states the options of the preset, so the CLI cannot list
+		// them itself. It reports each axis that the Worker settled: the axes of
+		// the preset, and any axis that changed because of them.
+		for id := range resp.GetOptionSettlements() {
+			if _, set := requested[id]; !set {
+				requested[id] = ""
+			}
+		}
+	}
+	applied, notApplied, unresolved := appliedFromSettlements(requested, resp.GetOptionSettlements())
 	return agentSetResult{ID: got.ID, Applied: applied, NotApplied: notApplied, Unresolved: unresolved}, nil
 }
 

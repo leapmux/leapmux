@@ -72,6 +72,12 @@ func Registration() agent.Registration {
 		AdditionalOptionIDs: []string{agent.OptionIDEffort},
 		// A new session, and a session that stored no mode, run Default: Droid's
 		// own read-only autonomy, which asks before a tool that changes something.
+		// Droid's autonomy modes are the permission-mode axis. Auto (High) answers
+		// every call at once, which is what Bypass means.
+		PermissionPresets: agent.PermissionPresets{
+			agent.PermissionPresetSmart:  {agent.OptionIDPermissionMode: contracts.DroidModeAutoMedium},
+			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: contracts.DroidModeAutoHigh},
+		},
 		PermissionDefaults: agent.PermissionDefaults{
 			NewSession: map[string]string{agent.OptionIDPermissionMode: contracts.DroidModeDefault},
 			Fallback:   contracts.DroidModeDefault,

@@ -1,9 +1,8 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { JUNIE_BRAVE } from '../../../src/components/chat/providers/junie/permissionPresets'
 import { OPTION_ID_PERMISSION_MODE } from '../../../src/components/chat/settingsGroups'
-import { JUNIE_CONFIG, JUNIE_MODE } from '../../../src/generated/contracts/junie-protocol'
+import { JUNIE_BRAVE_MODE, JUNIE_CONFIG, JUNIE_MODE } from '../../../src/generated/contracts/junie-protocol'
 import { exerciseSmartPermissions } from '../helpers/nativeBypassPermissions'
 import { exerciseNativePermissionDecision } from '../helpers/nativePermission'
 import { assertPrivateNativePath } from '../helpers/nativePrivatePath'
@@ -21,14 +20,14 @@ junieTest('switches the Brave mode axis between the Smart shortcut and the other
   const agent = await currentNativeAgent(native)
   expect(nativeOptionGroup(agent, JUNIE_CONFIG.BraveMode)?.mutable).toBe(true)
   expect(nativeOptionGroup(agent, JUNIE_CONFIG.BraveMode)?.options.map(option => option.id))
-    .toEqual(expect.arrayContaining([JUNIE_BRAVE.Auto, JUNIE_BRAVE.On, JUNIE_BRAVE.Off]))
+    .toEqual(expect.arrayContaining([JUNIE_BRAVE_MODE.Auto, JUNIE_BRAVE_MODE.On, JUNIE_BRAVE_MODE.Off]))
   // A shortcut that is already on disables itself, so each state follows the value the session starts in.
   const initial = nativeOptionValue(agent, JUNIE_CONFIG.BraveMode)
   await expectPermissionShortcuts(page, {
-    smart: initial === JUNIE_BRAVE.Auto
+    smart: initial === JUNIE_BRAVE_MODE.Auto
       ? 'disabled'
       : 'offered',
-    bypass: initial === JUNIE_BRAVE.On
+    bypass: initial === JUNIE_BRAVE_MODE.On
       ? 'disabled'
       : 'offered',
   })
@@ -36,23 +35,23 @@ junieTest('switches the Brave mode axis between the Smart shortcut and the other
   await chooseSettingsOption(page, `${OPTION_ID_PERMISSION_MODE}-${JUNIE_MODE.Plan}`)
   await waitForSettingsIdle(page)
   await expectNativeOptionValue(native, OPTION_ID_PERMISSION_MODE, JUNIE_MODE.Plan)
-  await chooseSettingsOption(page, `${JUNIE_CONFIG.BraveMode}-${JUNIE_BRAVE.Off}`)
+  await chooseSettingsOption(page, `${JUNIE_CONFIG.BraveMode}-${JUNIE_BRAVE_MODE.Off}`)
   await waitForSettingsIdle(page)
-  await expectNativeOptionValue(native, JUNIE_CONFIG.BraveMode, JUNIE_BRAVE.Off)
+  await expectNativeOptionValue(native, JUNIE_CONFIG.BraveMode, JUNIE_BRAVE_MODE.Off)
 
   await applyPermissionPreset(page, 'bypass')
-  await expectNativeOptionValue(native, JUNIE_CONFIG.BraveMode, JUNIE_BRAVE.On)
+  await expectNativeOptionValue(native, JUNIE_CONFIG.BraveMode, JUNIE_BRAVE_MODE.On)
   await expectNativeOptionValue(native, OPTION_ID_PERMISSION_MODE, JUNIE_MODE.Plan)
   await expectPermissionShortcuts(page, { smart: 'offered', bypass: 'disabled' })
 
   await applyPermissionPreset(page, 'smart')
-  await expectNativeOptionValue(native, JUNIE_CONFIG.BraveMode, JUNIE_BRAVE.Auto)
+  await expectNativeOptionValue(native, JUNIE_CONFIG.BraveMode, JUNIE_BRAVE_MODE.Auto)
   await expectPermissionShortcuts(page, { smart: 'disabled', bypass: 'offered' })
   await expectNativeOptionValue(native, OPTION_ID_PERMISSION_MODE, JUNIE_MODE.Plan)
   await page.reload()
   await waitForNativeSettingsHydrated(page)
   await expectNativeOptionValue(native, OPTION_ID_PERMISSION_MODE, JUNIE_MODE.Plan)
-  await expectNativeOptionValue(native, JUNIE_CONFIG.BraveMode, JUNIE_BRAVE.Auto)
+  await expectNativeOptionValue(native, JUNIE_CONFIG.BraveMode, JUNIE_BRAVE_MODE.Auto)
 })
 
 // Brave Auto approves a plain removal inside the workspace without an Agent Client Protocol permission request.
@@ -65,9 +64,9 @@ junieTest('runs by itself a native removal that Brave Off asks about, before and
   const ask = join(agent.workingDir, 'native-smart-ask')
   mkdirSync(ask, { recursive: true })
   writeFileSync(join(ask, 'keep.txt'), 'Remove only through the denied native Smart command.\n')
-  await chooseSettingsOption(page, `${JUNIE_CONFIG.BraveMode}-${JUNIE_BRAVE.Off}`)
+  await chooseSettingsOption(page, `${JUNIE_CONFIG.BraveMode}-${JUNIE_BRAVE_MODE.Off}`)
   await waitForSettingsIdle(page)
-  await expectNativeOptionValue(native, JUNIE_CONFIG.BraveMode, JUNIE_BRAVE.Off)
+  await expectNativeOptionValue(native, JUNIE_CONFIG.BraveMode, JUNIE_BRAVE_MODE.Off)
   await exerciseNativePermissionDecision(native, {
     toolCall: bashToolCall(native.provider, 'native-smart-ask', `rm -rf ${quotePosixShellArgument(ask)}`),
     decision: 'deny',
@@ -78,7 +77,7 @@ junieTest('runs by itself a native removal that Brave Off asks about, before and
     },
   })
   await exerciseSmartPermissions(native, {
-    settingsProof: () => expectNativeOptionValue(native, JUNIE_CONFIG.BraveMode, JUNIE_BRAVE.Auto),
+    settingsProof: () => expectNativeOptionValue(native, JUNIE_CONFIG.BraveMode, JUNIE_BRAVE_MODE.Auto),
     commandProof: target => ({
       command: `rm -rf ${quotePosixShellArgument(target)}`,
       resultProof: (outcome) => {

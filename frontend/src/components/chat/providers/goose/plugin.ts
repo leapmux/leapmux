@@ -4,7 +4,6 @@ import { registerACPProvider } from '../acp/registerACPProvider'
 import { classifyGooseToolCallUpdate } from './classification'
 import { gooseOutputFilePaths } from './extractors/outputFilePaths'
 import { gooseToolCallAdapter } from './extractors/toolCall'
-import { goosePermissionPresets } from './permissionPresets'
 
 registerACPProvider({
   toolCallAdapter: gooseToolCallAdapter,
@@ -12,7 +11,6 @@ registerACPProvider({
   provider: AgentProvider.GOOSE,
   effortGroupKey: GOOSE_CONFIG.ThinkingEffort,
   defaultPermissionMode: GOOSE_DEFAULT_MODE,
-  permissionPresets: goosePermissionPresets,
   classifyToolCallUpdate: classifyGooseToolCallUpdate,
   attachments: {
     text: true,

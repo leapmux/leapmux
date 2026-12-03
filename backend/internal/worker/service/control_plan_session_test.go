@@ -89,13 +89,13 @@ func TestSmartPlanApprovalSelectsTheSmartPreset(t *testing.T) {
 	row := createPlanSessionTestAgent(t, svc, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, "CodexPlanModePrompt")
 	require.NoError(t, svc.processControlAnswer(row, workerAnswer{
 		claimToken: "claim", content: []byte(`{"response":{"request_id":"plan","response":{"behavior":"allow"}}}`),
-		planApproval: &leapmuxv1.PlanApprovalSettings{PermissionMode: contracts.CodexPermissionModeApproveForMe},
+		planApproval: &leapmuxv1.PlanApprovalSettings{PermissionMode: codex.ModeApproveForMe},
 	}))
 	current, err := svc.Queries.GetAgentByID(t.Context(), "agent-1")
 	require.NoError(t, err)
 	options := parseOptions(current.Options)
-	require.Equal(t, contracts.CodexPermissionModeApproveForMe, options[agent.OptionIDPermissionMode])
-	require.Equal(t, contracts.CodexPermissionProfileWorkspace, options[contracts.CodexOptionPermissionProfile])
+	require.Equal(t, codex.ModeApproveForMe, options[agent.OptionIDPermissionMode])
+	require.Equal(t, codex.ProfileWorkspace, options[contracts.CodexOptionPermissionProfile])
 	require.Equal(t, codex.CollaborationDefault, options[contracts.CodexOptionCollaborationMode])
 }
 

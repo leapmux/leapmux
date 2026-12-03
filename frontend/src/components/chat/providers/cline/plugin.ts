@@ -6,7 +6,6 @@ import { clineCompactionBoundary, clineCompactionStart, clineNotificationEntry }
 import { clineResultDivider } from './extractors/resultDivider'
 import { clineExtractRow } from './extractors/row'
 import { clineConfiguration } from './pluginConfiguration'
-import { clineControls } from './pluginControls'
 import { clineNeedsRequest, clineSpanRole } from './spanRole'
 
 const clinePlugin: ProviderPlugin = {
@@ -19,7 +18,6 @@ const clinePlugin: ProviderPlugin = {
     notificationEntry: clineNotificationEntry,
     compactionStart: clineCompactionStart,
   },
-  controls: clineControls,
   session: {
     compactionBoundaryFromMessage: clineCompactionBoundary,
   },

@@ -6,8 +6,7 @@ import type { FileSortOrder } from '../../../src/lib/fileSort'
 import process from 'node:process'
 import { fromJson } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
-import { permissionPresetsFor } from '../../../src/components/chat/providers/permissionPresets'
-import { permissionPresetAvailable } from '../../../src/components/chat/providerSettings'
+import { permissionPresetAvailable, permissionPresetsFromProto } from '../../../src/components/chat/providerSettings'
 import { hasOptions } from '../../../src/components/chat/settingsGroups'
 import { AgentStatus } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '../../../src/generated/proto/leapmux/v1/common_pb'
@@ -1595,10 +1594,14 @@ async function validateNativeSettingsOption(page: Page, testId: string): Promise
     throw new Error(`The native option group ${groupId} is read-only.`)
 }
 
-/** Apply an available preset, or verify its active values, through the actual Worker. */
+/**
+ * Apply an available preset, or verify its active values, through the actual Worker.
+ * The Worker publishes the presets of the agent's provider with the agent, so the
+ * spec reads the same table that the browser offers.
+ */
 export async function applyPermissionPreset(page: Page, kind: 'smart' | 'bypass') {
   const snapshot = await nativeSettingsAgent(page)
-  const preset = permissionPresetsFor(snapshot.agent.agentProvider)?.[kind]
+  const preset = permissionPresetsFromProto(snapshot.agent.permissionPresets)[kind]
   if (!permissionPresetAvailable(preset, snapshot.agent.optionGroups))
     throw new Error(`The actual native catalog offers no mutable ${kind} permission preset.`)
   const entries = Object.entries(preset.sets)

@@ -7,7 +7,6 @@ import { deepseekHarnessOutputFilePaths } from './extractors/outputFilePaths'
 import { deepseekHarnessResultDivider } from './extractors/resultDivider'
 import { deepseekHarnessExtractRow } from './extractors/row'
 import { deepseekHarnessConfiguration } from './pluginConfiguration'
-import { deepseekHarnessControls } from './pluginControls'
 import { resolveDeepseekHarnessMessage } from './resolveMessage'
 import { deepseekHarnessContextUsage } from './sessionMetadata'
 import { deepseekHarnessNeedsRequest, deepseekHarnessSpanRole } from './spanRole'
@@ -24,7 +23,6 @@ const deepseekHarnessPlugin: ProviderPlugin = {
     notificationEntry: deepseekHarnessNotificationEntry,
     compactionStart: deepseekHarnessCompactionStart,
   },
-  controls: deepseekHarnessControls,
   configuration: deepseekHarnessConfiguration,
   session: {
     contextUsageFromMessage: deepseekHarnessContextUsage,

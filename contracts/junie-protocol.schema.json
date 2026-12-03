@@ -8,6 +8,7 @@
   "required": [
     "_readme",
     "configIds",
+    "braveModes",
     "modes",
     "defaultMode",
     "supplement",
@@ -67,6 +68,9 @@
   },
   "properties": {
     "configIds": {
+      "$ref": "#/$defs/table"
+    },
+    "braveModes": {
       "$ref": "#/$defs/table"
     },
     "_readme": {

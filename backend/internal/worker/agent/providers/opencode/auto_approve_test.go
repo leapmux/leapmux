@@ -191,6 +191,27 @@ func TestWithAutoApproveClaimsUnderTheSettingsLock(t *testing.T) {
 	assert.Equal(t, 1, claims)
 }
 
+// The family's standing approval reads its own Auto-approve field, not the
+// Bypass preset. This pins the two together: the preset sets exactly the
+// option that the field follows, and the value that turns the field on.
+func TestBypassPresetTurnsOnTheStandingApproval(t *testing.T) {
+	t.Parallel()
+	bypass := FamilyRegistration(FamilyRegistrationSpec{}).PermissionPresets[agent.PermissionPresetBypass]
+	require.Equal(t, map[string]string{contracts.OpenCodeOptionAutoApprove: "true"}, bypass)
+
+	a, _, _ := newAutoApproveAgent(t, false)
+	claims := 0
+	a.withAutoApprove(func() { claims++ })
+	require.Zero(t, claims)
+	for id, value := range bypass {
+		handled, err := a.applyLocalOption(id, value)
+		require.True(t, handled)
+		require.NoError(t, err)
+	}
+	a.withAutoApprove(func() { claims++ })
+	assert.Equal(t, 1, claims, "the options of the Bypass preset turn on the standing approval")
+}
+
 func TestPermissionOffersAlways(t *testing.T) {
 	t.Parallel()
 	for raw, offers := range map[string]bool{

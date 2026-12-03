@@ -7,7 +7,6 @@ import { zcodeOutputFilePaths } from './extractors/outputFilePaths'
 import { zcodeResultDivider } from './extractors/resultDivider'
 import { zcodeExtractRow } from './extractors/row'
 import { zcodeConfiguration } from './pluginConfiguration'
-import { zcodeControls } from './pluginControls'
 import { resolveZCodeMessage } from './resolveMessage'
 import { zcodeContextUsageFromMessage } from './sessionMetadata'
 import { zcodeNeedsRequest, zcodeSpanRole } from './spanRole'
@@ -24,7 +23,6 @@ const zcodePlugin: ProviderPlugin = {
     notificationEntry: zcodeNotificationEntry,
     extractDivider: zcodeResultDivider,
   },
-  controls: zcodeControls,
   session: {
     contextUsageFromMessage: zcodeContextUsageFromMessage,
     compactionBoundaryFromMessage: zcodeCompactionBoundary,

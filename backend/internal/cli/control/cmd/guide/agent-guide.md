@@ -138,6 +138,9 @@ leapmux agent requests children
 leapmux agent approve "$A"
 leapmux agent deny "$A" --message "Run unit tests only"
 leapmux agent answer "$A" --option 2
+# Select the provider's own Smart preset, whatever the provider calls it
+# (bypass runs every call without approval; pass it only when asked):
+leapmux agent set "$A" --permissions smart
 ```
 
 Inspect messages, transcripts, goals, usage, and manage the input queue:
@@ -154,6 +157,8 @@ leapmux agent queue list "$A"
 leapmux agent queue steer "$A"
 leapmux agent queue preempt "$A"
 leapmux agent queue retry "$A"
+# A plain send waits until the agent's current turn ends. --steer delivers the
+# message into that turn, and --preempt interrupts the turn:
 leapmux agent send "$A" "Use the new helper" --steer
 leapmux agent send "$A" "Stop and pivot" --preempt
 # Fork with cloned provider session history and transcript (pass --fresh for an empty session):

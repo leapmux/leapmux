@@ -32,7 +32,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 
 func (a *Agent) hooks() acp.Hooks {
 	return acp.Hooks{
-		WithBypassPermission:   func(claim func()) { a.WithOptionValue(agent.OptionIDPermissionMode, contracts.GooseModeAuto, claim) },
+		WithBypassPermission:   a.BypassPresetHook(Registration().PermissionPresets),
 		PermissionAllowsBypass: func(*providerkit.ParsedLine) bool { return true },
 		ModeChannel:            acp.ModeChannelPermissionMode,
 		// Smart Approve is Goose's safe new-session mode, so it leads every rebuilt

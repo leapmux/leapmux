@@ -3820,7 +3820,7 @@ func TestCodexThreadSettingsReadsCapturedCollaborationObject(t *testing.T) {
 	sink := &agenttest.Sink{}
 	a := newCodexAgentWithSink(agentapi.NewProviderServices(sink))
 	a.model, a.effort, a.collaborationMode = "old", "low", "default"
-	a.permissionMode, a.permissionProfile = contracts.CodexPermissionModeApproveForMe, contracts.CodexPermissionProfileWorkspace
+	a.permissionMode, a.permissionProfile = ModeApproveForMe, ProfileWorkspace
 	handleCodexOutput(a, providerkit.ParseLine([]byte(`{"method":"thread/settings/updated","params":{"threadId":"main-thread","threadSettings":{"disabledPluginIds":[],"cwd":"/Users/trustin/Workspaces/leapmux/.tmp/codex159-raw-exec-probe/workspace","approvalPolicy":"never","approvalsReviewer":"user","sandboxPolicy":{"type":"dangerFullAccess"},"activePermissionProfile":{"id":":danger-full-access","extends":null},"model":"gpt-5.6-luna","modelProvider":"private-probe","serviceTier":null,"effort":"medium","summary":null,"collaborationMode":{"mode":"plan","settings":{"model":"gpt-5.6-luna","reasoning_effort":"medium","developer_instructions":null}},"multiAgentMode":"explicitRequestOnly","personality":null}},"emittedAtMs":1790872800652}`)))
 	require.Equal(t, 1, sink.SettingsRefreshCount())
 	refresh := sink.LastSettingsRefresh()
@@ -3831,8 +3831,8 @@ func TestCodexThreadSettingsReadsCapturedCollaborationObject(t *testing.T) {
 	// The echo of a turn/start that carried an older snapshot can race a settings
 	// change, so the frame never moves the permission axes. LeapMux sends them on
 	// every request.
-	assert.Equal(t, contracts.CodexPermissionModeApproveForMe, a.permissionMode)
-	assert.Equal(t, contracts.CodexPermissionProfileWorkspace, a.permissionProfile)
+	assert.Equal(t, ModeApproveForMe, a.permissionMode)
+	assert.Equal(t, ProfileWorkspace, a.permissionProfile)
 }
 
 func TestCodexThreadSettingsIgnoresForeignThread(t *testing.T) {

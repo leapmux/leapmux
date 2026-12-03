@@ -6,7 +6,6 @@ import { museCompactionBoundary, museNotificationEntry } from './extractors/noti
 import { museOutputFilePaths } from './extractors/outputFilePaths'
 import { museResultDivider } from './extractors/resultDivider'
 import { museExtractRow } from './extractors/row'
-import { musePermissionPresets } from './permissionPresets'
 import { museConfiguration } from './pluginConfiguration'
 
 const musePlugin: ProviderPlugin = {
@@ -18,7 +17,6 @@ const musePlugin: ProviderPlugin = {
     outputFilePaths: museOutputFilePaths,
     notificationEntry: museNotificationEntry,
   },
-  controls: { permissionPresets: musePermissionPresets },
   session: { compactionBoundaryFromMessage: museCompactionBoundary },
   configuration: museConfiguration,
 }

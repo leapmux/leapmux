@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/coder/quartz"
 	"google.golang.org/protobuf/proto"
 
@@ -757,24 +758,9 @@ func awaitFirstLevel(ctx context.Context, events <-chan activityEvent, agentID s
 	}
 }
 
-// sendAndWait sends a message to the agent t and waits until the agent
-// settles after it, as `agent send --wait` does:
-//
-//  1. Watch the agent, and read its state once the Worker registered the
-//     watch, so no later change is lost.
-//  2. Refuse new input to an agent that waits for an answer. An explicit
-//     request ID can still match an input the Worker already recorded.
-//  3. Read the last seq, send the message, and evaluate it after each event
-//     of the agent.
-//
-// A run that repeats a request (--request-id) can find that the Worker
-// already holds the message. When the message left the queue before this
-// run, the Worker returns the sequence of the accepted row. The wait reads
-// the replies after that row. If someone removed the message from the queue,
-// the Worker queues
-// nothing for the repeat, and the transcript holds no row of the message. The
-// run then fails as the first run fails when someone removes the message
-// while it waits: with not_found, and exit status 6.
+// sendDeliveryMode is the delivery that `agent send` asks for after the
+// Worker queued the message: none, a steer into the running turn (--steer),
+// or a preemption of that turn (--preempt).
 type sendDeliveryMode int
 
 const (
@@ -783,17 +769,68 @@ const (
 	sendDeliveryPreempt
 )
 
-func applySendDeliveryModeOnChannel(ctx context.Context, ch *persistentWorkerChannel, agentID, inputID string, mode sendDeliveryMode) error {
+// deliverQueuedInput applies mode to the input inputID, which the Worker that
+// call reaches queued for the agent agentID: it asks that Worker to steer the
+// input into the running turn, or to preempt that turn for the input.
+//
+// The Worker starts to deliver its queue in the background when it queues the
+// input. The steer or the preemption can therefore arrive when no turn runs,
+// or after that delivery took the input for a turn of its own. The Worker then
+// refuses it with failed_precondition, although nothing holds the input back
+// and the agent reads the input at once. Only the queue tells such a refusal
+// from one that a running turn causes, so this reads the queue after each
+// refusal. It returns the refusal when the input waits behind a running turn,
+// and when it cannot read the queue. It returns any other failure unchanged.
+func deliverQueuedInput(call workerCaller, agentID, inputID string, mode sendDeliveryMode) error {
+	var err error
 	switch mode {
+	case sendDeliveryNormal:
+		return nil
 	case sendDeliverySteer:
-		return ch.CallOnce(ctx, leapmuxv1connect.WorkerAgentInputServiceSteerQueuedAgentInputProcedure,
+		err = call(leapmuxv1connect.WorkerAgentInputServiceSteerQueuedAgentInputProcedure,
 			&leapmuxv1.SteerQueuedAgentInputRequest{AgentId: agentID, InputId: inputID}, nil)
 	case sendDeliveryPreempt:
-		return ch.CallOnce(ctx, leapmuxv1connect.WorkerAgentInputServicePreemptQueuedAgentInputProcedure,
+		err = call(leapmuxv1connect.WorkerAgentInputServicePreemptQueuedAgentInputProcedure,
 			&leapmuxv1.PreemptQueuedAgentInputRequest{AgentId: agentID, InputId: inputID}, nil)
-	default:
+	}
+	if err == nil || connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		return err
+	}
+	var queue leapmuxv1.ListAgentInputQueueResponse
+	if call(leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure,
+		&leapmuxv1.ListAgentInputQueueRequest{AgentId: agentID}, &queue) != nil {
+		// Without the queue, nothing tells whether a running turn holds the
+		// input back, so the refusal stands as the Worker stated it.
+		return err
+	}
+	if !waitsBehindRunningTurn(queue.GetSnapshot(), inputID) {
 		return nil
 	}
+	return &heldBackInputError{err: err, agentID: agentID}
+}
+
+// waitsBehindRunningTurn reports whether the input inputID waits in queue
+// while a turn runs. The agent reads such an input only when the turn ends.
+func waitsBehindRunningTurn(queue *leapmuxv1.AgentInputQueueSnapshot, inputID string) bool {
+	return queue.GetActiveTurn() && slices.ContainsFunc(queue.GetItems(), func(item *leapmuxv1.QueuedAgentInput) bool {
+		return item.GetId() == inputID && item.GetState() == leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED
+	})
+}
+
+// heldBackInputError is a steer or a preemption that the Worker refused while
+// a running turn holds the input back. Its hint states that the message stays
+// in the queue, so that the caller does not send the message a second time.
+type heldBackInputError struct {
+	err     error
+	agentID string
+}
+
+var _ cli.HintProvider = (*heldBackInputError)(nil)
+
+func (e *heldBackInputError) Error() string { return e.err.Error() }
+func (e *heldBackInputError) Unwrap() error { return e.err }
+func (e *heldBackInputError) CLIHints() []string {
+	return []string{fmt.Sprintf("the message stays in the queue of agent %s, and the agent reads it when its current turn ends", e.agentID)}
 }
 
 // replyWaitSession shares one activity feed and one persistent worker channel
@@ -897,7 +934,8 @@ func (ws *replyWaitSession) sendAndWaitOne(
 			WithExitCode(cli.ExitWaitEnded)
 	}
 	if delivery != sendDeliveryNormal && ack.GetAcceptedSeq() <= 0 {
-		if err := applySendDeliveryModeOnChannel(ws.ctx, ws.ch, t.ID, inputID, delivery); err != nil {
+		call := func(method string, in, out proto.Message) error { return ws.ch.CallOnce(ws.ctx, method, in, out) }
+		if err := deliverQueuedInput(call, t.ID, inputID, delivery); err != nil {
 			return agentReplyResult{}, 0, retryStageDuringWait, err
 		}
 	}
@@ -936,6 +974,24 @@ type sendAndWaitRequest struct {
 	schema    *outputSchemaSpec
 }
 
+// sendAndWait sends a message to the agent t and waits until the agent
+// settles after it, as `agent send --wait` does:
+//
+//  1. Watch the agent, and read its state once the Worker registered the
+//     watch, so no later change is lost.
+//  2. Refuse new input to an agent that waits for an answer. An explicit
+//     request ID can still match an input the Worker already recorded.
+//  3. Read the last seq, send the message, and evaluate it after each event
+//     of the agent.
+//
+// A run that repeats a request (--request-id) can find that the Worker
+// already holds the message. When the message left the queue before this
+// run, the Worker returns the sequence of the accepted row. The wait reads
+// the replies after that row. If someone removed the message from the queue,
+// the Worker queues
+// nothing for the repeat, and the transcript holds no row of the message. The
+// run then fails as the first run fails when someone removes the message
+// while it waits: with not_found, and exit status 6.
 func sendAndWait(s *session, req sendAndWaitRequest) (agentReplyResult, replyWaitOutcome, retryStage, error) {
 	if req.schema != nil {
 		return sendAndWaitWithSchema(s, req)

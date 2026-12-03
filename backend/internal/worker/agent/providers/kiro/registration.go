@@ -58,6 +58,12 @@ func Registration() agent.Registration {
 		// that this build does not know falls back to the same value at the
 		// start.
 		ProviderOptionDefaults: map[string]string{contracts.KiroOptionPolicyPreset: kiroPolicyAsk},
+		// Kiro's policy preset is a LeapMux option, because Kiro never reports it
+		// back. Kiro has no preset between its own rules and every call, so it
+		// offers no Smart preset.
+		PermissionPresets: agent.PermissionPresets{
+			agent.PermissionPresetBypass: {contracts.KiroOptionPolicyPreset: contracts.KiroPolicyPresetAllowAll},
+		},
 		PermissionDefaults: agent.PermissionDefaults{
 			NewSession: map[string]string{agent.OptionIDPermissionMode: contracts.KiroModeDefault},
 			Fallback:   contracts.KiroModeDefault,

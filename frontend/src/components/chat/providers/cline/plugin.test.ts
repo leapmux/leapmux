@@ -8,12 +8,10 @@ import { clineCompactionBoundary, clineCompactionStart, clineNotificationEntry }
 import { clineResultDivider } from './extractors/resultDivider'
 import { clineExtractRow } from './extractors/row'
 import { clineConfiguration } from './pluginConfiguration'
-import { clineControls } from './pluginControls'
 import { clineNeedsRequest, clineSpanRole } from './spanRole'
 import './plugin'
 
 const plugin = providerFor(AgentProvider.CLINE)!
-const controls = plugin.controls!
 
 describe('cline plugin', () => {
   // A registration that is present but holds the readers of another provider passes a
@@ -36,7 +34,6 @@ describe('cline plugin', () => {
     expect(plugin.transcript.spanRole).toBe(clineSpanRole)
     expect(plugin.transcript.needsRequest).toBe(clineNeedsRequest)
     expect(plugin.session?.compactionBoundaryFromMessage).toBe(clineCompactionBoundary)
-    expect(plugin.controls).toBe(clineControls)
     expect(plugin.configuration).toBe(clineConfiguration)
   })
 
@@ -63,22 +60,6 @@ describe('cline plugin', () => {
 
   it('states no child input', () => {
     expect(plugin.configuration?.supportsSubagentSend).toBeUndefined()
-  })
-})
-
-describe('cline controls', () => {
-  // The Worker reads each request, builds each answer, and records the decision that
-  // words a saved answer, so the browser keeps only the presets.
-  it('registers only the presets', () => {
-    expect(Object.keys(controls)).toEqual(['permissionPresets'])
-  })
-
-  it('offers the Bypass preset as Auto-approve and no Smart preset', () => {
-    expect(controls.permissionPresets).toEqual({
-      bypass: {
-        sets: { permissionMode: CLINE_PERMISSION_MODE.AutoApprove },
-      },
-    })
   })
 })
 

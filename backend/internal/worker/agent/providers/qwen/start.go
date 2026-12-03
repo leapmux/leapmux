@@ -90,7 +90,7 @@ func (a *Agent) configure(clock quartz.Clock) acp.Hooks {
 	a.clock = clock
 	a.stateMu.Unlock()
 	return acp.Hooks{
-		WithBypassPermission:   func(claim func()) { a.WithOptionValue(agent.OptionIDPermissionMode, contracts.QwenModeYolo, claim) },
+		WithBypassPermission:   a.BypassPresetHook(Registration().PermissionPresets),
 		PermissionAllowsBypass: permissionAllowsBypass,
 		ModeChannel:            acp.ModeChannelPermissionMode,
 		EffortConfigID:         contracts.QwenConfigReasoningEffort,

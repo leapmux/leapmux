@@ -22,6 +22,30 @@ func (clock initialCommandDeadlineClock) NewTicker(_ time.Duration, tags ...stri
 	return clock.Mock.NewTicker(2*initialCommandWait, tags...)
 }
 
+// realShellStartWindow limits each start that runs a real shell on the real clock.
+// It must outlast initialCommandWait, the production limit of the handoff, so that
+// the production code, and not the test, decides whether a slow start failed. A
+// loaded machine can take most of that limit to start a login shell.
+const realShellStartWindow = 30 * time.Second
+
+// realShellContext returns the context of a start that runs a real shell on the
+// real clock. testutil.DeadlineContext is a deadlock guard for mock-clock waits,
+// and its window is shorter than initialCommandWait, so a loaded machine ended
+// such a start before the production code decided.
+func realShellContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), realShellStartWindow)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+// A longer production wait than this window would let the test end a start that
+// the production code still waits for.
+func TestRealShellStartWindowOutlastsTheHandoffWait(t *testing.T) {
+	t.Parallel()
+	assert.Greater(t, realShellStartWindow, initialCommandWait)
+}
+
 func TestInitialCommandAcceptsAcknowledgementPublishedBeforeDeadline(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.DeadlineContext(t)

@@ -5,7 +5,6 @@ import { registerProvider } from '../registry'
 import { classifyAmpMessage } from './classification'
 import { ampResultDivider } from './extractors/resultDivider'
 import { ampExtractRow } from './extractors/row'
-import { ampControls } from './pluginControls'
 import { ampNeedsRequest, ampSpanRole } from './spanRole'
 
 const ampPlugin: ProviderPlugin = {
@@ -16,7 +15,6 @@ const ampPlugin: ProviderPlugin = {
     extractRow: ampExtractRow,
     extractDivider: ampResultDivider,
   },
-  controls: ampControls,
   configuration: {
     // The same policy as the worker's ValidateAttachment: Amp's stdin line carries text
     // and image blocks, and it has no block for a PDF or another binary file.

@@ -6,16 +6,7 @@ import { ControlDecisionSchema, ElicitationAction } from '~/generated/proto/leap
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { extractChatRow, extractedRow } from '../../rowExtraction'
 import { resolveMessageForRendering } from '../registry'
-import { zcodeControls } from './pluginControls'
 import './plugin'
-
-describe('zcodeControls', () => {
-  // The Worker reads each request, builds each answer, and records the decision that
-  // words a saved answer, so the browser keeps only the presets.
-  it('registers only the presets', () => {
-    expect(Object.keys(zcodeControls)).toEqual(['permissionPresets'])
-  })
-})
 
 /*
  * ZCode forwards an MCP server's form as a user-input request. The Worker records the

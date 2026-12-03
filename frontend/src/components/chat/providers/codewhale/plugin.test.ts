@@ -9,9 +9,7 @@ import { codewhaleCompactionStart, codewhaleNotificationEntry } from './extracto
 import { codewhaleOutputFilePaths } from './extractors/outputFilePaths'
 import { codewhaleResultDivider } from './extractors/resultDivider'
 import { codewhaleExtractRow } from './extractors/row'
-import { codewhalePermissionPresets } from './permissionPresets'
 import { codewhaleConfiguration } from './pluginConfiguration'
-import { codewhaleControls } from './pluginControls'
 import { codewhaleNeedsRequest, codewhaleSpanRole } from './spanRole'
 import { CALL, childBlock, itemFinished, toolCompleted, toolStarted, turnCompleted } from './toolResults.fixtures'
 import '~/components/chat/providers'
@@ -43,11 +41,7 @@ describe('codewhale plugin', () => {
       extractDivider: codewhaleResultDivider,
       outputFilePaths: codewhaleOutputFilePaths,
     })
-    expect(plugin.controls).toBe(codewhaleControls)
     expect(plugin.configuration).toBe(codewhaleConfiguration)
-    expect(plugin.controls).toStrictEqual({
-      permissionPresets: codewhalePermissionPresets,
-    })
   })
 
   // A turn takes text and inline images, and has no file field.
@@ -75,17 +69,6 @@ describe('codewhale plugin', () => {
     expect(configuration.planMode?.currentMode({
       optionValues: { [CODEWHALE_OPTION.Mode]: CODEWHALE_MODE.Plan },
     })).toBe(CODEWHALE_MODE.Plan)
-  })
-
-  it('maps the two permission presets onto the runtime\'s postures', () => {
-    expect(plugin.controls?.permissionPresets).toStrictEqual({
-      smart: {
-        sets: { permissionMode: CODEWHALE_POSTURE.AutoReview },
-      },
-      bypass: {
-        sets: { permissionMode: CODEWHALE_POSTURE.FullAccess },
-      },
-    })
   })
 })
 

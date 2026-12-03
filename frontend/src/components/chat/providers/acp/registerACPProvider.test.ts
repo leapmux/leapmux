@@ -102,34 +102,18 @@ describe('registerACPProvider', () => {
     })).toThrow(/settingsConfig or defaultPermissionMode/)
   })
 
-  // The options a provider with its own shapes passes: its permission presets and its
-  // own turn end. Each must reach the plugin it registers, and the control capability
-  // holds the presets alone.
+  // The option a provider with its own shapes passes: its own turn end. It must reach
+  // the plugin it registers.
   it('carries the optional hooks into the plugin it registers', () => {
-    const permissionPresets = {
-      bypass: {
-        sets: { approvalMode: 'always-approve' },
-      },
-    }
     registerACPProvider({
       attachments: attachmentCapabilities,
       provider: AgentProvider.GROK_BUILD,
       defaultPermissionMode: 'default',
-      permissionPresets,
       agentTurnEnd: parent => parent.method === 'vendor/end'
         ? 'end_turn'
         : undefined,
     })
     const plugin = providerFor(AgentProvider.GROK_BUILD)!
-    expect(plugin.controls).toStrictEqual({ permissionPresets })
     expect(plugin.transcript.extractDivider({ method: 'vendor/end' }, 'ended')).toEqual({})
-  })
-
-  // A saved answer reads from the prompt and the decision that the Worker records, so
-  // a provider that passes no presets registers an empty control capability.
-  it('registers no control hook when a provider passes none', () => {
-    registerACPProvider({ attachments: attachmentCapabilities, provider: AgentProvider.REASONIX, defaultPermissionMode: 'normal' })
-    const plugin = providerFor(AgentProvider.REASONIX)!
-    expect(plugin.controls).toStrictEqual({})
   })
 })

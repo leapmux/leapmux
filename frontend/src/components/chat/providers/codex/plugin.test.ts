@@ -1,6 +1,5 @@
 import type { ParsedMessageContent } from '~/lib/messageParser'
 import { describe, expect, it } from 'vitest'
-import { CODEX_PERMISSION_PRESETS } from '~/generated/contracts/codex-permission-presets'
 import { CODEX_OPTION, CODEX_OPTION_DEFAULT } from '~/generated/contracts/codex-protocol'
 import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { renderDivider } from '~/test-support/messageRenderProbes'
@@ -212,27 +211,6 @@ describe('codex settings config', () => {
       optionValues: { [CODEX_OPTION.CollaborationMode]: 'plan' },
     })).toBe('plan')
     expect(plugin?.configuration?.planMode!.currentMode({})).toBe(CODEX_OPTION_DEFAULT.CollaborationMode)
-  })
-
-  it('declares the smart and bypass permission presets from the contract', () => {
-    expect(plugin?.controls?.permissionPresets).toEqual({
-      smart: CODEX_PERMISSION_PRESETS.smart,
-      bypass: CODEX_PERMISSION_PRESETS.bypass,
-    })
-  })
-
-  it('maps smart to approve for me in the workspace profile', () => {
-    expect(plugin?.controls?.permissionPresets?.smart?.sets).toEqual({
-      permissionMode: 'auto-review',
-      [CODEX_OPTION.PermissionProfile]: ':workspace',
-    })
-  })
-
-  it('maps bypass to never ask with full access', () => {
-    expect(plugin?.controls?.permissionPresets?.bypass?.sets).toEqual({
-      permissionMode: 'never',
-      [CODEX_OPTION.PermissionProfile]: ':danger-full-access',
-    })
   })
 })
 

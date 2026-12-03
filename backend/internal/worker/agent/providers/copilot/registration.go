@@ -80,6 +80,10 @@ func Registration() agent.Registration {
 		DefaultModels:       nil,
 		OptionGroups:        []*leapmuxv1.AvailableOptionGroup{copilotSessionModeGroup(""), copilotPermissionModeGroup(""), copilotFleetGroup("")},
 		AdditionalOptionIDs: []string{agent.OptionIDEffort},
+		PermissionPresets: agent.PermissionPresets{
+			agent.PermissionPresetSmart:  {agent.OptionIDPermissionMode: contracts.CopilotPermissionModeAssisted},
+			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: contracts.CopilotPermissionModeAllowAll},
+		},
 		PermissionDefaults: agent.PermissionDefaults{
 			// A new session asks for Assisted: it approves what a safety check finds
 			// safe and asks about everything else, which is the narrowest mode that

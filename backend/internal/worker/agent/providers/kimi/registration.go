@@ -23,6 +23,13 @@ func Registration() agent.Registration {
 		DefaultModels:       nil,
 		OptionGroups:        kimiStaticOptionGroups,
 		AdditionalOptionIDs: []string{agent.OptionIDEffort},
+		// Smart runs routine edits and commands, then asks before risky calls.
+		// Bypass runs every call and decides every request itself. Kimi calls these
+		// choices Ask When Needed and Never Ask.
+		PermissionPresets: agent.PermissionPresets{
+			agent.PermissionPresetSmart:  {agent.OptionIDPermissionMode: contracts.KimiModeYolo},
+			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: contracts.KimiModeAuto},
+		},
 		PermissionDefaults: agent.PermissionDefaults{
 			// A session with no stored mode runs Always Ask, which is Kimi's own
 			// default and the mode that asks before it runs a command.

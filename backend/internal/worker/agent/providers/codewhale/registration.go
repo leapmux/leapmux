@@ -41,6 +41,10 @@ func Registration() agent.Registration {
 		ProviderOptionDefaults: map[string]string{contracts.CodewhaleOptionMode: contracts.CodewhaleDefaultMode},
 		// Ask already asks before a restricted command or edit, so a new session needs
 		// no safe default of its own beyond the fallback.
+		PermissionPresets: agent.PermissionPresets{
+			agent.PermissionPresetSmart:  {agent.OptionIDPermissionMode: contracts.CodewhalePostureAutoReview},
+			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: contracts.CodewhalePostureFullAccess},
+		},
 		PermissionDefaults: agent.PermissionDefaults{
 			Fallback: contracts.CodewhalePostureAsk,
 		},

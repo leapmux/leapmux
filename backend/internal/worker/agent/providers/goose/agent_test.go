@@ -564,3 +564,22 @@ func TestGooseToolNotificationLeavesTheUnownedTypeAlone(t *testing.T) {
 	}), "a log line without data is claimed and dropped")
 	assert.Empty(t, sink.Messages())
 }
+
+// The standing approval holds while the session runs the mode of the Bypass
+// preset, and in no other mode, Smart Approve included.
+func TestBypassHookFollowsTheBypassPreset(t *testing.T) {
+	t.Parallel()
+	a, _ := newGooseAgentForRPC(t)
+	hook := a.hooks().WithBypassPermission
+	claims := 0
+	for mode, want := range map[string]int{
+		Registration().PermissionPresets[agent.PermissionPresetBypass][agent.OptionIDPermissionMode]: 1,
+		Registration().PermissionPresets[agent.PermissionPresetSmart][agent.OptionIDPermissionMode]:  0,
+		contracts.GooseModeApprove: 0,
+	} {
+		claims = 0
+		a.SetPermissionModeForTest(mode)
+		hook(func() { claims++ })
+		assert.Equalf(t, want, claims, "mode %q", mode)
+	}
+}

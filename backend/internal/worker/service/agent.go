@@ -827,8 +827,15 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			}
 
 			provider := dbAgent.AgentProvider
+			// A permission preset is the provider's settings change under a standard
+			// name, so it joins the requested options before anything reads them.
+			requested, err := svc.Agents.Registry().ApplyPermissionPreset(provider, r.GetSettings().GetPermissionPreset(), r.GetSettings().GetOptions())
+			if err != nil {
+				sendInvalidArgument(sender, err.Error())
+				return
+			}
 			oldOptions := loadOptions(svc.Agents.Registry(), dbAgent.Options, provider)
-			newOptions := svc.sanitizeIncomingOptions(&dbAgent, oldOptions, r.GetSettings().GetOptions())
+			newOptions := svc.sanitizeIncomingOptions(&dbAgent, oldOptions, requested)
 
 			// Persist the requested options first. A later correction contains only values
 			// that the provider confirms. Persist only the axes that this edit
@@ -877,7 +884,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			// confirmed settlements and keeps its optimistic value for unresolved axes.
 			sendProtoResponse(sender, &leapmuxv1.UpdateAgentSettingsResponse{
 				OptionSettlements: protoOptionSettlements(settingsResponseSettlements(
-					oldOptions, r.GetSettings().GetOptions(), newOptions, settledOptions, applyResult,
+					oldOptions, requested, newOptions, settledOptions, applyResult,
 				)),
 			})
 		})
@@ -1777,6 +1784,7 @@ func (svc *Service) agentToProto(a *db.Agent, live agentLiveness, gs *leapmuxv1.
 		GitStatus:         gs,
 		AgentProvider:     a.AgentProvider,
 		OptionGroups:      svc.optionGroupsForAgent(a),
+		PermissionPresets: svc.Agents.Registry().PermissionPresets(a.AgentProvider),
 		StartupError:      derived.startupError,
 		StartupMessage:    derived.startupMessage,
 		StartupPrompt:     derived.startupPrompt,

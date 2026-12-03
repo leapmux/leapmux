@@ -100,6 +100,14 @@ func Registration() agent.Registration {
 			codebuddySwarmGroup,
 		},
 		AdditionalOptionIDs: []string{agent.OptionIDEffort, OptionOutputStyle},
+		PermissionPresets: agent.PermissionPresets{
+			// Smart selects Auto, in which a classifier model approves or blocks each call that
+			// would prompt. CodeBuddy accepts Auto during a session although
+			// get_available_modes omits it.
+			agent.PermissionPresetSmart: {agent.OptionIDPermissionMode: contracts.CodebuddyModeAuto},
+			// CodeBuddy advertises bypassPermissions and can select it during a session.
+			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: contracts.CodebuddyModeBypassPermissions},
+		},
 		PermissionDefaults: agent.PermissionDefaults{
 			// A new session asks for Default: prompt for dangerous operations,
 			// which is the narrowest mode that still lets work proceed.

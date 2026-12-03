@@ -5,11 +5,10 @@ import { create } from '@bufbuild/protobuf'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { deferred } from '~/test-support/async'
 import { fakeLocator, fakeLocatorTree, recordingLocator } from '~/test-support/fakeLocator'
-import { ampControls } from '../../../src/components/chat/providers/amp/pluginControls'
-import { permissionPresetAvailable } from '../../../src/components/chat/providerSettings'
+import { permissionPresetAvailable, permissionPresetsFromProto } from '../../../src/components/chat/providerSettings'
 import { AMP_PERMISSION_MODE } from '../../../src/generated/contracts/amp-protocol'
 import { MIMO_OPTION, MIMO_PERMISSION_POLICY } from '../../../src/generated/contracts/mimo-protocol'
-import { AgentInfoSchema, AgentProvider, AgentStatus, AvailableOptionGroupSchema } from '../../../src/generated/proto/leapmux/v1/agent_pb'
+import { AgentInfoSchema, AgentProvider, AgentStatus, AvailableOptionGroupSchema, PermissionPresetKind, PermissionPresetSchema } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { solveCaptchaViaUI } from './captcha'
 import { cssAttributeValue } from './cssAttribute'
 import { startTestDeadline, WAIT_REPORT_MARGIN_MS } from './testDeadline'
@@ -526,8 +525,14 @@ describe('chooseSettingsOption', () => {
 })
 
 describe('applyPermissionPreset', () => {
-  it('uses the actual Amp preset metadata for a mutable native Worker catalog', async () => {
-    const agent = create(AgentInfoSchema, {
+  /** An Amp agent in Allow All mode, with the presets that the Worker publishes. */
+  function ampAgent(permissionPresets = [
+    create(PermissionPresetSchema, {
+      kind: PermissionPresetKind.BYPASS,
+      options: { permissionMode: AMP_PERMISSION_MODE.AllowAll },
+    }),
+  ]): AgentInfo {
+    return create(AgentInfoSchema, {
       ...settingsAgent(),
       agentProvider: AgentProvider.AMP,
       optionGroups: [
@@ -542,10 +547,23 @@ describe('applyPermissionPreset', () => {
           ],
         }),
       ],
+      permissionPresets,
     })
-    expect(permissionPresetAvailable(ampControls.permissionPresets?.bypass, agent.optionGroups)).toBe(true)
+  }
+
+  it('uses the preset that the Worker publishes for a mutable native Worker catalog', async () => {
+    const agent = ampAgent()
+    expect(permissionPresetAvailable(permissionPresetsFromProto(agent.permissionPresets).bypass, agent.optionGroups)).toBe(true)
     const page = pageWithNativeCatalog({ agent, presetMenuWitness: true })
     await expect(applyPermissionPreset(page, 'bypass')).rejects.toThrow('The preset menu witness reached the validated native option.')
+  })
+
+  it('refuses a preset that the Worker does not publish for the agent', async () => {
+    const page = pageWithNativeCatalog({
+      agent: ampAgent([]),
+      presetMenuWitness: true,
+    })
+    await expect(applyPermissionPreset(page, 'bypass')).rejects.toThrow('The actual native catalog offers no mutable bypass permission preset.')
   })
 })
 

@@ -6,8 +6,6 @@ import { classifyOhMyPiMessage } from './classification'
 import { ohMyPiCompactionBoundary, ohMyPiCompactionStart, ohMyPiNotificationEntry } from './extractors/notification'
 import { ohMyPiResultDivider } from './extractors/resultDivider'
 import { ohMyPiExtractRow } from './extractors/row'
-import { ohMyPiPermissionPresets } from './permissionPresets'
-import { ohMyPiControls } from './pluginControls'
 import { resolveOhMyPiMessage } from './resolveMessage'
 import { ohMyPiValidateResumeHandle } from './resumeHandle'
 import { ohMyPiContextUsageFromMessage } from './sessionMetadata'
@@ -15,7 +13,6 @@ import { ohMyPiNeedsRequest, ohMyPiSpanRole } from './spanRole'
 import './plugin'
 
 const plugin = providerFor(AgentProvider.OH_MY_PI)!
-const controls = plugin.controls!
 
 describe('ohmypi plugin', () => {
   // The test compares each hook by identity: a plugin that registers another
@@ -30,10 +27,6 @@ describe('ohmypi plugin', () => {
       notificationEntry: ohMyPiNotificationEntry,
       compactionStart: ohMyPiCompactionStart,
       extractDivider: ohMyPiResultDivider,
-    })
-    expect(plugin.controls).toBe(ohMyPiControls)
-    expect(plugin.controls).toEqual({
-      permissionPresets: ohMyPiPermissionPresets,
     })
     expect(plugin.session?.contextUsageFromMessage).toBe(ohMyPiContextUsageFromMessage)
     expect(plugin.session?.compactionBoundaryFromMessage).toBe(ohMyPiCompactionBoundary)
@@ -53,14 +46,6 @@ describe('ohmypi plugin', () => {
 
   it('labels the settings trigger with the approval mode', () => {
     expect(plugin.configuration?.triggerModeGroupKey).toBe('permissionMode')
-  })
-
-  it('offers the Bypass preset as yolo and no Smart preset', () => {
-    expect(controls.permissionPresets).toEqual({
-      bypass: {
-        sets: { permissionMode: 'yolo' },
-      },
-    })
   })
 
   it('states the session as a file', () => {

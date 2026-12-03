@@ -716,3 +716,38 @@ func TestGrokControlRequestPropagatesSpanID(t *testing.T) {
 		})
 	}
 }
+
+// The standing approval follows the Bypass preset: switching to it answers a
+// pending tool request, and later requests are answered at once. Smart grants no
+// standing approval.
+func TestBypassPresetApprovesPendingAndLaterTools(t *testing.T) {
+	t.Parallel()
+	a, _, requests := newGrokAgent(t, agent.Options{}, nil)
+	a.SetPromptActiveForTest(true)
+	tool := func(id int) []byte {
+		return frame(t, map[string]any{
+			"id": id, "method": "session/request_permission",
+			"params": map[string]any{
+				"sessionId": grokTestSession,
+				"toolCall":  map[string]any{"toolCallId": fmt.Sprintf("call_%d", id), "title": "Run Command"},
+				"options":   []any{map[string]any{"optionId": "allow-once", "name": "Yes", "kind": "allow_once"}},
+			},
+		})
+	}
+	presets := Registration().PermissionPresets
+	a.HandleOutput(tool(10))
+
+	require.True(t, a.UpdateSettings(presets[agent.PermissionPresetSmart]).AppliedLive)
+	syncPeer(t, a)
+	assert.NotContains(t, agenttest.JSONRPCResultsByID(t, rawLines(requests())), "10", "Smart grants no standing approval")
+
+	require.True(t, a.UpdateSettings(presets[agent.PermissionPresetBypass]).AppliedLive)
+	syncPeer(t, a)
+	answers := agenttest.JSONRPCResultsByID(t, rawLines(requests()))
+	require.Contains(t, answers, "10")
+	assert.JSONEq(t, `{"outcome":{"outcome":"selected","optionId":"allow-once"}}`, answers["10"])
+
+	a.HandleOutput(tool(12))
+	syncPeer(t, a)
+	assert.Contains(t, agenttest.JSONRPCResultsByID(t, rawLines(requests())), "12", "a later request is answered at once")
+}

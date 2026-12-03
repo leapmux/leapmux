@@ -33,7 +33,11 @@ func Registration() agent.Registration {
 		// The session supplies available modes and config options.
 		OptionGroups:        nil,
 		AdditionalOptionIDs: []string{agent.OptionIDPermissionMode, agent.OptionIDEffort, contracts.ReasonixConfigToolApproval},
-		PermissionDefaults:  agent.PermissionDefaults{Fallback: contracts.ReasonixModeNormal},
-		EnvModelKey:         "LEAPMUX_REASONIX_DEFAULT_MODEL",
+		PermissionPresets: agent.PermissionPresets{
+			agent.PermissionPresetSmart:  {contracts.ReasonixConfigToolApproval: contracts.ReasonixApprovalAuto},
+			agent.PermissionPresetBypass: {contracts.ReasonixConfigToolApproval: contracts.ReasonixApprovalYolo},
+		},
+		PermissionDefaults: agent.PermissionDefaults{Fallback: contracts.ReasonixModeNormal},
+		EnvModelKey:        "LEAPMUX_REASONIX_DEFAULT_MODEL",
 	}
 }

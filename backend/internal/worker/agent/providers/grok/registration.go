@@ -38,6 +38,12 @@ func Registration() agent.Registration {
 		// The approval mode starts at the safe default for every agent. A stored
 		// value that matches no mode falls back to the same default at the start.
 		ProviderOptionDefaults: map[string]string{contracts.GrokOptionApprovalMode: grokApprovalModes[0].id},
+		// Grok's approval mode is a LeapMux option, because Grok never reports its
+		// own, and each preset sets that option.
+		PermissionPresets: agent.PermissionPresets{
+			agent.PermissionPresetSmart:  {contracts.GrokOptionApprovalMode: contracts.GrokApprovalModeAuto},
+			agent.PermissionPresetBypass: {contracts.GrokOptionApprovalMode: contracts.GrokApprovalModeAlwaysApprove},
+		},
 		PermissionDefaults: agent.PermissionDefaults{
 			NewSession: map[string]string{agent.OptionIDPermissionMode: contracts.GrokModeDefault},
 			Fallback:   contracts.GrokModeDefault,

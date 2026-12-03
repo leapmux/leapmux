@@ -17,15 +17,10 @@ describe('gemini provider', () => {
     binary: true,
   })
 
-  it('exposes native modes and a bypass permission preset', () => {
+  it('exposes native modes', () => {
     const plugin = providerFor(AgentProvider.GEMINI_CLI)
     expect(plugin?.configuration?.triggerModeGroupKey).toBe('permissionMode')
     expect(plugin?.configuration?.planMode).toBeDefined()
-    expect(plugin?.controls?.permissionPresets).toEqual({
-      bypass: {
-        sets: { permissionMode: 'yolo' },
-      },
-    })
     expect(plugin?.configuration?.effortGroupKey).toBeUndefined()
   })
 })

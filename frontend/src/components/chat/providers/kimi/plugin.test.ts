@@ -78,17 +78,6 @@ describe('kimi plugin', () => {
     expect(planMode?.currentMode({})).toBe(KIMI_DEFAULT_MODE)
   })
 
-  it('maps the presets onto the permission modes that match them', () => {
-    expect(plugin.controls?.permissionPresets).toStrictEqual({
-      smart: {
-        sets: { permissionMode: KIMI_MODE.Yolo },
-      },
-      bypass: {
-        sets: { permissionMode: KIMI_MODE.Auto },
-      },
-    })
-  })
-
   it('lets a subagent tab send', () => {
     expect(plugin.configuration?.supportsSubagentSend).toBe(true)
   })

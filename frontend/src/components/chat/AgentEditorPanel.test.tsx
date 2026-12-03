@@ -12,7 +12,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { compactControl } from '~/components/common/CompactControl.css'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import { CLAUDE_MODE } from '~/generated/contracts/claude-protocol'
-import { AgentActivityState, AgentInfoSchema, AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AttachmentSchema, AvailableOptionGroupSchema, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentInfoSchema, AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AttachmentSchema, AvailableOptionGroupSchema, PermissionPresetKind, PermissionPresetSchema, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { flushStorageWrites, localStorageLoad, localStorageStore, PREFIX_CONTROL_STATE, setStorageAccountForTests } from '~/lib/browserStorage'
 import { clearDraft, loadDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { formatResetTimestamp } from '~/lib/rateLimitUtils'
@@ -99,6 +99,39 @@ afterEach(async () => {
   ])
 })
 
+/**
+ * The permission presets that the Worker publishes with each agent of a provider
+ * (`agent.Registration.PermissionPresets`), for the providers that these tests open.
+ */
+const WORKER_PERMISSION_PRESETS: Partial<Record<AgentProvider, AgentInfo['permissionPresets']>> = {
+  [AgentProvider.CLAUDE_CODE]: [
+    create(PermissionPresetSchema, {
+      kind: PermissionPresetKind.SMART,
+      options: { permissionMode: CLAUDE_MODE.Auto },
+    }),
+    create(PermissionPresetSchema, {
+      kind: PermissionPresetKind.BYPASS,
+      options: { permissionMode: CLAUDE_MODE.BypassPermissions },
+    }),
+  ],
+  [AgentProvider.CODEX]: [
+    create(PermissionPresetSchema, {
+      kind: PermissionPresetKind.SMART,
+      options: { permissionMode: 'auto-review', permission_profile: ':workspace' },
+    }),
+    create(PermissionPresetSchema, {
+      kind: PermissionPresetKind.BYPASS,
+      options: { permissionMode: 'never', permission_profile: ':danger-full-access' },
+    }),
+  ],
+  [AgentProvider.OH_MY_PI]: [
+    create(PermissionPresetSchema, {
+      kind: PermissionPresetKind.BYPASS,
+      options: { permissionMode: 'yolo' },
+    }),
+  ],
+}
+
 function agent(overrides: MessageInitShape<typeof AgentInfoSchema> = {}): AgentInfo {
   return create(AgentInfoSchema, {
     agentProvider: AgentProvider.CLAUDE_CODE,
@@ -112,6 +145,8 @@ interface RenderPanelOptions {
   agentSessionInfo?: AgentEditorPanelProps['agentSessionInfo']
   workerId?: string
   agentProvider?: AgentProvider
+  /** The presets that the agent publishes; the Worker's presets for its provider by default. */
+  permissionPresets?: AgentInfo['permissionPresets']
   controlStore?: ReturnType<typeof createControlStore>
   onControlAnswer?: AgentEditorPanelProps['onControlAnswer']
   onSettingChange?: AgentEditorPanelProps['onSettingChange']
@@ -149,6 +184,7 @@ function renderPanel(options: RenderPanelOptions = {}, wrapper?: ParentComponent
         agent={agent({
           workerId,
           agentProvider: options.agentProvider ?? AgentProvider.CLAUDE_CODE,
+          permissionPresets: options.permissionPresets ?? WORKER_PERMISSION_PRESETS[options.agentProvider ?? AgentProvider.CLAUDE_CODE] ?? [],
           ...(options.optionGroups !== undefined
             ? { optionGroups: options.optionGroups }
             : {}),
@@ -888,6 +924,27 @@ describe('AgentEditorPanel', () => {
       optionGroups: [],
     })
     await waitFor(() => expect(screen.queryByTestId('control-permissions-pill-group')).not.toBeInTheDocument())
+  })
+
+  // The Worker states which presets a provider offers. An agent that publishes none
+  // draws no pill group, although its catalog carries the permission-mode axis.
+  it('draws no permission pills for an agent that publishes no preset', async () => {
+    const controlStore = createControlStore()
+    addControlRequest(controlStore, {
+      requestId: 'plan-1',
+      ...planRequest(),
+      claimToken: 'claim-1',
+    })
+    renderPanel({
+      controlStore,
+      onSettingChange: vi.fn(),
+      optionGroups: [
+        claudePermissionModeGroup(),
+      ],
+      permissionPresets: [],
+    })
+    await waitFor(() => expect(screen.getByTestId('plan-approve-btn')).toBeInTheDocument())
+    expect(screen.queryByRole('radiogroup', { name: 'Permissions' })).not.toBeInTheDocument()
   })
 
   it('draws plan permission choices without a settings change handler', async () => {

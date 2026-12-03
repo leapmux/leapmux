@@ -143,15 +143,15 @@ func (codexProvider) PlanModePermissionMode(kind agent.PlanModeControlKind) stri
 // plan approval carries only the permission mode, so a mode that a permission preset
 // owns selects that complete preset: Approve for Me also selects the workspace
 // profile, and Never Ask also selects full access. Any other mode changes only the
-// permission mode. contracts/codex-permission-presets.json gives each preset its own
-// mode, so the lookup is unambiguous.
+// permission mode. codexPermissionPresets gives each preset its own mode, so the
+// lookup is unambiguous.
 func (codexProvider) PlanApprovalOptions(permissionMode string) map[string]string {
 	options := map[string]string{contracts.CodexOptionCollaborationMode: CollaborationDefault}
 	if permissionMode == "" {
 		return options
 	}
 	options[agent.OptionIDPermissionMode] = permissionMode
-	for _, preset := range contracts.CodexPermissionPresets() {
+	for _, preset := range codexPermissionPresets() {
 		if preset[agent.OptionIDPermissionMode] != permissionMode {
 			continue
 		}

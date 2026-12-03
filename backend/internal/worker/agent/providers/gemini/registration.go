@@ -18,6 +18,10 @@ func Registration() agent.Registration {
 		Start:        Start,
 		Locator:      launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI]...),
 		OptionGroups: geminiStaticOptionGroups,
+		PermissionPresets: agent.PermissionPresets{
+			// Gemini's YOLO mode bypasses the native permission prompts.
+			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: contracts.GeminiModeYolo},
+		},
 		PermissionDefaults: agent.PermissionDefaults{
 			NewSession: map[string]string{agent.OptionIDPermissionMode: contracts.GeminiModeDefault},
 			Fallback:   contracts.GeminiModeDefault,

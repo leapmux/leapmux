@@ -24,18 +24,47 @@ func ToolCallIDSpanForMethods(methods ...string) func(*providerkit.ParsedLine) s
 // WithOptionValue claims approvals while the effective option retains its value.
 // The callback must not wait for delivery or acquire the settings lock again.
 func (b *Base) WithOptionValue(id, value string, claim func()) {
+	b.WithPresetOptions(map[string]string{id: value}, claim)
+}
+
+// WithPresetOptions claims approvals while every option of preset retains its
+// value. It claims nothing for an empty preset, for an empty value, and after the
+// agent stopped. The callback must not wait for delivery or acquire the settings
+// lock again.
+func (b *Base) WithPresetOptions(preset map[string]string, claim func()) {
 	b.Mu.Lock()
 	defer b.Mu.Unlock()
-	current := b.options.values[id]
-	if deferred, exists := b.options.deferredWrites[id]; exists {
-		current = deferred
+	if len(preset) == 0 || b.StoppedLocked() {
+		return
 	}
+	for id, value := range preset {
+		if value == "" || b.effectiveOptionLocked(id) != value {
+			return
+		}
+	}
+	claim()
+}
+
+// BypassPresetHook returns the WithBypassPermission hook of a provider whose Bypass
+// preset sets options that this Base holds: the standing approval holds while every
+// option of the preset retains its value. The hook reads the provider's Registration,
+// so the preset and the standing approval state Bypass once.
+func (b *Base) BypassPresetHook(presets agent.PermissionPresets) func(claim func()) {
+	bypass := presets[agent.PermissionPresetBypass]
+	return func(claim func()) { b.WithPresetOptions(bypass, claim) }
+}
+
+// effectiveOptionLocked returns the value that option id takes effect with: a
+// deferred write wins over the reported value, and the permission mode lives in
+// its own field. Caller holds b.Mu.
+func (b *Base) effectiveOptionLocked(id string) string {
 	if id == agent.OptionIDPermissionMode {
-		current = b.permissionMode
+		return b.permissionMode
 	}
-	if !b.StoppedLocked() && value != "" && current == value {
-		claim()
+	if deferred, exists := b.options.deferredWrites[id]; exists {
+		return deferred
 	}
+	return b.options.values[id]
 }
 
 func (b *Base) approvePendingPermissions() {

@@ -27,6 +27,10 @@ Report:
 1. Files changed and why
 2. Verification commands run and exact pass/fail results
 3. Any blockers or assumptions needing coordinator review
+
+## Reaching the Coordinator
+- A question that blocks you: ask it in your final reply, and end your turn. The coordinator reads it when you settle, and its answer arrives as your next message.
+- A fact that the coordinator needs before you finish: run `leapmux agent send parent "..." --steer`, and continue. Without `--steer`, the coordinator reads it only after its own turn ends.
 ```
 
 ## Stall and Failure Triage Checklist

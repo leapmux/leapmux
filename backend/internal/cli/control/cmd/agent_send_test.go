@@ -15,7 +15,9 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 func TestParseSendAt(t *testing.T) {
@@ -367,6 +369,150 @@ func TestAgentSendOverIPC_ARetryAfterARemovalPrintsTheFirstResult(t *testing.T) 
 	assert.Equal(t, []string{wantID, wantID}, enqueued, "each run sends the input id of the first run")
 }
 
+// queuedAlone returns a queue that holds only the input, waiting.
+func queuedAlone(inputID string, activeTurn bool) *leapmuxv1.AgentInputQueueSnapshot {
+	return &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: activeTurn, Items: []*leapmuxv1.QueuedAgentInput{
+		{Id: inputID, State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED},
+	}}
+}
+
+// The Worker queues the message of `agent send --steer` or `--preempt`, and
+// delivers its queue in the background, before the CLI asks for the steer or
+// the preemption. When no turn runs, or the Worker's own delivery already took
+// the message, the Worker refuses the steer or the preemption, although
+// nothing holds the message back. The command then succeeds, as a plain send
+// does, because the agent reads the message as soon as it can.
+func TestAgentSendOverIPC_SucceedsWhenNoRunningTurnHoldsTheMessageBack(t *testing.T) {
+	for _, delivery := range sendDeliveryCases {
+		flag := delivery.flag
+		for _, tc := range []struct {
+			name  string
+			queue func(inputID string) *leapmuxv1.AgentInputQueueSnapshot
+		}{
+			{name: "no turn runs", queue: func(inputID string) *leapmuxv1.AgentInputQueueSnapshot {
+				return queuedAlone(inputID, false)
+			}},
+			{name: "the message started its own turn", queue: func(string) *leapmuxv1.AgentInputQueueSnapshot {
+				return &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true}
+			}},
+			{name: "the agent reads the message now", queue: func(inputID string) *leapmuxv1.AgentInputQueueSnapshot {
+				return &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true, Items: []*leapmuxv1.QueuedAgentInput{
+					{Id: inputID, State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING},
+				}}
+			}},
+		} {
+			t.Run(flag+"/"+tc.name, func(t *testing.T) {
+				id := fullTestID("ag-2")
+				w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: idle})
+				w.deliveryRefusal = &deliveryRefusal{code: codes.FailedPrecondition, message: delivery.idleRefusal, queue: tc.queue}
+				startAgentWorker(t, id, w)
+
+				data := sendTo(t, id, "Read this now.", flag).Data(t)
+				assert.Equal(t, id, data["id"])
+				assert.NotEmpty(t, data["input_id"])
+				called := w.called()
+				assert.Contains(t, called, delivery.method)
+				assert.Contains(t, called, leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure,
+					"the command reads the queue to judge the refusal")
+			})
+		}
+	}
+}
+
+// A running turn that cannot take the message holds it back: the provider
+// cannot steer, or another message waits ahead of it. The command reports
+// the refusal, and says that the message stays in the queue, so that the
+// caller does not send it a second time.
+func TestAgentSendOverIPC_ReportsARunningTurnThatHoldsTheMessageBack(t *testing.T) {
+	for _, delivery := range sendDeliveryCases {
+		flag := delivery.flag
+		t.Run(flag, func(t *testing.T) {
+			id := fullTestID("ag-2")
+			w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: working})
+			w.deliveryRefusal = &deliveryRefusal{
+				code: codes.FailedPrecondition, message: delivery.turnRefusal,
+				queue: func(inputID string) *leapmuxv1.AgentInputQueueSnapshot { return queuedAlone(inputID, true) },
+			}
+			startAgentWorker(t, id, w)
+
+			f := sendTo(t, id, "Read this now.", flag).requireFailure(t, cli.CodeConflict)
+			assert.Contains(t, f.Message, delivery.turnRefusal)
+			assert.Contains(t, f.Hints, "the message stays in the queue of agent "+id+", and the agent reads it when its current turn ends")
+			require.NotNil(t, f.Receipt)
+			assert.Equal(t, dispositionInProgress, f.Receipt.Disposition)
+		})
+	}
+}
+
+// Only a refusal makes the command read the queue. Another failure of the
+// steer, such as a Worker that went away, says nothing about the queue.
+func TestAgentSendOverIPC_ReportsAFailedSteerWithoutReadingTheQueue(t *testing.T) {
+	id := fullTestID("ag-2")
+	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: working})
+	w.deliveryRefusal = &deliveryRefusal{code: codes.Unavailable, message: "the worker is shutting down"}
+	startAgentWorker(t, id, w)
+
+	f := sendTo(t, id, "Read this now.", "--steer").requireFailure(t, cli.CodeUnavailable)
+	assert.Contains(t, f.Message, "the worker is shutting down")
+	assert.NotContains(t, w.called(), leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure)
+}
+
+// When the queue cannot be read after a refusal, the command cannot tell
+// whether a running turn holds the message back, so it reports the refusal
+// without the claim that the message stays in the queue.
+func TestAgentSendOverIPC_ReportsTheRefusalWhenTheQueueCannotBeRead(t *testing.T) {
+	id := fullTestID("ag-2")
+	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: working})
+	w.deliveryRefusal = &deliveryRefusal{code: codes.FailedPrecondition, message: "queue state does not permit steering"}
+	w.queueReadCode = codes.Unavailable
+	startAgentWorker(t, id, w)
+
+	f := sendTo(t, id, "Read this now.", "--steer").requireFailure(t, cli.CodeConflict)
+	assert.Contains(t, f.Message, "queue state does not permit steering")
+	for _, hint := range f.Hints {
+		assert.NotContains(t, hint, "stays in the queue")
+	}
+	assert.Contains(t, w.called(), leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure)
+}
+
+// With --wait, a steer that no running turn holds back waits for the reply,
+// as a plain send does.
+func TestAgentSendWaitOverIPC_WaitsForTheReplyWhenNoRunningTurnHoldsTheMessageBack(t *testing.T) {
+	for _, delivery := range sendDeliveryCases {
+		flag := delivery.flag
+		t.Run(flag, func(t *testing.T) {
+			id := fullTestID("ag-2")
+			w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: idle})
+			w.deliveryRefusal = &deliveryRefusal{
+				code: codes.FailedPrecondition, message: delivery.idleRefusal,
+				queue: func(inputID string) *leapmuxv1.AgentInputQueueSnapshot { return queuedAlone(inputID, false) },
+			}
+			startAgentWorker(t, id, w)
+			ctx := testutil.DeadlineContext(t)
+			run := runControlLive(t, "agent", "send", id, "Run the tests", flag, "--wait", "--json")
+			in := receive(t, ctx, w.enqueued)
+			// The first read of the queue follows the refusal. A run that ends
+			// first reported the refusal as a failure.
+			select {
+			case <-w.queueRead:
+			case code := <-run.code:
+				t.Fatalf("the send ended with exit code %d before it read the queue; stderr: %s", code, drainLineSink(run.errOut))
+			case <-ctx.Done():
+				t.Fatal("timed out waiting for the read of the queue")
+			}
+			w.setState(id, working)
+			w.deliver(in.GetInputId(), false, replyRow(0, "All 12 tests pass."))
+			w.setState(id, idle)
+
+			o := finishLiveRun(t, ctx, run)
+			require.Equal(t, cli.ExitOK, o.Code, "stderr: %s", o.Stderr)
+			data := o.Data(t)
+			assert.Equal(t, "delivered", data["message"])
+			assert.Equal(t, []any{"All 12 tests pass."}, data["replies"])
+		})
+	}
+}
+
 func TestAgentSend_RefusesAMessageThatTheCLICanJudge(t *testing.T) {
 	clearRemoteEnv(t)
 	dir := t.TempDir()
@@ -412,4 +558,42 @@ func TestAgentSendOverIPC_PrintsAlignedKeyValueLines(t *testing.T) {
 	scheduled := runControlText(t, "agent", "send", id, "Check metrics", "--request-id", "req-text-2", "--at", "2099-01-02T03:04:05Z")
 	require.Equal(t, cli.ExitOK, scheduled.Code, "stderr: %s", scheduled.Stderr)
 	assert.Equal(t, "id:           "+id+"\ninput_id:     "+wantScheduledID+"\nrequest_id:   req-text-2\nscheduled_at: 2099-01-02T03:04:05.000Z\n", scheduled.Stdout)
+}
+
+func TestWaitsBehindRunningTurn(t *testing.T) {
+	const inputID = "in-1"
+	item := func(id string, state leapmuxv1.AgentInputState) *leapmuxv1.QueuedAgentInput {
+		return &leapmuxv1.QueuedAgentInput{Id: id, State: state}
+	}
+	for name, tc := range map[string]struct {
+		queue *leapmuxv1.AgentInputQueueSnapshot
+		want  bool
+	}{
+		"queued behind a running turn": {
+			queue: &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true, Items: []*leapmuxv1.QueuedAgentInput{item(inputID, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED)}},
+			want:  true,
+		},
+		"queued behind another input and a running turn": {
+			queue: &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true, Items: []*leapmuxv1.QueuedAgentInput{
+				item("in-0", leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED), item(inputID, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED),
+			}},
+			want: true,
+		},
+		"queued with no turn": {
+			queue: &leapmuxv1.AgentInputQueueSnapshot{Items: []*leapmuxv1.QueuedAgentInput{item(inputID, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED)}},
+		},
+		"dispatching into its own turn": {
+			queue: &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true, Items: []*leapmuxv1.QueuedAgentInput{item(inputID, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING)}},
+		},
+		"steered and awaiting its echo": {
+			queue: &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true, Items: []*leapmuxv1.QueuedAgentInput{item(inputID, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_AWAITING_ECHO)}},
+		},
+		"delivered, while another input waits": {
+			queue: &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true, Items: []*leapmuxv1.QueuedAgentInput{item("in-2", leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED)}},
+		},
+		"an empty queue": {queue: &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true}},
+		"no snapshot":    {queue: nil},
+	} {
+		assert.Equalf(t, tc.want, waitsBehindRunningTurn(tc.queue, inputID), "%s", name)
+	}
 }

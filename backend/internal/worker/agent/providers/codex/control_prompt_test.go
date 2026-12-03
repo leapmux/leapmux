@@ -933,8 +933,8 @@ func TestCodexAnswerControlRequest_ApprovesThePlanWithItsSettings(t *testing.T) 
 	payload := codexToolPayload(t, contracts.CodexControlToolPlanModePrompt, map[string]any{})
 	for _, settings := range []*leapmuxv1.PlanApprovalSettings{
 		{ClearContext: true},
-		{PermissionMode: contracts.CodexPermissionModeNever},
-		{PermissionMode: contracts.CodexPermissionModeApproveForMe},
+		{PermissionMode: ModeNever},
+		{PermissionMode: ModeApproveForMe},
 	} {
 		answer := requireCodexAnswer(t, payload, "plan-1", agenttest.PlanDecision(&leapmuxv1.PlanDecision{
 			Approve: true, PermissionMode: settings.GetPermissionMode(), ClearContext: settings.GetClearContext(),

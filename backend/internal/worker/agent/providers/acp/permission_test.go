@@ -66,6 +66,60 @@ func TestWithOptionValueClaimsUnderTheSettingsLock(t *testing.T) {
 	assert.Equal(t, 2, count)
 }
 
+func TestWithPresetOptionsClaimsOnlyWhileEveryOptionHolds(t *testing.T) {
+	t.Parallel()
+	b, _ := newACPTurnBase(t, &agenttest.Stdin{})
+	b.permissionMode = "yolo"
+	b.options.values = map[string]string{"approval": "always", "sandbox": "on"}
+	// A deferred write is the value that takes effect, so it wins over the reported one.
+	b.options.deferredWrites = map[string]string{"sandbox": "off"}
+	count := 0
+	claim := func() {
+		count++
+		unlocked := b.Mu.TryLock()
+		if unlocked {
+			b.Mu.Unlock()
+		}
+		assert.False(t, unlocked, "a settings change cannot pass the authorization check before the claim")
+	}
+
+	b.WithPresetOptions(map[string]string{agent.OptionIDPermissionMode: "yolo", "approval": "always", "sandbox": "off"}, claim)
+	assert.Equal(t, 1, count, "every option holds its preset value")
+
+	for name, preset := range map[string]map[string]string{
+		"one option differs":        {agent.OptionIDPermissionMode: "yolo", "approval": "ask"},
+		"the reported value lost":   {"sandbox": "on"},
+		"an option that is absent":  {"missing": "yes"},
+		"an empty preset value":     {"approval": ""},
+		"an empty preset":           {},
+		"no preset":                 nil,
+		"the permission mode moved": {agent.OptionIDPermissionMode: "ask"},
+	} {
+		b.WithPresetOptions(preset, claim)
+		assert.Equalf(t, 1, count, "%s claims nothing", name)
+	}
+}
+
+func TestBypassPresetHookReadsTheBypassPreset(t *testing.T) {
+	t.Parallel()
+	b, _ := newACPTurnBase(t, &agenttest.Stdin{})
+	b.permissionMode = "yolo"
+	presets := agent.PermissionPresets{
+		agent.PermissionPresetSmart:  {agent.OptionIDPermissionMode: "auto"},
+		agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: "yolo"},
+	}
+	count := 0
+	b.BypassPresetHook(presets)(func() { count++ })
+	assert.Equal(t, 1, count, "the Bypass preset holds")
+
+	b.permissionMode = "auto"
+	b.BypassPresetHook(presets)(func() { count++ })
+	assert.Equal(t, 1, count, "the Smart preset is not Bypass")
+
+	b.BypassPresetHook(agent.PermissionPresets{agent.PermissionPresetSmart: {agent.OptionIDPermissionMode: "auto"}})(func() { count++ })
+	assert.Equal(t, 1, count, "a provider without a Bypass preset grants no standing approval")
+}
+
 func newACPControlTestBase(t *testing.T) (*Base, *agenttest.ControlSink) {
 	t.Helper()
 	b, _ := newACPTurnBase(t, &agenttest.Stdin{})

@@ -460,6 +460,7 @@ type agentLaunchFlags struct {
 	timeout           time.Duration
 	title             string
 	opts              map[string]string
+	permissionPreset  leapmuxv1.PermissionPresetKind
 	msg               *userMessage
 	schemaSpec        *outputSchemaSpec
 	setup             *leapmuxv1.GitSetup
@@ -500,6 +501,10 @@ func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
 	)
 	if err != nil {
 		return nil, cli.Wrap(cli.CodeUsage, err, "")
+	}
+	permissionPreset, err := permissionPresetFlag(inv)
+	if err != nil {
+		return nil, err
 	}
 	msg, err := readAgentOpenMessage(inv)
 	if err != nil {
@@ -543,6 +548,7 @@ func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
 		timeout:           timeout,
 		title:             title,
 		opts:              opts,
+		permissionPreset:  permissionPreset,
 		msg:               msg,
 		schemaSpec:        schemaSpec,
 		setup:             setup,
@@ -703,18 +709,19 @@ func runAgentOpen(inv *cli.Invocation) (any, error) {
 		}
 		stage = retryStageDuringSend
 		result, err = openAgentAndAddTab(callSession.ctx, s.c, w, openAgentArgs{
-			WorkspaceID:    p.WorkspaceID,
-			WorkerID:       p.WorkerID,
-			TileID:         p.TileID,
-			Provider:       resolvedProvider,
-			Title:          flags.title,
-			Options:        flags.opts,
-			WorkingDir:     dir,
-			InitialMessage: flags.atomicInitialMsg,
-			SessionID:      stringFlag(inv, "resume"),
-			GitSetup:       flags.setup,
-			Position:       p.Position,
-			RequestID:      flags.requestID,
+			WorkspaceID:      p.WorkspaceID,
+			WorkerID:         p.WorkerID,
+			TileID:           p.TileID,
+			Provider:         resolvedProvider,
+			Title:            flags.title,
+			Options:          flags.opts,
+			PermissionPreset: flags.permissionPreset,
+			WorkingDir:       dir,
+			InitialMessage:   flags.atomicInitialMsg,
+			SessionID:        stringFlag(inv, "resume"),
+			GitSetup:         flags.setup,
+			Position:         p.Position,
+			RequestID:        flags.requestID,
 		})
 		if err != nil {
 			return err

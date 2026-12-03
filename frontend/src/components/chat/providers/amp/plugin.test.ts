@@ -1,17 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { AMP_OPTION, AMP_PERMISSION_MODE } from '~/generated/contracts/amp-protocol'
+import { AMP_OPTION } from '~/generated/contracts/amp-protocol'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { providerToolCall } from '~/test-support/toolCallFixture'
 import { providerFor } from '../registry'
 import { classifyAmpMessage } from './classification'
 import { ampResultDivider } from './extractors/resultDivider'
 import { ampExtractRow } from './extractors/row'
-import { ampControls } from './pluginControls'
 import { ampNeedsRequest, ampSpanRole } from './spanRole'
 import './plugin'
 
 const plugin = providerFor(AgentProvider.AMP)!
-const controls = plugin.controls!
 
 describe('amp plugin', () => {
   // A registration that is present but holds the readers of another provider passes a
@@ -29,7 +27,6 @@ describe('amp plugin', () => {
     expect(plugin.transcript.extractDivider).toBe(ampResultDivider)
     expect(plugin.transcript.spanRole).toBe(ampSpanRole)
     expect(plugin.transcript.needsRequest).toBe(ampNeedsRequest)
-    expect(plugin.controls).toBe(ampControls)
     // Amp writes no notification and states no compaction of its own.
     expect(plugin.session).toBeUndefined()
   })
@@ -53,22 +50,6 @@ describe('amp plugin', () => {
     expect(plugin.configuration?.planMode).toBeUndefined()
     expect(plugin.configuration?.effortGroupKey).toBeUndefined()
     expect(plugin.configuration?.supportsSubagentSend).toBeUndefined()
-  })
-})
-
-describe('amp controls', () => {
-  // The Worker reads each request, builds each answer, and records the decision that
-  // words a saved answer, so the browser keeps only the presets.
-  it('registers only the presets', () => {
-    expect(Object.keys(controls)).toEqual(['permissionPresets'])
-  })
-
-  it('offers the Bypass preset as Allow All and no Smart preset', () => {
-    expect(controls.permissionPresets).toEqual({
-      bypass: {
-        sets: { permissionMode: AMP_PERMISSION_MODE.AllowAll },
-      },
-    })
   })
 })
 

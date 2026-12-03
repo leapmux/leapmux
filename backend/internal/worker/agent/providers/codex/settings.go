@@ -148,7 +148,7 @@ func (a *Agent) setPermissionSettingsLocked(s codexPermissionSettings) {
 // the auto-review reviewer. Every other mode is its own policy with the user as the
 // reviewer, which also returns a thread from auto-review to the user.
 func codexApprovalWire(mode string) (policy, reviewer string) {
-	if mode == contracts.CodexPermissionModeApproveForMe {
+	if mode == ModeApproveForMe {
 		return ModeAskForApproval, codexReviewerAutoReview
 	}
 	return mode, codexReviewerUser
@@ -159,7 +159,7 @@ func codexApprovalWire(mode string) (policy, reviewer string) {
 // so that pair reads as the policy alone.
 func codexPermissionModeFromWire(policy, reviewer string) string {
 	if policy == ModeAskForApproval && reviewer == codexReviewerAutoReview {
-		return contracts.CodexPermissionModeApproveForMe
+		return ModeApproveForMe
 	}
 	return policy
 }
@@ -189,7 +189,7 @@ func (a *Agent) bypassActiveLocked() bool {
 	if !a.permissionsAcknowledged {
 		return false
 	}
-	for id, value := range contracts.CodexBypassOptions() {
+	for id, value := range codexPermissionPresets()[agent.PermissionPresetBypass] {
 		ax := codexAxisByID(id)
 		if ax == nil || ax.get(a) != value {
 			return false

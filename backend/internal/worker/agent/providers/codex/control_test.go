@@ -32,7 +32,7 @@ func newCodexControlAgent(t *testing.T) (*Agent, *agenttest.ControlSink, *agentt
 		sink:              agent.NewProviderServices(sink),
 		threadID:          "main-thread",
 		permissionMode:    DefaultPermissionMode,
-		permissionProfile: contracts.CodexPermissionProfileWorkspace,
+		permissionProfile: ProfileWorkspace,
 	}
 	return a, sink, stdin
 }
@@ -40,8 +40,8 @@ func newCodexControlAgent(t *testing.T) (*Agent, *agenttest.ControlSink, *agentt
 // setBypass puts the agent on the bypass preset, acknowledged or not.
 func setBypass(a *Agent, acknowledged bool) {
 	a.Mu.Lock()
-	a.permissionMode = contracts.CodexPermissionModeNever
-	a.permissionProfile = contracts.CodexPermissionProfileDangerFullAccess
+	a.permissionMode = ModeNever
+	a.permissionProfile = ProfileDangerFullAccess
 	a.permissionsAcknowledged = acknowledged
 	a.Mu.Unlock()
 }

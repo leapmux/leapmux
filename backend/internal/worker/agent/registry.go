@@ -77,6 +77,11 @@ type Registration struct {
 	// PermissionDefaults holds this provider's two permission-policy answers in one
 	// place, so a reader sees both at once and neither can be changed alone.
 	PermissionDefaults PermissionDefaults
+	// PermissionPresets states the standard permission presets that the provider
+	// offers. The Worker publishes them in AgentInfo, and it adds one to the
+	// options of an OpenAgent or UpdateAgentSettings request that asks for it.
+	// nil for a provider that offers none.
+	PermissionPresets PermissionPresets
 	// ManagesEffort marks a provider whose effort tiers depend on the MODEL although
 	// DefaultModels carries none to read them from. Native Copilot is the one: its
 	// account decides which models exist, so it reads the catalog -- and each model's
@@ -186,6 +191,7 @@ type Registry struct {
 //   - a nil Plugin or a nil Start;
 //   - a Locator that states no way, or two ways, to find the program;
 //   - FixedPermissionModes without a static permission-mode group;
+//   - a permission preset that validatePermissionPresets refuses;
 //   - a helper with a blank name or a nil HelperFunc;
 //   - an AgentDir that agentdir.Spec.Validate refuses, and two AgentDir specs
 //     with one prefix.
@@ -236,6 +242,9 @@ func validateRegistration(reg Registration) error {
 	}
 	if reg.FixedPermissionModes && optionids.GroupByID(reg.OptionGroups, OptionIDPermissionMode) == nil {
 		errs = append(errs, errors.New("FixedPermissionModes with no static permission-mode group"))
+	}
+	if err := validatePermissionPresets(reg.PermissionPresets, reg.knownOptionIDs(), reg.OptionGroups, reg.FixedPermissionModes); err != nil {
+		errs = append(errs, err)
 	}
 	for name, helper := range reg.Helpers {
 		if strings.TrimSpace(name) == "" {
@@ -386,11 +395,17 @@ func (r *Registry) ProviderOptionDefaults(provider leapmuxv1.AgentProvider) map[
 // server-reported config option is accepted even before it is added here. An unknown provider
 // yields just {"model"}.
 func (r *Registry) KnownOptionIDs(provider leapmuxv1.AgentProvider) map[string]bool {
-	ids := map[string]bool{OptionIDModel: true}
 	reg, ok := r.byProvider[provider]
 	if !ok {
-		return ids
+		return map[string]bool{OptionIDModel: true}
 	}
+	return reg.knownOptionIDs()
+}
+
+// knownOptionIDs returns the static allowlist of Registry.KnownOptionIDs for
+// this Registration, in a new map.
+func (reg Registration) knownOptionIDs() map[string]bool {
+	ids := map[string]bool{OptionIDModel: true}
 	for _, g := range reg.OptionGroups {
 		ids[g.GetId()] = true
 	}

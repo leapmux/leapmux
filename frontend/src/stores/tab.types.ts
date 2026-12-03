@@ -1,4 +1,4 @@
-import type { AgentProvider, AgentStartupPrompt, AgentStatus, AvailableOptionGroup, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentProvider, AgentStartupPrompt, AgentStatus, AvailableOptionGroup, PermissionPreset, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import type { TabStatusView } from '~/lib/tabStatus'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -99,6 +99,11 @@ export interface AgentTab extends BaseTab {
   optionValues?: Record<string, string> | undefined
   // Full option-group catalog (model/effort/permission/provider axes) reported by the agent.
   optionGroups?: AvailableOptionGroup[] | undefined
+  /**
+   * The standard permission presets of the agent's provider, as the Worker
+   * publishes them with the agent (`AgentInfo.permissionPresets`).
+   */
+  permissionPresets?: PermissionPreset[] | undefined
   /**
    * Error string carried while AgentStatus.STARTUP_FAILED so the chat
    * startup banner can render the agent's failure reason.

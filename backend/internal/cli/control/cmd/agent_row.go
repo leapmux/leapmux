@@ -42,10 +42,13 @@ type agentRow struct {
 	State string `json:"state,omitempty" table:"STATE,state"`
 	// Status is the lifecycle of the agent's process: "active",
 	// "inactive", "starting" or "startup_failed".
-	Status            string                  `json:"status" table:"STATUS,state"`
-	Model             string                  `json:"model,omitempty" table:"MODEL"`
-	Effort            string                  `json:"effort,omitempty"`
-	PermissionMode    string                  `json:"permission_mode,omitempty"`
+	Status         string `json:"status" table:"STATUS,state"`
+	Model          string `json:"model,omitempty" table:"MODEL"`
+	Effort         string `json:"effort,omitempty"`
+	PermissionMode string `json:"permission_mode,omitempty"`
+	// PermissionPresets lists the word of each standard permission preset that
+	// the agent's provider offers, the values that --permissions takes.
+	PermissionPresets []string                `json:"permission_presets,omitempty"`
 	Settings          []agentSetting          `json:"settings,omitempty"`
 	WorkerID          string                  `json:"worker_id"`
 	Worker            string                  `json:"worker_name,omitempty" table:"WORKER"`
@@ -71,6 +74,16 @@ type agentRow struct {
 	Options           optionCatalog           `json:"options,omitempty"`
 }
 
+// permissionPresetNamesOf returns the word of each preset, in the order that
+// the Worker publishes them, or nil for none.
+func permissionPresetNamesOf(presets []*leapmuxv1.PermissionPreset) []string {
+	var names []string
+	for _, preset := range presets {
+		names = append(names, optionids.PermissionPresetName(preset.GetKind()))
+	}
+	return names
+}
+
 // agentRowOf projects an AgentInfo. withOptions includes the whole option
 // catalog, which runs to hundreds of lines: `agent get` includes it only when
 // --options is passed.
@@ -90,6 +103,7 @@ func agentRowOf(a *leapmuxv1.AgentInfo, withOptions bool) agentRow {
 		Model:             optionids.CurrentValue(groups, optionids.Model),
 		Effort:            optionids.CurrentValue(groups, optionids.Effort),
 		PermissionMode:    optionids.CurrentValue(groups, optionids.PermissionMode),
+		PermissionPresets: permissionPresetNamesOf(a.GetPermissionPresets()),
 		WorkerID:          a.GetWorkerId(),
 		Branch:            branch,
 		WorkingDir:        a.GetWorkingDir(),

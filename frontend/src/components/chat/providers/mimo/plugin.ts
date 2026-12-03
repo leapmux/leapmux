@@ -7,7 +7,6 @@ import { mimoOutputFilePaths } from './extractors/outputFilePaths'
 import { mimoResultDivider } from './extractors/resultDivider'
 import { mimoExtractRow } from './extractors/row'
 import { mimoConfiguration } from './pluginConfiguration'
-import { mimoControls } from './pluginControls'
 import { mimoSpanRole } from './spanRole'
 
 const mimoPlugin: ProviderPlugin = {
@@ -20,7 +19,6 @@ const mimoPlugin: ProviderPlugin = {
     compactionStart: mimoCompactionStart,
     extractDivider: mimoResultDivider,
   },
-  controls: mimoControls,
   configuration: mimoConfiguration,
 }
 

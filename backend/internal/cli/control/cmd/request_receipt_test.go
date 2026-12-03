@@ -359,7 +359,11 @@ func captureInvocationFromRealLeaf(t *testing.T, realLeaf *cobra.Command, args .
 		Short: realLeaf.Short,
 		Flags: func(fs *pflag.FlagSet) {
 			realLeaf.LocalNonPersistentFlags().VisitAll(func(f *pflag.Flag) {
-				fs.AddFlag(f)
+				// A copy, because cobra keys the completion of an enum flag
+				// by the *pflag.Flag itself: the real leaf already registered
+				// it, and a second registration of the same flag panics.
+				copied := *f
+				fs.AddFlag(&copied)
 			})
 		},
 		Run: func(inv *cli.Invocation) (any, error) {

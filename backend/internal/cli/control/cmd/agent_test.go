@@ -257,47 +257,84 @@ func TestRunAgentInterrupt_FansOutAcrossWorkersConcurrentlyInDeterministicOrder(
 type sendDeliveryDispatcher struct {
 	mu      sync.Mutex
 	methods []string
+	// refusal, when set, is the text with which the Worker refuses each steer
+	// and each preemption, as it does when no turn runs. The queue that it
+	// lists then holds no turn.
+	refusal string
 }
 
 func (d *sendDeliveryDispatcher) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
 	d.mu.Lock()
 	d.methods = append(d.methods, req.GetMethod())
+	refusal := d.refusal
 	d.mu.Unlock()
 	switch req.GetMethod() {
 	case leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure:
 		writeProtoResponse(rw, &leapmuxv1.EnqueueAgentInputResponse{})
 	case leapmuxv1connect.WorkerAgentInputServiceSteerQueuedAgentInputProcedure:
+		if refusal != "" {
+			_ = rw.SendError(int32(codes.FailedPrecondition), refusal)
+			return
+		}
 		writeProtoResponse(rw, &leapmuxv1.SteerQueuedAgentInputResponse{})
 	case leapmuxv1connect.WorkerAgentInputServicePreemptQueuedAgentInputProcedure:
+		if refusal != "" {
+			_ = rw.SendError(int32(codes.FailedPrecondition), refusal)
+			return
+		}
 		writeProtoResponse(rw, &leapmuxv1.PreemptQueuedAgentInputResponse{})
+	case leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure:
+		writeProtoResponse(rw, &leapmuxv1.ListAgentInputQueueResponse{Snapshot: &leapmuxv1.AgentInputQueueSnapshot{}})
 	default:
 		_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
 	}
 }
 
+// sendDeliveryCases gives each flag of `agent send` that asks for a delivery
+// after the enqueue, with the Worker method that it calls and the texts of
+// two refusals of that method: idleRefusal when no turn runs, and turnRefusal
+// when the provider of the running turn cannot take the delivery.
+var sendDeliveryCases = []struct {
+	flag        string
+	method      string
+	idleRefusal string
+	turnRefusal string
+}{
+	{
+		flag: "--steer", method: leapmuxv1connect.WorkerAgentInputServiceSteerQueuedAgentInputProcedure,
+		idleRefusal: "active turn ended before steering", turnRefusal: "agent provider does not support steering",
+	},
+	{
+		flag: "--preempt", method: leapmuxv1connect.WorkerAgentInputServicePreemptQueuedAgentInputProcedure,
+		idleRefusal: "queue state does not permit preemption", turnRefusal: "agent provider does not support preemption",
+	},
+}
+
+// startSendDeliveryHarness serves the agent agentID of worker-A behind the
+// Hub's E2EE channel, with disp as its Worker.
+func startSendDeliveryHarness(t *testing.T, agentID string, disp *sendDeliveryDispatcher) *hubChannelHarness {
+	t.Helper()
+	hub := &recordingHub{
+		workers: workerRows("worker-A"),
+		locateTab: &leapmuxv1.WorkspaceTab{
+			Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: agentID},
+			TileId:      "root-1",
+			WorkerId:    "worker-A",
+			WorkspaceId: "ws-1",
+		},
+	}
+	h := startHubChannelHarness(t, hub, disp)
+	h.dispatcher.Handle(leapmuxv1connect.WorkerAgentInputServiceSteerQueuedAgentInputProcedure, channel.Registration{}, disp.DispatchWith)
+	h.dispatcher.Handle(leapmuxv1connect.WorkerAgentInputServicePreemptQueuedAgentInputProcedure, channel.Registration{}, disp.DispatchWith)
+	return h
+}
+
 func TestRunAgentSend_SharesOneChannelForSteerAndPreempt(t *testing.T) {
 	agID := fullTestID("ag-send-delivery")
-	for _, tc := range []struct {
-		flag   string
-		method string
-	}{
-		{flag: "--steer", method: leapmuxv1connect.WorkerAgentInputServiceSteerQueuedAgentInputProcedure},
-		{flag: "--preempt", method: leapmuxv1connect.WorkerAgentInputServicePreemptQueuedAgentInputProcedure},
-	} {
+	for _, tc := range sendDeliveryCases {
 		t.Run(tc.flag, func(t *testing.T) {
 			disp := &sendDeliveryDispatcher{}
-			hub := &recordingHub{
-				workers: workerRows("worker-A"),
-				locateTab: &leapmuxv1.WorkspaceTab{
-					Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: agID},
-					TileId:      "root-1",
-					WorkerId:    "worker-A",
-					WorkspaceId: "ws-1",
-				},
-			}
-			h := startHubChannelHarness(t, hub, disp)
-			h.dispatcher.Handle(leapmuxv1connect.WorkerAgentInputServiceSteerQueuedAgentInputProcedure, channel.Registration{}, disp.DispatchWith)
-			h.dispatcher.Handle(leapmuxv1connect.WorkerAgentInputServicePreemptQueuedAgentInputProcedure, channel.Registration{}, disp.DispatchWith)
+			h := startSendDeliveryHarness(t, agID, disp)
 
 			data := runControl(t, "agent", "send", agID, "urgent message", tc.flag, "--hub", h.url).Data(t)
 			assert.Equal(t, agID, data["id"])
@@ -305,6 +342,29 @@ func TestRunAgentSend_SharesOneChannelForSteerAndPreempt(t *testing.T) {
 			assert.Equal(t, []string{
 				leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure,
 				tc.method,
+			}, disp.methods)
+		})
+	}
+}
+
+// Over the Hub's E2EE channel, the Worker's refusal of a steer or a
+// preemption reaches the command with its code, and the command reads the
+// queue on the same channel to judge the refusal. With no running turn, the
+// command succeeds.
+func TestRunAgentSend_JudgesARefusalOnTheSameChannel(t *testing.T) {
+	agID := fullTestID("ag-send-delivery")
+	for _, tc := range sendDeliveryCases {
+		t.Run(tc.flag, func(t *testing.T) {
+			disp := &sendDeliveryDispatcher{refusal: tc.idleRefusal}
+			h := startSendDeliveryHarness(t, agID, disp)
+
+			data := runControl(t, "agent", "send", agID, "urgent message", tc.flag, "--hub", h.url).Data(t)
+			assert.Equal(t, agID, data["id"])
+			assert.Equal(t, 1, h.channelOpens(), "the queue read must share the E2EE channel of the %s request", tc.flag)
+			assert.Equal(t, []string{
+				leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure,
+				tc.method,
+				leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure,
 			}, disp.methods)
 		})
 	}

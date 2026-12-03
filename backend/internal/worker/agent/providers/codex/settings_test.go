@@ -184,7 +184,7 @@ func TestCodexUpdateSettingsPublishesRequestedValues(t *testing.T) {
 	updated := a.UpdateSettings(map[string]string{
 		agent.OptionIDModel:                    "gpt-5.2",
 		agent.OptionIDEffort:                   "low",
-		agent.OptionIDPermissionMode:           contracts.CodexPermissionModeNever,
+		agent.OptionIDPermissionMode:           ModeNever,
 		contracts.CodexOptionPermissionProfile: ProfileReadOnly,
 		contracts.CodexOptionServiceTier:       "fast",
 	})
@@ -194,7 +194,7 @@ func TestCodexUpdateSettingsPublishesRequestedValues(t *testing.T) {
 	assert.Empty(t, requests(), "active settings must not read thread-agnostic global config")
 	assert.Equal(t, "gpt-5.2", a.model)
 	assert.Equal(t, "low", a.effort)
-	assert.Equal(t, contracts.CodexPermissionModeNever, a.permissionMode)
+	assert.Equal(t, ModeNever, a.permissionMode)
 	assert.Equal(t, ProfileReadOnly, a.permissionProfile)
 	assert.Equal(t, "fast", a.serviceTier)
 
@@ -202,7 +202,7 @@ func TestCodexUpdateSettingsPublishesRequestedValues(t *testing.T) {
 	refresh := sink.LastSettingsRefresh()
 	assert.Equal(t, "gpt-5.2", refresh.Model)
 	assert.Equal(t, "low", refresh.Effort)
-	assert.Equal(t, contracts.CodexPermissionModeNever, refresh.PermissionMode)
+	assert.Equal(t, ModeNever, refresh.PermissionMode)
 }
 
 func TestCodexUpdateSettingsPreservesRequestedThreadSettings(t *testing.T) {
@@ -214,15 +214,15 @@ func TestCodexUpdateSettingsPreservesRequestedThreadSettings(t *testing.T) {
 
 	updated := a.UpdateSettings(map[string]string{
 		agent.OptionIDEffort:                   "low",
-		agent.OptionIDPermissionMode:           contracts.CodexPermissionModeNever,
-		contracts.CodexOptionPermissionProfile: contracts.CodexPermissionProfileDangerFullAccess,
+		agent.OptionIDPermissionMode:           ModeNever,
+		contracts.CodexOptionPermissionProfile: ProfileDangerFullAccess,
 		contracts.CodexOptionServiceTier:       ServiceTierFast,
 	})
 
 	require.True(t, updated.AppliedLive)
 	assert.Equal(t, "low", a.effort)
-	assert.Equal(t, contracts.CodexPermissionModeNever, a.permissionMode)
-	assert.Equal(t, contracts.CodexPermissionProfileDangerFullAccess, a.permissionProfile)
+	assert.Equal(t, ModeNever, a.permissionMode)
+	assert.Equal(t, ProfileDangerFullAccess, a.permissionProfile)
 	assert.Equal(t, ServiceTierFast, a.serviceTier)
 	assert.Empty(t, requests())
 }
@@ -462,7 +462,7 @@ func TestCodexThreadParams(t *testing.T) {
 	assert.Equal(t, "/work", fast["cwd"])
 	assert.Equal(t, ModeAskForApproval, fast["approvalPolicy"])
 	assert.Equal(t, codexReviewerUser, fast["approvalsReviewer"])
-	assert.Equal(t, contracts.CodexPermissionProfileWorkspace, fast["permissions"])
+	assert.Equal(t, ProfileWorkspace, fast["permissions"])
 	assert.NotContains(t, fast, "sandbox", "Codex refuses the legacy sandbox field beside a profile")
 	assert.Equal(t, ServiceTierFast, fast["serviceTier"], "a non-default tier is sent")
 
@@ -483,15 +483,15 @@ func TestCodexThreadParams(t *testing.T) {
 	assert.NotContains(t, unsetModel, "model", "an unset model lets Codex resolve the model")
 
 	// Approve for Me is the on-request policy with the auto-review reviewer.
-	smart := codexThreadParams("gpt-5.4", "/work", codexPermissionSettings{mode: contracts.CodexPermissionModeApproveForMe, profile: contracts.CodexPermissionProfileWorkspace}, "")
+	smart := codexThreadParams("gpt-5.4", "/work", codexPermissionSettings{mode: ModeApproveForMe, profile: ProfileWorkspace}, "")
 	assert.Equal(t, ModeAskForApproval, smart["approvalPolicy"])
 	assert.Equal(t, codexReviewerAutoReview, smart["approvalsReviewer"])
 
 	// Full access is the never policy on the danger-full-access profile, reviewed by the user.
-	bypass := codexThreadParams("gpt-5.4", "/work", codexPermissionSettings{mode: contracts.CodexPermissionModeNever, profile: contracts.CodexPermissionProfileDangerFullAccess}, "")
-	assert.Equal(t, contracts.CodexPermissionModeNever, bypass["approvalPolicy"])
+	bypass := codexThreadParams("gpt-5.4", "/work", codexPermissionSettings{mode: ModeNever, profile: ProfileDangerFullAccess}, "")
+	assert.Equal(t, ModeNever, bypass["approvalPolicy"])
 	assert.Equal(t, codexReviewerUser, bypass["approvalsReviewer"])
-	assert.Equal(t, contracts.CodexPermissionProfileDangerFullAccess, bypass["permissions"])
+	assert.Equal(t, ProfileDangerFullAccess, bypass["permissions"])
 
 	// An unset permission setting states no field, so Codex keeps its own.
 	unset := codexThreadParams("gpt-5.4", "/work", codexPermissionSettings{}, "")
@@ -1006,8 +1006,8 @@ func TestCodexUpdateSettingsSendsPermissionsToTheThread(t *testing.T) {
 	})
 
 	result := a.UpdateSettings(map[string]string{
-		agent.OptionIDPermissionMode:           contracts.CodexPermissionModeApproveForMe,
-		contracts.CodexOptionPermissionProfile: contracts.CodexPermissionProfileWorkspace,
+		agent.OptionIDPermissionMode:           ModeApproveForMe,
+		contracts.CodexOptionPermissionProfile: ProfileWorkspace,
 	})
 
 	sent := requests()
@@ -1021,7 +1021,7 @@ func TestCodexUpdateSettingsSendsPermissionsToTheThread(t *testing.T) {
 		"effort":            "high",
 		"approvalPolicy":    ModeAskForApproval,
 		"approvalsReviewer": codexReviewerAutoReview,
-		"permissions":       contracts.CodexPermissionProfileWorkspace,
+		"permissions":       ProfileWorkspace,
 		"collaborationMode": map[string]interface{}{
 			"mode": CollaborationDefault,
 			"settings": map[string]interface{}{
@@ -1032,10 +1032,10 @@ func TestCodexUpdateSettingsSendsPermissionsToTheThread(t *testing.T) {
 		},
 		"serviceTier": nil,
 	}, sent[0].Params)
-	assert.Equal(t, contracts.CodexPermissionModeApproveForMe, a.permissionMode)
+	assert.Equal(t, ModeApproveForMe, a.permissionMode)
 	assert.True(t, a.permissionsAcknowledged)
 	assert.Equal(t, agent.OptionSettlementConfirmed, result.Settlements[agent.OptionIDPermissionMode].State)
-	assert.Equal(t, contracts.CodexPermissionModeApproveForMe, *result.Settlements[agent.OptionIDPermissionMode].Value)
+	assert.Equal(t, ModeApproveForMe, *result.Settlements[agent.OptionIDPermissionMode].Value)
 }
 
 func TestCodexUpdateSettingsSendsNothingWithoutAPermissionChange(t *testing.T) {
@@ -1045,7 +1045,7 @@ func TestCodexUpdateSettingsSendsNothingWithoutAPermissionChange(t *testing.T) {
 		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 	})
 	a.permissionMode = ModeAskForApproval
-	a.permissionProfile = contracts.CodexPermissionProfileWorkspace
+	a.permissionProfile = ProfileWorkspace
 
 	a.UpdateSettings(map[string]string{
 		agent.OptionIDPermissionMode:     ModeAskForApproval,
@@ -1067,7 +1067,7 @@ func TestCodexUpdateSettingsChangesTheActiveTurnReviewer(t *testing.T) {
 	})
 	a.mainTurn.id = "turn-1"
 
-	a.UpdateSettings(map[string]string{agent.OptionIDPermissionMode: contracts.CodexPermissionModeApproveForMe})
+	a.UpdateSettings(map[string]string{agent.OptionIDPermissionMode: ModeApproveForMe})
 
 	sent := requests()
 	require.Len(t, sent, 2)
@@ -1091,10 +1091,10 @@ func TestCodexUpdateSettingsRestoresARefusedPermission(t *testing.T) {
 		return agenttest.RPCReply{Error: json.RawMessage(`{"code":-32600,"message":"invalid thread settings override: approvals reviewer is not allowed"}`)}
 	})
 	a.permissionMode = ModeAskForApproval
-	a.permissionProfile = contracts.CodexPermissionProfileWorkspace
+	a.permissionProfile = ProfileWorkspace
 	a.mainTurn.id = "turn-1"
 
-	result := a.UpdateSettings(map[string]string{agent.OptionIDPermissionMode: contracts.CodexPermissionModeApproveForMe})
+	result := a.UpdateSettings(map[string]string{agent.OptionIDPermissionMode: ModeApproveForMe})
 
 	assert.Equal(t, ModeAskForApproval, a.permissionMode, "the refused mode returns to the prior one")
 	assert.True(t, a.permissionsAcknowledged, "Codex still holds the prior values")
@@ -1116,11 +1116,11 @@ func TestCodexUpdateSettingsReportsAnUnconfirmedActiveReviewer(t *testing.T) {
 			return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 		})
 		a.mainTurn.id = "turn-1"
-		result := a.UpdateSettings(map[string]string{agent.OptionIDPermissionMode: contracts.CodexPermissionModeApproveForMe})
+		result := a.UpdateSettings(map[string]string{agent.OptionIDPermissionMode: ModeApproveForMe})
 		for _, id := range codexPermissionOptionIDs {
 			assert.Equal(t, agent.OptionSettlementUnresolved, result.Settlements[id].State)
 		}
-		assert.Equal(t, contracts.CodexPermissionModeApproveForMe, a.permissionMode, "the thread accepted the setting for later turns")
+		assert.Equal(t, ModeApproveForMe, a.permissionMode, "the thread accepted the setting for later turns")
 	}
 }
 
@@ -1158,11 +1158,11 @@ func TestCodexActiveReviewerSettlementFollowsTheRequestedTurn(t *testing.T) {
 				return agenttest.RPCReply{Result: json.RawMessage(test.response)}
 			})
 			a.mainTurn.id = "turn-1"
-			result := a.UpdateSettings(map[string]string{agent.OptionIDPermissionMode: contracts.CodexPermissionModeApproveForMe})
+			result := a.UpdateSettings(map[string]string{agent.OptionIDPermissionMode: ModeApproveForMe})
 			for _, id := range codexPermissionOptionIDs {
 				assert.Equal(t, test.unresolved, result.Settlements[id].State == agent.OptionSettlementUnresolved)
 			}
-			assert.Equal(t, contracts.CodexPermissionModeApproveForMe, a.permissionMode)
+			assert.Equal(t, ModeApproveForMe, a.permissionMode)
 		})
 	}
 }
@@ -1180,7 +1180,7 @@ func TestCodexUpdateSettingsRejectsAnAbsentCurrentMethod(t *testing.T) {
 	prior := a.permissionMode
 	priorAcknowledged := a.permissionsAcknowledged
 
-	result := a.UpdateSettings(map[string]string{agent.OptionIDPermissionMode: contracts.CodexPermissionModeApproveForMe})
+	result := a.UpdateSettings(map[string]string{agent.OptionIDPermissionMode: ModeApproveForMe})
 
 	assert.Equal(t, prior, a.permissionMode, "a refused method must restore the previous settings")
 	assert.Equal(t, priorAcknowledged, a.permissionsAcknowledged, "the refused update preserves the prior acknowledgement")
@@ -1206,17 +1206,17 @@ func TestCodexUpdateSettingsKeepsAnUnofferedPermission(t *testing.T) {
 		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 	})
 	a.permissionMode = ModeAskForApproval
-	a.permissionProfile = contracts.CodexPermissionProfileWorkspace
-	a.refusedModes = map[string]struct{}{contracts.CodexPermissionModeApproveForMe: {}}
-	a.permissionProfiles = codexPermissionProfileCatalog{available: true, options: []*leapmuxv1.AvailableOption{{Id: contracts.CodexPermissionProfileWorkspace}, {Id: ProfileReadOnly}}}
+	a.permissionProfile = ProfileWorkspace
+	a.refusedModes = map[string]struct{}{ModeApproveForMe: {}}
+	a.permissionProfiles = codexPermissionProfileCatalog{available: true, options: []*leapmuxv1.AvailableOption{{Id: ProfileWorkspace}, {Id: ProfileReadOnly}}}
 
 	a.UpdateSettings(map[string]string{
-		agent.OptionIDPermissionMode:           contracts.CodexPermissionModeApproveForMe,
-		contracts.CodexOptionPermissionProfile: contracts.CodexPermissionProfileDangerFullAccess,
+		agent.OptionIDPermissionMode:           ModeApproveForMe,
+		contracts.CodexOptionPermissionProfile: ProfileDangerFullAccess,
 	})
 
 	assert.Equal(t, ModeAskForApproval, a.permissionMode, "the requirements refuse this mode")
-	assert.Equal(t, contracts.CodexPermissionProfileWorkspace, a.permissionProfile, "the catalog does not offer this profile")
+	assert.Equal(t, ProfileWorkspace, a.permissionProfile, "the catalog does not offer this profile")
 	assert.Empty(t, requests(), "nothing changed, so nothing goes to Codex")
 }
 
@@ -1230,11 +1230,11 @@ func TestCodexUpdateSettingsToBypassApprovesPendingRequests(t *testing.T) {
 		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 	})
 	a.permissionMode = ModeAskForApproval
-	a.permissionProfile = contracts.CodexPermissionProfileWorkspace
+	a.permissionProfile = ProfileWorkspace
 	handleCodexOutput(a, providerkit.ParseLine([]byte(`{"jsonrpc":"2.0","id":41,"method":"item/fileChange/requestApproval","params":{"threadId":"thread-1","availableDecisions":["accept","cancel"]}}`)))
 	require.Equal(t, 1, sink.PublishedControlCount())
 
-	a.UpdateSettings(contracts.CodexBypassOptions())
+	a.UpdateSettings(codexPermissionPresets()[agent.PermissionPresetBypass])
 
 	require.Eventually(t, func() bool { return len(sink.Notifications()) == 1 }, time.Second, time.Millisecond)
 	assert.Equal(t, []string{"jsonrpc:41"}, sink.CanceledControls())
@@ -1249,7 +1249,7 @@ func TestCodexUpdateSettingsToBypassWaitsForCodex(t *testing.T) {
 	})
 	handleCodexOutput(a, providerkit.ParseLine([]byte(`{"jsonrpc":"2.0","id":41,"method":"item/fileChange/requestApproval","params":{"threadId":"thread-1"}}`)))
 
-	a.UpdateSettings(contracts.CodexBypassOptions())
+	a.UpdateSettings(codexPermissionPresets()[agent.PermissionPresetBypass])
 
 	assert.Empty(t, sink.CanceledControls(), "a refused bypass approves nothing")
 	assert.Empty(t, sink.Notifications())
@@ -1278,28 +1278,28 @@ func TestCodexOptionGroupsFollowTheLiveCatalog(t *testing.T) {
 	}
 
 	// The static seed applies before discovery.
-	assert.Equal(t, []string{ModeAskForApproval, contracts.CodexPermissionModeApproveForMe, ModeUnlessTrusted, contracts.CodexPermissionModeNever}, optionIDs(groupByID(agent.OptionIDPermissionMode)))
-	assert.Equal(t, []string{contracts.CodexPermissionProfileWorkspace, ProfileReadOnly, contracts.CodexPermissionProfileDangerFullAccess}, optionIDs(groupByID(contracts.CodexOptionPermissionProfile)))
+	assert.Equal(t, []string{ModeAskForApproval, ModeApproveForMe, ModeUnlessTrusted, ModeNever}, optionIDs(groupByID(agent.OptionIDPermissionMode)))
+	assert.Equal(t, []string{ProfileWorkspace, ProfileReadOnly, ProfileDangerFullAccess}, optionIDs(groupByID(contracts.CodexOptionPermissionProfile)))
 
 	// The requirements remove a mode, and discovery replaces the profiles.
 	a.Mu.Lock()
-	a.refusedModes = map[string]struct{}{contracts.CodexPermissionModeApproveForMe: {}, contracts.CodexPermissionModeNever: {}}
-	a.permissionProfiles = codexPermissionProfileCatalog{available: true, options: []*leapmuxv1.AvailableOption{codexPermissionProfileOption(contracts.CodexPermissionProfileWorkspace, ""), codexPermissionProfileOption("team", "The team profile.")}}
+	a.refusedModes = map[string]struct{}{ModeApproveForMe: {}, ModeNever: {}}
+	a.permissionProfiles = codexPermissionProfileCatalog{available: true, options: []*leapmuxv1.AvailableOption{codexPermissionProfileOption(ProfileWorkspace, ""), codexPermissionProfileOption("team", "The team profile.")}}
 	a.permissionMode = ModeAskForApproval
-	a.permissionProfile = contracts.CodexPermissionProfileWorkspace
+	a.permissionProfile = ProfileWorkspace
 	a.Mu.Unlock()
 	assert.Equal(t, []string{ModeAskForApproval, ModeUnlessTrusted}, optionIDs(groupByID(agent.OptionIDPermissionMode)))
-	assert.Equal(t, []string{contracts.CodexPermissionProfileWorkspace, "team"}, optionIDs(groupByID(contracts.CodexOptionPermissionProfile)))
+	assert.Equal(t, []string{ProfileWorkspace, "team"}, optionIDs(groupByID(contracts.CodexOptionPermissionProfile)))
 
 	// A current value that the live catalog omits stays listed.
 	a.Mu.Lock()
-	a.permissionMode = contracts.CodexPermissionModeNever
-	a.permissionProfile = contracts.CodexPermissionProfileDangerFullAccess
+	a.permissionMode = ModeNever
+	a.permissionProfile = ProfileDangerFullAccess
 	a.Mu.Unlock()
-	assert.Equal(t, []string{ModeAskForApproval, ModeUnlessTrusted, contracts.CodexPermissionModeNever}, optionIDs(groupByID(agent.OptionIDPermissionMode)))
+	assert.Equal(t, []string{ModeAskForApproval, ModeUnlessTrusted, ModeNever}, optionIDs(groupByID(agent.OptionIDPermissionMode)))
 	profiles := groupByID(contracts.CodexOptionPermissionProfile)
-	assert.Equal(t, []string{contracts.CodexPermissionProfileWorkspace, "team", contracts.CodexPermissionProfileDangerFullAccess}, optionIDs(profiles))
-	assert.Equal(t, contracts.CodexPermissionProfileDangerFullAccess, profiles.GetCurrentValue())
+	assert.Equal(t, []string{ProfileWorkspace, "team", ProfileDangerFullAccess}, optionIDs(profiles))
+	assert.Equal(t, ProfileDangerFullAccess, profiles.GetCurrentValue())
 	assert.Len(t, codexBuiltinProfiles, 3, "listing the current value never changes the shared seed")
 }
 
@@ -1354,10 +1354,10 @@ func TestCodexUpdateSettingsConfirmsASmartPlanApproval(t *testing.T) {
 	a.threadID = "thread-1"
 	a.permissionsAcknowledged = true
 	a.permissionMode = ModeAskForApproval
-	a.permissionProfile = contracts.CodexPermissionProfileWorkspace
+	a.permissionProfile = ProfileWorkspace
 	a.collaborationMode = CollaborationPlan
 
-	wanted := codexProvider{}.PlanApprovalOptions(contracts.CodexPermissionModeApproveForMe)
+	wanted := codexProvider{}.PlanApprovalOptions(ModeApproveForMe)
 	result := a.UpdateSettings(wanted)
 
 	require.True(t, result.AppliedLive)

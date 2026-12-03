@@ -12,22 +12,11 @@ import { classifyClaudeCodeMessage } from './classification'
 // Side-effect import to register the Claude plugin.
 import './plugin'
 
-describe('claude permission presets', () => {
+describe('claude session capability', () => {
   const plugin = providerFor(AgentProvider.CLAUDE_CODE)!
 
   it('states that the goal status is unconfirmed', () => {
     expect(plugin.session?.goalStatusUnconfirmed).toBe(true)
-  })
-
-  it('maps smart and bypass permissions to Claude modes', () => {
-    expect(plugin?.controls?.permissionPresets).toEqual({
-      smart: {
-        sets: { permissionMode: 'auto' },
-      },
-      bypass: {
-        sets: { permissionMode: 'bypassPermissions' },
-      },
-    })
   })
 })
 

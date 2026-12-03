@@ -155,6 +155,16 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		}
 	}
 
+	// A permission preset is the provider's settings change under a standard
+	// name, so it joins the requested options before the defaults fill the
+	// rest and before the validation below reads them. A preset that the
+	// provider does not offer fails the request before any work starts.
+	requested, err := svc.Agents.Registry().ApplyPermissionPreset(agentProvider, r.GetPermissionPreset(), mergeOptions(nil, r.GetOptions()))
+	if err != nil {
+		sendInvalidArgument(sender, err.Error())
+		return
+	}
+
 	// A client-set title is CLEANED, never refused, with the rule
 	// that validate.CleanName documents. RenameAgent,
 	// RenameTerminal and the plan auto-rename apply the same
@@ -205,9 +215,9 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	}
 
 	// Resolve the initial option selections: the client's requested values
-	// (model/effort/permissionMode/provider options), filled with provider
-	// defaults for any missing well-known and provider-specific ids.
-	requested := mergeOptions(nil, r.GetOptions())
+	// (model/effort/permissionMode/provider options, and the options of its
+	// permission preset), filled with provider defaults for any missing
+	// well-known and provider-specific ids.
 	hasExistingSession := resumeSessionID != "" || forkSourceAgentID != ""
 	launch := resolveLaunchOptions(svc.Agents.Registry(), requested, agentProvider, hasExistingSession)
 	options := launch.Options

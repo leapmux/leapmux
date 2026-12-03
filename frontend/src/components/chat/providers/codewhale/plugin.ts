@@ -7,7 +7,6 @@ import { codewhaleOutputFilePaths } from './extractors/outputFilePaths'
 import { codewhaleResultDivider } from './extractors/resultDivider'
 import { codewhaleExtractRow } from './extractors/row'
 import { codewhaleConfiguration } from './pluginConfiguration'
-import { codewhaleControls } from './pluginControls'
 import { codewhaleNeedsRequest, codewhaleSpanRole } from './spanRole'
 
 const codewhalePlugin: ProviderPlugin = {
@@ -21,7 +20,6 @@ const codewhalePlugin: ProviderPlugin = {
     compactionStart: codewhaleCompactionStart,
     extractDivider: codewhaleResultDivider,
   },
-  controls: codewhaleControls,
   configuration: codewhaleConfiguration,
 }
 

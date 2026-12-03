@@ -323,6 +323,10 @@ message OpenAgentRequest {
     // with an independent copy of that conversation.
     AgentForkSource fork_source = 11;
   }
+  // A standard permission preset that the Worker adds to `options`. The Worker
+  // refuses a preset that the provider does not offer, and a preset that sets
+  // an option to another value than `options` gives it.
+  PermissionPresetKind permission_preset = 12;
 }
 
 message OpenAgentResponse {
@@ -508,6 +512,10 @@ message AgentInfo {
   // immutable agent_session_id (for example, Pi and Oh My Pi session file paths).
   // Empty when agent_session_id itself is the resume handle.
   string resume_handle = 29;
+  // The standard permission presets that the agent's provider offers, at most
+  // one of each kind. A client offers a preset only while the live
+  // option_groups carry every value that the preset selects.
+  repeated PermissionPreset permission_presets = 30;
 }
 
 // AgentStartupPrompt describes a one-time user confirmation that a provider
@@ -582,6 +590,27 @@ message AvailableOptionGroup {
   // for a mutable group, and for a read-only group whose reason is only that the
   // agent controls it.
   string read_only_reason = 8;
+}
+
+// PermissionPresetKind identifies a standard permission preset. Each provider
+// states which presets it offers and the settings that each one selects
+// (agent.Registration.PermissionPresets in the Worker).
+enum PermissionPresetKind {
+  PERMISSION_PRESET_KIND_UNSPECIFIED = 0;
+  // The provider runs routine calls and asks before the calls that it judges
+  // risky, for example through a classifier or a review model.
+  PERMISSION_PRESET_KIND_SMART = 1;
+  // The agent runs every call without asking for approval.
+  PERMISSION_PRESET_KIND_BYPASS = 2;
+}
+
+// PermissionPreset is one standard permission preset of a provider: the
+// complete settings change that selects it.
+message PermissionPreset {
+  PermissionPresetKind kind = 1;
+  // The option values that the preset selects, keyed by option-group id. A
+  // preset sets the axes that its provider needs, so no key is guaranteed.
+  map<string, string> options = 2;
 }
 
 // --- Agent Messaging ---
@@ -1584,6 +1613,9 @@ message AnswerControlResponse {
 // the included ids change; omitted ids are left untouched.
 message AgentSettings {
   map<string, string> options = 1;
+  // A standard permission preset that the Worker adds to `options`, under the
+  // rules of OpenAgentRequest.permission_preset.
+  PermissionPresetKind permission_preset = 2;
 }
 
 message UpdateAgentSettingsRequest {

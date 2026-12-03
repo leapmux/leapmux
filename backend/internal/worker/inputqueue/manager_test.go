@@ -145,6 +145,83 @@ func TestManagerSteerOfAFutureHeadReportsTheSchedule(t *testing.T) {
 	assert.Empty(t, dispatcher.steered)
 }
 
+// `leapmux agent send --steer` and `--preempt` queue the message, and then ask
+// for the steer or the preemption in a second call. The enqueue schedules a
+// drain, so the second call can arrive before any turn runs, or after the
+// drain took the message for a turn of its own. The manager refuses the steer
+// and the preemption in both cases, although nothing holds the message back,
+// and the drain delivers the message. The CLI reads the queue after such a
+// refusal (deliverQueuedInput), so that it does not report a message that the
+// agent reads at once as a message that waits.
+func TestManagerRefusesASteerOrPreemptionWhenNoTurnHoldsTheInputBack(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		deliver func(*Manager, context.Context, string, string) (Snapshot, error)
+		// idleErr is the refusal before any turn runs, and takenErr the
+		// refusal after the drain took the input.
+		idleErr, takenErr error
+	}{
+		{name: "steer", deliver: (*Manager).Steer, idleErr: ErrTurnEnded, takenErr: ErrSteeringState},
+		{name: "preempt", deliver: (*Manager).Preempt, idleErr: ErrPreemptionState, takenErr: ErrPreemptionState},
+	} {
+		input := NewItem{ID: "in-1", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "Read this now."}
+		t.Run(tc.name+" before the drain", func(t *testing.T) {
+			t.Parallel()
+			_, store := newStoreFixture(t)
+			dispatcher := &recordingDispatcher{steering: true, preemption: true}
+			manager := NewManager(store, dispatcher, &recordingObserver{})
+			t.Cleanup(manager.StopAndWait)
+			// An enqueue through the store schedules no drain, so the queue
+			// stays as it is between the enqueue and its drain.
+			_, err := store.Enqueue(t.Context(), input)
+			require.NoError(t, err)
+
+			_, err = tc.deliver(manager, t.Context(), "agent-1", "in-1")
+			require.ErrorIs(t, err, tc.idleErr)
+			snapshot, err := store.Snapshot(t.Context(), "agent-1")
+			require.NoError(t, err)
+			assert.False(t, snapshot.ActiveTurn)
+			require.Len(t, snapshot.Items, 1)
+			assert.Equal(t, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED, snapshot.Items[0].State, "the drain still delivers the input")
+			dispatcher.mu.Lock()
+			defer dispatcher.mu.Unlock()
+			assert.Empty(t, dispatcher.steered)
+			assert.Empty(t, dispatcher.interrupted)
+		})
+		t.Run(tc.name+" after the drain took the input", func(t *testing.T) {
+			t.Parallel()
+			_, store := newStoreFixture(t)
+			started := make(chan struct{})
+			release := make(chan struct{})
+			dispatcher := &recordingDispatcher{steering: true, preemption: true, dispatchStarted: started, dispatchRelease: release}
+			manager := NewManager(store, dispatcher, &recordingObserver{})
+			t.Cleanup(manager.StopAndWait)
+			var releaseOnce sync.Once
+			releaseDispatch := func() { releaseOnce.Do(func() { close(release) }) }
+			// A cleanup runs before the ones registered earlier, so a failed
+			// assertion releases the provider call before StopAndWait joins it.
+			t.Cleanup(releaseDispatch)
+			_, err := manager.Enqueue(t.Context(), input)
+			require.NoError(t, err)
+			select {
+			case <-started:
+			case <-time.After(eventuallyWait):
+				t.Fatal("the drain did not dispatch the input")
+			}
+
+			_, err = tc.deliver(manager, t.Context(), "agent-1", "in-1")
+			require.ErrorIs(t, err, tc.takenErr)
+			releaseDispatch()
+			assert.Equal(t, []string{"in-1"}, dispatcher.dispatches(), "the drain delivers the input")
+			dispatcher.mu.Lock()
+			defer dispatcher.mu.Unlock()
+			assert.Empty(t, dispatcher.steered)
+			assert.Empty(t, dispatcher.interrupted)
+		})
+	}
+}
+
 func TestManagerSteerOfASurvivorIsNotRequeuedWhenTheTurnEndsDuringTheCall(t *testing.T) {
 	t.Parallel()
 	for _, rowAtEcho := range []bool{false, true} {

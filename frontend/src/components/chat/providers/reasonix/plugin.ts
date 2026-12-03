@@ -4,14 +4,12 @@ import { registerACPProvider } from '../acp/registerACPProvider'
 import { reasonixOutputFilePaths } from './extractors/outputFilePaths'
 import { reasonixToolCallAdapter } from './extractors/toolCall'
 import { reasonixNativeNotifications } from './notification'
-import { reasonixPermissionPresets } from './permissionPresets'
 
 registerACPProvider({
   toolCallAdapter: reasonixToolCallAdapter,
   provider: AgentProvider.REASONIX,
   defaultPermissionMode: REASONIX_MODE.Normal,
   planValue: REASONIX_MODE.Plan,
-  permissionPresets: reasonixPermissionPresets,
   nativeNotifications: reasonixNativeNotifications,
   attachments: {
     text: true,

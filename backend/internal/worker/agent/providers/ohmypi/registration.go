@@ -85,6 +85,11 @@ func Registration() agent.Registration {
 		// A session with no stored mode takes Write, which asks before a command
 		// runs. omp's own default is Yolo, which is the mode the bypass preset
 		// selects, so a resumed session must never fall back to it.
+		PermissionPresets: agent.PermissionPresets{
+			// omp's yolo runs every tool without asking. It is the only mode that matches
+			// Bypass. omp cannot decide which calls need approval, so it offers no Smart preset.
+			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: contracts.OhMyPiApprovalModeYolo},
+		},
 		PermissionDefaults: agent.PermissionDefaults{
 			Fallback: contracts.OhMyPiApprovalModeWrite,
 		},

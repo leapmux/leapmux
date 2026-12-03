@@ -7,7 +7,6 @@ import { kimiOutputFilePaths } from './extractors/outputFilePaths'
 import { kimiResultDivider } from './extractors/resultDivider'
 import { kimiExtractRow } from './extractors/row'
 import { kimiConfiguration } from './pluginConfiguration'
-import { kimiControls } from './pluginControls'
 import { resolveKimiMessage } from './resolveMessage'
 import { kimiNeedsRequest, kimiSpanRole } from './spanRole'
 
@@ -22,7 +21,6 @@ const kimiPlugin: ProviderPlugin = {
     extractDivider: kimiResultDivider,
     notificationEntry: kimiNotificationEntry,
   },
-  controls: kimiControls,
   session: {
     compactionBoundaryFromMessage: kimiCompactionBoundary,
   },

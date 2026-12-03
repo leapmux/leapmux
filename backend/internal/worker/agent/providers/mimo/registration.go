@@ -80,6 +80,12 @@ func Registration() agent.Registration {
 		ProviderOptionDefaults: map[string]string{
 			contracts.MiMoOptionPermissionPolicy: contracts.MiMoPermissionPolicyAsk,
 		},
+		// MiMo has no native permission mode. LeapMux's permission policy controls
+		// two native approval switches. Bypass enables both switches and approves
+		// every call, including deletes.
+		PermissionPresets: agent.PermissionPresets{
+			agent.PermissionPresetBypass: {contracts.MiMoOptionPermissionPolicy: contracts.MiMoPermissionPolicyBypass},
+		},
 		PermissionDefaults: agent.PermissionDefaults{
 			// A session with no stored mode runs the build agent, which is MiMo's
 			// own default agent.

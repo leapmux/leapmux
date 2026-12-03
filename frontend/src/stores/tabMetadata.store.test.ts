@@ -4,7 +4,7 @@ import { create } from '@bufbuild/protobuf'
 import { batch, createEffect, createRoot, createSignal } from 'solid-js'
 import { unwrap } from 'solid-js/store'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AgentStartupPromptSchema, AgentStatus, AvailableOptionGroupSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentStartupPromptSchema, AgentStatus, AvailableOptionGroupSchema, PermissionPresetKind, PermissionPresetSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { KEY_TAB_MRU, sessionStorageGet, sessionStorageSet, setStorageAccountForTests, storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { TEST_USER_ID } from '~/test-support/crdtBridge'
@@ -273,6 +273,40 @@ describe('tabMetadata', () => {
       // Explicit null clears.
       m.patch('a1', { startupPrompt: null })
       expect(m.get('a1')?.startupPrompt).toBeNull()
+    })
+
+    // Each ListAgents reply brings the presets as new messages, although a
+    // provider's presets never change, so an equal list keeps the stored one.
+    it('reuses an equal permissionPresets list and writes a changed one', () => {
+      const m = createTabMetadataStore()
+      const presets = (mode: string) => [
+        create(PermissionPresetSchema, {
+          kind: PermissionPresetKind.SMART,
+          options: { permissionMode: 'auto' },
+        }),
+        create(PermissionPresetSchema, {
+          kind: PermissionPresetKind.BYPASS,
+          options: { permissionMode: mode },
+        }),
+      ]
+      m.patch('a1', {
+        permissionPresets: presets('bypassPermissions'),
+      })
+      const stored = unwrap(m.get('a1')!).permissionPresets
+
+      m.patch('a1', {
+        permissionPresets: presets('bypassPermissions'),
+      })
+      expect(unwrap(m.get('a1')!).permissionPresets).toBe(stored)
+
+      m.patch('a1', {
+        permissionPresets: presets('yolo'),
+      })
+      expect(unwrap(m.get('a1')!).permissionPresets).not.toBe(stored)
+      expect(m.get('a1')?.permissionPresets?.[1]?.options).toEqual({ permissionMode: 'yolo' })
+
+      m.patch('a1', { permissionPresets: [] })
+      expect(m.get('a1')?.permissionPresets).toEqual([])
     })
   })
 

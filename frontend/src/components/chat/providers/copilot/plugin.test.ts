@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { COPILOT_EVENT, COPILOT_MODE, COPILOT_OPTION, COPILOT_PERMISSION_MODE, COPILOT_TOOL } from '~/generated/contracts/copilot-protocol'
+import { COPILOT_EVENT, COPILOT_MODE, COPILOT_OPTION, COPILOT_TOOL } from '~/generated/contracts/copilot-protocol'
 import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { copilotToolStart } from '~/test-support/copilotFixtures'
 import { providerQuotableText } from '~/test-support/toolCallFixture'
@@ -75,19 +75,6 @@ describe('copilot provider', () => {
       optionValues: { [COPILOT_OPTION.SessionMode]: '' },
     })).toBe(COPILOT_MODE.Interactive)
     expect(plugin?.configuration?.triggerModeGroupKey).toBe(COPILOT_OPTION.SessionMode)
-  })
-
-  // The two axes are independent: a preset moves the permission mode and leaves the
-  // session mode where the user put it.
-  it('maps the permission presets onto the native permission modes', () => {
-    expect(plugin?.controls?.permissionPresets).toEqual({
-      smart: {
-        sets: { permissionMode: COPILOT_PERMISSION_MODE.Assisted },
-      },
-      bypass: {
-        sets: { permissionMode: COPILOT_PERMISSION_MODE.AllowAll },
-      },
-    })
   })
 
   it('classifies the events that own a surface', () => {

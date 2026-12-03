@@ -1,6 +1,8 @@
 import type { AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
+import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
-import { activePermissionPreset, permissionPresetActive } from './providerSettings'
+import { PermissionPresetKind, PermissionPresetSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { activePermissionPreset, permissionPresetActive, permissionPresetsFromProto, samePermissionPreset } from './providerSettings'
 
 /**
  * A mutable option group fixture. `permissionPresetActive` reads the optimistic
@@ -135,5 +137,86 @@ describe('activePermissionPreset', () => {
 
   it('reports nothing without a catalog', () => {
     expect(activePermissionPreset(presets, undefined, undefined)).toBeUndefined()
+  })
+})
+
+describe('permissionPresetsFromProto', () => {
+  const smart = create(PermissionPresetSchema, {
+    kind: PermissionPresetKind.SMART,
+    options: { permissionMode: 'auto' },
+  })
+  const bypass = create(PermissionPresetSchema, {
+    kind: PermissionPresetKind.BYPASS,
+    options: { permissionMode: 'bypassPermissions', sandbox: 'off' },
+  })
+
+  it('keys each published preset by its kind', () => {
+    expect(permissionPresetsFromProto([bypass, smart])).toEqual({
+      smart: {
+        sets: { permissionMode: 'auto' },
+      },
+      bypass: {
+        sets: { permissionMode: 'bypassPermissions', sandbox: 'off' },
+      },
+    })
+  })
+
+  it('returns no preset for an agent that publishes none', () => {
+    expect(permissionPresetsFromProto([])).toEqual({})
+    expect(permissionPresetsFromProto(undefined)).toEqual({})
+  })
+
+  // A kind that no spec lists has no label to draw it with.
+  it('leaves out a kind that no spec lists', () => {
+    const unknown = create(PermissionPresetSchema, {
+      kind: 99 as PermissionPresetKind,
+      options: { permissionMode: 'x' },
+    })
+    const unspecified = create(PermissionPresetSchema, {
+      kind: PermissionPresetKind.UNSPECIFIED,
+      options: { permissionMode: 'y' },
+    })
+    expect(permissionPresetsFromProto([unknown, unspecified, smart])).toEqual({
+      smart: {
+        sets: { permissionMode: 'auto' },
+      },
+    })
+  })
+
+  it('copies the options, so a change to a preset leaves the message as it was', () => {
+    const presets = permissionPresetsFromProto([smart])
+    presets.smart!.sets.permissionMode = 'changed'
+    expect(smart.options.permissionMode).toBe('auto')
+  })
+})
+
+describe('samePermissionPreset', () => {
+  it('compares two presets by the values that they set', () => {
+    expect(samePermissionPreset({
+      sets: { permissionMode: 'auto' },
+    }, {
+      sets: { permissionMode: 'auto' },
+    })).toBe(true)
+    expect(samePermissionPreset({
+      sets: { permissionMode: 'auto' },
+    }, {
+      sets: { permissionMode: 'never' },
+    })).toBe(false)
+    expect(samePermissionPreset({
+      sets: { permissionMode: 'auto' },
+    }, {
+      sets: { permissionMode: 'auto', sandbox: 'off' },
+    })).toBe(false)
+    expect(samePermissionPreset({ sets: {} }, { sets: {} })).toBe(true)
+  })
+
+  it('treats an absent preset as equal only to another absent one', () => {
+    expect(samePermissionPreset(undefined, undefined)).toBe(true)
+    expect(samePermissionPreset(undefined, {
+      sets: { permissionMode: 'auto' },
+    })).toBe(false)
+    expect(samePermissionPreset({
+      sets: { permissionMode: 'auto' },
+    }, undefined)).toBe(false)
   })
 })

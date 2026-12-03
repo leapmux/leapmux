@@ -140,6 +140,15 @@ func Registration() agent.Registration {
 			qoderPermissionModeGroup(""),
 		},
 		AdditionalOptionIDs: []string{agent.OptionIDEffort},
+		// Auto approves the calls that Qoder finds safe and asks about the rest, so
+		// it is the Smart preset. Bypass Permissions runs every call without a
+		// prompt, and Qoder itself withdraws a pending ask when the mode changes to
+		// it, so it is the Bypass preset. Don't Ask denies calls instead of
+		// bypassing prompts.
+		PermissionPresets: agent.PermissionPresets{
+			agent.PermissionPresetSmart:  {agent.OptionIDPermissionMode: contracts.QoderModeAuto},
+			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: contracts.QoderModeBypassPermissions},
+		},
 		PermissionDefaults: agent.PermissionDefaults{
 			NewSession: map[string]string{agent.OptionIDPermissionMode: contracts.QoderModeDefault},
 			Fallback:   contracts.QoderModeDefault,

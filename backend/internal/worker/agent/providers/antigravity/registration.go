@@ -17,6 +17,9 @@ func Registration() agent.Registration {
 		Plugin:   antigravityProvider{}, Start: Start, Locator: antigravityLocator,
 		DefaultModels: []*agent.ModelInfo{antigravityAccountDefaultModel()},
 		OptionGroups:  []*leapmuxv1.AvailableOptionGroup{antigravityModeGroup("")},
+		PermissionPresets: agent.PermissionPresets{
+			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: contracts.AntigravityModeBypass},
+		},
 		PermissionDefaults: agent.PermissionDefaults{
 			NewSession: map[string]string{agent.OptionIDPermissionMode: contracts.AntigravityModeDefault},
 			Fallback:   contracts.AntigravityModeDefault,

@@ -35,6 +35,9 @@ func Registration() agent.Registration {
 		// model switch.
 		NormalizeModelID: normalizeZCodeModelID,
 		// ZCode ships no safe-mode preset; Build is the mode a session with none takes.
+		PermissionPresets: agent.PermissionPresets{
+			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: contracts.ZCodeModeYolo},
+		},
 		PermissionDefaults: agent.PermissionDefaults{
 			Fallback: contracts.ZCodeDefaultMode,
 		},

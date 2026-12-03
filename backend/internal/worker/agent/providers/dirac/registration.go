@@ -45,6 +45,10 @@ func Registration() agent.Registration {
 			agent.OptionIDPermissionMode,
 			agent.OptionIDEffort,
 		},
+		PermissionPresets: agent.PermissionPresets{
+			// The native bypass switch leaves Plan/Act and the model choice unchanged.
+			agent.PermissionPresetBypass: {contracts.DiracConfigYolo: "true"},
+		},
 		PermissionDefaults: agent.PermissionDefaults{
 			Fallback: contracts.DiracModeAct,
 		},

@@ -6,7 +6,6 @@ import { codebuddyNotificationEntry } from './extractors/notification'
 import { codebuddyOutputFilePaths } from './extractors/outputFilePaths'
 import { codebuddyResultDivider } from './extractors/resultDivider'
 import { codebuddyExtractRow } from './extractors/row'
-import { codebuddyControls } from './pluginControls'
 import { resolveCodebuddyMessage } from './resolveMessage'
 import { codebuddyNeedsRequest, codebuddySpanRole } from './spanRole'
 
@@ -21,7 +20,6 @@ const codebuddyPlugin: ProviderPlugin = {
     extractDivider: codebuddyResultDivider,
     notificationEntry: codebuddyNotificationEntry,
   },
-  controls: codebuddyControls,
   configuration: {
     triggerModeGroupKey: 'permissionMode',
     attachments: {

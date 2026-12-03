@@ -6,7 +6,6 @@ import { museCompactionBoundary, museNotificationEntry } from './extractors/noti
 import { museOutputFilePaths } from './extractors/outputFilePaths'
 import { museResultDivider } from './extractors/resultDivider'
 import { museExtractRow } from './extractors/row'
-import { musePermissionPresets } from './permissionPresets'
 import { museConfiguration } from './pluginConfiguration'
 import './plugin'
 
@@ -25,12 +24,8 @@ describe('musePlugin', () => {
     expect(providerFor(AgentProvider.MUSE_CODE)?.transcript.needsRequest).toBeUndefined()
   })
 
-  // The Worker reads each request, builds each answer, and records the decision that
-  // words a saved answer, so the browser keeps only the presets.
-  it('registers the presets and the startup configuration', () => {
+  it('registers the startup configuration', () => {
     const plugin = providerFor(AgentProvider.MUSE_CODE)
-    expect(Object.keys(plugin?.controls ?? {})).toEqual(['permissionPresets'])
-    expect(plugin?.controls?.permissionPresets).toBe(musePermissionPresets)
     expect(plugin?.configuration).toBe(museConfiguration)
   })
 

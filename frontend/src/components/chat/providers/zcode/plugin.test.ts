@@ -60,11 +60,6 @@ describe('zcode plugin metadata', () => {
 
   it('carries its mode axis on the permission-mode channel', () => {
     expect(plugin?.configuration?.triggerModeGroupKey).toBe('permissionMode')
-    expect(plugin?.controls?.permissionPresets).toEqual({
-      bypass: {
-        sets: { permissionMode: ZCODE_MODE.Yolo },
-      },
-    })
   })
 
   it('configures plan mode against the same axis, defaulting to build', () => {

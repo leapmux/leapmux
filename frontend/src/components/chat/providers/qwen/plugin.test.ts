@@ -47,14 +47,6 @@ describe('qwen provider', () => {
   it('carries plan mode and its approval modes on the permission-mode axis', () => {
     expect(plugin.configuration?.planMode).toBeDefined()
     expect(plugin.configuration?.triggerModeGroupKey).toBe('permissionMode')
-    expect(plugin.controls?.permissionPresets).toEqual({
-      smart: {
-        sets: { permissionMode: 'auto' },
-      },
-      bypass: {
-        sets: { permissionMode: 'yolo' },
-      },
-    })
   })
 
   describe('the end of a turn Qwen started', () => {

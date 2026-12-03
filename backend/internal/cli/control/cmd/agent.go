@@ -79,12 +79,22 @@ func newAgentCommand() *cobra.Command {
 sessions" lists the sessions that it takes, for the same --provider, --worker
 and --dir.
 
+--permissions selects a standard permission preset, the same Smart or Bypass
+setting that the composer menu offers, whatever the provider calls it:
+  - smart: the provider runs routine calls and asks before the calls that it
+    judges risky.
+  - bypass: the agent runs every call without asking for approval.
+The command fails with invalid_argument when the provider offers no such
+preset, and when --permission-mode or --option sets one of the preset's
+axes to another value. "agent get" lists the presets of an agent.
+
 --request-id makes a retry safe. A second run with the same request id and
 the same arguments opens no second agent: it prints the agent that the first
 run opened, and it queues the --message no second time. A run with the same
 request id and other arguments fails with conflict.`,
 			Examples: []cli.Example{
 				{Comment: "Start an agent beside this tab and keep its id.", Command: `A=$(leapmux agent open --provider claude --message "Run the tests" -q)`},
+				{Comment: "Start an agent that runs every call without asking.", Command: "leapmux agent open --provider codex --permissions bypass"},
 				{Comment: "Start an agent with a positional prompt.", Command: `leapmux agent open --provider claude "Review the diff"`},
 				{Comment: "Start an agent in a new git worktree.", Command: "leapmux agent open --worktree fix-flaky-spec --base main"},
 				{Comment: "Continue an earlier session that \"agent sessions\" lists.", Command: "leapmux agent open --provider claude --resume 4f6c1e0a-9b7d-4c2e-8f3a-2d5b6c7e8f90"},
@@ -96,9 +106,10 @@ request id and other arguments fails with conflict.`,
 				fs.String("model", "", "model")
 				fs.String("effort", "", "reasoning effort")
 				fs.String("permission-mode", "", "permission mode")
+				addPermissionsFlag(fs)
 				fs.StringArray("option", nil, `provider option as key=value; repeat it for more than one; "agent get --options" lists them`)
 				fs.String("title", "", "tab title (default: the worker picks one)")
-				for _, name := range []string{"provider", "model", "effort", "permission-mode", "option", "title"} {
+				for _, name := range []string{"provider", "model", "effort", "permission-mode", permissionsFlag, "option", "title"} {
 					cli.SetFlagGroup(fs, name, "Agent")
 				}
 				fs.StringP("message", "m", "", `queue a first message with the agent creation ("-" reads stdin)`)
@@ -141,7 +152,16 @@ message that starts with "-" needs "--" before it, so that a misspelled flag
 never reaches the agent as text.
 
 The agent's input queue holds the message until the agent reads it.
-"agent queue list" shows the queue.
+"agent queue list" shows the queue. An agent that runs a turn reads the
+message when that turn ends.
+
+--steer delivers the message into the running turn, and --preempt interrupts
+that turn so that the agent reads the message next. When no turn runs, the
+command does not fail: the agent reads the message as soon as its queue
+allows. The command fails with conflict when the running turn cannot take
+the message, for example because the provider cannot steer the turn, or
+because another message waits ahead of the message. The message then stays
+in the queue, and the agent reads it when the turn ends.
 
 A message that a process in an agent tab sends reaches the recipient as that
 agent's message, not as the user's. The recipient reads it exactly as the
@@ -203,8 +223,8 @@ The timeout counts from the Worker's enqueue acknowledgment.`, contracts.MaxAgen
 				fs.String("file", "", `read the message from this file ("-" reads stdin)`)
 				fs.StringArray("attach", nil, "attach this file; repeat it for more than one")
 				fs.String("at", "", "hold the message until this time: an RFC 3339 time with its offset, or + and a duration from now, such as +10m")
-				fs.Bool("steer", false, "inject the message into the agent's active turn immediately (requires a steerable active turn)")
-				fs.Bool("preempt", false, "interrupt the agent's active turn so this message dispatches next")
+				fs.Bool("steer", false, "deliver the message into the agent's running turn")
+				fs.Bool("preempt", false, "interrupt the agent's running turn so that the agent reads this message next")
 				addRequestIDFlag(fs)
 				for _, name := range []string{"file", "attach", "at", "steer", "preempt", "request-id"} {
 					cli.SetFlagGroup(fs, name, "Message")
@@ -429,11 +449,13 @@ An agent cannot answer its own requests.`,
 			Examples: []cli.Example{
 				{Command: "leapmux agent set 87a19d5f --model opus --effort high"},
 				{Comment: "Set an option that only one provider has.", Command: "leapmux agent set 87a19d5f --option sandbox=workspace-write"},
+				{Comment: "Let the agent run every call without asking, whatever its provider calls that setting.", Command: "leapmux agent set 87a19d5f --permissions bypass"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.String("model", "", "model id")
 				fs.String("effort", "", "effort id")
 				fs.String("permission-mode", "", "permission mode")
+				addPermissionsFlag(fs)
 				fs.StringArray("option", nil, `provider option as key=value; repeat it for more than one; "agent get --options" lists them`)
 				addTargetWorkspaceFlag(fs)
 			},
@@ -607,7 +629,8 @@ func (r agentResult) QuietLines() []string {
 }
 
 // runAgentSend forwards a user message to the agent. The Worker queues it,
-// and the agent reads it when its current turn ends. With --wait it waits
+// and the agent reads it when its current turn ends, unless --steer or
+// --preempt delivers it earlier; see deliverQueuedInput. With --wait it waits
 // for the agent's reply; see sendAndWait.
 func runAgentSend(inv *cli.Invocation) (any, error) {
 	wait := boolFlag(inv, "wait")
@@ -674,7 +697,8 @@ func runAgentSend(inv *cli.Invocation) (any, error) {
 			}
 			if delivery != sendDeliveryNormal && ack.GetAcceptedSeq() <= 0 {
 				stage = retryStageDuringWait
-				return applySendDeliveryModeOn(reqSession.ctx, w, got.ID, inputID, delivery)
+				call := func(method string, in, out proto.Message) error { return w.Call(reqSession.ctx, method, in, out) }
+				return deliverQueuedInput(call, got.ID, inputID, delivery)
 			}
 			return nil
 		}); err != nil {
@@ -712,19 +736,6 @@ func (r agentBatchResult) QuietLines() []string {
 		out = append(out, a.QuietLines()...)
 	}
 	return out
-}
-
-func applySendDeliveryModeOn(ctx context.Context, w workerCall, agentID, inputID string, mode sendDeliveryMode) error {
-	switch mode {
-	case sendDeliverySteer:
-		return w.Call(ctx, leapmuxv1connect.WorkerAgentInputServiceSteerQueuedAgentInputProcedure,
-			&leapmuxv1.SteerQueuedAgentInputRequest{AgentId: agentID, InputId: inputID}, nil)
-	case sendDeliveryPreempt:
-		return w.Call(ctx, leapmuxv1connect.WorkerAgentInputServicePreemptQueuedAgentInputProcedure,
-			&leapmuxv1.PreemptQueuedAgentInputRequest{AgentId: agentID, InputId: inputID}, nil)
-	default:
-		return nil
-	}
 }
 
 func runAgentInterrupt(inv *cli.Invocation) (any, error) {

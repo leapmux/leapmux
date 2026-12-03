@@ -48,6 +48,11 @@ func Registration() agent.Registration {
 		// The session supplies modes and config options; this group describes the native launch policy.
 		OptionGroups:        []*leapmuxv1.AvailableOptionGroup{bypassPermissionsGroup, nativeCommandsGroup},
 		AdditionalOptionIDs: []string{agent.OptionIDPermissionMode},
+		PermissionPresets: agent.PermissionPresets{
+			// Bypass selects the native process flag through the setting that requires a
+			// process restart.
+			agent.PermissionPresetBypass: {contracts.FastagentOptionBypassPermissions: "true"},
+		},
 		PermissionDefaults: agent.PermissionDefaults{
 			Fallback: contracts.FastagentModeAgent,
 		},

@@ -57,7 +57,7 @@ func (a *Agent) configure(ctx context.Context, opts agent.Options, services agen
 		controls.transcript = transcript
 	}
 	return acp.Hooks{
-		WithBypassPermission:   func(claim func()) { a.WithOptionValue(agent.OptionIDPermissionMode, contracts.GeminiModeYolo, claim) },
+		WithBypassPermission:   a.BypassPresetHook(Registration().PermissionPresets),
 		PermissionAllowsBypass: permissionAllowsBypass,
 		// Gemini resumes the model after a cancelled permission answer.
 		// Stop the prompt before the answer releases its permission wait.

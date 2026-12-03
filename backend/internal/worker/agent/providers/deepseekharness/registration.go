@@ -59,8 +59,16 @@ func Registration() agent.Registration {
 		OptionGroups:        []*leapmuxv1.AvailableOptionGroup{modeGroup(""), permissionGroup("", true)},
 		AdditionalOptionIDs: []string{agent.OptionIDEffort}, ManagesEffort: true,
 		ProviderOptionDefaults: map[string]string{contracts.DeepseekHarnessOptionPermissions: contracts.DeepseekHarnessPermissionPresetWorkspaceWrite},
-		PermissionDefaults:     agent.PermissionDefaults{Fallback: contracts.DeepseekHarnessModeAct, NewSession: map[string]string{agent.OptionIDPermissionMode: contracts.DeepseekHarnessModeAct}},
-		EnvModelKey:            "LEAPMUX_DEEPSEEK_HARNESS_DEFAULT_MODEL", EnvEffortKey: "LEAPMUX_DEEPSEEK_HARNESS_DEFAULT_EFFORT",
+		PermissionPresets: agent.PermissionPresets{
+			// Smart selects Auto review, which the Worker's launch overlay loads: the session's
+			// model reviews each tool call, and a denied call asks the user. The Worker lists
+			// Auto only while the native catalog offers it.
+			agent.PermissionPresetSmart: {contracts.DeepseekHarnessOptionPermissions: contracts.DeepseekHarnessPermissionPresetAuto},
+			// Full access removes the sandbox and the approval questions.
+			agent.PermissionPresetBypass: {contracts.DeepseekHarnessOptionPermissions: contracts.DeepseekHarnessPermissionPresetDangerFullAccess},
+		},
+		PermissionDefaults: agent.PermissionDefaults{Fallback: contracts.DeepseekHarnessModeAct, NewSession: map[string]string{agent.OptionIDPermissionMode: contracts.DeepseekHarnessModeAct}},
+		EnvModelKey:        "LEAPMUX_DEEPSEEK_HARNESS_DEFAULT_MODEL", EnvEffortKey: "LEAPMUX_DEEPSEEK_HARNESS_DEFAULT_EFFORT",
 		AgentDir: ptrconv.Ptr(agentDirSpec()),
 	}
 }

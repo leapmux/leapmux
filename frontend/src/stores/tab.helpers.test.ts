@@ -6,7 +6,7 @@ import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
 import { __resetProviderRegistryForTest, registerProvider } from '~/components/chat/providers/registry'
 import { resolvedCurrent } from '~/components/chat/settingsGroups'
-import { AgentInfoSchema, AgentProvider, AgentStartupPromptSchema, AgentStatus, AvailableOptionGroupSchema, AvailableOptionSchema, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentInfoSchema, AgentProvider, AgentStartupPromptSchema, AgentStatus, AvailableOptionGroupSchema, AvailableOptionSchema, PermissionPresetKind, PermissionPresetSchema, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitRepoStatusSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalInfoSchema, TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { clearSettingsLabelCache, getCachedSettingsGroupLabel } from '~/lib/settingsLabelCache'
@@ -260,6 +260,28 @@ describe('protoToAgentTabFields child capabilities', () => {
     expect(fields.acceptsMessages).toBe(false)
     expect(fields.acceptsInterrupt).toBe(true)
     expect(agentTabSupportsInterrupt({ type: TabType.AGENT, parentAgentId: 'root-1', ...fields })).toBe(true)
+  })
+})
+
+// The Worker publishes the presets of the agent's provider with the agent. The tab
+// keeps them, and the editor panel reads them back through agentTabToInfo.
+describe('protoToAgentTabFields permission presets', () => {
+  const presets = [
+    create(PermissionPresetSchema, {
+      kind: PermissionPresetKind.BYPASS,
+      options: { permissionMode: 'bypassPermissions' },
+    }),
+  ]
+
+  it('carries the published presets onto the tab and back into the agent', () => {
+    const info = create(AgentInfoSchema, { id: 'a1', agentProvider: AgentProvider.CLAUDE_CODE, permissionPresets: presets })
+    const fields = protoToAgentTabFields(createRepoGitStore(), 'wkr-1', info)
+    expect(fields.permissionPresets).toEqual(presets)
+    expect(agentTabToInfo({ id: 'a1', type: TabType.AGENT, ...fields } as Tab)?.permissionPresets).toEqual(presets)
+  })
+
+  it('gives an agent no preset when the tab holds none', () => {
+    expect(agentTabToInfo({ id: 'a1', type: TabType.AGENT } as Tab)?.permissionPresets).toEqual([])
   })
 })
 
