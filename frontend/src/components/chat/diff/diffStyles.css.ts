@@ -1,5 +1,6 @@
 import type { StyleRule } from '@vanilla-extract/css'
 import { style } from '@vanilla-extract/css'
+import { CODE_BLOCK_TINT_PERCENT, opaqueCodeTint } from '~/styles/codePalette'
 import {
   pierreHostContainerBase,
   pierreHostVars,
@@ -17,16 +18,23 @@ import { codeSurface } from '../syntaxTokenColors.css'
 // `--code-diff-tint` surfaces without Pierre's double-mix or two-tone gutter seams.
 export const diffContainer = style({
   ...pierreHostContainerBase,
-  vars: {
+  'vars': {
     ...pierreHostVars,
     '--diffs-addition-color-override': 'var(--success)',
     '--diffs-deletion-color-override': 'var(--danger)',
-    '--diffs-bg-separator-override': 'var(--code-card)',
+    // Pierre paints the fill on both the separator row and its controls.
+    '--diffs-bg-separator-override': opaqueCodeTint(CODE_BLOCK_TINT_PERCENT),
     '--diffs-bg-buffer-override': 'var(--code-border)',
+    '--lm-diffs-separator-control-width': '32px',
     '--lm-diffs-bg-addition': 'color-mix(in srgb, var(--success) var(--code-diff-tint), var(--code-background))',
     '--lm-diffs-bg-deletion': 'color-mix(in srgb, var(--danger) var(--code-diff-tint), var(--code-background))',
     '--diffs-bg-addition-emphasis-override': 'color-mix(in srgb, var(--success) var(--code-diff-tint-word), transparent)',
     '--diffs-bg-deletion-emphasis-override': 'color-mix(in srgb, var(--danger) var(--code-diff-tint-word), transparent)',
+  },
+  '@media': {
+    '(pointer: fine)': {
+      vars: { '--lm-diffs-separator-control-width': '34px' },
+    },
   },
 })
 
@@ -173,6 +181,16 @@ export const diffPlainSeparator = style({
   alignItems: 'center',
   overflow: 'hidden',
   selectors: {
+    '&::before': {
+      content: '""',
+      boxSizing: 'border-box',
+      flex: '0 0 var(--lm-diffs-separator-control-width)',
+      alignSelf: 'stretch',
+      backgroundColor: 'var(--diffs-bg-separator-override)',
+      borderInlineEnd: '2px solid var(--code-background)',
+      borderStartStartRadius: 'var(--radius-small)',
+      borderEndStartRadius: 'var(--radius-small)',
+    },
     '&[data-separator-first]': {
       marginTop: 0,
     },
@@ -189,8 +207,9 @@ export const diffPlainSeparatorPill = style({
   display: 'flex',
   alignItems: 'center',
   padding: '0 1ch',
-  borderRadius: 'var(--radius-small)',
-  backgroundColor: 'var(--code-card)',
+  borderStartEndRadius: 'var(--radius-small)',
+  borderEndEndRadius: 'var(--radius-small)',
+  backgroundColor: 'var(--diffs-bg-separator-override)',
   color: 'var(--code-muted-foreground)',
   whiteSpace: 'nowrap',
   overflow: 'hidden',
