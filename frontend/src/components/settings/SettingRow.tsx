@@ -168,15 +168,17 @@ export const SettingRow: Component<SettingRowProps> = (props) => {
    * CHANGES, and a refused write leaves `props.value` exactly as it was.
    * Callers that have nothing to repair discard the promise.
    */
-  const commit = (v: unknown): Promise<boolean> => {
+  const commit = async (v: unknown): Promise<boolean> => {
     const seq = writeSeq.next()
     setWriteError(null)
-    return Promise.resolve(props.binding.set(v))
-      .then(() => true)
-      .catch((err: unknown) => {
-        reportFailure(seq, err)
-        return false
-      })
+    try {
+      await props.binding.set(v)
+      return true
+    }
+    catch (err) {
+      reportFailure(seq, err)
+      return false
+    }
   }
 
   const runReset = () => {
@@ -240,6 +242,8 @@ export const SettingRow: Component<SettingRowProps> = (props) => {
             value={typeof props.binding.value() === 'number'
               ? props.binding.value() as number
               : undefined}
+            invalid={Boolean(props.error ?? writeError())}
+            onDiscard={() => setWriteError(null)}
             onChange={commit}
           />
         )

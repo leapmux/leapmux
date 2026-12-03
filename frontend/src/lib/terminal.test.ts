@@ -43,6 +43,20 @@ afterEach(() => {
 })
 
 describe('createTerminalInstance', () => {
+  it('uses the saved fractional font size unless the caller supplies a size', () => {
+    localStorageSet(KEY_BROWSER_PREFS, { terminalFontSize: 17.25 })
+    const fromPreference = createTerminalInstance()
+    const fromCaller = createTerminalInstance({ fontSize: 14.01 })
+    try {
+      expect(fromPreference.terminal.options.fontSize).toBe(17.25)
+      expect(fromCaller.terminal.options.fontSize).toBe(14.01)
+    }
+    finally {
+      fromPreference.dispose()
+      fromCaller.dispose()
+    }
+  })
+
   function openedKeyboardTerminal() {
     const instance = createTerminalInstance()
     const container = document.createElement('div')
@@ -823,7 +837,7 @@ describe('lazy WebGL renderer', () => {
     instance.dispose()
   })
 
-  it('re-arms fontsReady and reports change through refreshTerminalFont only when the family actually changes', () => {
+  it('updates fontsReady when the size or family changes', () => {
     const instance = createTerminalInstance()
     const before = instance.fontsReady
     const currentFamily = instance.terminal.options.fontFamily!
@@ -835,11 +849,16 @@ describe('lazy WebGL renderer', () => {
     expect(instance.fontsReady).toBe(before)
     expect(instance.terminal.options.fontFamily).toBe(currentFamily)
 
-    // A genuine family change re-arms the gate and reports `true` so the caller
-    // re-fits exactly the instances it mutated.
-    expect(refreshTerminalFont(instance, '"Some Other Mono", monospace', 13)).toBe(true)
+    expect(refreshTerminalFont(instance, currentFamily, 13.25)).toBe(true)
     expect(instance.fontsReady).not.toBe(before)
+    expect(instance.terminal.options.fontSize).toBe(13.25)
+    expect(instance.terminal.options.fontFamily).toBe(currentFamily)
+
+    const afterSizeChange = instance.fontsReady
+    expect(refreshTerminalFont(instance, '"Some Other Mono", monospace', 13.25)).toBe(true)
+    expect(instance.fontsReady).not.toBe(afterSizeChange)
     expect(instance.terminal.options.fontFamily).toBe('"Some Other Mono", monospace')
+    expect(instance.terminal.options.fontSize).toBe(13.25)
 
     instance.dispose()
   })

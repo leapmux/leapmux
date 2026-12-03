@@ -60,6 +60,7 @@ export function makeFakePrefs() {
     // it made rather than the batching.
     batchBrowserPrefWrites: vi.fn((body: () => void) => body()),
     setEnterKeyMode: vi.fn(),
+    setTerminalFontSize: vi.fn(),
     setTerminalRenderer: vi.fn(),
     setPreferredExternalAppId: vi.fn(),
     setExpandAgentThoughts: vi.fn(),

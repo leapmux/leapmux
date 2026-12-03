@@ -61,7 +61,7 @@ import { createKeyedQueue } from '~/lib/keyedQueue'
 import { createKeyedSeq } from '~/lib/keyedSeq'
 import { createLogger, setDebugEnabled } from '~/lib/logger'
 import { parseSettingJson } from '~/lib/settingJson'
-import { getTerminalRendererPreference } from '~/lib/terminal'
+import { DEFAULT_FONT_SIZE, getTerminalFontSizePreference, getTerminalRendererPreference, terminalFontSizeError } from '~/lib/terminal'
 import { applyTheme, DEFAULT_TERMINAL_THEME_VALUE, DEFAULT_THEME_VALUE, parseTerminalThemeValue, parseThemeValue } from '~/lib/themeStore'
 import { sanitizeName } from '~/lib/validate'
 
@@ -183,6 +183,9 @@ export interface PreferencesState {
   /** Custom keybinding overrides (account-level, stored in Hub DB). */
   customKeybindings: () => UserKeybindingOverride[]
   setCustomKeybindings: (value: UserKeybindingOverride[]) => Promise<void>
+  /** Terminal font size in CSS pixels on this device. */
+  terminalFontSize: () => number
+  setTerminalFontSize: (value: number | null) => void
   /** Terminal renderer preference (browser-only). */
   terminalRenderer: () => TerminalRendererPreference
   setTerminalRenderer: (value: TerminalRendererPreference | null) => void
@@ -673,6 +676,22 @@ export const PreferencesProvider: ParentComponent = (props) => {
   const setEnterKeyMode = (value: EnterKeyMode | null) => {
     setEnterKeyModeSignal(value ?? 'cmd-enter-sends')
     updateBrowserPref('enterKeyMode', value ?? undefined)
+  }
+
+  const [terminalFontSize, setTerminalFontSizeSignal] = createSignal(DEFAULT_FONT_SIZE)
+  deviceTier.push({
+    storageName: KEY_BROWSER_PREFS,
+    seed: prefs => setTerminalFontSizeSignal(getTerminalFontSizePreference(prefs ?? {})),
+  })
+  const setTerminalFontSize = (value: number | null) => {
+    const size = value ?? DEFAULT_FONT_SIZE
+    const error = terminalFontSizeError(size)
+    if (error !== undefined)
+      throw new Error(error)
+    updateBrowserPref('terminalFontSize', size === DEFAULT_FONT_SIZE
+      ? undefined
+      : size)
+    setTerminalFontSizeSignal(size)
   }
 
   // `~/lib/terminal` reads this same field with its own guard, so the
@@ -1336,6 +1355,8 @@ export const PreferencesProvider: ParentComponent = (props) => {
       setRevealAfterDownload,
       enterKeyMode,
       setEnterKeyMode,
+      terminalFontSize,
+      setTerminalFontSize,
       terminalRenderer,
       setTerminalRenderer,
       preferredExternalAppId,

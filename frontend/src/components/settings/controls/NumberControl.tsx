@@ -9,6 +9,8 @@ export interface NumberControlProps {
   step?: number
   unit?: string
   ariaLabel: string
+  invalid?: boolean
+  onDiscard?: () => void
   onChange: (value: number) => void
 }
 
@@ -23,6 +25,10 @@ export const NumberControl: Component<NumberControlProps> = (props) => {
         type="number"
         class={styles.numberInput}
         aria-label={props.ariaLabel}
+        aria-invalid={props.invalid || undefined}
+        inputMode={props.step !== undefined && !Number.isInteger(props.step)
+          ? 'decimal'
+          : undefined}
         min={props.min}
         max={props.max}
         step={props.step}
@@ -49,6 +55,7 @@ export const NumberControl: Component<NumberControlProps> = (props) => {
           e.currentTarget.value = props.value === undefined
             ? ''
             : String(props.value)
+          props.onDiscard?.()
         }}
       />
       <Show when={props.unit}><span class={styles.unitLabel}>{props.unit}</span></Show>

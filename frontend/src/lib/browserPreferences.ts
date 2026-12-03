@@ -97,6 +97,7 @@ export interface BrowserPreferences {
   expandAgentThoughts?: boolean
   showHiddenMessages?: boolean
   enterKeyMode?: EnterKeyMode
+  terminalFontSize?: number
   terminalRenderer?: TerminalRendererPreference
   /**
    * Whole-object browser override of the account `ui_fonts` tier

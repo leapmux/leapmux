@@ -19,6 +19,7 @@ import {
 import { createLogger } from '~/lib/logger'
 import { isMac } from '~/lib/shortcuts/platform'
 import { isDesktopApp, isSoloMode } from '~/lib/systemInfo'
+import { DEFAULT_FONT_SIZE, TERMINAL_FONT_SIZE_LIMITS } from '~/lib/terminal'
 import { themeLabel, THEMES } from '~/styles/themes'
 import { browserToggle, CUSTOM_EDITOR_OWNS_ITS_VALUE, dualFontHalf, dualScalar } from './bindings'
 import { requestDesktopNotifications } from './desktopNotifications'
@@ -485,25 +486,20 @@ export const browserSettings: BrowserSettingDecl[] = [
 
   // --- Terminal ---
   {
-    id: 'terminal.renderer',
+    id: 'terminal.fontSize',
     category: 'terminal',
-    label: 'Terminal renderer',
-    help: 'GPU-accelerated (WebGL) or DOM (canvas) text rendering.',
+    label: 'Terminal font size',
+    help: 'Applies to terminal tabs and the Quake terminal.',
     scope: 'browser',
-    control: {
-      kind: 'enum',
-      options: [
-        { value: 'auto', label: 'Auto' },
-        { value: 'webgl', label: 'WebGL' },
-        { value: 'canvas', label: 'Canvas' },
-      ],
-    },
+    control: { kind: 'number', ...TERMINAL_FONT_SIZE_LIMITS, unit: 'px' },
     sentinel: 'nullable',
     bind: prefs => ({
-      value: prefs.terminalRenderer,
-      set: v => prefs.setTerminalRenderer(v as 'auto' | 'webgl' | 'canvas'),
+      value: prefs.terminalFontSize,
+      set: value => prefs.setTerminalFontSize(value as number),
+      customized: () => prefs.terminalFontSize() !== DEFAULT_FONT_SIZE,
+      reset: async () => prefs.setTerminalFontSize(null),
     }),
-    resetBrowser: prefs => prefs.setTerminalRenderer(null),
+    resetBrowser: prefs => prefs.setTerminalFontSize(null),
   },
   // The quake rows declare no `category` and no `control`: the hub's descriptor
   // supplies both, and dualScalar's clearOverride supplies the reset. Only what
@@ -578,6 +574,27 @@ export const browserSettings: BrowserSettingDecl[] = [
     scope: 'dual',
     sentinel: 'nullable',
     bind: prefs => dualScalar(prefs.dual.quakeBackgroundOpacity),
+  },
+  {
+    id: 'terminal.renderer',
+    category: 'terminal',
+    label: 'Terminal renderer',
+    help: 'GPU-accelerated (WebGL) or DOM (canvas) text rendering.',
+    scope: 'browser',
+    control: {
+      kind: 'enum',
+      options: [
+        { value: 'auto', label: 'Auto' },
+        { value: 'webgl', label: 'WebGL' },
+        { value: 'canvas', label: 'Canvas' },
+      ],
+    },
+    sentinel: 'nullable',
+    bind: prefs => ({
+      value: prefs.terminalRenderer,
+      set: v => prefs.setTerminalRenderer(v as 'auto' | 'webgl' | 'canvas'),
+    }),
+    resetBrowser: prefs => prefs.setTerminalRenderer(null),
   },
 
   // --- Desktop ---

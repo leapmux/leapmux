@@ -1210,6 +1210,55 @@ describe('PreferencesContext — parses exactly what the hub declares', () => {
   })
 })
 
+describe('PreferencesContext — terminalFontSize', () => {
+  it('stores a fractional size and clears the override on returning to 13 px', () => {
+    localStorageSet(KEY_BROWSER_PREFS, { terminalRenderer: 'canvas' })
+    const prefs = captureContext().get()
+    expect(prefs.terminalFontSize()).toBe(13)
+
+    prefs.setTerminalFontSize(13.07)
+    expect(prefs.terminalFontSize()).toBe(13.07)
+    expect(loadBrowserPrefs()).toEqual({ terminalRenderer: 'canvas', terminalFontSize: 13.07 })
+
+    prefs.setTerminalFontSize(13)
+    expect(prefs.terminalFontSize()).toBe(13)
+    expect(loadBrowserPrefs()).toEqual({ terminalRenderer: 'canvas' })
+
+    prefs.setTerminalFontSize(15.26)
+    prefs.setTerminalFontSize(null)
+    expect(prefs.terminalFontSize()).toBe(13)
+    expect(loadBrowserPrefs()).toEqual({ terminalRenderer: 'canvas' })
+  })
+
+  it.each([6, 100, 14.01])('hydrates a stored size of %s px', (size) => {
+    localStorageSet(KEY_BROWSER_PREFS, { terminalFontSize: size })
+    expect(captureContext().get().terminalFontSize()).toBe(size)
+  })
+
+  const rangeError = 'Enter a size from 6 to 100 px.'
+  it.each([
+    [0, rangeError],
+    [-1, rangeError],
+    [5.99, rangeError],
+    [100.01, rangeError],
+    [1e6, rangeError],
+    [Infinity, rangeError],
+    [NaN, rangeError],
+    [13.005, 'Use at most two decimal places.'],
+  ] as const)('rejects a size of %s px without changing the preference', (size, message) => {
+    const prefs = captureContext().get()
+    prefs.setTerminalFontSize(14.25)
+    expect(() => prefs.setTerminalFontSize(size)).toThrow(message)
+    expect(prefs.terminalFontSize()).toBe(14.25)
+    expect(loadBrowserPrefs().terminalFontSize).toBe(14.25)
+  })
+
+  it.each([0, -1, 100.01, 13.005, '13.25', null])('uses 13 px when the stored size is %s', (size) => {
+    localStorageSet(KEY_BROWSER_PREFS, { terminalFontSize: size })
+    expect(captureContext().get().terminalFontSize()).toBe(13)
+  })
+})
+
 // `FontFamilyValue.Fonts` is `json:"fonts,omitempty"`, so the hub's own
 // document for an enabled tier with no families is `{"enabled":true}` --
 // and that is the MANDATORY first state, because the stack row stays
@@ -1642,6 +1691,17 @@ describe('PreferencesContext — cross-tab sync', () => {
       : new Set([key]))
   }
 
+  it('syncs a terminal font size change and reset from another tab', () => {
+    const prefs = captureContext().get()
+    localStorageSet(KEY_BROWSER_PREFS, { terminalFontSize: 16.75 })
+    announceWrite()
+    expect(prefs.terminalFontSize()).toBe(16.75)
+
+    localStorageSet(KEY_BROWSER_PREFS, {})
+    announceWrite()
+    expect(prefs.terminalFontSize()).toBe(13)
+  })
+
   it('re-reads the stored value when another tab rewrites the prefs document', async () => {
     const ctx = captureContext()
     await flushMicrotasks()
@@ -1837,6 +1897,7 @@ describe('PreferencesContext — the device tier follows the account', () => {
       diffView: 'split',
       enterKeyMode: 'enter-sends',
       terminalRenderer: 'canvas',
+      terminalFontSize: 16.75,
       showHiddenMessages: true,
     })
     localStorageSet(KEY_PREFERRED_EXTERNAL_APP, 'vscode')
@@ -1849,6 +1910,7 @@ describe('PreferencesContext — the device tier follows the account', () => {
     expect(ctx.get().diffView()).toBe('split')
     expect(ctx.get().enterKeyMode()).toBe('enter-sends')
     expect(ctx.get().terminalRenderer()).toBe('canvas')
+    expect(ctx.get().terminalFontSize()).toBe(16.75)
     expect(ctx.get().showHiddenMessages()).toBe(true)
     expect(ctx.get().preferredExternalAppId()).toBe('vscode')
     expect(ctx.get().directoryPickerShowHidden()).toBe(false)
@@ -1865,6 +1927,7 @@ describe('PreferencesContext — the device tier follows the account', () => {
       diffView: 'split',
       enterKeyMode: 'enter-sends',
       terminalRenderer: 'canvas',
+      terminalFontSize: 16.75,
       showHiddenMessages: true,
     })
     localStorageSet(KEY_PREFERRED_EXTERNAL_APP, 'vscode')
@@ -1885,6 +1948,7 @@ describe('PreferencesContext — the device tier follows the account', () => {
     expect(ctx.get().diffView()).toBe('unified')
     expect(ctx.get().enterKeyMode()).toBe('cmd-enter-sends')
     expect(ctx.get().terminalRenderer()).toBe('auto')
+    expect(ctx.get().terminalFontSize()).toBe(13)
     expect(ctx.get().showHiddenMessages()).toBe(false)
     expect(ctx.get().preferredExternalAppId()).toBeUndefined()
     expect(ctx.get().directoryPickerShowHidden()).toBe(true)

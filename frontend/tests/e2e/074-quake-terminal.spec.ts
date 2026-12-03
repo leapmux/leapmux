@@ -8,7 +8,7 @@ import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { withExtraClients } from './helpers/multiClient'
 import { createTestDirectory } from './helpers/runDirectory'
 import { getTerminalText, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
-import { agentTabs, loginViaToken, openTerminalViaUI, openWorkspace, PLATFORM_MOD, setInitialBrowserPref, terminalTabs, visibleOnly, waitForActiveTabContext } from './helpers/ui'
+import { agentTabs, loginViaToken, openPreferencesDialog, openTerminalViaUI, openWorkspace, PLATFORM_MOD, setInitialBrowserPref, terminalTabs, visibleOnly, waitForActiveTabContext } from './helpers/ui'
 import { withTestWorkspace } from './helpers/workspace'
 
 declare global {
@@ -56,6 +56,27 @@ async function toggleQuake(page: Page) {
 }
 
 const panel = (page: Page) => page.locator(PANEL)
+
+test('applies the device font size to an open Quake terminal', async ({ page, quakeServer }) => {
+  await openAgentTab(page, quakeServer)
+  const dialog = page.getByRole('dialog', { name: 'Preferences' })
+  await openPreferencesDialog(page, 'terminal')
+  await dialog.getByRole('radio', { name: 'Canvas', exact: true }).click()
+  await dialog.getByLabel('Close').click()
+  await expect(dialog).toBeHidden()
+
+  await toggleQuake(page)
+  await expect(panel(page)).toBeInViewport()
+  const rows = panel(page).locator('.xterm-rows')
+  await expect(rows).toHaveCSS('font-size', '13px')
+  await openPreferencesDialog(page, 'terminal')
+  const size = dialog.getByRole('spinbutton', { name: 'Terminal font size' })
+  await size.fill('16.75')
+  await size.blur()
+  await expect(rows).toHaveCSS('font-size', '16.75px')
+  await dialog.getByTestId('setting-reset-terminal.fontSize').click()
+  await expect(rows).toHaveCSS('font-size', '13px')
+})
 
 /**
  * Resolve an element's CSS background to four 8-bit channels:

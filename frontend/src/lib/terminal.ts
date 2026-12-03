@@ -93,10 +93,10 @@ export interface TerminalInstance {
    */
   transparentBackground: boolean
   /**
-   * Resolves once every (weight, style) variant of the current font family
+   * Resolves once every (weight, style) variant of the current font
    * has loaded. The WebGL renderer is only ever attached after this settles,
    * so its glyph atlas is always rasterized with the real font -- never a
-   * fallback glyph. Re-assigned by refreshTerminalFont on a font-family swap.
+   * fallback glyph. `refreshTerminalFont` replaces it when the family or size changes.
    */
   fontsReady: Promise<void>
   /**
@@ -156,6 +156,26 @@ export function serializeXtermBuffer(instance: TerminalInstance): Uint8Array {
 }
 
 export const DEFAULT_FONT_SIZE = 13
+export const TERMINAL_FONT_SIZE_LIMITS = { min: 6, max: 100, step: 0.01 } as const
+
+export function terminalFontSizeError(size: number): string | undefined {
+  const { min, max, step } = TERMINAL_FONT_SIZE_LIMITS
+  if (!Number.isFinite(size) || size < min || size > max)
+    return `Enter a size from ${min} to ${max} px.`
+
+  const stepsPerPixel = 1 / step
+  if (Math.round(size * stepsPerPixel) / stepsPerPixel !== size)
+    return 'Use at most two decimal places.'
+  return undefined
+}
+
+/** Read the font size that both Preferences and new terminals use. */
+export function getTerminalFontSizePreference(prefs: BrowserPreferences = loadBrowserPrefs()): number {
+  const stored = prefs.terminalFontSize
+  return typeof stored === 'number' && terminalFontSizeError(stored) === undefined
+    ? stored
+    : DEFAULT_FONT_SIZE
+}
 
 /** Get the stored terminal theme preference from browser storage. */
 export function getTerminalThemePreference(prefs: BrowserPreferences = loadBrowserPrefs()): TerminalThemeValue {
@@ -445,7 +465,7 @@ export function createTerminalInstance(
     transparentBackground,
   )
   const fontFamily = opts?.fontFamily || DEFAULT_MONO_FONT_FAMILY
-  const fontSize = opts?.fontSize || DEFAULT_FONT_SIZE
+  const fontSize = opts?.fontSize || getTerminalFontSizePreference(prefs)
 
   let confirmLink = refuseLinkWithoutPrompt
   const terminal = new Terminal({
@@ -697,10 +717,8 @@ async function retryFontVariants(terminal: Terminal, specs: string[]): Promise<v
 }
 
 /**
- * React to a font-family change on a live terminal instance: point xterm at
- * the new family, re-arm `fontsReady` for the new variants, and — once they
- * load — clear the glyph atlas so an attached WebGL renderer re-rasterizes
- * with the new font.
+ * Update the family or size of a live terminal and replace `fontsReady` for the new variants.
+ * When they load, clear the glyph atlas so an attached WebGL renderer rasterizes the new font.
  *
  * Re-arming `fontsReady` is what keeps the atlas correct across a swap: a
  * later (or in-flight) pool attach awaits the *current* `fontsReady`, so it
@@ -718,26 +736,19 @@ async function retryFontVariants(terminal: Terminal, specs: string[]): Promise<v
  * and our `.then()` callback running. `clearTextureAtlas()` is a no-op on the
  * DOM renderer, so this is harmless for terminals without a WebGL context.
  *
- * Returns whether the family actually changed, so callers can gate follow-up
- * work (e.g. re-fitting) on a real swap: because every mounted TerminalView
- * iterates the shared `instances` map, the first view to see a swap does the
- * work and the rest get `false` and skip it, avoiding N-views x M-terminals
- * redundant reflows on a single font change.
+ * Returns whether the family or size changed. Callers can skip refitting when preferences hydrate
+ * to the same font or a cached terminal already uses it.
  */
 export function refreshTerminalFont(
   instance: TerminalInstance,
   fontFamily: string,
   fontSize: number,
 ): boolean {
-  // Skip when the family is unchanged. The font-preference effect re-fires
-  // whenever the preferences store hydrates -- a fresh `monoFonts` array is a
-  // new signal value even when the resolved family string is byte-identical --
-  // and re-arming `fontsReady` with a new unsettled promise on every such fire
-  // would needlessly delay the pool's WebGL attach (which awaits it) and
-  // re-fetch every font variant.
-  if (instance.terminal.options.fontFamily === fontFamily)
+  const options = instance.terminal.options
+  if (options.fontFamily === fontFamily && options.fontSize === fontSize)
     return false
-  instance.terminal.options.fontFamily = fontFamily
+  options.fontFamily = fontFamily
+  options.fontSize = fontSize
   const ready = loadTerminalFonts(instance.terminal, fontFamily, fontSize)
   instance.fontsReady = ready
   void ready.then(() => scheduleAtlasClear(instance.terminal))

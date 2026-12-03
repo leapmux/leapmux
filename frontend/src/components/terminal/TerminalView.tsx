@@ -2,7 +2,7 @@ import type { ITheme } from '@xterm/xterm'
 import type { Component } from 'solid-js'
 import type { TerminalInstance } from '~/lib/terminal'
 import type { TerminalTab } from '~/stores/tab.types'
-import { createEffect, createMemo, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js'
+import { createEffect, createMemo, For, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
 import { StartupErrorBody, StartupSpinner } from '~/components/common/StartupPanel'
 import { useUntrustedLinkConfirm } from '~/components/common/untrustedLinkConfirm'
 import { usePreferences } from '~/context/PreferencesContext'
@@ -11,7 +11,7 @@ import { createKeyedRows } from '~/lib/keyedRows'
 import { createLogger } from '~/lib/logger'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { isMac } from '~/lib/shortcuts/platform'
-import { applyTerminalData, bufferHasVisibleContent, createTerminalInstance, DEFAULT_FONT_SIZE, refreshTerminalFont, resolveTerminalTheme, resolveTerminalThemeMode, serializeXtermBuffer } from '~/lib/terminal'
+import { applyTerminalData, bufferHasVisibleContent, createTerminalInstance, refreshTerminalFont, resolveTerminalTheme, resolveTerminalThemeMode, serializeXtermBuffer } from '~/lib/terminal'
 import { attachTerminalIme } from '~/lib/terminalIme'
 import { themeStore } from '~/lib/themeStore'
 import { webglPool } from '~/lib/webglTerminalPool'
@@ -410,6 +410,15 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
   const confirmLink = useUntrustedLinkConfirm()
   let ref: HTMLDivElement | undefined
 
+  const fitAndReportResize = (instance: TerminalInstance) => {
+    const { cols, rows } = instance.terminal
+    instance.fitAddon.fit()
+    // A redundant resize can send SIGWINCH and redraw the prompt during snapshot restore.
+    if (instance.terminal.cols !== cols || instance.terminal.rows !== rows) {
+      props.onResize(props.terminalId, instance.terminal.cols, instance.terminal.rows)
+    }
+  }
+
   onMount(() => {
     if (!ref)
       return
@@ -551,19 +560,15 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
     if (fresh)
       onMount(() => notifyTerminalInstanceReady(id))
 
-    // ResizeObserver on this terminal's container element.
-    // Only send resize to worker when dimensions actually change to avoid
-    // unnecessary SIGWINCH that triggers zsh PROMPT_SP '%' on snapshot restore.
+    // Hidden terminals update their font now and refit when they become visible.
+    createEffect(on(() => [props.fontFamily, props.fontSize] as const, ([family, size]) => {
+      if (refreshTerminalFont(instance, family, size) && props.active && props.visible)
+        fitAndReportResize(instance)
+    }))
+
     const resizeObserver = createRafResizeObserver(() => {
-      const inst = instances.get(props.terminalId)
-      if (inst && props.active && props.visible) {
-        const prevCols = inst.terminal.cols
-        const prevRows = inst.terminal.rows
-        inst.fitAddon.fit()
-        if (inst.terminal.cols !== prevCols || inst.terminal.rows !== prevRows) {
-          props.onResize(props.terminalId, inst.terminal.cols, inst.terminal.rows)
-        }
-      }
+      if (instances.get(id) === instance && props.active && props.visible)
+        fitAndReportResize(instance)
     })
     resizeObserver?.observe(ref)
 
@@ -589,18 +594,13 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
       if (instance) {
         const shouldFocus = props.tileFocused
         requestAnimationFrame(() => {
-          const prevCols = instance.terminal.cols
-          const prevRows = instance.terminal.rows
-          instance.fitAddon.fit()
+          fitAndReportResize(instance)
           // The FIT runs either way -- it is what keeps the geometry right --
           // and only the focus stands down. Read here rather than above,
           // because a rename that opens after this effect ran must still
           // suppress the focus this frame is about to take.
           if (shouldFocus && !props.tabEditing?.())
             instance.terminal.focus()
-          if (instance.terminal.cols !== prevCols || instance.terminal.rows !== prevRows) {
-            props.onResize(props.terminalId, instance.terminal.cols, instance.terminal.rows)
-          }
         })
       }
     }
@@ -654,34 +654,6 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
 
 export const TerminalView: Component<TerminalViewProps> = (props) => {
   const preferences = usePreferences()
-
-  // React to font preference changes and update existing terminal instances.
-  // refreshTerminalFont re-arms each instance's `fontsReady` for the new
-  // family (so a later or in-flight pool attach builds the atlas from the new
-  // font) and, once the variants load, clears the atlas of any terminal that
-  // currently holds a WebGL context (a no-op on DOM-rendered ones).
-  //
-  // Guard on a real family change: `monoFontFamily()` re-emits whenever the
-  // preferences store hydrates (a fresh `monoFonts` array is a new signal
-  // value even when the resolved string is identical), and re-fitting every
-  // instance on each spurious re-fire is wasted layout/reflow work.
-  //
-  // `instances` is the module-level map shared by every mounted TerminalView,
-  // so each tile's copy of this effect iterates all instances. Fit only the
-  // instances refreshTerminalFont actually re-armed (it returns `false` once a
-  // sibling view already applied the swap), so a font change costs M reflows,
-  // not tiles x M.
-  let lastFontFamily: string | undefined
-  createEffect(() => {
-    const family = preferences.monoFontFamily()
-    if (family === lastFontFamily)
-      return
-    lastFontFamily = family
-    for (const [, instance] of instances) {
-      if (refreshTerminalFont(instance, family, DEFAULT_FONT_SIZE))
-        instance.fitAddon.fit()
-    }
-  })
 
   // The OS-level prefers-color-scheme comes from `themeStore`, which owns ONE
   // subscription for the app's whole life. This kept a private signal and its
@@ -738,8 +710,7 @@ export const TerminalView: Component<TerminalViewProps> = (props) => {
       // tiles x instances palette rebuilds instead of one per instance, since
       // each write recomputes xterm's color table. `options.theme` returns the
       // stored reference and `resolveTerminalTheme` yields stable constants, so
-      // the compare is exact. Mirrors refreshTerminalFont's per-instance guard
-      // in the font effect above.
+      // the compare is exact.
       const want = instance.transparentBackground ? transparentTheme : theme
       if (instance.terminal.options.theme !== want)
         instance.terminal.options.theme = want
@@ -874,7 +845,7 @@ export const TerminalView: Component<TerminalViewProps> = (props) => {
                     tileFocused={props.tileFocused}
                     {...rowOptionalProps()}
                     fontFamily={preferences.monoFontFamily()}
-                    fontSize={DEFAULT_FONT_SIZE}
+                    fontSize={preferences.terminalFontSize()}
                     theme={props.transparentBackground
                       ? transparentTerminalTheme()
                       : terminalTheme()}
