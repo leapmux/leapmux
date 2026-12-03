@@ -112,6 +112,8 @@ type Field struct {
 	EnumValues []EnumValue
 	Min, Max   *int64
 	MinF, MaxF *float64
+	// StepF is the increment of a floating-point numeric input.
+	StepF *float64
 	// Unit is "", "seconds", "bytes", "score", or "count" — rendered
 	// beside numeric inputs and used by the CLI's shape hints.
 	Unit        string
@@ -125,7 +127,7 @@ type Field struct {
 	CustomID string
 }
 
-// clone deep-copies one field: the enum list, the four bound pointers, and
+// clone deep-copies one field: the enum list, the numeric pointers, and
 // the visibility condition with its own value list.
 func (f Field) clone() Field {
 	out := f
@@ -134,6 +136,7 @@ func (f Field) clone() Field {
 	out.Max = clonePtr(f.Max)
 	out.MinF = clonePtr(f.MinF)
 	out.MaxF = clonePtr(f.MaxF)
+	out.StepF = clonePtr(f.StepF)
 	if f.DependsOn != nil {
 		cond := *f.DependsOn
 		cond.In = slices.Clone(f.DependsOn.In)

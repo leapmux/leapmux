@@ -53,9 +53,10 @@ func TestSettingFieldKindToProtoIsTotal(t *testing.T) {
 // condition.
 func TestSettingDescriptorToProtoCarriesEveryDeclaredField(t *testing.T) {
 	key := settings.NewKey[struct {
-		Mode  string `json:"mode"`
-		Limit int64  `json:"limit"`
-		Token string `json:"token"`
+		Mode  string  `json:"mode"`
+		Limit int64   `json:"limit"`
+		Size  float64 `json:"size"`
+		Token string  `json:"token"`
 	}]("test.shape").
 		SecretFields("token").
 		WithUI(settings.UIMeta{
@@ -75,6 +76,10 @@ func TestSettingDescriptorToProtoCarriesEveryDeclaredField(t *testing.T) {
 					DependsOn: &settings.FieldCondition{Field: "mode", In: []string{"a"}},
 				},
 				{Name: "token", Label: "Token", Kind: settings.FieldString, Secret: true, Placeholder: "paste"},
+				{
+					Name: "size", Label: "Size", Kind: settings.FieldFloat, Unit: "px",
+					MinF: ptrconv.Ptr(6.0), MaxF: ptrconv.Ptr(100.0), StepF: ptrconv.Ptr(0.01),
+				},
 			},
 		})
 
@@ -84,7 +89,7 @@ func TestSettingDescriptorToProtoCarriesEveryDeclaredField(t *testing.T) {
 	assert.Equal(t, "Shape", got.GetTitle())
 	assert.Equal(t, "a fixture", got.GetSummary())
 	assert.True(t, got.GetHiddenInSolo())
-	require.Len(t, got.GetFields(), 3)
+	require.Len(t, got.GetFields(), 4)
 
 	mode := got.GetFields()[0]
 	assert.Equal(t, leapmuxv1.SettingFieldKind_SETTING_FIELD_KIND_ENUM, mode.GetKind())
@@ -105,6 +110,13 @@ func TestSettingDescriptorToProtoCarriesEveryDeclaredField(t *testing.T) {
 	token := got.GetFields()[2]
 	assert.True(t, token.GetSecret(), "a secret field must be marked, or a client renders it as plain text")
 	assert.Equal(t, "paste", token.GetPlaceholder())
+
+	size := got.GetFields()[3]
+	assert.Equal(t, leapmuxv1.SettingFieldKind_SETTING_FIELD_KIND_FLOAT, size.GetKind())
+	assert.Equal(t, "px", size.GetUnit())
+	assert.Equal(t, 6.0, size.GetMinF())
+	assert.Equal(t, 100.0, size.GetMaxF())
+	assert.Equal(t, 0.01, size.GetStepF())
 }
 
 // TestSettingDescriptorToProtoDerivesRestart pins the one derived field.

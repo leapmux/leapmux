@@ -432,6 +432,13 @@ export function checkUserSettings(u, desktop) {
         ])
           mustBe(Number.isSafeInteger(value), 'user-settings.json', `${where}: ${field} must be a safe integer`)
       }
+      else if (s.decimalPlaces !== undefined) {
+        const scale = 10 ** s.decimalPlaces
+        for (const field of ['default', 'min', 'max']) {
+          const units = Math.round(s[field] * scale)
+          mustBe(Number.isSafeInteger(units) && units / scale === s[field], 'user-settings.json', `${where}: ${field} must fit in ${s.decimalPlaces} decimal places`)
+        }
+      }
     }
     else if (s.kind === 'desktopEnum') {
       const block = desktop.windowBehavior[s.desktopSetting]
@@ -474,6 +481,14 @@ export function emitGoUserSettings(u) {
       name: `Setting${settingPascal(name)}Max`,
       value: String(s.max),
     },
+    ...(s.decimalPlaces === undefined
+      ? []
+      : [
+          {
+            name: `Setting${settingPascal(name)}DecimalPlaces`,
+            value: String(s.decimalPlaces),
+          },
+        ]),
   ])
   const enums = settingsOfKind(u, 'enum')
     .map(([name, s]) => `// Setting${settingPascal(name)}Values is the whole vocabulary of ${s.protoKey}.\nvar Setting${settingPascal(name)}Values = []string{${s.values.map(jsonString).join(', ')}}`)
@@ -495,8 +510,7 @@ const (
 ${goConstBlock(settingDefaults(u))}
 )
 
-// The inclusive limits of every numeric setting. The hub refuses a value
-// outside them, and the browser discards one.
+// The range and any decimal precision of each numeric setting.
 const (
 ${goConstBlock(limits)}
 )
@@ -523,6 +537,8 @@ export function emitTsUserSettings(u) {
       lines.push(`export const SETTING_${id}_DEFAULT = ${s.default} as const`)
       lines.push(`export const SETTING_${id}_MIN = ${s.min} as const`)
       lines.push(`export const SETTING_${id}_MAX = ${s.max} as const`)
+      if (s.decimalPlaces !== undefined)
+        lines.push(`export const SETTING_${id}_DECIMAL_PLACES = ${s.decimalPlaces} as const`)
     }
     else {
       lines.push(`export const SETTING_${id}_DEFAULT = ${typeof s.default === 'string'

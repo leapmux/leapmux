@@ -526,6 +526,7 @@ func TestUIIsADeepCopy(t *testing.T) {
 					Max:       ptrconv.Ptr[int64](9),
 					MinF:      ptrconv.Ptr(0.5),
 					MaxF:      ptrconv.Ptr(1.5),
+					StepF:     ptrconv.Ptr(0.05),
 					DependsOn: &settings.FieldCondition{Field: "mode", In: []string{"a"}}},
 			},
 		})
@@ -537,6 +538,7 @@ func TestUIIsADeepCopy(t *testing.T) {
 	*got.Fields[1].Max = 99
 	*got.Fields[1].MinF = 99
 	*got.Fields[1].MaxF = 99
+	*got.Fields[1].StepF = 99
 	got.Fields[1].DependsOn.In[0] = "vandalised"
 	got.Fields[1].DependsOn.Field = "vandalised"
 
@@ -547,6 +549,7 @@ func TestUIIsADeepCopy(t *testing.T) {
 	assert.Equal(t, int64(9), *fresh.Fields[1].Max)
 	assert.InDelta(t, 0.5, *fresh.Fields[1].MinF, 0)
 	assert.InDelta(t, 1.5, *fresh.Fields[1].MaxF, 0)
+	assert.InDelta(t, 0.05, *fresh.Fields[1].StepF, 0)
 	assert.Equal(t, []string{"a"}, fresh.Fields[1].DependsOn.In)
 	assert.Equal(t, "mode", fresh.Fields[1].DependsOn.Field)
 }

@@ -40,6 +40,7 @@ export function makeFakePrefs() {
       diffView: fakeDual('diff_view', 'unified'),
       turnEndSound: fakeDual('turn_end_sound', 'ding-dong'),
       turnEndSoundVolume: fakeDual('turn_end_sound_volume', 100),
+      terminalFontSize: fakeDual('terminal_font_size', 13),
       quakeOrientation: fakeDual('quake_orientation', 'top'),
       quakeSizePercent: fakeDual('quake_size_percent', 65),
       quakeAnimationMs: fakeDual('quake_animation_ms', 200),
@@ -60,7 +61,6 @@ export function makeFakePrefs() {
     // it made rather than the batching.
     batchBrowserPrefWrites: vi.fn((body: () => void) => body()),
     setEnterKeyMode: vi.fn(),
-    setTerminalFontSize: vi.fn(),
     setTerminalRenderer: vi.fn(),
     setPreferredExternalAppId: vi.fn(),
     setExpandAgentThoughts: vi.fn(),

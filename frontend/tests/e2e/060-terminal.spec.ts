@@ -2,6 +2,8 @@ import { expect } from '@playwright/test'
 import { TerminalStatus, WorkerTerminalService } from '../../src/generated/proto/leapmux/v1/terminal_pb'
 import { test } from './fixtures'
 import { getTestChannel } from './helpers/api'
+import { withExtraClients } from './helpers/multiClient'
+import { openPreferencesAs, setPreferenceScope } from './helpers/preferences'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { activeXterm, focusActiveTerminal, getTerminalRows, getTerminalText, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
@@ -12,9 +14,10 @@ import { listTerminalsViaAPI, waitForTerminalExitViaAPI, waitForWorkerTabTitle }
 const EXITED_NOTICE = '[Terminal process exited (0) - Press Enter to restart]'
 
 test.describe('Terminal', () => {
-  test('applies the device font size to open and new terminals and resets it', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  test('applies the device font size to open and new terminals and clears the override', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
     const dialog = page.getByRole('dialog', { name: 'Preferences' })
     await openPreferencesDialog(page, 'terminal')
+    await expect(dialog.getByTestId('scope-chip-terminal.fontSize')).toHaveText('Account default')
     await expect(dialog.locator('[data-setting-id^="terminal."]').getByRole('heading')).toHaveText([
       'Terminal font size',
       'Quake terminal position',
@@ -36,6 +39,7 @@ test.describe('Terminal', () => {
     await openPreferencesDialog(page, 'terminal')
     const size = dialog.getByRole('spinbutton', { name: 'Terminal font size' })
     await expect(size).toHaveValue('13')
+    await setPreferenceScope(page, 'terminal.fontSize', 'device')
     await size.fill('19.25')
     await expect(rows).toHaveCSS('font-size', '13px')
     await size.press('Enter')
@@ -78,12 +82,50 @@ test.describe('Terminal', () => {
     await openTerminalViaUI(page)
     await expect(rows).toHaveCSS('font-size', '19.26px')
     await openPreferencesDialog(page, 'terminal')
-    const reset = dialog.getByTestId('setting-reset-terminal.fontSize')
-    await reset.click()
+    await setPreferenceScope(page, 'terminal.fontSize', 'account')
     await expect(size).toHaveValue('13')
-    await expect(reset).toBeHidden()
     await expect(rows).toHaveCSS('font-size', '13px')
     await expect.poll(() => getBrowserPrefValue(page, leapmuxServer.adminUserId, 'terminalFontSize')).toBeNull()
+  })
+
+  test('shares the account font size and keeps the device override local', async ({ page, browser, leapmuxServer }) => {
+    const dialog = await openPreferencesAs(page, leapmuxServer.adminToken, 'terminal')
+    const size = dialog.getByRole('spinbutton', { name: 'Terminal font size' })
+    const reset = dialog.getByTestId('setting-reset-terminal.fontSize')
+    await expect(dialog.getByTestId('scope-chip-terminal.fontSize')).toHaveText('Account default')
+    await expect(size).toHaveValue('13')
+    await size.fill('15.25')
+    await size.press('Enter')
+    await expect(reset).toBeVisible()
+
+    await withExtraClients(browser, leapmuxServer, 1, async ([otherDevice]) => {
+      const otherDialog = await openPreferencesAs(otherDevice, leapmuxServer.adminToken, 'terminal')
+      const otherSize = otherDialog.getByRole('spinbutton', { name: 'Terminal font size' })
+      await expect(otherSize).toHaveValue('15.25')
+
+      await setPreferenceScope(page, 'terminal.fontSize', 'device')
+      await expect(size).toHaveValue('15.25')
+      await size.fill('13')
+      await size.press('Enter')
+      await expect.poll(() => getBrowserPrefValue(page, leapmuxServer.adminUserId, 'terminalFontSize')).toBe(13)
+      await expect(reset).toBeHidden()
+
+      await otherDevice.reload()
+      await expect(otherDialog.getByTestId('scope-chip-terminal.fontSize')).toHaveText('Account default')
+      await expect(otherSize).toHaveValue('15.25')
+
+      await page.reload()
+      await expect(dialog.getByTestId('scope-chip-terminal.fontSize')).toHaveText('This device')
+      await expect(size).toHaveValue('13')
+      await setPreferenceScope(page, 'terminal.fontSize', 'account')
+      await expect(size).toHaveValue('15.25')
+      await reset.click()
+      await expect(reset).toBeHidden()
+      await expect(size).toHaveValue('13')
+
+      await otherDevice.reload()
+      await expect(otherSize).toHaveValue('13')
+    })
   })
 
   // Closing a terminal that is running something is the case the close guard

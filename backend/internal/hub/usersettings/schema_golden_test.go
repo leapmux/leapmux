@@ -67,6 +67,7 @@ type goldenField struct {
 	Max        *int64         `json:"max,omitempty"`
 	MinF       *float64       `json:"minF,omitempty"`
 	MaxF       *float64       `json:"maxF,omitempty"`
+	StepF      *float64       `json:"stepF,omitempty"`
 	Unit       string         `json:"unit,omitempty"`
 	CustomID   string         `json:"customId,omitempty"`
 }
@@ -95,6 +96,7 @@ func toGoldenField(f settings.Field) goldenField {
 		Max:      f.Max,
 		MinF:     f.MinF,
 		MaxF:     f.MaxF,
+		StepF:    f.StepF,
 		Unit:     f.Unit,
 		CustomID: f.CustomID,
 	}
@@ -316,6 +318,7 @@ func TestGoldenOmissionsAreLive(t *testing.T) {
 func TestGoldenCopiesEveryRecordedMember(t *testing.T) {
 	probeMin, probeMax := int64(-7), int64(7)
 	probeMinF, probeMaxF := -0.5, 0.5
+	probeStepF := 0.01
 	probeEnumValue := settings.EnumValue{Value: "probe-value", Label: "probe-enum-label", Help: "probe-enum-help"}
 	probeField := settings.Field{
 		Name:        "probe-name",
@@ -327,6 +330,7 @@ func TestGoldenCopiesEveryRecordedMember(t *testing.T) {
 		Max:         &probeMax,
 		MinF:        &probeMinF,
 		MaxF:        &probeMaxF,
+		StepF:       &probeStepF,
 		Unit:        "probe-unit",
 		Secret:      true,
 		Placeholder: "probe-placeholder",

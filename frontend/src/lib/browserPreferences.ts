@@ -97,6 +97,7 @@ export interface BrowserPreferences {
   expandAgentThoughts?: boolean
   showHiddenMessages?: boolean
   enterKeyMode?: EnterKeyMode
+  /** Device override of the account's terminal font size in CSS pixels. */
   terminalFontSize?: number
   terminalRenderer?: TerminalRendererPreference
   /**

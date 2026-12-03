@@ -55,6 +55,14 @@
       "min": 0.05,
       "max": 1
     },
+    "terminalFontSize": {
+      "protoKey": "terminal_font_size",
+      "kind": "float",
+      "default": 13,
+      "min": 6,
+      "max": 100,
+      "decimalPlaces": 2
+    },
 
     "trayEnabled": { "protoKey": "tray_enabled", "kind": "bool", "default": false },
     "startOnLogin": { "protoKey": "start_on_login", "kind": "bool", "default": false },

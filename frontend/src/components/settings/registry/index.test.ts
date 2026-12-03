@@ -588,7 +588,7 @@ describe('buildBrowserReset', () => {
     expect(fake.dual.uiFonts.setBrowser).toHaveBeenCalledWith(null)
     expect(fake.dual.monoFonts.setBrowser).toHaveBeenCalledWith(null)
     expect(fake.setEnterKeyMode).toHaveBeenCalledWith(null)
-    expect(fake.setTerminalFontSize).toHaveBeenCalledWith(null)
+    expect(fake.dual.terminalFontSize.setBrowser).toHaveBeenCalledWith(null)
     expect(fake.setTerminalRenderer).toHaveBeenCalledWith(null)
     expect(fake.setPreferredExternalAppId).toHaveBeenCalledWith(undefined)
   })

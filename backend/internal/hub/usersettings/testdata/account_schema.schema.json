@@ -43,6 +43,7 @@
             "max": { "type": "integer" },
             "minF": { "type": "number" },
             "maxF": { "type": "number" },
+            "stepF": { "type": "number", "exclusiveMinimum": 0 },
             "unit": { "type": "string" }
           }
         }

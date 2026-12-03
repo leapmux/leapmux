@@ -19,6 +19,7 @@ export interface GoldenField {
    */
   minF?: number
   maxF?: number
+  stepF?: number
   /**
    * "percent" turns an integer field into a slider; see `controlForField`.
    * Absent for every field the hub declares without one, because the Go
@@ -95,6 +96,9 @@ export function accountWireDescriptors(): SettingDescriptor[] {
       max: field.max === undefined
         ? undefined
         : BigInt(field.max),
+      minF: field.minF,
+      maxF: field.maxF,
+      stepF: field.stepF,
       unit: field.unit ?? '',
       secret: false,
       placeholder: '',

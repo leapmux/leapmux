@@ -134,7 +134,7 @@ export function controlForField(
         ...(field.maxF === undefined
           ? {}
           : { max: field.maxF }),
-        step: 0.05,
+        step: field.stepF ?? 0.05,
         ...(field.unit
           ? { unit: field.unit }
           : {}),

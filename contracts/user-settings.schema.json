@@ -58,7 +58,8 @@
               "properties": {
                 "default": { "type": "number" },
                 "min": { "type": "number" },
-                "max": { "type": "number" }
+                "max": { "type": "number" },
+                "decimalPlaces": { "type": "integer", "minimum": 0, "maximum": 15 }
               }
             }
           },

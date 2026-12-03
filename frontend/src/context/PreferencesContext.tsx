@@ -29,6 +29,7 @@ import {
   SETTING_KEY_START_MINIMIZED,
   SETTING_KEY_START_ON_LOGIN,
   SETTING_KEY_SYNTAX_THEME,
+  SETTING_KEY_TERMINAL_FONT_SIZE,
   SETTING_KEY_TERMINAL_THEME,
   SETTING_KEY_THEME,
   SETTING_KEY_TRAY_ENABLED,
@@ -48,6 +49,10 @@ import {
   SETTING_QUAKE_SIZE_PERCENT_DEFAULT,
   SETTING_QUAKE_SIZE_PERCENT_MAX,
   SETTING_QUAKE_SIZE_PERCENT_MIN,
+  SETTING_TERMINAL_FONT_SIZE_DECIMAL_PLACES,
+  SETTING_TERMINAL_FONT_SIZE_DEFAULT,
+  SETTING_TERMINAL_FONT_SIZE_MAX,
+  SETTING_TERMINAL_FONT_SIZE_MIN,
   SETTING_TURN_END_SOUND_VOLUME_MAX,
   SETTING_TURN_END_SOUND_VOLUME_MIN,
 } from '~/generated/contracts/user-settings'
@@ -61,7 +66,7 @@ import { createKeyedQueue } from '~/lib/keyedQueue'
 import { createKeyedSeq } from '~/lib/keyedSeq'
 import { createLogger, setDebugEnabled } from '~/lib/logger'
 import { parseSettingJson } from '~/lib/settingJson'
-import { DEFAULT_FONT_SIZE, getTerminalFontSizePreference, getTerminalRendererPreference, terminalFontSizeError } from '~/lib/terminal'
+import { getTerminalRendererPreference } from '~/lib/terminal'
 import { applyTheme, DEFAULT_TERMINAL_THEME_VALUE, DEFAULT_THEME_VALUE, parseTerminalThemeValue, parseThemeValue } from '~/lib/themeStore'
 import { sanitizeName } from '~/lib/validate'
 
@@ -183,9 +188,8 @@ export interface PreferencesState {
   /** Custom keybinding overrides (account-level, stored in Hub DB). */
   customKeybindings: () => UserKeybindingOverride[]
   setCustomKeybindings: (value: UserKeybindingOverride[]) => Promise<void>
-  /** Terminal font size in CSS pixels on this device. */
+  /** Effective terminal font size in CSS pixels. */
   terminalFontSize: () => number
-  setTerminalFontSize: (value: number | null) => void
   /** Terminal renderer preference (browser-only). */
   terminalRenderer: () => TerminalRendererPreference
   setTerminalRenderer: (value: TerminalRendererPreference | null) => void
@@ -228,6 +232,7 @@ export interface PreferencesState {
     diffView: DualPreference<DiffViewPreference>
     turnEndSound: DualPreference<TurnEndSoundPreference>
     turnEndSoundVolume: DualPreference<number>
+    terminalFontSize: DualPreference<number>
     quakeOrientation: DualPreference<QuakeOrientation>
     quakeSizePercent: DualPreference<number>
     quakeAnimationMs: DualPreference<number>
@@ -326,6 +331,18 @@ function numberInRange(min: number, max: number): (raw: unknown) => number | und
   return raw => (typeof raw === 'number' && Number.isFinite(raw) && raw >= min && raw <= max
     ? raw
     : undefined)
+}
+
+function terminalFontSizeError(size: number): string | undefined {
+  const min = SETTING_TERMINAL_FONT_SIZE_MIN
+  const max = SETTING_TERMINAL_FONT_SIZE_MAX
+  if (!Number.isFinite(size) || size < min || size > max)
+    return `Enter a size from ${min} to ${max} px.`
+
+  const scale = 10 ** SETTING_TERMINAL_FONT_SIZE_DECIMAL_PLACES
+  if (Math.round(size * scale) / scale !== size)
+    return 'Use at most two decimal places.'
+  return undefined
 }
 
 /** Accept a stored boolean, and refuse anything else. */
@@ -505,6 +522,8 @@ interface AccountSettingOptions<T> {
    * what the signal holds.
    */
   parse: (raw: unknown) => T | undefined
+  /** Return the validation message for a rejected edit. */
+  validationError?: (value: T) => string | undefined
 }
 
 interface DualSettingOptions<T> extends AccountSettingOptions<T> {
@@ -676,22 +695,6 @@ export const PreferencesProvider: ParentComponent = (props) => {
   const setEnterKeyMode = (value: EnterKeyMode | null) => {
     setEnterKeyModeSignal(value ?? 'cmd-enter-sends')
     updateBrowserPref('enterKeyMode', value ?? undefined)
-  }
-
-  const [terminalFontSize, setTerminalFontSizeSignal] = createSignal(DEFAULT_FONT_SIZE)
-  deviceTier.push({
-    storageName: KEY_BROWSER_PREFS,
-    seed: prefs => setTerminalFontSizeSignal(getTerminalFontSizePreference(prefs ?? {})),
-  })
-  const setTerminalFontSize = (value: number | null) => {
-    const size = value ?? DEFAULT_FONT_SIZE
-    const error = terminalFontSizeError(size)
-    if (error !== undefined)
-      throw new Error(error)
-    updateBrowserPref('terminalFontSize', size === DEFAULT_FONT_SIZE
-      ? undefined
-      : size)
-    setTerminalFontSizeSignal(size)
   }
 
   // `~/lib/terminal` reads this same field with its own guard, so the
@@ -920,7 +923,12 @@ export const PreferencesProvider: ParentComponent = (props) => {
     return {
       protoKey: opts.protoKey,
       account,
-      setAccount: (value: T) => writeAccount(opts.protoKey, value, account, write),
+      setAccount: (value: T) => {
+        const error = opts.validationError?.(value)
+        return error === undefined
+          ? writeAccount(opts.protoKey, value, account, write)
+          : Promise.reject(new Error(error))
+      },
       customized: () => accountCustomized()[opts.protoKey] === true,
       reset: () => resetUserSetting(opts.protoKey),
       applyServer: (raw: unknown) => {
@@ -966,6 +974,11 @@ export const PreferencesProvider: ParentComponent = (props) => {
       apply: () => opts.onBrowserWrite?.(resolved()),
     })
     const setBrowser = (value: T | null) => {
+      const error = value === null
+        ? undefined
+        : opts.validationError?.(value)
+      if (error !== undefined)
+        throw new Error(error)
       setSignal(() => value)
       updateBrowserPref(opts.browserPrefKey, value ?? undefined)
       opts.onBrowserWrite?.(resolved())
@@ -1055,6 +1068,15 @@ export const PreferencesProvider: ParentComponent = (props) => {
       // 0..1 throws IndexSizeError SYNCHRONOUSLY, after the rate limiter
       // already recorded the play. No sound, and no turn-end event.
       parse: numberInRange(SETTING_TURN_END_SOUND_VOLUME_MIN, SETTING_TURN_END_SOUND_VOLUME_MAX),
+    }),
+    terminalFontSize: createDualSetting<number>({
+      protoKey: SETTING_KEY_TERMINAL_FONT_SIZE,
+      browserPrefKey: 'terminalFontSize',
+      fallback: SETTING_TERMINAL_FONT_SIZE_DEFAULT,
+      parse: raw => (typeof raw === 'number' && terminalFontSizeError(raw) === undefined
+        ? raw
+        : undefined),
+      validationError: terminalFontSizeError,
     }),
     // Every quake parse is at least as strict as the hub validator
     // (usersettings/keys.go). `oneOf` and `numberInRange` are what stop a
@@ -1355,8 +1377,7 @@ export const PreferencesProvider: ParentComponent = (props) => {
       setRevealAfterDownload,
       enterKeyMode,
       setEnterKeyMode,
-      terminalFontSize,
-      setTerminalFontSize,
+      terminalFontSize: dualSettings.terminalFontSize.resolved,
       terminalRenderer,
       setTerminalRenderer,
       preferredExternalAppId,

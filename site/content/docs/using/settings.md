@@ -67,7 +67,7 @@ These settings control chat display, composer behavior, and Worker-installed Age
 
 | Setting | Scope | Default | What it does |
 | --- | --- | --- | --- |
-| **Terminal font size** | This device | 13 px | Changes text size in terminal tabs and the Quake terminal. |
+| **Terminal font size** | Dual-tier | 13 px | Changes text size in terminal tabs and the Quake terminal. |
 | **Quake terminal position** | Dual-tier | Top | Edge the Quake panel slides from: **Top**, **Bottom**, **Left**, or **Right**. |
 | **Quake terminal size** | Dual-tier | 65% | Share of the center canvas covered by the Quake panel. |
 | **Quake terminal animation** | Dual-tier | 200 ms | Slide duration (disabled automatically when OS reduced motion is active). |

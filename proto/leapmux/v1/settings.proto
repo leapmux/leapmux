@@ -65,6 +65,8 @@ message SettingField {
   // SETTING_FIELD_KIND_CUSTOM only: the client-side editor's id (e.g.
   // "keybindings").
   string custom_id = 14;
+  // Increment for a floating-point numeric input.
+  optional double step_f = 15;
 }
 
 // SettingDescriptor declares one setting: its presentation and its editable

@@ -15,11 +15,11 @@ import {
   SETTING_KEY_QUAKE_BACKGROUND_OPACITY,
   SETTING_KEY_QUAKE_ORIENTATION,
   SETTING_KEY_QUAKE_SIZE_PERCENT,
+  SETTING_KEY_TERMINAL_FONT_SIZE,
 } from '~/generated/contracts/user-settings'
 import { createLogger } from '~/lib/logger'
 import { isMac } from '~/lib/shortcuts/platform'
 import { isDesktopApp, isSoloMode } from '~/lib/systemInfo'
-import { DEFAULT_FONT_SIZE, TERMINAL_FONT_SIZE_LIMITS } from '~/lib/terminal'
 import { themeLabel, THEMES } from '~/styles/themes'
 import { browserToggle, CUSTOM_EDITOR_OWNS_ITS_VALUE, dualFontHalf, dualScalar } from './bindings'
 import { requestDesktopNotifications } from './desktopNotifications'
@@ -487,19 +487,12 @@ export const browserSettings: BrowserSettingDecl[] = [
   // --- Terminal ---
   {
     id: 'terminal.fontSize',
-    category: 'terminal',
+    protoKey: SETTING_KEY_TERMINAL_FONT_SIZE,
     label: 'Terminal font size',
     help: 'Applies to terminal tabs and the Quake terminal.',
-    scope: 'browser',
-    control: { kind: 'number', ...TERMINAL_FONT_SIZE_LIMITS, unit: 'px' },
+    scope: 'dual',
     sentinel: 'nullable',
-    bind: prefs => ({
-      value: prefs.terminalFontSize,
-      set: value => prefs.setTerminalFontSize(value as number),
-      customized: () => prefs.terminalFontSize() !== DEFAULT_FONT_SIZE,
-      reset: async () => prefs.setTerminalFontSize(null),
-    }),
-    resetBrowser: prefs => prefs.setTerminalFontSize(null),
+    bind: prefs => dualScalar(prefs.dual.terminalFontSize),
   },
   // The quake rows declare no `category` and no `control`: the hub's descriptor
   // supplies both, and dualScalar's clearOverride supplies the reset. Only what

@@ -14,6 +14,7 @@ import { SerializeAddon } from '@xterm/addon-serialize'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal } from '@xterm/xterm'
 import { TERMINAL_SCROLLBACK_LINES } from '~/generated/contracts/terminal'
+import { SETTING_TERMINAL_FONT_SIZE_DEFAULT } from '~/generated/contracts/user-settings'
 import { paletteColorToHex } from '~/styles/colorMath'
 import { DEFAULT_THEME_ID, MATCH_UI, resolveThemeSelection, resolveVariant, themeById } from '~/styles/themes'
 import { scrollbarWidthPx } from '~/styles/tokens'
@@ -153,28 +154,6 @@ export function serializeXtermBuffer(instance: TerminalInstance): Uint8Array {
   // `instanceof Uint8Array` across realms. Wrap as a plain view over the
   // same bytes so consumers see a predictable type without copying.
   return new Uint8Array(encoded.buffer, encoded.byteOffset, encoded.byteLength)
-}
-
-export const DEFAULT_FONT_SIZE = 13
-export const TERMINAL_FONT_SIZE_LIMITS = { min: 6, max: 100, step: 0.01 } as const
-
-export function terminalFontSizeError(size: number): string | undefined {
-  const { min, max, step } = TERMINAL_FONT_SIZE_LIMITS
-  if (!Number.isFinite(size) || size < min || size > max)
-    return `Enter a size from ${min} to ${max} px.`
-
-  const stepsPerPixel = 1 / step
-  if (Math.round(size * stepsPerPixel) / stepsPerPixel !== size)
-    return 'Use at most two decimal places.'
-  return undefined
-}
-
-/** Read the font size that both Preferences and new terminals use. */
-export function getTerminalFontSizePreference(prefs: BrowserPreferences = loadBrowserPrefs()): number {
-  const stored = prefs.terminalFontSize
-  return typeof stored === 'number' && terminalFontSizeError(stored) === undefined
-    ? stored
-    : DEFAULT_FONT_SIZE
 }
 
 /** Get the stored terminal theme preference from browser storage. */
@@ -465,7 +444,7 @@ export function createTerminalInstance(
     transparentBackground,
   )
   const fontFamily = opts?.fontFamily || DEFAULT_MONO_FONT_FAMILY
-  const fontSize = opts?.fontSize || getTerminalFontSizePreference(prefs)
+  const fontSize = opts?.fontSize || SETTING_TERMINAL_FONT_SIZE_DEFAULT
 
   let confirmLink = refuseLinkWithoutPrompt
   const terminal = new Terminal({

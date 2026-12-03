@@ -118,6 +118,21 @@
     ]
   },
   {
+    "key": "terminal_font_size",
+    "category": "terminal",
+    "title": "Terminal font size",
+    "fields": [
+      {
+        "name": "",
+        "kind": "float",
+        "minF": 6,
+        "maxF": 100,
+        "stepF": 0.01,
+        "unit": "px"
+      }
+    ]
+  },
+  {
     "key": "quake_orientation",
     "category": "terminal",
     "title": "Quake terminal position",

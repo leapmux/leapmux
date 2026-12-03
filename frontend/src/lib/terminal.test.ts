@@ -43,16 +43,15 @@ afterEach(() => {
 })
 
 describe('createTerminalInstance', () => {
-  it('uses the saved fractional font size unless the caller supplies a size', () => {
-    localStorageSet(KEY_BROWSER_PREFS, { terminalFontSize: 17.25 })
-    const fromPreference = createTerminalInstance()
+  it('uses the supplied fractional size or the shared default', () => {
+    const fromDefault = createTerminalInstance()
     const fromCaller = createTerminalInstance({ fontSize: 14.01 })
     try {
-      expect(fromPreference.terminal.options.fontSize).toBe(17.25)
+      expect(fromDefault.terminal.options.fontSize).toBe(13)
       expect(fromCaller.terminal.options.fontSize).toBe(14.01)
     }
     finally {
-      fromPreference.dispose()
+      fromDefault.dispose()
       fromCaller.dispose()
     }
   })

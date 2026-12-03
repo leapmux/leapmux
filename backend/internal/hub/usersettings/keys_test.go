@@ -1,6 +1,7 @@
 package usersettings
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -10,6 +11,16 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/hub/settings"
 )
+
+func TestTerminalFontSizeAcceptsHundredthsWithinItsRange(t *testing.T) {
+	for _, size := range []float64{6, 6.01, 13, 19.26, 99.99, 100} {
+		require.NoErrorf(t, KeyTerminalFontSize.Validate(size), "size %v", size)
+	}
+	for _, size := range []float64{0, -1, 5.99, 100.01, 1e6, math.Inf(1), math.NaN()} {
+		require.ErrorContains(t, KeyTerminalFontSize.Validate(size), "between 6 and 100 px")
+	}
+	require.ErrorContains(t, KeyTerminalFontSize.Validate(13.005), "at most 2 decimal places")
+}
 
 // SanitizeName STRIPS what it does not want rather than failing on it, so a
 // validator that only reports its error let the raw name through — and the raw

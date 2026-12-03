@@ -2827,6 +2827,13 @@ describe('checkUserSettings', () => {
     )
   })
 
+  it('rejects a numeric limit that does not match the declared precision', () => {
+    expectContractError(
+      () => checkUserSettings(withSetting('terminalFontSize', { min: 6.005 }), DESKTOP_FOR_SETTINGS),
+      'min must fit in 2 decimal places',
+    )
+  })
+
   it('rejects limits that are the wrong way round', () => {
     expectContractError(
       () => checkUserSettings(withSetting('quakeAnimationMs', { min: 2000, max: 0 }), DESKTOP_FOR_SETTINGS),

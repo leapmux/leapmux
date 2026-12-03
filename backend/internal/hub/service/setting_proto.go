@@ -27,6 +27,7 @@ func settingDescriptorToProto(d settings.Descriptor) *leapmuxv1.SettingDescripto
 			Label:       f.Label,
 			Help:        f.Help,
 			Kind:        settingFieldKindToProto(f.Kind),
+			StepF:       f.StepF,
 			Unit:        f.Unit,
 			Secret:      f.Secret,
 			Placeholder: f.Placeholder,

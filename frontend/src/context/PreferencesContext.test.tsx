@@ -11,6 +11,7 @@ import {
   SETTING_QUAKE_BACKGROUND_OPACITY_DEFAULT,
   SETTING_QUAKE_ORIENTATION_DEFAULT,
   SETTING_QUAKE_SIZE_PERCENT_DEFAULT,
+  SETTING_TERMINAL_FONT_SIZE_DEFAULT,
   SETTING_TURN_END_SOUND_DEFAULT,
   SETTING_TURN_END_SOUND_VOLUME_DEFAULT,
 } from '~/generated/contracts/user-settings'
@@ -1045,6 +1046,10 @@ describe('PreferencesContext — parses exactly what the hub declares', () => {
    * Reset.
    */
   const numericReaders: Record<string, { read: (p: Prefs) => unknown, fallback: number }> = {
+    terminal_font_size: {
+      read: p => p.dual.terminalFontSize.account(),
+      fallback: SETTING_TERMINAL_FONT_SIZE_DEFAULT,
+    },
     turn_end_sound_volume: {
       read: p => p.dual.turnEndSoundVolume.account(),
       fallback: SETTING_TURN_END_SOUND_VOLUME_DEFAULT,
@@ -1211,23 +1216,30 @@ describe('PreferencesContext — parses exactly what the hub declares', () => {
 })
 
 describe('PreferencesContext — terminalFontSize', () => {
-  it('stores a fractional size and clears the override on returning to 13 px', () => {
+  it('keeps a device size of 13 px until the user restores the account default', async () => {
     localStorageSet(KEY_BROWSER_PREFS, { terminalRenderer: 'canvas' })
+    listUserSettings.mockResolvedValue({
+      descriptors: [],
+      values: [
+        settingValue('terminal_font_size', '15.26', true),
+      ],
+    })
     const prefs = captureContext().get()
-    expect(prefs.terminalFontSize()).toBe(13)
+    const size = prefs.dual.terminalFontSize
+    await waitFor(() => expect(prefs.terminalFontSize()).toBe(15.26))
 
-    prefs.setTerminalFontSize(13.07)
+    size.setBrowser(13.07)
     expect(prefs.terminalFontSize()).toBe(13.07)
     expect(loadBrowserPrefs()).toEqual({ terminalRenderer: 'canvas', terminalFontSize: 13.07 })
 
-    prefs.setTerminalFontSize(13)
+    size.setBrowser(13)
     expect(prefs.terminalFontSize()).toBe(13)
-    expect(loadBrowserPrefs()).toEqual({ terminalRenderer: 'canvas' })
+    expect(loadBrowserPrefs()).toEqual({ terminalRenderer: 'canvas', terminalFontSize: 13 })
 
-    prefs.setTerminalFontSize(15.26)
-    prefs.setTerminalFontSize(null)
-    expect(prefs.terminalFontSize()).toBe(13)
+    size.setBrowser(null)
+    expect(prefs.terminalFontSize()).toBe(15.26)
     expect(loadBrowserPrefs()).toEqual({ terminalRenderer: 'canvas' })
+    expect(updateUserSetting).not.toHaveBeenCalled()
   })
 
   it.each([6, 100, 14.01])('hydrates a stored size of %s px', (size) => {
@@ -1245,12 +1257,16 @@ describe('PreferencesContext — terminalFontSize', () => {
     [Infinity, rangeError],
     [NaN, rangeError],
     [13.005, 'Use at most two decimal places.'],
-  ] as const)('rejects a size of %s px without changing the preference', (size, message) => {
+  ] as const)('rejects a size of %s px in either scope', async (size, message) => {
     const prefs = captureContext().get()
-    prefs.setTerminalFontSize(14.25)
-    expect(() => prefs.setTerminalFontSize(size)).toThrow(message)
+    const fontSize = prefs.dual.terminalFontSize
+    fontSize.setBrowser(14.25)
+    expect(() => fontSize.setBrowser(size)).toThrow(message)
+    await expect(fontSize.setAccount(size)).rejects.toThrow(message)
     expect(prefs.terminalFontSize()).toBe(14.25)
     expect(loadBrowserPrefs().terminalFontSize).toBe(14.25)
+    expect(fontSize.account()).toBe(13)
+    expect(updateUserSetting).not.toHaveBeenCalled()
   })
 
   it.each([0, -1, 100.01, 13.005, '13.25', null])('uses 13 px when the stored size is %s', (size) => {
