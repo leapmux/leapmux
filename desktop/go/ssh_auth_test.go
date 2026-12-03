@@ -837,3 +837,23 @@ func TestEmitSshAuthStateChangedSkipsWithoutBroker(t *testing.T) {
 	app.emitSshAuthStateChanged(1, 0)
 	assert.False(t, emitted, "emitSshAuthStateChanged must emit nothing when broker is nil")
 }
+
+func TestEmbeddedWorkersGetNoBrokerWithoutOne(t *testing.T) {
+	setTestHome(t)
+	app := NewApp("")
+	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+	app.setSshAuthBroker(nil)
+
+	// A nil *sshauth.Broker inside the interface would pass the Worker's
+	// `authBroker != nil` check, and its first method call would panic.
+	assert.True(t, app.localWorker.getSshAuthBroker() == nil, "the local Worker must receive a nil interface")
+}
+
+func TestEmbeddedWorkersGetTheCurrentBroker(t *testing.T) {
+	setTestHome(t)
+	app := NewApp("")
+	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+	broker := newIsolatedTestBroker(t, app, newMemDesktopKeyring())
+
+	assert.Same(t, broker, app.localWorker.getSshAuthBroker())
+}

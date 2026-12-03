@@ -93,13 +93,16 @@ type DesktopLocalWorkerManager struct {
 	newSnapshotClient func(proxy *HubProxy) (*http.Client, error)
 	onStatus          func(*desktoppb.LocalWorkerStatus)
 	onJoinWatcher     func()
+	// sshAuthBroker returns the broker that a new managed Worker receives, or
+	// nil. lockSshCredentials locks the sidecar's in-memory SSH credentials.
+	// Both are fixed at construction, and either can be nil.
+	sshAuthBroker      func() sshworker.InteractiveAuthBroker
+	lockSshCredentials func()
 
 	opMu   ctxutil.Mutex
 	emitMu ctxutil.Mutex
 
 	stateMu          sync.Mutex
-	sshAuthBroker    sshworker.InteractiveAuthBroker
-	onSshAuthLock    func()
 	distributedProxy *HubProxy
 	currentEpoch     *workerEpoch
 	latestReset      chan struct{}
@@ -117,12 +120,17 @@ type DesktopLocalWorkerManager struct {
 }
 
 // NewDesktopLocalWorkerManager creates a manager ready for Distributed-mode
-// connections.
-func NewDesktopLocalWorkerManager(controlCLI string) *DesktopLocalWorkerManager {
+// connections. sshAuthBroker supplies the interactive SSH authentication broker
+// of each managed Worker it starts, and lockSshCredentials locks the
+// credentials when the active Worker stops. Either can be nil, for a manager
+// without interactive SSH authentication.
+func NewDesktopLocalWorkerManager(controlCLI string, sshAuthBroker func() sshworker.InteractiveAuthBroker, lockSshCredentials func()) *DesktopLocalWorkerManager {
 	epCtx, epCancel := context.WithCancel(context.Background())
 	return &DesktopLocalWorkerManager{
-		controlCLI: controlCLI,
-		workersDir: defaultDesktopWorkersDir,
+		controlCLI:         controlCLI,
+		sshAuthBroker:      sshAuthBroker,
+		lockSshCredentials: lockSshCredentials,
+		workersDir:         defaultDesktopWorkersDir,
 		startManaged: func(ctx context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error) {
 			return worker.StartManaged(ctx, cfg)
 		},
@@ -138,28 +146,16 @@ func NewDesktopLocalWorkerManager(controlCLI string) *DesktopLocalWorkerManager 
 	}
 }
 
-// SetSshAuth wires the sidecar's interactive SSH authentication broker and its
-// credential-lock callback into the local Worker manager. Keeping this a setter
-// preserves NewDesktopLocalWorkerManager's 1-argument constructor signature.
-func (m *DesktopLocalWorkerManager) SetSshAuth(broker sshworker.InteractiveAuthBroker, onLock func()) {
-	m.stateMu.Lock()
-	m.sshAuthBroker = broker
-	m.onSshAuthLock = onLock
-	m.stateMu.Unlock()
-}
-
 func (m *DesktopLocalWorkerManager) getSshAuthBroker() sshworker.InteractiveAuthBroker {
-	m.stateMu.Lock()
-	defer m.stateMu.Unlock()
-	return m.sshAuthBroker
+	if m.sshAuthBroker == nil {
+		return nil
+	}
+	return m.sshAuthBroker()
 }
 
 func (m *DesktopLocalWorkerManager) invokeSshAuthLock() {
-	m.stateMu.Lock()
-	onLock := m.onSshAuthLock
-	m.stateMu.Unlock()
-	if onLock != nil {
-		onLock()
+	if m.lockSshCredentials != nil {
+		m.lockSshCredentials()
 	}
 }
 

@@ -100,11 +100,11 @@ func NewApp(binaryHash string) *App {
 		ctx:              ctx,
 		cancel:           cancel,
 		tunnels:          NewTunnelManager(),
-		localWorker:      NewDesktopLocalWorkerManager(bundledCliPath()),
 		externalApps:     defaultExternalAppRegistry(),
 		binaryHash:       binaryHash,
 		browserAuthClock: quartz.NewReal(),
 	}
+	app.localWorker = NewDesktopLocalWorkerManager(bundledCliPath(), app.sshAuthBrokerForWorker, app.lockSshCredentials)
 	// A mismatch transition stops a tunnel inside the manager; the hint that
 	// tells the webview to re-read the tunnel list rides the app's event sink.
 	app.tunnels.onChanged = app.emitTunnelsChanged

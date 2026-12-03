@@ -111,12 +111,20 @@ func (a *App) setSshAuthBroker(broker *sshauth.Broker) {
 			a.sshAuthSweepMu.Unlock()
 		}
 	}
-	if a.localWorker != nil {
-		a.localWorker.SetSshAuth(broker, a.lockSshCredentials)
-	}
 	if a.tunnels != nil {
 		a.tunnels.SetOnBeforeResetComplete(a.lockSshCredentials)
 	}
+}
+
+// sshAuthBrokerForWorker returns the broker that an embedded Worker receives:
+// the Solo Worker or a Distributed local Worker. It returns a nil interface when
+// the sidecar has no broker, because a nil *sshauth.Broker inside the interface
+// would pass the Worker's nil check, and its first method call would panic.
+func (a *App) sshAuthBrokerForWorker() sshworker.InteractiveAuthBroker {
+	if a.sshAuth == nil {
+		return nil
+	}
+	return a.sshAuth
 }
 
 func (a *App) stopSshAuthSweep() {

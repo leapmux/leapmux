@@ -561,21 +561,21 @@ func (m *TunnelManager) ListTunnels(expectedUser string) (string, []TunnelInfo, 
 
 // CloseAll retires the current epoch and joins all earlier cleanup.
 func (m *TunnelManager) CloseAll() {
-	_ = m.resetTunnelEpoch(nil, m.pool.rotate)
+	m.resetTunnelEpoch(nil, m.pool.rotate)
 }
 
-// ResetTunnels retires the requested epoch and reports whether an epoch
-// rotation actually occurred (false for a retired-epoch replay). A replay joins
-// any cleanup still running for that epoch and leaves the successor unchanged.
-func (m *TunnelManager) ResetTunnels(channelEpoch string) bool {
-	return m.resetTunnelEpoch(&channelEpoch, m.pool.rotate)
+// ResetTunnels retires the requested epoch. A replay of an epoch that is
+// already retired joins any cleanup still running for that epoch and leaves the
+// successor unchanged.
+func (m *TunnelManager) ResetTunnels(channelEpoch string) {
+	m.resetTunnelEpoch(&channelEpoch, m.pool.rotate)
 }
 
 // resetTunnelEpoch rotates the pool, detaches the tunnel records, and
-// publishes the shared cleanup completion under the same manager lock. It
-// returns true when the epoch rotated and false when expectedEpoch was already
-// retired (replay).
-func (m *TunnelManager) resetTunnelEpoch(expectedEpoch *string, rotate func() *channelEpoch) bool {
+// publishes the shared cleanup completion under the same manager lock. When
+// expectedEpoch was already retired (a replay), it only waits for that epoch's
+// cleanup.
+func (m *TunnelManager) resetTunnelEpoch(expectedEpoch *string, rotate func() *channelEpoch) {
 	m.mu.Lock()
 	epoch := m.pool.currentEpoch()
 	if expectedEpoch != nil && *expectedEpoch != epoch {
@@ -584,7 +584,7 @@ func (m *TunnelManager) resetTunnelEpoch(expectedEpoch *string, rotate func() *c
 		if done != nil {
 			<-done
 		}
-		return false
+		return
 	}
 
 	// Every reset joins its predecessor. Waiting for the latest reset also
@@ -626,7 +626,6 @@ func (m *TunnelManager) resetTunnelEpoch(expectedEpoch *string, rotate func() *c
 	if len(tunnels) > 0 {
 		slog.Info("all tunnels closed", "count", len(tunnels))
 	}
-	return true
 }
 
 // serveSocks5 runs a SOCKS5 server on the tunnel's listener.

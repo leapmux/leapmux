@@ -80,7 +80,7 @@ func desktopSoloConfigFromEnv() solo.Config {
 // assert lifecycleMu is not held across it.
 func (a *App) defaultStartSolo(ctx context.Context) (*soloRuntime, error) {
 	cfg := desktopSoloConfigFromEnv()
-	cfg.SshAuthBroker = a.sshAuth
+	cfg.SshAuthBroker = a.sshAuthBrokerForWorker()
 	inst, err := solo.Start(ctx, cfg)
 	if err != nil {
 		return nil, err
