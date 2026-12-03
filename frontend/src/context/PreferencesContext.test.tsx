@@ -1247,6 +1247,19 @@ describe('PreferencesContext — terminalFontSize', () => {
     expect(captureContext().get().terminalFontSize()).toBe(size)
   })
 
+  it('uses the saved account size when the stored device override has too many decimal places', async () => {
+    localStorageSet(KEY_BROWSER_PREFS, { terminalFontSize: 16.125 })
+    listUserSettings.mockResolvedValue({
+      descriptors: [],
+      values: [
+        settingValue('terminal_font_size', '18.25', true),
+      ],
+    })
+    const prefs = captureContext().get()
+    await waitFor(() => expect(prefs.terminalFontSize()).toBe(18.25))
+    expect(prefs.dual.terminalFontSize.browser()).toBeNull()
+  })
+
   const rangeError = 'Enter a size from 6 to 100 px.'
   it.each([
     [0, rangeError],
