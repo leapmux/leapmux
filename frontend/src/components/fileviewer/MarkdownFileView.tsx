@@ -1,6 +1,7 @@
 import type { JSX } from 'solid-js'
 import type { NumberedFileLine } from '../chat/model/readFileResult'
 import type { MarkdownRenderContext } from '~/components/chat/renderContext'
+import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { FileDisplayMode } from '~/stores/tab.types'
 import { createMemo, createSignal, Show } from 'solid-js'
 import { markdownContent } from '~/components/chat/markdownEditor/markdownContent.css'
@@ -16,8 +17,7 @@ export function MarkdownFileView(props: {
   totalSize: number
   /** Controlled view mode (render / source / split). */
   mode: FileDisplayMode
-  onInsertSelection?: ((markdown: string) => void) | undefined
-  formatSelectionPath?: ((path: string) => string) | undefined
+  selectionDestination?: SelectionDestination | undefined
 }): JSX.Element {
   const [renderedSelectionActive, setRenderedSelectionActive] = createSignal(false)
   const renderedContext: MarkdownRenderContext = { textSelectionActive: renderedSelectionActive }
@@ -59,9 +59,8 @@ export function MarkdownFileView(props: {
       <Show when={props.mode === 'render'}>
         <div class={styles.markdownContainer}>
           <SelectionQuotePopover
-            onInsert={props.onInsertSelection}
+            destination={props.selectionDestination}
             sourceFilePath={props.filePath}
-            formatSourcePath={props.formatSelectionPath}
             onSelectionActiveChange={setRenderedSelectionActive}
           >
             <MarkdownText text={text()} context={renderedContext} />
@@ -76,9 +75,8 @@ export function MarkdownFileView(props: {
             onScroll={() => syncScroll(leftRef, rightRef)}
           >
             <SelectionQuotePopover
-              onInsert={props.onInsertSelection}
+              destination={props.selectionDestination}
               sourceFilePath={props.filePath}
-              formatSourcePath={props.formatSelectionPath}
               onSelectionActiveChange={setRenderedSelectionActive}
             >
               <MarkdownText text={text()} class={`${styles.splitPaneMarkdown} ${markdownContent}`} context={renderedContext} />
@@ -91,9 +89,8 @@ export function MarkdownFileView(props: {
             onScroll={() => syncScroll(rightRef, leftRef)}
           >
             <SelectionQuotePopover
-              onInsert={props.onInsertSelection}
+              destination={props.selectionDestination}
               sourceFilePath={props.filePath}
-              formatSourcePath={props.formatSelectionPath}
               onSelectionActiveChange={setSourceSelectionActive}
             >
               <ReadResultView
@@ -110,8 +107,7 @@ export function MarkdownFileView(props: {
           content={props.content}
           filePath={props.filePath}
           totalSize={props.totalSize}
-          onInsertSelection={props.onInsertSelection}
-          formatSelectionPath={props.formatSelectionPath}
+          selectionDestination={props.selectionDestination}
         />
       </Show>
     </div>

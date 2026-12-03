@@ -38,6 +38,14 @@ function mockSelection(selection: Partial<Selection> | null): void {
   vi.spyOn(window, 'getSelection').mockReturnValue(withRange as Selection | null)
 }
 
+function destination(insert: (markdown: string) => void) {
+  return {
+    title: 'Review agent',
+    insert,
+    formatSourcePath: (path: string) => path,
+  }
+}
+
 describe('selection quote popover', () => {
   afterEach(() => {
     vi.restoreAllMocks()
@@ -51,7 +59,7 @@ describe('selection quote popover', () => {
     const onSelectionActiveChange = vi.fn()
     render(() => (
       <SelectionQuotePopover
-        onInsert={vi.fn()}
+        destination={destination(vi.fn())}
         onSelectionActiveChange={onSelectionActiveChange}
       >
         <p data-testid="selectable">selected text</p>
@@ -125,7 +133,7 @@ describe('selection quote popover', () => {
 
     it('selects a word and offers to copy or quote it', () => {
       render(() => (
-        <SelectionQuotePopover onInsert={vi.fn()}>
+        <SelectionQuotePopover destination={destination(vi.fn())}>
           <p data-testid="selectable">{TEXT}</p>
         </SelectionQuotePopover>
       ))
@@ -141,7 +149,7 @@ describe('selection quote popover', () => {
     it('quotes what the gesture selected', () => {
       const onInsert = vi.fn()
       render(() => (
-        <SelectionQuotePopover onInsert={onInsert}>
+        <SelectionQuotePopover destination={destination(onInsert)}>
           <p data-testid="selectable">{TEXT}</p>
         </SelectionQuotePopover>
       ))
@@ -157,21 +165,21 @@ describe('selection quote popover', () => {
     it('pastes the selected text without an outer blockquote', () => {
       const insert = vi.fn()
       render(() => (
-        <SelectionQuotePopover onInsert={insert}>
+        <SelectionQuotePopover destination={destination(insert)}>
           <p data-testid="selectable">{TEXT}</p>
         </SelectionQuotePopover>
       ))
       const paragraph = screen.getByTestId('selectable')
       withLayout(paragraph.firstChild as Text)
       doubleTap(paragraph, TEXT.indexOf('brown') + 2)
-      fireEvent.click(screen.getByRole('button', { name: 'Paste into chat' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Paste into chat → Review agent' }))
       expect(insert).toHaveBeenCalledWith('brown')
     })
 
     it('keeps the selected text when keyboard focus enters the toolbar', () => {
       const insert = vi.fn()
       render(() => (
-        <SelectionQuotePopover onInsert={insert}>
+        <SelectionQuotePopover destination={destination(insert)}>
           <p data-testid="selectable">{TEXT}</p>
         </SelectionQuotePopover>
       ))
@@ -180,7 +188,7 @@ describe('selection quote popover', () => {
       doubleTap(paragraph, TEXT.indexOf('brown') + 2)
       fireEvent.keyDown(document, { key: 'Tab' })
 
-      const quote = screen.getByRole('button', { name: 'Quote' })
+      const quote = screen.getByRole('button', { name: 'Quote → Review agent' })
       expect(quote).toHaveFocus()
       window.getSelection()?.removeAllRanges()
       document.dispatchEvent(new Event('selectionchange'))
@@ -209,10 +217,10 @@ describe('selection quote popover', () => {
       document.body.append(composer)
       try {
         render(() => (
-          <SelectionQuotePopover onInsert={() => {
+          <SelectionQuotePopover destination={destination(() => {
             composer.focus()
             window.getSelection()?.collapse(composer.firstChild!, 0)
-          }}
+          })}
           >
             <p data-testid="selectable">{TEXT}</p>
           </SelectionQuotePopover>
@@ -234,7 +242,7 @@ describe('selection quote popover', () => {
     // tap that lands on it would otherwise select its own button label.
     it('keeps the gesture off its own buttons', () => {
       render(() => (
-        <SelectionQuotePopover onInsert={vi.fn()}>
+        <SelectionQuotePopover destination={destination(vi.fn())}>
           <p data-testid="selectable">{TEXT}</p>
         </SelectionQuotePopover>
       ))
@@ -247,7 +255,7 @@ describe('selection quote popover', () => {
 
     it('drops the gesture when it unmounts', () => {
       const rendered = render(() => (
-        <SelectionQuotePopover onInsert={vi.fn()}>
+        <SelectionQuotePopover destination={destination(vi.fn())}>
           <p data-testid="selectable">{TEXT}</p>
         </SelectionQuotePopover>
       ))
@@ -265,7 +273,7 @@ describe('selection quote popover', () => {
     const { container } = render(() => (
       <SelectionQuotePopover
         class="non-shrinking-scroll-root"
-        onInsert={vi.fn()}
+        destination={destination(vi.fn())}
       >
         <p>content</p>
       </SelectionQuotePopover>
@@ -288,7 +296,7 @@ describe('selection quote popover', () => {
     const onSelectionActiveChange = vi.fn()
     const rendered = render(() => (
       <SelectionQuotePopover
-        onInsert={vi.fn()}
+        destination={destination(vi.fn())}
         onSelectionActiveChange={onSelectionActiveChange}
       >
         <p data-testid="selectable">selected text</p>
@@ -344,7 +352,7 @@ describe('selection quote popover', () => {
     try {
       render(() => (
         <SelectionQuotePopover
-          onInsert={vi.fn()}
+          destination={destination(vi.fn())}
           onSelectionActiveChange={onSelectionActiveChange}
         >
           <p data-testid="selectable">selected text</p>
@@ -417,7 +425,7 @@ describe('selection quote popover', () => {
     try {
       render(() => (
         <SelectionQuotePopover
-          onInsert={vi.fn()}
+          destination={destination(vi.fn())}
           onSelectionActiveChange={onSelectionActiveChange}
         >
           <p data-testid="selectable">selected text</p>
@@ -480,7 +488,7 @@ describe('selection quote popover', () => {
     })
 
     render(() => (
-      <SelectionQuotePopover onInsert={vi.fn()}>
+      <SelectionQuotePopover destination={destination(vi.fn())}>
         <p data-testid="selectable">selected text</p>
       </SelectionQuotePopover>
     ))
@@ -558,7 +566,7 @@ describe('selection quote popover', () => {
 
     try {
       const { container } = render(() => (
-        <SelectionQuotePopover onInsert={onInsert} sourceFilePath="sample.ts">
+        <SelectionQuotePopover destination={destination(onInsert)} sourceFilePath="sample.ts">
           <div data-testid="pierre-slot" />
         </SelectionQuotePopover>
       ))

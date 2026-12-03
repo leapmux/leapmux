@@ -609,6 +609,7 @@ const BranchGroupRow: Component<{
                 branchName={props.branch().branchName ?? undefined}
                 checkoutPath={props.branch().gitToplevel}
                 repository={() => ({
+                  workerId: props.branch().workerId,
                   gitToplevel: props.branch().gitToplevel,
                   originUrl: repoOriginUrlFromKey(props.repoKey),
                   isLocal: sel.isLocalWorker(props.branch().workerId),

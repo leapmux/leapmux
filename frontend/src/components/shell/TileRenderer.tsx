@@ -58,6 +58,7 @@ import { showWarnToast } from '~/components/common/Toast'
 import { FileViewer } from '~/components/fileviewer/FileViewer'
 import { pageScrollFocusedTerminal, TerminalView } from '~/components/terminal/TerminalView'
 import { bindBranchActions, focusedBranchAction } from '~/components/workspace/branchActions'
+import { tabGitToplevelForKey } from '~/components/workspace/branchKeys'
 import { AgentInputQueuePauseReason, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitFileStatusCode, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { createImperativeRef } from '~/lib/imperativeRef'
@@ -66,9 +67,9 @@ import { parentDirectory, relativizePath } from '~/lib/paths'
 import { pluralize } from '~/lib/plural'
 import { formatFileMention } from '~/lib/quoteUtils'
 import { hasGoalSurface } from '~/stores/chatGoal'
-import { insertIntoAgentEditor, insertIntoMruAgentEditor } from '~/stores/editorRef.store'
-import { buildTilePredicateMap, CLOSE_MODE_NONE } from '~/stores/layout.store'
-import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab, mruSteerableAgentTab } from '~/stores/tab.helpers'
+import { insertIntoMruAgentEditor } from '~/stores/editorRef.store'
+import { buildTilePredicateMap, CLOSE_MODE_NONE, getAllTileIds } from '~/stores/layout.store'
+import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab } from '~/stores/tab.helpers'
 import { emitMergeTabsIntoTile, emitReassignTabsToTile } from '~/stores/tabOps'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { warningText } from '~/styles/shared.css'
@@ -78,6 +79,7 @@ import * as styles from './AppShell.css'
 import { closePlanWithDispose, createCloseFlow } from './closeFlow'
 import { EmptyTilePlaceholder } from './EmptyTilePlaceholder'
 import { renameTab } from './renameTab'
+import { createSelectionDestinationResolver } from './selectionDestination'
 import { TabBar } from './TabBar'
 import { TabBusyDetails } from './TabBusyDetails'
 import { Tile } from './Tile'
@@ -329,6 +331,33 @@ export function createTileRenderer(opts: TileRendererOpts) {
   // have identical paths but need different file references.
   const mruAgentContext = createMemo(() => getMruAgentContext(), undefined, {
     equals: (a, b) => a.workerId === b.workerId && a.workingDir === b.workingDir && a.homeDir === b.homeDir,
+  })
+
+  const visibleAgentIds = createMemo(() => {
+    const tileIds = isMobileLayout()
+      ? [
+          layoutStore.focusedTileId(),
+        ]
+      : [
+          ...getAllTileIds(layoutStore.state.root),
+          ...floatingWindowStore?.state.windows.flatMap(window => getAllTileIds(window.layoutRoot)) ?? [],
+        ]
+    const agentIds = new Set<string>()
+    for (const tileId of tileIds) {
+      const tab = selection.activeTabForTile(tileId)
+      if (tab?.type === TabType.AGENT)
+        agentIds.add(tab.id)
+    }
+    return agentIds
+  })
+  const selectionTabs = createMemo(mruEditorDeps.mruTabs)
+  const resolveSelectionDestination = createSelectionDestinationResolver({
+    ...mruEditorDeps,
+    mruTabs: selectionTabs,
+    isArchived: isActiveWorkspaceArchived,
+    visibleAgentIds,
+    checkout: source => tabGitToplevelForKey(source, repoGitStore),
+    homeDir: workerInfoStore.getHomeDir,
   })
 
   const getActiveTabForTile = (tileId: string): Tab | null =>
@@ -1203,39 +1232,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
               warmLabels: runWarmLabels,
               readPosition: timelineReadPosition(),
             }))
-            // Quoting a message from THIS transcript. Both the toolbar's Quote
-            // action and the selection popover land here, so they cannot diverge.
-            //
-            // A read-only subagent transcript has no composer to quote into, so
-            // the text goes where the file viewer's quote and @mention already
-            // send theirs: the most-recent agent tab that accepts messages --
-            // normally the parent this tab was opened from. That call activates
-            // and focuses the destination, so the quote is never inserted out of
-            // sight, and it filters this tab out by construction.
-            //
-            // A writable tab keeps the same-tab insert. Routing every quote
-            // through the MRU resolution would collapse the branch and is wrong:
-            // mruOrder is workspace-wide, so with split tiles its head can be an
-            // agent in a different tile than the tile the user reads.
-            const insertIntoComposer = (text: string) => {
-              if (isSubagentReadOnly(agentId)) {
-                insertIntoMruAgentEditor(mruEditorDeps, text)
-                return
-              }
-              // One router decides the three cases, so this call site cannot
-              // read "the editor refused it" as "no editor is mounted" and queue
-              // into a composer nothing will ever flush.
-              if (insertIntoAgentEditor(agentId, text) === 'inserted')
-                return
-              // The composer is mounted for the FOCUSED tab alone, so a quote
-              // taken in another tile is already parked. Bring that tab forward,
-              // the way an unmounted editor is already handled for a mention.
-              // Activating BEFORE the insert would mount the destination editor
-              // first, and it would register to an empty queue.
-              const tab = view.getAgentTab(agentId)
-              if (tab)
-                mruEditorDeps.activate(tab)
-            }
+            const selectionDestination = createMemo(() => {
+              const source = agent()
+              return source && resolveSelectionDestination({ ...source, agentId })
+            })
             const agentLocalLinkContext = buildLocalLinkContext({
               workerId: () => agent()?.workerId ?? '',
               baseDir: () => agent()?.workingDir ?? '',
@@ -1311,25 +1311,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                       }}
                       {...optionalProp('messageContext', messages())}
                       tabTitle={agentTabTitle}
-                      // Archived workspaces keep the transcript read-only: the
-                      // quote/reply hooks stay omitted rather than undefined.
-                      {...(isActiveWorkspaceArchived() || (isSubagentReadOnly(agentId) && !mruSteerableAgentTab(mruEditorDeps.mruTabs()))
-                        ? {}
-                        : { onInsertSelection: insertIntoComposer, onReply: insertIntoComposer })}
-                      formatSelectionPath={(path) => {
-                        const source = agent()
-                        const workerId = source?.workerId ?? ''
-                        const destination = isSubagentReadOnly(agentId)
-                          ? mruAgentContext()
-                          : {
-                              workerId,
-                              workingDir: source?.workingDir ?? '',
-                              homeDir: workerInfoStore.getHomeDir(workerId),
-                            }
-                        return workerId === destination.workerId
-                          ? relativizePath(path, destination.workingDir, destination.homeDir)
-                          : path
-                      }}
+                      selectionDestination={selectionDestination()}
                       agentLifecycle={agentLifecycle}
                     />
                   </MarkdownLocalLinkProvider>
@@ -1376,6 +1358,13 @@ export function createTileRenderer(opts: TileRendererOpts) {
             // where the dir is empty until the worker echo lands -- the same
             // fallback `getCurrentTabContext` already writes for FILE tabs.
             const fileRootPath = () => ft()?.workingDir || parentDirectory(filePath())
+            const selectionDestination = createMemo(() => {
+              const source = ft()
+              return source && resolveSelectionDestination({
+                ...source,
+                workingDir: fileRootPath(),
+              })
+            })
             const fileHomeDir = () => workerInfoStore.getHomeDir(ft()?.workerId ?? '')
             const fileLocalLinkContext = buildLocalLinkContext({
               workerId: () => ft()?.workerId ?? '',
@@ -1406,12 +1395,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                     homeDir={fileHomeDir()}
                     {...optionalProp('displayMode', ft()?.displayMode)}
                     onDisplayModeChange={mode => metadata.patch(fileTabId, { displayMode: mode })}
-                    {...(isActiveWorkspaceArchived() || !mruSteerableAgentTab(mruEditorDeps.mruTabs())
-                      ? {}
-                      : {
-                          onInsertSelection: (text: string) => insertIntoMruAgentEditor(mruEditorDeps, text),
-                        })}
-                    formatSelectionPath={fileRelPath}
+                    selectionDestination={selectionDestination()}
                     {...(isActiveWorkspaceArchived()
                       ? {}
                       : {
@@ -1792,6 +1776,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
   return {
     getActiveTabForTile,
     resolveFocusedTab,
+    resolveSelectionDestination,
     createTabBarForTile,
     tabBarElement,
     renderTileContent,

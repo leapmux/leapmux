@@ -5,6 +5,7 @@ import { frontendRoot } from '~/test-support/sourceTree'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, openAgentViaAPI } from './helpers/api'
+import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { captureClipboardText } from './helpers/clipboardCapture'
 import { selectedAgentTab } from './helpers/nativeScenario'
 import { editToolCall } from './helpers/providerToolCalls'
@@ -13,8 +14,9 @@ import { QUICK_BROWN_FOX, sayExactly, sendScriptedTurn } from './helpers/scripte
 import { selectedText } from './helpers/selection'
 import { waitTimeoutBeforeTestDeadline } from './helpers/testDeadline'
 import { expectToastRecorded } from './helpers/toast'
-import { agentTabs, ASSISTANT_BUBBLE_SELECTOR, clickTreeContextItem, composerEditor, firstAssistantMessageRow, loginViaToken, messageBubbles, openWorkspace, sendMessage, treeRow, waitForAgentIdle } from './helpers/ui'
+import { agentTabs, ASSISTANT_BUBBLE_SELECTOR, clickTreeContextItem, composerEditor, firstAssistantMessageRow, loginViaToken, messageBubbles, openWorkspace, sendMessage, tabById, treeRow, waitForAgentIdle } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
+import { commitFile, initGitRepo } from './helpers/worktree'
 
 test.describe('Quote and Mention', () => {
   // The mention tests reach files of the frontend directory through the file tree.
@@ -227,6 +229,81 @@ test.describe('Quote and Mention', () => {
     await expect(editor).toContainText('Review this file')
     await expect(editor).toContainText(`@${join(frontendRoot, 'package.json')}`)
     await expect(editor.locator('blockquote')).toHaveCount(0)
+  })
+
+  test('shows and uses the visible agent on the source checkout', async ({ page, leapmuxServer }) => {
+    const checkout = createTestDirectory('leapmux-selection-checkout-')
+    const other = createTestDirectory('leapmux-selection-other-')
+    try {
+      const excerpt = 'export const checkoutExcerpt = 42'
+      initGitRepo(checkout)
+      commitFile(checkout, 'example.ts', `${excerpt}\n`, 'initial')
+      initGitRepo(other)
+      commitFile(other, 'other.ts', 'export const other = 0\n', 'initial')
+      const workspaceId = await createWorkspaceViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, 'Selection destination')
+      const cli = await mintCLITokenForAdmin(leapmuxServer)
+      const initial = await runCLI(cli, ['layout', 'get', workspaceId]) as { root_node_id: string }
+      await runCLI(cli, [
+        'tile',
+        'split',
+        initial.root_node_id,
+        '--direction',
+        'horizontal',
+      ])
+      const layout = await runCLI(cli, ['layout', 'get', workspaceId]) as { tree: { children: { node_id: string }[] } }
+      const [sourceTile, matchingTile] = layout.tree.children
+      const matching = await openAgentViaAPI(leapmuxServer, workspaceId, checkout, {
+        tileId: matchingTile!.node_id,
+        title: 'Matching checkout',
+      })
+      const recent = await openAgentViaAPI(leapmuxServer, workspaceId, other, {
+        tileId: sourceTile!.node_id,
+        title: 'Recent agent',
+      })
+      await waitForAgentStartupViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, leapmuxServer.workerId, workspaceId)
+      await loginViaToken(page, leapmuxServer.adminToken)
+      await openWorkspace(page, workspaceId)
+      await tabById(page, matching).click()
+      await tabById(page, recent).click()
+      await runCLI(cli, [
+        'file',
+        'open',
+        join(checkout, 'example.ts'),
+        '--workspace',
+        workspaceId,
+        '--tile',
+        sourceTile!.node_id,
+        '--focus',
+      ])
+
+      const line = page.locator('[data-testid="file-viewer-content"]:visible [data-line-num="1"]', { hasText: excerpt }).first()
+      await expect(line).toBeVisible()
+      await line.evaluate((element) => {
+        const range = document.createRange()
+        range.selectNodeContents(element)
+        const selection = window.getSelection()!
+        selection.removeAllRanges()
+        selection.addRange(range)
+        element.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, composed: true }))
+      })
+      const quote = page.getByTestId('quote-selection-button')
+      await expect(quote).toHaveAccessibleName('Quote → Matching checkout')
+      await quote.hover()
+      await expect(page.getByRole('tooltip').filter({ hasText: 'Quote → Matching checkout' })).toBeVisible()
+      await quote.click()
+      const editor = composerEditor(page)
+      await expect(editor).toBeFocused()
+      await expect(editor).toContainText('From @example.ts (Line 1)')
+      await expect(editor).toContainText(excerpt)
+
+      await tabById(page, recent).click()
+      await expect(editor).toBeEditable()
+      await expect(editor).not.toContainText(excerpt)
+    }
+    finally {
+      rmSync(checkout, { recursive: true, force: true })
+      rmSync(other, { recursive: true, force: true })
+    }
   })
 
   test('AtSign mention button in file view toolbar', async ({ page, authenticatedWorkspace }) => {

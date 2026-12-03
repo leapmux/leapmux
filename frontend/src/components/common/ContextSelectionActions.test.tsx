@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { copyTextToClipboard } from '~/lib/clipboard'
+import { hoverForTooltip, unhoverTooltip } from '~/test-support/clipStub'
 import { ContextSelectionActions, ContextSelectionComposer } from './ContextSelectionActions'
 
 vi.mock('~/lib/clipboard', () => ({
@@ -11,12 +12,21 @@ vi.mock('~/lib/clipboard', () => ({
 describe('ContextSelectionActions', () => {
   it('copies and inserts the current reference with the selected formatting', () => {
     const [reference, setReference] = createSignal('Branch current')
-    const [available, setAvailable] = createSignal(true)
     const insert = vi.fn()
+    const resolveDestination = vi.fn(() => ({
+      title: 'Checkout agent',
+      insert,
+      formatSourcePath: (path: string) => path,
+    }))
     render(() => (
-      <ContextSelectionComposer.Provider value={{ available, insert }}>
+      <ContextSelectionComposer.Provider value={resolveDestination}>
         <div role="menu">
-          <ContextSelectionActions subject="branch reference" testIdPrefix="branch" text={reference} />
+          <ContextSelectionActions
+            subject="branch reference"
+            source={{ workerId: 'worker', gitToplevel: '/checkout' }}
+            testIdPrefix="branch"
+            text={reference}
+          />
         </div>
       </ContextSelectionComposer.Provider>
     ))
@@ -24,6 +34,15 @@ describe('ContextSelectionActions', () => {
     const copy = screen.getByRole('menuitem', { name: 'Copy branch reference' })
     const paste = screen.getByRole('menuitem', { name: 'Paste branch reference into chat' })
 
+    expect(resolveDestination).toHaveBeenCalledWith({ workerId: 'worker', gitToplevel: '/checkout' })
+    vi.useFakeTimers()
+    try {
+      expect(hoverForTooltip(quote)).toHaveTextContent('Quote branch reference → Checkout agent')
+      unhoverTooltip(quote)
+    }
+    finally {
+      vi.useRealTimers()
+    }
     fireEvent.click(quote)
     setReference('Branch next')
     fireEvent.click(copy)
@@ -33,10 +52,19 @@ describe('ContextSelectionActions', () => {
       ['Branch next'],
     ])
     expect(copyTextToClipboard).toHaveBeenCalledWith('Branch next')
+  })
 
-    setAvailable(false)
-    expect(quote).toBeDisabled()
-    expect(paste).toBeDisabled()
-    expect(copy).toBeEnabled()
+  it('offers Copy when the source has no writable destination', () => {
+    render(() => (
+      <ContextSelectionComposer.Provider value={() => undefined}>
+        <div role="menu">
+          <ContextSelectionActions subject="branch reference" testIdPrefix="branch" text={() => 'Branch main'} />
+        </div>
+      </ContextSelectionComposer.Provider>
+    ))
+
+    expect(screen.getByRole('menuitem', { name: 'Quote branch reference' })).toBeDisabled()
+    expect(screen.getByRole('menuitem', { name: 'Paste branch reference into chat' })).toBeDisabled()
+    expect(screen.getByRole('menuitem', { name: 'Copy branch reference' })).toBeEnabled()
   })
 })

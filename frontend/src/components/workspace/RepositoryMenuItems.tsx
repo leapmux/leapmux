@@ -11,6 +11,7 @@ import { menuItem } from './workspaceMenuItem'
 
 /** One checkout, with the two facts its actions depend on. */
 export interface RepositoryCheckout {
+  workerId?: string | undefined
   /** Working-tree root. What every action here acts on. */
   gitToplevel: string
   /** Origin URL, or empty for a repository with no remote. */
@@ -63,6 +64,7 @@ export const RepositoryMenuItems: Component<RepositoryMenuItemsProps> = (props) 
       <li class={menuSectionHeader}>Repository</li>
       <ContextSelectionActions
         subject="repository reference"
+        source={props.checkout()}
         text={() => `Repository ${toplevel()}`}
         testIdPrefix="repository-reference"
       />

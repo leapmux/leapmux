@@ -1,5 +1,6 @@
 import type { JSX } from 'solid-js'
 import type { SelectionAction } from './SelectionActions'
+import type { SelectionDestination } from './selectionDestination'
 import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { clamp } from '~/lib/clamp'
 import { copyTextToClipboard } from '~/lib/clipboard'
@@ -16,9 +17,8 @@ import * as styles from './SelectionQuotePopover.css'
 
 interface SelectionQuotePopoverProps {
   class?: string
-  onInsert?: ((markdown: string) => void) | undefined
+  destination?: SelectionDestination | undefined
   sourceFilePath?: string | undefined
-  formatSourcePath?: ((path: string) => string) | undefined
   /**
    * Reports whether the document selection is currently inside this wrapper.
    * Chat uses this to freeze syntax-highlight DOM swaps while the browser owns
@@ -199,9 +199,12 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     if (!payload)
       return
 
+    const destination = action === 'copy'
+      ? undefined
+      : props.destination
     const sourcePath = payload.excerpt.source?.filePath ?? props.sourceFilePath
-    const path = sourcePath && action !== 'copy'
-      ? props.formatSourcePath?.(sourcePath) ?? sourcePath
+    const path = sourcePath && destination
+      ? destination.formatSourcePath(sourcePath)
       : sourcePath
     const markdown = formatSelectionExcerpt(payload.excerpt, action === 'quote', path)
     if (action === 'copy') {
@@ -221,13 +224,12 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
       })
       return
     }
-    const insert = props.onInsert
-    if (!insert)
+    if (!destination)
       return
     // The browser uses the same Selection object for the source highlight and
     // the new editor caret. Clear the highlight before the editor takes focus.
     clearSelectionAndHide(payload.selection)
-    insert(markdown)
+    destination.insert(markdown)
   }
 
   const handleSelectionChange = () => {
@@ -312,7 +314,7 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
         >
           <SelectionActions
             subject="Selected text"
-            canInsert={props.onInsert !== undefined}
+            destinationTitle={props.destination?.title}
             testId={action => `${action}-selection-button`}
             onAction={handleAction}
           />

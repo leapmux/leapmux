@@ -2,6 +2,7 @@ import type { Component } from 'solid-js'
 import type { UnsupportedReason } from './UnsupportedFileView'
 import type { ComparedVersions, ShownVersionDiff, VersionRead } from './versionDiff'
 import type { ComputedDiff } from '~/components/chat/diff/diffCompute'
+import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
 import type { FileViewMode } from '~/lib/fileType'
@@ -174,8 +175,7 @@ export const FileViewer: Component<{
   filePath: string
   displayMode?: string
   onDisplayModeChange?: (mode: string) => void
-  onInsertSelection?: ((markdown: string) => void) | undefined
-  formatSelectionPath?: ((path: string) => string) | undefined
+  selectionDestination?: SelectionDestination | undefined
   onMention?: () => void
   /**
    * Worker-root path, threaded through to the FileActionsMenu so its
@@ -943,8 +943,7 @@ export const FileViewer: Component<{
                     content={version().bytes}
                     filePath={filePathValue()}
                     totalSize={version().bytes.length}
-                    onInsertSelection={props.onInsertSelection}
-                    formatSelectionPath={props.formatSelectionPath}
+                    selectionDestination={props.selectionDestination}
                   />
                 )}
               </Show>
@@ -969,8 +968,7 @@ export const FileViewer: Component<{
                 filePath={filePathValue()}
                 readLimit={FILE_READ_LIMIT_BYTES}
                 readiness={diffReadiness}
-                onInsertSelection={props.onInsertSelection}
-                formatSelectionPath={props.formatSelectionPath}
+                selectionDestination={props.selectionDestination}
               />
             )}
           </Show>
@@ -1009,8 +1007,7 @@ export const FileViewer: Component<{
                       content={content()!}
                       filePath={filePathValue()}
                       totalSize={totalSize()}
-                      onInsertSelection={props.onInsertSelection}
-                      formatSelectionPath={props.formatSelectionPath}
+                      selectionDestination={props.selectionDestination}
                     />
                   </Match>
                   <Match when={viewMode() === 'markdown' && content()}>
@@ -1019,8 +1016,7 @@ export const FileViewer: Component<{
                       filePath={filePathValue()}
                       totalSize={totalSize()}
                       mode={displayMode()}
-                      onInsertSelection={props.onInsertSelection}
-                      formatSelectionPath={props.formatSelectionPath}
+                      selectionDestination={props.selectionDestination}
                     />
                   </Match>
                   <Match when={viewMode() === 'image' && content()}>
@@ -1029,8 +1025,7 @@ export const FileViewer: Component<{
                       filePath={filePathValue()}
                       totalSize={totalSize()}
                       mode={displayMode()}
-                      onInsertSelection={props.onInsertSelection}
-                      formatSelectionPath={props.formatSelectionPath}
+                      selectionDestination={props.selectionDestination}
                     />
                   </Match>
                 </Switch>

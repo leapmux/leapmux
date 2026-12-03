@@ -192,6 +192,7 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
         </Show>
         <RepositoryMenuItems
           checkout={() => ({
+            workerId: repo.startPoint.workerId,
             gitToplevel: repo.startPoint.gitToplevel,
             originUrl: repoGitView(
               { workerId: repo.startPoint.workerId, gitToplevel: repo.startPoint.gitToplevel },

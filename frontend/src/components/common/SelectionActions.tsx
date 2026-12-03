@@ -4,6 +4,7 @@ import Copy from 'lucide-solid/icons/copy'
 import Quote from 'lucide-solid/icons/quote'
 import { For } from 'solid-js'
 import { IconButton, IconButtonState } from './IconButton'
+import { selectionActionTitle } from './selectionDestination'
 import * as styles from './SelectionQuotePopover.css'
 
 export type SelectionAction = 'quote' | 'copy' | 'paste'
@@ -16,7 +17,7 @@ export const selectionActions = [
 
 export function SelectionActions(props: {
   subject: string
-  canInsert: boolean
+  destinationTitle?: string | undefined
   testId: (action: SelectionAction) => string
   onAction: (action: SelectionAction, event: MouseEvent) => void
 }): JSX.Element {
@@ -24,12 +25,15 @@ export function SelectionActions(props: {
     <div class={styles.actions} role="group" aria-label={props.subject}>
       <For each={selectionActions}>
         {({ action, icon, label }) => {
-          const enabled = () => action === 'copy' || props.canInsert
+          const destinationTitle = () => action === 'copy'
+            ? undefined
+            : props.destinationTitle
+          const enabled = () => action === 'copy' || destinationTitle() !== undefined
           return (
             <IconButton
               class={styles.actionButton}
               icon={icon}
-              title={label}
+              title={selectionActionTitle(label, destinationTitle())}
               aria-description={enabled()
                 ? undefined
                 : 'No agent in this workspace accepts messages.'}

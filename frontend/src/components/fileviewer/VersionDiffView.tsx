@@ -2,6 +2,7 @@ import type { JSX } from 'solid-js'
 import type { ShownVersionDiff } from './versionDiff'
 import type { MarkdownRenderContext } from '~/components/chat/renderContext'
 import type { RenderReadinessScope } from '~/components/chat/renderReadiness'
+import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
 import { createSignal, Show } from 'solid-js'
 import { DiffView } from '~/components/chat/diff'
@@ -32,8 +33,7 @@ export function VersionDiffView(props: {
   readLimit: number
   /** Where the diff reports that its initial paint is pending. */
   readiness: RenderReadinessScope
-  onInsertSelection?: ((markdown: string) => void) | undefined
-  formatSelectionPath?: ((path: string) => string) | undefined
+  selectionDestination?: SelectionDestination | undefined
 }): JSX.Element {
   const readLimitNote = () => `It reads only the first ${formatBytes(props.readLimit)} of each version.`
   const [textSelectionActive, setTextSelectionActive] = createSignal(false)
@@ -61,9 +61,8 @@ export function VersionDiffView(props: {
           : undefined}
       >
         <SelectionQuotePopover
-          onInsert={props.onInsertSelection}
+          destination={props.selectionDestination}
           sourceFilePath={props.filePath}
-          formatSourcePath={props.formatSelectionPath}
           onSelectionActiveChange={setTextSelectionActive}
         >
           <DiffView

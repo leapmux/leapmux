@@ -20,7 +20,7 @@ import { moreHorizontalTrigger } from '~/components/common/moreHorizontalTrigger
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { formatBytes } from '~/lib/formatBytes'
 import { prettifyJson } from '~/lib/jsonFormat'
-import { isFilesystemRoot, relativizePath } from '~/lib/paths'
+import { isFilesystemRoot, parentDirectory, relativizePath } from '~/lib/paths'
 import { formatFileMention } from '~/lib/quoteUtils'
 
 /**
@@ -206,6 +206,12 @@ export const FileActionsMenu: Component<FileActionsMenuProps> = (props) => {
         </Show>
         <ContextSelectionActions
           subject={props.isDir ? 'directory reference' : 'file reference'}
+          source={{
+            workerId: props.workerId,
+            workingDir: props.isDir
+              ? props.path
+              : parentDirectory(props.path, props.flavor),
+          }}
           text={() => formatFileMention(props.path)}
           testIdPrefix={tid('reference')}
         />

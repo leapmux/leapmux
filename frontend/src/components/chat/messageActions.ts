@@ -9,6 +9,7 @@ import FoldVertical from 'lucide-solid/icons/fold-vertical'
 import Quote from 'lucide-solid/icons/quote'
 import Rows2 from 'lucide-solid/icons/rows-2'
 import UnfoldVertical from 'lucide-solid/icons/unfold-vertical'
+import { selectionActionTitle } from '~/components/common/selectionDestination'
 
 /**
  * Caller-controlled buttons for a message row's actions. These are the subset
@@ -23,6 +24,7 @@ export interface ToolHeaderActionsCallerProps {
   copyContentLabel?: string
   onReply?: () => void
   onPaste?: () => void
+  destinationTitle?: string | undefined
   onCopyMarkdown?: () => void
   markdownCopied?: boolean
 }
@@ -61,8 +63,9 @@ export type MessageActionId
 
 export interface MessageAction {
   id: MessageActionId
-  /** The tooltip on the toolbar button, and the item text in the menu. */
+  /** The item text in the menu and the default toolbar tooltip. */
   label: string
+  tooltip?: string | undefined
   icon: Component<{ size?: number | string, class?: string }>
   /** data-testid for the toolbar button. The menu derives its own from `id`. */
   testId?: string
@@ -146,6 +149,9 @@ export function buildMessageActions(
     actions.push({
       id: 'paste',
       label: 'Paste into chat',
+      tooltip: caller.destinationTitle
+        ? selectionActionTitle('Paste into chat', caller.destinationTitle)
+        : undefined,
       icon: ClipboardPaste,
       testId: 'message-paste',
       run: caller.onPaste,
@@ -156,6 +162,9 @@ export function buildMessageActions(
     actions.push({
       id: 'quote',
       label: 'Quote',
+      tooltip: caller.destinationTitle
+        ? selectionActionTitle('Quote', caller.destinationTitle)
+        : undefined,
       icon: Quote,
       testId: 'message-quote',
       run: caller.onReply,

@@ -145,6 +145,7 @@ export const BranchContextMenu: Component<BranchContextMenuProps> = (props) => {
         {branchName => (
           <ContextSelectionActions
             subject={props.isWorktree ? 'worktree reference' : 'branch reference'}
+            source={{ workerId: props.workerId, gitToplevel: props.checkoutPath }}
             text={() => {
               const branch = `Branch ${branchName()}`
               return props.checkoutPath

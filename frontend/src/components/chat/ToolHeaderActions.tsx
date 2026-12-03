@@ -65,7 +65,7 @@ export function ToolHeaderActions(props: {
                 e.stopPropagation()
               action.run()
             }}
-            title={liveAction(id).label}
+            title={liveAction(id).tooltip ?? liveAction(id).label}
           />
         )
 

@@ -79,7 +79,6 @@ import { createChatStore } from '~/stores/chat.store'
 import { createTabTaskScope, shouldShowBackgroundTasksSection } from '~/stores/chatBackgroundTasks'
 import { hasGoalSurface, shouldShowGoalsAndTodosSection } from '~/stores/chatGoal'
 import { createControlStore } from '~/stores/control.store'
-import { insertIntoMruAgentEditor } from '~/stores/editorRef.store'
 import { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import { createLayoutStore, useLayoutFocusSweep } from '~/stores/layout.store'
 import { createQuakeTerminalStore, quakeKeyForTab, quakeKeyId } from '~/stores/quakeTerminal.store'
@@ -2012,11 +2011,7 @@ export const AppShell: Component = () => {
             lookupTileIdForTab={tileDrag.lookupTileIdForTab}
             renderDragOverlay={tileDrag.renderDragOverlay}
           >
-            <ContextSelectionComposer.Provider value={{
-              available: () => !isActiveWorkspaceArchived() && mruSteerableAgentTab(mruEditorDeps.mruTabs()) !== undefined,
-              insert: text => insertIntoMruAgentEditor(mruEditorDeps, text),
-            }}
-            >
+            <ContextSelectionComposer.Provider value={tileRenderer.resolveSelectionDestination}>
               <Show when={!isMobileLayout()} fallback={<MobileShellLayer />}>
                 <DesktopShellLayer />
               </Show>
