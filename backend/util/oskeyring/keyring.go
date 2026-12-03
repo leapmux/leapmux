@@ -412,6 +412,21 @@ func linuxDeleteWithBinary(ctx context.Context, binaryPath string, key Key) erro
 	return nil
 }
 
+// linuxSessionBusAddress returns the address of the D-Bus session bus:
+// DBUS_SESSION_BUS_ADDRESS, or else the systemd user bus socket when it exists.
+// It returns "" when neither is available. It starts no bus and changes no
+// environment variable, unlike the session bus discovery of godbus.
+func linuxSessionBusAddress(getenv func(string) string, getuid func() int, stat func(string) (os.FileInfo, error)) string {
+	if addr := strings.TrimSpace(getenv("DBUS_SESSION_BUS_ADDRESS")); addr != "" {
+		return addr
+	}
+	userBus := fmt.Sprintf("/run/user/%d/bus", getuid())
+	if _, err := stat(userBus); err != nil {
+		return ""
+	}
+	return "unix:path=" + userBus
+}
+
 type linuxAvailabilityDeps struct {
 	lookPath  func(string) (string, error)
 	getenv    func(string) string
@@ -430,15 +445,11 @@ func checkLinuxAvailabilityWith(ctx context.Context, deps linuxAvailabilityDeps)
 			UnavailableReason: "secret-tool is not installed (install libsecret-tools)",
 		}
 	}
-	busAddr := strings.TrimSpace(deps.getenv("DBUS_SESSION_BUS_ADDRESS"))
-	if busAddr == "" {
-		defaultBus := fmt.Sprintf("/run/user/%d/bus", deps.getuid())
-		if _, statErr := deps.stat(defaultBus); statErr != nil {
-			return Status{
-				Available:         false,
-				Label:             label,
-				UnavailableReason: "D-Bus session bus is not available",
-			}
+	if linuxSessionBusAddress(deps.getenv, deps.getuid, deps.stat) == "" {
+		return Status{
+			Available:         false,
+			Label:             label,
+			UnavailableReason: "D-Bus session bus is not available",
 		}
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, linuxAvailabilityProbeTimeout)
@@ -508,4 +519,31 @@ func parseDarwinTrustedAppPath(raw []byte) string {
 		raw = raw[:i]
 	}
 	return string(raw)
+}
+
+// linuxSecretSearch asks the Secret Service for the items that match attrs and
+// returns their object paths, split into unlocked and locked items. It must not
+// unlock anything, so it never prompts.
+type linuxSecretSearch func(ctx context.Context, attrs map[string]string) (unlocked, locked []string, err error)
+
+// linuxProbeAccessWith predicts whether `secret-tool lookup` prompts for key.
+// That lookup reads the first unlocked match. It unlocks a locked match only
+// when no unlocked match exists, and the unlock shows the keyring's password
+// prompt. A failed search counts as a possible prompt, because a caller that
+// must not prompt then skips the read.
+func linuxProbeAccessWith(ctx context.Context, key Key, search linuxSecretSearch) AccessState {
+	unlocked, locked, err := search(ctx, map[string]string{
+		"service":              key.Service,
+		key.linuxAccountAttr(): key.Account,
+	})
+	switch {
+	case err != nil:
+		return AccessMayPrompt
+	case len(unlocked) > 0:
+		return AccessSilent
+	case len(locked) > 0:
+		return AccessMayPrompt
+	default:
+		return AccessNotFound
+	}
 }

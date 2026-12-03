@@ -717,3 +717,87 @@ func TestParseDarwinSecurityPasswordEdgeCases(t *testing.T) {
 		})
 	}
 }
+
+func TestLinuxProbeAccess(t *testing.T) {
+	t.Parallel()
+
+	key := Key{Service: "svc", Account: "acct"}
+	search := func(unlocked, locked []string, err error) linuxSecretSearch {
+		return func(context.Context, map[string]string) ([]string, []string, error) {
+			return unlocked, locked, err
+		}
+	}
+
+	cases := []struct {
+		name     string
+		unlocked []string
+		locked   []string
+		err      error
+		want     AccessState
+	}{
+		{"an unlocked item reads silently", []string{"/item/1"}, nil, nil, AccessSilent},
+		// secret-tool lookup reads the first unlocked match and unlocks
+		// nothing, so a locked duplicate does not prompt.
+		{"an unlocked item wins over a locked duplicate", []string{"/item/1"}, []string{"/item/2"}, nil, AccessSilent},
+		{"an item only in a locked collection may prompt", nil, []string{"/item/2"}, nil, AccessMayPrompt},
+		{"no matching item is not found", nil, nil, nil, AccessNotFound},
+		{"a failed search may prompt", nil, nil, errors.New("no session bus"), AccessMayPrompt},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := linuxProbeAccessWith(t.Context(), key, search(tc.unlocked, tc.locked, tc.err))
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
+	t.Run("searches the attributes that secret-tool lookup uses", func(t *testing.T) {
+		t.Parallel()
+		var got map[string]string
+		record := func(_ context.Context, attrs map[string]string) ([]string, []string, error) {
+			got = attrs
+			return nil, nil, nil
+		}
+		linuxProbeAccessWith(t.Context(), Key{Service: "zcode", Account: "user", LinuxAccountAttr: "username"}, record)
+		assert.Equal(t, map[string]string{"service": "zcode", "username": "user"}, got)
+	})
+}
+
+func TestLinuxSessionBusAddress(t *testing.T) {
+	t.Parallel()
+
+	getuid := func() int { return 1000 }
+	statOK := func(string) (os.FileInfo, error) { return nil, nil }
+	statMissing := func(string) (os.FileInfo, error) { return nil, os.ErrNotExist }
+	env := func(value string) func(string) string {
+		return func(name string) string {
+			if name == "DBUS_SESSION_BUS_ADDRESS" {
+				return value
+			}
+			return ""
+		}
+	}
+
+	t.Run("prefers the address in the environment", func(t *testing.T) {
+		t.Parallel()
+		got := linuxSessionBusAddress(env(" unix:path=/tmp/custom-bus "), getuid, statMissing)
+		assert.Equal(t, "unix:path=/tmp/custom-bus", got)
+	})
+
+	t.Run("falls back to the systemd user bus socket", func(t *testing.T) {
+		t.Parallel()
+		var statted string
+		stat := func(name string) (os.FileInfo, error) {
+			statted = name
+			return statOK(name)
+		}
+		got := linuxSessionBusAddress(env(""), getuid, stat)
+		assert.Equal(t, "unix:path=/run/user/1000/bus", got)
+		assert.Equal(t, "/run/user/1000/bus", statted)
+	})
+
+	t.Run("returns empty when no session bus exists", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, linuxSessionBusAddress(env(""), getuid, statMissing))
+	})
+}
