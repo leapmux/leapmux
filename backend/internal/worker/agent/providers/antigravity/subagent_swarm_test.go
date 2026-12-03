@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -236,17 +237,21 @@ func TestAntigravitySwarmWorkerTurnWithoutFinishSucceeds(t *testing.T) {
 	assert.Equal(t, bgtask.StatusSucceeded, row.Status)
 }
 
-// blockedChildSetupSink holds EnsureChildAgent until the test releases it,
-// so the setup holds childSetupMu for as long as the test wants.
+// blockedChildSetupSink holds its first EnsureChildAgent until the test
+// releases it, so the setup holds childSetupMu for as long as the test wants.
+// A later call, such as the span link of the same frame, passes through.
 type blockedChildSetupSink struct {
 	agent.ProviderServices
 	entered chan struct{}
 	release <-chan struct{}
+	blocked atomic.Bool
 }
 
 func (s *blockedChildSetupSink) EnsureChildAgent(spec agent.ChildAgentSpec) (string, error) {
-	s.entered <- struct{}{}
-	<-s.release
+	if s.blocked.CompareAndSwap(false, true) {
+		s.entered <- struct{}{}
+		<-s.release
+	}
 	return s.ProviderServices.EnsureChildAgent(spec)
 }
 
@@ -282,11 +287,6 @@ func TestAntigravitySwarmTitleAndKillWaitForAChildSetup(t *testing.T) {
 	default:
 	}
 	unblock()
-	// The span link of the setup's frame enters the sink once more.
-	go func() {
-		for range writer.entered {
-		}
-	}()
 	require.NoError(t, receiveTestValue(t, setupDone))
 	require.NoError(t, receiveTestValue(t, coordinatorDone))
 	row, ok := sink.BackgroundTask(helper.ConversationID)
@@ -587,13 +587,19 @@ func cascadeSummaryJSON(parent, typeName string, killed bool) map[string]any {
 const restartSwarmTitle = "the parser rewrite"
 
 func restartSummaries(t *testing.T) string {
+	return restartSummariesKilled(t, false)
+}
+
+// restartSummariesKilled is restartSummaries; with killAll, a kill ended every
+// worker of the swarm.
+func restartSummariesKilled(t *testing.T, killAll bool) string {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{"trajectorySummaries": map[string]any{
 		"cascade":      cascadeSummaryJSON("", "", false),
-		"worker-a":     cascadeSummaryJSON("cascade", antigravitySwarmWorkerType, false),
-		"worker-a1":    cascadeSummaryJSON("worker-a", antigravitySwarmWorkerType, false),
+		"worker-a":     cascadeSummaryJSON("cascade", antigravitySwarmWorkerType, killAll),
+		"worker-a1":    cascadeSummaryJSON("worker-a", antigravitySwarmWorkerType, killAll),
 		"worker-k":     cascadeSummaryJSON("cascade", antigravitySwarmWorkerType, true),
-		"worker-k1":    cascadeSummaryJSON("worker-k", antigravitySwarmWorkerType, false),
+		"worker-k1":    cascadeSummaryJSON("worker-k", antigravitySwarmWorkerType, killAll),
 		"subagent-n":   cascadeSummaryJSON("cascade", "research", false),
 		"other-root":   cascadeSummaryJSON("", "", false),
 		"worker-other": cascadeSummaryJSON("other-root", antigravitySwarmWorkerType, false),
@@ -684,15 +690,35 @@ func TestAntigravityResumeAdoptsTheStoredSwarm(t *testing.T) {
 	assert.Equal(t, "Another swarm", other.GroupLabel)
 }
 
-// A resume that adopts no worker still reads the swarm's title back.
+// A resume that adopts no worker still reads the swarm's title back. Here a
+// kill ended every worker, and the registry links none of them to a
+// transcript: each row of the group keeps only its label.
 func TestAntigravityResumeWithNoAdoptedWorkerKeepsTheTitle(t *testing.T) {
-	server := &summaryServer{summaries: `{"trajectorySummaries":{}}`}
-	a, _ := resumeWithSwarm(t, server, nil)
+	server := &summaryServer{t: t, summaries: restartSummariesKilled(t, true)}
+	a, sink := testAgent(t)
+	a.streamCancel()
+	a.rpc = testAntigravityRPC(t, server.handle)
+	resumeRoot(a, 0)
+	keys := []string{"worker-a", "worker-a1", "worker-k", "worker-k1"}
+	for _, key := range keys {
+		require.NoError(t, sink.UpsertBackgroundTask(bgtask.Upsert{
+			Role: bgtask.RoleTaskOutcome, RowKey: key, Kind: bgtask.KindSubagent, Title: key,
+			GroupKey: testSwarmGroup, GroupLabel: restartSwarmTitle, Status: bgtask.StatusStopped,
+		}))
+		_, _, found, err := sink.LookupBackgroundTask(key)
+		require.NoError(t, err)
+		require.True(t, found, "fixture check: the row of %s exists", key)
+	}
+
 	a.adoptStoredSwarmWorkers(t.Context(), a.root)
+
+	assert.Equal(t, []string{"steps worker-a", "steps worker-a1", "steps worker-k", "steps worker-k1", "summaries"}, server.recorded(),
+		"the resume loads the swarm's workers and reads the summaries")
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
 	assert.Equal(t, restartSwarmTitle, a.root.swarmTitle)
-	assert.Len(t, a.cascades, 1)
+	assert.Len(t, a.cascades, 1, "a worker that the registry links to no transcript is not adopted, nor are its helpers")
+	assert.Empty(t, a.root.childKeys)
 }
 
 // A title that the resume cannot read stays unset, and the adopted rows keep
@@ -705,10 +731,14 @@ func TestAntigravityResumeWithAnUnreadableTitle(t *testing.T) {
 	a.adoptStoredSwarmWorkers(t.Context(), a.root)
 	a.Mu.Lock()
 	assert.Empty(t, a.root.swarmTitle)
-	assert.Contains(t, a.cascades, "worker-a")
+	for _, id := range []string{"worker-a", "worker-a1", "worker-k", "worker-k1"} {
+		assert.Contains(t, a.cascades, id)
+	}
 	a.Mu.Unlock()
-	row, _ := sink.BackgroundTask("worker-a")
-	assert.Equal(t, restartSwarmTitle, row.GroupLabel)
+	for _, id := range []string{"worker-a", "worker-a1", "worker-k", "worker-k1"} {
+		row, _ := sink.BackgroundTask(id)
+		assert.Equal(t, restartSwarmTitle, row.GroupLabel, "%s keeps its stored label", id)
+	}
 }
 
 // The summary read retries, and a resume never fails for it.
@@ -724,6 +754,14 @@ func TestAntigravityResumeRetriesTheSummaries(t *testing.T) {
 			server := &summaryServer{summaryFailures: scenario.failures}
 			a, _ := resumeWithSwarm(t, server, nil)
 			a.adoptStoredSwarmWorkers(t.Context(), a.root)
+			reads := 0
+			for _, call := range server.recorded() {
+				if call == "summaries" {
+					reads++
+				}
+			}
+			// A read that succeeds ends the attempts; three failed reads end them too.
+			assert.Equal(t, min(scenario.failures+1, 3), reads)
 			a.Mu.Lock()
 			defer a.Mu.Unlock()
 			if scenario.adopts {

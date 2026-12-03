@@ -291,12 +291,16 @@ antigravityTest('stops a native swarm worker that its coordinator kills mid-turn
       await expandBackgroundTasksSection(page)
       await expectRowBecomesFinal(page, row)
       await expect(row).toHaveAttribute('data-status', 'stopped')
-      await expect(killRow).toContainText(prober.name)
-      await expect(killRow).toContainText('killed')
+      // The card states the worker and its outcome. agy's native text of a kill names the worker too, but never in
+      // the card's words, so a kill row that keeps its native text fails here.
+      await expect(killRow.getByTestId('agent-run-open')).toHaveText(prober.name)
+      await expect(killRow).toContainText(`Agent "${prober.name}" killed`)
     }
     await proveStopped()
-    // The kill canceled the worker's request, so its held answer can have no reader left.
-    await modelScript.releaseGateIfHeld(workerGate)
+    // The kill canceled the worker's held request, so no request waits on its gate any more, and its answer, a
+    // command, never reaches the worker.
+    await expect.poll(async () => (await modelScript.status()).pendingGates, { message: 'the kill canceled the held request of the worker' }).not.toContain(workerGate)
+    expect(await modelScript.releaseGateIfHeld(workerGate), 'no request of the killed worker waits on its gate').toBe(false)
     expect((await modelScript.status()).ruleMatches[reportRule] ?? 0, 'the killed worker ran no command').toBe(0)
     await page.reload()
     await proveStopped()

@@ -499,7 +499,8 @@ describe('antigravity tool results', () => {
       ],
     })
     const { container } = render(() => <ToolMessage row={toolRow(call, 'result')} />)
-    expect(container.textContent).toContain('prober')
+    // The card's own words: the title of the row states the worker's name too, so the name alone proves no card.
+    expect(container.textContent).toContain('Agent "prober"')
   })
 
   it('keeps the native text of a swarm step that states no worker', () => {

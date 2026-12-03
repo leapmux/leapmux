@@ -17,6 +17,10 @@ import (
 
 const testGroup = "antigravity-swarm:cascade"
 
+// unstorableGroupKey is a key that bgtask.ValidateGroupKey refuses, so no row
+// can hold it: it is not valid UTF-8.
+const unstorableGroupKey = "antigravity-swarm:\xff"
+
 // addGroupRoot creates another root agent beside the test root, with a sink
 // of its own.
 func addGroupRoot(t *testing.T, svc *Service, rootID string) agent.ProviderServices {
@@ -79,13 +83,15 @@ func TestBackgroundTaskGroupLabelReadsTheNewestRowOfTheRoot(t *testing.T) {
 	upsertGroupRow(t, sink, "other", "antigravity-swarm:other", "Other title", bgtask.StatusRunning)
 	foreign := addGroupRoot(t, svc, "group-label-foreign")
 	upsertGroupRow(t, foreign, "foreign", testGroup, "Foreign title", bgtask.StatusRunning)
+	// An ungrouped row has the empty key, so a read of the empty key must not find it.
+	upsertGroupRow(t, sink, "ungrouped", "", "", bgtask.StatusRunning)
 
 	label, ok, err := sink.LookupBackgroundTaskGroupLabel(testGroup)
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, "Second title", label, "the newest row of the root wins, not a row of another root")
-	// A key that no row can hold, such as one with a line break, misses too.
-	for _, key := range []string{"", "antigravity-swarm:missing", "not a key\n"} {
+	// The empty key, an unknown key, and a key that no row can hold (invalid UTF-8) miss.
+	for _, key := range []string{"", "antigravity-swarm:missing", unstorableGroupKey} {
 		label, ok, err = sink.LookupBackgroundTaskGroupLabel(key)
 		require.NoError(t, err)
 		assert.False(t, ok, "%q", key)
@@ -101,11 +107,13 @@ func TestBackgroundTaskGroupRowKeysListTheGroupOldestFirst(t *testing.T) {
 	upsertGroupRow(t, sink, "worker-a", testGroup, "Swarm", bgtask.StatusRunning)
 	foreign := addGroupRoot(t, svc, "group-keys-foreign")
 	upsertGroupRow(t, foreign, "foreign", testGroup, "Swarm", bgtask.StatusRunning)
+	upsertGroupRow(t, sink, "ungrouped", "", "", bgtask.StatusRunning)
 
 	keys, err := sink.ListBackgroundTaskGroupRowKeys(testGroup)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"worker-b", "worker-a"}, keys, "the order of the rows, not of their keys")
-	for _, key := range []string{"", "antigravity-swarm:missing", "not a key\n"} {
+	// The empty key lists no ungrouped row.
+	for _, key := range []string{"", "antigravity-swarm:missing", unstorableGroupKey} {
 		keys, err = sink.ListBackgroundTaskGroupRowKeys(key)
 		require.NoError(t, err)
 		assert.Empty(t, keys, "%q", key)
@@ -156,8 +164,9 @@ func TestBackgroundTaskGroupRelabelChangesOnlyTheLabel(t *testing.T) {
 	upsertGroupRow(t, sink, "other", "antigravity-swarm:other", "Other", bgtask.StatusRunning)
 	foreign := addGroupRoot(t, svc, "group-relabel-foreign")
 	upsertGroupRow(t, foreign, "foreign", testGroup, "Swarm", bgtask.StatusRunning)
+	upsertGroupRow(t, sink, "ungrouped", "", "", bgtask.StatusRunning)
 	before := map[string]db.AgentBackgroundTask{}
-	for _, key := range []string{"running", "finished", "other"} {
+	for _, key := range []string{"running", "finished", "other", "ungrouped"} {
 		before[key] = storedRow(t, svc, "group-relabel", key)
 	}
 	broadcasts := watchGroupBroadcasts(svc, "group-relabel")
@@ -173,6 +182,7 @@ func TestBackgroundTaskGroupRelabelChangesOnlyTheLabel(t *testing.T) {
 		assert.Equal(t, before[key], after, "%s keeps every other field", key)
 	}
 	assert.Equal(t, before["other"], storedRow(t, svc, "group-relabel", "other"))
+	assert.Equal(t, before["ungrouped"], storedRow(t, svc, "group-relabel", "ungrouped"))
 	assert.Equal(t, "Swarm", storedRow(t, svc, "group-relabel-foreign", "foreign").GroupLabel)
 	items, err := svc.Output.LoadBackgroundTasks(t.Context(), "group-relabel")
 	require.NoError(t, err)
@@ -190,12 +200,14 @@ func TestBackgroundTaskGroupRelabelChangesOnlyTheLabel(t *testing.T) {
 	}
 
 	require.NoError(t, sink.RelabelBackgroundTaskGroup(testGroup, want))
-	for _, ignored := range []struct{ key, label string }{{"", "Label"}, {testGroup, ""}, {testGroup, " \u200b\t"}, {"not a key\n", "Label"}} {
+	// The empty key must not relabel the ungrouped row, whose key is empty.
+	for _, ignored := range []struct{ key, label string }{{"", "Label"}, {testGroup, ""}, {testGroup, " \u200b\t"}, {unstorableGroupKey, "Label"}} {
 		require.NoError(t, sink.RelabelBackgroundTaskGroup(ignored.key, ignored.label))
 	}
 	count, _ = broadcasts.snapshot()
 	assert.Equal(t, 1, count, "a relabel that changes nothing publishes nothing")
 	assert.Equal(t, want, storedRow(t, svc, "group-relabel", "running").GroupLabel)
+	assert.Equal(t, before["ungrouped"], storedRow(t, svc, "group-relabel", "ungrouped"))
 }
 
 // A refused write leaves the table and the display as they were.
