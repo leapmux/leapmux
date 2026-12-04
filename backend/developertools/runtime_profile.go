@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
@@ -24,7 +25,7 @@ func (h *Host) discoverRuntimeProfile(ctx context.Context, account Account, p *s
 	case pb.SetupShell_SETUP_SHELL_NUSHELL:
 		probe.args = []string{"--no-config-file", "--commands", "print $nu.config-path"}
 	case pb.SetupShell_SETUP_SHELL_POWERSHELL:
-		probe.args = []string{"-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "[Console]::WriteLine($PROFILE.CurrentUserAllHosts)"}
+		probe.args = []string{"-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); [Console]::WriteLine($PROFILE.CurrentUserAllHosts)"}
 	default:
 		return
 	}
@@ -38,7 +39,10 @@ func (h *Host) discoverRuntimeProfile(ctx context.Context, account Account, p *s
 		probeProfile = trustedProfileProbe
 	}
 	path := probeProfile(ctx, account, &probe)
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsAny(path, "\r\n\x00") {
+	if path == "" && family == pb.SetupShell_SETUP_SHELL_POWERSHELL {
+		path = standardPowerShellProfile(account, inst.Executable)
+	}
+	if !utf8.ValidString(path) || !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsAny(path, "\r\n\x00") {
 		return
 	}
 	if family == pb.SetupShell_SETUP_SHELL_NUSHELL {

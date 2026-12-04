@@ -5,6 +5,17 @@ param(
     [string]$ExpectedSid
 )
 
+function Invoke-NativeSetupCli([string]$Program, [string]$Step, [string[]]$Arguments) {
+    $PSNativeCommandUseErrorActionPreference = $false
+    $output = & $Program @Arguments
+    $code = $LASTEXITCODE
+    if ($code -ne 0) {
+        if ($output) { [Console]::Error.WriteLine(($output -join [Environment]::NewLine)) }
+        throw "Standard-user $Step exited with $code."
+    }
+    return $output
+}
+
 $ErrorActionPreference = 'Stop'
 if ($Phase -ne 'Parent') {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -30,8 +41,7 @@ if ($Phase -ne 'Parent') {
         if (Test-Path -LiteralPath $profilePath) { throw 'The disposable profile already exists.' }
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($profilePath)) | Out-Null
         [IO.File]::WriteAllText($profilePath, $original, $encoding)
-        $json = & $Cli completion install powershell --this-computer --no-startup-file powershell --dry-run --json
-        if ($LASTEXITCODE -ne 0) { throw 'The standard user could not preview the completion script locations.' }
+        $json = Invoke-NativeSetupCli $Cli 'completion preview' @('completion','install','powershell','--this-computer','--no-startup-file','powershell','--dry-run','--json')
         $changes = ($json | ConvertFrom-Json).data.destinations[0].review.changes
         $paths = @($changes | Where-Object { $_.actionable -and $_.action -eq 'SETUP_ACTION_WRITE_COMPLETION' } | ForEach-Object { $_.paths } | Sort-Object -Unique)
         if (!$paths.Count) { throw 'The package did not identify a new completion script.' }
@@ -46,8 +56,7 @@ if ($Phase -ne 'Parent') {
     }
     if ($Phase -eq 'Uninstall') {
         foreach ($run in 1..2) {
-            $null = & $Cli completion uninstall powershell --this-computer --yes --json
-            if ($LASTEXITCODE -ne 0) { throw "Standard-user uninstall $run exited with $LASTEXITCODE." }
+            $null = Invoke-NativeSetupCli $Cli "uninstall $run" @('completion','uninstall','powershell','--this-computer','--yes','--json')
             $contents = [IO.File]::ReadAllBytes($profilePath)
             if ([Convert]::ToBase64String($contents) -ne [Convert]::ToBase64String($encoding.GetBytes($original))) {
                 throw "Standard-user uninstall $run changed the original profile contents."
@@ -55,8 +64,7 @@ if ($Phase -ne 'Parent') {
         }
         return
     }
-    $json = & $Cli completion install powershell --this-computer --startup-file powershell --yes --json
-    if ($LASTEXITCODE -ne 0) { throw "Standard-user Apply exited with $LASTEXITCODE." }
+    $json = Invoke-NativeSetupCli $Cli 'completion install' @('completion','install','powershell','--this-computer','--startup-file','powershell','--yes','--json')
     $row = ($json | ConvertFrom-Json).data.destinations[0]
     $items = @($row.receipt.items | Where-Object { $_.paths -contains $profilePath -and $_.action -eq 'SETUP_ACTION_EDIT_PROFILE' })
     if ($items.Count -ne 1 -or $items[0].outcome -ne 'SETUP_OUTCOME_APPLIED') { throw 'Setup did not apply the reviewed profile edit automatically.' }

@@ -598,8 +598,8 @@ func stageNativeProfiles(t *testing.T, initial *pb.InspectSetupResponse, expecte
 			original = []byte("# native startup fixture\nexport PATH=\"$HOME/" + relative + ":$PATH\"\nautoload -Uz compinit\ncompinit\n")
 		} else {
 			shellVersion = nativeOutput(t, inst.Executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()")
-			require.True(t, inst.ProfileResolved, "the destination runtime establishes its default current-user all-hosts profile")
 			profile = strings.TrimSpace(string(nativeOutput(t, inst.Executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $PROFILE.CurrentUserAllHosts")))
+			require.True(t, inst.ProfileResolved, "%s (%s) reports CurrentUserAllHosts %q. Setup returned %q.", inst.Executable, strings.TrimSpace(string(shellVersion)), profile, inst.InteractiveProfile)
 			assertNativePath(t, profile, inst.InteractiveProfile)
 			original = []byte("\xef\xbb\xbf# native startup fixture\r\n")
 		}
