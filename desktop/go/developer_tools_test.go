@@ -85,7 +85,7 @@ func TestEndDesktopSessionRevokesOnlyTheCapturedHubSession(t *testing.T) {
 	delayedRenewal.SetCookies(p.base, expiry)
 	require.Empty(t, p.jar.Cookies(p.base))
 	client := p.authClient(p.jar)
-	_, err = client.Login(t.Context(), &pb.LoginRequest{Username: first.SessionReport.User.Username, Password: "correct-horse-battery-staple"})
+	_, err = client.Login(t.Context(), &pb.LoginRequest{Username: first.SessionReport.User.Username, Password: solotest.LoginPassword})
 	require.NoError(t, err)
 	successor := nativeBinding(p.jar)
 	require.NotEqual(t, outgoing, successor)

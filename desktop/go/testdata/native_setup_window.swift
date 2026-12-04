@@ -68,22 +68,25 @@ if !AXIsProcessTrusted() {
     }
     func matches(_ item: AXUIElement, _ label: String, _ role: String?, _ prefix: Bool) -> Bool {
         if let role, (attribute(item, kAXRoleAttribute) as? String) != role { return false }
-        return [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].contains {
+        return [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXPlaceholderValueAttribute].contains {
             guard let value = attribute(item, $0) as? String else { return false }
             return prefix ? value.hasPrefix(label) : value == label
         }
     }
-    func find(_ item: AXUIElement, label: String, role: String?, prefix: Bool = false) -> AXUIElement? {
+    func findMatching(_ item: AXUIElement, _ predicate: (AXUIElement) -> Bool) -> AXUIElement? {
         var remaining = [item]
         var visited = Set<AXUIElement>()
         while let next = remaining.popLast(), visited.count < 20_000 {
             guard visited.insert(next).inserted else { continue }
-            if matches(next, label, role, prefix) { return next }
+            if predicate(next) { return next }
             if let children = attribute(next, kAXChildrenAttribute) as? [AXUIElement] {
                 remaining.append(contentsOf: children)
             }
         }
         return nil
+    }
+    func find(_ item: AXUIElement, label: String, role: String?, prefix: Bool = false) -> AXUIElement? {
+        return findMatching(item) { matches($0, label, role, prefix) }
     }
     func windowControls() -> String {
         var remaining = (attribute(root, kAXWindowsAttribute) as? [AXUIElement]) ?? []
@@ -103,13 +106,40 @@ if !AXIsProcessTrusted() {
         }
         return labels.joined(separator: ", ")
     }
-    func awaitElement(_ label: String, _ role: String? = nil, prefix: Bool = false) -> AXUIElement {
+    func awaitControl(_ label: String, _ lookup: () -> AXUIElement?) -> AXUIElement {
         let until = Date().addingTimeInterval(40)
         while Date() < until && !app.isTerminated {
-            if let item = find(root, label: label, role: role, prefix: prefix) { return item }
+            if let item = lookup() { return item }
             RunLoop.current.run(until: Date().addingTimeInterval(0.15))
         }
         fail("The packaged window did not show \(label). Available controls: \(windowControls())")
+    }
+    func awaitElement(_ label: String, _ role: String? = nil, prefix: Bool = false) -> AXUIElement {
+        return awaitControl(label) { find(root, label: label, role: role, prefix: prefix) }
+    }
+    func replaceText(_ item: AXUIElement, with text: String) {
+        guard AXUIElementSetAttributeValue(item, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else {
+            fail("Could not focus the requested WebView field.")
+        }
+        // Send ordinary editing events so WebKit notifies the form of the change.
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(0), keyDown: down) else {
+                fail("Could not select the current field contents.")
+            }
+            event.flags = .maskCommand
+            event.postToPid(app.processIdentifier)
+        }
+        for character in text {
+            let characters = Array(String(character).utf16)
+            for down in [true, false] {
+                guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(0), keyDown: down) else {
+                    fail("Could not enter text in the requested WebView field.")
+                }
+                event.flags = []
+                event.keyboardSetUnicodeString(stringLength: characters.count, unicodeString: characters)
+                event.postToPid(app.processIdentifier)
+            }
+        }
     }
     func press(_ item: AXUIElement, _ label: String) {
         guard AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else {
@@ -121,20 +151,59 @@ if !AXIsProcessTrusted() {
         return find(root, label: "Create a new workspace", role: kAXButtonRole, prefix: true) != nil
             || find(root, label: "Open a new agent tab", role: kAXButtonRole, prefix: true) != nil
     }
+    let hub = CommandLine.arguments[3]
+    guard let target = URLComponents(string: hub), target.scheme == "http",
+          target.host == "127.0.0.1", target.port != nil, target.user == nil, target.password == nil else {
+        fail("Distributed acceptance requires the disposable loopback Hub.")
+    }
+    guard let password = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8),
+          !password.isEmpty else { fail("The disposable Hub needs its fixture password.") }
+    var distributed = false
     var requestedConnection = false
+    var submittedPassword = false
     let launchDeadline = Date().addingTimeInterval(60)
     while Date() < launchDeadline && !app.isTerminated && !signedInShellIsVisible() {
         if let connect = find(root, label: "Connect", role: kAXButtonRole) {
             if (attribute(connect, kAXEnabledAttribute) as? Bool) == false {
-                if find(root, label: "Solo mode needs Full Disk Access", role: nil, prefix: true) != nil {
-                    print("PACKAGED_GUI_UNEXECUTED The hosted session cannot enter Solo mode without Full Disk Access.")
-                    stop(app)
-                    exit(0)
+                if !distributed && find(root, label: "Solo mode needs Full Disk Access", role: nil, prefix: true) != nil {
+                    press(awaitElement("Distributed", kAXButtonRole, prefix: true), "Distributed")
+                    let field = awaitControl("Hub URL") {
+                        find(root, label: "Hub URL", role: kAXTextFieldRole)
+                            ?? find(root, label: "https://hub.example.com", role: kAXTextFieldRole)
+                    }
+                    replaceText(field, with: hub)
+                    _ = awaitControl("the disposable Hub URL in the launcher") {
+                        (attribute(field, kAXValueAttribute) as? String) == hub ? field : nil
+                    }
+                    distributed = true
+                    print("Selected Distributed mode and the disposable loopback Hub.")
                 }
             } else if !requestedConnection {
                 press(connect, "Connect")
                 requestedConnection = true
             }
+        }
+        if distributed && requestedConnection && !submittedPassword,
+           find(root, label: "Sign in", role: kAXButtonRole) != nil,
+           let field = findMatching(root, {
+               matches($0, "Password", kAXTextFieldRole, false)
+                   || (attribute($0, kAXSubroleAttribute) as? String) == kAXSecureTextFieldSubrole
+           }) {
+            replaceText(field, with: password)
+            _ = awaitControl("enabled Sign in button") {
+                guard let button = find(root, label: "Sign in", role: kAXButtonRole),
+                      (attribute(button, kAXEnabledAttribute) as? Bool) == true else { return nil }
+                return button
+            }
+            // Return follows the password in the same event queue.
+            for down in [true, false] {
+                guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(36), keyDown: down) else {
+                    fail("Could not submit the disposable Hub sign-in form.")
+                }
+                event.flags = []
+                event.postToPid(app.processIdentifier)
+            }
+            submittedPassword = true
         }
         RunLoop.current.run(until: Date().addingTimeInterval(0.15))
     }

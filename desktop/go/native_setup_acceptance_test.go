@@ -23,6 +23,7 @@ import (
 	desktop "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/solo/solotest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -57,14 +58,22 @@ func TestHostedDeveloperToolsSetup(t *testing.T) {
 	t.Run("packaged window", func(t *testing.T) {
 		skill := filepath.Join(home, ".agents", "skills", "leapmux-review", "SKILL.md")
 		require.NoFileExists(t, skill)
-		var trace string
+		// Leave time for the independent sidecar check if the WebView stops responding.
+		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+		defer cancel()
+		var command *exec.Cmd
 		if runtime.GOOS == "darwin" {
+			// A hosted Mac may expose a window while denying Solo Full Disk Access.
+			// Distributed mode uses the normal password sign-in to this loopback Hub.
+			hub := solotest.Start(t)
 			app := filepath.Join(root, "LeapMux Desktop.app")
-			trace = strings.TrimSpace(string(nativeOutput(t, "swift", filepath.Join("testdata", "native_setup_window.swift"), app, skill)))
+			command = exec.CommandContext(ctx, "swift", filepath.Join("testdata", "native_setup_window.swift"), app, skill, hub.HubURL)
+			command.Stdin = strings.NewReader(solotest.LoginPassword)
 		} else {
 			app := filepath.Join(filepath.Dir(sidecar), "LeapMuxDesktop.exe")
-			trace = strings.TrimSpace(string(nativeOutput(t, "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", filepath.Join("testdata", "native_setup_window.ps1"), app, root, skill)))
+			command = exec.CommandContext(ctx, "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", filepath.Join("testdata", "native_setup_window.ps1"), app, root, skill)
 		}
+		trace := strings.TrimSpace(string(nativeProcessOutput(t, command)))
 		t.Log(trace)
 		if !strings.Contains(trace, "PACKAGED_GUI_UNEXECUTED") {
 			require.Contains(t, trace, "PACKAGED_GUI_APPLIED")
@@ -194,11 +203,15 @@ func nativeSetupPackage(t *testing.T, root string) (string, string) {
 
 func nativeOutput(t *testing.T, file string, args ...string) []byte {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), file, args...)
+	return nativeProcessOutput(t, exec.CommandContext(t.Context(), file, args...))
+}
+
+func nativeProcessOutput(t *testing.T, cmd *exec.Cmd) []byte {
+	t.Helper()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
-	require.NoError(t, err, "%s %v: %s", file, args, stderr.String())
+	require.NoError(t, err, "%v: %s", cmd.Args, stderr.String())
 	return out
 }
 

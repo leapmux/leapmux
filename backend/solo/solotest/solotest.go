@@ -36,6 +36,9 @@ import (
 // This is the only solo bootstrap whose worker is fully CONNECTED by the time
 // Stop runs; backend/solo's own tests tear down before the worker's h2c
 // connection exists, so the same budget there would assert nothing.
+// LoginPassword signs in to the temporary loopback Hub that Start creates.
+const LoginPassword = "correct-horse-battery-staple"
+
 const soloStopBudget = 8 * time.Second
 
 // Instance holds the addresses, the IDs and the authenticated client of the
@@ -118,7 +121,7 @@ func Start(t *testing.T) Instance {
 	rpc := connect.NewClient(connecthttp.NewTransport(apiClient, hubURL, connecthttp.WithReadMaxBytes(0)))
 	authClient := leapmuxv1connect.NewAuthServiceClient(rpc)
 	ctx, info := connect.NewClientContext(ctx)
-	_, err = authClient.SetInitialSoloPassword(ctx, &leapmuxv1.SetInitialSoloPasswordRequest{Password: "correct-horse-battery-staple"})
+	_, err = authClient.SetInitialSoloPassword(ctx, &leapmuxv1.SetInitialSoloPasswordRequest{Password: LoginPassword})
 	require.NoError(t, err)
 	require.NotEmpty(t, info.ResponseHeader().Get("Set-Cookie"))
 
