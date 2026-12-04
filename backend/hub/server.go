@@ -877,8 +877,9 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	leapmuxv1connect.RegisterChannelServiceHandler(connectServer, channelSvc)
 
 	authSvc := service.NewAuthService(service.AuthServiceDeps{
-		SessionHasher: hasher,
-		Store:         st, Config: cfg, Settings: setMgr, Lifecycle: lifecycle,
+		SessionHasher:  hasher,
+		HubAuthorityID: hubAuthorityID,
+		Store:          st, Config: cfg, Settings: setMgr, Lifecycle: lifecycle,
 		Mail: mailSender, Renderer: mailRenderer, Captcha: captchaMgr,
 		Listen: listenReports, SoloGate: authContexts.SoloGate(),
 		PendingOAuthSignups: pendingSignups, WebAuthnSessions: webauthnSessions,

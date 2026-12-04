@@ -108,13 +108,17 @@ func TestLiveDesktopSetupStopsAfterWorkerChanges(t *testing.T) {
 					return err
 				}
 			}
+			currentSetup := func() (developertools.SetupDescriptor, bool) {
+				association, running, starting := app.associationFor(app.connection)
+				if !running || starting || association == nil {
+					return developertools.SetupDescriptor{}, false
+				}
+				return association.Current()
+			}
 			var descriptor developertools.SetupDescriptor
-			association, running := app.associationFor(app.connection)
-			require.True(t, running)
-			require.NotNil(t, association)
 			require.Eventually(t, func() bool {
 				var online bool
-				descriptor, online = association.Current()
+				descriptor, online = currentSetup()
 				return online
 			}, 30*time.Second, 10*time.Millisecond)
 			binding := nativeBinding(app.connection.proxy.jar)
@@ -222,11 +226,8 @@ func TestLiveDesktopSetupStopsAfterWorkerChanges(t *testing.T) {
 						t.Skip("an explicit setup_e2e CLI binary is required")
 					}
 					require.NoError(t, restartWorker())
-					active, running := app.associationFor(app.connection)
-					require.True(t, running)
-					require.NotNil(t, active)
 					require.Eventually(t, func() bool {
-						current, online := active.Current()
+						current, online := currentSetup()
 						return online && current.WorkerID == descriptor.WorkerID && current.OwnerID == descriptor.OwnerID
 					}, 30*time.Second, 10*time.Millisecond)
 					workerCLI := func(args ...string) ([]byte, error) {

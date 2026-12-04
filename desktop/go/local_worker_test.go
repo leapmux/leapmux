@@ -17,6 +17,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -96,6 +97,7 @@ type fakeLocalWorkerHubHandler struct {
 	leapmuxv1connect.UnimplementedAuthServiceHandler
 	leapmuxv1connect.UnimplementedWorkerManagementServiceHandler
 	mu                     sync.Mutex
+	hubAuthorityID         string
 	cookieToUser           map[string]string
 	getCurrentUserCalls    int
 	createKeyCookies       []string
@@ -119,6 +121,7 @@ func (h *fakeLocalWorkerHubHandler) GetCurrentUser(ctx context.Context, _ *leapm
 	h.getCurrentUserCalls++
 	hook := h.onGetCurrentUser
 	uid := h.userForCookieLocked(cookie)
+	authority := h.hubAuthorityID
 	h.mu.Unlock()
 
 	if hook != nil {
@@ -130,6 +133,7 @@ func (h *fakeLocalWorkerHubHandler) GetCurrentUser(ctx context.Context, _ *leapm
 		return nil, connect.NewError(connect.CodeUnauthenticated, "not signed in")
 	}
 	return &leapmuxv1.GetCurrentUserResponse{
+		HubAuthorityId: authority,
 		SessionReport: &leapmuxv1.SessionReport{
 			User: &leapmuxv1.User{Id: uid, Username: uid},
 		},
@@ -180,7 +184,8 @@ type fakeLocalWorkerHub struct {
 
 func newFakeLocalWorkerHubHandler(userID, cookieToken string) (*fakeLocalWorkerHubHandler, http.Handler) {
 	h := &fakeLocalWorkerHubHandler{
-		cookieToUser: map[string]string{cookieToken: userID},
+		cookieToUser:   map[string]string{cookieToken: userID},
+		hubAuthorityID: uuid.NewString(),
 	}
 	rpcServer := connect.NewServer()
 	leapmuxv1connect.RegisterAuthServiceHandler(rpcServer, h)

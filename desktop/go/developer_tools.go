@@ -11,6 +11,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/google/uuid"
 	"github.com/leapmux/leapmux/developertools"
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -107,12 +108,16 @@ func (a *App) setupHostForRequest(ctx context.Context, c *desktopConnection, exp
 	if owner == "" {
 		return nil, errors.New("sign in before opening developer tools")
 	}
+	authority := user.GetHubAuthorityId()
+	id, err := uuid.Parse(authority)
+	if err != nil || id == uuid.Nil || id.String() != authority {
+		return nil, errors.New("the Hub did not report a valid setup authority")
+	}
 	var association *developertools.SetupAssociation
 	var running, starting bool
 	if !historicRead {
 		association, running, starting = a.associationFor(c)
 	}
-	authority := p.endpoint.URL()
 	host := a.setup
 	if running {
 		d, ok := association.Current()
@@ -127,7 +132,7 @@ func (a *App) setupHostForRequest(ctx context.Context, c *desktopConnection, exp
 			}
 			return nil, errSetupWorkerStarting
 		}
-		if !ok || d.HubURL != authority || !host.MatchesAccount(ctx, d) {
+		if !ok || d.HubURL != p.endpoint.URL() || d.AuthorityID != authority || !host.MatchesAccount(ctx, d) {
 			return nil, errors.New("the local Worker has no matching verified setup identity")
 		}
 		host, err = association.Bind(d, "desktop", owner, binding, true)

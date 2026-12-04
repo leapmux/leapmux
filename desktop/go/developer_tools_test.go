@@ -26,6 +26,7 @@ import (
 	"github.com/leapmux/leapmux/util/useronly"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func nativeBinding(j *connectionJar) string {
@@ -141,6 +142,7 @@ func TestSoloPublishesVerifiedLocalSetupIdentity(t *testing.T) {
 	user, err := c.proxy.authClient(c.proxy.jar.snapshot(c.proxy.base)).GetCurrentUser(t.Context(), &pb.GetCurrentUserRequest{})
 	require.NoError(t, err)
 	assert.Equal(t, user.SessionReport.User.Id, d.OwnerID)
+	assert.Equal(t, d.AuthorityID, user.GetHubAuthorityId())
 	assert.Equal(t, c.solo.instance.LocalListenURL(), d.HubURL)
 	authorityID, err := uuid.Parse(d.AuthorityID)
 	require.NoError(t, err)
@@ -178,9 +180,10 @@ func TestNativeSetupChecksEachWorkerAndSessionBeforeTheNextFile(t *testing.T) {
 				app := &App{setup: developertools.New(cfg), connection: c}
 				cfg.WorkerID = "registered"
 				cfg.PolicyDirectory = t.TempDir()
+				cfg.HubURL = p.endpoint.URL()
 				host := developertools.New(cfg)
 				assoc := new(developertools.SetupAssociation)
-				d, _, err := assoc.Publish(t.Context(), host, p.endpoint.URL(), "owner")
+				d, _, err := assoc.Publish(t.Context(), host, hub.handler.hubAuthorityID, "owner")
 				require.NoError(t, err)
 				entry := &managedEntry{proxy: p, inst: &fakeManagedWorker{association: assoc}}
 				if mode == "solo" {
@@ -238,7 +241,7 @@ func TestNativeSetupChecksEachWorkerAndSessionBeforeTheNextFile(t *testing.T) {
 						case "deregister":
 							assoc.Disconnect()
 						case "owner":
-							_, _, err := assoc.Publish(t.Context(), host, p.endpoint.URL(), "new-owner")
+							_, _, err := assoc.Publish(t.Context(), host, hub.handler.hubAuthorityID, "new-owner")
 							require.NoError(t, err)
 						}
 						break
@@ -362,6 +365,83 @@ func TestDesktopRefusesSetupFromAnUnadoptedSession(t *testing.T) {
 		assert.ErrorIs(t, err, errDesktopSessionChanged)
 	}
 	assert.Zero(t, calls.Load())
+}
+
+func TestHistoricalDesktopSetupRequiresTheAuthenticatedHubAndOwner(t *testing.T) {
+	const owner = "fixture-owner"
+	hub := newFakeLocalWorkerHub(t, owner, "owner-session")
+	hub.handler.cookieToUser["other-session"] = "other-user"
+	p := mustNewProxy(t, hub.URL)
+	login := func(token string) string {
+		p.jar.SetCookies(p.base, []*http.Cookie{{Name: sessioncookie.Name, Value: token, Path: "/"}})
+		return nativeBinding(p.jar)
+	}
+	binding := login("owner-session")
+	authority := hub.handler.hubAuthorityID
+	setAuthority := func(id string) {
+		hub.handler.mu.Lock()
+		defer hub.handler.mu.Unlock()
+		hub.handler.hubAuthorityID = id
+	}
+
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	account := developertools.Account{
+		Home: home, ID: "fixture-account", Name: owner, InstallationID: "fixture-installation",
+		LocalData: home, RoamingData: home, Documents: home,
+	}
+	config := developertools.Config{
+		Account: func(context.Context) (developertools.Account, error) { return account, nil },
+		Getenv:  func(string) string { return "" },
+	}
+	setup := developertools.New(config)
+	config.HubURL, config.WorkerID, config.PolicyDirectory = p.endpoint.URL(), "fixture-worker", t.TempDir()
+	association := new(developertools.SetupAssociation)
+	_, _, err = association.Publish(t.Context(), developertools.New(config), authority, owner)
+	require.NoError(t, err)
+	manager := &DesktopLocalWorkerManager{
+		distributedProxy: p,
+		activeInstance:   &managedEntry{proxy: p, inst: &fakeManagedWorker{association: association}},
+	}
+	app := &App{ctx: t.Context(), setup: setup, localWorker: manager, connection: &desktopConnection{ctx: t.Context(), proxy: p}}
+
+	otherAuthority := uuid.NewString()
+	setAuthority(otherAuthority)
+	_, err = app.setupHost(t.Context(), app.connection, binding)
+	require.ErrorContains(t, err, "no matching verified setup identity")
+	setAuthority(authority)
+
+	inventory, err := nativeSetup(t.Context(), app, binding, &pb.InspectSetupRequest{}, (*developertools.Host).Inspect)
+	require.NoError(t, err)
+	request := &pb.RetireSetupRequest{DestinationId: inventory.GetDestinationId(), RecoveryScopeId: inventory.GetRecoveryScopeId(), OperationId: uuid.NewString()}
+	recorded, err := nativeSetup(t.Context(), app, binding, request, (*developertools.Host).Retire)
+	require.NoError(t, err)
+	require.NotNil(t, recorded.GetReceipt())
+	association.Close()
+	manager.activeInstance = nil
+
+	lookup := &pb.GetSetupResultRequest{DestinationId: request.GetDestinationId(), RecoveryScopeId: request.GetRecoveryScopeId(), OperationId: request.GetOperationId()}
+	for _, tc := range []struct {
+		name, authority, session, failure string
+	}{
+		{name: "same Hub and owner", authority: authority, session: "owner-session"},
+		{name: "different Hub at the same URL", authority: otherAuthority, session: "owner-session", failure: "original setup route"},
+		{name: "different authenticated owner", authority: authority, session: "other-session", failure: "original setup route"},
+		{name: "missing Hub identity", session: "owner-session", failure: "valid setup authority"},
+		{name: "invalid Hub identity", authority: p.endpoint.URL(), session: "owner-session", failure: "valid setup authority"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setAuthority(tc.authority)
+			result, err := nativeSetupRequest(t.Context(), app, login(tc.session), true, lookup, (*developertools.Host).Result)
+			if tc.failure != "" {
+				require.ErrorContains(t, err, tc.failure)
+				require.Nil(t, result)
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, proto.Equal(recorded.GetReceipt(), result.GetReceipt()))
+		})
+	}
 }
 
 func TestNativeSetupReplacesOnlyTheReviewedFileAndReturnsItsBackup(t *testing.T) {
