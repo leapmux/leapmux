@@ -431,20 +431,24 @@ describe('DeveloperToolsControl', () => {
 
   it('refreshes command-line tools for a stale manual link without retrying verification', async () => {
     const receipts = new Map<string, SetupReceipt>()
-    const key = { option: { case: 'cliDirectory' as const, value: SetupDirectory.SYSTEM } }
+    const key = {
+      option: { case: 'cliDirectory' as const, value: SetupDirectory.SYSTEM },
+    }
     apply.mockImplementation((id, req) => {
       const receipt = create(SetupReceiptSchema, {
         destinationId: id,
         operationId: req.operationId,
         state: SetupRunState.COMPLETE,
-        items: [{
-          action: SetupAction.MANUAL_STEP,
-          key,
-          resourceId: 'system-command',
-          expectedRevision: 'old-source',
-          nextAction: SetupRecovery.MANUAL_LINK,
-          outcome: SetupOutcome.NEEDS_PERMISSION,
-        }],
+        items: [
+          {
+            action: SetupAction.MANUAL_STEP,
+            key,
+            resourceId: 'system-command',
+            expectedRevision: 'old-source',
+            nextAction: SetupRecovery.MANUAL_LINK,
+            outcome: SetupOutcome.NEEDS_PERMISSION,
+          },
+        ],
       })
       receipts.set(req.operationId, receipt)
       return { receipt }
@@ -455,20 +459,24 @@ describe('DeveloperToolsControl', () => {
         destinationId: id,
         operationId: req.operationId,
         state: SetupRunState.COMPLETE,
-        items: [{
-          action: SetupAction.VERIFY_SHELL,
-          key,
-          detail: 'The reviewed command source changed.',
-          resourceId: req.resourceId,
-          expectedRevision: req.resourceRevision,
-          outcome: SetupOutcome.FAILED,
-          nextAction: SetupRecovery.REINSPECT,
-        }],
+        items: [
+          {
+            action: SetupAction.VERIFY_SHELL,
+            key,
+            detail: 'The reviewed command source changed.',
+            resourceId: req.resourceId,
+            expectedRevision: req.resourceRevision,
+            outcome: SetupOutcome.FAILED,
+            nextAction: SetupRecovery.REINSPECT,
+          },
+        ],
       })
       receipts.set(req.operationId, receipt)
       return { receipt }
     })
-    get.mockImplementation((_id, req) => ({ receipt: receipts.get(req.operationId) }))
+    get.mockImplementation((_id, req) => ({
+      receipt: receipts.get(req.operationId),
+    }))
     fleet.ids = ['one']
     render(() => <DeveloperToolsControl />)
     const open = await screen.findByRole('button', { name: 'Review setup' })

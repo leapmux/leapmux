@@ -246,7 +246,14 @@ try {
   assert.equal(typeof workerId, 'string')
   assert(workerId.length > 0)
   const setupDestination = (name) => {
-    const { data } = JSON.parse(docker(['exec', name, 'leapmux', 'setup', 'status', '--json']))
+    const { data } = JSON.parse(docker([
+      'exec',
+      name,
+      'leapmux',
+      'setup',
+      'status',
+      '--json',
+    ]))
     assert.equal(data.destinations.length, 1)
     const { destination_id: id } = data.destinations[0].status
     assert.equal(typeof id, 'string')
