@@ -1321,6 +1321,10 @@ func TestSkillCLILocalPartialResultPrintsOnceAndExitsNonzero(t *testing.T) {
 func TestSkillCLIRendersPartialFailureOnOneLine(t *testing.T) {
 	dispatcher := &skillWorkerDispatcher{nextResult: &leapmuxv1.UpdateWorkerSkillsResponse{
 		Failure: "first failure\nsecond fragment",
+		Receipt: &leapmuxv1.SetupReceipt{
+			OperationId: "a306901c-dcd3-4b96-94a6-a4dfdbe79c76", DestinationId: "selected-worker",
+			Items: []*leapmuxv1.SetupResultItem{{UnitId: "held-unit", NextAction: leapmuxv1.SetupRecovery_SETUP_RECOVERY_REVIEW_AGAIN}},
+		},
 		Outcomes: []*leapmuxv1.WorkerSkillOutcome{{
 			Name: "leapmux-review", Target: "agents", Action: "updated",
 			Steps: []*leapmuxv1.SetupResultItem{{
@@ -1333,6 +1337,8 @@ func TestSkillCLIRendersPartialFailureOnOneLine(t *testing.T) {
 	out := runControlText(t, "skill", "install", "leapmux-review", "--worker", "worker-A")
 	require.Equal(t, cli.ExitFailure, out.Code, out.Stdout+out.Stderr)
 	assert.Equal(t, 1, strings.Count(out.Stdout, "first failure second fragment\n"))
+	assert.Contains(t, out.Stdout, "Setup operation a306901c-dcd3-4b96-94a6-a4dfdbe79c76 on selected-worker.")
+	assert.Contains(t, out.Stdout, "held-unit · review again")
 	assert.Equal(t, 1, strings.Count(out.Stdout, "/first changed, /second file was backed up to /backup last\n"))
 }
 

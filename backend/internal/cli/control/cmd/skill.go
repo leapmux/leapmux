@@ -511,7 +511,10 @@ func (r skillMutationResult) RenderTextWithOptions(w io.Writer, opts cli.TableOp
 	if err := r.renderText(w, r.Targets); err != nil {
 		return err
 	}
-	if receipt := r.Receipt; receipt != nil {
+	receipt := r.Receipt
+	if receipt != nil && (r.Failure != "" || slices.ContainsFunc(receipt.Items, func(item *leapmuxv1.SetupResultItem) bool {
+		return item.GetNextAction() != leapmuxv1.SetupRecovery_SETUP_RECOVERY_UNSPECIFIED
+	})) {
 		if _, err := fmt.Fprintf(w, "Setup operation %s on %s.\n", termsanitize.SingleLine(receipt.OperationId), termsanitize.SingleLine(receipt.DestinationId)); err != nil {
 			return err
 		}
