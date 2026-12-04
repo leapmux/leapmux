@@ -1,6 +1,7 @@
 package developertools
 
 import (
+	"errors"
 	"os"
 	"strings"
 
@@ -32,4 +33,31 @@ func filesystemVolume(id string) string {
 	return p[0] + "/" + p[1]
 }
 
-func entryNamesCaseSensitive(_ *os.File) bool { return true }
+func startupEntryNameRule(dir *os.File) entryNameRule {
+	const linuxCasefoldFlag = 0x40000000 // FS_CASEFOLD_FL
+	fd := int(dir.Fd())
+	var stat unix.Statfs_t
+	if err := unix.Fstatfs(fd, &stat); err != nil {
+		return entryNamesUnverified
+	}
+	if stat.Type == unix.XFS_SUPER_MAGIC {
+		return xfsStartupEntryNameRule(fd)
+	}
+	flags, err := unix.IoctlGetInt(fd, unix.FS_IOC_GETFLAGS)
+	if err == nil {
+		if flags&linuxCasefoldFlag != 0 {
+			return entryNamesLinuxUnicodeFolded
+		}
+		return entryNamesExact
+	}
+	// Earlier tmpfs kernels did not implement the flags ioctl. OverlayFS
+	// forwards it to the real layer, which must support the casefold flag
+	// to supply casefolded lookup.
+	if errors.Is(err, unix.ENOTTY) || errors.Is(err, unix.EOPNOTSUPP) {
+		switch stat.Type {
+		case unix.TMPFS_MAGIC, unix.OVERLAYFS_SUPER_MAGIC, unix.RAMFS_MAGIC:
+			return entryNamesExact
+		}
+	}
+	return entryNamesUnverified
+}

@@ -8,12 +8,12 @@ import (
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
-type manualVerificationKey struct {
+type verificationLinkKey struct {
 	operation, resource, revision string
 }
 
 type staleManualLink struct {
-	key       manualVerificationKey
+	key       verificationLinkKey
 	change    string
 	successor string
 }
@@ -27,12 +27,22 @@ type completedManualReinspection struct {
 }
 
 func staleManualLinks(journals []*pb.SetupJournal) []staleManualLink {
-	byOperation := make(map[string]*pb.SetupJournal, len(journals))
-	verified := make(map[manualVerificationKey]bool)
+	return collectStaleManualLinks(journals, indexVerifiedOutcomes(journals))
+}
+
+func collectStaleManualLinks(journals []*pb.SetupJournal, verified map[verificationLinkKey]bool) []staleManualLink {
+	manualParents := make(map[verificationLinkKey]string)
 	for _, journal := range journals {
-		byOperation[journal.Receipt.OperationId] = journal
-		if check := journal.GetVerification(); check != nil && verificationSucceeded(journal, check.ResourceId, check.ResourceRevision) {
-			verified[manualVerificationKey{check.ParentOperationId, check.ResourceId, check.ResourceRevision}] = true
+		if journal.GetRequest() == nil {
+			continue
+		}
+		for _, item := range journal.Receipt.Items {
+			if item.NextAction == pb.SetupRecovery_SETUP_RECOVERY_MANUAL_LINK {
+				key := verificationLinkKey{journal.Receipt.OperationId, item.ResourceId, item.ExpectedRevision}
+				if _, exists := manualParents[key]; !exists {
+					manualParents[key] = item.ChangeId
+				}
+			}
 		}
 	}
 	completed := make(map[manualReinspectionKey]completedManualReinspection)
@@ -56,30 +66,25 @@ func staleManualLinks(journals []*pb.SetupJournal) []staleManualLink {
 		}
 	}
 	var stale []staleManualLink
-	seen := make(map[manualVerificationKey]bool)
+	seen := make(map[verificationLinkKey]bool)
 	for _, journal := range journals {
 		check := journal.GetVerification()
 		if check == nil || journal.Receipt.State != pb.SetupRunState_SETUP_RUN_STATE_COMPLETE {
 			continue
 		}
-		key := manualVerificationKey{check.ParentOperationId, check.ResourceId, check.ResourceRevision}
-		parent := byOperation[key.operation]
-		if seen[key] || verified[key] || parent.GetRequest() == nil || !slices.ContainsFunc(journal.Receipt.Items, func(item *pb.SetupResultItem) bool {
+		key := verificationLinkKey{check.ParentOperationId, check.ResourceId, check.ResourceRevision}
+		change, hasParent := manualParents[key]
+		if seen[key] || verified[key] || !hasParent || !slices.ContainsFunc(journal.Receipt.Items, func(item *pb.SetupResultItem) bool {
 			return item.Key.GetCliDirectory() != 0 && item.Outcome == pb.SetupOutcome_SETUP_OUTCOME_FAILED && item.NextAction == pb.SetupRecovery_SETUP_RECOVERY_REINSPECT
 		}) {
 			continue
 		}
-		for _, item := range parent.Receipt.Items {
-			if item.ResourceId == key.resource && item.ExpectedRevision == key.revision && item.NextAction == pb.SetupRecovery_SETUP_RECOVERY_MANUAL_LINK {
-				link := staleManualLink{key: key, change: item.ChangeId}
-				if done := completed[manualReinspectionKey{key.operation, item.ChangeId}]; done.resource == key.resource {
-					link.successor = done.operation
-				}
-				stale = append(stale, link)
-				seen[key] = true
-				break
-			}
+		link := staleManualLink{key: key, change: change}
+		if done := completed[manualReinspectionKey{key.operation, change}]; done.resource == key.resource {
+			link.successor = done.operation
 		}
+		stale = append(stale, link)
+		seen[key] = true
 	}
 	return stale
 }
@@ -122,7 +127,7 @@ func (h *Host) addManualReinspection(ctx context.Context, plan *destinationPlan,
 		plan.add(&plannedChange{
 			review: &pb.SetupChange{Id: id, UnitId: id, ResourceId: row.Id, Paths: []string{row.Path}, Key: row.Key,
 				Action: pb.SetupAction_SETUP_ACTION_KEEP_EDIT, Actionable: true, Summary: "Acknowledge the current command after the manual link review changed."},
-			step: &pb.SetupJournalStep{ChangeId: id, UnitId: id, Path: row.Path,
+			step: &pb.SetupJournalStep{Operation: pb.SetupStepOperation_SETUP_STEP_OPERATION_VERIFY_MANUAL_LINK, ChangeId: id, UnitId: id, Path: row.Path,
 				BeforeIdentity: proof, StableSource: h.config.CommandSource, SourceRevision: sourceProof,
 				ManualLinkReinspection: &pb.SetupManualLinkReinspection{OperationId: old.key.operation, ChangeId: old.change}},
 			outcome: pb.SetupOutcome_SETUP_OUTCOME_NOT_STARTED,
@@ -136,26 +141,4 @@ func (h *Host) revalidateManualReinspection(ctx context.Context, account Account
 		return ErrReviewChanged
 	}
 	return nil
-}
-
-func projectManualReinspection(receipt *pb.SetupReceipt, journals []*pb.SetupJournal) {
-	for _, old := range staleManualLinks(journals) {
-		for _, item := range receipt.Items {
-			parentItem := receipt.OperationId == old.key.operation && item.ChangeId == old.change
-			verificationItem := receipt.GetVerificationParentOperationId() == old.key.operation &&
-				item.ResourceId == old.key.resource && item.ExpectedRevision == old.key.revision &&
-				item.NextAction == pb.SetupRecovery_SETUP_RECOVERY_REINSPECT
-			if !parentItem && !verificationItem {
-				continue
-			}
-			item.ManualCommand = ""
-			if old.successor != "" {
-				item.NextAction = pb.SetupRecovery_SETUP_RECOVERY_UNSPECIFIED
-				item.SuccessorOperationId = old.successor
-			} else {
-				item.NextAction = pb.SetupRecovery_SETUP_RECOVERY_REINSPECT
-				item.Detail = "The reviewed manual command link changed. Review Command-line tools again."
-			}
-		}
-	}
 }

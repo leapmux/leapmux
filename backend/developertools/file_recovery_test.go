@@ -33,7 +33,8 @@ func addFileWriterStep(t *testing.T, journal *pb.SetupJournal, dir, leaf, unit s
 	before, err := observeRegular(t.Context(), path, false)
 	require.NoError(t, err)
 	step := &pb.SetupJournalStep{
-		ChangeId: leaf, UnitId: unit, Path: path, ParentIdentity: before.ancestor,
+		Operation: pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_FILE,
+		ChangeId:  leaf, UnitId: unit, Path: path, ParentIdentity: before.ancestor,
 		BeforeIdentity: before.revision(), BeforeObjectId: before.identity.object, BeforeDigest: before.digest,
 		ReviewedPayload: []byte("updated profile\n"), ExpectedDigest: blockDigest("updated profile\n"),
 	}

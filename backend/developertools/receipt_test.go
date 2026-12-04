@@ -9,7 +9,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-func TestJournalAccessAndCursorStayWithOriginalAuthority(t *testing.T) {
+func TestJournalAccessStaysWithOriginalAuthority(t *testing.T) {
 	t.Parallel()
 	const op = "8de5457b-ae21-4193-a904-757ec9aa61e5"
 	a := Account{ID: "os-user", InstallationID: "installation"}
@@ -19,10 +19,6 @@ func TestJournalAccessAndCursorStayWithOriginalAuthority(t *testing.T) {
 		Items: []*leapmuxv1.SetupResultItem{{NextAction: leapmuxv1.SetupRecovery_SETUP_RECOVERY_VERIFY}, {Outcome: leapmuxv1.SetupOutcome_SETUP_OUTCOME_SKIPPED}},
 	}}
 	assert.True(t, p.ownsJournal(a, j, op))
-	cursor := resultCursor(p.namespace(a), op)
-	got, err := cursorOperation(p.namespace(a), cursor)
-	require.NoError(t, err)
-	assert.Equal(t, op, got)
 	for _, change := range []func(*Principal, *Account){
 		func(p *Principal, _ *Account) { p.Kind = "local" },
 		func(p *Principal, _ *Account) { p.AuthorityID = "other hub" },
@@ -35,8 +31,6 @@ func TestJournalAccessAndCursorStayWithOriginalAuthority(t *testing.T) {
 		other, b := p, a
 		change(&other, &b)
 		assert.False(t, other.ownsJournal(b, j, op))
-		_, err := cursorOperation(other.namespace(b), cursor)
-		assert.Error(t, err)
 	}
 	assert.EqualValues(t, 1, receiptSummary(j.Receipt).OutstandingItems)
 	require.NoError(t, reviseJournal(j))

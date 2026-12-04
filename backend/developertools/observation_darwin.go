@@ -19,9 +19,15 @@ func localSkillVolume(dir *os.File) bool {
 }
 func filesystemVolume(id string) string { v, _, _ := strings.Cut(id, "/"); return v }
 
-func entryNamesCaseSensitive(dir *os.File) bool {
+func startupEntryNameRule(dir *os.File) entryNameRule {
 	// Darwin's pathconf(2) _PC_CASE_SENSITIVE selector applies to this volume.
 	const caseSensitive = 11
 	value, err := unix.Fpathconf(int(dir.Fd()), caseSensitive)
-	return err != nil || value != 0
+	if err != nil || value < 0 {
+		return entryNamesUnverified
+	}
+	if value != 0 {
+		return entryNamesExact
+	}
+	return entryNamesFolded
 }

@@ -30,7 +30,7 @@ func skillRecoveryUnits(j *pb.SetupJournal) map[string]bool {
 		}
 	}
 	for _, step := range j.GetSteps() {
-		if step.SkillMarkerFilesRevision != "" {
+		if isReviewedMarkerStep(step) {
 			// These steps can publish only through the startup marker proof.
 			delete(result, step.UnitId)
 		}
@@ -80,7 +80,7 @@ func (s journalStore) planUninstallRecovery(ctx context.Context, scan *inventory
 		return ErrReviewChanged
 	}
 	if !applying {
-		view, err := s.projectReceipt(ctx, prior, []*pb.SetupJournal{prior}, reservations)
+		view, err := s.projectReceipt(ctx, prior, indexLinkedOutcomes([]*pb.SetupJournal{prior}), reservations)
 		if err != nil {
 			return err
 		}
@@ -253,7 +253,7 @@ func (s journalStore) reviewUninstallStep(ctx context.Context, scan *inventory, 
 			change := uninstallStepChange(resource, item)
 			change.review.Action = pb.SetupAction_SETUP_ACTION_KEEP_EDIT
 			change.review.Summary = "Keep the reviewed local file."
-			change.prepare(&fileResource{row: resource.row, file: current}, nil, nil, "", "")
+			change.prepare(pb.SetupStepOperation_SETUP_STEP_OPERATION_VERIFY_KEPT_FILE, &fileResource{row: resource.row, file: current}, nil, nil, "", "")
 			change.step.RemoveManagedRecord = step.RemoveManagedRecord
 			change.step.PhysicalKeys = slices.Clone(step.PhysicalKeys)
 			return change, nil
@@ -270,7 +270,7 @@ func (s journalStore) reviewUninstallStep(ctx context.Context, scan *inventory, 
 		change := uninstallStepChange(resource, item)
 		change.review.Action = pb.SetupAction_SETUP_ACTION_KEEP_EDIT
 		change.review.Summary = "Record the uninstall change that is already complete."
-		change.prepare(&fileResource{row: resource.row, file: current}, nil, nil, "", "")
+		change.prepare(pb.SetupStepOperation_SETUP_STEP_OPERATION_VERIFY_KEPT_FILE, &fileResource{row: resource.row, file: current}, nil, nil, "", "")
 		// The predecessor receipt still displays its captured backup.
 		change.step.RemoveManagedRecord = step.RemoveManagedRecord
 		change.step.PhysicalKeys = slices.Clone(step.PhysicalKeys)
@@ -333,7 +333,7 @@ func (s journalStore) reviewUninstallStep(ctx context.Context, scan *inventory, 
 		}
 		change.review.Diff, change.review.DiffTruncated = skills.ReviewUnifiedDiff("a/"+resource.row.Name, "b/"+resource.row.Name, string(file.content), string(step.ReviewedPayload))
 	}
-	change.prepare(&fileResource{row: resource.row, file: current}, step.ReviewedPayload, proto.CloneOf(step.ManagedAfter), "", "")
+	change.prepare(step.GetOperation(), &fileResource{row: resource.row, file: current}, step.ReviewedPayload, proto.CloneOf(step.ManagedAfter), "", "")
 	change.step.RemoveFile = step.RemoveFile
 	change.step.RemoveManagedRecord = step.RemoveManagedRecord
 	change.step.PhysicalKeys = slices.Clone(step.PhysicalKeys)

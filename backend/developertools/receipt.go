@@ -2,10 +2,8 @@ package developertools
 
 import (
 	"crypto/subtle"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"strings"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"google.golang.org/protobuf/proto"
@@ -51,30 +49,6 @@ func receiptSummary(r *leapmuxv1.SetupReceipt) *leapmuxv1.SetupResultSummary {
 		}
 	}
 	return s
-}
-
-// A cursor identifies the previous entry within this principal's stable order.
-// The reader matches the operation against its own verified journals.
-func resultCursor(namespace, operation string) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(namespace + "\n" + operation))
-}
-
-func cursorOperation(namespace, cursor string) (string, error) {
-	if cursor == "" {
-		return "", nil
-	}
-	if len(cursor) > 256 {
-		return "", errors.New("invalid history cursor")
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil {
-		return "", errors.New("invalid history cursor")
-	}
-	owner, operation, ok := strings.Cut(string(raw), "\n")
-	if !ok || owner != namespace || !canonicalUUID(operation) || cursor != resultCursor(namespace, operation) {
-		return "", errors.New("invalid history cursor")
-	}
-	return operation, nil
 }
 
 func reviseJournal(j *leapmuxv1.SetupJournal) error {

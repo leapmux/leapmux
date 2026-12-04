@@ -11,6 +11,7 @@ import (
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/skills"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,6 +23,10 @@ func TestOrdinaryMarkerWriteRechecksARetainedPayload(t *testing.T) {
 	dir := filepath.Join(a.Home, ".agents", "skills", recoverySkill)
 	path := filepath.Join(dir, "SKILL.md")
 	marker := filepath.Join(dir, skills.MarkerFileName)
+	markerBefore, err := testutil.StatByHandle(marker)
+	require.NoError(t, err)
+	markerBytes, err := os.ReadFile(marker)
+	require.NoError(t, err)
 	missing := filepath.Join(dir, "references", "review-schemas.md")
 	require.NoError(t, os.Remove(missing))
 	var replacement os.FileInfo
@@ -40,7 +45,10 @@ func TestOrdinaryMarkerWriteRechecksARetainedPayload(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, replacement)
 	assert.FileExists(t, missing)
-	assert.NoFileExists(t, marker)
+	markerAfter, err := testutil.StatByHandle(marker)
+	require.NoError(t, err)
+	assert.True(t, os.SameFile(markerBefore, markerAfter))
+	assertFileBytes(t, marker, string(markerBytes))
 	actual, err := os.Stat(path)
 	require.NoError(t, err)
 	assert.True(t, os.SameFile(replacement, actual))

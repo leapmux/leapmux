@@ -3,6 +3,8 @@ package developertools
 import (
 	"context"
 	"errors"
+
+	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
 var errSetupRecoveryScopeUnavailable = errors.New("the original setup route is unavailable")
@@ -35,6 +37,10 @@ func (h *Host) receiptStore(ctx context.Context, destination, scope, operation s
 	if err != nil {
 		return journalStore{}, err
 	}
+	return s.historicalReceiptStore(scope, operation, journals)
+}
+
+func (s journalStore) historicalReceiptStore(scope, operation string, journals []*pb.SetupJournal) (journalStore, error) {
 	for _, journal := range journals {
 		if operation != "" && journal.GetReceipt().GetOperationId() != operation {
 			continue

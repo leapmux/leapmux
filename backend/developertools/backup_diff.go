@@ -53,7 +53,7 @@ func (s journalStore) compareBackup(ctx context.Context, id string) (*plannedCha
 			}
 			item := j.Receipt.Items[index]
 			if item.BackupResourceId == "" {
-				if !writesSetupFile(step, item.Action) || step.Progress == pb.SetupFileProgress_SETUP_FILE_PROGRESS_RECORDED ||
+				if !writesSetupFile(step) || step.Progress == pb.SetupFileProgress_SETUP_FILE_PROGRESS_RECORDED ||
 					!slices.ContainsFunc(j.Units, func(unit *pb.SetupJournalUnit) bool {
 						return unit.UnitId == step.UnitId && unit.ReservationState == pb.SetupReservationState_SETUP_RESERVATION_STATE_HELD
 					}) {

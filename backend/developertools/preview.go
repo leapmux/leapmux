@@ -50,12 +50,15 @@ func (c *plannedChange) needsReview(reason string) {
 	c.recovery = pb.SetupRecovery_SETUP_RECOVERY_REVIEW_AGAIN
 }
 
-func (c *plannedChange) prepare(r *fileResource, payload []byte, manifest *pb.SetupManagedFile, source, sourceRevision string) {
+func (c *plannedChange) prepare(operation pb.SetupStepOperation, r *fileResource, payload []byte, manifest *pb.SetupManagedFile, source, sourceRevision string) {
 	c.review.Actionable = true
 	c.outcome = pb.SetupOutcome_SETUP_OUTCOME_NOT_STARTED
-	c.step = &pb.SetupJournalStep{ChangeId: c.review.Id, UnitId: c.review.UnitId, Path: r.row.Path,
+	c.step = &pb.SetupJournalStep{Operation: operation, ChangeId: c.review.Id, UnitId: c.review.UnitId, Path: r.row.Path,
 		ParentIdentity: r.file.ancestor, BeforeIdentity: r.file.revision(), BeforeObjectId: r.file.identity.object, BeforeDigest: r.file.digest,
 		ReviewedPayload: payload, ExpectedDigest: blockDigest(string(payload)), ManagedAfter: manifest, StableSource: source, SourceRevision: sourceRevision}
+	if r.startupEntry.key != "" {
+		c.step.PhysicalKeys = []string{r.startupEntry.key}
+	}
 	if r.file.missing != "" {
 		parts := strings.Split(r.file.missing, string(filepath.Separator))
 		c.step.MissingParentComponents = slices.Clone(parts[:len(parts)-1])
@@ -143,7 +146,7 @@ func (h *Host) planCommand(ctx context.Context, r *fileResource, repair *pb.Setu
 	c.review.Summary = "Install " + r.row.Name + " from " + source
 	c.review.After = source
 	m := &pb.SetupManagedFile{ResourceId: r.row.Id, Path: r.row.Path, LinkTarget: source, InstalledDigest: src.digest, BundleVersion: version.Format()}
-	c.prepare(r, nil, m, source, src.commandSourceRevision())
+	c.prepare(pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_FILE, r, nil, m, source, src.commandSourceRevision())
 	if r.row.Key.GetCliDirectory() == pb.SetupDirectory_SETUP_DIRECTORY_SYSTEM {
 		directory, err := inspectSystemCommandDirectory(r.row.Path, systemSourceTrusted)
 		planSystemCommand(c, src, directory, err)
@@ -165,6 +168,7 @@ func planSystemCommand(c *plannedChange, source observedFile, directory systemDi
 		dir := filepath.Dir(step.Path)
 		c.review.Paths = []string{dir}
 		c.review.Action = pb.SetupAction_SETUP_ACTION_MANUAL_STEP
+		step.Operation = pb.SetupStepOperation_SETUP_STEP_OPERATION_RECORD_MANUAL_STEP
 		c.manual = "sudo mkdir -p " + quoteSh(dir)
 		c.review.Summary = "Create the system command directory and review link installation again."
 		c.review.After = c.manual
@@ -176,6 +180,7 @@ func planSystemCommand(c *plannedChange, source observedFile, directory systemDi
 			break
 		}
 		c.review.Action = pb.SetupAction_SETUP_ACTION_MANUAL_STEP
+		step.Operation = pb.SetupStepOperation_SETUP_STEP_OPERATION_RECORD_MANUAL_STEP
 		c.manual = manualLinkCommand(step.StableSource, step.Path)
 		c.review.Summary = "Save the manual step for the missing system command."
 		c.review.After = c.manual
@@ -197,7 +202,7 @@ func keepFile(r *fileResource) *plannedChange {
 		m = &pb.SetupManagedFile{ResourceId: r.row.Id, Path: r.row.Path}
 	}
 	m.KeptRevision = r.row.Revision
-	c.prepare(r, nil, m, "", "")
+	c.prepare(pb.SetupStepOperation_SETUP_STEP_OPERATION_VERIFY_KEPT_FILE, r, nil, m, "", "")
 	return c
 }
 
@@ -218,7 +223,7 @@ func planCompletion(r *fileResource, data []byte, remove bool, repair *pb.SetupR
 			c.needsReview("The completion file is unowned or edited. Keep it and review it manually.")
 			return c
 		}
-		c.prepare(r, nil, nil, "", "")
+		c.prepare(pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_FILE, r, nil, nil, "", "")
 		c.step.RemoveManagedRecord = true
 		c.step.RemoveFile = true
 		c.review.Summary = "Remove the owned completion file."
@@ -245,7 +250,7 @@ func planCompletion(r *fileResource, data []byte, remove bool, repair *pb.SetupR
 		c.review.Summary = "The completion file is current."
 		return c
 	}
-	c.prepare(r, data, &pb.SetupManagedFile{ResourceId: r.row.Id, Path: r.row.Path, InstalledDigest: digest, BundleVersion: version.Format()}, "", "")
+	c.prepare(pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_FILE, r, data, &pb.SetupManagedFile{ResourceId: r.row.Id, Path: r.row.Path, InstalledDigest: digest, BundleVersion: version.Format()}, "", "")
 	c.recovery = pb.SetupRecovery_SETUP_RECOVERY_VERIFY
 	return c
 }
@@ -338,10 +343,8 @@ func (s journalStore) planProfile(ctx context.Context, r *fileResource, fields m
 		}
 		return c, nil
 	}
-	c.prepare(r, edit.content, &pb.SetupManagedFile{ResourceId: r.row.Id, Path: r.row.Path, InstalledDigest: edit.blockDigest, BundleVersion: version.Format()}, "", "")
-	if len(r.profilePaths) > 1 || len(r.profilePaths) == 1 && r.profilePaths[0].ConfirmedLeafRevision != "" {
-		c.step.ProfilePaths = r.profilePaths
-	}
+	c.prepare(pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_FILE, r, edit.content, &pb.SetupManagedFile{ResourceId: r.row.Id, Path: r.row.Path, InstalledDigest: edit.blockDigest, BundleVersion: version.Format()}, "", "")
+	c.step.ProfilePaths = r.profilePaths
 	switch {
 	case remove:
 		c.review.Summary = fmt.Sprintf("Remove the unchanged LeapMux block at line %d.", edit.line)
@@ -574,12 +577,12 @@ func (h *Host) planDestination(ctx context.Context, s journalStore, intent *pb.S
 		}
 		id := digestParts("profile-choice", p.installation.ProfileId)
 		c := &plannedChange{review: &pb.SetupChange{Id: id, ResourceId: id, UnitId: id, Key: k, Action: pb.SetupAction_SETUP_ACTION_EDIT_PROFILE, Summary: "Save the startup-file preference for " + p.installation.Edition, After: fmt.Sprint(value), Actionable: true},
-			step: &pb.SetupJournalStep{ChangeId: id, UnitId: id, SavedChoices: []*pb.SetupChoice{{Key: k, Selected: value}}}, outcome: pb.SetupOutcome_SETUP_OUTCOME_NOT_STARTED}
+			step: &pb.SetupJournalStep{Operation: pb.SetupStepOperation_SETUP_STEP_OPERATION_SAVE_PROFILE_CHOICES, ChangeId: id, UnitId: id, SavedChoices: []*pb.SetupChoice{{Key: k, Selected: value}}}, outcome: pb.SetupOutcome_SETUP_OUTCOME_NOT_STARTED}
 		out.add(c)
 	}
 	if value := intent.SetSuggestions; value != 0 && value != state.Suggestions {
 		id := "suggestions"
-		out.add(&plannedChange{review: &pb.SetupChange{Id: id, ResourceId: id, UnitId: id, Action: pb.SetupAction_SETUP_ACTION_SUGGESTIONS, Summary: "Change setup suggestions.", Before: state.Suggestions.String(), After: value.String(), Actionable: true}, step: &pb.SetupJournalStep{ChangeId: id, UnitId: id}, outcome: pb.SetupOutcome_SETUP_OUTCOME_NOT_STARTED})
+		out.add(&plannedChange{review: &pb.SetupChange{Id: id, ResourceId: id, UnitId: id, Action: pb.SetupAction_SETUP_ACTION_SUGGESTIONS, Summary: "Change setup suggestions.", Before: state.Suggestions.String(), After: value.String(), Actionable: true}, step: &pb.SetupJournalStep{Operation: pb.SetupStepOperation_SETUP_STEP_OPERATION_SAVE_SUGGESTIONS, ChangeId: id, UnitId: id}, outcome: pb.SetupOutcome_SETUP_OUTCOME_NOT_STARTED})
 	}
 	for _, id := range intent.CompareResourceIds {
 		if !s.principal.CanReadFiles {
@@ -643,7 +646,7 @@ func (h *Host) planDestination(ctx context.Context, s journalStore, intent *pb.S
 	}
 	for _, change := range out.changes {
 		if step := change.step; step != nil && pendingRemovals[step.Path] &&
-			!step.RemoveFile && writesSetupFile(step, change.review.Action) {
+			!step.RemoveFile && writesSetupFile(step) {
 			return nil, errors.New("this interrupted operation was removing the reviewed skill file")
 		}
 	}
@@ -654,7 +657,7 @@ func (h *Host) finishPlan(ctx context.Context, s journalStore, scan *inventory, 
 	intent := out.intent
 	unavailable := make(map[string]error)
 	for _, c := range out.changes {
-		if c.step == nil || !writesSetupFile(c.step, c.review.Action) {
+		if c.step == nil || !writesSetupFile(c.step) {
 			continue
 		}
 		if err := reviewPublication(s.account, c.step); err != nil {
@@ -681,7 +684,7 @@ func (h *Host) finishPlan(ctx context.Context, s journalStore, scan *inventory, 
 	}
 	projected := make(map[string]*pb.SetupJournalStep)
 	for _, c := range out.changes {
-		if c.step != nil && writesSetupFile(c.step, c.review.Action) {
+		if c.step != nil && writesSetupFile(c.step) {
 			projectFile(projected, c.step)
 		}
 	}
@@ -704,7 +707,7 @@ func (h *Host) finishPlan(ctx context.Context, s journalStore, scan *inventory, 
 		c.review.Diff = displayDiff
 		c.review.DiffTruncated = c.review.DiffTruncated || truncated
 		if c.step != nil {
-			c.review.BacksUpOriginal = c.review.Actionable && c.step.BeforeObjectId != "" && c.step.RecoveryOperationId == "" && writesSetupFile(c.step, c.review.Action)
+			c.review.BacksUpOriginal = c.review.Actionable && c.step.BeforeObjectId != "" && c.step.RecoveryOperationId == "" && writesSetupFile(c.step)
 			fileStep := proto.CloneOf(c.step)
 			fileStep.VerificationProjection = ""
 			evidence, err := revision(fileStep)

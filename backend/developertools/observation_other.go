@@ -9,5 +9,5 @@ import (
 func localSkillVolume(*os.File) bool { return false }
 func filesystemVolume(string) string { return "" }
 
-func entryNamesCaseSensitive(_ *os.File) bool        { return true }
+func startupEntryNameRule(_ *os.File) entryNameRule  { return entryNamesExact }
 func canWriteProfileEntry(_ *os.File, _ string) bool { return false }

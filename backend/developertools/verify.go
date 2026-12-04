@@ -229,49 +229,6 @@ func verificationSucceeded(j *pb.SetupJournal, resource, revision string) bool {
 	return false
 }
 
-func projectLinkedOutcomes(r *pb.SetupReceipt, all []*pb.SetupJournal) {
-	for _, later := range all {
-		if later.GetRequest() == nil || later.Receipt.State != pb.SetupRunState_SETUP_RUN_STATE_COMPLETE {
-			continue
-		}
-		for _, repair := range later.GetRequest().GetIntent().GetRepairs() {
-			didRepair := false
-			for _, it := range later.Receipt.Items {
-				if it.ResourceId == repair.ResourceId && (it.Outcome == pb.SetupOutcome_SETUP_OUTCOME_KEPT || it.Outcome == pb.SetupOutcome_SETUP_OUTCOME_APPLIED) {
-					didRepair = true
-					break
-				}
-			}
-			if !didRepair {
-				continue
-			}
-			for _, it := range r.Items {
-				if it.NextAction == pb.SetupRecovery_SETUP_RECOVERY_REVIEW_EDIT && it.ResourceId == repair.ResourceId && it.ExpectedRevision == repair.Revision {
-					it.NextAction = pb.SetupRecovery_SETUP_RECOVERY_UNSPECIFIED
-					it.SuccessorOperationId = later.Receipt.OperationId
-				}
-			}
-		}
-	}
-	for _, verified := range all {
-		if verified.GetVerification().GetParentOperationId() != r.OperationId {
-			continue
-		}
-		for _, item := range r.Items {
-			if (item.NextAction == pb.SetupRecovery_SETUP_RECOVERY_VERIFY || item.NextAction == pb.SetupRecovery_SETUP_RECOVERY_MANUAL_LINK) && verificationSucceeded(verified, item.ResourceId, item.ExpectedRevision) {
-				if item.NextAction == pb.SetupRecovery_SETUP_RECOVERY_MANUAL_LINK {
-					item.Outcome = pb.SetupOutcome_SETUP_OUTCOME_APPLIED
-					item.Detail = "Verified the externally installed command link."
-					item.ManualCommand = ""
-				}
-				item.NextAction = pb.SetupRecovery_SETUP_RECOVERY_UNSPECIFIED
-				item.VerifiedRevision = item.ExpectedRevision
-			}
-		}
-	}
-	projectManualReinspection(r, all)
-}
-
 func verificationFailureDetail(failure error) string {
 	switch {
 	case errors.Is(failure, ErrReviewChanged):

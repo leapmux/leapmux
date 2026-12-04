@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
@@ -14,9 +15,10 @@ import (
 // progress. Check again before admitting another operation and keep captures
 // available if the reviewed location changed.
 type reviewedDirectory struct {
-	path         string
-	parent       *inspectedParent
-	profilePaths []*pb.SetupProfilePath
+	path                string
+	parent              *inspectedParent
+	profilePaths        []*pb.SetupProfilePath
+	profilePhysicalKeys []string
 }
 
 func openReviewedDirectory(path, ancestry string) (*reviewedDirectory, error) {
@@ -40,6 +42,13 @@ func (d *reviewedDirectory) check() error {
 	if len(current.remaining) != 1 || current.ancestry != d.parent.ancestry {
 		return fmt.Errorf("%w: the directory at %s moved or was replaced", ErrReviewChanged, filepath.Dir(d.path))
 	}
+	if len(d.profilePaths) == 0 {
+		return nil
+	}
+	entryKey := startupParentEntryKey(current)
+	if entryKey == "" || len(d.profilePhysicalKeys) != 0 && !slices.Contains(d.profilePhysicalKeys, entryKey) {
+		return ErrReviewChanged
+	}
 	for _, path := range d.profilePaths {
 		if path.Path == d.path && path.ConfirmedLeafRevision == "" {
 			continue
@@ -48,7 +57,7 @@ func (d *reviewedDirectory) check() error {
 		if err != nil {
 			return err
 		}
-		matches := startupParentEntryKey(alias.parent) == startupParentEntryKey(current) &&
+		matches := startupParentEntryKey(alias.parent) == entryKey &&
 			(path.ConfirmedLeafRevision == "" || ownedProfileDirectory(alias.parent.dir))
 		alias.parent.close()
 		if !matches {

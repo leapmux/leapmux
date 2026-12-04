@@ -64,6 +64,8 @@ type Host struct {
 	extraTargets                 []skills.Target
 	localSkillRoots              map[skills.Target]string
 	config                       Config
+	historyPages                 *historyPages
+	loadHistoryJournals          func(context.Context, Account) ([]*leapmuxv1.SetupJournal, error)
 	signingKey                   [32]byte
 	principal                    *Principal
 	beforePublication            func(path string)
@@ -92,7 +94,10 @@ func New(config Config) *Host {
 	if config.Now == nil {
 		config.Now = time.Now
 	}
-	h := &Host{config: config, nativeEnvironment: nativeEnvironment}
+	h := &Host{
+		config: config, nativeEnvironment: nativeEnvironment,
+		historyPages: new(historyPages), loadHistoryJournals: allAccountJournals,
+	}
 	_, _ = rand.Read(h.signingKey[:])
 	return h
 }

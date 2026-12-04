@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/skills"
 )
 
 // Offer marker-only review for a held unit with proven payloads in an eligible skill root.
@@ -16,8 +15,8 @@ func (s journalStore) projectMarkerRecovery(ctx context.Context, journal *pb.Set
 	for _, item := range receipt.Items {
 		step := steps[item.ChangeId]
 		if !item.CanSupersede || item.NextAction != pb.SetupRecovery_SETUP_RECOVERY_REVIEW_AGAIN ||
-			step == nil || filepath.Base(step.Path) != skills.MarkerFileName ||
-			(journal.GetStartupRefresh() == nil && step.SkillMarkerFilesRevision == "") {
+			!isReviewedMarkerStep(step) && (journal.GetStartupRefresh() == nil ||
+				step.GetOperation() != pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_SKILL_MARKER) {
 			continue
 		}
 		if s.canReviewMarker(ctx, journal, step) {

@@ -1,12 +1,10 @@
 package developertools
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -206,79 +204,6 @@ func (h *Host) Result(ctx context.Context, req *leapmuxv1.GetSetupResultRequest)
 		return nil, err
 	}
 	return &leapmuxv1.GetSetupResultResponse{Receipt: r}, nil
-}
-
-func (h *Host) ListResults(ctx context.Context, req *leapmuxv1.ListSetupResultsRequest) (*leapmuxv1.ListSetupResultsResponse, error) {
-	s, err := h.receiptStore(ctx, req.GetDestinationId(), req.GetRecoveryScopeId(), "")
-	if err != nil {
-		return nil, err
-	}
-	const maxPage = 200
-	limit := req.GetLimit()
-	if limit == 0 {
-		limit = 50
-	}
-	if limit > maxPage {
-		return nil, errors.New("a history page may contain at most 200 operations")
-	}
-	namespace := s.principal.namespace(s.account)
-	cursor, err := cursorOperation(namespace, req.GetCursor())
-	if err != nil {
-		return nil, err
-	}
-	result := new(leapmuxv1.ListSetupResultsResponse)
-	list := func(snapshot receiptSnapshot) error {
-		journals := snapshot.owned
-		slices.SortFunc(journals, func(a, b *leapmuxv1.SetupJournal) int {
-			if c := cmp.Compare(b.Receipt.CreatedUnixMillis, a.Receipt.CreatedUnixMillis); c != 0 {
-				return c
-			}
-			return strings.Compare(a.Receipt.OperationId, b.Receipt.OperationId)
-		})
-		for _, j := range journals {
-			if cursor != "" {
-				if j.Receipt.OperationId == cursor {
-					cursor = ""
-				}
-				continue
-			}
-			if uint32(len(result.Results)) == limit {
-				result.NextCursor = resultCursor(namespace, result.Results[len(result.Results)-1].OperationId)
-				break
-			}
-			r := receiptForDisplay(j)
-			if snapshot.index != nil {
-				var err error
-				r, err = s.projectReceipt(ctx, j, journals, snapshot.index)
-				if err != nil {
-					return err
-				}
-			}
-			result.Results = append(result.Results, receiptSummary(r))
-		}
-		if cursor != "" {
-			return errors.New("the history cursor no longer identifies an operation")
-		}
-		return nil
-	}
-	err = s.withReceiptSnapshot(ctx, list)
-	if errors.Is(err, errAccountLockBusy) {
-		var owned []*leapmuxv1.SetupJournal
-		owned, err = s.all(ctx)
-		if err == nil {
-			err = list(receiptSnapshot{owned: owned})
-		}
-	}
-	if errors.Is(err, errAccountStateMissing) {
-		if cursor != "" {
-			return nil, errors.New("the history cursor no longer identifies an operation")
-		}
-		return result, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return result, nil
 }
 
 func (h *Host) Retire(ctx context.Context, req *leapmuxv1.RetireSetupRequest) (*leapmuxv1.RetireSetupResponse, error) {

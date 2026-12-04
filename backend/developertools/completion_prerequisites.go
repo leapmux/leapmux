@@ -24,7 +24,7 @@ func fishPrimaryForWrapper(profile *shellProfile, path string) string {
 func completionWritesByPath(plan *destinationPlan) map[string]*plannedChange {
 	writes := make(map[string]*plannedChange)
 	for _, c := range plan.changes {
-		if c.step == nil || !writesSetupFile(c.step, c.review.Action) {
+		if c.step == nil || !writesSetupFile(c.step) {
 			continue
 		}
 		if c.review.Key.GetCompletion() != 0 || c.review.Action == pb.SetupAction_SETUP_ACTION_EDIT_PROFILE {
@@ -40,7 +40,7 @@ func completionWritesByPath(plan *destinationPlan) map[string]*plannedChange {
 func addCompletionPrerequisites(scan *inventory, plan *destinationPlan) {
 	writes := completionWritesByPath(plan)
 	for _, c := range plan.changes {
-		if c.step == nil || !writesSetupFile(c.step, c.review.Action) {
+		if c.step == nil || !writesSetupFile(c.step) {
 			continue
 		}
 		resource := scan.files[c.review.ResourceId]

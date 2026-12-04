@@ -63,6 +63,10 @@ func matchesCreatedParents(before, now *pb.SetupJournalStep, created []*pb.Setup
 	adjusted.BeforeIdentity = now.BeforeIdentity
 	adjusted.MissingParentComponents = slices.Clone(now.MissingParentComponents)
 	adjusted.VerificationProjection = now.VerificationProjection
+	if paths, changed := startupPathsThroughCreatedParent(adjusted.ProfilePaths, before.ParentIdentity, now.ParentIdentity); changed {
+		adjusted.ProfilePaths = paths
+		adjusted.PhysicalKeys = now.PhysicalKeys
+	}
 	return proto.Equal(adjusted, now)
 }
 
@@ -218,6 +222,9 @@ func admitReviewed(j *pb.SetupJournal, req *pb.ApplySetupRequest, plan, prior *d
 			if old := before[r.Id]; !valid && old != nil && r.Actionable {
 				priorPrecondition, _, _ := strings.Cut(old.review.Precondition, ":")
 				valid = priorPrecondition == pre && matchesCreatedParents(old.step, c.step, created)
+				if valid && !slices.Equal(old.step.PhysicalKeys, c.step.PhysicalKeys) {
+					c.step.PhysicalKeys = append(c.step.PhysicalKeys, old.step.PhysicalKeys...)
+				}
 			}
 			if !valid {
 				u.ReservationState = pb.SetupReservationState_SETUP_RESERVATION_STATE_REJECTED
@@ -329,59 +336,7 @@ func (h *Host) executeJournal(ctx context.Context, s journalStore, j *pb.SetupJo
 					item.NextAction = pb.SetupRecovery_SETUP_RECOVERY_RESUME
 					return writer.persist()
 				}
-				var err error
-				switch {
-				case step.FileReadRequired && !s.principal.CanReadFiles:
-					err = ErrFileReadRequired
-				case item.Action == pb.SetupAction_SETUP_ACTION_KEEP_EDIT && step.Path != "" && step.BeforeIdentity != "":
-					var current observedFile
-					if item.Key.GetCliDirectory() != pb.SetupDirectory_SETUP_DIRECTORY_UNSPECIFIED {
-						current, err = observeCommand(ctx, step.Path)
-					} else {
-						current, err = observeRegular(ctx, step.Path, item.Key.GetStartupProfileId() != "")
-					}
-					if err == nil && current.revision() != step.BeforeIdentity {
-						err = ErrReviewChanged
-					}
-				case step.SkillMarkerFilesRevision != "":
-					err = s.writeReviewedSkillMarker(ctx, writer, j, unit, step, item.Action)
-				case step.CreateSkillRoot != "":
-					var directory *reviewedDirectory
-					directory, err = parentForStep(step, j, writer.persist, writer.afterDirectoryCreated)
-					if err == nil {
-						directory.parent.close()
-					}
-				case item.Key.GetStartupUpdates() != nil && incompleteSkillWork(j, item):
-					err = errors.New("the skill policy could not be saved because required file changes did not complete")
-				case item.Action == pb.SetupAction_SETUP_ACTION_SAVE_SKILL_SELECTION && step.Path != "":
-					err = finalizeSkillPolicy(ctx, step, j)
-					if err == nil {
-						err = writer.write(ctx, step)
-					}
-				case item.GetKey().GetSkillName() != "" && filepath.Base(step.Path) == skills.MarkerFileName:
-					err = finalizeSkillMarker(ctx, step, j, item.Key.GetSkillName())
-					if err == nil {
-						markerWriter := writer
-						markerWriter.checkPrerequisite = func() error {
-							return checkSkillMarkerPayloads(ctx, step, j, items)
-						}
-						err = markerWriter.write(ctx, step)
-					}
-				case writesSetupFile(step, item.Action):
-					stepWriter := writer
-					if len(step.CompletionPrerequisites) != 0 {
-						stepWriter.checkPrerequisite = func() error {
-							return validateCompletionPrerequisites(ctx, step, j, steps)
-						}
-					}
-					err = stepWriter.write(ctx, step)
-				}
-				if err == nil && step.ManualLinkReinspection != nil {
-					err = h.revalidateManualReinspection(ctx, s.account, step, item)
-				}
-				if err == nil && step.SkillMarkerFilesRevision == "" {
-					err = commitMetadata(ctx, s.account, j, step, item)
-				}
+				err := h.executeJournalStep(ctx, writer, step, item, steps)
 				item.BackupPath = step.BackupPath
 				if step.BackupPath != "" {
 					item.BackupResourceId = backupResourceID(j, step.ChangeId)
@@ -410,13 +365,7 @@ func (h *Host) executeJournal(ctx context.Context, s journalStore, j *pb.SetupJo
 					break
 				}
 				step.Progress = pb.SetupFileProgress_SETUP_FILE_PROGRESS_RECORDED
-				item.Outcome = pb.SetupOutcome_SETUP_OUTCOME_APPLIED
-				if item.Action == pb.SetupAction_SETUP_ACTION_MANUAL_STEP {
-					item.Outcome = pb.SetupOutcome_SETUP_OUTCOME_NEEDS_PERMISSION
-				}
-				if item.Action == pb.SetupAction_SETUP_ACTION_KEEP_EDIT {
-					item.Outcome = pb.SetupOutcome_SETUP_OUTCOME_KEPT
-				}
+				item.Outcome = completedStepOutcome(step.GetOperation())
 				if err := writer.persist(); err != nil {
 					return err
 				}
@@ -523,17 +472,13 @@ func skillWorkIncomplete(item *pb.SetupResultItem) bool {
 	}
 }
 
-func writesSetupFile(step *pb.SetupJournalStep, action pb.SetupAction) bool {
-	return step.Path != "" && step.CreateSkillRoot == "" && action != pb.SetupAction_SETUP_ACTION_KEEP_EDIT && action != pb.SetupAction_SETUP_ACTION_MANUAL_STEP
-}
-
 func commitMetadata(ctx context.Context, a Account, j *pb.SetupJournal, step *pb.SetupJournalStep, item *pb.SetupResultItem) error {
 	state, err := readAccountState(a)
 	if err != nil {
 		return err
 	}
 	if step.ConfirmPolicy != nil && sameBinding(step.ConfirmPolicy, j.PolicyBinding) {
-		if step.Path == "" {
+		if step.GetOperation() == pb.SetupStepOperation_SETUP_STEP_OPERATION_SAVE_WORKER_SKILL_AUTHORIZATION {
 			policy, err := observeRegular(ctx, filepath.Join(j.PolicyDirectory, skills.WorkerStateFileName), false)
 			if err != nil || policy.missing != "" || policy.revision() != step.BeforeIdentity {
 				return errors.Join(ErrReviewChanged, err)
@@ -544,7 +489,7 @@ func commitMetadata(ctx context.Context, a Account, j *pb.SetupJournal, step *pb
 	if step.StandaloneSelection != nil {
 		state.StandaloneSkills = proto.CloneOf(step.StandaloneSelection)
 	}
-	if item.Action == pb.SetupAction_SETUP_ACTION_SUGGESTIONS {
+	if step.GetOperation() == pb.SetupStepOperation_SETUP_STEP_OPERATION_SAVE_SUGGESTIONS {
 		state.Suggestions = j.GetRequest().GetIntent().GetSetSuggestions()
 	}
 	for _, choice := range step.SavedChoices {

@@ -21,6 +21,7 @@ type fileResource struct {
 	shell        *shellProfile
 	profiles     []*shellProfile
 	profilePaths []*pb.SetupProfilePath
+	startupEntry startupEntryIdentity
 	managed      *pb.SetupManagedFile
 }
 
@@ -47,6 +48,7 @@ func (h *Host) inspectFiles(ctx context.Context, scan *inventory, state *pb.Setu
 		owned[record.GetResourceId()] = record
 	}
 	paths := map[string]*fileResource{}
+	unverifiedProfileDirectories := make(map[string]bool)
 	add := func(row *pb.SetupResource, p *shellProfile, isProfile bool) error {
 		if row.Path == "" {
 			return nil
@@ -124,7 +126,17 @@ func (h *Host) inspectFiles(ctx context.Context, scan *inventory, state *pb.Setu
 			if err == nil && p.confirmedProfile.GetLeafRevision() != "" && !profileBindingMatches(p.confirmedProfile, &o) {
 				err = ErrReviewChanged
 			}
-			group := startupEntryKey(row.Path, o)
+			entry.startupEntry = startupEntryKey(row.Path, o)
+			group := entry.startupEntry.key
+			if group == "" {
+				group = row.Path
+				if entry.startupEntry.unverifiedAliases {
+					unverifiedProfileDirectories[entry.startupEntry.directoryID] = true
+				}
+				if err == nil {
+					err = errStartupEntryUnverified
+				}
+			}
 			if shared := paths[group]; shared != nil {
 				delete(scan.files, row.Id)
 				shared.addProfilePath(p, o)
@@ -207,6 +219,14 @@ func (h *Host) inspectFiles(ctx context.Context, scan *inventory, state *pb.Setu
 		}
 	}
 	for _, r := range scan.files {
+		if len(r.profilePaths) == 0 {
+			continue
+		}
+		if unverifiedProfileDirectories[r.startupEntry.directoryID] {
+			r.row.State = pb.SetupState_SETUP_STATE_NEEDS_REVIEW
+			r.row.Reason = errStartupEntryUnverified.Error()
+		}
+		r.row.Revision = digestParts(r.row.Revision, r.startupEntry.key)
 		for _, alias := range r.profilePaths {
 			r.row.Revision = digestParts(r.row.Revision, alias.Path, alias.ParentIdentity, alias.ConfirmedLeafRevision)
 		}

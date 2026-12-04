@@ -53,6 +53,7 @@ func TestMarkerOnlyStartupReviewKeepsTheHeldSkillScope(t *testing.T) {
 	}{
 		{name: "captured marker with current payloads", boundary: "capture"},
 		{name: "published marker", boundary: "publication"},
+		{name: "kept marker with a replaced payload", boundary: "publication", replacePayload: true},
 		{name: "captured marker after payload writes", boundary: "capture", updatedPayload: true},
 		{name: "foreign replacement after admission", boundary: "capture", updatedPayload: true, replacePayload: true},
 		{name: "foreign replacement before publication", boundary: "capture", replacePayload: true, atPublication: true},
@@ -116,6 +117,7 @@ func TestMarkerOnlyStartupReviewKeepsTheHeldSkillScope(t *testing.T) {
 				require.Len(t, prior.Steps, 1)
 			}
 			require.Equal(t, path, prior.Steps[len(prior.Steps)-1].Path)
+			require.Equal(t, pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_SKILL_MARKER, prior.Steps[len(prior.Steps)-1].GetOperation())
 			view, err := h.Result(t.Context(), &pb.GetSetupResultRequest{DestinationId: account.destinationID(), OperationId: prior.Receipt.OperationId})
 			require.NoError(t, err)
 			i := slices.IndexFunc(view.Receipt.Items, func(item *pb.SetupResultItem) bool { return slices.Contains(item.Paths, path) })
@@ -149,6 +151,16 @@ func TestMarkerOnlyStartupReviewKeepsTheHeldSkillScope(t *testing.T) {
 			request, preview := reviewedRequest(t, h, reviewRequest)
 			require.Len(t, preview.Changes, 1)
 			require.Equal(t, []string{path}, preview.Changes[0].Paths)
+			var keptMarker os.FileInfo
+			var keptMarkerBytes []byte
+			if tc.boundary == "publication" {
+				require.Equal(t, pb.SetupAction_SETUP_ACTION_KEEP_EDIT, preview.Changes[0].Action)
+				require.False(t, preview.Changes[0].BacksUpOriginal)
+				keptMarker, err = testutil.StatByHandle(path)
+				require.NoError(t, err)
+				keptMarkerBytes, err = os.ReadFile(path)
+				require.NoError(t, err)
+			}
 			for _, name := range skills.Names() {
 				if name != recoverySkill {
 					assert.NoDirExists(t, filepath.Join(root, name))
@@ -225,6 +237,19 @@ func TestMarkerOnlyStartupReviewKeepsTheHeldSkillScope(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, result.Receipt.Items, 1)
 			assert.Equal(t, pb.SetupRunState_SETUP_RUN_STATE_COMPLETE, result.Receipt.State)
+			if keptMarker != nil {
+				store, err := h.journalStore(t.Context(), account.destinationID())
+				require.NoError(t, err)
+				successor, err := store.load(request.OperationId)
+				require.NoError(t, err)
+				require.Len(t, successor.Steps, 1)
+				assert.Equal(t, pb.SetupStepOperation_SETUP_STEP_OPERATION_VERIFY_REVIEWED_SKILL_MARKER, successor.Steps[0].GetOperation())
+				current, err := testutil.StatByHandle(path)
+				require.NoError(t, err)
+				assert.True(t, os.SameFile(keptMarker, current))
+				assertFileBytes(t, path, string(keptMarkerBytes))
+				assert.Empty(t, result.Receipt.Items[0].BackupPath)
+			}
 			if observeActive {
 				require.True(t, inspectedActive)
 				assert.Equal(t, pb.SetupRecovery_SETUP_RECOVERY_UNSPECIFIED, result.Receipt.Items[0].NextAction)
@@ -233,7 +258,7 @@ func TestMarkerOnlyStartupReviewKeepsTheHeldSkillScope(t *testing.T) {
 			if tc.replacePayload || tc.restoreRetired || tc.relaxRoot {
 				require.NotNil(t, foreign, "the fixture must change after durable admission")
 				assert.Equal(t, pb.SetupRecovery_SETUP_RECOVERY_REVIEW_AGAIN, result.Receipt.Items[0].NextAction)
-				if runtime.GOOS == "windows" {
+				if runtime.GOOS == "windows" || keptMarker != nil {
 					assert.FileExists(t, path)
 				} else {
 					assert.NoFileExists(t, path)
@@ -289,7 +314,11 @@ func TestMarkerOnlyStartupReviewKeepsTheHeldSkillScope(t *testing.T) {
 				completed, err := h.Apply(t.Context(), next)
 				require.NoError(t, err)
 				require.Len(t, completed.Receipt.Items, 1)
-				assert.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_APPLIED, completed.Receipt.Items[0].Outcome)
+				expected := pb.SetupOutcome_SETUP_OUTCOME_APPLIED
+				if keptMarker != nil {
+					expected = pb.SetupOutcome_SETUP_OUTCOME_KEPT
+				}
+				assert.Equal(t, expected, completed.Receipt.Items[0].Outcome)
 				if tc.replacePayload {
 					current, err := os.Stat(payloadPath)
 					require.NoError(t, err)

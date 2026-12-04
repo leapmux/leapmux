@@ -263,7 +263,7 @@ func (h *Host) finalizeVerificationEvidence(ctx context.Context, s journalStore,
 		if step == nil {
 			continue
 		}
-		if writesSetupFile(step, item.Action) {
+		if writesSetupFile(step) {
 			projectFile(projected, step)
 		}
 		hasVerification = hasVerification || item.NextAction == pb.SetupRecovery_SETUP_RECOVERY_VERIFY &&

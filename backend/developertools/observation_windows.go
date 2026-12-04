@@ -28,8 +28,11 @@ func canWriteProfileEntry(parent *os.File, leaf string) bool {
 		info.FileAttributes&windows.FILE_ATTRIBUTE_READONLY == 0
 }
 
-func entryNamesCaseSensitive(dir *os.File) bool {
+func startupEntryNameRule(dir *os.File) entryNameRule {
 	var flags uint32
 	err := windows.GetFileInformationByHandleEx(windows.Handle(dir.Fd()), windows.FileCaseSensitiveInfo, (*byte)(unsafe.Pointer(&flags)), uint32(unsafe.Sizeof(flags)))
-	return err == nil && flags&1 != 0
+	if err == nil && flags&1 != 0 {
+		return entryNamesExact
+	}
+	return entryNamesFolded
 }

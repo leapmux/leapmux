@@ -42,7 +42,7 @@ func TestStaleManualLinkRequiresAFreshCommandReview(t *testing.T) {
 	parent := store.newJournal(op, 1)
 	parent.Input = &pb.SetupJournal_Request{Request: &pb.ApplySetupRequest{OperationId: op, Intent: intent}}
 	parent.Receipt.State = pb.SetupRunState_SETUP_RUN_STATE_COMPLETE
-	step := &pb.SetupJournalStep{ChangeId: "operator-link", Path: path, ParentIdentity: observation.ancestor, StableSource: source, SourceRevision: src.commandSourceRevision()}
+	step := &pb.SetupJournalStep{Operation: pb.SetupStepOperation_SETUP_STEP_OPERATION_RECORD_MANUAL_STEP, ChangeId: "operator-link", Path: path, ParentIdentity: observation.ancestor, StableSource: source, SourceRevision: src.commandSourceRevision()}
 	resourceID := digestParts("command", pb.SetupDirectory_SETUP_DIRECTORY_USER.String(), "leapmux")
 	item := &pb.SetupResultItem{
 		ChangeId: step.ChangeId, ResourceId: resourceID, Key: directoryKey(pb.SetupDirectory_SETUP_DIRECTORY_USER),

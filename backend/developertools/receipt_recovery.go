@@ -3,7 +3,6 @@ package developertools
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"slices"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -14,14 +13,19 @@ func journalUnitIdentity(j *pb.SetupJournal, unitID string) unitIdentity {
 	return unitIdentity{j.AuthorityId, j.PrincipalId, j.Receipt.OperationId, unitID}
 }
 
-type receiptSnapshot struct {
-	owned []*pb.SetupJournal
-	index *reservations
+func (s journalStore) ownedJournals(all []*pb.SetupJournal) []*pb.SetupJournal {
+	var owned []*pb.SetupJournal
+	for _, journal := range all {
+		if s.principal.ownsJournal(s.account, journal, journal.Receipt.OperationId) {
+			owned = append(owned, journal)
+		}
+	}
+	return owned
 }
 
-func (s journalStore) withReceiptSnapshot(ctx context.Context, use func(receiptSnapshot) error) error {
+func (s journalStore) withReceiptSnapshot(ctx context.Context, load func(context.Context, Account) ([]*pb.SetupJournal, error), use func([]*pb.SetupJournal, *reservations) error) error {
 	return tryExistingAccountLock(ctx, s.account, func() error {
-		all, err := allAccountJournals(ctx, s.account)
+		all, err := load(ctx, s.account)
 		if err != nil {
 			return err
 		}
@@ -29,24 +33,22 @@ func (s journalStore) withReceiptSnapshot(ctx context.Context, use func(receiptS
 		if err != nil {
 			return err
 		}
-		var owned []*pb.SetupJournal
-		for _, j := range all {
-			if s.principal.ownsJournal(s.account, j, j.Receipt.OperationId) {
-				owned = append(owned, j)
-			}
-		}
-		return use(receiptSnapshot{owned: owned, index: index})
+		return use(all, index)
 	})
 }
 
 func (s journalStore) linkedReceipt(ctx context.Context, j *pb.SetupJournal) (*pb.SetupReceipt, error) {
 	var receipt *pb.SetupReceipt
-	err := s.withReceiptSnapshot(ctx, func(snapshot receiptSnapshot) error {
+	err := s.withReceiptSnapshot(ctx, allAccountJournals, func(journals []*pb.SetupJournal, reservations *reservations) error {
 		current, err := s.load(j.Receipt.OperationId)
 		if err != nil {
 			return err
 		}
-		receipt, err = s.projectReceipt(ctx, current, snapshot.owned, snapshot.index)
+		var links linkedOutcomes
+		if current.GetRequest() != nil {
+			links = indexLinkedOutcomes(s.ownedJournals(journals))
+		}
+		receipt, err = s.projectReceipt(ctx, current, links, reservations)
 		return err
 	})
 	if errors.Is(err, errAccountLockBusy) {
@@ -65,7 +67,7 @@ func (s journalStore) linkedReceipt(ctx context.Context, j *pb.SetupJournal) (*p
 	return receipt, err
 }
 
-func (s journalStore) projectReceipt(ctx context.Context, j *pb.SetupJournal, owned []*pb.SetupJournal, index *reservations) (*pb.SetupReceipt, error) {
+func (s journalStore) projectReceipt(ctx context.Context, j *pb.SetupJournal, links linkedOutcomes, index *reservations) (*pb.SetupReceipt, error) {
 	r, err := s.publicReceipt(j)
 	if err != nil {
 		return nil, err
@@ -85,12 +87,12 @@ func (s journalStore) projectReceipt(ctx context.Context, j *pb.SetupJournal, ow
 		if reviewInvalidated && held[item.UnitId] && item.Outcome == pb.SetupOutcome_SETUP_OUTCOME_NOT_STARTED {
 			item.NextAction = pb.SetupRecovery_SETUP_RECOVERY_REVIEW_AGAIN
 		}
-		if step := steps[item.ChangeId]; step != nil && held[step.UnitId] && step.Path != "" && step.Progress != pb.SetupFileProgress_SETUP_FILE_PROGRESS_RECORDED && writesSetupFile(step, item.Action) {
+		if step := steps[item.ChangeId]; step != nil && held[step.UnitId] && step.Path != "" && step.Progress != pb.SetupFileProgress_SETUP_FILE_PROGRESS_RECORDED && writesSetupFile(step) {
 			evidence, err := s.fileEvidence(ctx, j, step)
 			var prerequisiteErr error
 			if err == nil && evidence.published && r.State == pb.SetupRunState_SETUP_RUN_STATE_INTERRUPTED &&
 				item.Outcome == pb.SetupOutcome_SETUP_OUTCOME_NOT_STARTED {
-				prerequisiteErr = s.checkPublishedPrerequisites(ctx, j, step, item, steps)
+				prerequisiteErr = s.checkPublishedPrerequisites(ctx, j, step, steps)
 			}
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -143,37 +145,12 @@ func (s journalStore) projectReceipt(ctx context.Context, j *pb.SetupJournal, ow
 		}
 	}
 	if j.GetRequest() != nil {
-		projectLinkedOutcomes(r, owned)
+		links.project(r)
 	}
 	if err := s.projectMarkerRecovery(ctx, j, r, steps); err != nil {
 		return nil, err
 	}
 	return r, nil
-}
-
-// A published file alone cannot prove that its dependencies still support
-// completing an interrupted step. Recorded receipt items remain historical.
-func (s journalStore) checkPublishedPrerequisites(ctx context.Context, j *pb.SetupJournal, step *pb.SetupJournalStep, item *pb.SetupResultItem, steps map[string]*pb.SetupJournalStep) error {
-	switch {
-	case step.SkillMarkerFilesRevision != "":
-		i := slices.IndexFunc(j.Units, func(unit *pb.SetupJournalUnit) bool { return unit.UnitId == step.UnitId })
-		if i < 0 || j.Units[i].GetAcceptedPredecessor() == nil {
-			return ErrReviewChanged
-		}
-		check, err := s.reviewedMarkerPrerequisite(ctx, j.Units[i].AcceptedPredecessor, step)
-		if err != nil {
-			return err
-		}
-		return check()
-	case item.GetKey().GetSkillName() != "" && filepath.Base(step.Path) == skills.MarkerFileName:
-		items := make(map[string]*pb.SetupResultItem, len(j.Receipt.Items))
-		for _, recorded := range j.Receipt.Items {
-			items[recorded.ChangeId] = recorded
-		}
-		return checkSkillMarkerPayloads(ctx, step, j, items)
-	default:
-		return validateCompletionPrerequisites(ctx, step, j, steps)
-	}
 }
 
 // A crash can publish a skill payload before the ownership marker changes.

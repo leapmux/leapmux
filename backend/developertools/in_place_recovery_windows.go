@@ -132,13 +132,13 @@ func (h *Host) recoverWindowsJournal(ctx context.Context, store journalStore, op
 			continue
 		}
 		restore := step.WindowsInPlace.RestoreBaseline != nil || !operationValid || unit.OrphanEvidence != nil || step.FileReadRequired && !store.principal.CanReadFiles ||
-			item.Action == pb.SetupAction_SETUP_ACTION_SAVE_SKILL_SELECTION ||
+			!writesSetupFile(step) || step.GetOperation() == pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_WORKER_SKILL_POLICY ||
 			startup && !h.startupSkillUnitRootEligible(store.account, startupPolicy, unit.UnitId)
 		w.checkPrerequisite = func() error {
 			if startup && !h.startupSkillUnitRootEligible(store.account, startupPolicy, unit.UnitId) {
 				return ErrReviewChanged
 			}
-			return store.checkPublishedPrerequisites(ctx, journal, step, item, steps)
+			return store.checkPublishedPrerequisites(ctx, journal, step, steps)
 		}
 		if !restore && w.checkWriteEvidence(ctx, step) != nil {
 			restore = true
@@ -175,7 +175,7 @@ func (w fileWriter) recoverInPlaceStep(ctx context.Context, step *pb.SetupJourna
 		return nil
 	}
 	if err == nil && step.WindowsInPlace.Resolution == pb.SetupWindowsRecoveryResolution_SETUP_WINDOWS_RECOVERY_RESOLUTION_UNSPECIFIED {
-		if step.SkillMarkerFilesRevision == "" && (step.ManagedAfter != nil || step.RemoveManagedRecord || len(step.ProfilePaths) != 0) {
+		if !isReviewedMarkerStep(step) && (step.ManagedAfter != nil || step.RemoveManagedRecord || len(step.ProfilePaths) != 0) {
 			if err := commitMetadata(ctx, w.store.account, w.journal, step, item); err != nil {
 				return err
 			}

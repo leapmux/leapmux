@@ -492,7 +492,7 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 					c.review.UnitId = root.commandUnit()
 				}
 				c.review.Paths = []string{root.path}
-				c.prepare(r, nil, nil, "", "")
+				c.prepare(pb.SetupStepOperation_SETUP_STEP_OPERATION_CREATE_DIRECTORY, r, nil, nil, "", "")
 				c.step.CreateSkillRoot = root.path
 				out.add(c)
 			}
@@ -707,7 +707,7 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 			}
 			if retiring {
 				c.review.Summary = "Remove the reviewed skill file."
-				c.prepare(f, nil, nil, "", "")
+				c.prepare(pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_FILE, f, nil, nil, "", "")
 				c.step.RemoveFile = true
 				delete(desired, f.row.Name)
 				delete(identities, f.row.Name)
@@ -718,7 +718,7 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 					retainedPayloads = append(retainedPayloads, &pb.SetupSkillFileEvidence{Path: f.row.Path, Revision: f.file.revision()})
 					continue
 				}
-				c.prepare(f, []byte(bundled.Content), nil, "", "")
+				c.prepare(pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_FILE, f, []byte(bundled.Content), nil, "", "")
 				desired[f.row.Name] = bundled.ContentHash
 				delete(identities, f.row.Name)
 			}
@@ -731,7 +731,7 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 			c := fileChange(f, pb.SetupAction_SETUP_ACTION_INSTALL_SKILL, "Update the ownership marker for "+copy.skill.Name+".")
 			c.review.UnitId = copyUnit
 			if len(desired) == 0 {
-				c.prepare(f, nil, nil, "", "")
+				c.prepare(pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_SKILL_MARKER, f, nil, nil, "", "")
 				c.step.RemoveFile = true
 			} else {
 				marker := skills.NewMarker(copy.skill, desired)
@@ -740,7 +740,7 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 				if err != nil {
 					return err
 				}
-				c.prepare(f, data, nil, "", "")
+				c.prepare(pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_SKILL_MARKER, f, data, nil, "", "")
 			}
 			c.step.PhysicalKeys = physical
 			c.step.SkillMarkerPayloads = retainedPayloads
@@ -866,12 +866,13 @@ func (h *Host) skillPolicyChange(scan *inventory, next skills.WorkerState, unit 
 		c := fileChange(f, pb.SetupAction_SETUP_ACTION_SAVE_SKILL_SELECTION, "Save the selected skills and startup setting on this Worker.")
 		c.review.UnitId = unit
 		c.review.Key = updatesKey()
-		c.prepare(f, data, nil, "", "")
+		c.prepare(pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_WORKER_SKILL_POLICY, f, data, nil, "", "")
 		if confirm {
 			c.step.ConfirmPolicy = proto.CloneOf(next.PolicyBinding)
 		}
 		if string(data) == string(f.file.content) {
 			// Only the saved authorization changed. Preserve the policy file.
+			c.step.Operation = pb.SetupStepOperation_SETUP_STEP_OPERATION_SAVE_WORKER_SKILL_AUTHORIZATION
 			c.step.Path = ""
 			c.step.ReviewedPayload = nil
 		}
@@ -890,7 +891,7 @@ func (h *Host) skillPolicyChange(scan *inventory, next skills.WorkerState, unit 
 	for _, t := range next.Targets {
 		standalone.SelectedTargets = append(standalone.SelectedTargets, string(t))
 	}
-	c.step = &pb.SetupJournalStep{UnitId: unit, ChangeId: id, StandaloneSelection: standalone, PhysicalKeys: []string{id}}
+	c.step = &pb.SetupJournalStep{Operation: pb.SetupStepOperation_SETUP_STEP_OPERATION_SAVE_SKILL_SELECTION, UnitId: unit, ChangeId: id, StandaloneSelection: standalone, PhysicalKeys: []string{id}}
 	return c, nil
 }
 
@@ -1121,7 +1122,7 @@ func enrollmentPaths(policy skills.WorkerState) map[string]bool {
 
 // Check every payload that the unit writes or retires. A keep decision leaves
 // the existing marker baseline in place and does not claim the current bytes.
-func checkSkillMarkerPayloads(ctx context.Context, marker *pb.SetupJournalStep, journal *pb.SetupJournal, items map[string]*pb.SetupResultItem) error {
+func checkSkillMarkerPayloads(ctx context.Context, marker *pb.SetupJournalStep, journal *pb.SetupJournal) error {
 	dir := filepath.Dir(marker.Path)
 	pin, eligible, err := inspectSkillRootPin(filepath.Dir(dir))
 	if err != nil || !eligible || pin.DirectoryID == "" {
@@ -1134,7 +1135,7 @@ func checkSkillMarkerPayloads(ctx context.Context, marker *pb.SetupJournalStep, 
 		}
 	}
 	for _, payload := range journal.Steps {
-		if payload == marker || payload.UnitId != marker.UnitId || !writesSetupFile(payload, items[payload.ChangeId].GetAction()) {
+		if payload == marker || payload.UnitId != marker.UnitId || !writesSetupFile(payload) {
 			continue
 		}
 		rel, err := filepath.Rel(dir, payload.Path)

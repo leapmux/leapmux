@@ -5,30 +5,116 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/setupfs"
+	"google.golang.org/protobuf/proto"
 )
 
-func startupEntryKey(path string, file observedFile) string {
+type startupEntryIdentity struct {
+	key, directoryID  string
+	unverifiedAliases bool
+}
+
+type entryNameRule uint8
+
+const (
+	entryNamesUnverified entryNameRule = iota
+	entryNamesExact
+	entryNamesFolded
+	entryNamesLinuxUnicodeFolded
+	entryNamesASCIIFolded
+	entryNamesASCIIUnverified
+)
+
+var errStartupEntryUnverified = errors.New("setup could not verify whether the startup filenames share an entry in this directory")
+
+func startupEntryKey(path string, file observedFile) startupEntryIdentity {
 	parent, err := inspectParent(path)
 	if err != nil {
-		return filepath.Clean(path)
+		return startupEntryIdentity{}
 	}
 	defer parent.close()
-	if file.ancestor != parent.ancestry || len(parent.remaining) != 1 {
-		return filepath.Clean(path)
+	rule := startupEntryNameRule(parent.dir)
+	entry := startupEntryIdentity{directoryID: parent.objectID}
+	if file.ancestor == "" || file.ancestor == parent.ancestry {
+		entry.key = startupEntryKeyWithRule(parent, rule)
 	}
-	return startupParentEntryKey(parent)
+	// With an unreadable XFS comparison mode, ASCII letters need review.
+	// Other characters compare exactly in either XFS mode.
+	entry.unverifiedAliases = entry.key == "" && rule != entryNamesASCIIUnverified
+	return entry
 }
 
 func startupParentEntryKey(parent *inspectedParent) string {
-	leaf := parent.remaining[0]
-	if !entryNamesCaseSensitive(parent.dir) {
-		leaf = strings.ToLower(leaf)
+	return startupEntryKeyWithRule(parent, startupEntryNameRule(parent.dir))
+}
+
+func startupEntryKeyWithRule(parent *inspectedParent, rule entryNameRule) string {
+	parts := make([]string, 0, 2+len(parent.remaining))
+	parts = append(parts, "startup-entry", parent.objectID)
+	for _, name := range parent.remaining {
+		normalized, ok := rule.normalize(name)
+		if !ok {
+			return ""
+		}
+		parts = append(parts, normalized)
 	}
-	return digestParts("startup-entry", parent.objectID, leaf)
+	return digestParts(parts...)
+}
+
+func (rule entryNameRule) normalize(name string) (string, bool) {
+	switch rule {
+	case entryNamesExact:
+		return name, true
+	case entryNamesFolded:
+		return strings.ToLower(name), true
+	case entryNamesLinuxUnicodeFolded:
+		// The filesystem chooses the Unicode encoding and version. ASCII
+		// folds the same way in each supported encoding.
+		for i := 0; i < len(name); i++ {
+			if name[i] > 127 {
+				return "", false
+			}
+		}
+		return strings.ToLower(name), true
+	case entryNamesASCIIFolded:
+		normalized := []byte(name)
+		for i, character := range normalized {
+			if character >= 'A' && character <= 'Z' {
+				normalized[i] += 'a' - 'A'
+			}
+		}
+		return string(normalized), true
+	case entryNamesASCIIUnverified:
+		return name, !strings.ContainsAny(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+	default:
+		return "", false
+	}
+}
+
+// A confirmed profile already has an existing reviewed parent. An
+// unconfirmed profile can use the exact directories this operation created.
+func startupPathsThroughCreatedParent(paths []*pb.SetupProfilePath, before, after string) ([]*pb.SetupProfilePath, bool) {
+	if before == "" || before == after {
+		return paths, false
+	}
+	current := paths
+	changed := false
+	for i, path := range paths {
+		if path.GetParentIdentity() != before || path.GetConfirmedLeafRevision() != "" {
+			continue
+		}
+		if !changed {
+			current = slices.Clone(paths)
+			changed = true
+		}
+		current[i] = proto.CloneOf(path)
+		current[i].ParentIdentity = after
+	}
+	return current, changed
 }
 
 func profileWritable(path string, file observedFile) bool {

@@ -30,7 +30,8 @@ type markerEvidence struct {
 func markerStep(prior *pb.SetupJournal, unitID string) (*pb.SetupJournalStep, error) {
 	var marker *pb.SetupJournalStep
 	for _, step := range prior.Steps {
-		if step.UnitId == unitID && filepath.Base(step.Path) == skills.MarkerFileName {
+		if step.UnitId == unitID && filepath.Base(step.Path) == skills.MarkerFileName &&
+			(step.GetOperation() == pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_SKILL_MARKER || isReviewedMarkerStep(step)) {
 			if marker != nil {
 				return nil, ErrReviewChanged
 			}
@@ -73,10 +74,13 @@ func (s journalStore) markerReviewLineage(ctx context.Context, prior *pb.SetupJo
 		}
 		lineage = append(lineage, markerEvidence{journal: prior, step: marker})
 		if prior.GetStartupRefresh() != nil {
+			if marker.GetOperation() != pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_SKILL_MARKER {
+				return nil, ErrReviewChanged
+			}
 			return lineage, nil
 		}
 		link := prior.Units[i].GetAcceptedPredecessor()
-		if prior.GetRequest() == nil || marker.SkillMarkerFilesRevision == "" || link == nil {
+		if prior.GetRequest() == nil || !isReviewedMarkerStep(marker) || link == nil {
 			return nil, ErrReviewChanged
 		}
 		// Admission checked the predecessor revision before it transferred
@@ -121,6 +125,7 @@ func (s journalStore) planStartupMarkerReview(ctx context.Context, scan *invento
 		}
 	}
 	action := pb.SetupAction_SETUP_ACTION_INSTALL_SKILL
+	operation := pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_REVIEWED_SKILL_MARKER
 	summary := "Restore the verified ownership marker for " + copy.skill.Name + "."
 	onDisk := copy.markerFile.file
 	if marker.RemoveFile {
@@ -128,11 +133,12 @@ func (s journalStore) planStartupMarkerReview(ctx context.Context, scan *invento
 	}
 	if marker.RemoveFile && onDisk.missing != "" || !marker.RemoveFile && onDisk.digest == blockDigest(string(payload)) {
 		action = pb.SetupAction_SETUP_ACTION_KEEP_EDIT
+		operation = pb.SetupStepOperation_SETUP_STEP_OPERATION_VERIFY_REVIEWED_SKILL_MARKER
 		summary = "Keep the verified ownership marker state for " + copy.skill.Name + "."
 	}
 	change := fileChange(copy.markerFile, action, summary)
 	change.review.UnitId = predecessor.UnitId
-	change.prepare(copy.markerFile, payload, nil, "", "")
+	change.prepare(operation, copy.markerFile, payload, nil, "", "")
 	change.step.RemoveFile = marker.RemoveFile
 	change.step.PhysicalKeys = slices.Clone(marker.PhysicalKeys)
 	change.step.SkillMarkerFilesRevision = proof.revision
@@ -349,19 +355,4 @@ func (s journalStore) reviewedMarkerPrerequisite(ctx context.Context, predecesso
 		}
 		return nil
 	}, nil
-}
-
-func (s journalStore) writeReviewedSkillMarker(ctx context.Context, writer fileWriter, journal *pb.SetupJournal, unit *pb.SetupJournalUnit, step *pb.SetupJournalStep, action pb.SetupAction) error {
-	check, err := s.reviewedMarkerPrerequisite(ctx, unit.GetAcceptedPredecessor(), step)
-	if err != nil {
-		return err
-	}
-	if action == pb.SetupAction_SETUP_ACTION_KEEP_EDIT {
-		if err := check(); err != nil {
-			return err
-		}
-		return s.checkPendingFile(ctx, journal, step)
-	}
-	writer.checkPrerequisite = check
-	return writer.write(ctx, step)
 }

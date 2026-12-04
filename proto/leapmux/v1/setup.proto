@@ -468,6 +468,23 @@ message SetupOrphanEvidence {
   SetupPolicyBinding replacement = 3;
 }
 
+enum SetupStepOperation {
+  SETUP_STEP_OPERATION_UNSPECIFIED = 0;
+  SETUP_STEP_OPERATION_PUBLISH_FILE = 1;
+  SETUP_STEP_OPERATION_CREATE_DIRECTORY = 2;
+  SETUP_STEP_OPERATION_SAVE_PROFILE_CHOICES = 3;
+  SETUP_STEP_OPERATION_SAVE_SUGGESTIONS = 4;
+  SETUP_STEP_OPERATION_VERIFY_KEPT_FILE = 5;
+  SETUP_STEP_OPERATION_PUBLISH_WORKER_SKILL_POLICY = 6;
+  SETUP_STEP_OPERATION_SAVE_SKILL_SELECTION = 7;
+  SETUP_STEP_OPERATION_PUBLISH_SKILL_MARKER = 8;
+  SETUP_STEP_OPERATION_PUBLISH_REVIEWED_SKILL_MARKER = 9;
+  SETUP_STEP_OPERATION_VERIFY_REVIEWED_SKILL_MARKER = 10;
+  SETUP_STEP_OPERATION_RECORD_MANUAL_STEP = 11;
+  SETUP_STEP_OPERATION_VERIFY_MANUAL_LINK = 12;
+  SETUP_STEP_OPERATION_SAVE_WORKER_SKILL_AUTHORIZATION = 13;
+}
+
 message SetupJournalStep {
   string change_id = 1;
   string path = 2;
@@ -514,6 +531,7 @@ message SetupJournalStep {
   // The accepted predecessor that holds the captured original and stage.
   string recovery_operation_id = 38;
   SetupManualLinkReinspection manual_link_reinspection = 39;
+  SetupStepOperation operation = 40;
 }
 
 // Original and desired private files define the exact bytes at each offset.

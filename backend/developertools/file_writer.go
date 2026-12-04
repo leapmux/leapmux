@@ -56,7 +56,10 @@ func parentForStep(step *pb.SetupJournalStep, j *pb.SetupJournal, persist func()
 	if err != nil {
 		return nil, err
 	}
-	reviewed.profilePaths = step.ProfilePaths
+	reviewed.profilePaths, _ = startupPathsThroughCreatedParent(step.ProfilePaths, step.ParentIdentity, ancestry)
+	if len(step.MissingParentComponents) == 0 {
+		reviewed.profilePhysicalKeys = step.PhysicalKeys
+	}
 	if len(reviewed.profilePaths) != 0 {
 		if err := reviewed.check(); err != nil {
 			reviewed.parent.close()
