@@ -58,7 +58,29 @@ func TestWindowsFileWriterPreservesNativeACL(t *testing.T) {
 			var staged backupMetadata
 			writer := fileWriter{
 				store: store, journal: journal, persist: func() error { return store.save(journal, false) },
-				afterPrepared: func(string) { staged = windowsFixtureMetadata(t, step.StagedPath) },
+				afterPrepared: func(string) {
+					staged = windowsFixtureMetadata(t, step.StagedPath)
+					placeholder, statErr := observeRegular(t.Context(), step.CapturePath, false)
+					require.NoError(t, statErr)
+					assert.Equal(t, step.CapturePlaceholderIdentity, placeholder.identity.object)
+					assert.True(t, matchesCapturePlaceholder(placeholder, step), "private capture slot changed before capture")
+					live, statErr := observeRegular(t.Context(), step.Path, false)
+					require.NoError(t, statErr)
+					assert.Equal(t, before.revision(), live.revision(), "original changed before capture")
+				},
+				afterCapture: func(string) {
+					captured, statErr := observeRegular(t.Context(), step.CapturePath, false)
+					require.NoError(t, statErr)
+					assert.Equal(t, before.identity, captured.identity, "captured NTFS file identity and link count")
+					assert.Equal(t, before.digest, captured.digest, "captured content")
+					assert.Equal(t, expected, windowsFixtureMetadata(t, step.CapturePath), "captured Windows file metadata")
+					recoveryDir, openErr := privateParent(step.CapturePath, false)
+					require.NoError(t, openErr)
+					defer recoveryDir.parent.close()
+					backup, verifyErr := verifiedBackup(t.Context(), recoveryDir, step)
+					assert.NoError(t, verifyErr, "backup verification after capture")
+					assert.Equal(t, step.BackupPath, backup)
+				},
 			}
 			err = writer.write(t.Context(), step)
 			if err != nil && step.StagedPath != "" {

@@ -46,6 +46,9 @@ func NativeEntryWithSecurity(parent *os.File, name string, access, options, disp
 	var handle windows.Handle
 	var status windows.IO_STATUS_BLOCK
 	path := filepath.Join(parent.Name(), name)
+	// Every returned handle is inspected for reparse points below. A caller
+	// checking only write or delete access still needs to read the attributes.
+	access |= windows.FILE_READ_ATTRIBUTES
 	err = windows.NtCreateFile(&handle, access, &oa, &status, nil, 0, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, disposition, options, 0, 0)
 	if err != nil {
 		if nt, ok := err.(windows.NTStatus); ok {

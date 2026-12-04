@@ -557,7 +557,7 @@ func TestStartupRefreshReviewsWrongTypeMarkerAndContinuesOtherUnit(t *testing.T)
 	for _, path := range staleFiles {
 		rel, err := filepath.Rel(staleDir, path)
 		require.NoError(t, err)
-		assertFileBytes(t, path, "older clean "+rel+"\n")
+		assertFileBytes(t, path, "older clean "+filepath.ToSlash(rel)+"\n")
 	}
 	assert.DirExists(t, marker)
 	assert.Equal(t, skills.StateUpToDate, skills.InspectOne(filepath.Dir(independentDir), independent).State)
