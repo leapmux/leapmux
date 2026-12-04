@@ -16,6 +16,7 @@ import (
 )
 
 func registerDeveloperTools(d ownerOnlyRegistrar, svc *Service) {
+	d = d.withMetadataOnlyPayloadLogs()
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceInspectSetupProcedure, dispatchTracked, setupRPC(svc, (*developertools.Host).Inspect))
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServicePreviewSetupProcedure, dispatchTracked, setupRPC(svc, (*developertools.Host).Preview))
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceApplySetupProcedure, dispatchTracked, setupRPC(svc, (*developertools.Host).Apply))
@@ -47,7 +48,7 @@ func setupRPC[Req, Resp proto.Message](svc *Service, run func(*developertools.Ho
 			sendSetupError(sender, err)
 			return
 		}
-		sendMetadataOnlyResponse(sender, resp)
+		sendProtoResponse(sender, resp)
 	}
 }
 
@@ -75,18 +76,6 @@ func sendSetupError(sender channel.ResponseWriter, err error) {
 		code = codes.DeadlineExceeded
 	}
 	_ = sender.SendError(int32(code), err.Error())
-}
-
-func sensitiveSetupProcedure(proc string) bool {
-	switch proc {
-	case leapmuxv1connect.WorkerSystemServiceInspectSetupProcedure, leapmuxv1connect.WorkerSystemServicePreviewSetupProcedure,
-		leapmuxv1connect.WorkerSystemServiceApplySetupProcedure, leapmuxv1connect.WorkerSystemServiceGetSetupResultProcedure,
-		leapmuxv1connect.WorkerSystemServiceListSetupResultsProcedure, leapmuxv1connect.WorkerSystemServiceResumeSetupProcedure,
-		leapmuxv1connect.WorkerSystemServiceRetireSetupProcedure, leapmuxv1connect.WorkerSystemServiceVerifySetupProcedure,
-		leapmuxv1connect.WorkerSystemServiceDiffWorkerSkillsProcedure:
-		return true
-	}
-	return false
 }
 
 func (svc *Service) SetupAssociation() *developertools.SetupAssociation { return &svc.setupAssociation }

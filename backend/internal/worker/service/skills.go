@@ -18,6 +18,7 @@ import (
 )
 
 func registerSkillsHandlers(d ownerOnlyRegistrar, svc *Service) {
+	d = d.withMetadataOnlyPayloadLogs()
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceGetWorkerSkillsProcedure, dispatchTracked, svc.handleGetWorkerSkills)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceUpdateWorkerSkillsProcedure, dispatchTracked, svc.handleUpdateWorkerSkills)
 }
@@ -28,7 +29,7 @@ func (svc *Service) handleUpdateWorkerSkills(ctx context.Context, caller channel
 		_ = sender.SendError(int32(code), err.Error())
 		return
 	}
-	sendMetadataOnlyResponse(sender, resp)
+	sendProtoResponse(sender, resp)
 }
 
 // SyncConfiguredSkills requires a currently verified registration and a matching saved policy.
@@ -96,7 +97,7 @@ func (svc *Service) handleGetWorkerSkills(ctx context.Context, _ channel.Caller,
 		_ = sender.SendError(int32(workerSkillsErrorCode(err)), err.Error())
 		return
 	}
-	sendMetadataOnlyResponse(sender, resp)
+	sendProtoResponse(sender, resp)
 }
 
 func (svc *Service) handleDiffWorkerSkills(ctx context.Context, _ channel.Caller, req *leapmuxv1.DiffWorkerSkillsRequest, sender channel.ResponseWriter) {
@@ -124,7 +125,7 @@ func (svc *Service) handleDiffWorkerSkills(ctx context.Context, _ channel.Caller
 		_ = sender.SendError(int32(workerSkillsErrorCode(err)), err.Error())
 		return
 	}
-	sendMetadataOnlyResponse(sender, reply)
+	sendProtoResponse(sender, reply)
 }
 
 var errWorkerSkillDiffLimit = errors.New("compare fewer skill files at once")

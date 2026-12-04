@@ -1671,7 +1671,22 @@ func (svc *Service) saveTerminalExit(tid string, snapshot terminalExitSnapshot) 
 // through accessRefusal (registrar.go), which refuses every caller but the
 // owner.
 type ownerOnlyRegistrar struct {
-	r registrar
+	r                       registrar
+	metadataOnlyPayloadLogs bool
+}
+
+// withMetadataOnlyPayloadLogs keeps structured payload contents out of the
+// logs for methods registered through the returned registrar.
+func (o ownerOnlyRegistrar) withMetadataOnlyPayloadLogs() ownerOnlyRegistrar {
+	o.metadataOnlyPayloadLogs = true
+	return o
+}
+
+// metadataOnlyPayloadWriter carries the registration's logging policy through
+// request decoding and response serialization. It forwards transport calls,
+// including detailed diagnostic errors, to the original writer.
+type metadataOnlyPayloadWriter struct {
+	channel.ResponseWriter
 }
 
 // Register registers a plain owner-only handler.
@@ -1683,6 +1698,12 @@ func (o ownerOnlyRegistrar) Register(procedure string, handler channel.HandlerFu
 // a helper restricted to the owner can take the mode as a parameter instead of
 // existing twice. dispatchTracked makes Shutdown wait for the in-flight calls.
 func (o ownerOnlyRegistrar) RegisterMode(procedure string, mode dispatchMode, handler channel.HandlerFunc) {
+	if o.metadataOnlyPayloadLogs {
+		handle := handler
+		handler = func(ctx context.Context, caller channel.Caller, request *leapmuxv1.InnerRpcRequest, sender channel.ResponseWriter) {
+			handle(ctx, caller, request, metadataOnlyPayloadWriter{ResponseWriter: sender})
+		}
+	}
 	o.r.register(procedure, guardOwnerOnly, mode, handler)
 }
 
@@ -2025,11 +2046,9 @@ func lazyProtoJSON(msg proto.Message) protoJSONValue {
 
 // sendProtoResponse is a helper that serializes a proto response and sends it.
 func sendProtoResponse(sender channel.ResponseWriter, msg proto.Message) {
-	slog.Debug("response payload", "payload", lazyProtoJSON(msg))
-	sendMetadataOnlyResponse(sender, msg)
-}
-
-func sendMetadataOnlyResponse(sender channel.ResponseWriter, msg proto.Message) {
+	if _, metadataOnly := sender.(metadataOnlyPayloadWriter); !metadataOnly {
+		slog.Debug("response payload", "payload", lazyProtoJSON(msg))
+	}
 	data, err := proto.Marshal(msg)
 	if err != nil {
 		slog.Error("failed to marshal response", "error", err)
@@ -2063,12 +2082,12 @@ func sendInnerResponse(sender channel.ResponseWriter, response *leapmuxv1.InnerR
 }
 
 // unmarshalRequest is a helper that deserializes an InnerRpcRequest payload.
-func unmarshalRequest(req *leapmuxv1.InnerRpcRequest, msg proto.Message) error {
+func unmarshalRequest(req *leapmuxv1.InnerRpcRequest, msg proto.Message, sender channel.ResponseWriter) error {
 	if err := proto.Unmarshal(req.GetPayload(), msg); err != nil {
 		return err
 	}
-	if sensitiveSetupProcedure(req.GetMethod()) {
-		slog.Debug("setup request", "method", req.GetMethod(), "bytes", len(req.GetPayload()))
+	if _, metadataOnly := sender.(metadataOnlyPayloadWriter); metadataOnly {
+		slog.Debug("request payload metadata", "method", req.GetMethod(), "bytes", len(req.GetPayload()))
 		return nil
 	}
 	slog.Debug("request payload",
