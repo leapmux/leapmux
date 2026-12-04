@@ -1,7 +1,7 @@
 # Run only on the disposable Windows package runner.
 param(
     [Parameter(Mandatory)][string]$Cli,
-    [ValidateSet('Parent','Prepare','Apply')][string]$Phase = 'Parent',
+    [ValidateSet('Parent','Prepare','Apply','Uninstall')][string]$Phase = 'Parent',
     [string]$ExpectedSid
 )
 
@@ -30,7 +30,29 @@ if ($Phase -ne 'Parent') {
         if (Test-Path -LiteralPath $profilePath) { throw 'The disposable profile already exists.' }
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($profilePath)) | Out-Null
         [IO.File]::WriteAllText($profilePath, $original, $encoding)
-        [Console]::WriteLine($profilePath)
+        $json = & $Cli completion install powershell --this-computer --no-startup-file powershell --dry-run --json
+        if ($LASTEXITCODE -ne 0) { throw 'The standard user could not preview the completion script locations.' }
+        $changes = ($json | ConvertFrom-Json).data.destinations[0].review.changes
+        $paths = @($changes | Where-Object { $_.actionable -and $_.action -eq 'SETUP_ACTION_WRITE_COMPLETION' } | ForEach-Object { $_.paths } | Sort-Object -Unique)
+        if (!$paths.Count) { throw 'The package did not identify a new completion script.' }
+        foreach ($path in $paths) {
+            if (![IO.Path]::GetFullPath($path).StartsWith($homeDir+'\', [StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $path)) {
+                throw 'The completion fixture requires a new script under the standard user home.'
+            }
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)) | Out-Null
+        }
+        [Console]::WriteLine((@{ profile = $profilePath; scripts = $paths } | ConvertTo-Json -Compress))
+        return
+    }
+    if ($Phase -eq 'Uninstall') {
+        foreach ($run in 1..2) {
+            $null = & $Cli completion uninstall powershell --this-computer --yes --json
+            if ($LASTEXITCODE -ne 0) { throw "Standard-user uninstall $run exited with $LASTEXITCODE." }
+            $contents = [IO.File]::ReadAllBytes($profilePath)
+            if ([Convert]::ToBase64String($contents) -ne [Convert]::ToBase64String($encoding.GetBytes($original))) {
+                throw "Standard-user uninstall $run changed the original profile contents."
+            }
+        }
         return
     }
     $json = & $Cli completion install powershell --this-computer --startup-file powershell --yes --json
@@ -86,7 +108,8 @@ try {
     New-Item -ItemType Directory -Path $stage | Out-Null
     Copy-Item -LiteralPath $Cli -Destination (Join-Path $stage 'leapmux.exe')
     Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $stage 'check.ps1')
-    $profilePath = Invoke-StandardUser 'Prepare'
+    $prepared = (Invoke-StandardUser 'Prepare') | ConvertFrom-Json
+    $profilePath = $prepared.profile
     $profileRecord = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$($account.SID.Value)'"
     if (!$profileRecord -or ![IO.Path]::GetFullPath($profilePath).StartsWith($profileRecord.LocalPath+'\', [StringComparison]::OrdinalIgnoreCase)) { throw 'The standard-user profile falls outside its own home.' }
     $acl = Get-Acl -LiteralPath $profilePath -Audit
@@ -95,10 +118,30 @@ try {
     Set-Acl -LiteralPath $profilePath -AclObject $acl
     $before = (Get-Acl -LiteralPath $profilePath -Audit).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Audit)
     if ([string]::IsNullOrWhiteSpace($before) -or !$before.Contains($account.SID.Value)) { throw 'The fixture did not establish an explicit file audit rule.' }
+    $inherit = [Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit
+    $inheritableRule = [Security.AccessControl.FileSystemAuditRule]::new($account.SID, [Security.AccessControl.FileSystemRights]::WriteData, $inherit, [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AuditFlags]::Success)
+    foreach ($directory in @($prepared.scripts | ForEach-Object { [IO.Path]::GetDirectoryName($_) } | Sort-Object -Unique)) {
+        if (![IO.Path]::GetFullPath($directory).StartsWith($profileRecord.LocalPath+'\', [StringComparison]::OrdinalIgnoreCase)) { throw 'The completion directory falls outside the disposable home.' }
+        $parentAcl = Get-Acl -LiteralPath $directory -Audit
+        $parentAcl.AddAuditRule($inheritableRule)
+        Set-Acl -LiteralPath $directory -AclObject $parentAcl
+    }
     Invoke-StandardUser 'Apply' | Out-Null
+    foreach ($path in $prepared.scripts) {
+        $scriptAcl = Get-Acl -LiteralPath $path -Audit
+        $inherited = @($scriptAcl.GetAuditRules($false, $true, [Security.Principal.SecurityIdentifier]) | Where-Object {
+            $_.IsInherited -and $_.IdentityReference.Value -eq $account.SID.Value -and
+            ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::WriteData) -and
+            ($_.AuditFlags -band [Security.AccessControl.AuditFlags]::Success)
+        })
+        if (!$inherited.Count) { throw 'The new completion script did not inherit the destination directory audit rule.' }
+    }
     $after = (Get-Acl -LiteralPath $profilePath -Audit).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Audit)
     if ($before -cne $after) { throw 'Updating a standard-user profile changed its audit rules.' }
-    Write-Output 'The packaged CLI updated a standard-user PowerShell profile and preserved its explicit audit rules and original bytes.'
+    Invoke-StandardUser 'Uninstall' | Out-Null
+    $removed = (Get-Acl -LiteralPath $profilePath -Audit).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Audit)
+    if ($removed -cne $before) { throw 'Removing the completion block changed the profile audit rules.' }
+    Write-Output 'The packaged CLI updated a standard-user PowerShell profile, removed its managed block twice, and preserved its explicit audit rules and original bytes.'
 } finally {
     try {
         if ($account) {
