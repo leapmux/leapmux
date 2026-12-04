@@ -32,6 +32,9 @@ const (
 type eventStreamConfig struct {
 	printer *eventPrinter
 	clock   quartz.Clock
+	// observeTabs receives each new layout projection. A layout-only
+	// consumer supplies this observer without a printer.
+	observeTabs func(context.Context, map[string]scopedTab) error
 	// workspace is the workspace that --workspace selects, or "" for every
 	// workspace.
 	workspace string
@@ -251,6 +254,9 @@ func (s *eventStream) now() time.Time { return s.clock.Now() }
 
 // emit stamps ev with the time and prints it.
 func (s *eventStream) emit(ev streamEvent) error {
+	if s.printer == nil {
+		return nil
+	}
 	if s.tabID != "" && ev.TabID != s.tabID && kindFamily(ev.Kind) != "stream" {
 		return nil
 	}
@@ -409,6 +415,11 @@ func (s *eventStream) onSnapshot(m *leapmuxv1.UserMaterialized) error {
 		if s.tabID != "" && len(s.tabs) == 0 {
 			return cli.Newf(cli.CodeNotFound, "no such tab in the event scope: %s", s.tabID)
 		}
+		if s.observeTabs != nil {
+			if err := s.observeTabs(s.ctx, s.tabs); err != nil {
+				return err
+			}
+		}
 		s.syncFeeds()
 		return s.maybeReady()
 	}
@@ -468,6 +479,11 @@ func (s *eventStream) applyProjection(reconciled bool) error {
 		}
 	}
 	s.tabs = next
+	if s.observeTabs != nil && (tabsChanged || reconciled) {
+		if err := s.observeTabs(s.ctx, next); err != nil {
+			return err
+		}
+	}
 	if tabsChanged {
 		s.syncFeeds()
 	}

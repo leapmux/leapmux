@@ -23,18 +23,13 @@ Before spawning agents:
 
 Use Smart for delegated implementation when the selected provider offers it. Pass `--prefer-permissions smart` so the Worker uses ordinary settings if it cannot apply the complete preset during startup. If the provider's `permission_presets` omits `smart`, you can omit the flag too. Use `--permissions bypass` only when the user explicitly authorizes Bypass for this work.
 
-Write each assignment under `.leapmux/tmp/` and pass it with `--file`. Start a background watcher in the coordinator's agent tab immediately after each successful launch. Run the following in one shell to keep the launch, watcher, and child IDs together.
+Write each assignment under `.leapmux/tmp/` and pass it with `--file`. Start one background request watcher in the coordinator's agent tab before launching the children.
 
 ```sh
 mkdir -p .leapmux/tmp
 
-watch_child() {
-  (
-    if leapmux agent wait "$1" --until waiting_for_user --timeout 20m >/dev/null; then
-      leapmux agent send self "Child agent $1 needs input. Run leapmux agent requests $1." --steer
-    fi
-  ) </dev/null >".leapmux/tmp/watch-$1.log" 2>&1 &
-}
+leapmux agent watch-requests --notify self </dev/null \
+  >>.leapmux/tmp/watch-requests.log 2>&1 &
 
 A1=$(leapmux agent open \
   --worker "$WORKER" \
@@ -45,7 +40,7 @@ A1=$(leapmux agent open \
   --title parser-fix \
   --no-focus \
   --file .leapmux/tmp/brief-parser-fix.md \
-  -q) && watch_child "$A1"
+  -q)
 
 A2=$(leapmux agent open \
   --worker "$WORKER" \
@@ -56,10 +51,10 @@ A2=$(leapmux agent open \
   --title cli-docs \
   --no-focus \
   --file .leapmux/tmp/brief-cli-docs.md \
-  -q) && watch_child "$A2"
+  -q)
 ```
 
-The watcher sends one alert per wait. Its redirected input and output allow the launch command to return while it waits. When the coordinator receives the alert, inspect the child's current requests. If the coordinator will continue other work after resolving the prompt, re-arm the watcher once the child leaves `waiting_for_user`. For a longer delegation, start another watcher after the previous one times out. Keep one watcher per child.
+The watcher follows all tabs this coordinator opens or forks, including on other Workers. It sends one steer alert per request handle and keeps listening after each alert. When you receive an alert, inspect the child's current requests before answering. A second launch reports the existing watcher. Start a new watcher if the coordinator relaunches.
 
 Every delegated brief must state:
 

@@ -295,6 +295,29 @@ leapmux agent requests
 leapmux agent requests 87a19d5f --json
 ```
 
+### `leapmux agent watch-requests`
+
+Run inside a LeapMux agent tab. Watch pending requests from agent tabs that this tab opened or forked, including tabs on other Workers. Start before opening any children. The watch follows new tabs and stays active as requests are answered.
+
+Print each ready request with its handle. Use `--notify` self to also send a steer alert to this tab. A replacement request gets its own alert. Reconnecting checks requests that still need an answer.
+
+One watcher runs per calling tab. A second launch reports the existing watcher and exits. Stop the watcher with Ctrl-C. Closing or relaunching the calling tab also ends the watch.
+
+_Mutates state · Does not support `-q` / `--quiet`._
+
+```text
+leapmux agent watch-requests [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--notify string` | deliver a steer alert to "self" for each request (one of: self) |
+
+```sh
+leapmux agent watch-requests --json
+leapmux agent watch-requests --notify self
+```
+
 ### `leapmux agent approve`
 
 Approve a pending request:

@@ -679,6 +679,8 @@ func awaitShellExit(ctx context.Context, clock quartz.Clock, feed <-chan feedOut
 			case feedDown, feedAgentEvent:
 				// The watch subscribes again by itself, and the status read
 				// after its next acknowledgement covers an exit in the gap.
+			case feedAcknowledged:
+				// Terminal waits consume levels from the feed.
 			}
 		}
 	}

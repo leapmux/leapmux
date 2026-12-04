@@ -186,6 +186,9 @@ type workerFeedSource struct {
 	// readAgents reads the row of each agent that the Worker holds open. An
 	// agent that the result leaves out is not open on the Worker.
 	readAgents func(ctx context.Context, agentIDs []string) (map[string]*leapmuxv1.AgentInfo, error)
+	// acknowledgementsOnly delivers the installed interest. The consumer
+	// reads its own baseline when it receives the acknowledgement.
+	acknowledgementsOnly bool
 	// clock supplies the timers of the watch.
 	clock quartz.Clock
 }
@@ -300,6 +303,9 @@ const (
 	feedRefused
 	// feedRejected reports a tab that the Worker did not watch.
 	feedRejected
+	// feedAcknowledged gives the exact installed interest to consumers that
+	// read their own baseline.
+	feedAcknowledged
 )
 
 // feedOutput is one output of a workerFeed, in the order of the watch.
@@ -323,6 +329,7 @@ type feedOutput struct {
 	retrying         bool
 	rejection        *leapmuxv1.WatchRejection
 	rejectedTerminal bool
+	ack              *leapmuxv1.WatchUpdateAck
 }
 
 // The timers of a workerFeed, by their tags for a test clock.
@@ -648,6 +655,10 @@ func (q *feedSequencer) input(ctx context.Context, in feedInput) bool {
 			if !q.send(ctx, feedOutput{kind: feedRejected, rejection: rejection, rejectedTerminal: true}) {
 				return false
 			}
+		}
+		if q.f.source.acknowledgementsOnly {
+			q.stopAckTimer()
+			return q.send(ctx, feedOutput{kind: feedAcknowledged, ack: in.ack})
 		}
 		return q.seq.RequestRead(ctx)
 	case inputDown:

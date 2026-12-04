@@ -41,10 +41,10 @@ func filterSelectsPrivate(f kindFilter) bool {
 // private-event subscriptions that the selected kinds need, and stops feeds
 // for any Worker that no longer needs them.
 func (s *eventStream) syncFeeds() {
-	var filter kindFilter
-	if s.printer != nil {
-		filter = s.printer.filter
+	if s.printer == nil {
+		return
 	}
+	filter := s.printer.filter
 	wantAgents := filterSelectsFamily(filter, "agent")
 	wantTerminals := filterSelectsFamily(filter, "terminal")
 	wantPrivate := s.privateSource != nil && filterSelectsPrivate(filter)
@@ -177,6 +177,9 @@ func (s *eventStream) onFeed(out feedOutput) error {
 		return s.feedRefused(fs, out.err)
 	case feedRejected:
 		return s.onRejection(fs, out.rejection, out.rejectedTerminal)
+	case feedAcknowledged:
+		// This stream consumes levels from the feed's own snapshot read.
+		return nil
 	}
 	return nil
 }

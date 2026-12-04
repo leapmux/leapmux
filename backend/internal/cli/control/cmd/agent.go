@@ -314,6 +314,7 @@ takes. --json prints each prompt as data.`,
 			Complete: completeTargets,
 			Run:      runAgentRequests,
 		}), "Prompts & Control"),
+		cli.SetCommandGroup(newAgentWatchRequestsCommand(), "Prompts & Control"),
 		cli.SetCommandGroup(cli.NewLeaf(cli.Leaf{
 			Use:     "approve <agent> [request]",
 			Short:   "Approve a permission prompt or a plan, or confirm a dialog",
