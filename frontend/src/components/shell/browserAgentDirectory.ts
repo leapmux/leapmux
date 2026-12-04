@@ -24,18 +24,15 @@ export interface BrowserAgentDirectoryDeps {
   openAgent: (target: NewTabTarget) => Promise<string | undefined>
 }
 
-/** A steerable agent tab on `workerId`. */
-function isCandidate(tab: Tab, workerId: string): tab is AgentTab {
-  return isAgentTab(tab) && isSteerableAgentTab(tab) && tab.workerId === workerId
+function isCandidate(tab: Tab): tab is AgentTab {
+  return isAgentTab(tab) && isSteerableAgentTab(tab) && Boolean(tab.workerId)
 }
 
 /**
  * The agents that a Browser tab's picks can go to, from the shell's stores.
  *
- * - The agents are the steerable agent tabs of the tab's workspace on the
- *   tab's own Worker, most recently used first. `BindBrowserTab` refuses an
- *   agent of another Worker, and such an agent's `leapmux browser` reaches its
- *   own Worker, not this tab.
+ * - The list includes steerable agents across all Workers in the Browser
+ *   tab's workspace, most recently used first.
  * - The branches come from the repository store, as the sidebar groups tabs.
  * - An agent works while the activity level that its Worker published says
  *   so, as the spinner of its tab does. That level reaches every agent tab of
@@ -53,10 +50,9 @@ export function createBrowserAgentDirectory(
   return {
     agents: () => {
       const tab = browserTab()
-      const workerId = tab?.workerId
-      if (!tab || !workerId)
+      if (!tab?.workerId)
         return []
-      return deps.view.mruOrder(tab.workspaceId).filter(candidate => isCandidate(candidate, workerId))
+      return deps.view.mruOrder(tab.workspaceId).filter(isCandidate)
     },
     branchOf: (agent) => {
       const git = repoGitView(agent, deps.repoGitStore)

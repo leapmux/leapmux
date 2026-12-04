@@ -457,6 +457,7 @@ func browserLeafRequests(t *testing.T) []browserLeafRequest {
 			r.Action = &leapmuxv1.ActOnBrowserRequest_Page{Page: &leapmuxv1.BrowserPageAction{Operation: leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_CLOSE, PageId: "p2"}}
 		})},
 		{"open navigates the default tab", []string{"open", "http://localhost:5173/"}, "", act, actOn(func(r *leapmuxv1.ActOnBrowserRequest) {
+			r.ReportMissingDefault = true
 			r.Action = &leapmuxv1.ActOnBrowserRequest_NavigateUrl{NavigateUrl: "http://localhost:5173/"}
 		})},
 		{"snapshot", []string{"snapshot", "-i", "--ref", "@e12", "--depth", "3", "--max-chars", "500"}, "", inspect, inspectWith(func(r *leapmuxv1.InspectBrowserRequest) {
@@ -488,7 +489,7 @@ func browserLeafRequests(t *testing.T) []browserLeafRequest {
 				MinLevel: leapmuxv1.BrowserConsoleLevel_BROWSER_CONSOLE_LEVEL_WARNING, IncludeRead: true, Limit: 7,
 			}}
 		})},
-		{"network list", []string{"network", "list", "--url", "/api/", "--failed", "--all", "--limit", "9"}, "", inspect, inspectWith(func(r *leapmuxv1.InspectBrowserRequest) {
+		{"network filters", []string{"network", "--url", "/api/", "--failed", "--all", "--limit", "9"}, "", inspect, inspectWith(func(r *leapmuxv1.InspectBrowserRequest) {
 			r.Query = &leapmuxv1.InspectBrowserRequest_NetworkList{NetworkList: &leapmuxv1.BrowserNetworkListQuery{UrlContains: "/api/", FailedOnly: true, IncludeRead: true, Limit: 9}}
 		})},
 		{"network show", []string{"network", "show", "1000.5", "--bodies", "--max-body-bytes", "100", "--out-dir", outDir}, "", inspect, inspectWith(func(r *leapmuxv1.InspectBrowserRequest) {
@@ -675,15 +676,17 @@ func TestBrowserLeaves_PutTheirBudgetOnEachCall(t *testing.T) {
 		args   []string
 		method string
 		want   time.Duration
+		slack  time.Duration
 	}{
-		{"a read", []string{"snapshot"}, inspect, 95 * time.Second},
-		{"a read with --approval-timeout", []string{"snapshot", "--approval-timeout", "2s"}, inspect, 37 * time.Second},
-		{"an action", []string{"click", "e5", "--approval-timeout", "2s"}, act, 69 * time.Second},
-		{"a wait", []string{"wait", "--text", "Saved", "--timeout", "2s"}, wait, 72 * time.Second},
-		{"a wait with --approval-timeout", []string{"wait", "--text", "Saved", "--timeout", "2s", "--approval-timeout", "2s"}, wait, 14 * time.Second},
-		{"a hand-off that waits", []string{"handoff", "Sign in", "--wait", "--timeout", "1m", "--approval-timeout", "2s"}, act, 69*time.Second + 72*time.Second},
-		{"a CDP endpoint", []string{"cdp", "--approval-timeout", "5m"}, leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure, 30*time.Second + 5*time.Minute + 5*time.Second},
-		{"a list", []string{"list"}, leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, defaultInnerRPCTimeout},
+		{"a read", []string{"snapshot"}, inspect, 95 * time.Second, 15 * time.Second},
+		{"a read with --approval-timeout", []string{"snapshot", "--approval-timeout", "2s"}, inspect, 37 * time.Second, 15 * time.Second},
+		{"an action", []string{"click", "e5", "--approval-timeout", "2s"}, act, 69 * time.Second, 15 * time.Second},
+		{"a wait", []string{"wait", "--text", "Saved", "--timeout", "2s"}, wait, 72 * time.Second, 15 * time.Second},
+		{"a wait with --approval-timeout", []string{"wait", "--text", "Saved", "--timeout", "2s", "--approval-timeout", "2s"}, wait, 14 * time.Second, time.Second},
+		{"a hand-off that waits", []string{"handoff", "Sign in", "--wait", "--timeout", "1m", "--approval-timeout", "2s"}, act, 69*time.Second + 72*time.Second, 15 * time.Second},
+		{"a CDP endpoint", []string{"cdp", "--approval-timeout", "5m"}, leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure, 30*time.Second + 5*time.Minute + 5*time.Second, 15 * time.Second},
+		{"a page list", []string{"page", "list", "--approval-timeout", "2m"}, leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, 155 * time.Second, 15 * time.Second},
+		{"a list", []string{"list"}, leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, 30 * time.Second, 15 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := &fakeBrowserWorker{}
@@ -692,8 +695,9 @@ func TestBrowserLeaves_PutTheirBudgetOnEachCall(t *testing.T) {
 			calls := w.recorded(tc.method)
 			require.NotEmpty(t, calls)
 			got := calls[0].deadline
+			require.Positive(t, got, "the Worker receives an unexpired deadline")
 			assert.LessOrEqual(t, got, tc.want)
-			assert.Greater(t, got, tc.want-15*time.Second, "the call carries the leaf's deadline")
+			assert.Greater(t, got, tc.want-tc.slack, "the deadline includes each part of the leaf's budget")
 		})
 	}
 }
@@ -709,6 +713,8 @@ func TestBrowserLeaves_SendTheirApprovalTimeoutWithEveryCallThatCanWait(t *testi
 		switch method {
 		case inspect:
 			return decodeCall(t, call, &leapmuxv1.InspectBrowserRequest{}).(*leapmuxv1.InspectBrowserRequest).GetApprovalTimeoutMs()
+		case leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure:
+			return decodeCall(t, call, &leapmuxv1.ListBrowserTabsRequest{}).(*leapmuxv1.ListBrowserTabsRequest).GetApprovalTimeoutMs()
 		case leapmuxv1connect.WorkerBrowserServiceWaitForBrowserProcedure:
 			return decodeCall(t, call, &leapmuxv1.WaitForBrowserRequest{}).(*leapmuxv1.WaitForBrowserRequest).GetApprovalTimeoutMs()
 		case leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure:
@@ -727,7 +733,8 @@ func TestBrowserLeaves_SendTheirApprovalTimeoutWithEveryCallThatCanWait(t *testi
 		{[]string{"get", "text", "e5"}, inspect},
 		{[]string{"is", "visible", "e5"}, inspect},
 		{[]string{"console"}, inspect},
-		{[]string{"network", "list"}, inspect},
+		{[]string{"network"}, inspect},
+		{[]string{"page", "list"}, leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure},
 		{[]string{"picks"}, inspect},
 		{[]string{"log"}, inspect},
 		{[]string{"downloads"}, inspect},
@@ -770,26 +777,41 @@ func TestBrowserLeaves_TabFlagResolvesTheBrowserTab(t *testing.T) {
 	assert.Equal(t, testBrowserTabID, got.GetTarget().GetTabId())
 }
 
-// Every leaf takes --worker, the Worker that hosts the browser tab, in the
-// Target section of its help.
+// runnableBrowserCommands collects runnable parents as well as commands
+// without children. Both the bare network command and network show run.
+func runnableBrowserCommands(group *cobra.Command) []*cobra.Command {
+	var commands []*cobra.Command
+	if group.Runnable() {
+		commands = append(commands, group)
+	}
+	for _, child := range group.Commands() {
+		commands = append(commands, runnableBrowserCommands(child)...)
+	}
+	return commands
+}
+
+func requireBrowserNetworkCommands(t *testing.T, group *cobra.Command, commands []*cobra.Command) {
+	t.Helper()
+	paths := make(map[string]bool, len(commands))
+	for _, cmd := range commands {
+		paths[cmd.CommandPath()] = true
+	}
+	require.True(t, paths[group.CommandPath()+" network"], "the sweep checks bare browser network")
+	require.True(t, paths[group.CommandPath()+" network show"], "the sweep checks browser network show")
+}
+
+// Every runnable command takes --worker in the Target section of its help.
 func TestBrowserLeaves_EveryLeafTakesTheWorkerFlag(t *testing.T) {
-	var leaves int
-	var walk func(cmd *cobra.Command)
-	walk = func(cmd *cobra.Command) {
-		for _, sub := range cmd.Commands() {
-			if sub.HasSubCommands() {
-				walk(sub)
-				continue
-			}
-			leaves++
-			flag := sub.Flags().Lookup(workerFlag)
-			if assert.NotNil(t, flag, "%s takes --worker", sub.CommandPath()) {
-				assert.Equal(t, browserTargetGroup, cli.FlagGroupOf(flag), "%s groups --worker under Target", sub.CommandPath())
-			}
+	group := newBrowserCommand()
+	commands := runnableBrowserCommands(group)
+	require.Greater(t, len(commands), 30, "the walk reached the runnable commands")
+	requireBrowserNetworkCommands(t, group, commands)
+	for _, cmd := range commands {
+		flag := cmd.Flags().Lookup(workerFlag)
+		if assert.NotNil(t, flag, "%s takes --worker", cmd.CommandPath()) {
+			assert.Equal(t, browserTargetGroup, cli.FlagGroupOf(flag), "%s groups --worker under Target", cmd.CommandPath())
 		}
 	}
-	walk(newBrowserCommand())
-	assert.Greater(t, leaves, 30, "the walk reached the leaves")
 }
 
 // A leaf with --worker sends its call to that Worker. Inside a tab of another
@@ -1269,8 +1291,13 @@ func TestBrowserClose_InspectsThenTombstonesThenClosesOnTheWorker(t *testing.T) 
 		assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_BROWSER, got.GetTab().GetTabType())
 		assert.Equal(t, testBrowserTabID, got.GetTab().GetTabId())
 	})
-	t.Run("without --tab closes the only browser tab", func(t *testing.T) {
+	t.Run("without --tab closes the newest browser tab", func(t *testing.T) {
 		env := startBrowserCloseEnv(t, nil)
+		env.worker.setAnswer(leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, func([]byte) (proto.Message, error) {
+			return &leapmuxv1.ListBrowserTabsResponse{Tabs: []*leapmuxv1.BrowserTabSummary{
+				{TabId: testBrowserTabID}, {TabId: fullTestID("browser-old")},
+			}}, nil
+		})
 		data := runControl(t, "browser", "close").Data(t)
 		assert.Equal(t, testBrowserTabID, data["id"])
 		assert.Equal(t, []string{"InspectLastTabClose", "SubmitOps", "CloseTab"}, env.closeSteps())
@@ -1283,42 +1310,84 @@ func TestBrowserClose_StopsBeforeTheTombstoneWhenTheInspectionRefuses(t *testing
 	env := startBrowserCloseEnv(t, func([]byte) (proto.Message, error) {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, foreignBrowserMessage)
 	})
-	f := runControl(t, "browser", "close", "--tab", testBrowserTabID).requireFailure(t, cli.CodeBrowserRefused)
-	assert.Equal(t, foreignBrowserMessage, f.Message)
-	assert.Equal(t, []string{"InspectLastTabClose"}, env.closeSteps())
+	env.worker.setAnswer(leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, func([]byte) (proto.Message, error) {
+		return &leapmuxv1.ListBrowserTabsResponse{Tabs: []*leapmuxv1.BrowserTabSummary{
+			{TabId: testBrowserTabID, OwnerTabId: "other-agent", BoundAgentId: "agent-1"},
+			{TabId: fullTestID("browser-old"), OwnerTabId: "agent-1"},
+		}}, nil
+	})
+	for _, target := range [][]string{nil, {"--tab", testBrowserTabID}} {
+		args := append([]string{"browser", "close"}, target...)
+		f := runControl(t, args...).requireFailure(t, cli.CodeBrowserRefused)
+		assert.Equal(t, foreignBrowserMessage, f.Message)
+	}
+	assert.Equal(t, []string{"InspectLastTabClose", "InspectLastTabClose"}, env.closeSteps())
 }
 
-// Without --tab, `close` and `page list` need the one browser tab of the
-// caller: with none they fail with not_found, and with two or more they fail
-// with the candidates instead of choosing one.
-func TestBrowserDefaultTab_NeedsExactlyOneTab(t *testing.T) {
-	twoTabs := func([]byte) (proto.Message, error) {
-		return &leapmuxv1.ListBrowserTabsResponse{Tabs: []*leapmuxv1.BrowserTabSummary{
-			{TabId: fullTestID("browser-a"), Url: "http://localhost:5173/a"},
-			{TabId: fullTestID("browser-b"), Title: "B"},
-		}}, nil
-	}
-	noTabs := func([]byte) (proto.Message, error) { return &leapmuxv1.ListBrowserTabsResponse{}, nil }
-	for _, verb := range [][]string{{"close"}, {"page", "list"}} {
-		t.Run(strings.Join(verb, " "), func(t *testing.T) {
-			w := &fakeBrowserWorker{answers: map[string]func([]byte) (proto.Message, error){
-				leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure: twoTabs,
-			}}
+func TestBrowserPageActions_SendTheURLGuardToTheAddressedPage(t *testing.T) {
+	const prefix = "http://localhost:5173/safe"
+	for _, tc := range []struct {
+		name       string
+		args       []string
+		op         leapmuxv1.BrowserPageOperation
+		targetPage string
+		actionPage string
+		url        string
+	}{
+		{"new from the active page", []string{"new"}, leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_NEW, "", "", ""},
+		{"new from an explicit page", []string{"new", "http://localhost:5173/next", "--page", "p2"}, leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_NEW, "p2", "", "http://localhost:5173/next"},
+		{"select the positional page", []string{"select", "p2"}, leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_SELECT, "p2", "p2", ""},
+		{"close the positional page", []string{"close", "p2"}, leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_CLOSE, "p2", "p2", ""},
+		{"select with a matching alias", []string{"select", "p2", "--page", "p2"}, leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_SELECT, "p2", "p2", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &fakeBrowserWorker{}
 			startBrowserIPC(t, &recordingHub{}, w)
-			f := runControl(t, append([]string{"browser"}, verb...)...).requireFailure(t, cli.CodeAmbiguousTarget)
-			assert.Equal(t, "this tab owns or is bound to 2 browser tabs", f.Message)
-			assert.Contains(t, f.Hints, "pass --tab <tab>")
-			require.Len(t, f.Candidates, 2)
-			assert.Equal(t, cli.Candidate{ID: fullTestID("browser-a"), Kind: "browser", Title: "http://localhost:5173/a"}, f.Candidates[0],
-				"a tab without a title shows its URL")
-			assert.Equal(t, cli.Candidate{ID: fullTestID("browser-b"), Kind: "browser", Title: "B"}, f.Candidates[1])
-			assert.Empty(t, w.recorded(leapmuxv1connect.WorkerTabServiceCloseTabProcedure), "an ambiguous close closes nothing")
 
-			w.setAnswer(leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, noTabs)
-			f = runControl(t, append([]string{"browser"}, verb...)...).requireFailure(t, cli.CodeNotFound)
-			assert.Contains(t, f.Hints, `open one with "leapmux browser open <url>"`)
+			args := append([]string{"browser", "page"}, tc.args...)
+			runControl(t, append(args, "--expect-url", prefix)...).Data(t)
+
+			calls := w.recorded(leapmuxv1connect.WorkerBrowserServiceActOnBrowserProcedure)
+			require.Len(t, calls, 1)
+			req := decodeCall(t, calls[0], &leapmuxv1.ActOnBrowserRequest{}).(*leapmuxv1.ActOnBrowserRequest)
+			assert.Equal(t, prefix, req.GetExpectUrlPrefix())
+			assert.Equal(t, tc.targetPage, req.GetTarget().GetPageId())
+			requireProtoEqual(t, &leapmuxv1.BrowserPageAction{Operation: tc.op, PageId: tc.actionPage, Url: tc.url}, req.GetPage())
 		})
 	}
+}
+
+func TestBrowserPageActions_RefuseConflictingPageIDs(t *testing.T) {
+	w := &fakeBrowserWorker{}
+	startBrowserIPC(t, &recordingHub{}, w)
+
+	for _, verb := range []string{"select", "close"} {
+		for _, guard := range [][]string{nil, {"--expect-url", "http://localhost:5173/safe"}} {
+			args := append([]string{"browser", "page", verb, "p2", "--page", "p3"}, guard...)
+			f := runControl(t, args...).requireFailure(t, cli.CodeUsage)
+			assert.Contains(t, f.Message, "--page must match")
+		}
+	}
+	assert.Empty(t, w.methods())
+}
+
+func TestBrowserCloseAndPageListRefuseWhenNoDefaultTabExists(t *testing.T) {
+	w := &fakeBrowserWorker{answers: map[string]func([]byte) (proto.Message, error){
+		leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure: func(body []byte) (proto.Message, error) {
+			var req leapmuxv1.ListBrowserTabsRequest
+			if err := proto.Unmarshal(body, &req); err != nil {
+				return nil, err
+			}
+			if req.TabId != nil {
+				return nil, connect.NewError(connect.CodeNotFound, "this tab owns no browser tab and is bound to none")
+			}
+			return &leapmuxv1.ListBrowserTabsResponse{}, nil
+		},
+	}}
+	startBrowserIPC(t, &recordingHub{}, w)
+	runControl(t, "browser", "close").requireFailure(t, cli.CodeNotFound)
+	runControl(t, "browser", "page", "list").requireFailure(t, cli.CodeNotFound)
+	assert.Empty(t, w.recorded(leapmuxv1connect.WorkerTabServiceCloseTabProcedure))
 }
 
 // Outside a LeapMux tab no calling tab exists, so a leaf that relies on the
@@ -1333,7 +1402,7 @@ func TestBrowserDefaultTab_NeedsTheTabFlagOutsideATab(t *testing.T) {
 	assert.Contains(t, e.Message, "--tab")
 	_, err = s.browserCallFor("", "")
 	assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
-	_, err = s.soleBrowserTab()
+	_, err = s.defaultBrowserTabID()
 	assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
 }
 
@@ -1355,6 +1424,11 @@ func TestBrowserPageList_MarksTheActivePage(t *testing.T) {
 
 	o := runControlText(t, "browser", "page", "list")
 	require.Equal(t, cli.ExitOK, o.Code, o.Stderr)
+	calls := w.recorded(leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure)
+	require.Len(t, calls, 1)
+	req := decodeCall(t, calls[0], &leapmuxv1.ListBrowserTabsRequest{}).(*leapmuxv1.ListBrowserTabsRequest)
+	require.NotNil(t, req.TabId, "a page list asks for the caller's default tab")
+	assert.Empty(t, req.GetTabId())
 	assert.Equal(t, strings.Join([]string{
 		"[tab browser0 page p2 http://localhost:5173/b]",
 		"  p1 http://localhost:5173/a",
@@ -1738,7 +1812,7 @@ func TestBrowserOpen_OpensABrowserTabAfterTheCallingTab(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w := &fakeBrowserWorker{answers: map[string]func([]byte) (proto.Message, error){
 				leapmuxv1connect.WorkerBrowserServiceActOnBrowserProcedure: func([]byte) (proto.Message, error) {
-					return nil, connect.NewError(connect.CodeNotFound, "no browser tab; run `leapmux browser open <url>`")
+					return &leapmuxv1.ActOnBrowserResponse{MissingDefault: true}, nil
 				},
 			}}
 			startBrowserIPC(t, &recordingHub{locateTab: testAgentTabRow()}, w)
@@ -1864,23 +1938,11 @@ func TestBrowserLeaves_RefuseHubInsideATab(t *testing.T) {
 		}
 	}
 	require.NotNil(t, group)
-	var leaves []*cobra.Command
-	var collect func(*cobra.Command)
-	collect = func(c *cobra.Command) {
-		if c.HasSubCommands() {
-			for _, child := range c.Commands() {
-				collect(child)
-			}
-			return
-		}
-		if c.Runnable() {
-			leaves = append(leaves, c)
-		}
-	}
-	collect(group)
-	require.GreaterOrEqual(t, len(leaves), 40, "the sweep reaches every leaf of the group")
+	commands := runnableBrowserCommands(group)
+	require.GreaterOrEqual(t, len(commands), 40, "the sweep reaches every runnable command in the group")
+	requireBrowserNetworkCommands(t, group, commands)
 
-	for _, leaf := range leaves {
+	for _, leaf := range commands {
 		args := strings.Fields(leaf.CommandPath())[1:]
 		for _, spec := range cli.ParseArgSpecs(leaf.Use) {
 			if spec.Required {
@@ -1990,7 +2052,7 @@ func TestBrowserCalls_ThatCanWaitForAnApprovalUseTheUntimedLane(t *testing.T) {
 			return err
 		}},
 		{"handoff --wait", []string{act, wait}, func(b *browserCall) error {
-			_, err := b.handoff("Sign in, then hand the tab back", time.Minute, true, time.Minute)
+			_, err := b.handoff("Sign in, then hand the tab back", true, time.Minute)
 			return err
 		}},
 		{"a read under the policy ASK", []string{inspect}, func(b *browserCall) error {
@@ -2472,22 +2534,6 @@ func TestBrowserWorkerError(t *testing.T) {
 	}
 }
 
-// isMissingBrowserTab reads only the Worker's in-band NotFound as a missing
-// default browser tab, so `open` creates a tab for nothing else.
-func TestIsMissingBrowserTab(t *testing.T) {
-	assert.True(t, isMissingBrowserTab(&codedRPCError{Code: stageRPCError, Cause: connect.NewError(connect.CodeNotFound, "no browser tab")}))
-	assert.True(t, isMissingBrowserTab(fmt.Errorf("navigate: %w", &codedRPCError{Code: stageRPCError, Cause: connect.NewError(connect.CodeNotFound, "x")})))
-	for name, err := range map[string]error{
-		"nil":                             nil,
-		"a refusal":                       &codedRPCError{Code: stageRPCError, Cause: connect.NewError(connect.CodeFailedPrecondition, "x")},
-		"a Worker that cannot be reached": &codedRPCError{Code: stageChannelOpenFailed, Cause: connect.NewError(connect.CodeNotFound, "no worker")},
-		"a bare Connect NotFound":         connect.NewError(connect.CodeNotFound, "x"),
-		"a CLI not_found":                 cli.Newf(cli.CodeNotFound, "x"),
-	} {
-		assert.False(t, isMissingBrowserTab(err), name)
-	}
-}
-
 // A call without an approval timeout states the default of 60 s, never 0,
 // which would select the Worker's default only by accident.
 func TestBrowserCallApprovalTimeoutMs(t *testing.T) {
@@ -2534,18 +2580,14 @@ func TestBrowserLeaves_MapARefusalOfAnotherWorkerToTheirExitCodes(t *testing.T) 
 	})
 }
 
-// `page list --tab` lists the pages of that browser tab, from the list of its
-// Worker. A tab that the Worker leaves out of the caller's list is not one
-// that the caller may use.
+// `page list --tab` sends one targeted request to the Worker of the tab.
 func TestBrowserPageList_TabFlagReadsThatTab(t *testing.T) {
-	other := fullTestID("browser-other")
 	browserRow := &leapmuxv1.WorkspaceTab{
 		Tab:    &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_BROWSER, TabId: testBrowserTabID},
 		TileId: "root-1", WorkerId: "worker-A", WorkspaceId: "ws-1",
 	}
-	twoTabs := func([]byte) (proto.Message, error) {
+	answer := func([]byte) (proto.Message, error) {
 		return &leapmuxv1.ListBrowserTabsResponse{Tabs: []*leapmuxv1.BrowserTabSummary{
-			{TabId: other, Pages: []*leapmuxv1.BrowserPage{{PageId: "p1", Url: "http://localhost:5173/other"}}, ActivePageId: "p1"},
 			{
 				TabId: testBrowserTabID, Status: leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY, ActivePageId: "p2",
 				Pages: []*leapmuxv1.BrowserPage{{PageId: "p1", Url: "http://localhost:5173/a"}, {PageId: "p2", Url: "http://localhost:5173/b"}},
@@ -2553,11 +2595,17 @@ func TestBrowserPageList_TabFlagReadsThatTab(t *testing.T) {
 		}}, nil
 	}
 	w := &fakeBrowserWorker{answers: map[string]func([]byte) (proto.Message, error){
-		leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure: twoTabs,
+		leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure: answer,
 	}}
 	startBrowserIPC(t, &recordingHub{locateTab: browserRow, tabs: []*leapmuxv1.WorkspaceTab{browserRow}}, w)
 
-	data := runControl(t, "browser", "page", "list", "--tab", testBrowserTabID).Data(t)
+	data := runControl(t, "browser", "page", "list", "--tab", testBrowserTabID, "--approval-timeout", "90s").Data(t)
+	calls := w.recorded(leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure)
+	require.Len(t, calls, 1)
+	req := decodeCall(t, calls[0], &leapmuxv1.ListBrowserTabsRequest{}).(*leapmuxv1.ListBrowserTabsRequest)
+	require.NotNil(t, req.TabId)
+	assert.Equal(t, testBrowserTabID, req.GetTabId())
+	assert.EqualValues(t, 90000, req.GetApprovalTimeoutMs())
 	target, ok := data["target"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, testBrowserTabID, target["tab_id"])
@@ -2568,11 +2616,10 @@ func TestBrowserPageList_TabFlagReadsThatTab(t *testing.T) {
 	assert.Equal(t, "p1\np2\n", quiet.Stdout)
 
 	w.setAnswer(leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, func([]byte) (proto.Message, error) {
-		return &leapmuxv1.ListBrowserTabsResponse{Tabs: []*leapmuxv1.BrowserTabSummary{{TabId: other}}}, nil
+		return nil, connect.NewError(connect.CodeNotFound, "no browser tab "+testBrowserTabID)
 	})
 	f := runControl(t, "browser", "page", "list", "--tab", testBrowserTabID).requireFailure(t, cli.CodeNotFound)
-	assert.Equal(t, "browser tab browser0 is not one that you may use", f.Message)
-	assert.Contains(t, f.Hints, `an agent may use only a browser tab that it opened or that the user bound to it; list yours with "leapmux browser list"`)
+	assert.Equal(t, "no browser tab "+testBrowserTabID, f.Message)
 }
 
 // A browser tab whose page has not started has no page; the text form says

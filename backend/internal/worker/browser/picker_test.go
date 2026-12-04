@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -111,9 +112,10 @@ func TestPickerTakesControlAndGivesItBackAfterThePick(t *testing.T) {
 	picks, unsubscribe := s.SubscribePicks()
 	defer unsubscribe()
 
-	require.NoError(t, s.SetPicker(t.Context(), true))
+	require.NoError(t, s.SetPicker(t.Context(), true, "activation-1"))
 	assert.Equal(t, leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER, s.Controller(), "the picker takes control from the agents")
 	assert.True(t, s.State().GetPickerActive())
+	assert.Equal(t, "activation-1", s.State().GetPickerActivationId())
 	assert.Equal(t, "searchForNode", modes.last())
 
 	emitInspect(f, pageOf(t, s, "p1"))
@@ -127,7 +129,7 @@ func TestPickerTakesControlAndGivesItBackAfterThePick(t *testing.T) {
 	eventually(t, "control to return", func() bool {
 		return s.Controller() == leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT
 	})
-	assert.False(t, s.State().GetPickerActive())
+	assert.Empty(t, s.State().GetPickerActivationId())
 	assert.Equal(t, "none", modes.last())
 	node, err := s.refs.Resolve(pick.GetRef())
 	require.NoError(t, err, "the pick's ref is live for the agent's next command")
@@ -153,7 +155,7 @@ func TestPickerCancelsTheAgentsActionInFlight(t *testing.T) {
 		acted <- err
 	}()
 	<-started
-	require.NoError(t, s.SetPicker(t.Context(), true))
+	require.NoError(t, s.SetPicker(t.Context(), true, "activation-1"))
 	requireActionRefused(t, <-acted, msgUserTookControl)
 }
 
@@ -165,7 +167,7 @@ func TestPickerKeepsAControlThatTheUserTookDuringThePick(t *testing.T) {
 	f.open(s)
 	picks, unsubscribe := s.SubscribePicks()
 	defer unsubscribe()
-	require.NoError(t, s.SetPicker(t.Context(), true))
+	require.NoError(t, s.SetPicker(t.Context(), true, "activation-1"))
 	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
 	emitInspect(f, pageOf(t, s, "p1"))
 	waitPick(t, picks)
@@ -181,15 +183,15 @@ func TestPickerStopsWhenTheAgentsGetControl(t *testing.T) {
 	f.open(s)
 	picks, unsubscribe := s.SubscribePicks()
 	defer unsubscribe()
-	require.NoError(t, s.SetPicker(t.Context(), true))
+	require.NoError(t, s.SetPicker(t.Context(), true, "activation-1"))
 	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
-	assert.False(t, s.State().GetPickerActive())
+	assert.Empty(t, s.State().GetPickerActivationId())
 	eventually(t, "the inspect mode to stop", func() bool { return modes.last() == "none" })
 	// The event's handler runs in a goroutine; the call below runs the same
 	// handler and returns when it is done.
 	p1 := pageOf(t, s, "p1")
 	emitInspect(f, p1)
-	p1.onInspectNode(p1.sessionID, 42)
+	p1.onInspectNode(nil, p1.sessionID, 42)
 	result, err := s.Picks(UserCaller, &leapmuxv1.BrowserPicksQuery{IncludeRead: true})
 	require.NoError(t, err)
 	assert.Empty(t, result.GetPicks(), "an agent's click became no pick")
@@ -206,7 +208,7 @@ func TestPickerStopsAtANavigation(t *testing.T) {
 	f := newSessionFixture(t, nil)
 	s := f.session("tab-pick-nav", "agent-tab")
 	f.open(s)
-	require.NoError(t, s.SetPicker(t.Context(), true))
+	require.NoError(t, s.SetPicker(t.Context(), true, "activation-1"))
 	p1 := pageOf(t, s, "p1")
 	f.server.emit(p1.sessionID, "Page.frameNavigated", map[string]any{"frame": map[string]any{
 		"id": "frame-1", "loaderId": "loader-9", "url": "https://example.com/next", "securityOrigin": "https://example.com", "mimeType": "text/html",
@@ -217,13 +219,107 @@ func TestPickerStopsAtANavigation(t *testing.T) {
 	})
 }
 
+func TestPickerDiscardsAnExtractingEventWhenTheDocumentNavigates(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	hookPickAnswers(f)
+	s := f.session("tab-pick-navigate", "agent-tab")
+	f.open(s)
+	p := pageOf(t, s, "p1")
+	started, proceed := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(proceed) })
+	defer release()
+	f.server.hook("Page.captureScreenshot", func(json.RawMessage) (any, error) {
+		close(started)
+		<-proceed
+		return map[string]any{}, nil
+	})
+	require.NoError(t, s.SetPicker(t.Context(), true, "activation-1"))
+	emitInspect(f, p)
+	ctx := testutil.DeadlineContext(t)
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("the pick did not reach its screenshot")
+	}
+	_, err := s.refs.Resolve("e1")
+	require.NoError(t, err)
+	p.frameNavigated(p.sessionID, &cdp.Frame{ID: "frame-1", LoaderID: "loader-next", URL: "https://example.com/next"}, false)
+	_, err = s.refs.Resolve("e1")
+	require.Error(t, err)
+	release()
+	s.actionMu.Lock()
+	picks, err := s.Picks(UserCaller, &leapmuxv1.BrowserPicksQuery{IncludeRead: true})
+	s.actionMu.Unlock()
+	require.NoError(t, err)
+	assert.Empty(t, picks.GetPicks(), "the previous document cannot publish a pick")
+	eventually(t, "control to return", func() bool {
+		return s.Controller() == leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT
+	})
+}
+
+func TestPickerStopKeepsTheUsersControlDuringOverlayCleanup(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-pick-stop", "agent-tab")
+	f.open(s)
+	require.NoError(t, s.SetPicker(t.Context(), true, "activation-1"))
+	started, proceed := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(proceed) })
+	defer release()
+	f.server.hook("Overlay.setInspectMode", func(json.RawMessage) (any, error) {
+		close(started)
+		<-proceed
+		return nil, nil
+	})
+	ctx := testutil.DeadlineContext(t)
+	done := make(chan error, 1)
+	go func() { done <- s.SetPicker(ctx, false, "activation-1") }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("the picker did not start cleaning up")
+	}
+	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
+	release()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal("the picker did not finish cleaning up")
+	}
+	assert.Equal(t, leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER, s.Controller())
+	assert.False(t, s.PickerActive())
+}
+
+func TestPickerStopAffectsOnlyTheRequestedActivation(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-picker-ownership", "agent-tab")
+	f.open(s)
+	require.NoError(t, s.SetPicker(t.Context(), true, "first"))
+	require.NoError(t, s.SetPicker(t.Context(), true, "overlapping"))
+	assert.Equal(t, "first", s.State().GetPickerActivationId())
+	require.NoError(t, s.SetPicker(t.Context(), false, "overlapping"))
+	assert.Equal(t, "first", s.State().GetPickerActivationId())
+
+	require.NoError(t, s.SetPicker(t.Context(), false, "first"))
+	require.NoError(t, s.SetPicker(t.Context(), true, "second"))
+	require.NoError(t, s.SetPicker(t.Context(), false, "first"))
+	assert.Equal(t, "second", s.State().GetPickerActivationId())
+	assert.Equal(t, leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER, s.Controller())
+	require.NoError(t, s.SetPicker(t.Context(), false, "second"))
+	assert.Empty(t, s.State().GetPickerActivationId())
+	assert.Equal(t, leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT, s.Controller())
+}
+
 func TestPickerTurnsOffAndKeepsTheUsersControl(t *testing.T) {
 	t.Parallel()
 	f := newSessionFixture(t, nil)
 	s := f.session("tab-pick-user", "")
 	f.open(s)
-	require.NoError(t, s.SetPicker(t.Context(), true))
-	require.NoError(t, s.SetPicker(t.Context(), false))
+	require.NoError(t, s.SetPicker(t.Context(), true, "activation-1"))
+	require.NoError(t, s.SetPicker(t.Context(), false, "activation-1"))
 	assert.False(t, s.PickerActive())
 	assert.Equal(t, leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER, s.Controller(), "a picker that took nothing gives nothing back")
 }
@@ -272,12 +368,55 @@ func TestPickerInspectsAFrameThatAttachesWhileItStarts(t *testing.T) {
 		}
 		return nil, nil
 	})
-	require.NoError(t, s.SetPicker(t.Context(), true))
+	require.NoError(t, s.SetPicker(t.Context(), true, "activation-1"))
 	eventually(t, "the page and the frame to inspect", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return inspects == 2
 	})
+}
+
+// recordPick keeps a pick and sends it to every subscriber.
+func (s *Session) recordPick(pick *leapmuxv1.BrowserPick) {
+	s.mu.Lock()
+	s.publishPickLocked(pick)
+	s.mu.Unlock()
+	s.changed()
+}
+
+func TestPickerIgnoresEventsFromAPreviousActivation(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	hookPickAnswers(f)
+	s := f.session("tab-picker-activation", "agent-tab")
+	f.open(s)
+	p := pageOf(t, s, "p1")
+	current := func() *pickerActivation {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return p.pickerForPageLocked()
+	}
+	require.NoError(t, s.SetPicker(t.Context(), true, "activation-1"))
+	stale := current()
+	require.NoError(t, s.SetPicker(t.Context(), false, "activation-1"))
+	require.NoError(t, s.SetPicker(t.Context(), true, "activation-1"))
+	active := current()
+	require.NotSame(t, stale, active)
+
+	// The event and navigation were dispatched before the first picker
+	// stopped, but their handlers run after the replacement starts.
+	p.onInspectNode(stale, p.sessionID, 42)
+	s.actionMu.Lock()
+	s.stopPicker(stale)
+	s.actionMu.Unlock()
+	assert.Same(t, active, current())
+	assert.Zero(t, f.server.called("Accessibility.getPartialAXTree"))
+	p.onInspectNode(active, p.sessionID, 42)
+	p.onInspectNode(active, p.sessionID, 42)
+	result, err := s.Picks(UserCaller, &leapmuxv1.BrowserPicksQuery{IncludeRead: true})
+	require.NoError(t, err)
+	assert.Len(t, result.GetPicks(), 1)
+	assert.Equal(t, 1, f.server.called("Accessibility.getPartialAXTree"))
 }
 
 func TestSessionPicksQuery(t *testing.T) {
@@ -596,17 +735,17 @@ func TestPickerThatCannotStartGivesControlBack(t *testing.T) {
 	modes := recordInspectModes(f)
 	s := f.session("tab-pick-fail", "agent-tab")
 	f.open(s)
-	err := s.SetPicker(t.Context(), true)
+	err := s.SetPicker(t.Context(), true, "activation-1")
 	require.ErrorContains(t, err, "start the picker (Overlay.enable)")
 	assert.False(t, s.PickerActive())
-	assert.False(t, s.State().GetPickerActive())
+	assert.Empty(t, s.State().GetPickerActivationId())
 	assert.Equal(t, leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT, s.Controller(), "the picker gives back the control that it took")
 	assert.Equal(t, "none", modes.last(), "the failed start turns the inspect mode off")
 
 	g := newSessionFixture(t, nil)
 	g.server.hook("Target.createBrowserContext", func(json.RawMessage) (any, error) { return nil, errors.New("Failed to create a browser context") })
 	closed := g.session("tab-pick-closed", "agent-tab")
-	require.ErrorContains(t, closed.SetPicker(t.Context(), true), "Failed to create a browser context")
+	require.ErrorContains(t, closed.SetPicker(t.Context(), true, "activation-1"), "Failed to create a browser context")
 	assert.False(t, closed.PickerActive())
 	assert.Equal(t, leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT, closed.Controller(), "a picker that never started takes nothing")
 	assert.Zero(t, g.server.called("Overlay.enable"))
@@ -643,7 +782,7 @@ func TestPickerRecordsNoPickOfANodeThatCannotBeRead(t *testing.T) {
 			f.open(s)
 			picks, unsubscribe := s.SubscribePicks()
 			defer unsubscribe()
-			require.NoError(t, s.SetPicker(t.Context(), true))
+			require.NoError(t, s.SetPicker(t.Context(), true, "activation-1"))
 			emitInspect(f, pageOf(t, s, "p1"))
 			eventually(t, "the picker to stop", func() bool { return !s.PickerActive() })
 			// The handler holds the action lock until it returns, so the read
@@ -659,39 +798,90 @@ func TestPickerRecordsNoPickOfANodeThatCannotBeRead(t *testing.T) {
 	}
 }
 
-// A node that LeapMux's world cannot resolve, such as one of a nested frame's
-// document, is read in the page's main world instead.
-func TestPickReadsANodeThatItsWorldCannotResolveInTheMainWorld(t *testing.T) {
+func TestPickUsesTheNestedFramesIsolatedWorld(t *testing.T) {
 	t.Parallel()
 	f := newSessionFixture(t, nil)
 	hookPickAnswers(f)
-	var mu sync.Mutex
-	var contexts []int64
+	f.server.hook("Page.createIsolatedWorld", func(params json.RawMessage) (any, error) {
+		var p struct {
+			FrameID string `json:"frameId"`
+		}
+		_ = json.Unmarshal(params, &p)
+		id := 10
+		if p.FrameID == "nested-frame" {
+			id = 20
+		}
+		return map[string]any{"executionContextId": id}, nil
+	})
 	f.server.hook("DOM.resolveNode", func(params json.RawMessage) (any, error) {
 		var p struct {
 			ExecutionContextID int64 `json:"executionContextId"`
 		}
 		_ = json.Unmarshal(params, &p)
-		mu.Lock()
-		contexts = append(contexts, p.ExecutionContextID)
-		mu.Unlock()
-		if p.ExecutionContextID != 0 {
+		switch p.ExecutionContextID {
+		case 0:
+			return map[string]any{"object": map[string]any{"type": "object", "subtype": "node", "objectId": "page-node"}}, nil
+		case 20:
+			return map[string]any{"object": map[string]any{"type": "object", "subtype": "node", "objectId": "isolated-node"}}, nil
+		default:
 			return nil, errors.New("Node with given id does not belong to the document")
 		}
-		return map[string]any{"object": map[string]any{"type": "object", "subtype": "node", "objectId": "node-main"}}, nil
+	})
+	f.server.hook("Runtime.callFunctionOn", func(params json.RawMessage) (any, error) {
+		// Model a document whose main world replaces DOM methods. Its
+		// isolated world still sees the document's original attributes.
+		id := "nested"
+		if strings.Contains(string(params), "page-node") {
+			id = "from-the-page-world"
+		}
+		return map[string]any{"result": map[string]any{"type": "object", "value": map[string]any{
+			"testAttr": "data-testid", "testId": id, "path": "main > input",
+			"html": `<input type="password">`, "styles": [][]string{{"display", "inline-block"}},
+		}}}, nil
 	})
 	s := f.session("tab-pick-nested", "")
 	f.open(s)
 	p := pageOf(t, s, "")
+	f.server.emit(p.sessionID, "Page.frameNavigated", map[string]any{"frame": map[string]any{
+		"id": "nested-frame", "parentId": "frame-1", "loaderId": "nested-loader",
+		"url": "https://example.test/frame", "securityOrigin": "https://example.test", "mimeType": "text/html",
+	}})
 	pick, err := p.buildPick(t.Context(), p.sessionID, 42)
 	require.NoError(t, err)
-	mu.Lock()
-	defer mu.Unlock()
-	require.Len(t, contexts, 2)
-	assert.NotZero(t, contexts[0], "the first read is in LeapMux's world")
-	assert.Zero(t, contexts[1], "the second read is in the main world")
-	assert.Equal(t, `css=[data-testid="save"]`, pick.GetLocator(), "the pick reads the node through the main world")
-	assert.Equal(t, "main > button", pick.GetElementPath())
+	assert.Equal(t, `css=[data-testid="nested"]`, pick.GetLocator())
+	assert.Equal(t, "main > input", pick.GetElementPath())
+	assert.Equal(t, `<input type="password">`, pick.GetOuterHtml())
+	ref, err := s.refs.Resolve(pick.GetRef())
+	require.NoError(t, err)
+	assert.Equal(t, "nested-frame", string(ref.FrameID))
+	assert.Equal(t, "nested-loader", string(ref.LoaderID))
+}
+
+func TestPickerDiscardsAnExtractingEventWhenTheUserHandsBack(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	hookPickAnswers(f)
+	s := f.session("tab-pick-extract", "agent-tab")
+	f.open(s)
+	p := pageOf(t, s, "p1")
+	started, proceed := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(proceed) })
+	defer release()
+	f.server.hook("Accessibility.getPartialAXTree", func(json.RawMessage) (any, error) {
+		close(started)
+		<-proceed
+		return map[string]any{"nodes": []any{}}, nil
+	})
+	require.NoError(t, s.SetPicker(t.Context(), true, "activation-1"))
+	emitInspect(f, p)
+	<-started
+	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
+	release()
+	s.actionMu.Lock()
+	picks, err := s.Picks(UserCaller, &leapmuxv1.BrowserPicksQuery{IncludeRead: true})
+	s.actionMu.Unlock()
+	require.NoError(t, err)
+	assert.Empty(t, picks.GetPicks(), "the hand-back invalidates the extracting event")
 }
 
 // The box of a pick is the bounding rectangle of its border quad, and the
@@ -895,7 +1085,7 @@ func TestPickOfAnElementInAnOutOfProcessFrame(t *testing.T) {
 	}})
 	picks, unsubscribe := s.SubscribePicks()
 	defer unsubscribe()
-	require.NoError(t, s.SetPicker(t.Context(), true))
+	require.NoError(t, s.SetPicker(t.Context(), true, "activation-1"))
 	f.server.emit("frame-session", "Overlay.inspectNodeRequested", map[string]any{"backendNodeId": 42})
 	pick := waitPick(t, picks)
 
@@ -951,17 +1141,22 @@ func TestPickerPointerHidesTheHighlightOfTheFrameItLeft(t *testing.T) {
 			Action: leapmuxv1.BrowserMouseAction_BROWSER_MOUSE_ACTION_MOVE, X: 20, Y: 20,
 		}}}}))
 	}
+	move(false)
+	assert.Zero(t, f.server.called("DOM.getNodeForLocation"), "with the picker off, a move hits nothing")
+	require.NoError(t, s.SetPicker(t.Context(), true, "activation-1"))
+	startCalls := f.server.called("Overlay.setInspectMode")
+	s.mu.Lock()
+	activation := s.picker
+	s.mu.Unlock()
+	p1.inspectAttachedChild(activation, "frame-session")
+	assert.Equal(t, startCalls, f.server.called("Overlay.setInspectMode"), "late child setup must not restart its inspect tool")
 	hides := func() []string {
 		var sessions []string
-		for _, call := range f.server.callLog("Overlay.hideHighlight") {
+		for _, call := range f.server.callLog("Overlay.setInspectMode")[startCalls:] {
 			sessions = append(sessions, call.sessionID)
 		}
 		return sessions
 	}
-
-	move(false)
-	assert.Zero(t, f.server.called("DOM.getNodeForLocation"), "with the picker off, a move hits nothing")
-	require.NoError(t, s.SetPicker(t.Context(), true))
 	move(true)
 	assert.Empty(t, hides(), "the first frame under the pointer hides nothing")
 	move(true)
@@ -972,6 +1167,11 @@ func TestPickerPointerHidesTheHighlightOfTheFrameItLeft(t *testing.T) {
 	assert.Equal(t, []string{"frame-session"}, hides(), "a move inside the page hides nothing more")
 	move(true)
 	assert.Equal(t, []string{"frame-session", p1.sessionID}, hides(), "entering the frame hides the page's highlight")
+	seq++
+	require.NoError(t, s.ApplyInput(t.Context(), "viewer", seq, []*leapmuxv1.BrowserInputEvent{{
+		Event: &leapmuxv1.BrowserInputEvent_PickerPointerLeave{PickerPointerLeave: "activation-1"},
+	}}))
+	assert.Equal(t, []string{"frame-session", p1.sessionID, "frame-session"}, hides(), "leaving the rendered page hides the child frame's highlight")
 }
 
 // sourcePick runs the session of a tab with a working directory, at an app

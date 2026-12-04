@@ -5,6 +5,7 @@ import type { PublishedTab, TabCreation, TabPlacement, TabPresentation } from '~
 import type { UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
+import type { OptimisticRepoGitSource } from '~/stores/tab.helpers'
 import type { FileOpenSource, Tab } from '~/stores/tab.types'
 import type { TabMetadataStore, TabWritesLanded } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
@@ -66,6 +67,13 @@ export interface PayloadTabCreation extends TabCreationOrigin {
   presentation?: MessageInitShape<typeof TabPresentationSchema>
 }
 
+/** Placement and account captured before a payload open does asynchronous work. */
+export interface PayloadOpenOrigin {
+  workspaceId: string
+  isCurrent: () => boolean
+  registerPayload: (input: Omit<PayloadTabCreation, 'workspaceId'>) => Promise<boolean>
+}
+
 export interface WorkspaceTabCreation extends Omit<AgentTabCreation, 'workspaceId'> {
   title: string
 }
@@ -102,7 +110,7 @@ interface TabSelectionSnapshot {
 interface CreationFrame extends AccountLifetime {
   activeWorkspace: string | null | undefined
   focusedTile: string | null
-  sourceTab: Tab | undefined
+  sourceTab: OptimisticRepoGitSource | undefined
   selectedWorkspaceTab: TabSelectionSnapshot | undefined
   selectedFocusedTab: TabSelectionSnapshot | undefined
   view: Accessor<unknown> | undefined
@@ -266,9 +274,6 @@ export function useTabCreation(options: UseTabCreationOptions) {
       // Retain Git facts without retaining a terminal screen or agent catalogs.
       sourceTab: source
         ? {
-            id: source.id,
-            workspaceId: source.workspaceId,
-            type: source.type,
             workerId: source.workerId,
             workingDir: source.workingDir,
             gitToplevel: source.gitToplevel,
@@ -818,10 +823,29 @@ export function useTabCreation(options: UseTabCreationOptions) {
     }
   }
 
+  function capturePayloadOpenOrigin(workspaceId: string): PayloadOpenOrigin | undefined {
+    const frame = captureFrame({})
+    if (!frame)
+      return undefined
+    const placement = capturePlacement(workspaceId)
+    const isCurrent = () => accountIsCurrent(frame)
+    return {
+      workspaceId,
+      isCurrent,
+      registerPayload: input => isCurrent()
+        ? registerPayloadAt({ ...input, workspaceId }, frame, placement)
+        : Promise.resolve(false),
+    }
+  }
+
   function registerPayload(input: PayloadTabCreation): Promise<boolean> {
     const frame = captureFrame(input)
-    if (!frame)
-      return Promise.resolve(false)
+    return frame
+      ? registerPayloadAt(input, frame)
+      : Promise.resolve(false)
+  }
+
+  function registerPayloadAt(input: PayloadTabCreation, frame: CreationFrame, placement?: TabPlacement): Promise<boolean> {
     try {
       const request = clone(RegisterTabPayloadRequestSchema, create(RegisterTabPayloadRequestSchema, input.request))
       request.creation = undefined
@@ -846,7 +870,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         origin: input,
         frame,
         presentation,
-        placement: () => capturePlacement(input.workspaceId),
+        placement: () => placement ?? capturePlacement(input.workspaceId),
         prepare: (prepared) => {
           request.creation = prepared.creation
           options.metadata.patch(prepared.creation.tabId, {
@@ -895,6 +919,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
 
   return {
     acceptsEarlyMetadata,
+    capturePayloadOpenOrigin,
     openAgent,
     openTerminal,
     registerPayload,

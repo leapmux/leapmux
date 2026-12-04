@@ -36,6 +36,8 @@ export type TabPayloadView
       ownerTabId: string
       /** The agent that may drive the tab besides its owner; empty when none is bound. */
       boundAgentId: string
+      /** The network Worker, or empty to use the Worker that runs the browser. */
+      networkWorkerId: string
     }
 
 /**
@@ -67,6 +69,7 @@ export function tabPayloadView(payload: TabPayload | undefined): TabPayloadView 
       url: kind.value.url,
       ownerTabId: kind.value.ownerTabId,
       boundAgentId: kind.value.boundAgentId,
+      networkWorkerId: kind.value.networkWorkerId,
     }
   }
   return null

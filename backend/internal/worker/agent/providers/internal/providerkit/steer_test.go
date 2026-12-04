@@ -293,6 +293,9 @@ func TestSteerImagesWriteFailure(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, images.Write())
 		require.ErrorIs(t, images.Write(), agent.ErrSteeringUnsupported, "a steer never writes into the directory of another")
+		saved, err := os.ReadFile(images.files[0].path)
+		require.NoError(t, err, "the rejected write keeps the existing image")
+		assert.Equal(t, images.files[0].data, saved)
 	})
 }
 

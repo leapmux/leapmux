@@ -162,7 +162,7 @@ func TestBinaryProviderHTTPSOnly(t *testing.T) {
 		pHTTP := &BinaryProvider{ReleasesURL: "http://insecure.example.com/releases"}
 		_, err := pHTTP.FetchReleaseEntry(ctx, "linux", "amd64")
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "https://")
+		require.EqualError(t, err, "release URL \"http://insecure.example.com/releases\" must use https://")
 
 		// HTTPS index serving an http:// archive URL must be rejected.
 		ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -177,7 +177,7 @@ func TestBinaryProviderHTTPSOnly(t *testing.T) {
 		}
 		_, err = pBadArchive.FetchReleaseEntry(ctx, "linux", "amd64")
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "https://")
+		require.EqualError(t, err, "release index entry for cli-linux-amd64-tar: release URL \"http://evil.example.com/leapmux.tar.gz\" must use https://")
 	})
 
 	t.Run("verifies SHA-256 over TLS and refuses tampered archive with zero cached file", func(t *testing.T) {
@@ -647,7 +647,7 @@ func TestBinaryProviderRejectsOversizedAndTruncatedArchives(t *testing.T) {
 		_, err = provider.ResolveLocalOrDownload(ctx, "linux", "amd64", nil)
 		require.Error(t, err)
 		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE, ErrorCodeOf(err))
-		assert.Contains(t, err.Error(), "truncated")
+		assert.EqualError(t, err, fmt.Sprintf("release archive truncated: expected %d bytes, got %d", len(archiveBytes)+128, len(archiveBytes)))
 
 		mode = "huge-index"
 		_, err = provider.FetchReleaseEntry(ctx, "linux", "amd64")

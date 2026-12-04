@@ -161,7 +161,7 @@ func prepare(root *cobra.Command) {
 	root.CompletionOptions.DisableDefaultCmd = true
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
 		e := Usagef("%s", err.Error())
-		if cmd.HasSubCommands() && strings.HasPrefix(err.Error(), "unknown") {
+		if cmd.HasSubCommands() && !commandRuns(cmd) && strings.HasPrefix(err.Error(), "unknown") {
 			// A group takes no flag of its own beyond --help, so the flag
 			// almost always belongs to a command of the group, typed before
 			// the name of that command.
@@ -226,6 +226,10 @@ func prepare(root *cobra.Command) {
 		if !cmd.Runnable() && cmd.HasSubCommands() && cmd.RunE == nil {
 			// A group run alone prints its help. It is not a failure: the
 			// caller asked what the group holds.
+			if cmd.Annotations == nil {
+				cmd.Annotations = make(map[string]string)
+			}
+			cmd.Annotations[groupHelpAnnotation] = "true"
 			cmd.RunE = func(cmd *cobra.Command, args []string) error {
 				if err := validateAllowedFlags(cmd); err != nil {
 					return err
@@ -238,6 +242,14 @@ func prepare(root *cobra.Command) {
 			cmd.Args = cobra.ArbitraryArgs
 		}
 	})
+}
+
+const groupHelpAnnotation = "leapmux-group-help"
+
+// commandRuns distinguishes commands with an action from groups whose
+// default handler only displays help.
+func commandRuns(cmd *cobra.Command) bool {
+	return cmd.Runnable() && cmd.Annotations[groupHelpAnnotation] != "true"
 }
 
 func walk(cmd *cobra.Command, fn func(*cobra.Command)) {
@@ -595,9 +607,9 @@ const helpTemplate = `{{with (or .Long .Short)}}{{. | trimTrailingWhitespaces}}
 
 {{end}}{{if or .Runnable .HasSubCommands}}{{.UsageString}}{{end}}`
 
-const usageTemplate = `Usage:{{if and .Runnable (not .HasAvailableSubCommands)}}
+const usageTemplate = `Usage:{{if commandRuns .}}
   {{.UseLine}}{{end}}{{if .HasAvailableSubCommands}}
-  {{.CommandPath}} <command>{{end}}{{if and .Runnable (not .HasAvailableSubCommands)}}{{with argUsages .}}
+  {{.CommandPath}} <command>{{end}}{{if commandRuns .}}{{with argUsages .}}
 
 Arguments:
 {{.}}{{end}}{{end}}{{if gt (len .Aliases) 0}}

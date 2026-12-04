@@ -77,7 +77,7 @@ func (x *sourceIndex) build() {
 			return nil
 		}
 		if d.IsDir() {
-			if path != x.root && (d.Name() == "node_modules" || d.Name() == ".git") {
+			if path != x.root && excludedSourceDirectory(d.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -99,36 +99,60 @@ func (x *sourceIndex) build() {
 	}
 }
 
-// sourceFile is a resolved source file: its path on disk and its path
-// relative to the working directory.
+// sourceFile holds the verified open file and its path relative to the
+// working directory. The caller closes the file.
 type sourceFile struct {
-	abs string
-	rel string
+	file *os.File
+	rel  string
 }
 
-// resolveSourcePath turns the path that a page reported into a file on disk
-// inside root:
+// sourceCandidate holds the regular file identity from the rooted lookup.
+type sourceCandidate struct {
+	rel  string
+	info fs.FileInfo
+}
+
+func (c sourceCandidate) open(root *os.Root) (sourceFile, bool) {
+	file, err := root.OpenFile(c.rel, sourceReadFlags, 0)
+	if err != nil {
+		return sourceFile{}, false
+	}
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || !os.SameFile(c.info, info) {
+		_ = file.Close()
+		return sourceFile{}, false
+	}
+	return sourceFile{file: file, rel: filepath.ToSlash(c.rel)}, true
+}
+
+// resolveSourcePath turns the path that a page reported into an open file
+// inside the working directory:
 //   - An absolute path that exists is used as it is, and /@fs/<path> is that
 //     absolute path.
 //   - A dev-server URL path or a relative path resolves by suffix among the
 //     indexed files. Under projectPath (Solid's $sdt_projectPath), a relative
 //     path is tried there first. Several matches resolve to the one that
-//     confirm accepts; none or several confirmed is no source.
-//
-// The result, after filepath.EvalSymlinks, must be a regular file inside
-// root and outside node_modules and .git, so a link to /dev/zero or to a FIFO
-// never reaches a read.
-func resolveSourcePath(root string, index *sourceIndex, given, projectPath string, confirm func(abs string) bool) (sourceFile, bool) {
+//     confirm accepts.
+func resolveSourcePath(rootPath string, index *sourceIndex, given, projectPath string, confirm func(sourceFile) bool) (sourceFile, bool) {
 	given = strings.TrimSpace(given)
-	if root == "" || given == "" {
+	if rootPath == "" || given == "" {
 		return sourceFile{}, false
 	}
+	realRoot, err := filepath.EvalSymlinks(rootPath)
+	if err != nil {
+		return sourceFile{}, false
+	}
+	root, err := os.OpenRoot(realRoot)
+	if err != nil {
+		return sourceFile{}, false
+	}
+	defer func() { _ = root.Close() }()
 	if rest, ok := strings.CutPrefix(given, "/@fs/"); ok {
-		return checkSourceFile(root, "/"+strings.TrimPrefix(rest, "/"))
+		return openSourcePath(root, filepath.FromSlash(viteSourcePath(rest)))
 	}
 	if filepath.IsAbs(given) {
 		if _, err := os.Lstat(given); err == nil {
-			return checkSourceFile(root, given)
+			return openSourcePath(root, given)
 		}
 	}
 	relative := strings.TrimPrefix(strings.TrimPrefix(filepath.ToSlash(given), "./"), "/")
@@ -136,57 +160,84 @@ func resolveSourcePath(root string, index *sourceIndex, given, projectPath strin
 		return sourceFile{}, false
 	}
 	if projectPath != "" && !strings.HasPrefix(given, "/") {
-		if file, ok := checkSourceFile(root, filepath.Join(projectPath, filepath.FromSlash(relative))); ok {
+		if file, ok := openSourcePath(root, filepath.Join(projectPath, filepath.FromSlash(relative))); ok {
 			return file, true
 		}
 	}
-	var found []sourceFile
+	var candidates []sourceCandidate
 	for _, rel := range index.lookup(relative) {
-		if file, ok := checkSourceFile(root, filepath.Join(root, rel)); ok {
-			found = append(found, file)
+		if candidate, ok := checkSourcePath(root, filepath.Join(realRoot, rel)); ok {
+			candidates = append(candidates, candidate)
 		}
 	}
-	switch len(found) {
-	case 0:
-		return sourceFile{}, false
-	case 1:
-		return found[0], true
+	if len(candidates) == 1 {
+		return candidates[0].open(root)
 	}
-	var confirmed []sourceFile
-	for _, file := range found {
-		if confirm != nil && confirm(file.abs) {
-			confirmed = append(confirmed, file)
+	if confirm == nil {
+		return sourceFile{}, false
+	}
+	var confirmed sourceFile
+	for _, candidate := range candidates {
+		file, ok := candidate.open(root)
+		if !ok {
+			continue
 		}
-	}
-	if len(confirmed) != 1 {
-		return sourceFile{}, false
-	}
-	return confirmed[0], true
-}
-
-// checkSourceFile resolves path's links and checks that it is a regular file
-// inside root and outside node_modules and .git.
-func checkSourceFile(root, path string) (sourceFile, bool) {
-	realRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return sourceFile{}, false
-	}
-	real, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return sourceFile{}, false
-	}
-	rel, err := filepath.Rel(realRoot, real)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return sourceFile{}, false
-	}
-	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
-		if part == "node_modules" || part == ".git" {
+		if !confirm(file) {
+			_ = file.file.Close()
+			continue
+		}
+		if confirmed.file != nil {
+			_ = file.file.Close()
+			_ = confirmed.file.Close()
 			return sourceFile{}, false
 		}
+		confirmed = file
 	}
-	info, err := os.Lstat(real)
-	if err != nil || !info.Mode().IsRegular() {
+	return confirmed, confirmed.file != nil
+}
+
+func openSourcePath(root *os.Root, path string) (sourceFile, bool) {
+	candidate, ok := checkSourcePath(root, path)
+	if !ok {
 		return sourceFile{}, false
 	}
-	return sourceFile{abs: real, rel: filepath.ToSlash(rel)}, true
+	return candidate.open(root)
+}
+
+// checkSourcePath resolves links and checks that the target is a regular
+// file within the open root, outside node_modules and .git.
+func checkSourcePath(root *os.Root, path string) (sourceCandidate, bool) {
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return sourceCandidate{}, false
+	}
+	rel, err := filepath.Rel(root.Name(), real)
+	if err != nil || !filepath.IsLocal(rel) {
+		return sourceCandidate{}, false
+	}
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+		if excludedSourceDirectory(part) {
+			return sourceCandidate{}, false
+		}
+	}
+	info, err := root.Lstat(rel)
+	if err != nil || !info.Mode().IsRegular() {
+		return sourceCandidate{}, false
+	}
+	return sourceCandidate{rel: rel, info: info}, true
+}
+
+func excludedSourceDirectory(part string) bool {
+	return strings.EqualFold(part, "node_modules") || strings.EqualFold(part, ".git")
+}
+
+// viteSourcePath restores the leading slash of a POSIX path from a Vite
+// /@fs/ URL. Drive and UNC paths already carry their volumes.
+func viteSourcePath(path string) string {
+	if strings.HasPrefix(path, "/") ||
+		(len(path) >= 2 && path[1] == ':' &&
+			(('A' <= path[0] && path[0] <= 'Z') || ('a' <= path[0] && path[0] <= 'z'))) {
+		return path
+	}
+	return "/" + path
 }

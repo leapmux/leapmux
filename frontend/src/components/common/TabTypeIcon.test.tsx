@@ -15,7 +15,15 @@ function glyphOf(tab: Tab): string | undefined {
 
 describe('TabTypeIcon', () => {
   it('draws a globe for a browser tab', () => {
-    expect(glyphOf({ type: TabType.BROWSER, id: 'b1', workspaceId: 'ws-1' })).toBe('lucide-globe')
+    expect(glyphOf({
+      type: TabType.BROWSER,
+      id: 'b1',
+      workspaceId: 'ws-1',
+      url: '',
+      ownerTabId: '',
+      boundAgentId: '',
+      networkWorkerId: '',
+    })).toBe('lucide-globe')
   })
 
   it('keeps each other payload kind on its own glyph', () => {

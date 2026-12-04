@@ -19,9 +19,9 @@ These selectors and flags repeat across commands on this page.
 |---|---|
 | `--tab string` | browser tab: an id, a unique id prefix, "id:&lt;id&gt;", or "title:&lt;title&gt;" (default: the newest browser tab that this tab owns or is bound to) |
 | `--page string` | page of the browser tab, such as "p2" (default: its active page) |
+| `--expect-url string` | refuse the action unless the URL of the page starts with this prefix |
 | `--approval-timeout duration` | how long the command waits for the user to approve it, such as 2m; at most 10m (default: 1m0s) |
 | `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
-| `--expect-url string` | refuse the action unless the URL of the page starts with this prefix |
 | `<ref>` | A ref from a snapshot, such as "e5" or "@e5". |
 | `<loc>` | An element: a ref from a snapshot, such as "e5" or "@e5"; "css=&lt;selector&gt;" for the first match of a CSS selector in the main frame; or "&lt;x&gt;,&lt;y&gt;" for a point in CSS pixels of the viewport. |
 | `--modifiers string` | modifier keys to hold, joined by "," or "+": alt, ctrl, meta, shift |
@@ -60,7 +60,7 @@ leapmux browser open [url] [flags]
 | `--network string` | open a new browser tab whose connections leave from this Worker: an id, a unique id prefix, "name:&lt;name&gt;", or "self" (implies `--new`; default: the Worker that runs the browser) |
 | `--profile string` | open a new browser tab in this named profile, which keeps its sign-ins; only the user may (implies `--new`) |
 
-_Common: `--tab`, `--page`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser open http://localhost:5173
@@ -94,7 +94,7 @@ leapmux browser list
 
 Close a browser tab and its browser session.
 
-The close runs as "leapmux tab close" does: the Worker checks the close first, then the hub removes the tab, then the Worker closes the session and deletes its files. An agent may close only a browser tab that it opened. Without `--tab`, close closes your browser tab when you have exactly one.
+The close runs as "leapmux tab close" does: the Worker checks the close first, then the hub removes the tab, then the Worker closes the session and deletes its files. Without `--tab`, close selects the newest browser tab that your tab owns or is bound to. An agent may close only a browser tab that it opened.
 
 _Aliases: `rm` · Mutates state._
 
@@ -121,7 +121,7 @@ Open, list, select, and close the pages of a browser tab.
 
 #### `leapmux browser page new`
 
-Open a new page in a browser tab.
+Open a new page in a browser tab. `--expect-url` checks the existing page given by `--page`, or the active page by default.
 
 _Mutates state._
 
@@ -133,7 +133,7 @@ leapmux browser page new [url] [flags]
 |---|---|
 | `[url]` | An http or https URL, or "about:blank" (default: "about:blank"). |
 
-_Common: `--tab`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--page`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser page new http://localhost:5173/settings
@@ -147,7 +147,7 @@ List the pages of a browser tab, with the active page marked.
 leapmux browser page list [flags]
 ```
 
-_Common: `--tab`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--tab`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser page list
@@ -155,7 +155,7 @@ leapmux browser page list
 
 #### `leapmux browser page select`
 
-Make a page the active page of its browser tab.
+Make a page the active page of its browser tab. `--expect-url` checks the positional page. If you give `--page`, its id must match the positional page.
 
 _Mutates state._
 
@@ -167,7 +167,11 @@ leapmux browser page select <page> [flags]
 |---|---|
 | `<page>` | A page id of the browser tab, such as "p2". |
 
-_Common: `--tab`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+| Flag | Description |
+|---|---|
+| `--page string` | page id matching the positional argument |
+
+_Common: `--tab`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser page select p2
@@ -175,7 +179,7 @@ leapmux browser page select p2
 
 #### `leapmux browser page close`
 
-Close a page of a browser tab.
+Close a page of a browser tab. `--expect-url` checks the positional page. If you give `--page`, its id must match the positional page.
 
 _Mutates state._
 
@@ -187,7 +191,11 @@ leapmux browser page close <page> [flags]
 |---|---|
 | `<page>` | A page id of the browser tab, such as "p2". |
 
-_Common: `--tab`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+| Flag | Description |
+|---|---|
+| `--page string` | page id matching the positional argument |
+
+_Common: `--tab`, `--expect-url`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser page close p2
@@ -569,14 +577,10 @@ leapmux browser console --level error --all
 
 ### `leapmux browser network`
 
-List the requests of the page, and show one with its headers and bodies.
-
-#### `leapmux browser network list`
-
 List the requests of the page that you have not read yet.
 
 ```text
-leapmux browser network list [flags]
+leapmux browser network [flags]
 ```
 
 | Flag | Description |
@@ -589,10 +593,10 @@ leapmux browser network list [flags]
 _Common: `--tab`, `--page`, `--approval-timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
-leapmux browser network list
+leapmux browser network
 
 # List the failed requests to an API.
-leapmux browser network list --url /api/ --failed --all
+leapmux browser network --url /api/ --failed --all
 ```
 
 #### `leapmux browser network show`
@@ -609,7 +613,7 @@ leapmux browser network show <request-id> [flags]
 
 | Argument | Description |
 |---|---|
-| `<request-id>` | The id of a request, from "leapmux browser network list". |
+| `<request-id>` | The id of a request, from "leapmux browser network". |
 
 | Flag | Description |
 |---|---|
@@ -1221,7 +1225,7 @@ Each line is a browser command without "leapmux browser", with full command name
 
 run checks every line before it runs the first one. It refuses the whole input when a line does not split, gives no browser command, or has a flag or an argument that the command does not take. Then it runs the lines in order, prints the result of each one, stops at the first line that fails, and exits with the code of that line.
 
-Output flags such as `--json` go on run, not on a line. `--tab`, `--page`, `--approval-timeout`, and an explicit `--worker` on run apply to each line that takes them and does not give its own.
+Output flags such as `--json` go on run, not on a line. `--tab`, `--page`, `--approval-timeout`, and an explicit `--worker` on run apply to each line that takes them and does not give its own. A required positional argument overrides a batch default with the same name.
 
 _Mutates state._
 

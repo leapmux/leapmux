@@ -155,6 +155,9 @@ const (
 	// has no lanes, or it closed meanwhile. Give up as a writer without lanes
 	// does.
 	laneVerdictGiveUp laneVerdict = iota
+	// laneVerdictAdmitted: enough memory became available before the verdict
+	// and the frame entered the queue.
+	laneVerdictAdmitted
 	// laneVerdictShedOther: another lane was shed. Retry the admission.
 	laneVerdictShedOther
 	// laneVerdictShedAsker: the asker's own lane was shed, by this call or by
@@ -206,12 +209,10 @@ func (w *Writer[T]) shedLaneLocked(lane string) laneShedReport {
 	return report
 }
 
-// shedForVerdict answers a byte-budget verdict for a frame of the asker's
-// lane, charged size bytes: it sheds the lane that holds the most, or reports
-// that the writer must give up. An unfittable frame sheds only the asker's
-// lane, because a frame larger than the whole budget is refused at any
-// occupancy, and shedding another lane could never make room for it.
-func (w *Writer[T]) shedForVerdict(asker string, size int64, unfittable bool) laneVerdict {
+// applyPressureVerdict retries admission before choosing a victim. A drain
+// may have freed memory while the enqueue waited for a pool verdict. An
+// unfittable frame sheds its own lane because no occupancy can admit it.
+func (w *Writer[T]) applyPressureVerdict(item T, asker string, size int64, unfittable bool) laneVerdict {
 	w.mu.Lock()
 	if w.closed {
 		w.mu.Unlock()
@@ -225,6 +226,11 @@ func (w *Writer[T]) shedForVerdict(asker string, size int64, unfittable bool) la
 	}
 	victim := asker
 	if !unfittable {
+		if w.admitDataLocked(item, asker, size) == Admitted {
+			w.mu.Unlock()
+			w.signalWake()
+			return laneVerdictAdmitted
+		}
 		victim = w.lanes.victim(asker, size)
 	}
 	if victim == connectionLane {

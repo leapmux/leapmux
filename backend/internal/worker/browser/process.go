@@ -139,7 +139,9 @@ type browserProcess struct {
 	exited  chan struct{}
 	exitErr error
 
-	stopOnce sync.Once
+	closeOnce sync.Once
+	closing   bool // set once by closeOnce
+	stopOnce  sync.Once
 }
 
 // launchArgs are the browser's arguments on goos, apart from the pipe
@@ -358,29 +360,37 @@ func lastLines(text string, n int) string {
 	return strings.Join(lines, " | ")
 }
 
-// stop asks the browser to close, waits up to closeGrace for it to exit, then
-// terminates its process tree and removes its run directory. The run directory
-// is removed even when the wait times out. A profile's process has no run
-// directory: Browser.close lets it commit its cookies to its own directory,
-// which stays.
+// stop asks the browser to close within the caller's grace. A zero or
+// negative budget uses the normal grace for a stop outside shutdown.
 func (p *browserProcess) stop(budget time.Duration) {
-	p.stopOnce.Do(func() {
-		grace := closeGrace
-		if budget > 0 && budget < grace {
-			grace = budget
+	if budget <= 0 {
+		budget = closeGrace
+	}
+	p.stopAt(p.clock.Now().Add(budget))
+}
+
+// stopAt waits for Chromium to exit by deadline, including the time it takes
+// to receive Browser.close. A profile can commit its cookies before exit.
+func (p *browserProcess) stopAt(deadline time.Time) {
+	grace := min(closeGrace, deadline.Sub(p.clock.Now()))
+	if grace > 0 {
+		p.closeOnce.Do(func() {
+			if !connEnded(p) {
+				p.closing = true
+				go func() { _ = p.conn.Call(context.Background(), "", "Browser.close", nil, nil) }()
+			}
+		})
+		if p.closing {
+			timer := p.clock.NewTimer(grace, "browser", "close")
+			defer timer.Stop()
+			select {
+			case <-p.exited:
+			case <-timer.C:
+				slog.Warn("the browser ignored Browser.close; terminating it")
+			}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), grace)
-		_ = p.conn.Call(ctx, "", "Browser.close", nil, nil)
-		cancel()
-		timer := p.clock.NewTimer(grace, "browser", "close")
-		select {
-		case <-p.exited:
-		case <-timer.C:
-			slog.Warn("the browser ignored Browser.close; terminating it")
-		}
-		timer.Stop()
-		p.release()
-	})
+	}
+	p.kill()
 }
 
 // kill terminates the process tree at once and removes the run directory.

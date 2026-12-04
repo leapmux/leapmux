@@ -94,10 +94,11 @@ type fileChooser struct {
 	backend   cdp.BackendNodeID
 	multiple  bool
 	accept    string
+	origin    string
 }
 
 func (c *fileChooser) state() *leapmuxv1.BrowserFileChooser {
-	return &leapmuxv1.BrowserFileChooser{ChooserId: c.id, Multiple: c.multiple, Accept: c.accept}
+	return &leapmuxv1.BrowserFileChooser{ChooserId: c.id, Multiple: c.multiple, Accept: c.accept, Origin: c.origin}
 }
 
 // ---- Downloads ---------------------------------------------------------------
@@ -528,6 +529,10 @@ func cutFileName(name string) string {
 // such as CON or COM1, with or without an extension.
 func windowsReservedName(name string) bool {
 	base := strings.ToUpper(name)
+	// An explicit directory path still opens these console devices.
+	if base == "CONIN$" || base == "CONOUT$" {
+		return true
+	}
 	if i := strings.IndexByte(base, '.'); i >= 0 {
 		base = base[:i]
 	}
@@ -577,6 +582,15 @@ func (p *Page) onFileChooserOpened(sessionID string, ev cdppage.EventFileChooser
 	if err := p.callOn(ctx, sessionID, cdpdom.CommandDescribeNode, &cdpdom.DescribeNodeParams{BackendNodeID: ev.BackendNodeID}, &desc); err == nil && desc.Node != nil {
 		accept = nodeAttribute(desc.Node, "accept")
 	}
+	var origin string
+	if ev.FrameID != "" {
+		// Use the chooser's effective origin. Its URL alone could identify
+		// a site even when a sandbox gives the document an opaque origin.
+		effective, _ := p.readEffectiveFrameOrigin(ctx, NodeRef{SessionID: sessionID, FrameID: ev.FrameID})
+		if strings.HasPrefix(effective, "https://") || strings.HasPrefix(effective, "http://") {
+			origin = effective
+		}
+	}
 	cancel()
 	chooser := &fileChooser{
 		id:        randomID(),
@@ -584,6 +598,7 @@ func (p *Page) onFileChooserOpened(sessionID string, ev cdppage.EventFileChooser
 		backend:   ev.BackendNodeID,
 		multiple:  ev.Mode == cdppage.FileChooserOpenedModeSelectMultiple,
 		accept:    accept,
+		origin:    origin,
 	}
 	p.s.mu.Lock()
 	if p.stopped || p.navigations != navigations {

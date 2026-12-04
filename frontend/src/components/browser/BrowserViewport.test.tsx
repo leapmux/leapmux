@@ -1,9 +1,10 @@
+import type { BrowserFrameDelivery } from './browserStream'
 import type { BrowserViewportGeometry, BrowserViewportProps } from './BrowserViewport'
 import type { BrowserFrame, BrowserInputEvent } from '~/generated/proto/leapmux/v1/browser_pb'
 import type { BrowserFrameInfo } from '~/stores/browser.store'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
+import { createSignal, mergeProps } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BrowserFrameSchema, BrowserKeyAction, BrowserMouseAction } from '~/generated/proto/leapmux/v1/browser_pb'
 import { deferred, flush } from '~/test-support/async'
@@ -62,11 +63,21 @@ function frame(seq: bigint): BrowserFrame {
   })
 }
 
+const activeAttempt = () => true
+function deliver(frame: BrowserFrame): BrowserFrameDelivery {
+  return {
+    frame,
+    isCurrent: activeAttempt,
+    acknowledge: vi.fn(),
+  }
+}
+
 function renderViewport(overrides: Partial<BrowserViewportProps> = {}) {
-  let draw: ((frame: BrowserFrame) => void) | undefined
+  let draw: ((delivery: BrowserFrameDelivery) => void) | undefined
   const inputs: BrowserInputEvent[] = []
-  const props: BrowserViewportProps = {
+  const defaults: BrowserViewportProps = {
     active: true,
+    fitToPane: false,
     inputEnabled: true,
     picking: false,
     frameRef: (fn) => {
@@ -77,8 +88,8 @@ function renderViewport(overrides: Partial<BrowserViewportProps> = {}) {
     onInput: event => inputs.push(event),
     onPressWhileLocked: vi.fn(),
     onCopy: vi.fn(),
-    ...overrides,
   }
+  const props = mergeProps(defaults, overrides)
   const result = render(() => <BrowserViewport {...props} />)
   const viewport = screen.getByTestId('browser-viewport')
   return {
@@ -89,7 +100,7 @@ function renderViewport(overrides: Partial<BrowserViewportProps> = {}) {
     draw: (f: BrowserFrame) => {
       if (!draw)
         throw new Error('the viewport took no draw function')
-      draw(f)
+      draw(deliver(f))
     },
   }
 }
@@ -200,6 +211,29 @@ describe('BrowserViewport', () => {
     expect(viewport).not.toHaveAttribute('data-frame-seq')
   })
 
+  it('acknowledges a frame without recording a paint when the pane is collapsed', async () => {
+    paneAt(0, 0)
+    const { draw, viewport, props } = renderViewport()
+
+    draw(frame(1n))
+    await flush()
+
+    expect(context.drawImage).not.toHaveBeenCalled()
+    expect(viewport).not.toHaveAttribute('data-frame-seq')
+    expect(props.onFrameDone).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ seq: 1n }), false)
+  })
+
+  it('acknowledges a frame without recording a paint when the canvas has no context', async () => {
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(null)
+    const { draw, viewport, props } = renderViewport()
+
+    draw(frame(1n))
+    await flush()
+
+    expect(viewport).not.toHaveAttribute('data-frame-seq')
+    expect(props.onFrameDone).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ seq: 1n }), false)
+  })
+
   it('decodes nothing while not active, and answers each frame', async () => {
     const { draw, props } = renderViewport({ active: false })
     draw(frame(1n))
@@ -212,10 +246,11 @@ describe('BrowserViewport', () => {
     FakeResizeObserver.instances = []
     vi.stubGlobal('ResizeObserver', FakeResizeObserver)
     const [active, setActive] = createSignal(true)
-    let draw: ((frame: BrowserFrame) => void) | undefined
+    let draw: ((delivery: BrowserFrameDelivery) => void) | undefined
     render(() => (
       <BrowserViewport
         active={active()}
+        fitToPane={false}
         inputEnabled
         picking={false}
         frameRef={(fn) => {
@@ -228,7 +263,7 @@ describe('BrowserViewport', () => {
         onCopy={() => {}}
       />
     ))
-    draw!(frame(1n))
+    draw!(deliver(frame(1n)))
     await flush()
     await flush()
     const viewport = screen.getByTestId('browser-viewport')
@@ -264,8 +299,68 @@ describe('BrowserViewport', () => {
       expect(context.imageSmoothingQuality).toBe('high')
     })
 
-    it('reads a device pixel ratio of 0 as 1', () => {
-      vi.stubGlobal('devicePixelRatio', 0)
+    it('fits the decoded pixels and maps input across the full page', async () => {
+      vi.stubGlobal('devicePixelRatio', 2)
+      const bitmap = {
+        width: 640,
+        height: 400,
+        close: vi.fn(),
+      }
+      vi.mocked(createImageBitmap).mockResolvedValueOnce(bitmap as ImageBitmap)
+      const { draw, viewport, inputs } = renderViewport()
+      draw(frame(1n))
+      await flush()
+
+      expect(context.drawImage).toHaveBeenCalledExactlyOnceWith(bitmap, 320, 600, 640, 400)
+      fireEvent.pointerMove(viewport, { pointerType: 'mouse', clientX: 240, clientY: 350 })
+      expect(mouseEvents(inputs)).toEqual([
+        expect.objectContaining({ x: 320, y: 200 }),
+      ])
+    })
+
+    it('redraws at pane size when Fit is selected and maps input across the enlarged image', async () => {
+      vi.stubGlobal('devicePixelRatio', 2)
+      vi.mocked(createImageBitmap).mockImplementation(async () => ({
+        width: 640,
+        height: 400,
+        close: vi.fn(),
+      } as unknown as ImageBitmap))
+      const [fitToPane, setFitToPane] = createSignal(false)
+      const { draw, viewport, inputs, props } = renderViewport({
+        get fitToPane() {
+          return fitToPane()
+        },
+      })
+      draw(frame(1n))
+      await flush()
+      expect(context.drawImage).toHaveBeenLastCalledWith(expect.anything(), 320, 600, 640, 400)
+
+      setFitToPane(true)
+      await flush()
+      expect(context.drawImage).toHaveBeenLastCalledWith(expect.anything(), 0, 400, 1280, 800)
+      fireEvent.pointerMove(viewport, {
+        pointerType: 'mouse',
+        clientX: 80,
+        clientY: 250,
+      })
+      expect(mouseEvents(inputs)).toEqual([
+        expect.objectContaining({ x: 160, y: 100 }),
+      ])
+
+      setFitToPane(false)
+      await flush()
+      expect(context.drawImage).toHaveBeenLastCalledWith(expect.anything(), 320, 600, 640, 400)
+      fireEvent.pointerMove(viewport, {
+        pointerType: 'mouse',
+        clientX: 80,
+        clientY: 250,
+      })
+      expect(mouseEvents(inputs)).toHaveLength(1)
+      expect(props.onFrameDone).toHaveBeenCalledOnce()
+    })
+
+    it.each([0, Number.POSITIVE_INFINITY, Number.NaN])('reads an invalid device pixel ratio of %s as 1', (ratio) => {
+      vi.stubGlobal('devicePixelRatio', ratio)
       const { props } = renderViewport()
       expect(props.onViewSize).toHaveBeenCalledWith({ width: 640, height: 800, devicePixelRatio: 1 })
     })
@@ -311,11 +406,11 @@ describe('BrowserViewport', () => {
     const frameRef = vi.fn<BrowserViewportProps['frameRef']>()
     const { props, result, viewport } = renderViewport({ frameRef })
     const draw = frameRef.mock.calls[0]![0]!
-    draw(frame(1n))
+    draw(deliver(frame(1n)))
     await flush()
     await flush()
     vi.mocked(createImageBitmap).mockReturnValueOnce(decoding.promise as unknown as Promise<ImageBitmap>)
-    draw(frame(2n))
+    draw(deliver(frame(2n)))
     await flush()
 
     const canvas = viewport.querySelector('canvas')!
@@ -344,11 +439,12 @@ describe('BrowserViewport', () => {
     const [active, setActive] = createSignal(true)
     const decoding = deferred<{ width: number, height: number, close: ReturnType<typeof vi.fn> }>()
     vi.mocked(createImageBitmap).mockReturnValueOnce(decoding.promise as unknown as Promise<ImageBitmap>)
-    let draw: ((frame: BrowserFrame) => void) | undefined
+    let draw: ((delivery: BrowserFrameDelivery) => void) | undefined
     const onFrameDone = vi.fn<(frame: BrowserFrameInfo, painted: boolean) => void>()
     render(() => (
       <BrowserViewport
         active={active()}
+        fitToPane={false}
         inputEnabled
         picking={false}
         frameRef={(fn) => {
@@ -361,7 +457,7 @@ describe('BrowserViewport', () => {
         onCopy={() => {}}
       />
     ))
-    draw!(frame(1n))
+    draw!(deliver(frame(1n)))
     await flush()
     setActive(false)
     const late = {
@@ -602,6 +698,7 @@ describe('BrowserViewport', () => {
       expect(wheels.length).toBeGreaterThan(0)
       expect(wheels.every(deltaY => deltaY > 0), 'a finger that moves up scrolls the page down').toBe(true)
       expect(inputs.some(event => event.event.case === 'mouse'), 'a swipe clicks nothing').toBe(false)
+      expect(screen.getByTestId('browser-keyboard')).not.toHaveFocus()
     })
 
     it('turns a tap into a click', async () => {
@@ -620,6 +717,47 @@ describe('BrowserViewport', () => {
       })
       expect(inputs.map(event => event.event.case === 'mouse' && event.event.value.action))
         .toEqual([BrowserMouseAction.MOVE, BrowserMouseAction.DOWN, BrowserMouseAction.UP])
+    })
+
+    it('focuses the keyboard during a valid touch tap and sends its text after the click', async () => {
+      const { viewport, inputs } = await paintedViewport()
+      const sink = screen.getByTestId('browser-keyboard') as HTMLTextAreaElement
+      const tap = {
+        pointerType: 'touch',
+        pointerId: 7,
+        clientX: 320,
+        clientY: 400,
+      }
+      fireEvent.pointerDown(viewport, tap)
+      expect(sink).not.toHaveFocus()
+      fireEvent.pointerUp(viewport, tap)
+      expect(sink).toHaveFocus()
+      fireEvent.input(document.activeElement!, {
+        target: { value: 'hello' },
+        inputType: 'insertText',
+        data: 'hello',
+      })
+      expect(inputs.map(event => event.event.case)).toEqual([
+        'mouse',
+        'mouse',
+        'mouse',
+        'insertText',
+      ])
+      expect(inputs.at(-1)?.event.value).toBe('hello')
+    })
+
+    it('uses the touch start when the release reports no coordinates', async () => {
+      const { viewport, inputs } = await paintedViewport()
+      const touch = { pointerType: 'touch', pointerId: 7 }
+      fireEvent.pointerDown(viewport, { ...touch, clientX: 320, clientY: 400 })
+      fireEvent.pointerUp(viewport, { ...touch, clientX: 0, clientY: 0 })
+
+      expect(screen.getByTestId('browser-keyboard')).toHaveFocus()
+      expect(mouseEvents(inputs)).toEqual([
+        expect.objectContaining({ action: BrowserMouseAction.MOVE, x: 640, y: 400 }),
+        expect.objectContaining({ action: BrowserMouseAction.DOWN, x: 640, y: 400 }),
+        expect.objectContaining({ action: BrowserMouseAction.UP, x: 640, y: 400 }),
+      ])
     })
 
     it('moves the keyboard focus to its sink on a press', async () => {
@@ -746,7 +884,28 @@ describe('BrowserViewport', () => {
       ])
     })
 
-    it('sends no release after the pointer is cancelled', async () => {
+    it('releases a drag at the content edge when the pointer leaves above the image', async () => {
+      const { viewport, inputs, draw } = renderViewport()
+      const image = frame(1n)
+      image.offsetTop = 100
+      draw(image)
+      await flush()
+      await flush()
+      const pointer = {
+        pointerType: 'mouse',
+        pointerId: 1,
+        clientX: 320,
+        button: 0,
+      }
+      fireEvent.pointerDown(viewport, { ...pointer, clientY: 400, buttons: 1 })
+      fireEvent.pointerUp(viewport, { ...pointer, clientY: 100, buttons: 0 })
+      expect(mouseEvents(inputs)).toMatchObject([
+        { action: BrowserMouseAction.DOWN, x: 640, y: 300 },
+        { action: BrowserMouseAction.UP, x: 640, y: 0 },
+      ])
+    })
+
+    it('releases a cancelled press once at its last point', async () => {
       const { viewport, inputs } = await paintedViewport()
       fireEvent.pointerDown(viewport, {
         pointerType: 'mouse',
@@ -765,7 +924,15 @@ describe('BrowserViewport', () => {
         clientX: 320,
         clientY: 400,
       })
-      expect(mouseEvents(inputs).map(event => event.action)).toEqual([BrowserMouseAction.DOWN])
+      expect(mouseEvents(inputs)).toMatchObject([
+        { action: BrowserMouseAction.DOWN, x: 640, y: 400 },
+        {
+          action: BrowserMouseAction.UP,
+          x: 640,
+          y: 400,
+          clickCount: 1,
+        },
+      ])
     })
 
     it('sends no hover over the letterbox, but moves a drag that leaves the frame along its edge', async () => {
@@ -853,19 +1020,47 @@ describe('BrowserViewport', () => {
     })
   })
 
-  describe('the touch picker', () => {
+  describe('the element picker', () => {
+    it('drops a touch choice when a new picker activation replaces it', async () => {
+      const [activationId, setActivationId] = createSignal('activation-1')
+      const { draw, viewport, inputs } = renderViewport({
+        picking: true,
+        get pickerActivationId() {
+          return activationId()
+        },
+      })
+      draw(frame(1n))
+      await flush()
+      const touch = {
+        pointerType: 'touch',
+        pointerId: 7,
+        clientX: 320,
+        clientY: 400,
+      }
+      fireEvent.pointerDown(viewport, touch)
+      fireEvent.pointerUp(viewport, touch)
+      expect(screen.getByTestId('browser-use-element')).toBeVisible()
+
+      setActivationId('activation-2')
+      await flush()
+      expect(screen.queryByTestId('browser-use-element')).not.toBeInTheDocument()
+      expect(mouseEvents(inputs).map(event => event.action)).toEqual([BrowserMouseAction.MOVE])
+    })
+
     /** A painted viewport whose picker runs while `picking` holds. */
     async function pickingViewport(painted: BrowserFrame = frame(1n)) {
       const [picking, setPicking] = createSignal(true)
       const [active, setActive] = createSignal(true)
       const [inputEnabled, setInputEnabled] = createSignal(true)
-      let draw: ((frame: BrowserFrame) => void) | undefined
+      let draw: ((delivery: BrowserFrameDelivery) => void) | undefined
       const inputs: BrowserInputEvent[] = []
       render(() => (
         <BrowserViewport
           active={active()}
+          fitToPane={false}
           inputEnabled={inputEnabled()}
           picking={picking()}
+          pickerActivationId="activation-1"
           frameRef={(fn) => {
             draw = fn
           }}
@@ -876,7 +1071,7 @@ describe('BrowserViewport', () => {
           onCopy={vi.fn()}
         />
       ))
-      draw?.(painted)
+      draw?.(deliver(painted))
       await flush()
       await flush()
       return {
@@ -910,6 +1105,37 @@ describe('BrowserViewport', () => {
         event.event.value.y,
       ])
     }
+
+    it('clears the picker hover once when the mouse moves into the letterbox', async () => {
+      const { viewport, inputs } = await pickingViewport()
+      const mouse = { pointerType: 'mouse', pointerId: 1, clientX: 320 }
+      fireEvent.pointerMove(viewport, { ...mouse, clientY: 400 })
+      fireEvent.pointerMove(viewport, { ...mouse, clientY: 100 })
+      fireEvent.pointerMove(viewport, { ...mouse, clientY: 90 })
+      fireEvent.pointerLeave(viewport, { ...mouse, clientY: -1 })
+      fireEvent.pointerMove(viewport, { ...mouse, clientY: 400 })
+      expect(inputs.map(input => input.event.case)).toEqual(['mouse', 'pickerPointerLeave', 'mouse'])
+      expect(inputs[1]?.event).toEqual({ case: 'pickerPointerLeave', value: 'activation-1' })
+    })
+
+    it('clears the picker hover on a direct viewport exit', async () => {
+      const { viewport, inputs } = await pickingViewport()
+      const mouse = { pointerType: 'mouse', pointerId: 1 }
+      fireEvent.pointerMove(viewport, { ...mouse, clientX: 320, clientY: 400 })
+      fireEvent.pointerLeave(viewport, { ...mouse, clientX: -1, clientY: 400 })
+      fireEvent.pointerLeave(viewport, { ...mouse, clientX: -2, clientY: 400 })
+      expect(inputs.map(input => input.event.case)).toEqual(['mouse', 'pickerPointerLeave'])
+    })
+
+    it('keeps the touch choice when the mouse pointer leaves', async () => {
+      const { viewport, inputs } = await pickingViewport()
+      const mouse = { pointerType: 'mouse', pointerId: 1 }
+      fireEvent.pointerMove(viewport, { ...mouse, clientX: 320, clientY: 400 })
+      tap(viewport, 160, 300)
+      fireEvent.pointerLeave(viewport, { ...mouse, clientX: -1, clientY: 400 })
+      expect(inputs.map(input => input.event.case)).toEqual(['mouse', 'mouse'])
+      expect(screen.getByTestId('browser-use-element')).toBeInTheDocument()
+    })
 
     it('sends only a move for a tap, and shows Use this element at it', async () => {
       const { viewport, inputs } = await pickingViewport()
@@ -969,6 +1195,11 @@ describe('BrowserViewport', () => {
 
     it('shows Use this element below a tap at the top edge', async () => {
       // A 640x800 page fills the 640x800 pane, so its top row is the pane's.
+      vi.mocked(createImageBitmap).mockResolvedValueOnce({
+        width: 640,
+        height: 800,
+        close: vi.fn(),
+      } as ImageBitmap)
       const { viewport } = await pickingViewport(create(BrowserFrameSchema, {
         seq: 1n,
         pageId: 'p1',

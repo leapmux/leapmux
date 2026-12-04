@@ -15,9 +15,10 @@ func (svc *Service) handleAnswerBrowserApproval(ctx context.Context, caller chan
 	if !ok {
 		return
 	}
+	defer call.release()
 	if err := call.session.AnswerApproval(req.GetApprovalId(), req.GetDecision()); err != nil {
-		sendBrowserSessionError(sender, err)
+		call.sendError(sender, err)
 		return
 	}
-	sendProtoResponse(sender, &leapmuxv1.AnswerBrowserApprovalResponse{})
+	call.respond(sender, &leapmuxv1.AnswerBrowserApprovalResponse{})
 }

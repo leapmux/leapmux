@@ -194,49 +194,47 @@ export const BrowserRecordingPlayer: Component<BrowserRecordingPlayerProps> = (p
   let stage!: HTMLDivElement
   let canvas!: HTMLCanvasElement
   let disposed = false
-  // The frame on the canvas; its bytes draw it again after a resize.
-  let shown: BrowserRecordedFrame | undefined
-  // Draws run one at a time, so a resize never draws an older frame last.
-  let painting: Promise<void> = Promise.resolve()
+  let needsRedraw = false
 
-  /** Draw `frame`, and report whether the canvas now shows it. */
-  const paint = async (frame: BrowserRecordedFrame): Promise<boolean> => {
+  /** Draw `frame` and update the marker when the canvas shows it. */
+  const paint = async (frame: BrowserRecordedFrame) => {
     let bitmap: ImageBitmap | undefined
     try {
       bitmap = await createImageBitmap(new Blob([frame.jpeg as BlobPart], { type: 'image/jpeg' }))
       if (disposed)
-        return false
+        return
+      // Use the stage's current size even if it changed during the decode.
+      needsRedraw = false
       const rect = stage.getBoundingClientRect()
       const dpr = window.devicePixelRatio > 0
         ? window.devicePixelRatio
         : 1
-      canvas.width = Math.round(rect.width * dpr)
-      canvas.height = Math.round(rect.height * dpr)
+      const width = Math.round(rect.width * dpr)
+      const height = Math.round(rect.height * dpr)
       const context = canvas.getContext('2d')
       // A recorded frame states no size in CSS px; the screencast sized it
       // for a viewer's device pixels, which this screen's ratio approximates.
       const drawn = fitFrame(rect, { width: bitmap.width / dpr, height: bitmap.height / dpr })
-      if (!context)
-        return false
-      context.clearRect(0, 0, canvas.width, canvas.height)
-      if (drawn)
-        context.drawImage(bitmap, drawn.x * dpr, drawn.y * dpr, drawn.width * dpr, drawn.height * dpr)
-      return true
+      if (!context || !drawn || width <= 0 || height <= 0) {
+        canvas.width = 0
+        canvas.height = 0
+        setFrameIndex(undefined)
+        return
+      }
+      if (canvas.width !== width)
+        canvas.width = width
+      if (canvas.height !== height)
+        canvas.height = height
+      context.clearRect(0, 0, width, height)
+      context.drawImage(bitmap, drawn.x * dpr, drawn.y * dpr, drawn.width * dpr, drawn.height * dpr)
+      setFrameIndex(frame.index)
     }
     catch (err) {
       log.debug('a recorded frame did not decode; the player keeps the previous picture', { index: frame.index, err })
-      return false
     }
     finally {
       bitmap?.close()
     }
-  }
-
-  /** Queue a draw of `frame` after the draws before it, and report whether it drew. */
-  const draw = (frame: BrowserRecordedFrame): Promise<boolean> => {
-    const drawn = painting.then(() => paint(frame))
-    painting = drawn.then(() => undefined)
-    return drawn
   }
 
   // The position that the canvas should show, in ms from the start, and
@@ -270,17 +268,15 @@ export const BrowserRecordingPlayer: Component<BrowserRecordingPlayerProps> = (p
           const frame = await reader.frameAt(start + target)
           if (disposed)
             return
-          // A frame that did not decode leaves the previous picture, which
-          // stays the frame on the canvas, the one that a resize draws again.
-          if (frame && frame.index !== shown?.index && await draw(frame)) {
-            if (disposed)
-              return
-            shown = frame
-            setFrameIndex(frame.index)
-          }
+          const redraw = needsRedraw
+          needsRedraw = false
+          if (frame && (redraw || frame.index !== frameIndex()))
+            await paint(frame)
+          if (disposed)
+            return
           if (frame)
             reader.prefetchAfter(frame.index)
-        } while (wanted !== target)
+        } while (wanted !== target || needsRedraw)
       }
       catch (err) {
         if (!disposed) {
@@ -328,8 +324,8 @@ export const BrowserRecordingPlayer: Component<BrowserRecordingPlayerProps> = (p
 
   onMount(() => {
     const observer = createRafResizeObserver(() => {
-      if (shown)
-        void draw(shown)
+      needsRedraw = true
+      show(wanted)
     })
     observer?.observe(stage)
     // Play shows the first frame; a recording that lasted no time does not
@@ -340,7 +336,6 @@ export const BrowserRecordingPlayer: Component<BrowserRecordingPlayerProps> = (p
       disposed = true
       observer?.disconnect()
       clearTimeout(timer)
-      shown = undefined
       // A zero size releases the canvas's backing store.
       canvas.width = 0
       canvas.height = 0

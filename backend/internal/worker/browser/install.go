@@ -16,11 +16,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/coder/quartz"
 	"github.com/shirou/gopsutil/v4/process"
 
 	"github.com/leapmux/leapmux/internal/util/execfile"
 	"github.com/leapmux/leapmux/internal/util/filelock"
+	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/verifieddownload"
 )
 
@@ -52,9 +52,6 @@ type InstallOptions struct {
 	HTTPClient *http.Client
 	// OnProgress receives the download's percentage. Nil reports nothing.
 	OnProgress func(percent int32)
-	// Clock times the waits between the download's attempts. Nil selects the
-	// real clock.
-	Clock quartz.Clock
 	// Prune says what happens to the other versions. The zero value selects
 	// PruneUnused.
 	Prune PruneMode
@@ -107,15 +104,17 @@ func (e *InstallError) Unwrap() error { return e.Err }
 //
 // Its steps, in this order:
 //  1. Take the cross-process lock <Dir>/.install.lock, held to the end.
-//  2. Check again whether <version>-<platform> exists. When it does, write
-//     .last-used under PruneStale, and return it with no download.
+//  2. Check again whether <version>-<platform> exists. Return a valid
+//     install without a download, and write .last-used under PruneStale.
+//     Refuse a path that exists without a valid install.
 //  3. Remove every leftover staging directory of an interrupted install.
 //  4. Create a new staging directory.
 //  5. Download the archive into the staging directory, verified. A dropped
 //     connection, a server error, or a body that ends early starts another
 //     attempt, which resumes where the last one stopped (verifieddownload).
 //  6. Extract the zip into the staging directory.
-//  7. Rename the extracted tree to <version>-<platform>.
+//  7. Rename the extracted tree to <version>-<platform> if the destination
+//     is still absent.
 //  8. Under PruneStale, write .last-used in it.
 //  9. Prune the other versions as opts.Prune says.
 //
@@ -145,6 +144,11 @@ func Install(ctx context.Context, opts InstallOptions) (Executable, error) {
 		}
 		return Executable{Path: exe, Version: pin.Version, Managed: true}, nil
 	}
+	if _, err := os.Lstat(target); err == nil {
+		return Executable{}, fmt.Errorf("install Chrome for Testing into %s: the path already exists without a browser executable: %w", target, fs.ErrExist)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return Executable{}, fmt.Errorf("inspect the Chrome for Testing install at %s: %w", target, err)
+	}
 
 	removeStagingDirs(opts.Dir)
 
@@ -156,11 +160,7 @@ func Install(ctx context.Context, opts InstallOptions) (Executable, error) {
 	// holds only the downloaded archive.
 	defer func() { _ = os.RemoveAll(staging) }()
 
-	archive, err := verifieddownload.Fetch(ctx, verifieddownload.Spec{URL: pin.URL, Size: pin.Size, SHA256: pin.SHA256}, staging, verifieddownload.Options{
-		Client:     opts.httpClient(),
-		OnProgress: opts.OnProgress,
-		Clock:      opts.Clock,
-	})
+	archive, err := verifieddownload.Fetch(ctx, opts.httpClient(), verifieddownload.Spec{URL: pin.URL, Size: pin.Size, SHA256: pin.SHA256}, staging, opts.OnProgress)
 	if err != nil {
 		return Executable{}, &InstallError{Message: fmt.Sprintf("download Chrome for Testing %s for %s: %v", pin.Version, pin.Platform, err), Err: err}
 	}
@@ -173,7 +173,10 @@ func Install(ctx context.Context, opts InstallOptions) (Executable, error) {
 	if _, ok := executableIn(tree, pin.Platform); !ok {
 		return Executable{}, &InstallError{Message: fmt.Sprintf("the Chrome for Testing %s archive for %s holds no browser executable", pin.Version, pin.Platform)}
 	}
-	if err := os.Rename(tree, target); err != nil {
+	if err := ctx.Err(); err != nil {
+		return Executable{}, err
+	}
+	if err := atomicfile.RenameNoReplace(tree, target); err != nil {
 		return Executable{}, fmt.Errorf("install Chrome for Testing into %s: %w", target, err)
 	}
 	exe, _ := executableIn(target, pin.Platform)
@@ -354,7 +357,7 @@ func (opts InstallOptions) extract(ctx context.Context, archive *os.File, dest s
 			return err
 		}
 		remaining := limit - total
-		written, err := writeEntry(entry, path, remaining, writeExecutable)
+		written, err := writeEntry(ctx, entry, path, remaining, writeExecutable)
 		if err != nil {
 			return err
 		}
@@ -368,13 +371,13 @@ func (opts InstallOptions) extract(ctx context.Context, archive *os.File, dest s
 			return err
 		}
 	}
-	return nil
+	return ctx.Err()
 }
 
 // errTooLarge is an archive whose extracted size passes the cap.
 var errTooLarge = errors.New("the archive is larger than the extraction cap")
 
-func writeEntry(entry *zip.File, path string, remaining int64, writeExecutable func(string, os.FileMode, func(io.Writer) error) error) (int64, error) {
+func writeEntry(ctx context.Context, entry *zip.File, path string, remaining int64, writeExecutable func(string, os.FileMode, func(io.Writer) error) error) (int64, error) {
 	if int64(entry.UncompressedSize64) > remaining {
 		return 0, errTooLarge
 	}
@@ -385,7 +388,7 @@ func writeEntry(entry *zip.File, path string, remaining int64, writeExecutable f
 	defer func() { _ = src.Close() }()
 	var written int64
 	fill := func(w io.Writer) error {
-		n, err := io.Copy(w, io.LimitReader(src, remaining+1))
+		n, err := io.Copy(w, io.LimitReader(extractionReader{ctx: ctx, src: src}, remaining+1))
 		written = n
 		if err != nil {
 			return err
@@ -404,6 +407,19 @@ func writeEntry(entry *zip.File, path string, remaining int64, writeExecutable f
 		return 0, fmt.Errorf("write %q: %w", entry.Name, err)
 	}
 	return written, nil
+}
+
+// extractionReader checks for cancellation between reads of a ZIP entry.
+type extractionReader struct {
+	ctx context.Context
+	src io.Reader
+}
+
+func (r extractionReader) Read(buf []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.src.Read(buf)
 }
 
 func createFile(path string, perm os.FileMode, fill func(io.Writer) error) (err error) {

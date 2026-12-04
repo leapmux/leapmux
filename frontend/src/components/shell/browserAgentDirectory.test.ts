@@ -17,6 +17,10 @@ const BROWSER: BrowserTab = {
   workspaceId: 'ws',
   workerId: 'w-1',
   workingDir: '/repo/app',
+  url: '',
+  ownerTabId: '',
+  boundAgentId: '',
+  networkWorkerId: '',
 }
 
 function agent(id: string, fields: Partial<AgentTab> = {}): AgentTab {
@@ -56,7 +60,7 @@ function setup(tabs: Tab[], activity: Record<string, AgentActivityState> = {}) {
 }
 
 describe('createBrowserAgentDirectory', () => {
-  it('lists the steerable agents of the workspace on the tab\'s Worker, most recent first', () => {
+  it('lists the steerable agents of the workspace across Workers, most recent first', () => {
     const { deps } = setup([
       agent('recent'),
       {
@@ -72,7 +76,12 @@ describe('createBrowserAgentDirectory', () => {
       agent('older'),
     ])
     const directory = createBrowserAgentDirectory(deps, () => BROWSER)
-    expect(directory.agents().map(a => a.id)).toEqual(['recent', 'writable-child', 'older'])
+    expect(directory.agents().map(a => a.id)).toEqual([
+      'recent',
+      'elsewhere',
+      'writable-child',
+      'older',
+    ])
   })
 
   it('lists no agent before the tab has a Worker, or with no tab', () => {

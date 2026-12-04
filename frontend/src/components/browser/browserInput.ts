@@ -97,6 +97,13 @@ export function mouseInput(action: BrowserMouseAction, point: Point, e: PointerS
   })
 }
 
+/** Clear the viewer's hover highlight in this picker activation. */
+export function pickerPointerLeaveInput(activationId: string): BrowserInputEvent {
+  return create(BrowserInputEventSchema, {
+    event: { case: 'pickerPointerLeave', value: activationId },
+  })
+}
+
 /** A wheel event at `point`, scrolling by `delta` (both in page CSS px). */
 export function wheelInput(point: Point, delta: Point, modifiers: number): BrowserInputEvent {
   return create(BrowserInputEventSchema, {
@@ -291,9 +298,9 @@ export interface TouchGestureOptions {
 /**
  * Turn one finger on the pane into mouse and wheel input.
  *
- * - A tap is a mouse move, a press and a release at the finger's last point,
- *   so a page's hover state settles before its click. `onTap` may take the
- *   tap instead.
+ * - A tap is a mouse move, a press and a release at the finger's position,
+ *   so the page's hover state settles before its click. If the release has
+ *   no position, use the tap's start. `onTap` may take the tap instead.
  * - A one-finger swipe is wheel events at the point where it started, in the
  *   direction the content follows the finger.
  *
@@ -335,26 +342,33 @@ export function createTouchGestures(opts: TouchGestureOptions) {
         opts.push(wheelInput(active.startPage, delta, 0))
     },
 
-    up(p: TouchPoint): void {
+    up(p: TouchPoint | Pick<TouchPoint, 'pointerId'>): void {
       const gesture = active
       if (!gesture || gesture.pointerId !== p.pointerId)
         return
       active = undefined
-      if (gesture.swiping)
+      const release = 'x' in p
+        ? p
+        : gesture.start
+      if (gesture.swiping || Math.hypot(release.x - gesture.start.x, release.y - gesture.start.y) > TAP_SLOP_PX)
         return
-      const lifted = opts.toPage(p)
+      const lifted = opts.toPage(release)
       // A finger lifted in the letterbox taps where it went down.
       const at = lifted ?? gesture.startPage
       const tap = {
         page: at,
         pane: lifted
-          ? { x: p.x, y: p.y }
+          ? { x: release.x, y: release.y }
           : gesture.start,
       }
       if (opts.onTap?.(tap))
         return
       for (const event of clickInputs(at))
         opts.push(event)
+    },
+
+    reset(): void {
+      active = undefined
     },
 
     cancel(p: TouchPoint): void {
@@ -543,9 +557,10 @@ export interface BrowserInputQueue {
    * Queue one event for the next batch.
    *
    * A pointer move right after another pointer move replaces it, so a fast
-   * drag sends the newest point and not every point. Nothing else is merged
-   * or dropped: a press, a release, a key, a composition and a text insert
-   * each reach the page, in order.
+   * drag sends the newest point. While a batch is in flight, consecutive
+   * wheels at the same point and in the same direction combine their deltas.
+   * A press, release, key, composition, and text insert each reach the page in
+   * order.
    */
   push: (event: BrowserInputEvent) => void
   /**
@@ -576,6 +591,22 @@ function isRefusal(err: unknown): boolean {
 
 function isPointerMove(event: BrowserInputEvent | undefined): boolean {
   return event?.event.case === 'mouse' && event.event.value.action === BrowserMouseAction.MOVE
+}
+
+/** Combine wheel deltas only while the point, modifiers, and direction stay the same. */
+function mergeWheelInput(previous: BrowserInputEvent | undefined, next: BrowserInputEvent): BrowserInputEvent | undefined {
+  if (previous?.event.case !== 'wheel' || next.event.case !== 'wheel')
+    return undefined
+  const previousWheel = previous.event.value
+  const nextWheel = next.event.value
+  if (previousWheel.x !== nextWheel.x || previousWheel.y !== nextWheel.y || previousWheel.modifiers !== nextWheel.modifiers
+    || Math.sign(previousWheel.deltaX) !== Math.sign(nextWheel.deltaX) || Math.sign(previousWheel.deltaY) !== Math.sign(nextWheel.deltaY)) {
+    return undefined
+  }
+  const delta = { x: previousWheel.deltaX + nextWheel.deltaX, y: previousWheel.deltaY + nextWheel.deltaY }
+  return Number.isFinite(delta.x) && Number.isFinite(delta.y)
+    ? wheelInput({ x: nextWheel.x, y: nextWheel.y }, delta, nextWheel.modifiers)
+    : undefined
 }
 
 /**
@@ -676,8 +707,12 @@ export function createBrowserInputQueue(
     push(event) {
       if (disposed)
         return
-      if (isPointerMove(event) && isPointerMove(pending.at(-1)))
-        pending[pending.length - 1] = event
+      const previous = pending.at(-1)
+      const replacement = isPointerMove(event) && isPointerMove(previous)
+        ? event
+        : inFlight && mergeWheelInput(previous, event)
+      if (replacement)
+        pending[pending.length - 1] = replacement
       else
         pending.push(event)
       if (frameScheduled || inFlight)

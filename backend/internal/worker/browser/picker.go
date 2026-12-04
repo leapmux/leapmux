@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -113,37 +114,94 @@ func pickHighlight() *overlay.HighlightConfig {
 	return &overlay.HighlightConfig{ShowInfo: true, ContentColor: teal(0.25), BorderColor: teal(1)}
 }
 
+// pickerActivation identifies one activation, including an inspect event
+// that has already claimed it. The session's mu guards it.
+type pickerActivation struct {
+	id                   string
+	page                 *Page
+	started              bool
+	claimed              bool
+	highlightedSessionID string
+	highlightViewerID    string
+	// The action lock serializes installation and guards this set.
+	inspectEnabled map[string]struct{}
+}
+
+func (p *Page) pickerForPageLocked() *pickerActivation {
+	if picker := p.s.picker; picker != nil && picker.page == p && picker.started && !picker.claimed {
+		return picker
+	}
+	return nil
+}
+
 // PickerActive reports whether the picker runs.
 func (s *Session) PickerActive() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.pickerActive
+	return s.picker != nil
 }
 
-// SetPicker turns the element picker on or off for the active page. It is a
-// user's call. When an agent controls, the activation takes control for the
-// user as SetController(USER) does, and records that the picker took it; the
-// pick, a deactivation, and a navigation then give it back to the agents, so
-// the agent can act on the pick at once.
-func (s *Session) SetPicker(ctx context.Context, active bool) error {
+// SetPicker starts the picker for the active page or stops the supplied
+// activation. A start during another activation leaves that activation
+// running. A stop for a finished activation has no effect.
+func (s *Session) SetPicker(ctx context.Context, active bool, activationID string) error {
+	if activationID == "" || len(activationID) > 128 {
+		return &ArgumentError{Message: "the picker needs an activation ID of 1 to 128 bytes"}
+	}
 	if !active {
+		s.mu.Lock()
+		picker := s.picker
+		if picker == nil || picker.id != activationID {
+			s.mu.Unlock()
+			return nil
+		}
+		s.clearPickerLocked()
+		s.mu.Unlock()
 		s.actionMu.Lock()
 		defer s.actionMu.Unlock()
-		s.stopPicker(true)
+		s.finishPicker(picker)
 		return nil
 	}
 	if err := s.EnsureOpen(ctx); err != nil {
 		return err
 	}
-	if s.Controller() == leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT {
-		// Before the action lock: taking control cancels the agent's action in
-		// flight, which holds the lock.
-		s.setController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER, true)
+	s.mu.Lock()
+	if s.picker != nil {
+		s.mu.Unlock()
+		return nil
 	}
+	page := s.pages[s.active]
+	if page == nil {
+		s.mu.Unlock()
+		return &NotFoundError{Message: msgNoPage}
+	}
+	picker := &pickerActivation{
+		id:             activationID,
+		page:           page,
+		inspectEnabled: make(map[string]struct{}),
+	}
+	s.picker = picker
+	takeControl := s.controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT
+	if takeControl || s.pickerControl != nil {
+		// If a new picker starts during cleanup, it now holds the temporary
+		// control and will give it back when it ends.
+		s.pickerControl = picker
+	}
+	var finishControlChange func()
+	if takeControl {
+		// Before the action lock: taking control cancels the agent's action
+		// in flight, which holds the lock.
+		finishControlChange = s.setControllerLocked(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
+	}
+	s.mu.Unlock()
+	if finishControlChange != nil {
+		finishControlChange()
+	}
+
 	s.actionMu.Lock()
 	defer s.actionMu.Unlock()
-	if err := s.startPicker(ctx); err != nil {
-		s.stopPicker(true)
+	if err := s.startPicker(ctx, picker); err != nil {
+		s.stopPicker(picker)
 		return err
 	}
 	return nil
@@ -163,30 +221,36 @@ func (p *Page) pickerSessions() []string {
 	return sessions
 }
 
-// startPicker enables the inspect mode on the active page and its frames.
-// The caller holds the action lock; on an error, the caller stops the picker.
-//
-// The picker is marked active before its frames are listed. A frame that
-// attaches meanwhile is then either in the list, or sees the mark in
-// attachChild, which records a frame before it reads the mark; with the
-// order reversed, such a frame inspected nothing, and a click in it picked
-// nothing.
-func (s *Session) startPicker(ctx context.Context) error {
-	p, err := s.page("")
-	if err != nil {
-		return err
-	}
+// startPicker enables inspect mode on the activation's page and frames.
+// The caller holds the action lock. Mark the picker started before listing
+// the frames so a child that attaches meanwhile can enter inspect mode too.
+func (s *Session) startPicker(ctx context.Context, picker *pickerActivation) error {
 	s.mu.Lock()
-	s.pickerActive = true
-	s.pickerPage = p
-	s.highlighted = ""
+	if s.picker != picker {
+		s.mu.Unlock()
+		return nil
+	}
+	picker.started = true
 	s.mu.Unlock()
-	for _, sessionID := range p.pickerSessions() {
-		if err := p.inspect(ctx, sessionID, true); err != nil {
+	for _, sessionID := range picker.page.pickerSessions() {
+		if err := picker.enableOn(ctx, sessionID); err != nil {
 			return err
 		}
 	}
 	s.changed()
+	return nil
+}
+
+// enableOn installs the overlay once for this activation and CDP session.
+// A child finishing its setup may already have been included at picker start.
+func (picker *pickerActivation) enableOn(ctx context.Context, sessionID string) error {
+	if _, enabled := picker.inspectEnabled[sessionID]; enabled {
+		return nil
+	}
+	if err := picker.page.inspect(ctx, sessionID, true); err != nil {
+		return err
+	}
+	picker.inspectEnabled[sessionID] = struct{}{}
 	return nil
 }
 
@@ -195,38 +259,93 @@ func (p *Page) inspect(ctx context.Context, sessionID string, on bool) error {
 	if !on {
 		return p.callOn(ctx, sessionID, overlay.CommandSetInspectMode, &overlay.SetInspectModeParams{Mode: overlay.InspectModeNone}, nil)
 	}
-	for _, step := range []cdpStep{
-		{overlay.CommandEnable, nil},
-		{cdpcss.CommandEnable, nil},
-		{overlay.CommandSetInspectMode, &overlay.SetInspectModeParams{Mode: overlay.InspectModeSearchForNode, HighlightConfig: pickHighlight()}},
-	} {
-		if err := p.callOn(ctx, sessionID, step.method, step.params, nil); err != nil {
-			return fmt.Errorf("start the picker (%s): %w", step.method, err)
+	for _, method := range []string{overlay.CommandEnable, cdpcss.CommandEnable} {
+		if err := p.callOn(ctx, sessionID, method, nil, nil); err != nil {
+			return fmt.Errorf("start the picker (%s): %w", method, err)
 		}
+	}
+	return p.searchForPickerNode(ctx, sessionID)
+}
+
+func (p *Page) searchForPickerNode(ctx context.Context, sessionID string) error {
+	params := &overlay.SetInspectModeParams{Mode: overlay.InspectModeSearchForNode, HighlightConfig: pickHighlight()}
+	if err := p.callOn(ctx, sessionID, overlay.CommandSetInspectMode, params, nil); err != nil {
+		return fmt.Errorf("set the picker mode: %w", err)
 	}
 	return nil
 }
 
-// stopPicker turns the picker off. With restore, it gives control back to
-// the agents when the picker took it.
-func (s *Session) stopPicker(restore bool) {
+// inspectAttachedChild follows the activation that observed the child. It
+// must not enable an overlay after that activation's cleanup.
+func (p *Page) inspectAttachedChild(picker *pickerActivation, sessionID string) {
+	p.s.actionMu.Lock()
+	defer p.s.actionMu.Unlock()
+	p.s.mu.Lock()
+	active := p.pickerForPageLocked() == picker && p.children[sessionID] != nil
+	p.s.mu.Unlock()
+	if active {
+		ctx, cancel := context.WithTimeout(p.ctx, pageCallTimeout)
+		defer cancel()
+		if err := picker.enableOn(ctx, sessionID); err != nil {
+			slog.Debug("browser: inspect a child frame", "error", err)
+		}
+	}
+}
+
+// stopPicker stops the supplied activation after a failed start. The caller
+// holds the action lock.
+func (s *Session) stopPicker(expected *pickerActivation) {
 	s.mu.Lock()
-	wasActive := s.pickerActive
-	p := s.pickerPage
-	s.pickerActive = false
-	s.pickerPage = nil
-	s.highlighted = ""
-	giveBack := restore && s.pickerTookControl
+	if expected == nil || expected != s.picker {
+		s.mu.Unlock()
+		return
+	}
+	s.clearPickerLocked()
 	s.mu.Unlock()
-	if wasActive && p != nil {
-		p.stopInspecting()
+	s.finishPicker(expected)
+}
+
+func (s *Session) clearPickerLocked() *pickerActivation {
+	picker := s.picker
+	s.picker = nil
+	return picker
+}
+
+// finishPicker disables the detached activation's overlay and returns its
+// temporary control. The caller holds the action lock.
+func (s *Session) finishPicker(picker *pickerActivation) {
+	s.mu.Lock()
+	replacement := s.picker
+	disable := picker.started && !picker.claimed &&
+		(replacement == nil || replacement.page != picker.page || !replacement.started)
+	s.mu.Unlock()
+	if disable {
+		picker.page.stopInspecting()
 	}
-	if giveBack {
-		s.setController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT, true)
+	s.mu.Lock()
+	finish := s.returnPickerControlLocked(picker)
+	s.mu.Unlock()
+	finish()
+}
+
+func (s *Session) finishPickerAsync(picker *pickerActivation) {
+	if picker != nil {
+		go func() {
+			s.actionMu.Lock()
+			defer s.actionMu.Unlock()
+			s.finishPicker(picker)
+		}()
 	}
-	if wasActive {
-		s.changed()
+}
+
+// returnPickerControlLocked returns temporary control only while this
+// activation owns it. Every explicit controller change clears that ownership.
+func (s *Session) returnPickerControlLocked(picker *pickerActivation) func() {
+	if s.pickerControl != picker {
+		return s.changed
 	}
+	s.pickerControl = nil
+	return s.setControllerLocked(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
 }
 
 // stopInspecting turns the inspect mode of a page's sessions off.
@@ -242,7 +361,13 @@ func (p *Page) stopInspecting() {
 
 // pickerPointer clears the highlight of the frame that the pointer left: a
 // session highlights the node under the pointer in its own frames only.
-func (p *Page) pickerPointer(ctx context.Context, pt point) {
+func (p *Page) pickerPointer(ctx context.Context, viewerID string, pt point) {
+	p.s.mu.Lock()
+	picker := p.pickerForPageLocked()
+	p.s.mu.Unlock()
+	if picker == nil {
+		return
+	}
 	target := p.sessionID
 	var hit cdpdom.GetNodeForLocationResult
 	if err := p.call(ctx, cdpdom.CommandGetNodeForLocation, &cdpdom.GetNodeForLocationParams{X: int64(pt.x), Y: int64(pt.y), IncludeUserAgentShadowDOM: ptr(true)}, &hit); err == nil {
@@ -254,11 +379,42 @@ func (p *Page) pickerPointer(ctx context.Context, pt point) {
 		}
 	}
 	p.s.mu.Lock()
-	previous := p.s.highlighted
-	p.s.highlighted = target
+	if p.pickerForPageLocked() != picker {
+		p.s.mu.Unlock()
+		return
+	}
+	previous := picker.highlightedSessionID
+	picker.highlightedSessionID = target
+	picker.highlightViewerID = viewerID
 	p.s.mu.Unlock()
-	if previous != "" && previous != target {
-		_ = p.callOn(ctx, previous, overlay.CommandHideHighlight, nil, nil)
+	if previous != target {
+		p.clearPickerHighlight(ctx, previous)
+	}
+}
+
+// pickerPointerLeave clears the departing viewer's highlight in this
+// activation. A later move can highlight again without restarting the picker.
+func (s *Session) pickerPointerLeave(ctx context.Context, viewerID, activationID string) {
+	s.mu.Lock()
+	picker := s.picker
+	if picker == nil || picker.claimed || picker.id != activationID || picker.highlightViewerID != viewerID {
+		s.mu.Unlock()
+		return
+	}
+	highlighted := picker.highlightedSessionID
+	picker.highlightedSessionID = ""
+	picker.highlightViewerID = ""
+	s.mu.Unlock()
+	picker.page.clearPickerHighlight(ctx, highlighted)
+}
+
+// clearPickerHighlight replaces Chromium's search tool, which holds its last
+// hovered node. Overlay.hideHighlight leaves the search tool in place.
+func (p *Page) clearPickerHighlight(ctx context.Context, sessionID string) {
+	if sessionID != "" {
+		if err := p.searchForPickerNode(ctx, sessionID); err != nil {
+			slog.Debug("browser: clear the picker's highlight", "error", err)
+		}
 	}
 }
 
@@ -275,47 +431,55 @@ func (p *Page) childOfFrame(frameID cdp.FrameID) string {
 	return ""
 }
 
-// onInspectNode turns a click of the inspect mode into a pick: it turns the
-// picker off, builds the pick, records it, and gives control back when the
-// picker took it.
-func (p *Page) onInspectNode(sessionID string, backendNodeID cdp.BackendNodeID) {
+// onInspectNode consumes the activation that received the event. Extraction
+// may take time, so a hand-back can still cancel publication.
+func (p *Page) onInspectNode(picker *pickerActivation, sessionID string, backendNodeID cdp.BackendNodeID) {
 	s := p.s
+	s.actionMu.Lock()
+	defer s.actionMu.Unlock()
 	s.mu.Lock()
-	if !s.pickerActive || s.pickerPage != p {
+	if picker == nil || p.pickerForPageLocked() != picker {
 		s.mu.Unlock()
 		return
 	}
+	picker.claimed = true
 	s.mu.Unlock()
-	s.actionMu.Lock()
-	defer s.actionMu.Unlock()
+
+	p.stopInspecting()
 	ctx, cancel := context.WithTimeout(p.ctx, pickTimeout)
 	defer cancel()
 	pick, err := p.buildPick(ctx, sessionID, backendNodeID)
-	s.stopPicker(true)
-	if err != nil {
-		slog.Warn("browser: build a pick", "tab_id", s.tabID, "error", err)
+	s.mu.Lock()
+	if s.picker != picker {
+		s.mu.Unlock()
 		return
 	}
-	s.recordPick(pick)
-}
-
-// recordPick keeps a pick and sends it to every subscriber.
-func (s *Session) recordPick(pick *leapmuxv1.BrowserPick) {
-	s.mu.Lock()
-	s.picks.add(pick)
-	subscribers := make([]chan *leapmuxv1.BrowserPick, 0, len(s.pickSubscribers))
-	for ch := range s.pickSubscribers {
-		subscribers = append(subscribers, ch)
+	s.clearPickerLocked()
+	finish := s.returnPickerControlLocked(picker)
+	if err == nil {
+		// A frame detach or a refreshed frame tree can also invalidate a ref.
+		// Commit the pick and notify subscribers while the document and
+		// controller decisions are ordered by the session lock.
+		if _, refErr := s.refs.Resolve(pick.GetRef()); refErr == nil && !p.stopped && s.pages[s.active] == p {
+			s.publishPickLocked(pick)
+		}
 	}
 	s.mu.Unlock()
-	for _, ch := range subscribers {
+	finish()
+	if err != nil {
+		slog.Warn("browser: build a pick", "tab_id", s.tabID, "error", err)
+	}
+}
+
+func (s *Session) publishPickLocked(pick *leapmuxv1.BrowserPick) {
+	s.picks.add(pick)
+	for ch := range s.pickSubscribers {
 		select {
 		case ch <- pick:
 		default:
 			slog.Debug("browser: a stream missed a pick; the picks query still returns it", "tab_id", s.tabID)
 		}
 	}
-	s.changed()
 }
 
 // SubscribePicks returns a channel of the session's new picks, and a
@@ -422,21 +586,6 @@ type pickInfo struct {
 	Styles   [][2]string `json:"styles"`
 }
 
-// pickRootFrame is the frame of a session that a pick's ref belongs to: the
-// page's main frame, or an out-of-process iframe's root frame.
-func (p *Page) pickRootFrame(ctx context.Context, sessionID string) (cdp.FrameID, cdp.LoaderID) {
-	if sessionID == p.sessionID {
-		p.s.mu.Lock()
-		defer p.s.mu.Unlock()
-		return p.mainFrameID, p.frames[p.mainFrameID]
-	}
-	var tree cdppage.GetFrameTreeResult
-	if err := p.callOn(ctx, sessionID, cdppage.CommandGetFrameTree, nil, &tree); err != nil || tree.FrameTree == nil || tree.FrameTree.Frame == nil {
-		return "", ""
-	}
-	return tree.FrameTree.Frame.ID, tree.FrameTree.Frame.LoaderID
-}
-
 // worldOf is the execution context of LeapMux's world for a session's frame,
 // made when the frame has none.
 func (p *Page) worldOf(ctx context.Context, sessionID string, frameID cdp.FrameID) (runtime.ExecutionContextID, bool) {
@@ -455,7 +604,7 @@ func (p *Page) worldOf(ctx context.Context, sessionID string, frameID cdp.FrameI
 	if err := p.callOn(ctx, sessionID, cdppage.CommandCreateIsolatedWorld, &cdppage.CreateIsolatedWorldParams{FrameID: frameID, WorldName: isolatedWorldName}, &created); err != nil {
 		return 0, false
 	}
-	return created.ExecutionContextID, true
+	return created.ExecutionContextID, created.ExecutionContextID != 0
 }
 
 // resolveIn resolves a backend node to an object of one world, or of the
@@ -471,6 +620,26 @@ func (p *Page) resolveIn(ctx context.Context, sessionID string, backend cdp.Back
 	return &element{p: p, sessionID: sessionID, objectID: resolved.Object.ObjectID}, nil
 }
 
+// resolvePickNode finds the document whose isolated world can resolve the
+// inspected node. Several documents can share the event's CDP session.
+func (p *Page) resolvePickNode(ctx context.Context, frames *pageFrames, sessionID string, backend cdp.BackendNodeID) (*pageFrame, *element, error) {
+	for _, id := range frames.subtree(frames.main) {
+		frame := frames.byID[id]
+		if frame == nil || frame.ref.SessionID != sessionID {
+			continue
+		}
+		contextID, ok := p.worldOf(ctx, sessionID, id)
+		if !ok {
+			continue
+		}
+		el, err := p.resolveIn(ctx, sessionID, backend, contextID)
+		if err == nil {
+			return frame, el, nil
+		}
+	}
+	return nil, nil, errors.New("the picked node could not be read in LeapMux's world")
+}
+
 // buildPick builds the pick of a node that the inspect mode reported.
 func (p *Page) buildPick(ctx context.Context, sessionID string, backend cdp.BackendNodeID) (*leapmuxv1.BrowserPick, error) {
 	s := p.s
@@ -480,7 +649,14 @@ func (p *Page) buildPick(ctx context.Context, sessionID string, backend cdp.Back
 	s.mu.Unlock()
 	pick := &leapmuxv1.BrowserPick{PickId: pickID, PageId: p.id, Url: p.URL(), TimeUnixMs: s.m.clock.Now().UnixMilli()}
 
-	frameID, loaderID := p.pickRootFrame(ctx, sessionID)
+	frames, err := p.readFrames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	frame, el, err := p.resolvePickNode(ctx, frames, sessionID, backend)
+	if err != nil {
+		return nil, err
+	}
 	var ax accessibility.GetPartialAXTreeResult
 	if err := p.callOn(ctx, sessionID, accessibility.CommandGetPartialAXTree, &accessibility.GetPartialAXTreeParams{BackendNodeID: backend, FetchRelatives: ptr(false)}, &ax); err == nil {
 		for _, n := range ax.Nodes {
@@ -490,28 +666,13 @@ func (p *Page) buildPick(ctx context.Context, sessionID string, backend cdp.Back
 			}
 		}
 	}
-	pick.Ref = s.refs.Assign(NodeRef{
-		PageID: p.id, SessionID: sessionID, FrameID: frameID, LoaderID: loaderID, BackendNodeID: backend,
-		Role: strings.ToLower(pick.Role), Name: collapseSpace(pick.Name),
-	})
-
-	var offsetX, offsetY float64
-	if sessionID != p.sessionID {
-		offsetX, offsetY = p.frameOffset(ctx, frameID)
-	}
-	contextID, _ := p.worldOf(ctx, sessionID, frameID)
-	e, err := p.resolveIn(ctx, sessionID, backend, contextID)
-	if err != nil && contextID != 0 {
-		// A node of a nested frame belongs to another document: read it in
-		// the main world.
-		e, err = p.resolveIn(ctx, sessionID, backend, 0)
-	}
-	if err != nil {
-		return nil, err
-	}
-	e.offsetX, e.offsetY = offsetX, offsetY
+	ref := frame.ref
+	ref.BackendNodeID = backend
+	ref.Role = strings.ToLower(pick.Role)
+	ref.Name = collapseSpace(pick.Name)
+	pick.Ref = s.refs.Assign(ref)
 	var info pickInfo
-	if err := e.callOn(ctx, pickInfoFn, &info, jsonArg(pickStyleProperties)); err != nil {
+	if err := el.callOn(ctx, pickInfoFn, &info, jsonArg(pickStyleProperties)); err != nil {
 		return nil, fmt.Errorf("read the picked element: %w", err)
 	}
 	pick.Locator = pickLocator(info, pick.Role, pick.Name)
@@ -522,12 +683,22 @@ func (p *Page) buildPick(ctx context.Context, sessionID string, backend cdp.Back
 			pick.Styles = append(pick.Styles, &leapmuxv1.BrowserStyle{Property: style[0], Value: style[1]})
 		}
 	}
+	var offsetX, offsetY float64
+	if sessionID != p.sessionID {
+		// Same-process children of the out-of-process root already report
+		// coordinates in that root's viewport.
+		root := frame
+		for parent := frames.byID[root.parentID]; parent != nil && parent.ref.SessionID == sessionID; parent = frames.byID[root.parentID] {
+			root = parent
+		}
+		offsetX, offsetY = p.frameOffset(ctx, root.ref.FrameID)
+	}
 	if box, err := p.borderBox(ctx, sessionID, backend, offsetX, offsetY); err == nil && box != nil {
 		pick.Box = box
 		pick.CropPng = p.cropPNG(ctx, box)
 	}
 	pick.RecentErrors = p.recentErrors()
-	if p.isAppPage() {
+	if s.isAppHost(frames.byID[frames.main].host) && s.isAppHost(frame.host) {
 		pick.Source = p.pickSource(ctx, sessionID, backend, sourceCheck{tag: info.Tag, text: info.Text})
 	}
 	limitPick(pick)
@@ -683,14 +854,6 @@ func (p *Page) recentErrors() []*leapmuxv1.BrowserConsoleEntry {
 	return out
 }
 
-// isAppPage reports whether the page is on an app origin, as the trust zones
-// decide it (Session.isAppHost): only an app that the Worker itself serves
-// gets its source read.
-func (p *Page) isAppPage() bool {
-	_, host := originOf(p.URL())
-	return p.s.isAppHost(host)
-}
-
 // sourceReport is what pick_source.js returns.
 type sourceReport struct {
 	File        string `json:"file"`
@@ -730,12 +893,13 @@ func (p *Page) pickSource(ctx context.Context, sessionID string, backend cdp.Bac
 		el.component = report.Component
 	}
 	index := p.s.sourceIndexFor(root)
-	resolved, ok := resolveSourcePath(root, index, file, report.ProjectPath, func(abs string) bool {
-		return line > 0 && confirmsSourceLine(abs, line, el)
+	resolved, ok := resolveSourcePath(root, index, file, report.ProjectPath, func(file sourceFile) bool {
+		return line > 0 && confirmsSourceLine(file.file, line, el)
 	})
 	if !ok {
 		return nil
 	}
+	defer func() { _ = resolved.file.Close() }()
 	location := &leapmuxv1.BrowserSourceLocation{
 		Framework: report.Framework,
 		Component: report.Component,
@@ -744,7 +908,7 @@ func (p *Page) pickSource(ctx context.Context, sessionID string, backend cdp.Bac
 		Column:    int32(max(column, 0)),
 	}
 	if line > 0 {
-		checked, approximate := checkSourceLine(resolved.abs, line, el)
+		checked, approximate := checkSourceLine(resolved.file, line, el)
 		if checked != line {
 			location.Column = 0
 		}

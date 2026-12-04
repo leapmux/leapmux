@@ -599,6 +599,10 @@ function effectiveGitDir(tab: { shellStartDir?: string | undefined, workingDir?:
   return tab.shellStartDir || tab.workingDir || ''
 }
 
+export type OptimisticRepoGitSource = Pick<Tab, 'workerId' | 'workingDir' | 'gitToplevel'> & {
+  shellStartDir?: string | undefined
+}
+
 /**
  * Optimistic `gitToplevel` to seed on a freshly-opened tab of ANY kind --
  * agent, terminal, or file. Branch/origin/worktree live in the repo-keyed git
@@ -619,7 +623,7 @@ function effectiveGitDir(tab: { shellStartDir?: string | undefined, workingDir?:
  * the value alone", it ERASES it.
  */
 export function resolveOptimisticGitInfo(
-  activeTab: Tab | null | undefined,
+  activeTab: OptimisticRepoGitSource | null | undefined,
   newTab: { shellStartDir?: string, workingDir?: string },
 ): { gitToplevel?: string } {
   if (!activeTab)
@@ -663,7 +667,7 @@ export interface OptimisticRepoGitPlan {
  */
 export function planOptimisticRepoGit(
   store: Pick<RepoGitStore, 'get' | 'upsert'>,
-  activeTab: Tab | null | undefined,
+  activeTab: OptimisticRepoGitSource | null | undefined,
   newTab: { workerId?: string, shellStartDir?: string, workingDir?: string },
 ): OptimisticRepoGitPlan {
   const fields = resolveOptimisticGitInfo(activeTab, newTab)

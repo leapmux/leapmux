@@ -1458,6 +1458,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
             // URL, a binding -- instead of remounting, which would drop its
             // stream and its drawn frame.
             const bt = createMemo(() => view.getBrowserTab(browserTabId))
+            const networkWorkerId = () => bt()?.networkWorkerId || bt()?.workerId || ''
             const agents = createBrowserAgentDirectory({
               view,
               repoGitStore,
@@ -1475,15 +1476,19 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 <BrowserPane
                   tabId={browserTabId}
                   workerId={bt()?.workerId ?? ''}
-                  ownerTabId={bt()?.ownerTabId}
-                  boundAgentId={bt()?.boundAgentId}
+                  networkWorkerId={networkWorkerId()}
+                  ownerTabId={bt()?.ownerTabId ?? ''}
+                  boundAgentId={bt()?.boundAgentId ?? ''}
                   onScreen={isTabOnScreen(bt(), activeWorkspace()?.id ?? null, selection.activeKeyForTile)}
                   archived={isActiveWorkspaceArchived()}
                   resolveTab={id => view.getAgentTab(id) ?? view.getTerminalTab(id)}
                   agents={agents}
                   onOpenInSystemBrowser={openBrowserPage === undefined
                     ? undefined
-                    : url => openBrowserPage({ workerId: bt()?.workerId ?? '', url })}
+                    : url => openBrowserPage({
+                      workerId: networkWorkerId(),
+                      url,
+                    })}
                 />
               </div>
             )

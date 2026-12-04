@@ -2,13 +2,14 @@ import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
+import { CHROME_PLATFORMS } from './chrome-for-testing.mjs'
+import { downloadFile } from './download.mjs'
 import {
   chromeDownloads,
   formatPins,
   KNOWN_GOOD_VERSIONS_URL,
   PIN_FILE,
   pinnedVersion,
-  PLATFORMS,
   syncChromeForTesting,
 } from './sync-chrome-for-testing.mjs'
 import { scratchDirectories } from './test-support.mjs'
@@ -18,8 +19,8 @@ afterEach(scratch.cleanup)
 
 const VERSION = '158.0.8127.107'
 
-function url(platform) {
-  return `https://storage.googleapis.com/chrome-for-testing-public/${VERSION}/${platform}/chrome-${platform}.zip`
+function url(platform, version = VERSION) {
+  return `https://storage.googleapis.com/chrome-for-testing-public/${version}/${platform}/chrome-${platform}.zip`
 }
 
 // A trimmed copy of known-good-versions-with-downloads.json: one older
@@ -62,6 +63,13 @@ const knownGood = {
   ],
 }
 
+function withChromeDownloads(changeDownloads) {
+  const feed = structuredClone(knownGood)
+  const entry = feed.versions.find(candidate => candidate.version === VERSION)
+  entry.downloads.chrome = changeDownloads(entry.downloads.chrome)
+  return feed
+}
+
 function sha256(text) {
   return createHash('sha256').update(text).digest('hex')
 }
@@ -92,7 +100,7 @@ describe('pinnedVersion', () => {
 describe('chromeDownloads', () => {
   it('keeps the chrome download of each supported platform, sorted by platform', () => {
     expect(chromeDownloads(knownGood, VERSION)).toEqual(
-      [...PLATFORMS].sort().map(platform => ({
+      [...CHROME_PLATFORMS].sort().map(platform => ({
         platform,
         url: url(platform),
       })),
@@ -120,19 +128,13 @@ describe('chromeDownloads', () => {
       ],
     }
     expect(() => chromeDownloads(onlyWin32, VERSION)).toThrow('has no chrome download')
-    const plain = {
-      versions: [
-        {
-          version: VERSION,
-          downloads: {
-            chrome: [
-              { platform: 'linux64', url: 'http://example.invalid/a.zip' },
-            ],
-          },
-        },
-      ],
-    }
-    expect(() => chromeDownloads(plain, VERSION)).toThrow('not an https:// URL')
+    const plain = withChromeDownloads(downloads => downloads.map(download => download.platform === 'linux64'
+      ? {
+          ...download,
+          url: url('linux64').replace('https://', 'http://'),
+        }
+      : download))
+    expect(() => chromeDownloads(plain, VERSION)).toThrow('does not use the canonical archive URL')
   })
 
   it('refuses a list without the version, and a version without chrome downloads', () => {
@@ -164,18 +166,9 @@ describe('chromeDownloads', () => {
   })
 
   it('refuses a download of a supported platform that has no URL', () => {
-    const noURL = {
-      versions: [
-        {
-          version: VERSION,
-          downloads: {
-            chrome: [
-              { platform: 'mac-arm64' },
-            ],
-          },
-        },
-      ],
-    }
+    const noURL = withChromeDownloads(downloads => downloads.map(download => download.platform === 'mac-arm64'
+      ? { platform: 'mac-arm64' }
+      : download))
     expect(() => chromeDownloads(noURL, VERSION)).toThrow('The mac-arm64 download of Chrome for Testing')
   })
 })
@@ -254,10 +247,10 @@ describe('syncChromeForTesting', () => {
         writeFileSync(destination, address)
       },
     })
-    expect(requested).toEqual([...PLATFORMS].sort().map(url))
-    expect(pins.map(pin => pin.sha256)).toEqual([...PLATFORMS].sort().map(platform => sha256(url(platform))))
+    expect(requested).toEqual([...CHROME_PLATFORMS].sort().map(platform => url(platform)))
+    expect(pins.map(pin => pin.sha256)).toEqual([...CHROME_PLATFORMS].sort().map(platform => sha256(url(platform))))
     // Each fake archive holds its own URL, so its size is the URL's length.
-    expect(pins.map(pin => pin.size)).toEqual([...PLATFORMS].sort().map(platform => url(platform).length))
+    expect(pins.map(pin => pin.size)).toEqual([...CHROME_PLATFORMS].sort().map(platform => url(platform).length))
     expect(pins.every(pin => pin.version === VERSION)).toBe(true)
     expect(readFileSync(file, 'utf8')).toBe(formatPins(pins))
     expect(readdirSync(dir), 'the scratch directory of the archives is gone').toEqual(['chrome-for-testing.sha256'])
@@ -277,7 +270,7 @@ describe('syncChromeForTesting', () => {
     })
     expect(existsSync(file)).toBe(true)
     expect(readdirSync(join(dir, 'scratch'))).toEqual([])
-    expect(logged).toEqual([...PLATFORMS].sort().map(platform => `Hashing Chrome for Testing ${VERSION} ${platform}.`))
+    expect(logged).toEqual([...CHROME_PLATFORMS].sort().map(platform => `Hashing Chrome for Testing ${VERSION} ${platform}.`))
   })
 
   it('writes nothing when one download fails', async () => {
@@ -316,6 +309,89 @@ describe('syncChromeForTesting', () => {
       },
     })).rejects.toThrow('HTTP 503')
     expect(readFileSync(file, 'utf8')).toBe('the old pins\n')
+  })
+
+  it.each([
+    [
+      'a missing platform',
+      downloads => downloads.filter(download => download.platform !== 'win64'),
+      /no chrome download for win64/,
+    ],
+    [
+      'a duplicate platform',
+      downloads => [
+        ...downloads,
+        {
+          platform: 'linux64',
+          url: url('linux64'),
+        },
+      ],
+      /more than one chrome download for linux64/,
+    ],
+    [
+      'a different archive URL',
+      downloads => downloads.map(download => download.platform === 'linux64'
+        ? { ...download, url: 'https://example.invalid/chrome-linux64.zip' }
+        : download),
+      /The linux64 download.*does not use the canonical archive URL/,
+    ],
+  ])('keeps the old pins and starts no download for %s', async (_case, changeDownloads, error) => {
+    const dir = scratch.create('chrome-pins')
+    const file = join(dir, 'chrome-for-testing.sha256')
+    writeFileSync(file, 'the old pins\n')
+    const feed = withChromeDownloads(changeDownloads)
+    const requested = []
+
+    await expect(syncChromeForTesting({
+      env: { CHROME_FOR_TESTING_VERSION: VERSION },
+      file,
+      scratchRoot: dir,
+      log: () => {},
+      fetchImpl: async () => new Response(JSON.stringify(feed)),
+      download: async (address, destination) => {
+        requested.push(address)
+        writeFileSync(destination, 'archive bytes')
+      },
+    })).rejects.toThrow(error)
+
+    expect(requested).toEqual([])
+    expect(readFileSync(file, 'utf8')).toBe('the old pins\n')
+    expect(readdirSync(dir)).toEqual(['chrome-for-testing.sha256'])
+  })
+
+  it('refuses a redirect before it can pin the replacement bytes', async () => {
+    const dir = scratch.create('chrome-pins')
+    const file = join(dir, 'chrome-for-testing.sha256')
+    writeFileSync(file, 'the old pins\n')
+    const replacement = 'https://example.invalid/replacement.zip'
+    const requested = []
+
+    await expect(syncChromeForTesting({
+      env: { CHROME_FOR_TESTING_VERSION: VERSION },
+      file,
+      scratchRoot: dir,
+      log: () => {},
+      fetchImpl: async () => new Response(JSON.stringify(knownGood)),
+      download: (address, destination, options) => downloadFile(address, destination, {
+        ...options,
+        log: () => {},
+        retries: 0,
+        fetchImpl: async (address, { redirect }) => {
+          requested.push(address)
+          if (redirect === 'follow') {
+            requested.push(replacement)
+            return new Response('replacement archive bytes')
+          }
+          return Response.redirect(replacement)
+        },
+      }),
+    })).rejects.toThrow(/HTTP 302/)
+
+    expect(requested).toEqual([
+      url('linux-arm64'),
+    ])
+    expect(readFileSync(file, 'utf8')).toBe('the old pins\n')
+    expect(readdirSync(dir)).toEqual(['chrome-for-testing.sha256'])
   })
 
   it('reads no list without a pinned version', async () => {
@@ -377,13 +453,12 @@ describe('PIN_FILE', () => {
           url: address,
         }
       })
-    expect(pins.map(pin => pin.platform).sort()).toEqual([...PLATFORMS].sort())
+    expect(pins.map(pin => pin.platform).sort()).toEqual([...CHROME_PLATFORMS].sort())
     for (const pin of pins) {
       expect(pin.version, pin.platform).toBe(version)
       expect(pin.sha256, pin.platform).toMatch(/^[0-9a-f]{64}$/)
       expect(Number.isSafeInteger(pin.size) && pin.size > 0, pin.platform).toBe(true)
-      expect(pin.url, pin.platform).toStartWith('https://')
-      expect(pin.url, pin.platform).toContain(`/${version}/${pin.platform}/`)
+      expect(pin.url, pin.platform).toBe(url(pin.platform, version))
     }
     expect(text, 'the file is exactly what formatPins writes').toBe(formatPins(pins))
   })

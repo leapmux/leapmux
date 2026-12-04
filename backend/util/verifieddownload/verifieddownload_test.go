@@ -115,7 +115,7 @@ func fetchWithWaits(t *testing.T, client *http.Client, spec Spec, dir string, on
 	}
 	done := make(chan result, 1)
 	go func() {
-		file, err := Fetch(t.Context(), spec, dir, Options{Client: client, OnProgress: onProgress, Clock: clock})
+		file, err := fetch(t.Context(), client, spec, dir, onProgress, clock)
 		done <- result{file, err}
 	}()
 	var delays []time.Duration
@@ -141,7 +141,7 @@ func fetchWithWaits(t *testing.T, client *http.Client, spec Spec, dir string, on
 // returning.
 func fetchOnce(t *testing.T, client *http.Client, spec Spec, dir string) (*os.File, error) {
 	t.Helper()
-	file, err := Fetch(testutil.DeadlineContext(t), spec, dir, Options{Client: client, Clock: testutil.NewQuartzMock(t)})
+	file, err := fetch(testutil.DeadlineContext(t), client, spec, dir, nil, testutil.NewQuartzMock(t))
 	if file != nil {
 		t.Cleanup(func() { _ = file.Close() })
 	}
@@ -163,8 +163,9 @@ func TestFetchReturnsTheVerifiedFileAtOffsetZero(t *testing.T) {
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
 
-	file, err := fetchOnce(t, srv.Client(), Spec{URL: srv.URL + "/a.zip", Size: int64(len(body)), SHA256: digest(body)}, dir)
+	file, err := Fetch(t.Context(), srv.Client(), Spec{URL: srv.URL + "/a.zip", Size: int64(len(body)), SHA256: digest(body)}, dir, nil)
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = file.Close() })
 	pos, err := file.Seek(0, io.SeekCurrent)
 	require.NoError(t, err)
 	assert.Zero(t, pos)
@@ -217,22 +218,71 @@ func TestFetchRefusesAContentLengthBelowTheSizeWithNoRetry(t *testing.T) {
 
 	_, err := fetchOnce(t, srv.Client(), Spec{URL: srv.URL, Size: 100, SHA256: digest(payload(100))}, dir)
 	requireKind(t, err, ErrorTruncated)
-	assert.Contains(t, err.Error(), "the server states 99 bytes, not 100")
+	assert.Contains(t, err.Error(), "truncated: expected 100 bytes, got 99")
 	assert.Equal(t, 1, log.count(), "a size that the server states is no failure that another attempt fixes")
 	requireNoFiles(t, dir)
 }
 
-func TestFetchRefusesABodyOneByteLongerWithoutAContentLength(t *testing.T) {
+func TestFetchReadsOnlyOneBytePastTheDeclaredSizeWithoutAContentLength(t *testing.T) {
 	t.Parallel()
-	body := payload(101)
-	srv := httptest.NewTLSServer(chunked(body))
-	t.Cleanup(srv.Close)
+	const size = 100
+	data := payload(copyBufferBytes * 2)
+	body := bytes.NewReader(data)
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, ContentLength: -1, Body: io.NopCloser(body), Request: req}, nil
+	})}
 	dir := t.TempDir()
 
-	_, err := fetchOnce(t, srv.Client(), Spec{URL: srv.URL, Size: 100, SHA256: digest(body[:100])}, dir)
+	_, err := fetchOnce(t, client, Spec{URL: "https://example.invalid/archive", Size: size, SHA256: digest(data[:size])}, dir)
 	requireKind(t, err, ErrorTooLarge)
-	assert.Contains(t, err.Error(), "exceeds declared size")
+	assert.Equal(t, size+1, len(data)-body.Len())
 	requireNoFiles(t, dir)
+}
+
+func TestFetchLimitsReadsToTheRemainingSizeWhenResuming(t *testing.T) {
+	t.Parallel()
+	const size, firstAttemptSize = 100, 90
+	data := payload(copyBufferBytes * 2)
+	for _, tc := range []struct {
+		name          string
+		contentLength int64
+		bytesRead     int
+	}{
+		{
+			name:          "unknown length allows one byte past the remaining size",
+			contentLength: -1,
+			bytesRead:     size - firstAttemptSize + 1,
+		},
+		{
+			name:          "declared length above the remaining size reads no bytes",
+			contentLength: size - firstAttemptSize + 1,
+			bytesRead:     0,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			excess := bytes.NewReader(data[firstAttemptSize:])
+			var ranges []string
+			client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				ranges = append(ranges, req.Header.Get("Range"))
+				if len(ranges) == 1 {
+					body := io.MultiReader(bytes.NewReader(data[:firstAttemptSize]), iotest.ErrReader(io.ErrUnexpectedEOF))
+					return &http.Response{StatusCode: http.StatusOK, ContentLength: size, Body: io.NopCloser(body)}, nil
+				}
+				return &http.Response{
+					StatusCode: http.StatusPartialContent, ContentLength: tc.contentLength, Body: io.NopCloser(excess),
+					Header: http.Header{"Content-Range": {"bytes 90-99/100"}},
+				}, nil
+			})}
+			dir := t.TempDir()
+
+			_, _, err := fetchWithWaits(t, client, Spec{URL: "https://example.invalid/archive", Size: size, SHA256: digest(data[:size])}, dir, nil, 1)
+			requireKind(t, err, ErrorTooLarge)
+			assert.Equal(t, tc.bytesRead, len(data)-firstAttemptSize-excess.Len())
+			assert.Equal(t, []string{"", "bytes=90-"}, ranges)
+			requireNoFiles(t, dir)
+		})
+	}
 }
 
 // A body that ends early with no Content-Length may be a dropped connection,
@@ -292,7 +342,7 @@ func TestFetchRefusesAClientErrorWithNoRetry(t *testing.T) {
 func TestFetchRefusesASizeOfZeroOrBelow(t *testing.T) {
 	t.Parallel()
 	for _, size := range []int64{0, -1} {
-		_, err := Fetch(t.Context(), Spec{URL: "https://example.invalid/a", Size: size}, t.TempDir(), Options{})
+		_, err := Fetch(t.Context(), nil, Spec{URL: "https://example.invalid/a", Size: size}, t.TempDir(), nil)
 		requireKind(t, err, ErrorSizeOutOfRange)
 	}
 }
@@ -368,7 +418,7 @@ func TestFetchReturnsTheContextErrorWhenCancelledDuringTheBody(t *testing.T) {
 		cancel()
 	}()
 
-	_, err := Fetch(ctx, Spec{URL: srv.URL, Size: 100, SHA256: digest(payload(100))}, dir, Options{Client: srv.Client(), Clock: testutil.NewQuartzMock(t)})
+	_, err := fetch(ctx, srv.Client(), Spec{URL: srv.URL, Size: 100, SHA256: digest(payload(100))}, dir, nil, testutil.NewQuartzMock(t))
 	require.ErrorIs(t, err, context.Canceled)
 	requireNoFiles(t, dir)
 }
@@ -387,7 +437,7 @@ func TestFetchReturnsTheContextErrorWhenCancelledBetweenAttempts(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		_, err := Fetch(ctx, Spec{URL: srv.URL, Size: 1, SHA256: digest([]byte{0})}, dir, Options{Client: srv.Client(), Clock: clock})
+		_, err := fetch(ctx, srv.Client(), Spec{URL: srv.URL, Size: 1, SHA256: digest([]byte{0})}, dir, nil, clock)
 		done <- err
 	}()
 	assert.Equal(t, FirstRetryDelay, testutil.WaitForTimer(t, deadline, trap))
@@ -604,8 +654,8 @@ func TestRequireHTTPS(t *testing.T) {
 		"https://":               "must use https://",
 		"https:///no-host":       "must use https://",
 		"example.com/a.zip":      "must use https://",
-		"https://example.com:x/": "invalid download URL",
-		"://no-scheme":           "invalid download URL",
+		"https://example.com:x/": "invalid release URL",
+		"://no-scheme":           "invalid release URL",
 	} {
 		err := RequireHTTPS(raw)
 		require.Error(t, err, "%q", raw)
@@ -853,4 +903,10 @@ func TestCountingReaderCapsAtOneHundredAndIgnoresAZeroTotal(t *testing.T) {
 	_, err = io.Copy(io.Discard, zero)
 	require.NoError(t, err)
 	assert.False(t, called)
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }

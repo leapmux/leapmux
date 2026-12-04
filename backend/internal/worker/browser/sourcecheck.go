@@ -3,7 +3,6 @@ package browser
 import (
 	"bytes"
 	"io"
-	"os"
 	"strings"
 )
 
@@ -41,9 +40,9 @@ type sourceCheck struct {
 //   - When neither holds, or the file is larger than 2 MiB, the line stays
 //     and is approximate.
 //
-// It reads a file that the caller already checked (resolveSourcePath).
-func checkSourceLine(path string, line int, el sourceCheck) (int, bool) {
-	lines, ok := readSourceLines(path)
+// It reads the open file verified by resolveSourcePath.
+func checkSourceLine(file io.ReaderAt, line int, el sourceCheck) (int, bool) {
+	lines, ok := readSourceLines(file)
 	if !ok {
 		return line, true
 	}
@@ -89,19 +88,14 @@ func checkSourceLine(path string, line int, el sourceCheck) (int, bool) {
 
 // confirmsSourceLine reports whether a file opens the element's tag at the
 // reported line or within the next three lines, without a search.
-func confirmsSourceLine(path string, line int, el sourceCheck) bool {
-	lines, ok := readSourceLines(path)
+func confirmsSourceLine(file io.ReaderAt, line int, el sourceCheck) bool {
+	lines, ok := readSourceLines(file)
 	return ok && line >= 1 && line <= len(lines) && opensTagNear(lines, line-1, sourceTagWindow, el)
 }
 
 // readSourceLines reads a source file of at most 2 MiB into lines.
-func readSourceLines(path string) ([]string, bool) {
-	f, err := os.Open(path) // #nosec G304 -- a path that resolveSourcePath checked
-	if err != nil {
-		return nil, false
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, maxSourceCheckBytes+1))
+func readSourceLines(file io.ReaderAt) ([]string, bool) {
+	data, err := io.ReadAll(io.NewSectionReader(file, 0, maxSourceCheckBytes+1))
 	if err != nil || len(data) > maxSourceCheckBytes {
 		return nil, false
 	}

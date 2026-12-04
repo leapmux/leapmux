@@ -13,8 +13,6 @@ import (
 	"runtime"
 	"strings"
 	"time"
-
-	"github.com/coder/quartz"
 )
 
 // Executable is the browser that the Worker runs.
@@ -42,9 +40,6 @@ type LocateConfig struct {
 	HTTPClient *http.Client
 	// OnProgress receives the download's percentage.
 	OnProgress func(percent int32)
-	// Clock times the waits between the download's attempts. Nil selects
-	// the real clock; the manager gives its own.
-	Clock quartz.Clock
 
 	// pin replaces the embedded pin of this platform; a test seam.
 	pin *Pin
@@ -107,7 +102,7 @@ func Locate(ctx context.Context, cfg LocateConfig) (Executable, error) {
 		if !cfg.AllowDownload {
 			return Executable{}, &UnavailableError{Reason: downloadOffMessage(pin, cfg.DataDir)}
 		}
-		exe, err = Install(ctx, InstallOptions{Dir: dir, Pin: &pin, HTTPClient: cfg.HTTPClient, OnProgress: cfg.OnProgress, Clock: cfg.Clock, Prune: PruneUnused})
+		exe, err = Install(ctx, InstallOptions{Dir: dir, Pin: &pin, HTTPClient: cfg.HTTPClient, OnProgress: cfg.OnProgress, Prune: PruneUnused})
 		if err != nil {
 			var install *InstallError
 			if errors.As(err, &install) {

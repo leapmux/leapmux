@@ -184,7 +184,7 @@ func TestPasswordGuardOnARealPage(t *testing.T) {
 			{l.ref("Current"), leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_ATTRIBUTE, "value"},
 		} {
 			_, err := l.read(l.agent, tc.ref, tc.field, tc.attribute)
-			requireRefused(t, err, "the value of a password field is withheld from agents")
+			requireRefused(t, err, "the value of a password field is withheld from agents; ask the user with `leapmux browser handoff`")
 		}
 		value, err := l.read(l.user, controlled, leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_ATTRIBUTE, "value")
 		require.NoError(t, err)

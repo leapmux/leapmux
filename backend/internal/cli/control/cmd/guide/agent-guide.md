@@ -261,11 +261,12 @@ leapmux browser click e5
 leapmux browser wait --text "Saved"          # or take a new snapshot to see the result
 ```
 
-- Every result starts with `[tab <tab> page <page> <url>]`: the tab, the page,
-  and the URL that the command acted on. Without `--tab`, a command uses your
-  newest browser tab; `close` and `page list` need `--tab` when you have
-  several. `leapmux browser open --new` opens another one, and
-  `leapmux browser list` lists the ones that you may use.
+- In the default text output, a result that reports a page and its URL starts
+  with `[tab <tab> page <page> <url>]`. `leapmux browser list` lists the browser
+  tabs that you may use, and `leapmux browser close` reports the tab closure.
+  Without `--tab`, a command that needs a browser tab uses the newest one
+  that you opened or that the user bound to you. `leapmux browser open --new`
+  opens another one.
 - A browser can run on another Worker of the user: give
   `leapmux browser open --new --worker <worker> <url>`. Do this when a page
   must see that Worker's IP address, or reach the servers of its machine at
@@ -289,7 +290,7 @@ leapmux browser wait --text "Saved"          # or take a new snapshot to see the
 - `leapmux browser screenshot` saves a PNG under `.leapmux/tmp/browser/` and
   prints its path. For a visual check, read that file with your own image tool.
 - Each action prints the console errors and the failed requests that it
-  caused. `leapmux browser console` and `leapmux browser network list --failed`
+  caused. `leapmux browser console` and `leapmux browser network --failed`
   print the ones that you have not read yet.
 - The user can take control of the browser tab. Until the user hands it back,
   each action fails with exit code 5 (`browser_refused`), and the message says

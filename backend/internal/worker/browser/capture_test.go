@@ -245,7 +245,7 @@ func TestScreenshotOfTheFullPageShrinksUntilItFits(t *testing.T) {
 	assert.Len(t, res.GetImage(), len(big))
 }
 
-// A page that never fits stops at the last attempt, whose image stands.
+// A page that never fits fails after the last attempt.
 func TestScreenshotOfTheFullPageStopsAfterItsLastAttempt(t *testing.T) {
 	t.Parallel()
 	f := newSessionFixture(t, nil)
@@ -257,8 +257,8 @@ func TestScreenshotOfTheFullPageStopsAfterItsLastAttempt(t *testing.T) {
 	big := oversizedPNG(t, 10, 500)
 	shots := hookScreenshotCaptures(f, func(int) []byte { return big })
 	res, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{FullPage: true})
-	require.NoError(t, err)
-	assert.Len(t, res.GetImage(), len(big))
+	assert.ErrorContains(t, err, "8 MiB")
+	assert.Zero(t, len(res.GetImage()))
 	all := shots.all()
 	require.Len(t, all, maxScreenshotAttempts)
 	for i := 1; i < len(all); i++ {

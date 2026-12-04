@@ -36,7 +36,7 @@ function file(name: string, text = 'x', size?: number): File {
   return made
 }
 
-function renderDialog(chooser: MessageInitShape<typeof BrowserFileChooserSchema> = {}, origin = 'localhost:5173') {
+function renderDialog(chooser: MessageInitShape<typeof BrowserFileChooserSchema> = {}, origin = 'http://localhost:5173') {
   render(() => (
     <BrowserFileChooserDialog
       workerId="w-1"
@@ -45,9 +45,9 @@ function renderDialog(chooser: MessageInitShape<typeof BrowserFileChooserSchema>
         chooserId: 'chooser-1',
         multiple: true,
         accept: 'image/*,.pdf',
+        origin,
         ...chooser,
       })}
-      origin={origin}
     />
   ))
 }
@@ -114,7 +114,7 @@ describe('refusalOfFiles', () => {
 describe('BrowserFileChooserDialog', () => {
   it('states the page and the types that it asks for', () => {
     renderDialog()
-    expect(screen.getByTestId('browser-file-chooser')).toHaveTextContent('Upload to localhost:5173')
+    expect(screen.getByTestId('browser-file-chooser')).toHaveTextContent('Upload to http://localhost:5173')
     expect(screen.getByTestId('browser-file-chooser-request')).toHaveTextContent('The page asks for files (image/*, .pdf).')
     expect(screen.getByTestId('browser-file-chooser-choose')).toHaveTextContent('Choose files…')
     const input = screen.getByTestId('browser-file-chooser-input') as HTMLInputElement

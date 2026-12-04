@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/target"
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -215,6 +216,67 @@ func TestSessionCloseDuringOpenLeavesNothing(t *testing.T) {
 	eventually(t, "the context to be disposed", func() bool { return f.server.liveContexts() == 0 })
 	requirePortRefuses(t, f.lastProxy())
 	require.ErrorIs(t, s.EnsureOpen(t.Context()), errSessionClosed, "a closed session never opens again")
+}
+
+func TestSessionSuspendsWhileCreatingItsContext(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	started, release := blockContexts(f)
+	s := f.session("tab-suspend-context", "")
+	opened := make(chan error, 1)
+	go func() { opened <- s.EnsureOpen(t.Context()) }()
+	<-started
+	f.m.SuspendSession(s.TabID())
+	release()
+	require.Error(t, <-opened)
+	assert.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED, s.State().GetStatus())
+	eventually(t, "the invalidated context to be disposed", func() bool {
+		return f.server.called("Target.disposeBrowserContext") == 1 && f.server.liveContexts() == 0
+	})
+	requirePortRefuses(t, f.lastProxy())
+	f.open(s)
+	assert.Equal(t, 1, f.server.liveContexts())
+}
+
+func TestSessionSuspensionAlsoEndsACallerWaitingForItsOpen(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	started, release := blockContexts(f)
+	s := f.session("tab-suspend-waiter", "")
+	opened := make(chan error, 1)
+	go func() { opened <- s.EnsureOpen(t.Context()) }()
+	<-started
+	waiting := make(chan struct{})
+	ctx := processWaitObservation{Context: testutil.DeadlineContext(t), waiting: sync.OnceFunc(func() { close(waiting) })}
+	waiter := make(chan error, 1)
+	go func() { waiter <- s.EnsureOpen(ctx) }()
+	<-waiting
+	f.m.SuspendSession(s.TabID())
+	release()
+	require.ErrorIs(t, <-opened, errSessionSuspended)
+	require.ErrorIs(t, <-waiter, errSessionSuspended)
+	assert.Equal(t, 1, f.server.called("Target.createBrowserContext"))
+	assert.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED, s.State().GetStatus())
+}
+
+func TestSessionReapsAContextCreatedAfterTheCallerCancels(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	started, release := blockContexts(f)
+	s := f.session("tab-cancel-context", "")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	opened := make(chan error, 1)
+	go func() { opened <- s.EnsureOpen(ctx) }()
+	<-started
+	cancel()
+	require.ErrorIs(t, <-opened, context.Canceled)
+	release()
+	eventually(t, "the context returned by Chromium to be disposed", func() bool {
+		return f.server.called("Target.disposeBrowserContext") == 1 && f.server.liveContexts() == 0
+	})
+	requirePortRefuses(t, f.lastProxy())
+	assert.Zero(t, f.server.called("Target.createTarget"))
 }
 
 func TestSessionShutdownDuringOpenLeavesNothing(t *testing.T) {
@@ -1080,8 +1142,8 @@ func TestSessionOpenThatGivesUpLeavesTheSharedOpen(t *testing.T) {
 	assert.Equal(t, 1, f.server.called("Target.createBrowserContext"), "the call that left started no open of its own")
 }
 
-// A close that comes while the first page opens wins at the open's last
-// step: the page and the browser context go, and so does the proxy.
+// A close during the first page's creation stops the open before it can
+// attach to the new target. The context and proxy close.
 func TestSessionCloseWhileItsFirstPageOpensLeavesNothing(t *testing.T) {
 	t.Parallel()
 	f := newSessionFixture(t, nil)
@@ -1093,7 +1155,7 @@ func TestSessionCloseWhileItsFirstPageOpensLeavesNothing(t *testing.T) {
 	f.m.CloseSession(userid.MustNew("user-1"), "tab-late-close")
 	release()
 	require.ErrorIs(t, <-opened, errSessionClosed)
-	assert.Equal(t, 1, f.server.called("Target.attachToTarget"), "the open reached its last step")
+	assert.Zero(t, f.server.called("Target.attachToTarget"), "the closed session cannot attach to the new target")
 	assert.Zero(t, f.server.liveContexts(), "the open disposed of its context before it returned")
 	requirePortRefuses(t, f.lastProxy())
 	assert.Empty(t, s.State().GetPages())
@@ -1283,4 +1345,277 @@ func TestPageEndText(t *testing.T) {
 	assert.Equal(t, "The page crashed", pageCrashed.endText(true), "a crash is a crash in a window too")
 	assert.Equal(t, "The page was closed", pageClosed.endText(false))
 	assert.Equal(t, "The page's window was closed", pageClosed.endText(true))
+}
+
+func TestSessionReadyStateIdentifiesTheRestart(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s, err := f.m.Session(t.Context(), SessionKey{
+		UserID:   userid.MustNew("user-1"),
+		TabID:    "tab-restored",
+		URL:      AboutBlank,
+		Restored: true,
+	})
+	require.NoError(t, err)
+	initial := s.State()
+	require.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED, initial.GetStatus())
+	f.open(s)
+	assert.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY, s.State().GetStatus())
+	assert.False(t, s.State().GetPersistentProfile())
+	first := s.State().GetRestart().GetId()
+	require.NotEmpty(t, first)
+	assert.Equal(t, first, initial.GetRestart().GetId())
+
+	s.suspend("")
+	second := s.State().GetRestart().GetId()
+	require.NotEmpty(t, second)
+	assert.NotEqual(t, first, second)
+	f.open(s)
+	assert.Equal(t, second, s.State().GetRestart().GetId())
+
+	fresh := f.session("tab-fresh", "")
+	f.open(fresh)
+	assert.Nil(t, fresh.State().GetRestart())
+}
+
+func TestSessionRestartReportsWhetherItUsesAPersistentProfile(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := newSession(f.m, SessionKey{UserID: userid.MustNew("user-1"), TabID: "tab-profile", Restored: true, Profile: "saved"})
+	restart := s.State().GetRestart()
+	require.NotNil(t, restart)
+	assert.True(t, s.State().GetPersistentProfile())
+}
+
+func TestSessionSharesLastPageSlotBetweenExplicitOpenAndPopup(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-page-slot", "")
+	f.open(s)
+	p1 := pageOf(t, s, "p1")
+	for range MaxPages - 2 {
+		_, err := s.openPage(t.Context(), AboutBlank, false)
+		require.NoError(t, err)
+	}
+	explicitSetup := make(chan struct{})
+	release := make(chan struct{})
+	var first sync.Once
+	f.server.hook("Page.getNavigationHistory", func(params json.RawMessage) (any, error) {
+		wait := false
+		first.Do(func() { wait = true })
+		if wait {
+			close(explicitSetup)
+			<-release
+		}
+		return f.server.defaultAnswer("Page.getNavigationHistory", params)
+	})
+	opened := make(chan error, 1)
+	go func() {
+		_, err := s.openPage(t.Context(), AboutBlank, false)
+		opened <- err
+	}()
+	<-explicitSetup
+	s.onTargetCreated(p1.proc, &target.Info{Type: "page", TargetID: "competing-popup", OpenerID: p1.targetID, BrowserContextID: s.contextID})
+	close(release)
+	require.NoError(t, <-opened)
+	assert.Len(t, s.Pages(), MaxPages)
+	eventually(t, "the excess popup explanation", func() bool {
+		console, err := s.Console(p1.id, UserCaller, &leapmuxv1.BrowserConsoleQuery{})
+		return err == nil && len(console.GetEntries()) == 1 && strings.Contains(console.GetEntries()[0].GetText(), "at most 16 pages")
+	})
+	assert.Equal(t, 1, f.server.called("Target.closeTarget"), "the new popup closes while the last slot is reserved")
+}
+
+func TestSessionDoesNotPublishAnExplicitPageThatEndedDuringSetup(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-ended-setup", "")
+	f.open(s)
+	proc := pageOf(t, s, "p1").proc
+	var attaching atomic.Value
+	f.server.observe("Target.attachToTarget", func(params json.RawMessage) {
+		var req target.AttachToTargetParams
+		if json.Unmarshal(params, &req) == nil {
+			attaching.Store(req.TargetID)
+		}
+	})
+	f.server.hook("Page.getNavigationHistory", func(params json.RawMessage) (any, error) {
+		s.onTargetDestroyed(proc, attaching.Load().(target.ID), pageClosed)
+		return f.server.defaultAnswer("Page.getNavigationHistory", params)
+	})
+	_, err := s.openPage(t.Context(), AboutBlank, true)
+	require.Error(t, err)
+	assert.Equal(t, []string{"p1"}, pageIDs(s))
+	assert.Equal(t, "p1", s.ActivePageID())
+}
+
+func TestSessionClearsSelectPopupWhenSwitchingPages(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-switch-popup", "")
+	f.open(s)
+	p1 := pageOf(t, s, "p1")
+	second, err := s.openPage(t.Context(), AboutBlank, false)
+	require.NoError(t, err)
+	s.mu.Lock()
+	s.popup = &popup{page: p1, state: &leapmuxv1.BrowserSelectPopup{}}
+	s.mu.Unlock()
+	require.NotNil(t, s.State().GetSelectPopup())
+	require.NoError(t, s.selectPage(second.id))
+	require.NoError(t, s.selectPage(p1.id))
+	assert.Nil(t, s.State().GetSelectPopup(), "a page switch retires the old popup")
+}
+
+func TestSuspendedProfileReportsPersistenceBeforeChromiumStarts(t *testing.T) {
+	t.Parallel()
+	manager := NewManager(ManagerConfig{Locate: LocateConfig{DataDir: t.TempDir()}})
+	t.Cleanup(func() { manager.Shutdown(time.Second) })
+	owner := userid.MustNew("user-1")
+	const tabID = "tab-suspended-before-profile-start"
+	session, err := manager.Session(t.Context(), SessionKey{UserID: owner, TabID: tabID, Profile: "saved-profile"})
+	require.NoError(t, err)
+	manager.SuspendSession(tabID)
+	state := session.State()
+	assert.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED, state.GetStatus())
+	assert.Nil(t, state.GetRestart(), "no Chromium process restarted")
+	assert.True(t, state.GetPersistentProfile(), "the live state reports the profile before a restart")
+}
+
+func TestSessionPublishesATitleReportedDuringPageSetup(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-opening-title", "")
+	f.open(s)
+	proc := pageOf(t, s, "p1").proc
+	const pageURL = "http://localhost:12345/"
+	s.mu.Lock()
+	opening := s.reservePageLocked(proc)
+	opening.target = "opening-target"
+	pending := newPage(s, proc, 2, opening.target, "opening-session")
+	pending.url = pageURL
+	s.mu.Unlock()
+	s.onTargetInfoChanged(proc, &target.Info{TargetID: opening.target, Type: "page", URL: pageURL, Title: "Title during setup"})
+	s.mu.Lock()
+	err := s.publishPageLocked(opening, pending)
+	s.mu.Unlock()
+	require.NoError(t, err)
+	pages := s.State().GetPages()
+	require.Len(t, pages, 2)
+	assert.Equal(t, "Title during setup", pages[1].GetTitle())
+}
+
+func TestSessionReleasesPickerWhenTheLastPageEnds(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-ended-picker", "agent")
+	f.open(s)
+	p1 := pageOf(t, s, "p1")
+	require.NoError(t, s.SetPicker(t.Context(), true, "activation-1"))
+	require.True(t, s.PickerActive())
+	require.Equal(t, leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER, s.Controller())
+	func() {
+		s.actionMu.Lock()
+		defer s.actionMu.Unlock()
+		s.onTargetDestroyed(p1.proc, p1.targetID, pageClosed)
+		assert.False(t, s.PickerActive(), "the picker ends before the replacement opens")
+		assert.Equal(t, leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT, s.Controller(), "the temporary picker lease ends without waiting for the action lock")
+		require.NoError(t, s.EnsureOpen(testutil.DeadlineContext(t)), "reopening cannot wait for the action lock")
+	}()
+	require.Equal(t, "p2", s.ActivePageID())
+	eventually(t, "picker teardown and hand-back", func() bool {
+		return !s.PickerActive() && s.Controller() == leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT
+	})
+	assert.Contains(t, s.State().GetStatusMessage(), "the tab opened it again")
+}
+
+func TestSessionReopenDiscardsATargetThatEndedBeforeItsCreationReply(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-reopen-early-end", "")
+	f.open(s)
+	p1 := pageOf(t, s, "p1")
+	f.server.hook("Target.createTarget", func(json.RawMessage) (any, error) {
+		const vanished = "target-vanished"
+		s.onTargetDestroyed(p1.proc, vanished, pageClosed)
+		return map[string]any{"targetId": vanished}, nil
+	})
+	s.onTargetDestroyed(p1.proc, p1.targetID, pageClosed)
+	require.NoError(t, s.EnsureOpen(testutil.DeadlineContext(t)))
+	state := s.State()
+	assert.Empty(t, state.GetPages())
+	assert.Contains(t, state.GetStatusMessage(), "the tab could not open it again")
+	assert.Equal(t, 2, f.server.called("Target.createTarget"))
+	assert.Equal(t, 1, f.server.called("Target.attachToTarget"), "Chromium had already removed the replacement target")
+}
+
+func TestSessionClosesAPageCreatedDuringCancellation(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-canceled-create", "")
+	f.open(s)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	const targetID = "target-after-cancel"
+	requested, respond := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(respond) })
+	defer release()
+	f.server.hook("Target.createTarget", func(json.RawMessage) (any, error) {
+		close(requested)
+		<-respond
+		return map[string]any{"targetId": targetID}, nil
+	})
+	opened := make(chan error, 1)
+	go func() {
+		_, err := s.openPage(ctx, AboutBlank, false)
+		opened <- err
+	}()
+	testutil.Receive(t, requested, "Chromium to accept the creation request")
+	cancel()
+	require.ErrorIs(t, testutil.Receive(t, opened, "the canceled action to leave before Chromium replies"), context.Canceled)
+	s.mu.Lock()
+	assert.Len(t, s.pageOpenings, 1, "the pending target still owns a page slot")
+	s.mu.Unlock()
+	release()
+	eventually(t, "the canceled page slot to be released", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return len(s.pageOpenings) == 0
+	})
+	closeCalls := f.server.callLog("Target.closeTarget")
+	require.Len(t, closeCalls, 1)
+	assert.JSONEq(t, `{"targetId":"target-after-cancel"}`, string(closeCalls[0].params))
+	assert.Equal(t, []string{"p1"}, pageIDs(s))
+}
+
+func TestSessionDoesNotPublishAPageWhoseNavigationWasCanceled(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-canceled-navigation", "")
+	f.open(s)
+	navigating, respond := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(respond) })
+	defer release()
+	f.server.hook("Page.navigate", func(params json.RawMessage) (any, error) {
+		close(navigating)
+		<-respond
+		return f.server.defaultAnswer("Page.navigate", params)
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	opened := make(chan error, 1)
+	go func() {
+		_, err := s.openPage(ctx, "http://localhost:12345/", true)
+		opened <- err
+	}()
+	testutil.Receive(t, navigating, "the new page to start navigation")
+	cancel()
+	require.ErrorIs(t, testutil.Receive(t, opened, "the canceled navigation to return"), context.Canceled)
+	release()
+	eventually(t, "the unpublished page to close", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return len(s.pageOpenings) == 0
+	})
+	assert.Equal(t, []string{"p1"}, pageIDs(s))
+	assert.Equal(t, "p1", s.ActivePageID())
 }

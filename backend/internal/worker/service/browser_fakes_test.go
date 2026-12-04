@@ -225,7 +225,8 @@ func (f *fakeBrowserManager) registrations() []browser.SessionKey {
 // and applies the controller rule of Session.Act, so a test of the handlers
 // sees the refusals that the real session gives.
 type fakeBrowserSession struct {
-	key browser.SessionKey
+	key          browser.SessionKey
+	onEnsureOpen func()
 
 	mu          sync.Mutex
 	state       *leapmuxv1.BrowserState
@@ -236,7 +237,7 @@ type fakeBrowserSession struct {
 	viewers     []*fakeBrowserViewer
 	subscribers []chan struct{}
 
-	pickerCalls     []bool
+	pickerCalls     []pickerCall
 	picks           []*leapmuxv1.BrowserPick
 	pickSubscribers []chan *leapmuxv1.BrowserPick
 	activity        []*leapmuxv1.BrowserActivityEntry
@@ -254,8 +255,10 @@ type fakeBrowserSession struct {
 
 	// admissions records each AdmitAgent call; admitErr, when set, is its
 	// error.
-	admissions []fakeAdmission
-	admitErr   error
+	admissions     []fakeAdmission
+	admitErr       error
+	onAdmit        func()
+	admittedAgents map[string]bool
 
 	// rawCDPAllowed is what SetRawCDP set; cdpOpeners records the actor of
 	// each OpenCDPEndpoint that succeeded.
@@ -350,7 +353,12 @@ func (s *fakeBrowserSession) changed() {
 	}
 }
 
-func (s *fakeBrowserSession) EnsureOpen(context.Context) error { return nil }
+func (s *fakeBrowserSession) EnsureOpen(context.Context) error {
+	if s.onEnsureOpen != nil {
+		s.onEnsureOpen()
+	}
+	return nil
+}
 
 func (s *fakeBrowserSession) Watch(view browser.ViewSize) browserViewer {
 	v := &fakeBrowserViewer{frames: make(chan *leapmuxv1.BrowserFrame, 4), view: view}
@@ -464,10 +472,15 @@ func (s *fakeBrowserSession) Read(context.Context, browser.Actor, string, *leapm
 	return &leapmuxv1.BrowserReadResult{}, nil
 }
 
-func (s *fakeBrowserSession) SetPicker(_ context.Context, active bool) error {
+type pickerCall struct {
+	active       bool
+	activationID string
+}
+
+func (s *fakeBrowserSession) SetPicker(_ context.Context, active bool, activationID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.pickerCalls = append(s.pickerCalls, active)
+	s.pickerCalls = append(s.pickerCalls, pickerCall{active: active, activationID: activationID})
 	return nil
 }
 
@@ -504,11 +517,27 @@ func (s *fakeBrowserSession) AnswerApproval(approvalID string, decision leapmuxv
 	return s.answerErr
 }
 
-func (s *fakeBrowserSession) AdmitAgent(_ context.Context, actor browser.Actor, summary string, approvalTimeoutMs int32) error {
+func (s *fakeBrowserSession) AgentAdmitted(agentTabID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.admittedAgents[agentTabID]
+}
+
+func (s *fakeBrowserSession) AdmitAgent(_ context.Context, actor browser.Actor, summary string, approvalTimeoutMs int32, _ bool) error {
+	s.mu.Lock()
 	s.admissions = append(s.admissions, fakeAdmission{agentTabID: actor.AgentTabID, summary: summary, approvalTimeoutMs: approvalTimeoutMs})
-	return s.admitErr
+	onAdmit, err := s.onAdmit, s.admitErr
+	if err == nil {
+		if s.admittedAgents == nil {
+			s.admittedAgents = make(map[string]bool)
+		}
+		s.admittedAgents[actor.AgentTabID] = true
+	}
+	s.mu.Unlock()
+	if onAdmit != nil {
+		onAdmit()
+	}
+	return err
 }
 
 func (s *fakeBrowserSession) agentAdmissions() []fakeAdmission {

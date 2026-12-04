@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -350,4 +351,29 @@ func TestTrustASiteAllowedMeanwhileAsksNoMore(t *testing.T) {
 
 	f.requireRunsAtOnce(evalOn(pointAt(250), "'ads allowed'"), "the ad site is allowed for the tab")
 	f.requireAsksFor(evalOn(pointAt(150), "'pay again'"), "https://pay.test", "Allow once allowed the payment site for one action")
+}
+
+func TestTrustGrantCommittedBeforeApprovalInsertion(t *testing.T) {
+	t.Parallel()
+	f := newFrameTrustFixture(t)
+	const origin = "https://pay.test"
+	const write = leapmuxv1.BrowserApprovalKind_BROWSER_APPROVAL_KIND_ORIGIN_WRITE
+	first := f.actAsync(t.Context(), f.agent, evalOn(pointAt(150), "'allow site'"))
+	approval := f.approvalBeforeRun(first)
+	require.Equal(t, origin, approval.GetOrigin())
+	require.True(t, f.s.needsApproval(origin, "pay.test"), "the second call saw no grant before insertion")
+	f.answer(approval.GetApprovalId(), leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ORIGIN)
+	require.NoError(t, f.result(first))
+
+	// The delayed caller reaches insertion after the other approval committed.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- f.s.awaitApproval(ctx, f.agent, write, origin, "second action", time.Minute, true) }()
+	select {
+	case err := <-result:
+		require.NoError(t, err)
+	case redundant := <-f.announced:
+		t.Fatalf("an approval was announced after the user allowed %s", redundant.GetOrigin())
+	}
 }

@@ -200,16 +200,8 @@ type Pool struct {
 	// admits <- charge on every enqueue, and reading the map there would queue
 	// every admission behind another connection's O(members) eviction scan.
 	//
-	// Moved under mu with the map it counts, though. attach used to publish the
-	// member and raise the count as two separate steps, so relieve's scan could
-	// run in between and size the floor from a count that disagreed with the map
-	// it was scanning -- at small member counts the difference between
-	// Capacity/2 and Capacity/3. Both mutations now happen inside the critical
-	// section, so the counter and the map agree at every point either can be
-	// observed. That removes the publication skew, not every interleaving:
-	// relieve still reads p.floor() before taking mu, so a member that arrives
-	// immediately after is legitimately absent from both the count it used and
-	// the map it goes on to scan.
+	// Attach and Detach update the count and map under mu. The reclaim scan
+	// reads the floor under that lock, so both use the same membership.
 	members atomic.Int64
 	// waiters counts goroutines parked in EnqueueWait across all members. The
 	// freed broadcast is skipped entirely while it is zero, which is the normal
@@ -237,6 +229,10 @@ type Pool struct {
 	// the same for both and a scan that had to switch on the mode would be one
 	// more place for the two contracts to drift.
 	byMember map[*member]struct{}
+
+	// testHookBeforeReclaimScan runs after the fast pressure recheck and before
+	// the scan takes mu, so a test can control admission and drain ordering.
+	testHookBeforeReclaimScan func()
 
 	// freedMu guards freed alone, deliberately NOT mu. Waking parkers happens
 	// on the release path -- once per dequeued frame while anyone is parked --
@@ -446,9 +442,9 @@ type member struct {
 	// pool's mutex by the scan that chose it, and cleared only when the member
 	// survives its eviction. A member that did not survive is on its way out, and
 	// a second nomination could neither reclaim more nor be counted honestly.
-	// This is what ends the reclaim loop for a member whose teardown is
-	// asynchronous. A member that survived is at or below its floor, which the
-	// scan never nominates, so clearing the mark cannot loop either.
+	// This prevents a repeat nomination while teardown is in progress. An
+	// admission keeps its own record of surviving victims, whose queues may
+	// refill as soon as they release their lock.
 	//
 	// Its HOLDING still counts: the scan skips it for NOMINATION and reads its
 	// bytes for the VERDICT, so a member on its way out cannot make the asker
@@ -841,6 +837,12 @@ func (p *Pool) signalFreed() {
 
 func (p *Pool) addWaiter(delta int64) { p.waiters.Add(delta) }
 
+// reclaimHistory records which surviving peers this admission already reclaimed
+// from. Separate admissions may reclaim from a peer after its queue refills.
+type reclaimHistory struct {
+	survivors map[*member]struct{}
+}
+
 // relieveOutcome is what a reclaim attempt found.
 type relieveOutcome int
 
@@ -848,10 +850,8 @@ const (
 	// relieveEvicted: a bigger holder was torn down, or shed lanes down to its
 	// floor; retrying is worth it.
 	relieveEvicted relieveOutcome = iota
-	// relieveRaced: the bytes are already on their way back -- the pool freed
-	// enough on its own between the failed admission and this call, or a victim
-	// nominated by an earlier turn has not finished refunding yet. Retry, and
-	// reclaim from nobody.
+	// relieveRaced: a drain may have freed enough bytes, a nominated peer is
+	// still releasing its bytes, or the asker detached. Retry locally.
 	relieveRaced
 	// relieveAskerAtFault: the asker's own backlog is the thing at fault. On a
 	// pool that scans, nobody holds more than it; on one that never nominates a
@@ -862,6 +862,9 @@ const (
 	// floor, so there is nothing to reclaim that was not promised. The
 	// deployment is too small for its connection count.
 	relieveNoHog
+	// relieveAlreadyReclaimed: a surviving peer is above its current floor,
+	// and the asker already reclaimed every eligible peer for this admission.
+	relieveAlreadyReclaimed
 )
 
 // relieve reclaims pool bytes from the largest current holder: the holder is
@@ -878,7 +881,7 @@ const (
 // The victim is chosen under the pool's mutex and torn down after it is
 // released. Holding it across evict would invert the pool-then-writer order
 // against the charge path's writer-then-pool, and evict is caller code.
-func (m *PoolMember) relieve(want, reserve int64) relieveOutcome {
+func (m *PoolMember) relieve(size, reserve int64, history *reclaimHistory) relieveOutcome {
 	p := m.pool
 	self := m.member
 
@@ -899,24 +902,25 @@ func (m *PoolMember) relieve(want, reserve int64) relieveOutcome {
 		return relieveNoHog
 	}
 
-	// Re-test before reclaiming. This runs with no lock held -- deliberately,
-	// so that tearing a victim down cannot order two members' mutexes against
-	// each other -- which leaves a window in which an ordinary drain elsewhere
-	// frees the bytes the asker needed. Evicting on that stale reading would
-	// disconnect somebody for memory that is already available, which is the
-	// exact outcome this whole mechanism exists to avoid.
-	if want <= p.thresholdAt(p.used.Load())-reserve {
+	// Skip the scan if a drain freed enough bytes before relief started.
+	if p.admits(m.charged.Load(), size, p.used.Load(), reserve) {
 		return relieveRaced
 	}
 
-	mine := m.charged.Load()
-	floor := p.floor()
-
+	if p.testHookBeforeReclaimScan != nil {
+		p.testHookBeforeReclaimScan()
+	}
 	p.mu.Lock()
+	if _, attached := p.byMember[self]; !attached {
+		p.mu.Unlock()
+		return relieveRaced
+	}
+	floor := p.floor()
 	var (
-		victim    *member
-		most      int64
-		unwinding int64
+		victim                  *member
+		most                    int64
+		unwinding               int64
+		reclaimedPeerAboveFloor bool
 	)
 	for other := range p.byMember {
 		if other == self {
@@ -937,6 +941,10 @@ func (m *PoolMember) relieve(want, reserve int64) relieveOutcome {
 			}
 			continue
 		}
+		if _, reclaimed := history.survivors[other]; reclaimed && held > floor {
+			reclaimedPeerAboveFloor = true
+			continue
+		}
 		if held > most {
 			most, victim = held, other
 		}
@@ -946,27 +954,22 @@ func (m *PoolMember) relieve(want, reserve int64) relieveOutcome {
 	// evicted: marking a member the guards below then spare would exempt it from
 	// every future scan without anything ever reclaiming from it.
 	outcome := relieveEvicted
+	mine := m.charged.Load()
 	switch {
-	// Sole member: there is nobody else to blame or to reclaim from, so the
-	// asker's own backlog is the finding. This is also the private-pool case --
-	// a writer configured with a plain MaxBytes -- where "the budget is full"
-	// has only ever meant "this connection filled it".
-	case victim == nil:
-		outcome = relieveAskerAtFault
-	// Nobody exceeded what they were promised, so there is no hog to find --
-	// whoever is biggest is still inside their guarantee. The asker is checked
-	// too, because with every connection sitting at its floor the two are tied
-	// and a tie must not read as "the asker is the hog".
-	case most <= mine:
-		if mine <= floor {
-			outcome = relieveNoHog
-		} else {
-			outcome = relieveAskerAtFault
-		}
-	case most <= floor:
-		outcome = relieveNoHog
-	default:
+	case p.admits(mine, size, p.used.Load(), reserve):
+		// A drain can free bytes while the scan waits for mu or ranks peers.
+		// Recheck the frame against current byte counts before choosing a victim.
+		outcome = relieveRaced
+	case most > max(mine, floor):
 		victim.evicting = true
+	case reclaimedPeerAboveFloor:
+		outcome = relieveAlreadyReclaimed
+	case victim == nil || mine > floor:
+		// The asker is the largest holder, or it is the sole holder.
+		outcome = relieveAskerAtFault
+	default:
+		// Every remaining holder is within its guaranteed floor.
+		outcome = relieveNoHog
 	}
 	p.mu.Unlock()
 
@@ -995,14 +998,15 @@ func (m *PoolMember) relieve(want, reserve int64) relieveOutcome {
 	// victim may have closed, given up, or simply drained to zero on its own. It
 	// then frees nothing, and counting it anyway inflated the very number the
 	// operator docs describe as "connections disconnected to reclaim memory".
-	outcome = relieveEvicted
 	evicted := victim.evict(ErrPoolPressure)
 	if evicted.Survived {
-		// The victim shed lanes down to its floor and kept its connection, so it
-		// is not on its way out. The scan never nominates a member at or below
-		// its floor, so clearing the mark cannot nominate it again in this loop;
-		// it only lets a later scan nominate it if its backlog grows back. Its
-		// channels are counted by the owner's own lane-shed metric, not here.
+		// Its queue can refill while the shed callback runs. Keep it out of
+		// this admission's later scans and restore its eligibility for other
+		// admissions. The owner counts its lane sheds separately.
+		if history.survivors == nil {
+			history.survivors = make(map[*member]struct{})
+		}
+		history.survivors[victim] = struct{}{}
 		p.mu.Lock()
 		victim.evicting = false
 		p.mu.Unlock()

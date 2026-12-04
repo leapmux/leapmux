@@ -856,6 +856,22 @@ describe('TileRenderer browser panes', () => {
     })
   })
 
+  it('opens routed loopback through the network Worker', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addBrowser('b1', tileId)
+    s.metadata.patch('b1', { browserNetworkWorkerId: 'worker-remote' })
+    const openInSystemBrowser = vi.fn()
+    renderRenderer(s, tileId, { openInSystemBrowser })
+    await screen.findByTestId('browser-pane-stub')
+    expect(paneProps().networkWorkerId).toBe('worker-remote')
+    paneProps().onOpenInSystemBrowser?.('http://localhost:5173/settings')
+    expect(openInSystemBrowser).toHaveBeenCalledExactlyOnceWith({
+      workerId: 'worker-remote',
+      url: 'http://localhost:5173/settings',
+    })
+  })
+
   // The To: menu opens an agent for the picks. The agent lands in the Browser
   // tab's tile, beside it, and the Browser tab stays on screen with its
   // popover.
@@ -876,7 +892,7 @@ describe('TileRenderer browser panes', () => {
     expect(s.layoutStore.focusedTileId()).toBe(browserTile)
   })
 
-  it('lists the steerable agents of the tab\'s Worker as the picks\' recipients', async () => {
+  it('lists the workspace’s steerable agents across Workers as pick recipients', async () => {
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!
     s.addAgent('a1', tileId)
@@ -884,7 +900,7 @@ describe('TileRenderer browser panes', () => {
     s.addBrowser('b1', tileId)
     renderRenderer(s, tileId)
     await screen.findByTestId('browser-pane-stub')
-    expect(paneProps().agents.agents().map(a => a.id)).toEqual(['a1'])
+    expect(paneProps().agents.agents().map(a => a.id)).toEqual(['elsewhere', 'a1'])
   })
 
   // The banner names the tab that drives the browser: an agent or a terminal.

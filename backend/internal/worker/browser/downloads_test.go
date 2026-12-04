@@ -49,6 +49,8 @@ func TestDownloadNamesAreSanitized(t *testing.T) {
 		{"CON", "CON", "_CON"},
 		{"con.txt", "con.txt", "_con.txt"},
 		{"COM1", "COM1", "_COM1"},
+		{"conin$", "conin$", "_conin$"},
+		{"CoNoUt$", "CoNoUt$", "_CoNoUt$"},
 		{"COM10", "COM10", "COM10"},
 		{"a.", "a.", "a"},
 		{"a. ", "a. ", "a"},
@@ -89,7 +91,7 @@ func TestFileChooserNamesThatAreRefused(t *testing.T) {
 			require.ErrorAs(t, checkProvidedFileName(name, windows), &argErr, "%q (Windows: %t)", name, windows)
 		}
 	}
-	for _, name := range []string{"notes 10:30.txt", "CON", "con.txt", "COM1", "lpt9.log", "a.", "a ", "x<y", "a\x01b", `"quoted"`} {
+	for _, name := range []string{"notes 10:30.txt", "CON", "con.txt", "COM1", "lpt9.log", "conin$", "CoNoUt$", "a.", "a ", "x<y", "a\x01b", `"quoted"`} {
 		var argErr *ArgumentError
 		require.ErrorAs(t, checkProvidedFileName(name, true), &argErr, "%q on Windows", name)
 		assert.NoError(t, checkProvidedFileName(name, false), "%q on Unix", name)
@@ -443,17 +445,17 @@ func TestFileChooserTakesTheUsersFiles(t *testing.T) {
 
 	require.NoError(t, c.provide(chooser.GetChooserId(),
 		&leapmuxv1.BrowserProvidedFile{FileName: "a.png", Data: []byte("png")},
-		&leapmuxv1.BrowserProvidedFile{FileName: "notes 10:30.txt", Data: []byte("notes")},
+		&leapmuxv1.BrowserProvidedFile{FileName: "notes at 10.30.txt", Data: []byte("notes")},
 	))
 	dir := filepath.Join(c.dataDir(), "browser", "uploads", "tab-chooser", chooser.GetChooserId())
-	for name, content := range map[string]string{"a.png": "png", "notes 10:30.txt": "notes"} {
+	for name, content := range map[string]string{"a.png": "png", "notes at 10.30.txt": "notes"} {
 		got, err := os.ReadFile(filepath.Join(dir, name))
 		require.NoError(t, err)
 		assert.Equal(t, content, string(got))
 	}
 	c.mu.Lock()
 	require.Len(t, c.set, 1)
-	assert.Equal(t, []any{filepath.Join(dir, "a.png"), filepath.Join(dir, "notes 10:30.txt")}, c.set[0]["files"])
+	assert.Equal(t, []any{filepath.Join(dir, "a.png"), filepath.Join(dir, "notes at 10.30.txt")}, c.set[0]["files"])
 	assert.EqualValues(t, 42, c.set[0]["backendNodeId"])
 	c.mu.Unlock()
 	assert.Nil(t, c.s.State().GetFileChooser(), "the answer clears the chooser")

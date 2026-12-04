@@ -204,6 +204,7 @@ function renderDialogs(
   const onBranchChanged = vi.fn()
   const creation = {
     acceptsEarlyMetadata: () => false,
+    capturePayloadOpenOrigin: vi.fn(),
     openAgent: vi.fn(async () => true),
     openTerminal: vi.fn(async () => true),
     registerPayload: vi.fn(async () => true),
@@ -908,6 +909,12 @@ describe('AppShellDialogs new browser tab', () => {
     }
   }
 
+  const origin = {
+    workspaceId: 'ws',
+    isCurrent: () => true,
+    registerPayload: vi.fn(),
+  }
+
   it('renders nothing until the dialog opens', () => {
     renderDialogs()
     expect(screen.queryByTestId('new-browser-initial')).toBeNull()
@@ -919,7 +926,7 @@ describe('AppShellDialogs new browser tab', () => {
   // knows the target.
   it('opens the chosen tab with the state that opened the dialog', async () => {
     const { dialogs, openBrowserFromDialog } = renderDialogs()
-    const state = { hostWorkerId: 'w2', workingDir: '/srv/repo' }
+    const state = { hostWorkerId: 'w2', workingDir: '/srv/repo', origin }
     dialogs.newBrowserTab.open(state)
     expect(await screen.findByTestId('new-browser-initial')).toHaveTextContent('w2')
 
@@ -936,7 +943,7 @@ describe('AppShellDialogs new browser tab', () => {
 
   it('closes the dialog from its own close', async () => {
     const { dialogs, openBrowserFromDialog } = renderDialogs()
-    dialogs.newBrowserTab.open({ hostWorkerId: 'w1', workingDir: '/repo' })
+    dialogs.newBrowserTab.open({ hostWorkerId: 'w1', workingDir: '/repo', origin })
     fireEvent.click(await screen.findByTestId('new-browser-close'))
     expect(dialogs.newBrowserTab.value()).toBeNull()
     await waitFor(() => expect(screen.queryByTestId('new-browser-initial')).toBeNull())
@@ -947,9 +954,9 @@ describe('AppShellDialogs new browser tab', () => {
   // moving the choice under the user.
   it('remounts the dialog for another target', async () => {
     const { dialogs } = renderDialogs()
-    dialogs.newBrowserTab.open({ hostWorkerId: 'w1', workingDir: '/repo' })
+    dialogs.newBrowserTab.open({ hostWorkerId: 'w1', workingDir: '/repo', origin })
     await screen.findByTestId('new-browser-initial')
-    dialogs.newBrowserTab.open({ hostWorkerId: 'w2', workingDir: '/srv/repo' })
+    dialogs.newBrowserTab.open({ hostWorkerId: 'w2', workingDir: '/srv/repo', origin })
     await waitFor(() => expect(screen.getByTestId('new-browser-initial')).toHaveTextContent('w2'))
     expect(newBrowserTabDialog.mounts).toBe(2)
   })
@@ -963,13 +970,13 @@ describe('AppShellDialogs new browser tab', () => {
         { id: 'w3', online: true },
       ]),
     })
-    dialogs.newBrowserTab.open({ hostWorkerId: 'w1', workingDir: '/repo' })
+    dialogs.newBrowserTab.open({ hostWorkerId: 'w1', workingDir: '/repo', origin })
     expect(await screen.findByTestId('new-browser-workers')).toHaveTextContent('w1,w3')
   })
 
   it('offers no Worker without a registry', async () => {
     const { dialogs } = renderDialogs()
-    dialogs.newBrowserTab.open({ hostWorkerId: 'w1', workingDir: '/repo' })
+    dialogs.newBrowserTab.open({ hostWorkerId: 'w1', workingDir: '/repo', origin })
     expect(await screen.findByTestId('new-browser-workers')).toBeEmptyDOMElement()
   })
 })

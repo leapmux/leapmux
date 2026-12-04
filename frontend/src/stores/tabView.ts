@@ -468,9 +468,10 @@ export function createTabView(opts: CreateTabViewOpts) {
         return {
           ...base,
           type: TabType.BROWSER,
-          url: m.browserUrl,
-          ownerTabId: m.browserOwnerTabId,
-          boundAgentId: m.browserBoundAgentId,
+          url: m.browserUrl ?? '',
+          ownerTabId: m.browserOwnerTabId ?? '',
+          boundAgentId: m.browserBoundAgentId ?? '',
+          networkWorkerId: m.browserNetworkWorkerId ?? '',
         } satisfies Complete<BrowserTab>
       case TabType.UNSPECIFIED:
         // Unreachable through a valid record: the Hub's validator and

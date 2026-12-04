@@ -1,8 +1,8 @@
 // Pin the Chrome for Testing build that the Worker runs in its browser tabs.
 //
 // versions.env holds CHROME_FOR_TESTING_VERSION (Task loads it into the
-// environment). This script reads the archive URL of each platform for that
-// version from Chrome for Testing's known-good list, downloads each archive,
+// environment). This script checks that Chrome for Testing's known-good
+// list gives the canonical archive URL of each platform, downloads each archive,
 // and writes its SHA-256, its size, its platform, the version, and its URL to
 // backend/internal/worker/browser/chrome-for-testing.sha256, one line per
 // platform. The Worker embeds that file and installs only an archive that
@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
+import { CHROME_VERSION_PATTERN, chromeArchives } from './chrome-for-testing.mjs'
 import { downloadFile } from './download.mjs'
 
 /** The pin file that the Worker embeds. */
@@ -24,50 +25,35 @@ export const PIN_FILE = join(import.meta.dirname, '..', 'backend', 'internal', '
 /** The list of every Chrome for Testing version with its downloads. */
 export const KNOWN_GOOD_VERSIONS_URL = 'https://googlechromelabs.github.io/chrome-for-testing/known-good-versions-with-downloads.json'
 
-/**
- * The platforms that the Worker can run. Chrome for Testing also publishes
- * win32, which no LeapMux release targets.
- */
-export const PLATFORMS = [
-  'linux64',
-  'linux-arm64',
-  'mac-arm64',
-  'mac-x64',
-  'win64',
-]
-
-const VERSION = /^\d+\.\d+\.\d+\.\d+$/
-
 /** The pinned version from the environment, or an error that says where it comes from. */
 export function pinnedVersion(env = process.env) {
   const version = env.CHROME_FOR_TESTING_VERSION
   if (!version)
     throw new Error('CHROME_FOR_TESTING_VERSION is not set. Run this script through `task sync-chrome-for-testing`, which loads versions.env.')
-  if (!VERSION.test(version))
+  if (!CHROME_VERSION_PATTERN.test(version))
     throw new Error(`CHROME_FOR_TESTING_VERSION ${version} is not a four-part version.`)
   return version
 }
 
 /**
- * The `chrome` downloads of one version in the known-good list, for each
- * platform of PLATFORMS that the list holds, sorted by platform.
+ * Verify that the known-good list gives exactly one canonical archive for
+ * each required platform, and return the verified URLs in platform order.
  */
 export function chromeDownloads(knownGood, version) {
   const entry = knownGood?.versions?.find(candidate => candidate.version === version)
   if (!entry)
     throw new Error(`Chrome for Testing lists no version ${version}.`)
   const downloads = entry.downloads?.chrome ?? []
-  const rows = downloads
-    .filter(download => PLATFORMS.includes(download.platform))
-    .map(download => ({ platform: download.platform, url: download.url }))
-    .sort((left, right) => left.platform.localeCompare(right.platform))
-  if (rows.length === 0)
-    throw new Error(`Chrome for Testing ${version} has no chrome download for ${PLATFORMS.join(', ')}.`)
-  for (const row of rows) {
-    if (!row.url?.startsWith('https://'))
-      throw new Error(`The ${row.platform} download of Chrome for Testing ${version} is not an https:// URL: ${row.url}`)
-  }
-  return rows
+  return chromeArchives(version).map(({ platform, url }) => {
+    const matches = downloads.filter(download => download?.platform === platform)
+    if (matches.length === 0)
+      throw new Error(`Chrome for Testing ${version} has no chrome download for ${platform}.`)
+    if (matches.length > 1)
+      throw new Error(`Chrome for Testing ${version} has more than one chrome download for ${platform}.`)
+    if (matches[0].url !== url)
+      throw new Error(`The ${platform} download of Chrome for Testing ${version} does not use the canonical archive URL ${url}.`)
+    return { platform, url }
+  })
 }
 
 /** The pin file text: a header, then one `<sha256>  <size>  <platform>  <version>  <url>` line per pin. */
@@ -118,7 +104,7 @@ export async function syncChromeForTesting({
     for (const row of rows) {
       log(`Hashing Chrome for Testing ${version} ${row.platform}.`)
       const path = join(scratch, `${row.platform}.zip`)
-      await download(row.url, path)
+      await download(row.url, path, { followRedirects: false })
       pins.push({
         ...row,
         version,

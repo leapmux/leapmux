@@ -1,10 +1,13 @@
 package browser_test
 
 import (
+	"bytes"
 	"context"
+	"image/jpeg"
 	"os"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -118,4 +121,48 @@ func TestWindowGuardsARealWindow(t *testing.T) {
 	assert.Equal(t, srv.URL+"/", activePage(s.State()).GetUrl())
 	assert.Equal(t, "minimized", windowState())
 	assert.True(t, browser.IgnoresInputForTest(s))
+}
+
+func TestWindowPresentsTheFirstStaticFrame(t *testing.T) {
+	if os.Getenv(windowTestVariable) != "1" || runtime.GOOS != "darwin" {
+		t.Skip("a minimized Chromium window on macOS requires the window test option")
+	}
+	h := newHarness(t, func(cfg *browser.ManagerConfig) { cfg.Window = true })
+	srv := servePages(t, map[string]string{"/": windowTestPage})
+	s := h.open("tab-window-first-frame", srv.URL+"/")
+	require.True(t, s.State().GetWindowSupported())
+	browser.SyncWindowKeepAliveForTest(s)
+	v := s.Watch(browser.ViewSize{Width: 985, Height: 700, DPR: 2})
+	defer v.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
+	defer cancel()
+	next := func(wait context.Context) *leapmuxv1.BrowserFrame {
+		t.Helper()
+		select {
+		case frame := <-v.Frames():
+			require.NotNil(t, frame)
+			size, err := jpeg.DecodeConfig(bytes.NewReader(frame.GetJpeg()))
+			require.NoError(t, err)
+			require.Greater(t, size.Width, 16, "the viewer gets a full-size frame")
+			v.Ack(frame.GetSeq())
+			return frame
+		case <-wait.Done():
+			t.Fatal("the minimized static page produced no frame")
+			return nil
+		}
+	}
+	firstFrame, cancelFirstFrame := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelFirstFrame()
+	first := next(firstFrame)
+	cancelFirstFrame()
+	_, err := s.Act(ctx, browser.Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Eval{
+		Eval: &leapmuxv1.BrowserEvalAction{Expression: "document.body.style.backgroundColor = 'rgb(235, 220, 193)'"},
+	}})
+	require.NoError(t, err)
+	for {
+		if frame := next(ctx); !bytes.Equal(frame.GetJpeg(), first.GetJpeg()) {
+			assert.Greater(t, frame.GetSeq(), first.GetSeq())
+			break
+		}
+	}
 }

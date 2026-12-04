@@ -84,8 +84,11 @@ func (s *Session) Screenshot(ctx context.Context, pageID string, q *leapmuxv1.Br
 			return nil, fmt.Errorf("capture the screenshot: %w", err)
 		}
 		data = shot.Data
-		if !q.GetFullPage() || len(data) <= maxFullPageBytes || attempt == maxScreenshotAttempts {
+		if !q.GetFullPage() || len(data) <= maxFullPageBytes {
 			break
+		}
+		if attempt == maxScreenshotAttempts {
+			return nil, &ActionError{Message: "the full-page screenshot still exceeds 8 MiB after scaling"}
 		}
 		// The size of an image grows with its area, so the side shrinks with
 		// the square root, and a margin makes the next try likely to fit.
@@ -96,6 +99,39 @@ func (s *Session) Screenshot(ctx context.Context, pageID string, q *leapmuxv1.Br
 		return nil, fmt.Errorf("read the screenshot's size: %w", err)
 	}
 	return &leapmuxv1.BrowserScreenshotResult{Image: data, MimeType: mime, Width: int32(config.Width), Height: int32(config.Height)}, nil
+}
+
+// captureWindowFrame captures the same visible region the user sees, limited
+// to the requested screencast dimensions.
+func (p *Page) captureWindowFrame(ctx context.Context, maxWidth, maxHeight int64) (*leapmuxv1.BrowserFrame, error) {
+	clip, err := p.screenshotClip(ctx, &leapmuxv1.BrowserScreenshotQuery{})
+	if err != nil {
+		return nil, err
+	}
+	if clip.Width < 1 || clip.Height < 1 {
+		return nil, fmt.Errorf("the page has no visible viewport")
+	}
+	p.s.mu.Lock()
+	dsf := max(1, p.s.viewport.GetDeviceScaleFactor())
+	p.s.mu.Unlock()
+	clip.Scale = min(1, float64(maxWidth)/(clip.Width*dsf), float64(maxHeight)/(clip.Height*dsf))
+	var shot cdppage.CaptureScreenshotResult
+	if err := p.call(ctx, cdppage.CommandCaptureScreenshot, &cdppage.CaptureScreenshotParams{
+		Format: cdppage.CaptureScreenshotFormatJpeg, Quality: ptr(int64(screencastQuality)), Clip: clip, CaptureBeyondViewport: ptr(true),
+	}, &shot); err != nil {
+		return nil, err
+	}
+	size, _, err := image.DecodeConfig(bytes.NewReader(shot.Data))
+	if err != nil {
+		return nil, fmt.Errorf("read the window frame's size: %w", err)
+	}
+	if int64(size.Width) > maxWidth || int64(size.Height) > maxHeight {
+		return nil, fmt.Errorf("the window frame exceeds the requested size")
+	}
+	return &leapmuxv1.BrowserFrame{
+		PageId: p.id, Jpeg: shot.Data, DeviceWidth: clip.Width, DeviceHeight: clip.Height,
+		PageScaleFactor: 1, ScrollOffsetX: clip.X, ScrollOffsetY: clip.Y,
+	}, nil
 }
 
 // screenshotClip is the region of a screenshot in document coordinates.

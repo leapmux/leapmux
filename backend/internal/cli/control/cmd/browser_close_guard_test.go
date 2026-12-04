@@ -152,6 +152,7 @@ func TestBulkCloses_RunTheBrowserRuleEvenWithAllowBusy(t *testing.T) {
 		f := runControl(t, "workspace", "delete", "ws-1", "--allow-busy").requireFailure(t, cli.CodeConflict)
 		assert.Contains(t, f.Message, foreignBrowserMessage)
 		assert.NotContains(t, hub.called(), leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure)
+		assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
 	})
 
 	t.Run("tile close with its tabs", func(t *testing.T) {

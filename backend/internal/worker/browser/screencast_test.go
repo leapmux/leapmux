@@ -1,19 +1,103 @@
 package browser
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"image"
+	"image/jpeg"
 	"sync"
 	"testing"
 	"time"
 
+	cdppage "github.com/chromedp/cdproto/page"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 )
+
+func TestWindowStillOnlySeedsTheCurrentCast(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		duringCapture func(*Session, *Page)
+		wantJPEG      string
+	}{
+		{
+			name: "a live frame arrives",
+			duringCapture: func(_ *Session, p *Page) {
+				p.onScreencastFrame(&cdppage.EventScreencastFrame{Data: []byte("live"), SessionID: 1})
+			},
+			wantJPEG: "live",
+		},
+		{
+			name: "the active page changes",
+			duringCapture: func(s *Session, _ *Page) {
+				s.mu.Lock()
+				s.setActivePageLocked("")
+				s.mu.Unlock()
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			clock := testutil.NewQuartzMock(t)
+			ctx := testutil.DeadlineContext(t)
+			f := newSessionFixture(t, clock)
+			s := f.session("tab-window-still-race", "")
+			f.open(s)
+			p := pageOf(t, s, "p1")
+			seed := &screencast{page: p, width: 800, height: 600}
+			viewer := &Viewer{s: s, view: ViewSize{Width: 800, Height: 600, DPR: 1}, frames: make(chan *leapmuxv1.BrowserFrame, 1)}
+			s.mu.Lock()
+			s.viewers = map[*Viewer]struct{}{viewer: {}}
+			s.cast = *seed
+			s.windowFrameSeed = seed
+			s.mu.Unlock()
+			defer viewer.Close()
+
+			var still bytes.Buffer
+			require.NoError(t, jpeg.Encode(&still, image.NewGray(image.Rect(0, 0, 8, 8)), nil))
+			f.server.hook("Page.getLayoutMetrics", func(json.RawMessage) (any, error) {
+				return layoutMetricsAnswer(0, 0, 800, 600, 800, 600), nil
+			})
+			requested, resume := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(resume) })
+			defer release()
+			f.server.hook("Page.captureScreenshot", func(json.RawMessage) (any, error) {
+				close(requested)
+				<-resume
+				return map[string]any{"data": base64.StdEncoding.EncodeToString(still.Bytes())}, nil
+			})
+			timer := clock.Trap().NewTimer("browser", "first-window-frame")
+			defer timer.Close()
+			finished := make(chan struct{})
+			go func() {
+				s.seedWindowFrame(seed)
+				close(finished)
+			}()
+			assert.Equal(t, windowFrameSeedDelay, testutil.WaitForTimer(t, ctx, timer))
+			clock.Advance(windowFrameSeedDelay).MustWait(ctx)
+			testutil.Receive(t, requested, "the fallback capture to start")
+			tc.duringCapture(s, p)
+			release()
+			testutil.Receive(t, finished, "the fallback capture to finish")
+			if tc.wantJPEG != "" {
+				assert.Equal(t, tc.wantJPEG, string(nextFrame(t, viewer).GetJpeg()))
+				return
+			}
+			select {
+			case <-viewer.Frames():
+				t.Fatal("the viewer received a still from the old active page")
+			default:
+			}
+		})
+	}
+}
 
 // castRecorder records the screencast calls of the fake.
 type castRecorder struct {
@@ -135,6 +219,38 @@ func TestScreencastKeepsTwoFramesInFlightAndTheNewestWaiting(t *testing.T) {
 	assert.Equal(t, uint64(3), third.GetSeq(), "each viewer counts its own frames")
 	assert.Equal(t, "f4", string(third.GetJpeg()), "the newest waiting frame wins")
 	requireNoFrame(t, v)
+}
+
+func TestScreencastDropsQueuedFramesWhenAViewerCollapses(t *testing.T) {
+	t.Parallel()
+	for _, count := range []int{1, 3} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			f := newSessionFixture(t, nil)
+			s := f.session("tab-collapse", "")
+			v := s.Watch(ViewSize{Width: 800, Height: 600})
+			defer v.Close()
+			if count == 3 {
+				for range 2 {
+					v.offer(&leapmuxv1.BrowserFrame{Jpeg: []byte("in flight")})
+					nextFrame(t, v)
+				}
+			}
+			v.offer(&leapmuxv1.BrowserFrame{Jpeg: []byte("stale")})
+			if count == 1 {
+				eventually(t, "the sender waiting for a stream reader", func() bool {
+					v.mu.Lock()
+					defer v.mu.Unlock()
+					return v.reserved
+				})
+			}
+			v.Resize(ViewSize{})
+			v.Ack(2)
+			requireNoFrame(t, v)
+			v.Resize(ViewSize{Width: 800, Height: 600})
+			v.offer(&leapmuxv1.BrowserFrame{Jpeg: []byte("fresh")})
+			require.Equal(t, "fresh", string(nextFrame(t, v).GetJpeg()))
+		})
+	}
 }
 
 func TestScreencastFollowsTheLargestViewer(t *testing.T) {
@@ -456,15 +572,14 @@ func TestScreencastAckOfALaterFrameAcknowledgesTheEarlierOnes(t *testing.T) {
 	emitFrame(f, p1, 4, "f4")
 	fourth := nextFrame(t, v)
 	assert.Equal(t, uint64(4), fourth.GetSeq(), "the second of two free places takes a frame with no acknowledgement")
-	v.mu.Lock()
-	assert.Equal(t, []uint64{3, 4}, v.inFlight)
-	v.mu.Unlock()
+	emitFrame(f, p1, 5, "f5")
+	eventually(t, "the fifth frame to wait", func() bool { return pendingFrame(v) == "f5" })
 
 	// A repeated acknowledgement of a frame that already left changes nothing.
 	v.Ack(2)
-	v.mu.Lock()
-	assert.Equal(t, []uint64{3, 4}, v.inFlight)
-	v.mu.Unlock()
+	requireNoFrame(t, v)
+	v.Ack(4)
+	assert.Equal(t, "f5", string(nextFrame(t, v).GetJpeg()))
 }
 
 // A resize to the size that the viewer has restarts nothing; another size
@@ -515,4 +630,26 @@ func TestScreencastViewerCloseIsIdempotent(t *testing.T) {
 	_, registered := s.viewers[v]
 	s.mu.Unlock()
 	assert.False(t, registered)
+}
+
+func TestScreencastAcknowledgesOnlyDeliveredFrames(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	v := f.session("tab-frame-handoff", "").Watch(ViewSize{Width: 800, Height: 600})
+	defer v.Close()
+	jpeg := &leapmuxv1.BrowserFrame{Jpeg: []byte("frame")}
+	v.offer(jpeg)
+	first := nextFrame(t, v)
+	v.offer(jpeg)
+	eventually(t, "the second frame waiting for a reader", func() bool {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		return v.pending == nil
+	})
+	v.Ack(first.GetSeq() + 1)
+	second := nextFrame(t, v)
+	v.offer(jpeg)
+	requireNoFrame(t, v)
+	v.Ack(second.GetSeq())
+	assert.Equal(t, second.GetSeq()+1, nextFrame(t, v).GetSeq())
 }

@@ -32,7 +32,8 @@ with the code of that line.
 
 Output flags such as --json go on run, not on a line. --tab, --page,
 --approval-timeout, and an explicit --worker on run apply to each line that
-takes them and does not give its own.`,
+takes them and does not give its own. A required positional argument overrides
+a batch default with the same name.`,
 		Mutates: true,
 		Examples: []cli.Example{
 			{Comment: "Fill a form, submit it, and wait for the result in one call.", Command: `printf '%s\n' 'fill e3 "Ada Lovelace"' 'click e5' 'wait --text Saved' | leapmux browser run`},
@@ -237,7 +238,8 @@ func planBrowserSteps(inv *cli.Invocation, lines []browserScriptLine, inherited 
 // planBrowserStep checks one line against the browser leaf that it gives, and
 // returns the line's words after "leapmux browser": the leaf's full path, each
 // inherited flag that the leaf takes and the line does not give, and the rest
-// of the line.
+// of the line. A required positional argument supplies its own value, so it
+// takes precedence over the inherited flag with the same name.
 //
 // The check parses the line on a new browser group, because ParseFlags keeps
 // the values that it parses in the leaf, and a later line of the same leaf
@@ -252,7 +254,7 @@ func planBrowserStep(line browserScriptLine, inherited []browserInheritedFlag) (
 	}
 	group := newBrowserCommand()
 	leaf, rest, err := group.Find(line.words)
-	if err != nil || leaf == group || leaf.HasSubCommands() || !leaf.Runnable() {
+	if err != nil || leaf == group || !leaf.Runnable() {
 		return nil, fail("%q is not a browser command; give its full name", strings.Join(line.words, " ")).
 			WithHint(`list the browser commands with "leapmux browser --help"`)
 	}
@@ -274,9 +276,13 @@ func planBrowserStep(line browserScriptLine, inherited []browserInheritedFlag) (
 		return nil, fail("%v", err)
 	}
 	words := strings.Fields(leaf.CommandPath())[1:]
+	argSpecs := cli.ParseArgSpecs(leaf.Use)
 	for _, f := range inherited {
 		flag := leaf.Flags().Lookup(f.name)
-		if flag != nil && !flag.Changed {
+		hasRequiredArg := slices.ContainsFunc(argSpecs, func(spec cli.ArgSpec) bool {
+			return spec.Required && spec.Name == f.name
+		})
+		if flag != nil && !flag.Changed && !hasRequiredArg {
 			words = append(words, "--"+f.name+"="+f.value)
 		}
 	}

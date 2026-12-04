@@ -2,7 +2,9 @@ package browser
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,12 +12,15 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
 )
 
 func TestFilterBrowserEnvKeepsOnlyTheAllowlist(t *testing.T) {
@@ -250,6 +255,11 @@ func TestBrowserProcessStopWaitsTheGraceThatTheBudgetAllows(t *testing.T) {
 			ctx := testutil.DeadlineContext(t)
 			server := newFakeCDPServer()
 			server.ignoreClose = true
+			closeReceived := make(chan struct{})
+			var receivedOnce sync.Once
+			server.observe("Browser.close", func(json.RawMessage) {
+				receivedOnce.Do(func() { close(closeReceived) })
+			})
 			proc := inProcessBrowser(t, server, clock)
 			proc.runDir = filepath.Join(t.TempDir(), "run")
 			require.NoError(t, os.MkdirAll(proc.runDir, 0o700))
@@ -266,6 +276,11 @@ func TestBrowserProcessStopWaitsTheGraceThatTheBudgetAllows(t *testing.T) {
 			assert.Equal(t, tc.grace, call.Duration)
 			call.MustRelease(ctx)
 			select {
+			case <-closeReceived:
+			case <-ctx.Done():
+				t.Fatal("Chromium did not receive Browser.close")
+			}
+			select {
 			case <-stopped:
 				t.Fatal("the stop did not wait for the browser that ignored Browser.close")
 			default:
@@ -279,7 +294,7 @@ func TestBrowserProcessStopWaitsTheGraceThatTheBudgetAllows(t *testing.T) {
 			<-proc.conn.Done()
 			assert.NoDirExists(t, proc.runDir, "the run directory goes even when the browser ignored the close")
 			requirePortRefuses(t, refused)
-			eventually(t, "the one Browser.close", func() bool { return len(server.callLog("Browser.close")) == 1 })
+			assert.Len(t, server.callLog("Browser.close"), 1)
 		})
 	}
 }
@@ -326,3 +341,42 @@ func TestBrowserProcessKillSendsNoClose(t *testing.T) {
 	assert.Zero(t, server.called("Browser.close"))
 	requirePortRefuses(t, refused)
 }
+
+func TestBrowserProcessStopKeepsGraceAfterControlPipeEnds(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		reader, peer := io.Pipe()
+		conn := cdpconn.NewConn(reader, discardBrowserCommands{})
+		exited := make(chan struct{})
+		proc := &browserProcess{conn: conn, clock: quartz.NewReal(), exited: exited}
+		stopped := make(chan struct{})
+		go func() {
+			proc.stop(closeGrace)
+			close(stopped)
+		}()
+		synctest.Wait()
+		require.NoError(t, peer.Close())
+		<-conn.Done()
+		joined := make(chan struct{})
+		go func() {
+			proc.stop(closeGrace)
+			close(joined)
+		}()
+		synctest.Wait()
+		for _, waiter := range []<-chan struct{}{stopped, joined} {
+			select {
+			case <-waiter:
+				t.Error("a stop ended when the control pipe closed before the process exited")
+			default:
+			}
+		}
+		close(exited)
+		<-stopped
+		<-joined
+	})
+}
+
+type discardBrowserCommands struct{}
+
+func (discardBrowserCommands) Write(p []byte) (int, error) { return len(p), nil }
+func (discardBrowserCommands) Close() error                { return nil }

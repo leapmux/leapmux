@@ -98,8 +98,8 @@ type Config[T any] struct {
 	// are still counted in the pool's total -- they are real memory -- but the
 	// pool can never REFUSE them.
 	//
-	// Must be strictly less than MaxBytes, or (with a Pool) at most the pool's
-	// MinFloor, so the guaranteed working set always covers it.
+	// Must be strictly less than MaxBytes or, with a pool, its MinFloor. The
+	// writer's guaranteed allowance must also carry data frames.
 	ControlReserve int64
 	// FrameOverhead is charged per item so many tiny frames cost something.
 	FrameOverhead int64
@@ -284,7 +284,10 @@ type Writer[T any] struct {
 
 	watchdog      *time.Timer
 	watchdogArmed atomic.Bool
-	lastProgress  time.Time
+	// watchdogIdle acknowledges an expired callback that lost the disarm
+	// race. It must finish checking the flag before the next write arms it.
+	watchdogIdle chan struct{}
+	lastProgress time.Time
 
 	// draining is set for the duration of Drain so a concurrent second
 	// drainer panics rather than racing finishWrite / writing.
@@ -344,6 +347,14 @@ type Writer[T any] struct {
 	// exported and any number of goroutines may be parked in it. Flush
 	// re-checks the real condition under the mutex after every wake-up.
 	drained chan struct{}
+
+	// testHookBeforePressureVerdict pauses an admission after pool relief
+	// declines to reclaim or retry, so a test can drain it before the verdict.
+	testHookBeforePressureVerdict func()
+
+	// testHookAfterWatchdogClaim pauses a watchdog that has claimed the
+	// current write before recording its give-up.
+	testHookAfterWatchdogClaim func()
 }
 
 // New starts the drain goroutine, bound to ctx.
@@ -433,31 +444,30 @@ func newWriter[T any](ctx context.Context, cfg Config[T]) *Writer[T] {
 	w.member = pool.attachOwned(w.evict)
 	w.mu.Unlock()
 	if cfg.WriteTimeout > 0 {
-		// Created armed-then-stopped so writeItem only ever has to Reset it.
-		// CompareAndSwap on watchdogArmed ensures only one of the write
-		// completion path and the AfterFunc callback "owns" the give-up: a
-		// timer that fires in the same instant Write returns cannot spuriously
-		// tear down a connection that just made progress.
-		//
-		// Winning that CAS is necessary but not sufficient. Close tears the
-		// writer down for a reason that is NOT a write timeout -- workermgr's
-		// Fence, an application close, the drain goroutine's own defer -- and it
-		// cannot interrupt a Write already blocked on peer flow control, so the
-		// timer stays armed and fires up to WriteTimeout later. giveUp refuses a
-		// writer that is already closed, so that late fire reports no
-		// write_timeout for a connection already gone for something else.
-		// GiveUpReason promises to partition the give-up paths; a timer
-		// outliving a close would break that promise exactly as a timer
-		// outliving a panic did (see writeUnderWatchdog).
-		w.watchdog = time.AfterFunc(time.Hour, func() {
-			if w.watchdogArmed.CompareAndSwap(true, false) {
-				w.giveUp(GiveUpWriteTimeout,
-					fmt.Errorf("write timed out after %s", cfg.WriteTimeout))
-			}
-		})
+		w.watchdogIdle = make(chan struct{}, 1)
+		// Create and stop the timer so each write can reuse it.
+		w.watchdog = time.AfterFunc(time.Hour, w.expireWatchdog)
 		w.watchdog.Stop()
 	}
 	return w
+}
+
+func (w *Writer[T]) expireWatchdog() {
+	w.mu.Lock()
+	if !w.watchdogArmed.CompareAndSwap(true, false) {
+		w.mu.Unlock()
+		w.watchdogIdle <- struct{}{}
+		return
+	}
+	if hook := w.testHookAfterWatchdogClaim; hook != nil {
+		hook()
+	}
+	// Claim the write and record the give-up under the same lock. A drain
+	// whose transport just returned can observe the claim, then defer Close.
+	// Close must wait until this transition records the timeout. A Close
+	// that already stopped the writer still suppresses the give-up.
+	w.abandonLocked(GiveUpWriteTimeout,
+		fmt.Errorf("write timed out after %s", w.cfg.WriteTimeout), false)
 }
 
 // Enqueue appends item. When the data byte budget would be exceeded, a writer
@@ -485,9 +495,9 @@ func (w *Writer[T]) Enqueue(item T) error {
 	// The SHED path ends on its own: a shed lane is never a candidate again,
 	// so the lane count limits how often it runs.
 	//
-	// The EVICTED arm terminates on its own: the pool marks a nominated victim
-	// ineligible before tearing it down, so the scan cannot return the same one
-	// twice and the arm is bounded by the member count.
+	// Each admission reclaims from a pool member at most once. The pool marks
+	// members during reclamation, and this admission remembers survivors after
+	// the pool clears their mark.
 	//
 	// The RACED arm is not self-limiting. It fires when the pool freed enough
 	// between the failed admission and the re-test, which is the same predicate
@@ -501,6 +511,7 @@ func (w *Writer[T]) Enqueue(item T) error {
 	// number of consecutive races take the ordinary over-budget verdict: at that
 	// point this connection genuinely is not getting in.
 	races := 0
+	var reclaim reclaimHistory
 	for {
 		w.mu.Lock()
 		if w.closed {
@@ -511,9 +522,8 @@ func (w *Writer[T]) Enqueue(item T) error {
 			w.mu.Unlock()
 			return ErrLaneShed
 		}
-		outcome := w.member.charge(size, w.cfg.ControlReserve)
+		outcome := w.admitDataLocked(item, lane, size)
 		if outcome == Admitted {
-			w.appendLocked(item, lane, size, admittedData)
 			w.mu.Unlock()
 			w.signalWake()
 			return nil
@@ -527,8 +537,7 @@ func (w *Writer[T]) Enqueue(item T) error {
 		// victim.
 		reason, cause := GiveUpOverBudget, ErrOverBudget
 		if outcome == Pressure {
-			want := queued + size
-			switch w.member.relieve(want, w.cfg.ControlReserve) {
+			switch w.member.relieve(size, w.cfg.ControlReserve, &reclaim) {
 			case relieveEvicted:
 				races = 0
 				continue
@@ -541,19 +550,24 @@ func (w *Writer[T]) Enqueue(item T) error {
 				// pool pressure. Nobody was evicted and nothing is structurally
 				// wrong with the deployment -- this connection simply lost the
 				// race for the last bytes repeatedly.
-			case relieveAskerAtFault:
-				// This writer holds more than anyone else, so the pool is full
-				// because of IT. Same verdict a private budget would reach.
+			case relieveAskerAtFault, relieveAlreadyReclaimed:
+				// The writer holds the most bytes or has exhausted its options
+				// for reclaiming from peers. Apply its local byte-budget policy.
 			case relieveNoHog:
 				// Everyone is inside the working set they were promised. Nobody
 				// misbehaved; there is simply not enough budget for this many
 				// connections.
 				reason, cause = GiveUpPoolPressure, ErrPoolPressure
 			}
+			if w.testHookBeforePressureVerdict != nil {
+				w.testHookBeforePressureVerdict()
+			}
 		}
 		// The byte-budget verdict. A channel that holds the most closes alone;
 		// only the connection lane holding the most gives up on the writer.
-		switch w.shedForVerdict(lane, size, outcome == Unfittable) {
+		switch w.applyPressureVerdict(item, lane, size, outcome == Unfittable) {
+		case laneVerdictAdmitted:
+			return nil
 		case laneVerdictShedOther:
 			races = 0
 			continue
@@ -627,9 +641,8 @@ func (w *Writer[T]) EnqueueWait(ctx context.Context, item T) error {
 			w.mu.Unlock()
 			return ErrLaneShed
 		}
-		outcome := w.member.charge(size, w.cfg.ControlReserve)
+		outcome := w.admitDataLocked(item, lane, size)
 		if outcome == Admitted {
-			w.appendLocked(item, lane, size, admittedData)
 			w.mu.Unlock()
 			w.signalWake()
 			return nil
@@ -682,11 +695,10 @@ func (w *Writer[T]) TryEnqueue(item T) bool {
 	}
 	// No relieve() here: this path exists precisely because its caller has
 	// nothing at stake in the frame, so it must not take a connection down.
-	if w.member.charge(size, w.cfg.ControlReserve) != Admitted {
+	if w.admitDataLocked(item, lane, size) != Admitted {
 		w.mu.Unlock()
 		return false
 	}
-	w.appendLocked(item, lane, size, admittedData)
 	w.mu.Unlock()
 
 	w.signalWake()
@@ -762,6 +774,16 @@ func (w *Writer[T]) TryEnqueueControl(item T) bool {
 
 	w.signalWake()
 	return true
+}
+
+// admitDataLocked charges and queues a frame against the data budget. The
+// caller holds mu and has already checked the writer and lane are open.
+func (w *Writer[T]) admitDataLocked(item T, lane string, size int64) AdmitOutcome {
+	outcome := w.member.charge(size, w.cfg.ControlReserve)
+	if outcome == Admitted {
+		w.appendLocked(item, lane, size, admittedData)
+	}
+	return outcome
 }
 
 // appendLocked records item as queued. Caller holds mu and has already charged
@@ -1025,6 +1047,12 @@ func (w *Writer[T]) giveUpAfterPanic(err error) {
 // that latchClosedAfterTransportFailure closed, while no Close closed it since.
 func (w *Writer[T]) abandon(reason GiveUpReason, err error, afterPanic bool) bool {
 	w.mu.Lock()
+	return w.abandonLocked(reason, err, afterPanic)
+}
+
+// abandonLocked records the give-up under w.mu, then releases the lock before
+// detaching the member and calling the owner's callbacks.
+func (w *Writer[T]) abandonLocked(reason GiveUpReason, err error, afterPanic bool) bool {
 	latched := afterPanic && w.writePanicked && !w.closeCalled
 	if w.gaveUp || (w.closed && !latched) {
 		w.mu.Unlock()
@@ -1316,8 +1344,8 @@ func (w *Writer[T]) writeItem(item T) error {
 }
 
 // writeUnderWatchdog runs one transport Write with the per-write watchdog armed,
-// and reports whether THIS goroutine disarmed it. False means the AfterFunc won
-// the race and has already given the writer up.
+// and reports whether this goroutine disarmed it. False means the AfterFunc
+// claimed the write and owns the timeout transition.
 //
 // One reusable timer rather than a context+timer per frame. Timer.Stop cannot
 // retract a callback already running, so the watchdogArmed CAS -- not the Stop
@@ -1338,7 +1366,12 @@ func (w *Writer[T]) writeUnderWatchdog(item T) (err error, disarmed bool) {
 	w.watchdog.Reset(w.cfg.WriteTimeout)
 	defer func() {
 		disarmed = w.watchdogArmed.CompareAndSwap(true, false)
-		w.watchdog.Stop()
+		if stopped := w.watchdog.Stop(); !stopped && disarmed {
+			// Stop cannot retract a callback that is already running. Wait
+			// until it has observed the disarm before the next write can
+			// arm the same timer.
+			<-w.watchdogIdle
+		}
 	}()
 	err = w.cfg.Write(w.ctx, item)
 	// Naked, because disarmed is the deferred disarm's to set -- on this path

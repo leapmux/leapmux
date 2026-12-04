@@ -36,21 +36,6 @@ type Spec struct {
 	SHA256 string
 }
 
-// Options configures Fetch. The zero value is ready for use.
-type Options struct {
-	// Client sends the requests. Nil selects http.DefaultClient. Fetch never
-	// changes the client: it copies it and refuses every redirect to a URL
-	// that RequireHTTPS refuses.
-	Client *http.Client
-	// OnProgress, when not nil, receives the percentage of Spec.Size that the
-	// file holds, each time it grows. It never goes back: a retry resumes
-	// from the bytes that the file holds, and when the server cannot resume,
-	// the percentage waits until the new attempt passes it.
-	OnProgress func(percent int32)
-	// Clock times the waits between attempts. Nil selects the real clock.
-	Clock quartz.Clock
-}
-
 const (
 	// MaxAttempts caps the attempts of one Fetch.
 	MaxAttempts = 4
@@ -118,10 +103,10 @@ func (e *redirectError) Unwrap() error { return e.err }
 func RequireHTTPS(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("invalid download URL %q: %w", raw, err)
+		return fmt.Errorf("invalid release URL %q: %w", raw, err)
 	}
 	if !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
-		return fmt.Errorf("download URL %q must use https://", raw)
+		return fmt.Errorf("release URL %q must use https://", raw)
 	}
 	return nil
 }
@@ -132,13 +117,24 @@ func RequireHTTPS(raw string) error {
 // closes and removes the file. The caller closes and removes the file it
 // returns.
 //
+// A nil client selects http.DefaultClient. Fetch copies the client and
+// refuses every redirect to a URL that RequireHTTPS refuses.
+//
+// When onProgress is not nil, it receives the percentage of Spec.Size that
+// the file holds, each time it increases. A retry that starts from the first
+// byte reports again only when it passes the last reported percentage.
+//
 // A transient failure (transientError) starts another attempt, up to
 // MaxAttempts, after a wait of FirstRetryDelay that doubles each time. An
 // attempt after the first asks for the bytes that the file lacks, with a
 // Range request, and starts again from the first byte when the server sends
 // the whole file instead. The digest covers the whole file either way. When
 // every attempt failed, the error is the last attempt's.
-func Fetch(ctx context.Context, spec Spec, tempDir string, opts Options) (*os.File, error) {
+func Fetch(ctx context.Context, client *http.Client, spec Spec, tempDir string, onProgress func(percent int32)) (*os.File, error) {
+	return fetch(ctx, client, spec, tempDir, onProgress, quartz.NewReal())
+}
+
+func fetch(ctx context.Context, client *http.Client, spec Spec, tempDir string, onProgress func(int32), clock quartz.Clock) (*os.File, error) {
 	if spec.Size <= 0 {
 		return nil, refusef(ErrorSizeOutOfRange, "size %d is outside the allowed range (at least 1 byte)", spec.Size)
 	}
@@ -156,11 +152,7 @@ func Fetch(ctx context.Context, spec Spec, tempDir string, opts Options) (*os.Fi
 			_ = os.Remove(file.Name())
 		}
 	}()
-	clock := opts.Clock
-	if clock == nil {
-		clock = quartz.NewReal()
-	}
-	d := &download{spec: spec, client: httpsOnly(opts.Client), file: file, hasher: sha256.New(), onProgress: opts.OnProgress}
+	d := &download{spec: spec, client: httpsOnly(client), file: file, hasher: sha256.New(), onProgress: onProgress}
 	delay := FirstRetryDelay
 	for attempt := 1; ; attempt++ {
 		err := d.attempt(ctx)
@@ -251,7 +243,7 @@ func (d *download) attempt(ctx context.Context) error {
 			return refusef(ErrorTooLarge, "exceeds declared size (%d > %d bytes)", resp.ContentLength, d.spec.Size)
 		}
 		if resp.ContentLength >= 0 && resp.ContentLength < d.spec.Size {
-			return refusef(ErrorTruncated, "truncated: the server states %d bytes, not %d", resp.ContentLength, d.spec.Size)
+			return refusef(ErrorTruncated, "truncated: expected %d bytes, got %d", d.spec.Size, resp.ContentLength)
 		}
 		d.validator = validatorOf(resp)
 	case resp.StatusCode >= http.StatusInternalServerError:
@@ -289,9 +281,13 @@ func (d *download) checkRange(resp *http.Response) error {
 	case total > d.spec.Size:
 		return refusef(ErrorTooLarge, "exceeds declared size (%d > %d bytes)", total, d.spec.Size)
 	case total < d.spec.Size:
-		return refusef(ErrorTruncated, "truncated: the server states %d bytes, not %d", total, d.spec.Size)
+		return refusef(ErrorTruncated, "truncated: expected %d bytes, got %d", d.spec.Size, total)
 	case start != d.written:
 		return d.restartLater(fmt.Errorf("HTTP 206 with the range %q, not from byte %d", header, d.written))
+	}
+	remaining := d.spec.Size - d.written
+	if resp.ContentLength > remaining {
+		return refusef(ErrorTooLarge, "exceeds remaining size (%d > %d bytes)", resp.ContentLength, remaining)
 	}
 	return nil
 }
@@ -328,9 +324,14 @@ func (d *download) restart() error {
 func (d *download) copyBody(ctx context.Context, body io.Reader) error {
 	buf := make([]byte, copyBufferBytes)
 	for {
-		n, readErr := body.Read(buf)
+		remaining := d.spec.Size - d.written
+		readBuffer := buf
+		if remaining < int64(len(buf)) {
+			readBuffer = buf[:remaining+1]
+		}
+		n, readErr := body.Read(readBuffer)
 		if n > 0 {
-			if d.written+int64(n) > d.spec.Size {
+			if int64(n) > remaining {
 				return refusef(ErrorTooLarge, "exceeds declared size (%d bytes)", d.spec.Size)
 			}
 			if _, err := d.file.Write(buf[:n]); err != nil {

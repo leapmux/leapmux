@@ -37,6 +37,15 @@ func (svc *Service) retireAgentTree(ctx context.Context, key ownedTabKey) (tabCl
 	return retirement, nil
 }
 
+// lockBrowserTabForRetirement keeps Browser row deletion and its close
+// effects in one critical section with registration and upload staging.
+func (svc *Service) lockBrowserTabForRetirement(key ownedTabKey) func() {
+	if key.tabType == leapmuxv1.TabType_TAB_TYPE_BROWSER {
+		return svc.browserTabs.lock(key.tabID)
+	}
+	return func() {}
+}
+
 // retireTabResource writes SQL only. Its caller publishes effects after commit.
 func (svc *Service) retireTabResource(ctx context.Context, q *db.Queries, key ownedTabKey) (tabCloseRetirement, error) {
 	var retirement tabCloseRetirement

@@ -1,8 +1,10 @@
 import type { BrowserStatusViewProps } from './BrowserStatusView'
+import type { BrowserRestart } from '~/generated/proto/leapmux/v1/browser_pb'
+import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BrowserSessionStatus } from '~/generated/proto/leapmux/v1/browser_pb'
+import { BrowserRestartSchema, BrowserSessionStatus } from '~/generated/proto/leapmux/v1/browser_pb'
 import { settle } from '~/test-support/async'
 import { BrowserStatusView, RESTART_NOTICE_MS } from './BrowserStatusView'
 
@@ -14,6 +16,8 @@ vi.mock('~/lib/clipboard', () => ({
   copyTextToClipboard: (text: string) => clipboard.copyTextToClipboard(text),
 }))
 
+const restart = create(BrowserRestartSchema, { id: 'initial' })
+
 function renderStatus(overrides: Partial<BrowserStatusViewProps> = {}) {
   const props: BrowserStatusViewProps = {
     status: BrowserSessionStatus.READY,
@@ -21,7 +25,8 @@ function renderStatus(overrides: Partial<BrowserStatusViewProps> = {}) {
     connection: 'open',
     connectionError: undefined,
     installCommand: undefined,
-    restartNotice: false,
+    restartNotice: undefined,
+    onScreen: true,
     networkWorkerName: undefined,
     onCheckAgain: vi.fn(),
     onStartAgain: vi.fn(),
@@ -198,16 +203,26 @@ describe('BrowserStatusView', () => {
   })
 
   it('shows the restart notice, and its button dismisses it', () => {
-    const props = renderStatus({ restartNotice: true })
+    const props = renderStatus({ restartNotice: restart })
     expect(screen.getByTestId('browser-restart-notice')).toHaveTextContent('The browser restarted, so this page was reloaded. Sign-ins were lost.')
     fireEvent.click(screen.getByTestId('browser-restart-notice-dismiss'))
     expect(props.onDismissRestartNotice).toHaveBeenCalledOnce()
   })
 
+  it('describes a profile restart without claiming its sign-ins were lost', () => {
+    renderStatus({
+      restartNotice: create(BrowserRestartSchema, { id: 'persistent' }),
+      persistentProfile: true,
+    })
+    const notice = screen.getByTestId('browser-restart-notice')
+    expect(notice).toHaveTextContent('The browser restarted, so this page was reloaded.')
+    expect(notice).not.toHaveTextContent('Sign-ins were lost.')
+  })
+
   it('dismisses the restart notice by itself after 8 s', () => {
     vi.useFakeTimers()
     const onDismissRestartNotice = vi.fn()
-    const [notice, setNotice] = createSignal(true)
+    const [notice, setNotice] = createSignal<BrowserRestart | undefined>(restart)
     render(() => (
       <BrowserStatusView
         status={BrowserSessionStatus.READY}
@@ -216,12 +231,13 @@ describe('BrowserStatusView', () => {
         connectionError={undefined}
         installCommand={undefined}
         restartNotice={notice()}
+        onScreen
         networkWorkerName={undefined}
         onCheckAgain={() => {}}
         onStartAgain={() => {}}
         onDismissRestartNotice={() => {
           onDismissRestartNotice()
-          setNotice(false)
+          setNotice(undefined)
         }}
       />
     ))
@@ -237,7 +253,7 @@ describe('BrowserStatusView', () => {
   it('drops the timer of a notice that ended before 8 s', () => {
     vi.useFakeTimers()
     const onDismissRestartNotice = vi.fn()
-    const [notice, setNotice] = createSignal(true)
+    const [notice, setNotice] = createSignal<BrowserRestart | undefined>(restart)
     render(() => (
       <BrowserStatusView
         status={BrowserSessionStatus.READY}
@@ -246,6 +262,7 @@ describe('BrowserStatusView', () => {
         connectionError={undefined}
         installCommand={undefined}
         restartNotice={notice()}
+        onScreen
         networkWorkerName={undefined}
         onCheckAgain={() => {}}
         onStartAgain={() => {}}
@@ -253,12 +270,12 @@ describe('BrowserStatusView', () => {
       />
     ))
     vi.advanceTimersByTime(RESTART_NOTICE_MS - 1000)
-    setNotice(false)
+    setNotice(undefined)
     vi.advanceTimersByTime(RESTART_NOTICE_MS * 2)
     expect(onDismissRestartNotice).not.toHaveBeenCalled()
 
     // A later restart gets its own full 8 s.
-    setNotice(true)
+    setNotice(create(BrowserRestartSchema, { id: 'later' }))
     vi.advanceTimersByTime(RESTART_NOTICE_MS - 1)
     expect(onDismissRestartNotice).not.toHaveBeenCalled()
     vi.advanceTimersByTime(1)
@@ -266,7 +283,7 @@ describe('BrowserStatusView', () => {
   })
 
   it('shows no restart notice without a restart', () => {
-    renderStatus({ restartNotice: false })
+    renderStatus()
     expect(screen.queryByTestId('browser-restart-notice')).toBeNull()
   })
 })

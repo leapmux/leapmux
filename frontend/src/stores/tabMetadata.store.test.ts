@@ -1276,12 +1276,14 @@ describe('tabPayloadMetadata', () => {
       url: 'http://localhost:5173/',
       ownerTabId: 'agent-1',
       boundAgentId: 'agent-2',
+      networkWorkerId: 'w-route',
     })).toEqual({
       hydrated: true,
       workingDir: '/repo',
       browserUrl: 'http://localhost:5173/',
       browserOwnerTabId: 'agent-1',
       browserBoundAgentId: 'agent-2',
+      browserNetworkWorkerId: 'w-route',
     })
   })
 
@@ -1296,6 +1298,7 @@ describe('tabPayloadMetadata', () => {
       url: 'about:blank',
       ownerTabId: '',
       boundAgentId: 'agent-2',
+      networkWorkerId: 'w-route',
     }))
     m.patch('b1', tabPayloadMetadata({
       kind: 'browser',
@@ -1303,8 +1306,9 @@ describe('tabPayloadMetadata', () => {
       url: 'about:blank',
       ownerTabId: '',
       boundAgentId: '',
+      networkWorkerId: '',
     }))
-    expect(m.get('b1')?.browserBoundAgentId).toBe('')
+    expect(m.get('b1')).toMatchObject({ browserBoundAgentId: '', browserNetworkWorkerId: '' })
   })
 
   // Each browser field keeps its `''`: an empty owner says that a user opened
@@ -1317,11 +1321,13 @@ describe('tabPayloadMetadata', () => {
       url: '',
       ownerTabId: '',
       boundAgentId: '',
+      networkWorkerId: '',
     })).toEqual({
       hydrated: true,
       browserUrl: '',
       browserOwnerTabId: '',
       browserBoundAgentId: '',
+      browserNetworkWorkerId: '',
     })
   })
 
@@ -1335,6 +1341,7 @@ describe('tabPayloadMetadata', () => {
       url: 'http://localhost:5173/',
       ownerTabId: 'agent-1',
       boundAgentId: '',
+      networkWorkerId: '',
     }))
     m.patch('b1', tabPayloadMetadata({
       kind: 'browser',
@@ -1342,6 +1349,7 @@ describe('tabPayloadMetadata', () => {
       url: 'http://localhost:5173/settings',
       ownerTabId: 'agent-1',
       boundAgentId: '',
+      networkWorkerId: '',
     }))
     expect(m.get('b1')).toMatchObject({
       browserUrl: 'http://localhost:5173/settings',

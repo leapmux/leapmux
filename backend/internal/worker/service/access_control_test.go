@@ -588,7 +588,7 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 			return &leapmuxv1.ListBrowserTabsRequest{}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceSetBrowserPickerProcedure, leapmuxv1connect.WorkerBrowserServiceSetBrowserPickerProcedure, func() proto.Message {
-			return &leapmuxv1.SetBrowserPickerRequest{TabId: "browser-1", Active: true}
+			return &leapmuxv1.SetBrowserPickerRequest{TabId: "browser-1", Active: true, ActivationId: "activation-1"}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceListBrowserDevServersProcedure, leapmuxv1connect.WorkerBrowserServiceListBrowserDevServersProcedure, func() proto.Message {
 			return &leapmuxv1.ListBrowserDevServersRequest{}

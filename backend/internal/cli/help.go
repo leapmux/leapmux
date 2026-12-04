@@ -10,6 +10,7 @@ import (
 )
 
 func init() {
+	cobra.AddTemplateFunc("commandRuns", commandRuns)
 	cobra.AddTemplateFunc("inheritedFlagUsages", inheritedFlagUsages)
 	cobra.AddTemplateFunc("flagSections", flagSections)
 	cobra.AddTemplateFunc("argUsages", argUsages)

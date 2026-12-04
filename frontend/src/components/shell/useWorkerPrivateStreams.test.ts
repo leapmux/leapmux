@@ -501,6 +501,7 @@ describe('useWorkerPrivateStreams', () => {
           url: 'http://localhost:5173/',
           ownerTabId: 'agent-1',
           boundAgentId: 'agent-1',
+          networkWorkerId: 'worker-remote',
         },
       })
       firstOpened().onTabPayloadRegistered({
@@ -511,6 +512,7 @@ describe('useWorkerPrivateStreams', () => {
           url: 'http://localhost:5173/settings',
           ownerTabId: 'agent-1',
           boundAgentId: '',
+          networkWorkerId: '',
         },
       })
 
@@ -520,6 +522,7 @@ describe('useWorkerPrivateStreams', () => {
         url: 'http://localhost:5173/settings',
         ownerTabId: 'agent-1',
         boundAgentId: '',
+        networkWorkerId: '',
         workingDir: '/repo',
       })
       dispose()
@@ -549,6 +552,7 @@ describe('useWorkerPrivateStreams', () => {
           url: 'http://localhost:5173/',
           ownerTabId: '',
           boundAgentId: '',
+          networkWorkerId: '',
         },
       })
 

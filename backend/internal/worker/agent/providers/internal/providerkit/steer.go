@@ -1,7 +1,6 @@
 package providerkit
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -143,7 +142,7 @@ func (s SteerImages) Text(content string) string {
 // directory of the steer, and adds .leapmux/tmp/ to the exclude file of the
 // repository. It does nothing for a steer that has no image.
 //
-// A failure removes the directory and fails with ErrSteeringUnsupported, so
+// A failure removes a directory this call created and returns ErrSteeringUnsupported, so
 // the worker sends the input, images and all, as the next turn. The files of a
 // steer that the agent then refuses, or that finds no running turn, stay in
 // .leapmux/tmp, as each other file there does.
@@ -152,9 +151,6 @@ func (s SteerImages) Write() error {
 		return nil
 	}
 	if err := s.write(); err != nil {
-		if removeErr := os.RemoveAll(s.dir); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-			slog.Warn("remove the image files of a failed steer", "dir", s.dir, "error", removeErr)
-		}
 		return fmt.Errorf("%w: write the images of the steer to %s: %w", agent.ErrSteeringUnsupported, s.dir, err)
 	}
 	if err := repopaths.EnsureTmpExcludedIfInside(s.dir); err != nil {
@@ -164,7 +160,7 @@ func (s SteerImages) Write() error {
 	return nil
 }
 
-func (s SteerImages) write() error {
+func (s SteerImages) write() (err error) {
 	if err := os.MkdirAll(filepath.Dir(s.dir), 0o700); err != nil {
 		return err
 	}
@@ -173,6 +169,13 @@ func (s SteerImages) write() error {
 	if err := os.Mkdir(s.dir, 0o700); err != nil {
 		return err
 	}
+	defer func() {
+		if err != nil {
+			if removeErr := os.RemoveAll(s.dir); removeErr != nil {
+				slog.Warn("remove the image files of a failed steer", "dir", s.dir, "error", removeErr)
+			}
+		}
+	}()
 	for _, file := range s.files {
 		if err := writeNewFile(file.path, file.data); err != nil {
 			return err

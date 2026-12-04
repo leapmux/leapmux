@@ -233,6 +233,9 @@ executable that has no deb.deps file, such as a distribution's Chromium.`,
 	}, func(fs *pflag.FlagSet) {
 		fs.StringVar(&exe, "exe", "", "the executable of Chrome for Testing (default: the one in the Worker's data directory)")
 	}, func(inv *cli.Invocation, cfg *config.Config) (any, error) {
+		if !browser.CanResolveDebianPackages() {
+			return browserDepsResult{Packages: []string{}}, nil
+		}
 		path, err := depsExecutable(exe, cfg.DataDir)
 		if err != nil {
 			return nil, err

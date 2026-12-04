@@ -117,6 +117,7 @@ type childTarget struct {
 	targetID  target.ID
 	kind      string
 	events    *cdpconn.EventStream
+	cancel    context.CancelFunc
 }
 
 // networkEntry is one request of a page.
@@ -192,7 +193,7 @@ func (p *Page) callOn(ctx context.Context, sessionID, method string, params, res
 	p.s.mu.Lock()
 	signal := p.dialogSignal
 	p.s.mu.Unlock()
-	pending, err := p.proc.conn.Start(sessionID, method, params)
+	pending, err := p.proc.conn.StartContext(ctx, sessionID, method, params)
 	if err != nil {
 		return err
 	}
@@ -387,7 +388,12 @@ func (p *Page) handle(event cdpconn.Event) {
 	case "Overlay.inspectNodeRequested":
 		var ev overlay.EventInspectNodeRequested
 		if cdpconn.DecodeEvent(event, &ev) == nil {
-			go p.onInspectNode(event.SessionID, ev.BackendNodeID)
+			p.s.mu.Lock()
+			picker := p.pickerForPageLocked()
+			p.s.mu.Unlock()
+			if picker != nil {
+				go p.onInspectNode(picker, event.SessionID, ev.BackendNodeID)
+			}
 		}
 	case "Page.screencastFrame":
 		var ev cdppage.EventScreencastFrame
@@ -432,7 +438,7 @@ func (p *Page) handle(event cdpconn.Event) {
 	case "Target.attachedToTarget":
 		var ev target.EventAttachedToTarget
 		if cdpconn.DecodeEvent(event, &ev) == nil && ev.TargetInfo != nil {
-			go p.attachChild(ev)
+			p.attachChild(ev)
 		}
 	case "Target.detachedFromTarget":
 		var ev target.EventDetachedFromTarget
@@ -450,17 +456,17 @@ func (p *Page) handle(event cdpconn.Event) {
 // Chromium sends it no lifecycle events, so the commit marks it loaded.
 func (p *Page) frameNavigated(sessionID string, frame *cdp.Frame, restored bool) {
 	p.s.mu.Lock()
+	previousLoader := p.frames[frame.ID]
 	p.frames[frame.ID] = frame.LoaderID
 	main := frame.ParentID == "" && sessionID == p.sessionID
+	popupClosed := p.clearSelectPopupForFrameLocked(frame.ID)
 	if main {
 		p.mainFrameID = frame.ID
 		p.navigations++
 		p.url = frame.URL + frame.URLFragment
 		p.setDialogLocked(nil)
 		p.chooser = nil
-		if p.s.popup != nil && p.s.popup.page == p {
-			p.s.popup = nil
-		}
+		p.clearSelectPopupLocked(nil)
 		p.lifecycle = map[string]bool{}
 		p.loading = !restored
 		if restored {
@@ -469,35 +475,36 @@ func (p *Page) frameNavigated(sessionID string, frame *cdp.Frame, restored bool)
 			}
 		}
 	}
-	picking := main && p.s.pickerActive && p.s.pickerPage == p
-	p.s.mu.Unlock()
+	var picker *pickerActivation
+	if main || (previousLoader != "" && previousLoader != frame.LoaderID) {
+		if active := p.s.picker; active != nil && active.page == p {
+			picker = p.s.clearPickerLocked()
+		}
+	}
 	if main {
 		p.s.sourceMaps.reset()
-		if picking {
-			// A navigation ends the pick; the picker gives control back.
-			go func() {
-				p.s.actionMu.Lock()
-				defer p.s.actionMu.Unlock()
-				p.s.stopPicker(true)
-			}()
-		}
+	}
+	p.s.refs.FrameNavigated(frame.ID, frame.LoaderID)
+	p.s.mu.Unlock()
+	p.s.finishPickerAsync(picker)
+	if main {
 		p.s.commitMainFrame(p, frame.URL+frame.URLFragment)
 		p.scheduleHistoryRefresh()
+	} else if popupClosed {
+		p.s.changed()
 	}
-	p.frameChanged(frame.ID, frame.LoaderID)
-}
-
-// frameChanged makes the refs of a frame's earlier documents stale.
-func (p *Page) frameChanged(frameID cdp.FrameID, loaderID cdp.LoaderID) {
-	p.s.refs.FrameNavigated(frameID, loaderID)
 }
 
 // frameDetached forgets a frame that left the page, and makes its refs stale.
 func (p *Page) frameDetached(frameID cdp.FrameID) {
 	p.s.mu.Lock()
 	delete(p.frames, frameID)
-	p.s.mu.Unlock()
 	p.s.refs.FrameDetached(frameID)
+	popupClosed := p.clearSelectPopupForFrameLocked(frameID)
+	p.s.mu.Unlock()
+	if popupClosed {
+		p.s.changed()
+	}
 }
 
 func (p *Page) lifecycleEvent(ev cdppage.EventLifecycleEvent) {
@@ -538,7 +545,7 @@ func (p *Page) refreshTitle() {
 	if err := p.proc.conn.Call(ctx, "", target.CommandGetTargetInfo, &target.GetTargetInfoParams{TargetID: p.targetID}, &info); err != nil || info.TargetInfo == nil {
 		return
 	}
-	p.s.onTargetInfoChanged(info.TargetInfo)
+	p.s.onTargetInfoChanged(p.proc, info.TargetInfo)
 }
 
 func (p *Page) setLoading(loading bool) {
@@ -820,16 +827,28 @@ func (p *Page) loadingFailed(ev network.EventLoadingFailed) {
 // target (an out-of-process iframe or a dedicated worker), then lets it run.
 func (p *Page) attachChild(ev target.EventAttachedToTarget) {
 	sessionID := string(ev.SessionID)
-	child := &childTarget{sessionID: sessionID, targetID: ev.TargetInfo.TargetID, kind: ev.TargetInfo.Type, events: p.proc.conn.Subscribe(sessionID)}
 	p.s.mu.Lock()
-	if p.stopped {
+	if p.stopped || p.children[sessionID] != nil {
 		p.s.mu.Unlock()
-		child.events.Close()
 		return
+	}
+	ctx, cancel := context.WithTimeout(p.ctx, pageCallTimeout)
+	child := &childTarget{
+		sessionID: sessionID,
+		targetID:  ev.TargetInfo.TargetID,
+		kind:      ev.TargetInfo.Type,
+		events:    p.proc.conn.Subscribe(sessionID),
+		cancel:    cancel,
 	}
 	p.children[sessionID] = child
 	p.s.mu.Unlock()
 	go p.childLoop(child)
+	go p.prepareChild(ctx, child, ev.WaitingForDebugger)
+}
+
+func (p *Page) prepareChild(ctx context.Context, child *childTarget, waitingForDebugger bool) {
+	defer child.cancel()
+	sessionID := child.sessionID
 	// Every call is written before any answer is read: a child that waits for
 	// its debugger answers Runtime.enable only after the resume, so waiting
 	// for each answer in turn would leave it paused for good (a service
@@ -850,32 +869,29 @@ func (p *Page) attachChild(ev target.EventAttachedToTarget) {
 			cdpStep{target.CommandSetAutoAttach, &target.SetAutoAttachParams{AutoAttach: true, WaitForDebuggerOnStart: true, Flatten: ptr(true)}},
 		)
 	}
-	if ev.WaitingForDebugger {
+	if waitingForDebugger {
 		steps = append(steps, cdpStep{runtime.CommandRunIfWaitingForDebugger, nil})
-	}
-	p.s.mu.Lock()
-	picking := child.kind == "iframe" && p.s.pickerActive && p.s.pickerPage == p
-	p.s.mu.Unlock()
-	if picking {
-		steps = append(steps,
-			cdpStep{overlay.CommandEnable, nil},
-			cdpStep{overlay.CommandSetInspectMode, &overlay.SetInspectModeParams{Mode: overlay.InspectModeSearchForNode, HighlightConfig: pickHighlight()}},
-		)
 	}
 	pending := make([]*cdpconn.Pending, 0, len(steps))
 	for _, step := range steps {
-		call, err := p.proc.conn.Start(sessionID, step.method, step.params)
+		call, err := p.proc.conn.StartContext(ctx, sessionID, step.method, step.params)
 		if err != nil {
 			slog.Debug("browser: prepare a child target", "method", step.method, "kind", child.kind, "error", err)
 			break
 		}
 		pending = append(pending, call)
 	}
-	ctx, cancel := context.WithTimeout(p.ctx, pageCallTimeout)
-	defer cancel()
 	for i, call := range pending {
 		if err := call.Wait(ctx, nil); err != nil {
 			slog.Debug("browser: prepare a child target", "method", steps[i].method, "kind", child.kind, "error", err)
+		}
+	}
+	if child.kind == "iframe" {
+		p.s.mu.Lock()
+		picker := p.pickerForPageLocked()
+		p.s.mu.Unlock()
+		if picker != nil {
+			go p.inspectAttachedChild(picker, sessionID)
 		}
 	}
 }
@@ -886,7 +902,9 @@ func (p *Page) detachChild(sessionID string) {
 	delete(p.children, sessionID)
 	p.s.mu.Unlock()
 	if child != nil {
+		child.cancel()
 		child.events.Close()
+		p.worldsCleared(sessionID)
 	}
 }
 

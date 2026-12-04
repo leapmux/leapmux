@@ -72,7 +72,7 @@ type browserSession interface {
 	NetworkList(pageID, caller string, q *leapmuxv1.BrowserNetworkListQuery) (*leapmuxv1.BrowserNetworkListResult, error)
 	NetworkGet(ctx context.Context, pageID, caller string, q *leapmuxv1.BrowserNetworkGetQuery) (*leapmuxv1.BrowserNetworkGetResult, error)
 	Read(ctx context.Context, actor browser.Actor, pageID string, q *leapmuxv1.BrowserReadQuery) (*leapmuxv1.BrowserReadResult, error)
-	SetPicker(ctx context.Context, active bool) error
+	SetPicker(ctx context.Context, active bool, activationID string) error
 	Picks(caller string, q *leapmuxv1.BrowserPicksQuery) (*leapmuxv1.BrowserPicksResult, error)
 	SubscribePicks() (<-chan *leapmuxv1.BrowserPick, func())
 	// Activity reads the activity log; LogRefusal records an agent's action
@@ -93,7 +93,8 @@ type browserSession interface {
 	AnswerApproval(approvalID string, decision leapmuxv1.BrowserApprovalDecision) error
 	// AdmitAgent applies the agent policy ASK to an agent's call; summary is
 	// the call's CLI command, which the OPEN approval shows.
-	AdmitAgent(ctx context.Context, actor browser.Actor, summary string, approvalTimeoutMs int32) error
+	AdmitAgent(ctx context.Context, actor browser.Actor, summary string, approvalTimeoutMs int32, requireControl bool) error
+	AgentAdmitted(agentTabID string) bool
 	// SetRawCDP allows or forbids raw CDP for the tab; OpenCDPEndpoint
 	// returns a URL of the tab's raw CDP endpoint.
 	SetRawCDP(allowed bool)
@@ -153,15 +154,15 @@ func (svc *Service) SetBrowserManager(m *browser.Manager) {
 	svc.Browsers = managerAdapter{m}
 }
 
-// browserTabClosed releases what a closed BROWSER tab held, under the tab's
-// lock: its pending URL rewrite, its session and browser context, its
-// recordings (CloseSession stops them and takes them out of the quota), and
-// its directories under <DataDir>/browser/, whether or not a session was
+// browserTabClosed releases what a closed BROWSER tab held. The caller
+// holds the tab's lock. The close cancels its pending URL rewrite and ends
+// its session, browser context, and recordings. CloseSession takes the
+// recordings out of the quota. The close also removes its directories
+// under <DataDir>/browser/, whether or not a session was
 // registered. applyTabCloseEffects calls it after the close committed, for
 // every path that closes a tab.
 func (svc *Service) browserTabClosed(userID userid.UserID, tabID string) {
-	unlock := svc.browserTabs.lock(tabID)
-	defer unlock()
+	svc.browserTabs.cancelUses(userID, tabID, errBrowserClosed, nil)
 	svc.browserTabs.cancelRewrite(tabID)
 	if svc.Browsers != nil {
 		svc.Browsers.CloseSession(userID, tabID)
@@ -409,21 +410,50 @@ func validBrowserURL(raw string) error {
 	return browser.URLAllowed(raw)
 }
 
-// refuseForeignBrowserCreationCancel refuses an agent's cancel of a pending
-// BROWSER creation that another tab, or the user, started. It reads the owner
-// from the stored request, which the RPC entry stamped.
+// refuseForeignBrowserCreationCancel checks ownership before starting or
+// replaying cancellation. The stored request carries the owner that the RPC
+// entry stamped, even after the cancellation discards the other fields.
 func refuseForeignBrowserCreationCancel(caller channel.Caller, row db.TabCreation) error {
 	if leapmuxv1.TabType(row.TabType) != leapmuxv1.TabType_TAB_TYPE_BROWSER || callerIsBrowserUser(caller) {
 		return nil
 	}
-	var request leapmuxv1.RegisterTabPayloadRequest
-	if err := proto.Unmarshal(row.RequestPayload, &request); err != nil {
+	owner, err := browserCreationOwner(row)
+	if err != nil {
 		return fmt.Errorf("decode the pending browser creation: %w", err)
 	}
-	if !agentIsBrowserTab(caller, request.GetPayload().GetBrowser().GetOwnerTabId()) {
+	if !agentIsBrowserTab(caller, owner) {
 		return browserRefusal(codes.FailedPrecondition, errForeignBrowserTab)
 	}
 	return nil
+}
+
+func browserCreationOwner(row db.TabCreation) (string, error) {
+	var request leapmuxv1.RegisterTabPayloadRequest
+	if err := proto.Unmarshal(row.RequestPayload, &request); err != nil {
+		return "", err
+	}
+	return request.GetPayload().GetBrowser().GetOwnerTabId(), nil
+}
+
+// creationCancellationReplayRequest keeps only the owner used by the Browser
+// close guard. A damaged request can still be closed and replayed by the user,
+// whose authority does not depend on the Browser tab's owner.
+func creationCancellationReplayRequest(row db.TabCreation) ([]byte, error) {
+	if leapmuxv1.TabType(row.TabType) != leapmuxv1.TabType_TAB_TYPE_BROWSER {
+		return []byte{}, nil
+	}
+	owner, err := browserCreationOwner(row)
+	if err != nil {
+		slog.Warn("browser: read the owner of a canceled creation", "tab_id", row.TabID, "error", err)
+	}
+	if owner == "" {
+		return []byte{}, nil
+	}
+	return proto.Marshal(&leapmuxv1.RegisterTabPayloadRequest{
+		Payload: &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_Browser{
+			Browser: &leapmuxv1.BrowserTabPayload{OwnerTabId: owner},
+		}},
+	})
 }
 
 // checkTabsClose applies the browser's close rules to each payload-backed
@@ -453,12 +483,14 @@ const browserURLRewriteDebounce = 2 * time.Second
 //
 // The tab's lock serializes the steps that read or write a tab's row against
 // each other and against the close: resolving a call's row and registering
-// its session, a binding, a URL rewrite, and the close. A call for a tab whose
-// row is gone fails with NotFound, so no session registers after a close.
+// its session, archive, binding, URL rewrites, evidence writes, and close.
+// A call for a tab whose row is gone fails with NotFound, so no session
+// registers after a close.
 type browserTabState struct {
 	mu       sync.Mutex
 	locks    map[string]*browserTabLock
-	rewrites map[string]*browserURLRewrite
+	uses     map[string]map[*browserUse]struct{}
+	rewrites map[string]*browserURLRewrite // nil after shutdown stops scheduling
 	written  map[string]string
 	// profileRegistration serializes the registrations of the tabs that name
 	// a profile: each checks that no other row names its profile, and
@@ -473,13 +505,13 @@ type browserTabLock struct {
 
 // browserURLRewrite is a pending rewrite of one tab's stored URL.
 type browserURLRewrite struct {
-	userID userid.UserID
-	timer  *quartz.Timer
+	timer *quartz.Timer
 }
 
 func newBrowserTabState() *browserTabState {
 	return &browserTabState{
 		locks:    map[string]*browserTabLock{},
+		uses:     map[string]map[*browserUse]struct{}{},
 		rewrites: map[string]*browserURLRewrite{},
 		written:  map[string]string{},
 	}
@@ -551,79 +583,98 @@ func (svc *Service) BrowserSessionChanged(tabID string) {
 	b.mu.Lock()
 	written, known := b.written[tabID]
 	_, pending := b.rewrites[tabID]
-	if !known || written == url || pending || browser.URLAllowed(url) != nil {
+	if b.rewrites == nil || !known || written == url || pending || browser.URLAllowed(url) != nil {
 		b.mu.Unlock()
 		return
 	}
-	rewrite := &browserURLRewrite{userID: session.UserID()}
+	rewrite := &browserURLRewrite{}
 	b.rewrites[tabID] = rewrite
 	b.mu.Unlock()
 	// The timer is made outside the lock: a clock may block in AfterFunc, as
 	// a test's trap does.
-	timer := svc.Clock.AfterFunc(browserURLRewriteDebounce, func() { svc.flushBrowserURLRewrite(tabID) }, "browser", "url-rewrite")
+	timer := svc.Clock.AfterFunc(browserURLRewriteDebounce, func() { svc.flushBrowserURLRewrite(tabID, rewrite) }, "browser", "url-rewrite")
 	b.mu.Lock()
 	if b.rewrites[tabID] == rewrite {
 		rewrite.timer = timer
+		b.mu.Unlock()
+		return
 	}
 	b.mu.Unlock()
+	timer.Stop()
 }
 
-// flushBrowserURLRewrite runs a tab's pending rewrite now.
-func (svc *Service) flushBrowserURLRewrite(tabID string) {
+// flushBrowserURLRewrite claims the rewrite while holding the tab's lock.
+// A close or shutdown may have canceled the timer while it waited for the lock.
+func (svc *Service) flushBrowserURLRewrite(tabID string, rewrite *browserURLRewrite) {
 	b := svc.browserTabs
+	unlock := b.lock(tabID)
+	defer unlock()
 	b.mu.Lock()
-	rewrite := b.rewrites[tabID]
+	if b.rewrites[tabID] != rewrite {
+		b.mu.Unlock()
+		return
+	}
 	delete(b.rewrites, tabID)
 	b.mu.Unlock()
-	if rewrite == nil {
-		return
+	if session, ok := svc.Browsers.Registered(tabID); ok {
+		svc.rewriteBrowserURLLocked(bgCtx(), session)
 	}
-	if rewrite.timer != nil {
-		rewrite.timer.Stop()
-	}
-	svc.rewriteBrowserURL(bgCtx(), rewrite.userID, tabID)
 }
 
-// flushBrowserURLRewrites runs every pending rewrite now: the shutdown calls
-// it before the database closes, so no committed navigation is lost.
-func (svc *Service) flushBrowserURLRewrites() {
+// stopBrowserURLRewrites cancels the timers and saves each live session's
+// current URL. It takes each tab's lock, so a rewrite that has started
+// finishes before shutdown proceeds. The returned sessions remain readable
+// after the manager drops its registrations during shutdown.
+func (svc *Service) stopBrowserURLRewrites() []browserSession {
 	b := svc.browserTabs
 	b.mu.Lock()
-	tabIDs := make([]string, 0, len(b.rewrites))
-	for tabID := range b.rewrites {
+	pending := b.rewrites
+	tabIDs := make([]string, 0, len(b.written))
+	for tabID := range b.written {
 		tabIDs = append(tabIDs, tabID)
 	}
+	b.rewrites = nil
 	b.mu.Unlock()
-	for _, tabID := range tabIDs {
-		svc.flushBrowserURLRewrite(tabID)
+	for _, rewrite := range pending {
+		if rewrite.timer != nil {
+			rewrite.timer.Stop()
+		}
 	}
+	if svc.Browsers == nil {
+		return nil
+	}
+	sessions := make([]browserSession, 0, len(tabIDs))
+	for _, tabID := range tabIDs {
+		unlock := b.lock(tabID)
+		if session, ok := svc.Browsers.Registered(tabID); ok {
+			svc.rewriteBrowserURLLocked(bgCtx(), session)
+			sessions = append(sessions, session)
+		}
+		unlock()
+	}
+	return sessions
 }
 
-// rewriteBrowserURL writes a session's URL into its tab's row, under the tab's
-// lock, and publishes the payload again when the update changed the row.
-func (svc *Service) rewriteBrowserURL(ctx context.Context, userID userid.UserID, tabID string) {
-	unlock := svc.browserTabs.lock(tabID)
-	defer unlock()
-	if svc.Browsers == nil {
-		return
-	}
-	session, ok := svc.Browsers.Registered(tabID)
-	if !ok {
-		return
-	}
+// rewriteBrowserURLLocked writes the session's last committed URL. The
+// caller holds the tab's lock.
+func (svc *Service) rewriteBrowserURLLocked(ctx context.Context, session browserSession) {
+	tabID := session.TabID()
+	written, known := svc.browserTabs.knownURL(tabID)
 	url := session.URL()
-	if browser.URLAllowed(url) != nil {
+	if !known || url == written || browser.URLAllowed(url) != nil {
 		return
 	}
-	err := svc.updateBrowserPayloadLocked(ctx, userID, tabID, func(p *leapmuxv1.BrowserTabPayload) bool {
+	err := svc.updateBrowserPayloadLocked(ctx, session.UserID(), tabID, func(p *leapmuxv1.BrowserTabPayload) bool {
 		if p.GetUrl() == url {
 			return false
 		}
 		p.Url = url
 		return true
-	})
+	}, nil)
 	if err != nil {
-		slog.Warn("browser: rewrite a tab's stored URL", "tab_id", tabID, "error", err)
+		if !errors.Is(err, errBrowserTabGone) {
+			slog.Warn("browser: rewrite a tab's stored URL", "tab_id", tabID, "error", err)
+		}
 		return
 	}
 	svc.browserTabs.rememberURL(tabID, url)
@@ -635,9 +686,10 @@ var errBrowserTabGone = errors.New("the browser tab is closed")
 
 // updateBrowserPayloadLocked reads a BROWSER tab's row, applies change, and
 // writes the row with UpdateWorkerTabPayload, which never inserts; it then
-// publishes TabPayloadRegistered when the update changed one row. The caller
-// holds the tab's lock. A change that reports false writes nothing.
-func (svc *Service) updateBrowserPayloadLocked(ctx context.Context, userID userid.UserID, tabID string, change func(*leapmuxv1.BrowserTabPayload) bool) error {
+// calls afterWrite and publishes TabPayloadRegistered when the update changes
+// one row. The caller holds the tab's lock. A change that reports false writes
+// nothing.
+func (svc *Service) updateBrowserPayloadLocked(ctx context.Context, userID userid.UserID, tabID string, change func(*leapmuxv1.BrowserTabPayload) bool, afterWrite func()) error {
 	owner, ownerOK := userid.OwnerFilter(userID)
 	if !ownerOK {
 		return errBrowserTabGone
@@ -668,8 +720,12 @@ func (svc *Service) updateBrowserPayloadLocked(ctx context.Context, userID useri
 	if err != nil {
 		return err
 	}
-	if rows == 1 {
-		svc.TabPayloads.publishRegistered(userID, tabID, payload)
+	if rows == 0 {
+		return errBrowserTabGone
 	}
+	if afterWrite != nil {
+		afterWrite()
+	}
+	svc.TabPayloads.publishRegistered(userID, tabID, payload)
 	return nil
 }

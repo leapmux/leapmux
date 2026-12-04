@@ -87,11 +87,11 @@ export const NewBrowserTabDialog: Component<NewBrowserTabDialogProps> = (props) 
 
   // Each host lists its own profiles. A list that arrives after the host
   // changed again, or after the dialog closed, is dropped.
-  let disposed = false
-  onCleanup(() => {
-    disposed = true
-  })
   createEffect(on(hostWorkerId, (host) => {
+    let current = true
+    onCleanup(() => {
+      current = false
+    })
     setProfileChoice(FRESH_PROFILE)
     setProfiles(undefined)
     setProfilesError(null)
@@ -99,11 +99,11 @@ export const NewBrowserTabDialog: Component<NewBrowserTabDialogProps> = (props) 
       return
     props.listProfiles(host).then(
       (names) => {
-        if (!disposed && hostWorkerId() === host)
+        if (current)
           setProfiles(names)
       },
       (err: unknown) => {
-        if (disposed || hostWorkerId() !== host)
+        if (!current)
           return
         setProfiles([])
         setProfilesError(formatErrorMessage(err, 'Cannot list the profiles of this Worker.'))

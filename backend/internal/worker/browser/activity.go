@@ -3,22 +3,25 @@ package browser
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
-// The activity log of a session records every action of an agent, with its
-// outcome, so the user and the agents can see what an agent did in a tab.
-// Nothing removes an entry while the session lives: the log goes only with the
-// session, when its tab closes or the Worker stops.
+// The activity log records an agent's actions and approval outcomes. The
+// session keeps the newest entries until its tab closes or the Worker stops.
 
 const (
 	// maxActivityEntries caps a session's log; the oldest entry leaves first.
-	maxActivityEntries = 1000
+	maxActivityEntries = contracts.BrowserActivityMaxEntries
 	// defaultActivityLimit and maxActivityLimit are BrowserActivityQuery.limit's
 	// default and maximum.
 	defaultActivityLimit = 50
 	maxActivityLimit     = maxActivityEntries
+	// activityExcerptBytes caps each variable-length excerpt. A reply with
+	// every retained entry still fits within the channel's message limit.
+	activityExcerptBytes = 1536
 	// activityOK is the result of an action that succeeded.
 	activityOK = "ok"
 )
@@ -62,11 +65,9 @@ func (r *ring[T]) newest(n int) []T {
 	return out
 }
 
-// beginActivity captures what the log keeps of an agent's action before the
-// action runs: the time of the call, the agent, the verb, the origin of the
-// page, and the element. The page can move during the action, and a ref goes
-// stale when it does, so these are read first. A user's action is not logged,
-// and gives nil.
+// beginActivity captures the time, agent, verb, and element before an action
+// can move the page or invalidate the ref. The action can replace the initial
+// origin once it resolves its target. A user's action gives nil.
 func (s *Session) beginActivity(actor Actor, req *leapmuxv1.ActOnBrowserRequest) *leapmuxv1.BrowserActivityEntry {
 	if actor.User {
 		return nil
@@ -93,9 +94,81 @@ func (s *Session) finishActivity(entry *leapmuxv1.BrowserActivityEntry, err erro
 		entry.Result = err.Error()
 	}
 	s.mu.Lock()
-	entry.Seq = s.activity.add(entry)
+	s.appendActivityLocked(entry)
 	s.mu.Unlock()
 	s.changed()
+}
+
+// appendActivityLocked applies the reply size limit to each entry before
+// storing it. The caller holds mu.
+func (s *Session) appendActivityLocked(entry *leapmuxv1.BrowserActivityEntry) {
+	entry.AgentId = activityExcerpt(entry.AgentId)
+	entry.Verb = activityExcerpt(entry.Verb)
+	entry.Origin = activityExcerpt(entry.Origin)
+	entry.Ref = activityExcerpt(entry.Ref)
+	entry.Element = activityExcerpt(entry.Element)
+	entry.Result = activityExcerpt(entry.Result)
+	entry.Seq = s.activity.add(entry)
+}
+
+// logApprovalLocked appends the outcome in the same state change that
+// removed the approval from the waiting list.
+func (s *Session) logApprovalLocked(approval *leapmuxv1.BrowserApproval, outcome approvalOutcome) {
+	kind := strings.TrimPrefix(approval.GetKind().String(), "BROWSER_APPROVAL_KIND_")
+	entry := &leapmuxv1.BrowserActivityEntry{
+		TimeUnixMs: s.m.clock.Now().UnixMilli(),
+		AgentId:    approval.GetAgentId(),
+		Verb:       "approve " + strings.ToLower(strings.ReplaceAll(kind, "_", " ")),
+		Origin:     urlOrigin(approval.GetOrigin()),
+		Result:     "allowed once",
+	}
+	if err := outcome.refusal(); err != nil {
+		entry.Result = err.Error()
+	} else if outcome.decision == leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ORIGIN {
+		entry.Result = "allowed for this tab"
+	}
+	s.appendActivityLocked(entry)
+}
+
+// recordActivityFrameOrigins records distinct frame origins in target order.
+// A drag across origins lists the source origin before the destination.
+func recordActivityFrameOrigins(entry *leapmuxv1.BrowserActivityEntry, frames []reachedFrame) {
+	if entry == nil || len(frames) == 0 {
+		return
+	}
+	origins := make([]string, 0, len(frames))
+	seen := make(map[string]bool, len(frames))
+	for _, f := range frames {
+		origin := urlOrigin(f.origin)
+		if !seen[origin] {
+			seen[origin] = true
+			origins = append(origins, origin)
+		}
+	}
+	if len(origins) > 1 {
+		for i := range origins {
+			origins[i] = siteText(origins[i])
+		}
+	}
+	entry.Origin = strings.Join(origins, ", ")
+}
+
+// activityExcerpt keeps a valid UTF-8 prefix and flags omitted text.
+func activityExcerpt(text string) string {
+	if len(text) <= activityExcerptBytes && utf8.ValidString(text) {
+		return text
+	}
+	const ellipsis = "…"
+	limit := activityExcerptBytes - len(ellipsis)
+	end := 0
+	for end < len(text) {
+		r, size := utf8.DecodeRuneInString(text[end:])
+		if end+size > limit || (r == utf8.RuneError && size == 1) {
+			break
+		}
+		end += size
+	}
+	return text[:end] + ellipsis
 }
 
 // LogRefusal records an agent's action that its caller refused before the
@@ -123,16 +196,8 @@ func (s *Session) logRawCDP(opener Actor, verb, origin string, err error) {
 // navigation, or else the URL of the page that it targets. A session that has
 // no page yet acts at its stored URL.
 func (s *Session) actionURL(req *leapmuxv1.ActOnBrowserRequest) string {
-	switch a := req.GetAction().(type) {
-	case *leapmuxv1.ActOnBrowserRequest_NavigateUrl:
-		return a.NavigateUrl
-	case *leapmuxv1.ActOnBrowserRequest_Page:
-		if a.Page.GetOperation() == leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_NEW {
-			if a.Page.GetUrl() == "" {
-				return AboutBlank
-			}
-			return a.Page.GetUrl()
-		}
+	if url, ok := activityNavigationURL(req); ok {
+		return url
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -144,6 +209,21 @@ func (s *Session) actionURL(req *leapmuxv1.ActOnBrowserRequest) string {
 		return p.url
 	}
 	return s.url
+}
+
+func activityNavigationURL(req *leapmuxv1.ActOnBrowserRequest) (string, bool) {
+	switch a := req.GetAction().(type) {
+	case *leapmuxv1.ActOnBrowserRequest_NavigateUrl:
+		return a.NavigateUrl, true
+	case *leapmuxv1.ActOnBrowserRequest_Page:
+		if a.Page.GetOperation() == leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_NEW {
+			if a.Page.GetUrl() == "" {
+				return AboutBlank, true
+			}
+			return a.Page.GetUrl(), true
+		}
+	}
+	return "", false
 }
 
 // urlOrigin is the origin of a URL, such as "https://github.com", as the log

@@ -8,10 +8,13 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 func emitWorld(f *sessionFixture, p *Page, contextID int, uniqueID string) {
@@ -481,6 +484,60 @@ func TestSelectPopupOfAnOutOfProcessIframeIsPlacedInThePage(t *testing.T) {
 	require.Len(t, owners, 1)
 	assert.Equal(t, p1.sessionID, owners[0].sessionID, "the page's session places its iframe")
 	assert.JSONEq(t, `{"frameId":"pay-frame"}`, string(owners[0].params))
+
+	p1.frameNavigated("other-child", &cdp.Frame{ID: "other-frame", ParentID: "main", LoaderID: "other-loader"}, false)
+	assert.Equal(t, "select-1", s.State().GetSelectPopup().GetPopupId(), "an unrelated frame leaves the popup open")
+	p1.frameNavigated("frame-child", &cdp.Frame{ID: "pay-frame", ParentID: "main", LoaderID: "next-loader"}, false)
+	assert.Nil(t, s.State().GetSelectPopup(), "the owning frame's navigation closes the popup")
+}
+
+func TestSelectPopupDiscardsAnIframeReportWhenControlChangesDuringGeometry(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-popup-control", "")
+	f.open(s)
+	p := pageOf(t, s, "p1")
+	f.server.emit(p.sessionID, "Target.attachedToTarget", attachChildEvent(s, "frame-child", "iframe", false))
+	eventually(t, "the frame", func() bool { return len(ChildKindsForTest(s, "p1")) == 1 })
+	f.server.emit("frame-child", "Runtime.executionContextCreated", map[string]any{"context": map[string]any{
+		"id": 5, "origin": "https://example.com", "name": isolatedWorldName, "uniqueId": "frame-world",
+		"auxData": map[string]any{"isDefault": false, "type": "isolated", "frameId": "pay-frame"},
+	}})
+	eventually(t, "the frame's world", func() bool { return slices.Equal([]int{5}, worldIDsOf(s, p, "frame-child")) })
+	f.server.hook("DOM.getFrameOwner", func(json.RawMessage) (any, error) {
+		return map[string]any{"backendNodeId": 42}, nil
+	})
+	started, proceed := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(proceed) })
+	defer release()
+	f.server.hook("DOM.getBoxModel", func(json.RawMessage) (any, error) {
+		close(started)
+		<-proceed
+		quad := []int{100, 50, 400, 50, 400, 250, 100, 250}
+		return map[string]any{"model": map[string]any{"border": quad}}, nil
+	})
+	ctx := testutil.DeadlineContext(t)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.onBindingCalled("frame-child", runtime.EventBindingCalled{
+			Name: selectBinding, ExecutionContextID: 5, Payload: `{"popupId":"select-1","anchor":{"x":10,"y":20,"width":120,"height":24}}`,
+		})
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("the report did not reach the frame geometry call")
+	}
+	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
+	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
+	release()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("the report did not finish")
+	}
+	assert.Nil(t, s.State().GetSelectPopup(), "a report from the previous period of user control is stale")
 }
 
 func TestSelectPopupIgnoresAMalformedReport(t *testing.T) {

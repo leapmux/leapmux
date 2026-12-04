@@ -1,5 +1,5 @@
 /**
- * Mechanical audit proving every runnable leaf CLI command exposed by
+ * Mechanical audit proving every runnable CLI command exposed by
  * `leapmux commands --json` is exercised by at least one Playwright E2E spec
  * under `frontend/tests/e2e/`.
  */
@@ -95,7 +95,7 @@ function literalShellText(expr: ts.Expression): string | undefined {
   return undefined
 }
 
-/** Named helper functions that wrap a fixed CLI leaf command. */
+/** Named helper functions that wrap a fixed CLI command. */
 const WRAPPER_COMMANDS: Record<string, string> = {
   startControlEventStream: 'events',
   cliAgentOpen: 'agent open',
@@ -104,10 +104,10 @@ const WRAPPER_COMMANDS: Record<string, string> = {
 }
 
 /**
- * Load all runnable leaf command paths from `leapmux commands --json`.
+ * Load all runnable command paths from `leapmux commands --json`.
  * The frontend test targets build the binary before the audit runs.
  */
-export function loadRunnableLeafCommands(repoRoot: string): string[] {
+export function loadRunnableCommands(repoRoot: string): string[] {
   const binName = process.platform === 'win32'
     ? 'leapmux.exe'
     : 'leapmux'
@@ -118,20 +118,10 @@ export function loadRunnableLeafCommands(repoRoot: string): string[] {
 
   const parsed = JSON.parse(raw) as { data?: { commands?: CLICommandNode[] }, commands?: CLICommandNode[] }
   const nodes = parsed.data?.commands ?? parsed.commands ?? []
-  const allPaths = new Set(nodes.map(n => n.path))
   return nodes
-    .filter(n => !n.group && !hasChildPath(n.path, allPaths))
+    .filter(n => !n.group)
     .map(n => n.path)
     .sort()
-}
-
-function hasChildPath(path: string, allPaths: ReadonlySet<string>): boolean {
-  const prefix = `${path} `
-  for (const candidate of allPaths) {
-    if (candidate.startsWith(prefix))
-      return true
-  }
-  return false
 }
 
 /** Recursively collect every `.spec.ts` file under `e2eDir`. */
@@ -204,7 +194,7 @@ function expandArgTokenSequences(
       }
     }
     prefixes = next
-    // Leaf command paths are at most 5 tokens deep (`daemon worker cross-worker-pins list`).
+    // Command paths are at most 5 tokens deep (`daemon worker cross-worker-pins list`).
     if (prefixes[0] && prefixes[0].length >= 5)
       break
   }
@@ -267,12 +257,12 @@ function collectLocalFunctionParamValues(sf: ts.SourceFile): Map<string, Map<str
 }
 
 /**
- * Extract all runnable leaf command paths invoked inside one TypeScript E2E spec file.
+ * Extract all runnable command paths invoked inside one TypeScript E2E spec file.
  */
 export function extractCoveredCommandsFromSource(
   sourceText: string,
   fileName: string,
-  knownLeafCommands: ReadonlySet<string>,
+  knownCommands: ReadonlySet<string>,
 ): Set<string> {
   const sf = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, true)
   const fnParamValues = collectLocalFunctionParamValues(sf)
@@ -281,7 +271,7 @@ export function extractCoveredCommandsFromSource(
   const matchTokens = (tokens: readonly string[]) => {
     for (let len = tokens.length; len >= 1; len--) {
       const candidate = tokens.slice(0, len).join(' ')
-      if (knownLeafCommands.has(candidate)) {
+      if (knownCommands.has(candidate)) {
         covered.add(candidate)
         return
       }
@@ -365,7 +355,7 @@ export function extractCoveredCommandsFromSource(
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
       const callee = node.expression.text
       const wrapped = WRAPPER_COMMANDS[callee]
-      if (wrapped && knownLeafCommands.has(wrapped))
+      if (wrapped && knownCommands.has(wrapped))
         covered.add(wrapped)
 
       const shellIndex = SHELL_COMMAND_CALLS.get(callee)
@@ -396,14 +386,14 @@ export function extractCoveredCommandsFromSource(
   return covered
 }
 
-/** Audit every E2E spec under `e2eDir` against all runnable leaf commands. */
+/** Audit every E2E spec under `e2eDir` against all runnable commands. */
 export function auditE2ECLICoverage(repoRoot: string, e2eDir: string): {
-  leafCommands: string[]
+  runnableCommands: string[]
   covered: Map<string, string[]>
   uncovered: string[]
 } {
-  const leafCommands = loadRunnableLeafCommands(repoRoot)
-  const knownSet = new Set(leafCommands)
+  const runnableCommands = loadRunnableCommands(repoRoot)
+  const knownSet = new Set(runnableCommands)
   const covered = new Map<string, string[]>()
 
   for (const specFile of listE2ESpecFiles(e2eDir)) {
@@ -417,6 +407,6 @@ export function auditE2ECLICoverage(repoRoot: string, e2eDir: string): {
     }
   }
 
-  const uncovered = leafCommands.filter(cmd => !covered.has(cmd))
-  return { leafCommands, covered, uncovered }
+  const uncovered = runnableCommands.filter(cmd => !covered.has(cmd))
+  return { runnableCommands, covered, uncovered }
 }

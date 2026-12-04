@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/browser"
 )
@@ -134,13 +133,15 @@ self.addEventListener('message', (e) => {
 	defer cancel()
 	require.NoError(t, s.EnsureOpen(ctx))
 
-	state := waitState(t, s, "every request of the page", func(st *leapmuxv1.BrowserState) bool {
-		page := activePage(st)
-		// The page sets "route:..." when every request answered, and
-		// "route-error:..." when the service worker failed.
-		return page != nil && (strings.HasPrefix(page.GetTitle(), "route:") || strings.HasPrefix(page.GetTitle(), "route-error:"))
+	// The page sets its title after the workers finish. Chromium can finish
+	// the load and report the target's title before those responses arrive.
+	eventually(t, "every request of the page", func() bool {
+		title := evalJSONOn(t, ctx, s, "document.title")
+		if strings.HasPrefix(title, `"route-error:`) {
+			t.Fatalf("a routed request failed: %s", title)
+		}
+		return title == `"route:frame-payload,worker-payload,sw-payload"`
 	})
-	assert.Equal(t, "route:frame-payload,worker-payload,sw-payload", activePage(state).GetTitle())
 	assert.True(t, route.dialed("127.0.0.1"), "the page and its workers came through the route")
 	assert.True(t, route.dialed("localhost"), "the cross-site iframe came through the route")
 	assert.Equal(t, int32(1), opens.Load())

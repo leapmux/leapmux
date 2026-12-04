@@ -12,10 +12,8 @@ import * as styles from './BrowserPane.css'
 export interface BrowserFileChooserDialogProps {
   workerId: string
   tabId: string
-  /** The file chooser that the active page opened. */
+  /** The file chooser that the page or its frame opened. */
   chooser: BrowserFileChooser
-  /** The host of the page, for the title: "Upload to localhost:5173". */
-  origin: string
 }
 
 /** Why the chosen files cannot go to the page; undefined when they can. */
@@ -110,8 +108,8 @@ export const BrowserFileChooserDialog: Component<BrowserFileChooserDialogProps> 
 
   return (
     <ConfirmDialog
-      title={props.origin
-        ? `Upload to ${props.origin}`
+      title={props.chooser.origin
+        ? `Upload to ${props.chooser.origin}`
         : 'Upload to the page'}
       confirmLabel={props.chooser.multiple
         ? 'Choose files…'

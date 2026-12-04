@@ -82,6 +82,12 @@ type outgoing struct {
 	SessionID string `json:"sessionId,omitempty"`
 }
 
+type writeRequest struct {
+	ctx     context.Context
+	payload []byte
+	done    chan error
+}
+
 type incoming struct {
 	ID        int64           `json:"id"`
 	Method    string          `json:"method"`
@@ -113,8 +119,9 @@ type Conn struct {
 	r io.ReadCloser
 	w io.WriteCloser
 
-	// writeMu serializes writes, so two messages never interleave.
-	writeMu sync.Mutex
+	// writes hands each message to the sole writer. A cancelled sender can
+	// leave without waiting for a previous write to finish.
+	writes chan writeRequest
 
 	mu      sync.Mutex
 	nextID  int64
@@ -141,12 +148,14 @@ func newConn(r io.ReadCloser, w io.WriteCloser, maxMessage int) *Conn {
 	c := &Conn{
 		r:          r,
 		w:          w,
+		writes:     make(chan writeRequest),
 		pending:    make(map[int64]pendingCall),
 		streams:    make(map[string][]*EventStream),
 		done:       make(chan struct{}),
 		maxMessage: maxMessage,
 	}
 	go c.readLoop()
+	go c.writeLoop()
 	return c
 }
 
@@ -174,7 +183,7 @@ func (c *Conn) Close() error {
 // *Error. When ctx ends first, the call forgets its id, so a late response is
 // dropped instead of reaching another call.
 func (c *Conn) Call(ctx context.Context, sessionID, method string, params, result any) error {
-	pending, err := c.Start(sessionID, method, params)
+	pending, err := c.StartContext(ctx, sessionID, method, params)
 	if err != nil {
 		return err
 	}
@@ -197,8 +206,13 @@ type Pending struct {
 // its debugger needs that: it answers Runtime.enable only after
 // Runtime.runIfWaitingForDebugger lets it run.
 func (c *Conn) Start(sessionID, method string, params any) (*Pending, error) {
+	return c.StartContext(context.Background(), sessionID, method, params)
+}
+
+// StartContext is Start with a context for queueing and writing the command.
+func (c *Conn) StartContext(ctx context.Context, sessionID, method string, params any) (*Pending, error) {
 	reply := make(chan response, 1)
-	id, err := c.send(pendingCall{reply: reply}, sessionID, method, params)
+	id, err := c.send(ctx, pendingCall{reply: reply}, sessionID, method, params)
 	if err != nil {
 		return nil, err
 	}
@@ -211,12 +225,15 @@ func (c *Conn) Start(sessionID, method string, params any) (*Pending, error) {
 // the sessions that s follows, so a caller that relays both keeps the order
 // in which the browser sent them. A response that arrives after s closed is
 // dropped. params may be a json.RawMessage, which is written as it is.
-func (c *Conn) StartTo(s *EventStream, sessionID, method string, params any) (int64, error) {
-	return c.send(pendingCall{stream: s}, sessionID, method, params)
+func (c *Conn) StartTo(ctx context.Context, s *EventStream, sessionID, method string, params any) (int64, error) {
+	return c.send(ctx, pendingCall{stream: s}, sessionID, method, params)
 }
 
 // send registers the call's destination, then writes the call.
-func (c *Conn) send(call pendingCall, sessionID, method string, params any) (int64, error) {
+func (c *Conn) send(ctx context.Context, call pendingCall, sessionID, method string, params any) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	c.mu.Lock()
 	if c.err != nil {
 		err := c.err
@@ -228,7 +245,7 @@ func (c *Conn) send(call pendingCall, sessionID, method string, params any) (int
 	c.pending[id] = call
 	c.mu.Unlock()
 
-	if err := c.write(outgoing{ID: id, Method: method, Params: params, SessionID: sessionID}); err != nil {
+	if err := c.write(ctx, outgoing{ID: id, Method: method, Params: params, SessionID: sessionID}); err != nil {
 		c.forget(id)
 		return 0, err
 	}
@@ -276,7 +293,7 @@ func (c *Conn) forget(id int64) {
 	c.mu.Unlock()
 }
 
-func (c *Conn) write(msg outgoing) error {
+func (c *Conn) write(ctx context.Context, msg outgoing) error {
 	// cdproto's JSON layer, not encoding/json: a cdproto type can hold a raw
 	// JSON value (runtime.CallArgument.Value), which encoding/json would
 	// write as base64.
@@ -284,20 +301,47 @@ func (c *Conn) write(msg outgoing) error {
 	if err != nil {
 		return fmt.Errorf("cdp: encode %s: %w", msg.Method, err)
 	}
-	payload = append(payload, 0)
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
+	req := writeRequest{ctx: ctx, payload: append(payload, 0), done: make(chan error, 1)}
 	select {
+	case c.writes <- req:
+	case <-ctx.Done():
+		return ctx.Err()
 	case <-c.done:
 		return c.Err()
-	default:
 	}
-	if _, err := c.w.Write(payload); err != nil {
-		err = fmt.Errorf("cdp: write: %w", err)
-		c.fail(err)
+	select {
+	case err := <-req.done:
 		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-c.done:
+		return c.Err()
 	}
-	return nil
+}
+
+func (c *Conn) writeLoop() {
+	for {
+		select {
+		case <-c.done:
+			return
+		case req := <-c.writes:
+			if err := req.ctx.Err(); err != nil {
+				req.done <- err
+				continue
+			}
+			// Once the writer begins a frame, finish it even if its
+			// caller cancelled. The next frame needs the NUL separator.
+			n, err := c.w.Write(req.payload)
+			if err == nil && n != len(req.payload) {
+				err = io.ErrShortWrite
+			}
+			if err != nil {
+				err = fmt.Errorf("cdp: write: %w", err)
+				c.fail(err)
+			}
+			req.done <- err
+		}
+	}
 }
 
 // Subscribe returns a stream of the events of one session (empty for the

@@ -7,11 +7,14 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
 const (
@@ -138,11 +141,11 @@ func TestPolicyAdmitAgentAsksOnceForEachAgentInASession(t *testing.T) {
 	f := newTrustFixture(t, nil)
 	admit := func(ctx context.Context, actor Actor) <-chan error {
 		done := make(chan error, 1)
-		go func() { done <- f.s.AdmitAgent(ctx, actor, "snapshot", 0) }()
+		go func() { done <- f.s.AdmitAgent(ctx, actor, "snapshot", 0, false) }()
 		return done
 	}
 
-	require.NoError(t, f.s.AdmitAgent(t.Context(), Actor{User: true}, "snapshot", 0), "a user is never asked")
+	require.NoError(t, f.s.AdmitAgent(t.Context(), Actor{User: true}, "snapshot", 0, false), "a user is never asked")
 	assert.Empty(t, f.announced)
 
 	// DENY refuses the call, and the next call asks again.
@@ -167,8 +170,9 @@ func TestPolicyAdmitAgentAsksOnceForEachAgentInASession(t *testing.T) {
 	assert.Empty(t, f.s.State().GetApprovals())
 
 	// The admitted agent asks no more in this session; another agent does.
-	require.NoError(t, f.s.AdmitAgent(t.Context(), f.agent, "snapshot", 0))
+	require.NoError(t, f.s.AdmitAgent(t.Context(), f.agent, "snapshot", 0, false))
 	assert.Empty(t, f.announced)
+	f.s.SetBoundAgent("other-agent")
 	other := admit(t.Context(), Actor{AgentTabID: "other-agent"})
 	otherApproval := f.nextApproval()
 	assert.Equal(t, "other-agent", otherApproval.GetAgentId())
@@ -176,12 +180,136 @@ func TestPolicyAdmitAgentAsksOnceForEachAgentInASession(t *testing.T) {
 	require.NoError(t, f.result(other))
 }
 
+func TestPolicyAnswerAdmitsAnAgentBeforeTheFirstCallerResumes(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.DeadlineContext(t)
+	announced := make(chan *leapmuxv1.BrowserApproval, 2)
+	release := make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	f := newTrustFixture(t, nil, func(cfg *ManagerConfig) {
+		cfg.OnApproval = func(_ context.Context, _ string, approval *leapmuxv1.BrowserApproval) {
+			announced <- approval
+			if approval.GetSummary() == "snapshot" {
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+			}
+		}
+	})
+	first := make(chan error, 1)
+	go func() { first <- f.s.AdmitAgent(ctx, f.agent, "snapshot", 0, false) }()
+	var approval *leapmuxv1.BrowserApproval
+	select {
+	case approval = <-announced:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	f.answer(approval.GetApprovalId(), leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ONCE)
+
+	second := make(chan error, 1)
+	go func() { second <- f.s.AdmitAgent(ctx, f.agent, "get text", 0, false) }()
+	select {
+	case err := <-second:
+		require.NoError(t, err)
+	case duplicate := <-announced:
+		t.Fatalf("an admitted agent asked again for %q", duplicate.GetSummary())
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	assert.Empty(t, f.s.State().GetApprovals())
+	resume()
+	require.NoError(t, f.result(first))
+}
+
+func TestPolicyApprovalOutcomesAdvanceActivity(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	f := newTrustFixture(t, clock)
+	timers := clock.Trap().NewTimer("browser", "approval")
+	defer timers.Close()
+	admit := func(summary string) (<-chan error, *leapmuxv1.BrowserApproval) {
+		done := make(chan error, 1)
+		go func() { done <- f.s.AdmitAgent(ctx, f.agent, summary, 2000, false) }()
+		timers.MustWait(ctx).MustRelease(ctx)
+		return done, f.nextApproval()
+	}
+
+	done, approval := admit("goto")
+	f.answer(approval.GetApprovalId(), leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_DENY)
+	requireActionRefused(t, f.result(done), msgApprovalDenied)
+	done, _ = admit("click")
+	clock.Advance(2 * time.Second).MustWait(ctx)
+	requireActionRefused(t, f.result(done), "no answer within 2 s")
+	done, approval = admit("snapshot")
+	f.answer(approval.GetApprovalId(), leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ONCE)
+	require.NoError(t, f.result(done))
+
+	entries := activityEntries(t, f.s, 0)
+	require.Len(t, entries, 3, "each approval advances the log before an action runs")
+	for i, result := range []string{msgApprovalDenied, "no answer within 2 s", "allowed once"} {
+		assert.Equal(t, "approve open", entries[i].GetVerb())
+		assert.Equal(t, f.agent.AgentTabID, entries[i].GetAgentId())
+		assert.Equal(t, result, entries[i].GetResult())
+		assert.Empty(t, entries[i].GetOrigin(), "OPEN approves the agent for the session")
+	}
+	assert.Equal(t, entries[2].GetSeq(), f.s.State().GetActivitySeq())
+}
+
 func TestPolicyAdmitAgentRefusesAnInvalidTimeout(t *testing.T) {
 	t.Parallel()
 	f := newTrustFixture(t, nil)
 	var argErr *ArgumentError
-	require.ErrorAs(t, f.s.AdmitAgent(t.Context(), f.agent, "snapshot", -1), &argErr)
-	require.ErrorAs(t, f.s.AdmitAgent(t.Context(), f.agent, "snapshot", 600_001), &argErr)
-	require.Error(t, f.s.AdmitAgent(t.Context(), f.agent, " ", 0), "an admission states the call that waits")
+	require.ErrorAs(t, f.s.AdmitAgent(t.Context(), f.agent, "snapshot", -1, false), &argErr)
+	require.ErrorAs(t, f.s.AdmitAgent(t.Context(), f.agent, "snapshot", 600_001, false), &argErr)
+	require.Error(t, f.s.AdmitAgent(t.Context(), f.agent, " ", 0, false), "an admission states the call that waits")
 	assert.Empty(t, f.announced, "an invalid call asks nobody")
+}
+
+func TestPolicyAdmitsABoundAgentReadWhileTheUserControls(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s, err := f.m.Session(t.Context(), SessionKey{UserID: userid.MustNew("user-1"), TabID: "tab-user", BoundAgentID: "agent-tab"})
+	require.NoError(t, err)
+	actor := Actor{AgentTabID: "agent-tab"}
+	admitted := make(chan error, 1)
+	go func() { admitted <- s.AdmitAgent(t.Context(), actor, "page list", 0, false) }()
+	eventually(t, "an approval or refusal", func() bool {
+		return len(s.State().GetApprovals()) > 0 || len(admitted) > 0
+	})
+	state := s.State()
+	require.Len(t, state.GetApprovals(), 1)
+	assert.Equal(t, leapmuxv1.BrowserApprovalKind_BROWSER_APPROVAL_KIND_OPEN, state.GetApprovals()[0].GetKind())
+	require.NoError(t, s.AnswerApproval(state.GetApprovals()[0].GetApprovalId(), leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ONCE))
+	require.NoError(t, <-admitted)
+	assert.True(t, s.AgentAdmitted(actor.AgentTabID))
+	assert.Equal(t, leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER, s.Controller())
+}
+
+func TestPolicyWithdrawsAnOPENApprovalWhenTheAgentLosesItsBinding(t *testing.T) {
+	t.Parallel()
+	f := newTrustFixture(t, nil)
+	actor := Actor{AgentTabID: "bound-agent"}
+	f.s.SetBoundAgent(actor.AgentTabID)
+	admit := func() <-chan error {
+		done := make(chan error, 1)
+		go func() { done <- f.s.AdmitAgent(t.Context(), actor, "page list", 0, false) }()
+		return done
+	}
+	done := admit()
+	approval := f.nextApproval()
+	f.s.SetBoundAgent("")
+	requireActionRefused(t, f.result(done), msgOtherAgent)
+	assert.Empty(t, f.s.State().GetApprovals())
+	assert.ErrorAs(t, f.s.AnswerApproval(approval.GetApprovalId(), leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ONCE), new(*NotFoundError))
+	assert.False(t, f.s.AgentAdmitted(actor.AgentTabID))
+
+	f.s.SetBoundAgent(actor.AgentTabID)
+	done = admit()
+	approval = f.nextApproval()
+	f.s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
+	requireActionRefused(t, f.result(done), msgUserTookControl)
+	assert.Empty(t, f.s.State().GetApprovals())
+	assert.ErrorAs(t, f.s.AnswerApproval(approval.GetApprovalId(), leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ONCE), new(*NotFoundError))
 }

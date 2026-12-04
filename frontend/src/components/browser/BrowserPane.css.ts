@@ -102,10 +102,7 @@ export const menuNote = style({
 
 // --- Control banner ---
 
-/**
- * The banner that says who controls the tab: an alert of the design language,
- * with a 1px neutral border and a 3px start bar.
- */
+/** The surface shared by the browser control and approval banners. */
 export const banner = style({
   display: 'flex',
   flexDirection: 'column',
@@ -114,13 +111,12 @@ export const banner = style({
   padding: 'var(--space-2) var(--space-3)',
   borderRadius: 'var(--radius-medium)',
   border: '1px solid var(--border)',
-  borderInlineStart: '3px solid var(--border)',
   backgroundColor: 'var(--card)',
   color: 'var(--foreground)',
   fontSize: 'var(--text-7)',
 })
 
-/** An agent controls the tab: the bar takes the primary color. */
+/** The inline-start border uses the primary color while an agent controls the tab. */
 export const bannerAgent = style({
   borderInlineStartColor: 'var(--primary)',
 })
@@ -184,7 +180,7 @@ export const handoffLine = style({
  * and surface of the design language's alerts.
  */
 export const bannerWarning = style({
-  borderInlineStartColor: 'var(--warning)',
+  borderInlineStart: '3px solid var(--warning)',
   backgroundColor: 'var(--lm-warning-subtle)',
 })
 

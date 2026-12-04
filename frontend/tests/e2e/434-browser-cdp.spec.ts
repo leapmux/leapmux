@@ -7,7 +7,7 @@
 import { chromium, expect } from '@playwright/test'
 import { test } from './fixtures'
 import { browserCLI, browserElementText, browserPane, handBack, openBrowserTabViaUI, takeControl, waitForBrowserFrame } from './helpers/browserTabs'
-import { mintCLITokenForAdmin } from './helpers/cli'
+import { mintCLITokenForAdmin, runCLIText } from './helpers/cli'
 
 /** The `data` of `leapmux browser cdp`. */
 interface CDPEndpoint {
@@ -24,7 +24,17 @@ test.describe('the raw CDP endpoint of a Browser tab', () => {
     // The endpoint serves no client while the user controls the tab.
     await handBack(page, tabId)
 
-    await expect(browserCLI(cli, ['cdp', '--tab', tabId]), 'the user has not allowed raw CDP').rejects.toMatchObject({ code: 'browser_refused' })
+    const refusal = await runCLIText(cli, [
+      '--json',
+      'browser',
+      'cdp',
+      '--tab',
+      tabId,
+    ], { allowNonZero: true })
+    expect(refusal.code, 'the user has not allowed raw CDP').toBe(5)
+    expect(JSON.parse(refusal.stdout)).toMatchObject({
+      error: { code: 'browser_refused' },
+    })
 
     await pane.getByTestId('browser-more-menu-trigger').click()
     const allow = page.getByTestId('browser-allow-raw-cdp')

@@ -271,3 +271,39 @@ func TestBrowserRun_ResolvesALeafByItsAlias(t *testing.T) {
 	require.Equal(t, cli.ExitOK, o.Code, "stdout: %s\nstderr: %s", o.Stdout, o.Stderr)
 	assert.Equal(t, []string{leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure}, w.methods())
 }
+
+func TestBrowserRunRunsNetworkAndNetworkShow(t *testing.T) {
+	w := &fakeBrowserWorker{}
+	startBrowserIPC(t, &recordingHub{}, w)
+
+	o := runControlIn(t, "network --failed --url /app/\nnetwork show req-1\n", "browser", "run", "--json")
+	require.Equal(t, cli.ExitOK, o.Code, o.Stderr)
+	method := leapmuxv1connect.WorkerBrowserServiceInspectBrowserProcedure
+	calls := w.recorded(method)
+	require.Len(t, calls, 2)
+	list := decodeCall(t, calls[0], &leapmuxv1.InspectBrowserRequest{}).(*leapmuxv1.InspectBrowserRequest).GetNetworkList()
+	require.NotNil(t, list)
+	assert.True(t, list.GetFailedOnly())
+	assert.Equal(t, "/app/", list.GetUrlContains())
+	show := decodeCall(t, calls[1], &leapmuxv1.InspectBrowserRequest{}).(*leapmuxv1.InspectBrowserRequest).GetNetworkGet()
+	require.NotNil(t, show)
+	assert.Equal(t, "req-1", show.GetRequestId())
+}
+
+func TestBrowserRun_PageArgumentsOverrideTheBatchDefault(t *testing.T) {
+	w := &fakeBrowserWorker{}
+	startBrowserIPC(t, &recordingHub{}, w)
+
+	const prefix = "http://localhost:5173/safe"
+	input := "page select p2\npage close p2 --expect-url " + prefix + "\n"
+	o := runControlIn(t, input, "browser", "run", "--page", "p3", "--json")
+	require.Equal(t, cli.ExitOK, o.Code, "stdout: %s\nstderr: %s", o.Stdout, o.Stderr)
+
+	actions := recordedActions(t, w)
+	require.Len(t, actions, 2)
+	assert.Equal(t, "p2", actions[0].GetPage().GetPageId())
+	assert.Empty(t, actions[0].GetTarget().GetPageId())
+	assert.Equal(t, "p2", actions[1].GetPage().GetPageId())
+	assert.Equal(t, "p2", actions[1].GetTarget().GetPageId())
+	assert.Equal(t, prefix, actions[1].GetExpectUrlPrefix())
+}

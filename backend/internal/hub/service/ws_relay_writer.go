@@ -45,13 +45,12 @@ var (
 	// being torn down, so callers stop handing it frames.
 	errRelayWriterClosed = errors.New("relay writer closed")
 	// errRelayChannelShed is returned by enqueue for a frame of a channel that
-	// the writer shed, or is shedding with this frame. The channel is being
-	// closed end to end; the connection and its other channels stay.
+	// the writer shed, or is shedding with this frame. The caller handles it
+	// as a channel close.
 	errRelayChannelShed = errors.New("relay writer shed the channel: it held the most queued bytes")
 	// errRelayControlRefused is returned by enqueue for a close sentinel that
-	// neither the control reserve nor the data budget can take. The connection
-	// stays: a socket that stays that full also stalls, and relayMaxStall
-	// ends it.
+	// neither the control reserve nor the data budget can take. The relay
+	// closes the connection so the frontend can recover every affected channel.
 	errRelayControlRefused = errors.New("relay writer refused a close: its control reserve and data budget are full")
 )
 
@@ -121,7 +120,8 @@ var (
 // from the DB -- and never a worker, which would take every user's
 // channels on that machine with it. See sendq.Pool.
 type relayWriter struct {
-	inner *sendq.Writer[*leapmuxv1.ChannelMessage]
+	inner  *sendq.Writer[*leapmuxv1.ChannelMessage]
+	cancel context.CancelFunc
 }
 
 // newRelayWriter starts a sendq-backed drain whose Write is injected so
@@ -153,7 +153,7 @@ func newRelayWriter(
 	if closeShedChannel == nil {
 		panic("newRelayWriter: closeShedChannel is required")
 	}
-	w := &relayWriter{}
+	w := &relayWriter{cancel: cancel}
 	w.inner = sendq.New(ctx, sendq.Config[*leapmuxv1.ChannelMessage]{
 		Write: write,
 		Size:  func(msg *leapmuxv1.ChannelMessage) int { return len(msg.GetCiphertext()) },
@@ -231,6 +231,8 @@ func (w *relayWriter) enqueue(msg *leapmuxv1.ChannelMessage) error {
 		if w.inner.IsClosed() {
 			return errRelayWriterClosed
 		}
+		w.close()
+		w.cancel()
 		return errRelayControlRefused
 	}
 	if err := w.inner.Enqueue(msg); err != nil {

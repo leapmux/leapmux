@@ -206,7 +206,7 @@ export interface ImageMeta {
 }
 
 /**
- * A BROWSER tab: the three fields of its `BrowserTabPayload`.
+ * Browser tab fields from its `BrowserTabPayload`.
  *
  * They travel to the worker over E2EE for the reason `filePath` does: a URL
  * can name a signed-in page, so the hub must never see it. The worker rewrites
@@ -220,6 +220,8 @@ export interface BrowserMeta {
   browserOwnerTabId?: string | undefined
   /** The agent the user bound to the tab; `''` when none is bound. */
   browserBoundAgentId?: string | undefined
+  /** The network Worker, or `''` for the Worker that runs the browser. */
+  browserNetworkWorkerId?: string | undefined
 }
 
 /**
@@ -261,13 +263,12 @@ export function tabPayloadMetadata(payload: TabPayloadView): TabMetadata {
       return shared
     case 'browser':
       // The real values, `''` included, and NOT through `assignDefined`. The
-      // worker publishes the WHOLE payload again on every change, so each event
-      // states the current value of all three fields -- and an empty binding
-      // means the user unbound the agent. Mapping `''` to absence would keep
-      // the old agent bound on this client.
+      // Worker publishes the whole payload again on every change. An empty
+      // binding clears the old agent, and an empty route uses the browser host.
       shared.browserUrl = payload.url
       shared.browserOwnerTabId = payload.ownerTabId
       shared.browserBoundAgentId = payload.boundAgentId
+      shared.browserNetworkWorkerId = payload.networkWorkerId
       return shared
     default:
       return assertNever(payload)

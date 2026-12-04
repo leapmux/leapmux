@@ -72,7 +72,7 @@ export interface NewTabMenuItemsProps {
  */
 function browserUnavailableReason(info: WorkerBrowserInfo | undefined): string | undefined {
   if (info?.browserEnabled === false)
-    return 'Browser tabs are turned off on this Worker (--browser-enabled=false).'
+    return info.browserReason || 'Browser tabs are turned off on this Worker (--browser-enabled=false).'
   if (info?.browserAvailable === false)
     return info.browserReason || 'This Worker cannot run a browser.'
   return undefined

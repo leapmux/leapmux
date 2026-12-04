@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import process from 'node:process'
 import { alertedPackages, readAlerts } from './dependabot-alerts.mjs'
+import { readChromeForTestingRelease } from './renovate-chrome-for-testing.mjs'
 import { renovateModule, requireRenovate } from './renovate-engine.mjs'
 import { buildAuthorizedMap, defaultReaders, PREPARED_LOCKFILES } from './renovate-exemptions.mjs'
 import { dependencyIgnorePaths } from './renovate-inputs.mjs'
@@ -134,6 +135,12 @@ if (import.meta.main) {
     const root = resolve(import.meta.dirname, '..')
     const config = await Bun.file(resolve(root, 'renovate.json')).json()
     const local = process.argv.includes('--local')
+    const chromeForTesting = local
+      ? null
+      : await readChromeForTestingRelease().catch((error) => {
+          console.warn(`Chrome for Testing update deferred. ${error.message}`)
+          return null
+        })
     const frontendManifest = JSON.parse(readWorkingFile(root, 'frontend/package.json'))
     const frontendLock = parseBunLock(readWorkingFile(root, 'frontend/bun.lock'))
     const pluginIdentity = bunIdentity(frontendLock.packages?.['vite-plugin-solid']?.[0])
@@ -173,6 +180,7 @@ if (import.meta.main) {
         ...solidRefreshRules,
       ],
       securityTargets,
+      chromeForTesting,
       importFiles,
       ignorePaths: await dependencyIgnorePaths(files, config),
       alerts,

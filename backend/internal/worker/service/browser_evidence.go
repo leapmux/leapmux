@@ -25,12 +25,13 @@ func (svc *Service) handleReadBrowserRecording(ctx context.Context, caller chann
 	if !ok {
 		return
 	}
-	resp, err := call.session.ReadRecording(ctx, req)
+	defer call.release()
+	resp, err := call.session.ReadRecording(call.ctx, req)
 	if err != nil {
-		sendBrowserSessionError(sender, err)
+		call.sendError(sender, err)
 		return
 	}
-	sendProtoResponse(sender, resp)
+	call.respond(sender, resp)
 }
 
 // handleReadBrowserDownload reads a chunk of one of the resolved tab's
@@ -40,12 +41,13 @@ func (svc *Service) handleReadBrowserDownload(ctx context.Context, caller channe
 	if !ok {
 		return
 	}
+	defer call.release()
 	resp, err := call.session.ReadDownload(req)
 	if err != nil {
-		sendBrowserSessionError(sender, err)
+		call.sendError(sender, err)
 		return
 	}
-	sendProtoResponse(sender, resp)
+	call.respond(sender, resp)
 }
 
 // handleProvideBrowserFiles gives the user's files to the open file chooser of
@@ -56,10 +58,17 @@ func (svc *Service) handleProvideBrowserFiles(ctx context.Context, caller channe
 	if !ok {
 		return
 	}
+	defer call.release()
 	release := svc.Browsers.Hold(call.tabID)
 	defer release()
-	if err := call.session.ProvideFiles(ctx, req); err != nil {
-		sendBrowserSessionError(sender, err)
+	unlock, allowed := svc.lockBrowserMutation(call, sender)
+	if !allowed {
+		return
+	}
+	err := call.session.ProvideFiles(call.ctx, req)
+	unlock()
+	if err != nil {
+		call.sendError(sender, err)
 		return
 	}
 	sendProtoResponse(sender, &leapmuxv1.ProvideBrowserFilesResponse{})

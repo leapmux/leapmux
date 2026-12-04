@@ -26,9 +26,9 @@ const NETWORK_WORKER_NAME = 'route-net'
 /** The profile that the dialog creates; the per-test reset deletes it if the spec fails first. */
 const PROFILE = 'e2e'
 
-/** The `data` of `leapmux browser network list`. */
+/** The `data` of `leapmux browser network`. */
 interface NetworkList {
-  requests: Array<{ url: string }>
+  requests: Array<{ url: string, request_id: string, status?: number, failure?: string }>
 }
 
 /** The `data` of `leapmux browser profile list`. */
@@ -107,7 +107,7 @@ test.describe('a Browser tab that reaches another Worker\'s network', () => {
       routedTab = await openRoutedTabViaDialog(page, network.workerId, testPages.url('form.html'))
       await waitForBrowserFrame(page, routedTab, 0)
       await expect.poll(() => pageTitle(cli, routedTab), 'the routed tab loads the form').toBe('Test form')
-      const { requests } = await browserCLI(cli, ['network', 'list', '--tab', routedTab]) as NetworkList
+      const { requests } = await browserCLI(cli, ['network', '--tab', routedTab]) as NetworkList
       expect(requests.map(request => request.url)).toContain(testPages.url('form.html'))
       const { profiles } = await browserCLI(cli, [
         'profile',
@@ -135,14 +135,28 @@ test.describe('a Browser tab that reaches another Worker\'s network', () => {
       await expect.poll(() => pageTitle(cli, routedTab), 'the same route loads the form again').toBe('Test form')
 
       // Without the network Worker, the routed tab cannot load, and its pane names that Worker.
+      const beforeReload = await browserCLI(cli, ['network', '--tab', routedTab]) as NetworkList
+      const previousRequestIds = new Set(beforeReload.requests.map(request => request.request_id))
       await stopProcess(networkProc!)
       networkProc = undefined
       await browserCLI(cli, ['reload', '--tab', routedTab]).catch((error: unknown) => {
-        if (!(error instanceof CLIError))
+        if (!(error instanceof CLIError) || error.code !== 'browser_refused')
           throw error
       })
       await expect(browserPane(page, routedTab).getByTestId('browser-status-notice'))
         .toHaveText(`The network Worker ${NETWORK_WORKER_NAME} is offline or unreachable.`)
+      await expect.poll(async () => {
+        const afterReload = await browserCLI(cli, ['network', '--tab', routedTab]) as NetworkList
+        return afterReload.requests
+          .filter(request => request.url === testPages.url('form.html') && !previousRequestIds.has(request.request_id))
+          .map(request => ({ status: request.status ?? 0, failure: request.failure }))
+      }, { message: 'the offline reload fails to fetch the form document' })
+        .toEqual([
+          expect.objectContaining({
+            status: 0,
+            failure: expect.stringMatching(/ERR_(PROXY|TUNNEL|SOCKS)_CONNECTION_FAILED/),
+          }),
+        ])
 
       // A tab without a route, on the same Worker, still loads the page.
       const plain = await browserCLI(cli, [

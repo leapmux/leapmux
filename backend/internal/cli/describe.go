@@ -13,8 +13,9 @@ type CommandInfo struct {
 	Path    string `json:"path" table:"COMMAND"`
 	Summary string `json:"summary" table:"SUMMARY"`
 	// Description is the long help of the command, when it has one.
-	Description      string     `json:"description,omitempty"`
-	Usage            string     `json:"usage"`
+	Description string `json:"description,omitempty"`
+	Usage       string `json:"usage"`
+	// Group reports that the command only holds subcommands.
 	Group            bool       `json:"group,omitempty"`
 	Mutates          bool       `json:"mutates,omitempty"`
 	QuietUnsupported bool       `json:"quiet_unsupported,omitempty"`
@@ -132,7 +133,7 @@ func describeOne(cmd *cobra.Command) CommandInfo {
 		Summary:          cmd.Short,
 		Description:      cmd.Long,
 		Usage:            cmd.UseLine(),
-		Group:            cmd.HasSubCommands(),
+		Group:            cmd.HasSubCommands() && !commandRuns(cmd),
 		Mutates:          IsMutating(cmd),
 		QuietUnsupported: IsQuietUnsupported(cmd),
 		Aliases:          cmd.Aliases,

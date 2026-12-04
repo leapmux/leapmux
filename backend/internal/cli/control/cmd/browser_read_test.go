@@ -414,7 +414,7 @@ func TestBrowserReadLeaves_RefuseAnInvalidCommandLine(t *testing.T) {
 		{[]string{"is", "checked", "5"}, `"5" is not a ref`},
 		{[]string{"console", "--level", "loud"}, `--level must be one of debug, info, warning, error; got "loud"`},
 		{[]string{"console", "--limit", "-1"}, "--limit must be 0 or more"},
-		{[]string{"network", "list", "--limit", "-1"}, "--limit must be 0 or more"},
+		{[]string{"network", "--limit", "-1"}, "--limit must be 0 or more"},
 		{[]string{"network", "show", " "}, "the request id is empty"},
 		{[]string{"network", "show", "1000.5", "--max-body-bytes", "10"}, "--max-body-bytes needs --bodies"},
 		{[]string{"network", "show", "1000.5", "--bodies", "--out-dir", " "}, "--out-dir is empty"},
@@ -609,7 +609,7 @@ func TestBrowserNetworkList_PrintsEachRequest(t *testing.T) {
 	}}
 	startBrowserIPC(t, &recordingHub{}, w)
 
-	o := runControlText(t, "browser", "network", "list")
+	o := runControlText(t, "browser", "network")
 	require.Equal(t, cli.ExitOK, o.Code, o.Stderr)
 	assert.Equal(t, strings.Join([]string{
 		"[tab browser0 page p1 http://localhost:5173/]",
@@ -618,10 +618,10 @@ func TestBrowserNetworkList_PrintsEachRequest(t *testing.T) {
 		"more requests remain; run the command again, or raise --limit",
 		"",
 	}, "\n"), o.Stdout)
-	quiet := runControlText(t, "browser", "network", "list", "-q")
+	quiet := runControlText(t, "browser", "network", "-q")
 	require.Equal(t, cli.ExitOK, quiet.Code, quiet.Stderr)
 	assert.Equal(t, "1000.1\n1000.2\n", quiet.Stdout)
-	data := runControl(t, "browser", "network", "list").Data(t)
+	data := runControl(t, "browser", "network").Data(t)
 	requests, ok := data["requests"].([]any)
 	require.True(t, ok)
 	require.Len(t, requests, 2)
@@ -630,10 +630,10 @@ func TestBrowserNetworkList_PrintsEachRequest(t *testing.T) {
 	w.setAnswer(leapmuxv1connect.WorkerBrowserServiceInspectBrowserProcedure, answerInspect(func(r *leapmuxv1.InspectBrowserResponse) {
 		r.Result = &leapmuxv1.InspectBrowserResponse_NetworkList{NetworkList: &leapmuxv1.BrowserNetworkListResult{}}
 	}))
-	o = runControlText(t, "browser", "network", "list")
+	o = runControlText(t, "browser", "network")
 	require.Equal(t, cli.ExitOK, o.Code, o.Stderr)
 	assert.Equal(t, "[tab browser0 page p1 http://localhost:5173/]\nno requests\n", o.Stdout)
-	assert.Equal(t, []any{}, runControl(t, "browser", "network", "list").Data(t)["requests"])
+	assert.Equal(t, []any{}, runControl(t, "browser", "network").Data(t)["requests"])
 }
 
 // `network show` prints the request, that the page sent it while the user
@@ -705,4 +705,13 @@ func TestBrowserCopyDownload_StopsAtAWriteThatFails(t *testing.T) {
 	assert.Equal(t, cli.CodeInternal, e.Code)
 	assert.Contains(t, e.Message, "write the download")
 	assert.Len(t, recordedDownloadReads(t, w), 1, "no chunk is read after the write fails")
+}
+
+func TestBrowserNetworkHelpListsTheRunnableParentAndChild(t *testing.T) {
+	out := runControlText(t, "browser", "network", "--help")
+	require.Equal(t, cli.ExitOK, out.Code)
+	assert.Contains(t, out.Stdout, "leapmux browser network [flags]")
+	assert.Contains(t, out.Stdout, "leapmux browser network <command>")
+	assert.Contains(t, out.Stdout, "--url")
+	assert.Contains(t, out.Stdout, "show")
 }

@@ -203,20 +203,19 @@ export interface ImageTab extends BaseTab {
  * context with one or more pages. The live page reaches the pane through the
  * Worker's WatchBrowser stream, never through this record.
  *
- * The three fields come from the tab's payload (`BrowserTabPayload`), which
- * the Worker rewrites and publishes again when the page navigates or the user
- * binds an agent. Each one is undefined while the payload has not arrived, so
- * "not known yet" stays apart from the empty string that says nobody holds a
- * role.
+ * These fields come from `BrowserTabPayload`. The Worker publishes the
+ * payload again when the page navigates or the user binds an agent.
  */
 export interface BrowserTab extends BaseTab {
   type: TabType.BROWSER
   /** The URL that the tab opened, and later the last committed URL of its active page. */
-  url?: string | undefined
+  url: string
   /** The agent or terminal tab that opened this tab; `''` when a user opened it. */
-  ownerTabId?: string | undefined
+  ownerTabId: string
   /** The agent that may drive this tab besides its owner; `''` when none is bound. */
-  boundAgentId?: string | undefined
+  boundAgentId: string
+  /** The network Worker, or `''` for the Worker that runs the browser. */
+  networkWorkerId: string
 }
 
 /**

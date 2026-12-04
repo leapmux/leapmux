@@ -44,7 +44,7 @@ func (s *Session) handOff(ctx context.Context, actor Actor, h *leapmuxv1.Browser
 	// cancels an action.
 	s.agentCancel = nil
 	s.mu.Unlock()
-	s.setController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER, false)
+	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
 	if fn := s.m.cfg.OnHandoff; fn != nil {
 		fn(ctx, s.tabID, cloneHandoff(handoff))
 		// The user can hand back, or the tab can close, before the

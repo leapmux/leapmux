@@ -59,6 +59,10 @@ function browser(overrides: Partial<Extract<Tab, { type: TabType.BROWSER }>> = {
     type: TabType.BROWSER,
     id: 'b1',
     workspaceId: 'ws-1',
+    url: '',
+    ownerTabId: '',
+    boundAgentId: '',
+    networkWorkerId: '',
     ...overrides,
   }
 }

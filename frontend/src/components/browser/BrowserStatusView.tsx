@@ -1,11 +1,12 @@
 import type { Component } from 'solid-js'
+import type { BrowserRestart } from '~/generated/proto/leapmux/v1/browser_pb'
 import type { BrowserConnection } from '~/stores/browser.store'
 import Check from 'lucide-solid/icons/check'
 import Copy from 'lucide-solid/icons/copy'
 import Globe from 'lucide-solid/icons/globe'
 import Info from 'lucide-solid/icons/info'
 import X from 'lucide-solid/icons/x'
-import { createEffect, Match, onCleanup, Show, Switch } from 'solid-js'
+import { createEffect, Match, on, onCleanup, Show, Switch } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
 import { Spinner } from '~/components/common/Spinner'
@@ -29,8 +30,11 @@ export interface BrowserStatusViewProps {
    * info; empty or undefined when no single command applies.
    */
   installCommand: string | undefined
-  /** The session came back from SUSPENDED, and the user has not been told. */
-  restartNotice: boolean
+  /** The ready restart that still needs to be shown. */
+  restartNotice: BrowserRestart | undefined
+  onScreen: boolean
+  /** The session uses a persistent profile. */
+  persistentProfile?: boolean | undefined
   /**
    * The name of the network Worker that `statusMessage` reports as offline or
    * unreachable; undefined when it reports none. The Worker states it by id.
@@ -40,7 +44,7 @@ export interface BrowserStatusViewProps {
   onCheckAgain: () => void
   /** Open the stream again, which starts a stopped browser. */
   onStartAgain: () => void
-  onDismissRestartNotice: () => void
+  onDismissRestartNotice: (restartId: string) => void
 }
 
 /** The install command with its Copy button. */
@@ -77,8 +81,8 @@ const InstallCommand: Component<{ command: string }> = (props) => {
  * - READY with a status message, such as a route that cannot open again: one
  *   line over the page, which stays usable.
  * - The stream is connecting or failed, before any state arrived.
- * - The notice, once per restart, that the page was reloaded and its sign-ins
- *   are gone. It dismisses itself after 8 s.
+ * - The notice, once per restart, that the page was reloaded. It mentions
+ *   lost sign-ins for a fresh context and dismisses itself after 8 s.
  */
 export const BrowserStatusView: Component<BrowserStatusViewProps> = (props) => {
   // The status message, with the network Worker named when the message
@@ -91,13 +95,23 @@ export const BrowserStatusView: Component<BrowserStatusViewProps> = (props) => {
       : props.statusMessage
   }
 
-  // The notice dismisses itself, and its close button dismisses it sooner.
-  createEffect(() => {
-    if (!props.restartNotice)
+  const canShowRestart = () => props.onScreen && props.status === BrowserSessionStatus.READY
+
+  createEffect(on(() => props.restartNotice, (restart) => {
+    if (!restart)
       return
-    const timer = setTimeout(() => props.onDismissRestartNotice(), RESTART_NOTICE_MS)
-    onCleanup(() => clearTimeout(timer))
-  })
+    let remaining = RESTART_NOTICE_MS
+    createEffect(() => {
+      if (!canShowRestart())
+        return
+      const shownAt = performance.now()
+      const timer = setTimeout(() => props.onDismissRestartNotice(restart.id), remaining)
+      onCleanup(() => {
+        clearTimeout(timer)
+        remaining = Math.max(0, remaining - (performance.now() - shownAt))
+      })
+    })
+  }))
 
   return (
     <>
@@ -131,7 +145,11 @@ export const BrowserStatusView: Component<BrowserStatusViewProps> = (props) => {
         </Match>
         <Match when={props.status === BrowserSessionStatus.SUSPENDED}>
           <div class={styles.statusOverlay} data-testid="browser-status-suspended">
-            <p class={styles.statusMessage}>{message() || 'The browser stopped. It starts again at its last page, without its sign-ins.'}</p>
+            <p class={styles.statusMessage}>
+              {message() || (props.persistentProfile
+                ? 'The browser stopped. It starts again at its last page and keeps its sign-ins.'
+                : 'The browser stopped. It starts again at its last page, without its sign-ins.')}
+            </p>
             <button type="button" class="outline" data-testid="browser-start-again" onClick={() => props.onStartAgain()}>
               Start again
             </button>
@@ -157,12 +175,17 @@ export const BrowserStatusView: Component<BrowserStatusViewProps> = (props) => {
           </div>
         )}
       </Show>
-      <Show when={props.restartNotice}>
-        <div class={styles.notice} role="status" data-testid="browser-restart-notice">
-          <Icon icon={Info} size="sm" />
-          <span>The browser restarted, so this page was reloaded. Sign-ins were lost.</span>
-          <IconButton icon={X} size="sm" title="Dismiss" data-testid="browser-restart-notice-dismiss" onClick={() => props.onDismissRestartNotice()} />
-        </div>
+      <Show when={canShowRestart() && props.restartNotice} keyed>
+        {restart => (
+          <div class={styles.notice} role="status" data-testid="browser-restart-notice">
+            <Icon icon={Info} size="sm" />
+            <span>
+              The browser restarted, so this page was reloaded.
+              {props.persistentProfile ? '' : ' Sign-ins were lost.'}
+            </span>
+            <IconButton icon={X} size="sm" title="Dismiss" data-testid="browser-restart-notice-dismiss" onClick={() => props.onDismissRestartNotice(restart.id)} />
+          </div>
+        )}
       </Show>
     </>
   )

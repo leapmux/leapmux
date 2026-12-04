@@ -32,19 +32,22 @@ func registerSysInfoHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerSkillsHandlers(d, svc)
 }
 
-// browserAvailability reports whether this Worker can run a browser, from
-// the manager's probe, which never downloads.
+// browserAvailability reports whether browser tabs are enabled and whether
+// the manager found a browser. The manager's probe never downloads.
 func (svc *Service) browserAvailability() *leapmuxv1.BrowserAvailability {
 	out := &leapmuxv1.BrowserAvailability{Enabled: svc.BrowserEnabled}
 	if svc.Browsers == nil {
 		out.Reason = "This Worker runs no browser manager."
-		return out
+	} else {
+		availability := svc.Browsers.Availability()
+		out.Available = availability.Available
+		out.Executable = availability.Executable
+		out.Version = availability.Version
+		out.Reason = availability.Reason
+		out.InstallCommand = availability.InstallCommand
 	}
-	availability := svc.Browsers.Availability()
-	out.Available = availability.Available
-	out.Executable = availability.Executable
-	out.Version = availability.Version
-	out.Reason = availability.Reason
-	out.InstallCommand = availability.InstallCommand
+	if !out.Enabled {
+		out.Reason = "Browser tabs are turned off on this Worker (--browser-enabled=false)."
+	}
 	return out
 }

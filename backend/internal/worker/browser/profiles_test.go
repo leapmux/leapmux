@@ -3,6 +3,7 @@ package browser
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -359,27 +360,79 @@ func TestDeleteProfile(t *testing.T) {
 // starts in it.
 func TestDeleteProfileNeverRacesItsStart(t *testing.T) {
 	t.Parallel()
-	for range 4 {
-		f := newManagerFixture(t, fakeBehavior{}, nil, nil)
-		makeProfiles(t, f.dataDir, "work")
-		s := f.profileSession("tab-race", "work")
-
-		var wg sync.WaitGroup
-		var deleteErr, openErr error
-		wg.Go(func() {
-			deleteErr = f.m.DeleteProfile("work", func() (bool, error) { return false, nil })
-		})
-		wg.Go(func() {
-			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-			defer cancel()
-			openErr = s.EnsureOpen(ctx)
-		})
-		wg.Wait()
-		require.NoError(t, openErr)
-		var refused *RefusedError
-		require.ErrorAs(t, deleteErr, &refused, "the registered session uses the profile, so the delete is refused")
-		assert.FileExists(t, filepath.Join(ProfilesDir(f.dataDir), "work", "Cookies"), "the directory is whole")
+	f := newSessionFixture(t, nil)
+	makeProfiles(t, f.m.cfg.Locate.DataDir, "work")
+	dir := filepath.Join(ProfilesDir(f.m.cfg.Locate.DataDir), "work")
+	marker := filepath.Join(dir, "Cookies")
+	s := newSession(f.m, SessionKey{TabID: "tab-race", Profile: "work"})
+	launching, proceed := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(proceed) })
+	defer release()
+	f.m.startProfileFn = func(string, string) (*browserProcess, error) {
+		close(launching)
+		<-proceed
+		return inProcessBrowser(t, newFakeCDPServer(), nil), nil
 	}
+	started := make(chan error, 1)
+	go func() {
+		_, err := f.m.startProfile(s, "socks5://127.0.0.1:1")
+		started <- err
+	}()
+	<-launching
+	acquired := f.m.profileMu.TryLock()
+	if acquired {
+		f.m.profileMu.Unlock()
+	}
+	assert.False(t, acquired, "startup holds the profile lock during the launch")
+	deleted := make(chan error, 1)
+	go func() {
+		deleted <- f.m.DeleteProfile("work", func() (bool, error) { return false, nil })
+	}()
+	assert.FileExists(t, marker)
+	release()
+	require.NoError(t, <-started)
+	var refused *RefusedError
+	require.ErrorAs(t, <-deleted, &refused)
+	assert.FileExists(t, marker, "the launch kept the whole profile directory")
+}
+
+func TestDeleteProfileRefusesWhileTheCrashedProcessIsStillReaping(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	makeProfiles(t, f.m.cfg.Locate.DataDir, "work")
+	dir := filepath.Join(ProfilesDir(f.m.cfg.Locate.DataDir), "work")
+	proc := inProcessBrowser(t, newFakeCDPServer(), nil)
+	reaped := make(chan struct{})
+	release := sync.OnceFunc(func() { close(reaped) })
+	defer release()
+	proc.exited = reaped
+	p := &profileProcess{name: "work", tabID: "retired-tab", proc: proc}
+	f.m.mu.Lock()
+	f.m.profiles["work"] = p
+	f.m.loops.Go(func() { f.m.watchProfile(p) })
+	f.m.mu.Unlock()
+
+	require.NoError(t, proc.conn.Close())
+	refusingAddress := "socks5://" + proc.refuse.Addr().String()
+	eventually(t, "the crash watcher to close the refusing listener for the process", func() bool {
+		conn, err := net.Dial("tcp", strings.TrimPrefix(refusingAddress, "socks5://"))
+		if err != nil {
+			return true
+		}
+		_ = conn.Close()
+		return false
+	})
+	var refused *RefusedError
+	require.ErrorAs(t, f.m.DeleteProfile("work", func() (bool, error) { return false, nil }), &refused)
+	assert.FileExists(t, filepath.Join(dir, "Cookies"))
+	release()
+	eventually(t, "the process reservation to be released", func() bool {
+		f.m.mu.Lock()
+		defer f.m.mu.Unlock()
+		return f.m.profiles["work"] == nil
+	})
+	require.NoError(t, f.m.DeleteProfile("work", func() (bool, error) { return false, nil }))
+	assert.NoDirExists(t, dir)
 }
 
 // The shutdown stops every profile's process, and after it no profile starts.

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -14,19 +15,20 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/util/execfile"
 	"github.com/leapmux/leapmux/internal/util/filelock"
 	"github.com/leapmux/leapmux/internal/util/testutil"
-	"github.com/leapmux/leapmux/util/verifieddownload"
 )
 
 // The install tests use the platform linux64 on every host: Install reads
@@ -197,47 +199,44 @@ func TestInstallRefusesADigestMismatch(t *testing.T) {
 	assert.Equal(t, int32(1), server.requests.Load(), "a wrong digest is never downloaded again")
 }
 
-// One connection that drops mid-download does not fail the install: the next
-// attempt, after a wait on the install's clock, fetches the rest.
+// A connection that drops midway leaves a partial file that the install
+// finishes with a Range request after the retry delay.
 func TestInstallRetriesADownloadThatDrops(t *testing.T) {
 	t.Parallel()
 	archive := chromeArchive(t)
-	var requests atomic.Int32
-	server := &archiveServer{}
-	server.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if requests.Add(1) == 1 {
-			w.Header().Set("Content-Length", strconv.Itoa(len(archive)))
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(archive[:len(archive)/2])
-			w.(http.Flusher).Flush()
-			panic(http.ErrAbortHandler)
-		}
-		http.ServeContent(w, r, "chrome-linux64.zip", time.Time{}, bytes.NewReader(archive))
-	}))
-	t.Cleanup(server.Close)
-	clock := testutil.NewQuartzMock(t)
-	ctx := testutil.DeadlineContext(t)
-	retries := clock.Trap().NewTimer(verifieddownload.RetryTimerTag)
-	defer retries.Close()
-
-	done := make(chan error, 1)
-	var exe Executable
-	go func() {
-		var err error
-		exe, err = Install(t.Context(), InstallOptions{Dir: t.TempDir(), Pin: pinFor(server, archive, "158.0.8127.107"), HTTPClient: server.Client(), Clock: clock, runningExecutables: noProcesses})
-		done <- err
-	}()
-	delay := testutil.WaitForTimer(t, ctx, retries)
-	assert.Equal(t, verifieddownload.FirstRetryDelay, delay)
-	clock.Advance(delay).MustWait(ctx)
-	select {
-	case err := <-done:
-		require.NoError(t, err)
-	case <-ctx.Done():
-		t.Fatal("the install did not end after its retry")
+	dir := t.TempDir()
+	sum := sha256.Sum256(archive)
+	pin := &Pin{
+		Version: "158.0.8127.107", Platform: testPlatform, URL: "https://example.invalid/archive",
+		Size: int64(len(archive)), SHA256: hex.EncodeToString(sum[:]),
 	}
-	assert.FileExists(t, exe.Path)
-	assert.Equal(t, int32(2), requests.Load())
+	synctest.Test(t, func(t *testing.T) {
+		var ranges []string
+		client := &http.Client{Transport: archiveRoundTrip(func(req *http.Request) (*http.Response, error) {
+			ranges = append(ranges, req.Header.Get("Range"))
+			if len(ranges) == 1 {
+				return &http.Response{
+					StatusCode: http.StatusOK, ContentLength: pin.Size,
+					Body: io.NopCloser(io.MultiReader(bytes.NewReader(archive[:10]), iotest.ErrReader(io.ErrUnexpectedEOF))),
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusPartialContent, ContentLength: pin.Size - 10,
+				Header: http.Header{"Content-Range": {fmt.Sprintf("bytes 10-%d/%d", pin.Size-1, pin.Size)}},
+				Body:   io.NopCloser(bytes.NewReader(archive[10:])),
+			}, nil
+		})}
+		exe, err := Install(t.Context(), InstallOptions{Dir: dir, Pin: pin, HTTPClient: client, runningExecutables: noProcesses})
+		require.NoError(t, err)
+		assert.FileExists(t, exe.Path)
+		assert.Equal(t, []string{"", "bytes=10-"}, ranges)
+	})
+}
+
+type archiveRoundTrip func(*http.Request) (*http.Response, error)
+
+func (f archiveRoundTrip) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }
 
 func TestInstallRefusesAnEntryThatEscapes(t *testing.T) {
@@ -298,17 +297,66 @@ func TestInstallTwoAtOnceDownloadOnce(t *testing.T) {
 	assert.Equal(t, int32(1), server.requests.Load(), "the second install re-checks under the lock")
 }
 
-func TestInstallCancelledDuringTheExtractionLeavesNoStaging(t *testing.T) {
+func TestInstallKeepsAnExistingEmptyVersionDirectory(t *testing.T) {
 	t.Parallel()
 	archive := chromeArchive(t)
 	server := newArchiveServer(t, archive)
 	dir := t.TempDir()
+	pin := pinFor(server, archive, "158.0.8127.107")
+	target := filepath.Join(dir, pin.Version+"-"+pin.Platform)
+	require.NoError(t, os.Mkdir(target, 0o755))
+	before, err := os.Stat(target)
+	require.NoError(t, err)
+
+	_, err = Install(t.Context(), InstallOptions{Dir: dir, Pin: pin, HTTPClient: server.Client(), runningExecutables: noProcesses})
+	assert.ErrorIs(t, err, os.ErrExist)
+	after, err := os.Stat(target)
+	require.NoError(t, err)
+	assert.True(t, os.SameFile(before, after))
+	assert.Empty(t, dirNames(t, target))
+	assert.Zero(t, server.requests.Load())
+}
+
+func TestInstallKeepsADirectoryCreatedDuringExtraction(t *testing.T) {
+	t.Parallel()
+	archive := buildArchive(t, []zipEntry{{name: "chrome-linux64/chrome", mode: 0o755, body: "fixture"}})
+	server := newArchiveServer(t, archive)
+	dir := t.TempDir()
+	pin := pinFor(server, archive, "158.0.8127.107")
+	target := filepath.Join(dir, pin.Version+"-"+pin.Platform)
+	var before os.FileInfo
+
+	_, err := Install(t.Context(), InstallOptions{
+		Dir: dir, Pin: pin, HTTPClient: server.Client(), runningExecutables: noProcesses,
+		writeExecutable: func(path string, perm os.FileMode, fill func(io.Writer) error) error {
+			require.NoError(t, execfile.CreateExclusive(path, perm, fill))
+			require.NoError(t, os.Mkdir(target, 0o755))
+			var err error
+			before, err = os.Stat(target)
+			return err
+		},
+	})
+	assert.ErrorIs(t, err, os.ErrExist)
+	after, err := os.Stat(target)
+	require.NoError(t, err)
+	assert.True(t, os.SameFile(before, after))
+	assert.Empty(t, dirNames(t, target))
+	assert.ElementsMatch(t, []string{".install.lock", filepath.Base(target)}, dirNames(t, dir))
+}
+
+func TestInstallCancelledDuringTheExtractionLeavesNoStaging(t *testing.T) {
+	t.Parallel()
+	archive := buildArchive(t, []zipEntry{{name: "chrome-linux64/chrome", mode: 0o755, body: "fixture"}})
+	server := newArchiveServer(t, archive)
+	dir := t.TempDir()
 	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	_, err := Install(ctx, InstallOptions{
 		Dir: dir, Pin: pinFor(server, archive, "158.0.8127.107"), HTTPClient: server.Client(), runningExecutables: noProcesses,
-		writeExecutable: func(string, os.FileMode, func(io.Writer) error) error {
+		writeExecutable: func(path string, perm os.FileMode, fill func(io.Writer) error) error {
+			require.NoError(t, execfile.CreateExclusive(path, perm, fill))
 			cancel()
-			return context.Canceled
+			return nil
 		},
 	})
 	require.ErrorIs(t, err, context.Canceled)

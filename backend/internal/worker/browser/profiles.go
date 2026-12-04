@@ -75,7 +75,9 @@ type profileProcess struct {
 	tabID string
 	proc  *browserProcess
 	// idleTimer is the process's idle stop; guarded by the manager's mu.
-	idleTimer *quartz.Timer
+	idleTimer    *quartz.Timer
+	idleInterval uint64
+	stopping     bool
 }
 
 // stopIdleTimer stops the idle stop. The caller holds the manager's mu.
@@ -128,7 +130,11 @@ func (m *Manager) startProfile(s *Session, proxyURL string) (*profileProcess, er
 		return nil, profileInUseError(name)
 	}
 	m.mu.Unlock()
-	proc, err := m.startProfileProcess(name, proxyURL)
+	start := m.startProfileProcess
+	if m.startProfileFn != nil {
+		start = m.startProfileFn
+	}
+	proc, err := start(name, proxyURL)
 	if err != nil {
 		return nil, err
 	}
@@ -137,6 +143,7 @@ func (m *Manager) startProfile(s *Session, proxyURL string) (*profileProcess, er
 	if m.shutdown {
 		m.mu.Unlock()
 		proc.kill()
+		<-proc.exited
 		return nil, ErrShutdown
 	}
 	m.profiles[name] = pp
@@ -199,26 +206,31 @@ func (m *Manager) sessionOfProfile(pp *profileProcess) *Session {
 	return s
 }
 
-// stopProfile stops a profile's process with Browser.close, so the process
-// commits its cookies, and forgets it. The profile's lock covers the stop, so
-// the next start of the profile waits until the process released the
-// directory.
-func (m *Manager) stopProfile(pp *profileProcess, grace time.Duration) {
-	m.profileMu.Lock()
-	defer m.profileMu.Unlock()
+// stopProfileAt stops a profile's process with Browser.close. Its
+// reservation stays visible to starts and deletions until it is reaped.
+func (m *Manager) stopProfileAt(pp *profileProcess, deadline time.Time) {
 	m.mu.Lock()
+	ownStop := !pp.stopping
+	pp.stopping = true
+	pp.stopIdleTimer()
+	m.mu.Unlock()
+	pp.proc.stopAt(deadline)
+	<-pp.proc.exited
+	if ownStop {
+		m.forgetProfile(pp)
+	}
+}
+
+func (m *Manager) forgetProfile(pp *profileProcess) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.profiles[pp.name] == pp {
 		delete(m.profiles, pp.name)
 	}
-	pp.stopIdleTimer()
-	m.mu.Unlock()
-	pp.proc.stop(grace)
 }
 
-// stopAllProfiles stops every profile's process that is left, in parallel,
-// within budget. The shutdown calls it after the sessions closed.
-func (m *Manager) stopAllProfiles(budget time.Duration) {
-	grace := min(closeGrace, budget)
+// stopAllProfiles stops the remaining profile processes in parallel.
+func (m *Manager) stopAllProfiles(deadline time.Time) {
 	m.mu.Lock()
 	left := make([]*profileProcess, 0, len(m.profiles))
 	for _, pp := range m.profiles {
@@ -227,24 +239,24 @@ func (m *Manager) stopAllProfiles(budget time.Duration) {
 	m.mu.Unlock()
 	var stopping sync.WaitGroup
 	for _, pp := range left {
-		stopping.Go(func() { m.stopProfile(pp, grace) })
+		stopping.Go(func() { m.stopProfileAt(pp, deadline) })
 	}
 	stopping.Wait()
 }
 
-// watchProfile handles a profile's process whose CDP connection ended without
-// a stop: a crash, or the Go side failing the connection. It terminates the
-// process tree and suspends the profile's session. The profile's directory
-// stays, and nothing restarts until the next use.
+// watchProfile handles an unexpected end of the CDP connection.
 func (m *Manager) watchProfile(pp *profileProcess) {
-	<-pp.proc.conn.Done()
+	select {
+	case <-m.ctx.Done():
+		return
+	case <-pp.proc.conn.Done():
+	}
 	m.mu.Lock()
-	if m.profiles[pp.name] != pp {
-		// A stop that the manager began.
+	if m.profiles[pp.name] != pp || pp.stopping {
 		m.mu.Unlock()
 		return
 	}
-	delete(m.profiles, pp.name)
+	pp.stopping = true
 	pp.stopIdleTimer()
 	s := m.sessions[pp.tabID]
 	m.mu.Unlock()
@@ -252,36 +264,40 @@ func (m *Manager) watchProfile(pp *profileProcess) {
 	<-pp.proc.exited
 	slog.Warn("browser: the browser of a profile ended unexpectedly", "profile", pp.name, "error", pp.proc.conn.Err(), "exit", pp.proc.exitErr)
 	if s != nil {
-		s.suspend(fmt.Sprintf("The browser of the profile %s stopped unexpectedly. The next use starts it again with the profile's sign-ins.", pp.name))
+		s.suspendOn(pp.proc, fmt.Sprintf("The browser of the profile %s stopped unexpectedly. The next use starts it again with the profile's sign-ins.", pp.name))
 	}
+	m.forgetProfile(pp)
 }
 
 // armProfileIdleLocked starts a profile's idle timer when nothing holds its
 // tab. The caller holds mu.
 func (m *Manager) armProfileIdleLocked(pp *profileProcess) {
-	if pp.idleTimer != nil || m.shutdown || m.holds[pp.tabID] > 0 || m.profiles[pp.name] != pp {
+	if pp.idleTimer != nil || pp.stopping || m.shutdown || m.holds[pp.tabID] > 0 || m.profiles[pp.name] != pp {
 		return
 	}
-	pp.idleTimer = m.clock.AfterFunc(m.cfg.IdleTimeout, func() { m.profileIdleStop(pp) }, "browser", "profile-idle")
+	pp.idleInterval++
+	interval := pp.idleInterval
+	pp.idleTimer = m.clock.AfterFunc(m.cfg.IdleTimeout, func() { m.profileIdleStop(pp, interval) }, "browser", "profile-idle")
 }
 
 // profileIdleStop suspends a profile's session, which stops its process,
 // when the process still runs and nothing holds its tab.
-func (m *Manager) profileIdleStop(pp *profileProcess) {
+func (m *Manager) profileIdleStop(pp *profileProcess, interval uint64) {
 	m.mu.Lock()
-	pp.idleTimer = nil
-	if m.profiles[pp.name] != pp || m.holds[pp.tabID] > 0 || m.shutdown {
+	if m.profiles[pp.name] != pp || pp.idleTimer == nil || pp.idleInterval != interval || pp.stopping || m.holds[pp.tabID] > 0 || m.shutdown {
 		m.mu.Unlock()
 		return
 	}
+	pp.stopping = true
+	pp.stopIdleTimer()
 	s := m.sessions[pp.tabID]
 	m.mu.Unlock()
 	slog.Info("browser: stopping the idle browser of a profile", "profile", pp.name, "idle_timeout", m.cfg.IdleTimeout)
-	if s != nil && s.runsOn(pp.proc) {
-		s.suspend("")
-		return
+	if s != nil {
+		s.suspendOn(pp.proc, "")
 	}
-	m.stopProfile(pp, closeGrace)
+	m.stopProfileAt(pp, m.clock.Now().Add(closeGrace))
+	m.forgetProfile(pp)
 }
 
 // ListProfiles lists the named profiles of this Worker: the directories under

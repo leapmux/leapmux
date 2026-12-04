@@ -124,7 +124,7 @@ func TestGuideBrowserCommandsRunRealLeaves(t *testing.T) {
 		if !assert.NoErrorf(t, err, "the guide's %q", match[0]) {
 			continue
 		}
-		if !assert.Truef(t, leaf.Runnable() && !leaf.HasSubCommands(), "the guide's %q runs no browser leaf", match[0]) {
+		if !assert.Truef(t, leaf.Runnable(), "the guide's %q runs no browser command", match[0]) {
 			continue
 		}
 		assert.NoErrorf(t, clitest.CloneCommandFlags(leaf, true).Parse(rest), "the guide's %q has a flag that %s does not take", match[0], leaf.CommandPath())

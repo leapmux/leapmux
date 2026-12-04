@@ -4,7 +4,7 @@ import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BrowserRecordingSchema, ReadBrowserRecordingResponseSchema } from '~/generated/proto/leapmux/v1/browser_pb'
-import { flush } from '~/test-support/async'
+import { deferred, flush } from '~/test-support/async'
 
 const rpc = vi.hoisted(() => ({
   readBrowserRecording: vi.fn(),
@@ -265,6 +265,7 @@ describe('BrowserRecordingPlayer', () => {
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: false })
     bitmaps = []
+    vi.spyOn(HTMLDivElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 640, 400))
     vi.stubGlobal('createImageBitmap', vi.fn(async () => {
       const bitmap = {
         width: 1280,
@@ -490,6 +491,66 @@ describe('BrowserRecordingPlayer', () => {
     ], {} as ResizeObserver)
     await advance(16)
     expect(bitmaps).toHaveLength(drawn + 1)
+    expect(player()).toHaveAttribute('data-frame-index', '0')
+  })
+
+  function observeStage() {
+    let callback!: ResizeObserverCallback
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(notify: ResizeObserverCallback) {
+        callback = notify
+      }
+
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    })
+    return () => callback([
+      {
+        target: player(),
+      } as unknown as ResizeObserverEntry,
+    ], {} as ResizeObserver)
+  }
+
+  it('redraws the sought frame when the stage resizes during its decode', async () => {
+    const resize = observeStage()
+    renderPlayer()
+    await advance(0)
+    fireEvent.click(screen.getByTestId('browser-recording-toggle'))
+    const sought = deferred<ImageBitmap>()
+    const bitmap = {
+      width: 800,
+      height: 800,
+      close: vi.fn(),
+    } as unknown as ImageBitmap
+    vi.mocked(createImageBitmap).mockReturnValueOnce(sought.promise)
+    fireEvent.input(screen.getByTestId('browser-recording-scrubber'), {
+      target: { value: '100' },
+    })
+    await advance(0)
+    resize()
+    await advance(16)
+
+    sought.resolve(bitmap)
+    await advance(0)
+    const canvas = player().querySelector('canvas')!
+    expect(canvas.getContext('2d')!.drawImage).toHaveBeenLastCalledWith(bitmap, expect.any(Number), expect.any(Number), expect.any(Number), expect.any(Number))
+    expect(player()).toHaveAttribute('data-frame-index', '1')
+  })
+
+  it('waits for a nonempty stage to report a painted frame', async () => {
+    const measure = vi.spyOn(HTMLDivElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 0, 0))
+    const resize = observeStage()
+    renderPlayer()
+    await advance(0)
+    fireEvent.click(screen.getByTestId('browser-recording-toggle'))
+    const canvas = player().querySelector('canvas')!
+    expect(canvas.getContext('2d')!.drawImage).not.toHaveBeenCalled()
+    expect(player()).not.toHaveAttribute('data-frame-index')
+    measure.mockReturnValue(new DOMRect(0, 0, 640, 400))
+    resize()
+    await advance(16)
+    expect(canvas.getContext('2d')!.drawImage).toHaveBeenCalledOnce()
     expect(player()).toHaveAttribute('data-frame-index', '0')
   })
 

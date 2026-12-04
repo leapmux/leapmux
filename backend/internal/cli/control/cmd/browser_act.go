@@ -156,6 +156,10 @@ func runBrowserAction(inv *cli.Invocation, build browserActionBuilder) (browserA
 		return browserActionResult{}, err
 	}
 	defer b.close()
+	// A guarded page operation supplies the page that it will select or close.
+	if pageID := req.GetTarget().GetPageId(); pageID != "" {
+		b.target.PageId = pageID
+	}
 	resp, err := b.act(req)
 	if err != nil {
 		return browserActionResult{}, err
@@ -739,16 +743,16 @@ func runBrowserHandoff(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer b.close()
-	return b.handoff(message, approvalTimeout, wait, timeout)
+	return b.handoff(message, wait, timeout)
 }
 
 // handoff hands the browser tab of b to the user with message, and with wait,
 // waits up to timeout until the user hands it back. Both calls go through the
 // untimed lane (invokeIn), so only the deadline of the session limits them.
-func (b *browserCall) handoff(message string, approvalTimeout time.Duration, wait bool, timeout time.Duration) (browserHandoffResult, error) {
+func (b *browserCall) handoff(message string, wait bool, timeout time.Duration) (browserHandoffResult, error) {
 	resp, err := b.act(&leapmuxv1.ActOnBrowserRequest{
 		Action:            &leapmuxv1.ActOnBrowserRequest_Handoff{Handoff: &leapmuxv1.BrowserHandoff{Message: message}},
-		ApprovalTimeoutMs: int32(approvalTimeout.Milliseconds()),
+		ApprovalTimeoutMs: b.approvalTimeoutMs(),
 	})
 	if err != nil {
 		return browserHandoffResult{}, err
@@ -759,7 +763,8 @@ func (b *browserCall) handoff(message string, approvalTimeout time.Duration, wai
 	}
 	// The wait addresses the tab of the hand-off by its id, so it cannot wait
 	// on another browser tab that became the default in the meantime.
-	back := &browserCall{s: b.s, workerID: b.workerID, target: &leapmuxv1.BrowserTarget{TabId: cmp.Or(resp.GetTarget().GetTabId(), b.target.GetTabId())}}
+	back := *b
+	back.target = &leapmuxv1.BrowserTarget{TabId: cmp.Or(resp.GetTarget().GetTabId(), b.target.GetTabId())}
 	waited, err := back.wait(&leapmuxv1.WaitForBrowserRequest{
 		TimeoutMs: int32(timeout.Milliseconds()),
 		Condition: &leapmuxv1.WaitForBrowserRequest_AgentControl{AgentControl: true},

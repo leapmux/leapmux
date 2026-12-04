@@ -82,7 +82,14 @@ function makeTab(type: Tab['type'], fields: Omit<BaseTab, 'workspaceId'> & { wor
     case TabType.IMAGE:
       return { ...base, type: TabType.IMAGE }
     case TabType.BROWSER:
-      return { ...base, type: TabType.BROWSER }
+      return {
+        ...base,
+        type: TabType.BROWSER,
+        url: '',
+        ownerTabId: '',
+        boundAgentId: '',
+        networkWorkerId: '',
+      }
   }
 }
 

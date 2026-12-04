@@ -35,8 +35,10 @@ UPDATE tab_creations SET state = ?, cancel_action = ?
 WHERE user_id = ? AND worker_id = ? AND tab_id = ? AND state = ?;
 
 -- name: FinishTabCreationCancel :execrows
+-- A Browser cancellation keeps just its owner in request_payload so the
+-- Worker can authorize a replay. Other cancellations discard the request.
 UPDATE tab_creations SET state = ?, close_response_payload = ?,
-    request_payload = X'', runtime_payload = X''
+    request_payload = ?, runtime_payload = X''
 WHERE user_id = ? AND worker_id = ? AND tab_id = ? AND state = ?;
 
 -- name: ClearTabCreationCancelProgress :exec

@@ -1,17 +1,17 @@
 import type { Component } from 'solid-js'
 import type { FrameMetrics, PaneRect, Point } from './browserGeometry'
 import type { TouchTap } from './browserInput'
-import type { BrowserViewSize } from './browserStream'
+import type { BrowserFrameDelivery, BrowserViewSize } from './browserStream'
 import type { BrowserFrame, BrowserInputEvent } from '~/generated/proto/leapmux/v1/browser_pb'
 import type { BrowserFrameInfo } from '~/stores/browser.store'
-import { createEffect, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createRenderEffect, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
 import { BrowserMouseAction } from '~/generated/proto/leapmux/v1/browser_pb'
 import { createLogger } from '~/lib/logger'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { isMac } from '~/lib/shortcuts/platform'
 import { browserFrameInfo } from '~/stores/browser.store'
 import { fitFrame, pagePxPerPanePx, paneToPage } from './browserGeometry'
-import { attachTextInput, clickInputs, createClickCounter, createTouchGestures, hoverInput, modifiersOf, mouseInput, wheelDelta, wheelInput } from './browserInput'
+import { attachTextInput, clickInputs, createClickCounter, createTouchGestures, hoverInput, modifiersOf, mouseInput, pickerPointerLeaveInput, wheelDelta, wheelInput } from './browserInput'
 import * as styles from './BrowserPane.css'
 
 const log = createLogger('BrowserViewport')
@@ -26,10 +26,12 @@ export interface BrowserViewportGeometry {
 
 export interface BrowserViewportProps {
   /**
-   * The tab is on screen. A viewport that is not active draws nothing and
-   * keeps no frame: its canvas is emptied and the last frame's bytes dropped.
+   * The tab is on screen and shows the live stream. When inactive, the
+   * viewport releases the canvas and drops the last frame's bytes.
    */
   active: boolean
+  /** Fill the pane even when Chromium captures fewer pixels than the display. */
+  fitToPane: boolean
   /** The user controls the tab: pointer, wheel and keys go to the page. */
   inputEnabled: boolean
   /**
@@ -39,15 +41,17 @@ export interface BrowserViewportProps {
    * the tap sends the click that picks it.
    */
   picking: boolean
+  /** The Worker activation that owns the current hover highlight. */
+  pickerActivationId?: string
   /**
    * Take the function that draws a frame. The pane hands each frame of the
    * stream to it; undefined after unmount.
    */
-  frameRef: (draw: ((frame: BrowserFrame) => void) | undefined) => void
+  frameRef: (draw: ((delivery: BrowserFrameDelivery) => void) | undefined) => void
   /**
-   * A frame is done: drawn (`painted`), or dropped because it did not decode
-   * or the viewport was not active. The pane acknowledges either, because
-   * the Worker sends no more frames than two that wait for an answer.
+   * A frame of the current attempt is done: drawn (`painted`) or dropped.
+   * The viewport acknowledges either, because the Worker sends at most two
+   * frames that wait for an acknowledgement.
    */
   onFrameDone: (frame: BrowserFrameInfo, painted: boolean) => void
   /** The viewport's size changed; the screencast follows it. */
@@ -85,8 +89,8 @@ const USE_ELEMENT_FINGER_PX = 48
  * viewport stops being active.
  *
  * The element carries `data-browser-viewport`, which is what the shortcut
- * context `browserFocused` reads, and `data-frame-seq`, the seq of the frame
- * it shows, for tests.
+ * context `browserFocused` reads. Tests read `data-frame-seq` and
+ * `data-frame-aspect` from the frame it painted.
  */
 export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
   let container!: HTMLDivElement
@@ -98,19 +102,26 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
   let metrics: FrameMetrics | undefined
   let lastFrame: BrowserFrame | undefined
   let drawing: Promise<void> = Promise.resolve()
-  const [frameSeq, setFrameSeq] = createSignal<bigint>()
+  let generation = 0
+  let lastAttempt: BrowserFrameDelivery['isCurrent'] | undefined
+  const [paintedFrame, setPaintedFrame] = createSignal<{ seq: bigint, aspect: number }>()
   // The last tap while picking: where Use this element shows, and where its
   // click goes.
   const [pickTap, setPickTap] = createSignal<TouchTap>()
+  let pickerHover: { pointerId: number, activationId: string } | undefined
   const clickCount = createClickCounter()
-  // The buttons whose press reached the page, each with its click count, so
-  // their release does too, with the same count, and a release of a press that
-  // began in the letterbox does not.
-  const pressed = new Map<number, number>()
+  // Keep the pointer and its last page point for each forwarded press. A
+  // cancelled pointer gives no release point.
+  const pressed = new Map<number, { pointerId: number, count: number, point: Point }>()
 
-  const devicePixelRatio = () => (typeof window !== 'undefined' && window.devicePixelRatio > 0)
-    ? window.devicePixelRatio
-    : 1
+  const devicePixelRatio = () => {
+    const ratio = typeof window === 'undefined'
+      ? 1
+      : window.devicePixelRatio
+    return Number.isFinite(ratio) && ratio > 0
+      ? ratio
+      : 1
+  }
 
   const clearCanvas = () => {
     // A zero size releases the canvas's backing store, not only its pixels.
@@ -118,38 +129,63 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
     canvas.height = 0
   }
 
-  const paint = (bitmap: ImageBitmap, frame: BrowserFrame) => {
+  const resetPaint = () => {
+    drawn = null
+    metrics = undefined
+    setPaintedFrame(undefined)
+    clearCanvas()
+  }
+
+  const paint = (bitmap: ImageBitmap, frame: BrowserFrame): boolean => {
     const dpr = devicePixelRatio()
     const width = Math.round(paneSize.width * dpr)
     const height = Math.round(paneSize.height * dpr)
+    // The JPEG supplies the aspect ratio. A fixed viewport also limits the
+    // drawing to the page's CSS size and the JPEG's decoded size.
+    const fitToPane = props.fitToPane
+    const availableSize = fitToPane
+      ? paneSize
+      : {
+          width: Math.min(paneSize.width, frame.deviceWidth),
+          height: Math.min(paneSize.height, frame.deviceHeight),
+        }
+    const rectangle = fitFrame(availableSize, {
+      width: bitmap.width / dpr,
+      height: bitmap.height / dpr,
+    }, fitToPane)
+    const context = canvas.getContext('2d')
+    if (!context || !rectangle || !(frame.deviceWidth > 0 && frame.deviceHeight > 0) || width === 0 || height === 0) {
+      resetPaint()
+      return false
+    }
+
+    rectangle.x = (paneSize.width - rectangle.width) / 2
+    rectangle.y = (paneSize.height - rectangle.height) / 2
     if (canvas.width !== width)
       canvas.width = width
     if (canvas.height !== height)
       canvas.height = height
-    const context = canvas.getContext('2d')
-    drawn = fitFrame(paneSize, { width: frame.deviceWidth, height: frame.deviceHeight })
-    metrics = frame
-    if (!context)
-      return
     context.clearRect(0, 0, width, height)
-    if (drawn) {
-      context.imageSmoothingQuality = 'high'
-      context.drawImage(bitmap, drawn.x * dpr, drawn.y * dpr, drawn.width * dpr, drawn.height * dpr)
-    }
+    context.imageSmoothingQuality = 'high'
+    context.drawImage(bitmap, rectangle.x * dpr, rectangle.y * dpr, rectangle.width * dpr, rectangle.height * dpr)
+    drawn = rectangle
+    metrics = frame
+    setPaintedFrame({ seq: frame.seq, aspect: rectangle.width / rectangle.height })
+    return true
   }
 
-  /** Decode and draw one frame; `report` says whether the pane hears of it. */
-  const drawFrame = async (frame: BrowserFrame, report: boolean) => {
+  /** Decode and draw one frame, with no delivery when redrawing saved pixels. */
+  const drawFrame = async (frame: BrowserFrame, drawGeneration: number, delivery?: BrowserFrameDelivery) => {
     let painted = false
-    if (props.active && !disposed) {
+    const canPaint = () => props.active && !disposed && drawGeneration === generation && (delivery?.isCurrent() ?? true)
+    if (canPaint()) {
       let bitmap: ImageBitmap | undefined
       try {
         bitmap = await createImageBitmap(new Blob([frame.jpeg as BlobPart], { type: 'image/jpeg' }))
-        if (props.active && !disposed) {
-          paint(bitmap, frame)
-          lastFrame = frame
-          painted = true
-          setFrameSeq(frame.seq)
+        if (canPaint()) {
+          painted = paint(bitmap, frame)
+          if (painted)
+            lastFrame = frame
         }
       }
       catch (err) {
@@ -159,12 +195,23 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
         bitmap?.close()
       }
     }
-    if (report && !disposed)
+    if (delivery?.isCurrent() && !disposed) {
       props.onFrameDone(browserFrameInfo(frame), painted)
+      delivery.acknowledge()
+    }
   }
 
-  const enqueue = (frame: BrowserFrame, report: boolean) => {
-    drawing = drawing.then(() => drawFrame(frame, report))
+  const enqueue = (delivery: BrowserFrameDelivery) => {
+    if (!delivery.isCurrent())
+      return
+    if (delivery.isCurrent !== lastAttempt) {
+      lastAttempt = delivery.isCurrent
+      generation++
+      // The new attempt can paint while an old decode is still pending.
+      drawing = Promise.resolve()
+    }
+    const drawGeneration = generation
+    drawing = drawing.then(() => drawFrame(delivery.frame, drawGeneration, delivery))
   }
 
   const measure = () => {
@@ -177,22 +224,38 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
     })
   }
 
+  const redrawLastFrame = () => {
+    if (!lastFrame)
+      return
+    const drawGeneration = generation
+    drawing = drawing.then(async () => {
+      if (lastFrame)
+        await drawFrame(lastFrame, drawGeneration)
+    })
+  }
+
+  createEffect(on(() => props.fitToPane, redrawLastFrame, { defer: true }))
+
   // Not active: draw nothing and keep nothing.
-  createEffect(on(() => props.active, (active) => {
+  createRenderEffect(on(() => props.active, (active) => {
     if (active)
       return
+    generation++
     lastFrame = undefined
-    drawn = null
-    setFrameSeq(undefined)
-    clearCanvas()
+    resetPaint()
   }, { defer: true }))
 
-  // A tap's element is a choice within one run of the picker, on the page
-  // that the pane shows now.
-  createEffect(() => {
-    if (!props.picking || !props.active || !props.inputEnabled)
-      setPickTap(undefined)
-  })
+  // A touch choice belongs to the activation that produced it, even when
+  // the stream skips the inactive state between two activations.
+  createEffect(on([
+    () => props.pickerActivationId,
+    () => props.picking,
+    () => props.active,
+    () => props.inputEnabled,
+  ], () => {
+    pickerHover = undefined
+    setPickTap(undefined)
+  }, { defer: true }))
 
   const panePoint = (e: { clientX: number, clientY: number }): Point => {
     const rect = container.getBoundingClientRect()
@@ -205,15 +268,9 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
 
   // A drag that leaves the frame still moves and releases at its edge, so the
   // page never keeps a button held.
-  const toPageClamped = (point: Point): Point | null => {
-    if (!drawn || !metrics)
-      return null
-    const edge = 0.001
-    return paneToPage({
-      x: clamp(point.x, drawn.x, drawn.x + drawn.width - edge),
-      y: clamp(point.y, drawn.y, drawn.y + drawn.height - edge),
-    }, drawn, metrics)
-  }
+  const toPageClamped = (point: Point): Point | null => metrics
+    ? paneToPage(point, drawn, metrics, 'clamp')
+    : null
 
   const touch = createTouchGestures({
     push: event => props.onInput(event),
@@ -222,8 +279,14 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
       ? pagePxPerPanePx(drawn, metrics)
       : 1,
     onTap: (tap) => {
-      if (!props.picking)
+      if (!props.picking) {
+        // Safari opens its keyboard only when focus moves during the tap.
+        textarea.focus({ preventScroll: true })
         return false
+      }
+      // The latest hover now belongs to the touch choice. A delayed leave
+      // from an earlier mouse hover must keep that choice visible.
+      pickerHover = undefined
       props.onInput(hoverInput(tap.page))
       setPickTap(tap)
       return true
@@ -269,8 +332,17 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
     if (!point)
       return
     const count = clickCount(e)
-    pressed.set(e.button, count)
+    pressed.set(e.button, { pointerId: e.pointerId, count, point })
     props.onInput(mouseInput(BrowserMouseAction.DOWN, point, e, count))
+  }
+
+  const onPointerLeave = (e: PointerEvent) => {
+    const hover = pickerHover
+    if (!hover || e.pointerType === 'touch' || e.pointerId !== hover.pointerId)
+      return
+    pickerHover = undefined
+    if (props.picking && props.active && props.inputEnabled && props.pickerActivationId === hover.activationId)
+      props.onInput(pickerPointerLeaveInput(hover.activationId))
   }
 
   const onPointerMove = (e: PointerEvent) => {
@@ -283,30 +355,48 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
       })
       return
     }
-    const point = pressed.size > 0
-      ? toPageClamped(panePoint(e))
-      : toPage(panePoint(e))
-    if (point)
-      props.onInput(mouseInput(BrowserMouseAction.MOVE, point, e, 0))
+    const at = panePoint(e)
+    const picking = props.picking
+    const point = !picking && pressed.size > 0
+      ? toPageClamped(at)
+      : toPage(at)
+    if (!point) {
+      if (picking)
+        onPointerLeave(e)
+      return
+    }
+    const activationId = props.pickerActivationId
+    if (picking && activationId)
+      pickerHover = { pointerId: e.pointerId, activationId }
+    for (const press of pressed.values()) {
+      if (press.pointerId === e.pointerId)
+        press.point = point
+    }
+    props.onInput(mouseInput(BrowserMouseAction.MOVE, point, e, 0))
   }
 
   const onPointerUp = (e: PointerEvent) => {
     if (e.pointerType === 'touch') {
       if (props.inputEnabled) {
-        touch.up({
-          pointerId: e.pointerId,
-          ...panePoint(e),
-        })
+        // WebKit can report (0, 0) for a touch release without coordinates.
+        const release = e.clientX === 0 && e.clientY === 0
+          ? { pointerId: e.pointerId }
+          : {
+              pointerId: e.pointerId,
+              ...panePoint(e),
+            }
+        touch.up(release)
       }
       return
     }
-    const count = pressed.get(e.button)
-    if (count === undefined)
+    const press = pressed.get(e.button)
+    if (!press || press.pointerId !== e.pointerId)
       return
     pressed.delete(e.button)
-    const point = toPageClamped(panePoint(e))
-    if (point && props.inputEnabled)
-      props.onInput(mouseInput(BrowserMouseAction.UP, point, e, count))
+    if (props.inputEnabled) {
+      const point = toPageClamped(panePoint(e)) ?? press.point
+      props.onInput(mouseInput(BrowserMouseAction.UP, point, e, press.count))
+    }
   }
 
   const onPointerCancel = (e: PointerEvent) => {
@@ -315,9 +405,32 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
         pointerId: e.pointerId,
         ...panePoint(e),
       })
+      return
     }
-    pressed.clear()
+    for (const [button, press] of pressed) {
+      if (press.pointerId !== e.pointerId)
+        continue
+      pressed.delete(button)
+      if (props.inputEnabled) {
+        const { altKey, ctrlKey, metaKey, shiftKey } = e
+        props.onInput(mouseInput(BrowserMouseAction.UP, press.point, {
+          altKey,
+          ctrlKey,
+          metaKey,
+          shiftKey,
+          button,
+          buttons: 0,
+        }, press.count))
+      }
+    }
   }
+
+  createRenderEffect(() => {
+    if (!props.active || !props.inputEnabled) {
+      pressed.clear()
+      touch.reset()
+    }
+  })
 
   const onWheel = (e: WheelEvent) => {
     if (!props.inputEnabled || !metrics)
@@ -331,7 +444,7 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
   }
 
   onMount(() => {
-    props.frameRef(frame => enqueue(frame, true))
+    props.frameRef(enqueue)
     props.geometryRef?.(() => {
       const rect = container.getBoundingClientRect()
       return {
@@ -343,8 +456,7 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
     measure()
     const observer = createRafResizeObserver(() => {
       measure()
-      if (lastFrame)
-        enqueue(lastFrame, false)
+      redrawLastFrame()
     })
     observer?.observe(container)
     // Not passive: a wheel over the page scrolls the page, never the host.
@@ -377,11 +489,14 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
       class={styles.viewport}
       data-browser-viewport=""
       data-testid="browser-viewport"
-      data-frame-seq={frameSeq()?.toString()}
+      data-frame-seq={paintedFrame()?.seq.toString()}
+      data-frame-aspect={paintedFrame()?.aspect}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
+      onPointerLeave={onPointerLeave}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
+      onLostPointerCapture={onPointerCancel}
       // The pane decides where focus goes -- the keyboard sink or Take
       // control -- so a press must not move it, nor start a host selection.
       onMouseDown={e => e.preventDefault()}
@@ -390,7 +505,7 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
           e.preventDefault()
       }}
     >
-      <canvas ref={canvas} class={styles.canvas} aria-hidden="true" />
+      <canvas ref={canvas} class={styles.canvas} width={0} height={0} aria-hidden="true" />
       <textarea
         ref={textarea}
         class={styles.keyboardSink}

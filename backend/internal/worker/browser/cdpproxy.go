@@ -214,8 +214,8 @@ func (s *Session) cdpRefusalLocked(actor Actor) error {
 // detachCDPLocked takes the tab's endpoint away from the session, so no
 // client joins it any more, and returns its close: the close stops the
 // server and disconnects every client, which read reason. The caller runs
-// the close after it releases the mutex; it returns after no message of a
-// client can reach the browser.
+// the close after it releases the mutex. The close cancels queued client
+// writes and waits for forwarding calls to return.
 func (s *Session) detachCDPLocked(reason string) func() {
 	ep := s.cdp
 	if ep == nil {
@@ -229,6 +229,34 @@ func (s *Session) detachCDPLocked(reason string) func() {
 		_ = ep.server.Close()
 		for _, c := range clients {
 			c.disconnect(reason)
+		}
+	}
+}
+
+// revokeRawCDPAgentLocked removes the raw CDP attachments that depended on
+// the former agent binding. The tab owner and the user keep their access.
+func (s *Session) revokeRawCDPAgentLocked(agentID string) func() {
+	ep := s.cdp
+	if ep == nil || agentID == "" || s.agentMayUseLocked(agentID) {
+		return func() {}
+	}
+	belongsToAgent := func(opener Actor) bool { return !opener.User && opener.AgentTabID == agentID }
+	for token, admission := range ep.tokens {
+		if belongsToAgent(admission.opener) {
+			delete(ep.tokens, token)
+		}
+	}
+	var revoked []*cdpClient
+	for c := range ep.clients {
+		if belongsToAgent(c.opener) {
+			delete(ep.clients, c)
+			c.cancel()
+			revoked = append(revoked, c)
+		}
+	}
+	return func() {
+		for _, c := range revoked {
+			c.disconnect(msgOtherAgent)
 		}
 	}
 }
@@ -383,7 +411,7 @@ func (ep *cdpEndpoint) admitLocked(token string, now time.Time) (cdpToken, bool)
 		delete(ep.tokens, match)
 		return cdpToken{}, false
 	}
-	return found, true
+	return found, ep.s.cdpRefusalLocked(found.opener) == nil
 }
 
 // takeClientsLocked returns the endpoint's clients and forgets them.
@@ -448,7 +476,8 @@ func (ep *cdpEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ws.SetReadLimit(cdpconn.MaxMessageBytes)
 	c := newCDPClient(ep, admitted.opener, ws, proc, contextID, release)
-	if !ep.join(c) {
+	if !ep.join(c, token) {
+		c.cancel()
 		c.events.Close()
 		release()
 		_ = ws.Close(websocket.StatusGoingAway, cdpReasonEndpointClosed)
@@ -478,11 +507,14 @@ func (ep *cdpEndpoint) openSession(parent context.Context) (*browserProcess, cdp
 // join lists a client among the endpoint's clients, unless the endpoint
 // closed or the session's browser context changed since the client opened
 // it.
-func (ep *cdpEndpoint) join(c *cdpClient) bool {
+func (ep *cdpEndpoint) join(c *cdpClient, token string) bool {
 	s := ep.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if ep.closed || s.closed || s.cdp != ep || s.proc != c.proc || s.contextID != c.contextID {
+		return false
+	}
+	if _, ok := ep.admitLocked(token, s.m.clock.Now()); !ok {
 		return false
 	}
 	ep.clients[c] = struct{}{}
@@ -523,12 +555,11 @@ type cdpClient struct {
 	// order of the pipe.
 	events *cdpconn.EventStream
 
-	// gate is held for reading by a forward and for writing by disconnect,
-	// so no message of the client reaches the browser after disconnect
-	// returns. It guards gated and reason.
-	gate   sync.RWMutex
-	gated  bool
-	reason string
+	// gate lets disconnect wait for a forwarding call to observe cancellation
+	// and protects the reason used when the client leaves.
+	gate           sync.RWMutex
+	disconnectOnce sync.Once
+	reason         string
 
 	// calls maps the pipe's id of a forwarded call to the client's id. A
 	// forward holds callsMu across its write, so the pump never reads a
@@ -621,26 +652,21 @@ func (c *cdpClient) run() {
 	c.release()
 }
 
-// disconnect ends the client. No message of the client reaches the browser
-// after it returns, and the WebSocket closes with reason in its close frame.
-// An empty reason is the client's own close. Only the first call counts.
+// disconnect stops the client from starting new pipe writes and closes the
+// WebSocket with reason. A pipe write already started keeps its separator.
+// An empty reason is the client's own close.
 func (c *cdpClient) disconnect(reason string) {
-	c.gate.Lock()
-	first := !c.gated
-	if first {
-		c.gated = true
+	c.disconnectOnce.Do(func() {
+		// Cancel queued writes before waiting for the forwarding call.
+		c.cancel()
+		c.gate.Lock()
 		c.reason = reason
-	}
-	c.gate.Unlock()
-	if !first {
-		return
-	}
-	c.cancel()
-	if reason != "" {
-		// The close handshake waits for the client's answer, so it runs on
-		// its own; the read loop ends when it completes.
-		go func() { _ = c.ws.Close(websocket.StatusGoingAway, reason) }()
-	}
+		c.gate.Unlock()
+		if reason != "" {
+			// The close handshake waits for the client's answer.
+			go func() { _ = c.ws.Close(websocket.StatusGoingAway, reason) }()
+		}
+	})
 }
 
 // readLoop handles the client's messages in order until the WebSocket ends.
@@ -963,8 +989,8 @@ func namesBrowserContext(params json.RawMessage) bool {
 func (c *cdpClient) forward(id int64, msg cdpIncoming) error {
 	c.gate.RLock()
 	defer c.gate.RUnlock()
-	if c.gated {
-		return errors.New(cdpReasonEndpointClosed)
+	if err := c.ctx.Err(); err != nil {
+		return err
 	}
 	var params any
 	if len(msg.Params) > 0 && string(msg.Params) != "null" {
@@ -972,7 +998,7 @@ func (c *cdpClient) forward(id int64, msg cdpIncoming) error {
 	}
 	c.callsMu.Lock()
 	defer c.callsMu.Unlock()
-	pipeID, err := c.proc.conn.StartTo(c.events, msg.SessionID, msg.Method, params)
+	pipeID, err := c.proc.conn.StartTo(c.ctx, c.events, msg.SessionID, msg.Method, params)
 	if err != nil {
 		return err
 	}

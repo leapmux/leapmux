@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 )
@@ -93,6 +94,31 @@ func TestActTakingControlEndsTheAgentsActionInFlight(t *testing.T) {
 	case err := <-done:
 		requireActionRefused(t, err, msgUserTookControl)
 	case <-time.After(30 * time.Second):
+		t.Fatal("the agent's action did not end")
+	}
+}
+
+func TestActTakingControlDuringEffectsRefusesTheAgentsAction(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	f := newSessionFixture(t, clock)
+	s := f.session("tab-effect-takeover", "agent-tab")
+	f.open(s)
+	effects := clock.Trap().NewTimer("browser", "effects")
+	defer effects.Close()
+	done, outcome := actInBackground(ctx, s, Actor{AgentTabID: "agent-tab"}, &leapmuxv1.ActOnBrowserRequest{
+		Action: &leapmuxv1.ActOnBrowserRequest_Viewport{Viewport: &leapmuxv1.BrowserViewport{Width: 900, Height: 600}},
+	})
+	wait := effects.MustWait(ctx)
+	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
+	wait.MustRelease(ctx)
+	select {
+	case <-done:
+		got := outcome()
+		requireActionRefused(t, got.err, msgUserTookControl)
+		assert.Nil(t, got.resp)
+	case <-ctx.Done():
 		t.Fatal("the agent's action did not end")
 	}
 }
@@ -236,15 +262,28 @@ func TestEvalJSON(t *testing.T) {
 	assert.Equal(t, "null", evalJSON(&runtime.RemoteObject{Type: "undefined"}))
 	assert.Equal(t, `{"a":1}`, evalJSON(&runtime.RemoteObject{Type: "object", Value: []byte(`{"a":1}`)}))
 	assert.Equal(t, `"NaN"`, evalJSON(&runtime.RemoteObject{Type: "number", UnserializableValue: "NaN"}))
-	big, _ := json.Marshal(strings.Repeat("é", 60<<10))
-	cut := evalJSON(&runtime.RemoteObject{Type: "string", Value: big})
-	assert.LessOrEqual(t, len(cut), maxEvalJSON, "a 100 KiB result is cut at 64 KiB")
-	assert.Greater(t, len(cut), maxEvalJSON-2)
-	assert.True(t, strings.HasPrefix(string(big), cut))
-	assert.True(t, utf8ValidString(cut), "the cut keeps whole characters")
+	for _, value := range []string{strings.Repeat("é", 60<<10), strings.Repeat("\"<&\n", 32<<10)} {
+		raw, err := json.Marshal(value)
+		require.NoError(t, err)
+		cut := evalJSON(&runtime.RemoteObject{Type: "string", Value: raw})
+		assert.LessOrEqual(t, len(cut), maxEvalJSON)
+		assert.Greater(t, len(cut), maxEvalJSON-8)
+		var decoded string
+		require.NoError(t, json.Unmarshal([]byte(cut), &decoded))
+		assert.True(t, strings.HasPrefix(value, decoded))
+	}
+	raw := `{"items":["` + strings.Repeat("x", maxEvalJSON) + `"]}`
+	cut := evalJSON(&runtime.RemoteObject{Type: "object", Value: []byte(raw)})
+	assert.LessOrEqual(t, len(cut), maxEvalJSON)
+	var summary struct {
+		Truncated bool   `json:"truncated"`
+		Preview   string `json:"preview"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(cut), &summary))
+	assert.True(t, summary.Truncated)
+	assert.NotEmpty(t, summary.Preview)
+	assert.True(t, strings.HasPrefix(raw, summary.Preview))
 }
-
-func utf8ValidString(s string) bool { return strings.ToValidUTF8(s, "�") == s }
 
 func TestActOnAClosedSessionFails(t *testing.T) {
 	t.Parallel()
@@ -1248,23 +1287,23 @@ func TestActNavigateReportsAFailedLoadAndSkipsTheWaitOfAFragment(t *testing.T) {
 func TestValidateViewportLimits(t *testing.T) {
 	t.Parallel()
 	for _, v := range []*leapmuxv1.BrowserViewport{
-		{Width: minViewportSize, Height: minViewportSize},
-		{Width: maxViewportSize, Height: maxViewportSize},
+		{Width: contracts.BrowserViewportMinSizePx, Height: contracts.BrowserViewportMinSizePx},
+		{Width: contracts.BrowserViewportMaxSizePx, Height: contracts.BrowserViewportMaxSizePx},
 		{Width: 800, Height: 600, DeviceScaleFactor: 1},
-		{Width: 800, Height: 600, DeviceScaleFactor: maxViewportScale},
+		{Width: 800, Height: 600, DeviceScaleFactor: contracts.BrowserViewportMaxDeviceScaleFactor},
 		{Width: 800, Height: 600, DeviceScaleFactor: 2.5},
 	} {
 		assert.NoError(t, validateViewport(v), "%v", v)
 	}
 	for _, v := range []*leapmuxv1.BrowserViewport{
-		{Width: minViewportSize - 1, Height: 600},
-		{Width: 800, Height: minViewportSize - 1},
-		{Width: maxViewportSize + 1, Height: 600},
-		{Width: 800, Height: maxViewportSize + 1},
+		{Width: contracts.BrowserViewportMinSizePx - 1, Height: 600},
+		{Width: 800, Height: contracts.BrowserViewportMinSizePx - 1},
+		{Width: contracts.BrowserViewportMaxSizePx + 1, Height: 600},
+		{Width: 800, Height: contracts.BrowserViewportMaxSizePx + 1},
 		{Width: -800, Height: 600},
 		{},
 		{Width: 800, Height: 600, DeviceScaleFactor: 0.5},
-		{Width: 800, Height: 600, DeviceScaleFactor: maxViewportScale + 0.5},
+		{Width: 800, Height: 600, DeviceScaleFactor: contracts.BrowserViewportMaxDeviceScaleFactor + 0.5},
 		{Width: 800, Height: 600, DeviceScaleFactor: -1},
 	} {
 		var argErr *ArgumentError

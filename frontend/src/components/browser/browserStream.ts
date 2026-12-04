@@ -23,13 +23,21 @@ export interface BrowserViewSize {
   devicePixelRatio: number
 }
 
+export interface BrowserFrameDelivery {
+  frame: BrowserFrame
+  /** Shared by every frame of one stream attempt. */
+  isCurrent: () => boolean
+  /** Acknowledge this frame on the attempt that delivered it. */
+  acknowledge: () => void
+}
+
 export interface BrowserStreamHandlers {
   /**
    * A screencast frame of the active page. The pane draws it, records its
-   * metadata in the store, and acknowledges it with `ack`. The store never
+   * metadata in the store, and acknowledges the delivery. The store never
    * sees the bytes.
    */
-  onFrame: (frame: BrowserFrame) => void
+  onFrame: (delivery: BrowserFrameDelivery) => void
   /**
    * The user picked an element with the picker. The Worker sends each new
    * pick on every stream of the tab, once; the pane shows it in a popover.
@@ -44,12 +52,6 @@ export interface BrowserStreamHandlers {
 }
 
 export interface BrowserStreamHandle {
-  /**
-   * Acknowledge the frame that the pane painted last. The Worker keeps at
-   * most two unacknowledged frames per viewer, so a pane that stops
-   * acknowledging stops the frames.
-   */
-  ack: (seq: bigint) => void
   /** Tell the Worker the pane's new size, which sizes the screencast. */
   resize: (view: BrowserViewSize) => void
   /** Stop the stream for good; nothing reconnects after this. */
@@ -77,13 +79,9 @@ export function openBrowserStream(
 ): BrowserStreamHandle {
   let stopped = false
   let currentView = view
-  // The newest acknowledgement, and the newest frame delivered, of THIS
-  // attempt. A new attempt numbers its frames from 1 again, so each one starts
-  // both over -- and an acknowledgement above `deliveredSeq` belongs to an
-  // earlier attempt (a frame that was still decoding when the stream came
-  // back), which must not raise `ackedSeq` past the new attempt's frames.
+  // Each attempt starts its frame sequence at 1. Only the current attempt
+  // may update this acknowledgement.
   let ackedSeq = 0n
-  let deliveredSeq = 0n
   let current: ChannelStream<typeof WatchBrowserRequestSchema, typeof BrowserEventSchema> | null = null
   // Resolvers that let `close` wake the loop at once instead of waiting for an
   // error that a cancelled stream never delivers, or for the backoff.
@@ -128,14 +126,21 @@ export function openBrowserStream(
         if (stopped)
           return
         ackedSeq = 0n
-        deliveredSeq = 0n
         const handle = channelManager.stream(channelId, WorkerBrowserService.method.watchBrowser, request())
         current = handle
         openedAt = Date.now()
         let answered = false
+        const isCurrent = () => current === handle
         await new Promise<void>((resolve) => {
-          wakeStream = resolve
+          const finish = () => {
+            if (isCurrent())
+              current = null
+            resolve()
+          }
+          wakeStream = finish
           handle.onMessage((evt) => {
+            if (!isCurrent())
+              return
             if (!answered) {
               answered = true
               lease.set('open')
@@ -148,11 +153,21 @@ export function openBrowserStream(
               case 'state':
                 store.applyState(tabId, evt.event.value)
                 break
-              case 'frame':
-                if (evt.event.value.seq > deliveredSeq)
-                  deliveredSeq = evt.event.value.seq
-                handlers.onFrame(evt.event.value)
+              case 'frame': {
+                const frame = evt.event.value
+                const seq = frame.seq
+                handlers.onFrame({
+                  frame,
+                  isCurrent,
+                  acknowledge: () => {
+                    if (!isCurrent() || seq <= ackedSeq)
+                      return
+                    ackedSeq = seq
+                    sendFollowUp()
+                  },
+                })
                 break
+              }
               case 'pick':
                 handlers.onPick?.(evt.event.value)
                 break
@@ -161,10 +176,10 @@ export function openBrowserStream(
                 break
             }
           })
-          handle.onEnd(() => resolve())
+          handle.onEnd(finish)
           handle.onError((err) => {
             reason = formatErrorMessage(err, reason)
-            resolve()
+            finish()
           })
         })
       }
@@ -191,12 +206,6 @@ export function openBrowserStream(
   void run().catch(err => log.warn('the browser stream loop failed', { tabId, err }))
 
   return {
-    ack: (seq) => {
-      if (seq <= ackedSeq || seq > deliveredSeq)
-        return
-      ackedSeq = seq
-      sendFollowUp()
-    },
     resize: (next) => {
       if (next.width === currentView.width && next.height === currentView.height && next.devicePixelRatio === currentView.devicePixelRatio)
         return

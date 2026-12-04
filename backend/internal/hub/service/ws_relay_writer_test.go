@@ -367,10 +367,7 @@ func TestRelayWriter_ACloseSentinelAtTheBudgetIsAdmitted(t *testing.T) {
 		"the close is charged on its own, and no channel was shed to make room for it")
 }
 
-// Once the control reserve is spent too, a close is refused -- and refused
-// alone. The connection stays: a socket that stays this full also stalls, and
-// relayMaxStall is what ends it.
-func TestRelayWriter_RefusesACloseWhenTheReserveAndTheBudgetAreFull(t *testing.T) {
+func TestRelayWriter_ClosesTheConnectionWhenBothBudgetsRefuseAClose(t *testing.T) {
 	t.Parallel()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -385,12 +382,29 @@ func TestRelayWriter_RefusesACloseWhenTheReserveAndTheBudgetAreFull(t *testing.T
 	}
 
 	assert.ErrorIs(t, w.enqueue(channelwire.CloseNotification("ch-3")), errRelayControlRefused)
-	assert.False(t, w.inner.IsClosed())
-	select {
-	case <-ctx.Done():
-		t.Fatal("a refused close must not tear the connection down")
-	default:
+	assert.True(t, w.inner.IsClosed())
+	assert.ErrorIs(t, ctx.Err(), context.Canceled, "a dropped close requires connection teardown")
+	assert.Zero(t, w.inner.QueuedBytes())
+	assert.ErrorIs(t, w.enqueue(relayTestFrame(1)), errRelayWriterClosed)
+}
+
+func TestRelayWriter_AdmitsACloseInTheSharedBudgetAfterSpendingTheReserve(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, ignoreShedChannel, "user-1", "conn-1")
+	parkTheDrain(t, w)
+	closes := int(sendq.DefaultControlReserve / sendq.DefaultFrameOverhead)
+	for i := range closes {
+		require.NoError(t, w.enqueue(channelwire.CloseNotification("ch-2")), "close %d fits the reserve", i)
 	}
+
+	require.NoError(t, w.enqueue(channelwire.CloseNotification("ch-3")))
+	assert.Equal(t, closes+1, w.inner.QueuedLen())
+	assert.Equal(t, sendq.DefaultControlReserve+sendq.DefaultFrameOverhead, w.inner.QueuedBytes())
+	assert.NoError(t, ctx.Err())
 }
 
 // TestRelayWriter_EnqueueAfterCloseReports pins that a caller handing

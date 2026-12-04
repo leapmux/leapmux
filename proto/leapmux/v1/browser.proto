@@ -48,8 +48,9 @@ service WorkerBrowserService {
   rpc WaitForBrowser(WaitForBrowserRequest) returns (WaitForBrowserResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_BROWSER_READ };
   }
-  // Lists the caller's user's browser tabs on this Worker; for an agent, only
-  // the tabs that it owns or is bound to.
+  // Lists the caller's browser tabs on this Worker, newest first by
+  // created_at, then by rowid. An agent sees only the tabs that it owns
+  // or is bound to. An explicit request target reads just that tab.
   rpc ListBrowserTabs(ListBrowserTabsRequest) returns (ListBrowserTabsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_BROWSER_READ };
   }
@@ -227,21 +228,32 @@ message BrowserState {
   // The seq of the newest activity log entry; it grows with each entry, so
   // an open Activity panel reads the log again when it changes.
   uint64 activity_seq = 15;
+  // Whether this Worker can show the tab's active page in a window of its
+  // own browser, on the display of the Worker's machine (the window action).
+  bool window_supported = 16;
+  // Whether that window is shown now; false while it is hidden (minimized).
+  bool window_shown = 17;
   // Whether the user allows raw CDP for this tab (SetBrowserRawCdp).
-  bool raw_cdp_allowed = 16;
+  bool raw_cdp_allowed = 18;
   // Grows with each change of the tab's downloads: a download's start, its
   // completion, and its end without completion, but not its progress. The
   // pane lists the downloads again when it changes; 0 means that the tab had
   // no download.
-  uint64 downloads_seq = 17;
+  uint64 downloads_seq = 19;
   // The network Worker of the tab's route, while status_message reports
   // that it is offline or unreachable; empty otherwise. The pane names it.
-  string unreachable_network_worker_id = 18;
-  // Whether this Worker can show the tab's active page in a window of its
-  // own browser, on the display of the Worker's machine (the window action).
-  bool window_supported = 19;
-  // Whether that window is shown now; false while it is hidden (minimized).
-  bool window_shown = 20;
+  string unreachable_network_worker_id = 20;
+  // The latest restart, including after the session becomes ready. A viewer
+  // can join after another client already reopened the session.
+  BrowserRestart restart = 21;
+  // The current picker activation ID, or empty when the picker is off.
+  string picker_activation_id = 22;
+  // The session uses a persistent profile, even before Chromium starts.
+  bool persistent_profile = 23;
+}
+
+message BrowserRestart {
+  string id = 1;
 }
 
 // ---- WatchBrowser ---------------------------------------------------------------
@@ -303,6 +315,8 @@ message BrowserInputEvent {
     BrowserCompositionInput composition = 4;
     // Text to insert at the caret: a paste, or a committed composition.
     string insert_text = 5;
+    // The picker activation ID whose pointer left the rendered page.
+    string picker_pointer_leave = 6;
   }
 }
 
@@ -638,6 +652,9 @@ message ActOnBrowserRequest {
   // under the agent policy ASK, then a site approval; 0 selects 60000, and
   // the maximum is 600000. A user's action never waits for one.
   int32 approval_timeout_ms = 22;
+  // An implicit navigation without a page or URL guard may ask for an
+  // explicit result when no default tab exists.
+  bool report_missing_default = 24;
 }
 
 enum BrowserHistoryStep {
@@ -771,6 +788,8 @@ message ActOnBrowserResponse {
   BrowserEffects effects = 2;
   // The JSON of an eval's result; empty for every other action.
   string eval_json = 3;
+  // True only when requested and no default tab exists. No action ran.
+  bool missing_default = 4;
 }
 
 // ---- WaitForBrowser -------------------------------------------------------------
@@ -813,7 +832,15 @@ message WaitForBrowserResponse {
 
 // ---- ListBrowserTabs ------------------------------------------------------------
 
-message ListBrowserTabsRequest {}
+message ListBrowserTabsRequest {
+  // Absent lists all visible tabs. Present reads one tab, with an empty
+  // value selecting the agent's default tab. The single-tab read waits
+  // for OPEN approval when the agent policy is ASK.
+  optional string tab_id = 1;
+  // How long the single-tab read waits for the user's approval: 0 selects
+  // 60000, and the maximum is 600000.
+  int32 approval_timeout_ms = 2;
+}
 
 message BrowserTabSummary {
   string tab_id = 1;
@@ -830,6 +857,8 @@ message BrowserTabSummary {
 }
 
 message ListBrowserTabsResponse {
+  // In newest-first order. Under ASK, discovery omits page data and the
+  // URL and title of tabs where the calling agent lacks OPEN approval.
   repeated BrowserTabSummary tabs = 1;
 }
 
@@ -838,6 +867,8 @@ message ListBrowserTabsResponse {
 message SetBrowserPickerRequest {
   string tab_id = 1;
   bool active = 2;
+  // A new client-generated ID for a start. A stop affects only this ID.
+  string activation_id = 3;
 }
 
 message SetBrowserPickerResponse {}
@@ -1027,7 +1058,7 @@ message BrowserActivityEntry {
 }
 
 message BrowserActivityQuery {
-  // 0 selects 50; the maximum is 1000.
+  // 0 selects 50. The maximum is the activity log capacity.
   int32 limit = 1;
 }
 
@@ -1095,6 +1126,8 @@ message BrowserFileChooser {
   bool multiple = 2;
   // The accept attribute, such as "image/*,.pdf".
   string accept = 3;
+  // The chooser frame's effective HTTP or HTTPS origin. Empty for an opaque or unknown origin.
+  string origin = 4;
 }
 
 message BrowserProvidedFile {

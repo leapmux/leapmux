@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
 )
 
 // pageEventMarkers numbers the markers of flushPageEvents, so each one is
@@ -690,4 +691,19 @@ func TestRingReadWithAFilterAndALimitResumesAtTheCut(t *testing.T) {
 	assert.False(t, truncated)
 	got, _ = r.read("a", false, 0, nil)
 	assert.Empty(t, got, "every entry is behind the cursor")
+}
+
+func TestPageRegistersAnAttachmentBeforeHandlingItsDetach(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-child-detach", "")
+	f.open(s)
+	p := pageOf(t, s, "p1")
+	const sessionID = "short-lived-child"
+	attached, err := json.Marshal(attachChildEvent(s, sessionID, "iframe", true))
+	require.NoError(t, err)
+	p.handle(cdpconn.Event{Method: "Target.attachedToTarget", Params: attached})
+	require.Len(t, ChildKindsForTest(s, p.id), 1)
+	p.handle(cdpconn.Event{Method: "Target.detachedFromTarget", Params: json.RawMessage(`{"sessionId":"short-lived-child"}`)})
+	assert.Empty(t, ChildKindsForTest(s, p.id))
 }

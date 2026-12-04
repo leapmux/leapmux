@@ -4,7 +4,7 @@ import type { BusyTabConfirmState } from './BusyTabCloseDialog'
 import type { TabBusyProbe, TabBusyReason } from './tabBusyProbe'
 import type { TabContext } from './tabContext'
 import type { useAgentOperations } from './useAgentOperations'
-import type { TabCreationCoordinator } from './useTabCreation'
+import type { PayloadOpenOrigin, PayloadTabCreation, TabCreationCoordinator } from './useTabCreation'
 import type { useTerminalOperations } from './useTerminalOperations'
 import type { NewBrowserTabChoice } from '~/components/browser/NewBrowserTabDialog'
 import type { WorktreeCloseSummary } from '~/components/shell/closeResultToast'
@@ -119,6 +119,7 @@ export interface NewBrowserTabDialogState {
   hostWorkerId: string
   /** The target's working directory, which applies on `hostWorkerId` only. */
   workingDir: string
+  origin: PayloadOpenOrigin
 }
 
 export function useTabOperations(opts: UseTabOperationsOpts) {
@@ -688,8 +689,9 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     label: string
     fileOpenSource?: FileOpenSource
     presentation?: MessageInitShape<typeof TabPresentationSchema>
+    origin?: PayloadOpenOrigin | undefined
   }) => {
-    const workspaceId = getActiveWorkspaceId() ?? ''
+    const workspaceId = open.origin?.workspaceId ?? getActiveWorkspaceId() ?? ''
     const key = JSON.stringify([
       workspaceId,
       open.workerId,
@@ -699,8 +701,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     if (pendingPayloadOpens.has(key))
       return
     pendingPayloadOpens.add(key)
-    void opts.creation.registerPayload({
-      workspaceId,
+    const request: Omit<PayloadTabCreation, 'workspaceId'> = {
       workerId: open.workerId,
       retryKey: 'payload-open',
       request: { payload: open.payload },
@@ -711,7 +712,11 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         ? {}
         : { presentation: open.presentation }),
       onError: error => showWarnToast(open.label, error),
-    }).finally(() => pendingPayloadOpens.delete(key))
+    }
+    const result = open.origin
+      ? open.origin.registerPayload(request)
+      : opts.creation.registerPayload({ ...request, workspaceId })
+    void result.finally(() => pendingPayloadOpens.delete(key))
   }
 
   const handleFileOpen = (
@@ -850,7 +855,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
    * the Worker requires. Repeated clicks while the open is pending share one
    * attempt, as they do for a file.
    */
-  const handleBrowserOpen = (open: BrowserOpen) => {
+  const handleBrowserOpen = (open: BrowserOpen, origin?: PayloadOpenOrigin) => {
     if (!open.hostWorkerId) {
       showWarnToast('Cannot open a browser tab: no Worker was chosen to run it.')
       return
@@ -871,6 +876,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         profile,
       }),
       label: 'Cannot open a browser tab',
+      origin,
     })
   }
 
@@ -885,7 +891,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       workingDir: choice.hostWorkerId === state.hostWorkerId
         ? state.workingDir
         : '',
-    })
+    }, state.origin)
   }
 
   /**
@@ -900,28 +906,42 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
    * `target` says WHERE the browser runs by default, as it does for a new agent
    * or terminal: the branch and repository menus pass their checkout, and the
    * tab bar and the empty tile omit it. Without one the tab follows the current
-   * tab context, then the most recently used tab of the active workspace -- the
-   * empty tile has no tab of its own.
+   * tab context, then the most recently used tab of the active workspace. In
+   * an empty workspace it uses the first online Worker.
    */
   const requestBrowserOpen = (target?: NewTabTarget) => {
     const ctx = browserOpenContext(target)
-    if (!ctx.workerId) {
-      showWarnToast('Cannot open a browser tab: this workspace has no Worker yet. Open an agent or a terminal first.')
+    const onlineWorkerIds = opts.onlineWorkerIds()
+    const hostWorkerId = ctx.workerId || onlineWorkerIds[0]
+    if (!hostWorkerId) {
+      showWarnToast('Cannot open a browser tab: no Worker is online.')
       return
     }
-    const dialog: NewBrowserTabDialogState = { hostWorkerId: ctx.workerId, workingDir: ctx.workingDir }
-    if (opts.onlineWorkerIds().length > 1) {
+    let origin: PayloadOpenOrigin | undefined
+    try {
+      origin = opts.creation.capturePayloadOpenOrigin(getActiveWorkspaceId() ?? '')
+    }
+    catch (error) {
+      showWarnToast('Cannot open a browser tab', error)
+      return
+    }
+    if (!origin)
+      return
+    const dialog: NewBrowserTabDialogState = { hostWorkerId, workingDir: ctx.workingDir, origin }
+    if (onlineWorkerIds.length > 1) {
       newBrowserTabDialog.open(dialog)
       return
     }
-    void opts.listBrowserProfiles(ctx.workerId).then(
+    void opts.listBrowserProfiles(hostWorkerId).then(
       names => names.length > 0,
       () => false,
     ).then((hasProfiles) => {
+      if (!origin.isCurrent())
+        return
       if (hasProfiles)
         newBrowserTabDialog.open(dialog)
       else
-        handleBrowserOpen(dialog)
+        handleBrowserOpen(dialog, origin)
     })
   }
 

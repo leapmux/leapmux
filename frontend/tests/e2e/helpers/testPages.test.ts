@@ -39,7 +39,7 @@ function fixturesThatSpecsLoad(): { pages: Set<string>, pickPages: Set<string> }
   for (const file of collectE2EFiles().filter(path => !path.endsWith('.test.ts'))) {
     const source = readFileSync(file, 'utf8')
     for (const [, name] of source.matchAll(/\btestPages\.(?:url|otherOriginUrl)\(\s*'([^'?#]+)/g))
-      pages.add(name!)
+      pages.add(name!.replace(/^\//, ''))
     for (const [, name] of source.matchAll(/\bTEST_PAGES_DIR,\s*'([^']+)'/g))
       pages.add(name!)
     for (const [, name] of source.matchAll(/\bpickPageUrl\(\s*\w+,\s*'([^']+)'/g))
@@ -110,7 +110,12 @@ describe('startTestPageServer', () => {
   it('holds every page that the browser specs load', () => {
     const { pages, pickPages } = fixturesThatSpecsLoad()
     // The scan reads the specs at all: these pages are among the ones that they load.
-    expect([...pages]).toEqual(expect.arrayContaining(['form.html', 'opaque-frame.html', 'report.txt']))
+    expect([...pages]).toEqual(expect.arrayContaining([
+      'form.html',
+      'opaque-frame.html',
+      'picker-hover-inner.html',
+      'report.txt',
+    ]))
     expect([...pickPages]).toEqual(expect.arrayContaining(['plain.html']))
 
     expect(readdirSync(TEST_PAGES_DIR)).toEqual(expect.arrayContaining([...pages]))

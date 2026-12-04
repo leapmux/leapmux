@@ -26,9 +26,10 @@ type sourcemapConsumer = sourcemap.Consumer
 // navigation drops it: a new document may serve a new transform under the
 // same URL.
 type sourceMaps struct {
-	mu     sync.Mutex
-	byURL  map[string]*sourcemap.Consumer
-	misses map[string]bool
+	mu         sync.Mutex
+	generation uint64
+	byURL      map[string]*sourcemap.Consumer
+	misses     map[string]bool
 }
 
 func newSourceMaps() *sourceMaps {
@@ -38,6 +39,7 @@ func newSourceMaps() *sourceMaps {
 func (m *sourceMaps) reset() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.generation++
 	m.byURL = map[string]*sourcemap.Consumer{}
 	m.misses = map[string]bool{}
 }
@@ -55,10 +57,14 @@ func (m *sourceMaps) mapperFor(ctx context.Context, scriptURL string, load func(
 		m.mu.Unlock()
 		return nil, false
 	}
+	generation := m.generation
 	m.mu.Unlock()
 	consumer, err := load(ctx)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.generation != generation {
+		return nil, false
+	}
 	if err != nil {
 		m.misses[scriptURL] = true
 		return nil, false

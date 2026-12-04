@@ -13,7 +13,7 @@ import type { CLIConfigDir } from './helpers/cli'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { browserCLI, browserElementText, browserFrameSeq, browserPane, browserTabs, clickPageElement, openBrowserTabViaUI, pageElementBoxOnScreen, screenBoxCenter, waitForBrowserFrame } from './helpers/browserTabs'
+import { browserCLI, browserElementText, browserFrameSeq, browserPane, browserTabs, clickPageElement, openBrowserTabViaUI, pageElementBoxOnScreen, pageFrameOnScreen, screenBoxCenter, waitForBrowserFrame } from './helpers/browserTabs'
 import { mintCLITokenForAdmin } from './helpers/cli'
 import { cssAttributeValue } from './helpers/cssAttribute'
 import { createTestDirectory } from './helpers/runDirectory'
@@ -76,7 +76,9 @@ test.describe('a Browser tab that the user drives', () => {
     void authenticatedWorkspace
     const cli = await mintCLITokenForAdmin(leapmuxServer)
     const tabId = await openPage(page, testPages.url('form.html'))
-    await expect(browserPane(page, tabId).getByTestId('browser-control-banner')).toHaveAttribute('data-controller', 'user')
+    const controlBanner = browserPane(page, tabId).getByTestId('browser-control-banner')
+    await expect(controlBanner).toHaveAttribute('data-controller', 'user')
+    await expect(controlBanner).toHaveCSS('border-width', '1px')
 
     await clickPageElement(page, cli, tabId, 'css=#email')
     await page.keyboard.type('ada@example.com')
@@ -88,6 +90,57 @@ test.describe('a Browser tab that the user drives', () => {
     expect(email, `the snapshot gives the Email field a ref:\n${snapshot.snapshot}`).toBeDefined()
     const read = await browserCLI(cli, ['get', 'value', email!, '--tab', tabId]) as BrowserRead
     expect(read.value).toBe('ada@example.com')
+  })
+
+  test('delivers the full queued scroll and accepts the next keystroke', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
+    void authenticatedWorkspace
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const tabId = await openPage(page, testPages.url('color-latency.html'))
+    await clickPageElement(page, cli, tabId, 'css=#field')
+    const center = screenBoxCenter(await pageFrameOnScreen(page, cli, tabId))
+    await pageEval(cli, tabId, `
+      window.wheelDeltas = [];
+      window.addEventListener('wheel', event => {
+        event.preventDefault();
+        window.wheelDeltas.push(event.deltaY);
+      }, { passive: false });
+      true
+    `)
+
+    const wheelCount = 525
+    const viewport = browserPane(page, tabId).getByTestId('browser-viewport')
+    await viewport.evaluate(async (element, { point, count }) => {
+      const wheel = () => element.dispatchEvent(new WheelEvent('wheel', {
+        clientX: point.x,
+        clientY: point.y,
+        deltaY: 16,
+        bubbles: true,
+        cancelable: true,
+      }))
+      wheel()
+      // The first wheel schedules a send on this frame. Queue the rest after
+      // that send starts and before the viewer can receive its response.
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => {
+          for (let index = 1; index < count; index++)
+            wheel()
+          resolve()
+        })
+      })
+    }, { point: center, count: wheelCount })
+    await page.keyboard.press('x')
+
+    await expect.poll(() => pageEval(cli, tabId, `
+      (() => {
+        const deltas = window.wheelDeltas;
+        const total = deltas.reduce((sum, delta) => sum + delta, 0);
+        return {
+          batches: deltas.length,
+          steps: Math.round(total / deltas[0]),
+          text: document.querySelector('#field').value,
+        };
+      })()
+    `)).toEqual({ batches: 2, steps: wheelCount, text: 'x' })
   })
 
   test('draws the menu of a <select> at the control, and sets the chosen value', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
@@ -163,11 +216,15 @@ test.describe('a Browser tab that the user drives', () => {
     await pane.getByTestId('browser-reload').click()
     await expect.poll(() => pageEval(cli, tabId, 'typeof window.reloadMarker'), { message: 'Reload loads the page again' }).toBe('undefined')
 
-    const shownSeq = browserFrameSeq(await pane.getByTestId('browser-viewport').getAttribute('data-frame-seq'))
+    const viewport = pane.getByTestId('browser-viewport')
+    const shownSeq = browserFrameSeq(await viewport.getAttribute('data-frame-seq'))
     await pane.getByTestId('browser-viewport-menu-trigger').click()
     await pane.getByTestId('browser-viewport-390x844').click()
     await expect.poll(() => pageEval(cli, tabId, '[window.innerWidth, window.innerHeight]'), { message: 'the page takes the phone viewport' }).toEqual([390, 844])
     await waitForBrowserFrame(page, tabId, shownSeq)
+    await expect.poll(async () => Number(await viewport.getAttribute('data-frame-aspect')), {
+      message: 'the live canvas paints a frame with the phone viewport’s aspect',
+    }).toBeCloseTo(390 / 844, 2)
     const shot = await browserCLI(cli, [
       'screenshot',
       '--out',

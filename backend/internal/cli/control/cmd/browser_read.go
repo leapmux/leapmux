@@ -521,67 +521,66 @@ func newBrowserConsoleLeaf() *cobra.Command {
 }
 
 func newBrowserNetworkCommand() *cobra.Command {
-	return cli.Group("network", "List the requests of the page, and show one with its headers and bodies",
-		browserLeaf(cli.Leaf{
-			Use:   "list",
-			Short: "List the requests of the page that you have not read yet",
-			Examples: []cli.Example{
-				{Command: "leapmux browser network list"},
-				{Comment: "List the failed requests to an API.", Command: "leapmux browser network list --url /api/ --failed --all"},
-			},
-			Flags: func(fs *pflag.FlagSet) {
-				fs.String("url", "", "keep only the requests whose URL holds this text")
-				fs.Bool("failed", false, "keep only the requests that failed")
-				fs.Bool("all", false, "list the requests already read too")
-				fs.Int32("limit", 0, "maximum number of requests; 0 selects 100, and the Worker allows at most 1000")
-				addBrowserReadFlags(fs)
-			},
-			Run: func(inv *cli.Invocation) (any, error) {
-				limit, err := nonNegativeIntFlag(inv, "limit")
-				if err != nil {
-					return nil, err
-				}
-				resp, err := runBrowserInspect(inv, &leapmuxv1.InspectBrowserRequest{Query: &leapmuxv1.InspectBrowserRequest_NetworkList{
-					NetworkList: &leapmuxv1.BrowserNetworkListQuery{
-						UrlContains: stringFlag(inv, "url"),
-						FailedOnly:  boolFlag(inv, "failed"),
-						IncludeRead: boolFlag(inv, "all"),
-						Limit:       limit,
-					},
-				}})
-				if err != nil {
-					return nil, err
-				}
-				return browserNetworkListResultOf(resp), nil
-			},
-		}),
-		browserLeaf(cli.Leaf{
-			Use:   "show <request-id>",
-			Short: "Show one request with its headers, and save its bodies to files",
-			Long: `Show one request with its headers, and with --bodies save its bodies to files.
+	cmd := browserLeaf(cli.Leaf{
+		Use:   "network",
+		Short: "List the requests of the page that you have not read yet",
+		Examples: []cli.Example{
+			{Command: "leapmux browser network"},
+			{Comment: "List the failed requests to an API.", Command: "leapmux browser network --url /api/ --failed --all"},
+		},
+		Flags: func(fs *pflag.FlagSet) {
+			fs.String("url", "", "keep only the requests whose URL holds this text")
+			fs.Bool("failed", false, "keep only the requests that failed")
+			fs.Bool("all", false, "list the requests already read too")
+			fs.Int32("limit", 0, "maximum number of requests; 0 selects 100, and the Worker allows at most 1000")
+			addBrowserReadFlags(fs)
+		},
+		Run: func(inv *cli.Invocation) (any, error) {
+			limit, err := nonNegativeIntFlag(inv, "limit")
+			if err != nil {
+				return nil, err
+			}
+			resp, err := runBrowserInspect(inv, &leapmuxv1.InspectBrowserRequest{Query: &leapmuxv1.InspectBrowserRequest_NetworkList{
+				NetworkList: &leapmuxv1.BrowserNetworkListQuery{
+					UrlContains: stringFlag(inv, "url"),
+					FailedOnly:  boolFlag(inv, "failed"),
+					IncludeRead: boolFlag(inv, "all"),
+					Limit:       limit,
+				},
+			}})
+			if err != nil {
+				return nil, err
+			}
+			return browserNetworkListResultOf(resp), nil
+		},
+	})
+	cmd.AddCommand(browserLeaf(cli.Leaf{
+		Use:   "show <request-id>",
+		Short: "Show one request with its headers, and save its bodies to files",
+		Long: `Show one request with its headers, and with --bodies save its bodies to files.
 
 The values of Cookie, Set-Cookie, Authorization, and Proxy-Authorization read
 "[redacted]". Without --out-dir, the bodies go to .leapmux/tmp/browser/ as
 screenshot states.`,
-			QuietUnsupported: true,
-			Args: map[string]string{
-				"request-id": `The id of a request, from "leapmux browser network list".`,
-			},
-			Examples: []cli.Example{
-				{Command: "leapmux browser network show 1234.56 --bodies"},
-			},
-			Flags: func(fs *pflag.FlagSet) {
-				fs.Bool("bodies", false, "save the request body and the response body to files")
-				fs.Int32("max-body-bytes", 0, "maximum size of each body in bytes; 0 selects 65536, and the Worker allows at most 4194304")
-				fs.String("out-dir", "", "directory of the body files (default: .leapmux/tmp/browser/)")
-				for _, name := range []string{"bodies", "max-body-bytes", "out-dir"} {
-					cli.SetFlagGroup(fs, name, "Bodies")
-				}
-				addBrowserReadFlags(fs)
-			},
-			Run: runBrowserNetworkShow,
-		}),
-	)
+		QuietUnsupported: true,
+		Args: map[string]string{
+			"request-id": `The id of a request, from "leapmux browser network".`,
+		},
+		Examples: []cli.Example{
+			{Command: "leapmux browser network show 1234.56 --bodies"},
+		},
+		Flags: func(fs *pflag.FlagSet) {
+			fs.Bool("bodies", false, "save the request body and the response body to files")
+			fs.Int32("max-body-bytes", 0, "maximum size of each body in bytes; 0 selects 65536, and the Worker allows at most 4194304")
+			fs.String("out-dir", "", "directory of the body files (default: .leapmux/tmp/browser/)")
+			for _, name := range []string{"bodies", "max-body-bytes", "out-dir"} {
+				cli.SetFlagGroup(fs, name, "Bodies")
+			}
+			addBrowserReadFlags(fs)
+		},
+		Run: runBrowserNetworkShow,
+	}))
+	return cmd
 }
 
 func runBrowserNetworkShow(inv *cli.Invocation) (any, error) {

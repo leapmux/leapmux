@@ -259,9 +259,6 @@ type readOutcome struct {
 	Error    string `json:"error"`
 }
 
-// msgPasswordWithheld refuses an agent the value of a password field.
-const msgPasswordWithheld = "the value of a password field is withheld from agents"
-
 // Read reads one field of an element, or the page's selected text. An agent
 // never reads the value of a password field, by the VALUE field or by its
 // value attribute.
