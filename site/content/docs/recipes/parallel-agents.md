@@ -96,11 +96,11 @@ Block until the first agent finishes or asks for permission — no sleep loop ne
 leapmux agent wait "$A1" "$A2" "$A3" --any --timeout 20m
 ```
 
-If the wait reports `waiting_for_user`, inspect the blocked agent's requests. For a permission request you intend to approve, set `REQUEST` to the handle shown by `agent requests` and pass it with the agent ID.
+If the wait reports `waiting_for_user`, set `BLOCKED_AGENT` to the agent ID on that row and inspect its requests. For a permission request you intend to approve, set `REQUEST` to the handle shown by `agent requests`.
 
 ```sh
-leapmux agent requests "$A1"
-leapmux agent approve "$A1" "$REQUEST"
+leapmux agent requests "$BLOCKED_AGENT"
+leapmux agent approve "$BLOCKED_AGENT" "$REQUEST"
 ```
 
 ## Inspect diffs and merge the results

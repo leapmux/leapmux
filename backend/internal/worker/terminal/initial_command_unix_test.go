@@ -143,8 +143,7 @@ func TestInitialCommandRunsInTheOriginalShellAndKeepsItsState(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	out := filepath.Join(dir, "shell-state")
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
+	ctx := realShellStartContext(t)
 	term, err := Start(ctx, Options{
 		ID: "initial-state", Shell: "/bin/sh", WorkingDir: dir, InitialCommandDir: dir,
 		InitialCommand: "leapmux_example_state='chosen value with spaces'\nexport leapmux_example_state",
@@ -377,8 +376,7 @@ done
 `), 0o600))
 
 	manager := NewManager()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
+	ctx := realShellStartContext(t)
 	var releases atomic.Int32
 	opts := Options{
 		ID: "concurrent-command", Shell: "/bin/sh", WorkingDir: dir, InitialCommandDir: dir,

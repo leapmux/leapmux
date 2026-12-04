@@ -158,7 +158,8 @@ func (f *screenFeed) subscribeOnce(ctx context.Context, onSubscribed func()) (bo
 		delivered.Store(true)
 		offer(screenFeedItem{event: te})
 	}
-	onAck := func(ack *leapmuxv1.WatchUpdateAck) {
+	onAck := func(update streamevents.UpdateAcknowledgement) {
+		ack := update.Response
 		delivered.Store(true)
 		for _, rejection := range ack.GetRejectedTerminals() {
 			if rejection.GetReason() == leapmuxv1.WatchRejectionReason_WATCH_REJECTION_REASON_LOOKUP_FAILED {

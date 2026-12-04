@@ -3,14 +3,12 @@
 package terminal
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
@@ -56,8 +54,7 @@ def leapmux_command_value [] { 'command value π' }
 'run' | %save --raw --append $env.LEAPMUX_TEST_RUNS
 'printed startup output'
 `
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
+	ctx := realShellStartContext(t)
 	term, err := Start(ctx, opts, quartz.NewReal(), func(Output) {})
 	require.NoError(t, err)
 	t.Cleanup(func() {

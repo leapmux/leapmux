@@ -151,6 +151,7 @@ Most setting changes apply live; when a change requires a different CLI launch f
   - **Discover presets before opening a tab.** Run `leapmux agent providers --worker "$WORKER" --json` to read each provider's registered `permission_presets`. The session's live catalog determines which presets it can apply. Inspect that catalog with `leapmux agent get <agent> --options`.
   - **Choose a preset from the CLI.** Pass `--permissions smart` or `--permissions bypass` to `leapmux agent open`, `leapmux agent fork`, or `leapmux agent set` when the preset is required. On `leapmux agent open`, `--prefer-permissions smart` uses the ordinary launch settings if the provider cannot apply the complete Smart preset.
   - **Check a preset change.** For `agent set`, `permission_preset_status` reports whether the provider confirmed the preset as a whole. A stopped agent keeps the selection pending. Its next start validates the preset before accepting input.
+  - **Antigravity Auto.** Startup checks the account and terminal sandbox before opening the working conversation. Native permission changes apply to new inputs. To stop work already running under Auto, interrupt the turn.
 - **Reasoning effort:** Defaults to **Auto**, omitting explicit effort flags so the provider's CLI picks its default tier.
 - **Plan mode:** Press `Shift+Tab` inside the composer to toggle plan mode on supported providers.
 

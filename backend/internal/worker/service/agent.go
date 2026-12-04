@@ -234,6 +234,18 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			}
 		}
 
+		if r.GetLineageOnly() {
+			lineage := make([]*leapmuxv1.AgentInfo, 0, len(agents))
+			for _, row := range agents {
+				lineage = append(lineage, &leapmuxv1.AgentInfo{
+					Id: row.ID, WorkerId: svc.WorkerID,
+					ParentAgentId: row.ParentAgentID.String, SpawnedByAgentId: row.SpawnedByAgentID,
+				})
+			}
+			sendProtoResponse(sender, &leapmuxv1.ListAgentsResponse{Agents: lineage, Verdicts: tabHydrationVerdicts(tabIDs, found)})
+			return
+		}
+
 		// Run git FIRST. It is the one slow step of this call: a large working
 		// tree takes seconds. The reply leaves the Worker after the last step, and
 		// the client takes it as the state of the agent. A status that the call read
@@ -854,7 +866,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 				sendInvalidArgument(sender, err.Error())
 				return
 			}
-			live := svc.Agents.HasAgent(agentID)
+			live := svc.Agents.HasAgent(agentID) && !svc.AgentStartup.startupWindowOpen(agentID)
 			if preset != nil && !live {
 				status, _, _, _ := svc.AgentStartup.status(agentID)
 				if status == leapmuxv1.AgentStatus_AGENT_STATUS_STARTING {
@@ -2087,7 +2099,8 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 	svc.broadcastAgentStarting(&dbAgent, phase2Msg, gitStatus, nil)
 	agent.TraceStartupPhase(agentID, "before_start_agent")
 	startedOpts := agentOpts
-	confirmedSettings, appliedPreference, startErr := svc.startAgentWithPermissionPreference(ctx, initialOpts, agentOpts, sink)
+	confirmedSettings, appliedPreference, startedSession, startErr := svc.startAgentWithPermissionPreference(ctx, initialOpts, agentOpts, sink)
+	startedOpts.Session = startedSession
 	agent.TraceStartupPhase(agentID, "after_start_agent")
 
 	// Re-read to detect whether CloseTab landed during startup
@@ -2130,11 +2143,6 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 	// A queue dispatch can race with the early ACTIVE broadcast from the output
 	// sink. The subprocess is ready for input at this
 	// point; settings persistence is a best-effort DB write.
-	svc.AgentStartup.succeed(agentID, h)
-	if dbAgent.StartupError != "" {
-		svc.persistAgentStartupError(agentID, "")
-	}
-
 	unlockFinalSettingsHandoff := svc.Agents.LockAgent(agentID)
 	// Released explicitly before any relaunch below (the relaunch re-acquires
 	// this same non-reentrant lock); the guard keeps the deferred release a
@@ -2147,6 +2155,10 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 		}
 	}
 	defer releaseHandoff()
+	svc.AgentStartup.succeed(agentID, h)
+	if dbAgent.StartupError != "" {
+		svc.persistAgentStartupError(agentID, "")
+	}
 
 	// A settings update can also land while startAgent is blocked in the
 	// provider handshake, before Manager.HasAgent can accept live updates.

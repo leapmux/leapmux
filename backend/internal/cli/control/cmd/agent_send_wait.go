@@ -858,15 +858,19 @@ func findQueuedInput(queue *leapmuxv1.AgentInputQueueSnapshot, inputID string) *
 func queuedInputDeliveryFailure(item *leapmuxv1.QueuedAgentInput) error {
 	switch item.GetState() {
 	case leapmuxv1.AgentInputState_AGENT_INPUT_STATE_FAILED:
-		return cli.Newf(cli.CodeInternal, "the agent did not receive the message: %s", item.GetError()).
-			WithHint("the message stays in the agent's input queue: retry or remove it in LeapMux")
+		return &recordedQueuedInputFailure{cli.Newf(cli.CodeInternal, "the agent did not receive the message: %s", item.GetError()).
+			WithHint("the message stays in the agent's input queue: retry or remove it in LeapMux")}
 	case leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DELIVERY_UNCERTAIN:
-		return &unknownInputDeliveryError{cli.Newf(cli.CodeConflict, "the Worker could not confirm delivery: %s", item.GetError()).
-			WithHint("inspect the input queue before retrying because the agent may have already received the message")}
+		return &recordedQueuedInputFailure{&unknownInputDeliveryError{cli.Newf(cli.CodeConflict, "the Worker could not confirm delivery: %s", item.GetError()).
+			WithHint("inspect the input queue before retrying because the agent may have already received the message")}}
 	default:
 		return nil
 	}
 }
+
+type recordedQueuedInputFailure struct{ error }
+
+func (e *recordedQueuedInputFailure) Unwrap() error { return e.error }
 
 type unknownInputDeliveryError struct{ error }
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"testing"
 
@@ -42,9 +43,11 @@ type requestWatchProbe struct {
 
 type requestWatchTestWorker struct {
 	*eventsWorker
-	reads  chan requestWatchRead
-	sends  chan requestWatchEnqueue
-	probes chan requestWatchProbe
+	reads      chan requestWatchRead
+	sends      chan requestWatchEnqueue
+	probes     chan requestWatchProbe
+	steers     chan string
+	enqueueAck *leapmuxv1.EnqueueAgentInputResponse
 }
 
 func newRequestWatchTestWorker(rows ...*leapmuxv1.AgentInfo) *requestWatchTestWorker {
@@ -53,6 +56,7 @@ func newRequestWatchTestWorker(rows ...*leapmuxv1.AgentInfo) *requestWatchTestWo
 		reads:        make(chan requestWatchRead, 8),
 		sends:        make(chan requestWatchEnqueue, 8),
 		probes:       make(chan requestWatchProbe, 8),
+		steers:       make(chan string, 8),
 	}
 }
 
@@ -77,6 +81,14 @@ func (w *requestWatchTestWorker) readRequests(ctx context.Context, payload []byt
 
 func (w *requestWatchTestWorker) DispatchWith(ctx context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
 	switch req.GetMethod() {
+	case leapmuxv1connect.WorkerAgentInputServiceSteerQueuedAgentInputProcedure:
+		input := new(leapmuxv1.SteerQueuedAgentInputRequest)
+		if err := proto.Unmarshal(req.GetPayload(), input); err != nil {
+			_ = rw.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		w.steers <- input.GetInputId()
+		writeProtoResponse(rw, &leapmuxv1.SteerQueuedAgentInputResponse{})
 	case leapmuxv1connect.WorkerAgentServiceListControlRequestsProcedure:
 		response, err := w.readRequests(ctx, req.GetPayload())
 		if err == nil {
@@ -100,7 +112,11 @@ func (w *requestWatchTestWorker) DispatchWith(ctx context.Context, caller channe
 				_ = rw.SendError(int32(code), "the enqueue result did not reach the caller")
 				return
 			}
-			writeProtoResponse(rw, &leapmuxv1.EnqueueAgentInputResponse{AcceptedSeq: 1})
+			ack := w.enqueueAck
+			if ack == nil {
+				ack = &leapmuxv1.EnqueueAgentInputResponse{AcceptedSeq: 1}
+			}
+			writeProtoResponse(rw, ack)
 		case <-ctx.Done():
 		}
 	case leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure:
@@ -183,8 +199,16 @@ func TestWatchRequestsOverIPC_FollowsChildrenAndRecoversPendingAlerts(t *testing
 	require.Equal(t, kindStreamReady, ready.Kind)
 	require.Equal(t, coordinatorID, ready.TabID, "the socket identity overrides the environment")
 
+	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", t.TempDir())
 	duplicate := runControlLive(t, "agent", "watch-requests", "--notify", "self", "--json")
-	require.Equal(t, cli.ExitOK, receive(t, ctx, duplicate.code))
+	select {
+	case <-userEvents.sessions:
+		t.Fatal("a different CLI config must not open a second watcher on the same socket")
+	case code := <-duplicate.code:
+		require.Equal(t, cli.ExitOK, code)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
 
 	hub.send(materializedTab(agentTabRecord(remoteChild.GetId(), "ws-1", "worker-B")))
 	hub.send(batchEndEvent())
@@ -306,6 +330,157 @@ func TestRequestAlert_RetriesAnUnconfirmedEnqueueWithTheSameInput(t *testing.T) 
 	assert.True(t, proto.Equal(first.request, second.request), "a retry sends the same ID and payload")
 	second.reply <- codes.OK
 	require.NoError(t, receive(t, ctx, results))
+}
+
+func TestRequestAlertRejectsMissingAndFailedQueueObservations(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state leapmuxv1.AgentInputState
+		want  string
+	}{
+		{"successful replay after removal", 0, "removed"},
+		{"recorded failure", leapmuxv1.AgentInputState_AGENT_INPUT_STATE_FAILED, "did not receive"},
+		{"uncertain delivery", leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DELIVERY_UNCERTAIN, "could not confirm delivery"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := testutil.DeadlineContext(t)
+			local := newRequestWatchTestWorker()
+			if tc.state == 0 {
+				local.enqueueAck = &leapmuxv1.EnqueueAgentInputResponse{Snapshot: &leapmuxv1.AgentInputQueueSnapshot{
+					Items: []*leapmuxv1.QueuedAgentInput{{Id: "another-input", State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED}},
+				}}
+			}
+			startSpawnIPC(t, &recordingHub{}, local)
+			peer := requestWatchTestPeer(t)
+			results := make(chan error, 1)
+			go func() {
+				coordinator := resolve.SelfInfo{TabID: "agent-1", WorkerID: "worker-A"}
+				results <- enqueueRequestAlert(ctx, peer, coordinator, "child", "handle")
+			}()
+			attempt := receive(t, ctx, local.sends)
+			if tc.state == 0 {
+				attempt.reply <- codes.OK
+			} else {
+				attempt.reply <- codes.Unavailable
+				probe := receive(t, ctx, local.probes)
+				assert.Equal(t, attempt.request.GetInputId(), probe.inputID)
+				probe.reply <- &leapmuxv1.ListAgentInputQueueResponse{Snapshot: &leapmuxv1.AgentInputQueueSnapshot{
+					Items: []*leapmuxv1.QueuedAgentInput{{Id: probe.inputID, State: tc.state, Error: "native call failed"}},
+				}}
+			}
+			require.ErrorContains(t, receive(t, ctx, results), tc.want)
+		})
+	}
+}
+
+func TestRequestWatcherTextIncludesTheExactHandle(t *testing.T) {
+	var out bytes.Buffer
+	watch := newRequestWatcher(nil, resolve.SelfInfo{}, &cli.Printer{Out: &out, Format: cli.FormatText}, quartz.NewReal(), false)
+	const handle = "request-handle-from-the-worker"
+	require.NoError(t, watch.reportRequests("child", []*leapmuxv1.AgentControlRequest{readyWatchRequest(handle)}))
+	assert.Contains(t, out.String(), handle)
+}
+
+func TestRequestAlertSteersQueuedInputAfterLostEnqueueReply(t *testing.T) {
+	ctx := testutil.DeadlineContext(t)
+	local := newRequestWatchTestWorker()
+	startSpawnIPC(t, &recordingHub{}, local)
+	peer := requestWatchTestPeer(t)
+	results := make(chan error, 1)
+	go func() {
+		coordinator := resolve.SelfInfo{TabID: "agent-1", WorkerID: "worker-A"}
+		results <- enqueueRequestAlert(ctx, peer, coordinator, "child", "handle")
+	}()
+	attempt := receive(t, ctx, local.sends)
+	attempt.reply <- codes.Unavailable
+	probe := receive(t, ctx, local.probes)
+	require.Equal(t, attempt.request.GetInputId(), probe.inputID)
+	probe.reply <- &leapmuxv1.ListAgentInputQueueResponse{Snapshot: &leapmuxv1.AgentInputQueueSnapshot{
+		ActiveTurn: true,
+		Items:      []*leapmuxv1.QueuedAgentInput{{Id: probe.inputID, State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED}},
+	}}
+	require.NoError(t, receive(t, ctx, results))
+	select {
+	case steered := <-local.steers:
+		assert.Equal(t, probe.inputID, steered)
+	default:
+		t.Fatal("the recovered queued input was not steered")
+	}
+}
+
+func TestRequestWatcherRefreshesOnlyNewlyAcknowledgedChildren(t *testing.T) {
+	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+	watch := newRequestWatcher(nil, resolve.SelfInfo{}, &cli.Printer{Out: io.Discard, Err: io.Discard}, quartz.NewReal(), false)
+	watch.ctx = ctx
+	watch.rpcSlots = make(chan struct{})
+	defer func() {
+		cancel()
+		watch.wg.Wait()
+	}()
+	first := &requestWatchChild{id: "first"}
+	second := &requestWatchChild{id: "second"}
+	feed := &workerFeed{workerID: "worker"}
+	worker := &requestWatchWorker{id: "worker", children: map[string]*requestWatchChild{first.id: first}, feed: feed}
+	watch.workers[worker.id] = worker
+	require.NoError(t, watch.onFeed(feedOutput{feed: feed, kind: feedAcknowledged, ackGeneration: 1, ack: &leapmuxv1.WatchUpdateAck{
+		AgentStates: []*leapmuxv1.WatchAgentState{{AgentId: first.id}},
+	}}))
+	require.Equal(t, uint64(1), first.revision)
+	worker.children[second.id] = second
+	ack := &leapmuxv1.WatchUpdateAck{
+		AgentStates: []*leapmuxv1.WatchAgentState{{AgentId: first.id}, {AgentId: second.id}},
+	}
+	require.NoError(t, watch.onFeed(feedOutput{feed: feed, kind: feedAcknowledged, ackGeneration: 1, ack: ack}))
+	assert.Equal(t, uint64(1), first.revision)
+	assert.Equal(t, uint64(1), second.revision)
+	require.NoError(t, watch.onFeed(feedOutput{feed: feed, kind: feedAcknowledged, ackGeneration: 2, ack: ack}))
+	assert.Equal(t, uint64(2), first.revision, "a reopened subscription rereads requests even without feedDown")
+	assert.Equal(t, uint64(2), second.revision)
+}
+
+func TestRequestWatcherLockBelongsToCurrentCredential(t *testing.T) {
+	root := t.TempDir()
+	coordinator := resolve.SelfInfo{TabID: "coordinator", WorkerID: "worker"}
+	first, err := lockRequestWatcher(root, coordinator, "old-credential")
+	require.NoError(t, err)
+	require.NotNil(t, first)
+	t.Cleanup(func() { assert.NoError(t, first.Close()) })
+	same, err := lockRequestWatcher(root, coordinator, "old-credential")
+	require.NoError(t, err)
+	require.Nil(t, same)
+	replacement, err := lockRequestWatcher(root, coordinator, "new-credential")
+	require.NoError(t, err)
+	require.NotNil(t, replacement)
+	t.Cleanup(func() { assert.NoError(t, replacement.Close()) })
+	same, err = lockRequestWatcher(root, coordinator, "new-credential")
+	require.NoError(t, err)
+	require.Nil(t, same)
+}
+
+type timedOutWatchProbe struct{}
+
+func (timedOutWatchProbe) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, context.DeadlineExceeded
+}
+
+func TestWatchRequestsHubLossWithTransientIdentityErrorCanRetry(t *testing.T) {
+	ctx := testutil.DeadlineContext(t)
+	userEvents := newFakeUserEvents()
+	startSpawnIPC(t, &recordingHub{}, newRequestWatchTestWorker(), func(r *controlipc.Router) {
+		r.HubStreams = userEvents
+	})
+	peer := requestWatchTestPeer(t)
+	peer.HTTPClient.Transport = timedOutWatchProbe{}
+	watch := newRequestWatcher(peer, resolve.SelfInfo{}, &cli.Printer{Out: io.Discard, Err: io.Discard}, quartz.NewReal(), false)
+	results := make(chan error, 1)
+	go func() {
+		results <- watch.watchLayout()(ctx, func(*leapmuxv1.WatchUserEvent) error { return nil })
+	}()
+	hub := receive(t, ctx, userEvents.sessions)
+	hub.end(fmt.Errorf("test Hub disconnect"))
+	err := receive(t, ctx, results)
+	assert.ErrorContains(t, err, "test Hub disconnect")
+	assert.False(t, refusedForGood(err), "a timeout checking the local identity does not prove the socket retired")
 }
 
 func TestWatchRequestsOverIPC_StopsWhenTheCoordinatorSocketRetires(t *testing.T) {

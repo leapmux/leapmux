@@ -65,7 +65,7 @@ type Agent struct {
 	model            string
 	effort           string
 	mode             string
-	autoPermissions  *autoPermissionSettings
+	autoSettingsPath string
 	slashCommands    []listedSlashCommand
 }
 

@@ -76,11 +76,12 @@ func runAgentWatchRequests(inv *cli.Invocation) (any, error) {
 	if coordinator.TabType != leapmuxv1.TabType_TAB_TYPE_AGENT || coordinator.TabID == "" || coordinator.WorkerID == "" {
 		return nil, cli.Usagef("run agent watch-requests inside a LeapMux agent tab")
 	}
-	configDir, err := control.ConfigDir()
+	ipc := s.c.(*control.WorkerIPCClient)
+	lockDir, err := requestWatcherLockDir(ipc.SocketURL)
 	if err != nil {
 		return nil, err
 	}
-	lock, err := lockRequestWatcher(configDir, coordinator)
+	lock, err := lockRequestWatcher(lockDir, coordinator, ipc.CredentialFingerprint())
 	if err != nil {
 		return nil, err
 	}
@@ -95,12 +96,12 @@ func runAgentWatchRequests(inv *cli.Invocation) (any, error) {
 
 // lockRequestWatcher holds one process-wide claim per coordinator. Leave
 // the file in place when closing it so every process locks the same inode.
-func lockRequestWatcher(configDir string, coordinator resolve.SelfInfo) (*os.File, error) {
-	dir := filepath.Join(configDir, "request-watch-locks")
+func lockRequestWatcher(root string, coordinator resolve.SelfInfo, credentialFingerprint string) (*os.File, error) {
+	dir := filepath.Join(root, "request-watch-locks")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create the request watcher lock directory: %w", err)
 	}
-	key := requestScopedID(coordinator.TabID, "agent watch-requests lock", coordinator.WorkerID)
+	key := requestScopedID(coordinator.TabID, "agent watch-requests lock", coordinator.WorkerID, credentialFingerprint)
 	lock, err := filelock.Open(filepath.Join(dir, key+".lock"), false)
 	if err != nil {
 		return nil, fmt.Errorf("open the request watcher lock: %w", err)
@@ -122,14 +123,40 @@ func enqueueRequestAlert(ctx context.Context, c control.Peer, coordinator resolv
 	requestID := requestScopedID(handle, "agent watch-requests alert", coordinator.TabID, childID)
 	inputID := requestScopedID(requestID, requestScopeAgentSend, coordinator.TabID)
 	msg := userMessage{text: fmt.Sprintf("Child agent %s needs input for request %s. Run leapmux agent requests %s to inspect its current requests.", childID, handle, childID)}
+	var ack leapmuxv1.EnqueueAgentInputResponse
+	enqueueErr := callInnerRPC(ctx, c, coordinator.WorkerID, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure,
+		msg.request(coordinator.TabID, inputID), &ack)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	accepted, snapshot := ack.GetAcceptedSeq(), ack.GetSnapshot()
+	if enqueueErr != nil {
+		var queue leapmuxv1.ListAgentInputQueueResponse
+		if err := readRequestAlertReceipt(ctx, c, coordinator, inputID, &queue); err != nil {
+			return enqueueErr
+		}
+		accepted, snapshot = queue.GetAcceptedSeq(), queue.GetSnapshot()
+	}
+	if accepted > 0 {
+		return nil
+	}
+	item := findQueuedInput(snapshot, inputID)
+	if item == nil {
+		if enqueueErr != nil {
+			return enqueueErr
+		}
+		return cli.Newf(cli.CodeNotFound, "the alert was removed from the coordinator's input queue before acceptance")
+	}
+	if err := queuedInputDeliveryFailure(item); err != nil {
+		return err
+	}
+	if requestAlertAlreadyDispatching(item) {
+		return nil
+	}
+	if item.GetState() != leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED {
+		return &recordedQueuedInputFailure{cli.Newf(cli.CodeInternal, "the Worker returned an invalid queue state for the request alert")}
+	}
 	err := withWorkerChannel(ctx, c, coordinator.WorkerID, func(w workerCall) error {
-		var ack leapmuxv1.EnqueueAgentInputResponse
-		if err := w.Call(ctx, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, msg.request(coordinator.TabID, inputID), &ack); err != nil {
-			return err
-		}
-		if ack.GetAcceptedSeq() > 0 || !queueHolds(ack.GetSnapshot(), inputID) {
-			return nil
-		}
 		call := func(method string, in, out proto.Message) error { return w.Call(ctx, method, in, out) }
 		err := deliverQueuedInput(call, coordinator.TabID, inputID, sendDeliverySteer)
 		var held *heldBackInputError
@@ -138,14 +165,33 @@ func enqueueRequestAlert(ctx context.Context, c control.Peer, coordinator resolv
 		}
 		return err
 	})
-	if err == nil || ctx.Err() != nil {
+	var recorded *recordedQueuedInputFailure
+	if err == nil || ctx.Err() != nil || errors.As(err, &recorded) {
 		return err
 	}
 	var queue leapmuxv1.ListAgentInputQueueResponse
-	checkErr := callInnerRPC(ctx, c, coordinator.WorkerID, leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure,
-		&leapmuxv1.ListAgentInputQueueRequest{AgentId: coordinator.TabID, ReplyInputId: inputID}, &queue)
-	if checkErr == nil && (queue.GetAcceptedSeq() > 0 || queueHolds(queue.GetSnapshot(), inputID)) {
-		return nil
+	if checkErr := readRequestAlertReceipt(ctx, c, coordinator, inputID, &queue); checkErr == nil {
+		if queue.GetAcceptedSeq() > 0 {
+			return nil
+		}
+		exact := findQueuedInput(queue.GetSnapshot(), inputID)
+		if failure := queuedInputDeliveryFailure(exact); failure != nil {
+			return failure
+		}
+		if requestAlertAlreadyDispatching(exact) {
+			return nil
+		}
 	}
 	return err
+}
+
+func requestAlertAlreadyDispatching(item *leapmuxv1.QueuedAgentInput) bool {
+	state := item.GetState()
+	return state == leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING ||
+		state == leapmuxv1.AgentInputState_AGENT_INPUT_STATE_AWAITING_ECHO
+}
+
+func readRequestAlertReceipt(ctx context.Context, c control.Peer, coordinator resolve.SelfInfo, inputID string, queue *leapmuxv1.ListAgentInputQueueResponse) error {
+	return callInnerRPC(ctx, c, coordinator.WorkerID, leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure,
+		&leapmuxv1.ListAgentInputQueueRequest{AgentId: coordinator.TabID, ReplyInputId: inputID}, queue)
 }

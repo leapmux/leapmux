@@ -11,6 +11,7 @@ assert(logArgument)
 const logPath = logArgument.slice('--log-file='.length)
 const receipt = process.env.AGY_SMART_TEST_RECEIPT
 assert(receipt)
+const autoAvailable = process.env.AGY_SMART_TEST_AUTO === 'true'
 
 const probeId = 'auto-capability-session'
 const cascadeId = 'native-cascade'
@@ -57,7 +58,8 @@ const server = createServer(async (request, response) => {
       break
     case 'DeleteCascadeTrajectory':
       assert.equal(body.cascadeId, probeId)
-      assert(probeSelected && !probeOpen)
+      assert.equal(probeSelected, autoAvailable)
+      assert(!probeOpen)
       probeDeleted = true
       break
     case 'GetCascadeModelConfigData':
@@ -122,7 +124,9 @@ async function serveACP() {
           sessionId: probeId,
           modes: {
             availableModes: [
-              { id: 'auto' },
+              {
+                id: autoAvailable ? 'auto' : 'default',
+              },
             ],
           },
         }

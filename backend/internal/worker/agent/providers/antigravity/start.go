@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -108,19 +109,41 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	if err := a.discoverLSPort(ctx, opts.EffectiveStartupTimeout()); err != nil {
 		return cleanup("language server", err)
 	}
-	autoPermissions, autoErr := a.discoverAutoPermissions(ctx)
-	if mode == contracts.AntigravityModeAuto && autoErr != nil {
-		return cleanup("permission mode", fmt.Errorf("%w: Antigravity Auto is unavailable: %v", agent.ErrPermissionPresetUnavailable, autoErr))
+	type autoCapability struct {
+		path string
+		err  error
+	}
+	probeCtx, cancelProbe := context.WithCancel(ctx)
+	probeDone := make(chan autoCapability, 1)
+	go func() {
+		path, err := a.discoverAutoSettingsPath(probeCtx)
+		probeDone <- autoCapability{path: path, err: err}
+	}()
+	catalogErr := a.loadCatalog()
+	if catalogErr != nil {
+		cancelProbe()
+	}
+	capability := <-probeDone
+	cancelProbe()
+	if catalogErr != nil {
+		return cleanup("model catalog", catalogErr)
+	}
+	if mode == contracts.AntigravityModeAuto {
+		if capability.err != nil {
+			return cleanup("permission mode", capability.err)
+		}
+		if _, err := readAutoPermissionSettings(capability.path); err != nil {
+			return cleanup("permission mode", fmt.Errorf("%w: %w", agent.ErrPermissionPresetUnavailable, err))
+		}
+	} else if capability.err != nil && !errors.Is(capability.err, agent.ErrPermissionPresetUnavailable) {
+		slog.Warn("Antigravity could not confirm Auto availability", "agent_id", opts.AgentID, "error", capability.err)
 	}
 	a.Mu.Lock()
-	a.autoPermissions = autoPermissions
+	a.autoSettingsPath = capability.path
 	if mode != "" {
 		a.mode = mode
 	}
 	a.Mu.Unlock()
-	if err := a.loadCatalog(); err != nil {
-		return cleanup("model catalog", err)
-	}
 	sessionID := resumeID
 	if sessionID == "" {
 		sessionID, err = a.rpc.startCascade(ctx, a.workingDir)

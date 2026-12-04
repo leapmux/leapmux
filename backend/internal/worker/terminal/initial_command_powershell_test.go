@@ -1,13 +1,11 @@
 package terminal
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/require"
@@ -21,8 +19,7 @@ func TestInitialCommandPreservesThePowerShellRunspace(t *testing.T) {
 	}
 	dir := t.TempDir()
 	receipt := filepath.Join(dir, "powershell-state")
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
+	ctx := realShellStartContext(t)
 	term, err := Start(ctx, Options{
 		ID: "powershell-state", Shell: shell, WorkingDir: dir, InitialCommandDir: dir,
 		InitialCommand: "$leapmuxProbeState = 'retained in PowerShell'; function global:prompt { 'LEAPMUX_PS_READY> ' }",

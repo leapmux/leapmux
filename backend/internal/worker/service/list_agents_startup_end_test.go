@@ -20,6 +20,28 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
+func TestListAgentLineageSkipsGitStatus(t *testing.T) {
+	svc, d, w := setupTestService(t)
+	dir := initRepo(t)
+	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+		ID: "child", WorkingDir: dir, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, SpawnedByAgentID: "coordinator",
+	}))
+	started, release := installBlockingGit(t)
+	require.NoError(t, os.WriteFile(release, nil, 0o600))
+	dispatch(d, leapmuxv1connect.WorkerAgentServiceListAgentsProcedure, &leapmuxv1.ListAgentsRequest{
+		SpawnedByAgentIds: []string{"coordinator"}, LineageOnly: true,
+	}, w)
+	require.Empty(t, w.errors)
+	require.Len(t, w.responses, 1)
+	var response leapmuxv1.ListAgentsResponse
+	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &response))
+	require.Len(t, response.GetAgents(), 1)
+	assert.Equal(t, "child", response.GetAgents()[0].GetId())
+	assert.Equal(t, "coordinator", response.GetAgents()[0].GetSpawnedByAgentId())
+	_, err := os.Stat(started)
+	assert.ErrorIs(t, err, os.ErrNotExist)
+}
+
 // listAgentsDuringGit runs a ListAgents call for one agent and holds it inside
 // its git status. It calls change while git runs, then releases git and returns
 // the status of the reply.

@@ -102,6 +102,9 @@ type Registration struct {
 	// authority as well. NewRegistry refuses the flag on a provider with no static
 	// permission-mode group, because there would be nothing to validate against.
 	FixedPermissionModes bool
+	// IsPermissionMode recognizes a launch mode independently of live
+	// availability when a provider can confirm only a subset at runtime.
+	IsPermissionMode func(string) bool
 	// EnvModelKey specifies the operator's default-model variable, e.g.
 	// "LEAPMUX_CLAUDE_DEFAULT_MODEL". "" for a provider that honors none.
 	EnvModelKey string

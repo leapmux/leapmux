@@ -346,6 +346,8 @@ message ListAgentsRequest {
   // When non-empty, return open agents whose spawned_by_agent_id is in this
   // list. When tab_ids is also set, returns the union.
   repeated string spawned_by_agent_ids = 3;
+  // Return only agent, Worker, parent and spawner IDs. Skip Git and runtime reads.
+  bool lineage_only = 4;
 }
 
 message ListAgentsResponse {

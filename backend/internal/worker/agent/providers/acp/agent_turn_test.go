@@ -183,7 +183,11 @@ func TestAgentTurn_AQueuedTurnThatEndsFirstEndsAfterThePrompt(t *testing.T) {
 	assert.Empty(t, turnEndContents(sink), "the prompt's end comes first")
 
 	b.HandleJSONRPCResponseForTest(promptResponse(1))
-	testutil.RequireEventually(t, func() bool { return !b.PromptActive() })
+	testutil.RequireEventually(t, func() bool {
+		active, published := sink.LastTurnActive()
+		return published && !active
+	})
+	assert.False(t, b.PromptActive())
 	ends := turnEndContents(sink)
 	require.Len(t, ends, 2, "each turn writes its divider, in order")
 	assert.JSONEq(t, `{"stopReason":"end_turn"}`, ends[0])

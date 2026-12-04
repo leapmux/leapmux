@@ -30,6 +30,9 @@ func antigravityModeGroup(current string, autoAvailable bool) *leapmuxv1.Availab
 	modes := antigravityStaticModes
 	if autoAvailable {
 		modes = slices.Insert(slices.Clone(modes), 2, antigravityAutoMode)
+		for i := range modes {
+			modes[i].Description += " The native policy applies to new inputs."
+		}
 	}
 	return agent.SelectGroup(agent.OptionIDPermissionMode, "Permissions", agent.OptionOrderPermissionMode, current, modes)
 }
@@ -37,10 +40,11 @@ func antigravityModeGroup(current string, autoAvailable bool) *leapmuxv1.Availab
 func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	a.Mu.Lock()
 	catalog, model, effort, mode := a.catalog, a.model, a.effort, a.mode
-	autoAvailable := a.autoPermissions != nil
+	autoSettingsPath := a.autoSettingsPath
 	a.Mu.Unlock()
+	_, autoErr := readAutoPermissionSettings(autoSettingsPath)
 	groups := providerkit.ModelAndEffortGroups(catalog.models, model, effort, agent.EffortGroupLabel, nil)
-	return append(groups, antigravityModeGroup(mode, autoAvailable))
+	return append(groups, antigravityModeGroup(mode, autoErr == nil))
 }
 
 func (a *Agent) SettingsSnapshot() agent.SettingsApplyResult {
@@ -51,8 +55,13 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	a.settingsMu.Lock()
 	defer a.settingsMu.Unlock()
 	requestedMode := options[agent.OptionIDPermissionMode]
+	autoAllowed := false
 	if requestedMode == contracts.AntigravityModeAuto {
-		a.refreshAutoPermissionSettings()
+		a.Mu.Lock()
+		path := a.autoSettingsPath
+		a.Mu.Unlock()
+		_, err := readAutoPermissionSettings(path)
+		autoAllowed = err == nil
 	}
 	a.Mu.Lock()
 	model, effort, mode := a.model, a.effort, a.mode
@@ -63,8 +72,10 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	if requested := options[agent.OptionIDEffort]; requested != "" {
 		effort = requested
 	}
-	if validAntigravityMode(requestedMode) && (requestedMode != contracts.AntigravityModeAuto || a.autoPermissions != nil) {
+	if validAntigravityMode(requestedMode) && (requestedMode != contracts.AntigravityModeAuto || autoAllowed) {
 		mode = requestedMode
+	} else if requestedMode == contracts.AntigravityModeAuto && mode == contracts.AntigravityModeAuto {
+		mode = contracts.AntigravityModeDefault
 	}
 	model, settledEffort := catalog.settleSelection(model, effort)
 	a.model, a.effort, a.mode = model, settledEffort, mode
@@ -76,22 +87,21 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	return a.SettingsSnapshot()
 }
 
-// The account capability belongs to this process, but the CLI settings file
-// may have changed since startup. Read it before confirming a live selection.
-func (a *Agent) refreshAutoPermissionSettings() {
+// lockCascadePolicy reads current Auto rules without holding the agent lock
+// across filesystem I/O. The caller receives a.Mu held and constructs the
+// request before a settings change can replace the selected mode.
+func (a *Agent) lockCascadePolicy() (*autoPermissionSettings, error) {
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
 	a.Mu.Lock()
-	current := a.autoPermissions
-	a.Mu.Unlock()
-	if current == nil {
-		return
+	if a.mode != contracts.AntigravityModeAuto {
+		return nil, nil
 	}
-	settings, err := readAutoPermissionSettings(current.path)
+	path := a.autoSettingsPath
+	a.Mu.Unlock()
+	settings, err := readAutoPermissionSettings(path)
 	a.Mu.Lock()
-	a.autoPermissions = settings
-	if err != nil && a.mode == contracts.AntigravityModeAuto {
-		a.mode = contracts.AntigravityModeDefault
-	}
-	a.Mu.Unlock()
+	return settings, err
 }
 
 func validAntigravityMode(mode string) bool {
@@ -106,17 +116,13 @@ func validAntigravityMode(mode string) bool {
 	return false
 }
 
-func (a *Agent) cascadeConfigLocked() (map[string]any, error) {
+func (a *Agent) cascadeConfigLocked(auto *autoPermissionSettings) (map[string]any, error) {
 	variant, _, err := a.catalog.resolveModel(a.model, a.effort)
 	if err != nil {
 		return nil, err
 	}
-	var auto *autoPermissionSettings
-	if a.mode == contracts.AntigravityModeAuto {
-		auto = a.autoPermissions
-		if auto == nil {
-			return nil, errors.New("the Antigravity Auto permission settings are unavailable")
-		}
+	if a.mode == contracts.AntigravityModeAuto && auto == nil {
+		return nil, errors.New("the Antigravity Auto permission settings are unavailable")
 	}
 	return cascadeConfigForToken(variant.token, a.workspace, auto), nil
 }
@@ -214,14 +220,17 @@ func (a *Agent) systemSlashCommandInfoLocked(name string) json.RawMessage {
 // of the agent. A read that keeps failing keeps the list that the agent holds,
 // and logs a warning. The start never fails for it.
 func (a *Agent) loadSlashCommands(ctx context.Context) {
-	a.Mu.Lock()
+	auto, policyErr := a.lockCascadePolicy()
 	if a.root == nil {
 		a.Mu.Unlock()
 		return
 	}
 	id := a.root.id
-	config, err := a.cascadeConfigLocked()
+	config, err := a.cascadeConfigLocked(auto)
 	a.Mu.Unlock()
+	if policyErr != nil {
+		err = policyErr
+	}
 	if err != nil {
 		slog.Warn("antigravity list the slash commands", "agent_id", a.AgentID(), "cascade_id", id, "error", err)
 		return

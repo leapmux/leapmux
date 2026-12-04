@@ -5889,7 +5889,7 @@
       "antigravity-cli": {
         "support": "supported",
         "userNote": "Smart permissions uses Antigravity Auto when the account and terminal sandbox support it. File reads and writes outside the workspace require review unless a permission rule allows them.",
-        "detailNote": "On macOS arm64, signed-in agy 1.5.24 allowed a harmless unsandboxed command under Auto, while the sandbox-only policy requested permission. Auto requested review for a disposable outside-workspace deletion and honored explicit Ask and Deny rules. The browser spec verifies preferred startup and the live shortcut with a controlled capability peer, and verifies Default fallback and native write approval with the API-key fixture.",
+        "detailNote": "On macOS arm64, signed-in agy 1.5.24 allowed a harmless unsandboxed command under Auto, while the sandbox-only policy requested permission. Auto requested review for a disposable outside-workspace deletion and honored explicit Ask and Deny rules. Controlled browser peers verify preferred startup, the live shortcut, Default fallback and strict rejection. The installed CLI mode spec exercises native write approval.",
         "spec": "frontend/tests/e2e/antigravity-cli/smart-permissions-shortcut.spec.ts",
         "audit": "source-verified",
         "verified": true,

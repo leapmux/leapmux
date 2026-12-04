@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"maps"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/codex"
@@ -261,6 +263,131 @@ func TestOpenAgent_UsesOrdinarySettingsWhenSmartIsUnregistered(t *testing.T) {
 	svc.AgentStartup.WaitForInFlight()
 	require.Len(t, launches, 1)
 	assert.Nil(t, launches[0].RequiredPermissionPreset)
+}
+
+func TestPreferredFallbackRelaunchRetainsTheNativeSession(t *testing.T) {
+	t.Parallel()
+	svc, d, w := setupTestService(t)
+	defer drainAllInFlight(svc)
+	const thread = "existing-thread"
+	var launches []agent.SessionInit
+	svc.startAgentFn = func(ctx context.Context, opts agent.Options, _ agent.ProviderServices) (map[string]string, error) {
+		launches = append(launches, opts.Session)
+		switch len(launches) {
+		case 1:
+			return nil, &agent.PermissionPresetSessionError{ResumeHandle: thread, Err: agent.ErrPermissionPresetUnavailable}
+		case 2:
+			row, err := svc.Queries.GetAgentByID(ctx, opts.AgentID)
+			if err != nil {
+				return nil, err
+			}
+			assert.Equal(t, thread, storedResumeHandle(row), "fallback identity is durable before launching the replacement")
+			_, err = casPersistAgentOptions(ctx, svc.Queries, opts.AgentID, row.Options, OptionMap{agent.OptionIDModel: "changed-model"})
+			return nil, err
+		default:
+			return nil, nil
+		}
+	}
+	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
+		WorkingDir: initRepo(t), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		PreferredPermissionPreset: agent.PermissionPresetSmart,
+	}, w)
+	require.Empty(t, w.errors)
+	svc.AgentStartup.WaitForInFlight()
+	require.Len(t, launches, 3)
+	assert.Equal(t, thread, launches[1].ResumeID(), "ordinary fallback resumes the rejected attempt's thread")
+	assert.Equal(t, thread, launches[2].ResumeID(), "the settings relaunch continues the fallback thread")
+}
+
+func TestPreferredSettingsHandoffOwnsEditsDuringStartup(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.DeadlineContext(t)
+	svc, d, open := setupTestService(t)
+	defer drainAllInFlight(svc)
+	registered := make(chan string, 1)
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	const profile = contracts.CodexOptionPermissionProfile
+	svc.startAgentFn = func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
+		settings, err := svc.Agents.StartAgentWith(ctx, opts, sink, func(_ context.Context, opts agent.Options, _ agent.ProviderServices) (agent.Agent, error) {
+			return &presetCatalogAgent{RunningAgent: agenttest.NewRunningAgent(opts.AgentID), groups: []*leapmuxv1.AvailableOptionGroup{
+				{Id: agent.OptionIDPermissionMode, CurrentValue: opts.PermissionMode()},
+				{Id: profile, CurrentValue: opts.Get(profile)},
+			}}, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		registered <- opts.AgentID
+		select {
+		case <-gate:
+			return settings, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	var liveEdits []OptionMap
+	svc.updateAgentSettingsFn = func(_ string, options OptionMap) agent.SettingsApplyResult {
+		liveEdits = append(liveEdits, options.Clone())
+		return agent.ConfirmedSettings(options)
+	}
+	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
+		WorkingDir: initRepo(t), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		PreferredPermissionPreset: agent.PermissionPresetSmart,
+	}, open)
+	require.Empty(t, open.errors)
+	var agentID string
+	select {
+	case agentID = <-registered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	updateModel := func(model string) {
+		reply := &testResponseWriter{}
+		dispatch(d, leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure, &leapmuxv1.UpdateAgentSettingsRequest{
+			AgentId: agentID, Settings: &leapmuxv1.AgentSettings{Options: map[string]string{agent.OptionIDModel: model}},
+		}, reply)
+		require.Empty(t, reply.errors)
+	}
+	updateModel("startup-model")
+	assert.Empty(t, liveEdits, "startup-time edits must not apply an ordinary snapshot to the preferred process")
+	release()
+	svc.AgentStartup.WaitForInFlight()
+	stored := onlyAgentOptions(t, svc)
+	assert.Equal(t, "startup-model", stored[agent.OptionIDModel])
+	assert.Equal(t, codex.ModeApproveForMe, stored[agent.OptionIDPermissionMode])
+	assert.Equal(t, codex.ProfileWorkspace, stored[profile])
+	liveEdits = nil
+	updateModel("live-model")
+	require.Len(t, liveEdits, 1)
+	assert.Equal(t, "live-model", liveEdits[0].Get(agent.OptionIDModel))
+	assert.Equal(t, codex.ModeApproveForMe, liveEdits[0].Get(agent.OptionIDPermissionMode))
+	assert.Equal(t, codex.ProfileWorkspace, liveEdits[0].Get(profile))
+}
+
+func TestCanceledPreferredFallbackCheckpointsTheRejectedSession(t *testing.T) {
+	t.Parallel()
+	svc, d, w := setupTestService(t)
+	defer drainAllInFlight(svc)
+	const thread = "rejected-native-thread"
+	var launches []string
+	svc.startAgentFn = func(_ context.Context, opts agent.Options, _ agent.ProviderServices) (map[string]string, error) {
+		launches = append(launches, opts.AgentID)
+		svc.AgentStartup.cancelForShutdown()
+		return nil, &agent.PermissionPresetSessionError{ResumeHandle: thread, Err: agent.ErrPermissionPresetUnavailable}
+	}
+	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
+		WorkingDir: initRepo(t), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		PreferredPermissionPreset: agent.PermissionPresetSmart,
+	}, w)
+	require.Empty(t, w.errors)
+	svc.AgentStartup.WaitForInFlight()
+	require.Len(t, launches, 1, "shutdown must not start the replacement")
+	row, err := svc.Queries.GetAgentByID(t.Context(), launches[0])
+	require.NoError(t, err)
+	assert.Empty(t, row.StartupError)
+	assert.Equal(t, thread, storedResumeHandle(row))
 }
 
 func TestOpenAgent_UsesOrdinaryStartupWhenDefaultsAlreadySelectSmart(t *testing.T) {

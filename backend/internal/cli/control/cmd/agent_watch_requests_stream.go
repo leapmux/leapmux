@@ -3,10 +3,12 @@ package cmd
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"maps"
 	"slices"
 	"sync"
 
+	"connectrpc.com/connect/v2"
 	"github.com/coder/quartz"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -45,6 +47,7 @@ type requestWatchWorker struct {
 	children      map[string]*requestWatchChild
 	feed          *workerFeed
 	stopFeed      context.CancelFunc
+	ackGeneration uint64
 }
 
 type requestWatchChild struct {
@@ -115,12 +118,14 @@ func (w *requestWatcher) watchLayout() hubSessionFunc {
 	identity := targetListing(w.peer, resolveDeps(w.peer)).SelfIdentity
 	return func(ctx context.Context, onEvent func(*leapmuxv1.WatchUserEvent) error) error {
 		err := stream(ctx, onEvent)
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || refusedForGood(err) {
 			return err
 		}
 		identityCtx, cancel := rpcDeadline(ctx)
 		defer cancel()
-		if _, identityErr := identity(identityCtx); identityErr != nil {
+		_, identityErr := identity(identityCtx)
+		if errors.Is(identityErr, fs.ErrNotExist) || connect.CodeOf(identityErr) == connect.CodeUnauthenticated ||
+			connect.CodeOf(identityErr) == connect.CodePermissionDenied {
 			return cli.Wrap(cli.CodeNotLoggedIn, identityErr, "the coordinator's control socket is unavailable")
 		}
 		return err
@@ -211,7 +216,7 @@ func (w *requestWatcher) setCandidates(worker *requestWatchWorker, ids []string)
 		err := w.retry(ctx, w.rpcSlots, "discover children on Worker "+worker.id, func(ctx context.Context) error {
 			response.Reset()
 			return callInnerRPC(ctx, w.peer, worker.id, leapmuxv1connect.WorkerAgentServiceListAgentsProcedure,
-				&leapmuxv1.ListAgentsRequest{SpawnedByAgentIds: []string{w.coordinator.TabID}}, &response)
+				&leapmuxv1.ListAgentsRequest{SpawnedByAgentIds: []string{w.coordinator.TabID}, LineageOnly: true}, &response)
 		})
 		w.submit(ctx, func() error {
 			if worker.discovery != ctx {
@@ -283,16 +288,20 @@ func (w *requestWatcher) onFeed(frame feedOutput) error {
 	}
 	switch frame.kind {
 	case feedAcknowledged:
+		generationChanged := worker.ackGeneration != frame.ackGeneration
+		worker.ackGeneration = frame.ackGeneration
 		accepted := make(map[string]bool)
 		for _, agent := range frame.ack.GetAgentStates() {
 			accepted[agent.GetAgentId()] = true
 		}
 		for id, child := range worker.children {
+			wasAcknowledged := child.acknowledged && !generationChanged
 			child.acknowledged = accepted[id]
-			if child.acknowledged {
-				w.refreshRequests(worker, child)
-			} else {
+			if !child.acknowledged || generationChanged {
 				child.cancelRead()
+			}
+			if child.acknowledged && !wasAcknowledged {
+				w.refreshRequests(worker, child)
 			}
 		}
 	case feedAgentEvent:
@@ -419,7 +428,8 @@ func (w *requestWatcher) retry(ctx context.Context, slots chan struct{}, action 
 		err := call(callCtx)
 		cancel()
 		<-slots
-		if err == nil || ctx.Err() != nil || refusedForGood(err) {
+		var recorded *recordedQueuedInputFailure
+		if err == nil || ctx.Err() != nil || refusedForGood(err) || errors.As(err, &recorded) {
 			return err
 		}
 		if first {

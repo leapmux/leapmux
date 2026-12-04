@@ -26,7 +26,8 @@ func Registration() agent.Registration {
 			Fallback:   contracts.AntigravityModeDefault,
 		},
 		AdditionalOptionIDs: []string{agent.OptionIDEffort}, ManagesEffort: true,
-		AgentDir:    ptrconv.Ptr(agentdir.Spec{Prefix: "antigravity"}),
-		EnvModelKey: "LEAPMUX_ANTIGRAVITY_DEFAULT_MODEL", EnvEffortKey: "LEAPMUX_ANTIGRAVITY_DEFAULT_EFFORT",
+		IsPermissionMode: validAntigravityMode,
+		AgentDir:         ptrconv.Ptr(agentdir.Spec{Prefix: "antigravity"}),
+		EnvModelKey:      "LEAPMUX_ANTIGRAVITY_DEFAULT_MODEL", EnvEffortKey: "LEAPMUX_ANTIGRAVITY_DEFAULT_EFFORT",
 	}
 }

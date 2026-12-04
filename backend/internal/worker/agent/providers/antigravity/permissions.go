@@ -10,16 +10,17 @@ import (
 	"slices"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 type autoPermissionSettings struct {
 	Allow []string `json:"allow"`
 	Ask   []string `json:"ask"`
 	Deny  []string `json:"deny"`
-	path  string
 }
 
-func (a *Agent) discoverAutoPermissions(ctx context.Context) (*autoPermissionSettings, error) {
+func (a *Agent) discoverAutoSettingsPath(ctx context.Context) (string, error) {
 	var reply struct {
 		Config struct {
 			SandboxAvailable bool   `json:"sandboxAvailable"`
@@ -27,22 +28,18 @@ func (a *Agent) discoverAutoPermissions(ctx context.Context) (*autoPermissionSet
 		} `json:"config"`
 	}
 	if err := a.rpc.do(ctx, "GetServerConfiguration", map[string]any{}, &reply); err != nil {
-		return nil, fmt.Errorf("check terminal sandbox availability: %w", err)
+		return "", fmt.Errorf("check terminal sandbox availability: %w", err)
 	}
 	if !reply.Config.SandboxAvailable {
-		return nil, errors.New("the Antigravity language server reports no terminal sandbox")
+		return "", fmt.Errorf("%w: the Antigravity language server reports no terminal sandbox", agent.ErrPermissionPresetUnavailable)
 	}
 	if !filepath.IsAbs(reply.Config.AppDataDir) {
-		return nil, errors.New("the Antigravity language server did not report its settings directory")
-	}
-	settings, err := readAutoPermissionSettings(filepath.Join(reply.Config.AppDataDir, "settings.json"))
-	if err != nil {
-		return nil, err
+		return "", fmt.Errorf("%w: the Antigravity language server did not report its settings directory", agent.ErrPermissionPresetUnavailable)
 	}
 	if err := a.confirmAccountAutoMode(ctx); err != nil {
-		return nil, err
+		return "", err
 	}
-	return settings, nil
+	return filepath.Join(reply.Config.AppDataDir, "settings.json"), nil
 }
 
 // The language server reports the sandbox, but the ACP mode catalog also
@@ -76,8 +73,11 @@ func (a *Agent) confirmAccountAutoMode(ctx context.Context) error {
 		if autoOffered {
 			selection, _ := json.Marshal(map[string]string{"sessionId": reply.SessionID, "modeId": contracts.AntigravityModeAuto})
 			_, modeErr = a.SendRequestContext(ctx, "session/set_mode", selection, a.APITimeout())
+			if providerkit.HasJSONRPCErrorCode(modeErr, -32602) {
+				modeErr = fmt.Errorf("%w: %w", agent.ErrPermissionPresetUnavailable, modeErr)
+			}
 		} else {
-			modeErr = errors.New("the Antigravity account does not offer Auto")
+			modeErr = fmt.Errorf("%w: the Antigravity account does not offer Auto", agent.ErrPermissionPresetUnavailable)
 		}
 	}
 	// Finish retiring the empty cascade even if startup was canceled after
@@ -93,6 +93,9 @@ func (a *Agent) confirmAccountAutoMode(ctx context.Context) error {
 }
 
 func readAutoPermissionSettings(path string) (*autoPermissionSettings, error) {
+	if path == "" {
+		return nil, errors.New("the Antigravity Auto permission settings are unavailable")
+	}
 	settings := &struct {
 		Permissions    autoPermissionSettings `json:"permissions"`
 		ToolPermission string                 `json:"toolPermission"`
@@ -109,7 +112,6 @@ func readAutoPermissionSettings(path string) (*autoPermissionSettings, error) {
 	if settings == nil {
 		return nil, errors.New("the Antigravity settings file must contain a JSON object")
 	}
-	settings.Permissions.path = path
 	switch settings.ToolPermission {
 	case "", "request-review", "proceed-in-sandbox":
 		return &settings.Permissions, nil

@@ -91,14 +91,13 @@ func TestAntigravityDiscoversAutoForAnEligibleAccountAndSandbox(t *testing.T) {
 				}
 				return len(data), nil
 			})))
-			settings, err := a.discoverAutoPermissions(t.Context())
+			path, err := a.discoverAutoSettingsPath(t.Context())
 			if tc.wantError == "" {
 				require.NoError(t, err)
-				require.NotNil(t, settings)
-				assert.Equal(t, filepath.Join(appDataDir, "settings.json"), settings.path)
+				assert.Equal(t, filepath.Join(appDataDir, "settings.json"), path)
 			} else {
 				require.ErrorContains(t, err, tc.wantError)
-				assert.Nil(t, settings)
+				assert.Empty(t, path)
 			}
 			for _, want := range tc.methods {
 				assert.Equal(t, want, receiveTestValue(t, calls))
@@ -116,6 +115,8 @@ func TestAntigravitySmartPresetUsesAutoOnlyAfterLiveConfirmation(t *testing.T) {
 	preset := registry.PreferredPermissionPreset(registration.Provider, agent.PermissionPresetSmart, nil)
 	require.NotNil(t, preset)
 	assert.Equal(t, map[string]string{agent.OptionIDPermissionMode: contracts.AntigravityModeAuto}, preset.GetOptions())
+	assert.Error(t, registry.ValidateLaunchOptions(registration.Provider, optionmap.Map{agent.OptionIDPermissionMode: "auot"}))
+	assert.NoError(t, registry.ValidateLaunchOptions(registration.Provider, optionmap.Map{agent.OptionIDPermissionMode: contracts.AntigravityModeAuto}))
 	assert.ErrorIs(t, agent.ValidatePermissionPresetSelection(preset, registry.StaticOptionGroups(registration.Provider)), agent.ErrPermissionPresetUnavailable)
 	assert.ErrorIs(t, agent.ValidatePermissionPresetSelection(preset, a.OptionGroups()), agent.ErrPermissionPresetUnavailable)
 	assert.Equal(t, contracts.AntigravityModeDefault, a.UpdateSettings(preset.GetOptions()).ConfirmedOptions()[agent.OptionIDPermissionMode])
@@ -123,12 +124,13 @@ func TestAntigravitySmartPresetUsesAutoOnlyAfterLiveConfirmation(t *testing.T) {
 	settingsPath := filepath.Join(t.TempDir(), "settings.json")
 	contents := []byte(`{"permissions":{"allow":["command(git)"],"ask":["command(printf)"],"deny":["write_file(/private)" ]}}`)
 	require.NoError(t, os.WriteFile(settingsPath, contents, 0o600))
-	a.autoPermissions, err = readAutoPermissionSettings(settingsPath)
-	require.NoError(t, err)
+	a.autoSettingsPath = settingsPath
 	require.NoError(t, agent.ValidatePermissionPresetSelection(preset, a.OptionGroups()))
 	result := a.UpdateSettings(preset.GetOptions())
 	assert.Equal(t, contracts.AntigravityModeAuto, result.ConfirmedOptions()[agent.OptionIDPermissionMode])
-	config, err := a.cascadeConfigLocked()
+	auto, err := readAutoPermissionSettings(settingsPath)
+	require.NoError(t, err)
+	config, err := a.cascadeConfigLocked(auto)
 	require.NoError(t, err)
 	toolConfig := config["plannerConfig"].(map[string]any)["toolConfig"].(map[string]any)
 	assert.Equal(t, map[string]any{
@@ -146,7 +148,7 @@ func TestAntigravitySmartPresetUsesAutoOnlyAfterLiveConfirmation(t *testing.T) {
 
 	for _, mode := range []string{contracts.AntigravityModeAcceptEdits, contracts.AntigravityModePlan, contracts.AntigravityModeBypass, contracts.AntigravityModeDefault} {
 		assert.Equal(t, mode, a.UpdateSettings(optionmap.Map{agent.OptionIDPermissionMode: mode}).ConfirmedOptions()[agent.OptionIDPermissionMode])
-		config, err := a.cascadeConfigLocked()
+		config, err := a.cascadeConfigLocked(nil)
 		require.NoError(t, err)
 		assert.Equal(t, cascadeConfigForToken("MODEL_TEST", a.workspace, nil), config)
 	}
@@ -157,6 +159,38 @@ func TestAntigravitySmartPresetUsesAutoOnlyAfterLiveConfirmation(t *testing.T) {
 	require.NotNil(t, group)
 	assert.Equal(t, contracts.AntigravityModeDefault, group.GetCurrentValue())
 	assert.ErrorIs(t, agent.ValidatePermissionPresetSelection(preset, a.OptionGroups()), agent.ErrPermissionPresetUnavailable)
+	require.NoError(t, os.WriteFile(settingsPath, contents, 0o600))
+	require.NoError(t, agent.ValidatePermissionPresetSelection(preset, a.OptionGroups()), "the repaired policy restores Auto on the same process")
+	assert.Equal(t, contracts.AntigravityModeAuto, a.UpdateSettings(preset.GetOptions()).ConfirmedOptions().Get(agent.OptionIDPermissionMode))
+}
+
+func TestAntigravityEachAutoInputUsesCurrentPermissionRules(t *testing.T) {
+	a, _, requests := rpcTestAgent(t)
+	path := filepath.Join(t.TempDir(), "settings.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"permissions":{"allow":["command(printf)"]}}`), 0o600))
+	a.autoSettingsPath = path
+	mode := optionmap.Map{agent.OptionIDPermissionMode: contracts.AntigravityModeAuto}
+	require.Equal(t, contracts.AntigravityModeAuto, a.UpdateSettings(mode).ConfirmedOptions().Get(agent.OptionIDPermissionMode))
+
+	readRules := func() map[string]any {
+		messages := requests("SendUserCascadeMessage")
+		tools := messages[len(messages)-1]["cascadeConfig"].(map[string]any)["plannerConfig"].(map[string]any)["toolConfig"].(map[string]any)
+		return tools["permissionConfig"].(map[string]any)["effectiveGrants"].(map[string]any)
+	}
+	require.NoError(t, agenttest.SendInput(a, "first prompt", nil))
+	assert.Contains(t, readRules()["allow"], "command(printf)")
+	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusRunning})
+	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+	require.NoError(t, os.WriteFile(path, []byte(`{"permissions":{"deny":["command(printf)"]}}`), 0o600))
+	require.NoError(t, agenttest.SendInput(a, "second prompt", nil))
+	assert.NotContains(t, readRules()["allow"], "command(printf)")
+	assert.Equal(t, []any{"command(printf)"}, readRules()["deny"])
+
+	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusRunning})
+	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+	require.NoError(t, os.WriteFile(path, []byte("{"), 0o600))
+	assert.ErrorContains(t, agenttest.SendInput(a, "invalid policy", nil), "permission settings")
+	assert.Len(t, requests("SendUserCascadeMessage"), 2, "invalid policy must not send an input under previous grants")
 }
 
 func TestAntigravityAutoSettingsRefuseInvalidFilesAndGlobalOverrides(t *testing.T) {

@@ -165,6 +165,9 @@ func TestHelperProcessGooseCLI(*testing.T) {
 			if scenario == "mode-refused" {
 				return `{"code":-32602,"message":"unknown permission mode"}`, true, true
 			}
+			if scenario == "mode-internal-error" {
+				return `{"code":-32603,"message":"native service failed"}`, true, true
+			}
 			return `{}`, false, true
 		case acp.MethodSessionSetModel, acp.MethodSessionPrompt:
 			return `{}`, false, true
@@ -176,17 +179,26 @@ func TestHelperProcessGooseCLI(*testing.T) {
 
 func TestStartGooseCLI_ReportsPermissionPresetRefusal(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		preset *leapmuxv1.PermissionPreset
+		name            string
+		preset          *leapmuxv1.PermissionPreset
+		internalFailure bool
 	}{
 		{name: "raw mode selection"},
 		{name: "preset selects the mode", preset: &leapmuxv1.PermissionPreset{
 			Kind:    agent.PermissionPresetSmart,
 			Options: Registration().PermissionPresets[agent.PermissionPresetSmart],
 		}},
+		{name: "preset mode write fails internally", internalFailure: true, preset: &leapmuxv1.PermissionPreset{
+			Kind:    agent.PermissionPresetSmart,
+			Options: Registration().PermissionPresets[agent.PermissionPresetSmart],
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			installFakeGooseCLI(t, "mode-refused")
+			scenario, message := "mode-refused", "unknown permission mode"
+			if tc.internalFailure {
+				scenario, message = "mode-internal-error", "native service failed"
+			}
+			installFakeGooseCLI(t, scenario)
 			provider, err := Start(t.Context(), agent.Options{
 				AgentID:                  "goose-mode-refused",
 				WorkingDir:               t.TempDir(),
@@ -195,8 +207,8 @@ func TestStartGooseCLI_ReportsPermissionPresetRefusal(t *testing.T) {
 				RequiredPermissionPreset: tc.preset,
 			}, agent.NewProviderServices(&agenttest.Sink{}))
 			require.Nil(t, provider)
-			require.ErrorContains(t, err, "unknown permission mode")
-			if tc.preset != nil {
+			require.ErrorContains(t, err, message)
+			if tc.preset != nil && !tc.internalFailure {
 				require.ErrorIs(t, err, agent.ErrPermissionPresetUnavailable)
 			} else {
 				require.NotErrorIs(t, err, agent.ErrPermissionPresetUnavailable)

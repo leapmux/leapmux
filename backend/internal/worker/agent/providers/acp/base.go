@@ -2992,8 +2992,8 @@ func (b *Base) ApplyPermissionModeStartup(handshake *SessionResult, opts agentap
 		err := b.applyStartupPermissionMode(mode, opts.NewSessionDefaultOptionIDs[agentapi.OptionIDPermissionMode])
 		// A native reply to the mode write can refuse the preset before the
 		// Manager receives a settings snapshot for this session.
-		var refusal *providerkit.JSONRPCResponseError
-		if mode == opts.RequiredPermissionPreset.GetOptions()[agentapi.OptionIDPermissionMode] && errors.As(err, &refusal) {
+		if mode == opts.RequiredPermissionPreset.GetOptions()[agentapi.OptionIDPermissionMode] &&
+			providerkit.HasJSONRPCErrorCode(err, -32601, -32602) {
 			return fmt.Errorf("%w: %w", agentapi.ErrPermissionPresetUnavailable, err)
 		}
 		return err
