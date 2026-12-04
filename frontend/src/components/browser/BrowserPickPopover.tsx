@@ -3,9 +3,12 @@ import type { BrowserAgentDirectory, BrowserBindSuggestion } from './BrowserBind
 import type { PaneRect, Size } from './browserGeometry'
 import type { PickDeliveryMode } from './browserPick'
 import type { BrowserPick, BrowserSourceLocation } from '~/generated/proto/leapmux/v1/browser_pb'
+import SendHorizontal from 'lucide-solid/icons/send-horizontal'
 import X from 'lucide-solid/icons/x'
 import { createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
+import { Spinner } from '~/components/common/Spinner'
 import { Tooltip } from '~/components/common/Tooltip'
 import { clamp } from '~/lib/clamp'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
@@ -19,7 +22,7 @@ const GAP_PX = 8
 export interface PickSend {
   agentId: string
   note: string
-  mode: PickDeliveryMode
+  mode: PickDeliveryMode | 'send'
 }
 
 /** The element of a pick as the popover's first line states it: `button "Save changes"`. */
@@ -107,7 +110,8 @@ export const BrowserPickPopover: Component<BrowserPickPopoverProps> = (props) =>
   // The agent that the user chose here. Until the user chooses, the popover
   // follows the binding, so a binding made elsewhere meanwhile takes effect.
   const [chosen, setChosen] = createSignal<string>()
-  const [sending, setSending] = createSignal(false)
+  const [pendingMode, setPendingMode] = createSignal<PickSend['mode']>()
+  const sending = () => pendingMode() !== undefined
 
   const boundAgent = () => props.directory.agents().some(agent => agent.id === props.boundAgentId)
     ? props.boundAgentId
@@ -115,6 +119,12 @@ export const BrowserPickPopover: Component<BrowserPickPopoverProps> = (props) =>
   const agentId = () => chosen() ?? boundAgent()
   const working = () => agentId() !== '' && props.directory.isWorking(agentId())
   const canSteer = () => agentId() !== '' && props.directory.canSteer(agentId())
+  const showRunningActions = () => {
+    const mode = pendingMode()
+    return mode === undefined
+      ? working()
+      : mode !== 'send'
+  }
 
   // The crop as an object URL, released with the popover.
   const cropUrl = createMemo(() => {
@@ -134,11 +144,11 @@ export const BrowserPickPopover: Component<BrowserPickPopoverProps> = (props) =>
     setPlace(pickPopoverPlace(props.anchor(), own, area))
   }
 
-  const send = async (mode: PickDeliveryMode) => {
+  const send = async (mode: PickSend['mode']) => {
     const destination = agentId()
     if (!destination || sending())
       return
-    setSending(true)
+    setPendingMode(mode)
     try {
       await props.onSend({
         agentId: destination,
@@ -150,7 +160,7 @@ export const BrowserPickPopover: Component<BrowserPickPopoverProps> = (props) =>
       // The pane told the user why; the popover stays for another try.
     }
     finally {
-      setSending(false)
+      setPendingMode(undefined)
     }
   }
 
@@ -242,17 +252,21 @@ export const BrowserPickPopover: Component<BrowserPickPopoverProps> = (props) =>
         />
         <div class={styles.pickSendButtons} data-testid="browser-pick-send-buttons">
           <Show
-            when={working()}
+            when={showRunningActions()}
             fallback={(
               <Tooltip text={noAgentReason()}>
                 <button
                   type="button"
-                  class="small"
+                  class={`small ${styles.labeledButton}`}
                   data-testid="browser-pick-send"
+                  aria-busy={sending()}
                   disabled={!agentId() || sending()}
-                  onClick={() => void send('queue')}
+                  onClick={() => void send('send')}
                 >
-                  Send
+                  <Show when={sending()} fallback={<Icon icon={SendHorizontal} size="sm" />}>
+                    <Spinner data-testid="browser-pick-send-spinner" />
+                  </Show>
+                  <span>Send</span>
                 </button>
               </Tooltip>
             )}

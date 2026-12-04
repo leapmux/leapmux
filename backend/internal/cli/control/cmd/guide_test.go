@@ -99,9 +99,9 @@ func TestGuideCanonicalAliasesResolveOnCommandTree(t *testing.T) {
 	assert.GreaterOrEqual(t, checked, 20, "expected to verify every documented command alias")
 }
 
-// guideBrowserCommand matches a `leapmux browser` command in the guide, up to
-// the end of its code span, a shell comment, a pipe, or the end of the line.
-var guideBrowserCommand = regexp.MustCompile("leapmux browser([^`#|\n]*)")
+// guideBrowserCommand matches a browser command and any shell substitution
+// that opens before it. It stops at a code span, comment, pipe or newline.
+var guideBrowserCommand = regexp.MustCompile("(\\$\\()?leapmux browser([^`#|\n]*)")
 
 // Every `leapmux browser` command that the guide shows runs a leaf of the
 // browser group with full command names, and every flag of it is one that the
@@ -115,7 +115,11 @@ func TestGuideBrowserCommandsRunRealLeaves(t *testing.T) {
 	root := NewCommand()
 	checked := 0
 	for _, match := range guideBrowserCommand.FindAllStringSubmatch(guideText, -1) {
-		words, err := splitShellWords(match[1])
+		args := strings.TrimSpace(match[2])
+		if match[1] != "" {
+			args = strings.TrimSuffix(args, ")")
+		}
+		words, err := splitShellWords(args)
 		if !assert.NoErrorf(t, err, "the guide's %q does not split", match[0]) || len(words) == 0 {
 			// The group itself, named in prose, runs no leaf.
 			continue

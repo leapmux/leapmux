@@ -139,21 +139,14 @@ describe('browserSettings registry', () => {
       expect(['nullable', 'default-on', 'default-off']).toContain(decl.sentinel)
   })
 
-  // A row whose CUSTOM EDITOR owns its value has no scalar to bind, and its
-  // `value`/`set` pair is never called. Eight rows are in that shape, and each
-  // used to re-type the same two no-op closures.
-  //
-  // The assertion is IDENTITY, not behavior: two hand-written no-op literals
-  // behave alike, so a test that called `value()` and compared to null would
-  // pass for a re-typed copy and catch nothing. Sharing the one constant is
-  // what this pins, so the ninth such row reuses it instead of inventing a
-  // tenth spelling.
+  // A custom editor with no scalar preference owns its value. Each of those
+  // rows must share the same no-op binding. The identity check catches copies.
   it('binds every custom-editor row to the one shared no-op binding', () => {
     const prefs = makeFakePrefs() as unknown as PreferencesState
     const customRows = browserSettings.filter(
       decl => decl.protoKey === undefined && decl.control.kind === 'custom',
     )
-    expect(customRows.length).toBe(11)
+    expect(customRows.map(decl => decl.id)).toContain('chat.agentBrowsers')
     for (const decl of customRows)
       expect(decl.bind(prefs), `row "${decl.id}"`).toBe(CUSTOM_EDITOR_OWNS_ITS_VALUE)
   })

@@ -26,7 +26,6 @@ describe('createBrowserStore', () => {
     expect(store.state('b1')).toBeUndefined()
     expect(store.frame('b1')).toBeUndefined()
     expect(store.connection('b1')).toBe('idle')
-    expect(store.activePageTitle('b1')).toBe('')
   })
 
   // A state event states the whole state, so it replaces the stored one: a
@@ -40,20 +39,6 @@ describe('createBrowserStore', () => {
     store.applyState('b1', next)
     expect(store.state('b1')).toBe(next)
     expect(store.state('b1')?.dialog).toBeUndefined()
-  })
-
-  it('reads the title of the active page', () => {
-    const store = createBrowserStore()
-    store.applyState('b1', state())
-    expect(store.activePageTitle('b1')).toBe('Home')
-    store.applyState('b1', state({ activePageId: 'p2' }))
-    expect(store.activePageTitle('b1')).toBe('Settings')
-  })
-
-  it('reads no title when the active page is not among the pages', () => {
-    const store = createBrowserStore()
-    store.applyState('b1', state({ activePageId: 'p9' }))
-    expect(store.activePageTitle('b1')).toBe('')
   })
 
   it('keeps the tabs apart', () => {
@@ -86,15 +71,15 @@ describe('createBrowserStore', () => {
     expect(store.frame('b1')).not.toHaveProperty('jpeg')
   })
 
-  // A frame arrives 60 times a second; a reader of the page title must not
+  // A frame arrives 60 times a second; a reader of the page state must not
   // re-run for any of them.
-  it('notifies no reader of the title when a frame lands', () => {
+  it('notifies no reader of the page state when a frame lands', () => {
     const store = createBrowserStore()
     store.applyState('b1', state())
     let runs = 0
     const dispose = createRoot((d) => {
       createEffect(() => {
-        store.activePageTitle('b1')
+        store.state('b1')
         runs++
       })
       return d
@@ -111,14 +96,14 @@ describe('createBrowserStore', () => {
 
   it('notifies a reader that asked before the first state arrived', () => {
     const store = createBrowserStore()
-    const titles: string[] = []
+    const pages: string[] = []
     const dispose = createRoot((d) => {
-      createEffect(() => titles.push(store.activePageTitle('b1')))
+      createEffect(() => pages.push(store.state('b1')?.activePageId ?? ''))
       return d
     })
-    expect(titles).toEqual([''])
+    expect(pages).toEqual([''])
     store.applyState('b1', state())
-    expect(titles).toEqual(['', 'Home'])
+    expect(pages).toEqual(['', 'p1'])
     dispose()
   })
 
@@ -274,14 +259,14 @@ describe('createBrowserStore', () => {
     const store = createBrowserStore()
     store.applyState('b1', state())
     store.applyState('b2', state({ tabId: 'b2' }))
-    const titles: string[] = []
+    const pages: string[] = []
     const dispose = createRoot((d) => {
-      createEffect(() => titles.push(store.activePageTitle('b1')))
+      createEffect(() => pages.push(store.state('b1')?.activePageId ?? ''))
       return d
     })
-    expect(titles).toEqual(['Home'])
+    expect(pages).toEqual(['p1'])
     store.dropTabs(['b1'])
-    expect(titles).toEqual(['Home', ''])
+    expect(pages).toEqual(['p1', ''])
     expect(store.state('b1')).toBeUndefined()
     expect(store.state('b2')).toBeDefined()
     dispose()
@@ -294,7 +279,7 @@ describe('createBrowserStore', () => {
     store.applyState('b1', state())
     expect(() => store.dropTabs(['agent-1', 'terminal-1'])).not.toThrow()
     expect(() => store.dropTabs([])).not.toThrow()
-    expect(store.activePageTitle('b1')).toBe('Home')
+    expect(store.state('b1')?.activePageId).toBe('p1')
   })
 
   it('forgets every tab on a reset', () => {
@@ -320,9 +305,8 @@ describe('browserStore', () => {
     const storage = await import('~/lib/browserStorage')
     const { browserStore } = await import('./browser.store')
     browserStore.applyState('b1', state())
-    expect(browserStore.activePageTitle('b1')).toBe('Home')
+    expect(browserStore.state('b1')?.activePageId).toBe('p1')
     storage.setStorageAccountForTests('another-account')
     expect(browserStore.state('b1')).toBeUndefined()
-    expect(browserStore.activePageTitle('b1')).toBe('')
   })
 })

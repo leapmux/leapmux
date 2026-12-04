@@ -190,7 +190,7 @@ type Service struct {
 	// refuses every browser_egress open.
 	BrowserEgress *browser.EgressDialer
 	// browserTabs is the per-tab state of the BROWSER tabs: their locks and
-	// their pending URL rewrites. Always non-nil after New.
+	// their pending page metadata updates. Always non-nil after New.
 	browserTabs *browserTabState
 	// startedAt is when this Service was built. A BROWSER tab whose row is
 	// older was restored across a restart, so its session reports SUSPENDED
@@ -1451,7 +1451,7 @@ func (svc *Service) shutdown() {
 	// The browser closes its sessions, asks Chromium to close, and kills its
 	// process tree after the grace.
 	stops.Go(func() {
-		sessions := svc.stopBrowserURLRewrites()
+		sessions := svc.stopBrowserPageRewrites()
 		if svc.Browsers != nil {
 			svc.Browsers.Shutdown(svc.ShutdownDeadline.Cap(browserStopTimeout))
 		}
@@ -1459,7 +1459,7 @@ func (svc *Service) shutdown() {
 		// sessions still hold their final URLs after Chromium stops.
 		for _, session := range sessions {
 			unlock := svc.browserTabs.lock(session.TabID())
-			svc.rewriteBrowserURLLocked(bgCtx(), session)
+			svc.rewriteBrowserPageLocked(bgCtx(), session)
 			unlock()
 		}
 	})

@@ -76,9 +76,33 @@ claudeTest.describe('the user answers an agent that uses a Browser tab', () => {
     await tabById(page, tabId).click()
     const pane = browserPane(page, tabId)
     const approval = pane.getByTestId('browser-approval')
+    const title = approval.getByTestId('browser-approval-title')
     await expect(approval).toHaveAttribute('data-kind', 'open')
-    await expect(approval.getByTestId('browser-approval-title')).toHaveText(`${agentLabel(AGENT_TITLE)} wants to use this browser`)
+    await expect(title).toHaveText(`${agentLabel(AGENT_TITLE)} wants to use this browser`)
     await expect(approval.getByTestId('browser-approval-allow')).toBeVisible()
+
+    const titleLayout = () => title.evaluate((element) => {
+      const icon = element.previousElementSibling
+      if (!(icon instanceof SVGElement))
+        throw new TypeError('The approval title has no warning icon.')
+      const textBox = element.getBoundingClientRect()
+      const iconBox = icon.getBoundingClientRect()
+      const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight)
+      return {
+        lines: Math.round(textBox.height / lineHeight),
+        centerOffset: Math.abs(iconBox.top + iconBox.height / 2 - (textBox.top + lineHeight / 2)),
+      }
+    })
+    expect((await titleLayout()).lines).toBe(1)
+    expect((await titleLayout()).centerOffset, 'the icon centers on the title line').toBeLessThan(0.5)
+    const viewport = page.viewportSize()
+    if (!viewport)
+      throw new Error('The approval alignment test requires a fixed viewport.')
+    await page.setViewportSize({ ...viewport, width: 360 })
+    await expect.poll(async () => (await titleLayout()).lines).toBeGreaterThan(1)
+    expect((await titleLayout()).centerOffset, 'the icon centers on the first line of a wrapped title').toBeLessThan(0.5)
+    await page.setViewportSize(viewport)
+
     await approval.getByTestId('browser-approval-deny').click()
     await expect(approval).toHaveCount(0)
     const denied = await toolOutput(modelScript, start + 2, 'denied')

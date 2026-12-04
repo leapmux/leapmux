@@ -111,6 +111,11 @@ claudeTest.describe('an agent that uses a Browser tab', () => {
     const banner = browserPane(page, browserTab).getByTestId('browser-control-banner')
     await expect(banner).toHaveAttribute('data-controller', 'agent')
     await expect(banner).toContainText(agentBanner(AGENT_TITLE))
+
+    const agentBorder = await banner.evaluate(element => getComputedStyle(element).borderColor)
+    await takeControl(page, browserTab)
+    const userBorder = await banner.evaluate(element => getComputedStyle(element).borderColor)
+    expect(agentBorder, 'both controllers use the same border on all four sides').toBe(userBorder)
   })
 
   claudeTest('waits while the user controls the tab, and refuses a ref of a page that changed', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript, testPages }) => {

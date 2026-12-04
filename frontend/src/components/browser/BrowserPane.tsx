@@ -78,6 +78,8 @@ export interface BrowserPaneProps {
   resolveTab: (tabId: string) => Tab | undefined
   /** The agents that may receive the tab's picks, which the shell knows. */
   agents: BrowserAgentDirectory
+  /** Select the receiving agent after Send delivers a pick. */
+  onShowAgent: (agentId: string) => void
   /**
    * Open a page URL of the tab in the system's browser (`openInSystemBrowser`).
    * The Desktop app supplies it; the web client does not, and the toolbar then
@@ -757,7 +759,9 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
         workerId: agent.workerId || props.workerId,
         message: formatPickMessage(pick, send.note),
         attachments: pickAttachments(pick, agent.agentProvider),
-        mode: send.mode,
+        mode: send.mode === 'send'
+          ? 'queue'
+          : send.mode,
         inputId: sendAttempt.inputId,
       })
     }
@@ -766,8 +770,11 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
       throw err
     }
     sendAttempt = undefined
-    if (openPick()?.pick === pick)
+    if (openPick()?.pick === pick) {
       setOpenPick(undefined)
+      if (send.mode === 'send' && onScreen())
+        props.onShowAgent(send.agentId)
+    }
     if (result.steerError !== undefined)
       showWarnToast('The element waits in the agent\'s queue, because the steer failed', result.steerError)
     else if (send.mode === 'steer' && !result.steered)

@@ -581,17 +581,24 @@ func newBrowserOpenLeaf() *cobra.Command {
 		Short: "Open a web page in your browser tab, or in a new browser tab",
 		Long: `Open a web page in your browser tab, or in a new browser tab.
 
-Without --new, open navigates your default browser tab: the newest browser tab
-that this tab owns or is bound to. When there is none, and always with --new,
---network, or --profile, open creates a browser tab right after this tab (or
-the --after tab), in the background unless --focus, and prints its id. The new
-tab runs on the Worker that runs this tab, or on --worker, and reaches the
-network of that Worker, or of --network.
+Inside a LeapMux tab, open with a URL uses the newest browser tab that this
+tab owns or is bound to. If there is none, it creates one. Use --tab to
+target an existing browser tab explicitly. The --new, --after, --tile,
+--network, and --profile flags create a new tab.
+
+By default, the new tab follows the calling tab. Use --after to place it
+after another tab or --tile to place it in a specific tile, including a tile
+in a floating window. Outside a LeapMux tab, give --tab to navigate an
+existing tab, or --after or --tile to create one. Open prints the new tab's
+id. It opens in the background unless you pass --focus. It runs on this
+tab's Worker or on --worker, and reaches that Worker's network unless you
+pass --network.
 
 A browser on another Worker uses that Worker's IP address and reaches its
 machine's servers at localhost: run it on the Desktop's local Worker to browse
-with your own IP address. Each later command for that tab then needs the same
---worker. With --network, the browser runs on its Worker and every
+with your own IP address. Pass --tab to route later commands to the tab's
+Worker, or use --worker to select where the CLI looks for the default tab.
+With --network, the browser runs on its Worker and every
 connection of its pages leaves from the --network Worker, so a page at
 localhost is a server on that Worker's machine.
 
@@ -602,23 +609,25 @@ only the user opens a tab with one: inside an agent's or a terminal's tab,
 the Worker refuses it. One tab at a time uses a profile.`,
 		Mutates: true,
 		Args: map[string]string{
-			"url": `An http or https URL, or "about:blank". Only --new may leave it out, for a blank page.`,
+			"url": `An http or https URL, or "about:blank". Omit it with a creation flag such as --new or --tile to open a blank page.`,
 		},
 		Examples: []cli.Example{
 			{Command: "leapmux browser open http://localhost:5173"},
 			{Comment: "Open a second browser tab beside the first one.", Command: "leapmux browser open --new http://localhost:5173/admin"},
+			{Comment: "Split the calling tile to the right and open the page in the new tile.", Command: "right_tile=$(leapmux tile split self -q)\nleapmux browser open --tile \"$right_tile\" http://localhost:5173"},
 			{Comment: "Run the browser on this tab's Worker, and reach the app on the Worker build-box.", Command: "leapmux browser open --network name:build-box http://localhost:5173"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.Bool("new", false, "open a new browser tab even when you have one")
 			fs.Bool("focus", false, "reveal and focus the browser tab in open LeapMux windows")
 			fs.String("after", "", "when open creates a browser tab, put it right after this tab (default: the tab that runs this command)")
+			addTabTileFlag(fs)
 			for _, name := range []string{"new", "focus", "after"} {
 				cli.SetFlagGroup(fs, name, "Placement")
 			}
 			fs.String(browserNetworkFlag, "", `open a new browser tab whose connections leave from this Worker: an id, a unique id prefix, "name:<name>", or "self" (implies --new; default: the Worker that runs the browser)`)
 			fs.String(browserProfileFlag, "", "open a new browser tab in this named profile, which keeps its sign-ins; only the user may (implies --new)")
-			for _, name := range newBrowserTabFlags {
+			for _, name := range []string{browserNetworkFlag, browserProfileFlag} {
 				cli.SetFlagGroup(fs, name, browserNewTabGroup)
 			}
 			addBrowserActionFlags(fs)
@@ -630,7 +639,7 @@ the Worker refuses it. One tab at a time uses a profile.`,
 
 // newBrowserTabFlags are the flags of open that only a new browser tab takes:
 // each one makes open create a tab, as --new does.
-var newBrowserTabFlags = []string{browserNetworkFlag, browserProfileFlag}
+var newBrowserTabFlags = []string{"after", "tile", browserNetworkFlag, browserProfileFlag}
 
 // runBrowserOpen navigates the addressed browser tab, or creates one.
 func runBrowserOpen(inv *cli.Invocation) (any, error) {
@@ -673,10 +682,6 @@ func runBrowserOpen(inv *cli.Invocation) (any, error) {
 		return nil, cli.Usagef("--%s opens a new browser tab, so it excludes --%s and --%s", newTabFlag, browserTabFlag, browserPageFlag)
 	case newTab && expectURL != "":
 		return nil, cli.Usagef("--%s opens a new browser tab, so it excludes --%s", newTabFlag, browserExpectURLFlag)
-	case inv.Changed("after") && (tabInput != "" || pageID != ""):
-		return nil, cli.Usagef("--after places a new browser tab, so it excludes --%s and --%s, which navigate an open one", browserTabFlag, browserPageFlag)
-	case inv.Changed("after") && expectURL != "":
-		return nil, cli.Usagef("--after places a new browser tab, so it excludes --%s", browserExpectURLFlag)
 	}
 	focus := boolFlag(inv, "focus")
 	s, err := openSessionWith(inv, browserLimit(browserActionBudget(approvalTimeout)))
@@ -729,21 +734,31 @@ func navigateBrowserTab(s *session, tabInput, pageID, url, expectURL string, foc
 	return browserOpenResult{Target: action.Target, Effects: &action.Effects}, nil
 }
 
-// createBrowserTab creates a browser tab that opens url, right after the
-// --after tab or the calling tab. The tab runs on the Worker that workerScope
+// createBrowserTab creates a browser tab at the specified destination, or
+// after the calling tab. The tab runs on the Worker that workerScope
 // selects: --worker, or inside a LeapMux tab the Worker of the calling tab, so
 // the browser reaches the caller's servers at localhost. It reaches the
 // network of --network, and runs in the profile --profile, when given. The
 // Worker sets the owner from the calling tab, so the request states none.
 func createBrowserTab(inv *cli.Invocation, s *session, url string, focus bool) (any, error) {
-	after := stringFlag(inv, "after")
-	if after == "" && !s.hasCallingTab() {
-		return nil, cli.Usagef("give the tab that the new browser tab follows with --after").
-			WithHint("outside a LeapMux tab, no calling tab exists to put the browser tab after")
-	}
-	ref, err := s.resolveTab(resolve.KindTab, after, resolve.Need{WorkspaceID: true, Want: resolve.Wants{TileID: true}})
-	if err != nil {
-		return nil, err
+	var dest placement
+	if inv.Changed("tile") {
+		var err error
+		dest, err = s.placement()
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		after := stringFlag(inv, "after")
+		if after == "" && !s.hasCallingTab() {
+			return nil, cli.Usagef("choose a destination with --tile or --after").
+				WithHint("outside a LeapMux tab, there is no calling tab to put the browser tab after")
+		}
+		ref, err := s.resolveTab(resolve.KindTab, after, resolve.Need{WorkspaceID: true, Want: resolve.Wants{TileID: true}})
+		if err != nil {
+			return nil, err
+		}
+		dest = placement{WorkspaceID: ref.WorkspaceID, TileID: ref.TileID, Position: positionSpec{kind: positionAfter, refID: ref.ID}}
 	}
 	workerID, err := s.workerScope()
 	if err != nil {
@@ -753,7 +768,7 @@ func createBrowserTab(inv *cli.Invocation, s *session, url string, focus bool) (
 	if err != nil {
 		return nil, err
 	}
-	creation, err := resolveTabCreation(s.ctx, s.c, id.Generate(), ref.WorkspaceID, ref.TileID, positionSpec{kind: positionAfter, refID: ref.ID})
+	creation, err := resolveTabCreation(s.ctx, s.c, id.Generate(), dest.WorkspaceID, dest.TileID, dest.Position)
 	if err != nil {
 		return nil, err
 	}
@@ -782,7 +797,7 @@ func createBrowserTab(inv *cli.Invocation, s *session, url string, focus bool) (
 	return browserOpenResult{
 		Created:     true,
 		Target:      browserTargetView{TabID: creation.GetTabId(), URL: url},
-		WorkspaceID: ref.WorkspaceID,
+		WorkspaceID: dest.WorkspaceID,
 		TileID:      resp.GetPublication().GetTileId(),
 		Position:    resp.GetPublication().GetPosition(),
 	}, nil

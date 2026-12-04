@@ -469,6 +469,7 @@ export function createTabView(opts: CreateTabViewOpts) {
           ...base,
           type: TabType.BROWSER,
           url: m.browserUrl ?? '',
+          title: m.browserTitle,
           ownerTabId: m.browserOwnerTabId ?? '',
           boundAgentId: m.browserBoundAgentId ?? '',
           networkWorkerId: m.browserNetworkWorkerId ?? '',

@@ -101,7 +101,9 @@ describe('browserBindSuggestions', () => {
       agents: [readOnlyChild, API, FIX_AUTH],
       ownerTabId: '',
       server: undefined,
-    })).toEqual([{ agent: API, reason: 'most recent' }])
+    })).toEqual([
+      { agent: API, reason: 'most recent' },
+    ])
   })
 
   it('suggests nothing when no agent can receive a pick', () => {

@@ -284,6 +284,31 @@ func (s *Session) URL() string {
 	return s.url
 }
 
+// TabPageMetadata is the active page's URL and title for the private tab payload.
+type TabPageMetadata struct {
+	URL   string
+	Title string
+}
+
+// TabPage returns the last committed URL and the active page's title. It
+// reports false when no page is active, such as while the session is suspended.
+func (s *Session) TabPage() (TabPageMetadata, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	metadata := TabPageMetadata{URL: s.url}
+	page := s.pages[s.active]
+	if page == nil {
+		return metadata, false
+	}
+	// A target update can arrive before the navigation commits. Wait for the
+	// URL of the title to match the URL the tab keeps.
+	if page.url == metadata.URL {
+		const maxTabPageTitleBytes = 2048
+		metadata.Title = capUTF8(page.title, maxTabPageTitleBytes)
+	}
+	return metadata, true
+}
+
 // Controller is the session's controller.
 func (s *Session) Controller() leapmuxv1.BrowserController {
 	s.mu.Lock()
@@ -794,6 +819,9 @@ func (s *Session) setActivePageLocked(pageID string) {
 		s.popup = nil
 		s.active = pageID
 		s.activeRevision++
+		if page := s.pages[pageID]; page != nil && page.committedURL != "" {
+			s.url = page.committedURL
+		}
 	}
 }
 
@@ -1426,8 +1454,11 @@ func (s *Session) runsOn(proc *browserProcess) bool {
 func (s *Session) commitMainFrame(p *Page, url string) {
 	s.mu.Lock()
 	s.navigatedSinceHandBack = true
-	if s.active == p.id && URLAllowed(url) == nil {
-		s.url = url
+	if URLAllowed(url) == nil {
+		p.committedURL = url
+		if s.active == p.id {
+			s.url = url
+		}
 	}
 	if s.active == p.id && s.reopened == nil {
 		s.clearReopenStatusLocked()

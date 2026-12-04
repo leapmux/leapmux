@@ -269,8 +269,11 @@ func (svc *Service) resolveBrowserTab(ctx context.Context, caller channel.Caller
 		sendBrowserSessionError(sender, err)
 		return nil, false
 	}
-	if _, known := svc.browserTabs.knownURL(tabID); !known {
-		svc.browserTabs.rememberURL(tabID, row.payload.GetUrl())
+	if _, known := svc.browserTabs.knownPage(tabID); !known {
+		svc.browserTabs.rememberPage(tabID, browser.TabPageMetadata{
+			URL:   row.payload.GetUrl(),
+			Title: row.payload.GetTitle(),
+		})
 	}
 	callCtx, release := svc.browserTabs.beginUse(ctx, caller.UserID, actor, tabID, scope)
 	return &browserCall{ctx: callCtx, release: release, owner: caller.UserID, actor: actor, tabID: tabID, session: session, stored: row}, true

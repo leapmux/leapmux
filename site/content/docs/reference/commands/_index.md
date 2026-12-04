@@ -31,7 +31,7 @@ This section lists every control command of `leapmux` with its arguments, flags,
 
 ## Flags of every command
 
-Every control command takes these output flags, and every online command takes `--hub`, `--ssh`, and `--via-worker` (offline commands such as `guide`, `context show`, and `context clear` do not contact a Hub, `ssh` subcommands take the SSH target as a positional argument, and local-only `ssh bridge` and `context use` reject `--via-worker`). Commands marked as not supporting `-q` / `--quiet` reject `--quiet` with exit code 2.
+Every control command takes these output flags. Online commands generally take `--hub`, `--ssh`, and `--via-worker`. Browser commands inside a managed tab refuse `--hub`. Offline commands such as `guide`, `context show`, and `context clear` do not contact a Hub. The `ssh` subcommands take the SSH target as a positional argument, and local-only `ssh bridge` and `context use` reject `--via-worker`. Commands that lack `-q` / `--quiet` support reject `--quiet` with exit code 2.
 
 | Flag | Description |
 |---|---|

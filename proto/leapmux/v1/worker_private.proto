@@ -219,7 +219,7 @@ message ImageTabPayload {
 }
 
 // BrowserTabPayload is the creation data of a BROWSER tab. The Worker rewrites
-// url and bound_agent_id in place (UpdateWorkerTabPayload) and publishes
+// url, title and bound_agent_id in place (UpdateWorkerTabPayload) and publishes
 // TabPayloadRegistered again, so that a restarted Worker and a late client
 // read the current values.
 message BrowserTabPayload {
@@ -243,6 +243,9 @@ message BrowserTabPayload {
   // It matches ^[a-z0-9][a-z0-9-]{0,31}$. Only the user opens a tab with a
   // profile, and a profile backs one tab at a time.
   string profile = 5;
+  // The title of the active page. Clients can label a background tab from
+  // this payload before they open a WatchBrowser stream.
+  string title = 6;
 }
 
 message TabPayloadRegistered {

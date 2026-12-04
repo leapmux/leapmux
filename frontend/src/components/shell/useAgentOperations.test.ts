@@ -597,9 +597,7 @@ describe('useAgentOperations', () => {
     it('resolves with the id of the agent tab that it opened', async () => {
       await createRoot(async (dispose) => {
         try {
-          mockListAvailableProviders.mockResolvedValue({
-            providers: [AgentProvider.CLAUDE_CODE],
-          })
+          mockListAvailableProviders.mockResolvedValue(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
           mockOpenAgent.mockResolvedValue({
             agent: create(AgentInfoSchema, { workerId: 'w-1', workingDir: '/tmp' }),
           })
@@ -621,9 +619,7 @@ describe('useAgentOperations', () => {
     it('resolves with no id when the Worker refuses the open', async () => {
       await createRoot(async (dispose) => {
         try {
-          mockListAvailableProviders.mockResolvedValue({
-            providers: [AgentProvider.CLAUDE_CODE],
-          })
+          mockListAvailableProviders.mockResolvedValue(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
           mockOpenAgent.mockRejectedValue(new ConnectError('no such directory', Code.NotFound))
           const { ops } = setup()
           await flush()
@@ -641,9 +637,7 @@ describe('useAgentOperations', () => {
     it('adds the agent beside the tab on screen when the caller does not select it', async () => {
       await createRoot(async (dispose) => {
         try {
-          mockListAvailableProviders.mockResolvedValue({
-            providers: [AgentProvider.CLAUDE_CODE],
-          })
+          mockListAvailableProviders.mockResolvedValue(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
           mockOpenAgent.mockResolvedValue({
             agent: create(AgentInfoSchema, { workerId: 'w-1', workingDir: '/tmp' }),
           })

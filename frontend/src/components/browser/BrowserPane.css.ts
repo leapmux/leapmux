@@ -116,11 +116,6 @@ export const banner = style({
   fontSize: 'var(--text-7)',
 })
 
-/** The inline-start border uses the primary color while an agent controls the tab. */
-export const bannerAgent = style({
-  borderInlineStartColor: 'var(--primary)',
-})
-
 export const bannerRow = style({
   display: 'flex',
   alignItems: 'center',
@@ -196,6 +191,7 @@ export const approvalTitle = style({
 /** The warning icon, in the semantic text color that passes AA on the warning surface. */
 export const approvalIcon = style({
   flexShrink: 0,
+  height: '1lh',
   color: 'var(--warning-text)',
 })
 
