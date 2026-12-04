@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"context"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/setupreply"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -88,4 +91,18 @@ func TestSetupMutationsWaitWhileWorkerIPCIsConnected(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestSetupIPCRejectsADialFailureBeforeSending(t *testing.T) {
+	client, err := control.NewLocalClient("unix:///unused-fixture.sock", "test-token")
+	require.NoError(t, err)
+	client.StreamHTTPClient.Transport = setupRoundTripper(func(*http.Request) (*http.Response, error) {
+		return nil, &net.OpError{Op: "dial", Net: "unix", Err: io.ErrUnexpectedEOF}
+	})
+	dest := setupDestination{session: &session{c: client}, worker: "fixture-worker"}
+	_, err = setupWorkerCall(t.Context(), dest, rpc.WorkerSystemServiceApplySetupProcedure, &pb.ApplySetupRequest{}, &pb.ApplySetupResponse{})
+	var failure *codedRPCError
+	require.ErrorAs(t, err, &failure)
+	assert.Equal(t, stageChannelOpenFailed, failure.Code)
+	assert.False(t, setupreply.IsLost(failure.Cause))
 }

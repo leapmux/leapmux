@@ -34,6 +34,12 @@ type setupReplyDelegation struct{}
 func (setupReplyDelegation) GetBearer(context.Context, userid.UserID) (string, error) { return "", nil }
 func (setupReplyDelegation) DropBearer(context.Context, userid.UserID, string) error  { return nil }
 
+const (
+	setupPeerClose = iota + 1
+	setupSocketClose
+	setupPolicyClose
+)
+
 func TestServerRelaysOnlyASentSetupMutationReplyLoss(t *testing.T) {
 	instance := solotest.Start(t)
 	upstream, err := url.Parse(instance.HubURL)
@@ -45,7 +51,7 @@ func TestServerRelaysOnlyASentSetupMutationReplyLoss(t *testing.T) {
 			req.Out.AddCookie(cookie)
 		}
 	}}
-	var dropReply atomic.Bool
+	var closeReply atomic.Int32
 	observedReply := make(chan struct{}, 1)
 	relay := hubtransporttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != contracts.WSRouteChannel {
@@ -81,9 +87,18 @@ func TestServerRelaysOnlyASentSetupMutationReplyLoss(t *testing.T) {
 			if err != nil {
 				return
 			}
-			if dropReply.Swap(false) {
+			switch closeReply.Swap(0) {
+			case setupPeerClose:
+				observedReply <- struct{}{}
+				require.NoError(t, channelwire.WriteChannelMessage(ctx, client, channelwire.CloseNotification(msg.GetChannelId())))
+				return
+			case setupSocketClose:
 				observedReply <- struct{}{}
 				_ = client.Close(websocket.StatusGoingAway, "fixture relay closed")
+				return
+			case setupPolicyClose:
+				observedReply <- struct{}{}
+				_ = client.Close(websocket.StatusPolicyViolation, "fixture identity refused")
 				return
 			}
 			if err := channelwire.WriteChannelMessage(ctx, client, msg); err != nil {
@@ -114,11 +129,30 @@ func TestServerRelaysOnlyASentSetupMutationReplyLoss(t *testing.T) {
 	refusal, err := call(instance.WorkerID)
 	require.NoError(t, err, "the target Worker's own refusal stays in-band")
 	require.NotNil(t, refusal.GetError(), "the fixture Apply makes no valid setup request")
-	dropReply.Store(true)
+	closeReply.Store(setupSocketClose)
 	_, err = call(instance.WorkerID)
 	testutil.Receive(t, observedReply, "the target Worker's reply before dropping it")
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeInternal, connect.CodeOf(err))
 	assert.Contains(t, err.Error(), "fixture relay closed")
 	assert.True(t, setupreply.IsRelayedLoss(err))
+
+	refusal, err = call(instance.WorkerID)
+	require.NoError(t, err)
+	require.NotNil(t, refusal.GetError())
+	closeReply.Store(setupPeerClose)
+	_, err = call(instance.WorkerID)
+	testutil.Receive(t, observedReply, "the target Worker's reply before sending the channel close")
+	require.Error(t, err)
+	assert.True(t, setupreply.IsRelayedLoss(err))
+
+	refusal, err = call(instance.WorkerID)
+	require.NoError(t, err)
+	require.NotNil(t, refusal.GetError())
+	closeReply.Store(setupPolicyClose)
+	_, err = call(instance.WorkerID)
+	testutil.Receive(t, observedReply, "the target Worker's reply before sending the policy close")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "fixture identity refused")
+	assert.False(t, setupreply.IsRelayedLoss(err))
 }

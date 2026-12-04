@@ -29,6 +29,12 @@ type Lost struct{ Cause error }
 func (e *Lost) Error() string { return e.Cause.Error() }
 func (e *Lost) Unwrap() error { return e.Cause }
 
+// IsLost reports whether a transport recorded that the mutation was sent.
+func IsLost(err error) bool {
+	var lost *Lost
+	return errors.As(err, &lost)
+}
+
 // AfterSend records a lost reply only for Apply and Resume.
 func AfterSend(method string, err error) error {
 	if WaitsWhileConnected(method) && TransportLost(err) {
@@ -63,8 +69,7 @@ func TransportLost(err error) bool {
 // MarkRelayed preserves the relay's code and message. Connect does not send
 // the local error cause, so the IPC reply carries it as an error detail.
 func MarkRelayed(verdict *connect.Error, cause error) *connect.Error {
-	var lost *Lost
-	if !errors.As(cause, &lost) {
+	if !IsLost(cause) {
 		return verdict
 	}
 	detail, err := connectproto.NewErrorDetail(wrapperspb.String(relayMarker))

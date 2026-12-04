@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"slices"
 	"strings"
 	"time"
@@ -240,7 +239,8 @@ func reconcileSetupReply(ctx context.Context, routes *setupRoutes, dest setupDes
 		return receipt, err
 	}
 	var failure *codedRPCError
-	if !errors.As(err, &failure) || failure.Code != stageRPCFailed || !setupReplyLost(dest.session.c, failure.Cause) {
+	if !errors.As(err, &failure) || failure.Code != stageRPCFailed ||
+		(!setupreply.IsLost(failure.Cause) && !setupreply.IsRelayedLoss(failure.Cause)) {
 		return receipt, err
 	}
 	checkCtx, cancel := rpcDeadline(ctx)
@@ -273,21 +273,6 @@ func reconcileSetupReply(ctx context.Context, routes *setupRoutes, dest setupDes
 	default:
 		return nil, errors.Join(err, errors.New("the setup receipt reports an unknown operation state"))
 	}
-}
-
-func setupReplyLost(peer control.Peer, cause error) bool {
-	var lost *setupreply.Lost
-	if errors.As(cause, &lost) {
-		return true
-	}
-	if _, ipc := peer.(*control.WorkerIPCClient); !ipc {
-		return false
-	}
-	var network *net.OpError
-	if errors.As(cause, &network) && network.Op == "dial" {
-		return false
-	}
-	return setupreply.TransportLost(cause) || setupreply.IsRelayedLoss(cause)
 }
 
 func (d setupDestination) history(ctx context.Context, id, scope string) ([]*pb.SetupResultSummary, error) {

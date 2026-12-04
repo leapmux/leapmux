@@ -175,15 +175,36 @@ func (e *Endpoint) buildLocal(endpointURL string) error {
 	// dial is wired into the transport, which makes the host portion cosmetic.
 	e.baseURL = locallisten.LocalConnectURL
 
+	socketDial := localSocketDialWithBudget(dial)
 	h2c := e.newTransport(protocolsH2C)
-	h2c.DialContext = locallisten.HTTPDialContext(dial)
+	h2c.DialContext = locallisten.HTTPDialContext(socketDial)
 	h2c.Proxy = nil
 	h1 := e.newTransport(protocolsHTTP1)
-	h1.DialContext = locallisten.HTTPDialContext(dial)
+	h1.DialContext = locallisten.HTTPDialContext(socketDial)
 	h1.Proxy = nil
 
 	e.wireCleartext(h2c, h1, dial)
 	return nil
+}
+
+type localDialTimeoutKey struct{}
+
+// WithLocalDialTimeout limits an IPC socket dial without limiting the request
+// or response. The local transports read the value when they start a dial.
+func WithLocalDialTimeout(ctx context.Context, timeout time.Duration) context.Context {
+	return context.WithValue(ctx, localDialTimeoutKey{}, timeout)
+}
+
+func localSocketDialWithBudget(dial func(context.Context) (net.Conn, error)) func(context.Context) (net.Conn, error) {
+	return func(ctx context.Context) (net.Conn, error) {
+		timeout, _ := ctx.Value(localDialTimeoutKey{}).(time.Duration)
+		if timeout <= 0 {
+			return dial(ctx)
+		}
+		dialCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		return dial(dialCtx)
+	}
 }
 
 // proxyForRequest is http.ProxyFromEnvironment, replaced by this package's own

@@ -86,6 +86,7 @@ type Channel struct {
 	closed     atomic.Bool
 	closeErrMu sync.Mutex
 	closeErr   error
+	peerClose  atomic.Bool // The relay sent a channel CLOSE without an error reason.
 
 	// The first Close caller signals closeFinished. The receiver also has
 	// to return, since a WebSocket read can initiate transport close itself.
@@ -835,7 +836,16 @@ func (ch *Channel) waitForRPCResponse(ctx context.Context, method string, respCh
 	case <-fallbackCh:
 		return nil, fmt.Errorf("rpc timeout: %w", context.DeadlineExceeded)
 	case <-ch.ctx.Done():
-		return nil, setupreply.AfterSend(method, ch.closedErr())
+		err := ch.closedErr()
+		if setupreply.WaitsWhileConnected(method) {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if err == context.Canceled && ch.peerClose.Load() {
+				err = fmt.Errorf("the peer closed the channel: %w", net.ErrClosed)
+			}
+		}
+		return nil, setupreply.AfterSend(method, err)
 	}
 }
 
@@ -1390,6 +1400,7 @@ func (ch *Channel) recvLoop() {
 			return
 		}
 		if channelwire.IsCloseNotification(chMsg) {
+			ch.peerClose.Store(true)
 			slog.Debug("tunnel channel received close frame", "channel_id", ch.channelID)
 			return
 		}

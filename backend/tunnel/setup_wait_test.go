@@ -11,6 +11,7 @@ import (
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/setupreply"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -76,6 +77,43 @@ func TestSetupReplyWaitKeepsCallerAndChannelLifetimes(t *testing.T) {
 					assert.ErrorAs(t, err, &lost)
 				}
 			})
+		})
+	}
+}
+
+func TestSetupCallDistinguishesPeerCloseFromCallerCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		method string
+		cancel bool
+		lost   bool
+	}{
+		{name: "reports the missing setup reply", method: rpc.WorkerSystemServiceApplySetupProcedure, lost: true},
+		{name: "preserves the ordinary read error", method: rpc.WorkerSystemServiceGetSetupResultProcedure},
+		{name: "preserves caller cancellation", method: rpc.WorkerSystemServiceResumeSetupProcedure, cancel: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ch, peer, peerWS, _ := pairedRekeyChannel(t)
+			ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+			defer cancel()
+			result := make(chan error, 1)
+			go func() {
+				_, err := ch.CallRPC(ctx, tc.method, nil)
+				result <- err
+			}()
+			_, _ = readPeerRequest(t, peer, peerWS)
+			if tc.cancel {
+				cancel()
+			}
+			require.NoError(t, channelwire.WriteChannelMessage(testutil.DeadlineContext(t), peerWS, channelwire.CloseNotification(ch.channelID)))
+			err := testutil.Receive(t, result, "the RPC to stop waiting")
+			if tc.lost {
+				require.ErrorContains(t, err, "the peer closed the channel")
+				assert.True(t, setupreply.IsLost(err))
+			} else {
+				require.ErrorIs(t, err, context.Canceled)
+				assert.False(t, setupreply.IsLost(err))
+			}
 		})
 	}
 }

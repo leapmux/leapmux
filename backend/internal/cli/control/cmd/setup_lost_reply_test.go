@@ -46,6 +46,7 @@ func TestSetupCLIReadsAReceiptAfterLosingTheMutationReply(t *testing.T) {
 		refuse        bool
 		unknownDetail bool
 		changeOwner   bool
+		preHeaderLoss bool
 		wrongScope    bool
 		state         pb.SetupRunState
 		wantExit      int
@@ -53,6 +54,7 @@ func TestSetupCLIReadsAReceiptAfterLosingTheMutationReply(t *testing.T) {
 		wantReceipt   bool
 	}{
 		{name: "uses the completed Apply receipt", state: pb.SetupRunState_SETUP_RUN_STATE_COMPLETE, wantExit: cli.ExitOK, wantRead: true, wantReceipt: true},
+		{name: "recovers a reply lost before its headers", preHeaderLoss: true, state: pb.SetupRunState_SETUP_RUN_STATE_COMPLETE, wantExit: cli.ExitOK, wantRead: true, wantReceipt: true},
 		{name: "reports an active Resume as incomplete", resume: true, state: pb.SetupRunState_SETUP_RUN_STATE_IN_PROGRESS, wantExit: cli.ExitFailure, wantRead: true, wantReceipt: true},
 		{name: "rejects an unrelated recovery scope", wrongScope: true, state: pb.SetupRunState_SETUP_RUN_STATE_COMPLETE, wantExit: cli.ExitFailure, wantRead: true},
 		{name: "keeps an explicit refusal", refuse: true, state: pb.SetupRunState_SETUP_RUN_STATE_COMPLETE, wantExit: cli.ExitFailure},
@@ -153,19 +155,32 @@ func TestSetupCLIReadsAReceiptAfterLosingTheMutationReply(t *testing.T) {
 			})
 			mux := http.NewServeMux()
 			connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(0))
-			socket := hubtransporttest.NewSocketServer(t, "setup-reply", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				raw := httptest.NewRecorder()
 				mux.ServeHTTP(raw, r)
+				lostReply := truncate.Swap(false)
+				if lostReply && tc.preHeaderLoss {
+					conn, _, err := http.NewResponseController(w).Hijack()
+					require.NoError(t, err)
+					require.NoError(t, conn.Close())
+					return
+				}
 				for key, values := range raw.Header() {
 					w.Header()[key] = values
 				}
-				if truncate.Swap(false) {
+				if lostReply {
 					w.Header().Set("Content-Length", strconv.Itoa(raw.Body.Len()+1))
 				}
 				w.WriteHeader(raw.Code)
 				_, _ = w.Write(raw.Body.Bytes())
-			}))
-			t.Setenv("LEAPMUX_CONTROL_SOCK", socket)
+			})
+			var endpoint string
+			if tc.preHeaderLoss {
+				endpoint = hubtransporttest.NewHTTP1Server(t, handler).URL
+			} else {
+				endpoint = hubtransporttest.NewSocketServer(t, "setup-reply", handler)
+			}
+			t.Setenv("LEAPMUX_CONTROL_SOCK", endpoint)
 			t.Setenv("LEAPMUX_CONTROL_TOKEN", "ipc-token")
 			out := local.run(args...)
 			require.Equal(t, tc.wantExit, out.Code, out.Stdout+out.Stderr)

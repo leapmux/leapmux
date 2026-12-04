@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http/httptrace"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -13,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/setupreply"
@@ -331,8 +334,16 @@ func withWorkerChannelMode(ctx context.Context, p control.Peer, workerID string,
 // Local calls require no additional token because the caller already holds the agent's socket.
 func localIPCCallInnerBest(ctx context.Context, c *control.WorkerIPCClient, workerID, method string, payload []byte, out proto.Message) error {
 	ipcService := c.ControlIPCService
-	if setupreply.WaitsWhileConnected(method) {
+	setupMutation := setupreply.WaitsWhileConnected(method)
+	var requestWritten atomic.Bool
+	if setupMutation {
 		ipcService = c.ControlIPCStreamService
+		ctx = hubtransport.WithLocalDialTimeout(ctx, defaultInnerRPCTimeout)
+		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				requestWritten.Store(true)
+			}
+		}})
 	}
 	ipc, err := ipcService()
 	if err != nil {
@@ -344,12 +355,15 @@ func localIPCCallInnerBest(ctx context.Context, c *control.WorkerIPCClient, work
 		TargetWorkerId: workerID,
 	})
 	if err != nil {
-		// A relay can preserve an unavailable code after a setup mutation
-		// was sent. Only its exact reply-loss detail makes that ambiguous.
-		relayedSetupLoss := setupreply.WaitsWhileConnected(method) && setupreply.IsRelayedLoss(err)
+		// A local EOF can follow a completed send. A relay also preserves
+		// its original code when it reports that the sibling reply was lost.
+		if requestWritten.Load() {
+			err = setupreply.AfterSend(method, err)
+		}
+		setupLoss := setupMutation && (setupreply.IsLost(err) || setupreply.IsRelayedLoss(err))
 		// Match channel_open_failed on both transports so callers can
 		// recognize the connection and authorization codes.
-		if classifyConnectCode(err) && !relayedSetupLoss {
+		if classifyConnectCode(err) && !setupLoss {
 			return &codedRPCError{Code: stageChannelOpenFailed, Cause: err}
 		}
 		return &codedRPCError{Code: stageRPCFailed, Cause: err}
