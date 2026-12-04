@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -68,11 +69,13 @@ func TestHostedDeveloperToolsSetup(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 		defer cancel()
 		var command *exec.Cmd
+		var ownedMac *procutil.ProcessIdentity
 		if runtime.GOOS == "darwin" {
 			// Distributed mode signs in through the disposable Hub browser.
 			hub := solotest.Start(t)
 			driver := filepath.Join("testdata", "native_setup_window.swift")
 			app := launchNativeMacWindow(t, ctx, driver, filepath.Join(root, "LeapMux Desktop.app"))
+			ownedMac = &app
 			command = exec.CommandContext(ctx, "swift", driver, "drive", strconv.Itoa(app.PID), strconv.FormatInt(app.StartTime, 10), root, skill, hub.HubURL)
 			command.Stdin = strings.NewReader(solotest.LoginPassword)
 		} else {
@@ -81,7 +84,9 @@ func TestHostedDeveloperToolsSetup(t *testing.T) {
 		}
 		trace := strings.TrimSpace(string(nativeWindowOutput(t, command)))
 		t.Log(trace)
-		if strings.Contains(trace, "PACKAGED_GUI_UNEXECUTED") {
+		skipped, err := packagedWindowUnavailable(trace, ownedMac)
+		require.NoError(t, err)
+		if skipped {
 			t.Skip("the hosted session could not exercise the packaged window")
 		}
 		require.Contains(t, trace, "PACKAGED_GUI_APPLIED")
@@ -92,6 +97,30 @@ func TestHostedDeveloperToolsSetup(t *testing.T) {
 	t.Run("sidecar restart", func(t *testing.T) {
 		checkNativeSidecarRestart(t, sidecar, nativeStatus(t, cli))
 	})
+}
+
+func packagedWindowUnavailable(trace string, app *procutil.ProcessIdentity) (bool, error) {
+	if !strings.Contains(trace, "PACKAGED_GUI_UNEXECUTED") {
+		return false, nil
+	}
+	if app != nil && !app.Runs() {
+		return false, errors.New("the packaged application exited before its window could be checked")
+	}
+	return true, nil
+}
+
+func TestPackagedWindowSkipRequiresTheLaunchedProcess(t *testing.T) {
+	owner, ok := procutil.IdentifyProcess(os.Getpid())
+	require.True(t, ok)
+	const trace = "PACKAGED_GUI_UNEXECUTED No on-screen session."
+	skip, err := packagedWindowUnavailable(trace, &owner)
+	require.NoError(t, err)
+	assert.True(t, skip)
+	changed := owner
+	changed.StartTime++
+	skip, err = packagedWindowUnavailable(trace, &changed)
+	require.Error(t, err)
+	assert.False(t, skip)
 }
 
 // TestNativeSetupBrowserSignIn exercises the packaged window driver's browser

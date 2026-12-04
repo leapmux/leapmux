@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
+import { startupPage } from './native_setup_page.mjs'
 
 const [checkout, port, skillPath] = process.argv.slice(2)
 const require = createRequire(join(checkout, 'frontend', 'package.json'))
@@ -28,9 +29,7 @@ const browser = await chromium.connectOverCDP(endpoint)
 try {
   const contexts = browser.contexts()
   assert.equal(contexts.length, 1, 'the packaged WebView owns one browser context')
-  const pages = contexts[0].pages()
-  assert.equal(pages.length, 1, 'the packaged window owns one WebView')
-  const page = pages[0]
+  const page = await startupPage(contexts[0], deadline)
   page.setDefaultTimeout(30_000)
   const connect = page.getByRole('button', { name: 'Connect', exact: true })
   const shell = page.getByRole('button', { name: /^Toggle left sidebar/ })

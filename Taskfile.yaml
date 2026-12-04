@@ -1293,6 +1293,8 @@ tasks:
     cmds:
       - cmd: cd frontend && bun run playwright install --only-shell chromium
         platforms: [darwin]
+      - cmd: node --test desktop/go/testdata/native_setup_page.test.mjs
+        platforms: [darwin]
       - cd desktop/go && node ../../scripts/run-go-tool.mjs gotestsum --format standard-verbose -- -vet=off -count=1 -timeout=10m -run '^Test(HostedDeveloperToolsSetup|NativeSetupBrowserSignIn)$' .
       - cmd: cd backend && node ../scripts/run-go-tool.mjs gotestsum --format standard-verbose -- -vet=off -tags=setup_e2e -count=1 -run '^Test(MainChecksInterruptedSetupBeforePrintingVersion|WireRecoversInterruptedSetupBeforeRestoringAgents)$' ./cmd/leapmux ./internal/worker/bootstrap
         platforms: [windows]

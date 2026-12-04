@@ -81,6 +81,9 @@ while Date() < deadline && !app.isTerminated {
     RunLoop.current.run(until: Date().addingTimeInterval(0.1))
 }
 guard observed else {
+    guard !app.isTerminated, processStartTime(pid) == started else {
+        fail("The packaged application exited before displaying its window.")
+    }
     let session = CGSessionCopyCurrentDictionary() as? [String: Any]
     if (session?[kCGSessionOnConsoleKey as String] as? Bool) == true {
         fail("The packaged application did not display an on-screen window in the console session.")
