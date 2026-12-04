@@ -1,6 +1,7 @@
 package developertools
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -164,4 +165,23 @@ func TestLocalOutgoingDispatchCanBeRetiredAfterInterruption(t *testing.T) {
 	_, err = apply(t.Context())
 	assert.ErrorIs(t, err, ErrOperationConflict)
 	assert.NoDirExists(t, filepath.Join(account.Home, ".local", "share", "bash-completion"))
+}
+
+func TestLocalOutgoingObservationDoesNotSaveAfterCancellation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses the POSIX Bash completion paths")
+	}
+	h, account, batch, req := reviewedLocalBashDispatch(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	shells := h.config.Shells
+	h.config.Shells = func() shelldiscovery.Inventory {
+		cancel()
+		return shells()
+	}
+
+	apply, err := h.SaveOutgoingForLocalApply(ctx, batch, req)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Nil(t, apply)
+	assert.NoDirExists(t, filepath.Join(account.Home, ".local"))
 }

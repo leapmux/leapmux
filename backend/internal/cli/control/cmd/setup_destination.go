@@ -198,6 +198,10 @@ func setupCall[Q proto.Message, R proto.Message](ctx context.Context, d setupDes
 	if d.host != nil {
 		return local(d.host, ctx, q)
 	}
+	return setupWorkerCall(ctx, d, method, q, reply)
+}
+
+func setupWorkerCall[Q proto.Message, R proto.Message](ctx context.Context, d setupDestination, method string, q Q, reply R) (R, error) {
 	request, cancel := setupCallDeadline(ctx, method)
 	defer cancel()
 	err := callInnerRPC(request, d.session.c, d.worker, method, q, reply)
@@ -218,8 +222,8 @@ func (d setupDestination) inspect(ctx context.Context) (*pb.InspectSetupResponse
 func (d setupDestination) preview(ctx context.Context, intent *pb.SetupIntent) (*pb.PreviewSetupResponse, error) {
 	return setupCall(ctx, d, rpc.WorkerSystemServicePreviewSetupProcedure, &pb.PreviewSetupRequest{Intent: intent}, new(pb.PreviewSetupResponse), (*developertools.Host).Preview)
 }
-func (d setupDestination) apply(ctx context.Context, q *pb.ApplySetupRequest) (*pb.ApplySetupResponse, error) {
-	return setupCall(ctx, d, rpc.WorkerSystemServiceApplySetupProcedure, q, new(pb.ApplySetupResponse), (*developertools.Host).Apply)
+func (d setupDestination) applyOnWorker(ctx context.Context, q *pb.ApplySetupRequest) (*pb.ApplySetupResponse, error) {
+	return setupWorkerCall(ctx, d, rpc.WorkerSystemServiceApplySetupProcedure, q, new(pb.ApplySetupResponse))
 }
 func (d setupDestination) result(ctx context.Context, id, op, scope string) (*pb.GetSetupResultResponse, error) {
 	return setupCall(ctx, d, rpc.WorkerSystemServiceGetSetupResultProcedure, &pb.GetSetupResultRequest{DestinationId: id, OperationId: op, RecoveryScopeId: scope}, new(pb.GetSetupResultResponse), (*developertools.Host).Result)

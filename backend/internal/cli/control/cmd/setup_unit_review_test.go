@@ -91,19 +91,19 @@ func TestSetupCLIUsesTheSavedWorkerForAFreshReview(t *testing.T) {
 	assert.Equal(t, "keep the remote command", string(data))
 }
 
-func connectSetupWorker(t *testing.T, host *developertools.Host, worker, user, origin string) {
+func connectSetupWorker(t *testing.T, host *developertools.Host, worker, user, origin string) *scriptedIPC {
 	t.Helper()
-	connectSetupWorkers(t, map[string]*developertools.Host{worker: host}, user, origin)
+	return connectSetupWorkers(t, map[string]*developertools.Host{worker: host}, user, origin)
 }
 
-func connectSetupWorkers(t *testing.T, hosts map[string]*developertools.Host, user, origin string) {
+func connectSetupWorkers(t *testing.T, hosts map[string]*developertools.Host, user, origin string) *scriptedIPC {
 	t.Helper()
 	var workers []*pb.Worker
 	for worker := range hosts {
 		workers = append(workers, &pb.Worker{Id: worker, Online: true, RegisteredBy: user})
 	}
 	slices.SortFunc(workers, func(a, b *pb.Worker) int { return strings.Compare(a.Id, b.Id) })
-	peer := startScriptedIPCWithWhoami(t, &scriptedIPC{callInner: func(req *pb.CallInnerRequest) (*pb.InnerRpcResponse, error) {
+	ipc := &scriptedIPC{callInner: func(req *pb.CallInnerRequest) (*pb.InnerRpcResponse, error) {
 		method := strings.TrimPrefix(req.Method, "worker.")
 		if strings.TrimPrefix(method, "hub.") == rpc.WorkerManagementServiceListWorkersProcedure {
 			return marshalReply(t, &pb.ListWorkersResponse{Workers: workers}), nil
@@ -145,9 +145,11 @@ func connectSetupWorkers(t *testing.T, hosts map[string]*developertools.Host, us
 			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 		}
 		return marshalReply(t, out), nil
-	}}, &pb.WhoamiResponse{UserId: user, HubUrl: origin})
+	}}
+	peer := startScriptedIPCWithWhoami(t, ipc, &pb.WhoamiResponse{UserId: user, HubUrl: origin})
 	t.Setenv("LEAPMUX_CONTROL_SOCK", peer.SocketURL)
 	t.Setenv("LEAPMUX_CONTROL_TOKEN", "ipc-token")
+	return ipc
 }
 
 func TestSetupCLIReviewsAStartupMarkerWithoutAPublicPayloadRepair(t *testing.T) {

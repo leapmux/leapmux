@@ -197,8 +197,8 @@ func (h *Host) SaveOutgoing(ctx context.Context, batch OutgoingBatch) error {
 }
 
 // SaveOutgoingForLocalApply saves the batch before any dispatch. Its returned
-// function applies the exact local review and carries proof of which missing
-// parents the outgoing save created.
+// function applies the exact local review with the recorded parent identities,
+// or reports the observation error for a local operation rejected before dispatch.
 func (h *Host) SaveOutgoingForLocalApply(ctx context.Context, batch OutgoingBatch, raw *pb.ApplySetupRequest) (func(context.Context) (*pb.ApplySetupResponse, error), error) {
 	if err := validateNewOutgoing(batch); err != nil {
 		return nil, err
@@ -210,20 +210,28 @@ func (h *Host) SaveOutgoingForLocalApply(ctx context.Context, batch OutgoingBatc
 	if s.principal.Kind != "local" {
 		return nil, errors.New("outgoing setup history requires a local CLI authority")
 	}
-	if !slices.ContainsFunc(batch.Destinations, func(d OutgoingDestination) bool {
+	localIndex := slices.IndexFunc(batch.Destinations, func(d OutgoingDestination) bool {
 		return localOutgoingMember(s.account, d) && d.OperationID == req.OperationId && d.RecoveryScopeID == req.RecoveryScopeId
-	}) {
+	})
+	if localIndex < 0 {
 		return nil, errors.New("the outgoing batch does not contain the reviewed local operation")
 	}
-	var directories applyDirectoryEvidence
-	directories.prior, err = h.planBeforeCreatingSetupDirectory(ctx, s, req.Intent, outgoingDirectory(s.account))
-	if err != nil {
+	prior, observationErr := h.planBeforeCreatingSetupDirectory(ctx, s, req.Intent, outgoingDirectory(s.account))
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if observationErr != nil {
+		batch.Destinations = slices.Clone(batch.Destinations)
+		batch.Destinations[localIndex].Admission = "rejected"
+	}
+	directories := applyDirectoryEvidence{prior: prior}
 	if err := saveOutgoing(ctx, s.account, batch, directories.recordCreatedDirectory); err != nil {
 		return nil, err
 	}
 	return func(ctx context.Context) (*pb.ApplySetupResponse, error) {
+		if observationErr != nil {
+			return nil, observationErr
+		}
 		current, err := h.journalStore(ctx, req.Intent.DestinationId)
 		if err != nil {
 			return nil, err

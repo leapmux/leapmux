@@ -363,7 +363,7 @@ func runReviewedSetup(inv *cli.Invocation, sel setupSelection, choose bool) (any
 		if d.host != nil {
 			res, e = applyLocal(inv.Context)
 		} else {
-			res, e = d.apply(inv.Context, row.applyRequest())
+			res, e = d.applyOnWorker(inv.Context, row.applyRequest())
 		}
 		if e != nil {
 			row.Error = e.Error()
