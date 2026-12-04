@@ -92,6 +92,7 @@ func TestSaveState_LeavesNoTemporaryFileBehind(t *testing.T) {
 func TestSaveState_RoundTripsEveryField(t *testing.T) {
 	cfg := &Config{DataDir: t.TempDir()}
 	in := &State{
+		HubURL: "https://hub.example", HubAuthorityID: "5fe56316-a5a6-4655-94af-5b80ae8e9e27",
 		WorkerID: "w1", AuthToken: "tok",
 		KeyMaterial: KeyMaterial{
 			X25519PrivateKey: "sk", MlkemPrivateKey: "msk", SlhdsaPrivateKey: "ssk",
@@ -128,7 +129,7 @@ func TestSaveState_PersistsOnlyThePrivateHalves(t *testing.T) {
 		keys = append(keys, k)
 	}
 	assert.ElementsMatch(t,
-		[]string{"hub_url", "worker_id", "auth_token", "x25519_private_key", "mlkem_private_key", "slhdsa_private_key"},
+		[]string{"hub_url", "hub_authority_id", "worker_id", "auth_token", "x25519_private_key", "mlkem_private_key", "slhdsa_private_key"},
 		keys)
 }
 
