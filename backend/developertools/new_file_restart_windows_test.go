@@ -73,7 +73,6 @@ func TestWindowsNewFileRecoveryAfterProcessExit(t *testing.T) {
 				assert.Equal(t, pb.SetupFileProgress_SETUP_FILE_PROGRESS_UNSPECIFIED, saved.Progress)
 				require.NoError(t, host.RecoverInterruptedFiles(t.Context()))
 				require.NoFileExists(t, step.Path, "startup cannot publish an adjacent stage")
-				t.Log("startup left the final name absent before PREPARED")
 				if tc.edit {
 					require.NoError(t, os.WriteFile(saved.StagedPath, []byte("intervening stage edit"), 0o600))
 				}
@@ -98,7 +97,6 @@ func TestWindowsNewFileRecoveryAfterProcessExit(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, saved.WindowsStagedObjectId, live.identity.object)
 				assert.NoFileExists(t, saved.StagedPath)
-				t.Log("explicit Resume published the same verified adjacent stage")
 				return
 			}
 
@@ -157,7 +155,6 @@ func TestWindowsNewFileRecoveryAfterProcessExit(t *testing.T) {
 				inherited, err := windowsNewFileAccessMatches(saved, parent, live)
 				require.NoError(t, err)
 				require.True(t, inherited)
-				t.Log("startup restored inherited access on the same published object")
 			}
 		})
 	}

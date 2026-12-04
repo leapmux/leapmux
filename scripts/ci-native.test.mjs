@@ -1,11 +1,9 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { GO_TOOL_NAMES } from './go-tools.mjs'
-import { runGoTool } from './run-go-tool.mjs'
-import { testBackendNoDocker } from './test-backend-no-docker.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const readYaml = path => Bun.YAML.parse(readFileSync(resolve(root, path), 'utf8'))
@@ -15,7 +13,6 @@ const MONITOR_TEST = 'node scripts/run-bun-tests.mjs ci-monitor --timeout 30000 
 const TAR_READER_BUILD = 'GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" go build -o .tmp/leapmux-test-tar-reader{{if eq OS "windows"}}.exe{{end}} ./scripts/test-support/tar-reader.go'
 const CI_RESULTS_TEST = 'node scripts/run-bun-tests.mjs ci-results --timeout 30000 ./scripts/run-test-suite.test.mjs ./scripts/archive-test-results.test.mjs ./scripts/run-bun-tests.test.mjs ./scripts/test-results-path.test.mjs ./scripts/test-results-tar.test.mjs ./scripts/test-support/tar-reader.test.mjs'
 const CACHE_NATIVE_TEST = 'node scripts/run-bun-tests.mjs cache-native --timeout 120000 ./scripts/cache-policy.test.mjs ./scripts/cache-snapshot.test.mjs ./scripts/cache-snapshot.native.test.mjs ./scripts/test-support.test.mjs ./scripts/run-go-tool.test.mjs ./scripts/download-go-modules.test.mjs ./scripts/download-cli-tools.test.mjs'
-const BACKEND_NO_DOCKER = 'cd backend && node ../scripts/test-backend-no-docker.mjs {{if eq (.NATIVE_BACKEND_CI | default "") "true"}}--native{{end}}'
 const fixtures = []
 
 afterEach(() => {
@@ -81,7 +78,7 @@ describe('native CI validation', () => {
 
   it('keeps cross-platform Go vet in lint instead of repeating it during tests', () => {
     const tasks = readYaml('Taskfile.yaml').tasks
-    for (const name of ['test-backend', 'test-desktop-run']) {
+    for (const name of ['test-backend', 'test-backend-no-docker-run', 'test-desktop-run']) {
       const testCommands = commands(tasks, name).filter(cmd => cmd.includes('run-go-tool.mjs gotestsum'))
       expect(testCommands).toHaveLength(1)
       expect(testCommands[0]).toContain('-- -vet=off ')
@@ -230,7 +227,10 @@ describe('native CI validation', () => {
   it('keeps native Go tests, Rust tests and Rust lint without repeated portable validation', () => {
     const tasks = readYaml('Taskfile.yaml').tasks
     const native = commands(tasks, 'test-native')
-    expect(native).toContain(BACKEND_NO_DOCKER)
+    const backendTests = native.filter(cmd => cmd.includes('cd backend && node ../scripts/run-go-tool.mjs gotestsum'))
+    expect(backendTests).toHaveLength(1)
+    const backendTask = tasks['test-native'].cmds.find(cmd => cmd.task === 'test-backend-no-docker-run')
+    expect(backendTask.vars.NATIVE_TEST_TIMEOUT).toBe('{{if eq OS "windows"}}35m{{end}}')
     expect(native.some(cmd => cmd.includes('cd desktop/go && node ../../scripts/run-go-tool.mjs gotestsum'))).toBe(true)
     expect(native).toContain('cd desktop/rust && cargo test --locked')
     expect(native).toContain('cd desktop/rust && cargo clippy --locked --all-targets -- -D warnings')
@@ -242,22 +242,9 @@ describe('native CI validation', () => {
     expect(native).toContain(CACHE_NATIVE_TEST)
     expect(native.filter(cmd => cmd !== MONITOR_TEST && cmd !== TAR_READER_BUILD && cmd !== CI_RESULTS_TEST && cmd !== CACHE_NATIVE_TEST).join('\n')).not.toMatch(/golangci-lint|GOOS=|run-bun-tests|bun run (?:lint|typecheck)|bun test|renovate/)
     expect(native.filter(cmd => cmd.includes('bun run test'))).toEqual(['cd frontend && bun run test scripts/ tests/e2e/helpers/'])
+    // The no-Docker run tests every package. The container tests skip themselves.
+    expect(backendTests[0]).toEndWith('-- -vet=off {{with .NATIVE_TEST_TIMEOUT}}-timeout={{.}} {{end}}./...')
     expect(native.some(cmd => cmd.includes('build-sidecar.mjs') || cmd.includes('go build'))).toBe(true)
-  })
-
-  it('opts in to a package deadline only for the ordinary native suite', () => {
-    const { tasks } = readYaml('Taskfile.yaml')
-    const calls = Object.entries(tasks).flatMap(([caller, definition]) =>
-      (definition.cmds ?? [])
-        .filter(entry => entry.task === 'test-backend-no-docker-run')
-        .map(entry => [caller, entry.vars ?? {}]))
-    expect(calls).toEqual([
-      ['test-backend-no-docker', {}],
-      [
-        'test-native',
-        { NATIVE_BACKEND_CI: 'true' },
-      ],
-    ])
   })
 
   it('skips the tests that need Docker in the no-Docker run, and only there', () => {
@@ -380,108 +367,5 @@ describe('native CI validation', () => {
     expect(invocation.run).toBe(`${monitor} "${expression('inputs.mode')}"`)
     expect(job.permissions.checks).toBe('write')
     expect(existsSync(resolve(root, 'scripts/ci-resource-monitor.mjs'))).toBe(true)
-  })
-})
-
-describe('testBackendNoDocker', () => {
-  it.each([
-    { native: true, platform: 'darwin' },
-    { native: true, platform: 'linux' },
-    { native: false, platform: 'win32' },
-  ])('uses the standard package selection and deadline with %j', (mode) => {
-    const calls = []
-    const status = testBackendNoDocker({
-      ...mode,
-      runTests: (tool, args) => {
-        calls.push([tool, ...args])
-        return 0
-      },
-    })
-    expect(status).toBe(0)
-    expect(calls).toEqual([
-      [
-        'gotestsum',
-        '--format',
-        'pkgname-and-test-fails',
-        '--',
-        '-vet=off',
-        './...',
-      ],
-    ])
-  })
-
-  it.each(['ordinary', 'extended'])('runs every Windows backend package once when the %s group fails', (failingGroup) => {
-    mkdirSync(join(root, '.tmp'), { recursive: true })
-    const cwd = mkdtempSync(join(root, '.tmp', 'ci-native-go-'))
-    fixtures.push(cwd)
-    const reports = join(cwd, 'reports')
-    const module = 'github.com/leapmux/leapmux'
-    writeFileSync(join(cwd, 'go.mod'), `module ${module}\ngo 1.27.0\n`)
-    for (const [dir, testName, body] of [
-      ['developertools', 'TestDeveloperTools', ''],
-      ['developertools/developertoolstest', 'TestDeveloperToolsSupport', ''],
-      [
-        'internal/independent',
-        'TestIndependentPackage',
-        failingGroup === 'ordinary'
-          ? 't.Fatal("fixture failure")'
-          : '',
-      ],
-      [
-        'internal/worker/service',
-        'TestWorkerService',
-        failingGroup === 'extended'
-          ? 't.Fatal("fixture failure")'
-          : '',
-      ],
-      ['internal/worker/service/servicehelper', 'TestWorkerServiceSupport', ''],
-    ]) {
-      mkdirSync(join(cwd, dir), { recursive: true })
-      writeFileSync(join(cwd, dir, 'fixture_test.go'), `package fixture\nimport "testing"\nfunc ${testName}(t *testing.T) { ${body} }\n`)
-    }
-
-    const goArgs = []
-    const status = testBackendNoDocker({
-      native: true,
-      platform: 'win32',
-      cwd,
-      env: { ...process.env, GOWORK: 'off', LEAPMUX_TEST_RESULTS_DIR: reports },
-      runTests: (tool, args, options) => {
-        goArgs.push(args.slice(args.indexOf('--') + 1))
-        return runGoTool(tool, args, {
-          ...options,
-          run: (command, args, options) => spawnSync(command, args, { ...options, stdio: 'pipe' }),
-        })
-      },
-    })
-
-    expect(status).toBe(1)
-    expect(goArgs).toEqual([
-      [
-        '-vet=off',
-        `${module}/developertools/developertoolstest`,
-        `${module}/internal/independent`,
-        `${module}/internal/worker/service/servicehelper`,
-      ],
-      [
-        '-vet=off',
-        '-timeout=35m',
-        `${module}/developertools`,
-        `${module}/internal/worker/service`,
-      ],
-    ])
-    const files = readdirSync(reports)
-    const extendedReportName = 'go-backend-windows-extended.xml'
-    expect(files).toHaveLength(2)
-    expect(files).toContain(extendedReportName)
-    const regularReport = readFileSync(join(reports, files.find(file => file !== extendedReportName)), 'utf8')
-    expect(regularReport).toContain('name="TestDeveloperToolsSupport"')
-    expect(regularReport).toContain('name="TestIndependentPackage"')
-    expect(regularReport).toContain('name="TestWorkerServiceSupport"')
-    expect(regularReport).toContain(`failures="${Number(failingGroup === 'ordinary')}"`)
-    const extendedReport = readFileSync(join(reports, extendedReportName), 'utf8')
-    expect(extendedReport).toContain('name="TestDeveloperTools"')
-    expect(extendedReport).toContain('name="TestWorkerService"')
-    expect(extendedReport).toContain(`failures="${Number(failingGroup === 'extended')}"`)
   })
 })

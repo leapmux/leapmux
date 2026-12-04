@@ -237,7 +237,6 @@ func TestWindowsInPlaceRecoveryAfterProcessExit(t *testing.T) {
 				assert.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_NEEDS_REVIEW, result.Outcome)
 				assert.Contains(t, result.Detail, "The original file is in place")
 				assertFileBytes(t, step.Path, tc.original)
-				t.Log("startup found or restored the exact original file")
 			default:
 				assert.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_APPLIED, result.Outcome, result.Detail)
 				assertFileBytes(t, step.Path, tc.desired)

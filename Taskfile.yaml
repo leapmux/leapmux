@@ -1349,7 +1349,7 @@ tasks:
       # storetest.SQLContainer skips each test that starts a container.
       LEAPMUX_TEST_SKIP_DOCKER: '1'
     cmds:
-      - cd backend && node ../scripts/test-backend-no-docker.mjs {{if eq (.NATIVE_BACKEND_CI | default "") "true"}}--native{{end}}
+      - cd backend && node ../scripts/run-go-tool.mjs gotestsum --format pkgname-and-test-fails -- -vet=off {{with .NATIVE_TEST_TIMEOUT}}-timeout={{.}} {{end}}./...
 
   test-desktop:
     desc: Run desktop tests
@@ -1376,7 +1376,8 @@ tasks:
       - task: test-ci-monitor
       - task: test-ci-results
       - task: test-backend-no-docker-run
-        vars: { NATIVE_BACKEND_CI: 'true' }
+        # The Windows Worker and Developer tools suites can exceed Go's ten-minute package timeout.
+        vars: { NATIVE_TEST_TIMEOUT: '{{if eq OS "windows"}}35m{{end}}' }
       - task: test-desktop-run
       - task: test-cache-native
       # Linux cannot analyze Rust code behind macOS and Windows cfg attributes.
