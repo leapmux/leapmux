@@ -30,14 +30,15 @@ func inspectIdentity(file *os.File) (fileIdentity, error) {
 }
 
 type observedFile struct {
-	link     string
-	access   string
-	ancestor string
-	missing  string
-	identity fileIdentity
-	digest   string
-	content  []byte
-	mode     os.FileMode
+	link       string
+	access     string
+	protection string
+	ancestor   string
+	missing    string
+	identity   fileIdentity
+	digest     string
+	content    []byte
+	mode       os.FileMode
 }
 
 // inspectedParent holds the nearest existing directory. remaining starts with
@@ -211,6 +212,10 @@ func readEntry(ctx context.Context, parent *inspectedParent, keepBytes bool) (ob
 		return observedFile{}, err
 	}
 	defer func() { _ = file.Close() }()
+	return readEntryFile(ctx, file, out, keepBytes)
+}
+
+func readEntryFile(ctx context.Context, file *os.File, out observedFile, keepBytes bool) (observedFile, error) {
 	before, err := file.Stat()
 	if err != nil {
 		return observedFile{}, err
@@ -229,6 +234,12 @@ func readEntry(ctx context.Context, parent *inspectedParent, keepBytes bool) (ob
 	out.access, err = metadataFingerprint(metadata)
 	if err != nil {
 		return observedFile{}, err
+	}
+	if runtime.GOOS == "windows" {
+		out.protection, err = fileAccessFingerprint(metadata)
+		if err != nil {
+			return observedFile{}, err
+		}
 	}
 	out.mode = before.Mode()
 	hash := sha256.New()

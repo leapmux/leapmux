@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -147,16 +148,21 @@ func checkCommandSource(ctx context.Context, j *pb.SetupJournal, step *pb.SetupJ
 	return checkSystemCommand(j, step, pathTrusted)
 }
 
+func usesWindowsInPlace(step *pb.SetupJournalStep) bool {
+	return runtime.GOOS == "windows" && step.BeforeObjectId != "" && !step.RemoveFile
+}
+
 type fileWriter struct {
-	afterPrepared, afterCapture         func(string)
-	beforePublication, afterPublication func(string)
-	beforeSharingRetry                  func(string)
-	afterDirectoryCreated               func(string)
-	checkPrerequisite                   func() error
-	systemPathTrusted                   func(string) bool
-	store                               journalStore
-	journal                             *pb.SetupJournal
-	persist                             func() error
+	afterPrepared, afterCapture                 func(string)
+	beforePublication, afterPublication         func(string)
+	beforeSharingRetry                          func(string)
+	beforeInPlaceMutation, afterInPlaceMutation func(string)
+	afterDirectoryCreated                       func(string)
+	checkPrerequisite                           func() error
+	systemPathTrusted                           func(string) bool
+	store                                       journalStore
+	journal                                     *pb.SetupJournal
+	persist                                     func() error
 }
 
 func (w fileWriter) checkWriteEvidence(ctx context.Context, step *pb.SetupJournalStep) error {
@@ -203,7 +209,7 @@ func (w fileWriter) prepare(ctx context.Context, step *pb.SetupJournalStep, dst,
 		return ErrReviewChanged
 	}
 	step.StagedPath = filepath.Join(filepath.Dir(recovery.path), "new")
-	if step.BeforeObjectId != "" {
+	if step.BeforeObjectId != "" && !usesWindowsInPlace(step) {
 		step.CapturePath = recovery.path
 	}
 	if err := w.persist(); err != nil {
@@ -223,7 +229,7 @@ func (w fileWriter) prepare(ctx context.Context, step *pb.SetupJournalStep, dst,
 	if err := w.persist(); err != nil {
 		return err
 	}
-	if step.BeforeObjectId != "" {
+	if step.BeforeObjectId != "" && !usesWindowsInPlace(step) {
 		if err := prepareCaptureSlot(ctx, recovery, step); err != nil {
 			return err
 		}
@@ -322,7 +328,7 @@ func (w fileWriter) write(ctx context.Context, step *pb.SetupJournalStep) error 
 	if err != nil {
 		return err
 	}
-	err = errors.Join(checkDestinationPublication(reviewed.parent), checkSetupRecoveryVolume(w.store.account, reviewed.parent.dir))
+	err = errors.Join(checkStepDestinationPublication(reviewed.parent, step), checkSetupRecoveryVolume(w.store.account, reviewed.parent.dir, step))
 	reviewed.parent.close()
 	if err != nil {
 		return err
@@ -337,8 +343,14 @@ func (w fileWriter) write(ctx context.Context, step *pb.SetupJournalStep) error 
 		return err
 	}
 	defer recovery.parent.close()
-	if err := checkPublicationParents(dst.parent.dir, recovery.parent.dir); err != nil {
+	if err := checkPublicationParents(dst.parent.dir, recovery.parent.dir, step); err != nil {
 		return err
+	}
+	if usesWindowsInPlace(step) {
+		return w.writeInPlace(ctx, step, dst, recovery)
+	}
+	if runtime.GOOS == "windows" && step.BeforeObjectId == "" && !step.RemoveFile {
+		return w.writeNewWindowsFile(ctx, step, dst)
 	}
 	if step.Progress == pb.SetupFileProgress_SETUP_FILE_PROGRESS_UNSPECIFIED {
 		if err := w.prepare(ctx, step, dst, recovery); err != nil {

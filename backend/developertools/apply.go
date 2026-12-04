@@ -264,7 +264,7 @@ func (h *Host) executeJournal(ctx context.Context, s journalStore, j *pb.SetupJo
 	for _, step := range j.Steps {
 		steps[step.ChangeId] = step
 	}
-	writer := fileWriter{afterCapture: h.afterCapture, afterPrepared: h.afterPrepared, beforePublication: h.beforePublication, afterPublication: h.afterPublication, store: s, journal: j, persist: func() error { return s.save(j, false) }}
+	writer := fileWriter{afterCapture: h.afterCapture, afterPrepared: h.afterPrepared, beforePublication: h.beforePublication, afterPublication: h.afterPublication, beforeInPlaceMutation: h.beforeInPlaceMutation, afterInPlaceMutation: h.afterInPlaceMutation, store: s, journal: j, persist: func() error { return s.save(j, false) }}
 	for unitIndex, unit := range j.Units {
 		if unit.ReservationState != pb.SetupReservationState_SETUP_RESERVATION_STATE_HELD {
 			continue
@@ -303,6 +303,12 @@ func (h *Host) executeJournal(ctx context.Context, s journalStore, j *pb.SetupJo
 						return err
 					}
 					reviewPendingItems(j, unit.UnitId, err)
+					return writer.persist()
+				}
+			}
+			for _, step := range j.Steps {
+				if step.UnitId == unit.UnitId && step.GetWindowsInPlace().GetResolution() != pb.SetupWindowsRecoveryResolution_SETUP_WINDOWS_RECOVERY_RESOLUTION_UNSPECIFIED {
+					reviewPendingItems(j, unit.UnitId, ErrReviewChanged)
 					return writer.persist()
 				}
 			}
@@ -396,6 +402,11 @@ func (h *Host) executeJournal(ctx context.Context, s journalStore, j *pb.SetupJo
 				if err := writer.persist(); err != nil {
 					return err
 				}
+				if step.WindowsInPlace != nil {
+					if err := writer.clearSettledWindowsWrite(); err != nil {
+						return err
+					}
+				}
 			}
 			if done {
 				unit.ReservationState = pb.SetupReservationState_SETUP_RESERVATION_STATE_RECONCILED
@@ -420,6 +431,26 @@ func (h *Host) executeJournal(ctx context.Context, s journalStore, j *pb.SetupJo
 // The account lock protects the policy and every file precondition until the
 // first write. Each file writer checks its precondition again at publication.
 func (h *Host) preflightStartupUnit(ctx context.Context, s journalStore, j *pb.SetupJournal, unit *pb.SetupJournalUnit) error {
+	if err := h.validateStartupPolicy(s, j); err != nil {
+		return err
+	}
+	for _, step := range j.Steps {
+		if step.UnitId == unit.UnitId && step.Progress != pb.SetupFileProgress_SETUP_FILE_PROGRESS_RECORDED {
+			if err := s.checkPendingFile(ctx, j, step); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					return err
+				}
+				return fmt.Errorf("%w while rechecking %s: %w", ErrReviewChanged, step.Path, err)
+			}
+		}
+	}
+	return nil
+}
+
+func (h *Host) validateStartupPolicy(s journalStore, j *pb.SetupJournal) error {
 	startup := j.GetStartupRefresh()
 
 	policy, e := skills.LoadWorkerState(h.config.PolicyDirectory)
@@ -439,19 +470,6 @@ func (h *Host) preflightStartupUnit(ctx context.Context, s journalStore, j *pb.S
 	}
 	if !policy.AutoSync || !proto.Equal(startup.Binding, policy.PolicyBinding) || blockDigest(string(data)) != startup.PolicyRevision {
 		return ErrReviewChanged
-	}
-	for _, step := range j.Steps {
-		if step.UnitId == unit.UnitId && step.Progress != pb.SetupFileProgress_SETUP_FILE_PROGRESS_RECORDED {
-			if err := s.checkPendingFile(ctx, j, step); err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-					return err
-				}
-				return fmt.Errorf("%w while rechecking %s: %w", ErrReviewChanged, step.Path, err)
-			}
-		}
 	}
 	return nil
 }

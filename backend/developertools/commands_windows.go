@@ -30,7 +30,7 @@ func publishNewDirectory(dir *os.File, leaf string, private bool) (string, error
 		}
 		access |= windows.READ_CONTROL
 	}
-	file, err := setupfs.NativeEntryWithSecurity(dir, leaf, access, synchronousEntry|windows.FILE_DIRECTORY_FILE, windows.FILE_CREATE, sd)
+	file, err := setupfs.NativeEntryWithSecurity(dir, leaf, access, synchronousEntry|windows.FILE_DIRECTORY_FILE|windows.FILE_WRITE_THROUGH, windows.FILE_CREATE, sd)
 	if err != nil {
 		return "", err
 	}
@@ -42,7 +42,7 @@ func publishNewDirectory(dir *os.File, leaf string, private bool) (string, error
 }
 
 func renameWindowsEntry(src *os.File, from string, dst *os.File, to string, replace bool, expected string) error {
-	file, err := setupfs.NativeEntry(src, from, windows.DELETE|windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE, synchronousEntry|windows.FILE_NON_DIRECTORY_FILE, windows.FILE_OPEN)
+	file, err := setupfs.NativeEntry(src, from, windows.DELETE|windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE, synchronousEntry|windows.FILE_NON_DIRECTORY_FILE|windows.FILE_WRITE_THROUGH, windows.FILE_OPEN)
 	if err != nil {
 		return err
 	}
@@ -56,6 +56,10 @@ func renameWindowsEntry(src *os.File, from string, dst *os.File, to string, repl
 			return ErrReviewChanged
 		}
 	}
+	return renameWindowsHandle(file, dst, to, replace)
+}
+
+func renameWindowsHandle(file, dst *os.File, to string, replace bool) error {
 	name, err := windows.UTF16FromString(to)
 	if err != nil {
 		return err
@@ -100,7 +104,7 @@ func syncDirectoryHandle(*os.File) error {
 	return nil
 }
 func removePrivateEntry(dir *os.File, name string) error {
-	file, err := setupfs.NativeEntry(dir, name, windows.DELETE|windows.SYNCHRONIZE, synchronousEntry|windows.FILE_NON_DIRECTORY_FILE, windows.FILE_OPEN)
+	file, err := setupfs.NativeEntry(dir, name, windows.DELETE|windows.SYNCHRONIZE, synchronousEntry|windows.FILE_NON_DIRECTORY_FILE|windows.FILE_WRITE_THROUGH, windows.FILE_OPEN)
 	if err != nil {
 		return err
 	}
@@ -159,6 +163,13 @@ func canPublishEntry(parent *inspectedParent) (bool, error) {
 		return writable, err
 	}
 	writable, _, err := checkDirectoryWrite(parent.dir)
+	if err != nil || !writable {
+		return false, err
+	}
+	writable, err = windowsLeafModeAllowsWrite(parent)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
 	if err != nil || !writable {
 		return false, err
 	}

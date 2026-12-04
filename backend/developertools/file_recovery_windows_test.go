@@ -5,11 +5,9 @@ package developertools
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/shelldiscovery"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -71,71 +69,61 @@ func TestFileWriterRetriesWindowsSharingOnlyAfterRevalidation(t *testing.T) {
 					assertFileBytes(t, step.Path, "original profile\n")
 				}
 				assertFileBytes(t, step.StagedPath, "updated profile\n")
-				assertFileBytes(t, step.CapturePath, "")
-				got, err := os.Stat(step.Path)
+				assert.Empty(t, step.CapturePath)
+				got, err := testutil.StatByHandle(step.Path)
 				require.NoError(t, err)
 				assert.True(t, os.SameFile(original, got))
 				return
 			}
 			require.NoError(t, err)
-			assertFileBytes(t, step.CapturePath, "original profile\n")
+			assert.Empty(t, step.CapturePath)
 			assertFileBytes(t, step.Path, "updated profile\n")
-			got, err := os.Stat(step.CapturePath)
+			got, err := testutil.StatByHandle(step.Path)
 			require.NoError(t, err)
 			assert.True(t, os.SameFile(original, got))
 		})
 	}
 }
 
-func TestWindowsRedirectedProfileOffersManualEditAcrossVolumes(t *testing.T) {
-	h, account := newTestHost(t)
-	root := windowsAlternateFixtureVolume(t, account.Home)
-	profile := filepath.Join(root, "private-profile", "Profile.ps1")
-	dst, err := privateParent(profile, true)
+func TestWindowsUpdatesExistingFilesAcrossRecoveryVolumes(t *testing.T) {
+	store, journal, step := newFileWriterFixture(t)
+	root := windowsAlternateFixtureVolume(t, store.account.Home)
+	step.Path = filepath.Join(root, "Profile.ps1")
+	const original = "\xef\xbb\xbf# original profile\r\n"
+	require.NoError(t, os.WriteFile(step.Path, []byte(original), 0o600))
+	before, err := observeRegular(t.Context(), step.Path, false)
 	require.NoError(t, err)
-	dst.parent.close()
-	original := "\xef\xbb\xbf# original profile\r\n"
-	require.NoError(t, os.WriteFile(profile, []byte(original), 0o600))
-	pwsh := filepath.Join(account.Home, "pwsh.exe")
-	testutil.WriteExecutable(t, pwsh, "profile discovery fixture")
-	h.config.Shells = func() shelldiscovery.Inventory {
-		return shelldiscovery.Inventory{Default: pwsh, Paths: []string{pwsh}}
-	}
-	family := pb.SetupShell_SETUP_SHELL_POWERSHELL
-	review, err := h.ReviewProfile(t.Context(), family, "", profile)
+	step.ParentIdentity, step.BeforeIdentity, step.BeforeObjectId, step.BeforeDigest = before.ancestor, before.revision(), before.identity.object, before.digest
+	require.NoError(t, reviewPublication(store.account, step))
+	writer := fileWriter{store: store, journal: journal, persist: func() error { return store.save(journal, false) }}
+	require.NoError(t, writer.write(t.Context(), step))
+	assertFileBytes(t, step.Path, "updated profile\n")
+	assertFileBytes(t, step.BackupPath, original)
+	after, err := observeRegular(t.Context(), step.Path, false)
 	require.NoError(t, err)
-	require.NoError(t, h.ConfirmProfile(t.Context(), family, review))
-	status, err := h.Inspect(t.Context(), nil)
+	assert.Equal(t, before.identity, after.identity)
+	assert.Empty(t, step.CapturePath)
+}
+
+func TestWindowsReadOnlyFileRequiresManualEdit(t *testing.T) {
+	store, journal, step := newFileWriterFixture(t)
+	require.NoError(t, os.Chmod(step.Path, 0o400))
+	t.Cleanup(func() { assert.NoError(t, os.Chmod(step.Path, 0o600)) })
+	before, err := observeRegular(t.Context(), step.Path, false)
 	require.NoError(t, err)
-	index := slices.IndexFunc(status.Resources, func(r *pb.SetupResource) bool {
-		return r.GetKey().GetStartupProfileId() == review.ProfileID && r.GetPath() == profile
-	})
-	require.NotEqual(t, -1, index)
-	profileRow := status.Resources[index]
-	require.Equal(t, profile, profileRow.Path)
-	request, preview := reviewedRequest(t, h, &pb.SetupIntent{
-		DestinationId: account.destinationID(), Mode: pb.SetupMode_SETUP_MODE_CONFIGURE,
-		Changes:        []*pb.SetupChoice{{Key: profileKey(review.ProfileID), Selected: true}},
-		Repairs:        []*pb.SetupRepair{{ResourceId: profileRow.Id, Revision: profileRow.Revision, Decision: pb.SetupEditDecision_SETUP_EDIT_DECISION_BACK_UP_AND_REPLACE}},
-		SetSuggestions: pb.SetupSuggestion_SETUP_SUGGESTION_MUTED,
-	})
-	index = slices.IndexFunc(preview.Changes, func(c *pb.SetupChange) bool { return c.ResourceId == profileRow.Id })
-	require.NotEqual(t, -1, index)
-	change := preview.Changes[index]
-	require.False(t, change.Actionable)
-	assert.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_NEEDS_REVIEW, change.Outcome)
-	assert.Equal(t, pb.SetupRecovery_SETUP_RECOVERY_REVIEW_AGAIN, change.NextAction)
-	loader := ". " + quotePowerShell(filepath.Join(account.Documents, "PowerShell", "Completions", "leapmux-completion.ps1"))
-	assert.Equal(t, narrowDiff("", profileBegin+"\n"+loader+"\n"+profileEnd+"\n"), change.Diff)
-	result, err := h.Apply(t.Context(), request)
+	step.BeforeIdentity = before.revision()
+	require.ErrorContains(t, reviewPublication(store.account, step), "cannot write the existing destination file")
+	writer := fileWriter{store: store, journal: journal, persist: func() error { return store.save(journal, false) }}
+	require.ErrorContains(t, writer.write(t.Context(), step), "cannot write the existing destination file")
+	assert.Empty(t, step.StagedPath)
+	assertFileBytes(t, step.Path, "original profile\n")
+	require.NoError(t, os.Chmod(step.Path, 0o600))
+	before, err = observeRegular(t.Context(), step.Path, false)
 	require.NoError(t, err)
-	assertFileBytes(t, profile, original)
-	require.True(t, slices.ContainsFunc(result.Receipt.Items, func(item *pb.SetupResultItem) bool {
-		return item.ResourceId == profileRow.Id && item.NextAction == pb.SetupRecovery_SETUP_RECOVERY_REVIEW_AGAIN && item.BackupPath == ""
-	}))
-	require.True(t, slices.ContainsFunc(result.Receipt.Items, func(item *pb.SetupResultItem) bool {
-		return item.Action == pb.SetupAction_SETUP_ACTION_SUGGESTIONS && item.Outcome == pb.SetupOutcome_SETUP_OUTCOME_APPLIED
-	}))
+	step.BeforeIdentity = before.revision()
+	require.NoError(t, reviewPublication(store.account, step))
+	require.NoError(t, writer.write(t.Context(), step))
+	assertFileBytes(t, step.Path, "updated profile\n")
 }
 
 func windowsAlternateFixtureVolume(t *testing.T, home string) string {

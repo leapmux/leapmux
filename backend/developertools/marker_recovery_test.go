@@ -28,6 +28,7 @@ func TestMarkerOnlyStartupReviewKeepsTheHeldSkillScope(t *testing.T) {
 					os.Exit(73)
 				}
 			}
+			h.beforeInPlaceMutation = h.afterCapture
 		case "publication":
 			h.afterPublication = func(path string) {
 				if filepath.Base(path) == skills.MarkerFileName {
@@ -218,7 +219,11 @@ func TestMarkerOnlyStartupReviewKeepsTheHeldSkillScope(t *testing.T) {
 			if tc.replacePayload || tc.restoreRetired {
 				require.NotNil(t, foreign, "the fixture must change after durable admission")
 				assert.Equal(t, pb.SetupRecovery_SETUP_RECOVERY_REVIEW_AGAIN, result.Receipt.Items[0].NextAction)
-				assert.NoFileExists(t, path)
+				if runtime.GOOS == "windows" {
+					assert.FileExists(t, path)
+				} else {
+					assert.NoFileExists(t, path)
+				}
 				if tc.replacePayload {
 					require.False(t, os.SameFile(original, foreign))
 					retained, err := os.Stat(payloadPath)

@@ -34,6 +34,17 @@ func NativeEntry(parent *os.File, name string, access, options, disposition uint
 }
 
 func NativeEntryWithSecurity(parent *os.File, name string, access, options, disposition uint32, sd *windows.SECURITY_DESCRIPTOR) (*os.File, error) {
+	return nativeEntry(parent, name, access, options, disposition, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, sd)
+}
+
+// OpenExclusiveRegular opens or creates a handle that excludes data readers,
+// other writers and deletion while the caller verifies and writes the file.
+func OpenExclusiveRegular(parent *os.File, name string, access, disposition uint32) (*os.File, error) {
+	const options = windows.FILE_OPEN_REPARSE_POINT | windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_NON_DIRECTORY_FILE | windows.FILE_WRITE_THROUGH
+	return nativeEntry(parent, name, access|windows.SYNCHRONIZE, options, disposition, 0, nil)
+}
+
+func nativeEntry(parent *os.File, name string, access, options, disposition, sharing uint32, sd *windows.SECURITY_DESCRIPTOR) (*os.File, error) {
 	if !validName(name) || strings.ContainsRune(name, ':') {
 		return nil, errors.New("invalid file name below the reviewed directory")
 	}
@@ -49,7 +60,7 @@ func NativeEntryWithSecurity(parent *os.File, name string, access, options, disp
 	// Every returned handle is inspected for reparse points below. A caller
 	// checking only write or delete access still needs to read the attributes.
 	access |= windows.FILE_READ_ATTRIBUTES
-	err = windows.NtCreateFile(&handle, access, &oa, &status, nil, 0, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, disposition, options, 0, 0)
+	err = windows.NtCreateFile(&handle, access, &oa, &status, nil, 0, sharing, disposition, options, 0, 0)
 	if err != nil {
 		if nt, ok := err.(windows.NTStatus); ok {
 			err = nt.Errno()

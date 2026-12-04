@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -637,7 +638,7 @@ func TestLocalSkillOutcomeSurvivesJournalSaveFailureAfterPublication(t *testing.
 	path := filepath.Join(dir, "leapmux-review", "SKILL.md")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	require.NoError(t, os.WriteFile(path, []byte("local edit"), 0o600))
-	h.beforePublication = func(current string) {
+	blockJournalSave := func(current string) {
 		if current != path {
 			return
 		}
@@ -646,6 +647,11 @@ func TestLocalSkillOutcomeSurvivesJournalSaveFailureAfterPublication(t *testing.
 		require.Len(t, matches, 1)
 		require.NoError(t, os.Rename(matches[0], matches[0]+".saved"))
 		require.NoError(t, os.Mkdir(matches[0], 0o700))
+	}
+	if runtime.GOOS == "windows" {
+		h.afterPublication = blockJournalSave
+	} else {
+		h.beforePublication = blockJournalSave
 	}
 	outcomes, err := h.LocalSkillOutcomes(t.Context(), []string{dir}, []string{"explicit-root"}, []string{"leapmux-review"}, false, true, false)
 	require.Error(t, err)

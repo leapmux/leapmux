@@ -572,7 +572,7 @@ func (h *Host) finishPlan(ctx context.Context, s journalStore, scan *inventory, 
 		if c.step == nil || !writesSetupFile(c.step, c.review.Action) {
 			continue
 		}
-		if err := reviewPublication(s.account, c.step.Path, c.step.ParentIdentity); err != nil {
+		if err := reviewPublication(s.account, c.step); err != nil {
 			unavailable[c.review.UnitId] = err
 		}
 	}

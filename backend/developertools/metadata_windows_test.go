@@ -57,61 +57,33 @@ func TestWindowsFileWriterPreservesNativeACL(t *testing.T) {
 				require.Positive(t, inherited)
 			}
 			var staged backupMetadata
-			var stagedFile observedFile
 			writer := fileWriter{
 				store: store, journal: journal, persist: func() error { return store.save(journal, false) },
 				afterPrepared: func(string) {
 					staged = windowsFixtureMetadata(t, step.StagedPath)
-					stagedFile, err = observeRegular(t.Context(), step.StagedPath, false)
-					require.NoError(t, err)
-					placeholder, statErr := observeRegular(t.Context(), step.CapturePath, false)
-					require.NoError(t, statErr)
-					assert.Equal(t, step.CapturePlaceholderIdentity, placeholder.identity.object)
-					assert.True(t, matchesCapturePlaceholder(placeholder, step), "private capture slot changed before capture")
 					live, statErr := observeRegular(t.Context(), step.Path, false)
 					require.NoError(t, statErr)
-					assert.Equal(t, before.revision(), live.revision(), "original changed before capture")
-				},
-				afterCapture: func(string) {
-					captured, statErr := observeRegular(t.Context(), step.CapturePath, false)
-					require.NoError(t, statErr)
-					assert.Equal(t, before.identity, captured.identity, "captured NTFS file identity and link count")
-					assert.Equal(t, before.digest, captured.digest, "captured content")
-					assert.Equal(t, expected, windowsFixtureMetadata(t, step.CapturePath), "captured Windows file metadata")
-					recoveryDir, openErr := privateParent(step.CapturePath, false)
-					require.NoError(t, openErr)
-					defer recoveryDir.parent.close()
-					backup, verifyErr := verifiedBackup(t.Context(), recoveryDir, step)
-					assert.NoError(t, verifyErr, "backup verification after capture")
-					assert.Equal(t, step.BackupPath, backup)
-				},
-				afterPublication: func(string) {
-					published, statErr := observeRegular(t.Context(), step.Path, false)
-					require.NoError(t, statErr)
-					assert.Equal(t, stagedFile.identity, published.identity, "published NTFS object identity and link count")
-					assert.Equal(t, stagedFile.digest, published.digest, "published payload digest")
-					assert.Equal(t, visibleBefore, windowsFixtureAccessView(t, step.Path), "published ACL in the reviewed directory")
+					assert.Equal(t, before.revision(), live.revision(), "original changed before the write")
+					artifact, err := os.Open(step.StagedPath)
+					require.NoError(t, err)
+					require.NoError(t, useronly.VerifyOpen(artifact))
+					require.NoError(t, artifact.Close())
 				},
 			}
 			err = writer.write(t.Context(), step)
-			if err != nil && step.StagedPath != "" {
-				if _, statErr := os.Stat(step.StagedPath); statErr == nil {
-					staged = windowsFixtureMetadata(t, step.StagedPath)
-				}
-			}
-			require.NoErrorf(t, err, "reviewed control=%#x inherited=%d mode=%#o SD=%s; staged mode=%#o SD=%s",
+			require.NoErrorf(t, err, "reviewed control=%#x inherited=%d mode=%#o SD=%s\nprivate stage mode=%#o SD=%s",
 				control, inherited, expected.Mode, expected.Security, staged.Mode, staged.Security)
-			assert.Equal(t, expected.Security, staged.Security, "staged security descriptor")
-			assert.Equal(t, expected.Mode, staged.Mode, "staged file mode")
 			live := windowsFixtureMetadata(t, step.Path)
 			assert.Equal(t, expected.Security, live.Security, "published security descriptor")
 			assert.Equal(t, expected.Mode, live.Mode, "published file mode")
-			captured := windowsFixtureMetadata(t, step.CapturePath)
-			assert.Equal(t, expected.Security, captured.Security, "captured security descriptor")
+			assert.Equal(t, visibleBefore, windowsFixtureAccessView(t, step.Path), "published inherited access")
+			actual, err := observeRegular(t.Context(), step.Path, false)
+			require.NoError(t, err)
+			assert.Equal(t, before.identity, actual.identity, "reviewed NTFS reference and link count")
+			assert.Empty(t, step.CapturePath)
 			assertFileBytes(t, step.Path, "updated profile\n")
-			assertFileBytes(t, step.CapturePath, "original profile\n")
 			assertFileBytes(t, step.BackupPath, "original profile\n")
-			recovery, err := privateParent(step.CapturePath, false)
+			recovery, err := privateParent(step.BackupPath, false)
 			require.NoError(t, err)
 			defer recovery.parent.close()
 			backup, err := readBackupMetadata(recovery)

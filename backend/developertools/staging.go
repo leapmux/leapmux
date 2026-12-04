@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/google/uuid"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/setupfs"
 	"github.com/leapmux/leapmux/util/useronly"
@@ -22,7 +23,7 @@ func stageReplacement(ctx context.Context, recovery *reviewedDirectory, dst *rev
 		return err
 	}
 	step.ExpectedDigest = stagedDigest(step)
-	if staged.missing != "" && step.AfterIdentity != "" {
+	if staged.missing != "" && (step.AfterIdentity != "" || step.WindowsStagedObjectId != "") {
 		return ErrReviewChanged
 	}
 	if staged.missing != "" {
@@ -36,6 +37,14 @@ func stageReplacement(ctx context.Context, recovery *reviewedDirectory, dst *rev
 	}
 	if err := checkStagedEntry(recovery, step, staged, step.BackupPath, step.ExpectedDigest); err != nil {
 		return err
+	}
+	if usesWindowsInPlace(step) {
+		step.WindowsStagedObjectId = staged.identity.object
+		step.AfterIdentity = step.BeforeObjectId
+		if step.ManagedAfter != nil {
+			step.ManagedAfter.InstalledObjectId = step.AfterIdentity
+		}
+		return syncDirectoryHandle(recovery.parent.dir)
 	}
 	for _, path := range step.ProfilePaths {
 		if path.ConfirmedLeafRevision == "" {
@@ -71,7 +80,11 @@ func createStagedFile(recovery, dst *reviewedDirectory, step *pb.SetupJournalSte
 		})
 	}
 	return recovery.write(func(dir *os.File, _ string) error {
-		f, err := createRegularEntry(dir, stageName, 0o600)
+		temp := stageName
+		if usesWindowsInPlace(step) {
+			temp = ".new-" + uuid.NewString()
+		}
+		f, err := createRegularEntry(dir, temp, 0o600)
 		if err != nil {
 			return err
 		}
@@ -97,7 +110,7 @@ func createStagedFile(recovery, dst *reviewedDirectory, step *pb.SetupJournalSte
 			if _, err := f.Write(step.ReviewedPayload); err != nil {
 				return err
 			}
-			if step.BeforeObjectId != "" {
+			if step.BeforeObjectId != "" && !usesWindowsInPlace(step) {
 				source, err := setupfs.OpenEntry(dst.parent.dir, filepath.Base(step.Path), false)
 				if err != nil {
 					return err
@@ -119,13 +132,23 @@ func createStagedFile(recovery, dst *reviewedDirectory, step *pb.SetupJournalSte
 				}
 			}
 		}
-		return f.Sync()
+		if err := errors.Join(f.Sync(), f.Close()); err != nil {
+			return err
+		}
+		if temp != stageName {
+			return publishExclusive(dir, temp, dir, stageName)
+		}
+		return nil
 	})
 }
 
 func checkStagedEntry(recovery *reviewedDirectory, step *pb.SetupJournalStep, staged observedFile, backupPath, expectedDigest string) error {
+	expectedObject := step.AfterIdentity
+	if usesWindowsInPlace(step) {
+		expectedObject = step.WindowsStagedObjectId
+	}
 	if staged.missing != "" || staged.identity.links != 1 || staged.digest != expectedDigest ||
-		(step.AfterIdentity != "" && step.AfterIdentity != staged.identity.object) {
+		(expectedObject != "" && expectedObject != staged.identity.object) {
 		return ErrReviewChanged
 	}
 	if step.StableSource != "" && runtime.GOOS != "windows" {
@@ -146,7 +169,7 @@ func checkStagedEntry(recovery *reviewedDirectory, step *pb.SetupJournalStep, st
 	if err != nil || id != staged.identity {
 		return errors.Join(ErrReviewChanged, err)
 	}
-	if backupPath == "" || step.StableSource != "" {
+	if backupPath == "" || step.StableSource != "" || usesWindowsInPlace(step) {
 		return useronly.VerifyOpen(file)
 	}
 	original, err := readBackupMetadata(recovery)

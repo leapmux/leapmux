@@ -63,20 +63,25 @@ func TestFileWriterRestartsWithVerifiedArtifactsBeforePrepared(t *testing.T) {
 	}}
 	require.ErrorIs(t, writer.write(t.Context(), step), interrupted)
 	assertFileBytes(t, step.Path, "original profile\n")
-	assertFileBytes(t, filepath.Join(filepath.Dir(step.CapturePath), "backup"), "original profile\n")
+	assertFileBytes(t, step.BackupPath, "original profile\n")
 	saved, err := store.load(journal.Receipt.OperationId)
 	require.NoError(t, err)
 	resumed := fileWriter{store: store, journal: saved, persist: func() error { return store.save(saved, false) }}
 	require.NoError(t, resumed.write(t.Context(), saved.Steps[0]))
 	assertFileBytes(t, step.Path, "updated profile\n")
 	assertFileBytes(t, saved.Steps[0].BackupPath, "original profile\n")
-	assertFileBytes(t, saved.Steps[0].CapturePath, "original profile\n")
+	if runtime.GOOS == "windows" {
+		assert.Empty(t, saved.Steps[0].CapturePath)
+	} else {
+		assertFileBytes(t, saved.Steps[0].CapturePath, "original profile\n")
+	}
 }
 
 func TestFileWriterRechecksPersistedCaptureBeforePublishing(t *testing.T) {
 	for _, mutation := range []string{"missing", "modified", "replaced"} {
 		t.Run(mutation, func(t *testing.T) {
 			store, journal, step := newFileWriterFixture(t)
+			step.RemoveFile = runtime.GOOS == "windows"
 			interrupted := errors.New("simulated stop after saving CAPTURED")
 			writer := fileWriter{store: store, journal: journal, persist: func() error {
 				err := store.save(journal, false)
@@ -102,7 +107,11 @@ func TestFileWriterRechecksPersistedCaptureBeforePublishing(t *testing.T) {
 			require.ErrorIs(t, resumed.write(t.Context(), saved.Steps[0]), ErrReviewChanged)
 			require.NoFileExists(t, step.Path)
 			assertFileBytes(t, saved.Steps[0].BackupPath, "original profile\n")
-			assertFileBytes(t, saved.Steps[0].StagedPath, "updated profile\n")
+			if step.RemoveFile {
+				assert.NoFileExists(t, saved.Steps[0].StagedPath)
+			} else {
+				assertFileBytes(t, saved.Steps[0].StagedPath, "updated profile\n")
+			}
 		})
 	}
 }
@@ -145,7 +154,11 @@ func TestFileEvidenceProvesPublicationBeforeFinalJournalSave(t *testing.T) {
 	require.ErrorIs(t, writer.write(t.Context(), step), interrupted)
 	saved, err := store.load(journal.Receipt.OperationId)
 	require.NoError(t, err)
-	require.Equal(t, pb.SetupFileProgress_SETUP_FILE_PROGRESS_CAPTURED, saved.Steps[0].Progress)
+	progress := pb.SetupFileProgress_SETUP_FILE_PROGRESS_CAPTURED
+	if runtime.GOOS == "windows" {
+		progress = pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED
+	}
+	require.Equal(t, progress, saved.Steps[0].Progress)
 	var evidence setupFileEvidence
 	err = withAccountLock(t.Context(), store.account, func() error {
 		evidence, err = store.fileEvidence(t.Context(), saved, saved.Steps[0])
@@ -154,11 +167,18 @@ func TestFileEvidenceProvesPublicationBeforeFinalJournalSave(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, evidence.published)
 	assertFileBytes(t, evidence.backupPath, "original profile\n")
-	assertFileBytes(t, step.CapturePath, "original profile\n")
 	assertFileBytes(t, step.Path, "updated profile\n")
-	captured, err := os.Stat(step.CapturePath)
-	require.NoError(t, err)
-	assert.True(t, os.SameFile(original, captured))
+	if runtime.GOOS == "windows" {
+		assert.Empty(t, step.CapturePath)
+		live, err := testutil.StatByHandle(step.Path)
+		require.NoError(t, err)
+		assert.True(t, os.SameFile(original, live))
+	} else {
+		assertFileBytes(t, step.CapturePath, "original profile\n")
+		captured, err := os.Stat(step.CapturePath)
+		require.NoError(t, err)
+		assert.True(t, os.SameFile(original, captured))
+	}
 	published, err := observeRegular(t.Context(), step.Path, false)
 	require.NoError(t, err)
 	assert.Equal(t, saved.Steps[0].AfterIdentity, published.identity.object)
@@ -250,6 +270,7 @@ func TestInterruptedReceiptShowsChangedCaptureBeforeResume(t *testing.T) {
 func interruptAfterCapture(t *testing.T) (journalStore, *pb.SetupJournal, *pb.SetupJournalStep) {
 	t.Helper()
 	store, journal, step := newFileWriterFixture(t)
+	step.RemoveFile = runtime.GOOS == "windows"
 	journal.Input = &pb.SetupJournal_Request{Request: &pb.ApplySetupRequest{OperationId: journal.Receipt.OperationId}}
 	journal.BundleIdentity = bundleIdentity()
 	journal.Units = []*pb.SetupJournalUnit{{UnitId: step.UnitId, ReservationState: pb.SetupReservationState_SETUP_RESERVATION_STATE_HELD}}

@@ -18,8 +18,12 @@ func newContentMatches(o observedFile, step *pb.SetupJournalStep) bool {
 	if step.RemoveFile && step.AfterIdentity == "" {
 		return o.missing != ""
 	}
+	access := o.access
+	if step.WindowsInPlace != nil || len(step.WindowsStagedAccess) != 0 {
+		access = o.protection
+	}
 	return o.missing == "" && o.identity.object == step.AfterIdentity && o.identity.links == 1 && o.digest == step.ExpectedDigest &&
-		(step.StagedProfileAccess == "" || o.access == step.StagedProfileAccess)
+		(step.StagedProfileAccess == "" || access == step.StagedProfileAccess)
 }
 
 func committedFileMatches(path string, file observedFile, journal *pb.SetupJournal, step *pb.SetupJournalStep) bool {
@@ -54,6 +58,9 @@ type setupFileEvidence struct {
 // fileEvidence observes completed effects under the account lock. It never
 // creates a missing directory, stages a file or performs a pending write.
 func (s journalStore) fileEvidence(ctx context.Context, j *pb.SetupJournal, step *pb.SetupJournalStep) (setupFileEvidence, error) {
+	if usesWindowsInPlace(step) {
+		return s.inPlaceFileEvidence(ctx, j, step)
+	}
 	var evidence setupFileEvidence
 	if step.StagedPath == "" && step.CapturePath == "" {
 		return evidence, nil
@@ -106,6 +113,12 @@ func (s journalStore) fileEvidence(ctx context.Context, j *pb.SetupJournal, step
 		!matchesCapturePlaceholder(captured, step) || !captureMatches(live, step)) {
 		return evidence, ErrReviewChanged
 	}
+	if newContentMatches(live, step) && len(step.WindowsStagedAccess) != 0 {
+		matches, err := windowsNewFileAccessMatches(step, dst, live)
+		if err != nil || !matches {
+			return evidence, err
+		}
+	}
 	if newContentMatches(live, step) && (step.BeforeObjectId == "" || originalCaptured) {
 		if err := errors.Join(dst.check(), recovery.check(), checkCommandSource(ctx, j, step, systemSourceTrusted)); err != nil {
 			return evidence, err
@@ -131,7 +144,7 @@ func (s journalStore) checkPendingFile(ctx context.Context, j *pb.SetupJournal, 
 		return err
 	}
 	defer dst.parent.close()
-	if err := checkSetupRecoveryVolume(s.account, dst.parent.dir); err != nil {
+	if err := checkSetupRecoveryVolume(s.account, dst.parent.dir, step); err != nil {
 		return err
 	}
 	before := observedFile{missing: filepath.Join(dst.parent.remaining...)}
@@ -142,13 +155,16 @@ func (s journalStore) checkPendingFile(ctx context.Context, j *pb.SetupJournal, 
 		}
 	}
 	if step.BeforeObjectId != "" && !captureMatches(before, step) &&
-		step.Progress < pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED {
+		(step.Progress < pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED || usesWindowsInPlace(step) && step.WindowsInPlace == nil) {
 		return ErrReviewChanged
+	}
+	if len(step.WindowsStagedAccess) != 0 && step.Progress >= pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED {
+		return checkPendingWindowsNewFile(ctx, step, dst, before)
 	}
 	if step.BeforeObjectId == "" && before.missing == "" {
 		return ErrReviewChanged
 	}
-	if step.StagedPath == "" {
+	if step.StagedPath == "" || usesWindowsInPlace(step) && step.WindowsInPlace != nil {
 		return nil
 	}
 	recovery, err := privateParent(s.recoveryPath(j, step), false)
@@ -156,7 +172,7 @@ func (s journalStore) checkPendingFile(ctx context.Context, j *pb.SetupJournal, 
 		return err
 	}
 	defer recovery.parent.close()
-	if step.BeforeObjectId != "" && step.Progress < pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED {
+	if step.BeforeObjectId != "" && step.Progress < pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED && !usesWindowsInPlace(step) {
 		slot, err := observedEntry(ctx, recovery.parent.dir, "captured", recovery.parent.ancestry)
 		if err != nil {
 			return err

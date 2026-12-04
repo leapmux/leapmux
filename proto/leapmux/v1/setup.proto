@@ -482,6 +482,31 @@ message SetupJournalStep {
   repeated string skill_marker_retired_files = 32;
   // Captured before publishing a replacement for a locally confirmed profile.
   string staged_profile_access = 33;
+  SetupWindowsInPlace windows_in_place = 34;
+  string windows_staged_object_id = 35;
+  // Native owner, group, and DACL inherited by an empty sibling stage.
+  bytes windows_staged_access = 36;
+}
+
+// Original and desired private files define the exact bytes at each offset.
+message SetupWindowsWriteCheckpoint {
+  int64 data_offset = 1;
+  int64 file_size = 2;
+}
+
+enum SetupWindowsRecoveryResolution {
+  SETUP_WINDOWS_RECOVERY_RESOLUTION_UNSPECIFIED = 0;
+  SETUP_WINDOWS_RECOVERY_RESOLUTION_RESTORED = 1;
+  SETUP_WINDOWS_RECOVERY_RESOLUTION_CONFLICT = 2;
+}
+
+message SetupWindowsInPlace {
+  string access_fingerprint = 1;
+  SetupWindowsWriteCheckpoint current = 2;
+  SetupWindowsWriteCheckpoint pending = 3;
+  // The frozen Apply checkpoint supplies the unwritten suffix during rollback.
+  SetupWindowsWriteCheckpoint restore_baseline = 4;
+  SetupWindowsRecoveryResolution resolution = 5;
 }
 
 message SetupProfilePath {

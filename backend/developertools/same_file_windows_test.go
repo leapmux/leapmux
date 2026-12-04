@@ -1,0 +1,119 @@
+package developertools
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/leapmux/leapmux/internal/setupfs"
+	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/util/useronly"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/windows"
+)
+
+func TestWindowsWriterKeepsTheReviewedFileObject(t *testing.T) {
+	store, journal, step := newFileWriterFixture(t)
+	before, err := testutil.StatByHandle(step.Path)
+	require.NoError(t, err)
+	stream := step.Path + ":leapmux-fixture"
+	require.NoError(t, os.WriteFile(stream, []byte("original stream"), 0o600))
+	// The added stream can change the reviewed metadata.
+	observed, err := observeRegular(t.Context(), step.Path, false)
+	require.NoError(t, err)
+	step.BeforeIdentity = observed.revision()
+	writer := fileWriter{store: store, journal: journal, persist: func() error { return store.save(journal, false) }}
+	require.NoError(t, writer.write(t.Context(), step))
+	after, err := testutil.StatByHandle(step.Path)
+	require.NoError(t, err)
+	assert.True(t, os.SameFile(before, after))
+	assertFileBytes(t, step.Path, "updated profile\n")
+	assertFileBytes(t, stream, "original stream")
+	assertFileBytes(t, step.BackupPath, "original profile\n")
+	assert.Empty(t, step.CapturePath)
+}
+
+func TestWindowsNewFileInheritsTheReviewedParentAccess(t *testing.T) {
+	store, journal, step := newFileWriterFixture(t)
+	home, err := inspectParent(step.Path)
+	require.NoError(t, err)
+	defer home.close()
+	user, err := useronly.CurrentUserSID()
+	require.NoError(t, err)
+	sd := windowsFixtureDescriptor(t, fmt.Sprintf("D:P(A;OICI;FA;;;%s)(A;OICI;FR;;;SY)", user))
+	parent, err := setupfs.NativeEntryWithSecurity(home.dir, "destination", windows.GENERIC_ALL|windows.SYNCHRONIZE,
+		synchronousEntry|windows.FILE_DIRECTORY_FILE, windows.FILE_CREATE, sd)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, parent.Close()) }()
+	step.Path = filepath.Join(parent.Name(), "profile.ps1")
+	step.BeforeObjectId, step.BeforeDigest = "", ""
+	absent, err := observeRegular(t.Context(), step.Path, false)
+	require.NoError(t, err)
+	step.ParentIdentity, step.BeforeIdentity = absent.ancestor, absent.revision()
+	reference := filepath.Join(parent.Name(), "ordinary.ps1")
+	require.NoError(t, os.WriteFile(reference, []byte("ordinary file"), 0o600))
+	expected := windowsFixtureAccessView(t, reference)
+	control, inherited := windowsFixtureDACL(t, expected)
+	require.Zero(t, control&windows.SE_DACL_PROTECTED)
+	require.Positive(t, inherited)
+	unrecognized := filepath.Join(parent.Name(), ".leapmux-unrecognized.new")
+	require.NoError(t, os.WriteFile(unrecognized, []byte("unrecognized scratch file"), 0o600))
+	step.StagedPath = unrecognized
+	writer := fileWriter{store: store, journal: journal, persist: func() error { return store.save(journal, false) },
+		afterPrepared: func(path string) {
+			require.Equal(t, step.Path, path)
+			require.Equal(t, parent.Name(), filepath.Dir(step.StagedPath))
+			require.NotEqual(t, unrecognized, step.StagedPath)
+			assert.NoFileExists(t, step.Path)
+			stage, err := os.Open(step.StagedPath)
+			require.NoError(t, err)
+			require.NoError(t, useronly.VerifyOpen(stage))
+			require.NoError(t, stage.Close())
+		},
+	}
+	require.NoError(t, writer.write(t.Context(), step))
+	assertFileBytes(t, step.Path, "updated profile\n")
+	assertFileBytes(t, unrecognized, "unrecognized scratch file")
+	assert.Equal(t, expected, windowsFixtureAccessView(t, step.Path))
+	actual, err := observeRegular(t.Context(), step.Path, false)
+	require.NoError(t, err)
+	assert.Equal(t, step.WindowsStagedObjectId, actual.identity.object)
+}
+
+func TestWindowsPublicationRequiresSupportedVolumes(t *testing.T) {
+	store, _, step := newFileWriterFixture(t)
+	destination, err := inspectParent(step.Path)
+	require.NoError(t, err)
+	defer destination.close()
+	recovery, err := privateParent(filepath.Join(store.account.stateRoot(), "test", "captured"), true)
+	require.NoError(t, err)
+	defer recovery.parent.close()
+	for _, tc := range []struct {
+		name   string
+		volume func(*os.File) string
+	}{
+		{name: "unsupported destination", volume: func(file *os.File) string {
+			if file == destination.dir {
+				return ""
+			}
+			return "local-recovery"
+		}},
+		{name: "unsupported recovery", volume: func(file *os.File) string {
+			if file == recovery.parent.dir {
+				return ""
+			}
+			return "local-destination"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkPublicationVolumes(destination.dir, recovery.parent.dir, step, func(file *os.File) (string, error) {
+				return tc.volume(file), nil
+			})
+			require.ErrorIs(t, err, errManualPublication)
+			assertFileBytes(t, step.Path, "original profile\n")
+			assert.Empty(t, step.BackupPath)
+		})
+	}
+}

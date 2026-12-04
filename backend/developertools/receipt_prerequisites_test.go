@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -30,6 +31,7 @@ func TestMarkerReceiptRechecksUnrecordedPublication(t *testing.T) {
 		}
 		if os.Getenv(boundaryEnv) == "capture" {
 			h.afterCapture = exitAfterMarker
+			h.beforeInPlaceMutation = exitAfterMarker
 		} else {
 			h.afterPublication = exitAfterMarker
 		}
@@ -136,7 +138,7 @@ func TestMarkerReceiptRechecksUnrecordedPublication(t *testing.T) {
 			assert.Equal(t, published.BackupPath, projected.BackupPath)
 			if publication != "successor" {
 				assert.FileExists(t, projected.BackupPath)
-				if publication != "recorded" {
+				if publication != "recorded" && runtime.GOOS != "windows" {
 					assert.Contains(t, projected.Detail, "The captured original is at ")
 				}
 			}

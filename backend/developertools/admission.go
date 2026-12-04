@@ -243,13 +243,21 @@ func (s journalStore) reviewedPredecessors(j *pb.SetupJournal, keys map[string][
 }
 
 func journalNamespace(a Account, j *pb.SetupJournal) (string, error) {
+	p, err := journalPrincipal(a, j)
+	if err != nil {
+		return "", err
+	}
+	return p.namespace(a), nil
+}
+
+func journalPrincipal(a Account, j *pb.SetupJournal) (Principal, error) {
 	var parts []string
 	if err := json.Unmarshal([]byte(j.AuthorityId), &parts); err != nil || len(parts) != 7 {
-		return "", ErrResultUnavailable
+		return Principal{}, ErrResultUnavailable
 	}
 	p := Principal{Kind: parts[0], AuthorityID: parts[1], WorkerID: parts[2], PolicyOwnerID: parts[3], PolicyStoreID: parts[4], UserID: j.PrincipalId}
 	if !p.ownsJournal(a, j, j.GetReceipt().GetOperationId()) {
-		return "", ErrResultUnavailable
+		return Principal{}, ErrResultUnavailable
 	}
-	return p.namespace(a), nil
+	return p, nil
 }

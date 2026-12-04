@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -398,9 +399,18 @@ func TestSkillWriterRecoversAtDurableBoundaries(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, "retired upstream file\n", string(backup))
 			case "before marker publication":
-				assert.NoFileExists(t, markerPath)
+				if runtime.GOOS == "windows" {
+					assert.FileExists(t, markerPath)
+				} else {
+					assert.NoFileExists(t, markerPath)
+				}
 			case "before policy publication":
-				assert.NoFileExists(t, filepath.Join(h.config.PolicyDirectory, skills.WorkerStateFileName))
+				path := filepath.Join(h.config.PolicyDirectory, skills.WorkerStateFileName)
+				if runtime.GOOS == "windows" {
+					assert.FileExists(t, path)
+				} else {
+					assert.NoFileExists(t, path)
+				}
 			}
 
 			if boundary == "before policy publication" {

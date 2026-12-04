@@ -59,3 +59,8 @@ func metadataFingerprint(m backupMetadata) (string, error) {
 	}
 	return digestParts("file-metadata-v1", string(raw)), nil
 }
+
+func fileAccessFingerprint(m backupMetadata) (string, error) {
+	m.ModifiedNanos = 0
+	return metadataFingerprint(m)
+}

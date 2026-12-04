@@ -67,6 +67,8 @@ type Host struct {
 	beforePublication            func(path string)
 	afterPublication             func(path string)
 	afterCapture                 func(path string)
+	beforeInPlaceMutation        func(path string)
+	afterInPlaceMutation         func(path string)
 	afterPrepared                func(path string)
 	afterProfileReview           func(path string)
 	afterVerificationObservation func(path string)
