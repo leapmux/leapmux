@@ -75,12 +75,13 @@ func TestHostedDeveloperToolsSetup(t *testing.T) {
 		}
 		trace := strings.TrimSpace(string(nativeProcessOutput(t, command)))
 		t.Log(trace)
-		if !strings.Contains(trace, "PACKAGED_GUI_UNEXECUTED") {
-			require.Contains(t, trace, "PACKAGED_GUI_APPLIED")
-			content, err := os.ReadFile(skill)
-			require.NoError(t, err)
-			require.Contains(t, string(content), "name: leapmux-review")
+		if strings.Contains(trace, "PACKAGED_GUI_UNEXECUTED") {
+			t.Skip("the hosted session could not exercise the packaged window")
 		}
+		require.Contains(t, trace, "PACKAGED_GUI_APPLIED")
+		content, err := os.ReadFile(skill)
+		require.NoError(t, err)
+		require.Contains(t, string(content), "name: leapmux-review")
 	})
 	t.Run("sidecar restart", func(t *testing.T) {
 		checkNativeSidecarRestart(t, sidecar, nativeStatus(t, cli))
