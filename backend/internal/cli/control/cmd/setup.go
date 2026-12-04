@@ -365,11 +365,12 @@ func runReviewedSetup(inv *cli.Invocation, sel setupSelection, choose bool) (any
 		} else {
 			res, e = d.applyOnWorker(inv.Context, row.applyRequest())
 		}
+		receipt, e := reconcileSetupReply(inv.Context, r, d, row, res.GetReceipt(), e)
 		if e != nil {
 			row.Error = e.Error()
 			return
 		}
-		if e = recordSetupReceipt(inv.Context, r, row, res.GetReceipt()); e != nil {
+		if e = recordSetupReceipt(inv.Context, r, row, receipt); e != nil {
 			row.Error = e.Error()
 		}
 	})

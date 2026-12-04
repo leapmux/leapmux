@@ -204,7 +204,7 @@ func resolveSetupRecoveryRoute(inv *cli.Invocation, r *setupRoutes, op string, r
 		// Never connect to a Hub identified only by the contents of a saved record.
 		if candidate, e := openSessionForIntent(inv, workerTargetIntent{}, context.WithCancel, readOnly); e == nil {
 			r.sessions = append(r.sessions, candidate)
-			origin, user, e := setupPeerIdentity(candidate)
+			origin, user, e := setupPeerIdentity(candidate.ctx, candidate.c)
 			if e == nil {
 				authority := setupAuthority(origin, user)
 				remote, e := r.host.ListOutgoing(inv.Context, authority)
@@ -296,9 +296,10 @@ func runSetupRecovery(inv *cli.Invocation, verb string) (any, error) {
 			reply, err = d.result(inv.Context, id, op, row.recoveryScopeID)
 			receipt = reply.GetReceipt()
 		case "resume":
+			row.OperationID = op
 			var reply *pb.ResumeSetupResponse
 			reply, err = setupCall(inv.Context, d, rpc.WorkerSystemServiceResumeSetupProcedure, &pb.ResumeSetupRequest{DestinationId: id, OperationId: op, RecoveryScopeId: row.recoveryScopeID}, new(pb.ResumeSetupResponse), (*developertools.Host).Resume)
-			receipt = reply.GetReceipt()
+			receipt, err = reconcileSetupReply(inv.Context, r, d, row, reply.GetReceipt(), err)
 		case "retire":
 			if !found {
 				return nil, developertools.ErrResultUnavailable

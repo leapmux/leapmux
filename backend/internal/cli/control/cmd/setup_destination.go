@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
+	"github.com/leapmux/leapmux/internal/setupreply"
 	"github.com/spf13/pflag"
 	"google.golang.org/protobuf/proto"
 )
@@ -48,20 +51,20 @@ func addDestinationFlags(flags *pflag.FlagSet) {
 	}
 }
 
-func setupPeerIdentity(s *session) (origin, user string, err error) {
-	switch peer := s.c.(type) {
+func setupPeerIdentity(ctx context.Context, p control.Peer) (origin, user string, err error) {
+	switch peer := p.(type) {
 	case *control.WorkerIPCClient:
 		ipc, e := peer.ControlIPCService()
 		if e != nil {
 			return "", "", e
 		}
-		who, e := ipc.Whoami(s.ctx, &pb.WhoamiRequest{})
+		who, e := ipc.Whoami(ctx, &pb.WhoamiRequest{})
 		if e != nil {
 			return "", "", e
 		}
 		origin, user = who.GetHubUrl(), who.GetUserId()
 	case *control.HubClient:
-		ctx, cancel := rpcDeadline(s.ctx)
+		ctx, cancel := rpcDeadline(ctx)
 		defer cancel()
 		var inventory pb.GetWorkerInventoryResponse
 		if e := hubCallUnary(ctx, peer, rpc.WorkerManagementServiceGetWorkerInventoryProcedure, &pb.GetWorkerInventoryRequest{}, &inventory); e != nil {
@@ -120,7 +123,7 @@ func openSetupRoutes(inv *cli.Invocation, write bool, operation string) (routes 
 			return nil, "", e
 		}
 		r.sessions = append(r.sessions, s)
-		origin, user, e := setupPeerIdentity(s)
+		origin, user, e := setupPeerIdentity(s.ctx, s.c)
 		if e != nil {
 			return nil, "", e
 		}
@@ -208,6 +211,9 @@ func setupWorkerCall[Q proto.Message, R proto.Message](ctx context.Context, d se
 	return reply, err
 }
 func setupCallDeadline(ctx context.Context, method string) (context.Context, context.CancelFunc) {
+	if setupreply.WaitsWhileConnected(method) {
+		return context.WithCancel(ctx)
+	}
 	if method == rpc.WorkerSystemServiceVerifySetupProcedure {
 		// Leave time to open the channel, inspect the inputs, and save and
 		// return the receipt after both probe budgets.
@@ -228,6 +234,62 @@ func (d setupDestination) applyOnWorker(ctx context.Context, q *pb.ApplySetupReq
 func (d setupDestination) result(ctx context.Context, id, op, scope string) (*pb.GetSetupResultResponse, error) {
 	return setupCall(ctx, d, rpc.WorkerSystemServiceGetSetupResultProcedure, &pb.GetSetupResultRequest{DestinationId: id, OperationId: op, RecoveryScopeId: scope}, new(pb.GetSetupResultResponse), (*developertools.Host).Result)
 }
+
+func reconcileSetupReply(ctx context.Context, routes *setupRoutes, dest setupDestination, row *setupDestinationResult, receipt *pb.SetupReceipt, err error) (*pb.SetupReceipt, error) {
+	if err == nil || ctx.Err() != nil || dest.session == nil || row.WorkerID != dest.worker || row.recoveryScopeID == "" {
+		return receipt, err
+	}
+	var failure *codedRPCError
+	if !errors.As(err, &failure) || failure.Code != stageRPCFailed || !setupReplyLost(dest.session.c, failure.Cause) {
+		return receipt, err
+	}
+	checkCtx, cancel := rpcDeadline(ctx)
+	defer cancel()
+	origin, user, readErr := setupPeerIdentity(checkCtx, dest.session.c)
+	if readErr != nil {
+		return nil, errors.Join(err, readErr)
+	}
+	if origin != routes.origin || setupAuthority(origin, user) != routes.authority {
+		return nil, errors.Join(err, errors.New("the Hub or account changed before checking the setup receipt"))
+	}
+	if checkCtx.Err() != nil {
+		return nil, errors.Join(err, checkCtx.Err())
+	}
+	result, readErr := dest.result(checkCtx, row.DestinationID, row.OperationID, row.recoveryScopeID)
+	if readErr != nil {
+		return nil, errors.Join(err, readErr)
+	}
+	if ctx.Err() != nil {
+		return nil, errors.Join(err, ctx.Err())
+	}
+	observed := result.GetReceipt()
+	if !setupReceiptMatches(row.OperationID, row.DestinationID, row.recoveryScopeID, observed) {
+		return nil, errors.Join(err, errors.New("the receipt does not identify the reviewed operation"))
+	}
+	switch observed.State {
+	case pb.SetupRunState_SETUP_RUN_STATE_IN_PROGRESS, pb.SetupRunState_SETUP_RUN_STATE_COMPLETE,
+		pb.SetupRunState_SETUP_RUN_STATE_INTERRUPTED, pb.SetupRunState_SETUP_RUN_STATE_RETIRED:
+		return observed, nil
+	default:
+		return nil, errors.Join(err, errors.New("the setup receipt reports an unknown operation state"))
+	}
+}
+
+func setupReplyLost(peer control.Peer, cause error) bool {
+	var lost *setupreply.Lost
+	if errors.As(cause, &lost) {
+		return true
+	}
+	if _, ipc := peer.(*control.WorkerIPCClient); !ipc {
+		return false
+	}
+	var network *net.OpError
+	if errors.As(cause, &network) && network.Op == "dial" {
+		return false
+	}
+	return setupreply.TransportLost(cause) || setupreply.IsRelayedLoss(cause)
+}
+
 func (d setupDestination) history(ctx context.Context, id, scope string) ([]*pb.SetupResultSummary, error) {
 	var out []*pb.SetupResultSummary
 	cursor := ""

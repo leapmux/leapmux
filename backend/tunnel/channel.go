@@ -24,6 +24,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
+	"github.com/leapmux/leapmux/internal/setupreply"
 	"github.com/leapmux/leapmux/internal/workerkeys"
 	"github.com/leapmux/leapmux/util/ctxutil"
 )
@@ -785,7 +786,8 @@ func (ch *Channel) CloseDone() <-chan struct{} {
 // plus the response wait below, because SendRPCNoWait may block on
 // ensureRekeyed before the wait starts. CallRequest preserves an explicit
 // caller deadline (including budgets longer than 30s, such as SSH bootstrap)
-// and applies defaultCallRPCTimeout (30s) only when ctx has no deadline. A
+// and applies defaultCallRPCTimeout (30s) to ordinary calls with no deadline.
+// Setup Apply and Resume wait until the caller or channel ends. A
 // cancelled ctx no longer tears down the shared channel mid-rekey (the Ack wait
 // relies on the channel lifetime and Ack timer).
 func (ch *Channel) CallRPC(ctx context.Context, method string, payload []byte) (*leapmuxv1.InnerRpcResponse, error) {
@@ -808,8 +810,12 @@ func (ch *Channel) CallRequest(ctx context.Context, req *leapmuxv1.InnerRpcReque
 	defer func() {
 		ch.UnregisterPending(reqID)
 	}()
+	return ch.waitForRPCResponse(ctx, req.GetMethod(), respCh)
+}
+
+func (ch *Channel) waitForRPCResponse(ctx context.Context, method string, respCh <-chan *leapmuxv1.InnerRpcResponse) (*leapmuxv1.InnerRpcResponse, error) {
 	var fallbackCh <-chan time.Time
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline && !setupreply.WaitsWhileConnected(method) {
 		fallbackTimer := ch.callTimeoutClock().NewTimer(defaultCallRPCTimeout, callRequestTimeoutTag)
 		defer fallbackTimer.Stop(callRequestTimeoutTag)
 		fallbackCh = fallbackTimer.C
@@ -825,11 +831,11 @@ func (ch *Channel) CallRequest(ctx context.Context, req *leapmuxv1.InnerRpcReque
 		}
 		return resp, nil
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, setupreply.AfterSend(method, ctx.Err())
 	case <-fallbackCh:
 		return nil, fmt.Errorf("rpc timeout: %w", context.DeadlineExceeded)
 	case <-ch.ctx.Done():
-		return nil, ch.closedErr()
+		return nil, setupreply.AfterSend(method, ch.closedErr())
 	}
 }
 
