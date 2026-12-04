@@ -85,23 +85,45 @@ if !AXIsProcessTrusted() {
         }
         return nil
     }
+    func windowControls() -> String {
+        var remaining = (attribute(root, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+        var visited = Set<AXUIElement>()
+        var labels = [String]()
+        while let next = remaining.popLast(), visited.count < 2000, labels.count < 50 {
+            guard visited.insert(next).inserted else { continue }
+            if let role = attribute(next, kAXRoleAttribute) as? String,
+               [kAXWindowRole, kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole, "AXWebArea"].contains(role) {
+                let label = (attribute(next, kAXTitleAttribute) as? String)
+                    ?? (attribute(next, kAXDescriptionAttribute) as? String) ?? ""
+                labels.append("\(role) \(label.prefix(100))")
+            }
+            if let children = attribute(next, kAXChildrenAttribute) as? [AXUIElement] {
+                remaining.append(contentsOf: children)
+            }
+        }
+        return labels.joined(separator: ", ")
+    }
     func awaitElement(_ label: String, _ role: String? = nil, prefix: Bool = false) -> AXUIElement {
         let until = Date().addingTimeInterval(40)
         while Date() < until && !app.isTerminated {
             if let item = find(root, label: label, role: role, prefix: prefix) { return item }
             RunLoop.current.run(until: Date().addingTimeInterval(0.15))
         }
-        fail("The packaged window did not show \(label).")
+        fail("The packaged window did not show \(label). Available controls: \(windowControls())")
     }
     func press(_ item: AXUIElement, _ label: String) {
         guard AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else {
             fail("The packaged window could not press \(label).")
         }
     }
-    let workspace = "Open a new agent tab"
-    let launchDeadline = Date().addingTimeInterval(40)
-    while Date() < launchDeadline && !app.isTerminated {
-        if find(root, label: workspace, role: kAXButtonRole, prefix: true) != nil { break }
+    // A fresh signed-in account can have no workspace or an empty first workspace.
+    func signedInShellIsVisible() -> Bool {
+        return find(root, label: "Create a new workspace", role: kAXButtonRole, prefix: true) != nil
+            || find(root, label: "Open a new agent tab", role: kAXButtonRole, prefix: true) != nil
+    }
+    var requestedConnection = false
+    let launchDeadline = Date().addingTimeInterval(60)
+    while Date() < launchDeadline && !app.isTerminated && !signedInShellIsVisible() {
         if let connect = find(root, label: "Connect", role: kAXButtonRole) {
             if (attribute(connect, kAXEnabledAttribute) as? Bool) == false {
                 if find(root, label: "Solo mode needs Full Disk Access", role: nil, prefix: true) != nil {
@@ -109,14 +131,16 @@ if !AXIsProcessTrusted() {
                     stop(app)
                     exit(0)
                 }
-            } else {
+            } else if !requestedConnection {
                 press(connect, "Connect")
-                break
+                requestedConnection = true
             }
         }
         RunLoop.current.run(until: Date().addingTimeInterval(0.15))
     }
-    _ = awaitElement(workspace, kAXButtonRole, prefix: true)
+    guard signedInShellIsVisible() else {
+        fail("The packaged window did not enter the signed-in shell. Available controls: \(windowControls())")
+    }
     for down in [true, false] {
         // ANSI virtual key 43 is Comma on the macOS keyboard.
         guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(43), keyDown: down) else {

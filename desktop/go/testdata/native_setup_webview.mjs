@@ -33,11 +33,11 @@ try {
   const page = pages[0]
   page.setDefaultTimeout(30_000)
   const connect = page.getByRole('button', { name: 'Connect', exact: true })
-  const workspace = page.getByTestId('empty-tile-open-agent').first()
-  await expect(connect.or(workspace).first()).toBeVisible({ timeout: 30_000 })
+  const shell = page.getByTestId('create-workspace-button').or(page.getByTestId('empty-tile-open-agent')).filter({ visible: true }).first()
+  await expect(connect.or(shell).first()).toBeVisible({ timeout: 30_000 })
   if (await connect.isVisible())
     await connect.click()
-  await expect(workspace).toBeVisible({ timeout: 60_000 })
+  await expect(shell).toBeVisible({ timeout: 60_000 })
   const refusal = await page.evaluate(async () => {
     try {
       await window.__TAURI_INTERNALS__.invoke('inspect_setup', new Uint8Array())

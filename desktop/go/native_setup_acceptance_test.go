@@ -54,24 +54,28 @@ func TestHostedDeveloperToolsSetup(t *testing.T) {
 		checkNativeSetup(t, cli, home)
 	}
 	checkAmbiguousNativeNuProfile(t, cli, nativeStatus(t, cli))
-	skill := filepath.Join(home, ".agents", "skills", "leapmux-review", "SKILL.md")
-	require.NoFileExists(t, skill)
-	var trace string
-	if runtime.GOOS == "darwin" {
-		app := filepath.Join(root, "LeapMux Desktop.app")
-		trace = strings.TrimSpace(string(nativeOutput(t, "swift", filepath.Join("testdata", "native_setup_window.swift"), app, skill)))
-	} else {
-		app := filepath.Join(filepath.Dir(sidecar), "LeapMuxDesktop.exe")
-		trace = strings.TrimSpace(string(nativeOutput(t, "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", filepath.Join("testdata", "native_setup_window.ps1"), app, root, skill)))
-	}
-	t.Log(trace)
-	if !strings.Contains(trace, "PACKAGED_GUI_UNEXECUTED") {
-		require.Contains(t, trace, "PACKAGED_GUI_APPLIED")
-		content, err := os.ReadFile(skill)
-		require.NoError(t, err)
-		require.Contains(t, string(content), "name: leapmux-review")
-	}
-	checkNativeSidecarRestart(t, sidecar, nativeStatus(t, cli))
+	t.Run("packaged window", func(t *testing.T) {
+		skill := filepath.Join(home, ".agents", "skills", "leapmux-review", "SKILL.md")
+		require.NoFileExists(t, skill)
+		var trace string
+		if runtime.GOOS == "darwin" {
+			app := filepath.Join(root, "LeapMux Desktop.app")
+			trace = strings.TrimSpace(string(nativeOutput(t, "swift", filepath.Join("testdata", "native_setup_window.swift"), app, skill)))
+		} else {
+			app := filepath.Join(filepath.Dir(sidecar), "LeapMuxDesktop.exe")
+			trace = strings.TrimSpace(string(nativeOutput(t, "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", filepath.Join("testdata", "native_setup_window.ps1"), app, root, skill)))
+		}
+		t.Log(trace)
+		if !strings.Contains(trace, "PACKAGED_GUI_UNEXECUTED") {
+			require.Contains(t, trace, "PACKAGED_GUI_APPLIED")
+			content, err := os.ReadFile(skill)
+			require.NoError(t, err)
+			require.Contains(t, string(content), "name: leapmux-review")
+		}
+	})
+	t.Run("sidecar restart", func(t *testing.T) {
+		checkNativeSidecarRestart(t, sidecar, nativeStatus(t, cli))
+	})
 }
 
 func checkRedirectedNativeDocuments(t *testing.T, cli, home string) {
