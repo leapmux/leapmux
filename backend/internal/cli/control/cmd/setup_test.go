@@ -726,3 +726,12 @@ func TestSetupCLIProjectsStartupOptOutToEveryBashProfile(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{"interactive", "login"}, ids)
 }
+
+func TestSetupCLIPreviewsPowerShellScriptsWithStartupUpdatesDeclined(t *testing.T) {
+	fixture := newSetupFixture(t)
+	fixture.useCompletionShell("pwsh")
+	out := fixture.run("completion", "install", "powershell", "--this-computer", "--no-startup-file", "powershell", "--dry-run", "--json")
+	require.Zero(t, out.Code, out.Stdout+out.Stderr)
+	assert.Contains(t, out.Stdout, "SETUP_ACTION_WRITE_COMPLETION")
+	assert.NotContains(t, out.Stdout, "SETUP_RECOVERY_RESOLVE_PROFILE")
+}
