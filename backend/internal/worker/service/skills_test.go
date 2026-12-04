@@ -518,7 +518,7 @@ func TestWorkerSkillsKeepsAnEmptySelectionAfterRestart(t *testing.T) {
 	}
 	preview, err := bound.Preview(t.Context(), &leapmuxv1.PreviewSetupRequest{Intent: intent})
 	require.NoError(t, err)
-	req := &leapmuxv1.ApplySetupRequest{Intent: intent, OperationId: uuid.NewString(), ReviewDigest: preview.GetReviewDigest()}
+	req := &leapmuxv1.ApplySetupRequest{Intent: intent, OperationId: uuid.NewString(), ReviewDigest: preview.GetReviewDigest(), RecoveryScopeId: preview.GetRecoveryScopeId()}
 	for _, change := range preview.GetChanges() {
 		if change.GetActionable() {
 			req.Approved = append(req.Approved, &leapmuxv1.SetupApproval{ChangeId: change.GetId(), Precondition: change.GetPrecondition(), UnitId: change.GetUnitId()})

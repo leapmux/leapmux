@@ -69,7 +69,7 @@ func TestMalformedSkillPolicyDoesNotHideIndependentSetupAfterRestart(t *testing.
 	require.Len(t, preview.Changes, 1)
 	choice := preview.Changes[0]
 	op := uuid.NewString()
-	_, err = host.Apply(t.Context(), &pb.ApplySetupRequest{OperationId: op, Intent: intent, ReviewDigest: preview.ReviewDigest,
+	_, err = host.Apply(t.Context(), &pb.ApplySetupRequest{OperationId: op, Intent: intent, ReviewDigest: preview.ReviewDigest, RecoveryScopeId: preview.GetRecoveryScopeId(),
 		Approved: []*pb.SetupApproval{{ChangeId: choice.Id, UnitId: choice.UnitId, Precondition: choice.Precondition}},
 	})
 	require.NoError(t, err)

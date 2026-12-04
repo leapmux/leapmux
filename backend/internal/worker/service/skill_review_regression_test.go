@@ -56,7 +56,7 @@ func TestWorkerSkillReviewDisplaysMalformedTextAndBacksUpOriginalBytes(t *testin
 	intent.CompareResourceIds = nil
 	intent.Repairs = []*pb.SetupRepair{{ResourceId: resource.Id, Revision: resource.Revision, Decision: pb.SetupEditDecision_SETUP_EDIT_DECISION_BACK_UP_AND_REPLACE}}
 	plan := preview()
-	apply := &pb.ApplySetupRequest{OperationId: uuid.NewString(), Intent: intent, ReviewDigest: plan.ReviewDigest}
+	apply := &pb.ApplySetupRequest{OperationId: uuid.NewString(), Intent: intent, ReviewDigest: plan.ReviewDigest, RecoveryScopeId: plan.GetRecoveryScopeId()}
 	for _, change := range plan.Changes {
 		if change.Actionable {
 			apply.Approved = append(apply.Approved, &pb.SetupApproval{ChangeId: change.Id, UnitId: change.UnitId, Precondition: change.Precondition})

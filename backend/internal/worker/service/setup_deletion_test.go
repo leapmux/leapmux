@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -45,7 +46,7 @@ func setupSkillRepairFixture(t *testing.T, svc *Service, host *developertools.Ho
 	}
 	preview, err := host.Preview(t.Context(), &pb.PreviewSetupRequest{Intent: intent})
 	require.NoError(t, err)
-	req := &pb.ApplySetupRequest{Intent: intent, OperationId: uuid.NewString(), ReviewDigest: preview.GetReviewDigest()}
+	req := &pb.ApplySetupRequest{Intent: intent, OperationId: uuid.NewString(), ReviewDigest: preview.GetReviewDigest(), RecoveryScopeId: preview.GetRecoveryScopeId()}
 	for _, change := range preview.GetChanges() {
 		if change.GetActionable() {
 			req.Approved = append(req.Approved, &pb.SetupApproval{ChangeId: change.GetId(), Precondition: change.GetPrecondition(), UnitId: change.GetUnitId()})
@@ -88,6 +89,7 @@ func TestWorkerSetupDeletionCoversAnAdmittedReservationThatSavesLate(t *testing.
 			svc.DisconnectSetup()
 			var admitted, finishSave chan struct{}
 			bound := publishSetupFixture(t, svc, func() time.Time {
+				// Apply reads the clock after admission and before saving the journal.
 				close(admitted)
 				<-finishSave
 				return time.Now()
@@ -101,9 +103,15 @@ func TestWorkerSetupDeletionCoversAnAdmittedReservationThatSavesLate(t *testing.
 				previousDeadline := svc.ShutdownDeadline
 				svc.ShutdownDeadline = drain.NewDeadline(clock, budget)
 				defer func() { svc.ShutdownDeadline = previousDeadline }()
+				releaseSave := sync.OnceFunc(func() { close(finishSave) })
+				defer releaseSave()
 				applied, retired := make(chan error, 1), make(chan struct{})
 				go func() { _, err := bound.Apply(t.Context(), req); applied <- err }()
-				<-admitted
+				select {
+				case <-admitted:
+				case err := <-applied:
+					t.Fatalf("Apply returned before the admitted save: %v", err)
+				}
 				go func() { svc.RetireSetupRegistration(t.Context()); close(retired) }()
 				synctest.Wait()
 				_, online := svc.SetupAssociation().Current()
@@ -122,9 +130,10 @@ func TestWorkerSetupDeletionCoversAnAdmittedReservationThatSavesLate(t *testing.
 						t.Error("retirement exceeded the shared shutdown deadline")
 					}
 				}
-				close(finishSave)
-				require.NoError(t, <-applied)
+				releaseSave()
+				applyErr := <-applied
 				<-retired
+				require.NoError(t, applyErr)
 			})
 
 			recoverable, err := local.ListLocalUnits(t.Context())
