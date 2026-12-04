@@ -26,13 +26,16 @@ async function bundledScript() {
  * Run the script on a page with one standalone clip of the light theme, where `play` settles as the stub says,
  * and return the <video> once the rejection of `play` settled.
  */
-async function clipAfterPlay(play) {
+async function clipAfterPlay(play, { cssWidth = 1280, devicePixelRatio = 1 } = {}) {
   const dom = new JSDOM(`<!doctype html><html><body><figure class="doc-screenshot">
     <div class="lm-clip"><img class="lm-clip-poster" src="/images/docs/clip-poster-light.png" alt="">
     <video class="lm-managed-video" data-video-role="clip" data-theme-variant="light"
       data-video-src="/videos/docs/clip-light.mp4" data-video-src-2x="/videos/docs/clip-light-2x.mp4" width="1280" muted playsinline></video>
     </div></figure></body></html>`, { runScripts: 'outside-only', pretendToBeVisual: true })
   const { window } = dom
+  const video = window.document.querySelector('video')
+  Object.defineProperty(video, 'clientWidth', { value: cssWidth })
+  Object.defineProperty(window, 'devicePixelRatio', { value: devicePixelRatio })
   window.matchMedia = () => ({
     matches: false,
     addEventListener() {},
@@ -45,7 +48,6 @@ async function clipAfterPlay(play) {
   window.eval(await bundledScript())
   // Let the rejection of play() reach its handler.
   await new Promise(resolveTick => setTimeout(resolveTick, 0))
-  const video = window.document.querySelector('video')
   return {
     video,
     close: () => window.close(),
@@ -53,6 +55,19 @@ async function clipAfterPlay(play) {
 }
 
 describe('site-media.js', () => {
+  it.each([
+    { cssWidth: 640, expectedSource: '/videos/docs/clip-light.mp4' },
+    { cssWidth: 641, expectedSource: '/videos/docs/clip-light-2x.mp4' },
+  ])('loads $expectedSource on a 2x display at $cssWidth CSS pixels', async ({ cssWidth, expectedSource }) => {
+    const { video, close } = await clipAfterPlay(() => Promise.resolve(), { cssWidth, devicePixelRatio: 2 })
+    try {
+      expect(video.querySelector('source')?.getAttribute('src')).toBe(expectedSource)
+    }
+    finally {
+      close()
+    }
+  })
+
   it('gives the visitor the controls of a clip that the browser refuses to start by itself', async () => {
     const { video, close } = await clipAfterPlay(window => Promise.reject(new window.DOMException('autoplay refused', 'NotAllowedError')))
     try {

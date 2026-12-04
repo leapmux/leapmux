@@ -182,6 +182,28 @@ describe('buildConcatManifest', () => {
 })
 
 describe('buildVideoFilterGraph', () => {
+  it('composites frame-indexed sprites before the camera and uses the composited poster for the loop', () => {
+    const graph = buildVideoFilterGraph({
+      fps: 30,
+      width: 1280,
+      height: 800,
+      durationSec: 9.5,
+      loopCrossfadeSec: 1,
+      zoompan: { z: '1.5', x: '0', y: '0' },
+      pointer: {
+        spriteSize: 144,
+        layers: [
+          { x: 'if(lt(n,2),2,4)', y: '20' },
+          { x: '15', y: '30' },
+        ],
+      },
+    })
+    expect(graph.filterComplex).toContain('[0:v]fps=30[screen0];[1:v]split=2')
+    expect(graph.filterComplex).toContain('[screen0][sprite0]overlay=x=\'if(lt(n,2),2,4)\':y=\'20\':eval=frame:format=rgb[screen1]')
+    expect(graph.filterComplex).toContain('[screen1][sprite1]overlay=x=\'15\':y=\'30\':eval=frame:format=rgb,format=gbrp,scale=w=\'max(1280,round(1280*1.5))\'')
+    expect(graph.filterComplex).toContain('[2:v]format=rgb24')
+  })
+
   it('appends a 1-second xfade to frame 0 when loopCrossfadeSec is positive', () => {
     const graph = buildVideoFilterGraph({
       fps: 30,

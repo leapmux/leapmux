@@ -1,10 +1,12 @@
 import type { CDPSession, Locator, Page } from '@playwright/test'
+import type { PointerOverlay, PointerOverlayLayout } from './siteVideoPointer'
 import { Buffer } from 'node:buffer'
 import { execFile } from 'node:child_process'
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
+import { finishVideoPointerCapture, installVideoPointerCapture, readVideoPointerPosition, samplePointerFrames, setVideoPointerGliding, writePointerOverlay } from './siteVideoPointer'
 
 const execFileAsync = promisify(execFile)
 
@@ -126,7 +128,7 @@ export interface RecorderOptions {
    * pass 0 to disable).
    */
   loopCrossfadeMs?: number
-  /** Inject the crisp vector demo cursor and click/wheel pulse overlay (default: true). */
+  /** Render the cursor and the click and wheel ripples in the video (default: true). */
   showCursor?: boolean
   /** Starting logical pointer coordinates before the first move (default: viewport center). */
   initialPointer?: { x: number, y: number }
@@ -158,6 +160,7 @@ export interface EncodeOptions {
   durationSec: number
   loopCrossfadeSec: number
   zoompan: ZoompanExpressions
+  pointer?: PointerOverlay
   crf: number
   preset: string
   outPath: string
@@ -173,6 +176,7 @@ export interface VideoFilterGraphOptions {
   durationSec: number
   loopCrossfadeSec: number
   zoompan: ZoompanExpressions
+  pointer?: PointerOverlayLayout
 }
 
 const EPSILON = 1e-4
@@ -395,6 +399,30 @@ export function buildConcatManifest(
 
 const LANCZOS_FLAGS = 'lanczos+accurate_rnd+full_chroma_int'
 
+function pointerFilters(fps: number, pointer?: PointerOverlayLayout): string {
+  const screen = `[0:v]fps=${fps}`
+  if (!pointer)
+    return screen
+
+  const { layers, spriteSize } = pointer
+  const filters = [`${screen}[screen0]`]
+  if (layers.length > 1) {
+    const outputs = layers.map((_, layer) => `[strip${layer}]`).join('')
+    filters.push(`[1:v]split=${layers.length}${outputs}`)
+  }
+  for (const [layer, position] of layers.entries()) {
+    const input = layers.length === 1
+      ? '[1:v]'
+      : `[strip${layer}]`
+    const nextScreen = layer + 1 === layers.length
+      ? ''
+      : `[screen${layer + 1}]`
+    filters.push(`${input}crop=${spriteSize}:${spriteSize}:0:${layer * spriteSize}[sprite${layer}]`)
+    filters.push(`[screen${layer}][sprite${layer}]overlay=x='${position.x}':y='${position.y}':eval=frame:format=rgb${nextScreen}`)
+  }
+  return filters.join(';')
+}
+
 /**
  * Build the ffmpeg filtergraph for 2x RGB Lanczos pan/zoom plus an optional smooth
  * crossfade from the held final frame back to frame 0 for seamless looping.
@@ -408,11 +436,12 @@ export function buildVideoFilterGraph(options: VideoFilterGraphOptions): {
   outputMap: string
   totalOutputSec: number
 } {
-  const { fps, width, height, durationSec, loopCrossfadeSec, zoompan } = options
+  const { fps, width, height, durationSec, loopCrossfadeSec, zoompan, pointer } = options
   const srcW = options.sourceWidth ?? width
   const srcH = options.sourceHeight ?? height
   const mainDuration = Math.max(0.1, durationSec)
   const crossfade = Math.max(0, loopCrossfadeSec)
+  const screen = pointerFilters(fps, pointer)
   const isStaticCamera = zoompan.z === '1' && zoompan.x === '0' && zoompan.y === '0'
   const cameraFilter = isStaticCamera
     ? `scale=${width}:${height}:flags=${LANCZOS_FLAGS}`
@@ -424,7 +453,7 @@ export function buildVideoFilterGraph(options: VideoFilterGraphOptions): {
   if (crossfade <= 0) {
     return {
       filterComplex: [
-        `[0:v]fps=${fps}`,
+        screen,
         'format=gbrp',
         cameraFilter,
         `trim=duration=${mainDuration.toFixed(3)}`,
@@ -440,8 +469,8 @@ export function buildVideoFilterGraph(options: VideoFilterGraphOptions): {
   const fadeStr = crossfade.toFixed(3)
   const mainStr = mainDuration.toFixed(3)
   const filterComplex = [
-    `[0:v]fps=${fps},format=gbrp,${cameraFilter},trim=duration=${mainStr},setpts=PTS-STARTPTS,format=rgb24,tpad=stop_mode=clone:stop_duration=${fadeStr}[main]`,
-    `[1:v]format=rgb24,scale=${width}:${height}:flags=${LANCZOS_FLAGS},fps=${fps},trim=duration=${fadeStr},setpts=PTS-STARTPTS[first]`,
+    `${screen},format=gbrp,${cameraFilter},trim=duration=${mainStr},setpts=PTS-STARTPTS,format=rgb24,tpad=stop_mode=clone:stop_duration=${fadeStr}[main]`,
+    `[${pointer ? 2 : 1}:v]format=rgb24,scale=${width}:${height}:flags=${LANCZOS_FLAGS},fps=${fps},trim=duration=${fadeStr},setpts=PTS-STARTPTS[first]`,
     `[main][first]xfade=transition=fade:duration=${fadeStr}:offset=${mainStr},scale=out_color_matrix=bt709:flags=${LANCZOS_FLAGS},format=yuv420p[v]`,
   ].join(';')
 
@@ -468,6 +497,8 @@ export function buildEncodeArgs(options: EncodeOptions): string[] {
     '-i',
     options.manifestPath,
   ]
+  if (options.pointer)
+    args.push(...pointerInputArgs(options.pointer, options.fps))
   if (options.loopCrossfadeSec > 0) {
     args.push(
       '-loop',
@@ -511,222 +542,15 @@ export function buildEncodeArgs(options: EncodeOptions): string[] {
   return args
 }
 
-async function installDemoCursor(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    interface DemoCursorWindow extends Window {
-      __lmCleanupDemoCursor?: () => void
-      __lmPromoteDemoCursor?: () => void
-      __lmDemoCursorOrigTopLayer?: {
-        showModal?: HTMLDialogElement['showModal']
-        showPopover?: HTMLElement['showPopover']
-        hidePopover?: HTMLElement['hidePopover']
-        togglePopover?: HTMLElement['togglePopover']
-      }
-    }
-
-    const win = window as unknown as DemoCursorWindow
-    win.__lmCleanupDemoCursor?.()
-
-    const existing = document.getElementById('__lm_demo_cursor_root')
-    if (existing)
-      existing.remove()
-    const existingStyle = document.getElementById('__lm_demo_cursor_style')
-    if (existingStyle)
-      existingStyle.remove()
-
-    const style = document.createElement('style')
-    style.id = '__lm_demo_cursor_style'
-    style.textContent = `
-      #__lm_demo_cursor_root {
-        position: fixed;
-        inset: 0;
-        width: 100%;
-        height: 100%;
-        margin: 0;
-        padding: 0;
-        border: 0;
-        background: transparent;
-        pointer-events: none;
-        z-index: 2147483647;
-        overflow: hidden;
-      }
-      #__lm_demo_cursor_root::backdrop {
-        display: none;
-      }
-      #__lm_demo_cursor {
-        position: fixed;
-        left: 0;
-        top: 0;
-        width: 33px;
-        height: 33px;
-        opacity: 0;
-        transform: translate3d(-100px, -100px, 0);
-        filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.38));
-        transition: opacity 120ms ease-out;
-        will-change: transform;
-      }
-      .__lm_demo_ripple {
-        position: fixed;
-        width: 42px;
-        height: 42px;
-        margin-left: -21px;
-        margin-top: -21px;
-        border-radius: 9999px;
-        border: 3px solid #2563eb;
-        background: rgba(37, 99, 235, 0.16);
-        transform: scale(0.35);
-        opacity: 0.95;
-        animation: __lm_demo_ripple_anim 340ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-      }
-      .__lm_demo_wheel {
-        position: fixed;
-        width: 33px;
-        height: 33px;
-        margin-left: -16.5px;
-        margin-top: -16.5px;
-        border-radius: 9999px;
-        border: 3px solid #0ea5e9;
-        background: rgba(14, 165, 233, 0.14);
-        transform: scale(0.5);
-        opacity: 0.85;
-        animation: __lm_demo_ripple_anim 280ms ease-out forwards;
-      }
-      @keyframes __lm_demo_ripple_anim {
-        to {
-          transform: scale(1.45);
-          opacity: 0;
-        }
-      }
-    `
-    document.head.appendChild(style)
-
-    const root = document.createElement('div')
-    root.id = '__lm_demo_cursor_root'
-    // Use popover="manual" so the demo cursor renders in the CSS Top Layer
-    // above modal <dialog> elements (including ::backdrop) and popover menus
-    // without dismissing popover="auto" menus or stealing focus.
-    root.setAttribute('popover', 'manual')
-
-    const cursor = document.createElement('div')
-    cursor.id = '__lm_demo_cursor'
-    cursor.innerHTML = `<svg width="33" height="33" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path d="M4.5 3.2L19.2 12.1L12.6 13.7L9.3 19.8L4.5 3.2Z" fill="#0f172a" stroke="#ffffff" stroke-width="1.65" stroke-linejoin="round"/>
-    </svg>`
-    root.appendChild(cursor)
-    document.body.appendChild(root)
-
-    if (!win.__lmDemoCursorOrigTopLayer) {
-      const dialogProto = HTMLDialogElement.prototype
-      const htmlProto = HTMLElement.prototype
-      const orig = {
-        showModal: dialogProto.showModal,
-        showPopover: htmlProto.showPopover,
-        hidePopover: htmlProto.hidePopover,
-        togglePopover: htmlProto.togglePopover,
-      }
-      win.__lmDemoCursorOrigTopLayer = orig
-
-      // CSS Top Layer paints in last-opened-on-top order. Re-promote the cursor
-      // overlay whenever another dialog or popover enters the top layer.
-      if (typeof orig.showModal === 'function') {
-        dialogProto.showModal = function showModalWithDemoCursor(this: HTMLDialogElement) {
-          orig.showModal.call(this)
-          win.__lmPromoteDemoCursor?.()
-        }
-      }
-      if (typeof orig.showPopover === 'function') {
-        htmlProto.showPopover = function showPopoverWithDemoCursor(
-          this: HTMLElement,
-          ...args: Parameters<HTMLElement['showPopover']>
-        ) {
-          orig.showPopover.apply(this, args)
-          if (this.id !== '__lm_demo_cursor_root')
-            win.__lmPromoteDemoCursor?.()
-        }
-      }
-      if (typeof orig.togglePopover === 'function') {
-        htmlProto.togglePopover = function togglePopoverWithDemoCursor(
-          this: HTMLElement,
-          ...args: Parameters<HTMLElement['togglePopover']>
-        ) {
-          const result = orig.togglePopover.apply(this, args)
-          if (this.id !== '__lm_demo_cursor_root' && this.matches(':popover-open'))
-            win.__lmPromoteDemoCursor?.()
-          return result
-        }
-      }
-    }
-
-    const origTopLayer = win.__lmDemoCursorOrigTopLayer
-    const promoteToTopLayer = () => {
-      if (!root.isConnected || typeof origTopLayer.showPopover !== 'function')
-        return
-      try {
-        if (root.matches(':popover-open') && typeof origTopLayer.hidePopover === 'function')
-          origTopLayer.hidePopover.call(root)
-        origTopLayer.showPopover.call(root)
-      }
-      catch {
-        // Ignore if the document is mid-teardown or not fully active.
-      }
-    }
-    win.__lmPromoteDemoCursor = promoteToTopLayer
-    promoteToTopLayer()
-
-    let lastX = -100
-    let lastY = -100
-    const place = (x: number, y: number) => {
-      lastX = x
-      lastY = y
-      cursor.style.opacity = '1'
-      cursor.style.transform = `translate3d(${x - 6}px, ${y - 4}px, 0)`
-    }
-    const pulse = (cls: string, x: number, y: number) => {
-      const el = document.createElement('div')
-      el.className = cls
-      el.style.left = `${x}px`
-      el.style.top = `${y}px`
-      root.appendChild(el)
-      setTimeout(() => el.remove(), 400)
-    }
-
-    const onMove = (e: MouseEvent) => place(e.clientX, e.clientY)
-    const onDown = (e: MouseEvent) => {
-      place(e.clientX, e.clientY)
-      pulse('__lm_demo_ripple', e.clientX, e.clientY)
-    }
-    const onWheel = (e: WheelEvent) => {
-      const x = Number.isFinite(e.clientX) && e.clientX > 0
-        ? e.clientX
-        : lastX
-      const y = Number.isFinite(e.clientY) && e.clientY > 0
-        ? e.clientY
-        : lastY
-      if (x >= 0 && y >= 0)
-        pulse('__lm_demo_wheel', x, y)
-    }
-    // Also re-promote on native toggle events (for example declarative popovertarget buttons).
-    const onToggle = (e: Event) => {
-      if (e.target !== root && (e as ToggleEvent).newState === 'open')
-        promoteToTopLayer()
-    }
-
-    window.addEventListener('pointermove', onMove, { capture: true, passive: true })
-    window.addEventListener('mousemove', onMove, { capture: true, passive: true })
-    window.addEventListener('mousedown', onDown, { capture: true, passive: true })
-    window.addEventListener('wheel', onWheel, { capture: true, passive: true })
-    window.addEventListener('toggle', onToggle, { capture: true, passive: true })
-
-    win.__lmCleanupDemoCursor = () => {
-      window.removeEventListener('pointermove', onMove, { capture: true })
-      window.removeEventListener('mousemove', onMove, { capture: true })
-      window.removeEventListener('mousedown', onDown, { capture: true })
-      window.removeEventListener('wheel', onWheel, { capture: true })
-      window.removeEventListener('toggle', onToggle, { capture: true })
-      if (win.__lmPromoteDemoCursor === promoteToTopLayer)
-        delete win.__lmPromoteDemoCursor
-    }
-  })
+function pointerInputArgs(pointer: PointerOverlay, fps: number): string[] {
+  return [
+    '-framerate',
+    String(fps),
+    '-start_number',
+    '0',
+    '-i',
+    pointer.sequencePath,
+  ]
 }
 
 /**
@@ -744,6 +568,7 @@ export class SiteVideoRecorder {
   private readonly crf: number
   private readonly preset: string
   private readonly loopCrossfadeMs: number
+  private readonly showCursor: boolean
   private readonly expectedWidth: number
   private readonly expectedHeight: number
   private readonly startPerfMs: number
@@ -758,7 +583,7 @@ export class SiteVideoRecorder {
   private constructor(
     page: Page,
     cdp: CDPSession,
-    options: Required<Pick<RecorderOptions, 'workDir' | 'viewport' | 'scaleFactor' | 'fps' | 'crf' | 'preset' | 'loopCrossfadeMs' | 'initialPointer'>>,
+    options: Required<Pick<RecorderOptions, 'workDir' | 'viewport' | 'scaleFactor' | 'fps' | 'crf' | 'preset' | 'loopCrossfadeMs' | 'showCursor' | 'initialPointer'>>,
     startPerfMs: number,
   ) {
     this.page = page
@@ -770,6 +595,7 @@ export class SiteVideoRecorder {
     this.crf = options.crf
     this.preset = options.preset
     this.loopCrossfadeMs = options.loopCrossfadeMs
+    this.showCursor = options.showCursor
     this.expectedWidth = Math.round(options.viewport.width * options.scaleFactor)
     this.expectedHeight = Math.round(options.viewport.height * options.scaleFactor)
     this.startPerfMs = startPerfMs
@@ -796,8 +622,11 @@ export class SiteVideoRecorder {
     }
 
     mkdirSync(options.workDir, { recursive: true })
-    if (showCursor)
-      await installDemoCursor(page)
+    if (showCursor) {
+      await installVideoPointerCapture(page)
+      if (options.initialPointer)
+        await page.mouse.move(initialPointer.x, initialPointer.y)
+    }
 
     const cdp = await page.context().newCDPSession(page)
     // Capture frame 0 before starting the screencast so the timeline begins at
@@ -816,6 +645,7 @@ export class SiteVideoRecorder {
         crf,
         preset,
         loopCrossfadeMs,
+        showCursor,
         initialPointer,
       },
       startPerfMs,
@@ -897,15 +727,23 @@ export class SiteVideoRecorder {
     const startY = this.pointerY
     const count = Math.max(1, steps)
     const stepDelay = durationMs / count
-    for (let i = 1; i <= count; i++) {
-      const s = smoothstep(i / count)
-      const nx = startX + (x - startX) * s
-      const ny = startY + (y - startY) * s
-      await this.page.mouse.move(nx, ny)
-      this.pointerX = nx
-      this.pointerY = ny
-      if (stepDelay >= 8)
-        await this.wait(Math.round(stepDelay))
+    if (this.showCursor)
+      await setVideoPointerGliding(this.page, true)
+    try {
+      for (let i = 1; i <= count; i++) {
+        const s = smoothstep(i / count)
+        const nx = startX + (x - startX) * s
+        const ny = startY + (y - startY) * s
+        await this.page.mouse.move(nx, ny)
+        this.pointerX = nx
+        this.pointerY = ny
+        if (stepDelay >= 8)
+          await this.wait(Math.round(stepDelay))
+      }
+    }
+    finally {
+      if (this.showCursor)
+        await setVideoPointerGliding(this.page, false)
     }
   }
 
@@ -919,18 +757,21 @@ export class SiteVideoRecorder {
     await this.movePointer(box.x + box.width / 2, box.y + box.height / 2, 14, durationMs)
   }
 
-  /** Glide pointer smoothly to the center of `locator`, pause briefly, and click. */
+  /** Wait for the target to settle, glide to it, then click. */
   async clickLocator(locator: Locator, durationMs = DEFAULT_POINTER_GLIDE_MS): Promise<void> {
-    const box = await locator.boundingBox()
-    if (!box || box.width <= 0 || box.height <= 0) {
-      await locator.click()
-      return
-    }
-    const cx = box.x + box.width / 2
-    const cy = box.y + box.height / 2
-    await this.movePointer(cx, cy, 14, durationMs)
+    await locator.click({ trial: true })
+    await this.hoverLocator(locator, durationMs)
     await this.wait(DEFAULT_PRE_CLICK_PAUSE_MS)
-    await this.page.mouse.click(cx, cy)
+    await locator.click()
+    // A popup can replace its item during the glide. Playwright clicks the
+    // current item, so the next glide must start at the actual click position.
+    const point = this.showCursor
+      ? await readVideoPointerPosition(this.page)
+      : undefined
+    if (point && point.x >= 0 && point.y >= 0) {
+      this.pointerX = point.x
+      this.pointerY = point.y
+    }
   }
 
   /** Glide pointer to `(fromX, fromY)` and drag smoothly to `(toX, toY)`. */
@@ -966,7 +807,36 @@ export class SiteVideoRecorder {
     const manifestPath = join(this.workDir, 'concat.txt')
     writeFileSync(manifestPath, buildConcatManifest(this.frames, totalMs), 'utf8')
 
-    const firstFramePath = this.frames[0]!.path
+    const firstScreenFrame = this.frames[0]!.path
+    const events = this.showCursor
+      ? await finishVideoPointerCapture(this.page)
+      : []
+    let pointer: PointerOverlay | undefined
+    if (events.length > 0) {
+      const startedAt = performance.timeOrigin + this.startPerfMs
+      const recordedEvents = events.map(event => ({ ...event, tMs: event.tMs - startedAt }))
+      const frames = samplePointerFrames(recordedEvents, totalMs, this.fps)
+      pointer = writePointerOverlay(this.workDir, frames, this.scaleFactor)
+    }
+    let firstFramePath = firstScreenFrame
+    if (pointer) {
+      firstFramePath = join(this.workDir, 'poster.png')
+      await execFileAsync('ffmpeg', [
+        '-y',
+        '-i',
+        firstScreenFrame,
+        ...pointerInputArgs(pointer, this.fps),
+        '-filter_complex',
+        `${pointerFilters(this.fps, pointer)}[poster]`,
+        '-map',
+        '[poster]',
+        '-frames:v',
+        '1',
+        '-update',
+        '1',
+        firstFramePath,
+      ], { cwd: this.workDir })
+    }
     const shared = {
       manifestPath,
       firstFramePath,
@@ -976,6 +846,9 @@ export class SiteVideoRecorder {
       durationSec: totalMs / 1000,
       loopCrossfadeSec: this.loopCrossfadeMs / 1000,
       zoompan: buildZoompanExpressions(this.keyframes, this.viewport, this.scaleFactor, this.fps),
+      ...(pointer
+        ? { pointer }
+        : {}),
       crf: this.crf,
       preset: this.preset,
     }
@@ -999,7 +872,7 @@ export class SiteVideoRecorder {
     // finish, so no ffmpeg process still writes after this method throws.
     for (const encode of encodes)
       mkdirSync(dirname(encode.outPath), { recursive: true })
-    const results = await Promise.allSettled(encodes.map(encode => execFileAsync('ffmpeg', buildEncodeArgs(encode))))
+    const results = await Promise.allSettled(encodes.map(encode => execFileAsync('ffmpeg', buildEncodeArgs(encode), { cwd: this.workDir })))
     const failed = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
     if (failed)
       throw failed.reason

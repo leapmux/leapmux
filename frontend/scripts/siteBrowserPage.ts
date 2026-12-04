@@ -18,6 +18,8 @@ export const SETTINGS_PAGE_PATH = '/settings'
 /** The title of the settings page, which the label of its Browser tab shows. */
 export const SETTINGS_PAGE_TITLE = 'Billing settings · Acme'
 
+export type SiteBrowserTheme = 'light' | 'dark'
+
 /** Where the Save button comes from: the line of `src/SaveBar.tsx` that opens its `<button>`, and that tag's column. */
 export const SAVE_BUTTON_SOURCE = { file: 'src/SaveBar.tsx', line: 8, column: 7 } as const
 
@@ -46,14 +48,31 @@ export function saveButtonCenter(viewport: { width: number, height: number }): {
   }
 }
 
-const SETTINGS_PAGE_HTML = `<!doctype html>
-<html lang="en">
+/** The billing page served to the Browser tab and copied into the demo repository. */
+export function settingsPageHtml(theme: SiteBrowserTheme): string {
+  return `<!doctype html>
+<html lang="en" data-theme="${theme}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${SETTINGS_PAGE_TITLE}</title>
   <style>
-    :root { color-scheme: light; --ink: #1f2937; --muted: #6b7280; --line: #e5e7eb; --field: #d1d5db; --accent: #4f46e5; --surface: #ffffff; --page: #f5f6f8; }
+    :root {
+      color-scheme: light;
+      --ink: #1f2937; --muted: #6b7280; --line: #e5e7eb;
+      --field-border: #d1d5db; --field-fill: #ffffff;
+      --accent: #4f46e5; --button: #4f46e5;
+      --badge-ink: #3730a3; --badge-fill: #e0e7ff;
+      --surface: #ffffff; --page: #f5f6f8;
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --ink: #f1f5f9; --muted: #adb9cb; --line: #384458;
+      --field-border: #64748b; --field-fill: #111827;
+      --accent: #a5b4fc;
+      --badge-ink: #c7d2fe; --badge-fill: #312e81;
+      --surface: #1e293b; --page: #0f172a;
+    }
     * { box-sizing: border-box; }
     body { margin: 0; padding-bottom: ${SAVE_BAR_HEIGHT + 16}px; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; color: var(--ink); background: var(--page); }
     .top { display: flex; align-items: center; gap: 32px; height: 56px; padding: 0 32px; background: var(--surface); border-bottom: 1px solid var(--line); }
@@ -62,7 +81,7 @@ const SETTINGS_PAGE_HTML = `<!doctype html>
     .top nav { display: flex; gap: 24px; }
     .top nav a { color: var(--muted); text-decoration: none; font-weight: 500; }
     .top nav a[aria-current="page"] { color: var(--accent); }
-    .avatar { margin-left: auto; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: #e0e7ff; color: #3730a3; font-size: 13px; font-weight: 600; }
+    .avatar { margin-left: auto; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--badge-fill); color: var(--badge-ink); font-size: 13px; font-weight: 600; }
     main { max-width: 760px; margin: 28px auto 0; padding: 0 32px; }
     h1 { margin: 0 0 4px; font-size: 24px; }
     .lead { margin: 0 0 24px; color: var(--muted); }
@@ -71,12 +90,20 @@ const SETTINGS_PAGE_HTML = `<!doctype html>
     .field { display: grid; grid-template-columns: 180px 1fr; gap: 16px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
     .card h2 + .field { border-top: 0; }
     .field > :first-child { font-weight: 500; }
-    input, select { width: 100%; padding: 7px 12px; font: inherit; color: inherit; background: #fff; border: 1px solid var(--field); border-radius: 6px; }
+    input, select { width: 100%; padding: 7px 12px; font: inherit; color: inherit; background: var(--field-fill); border: 1px solid var(--field-border); border-radius: 6px; }
     .method { display: flex; align-items: center; gap: 12px; }
-    .badge { padding: 1px 8px; font-size: 12px; font-weight: 600; color: #3730a3; background: #e0e7ff; border-radius: 999px; }
+    .badge { padding: 1px 8px; font-size: 12px; font-weight: 600; color: var(--badge-ink); background: var(--badge-fill); border-radius: 999px; }
     .bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: flex-end; gap: 16px; height: ${SAVE_BAR_HEIGHT}px; padding: 0 ${SAVE_BUTTON.right}px; background: var(--surface); border-top: 1px solid var(--line); }
     .bar span { color: var(--muted); }
-    .bar button { width: ${SAVE_BUTTON.width}px; height: ${SAVE_BUTTON.height}px; font: inherit; font-weight: 600; color: #fff; background: var(--accent); border: 0; border-radius: 6px; }
+    .bar button { width: ${SAVE_BUTTON.width}px; height: ${SAVE_BUTTON.height}px; font: inherit; font-weight: 600; color: #fff; background: var(--button); border: 0; border-radius: 6px; }
+    @media (max-width: 620px) {
+      .top { gap: 16px; padding-inline: 20px; }
+      .top nav { gap: 12px; font-size: 13px; }
+      .brand { white-space: nowrap; }
+      main { margin-top: 20px; padding-inline: 20px; }
+      .card { padding-inline: 16px; }
+      .field { grid-template-columns: minmax(100px, 2fr) minmax(0, 3fr); gap: 12px; }
+    }
   </style>
 </head>
 <body>
@@ -114,8 +141,7 @@ const SETTINGS_PAGE_HTML = `<!doctype html>
 </body>
 </html>
 `
-
-const SETTINGS_PAGE_BYTES = Buffer.from(SETTINGS_PAGE_HTML, 'utf8')
+}
 
 /** A running server of the settings page. */
 export interface SiteBrowserPageServer {
@@ -126,15 +152,16 @@ export interface SiteBrowserPageServer {
 }
 
 /**
- * Serve the settings page on an ephemeral port of the loopback address.
+ * Serve one theme of the settings page on an ephemeral port of the loopback address.
  *
  * - The URL gives the host `localhost`, as a dev server does. The Worker's egress proxy dials
  *   `127.0.0.1` first for `localhost`, which this server binds (frontend/tests/e2e/helpers/testPages.ts).
  * - Each response states `Cache-Control: no-store`, so a reload reaches the server again.
  * - A request answers 404 for any other path, and 405 for a method other than GET or HEAD.
  */
-export async function startSiteBrowserPageServer(): Promise<SiteBrowserPageServer> {
-  const server = createServer(respond)
+export async function startSiteBrowserPageServer(theme: SiteBrowserTheme): Promise<SiteBrowserPageServer> {
+  const pageBytes = Buffer.from(settingsPageHtml(theme), 'utf8')
+  const server = createServer((request, response) => respond(request, response, pageBytes))
   const port = await listen(server)
   let closing: Promise<void> | undefined
   return {
@@ -143,7 +170,7 @@ export async function startSiteBrowserPageServer(): Promise<SiteBrowserPageServe
   }
 }
 
-function respond(request: IncomingMessage, response: ServerResponse): void {
+function respond(request: IncomingMessage, response: ServerResponse, pageBytes: Buffer): void {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     send(response, 405, `The settings page server answers GET and HEAD, not ${String(request.method)}.`, { Allow: 'GET, HEAD' })
     return
@@ -157,11 +184,11 @@ function respond(request: IncomingMessage, response: ServerResponse): void {
   }
   response.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8',
-    'Content-Length': SETTINGS_PAGE_BYTES.byteLength,
+    'Content-Length': pageBytes.byteLength,
     'Cache-Control': 'no-store',
   })
   // Node sends no body for a HEAD request, and keeps the Content-Length of the GET.
-  response.end(SETTINGS_PAGE_BYTES)
+  response.end(pageBytes)
 }
 
 /** Answer with `status` and a plain-text body. */

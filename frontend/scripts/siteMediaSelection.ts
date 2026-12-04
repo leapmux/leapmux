@@ -19,6 +19,7 @@ export const CLIP_MEDIA_NAMES: Readonly<Record<ClipKey, string>> = {
   workers: 'remote-workers-ssh',
   queue: 'input-queue-steering',
   navigation: 'transcript-navigation',
+  browser: 'browser-tab-workflow',
 }
 
 /** Whether a clip depends on the seeded wsMain 3-tile workspace. */
@@ -29,6 +30,7 @@ const CLIP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ClipKey, boolean>> = {
   workers: true,
   queue: true,
   navigation: false,
+  browser: false,
 }
 
 export type ScreenshotGroup

@@ -103,6 +103,30 @@ describe('parseMediaSelection', () => {
     expect(plan.needsVideoBrowser).toBe(true)
   })
 
+  it('selects the Browser tab clip without the main workspace or SSH fixture', () => {
+    const plan = parseMediaSelection(['browser', 'site/static/videos/docs/browser-tab-workflow-dark-2x.mp4'])
+    expect(plan.mode).toBe('run')
+    if (plan.mode !== 'run')
+      return
+    expect(plan.clips).toEqual(['browser'])
+    expect(plan.screenshots.size).toBe(0)
+    expect(plan.needsMainWorkspace).toBe(false)
+    expect(plan.needsSshFixture).toBe(false)
+    expect(plan.needsVideoBrowser).toBe(true)
+  })
+
+  it('records the Browser tab clip without building the main workspace or taking screenshots', () => {
+    const plan = parseMediaSelection(['browser', 'browser-tab-workflow-dark-2x.mp4'])
+    expect(plan).toMatchObject({
+      mode: 'run',
+      clips: ['browser'],
+      screenshots: new Set(),
+      needsMainWorkspace: false,
+      needsSshFixture: false,
+      needsVideoBrowser: true,
+    })
+  })
+
   it('enables queue prep only when queue clip runs without the input-queue screenshot group', () => {
     const clipOnly = parseMediaSelection(['input-queue-steering'])
     expect(clipOnly.mode).toBe('run')

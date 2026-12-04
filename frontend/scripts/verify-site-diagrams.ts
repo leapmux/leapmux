@@ -1,6 +1,6 @@
 /**
- * Repeatable Playwright Chromium E2E verification for built documentation site
- * Mermaid cards and native PanZoom `<dialog>` viewers in `site/public/`.
+ * Playwright Chromium E2E verification for the built site in `site/public/`.
+ * Covers Mermaid cards, PanZoom dialogs, and the Browser tab scene.
  *
  * Run via `task test-site-e2e`. Serves `site/public/` locally over an ephemeral
  * `127.0.0.1` HTTP server with zero external network requests.
@@ -17,6 +17,7 @@ import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { extname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { expect } from '@playwright/test'
 import { parseTransformString } from '../src/test-support/panZoom'
 
 const require = createRequire(import.meta.url)
@@ -190,11 +191,12 @@ function startStaticSiteServer(publicDir: string): Promise<{ server: Server, bas
 
 async function createIsolatedContext(
   browser: Browser,
-  opts: { width: number, height: number, theme: 'light' | 'dark', javaScriptEnabled?: boolean },
+  opts: { width: number, height: number, theme: 'light' | 'dark', javaScriptEnabled?: boolean, deviceScaleFactor?: number },
 ): Promise<BrowserContext> {
   const context = await browser.newContext({
     viewport: { width: opts.width, height: opts.height },
     colorScheme: opts.theme,
+    deviceScaleFactor: opts.deviceScaleFactor ?? 1,
     acceptDownloads: true,
     javaScriptEnabled: opts.javaScriptEnabled ?? true,
   })
@@ -490,7 +492,8 @@ async function verifyAllMermaidPages(
         try {
           const label = `${route} [desktop/${theme}]`
           const tracker = attachPageTrackers(page)
-          await page.goto(`${baseUrl}${route}`, { waitUntil: 'networkidle' })
+          // A page can stream a video while its diagrams are already ready.
+          await page.goto(`${baseUrl}${route}`, { waitUntil: 'domcontentloaded' })
           await applyThemeClass(page, theme)
           await waitForAllCardsRendered(page, cardCount, label)
           const overflows = await checkSvgOverflows(page)
@@ -1091,7 +1094,7 @@ async function verifyNonMermaidHomePage(browser: Browser, baseUrl: string): Prom
   try {
     const page = await context.newPage()
     const tracker = attachPageTrackers(page)
-    await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' })
+    await page.goto(`${baseUrl}/`, { waitUntil: 'load' })
 
     const homeCheck = await page.evaluate(() => ({
       hasJsClass: document.documentElement.classList.contains('lm-mermaid-js'),
@@ -1116,6 +1119,68 @@ async function verifyNonMermaidHomePage(browser: Browser, baseUrl: string): Prom
   }
   finally {
     await context.close()
+  }
+}
+
+async function verifyBrowserTabScene(browser: Browser, baseUrl: string): Promise<void> {
+  for (const scenario of [
+    {
+      theme: 'light',
+      width: 1440,
+      height: 900,
+      rowSizes: [4, 3],
+      filename: 'browser-tab-workflow-light-2x.mp4',
+    },
+    {
+      theme: 'dark',
+      width: 390,
+      height: 844,
+      rowSizes: [2, 2, 2, 1],
+      filename: 'browser-tab-workflow-dark.mp4',
+    },
+  ] as const) {
+    const { theme, width, height, rowSizes, filename } = scenario
+    const context = await createIsolatedContext(browser, {
+      width,
+      height,
+      theme,
+      deviceScaleFactor: 2,
+    })
+    try {
+      const page = await context.newPage()
+      await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' })
+      const scenes = page.getByRole('tablist', { name: 'Scenes' })
+      const layout = scenes.getByRole('tab', { name: 'Tiles and floating windows' })
+      await layout.click()
+      await layout.press('ArrowRight')
+      const tab = scenes.getByRole('tab', { name: 'Browser tabs' })
+      await expect(tab).toBeFocused()
+      await expect(tab).toHaveAttribute('aria-selected', 'true')
+
+      const panel = page.getByRole('tabpanel', { name: 'Browser tabs' })
+      const video = panel.locator(`video[data-theme-variant="${theme}"]`)
+      await video.scrollIntoViewIfNeeded()
+      await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeGreaterThan(0.4)
+      const source = await video.evaluate((element: HTMLVideoElement) => new URL(element.currentSrc).pathname)
+      assert(source.endsWith(`/videos/docs/${filename}`), `Browser tab scene (${theme}): unexpected video source ${source}`)
+      const inactiveVideo = panel.locator(`video:not([data-theme-variant="${theme}"])`)
+      assert(await inactiveVideo.locator('source').count() === 0, `Browser tab scene (${theme}): assigned a source to the inactive video`)
+
+      const displayedRows = await scenes.getByRole('tab').evaluateAll((tabs) => {
+        const counts = new Map<number, number>()
+        for (const tab of tabs) {
+          const top = Math.round(tab.getBoundingClientRect().top)
+          counts.set(top, (counts.get(top) ?? 0) + 1)
+        }
+        return [
+          ...counts.values(),
+        ]
+      })
+      assert(displayedRows.join(',') === rowSizes.join(','), `Browser tab scene (${theme}): expected rows of ${rowSizes}, got ${displayedRows}`)
+    }
+    finally {
+      await context.close()
+    }
   }
 }
 
@@ -1145,12 +1210,13 @@ async function main(): Promise<void> {
       () => verifyNoJsFallback(browser!, baseUrl),
       () => verifyBrokenScriptFallback(browser!, baseUrl),
       () => verifyNonMermaidHomePage(browser!, baseUrl),
+      () => verifyBrowserTabScene(browser!, baseUrl),
     )
 
     await runPool(interactiveTasks, MAX_CONCURRENT_CHECKS, task => task())
 
     console.log(
-      `Verified ${mermaidRoutes.length} Mermaid docs pages (${totalDiagrams} diagrams, 0 label overflows), ${INTERACTIVE_ROUTES.length} interactive pages across desktop/mobile light/dark, troubleshooting diagram links, wide mobile scroll, no-JS & failed-script fallbacks, and clean home page isolation.`,
+      `Verified ${mermaidRoutes.length} Mermaid docs pages (${totalDiagrams} diagrams, 0 label overflows), ${INTERACTIVE_ROUTES.length} interactive pages across desktop/mobile light/dark, troubleshooting diagram links, wide mobile scroll, no-JS & failed-script fallbacks, home page isolation, and Browser tab scene playback.`,
     )
   }
   finally {

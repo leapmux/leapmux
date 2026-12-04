@@ -15,7 +15,7 @@
  *   task generate-site-media
  */
 
-import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
+import type { Browser, Locator, Page } from '@playwright/test'
 import type { ChildProcess } from 'node:child_process'
 import type { SshTestDaemonHandle } from '../tests/e2e/helpers/sshFixture'
 import type { ScreenshotGroup } from './siteMediaSelection'
@@ -35,7 +35,6 @@ import { WorkerBrowserAgentPolicy } from '../src/generated/proto/leapmux/v1/work
 import { accountStorageKey, KEY_KEY_PINS, storageAccountFor } from '../src/lib/browserStorage'
 import { agentOpenOptions } from '../tests/e2e/agentSettings'
 import { closeTestChannels, createWorkspaceViaAPI, deleteWorkspaceViaAPI, elevatedAdminSessionViaAPI, getTestChannel, listWorkersViaAPI, mintRegistrationKeyViaAPI, openAgentViaAPI, setWorkerBrowserPolicyViaAPI, waitForNewOnlineWorkerViaAPI } from '../tests/e2e/helpers/api'
-import { browserFrameSeq, browserPane, browserTabs } from '../tests/e2e/helpers/browserTabs'
 import { EPISODE_HEADER, EPISODE_HEADER_BACK, EPISODE_HEADER_TOGGLE, OUTLINE, OUTLINE_CLOSE, OUTLINE_EPISODE, OUTLINE_EPISODE_TOGGLE, READ_DIVIDER, READ_MARKER_PILL } from '../tests/e2e/helpers/chatOutline'
 import { LENS, LENS_CURRENT_ROW, LENS_HINT, RAIL_CARET, RAIL_MARK, RAIL_READ_LINE, THUMB } from '../tests/e2e/helpers/chatScrollRail'
 import { finishCleanup } from '../tests/e2e/helpers/cleanup'
@@ -57,10 +56,10 @@ import { touchSwipe } from '../tests/e2e/helpers/touch'
 import { chatScrollContainer, visibleOnly } from '../tests/e2e/helpers/ui'
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
 import { deleteRepositoryGitEnv } from './gitRepositoryEnv'
-import { SAVE_BUTTON_SOURCE, saveButtonCenter, SETTINGS_PAGE_TITLE, startSiteBrowserPageServer } from './siteBrowserPage'
-import { captureAgentFleetClip, captureInputQueueClip, captureParallelWorktreesClip, captureRemoteWorkersClip, captureTilingFloatingClip, captureTranscriptNavigationClip } from './siteClips'
+import { browserSaveButtonPoint, chooseBrowserPickOwner, switchBrowserController, waitForBrowserPaneFrame, waitForFittedBrowserPage, waitForSaveButtonPick, withBrowserTabScene } from './siteBrowserScene'
+import { captureAgentFleetClip, captureBrowserTabClip, captureInputQueueClip, captureParallelWorktreesClip, captureRemoteWorkersClip, captureTilingFloatingClip, captureTranscriptNavigationClip } from './siteClips'
 import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET, createFixtureRepos } from './siteFixtures'
-import { BROWSER_APPROVAL_TURN, BROWSER_TAB_TURN, browserTabRules, fleetRules, MOBILE_DIFF_TURN, mobileDiffRules, printModelRequests, TRANSCRIPT_NAV_NEW_TURN, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, transcriptNavRules, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
+import { BROWSER_APPROVAL_TURN, BROWSER_PICK_TURN, BROWSER_TAB_TURN, browserTabRules, fleetRules, MOBILE_DIFF_TURN, mobileDiffRules, printModelRequests, TRANSCRIPT_NAV_NEW_TURN, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, transcriptNavRules, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
 import { formatMediaTargetList, formatMediaUsage, parseMediaSelection } from './siteMediaSelection'
 import { centerCanvasClip, clampClip, cleanupSshHostsOnGateway, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, lightScrollRail, locatorIsEnabledQuick, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentSshMediaFixture, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, seedTranscriptNavSteps, sendTerminalLine, setSiteMediaSnapFilter, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
 
@@ -1945,237 +1944,85 @@ async function captureTranscriptNavigationViews(
   }
 }
 
-/**
- * Wait until the Browser tab of `pane` draws a frame whose seq is above `afterSeq`, and return that seq.
- * See `waitForBrowserFrame` of the browser specs, whose `expect.poll` has no test runner here to set its timeout.
- */
-async function waitForBrowserPaneFrame(pane: Locator, afterSeq: number): Promise<number> {
-  const viewport = pane.getByTestId('browser-viewport')
-  return waitFor(`the Browser tab draws a frame after frame ${afterSeq}`, async () => {
-    const seq = browserFrameSeq(await viewport.getAttribute('data-frame-seq'))
-    return seq > afterSeq
-      ? seq
-      : undefined
-  }, 30_000)
-}
+/** How much of the page to show below each banner, in CSS pixels. */
+const CONTROL_PAGE_PREVIEW_HEIGHT = 160
+const APPROVAL_PAGE_PREVIEW_HEIGHT = 72
+const PICK_CONTEXT_HEIGHT = 72
 
-/** The button of a Browser tab's banner while each controller controls the tab. */
-const BROWSER_CONTROL_BUTTON = {
-  agent: 'browser-take-control',
-  user: 'browser-hand-back',
-} as const
-
-/**
- * Press the button of the banner of `pane`, and wait until `controller` controls the tab and the banner's new button
- * is enabled. The new button shows a spinner until the Worker confirms the change, which can come after the banner
- * already states the new controller.
- */
-async function switchBrowserController(pane: Locator, controller: 'agent' | 'user'): Promise<void> {
-  const banner = pane.getByTestId('browser-control-banner')
-  const previous = controller === 'user'
-    ? 'agent'
-    : 'user'
-  await pane.getByTestId(BROWSER_CONTROL_BUTTON[previous]).click()
-  await waitFor(`the ${controller} controls the Browser tab`, async () => (await banner.getAttribute('data-controller')) === controller, 15_000)
-  await waitFor(`the banner offers its button to the ${controller}`, () => locatorIsEnabledQuick(pane.getByTestId(BROWSER_CONTROL_BUTTON[controller])), 15_000)
-}
-
-/** How much of the page, in CSS px below the control banner, the approval banner screenshot shows. */
-const APPROVAL_CLIP_PAGE_PX = 260
-
-/**
- * The Browser tab screenshots (light & dark), in a workspace of their own:
- * - `browser-tab-agent-control`: an agent opened the billing app's settings page with `leapmux browser open`, so it
- *   controls the tab.
- * - `browser-tab-user-control`: the same tab after Take control.
- * - `browser-pick-popover`: the Element popover of a pick of the page's Save button, addressed to that agent.
- * - `browser-approval-banner`: under the agent policy Ask, the banner that asks the user to let that agent's next
- *   command, a snapshot, use the browser.
- *
- * The page fits the pane (Fit to pane), so the screenshots show it at its own size and not scaled down into a
- * letterbox. Only the user sets the viewport from the toolbar, so the user takes control for that and hands the tab
- * back, as a user who watches the agent would.
- */
+/** Capture both themes from separately opened pages so the pick crop matches the page theme. */
 async function captureBrowserTabViews(
   browser: Browser,
   server: { hubUrl: string, adminToken: string, workerId: string },
   repos: Awaited<ReturnType<typeof createFixtureRepos>>,
   recorded: Record<string, ClipRect>,
 ): Promise<void> {
-  const { hubUrl, adminToken, workerId } = server
-  const pageServer = await startSiteBrowserPageServer()
-  let wsBrowser: string | undefined
-  let ctx: BrowserContext | undefined
-  // The Worker keeps the agent policy, so the cleanup sets it back to On once the capture changed it.
-  let askPolicy = false
-  try {
-    wsBrowser = await createWorkspaceViaAPI(hubUrl, adminToken, 'Billing settings')
-    const agentId = await openAgentViaAPI(server, wsBrowser, deliberateWorkingDir(repos.billingWebRepo, 'documentation Browser tab screenshots'), {
-      ...agentOpenOptions(AgentProvider.CLAUDE_CODE, {
-        // The agent runs `leapmux browser` in its Bash tool with no permission prompt.
-        optionValues: { permissionMode: 'bypassPermissions' },
-      }),
-      title: 'Settings form',
-    })
-    await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, wsBrowser, 1, 45_000)
-
-    ctx = await browser.newContext({
-      baseURL: hubUrl,
-      viewport: VIEWPORT,
-      deviceScaleFactor: 2,
-      colorScheme: 'light',
-    })
-    await usePlainBusyText(ctx)
-    await hideSiteMediaTooltips(ctx)
-    const adminCookie = parseSessionCookie(adminToken)
-    await ctx.addCookies([
-      {
-        name: adminCookie.name,
-        value: adminCookie.value,
-        domain: E2E_BROWSER_HOST,
-        path: '/',
-        httpOnly: true,
-      },
-    ])
-    const p = await ctx.newPage()
-    await p.goto('/', { waitUntil: 'domcontentloaded' })
-    const wsRow = p.locator(`[data-testid="workspace-item-${wsBrowser}"]:visible`).first()
-    await wsRow.waitFor({ state: 'visible', timeout: 25_000 })
-    if (await wsRow.getAttribute('data-active') !== 'true')
-      await wsRow.getByTestId('workspace-title').click()
-    const tile = p.locator('[data-testid="tile"]').first()
-    await tile.waitFor({ state: 'visible', timeout: 20_000 })
-    await p.locator(`[data-testid="tab"]${tabIdSelector(agentId)}:visible`).first().click()
-
-    // The agent opens the page in a Browser tab right after its own tab, in the background.
-    await typeComposerAndSend(p, BROWSER_TAB_TURN.prompt(pageServer.url))
-    await waitForTileAnswer(tile, BROWSER_TAB_TURN.marker)
-    const browserTab = browserTabs(p).filter({ visible: true }).first()
-    await browserTab.waitFor({ state: 'visible', timeout: 15_000 })
-    const browserTabId = await browserTab.getAttribute('data-tab-id')
-    if (!browserTabId)
-      throw new Error('The Browser tab that the agent opened has no tab ID.')
-    await browserTab.click()
-    await waitFor('the Browser tab shows the page title', async () => (await browserTab.textContent())?.includes(SETTINGS_PAGE_TITLE), 20_000)
-    const pane = browserPane(p, browserTabId)
-    const banner = pane.getByTestId('browser-control-banner')
-    await waitFor('the agent controls its Browser tab', async () => (await banner.getAttribute('data-controller')) === 'agent', 20_000)
-    const openedFrame = await waitForBrowserPaneFrame(pane, 0)
-
-    await switchBrowserController(pane, 'user')
-    await pane.getByTestId('browser-viewport-menu-trigger').click()
-    await p.getByTestId('browser-viewport-fit').click()
-    const viewportBox = await requireBox(pane.getByTestId('browser-viewport'), 'Browser tab viewport')
-    // The page takes the size of the pane in a frame after the old one.
-    await waitForBrowserPaneFrame(pane, openedFrame)
-    await switchBrowserController(pane, 'agent')
-    // The pointer rests on the banner's text, so no button shows its hover state.
-    const bannerText = banner.getByText('is using this browser')
-    await bannerText.hover()
-    await p.waitForTimeout(300)
-
-    const controlClip = await centerCanvasClip(p)
-    for (const theme of ['light', 'dark'] as const) {
-      await waitForTheme(p, theme)
+  for (const theme of ['light', 'dark'] as const) {
+    await withBrowserTabScene(browser, server, repos.billingWebRepo, { theme, viewport: VIEWPORT }, async (scene) => {
+      const { page: p, tile, agentTab, agentId, pageUrl, waitForOpenedTab } = scene
+      await typeComposerAndSend(p, BROWSER_TAB_TURN.prompt(pageUrl))
+      await waitForTileAnswer(tile, BROWSER_TAB_TURN.marker)
+      const { pane, browserTab } = await waitForOpenedTab()
+      await browserTab.click()
+      await waitForBrowserPaneFrame(pane)
+      const tileBox = await requireBox(tile, 'Browser tab tile')
+      const viewport = pane.getByTestId('browser-viewport')
+      const clipThroughPageTop = async (pagePreviewHeight: number) => {
+        const viewportBox = await requireBox(viewport, 'Browser page viewport')
+        return clampClip({ ...tileBox, height: viewportBox.y + pagePreviewHeight - tileBox.y })
+      }
+      await switchBrowserController(pane, 'user')
+      await waitForFittedBrowserPage(pane)
+      await switchBrowserController(pane, 'agent')
+      const banner = pane.getByTestId('browser-control-banner')
+      // Put the pointer on banner text so the controls show their normal state.
+      await banner.getByText('is using this browser').hover()
+      const controlClip = await clipThroughPageTop(CONTROL_PAGE_PREVIEW_HEIGHT)
       await snap(p, 'browser-tab-agent-control', theme, controlClip, recorded)
-    }
-    await waitForTheme(p, 'light')
 
-    await switchBrowserController(pane, 'user')
-    await banner.getByText('You control this browser').hover()
-    await p.waitForTimeout(300)
-    for (const theme of ['light', 'dark'] as const) {
-      await waitForTheme(p, theme)
+      await switchBrowserController(pane, 'user')
+      await banner.getByText('You control this browser').hover()
       await snap(p, 'browser-tab-user-control', theme, controlClip, recorded)
-    }
-    await waitForTheme(p, 'light')
 
-    // Pick the Save button through the canvas. The save bar is fixed to the bottom of the page, and the page has the
-    // size of the viewport, so the button's place follows from the viewport alone.
-    const pick = pane.getByTestId('browser-pick')
-    await pick.click()
-    await waitFor('the element picker is on', async () => (await pick.getAttribute('aria-pressed')) === 'true', 10_000)
-    const save = saveButtonCenter({
-      width: Math.round(viewportBox.width),
-      height: Math.round(viewportBox.height),
-    })
-    await p.mouse.move(viewportBox.x + save.x, viewportBox.y + save.y, { steps: 4 })
-    await p.mouse.click(viewportBox.x + save.x, viewportBox.y + save.y)
-    const popover = pane.getByTestId('browser-pick-popover')
-    await popover.waitFor({ state: 'visible', timeout: 20_000 })
-    await waitFor('the pick states the Save button', async () => (await popover.getByTestId('browser-pick-element').textContent())?.includes('button "Save"'), 10_000)
-    const sourceLine = `${SAVE_BUTTON_SOURCE.file}:${SAVE_BUTTON_SOURCE.line}`
-    await waitFor(`the pick states its source ${sourceLine}`, async () => {
-      const text = await popover.getByTestId('browser-pick-source').textContent()
-      return Boolean(text?.includes(sourceLine) && text.includes('<SaveBar>'))
-    }, 10_000)
-    if (await popover.getByTestId('browser-pick-approximate').count() > 0)
-      throw new Error(`The pick marks its source ${sourceLine} as approximate, so the page and src/SaveBar.tsx disagree.`)
-    await popover.getByTestId('browser-pick-crop').waitFor({ state: 'visible', timeout: 10_000 })
-    // Address the pick to the agent that owns the tab, as a user does before Send.
-    await popover.getByTestId('browser-pick-to-trigger').click()
-    const owner = p.getByTestId(`browser-pick-to-suggestion-${agentId}`)
-    await owner.waitFor({ state: 'visible', timeout: 10_000 })
-    await owner.click()
-    await owner.waitFor({ state: 'hidden', timeout: 5_000 })
-    await popover.getByTestId('browser-pick-note').fill('Save does nothing after I change the billing email. Why?')
-    await popover.locator('header').hover()
-    await p.waitForTimeout(300)
-
-    const paneBox = await requireBox(pane, 'Browser tab pane')
-    const pickClip = clampClip(paneBox)
-    for (const theme of ['light', 'dark'] as const) {
-      await waitForTheme(p, theme)
+      const pick = pane.getByTestId('browser-pick')
+      await pick.click()
+      await waitFor('the element picker is on', async () => (await pick.getAttribute('aria-pressed')) === 'true', 10_000)
+      const save = await browserSaveButtonPoint(pane)
+      await p.mouse.move(save.x, save.y, { steps: 4 })
+      await p.mouse.click(save.x, save.y)
+      const popover = await waitForSaveButtonPick(pane)
+      await chooseBrowserPickOwner(p, popover, agentId)
+      await popover.getByTestId('browser-pick-note').fill(BROWSER_PICK_TURN.note)
+      await popover.locator('header').hover()
+      const paneBox = await requireBox(pane, 'Browser tab pane')
+      const pickBox = await requireBox(popover, 'element pick popover')
+      const pickTop = Math.max(paneBox.y, pickBox.y - PICK_CONTEXT_HEIGHT)
+      const pickClip = clampClip({ ...paneBox, y: pickTop, height: paneBox.y + paneBox.height - pickTop })
       await snap(p, 'browser-pick-popover', theme, pickClip, recorded)
-    }
-    await waitForTheme(p, 'light')
-    await p.keyboard.press('Escape')
-    await popover.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+      await p.keyboard.press('Escape')
+      await popover.waitFor({ state: 'hidden', timeout: 5_000 })
 
-    // Under the agent policy Ask, the agent's next browser command waits until the user answers in the Browser tab.
-    // The user took control for the screenshots above, so the user hands the tab back first.
-    await switchBrowserController(pane, 'agent')
-    askPolicy = true
-    await setWorkerBrowserPolicyViaAPI(server, WorkerBrowserAgentPolicy.ASK)
-    const agentTab = p.locator(`[data-testid="tab"]${tabIdSelector(agentId)}:visible`).first()
-    await agentTab.click()
-    await typeComposerAndSend(p, BROWSER_APPROVAL_TURN.prompt)
-    await browserTab.click()
-    const approval = pane.getByTestId('browser-approval')
-    await approval.waitFor({ state: 'visible', timeout: 30_000 })
-    await approval.getByTestId('browser-approval-title').hover()
-    await p.waitForTimeout(300)
-    // The toolbar, the banners, and the top of the page; the clip ends above the toast of the same approval, which
-    // shows at the bottom of the window.
-    const bannerBox = await requireBox(banner, 'Browser tab control banner')
-    const approvalClip = clampClip({
-      x: paneBox.x,
-      y: paneBox.y,
-      width: paneBox.width,
-      height: bannerBox.y + bannerBox.height - paneBox.y + APPROVAL_CLIP_PAGE_PX,
+      // The agent's next command waits for permission. Reset the Worker's
+      // policy before the next theme opens its page.
+      await switchBrowserController(pane, 'agent')
+      try {
+        await setWorkerBrowserPolicyViaAPI(server, WorkerBrowserAgentPolicy.ASK)
+        await agentTab.click()
+        await typeComposerAndSend(p, BROWSER_APPROVAL_TURN.prompt)
+        await browserTab.click()
+        const approval = pane.getByTestId('browser-approval')
+        await approval.waitFor({ state: 'visible', timeout: 30_000 })
+        await approval.getByTestId('browser-approval-title').hover()
+        const approvalClip = await clipThroughPageTop(APPROVAL_PAGE_PREVIEW_HEIGHT)
+        await snap(p, 'browser-approval-banner', theme, approvalClip, recorded)
+        await approval.getByTestId('browser-approval-allow').click()
+        await approval.waitFor({ state: 'hidden', timeout: 10_000 })
+        await agentTab.click()
+        await waitForTileAnswer(tile, BROWSER_APPROVAL_TURN.marker)
+      }
+      finally {
+        await setWorkerBrowserPolicyViaAPI(server, WorkerBrowserAgentPolicy.ON)
+      }
     })
-    for (const theme of ['light', 'dark'] as const) {
-      await waitForTheme(p, theme)
-      await snap(p, 'browser-approval-banner', theme, approvalClip, recorded)
-    }
-    await waitForTheme(p, 'light')
-    await approval.getByTestId('browser-approval-allow').click()
-    await approval.waitFor({ state: 'hidden', timeout: 10_000 })
-    await agentTab.click()
-    await waitForTileAnswer(tile, BROWSER_APPROVAL_TURN.marker)
-  }
-  finally {
-    // Each cleanup runs even when another one fails.
-    await finishCleanup([
-      askPolicy
-        ? setWorkerBrowserPolicyViaAPI(server, WorkerBrowserAgentPolicy.ON)
-        : Promise.resolve(),
-      ctx?.close() ?? Promise.resolve(),
-      wsBrowser
-        ? deleteWorkspaceViaAPI(hubUrl, adminToken, wsBrowser).catch(() => {})
-        : Promise.resolve(),
-      pageServer.close(),
-    ])
   }
 }
 
@@ -2535,6 +2382,8 @@ async function main(): Promise<void> {
             console.log('Capturing transcript navigation workflow clips (light & dark) ...')
             await captureTranscriptNavigationClip(videoBrowser, server, repos, runDir)
           }
+          if (hasClip('browser'))
+            await captureBrowserTabClip(videoBrowser, server, repos, runDir)
         }
         if (Object.keys(recordedClips).length > 0) {
           console.log('Summary of captured dimensions:')
@@ -3012,6 +2861,8 @@ async function main(): Promise<void> {
         console.log('Capturing transcript navigation workflow clips (light & dark) ...')
         await captureTranscriptNavigationClip(videoBrowser, server, repos, runDir)
       }
+      if (videoBrowser && hasClip('browser'))
+        await captureBrowserTabClip(videoBrowser, server, repos, runDir)
 
       if (hasSecurityOrLauncher) {
         console.log('Capturing OAuth consent, Worker key mismatch, and Desktop Launcher views (light & dark) ...')

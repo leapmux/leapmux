@@ -16,6 +16,7 @@ For every command's complete argument and flag table, see the **[Control Command
 | Run a quick action or inspect state | Standard `leapmux <group> <cmd>` | Short aliases, `--json`/`--quiet`, and automatic Hub or tab discovery. |
 | Send a prompt and get a structured, retry-safe answer | `leapmux agent send --wait --output-schema --request-id` | Event-driven wait with automatic schema validation retries and idempotent deduplication. |
 | Run shell commands and wait for output or exit | `leapmux terminal open/run/wait --regex\|--change\|--exit` | Zero-polling waits over live output streams with offset tracking (`--after-offset`). |
+| Open or drive a page on a Worker | [`leapmux browser`](/docs/using/browser/#how-agents-use-a-browser-tab) | Read page snapshots, use element refs, and take screenshots. |
 | React to activity across workspaces without missing events | `leapmux events --checkpoint <file>` | Unified Hub + Worker event stream with durable replay across disconnects. |
 | Let coding agents orchestrate other agents automatically | [Agent Skills](/docs/using/agent-skills/) (`leapmux skill install --all`) | Curated playbooks for parallel delegation, cross-provider review, councils, and handoffs. |
 | Call an advanced unary protobuf procedure directly | `leapmux rpc <service/method> [json]` | Direct JSON access to any Hub or Worker unary RPC (bypasses CLI safety guards). |
