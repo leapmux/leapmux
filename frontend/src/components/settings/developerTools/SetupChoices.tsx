@@ -2,11 +2,13 @@ import type { Field, Overrides } from './sharedChoices'
 import type { InspectSetupResponse } from '~/generated/proto/leapmux/v1/setup_pb'
 import { createEffect, createMemo, createUniqueId, For, Show } from 'solid-js'
 import { SetupMode, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
+import { label as settingLabel, row as settingRow } from '../SettingRow.css'
 import * as styles from './DeveloperTools.css'
 import { effectiveChoice, fieldsFor, initialChoice, setOverride, sharedFields, shellLabels, toolLabels } from './sharedChoices'
 
 function Choice(props: {
   label: string
+  headingId?: string | undefined
   description?: string
   count: string | number
   hosts: number
@@ -24,30 +26,33 @@ function Choice(props: {
   createEffect(() => {
     input.indeterminate = mixed()
   })
+  const label = (
+    <label class={styles.choice}>
+      <input
+        ref={(element) => {
+          input = element
+          props.inputRef?.(element)
+        }}
+        type="checkbox"
+        checked={selected() > 0 && !mixed()}
+        disabled={!props.eligible.length}
+        aria-describedby={props.description ? descriptionId : undefined}
+        onChange={event => props.onToggle(event.currentTarget.checked)}
+      />
+      <span id={props.headingId} class={props.headingId ? settingLabel : undefined}>{props.label}</span>
+      {' '}
+      <Show when={mixed()}><strong>Mixed</strong></Show>
+      <span class={styles.metadata}>
+        {props.count}
+        {' of '}
+        {props.hosts}
+        {' machines'}
+      </span>
+    </label>
+  )
   return (
     <div class={styles.actions}>
-      <label class={styles.choice}>
-        <input
-          ref={(element) => {
-            input = element
-            props.inputRef?.(element)
-          }}
-          type="checkbox"
-          checked={selected() > 0 && !mixed()}
-          disabled={!props.eligible.length}
-          aria-describedby={props.description ? descriptionId : undefined}
-          onChange={event => props.onToggle(event.currentTarget.checked)}
-        />
-        {props.label}
-        {' '}
-        <Show when={mixed()}><strong>Mixed</strong></Show>
-        <span class={styles.metadata}>
-          {props.count}
-          {' of '}
-          {props.hosts}
-          {' machines'}
-        </span>
-      </label>
+      <Show when={props.headingId} fallback={label}>{id => <h3 aria-labelledby={id()}>{label}</h3>}</Show>
       <Show when={props.description}><p id={descriptionId} class={styles.metadata}>{props.description}</p></Show>
       <Show when={props.changed}>
         <button
@@ -102,6 +107,7 @@ export function SetupChoices(props: { task?: Overrides, mode?: SetupMode, hosts:
           : [SetupTool.COMMANDS, SetupTool.COMPLETION, SetupTool.SKILLS]}
       >
         {(group) => {
+          const titleId = createUniqueId()
           let groupInput: HTMLInputElement | undefined
           const focusGroup = () => groupInput
           const ids = () => [
@@ -120,11 +126,12 @@ export function SetupChoices(props: { task?: Overrides, mode?: SetupMode, hosts:
                 : [shell]
             })),
           ].sort((left, right) => left - right)
-          const showField = (id: string, focusFallback = focusGroup, inputRef?: (input: HTMLInputElement) => void) => {
+          const showField = (id: string, focusFallback = focusGroup, inputRef?: (input: HTMLInputElement) => void, headingId?: string) => {
             const row = () => rows().get(id)!
             return (
               <div>
                 <Choice
+                  headingId={headingId}
                   label={row().field.label}
                   description={row().field.option.description}
                   count={row().field.option.key?.option.case === 'completion'
@@ -148,10 +155,9 @@ export function SetupChoices(props: { task?: Overrides, mode?: SetupMode, hosts:
             )
           }
           return (
-            <section class={styles.card}>
-              <h3>{toolLabels[group]}</h3>
-              <Show when={rows().has(`tool:${group}`)}>
-                {showField(`tool:${group}`, undefined, input => groupInput = input)}
+            <section role="group" aria-labelledby={titleId} class={settingRow}>
+              <Show when={rows().has(`tool:${group}`)} fallback={<h3 id={titleId} class={settingLabel}>{toolLabels[group]}</h3>}>
+                {showField(`tool:${group}`, undefined, input => groupInput = input, titleId)}
               </Show>
               <For each={[
                 ['completion', 'All detected shells'],
@@ -161,7 +167,7 @@ export function SetupChoices(props: { task?: Overrides, mode?: SetupMode, hosts:
               >
                 {pair => (
                   <Show when={toggles(pair[0]!).length > 1}>
-                    <button type="button" class="outline" onClick={() => toggleGroup(toggles(pair[0]!))}>{pair[1]}</button>
+                    <button type="button" class={`outline ${styles.inlineAction}`} onClick={() => toggleGroup(toggles(pair[0]!))}>{pair[1]}</button>
                   </Show>
                 )}
               </For>

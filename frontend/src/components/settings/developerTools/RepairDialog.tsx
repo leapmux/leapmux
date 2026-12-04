@@ -3,6 +3,7 @@ import type { SetupIntent, SetupResource } from '~/generated/proto/leapmux/v1/se
 import { create } from '@bufbuild/protobuf'
 import { createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { setupClient } from '~/api/developerTools'
+import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { Dialog } from '~/components/common/Dialog'
 import { SetupEditDecision, SetupIntentSchema, SetupMode, SetupRepairSchema } from '~/generated/proto/leapmux/v1/setup_pb'
@@ -59,7 +60,7 @@ export function RepairDialog(props: { destination: SetupDestination, resource: S
   })
   return (
     <Dialog title="Review local file" wide onClose={props.onClose}>
-      <div class={styles.panel}>
+      <section class={styles.panel}>
         <strong>{props.destination.label}</strong>
         <code>{props.resource.path}</code>
         <p>
@@ -69,23 +70,23 @@ export function RepairDialog(props: { destination: SetupDestination, resource: S
         </p>
         <Show when={diff()}><pre class={styles.pre}>{diff()}</pre></Show>
         <Show when={error()}><p role="alert">{error()}</p></Show>
-        <div class={styles.actions}>
-          <button ref={safe} type="button" class="outline" onClick={() => props.decide(SetupEditDecision.KEEP)}>Keep my copy</button>
-          <ConfirmButton
-            disabled={!ready()}
-            class="outline"
-            confirmLabel={removing()
-              ? 'Confirm backup and removal'
-              : 'Confirm backup and replacement'}
-            onClick={() => props.decide(SetupEditDecision.BACK_UP_AND_REPLACE)}
-          >
-            {removing()
-              ? 'Back up and remove…'
-              : 'Back up and replace…'}
-          </ConfirmButton>
-          <button type="button" class="ghost" onClick={() => props.onClose()}>Cancel</button>
-        </div>
-      </div>
+      </section>
+      <footer class={actionsFooter}>
+        <button type="button" class="outline" onClick={() => props.onClose()}>Cancel</button>
+        <ConfirmButton
+          disabled={!ready()}
+          class="outline"
+          confirmLabel={removing()
+            ? 'Confirm backup and removal'
+            : 'Confirm backup and replacement'}
+          onClick={() => props.decide(SetupEditDecision.BACK_UP_AND_REPLACE)}
+        >
+          {removing()
+            ? 'Back up and remove…'
+            : 'Back up and replace…'}
+        </ConfirmButton>
+        <button ref={safe} type="button" onClick={() => props.decide(SetupEditDecision.KEEP)}>Keep my copy</button>
+      </footer>
     </Dialog>
   )
 }

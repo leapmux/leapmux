@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { copyFile, lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
@@ -25,6 +25,21 @@ async function fileDigest(path: string) {
   for await (const chunk of createReadStream(path))
     hash.update(chunk)
   return hash.digest('hex')
+}
+
+async function expectSetupFooter(primary: Locator) {
+  await expect(primary).toBeVisible()
+  const layout = await primary.evaluate((button) => {
+    const footer = button.parentElement!
+    const group = footer.getBoundingClientRect()
+    const action = button.getBoundingClientRect()
+    const css = getComputedStyle(footer)
+    return {
+      rightAligned: Math.abs(group.right - Number.parseFloat(css.paddingRight) - action.right) <= 1,
+      wraps: css.display === 'flex' && css.flexWrap === 'wrap',
+    }
+  })
+  expect(layout).toEqual({ rightAligned: true, wraps: true })
 }
 
 async function openDeveloperTools(page: Page) {
@@ -121,6 +136,18 @@ test('reviews two real Workers, preserves a changed file and recovers the origin
       const panel = await openDeveloperTools(page)
       const local = panel.getByTestId(`setup-destination-${leapmuxServer.workerId}`)
       await local.check()
+      const destinationGroup = panel.getByRole('group', { name: 'Destinations', exact: true })
+      await expect(destinationGroup.getByRole('checkbox', { name: 'Select all available' })).toBeVisible()
+      expect(await destinationGroup.evaluate((el) => {
+        const css = getComputedStyle(el)
+        return [
+          css.borderTopWidth,
+          css.borderRightWidth,
+          css.borderBottomWidth,
+          css.borderLeftWidth,
+        ]
+      })).toEqual(['0px', '0px', '0px', '0px'])
+      await expectSetupFooter(panel.getByRole('button', { name: 'Review setup' }))
       await expect(panel.getByText(third.home, { exact: true })).toBeVisible()
       await panel.locator('summary').filter({ hasText: 'Agent Skills' }).click()
       const startup = panel.getByRole('button', { name: 'Review enabling startup updates' })
@@ -146,6 +173,11 @@ test('reviews two real Workers, preserves a changed file and recovers the origin
       }).filter({ visible: true })
       await expect(profile).toBeChecked({ indeterminate: true })
       await page.setViewportSize({ width: 320, height: 640 })
+      const completionGroup = panel.getByRole('group', { name: 'Shell completion', exact: true })
+      await expect(completionGroup.getByRole('heading', { name: 'Shell completion', exact: true })).toHaveCount(1)
+      await expect(completionGroup).toHaveCSS('border-inline-start-width', '0px')
+      await expect(completionGroup).toHaveCSS('border-inline-end-width', '0px')
+      await expectSetupFooter(panel.getByRole('button', { name: 'Review changes' }))
       for (const colorScheme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme })
         await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme)
@@ -194,6 +226,7 @@ test('reviews two real Workers, preserves a changed file and recovers the origin
       await panel.getByRole('button', { name: 'Review changes' }).focus()
       await page.keyboard.press('Enter')
       await expect(panel.getByRole('heading', { name: 'Review changes' })).toBeFocused()
+      await expectSetupFooter(panel.getByRole('button', { name: 'Apply selected' }))
       const primary = a.resources.find(r => r.key?.option.case === 'cliDirectory' && r.key.option.value === SetupDirectory.USER && r.name === 'leapmux')!
       expect(isInsideDirectory(primary.path, first.home)).toBe(true)
       await expect(panel.getByText(link.path, { exact: true })).toBeVisible()
@@ -225,6 +258,7 @@ test('reviews two real Workers, preserves a changed file and recovers the origin
       const unselected = join(first.home, '.agents', 'skills', 'leapmux', 'SKILL.md')
       await expect(readFile(unselected)).rejects.toMatchObject({ code: 'ENOENT' })
 
+      await expectSetupFooter(panel.getByRole('button', { name: 'Current status' }))
       await panel.getByRole('button', { name: 'Current status' }).click()
       await panel.getByTestId(`setup-destination-${second.workerId}`).uncheck()
       await panel.locator('summary').filter({ hasText: 'Agent Skills' }).click()
@@ -261,6 +295,7 @@ test('reviews two real Workers, preserves a changed file and recovers the origin
       await expect(skills().getByText('Worker startup updates · Enabled')).toBeVisible()
       await page.reload()
       await panel.getByRole('button', { name: 'Earlier results' }).click()
+      await expectSetupFooter(panel.getByRole('button', { name: 'Current status' }))
       await panel.getByRole('button', { name: 'View results for 2 destinations' }).click()
       await expect(panel.getByRole('heading', { name: 'Results by destination' })).toBeVisible()
       await expect(panel.getByText(link.path, { exact: true })).toBeVisible()
@@ -291,6 +326,12 @@ test('reviews two real Workers, preserves a changed file and recovers the origin
       await expect(localRepair).toBeFocused()
       await page.keyboard.press('Enter')
       const repair = page.getByRole('dialog', { name: 'Review local file' })
+      const keep = repair.getByRole('button', { name: 'Keep my copy' })
+      await expect(keep).toBeFocused()
+      await expectSetupFooter(keep)
+      const repairImage = testInfo.outputPath('repair-dialog-320px.png')
+      await repair.screenshot({ path: repairImage })
+      await testInfo.attach('repair-dialog-320px', { path: repairImage, contentType: 'image/png' })
       await expect(repair.getByText(link.path, { exact: true })).toBeVisible()
       await repair.getByRole('button', { name: 'Back up and replace…' }).press('Enter')
       await repair.getByRole('button', { name: 'Confirm backup and replacement' }).press('Enter')

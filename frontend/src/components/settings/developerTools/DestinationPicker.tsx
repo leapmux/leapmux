@@ -1,8 +1,10 @@
 import type { SetupDestination } from '~/api/developerTools'
-import { createEffect, For, Show } from 'solid-js'
+import { createEffect, createUniqueId, For, Show } from 'solid-js'
+import { label as settingLabel } from '../SettingRow.css'
 import * as styles from './DeveloperTools.css'
 
-export function DestinationPicker(props: { choices: SetupDestination[], selected: string[], onChange: (ids: string[]) => void }) {
+export function DestinationPicker(props: { choices: SetupDestination[], selected: string[], disabled?: boolean, onChange: (ids: string[]) => void }) {
+  const labelId = createUniqueId()
   const eligible = () => props.choices.filter(d => d.inventory && !d.error).map(d => d.route)
   const all = () => eligible().length > 0 && eligible().every(id => props.selected.includes(id))
   let bulk!: HTMLInputElement
@@ -10,8 +12,8 @@ export function DestinationPicker(props: { choices: SetupDestination[], selected
     bulk.indeterminate = !all() && eligible().some(id => props.selected.includes(id))
   })
   return (
-    <fieldset class={styles.card}>
-      <legend>Destinations</legend>
+    <fieldset class={styles.controls} aria-labelledby={labelId} disabled={props.disabled}>
+      <h3 id={labelId} class={settingLabel}>Destinations</h3>
       <label class={styles.choice}>
         <input
           ref={bulk}

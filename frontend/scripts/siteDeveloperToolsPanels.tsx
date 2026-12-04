@@ -127,7 +127,7 @@ render(() => (
           <>
             <p>Inspect and set up tools on the selected machines.</p>
             <DestinationPicker choices={ds} selected={ds.map(d => d.route)} onChange={readOnly} />
-            <SetupStatus selected={ds} busy={false} edit={readOnly} repair={readOnly} verify={readOnly} suggestions={readOnly} startupUpdates={readOnly} />
+            <SetupStatus selected={ds} busy={false} refresh={readOnly} history={readOnly} edit={readOnly} repair={readOnly} verify={readOnly} suggestions={readOnly} startupUpdates={readOnly} />
           </>
         )}
   </main>

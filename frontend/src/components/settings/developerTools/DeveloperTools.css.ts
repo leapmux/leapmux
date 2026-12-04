@@ -19,6 +19,8 @@ export const card = style({
   borderRadius: 'var(--radius-large)',
   background: 'var(--card)',
 })
+export const inlineAction = style({ alignSelf: 'flex-start' })
+
 export const actions = style({
   display: 'flex',
   alignItems: 'center',
@@ -52,7 +54,7 @@ export const profileList = style({
   paddingInlineStart: 'var(--space-3)',
 })
 globalStyle(`${profileList} > :not(summary)`, { marginBlockStart: 'var(--space-2)' })
-export const metadata = style({ color: 'var(--muted-foreground)', fontSize: 'var(--text-7)' })
+export const metadata = style({ color: 'var(--muted-foreground)', fontSize: 'var(--text-7)', fontWeight: 'var(--font-normal)' })
 export const pre = style({
   whiteSpace: 'pre-wrap',
   overflowWrap: 'anywhere',
@@ -69,6 +71,7 @@ export const shellFamily = style([
 ])
 globalStyle(`${panel} :is(h3,h4,p,ul,pre)`, { marginBlock: 0 })
 globalStyle(`${panel} :is(h3,h4)`, { fontSize: 'var(--text-6)', lineHeight: 1.4 })
+globalStyle(`${panel} h3[tabindex="-1"]`, { justifySelf: 'start', maxWidth: '100%' })
 globalStyle(`${panel} summary`, { cursor: 'pointer' })
 globalStyle(`${panel} button`, { whiteSpace: 'normal' })
 

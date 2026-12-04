@@ -8,7 +8,7 @@ import type { SetupBatch, SetupMember } from '~/lib/developerToolsReceipts'
 import { create } from '@bufbuild/protobuf'
 import { createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js'
 import { checkedReceipt, inspectDestinations, reviewedRequest, setupClient, setupPickerRoutes, visitSetupDestinations } from '~/api/developerTools'
-import { isTauriApp } from '~/api/platformBridge'
+import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { useAuth } from '~/context/AuthContext'
 import { SetupAction, SetupIntentSchema, SetupMode, SetupPredecessorSchema, SetupRecovery, SetupRepairSchema, SetupRunState, SetupSuggestion, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
@@ -612,16 +612,18 @@ function DeveloperToolsSession() {
       </Show>
       <Show when={invalidHistory().length && view() !== 'history'}><p role="status">Setup history contains invalid batches. Open Earlier results to see the saved IDs.</p></Show>
       <Show when={view() === 'status' || view() === 'choices'}>
-        <fieldset disabled={busy()} class={styles.controls}><DestinationPicker choices={setupPickerRoutes(destinations(), selection())} selected={selection()} onChange={changeSelection} /></fieldset>
-      </Show>
-      <Show when={view() === 'status' && parentBatch().length}>
-        <button type="button" class="outline" onClick={() => void run(signal => showMembers(parentBatch(), signal))}>All destination results</button>
+        <DestinationPicker disabled={busy()} choices={setupPickerRoutes(destinations(), selection())} selected={selection()} onChange={changeSelection} />
       </Show>
       <Switch>
         <Match when={view() === 'status'}>
           <SetupStatus
             selected={active()}
             openTool={openTool()}
+            refresh={status}
+            history={earlier}
+            backToBatch={parentBatch().length
+              ? () => void run(signal => showMembers(parentBatch(), signal))
+              : undefined}
             busy={busy()}
             edit={edit}
             repair={(d, r) => {
@@ -642,19 +644,6 @@ function DeveloperToolsSession() {
               ],
             })}
           />
-          <Show when={!isTauriApp()}>
-            <p class={styles.metadata}>
-              For the computer running this browser, run
-              {' '}
-              <code>leapmux setup</code>
-              {' '}
-              in a terminal.
-            </p>
-          </Show>
-          <div class={styles.actions}>
-            <button type="button" class="outline" disabled={busy()} onClick={status}>Refresh status</button>
-            <button type="button" class="outline" disabled={busy()} onClick={earlier}>Earlier results</button>
-          </div>
         </Match>
         <Match when={view() === 'choices'}>
           <h3>
@@ -681,7 +670,7 @@ function DeveloperToolsSession() {
               }}
             />
           </fieldset>
-          <div class={styles.actions}>
+          <div class={actionsFooter}>
             <button type="button" class="outline" onClick={cancel} disabled={busy()}>Cancel</button>
             <button type="button" disabled={busy() || !inventories().length} onClick={preview}>Review changes</button>
           </div>
@@ -711,13 +700,14 @@ function DeveloperToolsSession() {
               ? cancel()
               : setView('choices')}
             onApply={apply}
+            onHistory={earlier}
           />
-          <Show when={review().some(r => r.error)}><button type="button" class="outline" disabled={busy()} onClick={earlier}>Earlier results</button></Show>
         </Match>
         <Match when={view() === 'results'}>
           <SetupResults
             rows={results()}
             unapplied={skipped()}
+            comparison={comparison()}
             inspect={(entry, change) => void run(async (signal) => {
               const ds = await refreshDestinations(signal)
               const d = ds.find(host => host.route === entry.destination.route)
@@ -792,10 +782,10 @@ function DeveloperToolsSession() {
             refresh={() => void run(async signal => showMembers(results().map(r => r.member), signal, await refreshDestinations(signal)))}
             history={earlier}
             status={status}
+            backToBatch={parentBatch().length && !parentBatch().every(m => results().some(r => r.member.operationId === m.operationId))
+              ? () => openMembers(parentBatch())
+              : undefined}
           />
-          <Show when={parentBatch().length && !parentBatch().every(m => results().some(r => r.member.operationId === m.operationId))}>
-            <button type="button" class="outline" onClick={() => openMembers(parentBatch())}>All destination results</button>
-          </Show>
 
         </Match>
         <Match when={view() === 'history'}>
@@ -835,28 +825,30 @@ function DeveloperToolsSession() {
                       )}
                     </For>
                   </ul>
-                  <button type="button" class="outline" onClick={() => openMembers(b.destinations)}>
-                    View results for
-                    {' '}
-                    {b.destinations.length}
-                    {' '}
-                    destinations
-                  </button>
-                  <ConfirmButton
-                    class="ghost"
-                    disabled={busy()}
-                    confirmLabel="Remove grouping from this browser?"
-                    onClick={() => void run(async (signal) => {
-                      const rows = await visitSetupDestinations(b.destinations, m => readMember(m, destinations(), signal))
-                      if (!rows.every(row => hasFinished(row, true)))
-                        throw new Error('Resolve unfinished operations before clearing their batch history.')
-                      await setupSession().forget(b)
-                      const { batches } = await loadHistory()
-                      setUngrouped(await discoverHistory(destinations(), batches, signal))
-                    })}
-                  >
-                    Remove local grouping
-                  </ConfirmButton>
+                  <div class={actionsFooter}>
+                    <ConfirmButton
+                      class="ghost"
+                      disabled={busy()}
+                      confirmLabel="Remove grouping from this browser?"
+                      onClick={() => void run(async (signal) => {
+                        const rows = await visitSetupDestinations(b.destinations, m => readMember(m, destinations(), signal))
+                        if (!rows.every(row => hasFinished(row, true)))
+                          throw new Error('Resolve unfinished operations before clearing their batch history.')
+                        await setupSession().forget(b)
+                        const { batches } = await loadHistory()
+                        setUngrouped(await discoverHistory(destinations(), batches, signal))
+                      })}
+                    >
+                      Remove local grouping
+                    </ConfirmButton>
+                    <button type="button" class="outline" onClick={() => openMembers(b.destinations)}>
+                      View results for
+                      {' '}
+                      {b.destinations.length}
+                      {' '}
+                      destinations
+                    </button>
+                  </div>
                 </div>
               )}
             </For>
@@ -872,12 +864,13 @@ function DeveloperToolsSession() {
               )}
             </For>
           </Show>
-          <button type="button" class="outline" disabled={busy()} onClick={earlier}>Refresh history</button>
-          <button type="button" onClick={status}>Current status</button>
+          <div class={actionsFooter}>
+            <button type="button" class="outline" disabled={busy()} onClick={earlier}>Refresh history</button>
+            <button type="button" onClick={status}>Current status</button>
+          </div>
         </Match>
       </Switch>
       <Show when={dialog()}>{state => <RepairDialog destination={state().d} resource={state().r} intent={state().intent} decide={decide} onClose={closeDialog} />}</Show>
-      <Show when={comparison()}>{diff => <pre class={styles.pre}>{diff()}</pre>}</Show>
     </div>
   )
 }

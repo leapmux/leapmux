@@ -2,6 +2,7 @@ import type { MemberResult } from './setupHistory'
 import type { ReviewedDestination } from './SetupReview'
 import type { SetupChange, SetupReceipt, SetupResultItem } from '~/generated/proto/leapmux/v1/setup_pb'
 import { For, onMount, Show } from 'solid-js'
+import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { SetupOutcome, SetupRecovery, SetupRunState } from '~/generated/proto/leapmux/v1/setup_pb'
 import { useCopyButton } from '~/hooks/useCopyButton'
 import * as styles from './DeveloperTools.css'
@@ -57,6 +58,8 @@ export function SetupResults(props: {
   compare: (row: MemberResult, id: string) => void
   retire: (row: MemberResult) => void
   refresh: () => void
+  comparison?: string | undefined
+  backToBatch?: (() => void) | undefined
   history: () => void
   status: () => void
 }) {
@@ -176,7 +179,9 @@ export function SetupResults(props: {
           </section>
         )}
       </For>
-      <div class={styles.actions}>
+      <Show when={props.comparison}>{diff => <pre class={styles.pre}>{diff()}</pre>}</Show>
+      <div class={actionsFooter}>
+        <Show when={props.backToBatch}>{back => <button type="button" class="outline" onClick={back()}>All destination results</button>}</Show>
         <button type="button" class="outline" disabled={props.disabled} onClick={() => props.refresh()}>Refresh results</button>
         <button type="button" class="outline" disabled={props.disabled} onClick={() => props.history()}>Earlier results</button>
         <button type="button" disabled={props.disabled} onClick={() => props.status()}>Current status</button>

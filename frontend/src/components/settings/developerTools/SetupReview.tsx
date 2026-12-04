@@ -1,6 +1,7 @@
 import type { SetupDestination } from '~/api/developerTools'
 import type { PreviewSetupResponse, SetupIntent, SetupResource } from '~/generated/proto/leapmux/v1/setup_pb'
 import { For, onMount, Show } from 'solid-js'
+import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { SetupAction, SetupOutcome, SetupRecovery, SetupState } from '~/generated/proto/leapmux/v1/setup_pb'
 import * as styles from './DeveloperTools.css'
 
@@ -13,7 +14,7 @@ export interface ReviewedDestination {
 export function mayRepair(resource: SetupResource) {
   return resource.state === SetupState.MODIFIED || resource.state === SetupState.UNMANAGED
 }
-export function SetupReview(props: { rows: ReviewedDestination[], disabled: boolean, allowApply?: boolean, onEdit: () => void, onApply: () => void, onRepair: (host: SetupDestination, resource: SetupResource, intent?: SetupIntent) => void, onInspectProfile: (host: SetupDestination) => void }) {
+export function SetupReview(props: { rows: ReviewedDestination[], disabled: boolean, allowApply?: boolean, onHistory?: () => void, onEdit: () => void, onApply: () => void, onRepair: (host: SetupDestination, resource: SetupResource, intent?: SetupIntent) => void, onInspectProfile: (host: SetupDestination) => void }) {
   let heading!: HTMLHeadingElement
   onMount(() => heading.focus())
   const actions = () => props.rows.flatMap(r => r.preview?.changes.filter(c => c.actionable) ?? [])
@@ -88,7 +89,8 @@ export function SetupReview(props: { rows: ReviewedDestination[], disabled: bool
           </section>
         )}
       </For>
-      <div class={styles.actions}>
+      <div class={actionsFooter}>
+        <Show when={props.rows.some(r => r.error) && props.onHistory}>{history => <button type="button" class="outline" disabled={props.disabled} onClick={history()}>Earlier results</button>}</Show>
         <button type="button" class="outline" disabled={props.disabled} onClick={() => props.onEdit()}>Edit selection</button>
         <button type="button" disabled={props.disabled || props.allowApply === false || !actions().length} onClick={() => props.onApply()}>
           {actions().length && actions().every(c => c.action === SetupAction.MANUAL_STEP)

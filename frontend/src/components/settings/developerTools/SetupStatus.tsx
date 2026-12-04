@@ -2,6 +2,8 @@ import type { JSX } from 'solid-js'
 import type { SetupDestination } from '~/api/developerTools'
 import type { SetupResource, SetupShellInstallation } from '~/generated/proto/leapmux/v1/setup_pb'
 import { createMemo, For, Show } from 'solid-js'
+import { isTauriApp } from '~/api/platformBridge'
+import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { SetupMode, SetupShell, SetupState, SetupSuggestion, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
 import * as styles from './DeveloperTools.css'
 import { mayRepair } from './SetupReview'
@@ -51,6 +53,9 @@ export function SetupStatus(props: {
   selected: SetupDestination[]
   openTool?: SetupTool | undefined
   busy: boolean
+  refresh: () => void
+  history: () => void
+  backToBatch?: (() => void) | undefined
   edit: (tool?: SetupTool, mode?: SetupMode) => void
   repair: (d: SetupDestination, r: SetupResource) => void
   verify: (d: SetupDestination, r: SetupResource) => void
@@ -195,26 +200,43 @@ export function SetupStatus(props: {
                   }}
                 </For>
                 <Show when={!d.workerId && props.selected.length === 1}>
-                  <button
-                    type="button"
-                    class="outline"
-                    data-setup-entry="suggestions"
-                    disabled={props.busy}
-                    onClick={() => props.suggestions(d, d.inventory!.suggestions === SetupSuggestion.AVAILABLE
-                      ? SetupSuggestion.MUTED
-                      : SetupSuggestion.AVAILABLE)}
-                  >
-                    {d.inventory!.suggestions === SetupSuggestion.AVAILABLE
-                      ? 'Mute workspace setup suggestions'
-                      : 'Allow workspace setup suggestions'}
-                  </button>
+                  <div class={actionsFooter}>
+                    <button
+                      type="button"
+                      class="outline"
+                      data-setup-entry="suggestions"
+                      disabled={props.busy}
+                      onClick={() => props.suggestions(d, d.inventory!.suggestions === SetupSuggestion.AVAILABLE
+                        ? SetupSuggestion.MUTED
+                        : SetupSuggestion.AVAILABLE)}
+                    >
+                      {d.inventory!.suggestions === SetupSuggestion.AVAILABLE
+                        ? 'Mute workspace setup suggestions'
+                        : 'Allow workspace setup suggestions'}
+                    </button>
+                  </div>
                 </Show>
               </Show>
             </article>
           )}
         </For>
-        <button type="button" data-setup-entry="review" disabled={props.busy || !props.selected.some(d => d.inventory && !d.error)} onClick={() => props.edit()}>Review setup</button>
       </Show>
+      <Show when={!isTauriApp()}>
+        <p class={styles.metadata}>
+          For the computer running this browser, run
+          <code>leapmux setup</code>
+          {' '}
+          in a terminal.
+        </p>
+      </Show>
+      <div class={actionsFooter}>
+        <Show when={props.backToBatch}>{back => <button type="button" class="outline" onClick={back()}>All destination results</button>}</Show>
+        <button type="button" class="outline" disabled={props.busy} onClick={() => props.refresh()}>Refresh status</button>
+        <button type="button" class="outline" disabled={props.busy} onClick={() => props.history()}>Earlier results</button>
+        <Show when={props.selected.length}>
+          <button type="button" data-setup-entry="review" disabled={props.busy || !props.selected.some(d => d.inventory && !d.error)} onClick={() => props.edit()}>Review setup</button>
+        </Show>
+      </div>
     </>
   )
 }

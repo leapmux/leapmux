@@ -46,7 +46,7 @@ describe('SetupStatus', () => {
       online: true,
       inventory,
     }
-    render(() => <SetupStatus selected={[destination]} busy={false} edit={vi.fn()} repair={repair} verify={vi.fn()} suggestions={vi.fn()} startupUpdates={vi.fn()} />)
+    render(() => <SetupStatus selected={[destination]} busy={false} refresh={vi.fn()} history={vi.fn()} edit={vi.fn()} repair={repair} verify={vi.fn()} suggestions={vi.fn()} startupUpdates={vi.fn()} />)
     fireEvent.click(screen.getByText(/^Agent Skills ·/))
     const summary = within(screen.getByRole('region', { name: 'example' }))
     expect(summary.getByText('claude · Local edit')).toBeVisible()
@@ -78,6 +78,8 @@ describe('SetupStatus', () => {
           },
         ]}
         busy={false}
+        refresh={vi.fn()}
+        history={vi.fn()}
         edit={vi.fn()}
         repair={vi.fn()}
         verify={vi.fn()}
