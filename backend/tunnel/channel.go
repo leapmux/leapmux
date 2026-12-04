@@ -827,26 +827,47 @@ func (ch *Channel) waitForRPCResponse(ctx context.Context, method string, respCh
 		// (see Close). A close-time wake-up arrives on ch.ctx.Done() below instead --
 		// an arm here claiming otherwise would tell the next reader that a bare
 		// receive is safe, which is the one thing that would hang forever.
-		if err := channelwire.ErrorOf(resp.GetError()); err != nil {
-			return nil, err
-		}
-		return resp, nil
+		return completeRPCResponse(ctx, method, resp)
 	case <-ctx.Done():
-		return nil, setupreply.AfterSend(method, ctx.Err())
+		return nil, ctx.Err()
 	case <-fallbackCh:
 		return nil, fmt.Errorf("rpc timeout: %w", context.DeadlineExceeded)
 	case <-ch.ctx.Done():
-		err := ch.closedErr()
-		if setupreply.WaitsWhileConnected(method) {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			if err == context.Canceled && ch.peerClose.Load() {
-				err = fmt.Errorf("the peer closed the channel: %w", net.ErrClosed)
-			}
-		}
-		return nil, setupreply.AfterSend(method, err)
+		return ch.rpcResponseOnClose(ctx, method, respCh)
 	}
+}
+
+func completeRPCResponse(ctx context.Context, method string, resp *leapmuxv1.InnerRpcResponse) (*leapmuxv1.InnerRpcResponse, error) {
+	if setupreply.WaitsWhileConnected(method) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	if err := channelwire.ErrorOf(resp.GetError()); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+func (ch *Channel) rpcResponseOnClose(ctx context.Context, method string, replies <-chan *leapmuxv1.InnerRpcResponse) (*leapmuxv1.InnerRpcResponse, error) {
+	if !setupreply.WaitsWhileConnected(method) {
+		return nil, ch.closedErr()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// The receiver can deliver the Worker's verdict before it processes CLOSE.
+	// A later close must not turn that verdict into a lost reply.
+	select {
+	case resp := <-replies:
+		return completeRPCResponse(ctx, method, resp)
+	default:
+	}
+	err := ch.closedErr()
+	if err == context.Canceled && ch.peerClose.Load() {
+		err = fmt.Errorf("the peer closed the channel: %w", net.ErrClosed)
+	}
+	return nil, setupreply.AfterSend(method, err)
 }
 
 // SendRPCNoWait sends an inner RPC after atomically installing all handlers.

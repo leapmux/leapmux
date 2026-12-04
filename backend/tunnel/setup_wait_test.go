@@ -117,3 +117,57 @@ func TestSetupCallDistinguishesPeerCloseFromCallerCancellation(t *testing.T) {
 		})
 	}
 }
+
+func TestSetupCloseUsesTheReplyAlreadyDeliveredByTheWorker(t *testing.T) {
+	const denied = "the Worker refused to resume the operation"
+	for _, tc := range []struct {
+		name     string
+		method   string
+		response *pb.InnerRpcResponse
+		cancel   bool
+	}{
+		{name: "keeps the Worker refusal", method: rpc.WorkerSystemServiceResumeSetupProcedure, response: channelwire.NewErrorResponse(7, denied)},
+		{name: "keeps the successful reply", method: rpc.WorkerSystemServiceApplySetupProcedure, response: channelwire.NewPayloadResponse([]byte("settled"))},
+		{name: "honors caller cancellation first", method: rpc.WorkerSystemServiceResumeSetupProcedure, response: channelwire.NewErrorResponse(7, denied), cancel: true},
+		{name: "keeps the ordinary channel-close behavior", method: rpc.WorkerSystemServiceGetSetupResultProcedure, response: channelwire.NewErrorResponse(7, denied)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ch, peer, peerWS, _ := pairedRekeyChannel(t)
+			ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+			defer cancel()
+			replies := make(chan *pb.InnerRpcResponse, 1)
+			sentID, err := ch.SendRPCNoWait(ctx, tc.method, nil, RPCHandlers{Response: replies})
+			require.NoError(t, err)
+			peerID, request := readPeerRequest(t, peer, peerWS)
+			require.Equal(t, sentID, peerID)
+			require.Equal(t, tc.method, request.GetMethod())
+			writePeerMessage(t, peer, peerWS, peerID, &pb.InnerMessage{
+				Kind: &pb.InnerMessage_Response{Response: tc.response},
+			})
+			require.NoError(t, channelwire.WriteChannelMessage(ctx, peerWS, channelwire.CloseNotification(ch.channelID)))
+			testutil.Receive(t, ch.ctx.Done(), "the receiver to close after delivering the reply")
+			require.Len(t, replies, 1, "the real receiver queued the reply before it closed the channel")
+			if tc.cancel {
+				cancel()
+			}
+
+			// Enter the close branch directly. Both select cases are ready,
+			// and the random order of select must not decide this outcome.
+			reply, err := ch.rpcResponseOnClose(ctx, tc.method, replies)
+			switch {
+			case tc.cancel || tc.method == rpc.WorkerSystemServiceGetSetupResultProcedure:
+				require.ErrorIs(t, err, context.Canceled)
+				assert.Len(t, replies, 1)
+			case tc.response.GetError() != nil:
+				var refusal *channelwire.RPCError
+				require.ErrorAs(t, err, &refusal)
+				assert.Equal(t, tc.response.GetError().GetCode(), refusal.Code)
+				assert.Equal(t, denied, refusal.Message)
+			default:
+				require.NoError(t, err)
+				assert.Equal(t, "settled", string(reply.GetPayload()))
+			}
+			assert.False(t, setupreply.IsLost(err))
+		})
+	}
+}
