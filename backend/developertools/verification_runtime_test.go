@@ -95,15 +95,21 @@ func TestVerificationExercisesTheConfirmedBashStartupFile(t *testing.T) {
 
 func TestInteractiveZshVerificationDoesNotUseTheLoginProfile(t *testing.T) {
 	h, account, _ := verificationRuntimeFixture(t, "zsh")
+	zshenv := filepath.Join(account.Home, ".zshenv")
+	// The fixture registers its own completions. Ubuntu's global compinit
+	// can wait for input about directories in the runner's FPATH.
+	const fixtureZshenv = "skip_global_compinit=1\n"
+	require.NoError(t, os.WriteFile(zshenv, []byte(fixtureZshenv), 0o600))
 	script := "export PATH=" + quoteSh(filepath.Join(account.Home, ".local", "bin")) + "\ntypeset -A _comps\n_comps[leapmux]=_fixture\n_comps[lmx]=_fixture\n_fixture() { local -a completions; completions=(completion:test); _describe fixture completions; }\n"
 	require.NoError(t, os.WriteFile(filepath.Join(account.Home, ".zprofile"), []byte(script), 0o600))
 	item := runInteractiveVerification(t, h)
 	assert.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_FAILED, item.Outcome)
 	assert.Empty(t, item.VerifiedRevision)
+	require.Equal(t, "The shell could not verify both command names. Reinspect the destination and try again.", item.Detail)
 	require.NoError(t, os.WriteFile(filepath.Join(account.Home, ".zshrc"), []byte(script), 0o600))
 	item = runInteractiveVerification(t, h)
 	require.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_APPLIED, item.Outcome, item.Detail)
-	require.NoError(t, os.WriteFile(filepath.Join(account.Home, ".zshenv"), []byte("# changed startup environment\n"), 0o600))
+	require.NoError(t, os.WriteFile(zshenv, []byte(fixtureZshenv+"# changed startup environment\n"), 0o600))
 	assert.NotEqual(t, item.VerifiedRevision, verificationRequestForScope(t, h, "interactive").ResourceRevision)
 }
 
