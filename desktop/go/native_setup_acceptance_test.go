@@ -257,7 +257,9 @@ func nativeSetupPackage(t *testing.T, root string) (string, string) {
 		stage, err := os.MkdirTemp(stageRoot, "native MSI ")
 		require.NoError(t, err)
 		t.Cleanup(func() { assert.NoError(t, os.RemoveAll(stage)) })
-		nativeOutput(t, "msiexec.exe", "/a", archives[0], "/qn", "/norestart", "TARGETDIR="+stage)
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+		defer cancel()
+		nativeProcessOutput(t, exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", filepath.Join("testdata", "native_setup_msi.ps1"), archives[0], stage))
 		var sidecars []string
 		err = filepath.WalkDir(stage, func(p string, d os.DirEntry, walkErr error) error {
 			if walkErr == nil && !d.IsDir() && strings.HasPrefix(strings.ToLower(d.Name()), "leapmux-desktop-service-") && filepath.Ext(p) == ".exe" {
@@ -267,7 +269,11 @@ func nativeSetupPackage(t *testing.T, root string) (string, string) {
 		})
 		require.NoError(t, err)
 		require.Len(t, sidecars, 1)
-		return filepath.Join(filepath.Dir(sidecars[0]), "cli", "leapmux.exe"), sidecars[0]
+		directory := filepath.Dir(sidecars[0])
+		cli := filepath.Join(directory, "cli", "leapmux.exe")
+		require.FileExists(t, cli, "the extracted MSI must supply the CLI")
+		require.FileExists(t, filepath.Join(directory, "LeapMuxDesktop.exe"), "the extracted MSI must supply the Desktop application")
+		return cli, sidecars[0]
 	default:
 		t.Fatalf("native desktop acceptance requires macOS or Windows, got %s", runtime.GOOS)
 		return "", ""
