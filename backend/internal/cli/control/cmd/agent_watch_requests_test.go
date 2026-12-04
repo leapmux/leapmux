@@ -48,6 +48,7 @@ type requestWatchTestWorker struct {
 	probes     chan requestWatchProbe
 	steers     chan string
 	enqueueAck *leapmuxv1.EnqueueAgentInputResponse
+	steerState leapmuxv1.AgentInputState
 }
 
 func newRequestWatchTestWorker(rows ...*leapmuxv1.AgentInfo) *requestWatchTestWorker {
@@ -88,7 +89,16 @@ func (w *requestWatchTestWorker) DispatchWith(ctx context.Context, caller channe
 			return
 		}
 		w.steers <- input.GetInputId()
-		writeProtoResponse(rw, &leapmuxv1.SteerQueuedAgentInputResponse{})
+		response := &leapmuxv1.SteerQueuedAgentInputResponse{}
+		if w.steerState != leapmuxv1.AgentInputState_AGENT_INPUT_STATE_UNSPECIFIED {
+			response.Snapshot = &leapmuxv1.AgentInputQueueSnapshot{
+				ActiveTurn: true,
+				Items: []*leapmuxv1.QueuedAgentInput{{
+					Id: input.GetInputId(), State: w.steerState, Error: "native steer failed",
+				}},
+			}
+		}
+		writeProtoResponse(rw, response)
 	case leapmuxv1connect.WorkerAgentServiceListControlRequestsProcedure:
 		response, err := w.readRequests(ctx, req.GetPayload())
 		if err == nil {
@@ -381,30 +391,80 @@ func TestRequestWatcherTextIncludesTheExactHandle(t *testing.T) {
 	assert.Contains(t, out.String(), handle)
 }
 
-func TestRequestAlertSteersQueuedInputAfterLostEnqueueReply(t *testing.T) {
-	ctx := testutil.DeadlineContext(t)
-	local := newRequestWatchTestWorker()
-	startSpawnIPC(t, &recordingHub{}, local)
-	peer := requestWatchTestPeer(t)
-	results := make(chan error, 1)
-	go func() {
-		coordinator := resolve.SelfInfo{TabID: "agent-1", WorkerID: "worker-A"}
-		results <- enqueueRequestAlert(ctx, peer, coordinator, "child", "handle")
-	}()
-	attempt := receive(t, ctx, local.sends)
-	attempt.reply <- codes.Unavailable
-	probe := receive(t, ctx, local.probes)
-	require.Equal(t, attempt.request.GetInputId(), probe.inputID)
-	probe.reply <- &leapmuxv1.ListAgentInputQueueResponse{Snapshot: &leapmuxv1.AgentInputQueueSnapshot{
-		ActiveTurn: true,
-		Items:      []*leapmuxv1.QueuedAgentInput{{Id: probe.inputID, State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED}},
-	}}
-	require.NoError(t, receive(t, ctx, results))
-	select {
-	case steered := <-local.steers:
-		assert.Equal(t, probe.inputID, steered)
-	default:
-		t.Fatal("the recovered queued input was not steered")
+func TestRequestAlertRecoversTheExactInputAfterLostEnqueueReply(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		probeState  leapmuxv1.AgentInputState
+		acceptedSeq int64
+		steerState  leapmuxv1.AgentInputState
+		wantSteer   bool
+		wantFailure string
+	}{
+		{
+			name:       "steers retained input",
+			probeState: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED,
+			wantSteer:  true,
+		},
+		{
+			name:        "acceptance supersedes an earlier failed snapshot",
+			probeState:  leapmuxv1.AgentInputState_AGENT_INPUT_STATE_FAILED,
+			acceptedSeq: 17,
+		},
+		{
+			name:        "a recorded steer failure ends recovery",
+			probeState:  leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED,
+			steerState:  leapmuxv1.AgentInputState_AGENT_INPUT_STATE_FAILED,
+			wantSteer:   true,
+			wantFailure: "native steer failed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := testutil.DeadlineContext(t)
+			local := newRequestWatchTestWorker()
+			local.steerState = tc.steerState
+			startSpawnIPC(t, &recordingHub{}, local)
+			peer := requestWatchTestPeer(t)
+			results := make(chan error, 1)
+			go func() {
+				coordinator := resolve.SelfInfo{TabID: "agent-1", WorkerID: "worker-A"}
+				results <- enqueueRequestAlert(ctx, peer, coordinator, "child", "handle")
+			}()
+			attempt := receive(t, ctx, local.sends)
+			attempt.reply <- codes.Unavailable
+			probe := receive(t, ctx, local.probes)
+			require.Equal(t, attempt.request.GetInputId(), probe.inputID)
+			probe.reply <- &leapmuxv1.ListAgentInputQueueResponse{
+				AcceptedSeq: tc.acceptedSeq,
+				Snapshot: &leapmuxv1.AgentInputQueueSnapshot{
+					ActiveTurn: true,
+					Items:      []*leapmuxv1.QueuedAgentInput{{Id: probe.inputID, State: tc.probeState}},
+				},
+			}
+			var err error
+			select {
+			case err = <-results:
+			case <-local.probes:
+				t.Fatal("the exact receipt or steer result already settles delivery")
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			if tc.wantFailure == "" {
+				require.NoError(t, err)
+			} else {
+				var recorded *recordedQueuedInputFailure
+				require.ErrorAs(t, err, &recorded)
+				assert.ErrorContains(t, err, tc.wantFailure)
+			}
+			if tc.wantSteer {
+				select {
+				case steered := <-local.steers:
+					assert.Equal(t, probe.inputID, steered)
+				default:
+					t.Fatal("the recovered queued input was not steered")
+				}
+			}
+			assert.Empty(t, local.steers, "an accepted input must not be steered again")
+		})
 	}
 }
 
