@@ -25,7 +25,7 @@ import { ChannelError } from '~/lib/channelError'
 import { cmpStr, hlcIsZero } from '~/lib/crdt'
 import { generateId } from '~/lib/crdt/ops'
 import { basename } from '~/lib/paths'
-import { tabPayloadView } from '~/lib/tabPayload'
+import { tabPayloadView, tabTypeOfPayload } from '~/lib/tabPayload'
 import { parseTabKey, planOptimisticRepoGit, protoToAgentTabFields, tabKey, withoutLiveStatusFields } from '~/stores/tab.helpers'
 import { tabPayloadMetadata, watchTabWrites } from '~/stores/tabMetadata.store'
 
@@ -38,9 +38,16 @@ export interface TabCreationOrigin {
   viewIdentity?: Accessor<unknown>
   /** Account-scoped bookkeeping after the Worker confirms publication. */
   onCommitted?: (publication: PublishedTab, isCurrent: () => boolean) => void
-  /** Local UI completion after the canonical tab arrives. */
-  onObserved?: () => void
+  /** Local UI completion after the canonical tab arrives, with that tab. */
+  onObserved?: (tab: Tab) => void
   onError: (error: unknown) => void
+  /**
+   * Whether the arrival selects the new tab, as a new tab normally does: it
+   * becomes the active tab of its tile, its tile takes the focus, and so does
+   * its editor. False adds the tab beside the tab that its tile shows, and that
+   * tab stays on screen. Default true.
+   */
+  select?: boolean | undefined
 }
 
 export interface AgentTabCreation extends TabCreationOrigin {
@@ -106,6 +113,8 @@ interface CreationObserver {
   workspaceId: string
   onObserved: TabCreationOrigin['onObserved']
   onError: TabCreationOrigin['onError']
+  /** See `TabCreationOrigin.select`. */
+  select: boolean
   frame: CreationFrame
   destinationFocus: string | null
   selectedDestinationTab: TabSelectionSnapshot
@@ -425,7 +434,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
           observer.resolve(false)
           continue
         }
-        const activate = selectionIsCurrent(observer, attempt)
+        const activate = observer.select && selectionIsCurrent(observer, attempt)
         batch(() => {
           if (activate) {
             if (options.activeWorkspaceId() !== tab.workspaceId)
@@ -434,7 +443,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
             if (tab.tileId)
               options.layoutStore.setFocusedTile(tab.tileId, tab.workspaceId)
           }
-          runLocalCallback(() => observer.onObserved?.())
+          runLocalCallback(() => observer.onObserved?.(tab))
           observer.resolve(true)
           if (activate)
             focusAfterCompletion(observer, tab)
@@ -491,6 +500,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         workspaceId: origin.workspaceId,
         onObserved: origin.onObserved,
         onError: origin.onError,
+        select: origin.select !== false,
         frame,
         resolve,
         destinationFocus: options.layoutStore.focusedTileIdFor(origin.workspaceId),
@@ -818,9 +828,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
       const payload = tabPayloadView(request.payload)
       if (!payload)
         throw new Error('The tab payload is invalid.')
-      const type = payload.kind === 'file'
-        ? TabType.FILE
-        : TabType.IMAGE
+      const type = tabTypeOfPayload(payload)
       const fileOpenSource = input.fileOpenSource
       const presentation = input.presentation
         ? create(TabPresentationSchema, input.presentation)

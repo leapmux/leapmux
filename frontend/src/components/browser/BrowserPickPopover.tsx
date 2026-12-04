@@ -1,0 +1,287 @@
+import type { Component } from 'solid-js'
+import type { BrowserAgentDirectory, BrowserBindSuggestion } from './BrowserBindMenu'
+import type { PaneRect, Size } from './browserGeometry'
+import type { PickDeliveryMode } from './browserPick'
+import type { BrowserPick, BrowserSourceLocation } from '~/generated/proto/leapmux/v1/browser_pb'
+import X from 'lucide-solid/icons/x'
+import { createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { IconButton } from '~/components/common/IconButton'
+import { Tooltip } from '~/components/common/Tooltip'
+import { clamp } from '~/lib/clamp'
+import { createRafResizeObserver } from '~/lib/resizeObserver'
+import { BrowserBindMenu } from './BrowserBindMenu'
+import * as styles from './BrowserPane.css'
+
+/** The gap between the element and the popover, and between the popover and the page area's edge, in CSS px. */
+const GAP_PX = 8
+
+/** What the user asked to send. */
+export interface PickSend {
+  agentId: string
+  note: string
+  mode: PickDeliveryMode
+}
+
+/** The element of a pick as the popover's first line states it: `button "Save changes"`. */
+export function pickElementLine(pick: Pick<BrowserPick, 'role' | 'name'>): string {
+  const role = pick.role || 'element'
+  return pick.name
+    ? `${role} "${pick.name}"`
+    : role
+}
+
+/** A source location as the popover states it: `src/settings/SaveBar.tsx:37`, or the file alone with no line. */
+export function pickSourceLine(source: BrowserSourceLocation): string {
+  return source.line > 0
+    ? `${source.file}:${source.line}`
+    : source.file
+}
+
+/**
+ * Where the popover goes in the page area, in its CSS px: below the element,
+ * else above it, else as low as it fits, and inside the area across. With no
+ * element box, it goes at the top, centered.
+ */
+export function pickPopoverPlace(box: PaneRect | null, popover: Size, area: Size): { left: number, top: number } {
+  const maxLeft = Math.max(GAP_PX, area.width - popover.width - GAP_PX)
+  if (!box) {
+    return {
+      left: clamp((area.width - popover.width) / 2, GAP_PX, maxLeft),
+      top: GAP_PX,
+    }
+  }
+  const left = clamp(box.x, GAP_PX, maxLeft)
+  const below = box.y + box.height + GAP_PX
+  if (below + popover.height + GAP_PX <= area.height)
+    return { left, top: below }
+  const above = box.y - GAP_PX - popover.height
+  if (above >= GAP_PX)
+    return { left, top: above }
+  return {
+    left,
+    top: Math.max(GAP_PX, area.height - popover.height - GAP_PX),
+  }
+}
+
+export interface BrowserPickPopoverProps {
+  pick: BrowserPick
+  /** The element's box in the page area's CSS px; null while no frame is drawn. */
+  anchor: () => PaneRect | null
+  /** The agent bound to the tab; `''` for none. The popover sends there until the user chooses another. */
+  boundAgentId: string
+  directory: BrowserAgentDirectory
+  /** The To: menu's suggestions; empty when the tab has a binding. */
+  suggestions: readonly BrowserBindSuggestion[]
+  /** The To: menu opens. */
+  onBindMenuOpen: () => void
+  /**
+   * Send the pick. Resolves once the pick waits in the agent's queue, and the
+   * pane then closes the popover; rejects when it does not, and the popover
+   * stays open for another try.
+   */
+  onSend: (send: PickSend) => Promise<void>
+  /** Close without sending: Esc or the close button. */
+  onDismiss: () => void
+}
+
+/**
+ * The popover of a pick, at the element in the page area: the element line,
+ * the source location, the crop, a note, the `To:` menu, and the buttons that
+ * send the pick. Each button does a different thing:
+ *
+ * - While the chosen agent is idle: **Send**. The input queue delivers the
+ *   pick at once.
+ * - While the agent works: **Steer**, which takes the pick into the running
+ *   turn, and **Queue**, which delivers it after the turn.
+ *
+ * It lives in the pane's page area, not in the top layer, so nothing outside
+ * the pane closes it: a click in another tile, or a switch of the tab there,
+ * leaves it open. It closes on a send, on Esc, and on a navigation of the
+ * page, which the pane watches. A hidden pane hides it with the rest.
+ */
+export const BrowserPickPopover: Component<BrowserPickPopoverProps> = (props) => {
+  let popover!: HTMLElement
+  let note!: HTMLTextAreaElement
+  const [place, setPlace] = createSignal({ left: GAP_PX, top: GAP_PX })
+  const [noteText, setNoteText] = createSignal('')
+  // The agent that the user chose here. Until the user chooses, the popover
+  // follows the binding, so a binding made elsewhere meanwhile takes effect.
+  const [chosen, setChosen] = createSignal<string>()
+  const [sending, setSending] = createSignal(false)
+
+  const boundAgent = () => props.directory.agents().some(agent => agent.id === props.boundAgentId)
+    ? props.boundAgentId
+    : ''
+  const agentId = () => chosen() ?? boundAgent()
+  const working = () => agentId() !== '' && props.directory.isWorking(agentId())
+  const canSteer = () => agentId() !== '' && props.directory.canSteer(agentId())
+
+  // The crop as an object URL, released with the popover.
+  const cropUrl = createMemo(() => {
+    const bytes = props.pick.cropPng
+    if (bytes.length === 0 || typeof URL.createObjectURL !== 'function')
+      return undefined
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'image/png' }))
+    onCleanup(() => URL.revokeObjectURL(url))
+    return url
+  })
+
+  const reposition = () => {
+    const area = popover.parentElement?.getBoundingClientRect()
+    if (!area)
+      return
+    const own = popover.getBoundingClientRect()
+    setPlace(pickPopoverPlace(props.anchor(), own, area))
+  }
+
+  const send = async (mode: PickDeliveryMode) => {
+    const destination = agentId()
+    if (!destination || sending())
+      return
+    setSending(true)
+    try {
+      await props.onSend({
+        agentId: destination,
+        note: noteText(),
+        mode,
+      })
+    }
+    catch {
+      // The pane told the user why; the popover stays for another try.
+    }
+    finally {
+      setSending(false)
+    }
+  }
+
+  onMount(() => {
+    reposition()
+    const observer = createRafResizeObserver(reposition)
+    if (popover.parentElement)
+      observer?.observe(popover.parentElement)
+    observer?.observe(popover)
+    onCleanup(() => observer?.disconnect())
+    note.focus({ preventScroll: true })
+  })
+
+  const noAgentReason = () => agentId()
+    ? ''
+    : 'Choose the agent in To: first.'
+  const steerReason = () => canSteer()
+    ? 'Send the element into the running turn.'
+    : 'This agent cannot take a message into its running turn.'
+
+  return (
+    <section
+      ref={popover}
+      class={styles.pickPopover}
+      role="dialog"
+      aria-label="Element"
+      data-testid="browser-pick-popover"
+      data-pick-id={props.pick.pickId}
+      style={{ left: `${place().left}px`, top: `${place().top}px` }}
+      onKeyDown={(e) => {
+        // A menu inside the popover handles its own Escape first and stops it.
+        if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing)
+          return
+        e.preventDefault()
+        e.stopPropagation()
+        props.onDismiss()
+      }}
+    >
+      <header class={styles.pickHeader}>
+        <span class={styles.pickTitle}>Element</span>
+        <IconButton icon={X} size="sm" title="Close" data-testid="browser-pick-close" onClick={() => props.onDismiss()} />
+      </header>
+      <div class={styles.pickElement} data-testid="browser-pick-element">
+        <span class={styles.pickElementText}>{pickElementLine(props.pick)}</span>
+        <code class={styles.pickRef}>{`@${props.pick.ref}`}</code>
+      </div>
+      <Show when={props.pick.source?.file ? props.pick.source : undefined}>
+        {source => (
+          <div class={styles.pickSource} data-testid="browser-pick-source">
+            <Show when={source().approximate}>
+              <Tooltip text="The framework's metadata may be stale; the line is a hint." ariaLabel>
+                <span class={styles.pickApproximate} data-testid="browser-pick-approximate">≈</span>
+              </Tooltip>
+            </Show>
+            <code class={styles.pickSourceFile}>{pickSourceLine(source())}</code>
+            <Show when={source().component}>
+              {component => <span>{` · <${component()}>`}</span>}
+            </Show>
+          </div>
+        )}
+      </Show>
+      <Show when={cropUrl()}>
+        {url => (
+          <img
+            class={styles.pickCrop}
+            src={url()}
+            alt={`The picked element: ${pickElementLine(props.pick)}`}
+            data-testid="browser-pick-crop"
+          />
+        )}
+      </Show>
+      <textarea
+        ref={note}
+        class={styles.pickNote}
+        aria-label="Note to the agent"
+        placeholder="Ask about this element or describe a change…"
+        data-testid="browser-pick-note"
+        value={noteText()}
+        onInput={e => setNoteText(e.currentTarget.value)}
+      />
+      <div class={styles.pickActions}>
+        <BrowserBindMenu
+          selectedAgentId={agentId()}
+          directory={props.directory}
+          suggestions={props.suggestions}
+          onOpen={() => props.onBindMenuOpen()}
+          onSelect={setChosen}
+          testId="browser-pick-to"
+        />
+        <div class={styles.pickSendButtons} data-testid="browser-pick-send-buttons">
+          <Show
+            when={working()}
+            fallback={(
+              <Tooltip text={noAgentReason()}>
+                <button
+                  type="button"
+                  class="small"
+                  data-testid="browser-pick-send"
+                  disabled={!agentId() || sending()}
+                  onClick={() => void send('queue')}
+                >
+                  Send
+                </button>
+              </Tooltip>
+            )}
+          >
+            <Tooltip text={steerReason()}>
+              <button
+                type="button"
+                class="outline small"
+                data-testid="browser-pick-steer"
+                disabled={!canSteer() || sending()}
+                onClick={() => void send('steer')}
+              >
+                Steer
+              </button>
+            </Tooltip>
+            <Tooltip text="Send the element after the running turn.">
+              <button
+                type="button"
+                class="small"
+                data-testid="browser-pick-queue"
+                disabled={sending()}
+                onClick={() => void send('queue')}
+              >
+                Queue
+              </button>
+            </Tooltip>
+          </Show>
+        </div>
+      </div>
+    </section>
+  )
+}

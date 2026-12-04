@@ -1,0 +1,223 @@
+package browser
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+)
+
+const (
+	// defaultWaitTimeout and maxWaitTimeout are WaitForBrowserRequest's
+	// timeout_ms default and maximum.
+	defaultWaitTimeout = 30 * time.Second
+	maxWaitTimeout     = 120 * time.Second
+	// waitPoll spaces the checks of a condition that the page's script state
+	// decides, such as its text.
+	waitPoll = 100 * time.Millisecond
+)
+
+// waitCondition is one condition of WaitForBrowserRequest.
+type waitCondition struct {
+	// needsPage is false for a condition of the session alone.
+	needsPage bool
+	// polled conditions are checked every waitPoll; the others at each
+	// state change.
+	polled bool
+	check  func(ctx context.Context, s *Session, p *Page) (bool, error)
+}
+
+// Wait waits until a condition holds, or until the timeout passes, which
+// returns met = false and no error.
+func (s *Session) Wait(ctx context.Context, req *leapmuxv1.WaitForBrowserRequest) (*leapmuxv1.WaitForBrowserResponse, error) {
+	timeout := defaultWaitTimeout
+	if ms := req.GetTimeoutMs(); ms != 0 {
+		if ms < 0 || time.Duration(ms)*time.Millisecond > maxWaitTimeout {
+			return nil, &ArgumentError{Message: fmt.Sprintf("timeout_ms must be between 1 and %d", maxWaitTimeout.Milliseconds())}
+		}
+		timeout = time.Duration(ms) * time.Millisecond
+	}
+	clock := s.m.clock
+	start := clock.Now()
+	if delay, ok := req.GetCondition().(*leapmuxv1.WaitForBrowserRequest_DelayMs); ok {
+		return s.waitDelay(ctx, req, delay.DelayMs, timeout)
+	}
+	cond, err := conditionOf(req)
+	if err != nil {
+		return nil, err
+	}
+	var p *Page
+	if cond.needsPage {
+		if err := s.EnsureOpen(ctx); err != nil {
+			return nil, err
+		}
+		if p, err = s.page(req.GetTarget().GetPageId()); err != nil {
+			return nil, err
+		}
+	}
+	changes, unsubscribe := s.Subscribe()
+	defer unsubscribe()
+	deadline := clock.NewTimer(timeout, "browser", "wait")
+	defer deadline.Stop()
+	for {
+		met, err := cond.check(ctx, s, p)
+		if err != nil {
+			return nil, err
+		}
+		if met {
+			return s.waitResult(p, true, clock.Since(start)), nil
+		}
+		timedOut, err := s.waitForChange(ctx, changes, deadline.C, cond.polled)
+		if err != nil {
+			return nil, err
+		}
+		if timedOut {
+			return s.waitResult(p, false, clock.Since(start)), nil
+		}
+	}
+}
+
+// waitForChange waits for a state change, the next poll of a polled
+// condition, or the deadline, and reports whether the deadline passed.
+func (s *Session) waitForChange(ctx context.Context, changes <-chan struct{}, deadline <-chan time.Time, polled bool) (bool, error) {
+	var poll <-chan time.Time
+	if polled {
+		timer := s.m.clock.NewTimer(waitPoll, "browser", "wait-poll")
+		defer timer.Stop()
+		poll = timer.C
+	}
+	select {
+	case <-changes:
+		return false, nil
+	case <-poll:
+		return false, nil
+	case <-deadline:
+		return true, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
+func (s *Session) waitResult(p *Page, met bool, elapsed time.Duration) *leapmuxv1.WaitForBrowserResponse {
+	resp := &leapmuxv1.WaitForBrowserResponse{Met: met, ElapsedMs: elapsed.Milliseconds()}
+	if p != nil {
+		resp.Target = s.targetInfo(p)
+	} else {
+		resp.Target = &leapmuxv1.BrowserTargetInfo{TabId: s.tabID}
+	}
+	return resp
+}
+
+// waitDelay pauses for the delay, at most the timeout.
+func (s *Session) waitDelay(ctx context.Context, req *leapmuxv1.WaitForBrowserRequest, delayMs int32, timeout time.Duration) (*leapmuxv1.WaitForBrowserResponse, error) {
+	if delayMs < 0 {
+		return nil, &ArgumentError{Message: "delay_ms must not be negative"}
+	}
+	delay := time.Duration(delayMs) * time.Millisecond
+	pause := min(delay, timeout)
+	if err := sleep(ctx, s.m.clock, pause, "browser", "wait"); err != nil {
+		return nil, err
+	}
+	return s.waitResult(nil, delay <= timeout, pause), nil
+}
+
+// conditionOf reads the condition of a request.
+func conditionOf(req *leapmuxv1.WaitForBrowserRequest) (waitCondition, error) {
+	switch c := req.GetCondition().(type) {
+	case *leapmuxv1.WaitForBrowserRequest_Text:
+		if c.Text == "" {
+			return waitCondition{}, &ArgumentError{Message: "the text to wait for is empty"}
+		}
+		return waitCondition{needsPage: true, polled: true, check: textCheck(c.Text, true)}, nil
+	case *leapmuxv1.WaitForBrowserRequest_TextGone:
+		if c.TextGone == "" {
+			return waitCondition{}, &ArgumentError{Message: "the text to wait for is empty"}
+		}
+		return waitCondition{needsPage: true, polled: true, check: textCheck(c.TextGone, false)}, nil
+	case *leapmuxv1.WaitForBrowserRequest_UrlContains:
+		return waitCondition{needsPage: true, check: func(_ context.Context, _ *Session, p *Page) (bool, error) {
+			return strings.Contains(p.URL(), c.UrlContains), nil
+		}}, nil
+	case *leapmuxv1.WaitForBrowserRequest_Selector:
+		if strings.TrimSpace(c.Selector) == "" {
+			return waitCondition{}, &ArgumentError{Message: "the selector is empty"}
+		}
+		return waitCondition{needsPage: true, polled: true, check: selectorCheck(c.Selector)}, nil
+	case *leapmuxv1.WaitForBrowserRequest_Load:
+		stage := loadStage(c.Load)
+		return waitCondition{needsPage: true, check: func(_ context.Context, s *Session, p *Page) (bool, error) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return p.lifecycle[stage], nil
+		}}, nil
+	case *leapmuxv1.WaitForBrowserRequest_AgentControl:
+		if !c.AgentControl {
+			return waitCondition{}, &ArgumentError{Message: "agent_control must be true"}
+		}
+		return waitCondition{check: func(_ context.Context, s *Session, _ *Page) (bool, error) {
+			return s.Controller() == leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT, nil
+		}}, nil
+	default:
+		return waitCondition{}, &ArgumentError{Message: "the wait has no condition"}
+	}
+}
+
+func loadStage(state leapmuxv1.BrowserLoadState) string {
+	switch state {
+	case leapmuxv1.BrowserLoadState_BROWSER_LOAD_STATE_DOM_CONTENT_LOADED:
+		return "DOMContentLoaded"
+	case leapmuxv1.BrowserLoadState_BROWSER_LOAD_STATE_NETWORK_IDLE:
+		return "networkIdle"
+	default:
+		return "load"
+	}
+}
+
+// textCheck polls the page's visible text in LeapMux's world. A check that
+// fails while the page navigates reads as not met; the next poll reads the
+// new document.
+func textCheck(text string, present bool) func(context.Context, *Session, *Page) (bool, error) {
+	quoted, _ := json.Marshal(text)
+	expression := "((document.body && document.body.innerText) || '').includes(" + string(quoted) + ")"
+	return func(ctx context.Context, _ *Session, p *Page) (bool, error) {
+		var found bool
+		if err := p.isolatedEval(ctx, expression, &found); err != nil {
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			return false, nil
+		}
+		return found == present, nil
+	}
+}
+
+// selectorCheck polls for a visible element that matches a selector.
+func selectorCheck(selector string) func(context.Context, *Session, *Page) (bool, error) {
+	quoted, _ := json.Marshal(selector)
+	expression := `(() => {
+	const e = document.querySelector(` + string(quoted) + `);
+	if (!e) return false;
+	const r = e.getBoundingClientRect();
+	const style = getComputedStyle(e);
+	return r.width > 0 && r.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+})()`
+	return func(ctx context.Context, _ *Session, p *Page) (bool, error) {
+		var visible bool
+		err := p.isolatedEval(ctx, expression, &visible)
+		var action *ActionError
+		if errors.As(err, &action) && strings.Contains(action.Message, "SyntaxError") {
+			return false, &ArgumentError{Message: fmt.Sprintf("the selector %s is not valid: %s", selector, action.Message)}
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			return false, nil
+		}
+		return visible, nil
+	}
+}

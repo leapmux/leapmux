@@ -3,6 +3,8 @@ package codebuddy
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -125,16 +127,19 @@ func codebuddyOrderNotes() *leapmuxv1.Attachment {
 // message.content. A steer frame always carries a block array, so it carries
 // wantBlocks, which is wantContent unless the case sends plain text.
 //
-// steerRefused marks a shape that SteerInput refuses, because the steer drain
-// of CodeBuddy keeps the text of the blocks only. The queue then sends the
-// input as the next turn.
+// The steer drain of CodeBuddy keeps the text of the blocks only. steerRefused
+// marks a shape that SteerInput refuses for that reason: one with a PDF or a
+// binary file. The queue then sends the input as the next turn.
+// steerSavesImage marks a shape whose one image SteerInput writes to a file:
+// the steer then carries a single text block, the prompt text and the path.
 type codebuddyUserContentCase struct {
-	name         string
-	content      string
-	attachments  []*leapmuxv1.Attachment
-	wantContent  string
-	wantBlocks   string
-	steerRefused bool
+	name            string
+	content         string
+	attachments     []*leapmuxv1.Attachment
+	wantContent     string
+	wantBlocks      string
+	steerRefused    bool
+	steerSavesImage bool
 }
 
 func (tc codebuddyUserContentCase) steerBlocks() string {
@@ -160,11 +165,11 @@ func codebuddyUserContentCases() []codebuddyUserContentCase {
 			wantBlocks:  `[` + codebuddyOrderPromptText + `]`,
 		},
 		{
-			name:         "an image and its label come before the prompt text",
-			content:      codebuddyOrderPrompt,
-			attachments:  []*leapmuxv1.Attachment{codebuddyOrderPNG()},
-			wantContent:  `[` + codebuddyOrderPNGLabel + `,` + codebuddyOrderPNGBlock + `,` + codebuddyOrderPromptText + `]`,
-			steerRefused: true,
+			name:            "an image and its label come before the prompt text",
+			content:         codebuddyOrderPrompt,
+			attachments:     []*leapmuxv1.Attachment{codebuddyOrderPNG()},
+			wantContent:     `[` + codebuddyOrderPNGLabel + `,` + codebuddyOrderPNGBlock + `,` + codebuddyOrderPromptText + `]`,
+			steerSavesImage: true,
 		},
 		{
 			name:         "a document and its label come before the prompt text",
@@ -202,10 +207,10 @@ func codebuddyUserContentCases() []codebuddyUserContentCase {
 			steerRefused: true,
 		},
 		{
-			name:         "an image without prompt text sends no text block of its own",
-			attachments:  []*leapmuxv1.Attachment{codebuddyOrderPNG()},
-			wantContent:  `[` + codebuddyOrderPNGLabel + `,` + codebuddyOrderPNGBlock + `]`,
-			steerRefused: true,
+			name:            "an image without prompt text sends no text block of its own",
+			attachments:     []*leapmuxv1.Attachment{codebuddyOrderPNG()},
+			wantContent:     `[` + codebuddyOrderPNGLabel + `,` + codebuddyOrderPNGBlock + `]`,
+			steerSavesImage: true,
 		},
 		{
 			name:        "a text attachment without prompt text sends no prompt block",
@@ -273,6 +278,7 @@ func TestCodebuddySteerInputPutsThePromptTextLast(t *testing.T) {
 				require.ErrorIs(t, err, agent.ErrSteeringUnsupported,
 					"the queue keeps the input, files and all, for the next turn")
 				assert.Empty(t, peer.String(), "a refused steer writes nothing")
+				assert.NoDirExists(t, filepath.Join(a.opts.WorkingDir, ".leapmux"), "a refused steer writes no image file")
 				return
 			}
 			require.NoError(t, err)
@@ -291,7 +297,33 @@ func TestCodebuddySteerInputPutsThePromptTextLast(t *testing.T) {
 			assert.NotEmpty(t, frame.RequestID)
 			assert.Equal(t, "steer", frame.Request.Subtype)
 			assert.Equal(t, "session-1", frame.Request.SessionID)
+			if tc.steerSavesImage {
+				assertCodebuddySteerSavedThePNG(t, a, tc.content, frame.Request.ContentBlocks)
+				return
+			}
 			assert.JSONEq(t, tc.steerBlocks(), string(frame.Request.ContentBlocks))
 		})
 	}
+}
+
+// assertCodebuddySteerSavedThePNG checks that a steer carried one text block:
+// the prompt text, then the path of the file that holds codebuddyOrderPNG,
+// under .leapmux/tmp of the agent's working directory.
+func assertCodebuddySteerSavedThePNG(t *testing.T, a *Agent, content string, raw json.RawMessage) {
+	t.Helper()
+	var blocks []codebuddyTextBlock
+	require.NoError(t, json.Unmarshal(raw, &blocks))
+	require.Len(t, blocks, 1, "the steer carries one text block: %s", raw)
+	assert.Equal(t, "text", blocks[0].Type)
+	prefix := "Attached image, saved as a file. Read the file to see the image:\n- "
+	if content != "" {
+		prefix = content + "\n\n" + prefix
+	}
+	path, ok := strings.CutPrefix(blocks[0].Text, prefix)
+	require.True(t, ok, "the block states the prompt text, then the path: %q", blocks[0].Text)
+	assert.Equal(t, "shot.png", filepath.Base(path))
+	assert.True(t, strings.HasPrefix(path, filepath.Join(a.opts.WorkingDir, ".leapmux", "tmp", "steer-images")+string(filepath.Separator)), path)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, codebuddyOrderPNG().GetData(), data)
 }

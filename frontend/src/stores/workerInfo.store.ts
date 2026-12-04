@@ -61,8 +61,15 @@ export function shouldPrefetchOnline(workerId: string): boolean {
 export interface WorkerInfoStore {
   /** Reactive read of cached info for a worker; null if not yet fetched. */
   workerInfo: (workerId: string) => WorkerInfo | null
-  /** Force a refresh via E2EE; honors {@link FRESH_TTL_MS} and the in-flight cache. */
-  fetchWorkerInfo: (workerId: string) => Promise<WorkerInfo | null>
+  /**
+   * Refresh via E2EE; honors {@link FRESH_TTL_MS} and the in-flight cache.
+   * `force` skips the freshness check, for a user who asks the Worker again
+   * after changing it (a Browser tab's **Check again**). A forced call never
+   * takes the answer of a fetch that started before it: it waits for that
+   * fetch to settle, then asks again. Forced calls that wait together share
+   * the one fetch that starts after them.
+   */
+  fetchWorkerInfo: (workerId: string, opts?: { force?: boolean }) => Promise<WorkerInfo | null>
   /** Convenience: cached name, or empty string. */
   getName: (workerId: string) => string
   /** Convenience: cached homeDir, or empty string. */
@@ -191,28 +198,37 @@ export function createWorkerInfoStore(): WorkerInfoStore {
     return null
   }
 
-  async function fetchWorkerInfo(workerId: string): Promise<WorkerInfo | null> {
-    // Warm path: a reading already in the store is fresh enough (this dialog
-    // open, or a sibling dialog open within the TTL window).
-    //
-    // `untrack` keeps a reactive caller (e.g. `createEffect` →
-    // `fetchWorkerInfo`) from subscribing here — only the call sites that
-    // explicitly read `workerInfo(id)` should subscribe.
-    const inMem = untrack(() => snapshot(workerId))
-    const inMemUpdatedAt = Math.max(inMem?.updatedAt ?? 0, freshnessByWorker.get(workerId) ?? 0)
-    if (inMem && Date.now() - inMemUpdatedAt < FRESH_TTL_MS) {
-      return inMem.updatedAt === inMemUpdatedAt
-        ? inMem
-        : { ...inMem, updatedAt: inMemUpdatedAt }
+  async function fetchWorkerInfo(workerId: string, opts?: { force?: boolean }): Promise<WorkerInfo | null> {
+    if (!opts?.force) {
+      // Warm path: a reading already in the store is fresh enough (this dialog
+      // open, or a sibling dialog open within the TTL window).
+      //
+      // `untrack` keeps a reactive caller (e.g. `createEffect` →
+      // `fetchWorkerInfo`) from subscribing here — only the call sites that
+      // explicitly read `workerInfo(id)` should subscribe.
+      const inMem = untrack(() => snapshot(workerId))
+      const inMemUpdatedAt = Math.max(inMem?.updatedAt ?? 0, freshnessByWorker.get(workerId) ?? 0)
+      if (inMem && Date.now() - inMemUpdatedAt < FRESH_TTL_MS) {
+        return inMem.updatedAt === inMemUpdatedAt
+          ? inMem
+          : { ...inMem, updatedAt: inMemUpdatedAt }
+      }
+      // This one AWAITS the persisted read rather than starting it and moving
+      // on: it is already an async function, and its answer decides whether to
+      // spend a worker round trip.
+      const cached = inMem ?? await getWorkerInfo(workerId)
+      if (cached && Date.now() - cached.updatedAt < FRESH_TTL_MS) {
+        freshnessByWorker.set(workerId, cached.updatedAt)
+        setInfoByWorker(workerId, cached)
+        return cached
+      }
     }
-    // This one AWAITS the persisted read rather than starting it and moving
-    // on: it is already an async function, and its answer decides whether to
-    // spend a worker round trip.
-    const cached = inMem ?? await getWorkerInfo(workerId)
-    if (cached && Date.now() - cached.updatedAt < FRESH_TTL_MS) {
-      freshnessByWorker.set(workerId, cached.updatedAt)
-      setInfoByWorker(workerId, cached)
-      return cached
+    if (opts?.force) {
+      // A fetch that started before this call may have read the Worker before
+      // the change that the user asks about, so its answer is no answer here.
+      const earlier = processSession.pending.get(workerId)
+      if (earlier)
+        await earlier.catch(() => null)
     }
     // `pending.run` lives at module scope; the body runs once even when
     // multiple stores call in parallel. The persisted write happens inside the
@@ -231,6 +247,15 @@ export function createWorkerInfoStore(): WorkerInfoStore {
           buildTime: resp.build?.buildTime ?? '',
           sshHostsEnabled: resp.sshHostsEnabled,
           sshAvailable: resp.sshAvailable,
+          // Absent with the section, so an unknown answer stays unknown.
+          ...(resp.browser
+            ? {
+                browserAvailable: resp.browser.available,
+                browserEnabled: resp.browser.enabled,
+                browserReason: resp.browser.reason,
+                browserInstallCommand: resp.browser.installCommand,
+              }
+            : {}),
           updatedAt: Date.now(),
         }
         setWorkerInfo(workerId, next)

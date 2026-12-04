@@ -2,7 +2,7 @@
 title: "Settings & Preferences"
 description: "Configure LeapMux in the Preferences dialog: account, apps, themes, fonts, notifications, chat, terminal, desktop app behavior, files, shortcuts, and device overrides."
 type: docs
-weight: 12
+weight: 13
 ---
 
 All personal and device preferences live in the searchable **Preferences** dialog. Open it from the avatar menu (**Preferences...**), the macOS desktop menu bar, or by pressing `⌘,` / `Ctrl+,`. Press `Esc` or click outside the modal to close it.
@@ -53,7 +53,7 @@ Every row in **Appearance** is dual-tier (account default with optional per-devi
 
 ## Chat & Composer
 
-These settings control chat display and composer behavior. This section also links to Agent Skills setup.
+These settings control chat display, composer behavior, and agent access to Browser tabs. This section also links to Agent Skills setup.
 
 | Setting | Scope | Default | Also controlled from | What it does |
 | --- | --- | --- | --- | --- |
@@ -62,6 +62,7 @@ These settings control chat display and composer behavior. This section also lin
 | **Enter key behavior** | This device | `⌘Enter` / `Ctrl+Enter` sends | Composer **[+]** menu | Switches between `⌘Enter` / `Ctrl+Enter` sends and plain `Enter` sends. |
 | **Composer status bar** | This device | On | Composer **[+]** menu | Shows or hides the branch, model, effort, and mode chips below the composer. |
 | **Agent skills** | Shortcut | — | [Developer tools](#developer-tools) | Opens setup for the selected machines. Each Worker keeps its own startup refresh policy. |
+| **Agents and browsers** | Account (per Worker) | On | None | Sets whether agents may open and drive browser tabs on each online Worker: **Off** refuses every agent's browser command, **Ask** makes each agent's first command in a browser tab wait until you allow it, and **On** lets agents use browsers. An offline Worker shows as unavailable. See [Browser Tabs](/docs/using/browser/). |
 
 ## Developer tools
 

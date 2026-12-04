@@ -569,6 +569,66 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerTunnelServiceGrantTunnelReadCreditProcedure, leapmuxv1connect.WorkerTunnelServiceGrantTunnelReadCreditProcedure, func() proto.Message {
 			return &leapmuxv1.GrantTunnelReadCreditRequest{ConnId: "conn-1", Credit: 4}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceWatchBrowserProcedure, leapmuxv1connect.WorkerBrowserServiceWatchBrowserProcedure, func() proto.Message {
+			return &leapmuxv1.WatchBrowserRequest{TabId: "browser-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceSendBrowserInputProcedure, leapmuxv1connect.WorkerBrowserServiceSendBrowserInputProcedure, func() proto.Message {
+			return &leapmuxv1.SendBrowserInputRequest{TabId: "browser-1", ViewerId: "viewer-1", Seq: 1}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceSetBrowserControlProcedure, leapmuxv1connect.WorkerBrowserServiceSetBrowserControlProcedure, func() proto.Message {
+			return &leapmuxv1.SetBrowserControlRequest{TabId: "browser-1", Controller: leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceBindBrowserTabProcedure, leapmuxv1connect.WorkerBrowserServiceBindBrowserTabProcedure, func() proto.Message {
+			return &leapmuxv1.BindBrowserTabRequest{TabId: "browser-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceInspectBrowserProcedure, leapmuxv1connect.WorkerBrowserServiceInspectBrowserProcedure, func() proto.Message {
+			return &leapmuxv1.InspectBrowserRequest{Target: &leapmuxv1.BrowserTarget{TabId: "browser-1"}, Query: &leapmuxv1.InspectBrowserRequest_Snapshot{Snapshot: &leapmuxv1.BrowserSnapshotQuery{}}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceActOnBrowserProcedure, leapmuxv1connect.WorkerBrowserServiceActOnBrowserProcedure, func() proto.Message {
+			return &leapmuxv1.ActOnBrowserRequest{Target: &leapmuxv1.BrowserTarget{TabId: "browser-1"}, Action: &leapmuxv1.ActOnBrowserRequest_NavigateUrl{NavigateUrl: "about:blank"}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceWaitForBrowserProcedure, leapmuxv1connect.WorkerBrowserServiceWaitForBrowserProcedure, func() proto.Message {
+			return &leapmuxv1.WaitForBrowserRequest{Target: &leapmuxv1.BrowserTarget{TabId: "browser-1"}, Condition: &leapmuxv1.WaitForBrowserRequest_DelayMs{DelayMs: 1}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, func() proto.Message {
+			return &leapmuxv1.ListBrowserTabsRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceSetBrowserPickerProcedure, leapmuxv1connect.WorkerBrowserServiceSetBrowserPickerProcedure, func() proto.Message {
+			return &leapmuxv1.SetBrowserPickerRequest{TabId: "browser-1", Active: true}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceListBrowserDevServersProcedure, leapmuxv1connect.WorkerBrowserServiceListBrowserDevServersProcedure, func() proto.Message {
+			return &leapmuxv1.ListBrowserDevServersRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceReadBrowserRecordingProcedure, leapmuxv1connect.WorkerBrowserServiceReadBrowserRecordingProcedure, func() proto.Message {
+			return &leapmuxv1.ReadBrowserRecordingRequest{TabId: "browser-1", RecordingId: "recording1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceReadBrowserDownloadProcedure, leapmuxv1connect.WorkerBrowserServiceReadBrowserDownloadProcedure, func() proto.Message {
+			return &leapmuxv1.ReadBrowserDownloadRequest{TabId: "browser-1", DownloadId: "download1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceProvideBrowserFilesProcedure, leapmuxv1connect.WorkerBrowserServiceProvideBrowserFilesProcedure, func() proto.Message {
+			return &leapmuxv1.ProvideBrowserFilesRequest{TabId: "browser-1", ChooserId: "chooser1", Files: []*leapmuxv1.BrowserProvidedFile{{FileName: "a.txt", Data: []byte("x")}}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceAnswerBrowserApprovalProcedure, leapmuxv1connect.WorkerBrowserServiceAnswerBrowserApprovalProcedure, func() proto.Message {
+			return &leapmuxv1.AnswerBrowserApprovalRequest{TabId: "browser-1", ApprovalId: "approval-1", Decision: leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ONCE}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure, leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure, func() proto.Message {
+			return &leapmuxv1.OpenBrowserCdpEndpointRequest{TabId: "browser-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceSetBrowserRawCdpProcedure, leapmuxv1connect.WorkerBrowserServiceSetBrowserRawCdpProcedure, func() proto.Message {
+			return &leapmuxv1.SetBrowserRawCdpRequest{TabId: "browser-1", Allowed: true}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceListBrowserProfilesProcedure, leapmuxv1connect.WorkerBrowserServiceListBrowserProfilesProcedure, func() proto.Message {
+			return &leapmuxv1.ListBrowserProfilesRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure, leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure, func() proto.Message {
+			return &leapmuxv1.DeleteBrowserProfileRequest{Profile: "work"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceGetWorkerBrowserPolicyProcedure, leapmuxv1connect.WorkerSystemServiceGetWorkerBrowserPolicyProcedure, func() proto.Message {
+			return &leapmuxv1.GetWorkerBrowserPolicyRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceUpdateWorkerBrowserPolicyProcedure, leapmuxv1connect.WorkerSystemServiceUpdateWorkerBrowserPolicyProcedure, func() proto.Message {
+			return &leapmuxv1.UpdateWorkerBrowserPolicyRequest{AgentPolicy: leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ASK}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.SshHostServiceListSshHostsProcedure, leapmuxv1connect.SshHostServiceListSshHostsProcedure, func() proto.Message {
 			return &leapmuxv1.ListSshHostsRequest{}
 		}},
@@ -1502,8 +1562,8 @@ func registrationMethodAndHandler(call *ast.CallExpr) (constName, handler string
 	return constName, handler, lit, constName != ""
 }
 
-// A tab credential may call ordinary Worker methods. Host administration and
-// developer tools setup require separate grants.
+// A tab credential may call ordinary Worker methods. Host administration,
+// developer tools setup, and taking control of browser tabs require separate grants.
 func TestEveryRegisteredMethodIsWithinTheDelegationGrant(t *testing.T) {
 	t.Parallel()
 
@@ -1516,8 +1576,9 @@ func TestEveryRegisteredMethodIsWithinTheDelegationGrant(t *testing.T) {
 	methods := d.Methods()
 	require.NotEmpty(t, methods)
 	excluded := map[leapmuxv1.Scope]int{
-		leapmuxv1.Scope_SCOPE_WORKER_ADMIN: 0,
-		leapmuxv1.Scope_SCOPE_WORKER_SETUP: 0,
+		leapmuxv1.Scope_SCOPE_WORKER_ADMIN:    0,
+		leapmuxv1.Scope_SCOPE_WORKER_SETUP:    0,
+		leapmuxv1.Scope_SCOPE_BROWSER_CONTROL: 0,
 	}
 	for _, method := range methods {
 		_, gated := gates[method]

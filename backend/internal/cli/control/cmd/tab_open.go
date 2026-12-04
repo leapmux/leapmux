@@ -926,7 +926,7 @@ func resolvePlacementTile(state *leapmuxv1.UserMaterialized, p placement) (strin
 	return resolvedTileID, nil
 }
 
-// registerTabPayload registers an encrypted FILE or IMAGE tab payload on w,
+// registerTabPayload registers an encrypted FILE, IMAGE or BROWSER tab payload on w,
 // validates the returned publication receipt, and optionally reveals the tab
 // over the same Worker channel.
 func registerTabPayload(ctx context.Context, w workerCall, tabType leapmuxv1.TabType, creation *leapmuxv1.TabCreation, payload *leapmuxv1.TabPayload, focus bool) (*leapmuxv1.RegisterTabPayloadResponse, error) {

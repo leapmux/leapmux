@@ -2,7 +2,7 @@
 title: "Developer tools"
 description: "Reference for leapmux setup, completion, and skill commands."
 type: docs
-weight: 8
+weight: 9
 ---
 
 <!-- The command tree generates this page. Do not edit it by hand: change the command, then run

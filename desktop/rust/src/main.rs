@@ -72,6 +72,9 @@ mod tray;
 // webview the shell serves.
 mod navigation;
 
+// A click on a desktop notification brings the main window forward.
+mod notification_click;
+
 #[cfg(target_os = "linux")]
 mod tabfix_linux;
 
@@ -109,7 +112,7 @@ use crate::sidecar::connect_and_handshake_dev_sidecar;
 #[cfg(all(unix, test))]
 use std::os::unix::net::UnixStream;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     io::{self, BufReader, Read, Write},
     path::PathBuf,
     process::Child,
@@ -1120,7 +1123,7 @@ fn handle_sidecar_event(app_handle: &AppHandle, event: proto::Event) {
             app_handle
                 .state::<RelaySlots>()
                 .channel
-                .send_raw(relay_id, msg.data);
+                .send_raw(relay_id, &msg.channel_id, msg.data);
         }
         proto::event::Payload::ChannelClose(close) => {
             app_handle.state::<RelaySlots>().channel.send_close(
@@ -1133,10 +1136,11 @@ fn handle_sidecar_event(app_handle: &AppHandle, event: proto::Event) {
         proto::event::Payload::UserEventsMessage(msg) => {
             // Forward the length-prefixed WatchUserEvent frame verbatim. The
             // frontend decodes it the same way as a native WebSocket frame.
+            // A user-event frame belongs to no channel.
             app_handle
                 .state::<RelaySlots>()
                 .user_events
-                .send_raw(relay_id, msg.data);
+                .send_raw(relay_id, "", msg.data);
         }
         proto::event::Payload::UserEventsClose(close) => {
             app_handle.state::<RelaySlots>().user_events.send_close(
@@ -1733,42 +1737,219 @@ async fn open_notice_window(window: WebviewWindow) -> Result<(), String> {
 
 const RELAY_QUEUE_MAX_BYTES: usize = MAX_FRAME_SIZE_BYTES as usize * 2;
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 enum RelayReadItem {
     Data(Vec<u8>),
     Close(proto::RelayClose),
+    /// The relay shed this channel: it dropped the channel's queued frames
+    /// because the renderer fell behind, and it drops the channel's later
+    /// frames. The renderer closes the channel through the Hub.
+    ChannelOverflow(String),
+}
+
+impl RelayReadItem {
+    fn to_proto(&self) -> proto::relay_read_response::Item {
+        match self {
+            RelayReadItem::Data(data) => proto::relay_read_response::Item::Data(data.clone()),
+            RelayReadItem::Close(close) => proto::relay_read_response::Item::Close(close.clone()),
+            RelayReadItem::ChannelOverflow(channel_id) => {
+                proto::relay_read_response::Item::ChannelOverflow(channel_id.clone())
+            }
+        }
+    }
 }
 
 struct QueuedRelayRead {
     cursor: u64,
     bytes: usize,
+    /// The channel of a Data item; empty for a frame with no channel and for
+    /// every item that is not Data.
+    channel_id: String,
     item: RelayReadItem,
+}
+
+/// What a slot does when an owner's queue would go over its byte limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RelayOverflow {
+    /// Clear the queue and close the owner with 1006. The user-events relay
+    /// carries one stream with no smaller unit to give up.
+    CloseOwner,
+    /// Shed the channel that holds the most queued bytes, the rule of the
+    /// Hub's send queues (sendq's lanes). The channel relay carries every
+    /// channel of the webview, to every Worker, so closing the owner would
+    /// close all of them for one channel's backlog.
+    ShedChannel,
 }
 
 #[derive(Default)]
 struct RelayOwnerQueue {
     next_cursor: u64,
     queued_bytes: usize,
+    /// The queued bytes of each channel, under the empty id for a frame with
+    /// no channel. They add up to queued_bytes. A channel leaves the map when
+    /// it holds nothing.
+    channel_bytes: HashMap<String, usize>,
+    /// The channels shed for the life of the owner. Their later frames are
+    /// dropped with no second notice.
+    shed_channels: HashSet<String>,
+    /// The cursor of the newest item that a read returned. A repeated read
+    /// of one cursor must return the same item, so no shed removes an item
+    /// at or below it.
+    delivered_through: u64,
     closed: bool,
     items: VecDeque<QueuedRelayRead>,
 }
 
 impl RelayOwnerQueue {
-    fn push(&mut self, item: RelayReadItem, bytes: usize) {
+    fn push(&mut self, item: RelayReadItem, channel_id: String, bytes: usize) {
         self.next_cursor += 1;
         self.queued_bytes += bytes;
+        if bytes > 0 {
+            *self.channel_bytes.entry(channel_id.clone()).or_default() += bytes;
+        }
         self.items.push_back(QueuedRelayRead {
             cursor: self.next_cursor,
             bytes,
+            channel_id,
             item,
         });
+    }
+
+    /// Takes bytes that left the queue off its totals.
+    fn debit(&mut self, channel_id: &str, bytes: usize) {
+        if bytes == 0 {
+            return;
+        }
+        self.queued_bytes -= bytes;
+        let held = self
+            .channel_bytes
+            .get_mut(channel_id)
+            .expect("a queued channel has a byte count");
+        *held -= bytes;
+        if *held == 0 {
+            self.channel_bytes.remove(channel_id);
+        }
     }
 
     fn acknowledge(&mut self, cursor: u64) {
         while self.items.front().is_some_and(|item| item.cursor <= cursor) {
             let item = self.items.pop_front().expect("front item exists");
-            self.queued_bytes -= item.bytes;
+            self.debit(&item.channel_id, item.bytes);
         }
+    }
+
+    /// Ends the owner with close, after any items already queued.
+    fn close(&mut self, close: proto::RelayClose) {
+        self.closed = true;
+        self.push(RelayReadItem::Close(close), String::new(), 0);
+    }
+
+    /// Clears the queue and closes the owner with 1006, because the renderer
+    /// fell behind.
+    fn close_behind(&mut self) {
+        self.items.clear();
+        self.queued_bytes = 0;
+        self.channel_bytes.clear();
+        self.close(proto::RelayClose {
+            code: 1006,
+            reason: "the renderer fell behind the native relay".to_string(),
+            was_clean: false,
+        });
+    }
+
+    /// Queues a frame of channel_id, or answers the overflow that it causes
+    /// as overflow says. The shedding rule: shed the channel that holds the
+    /// most queued bytes, counting the frame toward its own channel, and
+    /// repeat while the frame does not fit. Once the frame's own channel is
+    /// shed, the frame is dropped with it. A frame with no channel id, or a
+    /// queue whose frames with no channel hold the most, has no channel to
+    /// blame, and the owner closes with 1006.
+    fn admit(
+        &mut self,
+        overflow: RelayOverflow,
+        channel_id: &str,
+        data: Vec<u8>,
+        max_bytes: usize,
+    ) {
+        if self.shed_channels.contains(channel_id) {
+            return;
+        }
+        let bytes = data.len();
+        while self.queued_bytes + bytes > max_bytes {
+            if overflow == RelayOverflow::CloseOwner || channel_id.is_empty() {
+                self.close_behind();
+                return;
+            }
+            let victim = self.channel_to_shed(channel_id, bytes);
+            if victim.is_empty() {
+                self.close_behind();
+                return;
+            }
+            self.shed(&victim);
+            if victim == channel_id {
+                return;
+            }
+        }
+        self.push(RelayReadItem::Data(data), channel_id.to_string(), bytes);
+    }
+
+    /// The channel to shed when a frame of incoming, bytes long, does not fit:
+    /// the channel that holds the most, counting the frame toward its own
+    /// channel. Shedding whichever frame did not fit instead would close a
+    /// small RPC reply behind another channel's terminal flood.
+    ///
+    /// The incoming channel wins a tie, because the frame that did not fit is
+    /// its own. Between two other channels, a channel wins a tie against the
+    /// frames with no channel, and the smaller id wins between two channels,
+    /// so the choice does not depend on map order. A shed channel is not a
+    /// candidate: it holds only items that a read already returned. An empty
+    /// answer means the frames with no channel hold the most.
+    fn channel_to_shed(&self, incoming: &str, bytes: usize) -> String {
+        let mut victim = incoming;
+        let mut most = self.channel_bytes.get(incoming).copied().unwrap_or(0) + bytes;
+        for (channel_id, &held) in &self.channel_bytes {
+            if channel_id == incoming || self.shed_channels.contains(channel_id) {
+                continue;
+            }
+            let wins_tie = held == most
+                && victim != incoming
+                && (victim.is_empty() || (!channel_id.is_empty() && channel_id.as_str() < victim));
+            if held > most || wins_tie {
+                victim = channel_id;
+                most = held;
+            }
+        }
+        victim.to_string()
+    }
+
+    /// Removes channel_id's queued frames, marks it shed for the life of the
+    /// owner, and queues the notice for the renderer at the tail. The notice
+    /// is charged nothing. An item that a read already returned stays, so a
+    /// repeated read of its cursor returns it again; the other items keep
+    /// their order and their cursors.
+    ///
+    /// The notice is never a close sentinel: the renderer retires a channel on
+    /// a sentinel without telling the Hub, and the Hub and the Worker would
+    /// keep it open.
+    fn shed(&mut self, channel_id: &str) {
+        let delivered_through = self.delivered_through;
+        let mut freed = 0;
+        self.items.retain(|item| {
+            let removed = item.cursor > delivered_through
+                && item.channel_id == channel_id
+                && matches!(item.item, RelayReadItem::Data(_));
+            if removed {
+                freed += item.bytes;
+            }
+            !removed
+        });
+        self.debit(channel_id, freed);
+        self.shed_channels.insert(channel_id.to_string());
+        self.push(
+            RelayReadItem::ChannelOverflow(channel_id.to_string()),
+            String::new(),
+            0,
+        );
     }
 }
 
@@ -1786,19 +1967,19 @@ struct RelayChannelSlot {
     receivers: Mutex<RelayReceivers>,
     changed: tokio::sync::Notify,
     max_bytes: usize,
+    overflow: RelayOverflow,
 }
 
-impl Default for RelayChannelSlot {
-    fn default() -> Self {
+impl RelayChannelSlot {
+    fn new(overflow: RelayOverflow) -> Self {
         Self {
             receivers: Mutex::new(RelayReceivers::default()),
             changed: tokio::sync::Notify::new(),
             max_bytes: RELAY_QUEUE_MAX_BYTES,
+            overflow,
         }
     }
-}
 
-impl RelayChannelSlot {
     fn is_accepted(&self, relay_id: u64) -> bool {
         recover(&self.receivers).accepted == Some(relay_id)
     }
@@ -1851,7 +2032,12 @@ impl RelayChannelSlot {
         Err("relay receiver closed or superseded during open".to_string())
     }
 
-    fn send_raw(&self, relay_id: u64, data: Vec<u8>) {
+    /// Queues a frame for its owner. channel_id is the frame's channel, which
+    /// the sidecar reads; it is empty for a frame with no channel, and for
+    /// every frame of the user-events relay. Over the byte limit, the slot's
+    /// overflow policy decides what gives way; only the owner that received
+    /// the frame is affected.
+    fn send_raw(&self, relay_id: u64, channel_id: &str, data: Vec<u8>) {
         let mut receivers = recover(&self.receivers);
         let Some(owner) = receivers.owners.get_mut(&relay_id) else {
             return;
@@ -1859,22 +2045,7 @@ impl RelayChannelSlot {
         if owner.closed {
             return;
         }
-        if data.len() > self.max_bytes || owner.queued_bytes + data.len() > self.max_bytes {
-            owner.items.clear();
-            owner.queued_bytes = 0;
-            owner.closed = true;
-            owner.push(
-                RelayReadItem::Close(proto::RelayClose {
-                    code: 1006,
-                    reason: "the renderer fell behind the native relay".to_string(),
-                    was_clean: false,
-                }),
-                0,
-            );
-        } else {
-            let bytes = data.len();
-            owner.push(RelayReadItem::Data(data), bytes);
-        }
+        owner.admit(self.overflow, channel_id, data, self.max_bytes);
         drop(receivers);
         self.changed.notify_waiters();
     }
@@ -1887,15 +2058,11 @@ impl RelayChannelSlot {
         if owner.closed {
             return;
         }
-        owner.closed = true;
-        owner.push(
-            RelayReadItem::Close(proto::RelayClose {
-                code,
-                reason,
-                was_clean,
-            }),
-            0,
-        );
+        owner.close(proto::RelayClose {
+            code,
+            reason,
+            was_clean,
+        });
         drop(receivers);
         self.changed.notify_waiters();
     }
@@ -1914,17 +2081,11 @@ impl RelayChannelSlot {
                     .get_mut(&relay_id)
                     .ok_or_else(|| "relay receiver is closed or superseded".to_string())?;
                 owner.acknowledge(after_cursor);
-                if let Some(item) = owner.items.front() {
-                    let item = match &item.item {
-                        RelayReadItem::Data(data) => {
-                            proto::relay_read_response::Item::Data(data.clone())
-                        }
-                        RelayReadItem::Close(close) => {
-                            proto::relay_read_response::Item::Close(close.clone())
-                        }
-                    };
+                if let Some(front) = owner.items.front() {
+                    let (cursor, item) = (front.cursor, front.item.to_proto());
+                    owner.delivered_through = owner.delivered_through.max(cursor);
                     return Ok(proto::RelayReadResponse {
-                        cursor: owner.items.front().expect("front item exists").cursor,
+                        cursor,
                         item: Some(item),
                     });
                 }
@@ -1939,11 +2100,29 @@ impl RelayChannelSlot {
     }
 
     #[cfg(test)]
-    fn with_max_bytes(max_bytes: usize) -> Self {
+    fn with_max_bytes(overflow: RelayOverflow, max_bytes: usize) -> Self {
         Self {
             max_bytes,
-            ..Self::default()
+            ..Self::new(overflow)
         }
+    }
+
+    /// The items queued for relay_id, front first, with their cursors.
+    #[cfg(test)]
+    fn queued(&self, relay_id: u64) -> Vec<(u64, RelayReadItem)> {
+        recover(&self.receivers).owners[&relay_id]
+            .items
+            .iter()
+            .map(|item| (item.cursor, item.item.clone()))
+            .collect()
+    }
+
+    /// relay_id's queued bytes, and the sum of its per-channel counts.
+    #[cfg(test)]
+    fn byte_counts(&self, relay_id: u64) -> (usize, usize) {
+        let receivers = recover(&self.receivers);
+        let owner = &receivers.owners[&relay_id];
+        (owner.queued_bytes, owner.channel_bytes.values().sum())
     }
 
     fn close_if_owner(&self, relay_id: u64) -> bool {
@@ -1960,10 +2139,18 @@ impl RelayChannelSlot {
 }
 
 /// Both relays' delivery slots: the channel relay and the user-events relay.
-#[derive(Default)]
 struct RelaySlots {
     channel: RelayChannelSlot,
     user_events: RelayChannelSlot,
+}
+
+impl Default for RelaySlots {
+    fn default() -> Self {
+        Self {
+            channel: RelayChannelSlot::new(RelayOverflow::ShedChannel),
+            user_events: RelayChannelSlot::new(RelayOverflow::CloseOwner),
+        }
+    }
 }
 
 // The sidecar uses relay_id to ignore a close after a newer open takes
@@ -3388,6 +3575,14 @@ fn main() {
             }
         })
         .setup(|app| {
+            // Before the webview loads: the notification plugin reports no
+            // click on a notification that it showed while nothing listened.
+            // A click that brings no window forward is no reason to refuse
+            // the launch, so a failure is logged and the app starts.
+            if let Err(err) = notification_click::install(app.handle()) {
+                shell_log!("{err}");
+            }
+
             // The `main` window is declared with `"create": false`, so the
             // shell builds it here. `on_new_window` refuses every new window
             // the PAGE requests (`window.open`, a `target="_blank"` link).
@@ -3883,7 +4078,7 @@ mod tests {
 
     #[test]
     fn relay_close_before_registration_refuses_that_open() {
-        let slot = RelayChannelSlot::default();
+        let slot = RelayChannelSlot::new(RelayOverflow::ShedChannel);
         assert!(!slot.close_if_owner(7));
         assert!(!slot.register(7));
         assert!(slot.register(8));
@@ -3898,7 +4093,7 @@ mod tests {
         slot.open(
             1,
             async {
-                slot.send_raw(1, one_shot.clone());
+                slot.send_raw(1, "", one_shot.clone());
                 Ok(proto::Response::default())
             },
             async { panic!("a successful open needs no cleanup") },
@@ -3917,15 +4112,15 @@ mod tests {
     #[tokio::test]
     async fn relay_routes_frames_to_their_owner_while_a_new_open_is_pending() {
         let slots = RelaySlots::default();
-        for slot in [&slots.channel, &slots.user_events] {
+        for (slot, channel_id) in [(&slots.channel, "ch"), (&slots.user_events, "")] {
             assert!(slot.register(1));
             assert!(slot.accept(1));
 
             slot.open(
                 2,
                 async {
-                    slot.send_raw(1, vec![10]);
-                    slot.send_raw(2, vec![20]);
+                    slot.send_raw(1, channel_id, vec![10]);
+                    slot.send_raw(2, channel_id, vec![20]);
                     assert_eq!(
                         slot.read(1, 0).await.expect("read predecessor").item,
                         Some(proto::relay_read_response::Item::Data(vec![10]))
@@ -3941,8 +4136,8 @@ mod tests {
             .await
             .expect("the successor open should succeed");
 
-            slot.send_raw(1, vec![12]);
-            slot.send_raw(2, vec![22]);
+            slot.send_raw(1, channel_id, vec![12]);
+            slot.send_raw(2, channel_id, vec![22]);
             assert!(!slot.has_receiver(1));
             assert_eq!(
                 slot.read(2, 1).await.expect("read successor").item,
@@ -3954,12 +4149,12 @@ mod tests {
     #[tokio::test]
     async fn relay_repeats_unacknowledged_data_then_delivers_close_in_order() {
         let slots = RelaySlots::default();
-        for slot in [&slots.channel, &slots.user_events] {
+        for (slot, channel_id) in [(&slots.channel, "ch"), (&slots.user_events, "")] {
             assert!(slot.register(2));
             assert!(slot.accept(2));
 
             let frame = vec![0xff; 1024];
-            slot.send_raw(2, frame.clone());
+            slot.send_raw(2, channel_id, frame.clone());
             slot.send_close(1, 1011, "stale close".to_string(), false);
             slot.send_close(2, 1000, "done".to_string(), true);
 
@@ -3983,14 +4178,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn relay_overflow_closes_only_the_slow_owner() {
-        let slot = RelayChannelSlot::with_max_bytes(4);
+    async fn userevents_relay_overflow_closes_only_the_slow_owner() {
+        let slot = RelayChannelSlot::with_max_bytes(RelayOverflow::CloseOwner, 4);
         assert!(slot.register(1));
         assert!(slot.accept(1));
         assert!(slot.register(2));
-        slot.send_raw(1, vec![1, 2, 3]);
-        slot.send_raw(2, vec![9]);
-        slot.send_raw(1, vec![4, 5]);
+        slot.send_raw(1, "", vec![1, 2, 3]);
+        slot.send_raw(2, "", vec![9]);
+        slot.send_raw(1, "", vec![4, 5]);
 
         let overflow = slot.read(1, 0).await.expect("read overflow close");
         let Some(proto::relay_read_response::Item::Close(close)) = overflow.item else {
@@ -4004,9 +4199,406 @@ mod tests {
         );
     }
 
+    /// A channel slot with one accepted owner, relay 1, and a byte limit of
+    /// max_bytes.
+    fn shedding_slot(max_bytes: usize) -> RelayChannelSlot {
+        let slot = RelayChannelSlot::with_max_bytes(RelayOverflow::ShedChannel, max_bytes);
+        assert!(slot.register(1));
+        assert!(slot.accept(1));
+        slot
+    }
+
+    fn relay_data(len: usize, fill: u8) -> RelayReadItem {
+        RelayReadItem::Data(vec![fill; len])
+    }
+
+    fn relay_overflow(channel_id: &str) -> RelayReadItem {
+        RelayReadItem::ChannelOverflow(channel_id.to_string())
+    }
+
+    /// The items queued for relay_id, front first.
+    fn queued_items(slot: &RelayChannelSlot, relay_id: u64) -> Vec<RelayReadItem> {
+        slot.queued(relay_id)
+            .into_iter()
+            .map(|(_, item)| item)
+            .collect()
+    }
+
+    // One channel that floods the webview's relay closes alone. Closing the
+    // owner with 1006 instead retired every channel of the webview, to every
+    // Worker, for one channel's backlog.
+    #[test]
+    fn channel_relay_overflow_sheds_only_the_largest_channel() {
+        let slot = shedding_slot(10);
+        slot.send_raw(1, "a", vec![1; 4]);
+        slot.send_raw(1, "b", vec![2; 5]);
+        slot.send_raw(1, "c", vec![3; 2]);
+
+        assert_eq!(
+            queued_items(&slot, 1),
+            vec![relay_data(4, 1), relay_overflow("b"), relay_data(2, 3)]
+        );
+        assert_eq!(slot.byte_counts(1), (6, 6));
+    }
+
+    // The channel of the frame that did not fit is the hog when it holds the
+    // most, counting the frame; a tie also goes to it, because the frame that
+    // did not fit is its own.
+    #[test]
+    fn channel_relay_overflow_sheds_the_incoming_channel_when_it_holds_the_most() {
+        // b holds 6 bytes counting its frame, against a's 3.
+        let slot = shedding_slot(10);
+        slot.send_raw(1, "a", vec![1; 3]);
+        slot.send_raw(1, "b", vec![2; 6]);
+        slot.send_raw(1, "b", vec![2; 2]);
+        assert_eq!(
+            queued_items(&slot, 1),
+            vec![relay_data(3, 1), relay_overflow("b")]
+        );
+        assert_eq!(slot.byte_counts(1), (3, 3));
+
+        // b holds 6 bytes counting its frame, exactly as many as a.
+        let slot = shedding_slot(10);
+        slot.send_raw(1, "a", vec![1; 6]);
+        slot.send_raw(1, "b", vec![2; 1]);
+        slot.send_raw(1, "b", vec![2; 5]);
+        assert_eq!(
+            queued_items(&slot, 1),
+            vec![relay_data(6, 1), relay_overflow("b")]
+        );
+        assert_eq!(slot.byte_counts(1), (6, 6));
+    }
+
+    // Between two other channels that hold the most, the smaller id goes, so
+    // the choice does not depend on the iteration order of the byte map. Each
+    // new map takes a new hash seed, so the rounds see both orders.
+    #[test]
+    fn channel_relay_overflow_breaks_a_tie_between_two_other_channels_by_the_smaller_id() {
+        for (first, second) in [("a", "b"), ("b", "a")] {
+            for _ in 0..32 {
+                let slot = shedding_slot(10);
+                slot.send_raw(1, first, vec![1; 4]);
+                slot.send_raw(1, second, vec![2; 4]);
+                slot.send_raw(1, "c", vec![3; 3]);
+
+                // b keeps its frame, whichever of the two came first.
+                let kept = if first == "b" {
+                    relay_data(4, 1)
+                } else {
+                    relay_data(4, 2)
+                };
+                assert_eq!(
+                    queued_items(&slot, 1),
+                    vec![kept, relay_overflow("a"), relay_data(3, 3)]
+                );
+                assert_eq!(slot.byte_counts(1), (7, 7));
+            }
+        }
+    }
+
+    // A channel goes before the frames with no channel when the two hold the
+    // same, because shedding the frames with no channel would close the owner
+    // and every channel with it.
+    #[test]
+    fn channel_relay_overflow_sheds_a_channel_before_the_frames_without_one_in_a_tie() {
+        for no_channel_first in [true, false] {
+            for _ in 0..32 {
+                let slot = shedding_slot(10);
+                if no_channel_first {
+                    slot.send_raw(1, "", vec![9; 4]);
+                    slot.send_raw(1, "a", vec![1; 4]);
+                } else {
+                    slot.send_raw(1, "a", vec![1; 4]);
+                    slot.send_raw(1, "", vec![9; 4]);
+                }
+                slot.send_raw(1, "c", vec![3; 3]);
+
+                assert_eq!(
+                    queued_items(&slot, 1),
+                    vec![relay_data(4, 9), relay_overflow("a"), relay_data(3, 3)]
+                );
+                assert_eq!(slot.byte_counts(1), (7, 7));
+            }
+        }
+    }
+
+    // An empty frame is relayed and counts no bytes, so its channel may have
+    // no byte count at all. A shed of the channel still removes the frame.
+    #[test]
+    fn channel_relay_sheds_an_empty_frame_with_its_channel() {
+        let slot = shedding_slot(10);
+        slot.send_raw(1, "a", Vec::new());
+        assert_eq!(queued_items(&slot, 1), vec![relay_data(0, 0)]);
+        assert_eq!(slot.byte_counts(1), (0, 0));
+
+        slot.send_raw(1, "a", vec![1; 6]);
+        slot.send_raw(1, "b", vec![2; 5]);
+        assert_eq!(
+            queued_items(&slot, 1),
+            vec![relay_overflow("a"), relay_data(5, 2)]
+        );
+        assert_eq!(slot.byte_counts(1), (5, 5));
+
+        // The channel holds only the empty frame when its own frame is too
+        // large for the whole queue.
+        let slot = shedding_slot(10);
+        slot.send_raw(1, "a", Vec::new());
+        slot.send_raw(1, "a", vec![1; 11]);
+        assert_eq!(queued_items(&slot, 1), vec![relay_overflow("a")]);
+        assert_eq!(slot.byte_counts(1), (0, 0));
+    }
+
+    // The channel relay carries every channel of the webview, so it sheds one
+    // channel; the user-events relay carries one stream with no channel, so it
+    // closes its owner. Both take the same byte limit.
+    #[test]
+    fn relay_slots_give_each_relay_its_overflow_rule() {
+        let slots = RelaySlots::default();
+        assert_eq!(slots.channel.overflow, RelayOverflow::ShedChannel);
+        assert_eq!(slots.user_events.overflow, RelayOverflow::CloseOwner);
+        assert_eq!(slots.channel.max_bytes, RELAY_QUEUE_MAX_BYTES);
+        assert_eq!(slots.user_events.max_bytes, RELAY_QUEUE_MAX_BYTES);
+    }
+
+    // A shed repeats while the frame does not fit. Shedding the largest
+    // channel always frees enough when every byte it holds can leave; a frame
+    // that a read already returned cannot, so here the first shed frees
+    // nothing and the next largest channel goes too.
+    #[tokio::test]
+    async fn channel_relay_overflow_sheds_channels_until_the_frame_fits() {
+        let slot = shedding_slot(30);
+        slot.send_raw(1, "a", vec![1; 10]);
+        slot.send_raw(1, "b", vec![2; 9]);
+        slot.send_raw(1, "c", vec![3; 8]);
+        // The renderer reads a's frame, so a repeated read must find it again.
+        let delivered = slot.read(1, 0).await.expect("read a's frame");
+
+        slot.send_raw(1, "d", vec![4; 8]);
+
+        assert_eq!(
+            queued_items(&slot, 1),
+            vec![
+                relay_data(10, 1),
+                relay_data(8, 3),
+                relay_overflow("a"),
+                relay_overflow("b"),
+                relay_data(8, 4),
+            ]
+        );
+        assert_eq!(slot.byte_counts(1), (26, 26));
+        assert_eq!(slot.read(1, 0).await.expect("repeat the read"), delivered);
+    }
+
+    #[test]
+    fn channel_relay_admits_a_frame_exactly_at_the_limit() {
+        let slot = shedding_slot(10);
+        slot.send_raw(1, "a", vec![1; 6]);
+        slot.send_raw(1, "b", vec![2; 4]);
+        assert_eq!(
+            queued_items(&slot, 1),
+            vec![relay_data(6, 1), relay_data(4, 2)]
+        );
+
+        let slot = shedding_slot(10);
+        slot.send_raw(1, "a", vec![1; 6]);
+        slot.send_raw(1, "b", vec![2; 5]);
+        assert_eq!(
+            queued_items(&slot, 1),
+            vec![relay_overflow("a"), relay_data(5, 2)]
+        );
+        assert_eq!(slot.byte_counts(1), (5, 5));
+    }
+
+    // The renderer closes a shed channel once, on its one notice. A frame of
+    // that channel that the sidecar sent meanwhile belongs to a channel that
+    // is gone, so it is dropped without a second notice.
+    #[test]
+    fn channel_relay_drops_later_frames_of_a_shed_channel_silently() {
+        let slot = shedding_slot(10);
+        slot.send_raw(1, "a", vec![1; 8]);
+        slot.send_raw(1, "b", vec![2; 4]);
+        slot.send_raw(1, "a", vec![1; 1]);
+        slot.send_raw(1, "a", vec![1; 1]);
+
+        assert_eq!(
+            queued_items(&slot, 1),
+            vec![relay_overflow("a"), relay_data(4, 2)]
+        );
+        assert_eq!(slot.byte_counts(1), (4, 4));
+    }
+
+    // The renderer acknowledges by cursor and repeats a read whose invoke
+    // failed. A shed that removes items in the middle of the queue must keep
+    // both promises: cursors only increase, and a repeated read of one cursor
+    // returns the same item.
+    #[tokio::test]
+    async fn channel_relay_shed_keeps_cursors_and_repeated_reads() {
+        let slot = shedding_slot(10);
+        slot.send_raw(1, "a", vec![1; 2]);
+        slot.send_raw(1, "b", vec![2; 3]);
+        slot.send_raw(1, "a", vec![3; 2]);
+        let first = slot.read(1, 0).await.expect("read the first frame");
+        assert_eq!(first.cursor, 1);
+
+        // b holds 7 bytes counting its frame, so b is shed from the middle.
+        slot.send_raw(1, "b", vec![2; 4]);
+
+        assert_eq!(slot.read(1, 0).await.expect("repeat the read"), first);
+        let second = slot.read(1, first.cursor).await.expect("read on");
+        assert_eq!(second.cursor, 3);
+        assert_eq!(
+            second.item,
+            Some(proto::relay_read_response::Item::Data(vec![3; 2]))
+        );
+        let notice = slot.read(1, second.cursor).await.expect("read the notice");
+        assert_eq!(notice.cursor, 4);
+        assert_eq!(
+            notice.item,
+            Some(proto::relay_read_response::Item::ChannelOverflow(
+                "b".to_string()
+            ))
+        );
+    }
+
+    // A frame larger than the whole queue never fits, so its own channel is
+    // shed and nothing else is.
+    #[test]
+    fn channel_relay_sheds_the_channel_of_a_frame_larger_than_the_limit() {
+        let slot = shedding_slot(10);
+        slot.send_raw(1, "a", vec![1; 3]);
+        slot.send_raw(1, "b", vec![2; 11]);
+
+        assert_eq!(
+            queued_items(&slot, 1),
+            vec![relay_data(3, 1), relay_overflow("b")]
+        );
+        assert_eq!(slot.byte_counts(1), (3, 3));
+    }
+
+    // A frame with no channel id has no channel to shed, and neither has a
+    // queue whose frames with no channel hold the most: the owner closes with
+    // 1006, as the user-events relay does on every overflow.
+    #[test]
+    fn channel_relay_overflow_without_a_channel_id_closes_the_owner() {
+        let closed_behind = RelayReadItem::Close(proto::RelayClose {
+            code: 1006,
+            reason: "the renderer fell behind the native relay".to_string(),
+            was_clean: false,
+        });
+
+        let slot = shedding_slot(10);
+        slot.send_raw(1, "", vec![9; 2]);
+        assert_eq!(
+            queued_items(&slot, 1),
+            vec![relay_data(2, 9)],
+            "a frame with no channel id that fits is relayed"
+        );
+        slot.send_raw(1, "a", vec![1; 6]);
+        slot.send_raw(1, "", vec![9; 3]);
+        assert_eq!(queued_items(&slot, 1), vec![closed_behind.clone()]);
+        assert_eq!(slot.byte_counts(1), (0, 0));
+
+        let slot = shedding_slot(10);
+        slot.send_raw(1, "", vec![9; 6]);
+        slot.send_raw(1, "a", vec![1; 2]);
+        slot.send_raw(1, "a", vec![1; 3]);
+        assert_eq!(queued_items(&slot, 1), vec![closed_behind]);
+    }
+
+    #[test]
+    fn channel_relay_overflow_sheds_only_in_the_receiving_owner() {
+        let slot = shedding_slot(10);
+        assert!(slot.register(2));
+        slot.send_raw(1, "a", vec![1; 8]);
+        slot.send_raw(2, "a", vec![1; 8]);
+
+        slot.send_raw(1, "b", vec![2; 4]);
+        slot.send_raw(2, "a", vec![1; 1]);
+
+        assert_eq!(
+            queued_items(&slot, 1),
+            vec![relay_overflow("a"), relay_data(4, 2)]
+        );
+        assert_eq!(
+            queued_items(&slot, 2),
+            vec![relay_data(8, 1), relay_data(1, 1)],
+            "another owner keeps every frame of the same channel"
+        );
+    }
+
+    // The per-channel counts are a second ledger beside queued_bytes. Any
+    // path that moved one and not the other would drift the shed decision
+    // for the life of the owner.
+    #[tokio::test]
+    async fn channel_relay_byte_counts_stay_equal_under_repeated_overflows() {
+        const LIMIT: usize = 1_000;
+        let slot = shedding_slot(LIMIT);
+        let mut cursor = 0;
+        let mut overflows = 0;
+        for i in 0..5_000usize {
+            let channel_id = format!("ch-{}", (i * 7) % 100);
+            slot.send_raw(1, &channel_id, vec![0; 1 + (i * 37) % 120]);
+            let (queued, by_channel) = slot.byte_counts(1);
+            assert_eq!(queued, by_channel, "after frame {i}");
+            assert!(queued <= LIMIT, "after frame {i}");
+            // read waits for an item, so read only when one is past the cursor.
+            let unread = slot.queued(1).iter().any(|(queued, _)| *queued > cursor);
+            if i % 13 == 0 && unread {
+                // The renderer reads, and acknowledges what it read before.
+                let delivery = slot.read(1, cursor).await.expect("read");
+                if matches!(
+                    delivery.item,
+                    Some(proto::relay_read_response::Item::ChannelOverflow(_))
+                ) {
+                    overflows += 1;
+                }
+                cursor = delivery.cursor;
+                let (queued, by_channel) = slot.byte_counts(1);
+                assert_eq!(queued, by_channel, "after the read at frame {i}");
+            }
+        }
+        assert!(
+            overflows > 0,
+            "precondition: the limit is small enough to shed"
+        );
+        assert!(
+            !queued_items(&slot, 1)
+                .iter()
+                .any(|item| matches!(item, RelayReadItem::Close(_))),
+            "a shedding owner never closes while every frame has a channel"
+        );
+    }
+
+    #[tokio::test]
+    async fn relay_channel_overflow_item_maps_to_the_read_response() {
+        use prost::Message;
+
+        assert_eq!(
+            relay_overflow("ch-1").to_proto(),
+            proto::relay_read_response::Item::ChannelOverflow("ch-1".to_string())
+        );
+
+        let slot = shedding_slot(4);
+        slot.send_raw(1, "ch-1", vec![1; 3]);
+        slot.send_raw(1, "ch-2", vec![2; 2]);
+        let delivery = slot.read(1, 0).await.expect("read the notice");
+        assert_eq!(
+            delivery.item,
+            Some(proto::relay_read_response::Item::ChannelOverflow(
+                "ch-1".to_string()
+            ))
+        );
+        let encoded = delivery.encode_to_vec();
+        assert_eq!(
+            proto::RelayReadResponse::decode(encoded.as_slice()).expect("decode"),
+            delivery,
+            "the notice survives the IPC encoding"
+        );
+    }
+
     #[tokio::test]
     async fn relay_preserves_the_predecessor_when_a_new_open_fails() {
-        let slot = RelayChannelSlot::default();
+        let slot = RelayChannelSlot::new(RelayOverflow::ShedChannel);
         assert!(slot.register(1));
         assert!(slot.accept(1));
 
@@ -4018,8 +4610,8 @@ mod tests {
             Err("dial failed".to_string())
         );
         assert!(!slot.has_receiver(2));
-        slot.send_raw(2, vec![20]);
-        slot.send_raw(1, vec![10]);
+        slot.send_raw(2, "ch", vec![20]);
+        slot.send_raw(1, "ch", vec![10]);
         assert_eq!(
             slot.read(1, 0).await.expect("read predecessor").item,
             Some(proto::relay_read_response::Item::Data(vec![10]))
@@ -4028,7 +4620,7 @@ mod tests {
 
     #[tokio::test]
     async fn relay_repeats_an_owner_close_that_raced_its_open() {
-        let slot = RelayChannelSlot::default();
+        let slot = RelayChannelSlot::new(RelayOverflow::ShedChannel);
         let repeated = AtomicBool::new(false);
 
         assert!(slot
@@ -4052,7 +4644,7 @@ mod tests {
 
     #[tokio::test]
     async fn relay_keeps_the_newer_receiver_when_open_replies_arrive_out_of_order() {
-        let slot = RelayChannelSlot::default();
+        let slot = RelayChannelSlot::new(RelayOverflow::ShedChannel);
         let closed_older = AtomicBool::new(false);
 
         let result = slot
@@ -4075,8 +4667,8 @@ mod tests {
 
         assert!(result.is_err());
         assert!(closed_older.load(Ordering::Relaxed));
-        slot.send_raw(1, vec![10]);
-        slot.send_raw(2, vec![20]);
+        slot.send_raw(1, "ch", vec![10]);
+        slot.send_raw(2, "ch", vec![20]);
         assert!(!slot.has_receiver(1));
         assert_eq!(
             slot.read(2, 0).await.expect("read newer owner").item,
@@ -4086,13 +4678,13 @@ mod tests {
 
     #[tokio::test]
     async fn relay_slot_rejects_a_stale_open_and_close() {
-        let slot = RelayChannelSlot::default();
+        let slot = RelayChannelSlot::new(RelayOverflow::ShedChannel);
         assert!(slot.register(2));
         assert!(slot.accept(2));
         assert!(!slot.register(1));
         assert!(!slot.close_if_owner(1));
-        slot.send_raw(1, vec![10]);
-        slot.send_raw(2, vec![20]);
+        slot.send_raw(1, "ch", vec![10]);
+        slot.send_raw(2, "ch", vec![20]);
         let delivered = slot.read(2, 0).await.expect("read current owner");
         assert_eq!(
             delivered.item,
@@ -4100,7 +4692,7 @@ mod tests {
         );
 
         assert!(slot.close_if_owner(2));
-        slot.send_raw(2, vec![21]);
+        slot.send_raw(2, "ch", vec![21]);
         assert!(!slot.has_receiver(2));
     }
 

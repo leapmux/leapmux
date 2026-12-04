@@ -17,6 +17,8 @@ import { describe, expect, it } from 'bun:test'
 import {
   bufDescriptor,
   checkBackgroundTaskRoles,
+  checkBrowserFiles,
+  checkBrowserProfile,
   checkChatHistory,
   checkDesignTokens,
   checkDesktop,
@@ -48,6 +50,8 @@ import {
   DESKTOP_RS_MACOS_ONLY_EVENTS,
   DESKTOP_TS_BEHAVIOR_NAMES,
   emitGoBackgroundTaskRoles,
+  emitGoBrowserFiles,
+  emitGoBrowserProfile,
   emitGoChatHistory,
   emitGoDesignTokens,
   emitGoDesktop,
@@ -62,12 +66,15 @@ import {
   emitGoRetry,
   emitGoSessionInfo,
   emitGoTerminal,
+  emitGoTheme,
   emitGoTrustedProxies,
   emitGoValidate,
   emitGoWire,
   emitGoWorkerVocab,
   emitRsDesktop,
   emitTsBackgroundTaskRoles,
+  emitTsBrowserFiles,
+  emitTsBrowserProfile,
   emitTsChatHistory,
   emitTsDesignTokens,
   emitTsDesktop,
@@ -150,7 +157,9 @@ const HEADERS = readContract('headers')
 const RETRY = readContract('retry')
 const CHAT_HISTORY = readContract('chat-history')
 const PAGINATION = readContract('pagination')
+const BROWSER_PROFILE = readContract('browser-profile')
 const FILE_READ = readContract('file-read')
+const BROWSER_FILES = readContract('browser-files')
 const TERMINAL = readContract('terminal')
 const TRUSTED_PROXIES = readContract('trusted-proxies')
 const USER_SETTINGS = readContract('user-settings')
@@ -391,6 +400,70 @@ describe('checkHeaders / checkRetry', () => {
   })
 })
 
+describe('checkBrowserProfile', () => {
+  it('accepts the shipped contract', () => {
+    expect(() => checkBrowserProfile(BROWSER_PROFILE)).not.toThrow()
+  })
+
+  it('rejects a pattern that is not anchored', () => {
+    expectContractError(
+      () => checkBrowserProfile({ ...BROWSER_PROFILE, namePattern: '[a-z0-9][a-z0-9-]{0,31}$' }),
+      'namePattern must be anchored with ^ and $',
+    )
+    expectContractError(
+      () => checkBrowserProfile({ ...BROWSER_PROFILE, namePattern: '^[a-z0-9][a-z0-9-]{0,31}' }),
+      'namePattern must be anchored with ^ and $',
+    )
+  })
+
+  it('rejects a pattern that admits a name with a separator or a dot', () => {
+    expectContractError(
+      () => checkBrowserProfile({ ...BROWSER_PROFILE, namePattern: '^[a-z0-9./-]{1,32}$' }),
+      'namePattern must refuse',
+    )
+    expectContractError(
+      () => checkBrowserProfile({ ...BROWSER_PROFILE, namePattern: '^[a-z0-9-]*$' }),
+      'namePattern must refuse ""',
+    )
+  })
+
+  it('rejects a pattern that admits any one name that is no single path element', () => {
+    // Each pattern admits the shipped names and one name more, so each refused
+    // name needs its own check.
+    for (const name of [
+      '',
+      '.',
+      '..',
+      'a/b',
+      'a\\b',
+      '../a',
+      '/a',
+    ]) {
+      const extra = name.replaceAll(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+      expectContractError(
+        () => checkBrowserProfile({ ...BROWSER_PROFILE, namePattern: `^(?:[a-z0-9][a-z0-9-]{0,31}|${extra})$` }),
+        `namePattern must refuse ${JSON.stringify(name)}`,
+      )
+    }
+  })
+
+  it('rejects a pattern that does not compile', () => {
+    expectContractError(
+      () => checkBrowserProfile({ ...BROWSER_PROFILE, namePattern: '^[a-z$' }),
+      'namePattern is no regular expression',
+    )
+  })
+
+  it('rejects an empty or absent rule', () => {
+    for (const nameRule of [' ', '', undefined, 1]) {
+      expectContractError(
+        () => checkBrowserProfile({ ...BROWSER_PROFILE, nameRule }),
+        'nameRule must state the pattern to a person',
+      )
+    }
+  })
+})
+
 describe('checkPagination', () => {
   it('accepts the shipped contract', () => {
     expect(() => checkPagination(PAGINATION)).not.toThrow()
@@ -462,6 +535,41 @@ describe('checkTerminal', () => {
         'scrollbackLines must be a non-negative safe integer',
       )
     }
+  })
+})
+
+describe('checkBrowserFiles', () => {
+  it('accepts the shipped contract', () => {
+    expect(() => checkBrowserFiles(BROWSER_FILES, WIRE)).not.toThrow()
+  })
+
+  it('rejects a limit that is not a positive safe integer', () => {
+    for (const value of [0, -1, 1.5, 2 ** 53, undefined, '8']) {
+      expectContractError(
+        () => checkBrowserFiles({ ...BROWSER_FILES, providedFilesMax: value }, WIRE),
+        'providedFilesMax must be a positive safe integer',
+      )
+      expectContractError(
+        () => checkBrowserFiles({ ...BROWSER_FILES, providedBytesMax: value }, WIRE),
+        'providedBytesMax must be a positive safe integer',
+      )
+    }
+  })
+
+  it('rejects a byte limit that is no whole number of MiB', () => {
+    expectContractError(
+      () => checkBrowserFiles({ ...BROWSER_FILES, providedBytesMax: BROWSER_FILES.providedBytesMax - 1 }, WIRE),
+      'providedBytesMax must be a whole number of MiB',
+    )
+  })
+
+  it('rejects a byte limit that leaves no room for the envelope in the default payload budget', () => {
+    const room = WIRE.maxMessageSizeBytes - (1 << 20)
+    expect(() => checkBrowserFiles({ ...BROWSER_FILES, providedBytesMax: room }, WIRE)).not.toThrow()
+    expectContractError(
+      () => checkBrowserFiles({ ...BROWSER_FILES, providedBytesMax: room + (1 << 20) }, WIRE),
+      'providedBytesMax must leave 1048576 bytes of maxMessageSizeBytes in wire.json',
+    )
   })
 })
 
@@ -724,6 +832,26 @@ describe('emitters', () => {
     const ts = emitTsPagination(PAGINATION)
     expect(ts).toContain('DEFAULT_PAGE_LIMIT = 50 as const')
     expect(ts).toContain('MAX_PAGE_LIMIT = 500 as const')
+  })
+
+  it('emits the browser profile name rule for Go and TypeScript', () => {
+    const go = emitGoBrowserProfile(BROWSER_PROFILE)
+    expect(go).toContain('const BrowserProfileNamePattern = "^[a-z0-9][a-z0-9-]{0,31}$"\n')
+    expect(go).toContain(`const BrowserProfileNameRule = ${JSON.stringify(BROWSER_PROFILE.nameRule)}\n`)
+    const ts = emitTsBrowserProfile(BROWSER_PROFILE)
+    expect(ts).toContain('export const BROWSER_PROFILE_NAME_PATTERN = new RegExp("^[a-z0-9][a-z0-9-]{0,31}$")\n')
+    expect(ts).toContain(`export const BROWSER_PROFILE_NAME_RULE = ${JSON.stringify(BROWSER_PROFILE.nameRule)} as const\n`)
+  })
+
+  it('emits the browser file limits for Go and TypeScript', () => {
+    // Values other than the shipped ones, so each value comes from its own field.
+    const limits = { ...BROWSER_FILES, providedFilesMax: 3, providedBytesMax: 5 << 20 }
+    const go = emitGoBrowserFiles(limits)
+    expect(go).toContain('\tBrowserProvidedFilesMax = 3\n')
+    expect(go).toContain('\tBrowserProvidedBytesMax = 5242880\n')
+    const ts = emitTsBrowserFiles(limits)
+    expect(ts).toContain('export const BROWSER_PROVIDED_FILES_MAX = 3 as const\n')
+    expect(ts).toContain('export const BROWSER_PROVIDED_BYTES_MAX = 5242880 as const\n')
   })
 
   it('emits the terminal scrollback for Go and TypeScript', () => {
@@ -1974,6 +2102,8 @@ describe('generate', () => {
       'backend/generated/contracts/antigravity-protocol.go',
       'backend/generated/contracts/attachment-media.go',
       'backend/generated/contracts/background-task-roles.go',
+      'backend/generated/contracts/browser-files.go',
+      'backend/generated/contracts/browser-profile.go',
       'backend/generated/contracts/captcha.go',
       'backend/generated/contracts/chat-history.go',
       'backend/generated/contracts/claude-protocol.go',
@@ -2036,6 +2166,8 @@ describe('generate', () => {
       'frontend/src/generated/contracts/antigravity-protocol.ts',
       'frontend/src/generated/contracts/attachment-media.ts',
       'frontend/src/generated/contracts/background-task-roles.ts',
+      'frontend/src/generated/contracts/browser-files.ts',
+      'frontend/src/generated/contracts/browser-profile.ts',
       'frontend/src/generated/contracts/captcha.ts',
       'frontend/src/generated/contracts/chat-history.ts',
       'frontend/src/generated/contracts/claude-protocol.ts',
@@ -3009,6 +3141,20 @@ describe('checkScopes / checkTheme / checkValidate', () => {
     }, ['SCOPE_UNSPECIFIED', 'SCOPE_ACCOUNT_READ', 'SCOPE_NEW_UNCOVERED']), 'SCOPE_NEW_UNCOVERED')
   })
 
+  it('rejects a browser scope that no category lists', () => {
+    // The categories must partition the grantable scopes, so a consent screen
+    // can never omit the scope that lets an app act as the user in a browser.
+    const shipped = readContract('scopes')
+    const categories = shipped.categories.map(category => ({
+      ...category,
+      scopes: category.scopes.filter(scope => scope !== 'SCOPE_BROWSER_READ'),
+    }))
+    expectContractError(
+      () => checkScopes({ ...shipped, categories }, enumValues(DESCRIPTOR, 'leapmux/v1/scope.proto', 'Scope')),
+      'SCOPE_BROWSER_READ',
+    )
+  })
+
   it('rejects an oauthPage token missing from one palette variant', () => {
     const theme = {
       light: { '--background': 'a', '--accent': 'b' },
@@ -3057,6 +3203,37 @@ describe('checkScopes / checkTheme / checkValidate', () => {
     expect(ts).toContain('  brightCyan: "#19b8d0",')
     expect(ts).toContain('export const darkAnsi = {')
     expect(ts).toContain('  brightWhite: "#dee3e4",')
+  })
+
+  it('emits the light primary color as Go RGB in emitGoTheme', () => {
+    const go = emitGoTheme(readContract('theme-default'))
+    expect(go).toContain('var PrimaryLightRGB = [3]uint8{15, 118, 110}')
+    const hex = structuredClone(readContract('theme-default'))
+    hex.light['--primary'] = '#0f766e'
+    expectContractError(() => emitGoTheme(hex), 'light --primary must be an rgb(R G B) color')
+    const outOfRange = structuredClone(readContract('theme-default'))
+    outOfRange.light['--primary'] = 'rgb(15 300 110)'
+    expectContractError(() => emitGoTheme(outOfRange), 'light --primary must be an rgb(R G B) color')
+  })
+
+  it('takes each channel of the light primary color up to 255', () => {
+    const theme = structuredClone(readContract('theme-default'))
+    theme.light['--primary'] = 'rgb(255 0 255)'
+    expect(emitGoTheme(theme)).toContain('var PrimaryLightRGB = [3]uint8{255, 0, 255}')
+    for (const primary of [
+      'rgb(0 0 256)',
+      'rgb(15, 118, 110)',
+      'rgb(15 118)',
+      ' rgb(15 118 110)',
+      undefined,
+    ]) {
+      const refused = structuredClone(readContract('theme-default'))
+      if (primary === undefined)
+        delete refused.light['--primary']
+      else
+        refused.light['--primary'] = primary
+      expectContractError(() => emitGoTheme(refused), 'light --primary must be an rgb(R G B) color')
+    }
   })
 
   it('rejects an impliedBy cycle', () => {

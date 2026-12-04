@@ -51,6 +51,12 @@ export interface AffectedTabs {
    * "1 file will be closed" would name something the user never opened.
    */
   images: number
+  /**
+   * Browser-tab count. A BROWSER tab, like a FILE tab, holds no process of the
+   * branch, so it never contributes to the "will be stopped / keep running"
+   * verb; its close ends a browser session.
+   */
+  browsers: number
   /** True when these tabs will be stopped; false when they keep running. */
   willStop: boolean
 }
@@ -195,7 +201,7 @@ export const BranchStatusInfo: Component<BranchStatusInfoProps> = (props) => {
           )
         }}
       </Show>
-      <Show when={props.affectedTabs.agents > 0 || props.affectedTabs.terminals > 0 || props.affectedTabs.files > 0 || props.affectedTabs.images > 0}>
+      <Show when={props.affectedTabs.agents > 0 || props.affectedTabs.terminals > 0 || props.affectedTabs.files > 0 || props.affectedTabs.images > 0 || props.affectedTabs.browsers > 0}>
         <div>{formatAffectedTabs(props.affectedTabs)}</div>
       </Show>
     </div>
@@ -217,13 +223,22 @@ function formatAffectedTabs(t: AffectedTabs): string {
     viewerParts.push(pluralize(t.files, 'file'))
   if (t.images > 0)
     viewerParts.push(pluralize(t.images, 'image'))
-  const closed = viewerParts.join(' and ')
+  if (t.browsers > 0)
+    viewerParts.push(pluralize(t.browsers, 'browser'))
+  const closed = joinWithAnd(viewerParts)
   if (processParts.length > 0) {
     const verb = t.willStop ? 'will be stopped' : 'will keep running'
-    const head = `${processParts.join(' and ')} ${verb}`
+    const head = `${joinWithAnd(processParts)} ${verb}`
     if (closed)
       return `${head}, ${closed} will be closed.`
     return `${head}.`
   }
   return `${closed || pluralize(0, 'file')} will be closed.`
+}
+
+/** "a", "a and b", or "a, b and c". */
+function joinWithAnd(parts: readonly string[]): string {
+  if (parts.length <= 2)
+    return parts.join(' and ')
+  return `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
 }

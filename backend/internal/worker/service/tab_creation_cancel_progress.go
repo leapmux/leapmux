@@ -226,7 +226,7 @@ func (svc *Service) cancellationStopAction(ctx context.Context, row db.TabCreati
 		return func() {
 			svc.stopTerminalTabForClose(row.UserID, row.TabID, workingDir, known, action, dropWorktreeLink)
 		}, nil
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_BROWSER:
 		resource, err := svc.Queries.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: ownerID.String(), TabID: row.TabID})
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err

@@ -34,7 +34,7 @@ Tabs are grouped by branch name, Worker, and repository path together, so two cl
 
 ### The branch context menu
 
-{{< screenshot src="branch-context-menu" alt="LeapMux branch context menu in the left sidebar showing Switch to branch, Create new branch, Create new worktree, Delete worktree, quick-launch Agents and Terminals, and repository copy actions" caption="A branch group's context menu manages branch and worktree actions and launches new agents or terminals directly in that checkout." >}}
+{{< screenshot src="branch-context-menu" alt="LeapMux branch context menu in the left sidebar showing Switch to branch, Create new branch, Create new worktree, Delete worktree, and the quick-launch Agents, Terminals, and Browser sections" caption="A branch group's context menu manages branch and worktree actions and launches new agents, terminals, or browser tabs directly in that checkout." >}}
 
 Open a branch group's **`⋯`** menu (or right-click it, or click the branch chip in the agent composer status bar) to act on that checkout:
 
@@ -45,6 +45,7 @@ Open a branch group's **`⋯`** menu (or right-click it, or click the branch chi
 | **Create new worktree...** | Opens **Change branch** in create-worktree mode. |
 | **Delete worktree...** / **Delete branch...** | Opens the delete dialog (labeled **Delete worktree...** for linked worktrees and **Delete branch...** for main-checkout branches). |
 | **Agents** / **Terminals** | Quick-launches a provider or shell directly in that checkout, or opens **New agent...** / **New terminal...** pre-filled with that branch's Worker and directory. |
+| **Browser** | Opens a [browser tab](/docs/using/browser/) in that checkout, on that branch's Worker. |
 
 All branch actions run on the Worker hosting that repository and are disabled while that Worker is offline. **`(no branch)`** rows and rows inside an archived workspace have no branch menu. On a detached-HEAD row, use **Switch to branch...** or **Create new branch...** to attach to a named branch before deleting.
 

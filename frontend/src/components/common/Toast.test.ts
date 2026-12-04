@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChannelError, channelNotOpenError } from '~/lib/channelError'
-import { dismissNotificationToast, NOTIFICATION_TOAST_MS, showNotificationToast, showStickyWarnToast, showWarnToast, showWarnToastUnlessDisconnected, showWarnToastWithLoggedCause } from './Toast'
+import { ACTION_TOAST_MS, dismissNotificationToast, NOTIFICATION_TOAST_MS, showInfoToast, showNotificationToast, showStickyWarnToast, showWarnToast, showWarnToastUnlessDisconnected, showWarnToastWithLoggedCause } from './Toast'
 
 // The toast host is a runtime global the design system installs; jsdom has no
 // such thing, so stand in for it and record what each helper asked for.
@@ -36,6 +36,112 @@ describe('showWarnToast', () => {
     expect(shown).toHaveLength(1)
     expect(shown[0]!.duration).toBe(3000)
     expect(shown[0]!.el.textContent).toContain('a transient problem')
+  })
+})
+
+describe('showInfoToast', () => {
+  it('shows the message with no button, and dismisses itself', () => {
+    showInfoToast('Saved')
+
+    expect(shown).toHaveLength(1)
+    expect(shown[0]!.duration).toBe(3000)
+    expect(shown[0]!.el.querySelector('.toast-message')?.textContent).toBe('Saved')
+    expect(shown[0]!.el.querySelector('[data-toast-action]')).toBeNull()
+  })
+
+  // The button is wired onto the node that the host mounted: the host shows a
+  // copy, and a copy has no listener that was added before it was made.
+  it('shows a button that runs its action and dismisses the toast', async () => {
+    const run = vi.fn()
+    showInfoToast('The browser refused to copy the selection without a click.', { label: 'Copy', run })
+
+    const mounted = shown[0]!.el
+    expect(mounted.querySelector('.toast-message')?.firstChild?.textContent).toBe('The browser refused to copy the selection without a click.')
+    const button = mounted.querySelector<HTMLButtonElement>('.toast-actions > [data-toast-action]')
+    expect(button?.textContent).toBe('Copy')
+    expect(button?.type).toBe('button')
+    expect(run).not.toHaveBeenCalled()
+
+    button!.click()
+    expect(run).toHaveBeenCalledOnce()
+    expect(mounted.getAttribute('data-exiting')).toBe('')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(mounted.isConnected).toBe(false)
+  })
+
+  // The toast stays on screen while it fades out, and its button with it.
+  it('runs its action once, however often the button is clicked', () => {
+    const run = vi.fn()
+    showInfoToast('Copy failed', { label: 'Copy', run })
+
+    const button = shown[0]!.el.querySelector<HTMLButtonElement>('[data-toast-action]')!
+    button.click()
+    button.click()
+    expect(run).toHaveBeenCalledOnce()
+  })
+
+  // The reader must read the message and then reach the button.
+  it('stays longer with a button than without one', () => {
+    showInfoToast('Copy failed', {
+      label: 'Copy',
+      run: vi.fn(),
+    })
+
+    expect(shown[0]!.duration).toBe(ACTION_TOAST_MS)
+    expect(ACTION_TOAST_MS).toBeGreaterThan(3000)
+  })
+
+  // Text of the label never becomes markup.
+  it('renders the label as text', () => {
+    showInfoToast('Done', {
+      label: '<b>Open</b>',
+      run: vi.fn(),
+    })
+
+    const button = shown[0]!.el.querySelector('[data-toast-action]')
+    expect(button?.querySelector('b')).toBeNull()
+    expect(button?.textContent).toBe('<b>Open</b>')
+  })
+
+  // The toast is dismissed before the action runs, so an action that throws
+  // still takes its toast away.
+  it('dismisses the toast when its action throws', () => {
+    const failure = new Error('the clipboard is gone')
+    const reported: unknown[] = []
+    // A listener of our own takes the error that the click reports, as a page
+    // would; it keeps the test runner from counting it as uncaught.
+    const onError = (event: ErrorEvent) => {
+      reported.push(event.error)
+      event.preventDefault()
+    }
+    window.addEventListener('error', onError)
+    try {
+      showInfoToast('Copy failed', {
+        label: 'Copy',
+        run: () => {
+          throw failure
+        },
+      })
+      const mounted = shown[0]!.el
+      mounted.querySelector<HTMLButtonElement>('[data-toast-action]')!.click()
+      expect(reported).toEqual([failure])
+      expect(mounted.getAttribute('data-exiting')).toBe('')
+    }
+    finally {
+      window.removeEventListener('error', onError)
+    }
+  })
+
+  // The close button stays the way out that runs nothing.
+  it('runs nothing when the user closes the toast', async () => {
+    const run = vi.fn()
+    showInfoToast('Done', { label: 'Open', run })
+
+    const mounted = shown[0]!.el
+    mounted.querySelector<HTMLButtonElement>('[data-close]')!.click()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(mounted.isConnected).toBe(false)
+    expect(run).not.toHaveBeenCalled()
   })
 })
 
@@ -188,20 +294,21 @@ describe('showNotificationToast', () => {
   it('opens its destination and dismisses only the requested notification', () => {
     vi.useFakeTimers()
     try {
-      const open = vi.fn()
+      const run = vi.fn()
       const notice = { title: 'Ready', body: '', sourceTabTitle: undefined }
       showNotificationToast({
         ...notice,
         id: 'first',
-        destination: { label: 'Open Build', open },
+        destination: { label: 'Open Build', run },
       })
       showNotificationToast({ ...notice, id: 'second' })
       showNotificationToast({ ...notice, id: 'third' })
       const first = shown[0]!.el
-      const openButton = first.querySelector<HTMLButtonElement>('[data-notification-open]')
+      const openButton = first.querySelector<HTMLButtonElement>('[data-toast-action]')
       expect(openButton?.textContent).toBe('Open Build')
+      expect(shown[1]!.el.querySelector('[data-toast-action]')).toBeNull()
       openButton?.click()
-      expect(open).toHaveBeenCalledOnce()
+      expect(run).toHaveBeenCalledOnce()
       dismissNotificationToast('second')
       vi.runAllTimers()
       expect(first.isConnected).toBe(false)

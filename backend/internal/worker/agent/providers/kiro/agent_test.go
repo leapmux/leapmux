@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -156,18 +158,91 @@ func TestKiroSteerInputRefusesAnIdleSession(t *testing.T) {
 	err := agenttest.SteerInput(a, agent.SteerRequest{Content: "late"})
 
 	assert.ErrorIs(t, err, agent.ErrNoActiveTurn)
+
+	// An image makes no difference: the queue keeps the input for the next
+	// turn, as it keeps a text-only one.
+	a.SetWorkingDirForTest(t.TempDir())
+	request := kiroTestSteer("late")
+	request.Attachments = []*leapmuxv1.Attachment{{Filename: "shot.png", MimeType: "image/png", Data: []byte{0x89, 'P', 'N', 'G'}}}
+	assert.ErrorIs(t, agenttest.SteerInput(a, request), agent.ErrNoActiveTurn)
+
 	syncPeer(t, a)
 	assert.Empty(t, requestsFor(requests(), kiroSteerMethod), "no steer reaches Kiro with no turn to read it")
 }
 
-func TestKiroSteerInputRefusesAnAttachmentAsUnsupported(t *testing.T) {
+// The steer route takes text alone. A text file or a PDF sends the input in the
+// next turn, and the steer writes none of its images then.
+func TestKiroSteerInputRefusesAnAttachmentOtherThanAnImageAsUnsupported(t *testing.T) {
+	t.Parallel()
+	for _, attachment := range []*leapmuxv1.Attachment{
+		{Filename: "notes.txt", MimeType: "text/plain", Data: []byte("the notes")},
+		{Filename: "spec.pdf", MimeType: "application/pdf", Data: []byte("%PDF-1.7")},
+	} {
+		t.Run(attachment.GetFilename(), func(t *testing.T) {
+			t.Parallel()
+			a, _, requests := newKiroAgent(t, agent.Options{}, nil)
+			a.SetWorkingDirForTest(t.TempDir())
+			a.SetPromptActiveForTest(true)
+
+			err := agenttest.SteerInput(a, agent.SteerRequest{Content: "look", Attachments: []*leapmuxv1.Attachment{
+				{Filename: "shot.png", MimeType: "image/png", Data: []byte{0x89, 'P', 'N', 'G'}},
+				attachment,
+			}})
+
+			assert.ErrorIs(t, err, agent.ErrSteeringUnsupported, "the worker then keeps the message, attachments and all, for the next turn")
+			assert.Contains(t, err.Error(), attachment.GetFilename())
+			syncPeer(t, a)
+			assert.Empty(t, requestsFor(requests(), kiroSteerMethod))
+			assert.NoDirExists(t, filepath.Join(a.WorkingDir(), ".leapmux"), "a refused steer writes no image file")
+		})
+	}
+}
+
+// An image goes to a file under .leapmux/tmp, and the steer's message states
+// its path after the text.
+func TestKiroSteerInputSavesAnImageToAFile(t *testing.T) {
+	t.Parallel()
+	a, _, requests := newKiroAgent(t, agent.Options{}, func(req agenttest.RecordedRequest) agenttest.RPCReply {
+		if req.Method == kiroSteerMethod {
+			return agenttest.RPCReply{Result: json.RawMessage(`{"queued":true,"messageId":"steer-1"}`)}
+		}
+		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+	})
+	workingDir := t.TempDir()
+	a.SetWorkingDirForTest(workingDir)
+	a.SetPromptActiveForTest(true)
+
+	request := kiroTestSteer("look")
+	request.Attachments = []*leapmuxv1.Attachment{{Filename: "shot.png", MimeType: "image/png", Data: []byte{0x89, 'P', 'N', 'G'}}}
+	require.NoError(t, agenttest.SteerInput(a, request))
+
+	sent := requestsFor(requests(), kiroSteerMethod)
+	require.Len(t, sent, 1)
+	message, ok := sent[0].Params["message"].(string)
+	require.True(t, ok)
+	path, ok := strings.CutPrefix(message, "look\n\nAttached image, saved as a file. Read the file to see the image:\n- ")
+	require.True(t, ok, "the message states the text, then the path: %q", message)
+	assert.True(t, strings.HasPrefix(path, filepath.Join(workingDir, ".leapmux", "tmp", "steer-images")+string(filepath.Separator)), path)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, []byte{0x89, 'P', 'N', 'G'}, data)
+}
+
+// The session's working directory holds the image files, and it is empty
+// until the session starts. A steer with an image then sends the input,
+// image and all, in the next turn, and no steer reaches Kiro.
+func TestKiroSteerInputRefusesAnImageWithoutAWorkingDirectory(t *testing.T) {
 	t.Parallel()
 	a, _, requests := newKiroAgent(t, agent.Options{}, nil)
 	a.SetPromptActiveForTest(true)
+	require.Empty(t, a.WorkingDir(), "precondition: no session gave the agent a working directory")
 
-	err := agenttest.SteerInput(a, agent.SteerRequest{Content: "look", Attachments: []*leapmuxv1.Attachment{{Filename: "shot.png", MimeType: "image/png", Data: []byte{0x89, 'P', 'N', 'G'}}}})
+	request := kiroTestSteer("look")
+	request.Attachments = []*leapmuxv1.Attachment{{Filename: "shot.png", MimeType: "image/png", Data: []byte{0x89, 'P', 'N', 'G'}}}
+	err := agenttest.SteerInput(a, request)
 
-	assert.ErrorIs(t, err, agent.ErrSteeringUnsupported, "the worker then keeps the message, attachment and all, for the next turn")
+	require.ErrorIs(t, err, agent.ErrSteeringUnsupported)
+	assert.Contains(t, err.Error(), `"shot.png"`)
 	syncPeer(t, a)
 	assert.Empty(t, requestsFor(requests(), kiroSteerMethod))
 }

@@ -1,6 +1,6 @@
-// The client half of `leapmux.v1.TabPayload`: what a FILE or IMAGE tab needs to
-// resolve WHAT IT SHOWS, kept on the worker behind the E2EE channel because the
-// hub must never see it.
+// The client half of `leapmux.v1.TabPayload`: what a FILE, IMAGE or BROWSER tab
+// needs to resolve WHAT IT SHOWS, kept on the worker behind the E2EE channel
+// because the hub must never see it.
 //
 // The proto's oneof is awkward to read at a call site (`payload.kind.case`,
 // `payload.kind.value`), and every consumer wants the same flat, discriminated
@@ -9,6 +9,8 @@
 
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { TabPayload, TabPayloadSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { assertNever } from '~/lib/assertNever'
 
 /** A decoded payload, discriminated by tab kind. */
 export type TabPayloadView
@@ -24,6 +26,16 @@ export type TabPayloadView
       imageIndex: number
       /** Display name for the tab strip. */
       title: string
+    }
+    | {
+      kind: 'browser'
+      workingDir: string
+      /** The URL the tab opened, and later the last committed URL of its active page. */
+      url: string
+      /** The agent or terminal tab that opened the tab; empty when a user opened it. */
+      ownerTabId: string
+      /** The agent that may drive the tab besides its owner; empty when none is bound. */
+      boundAgentId: string
     }
 
 /**
@@ -48,7 +60,35 @@ export function tabPayloadView(payload: TabPayload | undefined): TabPayloadView 
       title: kind.value.title,
     }
   }
+  if (kind.case === 'browser') {
+    return {
+      kind: 'browser',
+      workingDir,
+      url: kind.value.url,
+      ownerTabId: kind.value.ownerTabId,
+      boundAgentId: kind.value.boundAgentId,
+    }
+  }
   return null
+}
+
+/**
+ * The tab type that a payload creates.
+ *
+ * One switch over the view's kinds, so a kind added to `TabPayloadView` is a
+ * compile error here rather than a tab that opens as the wrong kind.
+ */
+export function tabTypeOfPayload(view: TabPayloadView): TabType {
+  switch (view.kind) {
+    case 'file':
+      return TabType.FILE
+    case 'image':
+      return TabType.IMAGE
+    case 'browser':
+      return TabType.BROWSER
+    default:
+      return assertNever(view)
+  }
 }
 
 /** Build the FILE case for `registerTabPayload`. */
@@ -79,6 +119,44 @@ export function imageTabPayload(image: {
         seq: image.seq,
         imageIndex: image.imageIndex,
         title: image.title,
+      },
+    },
+  }
+}
+
+/**
+ * Build the BROWSER case for `registerTabPayload`.
+ *
+ * It takes no owner: the Worker sets `owner_tab_id` from the caller's tab and
+ * refuses a request that states one, so no client can claim another tab's
+ * browser.
+ */
+export function browserTabPayload(browser: {
+  /** An http or https URL, or about:blank. */
+  url: string
+  /** The agent that may drive the tab besides its owner; empty binds none. */
+  boundAgentId: string
+  workingDir: string
+  /**
+   * The Worker whose network carries the tab's connections; empty for the
+   * network of the Worker that runs the browser. The Worker refuses its own id.
+   */
+  networkWorkerId: string
+  /**
+   * The named profile that the tab runs in; empty for a fresh, isolated
+   * context. The Worker refuses a profile to an agent.
+   */
+  profile: string
+}): MessageInitShape<typeof TabPayloadSchema> {
+  return {
+    workingDir: browser.workingDir,
+    kind: {
+      case: 'browser',
+      value: {
+        url: browser.url,
+        boundAgentId: browser.boundAgentId,
+        networkWorkerId: browser.networkWorkerId,
+        profile: browser.profile,
       },
     },
   }

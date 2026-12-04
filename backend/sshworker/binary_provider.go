@@ -4,7 +4,6 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
 	"debug/elf"
 	"debug/macho"
 	"encoding/hex"
@@ -12,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -23,6 +21,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/filelock"
 	"github.com/leapmux/leapmux/util/atomicfile"
+	"github.com/leapmux/leapmux/util/verifieddownload"
 )
 
 const (
@@ -126,7 +125,7 @@ func (p *BinaryProvider) httpClient() *http.Client {
 	}
 	prevRedirect := base.CheckRedirect
 	base.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if err := requireHTTPSURL(req.URL.String()); err != nil {
+		if err := verifieddownload.RequireHTTPS(req.URL.String()); err != nil {
 			return fmt.Errorf("redirect refused: %w", err)
 		}
 		if prevRedirect != nil {
@@ -140,15 +139,22 @@ func (p *BinaryProvider) httpClient() *http.Client {
 	return base
 }
 
-func requireHTTPSURL(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return fmt.Errorf("invalid release URL %q: %w", raw, err)
+// releaseArchiveError maps a refused download of a release archive to the
+// error that this provider returned before verifieddownload existed: an
+// SshError of code BINARY_UNAVAILABLE for a size or digest verdict, and a
+// plain error for an HTTP status or a transport failure.
+func releaseArchiveError(archiveURL string, err error) error {
+	var refused *verifieddownload.Error
+	if !errors.As(err, &refused) {
+		return fmt.Errorf("download release archive %s: %w", archiveURL, err)
 	}
-	if !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
-		return fmt.Errorf("release URL %q must use https://", raw)
+	if refused.Kind == verifieddownload.ErrorHTTPStatus {
+		return fmt.Errorf("download release archive %s: %s", archiveURL, refused.Message)
 	}
-	return nil
+	return &SshError{
+		Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE,
+		Message: "release archive " + refused.Message,
+	}
 }
 
 // FetchReleaseEntry downloads and parses <releases_url>/<channel>.txt over
@@ -159,7 +165,7 @@ func (p *BinaryProvider) FetchReleaseEntry(ctx context.Context, goos, goarch str
 		return ReleaseEntry{}, err
 	}
 	baseURL := strings.TrimRight(p.effectiveReleasesURL(), "/")
-	if err := requireHTTPSURL(baseURL); err != nil {
+	if err := verifieddownload.RequireHTTPS(baseURL); err != nil {
 		return ReleaseEntry{}, err
 	}
 	channel, err := p.effectiveChannel()
@@ -167,7 +173,7 @@ func (p *BinaryProvider) FetchReleaseEntry(ctx context.Context, goos, goarch str
 		return ReleaseEntry{}, err
 	}
 	indexURL := baseURL + "/" + channel + ".txt"
-	if err := requireHTTPSURL(indexURL); err != nil {
+	if err := verifieddownload.RequireHTTPS(indexURL); err != nil {
 		return ReleaseEntry{}, err
 	}
 
@@ -215,7 +221,7 @@ func parseReleaseIndex(text, role string) (ReleaseEntry, error) {
 			return ReleaseEntry{}, fmt.Errorf("release index entry for %s has invalid size %q", role, fields[2])
 		}
 		archiveURL := fields[3]
-		if err := requireHTTPSURL(archiveURL); err != nil {
+		if err := verifieddownload.RequireHTTPS(archiveURL); err != nil {
 			return ReleaseEntry{}, fmt.Errorf("release index entry for %s: %w", role, err)
 		}
 		return ReleaseEntry{
@@ -328,80 +334,24 @@ func (p *BinaryProvider) resolveLocalOrDownloadEntry(
 		onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_DOWNLOADING_BINARY, fmt.Sprintf("Downloading %s locally", entry.Role), 0)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, entry.URL, nil)
-	if err != nil {
-		return "", fmt.Errorf("build archive request: %w", err)
-	}
-	resp, err := p.httpClient().Do(req)
-	if err != nil {
-		return "", fmt.Errorf("download release archive %s: %w", entry.URL, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("download release archive %s: HTTP %d", entry.URL, resp.StatusCode)
-	}
-	if resp.ContentLength > entry.Size {
-		return "", &SshError{
-			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE,
-			Message: fmt.Sprintf("release archive exceeds declared size (%d > %d bytes)", resp.ContentLength, entry.Size),
-		}
-	}
-
 	tmpDir, err := os.MkdirTemp("", "leapmux-ssh-dl-*")
 	if err != nil {
 		return "", fmt.Errorf("create download temp dir: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	archiveFilePath := filepath.Join(tmpDir, "archive.tar.gz")
-	archiveFile, err := os.OpenFile(archiveFilePath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
-	if err != nil {
-		return "", fmt.Errorf("create temp archive file: %w", err)
-	}
-
-	hasher := sha256.New()
-	progressReader := &countingReader{
-		r:     io.LimitReader(resp.Body, entry.Size+1),
-		total: entry.Size,
-		onPercent: func(pct int32) {
+	archiveFile, err := verifieddownload.Fetch(ctx, verifieddownload.Spec{URL: entry.URL, Size: entry.Size, SHA256: entry.SHA256}, tmpDir, verifieddownload.Options{
+		Client: p.httpClient(),
+		OnProgress: func(pct int32) {
 			if onProgress != nil {
 				onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_DOWNLOADING_BINARY, fmt.Sprintf("Downloading %s locally", entry.Role), pct)
 			}
 		},
-	}
-	downloaded, copyErr := io.Copy(io.MultiWriter(archiveFile, hasher), progressReader)
-	if copyErr != nil {
-		_ = archiveFile.Close()
-		return "", fmt.Errorf("read release archive: %w", copyErr)
-	}
-	if downloaded > entry.Size {
-		_ = archiveFile.Close()
-		return "", &SshError{
-			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE,
-			Message: fmt.Sprintf("release archive exceeds declared size (%d bytes)", entry.Size),
-		}
-	}
-	if downloaded != entry.Size {
-		_ = archiveFile.Close()
-		return "", &SshError{
-			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE,
-			Message: fmt.Sprintf("release archive truncated: expected %d bytes, got %d", entry.Size, downloaded),
-		}
+	})
+	if err != nil {
+		return "", releaseArchiveError(entry.URL, err)
 	}
 
-	actualSum := hex.EncodeToString(hasher.Sum(nil))
-	if actualSum != entry.SHA256 {
-		_ = archiveFile.Close()
-		return "", &SshError{
-			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE,
-			Message: fmt.Sprintf("release archive SHA-256 mismatch: expected %s, got %s", entry.SHA256, actualSum),
-		}
-	}
-
-	if _, err := archiveFile.Seek(0, io.SeekStart); err != nil {
-		_ = archiveFile.Close()
-		return "", err
-	}
 	if err := atomicfile.MkdirAllPrivate(targetDir); err != nil {
 		_ = archiveFile.Close()
 		return "", fmt.Errorf("create binary cache dir: %w", err)

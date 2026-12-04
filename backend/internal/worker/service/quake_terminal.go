@@ -217,12 +217,13 @@ func (svc *Service) closeUnusedQuakeTerminals(ctx context.Context, changed archi
 	for _, id := range changed.terminals {
 		touched[tabRefKey(leapmuxv1.TabType_TAB_TYPE_TERMINAL, id)] = struct{}{}
 	}
-	// A payload row's kind comes back from the view as FILE or IMAGE, and the
-	// archive set does not record which. Both spellings go in: the two share one
-	// id space, so at most one of them can match a real row.
+	// A payload row's kind comes back from the view as FILE, IMAGE or BROWSER,
+	// and the archive set does not record which. Every spelling goes in: the
+	// kinds share one id space, so at most one of them can match a real row.
 	for _, ref := range changed.payloads {
 		touched[tabRefKey(leapmuxv1.TabType_TAB_TYPE_FILE, ref.tabID)] = struct{}{}
 		touched[tabRefKey(leapmuxv1.TabType_TAB_TYPE_IMAGE, ref.tabID)] = struct{}{}
+		touched[tabRefKey(leapmuxv1.TabType_TAB_TYPE_BROWSER, ref.tabID)] = struct{}{}
 	}
 	if len(touched) == 0 {
 		return

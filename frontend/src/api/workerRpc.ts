@@ -19,6 +19,7 @@ import { TauriRelayWebSocket } from '~/api/tauriRelaySocket'
 import { apiLoadingTimeoutMs, transport } from '~/api/transport'
 import { WS_CHANNEL_ROUTE, WS_SUBPROTOCOL_CHANNEL_RELAY } from '~/generated/contracts/wire'
 import { WorkerAgentInputService, WorkerAgentService } from '~/generated/proto/leapmux/v1/agent_pb'
+import { WorkerBrowserService } from '~/generated/proto/leapmux/v1/browser_pb'
 import { ChannelService } from '~/generated/proto/leapmux/v1/channel_pb'
 import { WorkerFileService } from '~/generated/proto/leapmux/v1/file_pb'
 import { WorkerGitService } from '~/generated/proto/leapmux/v1/git_pb'
@@ -399,6 +400,15 @@ export const workerAgent = createWorkerServiceClient(WorkerAgentService)
 
 /** The input queue of an agent. */
 export const workerAgentInput = createWorkerServiceClient(WorkerAgentInputService)
+
+/**
+ * The browser tabs of the worker: their pages, the user's input and control,
+ * the element picker, the approvals, the recordings, the downloads, and the
+ * files that the user gives to a page. The live view is WatchBrowser, a
+ * stream, which the Browser tab opens through the channel manager; this
+ * client carries the unary methods.
+ */
+export const workerBrowser = createWorkerServiceClient(WorkerBrowserService)
 
 /**
  * The worker's file system.

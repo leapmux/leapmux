@@ -1,0 +1,77 @@
+/**
+ * A Browser tab on a phone: real touch input on the pane's canvas.
+ *
+ * The context is a phone (`isMobile` with touch), so it is isolated from the
+ * shared tab. A tap reaches the page as a click, and a one-finger swipe
+ * scrolls the page, as on the phone's own browser. The toolbar must fit the
+ * narrow screen, and the picker works with a finger.
+ */
+
+import { expect } from '@playwright/test'
+import { test } from './fixtures'
+import { browserCLI, browserElementText, browserPane, openBrowserTabViaUI, pageElementBoxOnScreen, pageFrameOnScreen, screenBoxCenter, waitForBrowserFrame } from './helpers/browserTabs'
+import { mintCLITokenForAdmin } from './helpers/cli'
+import { PHONE_METRICS, touchSwipe, touchTap } from './helpers/touch'
+
+/** A phone screen 390 CSS px wide, the width that the toolbar must fit. */
+const PHONE_WIDTH = 390
+
+test.describe('a Browser tab on a touch screen', () => {
+  test.use({
+    ...PHONE_METRICS,
+    viewport: { width: PHONE_WIDTH, height: 844 },
+  })
+
+  test('clicks on a tap, scrolls on a swipe, fits its toolbar, and picks with a finger', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
+    void authenticatedWorkspace
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const tabId = await openBrowserTabViaUI(page, testPages.url('form.html'))
+    await waitForBrowserFrame(page, tabId, 0)
+    const pane = browserPane(page, tabId)
+
+    const toolbar = pane.getByTestId('browser-toolbar')
+    const fits = await toolbar.evaluate(element => ({
+      scrolls: element.scrollWidth > element.clientWidth,
+      right: element.getBoundingClientRect().right,
+    }))
+    expect(fits.scrolls, 'the toolbar holds its controls without a scroll').toBe(false)
+    expect(fits.right, 'the toolbar ends inside the screen').toBeLessThanOrEqual(PHONE_WIDTH)
+
+    await touchTap(page, screenBoxCenter(await pageElementBoxOnScreen(page, cli, tabId, 'css=button[type="submit"]')))
+    await expect.poll(() => browserElementText(cli, tabId, 'region', 'Status'), { message: 'a tap on Save clicks it' }).toBe('Saved')
+
+    // The page keeps its own viewport size on a phone, so the pane letterboxes the frame. A swipe that starts in the
+    // letterbox reaches no page, so the swipe runs inside the drawn frame.
+    const frame = await pageFrameOnScreen(page, cli, tabId)
+    const x = frame.x + frame.width / 2
+    await touchSwipe(page, {
+      from: { x, y: frame.y + frame.height * 0.8 },
+      to: { x, y: frame.y + frame.height * 0.2 },
+      steps: 10,
+    })
+    await expect.poll(async () => (await browserCLI(cli, [
+      'eval',
+      'window.scrollY',
+      '--tab',
+      tabId,
+    ]) as { eval: number }).eval, {
+      message: 'a swipe up scrolls the page down',
+    }).toBeGreaterThan(0)
+
+    // The touch picker: a first tap marks the element under it and offers Use this element, and a tap on that
+    // makes the pick. A finger has no hover, so one tap cannot both aim and choose.
+    await browserCLI(cli, [
+      'eval',
+      'window.scrollTo(0, 0)',
+      '--tab',
+      tabId,
+    ])
+    await pane.getByTestId('browser-pick').tap()
+    await expect(pane.getByTestId('browser-pick'), 'the picker is on').toHaveAttribute('aria-pressed', 'true')
+    await touchTap(page, screenBoxCenter(await pageElementBoxOnScreen(page, cli, tabId, 'css=button[type="submit"]')))
+    const useElement = pane.getByTestId('browser-use-element')
+    await expect(useElement).toBeVisible()
+    await useElement.tap()
+    await expect(pane.getByTestId('browser-pick-popover').getByTestId('browser-pick-element')).toContainText('button "Save"')
+  })
+})

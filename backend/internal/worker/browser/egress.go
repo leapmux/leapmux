@@ -1,0 +1,579 @@
+package browser
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	socks5 "github.com/things-go/go-socks5"
+
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+)
+
+// AddressClass is where an address of a host lies, as the browser's trust
+// zones see it. The zero value, ClassUnknown, is never dialed: a class that a
+// peer leaves out must not read as LOCAL.
+type AddressClass int
+
+const (
+	// ClassUnknown is a class that nobody stated.
+	ClassUnknown AddressClass = iota
+	// ClassLocal is a loopback address, or an address of the dialing Worker's
+	// own interfaces: the app that an agent builds.
+	ClassLocal
+	// ClassPrivate is a private address of another host, such as a LAN device.
+	ClassPrivate
+	// ClassPublic is every other address, and every host reached through an
+	// HTTP proxy.
+	ClassPublic
+)
+
+func (c AddressClass) String() string {
+	switch c {
+	case ClassLocal:
+		return "local"
+	case ClassPrivate:
+		return "private"
+	case ClassPublic:
+		return "public"
+	default:
+		return "unknown"
+	}
+}
+
+// TunnelAddressClass is the class's form on the tunnel wire, which a network
+// Worker states in the `opened` event of a browser egress dial. ClassUnknown
+// is TUNNEL_ADDRESS_CLASS_UNSPECIFIED.
+func (c AddressClass) TunnelAddressClass() leapmuxv1.TunnelAddressClass {
+	switch c {
+	case ClassLocal:
+		return leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_LOCAL
+	case ClassPrivate:
+		return leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_PRIVATE
+	case ClassPublic:
+		return leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_PUBLIC
+	default:
+		return leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_UNSPECIFIED
+	}
+}
+
+// AddressClassOfTunnel reads a class that a network Worker stated. UNSPECIFIED,
+// and a value that this Worker does not know, read as ClassUnknown, which no
+// dial accepts: a peer that states no class never makes a remote origin an
+// app origin.
+func AddressClassOfTunnel(c leapmuxv1.TunnelAddressClass) AddressClass {
+	switch c {
+	case leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_LOCAL:
+		return ClassLocal
+	case leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_PRIVATE:
+		return ClassPrivate
+	case leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_PUBLIC:
+		return ClassPublic
+	case leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_UNSPECIFIED:
+		return ClassUnknown
+	default:
+		return ClassUnknown
+	}
+}
+
+// EgressRefusedError is a destination that the browser may not reach.
+type EgressRefusedError struct {
+	Host   string
+	Reason string
+}
+
+func (e *EgressRefusedError) Error() string {
+	return fmt.Sprintf("the browser may not reach %s (%s)", e.Host, e.Reason)
+}
+
+// EgressPolicy decides which destinations the browser may reach.
+type EgressPolicy interface {
+	// Check refuses a host name, or one of its addresses, with an
+	// *EgressRefusedError. An invalid addr checks the name only.
+	Check(host string, addr netip.Addr) error
+}
+
+// DefaultEgressPolicy refuses the addresses that no page of a dev workflow
+// needs and that an attack aims at: link-local addresses (the cloud metadata
+// service among them), unspecified addresses, and multicast; and the names of
+// the cloud metadata services.
+var DefaultEgressPolicy EgressPolicy = defaultEgressPolicy{}
+
+type defaultEgressPolicy struct{}
+
+var refusedHostNames = map[string]bool{
+	"metadata.google.internal": true,
+	"metadata":                 true,
+	"instance-data":            true,
+}
+
+var (
+	ec2MetadataV6 = netip.MustParseAddr("fd00:ec2::254")
+	thisNetwork   = netip.MustParsePrefix("0.0.0.0/8")
+	nat64Prefix   = netip.MustParsePrefix("64:ff9b::/96")
+	sharedSpace   = netip.MustParsePrefix("100.64.0.0/10")
+)
+
+func (defaultEgressPolicy) Check(host string, addr netip.Addr) error {
+	name := strings.TrimSuffix(strings.ToLower(host), ".")
+	if refusedHostNames[name] {
+		return &EgressRefusedError{Host: host, Reason: "a cloud metadata service"}
+	}
+	if !addr.IsValid() {
+		return nil
+	}
+	addr = canonicalAddr(addr)
+	switch {
+	case addr == ec2MetadataV6:
+		return &EgressRefusedError{Host: host, Reason: "a cloud metadata service"}
+	case addr.IsLinkLocalUnicast():
+		return &EgressRefusedError{Host: host, Reason: "a link-local address"}
+	case addr.IsUnspecified() || (addr.Is4() && thisNetwork.Contains(addr)):
+		return &EgressRefusedError{Host: host, Reason: "an unspecified address"}
+	case addr.IsMulticast() || addr.IsLinkLocalMulticast() || addr.IsInterfaceLocalMulticast():
+		return &EgressRefusedError{Host: host, Reason: "a multicast address"}
+	}
+	return nil
+}
+
+// canonicalAddr unmaps an IPv4-mapped IPv6 address and a NAT64 address
+// (64:ff9b::/96) to the IPv4 address that it carries, so that a check of the
+// IPv4 ranges cannot be skipped by spelling the address in IPv6.
+func canonicalAddr(addr netip.Addr) netip.Addr {
+	addr = addr.Unmap()
+	if addr.Is6() && nat64Prefix.Contains(addr) {
+		raw := addr.As16()
+		return netip.AddrFrom4([4]byte{raw[12], raw[13], raw[14], raw[15]})
+	}
+	return addr.WithZone("")
+}
+
+// interfaceAddrs caches the addresses of this Worker's network interfaces for
+// at most interfaceAddrsTTL, so a classification costs no system call on the
+// dial path.
+type interfaceAddrs struct {
+	mu      sync.Mutex
+	read    time.Time
+	addrs   map[netip.Addr]bool
+	list    func() ([]net.Addr, error)
+	now     func() time.Time
+	refresh time.Duration
+}
+
+const interfaceAddrsTTL = 30 * time.Second
+
+var ownInterfaces = &interfaceAddrs{list: net.InterfaceAddrs, now: time.Now, refresh: interfaceAddrsTTL}
+
+func (c *interfaceAddrs) contains(addr netip.Addr) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.addrs == nil || c.now().Sub(c.read) >= c.refresh {
+		addrs := map[netip.Addr]bool{}
+		listed, err := c.list()
+		if err != nil {
+			slog.Warn("browser egress: list the interface addresses failed", "error", err)
+		}
+		for _, a := range listed {
+			var ip net.IP
+			switch v := a.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			if parsed, ok := netip.AddrFromSlice(ip); ok {
+				addrs[canonicalAddr(parsed)] = true
+			}
+		}
+		c.addrs = addrs
+		c.read = c.now()
+	}
+	return c.addrs[addr]
+}
+
+// ClassifyAddress returns the class of one address: LOCAL for loopback and the
+// addresses of this Worker's own interfaces, PRIVATE for a private address of
+// another host, and PUBLIC for every other address.
+func ClassifyAddress(addr netip.Addr) AddressClass {
+	return classifyWith(ownInterfaces, addr)
+}
+
+func classifyWith(own *interfaceAddrs, addr netip.Addr) AddressClass {
+	addr = canonicalAddr(addr)
+	switch {
+	case !addr.IsValid():
+		return ClassUnknown
+	case addr.IsLoopback() || own.contains(addr):
+		return ClassLocal
+	case addr.IsPrivate() || (addr.Is4() && sharedSpace.Contains(addr)):
+		return ClassPrivate
+	default:
+		return ClassPublic
+	}
+}
+
+// isLocalhostName reports whether host is localhost or a name under
+// .localhost, which RFC 6761 reserves for loopback: the dialer resolves them
+// itself and classifies them LOCAL by name.
+func isLocalhostName(host string) bool {
+	name := strings.TrimSuffix(strings.ToLower(host), ".")
+	return name == "localhost" || strings.HasSuffix(name, ".localhost")
+}
+
+// DialFunc dials one destination for the browser and states the class of the
+// address that it reached.
+type DialFunc func(ctx context.Context, host string, port uint16) (net.Conn, AddressClass, error)
+
+// EgressDialer is the one dial of every browser egress path: the SOCKS5 proxy
+// of each session, and a network Worker's dial for a routed session. It checks
+// every destination against the policy, resolves names itself, and dials the
+// address that it checked.
+type EgressDialer struct {
+	// Policy refuses destinations. Nil selects DefaultEgressPolicy.
+	Policy EgressPolicy
+	// ProxyFunc picks the HTTP proxy of a destination, as
+	// http.ProxyFromEnvironment does, or nil for a direct dial. Bootstrap
+	// builds it once from the environment (httpproxy.FromEnvironment); a test
+	// injects its own. Nil dials every destination directly.
+	ProxyFunc func(*url.URL) (*url.URL, error)
+	// Classify returns the class of an address. Nil selects ClassifyAddress.
+	Classify func(netip.Addr) AddressClass
+	// LookupNetIP resolves a name. Nil selects net.DefaultResolver.
+	LookupNetIP func(ctx context.Context, network, host string) ([]netip.Addr, error)
+	// DialContext opens a TCP connection. Nil selects a net.Dialer.
+	DialContext func(ctx context.Context, network, address string) (net.Conn, error)
+}
+
+// NewEgressDialer returns a dialer with the default policy, classifier,
+// resolver, and dial, and the given proxy function.
+func NewEgressDialer(proxyFunc func(*url.URL) (*url.URL, error)) *EgressDialer {
+	return &EgressDialer{ProxyFunc: proxyFunc}
+}
+
+// dialTimeout limits one TCP connection attempt.
+const dialTimeout = 10 * time.Second
+
+func (d *EgressDialer) policy() EgressPolicy {
+	if d.Policy != nil {
+		return d.Policy
+	}
+	return DefaultEgressPolicy
+}
+
+func (d *EgressDialer) classify(addr netip.Addr) AddressClass {
+	if d.Classify != nil {
+		return d.Classify(addr)
+	}
+	return ClassifyAddress(addr)
+}
+
+func (d *EgressDialer) lookup(ctx context.Context, host string) ([]netip.Addr, error) {
+	if d.LookupNetIP != nil {
+		return d.LookupNetIP(ctx, "ip", host)
+	}
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+}
+
+func (d *EgressDialer) dialTCP(ctx context.Context, address string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	defer cancel()
+	if d.DialContext != nil {
+		return d.DialContext(ctx, "tcp", address)
+	}
+	var dialer net.Dialer
+	return dialer.DialContext(ctx, "tcp", address)
+}
+
+// Dial reaches host:port for the browser and returns the class of the address
+// that it reached.
+//
+//   - It refuses a host name or a literal address that the policy refuses,
+//     before it resolves or connects anything.
+//   - When the proxy function names an HTTP proxy for the destination, it
+//     tunnels through that proxy with CONNECT. The proxy resolves the name, so
+//     the class is PUBLIC.
+//   - Otherwise it resolves the name (localhost and *.localhost to loopback,
+//     by name), checks every address, and dials the first address that passes.
+func (d *EgressDialer) Dial(ctx context.Context, host string, port uint16) (net.Conn, AddressClass, error) {
+	host = strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(host, "["), "]"), ".")
+	if host == "" || port == 0 {
+		return nil, ClassUnknown, &EgressRefusedError{Host: host, Reason: "an empty destination"}
+	}
+	literal, literalErr := netip.ParseAddr(host)
+	isLiteral := literalErr == nil
+	if isLiteral {
+		if err := d.policy().Check(host, literal); err != nil {
+			return nil, ClassUnknown, err
+		}
+	} else if err := d.policy().Check(host, netip.Addr{}); err != nil {
+		return nil, ClassUnknown, err
+	}
+
+	if !isLocalhostName(host) && d.ProxyFunc != nil {
+		target := &url.URL{Scheme: "https", Host: net.JoinHostPort(host, strconv.Itoa(int(port)))}
+		proxyURL, err := d.ProxyFunc(target)
+		if err != nil {
+			return nil, ClassUnknown, fmt.Errorf("pick the proxy of %s: %w", target.Host, err)
+		}
+		if proxyURL != nil {
+			conn, err := dialConnect(ctx, d.dialTCP, proxyURL, host, port)
+			if err != nil {
+				return nil, ClassUnknown, err
+			}
+			return conn, ClassPublic, nil
+		}
+	}
+
+	var addrs []netip.Addr
+	switch {
+	case isLiteral:
+		addrs = []netip.Addr{literal}
+	case isLocalhostName(host):
+		addrs = []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback()}
+	default:
+		resolved, err := d.lookup(ctx, host)
+		if err != nil {
+			return nil, ClassUnknown, fmt.Errorf("resolve %s: %w", host, err)
+		}
+		addrs = resolved
+	}
+
+	var reasons []string
+	var lastErr error
+	for _, addr := range addrs {
+		if err := d.policy().Check(host, addr); err != nil {
+			var refused *EgressRefusedError
+			if errors.As(err, &refused) {
+				reasons = append(reasons, refused.Reason)
+			}
+			continue
+		}
+		class := d.classify(addr)
+		if class == ClassUnknown {
+			continue
+		}
+		conn, err := d.dialTCP(ctx, net.JoinHostPort(addr.WithZone("").String(), strconv.Itoa(int(port))))
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		return conn, class, nil
+	}
+	if lastErr != nil {
+		return nil, ClassUnknown, lastErr
+	}
+	reason := "no address of the host may be reached"
+	if len(reasons) > 0 {
+		reason = strings.Join(dedupe(reasons), ", ")
+	}
+	return nil, ClassUnknown, &EgressRefusedError{Host: host, Reason: reason}
+}
+
+func dedupe(values []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, v := range values {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// EgressProxy is the SOCKS5 proxy of one browser session. Every connection of
+// the session's pages, loopback included, passes through it, so LeapMux code
+// decides each one. It also pins the address class of each host for the
+// session's life, so that a DNS rebinding fails.
+type EgressProxy struct {
+	dial DialFunc
+
+	mu       sync.Mutex
+	pins     map[string]AddressClass
+	listener net.Listener
+	conns    map[net.Conn]struct{}
+	closed   bool
+	observe  func(host string, port uint16)
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	server *socks5.Server
+}
+
+// NewEgressProxy returns a proxy that reaches every destination through dial.
+func NewEgressProxy(dial DialFunc) *EgressProxy {
+	ctx, cancel := context.WithCancel(context.Background())
+	p := &EgressProxy{
+		dial:   dial,
+		pins:   map[string]AddressClass{},
+		conns:  map[net.Conn]struct{}{},
+		ctx:    ctx,
+		cancel: cancel,
+	}
+	p.server = socks5.NewServer(
+		socks5.WithDial(p.dialForSOCKS),
+		socks5.WithResolver(passThroughResolver{}),
+		socks5.WithRule(&socks5.PermitCommand{EnableConnect: true}),
+	)
+	return p
+}
+
+// passThroughResolver leaves names unresolved, so the dial resolves them on
+// the Worker after the policy check, and dials the address that it checked.
+type passThroughResolver struct{}
+
+func (passThroughResolver) Resolve(ctx context.Context, _ string) (context.Context, net.IP, error) {
+	return ctx, nil, nil
+}
+
+// Observe installs a function that receives each destination that a page
+// asks the proxy to reach, before the policy decides it. The stray-traffic
+// check uses it.
+func (p *EgressProxy) Observe(fn func(host string, port uint16)) {
+	p.mu.Lock()
+	p.observe = fn
+	p.mu.Unlock()
+}
+
+// Listen binds the proxy to an ephemeral loopback port and serves it. It
+// returns the URL that Chromium takes as a proxy server.
+func (p *EgressProxy) Listen() (string, error) {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return "", errors.New("the egress proxy is closed")
+	}
+	if p.listener != nil {
+		p.mu.Unlock()
+		return "", errors.New("the egress proxy is already listening")
+	}
+	p.mu.Unlock()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", fmt.Errorf("listen for the browser's egress: %w", err)
+	}
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		_ = listener.Close()
+		return "", errors.New("the egress proxy is closed")
+	}
+	p.listener = listener
+	p.mu.Unlock()
+	go p.serve(listener)
+	return "socks5://" + listener.Addr().String(), nil
+}
+
+func (p *EgressProxy) serve(listener net.Listener) {
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		p.mu.Lock()
+		if p.closed {
+			p.mu.Unlock()
+			_ = conn.Close()
+			return
+		}
+		p.conns[conn] = struct{}{}
+		p.mu.Unlock()
+		go func() {
+			defer func() {
+				p.mu.Lock()
+				delete(p.conns, conn)
+				p.mu.Unlock()
+			}()
+			_ = p.server.ServeConn(conn)
+		}()
+	}
+}
+
+// Close stops the listener and closes every connection that it serves.
+func (p *EgressProxy) Close() error {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return nil
+	}
+	p.closed = true
+	listener := p.listener
+	conns := p.conns
+	p.conns = map[net.Conn]struct{}{}
+	p.mu.Unlock()
+	p.cancel()
+	if listener != nil {
+		_ = listener.Close()
+	}
+	for conn := range conns {
+		_ = conn.Close()
+	}
+	return nil
+}
+
+// HostClass returns the class that the session pinned for host at its first
+// dial, and false when the session never dialed it.
+func (p *EgressProxy) HostClass(host string) (AddressClass, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	class, ok := p.pins[pinKey(host)]
+	return class, ok
+}
+
+func pinKey(host string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")), ".")
+}
+
+// dialForSOCKS is the SOCKS5 server's dial. It ignores the server's context,
+// which never ends, and dials on the proxy's own, which Close ends.
+func (p *EgressProxy) dialForSOCKS(_ context.Context, _, address string) (net.Conn, error) {
+	host, portText, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, fmt.Errorf("parse the destination %q: %w", address, err)
+	}
+	port, err := strconv.ParseUint(portText, 10, 16)
+	if err != nil || port == 0 {
+		return nil, fmt.Errorf("parse the port of %q", address)
+	}
+	return p.Dial(p.ctx, host, uint16(port))
+}
+
+// Dial reaches host:port through the proxy's dial function and applies the
+// session's pins: the first dial of a host records its class, and a later dial
+// whose class differs is closed before a byte passes and refused.
+func (p *EgressProxy) Dial(ctx context.Context, host string, port uint16) (net.Conn, error) {
+	p.mu.Lock()
+	observe := p.observe
+	p.mu.Unlock()
+	if observe != nil {
+		observe(host, port)
+	}
+	conn, class, err := p.dial(ctx, host, port)
+	if err != nil {
+		return nil, err
+	}
+	if class == ClassUnknown {
+		_ = conn.Close()
+		return nil, &EgressRefusedError{Host: host, Reason: "the dial stated no address class"}
+	}
+	key := pinKey(host)
+	p.mu.Lock()
+	pinned, ok := p.pins[key]
+	if !ok {
+		p.pins[key] = class
+	}
+	p.mu.Unlock()
+	if ok && pinned != class {
+		_ = conn.Close()
+		return nil, &EgressRefusedError{Host: host, Reason: fmt.Sprintf("%s moved from a %s to a %s address", host, pinned, class)}
+	}
+	return conn, nil
+}

@@ -1,0 +1,333 @@
+import type { SystemBrowserDeps } from './openInSystemBrowser'
+import type { CreateTunnelResult, TunnelConfig, TunnelInfo } from '~/api/platformBridge'
+import type { WorkerTrustScope } from '~/context/AuthContext'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { tunnelKeyMismatchMessage } from '~/components/workers/tunnelKeyMismatch'
+import { movedPortMessage, openInSystemBrowser } from './openInSystemBrowser'
+
+const bridge = vi.hoisted(() => ({
+  openExternalUrl: vi.fn<(url: string) => Promise<void>>(),
+}))
+const toasts = vi.hoisted(() => ({
+  showInfoToast: vi.fn<(message: string) => void>(),
+  showWarnToast: vi.fn<(message: string, err?: unknown) => void>(),
+  showStickyWarnToast: vi.fn<(message: string, err?: unknown) => void>(),
+}))
+
+vi.mock('~/api/platformBridge', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/api/platformBridge')>()
+  return {
+    ...actual,
+    openExternalUrl: (url: string) => bridge.openExternalUrl(url),
+  }
+})
+
+vi.mock('~/components/common/Toast', () => ({
+  showInfoToast: (...args: [string]) => toasts.showInfoToast(...args),
+  showWarnToast: (...args: [string, unknown?]) => toasts.showWarnToast(...args),
+  showStickyWarnToast: (...args: [string, unknown?]) => toasts.showStickyWarnToast(...args),
+}))
+
+const SCOPE: WorkerTrustScope = {
+  userId: 'user-1',
+  storageAccount: null,
+  generation: 1,
+  signal: new AbortController().signal,
+}
+
+/** A tunnel store with the given running tunnels, whose adds answer in order. */
+function fakeTunnels(running: TunnelInfo[], ...answers: Array<CreateTunnelResult | Error>) {
+  const add = vi.fn<(config: TunnelConfig, scope: WorkerTrustScope) => Promise<CreateTunnelResult>>(async () => {
+    const answer = answers.shift()
+    if (answer === undefined)
+      throw new Error('the test expected no further add')
+    if (answer instanceof Error)
+      throw answer
+    return answer
+  })
+  return {
+    tunnelsForWorker: vi.fn((workerId: string) => running.filter(tunnel => tunnel.workerId === workerId)),
+    refresh: vi.fn(async () => {}),
+    add,
+  } satisfies SystemBrowserDeps['tunnels']
+}
+
+function deps(tunnels: SystemBrowserDeps['tunnels'], local = false): SystemBrowserDeps {
+  return {
+    isLocalWorker: () => local,
+    tunnels,
+    scope: () => SCOPE,
+  }
+}
+
+function created(bindPort: number, config: Partial<TunnelInfo> = {}): CreateTunnelResult {
+  return {
+    kind: 'created',
+    info: {
+      id: `tunnel-${bindPort}`,
+      workerId: 'w-remote',
+      type: 'port_forward',
+      targetAddr: 'localhost',
+      targetPort: 5173,
+      bindAddr: '127.0.0.1',
+      bindPort,
+      ...config,
+    },
+  }
+}
+
+const PAGE = 'http://localhost:5173/settings?tab=a#top'
+
+describe('openInSystemBrowser', () => {
+  beforeEach(() => {
+    bridge.openExternalUrl.mockReset()
+    bridge.openExternalUrl.mockResolvedValue(undefined)
+    for (const toast of Object.values(toasts))
+      toast.mockReset()
+  })
+
+  it('opens a page of another host directly', async () => {
+    const tunnels = fakeTunnels([])
+    await openInSystemBrowser({ workerId: 'w-remote', url: 'https://example.com/docs' }, deps(tunnels))
+    expect(bridge.openExternalUrl).toHaveBeenCalledExactlyOnceWith('https://example.com/docs')
+    expect(tunnels.refresh).not.toHaveBeenCalled()
+    expect(tunnels.add).not.toHaveBeenCalled()
+  })
+
+  // `notlocalhost` and `localhost.example.com` only contain the word; neither
+  // is a name that RFC 6761 reserves for loopback.
+  it.each([
+    ['http://notlocalhost:5173/'],
+    ['http://localhost.example.com:5173/'],
+    ['http://10.0.0.5:5173/'],
+  ])('opens %s directly, because its host is not loopback', async (url) => {
+    const tunnels = fakeTunnels([])
+    await openInSystemBrowser({ workerId: 'w-remote', url }, deps(tunnels))
+    expect(bridge.openExternalUrl).toHaveBeenCalledExactlyOnceWith(url)
+    expect(tunnels.add).not.toHaveBeenCalled()
+  })
+
+  it('opens a local Worker\'s page directly', async () => {
+    const tunnels = fakeTunnels([])
+    await openInSystemBrowser({ workerId: 'w-local', url: PAGE }, deps(tunnels, true))
+    expect(bridge.openExternalUrl).toHaveBeenCalledExactlyOnceWith(PAGE)
+    expect(tunnels.add).not.toHaveBeenCalled()
+  })
+
+  // Step 1.
+  it('reuses a running tunnel to the page\'s host and port', async () => {
+    const tunnels = fakeTunnels([
+      {
+        id: 'stopped',
+        workerId: 'w-remote',
+        type: 'port_forward',
+        targetAddr: 'localhost',
+        targetPort: 5173,
+        bindAddr: '127.0.0.1',
+        bindPort: 4000,
+        keyMismatch: { expectedFingerprint: 'a', presentedFingerprint: 'b' },
+      },
+      {
+        id: 'other-port',
+        workerId: 'w-remote',
+        type: 'port_forward',
+        targetAddr: 'localhost',
+        targetPort: 3000,
+        bindAddr: '127.0.0.1',
+        bindPort: 3000,
+      },
+      {
+        id: 'socks',
+        workerId: 'w-remote',
+        type: 'socks5',
+        targetAddr: '',
+        targetPort: 0,
+        bindAddr: '127.0.0.1',
+        bindPort: 1080,
+      },
+      {
+        id: 'running',
+        workerId: 'w-remote',
+        type: 'port_forward',
+        targetAddr: 'localhost',
+        targetPort: 5173,
+        bindAddr: '127.0.0.1',
+        bindPort: 6100,
+      },
+    ])
+    await openInSystemBrowser({ workerId: 'w-remote', url: PAGE }, deps(tunnels))
+    expect(tunnels.refresh).toHaveBeenCalledExactlyOnceWith(SCOPE)
+    expect(tunnels.add).not.toHaveBeenCalled()
+    expect(bridge.openExternalUrl).toHaveBeenCalledExactlyOnceWith('http://localhost:6100/settings?tab=a#top')
+  })
+
+  // Steps 2 and 5.
+  it('adds a tunnel that keeps the page\'s port, and opens the page there', async () => {
+    const tunnels = fakeTunnels([], created(5173))
+    await openInSystemBrowser({ workerId: 'w-remote', url: PAGE }, deps(tunnels))
+    expect(tunnels.add).toHaveBeenCalledExactlyOnceWith(
+      {
+        workerId: 'w-remote',
+        type: 'port_forward',
+        targetAddr: 'localhost',
+        targetPort: 5173,
+        bindAddr: '127.0.0.1',
+        bindPort: 5173,
+      },
+      SCOPE,
+    )
+    expect(bridge.openExternalUrl).toHaveBeenCalledExactlyOnceWith(PAGE)
+    expect(toasts.showInfoToast).not.toHaveBeenCalled()
+  })
+
+  // Step 3.
+  it('asks for a free port when the page\'s own port does not bind, and says so', async () => {
+    const tunnels = fakeTunnels([], new Error('bind 127.0.0.1:5173: address already in use'), created(53211))
+    await openInSystemBrowser({ workerId: 'w-remote', url: PAGE }, deps(tunnels))
+    expect(tunnels.add).toHaveBeenCalledTimes(2)
+    expect(tunnels.add.mock.calls[1]?.[0]).toEqual({
+      workerId: 'w-remote',
+      type: 'port_forward',
+      targetAddr: 'localhost',
+      targetPort: 5173,
+      bindAddr: '127.0.0.1',
+      bindPort: 0,
+    })
+    expect(toasts.showInfoToast).toHaveBeenCalledExactlyOnceWith('Port 5173 is in use on this computer, so the page opens at port 53211. Sign-ins and CORS rules that name the port may fail.')
+    expect(movedPortMessage(5173, 53211)).toBe(toasts.showInfoToast.mock.calls[0]?.[0])
+    expect(bridge.openExternalUrl).toHaveBeenCalledExactlyOnceWith('http://localhost:53211/settings?tab=a#top')
+  })
+
+  it('shows the second add\'s error and opens nothing when it fails too', async () => {
+    const second = new Error('open channel to worker: the Worker is offline')
+    const tunnels = fakeTunnels([], new Error('the Worker is offline'), second)
+    await openInSystemBrowser({ workerId: 'w-remote', url: PAGE }, deps(tunnels))
+    expect(toasts.showWarnToast).toHaveBeenCalledExactlyOnceWith('Could not open the page in your browser.', second)
+    expect(bridge.openExternalUrl).not.toHaveBeenCalled()
+  })
+
+  // Step 4.
+  it.each([
+    ['the first add', [] as Error[]],
+    [
+      'the add with a free port',
+      [
+        new Error('address already in use'),
+      ],
+    ],
+  ])('shows a key mismatch of %s as the Add tunnel dialog does, and opens nothing', async (_, failures) => {
+    const mismatch = { expectedFingerprint: 'apple banana cherry date', presentedFingerprint: 'egg fig grape honey' }
+    const tunnels = fakeTunnels([], ...failures, { kind: 'workerKeyMismatch', keyMismatch: mismatch })
+    await openInSystemBrowser({ workerId: 'w-remote', url: PAGE }, deps(tunnels))
+    expect(toasts.showStickyWarnToast).toHaveBeenCalledExactlyOnceWith(tunnelKeyMismatchMessage(mismatch))
+    expect(tunnelKeyMismatchMessage(mismatch)).toContain('The Hub reported a different Worker key.')
+    expect(tunnels.add).toHaveBeenCalledTimes(failures.length + 1)
+    expect(bridge.openExternalUrl).not.toHaveBeenCalled()
+  })
+
+  it('reaches a *.localhost page through localhost on the Worker, and keeps its host here', async () => {
+    const tunnels = fakeTunnels([], created(5173))
+    await openInSystemBrowser({ workerId: 'w-remote', url: 'http://app.localhost:5173/' }, deps(tunnels))
+    expect(tunnels.add.mock.calls[0]?.[0]).toMatchObject({ targetAddr: 'localhost', targetPort: 5173, bindAddr: '127.0.0.1' })
+    expect(bridge.openExternalUrl).toHaveBeenCalledExactlyOnceWith('http://app.localhost:5173/')
+  })
+
+  it('binds IPv6 loopback for an IPv6 loopback page, and the scheme\'s default port', async () => {
+    const tunnels = fakeTunnels([], created(80, { targetAddr: '::1', targetPort: 80, bindAddr: '::1' }))
+    await openInSystemBrowser({ workerId: 'w-remote', url: 'http://[::1]/a' }, deps(tunnels))
+    expect(tunnels.add.mock.calls[0]?.[0]).toMatchObject({
+      targetAddr: '::1',
+      targetPort: 80,
+      bindAddr: '::1',
+      bindPort: 80,
+    })
+    expect(bridge.openExternalUrl).toHaveBeenCalledExactlyOnceWith('http://[::1]/a')
+  })
+
+  it('keeps an https page\'s scheme', async () => {
+    const tunnels = fakeTunnels([], new Error('permission denied'), created(61000, { targetPort: 443 }))
+    await openInSystemBrowser({ workerId: 'w-remote', url: 'https://127.0.0.1/login' }, deps(tunnels))
+    expect(tunnels.add.mock.calls[0]?.[0]).toMatchObject({ targetAddr: '127.0.0.1', targetPort: 443, bindPort: 443 })
+    expect(bridge.openExternalUrl).toHaveBeenCalledExactlyOnceWith('https://127.0.0.1:61000/login')
+  })
+
+  // The whole 127.0.0.0/8 block is loopback, and the tunnel dials the address
+  // that the page states.
+  it('tunnels a page on another address of the IPv4 loopback block', async () => {
+    const tunnels = fakeTunnels([], created(8000, { targetAddr: '127.0.0.2', targetPort: 8000 }))
+    await openInSystemBrowser({ workerId: 'w-remote', url: 'http://127.0.0.2:8000/' }, deps(tunnels))
+    expect(tunnels.add.mock.calls[0]?.[0]).toMatchObject({
+      targetAddr: '127.0.0.2',
+      targetPort: 8000,
+      bindAddr: '127.0.0.1',
+      bindPort: 8000,
+    })
+    expect(bridge.openExternalUrl).toHaveBeenCalledExactlyOnceWith('http://127.0.0.2:8000/')
+  })
+
+  // The native side may report an IPv6 target with its brackets.
+  it('reuses a running tunnel whose IPv6 target carries brackets', async () => {
+    const tunnels = fakeTunnels([
+      {
+        id: 'v6',
+        workerId: 'w-remote',
+        type: 'port_forward',
+        targetAddr: '[::1]',
+        targetPort: 5173,
+        bindAddr: '::1',
+        bindPort: 6200,
+      },
+    ])
+    await openInSystemBrowser({ workerId: 'w-remote', url: 'http://[::1]:5173/a' }, deps(tunnels))
+    expect(tunnels.add).not.toHaveBeenCalled()
+    expect(bridge.openExternalUrl).toHaveBeenCalledExactlyOnceWith('http://[::1]:6200/a')
+  })
+
+  // A *.localhost page reaches the Worker as localhost, so a running tunnel to
+  // localhost at that port carries it.
+  it('reuses a running localhost tunnel for a *.localhost page', async () => {
+    const tunnels = fakeTunnels([
+      {
+        id: 'running',
+        workerId: 'w-remote',
+        type: 'port_forward',
+        targetAddr: 'localhost',
+        targetPort: 5173,
+        bindAddr: '127.0.0.1',
+        bindPort: 6100,
+      },
+    ])
+    await openInSystemBrowser({ workerId: 'w-remote', url: 'http://app.localhost:5173/x' }, deps(tunnels))
+    expect(tunnels.add).not.toHaveBeenCalled()
+    expect(bridge.openExternalUrl).toHaveBeenCalledExactlyOnceWith('http://app.localhost:6100/x')
+  })
+
+  it('passes on a failure of the system browser', async () => {
+    const refusal = new Error('no handler for http URLs')
+    bridge.openExternalUrl.mockRejectedValue(refusal)
+    const tunnels = fakeTunnels([], created(5173))
+    await expect(openInSystemBrowser({ workerId: 'w-remote', url: PAGE }, deps(tunnels))).rejects.toBe(refusal)
+  })
+
+  it('still adds a tunnel when the list does not refresh', async () => {
+    const tunnels = fakeTunnels([], created(5173))
+    tunnels.refresh.mockRejectedValueOnce(new Error('the desktop is resetting'))
+    await openInSystemBrowser({ workerId: 'w-remote', url: PAGE }, deps(tunnels))
+    expect(tunnels.add).toHaveBeenCalledOnce()
+    expect(bridge.openExternalUrl).toHaveBeenCalledExactlyOnceWith(PAGE)
+  })
+
+  it.each([
+    ['about:blank'],
+    ['not a url'],
+    ['file:///etc/passwd'],
+    [''],
+  ])('opens nothing for %j', async (url) => {
+    const tunnels = fakeTunnels([])
+    await openInSystemBrowser({ workerId: 'w-remote', url }, deps(tunnels))
+    expect(bridge.openExternalUrl).not.toHaveBeenCalled()
+    expect(tunnels.refresh).not.toHaveBeenCalled()
+    expect(tunnels.add).not.toHaveBeenCalled()
+    expect(toasts.showWarnToast).toHaveBeenCalledExactlyOnceWith('This page has no address that a browser can open.')
+  })
+})

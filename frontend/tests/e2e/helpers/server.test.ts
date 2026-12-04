@@ -172,6 +172,30 @@ describe('hubSpawnEnv', () => {
     expect(hubSpawnEnv({ LEAPMUX_WORKER_NAME: 'Local' }).LEAPMUX_WORKER_NAME).toBe('Local')
   })
 
+  it('runs the browser of every spawned hub and worker without windows', () => {
+    const env = hubSpawnEnv()
+    expect(env.LEAPMUX_HUB_BROWSER_WINDOW, 'a dev or solo Worker defaults to windows on a desktop').toBe('off')
+    expect(env.LEAPMUX_WORKER_BROWSER_WINDOW).toBe('off')
+  })
+
+  it('lets a caller choose the browser window setting', () => {
+    expect(hubSpawnEnv({ LEAPMUX_HUB_BROWSER_WINDOW: 'on' }).LEAPMUX_HUB_BROWSER_WINDOW).toBe('on')
+    expect(hubSpawnEnv({ LEAPMUX_WORKER_BROWSER_WINDOW: 'on' }).LEAPMUX_WORKER_BROWSER_WINDOW).toBe('on')
+  })
+
+  it('turns off the browser windows that the environment of the test run asks for', () => {
+    vi.stubEnv('LEAPMUX_HUB_BROWSER_WINDOW', 'on')
+    vi.stubEnv('LEAPMUX_WORKER_BROWSER_WINDOW', 'on')
+    try {
+      const env = hubSpawnEnv()
+      expect(env.LEAPMUX_HUB_BROWSER_WINDOW).toBe('off')
+      expect(env.LEAPMUX_WORKER_BROWSER_WINDOW).toBe('off')
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('refuses a caller override of the development frontend URL', () => {
     const env = hubSpawnEnv({ LEAPMUX_HUB_DEV_FRONTEND: 'http://localhost:5173' } as Record<string, string>)
     expect(env.LEAPMUX_HUB_DEV_FRONTEND).toBeUndefined()

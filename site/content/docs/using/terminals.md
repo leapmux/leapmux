@@ -45,6 +45,8 @@ To open terminals from scripts or agents, use `leapmux terminal open` (including
 
 Each Worker builds its shell list by putting its default shell first, then scanning `PATH` for `sh`, `bash`, `zsh`, `fish`, `nu` (or `nushell`), `elvish`, `pwsh`, and `powershell`. Shells invoked in distinct modes (such as `sh` vs. `bash`) appear as separate entries.
 
+To offer a fixed list instead of the `PATH` scan, set `LEAPMUX_SHELLS` in the Worker's environment. List the shells in order, separated by `:` (`;` on Windows), as `PATH` separates its directories. The Worker offers an absolute path as it is, and looks up a name on `PATH`. The default shell still comes first: `LEAPMUX_SHELLS=/bin/bash:fish` offers the default shell, then `/bin/bash`, then the `fish` on `PATH`.
+
 When you do not pick a specific shell, the Worker selects its default in this order:
 
 1. `LEAPMUX_DEFAULT_SHELL` (name on `PATH` or absolute path)
@@ -64,7 +66,7 @@ The Worker launches each shell with its interactive login flags (`-i -l` for mos
 
 {{< screenshot src="quake-terminal" alt="LeapMux translucent Quake-mode terminal sliding down from the top over tiled agent and diff panes running git diff --stat" caption="Press ⌃` / Ctrl+` from any tab to slide down a translucent Quake-mode terminal bound to that tab's working directory." >}}
 
-A **Quake-mode terminal** slides over the center canvas without changing your tile layout. It is keyed to the active tab's **(Worker, working directory)** pair, so any agent, terminal, file, or image tab in that directory shares the same persistent shell.
+A **Quake-mode terminal** slides over the center canvas without changing your tile layout. It is keyed to the active tab's **(Worker, working directory)** pair, so any agent, terminal, browser, file, or image tab in that directory shares the same persistent shell.
 
 - **Toggle:** Press ``⌃` `` / ``Ctrl+` `` (using `Control` on macOS as well, since macOS reserves ``⌘` `` for app windows). The binding follows the physical key below `Esc` across keyboard layouts; on Japanese (JIS) keyboards where that key triggers input-method switching, remap it in **Preferences → Keyboard Shortcuts**. Unbound **Open Quake Terminal** and **Close Quake Terminal** actions are also available to bind separately.
 - **Shared shell, per-device visibility:** Every device signed in to your account attaches to the same running shell and scrollback for that directory, while whether the panel is currently slid open stays local to each screen.

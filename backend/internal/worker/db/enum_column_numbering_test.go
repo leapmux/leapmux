@@ -48,7 +48,7 @@ func (c integerEnumColumn) accepts(ordinal int64) bool {
 func integerEnumColumns() []integerEnumColumn {
 	return []integerEnumColumn{
 		{"tab_creations.state", "UPDATE tab_creations SET state = ?", "SELECT typeof(state), state FROM tab_creations", 1, 6, nil, false},
-		{"tab_creations.tab_type", "UPDATE tab_creations SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM tab_creations", 1, 4, nil, false},
+		{"tab_creations.tab_type", "UPDATE tab_creations SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM tab_creations", 1, 5, nil, false},
 		{"tab_creations.cancel_action", "UPDATE tab_creations SET cancel_action = ?", "SELECT typeof(cancel_action), cancel_action FROM tab_creations", 1, 2, nil, true},
 		{"agents.agent_provider", "UPDATE agents SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM agents", 1, int64(len(leapmuxv1.AgentProvider_name) - 1), nil, false},
 		{"agents.goal_status", "UPDATE agents SET goal_status = ?", "SELECT typeof(goal_status), goal_status FROM agents", 0, 5, nil, false},
@@ -767,10 +767,54 @@ func TestTabCreationEnumColumnsMatchProto(t *testing.T) {
 	require.True(t, found)
 	assert.Contains(t, declaration, "CHECK (state BETWEEN 1 AND 6)")
 	assert.Equal(t, int32(6), lastDeclaredOrdinal(t, leapmuxv1.TabCreationState_name))
-	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 1 AND 4)")
-	assert.Equal(t, int32(4), lastDeclaredOrdinal(t, leapmuxv1.TabType_name))
+	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 1 AND 5)")
+	assert.Equal(t, int32(5), lastDeclaredOrdinal(t, leapmuxv1.TabType_name))
 	assert.Contains(t, declaration, "CHECK (cancel_action BETWEEN 1 AND 2)")
 	assert.Equal(t, int32(2), lastDeclaredOrdinal(t, leapmuxv1.WorktreeAction_name))
+}
+
+// TestWorkerTabPayloadTypesMatchThePayloadKinds pins the tab types that
+// worker_tab_payloads admits to the kinds of TabPayload's oneof: a payload
+// kind that the CHECK refuses could never be stored, and a type that the CHECK
+// admits with no payload kind would be a row that nothing can decode.
+func TestWorkerTabPayloadTypesMatchThePayloadKinds(t *testing.T) {
+	t.Parallel()
+	var kinds []int64
+	fields := (&leapmuxv1.TabPayload{}).ProtoReflect().Descriptor().Oneofs().ByName("kind").Fields()
+	for i := range fields.Len() {
+		name := "TAB_TYPE_" + strings.ToUpper(string(fields.Get(i).Name()))
+		ordinal, ok := leapmuxv1.TabType_value[name]
+		require.Truef(t, ok, "the payload kind %s names no TabType", fields.Get(i).Name())
+		kinds = append(kinds, int64(ordinal))
+	}
+	slices.Sort(kinds)
+	assert.Equal(t, []int64{
+		int64(leapmuxv1.TabType_TAB_TYPE_FILE),
+		int64(leapmuxv1.TabType_TAB_TYPE_IMAGE),
+		int64(leapmuxv1.TabType_TAB_TYPE_BROWSER),
+	}, kinds)
+
+	data, err := os.ReadFile(workerMigration)
+	require.NoError(t, err)
+	_, suffix, found := strings.Cut(string(data), "CREATE TABLE worker_tab_payloads (")
+	require.True(t, found)
+	declaration, _, found := strings.Cut(suffix, "\n);")
+	require.True(t, found)
+	assert.Contains(t, declaration, "CHECK (tab_type IN (3, 4, 5))")
+
+	store := integerEnumStore(t)
+	var admitted []int64
+	for ordinal := int64(0); ordinal <= int64(lastDeclaredOrdinal(t, leapmuxv1.TabType_name))+1; ordinal++ {
+		_, err := store.ExecContext(t.Context(),
+			"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, payload, working_dir) VALUES ('enum-user', ?, ?, X'', '')",
+			fmt.Sprintf("enum-payload-%d", ordinal), ordinal)
+		if err == nil {
+			admitted = append(admitted, ordinal)
+		} else {
+			assert.ErrorContains(t, err, "CHECK constraint failed")
+		}
+	}
+	assert.Equal(t, kinds, admitted, "the CHECK admits exactly the payload kinds")
 }
 
 func TestSemanticEventEnumColumnsMatchProto(t *testing.T) {

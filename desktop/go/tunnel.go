@@ -78,8 +78,12 @@ type TunnelConfig struct {
 // validateAndNormalize checks the config's required fields and fills in the
 // defaults a caller may omit, mutating the receiver in place. It is separated
 // from CreateTunnel's socket/channel work so the well-formed-and-defaulted rules
-// -- including the loopback-only bind invariant and the per-type port defaults --
-// are unit-testable without binding a listener or opening a channel to a worker.
+// -- including the loopback-only bind invariant -- are unit-testable without
+// binding a listener or opening a channel to a worker.
+//
+// Bind port 0 stays 0: the OS assigns a free port when CreateTunnel binds, and
+// the returned TunnelInfo reports it. The Add tunnel dialog computes its own
+// default port before it sends the config, so no default lives here.
 func (cfg *TunnelConfig) validateAndNormalize() error {
 	if cfg.WorkerID == "" {
 		return fmt.Errorf("workerId is required")
@@ -101,15 +105,8 @@ func (cfg *TunnelConfig) validateAndNormalize() error {
 	if err := tunnelpkg.RequireLoopbackBindAddr(cfg.BindAddr); err != nil {
 		return err
 	}
-	if cfg.BindPort == 0 {
-		if cfg.Type == tunnelTypePortForward {
-			cfg.BindPort = cfg.TargetPort
-		} else {
-			cfg.BindPort = 1080
-		}
-	}
-	if cfg.BindPort < 1 || cfg.BindPort > 65535 {
-		return fmt.Errorf("bindPort must be 1-65535")
+	if cfg.BindPort < 0 || cfg.BindPort > 65535 {
+		return fmt.Errorf("bindPort must be 0-65535; 0 asks the OS for a free port")
 	}
 	if cfg.ExpectedUserID == "" {
 		return fmt.Errorf("expectedUserId is required")

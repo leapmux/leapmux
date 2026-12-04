@@ -18,6 +18,7 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/rpcaccess"
 	"github.com/leapmux/leapmux/internal/tunnelflow"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
@@ -165,6 +166,18 @@ type tunnelManager struct {
 	// halfClosed drains). Lazy start means a fully-live workload (the steady state)
 	// and registration-only tests never spawn a goroutine. mu-owned.
 	sweeper halfCloseSweeper
+
+	// egress is the Worker's browser egress dialer, the dial of every
+	// browser_egress open: a routed browser session of a sibling Worker reaches
+	// this Worker's network through it. registerTunnelHandlers sets it before
+	// any handler runs; nil (a Service that a test builds without one) refuses
+	// every browser_egress open.
+	egress *browser.EgressDialer
+
+	// dialPlain dials the target of every other open. Nil selects
+	// dialTunnelTarget; a test replaces it to observe a dial that must not reach
+	// the network.
+	dialPlain func(ctx context.Context, targetAddr string, targetPort uint32) (net.Conn, error)
 }
 
 // newTunnelManager creates a new tunnelManager.
@@ -600,8 +613,12 @@ func registerConnHandler[T any, PT connRequest[T]](
 // session; each handler is a method on it (see registerConnHandler for the prelude
 // they share). It is returned so the caller (Service.Shutdown) can Stop its idle
 // reaper for clean teardown hygiene.
-func registerTunnelHandlers(d ownerOnlyRegistrar) *tunnelManager {
+//
+// egress is the Worker's browser egress dialer, which a browser_egress open
+// dials through (see tunnelManager.egress); nil refuses such an open.
+func registerTunnelHandlers(d ownerOnlyRegistrar, egress *browser.EgressDialer) *tunnelManager {
 	tunnels := newTunnelManager()
+	tunnels.egress = egress
 	registerConnHandler(d, leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure, tunnels.openConn)
 	registerConnHandler(d, leapmuxv1connect.WorkerTunnelServiceSendTunnelDataProcedure, tunnels.sendData)
 	registerConnHandler(d, leapmuxv1connect.WorkerTunnelServiceCloseTunnelConnProcedure, tunnels.closeConn)
@@ -646,14 +663,80 @@ func dialTunnelTarget(ctx context.Context, targetAddr string, targetPort uint32)
 	dialer := net.Dialer{Timeout: tunnelDialTimeout}
 	conn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		if ctx.Err() != nil {
-			slog.Debug("tunnel target dial ended with its context", "addr", addr, "error", err)
-		} else {
-			slog.Error("failed to dial tunnel target", "addr", addr, "error", err)
-		}
-		return nil, &channelwire.RPCError{Code: int32(codes.Internal), Message: fmt.Sprintf("dial %s: %v", addr, err)}
+		return nil, tunnelDialFailure(ctx, addr, err)
 	}
 	return conn, nil
+}
+
+// tunnelDialFailure logs a dial of addr that failed with err and returns the
+// refusal that answers it: Internal with `dial <addr>: <error>`. A dial that
+// failed after ctx ended logs at Debug only, as dialTunnelTarget states.
+func tunnelDialFailure(ctx context.Context, addr string, err error) error {
+	if ctx.Err() != nil {
+		slog.Debug("tunnel target dial ended with its context", "addr", addr, "error", err)
+	} else {
+		slog.Error("failed to dial tunnel target", "addr", addr, "error", err)
+	}
+	return &channelwire.RPCError{Code: int32(codes.Internal), Message: fmt.Sprintf("dial %s: %v", addr, err)}
+}
+
+// msgNoBrowserEgress refuses a browser_egress open on a Worker that has no
+// browser egress dialer.
+const msgNoBrowserEgress = "this Worker has no browser egress"
+
+// browserEgressDial dials the target of a browser_egress open through egress,
+// the Worker's browser egress dialer. A routed browser session of a sibling
+// Worker therefore meets the same policy, the same environment proxy, and the
+// same checked dial as a session of this Worker. It returns the class of the
+// address that it dialed, LOCAL for this Worker's own loopback or interfaces,
+// which the `opened` event states.
+//
+// Every failure is a *channelwire.RPCError: InvalidArgument for a target that
+// ValidateTunnelTarget refuses, FailedPrecondition when egress is nil,
+// PermissionDenied with the policy's message for a destination that the
+// browser may not reach, and the refusal of dialTunnelTarget for a dial that
+// failed.
+func browserEgressDial(ctx context.Context, egress *browser.EgressDialer, targetAddr string, targetPort uint32) (net.Conn, leapmuxv1.TunnelAddressClass, error) {
+	unspecified := leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_UNSPECIFIED
+	if err := ValidateTunnelTarget(targetAddr, targetPort); err != nil {
+		return nil, unspecified, err
+	}
+	if egress == nil {
+		return nil, unspecified, &channelwire.RPCError{Code: int32(codes.FailedPrecondition), Message: msgNoBrowserEgress}
+	}
+	addr := TunnelTargetAddress(targetAddr, targetPort)
+	// ValidateTunnelTarget limits the port to 1-65535, so it fits.
+	conn, class, err := egress.Dial(ctx, targetAddr, uint16(targetPort))
+	if err != nil {
+		var refused *browser.EgressRefusedError
+		if errors.As(err, &refused) {
+			return nil, unspecified, &channelwire.RPCError{Code: int32(codes.PermissionDenied), Message: refused.Error()}
+		}
+		return nil, unspecified, tunnelDialFailure(ctx, addr, err)
+	}
+	wire := class.TunnelAddressClass()
+	if wire == unspecified {
+		// The dialer never returns a connection with no class. A peer reads
+		// UNSPECIFIED as a refusal, so the connection would be useless anyway.
+		_ = conn.Close()
+		return nil, unspecified, tunnelDialFailure(ctx, addr, errors.New("the browser egress dial stated no address class"))
+	}
+	return conn, wire, nil
+}
+
+// dialTarget dials the target of an open: through the browser egress dialer
+// for a browser_egress open, and with the plain dial otherwise. It returns the
+// class that the `opened` event states, UNSPECIFIED for a plain dial.
+func (m *tunnelManager) dialTarget(ctx context.Context, r *leapmuxv1.OpenTunnelConnRequest) (net.Conn, leapmuxv1.TunnelAddressClass, error) {
+	if r.GetBrowserEgress() {
+		return browserEgressDial(ctx, m.egress, r.GetTargetAddr(), r.GetTargetPort())
+	}
+	dial := m.dialPlain
+	if dial == nil {
+		dial = dialTunnelTarget
+	}
+	conn, err := dial(ctx, r.GetTargetAddr(), r.GetTargetPort())
+	return conn, leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_UNSPECIFIED, err
 }
 
 // sendTunnelDialError answers a failure of dialTunnelTarget with the code and
@@ -710,6 +793,8 @@ func (s *Service) DialLocalTunnel(ctx context.Context, caller channel.Caller, ta
 // openConn dials the target address and streams the conn back: an `opened`
 // event first, then the target's data. OpenTunnelConn is server-streaming, so
 // the dispatcher sends every refusal and dial failure as a stream error frame.
+// A browser_egress open dials through the browser egress dialer, and its
+// `opened` event states the class of the address that it reached.
 func (m *tunnelManager) openConn(ctx context.Context, caller channel.Caller, r *leapmuxv1.OpenTunnelConnRequest, sender channel.ResponseWriter) {
 	connID := r.GetConnId()
 	dialCtx, dialCancel := context.WithCancel(ctx)
@@ -723,7 +808,7 @@ func (m *tunnelManager) openConn(ctx context.Context, caller channel.Caller, r *
 		dialCancel()
 	}()
 
-	conn, err := dialTunnelTarget(dialCtx, r.GetTargetAddr(), r.GetTargetPort())
+	conn, class, err := m.dialTarget(dialCtx, r)
 	if err != nil {
 		sendTunnelDialError(sender, err)
 		return
@@ -737,9 +822,10 @@ func (m *tunnelManager) openConn(ctx context.Context, caller channel.Caller, r *
 	}
 
 	slog.Info("tunnel connection opened", "conn_id", connID,
-		"target", TunnelTargetAddress(r.GetTargetAddr(), r.GetTargetPort()), "user_id", caller.UserID)
+		"target", TunnelTargetAddress(r.GetTargetAddr(), r.GetTargetPort()), "user_id", caller.UserID,
+		"browser_egress", r.GetBrowserEgress())
 
-	if err := sendTunnelOpened(sender); err != nil {
+	if err := sendTunnelOpened(sender, class); err != nil {
 		// Close and evict tc unconditionally: the per-conn watcher may have
 		// already closed it (session/channel death mid-open), and gating the
 		// eviction on winning that race leaked the dead conn in m.conns.
@@ -980,11 +1066,12 @@ func (tc *tunnelConn) close() bool {
 }
 
 // sendTunnelOpened sends the `opened` event, the first frame of every
-// OpenTunnelConn stream that reached its target. The client completes its dial
-// on it.
-func sendTunnelOpened(sender channel.ResponseWriter) error {
+// OpenTunnelConn stream that reached its target, with the class of the address
+// that a browser_egress open dialed (UNSPECIFIED for every other open). The
+// client completes its dial on it.
+func sendTunnelOpened(sender channel.ResponseWriter, class leapmuxv1.TunnelAddressClass) error {
 	if err := sendTunnelEvent(sender, &leapmuxv1.TunnelConnEvent{
-		Event: &leapmuxv1.TunnelConnEvent_Opened{Opened: &leapmuxv1.TunnelConnOpened{}},
+		Event: &leapmuxv1.TunnelConnEvent_Opened{Opened: &leapmuxv1.TunnelConnOpened{AddressClass: class}},
 	}); err != nil {
 		return fmt.Errorf("send tunnel opened event: %w", err)
 	}

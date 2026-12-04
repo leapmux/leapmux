@@ -43,7 +43,8 @@ var scopesByToken = contracts.ScopeByToken
 
 // grantableOrder lists every grantable scope in enum order, which is the
 // canonical order this package sorts by. Enum order groups the families
-// (account, workspace, worker, agent, terminal, file, git, tunnel, admin), so
+// (account, workspace, worker, agent, terminal, file, git, tunnel, admin,
+// browser), so
 // one order serves the stored string, the token response and the consent
 // screen -- and a second ordering cannot drift from it.
 var grantableOrder = contracts.GrantableScopes
@@ -467,8 +468,9 @@ func EveryGrantableScope() ScopeSet {
 //
 // Keeping one definition in authscope prevents same-Worker local IPC from
 // drifting wider than cross-Worker delegation: an agent acting on untrusted
-// prompts can never administer the Hub, touch account credentials, or invoke
-// SCOPE_WORKER_ADMIN procedures (such as mutating SSH host connections).
+// prompts can never administer the Hub, touch account credentials, invoke
+// Worker administration or developer tools setup, or act as the user in a
+// browser tab (taking control, answering approvals, binding agents).
 var delegationCeiling = MustNew(
 	leapmuxv1.Scope_SCOPE_WORKSPACE_READ,
 	leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE,
@@ -481,6 +483,8 @@ var delegationCeiling = MustNew(
 	leapmuxv1.Scope_SCOPE_GIT_READ,
 	leapmuxv1.Scope_SCOPE_GIT_WRITE,
 	leapmuxv1.Scope_SCOPE_TUNNEL_OPEN,
+	leapmuxv1.Scope_SCOPE_BROWSER_READ,
+	leapmuxv1.Scope_SCOPE_BROWSER_WRITE,
 )
 
 // DelegationCeiling returns the scope ceiling enforced on Worker-minted

@@ -33,6 +33,11 @@ message OpenTunnelConnRequest {
   string conn_id = 1;
   string target_addr = 2; // Hostname or IP (DNS resolved at Worker)
   uint32 target_port = 3; // Target port (1-65535)
+  // Applies the browser egress policy at the Worker that dials, after it
+  // resolves target_addr: link-local, cloud metadata, unspecified and
+  // multicast addresses are refused, and the Worker dials the address that
+  // it checked.
+  bool browser_egress = 4;
 }
 
 // Send data from local client to remote target. close_write half-closes the
@@ -94,8 +99,23 @@ message TunnelConnEvent {
   }
 }
 
-// TunnelConnOpened selects TunnelConnEvent.opened. It carries no value.
-message TunnelConnOpened {}
+// TunnelConnOpened selects TunnelConnEvent.opened.
+message TunnelConnOpened {
+  // For a browser_egress dial, the class of the address that the Worker
+  // dialed; UNSPECIFIED for every other dial.
+  TunnelAddressClass address_class = 1;
+}
+
+// TunnelAddressClass is where the address that a browser_egress dial reached
+// lies, as the browser's trust zones see it.
+enum TunnelAddressClass {
+  TUNNEL_ADDRESS_CLASS_UNSPECIFIED = 0;
+  // Loopback, or an address of the dialing Worker's own interfaces.
+  TUNNEL_ADDRESS_CLASS_LOCAL = 1;
+  // A private address of another host.
+  TUNNEL_ADDRESS_CLASS_PRIVATE = 2;
+  TUNNEL_ADDRESS_CLASS_PUBLIC = 3;
+}
 
 // TunnelConnEof selects TunnelConnEvent.eof. It carries no value.
 message TunnelConnEof {}

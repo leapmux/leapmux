@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -85,6 +86,8 @@ func newCodebuddySteerAgent(t *testing.T, clock quartz.Clock, answer func(string
 			AgentID: "test-agent", ProviderName: "codebuddy", Ctx: ctx, Cancel: cancel,
 			Stdin: peer, ProcessDone: processDone, Clock: clock,
 		}),
+		// A steer writes its images under .leapmux/tmp of the working directory.
+		opts:           agent.Options{WorkingDir: t.TempDir()},
 		sink:           agent.NewProviderServices(&agenttest.Sink{}),
 		sessionID:      "session-1",
 		active:         true,
@@ -246,27 +249,46 @@ func TestCodebuddySteerInputWithAFailedWriteIsUncertain(t *testing.T) {
 
 // TestCodebuddySteerInputRefusesAFileThatSteeringDrops pins the refusal of
 // each file that the steer drain of CodeBuddy drops. The drain keeps the text
-// of the blocks only (ny and ly in 2.160.0), so an image, a PDF or a binary
-// file would lose its bytes while its label still tells the model that a file
-// is attached. The queue then sends the input as the next turn, files and all.
+// of the blocks only (ny and ly in 2.160.0), so a PDF or a binary file would
+// lose its bytes while its label still tells the model that a file is
+// attached. The queue then sends the input as the next turn, files and all. A
+// steer with such a file writes none of its images either.
 func TestCodebuddySteerInputRefusesAFileThatSteeringDrops(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		attachments []*leapmuxv1.Attachment
 	}{
-		{name: "an image", attachments: []*leapmuxv1.Attachment{codebuddyOrderPNG()}},
 		{name: "a PDF", attachments: []*leapmuxv1.Attachment{codebuddyOrderPDF()}},
 		{name: "a binary file", attachments: []*leapmuxv1.Attachment{codebuddyOrderBlob()}},
-		{name: "an image after a text file", attachments: []*leapmuxv1.Attachment{codebuddyOrderNotes(), codebuddyOrderPNG()}},
+		{name: "a PDF after an image", attachments: []*leapmuxv1.Attachment{codebuddyOrderPNG(), codebuddyOrderPDF()}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			a, peer := newCodebuddySteerAgent(t, nil, codebuddyControlAnswer(codebuddySteered))
 			assert.ErrorIs(t, agenttest.SteerInput(a, agent.SteerRequest{Content: codebuddyOrderPrompt, Attachments: tc.attachments}), agent.ErrSteeringUnsupported)
 			assert.Empty(t, peer.String(), "a refused steer writes nothing")
+			assert.NoDirExists(t, filepath.Join(a.opts.WorkingDir, ".leapmux"), "a refused steer writes no image file")
 		})
 	}
+}
+
+// The drain would drop an image's bytes too, so SteerInput writes each image
+// to a file under .leapmux/tmp, and the prompt's text block states its path. A
+// text file keeps its own block before it.
+func TestCodebuddySteerInputSavesAnImageToAFile(t *testing.T) {
+	t.Parallel()
+	a, peer := newCodebuddySteerAgent(t, nil, codebuddyControlAnswer(codebuddySteered))
+	require.NoError(t, agenttest.SteerInput(a, agent.SteerRequest{Content: codebuddyOrderPrompt, Attachments: []*leapmuxv1.Attachment{codebuddyOrderNotes(), codebuddyOrderPNG()}}))
+	var frame struct {
+		Request struct {
+			ContentBlocks []json.RawMessage `json:"content_blocks"`
+		} `json:"request"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(oneCodebuddyFrame(t, peer.String())), &frame))
+	require.Len(t, frame.Request.ContentBlocks, 2)
+	assert.JSONEq(t, codebuddyOrderNotesBlock, string(frame.Request.ContentBlocks[0]))
+	assertCodebuddySteerSavedThePNG(t, a, codebuddyOrderPrompt, json.RawMessage("["+string(frame.Request.ContentBlocks[1])+"]"))
 }
 
 // TestCodebuddySteerInputChecksTheFilesBeforeTheTurn pins the order of the two
@@ -277,7 +299,9 @@ func TestCodebuddySteerInputChecksTheFilesBeforeTheTurn(t *testing.T) {
 	t.Parallel()
 	a, peer := newCodebuddySteerAgent(t, nil, codebuddyControlAnswer(codebuddySteered))
 	a.setTurnActive(false)
-	assert.ErrorIs(t, agenttest.SteerInput(a, agent.SteerRequest{Content: codebuddyOrderPrompt, Attachments: []*leapmuxv1.Attachment{codebuddyOrderPNG()}}), agent.ErrSteeringUnsupported)
+	assert.ErrorIs(t, agenttest.SteerInput(a, agent.SteerRequest{Content: codebuddyOrderPrompt, Attachments: []*leapmuxv1.Attachment{codebuddyOrderPDF()}}), agent.ErrSteeringUnsupported)
 	assert.ErrorIs(t, agenttest.SteerInput(a, agent.SteerRequest{Content: codebuddyOrderPrompt, Attachments: []*leapmuxv1.Attachment{codebuddyOrderNotes()}}), agent.ErrNoActiveTurn)
+	assert.ErrorIs(t, agenttest.SteerInput(a, agent.SteerRequest{Content: codebuddyOrderPrompt, Attachments: []*leapmuxv1.Attachment{codebuddyOrderPNG()}}), agent.ErrNoActiveTurn,
+		"an image is no refusal, so the input goes in the next turn as an ended turn's input does")
 	assert.Empty(t, peer.String())
 }

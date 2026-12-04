@@ -13,6 +13,9 @@ enum TabType {
   // tab. Holds no pixels: the tab addresses `(agent_id, seq, image_index)` and
   // the client re-fetches the message. See ImageTabPayload.
   TAB_TYPE_IMAGE = 4;
+  // A browser session: one Chromium browser context that the Worker runs,
+  // with one or more pages. See BrowserTabPayload and WorkerBrowserService.
+  TAB_TYPE_BROWSER = 5;
 }
 
 // WorkspaceArchiveState identifies whether a workspace accepts mutations and

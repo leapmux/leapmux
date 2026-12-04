@@ -174,6 +174,7 @@ func (s *stubProvider) ClearContext() (string, error) {
 }
 func (s *stubProvider) Wait() error                                     { return nil }
 func (s *stubProvider) Stderr() string                                  { return "" }
+func (s *stubProvider) RootPID() int                                    { return 0 }
 func (s *stubProvider) HandleOutput([]byte)                             {}
 func (s *stubProvider) OptionGroups() []*leapmuxv1.AvailableOptionGroup { return s.groups }
 func (s *stubProvider) SettingsSnapshot() agent.SettingsApplyResult {
@@ -388,6 +389,103 @@ type blockingStub struct {
 }
 
 func (b *blockingStub) Wait() error { <-b.waitCh; return nil }
+
+// rootPIDStub is a blockingStub whose process runs as pid.
+type rootPIDStub struct {
+	blockingStub
+	pid int
+}
+
+func (s *rootPIDStub) RootPID() int { return s.pid }
+
+func TestManagerRootPIDs(t *testing.T) {
+	t.Parallel()
+	m := agent.NewManager(testRegistry, nil)
+	assert.Empty(t, m.RootPIDs(), "no agent runs")
+
+	m.PutAgentForTest("running", &rootPIDStub{pid: 4242})
+	m.PutAgentForTest("no-process", &rootPIDStub{})
+	assert.Equal(t, map[string]int32{"running": 4242}, m.RootPIDs(), "an agent that runs no process is absent")
+}
+
+func TestManagerRootPIDsOmitAnAgentWhoseProcessExited(t *testing.T) {
+	t.Parallel()
+	m := agent.NewManager(testRegistry, nil)
+	duringExit := make(chan map[string]int32, 1)
+	m.SetOnExit(func(agent.ProcessExit) { duringExit <- m.RootPIDs() })
+	provider := &rootPIDStub{blockingStub: blockingStub{waitCh: make(chan struct{})}, pid: 4242}
+	_, err := m.StartAgentWith(context.Background(), agent.Options{
+		AgentID: "exiting", WorkingDir: t.TempDir(),
+	}, agenttest.Nop(), func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+		return provider, nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int32{"exiting": 4242}, m.RootPIDs())
+
+	close(provider.waitCh)
+	select {
+	case pids := <-duringExit:
+		// The slot stays registered through the exit callback, but the OS can
+		// give the exited process's PID to another process.
+		assert.Empty(t, pids, "an exited process's PID is absent while its slot stays registered")
+	case <-time.After(30 * time.Second):
+		t.Fatal("the exit callback did not run")
+	}
+}
+
+// blockingRootPIDStub is a stubProvider whose RootPID blocks until release
+// closes, after it closes entered.
+type blockingRootPIDStub struct {
+	stubProvider
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (s *blockingRootPIDStub) RootPID() int {
+	close(s.entered)
+	<-s.release
+	return 4242
+}
+
+// RootPIDs asks each provider outside the manager's lock: a provider whose
+// RootPID waits on a lock of its own must not hold the manager's lock while
+// it waits, or a manager write behind it would block every reader.
+func TestManagerRootPIDsAskEachProviderOutsideTheManagersLock(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.DeadlineContext(t)
+	m := agent.NewManager(testRegistry, nil)
+	provider := &blockingRootPIDStub{entered: make(chan struct{}), release: make(chan struct{})}
+	m.PutAgentForTest("slow", provider)
+
+	result := make(chan map[string]int32, 1)
+	go func() { result <- m.RootPIDs() }()
+	select {
+	case <-provider.entered:
+	case <-ctx.Done():
+		t.Fatal("RootPIDs did not ask the provider")
+	}
+
+	// A write of the manager's state proceeds while RootPID runs.
+	written := make(chan struct{})
+	go func() {
+		m.PutAgentForTest("other", &rootPIDStub{pid: 7})
+		close(written)
+	}()
+	select {
+	case <-written:
+	case <-ctx.Done():
+		close(provider.release)
+		t.Fatal("RootPIDs held the manager's lock while a provider's RootPID ran")
+	}
+
+	close(provider.release)
+	select {
+	case pids := <-result:
+		assert.Equal(t, map[string]int32{"slow": 4242}, pids, "the agent added during the call is not part of its snapshot")
+	case <-ctx.Done():
+		t.Fatal("RootPIDs did not return")
+	}
+}
 
 // exitedStub is a stubProvider whose process already exited. Its Wait answers
 // err at once.

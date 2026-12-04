@@ -148,3 +148,31 @@ func TestValidateAudioAttachment(t *testing.T) {
 		})
 	}
 }
+
+func TestAttachmentFileNameStaysInsideAndUnique(t *testing.T) {
+	t.Parallel()
+	taken := map[string]bool{}
+	assert.Equal(t, "notes.md", AttachmentFileName("notes.md", "attachment.txt", taken))
+	assert.Equal(t, "notes-2.md", AttachmentFileName("notes.md", "attachment.txt", taken))
+	assert.Equal(t, "notes-3.md", AttachmentFileName("dir/notes.md", "attachment.txt", taken))
+	assert.Equal(t, "passwd", AttachmentFileName("../../etc/passwd", "attachment.txt", taken), "a path cannot leave the directory")
+	assert.Equal(t, "evil.txt", AttachmentFileName(`..\..\evil.txt`, "attachment.txt", taken))
+	assert.Equal(t, "attachment.txt", AttachmentFileName("", "attachment.txt", taken))
+	assert.Equal(t, "attachment-2.txt", AttachmentFileName("..", "attachment.txt", taken))
+	assert.Equal(t, ".gitignore", AttachmentFileName(".gitignore", "attachment.txt", taken), "a dot file keeps its name")
+	taken = map[string]bool{"a-2.txt": true}
+	assert.Equal(t, "a.txt", AttachmentFileName("a.txt", "attachment.txt", taken))
+	assert.Equal(t, "a-3.txt", AttachmentFileName("a.txt", "attachment.txt", taken), "a number another file took is skipped")
+}
+
+// A drive prefix, a Windows stream name, and a control character never reach
+// the file system or break the line that states the name.
+func TestAttachmentFileNameReplacesColonsAndControlCharacters(t *testing.T) {
+	t.Parallel()
+	taken := map[string]bool{}
+	assert.Equal(t, "C_evil.txt", AttachmentFileName("C:evil.txt", "attachment.txt", taken))
+	assert.Equal(t, "evil.txt", AttachmentFileName(`C:\Users\me\evil.txt`, "attachment.txt", taken))
+	assert.Equal(t, "file.txt_stream", AttachmentFileName("file.txt:stream", "attachment.txt", taken))
+	assert.Equal(t, "two_lines.png", AttachmentFileName("two\nlines.png", "image.png", taken))
+	assert.Equal(t, "tab_and_bell_.png", AttachmentFileName("tab\tand\abell\x7f.png", "image.png", taken))
+}

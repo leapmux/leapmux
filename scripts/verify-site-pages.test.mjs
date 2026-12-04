@@ -350,7 +350,7 @@ describe('docImageSizeErrors', () => {
 
 describe('verifyBuiltSiteArtifacts', () => {
   function createMockConfigReference() {
-    const metrics = Array.from({ length: 21 }, (_, index) => ({
+    const metrics = Array.from({ length: 22 }, (_, index) => ({
       name: `leapmux_metric_${index + 1}`,
       type: 'Counter',
       labels: [],
@@ -585,7 +585,7 @@ describe('verifyBuiltSiteArtifacts', () => {
       expect(errors).toContain('llms-full.txt: contains unexpanded Hugo shortcode')
       expect(errors).toContain('llms-full.txt: missing core guide heading "# Troubleshooting"')
       expect(errors).toContain('config-reference.json: missing populated section "hub-configuration"')
-      expect(errors).toContain('config-reference.json: found 0 unique leapmux_ metrics (0 total), expected 21')
+      expect(errors).toContain('config-reference.json: found 0 unique leapmux_ metrics (0 total), expected 22')
       expect(errors).toContain('site/public/pagefind/pagefind-ui.js: unused Pagefind stock UI asset should be pruned')
       expect(errors).toContain('docs/admin/configuration/index.html: article:section is "Documentation", expected "Administration"')
       expect(errors).toContain('docs/recipes/parallel-agents/index.html: article:section is "Documentation", expected "Workflow Recipes"')

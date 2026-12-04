@@ -1552,6 +1552,45 @@ describe('useTabHydrators', () => {
       d()
     })
 
+    // A Browser tab is payload-backed too: without the payload its pane knows
+    // no URL, no owner and no binding, so the label and the banner stay blank.
+    it('fetches the URL and the two roles for a browser tab', async () => {
+      mockGetTabPayload.mockResolvedValueOnce({
+        payload: {
+          workingDir: '/repo',
+          kind: {
+            case: 'browser',
+            value: {
+              url: 'http://localhost:5173/settings',
+              ownerTabId: 'agent-1',
+              boundAgentId: '',
+              networkWorkerId: '',
+              profile: '',
+            },
+          },
+        },
+      })
+      const s = setup()
+      const d = createRoot((dispose) => {
+        s.add(TabType.BROWSER, 'b1')
+        s.mount()
+        return dispose
+      })
+      await flush()
+      await flush()
+
+      expect(mockGetTabPayload).toHaveBeenCalledTimes(1)
+      expect(mockGetTabPayload.mock.calls[0]?.[0]).toBe('w1')
+      expect(s.view.getBrowserTab('b1')).toMatchObject({
+        url: 'http://localhost:5173/settings',
+        ownerTabId: 'agent-1',
+        boundAgentId: '',
+        workingDir: '/repo',
+      })
+      expect(s.metadata.get('b1')?.hydrated).toBe(true)
+      d()
+    })
+
     /**
      * A tab the private-event stream already answered for is not fetched at
      * all. `TabPayloadRegistered` carries the same `(file_path, working_dir)`

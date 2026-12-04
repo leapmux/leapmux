@@ -444,6 +444,7 @@ describe('AddTunnelDialog key trust', () => {
 
     await vi.runOnlyPendingTimersAsync()
     expect(screen.getByTestId('tunnel-key-mismatch')).toHaveTextContent('The Hub reported a different Worker key.')
+    expect(screen.getByTestId('tunnel-key-mismatch')).toHaveTextContent('Compare the presented fingerprint with the one the Worker logs when it starts.')
     expect(screen.getByTestId('tunnel-expected-fingerprint')).toHaveTextContent('deep-idea-obey-tack')
     expect(screen.getByTestId('tunnel-presented-fingerprint')).toHaveTextContent('calm-lion-fern-arch')
     expect(onCreated).not.toHaveBeenCalled()

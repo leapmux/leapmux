@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Test opaque frame</title>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 0; }
+    iframe { position: absolute; left: 0; top: 0; width: 300px; height: 200px; border: 0; }
+  </style>
+</head>
+<body>
+  <!--
+    A data: frame has an opaque origin: LeapMux cannot tell its site, so an agent's action in it waits for an approval
+    that offers no site to allow. The frame covers the top left 300 x 200 px of the page, and its button fills it.
+  -->
+  <iframe id="opaque" title="Opaque frame" src="data:text/html,%3Cbody%20style%3D%22margin%3A0%22%3E%3Cbutton%20style%3D%22width%3A300px%3Bheight%3A200px%22%3EPress%3C%2Fbutton%3E%3C%2Fbody%3E"></iframe>
+</body>
+</html>

@@ -23,6 +23,8 @@ const requiredChecks = Object.freeze([
   'windows',
   'docker (alpine)',
   'docker (ubuntu)',
+  'docker (alpine-browser)',
+  'docker (ubuntu-browser)',
   'dependency-age',
   'NOTICE',
 ].map(context => Object.freeze({ context, integration_id: 15368 })))

@@ -27,6 +27,7 @@ import (
 	"github.com/leapmux/leapmux/internal/tunnelflow"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 )
 
@@ -1495,8 +1496,8 @@ func requireStreamRefusal(t *testing.T, w *testResponseWriter, code codes.Code) 
 
 // requireTunnelOpened asserts that an OpenTunnelConn dispatch reached its
 // target: no unary reply at all, and an `opened` event as the first stream
-// frame.
-func requireTunnelOpened(t *testing.T, w *testResponseWriter) {
+// frame. It returns the address class that the event states.
+func requireTunnelOpened(t *testing.T, w *testResponseWriter) leapmuxv1.TunnelAddressClass {
 	t.Helper()
 	require.Empty(t, w.errors, "the tunnel conn must open")
 	require.Empty(t, w.responses, "OpenTunnelConn is server-streaming and sends no unary reply")
@@ -1506,6 +1507,137 @@ func requireTunnelOpened(t *testing.T, w *testResponseWriter) {
 	var event leapmuxv1.TunnelConnEvent
 	require.NoError(t, proto.Unmarshal(frames[0].GetPayload(), &event))
 	require.NotNil(t, event.GetOpened(), "the first frame must be the opened event, got %v", &event)
+	return event.GetOpened().GetAddressClass()
+}
+
+// recordingEgressDialer is a browser egress dialer whose TCP dials are
+// recorded, and refused, so a test proves that a refused destination was never
+// dialed.
+func recordingEgressDialer(dialed *[]string, mu *sync.Mutex) *browser.EgressDialer {
+	return &browser.EgressDialer{
+		DialContext: func(_ context.Context, _, address string) (net.Conn, error) {
+			mu.Lock()
+			*dialed = append(*dialed, address)
+			mu.Unlock()
+			return nil, errors.New("the test refuses every dial")
+		},
+	}
+}
+
+// A browser_egress open of the cloud metadata address is refused with the
+// browser egress policy's message, before any dial.
+func TestOpenTunnelConn_BrowserEgressRefusesTheMetadataAddress(t *testing.T) {
+	var mu sync.Mutex
+	var dialed []string
+	_, d, w := setupTestService(t, withBrowserEgress(recordingEgressDialer(&dialed, &mu)))
+	dispatch(d, leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure, &leapmuxv1.OpenTunnelConnRequest{
+		ConnId:        "egress-metadata",
+		TargetAddr:    "169.254.169.254",
+		TargetPort:    80,
+		BrowserEgress: true,
+	}, w)
+
+	message := requireStreamRefusal(t, w, codes.PermissionDenied)
+	assert.Equal(t, "the browser may not reach 169.254.169.254 (a link-local address)", message)
+	mu.Lock()
+	assert.Empty(t, dialed, "a refused destination is never dialed")
+	mu.Unlock()
+}
+
+// A browser_egress open of a loopback target connects through the Worker's
+// browser egress dialer, and the `opened` event states LOCAL.
+func TestOpenTunnelConn_BrowserEgressStatesTheClassOfTheAddress(t *testing.T) {
+	target := listenForTunnelTarget(t)
+	_, d, w := setupTestService(t, withBrowserEgress(browser.NewEgressDialer(nil)))
+	dispatch(d, leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure, &leapmuxv1.OpenTunnelConnRequest{
+		ConnId:        "egress-loopback",
+		TargetAddr:    "127.0.0.1",
+		TargetPort:    target.port(),
+		BrowserEgress: true,
+	}, w)
+
+	assert.Equal(t, leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_LOCAL, requireTunnelOpened(t, w))
+	target.nextAccepted(t)
+}
+
+// A plain open keeps its behavior: the policy does not apply, so the dial of
+// the metadata address is attempted, and the `opened` event states no class.
+func TestOpenTunnelConn_APlainOpenAppliesNoBrowserEgressPolicy(t *testing.T) {
+	var mu sync.Mutex
+	var egressDialed []string
+	svc, d, w := setupTestService(t, withBrowserEgress(recordingEgressDialer(&egressDialed, &mu)))
+	var plainDialed []string
+	manager := svc.tunnels.Load()
+	require.NotNil(t, manager)
+	// Set before the dispatch, which runs the handler after this write.
+	manager.dialPlain = func(_ context.Context, targetAddr string, targetPort uint32) (net.Conn, error) {
+		mu.Lock()
+		plainDialed = append(plainDialed, TunnelTargetAddress(targetAddr, targetPort))
+		mu.Unlock()
+		local, remote := net.Pipe()
+		t.Cleanup(func() { _ = remote.Close() })
+		return local, nil
+	}
+	dispatch(d, leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure, &leapmuxv1.OpenTunnelConnRequest{
+		ConnId:     "plain-metadata",
+		TargetAddr: "169.254.169.254",
+		TargetPort: 80,
+	}, w)
+
+	assert.Equal(t, leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_UNSPECIFIED, requireTunnelOpened(t, w))
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []string{"169.254.169.254:80"}, plainDialed, "a plain open dials its target as before")
+	assert.Empty(t, egressDialed, "a plain open never reaches the browser egress dialer")
+}
+
+// A Service built without a browser egress dialer refuses every browser_egress
+// open, and dials nothing.
+func TestOpenTunnelConn_BrowserEgressWithoutADialerIsRefused(t *testing.T) {
+	target := listenForTunnelTarget(t)
+	_, d, w := setupTestService(t)
+	dispatch(d, leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure, &leapmuxv1.OpenTunnelConnRequest{
+		ConnId:        "egress-without-dialer",
+		TargetAddr:    "127.0.0.1",
+		TargetPort:    target.port(),
+		BrowserEgress: true,
+	}, w)
+
+	assert.Equal(t, "this Worker has no browser egress", requireStreamRefusal(t, w, codes.FailedPrecondition))
+	target.requireNothingDialed(t)
+}
+
+// A browser_egress open checks its target as a plain open does.
+func TestOpenTunnelConn_BrowserEgressRefusesAnInvalidTarget(t *testing.T) {
+	_, d, w := setupTestService(t, withBrowserEgress(browser.NewEgressDialer(nil)))
+	dispatch(d, leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure, &leapmuxv1.OpenTunnelConnRequest{
+		ConnId:        "egress-invalid",
+		TargetAddr:    "127.0.0.1",
+		TargetPort:    0,
+		BrowserEgress: true,
+	}, w)
+
+	assert.Equal(t, "target_port must be 1-65535", requireStreamRefusal(t, w, codes.InvalidArgument))
+}
+
+// A browser_egress dial that fails for a reason other than the policy is
+// answered as a plain dial's failure is.
+func TestOpenTunnelConn_BrowserEgressReportsAFailedDial(t *testing.T) {
+	var mu sync.Mutex
+	var dialed []string
+	_, d, w := setupTestService(t, withBrowserEgress(recordingEgressDialer(&dialed, &mu)))
+	dispatch(d, leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure, &leapmuxv1.OpenTunnelConnRequest{
+		ConnId:        "egress-dial-fails",
+		TargetAddr:    "127.0.0.1",
+		TargetPort:    9,
+		BrowserEgress: true,
+	}, w)
+
+	message := requireStreamRefusal(t, w, codes.Internal)
+	assert.Equal(t, "dial 127.0.0.1:9: the test refuses every dial", message)
+	mu.Lock()
+	assert.Equal(t, []string{"127.0.0.1:9"}, dialed)
+	mu.Unlock()
 }
 
 type tunnelEchoReader struct {

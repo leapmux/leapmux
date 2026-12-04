@@ -50,6 +50,7 @@ import {
   sshHostDisplayName,
 } from './sshHostFormat'
 import { TabTunnelRows } from './TabTunnelRows'
+import { TUNNEL_KEY_MISMATCH_ADVICE, TUNNEL_KEY_MISMATCH_LEAD } from './tunnelKeyMismatch'
 import { TunnelRow } from './TunnelRow'
 import { verifyWorkerKey, WorkerKeyPinMissingError } from './verifyWorkerKey'
 import { WorkerContextMenu } from './WorkerContextMenu'
@@ -617,7 +618,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                             {mismatch => (
                               <div class={styles.tunnelStopped} data-testid="tunnel-stopped">
                                 <div class={styles.tunnelStoppedReason} data-testid="tunnel-stopped-reason">
-                                  Stopped. The Hub reported a different Worker key.
+                                  {`Stopped. ${TUNNEL_KEY_MISMATCH_LEAD}`}
                                 </div>
                                 <div class={styles.tunnelFingerprints}>
                                   <div>
@@ -636,7 +637,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                                     <div class={errorText} role="alert" data-testid="tunnel-verify-error">{message()}</div>
                                   )}
                                 </Show>
-                                <div>Compare the presented fingerprint with the one the Worker logs when it starts.</div>
+                                <div>{TUNNEL_KEY_MISMATCH_ADVICE}</div>
                                 <div class={styles.tunnelStoppedActions}>
                                   <button
                                     type="button"

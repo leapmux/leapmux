@@ -16,6 +16,7 @@ This section covers the day-to-day LeapMux workflow: organizing workspaces and s
   {{< card link="/docs/using/worktrees-and-branches/" title="Worktrees & Branches" icon="code" subtitle="Run each agent in its own git worktree and branch safely." >}}
   {{< card link="/docs/using/tabs-and-layout/" title="Tabs & Layout" icon="view-grid" subtitle="Tabs, splits, grids, floating windows, and mobile drawers." >}}
   {{< card link="/docs/using/terminals/" title="Terminals" icon="terminal" subtitle="Run shell terminals and per-directory Quake panels on any Worker." >}}
+  {{< card link="/docs/using/browser/" title="Browser Tabs" icon="globe-alt" subtitle="Watch live pages that a Worker's browser renders, and take control from agents." >}}
   {{< card link="/docs/using/file-browser/" title="File Browser" icon="folder" subtitle="Browse files with live git status, previews, and inline diffs." >}}
   {{< card link="/docs/using/agent-skills/" title="Agent Skills" icon="sparkles" subtitle="Install and auto-sync curated multi-agent SKILL.md playbooks." >}}
   {{< card link="/docs/using/cli-guide/" title="CLI Guide" icon="chip" subtitle="Authenticate, script agents and terminals, stream events, and open tunnels." >}}

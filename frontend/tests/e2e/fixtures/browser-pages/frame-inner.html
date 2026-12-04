@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Test inner frame</title>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 12px; }
+    input { font: inherit; padding: 4px 8px; }
+    button { font: inherit; padding: 4px 16px; }
+  </style>
+</head>
+<body>
+  <!-- The page that frame-outer.html embeds from the other origin. Its controls work as the form page's do. -->
+  <h1>Inner frame</h1>
+  <label for="note">Note</label>
+  <input id="note" name="note" type="text" autocomplete="off">
+  <button type="button" id="inner">Press inside the frame</button>
+  <section id="result" aria-label="Inner result" aria-live="polite">Not pressed</section>
+  <script>
+    document.getElementById('inner').addEventListener('click', () => {
+      document.getElementById('result').textContent = 'Pressed'
+    })
+  </script>
+</body>
+</html>

@@ -100,6 +100,8 @@ Immediate items always deliver ahead of scheduled items, and scheduled items del
 
 With an **empty composer** while a turn runs, pressing `⌘Enter` / `Ctrl+Enter` resumes a paused queue (or opens **Recover login** when login recovery is required) and triggers **Steer** or **Preempt** on the first waiting item in one step. Clicking the row's **Steer** or **Preempt** button directly acts on that item without unpausing a paused queue. If a provider drops a steered item before reading it (for example, after an interrupt), LeapMux re-queues it automatically and notes that in the transcript.
 
+ZCode, CodeBuddy, Kiro, and Dirac take only text in a running turn. When you steer an item with an image into one of them, the Worker saves each image to a new file in `.leapmux/tmp/steer-images/` at the top level of the agent's repository, or of its working directory outside a repository, and adds the path of each file to the steered text. The agent then reads the image from the file. Git ignores these files, because LeapMux adds `.leapmux/tmp/` to `.git/info/exclude`. ZCode and CodeBuddy put the content of a text file into the steered text. Any other file, such as a PDF, sends the item in the next turn instead, and so does a text file on Kiro and Dirac.
+
 ### Messages from other agents
 
 When another agent sends a message via `leapmux agent send`, the Worker derives sender identity from the calling tab's credentials. The recipient reads the message exactly as the sender wrote it, so a slash command in it runs as a command, and the transcript and queue display the sender's icon and tab title beside it. **Edit** is disabled on agent-sent queue rows, while reordering, deletion, and steering work normally.

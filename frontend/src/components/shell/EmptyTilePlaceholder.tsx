@@ -1,5 +1,6 @@
 import type { Component } from 'solid-js'
 import Bot from 'lucide-solid/icons/bot'
+import Globe from 'lucide-solid/icons/globe'
 import Terminal from 'lucide-solid/icons/terminal'
 import { Show } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
@@ -16,6 +17,7 @@ interface EmptyTilePlaceholderProps {
   showActions: boolean
   onOpenAgent: () => void
   onOpenTerminal: () => void
+  onOpenBrowser: () => void
 }
 
 export const EmptyTilePlaceholder: Component<EmptyTilePlaceholderProps> = (props) => {
@@ -61,6 +63,16 @@ export const EmptyTilePlaceholder: Component<EmptyTilePlaceholderProps> = (props
               <Show when={getShortcutHintsText('app.newTerminal')}>
                 {shortcut => <span class={styles.emptyTileActionShortcut}>{shortcut()}</span>}
               </Show>
+            </span>
+          </button>
+          <button
+            class="outline"
+            data-testid="empty-tile-open-browser"
+            onClick={() => props.onOpenBrowser()}
+          >
+            <Icon icon={Globe} size="sm" />
+            <span class={styles.emptyTileActionContent}>
+              <span>Open a new browser tab</span>
             </span>
           </button>
         </div>

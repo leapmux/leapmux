@@ -32,6 +32,8 @@ func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Ca
 		scope = leapmuxv1.Scope_SCOPE_TERMINAL_WRITE
 	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
 		scope = leapmuxv1.Scope_SCOPE_FILE_READ
+	case leapmuxv1.TabType_TAB_TYPE_BROWSER:
+		scope = leapmuxv1.Scope_SCOPE_BROWSER_READ
 	default:
 		return false
 	}
@@ -58,6 +60,13 @@ func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Ca
 	if row.TabType != int64(kind) {
 		unlock()
 		sendInvalidArgument(sender, "the tab type does not match its creation")
+		return true
+	}
+	// Before both the replay of a recorded cancellation and the request of a
+	// new one, so a refused cancel persists nothing.
+	if err := refuseForeignBrowserCreationCancel(caller, row); err != nil {
+		unlock()
+		sendBrowserError(sender, err)
 		return true
 	}
 	if row.State == creationCanceled && row.CancelAction.Valid {

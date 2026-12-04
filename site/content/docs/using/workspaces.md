@@ -5,7 +5,7 @@ type: docs
 weight: 1
 ---
 
-A **workspace** is the top-level container you work inside. It holds a tiling layout of coding agent, terminal, file, and image tabs. Each tab runs on a Worker (machine) in a working directory, usually on its own git branch or worktree. Workspaces persist across restarts and sync live across every browser and desktop app where you sign in.
+A **workspace** is the top-level container you work inside. It holds a tiling layout of coding agent, terminal, browser, file, and image tabs. Each tab runs on a Worker (machine) in a working directory, usually on its own git branch or worktree. Workspaces persist across restarts and sync live across every browser and desktop app where you sign in.
 
 For how workspaces relate to Hubs, Workers, tiles, and tabs, see [Concepts & Topologies](/docs/getting-started/concepts/). For everything inside a workspace — tabs, splits, grids, and floating windows — see [Tabs & Layout](/docs/using/tabs-and-layout/).
 

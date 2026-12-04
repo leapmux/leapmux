@@ -32,7 +32,7 @@ func (svc *Service) liveWorktreeTabs(ctx context.Context) ([]liveWorktreeTab, er
 			key:        newOwnedTabKey(row.TabType, row.TabID, row.UserID),
 			workingDir: row.WorkingDir, linkDir: row.WorkingDir,
 		}
-		if row.TabType == leapmuxv1.TabType_TAB_TYPE_FILE || row.TabType == leapmuxv1.TabType_TAB_TYPE_IMAGE {
+		if row.TabType == leapmuxv1.TabType_TAB_TYPE_FILE || row.TabType == leapmuxv1.TabType_TAB_TYPE_IMAGE || row.TabType == leapmuxv1.TabType_TAB_TYPE_BROWSER {
 			payload, err := decodeTabPayload(row.Payload)
 			tab.err = err
 			if err == nil {

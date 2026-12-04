@@ -568,6 +568,12 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		traceTabClosePhase("inspect", tab.GetTabId(), "handler_begin")
 		ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
 		defer cancel()
+		// The CLI asks here before it tombstones the tab, so the browser's
+		// close rules stop a close before the Hub removes the tab.
+		if err := svc.checkTabsClose(ctx, caller, []*leapmuxv1.TabIdent{tab}); err != nil {
+			sendBrowserError(sender, err)
+			return
+		}
 		resp, err := svc.inspectLastTabClose(ctx, tab.GetTabType(), tab.GetTabId(), caller.UserID.String())
 		if err != nil {
 			slog.Error("inspect last tab close failed", "tab_type", tab.GetTabType(), "tab_id", tab.GetTabId(), "error", err)
@@ -598,6 +604,10 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure, dispatchTracked, func(ctx context.Context, caller channel.Caller, r *leapmuxv1.InspectTabsCloseRequest, sender channel.ResponseWriter) {
 		ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
 		defer cancel()
+		if err := svc.checkTabsClose(ctx, caller, r.GetTabs()); err != nil {
+			sendBrowserError(sender, err)
+			return
+		}
 		resp, err := svc.inspectTabsClose(ctx, r.GetTabs(), caller.UserID.String())
 		if err != nil {
 			slog.Error("inspect tabs close failed", "tab_count", len(r.GetTabs()), "error", err)
@@ -2379,7 +2389,7 @@ func (svc *Service) readTabWorkingDir(ctx context.Context, tabType leapmuxv1.Tab
 			return "", err
 		}
 		return terminalRow.WorkingDir, nil
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_BROWSER:
 		payload, err := svc.TabPayloads.Get(ctx, userID, tabID)
 		if err != nil {
 			return "", fmt.Errorf("resolve tab payload working dir: %w", err)

@@ -12,6 +12,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	"github.com/leapmux/leapmux/util/version"
 )
 
@@ -115,4 +116,60 @@ func TestGetWorkerSystemInfoReportsSshCapabilities(t *testing.T) {
 			assert.Equal(t, tc.wantSshAvail, resp.GetSshAvailable())
 		})
 	}
+}
+
+func TestGetWorkerSystemInfoReportsTheBrowser(t *testing.T) {
+	t.Parallel()
+	for _, enabled := range []bool{true, false} {
+		svc, d, w := setupTestService(t)
+		svc.BrowserEnabled = enabled
+		svc.Browsers = newFakeBrowserManager(svc)
+
+		dispatch(d, leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, &leapmuxv1.GetWorkerSystemInfoRequest{}, w)
+		require.Empty(t, w.errors)
+		require.Len(t, w.responses, 1)
+		var resp leapmuxv1.GetWorkerSystemInfoResponse
+		require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+		assert.Equal(t, enabled, resp.GetBrowser().GetEnabled())
+		assert.True(t, resp.GetBrowser().GetAvailable())
+		assert.Equal(t, "/fake/chrome", resp.GetBrowser().GetExecutable())
+		assert.Equal(t, "158.0.8127.107", resp.GetBrowser().GetVersion())
+	}
+}
+
+func TestGetWorkerSystemInfoWithoutABrowserManager(t *testing.T) {
+	t.Parallel()
+	svc, d, w := setupTestService(t)
+	svc.Browsers = nil
+	dispatch(d, leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, &leapmuxv1.GetWorkerSystemInfoRequest{}, w)
+	require.Len(t, w.responses, 1)
+	var resp leapmuxv1.GetWorkerSystemInfoResponse
+	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+	assert.False(t, resp.GetBrowser().GetAvailable())
+	assert.NotEmpty(t, resp.GetBrowser().GetReason())
+}
+
+// A Worker that cannot run a browser reports each field of the manager's
+// probe: why no browser runs, and the command that installs one.
+func TestGetWorkerSystemInfoReportsAnUnavailableBrowser(t *testing.T) {
+	t.Parallel()
+	svc, d, w := setupTestService(t)
+	svc.BrowserEnabled = true
+	fake := newFakeBrowserManager(svc)
+	fake.availability = &browser.Availability{
+		Reason:         "No Chromium was found on this Worker.",
+		InstallCommand: "leapmux worker browser install",
+	}
+	svc.Browsers = fake
+
+	dispatch(d, leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, &leapmuxv1.GetWorkerSystemInfoRequest{}, w)
+	require.Empty(t, w.errors)
+	require.Len(t, w.responses, 1)
+	var resp leapmuxv1.GetWorkerSystemInfoResponse
+	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+	assert.True(t, proto.Equal(&leapmuxv1.BrowserAvailability{
+		Enabled:        true,
+		Reason:         "No Chromium was found on this Worker.",
+		InstallCommand: "leapmux worker browser install",
+	}, resp.GetBrowser()), "got %v", resp.GetBrowser())
 }

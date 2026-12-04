@@ -5065,6 +5065,8 @@ func tabTypeReadScope(tabType leapmuxv1.TabType) (leapmuxv1.Scope, bool) {
 		return leapmuxv1.Scope_SCOPE_AGENT_READ, true
 	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 		return leapmuxv1.Scope_SCOPE_TERMINAL_READ, true
+	case leapmuxv1.TabType_TAB_TYPE_BROWSER:
+		return leapmuxv1.Scope_SCOPE_BROWSER_READ, true
 	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
 		return leapmuxv1.Scope_SCOPE_UNSPECIFIED, false
 	}

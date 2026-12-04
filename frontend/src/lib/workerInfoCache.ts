@@ -19,8 +19,26 @@ export interface WorkerInfo {
   buildTime: string
   sshHostsEnabled?: boolean
   sshAvailable?: boolean
+  /**
+   * The four facts of `GetWorkerSystemInfoResponse.browser` that the UI reads:
+   * whether the Worker can run a browser, whether `--browser-enabled` allows
+   * Browser tabs, why it cannot run one, and the command that installs what is
+   * missing. Each is absent when the Worker reported no browser section, which
+   * reads as unknown, not as unavailable.
+   *
+   * Flat scalars rather than one nested object, so the shallow comparisons of
+   * this record (`fetchWorkerInfo`, `workerProjectionsEqual`) still see a
+   * change in any of them.
+   */
+  browserAvailable?: boolean
+  browserEnabled?: boolean
+  browserReason?: string
+  browserInstallCommand?: string
   updatedAt: number // Date.now()
 }
+
+/** The part of a Worker's system info that says whether it can open Browser tabs. */
+export type WorkerBrowserInfo = Pick<WorkerInfo, 'browserAvailable' | 'browserEnabled' | 'browserReason' | 'browserInstallCommand'>
 
 export async function getWorkerInfo(workerId: string): Promise<WorkerInfo | null> {
   return (await localStorageLoad<WorkerInfo>(`${PREFIX_WORKER_INFO}${workerId}`)) ?? null

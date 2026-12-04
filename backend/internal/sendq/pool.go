@@ -111,6 +111,12 @@ var ErrPoolPressure = errors.New("sendq: evicted to reclaim shared queue memory"
 // that is the asker, the asker dies -- it is the genuine hog. Otherwise the
 // holder is torn down and the asker retries into the bytes that frees.
 //
+// A Writer with lanes (see lane.go) applies the same rule one level down. As
+// the asker, it sheds its largest lane instead of dying, and dies only when its
+// connection lane holds the most. As the holder, it sheds its largest lanes
+// until it is back at its floor and keeps its connection; it is torn down only
+// when its connection lane alone holds more than the floor.
+//
 // The scan is O(members) under the pool's mutex, and it runs from Enqueue --
 // i.e. ON the enqueue path, just only on the turns that fail admission. A
 // saturated pool is therefore also the moment its members pay for the scan, and
@@ -220,7 +226,8 @@ type Pool struct {
 	// than by evicting, i.e. occasions when the pool was too small to guarantee
 	// every connection its minimum. Non-zero means raise Capacity.
 	overcommits atomic.Int64
-	// evictions counts members torn down to reclaim pool bytes.
+	// evictions counts members torn down to reclaim pool bytes. A member that
+	// survived its eviction by shedding lanes is not counted.
 	evictions atomic.Int64
 
 	mu sync.Mutex
@@ -333,6 +340,7 @@ func (p *Pool) Used() int64 { return p.used.Load() }
 func (p *Pool) Members() int64 { return p.members.Load() }
 
 // Evictions reports how many members have been torn down to reclaim pool bytes.
+// A member that shed lanes and kept its connection is not counted.
 func (p *Pool) Evictions() int64 { return p.evictions.Load() }
 
 // Overcommits reports how many times the pool granted a guaranteed floor it did
@@ -429,25 +437,27 @@ type member struct {
 	// living under the owner's mutex. It equals this member's contribution to
 	// Pool.used only when its buffers are its own; see SharedMember.
 	charged atomic.Int64
-	// evict tears the owning connection down and reports whether it actually
-	// reclaimed anything. Installed at attach; invoked by another member's
-	// goroutine with no lock held, exactly as the write watchdog's AfterFunc
-	// already does.
-	evict func(error) bool
+	// evict answers a nomination: it tears the owning connection down, or, for
+	// a Writer with lanes, sheds lanes down to the floor, and reports what it
+	// did. Installed at attach; invoked by another member's goroutine with no
+	// lock held, exactly as the write watchdog's AfterFunc already does.
+	evict func(error) EvictOutcome
 	// evicting marks a member relieve has already nominated. Set under the
-	// pool's mutex by the scan that chose it and never cleared: the member is on
-	// its way out, and a second nomination could neither reclaim more nor be
-	// counted honestly. This is what bounds the reclaim loop for a member whose
-	// teardown is asynchronous.
+	// pool's mutex by the scan that chose it, and cleared only when the member
+	// survives its eviction. A member that did not survive is on its way out, and
+	// a second nomination could neither reclaim more nor be counted honestly.
+	// This is what ends the reclaim loop for a member whose teardown is
+	// asynchronous. A member that survived is at or below its floor, which the
+	// scan never nominates, so clearing the mark cannot loop either.
 	//
 	// Its HOLDING still counts: the scan skips it for NOMINATION and reads its
 	// bytes for the VERDICT, so a member on its way out cannot make the asker
 	// look like the hog for memory that is already leaving.
 	//
-	// A plain bool, not an atomic: every read and every write is already inside
-	// relieve's critical section, so an atomic on top would be a second
-	// synchronisation mechanism for one field and leave a reader working out
-	// which of the two was the real ordering guarantee.
+	// A plain bool, not an atomic: every read and every write is under the
+	// pool's mutex, so an atomic on top would be a second synchronisation
+	// mechanism for one field and leave a reader working out which of the two
+	// was the real ordering guarantee.
 	evicting bool
 
 	detachOnce sync.Once
@@ -466,9 +476,23 @@ type PoolMember struct{ *member }
 // Detach refunds nothing. See AttachShared.
 type SharedMember struct{ *member }
 
+// EvictOutcome is what a nominated member did with its eviction.
+type EvictOutcome struct {
+	// Reclaimed reports whether the eviction freed any pool bytes: false when
+	// the member had already given up or drained, so the pool does not count a
+	// teardown that freed nothing.
+	Reclaimed bool
+	// Survived reports whether the member kept its connection: a Writer with
+	// lanes that closed its largest channels until it was back at its floor.
+	// The pool clears its nomination mark and does not count it as evicted.
+	Survived bool
+}
+
 // Attach registers a member whose queued bytes are its own: what it holds and
 // what it makes resident in the pool are the same number, so Detach can refund
-// whatever it still holds. Every sendq.Writer attaches this way.
+// whatever it still holds. Every sendq.Writer attaches this way, through
+// attachOwned, so that a Writer with lanes can survive an eviction; a member
+// attached here never survives one.
 //
 // evict must not block and must not re-enter the pool's mutex. It reports
 // whether it actually reclaimed anything: false when the member had already
@@ -483,7 +507,19 @@ type SharedMember struct{ *member }
 // is therefore a property of the pool rather than of every member's callback
 // discipline, which is what a comment alone had been asking for.
 func (p *Pool) Attach(evict func(error) bool) *PoolMember {
+	return p.attachOwned(evictWithoutSurvival(evict))
+}
+
+// attachOwned is Attach for a member whose eviction reports its own outcome:
+// a Writer, which survives a nomination when it sheds lanes down to its floor.
+func (p *Pool) attachOwned(evict func(error) EvictOutcome) *PoolMember {
 	return &PoolMember{member: p.attach(evict)}
+}
+
+// evictWithoutSurvival adapts the evict callback of a member that has no lanes
+// to shed: its eviction always ends its connection.
+func evictWithoutSurvival(evict func(error) bool) func(error) EvictOutcome {
+	return func(err error) EvictOutcome { return EvictOutcome{Reclaimed: evict(err)} }
 }
 
 // AttachShared registers a member that queues buffers OTHER members may hold at
@@ -504,13 +540,13 @@ func (p *Pool) Attach(evict func(error) bool) *PoolMember {
 // why the pool marks a nominated victim ineligible rather than trusting evict
 // to have finished before it returns.
 func (p *Pool) AttachShared(evict func(error) bool) *SharedMember {
-	return &SharedMember{member: p.attach(evict)}
+	return &SharedMember{member: p.attach(evictWithoutSurvival(evict))}
 }
 
 // attach builds the shared core and publishes it. The count is raised inside
 // the same critical section that publishes the member, so no scan can size a
 // floor against a count that disagrees with the map it is about to walk.
-func (p *Pool) attach(evict func(error) bool) *member {
+func (p *Pool) attach(evict func(error) EvictOutcome) *member {
 	m := &member{pool: p, evict: evict}
 	p.mu.Lock()
 	p.byMember[m] = struct{}{}
@@ -809,7 +845,8 @@ func (p *Pool) addWaiter(delta int64) { p.waiters.Add(delta) }
 type relieveOutcome int
 
 const (
-	// relieveEvicted: a bigger holder was torn down; retrying is worth it.
+	// relieveEvicted: a bigger holder was torn down, or shed lanes down to its
+	// floor; retrying is worth it.
 	relieveEvicted relieveOutcome = iota
 	// relieveRaced: the bytes are already on their way back -- the pool freed
 	// enough on its own between the failed admission and this call, or a victim
@@ -827,11 +864,13 @@ const (
 	relieveNoHog
 )
 
-// relieve reclaims pool bytes by tearing down the largest current holder.
+// relieve reclaims pool bytes from the largest current holder: the holder is
+// torn down, or, for a Writer with lanes, sheds lanes down to its floor.
 //
 // The asker is a candidate for its own nomination: when it holds more than
 // anyone else it IS the hog, and reporting that is what routes it into its own
-// give-up rather than punishing a bystander. A writer holding no more than the
+// verdict -- a give-up, or the shed of its own largest lane -- rather than
+// punishing a bystander. A writer holding no more than the
 // guaranteed floor is never a victim -- taking a connection down for memory it
 // was promised would make the guarantee a lie, and at that point the honest
 // answer is that the pool is undersized.
@@ -956,8 +995,21 @@ func (m *PoolMember) relieve(want, reserve int64) relieveOutcome {
 	// victim may have closed, given up, or simply drained to zero on its own. It
 	// then frees nothing, and counting it anyway inflated the very number the
 	// operator docs describe as "connections disconnected to reclaim memory".
-	if victim.evict(ErrPoolPressure) {
+	outcome = relieveEvicted
+	evicted := victim.evict(ErrPoolPressure)
+	if evicted.Survived {
+		// The victim shed lanes down to its floor and kept its connection, so it
+		// is not on its way out. The scan never nominates a member at or below
+		// its floor, so clearing the mark cannot nominate it again in this loop;
+		// it only lets a later scan nominate it if its backlog grows back. Its
+		// channels are counted by the owner's own lane-shed metric, not here.
+		p.mu.Lock()
+		victim.evicting = false
+		p.mu.Unlock()
+		return outcome
+	}
+	if evicted.Reclaimed {
 		p.evictions.Add(1)
 	}
-	return relieveEvicted
+	return outcome
 }

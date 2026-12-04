@@ -1,0 +1,15 @@
+- page "Settings" url=http://127.0.0.1:5173/settings
+  - textbox "Email" [ref=e1]: ada@example.com
+  - textbox "Password" [ref=e2] [password]
+  - button "Save" [ref=e3] [disabled]
+  - checkbox "Remember" [ref=e4] [checked]
+  - combobox "Color" [ref=e5]: Blue
+    - option "Red" [ref=e6]
+    - option "Blue" [ref=e7]
+  - link "Docs link" [ref=e8]
+  - iframe "same" [ref=e9]
+    - page "Inner" url=http://127.0.0.1:5173/inner
+      - button "Inner button" [ref=e10]
+  - iframe "cross" [ref=e11]
+    - page "Inner" url=http://localhost:5173/inner
+      - button "Inner button" [ref=e12]

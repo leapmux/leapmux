@@ -57,6 +57,10 @@ func NewConn(tb testing.TB, workerID string) *workermgr.Conn {
 //
 // The Conn is built with TestHello. Use NewConnWithHello for a test that
 // reads the handshake parameters.
+//
+// Its queue sheds a channel without anyone to close it: the fixture has no
+// channel manager. A test of what a shed closes builds its Conn with
+// workermgr.NewConn and a handler of its own.
 func NewConnWithWrite(tb testing.TB, workerID string, write func(*leapmuxv1.ConnectResponse) error) *workermgr.Conn {
 	tb.Helper()
 	return NewConnWithHello(tb, workerID, TestHello(), write)
@@ -70,11 +74,20 @@ func NewConnWithHello(tb testing.TB, workerID string, hello *leapmuxv1.WorkerHel
 	require.NotNil(tb, hello)
 	ctx, cancel := context.WithCancel(context.Background())
 	pool := sendq.NewMaxBytesPoolForTest()
-	conn, pump := workermgr.NewConn(ctx, cancel, workerID, "", pool, func(_ context.Context, msg *leapmuxv1.ConnectResponse) error { return write(msg) }, nil, hello)
+	conn, pump := workermgr.NewConn(ctx, cancel, workermgr.ConnConfig{
+		WorkerID:      workerID,
+		Pool:          pool,
+		Write:         func(_ context.Context, msg *leapmuxv1.ConnectResponse) error { return write(msg) },
+		OnChannelShed: ignoreChannelShed,
+		Hello:         hello,
+	})
 	tb.Cleanup(conn.Fence)
 	go drainUntilDone(conn, pump)
 	return conn
 }
+
+// ignoreChannelShed is the fixture's shed handler. See NewConnWithWrite.
+func ignoreChannelShed(string) {}
 
 func drainUntilDone(conn *workermgr.Conn, pump *workermgr.SendPump) {
 	for {

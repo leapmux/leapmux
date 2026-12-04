@@ -8,7 +8,7 @@ import { AgentStartupPromptSchema, AgentStatus, AvailableOptionGroupSchema, Perm
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { KEY_TAB_MRU, sessionStorageGet, sessionStorageSet, setStorageAccountForTests, storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { TEST_USER_ID } from '~/test-support/crdtBridge'
-import { createTabMetadataStore, liveTabIds, useMetadataSweep } from './tabMetadata.store'
+import { createTabMetadataStore, liveTabIds, tabPayloadMetadata, useMetadataSweep } from './tabMetadata.store'
 
 /**
  * Everything about a tab the CRDT does not carry.
@@ -1264,6 +1264,115 @@ describe('useMetadataSweep account reset generation', () => {
         expect(sessionStorageGet(KEY_TAB_MRU)).toEqual({ shared: 20 })
       }
       finally { dispose() }
+    })
+  })
+})
+
+describe('tabPayloadMetadata', () => {
+  it('maps a browser payload to its three fields and marks the tab hydrated', () => {
+    expect(tabPayloadMetadata({
+      kind: 'browser',
+      workingDir: '/repo',
+      url: 'http://localhost:5173/',
+      ownerTabId: 'agent-1',
+      boundAgentId: 'agent-2',
+    })).toEqual({
+      hydrated: true,
+      workingDir: '/repo',
+      browserUrl: 'http://localhost:5173/',
+      browserOwnerTabId: 'agent-1',
+      browserBoundAgentId: 'agent-2',
+    })
+  })
+
+  // The worker publishes the whole browser payload on every change, so an
+  // empty binding is the user's unbind, and it must reach the row. A FILE
+  // payload's empty field means "no opinion" instead; see the next case.
+  it('clears a browser binding that the next payload no longer states', () => {
+    const m = createTabMetadataStore()
+    m.patch('b1', tabPayloadMetadata({
+      kind: 'browser',
+      workingDir: '/repo',
+      url: 'about:blank',
+      ownerTabId: '',
+      boundAgentId: 'agent-2',
+    }))
+    m.patch('b1', tabPayloadMetadata({
+      kind: 'browser',
+      workingDir: '/repo',
+      url: 'about:blank',
+      ownerTabId: '',
+      boundAgentId: '',
+    }))
+    expect(m.get('b1')?.browserBoundAgentId).toBe('')
+  })
+
+  // Each browser field keeps its `''`: an empty owner says that a user opened
+  // the tab, and an empty binding says that no agent is bound. Only the
+  // shared working directory still maps `''` to absence.
+  it('keeps every empty browser field as an empty string, not as absence', () => {
+    expect(tabPayloadMetadata({
+      kind: 'browser',
+      workingDir: '',
+      url: '',
+      ownerTabId: '',
+      boundAgentId: '',
+    })).toEqual({
+      hydrated: true,
+      browserUrl: '',
+      browserOwnerTabId: '',
+      browserBoundAgentId: '',
+    })
+  })
+
+  // The worker rewrites the payload when the active page navigates, so a
+  // second payload must move the URL on.
+  it('replaces the browser URL with the next payload\'s', () => {
+    const m = createTabMetadataStore()
+    m.patch('b1', tabPayloadMetadata({
+      kind: 'browser',
+      workingDir: '/repo',
+      url: 'http://localhost:5173/',
+      ownerTabId: 'agent-1',
+      boundAgentId: '',
+    }))
+    m.patch('b1', tabPayloadMetadata({
+      kind: 'browser',
+      workingDir: '/repo',
+      url: 'http://localhost:5173/settings',
+      ownerTabId: 'agent-1',
+      boundAgentId: '',
+    }))
+    expect(m.get('b1')).toMatchObject({
+      browserUrl: 'http://localhost:5173/settings',
+      browserOwnerTabId: 'agent-1',
+      browserBoundAgentId: '',
+      workingDir: '/repo',
+    })
+  })
+
+  it('leaves a known file path in place when a file payload states none', () => {
+    const m = createTabMetadataStore()
+    m.patch('f1', tabPayloadMetadata({ kind: 'file', workingDir: '/repo', filePath: '/repo/a.ts' }))
+    m.patch('f1', tabPayloadMetadata({ kind: 'file', workingDir: '', filePath: '' }))
+    expect(m.get('f1')).toMatchObject({ filePath: '/repo/a.ts', workingDir: '/repo' })
+  })
+
+  it('maps an image payload to its reference and its title', () => {
+    expect(tabPayloadMetadata({
+      kind: 'image',
+      workingDir: '/repo',
+      agentId: 'a1',
+      seq: 7n,
+      imageIndex: 2,
+      title: 'Read',
+    })).toEqual({
+      hydrated: true,
+      workingDir: '/repo',
+      title: 'Read',
+      imageAgentId: 'a1',
+      imageSeq: 7n,
+      imageIndex: 2,
     })
   })
 })

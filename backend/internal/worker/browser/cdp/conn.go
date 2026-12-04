@@ -1,0 +1,591 @@
+// Package cdp speaks the Chrome DevTools Protocol to a browser that the Worker
+// started with --remote-debugging-pipe.
+//
+// DecodeEvent and Call decode with cdproto's JSON layer, the one that its
+// generated types are written for.
+//
+// Each message is one JSON object followed by a NUL byte. One connection
+// multiplexes flat sessions (Target.setAutoAttach with flatten: true): a
+// command or an event that belongs to a target carries its sessionId, and the
+// browser's own messages carry none.
+//
+// The package owns only the transport and the routing. The typed parameters
+// and results come from github.com/chromedp/cdproto, and every policy lives in
+// the browser package above it.
+package cdp
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+
+	cdpjson "github.com/chromedp/cdproto/cdp/jsonv2"
+)
+
+// MaxMessageBytes is the largest message that the connection accepts. A
+// larger one fails the connection: a screenshot of a very large page is the
+// biggest legitimate message, and the screenshot path caps it far below this.
+const MaxMessageBytes = 256 << 20
+
+// ErrClosed is the error of a call on a connection that ended.
+var ErrClosed = errors.New("cdp: connection closed")
+
+// Error is a command that the browser answered with an error.
+type Error struct {
+	Code    int64
+	Message string
+	Data    string
+}
+
+func (e *Error) Error() string {
+	if e.Data != "" {
+		return fmt.Sprintf("cdp: %s (%d): %s", e.Message, e.Code, e.Data)
+	}
+	return fmt.Sprintf("cdp: %s (%d)", e.Message, e.Code)
+}
+
+// DecodeEvent decodes an event's parameters into out, usually a cdproto
+// event type.
+func DecodeEvent(event Event, out any) error { return cdpjson.Unmarshal(event.Params, out) }
+
+// Event is one event that the browser sent. On a stream that StartTo
+// names, it is also the response of a call: ID is then not 0, and Method
+// and Params are empty.
+type Event struct {
+	// SessionID is the session of the target that sent it; empty for the
+	// browser itself.
+	SessionID string
+	Method    string
+	Params    json.RawMessage
+
+	// ID is the id that StartTo returned for the call; 0 for an event.
+	ID int64
+	// Result is the result of a response that succeeded.
+	Result json.RawMessage
+	// Err is the browser's error of a response that failed; nil otherwise.
+	Err *Error
+}
+
+// IsResponse reports whether the event is the response of a call that
+// StartTo wrote.
+func (e Event) IsResponse() bool { return e.ID != 0 }
+
+type outgoing struct {
+	ID        int64  `json:"id"`
+	Method    string `json:"method"`
+	Params    any    `json:"params,omitempty"`
+	SessionID string `json:"sessionId,omitempty"`
+}
+
+type incoming struct {
+	ID        int64           `json:"id"`
+	Method    string          `json:"method"`
+	Params    json.RawMessage `json:"params"`
+	Result    json.RawMessage `json:"result"`
+	SessionID string          `json:"sessionId"`
+	Error     *struct {
+		Code    int64  `json:"code"`
+		Message string `json:"message"`
+		Data    string `json:"data"`
+	} `json:"error"`
+}
+
+type response struct {
+	result json.RawMessage
+	err    error
+}
+
+// pendingCall is where the response of a call goes: the reply channel of a
+// call that Start wrote, or the stream of a call that StartTo wrote.
+type pendingCall struct {
+	reply  chan response
+	stream *EventStream
+}
+
+// Conn is one CDP connection over two pipes. Its methods are safe for
+// concurrent use.
+type Conn struct {
+	r io.ReadCloser
+	w io.WriteCloser
+
+	// writeMu serializes writes, so two messages never interleave.
+	writeMu sync.Mutex
+
+	mu      sync.Mutex
+	nextID  int64
+	pending map[int64]pendingCall
+	// streams lists, for each session, the streams that follow it. A stream
+	// can follow several sessions.
+	streams map[string][]*EventStream
+	err     error
+
+	done      chan struct{}
+	closeOnce sync.Once
+
+	// maxMessage is MaxMessageBytes; a test lowers it.
+	maxMessage int
+}
+
+// NewConn starts reading r. Writes go to w. The connection owns both and
+// closes them when it ends.
+func NewConn(r io.ReadCloser, w io.WriteCloser) *Conn {
+	return newConn(r, w, MaxMessageBytes)
+}
+
+func newConn(r io.ReadCloser, w io.WriteCloser, maxMessage int) *Conn {
+	c := &Conn{
+		r:          r,
+		w:          w,
+		pending:    make(map[int64]pendingCall),
+		streams:    make(map[string][]*EventStream),
+		done:       make(chan struct{}),
+		maxMessage: maxMessage,
+	}
+	go c.readLoop()
+	return c
+}
+
+// Done is closed when the connection ends: Close, a read or write failure, or
+// a message that breaks the framing.
+func (c *Conn) Done() <-chan struct{} { return c.done }
+
+// Err returns why the connection ended, or nil while it runs.
+func (c *Conn) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+
+// Close ends the connection. Every pending call fails with ErrClosed, and every
+// event stream ends. Close may run more than once.
+func (c *Conn) Close() error {
+	c.fail(ErrClosed)
+	return nil
+}
+
+// Call sends method with params to the session (empty for the browser) and
+// waits for the response, the end of ctx, or the end of the connection. A
+// non-nil result receives the response's result. A browser error returns an
+// *Error. When ctx ends first, the call forgets its id, so a late response is
+// dropped instead of reaching another call.
+func (c *Conn) Call(ctx context.Context, sessionID, method string, params, result any) error {
+	pending, err := c.Start(sessionID, method, params)
+	if err != nil {
+		return err
+	}
+	return pending.Wait(ctx, result)
+}
+
+// Pending is a call whose message the connection wrote and whose response
+// it has not read yet.
+type Pending struct {
+	c      *Conn
+	id     int64
+	method string
+	reply  chan response
+}
+
+// Start writes a call and returns without waiting for its response; Wait
+// reads the response. The calls that one goroutine starts reach the browser
+// in that order, so a goroutine can send a sequence that the browser must
+// process in order without waiting for each answer. A target that waits for
+// its debugger needs that: it answers Runtime.enable only after
+// Runtime.runIfWaitingForDebugger lets it run.
+func (c *Conn) Start(sessionID, method string, params any) (*Pending, error) {
+	reply := make(chan response, 1)
+	id, err := c.send(pendingCall{reply: reply}, sessionID, method, params)
+	if err != nil {
+		return nil, err
+	}
+	return &Pending{c: c, id: id, method: method, reply: reply}, nil
+}
+
+// StartTo writes a call whose response the stream s receives, as an Event
+// whose ID is the id that StartTo returns. The connection's reader puts
+// the response into s in the order of the connection, among the events of
+// the sessions that s follows, so a caller that relays both keeps the order
+// in which the browser sent them. A response that arrives after s closed is
+// dropped. params may be a json.RawMessage, which is written as it is.
+func (c *Conn) StartTo(s *EventStream, sessionID, method string, params any) (int64, error) {
+	return c.send(pendingCall{stream: s}, sessionID, method, params)
+}
+
+// send registers the call's destination, then writes the call.
+func (c *Conn) send(call pendingCall, sessionID, method string, params any) (int64, error) {
+	c.mu.Lock()
+	if c.err != nil {
+		err := c.err
+		c.mu.Unlock()
+		return 0, err
+	}
+	c.nextID++
+	id := c.nextID
+	c.pending[id] = call
+	c.mu.Unlock()
+
+	if err := c.write(outgoing{ID: id, Method: method, Params: params, SessionID: sessionID}); err != nil {
+		c.forget(id)
+		return 0, err
+	}
+	return id, nil
+}
+
+// ErrStopped is the error of WaitUntil when its stop channel closed first.
+var ErrStopped = errors.New("cdp: the wait for the response stopped")
+
+// Wait waits for the call's response, the end of ctx, or the end of the
+// connection, with Call's rules.
+func (p *Pending) Wait(ctx context.Context, result any) error {
+	return p.WaitUntil(ctx, nil, result)
+}
+
+// WaitUntil is Wait that also ends, with ErrStopped, when stop closes. The
+// call's id is forgotten then, so its late response reaches no other call.
+func (p *Pending) WaitUntil(ctx context.Context, stop <-chan struct{}, result any) error {
+	select {
+	case resp := <-p.reply:
+		if resp.err != nil {
+			return resp.err
+		}
+		if result != nil && len(resp.result) > 0 {
+			if err := cdpjson.Unmarshal(resp.result, result); err != nil {
+				return fmt.Errorf("cdp: decode the result of %s: %w", p.method, err)
+			}
+		}
+		return nil
+	case <-ctx.Done():
+		p.c.forget(p.id)
+		return ctx.Err()
+	case <-stop:
+		p.c.forget(p.id)
+		return ErrStopped
+	case <-p.c.done:
+		p.c.forget(p.id)
+		return p.c.Err()
+	}
+}
+
+func (c *Conn) forget(id int64) {
+	c.mu.Lock()
+	delete(c.pending, id)
+	c.mu.Unlock()
+}
+
+func (c *Conn) write(msg outgoing) error {
+	// cdproto's JSON layer, not encoding/json: a cdproto type can hold a raw
+	// JSON value (runtime.CallArgument.Value), which encoding/json would
+	// write as base64.
+	payload, err := cdpjson.Marshal(msg)
+	if err != nil {
+		return fmt.Errorf("cdp: encode %s: %w", msg.Method, err)
+	}
+	payload = append(payload, 0)
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	select {
+	case <-c.done:
+		return c.Err()
+	default:
+	}
+	if _, err := c.w.Write(payload); err != nil {
+		err = fmt.Errorf("cdp: write: %w", err)
+		c.fail(err)
+		return err
+	}
+	return nil
+}
+
+// Subscribe returns a stream of the events of one session (empty for the
+// browser). Several streams of one session each receive every event. The
+// reader never blocks on a stream: its queue grows until the subscriber reads
+// it or closes it. Follow adds the events of another session to the stream.
+func (c *Conn) Subscribe(sessionID string) *EventStream {
+	s := &EventStream{conn: c, sessions: map[string]struct{}{}, notify: make(chan struct{}, 1)}
+	c.mu.Lock()
+	if c.err != nil {
+		s.ended = true
+	} else {
+		c.followLocked(s, sessionID)
+	}
+	c.mu.Unlock()
+	return s
+}
+
+// followLocked lists s among the streams of sessionID, once.
+func (c *Conn) followLocked(s *EventStream, sessionID string) {
+	if _, ok := s.sessions[sessionID]; ok {
+		return
+	}
+	s.sessions[sessionID] = struct{}{}
+	c.streams[sessionID] = append(c.streams[sessionID], s)
+}
+
+// unfollowLocked takes s out of the streams of sessionID.
+func (c *Conn) unfollowLocked(s *EventStream, sessionID string) {
+	if _, ok := s.sessions[sessionID]; !ok {
+		return
+	}
+	delete(s.sessions, sessionID)
+	list := c.streams[sessionID]
+	for i, candidate := range list {
+		if candidate == s {
+			list = append(list[:i:i], list[i+1:]...)
+			break
+		}
+	}
+	if len(list) == 0 {
+		delete(c.streams, sessionID)
+	} else {
+		c.streams[sessionID] = list
+	}
+}
+
+// unsubscribe takes s out of every session that it follows, and forgets
+// the calls whose responses go to it, so their late responses reach nothing.
+func (c *Conn) unsubscribe(s *EventStream) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		// fail already dropped every stream and every pending call.
+		return
+	}
+	for sessionID := range s.sessions {
+		c.unfollowLocked(s, sessionID)
+	}
+	for id, call := range c.pending {
+		if call.stream == s {
+			delete(c.pending, id)
+		}
+	}
+}
+
+// fail ends the connection with err, once: it fails every pending call, ends
+// every stream, and closes both pipes.
+func (c *Conn) fail(err error) {
+	c.closeOnce.Do(func() {
+		c.mu.Lock()
+		c.err = err
+		pending := c.pending
+		c.pending = nil
+		streams := c.streams
+		c.streams = nil
+		c.mu.Unlock()
+		close(c.done)
+		for _, call := range pending {
+			// A call of StartTo needs nothing: its stream ends below.
+			if call.reply != nil {
+				call.reply <- response{err: err}
+			}
+		}
+		for _, list := range streams {
+			for _, s := range list {
+				s.end()
+			}
+		}
+		_ = c.w.Close()
+		_ = c.r.Close()
+	})
+}
+
+func (c *Conn) readLoop() {
+	reader := bufio.NewReaderSize(c.r, 64<<10)
+	var message []byte
+	for {
+		chunk, err := reader.ReadSlice(0)
+		// +1 for the NUL that ends a message.
+		if len(message)+len(chunk) > c.maxMessage+1 {
+			c.fail(fmt.Errorf("cdp: a message is larger than %d bytes", c.maxMessage))
+			return
+		}
+		message = append(message, chunk...)
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				err = ErrClosed
+			}
+			c.fail(fmt.Errorf("cdp: read: %w", err))
+			return
+		}
+		c.dispatch(bytes.TrimSuffix(message, []byte{0}))
+		// Keep a small buffer for the next message, but never pin the memory
+		// of a rare large one, such as a full-page screenshot.
+		if cap(message) > 1<<20 {
+			message = nil
+		} else {
+			message = message[:0]
+		}
+	}
+}
+
+func (c *Conn) dispatch(raw []byte) {
+	var msg incoming
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		c.fail(fmt.Errorf("cdp: decode a message: %w", err))
+		return
+	}
+	if msg.ID != 0 {
+		c.mu.Lock()
+		call, ok := c.pending[msg.ID]
+		delete(c.pending, msg.ID)
+		c.mu.Unlock()
+		if !ok {
+			// The caller gave up; nothing waits for this response.
+			return
+		}
+		var cdpErr *Error
+		if msg.Error != nil {
+			cdpErr = &Error{Code: msg.Error.Code, Message: msg.Error.Message, Data: msg.Error.Data}
+		}
+		// The result outlives the read buffer, so it gets its own copy.
+		var result json.RawMessage
+		if cdpErr == nil {
+			result = append(json.RawMessage(nil), msg.Result...)
+		}
+		if call.stream != nil {
+			call.stream.push(Event{SessionID: msg.SessionID, ID: msg.ID, Result: result, Err: cdpErr})
+			return
+		}
+		if cdpErr != nil {
+			call.reply <- response{err: cdpErr}
+			return
+		}
+		call.reply <- response{result: result}
+		return
+	}
+	if msg.Method == "" {
+		return
+	}
+	event := Event{SessionID: msg.SessionID, Method: msg.Method, Params: append(json.RawMessage(nil), msg.Params...)}
+	c.mu.Lock()
+	streams := append([]*EventStream(nil), c.streams[msg.SessionID]...)
+	c.mu.Unlock()
+	for _, s := range streams {
+		s.push(event)
+	}
+}
+
+// EventStream is the events of the sessions that it follows, and the
+// responses of the calls that StartTo sent to it, in the order the browser
+// sent them, through a queue that never blocks the connection's reader.
+type EventStream struct {
+	conn *Conn
+	// sessions are the sessions that the stream follows; the connection's
+	// mutex guards it.
+	sessions map[string]struct{}
+
+	mu     sync.Mutex
+	queue  []Event
+	ended  bool
+	notify chan struct{}
+}
+
+// Follow adds the events of a session to the stream, from the next message
+// that the connection reads. It does nothing on a stream that ended.
+func (s *EventStream) Follow(sessionID string) {
+	c := s.conn
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s.mu.Lock()
+	ended := s.ended
+	s.mu.Unlock()
+	if c.err != nil || ended {
+		return
+	}
+	c.followLocked(s, sessionID)
+}
+
+// Unfollow stops the events of a session. The events that the stream
+// already queued stay in it.
+func (s *EventStream) Unfollow(sessionID string) {
+	c := s.conn
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		return
+	}
+	c.unfollowLocked(s, sessionID)
+}
+
+func (s *EventStream) push(event Event) {
+	s.mu.Lock()
+	if s.ended {
+		s.mu.Unlock()
+		return
+	}
+	s.queue = append(s.queue, event)
+	s.mu.Unlock()
+	s.wake()
+}
+
+func (s *EventStream) end() {
+	s.mu.Lock()
+	s.ended = true
+	s.mu.Unlock()
+	s.wake()
+}
+
+func (s *EventStream) wake() {
+	select {
+	case s.notify <- struct{}{}:
+	default:
+	}
+}
+
+// Next returns the next event. It returns false when the stream ended (Close,
+// or the end of the connection) and the queue is empty, or when ctx ends.
+func (s *EventStream) Next(ctx context.Context) (Event, bool) {
+	for {
+		s.mu.Lock()
+		if len(s.queue) > 0 {
+			event := s.queue[0]
+			s.queue[0] = Event{}
+			s.queue = s.queue[1:]
+			s.mu.Unlock()
+			return event, true
+		}
+		ended := s.ended
+		s.mu.Unlock()
+		if ended {
+			return Event{}, false
+		}
+		select {
+		case <-s.notify:
+		case <-ctx.Done():
+			return Event{}, false
+		}
+	}
+}
+
+// TryNext returns the oldest queued event without waiting; false when none
+// is queued.
+func (s *EventStream) TryNext() (Event, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.queue) == 0 {
+		return Event{}, false
+	}
+	event := s.queue[0]
+	s.queue[0] = Event{}
+	s.queue = s.queue[1:]
+	return event, true
+}
+
+// Close ends the stream and drops its queue. The connection stops delivering
+// to it, and forgets the calls whose responses go to it.
+func (s *EventStream) Close() {
+	// ended is set first: a Follow that runs during the close then adds
+	// nothing that the unsubscribe below would miss.
+	s.mu.Lock()
+	s.ended = true
+	s.queue = nil
+	s.mu.Unlock()
+	s.conn.unsubscribe(s)
+	s.wake()
+}

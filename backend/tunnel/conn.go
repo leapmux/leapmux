@@ -79,6 +79,11 @@ type connRead struct {
 	// credit batches the read-credit grants Read accrues and sends them to the
 	// worker off the read path. See readCredit.
 	credit *readCredit
+	// addressClass is the class that the `opened` event carried. The stream
+	// callback writes it before it sends the open's outcome on openResult, and
+	// the dial returns the conn only after it received that outcome, so a
+	// reader of a returned conn needs no lock.
+	addressClass leapmuxv1.TunnelAddressClass
 }
 
 // connWrite holds the outbound half: the write-seq gate, the send-window, the
@@ -179,23 +184,39 @@ func DialTunnel(ch *Channel, targetAddr string, targetPort uint32) (*Conn, error
 	return DialTunnelContext(ctx, ch, targetAddr, targetPort)
 }
 
+// DialOptions are the options of one tunnel dial. The zero value is a plain
+// dial.
+type DialOptions struct {
+	// BrowserEgress asks the Worker to apply the browser egress policy to the
+	// target and to report the class of the address that it dialed (see
+	// Conn.AddressClass). A routed browser session sets it.
+	BrowserEgress bool
+}
+
 // DialTunnelContext opens a tunnel connection owned by ctx.
 func DialTunnelContext(ctx context.Context, ch *Channel, targetAddr string, targetPort uint32) (*Conn, error) {
+	return DialTunnelContextWithOptions(ctx, ch, targetAddr, targetPort, DialOptions{})
+}
+
+// DialTunnelContextWithOptions opens a tunnel connection owned by ctx, with
+// opts.
+func DialTunnelContextWithOptions(ctx context.Context, ch *Channel, targetAddr string, targetPort uint32, opts DialOptions) (*Conn, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("dial tunnel: operation context is required")
 	}
 	if ch == nil {
 		return nil, fmt.Errorf("dial tunnel: channel is required")
 	}
-	return dialTunnelContext(ctx, ch, targetAddr, targetPort)
+	return dialTunnelContext(ctx, ch, targetAddr, targetPort, opts)
 }
 
-func dialTunnelContext(ctx context.Context, ch tunnelRPCChannel, targetAddr string, targetPort uint32) (*Conn, error) {
+func dialTunnelContext(ctx context.Context, ch tunnelRPCChannel, targetAddr string, targetPort uint32, opts DialOptions) (*Conn, error) {
 	connID := id.Generate()
 	openPayload, err := proto.Marshal(&leapmuxv1.OpenTunnelConnRequest{
-		ConnId:     connID,
-		TargetAddr: targetAddr,
-		TargetPort: targetPort,
+		ConnId:        connID,
+		TargetAddr:    targetAddr,
+		TargetPort:    targetPort,
+		BrowserEgress: opts.BrowserEgress,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
@@ -495,6 +516,7 @@ func (tc *Conn) onStreamMessage(msg *leapmuxv1.InnerStreamMessage) {
 			return
 		}
 		tc.openSettled = true
+		tc.addressClass = event.GetOpened().GetAddressClass()
 		tc.openResult <- nil
 		return
 	case *leapmuxv1.TunnelConnEvent_Eof:
@@ -993,6 +1015,12 @@ func (tc *Conn) CloseWrite() error {
 	tc.closeWriteSent = true
 	return nil
 }
+
+// AddressClass returns the class of the address that the Worker dialed, as
+// its `opened` event stated it: a class for a dial with
+// DialOptions.BrowserEgress, and TUNNEL_ADDRESS_CLASS_UNSPECIFIED for every
+// other dial, and for a Worker that states none.
+func (tc *Conn) AddressClass() leapmuxv1.TunnelAddressClass { return tc.addressClass }
 
 func (tc *Conn) LocalAddr() net.Addr  { return tc.localAddr }
 func (tc *Conn) RemoteAddr() net.Addr { return tc.remoteAddr }

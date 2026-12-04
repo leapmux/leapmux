@@ -2,7 +2,7 @@
 title: "File Browser"
 description: "Browse the active tab's working directory on any Worker with live git status, syntax-highlighted previews, Markdown and image viewers, and inline diffs."
 type: docs
-weight: 7
+weight: 8
 ---
 
 LeapMux includes a git-aware file browser and read-only file viewer in the right sidebar's **Files** section. It displays the directory tree of the active tab's working directory with live git status colors and diff-stat badges. Click any file to open it as a tab, inspect its contents or inline diffs against `HEAD` or the staging index, and quote lines directly into your agent chat.

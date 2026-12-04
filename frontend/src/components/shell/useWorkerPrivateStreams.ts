@@ -1,4 +1,5 @@
 import type { NotificationToastContent } from '~/components/common/Toast'
+import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import type { NotificationDestination } from '~/generated/proto/leapmux/v1/worker_private_pb'
@@ -11,11 +12,11 @@ import type { TabTunnelStore } from '~/stores/tabTunnel.store'
 import type { TabView } from '~/stores/tabView'
 import { createEffect, createMemo, onCleanup } from 'solid-js'
 import { dismissNotificationToast } from '~/components/common/Toast'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { QuakePanelAction } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { storageAccountUserId } from '~/lib/browserStorage'
 import { hlcIsZero } from '~/lib/crdt'
 import { sameKeys } from '~/lib/sameKeys'
+import { tabTypeOfPayload } from '~/lib/tabPayload'
 import { showUserNotification } from '~/lib/userNotification'
 import { openWorkerPrivateEventStream } from '~/lib/workerPrivateEvents'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
@@ -297,7 +298,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
             label: tab
               ? `Open ${tabDisplayLabel(tab)}`
               : 'Open tab',
-            open: () => {
+            run: () => {
               if (!isCurrent())
                 return
               const current = findTab()
@@ -309,7 +310,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
         if (target?.case === 'workspaceId') {
           return {
             label: 'Open workspace',
-            open: () => {
+            run: () => {
               if (!isCurrent())
                 return
               if (opts.state()?.workspaces[target.value])
@@ -437,10 +438,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
           }
         },
         onTabPayloadRegistered: (evt) => {
-          const type = evt.payload.kind === 'file'
-            ? TabType.FILE
-            : TabType.IMAGE
-          if (!acceptsMetadata(evt.tabId, type))
+          if (!acceptsMetadata(evt.tabId, tabTypeOfPayload(evt.payload)))
             return
           // Mirror onto the joined tab so existing file-tab rendering (which
           // reads `tab.filePath`) and the branch grouping (which reads

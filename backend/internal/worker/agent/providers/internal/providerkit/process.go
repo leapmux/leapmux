@@ -605,6 +605,20 @@ func (p *Process) ProcessDone() <-chan struct{} {
 	return p.processDone
 }
 
+// RootPID returns the PID of the process while it runs, and 0 before it
+// starts and after it exits. It takes none of the provider's locks, so the
+// agent manager can call it at any time.
+func (p *Process) RootPID() int {
+	select {
+	case <-p.processDone:
+		return 0
+	default:
+	}
+	// The owner captures the PID when the process starts; before that, and
+	// for a Process with no owner, it returns 0.
+	return p.owner.PID()
+}
+
 // HasStdin reports whether the process has a stdin writer.
 func (p *Process) HasStdin() bool {
 	return p.stdin != nil

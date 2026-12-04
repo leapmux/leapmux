@@ -2,6 +2,7 @@ package procutil
 
 import (
 	"os"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -26,6 +27,9 @@ type exitHoldRecorder struct {
 	// unsubscribedAtRaise is how many channels were unsubscribed when the
 	// raise function ran.
 	unsubscribedAtRaise int
+	// notices counts the notices of a hang-up. A notice runs on a goroutine
+	// of its own, so the count is atomic.
+	notices atomic.Int32
 }
 
 // newRecordedExitHolds returns an exitHolds on a recorder. hangUp is the
@@ -37,6 +41,7 @@ func newRecordedExitHolds(hangUp ...os.Signal) (*exitHolds, *exitHoldRecorder) {
 			r.subscriptions = append(r.subscriptions, recordedSubscription{channel: c, signals: signals})
 		},
 		func(c chan<- os.Signal) { r.unsubscribed = append(r.unsubscribed, c) },
+		func() { r.notices.Add(1) },
 		func() {
 			r.raises++
 			r.unsubscribedAtRaise = len(r.unsubscribed)
@@ -176,6 +181,165 @@ func TestExitHolds_SealWaitsForTheLastRelease(t *testing.T) {
 		_, ok := holds.hold()
 		assert.False(t, ok, "the seal holds after its wait")
 	})
+}
+
+// The last release raises the hang-up while it holds the lock that seal takes,
+// and the production raise never returns. So seal, and the exit of main after
+// it, cannot run before the hang-up ends the process.
+func TestExitHolds_RaisesWhileItHoldsTheLockOfSeal(t *testing.T) {
+	var holds *exitHolds
+	var hangUps chan<- os.Signal
+	raises, lockedDuringRaise := 0, false
+	holds = newExitHolds([]os.Signal{syscall.SIGHUP},
+		func(c chan<- os.Signal, signals ...os.Signal) {
+			if signals[0] == syscall.SIGHUP {
+				hangUps = c
+			}
+		},
+		func(chan<- os.Signal) {},
+		func() {},
+		func() {
+			raises++
+			lockedDuringRaise = !holds.mu.TryLock()
+			if !lockedDuringRaise {
+				holds.mu.Unlock()
+			}
+		},
+	)
+	release := mustHold(t, holds)
+	hangUps <- syscall.SIGHUP
+	release()
+
+	require.Equal(t, 1, raises)
+	assert.True(t, lockedDuringRaise, "seal must find the lock taken while the last release raises the hang-up")
+}
+
+// The first hang-up of a hold prints the notice, and a closing terminal that
+// sends more prints no second one. synctest.Wait lets every notice goroutine
+// finish, with no sleep.
+func TestExitHolds_NoticesTheFirstHangUpOfAPeriod(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		holds, r := newRecordedExitHolds(syscall.SIGHUP)
+		release := mustHold(t, holds)
+		hangUps := r.channelFor(t, syscall.SIGHUP)
+
+		hangUps <- syscall.SIGHUP
+		synctest.Wait()
+		assert.Equal(t, int32(1), r.notices.Load(), "the notice comes during the hold, before the work ends")
+		hangUps <- syscall.SIGHUP
+		release()
+		synctest.Wait()
+
+		assert.Equal(t, int32(1), r.notices.Load())
+		assert.Equal(t, 1, r.raises)
+	})
+}
+
+func TestExitHolds_NoticesNothingWithoutAHangUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		holds, r := newRecordedExitHolds(syscall.SIGHUP)
+		release := mustHold(t, holds)
+		r.channelFor(t, syscall.SIGPIPE) <- syscall.SIGPIPE
+		release()
+		synctest.Wait()
+
+		assert.Zero(t, r.notices.Load())
+		assert.Zero(t, r.raises)
+	})
+}
+
+// A notice that blocks, as a write to a full pipe does, delays neither the
+// release nor the raise.
+func TestExitHolds_AReleaseWaitsForNoNotice(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var hangUps chan<- os.Signal
+		blocked := make(chan struct{})
+		raises := 0
+		holds := newExitHolds([]os.Signal{syscall.SIGHUP},
+			func(c chan<- os.Signal, signals ...os.Signal) {
+				if signals[0] == syscall.SIGHUP {
+					hangUps = c
+				}
+			},
+			func(chan<- os.Signal) {},
+			func() { <-blocked },
+			func() { raises++ },
+		)
+		release := mustHold(t, holds)
+		hangUps <- syscall.SIGHUP
+		release()
+
+		assert.Equal(t, 1, raises)
+		close(blocked)
+	})
+}
+
+// A hang-up during overlapping holds waits for the last of them: the work of
+// the other caller still runs after the first release.
+func TestExitHolds_RaisesOnlyAtTheLastReleaseOfOverlappingHolds(t *testing.T) {
+	holds, r := newRecordedExitHolds(syscall.SIGHUP)
+	releaseFirst := mustHold(t, holds)
+	releaseSecond := mustHold(t, holds)
+
+	r.channelFor(t, syscall.SIGHUP) <- syscall.SIGHUP
+	releaseFirst()
+	assert.Zero(t, r.raises, "another hold is still active")
+	assert.Empty(t, r.unsubscribed)
+
+	releaseSecond()
+	assert.Equal(t, 1, r.raises)
+	assert.Equal(t, 2, r.unsubscribedAtRaise)
+}
+
+// The notice comes once a period, not once a process: a hang-up in each of two
+// periods prints two notices and raises two hang-ups.
+func TestExitHolds_NoticesTheFirstHangUpOfEachPeriod(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		holds, r := newRecordedExitHolds(syscall.SIGHUP)
+		for period := 1; period <= 2; period++ {
+			release := mustHold(t, holds)
+			r.channelFor(t, syscall.SIGHUP) <- syscall.SIGHUP
+			release()
+			synctest.Wait()
+
+			assert.Equal(t, int32(period), r.notices.Load(), "period %d", period)
+			assert.Equal(t, period, r.raises, "period %d", period)
+		}
+	})
+}
+
+// Holds and releases from many goroutines at once keep the count right: each
+// period unsubscribes what it subscribed, and seal returns once every hold
+// ended. The race detector checks the locking.
+func TestExitHolds_ConcurrentHoldsAndReleases(t *testing.T) {
+	holds, r := newRecordedExitHolds(syscall.SIGHUP)
+	const goroutines, rounds = 16, 20
+	var wg sync.WaitGroup
+	for range goroutines {
+		wg.Go(func() {
+			for range rounds {
+				release, ok := holds.hold()
+				if !ok {
+					return
+				}
+				release()
+				release()
+			}
+		})
+	}
+	wg.Wait()
+	holds.seal()
+
+	subscribed := make([]chan<- os.Signal, 0, len(r.subscriptions))
+	for _, s := range r.subscriptions {
+		subscribed = append(subscribed, s.channel)
+	}
+	require.NotEmpty(t, subscribed)
+	assert.Zero(t, len(subscribed)%2, "each period subscribes a hang-up and a pipe channel")
+	assert.ElementsMatch(t, subscribed, r.unsubscribed, "each channel is unsubscribed once, at the end of its period")
+	assert.Zero(t, r.raises)
+	_, ok := holds.hold()
+	assert.False(t, ok)
 }
 
 func TestExitHolds_RefusesAHoldAfterTheSeal(t *testing.T) {

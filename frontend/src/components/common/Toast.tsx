@@ -69,9 +69,28 @@ export function showErrorToast(message: string, err?: unknown) {
   renderToast(formatErrorMessage(err, message), 'danger')
 }
 
-/** Show an informational (success) toast. */
-export function showInfoToast(message: string) {
-  renderToast(message, 'success')
+/**
+ * A button of a toast, below its text: the label, and what a click runs. The
+ * click also dismisses the toast. The close button stays the way out that runs
+ * nothing.
+ */
+export interface ToastAction {
+  label: string
+  run: () => void
+}
+
+/**
+ * How long a toast with an action stays. The reader must read the text and then
+ * reach the button, which the three-second toast does not leave time for.
+ */
+export const ACTION_TOAST_MS = 10_000
+
+/** Show an informational (success) toast, with a button when `action` is given. */
+export function showInfoToast(message: string, action?: ToastAction) {
+  if (action)
+    renderToast(message, 'success', ACTION_TOAST_MS, action)
+  else
+    renderToast(message, 'success')
 }
 
 /** What a notification toast shows. */
@@ -82,7 +101,8 @@ export interface NotificationToastContent {
   body: string
   /** The title of the tab that sent the notification, when it is known. */
   sourceTabTitle: string | undefined
-  destination?: { label: string, open: () => void } | undefined
+  /** What the notification is about. The toast shows it as its action, which opens it. */
+  destination?: ToastAction | undefined
 }
 
 /**
@@ -99,7 +119,7 @@ export const NOTIFICATION_TOAST_MS = 10_000
  * the title, the body below it, and the tab that sent it.
  */
 export function showNotificationToast(content: NotificationToastContent) {
-  renderToast(content, 'success', NOTIFICATION_TOAST_MS)
+  renderToast(content, 'success', NOTIFICATION_TOAST_MS, content.destination)
 }
 
 export function dismissNotificationToast(id: string) {
@@ -165,20 +185,29 @@ function fillToastMessage(el: HTMLElement, content: string | NotificationToastCo
     source.textContent = `From ${content.sourceTabTitle}`
     el.appendChild(source)
   }
-  if (content.destination) {
-    const button = document.createElement('button')
-    button.type = 'button'
-    button.setAttribute('data-notification-open', '')
-    button.textContent = content.destination.label
-    button.style.marginTop = 'var(--space-2)'
-    el.appendChild(button)
-  }
+}
+
+/**
+ * Add the button of an action below the text of a toast. The label is set
+ * through `textContent`, as the text is. The click handler is not set here: the
+ * host mounts a copy of the toast (see `renderToast`).
+ */
+function appendToastAction(el: HTMLElement, action: ToastAction) {
+  const actions = document.createElement('div')
+  actions.className = 'toast-actions'
+  actions.style.marginTop = 'var(--space-2)'
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.setAttribute('data-toast-action', '')
+  button.textContent = action.label
+  actions.appendChild(button)
+  el.appendChild(actions)
 }
 
 // durationMs of 0 means "until dismissed"; the toast already renders its own
 // close button, so a sticky one is never a dead end. Only a string toast can
 // be sticky, because the sticky dedupe keys on the rendered text.
-function renderToast(content: string | NotificationToastContent, type: ToastType, durationMs = 3000) {
+function renderToast(content: string | NotificationToastContent, type: ToastType, durationMs = 3000, action?: ToastAction) {
   const message = typeof content === 'string'
     ? content
     : content.title
@@ -221,6 +250,8 @@ function renderToast(content: string | NotificationToastContent, type: ToastType
   msgEl.style.flex = '1'
   msgEl.style.minWidth = '0'
   fillToastMessage(msgEl, content)
+  if (action)
+    appendToastAction(msgEl, action)
   toast.appendChild(msgEl)
 
   const closeBtn = document.createElement('button')
@@ -245,13 +276,17 @@ function renderToast(content: string | NotificationToastContent, type: ToastType
   if (sticky) {
     liveSticky.set(message, mounted)
   }
-  const destination = typeof content === 'string'
-    ? undefined
-    : content.destination
-  if (destination) {
-    mounted.querySelector('[data-notification-open]')?.addEventListener('click', () => {
-      destination.open()
+  if (action) {
+    mounted.querySelector('[data-toast-action]')?.addEventListener('click', () => {
+      // A toast that is leaving runs nothing: its button stays on screen while
+      // it fades out, and one toast means one run.
+      if (mounted.hasAttribute('data-exiting'))
+        return
+      // Dismissed first, so an action that throws still takes its toast away.
+      // The click stays a user gesture for the action either way, which a
+      // clipboard write needs.
       dismissToast(mounted)
+      action.run()
     })
   }
 

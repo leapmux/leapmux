@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -11,10 +12,12 @@ import (
 
 	"github.com/coder/websocket"
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 // setUniqueSoloLocalListen scopes the hub's local IPC URL per-test so
@@ -107,6 +110,60 @@ func TestChannelRelayPreservesAbnormalCloseDetails(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("channel relay did not emit its close event")
 	}
+	<-relay.done
+}
+
+// The shell tells channels apart by the id the sidecar reads from each frame,
+// and sheds one channel when the renderer falls behind. A frame the sidecar
+// cannot read is still relayed, with no id, so the shell treats it as a frame
+// of no channel rather than as a frame of a wrong one.
+func TestChannelRelayReadLoopReadsEachFrameChannel(t *testing.T) {
+	payload, err := proto.Marshal(&leapmuxv1.ChannelMessage{ChannelId: "ch-1", CorrelationId: 1, Ciphertext: []byte("ciphertext")})
+	require.NoError(t, err)
+	framed := binary.BigEndian.AppendUint32(nil, uint32(len(payload)))
+	framed = append(framed, payload...)
+	malformed := []byte{0, 0, 1}
+
+	server := hubtransporttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"channel-relay"}})
+		if err != nil {
+			return
+		}
+		for _, frame := range [][]byte{framed, malformed} {
+			if err := conn.Write(r.Context(), websocket.MessageBinary, frame); err != nil {
+				return
+			}
+		}
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+	}))
+	t.Cleanup(server.Close)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	ws, _, err := websocket.Dial(ctx, "ws"+server.URL[len("http"):], &websocket.DialOptions{Subprotocols: []string{"channel-relay"}})
+	require.NoError(t, err)
+	events := make(chan *desktoppb.Event, 3)
+	relay := &ChannelRelay{wsRelay: wsRelay{ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(event *desktoppb.Event) { events <- event }}}
+	go relay.runReadLoop()
+
+	next := func() *desktoppb.ChannelMessageEvent {
+		t.Helper()
+		select {
+		case event := <-events:
+			msg := event.GetChannelMessage()
+			require.NotNil(t, msg, "expected a channel message, got %T", event.GetPayload())
+			return msg
+		case <-time.After(30 * time.Second):
+			t.Fatal("the channel relay did not emit the frame")
+			return nil
+		}
+	}
+	first := next()
+	assert.Equal(t, framed, first.GetData(), "the frame is relayed verbatim")
+	assert.Equal(t, "ch-1", first.GetChannelId())
+	second := next()
+	assert.Equal(t, malformed, second.GetData(), "a malformed frame is still relayed")
+	assert.Empty(t, second.GetChannelId())
 	<-relay.done
 }
 

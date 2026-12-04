@@ -1,10 +1,12 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { NewTabTarget } from './AppShellDialogs'
 import type { BusyTabConfirmState } from './BusyTabCloseDialog'
 import type { TabBusyProbe, TabBusyReason } from './tabBusyProbe'
 import type { TabContext } from './tabContext'
 import type { useAgentOperations } from './useAgentOperations'
 import type { TabCreationCoordinator } from './useTabCreation'
 import type { useTerminalOperations } from './useTerminalOperations'
+import type { NewBrowserTabChoice } from '~/components/browser/NewBrowserTabDialog'
 import type { WorktreeCloseSummary } from '~/components/shell/closeResultToast'
 import type { LastTabCloseChoice, LastTabConfirmState } from '~/components/shell/LastTabCloseDialog'
 import type { InspectLastTabCloseResponse } from '~/generated/proto/leapmux/v1/git_pb'
@@ -28,7 +30,7 @@ import { getTerminalInstance } from '~/components/terminal/TerminalView'
 import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
 import { createDialogState, createUpdatableDialogState } from '~/hooks/createDialogState'
 import { isAbsolute } from '~/lib/paths'
-import { fileTabPayload, imageTabPayload } from '~/lib/tabPayload'
+import { browserTabPayload, fileTabPayload, imageTabPayload } from '~/lib/tabPayload'
 import { MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
 import { descendantAgentTabs, isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { isPayloadBackedTabType } from '~/stores/tab.types'
@@ -73,8 +75,50 @@ interface UseTabOperationsOpts {
    * from reaching the path that retires a tab.
    */
   workerOnlineState: (workerId: string) => boolean | undefined
+  /**
+   * The Workers of the account that the hub reports online. With more than one,
+   * a new Browser tab asks where it runs (see `requestBrowserOpen`).
+   */
+  onlineWorkerIds: () => readonly string[]
+  /**
+   * Lists the named browser profiles of a Worker. When the target Worker has
+   * one, a new Browser tab asks whether it runs in it (see
+   * `requestBrowserOpen`).
+   */
+  listBrowserProfiles: (workerId: string) => Promise<readonly string[]>
   /** Answers "would closing this tab interrupt running work". */
   busyProbe: Pick<TabBusyProbe, 'probe' | 'probeMany'>
+}
+
+/** A Browser tab to open: where its browser runs, and what it opens. */
+export interface BrowserOpen {
+  /** The Worker that runs the browser. */
+  hostWorkerId: string
+  /**
+   * The working directory of the tab on the host Worker, which places the tab
+   * in the sidebar and decides the worktree that its close inspects. Empty when
+   * none applies, as for a host other than the target's Worker.
+   */
+  workingDir: string
+  /**
+   * The Worker whose network carries the tab's connections. Empty, absent, or
+   * the host itself means the host's own network.
+   */
+  networkWorkerId?: string
+  /** The URL that the tab opens; empty or absent opens about:blank. */
+  url?: string
+  /**
+   * The named profile of the host Worker that the tab runs in; empty or
+   * absent opens a fresh, isolated context.
+   */
+  profile?: string
+}
+
+/** Where the New browser tab dialog starts: the target of the Browser item. */
+export interface NewBrowserTabDialogState {
+  hostWorkerId: string
+  /** The target's working directory, which applies on `hostWorkerId` only. */
+  workingDir: string
 }
 
 export function useTabOperations(opts: UseTabOperationsOpts) {
@@ -98,6 +142,8 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
   const lastTabConfirmDialog = createUpdatableDialogState<LastTabConfirmState>()
   // Keyed <Show>, unlike lastTabConfirm: this payload is never patched in place.
   const busyTabConfirmDialog = createDialogState<BusyTabConfirmState>()
+  // Keyed as well: another target remounts the dialog.
+  const newBrowserTabDialog = createDialogState<NewBrowserTabDialogState>()
 
   /**
    * "A tab rename is open", per tile.
@@ -780,6 +826,105 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     })
   }
 
+  /** Where `requestBrowserOpen` runs the browser; see that function. */
+  const browserOpenContext = (target: NewTabTarget | undefined): { workerId: string, workingDir: string } => {
+    if (target?.workerId)
+      return { workerId: target.workerId, workingDir: target.workingDir ?? '' }
+    const current = getCurrentTabContext()
+    if (current.workerId)
+      return { workerId: current.workerId, workingDir: current.workingDir }
+    const recent = view.mruOrder(getActiveWorkspaceId() ?? '').find(tab => tab.workerId)
+    return {
+      workerId: recent?.workerId ?? '',
+      workingDir: recent?.workingDir ?? '',
+    }
+  }
+
+  /**
+   * Open a Browser tab on `open.hostWorkerId`, after the selected tab of the
+   * focused tile.
+   *
+   * The payload states no owner: the Worker records the caller's tab as the
+   * owner, and a user's open has none, so the tab starts under the user's
+   * control. A network Worker that is the host itself states no route, which
+   * the Worker requires. Repeated clicks while the open is pending share one
+   * attempt, as they do for a file.
+   */
+  const handleBrowserOpen = (open: BrowserOpen) => {
+    if (!open.hostWorkerId) {
+      showWarnToast('Cannot open a browser tab: no Worker was chosen to run it.')
+      return
+    }
+    const url = open.url || 'about:blank'
+    const networkWorkerId = open.networkWorkerId === open.hostWorkerId
+      ? ''
+      : open.networkWorkerId ?? ''
+    const profile = open.profile ?? ''
+    persistPayloadTab({
+      key: JSON.stringify([url, networkWorkerId, profile]),
+      workerId: open.hostWorkerId,
+      payload: browserTabPayload({
+        url,
+        boundAgentId: '',
+        workingDir: open.workingDir,
+        networkWorkerId,
+        profile,
+      }),
+      label: 'Cannot open a browser tab',
+    })
+  }
+
+  /**
+   * Open the Browser tab that the New browser tab dialog chose. The target's
+   * working directory is a path on its own Worker, so a tab that runs on
+   * another Worker gets none.
+   */
+  const openBrowserFromDialog = (state: NewBrowserTabDialogState, choice: NewBrowserTabChoice) => {
+    handleBrowserOpen({
+      ...choice,
+      workingDir: choice.hostWorkerId === state.hostWorkerId
+        ? state.workingDir
+        : '',
+    })
+  }
+
+  /**
+   * The Browser item of a new-tab menu: open a Browser tab at once, or the New
+   * browser tab dialog when there is a choice to make. The dialog shows when
+   * the account has more than one online Worker, so the user chooses where the
+   * browser runs and whose network it reaches, and when the target Worker has
+   * a named profile, so the user chooses whether the tab runs in it. A Worker
+   * that cannot list its profiles opens a fresh tab, which then states the
+   * Worker's answer.
+   *
+   * `target` says WHERE the browser runs by default, as it does for a new agent
+   * or terminal: the branch and repository menus pass their checkout, and the
+   * tab bar and the empty tile omit it. Without one the tab follows the current
+   * tab context, then the most recently used tab of the active workspace -- the
+   * empty tile has no tab of its own.
+   */
+  const requestBrowserOpen = (target?: NewTabTarget) => {
+    const ctx = browserOpenContext(target)
+    if (!ctx.workerId) {
+      showWarnToast('Cannot open a browser tab: this workspace has no Worker yet. Open an agent or a terminal first.')
+      return
+    }
+    const dialog: NewBrowserTabDialogState = { hostWorkerId: ctx.workerId, workingDir: ctx.workingDir }
+    if (opts.onlineWorkerIds().length > 1) {
+      newBrowserTabDialog.open(dialog)
+      return
+    }
+    void opts.listBrowserProfiles(ctx.workerId).then(
+      names => names.length > 0,
+      () => false,
+    ).then((hasProfiles) => {
+      if (hasProfiles)
+        newBrowserTabDialog.open(dialog)
+      else
+        handleBrowserOpen(dialog)
+    })
+  }
+
   /**
    * Open an image a chat row was clicked on, in whichever tab kind can show it
    * best.
@@ -835,6 +980,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     closingTabKeys,
     busyTabConfirmDialog,
     lastTabConfirmDialog,
+    newBrowserTabDialog,
     handleTabSelect,
     handleTabClose,
     closeTabWithAction,
@@ -846,6 +992,9 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     // directly would route an image the agent read from disk to a tab that
     // shows the downsample it sent its model.
     handleChatImageOpen,
+    requestBrowserOpen,
+    handleBrowserOpen,
+    openBrowserFromDialog,
     setIsTabEditing: (tileId: string, fn: () => boolean): (() => void) => {
       tabEditingByTile.set(tileId, fn)
       return () => {

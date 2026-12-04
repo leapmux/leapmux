@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/cli/clitest"
 )
 
 func TestGuideTopicsMatchTheEmbeddedSections(t *testing.T) {
@@ -20,7 +21,7 @@ func TestGuideTopicsMatchTheEmbeddedSections(t *testing.T) {
 	index := runControl(t, "guide", "--topics").Data(t)
 	topics, ok := index["topics"].([]any)
 	require.True(t, ok)
-	require.Len(t, topics, 5)
+	require.Len(t, topics, 6)
 	seen := make(map[string]bool)
 	for _, value := range topics {
 		metadata, ok := value.(map[string]any)
@@ -41,6 +42,7 @@ func TestGuideTopicsMatchTheEmbeddedSections(t *testing.T) {
 	}
 	assert.True(t, seen["targets"])
 	assert.True(t, seen["tasks"])
+	assert.True(t, seen["browser"])
 	assert.NotContains(t, whole, "<!-- topic:")
 }
 
@@ -95,4 +97,38 @@ func TestGuideCanonicalAliasesResolveOnCommandTree(t *testing.T) {
 		assert.Truef(t, registered[alias], "canonical alias %q documented in agent-guide.md does not match any command or subcommand on NewCommand()", alias)
 	}
 	assert.GreaterOrEqual(t, checked, 20, "expected to verify every documented command alias")
+}
+
+// guideBrowserCommand matches a `leapmux browser` command in the guide, up to
+// the end of its code span, a shell comment, a pipe, or the end of the line.
+var guideBrowserCommand = regexp.MustCompile("leapmux browser([^`#|\n]*)")
+
+// Every `leapmux browser` command that the guide shows runs a leaf of the
+// browser group with full command names, and every flag of it is one that the
+// leaf takes. A renamed leaf or flag then fails here instead of in the guide
+// that an agent copies from. A placeholder such as <url> stands for a value.
+func TestGuideBrowserCommandsRunRealLeaves(t *testing.T) {
+	full := runControl(t, "guide").Data(t)
+	guideText, ok := full["guide"].(string)
+	require.True(t, ok)
+
+	root := NewCommand()
+	checked := 0
+	for _, match := range guideBrowserCommand.FindAllStringSubmatch(guideText, -1) {
+		words, err := splitShellWords(match[1])
+		if !assert.NoErrorf(t, err, "the guide's %q does not split", match[0]) || len(words) == 0 {
+			// The group itself, named in prose, runs no leaf.
+			continue
+		}
+		leaf, rest, err := root.Find(append([]string{"browser"}, words...))
+		if !assert.NoErrorf(t, err, "the guide's %q", match[0]) {
+			continue
+		}
+		if !assert.Truef(t, leaf.Runnable() && !leaf.HasSubCommands(), "the guide's %q runs no browser leaf", match[0]) {
+			continue
+		}
+		assert.NoErrorf(t, clitest.CloneCommandFlags(leaf, true).Parse(rest), "the guide's %q has a flag that %s does not take", match[0], leaf.CommandPath())
+		checked++
+	}
+	assert.GreaterOrEqual(t, checked, 25, "the sweep reaches the commands of the browser topic")
 }

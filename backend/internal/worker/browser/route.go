@@ -1,0 +1,250 @@
+package browser
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"sync"
+
+	"github.com/leapmux/leapmux/internal/util/userid"
+)
+
+// Route carries the connections of a routed session through another Worker of
+// the user, the session's network Worker. That Worker applies the browser
+// egress policy after it resolves each name, and states the class of each
+// address that it dialed, LOCAL meaning its own loopback or interfaces.
+type Route interface {
+	// Dial reaches host:port from the network Worker and returns the class
+	// of the address that it reached. The session's proxy closes and refuses
+	// a connection whose class is ClassUnknown, so a network Worker that
+	// states no class never makes a remote origin an app origin.
+	Dial(ctx context.Context, host string, port uint16) (net.Conn, AddressClass, error)
+	// Done ends when the route can carry no more connections: after Close,
+	// and when the network Worker or the Hub ends it.
+	Done() <-chan struct{}
+	// Close ends the route and every connection that it carries. It is
+	// idempotent and safe from any goroutine.
+	Close()
+}
+
+// OpenRouteFunc opens a route to networkWorkerID as userID. ctx limits only
+// the open.
+type OpenRouteFunc func(ctx context.Context, userID userid.UserID, networkWorkerID string) (Route, error)
+
+// MsgNoRoutes is the status of a routed session on a Worker that cannot open
+// a route: it has no cross-Worker client.
+const MsgNoRoutes = "this Worker cannot reach other Workers"
+
+// RouteError is a route that did not open: the network Worker is offline, or
+// the Hub refused the channel to it. A session whose open fails with it
+// reports SUSPENDED, so its next use opens the route again, and a call fails
+// with Unavailable.
+type RouteError struct {
+	NetworkWorkerID string
+	Cause           error
+}
+
+func (e *RouteError) Error() string {
+	return fmt.Sprintf("the network Worker %s is offline or unreachable: %v", e.NetworkWorkerID, e.Cause)
+}
+
+func (e *RouteError) Unwrap() error { return e.Cause }
+
+// errRouteClosed is the error of a dial through the route of a session that
+// suspended or closed.
+var errRouteClosed = errors.New("the browser tab's network route is closed")
+
+// sessionRoute is the route of one routed session, and the dial of its
+// proxy. When the route ended, the next dial opens it again, so a network
+// Worker that went offline and came back carries the session again without a
+// new browser context. While an open fails, the session's status message
+// states the network Worker that it cannot reach.
+type sessionRoute struct {
+	s               *Session
+	networkWorkerID string
+	open            func(ctx context.Context) (Route, error)
+
+	mu      sync.Mutex
+	current Route
+	closed  bool
+	// flight is the open in progress, which every concurrent dial shares; nil
+	// when none runs.
+	flight *routeFlight
+}
+
+// routeFlight is one open of a route, shared by every dial that waits for it.
+type routeFlight struct {
+	done  chan struct{}
+	route Route
+	err   error
+}
+
+func newSessionRoute(s *Session, userID userid.UserID, networkWorkerID string, open OpenRouteFunc) *sessionRoute {
+	return &sessionRoute{
+		s:               s,
+		networkWorkerID: networkWorkerID,
+		open: func(ctx context.Context) (Route, error) {
+			return open(ctx, userID, networkWorkerID)
+		},
+	}
+}
+
+// Dial is the DialFunc of the session's proxy: it dials through the current
+// route, and opens the route again first when it ended.
+func (r *sessionRoute) Dial(ctx context.Context, host string, port uint16) (net.Conn, AddressClass, error) {
+	route, err := r.ensure(ctx)
+	if err != nil {
+		return nil, ClassUnknown, err
+	}
+	return route.Dial(ctx, host, port)
+}
+
+// ensure returns a route that has not ended, and opens one when none has.
+// Concurrent calls share one open, and its outcome: a failed open fails every
+// call that waited for it. An open that ends after the route closed closes
+// the route that it opened.
+func (r *sessionRoute) ensure(ctx context.Context) (Route, error) {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil, errRouteClosed
+	}
+	if r.current != nil && !ended(r.current.Done()) {
+		route := r.current
+		r.mu.Unlock()
+		return route, nil
+	}
+	flight := r.flight
+	if flight == nil {
+		flight = &routeFlight{done: make(chan struct{})}
+		r.flight = flight
+		stale := r.current
+		r.current = nil
+		r.mu.Unlock()
+		if stale != nil {
+			stale.Close()
+		}
+		r.runOpen(ctx, flight)
+	} else {
+		r.mu.Unlock()
+	}
+	select {
+	case <-flight.done:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if flight.err != nil {
+		return nil, flight.err
+	}
+	return flight.route, nil
+}
+
+// runOpen opens the route for flight, publishes the outcome, and reports it in
+// the session's status message.
+func (r *sessionRoute) runOpen(ctx context.Context, flight *routeFlight) {
+	route, err := r.open(ctx)
+	r.mu.Lock()
+	r.flight = nil
+	closed := r.closed
+	if err == nil && !closed {
+		r.current = route
+	}
+	r.mu.Unlock()
+	switch {
+	case err != nil:
+		routeErr := &RouteError{NetworkWorkerID: r.networkWorkerID, Cause: err}
+		r.s.setRouteStatus(r, routeErr)
+		err = routeErr
+	case closed:
+		route.Close()
+		route, err = nil, errRouteClosed
+	default:
+		r.s.setRouteStatus(r, nil)
+	}
+	flight.route, flight.err = route, err
+	close(flight.done)
+}
+
+// close ends the route for good: the current route closes, and an open in
+// flight closes the route that it opens.
+func (r *sessionRoute) close() {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return
+	}
+	r.closed = true
+	route := r.current
+	r.current = nil
+	r.mu.Unlock()
+	if route != nil {
+		route.Close()
+	}
+}
+
+// ended reports whether done is closed.
+func ended(done <-chan struct{}) bool {
+	select {
+	case <-done:
+		return true
+	default:
+		return false
+	}
+}
+
+// openRoute opens the route of a routed session before its browser context,
+// and returns nil for a session that dials from this Worker. The open checks
+// the session's closed state when it ends, and closes the route that it
+// opened when the session closed meanwhile.
+func (s *Session) openRoute(ctx context.Context) (*sessionRoute, error) {
+	s.mu.Lock()
+	userID, networkWorkerID := s.key.UserID, s.key.NetworkWorkerID
+	s.mu.Unlock()
+	if networkWorkerID == "" {
+		// No route: the session dials from this Worker.
+		return nil, nil
+	}
+	if s.m.cfg.OpenRoute == nil {
+		return nil, &UnavailableError{Reason: MsgNoRoutes}
+	}
+	r := newSessionRoute(s, userID, networkWorkerID, s.m.cfg.OpenRoute)
+	if _, err := r.ensure(ctx); err != nil {
+		r.close()
+		return nil, err
+	}
+	if err := s.checkOpen(); err != nil {
+		r.close()
+		return nil, err
+	}
+	return r, nil
+}
+
+// setRouteStatus states failure, the failure of the route r to open again, in
+// the status message of a ready session, or clears the message that the route
+// stated before when failure is nil. A session that suspended, closed, or
+// holds another route keeps its message.
+func (s *Session) setRouteStatus(r *sessionRoute, failure *RouteError) {
+	s.mu.Lock()
+	if s.closed || s.route != r {
+		s.mu.Unlock()
+		return
+	}
+	before := s.statusMessage
+	message := ""
+	if failure == nil {
+		if s.routeStatus != "" && s.statusMessage == s.routeStatus {
+			s.statusMessage = ""
+		}
+	} else {
+		message = failure.Error()
+		s.statusMessage = message
+		s.statusRouteError = failure
+	}
+	s.routeStatus = message
+	changed := s.statusMessage != before
+	s.mu.Unlock()
+	if changed {
+		s.changed()
+	}
+}

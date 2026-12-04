@@ -42,7 +42,7 @@ export const WORKER_OFFLINE_NEW_TAB_REASON = workerOfflineReason('Opening a tab'
  * composer's branch chip -- supply it, and both reach the same handlers in
  * `AppShell`, so the two menus cannot offer different actions.
  *
- * The four new-tab actions carry NO working directory or worker: the binding
+ * The five new-tab actions carry NO working directory or worker: the binding
  * supplies both from the branch, so a caller cannot open an agent at the wrong
  * checkout by forgetting to override the current tab's context.
  */
@@ -59,6 +59,8 @@ export interface BranchMenuActions {
   onNewTerminalWithShell: (shell: string) => void
   /** Open the New terminal dialog, pre-filled with the branch's checkout. */
   onNewTerminalAdvanced: () => void
+  /** Open a Browser tab on the branch's Worker, in the branch's checkout. */
+  onNewBrowser: () => void
 }
 
 /**
@@ -101,6 +103,7 @@ export function bindBranchActions(
     onNewAgentAdvanced: () => run(ref => actions.onNewAgentAdvanced(ref)),
     onNewTerminalWithShell: shell => run(ref => actions.onNewTerminalWithShell(ref, shell)),
     onNewTerminalAdvanced: () => run(ref => actions.onNewTerminalAdvanced(ref)),
+    onNewBrowser: () => run(ref => actions.onNewBrowser(ref)),
   }
 }
 

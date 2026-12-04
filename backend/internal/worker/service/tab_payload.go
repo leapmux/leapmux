@@ -14,6 +14,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	"github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/util/pathutil"
 )
@@ -148,6 +149,20 @@ func tabPayloadType(payload *leapmuxv1.TabPayload) (leapmuxv1.TabType, error) {
 			return leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, fmt.Errorf("image index must not be negative, got %d", kind.Image.GetImageIndex())
 		}
 		return leapmuxv1.TabType_TAB_TYPE_IMAGE, nil
+	case *leapmuxv1.TabPayload_Browser:
+		// The shape only: the owner, the binding, the profile's use and the
+		// caller's rights are the RPC entry's (authorizeBrowserPayload),
+		// because this check also runs on stored payloads and on events, which
+		// have no caller.
+		if err := validBrowserURL(kind.Browser.GetUrl()); err != nil {
+			return leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, err
+		}
+		if profile := kind.Browser.GetProfile(); profile != "" {
+			if err := browser.CheckProfileName(profile); err != nil {
+				return leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, err
+			}
+		}
+		return leapmuxv1.TabType_TAB_TYPE_BROWSER, nil
 	default:
 		return leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, errors.New("payload specifies no tab kind")
 	}
