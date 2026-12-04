@@ -1,41 +1,74 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import Darwin
 import Foundation
 
-// LaunchServices associates the returned process with this exact package.
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data((message + "\n").utf8))
-    if let app = launched { stop(app) }
     exit(1)
 }
-func stop(_ app: NSRunningApplication) {
-    _ = app.terminate()
-    let stopDeadline = Date().addingTimeInterval(10)
-    while !app.isTerminated && Date() < stopDeadline {
+func processStartTime(_ pid: Int32) -> Int64? {
+    var selectors: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+    var info = kinfo_proc()
+    var size = MemoryLayout<kinfo_proc>.stride
+    let result = selectors.withUnsafeMutableBufferPointer { selectors in
+        sysctl(selectors.baseAddress, u_int(selectors.count), &info, &size, nil, 0)
+    }
+    guard result == 0, size == MemoryLayout<kinfo_proc>.stride, info.kp_proc.p_pid == pid else { return nil }
+    let started = info.kp_proc.p_starttime
+    return Int64(started.tv_sec) * 1000 + Int64(started.tv_usec) / 1000
+}
+
+let args = CommandLine.arguments
+if args.count == 3 && args[1] == "launch" {
+    let bundle = URL(fileURLWithPath: args[2], isDirectory: true).resolvingSymlinksInPath()
+    let configuration = NSWorkspace.OpenConfiguration()
+    configuration.createsNewApplicationInstance = true
+    var launched: NSRunningApplication?
+    var launchError: Error?
+    NSWorkspace.shared.openApplication(at: bundle, configuration: configuration) { app, error in
+        DispatchQueue.main.async {
+            launched = app
+            launchError = error
+        }
+    }
+    let deadline = Date().addingTimeInterval(45)
+    while launched == nil && launchError == nil && Date() < deadline {
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     }
-    if !app.isTerminated { _ = app.forceTerminate() }
-}
-let url = URL(fileURLWithPath: CommandLine.arguments[1])
-let configuration = NSWorkspace.OpenConfiguration()
-configuration.createsNewApplicationInstance = true
-var launched: NSRunningApplication?
-var launchError: Error?
-NSWorkspace.shared.openApplication(at: url, configuration: configuration) { app, error in
-    DispatchQueue.main.async {
-        launched = app
-        launchError = error
+    guard let app = launched, app.bundleURL?.resolvingSymlinksInPath().path == bundle.path else {
+        fail("LaunchServices did not open the requested package.")
     }
+    guard let started = processStartTime(app.processIdentifier) else {
+        _ = app.terminate()
+        fail("LaunchServices opened the package without a verifiable process identity.")
+    }
+    do {
+        let record = try JSONSerialization.data(withJSONObject: [
+            "pid": app.processIdentifier, "startTime": started, "bundle": bundle.path,
+        ])
+        try FileHandle.standardOutput.write(contentsOf: record + Data([10]))
+    } catch {
+        _ = app.terminate()
+        fail("Could not report the launched package identity.")
+    }
+    exit(0)
+}
+
+guard args.count == 7, args[1] == "drive", let pid = Int32(args[2]), pid > 0,
+      let started = Int64(args[3]), processStartTime(pid) == started else {
+    fail("The packaged window driver requires the live app process identity.")
+}
+let checkout = args[4]
+let skill = args[5]
+let hub = args[6]
+let bundle = URL(fileURLWithPath: checkout).appendingPathComponent("LeapMux Desktop.app").resolvingSymlinksInPath()
+guard let app = NSRunningApplication(processIdentifier: pid),
+      app.bundleURL?.resolvingSymlinksInPath().path == bundle.path else {
+    fail("The identified macOS process does not belong to the requested package.")
 }
 let deadline = Date().addingTimeInterval(60)
-while launched == nil && launchError == nil && Date() < deadline {
-    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-}
-guard let app = launched else {
-    fail("LaunchServices could not open the package: \(String(describing: launchError))")
-}
-defer { stop(app) }
 var observed = false
 while Date() < deadline && !app.isTerminated {
     // Reading the owning PID and layer requires no screen recording or accessibility grant.
@@ -52,8 +85,7 @@ guard observed else {
     if (session?[kCGSessionOnConsoleKey as String] as? Bool) == true {
         fail("The packaged application did not display an on-screen window in the console session.")
     }
-    print("PACKAGED_GUI_UNEXECUTED LaunchServices opened the package without an on-screen window.")
-    stop(app)
+    print("PACKAGED_GUI_UNEXECUTED The owned package has no on-screen window in this session.")
     exit(0)
 }
 print("LaunchServices displayed the packaged Desktop window for PID \(app.processIdentifier).")
@@ -61,7 +93,7 @@ if !AXIsProcessTrusted() {
     print("PACKAGED_GUI_UNEXECUTED The hosted session does not grant Accessibility control.")
 } else {
     let root = AXUIElementCreateApplication(app.processIdentifier)
-    let skill = CommandLine.arguments[2]
+    _ = AXUIElementSetMessagingTimeout(root, 2)
     func attribute(_ item: AXUIElement, _ key: String) -> CFTypeRef? {
         var value: CFTypeRef?
         return AXUIElementCopyAttributeValue(item, key as CFString, &value) == .success ? value : nil
@@ -146,14 +178,23 @@ if !AXIsProcessTrusted() {
             fail("The packaged window could not press \(label).")
         }
     }
-    // A fresh signed-in account can have no workspace or an empty first workspace.
-    func signedInShell() -> AXUIElement? {
-        return find(root, label: "Create a new workspace", role: kAXButtonRole, prefix: true)
-            ?? find(root, label: "Open a new agent tab", role: kAXButtonRole, prefix: true)
+    func enabledButton(_ label: String) -> AXUIElement? {
+        return findMatching(root) {
+            matches($0, label, kAXButtonRole, false) &&
+                (attribute($0, kAXEnabledAttribute) as? Bool) == true
+        }
     }
-    let hub = CommandLine.arguments[3]
+    func pressable(_ label: String, prefix: Bool = false) -> AXUIElement? {
+        return findMatching(root) {
+            var names: CFArray?
+            return matches($0, label, nil, prefix) &&
+                AXUIElementCopyActionNames($0, &names) == .success &&
+                (names as? [String])?.contains(kAXPressAction) == true
+        }
+    }
     guard let target = URLComponents(string: hub), target.scheme == "http",
-          target.host == "127.0.0.1", target.port != nil, target.user == nil, target.password == nil else {
+          target.host == "127.0.0.1", target.port != nil, target.user == nil, target.password == nil,
+          target.path.isEmpty, target.query == nil, target.fragment == nil else {
         fail("Distributed acceptance requires the disposable loopback Hub.")
     }
     guard let password = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8),
@@ -172,28 +213,55 @@ if !AXIsProcessTrusted() {
         return button
     }
     press(connect, "Connect")
-    let passwordField = awaitControl("the disposable Hub password field") {
-        guard find(root, label: "Sign in", role: kAXButtonRole) != nil else { return nil }
-        return findMatching(root) {
-            matches($0, "Password", kAXTextFieldRole, false)
-                || (attribute($0, kAXSubroleAttribute) as? String) == kAXSecureTextFieldSubrole
-        }
+    press(awaitControl("Sign in with your browser") { enabledButton("Sign in with your browser") }, "Sign in with your browser")
+    let copyLink = awaitControl("Copy link") { enabledButton("Copy link") }
+    _ = app.activate(options: [])
+    let clipboard = NSPasteboard.general
+    let previousChange = clipboard.changeCount
+    press(copyLink, "Copy link")
+    let copyDeadline = Date().addingTimeInterval(10)
+    while clipboard.changeCount == previousChange && Date() < copyDeadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     }
-    replaceText(passwordField, with: password)
-    _ = awaitControl("enabled Sign in button") {
-        guard let button = find(root, label: "Sign in", role: kAXButtonRole),
-              (attribute(button, kAXEnabledAttribute) as? Bool) == true else { return nil }
-        return button
+    let copiedChange = clipboard.changeCount
+    guard copiedChange != previousChange, let link = clipboard.string(forType: .string),
+          let authorization = URLComponents(string: link), authorization.scheme == target.scheme,
+          authorization.host == target.host, authorization.port == target.port,
+          authorization.user == nil, authorization.password == nil,
+          authorization.path == "/oauth/authorize", authorization.fragment == nil else {
+        fail("Copy link did not yield the disposable Hub authorization request.")
     }
-    // Return follows the password in the same event queue.
-    for down in [true, false] {
-        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(36), keyDown: down) else {
-            fail("Could not submit the disposable Hub sign-in form.")
-        }
-        event.flags = []
-        event.postToPid(app.processIdentifier)
+    if clipboard.changeCount == copiedChange {
+        clipboard.clearContents()
     }
-    _ = awaitControl("the signed-in workspace screen", signedInShell)
+    let input = Pipe()
+    let browser = Process()
+    browser.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    browser.arguments = ["node", checkout + "/desktop/go/testdata/native_setup_browser.mjs", checkout, hub]
+    browser.environment = ProcessInfo.processInfo.environment.filter { key, _ in
+        !["DEBUG", "NODE_DEBUG", "NODE_OPTIONS", "PWDEBUG"].contains(key)
+    }
+    browser.standardInput = input
+    browser.standardOutput = FileHandle.nullDevice
+    browser.standardError = FileHandle.standardError
+    do {
+        let payload = try JSONSerialization.data(withJSONObject: ["link": link, "password": password])
+        try browser.run()
+        try input.fileHandleForWriting.write(contentsOf: payload)
+        try input.fileHandleForWriting.close()
+    } catch {
+        fail("The isolated sign-in browser could not start.")
+    }
+    let browserDeadline = Date().addingTimeInterval(100)
+    while browser.isRunning && Date() < browserDeadline && !app.isTerminated {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+    guard !browser.isRunning && browser.terminationStatus == 0 else {
+        fail("The isolated browser did not complete Desktop sign-in.")
+    }
+    _ = app.activate(options: [])
+    // Only the authenticated workspace title bar renders this control.
+    _ = awaitElement("Toggle left sidebar", kAXButtonRole, prefix: true)
     for down in [true, false] {
         // ANSI virtual key 43 is Comma on the macOS keyboard.
         guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(43), keyDown: down) else {
@@ -202,18 +270,20 @@ if !AXIsProcessTrusted() {
         event.flags = .maskCommand
         event.postToPid(app.processIdentifier)
     }
-    press(awaitElement("Developer tools"), "Developer tools")
-    if find(root, label: "Install Agent Skills", role: kAXButtonRole) == nil {
-        press(awaitElement("Agent Skills", kAXDisclosureTriangleRole, prefix: true), "Agent Skills")
+    press(awaitControl("Developer tools") { pressable("Developer tools") }, "Developer tools")
+    let skills = awaitControl("Agent Skills controls") {
+        enabledButton("Install Agent Skills") ?? pressable("Agent Skills", prefix: true)
     }
-    press(awaitElement("Install Agent Skills", kAXButtonRole), "Install Agent Skills")
-    press(awaitElement("Review changes", kAXButtonRole), "Review changes")
+    if !matches(skills, "Install Agent Skills", kAXButtonRole, false) {
+        press(skills, "Agent Skills")
+    }
+    press(awaitControl("Install Agent Skills") { enabledButton("Install Agent Skills") }, "Install Agent Skills")
+    press(awaitControl("Review changes") { enabledButton("Review changes") }, "Review changes")
     _ = awaitElement(skill)
     guard !FileManager.default.fileExists(atPath: skill) else { fail("Preview already created the reviewed file.") }
-    press(awaitElement("Apply selected", kAXButtonRole), "Apply selected")
+    press(awaitControl("Apply selected") { enabledButton("Apply selected") }, "Apply selected")
     _ = awaitElement("Results by destination")
     _ = awaitElement(skill)
-    _ = awaitElement("applied")
     guard let content = try? String(contentsOfFile: skill, encoding: .utf8), content.contains("name: leapmux-review") else {
         fail("The packaged WebView did not install the reviewed skill.")
     }

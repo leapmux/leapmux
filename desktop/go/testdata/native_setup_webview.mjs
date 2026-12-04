@@ -33,7 +33,7 @@ try {
   const page = pages[0]
   page.setDefaultTimeout(30_000)
   const connect = page.getByRole('button', { name: 'Connect', exact: true })
-  const shell = page.getByTestId('create-workspace-button').or(page.getByTestId('empty-tile-open-agent')).filter({ visible: true }).first()
+  const shell = page.getByRole('button', { name: /^Toggle left sidebar/ })
   await expect(connect.or(shell).first()).toBeVisible({ timeout: 30_000 })
   if (await connect.isVisible())
     await connect.click()

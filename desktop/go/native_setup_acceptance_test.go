@@ -23,7 +23,9 @@ import (
 	desktop "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/loopbackauth"
 	"github.com/leapmux/leapmux/solo/solotest"
+	"github.com/leapmux/leapmux/util/procutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -63,17 +65,17 @@ func TestHostedDeveloperToolsSetup(t *testing.T) {
 		defer cancel()
 		var command *exec.Cmd
 		if runtime.GOOS == "darwin" {
-			// A hosted Mac may expose a window while denying Solo Full Disk Access.
-			// Distributed mode uses the normal password sign-in to this loopback Hub.
+			// Distributed mode signs in through the disposable Hub browser.
 			hub := solotest.Start(t)
-			app := filepath.Join(root, "LeapMux Desktop.app")
-			command = exec.CommandContext(ctx, "swift", filepath.Join("testdata", "native_setup_window.swift"), app, skill, hub.HubURL)
+			driver := filepath.Join("testdata", "native_setup_window.swift")
+			app := launchNativeMacWindow(t, ctx, driver, filepath.Join(root, "LeapMux Desktop.app"))
+			command = exec.CommandContext(ctx, "swift", driver, "drive", strconv.Itoa(app.PID), strconv.FormatInt(app.StartTime, 10), root, skill, hub.HubURL)
 			command.Stdin = strings.NewReader(solotest.LoginPassword)
 		} else {
 			app := filepath.Join(filepath.Dir(sidecar), "LeapMuxDesktop.exe")
 			command = exec.CommandContext(ctx, "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", filepath.Join("testdata", "native_setup_window.ps1"), app, root, skill)
 		}
-		trace := strings.TrimSpace(string(nativeProcessOutput(t, command)))
+		trace := strings.TrimSpace(string(nativeWindowOutput(t, command)))
 		t.Log(trace)
 		if strings.Contains(trace, "PACKAGED_GUI_UNEXECUTED") {
 			t.Skip("the hosted session could not exercise the packaged window")
@@ -86,6 +88,43 @@ func TestHostedDeveloperToolsSetup(t *testing.T) {
 	t.Run("sidecar restart", func(t *testing.T) {
 		checkNativeSidecarRestart(t, sidecar, nativeStatus(t, cli))
 	})
+}
+
+// TestNativeSetupBrowserSignIn exercises the packaged window driver's browser
+// step even on a test machine that cannot grant access to the native window.
+func TestNativeSetupBrowserSignIn(t *testing.T) {
+	root := os.Getenv("LEAPMUX_NATIVE_SETUP_CHECKOUT")
+	if root == "" || runtime.GOOS != "darwin" {
+		t.Skip("requires the macOS native setup browser fixture")
+	}
+	hub := solotest.Start(t)
+	flow, err := loopbackauth.Start(loopbackauth.Request{HubBaseURL: hub.HubURL, App: loopbackauth.Desktop})
+	require.NoError(t, err)
+	t.Cleanup(flow.Close)
+	input, err := json.Marshal(struct {
+		Link     string `json:"link"`
+		Password string `json:"password"`
+	}{flow.AuthorizeURL(), solotest.LoginPassword})
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", filepath.Join("testdata", "native_setup_browser.mjs"), root, hub.HubURL)
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(value string) bool {
+		key, _, _ := strings.Cut(value, "=")
+		return slices.Contains([]string{"DEBUG", "NODE_DEBUG", "NODE_OPTIONS", "PWDEBUG"}, key)
+	})
+	cmd.Stdin = bytes.NewReader(input)
+	nativeWindowOutput(t, cmd)
+	code, err := flow.Wait(ctx)
+	require.NoError(t, err)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	resp, err := loopbackauth.PostForm(ctx, client, hub.HubURL+"/oauth/token", flow.TokenForm(code))
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, resp.Body.Close()) }()
+	require.Equal(t, http.StatusOK, resp.StatusCode, "the Hub accepted the original Desktop verifier")
+	require.NotEmpty(t, resp.Cookies(), "the Hub issued a session after browser consent")
 }
 
 func checkRedirectedNativeDocuments(t *testing.T, cli, home string) {
@@ -205,6 +244,48 @@ func nativeSetupPackage(t *testing.T, root string) (string, string) {
 func nativeOutput(t *testing.T, file string, args ...string) []byte {
 	t.Helper()
 	return nativeProcessOutput(t, exec.CommandContext(t.Context(), file, args...))
+}
+
+func launchNativeMacWindow(t *testing.T, ctx context.Context, driver, appPath string) procutil.ProcessIdentity {
+	t.Helper()
+	bundle, err := filepath.EvalSymlinks(appPath)
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(ctx, 50*time.Second)
+	defer cancel()
+	launch := exec.CommandContext(ctx, "swift", driver, "launch", bundle)
+	var stderr bytes.Buffer
+	launch.Stderr = &stderr
+	record, err := launch.StdoutPipe()
+	require.NoError(t, err)
+	stopRead := context.AfterFunc(ctx, func() { _ = record.Close() })
+	defer stopRead()
+	launcher := procutil.PrepareProcess(launch)
+	launchStart := time.Now().UnixMilli()
+	require.NoError(t, launcher.Start())
+	defer func() { assert.NoError(t, launcher.Close()) }()
+	var launched struct {
+		procutil.ProcessIdentity
+		Bundle string
+	}
+	require.NoError(t, json.NewDecoder(io.LimitReader(record, 8<<10)).Decode(&launched))
+	require.Equal(t, bundle, launched.Bundle)
+	require.GreaterOrEqual(t, launched.StartTime, launchStart, "LaunchServices must open a new instance")
+	owner, err := procutil.OwnStartedProcess(launched.ProcessIdentity)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, owner.Close()) })
+	require.NoError(t, launcher.Wait(), "LaunchServices driver: %s", stderr.String())
+	return launched.ProcessIdentity
+}
+
+func nativeWindowOutput(t *testing.T, cmd *exec.Cmd) []byte {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	owner := procutil.PrepareProcess(cmd)
+	require.NoError(t, owner.Start())
+	defer func() { assert.NoError(t, owner.Close()) }()
+	require.NoError(t, owner.Wait(), "packaged window driver: %s", stderr.String())
+	return stdout.Bytes()
 }
 
 func nativeProcessOutput(t *testing.T, cmd *exec.Cmd) []byte {
