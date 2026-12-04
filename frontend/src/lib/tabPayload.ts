@@ -32,6 +32,7 @@ export type TabPayloadView
       workingDir: string
       /** The URL the tab opened, and later the last committed URL of its active page. */
       url: string
+      title: string
       /** The agent or terminal tab that opened the tab; empty when a user opened it. */
       ownerTabId: string
       /** The agent that may drive the tab besides its owner; empty when none is bound. */
@@ -67,6 +68,7 @@ export function tabPayloadView(payload: TabPayload | undefined): TabPayloadView 
       kind: 'browser',
       workingDir,
       url: kind.value.url,
+      title: kind.value.title,
       ownerTabId: kind.value.ownerTabId,
       boundAgentId: kind.value.boundAgentId,
       networkWorkerId: kind.value.networkWorkerId,

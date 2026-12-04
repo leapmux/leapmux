@@ -29,12 +29,15 @@ func formatPickBlock(tabID string, pick *leapmuxv1.BrowserPick) string {
 	add := func(format string, args ...any) {
 		lines = append(lines, fmt.Sprintf(format, args...))
 	}
-	add("tab: %s page: %s url: %s", oneLine(tabID), oneLine(pick.GetPageId()), oneLine(pick.GetUrl()))
+	tab := oneLine(tabID)
+	page := strings.TrimSpace(oneLine(pick.GetPageId()))
+	ref := oneLine(pick.GetRef())
+	add("tab: %s page: %s url: %s", tab, page, oneLine(pick.GetUrl()))
 	element := oneLine(pick.GetRole())
 	if pick.GetName() != "" {
 		element += fmt.Sprintf(" %q", oneLine(pick.GetName()))
 	}
-	add("element: %s ref=%s", strings.TrimSpace(element), oneLine(pick.GetRef()))
+	add("element: %s ref=%s", strings.TrimSpace(element), ref)
 	if pick.GetLocator() != "" {
 		add("locator: %s", oneLine(pick.GetLocator()))
 	}
@@ -65,10 +68,12 @@ func formatPickBlock(tabID string, pick *leapmuxv1.BrowserPick) string {
 	}
 	content := strings.Join(lines, "\n")
 	fence := strings.Repeat("`", max(3, longestBacktickRun(content)+1))
-	ref := oneLine(pick.GetRef())
-	tab := oneLine(tabID)
+	target := "--tab " + tab
+	if page != "" {
+		target += " --page " + page
+	}
 	return fence + pickBlockInfo + "\n" + content + "\n" + fence + "\n" +
-		fmt.Sprintf("Act on it with `leapmux browser … %s --tab %s`; for an image, run `leapmux browser screenshot %s --tab %s`; see `leapmux guide browser`.", ref, tab, ref, tab)
+		fmt.Sprintf("Use `leapmux browser … %s %s` to act on the element. Run `leapmux browser screenshot %s %s` to save an image. See `leapmux guide browser`.", ref, target, ref, target)
 }
 
 // sourceLine is a location as the block shows it:

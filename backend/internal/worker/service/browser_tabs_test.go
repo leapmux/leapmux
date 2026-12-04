@@ -588,16 +588,16 @@ func TestBrowserTabURLRewriteIsDebounced(t *testing.T) {
 	events := recordPayloadEvents(t, svc)
 	session := openBrowserSession(t, d, fake, "b-nav")
 
-	debounce := clock.Trap().AfterFunc("browser", "url-rewrite")
+	debounce := clock.Trap().AfterFunc("browser", "page-rewrite")
 	defer debounce.Close()
 	go session.navigate("http://localhost:5173/1", svc.BrowserSessionChanged)
 	call := debounce.MustWait(ctx)
-	assert.Equal(t, browserURLRewriteDebounce, call.Duration)
+	assert.Equal(t, browserPageRewriteDebounce, call.Duration)
 	call.MustRelease(ctx)
 	for i := 2; i <= 5; i++ {
 		session.navigate(fmt.Sprintf("http://localhost:5173/%d", i), svc.BrowserSessionChanged)
 	}
-	clock.Advance(browserURLRewriteDebounce - time.Millisecond).MustWait(ctx)
+	clock.Advance(browserPageRewriteDebounce - time.Millisecond).MustWait(ctx)
 	assert.Equal(t, "http://localhost:5173/", storedBrowserPayload(t, svc, "b-nav").GetUrl(), "nothing is written inside the debounce")
 	clock.Advance(time.Millisecond).MustWait(ctx)
 	assert.Equal(t, "http://localhost:5173/5", storedBrowserPayload(t, svc, "b-nav").GetUrl())
@@ -607,6 +607,31 @@ func TestBrowserTabURLRewriteIsDebounced(t *testing.T) {
 	// A URL that the URL rule refuses stays out of the row.
 	session.navigate("chrome://settings", svc.BrowserSessionChanged)
 	assert.Equal(t, "http://localhost:5173/5", storedBrowserPayload(t, svc, "b-nav").GetUrl())
+}
+
+func TestBrowserTabPublishesATitleChangeAtTheSameURL(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	svc, d, fake := setupBrowserService(t, withClock(clock))
+	registerStoredBrowserTab(t, svc, "b-title", "")
+	events := recordPayloadEvents(t, svc)
+	session := openBrowserSession(t, d, fake, "b-title")
+	debounce := clock.Trap().AfterFunc("browser", "page-rewrite")
+	defer debounce.Close()
+
+	session.mu.Lock()
+	session.state.Pages[0].Title = "Billing settings"
+	session.mu.Unlock()
+	go svc.BrowserSessionChanged("b-title")
+	debounce.MustWait(ctx).MustRelease(ctx)
+	clock.Advance(browserPageRewriteDebounce).MustWait(ctx)
+
+	stored := storedBrowserPayload(t, svc, "b-title")
+	assert.Equal(t, "Billing settings", stored.GetTitle())
+	assert.Equal(t, "http://localhost:5173/", stored.GetUrl())
+	eventuallyTrue(t, "the private title event", func() bool { return len(events.forTab("b-title")) == 1 })
+	assert.Equal(t, "Billing settings", events.forTab("b-title")[0].GetPayload().GetBrowser().GetTitle())
 }
 
 func TestBrowserTabBindRewritesAtOnceAndKeepsTheURL(t *testing.T) {
@@ -619,7 +644,7 @@ func TestBrowserTabBindRewritesAtOnceAndKeepsTheURL(t *testing.T) {
 	events := recordPayloadEvents(t, svc)
 	session := openBrowserSession(t, d, fake, "b-bind")
 
-	debounce := clock.Trap().AfterFunc("browser", "url-rewrite")
+	debounce := clock.Trap().AfterFunc("browser", "page-rewrite")
 	defer debounce.Close()
 	go session.navigate("http://localhost:5173/moved", svc.BrowserSessionChanged)
 	debounce.MustWait(ctx).MustRelease(ctx)
@@ -631,7 +656,7 @@ func TestBrowserTabBindRewritesAtOnceAndKeepsTheURL(t *testing.T) {
 	assert.Equal(t, "agent-x", session.boundAgent(), "the session copies the row")
 	eventuallyTrue(t, "the binding's event", func() bool { return len(events.forTab("b-bind")) == 1 })
 
-	clock.Advance(browserURLRewriteDebounce).MustWait(ctx)
+	clock.Advance(browserPageRewriteDebounce).MustWait(ctx)
 	stored = storedBrowserPayload(t, svc, "b-bind")
 	assert.Equal(t, "http://localhost:5173/moved", stored.GetUrl())
 	assert.Equal(t, "agent-x", stored.GetBoundAgentId(), "the URL rewrite keeps the binding")
@@ -664,7 +689,7 @@ func TestBrowserTabCloseInsideTheDebounceWritesNothing(t *testing.T) {
 	registerStoredBrowserTab(t, svc, "b-close", "")
 	events := recordPayloadEvents(t, svc)
 	session := openBrowserSession(t, d, fake, "b-close")
-	debounce := clock.Trap().AfterFunc("browser", "url-rewrite")
+	debounce := clock.Trap().AfterFunc("browser", "page-rewrite")
 	defer debounce.Close()
 	go session.navigate("http://localhost:5173/late", svc.BrowserSessionChanged)
 	debounce.MustWait(ctx).MustRelease(ctx)
@@ -672,7 +697,7 @@ func TestBrowserTabCloseInsideTheDebounceWritesNothing(t *testing.T) {
 	w := newTestWriter()
 	dispatchBrowserCaller(d, browserUserCaller(), leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest("b-close", leapmuxv1.TabType_TAB_TYPE_BROWSER), w)
 	requireNoRejection(t, w)
-	clock.Advance(browserURLRewriteDebounce).MustWait(ctx)
+	clock.Advance(browserPageRewriteDebounce).MustWait(ctx)
 	_, err := svc.TabPayloads.Get(t.Context(), "user-1", "b-close")
 	require.ErrorIs(t, err, ErrTabPayloadNotFound, "no row comes back after the close")
 	assert.Empty(t, events.forTab("b-close"), "no TabPayloadRegistered after the close")
@@ -685,11 +710,11 @@ func TestBrowserTabShutdownWritesThePendingRewrite(t *testing.T) {
 	svc, d, fake := setupBrowserService(t, withClock(clock))
 	registerStoredBrowserTab(t, svc, "b-down", "")
 	session := openBrowserSession(t, d, fake, "b-down")
-	debounce := clock.Trap().AfterFunc("browser", "url-rewrite")
+	debounce := clock.Trap().AfterFunc("browser", "page-rewrite")
 	defer debounce.Close()
 	go session.navigate("http://localhost:5173/before-shutdown", svc.BrowserSessionChanged)
 	debounce.MustWait(ctx).MustRelease(ctx)
-	svc.stopBrowserURLRewrites()
+	svc.stopBrowserPageRewrites()
 	assert.Equal(t, "http://localhost:5173/before-shutdown", storedBrowserPayload(t, svc, "b-down").GetUrl())
 }
 
@@ -898,19 +923,19 @@ func TestBrowserTabURLRewriteSkipsAURLThatTheRuleRefuses(t *testing.T) {
 	events := recordPayloadEvents(t, svc)
 	session := openBrowserSession(t, d, fake, "b-refused")
 
-	debounce := clock.Trap().AfterFunc("browser", "url-rewrite")
+	debounce := clock.Trap().AfterFunc("browser", "page-rewrite")
 	defer debounce.Close()
 	go session.navigate("http://localhost:5173/allowed", svc.BrowserSessionChanged)
 	debounce.MustWait(ctx).MustRelease(ctx)
 	session.navigate("chrome://settings", svc.BrowserSessionChanged)
-	clock.Advance(browserURLRewriteDebounce).MustWait(ctx)
+	clock.Advance(browserPageRewriteDebounce).MustWait(ctx)
 
 	assert.Equal(t, "http://localhost:5173/", storedBrowserPayload(t, svc, "b-refused").GetUrl())
 	assert.Empty(t, events.forTab("b-refused"))
 	// The next allowed URL schedules a rewrite again.
 	go session.navigate("http://localhost:5173/next", svc.BrowserSessionChanged)
 	debounce.MustWait(ctx).MustRelease(ctx)
-	clock.Advance(browserURLRewriteDebounce).MustWait(ctx)
+	clock.Advance(browserPageRewriteDebounce).MustWait(ctx)
 	assert.Equal(t, "http://localhost:5173/next", storedBrowserPayload(t, svc, "b-refused").GetUrl())
 }
 
@@ -923,7 +948,7 @@ func TestBrowserShutdownWritesThePendingRewriteBeforeTheBrowserStops(t *testing.
 	svc, d, fake := setupBrowserService(t, withClock(clock))
 	registerStoredBrowserTab(t, svc, "b-shutdown", "")
 	session := openBrowserSession(t, d, fake, "b-shutdown")
-	debounce := clock.Trap().AfterFunc("browser", "url-rewrite")
+	debounce := clock.Trap().AfterFunc("browser", "page-rewrite")
 	defer debounce.Close()
 	go session.navigate("http://localhost:5173/last", svc.BrowserSessionChanged)
 	debounce.MustWait(ctx).MustRelease(ctx)
@@ -1033,14 +1058,16 @@ func TestCloseBrowserTab_NeedsBrowserRead(t *testing.T) {
 	assert.Equal(t, creationPending, row.State, "a refused close cancels nothing")
 }
 
-// A change of a tab whose session is not registered, or whose URL its row
-// already holds, schedules no rewrite; a Service with no browser manager
-// ignores every change.
-func TestBrowserSessionChangedSchedulesNothingWithoutANewURL(t *testing.T) {
+// Missing sessions and sessions with unchanged page metadata schedule no
+// rewrite. A Service with no browser manager ignores every change.
+func TestBrowserSessionChangedSkipsUnchangedPageMetadata(t *testing.T) {
 	t.Parallel()
 	svc, d, fake := setupBrowserService(t)
 	registerStoredBrowserTab(t, svc, "b-same", "")
-	openBrowserSession(t, d, fake, "b-same")
+	session := openBrowserSession(t, d, fake, "b-same")
+	session.mu.Lock()
+	session.state.Pages[0].Title = ""
+	session.mu.Unlock()
 	pendingRewrites := func() int {
 		svc.browserTabs.mu.Lock()
 		defer svc.browserTabs.mu.Unlock()
@@ -1049,7 +1076,7 @@ func TestBrowserSessionChangedSchedulesNothingWithoutANewURL(t *testing.T) {
 
 	svc.BrowserSessionChanged("b-unregistered")
 	svc.BrowserSessionChanged("b-same")
-	assert.Zero(t, pendingRewrites(), "the session's URL is the stored one")
+	assert.Zero(t, pendingRewrites(), "the session's URL and title match the stored values")
 
 	svc.Browsers = nil
 	svc.BrowserSessionChanged("b-same")
@@ -1064,14 +1091,14 @@ func TestBrowserShutdownJoinsARewriteAlreadyWaitingForItsTab(t *testing.T) {
 	const tabID = "b-shutdown-running"
 	registerStoredBrowserTab(t, svc, tabID, "")
 	session := openBrowserSession(t, d, fake, tabID)
-	debounce := clock.Trap().AfterFunc("browser", "url-rewrite")
+	debounce := clock.Trap().AfterFunc("browser", "page-rewrite")
 	defer debounce.Close()
 	go session.navigate("http://localhost:5173/last", svc.BrowserSessionChanged)
 	debounce.MustWait(ctx).MustRelease(ctx)
 
 	unlock := sync.OnceFunc(svc.browserTabs.lock(tabID))
 	t.Cleanup(unlock)
-	advance := clock.Advance(browserURLRewriteDebounce)
+	advance := clock.Advance(browserPageRewriteDebounce)
 	waitForBrowserTabLockReferences(t, svc, tabID, 2)
 
 	var storedAtStop *leapmuxv1.TabPayload
@@ -1115,7 +1142,7 @@ func TestBrowserBindingAndURLRewriteWaitForTheSameTabLock(t *testing.T) {
 	const tabID = "b-binding-concurrent"
 	registerStoredBrowserTab(t, svc, tabID, "")
 	session := openBrowserSession(t, d, fake, tabID)
-	debounce := clock.Trap().AfterFunc("browser", "url-rewrite")
+	debounce := clock.Trap().AfterFunc("browser", "page-rewrite")
 	defer debounce.Close()
 	go session.navigate("http://localhost:5173/moved", svc.BrowserSessionChanged)
 	debounce.MustWait(ctx).MustRelease(ctx)
@@ -1128,7 +1155,7 @@ func TestBrowserBindingAndURLRewriteWaitForTheSameTabLock(t *testing.T) {
 			&leapmuxv1.BindBrowserTabRequest{TabId: tabID, AgentId: "agent-new"})
 	}()
 	waitForBrowserTabLockReferences(t, svc, tabID, 2)
-	advance := clock.Advance(browserURLRewriteDebounce)
+	advance := clock.Advance(browserPageRewriteDebounce)
 	waitForBrowserTabLockReferences(t, svc, tabID, 3)
 	before := storedBrowserPayload(t, svc, tabID)
 	assert.Empty(t, before.GetBoundAgentId())

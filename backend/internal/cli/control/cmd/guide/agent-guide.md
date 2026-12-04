@@ -261,6 +261,30 @@ leapmux browser click e5
 leapmux browser wait --text "Saved"          # or take a new snapshot to see the result
 ```
 
+When the user asks to see the browser beside your chat, split your tile to
+the right and open the Browser tab in the new tile.
+
+```sh
+right_tile=$(leapmux tile split self -q)
+browser_tab=$(leapmux browser open --tile "$right_tile" http://localhost:5173 -q)
+leapmux browser snapshot --tab "$browser_tab" -i
+```
+
+If the Browser tab already exists, get its ID from `leapmux browser list`
+and move it with `leapmux tab move "$browser_tab" --tile "$right_tile"`.
+The same `--tile` flag works for opening an agent, terminal, or file. To
+open a tab in a floating window with one tile, use its `root_node_id`
+from `leapmux window list --json`. For a tile that already holds tabs, read
+their `tile_id` from `leapmux tab list --json`.
+
+To check a narrow layout in that tab, set the viewport and save an image.
+Read the image at the path that the last command prints.
+
+```sh
+leapmux browser viewport 390x844 --scale 2 --tab "$browser_tab"
+leapmux browser screenshot --tab "$browser_tab"
+```
+
 - In the default text output, a result that reports a page and its URL starts
   with `[tab <tab> page <page> <url>]`. `leapmux browser list` lists the browser
   tabs that you may use, and `leapmux browser close` reports the tab closure.
@@ -276,12 +300,12 @@ leapmux browser wait --text "Saved"          # or take a new snapshot to see the
 - `leapmux browser open --network <worker> <url>` keeps the browser on its
   Worker and sends every connection of its pages through `<worker>`. A page
   at `localhost` is then a server on that Worker's machine.
-- A page that needs the user's sign-ins needs a browser tab in a named
-  profile, which keeps them across restarts. Only the user opens one:
-  `leapmux browser open --profile <name>` from your tab fails with exit code
-  3. Ask the user to open it and bind it to you; then
-  `leapmux browser list` lists it, and you act on it with its `--tab`.
-- A ref (`e5` or `@e5`) stays valid until its frame navigates. A stale or
+- For a one-time sign-in, hand the current tab to the user. Use a named
+  profile when the user wants cookies and sign-ins to survive restarts.
+  Only the user can open a tab in a profile. Ask them to choose you in
+  the toolbar's **To** menu and click **Hand back**. Use the tab ID to
+  target it with `--tab`.
+- A ref (`e5` or `@e5`) belongs to the frame in the current session. A stale or
   unknown ref fails with exit code 4; run `leapmux browser snapshot` again. An
   element can also be `css=<selector>` or a point `<x>,<y>` in CSS pixels.
 - On a large page, a full snapshot costs many tokens. `leapmux browser find "Sign in"`
@@ -292,9 +316,10 @@ leapmux browser wait --text "Saved"          # or take a new snapshot to see the
 - Each action prints the console errors and the failed requests that it
   caused. `leapmux browser console` and `leapmux browser network --failed`
   print the ones that you have not read yet.
-- The user can take control of the browser tab. Until the user hands it back,
-  each action fails with exit code 5 (`browser_refused`), and the message says
-  so; wait with `leapmux browser wait --agent-control`. Exit code 5 also means
+- When the user takes control, commands that drive the page fail with exit
+  code 5 (`browser_refused`). Wait with `leapmux browser wait --agent-control`.
+  If you have tab access, you can still inspect it or record its frames.
+  Exit code 5 also means
   that the tab belongs to another agent, that a JavaScript dialog is open,
   that a limit or the user's policy refused the command, or that the user
   denied an approval or did not answer it in time. Answer a dialog with
@@ -317,12 +342,12 @@ leapmux browser wait --text "Saved"          # or take a new snapshot to see the
   tab to the user with a message, and wait until the user hands it back:
 
   ```sh
-  leapmux browser handoff "Sign in to GitHub, then hand the tab back" --wait --timeout 2m
+  leapmux browser handoff "Sign in to GitHub, then hand the tab back" --tab "$browser_tab" --wait --timeout 2m
   ```
 
   The user sees the message in the browser tab. When the timeout passes first,
-  the command exits with code 6, and the user still controls the tab; wait
-  again with `leapmux browser wait --agent-control --timeout 2m`. For each
+  the command exits with code 6. The user still controls the tab. Wait
+  again with `leapmux browser wait --tab "$browser_tab" --agent-control --timeout 2m`. For each
   request that the page sends while the user controls the tab, or right after
   the user hands it back, `leapmux browser network show` gives you no body and
   no header value.
@@ -346,15 +371,15 @@ leapmux browser wait --text "Saved"          # or take a new snapshot to see the
 - The user can pick an element in a browser tab and send it to you with a
   question or a change request. The message holds the user's note and a
   fenced `leapmux-browser-pick` block. Among other fields, the block gives the
-  browser tab, the element's ref and locator, and its source file and line
-  when the page exposes them. The ref is live in that browser tab until its
-  frame navigates, so act on it with the tab from the block:
-  `leapmux browser click e12 --tab <tab>`. `leapmux browser picks` prints
-  the picks that you have not read yet, and `--save-crops` saves the image of
-  each element to a file.
-- To run your own test suite against the page that the user watches,
-  `leapmux browser cdp` prints a WebSocket URL of a CDP endpoint that exposes
-  only your browser tab, and Playwright attaches to it:
+  browser tab, the page, the element's ref and locator, and its source file
+  and line when the page supplies them. Pass both IDs from the block so the
+  ref resolves on its own page:
+  `leapmux browser click e12 --tab <tab> --page <page>`. If the user still
+  controls the page, wait for them to click **Hand back** before you act.
+  To read unread picks and save
+  the images to files, run `leapmux browser picks --tab "$browser_tab" --save-crops`.
+- `leapmux browser cdp` prints a WebSocket URL for the pages in your Browser
+  tab. In this one-page example, Playwright attaches to that page:
 
   ```js
   const browser = await chromium.connectOverCDP(url) // url from `leapmux browser cdp -q`

@@ -251,6 +251,7 @@ function renderPane(overrides: Partial<BrowserPaneProps> = {}) {
     archived: false,
     resolveTab: id => [OWNER, OTHER, TERMINAL].find(tab => tab.id === id),
     agents: directory(),
+    onShowAgent: vi.fn(),
     ...overrides,
   }
   const { unmount } = render(() => <BrowserPane {...props} onScreen={onScreen()} networkWorkerId={networkWorkerId()} />)
@@ -378,6 +379,7 @@ describe('BrowserPane', () => {
         archived={false}
         resolveTab={id => [OWNER, OTHER, TERMINAL].find(t => t.id === id)}
         agents={directory()}
+        onShowAgent={vi.fn()}
       />
     ))
     await waitFor(() => expect(channel.streams).toHaveLength(1))

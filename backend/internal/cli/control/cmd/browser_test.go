@@ -1865,8 +1865,10 @@ func TestBrowserOpen_RefusesConflictingArguments(t *testing.T) {
 		{[]string{" "}, "give the URL to open"},
 		{[]string{"--new", "--tab", "abcd1234", "http://x/"}, "--new opens a new browser tab, so it excludes --tab and --page"},
 		{[]string{"--new", "--page", "p2", "http://x/"}, "--new opens a new browser tab, so it excludes --tab and --page"},
-		{[]string{"--after", "agent-1", "--tab", "abcd1234", "http://x/"}, "--after places a new browser tab, so it excludes --tab and --page, which navigate an open one"},
-		{[]string{"--after", "agent-1", "--page", "p2", "http://x/"}, "--after places a new browser tab, so it excludes --tab and --page"},
+		{[]string{"--after", "agent-1", "--tab", "abcd1234", "http://x/"}, "--after opens a new browser tab, so it excludes --tab and --page"},
+		{[]string{"--after", "agent-1", "--page", "p2", "http://x/"}, "--after opens a new browser tab, so it excludes --tab and --page"},
+		{[]string{"--tile", "root-1", "--tab", "abcd1234", "http://x/"}, "--tile opens a new browser tab, so it excludes --tab and --page"},
+		{[]string{"--tile", " ", "http://x/"}, "--tile is empty"},
 		{[]string{"--page", " ", "http://x/"}, "--page is empty"},
 		{[]string{"--approval-timeout", "0s", "http://x/"}, "--approval-timeout must be from 1ms to 10m0s"},
 	} {

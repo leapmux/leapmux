@@ -3,16 +3,13 @@ import type { AgentTab, Tab, TerminalTab } from './tab.types'
 import type { AgentInfo, AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { GitRepoStatus } from '~/generated/proto/leapmux/v1/common_pb'
 import { create } from '@bufbuild/protobuf'
-import { createEffect, createRoot } from 'solid-js'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { __resetProviderRegistryForTest, registerProvider } from '~/components/chat/providers/registry'
 import { resolvedCurrent } from '~/components/chat/settingsGroups'
 import { AgentInfoSchema, AgentProvider, AgentStartupPromptSchema, AgentStatus, AvailableOptionGroupSchema, AvailableOptionSchema, PermissionPresetKind, PermissionPresetSchema, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
-import { BrowserSessionStatus, BrowserStateSchema } from '~/generated/proto/leapmux/v1/browser_pb'
 import { GitRepoStatusSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalInfoSchema, TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { clearSettingsLabelCache, getCachedSettingsGroupLabel } from '~/lib/settingsLabelCache'
-import { browserStore } from './browser.store'
 import { repoKey } from './repoGit'
 // Static, not `await import(...)` inside a test body. The dynamic form put the
 // module transform inside the test and charged it against `testTimeout`, which
@@ -168,48 +165,8 @@ describe('tabDisplayLabel', () => {
       expect(tabDisplayLabel(browser({ url: 'not a url' }))).toBe('Browser')
     })
 
-    // The live page names the tab: its title, as the stream reports it, wins
-    // over the host that the payload holds.
-    describe('with a live page', () => {
-      afterEach(() => browserStore.reset())
-
-      function report(tabId: string, title: string) {
-        browserStore.applyState(tabId, create(BrowserStateSchema, {
-          tabId,
-          status: BrowserSessionStatus.READY,
-          activePageId: 'p1',
-          pages: [
-            { pageId: 'p1', url: 'http://localhost:5173/settings', title },
-          ],
-        }))
-      }
-
-      it('uses the active page\'s title first', () => {
-        report('b1', 'Settings – My App')
-        expect(tabDisplayLabel(browser({ url: 'http://localhost:5173/settings' }))).toBe('Settings – My App')
-      })
-
-      it('falls back to the host for a page with no title', () => {
-        report('b1', '')
-        expect(tabDisplayLabel(browser({ url: 'http://localhost:5173/settings' }))).toBe('localhost:5173')
-      })
-
-      it('reads only its own tab\'s page', () => {
-        report('b2', 'Other')
-        expect(tabDisplayLabel(browser({ url: 'http://localhost:5173/' }))).toBe('localhost:5173')
-      })
-
-      it('follows the page as its title changes', () => {
-        const labels: string[] = []
-        const dispose = createRoot((d) => {
-          createEffect(() => labels.push(tabDisplayLabel(browser({ url: 'http://localhost:5173/' }))))
-          return d
-        })
-        report('b1', 'Home')
-        report('b1', 'Settings')
-        expect(labels).toEqual(['localhost:5173', 'Home', 'Settings'])
-        dispose()
-      })
+    it('uses the title from the private payload before the live stream starts', () => {
+      expect(tabDisplayLabel(browser({ url: 'http://localhost:5173/settings', title: 'Settings' }))).toBe('Settings')
     })
   })
 

@@ -116,6 +116,10 @@ test.describe('the element picker', () => {
     await expect.poll(sampleRed, { message: 'crossing to the child frame clears the main highlight' }).toBeGreaterThan(240)
     await page.mouse.click(frameCenter.x, frameCenter.y)
     await expect(pane.getByTestId('browser-pick-element')).toContainText('button "Frame hover target"')
+    await expect(pane.getByTestId('browser-pick')).toHaveAttribute('aria-pressed', 'false')
+    await expect.poll(sampleFrameRed, { message: 'the frame highlight clears after the picker turns off' }).toBeGreaterThan(240)
+    await page.mouse.move(center.x, center.y)
+    await expect.poll(sampleRed, { message: 'the inactive picker leaves the main frame clear' }).toBeGreaterThan(240)
   })
 
   test('lists the dev servers of the Worker on the start page, and opens one', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {

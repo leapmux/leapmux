@@ -210,12 +210,14 @@ export interface ImageMeta {
  *
  * They travel to the worker over E2EE for the reason `filePath` does: a URL
  * can name a signed-in page, so the hub must never see it. The worker rewrites
- * the payload when the active page navigates or the user binds an agent, and
+ * the payload when the page URL or title changes or the user binds an agent, and
  * publishes it again, so every field here can change after the tab opened.
  */
 export interface BrowserMeta {
   /** The last committed URL of the active page, as the worker stored it. */
   browserUrl?: string | undefined
+  /** The active page title from the private tab payload. */
+  browserTitle?: string | undefined
   /** The agent or terminal tab that opened the tab; `''` when a user opened it. */
   browserOwnerTabId?: string | undefined
   /** The agent the user bound to the tab; `''` when none is bound. */
@@ -266,6 +268,7 @@ export function tabPayloadMetadata(payload: TabPayloadView): TabMetadata {
       // Worker publishes the whole payload again on every change. An empty
       // binding clears the old agent, and an empty route uses the browser host.
       shared.browserUrl = payload.url
+      shared.browserTitle = payload.title
       shared.browserOwnerTabId = payload.ownerTabId
       shared.browserBoundAgentId = payload.boundAgentId
       shared.browserNetworkWorkerId = payload.networkWorkerId

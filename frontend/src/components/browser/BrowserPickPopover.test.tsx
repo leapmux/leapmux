@@ -302,7 +302,7 @@ describe('BrowserPickPopover', () => {
     })
     fireEvent.click(screen.getByTestId('browser-pick-send'))
     await flush()
-    expect(props.onSend).toHaveBeenCalledExactlyOnceWith({ agentId: 'a1', note: 'Why grey?', mode: 'queue' })
+    expect(props.onSend).toHaveBeenCalledExactlyOnceWith({ agentId: 'a1', note: 'Why grey?', mode: 'send' })
   })
 
   it('shows Steer and Queue instead of Send while the chosen agent works', () => {
@@ -385,7 +385,7 @@ describe('BrowserPickPopover', () => {
     expect(screen.getByTestId('browser-pick-to-trigger')).toHaveTextContent('To: Claude Code · api')
     fireEvent.click(screen.getByTestId('browser-pick-send'))
     await flush()
-    expect(props.onSend).toHaveBeenCalledExactlyOnceWith({ agentId: 'a2', note: '', mode: 'queue' })
+    expect(props.onSend).toHaveBeenCalledExactlyOnceWith({ agentId: 'a2', note: '', mode: 'send' })
   })
 
   // The menu chooses the new agent once its tab exists, as it chooses a listed one.
@@ -407,7 +407,7 @@ describe('BrowserPickPopover', () => {
     await waitFor(() => expect(screen.getByTestId('browser-pick-to-trigger')).toHaveTextContent('To: Claude Code · new-agent'))
     fireEvent.click(screen.getByTestId('browser-pick-send'))
     await flush()
-    expect(props.onSend).toHaveBeenCalledExactlyOnceWith({ agentId: 'a9', note: '', mode: 'queue' })
+    expect(props.onSend).toHaveBeenCalledExactlyOnceWith({ agentId: 'a9', note: '', mode: 'send' })
   })
 
   // The send carries the note as the user typed it; the message trims it.
@@ -418,7 +418,7 @@ describe('BrowserPickPopover', () => {
     })
     fireEvent.click(screen.getByTestId('browser-pick-send'))
     await flush()
-    expect(props.onSend).toHaveBeenCalledExactlyOnceWith({ agentId: 'a1', note: '  Fix\nthe padding.  ', mode: 'queue' })
+    expect(props.onSend).toHaveBeenCalledExactlyOnceWith({ agentId: 'a1', note: '  Fix\nthe padding.  ', mode: 'send' })
   })
 
   it('sends nothing from a disabled Send with no agent chosen', async () => {
@@ -480,7 +480,9 @@ describe('BrowserPickPopover', () => {
   it('holds Send while a send is on its way', async () => {
     const reply = deferred<void>()
     const sends: PickSend[] = []
+    const [working, setWorking] = createSignal(false)
     renderPopover({
+      directory: directory({ isWorking: working }),
       onSend: (send) => {
         sends.push(send)
         return reply.promise
@@ -488,11 +490,16 @@ describe('BrowserPickPopover', () => {
     })
     fireEvent.click(screen.getByTestId('browser-pick-send'))
     await flush()
+    setWorking(true)
     expect(screen.getByTestId('browser-pick-send')).toBeDisabled()
+    expect(screen.getByTestId('browser-pick-send')).toHaveAttribute('aria-busy', 'true')
+    expect(screen.getByTestId('browser-pick-send-spinner')).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('browser-pick-send'))
     expect(sends).toHaveLength(1)
+    setWorking(false)
     reply.resolve()
     await waitFor(() => expect(screen.getByTestId('browser-pick-send')).toBeEnabled())
+    expect(screen.queryByTestId('browser-pick-send-spinner')).toBeNull()
   })
 
   it('closes on Esc and on its close button', () => {

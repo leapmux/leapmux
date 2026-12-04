@@ -55,6 +55,7 @@ type browserSession interface {
 	TabID() string
 	UserID() userid.UserID
 	URL() string
+	TabPage() (browser.TabPageMetadata, bool)
 	State() *leapmuxv1.BrowserState
 	Subscribe() (<-chan struct{}, func())
 	EnsureOpen(ctx context.Context) error
@@ -261,6 +262,9 @@ func (svc *Service) authorizeBrowserPayload(ctx context.Context, caller channel.
 	}
 	if svc.agentBrowsersOff(browserActor(caller)) {
 		return browserRefusal(codes.FailedPrecondition, browser.MsgAgentBrowsersOff)
+	}
+	if browserPayload.GetTitle() != "" {
+		return browserRefusal(codes.InvalidArgument, "title must be empty when opening a browser tab")
 	}
 	if browserPayload.GetOwnerTabId() != "" {
 		return browserRefusal(codes.InvalidArgument, "owner_tab_id must be empty: the Worker sets the owner")
@@ -473,25 +477,25 @@ func (svc *Service) checkTabsClose(ctx context.Context, caller channel.Caller, t
 	return nil
 }
 
-// browserURLRewriteDebounce delays the rewrite of a tab's stored URL, so a
-// page that navigates in quick steps writes its row once.
-const browserURLRewriteDebounce = 2 * time.Second
+// browserPageRewriteDebounce groups quick changes to the page URL and title
+// into one write.
+const browserPageRewriteDebounce = 2 * time.Second
 
 // browserTabState is the service's own state of the BROWSER tabs: a lock per
-// tab, the pending rewrites of their stored URLs, and the URL that each row
+// tab, pending updates to the page metadata, and the metadata that each row
 // was last read or written with.
 //
 // The tab's lock serializes the steps that read or write a tab's row against
 // each other and against the close: resolving a call's row and registering
-// its session, archive, binding, URL rewrites, evidence writes, and close.
+// its session, archive, binding, page metadata, evidence writes, and close.
 // A call for a tab whose row is gone fails with NotFound, so no session
 // registers after a close.
 type browserTabState struct {
 	mu       sync.Mutex
 	locks    map[string]*browserTabLock
 	uses     map[string]map[*browserUse]struct{}
-	rewrites map[string]*browserURLRewrite // nil after shutdown stops scheduling
-	written  map[string]string
+	rewrites map[string]*browserPageRewrite // nil after shutdown stops scheduling
+	written  map[string]browser.TabPageMetadata
 	// profileRegistration serializes the registrations of the tabs that name
 	// a profile: each checks that no other row names its profile, and
 	// inserts its own row, under it (persistPayloadCreation).
@@ -503,8 +507,8 @@ type browserTabLock struct {
 	refs int
 }
 
-// browserURLRewrite is a pending rewrite of one tab's stored URL.
-type browserURLRewrite struct {
+// browserPageRewrite is a pending rewrite of one tab's page metadata.
+type browserPageRewrite struct {
 	timer *quartz.Timer
 }
 
@@ -512,8 +516,8 @@ func newBrowserTabState() *browserTabState {
 	return &browserTabState{
 		locks:    map[string]*browserTabLock{},
 		uses:     map[string]map[*browserUse]struct{}{},
-		rewrites: map[string]*browserURLRewrite{},
-		written:  map[string]string{},
+		rewrites: map[string]*browserPageRewrite{},
+		written:  map[string]browser.TabPageMetadata{},
 	}
 }
 
@@ -552,24 +556,29 @@ func (b *browserTabState) cancelRewrite(tabID string) {
 	}
 }
 
-// knownURL is the URL that a tab's row was last read or written with.
-func (b *browserTabState) knownURL(tabID string) (string, bool) {
+// knownPage is the page metadata last read from or written to the tab's row.
+func (b *browserTabState) knownPage(tabID string) (browser.TabPageMetadata, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	url, ok := b.written[tabID]
-	return url, ok
+	page, ok := b.written[tabID]
+	return page, ok
 }
 
-// rememberURL records the URL that a tab's row holds.
-func (b *browserTabState) rememberURL(tabID, url string) {
+func (b *browserTabState) rememberPage(tabID string, page browser.TabPageMetadata) {
 	b.mu.Lock()
-	b.written[tabID] = url
+	b.written[tabID] = page
 	b.mu.Unlock()
 }
 
-// BrowserSessionChanged is the manager's OnSessionChange: when a session's
-// URL differs from the one its row holds, it schedules a rewrite of the row
-// after the debounce. A URL that the URL rule refuses stays out of the row.
+func keepSuspendedPageTitle(page browser.TabPageMetadata, active bool, stored browser.TabPageMetadata) browser.TabPageMetadata {
+	if !active && page.URL == stored.URL {
+		page.Title = stored.Title
+	}
+	return page
+}
+
+// BrowserSessionChanged schedules a rewrite when the page metadata differs
+// from the tab's row. The row holds only URLs the browser may open.
 func (svc *Service) BrowserSessionChanged(tabID string) {
 	if svc.Browsers == nil {
 		return
@@ -578,21 +587,21 @@ func (svc *Service) BrowserSessionChanged(tabID string) {
 	if !ok {
 		return
 	}
-	url := session.URL()
+	page, active := session.TabPage()
 	b := svc.browserTabs
 	b.mu.Lock()
 	written, known := b.written[tabID]
 	_, pending := b.rewrites[tabID]
-	if b.rewrites == nil || !known || written == url || pending || browser.URLAllowed(url) != nil {
+	if b.rewrites == nil || !known || written == keepSuspendedPageTitle(page, active, written) || pending || browser.URLAllowed(page.URL) != nil {
 		b.mu.Unlock()
 		return
 	}
-	rewrite := &browserURLRewrite{}
+	rewrite := &browserPageRewrite{}
 	b.rewrites[tabID] = rewrite
 	b.mu.Unlock()
 	// The timer is made outside the lock: a clock may block in AfterFunc, as
 	// a test's trap does.
-	timer := svc.Clock.AfterFunc(browserURLRewriteDebounce, func() { svc.flushBrowserURLRewrite(tabID, rewrite) }, "browser", "url-rewrite")
+	timer := svc.Clock.AfterFunc(browserPageRewriteDebounce, func() { svc.flushBrowserPageRewrite(tabID, rewrite) }, "browser", "page-rewrite")
 	b.mu.Lock()
 	if b.rewrites[tabID] == rewrite {
 		rewrite.timer = timer
@@ -603,9 +612,9 @@ func (svc *Service) BrowserSessionChanged(tabID string) {
 	timer.Stop()
 }
 
-// flushBrowserURLRewrite claims the rewrite while holding the tab's lock.
+// flushBrowserPageRewrite claims the rewrite while holding the tab's lock.
 // A close or shutdown may have canceled the timer while it waited for the lock.
-func (svc *Service) flushBrowserURLRewrite(tabID string, rewrite *browserURLRewrite) {
+func (svc *Service) flushBrowserPageRewrite(tabID string, rewrite *browserPageRewrite) {
 	b := svc.browserTabs
 	unlock := b.lock(tabID)
 	defer unlock()
@@ -617,15 +626,15 @@ func (svc *Service) flushBrowserURLRewrite(tabID string, rewrite *browserURLRewr
 	delete(b.rewrites, tabID)
 	b.mu.Unlock()
 	if session, ok := svc.Browsers.Registered(tabID); ok {
-		svc.rewriteBrowserURLLocked(bgCtx(), session)
+		svc.rewriteBrowserPageLocked(bgCtx(), session)
 	}
 }
 
-// stopBrowserURLRewrites cancels the timers and saves each live session's
-// current URL. It takes each tab's lock, so a rewrite that has started
+// stopBrowserPageRewrites cancels the timers and saves each live session's
+// current page metadata. It takes each tab's lock, so a rewrite that has started
 // finishes before shutdown proceeds. The returned sessions remain readable
 // after the manager drops its registrations during shutdown.
-func (svc *Service) stopBrowserURLRewrites() []browserSession {
+func (svc *Service) stopBrowserPageRewrites() []browserSession {
 	b := svc.browserTabs
 	b.mu.Lock()
 	pending := b.rewrites
@@ -647,7 +656,7 @@ func (svc *Service) stopBrowserURLRewrites() []browserSession {
 	for _, tabID := range tabIDs {
 		unlock := b.lock(tabID)
 		if session, ok := svc.Browsers.Registered(tabID); ok {
-			svc.rewriteBrowserURLLocked(bgCtx(), session)
+			svc.rewriteBrowserPageLocked(bgCtx(), session)
 			sessions = append(sessions, session)
 		}
 		unlock()
@@ -655,29 +664,31 @@ func (svc *Service) stopBrowserURLRewrites() []browserSession {
 	return sessions
 }
 
-// rewriteBrowserURLLocked writes the session's last committed URL. The
-// caller holds the tab's lock.
-func (svc *Service) rewriteBrowserURLLocked(ctx context.Context, session browserSession) {
+// rewriteBrowserPageLocked writes the session's URL and title. The caller
+// holds the tab's lock.
+func (svc *Service) rewriteBrowserPageLocked(ctx context.Context, session browserSession) {
 	tabID := session.TabID()
-	written, known := svc.browserTabs.knownURL(tabID)
-	url := session.URL()
-	if !known || url == written || browser.URLAllowed(url) != nil {
+	written, known := svc.browserTabs.knownPage(tabID)
+	page, active := session.TabPage()
+	page = keepSuspendedPageTitle(page, active, written)
+	if !known || page == written || browser.URLAllowed(page.URL) != nil {
 		return
 	}
 	err := svc.updateBrowserPayloadLocked(ctx, session.UserID(), tabID, func(p *leapmuxv1.BrowserTabPayload) bool {
-		if p.GetUrl() == url {
+		if p.GetUrl() == page.URL && p.GetTitle() == page.Title {
 			return false
 		}
-		p.Url = url
+		p.Url = page.URL
+		p.Title = page.Title
 		return true
 	}, nil)
 	if err != nil {
 		if !errors.Is(err, errBrowserTabGone) {
-			slog.Warn("browser: rewrite a tab's stored URL", "tab_id", tabID, "error", err)
+			slog.Warn("browser: save a tab's page metadata", "tab_id", tabID, "error", err)
 		}
 		return
 	}
-	svc.browserTabs.rememberURL(tabID, url)
+	svc.browserTabs.rememberPage(tabID, page)
 }
 
 // errBrowserTabGone is the outcome of a payload update for a tab whose row

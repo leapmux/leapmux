@@ -284,6 +284,10 @@ func (s *Session) restartScreencast() {
 func (s *Session) applyScreencast(force bool) {
 	s.castMu.Lock()
 	defer s.castMu.Unlock()
+	s.applyScreencastLocked(force)
+}
+
+func (s *Session) applyScreencastLocked(force bool) {
 	defer s.applyKeepAliveLocked()
 	s.mu.Lock()
 	want := s.wantedScreencastLocked()
@@ -337,6 +341,34 @@ func (s *Session) applyScreencast(force bool) {
 			go s.seedWindowFrame(seed)
 		}
 	}
+}
+
+// pauseScreencastForCrop stops the viewer stream before Chromium captures an
+// element. A clipped screenshot temporarily resizes Chromium's compositor
+// surface, which would otherwise send the crop to viewers as a live frame.
+// The caller must defer resume, so a failed capture also restores the stream.
+func (p *Page) pauseScreencastForCrop(ctx context.Context) (func(), error) {
+	s := p.s
+	s.castMu.Lock()
+	s.mu.Lock()
+	active := s.cast.page == p
+	s.mu.Unlock()
+	if !active {
+		return s.castMu.Unlock, nil
+	}
+	if err := p.call(ctx, cdppage.CommandStopScreencast, nil, nil); err != nil {
+		s.applyScreencastLocked(true)
+		s.castMu.Unlock()
+		return nil, err
+	}
+	s.mu.Lock()
+	s.cast = screencast{}
+	s.windowFrameSeed = nil
+	s.mu.Unlock()
+	return func() {
+		defer s.castMu.Unlock()
+		s.applyScreencastLocked(false)
+	}, nil
 }
 
 // seedWindowFrame supplies a viewer's first image if the minimized window

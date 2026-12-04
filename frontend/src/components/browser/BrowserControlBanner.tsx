@@ -149,7 +149,7 @@ function userLine(windowShown: boolean): string {
 export const BrowserControlBanner: Component<BrowserControlBannerProps> = props => (
   <Switch>
     <Match when={props.controller === BrowserController.AGENT}>
-      <div class={`${styles.banner} ${styles.bannerAgent}`} role="status" data-testid="browser-control-banner" data-controller="agent">
+      <div class={styles.banner} role="status" data-testid="browser-control-banner" data-controller="agent">
         <div class={styles.bannerRow}>
           <span class={styles.bannerText}>
             <span class={styles.agentDot} aria-hidden="true" />

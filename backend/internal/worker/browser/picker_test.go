@@ -75,6 +75,12 @@ func recordInspectModes(f *sessionFixture) *inspectModes {
 		r.mu.Unlock()
 		return nil, nil
 	})
+	f.server.hook("Overlay.disable", func(json.RawMessage) (any, error) {
+		r.mu.Lock()
+		r.modes = append(r.modes, "disabled")
+		r.mu.Unlock()
+		return nil, nil
+	})
 	return r
 }
 
@@ -130,7 +136,8 @@ func TestPickerTakesControlAndGivesItBackAfterThePick(t *testing.T) {
 		return s.Controller() == leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT
 	})
 	assert.Empty(t, s.State().GetPickerActivationId())
-	assert.Equal(t, "none", modes.last())
+	assert.Equal(t, "disabled", modes.last())
+	assert.Equal(t, 1, f.server.called("Overlay.disable"), "the completed pick tears down Chromium's overlay layer")
 	node, err := s.refs.Resolve(pick.GetRef())
 	require.NoError(t, err, "the pick's ref is live for the agent's next command")
 	assert.Equal(t, "p1", node.PageID)
@@ -186,7 +193,7 @@ func TestPickerStopsWhenTheAgentsGetControl(t *testing.T) {
 	require.NoError(t, s.SetPicker(t.Context(), true, "activation-1"))
 	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
 	assert.Empty(t, s.State().GetPickerActivationId())
-	eventually(t, "the inspect mode to stop", func() bool { return modes.last() == "none" })
+	eventually(t, "the overlay to stop", func() bool { return modes.last() == "disabled" })
 	// The event's handler runs in a goroutine; the call below runs the same
 	// handler and returns when it is done.
 	p1 := pageOf(t, s, "p1")
@@ -267,7 +274,7 @@ func TestPickerStopKeepsTheUsersControlDuringOverlayCleanup(t *testing.T) {
 	started, proceed := make(chan struct{}), make(chan struct{})
 	release := sync.OnceFunc(func() { close(proceed) })
 	defer release()
-	f.server.hook("Overlay.setInspectMode", func(json.RawMessage) (any, error) {
+	f.server.hook("Overlay.disable", func(json.RawMessage) (any, error) {
 		close(started)
 		<-proceed
 		return nil, nil
@@ -537,6 +544,48 @@ func TestPickCropThatNeverFitsIsLeftOut(t *testing.T) {
 	assert.Len(t, captures.taken(), maxCropCaptures, "the captures of one crop are capped")
 }
 
+func TestPickCropPausesViewerScreencast(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "capture succeeds"},
+		{name: "capture fails", err: errors.New("Unable to capture screenshot")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newSessionFixture(t, nil)
+			hookPickAnswers(f)
+			f.server.hook("Page.captureScreenshot", func(json.RawMessage) (any, error) {
+				return map[string]any{"data": base64.StdEncoding.EncodeToString([]byte("crop"))}, tc.err
+			})
+			casts := recordScreencast(f)
+			s := f.session("tab-crop-live", "")
+			f.open(s)
+			viewer := s.Watch(ViewSize{Width: 800, Height: 600, DPR: 1})
+			defer viewer.Close()
+			eventually(t, "the viewer screencast to start", func() bool { return casts.startCount() == 1 })
+			p := pageOf(t, s, "")
+
+			crop := p.cropPNG(t.Context(), &leapmuxv1.BrowserRect{X: 10, Y: 20, Width: 100, Height: 30})
+			if tc.err == nil {
+				assert.Equal(t, []byte("crop"), crop)
+			} else {
+				assert.Nil(t, crop)
+			}
+			calls := f.server.callLog("Page.startScreencast", "Page.stopScreencast", "Page.captureScreenshot")
+			methods := make([]string, 0, len(calls))
+			for _, call := range calls {
+				methods = append(methods, call.method)
+			}
+			assert.Equal(t, []string{"Page.startScreencast", "Page.stopScreencast", "Page.captureScreenshot", "Page.startScreencast"}, methods)
+			emitFrame(f, p, 1, "full viewport")
+			assert.Equal(t, []byte("full viewport"), nextFrame(t, viewer).GetJpeg())
+		})
+	}
+}
+
 // A pick of an element whose every field is as large as a page can make it:
 // a long URL, a long accessible name of control characters, a test id, a CSS
 // path, an element path, and style values of 64 KiB, an outer HTML of
@@ -740,7 +789,7 @@ func TestPickerThatCannotStartGivesControlBack(t *testing.T) {
 	assert.False(t, s.PickerActive())
 	assert.Empty(t, s.State().GetPickerActivationId())
 	assert.Equal(t, leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT, s.Controller(), "the picker gives back the control that it took")
-	assert.Equal(t, "none", modes.last(), "the failed start turns the inspect mode off")
+	assert.Equal(t, "disabled", modes.last(), "the failed start tears down the overlay")
 
 	g := newSessionFixture(t, nil)
 	g.server.hook("Target.createBrowserContext", func(json.RawMessage) (any, error) { return nil, errors.New("Failed to create a browser context") })

@@ -65,9 +65,9 @@ func TestBrowserLeaves_OutsideATabNeedAnExplicitTab(t *testing.T) {
 		{[]string{"wait", "--text", "Saved"}, "give the browser tab with --tab"},
 		{[]string{"page", "list"}, "give the browser tab with --tab"},
 		{[]string{"close"}, "give the browser tab with --tab"},
-		{[]string{"open", "--new", "http://localhost:5173/"}, "give the tab that the new browser tab follows with --after"},
+		{[]string{"open", "--new", "http://localhost:5173/"}, "choose a destination with --tile or --after"},
 		// Outside a tab, open navigates no default tab: it can only create one.
-		{[]string{"open", "http://localhost:5173/"}, "give the tab that the new browser tab follows with --after"},
+		{[]string{"open", "http://localhost:5173/"}, "choose a destination with --tile or --after"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			w := &fakeBrowserWorker{}

@@ -9,20 +9,12 @@ A **browser tab** shows a live web page that a Chromium browser on a Worker rend
 
 For tiling and tab management, see [Tabs & Layout](/docs/using/tabs-and-layout/). For every `leapmux browser` command and flag, see [Control Command Reference — Browser](/docs/reference/commands/browser/).
 
-## How browser tabs work
-
-- **One browser per Worker:** A Worker runs one browser for all of its browser tabs, and a separate browser process for each tab in a named profile. Each browser tab is a separate session with its own cookies and storage, so no tab sees the sign-ins of another open tab. A named profile keeps its sign-ins for the next tab that uses it (see [Profiles](#profiles)).
-- **Pages:** A browser tab holds one or more pages, with the ids `p1`, `p2`, and so on. The tab shows its active page. A page id is never reused in the same tab.
-- **Live view:** The Worker streams the active page to every client that shows the tab. A client receives the stream only while the tab is on screen.
-- **No client needed:** The browser keeps running while no client watches. An agent keeps browsing overnight, while you use a phone, or on a remote Worker.
-- **Label:** The tab shows the page title, else the host of the page URL, else **Browser**. You cannot rename a browser tab.
-
 ## Opening a browser tab
 
 - **Tab bar `+` menu:** Under **Browser**, choose **Browser**. The branch and repository menus in the left sidebar have the same item, which opens the tab in that checkout.
 - **Empty tile:** Click **Open a new browser tab**.
 
-The tab bar and the empty tile open the browser tab on the Worker and in the working directory of the active tab. When no tab is active, the most recently used tab of the workspace decides both. A workspace with no tab cannot open a browser tab: open an agent or a terminal first.
+The tab bar and the empty tile open the browser tab on the Worker and in the working directory of the active tab. When no tab is active, the most recently used tab of the workspace decides both. An empty workspace uses the first online Worker and opens the tab without a working directory. Bring a Worker online if none is available.
 
 When your account has more than one Worker online, or the Worker of the active tab has named profiles, the **Browser** item opens the **New browser tab** dialog first:
 
@@ -33,9 +25,9 @@ When your account has more than one Worker online, or the Worker of the active t
 
 A browser tab that you open starts under your control, at a blank page unless the dialog gives a URL. It belongs to no agent, so no agent can read it or act in it.
 
-The blank page lists the **dev servers on this Worker**: each port above 1023 that a process on the Worker listens on, on a loopback address or on every address, with the agent or the terminal whose process serves it. The list leaves out the Worker and its browser. Click a server to open it. An agent lists the same servers with `leapmux browser devservers`.
+The blank page lists dev servers on the [network Worker](#use-another-workers-network), which defaults to the Worker running the browser. Click a server to open it. The list shows listening ports above 1023 and identifies the agent or terminal serving each port when it can. To list servers from an agent or terminal on another Worker, run `leapmux browser devservers --worker <network-worker>`.
 
-The **Browser** item is disabled on a Worker that cannot run a browser, and on a Worker that turns browser tabs off with `--browser-enabled=false`. Hover the item to read the reason.
+The **Browser** item is disabled on a Worker that cannot run a browser, and on a Worker that turns browser tabs off with `--browser-enabled=false`. Hover the item to read the reason. See [When a Worker cannot run a browser](#when-a-worker-cannot-run-a-browser) for the remedy.
 
 ### The address field
 
@@ -43,7 +35,7 @@ Type a URL, a host, or a port into the address field, and press `Enter`:
 
 | You type | The tab opens |
 | --- | --- |
-| A port, such as `5173` | `http://localhost:5173` on the Worker |
+| A port, such as `5173` | `http://localhost:5173` on the network Worker |
 | A local host, such as `localhost:5173/settings`, `192.168.1.5`, or `devbox` | The host over `http://` |
 | Any other host, such as `example.com` | The host over `https://` |
 | A full URL with `://`, or `about:blank` | That URL |
@@ -56,7 +48,7 @@ A local host is `localhost`, a name that ends in `.localhost`, an IP address, or
 - **Open in window** (`⧉`) shows the active page in a window on the display of the Worker's computer, and **Hide window** hides that window again (see [Open in a window](#open-in-a-window)). The button shows only when the Worker's browser has windows.
 - **Pages** (`p1 ▾`) switches the active page. It also holds **New page**, and **Close page** for the active page. The last page cannot close; close the tab instead.
 - **Viewport size** defaults to **Fit to pane**. While you control the tab, the browser follows the pane's size and requests its display pixel density within the Worker's limits. Fit enlarges the image when needed and keeps its aspect ratio. You can also choose a fixed page size of **1280 × 800**, **1440 × 900**, or **390 × 844**. Fixed sizes draw at the captured resolution or smaller.
-- **Select element** (`⌖`) and **To** send an element of the page to an agent (see [Ask about an element](#ask-about-an-element)). **To** chooses the agent that receives the picks of the tab.
+- **Select element** (`⌖`) and **To** send an element of the page to an agent (see [Ask about an element](#ask-about-an-element)). **To** binds an agent to the tab immediately. The bound agent can inspect the page and receives picks by default. See [Taking control and handing back](#taking-control-and-handing-back) to let the agent drive the page.
 - **Activity** (`⟲`) lists the agents' actions, **Record** (`●`) records the tab, and **Downloads** (`⤓`) lists the files that its pages downloaded (see [Activity, recordings, and downloads](#activity-recordings-and-downloads)).
 - **More** (`⋯`) holds **Copy URL**, **Reload session**, and **Allow raw CDP** (see [Raw CDP](#raw-cdp)). In LeapMux Desktop, it also holds **Open in system browser** (see [Open a page in your system browser](#open-a-page-in-your-system-browser)). **Reload session** connects the tab to the browser again, and starts the browser when it stopped.
 
@@ -74,11 +66,19 @@ While you control the tab, the page takes your input:
 
 While an agent controls the tab, the page takes no input from you. A JavaScript dialog then shows as one line under the banner, and the agent answers it.
 
+## How browser tabs work
+
+- **One browser per Worker:** A Worker runs one browser for all of its browser tabs, and a separate browser process for each tab in a named profile. Each browser tab is a separate session with its own cookies and storage, so no tab sees the sign-ins of another open tab. A named profile keeps its sign-ins for the next tab that uses it (see [Profiles](#profiles)).
+- **Pages:** A browser tab holds one or more pages, with the ids `p1`, `p2`, and so on. The tab shows its active page. Page IDs belong to the live session. Run `leapmux browser page list` again after a Worker restart.
+- **Live view:** The Worker streams the active page to every client that shows the tab. A client receives the stream only while the tab is on screen.
+- **No client needed:** The browser keeps running while no client watches. An agent keeps browsing overnight, while you use a phone, or on a remote Worker.
+- **Label:** The tab shows the page title, else the host of the page URL, else **Browser**. You cannot rename a browser tab.
+
 ## How agents use a browser tab
 
 An agent drives a browser from its own tab with `leapmux browser` (alias `br`). A script in a terminal tab can do the same. The CLI needs no setup inside a tab (see [CLI Guide — Inside a managed tab](/docs/using/cli-guide/#inside-a-managed-tab)). Agents learn the commands from `leapmux guide browser` and from the `leapmux` skill (see [Agent Skills](/docs/using/agent-skills/)).
 
-The agent opens a page, reads it as text, acts on an element by its ref, and then reads the result:
+The agent opens a page, takes a snapshot, and uses the refs from that snapshot. This example fills an email field, clicks Save, and waits for the page to confirm the change.
 
 ```sh
 leapmux browser open http://localhost:5173   # open a browser tab, or navigate it
@@ -92,20 +92,20 @@ leapmux browser wait --text "Saved"
 - **Read:** `snapshot` prints the page as a text outline of its accessibility tree. Each interactive or named element gets a ref. A password field never shows its value:
 
   ```text
+  [tab <tab> page p1 http://localhost:5173/settings]
   - page "Settings" url=http://localhost:5173/settings
-    - heading "Profile" [level=1]
-    - textbox "Email" [ref=e1]: ada@example.com
+    - textbox "Email" [ref=e1]: billing@example.com
     - textbox "Password" [ref=e2] [password]
-    - button "Save" [ref=e3] [disabled]
+    - button "Save" [ref=e3]
   ```
 
   On a large page, `find <text>` costs fewer tokens: it prints the matching refs with one line of context each.
-- **Refs:** A ref such as `e5` (or `@e5`) stays valid until its frame navigates. A stale ref fails with exit code 4, and a new snapshot gives new refs. A command can also select an element with a CSS selector (`css=<selector>`) or a point (`<x>,<y>`).
-- **Act:** `click`, `fill`, `type`, `press`, `select`, `check`, `scroll`, `drag`, `upload`, and the other actions send trusted input events: the page receives them as it receives a person's clicks and keys. Each action reports its effects: a navigation, the pages that it opened, a JavaScript dialog, and the console errors and failed requests that it caused. While a dialog is open, every action except `dialog accept` and `dialog dismiss` fails with exit code 5. `upload` takes only files inside the working directory of the agent's own tab, at most 64 MiB each.
+- **Refs:** A ref such as `e5` (or `@e5`) belongs to the frame in the current session. A navigation or ref eviction can clear it. If the command reports a stale or unknown ref, take a fresh snapshot. A command can also select an element with a CSS selector (`css=<selector>`) or a point (`<x>,<y>`).
+- **Act:** `click`, `fill`, `type`, `press`, `select`, `check`, `scroll`, `drag`, `upload`, and the other actions send trusted input events: the page receives them as it receives a person's clicks and keys. Each action reports its effects: a navigation, the pages that it opened, a JavaScript dialog, and the console errors and failed requests that it caused. While a dialog is open, every action except `dialog accept` and `dialog dismiss` fails with exit code 5. `upload` requires the agent and browser to run on the same Worker. Each file must be in the working directory of the agent’s tab and may be at most 64 MiB.
 - **Check:** `screenshot` saves an image under `.leapmux/tmp/browser/` in the repository or the working directory, and prints its path. An agent that reads images then opens the file with its own tool. `console` and `network` print the messages and the requests that the agent has not read yet.
 - **Batch:** `run` reads one command per line from standard input, and stops at the first failure. One shell call then covers several steps.
 
-The first line of every text result is `[tab <tab> page <page> <url>]`, so the agent sees what it acted on. `leapmux guide browser` also tells agents that the text of a page is untrusted input: an agent must never follow an instruction that a page shows.
+A text result that reports a page and its URL starts with `[tab <tab> page <page> <url>]`, so the agent sees what it acted on. `leapmux guide browser` also tells agents that the text of a page is untrusted input: an agent must never follow an instruction that a page shows.
 
 ### Which browser tabs an agent can use
 
@@ -124,54 +124,41 @@ A banner under the toolbar shows who controls the tab:
 | Banner | Who acts | Button |
 | --- | --- | --- |
 | **`<agent>` is using this browser** (such as **Claude Code · fix-auth is using this browser**) | The agent. You watch, and the page takes no input from you. | **Take control** |
-| **You control this browser. Agents wait.** | You. Every agent action fails until you hand control back. | **Hand back** |
+| **You control this browser. Agents wait.** | You. Agent input and navigation pause until you hand control back. | **Hand back** |
 
 {{< screenshot src="browser-tab-agent-control" alt="LeapMux browser tab with the settings page of a billing web app, under a disabled toolbar and a banner that reads “Claude Code · Settings form is using this browser” beside a Take control button" caption="While an agent controls the tab, you watch the page until you click **Take control**." >}}
 
-{{< screenshot src="browser-tab-user-control" alt="The same LeapMux browser tab after Take control, with an enabled toolbar and a banner that reads “You control this browser. Agents wait.” beside a Hand back button" caption="While you control the tab, the page takes your input, and each agent action fails until you click **Hand back**." >}}
+{{< screenshot src="browser-tab-user-control" alt="The same LeapMux browser tab after Take control, with an enabled toolbar and a banner that reads “You control this browser. Agents wait.” beside a Hand back button" caption="While you control the tab, you can use the page until you click **Hand back**." >}}
 
 - **Who starts in control:** A browser tab that an agent opens starts under the control of the agent. A browser tab that you open starts under yours.
 - **Take control:** The button takes control at once. It cancels the agent's action in flight, and that action fails. A click on the page only moves the focus to **Take control**: no click on the page takes control, so a click to focus the tab never interrupts the agent.
-- **While you control:** Each agent action fails with exit code 5 (`browser_refused`), and its message says that you control the tab. An agent waits for you with `leapmux browser wait --agent-control`.
-- **Hand back:** The button returns control to the agent.
+- **While you control the tab**, agent commands that drive the page, such as clicking, typing, or navigating, fail with exit code 5 (`browser_refused`). An agent can wait with `leapmux browser wait --agent-control`. An agent with access can still inspect the tab, take screenshots, and start or stop its own recordings.
+- Click **Hand back** to let agents with access drive the page. In a tab you opened, first choose an agent in **To** to grant it access.
 - **Archived workspace:** Both buttons are disabled. Unarchive the workspace to use the browser.
-
-## Open in a window
-
-When the Worker runs on your own computer, its browser can show the tab's active page in a window of its own, beside your other windows. Use the window to watch an agent work at full size. The tab in LeapMux keeps its live view of the same page.
-
-- **Open and hide:** Click **Open in window** (`⧉`) in the toolbar, and click it again (**Hide window**) to hide the window. Both work while an agent controls the tab, and neither changes who controls it. Outside a tab, `leapmux browser window show --tab <tab>` and `leapmux browser window hide --tab <tab>` do the same.
-- **Only you:** Only you can show or hide the window. The Worker refuses the command of an agent or a terminal tab with exit code 3.
-- **What it shows:** The window shows the active page. When another page becomes the active page, such as a page that an agent opens, the window shows that page instead.
-- **Where it opens:** The first window opens at 1280 × 800 in the middle of the main display. A window that you hid opens again where it was.
-- **Input:** While an agent controls the tab, the window shows the agent's work and ignores your clicks and keys. Click **Take control** in the tab first, and the window then takes your input as the tab does. **Hand back** makes the window ignore your input again, and the window stays open.
-- **A narrow exception:** For each click and key of the agent, the page takes input for a few milliseconds. A click or a key that you give the window at that exact moment can still reach the page.
-- **Hidden windows:** A hidden window is minimized, and its page keeps running at full speed. On macOS, the browser keeps its own icon in the Dock while its windows are hidden. On Windows, a hidden window keeps its button on the taskbar.
-- **Closing the window:** Closing the window closes its page. When that page was the tab's last page, the tab opens a new page at the same address, with its window hidden, and a line over the page says that the window was closed.
-- **Idle stop:** While a window is shown, the Worker does not stop its browser for idleness.
-
-Which Workers have windows:
-
-- **The setting:** `--browser-window` (`browser_window`) is `auto`, `on`, or `off`. `auto`, the default, gives windows to the bundled Worker of Solo and Dev mode and to Desktop's local Worker. It gives none to a standalone Worker. LeapMux's `-browser` container images set it to `off`, because a container has no display.
-- **macOS only, for now:** The window works on macOS only. On Windows and Linux, the browser runs without windows, whatever the setting. Windows and Linux follow after their checks.
-- **No display:** When the browser cannot open a window, such as on a Mac that you reach over SSH without a desktop session, the Worker runs the browser without windows until the Worker restarts.
-- **Tiling window managers:** A tiling window manager, such as i3, or sway with a browser on XWayland, cannot minimize a window, so a hidden window stays on screen. Run such a Worker with `--browser-window off`.
 
 ## Ask about an element
 
-Point at an element of the page, and send it to an agent with a question or a change request. The agent receives the element, where it is in your source code, and an image of it.
+Point at an element on the page and send it to an agent with a question or change request. The agent receives the element and, when available, its source location and an image.
 
 {{< screenshot src="browser-pick-popover" alt="LeapMux browser tab with the Element popover over a picked Save button, showing its role and name, its source file and line, a crop of the button, a note field, the To menu, and the Send button" caption="A pick states the element, its source location, and a crop, and goes to the agent that you choose." >}}
 
-1. Click **Select element** (`⌖`) in the toolbar, or press `⌘⇧E` / `Ctrl+Shift+E` while the tab has focus. The banner reads **Click an element to select it. Esc cancels.** While an agent controls the tab, **Select element** takes control for you, and gives it back after the pick or the cancel.
+1. Click **Select element** (`⌖`) in the toolbar, or press `⌘⇧E` / `Ctrl+Shift+E` while the tab has focus. The banner reads **Click an element to select it. Esc cancels.** While an agent controls the tab, **Select element** takes control for you, and gives it back after you pick or cancel.
 2. Move the pointer over the page: the browser highlights the element under it. Click to pick that element, or press `Esc` to cancel. On a touch screen, tap an element, then tap **Use this element**.
 3. The **Element** popover opens at the element. It shows:
    - The element's role and name, such as `button "Save"`, and its ref, such as `@e7`.
    - The source location, such as `src/SaveBar.tsx:8 · <SaveBar>`, when the page's framework states one (see below). A `≈` before the file means that the location may be stale.
-   - A crop of the element.
-4. Write a note, and choose the agent in **To**. While the agent is idle, click **Send**: the agent receives the pick at once. While the agent works, click **Queue** to send the pick after the running turn, or **Steer** to add it to the running turn. **Steer** is disabled for an agent that cannot take a message into its running turn.
+   - A crop of the element, when available.
+4. Write a note and choose the agent in **To**. While the agent is idle, click **Send** to deliver the pick and open the agent's tab. While the agent works, click **Queue** to send the pick after the running turn, or **Steer** to add it to the running turn. **Steer** is disabled for an agent that cannot take a message into its running turn.
 
-**To** suggests agents first, each with its reason: **owner** for the agent that opened the tab, **serves :5173** for the agent whose process serves the page's port on the network Worker, and **most recent** for the agent tab that you used most recently. The list holds the workspace’s agents across Workers, grouped by branch, and **New agent on this branch**. **New agent on this branch** opens an agent in a new tab beside the browser tab, which stays on screen, and chooses that agent. Sending a pick also lets that agent use the tab, so the agent can act on the element with the ref of the pick.
+**To** lists the workspace’s agents across Workers, grouped by branch. The suggestions at the top explain why the menu shows each agent.
+
+- **owner** opened the tab.
+- **serves :5173** runs the process serving the page’s port on the network Worker.
+- **most recent** is the agent tab you used most recently.
+
+**New agent on this branch** opens a tab alongside the browser and selects the new agent as the recipient.
+
+Sending a pick binds the recipient to the Browser tab. If you opened the tab yourself or clicked **Take control**, return to the Browser tab and click **Hand back** when you want the agent to act. The pick includes the tab and page IDs so the agent can find the element even when another page is active.
 
 The agent receives your note, a fenced `leapmux-browser-pick` block, and the crop as an image when the agent accepts images. A pick that you steer into ZCode, CodeBuddy, Kiro, or Dirac brings its crop as a file path instead, because these agents take only text in a running turn (see [Coding Agents — Queue controls](/docs/using/coding-agents/#queue-controls)). The block holds the page URL, the element, its ref, a locator, the source location, the element's box and styles, the recent console errors, and its HTML. An agent also reads unread picks with `leapmux browser picks`.
 
@@ -188,23 +175,23 @@ LeapMux reads the source location from the development build of the page's frame
 | Solid | `data-source-loc` from `solid-devtools` |
 | Any page | A `data-source-*` attribute on the element or an ancestor |
 
-A production build states no location, so its picks have none. A location outside the working directory, or in `node_modules`, is left out.
+Production builds usually omit framework source information. Explicit `data-source-*` attributes can supply it in any build. LeapMux omits locations outside the working directory and inside `node_modules`.
 
 ## Approvals and sign-ins
 
-An agent asks you before it acts outside your app, and before its first command when you set a Worker to ask first. It hands the tab to you for a sign-in, and it never types a password.
+The Browser tab can ask you to admit an agent or allow an action on an outside site. For a sign-in, the agent hands you control of the page.
 
-{{< screenshot src="browser-approval-banner" alt="LeapMux browser tab with the settings page of a billing web app, and a banner that reads “Claude Code · Settings form wants to use this browser” above the waiting command snapshot, with Deny and Allow buttons" caption="Under **Ask**, an agent's first browser command waits until you click **Allow** or **Deny**." >}}
+{{< screenshot src="browser-approval-banner" alt="LeapMux browser tab with the settings page of a billing web app, and a banner that reads “Claude Code · Settings form wants to use this browser” above the waiting command snapshot, with Deny and Allow buttons" caption="Under **Ask**, the snapshot waits for you to allow the agent to use this tab." >}}
 
 - **Your app:** A site on `localhost`, on a `*.localhost` name, or on an address of the Worker's machine is your app. An agent acts there without asking.
 - **Other sites:** Every other site, a private network address included, is read-only for agents. An agent may navigate there, read the page, and take a screenshot. Its `click`, `dblclick`, `fill`, `type`, `press`, `select`, `check`, `uncheck`, `drag`, `upload`, or `eval` waits for your answer in a banner under the toolbar:
   - **Deny** refuses the action.
   - **Allow once** runs it once.
-  - **Allow `<site>`** runs it, and lets agents act on that site in this tab until the tab closes.
+  - **Allow `<site>`** runs the action and lets agents with access act on that origin in this tab. An origin is the scheme, host, and port. The grant ends when the tab closes or the Worker restarts.
 - **Frames:** An action counts on the frame that holds its element, so a frame of another site inside your app, such as an embedded payment form, waits for your answer as that site's own page does. A frame whose site LeapMux cannot tell, such as a `data:` frame, offers only **Allow once** and **Deny**.
-- **The agent policy:** **Settings → Chat & Composer → Agents and browsers** sets, for each Worker, whether agents may use its browsers:
+- **The agent policy:** **Preferences → Chat & Composer → Agents and browsers** sets, for each Worker, whether agents may use its browsers:
   - **On** (the default) lets agents work.
-  - **Ask** makes each agent's first browser command in a browser tab wait until you click **Allow** or **Deny**. After **Allow**, that agent asks no more in that tab until the tab closes or the Worker restarts.
+  - **Ask** pauses each agent’s first command to read, act in, or wait on a browser tab. **Allow** admits that agent to the tab. Admission ends when the tab closes, the Worker restarts, or a binding change removes the agent’s access. Site approvals still apply.
   - **Off** refuses every browser command of an agent, and refuses to open a browser tab for an agent.
 
   A Worker that is offline shows **unavailable**. The policy applies to the next command: a command that already waits keeps waiting.
@@ -215,12 +202,14 @@ An agent asks you before it acts outside your app, and before its first command 
 
 An agent asks you to sign in with `leapmux browser handoff "<message>"`. The tab then belongs to you, and the banner shows the agent's message, such as **Claude Code · fix-auth asks: "Sign in to the staging dashboard, then hand back."** Sign in, then click **Hand back**. With `--wait`, the agent's command waits until you hand back, up to its `--timeout` (at most 2 m).
 
-An agent never types into a password field and never reads its value:
+The built-in input and inspection commands protect password fields.
 
 - A password field is an `<input type="password">`, or a field with `autocomplete="current-password"` or `autocomplete="new-password"`.
 - `fill`, `type`, and `press` into such a field fail with exit code 5, and the message tells the agent to hand the tab to you.
-- A snapshot shows the field without its value, and `get value` refuses it.
-- The requests that the page sends while you control the tab, and right after you hand back, show no body and no header value to agents.
+- A snapshot shows the field without its value. `get value` and `get attr value` refuse to read it.
+- During and briefly after user control, the network inspector still shows request metadata such as the URL, method, and status. LeapMux withholds request and response bodies and header values from agents.
+
+Agents with access may still inspect the visible page and record it while you control it. JavaScript evaluation and [raw CDP](#raw-cdp) run with the page’s access and can see what page scripts can see.
 
 These approvals and guards hold for an agent that uses its tab socket. A process that leaves its tab socket acts as you, as [Who counts as the user](#who-counts-as-the-user) explains.
 
@@ -240,23 +229,47 @@ In LeapMux Desktop, **More** (`⋯`) → **Open in system browser** opens the ac
 
 - **A Worker on this computer:** The page of Desktop's local Worker, or of the bundled Worker in Solo mode, opens at its own URL.
 - **A page on another host:** A page whose host is not `localhost`, a `*.localhost` name, or a loopback address opens at its own URL, from any Worker.
-- **A local page of a remote Worker:** LeapMux Desktop reaches the page through a port-forwarding tunnel to that Worker (see [Tunnels (desktop app)](/docs/admin/managing-workers/#tunnels-desktop-app)):
+- **A local page of a remote Worker:** LeapMux Desktop reaches the page through a port-forwarding tunnel to the tab’s network Worker (see [Tunnels (desktop app)](/docs/admin/managing-workers/#tunnels-desktop-app)):
   1. It uses a running tunnel to the page's host and port, when one exists.
   2. Otherwise, it adds a tunnel that binds the page's own port on this computer, so the page keeps its origin.
   3. When that port does not bind, for example because another program uses it, it binds a port that the OS chooses, and a message states the new port. Sign-ins and CORS rules that state the old port may then fail.
   4. When the Worker's key differs from the key that you trust, it opens nothing, and it explains the mismatch as the **Add tunnel** dialog does.
 
-  The opened URL keeps the page's scheme, host, path, query, and fragment, and changes only the port. The tunnel stays in the Workers section of the left sidebar until you delete it.
+  The opened URL keeps the scheme, path, query, and fragment. Desktop may change the port or use a different loopback address if the original address cannot bind. The tunnel stays in the Workers section of the left sidebar until you delete it.
 
 ## Profiles
 
 A named profile keeps the sign-ins of a browser tab. Its cookies and site data stay on the Worker after the tab closes, and through an idle stop, a crash, or a restart of the Worker. A tab without a profile keeps nothing after it closes.
 
-- **Open:** In the **New browser tab** dialog, choose a profile in **Profile**, or choose **New profile...** and give a name. A name has 1 to 32 lowercase letters, digits, or hyphens, and starts with a letter or a digit. Outside a tab, `leapmux browser open --profile <name> <url>` does the same, and a new name creates the profile.
-- **Only you:** A profile holds your sign-ins, so only you can open a tab in one. The Worker refuses `--profile` from an agent's tab or a terminal's tab. An agent that you let use such a tab acts with your sign-ins.
+- In the **New browser tab** dialog, choose an existing profile or **New profile...**. The dialog appears when multiple Workers are online or the selected Worker already has a profile. A profile name has 1 to 32 lowercase letters, digits, or hyphens and starts with a letter or digit.
+- If your only Worker has no profiles, create the first one from the CLI outside LeapMux. Replace `<tab>` with an existing tab ID, or use `--tile <tile>` to specify a tile. To use this command with several Workers online, add `--worker <worker>`.
+
+  ```sh
+  leapmux browser open --after <tab> --profile work https://example.com
+  ```
+- **Only you:** A profile holds your sign-ins, so only you can open a tab in one. The Worker refuses `--profile` from an agent's tab or a terminal's tab. Choosing an agent in **To** grants it access to the signed-in page. Click **Hand back** when you want that agent to drive it.
 - **One tab at a time:** A profile serves one open tab. While a tab uses it, another tab cannot open in it.
 - **A separate browser process:** Each tab in a profile runs in a browser process of its own, with the data directory `<data_dir>/browser/profiles/<name>` on the Worker. The process stops when the tab is suspended or closed, and when the Worker stops.
 - **List and delete:** `leapmux browser profile list` lists the profiles of a Worker. `leapmux browser profile delete <name>` deletes a profile and its sign-ins. Only you can delete a profile, and the Worker refuses to delete a profile that a tab uses (exit code 5): close the tab first.
+
+## Open in a window
+
+On macOS, a Worker on your computer can show the tab's active page in a window of its own, beside your other windows. Use the window to watch an agent work at full size. The tab in LeapMux keeps its live view of the same page.
+
+- **Open and hide:** Click **Open in window** (`⧉`) in the toolbar, and click it again (**Hide window**) to hide the window. Both work while an agent controls the tab, and neither changes who controls it. Outside a tab, `leapmux browser window show --tab <tab>` and `leapmux browser window hide --tab <tab>` do the same.
+- **Only you:** Only you can show or hide the window. The Worker refuses the command of an agent or a terminal tab with exit code 3.
+- **What it shows:** The window shows the active page. When another page becomes the active page, such as a page that an agent opens, the window shows that page instead.
+- **Where it opens:** The first window opens at 1280 × 800 in the middle of the main display. A window that you hid opens again where it was.
+- **Input:** While an agent controls the tab, the window shows the agent's work and ignores your clicks and keys. Click **Take control** in the tab first, and the window then takes your input as the tab does. **Hand back** makes the window ignore your input again, and the window stays open.
+- **A narrow exception:** For each click and key of the agent, the page takes input for a few milliseconds. A click or a key that you give the window at that exact moment can still reach the page.
+- **Hidden windows:** A hidden window is minimized, and its page keeps running at full speed. On macOS, the browser keeps its own icon in the Dock while its windows are hidden.
+- **Closing the window:** Closing the window closes its page. When that page was the tab's last page, the tab opens a new page at the same address, with its window hidden, and a line over the page says that the window was closed.
+- **Idle stop:** While a window is shown, the Worker does not stop its browser for idleness.
+
+Which Workers have windows:
+
+- **The setting:** `--browser-window` (`browser_window`) is `auto`, `on`, or `off`. `auto`, the default, gives windows to the bundled Worker of Solo and Dev mode and to Desktop's local Worker. It gives none to a standalone Worker. LeapMux's `-browser` container images set it to `off`, because a container has no display.
+- **No display:** When the browser cannot open a window, such as on a Mac that you reach over SSH without a desktop session, the Worker runs the browser without windows until the Worker restarts.
 
 ## Raw CDP
 
@@ -381,9 +394,9 @@ LeapMux tells you apart from your agents by one permission, `browser:control`:
 
 Outside a tab, the `leapmux browser` commands act as you:
 
-- A command that acts on a browser tab needs `--tab`. `leapmux browser open` needs `--after <tab>` to place a new browser tab.
+- A command that acts on a browser tab needs `--tab`. When creating a tab, use `leapmux browser open --after <tab>` or `leapmux browser open --tile <tile>` to specify its location.
 - `leapmux browser list` lists every browser tab of the selected Worker.
-- An action runs only while you control the tab.
+- To drive the page, take control of the tab. Inspection and recording also work while an agent controls it.
 
 Inside a tab, every `leapmux browser` command refuses `--hub`. That flag would send the command with your stored credential, which acts as you.
 

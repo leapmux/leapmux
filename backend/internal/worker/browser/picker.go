@@ -254,10 +254,10 @@ func (picker *pickerActivation) enableOn(ctx context.Context, sessionID string) 
 	return nil
 }
 
-// inspect turns the inspect mode of one session on or off.
+// inspect starts node search or tears down the session's picker overlay.
 func (p *Page) inspect(ctx context.Context, sessionID string, on bool) error {
 	if !on {
-		return p.callOn(ctx, sessionID, overlay.CommandSetInspectMode, &overlay.SetInspectModeParams{Mode: overlay.InspectModeNone}, nil)
+		return p.callOn(ctx, sessionID, overlay.CommandDisable, nil, nil)
 	}
 	for _, method := range []string{overlay.CommandEnable, cdpcss.CommandEnable} {
 		if err := p.callOn(ctx, sessionID, method, nil, nil); err != nil {
@@ -348,7 +348,7 @@ func (s *Session) returnPickerControlLocked(picker *pickerActivation) func() {
 	return s.setControllerLocked(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
 }
 
-// stopInspecting turns the inspect mode of a page's sessions off.
+// stopInspecting tears down each frame's overlay before the pick is published.
 func (p *Page) stopInspecting() {
 	ctx, cancel := context.WithTimeout(p.ctx, pageCallTimeout)
 	defer cancel()
@@ -818,6 +818,11 @@ func (p *Page) cropPNG(ctx context.Context, box *leapmuxv1.BrowserRect) []byte {
 	deviceScale := max(1, p.s.viewport.GetDeviceScaleFactor())
 	p.s.mu.Unlock()
 	scale := min(1, math.Sqrt(maxPickCropPixels/(width*height*deviceScale*deviceScale)))
+	resume, err := p.pauseScreencastForCrop(ctx)
+	if err != nil {
+		return nil
+	}
+	defer resume()
 	for range maxCropCaptures {
 		var shot cdppage.CaptureScreenshotResult
 		if err := p.call(ctx, cdppage.CommandCaptureScreenshot, &cdppage.CaptureScreenshotParams{

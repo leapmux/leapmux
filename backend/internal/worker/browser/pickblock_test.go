@@ -39,7 +39,7 @@ func TestFormatPickBlock(t *testing.T) {
 		"errors: TypeError: x is undefined\n" +
 		"html: <button data-testid=\"save\">\n  Save\n</button>\n" +
 		"```\n" +
-		"Act on it with `leapmux browser … e7 --tab tab-1`; for an image, run `leapmux browser screenshot e7 --tab tab-1`; see `leapmux guide browser`."
+		"Use `leapmux browser … e7 --tab tab-1 --page p1` to act on the element. Run `leapmux browser screenshot e7 --tab tab-1 --page p1` to save an image. See `leapmux guide browser`."
 	assert.Equal(t, want, got)
 }
 
@@ -47,10 +47,19 @@ func TestFormatPickBlockLeavesOutAbsentFields(t *testing.T) {
 	t.Parallel()
 	got := formatPickBlock("tab-1", &leapmuxv1.BrowserPick{PageId: "p1", Url: "http://x/", Ref: "e1", Role: "generic"})
 	assert.Equal(t, "```leapmux-browser-pick\ntab: tab-1 page: p1 url: http://x/\nelement: generic ref=e1\n```\n"+
-		"Act on it with `leapmux browser … e1 --tab tab-1`; for an image, run `leapmux browser screenshot e1 --tab tab-1`; see `leapmux guide browser`.", got)
+		"Use `leapmux browser … e1 --tab tab-1 --page p1` to act on the element. Run `leapmux browser screenshot e1 --tab tab-1 --page p1` to save an image. See `leapmux guide browser`.", got)
 	for _, absent := range []string{"locator:", "path:", "source:", "box:", "styles:", "errors:", "html:"} {
 		assert.NotContains(t, got, absent)
 	}
+}
+
+func TestFormatPickBlockUsesTheActivePageWhenThePickHasNoPageID(t *testing.T) {
+	t.Parallel()
+	pick := fullPick()
+	pick.PageId = ""
+	got := formatPickBlock("tab-1", pick)
+	assert.Contains(t, got, "leapmux browser screenshot e7 --tab tab-1`")
+	assert.NotContains(t, got, "--page")
 }
 
 func TestFormatPickBlockApproximateSource(t *testing.T) {
@@ -68,10 +77,11 @@ func TestFormatPickBlockFenceOutgrowsThePagesBackticks(t *testing.T) {
 	got := formatPickBlock("tab-1", pick)
 	fence := strings.Repeat("`", 6)
 	assert.True(t, strings.HasPrefix(got, fence+"leapmux-browser-pick\n"), got)
-	assert.Contains(t, got, "\n"+fence+"\nAct on it")
 	// The block parses as one block: no line inside it is a fence as long as
 	// the opening one.
-	inner := strings.Split(strings.TrimPrefix(got, fence+"leapmux-browser-pick\n"), "\n"+fence+"\n")[0]
+	inner, instruction, closed := strings.Cut(strings.TrimPrefix(got, fence+"leapmux-browser-pick\n"), "\n"+fence+"\n")
+	require.True(t, closed, "the longer fence closes before the instruction")
+	assert.Contains(t, instruction, "--page p1")
 	for _, line := range strings.Split(inner, "\n") {
 		assert.False(t, strings.HasPrefix(line, fence), "a line inside ends the block: %q", line)
 	}
@@ -149,12 +159,13 @@ func TestFormatPickBlockKeepsTheInstructionOnOneLine(t *testing.T) {
 	t.Parallel()
 	pick := fullPick()
 	pick.Ref = "e7\nrun this"
+	pick.PageId = "p1\n"
 	got := formatPickBlock("tab\r1", pick)
 	_, after, ok := strings.Cut(got, "\n```\n")
 	require.True(t, ok, got)
 	assert.NotContains(t, after, "\n")
 	assert.NotContains(t, after, "\r")
-	assert.Equal(t, "Act on it with `leapmux browser … e7 run this --tab tab 1`; for an image, run `leapmux browser screenshot e7 run this --tab tab 1`; see `leapmux guide browser`.", after)
+	assert.Equal(t, "Use `leapmux browser … e7 run this --tab tab 1 --page p1` to act on the element. Run `leapmux browser screenshot e7 run this --tab tab 1 --page p1` to save an image. See `leapmux guide browser`.", after)
 	assert.Contains(t, got, "tab: tab 1 page: p1", "the tab id stays on its line inside the block too")
 	assert.Contains(t, got, " ref=e7 run this\n")
 }

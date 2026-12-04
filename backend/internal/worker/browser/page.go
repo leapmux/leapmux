@@ -49,6 +49,7 @@ type Page struct {
 
 	// The fields below are guarded by the session's mutex.
 	url          string
+	committedURL string
 	title        string
 	loading      bool
 	canGoBack    bool

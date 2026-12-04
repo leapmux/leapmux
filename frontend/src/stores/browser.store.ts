@@ -155,17 +155,6 @@ export function createBrowserStore() {
     },
 
     /**
-     * The title of the tab's active page, or `''` when the Worker reported
-     * none: no state yet, no active page, or a page with no title.
-     */
-    activePageTitle(tabId: string): string {
-      const state = entry(tabId).state()
-      if (!state)
-        return ''
-      return state.pages.find(page => page.pageId === state.activePageId)?.title ?? ''
-    },
-
-    /**
      * The most recent ready restart that the pane still needs to show.
      */
     restartNotice(tabId: string): BrowserRestart | undefined {

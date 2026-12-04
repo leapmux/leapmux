@@ -307,6 +307,19 @@ func (s *fakeBrowserSession) URL() string {
 	return s.url
 }
 
+func (s *fakeBrowserSession) TabPage() (browser.TabPageMetadata, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	metadata := browser.TabPageMetadata{URL: s.url}
+	for _, page := range s.state.GetPages() {
+		if page.GetPageId() == s.state.GetActivePageId() {
+			metadata.Title = page.GetTitle()
+			return metadata, true
+		}
+	}
+	return metadata, false
+}
+
 // navigate stands for a committed main-frame navigation: the URL moves and
 // the manager's callback runs.
 func (s *fakeBrowserSession) navigate(url string, onChange func(string)) {

@@ -518,9 +518,10 @@ func newBrowserUploadLeaf() *cobra.Command {
 		Short: "Give files to a file input",
 		Long: `Give files to a file input.
 
-The paths are files on the Worker. Inside a LeapMux tab, a relative path
-starts at the current directory, and an agent may give only files inside its
-working directory. Outside a tab, give absolute paths on the Worker.`,
+The paths are files on the Worker that hosts the browser. An agent can
+upload only when it runs on that Worker, and only from its working
+directory. Inside a LeapMux tab, a relative path starts at the current
+directory. Outside a tab, give absolute paths on the Worker's filesystem.`,
 		Args: map[string]string{
 			"loc":  browserLocatorHelp,
 			"path": "A file on the Worker that hosts the browser tab.",
@@ -683,11 +684,11 @@ func newBrowserHandoffLeaf() *cobra.Command {
 		Short: "Hand a browser tab to the user with a message, such as to sign in",
 		Long: `Hand a browser tab to the user with a message, such as to sign in.
 
-handoff gives control of the browser tab to the user and shows the message in
-the tab. Use it for what an agent may not do: type a password, sign in, or
-solve a CAPTCHA. Until the user hands the tab back, your actions fail with exit
-code 5, and the requests that the page sends while the user controls the tab
-are withheld from you.
+handoff gives the user control and shows the message in the Browser tab. Use
+it for sign-ins and CAPTCHAs. Until the user hands the tab back, commands
+that drive the page fail with exit code 5. You can still inspect and record
+the page if you have access. Requests made during and briefly after user
+control still show their metadata, with bodies and header values withheld.
 
 With --wait, handoff waits until the user hands the tab back, up to --timeout.
 When the timeout passes first, it exits with code 6, and the user still

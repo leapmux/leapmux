@@ -1483,6 +1483,11 @@ export function createTileRenderer(opts: TileRendererOpts) {
                   archived={isActiveWorkspaceArchived()}
                   resolveTab={id => view.getAgentTab(id) ?? view.getTerminalTab(id)}
                   agents={agents}
+                  onShowAgent={(id) => {
+                    const agent = view.getAgentTab(id)
+                    if (agent && selection.activeTabForWorkspace(agent.workspaceId)?.id === browserTabId)
+                      handleTabSelect(agent)
+                  }}
                   onOpenInSystemBrowser={openBrowserPage === undefined
                     ? undefined
                     : url => openBrowserPage({

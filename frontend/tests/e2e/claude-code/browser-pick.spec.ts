@@ -50,7 +50,7 @@ claudeTest.describe('the element picker', () => {
     const opened = await modelScript.queue(
       {
         toolCalls: [
-          bashToolCall(CLAUDE, 'open', `leapmux browser open ${pickPageUrl(testPages, 'react19.html')}`),
+          bashToolCall(CLAUDE, 'open', `leapmux browser open ${pickPageUrl(testPages, 'react19.html')} && leapmux browser snapshot -i`),
         ],
       },
       { text: 'The page is open.' },
@@ -59,6 +59,8 @@ claudeTest.describe('the element picker', () => {
     await modelScript.waitForSteps(opened + 2)
     await waitForAgentIdle(page)
     const tabId = await ownedBrowserTab(cli, agentId)
+    await expect(tabById(page, tabId)).toHaveAttribute('aria-selected', 'false')
+    await expect(tabById(page, tabId), 'the title arrives before opening the pane').toContainText('react19')
     await tabById(page, tabId).click()
     await waitForBrowserFrame(page, tabId, 0)
 
@@ -90,6 +92,7 @@ claudeTest.describe('the element picker', () => {
     await popover.getByTestId('browser-pick-note').fill(note)
     await popover.getByTestId('browser-pick-send').click()
     await expect(popover, 'Send closes the popover').toBeHidden()
+    await expect(tabById(page, agentId), 'Send opens the receiving agent tab').toHaveAttribute('aria-selected', 'true')
     await modelScript.waitForSteps(answered + 2)
 
     const request = await modelScript.requestAt(answered)

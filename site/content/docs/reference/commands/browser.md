@@ -9,7 +9,7 @@ weight: 3
      go test ./cmd/leapmux -run TestControlReference_IsCurrent -update-golden
      in backend/. -->
 
-Every command on this page also takes the [flags of every command](/docs/reference/commands/#flags-of-every-command). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.
+See [Browser Tabs](/docs/using/browser/) for the user interface, permissions, and control handoffs. Browser commands take the [global flags](/docs/reference/commands/#flags-of-every-command). Inside a managed tab, browser commands use that tab's credentials and refuse `--hub`. See the [CLI Guide](/docs/using/cli-guide/) for general target selection and authentication.
 
 ## Common arguments and flags
 
@@ -36,9 +36,11 @@ Aliases: `br`.
 
 Open a web page in your browser tab, or in a new browser tab.
 
-Without `--new`, open navigates your default browser tab: the newest browser tab that this tab owns or is bound to. When there is none, and always with `--new`, `--network`, or `--profile`, open creates a browser tab right after this tab (or the `--after` tab), in the background unless `--focus`, and prints its id. The new tab runs on the Worker that runs this tab, or on `--worker`, and reaches the network of that Worker, or of `--network`.
+Inside a LeapMux tab, open with a URL uses the newest browser tab that this tab owns or is bound to. If there is none, it creates one. Use `--tab` to target an existing browser tab explicitly. The `--new`, `--after`, `--tile`, `--network`, and `--profile` flags create a new tab.
 
-A browser on another Worker uses that Worker's IP address and reaches its machine's servers at localhost: run it on the Desktop's local Worker to browse with your own IP address. Each later command for that tab then needs the same `--worker`. With `--network`, the browser runs on its Worker and every connection of its pages leaves from the `--network` Worker, so a page at localhost is a server on that Worker's machine.
+By default, the new tab follows the calling tab. Use `--after` to place it after another tab or `--tile` to place it in a specific tile, including a tile in a floating window. Outside a LeapMux tab, give `--tab` to navigate an existing tab, or `--after` or `--tile` to create one. Open prints the new tab's id. It opens in the background unless you pass `--focus`. It runs on this tab's Worker or on `--worker`, and reaches that Worker's network unless you pass `--network`.
+
+A browser on another Worker uses that Worker's IP address and reaches its machine's servers at localhost: run it on the Desktop's local Worker to browse with your own IP address. Pass `--tab` to route later commands to the tab's Worker, or use `--worker` to select where the CLI looks for the default tab. With `--network`, the browser runs on its Worker and every connection of its pages leaves from the `--network` Worker, so a page at localhost is a server on that Worker's machine.
 
 With `--profile`, the new tab runs in a named profile of its Worker, which keeps its sign-ins across restarts, as "leapmux browser profile list" lists them; a new name creates the profile. A profile holds the user's sign-ins, so only the user opens a tab with one: inside an agent's or a terminal's tab, the Worker refuses it. One tab at a time uses a profile.
 
@@ -50,13 +52,14 @@ leapmux browser open [url] [flags]
 
 | Argument | Description |
 |---|---|
-| `[url]` | An http or https URL, or "about:blank". Only `--new` may leave it out, for a blank page. |
+| `[url]` | An http or https URL, or "about:blank". Omit it with a creation flag such as `--new` or `--tile` to open a blank page. |
 
 | Flag | Description |
 |---|---|
 | `--new` | open a new browser tab even when you have one |
 | `--focus` | reveal and focus the browser tab in open LeapMux windows |
 | `--after string` | when open creates a browser tab, put it right after this tab (default: the tab that runs this command) |
+| `--tile string` | tile of the new tab (default: the tile of this tab) |
 | `--network string` | open a new browser tab whose connections leave from this Worker: an id, a unique id prefix, "name:&lt;name&gt;", or "self" (implies `--new`; default: the Worker that runs the browser) |
 | `--profile string` | open a new browser tab in this named profile, which keeps its sign-ins; only the user may (implies `--new`) |
 
@@ -67,6 +70,10 @@ leapmux browser open http://localhost:5173
 
 # Open a second browser tab beside the first one.
 leapmux browser open --new http://localhost:5173/admin
+
+# Split the calling tile to the right and open the page in the new tile.
+right_tile=$(leapmux tile split self -q)
+leapmux browser open --tile "$right_tile" http://localhost:5173
 
 # Run the browser on this tab's Worker, and reach the app on the Worker build-box.
 leapmux browser open --network name:build-box http://localhost:5173
@@ -945,7 +952,7 @@ leapmux browser drag e14 e20
 
 Give files to a file input.
 
-The paths are files on the Worker. Inside a LeapMux tab, a relative path starts at the current directory, and an agent may give only files inside its working directory. Outside a tab, give absolute paths on the Worker.
+The paths are files on the Worker that hosts the browser. An agent can upload only when it runs on that Worker, and only from its working directory. Inside a LeapMux tab, a relative path starts at the current directory. Outside a tab, give absolute paths on the Worker's filesystem.
 
 _Mutates state._
 
@@ -1061,7 +1068,7 @@ leapmux browser viewport 390x844 --scale 3
 
 Hand a browser tab to the user with a message, such as to sign in.
 
-handoff gives control of the browser tab to the user and shows the message in the tab. Use it for what an agent may not do: type a password, sign in, or solve a CAPTCHA. Until the user hands the tab back, your actions fail with exit code 5, and the requests that the page sends while the user controls the tab are withheld from you.
+handoff gives the user control and shows the message in the Browser tab. Use it for sign-ins and CAPTCHAs. Until the user hands the tab back, commands that drive the page fail with exit code 5. You can still inspect and record the page if you have access. Requests made during and briefly after user control still show their metadata, with bodies and header values withheld.
 
 With `--wait`, handoff waits until the user hands the tab back, up to `--timeout`. When the timeout passes first, it exits with code 6, and the user still controls the tab; run "leapmux browser wait" with `--agent-control` to wait again.
 

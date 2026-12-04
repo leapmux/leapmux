@@ -105,7 +105,7 @@ func TestBrowserOpen_AfterFlagPlacesTheNewTabAfterThatTab(t *testing.T) {
 	w := &fakeBrowserWorker{}
 	startBrowserIPC(t, &recordingHub{locateTab: neighbor}, w)
 
-	data := runControl(t, "browser", "open", "--new", "--after", neighborID, "http://localhost:5173/").Data(t)
+	data := runControl(t, "browser", "open", "--after", neighborID, "http://localhost:5173/").Data(t)
 	registrations := recordedRegistrations(t, w)
 	require.Len(t, registrations, 1)
 	placement := registrations[0].GetCreation().GetPlacement()
@@ -116,6 +116,26 @@ func TestBrowserOpen_AfterFlagPlacesTheNewTabAfterThatTab(t *testing.T) {
 	assert.Equal(t, "ws-2", data["workspace_id"])
 	assert.Equal(t, "root-1", data["tile_id"], "the result states the tile of the Worker's publication")
 	assert.Equal(t, "n", data["position"])
+}
+
+func TestBrowserOpen_PlacesTheNewTabAtTheExplicitDestination(t *testing.T) {
+	for _, tileID := range []string{"ws-root", "fw-b"} {
+		t.Run(tileID, func(t *testing.T) {
+			w := &fakeBrowserWorker{}
+			startBrowserIPC(t, &recordingHub{locateTab: testAgentTabRow(), materialized: floatingWindowFixture()}, w)
+
+			data := runControl(t, "browser", "open", "--tile", tileID, "http://localhost:5173/").Data(t)
+			assert.Equal(t, true, data["created"])
+			assert.Equal(t, []string{leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure}, w.methods())
+			registrations := recordedRegistrations(t, w)
+			require.Len(t, registrations, 1)
+			placement := registrations[0].GetCreation().GetPlacement()
+			assert.Equal(t, "ws-1", placement.GetWorkspaceId())
+			assert.Equal(t, tileID, placement.GetTileId())
+			assert.Equal(t, leapmuxv1.TabInsertion_TAB_INSERTION_LAST, placement.GetInsertion())
+			assert.Equal(t, "http://localhost:5173/", registrations[0].GetPayload().GetBrowser().GetUrl())
+		})
+	}
 }
 
 // A --network prefix that matches no Worker fails before the new tab is
@@ -225,7 +245,7 @@ func TestBrowserOpen_ForwardsAnExpectedURLAndPreservesARefusal(t *testing.T) {
 func TestBrowserOpen_RejectsGuardWithNewTabFlags(t *testing.T) {
 	w := &fakeBrowserWorker{}
 	startBrowserIPC(t, &recordingHub{}, w)
-	for _, flags := range [][]string{{"--new"}, {"--network", "other"}, {"--profile", "testing"}, {"--after", "self"}} {
+	for _, flags := range [][]string{{"--new"}, {"--network", "other"}, {"--profile", "testing"}, {"--after", "self"}, {"--tile", "tile-2"}} {
 		args := append([]string{"browser", "open", "http://localhost:5173/next", "--expect-url", "http://localhost:5173/current"}, flags...)
 		f := runControl(t, args...).requireFailure(t, cli.CodeUsage)
 		assert.Contains(t, f.Message, "excludes --expect-url")

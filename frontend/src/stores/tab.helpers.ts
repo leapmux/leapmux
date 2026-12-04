@@ -11,7 +11,6 @@ import { TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmu
 import { assignDefined } from '~/lib/jsonPick'
 import { basename } from '~/lib/paths'
 import { updateSettingsLabelCache } from '~/lib/settingsLabelCache'
-import { browserStore } from './browser.store'
 import { repoKey, repoKeyFromTab, upsertRepoGitFromProtoStatus } from './repoGit'
 import { isPayloadBackedTabType, isTerminalTab, TERMINAL_DISCONNECTED } from './tab.types'
 
@@ -25,10 +24,6 @@ import { isPayloadBackedTabType, isTerminalTab, TERMINAL_DISCONNECTED } from './
  * caller commits, and `protoToAgentTabFields` writes the repo entry that
  * matches the `gitToplevel` it returns (and primes the settings-label cache).
  * Add no other one without naming it here.
- *
- * One READ of a store is here too: `tabDisplayLabel` reads a Browser tab's page
- * title from `browserStore`, because the live page, not the payload, holds it.
- * The read is reactive, so a label follows the page.
  */
 
 type ProtoTerminal = Awaited<ReturnType<typeof workerTerminal.listTerminals>>['terminals'][number]
@@ -838,10 +833,9 @@ export function tabDisplayLabel(tab: Tab): string {
   // `title` above; this is the pre-hydration placeholder.
   if (tab.type === TabType.IMAGE)
     return 'Image'
-  // A Browser tab is named by what it shows: the active page's title, which
-  // the live stream reports, then the host of the URL that its payload holds.
+  // A Browser tab with no page title shows the host from its private payload.
   if (tab.type === TabType.BROWSER)
-    return browserStore.activePageTitle(tab.id) || browserUrlHost(tab.url) || 'Browser'
+    return browserUrlHost(tab.url) || 'Browser'
   return tab.type === TabType.AGENT
     ? 'Agent'
     : 'Terminal'

@@ -29,17 +29,23 @@ describe('tabPayloadView', () => {
   })
 
   it('decodes the browser branch, through its wire form', () => {
-    const built = create(TabPayloadSchema, browserTabPayload({
-      url: 'http://localhost:5173/settings',
-      boundAgentId: 'agent-1',
+    const built = create(TabPayloadSchema, {
       workingDir: '/repo',
-      networkWorkerId: 'w-route',
-      profile: '',
-    }))
+      kind: {
+        case: 'browser',
+        value: {
+          url: 'http://localhost:5173/settings',
+          title: 'Settings',
+          boundAgentId: 'agent-1',
+          networkWorkerId: 'w-route',
+        },
+      },
+    })
     const payload = fromBinary(TabPayloadSchema, toBinary(TabPayloadSchema, built))
     expect(tabPayloadView(payload)).toEqual({
       kind: 'browser',
       url: 'http://localhost:5173/settings',
+      title: 'Settings',
       ownerTabId: '',
       boundAgentId: 'agent-1',
       workingDir: '/repo',
@@ -123,6 +129,7 @@ describe('tabTypeOfPayload', () => {
       workingDir: '/repo',
       networkWorkerId: '',
       url: 'about:blank',
+      title: '',
       ownerTabId: '',
       boundAgentId: '',
     })).toBe(TabType.BROWSER)

@@ -889,7 +889,7 @@ var controlReferenceGroups = []controlReferenceGroup{
 	},
 }
 
-const controlSharedFlagsIntro = "Every control command takes these output flags, and every online command takes `--hub`, `--ssh`, and `--via-worker` (offline commands such as `guide`, `context show`, and `context clear` do not contact a Hub, `ssh` subcommands take the SSH target as a positional argument, and local-only `ssh bridge` and `context use` reject `--via-worker`). Commands marked as not supporting `-q` / `--quiet` reject `--quiet` with exit code 2."
+const controlSharedFlagsIntro = "Every control command takes these output flags. Online commands generally take `--hub`, `--ssh`, and `--via-worker`. Browser commands inside a managed tab refuse `--hub`. Offline commands such as `guide`, `context show`, and `context clear` do not contact a Hub. The `ssh` subcommands take the SSH target as a positional argument, and local-only `ssh bridge` and `context use` reject `--via-worker`. Commands that lack `-q` / `--quiet` support reject `--quiet` with exit code 2."
 
 func renderControlReferenceIndex(globalFlags []cli.FlagInfo) (string, error) {
 	var out bytes.Buffer
@@ -948,6 +948,8 @@ func renderControlReferenceGroup(tree cli.CommandTree, g controlReferenceGroup, 
 		out.WriteString("\nOnline commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command); offline commands (`guide`, `context show`, `context clear`) do not contact a Hub and reject `--hub`, `--ssh`, and `--via-worker` (and `context use` rejects `--via-worker`). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.\n\n")
 	case "developer-tools":
 		out.WriteString("\nUse these commands on this computer or on a Worker you own. Local setup does not require a Hub login. For a walkthrough of destination selection, shell startup files, and recovery, see [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools). For output options, see [Shared CLI flags](/docs/reference/commands/#flags-of-every-command).\n\n")
+	case "browser":
+		out.WriteString("\nSee [Browser Tabs](/docs/using/browser/) for the user interface, permissions, and control handoffs. Browser commands take the [global flags](/docs/reference/commands/#flags-of-every-command). Inside a managed tab, browser commands use that tab's credentials and refuse `--hub`. See the [CLI Guide](/docs/using/cli-guide/) for general target selection and authentication.\n\n")
 	default:
 		out.WriteString("\nEvery command on this page also takes the [flags of every command](/docs/reference/commands/#flags-of-every-command). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.\n\n")
 	}
