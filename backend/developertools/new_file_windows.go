@@ -245,11 +245,14 @@ func (w fileWriter) finishNewWindowsFile(ctx context.Context, step *pb.SetupJour
 	if err := dst.check(); err != nil {
 		return err
 	}
-	if len(step.ProfilePaths) != 0 {
-		step.StagedProfileAccess, err = fileAccessFingerprint(current)
-		if err != nil {
-			return err
-		}
+	// Read the live object's protection after the last prerequisite check.
+	current, err = readMetadata(file)
+	if err != nil || !sameAccessMetadata(expected.File, current) {
+		return errors.Join(ErrReviewChanged, err)
+	}
+	step.StagedProfileAccess, err = fileAccessFingerprint(current)
+	if err != nil {
+		return err
 	}
 	if step.ManagedAfter != nil {
 		step.ManagedAfter.InstalledObjectId = step.AfterIdentity

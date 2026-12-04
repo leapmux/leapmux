@@ -188,7 +188,7 @@ func TestUninstallFreshReviewCanSaveAnInterruptedStartupOptOut(t *testing.T) {
 	pending := receipt.Items[index]
 	principal.DesktopSession = "replacement"
 	fresh := base.ForPrincipal(principal)
-	_, err = fresh.Resume(t.Context(), &pb.ResumeSetupRequest{DestinationId: intent.DestinationId, OperationId: old.OperationId})
+	_, err = fresh.Resume(t.Context(), &pb.ResumeSetupRequest{DestinationId: intent.DestinationId, OperationId: old.OperationId, RecoveryScopeId: receipt.RecoveryScopeId})
 	require.ErrorIs(t, err, ErrReviewChanged)
 	request, review := reviewedRequest(t, fresh, &pb.SetupIntent{
 		DestinationId: intent.DestinationId, Mode: intent.Mode,

@@ -24,7 +24,7 @@ func staleSkillCommandReceipt(t *testing.T, h *Host, account Account, operation 
 	require.NoError(t, err)
 	prior.BundleIdentity = "previous test build"
 	require.NoError(t, withAccountLock(t.Context(), account, func() error { return store.save(prior, false) }))
-	_, err = h.Resume(t.Context(), &pb.ResumeSetupRequest{DestinationId: account.destinationID(), OperationId: operation})
+	_, err = h.Resume(t.Context(), &pb.ResumeSetupRequest{DestinationId: account.destinationID(), OperationId: operation, RecoveryScopeId: prior.Receipt.RecoveryScopeId})
 	require.ErrorIs(t, err, ErrReviewChanged)
 	result, err := h.Result(t.Context(), &pb.GetSetupResultRequest{DestinationId: account.destinationID(), OperationId: operation})
 	require.NoError(t, err)

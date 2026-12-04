@@ -181,7 +181,7 @@ func TestWorkerSkillPolicySnapshotRefusesInterruptedPublication(t *testing.T) {
 	assert.ErrorIs(t, err, ErrReviewChanged)
 
 	h.beforePublication = nil
-	_, err = h.Resume(t.Context(), &pb.ResumeSetupRequest{DestinationId: a.destinationID(), OperationId: request.OperationId})
+	_, err = h.Resume(t.Context(), &pb.ResumeSetupRequest{DestinationId: a.destinationID(), OperationId: request.OperationId, RecoveryScopeId: request.RecoveryScopeId})
 	require.NoError(t, err)
 	require.NoError(t, h.ReadWorkerSkillPolicy(t.Context(), policy.PolicyBinding, nil, func(view WorkerSkillPolicy) error {
 		assert.True(t, view.StartupActive)

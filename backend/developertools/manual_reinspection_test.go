@@ -59,7 +59,7 @@ func TestStaleManualLinkRequiresAFreshCommandReview(t *testing.T) {
 		t.Helper()
 		result, err := h.Verify(t.Context(), &pb.VerifySetupRequest{
 			OperationId: uuid.NewString(), DestinationId: account.destinationID(), ParentOperationId: op,
-			ResourceId: resourceID, ResourceRevision: item.ExpectedRevision,
+			ResourceId: resourceID, ResourceRevision: item.ExpectedRevision, RecoveryScopeId: parent.Receipt.RecoveryScopeId,
 		})
 		require.NoError(t, err)
 		return result

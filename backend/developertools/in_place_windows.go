@@ -212,9 +212,7 @@ func (w fileWriter) updateInPlaceHandle(ctx context.Context, file *os.File, step
 	if err != nil || !newContentMatches(live, step) {
 		return errors.Join(ErrReviewChanged, err)
 	}
-	if len(step.ProfilePaths) != 0 {
-		step.StagedProfileAccess = live.protection
-	}
+	step.StagedProfileAccess = live.protection
 	step.Progress = pb.SetupFileProgress_SETUP_FILE_PROGRESS_PUBLISHED
 	return w.persist()
 }

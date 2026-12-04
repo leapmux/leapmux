@@ -18,6 +18,9 @@ func newContentMatches(o observedFile, step *pb.SetupJournalStep) bool {
 	if step.RemoveFile && step.AfterIdentity == "" {
 		return o.missing != ""
 	}
+	if saved := step.WindowsInPlace; saved != nil && (saved.AccessFingerprint == "" || saved.AccessFingerprint != o.protection) {
+		return false
+	}
 	access := o.access
 	if step.WindowsInPlace != nil || len(step.WindowsStagedAccess) != 0 {
 		access = o.protection

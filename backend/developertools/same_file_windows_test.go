@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/setupfs"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/util/useronly"
@@ -114,6 +115,40 @@ func TestWindowsPublicationRequiresSupportedVolumes(t *testing.T) {
 			require.ErrorIs(t, err, errManualPublication)
 			assertFileBytes(t, step.Path, "original profile\n")
 			assert.Empty(t, step.BackupPath)
+		})
+	}
+}
+
+func TestWindowsWriterRechecksAccessAfterPublication(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		name := "new file"
+		if existing {
+			name = "existing file"
+		}
+		t.Run(name, func(t *testing.T) {
+			store, journal, step := newFileWriterFixture(t)
+			if !existing {
+				require.NoError(t, os.Remove(step.Path))
+				absent, err := observeRegular(t.Context(), step.Path, false)
+				require.NoError(t, err)
+				step.ParentIdentity, step.BeforeIdentity = absent.ancestor, absent.revision()
+				step.BeforeObjectId, step.BeforeDigest = "", ""
+			}
+			user, err := useronly.CurrentUserSID()
+			require.NoError(t, err)
+			sd, err := windows.SecurityDescriptorFromString(fmt.Sprintf("D:P(A;;FA;;;%s)(A;;FR;;;SY)", user))
+			require.NoError(t, err)
+			acl, _, err := sd.DACL()
+			require.NoError(t, err)
+			w := fileWriter{store: store, journal: journal, persist: func() error { return store.save(journal, false) }, afterPublication: func(path string) {
+				require.NoError(t, windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil))
+			}}
+			require.ErrorIs(t, w.write(t.Context(), step), ErrReviewChanged)
+			assert.NotEqual(t, pb.SetupFileProgress_SETUP_FILE_PROGRESS_PUBLISHED, step.Progress)
+			assertFileBytes(t, step.Path, "updated profile\n")
+			if existing {
+				assertFileBytes(t, step.BackupPath, "original profile\n")
+			}
 		})
 	}
 }
