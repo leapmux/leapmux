@@ -48,6 +48,11 @@ func run() (exitCode int) {
 	slog.SetDefault(slog.New(handler))
 	app := NewApp(os.Getenv(envBinaryHash))
 	installSignalShutdown(app)
+	// No workspace is authenticated yet. Settle only interrupted file writes
+	// that the account can prove, before accepting a request on either transport.
+	if err := app.setup.RecoverInterruptedFiles(app.ctx); err != nil {
+		slog.Warn("interrupted developer tools recovery failed", "error", err)
+	}
 
 	// Report the periods in which this process did not run. The sidecar is the one
 	// component that outlives every mode switch, so starting the detector here

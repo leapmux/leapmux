@@ -640,6 +640,11 @@ func (h *Host) finishPlan(ctx context.Context, s journalStore, scan *inventory, 
 			}
 		}
 	}
+	if slices.ContainsFunc(out.changes, func(change *plannedChange) bool {
+		return change.review.BacksUpOriginal && usesWindowsInPlace(change.step)
+	}) {
+		out.response.Notes = append(out.response.Notes, "If Windows stops while updating an existing file, it can leave a partial update. LeapMux checks the file and its backup the next time it starts. It preserves intervening edits.")
+	}
 	approvals, err := approvedChanges(out.response.Changes)
 	if err != nil {
 		return nil, err

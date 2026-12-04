@@ -338,6 +338,7 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		ControlCLI:           cfg.ControlCLI,
 		AuthToken:            cfg.AuthToken,
 		SeedRegisteredBy:     cfg.RegisteredBy,
+		SetupAccount:         cleanup.setupAccount,
 		AgentStartupTimeout:  cfg.AgentStartupTimeout,
 		APITimeout:           cfg.APITimeout,
 		// 0 (the default) lets the worker resolve the concurrency from this
@@ -351,9 +352,6 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		WakeLock:                wakeLockTracker,
 		ShutdownDeadline:        shutdownDeadline,
 	})
-	if cleanup.setupAccount != nil {
-		wiring.Service.SetupAccount = cleanup.setupAccount
-	}
 
 	// Track external busy-work inspections so shutdown closes and drains them
 	// before wiring.Shutdown and before the deferred database close run.

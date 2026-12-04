@@ -29,14 +29,21 @@ const MAX_FRAME_SIZE: u64 = crate::MAX_FRAME_SIZE_BYTES;
 // terminating byte is being fed a malformed (or malicious) prefix.
 const MAX_VARINT_BYTES: usize = 10;
 
-/// The `GetSidecarInfo` request method, the handshake every connect path uses
-/// to confirm the peer is the sidecar it claims to be (matching protocol version
-/// and binary hash). Shared by every caller -- the handshake read/write loops
-/// (sync and async) wrap it in a `Frame{Request{id, method: Some(...)}}`, and
-/// the post-handshake `send_request(_async)` callers pass it directly. Centralizing
-/// the shape keeps the wire contract grep-able from one site.
+/// Reads the protocol version and binary hash during startup and after a connection.
 pub(crate) fn get_sidecar_info_request() -> proto::request::Method {
     proto::request::Method::GetSidecarInfo(proto::GetSidecarInfoRequest {})
+}
+
+/// The handshake precedes the first authenticated workspace session.
+pub(crate) fn sidecar_info_frame(id: u64) -> proto::Frame {
+    proto::Frame {
+        message: Some(proto::frame::Message::Request(proto::Request {
+            id,
+            expected_session_binding: String::new(),
+            request_id: String::new(),
+            method: Some(get_sidecar_info_request()),
+        })),
+    }
 }
 
 /// Encodes `frame` into a length-delimited buffer ready to hand to a writer.

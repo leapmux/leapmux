@@ -1,0 +1,113 @@
+# Run only on the disposable Windows package runner.
+param(
+    [Parameter(Mandatory)][string]$Cli,
+    [ValidateSet('Parent','Prepare','Apply')][string]$Phase = 'Parent',
+    [string]$ExpectedSid
+)
+
+$ErrorActionPreference = 'Stop'
+if ($Phase -ne 'Parent') {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    if ($identity.User.Value -ne $ExpectedSid -or $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'The CLI must run as the disposable standard user.'
+    }
+    $homeDir = [Environment]::GetFolderPath('UserProfile')
+    $env:USERPROFILE = $homeDir
+    $env:HOME = $homeDir
+    $env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData')
+    $env:APPDATA = [Environment]::GetFolderPath('ApplicationData')
+    $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
+    $env:TMP = $env:TEMP
+    [IO.Directory]::CreateDirectory($env:TEMP) | Out-Null
+    $profilePath = $PROFILE.CurrentUserAllHosts
+    if (!$homeDir -or ![IO.Path]::GetFullPath($profilePath).StartsWith($homeDir+'\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'The disposable account did not resolve its own PowerShell profile.'
+    }
+    $original = "# Standard-user completion fixture" + [Environment]::NewLine
+    $encoding = [Text.UTF8Encoding]::new($false)
+    if ($Phase -eq 'Prepare') {
+        if (Test-Path -LiteralPath $profilePath) { throw 'The disposable profile already exists.' }
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($profilePath)) | Out-Null
+        [IO.File]::WriteAllText($profilePath, $original, $encoding)
+        [Console]::WriteLine($profilePath)
+        return
+    }
+    $json = & $Cli completion install powershell --this-computer --startup-file powershell --yes --json
+    if ($LASTEXITCODE -ne 0) { throw "Standard-user Apply exited with $LASTEXITCODE." }
+    $row = ($json | ConvertFrom-Json).data.destinations[0]
+    $items = @($row.receipt.items | Where-Object { $_.paths -contains $profilePath -and $_.action -eq 'SETUP_ACTION_EDIT_PROFILE' })
+    if ($items.Count -ne 1 -or $items[0].outcome -ne 'SETUP_OUTCOME_APPLIED') { throw 'Setup did not apply the reviewed profile edit automatically.' }
+    $backup = [IO.File]::ReadAllBytes($items[0].backup_path)
+    if ([Convert]::ToBase64String($backup) -ne [Convert]::ToBase64String($encoding.GetBytes($original))) { throw 'The standard-user backup differs from the original profile.' }
+    if (![IO.File]::ReadAllText($profilePath).Contains('# >>> LeapMux completion >>>')) { throw 'The standard-user profile has no completion loader.' }
+    return
+}
+
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
+    throw 'This fixture requires a disposable GitHub-hosted Windows runner.'
+}
+$tag = [Guid]::NewGuid().ToString('N')
+$userName = 'lmsetup' + $tag.Substring(0, 10)
+$secret = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(36)) + 'aA1!'
+$password = ConvertTo-SecureString $secret -AsPlainText -Force
+$stage = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) "LeapMux-setup-$tag"
+$account = $null
+function Invoke-StandardUser([string]$Step) {
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = (Get-Process -Id $PID).Path
+    $start.UseShellExecute = $false
+    $start.LoadUserProfile = $true
+    $start.Domain = $env:COMPUTERNAME
+    $start.UserName = $userName
+    $start.Password = $password
+    $start.WorkingDirectory = $stage
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    foreach ($arg in @('-NoLogo','-NoProfile','-NonInteractive','-File',(Join-Path $stage 'check.ps1'),'-Cli',(Join-Path $stage 'leapmux.exe'),'-Phase',$Step,'-ExpectedSid',$account.SID.Value)) {
+        $start.ArgumentList.Add($arg)
+    }
+    $child = [Diagnostics.Process]::Start($start)
+    try {
+        $output = $child.StandardOutput.ReadToEndAsync()
+        $diagnostic = $child.StandardError.ReadToEndAsync()
+        if (!$child.WaitForExit(120000)) { $child.Kill($true); throw "Standard-user $Step timed out." }
+        if ($child.ExitCode -ne 0) { throw "Standard-user $Step failed. $($diagnostic.GetAwaiter().GetResult())" }
+        return $output.GetAwaiter().GetResult().Trim()
+    } finally { $child.Dispose() }
+}
+
+try {
+    $account = New-LocalUser -Name $userName -Password $password -Description 'Temporary LeapMux package acceptance account'
+    $users = Get-LocalGroup -SID 'S-1-5-32-545'
+    if (!(Get-LocalGroupMember -Group $users | Where-Object SID -eq $account.SID)) {
+        Add-LocalGroupMember -Group $users -Member $account
+    }
+    New-Item -ItemType Directory -Path $stage | Out-Null
+    Copy-Item -LiteralPath $Cli -Destination (Join-Path $stage 'leapmux.exe')
+    Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $stage 'check.ps1')
+    $profilePath = Invoke-StandardUser 'Prepare'
+    $profileRecord = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$($account.SID.Value)'"
+    if (!$profileRecord -or ![IO.Path]::GetFullPath($profilePath).StartsWith($profileRecord.LocalPath+'\', [StringComparison]::OrdinalIgnoreCase)) { throw 'The standard-user profile falls outside its own home.' }
+    $acl = Get-Acl -LiteralPath $profilePath -Audit
+    $rule = [Security.AccessControl.FileSystemAuditRule]::new($account.SID, [Security.AccessControl.FileSystemRights]::WriteData, [Security.AccessControl.AuditFlags]::Success)
+    $acl.AddAuditRule($rule)
+    Set-Acl -LiteralPath $profilePath -AclObject $acl
+    $before = (Get-Acl -LiteralPath $profilePath -Audit).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Audit)
+    if ([string]::IsNullOrWhiteSpace($before) -or !$before.Contains($account.SID.Value)) { throw 'The fixture did not establish an explicit file audit rule.' }
+    Invoke-StandardUser 'Apply' | Out-Null
+    $after = (Get-Acl -LiteralPath $profilePath -Audit).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Audit)
+    if ($before -cne $after) { throw 'Updating a standard-user profile changed its audit rules.' }
+    Write-Output 'The packaged CLI updated a standard-user PowerShell profile and preserved its explicit audit rules and original bytes.'
+} finally {
+    try {
+        if ($account) {
+            $profileRecord = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$($account.SID.Value)'"
+            try { if ($profileRecord) { $profileRecord | Remove-CimInstance } }
+            finally { Remove-LocalUser -SID $account.SID }
+        }
+    } finally {
+        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+        $password.Dispose()
+    }
+}

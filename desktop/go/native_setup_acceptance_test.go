@@ -52,6 +52,10 @@ func TestHostedDeveloperToolsSetup(t *testing.T) {
 	require.NoError(t, err)
 	t.Logf("Production package CLI %s, sidecar %s, OS account %s, home %s", cli, sidecar, account.Username, home)
 	if runtime.GOOS == "windows" {
+		t.Run("standard account profile", func(t *testing.T) {
+			out := nativeOutput(t, "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", filepath.Join("testdata", "native_setup_standard_account.ps1"), "-Cli", cli)
+			t.Log(strings.TrimSpace(string(out)))
+		})
 		checkRedirectedNativeDocuments(t, cli, home)
 	} else {
 		checkNativeSetup(t, cli, home)
@@ -298,6 +302,7 @@ func nativeProcessOutput(t *testing.T, cmd *exec.Cmd) []byte {
 }
 
 type nativeSetupRow struct {
+	Review  json.RawMessage
 	Status  json.RawMessage
 	Receipt json.RawMessage
 	Error   string
@@ -506,7 +511,13 @@ func checkNativeProfiles(t *testing.T, cli string, initial *pb.InspectSetupRespo
 		require.NotNil(t, declined.Options[index].SavedChoice)
 		require.False(t, declined.Options[index].GetSavedChoice())
 	}
-	row := nativeReport(t, cli, false, "completion", "install", family, "--startup-file", family, "--yes")
+	preview := new(pb.PreviewSetupResponse)
+	row := nativeReport(t, cli, false, "completion", "install", family, "--startup-file", family, "--dry-run")
+	require.NoError(t, protojson.Unmarshal(row.Review, preview))
+	warnsAboutRecovery := slices.ContainsFunc(preview.Notes, func(note string) bool { return strings.Contains(note, "partial update") })
+	require.Equal(t, runtime.GOOS == "windows", warnsAboutRecovery)
+	checkProfileOriginals(t, originals)
+	row = nativeReport(t, cli, false, "completion", "install", family, "--startup-file", family, "--yes")
 	receipt := new(pb.SetupReceipt)
 	require.NoError(t, protojson.Unmarshal(row.Receipt, receipt))
 	require.NotEmpty(t, receipt.OperationId)

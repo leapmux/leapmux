@@ -271,13 +271,30 @@ if !AXIsProcessTrusted() {
         event.postToPid(app.processIdentifier)
     }
     press(awaitControl("Developer tools") { pressable("Developer tools") }, "Developer tools")
-    let skills = awaitControl("Agent Skills controls") {
-        enabledButton("Install Agent Skills") ?? pressable("Agent Skills", prefix: true)
+    // The shared form exposes the tool choices as checkboxes in WebKit.
+    // The status page puts its shortcuts inside collapsed disclosures.
+    press(awaitControl("Review setup") { enabledButton("Review setup") }, "Review setup")
+    func selectTool(_ label: String, checked: Bool) {
+        func checkbox() -> AXUIElement? {
+            find(root, label: label, role: kAXCheckBoxRole, prefix: true)
+        }
+        let item = awaitControl(label, checkbox)
+        guard let value = attribute(item, kAXValueAttribute) as? NSNumber else {
+            fail("The packaged window did not report the selection for " + label + ".")
+        }
+        let expected = checked ? 1 : 0
+        if value.intValue != expected {
+            press(item, label)
+            _ = awaitControl("updated " + label) {
+                guard let current = checkbox(),
+                      (attribute(current, kAXValueAttribute) as? NSNumber)?.intValue == expected else { return nil }
+                return current
+            }
+        }
     }
-    if !matches(skills, "Install Agent Skills", kAXButtonRole, false) {
-        press(skills, "Agent Skills")
-    }
-    press(awaitControl("Install Agent Skills") { enabledButton("Install Agent Skills") }, "Install Agent Skills")
+    selectTool("Command-line tools", checked: false)
+    selectTool("Shell completion", checked: false)
+    selectTool("Agent Skills", checked: true)
     press(awaitControl("Review changes") { enabledButton("Review changes") }, "Review changes")
     _ = awaitElement(skill)
     guard !FileManager.default.fileExists(atPath: skill) else { fail("Preview already created the reviewed file.") }

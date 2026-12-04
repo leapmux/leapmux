@@ -34,11 +34,11 @@ use crate::{
     SidecarMetadata, DEV_SIDECAR_CONNECT_TIMEOUT, ENV_AGENT_HELPER, ENV_BINARY_HASH,
     ENV_DEV_ENDPOINT, ENV_DEV_FRONTEND, ENV_SSH_ASKPASS_HELPER, SIDECAR_PROTOCOL_VERSION,
 };
-// `get_sidecar_info_request` / `check_response` / `sidecar_info_from_response`
+// `sidecar_info_frame` / `check_response` / `sidecar_info_from_response`
 // back the unix `fetch_sidecar_info` handshake; the Windows twin lives in
 // `windows_impl`, so these are unix-only here.
 #[cfg(unix)]
-use crate::{check_response, frame::get_sidecar_info_request, sidecar_info_from_response};
+use crate::{check_response, frame::sidecar_info_frame, sidecar_info_from_response};
 // The Windows handshake twin (overlapped-I/O named pipe, raced against a timeout)
 // lives in `windows_impl`; `main.rs` re-exports it at the crate root for every
 // caller including this module.
@@ -330,14 +330,7 @@ fn fetch_sidecar_info(
     reader: &mut impl Read,
     writer: &mut impl Write,
 ) -> Result<proto::SidecarInfo, String> {
-    let frame = proto::Frame {
-        message: Some(proto::frame::Message::Request(proto::Request {
-            id: 1,
-            expected_session_binding: String::new(),
-            request_id: String::new(),
-            method: Some(get_sidecar_info_request()),
-        })),
-    };
+    let frame = sidecar_info_frame(1);
     write_frame(writer, &frame).map_err(|err| format!("request sidecar info: {err}"))?;
     let frame = read_frame(reader).map_err(|err| format!("read sidecar info: {err}"))?;
     let resp = match frame.message {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"runtime"
 	"strings"
 
 	"github.com/leapmux/leapmux/developertools"
@@ -84,6 +85,15 @@ func sensitiveSetupProcedure(proc string) bool {
 func (svc *Service) SetupAssociation() *developertools.SetupAssociation { return &svc.setupAssociation }
 func (svc *Service) newSetupHost() *developertools.Host {
 	return developertools.New(developertools.Config{EphemeralRegistration: svc.EphemeralSetup, WorkerID: svc.WorkerID, Generator: svc.ControlCLI, CommandSource: svc.SetupCommandSource, PolicyDirectory: svc.DataDir, Account: svc.SetupAccount})
+}
+
+// RecoverInterruptedSetup runs before the Hub authenticates the Worker.
+// This Worker can restore a verified original from an interrupted write.
+func (svc *Service) RecoverInterruptedSetup(ctx context.Context) error {
+	if runtime.GOOS != "windows" || svc.EphemeralSetup {
+		return nil
+	}
+	return svc.newSetupHost().RecoverInterruptedFiles(ctx)
 }
 
 func (svc *Service) AcceptSetupIdentity(ctx context.Context, owner string) {

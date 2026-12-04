@@ -84,6 +84,8 @@ leapmux setup result <operation-id> --hub https://hub.example.com --worker name:
 
 **Status** inspects the current installation. **History** records earlier operations, including work interrupted by a disconnect. Without destination selectors, `leapmux setup history` lists local operations. Reopen the result before retrying. **Keep** acknowledges the reviewed local edit. A confirmed replacement backs up the original file first.
 
+On Windows, Setup updates an existing writable file in place to preserve its access and audit rules. If Windows stops during the write, the file can contain a partial update. The next time LeapMux starts on that machine, it checks the file and its verified backup. It can finish the approved write or restore the original. If the file was replaced or its contents differ from the recorded write, LeapMux keeps the current file and reports the conflict in **History**.
+
 ## Selecting targets
 
 Commands accept targets (`<agent>`, `<terminal>`, `<tab>`, `<workspace>`, `<worker>`) in several forms:

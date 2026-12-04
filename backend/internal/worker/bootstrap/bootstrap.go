@@ -61,10 +61,11 @@ type Params struct {
 	MaxIncompleteChunked int
 	MaxMessageSize       int
 
-	WorkerID string
-	Name     string
-	HomeDir  string
-	DataDir  string
+	WorkerID     string
+	Name         string
+	HomeDir      string
+	DataDir      string
+	SetupAccount func(context.Context) (developertools.Account, error)
 
 	// ControlCLI is the absolute path of the program that serves
 	// `leapmux control` for this worker. Wire links it into a directory of this
@@ -301,6 +302,7 @@ func Wire(p Params) *Wiring {
 		Name:                p.Name,
 		ControlCLI:          p.ControlCLI,
 		SetupAuthority:      hubURL,
+		SetupAccount:        p.SetupAccount,
 		SetupCommandSource:  developertools.StableWorkerCLI(p.ControlCLI, p.DataDir),
 		EphemeralSetup:      os.Getenv(sshworker.EphemeralSetupEnv) == "1",
 		HubEndpoint:         p.Client.Endpoint(),
@@ -320,6 +322,11 @@ func Wire(p Params) *Wiring {
 	svc.EnableSemanticEvents()
 	if err := terminal.ReapInitialCommandLaunches(p.DataDir); err != nil {
 		slog.Warn("remove abandoned terminal command handoffs failed", "error", err)
+	}
+	// An agent may read the user's profiles or skills as soon as it starts.
+	// Settle interrupted writes before restoring those agents.
+	if err := svc.RecoverInterruptedSetup(p.Ctx); err != nil {
+		slog.Warn("interrupted developer tools recovery failed", "error", err)
 	}
 	svc.RestoreState()
 
