@@ -54,8 +54,9 @@ describe('SetupStatus', () => {
     if (third)
       expect(summary.getByText('agents · Update available')).toBeVisible()
     fireEvent.click(summary.getByText('claude · Local edit'))
-    fireEvent.click(summary.getByRole('button', { name: 'Review local file' }))
-    expect(repair).toHaveBeenCalledExactlyOnceWith(destination, expect.objectContaining({ path: '/claude/skills/example/SKILL.md' }))
+    const repairButton = summary.getByRole('button', { name: 'Review local file' })
+    fireEvent.click(repairButton)
+    expect(repair).toHaveBeenCalledExactlyOnceWith(destination, expect.objectContaining({ path: '/claude/skills/example/SKILL.md' }), repairButton)
   })
 
   it('gives each PowerShell edition its own executable, scope and profile confirmation command', () => {

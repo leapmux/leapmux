@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { copyFile, lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { appendFile, copyFile, lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { delimiter, dirname, join } from 'node:path'
 import process from 'node:process'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
@@ -172,6 +172,9 @@ test('reviews two real Workers, preserves a changed file and recovers the origin
         name: new RegExp(`^Update ${familyName} startup file`, 'i'),
       }).filter({ visible: true })
       await expect(profile).toBeChecked({ indeterminate: true })
+      await page.screenshot({
+        path: testInfo.outputPath('tool-choices-desktop.png'),
+      })
       await page.setViewportSize({ width: 320, height: 640 })
       const completionGroup = panel.getByRole('group', { name: 'Shell completion', exact: true })
       await expect(completionGroup.getByRole('heading', { name: 'Shell completion', exact: true })).toHaveCount(1)
@@ -270,9 +273,34 @@ test('reviews two real Workers, preserves a changed file and recovers the origin
       const retainedSkill = join(first.home, '.agents', 'skills', 'leapmux-help', 'SKILL.md')
       const retainedBytes = await readFile(retainedSkill)
       const skills = () => panel.locator('summary').filter({ hasText: /^Agent Skills/ }).locator('..')
-      await panel.getByRole('button', { name: 'Current status' }).click()
-      await skills().locator('summary').first().click()
-      await skills().getByRole('button', { name: 'Review enabling startup updates' }).click()
+      const installedBytes = await readFile(unselected)
+      await appendFile(unselected, '\nLocal skill edit\n')
+      try {
+        await panel.getByRole('button', { name: 'Current status' }).press('Enter')
+        await skills().locator('summary').first().press('Enter')
+        const target = skills().getByRole('region', { name: 'leapmux', exact: true }).locator('details').filter({
+          has: page.getByText(unselected, { exact: true }),
+        })
+        await target.locator('summary').press('Enter')
+        const editSkill = target.getByRole('button', { name: 'Review local file' })
+        await editSkill.press('Enter')
+        await page.getByRole('dialog', { name: 'Review local file' }).getByRole('button', { name: 'Keep my copy' }).press('Enter')
+        await panel.getByRole('button', { name: 'Edit selection' }).press('Enter')
+        await expect(skills()).toHaveAttribute('open', '')
+        await expect(target).toHaveAttribute('open', '')
+        await expect(editSkill).toBeFocused()
+      }
+      finally {
+        await writeFile(unselected, installedBytes)
+      }
+      await panel.getByRole('button', { name: 'Refresh status' }).click()
+      const enableStartup = skills().getByRole('button', { name: 'Review enabling startup updates' })
+      const skillsSummary = skills().locator('summary').first()
+      await expect(skillsSummary).toContainText('Agent Skills')
+      await expect(panel.getByText('Contacting destinations…')).toHaveCount(0)
+      if (!await skills().evaluate(details => (details as HTMLDetailsElement).open))
+        await skillsSummary.click()
+      await enableStartup.click()
       await panel.getByRole('button', { name: 'Apply selected' }).click()
       await expect(panel.getByRole('heading', { name: 'Results by destination' })).toBeFocused()
       await panel.getByRole('button', { name: 'Current status' }).click()
@@ -335,7 +363,13 @@ test('reviews two real Workers, preserves a changed file and recovers the origin
       await expect(repair.getByText(link.path, { exact: true })).toBeVisible()
       await repair.getByRole('button', { name: 'Back up and replace…' }).press('Enter')
       await repair.getByRole('button', { name: 'Confirm backup and replacement' }).press('Enter')
-      await expect(stale.getByText('Apply will save a backup of the original file.')).toBeVisible()
+      const backupNotice = stale.getByText('Apply will save a backup of the original file.')
+      await expect(backupNotice).toBeVisible()
+      await expect(panel.getByRole('heading', { name: 'Review changes' })).toBeFocused()
+      await panel.getByRole('button', { name: 'Edit selection' }).press('Enter')
+      await expect(panel.getByRole('button', { name: 'Review changes' })).toBeFocused()
+      await page.keyboard.press('Enter')
+      await expect(backupNotice).toBeVisible()
       const sibling = b.resources.find(r => r.key?.option.case === 'cliDirectory' && r.key.option.value === SetupDirectory.USER && r.name === 'leapmux')!
       expect(isInsideDirectory(dirname(sibling.path), second.home)).toBe(true)
       const siblingBefore = await lstat(sibling.path)
@@ -596,7 +630,11 @@ test('keeps the first agent available beside the Desktop invitation and coalesce
   await expect(suggestions).toBeFocused()
   await panel.getByRole('button', { name: 'Earlier results' }).press('Enter')
   await panel.getByRole('button', { name: predecessor.operationId }).press('Enter')
-  await panel.getByRole('button', { name: 'Review remaining skill update' }).press('Enter')
+  const reviewMarker = panel.getByRole('button', { name: 'Review remaining skill update' })
+  await reviewMarker.press('Enter')
+  await panel.getByRole('button', { name: 'Edit selection' }).press('Enter')
+  await expect(reviewMarker).toBeFocused()
+  await page.keyboard.press('Enter')
   const markerReview = panel.getByRole('article')
   await expect(markerReview).toHaveCount(1)
   await expect(markerReview.getByText(marker, { exact: true })).toBeVisible()

@@ -1,4 +1,4 @@
-import type { InspectSetupResponse, SetupKey, SetupOption, SetupPredecessor, SetupRepair, SetupResource } from '~/generated/proto/leapmux/v1/setup_pb'
+import type { InspectSetupResponse, SetupKey, SetupOption, SetupPredecessor, SetupRepair } from '~/generated/proto/leapmux/v1/setup_pb'
 import { create } from '@bufbuild/protobuf'
 import { SetupDirectory, SetupIntentSchema, SetupMode, SetupShell, SetupState, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
 
@@ -161,14 +161,33 @@ function available(field: Field, fields: Field[], overrides: Overrides) {
   return !!shell && effectiveChoice(shell, overrides)
 }
 
-export function includesResource(host: InspectSetupResponse, resource: SetupResource, values: Overrides) {
+function physicalChoiceId(key: SetupKey['option']) {
+  if (!key.case)
+    return undefined
+  return key.case === 'startupUpdates'
+    ? 'startupUpdates:'
+    : `${key.case}:${key.value}`
+}
+
+export function selectedResourceRevisions(host: InspectSetupResponse, overrides: Overrides) {
   const fields = fieldsFor(host)
-  return [resource.key, ...resource.qualifiers].every((key) => {
-    if (!key?.option.case)
-      return false
-    const field = fields.find(f => f.option.key?.option.case === key.option.case && f.option.key?.option.value === key.option.value)
-    return !!field && available(field, fields, values) && effectiveChoice(field, values)
-  })
+  const selectedKeys = new Set(fields.flatMap((field) => {
+    const key = field.option.key && physicalChoiceId(field.option.key.option)
+    return key && available(field, fields, overrides) && effectiveChoice(field, overrides)
+      ? [key]
+      : []
+  }))
+  return new Map(host.resources.flatMap((resource) => {
+    const included = [resource.key, ...resource.qualifiers].every((key) => {
+      const id = key && physicalChoiceId(key.option)
+      return id !== undefined && selectedKeys.has(id)
+    })
+    return included
+      ? [
+          [resource.id, resource.revision] as const,
+        ]
+      : []
+  }))
 }
 
 export interface SharedField {

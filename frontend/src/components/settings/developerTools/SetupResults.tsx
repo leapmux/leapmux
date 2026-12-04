@@ -52,9 +52,9 @@ function ManualStep(props: { command: string }) {
 export function SetupResults(props: {
   rows: MemberResult[]
   unapplied?: ReviewedDestination[]
-  inspect?: (entry: ReviewedDestination, change?: SetupChange) => void
+  inspect?: (entry: ReviewedDestination, change: SetupChange | undefined, trigger: HTMLButtonElement) => void
   disabled: boolean
-  recover: (result: MemberResult, item?: SetupResultItem) => void
+  recover: (result: MemberResult, item: SetupResultItem | undefined, trigger: HTMLButtonElement) => void
   compare: (row: MemberResult, id: string) => void
   retire: (row: MemberResult) => void
   refresh: () => void
@@ -95,9 +95,9 @@ export function SetupResults(props: {
               <button type="button" class="outline" disabled={props.disabled || !row.member.recoveryScopeId} onClick={() => props.retire(row)}>Check admission and retire an unstarted operation</button>
             </Show>
             <Show when={row.receipt?.state === SetupRunState.RETIRED}><p>The destination retired this operation before it started.</p></Show>
-            <Show when={!verificationReceipt(row.receipt) && row.receipt?.items.some(item => item.nextAction === SetupRecovery.RESUME)}><button type="button" disabled={props.disabled} onClick={() => props.recover(row)}>Resume approved changes</button></Show>
+            <Show when={!verificationReceipt(row.receipt) && row.receipt?.items.some(item => item.nextAction === SetupRecovery.RESUME)}><button type="button" disabled={props.disabled} onClick={event => props.recover(row, undefined, event.currentTarget)}>Resume approved changes</button></Show>
             <For each={row.receipt?.items}>
-              {item => (
+              {(item, index) => (
                 <article class={styles.item}>
                   <strong>{item.detail || outcomeText(item.outcome)}</strong>
                   <div class={styles.metadata}>{outcomeText(item.outcome)}</div>
@@ -123,7 +123,13 @@ export function SetupResults(props: {
                   <Show when={item.backupResourceId}><button type="button" class="outline" disabled={props.disabled} onClick={() => props.compare(row, item.backupResourceId)}>Compare with backup</button></Show>
                   <Show when={item.manualCommand}><ManualStep command={item.manualCommand} /></Show>
                   <Show when={recoveryAction(row.receipt, item) !== SetupRecovery.UNSPECIFIED && (item.nextAction !== SetupRecovery.RESUME || verificationReceipt(row.receipt)) && !settledVerification(row.parentReceipt, item.resourceId, item.expectedRevision) && !latestVerification(row, item)}>
-                    <button type="button" class="outline" disabled={props.disabled} onClick={() => props.recover(row, item)}>
+                    <button
+                      type="button"
+                      class="outline"
+                      data-setup-entry={`receipt:${row.member.workerId ?? 'desktop'}:${row.member.operationId}:${index()}`}
+                      disabled={props.disabled}
+                      onClick={event => props.recover(row, item, event.currentTarget)}
+                    >
                       {recoveryLabel(recoveryAction(row.receipt, item), verificationReceipt(row.receipt))}
                     </button>
                   </Show>
@@ -142,11 +148,17 @@ export function SetupResults(props: {
                   </Show>
                   <Show when={attempt.receipt?.state === SetupRunState.RETIRED}><p>Verification retired before it started.</p></Show>
                   <For each={attempt.receipt?.items}>
-                    {item => (
+                    {(item, index) => (
                       <div>
                         <p>{item.detail || outcomeText(item.outcome)}</p>
                         <Show when={row.receipt && latestVerification(row, item) === attempt && recoveryAction(attempt.receipt, item) !== SetupRecovery.UNSPECIFIED && !settledVerification(attempt.parentReceipt, item.resourceId, item.expectedRevision)}>
-                          <button type="button" class="outline" disabled={props.disabled} onClick={() => props.recover(row, item)}>
+                          <button
+                            type="button"
+                            class="outline"
+                            data-setup-entry={`verification:${row.member.workerId ?? 'desktop'}:${row.member.operationId}:${attempt.member.operationId}:${index()}`}
+                            disabled={props.disabled}
+                            onClick={event => props.recover(row, item, event.currentTarget)}
+                          >
                             {recoveryLabel(recoveryAction(attempt.receipt, item), true)}
                           </button>
                         </Show>
@@ -166,16 +178,36 @@ export function SetupResults(props: {
             <Show when={entry.error}><p>{entry.error}</p></Show>
             <For each={entry.preview?.notes}>{note => <p>{note}</p>}</For>
             <For each={entry.preview?.changes}>
-              {change => (
+              {(change, index) => (
                 <article class={styles.item}>
                   <strong>{change.summary}</strong>
                   <For each={change.paths}>{path => <div><code>{path}</code></div>}</For>
-                  <Show when={blocked(change)}><button type="button" class="outline" disabled={props.disabled} onClick={() => props.inspect?.(entry, change)}>{recoveryLabels[change.nextAction] || 'Inspect destination'}</button></Show>
+                  <Show when={blocked(change)}>
+                    <button
+                      type="button"
+                      class="outline"
+                      data-setup-entry={`excluded-change:${entry.destination.route}:${index()}`}
+                      disabled={props.disabled}
+                      onClick={event => props.inspect?.(entry, change, event.currentTarget)}
+                    >
+                      {recoveryLabels[change.nextAction] || 'Inspect destination'}
+                    </button>
+                  </Show>
                 </article>
               )}
             </For>
             <Show when={!entry.error && !entry.preview?.changes.some(blocked)}><p>No changes were needed.</p></Show>
-            <Show when={entry.error}><button type="button" class="outline" disabled={props.disabled} onClick={() => props.inspect?.(entry)}>Inspect destination</button></Show>
+            <Show when={entry.error}>
+              <button
+                type="button"
+                class="outline"
+                data-setup-entry={`excluded:${entry.destination.route}`}
+                disabled={props.disabled}
+                onClick={event => props.inspect?.(entry, undefined, event.currentTarget)}
+              >
+                Inspect destination
+              </button>
+            </Show>
           </section>
         )}
       </For>

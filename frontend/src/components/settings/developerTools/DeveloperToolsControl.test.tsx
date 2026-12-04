@@ -3,21 +3,24 @@ import { create } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SetupAction, SetupDirectory, SetupKeySchema, SetupMode, SetupOptionSchema, SetupOutcome, SetupReceiptSchema, SetupRecovery, SetupResultSummarySchema, SetupRunState, SetupState, SetupSuggestion } from '~/generated/proto/leapmux/v1/setup_pb'
+import { SetupAction, SetupDirectory, SetupEditDecision, SetupKeySchema, SetupMode, SetupOptionSchema, SetupOutcome, SetupReceiptSchema, SetupRecovery, SetupResourceSchema, SetupResultSummarySchema, SetupRunState, SetupState, SetupSuggestion } from '~/generated/proto/leapmux/v1/setup_pb'
 import { addSetupBatch, listSetupBatches, resetBrowserStorageForTests, setStorageAccountForTests, storageAccountId } from '~/lib/browserStorage'
 import { currentWorkerTrustScope, setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
 import { deferred } from '~/test-support/async'
 import { setupHost } from '~/test-support/developerTools'
 import { DeveloperToolsControl } from './DeveloperToolsControl'
 
-const { apply, get, list, retire, preview, verify, fleet } = vi.hoisted(() => ({
+const { apply, get, inspect, list, retire, preview, verify, fleet } = vi.hoisted(() => ({
   fleet: {
     ids: ['one', 'two'],
     offline: new Set<string>(),
     profileRevision: 'profile-revision',
+    commandRevision: 'command-revision',
+    includeCommand: false,
     profileModified: false,
     skillFixture: false,
   },
+  inspect: vi.fn(),
   verify: vi.fn(),
   apply: vi.fn(),
   get: vi.fn(),
@@ -25,6 +28,43 @@ const { apply, get, list, retire, preview, verify, fleet } = vi.hoisted(() => ({
   retire: vi.fn(),
   preview: vi.fn(),
 }))
+function inventoryFor(id: string) {
+  const inventory = setupHost(id)
+  if (fleet.includeCommand) {
+    const key = create(SetupKeySchema, {
+      option: { case: 'cliDirectory', value: SetupDirectory.USER },
+    })
+    inventory.options.push(create(SetupOptionSchema, { key, applicable: true, selectedByDefault: true }))
+    inventory.resources.push(create(SetupResourceSchema, { id: 'command', key, revision: fleet.commandRevision }))
+  }
+  for (const resource of inventory.resources) {
+    if (resource.id !== 'command')
+      resource.revision = fleet.profileRevision
+    if (fleet.profileModified)
+      resource.state = SetupState.MODIFIED
+    if (fleet.skillFixture) {
+      resource.key = create(SetupKeySchema, {
+        option: { case: 'skillName', value: 'example' },
+      })
+      resource.qualifiers = [
+        create(SetupKeySchema, {
+          option: { case: 'skillTarget', value: 'agents' },
+        }),
+      ]
+    }
+  }
+  if (fleet.skillFixture) {
+    inventory.options.push(...['example', 'keep'].map(value => create(SetupOptionSchema, {
+      key: {
+        option: { case: 'skillName', value },
+      },
+      applicable: true,
+      selectedByDefault: true,
+    })))
+  }
+  return inventory
+}
+
 vi.mock('~/context/AuthContext', () => ({
   useAuth: () => ({ workerTrustScope: currentWorkerTrustScope }),
 }))
@@ -34,26 +74,7 @@ vi.mock('~/api/developerTools', async (load) => {
     ...actual,
     inspectDestinations: async () => ({
       destinations: fleet.ids.map((id) => {
-        const inventory = setupHost(id)
-        for (const resource of inventory.resources) {
-          resource.revision = fleet.profileRevision
-          if (fleet.profileModified)
-            resource.state = SetupState.MODIFIED
-          if (fleet.skillFixture) {
-            resource.key = create(SetupKeySchema, {
-              option: { case: 'skillName', value: 'example' },
-            })
-          }
-        }
-        if (fleet.skillFixture) {
-          inventory.options.push(...['example', 'keep'].map(value => create(SetupOptionSchema, {
-            key: {
-              option: { case: 'skillName', value },
-            },
-            applicable: true,
-            selectedByDefault: true,
-          })))
-        }
+        const inventory = inventoryFor(id)
         return {
           route: id,
           workerId: id,
@@ -66,6 +87,7 @@ vi.mock('~/api/developerTools', async (load) => {
       }),
     }),
     setupClient: (id: string) => ({
+      inspectSetup: () => inspect(id),
       previewSetup: async (req: unknown) => ({
         recoveryScopeId: `scope-${id}`,
         ...await preview(id, req),
@@ -102,6 +124,8 @@ beforeEach(() => {
   fleet.ids = ['one', 'two']
   fleet.offline.clear()
   fleet.profileRevision = 'profile-revision'
+  fleet.commandRevision = 'command-revision'
+  fleet.includeCommand = false
   fleet.profileModified = false
   fleet.skillFixture = false
   sessionLifetime = new AbortController()
@@ -113,6 +137,7 @@ beforeEach(() => {
   }
   detach = setWorkerTrustScopeReader(() => scope)
   vi.clearAllMocks()
+  inspect.mockReset().mockImplementation(inventoryFor)
   list.mockReset().mockReturnValue({ results: [], nextCursor: '' })
   preview.mockImplementation((id: string) => ({
     destinationId: id,
@@ -271,7 +296,14 @@ describe('DeveloperToolsControl', () => {
         state: SetupRunState.INTERRUPTED,
         items: [
           {
+            unitId: 'other-startup',
+            nextAction: SetupRecovery.REVIEW_AGAIN,
+            startupUpdates: true,
+            detail: 'Enable startup updates',
+          },
+          {
             unitId: predecessor.unitId,
+            detail: 'Turn off startup updates',
             canSupersede: true,
             nextAction: SetupRecovery.REVIEW_AGAIN,
             key: {
@@ -285,7 +317,10 @@ describe('DeveloperToolsControl', () => {
     render(() => <DeveloperToolsControl />)
     fireEvent.click(screen.getByRole('button', { name: 'Earlier results' }))
     fireEvent.click(await screen.findByRole('button', { name: predecessor.operationId }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Review remaining changes' }))
+    const recoveryAction = () => within(screen.getByText('Turn off startup updates').closest('article')!).getByRole('button', { name: 'Review remaining changes' })
+    await waitFor(() => expect(recoveryAction()).toBeEnabled())
+    recoveryAction().focus()
+    fireEvent.click(recoveryAction())
     await waitFor(() => expect(screen.getByRole('button', { name: 'Apply selected' })).toBeEnabled())
     expect(preview.mock.calls[0]?.[1].intent).toMatchObject({
       tools: [],
@@ -299,6 +334,8 @@ describe('DeveloperToolsControl', () => {
         },
       ],
     })
+    fireEvent.click(screen.getByRole('button', { name: 'Edit selection' }))
+    await waitFor(() => expect(recoveryAction()).toHaveFocus())
     expect(apply).not.toHaveBeenCalled()
   })
 
@@ -549,7 +586,14 @@ describe('DeveloperToolsControl', () => {
       group: 'Shell completion',
       label: 'Review remaining changes',
     },
-  ])('reuses the exact excluded uninstall review for $group', async ({ mode, recovery, group, label }) => {
+    {
+      mode: SetupMode.UNINSTALL_SKILLS,
+      recovery: SetupRecovery.REVIEW_EDIT,
+      group: 'Agent Skills',
+      label: 'Review local file',
+      dismiss: true,
+    },
+  ])('handles the exact excluded uninstall review for $group (dismiss: $dismiss)', async ({ mode, recovery, group, label, dismiss }) => {
     fleet.profileModified = true
     fleet.skillFixture = mode === SetupMode.UNINSTALL_SKILLS
     preview.mockImplementation((id, { intent }) => ({
@@ -599,6 +643,16 @@ describe('DeveloperToolsControl', () => {
     fireEvent.click(reviewLater)
     if (recovery === SetupRecovery.REVIEW_EDIT) {
       expect(await screen.findByText('-local copy')).toBeVisible()
+      if (dismiss) {
+        const dialog = screen.getByRole('dialog', { name: 'Review local file' })
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+        await waitFor(() => expect(reviewLater).toHaveFocus())
+        fireEvent.click(screen.getByRole('button', { name: 'Current status' }))
+        expect(await screen.findByTestId('setup-destination-one')).toBeChecked()
+        expect(screen.getByTestId('setup-destination-two')).toBeChecked()
+        expect(apply).toHaveBeenCalledOnce()
+        return
+      }
       fireEvent.click(screen.getByRole('button', { name: 'Back up and remove…' }))
       fireEvent.click(screen.getByRole('button', { name: 'Confirm backup and removal' }))
     }
@@ -659,6 +713,176 @@ describe('DeveloperToolsControl', () => {
     await waitFor(() => expect(returnToFile).toBeEnabled())
     fireEvent.click(returnToFile)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Review local file' })).toHaveFocus())
+    expect(apply).not.toHaveBeenCalled()
+  })
+
+  it('opens both disclosures and focuses the repaired skill file on return', async () => {
+    fleet.ids = ['one']
+    fleet.profileModified = true
+    fleet.skillFixture = true
+    preview.mockImplementation(id => ({
+      destinationId: id,
+      reviewDigest: 'signed',
+      notes: [],
+      changes: [
+        {
+          resourceId: 'one-profile',
+          summary: 'Skill update',
+          diff: '-local skill',
+          paths: [],
+        },
+      ],
+    }))
+    render(() => <DeveloperToolsControl />)
+    await screen.findByRole('button', { name: 'Review setup' })
+    fireEvent.click(screen.getByText(/^Agent Skills ·/))
+    fireEvent.click(screen.getByText(/^agents ·/))
+    const file = screen.getByRole('button', { name: 'Review local file' })
+    file.focus()
+    fireEvent.click(file)
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep my copy' }))
+    const back = await screen.findByRole('button', { name: 'Edit selection' })
+    await waitFor(() => expect(back).toBeEnabled())
+    fireEvent.click(back)
+    const skill = await screen.findByText(/^Agent Skills ·/)
+    expect(skill.closest('details')).toHaveAttribute('open')
+    expect(screen.getByText(/^agents ·/).closest('details')).toHaveAttribute('open')
+    expect(screen.getByRole('button', { name: 'Review local file' })).toHaveFocus()
+    expect(apply).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { name: 'retains the repair while its profile is selected', edit: 'none' },
+    { name: 'drops the repair when its profile is deselected', edit: 'profile' },
+    { name: 'keeps the repair on its original route when another destination joins', edit: 'addDestination' },
+    { name: 'drops the repair when its destination is deselected', edit: 'replaceDestination' },
+    { name: 'keeps a protected replacement on an unchanged single destination', edit: 'none', replace: true },
+    { name: 'drops a protected replacement when another destination joins', edit: 'addDestination', replace: true },
+    { name: 'drops a protected replacement when another file is deselected', edit: 'command', replace: true },
+    { name: 'drops a protected replacement when fresh inspection reports a changed sibling revision', edit: 'revision', replace: true },
+    { name: 'holds a protected replacement when fresh inspection fails', edit: 'offline', replace: true },
+    { name: 'holds a protected replacement when fresh inspection reports another account', edit: 'account', replace: true },
+    { name: 'holds a protected replacement when fresh inspection reports another recovery scope', edit: 'scope', replace: true },
+  ])('$name', async ({ edit, replace }) => {
+    fleet.profileModified = true
+    fleet.includeCommand = edit === 'command' || edit === 'revision'
+    preview.mockImplementation((id, { intent }) => ({
+      destinationId: id,
+      reviewDigest: 'signed',
+      notes: [],
+      changes: [
+        {
+          resourceId: `${id}-profile`,
+          actionable: intent.repairs.length > 0,
+          nextAction: intent.repairs.length
+            ? SetupRecovery.UNSPECIFIED
+            : SetupRecovery.REVIEW_EDIT,
+          summary: 'Profile update',
+          diff: '-custom startup',
+          backsUpOriginal: intent.repairs.some((item: { decision: SetupEditDecision }) => item.decision === SetupEditDecision.BACK_UP_AND_REPLACE),
+          paths: [],
+        },
+      ],
+    }))
+    const repair = {
+      resourceId: 'one-profile',
+      revision: 'profile-revision',
+      decision: replace ? SetupEditDecision.BACK_UP_AND_REPLACE : SetupEditDecision.KEEP,
+    }
+    render(() => <DeveloperToolsControl />)
+    const one = await screen.findByTestId('setup-destination-one')
+    await waitFor(() => expect(one).toBeEnabled())
+    fireEvent.click(one)
+    fireEvent.click(screen.getByRole('button', { name: 'Review setup' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+    const file = await screen.findByRole('button', { name: 'Review local file' })
+    await waitFor(() => expect(file).toBeEnabled())
+    file.focus()
+    fireEvent.click(file)
+    if (replace) {
+      const replaceButton = await screen.findByRole('button', { name: 'Back up and replace…' })
+      await waitFor(() => expect(replaceButton).toBeEnabled())
+      fireEvent.click(replaceButton)
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm backup and replacement' }))
+    }
+    else {
+      fireEvent.click(await screen.findByRole('button', { name: 'Keep my copy' }))
+    }
+    await waitFor(() => expect(preview).toHaveBeenCalledTimes(3))
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Review changes' })).toHaveFocus())
+    const decision = [
+      expect.objectContaining(repair),
+    ]
+    expect(preview.mock.lastCall![1].intent.repairs).toEqual(decision)
+    const back = screen.getByRole('button', { name: 'Edit selection' })
+    await waitFor(() => expect(back).toBeEnabled())
+    fireEvent.click(back)
+    const review = screen.getByRole('button', { name: 'Review changes' })
+    await waitFor(() => expect(review).toHaveFocus())
+    if (edit === 'profile') {
+      fireEvent.click(screen.getByRole('checkbox', { name: /^Update Nushell startup file/ }))
+    }
+    else if (edit === 'command') {
+      fireEvent.click(screen.getByRole('checkbox', { name: /^Command-line tools/ }))
+    }
+    else if (edit === 'revision') {
+      fleet.commandRevision = 'changed-command-revision'
+    }
+    else if (edit === 'addDestination' || edit === 'replaceDestination') {
+      fireEvent.click(screen.getByTestId('setup-destination-two'))
+      if (edit === 'replaceDestination')
+        fireEvent.click(screen.getByTestId('setup-destination-one'))
+    }
+    if (edit === 'offline') {
+      inspect.mockRejectedValueOnce(new Error('The destination stopped responding.'))
+    }
+    else if (edit === 'account') {
+      inspect.mockReturnValueOnce({
+        ...inventoryFor('one'),
+        account: 'another-account',
+      })
+    }
+    else if (edit === 'scope') {
+      inspect.mockReturnValueOnce({
+        ...inventoryFor('one'),
+        recoveryScopeId: 'another-scope',
+      })
+    }
+    fireEvent.click(review)
+    if (edit === 'offline' || edit === 'account' || edit === 'scope') {
+      const message = edit === 'offline'
+        ? 'The destination stopped responding.'
+        : 'The reviewed destination changed. Refresh its status before continuing.'
+      expect(await screen.findByText(message)).toBeVisible()
+      expect(inspect.mock.calls).toEqual([
+        ['one'],
+      ])
+      expect(preview).toHaveBeenCalledTimes(3)
+      expect(screen.getByRole('button', { name: 'Apply selected' })).toBeDisabled()
+      return
+    }
+    await waitFor(() => expect(preview).toHaveBeenCalledTimes(4 + Number(edit === 'addDestination')))
+    const requests = new Map(preview.mock.calls.slice(3).map(([route, request]) => [route, request.intent.repairs]))
+    const retainsDecision = edit === 'none' || (!replace && edit === 'addDestination')
+    if (edit === 'replaceDestination') {
+      expect(requests.has('one')).toBe(false)
+    }
+    else {
+      expect(requests.get('one')).toEqual(retainsDecision
+        ? decision
+        : [])
+    }
+    if (edit === 'addDestination' || edit === 'replaceDestination')
+      expect(requests.get('two')).toEqual([])
+    expect(inspect.mock.calls).toEqual(replace && (edit === 'none' || edit === 'revision')
+      ? [
+          ['one'],
+        ]
+      : [])
+    if (replace && !retainsDecision) {
+      await screen.findByRole('heading', { name: 'Review changes' })
+      expect(screen.queryByText('Apply will save a backup of the original file.')).toBeNull()
+    }
     expect(apply).not.toHaveBeenCalled()
   })
 

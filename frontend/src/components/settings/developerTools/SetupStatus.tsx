@@ -56,11 +56,11 @@ export function SetupStatus(props: {
   refresh: () => void
   history: () => void
   backToBatch?: (() => void) | undefined
-  edit: (tool?: SetupTool, mode?: SetupMode) => void
-  repair: (d: SetupDestination, r: SetupResource) => void
+  edit: (trigger: HTMLButtonElement, tool?: SetupTool, mode?: SetupMode) => void
+  repair: (d: SetupDestination, r: SetupResource, trigger: HTMLButtonElement) => void
   verify: (d: SetupDestination, r: SetupResource) => void
-  suggestions: (d: SetupDestination, value: SetupSuggestion) => void
-  startupUpdates: (d: SetupDestination, selected: boolean) => void
+  suggestions: (d: SetupDestination, value: SetupSuggestion, trigger: HTMLButtonElement) => void
+  startupUpdates: (d: SetupDestination, selected: boolean, trigger: HTMLButtonElement) => void
 }) {
   function summary(resources: SetupResource[]) {
     const counts = new Map<SetupState, number>()
@@ -90,7 +90,7 @@ export function SetupStatus(props: {
           </div>
         </Show>
         <Show when={r.reason}><p>{r.reason}</p></Show>
-        <Show when={props.selected.length === 1 && mayRepair(r)}><button type="button" class="outline" disabled={props.busy} data-setup-entry={`repair:${d.route}:${r.id}`} onClick={() => props.repair(d, r)}>Review local file</button></Show>
+        <Show when={props.selected.length === 1 && mayRepair(r)}><button type="button" class="outline" disabled={props.busy} data-setup-entry={`repair:${d.route}:${r.id}`} onClick={event => props.repair(d, r, event.currentTarget)}>Review local file</button></Show>
         <Show when={props.selected.length === 1 && d.inventory!.installedShells.some(shell => shell.profileId === r.id)}><button type="button" class="outline" disabled={props.busy} onClick={() => props.verify(d, r)}>Verify both commands</button></Show>
       </div>
     )
@@ -124,7 +124,7 @@ export function SetupStatus(props: {
                         </summary>
                         <Show when={props.selected.length === 1}>
                           <div class={styles.actions}>
-                            <button type="button" class="outline" data-setup-entry={`configure-${tool}`} disabled={props.busy} onClick={() => props.edit(tool)}>
+                            <button type="button" class="outline" data-setup-entry={`configure-${tool}`} disabled={props.busy} onClick={event => props.edit(event.currentTarget, tool)}>
                               {tool === SetupTool.SKILLS
                                 ? 'Install Agent Skills'
                                 : `Configure ${toolLabels[tool]}`}
@@ -135,7 +135,7 @@ export function SetupStatus(props: {
                                 class="outline"
                                 disabled={props.busy}
                                 data-setup-entry={`uninstall-${tool}`}
-                                onClick={() => props.edit(tool, tool === SetupTool.SKILLS
+                                onClick={event => props.edit(event.currentTarget, tool, tool === SetupTool.SKILLS
                                   ? SetupMode.UNINSTALL_SKILLS
                                   : SetupMode.UNINSTALL_COMPLETION)}
                               >
@@ -154,7 +154,7 @@ export function SetupStatus(props: {
                                     : 'Off'}`}
                                 </p>
                                 <Show when={props.selected.length === 1 && field.option.applicable}>
-                                  <button type="button" class="outline" data-setup-entry="startup-updates" disabled={props.busy} onClick={() => props.startupUpdates(d, !initialChoice(field.option))}>
+                                  <button type="button" class="outline" data-setup-entry="startup-updates" disabled={props.busy} onClick={event => props.startupUpdates(d, !initialChoice(field.option), event.currentTarget)}>
                                     {initialChoice(field.option)
                                       ? 'Review turning off startup updates'
                                       : 'Review enabling startup updates'}
@@ -206,9 +206,9 @@ export function SetupStatus(props: {
                       class="outline"
                       data-setup-entry="suggestions"
                       disabled={props.busy}
-                      onClick={() => props.suggestions(d, d.inventory!.suggestions === SetupSuggestion.AVAILABLE
+                      onClick={event => props.suggestions(d, d.inventory!.suggestions === SetupSuggestion.AVAILABLE
                         ? SetupSuggestion.MUTED
-                        : SetupSuggestion.AVAILABLE)}
+                        : SetupSuggestion.AVAILABLE, event.currentTarget)}
                     >
                       {d.inventory!.suggestions === SetupSuggestion.AVAILABLE
                         ? 'Mute workspace setup suggestions'
@@ -234,7 +234,7 @@ export function SetupStatus(props: {
         <button type="button" class="outline" disabled={props.busy} onClick={() => props.refresh()}>Refresh status</button>
         <button type="button" class="outline" disabled={props.busy} onClick={() => props.history()}>Earlier results</button>
         <Show when={props.selected.length}>
-          <button type="button" data-setup-entry="review" disabled={props.busy || !props.selected.some(d => d.inventory && !d.error)} onClick={() => props.edit()}>Review setup</button>
+          <button type="button" data-setup-entry="review" disabled={props.busy || !props.selected.some(d => d.inventory && !d.error)} onClick={event => props.edit(event.currentTarget)}>Review setup</button>
         </Show>
       </div>
     </>

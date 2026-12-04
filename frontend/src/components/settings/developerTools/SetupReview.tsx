@@ -1,6 +1,6 @@
 import type { SetupDestination } from '~/api/developerTools'
 import type { PreviewSetupResponse, SetupIntent, SetupResource } from '~/generated/proto/leapmux/v1/setup_pb'
-import { For, onMount, Show } from 'solid-js'
+import { createEffect, For, on, Show } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { SetupAction, SetupOutcome, SetupRecovery, SetupState } from '~/generated/proto/leapmux/v1/setup_pb'
 import * as styles from './DeveloperTools.css'
@@ -14,9 +14,9 @@ export interface ReviewedDestination {
 export function mayRepair(resource: SetupResource) {
   return resource.state === SetupState.MODIFIED || resource.state === SetupState.UNMANAGED
 }
-export function SetupReview(props: { rows: ReviewedDestination[], disabled: boolean, allowApply?: boolean, onHistory?: () => void, onEdit: () => void, onApply: () => void, onRepair: (host: SetupDestination, resource: SetupResource, intent?: SetupIntent) => void, onInspectProfile: (host: SetupDestination) => void }) {
+export function SetupReview(props: { rows: ReviewedDestination[], disabled: boolean, allowApply?: boolean, onHistory?: () => void, onEdit: () => void, onApply: () => void, onRepair?: ((host: SetupDestination, resource: SetupResource, intent: SetupIntent, trigger: HTMLButtonElement) => void) | undefined, onInspectProfile: (host: SetupDestination) => void }) {
   let heading!: HTMLHeadingElement
-  onMount(() => heading.focus())
+  createEffect(on(() => props.rows, () => heading.focus()))
   const actions = () => props.rows.flatMap(r => r.preview?.changes.filter(c => c.actionable) ?? [])
   return (
     <>
@@ -76,8 +76,8 @@ export function SetupReview(props: { rows: ReviewedDestination[], disabled: bool
                   <Show when={change.diff}><pre class={styles.pre}>{change.diff}</pre></Show>
                   <Show when={change.diffTruncated}><small>The destination truncated this comparison.</small></Show>
                   <Show when={change.manualCommand}><pre class={styles.pre}>{change.manualCommand}</pre></Show>
-                  <Show when={props.rows.length === 1 && change.nextAction === SetupRecovery.REVIEW_EDIT && r.destination.inventory?.resources.find(f => f.id === change.resourceId)}>
-                    {resource => <button type="button" class="outline" disabled={props.disabled} onClick={() => props.onRepair(r.destination, resource(), r.intent)}>Review local file</button>}
+                  <Show when={props.rows.length === 1 && props.onRepair && r.intent && change.nextAction === SetupRecovery.REVIEW_EDIT && r.destination.inventory?.resources.find(f => f.id === change.resourceId)}>
+                    {resource => <button type="button" class="outline" disabled={props.disabled} onClick={event => props.onRepair?.(r.destination, resource(), r.intent!, event.currentTarget)}>Review local file</button>}
                   </Show>
                   <Show when={change.nextAction === SetupRecovery.RESOLVE_PROFILE}>
                     <button type="button" class="outline" disabled={props.disabled} onClick={() => props.onInspectProfile(r.destination)}>Inspect profile</button>
