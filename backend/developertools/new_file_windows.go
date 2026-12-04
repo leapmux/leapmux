@@ -316,11 +316,15 @@ func readNewWindowsStageAccess(step *pb.SetupJournalStep, dst *reviewedDirectory
 	if err != nil || expected.Parent == "" || len(expected.File.Security) == 0 {
 		return expected, errors.Join(ErrReviewChanged, err)
 	}
+	return expected, checkNewWindowsParentAccess(dst, expected.Parent)
+}
+
+func checkNewWindowsParentAccess(dst *reviewedDirectory, expected string) error {
 	parent, err := storedFileAccess(dst.parent.dir)
-	if err != nil || parent != expected.Parent {
-		return expected, fmt.Errorf("the destination directory's access rules no longer match the review: %w", errors.Join(ErrReviewChanged, err))
+	if err != nil || parent != expected {
+		return fmt.Errorf("the destination directory's access rules no longer match the review: %w", errors.Join(ErrReviewChanged, err))
 	}
-	return expected, nil
+	return nil
 }
 
 // Keep the exact access comparison. Report the part that differed without
@@ -357,8 +361,11 @@ func windowsAccessField(expected, current backupMetadata) string {
 	}
 	beforeControl, _, beforeErr := before.Control()
 	afterControl, _, afterErr := after.Control()
-	if beforeErr != nil || afterErr != nil || beforeControl != afterControl {
+	if beforeErr != nil || afterErr != nil {
 		return "access-control state"
+	}
+	if beforeControl != afterControl {
+		return fmt.Sprintf("access-control state (reviewed %#x, observed %#x)", beforeControl, afterControl)
 	}
 	return "encoded access list"
 }
@@ -400,6 +407,9 @@ func (w fileWriter) finishNewWindowsFile(ctx context.Context, step *pb.SetupJour
 		}
 		if err := verifyNewWindowsFileStreams(file); err != nil {
 			return fmt.Errorf("verify the file streams before restoring access: %w", err)
+		}
+		if err := checkNewWindowsParentAccess(dst, expected.Parent); err != nil {
+			return err
 		}
 		// The same object already inherited its audit rules. Restore only
 		// the reviewed destination access after it reaches the final name.

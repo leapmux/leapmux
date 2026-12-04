@@ -37,6 +37,12 @@ func TestWindowsWriterKeepsTheReviewedFileObject(t *testing.T) {
 }
 
 func TestWindowsNewFileInheritsTheReviewedParentAccess(t *testing.T) {
+	t.Run("protected parent", func(t *testing.T) { checkWindowsNewFileInheritance(t, false) })
+	t.Run("auto-inheriting parent", func(t *testing.T) { checkWindowsNewFileInheritance(t, true) })
+}
+
+func checkWindowsNewFileInheritance(t *testing.T, autoInherit bool) {
+	t.Helper()
 	store, journal, step := newFileWriterFixture(t)
 	home, err := inspectParent(step.Path)
 	require.NoError(t, err)
@@ -48,6 +54,13 @@ func TestWindowsNewFileInheritsTheReviewedParentAccess(t *testing.T) {
 		synchronousEntry|windows.FILE_DIRECTORY_FILE, windows.FILE_CREATE, sd)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, parent.Close()) }()
+	if autoInherit {
+		acl, _, err := sd.DACL()
+		require.NoError(t, err)
+		require.NotNil(t, acl)
+		require.NoError(t, windows.SetSecurityInfo(windows.Handle(parent.Fd()), windows.SE_FILE_OBJECT,
+			windows.DACL_SECURITY_INFORMATION|windows.UNPROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil))
+	}
 	step.Path = filepath.Join(parent.Name(), "profile.ps1")
 	step.BeforeObjectId, step.BeforeDigest = "", ""
 	absent, err := observeRegular(t.Context(), step.Path, false)
@@ -59,6 +72,9 @@ func TestWindowsNewFileInheritsTheReviewedParentAccess(t *testing.T) {
 	control, inherited := windowsFixtureDACL(t, expected)
 	require.Zero(t, control&windows.SE_DACL_PROTECTED)
 	require.Positive(t, inherited)
+	if autoInherit {
+		require.NotZero(t, control&windows.SE_DACL_AUTO_INHERITED, "the reference file must exercise automatic inheritance")
+	}
 	unrecognized := filepath.Join(parent.Name(), ".leapmux-unrecognized.new")
 	require.NoError(t, os.WriteFile(unrecognized, []byte("unrecognized scratch file"), 0o600))
 	writer := fileWriter{store: store, journal: journal, persist: func() error { return store.save(journal, false) },
@@ -185,7 +201,13 @@ func TestWindowsAccessFieldIdentifiesTheDifference(t *testing.T) {
 	} {
 		t.Run(tc.field, func(t *testing.T) {
 			current := backupMetadata{Security: []byte(tc.security)}
-			assert.Equal(t, tc.field, windowsAccessField(expected, current))
+			field := windowsAccessField(expected, current)
+			if tc.field == "access-control state" {
+				assert.Contains(t, field, "access-control state (reviewed ")
+				assert.Contains(t, field, ", observed ")
+			} else {
+				assert.Equal(t, tc.field, field)
+			}
 		})
 	}
 }

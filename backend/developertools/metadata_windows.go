@@ -90,6 +90,21 @@ func setWindowsAccessMetadata(target *os.File, m backupMetadata, information win
 	}
 	handle := windows.Handle(target.Fd())
 	defer runtime.KeepAlive(target)
+	if information == windows.DACL_SECURITY_INFORMATION &&
+		control&(windows.SE_DACL_PROTECTED|windows.SE_DACL_AUTO_INHERITED) == windows.SE_DACL_AUTO_INHERITED {
+		// The stored auto-inherited flag describes the result. Ask Windows
+		// to restore that inheritance on this same file using the reviewed
+		// access list. The caller checks the complete descriptor afterward.
+		acl, _, err := sd.DACL()
+		if err != nil {
+			return err
+		}
+		if acl == nil {
+			return errors.New("the reviewed file has no inheritable access list")
+		}
+		return windows.SetSecurityInfo(handle, windows.SE_FILE_OBJECT,
+			information|windows.UNPROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
+	}
 	if control&windows.SE_DACL_PROTECTED == 0 {
 		if err := protectStagedDACL(handle); err != nil {
 			return err
