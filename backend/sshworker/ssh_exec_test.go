@@ -1,10 +1,12 @@
 package sshworker
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -478,99 +480,99 @@ func TestRunnerMidFlightContextTimeoutAndCancel(t *testing.T) {
 	})
 }
 
+const sshTestProcessRoleEnv = "LEAPMUX_TEST_GRANDCHILD_SSH_ROLE"
+const sshTestProcessAddressEnv = "LEAPMUX_TEST_GRANDCHILD_SSH_ADDRESS"
+
 func init() {
-	switch os.Getenv("LEAPMUX_TEST_GRANDCHILD_SSH_ROLE") {
-	case "parent":
+	role := os.Getenv(sshTestProcessRoleEnv)
+	switch role {
+	case "parent", "wait-stdin-detached-grandchild":
 		exe, err := os.Executable()
 		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
 		child := exec.Command(exe)
-		child.Env = append(os.Environ(), "LEAPMUX_TEST_GRANDCHILD_SSH_ROLE=grandchild")
-		child.Stderr = os.Stderr
+		child.Env = append(os.Environ(), sshTestProcessRoleEnv+"=grandchild")
+		// In the detached case, the grandchild must hold no bridge pipe open
+		// when its parent exits. Only the attached case inherits stderr.
+		if role == "parent" {
+			child.Stderr = os.Stderr
+		}
 		if err := child.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
 			os.Exit(3)
 		}
-		if pidFile := os.Getenv("LEAPMUX_TEST_GRANDCHILD_PID_FILE"); pidFile != "" {
-			tmp := pidFile + ".tmp"
-			if err := os.WriteFile(tmp, []byte(strconv.Itoa(child.Process.Pid)+"\n"), 0o600); err == nil {
-				_ = os.Rename(tmp, pidFile)
-			}
+		if role == "parent" {
+			_ = child.Wait()
+		} else {
+			_, _ = io.Copy(io.Discard, os.Stdin)
 		}
-		_ = child.Wait()
-		os.Exit(0)
-	case "wait-stdin-detached-grandchild":
-		exe, err := os.Executable()
-		if err != nil {
-			os.Exit(2)
-		}
-		child := exec.Command(exe)
-		child.Env = append(os.Environ(), "LEAPMUX_TEST_GRANDCHILD_SSH_ROLE=grandchild")
-		// Leave child stdio detached from the bridge pipes so parent exit lets
-		// Wait() return immediately while the detached grandchild still runs.
-		if err := child.Start(); err != nil {
-			os.Exit(3)
-		}
-		if pidFile := os.Getenv("LEAPMUX_TEST_GRANDCHILD_PID_FILE"); pidFile != "" {
-			tmp := pidFile + ".tmp"
-			if err := os.WriteFile(tmp, []byte(strconv.Itoa(child.Process.Pid)+"\n"), 0o600); err == nil {
-				_ = os.Rename(tmp, pidFile)
-			}
-		}
-		_, _ = io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
 	case "grandchild":
-		select {}
+		connection, err := net.DialTimeout("tcp4", os.Getenv(sshTestProcessAddressEnv), 30*time.Second)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		if _, err := fmt.Fprintln(connection, os.Getpid()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(3)
+		}
+		// The test keeps this connection open until teardown. Waiting on
+		// network input keeps the process alive even with detached stdio.
+		_, _ = io.Copy(io.Discard, connection)
+		_ = connection.Close()
+		os.Exit(0)
 	}
 }
 
-func waitTestGrandchild(t *testing.T, pidFile string) procutil.ProcessIdentity {
+func listenForSSHTestProcess(t *testing.T) *net.TCPListener {
 	t.Helper()
-	var pid int
-	require.Eventually(t, func() bool {
-		raw, readErr := os.ReadFile(pidFile)
-		if readErr != nil {
-			return false
-		}
-		parsed, convErr := strconv.Atoi(strings.TrimSpace(string(raw)))
-		if convErr != nil || parsed <= 0 {
-			return false
-		}
-		pid = parsed
-		return true
-	}, 10*time.Second, 5*time.Millisecond)
-	grandchild, ok := procutil.IdentifyProcess(pid)
-	require.True(t, ok, "grandchild PID %d must be identifiable before teardown", pid)
-	t.Cleanup(func() {
-		_, _ = grandchild.Kill()
-	})
-	return grandchild
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	return listener
+}
+
+func waitForSSHTestProcess(t *testing.T, listener *net.TCPListener) procutil.ProcessIdentity {
+	t.Helper()
+	require.NoError(t, listener.SetDeadline(time.Now().Add(30*time.Second)))
+	connection, err := listener.AcceptTCP()
+	require.NoError(t, err, "the SSH test process must announce its own PID")
+	t.Cleanup(func() { _ = connection.Close() })
+	require.NoError(t, connection.SetReadDeadline(time.Now().Add(30*time.Second)))
+	line, err := bufio.NewReader(connection).ReadString('\n')
+	require.NoError(t, err)
+	pid, err := strconv.Atoi(strings.TrimSpace(line))
+	require.NoError(t, err)
+	identity, found := procutil.IdentifyProcess(pid)
+	require.True(t, found, "SSH test process PID %d must be identifiable while its connection is open", pid)
+	return identity
 }
 
 func TestRunnerAndBridgeProcessKillGrandchildrenOnCancelAndClose(t *testing.T) {
 	testExe, err := os.Executable()
 	require.NoError(t, err)
 
-	makeGrandchildRunner := func(t *testing.T) (*Runner, string) {
+	makeGrandchildRunner := func(t *testing.T) (*Runner, *net.TCPListener) {
 		t.Helper()
-		dir := t.TempDir()
-		pidFile := filepath.Join(dir, "grandchild.pid")
+		listener := listenForSSHTestProcess(t)
 		r := &Runner{
 			SSHBinary: testExe,
 			Env: append(os.Environ(),
-				"LEAPMUX_TEST_GRANDCHILD_SSH_ROLE=parent",
-				"LEAPMUX_TEST_GRANDCHILD_PID_FILE="+pidFile,
+				sshTestProcessRoleEnv+"=parent",
+				sshTestProcessAddressEnv+"="+listener.Addr().String(),
 			),
 		}
-		return r, pidFile
+		return r, listener
 	}
 
 	cfg := &leapmuxv1.SshHostConfig{Target: "devbox"}
 
 	t.Run("Runner.Exec terminates grandchild holding stderr on ctx cancel", func(t *testing.T) {
-		r, pidFile := makeGrandchildRunner(t)
+		r, listener := makeGrandchildRunner(t)
 
-		testCtx := testutil.DeadlineContext(t)
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		done := make(chan error, 1)
@@ -578,14 +580,14 @@ func TestRunnerAndBridgeProcessKillGrandchildrenOnCancelAndClose(t *testing.T) {
 			_, _, execErr := r.Exec(ctx, cfg, "noop", nil)
 			done <- execErr
 		}()
-		grandchild := waitTestGrandchild(t, pidFile)
+		grandchild := waitForSSHTestProcess(t, listener)
 		cancel()
 
 		select {
 		case execErr := <-done:
 			require.Error(t, execErr)
 			assert.NotErrorIs(t, execErr, exec.ErrWaitDelay)
-		case <-testCtx.Done():
+		case <-testutil.DeadlineContext(t).Done():
 			t.Fatal("Runner.Exec hung waiting on grandchild holding stderr pipe open")
 		}
 		assert.Eventually(t, func() bool { return !grandchild.Runs() }, 10*time.Second, 10*time.Millisecond,
@@ -593,16 +595,15 @@ func TestRunnerAndBridgeProcessKillGrandchildrenOnCancelAndClose(t *testing.T) {
 	})
 
 	t.Run("BridgeProcess.Close terminates grandchild holding stderr so Wait returns promptly", func(t *testing.T) {
-		r, pidFile := makeGrandchildRunner(t)
+		r, listener := makeGrandchildRunner(t)
 
-		testCtx := testutil.DeadlineContext(t)
 		bp, startErr := r.StartBridge(context.Background(), cfg, "noop")
 		require.NoError(t, startErr)
 		t.Cleanup(func() {
 			_ = bp.Close()
 			_ = bp.Wait()
 		})
-		grandchild := waitTestGrandchild(t, pidFile)
+		grandchild := waitForSSHTestProcess(t, listener)
 
 		waitDone := make(chan error, 1)
 		go func() {
@@ -614,7 +615,7 @@ func TestRunnerAndBridgeProcessKillGrandchildrenOnCancelAndClose(t *testing.T) {
 		case waitErr := <-waitDone:
 			require.Error(t, waitErr)
 			assert.NotErrorIs(t, waitErr, exec.ErrWaitDelay)
-		case <-testCtx.Done():
+		case <-testutil.DeadlineContext(t).Done():
 			t.Fatal("BridgeProcess.Wait hung waiting on grandchild holding stderr pipe open")
 		}
 		assert.Eventually(t, func() bool { return !grandchild.Runs() }, 10*time.Second, 10*time.Millisecond,
@@ -690,13 +691,13 @@ func TestBridgeProcessCloseAfterWaitNoSignal(t *testing.T) {
 
 		testExe, err := os.Executable()
 		require.NoError(t, err)
-		pidFile := filepath.Join(t.TempDir(), "grandchild.pid")
+		listener := listenForSSHTestProcess(t)
 
 		r := &Runner{
 			SSHBinary: testExe,
 			Env: append(os.Environ(),
-				"LEAPMUX_TEST_GRANDCHILD_SSH_ROLE=wait-stdin-detached-grandchild",
-				"LEAPMUX_TEST_GRANDCHILD_PID_FILE="+pidFile,
+				sshTestProcessRoleEnv+"=wait-stdin-detached-grandchild",
+				sshTestProcessAddressEnv+"="+listener.Addr().String(),
 			),
 		}
 		bp, err := r.StartBridge(context.Background(), &leapmuxv1.SshHostConfig{Target: "devbox"}, "noop")
@@ -712,7 +713,7 @@ func TestBridgeProcessCloseAfterWaitNoSignal(t *testing.T) {
 			ownerCloses.Add(1)
 		}
 
-		grandchild := waitTestGrandchild(t, pidFile)
+		grandchild := waitForSSHTestProcess(t, listener)
 		assert.Equal(t, int32(0), ownerCloses.Load())
 		require.Eventually(t, func() bool {
 			ids, obsErr := bp.owner.ObserveTree(t.Context())
@@ -733,7 +734,7 @@ func TestBridgeProcessCloseAfterWaitNoSignal(t *testing.T) {
 		// Start an unrelated live process and verify Close() after Wait()
 		// returns nil without signaling it or closing ProcessOwner again.
 		decoy := exec.CommandContext(t.Context(), testExe)
-		decoy.Env = append(os.Environ(), "LEAPMUX_TEST_GRANDCHILD_SSH_ROLE=grandchild")
+		decoy.Env = append(os.Environ(), sshTestProcessRoleEnv+"=grandchild", sshTestProcessAddressEnv+"="+listener.Addr().String())
 		require.NoError(t, decoy.Start())
 		decoyExited := make(chan struct{})
 		var decoyWaitErr error
@@ -741,18 +742,12 @@ func TestBridgeProcessCloseAfterWaitNoSignal(t *testing.T) {
 			decoyWaitErr = decoy.Wait()
 			close(decoyExited)
 		}()
-		var decoyID procutil.ProcessIdentity
 		t.Cleanup(func() {
-			if !decoyID.IsZero() {
-				_, _ = decoyID.Kill()
-			} else if decoy.Process != nil {
-				_ = decoy.Process.Kill()
-			}
+			_ = decoy.Process.Kill()
 			<-decoyExited
 		})
-		var identified bool
-		decoyID, identified = procutil.IdentifyProcess(decoy.Process.Pid)
-		require.True(t, identified)
+		decoyID := waitForSSHTestProcess(t, listener)
+		require.Equal(t, decoy.Process.Pid, decoyID.PID)
 
 		bp.Cmd.Process = decoy.Process
 		require.NoError(t, bp.Close())

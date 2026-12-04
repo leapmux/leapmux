@@ -28,7 +28,6 @@ import (
 
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/util/filelock"
-	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
 	"github.com/leapmux/leapmux/util/atomicfile"
@@ -82,7 +81,6 @@ func TestApplicationOwnershipConflictPreservesStoredDataInBothOrders(t *testing.
 			for _, combinedFirst := range []bool{false, true} {
 				for _, running := range []bool{false, true} {
 					t.Run(fmt.Sprintf("%s/%s/combined-first=%t/running=%t", combined, component, combinedFirst, running), func(t *testing.T) {
-						ctx := testutil.DeadlineContext(t)
 						root := mustCanonicalDir(t, t.TempDir())
 						componentRoot := filepath.Join(root, component)
 						firstMode, firstRoot, secondMode, secondRoot := component, componentRoot, combined, root
@@ -100,7 +98,7 @@ func TestApplicationOwnershipConflictPreservesStoredDataInBothOrders(t *testing.
 						if firstMode != "worker" {
 							arguments = append(arguments, "--listen", locallistentest.UniqueListenURL(t, "lmx-conflict"))
 						}
-						command := exec.CommandContext(ctx, os.Args[0], append([]string{"-test.run=^TestHelperProcessLifecycleCLI$", "--"}, arguments...)...)
+						command := exec.CommandContext(t.Context(), os.Args[0], append([]string{"-test.run=^TestHelperProcessLifecycleCLI$", "--"}, arguments...)...)
 						command.Env = lifecycleCLIEnvironment(t.TempDir())
 						var output bytes.Buffer
 						command.Stdout, command.Stderr = &output, &output
@@ -115,19 +113,15 @@ func TestApplicationOwnershipConflictPreservesStoredDataInBothOrders(t *testing.
 								t.Log(output.String())
 							}
 						})
-						require.Eventually(t, func() bool {
-							status, err := lifecycle.Observe(ctx, firstRoot)
-							return err == nil && status.Readiness != nil && (*status.Readiness == lifecycle.ReadinessReady || *status.Readiness == lifecycle.ReadinessReadyForSetup)
-						}, 30*time.Second, 20*time.Millisecond)
+						requireLifecycleTestStatus(t, firstRoot, done, "the first runtime to become ready", func(status lifecycle.Status) bool {
+							return status.Process.PID != nil && *status.Process.PID == command.Process.Pid && status.Readiness != nil &&
+								(*status.Readiness == lifecycle.ReadinessReady || *status.Readiness == lifecycle.ReadinessReadyForSetup)
+						})
 						stop := func() {
 							result := invokeLifecycleCLI(t, t.TempDir(), firstMode, "stop", "--data-dir", firstRoot)
 							require.Zero(t, result.exitCode, result.stdout+result.stderr)
-							select {
-							case <-done:
-								require.NoError(t, outcome, output.String())
-							case <-ctx.Done():
-								t.Fatal("original process did not stop")
-							}
+							waitForLifecycleTestExit(t, done)
+							require.NoError(t, outcome, output.String())
 						}
 						if !running {
 							stop()
@@ -167,6 +161,40 @@ func TestApplicationOwnershipConflictPreservesStoredDataInBothOrders(t *testing.
 				}
 			}
 		}
+	}
+}
+
+// Each observation has its own deadline. The process uses the test context
+// so it can serve the next operation after this wait completes.
+func requireLifecycleTestStatus(t *testing.T, dataDir string, done <-chan struct{}, expected string, matches func(lifecycle.Status) bool) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	poll := time.NewTicker(20 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		status, err := lifecycle.Observe(ctx, dataDir)
+		if err == nil && matches(status) {
+			return
+		}
+		select {
+		case <-done:
+			t.Fatalf("the process exited while waiting for %s", expected)
+		case <-ctx.Done():
+			t.Fatalf("waiting for %s: %v (last observation error: %v)", expected, ctx.Err(), err)
+		case <-poll.C:
+		}
+	}
+}
+
+func waitForLifecycleTestExit(t *testing.T, done <-chan struct{}) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatalf("waiting for the process to exit after stop: %v", ctx.Err())
 	}
 }
 
@@ -243,11 +271,12 @@ func lifecycleCLIEnvironment(home string) []string {
 }
 
 func TestConcurrentForegroundProcessesHaveOneOwner(t *testing.T) {
-	ctx := testutil.DeadlineContext(t)
+	startupCtx, cancelStartup := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancelStartup()
 	gate, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = gate.Close() })
-	deadline, ok := ctx.Deadline()
+	deadline, ok := startupCtx.Deadline()
 	require.True(t, ok)
 	require.NoError(t, gate.SetDeadline(deadline))
 	root := t.TempDir()
@@ -262,7 +291,7 @@ func TestConcurrentForegroundProcessesHaveOneOwner(t *testing.T) {
 	exits := make(chan *contender, 2)
 	for range 2 {
 		child := &contender{done: make(chan struct{})}
-		child.command = exec.CommandContext(ctx, os.Args[0],
+		child.command = exec.CommandContext(t.Context(), os.Args[0],
 			"-test.run=^TestHelperProcessLifecycleCLI$", "--", "daemon", "hub", "run", "--data-dir", root, "--listen", listen)
 		child.command.Env = append(lifecycleCLIEnvironment(t.TempDir()), lifecycleStartGateEnv+"="+gate.Addr().String())
 		child.command.Stdout, child.command.Stderr = &child.output, &child.output
@@ -301,9 +330,10 @@ func TestConcurrentForegroundProcessesHaveOneOwner(t *testing.T) {
 	var loser *contender
 	select {
 	case loser = <-exits:
-	case <-ctx.Done():
+	case <-startupCtx.Done():
 		t.Fatal("neither contender reported a result")
 	}
+	cancelStartup()
 	var exit *exec.ExitError
 	require.ErrorAs(t, loser.err, &exit, loser.output.String())
 	assert.Equal(t, 1, exit.ExitCode())
@@ -313,11 +343,10 @@ func TestConcurrentForegroundProcessesHaveOneOwner(t *testing.T) {
 		winner = contenders[1]
 	}
 	canonical := mustCanonicalDir(t, root)
-	require.Eventually(t, func() bool {
-		status, err := lifecycle.Observe(ctx, canonical)
-		return err == nil && status.Process.PID != nil && *status.Process.PID == winner.command.Process.Pid &&
+	requireLifecycleTestStatus(t, canonical, winner.done, "the winning runtime to become ready", func(status lifecycle.Status) bool {
+		return status.Process.PID != nil && *status.Process.PID == winner.command.Process.Pid &&
 			status.Readiness != nil && *status.Readiness == lifecycle.ReadinessReady
-	}, 30*time.Second, 50*time.Millisecond, "exactly one contender must become ready")
+	})
 	select {
 	case <-winner.done:
 		t.Fatalf("the winning runtime ended before stop: %v\n%s", winner.err, winner.output.String())
@@ -325,19 +354,14 @@ func TestConcurrentForegroundProcessesHaveOneOwner(t *testing.T) {
 	}
 	result := invokeLifecycleCLI(t, t.TempDir(), "hub", "stop", "--data-dir", root)
 	require.Equal(t, 0, result.exitCode, result.stdout+result.stderr)
-	select {
-	case <-winner.done:
-		require.NoError(t, winner.err, winner.output.String())
-	case <-ctx.Done():
-		t.Fatal("the winning runtime did not finish after stop")
-	}
+	waitForLifecycleTestExit(t, winner.done)
+	require.NoError(t, winner.err, winner.output.String())
 }
 
 func TestDevForegroundStatusAdvancesAfterAdministratorSetup(t *testing.T) {
-	ctx := testutil.DeadlineContext(t)
 	dataDir := t.TempDir()
 	listen := locallistentest.UniqueListenURL(t, "lmx-dev-setup")
-	command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperProcessLifecycleCLI$", "--",
+	command := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestHelperProcessLifecycleCLI$", "--",
 		"daemon", "dev", "run", "--data-dir", dataDir, "--listen", listen)
 	command.Env = lifecycleCLIEnvironment(t.TempDir())
 	var output bytes.Buffer
@@ -354,33 +378,27 @@ func TestDevForegroundStatusAdvancesAfterAdministratorSetup(t *testing.T) {
 		}
 	})
 	canonical := mustCanonicalDir(t, dataDir)
-	require.Eventually(t, func() bool {
-		status, err := lifecycle.Observe(ctx, canonical)
-		return err == nil && status.Readiness != nil && *status.Readiness == lifecycle.ReadinessReadyForSetup &&
+	requireLifecycleTestStatus(t, canonical, done, "dev to become ready for setup", func(status lifecycle.Status) bool {
+		return status.Readiness != nil && *status.Readiness == lifecycle.ReadinessReadyForSetup &&
 			status.Connection.State == lifecycle.ConnectionPendingSetup && status.Registration.State == lifecycle.RegistrationPending
-	}, 30*time.Second, 50*time.Millisecond)
+	})
 	endpoint, err := hubtransport.New(listen)
 	require.NoError(t, err)
 	t.Cleanup(endpoint.CloseIdleConnections)
 	client := leapmuxv1connect.NewAuthServiceClient(connect.NewClient(connecthttp.NewTransport(
 		endpoint.UnaryClient(hubtransport.DefaultUnaryTimeout), endpoint.BaseURL(), connecthttp.WithReadMaxBytes(0))))
-	_, err = client.SignUp(ctx, &leapmuxv1.SignUpRequest{Username: "lifecycle-owner", Password: "test-password-123", DisplayName: "Lifecycle Owner"})
+	_, err = client.SignUp(t.Context(), &leapmuxv1.SignUpRequest{Username: "lifecycle-owner", Password: "test-password-123", DisplayName: "Lifecycle Owner"})
 	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		status, err := lifecycle.Observe(ctx, canonical)
-		return err == nil && status.Readiness != nil && *status.Readiness == lifecycle.ReadinessReady &&
+	requireLifecycleTestStatus(t, canonical, done, "dev to register and connect the Worker after setup", func(status lifecycle.Status) bool {
+		return status.Readiness != nil && *status.Readiness == lifecycle.ReadinessReady &&
 			status.Registration.State == lifecycle.RegistrationRegistered && status.Registration.WorkerID != nil &&
 			status.Connection.State == lifecycle.ConnectionConnected
-	}, 30*time.Second, 50*time.Millisecond, "dev must publish automatic registration and worker readiness after setup")
+	})
 	result := invokeLifecycleCLI(t, t.TempDir(), "dev", "stop", "--data-dir", dataDir)
 	require.Equal(t, 0, result.exitCode, result.stdout+result.stderr)
-	select {
-	case <-done:
-		require.NoError(t, commandErr, output.String())
-	case <-ctx.Done():
-		t.Fatal("the dev process did not join after stop")
-	}
-	status, err := lifecycle.Observe(ctx, canonical)
+	waitForLifecycleTestExit(t, done)
+	require.NoError(t, commandErr, output.String())
+	status, err := lifecycle.Observe(t.Context(), canonical)
 	require.NoError(t, err)
 	assert.Equal(t, lifecycle.ProcessStopped, status.Process.State)
 	assert.Equal(t, lifecycle.ConnectionDisconnected, status.Connection.State)
