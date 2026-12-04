@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
 type OutgoingDestination struct {
@@ -80,7 +82,11 @@ func (h *Host) outgoingAccount(ctx context.Context, authority string) (Account, 
 	return a, nil
 }
 func outgoingPath(a Account, id string) string {
-	return filepath.Join(a.stateRoot(), "outgoing", id+".json")
+	return filepath.Join(outgoingDirectory(a), id+".json")
+}
+
+func outgoingDirectory(a Account) string {
+	return filepath.Join(a.stateRoot(), "outgoing")
 }
 
 func outgoingBatches(ctx context.Context, a Account, authority string) ([]OutgoingBatch, error) {
@@ -180,6 +186,56 @@ func uncertainOutgoing(batches []OutgoingBatch, authorityID string) []OutgoingDe
 }
 
 func (h *Host) SaveOutgoing(ctx context.Context, batch OutgoingBatch) error {
+	if err := validateNewOutgoing(batch); err != nil {
+		return err
+	}
+	a, err := h.outgoingAccount(ctx, batch.AuthorityID)
+	if err != nil {
+		return err
+	}
+	return saveOutgoing(ctx, a, batch, nil)
+}
+
+// SaveOutgoingForLocalApply saves the batch before any dispatch. Its returned
+// function applies the exact local review and carries proof of which missing
+// parents the outgoing save created.
+func (h *Host) SaveOutgoingForLocalApply(ctx context.Context, batch OutgoingBatch, raw *pb.ApplySetupRequest) (func(context.Context) (*pb.ApplySetupResponse, error), error) {
+	if err := validateNewOutgoing(batch); err != nil {
+		return nil, err
+	}
+	s, req, err := h.prepareApplyRequest(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	if s.principal.Kind != "local" {
+		return nil, errors.New("outgoing setup history requires a local CLI authority")
+	}
+	if !slices.ContainsFunc(batch.Destinations, func(d OutgoingDestination) bool {
+		return localOutgoingMember(s.account, d) && d.OperationID == req.OperationId && d.RecoveryScopeID == req.RecoveryScopeId
+	}) {
+		return nil, errors.New("the outgoing batch does not contain the reviewed local operation")
+	}
+	var directories applyDirectoryEvidence
+	directories.prior, err = h.planBeforeCreatingSetupDirectory(ctx, s, req.Intent, outgoingDirectory(s.account))
+	if err != nil {
+		return nil, err
+	}
+	if err := saveOutgoing(ctx, s.account, batch, directories.recordCreatedDirectory); err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context) (*pb.ApplySetupResponse, error) {
+		current, err := h.journalStore(ctx, req.Intent.DestinationId)
+		if err != nil {
+			return nil, err
+		}
+		if current != s {
+			return nil, ErrReviewChanged
+		}
+		return h.applyPrepared(ctx, current, req, directories)
+	}, nil
+}
+
+func validateNewOutgoing(batch OutgoingBatch) error {
 	if err := validateOutgoing(batch); err != nil {
 		return err
 	}
@@ -188,11 +244,11 @@ func (h *Host) SaveOutgoing(ctx context.Context, batch OutgoingBatch) error {
 			return errors.New("a new setup batch requires unconfirmed admissions")
 		}
 	}
-	a, err := h.outgoingAccount(ctx, batch.AuthorityID)
-	if err != nil {
-		return err
-	}
-	return withAccountLock(ctx, a, func() error {
+	return nil
+}
+
+func saveOutgoing(ctx context.Context, a Account, batch OutgoingBatch, record func(*pb.SetupCreatedDirectory)) error {
+	return withTrackedAccountLock(ctx, a, record, func() error {
 		current, e := outgoingBatches(ctx, a, "")
 		if e != nil {
 			return e
@@ -222,7 +278,7 @@ func (h *Host) SaveOutgoing(ctx context.Context, batch OutgoingBatch) error {
 		if e != nil {
 			return e
 		}
-		return savePrivateBytes(outgoingPath(a, batch.BatchID), data, true)
+		return savePrivateBytesTrackingParents(outgoingPath(a, batch.BatchID), data, true, record)
 	})
 }
 func (h *Host) ConfirmOutgoing(ctx context.Context, authorityID, batchID, operationID, admission string) error {

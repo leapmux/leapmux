@@ -305,14 +305,16 @@ func runReviewedSetup(inv *cli.Invocation, sel setupSelection, choose bool) (any
 		return finishSetup(inv, report)
 	}
 	batch := developertools.OutgoingBatch{BatchID: uuid.NewString(), AuthorityID: r.authority}
+	var localRequest *pb.ApplySetupRequest
 	for i, row := range report.Destinations {
 		if len(row.approved) == 0 {
 			continue
 		}
 		row.OperationID, row.outgoingBatchID = uuid.NewString(), batch.BatchID
 		route := r.origin
-		if r.destinations[i].worker == "" {
+		if r.destinations[i].host != nil {
 			route = "local"
+			localRequest = row.applyRequest()
 		}
 		batch.Destinations = append(batch.Destinations, developertools.OutgoingDestination{OperationID: row.OperationID, DestinationID: row.DestinationID, WorkerID: row.WorkerID, Route: route, Admission: "unknown",
 			RecoveryScopeID: row.recoveryScopeID})
@@ -341,7 +343,13 @@ func runReviewedSetup(inv *cli.Invocation, sel setupSelection, choose bool) (any
 			return nil, nil
 		}
 	}
-	if err = r.host.SaveOutgoing(inv.Context, batch); err != nil {
+	var applyLocal func(context.Context) (*pb.ApplySetupResponse, error)
+	if localRequest == nil {
+		err = r.host.SaveOutgoing(inv.Context, batch)
+	} else {
+		applyLocal, err = r.host.SaveOutgoingForLocalApply(inv.Context, batch, localRequest)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("save outgoing setup batch: %w", err)
 	}
 	report.BatchID = batch.BatchID
@@ -350,7 +358,13 @@ func runReviewedSetup(inv *cli.Invocation, sel setupSelection, choose bool) (any
 		if row.OperationID == "" {
 			return
 		}
-		res, e := d.apply(inv.Context, &pb.ApplySetupRequest{Intent: row.intent, OperationId: row.OperationID, ReviewDigest: row.Review.ReviewDigest, Approved: row.approved, RecoveryScopeId: row.recoveryScopeID})
+		var res *pb.ApplySetupResponse
+		var e error
+		if d.host != nil {
+			res, e = applyLocal(inv.Context)
+		} else {
+			res, e = d.apply(inv.Context, row.applyRequest())
+		}
 		if e != nil {
 			row.Error = e.Error()
 			return
@@ -361,6 +375,14 @@ func runReviewedSetup(inv *cli.Invocation, sel setupSelection, choose bool) (any
 	})
 	return finishSetup(inv, report)
 }
+
+func (row *setupDestinationResult) applyRequest() *pb.ApplySetupRequest {
+	return &pb.ApplySetupRequest{
+		Intent: row.intent, OperationId: row.OperationID, ReviewDigest: row.Review.ReviewDigest,
+		Approved: row.approved, RecoveryScopeId: row.recoveryScopeID,
+	}
+}
+
 func recordSetupReceipt(ctx context.Context, r *setupRoutes, row *setupDestinationResult, receipt *pb.SetupReceipt) error {
 	if !setupReceiptMatches(row.OperationID, row.DestinationID, row.recoveryScopeID, receipt) {
 		return fmt.Errorf("the receipt does not identify the reviewed operation")

@@ -31,9 +31,9 @@ func matchAdmitted(ctx context.Context, s journalStore, j *pb.SetupJournal, req 
 	return &pb.ApplySetupResponse{Receipt: r}, nil
 }
 
-// When admission itself creates ~/.local, the caller's reviewed ~/.local/bin
-// still refers to the same approved ancestor. Only directories this call just
-// created may account for that difference.
+// Private setup state can share an ancestor with a reviewed target. An
+// approved missing parent matches only if setup created that exact directory
+// for this operation.
 func matchesCreatedParents(before, now *pb.SetupJournalStep, created []*pb.SetupCreatedDirectory) bool {
 	if before == nil || now == nil || before.BeforeObjectId != "" || now.BeforeObjectId != "" || len(now.MissingParentComponents) >= len(before.MissingParentComponents) {
 		return false
@@ -71,26 +71,54 @@ func matchesCreatedParents(before, now *pb.SetupJournalStep, created []*pb.Setup
 }
 
 func (h *Host) Apply(ctx context.Context, raw *pb.ApplySetupRequest) (*pb.ApplySetupResponse, error) {
+	s, req, err := h.prepareApplyRequest(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	return h.applyPrepared(ctx, s, req, applyDirectoryEvidence{})
+}
+
+func (h *Host) prepareApplyRequest(ctx context.Context, raw *pb.ApplySetupRequest) (journalStore, *pb.ApplySetupRequest, error) {
 	intent := raw.GetIntent()
 	s, err := h.journalStore(ctx, intent.GetDestinationId())
 	if err != nil {
-		return nil, err
+		return s, nil, err
 	}
 	if err := s.requireRecoveryScope(raw.GetRecoveryScopeId()); err != nil {
-		return nil, err
+		return s, nil, err
 	}
 	if !canonicalUUID(raw.GetOperationId()) {
-		return nil, errors.New("setup requires a canonical operation UUID")
+		return s, nil, errors.New("setup requires a canonical operation UUID")
 	}
 	canonical, err := canonicalIntent(intent, s.account.destinationID())
 	if err != nil {
-		return nil, err
+		return s, nil, err
+	}
+	if len(canonical.CompareResourceIds) > 0 {
+		return s, nil, errors.New("comparisons are preview-only")
 	}
 	req := proto.CloneOf(raw)
 	req.Intent = canonical
-	if len(canonical.CompareResourceIds) > 0 {
-		return nil, errors.New("comparisons are preview-only")
+	return s, req, nil
+}
+
+type applyDirectoryEvidence struct {
+	prior   *destinationPlan
+	created []*pb.SetupCreatedDirectory
+}
+
+func (e *applyDirectoryEvidence) recordCreatedDirectory(directory *pb.SetupCreatedDirectory) {
+	e.created = append(e.created, directory)
+}
+
+func (h *Host) planBeforeCreatingSetupDirectory(ctx context.Context, s journalStore, intent *pb.SetupIntent, directory string) (*destinationPlan, error) {
+	if _, err := os.Lstat(directory); errors.Is(err, os.ErrNotExist) {
+		return h.planDestination(ctx, s, intent, planOptions{rebuildingReview: true})
 	}
+	return nil, nil
+}
+
+func (h *Host) applyPrepared(ctx context.Context, s journalStore, req *pb.ApplySetupRequest, directories applyDirectoryEvidence) (*pb.ApplySetupResponse, error) {
 	if j, e := s.load(req.OperationId); e == nil {
 		return matchAdmitted(ctx, s, j, req)
 	} else if !errors.Is(e, ErrResultUnavailable) {
@@ -99,28 +127,27 @@ func (h *Host) Apply(ctx context.Context, raw *pb.ApplySetupRequest) (*pb.ApplyS
 	if len(req.Approved) == 0 {
 		return nil, errors.New("there are no reviewed changes to apply")
 	}
-	sig, err := reviewSignature(h.signingKey[:], s.principal.namespace(s.account), s.principal.DesktopSession, bundleIdentity(), canonical, req.Approved)
+	sig, err := reviewSignature(h.signingKey[:], s.principal.namespace(s.account), s.principal.DesktopSession, bundleIdentity(), req.Intent, req.Approved)
 	if err != nil {
 		return nil, err
 	}
 	if !reviewMatches(sig, req.ReviewDigest) {
 		return nil, ErrReviewChanged
 	}
-	var before *destinationPlan
 	// Creating the private account store can also create an ancestor of an
 	// approved user tool directory. Collect the original observations first.
-	if _, e := os.Lstat(s.account.stateRoot()); errors.Is(e, os.ErrNotExist) {
-		before, err = h.planDestination(ctx, s, canonical, planOptions{rebuildingReview: true})
+	if directories.prior == nil {
+		directories.prior, err = h.planBeforeCreatingSetupDirectory(ctx, s, req.Intent, s.account.stateRoot())
 		if err != nil {
 			return nil, err
 		}
 	}
-	var created []*pb.SetupCreatedDirectory
+	directories.created = slices.Clone(directories.created)
 	var j *pb.SetupJournal
 	var opLock *os.File
 	defer func() { releaseOperation(opLock) }()
 	err = h.withAdmission(ctx, s.principal, func() error {
-		return withTrackedAccountLock(ctx, s.account, func(d *pb.SetupCreatedDirectory) { created = append(created, d) }, func() error {
+		return withTrackedAccountLock(ctx, s.account, directories.recordCreatedDirectory, func() error {
 			var e error
 			j, e = s.load(req.OperationId)
 			if e == nil {
@@ -132,7 +159,7 @@ func (h *Host) Apply(ctx context.Context, raw *pb.ApplySetupRequest) (*pb.ApplyS
 			if !errors.Is(e, ErrResultUnavailable) {
 				return e
 			}
-			plan, e := h.planDestination(ctx, s, canonical, planOptions{rebuildingReview: true})
+			plan, e := h.planDestination(ctx, s, req.Intent, planOptions{rebuildingReview: true})
 			if e != nil {
 				return e
 			}
@@ -140,8 +167,8 @@ func (h *Host) Apply(ctx context.Context, raw *pb.ApplySetupRequest) (*pb.ApplyS
 			j.Input = &pb.SetupJournal_Request{Request: req}
 			j.BundleIdentity = bundleIdentity()
 			j.PolicyDirectory = h.config.PolicyDirectory
-			j.CreatedDirectories = created
-			admitReviewed(j, req, plan, before, created)
+			j.CreatedDirectories = directories.created
+			admitReviewed(j, req, plan, directories.prior, directories.created)
 			if err := reserveUnits(ctx, s, j); err != nil {
 				return err
 			}

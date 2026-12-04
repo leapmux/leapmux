@@ -166,10 +166,14 @@ func savePrivateRecord(path string, msg proto.Message, exclusive bool) error {
 }
 
 func savePrivateBytes(path string, data []byte, exclusive bool) error {
+	return savePrivateBytesTrackingParents(path, data, exclusive, nil)
+}
+
+func savePrivateBytesTrackingParents(path string, data []byte, exclusive bool, record func(*leapmuxv1.SetupCreatedDirectory)) error {
 	if len(data) > contracts.MaxMessageSize {
 		return errors.New("the setup record exceeds the size limit")
 	}
-	dst, err := privateParent(path, true)
+	dst, err := preparePrivateParent(path, true, record)
 	if err != nil {
 		return err
 	}
