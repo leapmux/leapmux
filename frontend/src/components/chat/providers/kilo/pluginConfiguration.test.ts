@@ -1,6 +1,5 @@
 import type { ParsedMessageContent } from '~/lib/messageParser'
 import { describe, expect, it } from 'vitest'
-import { OPENCODE_OPTION } from '~/generated/contracts/opencode-protocol'
 import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { assembledMessageRow } from '~/test-support/assembledMessages'
 import { providerQuotableText, providerToolCall } from '~/test-support/toolCallFixture'
@@ -66,13 +65,6 @@ describe('kilo classify', () => {
       'audio/webm',
     ],
     binary: false,
-  })
-
-  it('maps bypass to the family Auto-approve option and offers no smart preset', () => {
-    expect(plugin.controls?.permissionPresets?.bypass).toEqual({
-      sets: { [OPENCODE_OPTION.AutoApprove]: 'true' },
-    })
-    expect(plugin.controls?.permissionPresets?.smart).toBeUndefined()
   })
 
   it('reports its reasoning axis under the well-known effort id', () => {

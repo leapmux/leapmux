@@ -51,6 +51,16 @@ func Registration() agent.Registration {
 			// The worker recognizes this ID but forwards its values without interpretation.
 			contracts.JunieConfigBraveMode,
 		},
+		PermissionPresets: agent.PermissionPresets{
+			// Smart selects Brave Auto. Brave Auto uses a safety check to classify terminal
+			// commands. It approves the safe commands, and it asks about the others.
+			agent.PermissionPresetSmart: {contracts.JunieConfigBraveMode: contracts.JunieBraveModeAuto},
+			// Bypass selects Brave On, which runs sensitive actions without approval. Brave
+			// Off remains an ordinary option, like Claude Code's default mode. The presets
+			// never change the plan/default mode axis, so Plan and a preset can stay active
+			// together.
+			agent.PermissionPresetBypass: {contracts.JunieConfigBraveMode: contracts.JunieBraveModeOn},
+		},
 		PermissionDefaults: agent.PermissionDefaults{
 			Fallback: contracts.JunieModeDefault,
 		},

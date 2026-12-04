@@ -11,6 +11,48 @@ import { createToolOutputControl } from '../helpers/toolOutputControl'
 import { assistantBubbles, chooseSettingsOption, userBubbles, waitForAgentIdle, waitForControlBanner, waitForSettingsIdle } from '../helpers/ui'
 import { codexAsyncExecRules } from './asyncExec'
 
+for (const flag of ['--steer', '--preempt']) {
+  codexTest(`waits for the exact reply when ${flag} sends to an idle agent`, async ({ native, leapmuxServer }) => {
+    const { id: agentId } = await currentNativeAgent(native)
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const { modelScript, page } = native
+    const earlierReply = 'The earlier checklist passed.'
+    const requestedReply = 'The requested checklist passed.'
+    await modelScript.queue(nativeTextStep(native, earlierReply), nativeTextStep(native, requestedReply))
+    await runCLI(cli, [
+      'agent',
+      'send',
+      agentId,
+      modelScript.prompt('Run the earlier checklist.'),
+      '--wait',
+    ])
+    await waitForAgentIdle(page)
+
+    const command = [
+      'agent',
+      'send',
+      agentId,
+      modelScript.prompt('Run the requested checklist.'),
+      flag,
+      '--wait',
+      '--all',
+      '--request-id',
+      'idle-checklist',
+    ]
+    const reply = await runCLI(cli, command) as { input_id: string }
+    expect(reply).toMatchObject({
+      message: 'delivered',
+      turn_outcome: 'completed',
+      replies: [requestedReply],
+    })
+    expect(await runCLI(cli, command)).toMatchObject({
+      input_id: reply.input_id,
+      replies: [requestedReply],
+    })
+    await expect(userBubbles(page).filter({ hasText: 'Run the requested checklist.' })).toHaveCount(1)
+  })
+}
+
 codexTest('retries the completed reply of an exact sent input', async ({ native, leapmuxServer }) => {
   const { id: agentId } = await currentNativeAgent(native)
   const cli = await mintCLITokenForAdmin(leapmuxServer)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -183,6 +184,11 @@ func (w *eventsWorker) listAgents(payload []byte) *leapmuxv1.ListAgentsResponse 
 			resp.Agents = append(resp.Agents, proto.Clone(row).(*leapmuxv1.AgentInfo))
 		}
 	}
+	for id, row := range w.agents {
+		if !slices.Contains(in.GetTabIds(), id) && slices.Contains(in.GetSpawnedByAgentIds(), row.GetSpawnedByAgentId()) {
+			resp.Agents = append(resp.Agents, proto.CloneOf(row))
+		}
+	}
 	return resp
 }
 
@@ -217,8 +223,12 @@ func (w *eventsWorker) serveWatch(ctx context.Context, payload []byte,
 	for {
 		select {
 		case req := <-watch.requests:
+			ack := &leapmuxv1.WatchUpdateAck{UpdateId: req.GetUpdateId()}
+			for _, agent := range req.GetAgents() {
+				ack.AgentStates = append(ack.AgentStates, &leapmuxv1.WatchAgentState{AgentId: agent.GetAgentId(), Mode: agent.GetMode()})
+			}
 			if frame(&leapmuxv1.WatchEventsResponse{Event: &leapmuxv1.WatchEventsResponse_UpdateAck{
-				UpdateAck: &leapmuxv1.WatchUpdateAck{UpdateId: req.GetUpdateId()},
+				UpdateAck: ack,
 			}}) != nil {
 				return
 			}

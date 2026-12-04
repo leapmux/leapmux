@@ -452,26 +452,29 @@ func readAgentOpenMessage(inv *cli.Invocation) (*userMessage, error) {
 	return &userMessage{text: text, attachments: attachments}, nil
 }
 
-// agentLaunchFlags holds the pre-validated CLI flags shared by `agent open`
-// and `agent fork`.
+const preferPermissionsFlag = "prefer-permissions"
+
+// agentLaunchFlags holds the validated CLI flags for `agent open` and
+// `agent fork`. Only `agent open` accepts a preferred permission preset.
 type agentLaunchFlags struct {
-	wait              bool
-	all               bool
-	timeout           time.Duration
-	title             string
-	opts              map[string]string
-	msg               *userMessage
-	schemaSpec        *outputSchemaSpec
-	setup             *leapmuxv1.GitSetup
-	requestID         string
-	explicitRequestID bool
-	atomicInitialMsg  *string
-	postOpenMsg       bool
-	focus             bool
+	wait                      bool
+	all                       bool
+	timeout                   time.Duration
+	title                     string
+	opts                      map[string]string
+	permissionPreset          leapmuxv1.PermissionPresetKind
+	preferredPermissionPreset leapmuxv1.PermissionPresetKind
+	msg                       *userMessage
+	schemaSpec                *outputSchemaSpec
+	setup                     *leapmuxv1.GitSetup
+	requestID                 string
+	explicitRequestID         bool
+	atomicInitialMsg          *string
+	postOpenMsg               bool
+	focus                     bool
 }
 
-// parseAgentLaunchFlags validates every flag shared by `agent open` and
-// `agent fork` before any network connection is opened.
+// parseAgentLaunchFlags validates launch flags before opening a connection.
 func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
 	if err := validateFocusFlags(inv); err != nil {
 		return nil, err
@@ -500,6 +503,20 @@ func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
 	)
 	if err != nil {
 		return nil, cli.Wrap(cli.CodeUsage, err, "")
+	}
+	permissionPreset, err := permissionPresetFlag(inv)
+	if err != nil {
+		return nil, err
+	}
+	var preferredPermissionPreset leapmuxv1.PermissionPresetKind
+	if inv.Changed(preferPermissionsFlag) {
+		if inv.Changed(permissionsFlag) {
+			return nil, cli.Usagef("choose either --permissions or --prefer-permissions")
+		}
+		if value := strings.TrimSpace(stringFlag(inv, preferPermissionsFlag)); value != "smart" {
+			return nil, cli.Usagef("--prefer-permissions is %q. Use smart.", value)
+		}
+		preferredPermissionPreset = leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_SMART
 	}
 	msg, err := readAgentOpenMessage(inv)
 	if err != nil {
@@ -538,19 +555,21 @@ func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
 		}
 	}
 	return &agentLaunchFlags{
-		wait:              wait,
-		all:               all,
-		timeout:           timeout,
-		title:             title,
-		opts:              opts,
-		msg:               msg,
-		schemaSpec:        schemaSpec,
-		setup:             setup,
-		requestID:         requestID,
-		explicitRequestID: explicitRequestID,
-		atomicInitialMsg:  atomicInitialMsg,
-		postOpenMsg:       postOpenMsg,
-		focus:             shouldFocusNewTab(inv),
+		wait:                      wait,
+		all:                       all,
+		timeout:                   timeout,
+		title:                     title,
+		opts:                      opts,
+		permissionPreset:          permissionPreset,
+		preferredPermissionPreset: preferredPermissionPreset,
+		msg:                       msg,
+		schemaSpec:                schemaSpec,
+		setup:                     setup,
+		requestID:                 requestID,
+		explicitRequestID:         explicitRequestID,
+		atomicInitialMsg:          atomicInitialMsg,
+		postOpenMsg:               postOpenMsg,
+		focus:                     shouldFocusNewTab(inv),
 	}, nil
 }
 
@@ -703,18 +722,20 @@ func runAgentOpen(inv *cli.Invocation) (any, error) {
 		}
 		stage = retryStageDuringSend
 		result, err = openAgentAndAddTab(callSession.ctx, s.c, w, openAgentArgs{
-			WorkspaceID:    p.WorkspaceID,
-			WorkerID:       p.WorkerID,
-			TileID:         p.TileID,
-			Provider:       resolvedProvider,
-			Title:          flags.title,
-			Options:        flags.opts,
-			WorkingDir:     dir,
-			InitialMessage: flags.atomicInitialMsg,
-			SessionID:      stringFlag(inv, "resume"),
-			GitSetup:       flags.setup,
-			Position:       p.Position,
-			RequestID:      flags.requestID,
+			WorkspaceID:               p.WorkspaceID,
+			WorkerID:                  p.WorkerID,
+			TileID:                    p.TileID,
+			Provider:                  resolvedProvider,
+			Title:                     flags.title,
+			Options:                   flags.opts,
+			PermissionPreset:          flags.permissionPreset,
+			PreferredPermissionPreset: flags.preferredPermissionPreset,
+			WorkingDir:                dir,
+			InitialMessage:            flags.atomicInitialMsg,
+			SessionID:                 stringFlag(inv, "resume"),
+			GitSetup:                  flags.setup,
+			Position:                  p.Position,
+			RequestID:                 flags.requestID,
 		})
 		if err != nil {
 			return err

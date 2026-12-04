@@ -46,8 +46,14 @@ func FamilyRegistration(spec FamilyRegistrationSpec) agent.Registration {
 		DefaultModels:       nil,
 		OptionGroups:        spec.OptionGroups,
 		AdditionalOptionIDs: []string{agent.OptionIDEffort},
-		EnvModelKey:         spec.EnvModelKey,
-		EnvEffortKey:        spec.EnvEffortKey,
+		// Bypass selects the family's Auto-approve option. The Worker then answers each
+		// permission request once, as the --auto option of OpenCode and Kilo does in
+		// their own clients. The family has no safety-assisted preset.
+		PermissionPresets: agent.PermissionPresets{
+			agent.PermissionPresetBypass: {contracts.OpenCodeOptionAutoApprove: "true"},
+		},
+		EnvModelKey:  spec.EnvModelKey,
+		EnvEffortKey: spec.EnvEffortKey,
 	}
 }
 

@@ -279,7 +279,7 @@ func TestRootSourceAllocationFailureNeverReachesAnyNativeLaunch(t *testing.T) {
 				_, running := svc.relaunchForStartupSettingsChange(row.ID, row.AgentProvider, svc.baseAgentOptions(row.ID, row.WorkingDir, row.AgentProvider), row)
 				assert.True(t, running, "prelaunch refusal preserves the fallback process decision")
 			case "settings restart":
-				_, err = svc.restartAgentPreservingSession(row, storedRestartOptions, settingsRestartMessages, restartTurnEndPending, nil)
+				_, err = svc.restartAgentPreservingSession(row, storedRestartOptions, settingsRestartMessages, restartTurnEndPending, nil, nil)
 				require.ErrorContains(t, err, "launch source refused")
 			case "clear":
 				_, err = svc.prepareClearContext(row.ID)

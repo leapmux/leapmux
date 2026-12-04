@@ -214,8 +214,10 @@ and becomes a second source of truth.
   package must run.
 - **Frontend:** add a member to the capability of `ProviderPlugin` that owns it
   (`frontend/src/components/chat/providers/capabilities.ts`: `transcript`,
-  `controls`, `session` or `configuration`; e.g. `configuration.effortGroupKey`
-  beside `triggerModeGroupKey`) and implement it per plugin. `registry.ts` only
+  `session` or `configuration`; e.g. `configuration.effortGroupKey` beside
+  `triggerModeGroupKey`) and implement it per plugin. A provider's permission
+  presets live in its Go `Registration` (`PermissionPresets`), and the browser
+  reads them from `AgentInfo.permission_presets`. `registry.ts` only
   registers and looks up plugins. A genuinely neutral shape (`{content}`,
   `{controlResponse}`) may share a `default*` helper; Anthropic/Codex/Pi/ACP
   parsing stays in its plugin.

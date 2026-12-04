@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/coder/quartz"
+	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
@@ -23,6 +25,10 @@ var _ agent.StartFunc = Start
 const antigravityStopSignal = syscall.SIGTERM
 
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	mode := opts.PermissionMode()
+	if mode != "" && !validAntigravityMode(mode) {
+		return nil, fmt.Errorf("permission mode %q is not valid for Antigravity", mode)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	registration := Registration()
 	spec, err := providerkit.ResolveLaunch(ctx, opts, registration)
@@ -69,9 +75,6 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		a.model = agent.DefaultModelSentinel
 	}
 	a.effort = opts.Effort()
-	if mode := opts.PermissionMode(); validAntigravityMode(mode) {
-		a.mode = mode
-	}
 	if workspace, err := filepath.EvalSymlinks(opts.WorkingDir); err == nil {
 		a.workspace = workspace
 	}
@@ -106,9 +109,41 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	if err := a.discoverLSPort(ctx, opts.EffectiveStartupTimeout()); err != nil {
 		return cleanup("language server", err)
 	}
-	if err := a.loadCatalog(); err != nil {
-		return cleanup("model catalog", err)
+	type autoCapability struct {
+		path string
+		err  error
 	}
+	probeCtx, cancelProbe := context.WithCancel(ctx)
+	probeDone := make(chan autoCapability, 1)
+	go func() {
+		path, err := a.discoverAutoSettingsPath(probeCtx)
+		probeDone <- autoCapability{path: path, err: err}
+	}()
+	catalogErr := a.loadCatalog()
+	if catalogErr != nil {
+		cancelProbe()
+	}
+	capability := <-probeDone
+	cancelProbe()
+	if catalogErr != nil {
+		return cleanup("model catalog", catalogErr)
+	}
+	if mode == contracts.AntigravityModeAuto {
+		if capability.err != nil {
+			return cleanup("permission mode", capability.err)
+		}
+		if _, err := readAutoPermissionSettings(capability.path); err != nil {
+			return cleanup("permission mode", fmt.Errorf("%w: %w", agent.ErrPermissionPresetUnavailable, err))
+		}
+	} else if capability.err != nil && !errors.Is(capability.err, agent.ErrPermissionPresetUnavailable) {
+		slog.Warn("Antigravity could not confirm Auto availability", "agent_id", opts.AgentID, "error", capability.err)
+	}
+	a.Mu.Lock()
+	a.autoSettingsPath = capability.path
+	if mode != "" {
+		a.mode = mode
+	}
+	a.Mu.Unlock()
 	sessionID := resumeID
 	if sessionID == "" {
 		sessionID, err = a.rpc.startCascade(ctx, a.workingDir)

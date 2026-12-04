@@ -76,8 +76,7 @@ echo ran >> $E:LEAPMUX_TEST_RUNS
 echo 'ELVISH_STARTUP_OUTPUT'
 `
 
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
+	ctx := realShellStartContext(t)
 	var output testutil.LogBuffer
 	term, err := Start(ctx, opts, quartz.NewReal(), func(chunk Output) { _, _ = output.Write(chunk.Data) })
 	require.NoError(t, err, "%s", output.String())

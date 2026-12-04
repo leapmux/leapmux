@@ -180,6 +180,17 @@ UPDATE agents SET option_groups = ? WHERE id = ?;
 UPDATE agents SET options = sqlc.arg(options)
 WHERE id = sqlc.arg(id) AND options = sqlc.arg(expected_options);
 
+-- name: GetAgentPendingPermissionPreset :one
+SELECT pending_permission_preset FROM agents WHERE id = ?;
+
+-- name: SetAgentOptionsAndPendingPresetIfUnchanged :execrows
+UPDATE agents
+SET options = sqlc.arg(options), pending_permission_preset = sqlc.narg(pending_permission_preset)
+WHERE id = sqlc.arg(id)
+  AND options = sqlc.arg(expected_options)
+  AND pending_permission_preset IS sqlc.narg(expected_preset)
+  AND workspace_archived = 0 AND closed_at IS NULL;
+
 -- SetAgentOptionGroupsIfUnchanged is the compare-and-swap form of SetAgentOptionGroups: it
 -- overwrites the provider-reported catalog only while the column still equals
 -- expected_option_groups -- the snapshot that the new catalog replaces. A running ACP provider

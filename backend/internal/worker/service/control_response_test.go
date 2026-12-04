@@ -414,7 +414,7 @@ func TestDeliverControlAnswer_CodexPlanModePromptBypassAppliesAllSettings(t *tes
 		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
 		Options: marshalOptions(map[string]string{
 			agent.OptionIDPermissionMode:           codex.DefaultPermissionMode,
-			contracts.CodexOptionPermissionProfile: contracts.CodexPermissionProfileWorkspace,
+			contracts.CodexOptionPermissionProfile: codex.ProfileWorkspace,
 			contracts.CodexOptionCollaborationMode: codex.CollaborationPlan,
 		}),
 	}))
@@ -430,15 +430,15 @@ func TestDeliverControlAnswer_CodexPlanModePromptBypassAppliesAllSettings(t *tes
 		content: []byte(`{
 			"response":{"request_id":"plan-1","response":{"behavior":"allow"}}
 		}`),
-		planApproval: &leapmuxv1.PlanApprovalSettings{PermissionMode: contracts.CodexPermissionModeNever},
+		planApproval: &leapmuxv1.PlanApprovalSettings{PermissionMode: codex.ModeNever},
 	})
 	require.Empty(t, errText)
 
 	dbAgent, err := svc.Queries.GetAgentByID(ctx, "agent-1")
 	require.NoError(t, err)
 	options := loadOptions(testRegistry, dbAgent.Options, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
-	assert.Equal(t, contracts.CodexPermissionModeNever, options[agent.OptionIDPermissionMode])
-	assert.Equal(t, contracts.CodexPermissionProfileDangerFullAccess, options[contracts.CodexOptionPermissionProfile])
+	assert.Equal(t, codex.ModeNever, options[agent.OptionIDPermissionMode])
+	assert.Equal(t, codex.ProfileDangerFullAccess, options[contracts.CodexOptionPermissionProfile])
 	assert.Equal(t, codex.CollaborationDefault, options[contracts.CodexOptionCollaborationMode])
 }
 

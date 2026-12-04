@@ -7,7 +7,6 @@ import { lettaCompactionBoundary, lettaCompactionStart, lettaNotificationEntry }
 import { lettaOutputFilePaths } from './extractors/outputFilePaths'
 import { lettaResultDivider } from './extractors/resultDivider'
 import { lettaExtractRow } from './extractors/row'
-import { lettaControls } from './pluginControls'
 import { lettaNeedsRequest, lettaSpanRole } from './spanRole'
 
 const lettaPlugin: ProviderPlugin = {
@@ -21,7 +20,6 @@ const lettaPlugin: ProviderPlugin = {
     spanRole: lettaSpanRole,
     needsRequest: lettaNeedsRequest,
   },
-  controls: lettaControls,
   session: {
     compactionBoundaryFromMessage: lettaCompactionBoundary,
   },

@@ -4,7 +4,6 @@ import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { OPENCODE_AUDIO_MIME } from '~/generated/contracts/opencode-protocol'
 import { registerACPProvider } from '../acp/registerACPProvider'
 import { openCodeNativeNotifications } from '../openCodeEvents'
-import { openCodePermissionPresets } from '../openCodePermissionPresets'
 import { kiloToolCallAdapterFor } from './extractors/toolCall'
 
 /**
@@ -45,7 +44,6 @@ export function registerKiloProtocolProvider(opts: KiloProtocolOptions): void {
       defaultValue: opts.defaultPrimaryAgent,
     },
     planValue: PLAN_PRIMARY_AGENT,
-    permissionPresets: openCodePermissionPresets,
     attachments: {
       text: true,
       image: true,

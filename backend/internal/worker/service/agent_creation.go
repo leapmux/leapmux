@@ -18,6 +18,7 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 	"github.com/leapmux/leapmux/util/validate"
+	"google.golang.org/protobuf/proto"
 )
 
 type preparedForkSource struct {
@@ -126,6 +127,16 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	// the pending claim and the provider's resume argument. The confirmed
 	// session column stays empty until the provider reports its identity.
 	agentProvider := agent.ProviderOrDefault(r.GetAgentProvider())
+	if kind := r.GetPreferredPermissionPreset(); kind != leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
+		if kind != agent.PermissionPresetSmart {
+			sendInvalidArgument(sender, "Smart is the only preferred permission preset")
+			return
+		}
+		if r.GetPermissionPreset() != leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
+			sendInvalidArgument(sender, "choose either a required or preferred permission preset")
+			return
+		}
+	}
 	var (
 		resumeSessionID   string
 		forkSourceAgentID string
@@ -154,6 +165,17 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 			return
 		}
 	}
+
+	// A permission preset is the provider's settings change under a standard
+	// name, so it joins the requested options before the defaults fill the
+	// rest and before the validation below reads them. A preset that the
+	// provider does not offer fails the request before any work starts.
+	requested, err := svc.Agents.Registry().ApplyPermissionPreset(agentProvider, r.GetPermissionPreset(), r.GetOptions())
+	if err != nil {
+		sendInvalidArgument(sender, err.Error())
+		return
+	}
+	requested = mergeOptions(nil, requested)
 
 	// A client-set title is CLEANED, never refused, with the rule
 	// that validate.CleanName documents. RenameAgent,
@@ -205,9 +227,9 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	}
 
 	// Resolve the initial option selections: the client's requested values
-	// (model/effort/permissionMode/provider options), filled with provider
-	// defaults for any missing well-known and provider-specific ids.
-	requested := mergeOptions(nil, r.GetOptions())
+	// (model/effort/permissionMode/provider options, and the options of its
+	// permission preset), filled with provider defaults for any missing
+	// well-known and provider-specific ids.
 	hasExistingSession := resumeSessionID != "" || forkSourceAgentID != ""
 	launch := resolveLaunchOptions(svc.Agents.Registry(), requested, agentProvider, hasExistingSession)
 	options := launch.Options
@@ -366,6 +388,12 @@ func (svc *Service) handleOpenAgent(ctx context.Context, caller channel.Caller, 
 }
 
 func (svc *Service) restoreAgentCreation(op *creationOperation, sender channel.ResponseWriter) {
+	var request leapmuxv1.OpenAgentRequest
+	if err := proto.Unmarshal(op.record.RequestPayload, &request); err != nil {
+		sendInternalError(sender, "failed to decode the saved agent creation request")
+		return
+	}
+	op.request = &request
 	var runtime agentCreationRuntime
 	if err := json.Unmarshal(op.record.RuntimePayload, &runtime); err != nil {
 		sendInternalError(sender, err.Error())
@@ -457,6 +485,9 @@ func (svc *Service) finishAgentCreation(op *creationOperation, sender channel.Re
 	opts := svc.baseAgentOptions(row.ID, runtime.Startup.Plan.PlannedWorkingDir, row.AgentProvider)
 	opts.Session = runtime.Session
 	opts.Options = runtime.Options
+	request := op.request.(*leapmuxv1.OpenAgentRequest)
+	opts.RequiredPermissionPreset = svc.Agents.Registry().PermissionPreset(row.AgentProvider, request.GetPermissionPreset())
+	opts.PreferredPermissionPreset = svc.Agents.Registry().PreferredPermissionPreset(row.AgentProvider, request.GetPreferredPermissionPreset(), request.GetOptions())
 	opts.NewSessionDefaultOptionIDs = runtime.DefaultedIDs
 	opts.ExtraEnv = remoteEnvs
 	response := &leapmuxv1.OpenAgentResponse{Agent: svc.agentToProto(&row, svc.agentLivenessOf(&row), nil), Publication: publication}

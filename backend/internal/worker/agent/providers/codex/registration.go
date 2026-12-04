@@ -7,30 +7,35 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 )
 
-// These Go-only permission modes use the native Codex approval policy values.
-// The browser and worker share the other modes through the generated contracts.
-// Approve for Me maps to the on-request policy with the auto-review reviewer.
-// codexApprovalWire defines that mapping.
+// The permission modes of Codex. Each is the native approval policy that Codex
+// receives, except Approve for Me, which maps to the on-request policy with the
+// auto-review reviewer. codexApprovalWire defines that mapping.
 const (
 	ModeAskForApproval = "on-request"
 	ModeUnlessTrusted  = "untrusted"
+	ModeApproveForMe   = "auto-review"
+	ModeNever          = "never"
 )
 
 // DefaultPermissionMode applies to a new Codex agent. LeapMux owns this default.
 // The browser reads the other option defaults from contracts/codex-protocol.json.
 const DefaultPermissionMode = ModeAskForApproval
 
-// ProfileReadOnly is the built-in profile that no browser preset selects.
-// permissionProfile/list reports built-in profiles and user-defined config.toml profiles.
-const ProfileReadOnly = ":read-only"
+// The built-in permission profiles. permissionProfile/list reports them beside the
+// user-defined profiles of config.toml. No preset selects ProfileReadOnly.
+const (
+	ProfileWorkspace        = ":workspace"
+	ProfileReadOnly         = ":read-only"
+	ProfileDangerFullAccess = ":danger-full-access"
+)
 
 // codexBuiltinProfiles holds the display name and the description of each built-in
 // profile. The static option group offers these three, and a live catalog gives
 // them the same names, so a profile reads the same before and after discovery.
 var codexBuiltinProfiles = []*leapmuxv1.AvailableOption{
-	{Id: contracts.CodexPermissionProfileWorkspace, Name: "Workspace", Description: "Read and edit files in the workspace, and run commands. Network access and edits outside the workspace need approval."},
+	{Id: ProfileWorkspace, Name: "Workspace", Description: "Read and edit files in the workspace, and run commands. Network access and edits outside the workspace need approval."},
 	{Id: ProfileReadOnly, Name: "Read Only", Description: "Read files in the workspace. Edits and network access need approval."},
-	{Id: contracts.CodexPermissionProfileDangerFullAccess, Name: "Full Access", Description: "Edit any file and use the network, with no sandbox."},
+	{Id: ProfileDangerFullAccess, Name: "Full Access", Description: "Edit any file and use the network, with no sandbox."},
 }
 
 // codexStaticOptionGroups holds the option groups that do not depend on the model catalog.
@@ -68,9 +73,9 @@ var codexStaticOptionGroups = []*leapmuxv1.AvailableOptionGroup{
 		Order:        agent.OptionOrderPermissionMode,
 		Options: []*leapmuxv1.AvailableOption{
 			{Id: ModeAskForApproval, Name: "Ask for Approval", Description: "Codex asks you before an action that its permissions do not allow."},
-			{Id: contracts.CodexPermissionModeApproveForMe, Name: "Approve for Me", Description: "A reviewer agent approves or denies each request that would ask you. Each review uses model tokens."},
+			{Id: ModeApproveForMe, Name: "Approve for Me", Description: "A reviewer agent approves or denies each request that would ask you. Each review uses model tokens."},
 			{Id: ModeUnlessTrusted, Name: "Ask Unless Trusted", Description: "Codex asks you before each command that no trusted rule allows."},
-			{Id: contracts.CodexPermissionModeNever, Name: "Never Ask", Description: "Codex never asks. An action that its permissions do not allow fails."},
+			{Id: ModeNever, Name: "Never Ask", Description: "Codex never asks. An action that its permissions do not allow fails."},
 		},
 	},
 	{
@@ -88,6 +93,28 @@ var codexStaticOptionGroups = []*leapmuxv1.AvailableOptionGroup{
 // The E2E suite reads the same list to decide whether the worker can start Codex.
 var codexLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX]...)
 
+// codexPermissionPresets returns Codex's two presets, in new maps. Each one sets the
+// approval policy and the permission profile together:
+//   - Smart selects Approve for Me with the workspace profile. Upstream Codex calls
+//     this mode Approve for me.
+//   - Bypass selects Never Ask with full access. Upstream Codex calls this mode Full
+//     access. The standing approval answers permission requests while it holds.
+//
+// A plan approval carries only a permission mode, and PlanApprovalOptions finds the
+// complete preset through it, so each preset sets a permission mode of its own.
+func codexPermissionPresets() agent.PermissionPresets {
+	return agent.PermissionPresets{
+		agent.PermissionPresetSmart: {
+			agent.OptionIDPermissionMode:           ModeApproveForMe,
+			contracts.CodexOptionPermissionProfile: ProfileWorkspace,
+		},
+		agent.PermissionPresetBypass: {
+			agent.OptionIDPermissionMode:           ModeNever,
+			contracts.CodexOptionPermissionProfile: ProfileDangerFullAccess,
+		},
+	}
+}
+
 // Registration states everything the worker knows about Codex before any of
 // its agents runs.
 func Registration() agent.Registration {
@@ -104,6 +131,9 @@ func Registration() agent.Registration {
 		// Set the provider defaults in a new agent's launch options.
 		// resolveProviderDefaults applies them for every provider.
 		ProviderOptionDefaults: codexOptionDefaults(),
+		// PlanApprovalOptions and the standing approval of the bypass preset read the
+		// same presets.
+		PermissionPresets: codexPermissionPresets(),
 		// Codex has no new-session safe default: Ask for Approval already asks.
 		PermissionDefaults: agent.PermissionDefaults{
 			Fallback: DefaultPermissionMode,

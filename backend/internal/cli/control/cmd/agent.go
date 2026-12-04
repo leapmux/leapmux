@@ -20,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
+	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
 
@@ -79,12 +80,28 @@ func newAgentCommand() *cobra.Command {
 sessions" lists the sessions that it takes, for the same --provider, --worker
 and --dir.
 
+--permissions selects a standard permission preset, the same Smart or Bypass
+setting that the composer menu offers, whatever the provider calls it:
+  - smart: select the provider's safety-assisted approval policy.
+  - bypass: skip routine approval prompts. Provider rules still apply.
+The command fails with invalid_argument when the provider offers no such
+preset, and when --permission-mode or --option sets one of the preset's
+axes to another value. "agent providers" lists the presets each provider
+registers. The agent's session determines which presets can apply.
+
+--prefer-permissions smart selects Smart when the provider can apply the
+complete preset. If the provider cannot select it, or an explicit option
+conflicts with it, the Worker uses the ordinary launch settings.
+Choose either --prefer-permissions or --permissions.
+
 --request-id makes a retry safe. A second run with the same request id and
 the same arguments opens no second agent: it prints the agent that the first
 run opened, and it queues the --message no second time. A run with the same
 request id and other arguments fails with conflict.`,
 			Examples: []cli.Example{
 				{Comment: "Start an agent beside this tab and keep its id.", Command: `A=$(leapmux agent open --provider claude --message "Run the tests" -q)`},
+				{Comment: "Start a Codex agent with the Bypass permission preset.", Command: "leapmux agent open --provider codex --permissions bypass"},
+				{Comment: "Use Smart permissions when the provider offers them.", Command: "leapmux agent open --prefer-permissions smart"},
 				{Comment: "Start an agent with a positional prompt.", Command: `leapmux agent open --provider claude "Review the diff"`},
 				{Comment: "Start an agent in a new git worktree.", Command: "leapmux agent open --worktree fix-flaky-spec --base main"},
 				{Comment: "Continue an earlier session that \"agent sessions\" lists.", Command: "leapmux agent open --provider claude --resume 4f6c1e0a-9b7d-4c2e-8f3a-2d5b6c7e8f90"},
@@ -96,9 +113,12 @@ request id and other arguments fails with conflict.`,
 				fs.String("model", "", "model")
 				fs.String("effort", "", "reasoning effort")
 				fs.String("permission-mode", "", "permission mode")
+				addPermissionsFlag(fs)
+				fs.String(preferPermissionsFlag, "", "prefer Smart permissions when the provider can select them")
+				cli.SetEnum(fs, preferPermissionsFlag, "smart")
 				fs.StringArray("option", nil, `provider option as key=value; repeat it for more than one; "agent get --options" lists them`)
 				fs.String("title", "", "tab title (default: the worker picks one)")
-				for _, name := range []string{"provider", "model", "effort", "permission-mode", "option", "title"} {
+				for _, name := range []string{"provider", "model", "effort", "permission-mode", permissionsFlag, preferPermissionsFlag, "option", "title"} {
 					cli.SetFlagGroup(fs, name, "Agent")
 				}
 				fs.StringP("message", "m", "", `queue a first message with the agent creation ("-" reads stdin)`)
@@ -141,7 +161,15 @@ message that starts with "-" needs "--" before it, so that a misspelled flag
 never reaches the agent as text.
 
 The agent's input queue holds the message until the agent reads it.
-"agent queue list" shows the queue.
+"agent queue list" shows the queue. Normally the queue holds new messages
+until the running turn ends and the queue can deliver them.
+
+--steer delivers the message into the running turn, and --preempt interrupts
+that turn so that the agent reads the message next. An idle agent accepts
+the message as an ordinary send. The command fails with conflict when a running turn cannot take
+the message, for example because the provider cannot steer the turn, or
+because another message waits ahead of the message. The message then stays
+in the queue until the queue can deliver it.
 
 A message that a process in an agent tab sends reaches the recipient as that
 agent's message, not as the user's. The recipient reads it exactly as the
@@ -203,8 +231,8 @@ The timeout counts from the Worker's enqueue acknowledgment.`, contracts.MaxAgen
 				fs.String("file", "", `read the message from this file ("-" reads stdin)`)
 				fs.StringArray("attach", nil, "attach this file; repeat it for more than one")
 				fs.String("at", "", "hold the message until this time: an RFC 3339 time with its offset, or + and a duration from now, such as +10m")
-				fs.Bool("steer", false, "inject the message into the agent's active turn immediately (requires a steerable active turn)")
-				fs.Bool("preempt", false, "interrupt the agent's active turn so this message dispatches next")
+				fs.Bool("steer", false, "deliver the message into the agent's running turn")
+				fs.Bool("preempt", false, "interrupt the agent's running turn so that the agent reads this message next")
 				addRequestIDFlag(fs)
 				for _, name := range []string{"file", "attach", "at", "steer", "preempt", "request-id"} {
 					cli.SetFlagGroup(fs, name, "Message")
@@ -286,6 +314,7 @@ takes. --json prints each prompt as data.`,
 			Complete: completeTargets,
 			Run:      runAgentRequests,
 		}), "Prompts & Control"),
+		cli.SetCommandGroup(newAgentWatchRequestsCommand(), "Prompts & Control"),
 		cli.SetCommandGroup(cli.NewLeaf(cli.Leaf{
 			Use:     "approve <agent> [request]",
 			Short:   "Approve a permission prompt or a plan, or confirm a dialog",
@@ -429,11 +458,13 @@ An agent cannot answer its own requests.`,
 			Examples: []cli.Example{
 				{Command: "leapmux agent set 87a19d5f --model opus --effort high"},
 				{Comment: "Set an option that only one provider has.", Command: "leapmux agent set 87a19d5f --option sandbox=workspace-write"},
+				{Comment: "Select the agent's Bypass permission preset.", Command: "leapmux agent set 87a19d5f --permissions bypass"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.String("model", "", "model id")
 				fs.String("effort", "", "effort id")
 				fs.String("permission-mode", "", "permission mode")
+				addPermissionsFlag(fs)
 				fs.StringArray("option", nil, `provider option as key=value; repeat it for more than one; "agent get --options" lists them`)
 				addTargetWorkspaceFlag(fs)
 			},
@@ -500,7 +531,7 @@ A message that another agent sent prints its sender after its source, and
 		cli.SetCommandGroup(newAgentRequestStatusCommand(), "Transcript & Inspection"),
 		cli.SetCommandGroup(withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:   "providers",
-			Short: "List the agent providers that a worker offers",
+			Short: "List the providers and their registered permission presets on a worker",
 			Examples: []cli.Example{
 				{Command: "leapmux agent providers"},
 				{Command: "leapmux agent providers --worker name:build-box"},
@@ -607,8 +638,8 @@ func (r agentResult) QuietLines() []string {
 }
 
 // runAgentSend forwards a user message to the agent. The Worker queues it,
-// and the agent reads it when its current turn ends. With --wait it waits
-// for the agent's reply; see sendAndWait.
+// and sends it when the queue allows. With --steer or --preempt, it asks the
+// Worker to deliver it earlier. With --wait, it waits for the agent's reply.
 func runAgentSend(inv *cli.Invocation) (any, error) {
 	wait := boolFlag(inv, "wait")
 	steer := boolFlag(inv, "steer")
@@ -672,9 +703,10 @@ func runAgentSend(inv *cli.Invocation) (any, error) {
 			if err := w.Call(reqSession.ctx, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, spec.message.request(got.ID, inputID), &ack); err != nil {
 				return err
 			}
-			if delivery != sendDeliveryNormal && ack.GetAcceptedSeq() <= 0 {
+			if delivery != sendDeliveryNormal && ack.GetAcceptedSeq() <= 0 && queueHolds(ack.GetSnapshot(), inputID) {
 				stage = retryStageDuringWait
-				return applySendDeliveryModeOn(reqSession.ctx, w, got.ID, inputID, delivery)
+				call := func(method string, in, out proto.Message) error { return w.Call(reqSession.ctx, method, in, out) }
+				return deliverQueuedInput(call, got.ID, inputID, delivery)
 			}
 			return nil
 		}); err != nil {
@@ -712,19 +744,6 @@ func (r agentBatchResult) QuietLines() []string {
 		out = append(out, a.QuietLines()...)
 	}
 	return out
-}
-
-func applySendDeliveryModeOn(ctx context.Context, w workerCall, agentID, inputID string, mode sendDeliveryMode) error {
-	switch mode {
-	case sendDeliverySteer:
-		return w.Call(ctx, leapmuxv1connect.WorkerAgentInputServiceSteerQueuedAgentInputProcedure,
-			&leapmuxv1.SteerQueuedAgentInputRequest{AgentId: agentID, InputId: inputID}, nil)
-	case sendDeliveryPreempt:
-		return w.Call(ctx, leapmuxv1connect.WorkerAgentInputServicePreemptQueuedAgentInputProcedure,
-			&leapmuxv1.PreemptQueuedAgentInputRequest{AgentId: agentID, InputId: inputID}, nil)
-	default:
-		return nil
-	}
 }
 
 func runAgentInterrupt(inv *cli.Invocation) (any, error) {
@@ -952,6 +971,8 @@ type providerRow struct {
 	// Aliases lists every spelling that --provider accepts for the
 	// provider, the canonical one first.
 	Aliases []string `json:"aliases" table:"ALIASES"`
+	// PermissionPresets lists the registered names before native discovery.
+	PermissionPresets []string `json:"permission_presets" table:"PERMISSION PRESETS"`
 }
 
 // providerList is the result of `agent providers`.
@@ -986,8 +1007,13 @@ func runAgentProviders(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	rows := make([]providerRow, 0, len(resp.GetProviders()))
-	for _, p := range resp.GetProviders() {
-		rows = append(rows, providerRow{Name: agentProviderName(p), Aliases: agentlabels.AliasesFor(p)})
+	for _, available := range resp.GetProviders() {
+		provider := available.GetProvider()
+		presets := make([]string, 0, len(available.GetPermissionPresets()))
+		for _, kind := range available.GetPermissionPresets() {
+			presets = append(presets, optionids.PermissionPresetName(kind))
+		}
+		rows = append(rows, providerRow{Name: agentProviderName(provider), Aliases: agentlabels.AliasesFor(provider), PermissionPresets: presets})
 	}
 	return providerList{Providers: rows}, nil
 }
@@ -1068,11 +1094,11 @@ func resolveProvider(ctx context.Context, raw string, list providerListerFn) (le
 		return 0, cli.Newf(cli.CodeConflict, "the worker has no agent provider installed").
 			WithHint("install a provider on the worker, or pass --provider")
 	case 1:
-		return providers[0], nil
+		return providers[0].GetProvider(), nil
 	default:
 		names := make([]string, 0, len(providers))
 		for _, p := range providers {
-			names = append(names, agentlabels.DisplayName(p))
+			names = append(names, agentlabels.DisplayName(p.GetProvider()))
 		}
 		return 0, cli.Usagef("the worker offers more than one provider (%s)", strings.Join(names, ", ")).
 			WithHint("pass --provider to choose one")

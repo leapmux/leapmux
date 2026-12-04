@@ -75,7 +75,7 @@ leapmux_profile_value="$leapmux_profile_value-selected"
 					require.NoError(t, os.WriteFile(filepath.Join(shadow, filepath.Base(selected)), []byte(`printf 'shadow\n' >> "$LEAPMUX_TEST_PROFILE_TRACE"
 leapmux_profile_value="$leapmux_profile_value-shadow"
 `), 0o600))
-					term, err := Start(realShellContext(t), Options{
+					term, err := Start(realShellStartContext(t), Options{
 						ID: "posix-profile", Shell: shell, WorkingDir: home, InitialCommandDir: worker,
 						ExtraEnv: []string{
 							"HOME=" + home, "ENV=" + inherited,

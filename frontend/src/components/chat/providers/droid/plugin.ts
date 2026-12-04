@@ -8,7 +8,6 @@ import { droidCompactionBoundary } from './extractors/notification'
 import { droidOutputFilePaths } from './extractors/outputFilePaths'
 import { droidResultDivider } from './extractors/resultDivider'
 import { droidExtractRow } from './extractors/row'
-import { droidControls } from './pluginControls'
 import { droidNeedsRequest, droidSpanRole } from './spanRole'
 
 const droidPlugin: ProviderPlugin = {
@@ -20,7 +19,6 @@ const droidPlugin: ProviderPlugin = {
     spanRole: droidSpanRole,
     needsRequest: droidNeedsRequest,
   },
-  controls: droidControls,
   session: {
     compactionBoundaryFromMessage: droidCompactionBoundary,
   },

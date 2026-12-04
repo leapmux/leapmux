@@ -121,9 +121,9 @@ func runAgentRequestStatus(inv *cli.Invocation) (any, error) {
 			&leapmuxv1.ListAgentInputQueueRequest{AgentId: got.ID, ReplyInputId: inputID}, &queueResp); err != nil {
 			return err
 		}
-		for _, item := range queueResp.GetSnapshot().GetItems() {
-			if item.GetId() == inputID {
-				queuedItem = item
+		if queueResp.GetAcceptedSeq() == 0 {
+			queuedItem = findQueuedInput(queueResp.GetSnapshot(), inputID)
+			if queuedItem != nil {
 				return nil
 			}
 		}
@@ -147,10 +147,11 @@ func runAgentRequestStatus(inv *cli.Invocation) (any, error) {
 	}
 
 	res := agentRequestStatusResult{
-		AgentID:   got.ID,
-		RequestID: requestID,
-		InputID:   inputID,
-		Status:    "not_found",
+		AgentID:     got.ID,
+		RequestID:   requestID,
+		InputID:     inputID,
+		Status:      "not_found",
+		AcceptedSeq: queueResp.GetAcceptedSeq(),
 	}
 
 	if queuedItem != nil {
@@ -201,6 +202,9 @@ func runAgentRequestStatus(inv *cli.Invocation) (any, error) {
 		if res.Status == "not_found" {
 			res.Status = "completed"
 		}
+	}
+	if res.Status == "not_found" && res.AcceptedSeq > 0 {
+		res.Status = "unproved"
 	}
 
 	return res, nil

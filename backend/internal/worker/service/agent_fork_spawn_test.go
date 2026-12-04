@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/authscope"
@@ -685,6 +686,7 @@ func TestRestoreAgentCreationForFork(t *testing.T) {
 				AgentProvider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC,
 				Resumed:           1,
 				ForkedFromAgentID: "orig-agent",
+				Options:           marshalOptions(OptionMap{contracts.DiracConfigYolo: "true"}),
 			}))
 			if confirmed {
 				require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{
@@ -714,7 +716,9 @@ func TestRestoreAgentCreationForFork(t *testing.T) {
 			}
 			publishedBytes, err := proto.Marshal(published)
 			require.NoError(t, err)
-			reqBytes, err := proto.Marshal(&leapmuxv1.OpenAgentRequest{WorkingDir: targetDir})
+			reqBytes, err := proto.Marshal(&leapmuxv1.OpenAgentRequest{
+				WorkingDir: targetDir, PermissionPreset: agent.PermissionPresetBypass,
+			})
 			require.NoError(t, err)
 
 			caller := channel.NewCaller(svc.RegisteredBy(), authscope.UnscopedGrant())
@@ -748,6 +752,8 @@ func TestRestoreAgentCreationForFork(t *testing.T) {
 
 			select {
 			case opts := <-capturedCh:
+				assert.Equal(t, agent.PermissionPresetBypass, opts.RequiredPermissionPreset.GetKind())
+				assert.Equal(t, "true", opts.Get(contracts.DiracConfigYolo))
 				if confirmed {
 					assert.Equal(t, agent.ResumeSession("confirmed-fork-session"), opts.Session)
 				} else {

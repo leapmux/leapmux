@@ -1,3 +1,13 @@
+import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { create } from '@bufbuild/protobuf'
+import { ListAvailableProvidersResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+
+export function availableProvidersResponse(providers: AgentProvider[]) {
+  return create(ListAvailableProvidersResponseSchema, {
+    providers: providers.map(provider => ({ provider })),
+  })
+}
+
 /**
  * Shared shape for mocked `workerFile.readFile` responses.
  *

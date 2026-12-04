@@ -32,10 +32,6 @@ describe('pi plugin metadata', () => {
     expect(plugin?.session?.sessionIdIsFilePath).toBe(true)
   })
 
-  it('does not advertise a permission mode for Pi', () => {
-    expect(plugin?.controls?.permissionPresets).toBeUndefined()
-  })
-
   it('declares no trigger mode segment (Pi has no mode axis)', () => {
     expect(plugin?.configuration?.triggerModeGroupKey).toBeUndefined()
   })

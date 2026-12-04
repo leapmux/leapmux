@@ -68,6 +68,11 @@ func Registration() agent.Registration {
 		// style group is static, but its launch-only axis joins the known ids so
 		// a stored value survives a settings write.
 		AdditionalOptionIDs: []string{contracts.QwenConfigReasoningEffort, OptionOutputStyle},
+		// Qwen uses its session modes as approval modes on the permission-mode axis.
+		PermissionPresets: agent.PermissionPresets{
+			agent.PermissionPresetSmart:  {agent.OptionIDPermissionMode: contracts.QwenModeAuto},
+			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: contracts.QwenModeYolo},
+		},
 		PermissionDefaults: agent.PermissionDefaults{
 			// Both halves are Default. Qwen's own default is `auto`, whose classifier
 			// approves actions with no prompt, so neither a new nor a resumed

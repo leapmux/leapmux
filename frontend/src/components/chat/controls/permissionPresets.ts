@@ -127,13 +127,14 @@ export function applyPermissionPreset(
   presets: PermissionPresetController | undefined,
   choice: PermissionPresetChoice,
 ): Promise<void> {
-  const preset = choice === 'unspecified'
-    ? undefined
-    : presets?.[choice]
+  if (choice === 'unspecified')
+    return Promise.resolve()
+  const preset = presets?.[choice]
   if (!presets?.apply || !preset)
     return Promise.resolve()
   return Promise.resolve(presets.apply({
     sets: { ...preset.sets },
+    permissionPreset: choice,
   }))
 }
 

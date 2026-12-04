@@ -200,7 +200,7 @@ func TestInputRecoveryCleanupFailureCannotBeBypassedByASettingsRestart(t *testin
 	require.NoError(t, err)
 	// A settings request can pass its running-process check before
 	// recovery stops that process, then reach this restart afterward.
-	_, err = svc.restartAgentPreservingSession(row, storedRestartOptions, settingsRestartMessages, restartTurnEndPending, nil)
+	_, err = svc.restartAgentPreservingSession(row, storedRestartOptions, settingsRestartMessages, restartTurnEndPending, nil, nil)
 	assert.Error(t, err, "a direct restart must enforce the same control cleanup")
 	assert.Equal(t, 1, starts.count(), "cleanup failure must prevent every replacement launch")
 	after, err := originalQueries.GetAgentByID(t.Context(), id)

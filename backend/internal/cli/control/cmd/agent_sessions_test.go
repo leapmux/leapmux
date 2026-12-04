@@ -40,7 +40,7 @@ func (w *sessionsWorker) DispatchWith(_ context.Context, _ channel.Caller, req *
 	w.methods = append(w.methods, req.GetMethod())
 	switch req.GetMethod() {
 	case leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure:
-		writeProtoResponse(rw, &leapmuxv1.ListAvailableProvidersResponse{Providers: w.providers})
+		writeProtoResponse(rw, &leapmuxv1.ListAvailableProvidersResponse{Providers: availableProviderRecords(w.providers...)})
 	case leapmuxv1connect.WorkerAgentServiceListAgentSessionsProcedure:
 		var in leapmuxv1.ListAgentSessionsRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)

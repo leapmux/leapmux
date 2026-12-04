@@ -186,6 +186,9 @@ type workerFeedSource struct {
 	// readAgents reads the row of each agent that the Worker holds open. An
 	// agent that the result leaves out is not open on the Worker.
 	readAgents func(ctx context.Context, agentIDs []string) (map[string]*leapmuxv1.AgentInfo, error)
+	// acknowledgementsOnly delivers the installed interest. The consumer
+	// reads its own baseline when it receives the acknowledgement.
+	acknowledgementsOnly bool
 	// clock supplies the timers of the watch.
 	clock quartz.Clock
 }
@@ -300,6 +303,9 @@ const (
 	feedRefused
 	// feedRejected reports a tab that the Worker did not watch.
 	feedRejected
+	// feedAcknowledged gives the exact installed interest to consumers that
+	// read their own baseline.
+	feedAcknowledged
 )
 
 // feedOutput is one output of a workerFeed, in the order of the watch.
@@ -323,6 +329,8 @@ type feedOutput struct {
 	retrying         bool
 	rejection        *leapmuxv1.WatchRejection
 	rejectedTerminal bool
+	ack              *leapmuxv1.WatchUpdateAck
+	ackGeneration    uint64
 }
 
 // The timers of a workerFeed, by their tags for a test clock.
@@ -433,12 +441,13 @@ const (
 // feedInput is one item of workerFeed.inputs. session is the number of the
 // subscription that it belongs to.
 type feedInput struct {
-	kind     feedInputKind
-	session  int
-	agent    *leapmuxv1.AgentEvent
-	terminal *leapmuxv1.TerminalEvent
-	ack      *leapmuxv1.WatchUpdateAck
-	err      error
+	kind          feedInputKind
+	session       int
+	agent         *leapmuxv1.AgentEvent
+	terminal      *leapmuxv1.TerminalEvent
+	ack           *leapmuxv1.WatchUpdateAck
+	ackGeneration uint64
+	err           error
 }
 
 // feedLevelRead is the result of one read of the agents. first marks the
@@ -518,9 +527,17 @@ func (f *workerFeed) runSession(ctx context.Context, session int) (bool, error) 
 		delivered.Store(true)
 		f.input(ctx, feedInput{kind: inputTerminal, session: session, terminal: te})
 	}
-	onAck := func(ack *leapmuxv1.WatchUpdateAck) {
+	lookupRetryExhausted := make(chan struct{}, 1)
+	onAck := func(update streamevents.UpdateAcknowledgement) {
 		delivered.Store(true)
-		f.input(ctx, feedInput{kind: inputAck, session: session, ack: ack})
+		if f.source.acknowledgementsOnly && update.LookupRetryExhausted {
+			select {
+			case lookupRetryExhausted <- struct{}{}:
+			default:
+			}
+			return
+		}
+		f.input(ctx, feedInput{kind: inputAck, session: session, ack: update.Response, ackGeneration: update.Generation})
 	}
 	sub := streamevents.NewSubscription(transport, streamevents.NewAgentCursor(), streamevents.NewTerminalCursor(),
 		onAgent, onTerminal, nil, streamevents.WithUpdateAck(onAck), streamevents.WithTerminalNotifications(),
@@ -540,6 +557,8 @@ func (f *workerFeed) runSession(ctx context.Context, session int) (bool, error) 
 		select {
 		case <-ctx.Done():
 			return delivered.Load(), nil
+		case <-lookupRetryExhausted:
+			return delivered.Load(), cli.Newf(cli.CodeUnavailable, "the Worker could not look up the watched requests after retrying")
 		case <-sub.Done():
 			err := sub.EndErr()
 			if err == nil {
@@ -648,6 +667,10 @@ func (q *feedSequencer) input(ctx context.Context, in feedInput) bool {
 			if !q.send(ctx, feedOutput{kind: feedRejected, rejection: rejection, rejectedTerminal: true}) {
 				return false
 			}
+		}
+		if q.f.source.acknowledgementsOnly {
+			q.stopAckTimer()
+			return q.send(ctx, feedOutput{kind: feedAcknowledged, ack: in.ack, ackGeneration: in.ackGeneration})
 		}
 		return q.seq.RequestRead(ctx)
 	case inputDown:

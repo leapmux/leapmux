@@ -7,7 +7,6 @@ import { qoderCompactionBoundary, qoderCompactionStart, qoderNotificationEntry }
 import { qoderOutputFilePaths } from './extractors/outputFilePaths'
 import { qoderResultDivider } from './extractors/resultDivider'
 import { qoderExtractRow } from './extractors/row'
-import { qoderControls } from './pluginControls'
 import { qoderNeedsRequest, qoderSpanRole } from './spanRole'
 
 const qoderPlugin: ProviderPlugin = {
@@ -21,7 +20,6 @@ const qoderPlugin: ProviderPlugin = {
     extractRow: qoderExtractRow,
     extractDivider: qoderResultDivider,
   },
-  controls: qoderControls,
   session: {
     compactionBoundaryFromMessage: qoderCompactionBoundary,
   },

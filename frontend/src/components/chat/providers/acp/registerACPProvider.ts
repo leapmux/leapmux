@@ -1,6 +1,5 @@
 import type { MessageCategory } from '../../messageClassifier'
-import type { ProviderPermissionPresets } from '../../providerSettings'
-import type { AttachmentCapabilities, ProviderConfigurationCapability, ProviderControlCapability, ProviderPlugin, ProviderTranscriptCapability } from '../capabilities'
+import type { AttachmentCapabilities, ProviderConfigurationCapability, ProviderPlugin, ProviderTranscriptCapability } from '../capabilities'
 import type { ACPToolCallAdapter } from './extractors/toolCall'
 import type { ACPNativeNotifications } from './notification'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -59,8 +58,6 @@ export interface ACPProviderOptions {
    * Omit to disable plan-mode wiring (e.g. Goose has no plan mode).
    */
   planValue?: string
-  /** Provider-native presets for standard permission actions. */
-  permissionPresets?: ProviderPermissionPresets
   /**
    * Provider-specific classification of a `tool_call_update` session update.
    * Returns a `tool_use` category when the provider recognizes its own wire
@@ -128,13 +125,6 @@ export function createACPProvider(opts: Omit<ACPProviderOptions, 'provider'>): P
   }
   // Each hook below is composed from the options and imported readers only: the
   // registration rule refuses a hook that a local value supplies.
-  //
-  // The Worker reads each control request, builds each answer, and records the
-  // decision that words a saved answer, so the browser keeps only the permission
-  // presets.
-  const controls: ProviderControlCapability = opts.permissionPresets !== undefined
-    ? { permissionPresets: opts.permissionPresets }
-    : {}
   const configuration: ProviderConfigurationCapability = {
     attachments: opts.attachments,
     ...(opts.planValue !== undefined
@@ -185,7 +175,6 @@ export function createACPProvider(opts: Omit<ACPProviderOptions, 'provider'>): P
           },
         }
       : {}),
-    controls,
     configuration,
   }
 

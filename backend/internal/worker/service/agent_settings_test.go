@@ -1121,10 +1121,11 @@ func TestApplySettingsViaRestartBroadcastsConfirmedCatalog(t *testing.T) {
 
 	dbAgent, err := svc.Queries.GetAgentByID(ctx, agentID)
 	require.NoError(t, err)
-	settled, result := svc.applySettingsViaRestart(dbAgent, map[string]string{
+	settings := OptionMap{
 		agent.OptionIDModel:  "opus[1m]",
 		agent.OptionIDEffort: agent.EffortAuto,
-	})
+	}
+	settled, result := svc.applySettingsViaRestart(dbAgent, settings, settings, nil)
 	assert.Equal(t, "opus[1m]", settled[agent.OptionIDModel])
 	assert.NotNil(t, result.SurfacedOptions)
 	assert.Equal(t, 1, restartCalls, "settings restart must use the injectable starter so unit tests do not require a real agent binary")
@@ -1177,10 +1178,11 @@ func TestApplySettingsViaRestartDrainsInputAfterTheReplacedTurn(t *testing.T) {
 	svc.startAgentFn = mockAgentStarter(t, svc, nil)
 	dbAgent, err := svc.Queries.GetAgentByID(ctx, agentID)
 	require.NoError(t, err)
-	svc.applySettingsViaRestart(dbAgent, map[string]string{
+	settings := OptionMap{
 		agent.OptionIDModel:  "opus[1m]",
 		agent.OptionIDEffort: agent.EffortAuto,
-	})
+	}
+	svc.applySettingsViaRestart(dbAgent, settings, settings, nil)
 
 	require.Eventually(t, func() bool {
 		snapshot, snapshotErr := svc.InputQueue.Snapshot(ctx, agentID)
@@ -2031,7 +2033,7 @@ func TestApplySettingsViaRestartCarriesSafeDefaultProvenance(t *testing.T) {
 
 	dbAgent, err := svc.Queries.GetAgentByID(ctx, agentID)
 	require.NoError(t, err)
-	svc.applySettingsViaRestart(dbAgent, OptionMap(stored))
+	svc.applySettingsViaRestart(dbAgent, OptionMap(stored), OptionMap(stored), nil)
 
 	select {
 	case opts := <-launched:

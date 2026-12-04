@@ -6,6 +6,7 @@ import { workerAgent, workerGit, workerTerminal } from '~/api/workerRpc'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitMode } from '~/hooks/useGitModeState'
 import { menuOptions, menuTriggerText, pickMenuValue } from '~/test-support/menu'
+import { availableProvidersResponse } from '~/test-support/workerRpcMocks'
 import { ChangeBranchDialog } from './ChangeBranchDialog'
 
 vi.mock('~/api/clients', () => ({
@@ -46,9 +47,7 @@ vi.mock('~/api/workerRpc', () => ({
   },
   workerAgent: {
     openAgent: vi.fn(),
-    listAvailableProviders: vi.fn(async () => ({
-      providers: [AgentProvider.CLAUDE_CODE],
-    })),
+    listAvailableProviders: vi.fn(async () => availableProvidersResponse([AgentProvider.CLAUDE_CODE])),
   },
 }))
 

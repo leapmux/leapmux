@@ -240,6 +240,9 @@ func (e streamEvent) TextLine() string {
 	if e.Source != "" {
 		fmt.Fprintf(&b, " source=%s", e.Source)
 	}
+	if e.Kind == kindAgentRequest && e.Request != "" {
+		fmt.Fprintf(&b, " request=%s", e.Request)
+	}
 	if e.Sequence != nil {
 		fmt.Fprintf(&b, " sequence=%d", *e.Sequence)
 	}

@@ -22,7 +22,19 @@ const realShellWindow = 30 * time.Second
 // realShellContext is the context of a wait on a real shell process.
 func realShellContext(t *testing.T) context.Context {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), realShellWindow)
+	return shellTestContext(t, realShellWindow)
+}
+
+// realShellStartContext allows one initial-command wait for readiness and
+// another for acknowledgement. The extra time covers process start and exit.
+func realShellStartContext(t *testing.T) context.Context {
+	t.Helper()
+	return shellTestContext(t, 2*initialCommandWait+15*time.Second)
+}
+
+func shellTestContext(t *testing.T, timeout time.Duration) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	t.Cleanup(cancel)
 	return ctx
 }

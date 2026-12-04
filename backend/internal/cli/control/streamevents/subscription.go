@@ -63,7 +63,7 @@ type Subscription struct {
 	// onUpdateAck runs for each acknowledgement of the current interest, on
 	// the Transport's frame goroutine and outside every lock. Nil ignores
 	// them. See WithUpdateAck.
-	onUpdateAck func(*leapmuxv1.WatchUpdateAck)
+	onUpdateAck func(UpdateAcknowledgement)
 
 	// terminalNotifications passes the notification-class frames of a
 	// terminal to onTerminal. See WithTerminalNotifications.
@@ -140,6 +140,14 @@ const subscriptionRetryTimerTag = "subscription-retry"
 // SubscriptionOption changes one NewSubscription setting.
 type SubscriptionOption func(*Subscription)
 
+// UpdateAcknowledgement reports the active stream generation and whether
+// the subscription spent its lookup retry budget for this interest.
+type UpdateAcknowledgement struct {
+	Response             *leapmuxv1.WatchUpdateAck
+	Generation           uint64
+	LookupRetryExhausted bool
+}
+
 // WithClock sets the clock that supplies retry timers.
 func WithClock(clock quartz.Clock) SubscriptionOption {
 	if clock == nil {
@@ -160,7 +168,7 @@ func WithClock(clock quartz.Clock) SubscriptionOption {
 // after that read reaches the consumer as an event. The callback runs on the
 // frame goroutine, so it must not wait for a call over the same transport.
 // Hand the work to another goroutine instead.
-func WithUpdateAck(onUpdateAck func(*leapmuxv1.WatchUpdateAck)) SubscriptionOption {
+func WithUpdateAck(onUpdateAck func(UpdateAcknowledgement)) SubscriptionOption {
 	return func(s *Subscription) {
 		s.onUpdateAck = onUpdateAck
 	}
@@ -546,6 +554,7 @@ func (s *Subscription) dispatchUpdateAck(ack *leapmuxv1.WatchUpdateAck) {
 		// force, so the deferred call logs its rejections and hands it to
 		// onUpdateAck.
 		acknowledgesCurrent bool
+		ackGeneration       uint64
 	)
 	s.mu.Lock()
 	defer func() {
@@ -562,7 +571,7 @@ func (s *Subscription) dispatchUpdateAck(ack *leapmuxv1.WatchUpdateAck) {
 				"attempts", attempts)
 		}
 		if acknowledgesCurrent && s.onUpdateAck != nil {
-			s.onUpdateAck(ack)
+			s.onUpdateAck(UpdateAcknowledgement{Response: ack, Generation: ackGeneration, LookupRetryExhausted: logOnce})
 		}
 	}()
 	ackId := ack.GetUpdateId()
@@ -574,6 +583,7 @@ func (s *Subscription) dispatchUpdateAck(ack *leapmuxv1.WatchUpdateAck) {
 		return
 	}
 	acknowledgesCurrent = true
+	ackGeneration = s.generation
 	if s.lastReq == nil {
 		// No interest to restate. Check before consuming an attempt so a spurious
 		// LOOKUP_FAILED ack (e.g. one racing a fresh open before lastReq is set)

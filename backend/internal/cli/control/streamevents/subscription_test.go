@@ -271,7 +271,7 @@ func TestSubscription_WithUpdateAckReceivesOnlyTheCurrentAcknowledgement(t *test
 	tr := &fakeTransport{}
 	var acks []*leapmuxv1.WatchUpdateAck
 	sub := NewSubscription(tr, NewAgentCursor(), NewTerminalCursor(), nil, nil, nil,
-		WithUpdateAck(func(ack *leapmuxv1.WatchUpdateAck) { acks = append(acks, ack) }))
+		WithUpdateAck(func(update UpdateAcknowledgement) { acks = append(acks, update.Response) }))
 	t.Cleanup(sub.Cancel)
 
 	require.NoError(t, sub.Update(context.Background(), notifyInterest("a-1")))
@@ -317,7 +317,7 @@ func TestSubscription_WithUpdateAckReceivesAnAcknowledgementThatPrecedesTheOpen(
 	tr := &openingAckTransport{}
 	var acks []*leapmuxv1.WatchUpdateAck
 	sub := NewSubscription(tr, NewAgentCursor(), NewTerminalCursor(), nil, nil, nil,
-		WithUpdateAck(func(ack *leapmuxv1.WatchUpdateAck) { acks = append(acks, ack) }))
+		WithUpdateAck(func(update UpdateAcknowledgement) { acks = append(acks, update.Response) }))
 	t.Cleanup(sub.Cancel)
 
 	require.NoError(t, sub.Update(context.Background(), notifyInterest("a-1")))
@@ -1059,6 +1059,8 @@ func TestSubscription_LookupFailedRetryDoesNotReopenAfterCancel(t *testing.T) {
 func TestSubscription_LookupFailedRetryBudgetExhausts(t *testing.T) {
 	tr := &fakeTransport{}
 	sub, clk := newRetrySub(t, tr)
+	var lastAck UpdateAcknowledgement
+	sub.onUpdateAck = func(ack UpdateAcknowledgement) { lastAck = ack }
 	sub.retry = fastRetry() // 3 attempts, 10 -> 20 -> 30ms, jitterless
 	ctx := testutil.DeadlineContext(t)
 	newTimer, stopTimer := testutil.NewTimerTraps(t, clk.Mock, subscriptionRetryTimerTag)
@@ -1078,6 +1080,7 @@ func TestSubscription_LookupFailedRetryBudgetExhausts(t *testing.T) {
 	}
 	for i, want := range wantLadder {
 		pushLookupFailed(tr, "a-missing")
+		assert.False(t, lastAck.LookupRetryExhausted)
 		delay := testutil.WaitForTimer(t, ctx, newTimer)
 		assert.Equal(t, want, delay, "retry %d waits its ladder rung", i+1)
 		testutil.AdvanceAndAwaitStop(t, ctx, clk.Mock, delay, stopTimer)
@@ -1094,6 +1097,8 @@ func TestSubscription_LookupFailedRetryBudgetExhausts(t *testing.T) {
 	// The worker keeps rejecting: the ack past exhaustion must arm nothing at
 	// all -- this is where the unbounded ladder used to compound.
 	pushLookupFailed(tr, "a-missing")
+	assert.True(t, lastAck.LookupRetryExhausted, "a long-lived feed can reopen the exhausted subscription")
+	assert.NotZero(t, lastAck.Generation)
 	attempts, inFlight := retryState(sub)
 	assert.Equal(t, len(wantLadder), attempts, "exactly maxAttempts retries consumed")
 	assert.False(t, inFlight, "an ack past exhaustion must not arm a retry")
@@ -2233,7 +2238,7 @@ func TestSubscription_OpeningAckCallbackCanCallCancelWithoutDeadlock(t *testing.
 	var sub *Subscription
 	called := make(chan struct{})
 	sub = NewSubscription(tr, NewAgentCursor(), NewTerminalCursor(), nil, nil, nil,
-		WithUpdateAck(func(*leapmuxv1.WatchUpdateAck) {
+		WithUpdateAck(func(UpdateAcknowledgement) {
 			sub.Cancel()
 			close(called)
 		}))
@@ -2402,7 +2407,7 @@ func TestSubscription_DispatchUpdateAckSingleLockStaleTerminalAndConcurrentRejec
 	}
 	sub = NewSubscription(tr, NewAgentCursor(), NewTerminalCursor(), nil, nil, nil,
 		WithClock(clk),
-		WithUpdateAck(func(*leapmuxv1.WatchUpdateAck) {
+		WithUpdateAck(func(UpdateAcknowledgement) {
 			checkOutsideLock("onUpdateAck")
 			ackCount.Add(1)
 		}),

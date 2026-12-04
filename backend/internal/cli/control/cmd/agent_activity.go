@@ -352,7 +352,8 @@ func (f *activityFeed) subscribeOnce(ctx context.Context, clock quartz.Clock, de
 	}
 	acked := make(chan struct{})
 	var ackOnce sync.Once
-	onAck := func(ack *leapmuxv1.WatchUpdateAck) {
+	onAck := func(update streamevents.UpdateAcknowledgement) {
+		ack := update.Response
 		delivered.Store(true)
 		ackOnce.Do(func() {
 			onSubscribed()

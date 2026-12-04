@@ -77,9 +77,7 @@ func (a *Agent) configure(clock quartz.Clock) acp.Hooks {
 		ConfigOptionRequiresIdle: func(id, value string) bool {
 			return value == "true" && (id == contracts.DiracConfigYolo || id == contracts.DiracConfigAutoApprove)
 		},
-		WithBypassPermission: func(claim func()) {
-			a.WithOptionValue(contracts.DiracConfigYolo, "true", claim)
-		},
+		WithBypassPermission:   a.BypassPresetHook(Registration().PermissionPresets),
 		PermissionAllowsBypass: permissionAllowsBypass,
 		ModeChannel:            acp.ModeChannelPermissionMode,
 		EffortConfigID:         contracts.DiracConfigReasoningEffort,

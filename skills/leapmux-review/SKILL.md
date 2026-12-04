@@ -27,11 +27,14 @@ Write the brief under `.leapmux/tmp/` (`mkdir -p .leapmux/tmp` first) and pass `
 - **Forwarded skill (optional):** If the user includes `/<skill>`, `/skill:<skill>`, or `$<skill>`, add at the top of the brief: `Load and follow the <skill> skill first before reviewing.`
 - **Mandatory review boundary:** `Review only. Do NOT modify tracked repository files or git state. Read-only inspection, running tests, builds, linters, or probes to verify claims, and temporary scratch files are allowed.`
 
+If you continue other work while the reviewer runs, start or reuse the coordinator's request watcher described in the **leapmux** skill before launching the reviewer.
+
 For machine-consumable findings, pair `--wait` with `--output-schema`:
 
 ```sh
 leapmux agent open \
   --provider codex \
+  --prefer-permissions smart \
   --title review-auth \
   --no-focus \
   --wait \

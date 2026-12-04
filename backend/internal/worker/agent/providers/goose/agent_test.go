@@ -161,12 +161,60 @@ func TestHelperProcessGooseCLI(*testing.T) {
 				return `{"models":{"currentModelId":"fast-model","availableModels":[{"modelId":"fast-model","name":"Fast Model"}]},"modes":{"currentModeId":"approve","availableModes":[{"id":"auto","name":"Auto"},{"id":"approve","name":"Approve"},{"id":"smart_approve","name":"Smart Approve"}]}}`, false, true
 			}
 			return "", false, false
-		case acp.MethodSessionSetConfigOption, acp.MethodSessionSetModel, acp.MethodSessionSetMode, acp.MethodSessionPrompt:
+		case acp.MethodSessionSetConfigOption, acp.MethodSessionSetMode:
+			if scenario == "mode-refused" {
+				return `{"code":-32602,"message":"unknown permission mode"}`, true, true
+			}
+			if scenario == "mode-internal-error" {
+				return `{"code":-32603,"message":"native service failed"}`, true, true
+			}
+			return `{}`, false, true
+		case acp.MethodSessionSetModel, acp.MethodSessionPrompt:
 			return `{}`, false, true
 		default:
 			return "", false, false
 		}
 	})
+}
+
+func TestStartGooseCLI_ReportsPermissionPresetRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		preset          *leapmuxv1.PermissionPreset
+		internalFailure bool
+	}{
+		{name: "raw mode selection"},
+		{name: "preset selects the mode", preset: &leapmuxv1.PermissionPreset{
+			Kind:    agent.PermissionPresetSmart,
+			Options: Registration().PermissionPresets[agent.PermissionPresetSmart],
+		}},
+		{name: "preset mode write fails internally", internalFailure: true, preset: &leapmuxv1.PermissionPreset{
+			Kind:    agent.PermissionPresetSmart,
+			Options: Registration().PermissionPresets[agent.PermissionPresetSmart],
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scenario, message := "mode-refused", "unknown permission mode"
+			if tc.internalFailure {
+				scenario, message = "mode-internal-error", "native service failed"
+			}
+			installFakeGooseCLI(t, scenario)
+			provider, err := Start(t.Context(), agent.Options{
+				AgentID:                  "goose-mode-refused",
+				WorkingDir:               t.TempDir(),
+				Shell:                    testutil.TestShell(),
+				Options:                  map[string]string{agent.OptionIDPermissionMode: contracts.GooseModeSmartApprove},
+				RequiredPermissionPreset: tc.preset,
+			}, agent.NewProviderServices(&agenttest.Sink{}))
+			require.Nil(t, provider)
+			require.ErrorContains(t, err, message)
+			if tc.preset != nil && !tc.internalFailure {
+				require.ErrorIs(t, err, agent.ErrPermissionPresetUnavailable)
+			} else {
+				require.NotErrorIs(t, err, agent.ErrPermissionPresetUnavailable)
+			}
+		})
+	}
 }
 
 func TestStartGooseCLI_NewSessionHandshake(t *testing.T) {
@@ -563,4 +611,23 @@ func TestGooseToolNotificationLeavesTheUnownedTypeAlone(t *testing.T) {
 		ToolCallID: "tool-1", Meta: json.RawMessage(`{"toolNotification":{"type":"message","params":{"level":"info","logger":"goose"}}}`),
 	}), "a log line without data is claimed and dropped")
 	assert.Empty(t, sink.Messages())
+}
+
+// The standing approval holds while the session runs the mode of the Bypass
+// preset, and in no other mode, Smart Approve included.
+func TestBypassHookFollowsTheBypassPreset(t *testing.T) {
+	t.Parallel()
+	a, _ := newGooseAgentForRPC(t)
+	hook := a.hooks().WithBypassPermission
+	claims := 0
+	for mode, want := range map[string]int{
+		Registration().PermissionPresets[agent.PermissionPresetBypass][agent.OptionIDPermissionMode]: 1,
+		Registration().PermissionPresets[agent.PermissionPresetSmart][agent.OptionIDPermissionMode]:  0,
+		contracts.GooseModeApprove: 0,
+	} {
+		claims = 0
+		a.SetPermissionModeForTest(mode)
+		hook(func() { claims++ })
+		assert.Equalf(t, want, claims, "mode %q", mode)
+	}
 }

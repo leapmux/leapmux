@@ -46,6 +46,8 @@ If you installed `leapmux-delegate`, open one coordinator agent in your reposito
 Wait without polling, inspect each diff, verify tests pass, and summarize what is ready to merge.
 ```
 
+The skill starts or reuses the coordinator's request watcher before opening the children. The watcher follows the coordinator's spawned tabs, sends a `--steer` alert for each request handle, and keeps listening after each alert. See the [core skill](/skills/leapmux/SKILL.md) for the watcher command.
+
 {{< screenshot src="coding-agent-chat" alt="LeapMux coding agent chat streaming inline Edit diffs and permission prompts across Claude Code, Antigravity, and Codex tabs" caption="Each parallel agent streams tool calls, inline diffs, and permission prompts in its own tab and worktree." >}}
 
 ## Run the same workflow from the CLI
@@ -68,14 +70,23 @@ Document the rate-limit configuration and examples in docs/config.md.
 EOF
 ```
 
-Launch three agents in isolated git worktrees branched off `main`:
+Set `WORKER` to the Worker ID from `leapmux worker list`. Check its provider aliases and registered `permission_presets` before launching the agents.
 
 ```sh
-A1=$(leapmux agent open --dir . --provider claude --worktree feat/backend-api --base main \
+leapmux agent providers --worker "$WORKER" --json
+```
+
+Launch three agents in isolated git worktrees branched off `main`. Each launch prefers Smart permissions. The Worker uses the ordinary launch settings if the provider cannot apply the complete Smart preset. Use `--permissions bypass` in place of the preference only when the user explicitly authorizes Bypass for the work.
+
+```sh
+A1=$(leapmux agent open --dir . --worker "$WORKER" --provider claude --prefer-permissions smart \
+  --worktree feat/backend-api --base main \
   --title backend-api --no-focus --file .leapmux/tmp/brief-api.md -q)
-A2=$(leapmux agent open --dir . --provider codex --worktree feat/cli-flags --base main \
+A2=$(leapmux agent open --dir . --worker "$WORKER" --provider codex --prefer-permissions smart \
+  --worktree feat/cli-flags --base main \
   --title cli-flags --no-focus --file .leapmux/tmp/brief-cli.md -q)
-A3=$(leapmux agent open --dir . --provider gemini --worktree feat/docs-update --base main \
+A3=$(leapmux agent open --dir . --worker "$WORKER" --provider gemini --prefer-permissions smart \
+  --worktree feat/docs-update --base main \
   --title docs-update --no-focus --file .leapmux/tmp/brief-docs.md -q)
 ```
 
@@ -85,11 +96,11 @@ Block until the first agent finishes or asks for permission — no sleep loop ne
 leapmux agent wait "$A1" "$A2" "$A3" --any --timeout 20m
 ```
 
-Check whether any agent stopped at a permission prompt (`waiting_for_user`):
+If the wait reports `waiting_for_user`, set `BLOCKED_AGENT` to the agent ID on that row and inspect its requests. For a permission request you intend to approve, set `REQUEST` to the handle shown by `agent requests`.
 
 ```sh
-leapmux agent requests
-leapmux agent approve "$A1"
+leapmux agent requests "$BLOCKED_AGENT"
+leapmux agent approve "$BLOCKED_AGENT" "$REQUEST"
 ```
 
 ## Inspect diffs and merge the results

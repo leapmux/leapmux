@@ -417,6 +417,7 @@ export function createTabView(opts: CreateTabViewOpts) {
           resumeHandle: m.resumeHandle,
           optionValues: m.optionValues,
           optionGroups: m.optionGroups,
+          permissionPresets: m.permissionPresets,
           startupError: m.startupError,
           startupMessage: m.startupMessage,
           startupPrompt: m.startupPrompt,

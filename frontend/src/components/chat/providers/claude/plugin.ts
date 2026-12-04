@@ -8,7 +8,6 @@ import { claudeCompactionBoundary, claudeCompactionStart, claudeNotificationEntr
 import { claudeOutputFilePaths } from './extractors/outputFilePaths'
 import { claudeResultDivider } from './extractors/resultDivider'
 import { claudeExtractRow } from './extractors/row'
-import { claudeControls } from './pluginControls'
 import { claudeRateLimitsFromMessage } from './rateLimits'
 import { claudeContextUsageFromMessage } from './sessionMetadata'
 import { claudeNeedsRequest, claudeSpanRole } from './spanRole'
@@ -28,7 +27,6 @@ const claudeCodePlugin: ProviderPlugin = {
     notificationEntry: claudeNotificationEntry,
     extractDivider: claudeResultDivider,
   },
-  controls: claudeControls,
   session: {
     goalStatusUnconfirmed: true,
     rateLimitsFromMessage: claudeRateLimitsFromMessage,

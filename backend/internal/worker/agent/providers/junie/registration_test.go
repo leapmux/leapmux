@@ -18,6 +18,12 @@ func TestRegistrationRecognizesBraveMode(t *testing.T) {
 	assert.True(t, ids["brave_mode"])
 	assert.True(t, ids["permissionMode"])
 	assert.False(t, ids["brave-auto"])
+	presets := registry.PermissionPresets(leapmuxv1.AgentProvider_AGENT_PROVIDER_JUNIE)
+	require.Len(t, presets, 2)
+	assert.Equal(t, agent.PermissionPresetSmart, presets[0].GetKind())
+	assert.Equal(t, map[string]string{"brave_mode": "brave-auto"}, presets[0].GetOptions())
+	assert.Equal(t, agent.PermissionPresetBypass, presets[1].GetKind())
+	assert.Equal(t, map[string]string{"brave_mode": "on"}, presets[1].GetOptions())
 }
 
 func TestFallbackModesMatchInstalledNativeCatalog(t *testing.T) {

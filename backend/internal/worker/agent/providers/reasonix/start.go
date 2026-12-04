@@ -38,14 +38,12 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 			return acp.Hooks{
 				// A permission reply releases Reasonix's model loop immediately.
 				CancelBeforeControlWithdrawal: true,
-				WithBypassPermission: func(claim func()) {
-					a.WithOptionValue(contracts.ReasonixConfigToolApproval, contracts.ReasonixApprovalYolo, claim)
-				},
-				PermissionAllowsBypass: permissionAllowsBypass,
-				Sink:                   transcript,
-				UpdateMessageID:        a.reasonixUpdateMessageID,
-				AssistantTextKey:       a.reasonixAssistantTextKey,
-				AssistantTextPrepared:  a.reasonixAssistantTextPrepared,
+				WithBypassPermission:          a.BypassPresetHook(Registration().PermissionPresets),
+				PermissionAllowsBypass:        permissionAllowsBypass,
+				Sink:                          transcript,
+				UpdateMessageID:               a.reasonixUpdateMessageID,
+				AssistantTextKey:              a.reasonixAssistantTextKey,
+				AssistantTextPrepared:         a.reasonixAssistantTextPrepared,
 				CaptureReplyReconciliation: func() func(agent.MessageCompletion, bool) error {
 					return a.captureReasonixSteerCompletion(agent.DirectProviderServices(a.Sink()))
 				},

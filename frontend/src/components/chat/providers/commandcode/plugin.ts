@@ -6,7 +6,6 @@ import { commandCodeCompactionBoundary, commandCodeCompactionStart, commandCodeN
 import { commandCodeOutputFilePaths } from './extractors/outputFilePaths'
 import { commandCodeResultDivider } from './extractors/resultDivider'
 import { commandCodeExtractRow } from './extractors/row'
-import { commandCodePermissionPresets } from './permissionPresets'
 import { commandCodeConfiguration } from './pluginConfiguration'
 import { commandCodeNeedsRequest, commandCodeSpanRole } from './spanRole'
 
@@ -21,7 +20,6 @@ const commandCodePlugin: ProviderPlugin = {
     notificationEntry: commandCodeNotificationEntry,
     compactionStart: commandCodeCompactionStart,
   },
-  controls: { permissionPresets: commandCodePermissionPresets },
   session: { compactionBoundaryFromMessage: commandCodeCompactionBoundary },
   configuration: commandCodeConfiguration,
 }

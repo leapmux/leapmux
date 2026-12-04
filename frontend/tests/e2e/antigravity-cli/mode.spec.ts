@@ -6,15 +6,19 @@ import { sendNativeAnswer } from '../helpers/nativeConversation'
 import { chooseNativeModeWithNotice } from '../helpers/nativeModeChange'
 import { createNativePermissionFileWrite, exerciseNativePermissionDecision, exerciseNativePermissionWrite } from '../helpers/nativePermission'
 import { currentNativeAgent } from '../helpers/nativeScenario'
-import { expectSettingsOptionsOffered } from '../helpers/nativeSettings'
 import { bashToolCall } from '../helpers/providerToolCalls'
 import { quotePosixShellArgument } from '../helpers/shellArguments'
-import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
+import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, offeredSettingsOptions, waitForSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { exerciseAntigravityAutoEditWrite } from './scenarios'
 
 antigravityTest('changes native permission modes and restores the actual file permission behavior', async ({ native, page }) => {
   await waitForSettingsHydrated(page)
-  await expectSettingsOptionsOffered(page, 'permissionMode', Object.values(ANTIGRAVITY_MODE))
+  expect(await offeredSettingsOptions(page, 'permissionMode')).toEqual(expect.arrayContaining([
+    ANTIGRAVITY_MODE.Default,
+    ANTIGRAVITY_MODE.AcceptEdits,
+    ANTIGRAVITY_MODE.Plan,
+    ANTIGRAVITY_MODE.Bypass,
+  ]))
   await chooseSettingsOption(page, 'permissionMode-default')
   await waitForSettingsIdle(page)
   await exerciseNativePermissionWrite(native)

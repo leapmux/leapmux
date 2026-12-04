@@ -70,6 +70,12 @@ func Registration() agent.Registration {
 		// be Factory's account catalog, which a mock-backed run never reaches.
 		OptionGroups:        staticOptionGroups,
 		AdditionalOptionIDs: []string{agent.OptionIDEffort},
+		// Droid's autonomy modes are the permission-mode axis. Auto (High) answers
+		// every call at once, which is what Bypass means.
+		PermissionPresets: agent.PermissionPresets{
+			agent.PermissionPresetSmart:  {agent.OptionIDPermissionMode: contracts.DroidModeAutoMedium},
+			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: contracts.DroidModeAutoHigh},
+		},
 		// A new session, and a session that stored no mode, run Default: Droid's
 		// own read-only autonomy, which asks before a tool that changes something.
 		PermissionDefaults: agent.PermissionDefaults{

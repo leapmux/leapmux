@@ -74,14 +74,22 @@ func (a *Agent) configure(opts agent.Options) acp.Hooks {
 		a.usageDone = make(chan struct{})
 	}
 	a.stateMu.Unlock()
+	bypass := Registration().PermissionPresets[agent.PermissionPresetBypass]
 	return acp.Hooks{
 		// A dismissed question lets Kiro's model continue. Cancel the native
 		// turn before releasing its controls so interruption cannot start another request.
 		CancelBeforeControlWithdrawal: true,
+		// Kiro keeps its policy preset outside the ACP options, so the hook compares
+		// it with the policy that the Bypass preset selects.
 		WithBypassPermission: func(claim func()) {
 			a.stateMu.Lock()
 			defer a.stateMu.Unlock()
-			if a.policy.current == contracts.KiroPolicyPresetAllowAll {
+			if agent.PermissionPresetMatches(bypass, func(id string) string {
+				if id == contracts.KiroOptionPolicyPreset {
+					return a.policy.current
+				}
+				return ""
+			}) {
 				claim()
 			}
 		},

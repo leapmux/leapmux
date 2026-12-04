@@ -53,6 +53,11 @@ func Registration() agent.Registration {
 		DefaultModels:    cursorCLIAvailableModels,
 		OptionGroups:     cursorStaticOptionGroups,
 		NormalizeModelID: normalizeCursorModelID,
+		PermissionPresets: agent.PermissionPresets{
+			// Bypass selects Cursor's native Run Everything launch flag, which the existing
+			// restart lifecycle applies.
+			agent.PermissionPresetBypass: {contracts.CursorOptionBypassPermissions: "true"},
+		},
 		PermissionDefaults: agent.PermissionDefaults{
 			Fallback: ModeAgent,
 		},

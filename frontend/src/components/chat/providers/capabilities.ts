@@ -1,23 +1,29 @@
 // The provider plugin's capabilities, grouped by the reader that asks for them.
 //
-// A plugin groups its hooks into four capabilities.
-// The transcript reader uses `transcript`. The permission presets use `controls`.
-// The connection uses `session`. Agent settings use `configuration`.
+// A plugin groups its hooks into three capabilities.
+// The transcript reader uses `transcript`. The connection uses `session`.
+// Agent settings use `configuration`.
 // Each reader uses the capability that owns its work.
 // A single interface of optional hooks let each reader access unrelated hooks.
 // An unverified optional member could then remain undefined through four layers.
 //
 // Every registered provider requires `transcript` to read its wire format into rows.
-// The other three capabilities remain optional where the provider supplies none.
+// The other two capabilities remain optional where the provider supplies none.
 // Their members remain optional only where the protocol supplies no value.
-// A provider without a control channel omits `controls`.
+//
+// No capability handles a control request. The Worker reads each request and builds
+// each answer (`Provider.ReadControlRequest` and `Provider.AnswerControlRequest` in
+// Go): the browser draws the neutral prompt that the Worker sends, and sends back a
+// neutral decision. A saved answer reads from the prompt and the decision that the
+// Worker records with it (~/components/chat/controlDecisionSummary.ts). The Worker
+// also states each provider's permission presets and publishes them with the agent
+// (`AgentInfo.permissionPresets`).
 
 import type { MessageCategory } from '../messageClassifier'
 import type { AssistantTextSegment } from '../model/assistantText'
 import type { CompactionDetails, NotificationEntry } from '../model/notification'
 import type { ChatRow } from '../model/row'
 import type { ToolCall } from '../model/toolCall'
-import type { ProviderPermissionPresets } from '../providerSettings'
 import type { ResolvedMessageContent, RowExtractionInput } from '../rowExtractionTypes'
 import type { TurnEndDetails, TurnOutcome } from '../turnEndLabel'
 import type { AgentProvider, AssembledMessageKind, LandmarkKind, MessageCompletion, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -194,22 +200,6 @@ export interface ProviderTranscriptCapability {
    * outcome to choose its details.
    */
   extractDivider: (parsed: unknown, outcome: TurnOutcome) => TurnEndDetails | null
-}
-
-/**
- * The control facts that a provider states in the browser: the presets of its
- * permission actions.
- *
- * Nothing here reads a control request, builds an answer, or words a saved answer.
- * The Worker reads each request and builds each answer (`Provider.ReadControlRequest`
- * and `Provider.AnswerControlRequest` in Go): the browser draws the neutral prompt
- * that the Worker sends, and sends back a neutral decision. A saved answer reads
- * from the prompt and the decision that the Worker records with it
- * (~/components/chat/controlDecisionSummary.ts).
- */
-export interface ProviderControlCapability {
-  /** Provider-native presets for standard permission actions. */
-  permissionPresets?: ProviderPermissionPresets
 }
 
 /**
@@ -406,7 +396,6 @@ export interface ProviderConfigurationCapability {
  */
 export interface ProviderPlugin {
   transcript: ProviderTranscriptCapability
-  controls?: ProviderControlCapability
   session?: ProviderSessionCapability
   configuration?: ProviderConfigurationCapability
 }

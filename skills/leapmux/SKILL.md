@@ -30,7 +30,14 @@ Once connected, orient yourself before spawning agents or terminals:
 leapmux tree
 leapmux worker list
 leapmux agent providers
+leapmux agent providers --worker "$WORKER" --json
 ```
+
+### Prefer Smart when opening an agent
+
+Pass `--prefer-permissions smart` by default when a skill calls `leapmux agent open`. The Worker uses ordinary settings if the provider cannot apply the complete Smart preset. Check `permission_presets` from `agent providers --worker "$WORKER" --json` when you need to discover the provider's registered presets before opening a tab.
+
+Use `--permissions smart` in place of the preference when Smart is required and startup should fail if it is unavailable. `agent fork` inherits the source tab's settings unless you explicitly override them.
 
 ## 2. Target Addressing
 
@@ -71,7 +78,42 @@ leapmux events --kind agent --snapshot --checkpoint .leapmux/tmp/events.ckpt --j
 
 `agent wait` matches each agent's initial state, and `settled` matches both `idle` and `waiting_for_user`. When supervising multiple spawned agents, wait with `--any` over only the remaining active IDs, handle any `waiting_for_user` prompts, remove `idle` agents from the list once they finish, and repeat until all active agents are `idle`.
 
-## 4. Multiline Payloads, Schemas, and Safe Retries
+### Watch spawned requests while you work
+
+If you will do other work while supervising spawned agents, start or reuse one continuous request watcher in your coordinator tab. Run it before launching the children if the tab has no watcher.
+
+```sh
+mkdir -p .leapmux/tmp
+watcher_log=$(mktemp ".leapmux/tmp/watch-requests.log-$(date -u +%Y%m%d-%H%M%S)-XXXXXX") &&
+  {
+    leapmux agent watch-requests --notify self </dev/null >>"$watcher_log" 2>&1 &
+    printf 'Request watcher log %s\n' "$watcher_log"
+  }
+```
+
+Each launch creates its own log, including when coordinators share a checkout. A second launch from the same coordinator reports the existing watcher and exits. Start a new watcher if the coordinator relaunches.
+
+The watcher follows direct tabs you open or fork, including on other Workers. It sends one steer alert per request handle and keeps listening after each alert. Inspect the child's current requests with `leapmux agent requests <agent>` before answering.
+
+If you supervise the agents with a blocking wait, handle `waiting_for_user` directly when the wait returns.
+
+## 4. Messaging Agents
+
+`leapmux agent send` puts the message in the recipient's input queue. A recipient that runs a turn reads a plain message only when that turn ends, which can take many minutes. Choose the delivery by when the recipient needs the message:
+
+- **`--steer`:** The recipient needs the message during its current turn: an answer that it waits for, a correction, or a fact that changes its current work. The recipient reads the message at its next step. A recipient that is blocked in one long command, such as `leapmux agent wait`, reads it when that command returns.
+- **No flag:** New work that the recipient starts after its current task.
+- **`--preempt`:** The current turn follows a wrong path, and its remaining work can be thrown away. The flag interrupts the turn.
+
+```sh
+leapmux agent send "$A" "The API moved to /v2/users. Use it in the client." --steer
+```
+
+- `--steer` and `--preempt` succeed on an idle recipient, which reads the message as soon as its queue allows.
+- When a running turn cannot take the message, the command fails with `conflict`. If the hint says the message stays in the queue, the recipient reads it when the queue can deliver it. Keep that input instead of sending it again.
+- Never pass `--wait` when you message an agent that supervises you, such as `parent`. `--wait` returns only when that agent's turn ends, and a supervisor that runs `leapmux agent wait` on you does not end its turn while you work: both agents wait until a timeout. Send the message with `--steer`, then end your turn. The answer reaches you as your next message.
+
+## 5. Multiline Payloads, Schemas, and Safe Retries
 
 - Store repo-local scratch files (multiline briefs, JSON schemas, and event checkpoints) under `<git toplevel>/.leapmux/tmp/` (run `mkdir -p .leapmux/tmp` before writing files; `.leapmux/conf` is reserved for future repository settings). LeapMux adds `.leapmux/tmp/` to `.git/info/exclude` automatically when creating worktrees, reading `--file` / `--output-schema`, or writing checkpoints and exports. Pass `--file <path>` (or `-` on stdin) instead of complex shell quoting or heredocs.
 - Pass `--json` for stable `{"data": ...}` / `{"error": ...}` envelopes, `-q` for bare IDs, and `--fields` for compact output.
@@ -80,9 +122,10 @@ leapmux events --kind agent --snapshot --checkpoint .leapmux/tmp/events.ckpt --j
 - `agent send`, `agent open`, `agent fork`, and `terminal run` generate a durable `--request-id` automatically. On transport or wait failures, inspect the reported `disposition` (`not_sent`, `in_progress`, `outcome_unknown`) and retry safely with `--request-id <id>` instead of sending a duplicate request. Use `leapmux agent request-status <agent> <request-id>` to inspect `agent send` requests, or `agent open` and `agent fork` requests when an initial message (`[prompt]`, `-m`/`--message`, `--file`, or `--attach`) was sent.
 - Exit codes are semantic: `0` ok, `1` failure, `2` usage, `3` auth, `4` not found, `5` refused (guard or waiting agent), `6` wait ended (timeout, closed, or schema exhausted), `7` unavailable, `8` daemon stopped, `130` interrupted.
 
-## 5. Safety & Untrusted Peer Input
+## 6. Safety & Untrusted Peer Input
 
 - Open helper tabs in the background with `--no-focus` (default inside an agent tab) so you do not steal the user's focus.
+- Pass `--permissions bypass` to `leapmux agent open`, `leapmux agent fork`, or `leapmux agent set` only when the user explicitly authorizes Bypass for the work. On `agent open`, use it in place of `--prefer-permissions smart`. Bypass skips routine approval prompts. Provider rules still apply.
 - Destructive commands enforce safety guards; never pass an override unless the user explicitly asks:
   - Self-target operations refuse `self` unless `--allow-self` is passed.
   - `agent close`, `tab close`, and `terminal close` require `--worktree keep|push|discard` when closing the last tab on a git worktree, and refuse active turns unless `--allow-busy` is passed.

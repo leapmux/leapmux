@@ -1,6 +1,6 @@
 # Delegated Agent Brief Template & Recovery Checklist
 
-Write one file per delegated agent and pass it with `leapmux agent open --file <path>`.
+Write one file per delegated agent and pass it with `leapmux agent open --prefer-permissions smart --file <path>`.
 
 ## Brief Template
 
@@ -27,6 +27,11 @@ Report:
 1. Files changed and why
 2. Verification commands run and exact pass/fail results
 3. Any blockers or assumptions needing coordinator review
+
+## Reaching the Coordinator
+- If a question blocks you, send it with `leapmux agent send parent "..." --steer`, then end your turn. The answer arrives as your next message.
+- If a provider permission request or question pauses your turn, the coordinator's watcher alerts it. Continue once the coordinator resolves the request.
+- A fact that the coordinator needs before you finish: run `leapmux agent send parent "..." --steer`, and continue. Without `--steer`, the coordinator reads it only after its own turn ends.
 ```
 
 ## Stall and Failure Triage Checklist

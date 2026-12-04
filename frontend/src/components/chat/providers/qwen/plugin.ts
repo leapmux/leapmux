@@ -6,7 +6,6 @@ import { qwenAgentTurnEnd } from './classification'
 import { qwenOutputFilePaths } from './extractors/outputFilePaths'
 import { qwenToolCallAdapter } from './extractors/toolCall'
 import { qwenNativeNotifications } from './notification'
-import { qwenPermissionPresets } from './permissionPresets'
 
 registerACPProvider({
   provider: AgentProvider.QWEN_CODE,
@@ -22,8 +21,6 @@ registerACPProvider({
   outputFilePaths: qwenOutputFilePaths,
   defaultPermissionMode: QWEN_MODE.Default,
   planValue: QWEN_MODE.Plan,
-  // Qwen uses its session modes as approval modes on the permission-mode axis.
-  permissionPresets: qwenPermissionPresets,
   agentTurnEnd: qwenAgentTurnEnd,
   nativeNotifications: qwenNativeNotifications,
 })

@@ -39,7 +39,7 @@ func TestCodexForkThread(t *testing.T) {
 		params := codexThreadParams(
 			"gpt-5.6-luna",
 			"/work/worktree-branch",
-			codexPermissionSettings{mode: DefaultPermissionMode, profile: contracts.CodexPermissionProfileWorkspace},
+			codexPermissionSettings{mode: DefaultPermissionMode, profile: ProfileWorkspace},
 			ServiceTierFast,
 		)
 		thread, err := a.forkThread(params, "thread-source", timeout)
@@ -59,7 +59,7 @@ func TestCodexForkThread(t *testing.T) {
 		assert.Equal(t, "/work/worktree-branch", sent[0].Params["cwd"])
 		assert.Equal(t, "gpt-5.6-luna", sent[0].Params["model"])
 		assert.Equal(t, ModeAskForApproval, sent[0].Params["approvalPolicy"])
-		assert.Equal(t, contracts.CodexPermissionProfileWorkspace, sent[0].Params["permissions"])
+		assert.Equal(t, ProfileWorkspace, sent[0].Params["permissions"])
 		assert.Equal(t, ServiceTierFast, sent[0].Params["serviceTier"])
 		assert.NotContains(t, sent[0].Params, "excludeTurns")
 		assert.NotContains(t, sent[0].Params, "historyMode")
@@ -73,7 +73,7 @@ func TestCodexForkThread(t *testing.T) {
 		params := codexThreadParams(
 			agent.DefaultModelSentinel,
 			"/work/tree",
-			codexPermissionSettings{mode: DefaultPermissionMode, profile: contracts.CodexPermissionProfileWorkspace},
+			codexPermissionSettings{mode: DefaultPermissionMode, profile: ProfileWorkspace},
 			contracts.CodexOptionDefaultServiceTier,
 		)
 		thread, err := a.forkThread(params, "thread-source", timeout)

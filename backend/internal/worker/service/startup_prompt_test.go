@@ -1061,7 +1061,7 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 
 			errCh := make(chan error, 1)
 			go func() {
-				_, restartErr := svc.restartAgentPreservingSession(row, storedRestartOptions, settingsRestartMessages, restartTurnEndPending, nil)
+				_, restartErr := svc.restartAgentPreservingSession(row, storedRestartOptions, settingsRestartMessages, restartTurnEndPending, nil, nil)
 				errCh <- restartErr
 			}()
 
@@ -1110,7 +1110,7 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 
 			errCh := make(chan error, 1)
 			go func() {
-				_, restartErr := svc.restartAgentPreservingSession(row, storedRestartOptions, settingsRestartMessages, restartTurnEndObserved, nil)
+				_, restartErr := svc.restartAgentPreservingSession(row, storedRestartOptions, settingsRestartMessages, restartTurnEndObserved, nil, nil)
 				errCh <- restartErr
 			}()
 
@@ -1162,7 +1162,7 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 
 			errCh := make(chan error, 1)
 			go func() {
-				_, restartErr := svc.restartAgentPreservingSession(row, storedRestartOptions, settingsRestartMessages, restartTurnEndObserved, nil)
+				_, restartErr := svc.restartAgentPreservingSession(row, storedRestartOptions, settingsRestartMessages, restartTurnEndObserved, nil, nil)
 				errCh <- restartErr
 			}()
 
@@ -1219,7 +1219,7 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 
 			errCh := make(chan error, 1)
 			go func() {
-				_, restartErr := svc.restartAgentPreservingSession(row, storedRestartOptions, settingsRestartMessages, restartTurnEndObserved, nil)
+				_, restartErr := svc.restartAgentPreservingSession(row, storedRestartOptions, settingsRestartMessages, restartTurnEndObserved, nil, nil)
 				errCh <- restartErr
 			}()
 
@@ -1271,7 +1271,7 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 
 			errCh := make(chan error, 1)
 			go func() {
-				_, restartErr := svc.restartAgentPreservingSession(row, storedRestartOptions, settingsRestartMessages, restartTurnEndObserved, nil)
+				_, restartErr := svc.restartAgentPreservingSession(row, storedRestartOptions, settingsRestartMessages, restartTurnEndObserved, nil, nil)
 				errCh <- restartErr
 			}()
 
@@ -1616,7 +1616,7 @@ func TestStartupPrompt_RelaunchPostProceedCancelsContextOnClose(t *testing.T) {
 
 	errCh := make(chan error, 1)
 	go func() {
-		_, restartErr := svc.restartAgentPreservingSession(row, storedRestartOptions, settingsRestartMessages, restartTurnEndPending, nil)
+		_, restartErr := svc.restartAgentPreservingSession(row, storedRestartOptions, settingsRestartMessages, restartTurnEndPending, nil, nil)
 		errCh <- restartErr
 	}()
 

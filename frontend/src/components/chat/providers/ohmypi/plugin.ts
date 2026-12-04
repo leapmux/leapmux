@@ -5,7 +5,6 @@ import { classifyOhMyPiMessage } from './classification'
 import { ohMyPiCompactionBoundary, ohMyPiCompactionStart, ohMyPiNotificationEntry } from './extractors/notification'
 import { ohMyPiResultDivider } from './extractors/resultDivider'
 import { ohMyPiExtractRow } from './extractors/row'
-import { ohMyPiControls } from './pluginControls'
 import { resolveOhMyPiMessage } from './resolveMessage'
 import { ohMyPiValidateResumeHandle } from './resumeHandle'
 import { ohMyPiContextUsageFromMessage } from './sessionMetadata'
@@ -22,7 +21,6 @@ const ohMyPiPlugin: ProviderPlugin = {
     compactionStart: ohMyPiCompactionStart,
     extractDivider: ohMyPiResultDivider,
   },
-  controls: ohMyPiControls,
   session: {
     contextUsageFromMessage: ohMyPiContextUsageFromMessage,
     compactionBoundaryFromMessage: ohMyPiCompactionBoundary,

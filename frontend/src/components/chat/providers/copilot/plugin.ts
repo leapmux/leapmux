@@ -7,7 +7,6 @@ import { classifyCopilotMessage, copilotResultDivider } from './classification'
 import { copilotCompactionBoundary, copilotCompactionStart, copilotNotificationEntry } from './extractors/notification'
 import { copilotOutputFilePaths } from './extractors/outputFilePaths'
 import { copilotExtractRow } from './extractors/row'
-import { copilotControls } from './pluginControls'
 import { resolveCopilotMessage } from './resolveMessage'
 import { copilotContextUsage } from './sessionMetadata'
 import { copilotNeedsRequest, copilotSpanRole } from './spanRole'
@@ -24,7 +23,6 @@ const copilotPlugin: ProviderPlugin = {
     notificationEntry: copilotNotificationEntry,
     compactionStart: copilotCompactionStart,
   },
-  controls: copilotControls,
   session: {
     contextUsageFromMessage: copilotContextUsage,
     compactionBoundaryFromMessage: copilotCompactionBoundary,

@@ -72,7 +72,7 @@ func (svc *Service) restartAfterNativeTurn(agentID string, admission agent.TurnS
 		}
 		return
 	}
-	resumeSessionID, err := svc.restartAgentPreservingSession(dbAgent, storedRestartOptions, nativeTurnRestartMessages, restartTurnEndObserved, admission.IsCurrent)
+	resumeSessionID, err := svc.restartAgentPreservingSession(dbAgent, storedRestartOptions, nativeTurnRestartMessages, restartTurnEndObserved, admission.IsCurrent, nil)
 	if err != nil {
 		return
 	}

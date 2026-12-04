@@ -16,13 +16,18 @@ func Registration() agent.Registration {
 		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
 		Plugin:   antigravityProvider{}, Start: Start, Locator: antigravityLocator,
 		DefaultModels: []*agent.ModelInfo{antigravityAccountDefaultModel()},
-		OptionGroups:  []*leapmuxv1.AvailableOptionGroup{antigravityModeGroup("")},
+		OptionGroups:  []*leapmuxv1.AvailableOptionGroup{antigravityModeGroup("", false)},
+		PermissionPresets: agent.PermissionPresets{
+			agent.PermissionPresetSmart:  {agent.OptionIDPermissionMode: contracts.AntigravityModeAuto},
+			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: contracts.AntigravityModeBypass},
+		},
 		PermissionDefaults: agent.PermissionDefaults{
 			NewSession: map[string]string{agent.OptionIDPermissionMode: contracts.AntigravityModeDefault},
 			Fallback:   contracts.AntigravityModeDefault,
 		},
-		AdditionalOptionIDs: []string{agent.OptionIDEffort}, ManagesEffort: true, FixedPermissionModes: true,
-		AgentDir:    ptrconv.Ptr(agentdir.Spec{Prefix: "antigravity"}),
-		EnvModelKey: "LEAPMUX_ANTIGRAVITY_DEFAULT_MODEL", EnvEffortKey: "LEAPMUX_ANTIGRAVITY_DEFAULT_EFFORT",
+		AdditionalOptionIDs: []string{agent.OptionIDEffort}, ManagesEffort: true,
+		IsPermissionMode: validAntigravityMode,
+		AgentDir:         ptrconv.Ptr(agentdir.Spec{Prefix: "antigravity"}),
+		EnvModelKey:      "LEAPMUX_ANTIGRAVITY_DEFAULT_MODEL", EnvEffortKey: "LEAPMUX_ANTIGRAVITY_DEFAULT_EFFORT",
 	}
 }

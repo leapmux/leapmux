@@ -19,6 +19,7 @@ These selectors and flags repeat across commands on this page.
 |---|---|
 | `<agent>` | An agent id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, "parent" for the calling agent's parent, or "self" for the agent tab that runs this command. |
 | `--workspace string` | narrow target lookup to this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
+| `--permissions string` | a standard permission preset, which the Worker turns into the settings of the agent's provider (one of: smart, bypass) |
 | `--request-id string` | an id of your choice that makes a retry safe: a second run with the same id and the same arguments creates nothing new |
 | `--timeout duration` | with `--wait`, stop waiting after this long, such as 90s or 30m; 0 waits without a limit (default: 0s) |
 | `--output-schema string` | validate the reply against a JSON Schema (file path, inline JSON object, or "-" for stdin); requires `--wait` |
@@ -86,6 +87,15 @@ Start a new agent in a new tab.
 
 `--resume` continues an earlier session of the provider in the new tab. "agent sessions" lists the sessions that it takes, for the same `--provider`, `--worker` and `--dir`.
 
+`--permissions` selects a standard permission preset, the same Smart or Bypass setting that the composer menu offers, whatever the provider calls it:
+
+- smart: select the provider's safety-assisted approval policy.
+- bypass: skip routine approval prompts. Provider rules still apply.
+
+The command fails with invalid_argument when the provider offers no such preset, and when `--permission-mode` or `--option` sets one of the preset's axes to another value. "agent providers" lists the presets each provider registers. The agent's session determines which presets can apply.
+
+`--prefer-permissions` smart selects Smart when the provider can apply the complete preset. If the provider cannot select it, or an explicit option conflicts with it, the Worker uses the ordinary launch settings. Choose either `--prefer-permissions` or `--permissions`.
+
 `--request-id` makes a retry safe. A second run with the same request id and the same arguments opens no second agent: it prints the agent that the first run opened, and it queues the `--message` no second time. A run with the same request id and other arguments fails with conflict.
 
 _Mutates state._
@@ -104,6 +114,7 @@ leapmux agent open [prompt] [flags]
 | `--model string` | model |
 | `--effort string` | reasoning effort |
 | `--permission-mode string` | permission mode |
+| `--prefer-permissions string` | prefer Smart permissions when the provider can select them (one of: smart) |
 | `--option string` | provider option as key=value; repeat it for more than one; "agent get `--options`" lists them (repeatable) |
 | `--title string` | tab title (default: the worker picks one) |
 | `-m, --message string` | queue a first message with the agent creation ("-" reads stdin) |
@@ -127,11 +138,17 @@ leapmux agent open [prompt] [flags]
 | `--focus` | reveal and focus the new tab in open LeapMux windows |
 | `--no-focus` | keep the new tab in the background without focusing it |
 
-_Common: `--request-id`, `--timeout`, `--output-schema`, `--schema-retries`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--permissions`, `--request-id`, `--timeout`, `--output-schema`, `--schema-retries`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 # Start an agent beside this tab and keep its id.
 A=$(leapmux agent open --provider claude --message "Run the tests" -q)
+
+# Start a Codex agent with the Bypass permission preset.
+leapmux agent open --provider codex --permissions bypass
+
+# Use Smart permissions when the provider offers them.
+leapmux agent open --prefer-permissions smart
 
 # Start an agent with a positional prompt.
 leapmux agent open --provider claude "Review the diff"
@@ -152,7 +169,9 @@ Send a message to an agent.
 
 The text is the second argument, "-" to read it from stdin, or `--file`. A message that starts with "-" needs "--" before it, so that a misspelled flag never reaches the agent as text.
 
-The agent's input queue holds the message until the agent reads it. "agent queue list" shows the queue.
+The agent's input queue holds the message until the agent reads it. "agent queue list" shows the queue. Normally the queue holds new messages until the running turn ends and the queue can deliver them.
+
+`--steer` delivers the message into the running turn, and `--preempt` interrupts that turn so that the agent reads the message next. An idle agent accepts the message as an ordinary send. The command fails with conflict when a running turn cannot take the message, for example because the provider cannot steer the turn, or because another message waits ahead of the message. The message then stays in the queue until the queue can deliver it.
 
 A message that a process in an agent tab sends reaches the recipient as that agent's message, not as the user's. The recipient reads it exactly as the sender wrote it, so a slash command in it runs as a command, and LeapMux shows the sender beside it. The Worker states the sender from the tab's own credentials, so no flag sets or hides it. A message that an agent sends to itself, such as a reminder that `--at` holds, reaches it as its own message too. A message from a terminal tab, or from outside LeapMux, reaches the agent as the user's.
 
@@ -184,8 +203,8 @@ leapmux agent send <agent> [text] [flags]
 | `--file string` | read the message from this file ("-" reads stdin) |
 | `--attach string` | attach this file; repeat it for more than one (repeatable) |
 | `--at string` | hold the message until this time: an RFC 3339 time with its offset, or + and a duration from now, such as +10m |
-| `--steer` | inject the message into the agent's active turn immediately (requires a steerable active turn) |
-| `--preempt` | interrupt the agent's active turn so this message dispatches next |
+| `--steer` | deliver the message into the agent's running turn |
+| `--preempt` | interrupt the agent's running turn so that the agent reads this message next |
 | `--wait` | wait until the agent settles after the message, then print its last reply |
 | `--all` | with `--wait`, print every reply after the message, not only the last one |
 
@@ -274,6 +293,29 @@ leapmux agent requests
 
 # List the requests of one agent, as JSON.
 leapmux agent requests 87a19d5f --json
+```
+
+### `leapmux agent watch-requests`
+
+Run inside a LeapMux agent tab. Watch pending requests from agent tabs that this tab opened or forked, including tabs on other Workers. Start before opening any children. The watch follows new tabs and stays active as requests are answered.
+
+Print each ready request with its handle. Use `--notify` self to also send a steer alert to this tab. A replacement request gets its own alert. Reconnecting checks requests that still need an answer.
+
+One watcher runs per calling tab. A second launch reports the existing watcher and exits. Stop the watcher with Ctrl-C. Closing or relaunching the calling tab also ends the watch.
+
+_Mutates state · Does not support `-q` / `--quiet`._
+
+```text
+leapmux agent watch-requests [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--notify string` | deliver a steer alert to "self" for each request (one of: self) |
+
+```sh
+leapmux agent watch-requests --json
+leapmux agent watch-requests --notify self
 ```
 
 ### `leapmux agent approve`
@@ -487,13 +529,16 @@ leapmux agent set <agent> [flags]
 | `--permission-mode string` | permission mode |
 | `--option string` | provider option as key=value; repeat it for more than one; "agent get `--options`" lists them (repeatable) |
 
-_Common: `<agent>`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<agent>`, `--permissions`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux agent set 87a19d5f --model opus --effort high
 
 # Set an option that only one provider has.
 leapmux agent set 87a19d5f --option sandbox=workspace-write
+
+# Select the agent's Bypass permission preset.
+leapmux agent set 87a19d5f --permissions bypass
 ```
 
 ### `leapmux agent messages`
@@ -1234,7 +1279,9 @@ Fork an existing agent into a new agent tab, cloning its provider session histor
 
 Pass `--fresh` to clone only the agent's settings (provider, model, effort, permission mode, provider options, and working directory) into a fresh empty session without copying conversation history. `--fresh` also allows launching the clone on another Worker with `--worker`.
 
-Pass `--worktree` &lt;branch&gt; to fork the agent directly into a fresh git worktree, or override individual settings (`--model`, `--effort`, `--permission-mode`, `--option`, `--dir`, `--title`).
+Pass `--worktree` &lt;branch&gt; to fork the agent directly into a fresh git worktree, or override individual settings (`--model`, `--effort`, `--permission-mode`, `--permissions`, `--option`, `--dir`, `--title`).
+
+`--permissions` selects a standard permission preset in place of the source agent's settings for the axes that the preset sets.
 
 _Mutates state._
 
@@ -1274,7 +1321,7 @@ leapmux agent fork <agent> [prompt] [flags]
 | `--focus` | reveal and focus the new tab in open LeapMux windows |
 | `--no-focus` | keep the new tab in the background without focusing it |
 
-_Common: `<agent>`, `--request-id`, `--timeout`, `--output-schema`, `--schema-retries`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<agent>`, `--permissions`, `--request-id`, `--timeout`, `--output-schema`, `--schema-retries`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux agent fork 87a19d5f
@@ -1305,7 +1352,7 @@ leapmux agent request-status 87a19d5f 550e8400-e29b-41d4-a716-446655440000 --jso
 
 ### `leapmux agent providers`
 
-List the agent providers that a worker offers.
+List the providers and their registered permission presets on a worker.
 
 ```text
 leapmux agent providers [flags]

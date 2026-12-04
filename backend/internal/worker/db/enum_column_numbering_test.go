@@ -52,6 +52,7 @@ func integerEnumColumns() []integerEnumColumn {
 		{"tab_creations.cancel_action", "UPDATE tab_creations SET cancel_action = ?", "SELECT typeof(cancel_action), cancel_action FROM tab_creations", 1, 2, nil, true},
 		{"agents.agent_provider", "UPDATE agents SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM agents", 1, int64(len(leapmuxv1.AgentProvider_name) - 1), nil, false},
 		{"agents.goal_status", "UPDATE agents SET goal_status = ?", "SELECT typeof(goal_status), goal_status FROM agents", 0, 5, nil, false},
+		{"agents.pending_permission_preset", "UPDATE agents SET pending_permission_preset = ?", "SELECT typeof(pending_permission_preset), pending_permission_preset FROM agents", 1, int64(len(leapmuxv1.PermissionPresetKind_name) - 1), nil, true},
 		{"messages.content_compression", "UPDATE messages SET content_compression = ?", "SELECT typeof(content_compression), content_compression FROM messages", 1, 2, nil, false},
 		{"messages.supplemental_content_compression", "UPDATE messages SET supplemental_content_compression = ?", "SELECT typeof(supplemental_content_compression), supplemental_content_compression FROM messages", 1, 2, nil, false},
 		// The tie CHECKs demand a sender exactly when the kind is an agent
@@ -498,6 +499,12 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 			check:        "CHECK (status BETWEEN 1 AND 8)",
 			lastAccepted: int32(leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_ENDED_WITH_UNKNOWN_OUTCOME),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.BackgroundTaskStatus_name),
+		},
+		{
+			column:       "agents.pending_permission_preset",
+			check:        "CHECK (pending_permission_preset BETWEEN 1 AND 2)",
+			lastAccepted: int32(leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_BYPASS),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.PermissionPresetKind_name),
 		},
 		{
 			column:       "agents.goal_status",

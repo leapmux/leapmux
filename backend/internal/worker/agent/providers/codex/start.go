@@ -191,6 +191,14 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	// 3. Learn which permission profiles and modes Codex allows, and settle the stored
 	// values against them before thread/start sends them.
 	permissions := a.discoverPermissions(opts.WorkingDir, timeout)
+	a.Mu.Lock()
+	presetErr := opts.CheckRequiredPermissionPreset(a.selectablePermissionValueLocked(permissions))
+	a.Mu.Unlock()
+	if presetErr != nil {
+		cleanup()
+		<-modelCatalog
+		return nil, presetErr
+	}
 
 	// 4. Send "thread/start", "thread/resume", or "thread/fork" request.
 	threadParams := codexThreadParams(opts.Model(), opts.WorkingDir, permissions, a.serviceTier)
@@ -239,6 +247,17 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		// Stop ends the pending model request before this join.
 		<-modelCatalog
 		return nil, a.FormatStartupError(threadMethod, err)
+	}
+	if err := opts.CheckRequiredPermissionPreset(func(id string) string {
+		if value := thread.settings[id]; value != nil {
+			return *value
+		}
+		return ""
+	}); err != nil {
+		a.resumingThread.Store(false)
+		cleanup()
+		<-modelCatalog
+		return nil, &agent.PermissionPresetSessionError{ResumeHandle: thread.ID, Err: err}
 	}
 	// Under the lock: the read loop has been running since before the handshake
 	// and reads threadID through isMainThreadID on every routed notification.

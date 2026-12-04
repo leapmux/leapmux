@@ -889,11 +889,14 @@ func New(cfg Config) *Service {
 }
 
 func (svc *Service) startAgent(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
-	start := svc.startAgentFn
-	if start == nil {
-		start = svc.Agents.StartAgent
+	return svc.startAgentWithTurnReset(ctx, opts, sink, svc.agentLauncher())
+}
+
+func (svc *Service) agentLauncher() agentLauncher {
+	if svc.startAgentFn != nil {
+		return svc.startAgentFn
 	}
-	return svc.startAgentWithTurnReset(ctx, opts, sink, start)
+	return svc.Agents.StartAgent
 }
 
 // startAgentWithTurnReset retires stopped-process controls and reconciles queue
@@ -913,6 +916,10 @@ func (svc *Service) startAgentWithTurnReset(ctx context.Context, opts agent.Opti
 	}
 	if err := svc.retireStoppedProcessControls(opts.AgentID); err != nil {
 		return nil, fmt.Errorf("%w: %w", errAgentProcessStartBlocked, notReadyStoreFault(err))
+	}
+	opts, err = svc.preparePendingPermissionPreset(ctx, opts)
+	if err != nil {
+		return nil, err
 	}
 	// Release ConfirmStartupPrompt's captured startupEntry/GitRepoStatus once
 	// startup returns, because several providers retain opts by value for the

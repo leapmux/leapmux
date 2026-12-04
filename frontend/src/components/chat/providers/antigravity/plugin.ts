@@ -7,7 +7,6 @@ import { antigravityOutputFilePaths } from './extractors/outputFilePaths'
 import { antigravityResultDivider } from './extractors/resultDivider'
 import { antigravityExtractRow } from './extractors/row'
 import { antigravityConfiguration } from './pluginConfiguration'
-import { antigravityControls } from './pluginControls'
 import { antigravitySpanRole } from './spanRole'
 
 const antigravityPlugin: ProviderPlugin = {
@@ -19,7 +18,6 @@ const antigravityPlugin: ProviderPlugin = {
     notificationEntry: antigravityNotificationEntry,
     extractDivider: antigravityResultDivider,
   },
-  controls: antigravityControls,
   configuration: antigravityConfiguration,
 }
 

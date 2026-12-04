@@ -1,15 +1,14 @@
 import type { JSX } from 'solid-js'
-import type { PermissionPresetKind, ProviderPermissionPreset, ProviderSettingChangeHandler } from '~/components/chat/providerSettings'
+import type { PermissionPresetKind, ProviderPermissionPreset, ProviderPermissionPresets, ProviderSettingChangeHandler } from '~/components/chat/providerSettings'
 import type { WorkingTreeInfo } from '~/components/common/WorkingTree'
 import type { BranchMenuActions } from '~/components/workspace/branchActions'
-import type { AgentProvider, AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { EnterKeyMode } from '~/lib/browserPreferences'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Paperclip from 'lucide-solid/icons/paperclip'
 import Plus from 'lucide-solid/icons/plus'
 import { createMemo, createSignal, For, Show } from 'solid-js'
-import { pluginFor } from '~/components/chat/providers/registry'
-import { PERMISSION_PRESET_SPECS, permissionPresetActive, permissionPresetAvailable, usablePresets } from '~/components/chat/providerSettings'
+import { PERMISSION_PRESET_SPECS, permissionPresetActive, permissionPresetAvailable, samePermissionPreset, usablePresets } from '~/components/chat/providerSettings'
 import { hasOptions } from '~/components/chat/settingsGroups'
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
@@ -32,8 +31,11 @@ export interface ComposerPlusMenuProps {
   optionGroups: AvailableOptionGroup[] | undefined
   /** Optimistic option-value map keyed by group id. */
   optionValues: Record<string, string>
-  /** Provider, used to resolve the mode axis label and permission presets. */
-  agentProvider?: AgentProvider
+  /**
+   * The permission presets that the agent's provider offers, as the Worker
+   * publishes them with the agent. Omit for none.
+   */
+  permissionPresets?: ProviderPermissionPresets
   /** Dispatch a settings change (any axis). Optional to match the panel's `onChange?`. */
   onSettingChange?: ProviderSettingChangeHandler
   /** Open the OS file picker. Disabled during a control request. */
@@ -163,12 +165,12 @@ interface PermissionAction {
 }
 
 function permissionActionsFor(
-  provider: AgentProvider | undefined,
+  presets: ProviderPermissionPresets | undefined,
   groups: AvailableOptionGroup[] | undefined,
 ): PermissionAction[] {
   // The same `usablePresets` rule the control-request pill group follows, so the
   // menu and a banner's pills cannot offer different preset sets.
-  const usable = usablePresets(pluginFor(provider)?.controls?.permissionPresets, groups)
+  const usable = usablePresets(presets, groups)
   const actions: PermissionAction[] = []
   for (const spec of PERMISSION_PRESET_SPECS) {
     const preset = usable[spec.kind]
@@ -202,9 +204,9 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
   // the whole catalog, and permissionActionsFor allocates a fresh array of fresh objects
   // every call. Without this, an identical catalog still produced a new value, the
   // `structure` memo re-ran, and `For` destroyed and rebuilt both permission rows.
-  const livePermissionActions = createMemo(() => permissionActionsFor(props.agentProvider, props.optionGroups), undefined, {
+  const livePermissionActions = createMemo(() => permissionActionsFor(props.permissionPresets, props.optionGroups), undefined, {
     equals: (a, b) => a.length === b.length
-      && a.every((action, i) => action.kind === b[i]!.kind && action.preset === b[i]!.preset),
+      && a.every((action, i) => action.kind === b[i]!.kind && samePermissionPreset(action.preset, b[i]!.preset)),
   })
 
   const [open, setOpen] = createSignal(false)
@@ -287,8 +289,8 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
   }
 
   const permissionActionAvailable = (action: PermissionAction) => {
-    const currentPreset = pluginFor(props.agentProvider)?.controls?.permissionPresets?.[action.kind]
-    return currentPreset === action.preset && permissionPresetAvailable(currentPreset, props.optionGroups)
+    const currentPreset = props.permissionPresets?.[action.kind]
+    return samePermissionPreset(currentPreset, action.preset) && permissionPresetAvailable(currentPreset, props.optionGroups)
   }
 
   return (
@@ -444,6 +446,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
                 || permissionPresetActive(action.preset, props.optionGroups, props.optionValues)}
               onClick={() => props.onSettingChange?.({
                 sets: { ...action.preset.sets },
+                permissionPreset: action.kind,
               })}
             >
               {action.label}

@@ -42,14 +42,6 @@ describe('command code provider', () => {
     expect(plugin?.configuration?.planMode?.currentMode({
       optionValues: { permissionMode: 'plan' },
     })).toBe('plan')
-    expect(plugin?.controls?.permissionPresets).toEqual({
-      bypass: {
-        sets: { permissionMode: 'bypass' },
-      },
-    })
-    // The Worker reads each request and builds each answer, and the shared fallback
-    // displays a saved answer, so the presets are the whole control registration.
-    expect(Object.keys(plugin?.controls ?? {})).toEqual(['permissionPresets'])
     expect(plugin?.configuration?.supportsSubagentSend).toBeUndefined()
   })
 

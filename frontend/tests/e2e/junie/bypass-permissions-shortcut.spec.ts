@@ -1,6 +1,5 @@
 import { expect } from '@playwright/test'
-import { JUNIE_BRAVE } from '../../../src/components/chat/providers/junie/permissionPresets'
-import { JUNIE_CONFIG } from '../../../src/generated/contracts/junie-protocol'
+import { JUNIE_BRAVE_MODE, JUNIE_CONFIG } from '../../../src/generated/contracts/junie-protocol'
 import { exerciseBypassPermissions } from '../helpers/nativeBypassPermissions'
 import { nativeOptionValue } from '../helpers/nativeScenario'
 import { junieTest } from '../junie-fixtures'
@@ -10,7 +9,7 @@ import { junieTest } from '../junie-fixtures'
 junieTest('executes a protected native Bypass command under Brave On before and after reload', async ({ native }) => {
   await exerciseBypassPermissions(native, {
     settingsProof: (agent) => {
-      expect(nativeOptionValue(agent, JUNIE_CONFIG.BraveMode)).toBe(JUNIE_BRAVE.On)
+      expect(nativeOptionValue(agent, JUNIE_CONFIG.BraveMode)).toBe(JUNIE_BRAVE_MODE.On)
     },
   })
 })

@@ -29,6 +29,8 @@ For clean-session handoffs (`agent fork self --fresh` or `agent open`), create `
 
 ## 3. Launch the Receiving Agent
 
+If the user asks you to keep supervising the handoff while you do other work, start or reuse the coordinator's request watcher described in the **leapmux** skill before launching the receiving agent.
+
 **Option A — Self-handoff with cloned provider, model, and options (clean empty session):**
 
 ```sh
@@ -48,6 +50,7 @@ leapmux agent open \
   --worker name:build-box \
   --dir /path/to/repo \
   --provider codex \
+  --prefer-permissions smart \
   --worktree feat/next-phase \
   --title handoff-build \
   --file .leapmux/tmp/handoff-brief.md

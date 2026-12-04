@@ -68,16 +68,6 @@ describe('kiro provider', () => {
     expect(plugin.configuration?.effortGroupKey).toBe('effortLevel')
   })
 
-  // Kiro never reports its policy preset, so LeapMux holds it as an option of its
-  // own. Kiro has no preset between its own rules and every call, so only Bypass maps.
-  it('maps bypass to the allow-all policy preset, and offers no smart preset', () => {
-    expect(plugin.controls?.permissionPresets).toEqual({
-      bypass: {
-        sets: { policyPreset: 'allow-all' },
-      },
-    })
-  })
-
   // The row reads the form from the prompt that the Worker recorded, and the shared
   // form display answers before Kiro's own display, which reads no form.
   it('shows a saved MCP form answer through the shared form display', () => {

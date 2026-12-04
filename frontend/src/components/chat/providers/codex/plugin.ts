@@ -7,7 +7,6 @@ import { classifyCodexMessage } from './classification'
 import { codexCompactionBoundary, codexCompactionStart, codexNotificationEntry } from './extractors/notification'
 import { codexResultDivider } from './extractors/resultDivider'
 import { codexExtractRow } from './extractors/row'
-import { codexControls } from './pluginControls'
 import { resolveCodexMessage } from './resolveMessage'
 import { codexContextUsageFromNotification } from './sessionMetadata'
 import { codexNeedsRequest, codexSpanRole } from './spanRole'
@@ -23,7 +22,6 @@ const codexPlugin: ProviderPlugin = {
     extractDivider: codexResultDivider,
     notificationEntry: codexNotificationEntry,
   },
-  controls: codexControls,
   session: {
     contextUsageFromMessage: codexContextUsageFromNotification,
     compactionBoundaryFromMessage: codexCompactionBoundary,

@@ -70,6 +70,10 @@ func Registration() agent.Registration {
 		NormalizeModelID: normalizeClaudeCodeModel,
 		// model + permissionMode (static group) + effort (built from the model catalog).
 		AdditionalOptionIDs: []string{agent.OptionIDEffort},
+		PermissionPresets: agent.PermissionPresets{
+			agent.PermissionPresetSmart:  {agent.OptionIDPermissionMode: contracts.ClaudeModeAuto},
+			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: contracts.ClaudeModeBypassPermissions},
+		},
 		PermissionDefaults: agent.PermissionDefaults{
 			// A new session asks for Auto Mode; a CLI that cannot enter it degrades to
 			// Default at startup, which is also where a resumed session with no stored mode

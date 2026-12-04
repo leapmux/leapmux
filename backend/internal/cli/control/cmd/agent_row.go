@@ -42,10 +42,16 @@ type agentRow struct {
 	State string `json:"state,omitempty" table:"STATE,state"`
 	// Status is the lifecycle of the agent's process: "active",
 	// "inactive", "starting" or "startup_failed".
-	Status            string                  `json:"status" table:"STATUS,state"`
-	Model             string                  `json:"model,omitempty" table:"MODEL"`
-	Effort            string                  `json:"effort,omitempty"`
-	PermissionMode    string                  `json:"permission_mode,omitempty"`
+	Status         string `json:"status" table:"STATUS,state"`
+	Model          string `json:"model,omitempty" table:"MODEL"`
+	Effort         string `json:"effort,omitempty"`
+	PermissionMode string `json:"permission_mode,omitempty"`
+
+	// PermissionPresets lists the provider's standard presets. The session
+	// determines which of them can currently apply.
+	PermissionPresets       []string `json:"permission_presets,omitempty"`
+	PendingPermissionPreset string   `json:"pending_permission_preset,omitempty"`
+
 	Settings          []agentSetting          `json:"settings,omitempty"`
 	WorkerID          string                  `json:"worker_id"`
 	Worker            string                  `json:"worker_name,omitempty" table:"WORKER"`
@@ -75,6 +81,10 @@ type agentRow struct {
 // catalog, which runs to hundreds of lines: `agent get` includes it only when
 // --options is passed.
 func agentRowOf(a *leapmuxv1.AgentInfo, withOptions bool) agentRow {
+	var presetNames []string
+	for _, preset := range a.GetPermissionPresets() {
+		presetNames = append(presetNames, optionids.PermissionPresetName(preset.GetKind()))
+	}
 	groups := a.GetOptionGroups()
 	git := gitStatusOf(a.GetGitStatus())
 	branch := ""
@@ -82,14 +92,18 @@ func agentRowOf(a *leapmuxv1.AgentInfo, withOptions bool) agentRow {
 		branch = git.Branch
 	}
 	row := agentRow{
-		ID:                a.GetId(),
-		Title:             a.GetTitle(),
-		Provider:          agentlabels.CLIAlias(a.GetAgentProvider()),
-		State:             enumToken(a.GetActivityState()),
-		Status:            enumToken(a.GetStatus()),
-		Model:             optionids.CurrentValue(groups, optionids.Model),
-		Effort:            optionids.CurrentValue(groups, optionids.Effort),
-		PermissionMode:    optionids.CurrentValue(groups, optionids.PermissionMode),
+		ID:             a.GetId(),
+		Title:          a.GetTitle(),
+		Provider:       agentlabels.CLIAlias(a.GetAgentProvider()),
+		State:          enumToken(a.GetActivityState()),
+		Status:         enumToken(a.GetStatus()),
+		Model:          optionids.CurrentValue(groups, optionids.Model),
+		Effort:         optionids.CurrentValue(groups, optionids.Effort),
+		PermissionMode: optionids.CurrentValue(groups, optionids.PermissionMode),
+
+		PermissionPresets:       presetNames,
+		PendingPermissionPreset: enumToken(a.GetPendingPermissionPreset()),
+
 		WorkerID:          a.GetWorkerId(),
 		Branch:            branch,
 		WorkingDir:        a.GetWorkingDir(),

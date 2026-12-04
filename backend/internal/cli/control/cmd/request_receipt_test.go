@@ -359,7 +359,11 @@ func captureInvocationFromRealLeaf(t *testing.T, realLeaf *cobra.Command, args .
 		Short: realLeaf.Short,
 		Flags: func(fs *pflag.FlagSet) {
 			realLeaf.LocalNonPersistentFlags().VisitAll(func(f *pflag.Flag) {
-				fs.AddFlag(f)
+				// A copy, because cobra keys the completion of an enum flag
+				// by the *pflag.Flag itself: the real leaf already registered
+				// it, and a second registration of the same flag panics.
+				copied := *f
+				fs.AddFlag(&copied)
 			})
 		},
 		Run: func(inv *cli.Invocation) (any, error) {
@@ -769,6 +773,29 @@ func TestAgentRequestStatus_NotFoundFailedAndCompletedEmptyReplies(t *testing.T)
 		assert.Equal(t, "failed", data["queue_state"])
 		assert.Equal(t, "provider crashed", data["queue_error"])
 		assert.Equal(t, 0, listMessagesCalls)
+	})
+
+	t.Run("unproved when an accepted input has no native receipt", func(t *testing.T) {
+		agID := fullTestID("ag-rs-legacy")
+		const requestID = "accepted-req"
+		startPhase3BIPC(t, hubHandler(agID), func(method string, _ []byte) (proto.Message, error) {
+			switch method {
+			case leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure:
+				return &leapmuxv1.ListAgentInputQueueResponse{
+					Snapshot:    queuedAlone(requestScopedID(requestID, requestScopeAgentSend, agID), false),
+					AcceptedSeq: 12,
+				}, nil
+			case leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure:
+				return &leapmuxv1.ListAgentMessagesResponse{}, nil
+			default:
+				return nil, assert.AnError
+			}
+		})
+
+		data := runControl(t, "agent", "request-status", agID, requestID).Data(t)
+		assert.Equal(t, "unproved", data["status"])
+		assert.EqualValues(t, 12, data["accepted_seq"])
+		assert.NotContains(t, data, "turn_outcome")
 	})
 
 	t.Run("failed from exact turn outcome", func(t *testing.T) {

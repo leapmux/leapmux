@@ -25,9 +25,9 @@
     "approvalValues": {
       "Ask": {
         "sides": [
-          "ts"
+          "go"
         ],
-        "why": "the browser presets select Auto and Yolo; Reasonix labels Ask in the native option group, so the browser does not consume the Ask constant"
+        "why": "Reasonix reports Ask in the live option group. The Worker spells Auto and Yolo to define the permission presets."
       }
     }
   },

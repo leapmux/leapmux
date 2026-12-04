@@ -221,6 +221,7 @@ export function protoToAgentTabFields(
     acceptsMessages: agent.acceptsMessages,
     acceptsInterrupt: agent.acceptsInterrupt,
     queueHeadDispatch: agent.queueHeadDispatch,
+    permissionPresets: agent.permissionPresets,
     ...deriveOptionGroupTabFields(agent.optionGroups),
   }
   // Same absence-not-undefined rule as protoToTerminalTabFields.
@@ -567,6 +568,7 @@ export function agentTabToInfo(tab: Tab | undefined): AgentInfo | undefined {
     agentSessionId: tab.agentSessionId ?? '',
     resumeHandle: tab.resumeHandle ?? '',
     optionGroups: agentTabOptionGroups(tab),
+    permissionPresets: tab.permissionPresets ?? [],
     gitStatus: undefined,
     createdAt: tab.createdAt ?? '',
     closedAt: '',

@@ -143,7 +143,7 @@ func (a *Agent) sendToState(state *cascadeState, content string, attachments []*
 // object of the slash command that the message runs, or nil for none. A
 // message that runs a command gets no input receipt.
 func (a *Agent) sendToStateCommand(state *cascadeState, content string, attachments []*leapmuxv1.Attachment, delivery cascadeInputDelivery, command json.RawMessage) (agent.NativeInputReceipt, error) {
-	a.Mu.Lock()
+	auto, policyErr := a.lockCascadePolicy()
 	if a.StoppedLocked() {
 		a.Mu.Unlock()
 		return agent.NativeInputReceipt{}, fmt.Errorf("agent is stopped")
@@ -188,7 +188,11 @@ func (a *Agent) sendToStateCommand(state *cascadeState, content string, attachme
 		a.Mu.Unlock()
 		return agent.NativeInputReceipt{}, err
 	}
-	config, err := a.cascadeConfigLocked()
+	if policyErr != nil {
+		a.Mu.Unlock()
+		return agent.NativeInputReceipt{}, policyErr
+	}
+	config, err := a.cascadeConfigLocked(auto)
 	if err != nil {
 		a.Mu.Unlock()
 		return agent.NativeInputReceipt{}, err

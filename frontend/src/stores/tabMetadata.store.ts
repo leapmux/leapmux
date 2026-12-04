@@ -1,5 +1,5 @@
 import type { FileDiffBase, FileOpenSource, FileViewMode } from './tab.types'
-import type { AgentProvider, AgentStartupPrompt, AgentStatus, AvailableOptionGroup, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentProvider, AgentStartupPrompt, AgentStatus, AvailableOptionGroup, PermissionPreset, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import type { HLC, UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import type { StorageAccount } from '~/lib/browserStorage'
@@ -7,7 +7,7 @@ import type { TabPayloadView } from '~/lib/tabPayload'
 import { equals, isMessage } from '@bufbuild/protobuf'
 import { batch, createEffect, createMemo, getOwner, onCleanup } from 'solid-js'
 import { createStore, produce, reconcile, unwrap } from 'solid-js/store'
-import { AgentStartupPromptSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentStartupPromptSchema, PermissionPresetSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { KEY_TAB_MRU, onStorageAccountChange, sessionStorageGet, sessionStorageSet, storageAccountId, storageAccountUserId } from '~/lib/browserStorage'
 import { hlcIsZero } from '~/lib/crdt/hlc'
 import { assignDefined } from '~/lib/jsonPick'
@@ -93,6 +93,8 @@ export interface AgentMeta {
   resumeHandle?: string | undefined
   optionValues?: Record<string, string> | undefined
   optionGroups?: AvailableOptionGroup[] | undefined
+  /** The permission presets of the agent's provider (`AgentInfo.permissionPresets`). */
+  permissionPresets?: PermissionPreset[] | undefined
   /**
    * Subagent linkage. parentAgentId is set only for virtual child agents
    * (protoToAgentTabFields hydrates it from AgentInfo). Without it in AgentMeta
@@ -300,6 +302,15 @@ function mergeDefined(target: TabMetadata, fields: TabMetadata): void {
   }
 }
 
+/** Whether two arrays hold permission presets that are equal by content. */
+function samePermissionPresets(prev: unknown[], next: unknown[]): boolean {
+  return prev.length === next.length && prev.every((preset, index) => {
+    const other = next[index]
+    return isMessage(preset, PermissionPresetSchema) && isMessage(other, PermissionPresetSchema)
+      && equals(PermissionPresetSchema, preset, other)
+  })
+}
+
 /**
  * Would writing `next` over `prev` change anything a consumer can observe?
  *
@@ -328,6 +339,9 @@ function mergeDefined(target: TabMetadata, fields: TabMetadata): void {
  * reference-stabilised per group by `mergeStableOptionGroupRefs`, which knows
  * how to compare a proto and is where that belongs. All this needs to see is
  * whether the stabiliser handed back the same elements.
+ *
+ * `permissionPresets` arrives as new messages in each `ListAgents` reply, although
+ * the presets of a provider never change, so its elements compare by content.
  */
 function sameStoredValue(prev: unknown, next: unknown): boolean {
   if (Object.is(prev, next))
@@ -335,7 +349,7 @@ function sameStoredValue(prev: unknown, next: unknown): boolean {
   if (ArrayBuffer.isView(prev) || ArrayBuffer.isView(next))
     return false
   if (Array.isArray(prev) && Array.isArray(next))
-    return shallowEqualArrays(prev, next)
+    return shallowEqualArrays(prev, next) || samePermissionPresets(prev, next)
   if (isMessage(prev, AgentStartupPromptSchema) && isMessage(next, AgentStartupPromptSchema))
     return equals(AgentStartupPromptSchema, prev, next)
   return shallowEqual(prev, next)

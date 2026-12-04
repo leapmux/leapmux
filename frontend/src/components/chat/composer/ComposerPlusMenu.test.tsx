@@ -1,15 +1,34 @@
+import type { ProviderPermissionPresets } from '~/components/chat/providerSettings'
 import type { AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { batch, createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { WORKER_OFFLINE_BRANCH_REASON } from '~/components/workspace/branchActions'
-import { CODEX_PERMISSION_PRESETS } from '~/generated/contracts/codex-permission-presets'
-import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { popoverCard } from '~/styles/popover.css'
 import { stubBranchMenuActions } from '~/test-support/branchMenu'
 import { hoverForTooltip } from '~/test-support/clipStub'
 import { ComposerPlusMenu } from './ComposerPlusMenu'
 import '~/components/chat/providers'
+
+/** The presets that the Worker publishes for Codex: two axes for each. */
+const CODEX_PRESETS: ProviderPermissionPresets = {
+  smart: {
+    sets: { permissionMode: 'auto-review', permission_profile: ':workspace' },
+  },
+  bypass: {
+    sets: { permissionMode: 'never', permission_profile: ':danger-full-access' },
+  },
+}
+
+/** The presets that the Worker publishes for Claude Code: one axis for each. */
+const CLAUDE_PRESETS: ProviderPermissionPresets = {
+  smart: {
+    sets: { permissionMode: 'auto' },
+  },
+  bypass: {
+    sets: { permissionMode: 'bypassPermissions' },
+  },
+}
 
 function group(id: string, label: string, order: number, optionIds: string[] = ['a', 'b']): AvailableOptionGroup {
   return {
@@ -25,7 +44,7 @@ function group(id: string, label: string, order: number, optionIds: string[] = [
 
 function renderMenu(opts: {
   groups?: AvailableOptionGroup[]
-  provider?: AgentProvider
+  presets?: ProviderPermissionPresets
   values?: Record<string, string>
   disabledReason?: string
   attachmentDisabledReason?: string
@@ -49,9 +68,9 @@ function renderMenu(opts: {
     <ComposerPlusMenu
       optionGroups={opts.groups ?? []}
       optionValues={opts.values ?? {}}
-      {...(opts.provider === undefined
+      {...(opts.presets === undefined
         ? {}
-        : { agentProvider: opts.provider })}
+        : { permissionPresets: opts.presets })}
       {...(opts.settingsDispatcher === false
         ? {}
         : { onSettingChange })}
@@ -110,7 +129,7 @@ describe('ComposerPlusMenu structure freeze', () => {
 
   function renderLive(sources: {
     groups: () => AvailableOptionGroup[]
-    provider?: AgentProvider
+    presets?: () => ProviderPermissionPresets
     branch?: () => string | undefined
     isWorktree?: () => boolean
   }) {
@@ -118,9 +137,11 @@ describe('ComposerPlusMenu structure freeze', () => {
       <ComposerPlusMenu
         optionGroups={sources.groups()}
         optionValues={{}}
-        {...(sources.provider === undefined
+        {...(sources.presets === undefined
           ? {}
-          : { agentProvider: sources.provider })}
+          : {
+              permissionPresets: sources.presets(),
+            })}
         onSettingChange={vi.fn()}
         onAttachFile={vi.fn()}
         canAttach
@@ -306,7 +327,10 @@ describe('ComposerPlusMenu structure freeze', () => {
       group('permission_profile', 'Permissions', 10, [':workspace', ':danger-full-access']),
       group('permissionMode', 'Approval', 30, ['on-request', 'auto-review', 'never']),
     ])
-    renderLive({ groups, provider: AgentProvider.CODEX })
+    renderLive({
+      groups,
+      presets: () => CODEX_PRESETS,
+    })
 
     await fireEvent.click(screen.getByTestId('composer-plus-trigger'))
     const bypass = screen.getByTestId('composer-bypass-permissions')
@@ -318,6 +342,34 @@ describe('ComposerPlusMenu structure freeze', () => {
     await Promise.resolve()
 
     expect(bypass, 'the held row stays visible but cannot apply a stale preset').toBeDisabled()
+  })
+
+  // Each AgentInfo brings its presets as new objects, so a held row compares the
+  // preset that it holds with the live one by value.
+  it('keeps a held permission action enabled when an equal preset arrives anew', async () => {
+    const groups = () => [
+      group('permission_profile', 'Permissions', 10, [':workspace', ':danger-full-access']),
+      group('permissionMode', 'Approval', 30, ['on-request', 'auto-review', 'never']),
+    ]
+    const [presets, setPresets] = createSignal<ProviderPermissionPresets>(structuredClone(CODEX_PRESETS))
+    renderLive({ groups, presets })
+
+    await fireEvent.click(screen.getByTestId('composer-plus-trigger'))
+    const bypass = screen.getByTestId('composer-bypass-permissions')
+    expect(bypass).toBeEnabled()
+
+    setPresets(structuredClone(CODEX_PRESETS))
+    await Promise.resolve()
+    expect(bypass, 'an equal preset is the same preset').toBeEnabled()
+
+    setPresets({
+      ...CODEX_PRESETS,
+      bypass: {
+        sets: { permissionMode: 'never' },
+      },
+    })
+    await Promise.resolve()
+    expect(bypass, 'a held row cannot apply a preset that changed meanwhile').toBeDisabled()
   })
 })
 
@@ -382,7 +434,7 @@ describe('ComposerPlusMenu', () => {
     // Splitting a multi-axis action into several RPCs can leave the agent
     // half-configured, so the action must set all of its axes together.
     const { onSettingChange } = renderMenu({
-      provider: AgentProvider.CODEX,
+      presets: CODEX_PRESETS,
       groups: [
         group('permission_profile', 'Permissions', 10, [':read-only', ':workspace', ':danger-full-access']),
         group('permissionMode', 'Approval', 30, ['on-request', 'auto-review', 'never']),
@@ -393,13 +445,13 @@ describe('ComposerPlusMenu', () => {
     await fireEvent.click(screen.getByTestId('composer-smart-permissions'))
 
     expect(onSettingChange).toHaveBeenCalledTimes(2)
-    expect(onSettingChange.mock.calls[0]![0]).toEqual(CODEX_PERMISSION_PRESETS.bypass)
-    expect(onSettingChange.mock.calls[1]![0]).toEqual(CODEX_PERMISSION_PRESETS.smart)
+    expect(onSettingChange.mock.calls[0]![0]).toEqual({ ...CODEX_PRESETS.bypass, permissionPreset: 'bypass' })
+    expect(onSettingChange.mock.calls[1]![0]).toEqual({ ...CODEX_PRESETS.smart, permissionPreset: 'smart' })
   })
 
   it('offers the Codex Smart preset directly above Bypass', () => {
     const { container } = renderMenu({
-      provider: AgentProvider.CODEX,
+      presets: CODEX_PRESETS,
       groups: [
         group('permission_profile', 'Permissions', 10, [':workspace', ':danger-full-access']),
         group('permissionMode', 'Approval', 30, ['on-request', 'auto-review', 'never']),
@@ -414,7 +466,7 @@ describe('ComposerPlusMenu', () => {
 
   it('disables a provider action whose axes are already applied', () => {
     const { onSettingChange } = renderMenu({
-      provider: AgentProvider.CODEX,
+      presets: CODEX_PRESETS,
       groups: [
         group('permission_profile', 'Permissions', 10, [':danger-full-access']),
         group('permissionMode', 'Approval', 30, ['never']),
@@ -428,7 +480,7 @@ describe('ComposerPlusMenu', () => {
 
   it('shows smart immediately above bypass when both presets are usable', () => {
     const { container } = renderMenu({
-      provider: AgentProvider.CLAUDE_CODE,
+      presets: CLAUDE_PRESETS,
       groups: [
         group('permissionMode', 'Permission Mode', 10, ['default', 'auto', 'bypassPermissions']),
       ],
@@ -442,7 +494,7 @@ describe('ComposerPlusMenu', () => {
 
   it('hides a permission action when one target group or value is unavailable', () => {
     renderMenu({
-      provider: AgentProvider.CODEX,
+      presets: CODEX_PRESETS,
       groups: [
         group('permissionMode', 'Approval', 30, ['on-request', 'auto-review', 'never']),
       ],
@@ -453,7 +505,7 @@ describe('ComposerPlusMenu', () => {
 
     cleanup()
     renderMenu({
-      provider: AgentProvider.CODEX,
+      presets: CODEX_PRESETS,
       groups: [
         group('permission_profile', 'Permissions', 10, [':workspace', ':read-only']),
         group('permissionMode', 'Approval', 30, ['on-request', 'auto-review', 'never']),
@@ -466,7 +518,7 @@ describe('ComposerPlusMenu', () => {
     // The requirements can refuse auto-review, and the live catalog then omits it.
     cleanup()
     renderMenu({
-      provider: AgentProvider.CODEX,
+      presets: CODEX_PRESETS,
       groups: [
         group('permission_profile', 'Permissions', 10, [':workspace', ':danger-full-access']),
         group('permissionMode', 'Approval', 30, ['on-request', 'never']),
@@ -479,7 +531,7 @@ describe('ComposerPlusMenu', () => {
 
   it('hides a permission action when a target group is read-only', () => {
     renderMenu({
-      provider: AgentProvider.CLAUDE_CODE,
+      presets: CLAUDE_PRESETS,
       groups: [
         {
           ...group('permissionMode', 'Permission Mode', 10, ['default', 'auto', 'bypassPermissions']),
@@ -494,7 +546,7 @@ describe('ComposerPlusMenu', () => {
 
   it('disables Smart permissions when all target values are active', () => {
     renderMenu({
-      provider: AgentProvider.CLAUDE_CODE,
+      presets: CLAUDE_PRESETS,
       groups: [
         group('permissionMode', 'Permission Mode', 10, ['default', 'auto', 'bypassPermissions']),
       ],
@@ -506,7 +558,7 @@ describe('ComposerPlusMenu', () => {
 
   it('keeps a multi-axis permission action enabled until every target is active', () => {
     renderMenu({
-      provider: AgentProvider.CODEX,
+      presets: CODEX_PRESETS,
       groups: [
         group('permission_profile', 'Permissions', 10, [':workspace', ':danger-full-access']),
         group('permissionMode', 'Approval', 30, ['on-request', 'auto-review', 'never']),
@@ -523,7 +575,7 @@ describe('ComposerPlusMenu', () => {
 
   it('disables permission actions when no settings dispatcher exists', () => {
     renderMenu({
-      provider: AgentProvider.CLAUDE_CODE,
+      presets: CLAUDE_PRESETS,
       groups: [
         group('permissionMode', 'Permission Mode', 10, ['default', 'auto', 'bypassPermissions']),
       ],

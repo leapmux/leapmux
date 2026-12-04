@@ -3,6 +3,7 @@ import { createRoot, createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { deferred, flush } from '~/test-support/async'
+import { availableProvidersResponse } from '~/test-support/workerRpcMocks'
 
 const listAvailableProviders = vi.fn<(workerId: string, req: object, opts: { signal?: AbortSignal }) => Promise<ListAvailableProvidersResponse>>()
 
@@ -15,13 +16,6 @@ vi.mock('~/api/workerRpc', () => ({
 
 const { createAvailableProvidersStore, useAvailableProviders } = await import('./useAvailableProviders')
 
-function providersResp(providers: AgentProvider[]): ListAvailableProvidersResponse {
-  return {
-    $typeName: 'leapmux.v1.ListAvailableProvidersResponse',
-    providers,
-  } as ListAvailableProvidersResponse
-}
-
 beforeEach(() => {
   listAvailableProviders.mockReset()
 })
@@ -30,9 +24,9 @@ describe('useAvailableProviders', () => {
   it('cancels when the last consumer leaves and revalidates when the worker is selected again', async () => {
     const pending = deferred<ListAvailableProvidersResponse>()
     listAvailableProviders
-      .mockResolvedValueOnce(providersResp([AgentProvider.CLAUDE_CODE]))
+      .mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
       .mockReturnValueOnce(pending.promise)
-      .mockResolvedValueOnce(providersResp([AgentProvider.CODEX]))
+      .mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CODEX]))
     await createRoot(async (dispose) => {
       try {
         const store = createAvailableProvidersStore()
@@ -55,7 +49,7 @@ describe('useAvailableProviders', () => {
         setEnabled(true)
         await flush()
         expect(selection.providers()).toEqual([AgentProvider.CODEX])
-        pending.resolve(providersResp([]))
+        pending.resolve(availableProvidersResponse([]))
         await refresh
         expect(selection.providers()).toEqual([AgentProvider.CODEX])
       }
@@ -79,12 +73,12 @@ describe('useAvailableProviders', () => {
         expect(listAvailableProviders).toHaveBeenCalledTimes(1)
 
         setWorkerId('B')
-        second.resolve(providersResp([AgentProvider.CODEX]))
+        second.resolve(availableProvidersResponse([AgentProvider.CODEX]))
         await flush()
         expect(dialog.providers()).toEqual([AgentProvider.CODEX])
         expect(menu.providers()).toBeUndefined()
 
-        first.resolve(providersResp([AgentProvider.CLAUDE_CODE]))
+        first.resolve(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
         await flush()
         expect(dialog.providers()).toEqual([AgentProvider.CODEX])
         expect(menu.providers()).toEqual([AgentProvider.CLAUDE_CODE])
@@ -119,7 +113,7 @@ describe('useAvailableProviders', () => {
   })
 
   it('fetches once a worker arrives and populates the list', async () => {
-    listAvailableProviders.mockResolvedValueOnce(providersResp([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX]))
+    listAvailableProviders.mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX]))
     await new Promise<void>((done) => {
       createRoot(async (dispose) => {
         const [workerId, setWorkerId] = createSignal('')
@@ -146,7 +140,7 @@ describe('useAvailableProviders', () => {
   // one. A caller that conflated them would tell the user a reachable Worker
   // had no providers while the scan was still in flight.
   it('reports an empty list as an answer, not as absence', async () => {
-    listAvailableProviders.mockResolvedValueOnce(providersResp([]))
+    listAvailableProviders.mockResolvedValueOnce(availableProvidersResponse([]))
     await new Promise<void>((done) => {
       createRoot(async (dispose) => {
         const [workerId, setWorkerId] = createSignal('')
@@ -162,8 +156,8 @@ describe('useAvailableProviders', () => {
 
   it('keeps the result while closed and scans again when the worker is observed', async () => {
     listAvailableProviders
-      .mockResolvedValueOnce(providersResp([AgentProvider.CLAUDE_CODE]))
-      .mockResolvedValueOnce(providersResp([AgentProvider.CODEX]))
+      .mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
+      .mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CODEX]))
     await new Promise<void>((done) => {
       createRoot(async (dispose) => {
         const [open, setOpen] = createSignal(true)
@@ -191,7 +185,7 @@ describe('useAvailableProviders', () => {
   // property OF the worker closes on the same tick the worker changes, so a
   // source that folded the two together had no transition left to clear on.
   it('hides the previous result when switching to a worker with fetching disabled', async () => {
-    listAvailableProviders.mockResolvedValueOnce(providersResp([AgentProvider.CLAUDE_CODE]))
+    listAvailableProviders.mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
     await new Promise<void>((done) => {
       createRoot(async (dispose) => {
         const [workerId, setWorkerId] = createSignal('A')
@@ -212,7 +206,7 @@ describe('useAvailableProviders', () => {
   it('fetches on a worker change without showing the previous worker\'s list', async () => {
     const second = deferred<ListAvailableProvidersResponse>()
     listAvailableProviders
-      .mockResolvedValueOnce(providersResp([AgentProvider.CLAUDE_CODE]))
+      .mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
       .mockImplementationOnce(() => second.promise)
     await new Promise<void>((done) => {
       createRoot(async (dispose) => {
@@ -230,7 +224,7 @@ describe('useAvailableProviders', () => {
         expect(hook.providers()).toBeUndefined()
         expect(hook.loading()).toBe(true)
 
-        second.resolve(providersResp([AgentProvider.CODEX]))
+        second.resolve(availableProvidersResponse([AgentProvider.CODEX]))
         await flush()
         expect(listAvailableProviders).toHaveBeenCalledTimes(2)
         expect(hook.providers()).toEqual([AgentProvider.CODEX])
@@ -244,7 +238,7 @@ describe('useAvailableProviders', () => {
   // object for a caller to reallocate. What can still re-evaluate is the gate,
   // and a gate that answers the same value must not re-issue the RPC.
   it('re-evaluating the gate to the same value does not refire the fetch', async () => {
-    listAvailableProviders.mockResolvedValueOnce(providersResp([AgentProvider.CLAUDE_CODE]))
+    listAvailableProviders.mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
     await new Promise<void>((done) => {
       createRoot(async (dispose) => {
         const [tick, setTick] = createSignal(0)
@@ -263,7 +257,7 @@ describe('useAvailableProviders', () => {
   it('lets the same worker retry after its first scan fails', async () => {
     listAvailableProviders
       .mockRejectedValueOnce(new Error('offline'))
-      .mockResolvedValueOnce(providersResp([AgentProvider.CODEX]))
+      .mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CODEX]))
     await new Promise<void>((done) => {
       createRoot(async (dispose) => {
         const [workerId, setWorkerId] = createSignal('')
@@ -298,7 +292,7 @@ describe('useAvailableProviders', () => {
 
   // `refresh` is the caller's own retry, so a shut gate must not veto it.
   it('refresh fetches even while the gate is shut', async () => {
-    listAvailableProviders.mockResolvedValueOnce(providersResp([AgentProvider.CODEX]))
+    listAvailableProviders.mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CODEX]))
     await new Promise<void>((done) => {
       createRoot(async (dispose) => {
         const hook = useAvailableProviders(() => 'A', () => false)
@@ -324,7 +318,7 @@ describe('useAvailableProviders', () => {
         setWorkerId('A')
         await flush()
         expect(hook.loading()).toBe(true)
-        d.resolve(providersResp([AgentProvider.CLAUDE_CODE]))
+        d.resolve(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
         await flush()
         expect(hook.loading()).toBe(false)
         dispose()

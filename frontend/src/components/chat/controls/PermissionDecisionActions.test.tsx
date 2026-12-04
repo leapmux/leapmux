@@ -247,6 +247,7 @@ describe('PermissionDecisionActions', () => {
     expect(onDecide).toHaveBeenCalledTimes(1)
     expect(apply).toHaveBeenCalledWith({
       sets: { permissionMode: 'auto' },
+      permissionPreset: 'bypass',
     })
 
     await fireEvent.click(screen.getByTestId('control-deny-btn'))

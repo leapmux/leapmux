@@ -16,6 +16,28 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 )
 
+func TestInputQueueReceiptDoesNotRequireANativeInput(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher := setupInputQueueRPCService(t)
+	ctx := t.Context()
+	const agentID, inputID = "agent-1", "accepted-without-native-id"
+	content, compression := msgcodec.Compress([]byte(`{"content":"accepted input"}`))
+	seq, err := createMessageRow(ctx, svc.Queries, db.CreateMessageParams{
+		ID: inputID, AgentID: agentID, Source: leapmuxv1.MessageSource_MESSAGE_SOURCE_USER,
+		Content: content, ContentCompression: compression, CreatedAt: sqltime.NewSQLiteTime(nowMillis()),
+	})
+	require.NoError(t, err)
+	_, err = svc.DB.ExecContext(ctx, `UPDATE messages SET from_input_queue = 1 WHERE agent_id = ? AND id = ?`, agentID, inputID)
+	require.NoError(t, err)
+	writer := newTestWriter()
+	dispatch(dispatcher, leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure,
+		&leapmuxv1.ListAgentInputQueueRequest{AgentId: agentID, ReplyInputId: inputID}, writer)
+	require.Empty(t, writer.errors)
+	response := decodeQueueResponse(t, writer, &leapmuxv1.ListAgentInputQueueResponse{})
+	assert.Equal(t, seq, response.GetAcceptedSeq())
+	assert.Nil(t, response.GetInputReply())
+}
+
 func TestInputReplyReadsOnlyTheAcceptedInputsTurn(t *testing.T) {
 	t.Parallel()
 	svc, dispatcher := setupInputQueueRPCService(t)

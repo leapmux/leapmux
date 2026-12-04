@@ -1,7 +1,12 @@
 {
-  "_readme": "Junie owns the native mode and terminal metadata values. Junie owns the config option identifiers also. LeapMux reads native session metadata to retain an output file path beside the original preview. LeapMux reads no terminal log body.",
+  "_readme": "Junie owns the native mode and terminal metadata values. Junie owns the config option identifiers, and the values of its Brave mode option, also. The Worker states the Smart and Bypass permission presets from the Brave mode values. LeapMux reads native session metadata to retain an output file path beside the original preview. LeapMux reads no terminal log body.",
   "configIds": {
     "BraveMode": "brave_mode"
+  },
+  "braveModes": {
+    "Auto": "brave-auto",
+    "On": "on",
+    "Off": "off"
   },
   "modes": {
     "Default": "default",
@@ -30,5 +35,15 @@
     "WorkingDirectory": "cwd",
     "Path": "path",
     "ExitCode": "exitCode"
+  },
+  "_unread": {
+    "braveModes": {
+      "Off": {
+        "sides": [
+          "go"
+        ],
+        "why": "no permission preset selects Brave Off: it is the ordinary mode that asks before sensitive actions, and the Worker forwards it without interpretation"
+      }
+    }
   }
 }

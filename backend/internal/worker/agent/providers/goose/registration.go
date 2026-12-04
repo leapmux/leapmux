@@ -46,6 +46,10 @@ func Registration() agent.Registration {
 		// model + permissionMode (static group) + Goose's server-driven config options.
 		OptionGroups:        gooseStaticOptionGroups,
 		AdditionalOptionIDs: []string{contracts.GooseConfigThinkingEffort, ConfigProvider},
+		PermissionPresets: agent.PermissionPresets{
+			agent.PermissionPresetSmart:  {agent.OptionIDPermissionMode: contracts.GooseModeSmartApprove},
+			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: contracts.GooseModeAuto},
+		},
 		PermissionDefaults: agent.PermissionDefaults{
 			// Both halves are Smart Approve. The fallback must NOT be Goose's own `auto`,
 			// which is the mode its bypass shortcut selects: a resumed session with no stored

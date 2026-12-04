@@ -1,6 +1,5 @@
 import type { ProviderPlugin } from '../capabilities'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import { openCodePermissionPresets } from '../openCodePermissionPresets'
 import { registerProvider } from '../registry'
 import { classifyOpenCodeMessage } from './classification'
 import { openCodeCompactionStart, openCodeNotificationEntry } from './extractors/notification'
@@ -22,7 +21,6 @@ const openCodePlugin: ProviderPlugin = {
     notificationEntry: openCodeNotificationEntry,
     compactionStart: openCodeCompactionStart,
   },
-  controls: { permissionPresets: openCodePermissionPresets },
   configuration: openCodeConfiguration,
 }
 

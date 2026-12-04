@@ -28,7 +28,6 @@ export type {
   ClassificationContext,
   ClassificationInput,
   ProviderConfigurationCapability,
-  ProviderControlCapability,
   ProviderPlugin,
   ProviderSessionCapability,
   ProviderTranscriptCapability,

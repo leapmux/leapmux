@@ -11,6 +11,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestPlanApprovalOptions_PerProvider(t *testing.T) {
@@ -25,21 +26,21 @@ func TestPlanApprovalOptions_PerProvider(t *testing.T) {
 		{mode: "", expected: map[string]string{}},
 		{mode: ModeAskForApproval, expected: map[string]string{agent.OptionIDPermissionMode: ModeAskForApproval}},
 		{mode: ModeUnlessTrusted, expected: map[string]string{agent.OptionIDPermissionMode: ModeUnlessTrusted}},
-		{mode: contracts.CodexPermissionModeApproveForMe, expected: map[string]string{
-			agent.OptionIDPermissionMode:           contracts.CodexPermissionModeApproveForMe,
-			contracts.CodexOptionPermissionProfile: contracts.CodexPermissionProfileWorkspace,
+		{mode: ModeApproveForMe, expected: map[string]string{
+			agent.OptionIDPermissionMode:           ModeApproveForMe,
+			contracts.CodexOptionPermissionProfile: ProfileWorkspace,
 		}},
-		{mode: contracts.CodexPermissionModeNever, expected: map[string]string{
-			agent.OptionIDPermissionMode:           contracts.CodexPermissionModeNever,
-			contracts.CodexOptionPermissionProfile: contracts.CodexPermissionProfileDangerFullAccess,
+		{mode: ModeNever, expected: map[string]string{
+			agent.OptionIDPermissionMode:           ModeNever,
+			contracts.CodexOptionPermissionProfile: ProfileDangerFullAccess,
 		}},
 	} {
 		test.expected[contracts.CodexOptionCollaborationMode] = CollaborationDefault
 		assert.Equal(t, test.expected, provider.PlanApprovalOptions(test.mode), "permission mode %q", test.mode)
 	}
-	changed := provider.PlanApprovalOptions(contracts.CodexPermissionModeNever)
+	changed := provider.PlanApprovalOptions(ModeNever)
 	changed[agent.OptionIDPermissionMode] = "changed"
-	assert.Equal(t, contracts.CodexPermissionModeNever, provider.PlanApprovalOptions(contracts.CodexPermissionModeNever)[agent.OptionIDPermissionMode],
+	assert.Equal(t, ModeNever, provider.PlanApprovalOptions(ModeNever)[agent.OptionIDPermissionMode],
 		"each call returns a new map")
 }
 
@@ -48,15 +49,41 @@ func TestPlanApprovalOptions_PerProvider(t *testing.T) {
 // picker does not offer.
 func TestCodexPermissionPresetsUseOfferedValues(t *testing.T) {
 	t.Parallel()
-	for kind, preset := range contracts.CodexPermissionPresets() {
+	for kind, preset := range codexPermissionPresets() {
 		for id, value := range preset {
 			group := findStaticGroup(t, id)
 			assert.Truef(t, slices.ContainsFunc(group.GetOptions(), func(o *leapmuxv1.AvailableOption) bool { return o.GetId() == value }),
-				"the %s preset sets %s=%q, which the static group does not offer", kind, id, value)
+				"the %v preset sets %s=%q, which the static group does not offer", kind, id, value)
 		}
 	}
-	assert.Equal(t, contracts.CodexPermissionModeApproveForMe, contracts.CodexPermissionPresets()["smart"][agent.OptionIDPermissionMode])
-	assert.Equal(t, contracts.CodexPermissionModeNever, contracts.CodexBypassOptions()[agent.OptionIDPermissionMode])
+	assert.Equal(t, ModeApproveForMe, codexPermissionPresets()[agent.PermissionPresetSmart][agent.OptionIDPermissionMode])
+	assert.Equal(t, ModeNever, codexPermissionPresets()[agent.PermissionPresetBypass][agent.OptionIDPermissionMode])
+}
+
+// A plan approval carries only a permission mode, and PlanApprovalOptions finds the
+// complete preset through it. So each preset sets a permission mode of its own, and
+// at least one other option that the mode alone would not select.
+func TestCodexPermissionPresetsKeepDistinctModes(t *testing.T) {
+	t.Parallel()
+	owners := map[string]leapmuxv1.PermissionPresetKind{}
+	for kind, preset := range codexPermissionPresets() {
+		mode, set := preset[agent.OptionIDPermissionMode]
+		require.Truef(t, set, "the %v preset sets no permission mode", kind)
+		assert.Greaterf(t, len(preset), 1, "the %v preset sets only its permission mode", kind)
+		if other, taken := owners[mode]; taken {
+			t.Errorf("the %v and %v presets set the same permission mode %q", kind, other, mode)
+		}
+		owners[mode] = kind
+	}
+}
+
+// Each call returns new maps, because PlanApprovalOptions and the Registration hand
+// them to callers that may change them.
+func TestCodexPermissionPresetsReturnNewMaps(t *testing.T) {
+	t.Parallel()
+	presets := codexPermissionPresets()
+	presets[agent.PermissionPresetBypass][agent.OptionIDPermissionMode] = "changed"
+	assert.Equal(t, ModeNever, codexPermissionPresets()[agent.PermissionPresetBypass][agent.OptionIDPermissionMode])
 }
 
 func findStaticGroup(t *testing.T, id string) *leapmuxv1.AvailableOptionGroup {

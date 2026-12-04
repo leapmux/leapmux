@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -99,13 +98,13 @@ func TestCodexDiscoverPermissionsKeepsTheAllowedProfiles(t *testing.T) {
 
 	settled := a.discoverPermissions("/work", time.Second)
 
-	assert.Equal(t, []string{contracts.CodexPermissionProfileWorkspace, "team", "bare"}, optionIDs(a.permissionProfiles.options))
+	assert.Equal(t, []string{ProfileWorkspace, "team", "bare"}, optionIDs(a.permissionProfiles.options))
 	assert.Equal(t, "Workspace", a.permissionProfiles.options[0].GetName(), "a built-in profile keeps its LeapMux name")
 	assert.Equal(t, codexBuiltinProfiles[0].GetDescription(), a.permissionProfiles.options[0].GetDescription())
 	assert.Equal(t, "team", a.permissionProfiles.options[1].GetName(), "a config.toml profile is named by its id")
 	assert.Equal(t, "The team profile.", a.permissionProfiles.options[1].GetDescription())
 	assert.Equal(t, "A permission profile from config.toml.", a.permissionProfiles.options[2].GetDescription())
-	assert.Equal(t, codexPermissionSettings{mode: ModeAskForApproval, profile: contracts.CodexPermissionProfileWorkspace}, settled,
+	assert.Equal(t, codexPermissionSettings{mode: ModeAskForApproval, profile: ProfileWorkspace}, settled,
 		"a profile that the requirements refuse falls back to the workspace")
 	assert.Empty(t, a.refusedModes)
 
@@ -131,7 +130,7 @@ func TestCodexDiscoverPermissionsReadsEveryPage(t *testing.T) {
 
 	a.discoverPermissions("/work", time.Second)
 
-	assert.Equal(t, []string{contracts.CodexPermissionProfileWorkspace, "team"}, optionIDs(a.permissionProfiles.options))
+	assert.Equal(t, []string{ProfileWorkspace, "team"}, optionIDs(a.permissionProfiles.options))
 	assert.Equal(t, "team", a.permissionProfile)
 	sent := methodRequests(requests(), "permissionProfile/list")
 	require.Len(t, sent, 2)
@@ -195,7 +194,7 @@ func TestCodexDiscoverPermissionsKeepsAnEmptyAllowedCatalog(t *testing.T) {
 			assert.Equal(t, []string{"managed"}, optionIDs(group.GetOptions()))
 		}
 	}
-	a.UpdateSettings(map[string]string{"permission_profile": contracts.CodexPermissionProfileDangerFullAccess})
+	a.UpdateSettings(map[string]string{"permission_profile": ProfileDangerFullAccess})
 	assert.Equal(t, "managed", a.permissionProfile)
 	assert.Empty(t, methodRequests(requests(), codexMethodThreadSettingsUpdate))
 }
@@ -298,22 +297,22 @@ func TestCodexDiscoverPermissionsReadsTheRequirements(t *testing.T) {
 		wantRefused  []string
 		wantSettled  string
 	}{
-		{name: "no requirements", requirements: `{"requirements":null}`, stored: contracts.CodexPermissionModeApproveForMe, wantSettled: contracts.CodexPermissionModeApproveForMe},
-		{name: "the user as the only reviewer", requirements: `{"requirements":{"allowedApprovalsReviewers":["user"]}}`, stored: contracts.CodexPermissionModeApproveForMe,
-			wantRefused: []string{contracts.CodexPermissionModeApproveForMe}, wantSettled: ModeAskForApproval},
-		{name: "auto-review as the only reviewer", requirements: `{"requirements":{"allowedApprovalsReviewers":["auto_review"]}}`, stored: contracts.CodexPermissionModeNever,
-			wantRefused: []string{ModeAskForApproval, ModeUnlessTrusted, contracts.CodexPermissionModeNever}, wantSettled: contracts.CodexPermissionModeApproveForMe},
-		{name: "on-request as the only policy", requirements: `{"requirements":{"allowedApprovalPolicies":["on-request",{"granular":{"sandboxApproval":true}}]}}`, stored: contracts.CodexPermissionModeNever,
-			wantRefused: []string{ModeUnlessTrusted, contracts.CodexPermissionModeNever}, wantSettled: ModeAskForApproval},
-		{name: "a requirement that pins auto-review off", requirements: `{"requirements":{"featureRequirements":{"auto_review":false}}}`, stored: contracts.CodexPermissionModeApproveForMe,
-			wantRefused: []string{contracts.CodexPermissionModeApproveForMe}, wantSettled: ModeAskForApproval},
-		{name: "a requirement that pins auto-review on", requirements: `{"requirements":{"featureRequirements":{"auto_review":true}}}`, stored: contracts.CodexPermissionModeApproveForMe, wantSettled: contracts.CodexPermissionModeApproveForMe},
-		{name: "a config that turns auto-review off", config: `{"config":{"features":{"guardian_approval":false}}}`, stored: contracts.CodexPermissionModeApproveForMe,
-			wantRefused: []string{contracts.CodexPermissionModeApproveForMe}, wantSettled: ModeAskForApproval},
-		{name: "a config that turns auto-review on", config: `{"config":{"features":{"guardian_approval":true}}}`, stored: contracts.CodexPermissionModeApproveForMe, wantSettled: contracts.CodexPermissionModeApproveForMe},
-		{name: "a config feature that is not a boolean", config: `{"config":{"features":{"guardian_approval":{"enabled":false}}}}`, stored: contracts.CodexPermissionModeApproveForMe, wantSettled: contracts.CodexPermissionModeApproveForMe},
-		{name: "every mode refused", requirements: `{"requirements":{"allowedApprovalPolicies":["on-failure"]}}`, stored: contracts.CodexPermissionModeNever,
-			wantRefused: []string{ModeAskForApproval, contracts.CodexPermissionModeApproveForMe, ModeUnlessTrusted, contracts.CodexPermissionModeNever}, wantSettled: contracts.CodexPermissionModeNever},
+		{name: "no requirements", requirements: `{"requirements":null}`, stored: ModeApproveForMe, wantSettled: ModeApproveForMe},
+		{name: "the user as the only reviewer", requirements: `{"requirements":{"allowedApprovalsReviewers":["user"]}}`, stored: ModeApproveForMe,
+			wantRefused: []string{ModeApproveForMe}, wantSettled: ModeAskForApproval},
+		{name: "auto-review as the only reviewer", requirements: `{"requirements":{"allowedApprovalsReviewers":["auto_review"]}}`, stored: ModeNever,
+			wantRefused: []string{ModeAskForApproval, ModeUnlessTrusted, ModeNever}, wantSettled: ModeApproveForMe},
+		{name: "on-request as the only policy", requirements: `{"requirements":{"allowedApprovalPolicies":["on-request",{"granular":{"sandboxApproval":true}}]}}`, stored: ModeNever,
+			wantRefused: []string{ModeUnlessTrusted, ModeNever}, wantSettled: ModeAskForApproval},
+		{name: "a requirement that pins auto-review off", requirements: `{"requirements":{"featureRequirements":{"auto_review":false}}}`, stored: ModeApproveForMe,
+			wantRefused: []string{ModeApproveForMe}, wantSettled: ModeAskForApproval},
+		{name: "a requirement that pins auto-review on", requirements: `{"requirements":{"featureRequirements":{"auto_review":true}}}`, stored: ModeApproveForMe, wantSettled: ModeApproveForMe},
+		{name: "a config that turns auto-review off", config: `{"config":{"features":{"guardian_approval":false}}}`, stored: ModeApproveForMe,
+			wantRefused: []string{ModeApproveForMe}, wantSettled: ModeAskForApproval},
+		{name: "a config that turns auto-review on", config: `{"config":{"features":{"guardian_approval":true}}}`, stored: ModeApproveForMe, wantSettled: ModeApproveForMe},
+		{name: "a config feature that is not a boolean", config: `{"config":{"features":{"guardian_approval":{"enabled":false}}}}`, stored: ModeApproveForMe, wantSettled: ModeApproveForMe},
+		{name: "every mode refused", requirements: `{"requirements":{"allowedApprovalPolicies":["on-failure"]}}`, stored: ModeNever,
+			wantRefused: []string{ModeAskForApproval, ModeApproveForMe, ModeUnlessTrusted, ModeNever}, wantSettled: ModeNever},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -349,22 +348,22 @@ func TestCodexDiscoverPermissionsAllowsEveryModeWhenTheQueriesFail(t *testing.T)
 		requirements: agenttest.RPCReply{Error: json.RawMessage(`{"code":-32603,"message":"internal"}`)},
 		config:       agenttest.RPCReply{Result: json.RawMessage(`not json`)},
 	})
-	a.permissionMode = contracts.CodexPermissionModeApproveForMe
+	a.permissionMode = ModeApproveForMe
 
 	settled := a.discoverPermissions("/work", time.Second)
 
 	assert.Empty(t, a.refusedModes, "Codex still refuses a forbidden mode on the request itself")
-	assert.Equal(t, contracts.CodexPermissionModeApproveForMe, settled.mode)
+	assert.Equal(t, ModeApproveForMe, settled.mode)
 }
 
 func TestSettledPermissionProfile(t *testing.T) {
 	t.Parallel()
 
-	workspaceAndTeam := codexPermissionProfileCatalog{available: true, options: []*leapmuxv1.AvailableOption{{Id: contracts.CodexPermissionProfileWorkspace}, {Id: "team"}}}
+	workspaceAndTeam := codexPermissionProfileCatalog{available: true, options: []*leapmuxv1.AvailableOption{{Id: ProfileWorkspace}, {Id: "team"}}}
 	teamOnly := codexPermissionProfileCatalog{available: true, options: []*leapmuxv1.AvailableOption{{Id: "team"}, {Id: "other"}}}
 	assert.Equal(t, "gone", settledPermissionProfile("gone", codexPermissionProfileCatalog{}), "no catalog: Codex decides")
 	assert.Equal(t, "team", settledPermissionProfile("team", workspaceAndTeam))
-	assert.Equal(t, contracts.CodexPermissionProfileWorkspace, settledPermissionProfile("gone", workspaceAndTeam))
+	assert.Equal(t, ProfileWorkspace, settledPermissionProfile("gone", workspaceAndTeam))
 	assert.Equal(t, "team", settledPermissionProfile("gone", teamOnly), "without the workspace, the first offered profile")
 }
 

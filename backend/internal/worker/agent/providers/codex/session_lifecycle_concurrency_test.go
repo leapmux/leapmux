@@ -83,7 +83,7 @@ func TestCodexRetryUsesPermissionsThatTheUserChangedAfterAcceptance(t *testing.T
 			t.Parallel()
 			var a *Agent
 			a, sink, requests := newCodexAgentForRPC(t, retryResponder(&a, nil))
-			a.UpdateSettings(contracts.CodexBypassOptions())
+			a.UpdateSettings(codexPermissionPresets()[agent.PermissionPresetBypass])
 			armRetryableTurn(t, a, sink)
 			retry, err := a.BeginTurnRetry("turn-1", "gpt-5.5")
 			require.NoError(t, err)
@@ -601,7 +601,7 @@ func TestCodexRetryAcknowledgmentFollowsThePermissionUpdateOutcome(t *testing.T)
 			a.Mu.Lock()
 			options := a.codexAxisValuesLocked()
 			a.Mu.Unlock()
-			options[agent.OptionIDPermissionMode] = contracts.CodexPermissionModeApproveForMe
+			options[agent.OptionIDPermissionMode] = ModeApproveForMe
 			a.UpdateSettings(options)
 			feedCodexLines(a, retryTurnStarted)
 			require.NoError(t, <-done)

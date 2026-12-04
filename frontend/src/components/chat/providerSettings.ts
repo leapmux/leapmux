@@ -1,9 +1,13 @@
-import type { AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AvailableOptionGroup, PermissionPreset } from '~/generated/proto/leapmux/v1/agent_pb'
+// The proto enum shares its name with this module's string kind, `PermissionPresetKind` below.
+import { PermissionPresetKind as ProtoPermissionPresetKind } from '~/generated/proto/leapmux/v1/agent_pb'
+import { shallowEqual } from '~/lib/shallowEqual'
 import { effectiveCurrent, optionGroup, valueValidForGroup } from './settingsGroups'
 
 /** One atomic change to one or more provider settings. */
 export interface ProviderSettingChange {
   sets: Record<string, string>
+  permissionPreset?: PermissionPresetKind
 }
 
 export type ProviderSettingChangeHandler = (change: ProviderSettingChange) => void | Promise<void>
@@ -14,13 +18,18 @@ export type ProviderSettingChangeHandler = (change: ProviderSettingChange) => vo
  * A preset sets the axes that ITS provider needs, and nothing more:
  * - Claude switches one permission mode.
  * - Codex switches the approval policy and the permission profile together.
- * - Copilot switches an axis that is not the permission mode at all.
+ * - Cursor switches a launch option that is not the permission mode at all.
  *
  * So no key is guaranteed, and a consumer that needs a specific one must check for
  * it. See `./controls/permissionPresets`, which reads a preset's permission mode only
  * when the preset carries one.
+ *
+ * The Worker states each provider's presets (`agent.Registration.PermissionPresets`)
+ * and publishes them with every agent (`AgentInfo.permissionPresets`), so the browser
+ * and `leapmux agent open|fork|set --permissions` read one table.
+ * {@link permissionPresetsFromProto} reads them.
  */
-export type ProviderPermissionPreset = ProviderSettingChange
+export type ProviderPermissionPreset = Pick<ProviderSettingChange, 'sets'>
 
 /**
  * The standard permission presets, from narrower to broader access.
@@ -34,14 +43,51 @@ export type ProviderPermissionPreset = ProviderSettingChange
  * full label includes it.
  */
 export const PERMISSION_PRESET_SPECS = [
-  { kind: 'smart', shortLabel: 'Smart', fullLabel: 'Smart permissions' },
-  { kind: 'bypass', shortLabel: 'Bypass', fullLabel: 'Bypass permissions' },
+  {
+    kind: 'smart',
+    protoKind: ProtoPermissionPresetKind.SMART,
+    shortLabel: 'Smart',
+    fullLabel: 'Smart permissions',
+  },
+  {
+    kind: 'bypass',
+    protoKind: ProtoPermissionPresetKind.BYPASS,
+    shortLabel: 'Bypass',
+    fullLabel: 'Bypass permissions',
+  },
 ] as const
 
 export type PermissionPresetKind = typeof PERMISSION_PRESET_SPECS[number]['kind']
 
 /** The standard permission presets that a provider can offer. */
 export type ProviderPermissionPresets = Partial<Record<PermissionPresetKind, ProviderPermissionPreset>>
+
+/**
+ * The presets that the Worker publishes for an agent, keyed by kind. A kind that no
+ * spec lists is left out, because the browser has no label to draw it with.
+ */
+export function permissionPresetsFromProto(presets: readonly PermissionPreset[] | undefined): ProviderPermissionPresets {
+  const byKind: ProviderPermissionPresets = {}
+  for (const spec of PERMISSION_PRESET_SPECS) {
+    const preset = presets?.find(candidate => candidate.kind === spec.protoKind)
+    if (preset) {
+      byKind[spec.kind] = {
+        sets: { ...preset.options },
+      }
+    }
+  }
+  return byKind
+}
+
+/**
+ * Whether two presets set the same values. A preset is plain data that each
+ * `AgentInfo` brings anew, so a reader compares its content, never its identity.
+ */
+export function samePermissionPreset(a: ProviderPermissionPreset | undefined, b: ProviderPermissionPreset | undefined): boolean {
+  if (a === undefined || b === undefined)
+    return a === b
+  return shallowEqual(a.sets, b.sets)
+}
 
 /**
  * The usable permission presets for one control request.
@@ -97,8 +143,8 @@ export function permissionPresetActive(
  * Which standard preset represents the session's effective permission behavior.
  *
  * The last matching spec wins because the specs run from narrower to broader
- * access. Copilot can keep Assisted Approval and Allow All on together. Allow
- * All supplies the effective behavior, so Bypass wins in that state.
+ * access. If more than one preset matches, Bypass describes the effective
+ * permission behavior.
  */
 export function activePermissionPreset(
   presets: ProviderPermissionPresets,

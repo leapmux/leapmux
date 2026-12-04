@@ -37,7 +37,7 @@ def leapmux_test_prepare_prompt(**_):
 `), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(rcDir, "01-extra.py"), []byte("leapmux_seed *= 7\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(rcDir, "02-extra.xsh"), []byte("leapmux_seed += 1\n"), 0o600))
-	term, err := Start(realShellContext(t), Options{
+	term, err := Start(realShellStartContext(t), Options{
 		ID: "xonsh-startup", Shell: shell, WorkingDir: dir, InitialCommandDir: dir,
 		InitialCommand: `
 leapmux_startup_snapshot = leapmux_seed + leapmux_prompt_value

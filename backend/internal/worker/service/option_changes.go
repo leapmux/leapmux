@@ -19,12 +19,20 @@ func (svc *Service) persistOptionChanges(current db.Agent, previous, values Opti
 	if len(delta) == 0 {
 		return current, nil
 	}
-	settled, err := casPersistAgentOptions(bgCtx(), svc.Queries, current.ID, current.Options, delta)
+	pending := pendingPresetAfterOptionEdit(svc.Agents.Registry(), current, delta)
+	var settled optionsCASResult
+	var err error
+	if pending != current.PendingPermissionPreset {
+		settled, err = writeAgentOptionsAndPendingPreset(bgCtx(), svc.Queries, current, pending, delta)
+	} else {
+		settled, err = casPersistAgentOptions(bgCtx(), svc.Queries, current.ID, current.Options, delta)
+	}
 	settled.report(current.ID)
 	if err != nil {
 		return current, fmt.Errorf("persist agent settings: %w", err)
 	}
 	current.Options = settled.options
+	current.PendingPermissionPreset = pending
 	svc.broadcastSettingsStatusChange(current)
 	changes := svc.buildSettingsChanges(&current, previous, values, sortedOptionKeys(delta), notifyFirstSet)
 	if len(changes) > 0 {
@@ -44,6 +52,16 @@ func (svc *Service) applyPlanOptionsLocked(current db.Agent, wanted OptionMap) (
 		return current, nil
 	}
 	if svc.Agents.HasAgent(current.ID) {
+		for _, preset := range svc.Agents.Registry().PermissionPresets(current.AgentProvider) {
+			if !agent.PermissionPresetMatches(preset.GetOptions(), wanted.Get) {
+				continue
+			}
+			catalog := svc.editCatalog(&current, wanted.Get(agent.OptionIDModel))
+			if err := agent.ValidatePermissionPresetSelection(preset, catalog); err != nil {
+				return current, err
+			}
+			break
+		}
 		result := svc.updateAgentSettingsFn(current.ID, maps.Clone(wanted))
 		if !result.AppliedLive || result.SurfacedOptions == nil {
 			return current, fmt.Errorf("the provider did not confirm the plan settings")

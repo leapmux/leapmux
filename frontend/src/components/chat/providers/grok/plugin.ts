@@ -5,7 +5,6 @@ import { grokAgentTurnEnd } from './classification'
 import { grokOutputFilePaths } from './extractors/outputFilePaths'
 import { grokToolCallAdapter } from './extractors/toolCall'
 import { grokNativeNotifications } from './notification'
-import { grokPermissionPresets } from './permissionPresets'
 
 registerACPProvider({
   attachments: {
@@ -21,8 +20,6 @@ registerACPProvider({
   toolCallAdapter: grokToolCallAdapter,
   defaultPermissionMode: GROK_MODE.Default,
   planValue: GROK_MODE.Plan,
-  // Grok's approval mode is a LeapMux option, because Grok never reports its own.
-  permissionPresets: grokPermissionPresets,
   agentTurnEnd: grokAgentTurnEnd,
   nativeNotifications: grokNativeNotifications,
 })

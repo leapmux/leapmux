@@ -17,6 +17,7 @@ import { createRepoGitStore } from '~/stores/repoGit.store'
 /// <reference types="vitest/globals" />
 import { pickMenuValue } from '~/test-support/menu'
 import { withPreferences } from '~/test-support/preferencesProvider'
+import { availableProvidersResponse } from '~/test-support/workerRpcMocks'
 import '~/components/chat/providers'
 
 // The agent dialog's own guard wiring, mirroring the terminal twin: the
@@ -69,13 +70,11 @@ vi.mock('~/api/workerRpc', () => ({
   workerAgent: {
     openAgent: vi.fn(async () => ({})),
     listAgentSessions: vi.fn(async () => ({ sessions: [] })),
-    listAvailableProviders: vi.fn(async (workerId: string) => ({
-      providers: [
-        workerId === 'w-1'
-          ? AgentProvider.CLAUDE_CODE
-          : AgentProvider.CODEX,
-      ],
-    })),
+    listAvailableProviders: vi.fn(async (workerId: string) => availableProvidersResponse([
+      workerId === 'w-1'
+        ? AgentProvider.CLAUDE_CODE
+        : AgentProvider.CODEX,
+    ])),
   },
 }))
 
@@ -117,10 +116,7 @@ describe('NewAgentDialog worker providers', () => {
     await waitFor(() => expect(providerPicker()).toHaveTextContent('Codex'))
     expect(workerAgent.listAvailableProviders).toHaveBeenLastCalledWith('w-2', {}, expect.anything())
 
-    vi.mocked(workerAgent.listAvailableProviders).mockResolvedValueOnce({
-      $typeName: 'leapmux.v1.ListAvailableProvidersResponse',
-      providers: [AgentProvider.CURSOR],
-    })
+    vi.mocked(workerAgent.listAvailableProviders).mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CURSOR]))
     fireEvent.click(screen.getByRole('button', { name: 'Refresh available providers' }))
     await waitFor(() => expect(providerPicker()).toHaveTextContent('Cursor'))
     expect(workerAgent.listAvailableProviders).toHaveBeenLastCalledWith('w-2', {}, expect.anything())
@@ -168,10 +164,7 @@ describe('NewAgentDialog startup options', () => {
   })
 
   function mountMuseDialog() {
-    vi.mocked(workerAgent.listAvailableProviders).mockResolvedValueOnce({
-      $typeName: 'leapmux.v1.ListAvailableProvidersResponse',
-      providers: [AgentProvider.MUSE_CODE],
-    })
+    vi.mocked(workerAgent.listAvailableProviders).mockResolvedValueOnce(availableProvidersResponse([AgentProvider.MUSE_CODE]))
     render(withPreferences(() => (
       <NewAgentDialog
         defaultWorkerId="w-1"
@@ -182,10 +175,7 @@ describe('NewAgentDialog startup options', () => {
       />
     )))
     return (provider: AgentProvider) => {
-      vi.mocked(workerAgent.listAvailableProviders).mockResolvedValueOnce({
-        $typeName: 'leapmux.v1.ListAvailableProvidersResponse',
-        providers: [provider],
-      })
+      vi.mocked(workerAgent.listAvailableProviders).mockResolvedValueOnce(availableProvidersResponse([provider]))
       fireEvent.click(screen.getByRole('button', { name: 'Refresh available providers' }))
     }
   }

@@ -1,5 +1,4 @@
-import { JUNIE_BRAVE } from '../../../src/components/chat/providers/junie/permissionPresets'
-import { JUNIE_CONFIG } from '../../../src/generated/contracts/junie-protocol'
+import { JUNIE_BRAVE_MODE, JUNIE_CONFIG } from '../../../src/generated/contracts/junie-protocol'
 import { exerciseOutputByteProgress, exerciseTokenProgress } from '../helpers/generationProgress'
 import { expectNativeOptionValue } from '../helpers/nativeScenario'
 import { chooseSettingsOption, waitForSettingsIdle } from '../helpers/ui'
@@ -17,9 +16,9 @@ junieTest('reports an advancing byte count while native output arrives', async (
     supported: true,
     approveTool: true,
     prepare: async () => {
-      await chooseSettingsOption(native.page, `${JUNIE_CONFIG.BraveMode}-${JUNIE_BRAVE.Off}`)
+      await chooseSettingsOption(native.page, `${JUNIE_CONFIG.BraveMode}-${JUNIE_BRAVE_MODE.Off}`)
       await waitForSettingsIdle(native.page)
-      await expectNativeOptionValue(native, JUNIE_CONFIG.BraveMode, JUNIE_BRAVE.Off)
+      await expectNativeOptionValue(native, JUNIE_CONFIG.BraveMode, JUNIE_BRAVE_MODE.Off)
     },
   })
 })

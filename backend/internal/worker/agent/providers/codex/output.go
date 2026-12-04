@@ -343,7 +343,10 @@ func (a *Agent) attachCodexTurnStartLocked(pending *codexPendingTurnStart, turnI
 		}
 		publishSettings = true
 	}
-	if a.permissionSettingsLocked() == pending.settings.permissions {
+	if a.permissionSettingsLocked() == pending.settings.permissions &&
+		a.codexStartOwnsSettingLocked(pending, agent.OptionIDPermissionMode) &&
+		a.codexStartOwnsSettingLocked(pending, contracts.CodexOptionPermissionProfile) {
+		publishSettings = publishSettings || !a.permissionsAcknowledged
 		a.permissionsAcknowledged = true
 	}
 	if pending.cancelled || pending.retry != nil && pending.retry.cancelled {

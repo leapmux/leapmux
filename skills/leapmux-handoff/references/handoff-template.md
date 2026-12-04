@@ -1,6 +1,6 @@
 # Structured Handoff Briefing Template
 
-Write this template under `.leapmux/tmp/` (for example `.leapmux/tmp/handoff-brief.md`) and pass it to `leapmux agent open --file .leapmux/tmp/handoff-brief.md` or `leapmux agent fork self --fresh --file .leapmux/tmp/handoff-brief.md`.
+Write this template to `.leapmux/tmp/handoff-brief.md`. Pass it to `leapmux agent open --prefer-permissions smart --file .leapmux/tmp/handoff-brief.md` or `leapmux agent fork self --fresh --file .leapmux/tmp/handoff-brief.md`.
 
 ```markdown
 ## 1. Goal & Scope

@@ -54,6 +54,10 @@ func ensureRequestID(inv *cli.Invocation) (requestID string, explicit bool, err 
 // classifyRetryDisposition maps (error, stage) to one of Orca-style recovery
 // dispositions: not_sent, in_progress, or outcome_unknown.
 func classifyRetryDisposition(err error, stage retryStage) string {
+	var uncertain *unknownInputDeliveryError
+	if errors.As(err, &uncertain) {
+		return dispositionOutcomeUnknown
+	}
 	return classifyRetryDispositionForCode(cli.FromError(err).Code, stage)
 }
 
@@ -152,7 +156,7 @@ func wrapRetryReceipt(err error, stage retryStage, r retryReceipt) error {
 			return err
 		}
 	}
-	disp := classifyRetryDispositionForCode(code, stage)
+	disp := classifyRetryDisposition(err, stage)
 	if r.CreatedAgentID != "" && disp == dispositionNotSent {
 		// An earlier step already created the agent tab, so the overall command
 		// has server-side effects even when the follow-up input was not sent.
@@ -275,7 +279,7 @@ func appendRetryPositionalPrompt(inv *cli.Invocation, parts []string) []string {
 func buildAgentOpenRetryCmd(inv *cli.Invocation, requestID string) string {
 	parts := []string{"leapmux", "agent", "open"}
 	parts = appendSharedOpenRetryFlags(inv, parts, []string{
-		"provider", "model", "effort", "permission-mode", "title",
+		"provider", "model", "effort", "permission-mode", permissionsFlag, preferPermissionsFlag, "title",
 		"message", "file", "resume", "dir", "worktree", "use-worktree",
 		"checkout", "new-branch", "base", "workspace", "tile", "worker",
 		"before", "after",
@@ -292,7 +296,7 @@ func buildAgentForkRetryCmd(inv *cli.Invocation, requestID string) string {
 			parts = append(parts, shellquote.POSIX.Arg(agent))
 		}
 		parts = appendSharedOpenRetryFlags(inv, parts, []string{
-			"model", "effort", "permission-mode", "title",
+			"model", "effort", "permission-mode", "permissions", "title",
 			"message", "file", "dir", "worktree", "use-worktree",
 			"checkout", "new-branch", "base", "workspace", "tile", "worker",
 			"before", "after",

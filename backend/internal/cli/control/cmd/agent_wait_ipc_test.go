@@ -43,6 +43,25 @@ type activityWorker struct {
 	// queueRead receives one value for each read of the queue, while a test
 	// waits for one.
 	queueRead chan struct{}
+	// queueReadCode, when set, refuses each read of the queue with this code.
+	queueReadCode codes.Code
+	// deliveryRefusal, when set, refuses each steer and each preemption.
+	// Without it, the Worker accepts them.
+	deliveryRefusal    *deliveryRefusal
+	deliverySnapshot   func(inputID string) *leapmuxv1.AgentInputQueueSnapshot
+	interruptRequested bool
+}
+
+// deliveryRefusal states how the fake Worker refuses a steer or a
+// preemption. The real Worker queues the message first and delivers the
+// queue in the background, so its own delivery can move the message before it
+// refuses the steer. queue, when set, gives the queue after that move, for the
+// input that the request identifies.
+type deliveryRefusal struct {
+	code            codes.Code
+	message         string
+	queue           func(inputID string) *leapmuxv1.AgentInputQueueSnapshot
+	acceptedInputID string
 }
 
 func newActivityWorker(agents map[string]leapmuxv1.AgentActivityState) *activityWorker {
@@ -108,11 +127,38 @@ func (w *activityWorker) DispatchWith(ctx context.Context, _ channel.Caller, req
 		w.mu.Unlock()
 		writeProtoResponse(rw, &leapmuxv1.EnqueueAgentInputResponse{Snapshot: snapshot})
 		w.enqueued <- &in
+	case leapmuxv1connect.WorkerAgentInputServiceSteerQueuedAgentInputProcedure:
+		var in leapmuxv1.SteerQueuedAgentInputRequest
+		_ = proto.Unmarshal(req.GetPayload(), &in)
+		if w.refuseDelivery(rw, in.GetInputId()) {
+			return
+		}
+		writeProtoResponse(rw, &leapmuxv1.SteerQueuedAgentInputResponse{Snapshot: w.snapshotAfterDelivery(in.GetInputId())})
+	case leapmuxv1connect.WorkerAgentInputServicePreemptQueuedAgentInputProcedure:
+		var in leapmuxv1.PreemptQueuedAgentInputRequest
+		_ = proto.Unmarshal(req.GetPayload(), &in)
+		if w.refuseDelivery(rw, in.GetInputId()) {
+			return
+		}
+		writeProtoResponse(rw, &leapmuxv1.PreemptQueuedAgentInputResponse{
+			Snapshot: w.snapshotAfterDelivery(in.GetInputId()), InterruptRequested: w.interruptRequested,
+		})
 	case leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure:
+		var in leapmuxv1.ListAgentInputQueueRequest
+		_ = proto.Unmarshal(req.GetPayload(), &in)
 		w.mu.Lock()
 		snapshot := proto.Clone(w.queue).(*leapmuxv1.AgentInputQueueSnapshot)
+		readCode := w.queueReadCode
+		var acceptedSeq int64
+		if w.deliveryRefusal != nil && w.deliveryRefusal.acceptedInputID != "" && in.GetReplyInputId() == w.deliveryRefusal.acceptedInputID {
+			acceptedSeq = 1
+		}
 		w.mu.Unlock()
-		writeProtoResponse(rw, &leapmuxv1.ListAgentInputQueueResponse{Snapshot: snapshot})
+		if readCode != codes.OK {
+			_ = rw.SendError(int32(readCode), "the queue cannot be read")
+			return
+		}
+		writeProtoResponse(rw, &leapmuxv1.ListAgentInputQueueResponse{Snapshot: snapshot, AcceptedSeq: acceptedSeq})
 		select {
 		case w.queueRead <- struct{}{}:
 		default:
@@ -124,6 +170,31 @@ func (w *activityWorker) DispatchWith(ctx context.Context, _ channel.Caller, req
 	default:
 		_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
 	}
+}
+
+func (w *activityWorker) snapshotAfterDelivery(inputID string) *leapmuxv1.AgentInputQueueSnapshot {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.deliverySnapshot == nil {
+		return proto.CloneOf(w.queue)
+	}
+	return w.deliverySnapshot(inputID)
+}
+
+// refuseDelivery answers a steer or a preemption of inputID with the refusal
+// that the test set, after it moves the queue. It reports whether it refused.
+func (w *activityWorker) refuseDelivery(rw channel.ResponseWriter, inputID string) bool {
+	w.mu.Lock()
+	refusal := w.deliveryRefusal
+	if refusal != nil && refusal.queue != nil {
+		w.queue = refusal.queue(inputID)
+	}
+	w.mu.Unlock()
+	if refusal == nil {
+		return false
+	}
+	_ = rw.SendError(int32(refusal.code), refusal.message)
+	return true
 }
 
 // listMessages answers ListAgentMessages from the rows, with the reply text

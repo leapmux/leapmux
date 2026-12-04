@@ -7,6 +7,7 @@ import (
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/config"
@@ -159,6 +160,15 @@ type Options struct {
 	// optionmap.Map type the service layer (OptionMap) and the Agent interface use,
 	// so a launch option set flows to/from those boundaries without a conversion.
 	Options optionmap.Map
+	// RequiredPermissionPreset holds an explicit selection that this startup must
+	// confirm. It comes from the request that starts or replaces the process.
+	RequiredPermissionPreset *leapmuxv1.PermissionPreset
+	// PreferredPermissionPreset is an optional selection for initial creation.
+	// The service attempts it with the baseline in Options available for fallback.
+	PreferredPermissionPreset *leapmuxv1.PermissionPreset
+	// CommitPendingPermissionPreset records the validated selection before the
+	// Manager publishes the running process. The provider never receives it.
+	CommitPendingPermissionPreset func(context.Context) error
 	// NewSessionDefaultOptionIDs records which option values came from the
 	// safe defaults for a new session. A provider can fall back when its local
 	// CLI does not support one of these defaults. Explicit values are absent.
@@ -191,6 +201,16 @@ type Options struct {
 // Model/Effort/PermissionMode helpers are by-id readers, not assignable fields --
 // the option map remains the single representation.
 func (o Options) Get(id string) string { return o.Options[id] }
+
+// CheckRequiredPermissionPreset checks every option of the required preset.
+// valueFor reads the options the provider can select or has confirmed.
+func (o Options) CheckRequiredPermissionPreset(valueFor func(string) string) error {
+	preset := o.RequiredPermissionPreset
+	if preset == nil || PermissionPresetMatches(preset.GetOptions(), valueFor) {
+		return nil
+	}
+	return fmt.Errorf("%w: the provider could not select every option of the %s preset", ErrPermissionPresetUnavailable, optionids.PermissionPresetName(preset.GetKind()))
+}
 
 func (o Options) Model() string { return o.Options[OptionIDModel] }
 

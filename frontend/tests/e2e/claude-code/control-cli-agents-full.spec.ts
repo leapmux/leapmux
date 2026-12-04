@@ -196,7 +196,7 @@ claudeTest.describe('control CLI agents full coverage', () => {
       return subagentId
     }).not.toBe('')
 
-    const tree = await runCLI(cli, ['agent', 'tree', opened.id]) as {
+    const tree = await runCLI(cli, ['agent', 'tree', opened.id, '--all']) as {
       root: { id: string, children?: Array<{ id: string }> }
     }
     expect(tree.root.id).toBe(opened.id)

@@ -3,7 +3,7 @@ import type { ControlDecision } from '~/generated/proto/leapmux/v1/agent_control
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
 import { MCP_ELICITATION_ACTION } from '~/generated/contracts/mcp-elicitation'
-import { MIMO_DEFAULT_MODE, MIMO_MODE, MIMO_OPTION, MIMO_PERMISSION_POLICY, MIMO_STATUS_TYPE, MIMO_TOOL } from '~/generated/contracts/mimo-protocol'
+import { MIMO_DEFAULT_MODE, MIMO_MODE, MIMO_STATUS_TYPE, MIMO_TOOL } from '~/generated/contracts/mimo-protocol'
 import { OPENCODE_EVENT } from '~/generated/contracts/opencode-protocol'
 import { ControlDecisionSchema, ElicitationAction } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -64,16 +64,6 @@ describe('mimo plugin metadata', () => {
     })).toBe(MIMO_MODE.Plan)
     expect(currentMode({ optionValues: {} })).toBe(MIMO_DEFAULT_MODE)
     expect(currentMode({})).toBe(MIMO_DEFAULT_MODE)
-  })
-
-  // MiMo has no permission mode. Bypass turns on its own permission policy, which
-  // approves every call, deletes included.
-  it('maps the bypass preset onto the permission policy', () => {
-    expect(plugin.controls?.permissionPresets).toEqual({
-      bypass: {
-        sets: { [MIMO_OPTION.PermissionPolicy]: MIMO_PERMISSION_POLICY.Bypass },
-      },
-    })
   })
 
   it('lets the reader send a message to a subagent', () => {

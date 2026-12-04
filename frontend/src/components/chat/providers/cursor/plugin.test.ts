@@ -29,13 +29,6 @@ describe('cursor provider', () => {
     })).toBe('agent')
   })
 
-  it('maps bypass to the native launch flag without changing model or mode', () => {
-    expect(plugin.controls?.permissionPresets?.bypass).toEqual({
-      sets: { bypassPermissions: 'true' },
-    })
-    expect(plugin.controls?.permissionPresets?.smart).toBeUndefined()
-  })
-
   it('declares plan mode on the permissionMode group and defaults to agent', () => {
     // The generic settings panel renders the permissionMode group Cursor reports;
     // the provider only declares the plan-mode mapping and its default mode.

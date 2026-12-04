@@ -60,8 +60,7 @@ import { createControlAnswerState } from './controls/types'
 import { MarkdownEditor } from './markdownEditor/MarkdownEditor'
 import { PendingQuestionsBanner } from './PendingQuestionsBanner'
 import { PromptSuggestionChip } from './PromptSuggestionChip'
-import { providerFor } from './providers/registry'
-import { activePermissionPreset, usablePresets } from './providerSettings'
+import { activePermissionPreset, permissionPresetsFromProto, usablePresets } from './providerSettings'
 import { createQueueEditSession } from './queueEditSession'
 import {
   OPTION_ID_MODEL,
@@ -491,11 +490,11 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
   // a preset is offered only when the live catalog carries every axis it sets. The one
   // `apply` handler is the shared `onSettingChange`, so a pill selection and the
   // menu item cannot diverge in what they switch.
+  //
+  // The Worker publishes the presets of the agent's provider with the agent.
+  const providerPresets = createMemo(() => permissionPresetsFromProto(props.agent?.permissionPresets))
   const permissionPresets = createMemo<PermissionPresetController | undefined>(() => {
-    const presets = props.agent?.agentProvider
-      ? providerFor(props.agent.agentProvider)?.controls?.permissionPresets
-      : undefined
-    const usable = usablePresets(presets, props.agent?.optionGroups)
+    const usable = usablePresets(providerPresets(), props.agent?.optionGroups)
     // The preset the session already has on. A control request's pill group
     // opens on it, and only this scope holds both halves it needs -- the live
     // catalog and the confirmed values.
@@ -1096,9 +1095,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
               }}
               showStatusBar={preferences.showComposerStatusBar}
               onToggleStatusBar={() => preferences.setShowComposerStatusBar(!preferences.showComposerStatusBar())}
-              {...(props.agent?.agentProvider !== undefined
-                ? { agentProvider: props.agent.agentProvider }
-                : {})}
+              permissionPresets={providerPresets()}
               {...(props.onSettingChange !== undefined
                 ? { onSettingChange: props.onSettingChange }
                 : {})}

@@ -44,8 +44,11 @@ session without copying conversation history. --fresh also allows launching
 the clone on another Worker with --worker.
 
 Pass --worktree <branch> to fork the agent directly into a fresh git worktree,
-or override individual settings (--model, --effort, --permission-mode, --option,
---dir, --title).`,
+or override individual settings (--model, --effort, --permission-mode,
+--permissions, --option, --dir, --title).
+
+--permissions selects a standard permission preset in place of the source
+agent's settings for the axes that the preset sets.`,
 		Next: []string{
 			`leapmux agent send <id> "Try an alternative approach" --wait`,
 			`leapmux agent wait <id>`,
@@ -59,9 +62,10 @@ or override individual settings (--model, --effort, --permission-mode, --option,
 			fs.String("model", "", "override model id")
 			fs.String("effort", "", "override reasoning effort")
 			fs.String("permission-mode", "", "override permission mode")
+			addPermissionsFlag(fs)
 			fs.StringArray("option", nil, "override provider option as key=value; repeat for more than one")
 			fs.String("title", "", `tab title (default: "<source title> (fork)")`)
-			for _, name := range []string{"model", "effort", "permission-mode", "option", "title"} {
+			for _, name := range []string{"model", "effort", "permission-mode", permissionsFlag, "option", "title"} {
 				cli.SetFlagGroup(fs, name, "Agent")
 			}
 			fs.Bool("fresh", false, "clone settings into a fresh empty session without copying conversation history")
@@ -92,6 +96,20 @@ or override individual settings (--model, --effort, --permission-mode, --option,
 		Complete: completeTargets,
 		Run:      runAgentFork,
 	})
+}
+
+// presetOptions returns the options of the preset of kind among presets, or
+// nil when presets holds none of that kind.
+func presetOptions(presets []*leapmuxv1.PermissionPreset, kind leapmuxv1.PermissionPresetKind) map[string]string {
+	if kind == leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
+		return nil
+	}
+	for _, preset := range presets {
+		if preset.GetKind() == kind {
+			return preset.GetOptions()
+		}
+	}
+	return nil
 }
 
 func clonedAgentOptions(groups []*leapmuxv1.AvailableOptionGroup) map[string]string {
@@ -159,6 +177,12 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 			launchTitle = info.GetTitle() + " (fork)"
 		}
 		opts := clonedAgentOptions(info.GetOptionGroups())
+		// The preset replaces the source's value of each axis that it sets. An
+		// explicit flag for such an axis stays, so the Worker refuses a flag
+		// that contradicts the preset.
+		for id := range presetOptions(info.GetPermissionPresets(), flags.permissionPreset) {
+			delete(opts, id)
+		}
 		maps.Copy(opts, flags.opts)
 
 		var dir string
@@ -222,19 +246,20 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 		}
 		var openErr error
 		result, openErr = openAgentAndAddTab(timed.ctx, s.c, w, openAgentArgs{
-			WorkspaceID:    p.WorkspaceID,
-			WorkerID:       p.WorkerID,
-			TileID:         p.TileID,
-			Provider:       srcInfo.GetAgentProvider(),
-			Title:          launchTitle,
-			Options:        opts,
-			WorkingDir:     dir,
-			InitialMessage: flags.atomicInitialMsg,
-			ForkSource:     forkSource,
-			GitSetup:       flags.setup,
-			Position:       p.Position,
-			RequestID:      flags.requestID,
-			RequestScope:   requestScopeAgentFork,
+			WorkspaceID:      p.WorkspaceID,
+			WorkerID:         p.WorkerID,
+			TileID:           p.TileID,
+			Provider:         srcInfo.GetAgentProvider(),
+			Title:            launchTitle,
+			Options:          opts,
+			PermissionPreset: flags.permissionPreset,
+			WorkingDir:       dir,
+			InitialMessage:   flags.atomicInitialMsg,
+			ForkSource:       forkSource,
+			GitSetup:         flags.setup,
+			Position:         p.Position,
+			RequestID:        flags.requestID,
+			RequestScope:     requestScopeAgentFork,
 		})
 		if openErr != nil {
 			if !fresh && connect.CodeOf(openErr) == connect.CodeFailedPrecondition {

@@ -323,6 +323,14 @@ message OpenAgentRequest {
     // with an independent copy of that conversation.
     AgentForkSource fork_source = 11;
   }
+  // A standard permission preset that the Worker adds to `options`. The Worker
+  // refuses a preset that the provider does not offer, and a preset that sets
+  // an option to another value than `options` gives it.
+  PermissionPresetKind permission_preset = 12;
+  // Prefer Smart when the provider can select the complete preset. Use the
+  // ordinary launch options if the preset is unavailable or conflicts with an
+  // explicit option. Mutually exclusive with permission_preset.
+  PermissionPresetKind preferred_permission_preset = 13;
 }
 
 message OpenAgentResponse {
@@ -338,6 +346,8 @@ message ListAgentsRequest {
   // When non-empty, return open agents whose spawned_by_agent_id is in this
   // list. When tab_ids is also set, returns the union.
   repeated string spawned_by_agent_ids = 3;
+  // Return only agent, Worker, parent and spawner IDs. Skip Git and runtime reads.
+  bool lineage_only = 4;
 }
 
 message ListAgentsResponse {
@@ -508,6 +518,13 @@ message AgentInfo {
   // immutable agent_session_id (for example, Pi and Oh My Pi session file paths).
   // Empty when agent_session_id itself is the resume handle.
   string resume_handle = 29;
+  // The standard permission presets that the agent's provider offers, at most
+  // one of each kind. A client offers a preset only while the live
+  // option_groups carry every value that the preset selects.
+  repeated PermissionPreset permission_presets = 30;
+  // A preset selected while stopped. The next start must confirm it before
+  // the Worker records its options as effective.
+  optional PermissionPresetKind pending_permission_preset = 31;
 }
 
 // AgentStartupPrompt describes a one-time user confirmation that a provider
@@ -582,6 +599,27 @@ message AvailableOptionGroup {
   // for a mutable group, and for a read-only group whose reason is only that the
   // agent controls it.
   string read_only_reason = 8;
+}
+
+// PermissionPresetKind identifies a standard permission preset. Each provider
+// states which presets it offers and the settings that each one selects
+// (agent.Registration.PermissionPresets in the Worker).
+enum PermissionPresetKind {
+  PERMISSION_PRESET_KIND_UNSPECIFIED = 0;
+  // The provider uses its safety-assisted approval policy, such as a classifier
+  // or a review model.
+  PERMISSION_PRESET_KIND_SMART = 1;
+  // The provider bypasses routine approval prompts. Its enforced rules still apply.
+  PERMISSION_PRESET_KIND_BYPASS = 2;
+}
+
+// PermissionPreset is one standard permission preset of a provider: the
+// complete settings change that selects it.
+message PermissionPreset {
+  PermissionPresetKind kind = 1;
+  // The option values that the preset selects, keyed by option-group id. A
+  // preset sets the axes that its provider needs, so no key is guaranteed.
+  map<string, string> options = 2;
 }
 
 // --- Agent Messaging ---
@@ -782,13 +820,16 @@ message EnqueueAgentInputResponse {
 
 message ListAgentInputQueueRequest {
   string agent_id = 1;
-  // Ask for the state of a previously submitted input's native turn.
+  // Ask whether this input was accepted and, if available, how its native turn settled.
   string reply_input_id = 2;
 }
 message ListAgentInputQueueResponse {
   AgentInputQueueSnapshot snapshot = 1;
   // Present when the accepted input has a native receipt.
   AgentInputTurnReply input_reply = 2;
+  // The transcript sequence of the requested input, including providers that
+  // supply no native receipt. Zero means the Worker found no accepted input.
+  int64 accepted_seq = 3;
 }
 
 message GetQueuedAgentInputRequest {
@@ -887,7 +928,12 @@ message PreemptQueuedAgentInputRequest {
   string agent_id = 1;
   string input_id = 2;
 }
-message PreemptQueuedAgentInputResponse { AgentInputQueueSnapshot snapshot = 1; }
+message PreemptQueuedAgentInputResponse {
+  AgentInputQueueSnapshot snapshot = 1;
+  // The provider accepted an interrupt. The input can remain queued while the
+  // turn ends. Direct delivery of an idle input requests no interrupt.
+  bool interrupt_requested = 2;
+}
 
 // AdvanceAgentInputQueue performs one keyboard advance step against an agent's
 // input queue.
@@ -1584,6 +1630,9 @@ message AnswerControlResponse {
 // the included ids change; omitted ids are left untouched.
 message AgentSettings {
   map<string, string> options = 1;
+  // A standard permission preset that the Worker adds to `options`, under the
+  // rules of OpenAgentRequest.permission_preset.
+  PermissionPresetKind permission_preset = 2;
 }
 
 message UpdateAgentSettingsRequest {
@@ -1609,12 +1658,28 @@ message UpdateAgentSettingsResponse {
   // result. The client applies only confirmed settlements. An offline edit, a
   // failed restart, or an unavailable readback produces an unresolved settlement.
   map<string, AgentOptionSettlement> option_settlements = 1;
+  // The result of a requested permission preset as a whole.
+  PermissionPresetSettlement permission_preset_settlement = 2;
+}
+
+enum PermissionPresetSettlement {
+  PERMISSION_PRESET_SETTLEMENT_UNSPECIFIED = 0;
+  PERMISSION_PRESET_SETTLEMENT_APPLIED = 1;
+  PERMISSION_PRESET_SETTLEMENT_NOT_APPLIED = 2;
+  PERMISSION_PRESET_SETTLEMENT_UNRESOLVED = 3;
 }
 
 message ListAvailableProvidersRequest {}
 
 message ListAvailableProvidersResponse {
-  repeated AgentProvider providers = 1;
+  repeated AvailableAgentProvider providers = 1;
+}
+
+message AvailableAgentProvider {
+  AgentProvider provider = 1;
+  // Preset kinds registered by the provider. Native session policy can narrow
+  // which values the provider can select at startup.
+  repeated PermissionPresetKind permission_presets = 2;
 }
 
 // ListAgentSessions offers the sessions a user can resume in one working

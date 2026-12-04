@@ -58,19 +58,6 @@ describe('grok provider', () => {
     expect(plugin.configuration?.effortGroupKey).toBe('reasoning_effort')
   })
 
-  // Grok never reports its own approval mode, so LeapMux holds it as an option of
-  // its own, and each preset sets that option.
-  it('maps smart and bypass permissions to the approval mode', () => {
-    expect(plugin.controls?.permissionPresets).toEqual({
-      smart: {
-        sets: { approvalMode: 'auto' },
-      },
-      bypass: {
-        sets: { approvalMode: 'always-approve' },
-      },
-    })
-  })
-
   describe('the end of a turn Grok started', () => {
     it('draws a divider from the stop reason of turn_completed', () => {
       const parent = turnCompleted({ stop_reason: 'end_turn', prompt_id: 'p' })

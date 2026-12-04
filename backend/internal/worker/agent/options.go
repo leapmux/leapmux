@@ -159,6 +159,12 @@ func (r *Registry) ValidateLaunchOptions(provider leapmuxv1.AgentProvider, reque
 	if pm == "" {
 		return nil
 	}
+	if known := r.byProvider[provider].IsPermissionMode; known != nil {
+		if !known(pm) {
+			return fmt.Errorf("permission mode %q is not valid for this provider", pm)
+		}
+		return nil
+	}
 	// Only a provider with a fixed, complete permission-mode enum can be checked here; an ACP
 	// provider's modes are daemon-discovered, so leave them to the session.
 	//

@@ -813,7 +813,7 @@ func TestAdmittedRelaunchDoesNotLaunchAfterItsRowCloses(t *testing.T) {
 	}
 	restarted := make(chan error, 1)
 	go func() {
-		_, err := svc.restartAgentPreservingSession(row, storedRestartOptions, nativeTurnRestartMessages, restartTurnEndObserved, nil)
+		_, err := svc.restartAgentPreservingSession(row, storedRestartOptions, nativeTurnRestartMessages, restartTurnEndObserved, nil, nil)
 		restarted <- err
 	}()
 	select {

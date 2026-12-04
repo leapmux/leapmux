@@ -52,6 +52,11 @@ func Registration() agent.Registration {
 		// Each model states its own reasoning efforts, and the static catalog
 		// holds none, because it holds no concrete model.
 		ManagesEffort: true,
+		PermissionPresets: agent.PermissionPresets{
+			// Auto-approve answers every call at once, which is what Bypass means. No mode of
+			// Cline's asks for the risky calls alone, so Cline offers no Smart preset.
+			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: contracts.ClinePermissionModeAutoApprove},
+		},
 		// A new session, and a session that stored no mode, run Act: Cline's own
 		// default, which asks before each tool that changes something.
 		PermissionDefaults: agent.PermissionDefaults{

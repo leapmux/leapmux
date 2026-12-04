@@ -2,6 +2,8 @@ package control
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -413,6 +415,13 @@ func NewLocalClient(socketURL, token string) (*WorkerIPCClient, error) {
 // worker IPC socket transport.
 func (c *WorkerIPCClient) ConnectURL() string {
 	return c.connectURL
+}
+
+// CredentialFingerprint identifies this incarnation of the agent's control
+// socket without exposing the bearer. The Worker mints a fresh token on relaunch.
+func (c *WorkerIPCClient) CredentialFingerprint() string {
+	digest := sha256.Sum256([]byte(c.token))
+	return hex.EncodeToString(digest[:])
 }
 
 func (c *WorkerIPCClient) applyAuthTo(set func(key, value string)) {

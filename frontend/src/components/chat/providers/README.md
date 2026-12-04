@@ -117,8 +117,8 @@ rather than as the session updates `acp/` reads, `copilot/protocol.ts` unwraps t
 and the worker asserts its arguments hold no `--acp`.
 
 **OpenCode v2 has a native plugin.** The Worker drives its native HTTP server and
-persists its events. The plugin reads native events and projected message parts. Its
-controls read native forms and permission requests.
+persists its events. The plugin reads native events and projected message parts. The
+Worker reads its native forms and permission requests into neutral prompts.
 
 **MiMo Code keeps its own native protocol**, although MiMo is a fork of OpenCode. The
 Worker drives MiMo's own HTTP server and persists its native events, so `mimo/` reads
