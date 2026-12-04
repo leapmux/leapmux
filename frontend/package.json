@@ -49,10 +49,10 @@
     "@tauri-apps/plugin-opener": "2.7.3",
     "@thisbeyond/solid-dnd": "^0.7.5",
     "@vanilla-extract/css": "^1.21.2",
-    "@xterm/addon-fit": "0.12.0-beta.334",
-    "@xterm/addon-serialize": "0.15.0-beta.332",
-    "@xterm/addon-webgl": "0.20.0-beta.331",
-    "@xterm/xterm": "6.1.0-beta.338",
+    "@xterm/addon-fit": "0.12.0-beta.335",
+    "@xterm/addon-serialize": "0.15.0-beta.333",
+    "@xterm/addon-webgl": "0.20.0-beta.332",
+    "@xterm/xterm": "6.1.0-beta.339",
     "altcha": "^3.2.2",
     "dexie": "^4.4.5",
     "diff": "^9.0.0",
@@ -79,7 +79,7 @@
     "@solidjs/testing-library": "^0.8.10",
     "@tauri-apps/cli": "^2.11.4",
     "@testing-library/jest-dom": "^7.0.1",
-    "@typescript-eslint/utils": "8.73.0",
+    "@typescript-eslint/utils": "8.74.0",
     "@typescript/native": "npm:typescript@^7.0.2",
     "@vanilla-extract/vite-plugin": "^5.2.6",
     "ajv": "^8.20.0",
@@ -106,6 +106,6 @@
     "macos-alias"
   ],
   "patchedDependencies": {
-    "@xterm/xterm@6.1.0-beta.338": "patches/@xterm%2Fxterm@6.1.0-beta.338.patch"
+    "@xterm/xterm@6.1.0-beta.339": "patches/@xterm%2Fxterm@6.1.0-beta.339.patch"
   }
 }
