@@ -1261,20 +1261,41 @@ fn capabilities_for(state: &ShellState) -> PlatformCapabilities {
 }
 
 fn resolve_sidecar_path(app_handle: &AppHandle) -> Result<PathBuf, String> {
+    select_sidecar_path(
+        cfg!(debug_assertions),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
+        || std::env::current_exe().map_err(|err| format!("resolve current exe: {err}")),
+        || {
+            app_handle
+                .path()
+                .resource_dir()
+                .map_err(|err| format!("resolve resource dir: {err}"))
+        },
+    )
+}
+
+fn select_sidecar_path(
+    debug_build: bool,
+    manifest_dir: &std::path::Path,
+    executable_path: impl FnOnce() -> Result<PathBuf, String>,
+    bundled_resources: impl FnOnce() -> Result<PathBuf, String>,
+) -> Result<PathBuf, String> {
     let sidecar_name = sidecar_binary_name();
 
-    // Dev mode: sidecar built into the Go source tree at desktop/go/bin/.
-    if let Some(parent) = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent() {
-        let dev_path = parent.join("go").join("bin").join(&sidecar_name);
-        if dev_path.exists() {
-            return Ok(dev_path);
+    // Only development builds can run the sidecar from the checkout.
+    if debug_build {
+        let checkout = manifest_dir
+            .parent()
+            .map(|parent| parent.join("go").join("bin").join(&sidecar_name));
+        if let Some(path) = checkout.filter(|path| path.exists()) {
+            return Ok(path);
         }
     }
 
     // Next to the main executable. Covers macOS bundled apps (where the
     // sidecar is placed in Contents/MacOS/) and Linux unbundled runs where
     // the sidecar has been copied beside leapmux-desktop.
-    let exe = std::env::current_exe().map_err(|err| format!("resolve current exe: {err}"))?;
+    let exe = executable_path()?;
     if let Some(dir) = exe.parent() {
         let path = dir.join(&sidecar_name);
         if path.exists() {
@@ -1282,12 +1303,7 @@ fn resolve_sidecar_path(app_handle: &AppHandle) -> Result<PathBuf, String> {
         }
     }
 
-    // Bundled resource directory.
-    let resource_dir = app_handle
-        .path()
-        .resource_dir()
-        .map_err(|err| format!("resolve resource dir: {err}"))?;
-
+    let resource_dir = bundled_resources()?;
     #[cfg(target_os = "windows")]
     {
         Ok(resource_dir
@@ -3681,6 +3697,50 @@ mod tests {
     use std::time::SystemTime;
 
     static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn sidecar_selection_uses_the_package_in_release_and_the_checkout_in_debug() {
+        let fixture = SweepTestDir::new();
+        let desktop = fixture.path().join("checkout").join("desktop");
+        let manifest = desktop.join("rust");
+        let checkout_bin = desktop.join("go").join("bin");
+        let package_bin = fixture.path().join("package");
+        std::fs::create_dir_all(&checkout_bin).expect("create checkout bin");
+        std::fs::create_dir_all(&package_bin).expect("create package bin");
+        let name = sidecar_binary_name();
+        let checkout_sidecar = checkout_bin.join(&name);
+        let packaged_sidecar = package_bin.join(&name);
+        std::fs::write(&checkout_sidecar, b"checkout").expect("write checkout sidecar");
+        std::fs::write(&packaged_sidecar, b"packaged").expect("write packaged sidecar");
+
+        let resources = fixture.path().join("resources");
+        #[cfg(target_os = "windows")]
+        let resource_bin = resources.join("_up_").join("go").join("bin");
+        #[cfg(not(target_os = "windows"))]
+        let resource_bin = resources.clone();
+        std::fs::create_dir_all(&resource_bin).expect("create bundled resource directory");
+        let bundled_sidecar = resource_bin.join(&name);
+        std::fs::write(&bundled_sidecar, b"resource").expect("write bundled sidecar");
+
+        let select = |debug_build| {
+            select_sidecar_path(
+                debug_build,
+                &manifest,
+                || Ok(package_bin.join("desktop")),
+                || Ok(resources.clone()),
+            )
+            .expect("select the sidecar")
+        };
+        assert_eq!(select(false), packaged_sidecar);
+        assert_eq!(select(true), checkout_sidecar);
+
+        std::fs::remove_file(&packaged_sidecar).expect("remove the packaged sibling");
+        assert_eq!(select(false), bundled_sidecar);
+        assert_eq!(select(true), checkout_sidecar);
+
+        std::fs::remove_file(&checkout_sidecar).expect("remove the checkout sidecar");
+        assert_eq!(select(true), bundled_sidecar);
+    }
 
     // The exit claim must admit exactly one route: a second route that
     // arrives while the first drains must read the latched Exiting state and
