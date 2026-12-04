@@ -3,9 +3,11 @@ package developertools
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -254,4 +256,121 @@ func TestProjectedCommandFollowsTheDeclaredExtensionOrder(t *testing.T) {
 	assert.Equal(t, batch, account.winningCommand("lmx", dirs, func(path string) bool { return path == native }))
 	require.NoError(t, os.Remove(batch))
 	assert.Equal(t, native, account.winningCommand("lmx", dirs, func(path string) bool { return path == native }))
+}
+
+func TestStableSetupCLIRejectsCanonicalTemporaryLocations(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("tests Unix TMPDIR spellings")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	staging := filepath.Join(root, "staging")
+	neighbor := filepath.Join(root, "staging-neighbor")
+	require.NoError(t, os.Mkdir(staging, 0o700))
+	require.NoError(t, os.Mkdir(neighbor, 0o700))
+	temporary := filepath.Join(staging, "leapmux")
+	persistent := filepath.Join(neighbor, "leapmux")
+	testutil.WriteExecutable(t, temporary, "temporary CLI")
+	testutil.WriteExecutable(t, persistent, "persistent CLI")
+	alias := filepath.Join(root, "temporary-link")
+	require.NoError(t, os.Symlink(staging, alias))
+	for _, path := range []string{staging + string(filepath.Separator), alias} {
+		t.Setenv("TMPDIR", path)
+		assert.Empty(t, StableSetupCLI(temporary))
+		assert.Equal(t, persistent, StableSetupCLI(persistent))
+	}
+}
+
+func TestSetupDoesNotTreatForeignPackagePathsAsInstalled(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses the Unix user command directory and package path")
+	}
+	h, a := fileTestHost(t)
+	a.Home = filepath.Join(a.Home, "Cellar", "account")
+	h.config.Account = func(context.Context) (Account, error) { return a, nil }
+	dir := filepath.Join(a.Home, ".local", "bin")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	path := filepath.Join(dir, "lmx")
+	testutil.WriteExecutable(t, path, "a different tool")
+	review, err := h.Preview(t.Context(), &leapmuxv1.PreviewSetupRequest{Intent: &leapmuxv1.SetupIntent{
+		DestinationId: a.destinationID(), Mode: leapmuxv1.SetupMode_SETUP_MODE_CONFIGURE,
+		Tools: []leapmuxv1.SetupTool{leapmuxv1.SetupTool_SETUP_TOOL_COMMANDS},
+	}})
+	require.NoError(t, err)
+	assert.True(t, slices.ContainsFunc(review.Changes, func(change *leapmuxv1.SetupChange) bool {
+		return slices.Contains(change.Paths, path) && change.Outcome == leapmuxv1.SetupOutcome_SETUP_OUTCOME_NEEDS_REVIEW &&
+			change.NextAction == leapmuxv1.SetupRecovery_SETUP_RECOVERY_REVIEW_EDIT
+	}))
+}
+
+func TestDanglingExternalCommandCanBeMovedAsideAndInstalled(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses Unix command symlinks")
+	}
+	h, a := fileTestHost(t)
+	dir := filepath.Join(a.Home, ".local", "bin")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	path := filepath.Join(dir, "leapmux")
+	oldSource := filepath.Join(a.Home, "old CLI")
+	require.NoError(t, os.Symlink(oldSource, path))
+	intent := &leapmuxv1.SetupIntent{DestinationId: a.destinationID(), Mode: leapmuxv1.SetupMode_SETUP_MODE_CONFIGURE,
+		Tools: []leapmuxv1.SetupTool{leapmuxv1.SetupTool_SETUP_TOOL_COMMANDS}}
+	preview, err := h.Preview(t.Context(), &leapmuxv1.PreviewSetupRequest{Intent: intent})
+	require.NoError(t, err)
+	require.True(t, slices.ContainsFunc(preview.Changes, func(change *leapmuxv1.SetupChange) bool {
+		return slices.Contains(change.Paths, path) && !change.Actionable &&
+			strings.Contains(change.Summary, oldSource) && strings.Contains(change.Summary, "move")
+	}))
+	target, err := os.Readlink(path)
+	require.NoError(t, err)
+	assert.Equal(t, oldSource, target)
+	require.NoError(t, os.Rename(path, path+".old"))
+	req, _ := reviewedRequest(t, h, intent)
+	_, err = h.Apply(t.Context(), req)
+	require.NoError(t, err)
+	actual, err := os.Readlink(path)
+	require.NoError(t, err)
+	assert.Equal(t, h.config.CommandSource, actual)
+
+	working := filepath.Join(a.Home, "working CLI")
+	testutil.WriteExecutable(t, working, "a separate CLI")
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, os.Symlink(working, path))
+	scan, err := h.Inspect(t.Context(), nil)
+	require.NoError(t, err)
+	index := slices.IndexFunc(scan.Resources, func(row *leapmuxv1.SetupResource) bool { return row.Path == path })
+	require.NotEqual(t, -1, index)
+	row := scan.Resources[index]
+	intent.Repairs = []*leapmuxv1.SetupRepair{{
+		ResourceId: row.Id, Revision: row.Revision, Decision: leapmuxv1.SetupEditDecision_SETUP_EDIT_DECISION_BACK_UP_AND_REPLACE,
+	}}
+	preview, err = h.Preview(t.Context(), &leapmuxv1.PreviewSetupRequest{Intent: intent})
+	require.NoError(t, err)
+	for _, change := range preview.Changes {
+		if slices.Contains(change.Paths, path) {
+			assert.False(t, change.Actionable)
+		}
+	}
+	target, err = os.Readlink(path)
+	require.NoError(t, err)
+	assert.Equal(t, working, target)
+}
+
+func TestExternalCLIRequiresExecutePermission(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX execute permissions")
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module github.com/leapmux/leapmux/cmd/leapmux\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main(){}\n"), 0o600))
+	exe := filepath.Join(dir, "leapmux")
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", exe, ".")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOWORK=off", "GOTOOLCHAIN=local")
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	require.True(t, externalLeapMux(exe))
+	require.NoError(t, os.Chmod(exe, 0o644))
+	assert.False(t, externalLeapMux(exe))
 }

@@ -3,12 +3,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,7 +34,7 @@ func newNativeSetupFixtureAccount(t *testing.T) (home, source string) {
 	for k, v := range map[string]string{
 		"HOME": home, "USERPROFILE": home, "LEAPMUX_SETUP_TEST_ROOT": root,
 		"LEAPMUX_SETUP_TEST_HOME": home, "LEAPMUX_SETUP_TEST_ACCOUNT": "native-lifecycle",
-		"LEAPMUX_CONTROL_CLI": "", "ZDOTDIR": home, "XDG_CONFIG_HOME": filepath.Join(home, "config"),
+		"LEAPMUX_CONTROL_CLI": "", "LEAPMUX_CONTROL_CONFIG_DIR": filepath.Join(home, "config", "leapmux", "control"), "ZDOTDIR": home, "XDG_CONFIG_HOME": filepath.Join(home, "config"),
 		"XDG_DATA_HOME": filepath.Join(home, "data"), "XDG_STATE_HOME": filepath.Join(home, "state"),
 		"BASH_COMPLETION_USER_DIR": "", "CLAUDE_CONFIG_DIR": "", "LOCALAPPDATA": "", "APPDATA": "",
 	} {
@@ -47,7 +49,7 @@ func reviewedDesktopSetup(t *testing.T, app *App, binding string, intent *pb.Set
 	t.Helper()
 	review, err := nativeSetup(t.Context(), app, binding, &pb.PreviewSetupRequest{Intent: intent}, (*developertools.Host).Preview)
 	require.NoError(t, err)
-	req := &pb.ApplySetupRequest{Intent: intent, ReviewDigest: review.ReviewDigest, OperationId: uuid.NewString()}
+	req := &pb.ApplySetupRequest{Intent: intent, ReviewDigest: review.ReviewDigest, RecoveryScopeId: review.RecoveryScopeId, OperationId: uuid.NewString()}
 	for _, change := range review.Changes {
 		if change.Actionable {
 			req.Approved = append(req.Approved, &pb.SetupApproval{ChangeId: change.Id, UnitId: change.UnitId, Precondition: change.Precondition})
@@ -179,6 +181,41 @@ func TestLiveDesktopSetupStopsAfterWorkerChanges(t *testing.T) {
 				return slices.Equal(item.Paths, commands[:1]) && item.Outcome == pb.SetupOutcome_SETUP_OUTCOME_APPLIED
 			}))
 			if mode == "distributed" {
+				var output bytes.Buffer
+				rpc := NewRPCSession(app, bytes.NewReader(nil), &output, nil)
+				call := func(req *desktop.Request) *desktop.Response {
+					t.Helper()
+					req.ExpectedSessionBinding, req.RequestId = binding, uuid.NewString()
+					rpc.dispatch(t.Context(), req, nil)
+					frame, err := ReadFrame(&output)
+					require.NoError(t, err)
+					return frame.GetResponse()
+				}
+				statusNow, err := nativeSetup(t.Context(), app, binding, &pb.InspectSetupRequest{}, (*developertools.Host).Inspect)
+				require.NoError(t, err)
+				require.Equal(t, status.DestinationId, statusNow.DestinationId)
+				require.NotEqual(t, request.RecoveryScopeId, statusNow.RecoveryScopeId)
+				lookup := &pb.GetSetupResultRequest{DestinationId: status.DestinationId, OperationId: request.OperationId,
+					RecoveryScopeId: request.RecoveryScopeId}
+				reply := call(&desktop.Request{Method: &desktop.Request_GetSetupResult{GetSetupResult: lookup}})
+				require.Empty(t, reply.GetError())
+				receipt := reply.GetGetSetupResult().GetReceipt()
+				require.NotNil(t, receipt)
+				assert.Equal(t, saved.Receipt.GetJournalRevision(), receipt.JournalRevision)
+				assert.Equal(t, request.OperationId, receipt.OperationId)
+				assert.Equal(t, request.RecoveryScopeId, receipt.RecoveryScopeId)
+				assert.Contains(t, call(&desktop.Request{Method: &desktop.Request_ResumeSetup{ResumeSetup: &pb.ResumeSetupRequest{
+					DestinationId: status.DestinationId, OperationId: request.OperationId, RecoveryScopeId: request.RecoveryScopeId,
+				}}}).GetError(), "original setup route")
+				assert.Contains(t, call(&desktop.Request{Method: &desktop.Request_RetireSetup{RetireSetup: &pb.RetireSetupRequest{
+					DestinationId: status.DestinationId, OperationId: request.OperationId, RecoveryScopeId: request.RecoveryScopeId,
+				}}}).GetError(), "original setup route")
+				lookup.RecoveryScopeId = statusNow.RecoveryScopeId
+				assert.Contains(t, call(&desktop.Request{Method: &desktop.Request_GetSetupResult{GetSetupResult: lookup}}).GetError(),
+					developertools.ErrResultUnavailable.Error())
+				assert.NoFileExists(t, commands[1])
+			}
+			if mode == "distributed" {
 				t.Run("direct resume through the worker channel", func(t *testing.T) {
 					cli := os.Getenv("LEAPMUX_NATIVE_SETUP_FIXTURE_BINARY")
 					if cli == "" {
@@ -207,7 +244,11 @@ func TestLiveDesktopSetupStopsAfterWorkerChanges(t *testing.T) {
 					resume, err := workerCLI("setup", "resume", request.OperationId, "--yes")
 					var refused *exec.ExitError
 					require.ErrorAs(t, err, &refused, "%s", resume)
-					require.Contains(t, string(resume), developertools.ErrResultUnavailable.Error())
+					// A Worker route can reject the original Desktop scope
+					// before lookup or report that its current scope has no receipt.
+					assert.True(t, strings.Contains(string(resume), developertools.ErrResultUnavailable.Error()) ||
+						strings.Contains(string(resume), "the original setup route is unavailable"),
+						"the Worker route must refuse a Desktop operation")
 					current, err := storage.Result(t.Context(), &pb.GetSetupResultRequest{DestinationId: status.DestinationId, OperationId: request.OperationId})
 					require.NoError(t, err)
 					assert.True(t, proto.Equal(saved.Receipt, current.Receipt))

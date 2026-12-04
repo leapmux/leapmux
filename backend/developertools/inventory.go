@@ -242,8 +242,8 @@ func checkAccount(a Account) bool {
 	return a.ID != "" && filepath.IsAbs(a.Home) && a.InstallationID != "" && !strings.ContainsAny(a.InstallationID, `/\`) && filepath.IsLocal(a.InstallationID) && a.InstallationID != "."
 }
 
-// Inspect reads the current account and its saved settings without creating
-// state, reserving files or starting a shell.
+// Inspect reads the account and its saved settings. It may run trusted Nushell
+// or PowerShell profile-path probes with startup configuration disabled.
 func (h *Host) Inspect(ctx context.Context, _ *leapmuxv1.InspectSetupRequest) (*leapmuxv1.InspectSetupResponse, error) {
 	account, principal, err := h.destination(ctx)
 	if err != nil {
@@ -258,6 +258,7 @@ func (h *Host) Inspect(ctx context.Context, _ *leapmuxv1.InspectSetupRequest) (*
 		return nil, err
 	}
 	s := journalStore{account, principal}
+	scan.reply.RecoveryScopeId = s.recoveryScope()
 	history, err := s.all(ctx)
 	if err != nil {
 		return nil, err

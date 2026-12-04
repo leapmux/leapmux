@@ -401,9 +401,11 @@ function DeveloperToolsSession() {
       const parent = result.receipt!
       if (item?.nextAction === SetupRecovery.REINSPECT) {
         setSelection([d.route])
-        setOpenTool(verificationReceipt(parent) || item.action === SetupAction.VERIFY_SHELL
-          ? SetupTool.COMPLETION
-          : undefined)
+        setOpenTool(item.key?.option.case === 'cliDirectory'
+          ? SetupTool.COMMANDS
+          : verificationReceipt(parent) || item.action === SetupAction.VERIFY_SHELL
+            ? SetupTool.COMPLETION
+            : undefined)
         setView('status')
         return
       }

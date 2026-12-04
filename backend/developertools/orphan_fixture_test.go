@@ -42,7 +42,7 @@ func InterruptOrphanCLIFixture(t *testing.T, home string) {
 	b := OrphanCLIFixtureBinding(t, home)
 	host.config.WorkerID = b.WorkerId
 	host = host.ForPrincipal(Principal{Kind: "worker", AuthorityID: b.AuthorityId, WorkerID: b.WorkerId, UserID: b.OwnerId, PolicyOwnerID: b.OwnerId, PolicyStoreID: b.StoreId, CanReadFiles: true})
-	testutil.WriteExecutable(t, host.config.Generator, "#!/bin/sh\nif [ \"$1\" = --version ]; then\n  printf '%s\\n' '"+version.Format()+"'\nelse\n  printf 'fixture completion for leapmux\\n'\nfi\n")
+	testutil.WriteCompletionGenerator(t, host.config.Generator, version.Format(), "fixture completion for leapmux\n")
 	testutil.WriteExecutable(t, filepath.Join(home, "zsh"), "#!/bin/sh\nexit 1\n")
 	profile := filepath.Join(home, ".zshrc")
 	host.afterCapture = func(path string) {

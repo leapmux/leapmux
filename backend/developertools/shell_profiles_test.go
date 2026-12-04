@@ -53,23 +53,33 @@ func TestConfirmCustomProfileRequiresTheSamePhysicalParent(t *testing.T) {
 	h, a := newTestHost(t)
 	nu := filepath.Join(a.Home, "nu")
 	testutil.WriteExecutable(t, nu, "fixture")
-	h.config.Shells = func() shelldiscovery.Inventory { return shelldiscovery.Inventory{Paths: []string{nu}} }
+	h.config.Shells = func() shelldiscovery.Inventory {
+		return shelldiscovery.Inventory{Paths: []string{nu, filepath.Join(a.Home, "bash")}}
+	}
 	dir := filepath.Join(a.Home, "config")
 	require.NoError(t, os.Mkdir(dir, 0o700))
 	path := filepath.Join(dir, "interactive.nu")
 	review, err := h.ReviewProfile(t.Context(), leapmuxv1.SetupShell_SETUP_SHELL_NUSHELL, "", path)
 	require.NoError(t, err)
-	require.NoError(t, h.ConfirmProfile(t.Context(), leapmuxv1.SetupShell_SETUP_SHELL_NUSHELL, review))
+	require.NoError(t, h.ConfirmProfile(t.Context(), review))
 	assert.NoFileExists(t, path)
 	r, err := h.Inspect(t.Context(), nil)
 	require.NoError(t, err)
+	require.Len(t, r.InstalledShells, 2)
 	assert.True(t, r.InstalledShells[0].ProfileResolved)
+	assert.Equal(t, path, r.InstalledShells[0].InteractiveProfile)
+	assert.NotEqual(t, path, r.InstalledShells[1].InteractiveProfile)
+	state, err := readAccountState(a)
+	require.NoError(t, err)
+	require.Len(t, state.ConfirmedProfiles, 1)
+	assert.Equal(t, review.ProfileID, state.ConfirmedProfiles[0].ProfileId)
+	assert.Equal(t, leapmuxv1.SetupShell_SETUP_SHELL_NUSHELL, state.ConfirmedProfiles[0].Shell)
 	require.NoError(t, os.Rename(dir, dir+".old"))
 	require.NoError(t, os.Mkdir(dir, 0o700))
 	r, err = h.Inspect(t.Context(), nil)
 	require.NoError(t, err)
 	assert.False(t, r.InstalledShells[0].ProfileResolved)
-	assert.ErrorIs(t, h.ConfirmProfile(t.Context(), leapmuxv1.SetupShell_SETUP_SHELL_NUSHELL, review), ErrReviewChanged)
+	assert.ErrorIs(t, h.ConfirmProfile(t.Context(), review), ErrReviewChanged)
 }
 
 func TestBashDiscoveryReviewsTheEffectiveLoginFile(t *testing.T) {
@@ -114,7 +124,7 @@ func TestConfirmationRejectsAParentReplacedAfterRevalidation(t *testing.T) {
 		require.NoError(t, os.Rename(dir, dir+".old"))
 		require.NoError(t, os.Mkdir(dir, 0o700))
 	}
-	require.ErrorIs(t, h.ConfirmProfile(t.Context(), leapmuxv1.SetupShell_SETUP_SHELL_NUSHELL, review), ErrReviewChanged)
+	require.ErrorIs(t, h.ConfirmProfile(t.Context(), review), ErrReviewChanged)
 	state, err := readAccountState(a)
 	require.NoError(t, err)
 	assert.Empty(t, state.GetConfirmedProfiles())
@@ -175,6 +185,7 @@ func TestBashLoginProfileStaysResolvedAfterApplyingItsLoader(t *testing.T) {
 	bytes, err := os.ReadFile(login)
 	require.NoError(t, err)
 	require.Contains(t, string(bytes), profileBegin)
+	require.NoError(t, os.WriteFile(login, append(bytes, []byte("export KEEP_SETTING=second\n")...), 0o600))
 	inspect, err := h.Inspect(t.Context(), nil)
 	require.NoError(t, err)
 	for _, p := range inspect.InstalledShells {
@@ -230,7 +241,7 @@ func TestConfirmationRejectsALeafSubstitutionInTheSameParent(t *testing.T) {
 				}
 				require.NoError(t, os.WriteFile(path, []byte("# external"), 0o600))
 			}
-			require.ErrorIs(t, h.ConfirmProfile(t.Context(), leapmuxv1.SetupShell_SETUP_SHELL_NUSHELL, review), ErrReviewChanged)
+			require.ErrorIs(t, h.ConfirmProfile(t.Context(), review), ErrReviewChanged)
 			state, err := readAccountState(a)
 			require.NoError(t, err)
 			assert.Empty(t, state.GetConfirmedProfiles())
@@ -249,7 +260,7 @@ func TestInventoryRevalidatesConfirmedProfileIdentityAndProtection(t *testing.T)
 		t.Helper()
 		review, err := h.ReviewProfile(t.Context(), leapmuxv1.SetupShell_SETUP_SHELL_NUSHELL, "", path)
 		require.NoError(t, err)
-		require.NoError(t, h.ConfirmProfile(t.Context(), leapmuxv1.SetupShell_SETUP_SHELL_NUSHELL, review))
+		require.NoError(t, h.ConfirmProfile(t.Context(), review))
 	}
 	resolved := func() bool {
 		t.Helper()
@@ -287,7 +298,7 @@ func TestApplyAdvancesAConfirmedProfileAfterItsManagedReplacement(t *testing.T) 
 			}
 			review, err := h.ReviewProfile(t.Context(), leapmuxv1.SetupShell_SETUP_SHELL_NUSHELL, "", path)
 			require.NoError(t, err)
-			require.NoError(t, h.ConfirmProfile(t.Context(), leapmuxv1.SetupShell_SETUP_SHELL_NUSHELL, review))
+			require.NoError(t, h.ConfirmProfile(t.Context(), review))
 			req, _ := reviewedRequest(t, h, completionIntent(a))
 			out, err := h.Apply(t.Context(), req)
 			require.NoError(t, err)
@@ -358,10 +369,12 @@ func TestBashWithAmbiguousLoginAllowsScriptOnlySetup(t *testing.T) {
 	assert.True(t, slices.ContainsFunc(preview.Changes, func(c *leapmuxv1.SetupChange) bool {
 		return c.NextAction == leapmuxv1.SetupRecovery_SETUP_RECOVERY_RESOLVE_PROFILE
 	}))
-	intent.Changes = []*leapmuxv1.SetupChoice{{
-		Key:      &leapmuxv1.SetupKey{Option: &leapmuxv1.SetupKey_StartupFile{StartupFile: leapmuxv1.SetupShell_SETUP_SHELL_BASH}},
-		Selected: false,
-	}}
+	inventory, err := h.Inspect(t.Context(), nil)
+	require.NoError(t, err)
+	require.Len(t, inventory.InstalledShells, 2)
+	for _, installation := range inventory.InstalledShells {
+		intent.Changes = append(intent.Changes, &leapmuxv1.SetupChoice{Key: profileKey(installation.ProfileId), Selected: false})
+	}
 	req, preview := reviewedRequest(t, h, intent)
 	assert.False(t, slices.ContainsFunc(preview.Changes, func(c *leapmuxv1.SetupChange) bool {
 		return c.Outcome == leapmuxv1.SetupOutcome_SETUP_OUTCOME_NEEDS_REVIEW
@@ -436,7 +449,7 @@ func TestApplyRejectsChangedPermissionsOnPublishedConfirmedProfile(t *testing.T)
 	require.NoError(t, os.WriteFile(path, []byte("# original\n"), 0o600))
 	review, err := h.ReviewProfile(t.Context(), leapmuxv1.SetupShell_SETUP_SHELL_NUSHELL, "", path)
 	require.NoError(t, err)
-	require.NoError(t, h.ConfirmProfile(t.Context(), leapmuxv1.SetupShell_SETUP_SHELL_NUSHELL, review))
+	require.NoError(t, h.ConfirmProfile(t.Context(), review))
 	request, _ := reviewedRequest(t, h, completionIntent(a))
 	h.afterPublication = func(p string) {
 		if p == path {

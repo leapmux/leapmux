@@ -1003,6 +1003,20 @@ func TestRequestRegistryHandlesCancellationBeforeAndAfterAdmission(t *testing.T)
 	}
 }
 
+func TestRequestRegistryReleasesConsumedEarlyCancellations(t *testing.T) {
+	var registry requestRegistry
+	for n := range precancelCapacity + 1 {
+		id := fmt.Sprint(n)
+		require.NoError(t, registry.cancel(id))
+		ctx, finish, err := registry.begin(t.Context(), id)
+		require.NoError(t, err)
+		require.ErrorIs(t, ctx.Err(), context.Canceled)
+		finish()
+	}
+	assert.Empty(t, registry.precancelled)
+	assert.Empty(t, registry.precancelOrder)
+}
+
 func TestRPCSessionCancelRequestCancelsTheHubRequest(t *testing.T) {
 	deadline, cancelDeadline := context.WithTimeout(t.Context(), 30*time.Second)
 	t.Cleanup(cancelDeadline)

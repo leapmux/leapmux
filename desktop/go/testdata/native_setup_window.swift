@@ -181,6 +181,21 @@ if !AXIsProcessTrusted() {
             fail("The packaged window could not press \(label).")
         }
     }
+    func selectDeveloperToolsMenu() {
+        guard let value = attribute(root, kAXMenuBarAttribute),
+              CFGetTypeID(value) == AXUIElementGetTypeID() else {
+            fail("The packaged app did not expose its native menu bar.")
+        }
+        let bar = value as! AXUIElement
+        let menu = awaitControl("LeapMux Desktop menu") {
+            find(bar, label: "LeapMux Desktop", role: kAXMenuBarItemRole)
+        }
+        press(menu, "LeapMux Desktop menu")
+        let item = awaitControl("native Developer tools menu item") {
+            find(menu, label: "Developer tools…", role: kAXMenuItemRole)
+        }
+        press(item, "Developer tools menu item")
+    }
     func enabledButton(_ label: String) -> AXUIElement? {
         return findMatching(root) {
             matches($0, label, kAXButtonRole, false) &&
@@ -203,6 +218,8 @@ if !AXIsProcessTrusted() {
     guard let password = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8),
           !password.isEmpty else { fail("The disposable Hub needs its fixture password.") }
     // Exercise the packaged Distributed launcher independently of Solo's disk access.
+    selectDeveloperToolsMenu()
+    _ = awaitElement("Open a connected workspace to use developer tools")
     press(awaitElement("Distributed", kAXButtonRole, prefix: true), "Distributed")
     let field = awaitControl("Hub URL") {
         find(root, label: "Hub URL", role: kAXTextFieldRole)
@@ -265,15 +282,7 @@ if !AXIsProcessTrusted() {
     _ = app.activate(options: [])
     // Only the authenticated workspace title bar renders this control.
     _ = awaitElement("Toggle left sidebar", kAXButtonRole, prefix: true)
-    for down in [true, false] {
-        // ANSI virtual key 43 is Comma on the macOS keyboard.
-        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(43), keyDown: down) else {
-            fail("The packaged window could not open Preferences.")
-        }
-        event.flags = .maskCommand
-        event.postToPid(app.processIdentifier)
-    }
-    press(awaitControl("Developer tools") { pressable("Developer tools") }, "Developer tools")
+    selectDeveloperToolsMenu()
     // The shared form exposes the tool choices as checkboxes in WebKit.
     // The status page puts its shortcuts inside collapsed disclosures.
     press(awaitControl("Review setup") { enabledButton("Review setup") }, "Review setup")
@@ -307,5 +316,10 @@ if !AXIsProcessTrusted() {
     guard let content = try? String(contentsOfFile: skill, encoding: .utf8), content.contains("name: leapmux-review") else {
         fail("The packaged WebView did not install the reviewed skill.")
     }
+    press(awaitElement("Menu", kAXButtonRole), "workspace menu")
+    press(awaitControl("Switch mode") { pressable("Switch mode...") }, "Switch mode")
+    _ = awaitElement("Distributed", kAXButtonRole, prefix: true)
+    selectDeveloperToolsMenu()
+    _ = awaitElement("Open a connected workspace to use developer tools")
     print("PACKAGED_GUI_APPLIED: reviewed Agent Skill installed through the packaged Desktop WebView.")
 }

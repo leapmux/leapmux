@@ -639,7 +639,9 @@ export function parseSwitchModeStartResult(raw: unknown): SwitchModeStartResult 
 // Only desktopFetch sets this private header, from the sidecar envelope.
 export const DESKTOP_SESSION_HEADER = 'x-leapmux-desktop-session-binding'
 
-function binaryCommand<I extends DescMessage, O extends DescMessage>(command: string, input: I, output: O, cancellable = false) {
+type NativeRequestTracking = 'cancellable' | 'replayable'
+
+function binaryCommand<I extends DescMessage, O extends DescMessage>(command: string, input: I, output: O, tracking?: NativeRequestTracking) {
   return async (request: MessageInitShape<I>, binding: string, options?: { signal?: AbortSignal }) => {
     options?.signal?.throwIfAborted()
     const bytes = toBinary(input, create(input, request))
@@ -649,9 +651,11 @@ function binaryCommand<I extends DescMessage, O extends DescMessage>(command: st
         ...(id && { [TAURI_IPC_HEADER_REQUEST_ID]: id }),
       },
     })
-    const raw = cancellable
+    const raw = tracking === 'cancellable'
       ? await cancellableNativeRequest(send, options?.signal)
-      : await send()
+      : await send(tracking === 'replayable'
+          ? crypto.randomUUID()
+          : undefined)
     const response = ipcBytes(raw)
     if (!response)
       throw new Error(`Native command ${command} returned no protobuf response`)
@@ -660,8 +664,8 @@ function binaryCommand<I extends DescMessage, O extends DescMessage>(command: st
   }
 }
 
-function setupCommand<I extends DescMessage, O extends DescMessage>(command: string, input: I, output: O, cancellable = false) {
-  const invoke = binaryCommand(command, input, output, cancellable)
+function setupCommand<I extends DescMessage, O extends DescMessage>(command: string, input: I, output: O, tracking?: NativeRequestTracking) {
+  const invoke = binaryCommand(command, input, output, tracking)
   return async (request: MessageInitShape<I>, options?: { signal?: AbortSignal }) => {
     const binding = currentDesktopSessionBinding()
     if (!binding || isRetiredDesktopSessionBinding(binding))
@@ -674,17 +678,17 @@ function setupCommand<I extends DescMessage, O extends DescMessage>(command: str
 }
 
 export const desktopSetup = {
-  inspectSetup: setupCommand('inspect_setup', setup.InspectSetupRequestSchema, setup.InspectSetupResponseSchema, true),
-  previewSetup: setupCommand('preview_setup', setup.PreviewSetupRequestSchema, setup.PreviewSetupResponseSchema, true),
+  inspectSetup: setupCommand('inspect_setup', setup.InspectSetupRequestSchema, setup.InspectSetupResponseSchema, 'cancellable'),
+  previewSetup: setupCommand('preview_setup', setup.PreviewSetupRequestSchema, setup.PreviewSetupResponseSchema, 'cancellable'),
   applySetup: setupCommand('apply_setup', setup.ApplySetupRequestSchema, setup.ApplySetupResponseSchema),
-  getSetupResult: setupCommand('get_setup_result', setup.GetSetupResultRequestSchema, setup.GetSetupResultResponseSchema, true),
-  listSetupResults: setupCommand('list_setup_results', setup.ListSetupResultsRequestSchema, setup.ListSetupResultsResponseSchema, true),
+  getSetupResult: setupCommand('get_setup_result', setup.GetSetupResultRequestSchema, setup.GetSetupResultResponseSchema, 'cancellable'),
+  listSetupResults: setupCommand('list_setup_results', setup.ListSetupResultsRequestSchema, setup.ListSetupResultsResponseSchema, 'cancellable'),
   verifySetup: setupCommand('verify_setup', setup.VerifySetupRequestSchema, setup.VerifySetupResponseSchema),
   resumeSetup: setupCommand('resume_setup', setup.ResumeSetupRequestSchema, setup.ResumeSetupResponseSchema),
   retireSetup: setupCommand('retire_setup', setup.RetireSetupRequestSchema, setup.RetireSetupResponseSchema),
 }
 
-const claimSuggestion = setupCommand('claim_setup_suggestion', ClaimSetupSuggestionRequestSchema, ClaimSetupSuggestionResponseSchema)
+const claimSuggestion = setupCommand('claim_setup_suggestion', ClaimSetupSuggestionRequestSchema, ClaimSetupSuggestionResponseSchema, 'replayable')
 const endNativeSession = binaryCommand('end_desktop_session', EndDesktopSessionRequestSchema, EndDesktopSessionResponseSchema)
 
 declare global {

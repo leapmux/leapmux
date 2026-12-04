@@ -122,8 +122,8 @@ func DiscoverAccount(getenv func(string) string, directories []string, preferred
 				candidates = append(candidates, filepath.Join(programs, "PowerShell", edition, "pwsh.exe"))
 			}
 		}
-		if windows := getenv("SystemRoot"); filepath.IsAbs(windows) {
-			candidates = append(candidates, filepath.Join(windows, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"))
+		if powershell := windowsPowerShellPath(); powershell != "" {
+			candidates = append(candidates, powershell)
 		}
 	} else if f, err := os.Open("/etc/shells"); err == nil {
 		defer func() { _ = f.Close() }()

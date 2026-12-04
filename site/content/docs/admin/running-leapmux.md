@@ -166,7 +166,7 @@ Both variants support `linux/amd64` and `linux/arm64`. Pin a specific `:<version
 
 ### Selecting the mode and volume layout
 
-Set `LEAPMUX_MODE` to `hub`, `worker`, `dev`, or `solo`. Mount a persistent volume or host directory at `/data` (or override the base path with `LEAPMUX_DATA_DIR`) to preserve configuration, databases, encryption keys, and Worker credentials across container replacements.
+Set `LEAPMUX_MODE` to `hub`, `worker`, `dev`, or `solo`. Mount a persistent volume or host directory at `/data` (or override the base path with `LEAPMUX_DATA_DIR`) to preserve configuration, databases, encryption keys, Worker credentials, and the Developer tools installation identity across container replacements.
 
 | Mode | Configuration file | Default data directories |
 | --- | --- | --- |

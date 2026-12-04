@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,6 +23,7 @@ import (
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
 	"github.com/leapmux/leapmux/sessioncookie"
 	"github.com/leapmux/leapmux/solo/solotest"
+	"github.com/leapmux/leapmux/util/useronly"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -191,7 +193,7 @@ func TestNativeSetupChecksEachWorkerAndSessionBeforeTheNextFile(t *testing.T) {
 				intent := &pb.SetupIntent{DestinationId: inv.DestinationId, Mode: pb.SetupMode_SETUP_MODE_CONFIGURE, Tools: []pb.SetupTool{pb.SetupTool_SETUP_TOOL_COMMANDS}}
 				preview, err := bound.Preview(t.Context(), &pb.PreviewSetupRequest{Intent: intent})
 				require.NoError(t, err)
-				request := &pb.ApplySetupRequest{OperationId: uuid.NewString(), Intent: intent, ReviewDigest: preview.ReviewDigest}
+				request := &pb.ApplySetupRequest{OperationId: uuid.NewString(), Intent: intent, ReviewDigest: preview.ReviewDigest, RecoveryScopeId: preview.RecoveryScopeId}
 				var paths []string
 				for _, item := range preview.Changes {
 					if item.Actionable {
@@ -362,7 +364,7 @@ func TestNativeSetupReplacesOnlyTheReviewedFileAndReturnsItsBackup(t *testing.T)
 	r = call(&desktoppb.Request{Method: &desktoppb.Request_PreviewSetup{PreviewSetup: &pb.PreviewSetupRequest{Intent: intent}}, ExpectedSessionBinding: binding})
 	require.Empty(t, r.Error)
 	preview := r.GetPreviewSetup()
-	request := &pb.ApplySetupRequest{Intent: intent, OperationId: uuid.NewString(), ReviewDigest: preview.ReviewDigest}
+	request := &pb.ApplySetupRequest{Intent: intent, OperationId: uuid.NewString(), ReviewDigest: preview.ReviewDigest, RecoveryScopeId: preview.RecoveryScopeId}
 	for _, change := range preview.Changes {
 		if change.Actionable {
 			request.Approved = append(request.Approved, &pb.SetupApproval{ChangeId: change.Id, Precondition: change.Precondition, UnitId: change.UnitId})
@@ -459,4 +461,81 @@ func TestNativeReadCancellationReachesTheHubAndLeavesTheNextReadActive(t *testin
 	assert.NoError(t, next.Err())
 	cancel("new")
 	<-nextDone
+}
+
+func TestEndDesktopSessionRetriesOnlyTheOutgoingSavedCredential(t *testing.T) {
+	for _, successor := range []bool{false, true} {
+		t.Run(fmt.Sprintf("successor=%t", successor), func(t *testing.T) {
+			p := mustNewProxy(t, "https://hub.example.test")
+			dir := filepath.Join(t.TempDir(), "sessions")
+			require.NoError(t, useronly.Mkdir(dir))
+			saved := openPersistentJar(p.base, dir)
+			p.jar.owner = saved
+			p.jar.SetCookies(p.base, []*http.Cookie{{Name: sessioncookie.Name, Value: "outgoing", Path: "/"}})
+			binding := nativeBinding(p.jar)
+			var calls atomic.Int32
+			p.client.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+				calls.Add(1)
+				return nil, errors.New("offline")
+			})
+			a := &App{connection: &desktopConnection{ctx: t.Context(), proxy: p}}
+			held := saved.path + ".held"
+			require.NoError(t, os.Rename(saved.path, held))
+			require.NoError(t, os.Mkdir(saved.path, 0o700))
+			blocker := filepath.Join(saved.path, "blocker")
+			require.NoError(t, os.WriteFile(blocker, []byte("fixture"), 0o600))
+			_, err := a.EndDesktopSession(t.Context(), binding)
+			require.ErrorContains(t, err, "remove the saved Desktop session")
+			require.Empty(t, p.jar.Cookies(p.base))
+
+			require.NoError(t, os.Remove(blocker))
+			require.NoError(t, os.Remove(saved.path))
+			require.NoError(t, os.Rename(held, saved.path))
+			reopened := openPersistentJar(p.base, dir)
+			require.Len(t, reopened.Cookies(p.base), 1)
+			require.Equal(t, "outgoing", reopened.Cookies(p.base)[0].Value)
+			if successor {
+				p.jar.SetCookies(p.base, []*http.Cookie{{Name: sessioncookie.Name, Value: "successor", Path: "/"}})
+			}
+			response, err := a.EndDesktopSession(t.Context(), binding)
+			require.NoError(t, err)
+			assert.False(t, response.HubLogoutConfirmed)
+			assert.EqualValues(t, 1, calls.Load())
+			reopened = openPersistentJar(p.base, dir)
+			if successor {
+				require.Len(t, reopened.Cookies(p.base), 1)
+				assert.Equal(t, "successor", reopened.Cookies(p.base)[0].Value)
+			} else {
+				assert.Empty(t, reopened.Cookies(p.base))
+			}
+		})
+	}
+}
+
+func TestEndDesktopSessionRPCRejectsConflictingBindings(t *testing.T) {
+	p := mustNewProxy(t, "https://hub.example.test")
+	p.jar.SetCookies(p.base, []*http.Cookie{{Name: sessioncookie.Name, Value: "credential", Path: "/"}})
+	a := &App{connection: &desktopConnection{ctx: t.Context(), proxy: p}}
+	var calls atomic.Int32
+	p.client.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return nil, errors.New("fixture Hub offline")
+	})
+	var out bytes.Buffer
+	rpc := NewRPCSession(a, bytes.NewReader(nil), &out, nil)
+	binding := nativeBinding(p.jar)
+	logout := func(expected string) *desktoppb.Response {
+		t.Helper()
+		rpc.handleRequest(t.Context(), &desktoppb.Request{Id: 1, ExpectedSessionBinding: expected,
+			Method: &desktoppb.Request_EndDesktopSession{EndDesktopSession: &desktoppb.EndDesktopSessionRequest{ExpectedSessionBinding: binding}}}, nil)
+		frame, err := ReadFrame(&out)
+		require.NoError(t, err)
+		return frame.GetResponse()
+	}
+	assert.NotEmpty(t, logout("earlier-session").Error)
+	require.EqualValues(t, 0, calls.Load())
+	require.Equal(t, binding, nativeBinding(p.jar))
+	assert.Empty(t, logout(binding).Error)
+	assert.Empty(t, p.jar.Cookies(p.base))
+	assert.EqualValues(t, 1, calls.Load())
 }

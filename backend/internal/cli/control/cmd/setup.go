@@ -406,9 +406,6 @@ func filterCompletionStatus(s *pb.InspectSetupResponse, families []pb.SetupShell
 	s.InstalledShells = slices.DeleteFunc(s.InstalledShells, func(p *pb.SetupShellInstallation) bool { return !all && !slices.Contains(families, p.Shell) })
 	matches := func(k *pb.SetupKey) bool {
 		family := k.GetCompletion()
-		if family == 0 {
-			family = k.GetStartupFile()
-		}
 		return family != 0 && (all || slices.Contains(families, family)) || k.GetStartupProfileId() != "" && slices.ContainsFunc(s.InstalledShells, func(p *pb.SetupShellInstallation) bool { return p.ProfileId == k.GetStartupProfileId() })
 	}
 	s.Options = slices.DeleteFunc(s.Options, func(o *pb.SetupOption) bool { return !matches(o.Key) })

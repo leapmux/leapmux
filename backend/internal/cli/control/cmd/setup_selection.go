@@ -66,8 +66,6 @@ func setupKeyName(k *pb.SetupKey) string {
 		return "cli-dir " + strings.ToLower(strings.TrimPrefix(t.CliDirectory.String(), "SETUP_DIRECTORY_"))
 	case *pb.SetupKey_Completion:
 		return "shell " + shellName(t.Completion)
-	case *pb.SetupKey_StartupFile:
-		return "startup-file " + shellName(t.StartupFile)
 	case *pb.SetupKey_StartupProfileId:
 		return "profile " + t.StartupProfileId
 	case *pb.SetupKey_SkillName:
@@ -230,7 +228,7 @@ func (s setupSelection) intent(status *pb.InspectSetupResponse) *pb.SetupIntent 
 				}
 			}
 		}
-		if ok && (o.Applicable || k.GetCliDirectory() != 0 || k.GetSkillTarget() != "") {
+		if ok && (o.Applicable || k.GetCliDirectory() != 0 || k.GetSkillTarget() != "" || k.GetStartupProfileId() != "") {
 			i.Changes = append(i.Changes, &pb.SetupChoice{Key: k, Selected: v})
 		}
 	}

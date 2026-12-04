@@ -33,7 +33,7 @@ func TestSameSetupUUIDUsesSeparatePrincipalAndInstallationStores(t *testing.T) {
 		_, err = h.Result(t.Context(), lookup)
 		require.ErrorIs(t, err, ErrResultUnavailable)
 		if account.InstallationID == "installation-a" && user == "alice" {
-			retired, err := h.Retire(t.Context(), &pb.RetireSetupRequest{DestinationId: lookup.DestinationId, OperationId: id})
+			retired, err := h.Retire(t.Context(), &pb.RetireSetupRequest{DestinationId: lookup.DestinationId, OperationId: id, RecoveryScopeId: testRecoveryScope(t, h)})
 			require.NoError(t, err)
 			require.Equal(t, pb.SetupRunState_SETUP_RUN_STATE_RETIRED, retired.Receipt.State)
 			request, _ := reviewedRequest(t, h, &pb.SetupIntent{
@@ -157,7 +157,7 @@ func TestInterruptedProtectedSkillKeepsTheFileReadRequirement(t *testing.T) {
 	item := result.Receipt.Items[found]
 	require.NotEmpty(t, item.BackupResourceId)
 	require.Equal(t, pb.SetupRunState_SETUP_RUN_STATE_INTERRUPTED, result.Receipt.State)
-	resume := &pb.ResumeSetupRequest{DestinationId: account.destinationID(), OperationId: op}
+	resume := &pb.ResumeSetupRequest{DestinationId: account.destinationID(), OperationId: op, RecoveryScopeId: result.Receipt.RecoveryScopeId}
 	_, err = narrow.Resume(t.Context(), resume)
 	require.ErrorIs(t, err, ErrFileReadRequired)
 	file, err := os.ReadFile(path)

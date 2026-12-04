@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"time"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/shelldiscovery"
 	"github.com/leapmux/leapmux/internal/skills"
 )
@@ -72,6 +73,7 @@ type Host struct {
 	afterPrepared                func(path string)
 	afterProfileReview           func(path string)
 	afterVerificationObservation func(path string)
+	verifyManualLink             func(context.Context, *leapmuxv1.SetupJournal, *leapmuxv1.SetupResultItem) error
 	probeProfile                 func(context.Context, Account, *shelldiscoveryProfileProbe) string
 	verifySpelling               func(context.Context, *Host, Account, shellVerification, string) error
 	beforeSkillComparison        func(path string)

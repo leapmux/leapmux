@@ -2,7 +2,14 @@
 
 package shelldiscovery
 
-import "os/exec"
+import (
+	"os/exec"
+	"path/filepath"
+
+	"golang.org/x/sys/windows"
+)
+
+var windowsSystemDirectory = windows.GetSystemDirectory
 
 func detectDefaultShell() string {
 	for _, name := range []string{"pwsh", "powershell"} {
@@ -10,6 +17,13 @@ func detectDefaultShell() string {
 			return path
 		}
 	}
-	// Every supported Windows release ships this path.
-	return `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`
+	return windowsPowerShellPath()
+}
+
+func windowsPowerShellPath() string {
+	dir, err := windowsSystemDirectory()
+	if err != nil || !filepath.IsAbs(dir) {
+		return ""
+	}
+	return filepath.Join(dir, "WindowsPowerShell", "v1.0", "powershell.exe")
 }

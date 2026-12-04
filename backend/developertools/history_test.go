@@ -23,7 +23,7 @@ func TestRetirementAndHistorySurviveRestart(t *testing.T) {
 	assert.Empty(t, empty.Results)
 	assert.NoDirExists(t, a.stateRoot())
 	for range 2 {
-		req := &leapmuxv1.RetireSetupRequest{DestinationId: target, OperationId: uuid.NewString()}
+		req := &leapmuxv1.RetireSetupRequest{DestinationId: target, OperationId: uuid.NewString(), RecoveryScopeId: testRecoveryScope(t, h)}
 		out, err := h.Retire(t.Context(), req)
 		require.NoError(t, err)
 		assert.Equal(t, leapmuxv1.SetupRunState_SETUP_RUN_STATE_RETIRED, out.Receipt.State)
@@ -54,7 +54,7 @@ func TestHistoryRefusesCorruptRecordsAndForeignPrincipals(t *testing.T) {
 	two := h.ForPrincipal(Principal{Kind: "worker", UserID: "bob", PolicyOwnerID: "bob", WorkerID: "worker", AuthorityID: "hub"})
 	id := uuid.NewString()
 	target := a.destinationID()
-	_, err := one.Retire(t.Context(), &leapmuxv1.RetireSetupRequest{DestinationId: target, OperationId: id})
+	_, err := one.Retire(t.Context(), &leapmuxv1.RetireSetupRequest{DestinationId: target, OperationId: id, RecoveryScopeId: testRecoveryScope(t, one)})
 	require.NoError(t, err)
 	req := &leapmuxv1.GetSetupResultRequest{DestinationId: target, OperationId: id}
 	_, err = two.Result(t.Context(), req)

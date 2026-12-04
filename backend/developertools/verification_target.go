@@ -19,6 +19,35 @@ type shellVerification struct {
 	winners           map[string]string
 	path              []string
 	extensions        []string
+	executable        verificationExecutable
+	inputs            []verificationProbeInput
+}
+
+type verificationProbeInput struct {
+	path       string
+	revision   string
+	executable bool
+}
+
+func (v shellVerification) recheck(ctx context.Context) error {
+	observations := &inventory{}
+	for _, input := range v.inputs {
+		var current string
+		var err error
+		if input.executable {
+			var executable verificationExecutable
+			executable, err = executableEvidence(ctx, observations, input.path)
+			current = executable.revision
+		} else {
+			var file verificationInputEvidence
+			file, err = verificationFileEvidence(ctx, input.path, nil, nil)
+			current = file.observed
+		}
+		if err != nil || current != input.revision {
+			return errors.Join(ErrReviewChanged, err)
+		}
+	}
+	return ctx.Err()
 }
 
 func (h *Host) verificationTarget(ctx context.Context, scan *inventory, id string, projected map[string]*pb.SetupJournalStep) (shellVerification, error) {
@@ -46,6 +75,8 @@ func (h *Host) shellEvidence(ctx context.Context, scan *inventory, id string, pr
 	if err != nil {
 		return target, err
 	}
+	target.executable = exe
+	target.inputs = append(target.inputs, verificationProbeInput{path: inst.Executable, revision: exe.revision, executable: true})
 	parts = append(parts, exe.revision)
 	var publishedParts []string
 	if published {
@@ -60,6 +91,9 @@ func (h *Host) shellEvidence(ctx context.Context, scan *inventory, id string, pr
 		}
 	}
 	var startupAndScripts []string
+	if inst.Shell == pb.SetupShell_SETUP_SHELL_ZSH && p.confirmedProfile == nil && filepath.IsAbs(inst.InteractiveProfile) {
+		startupAndScripts = append(startupAndScripts, filepath.Join(filepath.Dir(inst.InteractiveProfile), ".zshenv"))
+	}
 	for _, row := range scan.reply.Resources {
 		f := scan.files[row.Id]
 		if f == nil || f.shell == nil {
@@ -89,6 +123,9 @@ func (h *Host) shellEvidence(ctx context.Context, scan *inventory, id string, pr
 			h.afterVerificationObservation(path)
 		}
 		addEvidence([]string{path}, evidence)
+		if evidence.observed != "" {
+			target.inputs = append(target.inputs, verificationProbeInput{path: path, revision: evidence.observed})
+		}
 	}
 	var projectedCommands []*pb.SetupJournalStep
 	for _, step := range projected {
@@ -107,12 +144,38 @@ func (h *Host) shellEvidence(ctx context.Context, scan *inventory, id string, pr
 			}
 			return false
 		})
+		if winner == "" && !scan.path.precedenceKnown {
+			for _, directory := range scan.directories {
+				candidate := joinUnder(directory.path, commandFilename(name))
+				if candidate == "" {
+					continue
+				}
+				for _, step := range projectedCommands {
+					if sameCommandEntry(candidate, step.Path) {
+						winner, command = candidate, step
+						break
+					}
+				}
+				if winner != "" {
+					break
+				}
+				id := digestParts("command", directory.kind.String(), name)
+				if f := scan.files[id]; f != nil && f.observed && f.managed.GetInstalledObjectId() == f.file.identity.object &&
+					f.file.identity.object != "" && commandIsExecutable(candidate) {
+					winner = candidate
+					break
+				}
+			}
+		}
 		target.winners[name] = winner
 		evidence, err := verificationCommandEvidence(ctx, scan, winner, command, journal)
 		if err != nil {
 			return target, err
 		}
 		addEvidence([]string{name, winner}, evidence)
+		if winner != "" && evidence.observed != "" {
+			target.inputs = append(target.inputs, verificationProbeInput{path: winner, revision: evidence.observed, executable: true})
+		}
 	}
 	target.revision = digestParts(parts...)
 	if published {
@@ -233,6 +296,8 @@ func (h *Host) finalizeVerificationEvidence(ctx context.Context, s journalStore,
 
 type verificationExecutable struct {
 	entry    observedFile
+	object   fileIdentity
+	resolved string
 	revision string
 }
 
@@ -247,7 +312,7 @@ func executableEvidence(ctx context.Context, scan *inventory, path string) (veri
 	if err != nil {
 		return verificationExecutable{}, err
 	}
-	entry, err := observeCommand(ctx, lexicalPath)
+	entry, err := observeVerificationEntry(ctx, lexicalPath)
 	if err != nil || entry.missing != "" {
 		return verificationExecutable{}, ErrReviewChanged
 	}
@@ -260,7 +325,8 @@ func executableEvidence(ctx context.Context, scan *inventory, path string) (veri
 		return verificationExecutable{}, ErrReviewChanged
 	}
 	return verificationExecutable{
-		entry: entry, revision: digestParts(lexicalPath, entry.revision(), resolved, object.revision()),
+		entry: entry, object: object.identity, resolved: resolved,
+		revision: digestParts(lexicalPath, entry.revision(), resolved, object.revision()),
 	}, nil
 }
 

@@ -17,6 +17,7 @@ import (
 	"github.com/leapmux/leapmux/developertools"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/skills"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/stretchr/testify/assert"
@@ -274,8 +275,8 @@ func TestSetupCLIReopensOnlyTheSelectedUninstallUnit(t *testing.T) {
 	installed := f.run("completion", "install", "fish", "--yes")
 	require.Zero(t, installed.Code, installed.Stdout+installed.Stderr)
 	dir := filepath.Join(f.home, ".config", "fish", "completions")
-	path, alias := filepath.Join(dir, "leapmux.fish"), filepath.Join(dir, "lmx.fish")
-	aliasBytes, err := os.ReadFile(alias)
+	primary, wrapper := filepath.Join(dir, "leapmux.fish"), filepath.Join(dir, "lmx.fish")
+	primaryBytes, err := os.ReadFile(primary)
 	require.NoError(t, err)
 
 	interrupted.Store(true)
@@ -298,12 +299,26 @@ func TestSetupCLIReopensOnlyTheSelectedUninstallUnit(t *testing.T) {
 	resultRequest := &pb.GetSetupResultRequest{DestinationId: parent.DestinationID, OperationId: parent.OperationID}
 	parentResult, err := host.Result(t.Context(), resultRequest)
 	require.NoError(t, err)
-	itemIndex := slices.IndexFunc(parentResult.Receipt.Items, func(item *pb.SetupResultItem) bool { return slices.Contains(item.Paths, path) })
-	require.NotEqual(t, -1, itemIndex)
-	item := parentResult.Receipt.Items[itemIndex]
-	require.True(t, item.CanSupersede)
+	unitFor := func(path string) *pb.SetupResultItem {
+		t.Helper()
+		i := slices.IndexFunc(parentResult.Receipt.Items, func(item *pb.SetupResultItem) bool { return slices.Contains(item.Paths, path) })
+		require.NotEqual(t, -1, i)
+		item := parentResult.Receipt.Items[i]
+		require.True(t, item.CanSupersede)
+		return item
+	}
+	repairFor := func(item *pb.SetupResultItem) []string {
+		return []string{"setup", "repair", "--operation", parent.OperationID, "--unit", item.UnitId, "--json"}
+	}
+	primaryRepair := repairFor(unitFor(primary))
+	blocked := f.run(append(slices.Clone(primaryRepair), "--dry-run")...)
+	require.Equal(t, cli.ExitFailure, blocked.Code, blocked.Stdout+blocked.Stderr)
+	assert.Contains(t, blocked.Stdout, "Remove the fish completion wrapper")
+	require.FileExists(t, primary)
+	require.FileExists(t, wrapper)
 
-	repair := []string{"setup", "repair", "--operation", parent.OperationID, "--unit", item.UnitId, "--json"}
+	item := unitFor(wrapper)
+	repair := repairFor(item)
 	review := f.run(append(slices.Clone(repair), "--dry-run")...)
 	require.Zero(t, review.Code, review.Stdout+review.Stderr)
 	var reviewed struct {
@@ -319,30 +334,35 @@ func TestSetupCLIReopensOnlyTheSelectedUninstallUnit(t *testing.T) {
 	change := preview.Changes[0]
 	assert.Equal(t, pb.SetupAction_SETUP_ACTION_REMOVE_OWNED, change.Action)
 	assert.Equal(t, item.UnitId, change.UnitId)
-	assert.Equal(t, []string{path}, change.Paths)
+	assert.Equal(t, []string{wrapper}, change.Paths)
 	assert.True(t, change.Actionable)
-	require.FileExists(t, path)
+	require.FileExists(t, wrapper)
 	unapproved := f.run(repair...)
 	require.NotZero(t, unapproved.Code, unapproved.Stdout+unapproved.Stderr)
-	require.FileExists(t, path)
+	require.FileExists(t, wrapper)
 
 	interrupted.Store(false)
 	applied := f.run(append(slices.Clone(repair), "--yes")...)
 	require.Zero(t, applied.Code, applied.Stdout+applied.Stderr)
-	assert.NoFileExists(t, path)
-	content, err := os.ReadFile(alias)
+	assert.NoFileExists(t, wrapper)
+	content, err := os.ReadFile(primary)
 	require.NoError(t, err)
-	assert.Equal(t, aliasBytes, content)
+	assert.Equal(t, primaryBytes, content)
 	after, err := host.Result(t.Context(), resultRequest)
 	require.NoError(t, err)
 	for _, remaining := range after.Receipt.Items {
 		switch {
-		case slices.Contains(remaining.Paths, path):
+		case slices.Contains(remaining.Paths, wrapper):
 			assert.NotEmpty(t, remaining.SuccessorOperationId)
-		case slices.Contains(remaining.Paths, alias):
+		case slices.Contains(remaining.Paths, primary):
 			assert.True(t, remaining.CanSupersede)
 		}
 	}
+
+	primaryApplied := f.run(append(primaryRepair, "--yes")...)
+	require.Equal(t, cli.ExitOK, primaryApplied.Code, primaryApplied.Stdout+primaryApplied.Stderr)
+	assert.NoFileExists(t, primary)
+
 }
 
 func TestMarkerReviewKeepsOnlyTheTypedPredecessor(t *testing.T) {

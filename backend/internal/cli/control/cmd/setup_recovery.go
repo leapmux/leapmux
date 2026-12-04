@@ -70,7 +70,7 @@ func newSetupProfile() *cobra.Command {
 		if err != nil || !ok {
 			return nil, err
 		}
-		if err = h.ConfirmProfile(inv.Context, family, review); err != nil {
+		if err = h.ConfirmProfile(inv.Context, review); err != nil {
 			return nil, err
 		}
 		return review, nil

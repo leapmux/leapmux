@@ -231,20 +231,8 @@ func (s *inventory) choices(intent *pb.SetupIntent, rebuildingReview bool) (map[
 		}
 		set(o.Key, value)
 	}
-	explicit := map[string]bool{}
-	familyUpdates := map[pb.SetupShell]bool{}
 	for _, choice := range intent.Changes {
 		k := choice.Key
-		if family := k.GetStartupFile(); family != 0 {
-			if !slices.ContainsFunc(s.profiles, func(p shellProfile) bool { return p.installation.Shell == family }) {
-				if rebuildingReview {
-					continue
-				}
-				return nil, errors.New("the selected shell is not installed")
-			}
-			familyUpdates[family] = choice.Selected
-			continue
-		}
 		id, _ := keyID(k)
 		if _, ok := fields[id]; !ok {
 			// Admission rejects signed changes that disappear from a rebuilt plan.
@@ -254,16 +242,6 @@ func (s *inventory) choices(intent *pb.SetupIntent, rebuildingReview bool) (map[
 			return nil, errors.New("a setup choice is unavailable on this destination")
 		}
 		fields[id] = choice.Selected
-		explicit[id] = true
-	}
-	for _, p := range s.profiles {
-		if value, ok := familyUpdates[p.installation.Shell]; ok {
-			k, _ := keyID(profileKey(p.installation.ProfileId))
-			if explicit[k] && fields[k] != value {
-				return nil, errors.New("contradictory startup choices for the same shell profile")
-			}
-			fields[k] = value
-		}
 	}
 	return fields, nil
 }

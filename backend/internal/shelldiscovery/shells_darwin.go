@@ -5,10 +5,9 @@ package shelldiscovery
 import (
 	"os/exec"
 	"os/user"
-	"regexp"
+	"path/filepath"
+	"strings"
 )
-
-var dsclShellRe = regexp.MustCompile(`UserShell:\s+(/\S+)`)
 
 // detectDefaultShell returns the current user's login shell by querying the
 // macOS Directory Services (dscl).  Falls back to /bin/zsh (the macOS default
@@ -24,10 +23,17 @@ func detectDefaultShell() string {
 		return "/bin/zsh"
 	}
 
-	m := dsclShellRe.FindSubmatch(out)
-	if m == nil {
-		return "/bin/zsh"
+	if path := parseDirectoryServicesShell(out); path != "" {
+		return path
 	}
+	return "/bin/zsh"
+}
 
-	return string(m[1])
+func parseDirectoryServicesShell(out []byte) string {
+	value, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "UserShell:")
+	value = strings.TrimSpace(value)
+	if !ok || !filepath.IsAbs(value) || strings.ContainsAny(value, "\r\n") {
+		return ""
+	}
+	return value
 }

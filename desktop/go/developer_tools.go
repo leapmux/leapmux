@@ -78,6 +78,10 @@ func (a *App) associationFor(c *desktopConnection) (*developertools.SetupAssocia
 // setupHost authenticates through an isolated snapshot. Each write unit
 // rechecks both the native session and the live Worker's registration.
 func (a *App) setupHost(ctx context.Context, c *desktopConnection, expectedBinding string) (*developertools.Host, error) {
+	return a.setupHostForRequest(ctx, c, expectedBinding, false)
+}
+
+func (a *App) setupHostForRequest(ctx context.Context, c *desktopConnection, expectedBinding string, historicRead bool) (*developertools.Host, error) {
 	if a.setup == nil || c.proxy == nil || c.proxy.jar == nil || c.proxy.endpoint == nil {
 		return nil, errors.New("developer tools are unavailable")
 	}
@@ -100,7 +104,11 @@ func (a *App) setupHost(ctx context.Context, c *desktopConnection, expectedBindi
 	if owner == "" {
 		return nil, errors.New("sign in before opening developer tools")
 	}
-	association, running := a.associationFor(c)
+	var association *developertools.SetupAssociation
+	var running bool
+	if !historicRead {
+		association, running = a.associationFor(c)
+	}
 	authority := p.endpoint.URL()
 	host := a.setup
 	if running {
@@ -126,9 +134,11 @@ func (a *App) setupHost(ctx context.Context, c *desktopConnection, expectedBindi
 		if a.connection != c || j.bindingLocked() != binding {
 			return nil, errDesktopSessionChanged
 		}
-		current, isRunning := a.associationFor(c)
-		if current != association || isRunning != running {
-			return nil, developertools.ErrReviewChanged
+		if !historicRead {
+			current, isRunning := a.associationFor(c)
+			if current != association || isRunning != running {
+				return nil, developertools.ErrReviewChanged
+			}
 		}
 		return a.beginOperation()
 	}
@@ -141,6 +151,10 @@ func (a *App) setupHost(ctx context.Context, c *desktopConnection, expectedBindi
 }
 
 func nativeSetup[Req, Resp any](ctx context.Context, a *App, binding string, req Req, run func(*developertools.Host, context.Context, Req) (Resp, error)) (Resp, error) {
+	return nativeSetupRequest(ctx, a, binding, false, req, run)
+}
+
+func nativeSetupRequest[Req, Resp any](ctx context.Context, a *App, binding string, historicRead bool, req Req, run func(*developertools.Host, context.Context, Req) (Resp, error)) (Resp, error) {
 	var zero Resp
 	done, err := a.beginOperation()
 	if err != nil {
@@ -155,17 +169,32 @@ func nativeSetup[Req, Resp any](ctx context.Context, a *App, binding string, req
 	}
 	ctx, cancel := linkContexts(ctx, c.ctx, a.ctx)
 	defer cancel()
-	h, err := a.setupHost(ctx, c, binding)
+	h, err := a.setupHostForRequest(ctx, c, binding, historicRead)
 	if err != nil {
 		return zero, err
 	}
-	return run(h, ctx, req)
+	result, err := run(h, ctx, req)
+	if err == nil && historicRead {
+		a.lifecycleMu.RLock()
+		defer a.lifecycleMu.RUnlock()
+		if a.connection != c || nativeSetupBinding(c.proxy.jar) != binding {
+			return zero, errDesktopSessionChanged
+		}
+	}
+	return result, err
+}
+
+func nativeSetupBinding(jar *connectionJar) string {
+	jar.mu.Lock()
+	defer jar.mu.Unlock()
+	return jar.bindingLocked()
 }
 
 type logoutOutcome struct {
-	done      chan struct{}
-	confirmed bool
-	localErr  error
+	done       chan struct{}
+	confirmed  bool
+	localErr   error
+	credential [sha256.Size]byte
 }
 
 func isHubLogout(u *url.URL) bool {
@@ -182,8 +211,18 @@ func (a *App) EndDesktopSession(ctx context.Context, binding string) (*desktoppb
 	defer done()
 	a.lifecycleMu.RLock()
 	c := a.connection
+	a.lifecycleMu.RUnlock()
 	if c == nil || c.proxy == nil || c.proxy.jar == nil || binding == "" {
+		return nil, errDesktopSessionChanged
+	}
+	release, err := a.sessionFiles.lock(ctx, sessionFileName(c.proxy.base))
+	if err != nil {
+		return nil, err
+	}
+	a.lifecycleMu.RLock()
+	if a.connection != c {
 		a.lifecycleMu.RUnlock()
+		release()
 		return nil, errDesktopSessionChanged
 	}
 	p := c.proxy
@@ -192,9 +231,11 @@ func (a *App) EndDesktopSession(ctx context.Context, binding string) (*desktoppb
 	if prior := j.logouts[binding]; prior != nil {
 		j.mu.Unlock()
 		a.lifecycleMu.RUnlock()
+		release()
 		select {
 		case <-prior.done:
-			return &desktoppb.EndDesktopSessionResponse{HubLogoutConfirmed: prior.confirmed}, prior.localErr
+			result := &desktoppb.EndDesktopSessionResponse{HubLogoutConfirmed: prior.confirmed}
+			return result, a.retryDesktopSessionDeletion(ctx, c, prior)
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -202,14 +243,17 @@ func (a *App) EndDesktopSession(ctx context.Context, binding string) (*desktoppb
 	if err := ctx.Err(); err != nil {
 		j.mu.Unlock()
 		a.lifecycleMu.RUnlock()
+		release()
 		return nil, err
 	}
 	if j.bindingLocked() != binding || j.sessionKey == sha256.Sum256(nil) {
 		j.mu.Unlock()
 		a.lifecycleMu.RUnlock()
+		release()
 		return nil, errDesktopSessionChanged
 	}
 	a.lifecycleMu.RUnlock()
+	credential := j.sessionKey
 	snapshot := j.snapshotLocked(p.base)
 	var localErr error
 	if saved, ok := j.owner.(*persistentJar); ok {
@@ -222,22 +266,52 @@ func (a *App) EndDesktopSession(ctx context.Context, binding string) (*desktoppb
 	}
 	j.generation++
 	j.binding = ""
-	prior := &logoutOutcome{done: make(chan struct{}), localErr: localErr}
+	prior := &logoutOutcome{done: make(chan struct{}), localErr: localErr, credential: credential}
 	if j.logouts == nil {
 		j.logouts = make(map[string]*logoutOutcome)
 	}
 	j.logouts[binding] = prior
 	j.mu.Unlock()
+	release()
 
 	logoutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), localWorkerHubTimeout)
 	defer cancel()
 	_, err = p.authClient(snapshot).Logout(logoutCtx, &pb.LogoutRequest{})
 	prior.confirmed = err == nil
 	close(prior.done)
-	return &desktoppb.EndDesktopSessionResponse{HubLogoutConfirmed: prior.confirmed}, prior.localErr
+	return &desktoppb.EndDesktopSessionResponse{HubLogoutConfirmed: prior.confirmed}, localErr
 }
 
-func claimSetupSuggestion(host *developertools.Host, ctx context.Context, _ *desktoppb.ClaimSetupSuggestionRequest) (*desktoppb.ClaimSetupSuggestionResponse, error) {
-	claimed, err := host.ClaimSuggestion(ctx)
-	return &desktoppb.ClaimSetupSuggestionResponse{Claimed: claimed}, err
+func (a *App) retryDesktopSessionDeletion(ctx context.Context, c *desktopConnection, prior *logoutOutcome) error {
+	release, err := a.sessionFiles.lock(ctx, sessionFileName(c.proxy.base))
+	if err != nil {
+		return err
+	}
+	defer release()
+	a.lifecycleMu.RLock()
+	if a.connection != c {
+		a.lifecycleMu.RUnlock()
+		return errDesktopSessionChanged
+	}
+	j := c.proxy.jar
+	j.mu.Lock()
+	a.lifecycleMu.RUnlock()
+	defer j.mu.Unlock()
+	if prior.localErr == nil {
+		return nil
+	}
+	if saved, ok := j.owner.(*persistentJar); ok {
+		prior.localErr = saved.retrySessionDeletion(prior.credential)
+	}
+	return prior.localErr
+}
+
+func (a *App) claimSetupSuggestion(ctx context.Context, binding, requestID string, payload *desktoppb.ClaimSetupSuggestionRequest) (*desktoppb.ClaimSetupSuggestionResponse, error) {
+	if !validRequestID(requestID) {
+		return nil, errors.New("request id is invalid")
+	}
+	return nativeSetup(ctx, a, binding, payload, func(host *developertools.Host, ctx context.Context, _ *desktoppb.ClaimSetupSuggestionRequest) (*desktoppb.ClaimSetupSuggestionResponse, error) {
+		claimed, err := a.setupClaims.claim(ctx, setupClaimKey{binding, requestID}, host.ClaimSuggestion)
+		return &desktoppb.ClaimSetupSuggestionResponse{Claimed: claimed}, err
+	})
 }

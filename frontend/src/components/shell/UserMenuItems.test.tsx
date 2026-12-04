@@ -20,12 +20,18 @@ const {
   isDesktopApp,
   isAutoAuthenticated,
   switchMode,
+  authScope,
+  signedIn,
 } = vi.hoisted(() => ({
+  authScope: {
+    current: new AbortController(),
+  },
+  signedIn: { value: true },
   beginSwitchMode: vi.fn<() => Promise<SwitchModeStartResult>>(),
   cancelSwitchMode: vi.fn<(switchId: number) => Promise<void>>(async () => {}),
   inspectLocalBusyWork: vi.fn<() => Promise<LocalBusyWork>>(),
   localWorkerCap: { value: false },
-  logout: vi.fn<() => Promise<void>>(async () => {}),
+  logout: vi.fn<() => Promise<'signed-out' | 'unchanged'>>(),
   navigate: vi.fn(),
   prompter: vi.fn<(intent: LocalStopPromptIntent, busy: LocalBusyWork) => Promise<boolean>>(),
   resolveSwitchModeConfirmation: vi.fn<(promptId: number, confirm: boolean) => Promise<number | null>>(),
@@ -51,7 +57,10 @@ const BUSY_WORK: LocalBusyWork = {
 vi.mock('~/context/AuthContext', () => ({
   useAuth: () => ({
     logout,
-    user: () => ({ username: 'admin', isAdmin: false }),
+    user: () => signedIn.value
+      ? { username: 'admin', isAdmin: false }
+      : null,
+    workerTrustScope: () => authScope.current,
   }),
 }))
 
@@ -105,11 +114,16 @@ vi.mock('~/components/common/DropdownMenu', () => ({
 }))
 
 beforeEach(() => {
+  authScope.current = new AbortController()
   isDesktopApp.value = false
   isAutoAuthenticated.value = false
   localWorkerCap.value = false
   logout.mockReset()
-  logout.mockResolvedValue(undefined)
+  signedIn.value = true
+  logout.mockImplementation(async () => {
+    signedIn.value = false
+    return 'signed-out'
+  })
   navigate.mockReset()
   inspectLocalBusyWork.mockReset()
   inspectLocalBusyWork.mockResolvedValue({ agents: [], terminals: [] })
@@ -285,6 +299,36 @@ describe('UserMenuItems', () => {
     finally {
       process.off('unhandledRejection', onUnhandled)
     }
+  })
+
+  it('ignores a confirmation after the same account replaces its session scope', async () => {
+    isDesktopApp.value = true
+    localWorkerCap.value = true
+    inspectLocalBusyWork.mockResolvedValueOnce(BUSY_WORK)
+    const pending = deferred<boolean>()
+    prompter.mockReturnValueOnce(pending.promise)
+    render(() => <UserMenuItems />)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Log out' }))
+    await vi.waitFor(() => expect(prompter).toHaveBeenCalledOnce())
+    authScope.current.abort()
+    authScope.current = new AbortController()
+    pending.resolve(true)
+    await settle()
+    expect(logout).not.toHaveBeenCalled()
+    expect(navigate).not.toHaveBeenCalled()
+  })
+
+  it('keeps the current route when logout ends without clearing the session', async () => {
+    const pending = deferred<'unchanged'>()
+    logout.mockReturnValueOnce(pending.promise)
+    render(() => <UserMenuItems />)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Log out' }))
+    await vi.waitFor(() => expect(logout).toHaveBeenCalledOnce())
+    authScope.current.abort()
+    authScope.current = new AbortController()
+    pending.resolve('unchanged')
+    await settle()
+    expect(navigate).not.toHaveBeenCalled()
   })
 
   it('guards logout with busy-work confirmation in Desktop Distributed mode and suppresses re-entrant clicks', async () => {

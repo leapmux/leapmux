@@ -184,7 +184,18 @@ func StableSetupCLI(program string) string {
 		return resolved
 	}
 	path := filepath.ToSlash(resolved)
-	if strings.Contains(path, "/.cache/") || strings.Contains(path, "/Library/Caches/") || strings.HasPrefix(resolved, os.TempDir()+string(os.PathSeparator)) {
+	if strings.Contains(path, "/.cache/") || strings.Contains(path, "/Library/Caches/") {
+		return ""
+	}
+	temp, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return ""
+	}
+	temp, err = filepath.EvalSymlinks(temp)
+	if err != nil {
+		return ""
+	}
+	if rel, err := filepath.Rel(temp, resolved); err == nil && filepath.IsLocal(rel) {
 		return ""
 	}
 	return resolved

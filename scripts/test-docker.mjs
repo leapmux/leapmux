@@ -229,20 +229,42 @@ try {
   ])
   docker(['start', credentials])
   exited(credentials, 0)
-  const worker = create([...workerOptions, '-e', 'LEAPMUX_MODE=worker'])
+  const emptyMachineID = join(directory, 'empty-machine-id')
+  writeFileSync(emptyMachineID, '')
+  const persistedWorkerOptions = [
+    ...workerOptions,
+    '-e',
+    'LEAPMUX_MODE=worker',
+    '-v',
+    `${emptyMachineID}:/etc/machine-id:ro`,
+    '-v',
+    `${emptyMachineID}:/var/lib/dbus/machine-id:ro`,
+  ]
+  const worker = create(persistedWorkerOptions)
   docker(['start', worker])
   const workerId = await readyWorker(worker)
   assert.equal(typeof workerId, 'string')
   assert(workerId.length > 0)
+  const setupDestination = (name) => {
+    const { data } = JSON.parse(docker(['exec', name, 'leapmux', 'setup', 'status', '--json']))
+    assert.equal(data.destinations.length, 1)
+    const { destination_id: id } = data.destinations[0].status
+    assert.equal(typeof id, 'string')
+    assert(id.length > 0)
+    return id
+  }
+  const destination = setupDestination(worker)
   docker(['stop', '--time', '10', worker])
   exited(worker, 0)
-  docker(['start', worker])
-  assert.equal(await readyWorker(worker), workerId)
-  docker(['stop', '--time', '10', worker])
-  exited(worker, 0)
+  const recreated = create(persistedWorkerOptions)
+  docker(['start', recreated])
+  assert.equal(await readyWorker(recreated), workerId)
+  assert.equal(setupDestination(recreated), destination)
+  docker(['stop', '--time', '10', recreated])
+  exited(recreated, 0)
   docker(['stop', '--time', '10', hub])
   exited(hub, 0)
-  console.log('PASS: one-shot Worker registration exits, foreground container reuses its volume and identity after restart')
+  console.log('PASS: one-shot Worker registration exits, a replacement container preserves its Worker registration and setup destination')
 
   // The probe checks the startup script's arguments, environment, and filesystem effects.
   // Its exit status also verifies that s6 propagates the primary process's result.

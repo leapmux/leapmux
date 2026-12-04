@@ -447,6 +447,10 @@ func TestCompletion_PrintsAScriptForEachShell(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(o.stdout), &env), o.stdout)
 		assert.Equal(t, "bash", env.Data.Shell)
 		assert.Contains(t, env.Data.Script, "__start_leapmux")
+		banner := runTestCLI(t, "--version")
+		require.Equal(t, cli.ExitOK, banner.code, banner.stderr)
+		require.NotEmpty(t, env.Data.BuildIdentity)
+		assert.Contains(t, banner.stdout, env.Data.BuildIdentity)
 	})
 
 	t.Run("ndjson output emits an unwrapped script object", func(t *testing.T) {

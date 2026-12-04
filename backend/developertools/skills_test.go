@@ -184,7 +184,7 @@ func TestRevokedRegistrationCannotAdmitOrRetireARequest(t *testing.T) {
 			if op == "apply" {
 				_, err = h.Apply(t.Context(), req)
 			} else {
-				_, err = h.Retire(t.Context(), &pb.RetireSetupRequest{DestinationId: a.destinationID(), OperationId: req.OperationId})
+				_, err = h.Retire(t.Context(), &pb.RetireSetupRequest{DestinationId: a.destinationID(), OperationId: req.OperationId, RecoveryScopeId: req.RecoveryScopeId})
 			}
 			assert.ErrorIs(t, err, ErrReviewChanged)
 			assert.NoDirExists(t, a.stateRoot())

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
@@ -32,6 +33,8 @@ func TestNativeSetupInvitationSharesTheCLIAccount(t *testing.T) {
 	}
 	for _, test := range []string{"terminal first", "desktop first", "muted in desktop"} {
 		t.Run(test, func(t *testing.T) {
+			inheritedOverride := t.TempDir()
+			t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", inheritedOverride)
 			home, source := newNativeSetupFixtureAccount(t)
 			t.Setenv("CI", "")
 			t.Setenv("LEAPMUX_CONTROL_SOCK", "")
@@ -59,12 +62,12 @@ func TestNativeSetupInvitationSharesTheCLIAccount(t *testing.T) {
 			app := newDesktop()
 			// This must use the native dispatch table, including its request
 			// ID and session checks, before reaching the shared invitation.
-			claim := func(app *App) bool {
+			claimWithID := func(app *App, id string, frameID uint64) bool {
 				t.Helper()
 				var out bytes.Buffer
 				session := NewRPCSession(app, bytes.NewReader(nil), &out, nil)
 				session.dispatch(t.Context(), &desktop.Request{
-					Id: 1, RequestId: uuid.NewString(), ExpectedSessionBinding: nativeBinding(app.connection.proxy.jar),
+					Id: frameID, RequestId: id, ExpectedSessionBinding: nativeBinding(app.connection.proxy.jar),
 					Method: &desktop.Request_ClaimSetupSuggestion{ClaimSetupSuggestion: &desktop.ClaimSetupSuggestionRequest{}},
 				}, nil)
 				frame, err := ReadFrame(&out)
@@ -73,6 +76,9 @@ func TestNativeSetupInvitationSharesTheCLIAccount(t *testing.T) {
 				require.Empty(t, reply.GetError())
 				require.NotNil(t, reply.GetClaimSetupSuggestion())
 				return reply.GetClaimSetupSuggestion().GetClaimed()
+			}
+			claim := func(app *App) bool {
+				return claimWithID(app, uuid.NewString(), 1)
 			}
 			terminalHint := func() bool {
 				t.Helper()
@@ -88,6 +94,15 @@ func TestNativeSetupInvitationSharesTheCLIAccount(t *testing.T) {
 					require.ErrorIs(t, err, syscall.EIO)
 				}
 				require.NoError(t, cmd.Wait(), "%s", content)
+				unrelated, err := os.ReadDir(inheritedOverride)
+				require.NoError(t, err)
+				assert.Empty(t, unrelated)
+				files, err := filepath.Glob(filepath.Join(home, "config", "leapmux", "control", "credentials", "*.json"))
+				require.NoError(t, err)
+				require.Len(t, files, 1)
+				credential, err := os.ReadFile(files[0])
+				require.NoError(t, err)
+				assert.Contains(t, string(credential), "lmx_a_at_fixture")
 				return bytes.Contains(content, []byte("Run leapmux setup"))
 			}
 			switch test {
@@ -95,7 +110,10 @@ func TestNativeSetupInvitationSharesTheCLIAccount(t *testing.T) {
 				require.True(t, terminalHint())
 				assert.False(t, claim(app))
 			case "desktop first":
-				require.True(t, claim(app))
+				id := uuid.NewString()
+				require.True(t, claimWithID(app, id, 1))
+				require.True(t, claimWithID(app, id, 2), "retry after the first reply is lost")
+				assert.False(t, claim(app))
 				assert.False(t, terminalHint())
 			case "muted in desktop":
 				binding := nativeBinding(app.connection.proxy.jar)

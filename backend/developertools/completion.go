@@ -3,12 +3,12 @@ package developertools
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -39,12 +39,18 @@ func shellFamily(name string) leapmuxv1.SetupShell {
 	return leapmuxv1.SetupShell_SETUP_SHELL_UNSPECIFIED
 }
 
-type scriptOutput struct{ buffer bytes.Buffer }
+const maxCompletionScript = 1 << 20
+
+var errSetupOutputLimit = errors.New("the verification or completion output exceeds its size limit")
+
+type scriptOutput struct {
+	buffer bytes.Buffer
+	limit  int
+}
 
 func (out *scriptOutput) Write(data []byte) (int, error) {
-	const maxScript = 1 << 20
-	if len(data) > maxScript-out.buffer.Len() {
-		return 0, errors.New("the CLI completion output exceeds 1 MiB")
+	if len(data) > max(maxCompletionScript, out.limit)-out.buffer.Len() {
+		return 0, errSetupOutputLimit
 	}
 	return out.buffer.Write(data)
 }
@@ -57,7 +63,17 @@ func runGenerator(ctx context.Context, program string, args ...string) ([]byte, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	before, err := executableEvidence(ctx, &inventory{}, program)
+	if err != nil {
+		return nil, errors.Join(ErrReviewChanged, err)
+	}
+	file, err := openVerificationExecutable(before)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
 	cmd := exec.CommandContext(ctx, program, args...)
+	bindVerificationExecutable(cmd, file, before.resolved)
 	cmd.WaitDelay = time.Second
 	cmd.Env = []string{}
 	for _, key := range []string{"SystemRoot", "TZ"} {
@@ -65,10 +81,15 @@ func runGenerator(ctx context.Context, program string, args ...string) ([]byte, 
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}
 	}
-	var output scriptOutput
+	// JSON can escape a single script byte as six bytes.
+	output := scriptOutput{limit: 6*maxCompletionScript + 4096}
 	cmd.Stdout = &output
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("run the bundled CLI: %w", err)
+	}
+	after, err := executableEvidence(ctx, &inventory{}, program)
+	if err != nil || after.revision != before.revision {
+		return nil, errors.Join(ErrReviewChanged, err)
 	}
 	return output.buffer.Bytes(), nil
 }
@@ -78,21 +99,27 @@ func completionScript(ctx context.Context, generator string, family leapmuxv1.Se
 	if !ok {
 		return nil, errors.New("unsupported completion shell")
 	}
-	build, err := runGenerator(ctx, generator, "--version")
+	data, err := runGenerator(ctx, generator, "completion", name, "--json")
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(string(build)) != version.Format() {
+	var response struct {
+		Data struct {
+			Script        string `json:"script"`
+			BuildIdentity string `json:"build_identity"`
+		}
+	}
+	if err := json.Unmarshal(data, &response); err != nil {
+		return nil, errors.New("the CLI returned an invalid completion response")
+	}
+	if response.Data.BuildIdentity != version.Format() {
 		return nil, errors.New("the completion generator and this installation have different build identities")
 	}
-	data, err := runGenerator(ctx, generator, "completion", name)
-	if err != nil {
-		return nil, err
+	script := []byte(response.Data.Script)
+	if len(bytes.TrimSpace(script)) == 0 || len(script) > maxCompletionScript {
+		return nil, errors.New("the CLI returned an empty or oversized completion script")
 	}
-	if len(bytes.TrimSpace(data)) == 0 {
-		return nil, errors.New("the CLI returned an empty completion script")
-	}
-	return data, nil
+	return script, nil
 }
 
 // completionFileNames lists the files that the interactive shell discovers.

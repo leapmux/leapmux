@@ -4,7 +4,6 @@ import (
 	"context"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -44,7 +43,7 @@ func (h *Host) discoverRuntimeProfile(ctx context.Context, account Account, p *s
 	}
 	if family == pb.SetupShell_SETUP_SHELL_NUSHELL {
 		p.scriptDir = filepath.Dir(path)
-		p.loader = "use " + strconv.Quote(filepath.Join(p.scriptDir, "leapmux-completion.nu")) + " *"
+		p.loader = "use " + quoteNuPath(filepath.Join(p.scriptDir, "leapmux-completion.nu")) + " *"
 		// A default probe does not establish what a custom --config invocation loads.
 		// The OS login shell runs the registered executable without such arguments.
 		if !samePath(account.LoginShell, inst.Executable) {
@@ -73,4 +72,15 @@ func trustedProfileProbe(ctx context.Context, account Account, probe *shelldisco
 		return ""
 	}
 	return strings.TrimRight(stdout.buffer.String(), "\r\n")
+}
+
+// Nushell accepts Unicode directly. Its escape syntax is different from Go's.
+func quoteNuPath(path string) string {
+	return `"` + strings.NewReplacer(
+		`\`, `\\`,
+		`"`, `\"`,
+		"\n", `\n`,
+		"\r", `\r`,
+		"\t", `\t`,
+	).Replace(path) + `"`
 }

@@ -108,6 +108,51 @@ func TestPowerShellVerificationAcceptsCobraSpaceAndRejectsShadowing(t *testing.T
 	}
 }
 
+func TestVerificationSourcesConfirmedZshAndPowerShellProfiles(t *testing.T) {
+	for _, tc := range []struct {
+		shell  string
+		family pb.SetupShell
+		loader string
+	}{
+		{
+			shell:  "zsh",
+			family: pb.SetupShell_SETUP_SHELL_ZSH,
+			loader: "typeset -A _comps\n_comps[lmx]=_fixture\n_fixture() { local -a completions; completions=(completion:test); _describe fixture completions; }\n",
+		},
+		{
+			shell:  "pwsh",
+			family: pb.SetupShell_SETUP_SHELL_POWERSHELL,
+			loader: "Register-ArgumentCompleter -Native -CommandName lmx -ScriptBlock { [System.Management.Automation.CompletionResult]::new('completion') }\n",
+		},
+	} {
+		t.Run(tc.shell, func(t *testing.T) {
+			executable, err := exec.LookPath(tc.shell)
+			if err != nil {
+				t.Skip("requires " + tc.shell)
+			}
+			h, account := newTestHost(t)
+			winner := filepath.Join(account.Home, commandFilename("lmx"))
+			testutil.WriteExecutable(t, winner, "fixture executable")
+			startup := filepath.Join(account.Home, "reviewed profile.ps1")
+			v := shellVerification{
+				profile: &shellProfile{
+					installation: &pb.SetupShellInstallation{
+						Shell: tc.family, Executable: executable, InteractiveProfile: startup, ProfileResolved: true,
+					},
+					confirmedProfile: &pb.SetupInteractiveProfile{},
+				},
+				winners:    map[string]string{"lmx": winner},
+				path:       []string{account.Home},
+				extensions: []string{".exe"},
+			}
+			require.NoError(t, os.WriteFile(startup, []byte(tc.loader), 0o600))
+			require.NoError(t, verifySpelling(t.Context(), h, account, v, "lmx"))
+			require.NoError(t, os.WriteFile(startup, []byte("# no registration\n"), 0o600))
+			require.Error(t, verifySpelling(t.Context(), h, account, v, "lmx"))
+		})
+	}
+}
+
 func TestBashVerificationUsesTheReviewedStartupScope(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses a POSIX executable to record Bash startup arguments")

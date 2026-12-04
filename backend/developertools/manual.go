@@ -4,9 +4,9 @@ import (
 	"context"
 	"debug/buildinfo"
 	"errors"
+	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/setupfs"
@@ -15,7 +15,11 @@ import (
 // An existing LeapMux executable can be supplied by a native package or by a
 // separately installed release. Inspect its Go build record without running it.
 func externalLeapMux(path string) bool {
-	dir, err := inspectParent(path)
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil || !commandIsExecutable(resolved) {
+		return false
+	}
+	dir, err := inspectParent(resolved)
 	if err != nil {
 		return false
 	}
@@ -34,6 +38,18 @@ func externalLeapMux(path string) bool {
 	}
 	build, err := buildinfo.Read(file)
 	return err == nil && build.Path == "github.com/leapmux/leapmux/cmd/leapmux"
+}
+
+func commandIsExecutable(path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	executable, err := exec.LookPath(path)
+	if err != nil || !samePath(executable, path) {
+		return false
+	}
+	resolved, err := filepath.EvalSymlinks(executable)
+	return err == nil && regularCommand(resolved) && hasCommandExecuteAccess(resolved)
 }
 
 func manualLinkCommand(source, dest string) string {
@@ -73,7 +89,7 @@ func confirmManualLink(ctx context.Context, parent *pb.SetupJournal, item *pb.Se
 func confirmManualEntry(ctx context.Context, step *pb.SetupJournalStep, item *pb.SetupResultItem) error {
 	dst, err := openReviewedDirectory(step.Path, step.ParentIdentity)
 	if err != nil {
-		return err
+		return errors.Join(ErrReviewChanged, err)
 	}
 	defer dst.parent.close()
 	if manualLinkRevision(step.Path, step.ParentIdentity, step.StableSource, step.SourceRevision) != item.ExpectedRevision {
@@ -100,7 +116,7 @@ func confirmManualEntry(ctx context.Context, step *pb.SetupJournalStep, item *pb
 func observeCommandSource(ctx context.Context, step *pb.SetupJournalStep) (observedFile, error) {
 	source, err := observeRegular(ctx, step.StableSource, false)
 	if err != nil {
-		return observedFile{}, err
+		return observedFile{}, errors.Join(ErrReviewChanged, err)
 	}
 	if source.missing != "" || source.commandSourceRevision() != step.SourceRevision {
 		return observedFile{}, ErrReviewChanged
@@ -108,22 +124,34 @@ func observeCommandSource(ctx context.Context, step *pb.SetupJournalStep) (obser
 	return source, nil
 }
 
-func writableSystemDirectory(path string) (writable, readOnly bool, err error) {
-	dir, err := inspectParent(path)
-	if err != nil {
-		return false, false, err
-	}
-	defer dir.close()
-	if len(dir.remaining) > 1 {
-		return false, false, errors.New("the reviewed system directory does not exist")
-	}
-	if !systemSourceTrusted(filepath.Dir(path)) {
-		return false, false, errors.New("the system command directory could be replaced by a less trusted account")
-	}
-	return checkDirectoryWrite(dir.dir)
+type systemDirectoryReview struct {
+	writable bool
+	readOnly bool
+	missing  bool
+	volume   string
 }
 
-func packageLocation(path string) bool {
-	p := strings.ToLower(filepath.ToSlash(path))
-	return strings.Contains(p, "/cellar/") || strings.HasPrefix(p, "/nix/store/") || strings.Contains(p, "/windowsapps/")
+func inspectSystemCommandDirectory(path string, trusted func(string) bool) (systemDirectoryReview, error) {
+	var status systemDirectoryReview
+	dir, err := inspectParent(path)
+	if err != nil {
+		return status, err
+	}
+	defer dir.close()
+	status.missing = len(dir.remaining) > 1
+	if status.missing && runtime.GOOS != "darwin" {
+		return status, errors.New("the reviewed system directory does not exist")
+	}
+	// For a missing directory, only its nearest existing ancestor can be
+	// reviewed. A link gets a separate review after the directory exists.
+	if !trusted(dir.dir.Name()) {
+		return status, errors.New("the system command directory could be replaced by a less trusted account")
+	}
+	identity, err := inspectIdentity(dir.dir)
+	if err != nil {
+		return status, err
+	}
+	status.volume = filesystemVolume(identity.object)
+	status.writable, status.readOnly, err = checkDirectoryWrite(dir.dir)
+	return status, err
 }

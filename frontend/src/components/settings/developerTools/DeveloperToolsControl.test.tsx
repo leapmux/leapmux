@@ -3,7 +3,7 @@ import { create } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SetupAction, SetupMode, SetupOutcome, SetupReceiptSchema, SetupRecovery, SetupResultSummarySchema, SetupRunState, SetupSuggestion } from '~/generated/proto/leapmux/v1/setup_pb'
+import { SetupAction, SetupDirectory, SetupMode, SetupOutcome, SetupReceiptSchema, SetupRecovery, SetupResultSummarySchema, SetupRunState, SetupSuggestion } from '~/generated/proto/leapmux/v1/setup_pb'
 import { listSetupBatches, resetBrowserStorageForTests, setStorageAccountForTests, storageAccountId } from '~/lib/browserStorage'
 import { currentWorkerTrustScope, setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
 import { deferred } from '~/test-support/async'
@@ -427,6 +427,65 @@ describe('DeveloperToolsControl', () => {
     expect(verify.mock.calls.map(([, req]) => req.parentOperationId)).toEqual(['', ''])
     expect(verify.mock.calls[0]![1].operationId).not.toBe(verify.mock.calls[1]![1].operationId)
     expect(await listSetupBatches(storageAccountId()!)).toHaveLength(1)
+  })
+
+  it('refreshes command-line tools for a stale manual link without retrying verification', async () => {
+    const receipts = new Map<string, SetupReceipt>()
+    const key = { option: { case: 'cliDirectory' as const, value: SetupDirectory.SYSTEM } }
+    apply.mockImplementation((id, req) => {
+      const receipt = create(SetupReceiptSchema, {
+        destinationId: id,
+        operationId: req.operationId,
+        state: SetupRunState.COMPLETE,
+        items: [{
+          action: SetupAction.MANUAL_STEP,
+          key,
+          resourceId: 'system-command',
+          expectedRevision: 'old-source',
+          nextAction: SetupRecovery.MANUAL_LINK,
+          outcome: SetupOutcome.NEEDS_PERMISSION,
+        }],
+      })
+      receipts.set(req.operationId, receipt)
+      return { receipt }
+    })
+    verify.mockImplementation((id, req) => {
+      const receipt = create(SetupReceiptSchema, {
+        verificationParentOperationId: req.parentOperationId,
+        destinationId: id,
+        operationId: req.operationId,
+        state: SetupRunState.COMPLETE,
+        items: [{
+          action: SetupAction.VERIFY_SHELL,
+          key,
+          detail: 'The reviewed command source changed.',
+          resourceId: req.resourceId,
+          expectedRevision: req.resourceRevision,
+          outcome: SetupOutcome.FAILED,
+          nextAction: SetupRecovery.REINSPECT,
+        }],
+      })
+      receipts.set(req.operationId, receipt)
+      return { receipt }
+    })
+    get.mockImplementation((_id, req) => ({ receipt: receipts.get(req.operationId) }))
+    fleet.ids = ['one']
+    render(() => <DeveloperToolsControl />)
+    const open = await screen.findByRole('button', { name: 'Review setup' })
+    await waitFor(() => expect(open).toBeEnabled())
+    fireEvent.click(open)
+    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply selected' }))
+    const manual = await screen.findByRole('button', { name: 'Check manual link' })
+    await waitFor(() => expect(manual).toBeEnabled())
+    fireEvent.click(manual)
+    await screen.findByText('The reviewed command source changed.')
+    const refresh = screen.getByRole('button', { name: 'Refresh status' })
+    await waitFor(() => expect(refresh).toBeEnabled())
+    fireEvent.click(refresh)
+    const commands = await screen.findByText(/Command-line tools ·/)
+    expect(commands.closest('details')).toHaveAttribute('open')
+    expect(verify).toHaveBeenCalledTimes(1)
   })
 
   it('reinspects a stale verification and verifies current inputs independently of the old batch', async () => {

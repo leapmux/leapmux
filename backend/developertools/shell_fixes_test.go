@@ -1,6 +1,7 @@
 package developertools
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -158,7 +159,7 @@ func TestStartupWriteRechecksCompletionEvidenceAtWriteBoundaries(t *testing.T) {
 			require.NotEqual(t, -1, i)
 			item := result.Receipt.Items[i]
 			require.Equal(t, pb.SetupRecovery_SETUP_RECOVERY_REVIEW_AGAIN, item.NextAction)
-			assert.Contains(t, item.Detail, "reviewed completion script")
+			assert.Contains(t, item.Detail, "reviewed completion dependency")
 			assertFileBytes(t, item.BackupPath, original)
 			_, principal, err := h.destination(t.Context())
 			require.NoError(t, err)
@@ -310,6 +311,7 @@ func TestCompletionUninstallIsRepeatableWithProtectedNeighbors(t *testing.T) {
 	require.Len(t, result.Receipt.Items, 2)
 	for _, item := range result.Receipt.Items {
 		assert.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_APPLIED, item.Outcome)
+		assert.Zero(t, item.NextAction)
 	}
 	second, err := h.Preview(t.Context(), &pb.PreviewSetupRequest{Intent: intent})
 	require.NoError(t, err)
@@ -330,6 +332,44 @@ func TestCompletionUninstallIsRepeatableWithProtectedNeighbors(t *testing.T) {
 	target, err := os.Readlink(link)
 	require.NoError(t, err)
 	assert.Equal(t, foreign, target)
+}
+
+func TestBashUninstallRetainsExplicitAliasLoader(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX startup file and generator")
+	}
+	host, account := fileTestHost(t)
+	host.config.Shells = func() shelldiscovery.Inventory {
+		return shelldiscovery.Inventory{Paths: []string{"/bin/bash"}, Default: "/bin/bash"}
+	}
+	profile := resolveShellProfile(account, host.config.Getenv, "/bin/bash", "/bin/bash")
+	primary := filepath.Join(profile.scriptDir, "leapmux")
+	alias := filepath.Join(profile.scriptDir, "lmx")
+	startup := []byte("source " + quoteSh(alias) + " # use this command spelling\n")
+	require.NoError(t, os.WriteFile(profile.installation.InteractiveProfile, startup, 0o600))
+	intent := &pb.SetupIntent{
+		DestinationId: account.destinationID(),
+		Mode:          pb.SetupMode_SETUP_MODE_CONFIGURE,
+		Tools:         []pb.SetupTool{pb.SetupTool_SETUP_TOOL_COMPLETION},
+		Changes: []*pb.SetupChoice{{Key: completionKey(pb.SetupShell_SETUP_SHELL_BASH), Selected: true},
+			{Key: profileKey(profile.installation.ProfileId), Selected: false}},
+	}
+	install, _ := reviewedRequest(t, host, intent)
+	_, err := host.Apply(t.Context(), install)
+	require.NoError(t, err)
+	require.FileExists(t, alias)
+	require.FileExists(t, primary)
+
+	intent.Mode = pb.SetupMode_SETUP_MODE_UNINSTALL_COMPLETION
+	uninstall, preview := reviewedRequest(t, host, intent)
+	require.True(t, slices.ContainsFunc(preview.Changes, func(c *pb.SetupChange) bool {
+		return c.Action == pb.SetupAction_SETUP_ACTION_MANUAL_STEP && slices.Contains(c.Paths, alias)
+	}))
+	_, err = host.Apply(t.Context(), uninstall)
+	require.NoError(t, err)
+	assert.FileExists(t, alias)
+	assert.NoFileExists(t, primary)
+	assert.False(t, matchesCompletionLoader("source "+quoteSh(alias+".backup"), &profile, alias))
 }
 
 func TestCompletionUninstallReportsRetainedUserLoader(t *testing.T) {
@@ -396,7 +436,7 @@ func TestCompletionUninstallReportsRetainedUserLoader(t *testing.T) {
 			current, err := os.ReadFile(startupPath)
 			require.NoError(t, err)
 			assert.Equal(t, startup, current)
-			assert.NoFileExists(t, script)
+			assert.FileExists(t, script)
 			if protected == "retargeted link" {
 				target, err := os.Readlink(alias)
 				require.NoError(t, err)
@@ -407,4 +447,202 @@ func TestCompletionUninstallReportsRetainedUserLoader(t *testing.T) {
 			assert.Equal(t, foreign, current)
 		})
 	}
+}
+
+func TestCompletionUninstallKeepsUnselectedSharedStartup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses the POSIX fixture generator")
+	}
+	h, a := fileTestHost(t)
+	zsh := filepath.Join(a.Home, "other", "zsh")
+	h.config.Shells = func() shelldiscovery.Inventory {
+		return shelldiscovery.Inventory{Paths: []string{"/bin/zsh", zsh}, Default: "/bin/zsh"}
+	}
+	startup := filepath.Join(a.Home, ".zshrc")
+	original := []byte("export LANG=C\ncompinit\n")
+	require.NoError(t, os.WriteFile(startup, original, 0o600))
+	intent := completionIntent(a)
+	install, _ := reviewedRequest(t, h, intent)
+	_, err := h.Apply(t.Context(), install)
+	require.NoError(t, err)
+	configured, err := os.ReadFile(startup)
+	require.NoError(t, err)
+	require.Contains(t, string(configured), profileBegin)
+	scan, err := h.Inspect(t.Context(), nil)
+	require.NoError(t, err)
+	require.Len(t, scan.InstalledShells, 2)
+	intent.Mode = pb.SetupMode_SETUP_MODE_UNINSTALL_COMPLETION
+	intent.Changes = []*pb.SetupChoice{{Key: profileKey(scan.InstalledShells[1].ProfileId), Selected: false}}
+	uninstall, review := reviewedRequest(t, h, intent)
+	for _, change := range review.Changes {
+		if slices.Contains(change.Paths, startup) {
+			assert.False(t, change.Actionable)
+		}
+	}
+	_, err = h.Apply(t.Context(), uninstall)
+	require.NoError(t, err)
+	actual, err := os.ReadFile(startup)
+	require.NoError(t, err)
+	assert.Equal(t, configured, actual)
+	assert.NoFileExists(t, filepath.Join(a.Home, ".zsh", "completions", "_leapmux"))
+
+	intent.Changes[0].Selected = true
+	uninstall, _ = reviewedRequest(t, h, intent)
+	_, err = h.Apply(t.Context(), uninstall)
+	require.NoError(t, err)
+	actual, err = os.ReadFile(startup)
+	require.NoError(t, err)
+	assert.Equal(t, original, actual)
+}
+
+func TestBashUninstallPreservesScriptUntilTheReviewedLoaderIsRemoved(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses the POSIX fixture generator")
+	}
+	for _, scenario := range []string{"edited managed block", "read-only profile", "approved removal"} {
+		t.Run(scenario, func(t *testing.T) {
+			h, a := fileTestHost(t)
+			h.config.Shells = func() shelldiscovery.Inventory {
+				return shelldiscovery.Inventory{Paths: []string{"/bin/bash"}}
+			}
+			intent := completionIntent(a)
+			intent.Changes = []*pb.SetupChoice{{Key: completionKey(pb.SetupShell_SETUP_SHELL_BASH), Selected: true}}
+			install, _ := reviewedRequest(t, h, intent)
+			_, err := h.Apply(t.Context(), install)
+			require.NoError(t, err)
+			profile := resolveShellProfile(a, h.config.Getenv, "/bin/bash", "")
+			startup := profile.installation.InteractiveProfile
+			script := filepath.Join(profile.scriptDir, "leapmux")
+			before, err := os.ReadFile(startup)
+			require.NoError(t, err)
+			require.Contains(t, string(before), profileBegin)
+			scriptBytes, err := os.ReadFile(script)
+			require.NoError(t, err)
+			intent.Mode = pb.SetupMode_SETUP_MODE_UNINSTALL_COMPLETION
+			uninstall, _ := reviewedRequest(t, h, intent)
+			switch scenario {
+			case "edited managed block":
+				before = bytes.Replace(before, []byte(profileEnd), []byte("# keep this edit\n"+profileEnd), 1)
+				require.NoError(t, os.WriteFile(startup, before, 0o600))
+			case "read-only profile":
+				require.NoError(t, os.Chmod(startup, 0o400))
+			case "approved removal":
+				h.afterCapture = func(path string) {
+					if path == script {
+						after, err := os.ReadFile(startup)
+						require.NoError(t, err)
+						assert.NotContains(t, string(after), profileBegin)
+					}
+				}
+			}
+			result, err := h.Apply(t.Context(), uninstall)
+			require.NoError(t, err)
+			if scenario == "approved removal" {
+				assert.NoFileExists(t, script)
+				return
+			}
+			after, err := os.ReadFile(startup)
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
+			actual, err := os.ReadFile(script)
+			if assert.NoError(t, err) {
+				assert.Equal(t, scriptBytes, actual)
+			}
+			assert.True(t, slices.ContainsFunc(result.Receipt.Items, func(item *pb.SetupResultItem) bool {
+				return slices.Contains(item.Paths, script) && item.Outcome != pb.SetupOutcome_SETUP_OUTCOME_APPLIED
+			}), "the receipt must disclose the blocked script removal")
+		})
+	}
+}
+
+func TestFishWrapperRequiresTheReviewedPrimaryScript(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses the POSIX fixture generator")
+	}
+	for _, afterReview := range []bool{false, true} {
+		h, a := fileTestHost(t)
+		fish := filepath.Join(a.Home, "fish")
+		h.config.Shells = func() shelldiscovery.Inventory {
+			return shelldiscovery.Inventory{Paths: []string{fish}, Default: fish}
+		}
+		profile := resolveShellProfile(a, h.config.Getenv, fish, fish)
+		path := filepath.Join(profile.scriptDir, "leapmux.fish")
+		alias := filepath.Join(profile.scriptDir, "lmx.fish")
+		require.NoError(t, os.MkdirAll(profile.scriptDir, 0o700))
+		intent := completionIntent(a)
+		if afterReview {
+			req, _ := reviewedRequest(t, h, intent)
+			require.NoError(t, os.WriteFile(path, []byte("# local completion\n"), 0o600))
+			_, err := h.Apply(t.Context(), req)
+			require.NoError(t, err)
+			assert.NoFileExists(t, alias)
+		} else {
+			require.NoError(t, os.WriteFile(path, []byte("# local completion\n"), 0o600))
+			review, err := h.Preview(t.Context(), &pb.PreviewSetupRequest{Intent: intent})
+			require.NoError(t, err)
+			for _, change := range review.Changes {
+				if slices.Contains(change.Paths, alias) {
+					assert.False(t, change.Actionable)
+				}
+			}
+		}
+	}
+}
+
+func TestSetupCanKeepTheReviewedReplacementOfAManagedProfile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses the POSIX fixture generator")
+	}
+	h, a := fileTestHost(t)
+	startup := filepath.Join(a.Home, ".zshrc")
+	intent := completionIntent(a)
+	req, _ := reviewedRequest(t, h, intent)
+	_, err := h.Apply(t.Context(), req)
+	require.NoError(t, err)
+	resourceAtPath := func() *pb.SetupResource {
+		t.Helper()
+		scan, err := h.Inspect(t.Context(), nil)
+		require.NoError(t, err)
+		for _, row := range scan.Resources {
+			if row.Path == startup {
+				return row
+			}
+		}
+		t.Fatal("startup file was not inspected")
+		return nil
+	}
+	original := resourceAtPath()
+	replaceWithSameBytes(t, startup)
+	replacement := resourceAtPath()
+	require.NotEqual(t, original.Revision, replacement.Revision)
+	before, err := os.Stat(startup)
+	require.NoError(t, err)
+	bytesBefore, err := os.ReadFile(startup)
+	require.NoError(t, err)
+	review, err := h.Preview(t.Context(), &pb.PreviewSetupRequest{Intent: intent})
+	require.NoError(t, err)
+	assert.True(t, slices.ContainsFunc(review.Changes, func(c *pb.SetupChange) bool {
+		return slices.Contains(c.Paths, startup) && !c.Actionable && c.NextAction == pb.SetupRecovery_SETUP_RECOVERY_REVIEW_EDIT
+	}))
+	intent.Repairs = []*pb.SetupRepair{{ResourceId: replacement.Id, Revision: original.Revision, Decision: pb.SetupEditDecision_SETUP_EDIT_DECISION_KEEP}}
+	_, err = h.Preview(t.Context(), &pb.PreviewSetupRequest{Intent: intent})
+	require.ErrorIs(t, err, ErrReviewChanged)
+	intent.Repairs[0].Revision = replacement.Revision
+	keep, _ := reviewedRequest(t, h, intent)
+	done, err := h.Apply(t.Context(), keep)
+	require.NoError(t, err)
+	assert.True(t, slices.ContainsFunc(done.Receipt.Items, func(item *pb.SetupResultItem) bool {
+		return slices.Contains(item.Paths, startup) && item.Outcome == pb.SetupOutcome_SETUP_OUTCOME_KEPT
+	}))
+	intent.Mode = pb.SetupMode_SETUP_MODE_UNINSTALL_COMPLETION
+	intent.Repairs = nil
+	uninstall, _ := reviewedRequest(t, h, intent)
+	_, err = h.Apply(t.Context(), uninstall)
+	require.NoError(t, err)
+	after, err := os.Stat(startup)
+	require.NoError(t, err)
+	bytesAfter, err := os.ReadFile(startup)
+	require.NoError(t, err)
+	assert.True(t, os.SameFile(before, after))
+	assert.Equal(t, bytesBefore, bytesAfter)
 }

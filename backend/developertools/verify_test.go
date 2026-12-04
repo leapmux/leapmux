@@ -39,7 +39,7 @@ func TestVerifyRunsOneSequenceAndClearsOnlyItsParent(t *testing.T) {
 	}
 	require.NotNil(t, parent)
 	require.NotEmpty(t, parent.ExpectedRevision)
-	vr := &pb.VerifySetupRequest{DestinationId: a.destinationID(), ParentOperationId: req.OperationId, OperationId: uuid.NewString(), ResourceId: parent.ResourceId, ResourceRevision: parent.ExpectedRevision}
+	vr := &pb.VerifySetupRequest{DestinationId: a.destinationID(), ParentOperationId: req.OperationId, RecoveryScopeId: req.RecoveryScopeId, OperationId: uuid.NewString(), ResourceId: parent.ResourceId, ResourceRevision: parent.ExpectedRevision}
 	start, finish := make(chan struct{}), make(chan struct{})
 	var count atomic.Int32
 	h.verifySpelling = func(ctx context.Context, _ *Host, _ Account, v shellVerification, name string) error {
@@ -118,7 +118,7 @@ func TestVerifyRejectsNewRevisionWithOldParentAndReportsTimeout(t *testing.T) {
 		calls++
 		return context.DeadlineExceeded
 	}
-	_, err = h.Verify(t.Context(), &pb.VerifySetupRequest{DestinationId: a.destinationID(), OperationId: uuid.NewString(), ParentOperationId: req.OperationId, ResourceId: parent.ResourceId, ResourceRevision: current.revision})
+	_, err = h.Verify(t.Context(), &pb.VerifySetupRequest{DestinationId: a.destinationID(), OperationId: uuid.NewString(), ParentOperationId: req.OperationId, RecoveryScopeId: req.RecoveryScopeId, ResourceId: parent.ResourceId, ResourceRevision: current.revision})
 	require.ErrorIs(t, err, ErrReviewChanged)
 	assert.Zero(t, calls)
 	result, err := h.Verify(t.Context(), &pb.VerifySetupRequest{DestinationId: a.destinationID(), OperationId: uuid.NewString(), ResourceId: parent.ResourceId, ResourceRevision: current.revision})
@@ -162,9 +162,9 @@ func verifyAfterScriptChange(t *testing.T, probeFailure error) {
 	request := &pb.VerifySetupRequest{
 		DestinationId:     account.destinationID(),
 		OperationId:       uuid.NewString(),
-		ParentOperationId: req.OperationId,
-		ResourceId:        parent.ResourceId,
-		ResourceRevision:  parent.ExpectedRevision,
+		ParentOperationId: req.OperationId, RecoveryScopeId: req.RecoveryScopeId,
+		ResourceId:       parent.ResourceId,
+		ResourceRevision: parent.ExpectedRevision,
 	}
 	h.verifySpelling = func(_ context.Context, _ *Host, _ Account, _ shellVerification, name string) error {
 		if name == "lmx" {
@@ -316,7 +316,7 @@ func TestApplyPinsTheObservedProfileRevisionForLinkedVerification(t *testing.T) 
 	require.NotEqual(t, current.revision, item.ExpectedRevision)
 	for _, revision := range []string{current.revision, item.ExpectedRevision} {
 		_, err = h.Verify(t.Context(), &pb.VerifySetupRequest{
-			DestinationId: a.destinationID(), OperationId: uuid.NewString(), ParentOperationId: req.OperationId,
+			DestinationId: a.destinationID(), OperationId: uuid.NewString(), ParentOperationId: req.OperationId, RecoveryScopeId: req.RecoveryScopeId,
 			ResourceId: item.ResourceId, ResourceRevision: revision,
 		})
 		require.ErrorIs(t, err, ErrReviewChanged)

@@ -103,15 +103,6 @@ export function fieldsFor(host: InspectSetupResponse): Field[] {
           },
         ]
       }
-      case 'startupFile': return [
-        {
-          option,
-          id,
-          label: `Update ${shellLabels[key.value]} startup file`,
-          group: SetupTool.COMPLETION,
-          shell: key.value,
-        },
-      ]
       case 'skillName': return [
         {
           option,

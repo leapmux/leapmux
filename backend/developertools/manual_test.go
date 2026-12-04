@@ -146,12 +146,13 @@ func TestManualConfirmationReportsManualLinkFailure(t *testing.T) {
 		return nil
 	}
 	result, err := h.Verify(t.Context(), &pb.VerifySetupRequest{
-		OperationId: uuid.NewString(), DestinationId: account.destinationID(), ParentOperationId: parent.Receipt.OperationId,
+		OperationId: uuid.NewString(), DestinationId: account.destinationID(), ParentOperationId: parent.Receipt.OperationId, RecoveryScopeId: parent.Receipt.RecoveryScopeId,
 		ResourceId: item.ResourceId, ResourceRevision: item.ExpectedRevision,
 	})
 	require.NoError(t, err)
 	require.Len(t, result.Receipt.Items, 1)
 	assert.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_FAILED, result.Receipt.Items[0].Outcome)
+	assert.Equal(t, pb.SetupRecovery_SETUP_RECOVERY_REINSPECT, result.Receipt.Items[0].NextAction)
 	assert.Contains(t, result.Receipt.Items[0].Detail, "manual command link")
 	assert.NotContains(t, result.Receipt.Items[0].Detail, "shell")
 }

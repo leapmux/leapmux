@@ -944,14 +944,6 @@ async fn send_session_request(
     }
 
     let id = sidecar.next_id.fetch_add(1, Ordering::Relaxed);
-    let (tx, rx) = oneshot::channel();
-    recover(&sidecar.pending).insert(id, tx);
-    let mut pending_guard = PendingRequestGuard {
-        pending: &sidecar.pending,
-        id,
-        armed: true,
-    };
-
     let frame = proto::Frame {
         message: Some(proto::frame::Message::Request(proto::Request {
             id,
@@ -959,6 +951,18 @@ async fn send_session_request(
             request_id,
             method: Some(method),
         })),
+    };
+    if frame.encoded_len() > MAX_FRAME_SIZE_BYTES as usize {
+        return Err(format!(
+            "request frame exceeds the {MAX_FRAME_SIZE_BYTES}-byte limit"
+        ));
+    }
+    let (tx, rx) = oneshot::channel();
+    recover(&sidecar.pending).insert(id, tx);
+    let mut pending_guard = PendingRequestGuard {
+        pending: &sidecar.pending,
+        id,
+        armed: true,
     };
     if sidecar.writer_tx.send(frame).is_err() {
         return Err("desktop sidecar writer disconnected".to_string());
@@ -4686,7 +4690,40 @@ mod tests {
     }
 
     #[test]
-    fn setup_request_keeps_the_initiating_session_through_the_sidecar_frame() {
+    fn rejects_an_oversized_request_without_affecting_an_admitted_response() {
+        use std::future::Future;
+        use std::task::{Context, Poll, Waker};
+
+        fn request_with_frame_size(id: u64, size: usize) -> proto::request::Method {
+            let method = proto::request::Method::ProxyHttp(proto::ProxyHttpRequest {
+                method: "POST".to_owned(),
+                path: "/fixture".to_owned(),
+                body: vec![0; size],
+                ..Default::default()
+            });
+            let mut frame = proto::Frame {
+                message: Some(proto::frame::Message::Request(proto::Request {
+                    id,
+                    expected_session_binding: "fixture-binding".to_owned(),
+                    request_id: "fixture-request".to_owned(),
+                    method: Some(method),
+                })),
+            };
+            loop {
+                let length = frame.encoded_len();
+                let Some(proto::frame::Message::Request(request)) = &mut frame.message else {
+                    panic!("expected request");
+                };
+                let Some(proto::request::Method::ProxyHttp(proxy)) = &mut request.method else {
+                    panic!("expected proxy request");
+                };
+                if length == size {
+                    return request.method.take().expect("sized method");
+                }
+                proxy.body.resize(proxy.body.len() + size - length, 0);
+            }
+        }
+
         let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
         let (writer_tx, mut receiver) = mpsc::unbounded_channel();
         let sidecar = SidecarProcess {
@@ -4695,40 +4732,109 @@ mod tests {
             pending: pending.clone(),
             next_id: AtomicU64::new(1),
         };
+        let max = MAX_FRAME_SIZE_BYTES as usize;
+        let send = |id, size| {
+            send_session_request(
+                &sidecar,
+                request_with_frame_size(id, size),
+                "fixture-binding".to_owned(),
+                "fixture-request".to_owned(),
+            )
+        };
+        let mut context = Context::from_waker(Waker::noop());
+        let mut accepted = std::pin::pin!(send(1, max));
+        assert!(accepted.as_mut().poll(&mut context).is_pending());
+        assert_eq!(
+            receiver.try_recv().expect("accepted frame").encoded_len(),
+            max
+        );
+
+        let mut oversized = std::pin::pin!(send(2, max + 1));
+        let Poll::Ready(Err(error)) = oversized.as_mut().poll(&mut context) else {
+            panic!("oversized request entered the sidecar queue");
+        };
+        assert!(error.contains("frame"));
+        assert!(receiver.try_recv().is_err());
+        assert_eq!(pending.lock().unwrap().len(), 1);
+        pending
+            .lock()
+            .unwrap()
+            .remove(&1)
+            .unwrap()
+            .send(Ok(proto::Response {
+                id: 1,
+                ..Default::default()
+            }))
+            .unwrap();
+        let Poll::Ready(Ok(response)) = accepted.as_mut().poll(&mut context) else {
+            panic!("the legal request lost its response");
+        };
+        assert_eq!(response.id, 1);
+    }
+
+    fn assert_setup_request_round_trip(binding: String) {
+        const REQUEST_ID: u64 = 1;
+        let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
+        let (writer_tx, mut receiver) = mpsc::unbounded_channel();
+        let sidecar = SidecarProcess {
+            _child: None,
+            writer_tx,
+            pending: pending.clone(),
+            next_id: AtomicU64::new(REQUEST_ID),
+        };
         let peer = thread::spawn(move || {
             let frame = receiver.blocking_recv().expect("setup frame");
-            let Some(proto::frame::Message::Request(request)) = frame.message else {
-                panic!("expected request");
-            };
-            assert_eq!(request.expected_session_binding, "initiating-session");
-            let Some(proto::request::Method::RetireSetup(retire)) = request.method else {
-                panic!("expected retire");
-            };
-            assert_eq!(retire.operation_id, "approved-operation");
             let response = proto::Response {
-                id: request.id,
+                id: REQUEST_ID,
                 ..Default::default()
             };
             pending
                 .lock()
                 .unwrap()
-                .remove(&request.id)
-                .unwrap()
+                .remove(&REQUEST_ID)
+                .expect("fixture response slot")
                 .send(Ok(response))
                 .unwrap();
+            frame
         });
         let request = leapmux::v1::RetireSetupRequest {
             destination_id: "machine".into(),
             operation_id: "approved-operation".into(),
+            recovery_scope_id: "approved-scope".into(),
         };
-        tauri::async_runtime::block_on(send_session_request(
+        let response = tauri::async_runtime::block_on(send_session_request(
             &sidecar,
             proto::request::Method::RetireSetup(request),
-            "initiating-session".into(),
+            binding,
             String::new(),
         ))
         .expect("sidecar response");
-        peer.join().expect("peer");
+        assert_eq!(response.id, REQUEST_ID);
+        let frame = peer.join().expect("peer");
+        let Some(proto::frame::Message::Request(request)) = frame.message else {
+            panic!("expected request");
+        };
+        assert_eq!(request.id, REQUEST_ID);
+        assert_eq!(
+            request.expected_session_binding, "initiating-session",
+            "setup request lost the initiating session"
+        );
+        let Some(proto::request::Method::RetireSetup(retire)) = request.method else {
+            panic!("expected retire");
+        };
+        assert_eq!(retire.operation_id, "approved-operation");
+        assert_eq!(retire.recovery_scope_id, "approved-scope");
+    }
+
+    #[test]
+    fn setup_request_keeps_the_initiating_session_through_the_sidecar_frame() {
+        assert_setup_request_round_trip("initiating-session".into());
+    }
+
+    #[test]
+    #[should_panic(expected = "setup request lost the initiating session")]
+    fn setup_request_reports_a_missing_binding_without_hanging() {
+        assert_setup_request_round_trip(String::new());
     }
 
     #[test]

@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"testing"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -21,17 +22,17 @@ func TestCompletionUsesOnlyTheSuppliedVersionMatchedCLI(t *testing.T) {
 	dir := t.TempDir()
 	cli := filepath.Join(dir, "leapmux")
 	log := filepath.Join(dir, "calls")
-	testutil.WriteExecutable(t, cli, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> "+quoteSh(log)+"\n"+
-		"case \"$1\" in --version) echo "+quoteSh(version.Format())+";; completion) printf '%s' \"$2\";; esac\n")
+	message := `{"data":{"build_identity":` + strconv.Quote(version.Format()) + `,"script":"zsh"}}`
+	testutil.WriteExecutable(t, cli, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> "+quoteSh(log)+"\nprintf '%s\\n' "+quoteSh(message)+"\n")
 	got, err := completionScript(t.Context(), cli, leapmuxv1.SetupShell_SETUP_SHELL_ZSH)
 	require.NoError(t, err)
 	assert.Equal(t, "zsh", string(got))
 	calls, err := os.ReadFile(log)
 	require.NoError(t, err)
-	assert.Equal(t, "--version\ncompletion zsh\n", string(calls))
+	assert.Equal(t, "completion zsh --json\n", string(calls))
 	_, err = completionScript(t.Context(), "leapmux", leapmuxv1.SetupShell_SETUP_SHELL_ZSH)
 	require.ErrorContains(t, err, "trusted completion generator")
-	testutil.WriteExecutable(t, cli, "#!/bin/sh\necho another-build\n")
+	testutil.WriteCompletionGenerator(t, cli, "another-build", "completion script")
 	_, err = completionScript(t.Context(), cli, leapmuxv1.SetupShell_SETUP_SHELL_ZSH)
 	require.ErrorContains(t, err, "different build identities")
 }
@@ -63,4 +64,22 @@ func TestBashLoginProfilePrecedence(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte("# interactive configuration\n"), 0o600))
 		assert.Equal(t, path, bashLoginProfile(home))
 	}
+}
+
+func TestCompletionGenerationUsesTheBuildIdentityFromTheSameInvocation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX generator fixtures")
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	generator := filepath.Join(dir, "leapmux")
+	other := filepath.Join(dir, "another-build")
+	testutil.WriteExecutable(t, other, "#!/bin/sh\nprintf 'replacement script'\n")
+	message := `{"data":{"build_identity":` + strconv.Quote(version.Format()) + `,"script":"reviewed script"}}`
+	testutil.WriteExecutable(t, generator, "#!/bin/sh\nif [ \"$1\" = --version ]; then\n/bin/mv "+quoteSh(other)+" "+quoteSh(generator)+"\nprintf '%s\\n' "+quoteSh(version.Format())+"\nelse\nprintf '%s\\n' "+quoteSh(message)+"\nfi\n")
+
+	script, err := completionScript(t.Context(), generator, leapmuxv1.SetupShell_SETUP_SHELL_ZSH)
+	require.NoError(t, err)
+	assert.Equal(t, "reviewed script", string(script))
+	assert.FileExists(t, other)
 }

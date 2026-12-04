@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"google.golang.org/protobuf/proto"
@@ -27,6 +28,11 @@ func (h *Host) Verify(ctx context.Context, req *pb.VerifySetupRequest) (*pb.Veri
 	s, err := h.journalStore(ctx, req.GetDestinationId())
 	if err != nil {
 		return nil, err
+	}
+	if req.GetParentOperationId() != "" || req.GetRecoveryScopeId() != "" {
+		if err := s.requireRecoveryScope(req.GetRecoveryScopeId()); err != nil {
+			return nil, err
+		}
 	}
 	if h.config.EphemeralRegistration {
 		return nil, errPersistentWorker
@@ -118,6 +124,10 @@ func (h *Host) Verify(ctx context.Context, req *pb.VerifySetupRequest) (*pb.Veri
 		j.Input = &pb.SetupJournal_Verification{Verification: proto.CloneOf(req)}
 		j.Receipt.VerificationParentOperationId = proto.String(req.ParentOperationId)
 		j.Receipt.Items = []*pb.SetupResultItem{{ChangeId: req.OperationId, ResourceId: req.ResourceId, Action: pb.SetupAction_SETUP_ACTION_VERIFY_SHELL, Outcome: pb.SetupOutcome_SETUP_OUTCOME_NOT_STARTED, ExpectedRevision: req.ResourceRevision}}
+		if manualItem != nil {
+			j.Receipt.Items[0].Key = proto.CloneOf(manualItem.Key)
+			j.Receipt.Items[0].Paths = slices.Clone(manualItem.Paths)
+		}
 		return s.save(j, true)
 	})
 	if err != nil {
@@ -130,11 +140,18 @@ func (h *Host) Verify(ctx context.Context, req *pb.VerifySetupRequest) (*pb.Veri
 	if probe == nil {
 		probe = verifySpelling
 	}
+	confirm := h.verifyManualLink
+	if confirm == nil {
+		confirm = confirmManualLink
+	}
 	var failure error
 	if manualItem != nil {
-		failure = confirmManualLink(ctx, manualParent, manualItem)
+		failure = confirm(ctx, manualParent, manualItem)
 	} else {
 		for _, name := range []string{"lmx", "leapmux"} {
+			if failure = target.recheck(ctx); failure != nil {
+				break
+			}
 			if failure = probe(ctx, h, s.account, target, name); failure != nil {
 				break
 			}
@@ -142,16 +159,16 @@ func (h *Host) Verify(ctx context.Context, req *pb.VerifySetupRequest) (*pb.Veri
 	}
 
 	err = withAccountLock(context.WithoutCancel(ctx), s.account, func() error {
-		inputChanged := false
+		inputChanged := errors.Is(failure, ErrReviewChanged)
 		if manualItem == nil {
 			if ctx.Err() != nil {
 				failure = ctx.Err()
-			} else if current, e := h.checkTarget(ctx, s, req.ResourceId); e != nil || current.revision != req.ResourceRevision {
+			} else if e := target.recheck(ctx); e != nil {
 				inputChanged = true
 				failure = ErrReviewChanged
 			}
 		} else if failure == nil {
-			failure = confirmManualLink(ctx, manualParent, manualItem)
+			failure = confirm(ctx, manualParent, manualItem)
 		}
 
 		item := j.Receipt.Items[0]
@@ -165,12 +182,15 @@ func (h *Host) Verify(ctx context.Context, req *pb.VerifySetupRequest) (*pb.Veri
 		} else {
 			item.Outcome = pb.SetupOutcome_SETUP_OUTCOME_FAILED
 			item.NextAction = pb.SetupRecovery_SETUP_RECOVERY_VERIFY
-			if inputChanged {
+			if inputChanged || errors.Is(failure, ErrReviewChanged) {
 				item.NextAction = pb.SetupRecovery_SETUP_RECOVERY_REINSPECT
 			}
 			item.Detail = verificationFailureDetail(failure)
 			if manualItem != nil {
-				item.Detail = "The manual command link does not match the reviewed directory and CLI. Reinspect the destination and try again."
+				item.Detail = "The manual command link does not match the reviewed directory and CLI. Complete the reviewed link before retrying."
+				if item.NextAction == pb.SetupRecovery_SETUP_RECOVERY_REINSPECT {
+					item.Detail = "The reviewed manual command link changed. Review Command-line tools again."
+				}
 			}
 		}
 		j.Receipt.State = pb.SetupRunState_SETUP_RUN_STATE_COMPLETE
@@ -246,6 +266,7 @@ func projectLinkedOutcomes(r *pb.SetupReceipt, all []*pb.SetupJournal) {
 			}
 		}
 	}
+	projectManualReinspection(r, all)
 }
 
 func verificationFailureDetail(failure error) string {

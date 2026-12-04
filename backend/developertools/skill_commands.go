@@ -75,7 +75,7 @@ func (h *Host) runSkillCommand(ctx context.Context, dryRun bool) (*pb.SetupRecei
 			outcomes[change.review.Id] = skills.ActionUpdated
 		}
 	}
-	req := &pb.ApplySetupRequest{OperationId: uuid.NewString(), Intent: intent, Approved: approvals, ReviewDigest: plan.response.ReviewDigest}
+	req := &pb.ApplySetupRequest{OperationId: uuid.NewString(), Intent: intent, Approved: approvals, ReviewDigest: plan.response.ReviewDigest, RecoveryScopeId: plan.response.RecoveryScopeId}
 	if dryRun || len(approvals) == 0 {
 		j := s.newJournal(req.OperationId, h.config.Now().UnixMilli())
 		admitReviewed(j, req, plan, nil, nil)

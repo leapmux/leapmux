@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -285,6 +286,42 @@ func (j *persistentJar) clearSession() error {
 	j.persistLocked()
 	if j.diskDirty {
 		return fmt.Errorf("could not remove the saved Desktop session")
+	}
+	return nil
+}
+
+// retrySessionDeletion checks the outgoing credential on disk before retrying
+// persistence. The live record can already carry a successor credential.
+func (j *persistentJar) retrySessionDeletion(credential [sha256.Size]byte) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	raw, err := useronly.ReadFile(j.path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("could not inspect the saved Desktop session: %w", err)
+	}
+	var saved sessionFile
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		return errors.New("the saved Desktop session could not be read")
+	}
+	origin, err := url.Parse(saved.HubURL)
+	if err != nil || !huburl.SameOrigin(origin, j.base) {
+		return errors.New("the saved Desktop session belongs to another Hub")
+	}
+	snapshot := mustNewMemoryJar()
+	for _, record := range saved.Cookies {
+		cookie := record.toHTTP()
+		snapshot.SetCookies(j.base, []*http.Cookie{&cookie})
+	}
+	if sessionFingerprint(snapshot, j.base) != credential {
+		return nil
+	}
+	j.diskDirty = true
+	j.persistLocked()
+	if j.diskDirty {
+		return errors.New("could not remove the saved Desktop session")
 	}
 	return nil
 }

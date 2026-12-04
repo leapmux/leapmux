@@ -157,3 +157,57 @@ func interruptReviewedUninstall(t *testing.T, host *Host, request *pb.ApplySetup
 	require.Equal(t, pb.SetupRunState_SETUP_RUN_STATE_INTERRUPTED, result.Receipt.State)
 	return result.Receipt
 }
+
+func TestUninstallFreshReviewCanSaveAnInterruptedStartupOptOut(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX completion generator")
+	}
+	base, account := fileTestHost(t)
+	principal := Principal{Kind: "desktop", AuthorityID: "test-hub", UserID: "test-user", DesktopSession: "original", CanReadFiles: true}
+	host := base.ForPrincipal(principal)
+	intent := completionIntent(account)
+	install, _ := reviewedRequest(t, host, intent)
+	_, err := host.Apply(t.Context(), install)
+	require.NoError(t, err)
+	scan, err := host.Inspect(t.Context(), nil)
+	require.NoError(t, err)
+	require.Len(t, scan.InstalledShells, 1)
+	profileID := scan.InstalledShells[0].ProfileId
+	startup := scan.InstalledShells[0].InteractiveProfile
+	before, err := os.ReadFile(startup)
+	require.NoError(t, err)
+
+	intent.Mode = pb.SetupMode_SETUP_MODE_UNINSTALL_COMPLETION
+	intent.Changes = []*pb.SetupChoice{{Key: profileKey(profileID), Selected: false}}
+	old, _ := reviewedRequest(t, host, intent)
+	receipt := interruptReviewedUninstall(t, host, old)
+	index := slices.IndexFunc(receipt.Items, func(item *pb.SetupResultItem) bool {
+		return item.CanSupersede && item.Key.GetStartupProfileId() == profileID && len(item.Paths) == 0
+	})
+	require.NotEqual(t, -1, index)
+	pending := receipt.Items[index]
+	principal.DesktopSession = "replacement"
+	fresh := base.ForPrincipal(principal)
+	_, err = fresh.Resume(t.Context(), &pb.ResumeSetupRequest{DestinationId: intent.DestinationId, OperationId: old.OperationId})
+	require.ErrorIs(t, err, ErrReviewChanged)
+	request, review := reviewedRequest(t, fresh, &pb.SetupIntent{
+		DestinationId: intent.DestinationId, Mode: intent.Mode,
+		Predecessors: []*pb.SetupPredecessor{{OperationId: old.OperationId, UnitId: pending.UnitId, JournalRevision: receipt.JournalRevision}},
+	})
+	require.Len(t, review.Changes, 1)
+	assert.Empty(t, review.Changes[0].Paths)
+	done, err := fresh.Apply(t.Context(), request)
+	require.NoError(t, err)
+	require.Len(t, done.Receipt.Items, 1)
+	assert.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_APPLIED, done.Receipt.Items[0].Outcome)
+	state, err := readAccountState(account)
+	require.NoError(t, err)
+	assert.Contains(t, state.DeclinedProfileIds, profileID)
+	result, err := fresh.Result(t.Context(), &pb.GetSetupResultRequest{DestinationId: intent.DestinationId, OperationId: old.OperationId})
+	require.NoError(t, err)
+	assert.Equal(t, request.OperationId, result.Receipt.Items[index].SuccessorOperationId)
+	after, err := os.ReadFile(startup)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+	assert.FileExists(t, filepath.Join(account.Home, ".zsh", "completions", "_leapmux"))
+}

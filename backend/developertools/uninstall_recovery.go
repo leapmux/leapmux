@@ -198,15 +198,15 @@ func (s journalStore) reviewUninstallStep(ctx context.Context, scan *inventory, 
 	if step.FileReadRequired && !s.principal.CanReadFiles {
 		return nil, ErrFileReadRequired
 	}
+	if step.Path == "" {
+		return reviewUninstallMetadata(scan, state, step, item)
+	}
 	resource := scan.files[item.ResourceId]
 	completion := prior.GetRequest().GetIntent().GetMode() == pb.SetupMode_SETUP_MODE_UNINSTALL_COMPLETION
 	if completion && (resource == nil || resource.row.Path != step.Path || resource.shell == nil || !step.RemoveManagedRecord) {
 		return nil, ErrReviewChanged
 	}
 
-	if step.Path == "" {
-		return reviewUninstallMetadata(scan, state, step, item)
-	}
 	if resource == nil || resource.row.Path != step.Path {
 		// Only a step in the admitted journal can supply a path missing from
 		// current inventory, such as a skill marker or Worker policy file.
@@ -495,6 +495,27 @@ func uninstallStepChange(resource *fileResource, item *pb.SetupResultItem) *plan
 }
 
 func reviewUninstallMetadata(scan *inventory, state *pb.SetupAccountState, step *pb.SetupJournalStep, item *pb.SetupResultItem) (*plannedChange, error) {
+	if item.Action == pb.SetupAction_SETUP_ACTION_EDIT_PROFILE {
+		id := item.Key.GetStartupProfileId()
+		if id == "" || len(step.SavedChoices) != 1 || step.SavedChoices[0].GetKey().GetStartupProfileId() != id {
+			return nil, ErrReviewChanged
+		}
+		index := slices.IndexFunc(scan.profiles, func(profile shellProfile) bool {
+			return profile.installation.ProfileId == id
+		})
+		if index < 0 {
+			return nil, ErrReviewChanged
+		}
+		change := uninstallStepChange(&fileResource{row: &pb.SetupResource{Id: item.ResourceId, Key: item.Key}}, item)
+		change.review.Paths = nil
+		change.review.Summary = "Save the startup-file preference for " + scan.profiles[index].installation.Edition
+		change.review.Before = fmt.Sprint(!slices.Contains(state.DeclinedProfileIds, id))
+		change.review.After = fmt.Sprint(step.SavedChoices[0].Selected)
+		change.review.Actionable = true
+		change.step = proto.CloneOf(step)
+		change.outcome = pb.SetupOutcome_SETUP_OUTCOME_NOT_STARTED
+		return change, nil
+	}
 	if item.Action != pb.SetupAction_SETUP_ACTION_SAVE_SKILL_SELECTION {
 		return nil, ErrReviewChanged
 	}

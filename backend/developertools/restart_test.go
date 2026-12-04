@@ -105,7 +105,7 @@ func TestRestartAfterCapture(t *testing.T) {
 			if boundary == "substitution" {
 				require.NoError(t, os.WriteFile(path, []byte("competing save"), 0o600))
 			}
-			out, err := h.Resume(t.Context(), &pb.ResumeSetupRequest{DestinationId: a.destinationID(), OperationId: id})
+			out, err := h.Resume(t.Context(), &pb.ResumeSetupRequest{DestinationId: a.destinationID(), OperationId: id, RecoveryScopeId: testRecoveryScope(t, h)})
 			require.NoError(t, err)
 			var entry *pb.SetupResultItem
 			for _, item := range out.Receipt.Items {

@@ -202,8 +202,8 @@ Standalone outbound-only Worker (`daemon worker register` once, then `start`/`re
 | `db` | `path`, `migrate`, `version` |
 
 - **`commands [prefix...] [--depth <n>] [--compact] [--json]`:** Print command tree or JSON schema (`--depth 0` = unlimited; `--compact` omits flags, arg help, and examples in JSON).
-- **`completion <shell>`** prints the raw completion script for Bash, zsh, fish, Nushell, Elvish or PowerShell. Use `completion status`, `completion install` and `completion uninstall` to manage installed scripts for both command spellings.
-- **`setup`** opens the local interactive chooser. Use `setup status` for a read-only inspection. Repeat `--worker` to select several Workers, or add `--this-computer` to include the local OS account. Outside a terminal, specify the desired tools and pass `--yes` to apply them. Use `--dry-run` to review paths and effects first.
+- **`completion <shell>`** prints the raw completion script for Bash, zsh, fish, Nushell, Elvish or PowerShell. Use `completion status`, `completion install` and `completion uninstall` to manage installed scripts for both command spellings. Uninstall keeps scripts that a reviewed startup file still loads and explains which loader needs review.
+- **`setup`** opens the local interactive chooser. Use `setup status` for a read-only inspection. Repeat `--worker` to select several Workers, or add `--this-computer` to include the local OS account. Outside a terminal, specify the desired tools and pass `--yes` to apply them. Use `--dry-run` to review paths and effects first. If a manual system command step changes the reviewed link or its source, review the current command again before accepting it.
 - **`setup history`** lists earlier dispatches and receipts. Use the operation ID with `setup result`, `setup resume` or `setup retire`. For file-specific repair, select one destination and use the resource ID and revision supplied by status. [Developer tools setup](/docs/using/cli-guide/#set-up-developer-tools)
 
 ## Environment variables

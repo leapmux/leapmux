@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 
@@ -68,6 +69,9 @@ func (r *requestRegistry) begin(parent context.Context, requestID string) (conte
 	}
 	if _, cancelled := r.precancelled[requestID]; cancelled {
 		delete(r.precancelled, requestID)
+		if i := slices.Index(r.precancelOrder, requestID); i >= 0 {
+			r.precancelOrder = slices.Delete(r.precancelOrder, i, i+1)
+		}
 		cancel()
 	}
 	r.active[requestID] = entry
@@ -713,7 +717,7 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_ApplySetup{ApplySetup: result}})
 
 	case *desktoppb.Request_GetSetupResult:
-		result, err := nativeSetup(ctx, s.app, req.ExpectedSessionBinding, m.GetSetupResult, (*developertools.Host).Result)
+		result, err := nativeSetupRequest(ctx, s.app, req.ExpectedSessionBinding, m.GetSetupResult.GetRecoveryScopeId() != "", m.GetSetupResult, (*developertools.Host).Result)
 		if err != nil {
 			s.writeError(id, err)
 			return
@@ -721,7 +725,7 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_GetSetupResult{GetSetupResult: result}})
 
 	case *desktoppb.Request_ListSetupResults:
-		result, err := nativeSetup(ctx, s.app, req.ExpectedSessionBinding, m.ListSetupResults, (*developertools.Host).ListResults)
+		result, err := nativeSetupRequest(ctx, s.app, req.ExpectedSessionBinding, m.ListSetupResults.GetRecoveryScopeId() != "", m.ListSetupResults, (*developertools.Host).ListResults)
 		if err != nil {
 			s.writeError(id, err)
 			return
@@ -753,7 +757,11 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_VerifySetup{VerifySetup: result}})
 
 	case *desktoppb.Request_EndDesktopSession:
-		result, err := s.app.EndDesktopSession(ctx, m.EndDesktopSession.GetExpectedSessionBinding())
+		if req.ExpectedSessionBinding != m.EndDesktopSession.GetExpectedSessionBinding() {
+			s.writeError(id, errDesktopSessionChanged)
+			return
+		}
+		result, err := s.app.EndDesktopSession(ctx, req.ExpectedSessionBinding)
 		if err != nil {
 			s.writeError(id, err)
 			return
@@ -761,7 +769,7 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 		s.writeResponse(&desktoppb.Response{Id: id, Result: &desktoppb.Response_EndDesktopSession{EndDesktopSession: result}})
 
 	case *desktoppb.Request_ClaimSetupSuggestion:
-		result, err := nativeSetup(ctx, s.app, req.ExpectedSessionBinding, m.ClaimSetupSuggestion, claimSetupSuggestion)
+		result, err := s.app.claimSetupSuggestion(ctx, req.ExpectedSessionBinding, req.RequestId, m.ClaimSetupSuggestion)
 		if err != nil {
 			s.writeError(id, err)
 			return

@@ -1,12 +1,13 @@
 package developertools
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -88,18 +89,37 @@ func verifySpelling(ctx context.Context, h *Host, a Account, v shellVerification
 	env := v.probeEnv(h, a, name, marker)
 	inst := v.profile.installation
 	var args []string
+	var terminalInput string
+	confirmed := v.profile.confirmedProfile != nil
+	if confirmed {
+		env = append(env, "LEAPMUX_SETUP_CHECK_PROFILE="+inst.InteractiveProfile)
+	}
 	switch inst.Shell {
 	case pb.SetupShell_SETUP_SHELL_ZSH:
-		args = []string{"-i", "-l", "-c", checkZsh}
+		if confirmed {
+			args = []string{"-f", "-i", "-c", `source "$LEAPMUX_SETUP_CHECK_PROFILE" || exit 1` + "\n" + checkZsh}
+		} else {
+			args = []string{"-i", "-c", checkZsh}
+			if filepath.IsAbs(inst.InteractiveProfile) {
+				env = append(env, "ZDOTDIR="+filepath.Dir(inst.InteractiveProfile))
+			}
+		}
 	case pb.SetupShell_SETUP_SHELL_BASH:
 		if v.profile.scriptDir != "" {
 			env = append(env, "LEAPMUX_SETUP_CHECK_MODULE="+filepath.Join(v.profile.scriptDir, name))
 		}
 		args = []string{"-i"}
+		probe := checkBash
 		if inst.ProfileScope == bashLoginProfileScope {
 			args = append(args, "-l")
+			if confirmed {
+				args = append([]string{"--noprofile"}, args...)
+				probe = `source "$LEAPMUX_SETUP_CHECK_PROFILE" || exit 1` + "\n" + probe
+			}
+		} else if confirmed {
+			args = append([]string{"--rcfile", inst.InteractiveProfile}, args...)
 		}
-		args = append(args, "-c", checkBash)
+		args = append(args, "-c", probe)
 	case pb.SetupShell_SETUP_SHELL_FISH:
 		args = []string{"-i", "-c", checkFish}
 	case pb.SetupShell_SETUP_SHELL_NUSHELL:
@@ -111,27 +131,50 @@ func verifySpelling(ctx context.Context, h *Host, a Account, v shellVerification
 		args = []string{"--config", inst.InteractiveProfile, "--interactive", "--commands", checkNu}
 	case pb.SetupShell_SETUP_SHELL_POWERSHELL:
 		args = []string{"-NoLogo", "-Command", checkPwsh}
+		if confirmed {
+			args = []string{"-NoLogo", "-NoProfile", "-Command",
+				". $env:LEAPMUX_SETUP_CHECK_PROFILE\nif (-not $?) { exit 1 }\n" + checkPwsh}
+		}
 	case pb.SetupShell_SETUP_SHELL_ELVISH:
-		return verifyElvish(ctx, a, inst, env, marker)
+		if inst.ProfileResolved {
+			args = []string{"-rc", inst.InteractiveProfile}
+		}
+		// Send no literal marker in the input that the terminal can echo.
+		terminalInput = `var n = $E:LEAPMUX_SETUP_CHECK_NAME; if (eq (search-external $n) $E:LEAPMUX_SETUP_CHECK_EXE) { for c [( $edit:completion:arg-completer[$n] $n completi )] { if (eq $c[stem] completion) { echo $E:LEAPMUX_SETUP_CHECK_MARK } } }; exit` + "\r"
 	default:
 		return errors.New("unsupported verification shell")
 	}
-	cmd := exec.CommandContext(ctx, inst.Executable, args...)
-	cmd.Dir = a.Home
-	cmd.Env = env
-	var output scriptOutput
-	cmd.Stdout = &output
-	cmd.WaitDelay = time.Second
-	owner := procutil.PrepareProcess(cmd)
-	if err := owner.Start(); err != nil {
-		return err
+	var output []byte
+	var waitErr error
+	switch inst.Shell {
+	case pb.SetupShell_SETUP_SHELL_BASH, pb.SetupShell_SETUP_SHELL_ZSH, pb.SetupShell_SETUP_SHELL_ELVISH:
+		output, waitErr = runTerminalVerification(ctx, v, a, args, env, terminalInput)
+	default:
+		cmd, file, err := prepareVerificationCommand(ctx, v, a, args, env)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = file.Close() }()
+		var stdout scriptOutput
+		cmd.Stdout = &stdout
+		owner := procutil.PrepareProcess(cmd)
+		if err := v.recheck(ctx); err != nil {
+			return err
+		}
+		if err := owner.Start(); err != nil {
+			return err
+		}
+		defer func() { _ = owner.Close() }()
+		waitErr = owner.Wait()
+		output = stdout.buffer.Bytes()
 	}
-	defer func() { _ = owner.Close() }()
-	waitErr := owner.Wait()
+	if errors.Is(waitErr, ErrReviewChanged) {
+		return waitErr
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	for _, line := range strings.Split(output.buffer.String(), "\n") {
+	for _, line := range strings.Split(string(output), "\n") {
 		switch strings.TrimSuffix(line, "\r") {
 		case marker:
 			if waitErr == nil {
@@ -156,56 +199,100 @@ func verifySpelling(ctx context.Context, h *Host, a Account, v shellVerification
 	return errors.New("the shell did not offer the completion candidate")
 }
 
-func verifyElvish(ctx context.Context, a Account, inst *pb.SetupShellInstallation, env []string, marker string) error {
+func runTerminalVerification(ctx context.Context, v shellVerification, account Account, args, env []string, input string) ([]byte, error) {
 	terminal, err := pty.New()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = terminal.Close() }()
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	args := []string{}
-	if inst.ProfileResolved {
-		args = []string{"-rc", inst.InteractiveProfile}
-	}
-	owner, err := procutil.PreparePTYProcess(ctx, terminal, procutil.PTYLaunch{Program: inst.Executable, Args: args, Env: env, Dir: a.Home})
+	owner, file, err := prepareTerminalVerification(ctx, terminal, v, account, args, env)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	if err := v.recheck(ctx); err != nil {
+		return nil, err
 	}
 	if err := owner.Start(); err != nil {
-		return err
+		return nil, err
 	}
-	defer func() { _ = owner.Close() }()
-	// Elvish provides edit:completion only in the interactive editor. A pipe
-	// starts a reduced REPL that cannot exercise the registered completer.
-	const command = `var n = $E:LEAPMUX_SETUP_CHECK_NAME; if (eq (search-external $n) $E:LEAPMUX_SETUP_CHECK_EXE) { for c [( $edit:completion:arg-completer[$n] $n completi )] { if (eq $c[stem] completion) { echo $E:LEAPMUX_SETUP_CHECK_MARK } } }; exit`
-	if _, err := io.WriteString(terminal, command+"\r"); err != nil {
-		return err
+	defer func() {
+		_ = owner.Close()
+		_ = owner.Wait()
+	}()
+	if unixTerminal, ok := terminal.(pty.UnixPty); ok {
+		// Only the child should hold the slave. Otherwise an exited child
+		// cannot end the read from the master.
+		_ = unixTerminal.Slave().Close()
 	}
-	result := make(chan bool, 1)
-	go func() {
-		var out bytes.Buffer
-		block := make([]byte, 4096)
-		for out.Len() < maxSetupText {
-			n, e := terminal.Read(block)
-			out.Write(block[:n])
-			if bytes.Contains(out.Bytes(), []byte(marker)) {
-				result <- true
-				return
-			}
-			if e != nil {
-				break
-			}
+	if input != "" {
+		if _, err := io.WriteString(terminal, input); err != nil {
+			return nil, err
 		}
-		result <- false
+	}
+	// Unix PTYs can return an I/O error when the child closes the slave.
+	// The output limit also ends the read, but the child may still run.
+	type terminalOutput struct {
+		data []byte
+		err  error
+	}
+	read := make(chan terminalOutput, 1)
+	go func() {
+		var output scriptOutput
+		_, err := io.Copy(&output, terminal)
+		read <- terminalOutput{data: output.buffer.Bytes(), err: err}
+	}()
+	wait := make(chan error, 1)
+	go func() {
+		wait <- owner.Wait()
 	}()
 	select {
-	case ok := <-result:
-		if !ok {
-			return errors.New("the Elvish shell did not offer the completion candidate")
+	case err := <-wait:
+		if runtime.GOOS == "windows" {
+			_ = terminal.Close()
 		}
-		return nil
+		select {
+		case output := <-read:
+			if errors.Is(output.err, errSetupOutputLimit) {
+				return output.data, output.err
+			}
+			return output.data, err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	case output := <-read:
+		if errors.Is(output.err, errSetupOutputLimit) {
+			return output.data, output.err
+		}
+		select {
+		case err := <-wait:
+			if errors.Is(output.err, errSetupOutputLimit) {
+				return output.data, output.err
+			}
+			return output.data, err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	case <-ctx.Done():
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
+}
+
+func prepareVerificationCommand(ctx context.Context, v shellVerification, account Account, args, env []string) (*exec.Cmd, *os.File, error) {
+	target := v.executable
+	if target.resolved == "" {
+		var err error
+		target, err = executableEvidence(ctx, &inventory{}, v.profile.installation.Executable)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	file, err := openVerificationExecutable(target)
+	if err != nil {
+		return nil, nil, err
+	}
+	cmd := exec.CommandContext(ctx, v.profile.installation.Executable, args...)
+	cmd.Dir, cmd.Env = account.Home, env
+	bindVerificationExecutable(cmd, file, target.resolved)
+	return cmd, file, nil
 }

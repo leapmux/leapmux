@@ -223,7 +223,7 @@ export interface AuthState {
    * read starts sign-in recovery.
    */
   adoptBrowserSignIn: (opts?: SignInOptions) => Promise<AuthLoginResult>
-  logout: () => Promise<void>
+  logout: () => Promise<'signed-out' | 'unchanged'>
   /**
    * Adopt the session a sign-up, the OAuth completion or the first solo
    * password established, from its `SessionReport`.
@@ -489,7 +489,7 @@ export const AuthProvider: ParentComponent = (props) => {
    * of a User the app cannot key anything by, and it routes to `/login` -- with
    * the fault recorded, because a hub that answers this way has a real bug.
    */
-  const setUser = async (next: User | null, opts: { identityTransition?: boolean, desktopBinding?: string, isCurrent?: () => boolean } = {}): Promise<boolean> => {
+  const setUser = async (next: User | null, opts: { identityTransition?: boolean, desktopBinding?: string, isCurrent?: () => boolean, advanceHttpEpoch?: boolean } = {}): Promise<boolean> => {
     const incomingBinding = opts.desktopBinding ?? ''
     if (next && isRetiredDesktopSessionBinding(incomingBinding))
       return false
@@ -520,6 +520,8 @@ export const AuthProvider: ParentComponent = (props) => {
       if (!prepared.commit())
         return false
     }
+    if (next && opts.advanceHttpEpoch)
+      advanceAuthSessionEpoch()
     // The scope retires BEFORE the namespace moves or the identity publishes,
     // so a decision captured under it sees the cancellation rather than the
     // successor's namespace.
@@ -605,7 +607,7 @@ export const AuthProvider: ParentComponent = (props) => {
    * moved `authGeneration`, and the recovery read discards one once a newer
    * operation started.
    */
-  const adoptCurrentUser = async (resp: GetCurrentUserResponse, binding: string): Promise<boolean> => {
+  const adoptCurrentUser = async (resp: GetCurrentUserResponse, binding: string, isCurrent?: () => boolean): Promise<boolean> => {
     const report = resp.sessionReport
     // EVERY write below belongs to `resp`, so none of them may run once a newer
     // identity has taken over. `setUser` is asynchronous now -- it reads the
@@ -615,8 +617,16 @@ export const AuthProvider: ParentComponent = (props) => {
     // which is what makes `/elevate` redirect a visitor it should have prompted.
     // The guard in `readCurrentUser` runs BEFORE the await and cannot see this.
     const changed = !!desktopSessionBinding && desktopSessionBinding !== binding
-    if (!await setUser(report?.user ?? null, { identityTransition: changed, desktopBinding: binding }))
+    if (!await setUser(report?.user ?? null, {
+      identityTransition: changed,
+      desktopBinding: binding,
+      advanceHttpEpoch: changed,
+      ...(isCurrent
+        ? { isCurrent }
+        : {}),
+    })) {
       return false
+    }
     setElevationExpiresAt(report?.elevationExpiresAt)
     // The only response the /verify-email page's own bootstrap reads. Seeding
     // the cooldown from it is what lets a hard reload of that page resume the
@@ -652,14 +662,14 @@ export const AuthProvider: ParentComponent = (props) => {
    *   that an unrelated write discarded leaves the gate waiting with no read
    *   in flight. See `readForRecovery`.
    */
-  const readCurrentUser = async (isSuperseded: () => boolean): Promise<AccountReadResult> => {
+  const readCurrentUser = async (isSuperseded: () => boolean, isCurrent?: () => boolean): Promise<AccountReadResult> => {
     let binding = ''
     const resp = await authClient.getCurrentUser({}, {
       onHeader: (headers) => { binding = desktopBindingFrom(headers) },
     })
     if (isSuperseded())
       return { outcome: 'superseded' }
-    if (await adoptCurrentUser(resp, binding)) {
+    if (await adoptCurrentUser(resp, binding, isCurrent)) {
       return {
         outcome: 'adopted',
         verificationRequired: resp.sessionReport?.emailVerification?.verificationRequired,
@@ -755,7 +765,7 @@ export const AuthProvider: ParentComponent = (props) => {
    */
   const readForRecovery = async (op: number) => {
     try {
-      const result = await readCurrentUser(() => !isCurrent(op))
+      const result = await readCurrentUser(() => !isCurrent(op), () => isCurrent(op))
       // The operation check also covers an adopted account: a newer
       // operation that started while the account's rows loaded owns the
       // state, and writes the rest of it.
@@ -1156,17 +1166,18 @@ export const AuthProvider: ParentComponent = (props) => {
     return runSignIn('Sign-in failed', opts, readDesktopSignIn)
   }
 
-  const logout = async () => {
+  const logout = async (): Promise<'signed-out' | 'unchanged'> => {
     // A credential-free connection has no session to end; every other one,
     // solo or not, signs out normally.
     if (isAutoAuthenticated())
-      return
+      return 'unchanged'
     // A sign-out supersedes every operation in flight, so none of them can
     // adopt an account into the signed-out document.
     const op = beginOperation()
     const lifetime = trustScope()
     const binding = desktopSessionBinding
-    const ownsLogout = () => isCurrent(op) && lifetime === trustScope() && binding === desktopSessionBinding
+    const ownsLifetime = () => lifetime === trustScope() && binding === desktopSessionBinding
+    const ownsLogout = () => isCurrent(op) && ownsLifetime()
     // Stop queued Worker requests before sign-out starts. Keep the captured
     // account and its native reset epoch until this operation finishes.
     retireDesktopSessionBinding(binding)
@@ -1178,12 +1189,11 @@ export const AuthProvider: ParentComponent = (props) => {
           result = await platformBridge.endDesktopSession(binding)
         }
         catch {
-          if (!ownsLogout())
-            return
           // Repeat only this binding. The sidecar retains its acknowledgment.
-          result = await platformBridge.endDesktopSession(binding)
+          if (ownsLogout())
+            result = await platformBridge.endDesktopSession(binding)
         }
-        if (ownsLogout() && !result.hubLogoutConfirmed)
+        if (ownsLogout() && result && !result.hubLogoutConfirmed)
           showWarnToast('Signed out on this computer. The Hub could not confirm sign-out.')
       }
       catch {
@@ -1197,7 +1207,7 @@ export const AuthProvider: ParentComponent = (props) => {
               onHeader: (headers) => { current = desktopBindingFrom(headers) },
             })
             if (ownsLogout() && current && current !== binding)
-              await adoptCurrentUser(resp, current)
+              await adoptCurrentUser(resp, current, ownsLogout)
           }
           catch { /* The old setup lifetime stays retired. */ }
         }
@@ -1209,8 +1219,10 @@ export const AuthProvider: ParentComponent = (props) => {
       }
       catch { /* End the local account when the Hub is unavailable. */ }
     }
-    if (ownsLogout())
-      clearAuthUser()
+    if (!ownsLifetime())
+      return 'unchanged'
+    clearAuthUser()
+    return 'signed-out'
   }
 
   const setAuth = async (report: SessionReport | undefined, opts: SignInOptions = {}): Promise<SignInOutcome> => {

@@ -14,6 +14,22 @@ data_dir="${LEAPMUX_DATA_DIR:-/data}"
 bin="${LEAPMUX_BIN:-/usr/local/bin/leapmux}"
 config="${data_dir}/${mode}/${mode}.yaml"
 mkdir -p "$(dirname "$config")"
+# Setup identity belongs to the mounted installation, not to the image.
+installation_id="$data_dir/.setup-installation-id"
+if [ ! -f "$installation_id" ]; then
+	if ! (
+		umask 077
+		tmp="$(mktemp "$data_dir/.setup-installation-id.XXXXXX")" || exit 1
+		trap 'rm -f "$tmp"' EXIT
+		cat /proc/sys/kernel/random/uuid > "$tmp" || exit 1
+		sync -f "$tmp" || exit 1
+		# Link without replacing an ID from a concurrent startup.
+		ln -T "$tmp" "$installation_id" 2>/dev/null || [ -f "$installation_id" ] || exit 1
+		sync -f "$data_dir"
+	); then
+		echo "warning: developer tools setup could not provision the installation identity" >&2
+	fi
+fi
 if [ ! -e "$config" ]; then
 	# Exclusive creation prevents another startup from overwriting this file.
 	(umask 077; set -C; : > "$config")

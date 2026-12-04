@@ -193,14 +193,15 @@ func newCompletionCommand(root *cobra.Command) *cobra.Command {
 			if err := writeCompletion(root, shell, &buf); err != nil {
 				return nil, err
 			}
-			return completionScript{Shell: shell, Script: buf.String()}, nil
+			return completionScript{Shell: shell, Script: buf.String(), BuildIdentity: root.Version}, nil
 		},
 	})
 }
 
 type completionScript struct {
-	Shell  string `json:"shell"`
-	Script string `json:"script"`
+	Shell         string `json:"shell"`
+	Script        string `json:"script"`
+	BuildIdentity string `json:"build_identity"`
 }
 
 func (c completionScript) RenderText(w io.Writer) error {

@@ -4,45 +4,71 @@ package shelldiscovery
 
 import (
 	"bufio"
+	"bytes"
+	"context"
+	"errors"
 	"os"
-	"os/user"
+	"os/exec"
+	"strconv"
 	"strings"
+	"time"
 )
 
-// detectDefaultShell returns the current user's login shell by parsing
-// /etc/passwd.  Falls back to /bin/sh if the lookup fails.
+type LinuxLogin struct {
+	Name, UID, Home, Shell string
+}
+
+// LookupLinuxLogin reads the effective account and login shell from one record.
+func LookupLinuxLogin(ctx context.Context) (LinuxLogin, error) {
+	uid := strconv.Itoa(os.Geteuid())
+	login, ok := lookupLinuxLogin(uid, "/etc/passwd", func() ([]byte, error) {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		for _, path := range []string{"/usr/bin/getent", "/bin/getent"} {
+			if _, err := exec.LookPath(path); err == nil {
+				return exec.CommandContext(ctx, path, "passwd", uid).Output()
+			}
+		}
+		return nil, os.ErrNotExist
+	})
+	if !ok {
+		return LinuxLogin{}, errors.New("the effective account could not be identified")
+	}
+	if login.Shell == "" {
+		login.Shell = "/bin/sh"
+	}
+	return login, nil
+}
+
 func detectDefaultShell() string {
-	u, err := user.Current()
+	login, err := LookupLinuxLogin(context.Background())
 	if err != nil {
 		return "/bin/sh"
 	}
+	return login.Shell
+}
 
-	f, err := os.Open("/etc/passwd")
+func lookupLinuxLogin(uid, passwdPath string, nss func() ([]byte, error)) (LinuxLogin, bool) {
+	if out, err := nss(); err == nil {
+		if login, ok := scanLogin(bufio.NewScanner(bytes.NewReader(out)), uid); ok {
+			return login, true
+		}
+	}
+	f, err := os.Open(passwdPath)
 	if err != nil {
-		return "/bin/sh"
+		return LinuxLogin{}, false
 	}
 	defer func() { _ = f.Close() }()
+	return scanLogin(bufio.NewScanner(f), uid)
+}
 
-	uid := u.Uid
-	scanner := bufio.NewScanner(f)
+func scanLogin(scanner *bufio.Scanner, uid string) (LinuxLogin, bool) {
 	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" || line[0] == '#' {
-			continue
-		}
 		// passwd format: name:password:uid:gid:gecos:home:shell
-		fields := strings.Split(line, ":")
-		if len(fields) < 7 {
-			continue
-		}
-		if fields[2] == uid {
-			shell := fields[6]
-			if shell != "" {
-				return shell
-			}
-			break
+		fields := strings.Split(scanner.Text(), ":")
+		if len(fields) == 7 && fields[2] == uid && fields[0] != "" {
+			return LinuxLogin{Name: fields[0], UID: fields[2], Home: fields[5], Shell: fields[6]}, true
 		}
 	}
-
-	return "/bin/sh"
+	return LinuxLogin{}, false
 }

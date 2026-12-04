@@ -4,13 +4,15 @@ import type { EmailVerificationStatus, SessionReport, User } from '~/generated/p
 import type { StorageAccount } from '~/lib/browserStorage'
 import { timestampDate, timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
-import { render, screen } from '@solidjs/testing-library'
+import { createMemoryHistory, MemoryRouter, Route } from '@solidjs/router'
+import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
 import { IDBFactory } from 'fake-indexeddb'
 import { createEffect, createRoot, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetDesktopSessionBindingsForTests } from '~/api/desktopSessionBinding'
-import { elevationDeadlineInterceptor } from '~/api/transport'
+import { elevationDeadlineInterceptor, sessionErrorInterceptor } from '~/api/transport'
+import { UserMenuItems } from '~/components/shell/UserMenuItems'
 import { BOOT_SPLASH_PHASE_ATTRIBUTE } from '~/lib/bootSplashTheme'
 import { loadBrowserPrefs } from '~/lib/browserPreferences'
 import { accountStorageKey, flushStorageWrites, hasStorageAccount, hydrateStorageAccount, KEY_BROWSER_PREFS, localStorageSet, resetBrowserStorageForTests, resetStorageAccountForTests, setStorageAccount, setStorageAccountForTests, storageAccountFor, storageAccountId, storedKeyFor } from '~/lib/browserStorage'
@@ -33,6 +35,10 @@ const nativeAuth = vi.hoisted(() => ({
 vi.mock('~/components/common/Toast', async original => ({
   ...await original<typeof import('~/components/common/Toast')>(),
   showWarnToast: nativeAuth.warning,
+}))
+vi.mock('~/lib/localStopConfirm', () => ({
+  requestDesktopSwitchMode: vi.fn(),
+  requestLogoutConfirm: async () => true,
 }))
 const mockLogout = vi.fn<(...args: unknown[]) => Promise<unknown>>().mockResolvedValue({})
 vi.mock('~/api/clients', () => ({
@@ -160,6 +166,7 @@ vi.mock('~/api/platformBridge', () => ({
 
 const mockLoadSystemInfo = vi.fn<() => Promise<void>>(() => Promise.resolve())
 vi.mock('~/lib/systemInfo', () => ({
+  isDesktopApp: () => nativeAuth.active,
   isSoloMode: () => false,
   // A multi-user hub: every caller signs in, and none of the solo facts hold.
   isAutoAuthenticated: () => false,
@@ -1834,6 +1841,54 @@ describe('AuthContext operation ownership', () => {
     expect(scope.signal.aborted).toBe(false)
   })
 
+  it('clears the outgoing identity when a newer sign-in fails during logout', async () => {
+    const auth = await bootSignedOut()
+    mockLogin.mockResolvedValueOnce({
+      sessionReport: {
+        user: { id: 'alice', username: 'alice' },
+      },
+    })
+    await auth().login('alice', 'pw')
+    const pending = deferred<unknown>()
+    mockLogout.mockReturnValueOnce(pending.promise)
+    const ending = auth().logout()
+    mockLogin.mockRejectedValueOnce(new ConnectError('offline', Code.Unavailable))
+    await expect(auth().login('bob', 'pw')).rejects.toThrow('offline')
+    pending.resolve({})
+    await ending
+    expect(auth().user()).toBeNull()
+    expect(auth().isAuthenticated()).toBe(false)
+    expect(auth().workerTrustScope().userId).toBeNull()
+  })
+
+  it('does not publish an older recovery while a newer sign-in is pending', async () => {
+    const auth = await bootSignedOut()
+    const initialStorage = storageAccountId()
+    mockLogin.mockResolvedValueOnce({ sessionReport: {} })
+    mockGetCurrentUser.mockResolvedValueOnce({
+      sessionReport: {
+        user: { id: 'alice', username: 'alice' },
+      },
+    })
+    const hydration = holdNextHydration()
+    expect((await auth().login('alice', 'pw')).outcome).toBe('recovering')
+    await hydration.entered
+    const pending = deferred<{ sessionReport: { user: { id: string, username: string } } }>()
+    mockLogin.mockReturnValueOnce(pending.promise)
+    const signIn = auth().login('bob', 'pw')
+    hydration.release()
+    await settle()
+    expect(auth().user()).toBeNull()
+    expect(storageAccountId()).toBe(initialStorage)
+    pending.resolve({
+      sessionReport: {
+        user: { id: 'bob', username: 'bob' },
+      },
+    })
+    expect((await signIn).outcome).toBe('adopted')
+    expect(auth().user()?.id).toBe('bob')
+  })
+
   it('ignores a native binding header supplied by a browser Hub', async () => {
     const auth = await bootSignedOut()
     const response = async (_request: unknown, options: { onHeader: (headers: Headers) => void }) => {
@@ -1869,6 +1924,76 @@ describe('AuthContext operation ownership', () => {
         }
       })
     }
+
+    it('ignores an outgoing HTTP error after refresh adopts a new native binding', async () => {
+      const auth = await bootSignedOut()
+      nativeLogin('first-session')
+      await auth().login('alice', 'pw')
+      const outgoing = auth().workerTrustScope()
+      const transport = deferred<never>()
+      const held = sessionErrorInterceptor(() => transport.promise)({ stream: false } as never)
+      mockGetCurrentUser.mockImplementationOnce(async (_, options) => {
+        options.onHeader(new Headers({ 'x-leapmux-desktop-session-binding': 'second-session' }))
+        return {
+          sessionReport: {
+            user: { id: 'same-account', username: 'alice' },
+          },
+        }
+      })
+      await auth().refreshUser()
+      const successor = auth().workerTrustScope()
+      expect(successor).not.toBe(outgoing)
+      const unauthorized = new ConnectError('the outgoing session ended', Code.Unauthenticated)
+      const rejected = expect(held).rejects.toBe(unauthorized)
+      transport.reject(unauthorized)
+      await rejected
+      expect(auth().user()?.id).toBe('same-account')
+      expect(auth().workerTrustScope()).toBe(successor)
+      expect(successor.signal.aborted).toBe(false)
+      await expect(sessionErrorInterceptor(async () => {
+        throw unauthorized
+      })({ stream: false } as never)).rejects.toBe(unauthorized)
+      expect(auth().user()).toBeNull()
+    })
+
+    it('keeps the successor route when the native menu logout settles late', async () => {
+      let auth!: AuthState
+      function CaptureMenu() {
+        auth = useAuth()
+        return <UserMenuItems />
+      }
+      const history = createMemoryHistory()
+      history.set({ value: '/workspace/initial?panel=review', replace: true })
+      mockGetCurrentUser.mockRejectedValue(new ConnectError('no session', Code.Unauthenticated))
+      render(() => (
+        <MemoryRouter
+          history={history}
+          root={props => (
+            <AuthProvider>{props.children}</AuthProvider>
+          )}
+        >
+          <Route path="/*path" component={CaptureMenu} />
+        </MemoryRouter>
+      ))
+      await vi.waitFor(() => expect(auth.loading()).toBe(false))
+      nativeLogin('first-session')
+      await auth.login('alice', 'pw')
+      const delayed = deferred<{ hubLogoutConfirmed: boolean }>()
+      nativeAuth.end.mockReturnValueOnce(delayed.promise)
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Log out' }))
+      await vi.waitFor(() => expect(nativeAuth.end).toHaveBeenCalledExactlyOnceWith('first-session'))
+      nativeLogin('second-session')
+      await auth.login('alice', 'pw')
+      history.set({ value: '/workspace/successor?panel=files', replace: true })
+      delayed.resolve({ hubLogoutConfirmed: true })
+      await settle()
+      expect(history.get()).toBe('/workspace/successor?panel=files')
+      expect(auth.user()?.id).toBe('same-account')
+      nativeAuth.end.mockResolvedValueOnce({ hubLogoutConfirmed: true })
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Log out' }))
+      await vi.waitFor(() => expect(history.get()).toBe('/login'))
+      expect(auth.user()).toBeNull()
+    })
 
     it('recovers the original acknowledgment without issuing a generic Hub logout', async () => {
       const auth = await bootSignedOut()

@@ -102,12 +102,11 @@ message SetupKey {
   oneof option {
     SetupTool tool = 1;
     SetupShell completion = 2;
-    SetupShell startup_file = 3;
-    SetupDirectory cli_directory = 4;
-    string skill_name = 5;
-    string skill_target = 6;
-    SetupUnit startup_updates = 7;
-    string startup_profile_id = 8;
+    SetupDirectory cli_directory = 3;
+    string skill_name = 4;
+    string skill_target = 5;
+    SetupUnit startup_updates = 6;
+    string startup_profile_id = 7;
   }
 }
 
@@ -165,6 +164,7 @@ message InspectSetupResponse {
   bool has_actionable_setup = 11;
   repeated SetupShellInstallation installed_shells = 12;
   repeated string other_detected_shells = 13;
+  string recovery_scope_id = 14;
 }
 
 message SetupRepair {
@@ -224,6 +224,7 @@ message PreviewSetupResponse {
   string review_digest = 2;
   repeated SetupChange changes = 3;
   repeated string notes = 4;
+  string recovery_scope_id = 5;
 }
 
 message SetupApproval {
@@ -237,6 +238,7 @@ message ApplySetupRequest {
   string operation_id = 2;
   string review_digest = 3;
   repeated SetupApproval approved = 4;
+  string recovery_scope_id = 5;
 }
 
 enum SetupRecovery {
@@ -286,6 +288,7 @@ message SetupReceipt {
   optional string verification_parent_operation_id = 7;
   // The original operation determines which changes a successor can review.
   SetupMode requested_mode = 8;
+  string recovery_scope_id = 9;
 }
 
 message ApplySetupResponse {
@@ -295,6 +298,7 @@ message ApplySetupResponse {
 message GetSetupResultRequest {
   string destination_id = 1;
   string operation_id = 2;
+  string recovery_scope_id = 3;
 }
 
 message GetSetupResultResponse {
@@ -305,6 +309,7 @@ message ListSetupResultsRequest {
   string destination_id = 1;
   string cursor = 2;
   uint32 limit = 3;
+  string recovery_scope_id = 4;
 }
 
 message SetupResultSummary {
@@ -322,6 +327,7 @@ message ListSetupResultsResponse {
 message ResumeSetupRequest {
   string destination_id = 1;
   string operation_id = 2;
+  string recovery_scope_id = 3;
 }
 
 message ResumeSetupResponse {
@@ -331,6 +337,7 @@ message ResumeSetupResponse {
 message RetireSetupRequest {
   string destination_id = 1;
   string operation_id = 2;
+  string recovery_scope_id = 3;
 }
 
 message RetireSetupResponse {
@@ -343,6 +350,7 @@ message VerifySetupRequest {
   string resource_id = 3;
   string resource_revision = 4;
   string parent_operation_id = 5;
+  string recovery_scope_id = 6;
 }
 
 message VerifySetupResponse {
@@ -495,6 +503,7 @@ message SetupJournalStep {
   repeated SetupSkillFileEvidence skill_marker_payloads = 37;
   // The accepted predecessor that holds the captured original and stage.
   string recovery_operation_id = 38;
+  SetupManualLinkReinspection manual_link_reinspection = 39;
 }
 
 // Original and desired private files define the exact bytes at each offset.
@@ -521,6 +530,11 @@ message SetupWindowsInPlace {
 message SetupSkillFileEvidence {
   string path = 1;
   string revision = 2;
+}
+
+message SetupManualLinkReinspection {
+  string operation_id = 1;
+  string change_id = 2;
 }
 
 message SetupProfilePath {

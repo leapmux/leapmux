@@ -28,7 +28,7 @@ export function RepairDialog(props: { destination: SetupDestination, resource: S
       const intent = create(SetupIntentSchema, {
         destinationId: destination.inventory!.destinationId,
         mode: SetupMode.CONFIGURE,
-        ...(resource.key?.option.case === 'startupProfileId' || resource.key?.option.case === 'startupFile'
+        ...(resource.key?.option.case === 'startupProfileId'
           ? {
               repairs: [
                 { resourceId: resource.id, revision: resource.revision, decision: SetupEditDecision.BACK_UP_AND_REPLACE },

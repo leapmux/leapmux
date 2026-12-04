@@ -22,7 +22,7 @@ func fileTestHost(t *testing.T) (*Host, Account) {
 	t.Helper()
 	h, a := newTestHost(t)
 	src := filepath.Join(a.Home, commandFilename("bundled-cli"))
-	testutil.WriteExecutable(t, src, "#!/bin/sh\ncase \"$1\" in --version) echo "+quoteSh(version.Format())+";; completion) printf 'completion for %s\\n' \"$2\";; esac\n")
+	testutil.WriteCompletionGenerator(t, src, version.Format(), "completion for zsh\n")
 	h.config.Generator = src
 	h.config.CommandSource = src
 	h.config.Shells = func() shelldiscovery.Inventory {
@@ -38,7 +38,14 @@ func reviewedRequest(t *testing.T, h *Host, intent *pb.SetupIntent) (*pb.ApplySe
 	approvals, err := approvedChanges(r.Changes)
 	require.NoError(t, err)
 	require.NotEmpty(t, approvals)
-	return &pb.ApplySetupRequest{OperationId: uuid.NewString(), Intent: intent, Approved: approvals, ReviewDigest: r.ReviewDigest}, r
+	return &pb.ApplySetupRequest{OperationId: uuid.NewString(), Intent: intent, Approved: approvals, ReviewDigest: r.ReviewDigest, RecoveryScopeId: r.RecoveryScopeId}, r
+}
+
+func testRecoveryScope(t *testing.T, h *Host) string {
+	t.Helper()
+	account, principal, err := h.destination(t.Context())
+	require.NoError(t, err)
+	return (journalStore{account, principal}).recoveryScope()
 }
 
 func TestApplyLeavesAnExactBackupAndReplaysAfterRestart(t *testing.T) {
@@ -173,7 +180,7 @@ func TestApplyRetainsRecoveryWhenReviewedDirectoryMovesAtPublication(t *testing.
 	family := pb.SetupShell_SETUP_SHELL_ZSH
 	profile, err := h.ReviewProfile(t.Context(), family, "", path)
 	require.NoError(t, err)
-	require.NoError(t, h.ConfirmProfile(t.Context(), family, profile))
+	require.NoError(t, h.ConfirmProfile(t.Context(), profile))
 	req, _ := reviewedRequest(t, h, &pb.SetupIntent{DestinationId: a.destinationID(), Mode: pb.SetupMode_SETUP_MODE_CONFIGURE, Tools: []pb.SetupTool{pb.SetupTool_SETUP_TOOL_COMPLETION}})
 	h.beforePublication = func(file string) {
 		if file == path {

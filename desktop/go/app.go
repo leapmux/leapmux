@@ -74,6 +74,7 @@ type App struct {
 	browserAuthClock quartz.Clock
 	// sessionFiles orders browser sign-in writes with reconnects to the same Hub.
 	sessionFiles sessionFileAccess
+	setupClaims  setupClaimReplay
 	// events is the event pub-sub: a generic sink and a relay-aware variant
 	// behind one RWMutex. Extracted into its own type so App's mutex surface is
 	// just the lifecycle/config locks. See event_sink.go and #295.

@@ -85,7 +85,7 @@ func (s journalStore) newJournal(id string, now int64) *leapmuxv1.SetupJournal {
 	if p := s.principal; p.PolicyStoreID != "" {
 		binding = &leapmuxv1.SetupPolicyBinding{AuthorityId: p.AuthorityID, WorkerId: p.WorkerID, OwnerId: p.PolicyOwnerID, StoreId: p.PolicyStoreID}
 	}
-	return &leapmuxv1.SetupJournal{PolicyBinding: binding, RegistrationEpoch: s.principal.registrationEpoch, AuthorityId: s.principal.journalAuthority(s.account), PrincipalId: s.principal.UserID, DesktopSessionBinding: s.principal.DesktopSession, Receipt: &leapmuxv1.SetupReceipt{DestinationId: s.account.destinationID(), OperationId: id, CreatedUnixMillis: now, State: leapmuxv1.SetupRunState_SETUP_RUN_STATE_IN_PROGRESS}}
+	return &leapmuxv1.SetupJournal{PolicyBinding: binding, RegistrationEpoch: s.principal.registrationEpoch, AuthorityId: s.principal.journalAuthority(s.account), PrincipalId: s.principal.UserID, DesktopSessionBinding: s.principal.DesktopSession, Receipt: &leapmuxv1.SetupReceipt{DestinationId: s.account.destinationID(), OperationId: id, RecoveryScopeId: s.recoveryScope(), CreatedUnixMillis: now, State: leapmuxv1.SetupRunState_SETUP_RUN_STATE_IN_PROGRESS}}
 }
 
 func (s journalStore) all(ctx context.Context) ([]*leapmuxv1.SetupJournal, error) {
@@ -192,7 +192,7 @@ func openLockForRead(path string) (*os.File, error) {
 }
 
 func (h *Host) Result(ctx context.Context, req *leapmuxv1.GetSetupResultRequest) (*leapmuxv1.GetSetupResultResponse, error) {
-	s, err := h.journalStore(ctx, req.GetDestinationId())
+	s, err := h.receiptStore(ctx, req.GetDestinationId(), req.GetRecoveryScopeId(), req.GetOperationId())
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +208,7 @@ func (h *Host) Result(ctx context.Context, req *leapmuxv1.GetSetupResultRequest)
 }
 
 func (h *Host) ListResults(ctx context.Context, req *leapmuxv1.ListSetupResultsRequest) (*leapmuxv1.ListSetupResultsResponse, error) {
-	s, err := h.journalStore(ctx, req.GetDestinationId())
+	s, err := h.receiptStore(ctx, req.GetDestinationId(), req.GetRecoveryScopeId(), "")
 	if err != nil {
 		return nil, err
 	}
@@ -284,6 +284,9 @@ func (h *Host) Retire(ctx context.Context, req *leapmuxv1.RetireSetupRequest) (*
 	}
 	if !canonicalUUID(req.OperationId) {
 		return nil, ErrResultUnavailable
+	}
+	if err := s.requireRecoveryScope(req.GetRecoveryScopeId()); err != nil {
+		return nil, err
 	}
 	var j *leapmuxv1.SetupJournal
 	err = h.withAdmission(ctx, s.principal, func() error {

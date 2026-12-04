@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -63,6 +64,9 @@ func (c *plannedChange) prepare(r *fileResource, payload []byte, manifest *pb.Se
 
 func (h *Host) planCommand(ctx context.Context, r *fileResource, repair *pb.SetupRepair, scan *inventory) (*plannedChange, error) {
 	c := fileChange(r, pb.SetupAction_SETUP_ACTION_INSTALL_COMMAND, "The command is already available.")
+	if r.row.Path == "" {
+		c.review.Paths = nil
+	}
 	option := slices.IndexFunc(scan.reply.Options, func(opt *pb.SetupOption) bool { return proto.Equal(opt.Key, r.row.Key) })
 	if option < 0 || !scan.reply.Options[option].Applicable {
 		c.needsReview("This command directory is unavailable.")
@@ -79,11 +83,11 @@ func (h *Host) planCommand(ctx context.Context, r *fileResource, repair *pb.Setu
 	// A manually installed link stays external even after its exact target
 	// satisfies this request. A link to a different executable needs review.
 	if r.row.State == pb.SetupState_SETUP_STATE_UNMANAGED && r.observed && matchesReviewedSymlink(r.file.link, h.config.CommandSource) &&
-		(r.row.Key.GetCliDirectory() != pb.SetupDirectory_SETUP_DIRECTORY_SYSTEM || systemSourceTrusted(filepath.Dir(r.row.Path))) {
+		commandIsExecutable(r.row.Path) && (r.row.Key.GetCliDirectory() != pb.SetupDirectory_SETUP_DIRECTORY_SYSTEM || systemSourceTrusted(filepath.Dir(r.row.Path))) {
 		c.review.Summary = "The externally managed link already points to this CLI."
 		return c, nil
 	}
-	if r.row.State == pb.SetupState_SETUP_STATE_UNMANAGED && (samePath(h.config.CommandSource, r.row.Path) || externalLeapMux(r.row.Path) || packageLocation(r.row.Path)) {
+	if r.row.State == pb.SetupState_SETUP_STATE_UNMANAGED && (samePath(h.config.CommandSource, r.row.Path) && commandIsExecutable(r.row.Path) || externalLeapMux(r.row.Path)) {
 		c.review.Summary = "Keep the existing CLI installation."
 		return c, nil
 	}
@@ -97,6 +101,16 @@ func (h *Host) planCommand(ctx context.Context, r *fileResource, repair *pb.Setu
 	case pb.SetupState_SETUP_STATE_UNMANAGED, pb.SetupState_SETUP_STATE_MODIFIED:
 		if !r.observed || r.file.link != "" || r.file.identity.links != 1 {
 			c.needsReview("Keep the externally managed command at this path.")
+			if r.file.link != "" {
+				_, targetErr := os.Stat(r.row.Path)
+				if errors.Is(targetErr, os.ErrNotExist) {
+					entry, err := observeCommand(ctx, r.row.Path)
+					if err == nil && entry.revision() == r.file.revision() {
+						c.review.Summary = fmt.Sprintf("Check that %s is still the dangling link to %s, then move it aside and review installation again.", r.row.Path, r.file.link)
+						c.recovery = pb.SetupRecovery_SETUP_RECOVERY_REINSPECT
+					}
+				}
+			}
 			return c, nil
 		}
 		if repair == nil {
@@ -131,29 +145,49 @@ func (h *Host) planCommand(ctx context.Context, r *fileResource, repair *pb.Setu
 	m := &pb.SetupManagedFile{ResourceId: r.row.Id, Path: r.row.Path, LinkTarget: source, InstalledDigest: src.digest, BundleVersion: version.Format()}
 	c.prepare(r, nil, m, source, src.commandSourceRevision())
 	if r.row.Key.GetCliDirectory() == pb.SetupDirectory_SETUP_DIRECTORY_SYSTEM {
-		canWrite, ro, e := writableSystemDirectory(r.row.Path)
-		switch {
-		case e != nil || ro || !canWrite && r.file.missing == "":
-			c.step = nil
-			c.review.Actionable = false
-			c.needsReview("The system directory does not allow this change.")
-			if ro {
-				c.review.Summary = "The system directory is on a read-only volume."
-			}
-			if e != nil {
-				c.review.Summary = e.Error()
-			}
-		case !canWrite:
-			c.review.Action = pb.SetupAction_SETUP_ACTION_MANUAL_STEP
-			c.manual = manualLinkCommand(source, r.row.Path)
-			c.review.Summary = "Save the manual step for the missing system command."
-			c.review.After = c.manual
-			c.recovery = pb.SetupRecovery_SETUP_RECOVERY_MANUAL_LINK
-			c.expectedRevision = manualLinkRevision(r.row.Path, c.step.ParentIdentity, source, c.step.SourceRevision)
-			c.step.ManagedAfter = nil
-		}
+		directory, err := inspectSystemCommandDirectory(r.row.Path, systemSourceTrusted)
+		planSystemCommand(c, src, directory, err)
 	}
 	return c, nil
+}
+
+func planSystemCommand(c *plannedChange, source observedFile, directory systemDirectoryReview, err error) {
+	step := c.step
+	var blocked string
+	switch {
+	case err != nil:
+		blocked = err.Error()
+	case directory.readOnly:
+		blocked = "The system directory is on a read-only volume."
+	case !directory.writable && step.BeforeObjectId != "":
+		blocked = "The system directory does not allow this change."
+	case directory.missing:
+		dir := filepath.Dir(step.Path)
+		c.review.Paths = []string{dir}
+		c.review.Action = pb.SetupAction_SETUP_ACTION_MANUAL_STEP
+		c.manual = "sudo mkdir -p " + quoteSh(dir)
+		c.review.Summary = "Create the system command directory and review link installation again."
+		c.review.After = c.manual
+		c.recovery = pb.SetupRecovery_SETUP_RECOVERY_REINSPECT
+		c.step.ManagedAfter = nil
+	case !directory.writable:
+		if runtime.GOOS == "windows" && (directory.volume == "" || filesystemVolume(source.identity.object) != directory.volume) {
+			blocked = "The system directory and CLI must be on the same volume for a hard link."
+			break
+		}
+		c.review.Action = pb.SetupAction_SETUP_ACTION_MANUAL_STEP
+		c.manual = manualLinkCommand(step.StableSource, step.Path)
+		c.review.Summary = "Save the manual step for the missing system command."
+		c.review.After = c.manual
+		c.recovery = pb.SetupRecovery_SETUP_RECOVERY_MANUAL_LINK
+		c.expectedRevision = manualLinkRevision(step.Path, step.ParentIdentity, step.StableSource, step.SourceRevision)
+		c.step.ManagedAfter = nil
+	}
+	if blocked != "" {
+		c.step = nil
+		c.review.Actionable = false
+		c.needsReview(blocked)
+	}
 }
 
 func keepFile(r *fileResource) *plannedChange {
@@ -238,13 +272,14 @@ func planProfile(ctx context.Context, r *fileResource, fields map[string]bool, r
 		}
 		shared = "The startup file is shared by " + strings.Join(profiles, ", ") + "."
 	}
-	if !remove {
+	// Recovery of an admitted profile change supplies no new choices.
+	if fields != nil {
 		enabled := 0
 		compatible := true
 		for _, profile := range r.profiles {
 			if included(fields, profileKey(profile.installation.ProfileId)) {
 				enabled++
-				compatible = compatible && profile.loader == primary.loader
+				compatible = compatible && (remove || profile.loader == primary.loader)
 			}
 		}
 		if enabled == 0 {
@@ -259,6 +294,14 @@ func planProfile(ctx context.Context, r *fileResource, fields map[string]bool, r
 
 	if r.row.State == pb.SetupState_SETUP_STATE_NEEDS_REVIEW {
 		c.needsReview(r.row.Reason)
+		if !remove && r.observed && r.file.missing == "" && r.file.identity.links == 1 &&
+			r.managed.GetPath() == r.row.Path && r.managed.GetInstalledDigest() != "" &&
+			r.managed.GetInstalledObjectId() != r.file.identity.object && profileWritable(r.row.Path, r.file) {
+			if repair.GetDecision() == pb.SetupEditDecision_SETUP_EDIT_DECISION_KEEP {
+				return keepFile(r), nil
+			}
+			c.recovery = pb.SetupRecovery_SETUP_RECOVERY_REVIEW_EDIT
+		}
 		if !r.observed && (repair == nil || repair.Decision != pb.SetupEditDecision_SETUP_EDIT_DECISION_KEEP) {
 			if err := planManualProfile(ctx, c, r, *primary, remove, repair != nil); err != nil {
 				return nil, err
@@ -312,7 +355,9 @@ func planProfile(ctx context.Context, r *fileResource, fields map[string]bool, r
 	}
 	c.review.Diff = narrowDiff(edit.removed, edit.added)
 	c.step.RemoveManagedRecord = remove
-	c.recovery = pb.SetupRecovery_SETUP_RECOVERY_VERIFY
+	if !remove {
+		c.recovery = pb.SetupRecovery_SETUP_RECOVERY_VERIFY
+	}
 	return c, nil
 }
 
@@ -358,7 +403,7 @@ func (h *Host) planDestination(ctx context.Context, s journalStore, intent *pb.S
 	if err != nil {
 		return nil, err
 	}
-	out := &destinationPlan{intent: intent, response: &pb.PreviewSetupResponse{DestinationId: s.account.destinationID()}}
+	out := &destinationPlan{intent: intent, response: &pb.PreviewSetupResponse{DestinationId: s.account.destinationID(), RecoveryScopeId: s.recoveryScope()}}
 	if intent.Mode == pb.SetupMode_SETUP_MODE_RECOVER_SKILL_UNIT ||
 		len(intent.Predecessors) != 0 && intent.Mode != pb.SetupMode_SETUP_MODE_CONFIGURE {
 		if err := s.planUninstallRecovery(ctx, scan, state, out, options.rebuildingReview); err != nil {
@@ -379,7 +424,7 @@ func (h *Host) planDestination(ctx context.Context, s journalStore, intent *pb.S
 			out.response.Notes = append(out.response.Notes, unknownPATHPrecedence)
 		}
 		for _, dir := range scan.directories {
-			if !dir.onPath && included(fields, directoryKey(dir.kind)) {
+			if dir.path != "" && !dir.onPath && included(fields, directoryKey(dir.kind)) {
 				out.response.Notes = append(out.response.Notes, "Add "+dir.path+" to your interactive PATH to use commands installed there.")
 			}
 		}
@@ -422,6 +467,8 @@ func (h *Host) planDestination(ctx context.Context, s journalStore, intent *pb.S
 			return -1
 		}
 	})
+	var manualReviews []staleManualLink
+	loadedManualReviews := false
 	for _, row := range rows {
 		r := scan.files[row.Id]
 		repair := repairs[row.Id]
@@ -434,7 +481,21 @@ func (h *Host) planDestination(ctx context.Context, s journalStore, intent *pb.S
 			if intent.Mode != pb.SetupMode_SETUP_MODE_CONFIGURE {
 				return nil, errors.New("command installation requires configure mode")
 			}
+			if r == nil {
+				r = &fileResource{row: row}
+			}
 			c, err = h.planCommand(ctx, r, repair, scan)
+			if err == nil && c.step == nil && c.outcome == pb.SetupOutcome_SETUP_OUTCOME_UNCHANGED && row.ResolvedPath != "" {
+				if !loadedManualReviews {
+					journals, loadErr := s.all(ctx)
+					if loadErr != nil {
+						return nil, loadErr
+					}
+					manualReviews = staleManualLinks(journals)
+					loadedManualReviews = true
+				}
+				h.addManualReinspection(ctx, out, s.account, row, manualReviews)
+			}
 		case r.shell != nil:
 			family := r.shell.installation.Shell
 			if repair == nil && (!slices.Contains(intent.Tools, pb.SetupTool_SETUP_TOOL_COMPLETION) || !included(fields, completionKey(family))) {
@@ -471,7 +532,7 @@ func (h *Host) planDestination(ctx context.Context, s journalStore, intent *pb.S
 		}
 		k := profileKey(p.installation.ProfileId)
 		changed := slices.ContainsFunc(intent.Changes, func(ch *pb.SetupChoice) bool {
-			return proto.Equal(ch.Key, k) || ch.Key.GetStartupFile() == p.installation.Shell
+			return proto.Equal(ch.Key, k)
 		})
 		value := included(fields, k)
 		declined := slices.Contains(state.DeclinedProfileIds, p.installation.ProfileId)
@@ -590,7 +651,7 @@ func (h *Host) finishPlan(ctx context.Context, s journalStore, scan *inventory, 
 		}
 	}
 	if intent.Mode == pb.SetupMode_SETUP_MODE_UNINSTALL_COMPLETION {
-		if err := addRetainedCompletionLoaders(ctx, scan, out); err != nil {
+		if err := addCompletionRemovalPrerequisites(ctx, scan, out); err != nil {
 			return nil, err
 		}
 	} else {

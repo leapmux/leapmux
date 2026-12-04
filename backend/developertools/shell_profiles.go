@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strconv"
+	"slices"
 	"strings"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -121,7 +121,7 @@ func resolveShellProfile(account Account, getenv func(string) string, executable
 		}
 		p.scriptDir = base
 		p.reason = "Confirm the configuration file in Nushell with $nu.config-path."
-		p.loader = "use " + strconv.Quote(joinUnder(base, "leapmux-completion.nu")) + " *"
+		p.loader = "use " + quoteNuPath(joinUnder(base, "leapmux-completion.nu")) + " *"
 	case leapmuxv1.SetupShell_SETUP_SHELL_ELVISH:
 		p.scriptDir = joinUnder(config, "elvish", "lib")
 		inst.InteractiveProfile = joinUnder(config, "elvish", "rc.elv")
@@ -151,7 +151,7 @@ func (p *shellProfile) useConfirmedProfile(binding *leapmuxv1.SetupInteractivePr
 	p.reason = ""
 	if inst.Shell == leapmuxv1.SetupShell_SETUP_SHELL_NUSHELL {
 		p.scriptDir = filepath.Dir(inst.InteractiveProfile)
-		p.loader = "use " + strconv.Quote(joinUnder(p.scriptDir, "leapmux-completion.nu")) + " *"
+		p.loader = "use " + quoteNuPath(joinUnder(p.scriptDir, "leapmux-completion.nu")) + " *"
 	}
 }
 
@@ -248,12 +248,7 @@ func bashLoginScope(a Account, base shellProfile) (shellProfile, bool) {
 	}
 	text, _, err := decodeProfile(before.content)
 	text = bashInteractiveBody(strings.ReplaceAll(text, "\r\n", "\n"))
-	// A previously installed trailing loader does not affect whether Bash
-	// reaches any earlier source of .bashrc.
-	block := profileBegin + "\n" + p.loader + "\n" + profileEnd
-	if prefix, ok := strings.CutSuffix(strings.TrimSuffix(text, "\n"), block); ok && (prefix == "" || strings.HasSuffix(prefix, "\n")) {
-		text = prefix
-	}
+	blockLines := strings.Split(profileBegin+"\n"+p.loader+"\n"+profileEnd, "\n")
 	reachable := err == nil
 	rc := base.installation.InteractiveProfile
 	if reachable && rc == joinUnder(a.Home, ".bashrc") && guardedBashrcSource(text) {
@@ -265,7 +260,16 @@ func bashLoginScope(a Account, base shellProfile) (shellProfile, bool) {
 		}
 	}
 	homeUnchanged := true
-	for _, raw := range strings.Split(text, "\n") {
+	lines := strings.Split(text, "\n")
+	for index := 0; index < len(lines); index++ {
+		raw := lines[index]
+		if raw == profileBegin && len(lines)-index >= len(blockLines) && slices.Equal(lines[index:index+len(blockLines)], blockLines) {
+			// The loader sources a completion script. It cannot establish the
+			// reachability of a later source of .bashrc.
+			homeUnchanged = false
+			index += len(blockLines) - 1
+			continue
+		}
 		line := strings.TrimSpace(raw)
 		if bashrcSource(line) && reachable && homeUnchanged {
 			i.InteractiveProfile = base.installation.InteractiveProfile
@@ -273,7 +277,6 @@ func bashLoginScope(a Account, base shellProfile) (shellProfile, bool) {
 			return p, true
 		}
 		// Do not execute the login file to prove that the source runs.
-		// Only simple assignments leave the next line demonstrably reachable.
 		name, safe := bashStartupAssignment(line)
 		reachable = reachable && safe
 		homeUnchanged = homeUnchanged && name != "HOME"

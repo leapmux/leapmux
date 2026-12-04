@@ -542,7 +542,7 @@ describe('usePreferencesForIdentity', () => {
     expect(app.prefs().enterKeyMode()).toBe('enter-sends')
     await waitFor(() => expect(app.prefs().diffView()).toBe('split'))
 
-    await expect(app.auth().logout()).resolves.toBeUndefined()
+    await expect(app.auth().logout()).resolves.toBe('signed-out')
     await flushMicrotasks()
 
     // The device tier, the account tier, and the flags the dialog reads.
@@ -562,7 +562,7 @@ describe('usePreferencesForIdentity', () => {
     await flushMicrotasks()
     const before = listUserSettings.mock.calls.length
 
-    await expect(app.auth().logout()).resolves.toBeUndefined()
+    await expect(app.auth().logout()).resolves.toBe('signed-out')
     await flushMicrotasks()
     expect(listUserSettings).toHaveBeenCalledTimes(before)
   })

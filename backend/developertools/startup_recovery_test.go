@@ -172,7 +172,7 @@ func TestCompletedPredecessorShowsTheDurablyAdmittedSuccessor(t *testing.T) {
 	n := slices.IndexFunc(history.Results, func(row *pb.SetupResultSummary) bool { return row.OperationId == op })
 	require.NotEqual(t, -1, n)
 	assert.Zero(t, history.Results[n].OutstandingItems)
-	resume, err := restarted.Resume(t.Context(), &pb.ResumeSetupRequest{DestinationId: account.destinationID(), OperationId: op})
+	resume, err := restarted.Resume(t.Context(), &pb.ResumeSetupRequest{DestinationId: account.destinationID(), OperationId: op, RecoveryScopeId: receipt.Receipt.RecoveryScopeId})
 	require.NoError(t, err)
 	assert.Equal(t, request.OperationId, resume.Receipt.Items[i].SuccessorOperationId)
 	content, err := os.ReadFile(foreign)
@@ -414,7 +414,7 @@ func TestSkillWriterRecoversAtDurableBoundaries(t *testing.T) {
 			}
 
 			if boundary == "before policy publication" {
-				_, err = h.Resume(t.Context(), &pb.ResumeSetupRequest{DestinationId: account.destinationID(), OperationId: operation})
+				_, err = h.Resume(t.Context(), &pb.ResumeSetupRequest{DestinationId: account.destinationID(), OperationId: operation, RecoveryScopeId: result.Receipt.RecoveryScopeId})
 				require.NoError(t, err)
 			} else {
 				require.NoError(t, h.RefreshConfiguredSkills(t.Context()))
@@ -486,7 +486,7 @@ func TestSkillWriterRecoversAtDurableBoundaries(t *testing.T) {
 			assert.Equal(t, filepath.Base(path) != "SKILL.md", strings.HasPrefix(string(data), "older clean "), path)
 		}
 
-		request := &pb.ResumeSetupRequest{DestinationId: account.destinationID(), OperationId: prior.Receipt.OperationId}
+		request := &pb.ResumeSetupRequest{DestinationId: account.destinationID(), OperationId: prior.Receipt.OperationId, RecoveryScopeId: prior.Receipt.RecoveryScopeId}
 		view, err := owner.Resume(t.Context(), request)
 		require.NoError(t, err)
 		require.NotEmpty(t, view.Receipt.Items)

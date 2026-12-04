@@ -79,15 +79,6 @@ type profileEdit struct {
 	blockDigest    string
 }
 
-func zshInitializer(line string) bool {
-	line = strings.TrimSpace(line)
-	fields := strings.Fields(line)
-	if len(fields) > 0 && fields[0] == "compinit" {
-		return true
-	}
-	return line == `source $ZSH/oh-my-zsh.sh` || line == `source "$ZSH/oh-my-zsh.sh"` || line == `. "$ZSH/oh-my-zsh.sh"`
-}
-
 func completeDeclaration(line string) bool {
 	var quote rune
 	escaped := false
@@ -119,7 +110,11 @@ func zshPlacement(text, loader string) (int, string, error) {
 	pos := 0
 	for _, line := range strings.SplitAfter(text, "\n") {
 		trimmed := strings.TrimSpace(line)
-		if zshInitializer(trimmed) {
+		fields := strings.Fields(trimmed)
+		switch {
+		case len(fields) > 0 && fields[0] == "compinit" && (len(fields) == 1 || !strings.HasPrefix(fields[1], "(")):
+			return pos, loader, nil
+		case trimmed == `source $ZSH/oh-my-zsh.sh`, trimmed == `source "$ZSH/oh-my-zsh.sh"`, trimmed == `. "$ZSH/oh-my-zsh.sh"`:
 			return pos, loader, nil
 		}
 		if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
@@ -216,6 +211,11 @@ func editStartupProfile(raw []byte, p shellProfile, priorDigest string, remove, 
 		if priorDigest == "" || blockDigest(removed) != priorDigest && (!replace || remove) {
 			return profileEdit{}, errors.New("the LeapMux block differs from the approved installation")
 		}
+		if remove && joinLine && begin > 0 && end < len(normalized) && normalized[end] != '\n' {
+			// Keep a line separator between user content on both sides.
+			begin++
+			removed = normalized[begin:end]
+		}
 	} else if !remove && p.installation.Shell != leapmuxv1.SetupShell_SETUP_SHELL_BASH {
 		offset := 0
 		for _, line := range strings.SplitAfter(normalized, "\n") {
@@ -264,6 +264,10 @@ func editStartupProfile(raw []byte, p shellProfile, priorDigest string, remove, 
 		end = begin
 		joinLine = begin > 0 && normalized[begin-1] != '\n'
 	} else if !remove && p.installation.Shell == leapmuxv1.SetupShell_SETUP_SHELL_ZSH {
+		before, _, err := zshPlacement(normalized[:begin], loader)
+		if err != nil || before != begin {
+			return profileEdit{}, errors.New("review the position of the LeapMux block before zsh initializes completion")
+		}
 		// A profile LeapMux initialized needs to retain compinit on a second Apply.
 		if strings.Contains(removed, "\nautoload -Uz compinit\ncompinit\n") {
 			loader += "\nautoload -Uz compinit\ncompinit"

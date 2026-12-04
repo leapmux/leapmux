@@ -72,6 +72,9 @@ func (h *Host) Apply(ctx context.Context, raw *pb.ApplySetupRequest) (*pb.ApplyS
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requireRecoveryScope(raw.GetRecoveryScopeId()); err != nil {
+		return nil, err
+	}
 	if !canonicalUUID(raw.GetOperationId()) {
 		return nil, errors.New("setup requires a canonical operation UUID")
 	}
@@ -370,6 +373,9 @@ func (h *Host) executeJournal(ctx context.Context, s journalStore, j *pb.SetupJo
 					}
 					err = stepWriter.write(ctx, step)
 				}
+				if err == nil && step.ManualLinkReinspection != nil {
+					err = h.revalidateManualReinspection(ctx, s.account, step, item)
+				}
 				if err == nil && step.SkillMarkerFilesRevision == "" {
 					err = commitMetadata(ctx, s.account, j, step, item)
 				}
@@ -556,6 +562,9 @@ func commitMetadata(ctx context.Context, a Account, j *pb.SetupJournal, step *pb
 func (h *Host) Resume(ctx context.Context, req *pb.ResumeSetupRequest) (*pb.ResumeSetupResponse, error) {
 	s, err := h.journalStore(ctx, req.GetDestinationId())
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requireRecoveryScope(req.GetRecoveryScopeId()); err != nil {
 		return nil, err
 	}
 	var j *pb.SetupJournal

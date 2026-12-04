@@ -23,7 +23,9 @@ func nativeAccount(ctx context.Context) (Account, error) {
 	if err != nil || machineID == uuid.Nil || account.ID == "" || !filepath.IsAbs(account.Home) {
 		return account, errors.New("the OS account or installation could not be identified")
 	}
-	account.LoginShell = shelldiscovery.PlatformDefault()
+	if account.LoginShell == "" {
+		account.LoginShell = shelldiscovery.PlatformDefault()
+	}
 	account.InstallationID = digestParts("installation-v1", machineID.String())
 	return account, nil
 }

@@ -476,7 +476,9 @@ func (p *HubProxy) Do(ctx context.Context, method, path string, headers map[stri
 
 	client := *p.client
 	redirect := client.CheckRedirect
+	redirected := false
 	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		redirected = true
 		if isHubLogout(next.URL) {
 			return errors.New("use the native Desktop logout command")
 		}
@@ -486,8 +488,10 @@ func (p *HubProxy) Do(ctx context.Context, method, path string, headers map[stri
 		return pinRedirectsToOrigin(base.String())(next, via)
 	}
 	var session *requestCookieJar
+	var initiatingBinding string
 	if p.jar != nil {
 		session = p.jar.requestJar(req.URL)
+		initiatingBinding = session.binding
 		client.Jar = session
 	}
 	resp, err := client.Do(req)
@@ -509,10 +513,15 @@ func (p *HubProxy) Do(ctx context.Context, method, path string, headers map[stri
 	if session != nil && resp.StatusCode == http.StatusOK && (resp.Request == nil || req.URL.Path == resp.Request.URL.Path) {
 		switch req.URL.Path {
 		case leapmuxv1connect.AuthServiceLoginProcedure, leapmuxv1connect.AuthServiceGetCurrentUserProcedure, leapmuxv1connect.AuthServiceFinishPasskeyLoginProcedure:
-			if session.binding == "" {
+			binding = session.binding
+			if binding == "" && !redirected && req.URL.Path == leapmuxv1connect.AuthServiceGetCurrentUserProcedure {
+				// An unrelated cookie write can reject a delayed renewal.
+				// The live binding check still decides whether this read belongs.
+				binding = initiatingBinding
+			}
+			if binding == "" {
 				return nil, nil, errDesktopSessionChanged
 			}
-			binding = session.binding
 		}
 	}
 	bodyBudget := proxyResponseBodyBudget(resp.Header)

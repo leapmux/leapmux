@@ -81,7 +81,7 @@ func setupFixtureAtHome(t *testing.T, home string) setupCLIFixture {
 func (f *setupCLIFixture) useCompletionShell(name string) {
 	f.t.Helper()
 	f.config.Generator = f.config.CommandSource
-	testutil.WriteExecutable(f.t, f.config.Generator, "#!/bin/sh\ncase \"$1\" in --version) echo "+version.Format()+";; completion) printf 'completion for %s\\n' \"$2\";; esac\n")
+	testutil.WriteCompletionGenerator(f.t, f.config.Generator, version.Format(), "completion for zsh\n")
 	executable := "/bin/" + name
 	f.config.Shells = func() shelldiscovery.Inventory {
 		return shelldiscovery.Inventory{Paths: []string{executable}, Default: executable}
@@ -260,7 +260,7 @@ func TestCompletionStatusScopesPendingItemsToSelectedFamily(t *testing.T) {
 		testutil.WriteExecutable(t, exe, "#!/bin/sh\nexit 1\n")
 	}
 	generator := filepath.Join(f.home, "generator")
-	testutil.WriteExecutable(t, generator, "#!/bin/sh\nif [ \"$1\" = --version ]; then\n  printf '%s\\n' '"+version.Format()+"'\nelse\n  printf 'fixture completion for leapmux\\n'\nfi\n")
+	testutil.WriteCompletionGenerator(t, generator, version.Format(), "fixture completion for leapmux\n")
 	f.config.Generator = generator
 	f.config.Shells = func() shelldiscovery.Inventory {
 		return shelldiscovery.Inventory{Paths: []string{bash, zsh}, Default: zsh}
@@ -627,4 +627,61 @@ func TestSetupRecoveryWithExplicitHubUsesTheAuthenticatedOwner(t *testing.T) {
 	denied := lookup()
 	assert.NotEqual(t, cli.ExitOK, denied.Code)
 	assert.NotContains(t, denied.Stdout, `"receipt"`)
+}
+
+func TestSetupCLIReportsAnUnavailableWindowsSystemDirectory(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("requires the Windows Program Files selection")
+	}
+	f := newSetupFixture(t)
+	out := f.run("setup", "--cli-dir", "system", "--dry-run", "--json")
+	assert.NotEqual(t, cli.ExitOK, out.Code)
+	var response struct {
+		Data struct {
+			Destinations []struct{ Review json.RawMessage }
+		}
+	}
+	require.NoError(t, json.Unmarshal([]byte(out.Stdout), &response), out.Stdout+out.Stderr)
+	require.Len(t, response.Data.Destinations, 1)
+	var review pb.PreviewSetupResponse
+	require.NoError(t, protojson.Unmarshal(response.Data.Destinations[0].Review, &review))
+	assert.Empty(t, review.ReviewDigest)
+	require.Len(t, review.Changes, 2)
+	for _, change := range review.Changes {
+		assert.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_NEEDS_REVIEW, change.Outcome)
+		assert.False(t, change.Actionable)
+		assert.Empty(t, change.Paths)
+	}
+	assert.NoDirExists(t, f.stateDir)
+}
+
+func TestSetupCLIProjectsStartupOptOutToEveryBashProfile(t *testing.T) {
+	command := newSetupCommand()
+	require.NoError(t, command.ParseFlags([]string{"--shell", "bash", "--no-startup-file", "bash"}))
+	selection, err := parseSelection(&cli.Invocation{Command: command}, false)
+	require.NoError(t, err)
+	profile := func(id string) *pb.SetupKey {
+		return &pb.SetupKey{Option: &pb.SetupKey_StartupProfileId{StartupProfileId: id}}
+	}
+	intent := selection.intent(&pb.InspectSetupResponse{
+		DestinationId: "fixture",
+		InstalledShells: []*pb.SetupShellInstallation{
+			{ProfileId: "interactive", Shell: pb.SetupShell_SETUP_SHELL_BASH, ProfileResolved: true},
+			{ProfileId: "login", Shell: pb.SetupShell_SETUP_SHELL_BASH},
+			{ProfileId: "zsh", Shell: pb.SetupShell_SETUP_SHELL_ZSH, ProfileResolved: true},
+		},
+		Options: []*pb.SetupOption{
+			{Key: profile("interactive"), Applicable: true},
+			{Key: profile("login")},
+			{Key: profile("zsh"), Applicable: true},
+		},
+	})
+	var ids []string
+	for _, choice := range intent.Changes {
+		if id := choice.Key.GetStartupProfileId(); id != "" {
+			assert.False(t, choice.Selected)
+			ids = append(ids, id)
+		}
+	}
+	assert.ElementsMatch(t, []string{"interactive", "login"}, ids)
 }

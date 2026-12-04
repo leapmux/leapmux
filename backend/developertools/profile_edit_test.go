@@ -264,3 +264,33 @@ func TestBashProfileKeepsPlainAssignmentsAndRejectsReadonlyStartup(t *testing.T)
 		}
 	})
 }
+
+func TestZshUninstallKeepsTheBoundaryBetweenUserLines(t *testing.T) {
+	profile := shellProfile{
+		installation: &leapmuxv1.SetupShellInstallation{Shell: leapmuxv1.SetupShell_SETUP_SHELL_ZSH, ProfileResolved: true},
+		loader:       "fpath=('dir' $fpath)",
+	}
+	before, err := editStartupProfile([]byte("export LANG=C"), profile, "", false, false)
+	require.NoError(t, err)
+	withLocalEdit := append(before.content, []byte("export EDITOR=vi\n")...)
+	removed, err := editStartupProfile(withLocalEdit, profile, before.blockDigest, true, false)
+	require.NoError(t, err)
+	assert.Equal(t, "export LANG=C\nexport EDITOR=vi\n", string(removed.content))
+}
+
+func TestManagedZshLoaderRequiresItsOriginalPlacement(t *testing.T) {
+	profile := shellProfile{
+		installation: &leapmuxv1.SetupShellInstallation{Shell: leapmuxv1.SetupShell_SETUP_SHELL_ZSH, ProfileResolved: true},
+		loader:       "fpath=('dir' $fpath)",
+	}
+	installed, err := editStartupProfile([]byte("autoload -Uz compinit\ncompinit\n"), profile, "", false, false)
+	require.NoError(t, err)
+	earlier := "autoload -Uz compinit\ncompinit\n" + installed.added
+	_, err = editStartupProfile([]byte(earlier), profile, installed.blockDigest, false, false)
+	assert.Error(t, err)
+
+	for _, input := range []string{"compinit () { :; }\n", profile.loader + "\ncompinit () { :; }\n"} {
+		_, err := editStartupProfile([]byte(input), profile, "", false, false)
+		assert.Error(t, err)
+	}
+}

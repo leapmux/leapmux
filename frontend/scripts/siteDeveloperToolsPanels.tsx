@@ -29,7 +29,7 @@ const windows = create(InspectSetupResponseSchema, {
     {
       name: 'PowerShell profile',
       key: {
-        option: { case: 'startupFile', value: SetupShell.POWERSHELL },
+        option: { case: 'startupProfileId', value: 'windows-powershell' },
       },
       state: SetupState.NEEDS_REVIEW,
       reason: 'Confirm the profile in the intended PowerShell host.',
