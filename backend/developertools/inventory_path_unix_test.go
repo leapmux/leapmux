@@ -15,6 +15,36 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+func TestSkillInventoryReportsTheDirectoryThatFailedInspection(t *testing.T) {
+	h, account := fileTestHost(t)
+	parent := filepath.Join(account.Home, ".agents")
+	root := filepath.Join(parent, "skills")
+	inspect := func() *pb.SetupOption {
+		t.Helper()
+		inventory, err := h.Inspect(t.Context(), nil)
+		require.NoError(t, err)
+		for _, option := range inventory.Options {
+			if option.Key.GetSkillTarget() == "agents" {
+				require.Equal(t, []string{root}, option.ResolvedPaths)
+				return option
+			}
+		}
+		t.Fatal("the inventory omitted the agents skill directory")
+		return nil
+	}
+	require.True(t, inspect().Applicable)
+	require.NoDirExists(t, parent)
+	require.NoError(t, os.Mkdir(parent, 0o700))
+	// Only this synthetic parent inside the private test home is group-writable.
+	require.NoError(t, os.Chmod(parent, 0o770))
+	option := inspect()
+	require.False(t, option.Applicable)
+	assert.Contains(t, option.Reason, parent)
+	assert.Contains(t, option.Reason, "write")
+	assert.NotContains(t, option.Reason, root)
+	assert.NoDirExists(t, root)
+}
+
 func TestInventoryIsolatesAnUnrepresentableShellPath(t *testing.T) {
 	h, a := fileTestHost(t)
 	invalid := filepath.Join(a.Home, "invalid-\xff")

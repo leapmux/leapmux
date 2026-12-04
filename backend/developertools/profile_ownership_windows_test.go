@@ -31,16 +31,22 @@ func TestWindowsProfileOwnershipStillRequiresARestrictedWriteACL(t *testing.T) {
 		name          string
 		owner         string
 		foreignAccess string
-		want          bool
+		reason        string
 	}{
-		{"account owner and read-only users", user, "FR", true},
-		{"account owner and writable users", user, "FW", false},
-		{"foreign owner and read-only users", "S-1-5-19", "FR", false},
+		{"account owner and read-only users", user, "FR", ""},
+		{"account owner and writable users", user, "FW", "another account or group to write"},
+		{"foreign owner and read-only users", "S-1-5-19", "FR", "owner differs from the current account"},
+		{"installer owner and read-only users", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", "FR", "system or administrator owner"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sd, err := windows.SecurityDescriptorFromString("O:" + tc.owner + "D:P(A;;FA;;;" + user + ")(A;;" + tc.foreignAccess + ";;;BU)")
 			require.NoError(t, err)
-			assert.Equal(t, tc.want, ownedProfileDescriptor(sd))
+			err = checkProfileDescriptor(sd)
+			if tc.reason == "" {
+				assert.NoError(t, err)
+			} else {
+				assert.ErrorContains(t, err, tc.reason)
+			}
 		})
 	}
 }

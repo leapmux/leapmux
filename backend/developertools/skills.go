@@ -69,8 +69,14 @@ func PolicyStoreIdentity(path string) (string, error) {
 	return id.object, e
 }
 func checkSkillDirectory(dir *os.File) error {
-	if !localSkillVolume(dir) || !ownedProfileDirectory(dir) {
-		return errors.New("this skill directory needs a private local coordinator")
+	if !localSkillVolume(dir) {
+		if runtime.GOOS == "windows" {
+			return fmt.Errorf("setup could not verify a fixed local drive for %s", dir.Name())
+		}
+		return fmt.Errorf("setup could not verify a supported local volume for %s", dir.Name())
+	}
+	if err := checkProfileOwnership(dir); err != nil {
+		return fmt.Errorf("setup cannot use %s for skills: %w", dir.Name(), err)
 	}
 	return nil
 }

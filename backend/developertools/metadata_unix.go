@@ -5,6 +5,7 @@ package developertools
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"syscall"
 
@@ -92,15 +93,24 @@ func copyAccessMetadata(source, target *os.File, meta backupMetadata) error {
 	return copyNativeACL(source, target)
 }
 
-func ownedProfileDirectory(file *os.File) bool {
+func checkProfileOwnership(file *os.File) error {
 	info, err := file.Stat()
 	if err != nil {
-		return false
+		return fmt.Errorf("cannot read ownership and permissions: %w", err)
 	}
 	s, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || s.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o022 != 0 {
-		return false
+	if !ok || s.Uid != uint32(os.Geteuid()) {
+		return errors.New("setup could not verify ownership by the current account")
+	}
+	if info.Mode().Perm()&0o022 != 0 {
+		return errors.New("the permissions allow another account or group to write")
 	}
 	acl, err := nativeACL(file)
-	return err == nil && safeProfileACL(acl)
+	if err != nil {
+		return fmt.Errorf("cannot read access rules: %w", err)
+	}
+	if !safeProfileACL(acl) {
+		return errors.New("setup cannot verify the access rules")
+	}
+	return nil
 }

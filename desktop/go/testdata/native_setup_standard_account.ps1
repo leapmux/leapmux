@@ -1,7 +1,7 @@
 # Run only on the disposable Windows package runner.
 param(
     [Parameter(Mandatory)][string]$Cli,
-    [ValidateSet('Parent','Prepare','Apply','Uninstall')][string]$Phase = 'Parent',
+    [ValidateSet('Parent','InspectSkills','Prepare','Apply','Uninstall')][string]$Phase = 'Parent',
     [string]$ExpectedSid
 )
 
@@ -14,6 +14,23 @@ function Invoke-NativeSetupCli([string]$Program, [string]$Step, [string[]]$Argum
         throw "Standard-user $Step exited with $code."
     }
     return $output
+}
+
+function Test-FirstUseSkillTarget([string]$Program, [string]$HomeDir) {
+    $root = Join-Path (Join-Path $HomeDir '.agents') 'skills'
+    if (Test-Path -LiteralPath $root) { throw "The first-use check expected an absent skill directory at $root." }
+    $json = Invoke-NativeSetupCli $Program 'first-use skill inspection' @('setup','status','--this-computer','--json')
+    $destinations = @(($json | ConvertFrom-Json).data.destinations)
+    if ($destinations.Count -ne 1 -or $destinations[0].status.home -ne $HomeDir) {
+        throw 'Setup did not inspect the disposable account home.'
+    }
+    $targets = @($destinations[0].status.options | Where-Object { $_.key.skill_target -eq 'agents' })
+    if ($targets.Count -ne 1 -or @($targets[0].resolved_paths).Count -ne 1 -or $targets[0].resolved_paths[0] -ne $root) {
+        throw "Setup did not report the default agents target at $root."
+    }
+    if (Test-Path -LiteralPath $root) { throw "Inspection created the skill directory at $root." }
+    if (!$targets[0].applicable) { throw "Setup refused the absent skill directory at $root. $($targets[0].reason)" }
+    return "The packaged CLI found the absent skill directory eligible at $root."
 }
 
 $ErrorActionPreference = 'Stop'
@@ -30,6 +47,10 @@ if ($Phase -ne 'Parent') {
     $env:APPDATA = [Environment]::GetFolderPath('ApplicationData')
     $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
     $env:TMP = $env:TEMP
+    if ($Phase -eq 'InspectSkills') {
+        Test-FirstUseSkillTarget $Cli $homeDir
+        return
+    }
     [IO.Directory]::CreateDirectory($env:TEMP) | Out-Null
     $profilePath = $PROFILE.CurrentUserAllHosts
     if (!$homeDir -or ![IO.Path]::GetFullPath($profilePath).StartsWith($homeDir+'\', [StringComparison]::OrdinalIgnoreCase)) {
@@ -116,6 +137,14 @@ try {
     New-Item -ItemType Directory -Path $stage | Out-Null
     Copy-Item -LiteralPath $Cli -Destination (Join-Path $stage 'leapmux.exe')
     Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $stage 'check.ps1')
+    # Check first use before creating any profile fixture. Run the profile checks
+    # even if this independent read-only inspection fails.
+    $skillFailure = $null
+    try { Write-Output (Invoke-StandardUser 'InspectSkills') }
+    catch {
+        $skillFailure = $_
+        [Console]::Error.WriteLine($_.Exception.Message)
+    }
     $prepared = (Invoke-StandardUser 'Prepare') | ConvertFrom-Json
     $profilePath = $prepared.profile
     $profileRecord = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$($account.SID.Value)'"
@@ -150,6 +179,7 @@ try {
     $removed = (Get-Acl -LiteralPath $profilePath -Audit).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Audit)
     if ($removed -cne $before) { throw 'Removing the completion block changed the profile audit rules.' }
     Write-Output 'The packaged CLI updated a standard-user PowerShell profile, removed its managed block twice, and preserved its explicit audit rules and original bytes.'
+    if ($skillFailure) { throw $skillFailure }
 } finally {
     try {
         if ($account) {

@@ -71,10 +71,9 @@ func TestHostedDeveloperToolsSetup(t *testing.T) {
 		checkAmbiguousNativeNuProfile(t, cli, nativeStatus(t, cli))
 	})
 	t.Run("packaged window", func(t *testing.T) {
-		inventory := nativeStatus(t, cli)
 		applied := false
 		initialPassed := t.Run("initial", func(t *testing.T) {
-			applied = checkPackagedSkillWindow(t, root, sidecar, home, inventory)
+			applied = checkPackagedSkillWindow(t, root, cli, sidecar, home)
 			if !applied {
 				t.Skip("the hosted session could not exercise the packaged window")
 			}
@@ -83,7 +82,7 @@ func TestHostedDeveloperToolsSetup(t *testing.T) {
 			if !initialPassed || !applied {
 				t.Skip("the initial packaged window did not complete Apply")
 			}
-			require.True(t, checkPackagedSkillWindow(t, root, sidecar, home, inventory), "the second packaged window did not reach Apply")
+			require.True(t, checkPackagedSkillWindow(t, root, cli, sidecar, home), "the second packaged window did not reach Apply")
 		})
 		if initialPassed && !applied {
 			t.Skip("the hosted session could not exercise the packaged window")

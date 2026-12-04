@@ -16,6 +16,7 @@ import (
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/solo/solotest"
 	"github.com/leapmux/leapmux/util/procutil"
+	"github.com/leapmux/leapmux/util/useronly"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -42,22 +43,20 @@ func packagedSkillChoices(t *testing.T, inventory *pb.InspectSetupResponse) []pa
 			choices = append(choices, packagedSkillChoice{Label: key.GetSkillName(), Selected: selected})
 		case *pb.SetupKey_SkillTarget:
 			selected := key.GetSkillTarget() == "agents"
-			target = target || (selected && option.Applicable)
+			if selected {
+				target = true
+				require.Truef(t, option.Applicable, "cannot use the agents directory %v: %s", option.ResolvedPaths, option.Reason)
+			}
 			choices = append(choices, packagedSkillChoice{Label: key.GetSkillTarget() + " skill directory", Selected: selected})
 		}
 	}
 	require.True(t, skill, "the package must include leapmux-review")
-	require.True(t, target, "the package must be able to review the agents directory")
+	require.True(t, target, "the inventory must include the agents directory")
 	return choices
 }
 
-func checkPackagedSkillWindow(t *testing.T, checkout, sidecar, home string, inventory *pb.InspectSetupResponse) bool {
+func checkPackagedSkillWindow(t *testing.T, checkout, cli, sidecar, home string) bool {
 	t.Helper()
-	choices, err := json.Marshal(packagedSkillChoices(t, inventory))
-	require.NoError(t, err)
-	choicesPath := filepath.Join(t.TempDir(), "skill choices.json")
-	require.NoError(t, os.WriteFile(choicesPath, choices, 0o600))
-
 	skillRoot := filepath.Join(home, ".agents", "skills")
 	stageNativeDirectory(t, skillRoot)
 	stageNativeDirectory(t, nativeDeveloperToolsState(t, home))
@@ -65,6 +64,13 @@ func checkPackagedSkillWindow(t *testing.T, checkout, sidecar, home string, inve
 	require.NoError(t, err)
 	assertNativePath(t, filepath.Join(home, ".config", "leapmux", "desktop", "desktop.json"), config)
 	stageNativeDirectory(t, filepath.Dir(config))
+
+	inventory := nativeStatus(t, cli)
+	assertNativePath(t, home, inventory.Home)
+	choices, err := json.Marshal(packagedSkillChoices(t, inventory))
+	require.NoError(t, err)
+	choicesPath := filepath.Join(t.TempDir(), "skill choices.json")
+	require.NoError(t, os.WriteFile(choicesPath, choices, 0o600))
 
 	skill := filepath.Join(skillRoot, "leapmux-review", "SKILL.md")
 	require.NoFileExists(t, skill)
@@ -130,7 +136,7 @@ func createNativeFixtureParent(t *testing.T, path string) {
 	if info, err := os.Lstat(path); os.IsNotExist(err) {
 		require.NotEqual(t, path, filepath.Dir(path), "the fixture volume must exist")
 		createNativeFixtureParent(t, filepath.Dir(path))
-		require.NoError(t, os.Mkdir(path, 0o700))
+		require.NoError(t, useronly.Mkdir(path))
 		identity := capturedNativeDirectory(t, path)
 		t.Cleanup(func() { assert.NoError(t, removeNativeDirectory(path, identity, os.Remove)) })
 	} else {
@@ -150,7 +156,7 @@ func stageNativeDirectory(t *testing.T, path string) {
 	preserveNativeEntry(t, path, func() error {
 		return removeNativeDirectory(path, identity, os.RemoveAll)
 	})
-	require.NoError(t, os.Mkdir(path, 0o700))
+	require.NoError(t, useronly.Mkdir(path))
 	identity = capturedNativeDirectory(t, path)
 }
 
@@ -198,6 +204,9 @@ func TestPackagedSetupRemovesParentsCreatedForTheFixture(t *testing.T) {
 	require.True(t, t.Run("install", func(t *testing.T) {
 		root := filepath.Join(parent, "missing intermediate", "fixture")
 		stageNativeDirectory(t, root)
+		for _, directory := range []string{parent, filepath.Dir(root), root} {
+			require.NoError(t, useronly.VerifyDirectory(directory))
+		}
 		require.NoError(t, os.WriteFile(filepath.Join(root, "installed"), []byte("fixture"), 0o600))
 	}))
 	require.NoDirExists(t, parent)

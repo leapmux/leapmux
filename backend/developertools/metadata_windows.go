@@ -2,6 +2,7 @@ package developertools
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"runtime"
 	"unsafe"
@@ -146,19 +147,32 @@ func protectStagedDACL(handle windows.Handle) error {
 		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
 }
 
-func ownedProfileDirectory(file *os.File) bool {
+func checkProfileOwnership(file *os.File) error {
 	sd, err := windows.GetSecurityInfo(windows.Handle(file.Fd()), windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
-		return false
+		return fmt.Errorf("cannot read the owner and access rules: %w", err)
 	}
-	return ownedProfileDescriptor(sd)
+	return checkProfileDescriptor(sd)
 }
 
-func ownedProfileDescriptor(sd *windows.SECURITY_DESCRIPTOR) bool {
+func checkProfileDescriptor(sd *windows.SECURITY_DESCRIPTOR) error {
 	owned, err := useronly.DescriptorOwnedByCurrentUser(sd)
-	if err != nil || !owned {
-		return false
+	if err != nil {
+		return err
+	}
+	if !owned {
+		owner, _, err := sd.Owner()
+		if err != nil {
+			return fmt.Errorf("cannot identify the owner: %w", err)
+		}
+		if privilegedSID(owner) {
+			return errors.New("Windows reports a system or administrator owner outside this account's accepted owners")
+		}
+		return errors.New("the owner differs from the current account and its default owner")
 	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
-	return err == nil && trustedWriteACL(sd, user.User.Sid)
+	if err != nil {
+		return fmt.Errorf("cannot identify the current account: %w", err)
+	}
+	return checkWriteACL(sd, user.User.Sid)
 }

@@ -117,6 +117,10 @@ func startupPathsThroughCreatedParent(paths []*pb.SetupProfilePath, before, afte
 	return current, changed
 }
 
+func ownedProfileDirectory(file *os.File) bool {
+	return checkProfileOwnership(file) == nil
+}
+
 func profileWritable(path string, file observedFile) bool {
 	if file.mode.Perm()&0o222 == 0 {
 		return false
