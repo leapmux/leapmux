@@ -46,7 +46,8 @@ func TestWindowsFileWriterPreservesNativeACL(t *testing.T) {
 			require.NoError(t, err)
 			step.ParentIdentity, step.BeforeIdentity, step.BeforeObjectId, step.BeforeDigest = before.ancestor, before.revision(), before.identity.object, before.digest
 			expected := windowsFixtureMetadata(t, step.Path)
-			control, inherited := windowsFixtureDACL(t, expected)
+			visibleBefore := windowsFixtureAccessView(t, step.Path)
+			control, inherited := windowsFixtureDACL(t, visibleBefore)
 			const protectedDACL = windows.SE_DACL_PROTECTED
 			if name == "protected" {
 				require.NotZero(t, control&protectedDACL)
@@ -56,10 +57,13 @@ func TestWindowsFileWriterPreservesNativeACL(t *testing.T) {
 				require.Positive(t, inherited)
 			}
 			var staged backupMetadata
+			var stagedFile observedFile
 			writer := fileWriter{
 				store: store, journal: journal, persist: func() error { return store.save(journal, false) },
 				afterPrepared: func(string) {
 					staged = windowsFixtureMetadata(t, step.StagedPath)
+					stagedFile, err = observeRegular(t.Context(), step.StagedPath, false)
+					require.NoError(t, err)
 					placeholder, statErr := observeRegular(t.Context(), step.CapturePath, false)
 					require.NoError(t, statErr)
 					assert.Equal(t, step.CapturePlaceholderIdentity, placeholder.identity.object)
@@ -80,6 +84,13 @@ func TestWindowsFileWriterPreservesNativeACL(t *testing.T) {
 					backup, verifyErr := verifiedBackup(t.Context(), recoveryDir, step)
 					assert.NoError(t, verifyErr, "backup verification after capture")
 					assert.Equal(t, step.BackupPath, backup)
+				},
+				afterPublication: func(string) {
+					published, statErr := observeRegular(t.Context(), step.Path, false)
+					require.NoError(t, statErr)
+					assert.Equal(t, stagedFile.identity, published.identity, "published NTFS object identity and link count")
+					assert.Equal(t, stagedFile.digest, published.digest, "published payload digest")
+					assert.Equal(t, visibleBefore, windowsFixtureAccessView(t, step.Path), "published ACL in the reviewed directory")
 				},
 			}
 			err = writer.write(t.Context(), step)
@@ -128,9 +139,19 @@ func windowsFixtureMetadata(t *testing.T, path string) backupMetadata {
 	return meta
 }
 
-func windowsFixtureDACL(t *testing.T, metadata backupMetadata) (windows.SECURITY_DESCRIPTOR_CONTROL, int) {
+func windowsFixtureAccessView(t *testing.T, path string) string {
 	t.Helper()
-	sd := windowsFixtureDescriptor(t, string(metadata.Security))
+	file, err := os.Open(path)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, file.Close()) }()
+	sd, err := windows.GetSecurityInfo(windows.Handle(file.Fd()), windows.SE_FILE_OBJECT, accessInformation)
+	require.NoError(t, err)
+	return sd.String()
+}
+
+func windowsFixtureDACL(t *testing.T, sddl string) (windows.SECURITY_DESCRIPTOR_CONTROL, int) {
+	t.Helper()
+	sd := windowsFixtureDescriptor(t, sddl)
 	control, _, err := sd.Control()
 	require.NoError(t, err)
 	acl, _, err := sd.DACL()

@@ -17,18 +17,56 @@ func readMetadata(file *os.File) (backupMetadata, error) {
 	if err != nil {
 		return backupMetadata{}, err
 	}
-	sd, err := windows.GetSecurityInfo(windows.Handle(file.Fd()), windows.SE_FILE_OBJECT, accessInformation)
+	sddl, err := storedFileAccess(file)
 	if err != nil {
 		return backupMetadata{}, err
-	}
-	sddl := sd.String()
-	if sddl == "" {
-		return backupMetadata{}, errors.New("the file has no readable security descriptor")
 	}
 	return backupMetadata{Mode: uint32(info.Mode().Perm()), ModifiedNanos: info.ModTime().UnixNano(), Security: []byte(sddl)}, nil
 }
 
-var ntSetSecurityObject = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtSetSecurityObject")
+var (
+	ntdll                 = windows.NewLazySystemDLL("ntdll.dll")
+	ntQuerySecurityObject = ntdll.NewProc("NtQuerySecurityObject")
+	ntSetSecurityObject   = ntdll.NewProc("NtSetSecurityObject")
+)
+
+// GetSecurityInfo with SE_FILE_OBJECT can attribute inherited entries to the
+// current parent. The journal compares the descriptor on the same open object
+// as it moves between the reviewed directory and private recovery.
+func storedFileAccess(file *os.File) (string, error) {
+	const maxDescriptorBytes = 1 << 20
+	handle := windows.Handle(file.Fd())
+	defer runtime.KeepAlive(file)
+	size := uint32(256)
+	for {
+		// A native self-relative descriptor requires an aligned buffer.
+		words := make([]uint64, (size+7)/8)
+		var needed uint32
+		ptr := unsafe.Pointer(&words[0])
+		result, _, _ := ntQuerySecurityObject.Call(uintptr(handle), uintptr(accessInformation), uintptr(ptr), uintptr(size), uintptr(unsafe.Pointer(&needed)))
+		status := windows.NTStatus(result)
+		if status == windows.STATUS_BUFFER_TOO_SMALL || status == windows.STATUS_BUFFER_OVERFLOW {
+			if needed <= size || needed > maxDescriptorBytes {
+				return "", errors.New("invalid file security descriptor size")
+			}
+			size = needed
+			continue
+		}
+		if status != 0 {
+			return "", status.Errno()
+		}
+		descriptor := (*windows.SECURITY_DESCRIPTOR)(ptr)
+		if !descriptor.IsValid() || descriptor.Length() > size {
+			return "", errors.New("invalid stored file security descriptor")
+		}
+		sddl := descriptor.String()
+		runtime.KeepAlive(words)
+		if sddl == "" {
+			return "", errors.New("the file has no readable security descriptor")
+		}
+		return sddl, nil
+	}
+}
 
 func copyAccessMetadata(_, target *os.File, m backupMetadata) error {
 	sd, err := windows.SecurityDescriptorFromString(string(m.Security))
