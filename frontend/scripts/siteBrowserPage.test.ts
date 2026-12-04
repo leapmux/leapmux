@@ -1,4 +1,4 @@
-import type { SiteBrowserPageServer } from './siteBrowserPage'
+import type { SiteBrowserPageServer, SiteBrowserTheme } from './siteBrowserPage'
 import { Buffer } from 'node:buffer'
 import { readFileSync } from 'node:fs'
 import { request } from 'node:http'
@@ -16,8 +16,8 @@ afterEach(async () => {
     await server.close()
 })
 
-async function startedServer(): Promise<SiteBrowserPageServer> {
-  const server = await startSiteBrowserPageServer()
+async function startedServer(theme: SiteBrowserTheme = 'light'): Promise<SiteBrowserPageServer> {
+  const server = await startSiteBrowserPageServer(theme)
   started.push(server)
   return server
 }
@@ -71,6 +71,19 @@ describe('startSiteBrowserPageServer', () => {
     expect((await rawRequest(server.url, `${SETTINGS_PAGE_PATH}?tab=profile`)).status).toBe(200)
   })
 
+  it('serves the selected theme even when the URL query has another theme', async () => {
+    const light = await startedServer('light')
+    const dark = await startedServer('dark')
+    const [lightPage, darkPage] = await Promise.all([
+      rawRequest(light.url, `${SETTINGS_PAGE_PATH}?theme=dark`),
+      rawRequest(dark.url, `${SETTINGS_PAGE_PATH}?theme=light`),
+    ])
+
+    expect(lightPage.body).toContain('<html lang="en" data-theme="light">')
+    expect(darkPage.body).toContain('<html lang="en" data-theme="dark">')
+    expect(darkPage.body).toMatch(/:root\[data-theme="dark"\]\s*\{\s*color-scheme: dark/)
+  })
+
   it('answers 404 for any other path, and for a target that starts with two slashes', async () => {
     const server = await startedServer()
     for (const target of [
@@ -102,7 +115,7 @@ describe('startSiteBrowserPageServer', () => {
   })
 
   it('frees its port on close, and returns the first close to a second call', async () => {
-    const server = await startSiteBrowserPageServer()
+    const server = await startSiteBrowserPageServer('light')
     const first = server.close()
     expect(server.close()).toBe(first)
     await first

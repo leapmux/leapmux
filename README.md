@@ -832,7 +832,7 @@ task docker-build-alpine-browser
 task docker-build-ubuntu-browser
 ```
 
-A browser image runs `leapmux daemon worker browser check --stray-traffic` as its last build step, so a browser that cannot start, or that connects to the network by itself, fails the build.
+See the [Browser Tabs guide](https://leapmux.dev/docs/using/browser/) for opening and driving a tab. A browser image runs `leapmux daemon worker browser check --stray-traffic` as its last build step, so a browser that cannot start, or that connects to the network by itself, fails the build.
 
 The default build targets `linux/amd64` and `linux/arm64`.
 You can override the platform and tag:

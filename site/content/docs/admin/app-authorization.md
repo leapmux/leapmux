@@ -66,6 +66,8 @@ Every grant is a set of scopes rendered as plain-language sentences on the conse
 | `browser:write` | Act in your browser tabs: open pages, click, type, upload files, and run scripts in them. |
 | `browser:control` | Act as you in your browser tabs: take control from agents, answer their approvals, and change which agents may use them. |
 
+A connected app needs `browser:control` to use Browser tabs. It includes `browser:read` and `browser:write` and lets the app act as the user. Tab-scoped callers use the narrower scopes with their own tab identity. See [Who counts as the user](/docs/using/browser/#who-counts-as-the-user).
+
 Four rules govern all grants:
 
 - **Permissions only subtract.** A grant narrows what an account can already do; granting `admin:users` on a non-admin account grants no admin access.

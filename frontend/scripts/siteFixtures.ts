@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path'
 import { PICK_PAGES_DIR } from '../tests/e2e/helpers/testPages'
 import { initGitRepo } from '../tests/e2e/helpers/worktree'
 import { fixtureGit } from './fixtureGit'
+import { settingsPageHtml } from './siteBrowserPage'
 
 export interface FixtureRepos {
   paymentsMain: string
@@ -326,6 +327,7 @@ export function createFixtureRepos(runDir: string): FixtureRepos {
   initGitRepo(billingWebRepo)
   fixtureGit(billingWebRepo, 'remote', 'add', 'origin', 'https://github.com/acme/billing-web.git')
   writeFile(join(billingWebRepo, 'package.json'), BILLING_WEB_PACKAGE_JSON)
+  writeFile(join(billingWebRepo, 'settings.html'), settingsPageHtml('light'))
   mkdirSync(join(billingWebRepo, 'src'), { recursive: true })
   copyFileSync(join(PICK_PAGES_DIR, 'src', 'SaveBar.tsx'), join(billingWebRepo, 'src', 'SaveBar.tsx'))
   fixtureGit(billingWebRepo, 'add', '.')

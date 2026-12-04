@@ -61,7 +61,7 @@ import { chooseClipSource } from './lib/clip-source.mjs';
   function videoSource(video) {
     return chooseClipSource({
       small: video.dataset.videoSrc,
-      large: video.dataset.videoSrc2x,
+      large: video.getAttribute('data-video-src-2x'),
       smallWidth: video.getAttribute('width'),
       cssWidth: video.clientWidth,
       devicePixelRatio: window.devicePixelRatio,

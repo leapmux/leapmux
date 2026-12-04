@@ -62,7 +62,7 @@ These settings control chat display, composer behavior, Worker-installed Agent S
 | **Enter key behavior** | This device | `⌘Enter` / `Ctrl+Enter` sends | Composer **[+]** menu | Switches between `⌘Enter` / `Ctrl+Enter` sends and plain `Enter` sends. |
 | **Composer status bar** | This device | On | Composer **[+]** menu | Shows or hides the branch, model, effort, and mode chips below the composer. |
 | **Agent skills** | Account (per Worker) | None enabled | `leapmux skill` CLI | Installs and optionally auto-syncs curated LeapMux skills on each connected Worker across `~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills`, `~/.cursor/skills`, and `~/.gemini/skills`. See [Agent Skills](/docs/using/agent-skills/). |
-| **Agents and browsers** | Account (per Worker) | On | None | Sets whether agents may open and drive browser tabs on each online Worker: **Off** refuses every agent's browser command, **Ask** makes each agent's first command in a browser tab wait until you allow it, and **On** lets agents use browsers. An offline Worker shows as unavailable. See [Browser Tabs](/docs/using/browser/). |
+| **Agents and browsers** | Account (per Worker) | On | None | Sets whether agents may open and drive browser tabs on each online Worker: **Off** refuses every agent's browser command, **Ask** pauses each agent's first command to read, act in, or wait on a browser tab until you answer, and **On** lets agents use browsers. An offline Worker shows as unavailable. See [Browser Tabs](/docs/using/browser/). |
 
 ## Terminal
 
