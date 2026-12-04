@@ -165,3 +165,36 @@ func TestSoloStart_SharesOneShutdownDeadlineBetweenTheHubAndTheWorker(t *testing
 	assert.Positive(t, left, "an ordinary shutdown must finish well before the deadline")
 	assert.LessOrEqual(t, left, lifecycle.ShutdownDrainTimeout, "Stop must start the shared deadline")
 }
+
+func TestInstanceShutdownCancelsTheWorkerBeforeAnAdmittedSetupDrains(t *testing.T) {
+	association, assertJournal := developertoolstest.HoldVerificationLock(t)
+	clock := testutil.NewQuartzMock(t)
+	cancelled := make(chan struct{})
+	hubCancelled := make(chan struct{})
+	inst := &Instance{
+		shutdownDeadline: drain.NewDeadline(clock, time.Minute),
+		cancelWorker:     func() { close(cancelled) },
+		cancelHub:        func() { close(hubCancelled) },
+	}
+	inst.workerDrained.Add()
+	inst.association.Store(association)
+	go inst.shutdown()
+	ctx := testutil.DeadlineContext(t)
+	select {
+	case <-cancelled:
+	case <-ctx.Done():
+		t.Fatal("Solo waited for setup before cancelling the Worker")
+	}
+	select {
+	case <-hubCancelled:
+		t.Fatal("Solo stopped the Hub before the Worker drained")
+	default:
+	}
+	inst.workerDrained.Done()
+	select {
+	case <-hubCancelled:
+	case <-ctx.Done():
+		t.Fatal("Solo did not stop the Hub after the Worker drained")
+	}
+	assertJournal()
+}

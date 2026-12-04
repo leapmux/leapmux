@@ -58,6 +58,11 @@ func TestHelperRemoteBridgeWorker(t *testing.T) {
 			time.Sleep(5 * time.Millisecond)
 		}
 	}
+	if path := os.Getenv("LEAPMUX_TEST_BRIDGE_HELPER_EPHEMERAL_FILE"); path != "" {
+		if err := atomicfile.WriteFile(path, []byte(os.Getenv(EphemeralSetupEnv)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	rt, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{
 		Mode:      lifecycle.RoleWorker,
 		DataDir:   dataDir,
@@ -98,6 +103,37 @@ func helperWorkerCommand(t *testing.T, extraEnv ...string) func(dataDir, workerN
 		env = append(env, extraEnv...)
 		cmd.Env = env
 		return cmd
+	}
+}
+
+func TestDetachedWorkerGetsItsOwnRegistrationLifetime(t *testing.T) {
+	isolatedRuntimeEnv(t)
+	for _, tc := range []struct {
+		name            string
+		ephemeral       bool
+		inherited, want string
+	}{
+		{name: "persistent", inherited: "1", want: "0"},
+		{name: "ephemeral", ephemeral: true, inherited: "0", want: "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(EphemeralSetupEnv, tc.inherited)
+			dir := t.TempDir()
+			record := filepath.Join(dir, "ephemeral")
+			options := RemoteBridgeOptions{
+				WorkerCommand:         helperWorkerCommand(t, "LEAPMUX_TEST_BRIDGE_HELPER_EPHEMERAL_FILE="+record),
+				StartupObserveTimeout: 10 * time.Second,
+			}
+			paths, err := lifecycle.PathsFor(dir)
+			require.NoError(t, err)
+			require.NoError(t, wakeOrSpawnDetachedWorker(t.Context(), BootstrapEnvelope{Ephemeral: tc.ephemeral}, dir, paths, options))
+			t.Cleanup(func() {
+				_, _ = lifecycle.Stop(context.Background(), lifecycle.RoleWorker, dir)
+			})
+			actual, err := os.ReadFile(record)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, string(actual))
+		})
 	}
 }
 

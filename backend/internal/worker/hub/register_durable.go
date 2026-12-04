@@ -380,10 +380,11 @@ func recoverPendingRegistration(
 	res, regErr := registerFn(ctx, opts.Endpoint, regOpts)
 	if regErr == nil {
 		st := &workerconfig.State{
-			HubURL:      targetHubURL,
-			WorkerID:    res.WorkerID,
-			AuthToken:   res.AuthToken,
-			KeyMaterial: pending.KeyMaterial,
+			HubURL:         targetHubURL,
+			WorkerID:       res.WorkerID,
+			AuthToken:      res.AuthToken,
+			HubAuthorityID: res.HubAuthorityID,
+			KeyMaterial:    pending.KeyMaterial,
 		}
 		if saveErr := store.SaveState(st); saveErr != nil {
 			return nil, false, fmt.Errorf("save recovered worker state: %w", saveErr)
@@ -510,10 +511,11 @@ func registerFresh(
 	}
 
 	st := &workerconfig.State{
-		HubURL:      targetHubURL,
-		WorkerID:    res.WorkerID,
-		AuthToken:   res.AuthToken,
-		KeyMaterial: newPending.KeyMaterial,
+		HubURL:         targetHubURL,
+		WorkerID:       res.WorkerID,
+		AuthToken:      res.AuthToken,
+		HubAuthorityID: res.HubAuthorityID,
+		KeyMaterial:    newPending.KeyMaterial,
 	}
 	if err := store.SaveState(st); err != nil {
 		// The Hub committed registration, but durable local publication is

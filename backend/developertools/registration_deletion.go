@@ -59,7 +59,8 @@ func writeRegistrationDeletion(ctx context.Context, a Account, evidence *pb.Setu
 // An immutable record can be saved while an earlier admission holds the account
 // lock. A pending epoch covers a journal that the admission saves later.
 func (h *Host) PersistWorkerDeletion(ctx context.Context, binding *pb.SetupPolicyBinding, pendingEpoch string) error {
-	if !completeRegistrationBinding(binding) || pendingEpoch != "" && !canonicalUUID(pendingEpoch) {
+	if binding.GetAuthorityId() == "" || binding.GetWorkerId() == "" || binding.GetStoreId() == "" ||
+		pendingEpoch != "" && (!canonicalUUID(pendingEpoch) || !completeRegistrationBinding(binding)) {
 		return errors.New("incomplete Worker deletion evidence")
 	}
 	a, err := h.config.Account(ctx)
@@ -90,13 +91,17 @@ func (h *Host) PersistWorkerDeletion(ctx context.Context, binding *pb.SetupPolic
 	seen := map[string]bool{pendingEpoch: true}
 	for _, journal := range all {
 		priorEpoch := journal.GetRegistrationEpoch()
-		if seen[priorEpoch] || !canonicalUUID(priorEpoch) || !sameBinding(journal.GetPolicyBinding(), binding) ||
+		prior := journal.GetPolicyBinding()
+		if seen[priorEpoch] || !canonicalUUID(priorEpoch) || !completeRegistrationBinding(prior) ||
+			prior.AuthorityId != binding.AuthorityId || prior.WorkerId != binding.WorkerId || prior.StoreId != binding.StoreId ||
+			binding.OwnerId != "" && prior.OwnerId != binding.OwnerId ||
 			!slices.ContainsFunc(journal.GetUnits(), func(unit *pb.SetupJournalUnit) bool {
 				return unit.GetReservationState() == pb.SetupReservationState_SETUP_RESERVATION_STATE_HELD
 			}) {
 			continue
 		}
-		if err := writeRegistrationDeletion(ctx, a, evidence, priorEpoch); err != nil {
+		historical := &pb.SetupOrphanEvidence{Original: prior, Reason: pb.SetupOrphanReason_SETUP_ORPHAN_REASON_REGISTRATION_DELETED}
+		if err := writeRegistrationDeletion(ctx, a, historical, priorEpoch); err != nil {
 			return err
 		}
 		seen[priorEpoch] = true

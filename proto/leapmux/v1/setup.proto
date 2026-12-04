@@ -560,6 +560,9 @@ message SetupStartupRefresh {
 message SetupLocalReconciliation {
   string reservation_id = 1;
   string observed_revision = 2;
+  SetupPolicyBinding suspend_policy = 3;
+  // File and policy evidence stays stable when this operation suspends updates.
+  string observed_state_revision = 4;
 }
 
 message SetupCreatedDirectory {

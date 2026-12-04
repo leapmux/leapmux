@@ -89,7 +89,8 @@ type Params struct {
 	// or left unset, and the delegation lane would then either fail or open a
 	// second connection pool against the same Hub. Reading it off the Client
 	// makes both impossible.
-	AuthToken string
+	AuthToken      string
+	HubAuthorityID string
 
 	// SeedRegisteredBy is a DB-sourced guess at the worker owner. The Hub
 	// overrides it on every connect and is the authority; leaving it empty
@@ -273,10 +274,7 @@ func Wire(p Params) *Wiring {
 		panic(fmt.Sprintf("bootstrap: %v", err))
 	}
 
-	var hubURL string
-	if p.Client != nil && p.Client.Endpoint() != nil {
-		hubURL = p.Client.Endpoint().URL()
-	}
+	p.Client.SetHubAuthority(p.HubAuthorityID)
 	svc := service.New(service.Config{
 		CheckNotificationWorkspace: func(ctx context.Context, workspaceID string) error {
 			return p.Client.CheckNotificationWorkspace(ctx, p.AuthToken, workspaceID)
@@ -301,7 +299,7 @@ func Wire(p Params) *Wiring {
 		WorkerID:            p.WorkerID,
 		Name:                p.Name,
 		ControlCLI:          p.ControlCLI,
-		SetupAuthority:      hubURL,
+		SetupAuthority:      p.HubAuthorityID,
 		SetupAccount:        p.SetupAccount,
 		SetupCommandSource:  developertools.StableWorkerCLI(p.ControlCLI, p.DataDir),
 		EphemeralSetup:      os.Getenv(sshworker.EphemeralSetupEnv) == "1",
@@ -477,7 +475,7 @@ func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Di
 		TabTunnels:    svc.TabTunnels,
 		Delegation:    delegation,
 		OwnerUsername: svc.OwnerUsername,
-		HubURL:        svc.SetupAuthority,
+		HubURL:        p.Client.Endpoint().URL(),
 		// The tab sockets close only after the service stopped, so a tunnel
 		// session of a tab reads the end of this lifetime to state that this
 		// Worker stops.
@@ -608,7 +606,17 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 	// through a cleanup path (the per-exit handler keeps the state for a possible
 	// relaunch).
 	periodicCtx, cancelPeriodic := context.WithCancel(p.Ctx)
+	setupReadyNudge := make(chan struct{})
+	go func() {
+		defer close(setupReadyNudge)
+		select {
+		case <-periodicCtx.Done():
+		case <-svc.SetupStartupDone():
+			reconciler.Trigger()
+		}
+	}()
 	periodicLoops := []<-chan struct{}{
+		setupReadyNudge,
 		// Hard-delete agents and terminals closed longer than retention, and
 		// inputs removed from a queue longer than the queue's own retention.
 		service.StartCleanupLoop(periodicCtx, queries, svc.InputQueue),
@@ -695,7 +703,7 @@ func nudgeOnNewOwner(svc *service.Service, nudge func()) func(*leapmuxv1.WorkerI
 	return func(identity *leapmuxv1.WorkerIdentity) bool {
 		outcome := svc.ApplyWorkerIdentity(identity)
 		if outcome != service.IdentityRefused {
-			svc.AcceptSetupIdentity(context.Background(), identity.GetRegisteredBy())
+			svc.QueueSetupIdentity(context.Background(), identity.GetHubAuthorityId(), identity.GetRegisteredBy())
 		}
 		if outcome == service.IdentityNewOwner {
 			nudge()

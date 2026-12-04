@@ -2150,3 +2150,26 @@ func TestConfigureDoesNotRaceALiveReader(t *testing.T) {
 	assert.Equal(t, testValue{Host: "late.example"}, m.Effective(m.Snapshot(ctx), k),
 		"the late registration applies once the readers stop")
 }
+
+func TestHubAuthorityBelongsToTheDatabase(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "hub.db")
+	keys := newTestKeystore(t)
+	first, err := sqlite.Open(path, sqlitedb.Config{}, keys)
+	require.NoError(t, err)
+	defer func() { _ = first.Close() }()
+	initial, err := EnsureHubAuthority(t.Context(), first.Settings())
+	require.NoError(t, err)
+	require.NotEmpty(t, initial)
+
+	otherProcess, err := sqlite.Open(path, sqlitedb.Config{}, keys)
+	require.NoError(t, err)
+	defer func() { _ = otherProcess.Close() }()
+	same, err := EnsureHubAuthority(t.Context(), otherProcess.Settings())
+	require.NoError(t, err)
+	assert.Equal(t, initial, same)
+
+	different, err := EnsureHubAuthority(t.Context(), newSettingsTestStore(t).Settings())
+	require.NoError(t, err)
+	assert.NotEqual(t, initial, different)
+}

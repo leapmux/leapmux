@@ -44,6 +44,7 @@ func (a Account) stateRoot() string {
 type Config struct {
 	EphemeralRegistration bool
 	PolicyDirectory       string
+	HubURL                string
 	// AdmitUnit obtains permission from the live transport before a unit enters
 	// the filesystem coordinator. The caller releases it after the durable result.
 	AdmitUnit func(context.Context, Principal) (func(), error)
@@ -77,6 +78,7 @@ type Host struct {
 	probeProfile                 func(context.Context, Account, *shelldiscoveryProfileProbe) string
 	verifySpelling               func(context.Context, *Host, Account, shellVerification, string) error
 	beforeSkillComparison        func(path string)
+	afterLocalPolicySuspended    func()
 }
 
 func New(config Config) *Host {

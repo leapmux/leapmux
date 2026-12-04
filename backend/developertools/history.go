@@ -60,14 +60,11 @@ func (s journalStore) save(j *leapmuxv1.SetupJournal, newRecord bool) error {
 			return e
 		}
 		if current.Receipt.JournalRevision != j.Receipt.JournalRevision {
-			// The lifecycle callback can append positive orphan evidence between
-			// two units of the operation. A later owner write must preserve it.
+			// Preserve the persisted registration evidence, including a
+			// lifecycle callback's decision to clear it.
 			for _, known := range current.Units {
-				if known.OrphanEvidence == nil {
-					continue
-				}
 				for _, u := range j.Units {
-					if u.UnitId == known.UnitId && u.OrphanEvidence == nil {
+					if u.UnitId == known.UnitId {
 						u.OrphanEvidence = proto.CloneOf(known.OrphanEvidence)
 					}
 				}

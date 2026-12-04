@@ -545,6 +545,9 @@ func (m *Manager) buildSnapshotWith(rows []store.SettingRow, overrides map[strin
 	}
 	orphans := make(map[string]bool)
 	for key := range stored {
+		if key == hubAuthorityKey {
+			continue
+		}
 		if _, known := m.byName[key]; !known {
 			// A row for a key no longer registered (setting removed, or a
 			// hub version that never knew it). Harmless: nobody reads it.

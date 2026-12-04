@@ -679,7 +679,7 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 					retained = append(retained, f.row.Path)
 					continue
 				}
-				if !s.principal.CanReadFiles && h.command == nil {
+				if !s.principal.CanReadFiles {
 					return ErrFileReadRequired
 				}
 				c.review.Action = pb.SetupAction_SETUP_ACTION_BACK_UP_AND_REPLACE
@@ -716,7 +716,7 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 				delete(identities, f.row.Name)
 			}
 			c.step.PhysicalKeys = physical
-			c.step.FileReadRequired = protected && h.command == nil
+			c.step.FileReadRequired = protected
 			out.add(c)
 		}
 		if !maps.Equal(desired, current) || copy.marker != nil && !maps.Equal(identities, copy.marker.FileIdentities) || !removeCopy && len(desired) > 0 && copy.marker != nil && copy.marker.Version != skills.BundledVersion() {

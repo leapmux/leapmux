@@ -113,7 +113,7 @@ func (a *App) setupHostForRequest(ctx context.Context, c *desktopConnection, exp
 	host := a.setup
 	if running {
 		d, ok := association.Current()
-		if !ok || d.AuthorityID != authority || !host.MatchesAccount(ctx, d) {
+		if !ok || d.HubURL != authority || !host.MatchesAccount(ctx, d) {
 			return nil, errors.New("the local Worker has no matching verified setup identity")
 		}
 		host, err = association.Bind(d, "desktop", owner, binding, true)

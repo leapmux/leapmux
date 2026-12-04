@@ -55,12 +55,16 @@ type SendFunc func(msg *leapmuxv1.ConnectRequest) error
 // worker-side RPC handler. Its methods ARE the handlers; RegisterAll wires
 // them into the inner-RPC dispatcher.
 type Service struct {
-	setupAssociation    developertools.SetupAssociation
-	setupLifecycle      sync.Mutex
-	setupRefresh        drain.Counter
-	setupRefreshBinding string
-	setupContext        context.Context
-	cancelSetup         context.CancelFunc
+	setupAssociation      developertools.SetupAssociation
+	setupLifecycle        sync.Mutex
+	setupRefresh          drain.Counter
+	setupWork             *setupIdentityWork
+	setupRefreshCompleted map[string]bool
+	setupStartupDone      chan struct{}
+	setupStartupOnce      sync.Once
+	refreshSetupSkills    func(context.Context, *developertools.Host) error
+	setupContext          context.Context
+	cancelSetup           context.CancelFunc
 
 	// ---- Injected wiring: assigned during construction and bootstrap
 	// (New, then the worker entry points cmd/leapmux/worker.go and
@@ -756,7 +760,7 @@ func New(cfg Config) *Service {
 	output.DataDir = cfg.DataDir
 	sshAutoConnectCtx, sshAutoConnectCancel := context.WithCancel(context.Background())
 	setupContext, cancelSetup := context.WithCancel(context.Background())
-	svc := &Service{setupContext: setupContext, cancelSetup: cancelSetup,
+	svc := &Service{setupContext: setupContext, cancelSetup: cancelSetup, setupStartupDone: make(chan struct{}), setupRefreshCompleted: map[string]bool{},
 		Config:               cfg,
 		Queries:              queries,
 		Watchers:             watchers,
@@ -1273,11 +1277,9 @@ func (svc *Service) Shutdown() {
 
 func (svc *Service) shutdown() {
 	svc.setupLifecycle.Lock()
-	svc.setupAssociation.Disconnect()
+	setupDone := svc.setupAssociation.Stop()
 	svc.setupLifecycle.Unlock()
 	svc.cancelSetup()
-	svc.ShutdownDeadline.Wait(svc.setupAssociation.Stop(), "developer tools writes did not finish before Worker shutdown")
-	svc.ShutdownDeadline.Wait(svc.setupRefresh.DoneChan(), "skill refresh did not finish before Worker shutdown")
 
 	// Set the Output-level shutdown latch too: a shutdown-driven StopAll below
 	// must leave background-task rows ACTIVE so the NEXT boot's RestoreState
@@ -1305,6 +1307,8 @@ func (svc *Service) shutdown() {
 	// what the screen bytes happen to end with. See broadcastTerminalsDisconnected.
 	notified := make(map[string]struct{})
 	svc.broadcastTerminalsDisconnected(notified)
+	svc.ShutdownDeadline.Wait(setupDone, "developer tools writes did not finish before Worker shutdown")
+	svc.ShutdownDeadline.Wait(svc.setupRefresh.DoneChan(), "skill refresh did not finish before Worker shutdown")
 	// Cancel startups waiting on interactive user confirmation prompts before
 	// stopping creations, background loops, or waiting on inputQueueIdle so
 	// graceful shutdown never stalls behind an open modal dialog.

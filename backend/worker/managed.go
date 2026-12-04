@@ -116,7 +116,7 @@ func (m *ManagedInstance) Stop() error {
 	m.stopOnce.Do(func() {
 		m.shutdownDeadline.Start()
 		if association := m.association.Load(); association != nil {
-			m.shutdownDeadline.Wait(association.Stop(), "developer tool setup did not finish before the shutdown deadline")
+			association.Stop()
 		}
 		m.cancelRun()
 	})
@@ -234,6 +234,7 @@ func startManaged(ctx context.Context, cfg ManagedConfig, deps managedDeps) (*Ma
 		HubEndpoint:        cfg.HubEndpoint,
 		Directory:          lease,
 		AuthToken:          state.AuthToken,
+		HubAuthorityID:     state.HubAuthorityID,
 		CompositeKey:       compositeKey,
 		WorkerID:           state.WorkerID,
 		Name:               cfg.Name,

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,6 +25,21 @@ import (
 // HoldVerificationLock starts a real Verify, waits for its journal, then holds
 // the account lock while its shell probe returns and Verify tries to finish.
 func HoldVerificationLock(t *testing.T) (*developertools.SetupAssociation, func()) {
+	t.Helper()
+	association := new(developertools.SetupAssociation)
+	return association, HoldVerificationLockOn(t, association)
+}
+
+// HoldVerificationLockOn runs the same fixture on a caller's association.
+func HoldVerificationLockOn(t *testing.T, association *developertools.SetupAssociation) func() {
+	t.Helper()
+	check, _ := HoldVerificationLockPaused(t, association)
+	return check
+}
+
+// HoldVerificationLockPaused allows a test to release the held lease before
+// its own cleanup while preserving the fixture's account directories.
+func HoldVerificationLockPaused(t *testing.T, association *developertools.SetupAssociation) (check func(), release func()) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the test pauses the verification shell on a POSIX FIFO")
@@ -63,7 +79,6 @@ func HoldVerificationLock(t *testing.T) (*developertools.SetupAssociation, func(
 			return ""
 		},
 	}
-	association := new(developertools.SetupAssociation)
 	descriptor, _, err := association.Publish(t.Context(), developertools.New(config), "authority", "owner")
 	require.NoError(t, err)
 	host, err := association.Bind(descriptor, "worker", "owner", "", false)
@@ -107,22 +122,26 @@ func HoldVerificationLock(t *testing.T) (*developertools.SetupAssociation, func(
 	require.Falsef(t, ended, "verification exited before its probe ran: %v", earlyError)
 	lock, err := os.OpenFile(filepath.Join(home, ".local", "state", "leapmux", "developer-tools", "test", "account.lock"), os.O_RDWR, 0)
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		cancel()
-		require.NoError(t, lock.Close())
-		select {
-		case err := <-finished:
-			require.NoError(t, err)
-		case <-time.After(30 * time.Second):
-			t.Error("verification did not finish after the test released the account lock")
-		}
-	})
+	var released sync.Once
+	release = func() {
+		released.Do(func() {
+			cancel()
+			require.NoError(t, lock.Close())
+			select {
+			case err := <-finished:
+				require.NoError(t, err)
+			case <-time.After(30 * time.Second):
+				t.Error("verification did not finish after the test released the account lock")
+			}
+		})
+	}
+	t.Cleanup(release)
 	before, err := host.Result(t.Context(), result)
 	require.NoError(t, err)
 	require.NoError(t, filelock.Lock(t.Context(), lock))
 	_, err = fifo.WriteString("continue\ncontinue\n")
 	require.NoError(t, err)
-	return association, func() {
+	return func() {
 		t.Helper()
 		// A public Result takes the account lock this fixture is holding.
 		// Check the durable receipt directly while the verifier is still waiting.
@@ -137,5 +156,5 @@ func HoldVerificationLock(t *testing.T) (*developertools.SetupAssociation, func(
 		require.Equal(t, pb.SetupRunState_SETUP_RUN_STATE_IN_PROGRESS, journal.Receipt.State)
 		require.Len(t, journal.Receipt.Items, 1)
 		require.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_NOT_STARTED, journal.Receipt.Items[0].Outcome)
-	}
+	}, release
 }

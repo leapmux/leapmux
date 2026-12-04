@@ -14,6 +14,7 @@ import (
 // Only native code receives the policy directory and the trusted CLI paths.
 type SetupDescriptor struct {
 	AuthorityID, WorkerID, OwnerID string
+	HubURL                         string
 	PolicyDirectory, PolicyStoreID string
 	AccountID, InstallationID      string
 	Generator, CommandSource       string
@@ -39,23 +40,48 @@ func (a *SetupAssociation) Publish(ctx context.Context, h *Host, hub, owner stri
 // PublishVerified records the verified transition before making the replacement
 // available for admission.
 func (a *SetupAssociation) PublishVerified(ctx context.Context, h *Host, hub, owner string, verify func(SetupDescriptor) error) (SetupDescriptor, bool, error) {
+	publication, err := a.BeginVerified(h, hub, owner)
+	if err != nil {
+		return SetupDescriptor{}, false, err
+	}
+	return publication.Publish(ctx, verify)
+}
+
+// SetupPublication is the authority to finish one authenticated transition.
+type SetupPublication struct {
+	association *SetupAssociation
+	host        *Host
+	hub         string
+	owner       string
+	epoch       uint64
+}
+
+// BeginVerified closes admission on an identity change without waiting for an
+// older lease. A newer greeting, disconnect, or retirement expires the ticket.
+func (a *SetupAssociation) BeginVerified(h *Host, hub, owner string) (SetupPublication, error) {
 	if hub == "" || owner == "" || h.config.WorkerID == "" {
-		return SetupDescriptor{}, false, errors.New("the Worker registration is incomplete")
+		return SetupPublication{}, errors.New("the Worker registration is incomplete")
 	}
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	if a.closed {
-		a.mu.Unlock()
-		return SetupDescriptor{}, false, ErrReviewChanged
+		return SetupPublication{}, ErrReviewChanged
 	}
 	a.epoch++
-	epoch := a.epoch
 	if a.current.WorkerID != h.config.WorkerID || a.current.OwnerID != owner || a.current.AuthorityID != hub {
 		a.online = false
 	}
-	a.mu.Unlock()
+	return SetupPublication{association: a, host: h, hub: hub, owner: owner, epoch: a.epoch}, nil
+}
 
+// Publish joins previously admitted work and verifies this exact transition.
+func (p SetupPublication) Publish(ctx context.Context, verify func(SetupDescriptor) error) (SetupDescriptor, bool, error) {
+	a, h, hub, owner, epoch := p.association, p.host, p.hub, p.owner, p.epoch
 	a.transition.Lock()
 	defer a.transition.Unlock()
+	if err := ctx.Err(); err != nil {
+		return SetupDescriptor{}, false, err
+	}
 	account, err := h.config.Account(ctx)
 	if err != nil {
 		return SetupDescriptor{}, false, err
@@ -71,7 +97,11 @@ func (a *SetupAssociation) PublishVerified(ctx context.Context, h *Host, hub, ow
 	if err != nil {
 		return SetupDescriptor{}, false, err
 	}
-	next := SetupDescriptor{AuthorityID: hub, WorkerID: h.config.WorkerID, OwnerID: owner, PolicyDirectory: dir, PolicyStoreID: store, AccountID: account.ID, InstallationID: account.InstallationID, Generator: h.config.Generator, CommandSource: h.config.CommandSource}
+	route := h.config.HubURL
+	if route == "" {
+		route = hub
+	}
+	next := SetupDescriptor{AuthorityID: hub, HubURL: route, WorkerID: h.config.WorkerID, OwnerID: owner, PolicyDirectory: dir, PolicyStoreID: store, AccountID: account.ID, InstallationID: account.InstallationID, Generator: h.config.Generator, CommandSource: h.config.CommandSource}
 	a.mu.Lock()
 	if a.closed || epoch != a.epoch {
 		a.mu.Unlock()

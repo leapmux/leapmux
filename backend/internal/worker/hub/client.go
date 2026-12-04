@@ -33,10 +33,12 @@ import (
 type Client struct {
 	connector  leapmuxv1connect.WorkerConnectorServiceClient
 	dialStream func(context.Context, string) (hubStream, error)
-	endpoint   *hubtransport.Endpoint
-	authToken  string
-	terminals  *terminal.Manager
-	channelMgr *channel.Manager
+	// Set from the durable registration before the first connection.
+	enrolledHubAuthority string
+	endpoint             *hubtransport.Endpoint
+	authToken            string
+	terminals            *terminal.Manager
+	channelMgr           *channel.Manager
 
 	// OnDeregister is called when the Hub tells this worker to stop for good: a
 	// deregistration notification on the stream (the Hub deletes the worker once
@@ -193,6 +195,10 @@ func New(endpoint *hubtransport.Endpoint, opts ...ClientOption) *Client {
 // pointed at the same address, since a second Endpoint built from the same URL
 // would probe again and pool separately.
 func (c *Client) Endpoint() *hubtransport.Endpoint { return c.endpoint }
+
+// SetHubAuthority binds setup and permanent refusal to the enrolled Hub.
+// Call it before the first Connect.
+func (c *Client) SetHubAuthority(id string) { c.enrolledHubAuthority = id }
 
 // Stop closes every encrypted channel.
 // Safe to call multiple times.
@@ -422,6 +428,12 @@ func (c *Client) Connect(ctx context.Context, authToken string) error {
 		return err
 	}
 	defer func() { _ = stream.CloseNow() }()
+	if c.enrolledHubAuthority != "" {
+		verified, ok := stream.(*WorkerStream)
+		if !ok || verified.hubAuthority != c.enrolledHubAuthority {
+			return errors.New("the authenticated stream did not identify the enrolled Hub")
+		}
+	}
 	// A stop uses the handshake so FlushSends' final frames reach the Hub.
 	// Reads and writes use a background context because coder/websocket closes
 	// its socket as soon as an operation's context ends. This callback owns
@@ -560,6 +572,9 @@ func (c *Client) handleMessage(msg *leapmuxv1.ConnectResponse) {
 		}
 
 	case *leapmuxv1.ConnectResponse_WorkerIdentity:
+		if c.enrolledHubAuthority != "" && payload.WorkerIdentity.GetHubAuthorityId() != c.enrolledHubAuthority {
+			return
+		}
 		if c.OnWorkerIdentity == nil || c.OnWorkerIdentity(payload.WorkerIdentity) {
 			c.identityReceived.Store(true)
 			c.streamAdmitted.Store(true)

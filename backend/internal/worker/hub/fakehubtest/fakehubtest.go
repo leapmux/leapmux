@@ -13,14 +13,23 @@ import (
 )
 
 type Stream struct {
-	conn    *websocket.Conn
-	request *http.Request
+	conn      *websocket.Conn
+	request   *http.Request
+	authority string
 }
 
 func Start(t testing.TB, handle func(context.Context, *Stream)) string {
 	t.Helper()
+	return StartWithAuthority(t, "", handle)
+}
+
+func StartWithAuthority(t testing.TB, authority string, handle func(context.Context, *Stream)) string {
+	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc(channelwire.WSRouteWorker, func(w http.ResponseWriter, r *http.Request) {
+		if authority != "" {
+			w.Header().Set(channelwire.WorkerHubAuthorityHeader, authority)
+		}
 		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{channelwire.WSSubprotocolWorkerStream}})
 		if err != nil {
 			t.Errorf("accept worker stream: %v", err)
@@ -30,7 +39,7 @@ func Start(t testing.TB, handle func(context.Context, *Stream)) string {
 		stop := context.AfterFunc(t.Context(), func() { _ = conn.CloseNow() })
 		defer stop()
 		defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
-		handle(r.Context(), &Stream{conn: conn, request: r})
+		handle(r.Context(), &Stream{conn: conn, request: r, authority: authority})
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -56,7 +65,7 @@ func (s *Stream) Send(ctx context.Context, msg *leapmuxv1.ConnectResponse) error
 	return channelwire.WriteProtoFrame(ctx, s.conn, msg)
 }
 func (s *Stream) Greet(ctx context.Context, owner string) error {
-	return s.Send(ctx, &leapmuxv1.ConnectResponse{Payload: &leapmuxv1.ConnectResponse_WorkerIdentity{WorkerIdentity: &leapmuxv1.WorkerIdentity{RegisteredBy: owner}}})
+	return s.Send(ctx, &leapmuxv1.ConnectResponse{Payload: &leapmuxv1.ConnectResponse_WorkerIdentity{WorkerIdentity: &leapmuxv1.WorkerIdentity{RegisteredBy: owner, HubAuthorityId: s.authority}}})
 }
 func (s *Stream) Ping(ctx context.Context) error { return s.conn.Ping(ctx) }
 func (s *Stream) Refuse(status websocket.StatusCode, reason string) error {

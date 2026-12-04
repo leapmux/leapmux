@@ -3,6 +3,7 @@ package developertools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -28,11 +29,12 @@ type LocalUnitReview struct {
 }
 
 type localUnit struct {
-	review   LocalUnitReview
-	journal  *pb.SetupJournal
-	unit     *pb.SetupJournalUnit
-	evidence *pb.SetupOrphanEvidence
-	suspend  *pb.SetupPolicyBinding
+	review        LocalUnitReview
+	journal       *pb.SetupJournal
+	unit          *pb.SetupJournalUnit
+	evidence      *pb.SetupOrphanEvidence
+	suspend       *pb.SetupPolicyBinding
+	stateRevision string
 }
 
 func reservationID(k unitIdentity) string {
@@ -72,6 +74,16 @@ func (h *Host) localUnits(ctx context.Context, a Account) ([]localUnit, error) {
 	if err != nil {
 		return nil, err
 	}
+	pending := make(map[unitIdentity]string)
+	for _, journal := range all {
+		input := journal.GetLocalReconciliation()
+		if input == nil || journal.GetReceipt().GetState() == pb.SetupRunState_SETUP_RUN_STATE_COMPLETE {
+			continue
+		}
+		for _, unit := range journal.GetUnits() {
+			pending[journalUnitIdentity(journal, unit.UnitId)] = input.ReservationId
+		}
+	}
 	var results []localUnit
 	for _, j := range all {
 		if j.PolicyBinding == nil {
@@ -81,10 +93,12 @@ func (h *Host) localUnits(ctx context.Context, a Account) ([]localUnit, error) {
 		var loadedDeletion bool
 		for _, u := range j.Units {
 			k := unitIdentity{j.AuthorityId, j.PrincipalId, j.Receipt.OperationId, u.UnitId}
-			if _, ok := idx.successors[k]; ok || u.ReservationState != pb.SetupReservationState_SETUP_RESERVATION_STATE_HELD {
+			id := reservationID(k)
+			successor, transferred := idx.successors[k]
+			if transferred && pending[successor] != id || u.ReservationState != pb.SetupReservationState_SETUP_RESERVATION_STATE_HELD {
 				continue
 			}
-			r := LocalUnitReview{ID: reservationID(k), CanReconcile: usableOrphanEvidence(u, j.PolicyBinding)}
+			r := LocalUnitReview{ID: id, CanReconcile: usableOrphanEvidence(u, j.PolicyBinding)}
 			evidence := u.GetOrphanEvidence()
 			inputs := []string{r.ID, j.Receipt.JournalRevision}
 			if !r.CanReconcile {
@@ -117,13 +131,16 @@ func (h *Host) localUnits(ctx context.Context, a Account) ([]localUnit, error) {
 						inputs = append(inputs, st.Path, current.revision())
 					}
 				}
-				for _, path := range []string{st.BackupPath, st.CapturePath} {
-					if path != "" {
-						r.RecoveryPaths = append(r.RecoveryPaths, path)
-					}
+				paths, revisions, err := orphanRecoveryEvidence(ctx, a, j, st)
+				if err != nil {
+					r.CanReconcile = false
+					r.Reason = "A recovery copy is missing or its identity cannot be verified."
+				} else {
+					r.RecoveryPaths = append(r.RecoveryPaths, paths...)
+					inputs = append(inputs, revisions...)
 				}
 			}
-			suspend, err := reviewOrphanPolicy(ctx, state, j, u, &r)
+			suspend, err := reviewOrphanPolicy(ctx, state, j, evidence, &r)
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
@@ -131,22 +148,71 @@ func (h *Host) localUnits(ctx context.Context, a Account) ([]localUnit, error) {
 				r.CanReconcile = false
 				r.Reason = "The current startup refresh policy cannot be verified."
 			}
-			inputs = append(inputs, r.PolicyPath, r.PolicyRevision, r.PolicyEffect)
-			r.Revision = digestParts(inputs...)
-			results = append(results, localUnit{review: r, journal: j, unit: u, evidence: evidence, suspend: suspend})
+			inputs = append(inputs, r.PolicyPath, r.PolicyRevision)
+			stateRevision := digestParts(inputs...)
+			r.Revision = digestParts(stateRevision, r.PolicyEffect)
+			results = append(results, localUnit{review: r, journal: j, unit: u, evidence: evidence, suspend: suspend, stateRevision: stateRevision})
 		}
 	}
 	slices.SortFunc(results, func(a, b localUnit) int { return strings.Compare(a.review.ID, b.review.ID) })
 	return results, nil
 }
 
-func reviewOrphanPolicy(ctx context.Context, state *pb.SetupAccountState, j *pb.SetupJournal, unit *pb.SetupJournalUnit, review *LocalUnitReview) (*pb.SetupPolicyBinding, error) {
+func orphanRecoveryEvidence(ctx context.Context, account Account, j *pb.SetupJournal, step *pb.SetupJournalStep) ([]string, []string, error) {
+	if step.BackupPath == "" && step.CapturePath == "" {
+		return nil, nil, nil
+	}
+	principal, err := journalPrincipal(account, j)
+	if err != nil {
+		return nil, nil, err
+	}
+	store := journalStore{account, principal}
+	if err := store.validateRecoveryOrigin(ctx, j, step); err != nil {
+		return nil, nil, err
+	}
+	recovery, err := privateParent(store.recoveryPath(j, step), false)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer recovery.parent.close()
+	var paths, revisions []string
+	if step.BackupPath != "" {
+		path, err := verifiedBackup(ctx, recovery, step)
+		if err != nil || path != step.BackupPath {
+			return nil, nil, errors.Join(ErrReviewChanged, err)
+		}
+		saved, err := observedEntry(ctx, recovery.parent.dir, filepath.Base(path), recovery.parent.ancestry)
+		if err != nil || saved.missing != "" || saved.digest != step.BeforeDigest {
+			return nil, nil, errors.Join(ErrReviewChanged, err)
+		}
+		paths = append(paths, path)
+		revisions = append(revisions, path, saved.revision())
+	}
+	if step.CapturePath != "" {
+		if step.CapturePath != recovery.path {
+			return nil, nil, ErrReviewChanged
+		}
+		saved, err := observedEntry(ctx, recovery.parent.dir, "captured", recovery.parent.ancestry)
+		if err != nil {
+			return nil, nil, err
+		}
+		if captureMatches(saved, step) {
+			paths = append(paths, recovery.path)
+		} else if step.Progress >= pb.SetupFileProgress_SETUP_FILE_PROGRESS_CAPTURED ||
+			(saved.missing == "" && !matchesCapturePlaceholder(saved, step)) {
+			return nil, nil, ErrReviewChanged
+		}
+		revisions = append(revisions, recovery.path, saved.revision())
+	}
+	if err := recovery.check(); err != nil {
+		return nil, nil, err
+	}
+	return paths, revisions, nil
+}
+
+func reviewOrphanPolicy(ctx context.Context, state *pb.SetupAccountState, j *pb.SetupJournal, evidence *pb.SetupOrphanEvidence, review *LocalUnitReview) (*pb.SetupPolicyBinding, error) {
 	if j.PolicyDirectory == "" {
 		return nil, ErrReviewChanged
-	}
-	store, err := PolicyStoreIdentity(j.PolicyDirectory)
-	if err != nil || store != j.GetPolicyBinding().GetStoreId() {
-		return nil, errors.Join(ErrReviewChanged, err)
 	}
 	review.PolicyPath = filepath.Join(j.PolicyDirectory, skills.WorkerStateFileName)
 	observation, err := observeRegular(ctx, review.PolicyPath, true)
@@ -154,7 +220,12 @@ func reviewOrphanPolicy(ctx context.Context, state *pb.SetupAccountState, j *pb.
 		return nil, err
 	}
 	review.PolicyRevision = observation.revision()
-	store, err = PolicyStoreIdentity(j.PolicyDirectory)
+	if evidence.GetReason() == pb.SetupOrphanReason_SETUP_ORPHAN_REASON_REGISTRATION_DELETED &&
+		observation.missing != "" && filepath.Dir(observation.missing) != "." {
+		review.PolicyEffect = "The deleted Worker's policy directory is absent."
+		return nil, nil
+	}
+	store, err := PolicyStoreIdentity(j.PolicyDirectory)
 	if err != nil || store != j.GetPolicyBinding().GetStoreId() {
 		return nil, errors.Join(ErrReviewChanged, err)
 	}
@@ -169,7 +240,7 @@ func reviewOrphanPolicy(ctx context.Context, state *pb.SetupAccountState, j *pb.
 	if policy.PolicyBinding == nil && !policy.AutoSync {
 		return nil, nil
 	}
-	if !sameBinding(policy.PolicyBinding, j.PolicyBinding) && !sameBinding(policy.PolicyBinding, unit.GetOrphanEvidence().GetReplacement()) {
+	if !sameBinding(policy.PolicyBinding, j.PolicyBinding) && !sameBinding(policy.PolicyBinding, evidence.GetReplacement()) {
 		return nil, ErrReviewChanged
 	}
 	switch {
@@ -305,40 +376,88 @@ func (h *Host) ReconcileLocal(ctx context.Context, id, revision string) (*pb.Set
 		return nil, errors.New("reconcile setup from the affected OS account")
 	}
 	s := journalStore{a, p}
-	var j *pb.SetupJournal
+	// The reservation identifies one local confirmation across process restarts.
+	operation := uuid.NewSHA1(uuid.NameSpaceOID, []byte(digestParts("local-reconciliation", id))).String()
+	var receipt *pb.SetupReceipt
 	err = withAccountLock(ctx, a, func() error {
-		units, e := h.localUnits(ctx, a)
-		if e != nil {
-			return e
+		pending, err := s.load(operation)
+		if err != nil && !errors.Is(err, ErrResultUnavailable) {
+			return err
+		}
+		if pending != nil &&
+			(pending.GetLocalReconciliation().GetReservationId() != id || len(pending.Units) != 1 ||
+				pending.Units[0].GetUnitId() != id || len(pending.Receipt.Items) != 1 ||
+				pending.Receipt.Items[0].GetUnitId() != id) {
+			return ErrOperationConflict
+		}
+		if pending != nil && pending.Receipt.State == pb.SetupRunState_SETUP_RUN_STATE_COMPLETE {
+			if pending.GetLocalReconciliation().GetObservedRevision() != revision {
+				return ErrReviewChanged
+			}
+			receipt = pending.Receipt
+			return nil
+		}
+		units, err := h.localUnits(ctx, a)
+		if err != nil {
+			return err
 		}
 		i := slices.IndexFunc(units, func(u localUnit) bool { return u.review.ID == id })
 		if i < 0 {
 			return ErrResultUnavailable
 		}
 		u := units[i]
-		if !u.review.CanReconcile || u.review.Revision != revision {
+		if !u.review.CanReconcile {
 			return ErrReviewChanged
 		}
-		if u.suspend != nil {
-			if err := suspendPolicy(a, u.suspend); err != nil {
+		input := pending.GetLocalReconciliation()
+		resuming := input != nil && input.ObservedRevision == revision && input.ObservedStateRevision == u.stateRevision
+		if !resuming {
+			if u.review.Revision != revision {
+				return ErrReviewChanged
+			}
+			fresh := pending == nil
+			if fresh {
+				pending = s.newJournal(operation, h.config.Now().UnixMilli())
+				pending.Units = []*pb.SetupJournalUnit{{UnitId: id, PhysicalReservationKeys: slices.Clone(u.unit.PhysicalReservationKeys), AcceptedPredecessor: &pb.SetupPredecessor{
+					OperationId: u.journal.Receipt.OperationId, UnitId: u.unit.UnitId, JournalRevision: u.journal.Receipt.JournalRevision,
+				}, ReservationState: pb.SetupReservationState_SETUP_RESERVATION_STATE_HELD, OrphanEvidence: proto.CloneOf(u.evidence)}}
+			}
+			input = &pb.SetupLocalReconciliation{ReservationId: id, ObservedRevision: revision, ObservedStateRevision: u.stateRevision, SuspendPolicy: proto.CloneOf(u.suspend)}
+			pending.Input = &pb.SetupJournal_LocalReconciliation{LocalReconciliation: input}
+			pending.Receipt.Items = []*pb.SetupResultItem{{UnitId: id, ResourceId: id, Action: pb.SetupAction_SETUP_ACTION_KEEP_EDIT, Paths: u.review.Paths}}
+			if err := s.save(pending, fresh); err != nil {
 				return err
 			}
 		}
-		j = s.newJournal(uuid.NewString(), h.config.Now().UnixMilli())
-		j.Input = &pb.SetupJournal_LocalReconciliation{LocalReconciliation: &pb.SetupLocalReconciliation{ReservationId: id, ObservedRevision: revision}}
-		j.Units = []*pb.SetupJournalUnit{{UnitId: id, PhysicalReservationKeys: slices.Clone(u.unit.PhysicalReservationKeys), AcceptedPredecessor: &pb.SetupPredecessor{OperationId: u.journal.Receipt.OperationId, UnitId: u.unit.UnitId, JournalRevision: u.journal.Receipt.JournalRevision}, ReservationState: pb.SetupReservationState_SETUP_RESERVATION_STATE_RECONCILED, OrphanEvidence: proto.CloneOf(u.evidence)}}
-		j.Receipt.State = pb.SetupRunState_SETUP_RUN_STATE_COMPLETE
-		j.Receipt.Items = []*pb.SetupResultItem{{UnitId: id, ResourceId: id, Action: pb.SetupAction_SETUP_ACTION_KEEP_EDIT, Outcome: pb.SetupOutcome_SETUP_OUTCOME_KEPT, Paths: u.review.Paths, Detail: "Kept the current files and their retained recovery copies."}}
-		if u.suspend != nil {
-			j.Receipt.Items[0].Detail += " Suspended startup refresh."
+		if input.SuspendPolicy != nil {
+			if err := suspendPolicy(a, input.SuspendPolicy); err != nil {
+				return err
+			}
+			if h.afterLocalPolicySuspended != nil {
+				h.afterLocalPolicySuspended()
+			}
 		}
-		return s.save(j, true)
+		item := pending.Receipt.Items[0]
+		item.Outcome = pb.SetupOutcome_SETUP_OUTCOME_KEPT
+		item.Detail = "Kept the current files."
+		if len(u.review.RecoveryPaths) != 0 {
+			item.Detail = "Kept the current files and their verified recovery copies."
+		}
+		if input.SuspendPolicy != nil {
+			item.Detail += " Suspended startup refresh."
+		}
+		pending.Units[0].ReservationState = pb.SetupReservationState_SETUP_RESERVATION_STATE_RECONCILED
+		pending.Receipt.State = pb.SetupRunState_SETUP_RUN_STATE_COMPLETE
+		if err := s.save(pending, false); err != nil {
+			return err
+		}
+		receipt = pending.Receipt
+		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	return proto.CloneOf(j.Receipt), nil
+	return proto.CloneOf(receipt), err
 }
+
+var ErrWorkerSkillPolicyUnavailable = errors.New("the Worker skill policy needs review")
 
 // ObserveWorkerRegistration records positive evidence for held units even
 // when an interrupted first setup never reached the Worker policy write.
@@ -350,12 +469,31 @@ func (h *Host) ObserveWorkerRegistration(ctx context.Context, current *pb.SetupP
 	if current.GetAuthorityId() == "" || current.GetWorkerId() == "" || current.GetStoreId() == "" {
 		return errors.New("incomplete registration evidence")
 	}
-	if err := h.suspendPreviousPolicy(ctx, a, current, deleted); err != nil {
-		return err
+	policyErr := h.suspendPreviousPolicy(ctx, a, current, deleted)
+	if policyErr != nil && (!errors.Is(policyErr, ErrWorkerSkillPolicyUnavailable) || deleted) {
+		return policyErr
 	}
 	all, err := allAccountJournals(ctx, a)
 	if err != nil {
 		return err
+	}
+	if policyErr != nil {
+		for _, journal := range all {
+			old := journal.GetPolicyBinding()
+			if old.GetAuthorityId() == current.AuthorityId && old.GetStoreId() == current.StoreId && !sameBinding(old, current) &&
+				slices.ContainsFunc(journal.GetUnits(), func(unit *pb.SetupJournalUnit) bool {
+					return unit.ReservationState == pb.SetupReservationState_SETUP_RESERVATION_STATE_HELD
+				}) {
+				return fmt.Errorf("cannot verify the previous registration's skill policy: %v", policyErr)
+			}
+		}
+	}
+	if !deleted && slices.ContainsFunc(all, func(j *pb.SetupJournal) bool {
+		return sameBinding(j.PolicyBinding, current) && slices.ContainsFunc(j.Units, clearableOrphanEvidence)
+	}) {
+		if err := clearReturnedRegistrationEvidence(ctx, a, current); err != nil {
+			return err
+		}
 	}
 	observed := map[string]bool{}
 	for _, j := range all {
@@ -389,7 +527,56 @@ func (h *Host) ObserveWorkerRegistration(ctx context.Context, current *pb.SetupP
 			}
 		}
 	}
-	return nil
+	return policyErr
+}
+
+func clearableOrphanEvidence(unit *pb.SetupJournalUnit) bool {
+	switch unit.GetOrphanEvidence().GetReason() {
+	case pb.SetupOrphanReason_SETUP_ORPHAN_REASON_OWNER_CHANGED, pb.SetupOrphanReason_SETUP_ORPHAN_REASON_REGISTRATION_REPLACED:
+		return unit.ReservationState == pb.SetupReservationState_SETUP_RESERVATION_STATE_HELD
+	default:
+		return false
+	}
+}
+
+func clearReturnedRegistrationEvidence(ctx context.Context, account Account, current *pb.SetupPolicyBinding) error {
+	return withAccountLock(ctx, account, func() error {
+		journals, err := allAccountJournals(ctx, account)
+		if err != nil {
+			return err
+		}
+		reservations, err := recoverReservations(journals)
+		if err != nil {
+			return err
+		}
+		for _, journal := range journals {
+			if !sameBinding(journal.PolicyBinding, current) {
+				continue
+			}
+			cleared := false
+			for _, unit := range journal.Units {
+				_, transferred := reservations.successors[journalUnitIdentity(journal, unit.UnitId)]
+				if !transferred && clearableOrphanEvidence(unit) {
+					unit.OrphanEvidence = nil
+					cleared = true
+				}
+			}
+			if cleared {
+				if err := reviseJournal(journal); err != nil {
+					return err
+				}
+				namespace, err := journalNamespace(account, journal)
+				if err != nil {
+					return err
+				}
+				path := filepath.Join(account.stateRoot(), "operations", namespace, journal.Receipt.OperationId+".pb")
+				if err := savePrivateRecord(path, journal, false); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
 }
 
 func (h *Host) suspendPreviousPolicy(ctx context.Context, a Account, verified *pb.SetupPolicyBinding, deleted bool) error {
@@ -410,7 +597,7 @@ func (h *Host) suspendPreviousPolicy(ctx context.Context, a Account, verified *p
 	readPrevious := func() (*pb.SetupPolicyBinding, error) {
 		old, e := skills.LoadWorkerPolicyBinding(dataDir)
 		if e != nil {
-			return nil, e
+			return nil, errors.Join(ErrWorkerSkillPolicyUnavailable, e)
 		}
 		if old == nil || old.AuthorityId != verified.AuthorityId || old.StoreId != verified.StoreId {
 			return nil, nil

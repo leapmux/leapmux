@@ -288,6 +288,8 @@ func (h *Host) skillOutcomes(home string, r *pb.SetupReceipt, dryRun bool, plann
 	return results, failure
 }
 
+var ErrStartupSkillRefreshInterrupted = errors.New("startup skill refresh has pending work")
+
 // RefreshConfiguredSkills runs only for the verified registration that saved
 // this policy. Startup uses clean-file updates and keeps the selection intact.
 func (h *Host) RefreshConfiguredSkills(ctx context.Context) error {
@@ -345,16 +347,27 @@ func (h *Host) RefreshConfiguredSkills(ctx context.Context) error {
 				return nil
 			}
 			running, _, e = s.operationLock(pending.Receipt.OperationId)
-			return e
+			if e != nil || running == nil {
+				return e
+			}
+			pending.Receipt.State = pb.SetupRunState_SETUP_RUN_STATE_IN_PROGRESS
+			return s.save(pending, false)
 		})
 		if e != nil {
+			releaseOperation(running)
 			return e
+		}
+		if running == nil && pending.Receipt.State != pb.SetupRunState_SETUP_RUN_STATE_COMPLETE {
+			return ErrStartupSkillRefreshInterrupted
 		}
 		if running != nil {
 			e = scope.executeJournal(ctx, s, pending)
 			releaseOperation(running)
 			if e != nil {
 				return e
+			}
+			if pending.Receipt.State != pb.SetupRunState_SETUP_RUN_STATE_COMPLETE {
+				return ErrStartupSkillRefreshInterrupted
 			}
 		}
 	}
@@ -400,7 +413,13 @@ func (h *Host) RefreshConfiguredSkills(ctx context.Context) error {
 	if err != nil || j == nil {
 		return err
 	}
-	return scope.executeJournal(ctx, s, j)
+	if err := scope.executeJournal(ctx, s, j); err != nil {
+		return err
+	}
+	if j.Receipt.State != pb.SetupRunState_SETUP_RUN_STATE_COMPLETE {
+		return ErrStartupSkillRefreshInterrupted
+	}
+	return nil
 }
 
 func skillPolicyRevision(policy skills.WorkerState) (string, error) {

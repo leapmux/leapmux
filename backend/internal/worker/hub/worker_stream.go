@@ -17,8 +17,9 @@ const workerStreamHandshakeTimeout = 10 * time.Second
 
 // WorkerStream carries the worker's framed protobuf messages over a WebSocket.
 type WorkerStream struct {
-	conn  *websocket.Conn
-	pings chan struct{}
+	conn         *websocket.Conn
+	pings        chan struct{}
+	hubAuthority string
 }
 
 // UpgradeRefusedError reports an HTTP response that refused the upgrade.
@@ -80,7 +81,7 @@ func dialWorkerStream(ctx context.Context, httpClient *http.Client, baseURL, aut
 		return nil, fmt.Errorf("dial the hub's worker stream: %w", err)
 	}
 	conn.SetReadLimit(channelwire.WorkerStreamReadLimit)
-	return &WorkerStream{conn: conn, pings: pings}, nil
+	return &WorkerStream{conn: conn, pings: pings, hubAuthority: resp.Header.Get(channelwire.WorkerHubAuthorityHeader)}, nil
 }
 
 func (s *WorkerStream) Send(ctx context.Context, msg *leapmuxv1.ConnectRequest) error {

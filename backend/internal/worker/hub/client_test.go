@@ -1818,3 +1818,46 @@ func TestConnectWithReconnect_WakeReconnectWorksAfterAdmittedStreamDisconnect(t 
 	assert.Equal(t, 3, requireReceive(t, dials, "dial 3 did not wake from backoff after failed dial"))
 	require.NoError(t, requireReceive(t, done, "ConnectWithReconnect did not return"))
 }
+
+func TestDeletionRefusalRequiresTheEnrolledHubAuthority(t *testing.T) {
+	const enrolled = "53fa3b84-cc86-4fff-bc74-973e68d79102"
+	const different = "6c176f84-db1a-40fa-99aa-af02ff134420"
+	for _, tc := range []struct {
+		name      string
+		authority string
+		deleted   bool
+	}{
+		{name: "enrolled hub at a new endpoint", authority: enrolled, deleted: true},
+		{name: "different hub with the same credential", authority: different},
+		{name: "authenticated upgrade without an authority"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "Bearer test-shared-credential" {
+					http.Error(w, "unknown credential", http.StatusUnauthorized)
+					return
+				}
+				w.Header().Set(channelwire.WorkerHubAuthorityHeader, tc.authority)
+				conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+					Subprotocols: []string{channelwire.WSSubprotocolWorkerStream},
+				})
+				if err != nil {
+					return
+				}
+				defer func() { _ = conn.CloseNow() }()
+				_ = conn.Close(websocket.StatusPolicyViolation, channelwire.WorkerCloseReasonDeleted)
+			}))
+			defer server.Close()
+			client := newTestClient(t, server.URL)
+			client.SetHubAuthority(enrolled)
+			err := client.Connect(t.Context(), "test-shared-credential")
+			require.Error(t, err)
+			if tc.deleted {
+				assert.Equal(t, refusalWorkerDeleted, classifyStreamRefusal(err))
+			} else {
+				assert.Equal(t, refusalRetry, classifyStreamRefusal(err))
+				assert.ErrorContains(t, err, "did not identify the enrolled Hub")
+			}
+		})
+	}
+}

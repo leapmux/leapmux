@@ -51,13 +51,14 @@ type CRDTRegistry interface {
 }
 
 type WorkerConnectorService struct {
-	hasher       auth.SecretHasher
-	store        store.Store
-	workerMgr    *workermgr.Manager
-	channelMgr   *channelmgr.Manager
-	pending      *workermgr.PendingRequests
-	notifier     *notifier.Notifier
-	crdtRegistry CRDTRegistry
+	hubAuthorityID string
+	hasher         auth.SecretHasher
+	store          store.Store
+	workerMgr      *workermgr.Manager
+	channelMgr     *channelmgr.Manager
+	pending        *workermgr.PendingRequests
+	notifier       *notifier.Notifier
+	crdtRegistry   CRDTRegistry
 	// clock drives each stream's hello deadline so a test can advance it.
 	clock quartz.Clock
 	// identityDeliveries serializes, per owner, every identity delivery as one
@@ -118,6 +119,7 @@ type WorkerConnectorService struct {
 // WorkerConnectorServiceDeps holds the connector's construction dependencies.
 // Registry can be nil for store-only tests. DeregisterEffects is always explicit.
 type WorkerConnectorServiceDeps struct {
+	HubAuthorityID    string
 	Hasher            auth.SecretHasher
 	Store             store.Store
 	WorkerManager     *workermgr.Manager
@@ -145,8 +147,9 @@ func NewWorkerConnectorService(d WorkerConnectorServiceDeps) *WorkerConnectorSer
 		panic("service: NewWorkerConnectorService requires a secret hasher when a store is configured")
 	}
 	return &WorkerConnectorService{
-		hasher: d.Hasher,
-		store:  d.Store, workerMgr: d.WorkerManager, channelMgr: d.ChannelManager,
+		hubAuthorityID: d.HubAuthorityID,
+		hasher:         d.Hasher,
+		store:          d.Store, workerMgr: d.WorkerManager, channelMgr: d.ChannelManager,
 		pending: d.PendingRequests, notifier: d.Notifier, crdtRegistry: d.Registry,
 		queuePool: d.QueuePool, clock: d.Clock, challenges: newRegistrationChallengeStore(d.Clock),
 		deregisterEffects: d.DeregisterEffects,
@@ -372,8 +375,7 @@ func (s *WorkerConnectorService) Register(
 	// file that predated the field, or was hand-edited or truncated, left the worker
 	// running with no owner and every machine-scoped family dead for its own user.
 	return &leapmuxv1.RegisterResponse{
-		WorkerId:  workerID,
-		AuthToken: authToken,
+		WorkerId: workerID, AuthToken: authToken, HubAuthorityId: s.hubAuthorityID,
 	}, nil
 }
 
@@ -467,10 +469,10 @@ var errWorkerCredentialReplaced = errors.New("the worker credential was replaced
 
 // workerIdentityFrame is the WorkerIdentity message for a worker that owner
 // registered. ownerUsername is empty when the username is unknown.
-func workerIdentityFrame(owner, ownerUsername string) *leapmuxv1.ConnectResponse {
+func (s *WorkerConnectorService) workerIdentityFrame(owner, ownerUsername string) *leapmuxv1.ConnectResponse {
 	return &leapmuxv1.ConnectResponse{
 		Payload: &leapmuxv1.ConnectResponse_WorkerIdentity{
-			WorkerIdentity: &leapmuxv1.WorkerIdentity{RegisteredBy: owner, RegisteredByUsername: ownerUsername},
+			WorkerIdentity: &leapmuxv1.WorkerIdentity{RegisteredBy: owner, RegisteredByUsername: ownerUsername, HubAuthorityId: s.hubAuthorityID},
 		},
 	}
 }
@@ -522,7 +524,7 @@ func (s *WorkerConnectorService) RedeliverWorkerIdentity(owner string) {
 		// Keep the username each worker holds: a failed read is no news.
 		return
 	}
-	frame := workerIdentityFrame(owner, username)
+	frame := s.workerIdentityFrame(owner, username)
 	for _, conn := range conns {
 		if err := conn.SendControl(frame); err != nil {
 			slog.Debug("re-deliver the worker identity", "owner", owner, "error", err)
@@ -578,7 +580,7 @@ func (s *WorkerConnectorService) registerGreetedConn(
 	defer release()
 	username, _ := s.ownerUsername(readCtx, owner)
 	conn, pump = workermgr.NewConn(connCtx, cancelConn, worker.ID, owner, s.queuePool, send,
-		workerIdentityFrame(owner, username), hello)
+		s.workerIdentityFrame(owner, username), hello)
 	replaced, err = s.workerMgr.Register(conn)
 	return conn, pump, replaced, err
 }

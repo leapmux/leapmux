@@ -1276,9 +1276,11 @@ func wakeOrSpawnDetachedWorker(
 
 	// This Worker loses its route and data directory when the bridge session ends.
 	// A durable setup receipt therefore cannot be recovered through this registration.
+	ephemeralSetup := "0"
 	if env.Ephemeral {
-		cmd.Env = append(cmd.Environ(), EphemeralSetupEnv+"=1")
+		ephemeralSetup = "1"
 	}
+	cmd.Env = append(cmd.Environ(), EphemeralSetupEnv+"="+ephemeralSetup)
 	logPath := filepath.Join(dataDir, "worker.log")
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {

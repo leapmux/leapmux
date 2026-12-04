@@ -18,6 +18,9 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/leapmux/leapmux/developertools/developertoolstest"
+	"github.com/leapmux/leapmux/internal/worker/inputqueue"
+
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -966,6 +969,40 @@ func TestShutdown_BroadcastsDisconnectNoticeBeforeDraining(t *testing.T) {
 		t.Fatal("Shutdown returned before the parked startup was released; the ordering was not exercised")
 	default:
 	}
+}
+
+func TestShutdown_NotifiesAndStopsInputBeforeSetupDrain(t *testing.T) {
+	svc, d, w := setupTestService(t)
+	assertJournal := developertoolstest.HoldVerificationLockOn(t, svc.SetupAssociation())
+	const budget = time.Minute
+	clock := testutil.NewQuartzMock(t)
+	svc.ShutdownDeadline = drain.NewDeadline(clock, budget)
+	svc.ShutdownDeadline.Start()
+	terminalID := openTerminalViaRPC(t, svc, d, w, t.TempDir())
+	watch := newTestWriter()
+	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
+		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: terminalID, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}},
+	}, watch)
+	require.Empty(t, waitWatchUpdateAck(t, watch).GetRejectedTerminals())
+	waitTerminalWatchCount(t, svc, terminalID, 1)
+	done := make(chan struct{})
+	go func() { defer close(done); svc.Shutdown() }()
+	defer func() {
+		clock.Advance(budget).MustWait(testutil.DeadlineContext(t))
+		<-done
+	}()
+	require.Eventually(t, func() bool {
+		for _, frame := range watch.streamsSnapshot() {
+			var response leapmuxv1.WatchEventsResponse
+			if proto.Unmarshal(frame.GetPayload(), &response) == nil &&
+				bytes.Contains(response.GetTerminalEvent().GetData().GetData(), []byte("[Worker disconnected - Press Enter to restart]")) {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 10*time.Millisecond)
+	assert.ErrorIs(t, svc.InputQueue.RetireAgent(t.Context(), "test-agent"), inputqueue.ErrManagerStopped)
+	assertJournal()
 }
 
 func TestShutdown_PersistsTerminalScreenSnapshots(t *testing.T) {

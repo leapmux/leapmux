@@ -53,6 +53,7 @@ type RunConfig struct {
 	// every return path.
 	Directory            *lifecycle.DirectoryLease
 	AuthToken            string                      // Pre-provisioned auth token Run connects with
+	HubAuthorityID       string                      // Durable authority returned at registration
 	CompositeKey         *noiseutil.CompositeKeypair // Worker's composite keypair for E2EE channels
 	WorkerID             string                      // Worker ID (from registration)
 	Name                 string                      // Worker display name (from LEAPMUX_WORKER_NAME, defaults to hostname)
@@ -337,6 +338,7 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		DataDir:              dataDir,
 		ControlCLI:           cfg.ControlCLI,
 		AuthToken:            cfg.AuthToken,
+		HubAuthorityID:       cfg.HubAuthorityID,
 		SeedRegisteredBy:     cfg.RegisteredBy,
 		SetupAccount:         cleanup.setupAccount,
 		AgentStartupTimeout:  cfg.AgentStartupTimeout,

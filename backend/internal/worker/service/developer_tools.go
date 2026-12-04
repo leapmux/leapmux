@@ -10,7 +10,6 @@ import (
 	"github.com/leapmux/leapmux/developertools"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
-	"github.com/leapmux/leapmux/internal/skills"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
@@ -84,7 +83,14 @@ func sensitiveSetupProcedure(proc string) bool {
 
 func (svc *Service) SetupAssociation() *developertools.SetupAssociation { return &svc.setupAssociation }
 func (svc *Service) newSetupHost() *developertools.Host {
-	return developertools.New(developertools.Config{EphemeralRegistration: svc.EphemeralSetup, WorkerID: svc.WorkerID, Generator: svc.ControlCLI, CommandSource: svc.SetupCommandSource, PolicyDirectory: svc.DataDir, Account: svc.SetupAccount})
+	config := developertools.Config{
+		EphemeralRegistration: svc.EphemeralSetup, WorkerID: svc.WorkerID, Generator: svc.ControlCLI,
+		CommandSource: svc.SetupCommandSource, PolicyDirectory: svc.DataDir, Account: svc.SetupAccount,
+	}
+	if svc.HubEndpoint != nil {
+		config.HubURL = svc.HubEndpoint.URL()
+	}
+	return developertools.New(config)
 }
 
 // RecoverInterruptedSetup runs before the Hub authenticates the Worker.
@@ -96,68 +102,164 @@ func (svc *Service) RecoverInterruptedSetup(ctx context.Context) error {
 	return svc.newSetupHost().RecoverInterruptedFiles(ctx)
 }
 
+type setupIdentityWork struct {
+	authority, owner, directory string
+	context                     context.Context
+	cancel                      context.CancelFunc
+	verified                    chan struct{}
+	done                        chan struct{}
+}
+
+// AcceptSetupIdentity waits for publication for native callers that need to
+// bind the result immediately. The Hub callback uses QueueSetupIdentity.
 func (svc *Service) AcceptSetupIdentity(ctx context.Context, owner string) {
-	svc.setupLifecycle.Lock()
-	if svc.shuttingDown.Load() || svc.SetupAuthority == "" || svc.WorkerID == "" || svc.DataDir == "" || owner == "" {
-		svc.setupLifecycle.Unlock()
-		return
+	if verified := svc.QueueSetupIdentity(ctx, svc.SetupAuthority, owner); verified != nil {
+		select {
+		case <-verified:
+		case <-ctx.Done():
+		}
 	}
-	svc.setupRefresh.Add()
-	svc.setupLifecycle.Unlock()
-	defer svc.setupRefresh.Done()
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	stop := context.AfterFunc(svc.setupContext, cancel)
-	defer stop()
-	h := svc.newSetupHost()
-	current, changed, err := svc.setupAssociation.PublishVerified(ctx, h, svc.SetupAuthority, owner, func(next developertools.SetupDescriptor) error {
-		return h.ObserveWorkerRegistration(ctx, setupPolicyBinding(next), false)
-	})
-	if err != nil {
-		slog.Warn("developer tools registration unavailable", "error", err)
-		return
-	}
-	if !changed {
-		return
-	}
-	state, err := skills.LoadWorkerState(current.PolicyDirectory)
-	if err != nil {
-		slog.Warn("cannot inspect saved skill policy", "error", err)
-		return
-	}
-	b := setupPolicyBinding(current)
-	key := strings.Join([]string{b.AuthorityId, b.WorkerId, b.OwnerId, b.StoreId}, "\x00")
+}
+
+// QueueSetupIdentity defers registration and skill I/O beyond the greeting.
+func (svc *Service) QueueSetupIdentity(ctx context.Context, authority, owner string) <-chan struct{} {
 	svc.setupLifecycle.Lock()
 	defer svc.setupLifecycle.Unlock()
-	active, ok := svc.setupAssociation.Current()
-	if svc.shuttingDown.Load() || !ok || active != current {
-		return
+	if svc.shuttingDown.Load() || authority == "" || authority != svc.SetupAuthority ||
+		svc.WorkerID == "" || svc.DataDir == "" || owner == "" {
+		return nil
 	}
-	if svc.setupRefreshBinding == key {
-		return
+	previous := svc.setupWork
+	if previous != nil && previous.context.Err() == nil && previous.authority == authority &&
+		previous.owner == owner && previous.directory == svc.DataDir {
+		return previous.verified
 	}
-	svc.setupRefreshBinding = key
-	if !state.AutoSync || !proto.Equal(state.PolicyBinding, b) {
-		return
+	current, online := svc.setupAssociation.Current()
+	h := svc.newSetupHost()
+	if online && current.AuthorityID == authority && current.OwnerID == owner &&
+		current.WorkerID == svc.WorkerID && current.PolicyDirectory == svc.DataDir {
+		return nil
 	}
-	bound, e := svc.setupAssociation.Bind(current, "worker", owner, "", false)
-	if e != nil {
-		return
+	if previous != nil {
+		previous.cancel()
 	}
+	svc.setupAssociation.Disconnect()
+	publication, err := svc.setupAssociation.BeginVerified(h, authority, owner)
+	if err != nil {
+		return nil
+	}
+	operationContext, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(svc.setupContext, cancel)
+	work := &setupIdentityWork{
+		authority: authority, owner: owner, directory: svc.DataDir, context: operationContext, cancel: cancel,
+		verified: make(chan struct{}), done: make(chan struct{}),
+	}
+	svc.setupWork = work
 	svc.setupRefresh.Add()
 	go func() {
 		defer svc.setupRefresh.Done()
-		if err := bound.RefreshConfiguredSkills(svc.setupContext); err != nil {
+		defer close(work.done)
+		defer stop()
+		defer cancel()
+		defer func() {
+			svc.setupLifecycle.Lock()
+			defer svc.setupLifecycle.Unlock()
+			if svc.setupWork == work {
+				svc.setupWork = nil
+				if work.context.Err() == nil {
+					svc.setupStartupOnce.Do(func() { close(svc.setupStartupDone) })
+				}
+			}
+		}()
+		svc.publishSetupIdentity(work, previous, publication, h, current)
+	}()
+	return work.verified
+}
+
+func (svc *Service) publishSetupIdentity(work, previous *setupIdentityWork, publication developertools.SetupPublication, h *developertools.Host, prior developertools.SetupDescriptor) {
+	ctx := work.context
+	if previous != nil {
+		select {
+		case <-previous.done:
+		case <-ctx.Done():
+			close(work.verified)
+			return
+		}
+	}
+	current, _, err := publication.Publish(ctx, func(next developertools.SetupDescriptor) error {
+		err := h.ObserveWorkerRegistration(ctx, setupPolicyBinding(next), false)
+		if errors.Is(err, developertools.ErrWorkerSkillPolicyUnavailable) &&
+			(prior.WorkerID == "" || proto.Equal(setupPolicyBinding(prior), setupPolicyBinding(next))) {
+			slog.Warn("the Worker skill policy needs review", "error", err)
+			return nil
+		}
+		return err
+	})
+	close(work.verified)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("developer tools registration unavailable", "error", err)
+		}
+		return
+	}
+	binding := setupPolicyBinding(current)
+	key := strings.Join([]string{binding.AuthorityId, binding.WorkerId, binding.OwnerId, binding.StoreId}, "\x00")
+	svc.setupLifecycle.Lock()
+	completed := svc.setupRefreshCompleted[key]
+	svc.setupLifecycle.Unlock()
+	if completed {
+		return
+	}
+	bound, err := svc.setupAssociation.Bind(current, "worker", current.OwnerID, "", false)
+	if err != nil {
+		return
+	}
+	if err := svc.runSetupRefresh(ctx, bound); err != nil {
+		if ctx.Err() == nil {
 			slog.Warn("could not refresh configured skills", "error", err)
 		}
-	}()
+		return
+	}
+	svc.setupLifecycle.Lock()
+	defer svc.setupLifecycle.Unlock()
+	active, online := svc.setupAssociation.Current()
+	if ctx.Err() == nil && online && active == current {
+		svc.setupRefreshCompleted[key] = true
+	}
+}
+
+// SetupStartupDone closes after the initial verified setup reaches a result.
+func (svc *Service) SetupStartupDone() <-chan struct{} { return svc.setupStartupDone }
+
+func (svc *Service) setupStartupReady() bool {
+	if svc.SetupAuthority == "" {
+		return true
+	}
+	select {
+	case <-svc.setupStartupDone:
+		return true
+	default:
+		return false
+	}
+}
+
+func (svc *Service) runSetupRefresh(ctx context.Context, host *developertools.Host) error {
+	if svc.refreshSetupSkills != nil {
+		return svc.refreshSetupSkills(ctx, host)
+	}
+	return host.RefreshConfiguredSkills(ctx)
 }
 
 func setupPolicyBinding(d developertools.SetupDescriptor) *pb.SetupPolicyBinding {
 	return &pb.SetupPolicyBinding{AuthorityId: d.AuthorityID, WorkerId: d.WorkerID, OwnerId: d.OwnerID, StoreId: d.PolicyStoreID}
 }
 func (svc *Service) RetireSetupRegistration(ctx context.Context) {
+	svc.setupLifecycle.Lock()
 	descriptor, epoch, admitted := svc.setupAssociation.Retire()
+	if svc.setupWork != nil {
+		svc.setupWork.cancel()
+	}
+	svc.setupLifecycle.Unlock()
 	deadline := svc.ShutdownDeadline
 	deadline.Start()
 	if svc.EphemeralSetup {
@@ -181,16 +283,14 @@ func (svc *Service) RetireSetupRegistration(ctx context.Context) {
 			}
 			binding = &pb.SetupPolicyBinding{AuthorityId: svc.SetupAuthority, WorkerId: svc.WorkerID, StoreId: store}
 		}
-		if epoch != "" {
-			pendingEpoch := epoch
-			select {
-			case <-admitted:
-				pendingEpoch = ""
-			default:
-			}
-			if err := h.PersistWorkerDeletion(ctx, binding, pendingEpoch); err != nil {
-				slog.Warn("cannot persist verified Worker deletion evidence", "error", err)
-			}
+		pendingEpoch := epoch
+		select {
+		case <-admitted:
+			pendingEpoch = ""
+		default:
+		}
+		if err := h.PersistWorkerDeletion(ctx, binding, pendingEpoch); err != nil {
+			slog.Warn("cannot persist verified Worker deletion evidence", "error", err)
 		}
 		select {
 		case <-admitted:
@@ -213,5 +313,10 @@ func (svc *Service) SetupRefreshDone() <-chan struct{} {
 }
 
 func (svc *Service) DisconnectSetup() {
+	svc.setupLifecycle.Lock()
+	defer svc.setupLifecycle.Unlock()
 	svc.setupAssociation.Disconnect()
+	if svc.setupWork != nil {
+		svc.setupWork.cancel()
+	}
 }

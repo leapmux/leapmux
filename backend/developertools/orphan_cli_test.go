@@ -113,13 +113,24 @@ func TestReconcileOrphanFromFreshCLIProcesses(t *testing.T) {
 	for _, path := range unit.RecoveryPaths {
 		assert.Contains(t, stdout, path)
 	}
-	changed := []byte("# A new local edit after the preview\n")
-	require.NoError(t, os.WriteFile(profile, changed, 0o600))
-
 	confirm := func(revision string) (string, string, int) {
 		t.Helper()
 		return run("setup", "reconcile-local", "--unit", unit.ID, "--revision", revision, "--yes", "--json")
 	}
+	captureIndex := slices.IndexFunc(unit.RecoveryPaths, func(path string) bool { return filepath.Base(path) == "captured" })
+	require.NotEqual(t, -1, captureIndex)
+	capture := unit.RecoveryPaths[captureIndex]
+	require.NoFileExists(t, profile)
+	require.NoError(t, os.Rename(capture, capture+".away"))
+	stdout, stderr, code = confirm(unit.Revision)
+	require.NotEqual(t, 0, code, stdout+stderr)
+	assert.Contains(t, stdout+stderr, developertools.ErrReviewChanged.Error())
+	require.Len(t, list(), 1)
+	require.NoError(t, os.Rename(capture+".away", capture))
+
+	changed := []byte("# A new local edit after the preview\n")
+	require.NoError(t, os.WriteFile(profile, changed, 0o600))
+
 	stdout, stderr, code = confirm(unit.Revision)
 	require.NotEqual(t, 0, code, stdout+stderr)
 	assert.Contains(t, stdout+stderr, developertools.ErrReviewChanged.Error())

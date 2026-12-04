@@ -4,12 +4,19 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/hubtransport"
+	"github.com/leapmux/leapmux/internal/worker/hub"
+	"github.com/leapmux/leapmux/internal/worker/hub/fakehubtest"
+
 	"github.com/leapmux/leapmux/developertools"
+	"github.com/leapmux/leapmux/developertools/developertoolstest"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/skills"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -18,6 +25,7 @@ import (
 func TestVerifiedWorkerIdentityRefreshesAndSuspendsSkillPolicy(t *testing.T) {
 	wiring, client := wireForTestWith(t, pb.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) {
 		p.SeedRegisteredBy = "user-1"
+		p.HubAuthorityID = "verified-test-hub"
 	})
 	svc := wiring.Service
 	home, err := filepath.EvalSymlinks(t.TempDir())
@@ -67,7 +75,8 @@ func TestVerifiedWorkerIdentityRefreshesAndSuspendsSkillPolicy(t *testing.T) {
 	require.NoFileExists(t, path)
 	require.Equal(t, originalResults, resultCount())
 
-	require.True(t, client.OnWorkerIdentity(&pb.WorkerIdentity{RegisteredBy: "user-1"}))
+	require.True(t, client.OnWorkerIdentity(&pb.WorkerIdentity{HubAuthorityId: svc.SetupAuthority, RegisteredBy: "user-1"}))
+	<-svc.SetupRefreshDone()
 	first, online := svc.SetupAssociation().Current()
 	require.True(t, online)
 	waitForRefresh()
@@ -77,7 +86,8 @@ func TestVerifiedWorkerIdentityRefreshesAndSuspendsSkillPolicy(t *testing.T) {
 
 	// Leave work for a repeated refresh so a second scheduling has an effect.
 	require.NoError(t, os.RemoveAll(skillDir))
-	require.True(t, client.OnWorkerIdentity(&pb.WorkerIdentity{RegisteredBy: "user-1"}))
+	require.True(t, client.OnWorkerIdentity(&pb.WorkerIdentity{HubAuthorityId: svc.SetupAuthority, RegisteredBy: "user-1"}))
+	<-svc.SetupRefreshDone()
 	waitForRefresh()
 	assert.NoFileExists(t, path)
 	assert.Equal(t, originalResults+1, resultCount())
@@ -103,7 +113,8 @@ func TestVerifiedWorkerIdentityRefreshesAndSuspendsSkillPolicy(t *testing.T) {
 		assert.False(t, hold.CanReconcile, "a disconnected registration supplies no evidence")
 	}
 
-	require.True(t, client.OnWorkerIdentity(&pb.WorkerIdentity{RegisteredBy: "user-2"}))
+	require.True(t, client.OnWorkerIdentity(&pb.WorkerIdentity{HubAuthorityId: svc.SetupAuthority, RegisteredBy: "user-2"}))
+	<-svc.SetupRefreshDone()
 	waitForRefresh()
 	replacement, online := svc.SetupAssociation().Current()
 	require.True(t, online)
@@ -121,7 +132,97 @@ func TestVerifiedWorkerIdentityRefreshesAndSuspendsSkillPolicy(t *testing.T) {
 	assert.NoFileExists(t, path)
 
 	// Returning to the original owner does not reactivate its suspended policy.
-	require.True(t, client.OnWorkerIdentity(&pb.WorkerIdentity{RegisteredBy: "user-1"}))
+	require.True(t, client.OnWorkerIdentity(&pb.WorkerIdentity{HubAuthorityId: svc.SetupAuthority, RegisteredBy: "user-1"}))
+	<-svc.SetupRefreshDone()
 	wiring.Shutdown()
 	assert.NoFileExists(t, path)
+}
+
+func TestWorkerGreetingReturnsWhileSetupAdmissionDrains(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the verification fixture pauses a POSIX shell")
+	}
+	const authority = "authority"
+	second := make(chan struct{})
+	url := fakehubtest.StartWithAuthority(t, authority, func(ctx context.Context, stream *fakehubtest.Stream) {
+		if _, err := stream.Receive(ctx); err != nil {
+			return
+		}
+		if err := stream.Greet(ctx, "owner"); err != nil {
+			return
+		}
+		ordinary := &pb.ConnectResponse{Payload: &pb.ConnectResponse_ReconcileNudge{ReconcileNudge: &pb.ReconcileNudge{}}}
+		if err := stream.Send(ctx, ordinary); err != nil {
+			return
+		}
+		select {
+		case <-second:
+		case <-ctx.Done():
+			return
+		}
+		if err := stream.Send(ctx, ordinary); err != nil {
+			return
+		}
+		_ = stream.ReadUntilClosed(ctx)
+	})
+	endpoint, err := hubtransport.New(url)
+	require.NoError(t, err)
+	mockClock := testutil.NewQuartzMock(t)
+	client := hub.New(endpoint, hub.WithClock(mockClock))
+	wiring, _ := wireForTestWith(t, pb.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) {
+		p.Client = client
+		p.HubAuthorityID = authority
+		p.SeedRegisteredBy = "owner"
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	svc := wiring.Service
+	assertJournal, release := developertoolstest.HoldVerificationLockPaused(t, svc.SetupAssociation())
+	descriptor, online := svc.SetupAssociation().Current()
+	require.True(t, online)
+	svc.WorkerID = descriptor.WorkerID
+	svc.DataDir = descriptor.PolicyDirectory
+	svc.SetupAccount = func(context.Context) (developertools.Account, error) {
+		return developertools.Account{ID: descriptor.AccountID, InstallationID: descriptor.InstallationID, Home: filepath.Dir(descriptor.PolicyDirectory)}, nil
+	}
+	svc.DisconnectSetup()
+
+	events := make(chan struct{}, 2)
+	client.OnReconcileNudge = func() { events <- struct{}{} }
+	newTimer, stopTimer := testutil.NewTimerTraps(t, mockClock, "hub-identity-timeout")
+	connect := make(chan error, 1)
+	go func() { connect <- client.Connect(ctx, "fixture-token") }()
+	check := testutil.DeadlineContext(t)
+	delay := testutil.WaitForTimer(t, check, newTimer)
+	select {
+	case <-events:
+	case <-check.Done():
+		t.Fatal("the Hub greeting blocked ordinary Worker traffic")
+	}
+	testutil.AdvanceAndAwaitStop(t, check, mockClock, delay, stopTimer)
+	close(second)
+	select {
+	case <-events:
+	case <-check.Done():
+		t.Fatal("the Hub watchdog closed the verified stream while setup was still draining")
+	}
+	_, online = svc.SetupAssociation().Current()
+	require.False(t, online)
+	assertJournal()
+
+	release()
+	select {
+	case <-svc.SetupRefreshDone():
+	case <-check.Done():
+		t.Fatal("the setup publication did not complete after releasing the old lease")
+	}
+	_, online = svc.SetupAssociation().Current()
+	assert.True(t, online)
+	cancel()
+	select {
+	case err := <-connect:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-check.Done():
+		t.Fatal("the Worker stream did not stop")
+	}
 }
