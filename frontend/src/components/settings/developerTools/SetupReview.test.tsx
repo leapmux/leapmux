@@ -14,6 +14,7 @@ describe('SetupReview', () => {
         onEdit={vi.fn()}
         onApply={vi.fn()}
         onRepair={vi.fn()}
+        onInspectProfile={vi.fn()}
         rows={[
           {
             destination,
@@ -47,6 +48,7 @@ describe('SetupReview', () => {
         onEdit={vi.fn()}
         onApply={vi.fn()}
         onRepair={vi.fn()}
+        onInspectProfile={vi.fn()}
         rows={[
           {
             destination,

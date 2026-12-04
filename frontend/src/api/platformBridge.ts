@@ -2118,9 +2118,7 @@ export const platformBridge = {
   async cancelRequest(requestId: string): Promise<void> {
     await tauriInvoke('cancel_request', { requestId })
   },
-  async claimSetupSuggestion(): Promise<boolean> {
-    return (await claimSuggestion({})).claimed
-  },
+  claimSetupSuggestion: () => claimSuggestion({}),
   adoptSetupSession: adoptDesktopSessionBinding,
   async endDesktopSession(expectedSessionBinding: string) {
     if (currentDesktopSessionBinding() === expectedSessionBinding)

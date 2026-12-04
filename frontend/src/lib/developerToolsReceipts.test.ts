@@ -1,6 +1,6 @@
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { listSetupBatches, resetBrowserStorageForTests, resetStorageAccountForTests, setStorageAccountForTests, storageAccountId } from './browserStorage'
+import { addSetupBatch, listSetupBatches, resetBrowserStorageForTests, resetStorageAccountForTests, setStorageAccountForTests, storageAccountId } from './browserStorage'
 import { setupSession, validateSetupBatch } from './developerToolsReceipts'
 import { setWorkerTrustScopeReader } from './workerTrustScope'
 
@@ -45,6 +45,45 @@ describe('setupSession', () => {
     const stored = await listSetupBatches(storageAccountId()!)
     expect(stored).toHaveLength(1)
     expect(stored[0]?.destinations).toEqual([member])
+  })
+
+  it('requires UUID strings even when an array converts to the same string', () => {
+    const valid = {
+      batchId: member.operationId,
+      destinations: [member],
+    }
+    expect(() => validateSetupBatch(valid)).not.toThrow()
+    expect(() => validateSetupBatch({
+      ...valid,
+      batchId: [valid.batchId] as unknown as string,
+    })).toThrow(/invalid batch/)
+    expect(() => validateSetupBatch({
+      ...valid,
+      destinations: [
+        {
+          ...member,
+          operationId: [member.operationId] as unknown as string,
+        },
+      ],
+    })).toThrow(/invalid destination/)
+  })
+
+  it('retains malformed records and returns the valid records for read-only use', async () => {
+    const session = setupSession()
+    const valid = await session.remember([member], [])
+    const malformed = {
+      batchId: member.operationId,
+      destinations: [
+        { ...member, destinationId: '' },
+      ],
+    }
+    await addSetupBatch(storageAccountId()!, malformed, [valid])
+    await expect(session.readHistory()).resolves.toEqual({
+      batches: [valid],
+      invalidBatchIds: [malformed.batchId],
+    })
+    await expect(session.history()).rejects.toThrow(/invalid destination/)
+    expect(await listSetupBatches(storageAccountId()!)).toContainEqual(malformed)
   })
 
   it('preserves malformed outgoing records and refuses to treat them as empty history', () => {

@@ -127,8 +127,13 @@ test('reviews two real Workers, preserves a changed file and recovers the origin
       await panel.getByRole('button', { name: 'Edit selection' }).press('Enter')
       await expect(startup).toBeFocused()
       await local.uncheck()
-      await panel.getByTestId(`setup-destination-${first.workerId}`).check()
-      await panel.getByTestId(`setup-destination-${second.workerId}`).check()
+      const studio = panel.getByRole('checkbox', { name: /^Studio ·/ })
+      const build = panel.getByRole('checkbox', { name: /^Build ·/ })
+      await expect(studio).toHaveAttribute('data-testid', `setup-destination-${first.workerId}`)
+      await expect(build).toHaveAttribute('data-testid', `setup-destination-${second.workerId}`)
+      await studio.check()
+      await expect(panel.getByRole('checkbox', { name: 'Select all available' })).toBeChecked({ indeterminate: true })
+      await build.check()
       await panel.getByRole('button', { name: 'Review setup' }).click()
       await panel.getByRole('checkbox', {
         name: new RegExp(`^${familyName} `, 'i'),
@@ -184,7 +189,9 @@ test('reviews two real Workers, preserves a changed file and recovers the origin
         await dependency.press('Space')
         await expect(profile).toBeChecked({ indeterminate: true })
       }
-      await panel.getByRole('button', { name: 'Review changes' }).click()
+      await panel.getByRole('button', { name: 'Review changes' }).focus()
+      await page.keyboard.press('Enter')
+      await expect(panel.getByRole('heading', { name: 'Review changes' })).toBeFocused()
       const primary = a.resources.find(r => r.key?.option.case === 'cliDirectory' && r.key.option.value === SetupDirectory.USER && r.name === 'leapmux')!
       expect(isInsideDirectory(primary.path, first.home)).toBe(true)
       await expect(panel.getByText(link.path, { exact: true })).toBeVisible()
@@ -224,6 +231,32 @@ test('reviews two real Workers, preserves a changed file and recovers the origin
       await panel.getByRole('button', { name: 'Apply selected' }).click()
       await expect(panel.getByRole('heading', { name: 'Results by destination' })).toBeVisible()
       expect(await readFile(unselected, 'utf8')).toContain('leapmux')
+      const retainedSkill = join(first.home, '.agents', 'skills', 'leapmux-help', 'SKILL.md')
+      const retainedBytes = await readFile(retainedSkill)
+      const skills = () => panel.locator('summary').filter({ hasText: /^Agent Skills/ }).locator('..')
+      await panel.getByRole('button', { name: 'Current status' }).click()
+      await skills().locator('summary').first().click()
+      await skills().getByRole('button', { name: 'Review enabling startup updates' }).click()
+      await panel.getByRole('button', { name: 'Apply selected' }).click()
+      await expect(panel.getByRole('heading', { name: 'Results by destination' })).toBeFocused()
+      await panel.getByRole('button', { name: 'Current status' }).click()
+      await skills().locator('summary').first().click()
+      await expect(skills().getByText('Worker startup updates · Enabled')).toBeVisible()
+      await skills().getByRole('button', { name: 'Review uninstall' }).click()
+      await expect(panel.getByRole('checkbox', { name: /Update selected skills at Worker startup/ })).toHaveCount(0)
+      const otherSkills = panel.getByRole('checkbox', { name: /^leapmux-/ })
+      expect(await otherSkills.count()).toBeGreaterThan(0)
+      for (const skill of await otherSkills.all())
+        await skill.uncheck()
+      await panel.getByRole('checkbox', { name: /^leapmux\s*\d/ }).check()
+      await panel.getByRole('button', { name: 'Review changes' }).click()
+      await panel.getByRole('button', { name: 'Apply selected' }).click()
+      await expect(panel.getByRole('heading', { name: 'Results by destination' })).toBeFocused()
+      await expect(readFile(unselected)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await readFile(retainedSkill)).toEqual(retainedBytes)
+      await panel.getByRole('button', { name: 'Current status' }).click()
+      await skills().locator('summary').first().click()
+      await expect(skills().getByText('Worker startup updates · Enabled')).toBeVisible()
       await page.reload()
       await panel.getByRole('button', { name: 'Earlier results' }).click()
       await panel.getByRole('button', { name: 'View results for 2 destinations' }).click()
@@ -250,7 +283,11 @@ test('reviews two real Workers, preserves a changed file and recovers the origin
       })
       await stale.getByRole('button', { name: 'Review remaining changes' }).press('Enter')
       await panel.getByRole('button', { name: 'Review changes' }).press('Enter')
-      await stale.getByRole('button', { name: 'Review local file' }).press('Enter')
+      await expect(panel.getByRole('heading', { name: 'Review changes' })).toBeFocused()
+      await page.keyboard.press('Tab')
+      const localRepair = stale.getByRole('button', { name: 'Review local file' })
+      await expect(localRepair).toBeFocused()
+      await page.keyboard.press('Enter')
       const repair = page.getByRole('dialog', { name: 'Review local file' })
       await expect(repair.getByText(link.path, { exact: true })).toBeVisible()
       await repair.getByRole('button', { name: 'Back up and replace…' }).press('Enter')
@@ -299,9 +336,11 @@ test('keeps the first agent available beside the Desktop invitation and coalesce
     return firstClaim
   })
   await installDesktopBridgeMock(page, { sessionBinding: 'fixture-session' })
-  const bytes = Array.from(toBinary(InspectSetupResponseSchema, inspected))
+  const recoveryScopeId = 'fixture-desktop-recovery-scope'
+  const bytes = Array.from(toBinary(InspectSetupResponseSchema, { ...inspected, recoveryScopeId }))
   const preview = Array.from(toBinary(PreviewSetupResponseSchema, create(PreviewSetupResponseSchema, {
     destinationId: inspected.destinationId,
+    recoveryScopeId,
     changes: [
       { summary: 'Change setup suggestions.', actionable: true },
     ],
@@ -314,6 +353,7 @@ test('keeps the first agent available beside the Desktop invitation and coalesce
   const marker = join(inspected.home, '.agents', 'skills', 'leapmux', '.leapmux-skill.json')
   const held = create(SetupReceiptSchema, {
     destinationId: inspected.destinationId,
+    recoveryScopeId,
     operationId: predecessor.operationId,
     journalRevision: predecessor.journalRevision,
     requestedMode: SetupMode.CONFIGURE,
@@ -325,6 +365,7 @@ test('keeps the first agent available beside the Desktop invitation and coalesce
         canSupersede: true,
         unitId: predecessor.unitId,
         nextAction: SetupRecovery.REVIEW_MARKER,
+        recoveryMode: SetupMode.RECOVER_SKILL_UNIT,
       },
     ],
   })
@@ -346,12 +387,13 @@ test('keeps the first agent available beside the Desktop invitation and coalesce
     if (cmd === 'list_setup_results') {
       return Array.from(toBinary(ListSetupResultsResponseSchema, create(ListSetupResultsResponseSchema, {
         results: [
-          { operationId: held.operationId, outstandingItems: 1 },
+          { operationId: held.operationId, outstandingItems: 1, recoveryScopeId },
         ],
       })))
     }
     if (cmd === 'get_setup_result') {
       const req = fromBinary(GetSetupResultRequestSchema, input)
+      expect(req.recoveryScopeId).toBe(recoveryScopeId)
       return Array.from(toBinary(GetSetupResultResponseSchema, create(GetSetupResultResponseSchema, {
         receipt: receipts.get(req.operationId),
       })))
@@ -364,7 +406,7 @@ test('keeps the first agent available beside the Desktop invitation and coalesce
       return preview
     expect(req.intent).toMatchObject({
       destinationId: inspected.destinationId,
-      mode: SetupMode.CONFIGURE,
+      mode: SetupMode.RECOVER_SKILL_UNIT,
       predecessors: [predecessor],
       tools: [],
       changes: [],
@@ -376,10 +418,12 @@ test('keeps the first agent available beside the Desktop invitation and coalesce
         destinationId: inspected.destinationId,
         changes: [reviewChange],
         reviewDigest,
+        recoveryScopeId,
       })))
     }
     expect(req).toMatchObject({
       reviewDigest,
+      recoveryScopeId,
       approved: [
         { changeId: reviewChange.id, unitId: predecessor.unitId, precondition: reviewChange.precondition },
       ],
@@ -388,6 +432,7 @@ test('keeps the first agent available beside the Desktop invitation and coalesce
     const receipt = create(SetupReceiptSchema, {
       operationId,
       destinationId: inspected.destinationId,
+      recoveryScopeId,
       state: SetupRunState.COMPLETE,
       items: [
         {

@@ -1,6 +1,6 @@
 import type { SetupDestination } from '~/api/developerTools'
 import type { PreviewSetupResponse, SetupIntent, SetupResource } from '~/generated/proto/leapmux/v1/setup_pb'
-import { For, Show } from 'solid-js'
+import { For, onMount, Show } from 'solid-js'
 import { SetupAction, SetupOutcome, SetupRecovery, SetupState } from '~/generated/proto/leapmux/v1/setup_pb'
 import * as styles from './DeveloperTools.css'
 
@@ -13,11 +13,13 @@ export interface ReviewedDestination {
 export function mayRepair(resource: SetupResource) {
   return resource.state === SetupState.MODIFIED || resource.state === SetupState.UNMANAGED
 }
-export function SetupReview(props: { rows: ReviewedDestination[], disabled: boolean, onEdit: () => void, onApply: () => void, onRepair: (host: SetupDestination, resource: SetupResource) => void }) {
+export function SetupReview(props: { rows: ReviewedDestination[], disabled: boolean, allowApply?: boolean, onEdit: () => void, onApply: () => void, onRepair: (host: SetupDestination, resource: SetupResource, intent?: SetupIntent) => void, onInspectProfile: (host: SetupDestination) => void }) {
+  let heading!: HTMLHeadingElement
+  onMount(() => heading.focus())
   const actions = () => props.rows.flatMap(r => r.preview?.changes.filter(c => c.actionable) ?? [])
   return (
     <>
-      <h3>Review changes</h3>
+      <h3 ref={heading} tabIndex={-1}>Review changes</h3>
       <For each={props.rows}>
         {r => (
           <section class={styles.card}>
@@ -74,7 +76,10 @@ export function SetupReview(props: { rows: ReviewedDestination[], disabled: bool
                   <Show when={change.diffTruncated}><small>The destination truncated this comparison.</small></Show>
                   <Show when={change.manualCommand}><pre class={styles.pre}>{change.manualCommand}</pre></Show>
                   <Show when={props.rows.length === 1 && change.nextAction === SetupRecovery.REVIEW_EDIT && r.destination.inventory?.resources.find(f => f.id === change.resourceId)}>
-                    {resource => <button type="button" class="outline" disabled={props.disabled} onClick={() => props.onRepair(r.destination, resource())}>Review local file</button>}
+                    {resource => <button type="button" class="outline" disabled={props.disabled} onClick={() => props.onRepair(r.destination, resource(), r.intent)}>Review local file</button>}
+                  </Show>
+                  <Show when={change.nextAction === SetupRecovery.RESOLVE_PROFILE}>
+                    <button type="button" class="outline" disabled={props.disabled} onClick={() => props.onInspectProfile(r.destination)}>Inspect profile</button>
                   </Show>
                 </article>
               )}
@@ -85,7 +90,7 @@ export function SetupReview(props: { rows: ReviewedDestination[], disabled: bool
       </For>
       <div class={styles.actions}>
         <button type="button" class="outline" disabled={props.disabled} onClick={() => props.onEdit()}>Edit selection</button>
-        <button type="button" disabled={props.disabled || !actions().length} onClick={() => props.onApply()}>
+        <button type="button" disabled={props.disabled || props.allowApply === false || !actions().length} onClick={() => props.onApply()}>
           {actions().length && actions().every(c => c.action === SetupAction.MANUAL_STEP)
             ? 'Save manual step'
             : 'Apply selected'}

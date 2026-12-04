@@ -20,6 +20,8 @@ import (
 
 var errDesktopSessionChanged = errors.New("the Desktop session changed; inspect the current session again")
 
+var errSetupWorkerStarting = errors.New("the local Worker is starting")
+
 // A binding is public and random, independent of the credential. Replacing
 // or expiring a credential retires the binding, including a same-user login.
 func (j *connectionJar) bindingLocked() string {
@@ -51,26 +53,27 @@ func (p *HubProxy) authClient(jar http.CookieJar) leapmuxv1connect.AuthServiceCl
 	return leapmuxv1connect.NewAuthServiceClient(connect.NewClient(connecthttp.NewTransport(&client, p.baseURL)))
 }
 
-func (m *DesktopLocalWorkerManager) setupAssociation(proxy *HubProxy) (*developertools.SetupAssociation, bool) {
+func (m *DesktopLocalWorkerManager) setupAssociation(proxy *HubProxy) (*developertools.SetupAssociation, bool, bool) {
 	if m == nil {
-		return nil, false
+		return nil, false, false
 	}
 	m.stateMu.Lock()
 	defer m.stateMu.Unlock()
+	starting := m.distributedProxy == proxy && m.latestReset == nil && m.state == desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STARTING
 	entry := m.activeInstance
 	if entry == nil {
 		// Reset detaches the instance before it stops the Worker.
-		return nil, m.latestReset != nil || m.state == desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STARTING
+		return nil, m.latestReset != nil || m.state == desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STARTING, starting
 	}
 	if entry.proxy != proxy || entry.inst == nil || entry.stopRequested.Load() || entry.deregistered.Load() {
-		return nil, true
+		return nil, true, false
 	}
-	return entry.inst.SetupAssociation(), true
+	return entry.inst.SetupAssociation(), true, starting
 }
 
-func (a *App) associationFor(c *desktopConnection) (*developertools.SetupAssociation, bool) {
+func (a *App) associationFor(c *desktopConnection) (*developertools.SetupAssociation, bool, bool) {
 	if c.solo != nil {
-		return c.solo.instance.SetupAssociation(), true
+		return c.solo.instance.SetupAssociation(), true, false
 	}
 	return a.localWorker.setupAssociation(c.proxy)
 }
@@ -105,14 +108,25 @@ func (a *App) setupHostForRequest(ctx context.Context, c *desktopConnection, exp
 		return nil, errors.New("sign in before opening developer tools")
 	}
 	var association *developertools.SetupAssociation
-	var running bool
+	var running, starting bool
 	if !historicRead {
-		association, running = a.associationFor(c)
+		association, running, starting = a.associationFor(c)
 	}
 	authority := p.endpoint.URL()
 	host := a.setup
 	if running {
 		d, ok := association.Current()
+		if !ok && starting {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			a.lifecycleMu.RLock()
+			defer a.lifecycleMu.RUnlock()
+			if a.connection != c || nativeSetupBinding(j) != binding {
+				return nil, errDesktopSessionChanged
+			}
+			return nil, errSetupWorkerStarting
+		}
 		if !ok || d.HubURL != authority || !host.MatchesAccount(ctx, d) {
 			return nil, errors.New("the local Worker has no matching verified setup identity")
 		}
@@ -135,7 +149,7 @@ func (a *App) setupHostForRequest(ctx context.Context, c *desktopConnection, exp
 			return nil, errDesktopSessionChanged
 		}
 		if !historicRead {
-			current, isRunning := a.associationFor(c)
+			current, isRunning, _ := a.associationFor(c)
 			if current != association || isRunning != running {
 				return nil, developertools.ErrReviewChanged
 			}
@@ -310,8 +324,12 @@ func (a *App) claimSetupSuggestion(ctx context.Context, binding, requestID strin
 	if !validRequestID(requestID) {
 		return nil, errors.New("request id is invalid")
 	}
-	return nativeSetup(ctx, a, binding, payload, func(host *developertools.Host, ctx context.Context, _ *desktoppb.ClaimSetupSuggestionRequest) (*desktoppb.ClaimSetupSuggestionResponse, error) {
+	result, err := nativeSetup(ctx, a, binding, payload, func(host *developertools.Host, ctx context.Context, _ *desktoppb.ClaimSetupSuggestionRequest) (*desktoppb.ClaimSetupSuggestionResponse, error) {
 		claimed, err := a.setupClaims.claim(ctx, setupClaimKey{binding, requestID}, host.ClaimSuggestion)
 		return &desktoppb.ClaimSetupSuggestionResponse{Claimed: claimed}, err
 	})
+	if errors.Is(err, errSetupWorkerStarting) {
+		return &desktoppb.ClaimSetupSuggestionResponse{TemporarilyUnavailable: true}, nil
+	}
+	return result, err
 }

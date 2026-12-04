@@ -77,7 +77,7 @@ const linux = create(InspectSetupResponseSchema, {
 })
 const ds: SetupDestination[] = [linux, windows].map(inv => ({
   route: inv.destinationId,
-  label: `${inv.account}@${inv.hostname}`,
+  label: `${inv.os} build · ${inv.account}@${inv.hostname}`,
   online: true,
   inventory: inv,
 }))
@@ -122,7 +122,7 @@ render(() => (
   <main class={styles.panel} style={{ 'padding': 'var(--space-6)', 'max-width': '46rem', 'margin': 'auto' }}>
     <h2>Developer tools</h2>
     {params.get('view') === 'review'
-      ? <SetupReview rows={reviews} disabled={false} onEdit={readOnly} onApply={readOnly} onRepair={readOnly} />
+      ? <SetupReview rows={reviews} disabled={false} onEdit={readOnly} onApply={readOnly} onRepair={readOnly} onInspectProfile={readOnly} />
       : (
           <>
             <p>Inspect and set up tools on the selected machines.</p>

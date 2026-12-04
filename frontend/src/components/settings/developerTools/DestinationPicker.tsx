@@ -1,15 +1,20 @@
 import type { SetupDestination } from '~/api/developerTools'
-import { For, Show } from 'solid-js'
+import { createEffect, For, Show } from 'solid-js'
 import * as styles from './DeveloperTools.css'
 
 export function DestinationPicker(props: { choices: SetupDestination[], selected: string[], onChange: (ids: string[]) => void }) {
   const eligible = () => props.choices.filter(d => d.inventory && !d.error).map(d => d.route)
   const all = () => eligible().length > 0 && eligible().every(id => props.selected.includes(id))
+  let bulk!: HTMLInputElement
+  createEffect(() => {
+    bulk.indeterminate = !all() && eligible().some(id => props.selected.includes(id))
+  })
   return (
     <fieldset class={styles.card}>
       <legend>Destinations</legend>
       <label class={styles.choice}>
         <input
+          ref={bulk}
           type="checkbox"
           checked={all()}
           disabled={eligible().length === 0}
@@ -31,6 +36,7 @@ export function DestinationPicker(props: { choices: SetupDestination[], selected
               type="checkbox"
               data-testid={`setup-destination-${d.route}`}
               checked={props.selected.includes(d.route)}
+              disabled={d.online && !d.inventory && !d.error}
               onChange={e => props.onChange(e.currentTarget.checked
                 ? [...props.selected, d.route]
                 : props.selected.filter(id => id !== d.route))}

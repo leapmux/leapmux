@@ -4,6 +4,7 @@ import { InspectSetupResponseSchema, SetupShell, SetupTool } from '~/generated/p
 export function setupHost(id: string, withNu = true, optOut = false) {
   return create(InspectSetupResponseSchema, {
     destinationId: id,
+    recoveryScopeId: `scope-${id}`,
     workerId: id,
     account: 'developer',
     hostname: id,

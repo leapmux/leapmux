@@ -1862,6 +1862,26 @@ describe('developer tools batch history', () => {
     expect(await listSetupBatches(OTHER)).toEqual([])
   })
 
+  it('allows separate windows to save dispatches for different destinations', async () => {
+    const first = await listSetupBatches(ACCOUNT)
+    const second = await listSetupBatches(ACCOUNT)
+    const other = {
+      batchId: 'two',
+      destinations: [
+        { destinationId: 'remote', operationId: 'other' },
+      ],
+    }
+    await addSetupBatch(ACCOUNT, batch, first)
+    await addSetupBatch(ACCOUNT, other, second)
+    expect(await listSetupBatches(ACCOUNT)).toEqual([batch, other])
+    await expect(addSetupBatch(ACCOUNT, {
+      batchId: 'alias',
+      destinations: [
+        { ...batch.destinations[0]!, workerId: 'alias-worker' },
+      ],
+    }, second)).rejects.toThrow(/another window/)
+  })
+
   it('appends an attempt to its original member and rejects a stale write after another window adds an attempt', async () => {
     const pair = {
       batchId: 'pair',

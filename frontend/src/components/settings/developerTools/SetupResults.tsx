@@ -5,7 +5,7 @@ import { For, onMount, Show } from 'solid-js'
 import { SetupOutcome, SetupRecovery, SetupRunState } from '~/generated/proto/leapmux/v1/setup_pb'
 import { useCopyButton } from '~/hooks/useCopyButton'
 import * as styles from './DeveloperTools.css'
-import { hasFinished, latestVerification, verificationReceipt, verificationRecovery } from './setupHistory'
+import { hasFinished, latestVerification, settledVerification, verificationReceipt, verificationRecovery } from './setupHistory'
 
 const recoveryLabels: Record<SetupRecovery, string> = {
   [SetupRecovery.UNSPECIFIED]: '',
@@ -89,7 +89,7 @@ export function SetupResults(props: {
             <Show when={row.error}><p role="status">{row.error}</p></Show>
             <Show when={!row.receipt}>
               <p>The destination has not confirmed this operation.</p>
-              <button type="button" class="outline" disabled={props.disabled} onClick={() => props.retire(row)}>Check admission and retire an unstarted operation</button>
+              <button type="button" class="outline" disabled={props.disabled || !row.member.recoveryScopeId} onClick={() => props.retire(row)}>Check admission and retire an unstarted operation</button>
             </Show>
             <Show when={row.receipt?.state === SetupRunState.RETIRED}><p>The destination retired this operation before it started.</p></Show>
             <Show when={!verificationReceipt(row.receipt) && row.receipt?.items.some(item => item.nextAction === SetupRecovery.RESUME)}><button type="button" disabled={props.disabled} onClick={() => props.recover(row)}>Resume approved changes</button></Show>
@@ -119,7 +119,7 @@ export function SetupResults(props: {
                   </Show>
                   <Show when={item.backupResourceId}><button type="button" class="outline" disabled={props.disabled} onClick={() => props.compare(row, item.backupResourceId)}>Compare with backup</button></Show>
                   <Show when={item.manualCommand}><ManualStep command={item.manualCommand} /></Show>
-                  <Show when={recoveryAction(row.receipt, item) !== SetupRecovery.UNSPECIFIED && !latestVerification(row, item)}>
+                  <Show when={recoveryAction(row.receipt, item) !== SetupRecovery.UNSPECIFIED && (item.nextAction !== SetupRecovery.RESUME || verificationReceipt(row.receipt)) && !settledVerification(row.parentReceipt, item.resourceId, item.expectedRevision) && !latestVerification(row, item)}>
                     <button type="button" class="outline" disabled={props.disabled} onClick={() => props.recover(row, item)}>
                       {recoveryLabel(recoveryAction(row.receipt, item), verificationReceipt(row.receipt))}
                     </button>
@@ -135,14 +135,14 @@ export function SetupResults(props: {
                   <code>{attempt.member.operationId}</code>
                   <Show when={attempt.error}><p>{attempt.error}</p></Show>
                   <Show when={!attempt.receipt}>
-                    <button type="button" class="outline" disabled={props.disabled} onClick={() => props.retire(attempt)}>Check verification admission</button>
+                    <button type="button" class="outline" disabled={props.disabled || !attempt.member.recoveryScopeId} onClick={() => props.retire(attempt)}>Check verification admission</button>
                   </Show>
                   <Show when={attempt.receipt?.state === SetupRunState.RETIRED}><p>Verification retired before it started.</p></Show>
                   <For each={attempt.receipt?.items}>
                     {item => (
                       <div>
                         <p>{item.detail || outcomeText(item.outcome)}</p>
-                        <Show when={row.receipt && latestVerification(row, item) === attempt && recoveryAction(attempt.receipt, item) !== SetupRecovery.UNSPECIFIED}>
+                        <Show when={row.receipt && latestVerification(row, item) === attempt && recoveryAction(attempt.receipt, item) !== SetupRecovery.UNSPECIFIED && !settledVerification(attempt.parentReceipt, item.resourceId, item.expectedRevision)}>
                           <button type="button" class="outline" disabled={props.disabled} onClick={() => props.recover(row, item)}>
                             {recoveryLabel(recoveryAction(attempt.receipt, item), true)}
                           </button>
@@ -178,8 +178,8 @@ export function SetupResults(props: {
       </For>
       <div class={styles.actions}>
         <button type="button" class="outline" disabled={props.disabled} onClick={() => props.refresh()}>Refresh results</button>
-        <button type="button" class="outline" onClick={() => props.history()}>Earlier results</button>
-        <button type="button" onClick={() => props.status()}>Current status</button>
+        <button type="button" class="outline" disabled={props.disabled} onClick={() => props.history()}>Earlier results</button>
+        <button type="button" disabled={props.disabled} onClick={() => props.status()}>Current status</button>
       </div>
     </>
   )

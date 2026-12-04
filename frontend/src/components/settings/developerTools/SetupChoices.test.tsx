@@ -3,7 +3,7 @@ import { create } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal, untrack } from 'solid-js'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SetupDirectory, SetupOptionSchema, SetupShell, SetupShellInstallationSchema, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
+import { SetupDirectory, SetupMode, SetupOptionSchema, SetupShell, SetupShellInstallationSchema, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
 import { setupHost } from '~/test-support/developerTools'
 import { SetupChoices } from './SetupChoices'
 import { projectChoices } from './sharedChoices'
@@ -11,6 +11,26 @@ import { projectChoices } from './sharedChoices'
 afterEach(cleanup)
 
 describe('SetupChoices', () => {
+  it('explains an available skill and omits startup policy from skill uninstall', () => {
+    const host = setupHost('build')
+    const description = 'Inspect workspaces, agents, and Workers from the command line.'
+    host.options.push(create(SetupOptionSchema, {
+      key: {
+        option: { case: 'skillName', value: 'leapmux' },
+      },
+      applicable: true,
+      selectedByDefault: true,
+      description,
+    }))
+    const values = { [`tool:${SetupTool.SKILLS}`]: true, 'startupUpdates:': true }
+    render(() => <SetupChoices hosts={[host]} overrides={values} mode={SetupMode.UNINSTALL_SKILLS} onChange={vi.fn()} />)
+    expect(screen.getByRole('checkbox', { name: /^leapmux / })).toBeVisible()
+    expect(screen.getByText(description)).toBeVisible()
+    expect(screen.queryByRole('checkbox', { name: /Worker startup/ })).not.toBeInTheDocument()
+    const intent = projectChoices(host, values, SetupMode.UNINSTALL_SKILLS)
+    expect(intent.changes.some(choice => choice.key?.option.case === 'startupUpdates')).toBe(false)
+  })
+
   it('keeps the comparison open and restores the mixed checkbox and keyboard focus on Undo', () => {
     const hosts = [
       setupHost('mac'),

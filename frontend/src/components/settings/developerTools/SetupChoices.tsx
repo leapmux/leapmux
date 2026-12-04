@@ -1,12 +1,13 @@
 import type { Field, Overrides } from './sharedChoices'
 import type { InspectSetupResponse } from '~/generated/proto/leapmux/v1/setup_pb'
-import { createEffect, createMemo, For, Show } from 'solid-js'
+import { createEffect, createMemo, createUniqueId, For, Show } from 'solid-js'
 import { SetupMode, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
 import * as styles from './DeveloperTools.css'
 import { effectiveChoice, fieldsFor, initialChoice, setOverride, sharedFields, shellLabels, toolLabels } from './sharedChoices'
 
 function Choice(props: {
   label: string
+  description?: string
   count: string | number
   hosts: number
   eligible: Field[]
@@ -18,6 +19,7 @@ function Choice(props: {
 }) {
   const selected = () => props.eligible.filter(field => effectiveChoice(field, props.values)).length
   const mixed = () => selected() > 0 && selected() < props.eligible.length
+  const descriptionId = createUniqueId()
   let input!: HTMLInputElement
   createEffect(() => {
     input.indeterminate = mixed()
@@ -33,9 +35,11 @@ function Choice(props: {
           type="checkbox"
           checked={selected() > 0 && !mixed()}
           disabled={!props.eligible.length}
+          aria-describedby={props.description ? descriptionId : undefined}
           onChange={event => props.onToggle(event.currentTarget.checked)}
         />
         {props.label}
+        {' '}
         <Show when={mixed()}><strong>Mixed</strong></Show>
         <span class={styles.metadata}>
           {props.count}
@@ -44,6 +48,7 @@ function Choice(props: {
           {' machines'}
         </span>
       </label>
+      <Show when={props.description}><p id={descriptionId} class={styles.metadata}>{props.description}</p></Show>
       <Show when={props.changed}>
         <button
           type="button"
@@ -69,7 +74,16 @@ export function SetupChoices(props: { task?: Overrides, mode?: SetupMode, hosts:
     ...props.task,
     ...props.overrides,
   }))
-  const rows = createMemo(() => sharedFields(props.hosts, effective()))
+  const rows = createMemo(() => {
+    const fields = sharedFields(props.hosts, effective())
+    if (props.mode === SetupMode.UNINSTALL_SKILLS) {
+      for (const [id, row] of fields) {
+        if (row.field.option.key?.option.case === 'startupUpdates')
+          fields.delete(id)
+      }
+    }
+    return fields
+  })
   function set(ids: string[], value?: boolean) {
     let values = props.overrides
     for (const id of ids)
@@ -112,6 +126,7 @@ export function SetupChoices(props: { task?: Overrides, mode?: SetupMode, hosts:
               <div>
                 <Choice
                   label={row().field.label}
+                  description={row().field.option.description}
                   count={row().field.option.key?.option.case === 'completion'
                     ? `Installed on ${row().installed}`
                     : row().machines.size}
@@ -196,7 +211,7 @@ export function SetupChoices(props: { task?: Overrides, mode?: SetupMode, hosts:
                   }}
                 </For>
               </Show>
-              <Show when={group === SetupTool.SKILLS}><p class={styles.metadata}>Removing a skill or directory from startup updates keeps its installed copies.</p></Show>
+              <Show when={group === SetupTool.SKILLS && props.mode !== SetupMode.UNINSTALL_SKILLS}><p class={styles.metadata}>Removing a skill or directory from startup updates keeps its installed copies.</p></Show>
             </section>
           )
         }}

@@ -223,6 +223,8 @@ message ClaimSetupSuggestionRequest {}
 
 message ClaimSetupSuggestionResponse {
   bool claimed = 1;
+  // The local Worker is starting and the authenticated claim did not run.
+  bool temporarily_unavailable = 2;
 }
 
 message EndDesktopSessionRequest {

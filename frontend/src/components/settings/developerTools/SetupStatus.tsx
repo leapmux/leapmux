@@ -1,6 +1,7 @@
+import type { JSX } from 'solid-js'
 import type { SetupDestination } from '~/api/developerTools'
 import type { SetupResource, SetupShellInstallation } from '~/generated/proto/leapmux/v1/setup_pb'
-import { For, Show } from 'solid-js'
+import { createMemo, For, Show } from 'solid-js'
 import { SetupMode, SetupShell, SetupState, SetupSuggestion, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
 import * as styles from './DeveloperTools.css'
 import { mayRepair } from './SetupReview'
@@ -61,6 +62,33 @@ export function SetupStatus(props: {
     for (const r of resources)
       counts.set(r.state, (counts.get(r.state) ?? 0) + 1)
     return [...counts].map(([state, count]) => `${count} ${states[state].toLowerCase()}`).join(', ') || 'No resources detected'
+  }
+  function file(d: SetupDestination, r: SetupResource) {
+    return (
+      <div class={styles.item}>
+        <strong>{r.name}</strong>
+        {' '}
+        ·
+        {' '}
+        {states[r.state]}
+        <div><code>{r.path}</code></div>
+        <Show when={r.resolvedPath && r.path !== r.resolvedPath}>
+          <div>
+            Resolves to
+            <code>{r.resolvedPath}</code>
+          </div>
+        </Show>
+        <Show when={r.owner}>
+          <div>
+            Owner ·
+            {r.owner}
+          </div>
+        </Show>
+        <Show when={r.reason}><p>{r.reason}</p></Show>
+        <Show when={props.selected.length === 1 && mayRepair(r)}><button type="button" class="outline" disabled={props.busy} data-setup-entry={`repair:${d.route}:${r.id}`} onClick={() => props.repair(d, r)}>Review local file</button></Show>
+        <Show when={props.selected.length === 1 && d.inventory!.installedShells.some(shell => shell.profileId === r.id)}><button type="button" class="outline" disabled={props.busy} onClick={() => props.verify(d, r)}>Verify both commands</button></Show>
+      </div>
+    )
   }
   return (
     <>
@@ -159,33 +187,9 @@ export function SetupStatus(props: {
                             )}
                           </For>
                         </Show>
-                        <For each={resources()}>
-                          {r => (
-                            <div class={styles.item}>
-                              <strong>{r.name}</strong>
-                              {' '}
-                              ·
-                              {' '}
-                              {states[r.state]}
-                              <div><code>{r.path}</code></div>
-                              <Show when={r.resolvedPath && r.path !== r.resolvedPath}>
-                                <div>
-                                  Resolves to
-                                  <code>{r.resolvedPath}</code>
-                                </div>
-                              </Show>
-                              <Show when={r.owner}>
-                                <div>
-                                  Owner ·
-                                  {r.owner}
-                                </div>
-                              </Show>
-                              <Show when={r.reason}><p>{r.reason}</p></Show>
-                              <Show when={props.selected.length === 1 && mayRepair(r)}><button type="button" class="outline" disabled={props.busy} onClick={() => props.repair(d, r)}>Review local file</button></Show>
-                              <Show when={props.selected.length === 1 && d.inventory!.installedShells.some(shell => shell.profileId === r.id)}><button type="button" class="outline" disabled={props.busy} onClick={() => props.verify(d, r)}>Verify both commands</button></Show>
-                            </div>
-                          )}
-                        </For>
+                        <Show when={tool === SetupTool.SKILLS} fallback={<For each={resources()}>{r => file(d, r)}</For>}>
+                          <SkillStatus resources={resources()} showFile={r => file(d, r)} />
+                        </Show>
                       </details>
                     )
                   }}
@@ -211,6 +215,59 @@ export function SetupStatus(props: {
         </For>
         <button type="button" data-setup-entry="review" disabled={props.busy || !props.selected.some(d => d.inventory && !d.error)} onClick={() => props.edit()}>Review setup</button>
       </Show>
+    </>
+  )
+}
+
+function SkillStatus(props: { resources: SetupResource[], showFile: (resource: SetupResource) => JSX.Element }) {
+  const skills = createMemo(() => {
+    const bySkill = new Map<string, Map<string, SetupResource[]>>()
+    for (const resource of props.resources) {
+      const key = resource.key?.option
+      if (key?.case !== 'skillName')
+        continue
+      const target = resource.qualifiers.find(qualifier => qualifier.option.case === 'skillTarget')?.option.value
+      const targets = bySkill.get(key.value) ?? new Map<string, SetupResource[]>()
+      const label = typeof target === 'string'
+        ? target
+        : 'Unknown directory'
+      targets.set(label, [
+        ...targets.get(label) ?? [],
+        resource,
+      ])
+      bySkill.set(key.value, targets)
+    }
+    return bySkill
+  })
+  return (
+    <>
+      <For each={[
+        ...skills(),
+      ]}
+      >
+        {([skill, targets]) => (
+          <section class={styles.item} aria-label={skill}>
+            <strong>{skill}</strong>
+            <For each={[...targets]}>
+              {([target, files]) => (
+                <details>
+                  <summary>
+                    {target}
+                    {' '}
+                    ·
+                    {' '}
+                    {[
+                      ...new Set(files.map(r => states[r.state])),
+                    ].join(', ')}
+                  </summary>
+                  <For each={files}>{props.showFile}</For>
+                </details>
+              )}
+            </For>
+          </section>
+        )}
+      </For>
+      <For each={props.resources.filter(r => r.key?.option.case !== 'skillName')}>{props.showFile}</For>
     </>
   )
 }

@@ -76,6 +76,7 @@ import { browserPrefBatchOpen } from './browserPreferences'
 import {
   appendVerificationHistory,
   applyKvPendingTransforms,
+  confirmAdmissionHistory,
   enqueueKvDelete,
   enqueueKvPut,
   enqueueKvTransform,
@@ -670,6 +671,11 @@ export function addSetupBatch(account: StorageAccount, batch: SetupBatch, known:
 export function appendSetupVerification(account: StorageAccount, batchId: string, parent: SetupMember, operationId: string, known: SetupBatch[]): Promise<SetupBatch> {
   checkSetupHistoryAccount(account)
   return appendVerificationHistory(account, batchId, parent, operationId, known)
+}
+
+export function confirmSetupAdmission(account: StorageAccount, batchId: string, parent: SetupMember, operationId: string): Promise<void> {
+  checkSetupHistoryAccount(account)
+  return confirmAdmissionHistory(account, batchId, parent, operationId)
 }
 
 export function deleteSetupBatch(account: StorageAccount, batch: SetupBatch): Promise<void> {

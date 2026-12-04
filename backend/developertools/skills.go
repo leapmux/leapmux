@@ -202,7 +202,7 @@ func (h *Host) inspectSkills(ctx context.Context, scan *inventory, state *pb.Set
 		scan.reply.Options = append(scan.reply.Options, option)
 	}
 	for _, s := range skills.Catalog() {
-		opt := &pb.SetupOption{Key: skillKey(s.Name), Applicable: true, SelectedByDefault: true}
+		opt := &pb.SetupOption{Key: skillKey(s.Name), Applicable: true, SelectedByDefault: true, Description: s.Description}
 		if si.hadSelection {
 			opt.SavedChoice = proto.Bool(slices.Contains(si.policy.Enabled, s.Name))
 		}

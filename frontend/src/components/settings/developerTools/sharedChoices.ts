@@ -234,6 +234,8 @@ export function projectChoices(host: InspectSetupResponse, overrides: Overrides,
     if (!available(field, fields, overrides))
       continue
     const key = field.option.key!
+    if (mode === SetupMode.UNINSTALL_SKILLS && key.option.case === 'startupUpdates')
+      continue
     if (key.option.case === 'tool') {
       if (effectiveChoice(field, overrides))
         tools.push(key.option.value)

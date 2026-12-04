@@ -279,7 +279,7 @@ func TestManagedWorkerUsesItsOwnVerifiedPolicyDirectory(t *testing.T) {
 	status, err := app.SetLocalWorkerEnabled(t.Context(), &desktoppb.SetLocalWorkerEnabledRequest{ExpectedUserId: hub.UserID, ResetEpoch: manager.currentEpoch.id, Enabled: true})
 	require.NoError(t, err)
 	require.NotEqual(t, hub.WorkerID, status.Status.WorkerId)
-	assoc, running := manager.setupAssociation(p)
+	assoc, running, _ := manager.setupAssociation(p)
 	require.True(t, running)
 	var descriptor developertools.SetupDescriptor
 	require.Eventually(t, func() bool { var ok bool; descriptor, ok = assoc.Current(); return ok }, 30*time.Second, 10*time.Millisecond)
@@ -296,6 +296,53 @@ func TestManagedWorkerUsesItsOwnVerifiedPolicyDirectory(t *testing.T) {
 	require.NoError(t, err)
 	_, online := assoc.Current()
 	assert.False(t, online)
+}
+
+func TestDesktopClaimWaitsForAuthenticatedWorkerStartup(t *testing.T) {
+	hub := newFakeLocalWorkerHub(t, "owner", "secret")
+	proxy := mustNewProxy(t, hub.URL)
+	proxy.jar.SetCookies(proxy.base, []*http.Cookie{{Name: sessioncookie.Name, Value: "secret", Path: "/"}})
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	binary, err := os.Executable()
+	require.NoError(t, err)
+	account := developertools.Account{Home: home, ID: "fixture", Name: "owner", InstallationID: "local"}
+	host := developertools.New(developertools.Config{
+		CommandSource: binary,
+		Account: func(context.Context) (developertools.Account, error) {
+			return account, nil
+		},
+		Getenv: func(string) string { return "" },
+	})
+	manager := &DesktopLocalWorkerManager{state: desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STARTING, distributedProxy: proxy}
+	app := &App{ctx: t.Context(), connection: &desktopConnection{proxy: proxy, ctx: t.Context()}, localWorker: manager, setup: host}
+	binding := nativeBinding(proxy.jar)
+	requestID := uuid.NewString()
+	request := &desktoppb.ClaimSetupSuggestionRequest{}
+
+	reply, err := app.claimSetupSuggestion(t.Context(), "stale", requestID, request)
+	require.ErrorIs(t, err, errDesktopSessionChanged)
+	require.Nil(t, reply)
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	reply, err = app.claimSetupSuggestion(cancelled, binding, requestID, request)
+	require.Error(t, err)
+	require.Nil(t, reply)
+
+	reply, err = app.claimSetupSuggestion(t.Context(), binding, requestID, request)
+	require.NoError(t, err)
+	require.True(t, reply.GetTemporarilyUnavailable())
+	assert.False(t, reply.GetClaimed())
+
+	manager.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED
+	reply, err = app.claimSetupSuggestion(t.Context(), binding, requestID, request)
+	require.NoError(t, err)
+	require.True(t, reply.GetClaimed())
+	assert.False(t, reply.GetTemporarilyUnavailable())
+	reply, err = app.claimSetupSuggestion(t.Context(), binding, uuid.NewString(), request)
+	require.NoError(t, err)
+	assert.False(t, reply.GetClaimed())
+	assert.False(t, reply.GetTemporarilyUnavailable())
 }
 
 func TestDesktopRefusesSetupFromAnUnadoptedSession(t *testing.T) {

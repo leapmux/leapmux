@@ -2,7 +2,7 @@ import { create } from '@bufbuild/protobuf'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SetupOutcome, SetupReceiptSchema, SetupRecovery, SetupRunState } from '~/generated/proto/leapmux/v1/setup_pb'
 import { setupHost } from '~/test-support/developerTools'
-import { hasFinished, readMember } from './setupHistory'
+import { hasFinished, matchingDestination, readMember } from './setupHistory'
 
 const { get, route } = vi.hoisted(() => {
   const get = vi.fn()
@@ -14,12 +14,18 @@ vi.mock('~/api/developerTools', async load => ({
   setupClient: route,
 }))
 afterEach(() => vi.clearAllMocks())
-const member = { workerId: 'one', destinationId: 'installation-one', operationId: 'recorded-op' }
+const member = {
+  workerId: 'one',
+  destinationId: 'installation-one',
+  operationId: 'recorded-op',
+  recoveryScopeId: 'scope-one',
+}
 
 describe('readMember', () => {
   it('recovers the recorded Worker operation when a batch opens before inventories arrive', async () => {
     const receipt = create(SetupReceiptSchema, {
       ...member,
+      state: SetupRunState.COMPLETE,
       items: [
         {
           paths: ['/home/one/.local/bin/lmx'],
@@ -30,6 +36,40 @@ describe('readMember', () => {
     const row = await readMember(member, [], new AbortController().signal)
     expect(route).toHaveBeenCalledExactlyOnceWith('one')
     expect(row.receipt?.items[0]?.paths).toEqual(['/home/one/.local/bin/lmx'])
+  })
+
+  it('reads and resumes the original Worker route even when Desktop shares its installation', async () => {
+    const worker = {
+      route: 'one',
+      workerId: 'one',
+      label: 'Build',
+      online: true,
+      inventory: {
+        ...setupHost('one'),
+        destinationId: member.destinationId,
+      },
+    }
+    const desktop = {
+      route: 'desktop',
+      label: 'This computer',
+      online: true,
+      inventory: { ...worker.inventory, recoveryScopeId: 'desktop-scope' },
+    }
+    const receipt = create(SetupReceiptSchema, { ...member, state: SetupRunState.COMPLETE })
+    get.mockResolvedValue({ receipt })
+    const signal = new AbortController().signal
+    const result = await readMember(member, [desktop, worker], signal)
+    expect(result.receipt).toBe(receipt)
+    expect(get).toHaveBeenCalledExactlyOnceWith(member, { signal })
+    expect(matchingDestination(member, [desktop, worker])).toBe(worker)
+    expect(matchingDestination({ ...member, recoveryScopeId: 'old-scope' }, [desktop, worker])).toBeUndefined()
+  })
+
+  it('does not query a saved operation without a recorded scope', async () => {
+    const unscoped = { workerId: member.workerId, destinationId: member.destinationId, operationId: member.operationId }
+    const result = await readMember(unscoped, [], new AbortController().signal)
+    expect(result.error).toMatch(/original recovery route/)
+    expect(get).not.toHaveBeenCalled()
   })
 
   it('refuses a known different installation on the recorded route', async () => {
@@ -48,6 +88,34 @@ describe('readMember', () => {
 })
 
 describe('hasFinished', () => {
+  it('permits grouping removal when a historically interrupted Apply has a valid successor and no outstanding work', () => {
+    const receipt = create(SetupReceiptSchema, {
+      state: SetupRunState.INTERRUPTED,
+      items: [
+        { outcome: SetupOutcome.APPLIED },
+        { outcome: SetupOutcome.NOT_STARTED, successorOperationId: 'new-operation', successorUnitId: 'new-unit' },
+      ],
+    })
+    expect(hasFinished({ member, label: 'Build', receipt })).toBe(true)
+    expect(receipt.state).toBe(SetupRunState.INTERRUPTED)
+    receipt.items[1]!.successorUnitId = ''
+    expect(hasFinished({ member, label: 'Build', receipt })).toBe(false)
+  })
+
+  it('allows browser grouping removal for a completed probe that must inspect changed input', () => {
+    const receipt = create(SetupReceiptSchema, {
+      state: SetupRunState.COMPLETE,
+      verificationParentOperationId: '',
+      items: [
+        { outcome: SetupOutcome.FAILED, nextAction: SetupRecovery.REINSPECT, expectedRevision: 'old' },
+      ],
+    })
+    const row = { member, label: 'Build', receipt }
+    expect(hasFinished(row)).toBe(false)
+    expect(hasFinished(row, true)).toBe(true)
+    expect(receipt.items[0]!.verifiedRevision).toBe('')
+  })
+
   it('keeps a completed receipt with outstanding manual work or unconfirmed admission', () => {
     const receipt = create(SetupReceiptSchema, {
       state: SetupRunState.COMPLETE,

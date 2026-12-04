@@ -122,6 +122,7 @@ message SetupOption {
   optional bool saved_choice = 4;
   string reason = 5;
   repeated string resolved_paths = 6;
+  string description = 7;
 }
 
 message SetupResource {

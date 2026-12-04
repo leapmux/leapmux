@@ -7,6 +7,7 @@ import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { workerAgentInput } from '~/api/workerRpc'
 import { AgentInputProcessRecoverySchema, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { formatErrorMessage } from '~/lib/errors'
+import { mapWithConcurrency } from '~/lib/mapWithConcurrency'
 import { inputRecoveryTargetKey } from '~/models/agentInputRecovery'
 import { isAgentTab } from '~/stores/tab.types'
 
@@ -25,19 +26,6 @@ function copyTarget(target: InputRecoveryTarget): InputRecoveryTarget {
     ...target,
     recovery: copyRecovery(target.recovery),
   }
-}
-
-async function mapRequests<T, R>(items: readonly T[], run: (item: T) => Promise<R>): Promise<R[]> {
-  const results: R[] = []
-  const entries = items.entries()
-  await Promise.all(Array.from({
-    length: Math.min(REQUEST_CONCURRENCY, items.length),
-  }, async () => {
-    // Iterator access precedes the await, so each request owns one result slot.
-    for (const [index, item] of entries)
-      results[index] = await run(item)
-  }))
-  return results
 }
 
 type WorkerDiscovery = {
@@ -85,7 +73,7 @@ export function createAgentInputRecoveryOperations(deps: {
         ...knownTabs.map(tab => tab.workerId),
       ]),
     ]
-    const readings = await mapRequests<string, WorkerDiscovery>(workerIds, async (workerId) => {
+    const readings = await mapWithConcurrency<string, WorkerDiscovery>(workerIds, REQUEST_CONCURRENCY, async (workerId) => {
       const workerName = deps.workerName(workerId)
       try {
         const response = await workerAgentInput.listAgentInputRecoveries(workerId, { agentProvider: captured.recovery.agentProvider })
@@ -144,7 +132,7 @@ export function createAgentInputRecoveryOperations(deps: {
     const keys = captured.map(inputRecoveryTargetKey)
     if (new Set(keys).size !== keys.length)
       throw new Error('Each tab can occur only once in a recovery approval.')
-    return mapRequests<InputRecoveryTarget, InputRecoveryResult>(captured, async (target) => {
+    return mapWithConcurrency<InputRecoveryTarget, InputRecoveryResult>(captured, REQUEST_CONCURRENCY, async (target) => {
       try {
         const response = await workerAgentInput.recoverAgentInputProcess(
           target.workerId,
