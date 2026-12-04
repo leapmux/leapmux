@@ -1,6 +1,6 @@
 # Delegated Agent Brief Template & Recovery Checklist
 
-Write one file per delegated agent and pass it with `leapmux agent open --file <path>`.
+Write one file per delegated agent and pass it with `leapmux agent open --prefer-permissions smart --file <path>`.
 
 ## Brief Template
 

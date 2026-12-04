@@ -24,9 +24,12 @@ Write one sharp, unbiased problem brief under `.leapmux/tmp/` (`mkdir -p .leapmu
 - Explicit ask: root-cause hypotheses or architectural options, trade-offs, load-bearing assumptions, and concrete evidence from the code
 - Hard rule: `Analysis only. Do NOT modify tracked repository files or git state. Read-only inspection, running tests, builds, linters, or probes to verify claims, and temporary scratch files are allowed.`
 
+If you continue other work while the council runs, start or reuse the coordinator's request watcher described in the **leapmux** skill before launching the members.
+
 ```sh
 C1=$(leapmux agent open \
   --provider claude \
+  --prefer-permissions smart \
   --title council-1 \
   --no-focus \
   --file .leapmux/tmp/council-brief.md \
@@ -34,6 +37,7 @@ C1=$(leapmux agent open \
 
 C2=$(leapmux agent open \
   --provider codex \
+  --prefer-permissions smart \
   --title council-2 \
   --no-focus \
   --file .leapmux/tmp/council-brief.md \

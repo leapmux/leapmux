@@ -46,7 +46,7 @@ If you installed `leapmux-delegate`, open one coordinator agent in your reposito
 Wait without polling, inspect each diff, verify tests pass, and summarize what is ready to merge.
 ```
 
-The skill prefers Smart permissions when the provider supports them and starts one background watcher before opening the children. The watcher follows the coordinator's spawned tabs, sends a `--steer` alert for each request handle, and keeps listening after each alert. See the [delegation skill](/skills/leapmux-delegate/SKILL.md) for the watcher example.
+The skill starts or reuses the coordinator's request watcher before opening the children. The watcher follows the coordinator's spawned tabs, sends a `--steer` alert for each request handle, and keeps listening after each alert. See the [core skill](/skills/leapmux/SKILL.md) for the watcher command.
 
 {{< screenshot src="coding-agent-chat" alt="LeapMux coding agent chat streaming inline Edit diffs and permission prompts across Claude Code, Antigravity, and Codex tabs" caption="Each parallel agent streams tool calls, inline diffs, and permission prompts in its own tab and worktree." >}}
 

@@ -21,15 +21,10 @@ Before spawning agents:
 
 ## 2. Launch Parallel Agents in Isolated Worktrees
 
-Use Smart for delegated implementation when the selected provider offers it. Pass `--prefer-permissions smart` so the Worker uses ordinary settings if it cannot apply the complete preset during startup. If the provider's `permission_presets` omits `smart`, you can omit the flag too. Use `--permissions bypass` only when the user explicitly authorizes Bypass for this work.
-
-Write each assignment under `.leapmux/tmp/` and pass it with `--file`. Start one background request watcher in the coordinator's agent tab before launching the children.
+Write each assignment under `.leapmux/tmp/` and pass it with `--file`. Before launching the children, start or reuse the coordinator's request watcher described in the **leapmux** skill.
 
 ```sh
 mkdir -p .leapmux/tmp
-
-leapmux agent watch-requests --notify self </dev/null \
-  >>.leapmux/tmp/watch-requests.log 2>&1 &
 
 A1=$(leapmux agent open \
   --worker "$WORKER" \
@@ -53,8 +48,6 @@ A2=$(leapmux agent open \
   --file .leapmux/tmp/brief-cli-docs.md \
   -q)
 ```
-
-The watcher follows all tabs this coordinator opens or forks, including on other Workers. It sends one steer alert per request handle and keeps listening after each alert. When you receive an alert, inspect the child's current requests before answering. A second launch reports the existing watcher. Start a new watcher if the coordinator relaunches.
 
 Every delegated brief must state:
 

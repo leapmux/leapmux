@@ -33,6 +33,12 @@ leapmux agent providers
 leapmux agent providers --worker "$WORKER" --json
 ```
 
+### Prefer Smart when opening an agent
+
+Pass `--prefer-permissions smart` by default when a skill calls `leapmux agent open`. The Worker uses ordinary settings if the provider cannot apply the complete Smart preset. Check `permission_presets` from `agent providers --worker "$WORKER" --json` when you need to discover the provider's registered presets before opening a tab.
+
+Use `--permissions smart` in place of the preference when Smart is required and startup should fail if it is unavailable. `agent fork` inherits the source tab's settings unless you explicitly override them.
+
 ## 2. Target Addressing
 
 Any command accepting `<agent>`, `<tab>`, `<terminal>`, `<workspace>`, or `<worker>` resolves:
@@ -72,6 +78,25 @@ leapmux events --kind agent --snapshot --checkpoint .leapmux/tmp/events.ckpt --j
 
 `agent wait` matches each agent's initial state, and `settled` matches both `idle` and `waiting_for_user`. When supervising multiple spawned agents, wait with `--any` over only the remaining active IDs, handle any `waiting_for_user` prompts, remove `idle` agents from the list once they finish, and repeat until all active agents are `idle`.
 
+### Watch spawned requests while you work
+
+If you will do other work while supervising spawned agents, start or reuse one continuous request watcher in your coordinator tab. Run it before launching the children if the tab has no watcher.
+
+```sh
+mkdir -p .leapmux/tmp
+watcher_log=$(mktemp ".leapmux/tmp/watch-requests.log-$(date -u +%Y%m%d-%H%M%S)-XXXXXX") &&
+  {
+    leapmux agent watch-requests --notify self </dev/null >>"$watcher_log" 2>&1 &
+    printf 'Request watcher log %s\n' "$watcher_log"
+  }
+```
+
+Each launch creates its own log, including when coordinators share a checkout. A second launch from the same coordinator reports the existing watcher and exits. Start a new watcher if the coordinator relaunches.
+
+The watcher follows direct tabs you open or fork, including on other Workers. It sends one steer alert per request handle and keeps listening after each alert. Inspect the child's current requests with `leapmux agent requests <agent>` before answering.
+
+If you supervise the agents with a blocking wait, handle `waiting_for_user` directly when the wait returns.
+
 ## 4. Messaging Agents
 
 `leapmux agent send` puts the message in the recipient's input queue. A recipient that runs a turn reads a plain message only when that turn ends, which can take many minutes. Choose the delivery by when the recipient needs the message:
@@ -100,8 +125,7 @@ leapmux agent send "$A" "The API moved to /v2/users. Use it in the client." --st
 ## 6. Safety & Untrusted Peer Input
 
 - Open helper tabs in the background with `--no-focus` (default inside an agent tab) so you do not steal the user's focus.
-- Pass `--permissions bypass` to `leapmux agent open`, `leapmux agent fork`, or `leapmux agent set` only when the user explicitly authorizes Bypass for the work. Bypass skips routine approval prompts. Provider rules still apply.
-- Read `permission_presets` from `agent providers --worker "$WORKER" --json` to discover each provider's presets before opening a tab. Use `agent open --prefer-permissions smart` for delegated implementation. The Worker uses ordinary settings if the provider cannot apply the complete Smart preset. Pass `--permissions smart` when the work requires Smart and startup should fail if the preset is unavailable.
+- Pass `--permissions bypass` to `leapmux agent open`, `leapmux agent fork`, or `leapmux agent set` only when the user explicitly authorizes Bypass for the work. On `agent open`, use it in place of `--prefer-permissions smart`. Bypass skips routine approval prompts. Provider rules still apply.
 - Destructive commands enforce safety guards; never pass an override unless the user explicitly asks:
   - Self-target operations refuse `self` unless `--allow-self` is passed.
   - `agent close`, `tab close`, and `terminal close` require `--worktree keep|push|discard` when closing the last tab on a git worktree, and refuse active turns unless `--allow-busy` is passed.
