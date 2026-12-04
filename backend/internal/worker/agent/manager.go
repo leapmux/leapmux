@@ -353,6 +353,11 @@ func (m *Manager) Registry() *Registry {
 }
 
 func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink ProviderServices, start StartFunc, background bool) (map[string]string, error) {
+	commitPendingPreset := opts.CommitPendingPermissionPreset
+	opts.CommitPendingPermissionPreset = nil
+	if err := opts.CheckRequiredPermissionPreset(opts.Get); err != nil {
+		return nil, err
+	}
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
@@ -412,6 +417,20 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 
 	groups := provider.OptionGroups()
 	confirmedOptions := provider.SettingsSnapshot().ConfirmedOptions()
+	if err := opts.CheckRequiredPermissionPreset(confirmedOptions.Get); err != nil {
+		provider.Stop()
+		_ = provider.Wait()
+		retainFailedStartBackgroundTasks(opts.AgentID, sink)
+		return nil, err
+	}
+	if commitPendingPreset != nil {
+		if err := commitPendingPreset(ctx); err != nil {
+			provider.Stop()
+			_ = provider.Wait()
+			retainFailedStartBackgroundTasks(opts.AgentID, sink)
+			return nil, err
+		}
+	}
 
 	// done is closed once the exit goroutine below has fully finished (past onExit), so
 	// stopAndWait waits on it before returning, so a restart's new provider is

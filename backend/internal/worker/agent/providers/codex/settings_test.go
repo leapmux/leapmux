@@ -174,7 +174,7 @@ func TestCodexRPCFixtureStopsAfterCleanup(t *testing.T) {
 	}
 }
 
-func TestCodexUpdateSettingsPublishesRequestedValues(t *testing.T) {
+func TestCodexUpdateSettingsPublishesValuesWhilePermissionsWaitForTheThread(t *testing.T) {
 	t.Parallel()
 
 	a, sink, requests := newCodexAgentForRPC(t, func(string) agenttest.RPCReply {
@@ -202,7 +202,10 @@ func TestCodexUpdateSettingsPublishesRequestedValues(t *testing.T) {
 	refresh := sink.LastSettingsRefresh()
 	assert.Equal(t, "gpt-5.2", refresh.Model)
 	assert.Equal(t, "low", refresh.Effort)
-	assert.Equal(t, ModeNever, refresh.PermissionMode)
+	assert.Empty(t, refresh.PermissionMode)
+	assert.NotContains(t, refresh.Options, contracts.CodexOptionPermissionProfile)
+	assert.Equal(t, agent.OptionSettlementUnresolved, updated.Settlements[agent.OptionIDPermissionMode].State)
+	assert.Equal(t, agent.OptionSettlementUnresolved, updated.Settlements[contracts.CodexOptionPermissionProfile].State)
 }
 
 func TestCodexUpdateSettingsPreservesRequestedThreadSettings(t *testing.T) {
@@ -249,6 +252,59 @@ func TestCodexPublishSettings_AutoFallsBackToModelDefault(t *testing.T) {
 	require.Equal(t, 1, sink.SettingsRefreshCount())
 	assert.Equal(t, "high", sink.LastSettingsRefresh().Effort,
 		"broadcast should carry the resolved effort so the UI updates")
+}
+
+func TestCodexSettingsRefreshWaitsForPermissionAcknowledgment(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newCodexAgentForRPC(t, func(string) agenttest.RPCReply {
+		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+	})
+	a.Mu.Lock()
+	a.threadID = "thread-1"
+	a.permissionMode = ModeNever
+	a.permissionProfile = ProfileDangerFullAccess
+	a.permissionsAcknowledged = false
+	a.Mu.Unlock()
+
+	a.publishSettings()
+	assert.Empty(t, sink.LastSettingsRefresh().PermissionMode)
+	assert.NotContains(t, sink.LastSettingsRefresh().Options, contracts.CodexOptionPermissionProfile)
+	a.handleThreadSettingsUpdated(json.RawMessage(`{"threadId":"thread-1","threadSettings":{"model":"gpt-5.4"}}`))
+	assert.Equal(t, "gpt-5.4", sink.LastSettingsRefresh().Model)
+	assert.Empty(t, sink.LastSettingsRefresh().PermissionMode)
+	assert.NotContains(t, sink.LastSettingsRefresh().Options, contracts.CodexOptionPermissionProfile)
+	unchanged := a.UpdateSettings(codexPermissionPresets()[agent.PermissionPresetBypass])
+	assert.Equal(t, agent.OptionSettlementUnresolved, unchanged.Settlements[agent.OptionIDPermissionMode].State)
+	assert.Equal(t, agent.OptionSettlementUnresolved, unchanged.Settlements[contracts.CodexOptionPermissionProfile].State)
+
+	a.acknowledgePermissions(codexPermissionSettings{mode: ModeNever, profile: ProfileDangerFullAccess})
+	a.publishSettings()
+	assert.Equal(t, ModeNever, sink.LastSettingsRefresh().PermissionMode)
+	assert.Equal(t, ProfileDangerFullAccess, sink.LastSettingsRefresh().Options[contracts.CodexOptionPermissionProfile])
+}
+
+func TestCodexTurnCannotAcknowledgeOlderPermissionRevisions(t *testing.T) {
+	t.Parallel()
+	a, _, _ := newCodexAgentForRPC(t, func(string) agenttest.RPCReply {
+		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+	})
+	a.Mu.Lock()
+	a.permissionMode, a.permissionProfile = ModeNever, ProfileDangerFullAccess
+	a.permissionsAcknowledged = false
+	stale := newCodexTurnStart("thread-1", nil, a.turnSettingsLocked())
+	// The selection changed away from and back to the same values after send.
+	a.settingRevisions = map[string]uint64{agent.OptionIDPermissionMode: 2, contracts.CodexOptionPermissionProfile: 2}
+	publishedStale, _ := a.attachCodexTurnStartLocked(stale, "old-turn")
+	acknowledgedStale := a.permissionsAcknowledged
+	current := newCodexTurnStart("thread-1", nil, a.turnSettingsLocked())
+	current.settingRevisions = a.settingRevisions
+	publishedCurrent, _ := a.attachCodexTurnStartLocked(current, "current-turn")
+	acknowledgedCurrent := a.permissionsAcknowledged
+	a.Mu.Unlock()
+	assert.False(t, publishedStale)
+	assert.False(t, acknowledgedStale)
+	assert.True(t, publishedCurrent)
+	assert.True(t, acknowledgedCurrent)
 }
 
 func TestCodexPublishSettings_AutoNoModelCatalogStaysAuto(t *testing.T) {

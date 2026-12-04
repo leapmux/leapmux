@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"maps"
 	"sort"
 	"strings"
 
@@ -46,6 +45,8 @@ func permissionPresetFlag(inv *cli.Invocation) (leapmuxv1.PermissionPresetKind, 
 // agentSetResult is the result of `agent set`.
 type agentSetResult struct {
 	ID string `json:"id"`
+	// PermissionPresetStatus reports whether the provider confirmed every axis of a requested preset.
+	PermissionPresetStatus string `json:"permission_preset_status,omitempty"`
 	// Applied maps each axis that took effect to the value the agent
 	// confirmed.
 	Applied map[string]string `json:"applied"`
@@ -102,19 +103,12 @@ func runAgentSet(inv *cli.Invocation) (any, error) {
 	}, resp); err != nil {
 		return nil, err
 	}
-	requested := maps.Clone(opts)
+	applied, notApplied, unresolved := appliedFromSettlements(opts, resp.GetOptionSettlements())
+	result := agentSetResult{ID: got.ID, Applied: applied, NotApplied: notApplied, Unresolved: unresolved}
 	if preset != leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
-		// The Worker states the options of the preset, so the CLI cannot list
-		// them itself. It reports each axis that the Worker settled: the axes of
-		// the preset, and any axis that changed because of them.
-		for id := range resp.GetOptionSettlements() {
-			if _, set := requested[id]; !set {
-				requested[id] = ""
-			}
-		}
+		result.PermissionPresetStatus = enumToken(resp.GetPermissionPresetSettlement())
 	}
-	applied, notApplied, unresolved := appliedFromSettlements(requested, resp.GetOptionSettlements())
-	return agentSetResult{ID: got.ID, Applied: applied, NotApplied: notApplied, Unresolved: unresolved}, nil
+	return result, nil
 }
 
 // appliedFromSettlements classifies each requested axis. A confirmed

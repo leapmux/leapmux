@@ -112,6 +112,19 @@ func (a *Agent) codexAxisValuesLocked() map[string]string {
 	return vals
 }
 
+// settingsRefreshLocked includes permission values only after Codex accepts
+// them. The Worker keeps the stored values for axes absent from this refresh.
+// Caller holds a.Mu.
+func (a *Agent) settingsRefreshLocked() map[string]string {
+	values := a.codexAxisValuesLocked()
+	if !a.permissionsAcknowledged {
+		for _, id := range codexPermissionOptionIDs {
+			delete(values, id)
+		}
+	}
+	return values
+}
+
 // codexOptionDefaults returns the Codex provider-option defaults (id->default), registered
 // as Registration.ProviderOptionDefaults so resolveProviderDefaults stamps them
 // uniformly without re-listing each axis or branching on the provider.
@@ -189,13 +202,13 @@ func (a *Agent) bypassActiveLocked() bool {
 	if !a.permissionsAcknowledged {
 		return false
 	}
-	for id, value := range codexPermissionPresets()[agent.PermissionPresetBypass] {
+	return agent.PermissionPresetMatches(codexPermissionPresets()[agent.PermissionPresetBypass], func(id string) string {
 		ax := codexAxisByID(id)
-		if ax == nil || ax.get(a) != value {
-			return false
+		if ax == nil {
+			return ""
 		}
-	}
-	return true
+		return ax.get(a)
+	})
 }
 
 // acknowledgePermissions records that Codex accepted the permission settings s. It
@@ -223,14 +236,38 @@ func (a *Agent) offersPermissionProfileLocked(profile string) bool {
 	return slices.ContainsFunc(options, func(o *leapmuxv1.AvailableOption) bool { return o.GetId() == profile })
 }
 
+// selectablePermissionValueLocked reads a proposed permission value only when
+// the native catalog allows it. Caller holds a.Mu.
+func (a *Agent) selectablePermissionValueLocked(settings codexPermissionSettings) func(string) string {
+	return func(id string) string {
+		switch id {
+		case agent.OptionIDPermissionMode:
+			if a.offersPermissionModeLocked(settings.mode) {
+				return settings.mode
+			}
+		case contracts.CodexOptionPermissionProfile:
+			if a.offersPermissionProfileLocked(settings.profile) {
+				return settings.profile
+			}
+		}
+		return ""
+	}
+}
+
 // OptionGroups returns the model and effort groups plus the static Codex
 // option groups (service tier, collaboration mode, approval policy, permissions),
 // each overlaid with the agent's confirmed current value.
 func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
+	groups, _ := a.optionGroupSnapshot()
+	return groups
+}
+
+func (a *Agent) optionGroupSnapshot() ([]*leapmuxv1.AvailableOptionGroup, bool) {
 	a.Mu.Lock()
 	vals := a.codexAxisValuesLocked()
 	models := a.availableModels
 	catalog := codexPermissionCatalog{profiles: a.permissionProfiles, refusedModes: a.refusedModes}
+	permissionsAcknowledged := a.permissionsAcknowledged
 	a.Mu.Unlock()
 
 	groups := providerkit.ModelAndEffortGroups(models, vals[agent.OptionIDModel], vals[agent.OptionIDEffort], agent.EffortGroupLabel, nil)
@@ -247,7 +284,7 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 		}
 		groups = append(groups, providerkit.LiveGroup(sg, current))
 	}
-	return groups
+	return groups, permissionsAcknowledged
 }
 
 // codexPermissionModeGroup narrows the template to the modes that the requirements
@@ -306,6 +343,19 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	prior := a.permissionSettingsLocked()
 	priorValues := a.codexAxisValuesLocked()
 	priorAcknowledged := a.permissionsAcknowledged
+	// Plan approvals and settings edits can both carry a complete preset. If the
+	// native catalog refuses either permission axis, retain both prior values.
+	for _, preset := range codexPermissionPresets() {
+		if agent.PermissionPresetMatches(preset, options.Get) && !agent.PermissionPresetMatches(preset, a.selectablePermissionValueLocked(codexPermissionSettings{
+			mode: options.Get(agent.OptionIDPermissionMode), profile: options.Get(contracts.CodexOptionPermissionProfile),
+		})) {
+			options = options.Clone()
+			for id := range preset {
+				delete(options, id)
+			}
+			break
+		}
+	}
 	// Table-driven so every axis applies the same "non-empty value overwrites" rule and
 	// a newly-added axis can't be forgotten here. The effort-auto guard above stays out
 	// of the loop -- it vetoes the whole update, which a per-axis setter can't express.
@@ -487,7 +537,14 @@ const (
 )
 
 func (a *Agent) SettingsSnapshot() agent.SettingsApplyResult {
-	return agent.ConfirmedSettings(agent.CurrentOptions(a.OptionGroups()))
+	groups, permissionsAcknowledged := a.optionGroupSnapshot()
+	result := agent.ConfirmedSettings(agent.CurrentOptions(groups))
+	if !permissionsAcknowledged {
+		for _, id := range codexPermissionOptionIDs {
+			result.Settlements[id] = agent.OptionSettlement{State: agent.OptionSettlementUnresolved}
+		}
+	}
+	return result
 }
 
 // publishSettings broadcasts the active thread and turn settings. config/read
@@ -499,7 +556,7 @@ func (a *Agent) publishSettings() {
 			ax.refreshFallback(a)
 		}
 	}
-	vals := a.codexAxisValuesLocked()
+	vals := a.settingsRefreshLocked()
 	a.Mu.Unlock()
 
 	slog.Info("codex agent settings published",

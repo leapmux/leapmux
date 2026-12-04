@@ -404,7 +404,7 @@ func (a *Agent) handleThreadSettingsUpdated(params json.RawMessage) {
 	if settings.CollaborationMode != nil && settings.CollaborationMode.Mode != "" && a.codexStartOwnsSettingLocked(pending, contracts.CodexOptionCollaborationMode) {
 		a.collaborationMode = settings.CollaborationMode.Mode
 	}
-	vals := a.codexAxisValuesLocked()
+	vals := a.settingsRefreshLocked()
 	a.Mu.Unlock()
 	a.sink.PersistSettingsRefresh(vals)
 }

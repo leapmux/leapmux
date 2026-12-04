@@ -167,11 +167,13 @@ describe('applyPermissionPreset', () => {
     await applyPermissionPreset(controller({ apply }), 'bypass')
     expect(apply).toHaveBeenCalledWith({
       sets: { permissionMode: 'bypassPermissions' },
+      permissionPreset: 'bypass',
     })
 
     await applyPermissionPreset(controller({ apply }), 'smart')
     expect(apply).toHaveBeenCalledWith({
       sets: { permissionMode: 'auto' },
+      permissionPreset: 'smart',
     })
   })
 
@@ -202,6 +204,7 @@ describe('respondThenApplyPermissionPreset', () => {
     await result
     expect(apply).toHaveBeenCalledWith({
       sets: { permissionMode: 'bypassPermissions' },
+      permissionPreset: 'bypass',
     })
   })
 

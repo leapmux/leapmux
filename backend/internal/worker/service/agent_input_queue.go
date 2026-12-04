@@ -732,6 +732,10 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 				})
 				switch {
 				case err == nil:
+					response.AcceptedSeq = state.AcceptedSeq
+					if state.NativeInputID == "" {
+						break
+					}
 					outcome := leapmuxv1.AgentInputTurnOutcome(state.Outcome)
 					canonical, err := svc.Queries.GetCanonicalInputReplyOutcome(ctx, db.GetCanonicalInputReplyOutcomeParams{
 						AgentID: r.GetAgentId(), InputID: inputID, UserSource: leapmuxv1.MessageSource_MESSAGE_SOURCE_USER,
@@ -873,11 +877,13 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentInputServicePreemptQueuedAgentInputProcedure, dispatchPlain,
 		func(_ context.Context, _ channel.Caller, r *leapmuxv1.PreemptQueuedAgentInputRequest, sender channel.ResponseWriter) {
-			snapshot, err := svc.InputQueue.Preempt(bgCtx(), r.GetAgentId(), r.GetInputId())
+			result, err := svc.InputQueue.Preempt(bgCtx(), r.GetAgentId(), r.GetInputId())
 			if sendQueueError(sender, err) {
 				return
 			}
-			sendProtoResponse(sender, &leapmuxv1.PreemptQueuedAgentInputResponse{Snapshot: svc.queueSnapshotProto(snapshot)})
+			sendProtoResponse(sender, &leapmuxv1.PreemptQueuedAgentInputResponse{
+				Snapshot: svc.queueSnapshotProto(result.Snapshot), InterruptRequested: result.InterruptRequested,
+			})
 		})
 
 	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentInputServiceAdvanceAgentInputQueueProcedure, dispatchPlain,

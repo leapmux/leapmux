@@ -18,6 +18,7 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 	"github.com/leapmux/leapmux/util/validate"
+	"google.golang.org/protobuf/proto"
 )
 
 type preparedForkSource struct {
@@ -159,11 +160,12 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	// name, so it joins the requested options before the defaults fill the
 	// rest and before the validation below reads them. A preset that the
 	// provider does not offer fails the request before any work starts.
-	requested, err := svc.Agents.Registry().ApplyPermissionPreset(agentProvider, r.GetPermissionPreset(), mergeOptions(nil, r.GetOptions()))
+	requested, err := svc.Agents.Registry().ApplyPermissionPreset(agentProvider, r.GetPermissionPreset(), r.GetOptions())
 	if err != nil {
 		sendInvalidArgument(sender, err.Error())
 		return
 	}
+	requested = mergeOptions(nil, requested)
 
 	// A client-set title is CLEANED, never refused, with the rule
 	// that validate.CleanName documents. RenameAgent,
@@ -376,6 +378,12 @@ func (svc *Service) handleOpenAgent(ctx context.Context, caller channel.Caller, 
 }
 
 func (svc *Service) restoreAgentCreation(op *creationOperation, sender channel.ResponseWriter) {
+	var request leapmuxv1.OpenAgentRequest
+	if err := proto.Unmarshal(op.record.RequestPayload, &request); err != nil {
+		sendInternalError(sender, "failed to decode the saved agent creation request")
+		return
+	}
+	op.request = &request
 	var runtime agentCreationRuntime
 	if err := json.Unmarshal(op.record.RuntimePayload, &runtime); err != nil {
 		sendInternalError(sender, err.Error())
@@ -467,6 +475,8 @@ func (svc *Service) finishAgentCreation(op *creationOperation, sender channel.Re
 	opts := svc.baseAgentOptions(row.ID, runtime.Startup.Plan.PlannedWorkingDir, row.AgentProvider)
 	opts.Session = runtime.Session
 	opts.Options = runtime.Options
+	request := op.request.(*leapmuxv1.OpenAgentRequest)
+	opts.RequiredPermissionPreset = svc.Agents.Registry().PermissionPreset(row.AgentProvider, request.GetPermissionPreset())
 	opts.NewSessionDefaultOptionIDs = runtime.DefaultedIDs
 	opts.ExtraEnv = remoteEnvs
 	response := &leapmuxv1.OpenAgentResponse{Agent: svc.agentToProto(&row, svc.agentLivenessOf(&row), nil), Publication: publication}

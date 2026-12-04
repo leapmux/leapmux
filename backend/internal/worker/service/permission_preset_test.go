@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,6 +13,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/codex"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
@@ -110,6 +112,25 @@ func TestOpenAgent_RefusesAPermissionPresetThatConflictsWithAnOption(t *testing.
 	assert.Zero(t, countAgentRows(t, svc), "no DB row on validation failure")
 }
 
+func TestOpenAgent_RefusesAnExplicitEmptyPermissionPresetOption(t *testing.T) {
+	t.Parallel()
+
+	repoDir := initRepo(t)
+	svc, d, w := setupTestService(t)
+	defer drainAllInFlight(svc)
+
+	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
+		WorkingDir:       repoDir,
+		AgentProvider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Options:          map[string]string{agent.OptionIDPermissionMode: ""},
+		PermissionPreset: agent.PermissionPresetBypass,
+	}, w)
+
+	msg := requireInvalidArgument(t, w)
+	assert.Contains(t, msg, `the bypass permission preset sets "permissionMode" to "bypassPermissions", and the request sets it to ""`)
+	assert.Zero(t, countAgentRows(t, svc))
+}
+
 // ---------- UpdateAgentSettings ----------
 
 func createOfflineAgent(t *testing.T, svc *Service, provider leapmuxv1.AgentProvider, options map[string]string) {
@@ -122,7 +143,7 @@ func createOfflineAgent(t *testing.T, svc *Service, provider leapmuxv1.AgentProv
 	}))
 }
 
-func TestUpdateAgentSettings_PermissionPresetSetsEveryAxisOfThePreset(t *testing.T) {
+func TestUpdateAgentSettings_OfflinePermissionPresetRemainsPending(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -138,16 +159,16 @@ func TestUpdateAgentSettings_PermissionPresetSetsEveryAxisOfThePreset(t *testing
 	row, err := svc.Queries.GetAgentByID(ctx, "agent-1")
 	require.NoError(t, err)
 	stored := parseOptions(row.Options)
-	bypass := map[string]string{agent.OptionIDPermissionMode: codex.ModeNever, contracts.CodexOptionPermissionProfile: codex.ProfileDangerFullAccess}
-	for id, value := range bypass {
-		assert.Equalf(t, value, stored[id], "option %q", id)
-	}
+	assert.Equal(t, sql.NullInt64{Int64: int64(agent.PermissionPresetBypass), Valid: true}, row.PendingPermissionPreset)
+	assert.NotContains(t, stored, agent.OptionIDPermissionMode)
+	assert.NotContains(t, stored, contracts.CodexOptionPermissionProfile)
 	assert.Equal(t, "gpt-5.5", stored[agent.OptionIDModel], "an axis that the preset does not set stays")
 
 	require.Len(t, w.responses, 1)
 	var resp leapmuxv1.UpdateAgentSettingsResponse
 	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
-	for id := range bypass {
+	assert.Equal(t, leapmuxv1.PermissionPresetSettlement_PERMISSION_PRESET_SETTLEMENT_UNRESOLVED, resp.GetPermissionPresetSettlement())
+	for _, id := range []string{agent.OptionIDPermissionMode, contracts.CodexOptionPermissionProfile} {
 		assert.Containsf(t, resp.GetOptionSettlements(), id, "the response settles each axis that the preset sets, %q included", id)
 	}
 }
@@ -193,6 +214,169 @@ func TestUpdateAgentSettings_RefusesAPermissionPresetThatConflictsWithAnOption(t
 	row, err := svc.Queries.GetAgentByID(ctx, "agent-1")
 	require.NoError(t, err)
 	assert.Equal(t, before, map[string]string(parseOptions(row.Options)), "a refused preset changes nothing")
+}
+
+type presetCatalogAgent struct {
+	*agenttest.RunningAgent
+	groups []*leapmuxv1.AvailableOptionGroup
+}
+
+func (a *presetCatalogAgent) OptionGroups() []*leapmuxv1.AvailableOptionGroup { return a.groups }
+
+func (a *presetCatalogAgent) SettingsSnapshot() agent.SettingsApplyResult {
+	return agent.ConfirmedSettings(agent.CurrentOptions(a.groups))
+}
+
+func TestPendingPermissionPresetCommitsOnlyWhenStartupConfirmsIt(t *testing.T) {
+	t.Parallel()
+	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+	svc, d, w := setupTestService(t)
+	defer drainAllInFlight(svc)
+	before := OptionMap{agent.OptionIDPermissionMode: codex.ModeAskForApproval, contracts.CodexOptionPermissionProfile: codex.ProfileWorkspace}
+	createOfflineAgent(t, svc, provider, before)
+	dispatch(d, leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure, &leapmuxv1.UpdateAgentSettingsRequest{
+		AgentId: "agent-1", Settings: &leapmuxv1.AgentSettings{PermissionPreset: agent.PermissionPresetBypass},
+	}, w)
+	require.Empty(t, w.errors)
+	assert.Equal(t, agent.PermissionPresetBypass, listAgentInfo(t, d, "agent-1").GetPendingPermissionPreset())
+	row, err := svc.Queries.GetAgentByID(t.Context(), "agent-1")
+	require.NoError(t, err)
+	startWithPermissionMode := func(mode string) error {
+		t.Helper()
+		sink := newTestRootOutputSink(t, svc.Output, row.ID, provider)
+		opts := applyDBSettingsToAgentOptions(svc.Agents.Registry(), svc.baseAgentOptions(row.ID, row.WorkingDir, provider), &row)
+		_, err := svc.startAgentWithTurnReset(t.Context(), opts, sink, func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
+			return svc.Agents.StartAgentWith(ctx, opts, sink, func(_ context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+				assert.Equal(t, agent.PermissionPresetBypass, opts.RequiredPermissionPreset.GetKind())
+				assert.Equal(t, codex.ModeNever, opts.PermissionMode())
+				assert.Equal(t, codex.ProfileDangerFullAccess, opts.Get(contracts.CodexOptionPermissionProfile))
+				live := &presetCatalogAgent{RunningAgent: agenttest.NewRunningAgent(row.ID), groups: []*leapmuxv1.AvailableOptionGroup{
+					{Id: agent.OptionIDPermissionMode, CurrentValue: mode},
+					{Id: contracts.CodexOptionPermissionProfile, CurrentValue: codex.ProfileDangerFullAccess},
+				}}
+				sink.PersistSettingsRefresh(live.SettingsSnapshot().ConfirmedOptions())
+				return live, nil
+			})
+		})
+		return err
+	}
+	require.ErrorIs(t, startWithPermissionMode(codex.ModeAskForApproval), agent.ErrPermissionPresetUnavailable)
+	assert.False(t, svc.Agents.HasAgent(row.ID), "the queue cannot send input through a failed startup")
+	assert.Equal(t, agent.PermissionPresetBypass, listAgentInfo(t, d, row.ID).GetPendingPermissionPreset())
+	stored := onlyAgentOptions(t, svc)
+	for id, value := range before {
+		assert.Equal(t, value, stored[id])
+	}
+
+	require.NoError(t, startWithPermissionMode(codex.ModeNever))
+	assert.True(t, svc.Agents.HasAgent(row.ID))
+	assert.Zero(t, listAgentInfo(t, d, row.ID).GetPendingPermissionPreset())
+	stored = onlyAgentOptions(t, svc)
+	assert.Equal(t, codex.ModeNever, stored[agent.OptionIDPermissionMode])
+	assert.Equal(t, codex.ProfileDangerFullAccess, stored[contracts.CodexOptionPermissionProfile])
+}
+
+func TestPendingPermissionPresetRefusesStaleProviderRefreshes(t *testing.T) {
+	t.Parallel()
+	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+	for _, test := range []struct {
+		name    string
+		retired bool
+		pending bool
+	}{
+		{name: "retired publisher", retired: true},
+		{name: "pending selection after preparation", pending: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			svc, _, _ := setupTestService(t)
+			before := OptionMap{agent.OptionIDPermissionMode: codex.ModeAskForApproval}
+			createOfflineAgent(t, svc, provider, before)
+			newTestRootOutputSink(t, svc.Output, "agent-1", provider)
+			registeredSink, registered := svc.Output.rootSinks.Load("agent-1")
+			require.True(t, registered)
+			writer, ok := registeredSink.(*agentOutputSink)
+			require.True(t, ok)
+			operation := writer.beginCatalogOperation()
+			require.NotNil(t, operation)
+			row, err := svc.Queries.GetAgentByID(t.Context(), "agent-1")
+			require.NoError(t, err)
+			if test.retired {
+				operation.source.publisher.processOutputRetired.Store(true)
+			}
+			if test.pending {
+				_, err := writeAgentOptionsAndPendingPreset(t.Context(), svc.Queries, row,
+					sql.NullInt64{Int64: int64(agent.PermissionPresetBypass), Valid: true}, nil)
+				require.NoError(t, err)
+			}
+			result, settlement, failure, _ := writer.admitSettingsRefresh(operation, settingsRefreshPreparation{
+				row: row, refresh: OptionMap{agent.OptionIDPermissionMode: codex.ModeNever},
+			})
+			assert.False(t, result.wrote)
+			assert.Nil(t, settlement.operation)
+			require.NoError(t, failure.err)
+			assert.Equal(t, map[string]string(before), onlyAgentOptions(t, svc))
+		})
+	}
+}
+
+func TestUpdateAgentSettings_ChecksEveryPermissionPresetSelectionBeforeApplying(t *testing.T) {
+	t.Parallel()
+	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+	for _, test := range []struct {
+		name    string
+		modes   []*leapmuxv1.AvailableOption
+		current string
+		mutable bool
+		allowed bool
+	}{
+		{
+			name: "the catalog omits the requested mode", current: codex.ModeAskForApproval, mutable: true,
+			modes: []*leapmuxv1.AvailableOption{{Id: codex.ModeAskForApproval}},
+		},
+		{
+			name: "the requested mode is read-only", current: codex.ModeAskForApproval,
+			modes: []*leapmuxv1.AvailableOption{{Id: codex.ModeAskForApproval}, {Id: codex.ModeNever}},
+		},
+		{
+			name: "the read-only mode already matches", current: codex.ModeNever, allowed: true,
+			modes: []*leapmuxv1.AvailableOption{{Id: codex.ModeNever}},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			svc, d, w := setupTestService(t)
+			defer drainAllInFlight(svc)
+			before := OptionMap{
+				agent.OptionIDPermissionMode: test.current, contracts.CodexOptionPermissionProfile: codex.ProfileWorkspace,
+			}
+			createOfflineAgent(t, svc, provider, before)
+			live := &presetCatalogAgent{RunningAgent: agenttest.NewRunningAgent("agent-1"), groups: []*leapmuxv1.AvailableOptionGroup{
+				{Id: agent.OptionIDPermissionMode, CurrentValue: test.current, Mutable: test.mutable, Options: test.modes},
+				{Id: contracts.CodexOptionPermissionProfile, CurrentValue: codex.ProfileWorkspace, Mutable: true,
+					Options: []*leapmuxv1.AvailableOption{{Id: codex.ProfileWorkspace}, {Id: codex.ProfileDangerFullAccess}}},
+			}}
+			_, err := svc.Agents.StartAgentWith(t.Context(), agent.Options{AgentID: "agent-1", AgentProvider: provider},
+				newTestRootOutputSink(t, svc.Output, "agent-1", provider),
+				func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return live, nil })
+			require.NoError(t, err)
+
+			dispatch(d, leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure, &leapmuxv1.UpdateAgentSettingsRequest{
+				AgentId:  "agent-1",
+				Settings: &leapmuxv1.AgentSettings{PermissionPreset: agent.PermissionPresetBypass},
+			}, w)
+
+			if test.allowed {
+				require.Empty(t, w.errors)
+				response := decodeQueueResponse(t, w, &leapmuxv1.UpdateAgentSettingsResponse{})
+				assert.Equal(t, leapmuxv1.PermissionPresetSettlement_PERMISSION_PRESET_SETTLEMENT_APPLIED, response.GetPermissionPresetSettlement())
+				assert.Equal(t, codex.ProfileDangerFullAccess, onlyAgentOptions(t, svc)[contracts.CodexOptionPermissionProfile])
+				return
+			}
+			assert.Contains(t, requireInvalidArgument(t, w), agent.OptionIDPermissionMode)
+			assert.Equal(t, map[string]string(before), onlyAgentOptions(t, svc))
+		})
+	}
 }
 
 // ---------- AgentInfo ----------

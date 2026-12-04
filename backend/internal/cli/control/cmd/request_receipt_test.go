@@ -775,6 +775,29 @@ func TestAgentRequestStatus_NotFoundFailedAndCompletedEmptyReplies(t *testing.T)
 		assert.Equal(t, 0, listMessagesCalls)
 	})
 
+	t.Run("unproved when an accepted input has no native receipt", func(t *testing.T) {
+		agID := fullTestID("ag-rs-legacy")
+		const requestID = "accepted-req"
+		startPhase3BIPC(t, hubHandler(agID), func(method string, _ []byte) (proto.Message, error) {
+			switch method {
+			case leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure:
+				return &leapmuxv1.ListAgentInputQueueResponse{
+					Snapshot:    queuedAlone(requestScopedID(requestID, requestScopeAgentSend, agID), false),
+					AcceptedSeq: 12,
+				}, nil
+			case leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure:
+				return &leapmuxv1.ListAgentMessagesResponse{}, nil
+			default:
+				return nil, assert.AnError
+			}
+		})
+
+		data := runControl(t, "agent", "request-status", agID, requestID).Data(t)
+		assert.Equal(t, "unproved", data["status"])
+		assert.EqualValues(t, 12, data["accepted_seq"])
+		assert.NotContains(t, data, "turn_outcome")
+	})
+
 	t.Run("failed from exact turn outcome", func(t *testing.T) {
 		agID := fullTestID("ag-rs-tf")
 		startPhase3BIPC(t, hubHandler(agID), func(method string, _ []byte) (proto.Message, error) {

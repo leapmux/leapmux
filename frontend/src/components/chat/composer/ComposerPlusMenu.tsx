@@ -446,6 +446,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
                 || permissionPresetActive(action.preset, props.optionGroups, props.optionValues)}
               onClick={() => props.onSettingChange?.({
                 sets: { ...action.preset.sets },
+                permissionPreset: action.kind,
               })}
             >
               {action.label}

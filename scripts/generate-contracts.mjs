@@ -3002,6 +3002,8 @@ export function bufDescriptor(root) {
  */
 const CONTROL_VOCABULARY_READERS_WHY = 'The Worker reads the control request into the neutral prompt and builds the answer (Provider.ReadControlRequest, Provider.AnswerControlRequest), so the browser reads none of these words.'
 
+const WORKER_OPTION_READERS_WHY = 'The Worker reads these option identifiers and values. The browser receives the option catalog and permission presets with AgentInfo.'
+
 /**
  * The provider-protocol domains. Each one is a set of NAME TABLES: a map from an
  * identifier both languages spell to the literal the agent's process sends.
@@ -3155,6 +3157,8 @@ export const PROVIDER_PROTOCOLS = [
         tsTable: 'PERMISSION_PRESET',
         tsType: 'DeepseekHarnessPermissionPreset',
         doc: 'native permission presets',
+        readers: ['go'],
+        readersWhy: WORKER_OPTION_READERS_WHY,
       },
       {
         key: 'options',
@@ -3162,6 +3166,8 @@ export const PROVIDER_PROTOCOLS = [
         tsTable: 'OPTION',
         tsType: 'DeepseekHarnessOption',
         doc: 'native configuration axes',
+        readers: ['go'],
+        readersWhy: WORKER_OPTION_READERS_WHY,
       },
       {
         key: 'controlEvents',
@@ -3943,6 +3949,8 @@ export const PROVIDER_PROTOCOLS = [
         tsTable: 'MODE',
         tsType: 'GooseMode',
         doc: 'permission modes',
+        readers: ['go'],
+        readersWhy: WORKER_OPTION_READERS_WHY,
       },
       {
         key: 'subagent',
@@ -4093,7 +4101,9 @@ export const PROVIDER_PROTOCOLS = [
         tsTable: 'OPTION',
         tsType: 'MiMoOption',
         owner: 'LeapMux chose these',
-        doc: 'option-group ids for the MiMo axes both sides address',
+        doc: 'option-group IDs for MiMo settings',
+        readers: ['go'],
+        readersWhy: WORKER_OPTION_READERS_WHY,
       },
       {
         key: 'permissionPolicies',
@@ -4102,6 +4112,8 @@ export const PROVIDER_PROTOCOLS = [
         tsType: 'MiMoPermissionPolicy',
         owner: 'LeapMux chose these',
         doc: 'permission policies, each a pair of MiMo runtime switches',
+        readers: ['go'],
+        readersWhy: WORKER_OPTION_READERS_WHY,
       },
       {
         key: 'permissionReplies',
@@ -4272,7 +4284,9 @@ export const PROVIDER_PROTOCOLS = [
         tsTable: 'OPTION',
         tsType: 'OpenCodeOptionID',
         owner: 'LeapMux chose these',
-        doc: 'option keys for the family settings both sides address',
+        doc: 'option keys for OpenCode family settings',
+        readers: ['go'],
+        readersWhy: WORKER_OPTION_READERS_WHY,
       },
     ],
   },
@@ -4604,6 +4618,8 @@ export const PROVIDER_PROTOCOLS = [
         tsTable: 'PERMISSION_MODE',
         tsType: 'CopilotPermissionMode',
         doc: 'native permission modes',
+        readers: ['go'],
+        readersWhy: WORKER_OPTION_READERS_WHY,
       },
       {
         key: 'approvalScopes',
@@ -4694,6 +4710,8 @@ export const PROVIDER_PROTOCOLS = [
         tsType: 'CursorOptionID',
         owner: 'LeapMux chose these',
         doc: 'option keys for native launch settings',
+        readers: ['go'],
+        readersWhy: WORKER_OPTION_READERS_WHY,
       },
       {
         key: 'toolNames',
@@ -5079,6 +5097,8 @@ export const PROVIDER_PROTOCOLS = [
         tsType: 'GrokOption',
         owner: 'LeapMux chose these',
         doc: 'option-group ids of the axes Grok does not report',
+        readers: ['go'],
+        readersWhy: WORKER_OPTION_READERS_WHY,
       },
       {
         key: 'approvalModes',
@@ -5086,6 +5106,8 @@ export const PROVIDER_PROTOCOLS = [
         tsTable: 'APPROVAL_MODE',
         tsType: 'GrokApprovalMode',
         doc: 'approval modes of the approval-mode option',
+        readers: ['go'],
+        readersWhy: WORKER_OPTION_READERS_WHY,
       },
       {
         key: 'planOutcomes',
@@ -5201,13 +5223,17 @@ export const PROVIDER_PROTOCOLS = [
         tsType: 'KiroOption',
         owner: 'LeapMux chose these',
         doc: 'option-group ids of the axes Kiro does not report',
+        readers: ['go'],
+        readersWhy: WORKER_OPTION_READERS_WHY,
       },
       {
         key: 'policyPresets',
         goTable: 'PolicyPreset',
         tsTable: 'POLICY_PRESET',
         tsType: 'KiroPolicyPreset',
-        doc: 'policy preset ids both sides spell',
+        doc: 'native policy preset IDs',
+        readers: ['go'],
+        readersWhy: WORKER_OPTION_READERS_WHY,
       },
       {
         key: 'permissionOptions',
@@ -5384,15 +5410,17 @@ export const PROVIDER_PROTOCOLS = [
         tsTable: 'CONFIG',
         tsType: 'ReasonixConfig',
         doc: 'config option identifiers',
+        readers: ['go'],
+        readersWhy: WORKER_OPTION_READERS_WHY,
       },
       {
         key: 'approvalValues',
         goTable: 'Approval',
         tsTable: 'APPROVAL',
         tsType: 'ReasonixApproval',
-        readers: ['ts'],
-        readersWhy: 'the browser builds the Auto and Yolo presets; the worker uses Yolo in its bypass hook and otherwise forwards native selector values',
         doc: 'tool approval values',
+        readers: ['go'],
+        readersWhy: WORKER_OPTION_READERS_WHY,
       },
       {
         key: 'toolNames',
@@ -5503,6 +5531,8 @@ export const PROVIDER_PROTOCOLS = [
         tsTable: 'POSTURE',
         tsType: 'CodewhalePosture',
         doc: 'thread permission postures, carried on the LeapMux permission-mode axis',
+        readers: ['go'],
+        readersWhy: WORKER_OPTION_READERS_WHY,
       },
       {
         key: 'options',
@@ -5845,6 +5875,8 @@ export const PROVIDER_PROTOCOLS = [
         tsTable: 'APPROVAL_MODE',
         tsType: 'OhMyPiApprovalMode',
         doc: 'tool approval modes, carried on LeapMux\'s permission-mode axis',
+        readers: ['go'],
+        readersWhy: WORKER_OPTION_READERS_WHY,
       },
       {
         key: 'dialogResponse',
@@ -6025,6 +6057,8 @@ export const PROVIDER_PROTOCOLS = [
         tsType: 'AmpPermissionMode',
         owner: 'LeapMux chose these',
         doc: 'permission-mode values for Amp',
+        readers: ['go'],
+        readersWhy: WORKER_OPTION_READERS_WHY,
       },
       {
         key: 'options',
@@ -6279,7 +6313,7 @@ export const PROVIDER_PROTOCOLS = [
       'Qoder owns the frame kinds, the control-request subtypes, the system subtypes, the',
       'permission outcomes and the capability strings. LeapMux owns the permission modes.',
       'Both sides read them -- the Go worker dispatches the control channel and builds the',
-      'option groups, the browser plugin classifies the same rows and builds the presets.',
+      'option groups, and the browser plugin classifies the same rows.',
     ].join('\n// '),
     tables: [
       {
@@ -6594,6 +6628,8 @@ export const PROVIDER_PROTOCOLS = [
         tsType: 'LettaMode',
         owner: 'LeapMux chose these',
         doc: 'permission-mode values for Letta Code',
+        readers: ['go'],
+        readersWhy: WORKER_OPTION_READERS_WHY,
       },
       {
         key: 'reply',
@@ -6734,6 +6770,8 @@ export const PROVIDER_PROTOCOLS = [
         tsTable: 'CONFIG',
         tsType: 'JunieConfig',
         doc: 'config option identifiers',
+        readers: ['go'],
+        readersWhy: WORKER_OPTION_READERS_WHY,
       },
       {
         key: 'braveModes',
@@ -6902,6 +6940,8 @@ export const PROVIDER_PROTOCOLS = [
         tsTable: 'OPTION',
         tsType: 'FastagentOption',
         doc: 'LeapMux option IDs for native launch settings',
+        readers: ['go'],
+        readersWhy: WORKER_OPTION_READERS_WHY,
       },
       {
         key: 'modes',
@@ -6981,6 +7021,8 @@ export const PROVIDER_PROTOCOLS = [
         tsTable: 'APPROVAL_MODE',
         tsType: 'MuseApprovalMode',
         doc: 'native approval modes',
+        readers: ['go'],
+        readersWhy: WORKER_OPTION_READERS_WHY,
       },
       {
         key: 'approvalDecisions',

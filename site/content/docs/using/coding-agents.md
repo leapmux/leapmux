@@ -148,7 +148,7 @@ Most setting changes apply live; when a change requires a different CLI launch f
 
 - **Permission shortcuts:** Where supported, **Smart permissions** enables the provider's safety-assisted reviewer (logging automated decisions in the transcript, with an **Approve** override for denied main-agent calls), and **Bypass permissions** disables prompts for trusted directories.
   - **Codex notes:** Clicking **Approve** on a Codex Smart-permissions denial records authorization in the thread's original context without executing the action or enforcing a one-use limit. Enabling **Bypass permissions** in Codex also retroactively approves pending requests queued before the switch and records the approved count in the transcript.
-  - **From the CLI:** `leapmux agent open`, `leapmux agent fork`, and `leapmux agent set` take `--permissions smart` or `--permissions bypass`, which select the same shortcut for any provider that offers it. `leapmux agent get` lists the shortcuts that an agent offers.
+  - **From the CLI:** `leapmux agent open`, `leapmux agent fork`, and `leapmux agent set` take `--permissions smart` or `--permissions bypass`. `leapmux agent get` lists the provider's preset definitions. The live catalog determines availability. For `agent set`, `permission_preset_status` reports whether the provider confirmed the preset as a whole. A stopped agent keeps the selection pending. Its next start validates the preset before accepting input.
 - **Reasoning effort:** Defaults to **Auto**, omitting explicit effort flags so the provider's CLI picks its default tier.
 - **Plan mode:** Press `Shift+Tab` inside the composer to toggle plan mode on supported providers.
 

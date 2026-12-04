@@ -386,14 +386,20 @@ func TestAgentSendOverIPC_SucceedsWhenNoRunningTurnHoldsTheMessageBack(t *testin
 	for _, delivery := range sendDeliveryCases {
 		flag := delivery.flag
 		for _, tc := range []struct {
-			name  string
-			queue func(inputID string) *leapmuxv1.AgentInputQueueSnapshot
+			name     string
+			queue    func(inputID string) *leapmuxv1.AgentInputQueueSnapshot
+			accepted bool
 		}{
 			{name: "no turn runs", queue: func(inputID string) *leapmuxv1.AgentInputQueueSnapshot {
 				return queuedAlone(inputID, false)
 			}},
-			{name: "the message started its own turn", queue: func(string) *leapmuxv1.AgentInputQueueSnapshot {
+			{name: "the message started its own turn", accepted: true, queue: func(string) *leapmuxv1.AgentInputQueueSnapshot {
 				return &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true}
+			}},
+			{name: "the agent receives the steer", queue: func(inputID string) *leapmuxv1.AgentInputQueueSnapshot {
+				return &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true, Items: []*leapmuxv1.QueuedAgentInput{
+					{Id: inputID, State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_AWAITING_ECHO},
+				}}
 			}},
 			{name: "the agent reads the message now", queue: func(inputID string) *leapmuxv1.AgentInputQueueSnapshot {
 				return &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true, Items: []*leapmuxv1.QueuedAgentInput{
@@ -405,9 +411,13 @@ func TestAgentSendOverIPC_SucceedsWhenNoRunningTurnHoldsTheMessageBack(t *testin
 				id := fullTestID("ag-2")
 				w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: idle})
 				w.deliveryRefusal = &deliveryRefusal{code: codes.FailedPrecondition, message: delivery.idleRefusal, queue: tc.queue}
+				const requestID = "idle-delivery"
+				if tc.accepted {
+					w.deliveryRefusal.acceptedInputID = requestScopedID(requestID, requestScopeAgentSend, id)
+				}
 				startAgentWorker(t, id, w)
 
-				data := sendTo(t, id, "Read this now.", flag).Data(t)
+				data := sendTo(t, id, "Read this now.", flag, "--request-id", requestID).Data(t)
 				assert.Equal(t, id, data["id"])
 				assert.NotEmpty(t, data["input_id"])
 				called := w.called()
@@ -431,15 +441,112 @@ func TestAgentSendOverIPC_ReportsARunningTurnThatHoldsTheMessageBack(t *testing.
 			w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: working})
 			w.deliveryRefusal = &deliveryRefusal{
 				code: codes.FailedPrecondition, message: delivery.turnRefusal,
-				queue: func(inputID string) *leapmuxv1.AgentInputQueueSnapshot { return queuedAlone(inputID, true) },
+				queue: func(inputID string) *leapmuxv1.AgentInputQueueSnapshot {
+					snapshot := queuedAlone(inputID, true)
+					snapshot.PauseReason = leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_MANUAL
+					snapshot.Items = append(queuedAlone("earlier-input", true).Items, snapshot.Items...)
+					return snapshot
+				},
 			}
 			startAgentWorker(t, id, w)
 
 			f := sendTo(t, id, "Read this now.", flag).requireFailure(t, cli.CodeConflict)
 			assert.Contains(t, f.Message, delivery.turnRefusal)
-			assert.Contains(t, f.Hints, "the message stays in the queue of agent "+id+", and the agent reads it when its current turn ends")
+			assert.Contains(t, f.Hints, "the message stays in the queue of agent "+id+" until the queue can deliver it")
 			require.NotNil(t, f.Receipt)
 			assert.Equal(t, dispositionInProgress, f.Receipt.Disposition)
+		})
+	}
+}
+
+func TestAgentSendOverIPC_ReportsTheExactRecordedDeliveryFailure(t *testing.T) {
+	for _, delivery := range sendDeliveryCases {
+		for _, test := range []struct {
+			name        string
+			state       leapmuxv1.AgentInputState
+			code        cli.Code
+			disposition string
+		}{
+			{"failed", leapmuxv1.AgentInputState_AGENT_INPUT_STATE_FAILED, cli.CodeInternal, dispositionInProgress},
+			{"uncertain", leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DELIVERY_UNCERTAIN, cli.CodeConflict, dispositionOutcomeUnknown},
+		} {
+			t.Run(delivery.flag+"/"+test.name, func(t *testing.T) {
+				id := fullTestID("ag-2")
+				w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: working})
+				w.deliverySnapshot = func(inputID string) *leapmuxv1.AgentInputQueueSnapshot {
+					return &leapmuxv1.AgentInputQueueSnapshot{Items: []*leapmuxv1.QueuedAgentInput{
+						{Id: "another-input", State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_FAILED, Error: "unrelated failure"},
+						{Id: inputID, State: test.state, Error: "provider went away during delivery"},
+					}}
+				}
+				startAgentWorker(t, id, w)
+				failure := sendTo(t, id, "Read this now.", delivery.flag).requireFailure(t, test.code)
+				assert.Contains(t, failure.Message, "provider went away during delivery")
+				assert.NotContains(t, failure.Message, "unrelated failure")
+				require.NotNil(t, failure.Receipt)
+				assert.Equal(t, test.disposition, failure.Receipt.Disposition)
+			})
+		}
+	}
+}
+
+func TestAgentSendOverIPC_ChecksSuccessfulDeliveryOutcomes(t *testing.T) {
+	for _, test := range []struct {
+		name               string
+		flag               string
+		kept               bool
+		interruptRequested bool
+		wantDisposition    string
+	}{
+		{name: "steer requeued", flag: "--steer", kept: true, wantDisposition: dispositionInProgress},
+		{name: "preempt requeued without an interrupt", flag: "--preempt", kept: true, wantDisposition: dispositionInProgress},
+		{name: "preempt waits for the interrupt", flag: "--preempt", kept: true, interruptRequested: true},
+		{name: "preempt input removed", flag: "--preempt", interruptRequested: true, wantDisposition: dispositionOutcomeUnknown},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			id := fullTestID("ag-2")
+			w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: working})
+			w.interruptRequested = test.interruptRequested
+			w.deliverySnapshot = func(inputID string) *leapmuxv1.AgentInputQueueSnapshot {
+				w.queue = &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true}
+				if test.kept {
+					w.queue = queuedAlone(inputID, true)
+				}
+				return w.queue
+			}
+			startAgentWorker(t, id, w)
+			result := sendTo(t, id, "Read this now.", test.flag)
+			if test.wantDisposition == "" {
+				assert.Equal(t, id, result.Data(t)["id"])
+				return
+			}
+			failure := result.requireFailure(t, cli.CodeConflict)
+			require.NotNil(t, failure.Receipt)
+			assert.Equal(t, test.wantDisposition, failure.Receipt.Disposition)
+		})
+	}
+}
+
+func TestAgentSendOverIPC_DoesNotSilenceARefusalWhenTheInputDisappeared(t *testing.T) {
+	for _, delivery := range sendDeliveryCases {
+		t.Run(delivery.flag, func(t *testing.T) {
+			id := fullTestID("ag-2")
+			w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: working})
+			w.deliveryRefusal = &deliveryRefusal{
+				code: codes.FailedPrecondition, message: delivery.turnRefusal,
+				queue: func(string) *leapmuxv1.AgentInputQueueSnapshot {
+					return queuedAlone("another-input", true)
+				},
+			}
+			startAgentWorker(t, id, w)
+
+			failure := sendTo(t, id, "Read this now.", delivery.flag).requireFailure(t, cli.CodeConflict)
+			assert.Contains(t, failure.Message, delivery.turnRefusal)
+			require.NotNil(t, failure.Receipt)
+			assert.Equal(t, dispositionOutcomeUnknown, failure.Receipt.Disposition)
+			for _, hint := range failure.Hints {
+				assert.NotContains(t, hint, "the message stays in the queue")
+			}
 		})
 	}
 }
@@ -558,42 +665,4 @@ func TestAgentSendOverIPC_PrintsAlignedKeyValueLines(t *testing.T) {
 	scheduled := runControlText(t, "agent", "send", id, "Check metrics", "--request-id", "req-text-2", "--at", "2099-01-02T03:04:05Z")
 	require.Equal(t, cli.ExitOK, scheduled.Code, "stderr: %s", scheduled.Stderr)
 	assert.Equal(t, "id:           "+id+"\ninput_id:     "+wantScheduledID+"\nrequest_id:   req-text-2\nscheduled_at: 2099-01-02T03:04:05.000Z\n", scheduled.Stdout)
-}
-
-func TestWaitsBehindRunningTurn(t *testing.T) {
-	const inputID = "in-1"
-	item := func(id string, state leapmuxv1.AgentInputState) *leapmuxv1.QueuedAgentInput {
-		return &leapmuxv1.QueuedAgentInput{Id: id, State: state}
-	}
-	for name, tc := range map[string]struct {
-		queue *leapmuxv1.AgentInputQueueSnapshot
-		want  bool
-	}{
-		"queued behind a running turn": {
-			queue: &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true, Items: []*leapmuxv1.QueuedAgentInput{item(inputID, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED)}},
-			want:  true,
-		},
-		"queued behind another input and a running turn": {
-			queue: &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true, Items: []*leapmuxv1.QueuedAgentInput{
-				item("in-0", leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED), item(inputID, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED),
-			}},
-			want: true,
-		},
-		"queued with no turn": {
-			queue: &leapmuxv1.AgentInputQueueSnapshot{Items: []*leapmuxv1.QueuedAgentInput{item(inputID, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED)}},
-		},
-		"dispatching into its own turn": {
-			queue: &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true, Items: []*leapmuxv1.QueuedAgentInput{item(inputID, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING)}},
-		},
-		"steered and awaiting its echo": {
-			queue: &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true, Items: []*leapmuxv1.QueuedAgentInput{item(inputID, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_AWAITING_ECHO)}},
-		},
-		"delivered, while another input waits": {
-			queue: &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true, Items: []*leapmuxv1.QueuedAgentInput{item("in-2", leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED)}},
-		},
-		"an empty queue": {queue: &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true}},
-		"no snapshot":    {queue: nil},
-	} {
-		assert.Equalf(t, tc.want, waitsBehindRunningTurn(tc.queue, inputID), "%s", name)
-	}
 }

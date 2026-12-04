@@ -1235,6 +1235,13 @@ func (m *Manager) holdForEcho(c *coordinator, ctx context.Context, prepared Prep
 	return snapshot, true, nil
 }
 
+// PreemptResult holds the queue after a preemption and whether the provider
+// accepted an interrupt request.
+type PreemptResult struct {
+	Snapshot
+	InterruptRequested bool
+}
+
 // Preempt cancels the agent's active turn so the specified queued item is sent as
 // the next ordinary dispatch.
 //
@@ -1245,19 +1252,19 @@ func (m *Manager) holdForEcho(c *coordinator, ctx context.Context, prepared Prep
 // triggers is what sends it. That drain is also why the item is only
 // validated, never reserved: a reserved head is invisible to PrepareDispatch,
 // and a cancel whose turn-end lands before a requeue would strand it.
-func (m *Manager) Preempt(ctx context.Context, agentID, inputID string) (Snapshot, error) {
+func (m *Manager) Preempt(ctx context.Context, agentID, inputID string) (PreemptResult, error) {
 	if !m.beginActivity() {
-		return Snapshot{}, ErrManagerStopped
+		return PreemptResult{}, ErrManagerStopped
 	}
 	defer m.endActivity()
 	if m.dispatcher == nil || !m.dispatcher.SupportsPreemption(agentID) {
-		return Snapshot{}, ErrPreemptionUnsupported
+		return PreemptResult{}, ErrPreemptionUnsupported
 	}
 	c := m.coordinator(agentID)
 	c.mu.Lock()
 	if c.retired {
 		c.mu.Unlock()
-		return Snapshot{}, ErrConflict
+		return PreemptResult{}, ErrConflict
 	}
 	c.dispatches.Add()
 	defer c.dispatches.Done()
@@ -1273,13 +1280,14 @@ func (m *Manager) preemptWithBypassLocked(
 	ctx context.Context,
 	agentID, inputID string,
 	alwaysDrain bool,
-) (Snapshot, error) {
+) (PreemptResult, error) {
 	prepared, snapshot, err := m.store.PreparePreempt(ctx, agentID, inputID)
 	if err != nil {
 		m.unlockAndPublish(c)
-		return snapshot, err
+		return PreemptResult{Snapshot: snapshot}, err
 	}
-	return m.finishPreparedPreemptLocked(c, ctx, agentID, inputID, prepared, snapshot, alwaysDrain)
+	snapshot, err = m.finishPreparedPreemptLocked(c, ctx, agentID, inputID, prepared, snapshot, alwaysDrain)
+	return PreemptResult{Snapshot: snapshot, InterruptRequested: prepared == nil && err == nil}, err
 }
 
 func (m *Manager) finishPreparedPreemptLocked(
@@ -1558,7 +1566,8 @@ func (m *Manager) advanceClaimed(ctx context.Context, agentID string, c *coordin
 
 	if headCanPreempt(snapshot, head, supportsPreempt, recoveryAtStart) {
 		headID := snapshot.Items[head].ID
-		return m.preemptWithBypassLocked(c, ctx, agentID, headID, false)
+		result, err := m.preemptWithBypassLocked(c, ctx, agentID, headID, false)
+		return result.Snapshot, err
 	}
 
 	if recoveryAtStart || !snapshot.Paused {

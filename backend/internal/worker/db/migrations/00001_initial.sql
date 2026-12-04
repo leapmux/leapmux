@@ -36,6 +36,11 @@ CREATE TABLE agents (
     -- options: chosen option values keyed by option-group id (model, effort,
     -- permissionMode, and provider-specific axes), as a JSON object.
     options          TEXT NOT NULL DEFAULT '{}',
+    -- PermissionPresetKind ordinal for a selection awaiting startup confirmation.
+    -- NULL means there is no pending selection. Confirmed values live in options.
+    pending_permission_preset INTEGER
+        CHECK (pending_permission_preset IS NULL OR typeof(pending_permission_preset) = 'integer')
+        CHECK (pending_permission_preset BETWEEN 1 AND 2),
     -- option_groups: cached catalog of every configuration axis reported by the
     -- agent process (model/effort/permission/etc.), as a JSON array.
     option_groups    TEXT NOT NULL DEFAULT '[]',

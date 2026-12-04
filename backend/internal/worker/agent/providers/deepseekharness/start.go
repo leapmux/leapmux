@@ -99,6 +99,14 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	}
 	a.selection = a.catalog.defaultSelection
 	autoReview := a.loadAutoReview(startup)
+	if err := opts.CheckRequiredPermissionPreset(func(id string) string {
+		if value := opts.Get(id); id == contracts.DeepseekHarnessOptionPermissions && permissionOffered(value, autoReview) {
+			return value
+		}
+		return ""
+	}); err != nil {
+		return fail("settings", err)
+	}
 	a.Mu.Lock()
 	a.autoReview = autoReview
 	a.Mu.Unlock()

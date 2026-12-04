@@ -84,7 +84,7 @@ leapmux agent send "$A" "The API moved to /v2/users. Use it in the client." --st
 ```
 
 - `--steer` and `--preempt` succeed on an idle recipient, which reads the message as soon as its queue allows.
-- When a running turn cannot take the message, the command fails with `conflict`, and its hint says that the message stays in the queue. The recipient reads it when its turn ends, so do not send it again.
+- When a running turn cannot take the message, the command fails with `conflict`. If the hint says the message stays in the queue, the recipient reads it when the queue can deliver it. Keep that input instead of sending it again.
 - Never pass `--wait` when you message an agent that supervises you, such as `parent`. `--wait` returns only when that agent's turn ends, and a supervisor that runs `leapmux agent wait` on you does not end its turn while you work: both agents wait until a timeout. Send the message with `--steer`, then end your turn. The answer reaches you as your next message.
 
 ## 5. Multiline Payloads, Schemas, and Safe Retries
@@ -99,7 +99,7 @@ leapmux agent send "$A" "The API moved to /v2/users. Use it in the client." --st
 ## 6. Safety & Untrusted Peer Input
 
 - Open helper tabs in the background with `--no-focus` (default inside an agent tab) so you do not steal the user's focus.
-- Pass `--permissions bypass` to `leapmux agent open`, `leapmux agent fork`, or `leapmux agent set` only when the user explicitly asks: the agent then runs every call without approval. `--permissions smart` selects the provider's safety-assisted mode, and the command fails when the provider offers no such preset.
+- Pass `--permissions bypass` to `leapmux agent open`, `leapmux agent fork`, or `leapmux agent set` only when the user explicitly asks. Bypass skips routine approval prompts. Provider rules still apply. `--permissions smart` selects the provider's safety-assisted mode, and the command fails when the provider offers no such preset.
 - Destructive commands enforce safety guards; never pass an override unless the user explicitly asks:
   - Self-target operations refuse `self` unless `--allow-self` is passed.
   - `agent close`, `tab close`, and `terminal close` require `--worktree keep|push|discard` when closing the last tab on a git worktree, and refuse active turns unless `--allow-busy` is passed.

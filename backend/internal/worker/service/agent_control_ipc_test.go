@@ -351,7 +351,8 @@ func TestApplySettingsViaRestart_MintsAControlSocket(t *testing.T) {
 	rec.install(svc)
 	seedOpenAgent(t, svc, "agent-1", true)
 
-	svc.applySettingsViaRestart(requireAgentRow(t, svc, "agent-1"), OptionMap{"model": "opus"})
+	settings := OptionMap{"model": "opus"}
+	svc.applySettingsViaRestart(requireAgentRow(t, svc, "agent-1"), settings, settings, nil)
 
 	assert.Contains(t, rec.envFor("agent-1"), "LEAPMUX_CONTROL_TOKEN=token-1")
 }
@@ -479,7 +480,8 @@ func TestApplySettingsViaRestart_MintsUnderTheLifecycleLock(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		svc.applySettingsViaRestart(requireAgentRow(t, svc, "agent-1"), OptionMap{"model": "opus"})
+		settings := OptionMap{"model": "opus"}
+		svc.applySettingsViaRestart(requireAgentRow(t, svc, "agent-1"), settings, settings, nil)
 	}()
 
 	select {

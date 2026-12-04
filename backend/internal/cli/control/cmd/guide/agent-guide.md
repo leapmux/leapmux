@@ -139,7 +139,7 @@ leapmux agent approve "$A"
 leapmux agent deny "$A" --message "Run unit tests only"
 leapmux agent answer "$A" --option 2
 # Select the provider's own Smart preset, whatever the provider calls it
-# (bypass runs every call without approval; pass it only when asked):
+# (bypass skips routine approval prompts and retains enforced provider rules):
 leapmux agent set "$A" --permissions smart
 ```
 

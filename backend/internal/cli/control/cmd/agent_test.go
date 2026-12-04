@@ -257,6 +257,7 @@ func TestRunAgentInterrupt_FansOutAcrossWorkersConcurrentlyInDeterministicOrder(
 type sendDeliveryDispatcher struct {
 	mu      sync.Mutex
 	methods []string
+	inputID string
 	// refusal, when set, is the text with which the Worker refuses each steer
 	// and each preemption, as it does when no turn runs. The queue that it
 	// lists then holds no turn.
@@ -267,10 +268,19 @@ func (d *sendDeliveryDispatcher) DispatchWith(_ context.Context, _ channel.Calle
 	d.mu.Lock()
 	d.methods = append(d.methods, req.GetMethod())
 	refusal := d.refusal
+	inputID := d.inputID
 	d.mu.Unlock()
 	switch req.GetMethod() {
 	case leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure:
-		writeProtoResponse(rw, &leapmuxv1.EnqueueAgentInputResponse{})
+		var input leapmuxv1.EnqueueAgentInputRequest
+		if err := proto.Unmarshal(req.GetPayload(), &input); err != nil {
+			_ = rw.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		d.mu.Lock()
+		d.inputID = input.GetInputId()
+		d.mu.Unlock()
+		writeProtoResponse(rw, &leapmuxv1.EnqueueAgentInputResponse{Snapshot: queuedAlone(input.GetInputId(), false)})
 	case leapmuxv1connect.WorkerAgentInputServiceSteerQueuedAgentInputProcedure:
 		if refusal != "" {
 			_ = rw.SendError(int32(codes.FailedPrecondition), refusal)
@@ -282,9 +292,14 @@ func (d *sendDeliveryDispatcher) DispatchWith(_ context.Context, _ channel.Calle
 			_ = rw.SendError(int32(codes.FailedPrecondition), refusal)
 			return
 		}
-		writeProtoResponse(rw, &leapmuxv1.PreemptQueuedAgentInputResponse{})
+		writeProtoResponse(rw, &leapmuxv1.PreemptQueuedAgentInputResponse{Snapshot: queuedAlone(inputID, true), InterruptRequested: true})
 	case leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure:
-		writeProtoResponse(rw, &leapmuxv1.ListAgentInputQueueResponse{Snapshot: &leapmuxv1.AgentInputQueueSnapshot{}})
+		var query leapmuxv1.ListAgentInputQueueRequest
+		if err := proto.Unmarshal(req.GetPayload(), &query); err != nil || query.GetReplyInputId() != inputID {
+			_ = rw.SendError(int32(codes.InvalidArgument), "the queue lookup must identify the enqueued input")
+			return
+		}
+		writeProtoResponse(rw, &leapmuxv1.ListAgentInputQueueResponse{Snapshot: queuedAlone(inputID, false)})
 	default:
 		_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
 	}

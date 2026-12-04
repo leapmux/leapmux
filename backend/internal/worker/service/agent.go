@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -813,9 +814,21 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	// a client disconnect, otherwise the agent ends up in a half-applied
 	// state mismatched with the persisted row. Dispatcher ctx is
 	// intentionally not threaded.
-	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure,
-		func(_ context.Context, _ channel.Caller, r *leapmuxv1.UpdateAgentSettingsRequest, dbAgent db.Agent, sender channel.ResponseWriter) {
+	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure, dispatchPlain,
+		func(_ context.Context, _ channel.Caller, r *leapmuxv1.UpdateAgentSettingsRequest, sender channel.ResponseWriter) {
 			agentID := r.GetAgentId()
+			// Read and update the row in the same lifecycle interval. A cold start
+			// commits a pending preset before registration, while holding this lock.
+			unlock := sync.OnceFunc(svc.Agents.LockAgent(agentID))
+			defer unlock()
+			dbAgent, ok := svc.requireAgent(sender, agentID)
+			if !ok || refuseArchivedWrite(sender, leapmuxv1.Scope_SCOPE_AGENT_WRITE, dbAgent.WorkspaceArchived, "agent") {
+				return
+			}
+			if dbAgent.ClosedAt.Valid {
+				sendFailedPrecondition(sender, "the agent is closed")
+				return
+			}
 
 			// A virtual child agent has no process and no settings of its own
 			// (it inherits the owner's). Reject before the optimistic DB write
@@ -835,15 +848,54 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 				return
 			}
 			oldOptions := loadOptions(svc.Agents.Registry(), dbAgent.Options, provider)
-			newOptions := svc.sanitizeIncomingOptions(&dbAgent, oldOptions, requested)
+			preset := svc.Agents.Registry().PermissionPreset(provider, r.GetSettings().GetPermissionPreset())
+			newOptions, err := svc.sanitizeIncomingOptions(&dbAgent, oldOptions, requested, preset)
+			if err != nil {
+				sendInvalidArgument(sender, err.Error())
+				return
+			}
+			live := svc.Agents.HasAgent(agentID)
+			if preset != nil && !live {
+				status, _, _, _ := svc.AgentStartup.status(agentID)
+				if status == leapmuxv1.AgentStatus_AGENT_STATUS_STARTING {
+					sendFailedPrecondition(sender, "the agent is starting; select the preset again after it starts")
+					return
+				}
+			}
+			storedOptions := newOptions
+			if preset != nil {
+				// Store preset values only after native confirmation. An offline edit
+				// saves its selection separately for the next launch.
+				storedOptions = newOptions.Clone()
+				for id := range preset.GetOptions() {
+					if value, ok := oldOptions[id]; ok {
+						storedOptions[id] = value
+					} else {
+						delete(storedOptions, id)
+					}
+				}
+			}
 
-			// Persist the requested options first. A later correction contains only values
-			// that the provider confirms. Persist only the axes that this edit
+			// Persist ordinary requested options first. A later correction contains only
+			// values that the provider confirms. Persist only the axes that this edit
 			// changes, via compare-and-swap, so a concurrent server-initiated PersistSettingsRefresh
 			// (no shared lock) can't be clobbered by a stale full-map blob and vice versa.
-			optimistic, err := casPersistAgentOptions(bgCtx(), svc.Queries, agentID, dbAgent.Options,
-				optionsChangeDelta(oldOptions, newOptions))
+			pending := pendingPresetAfterOptionEdit(svc.Agents.Registry(), dbAgent, requested)
+			if preset != nil && !live {
+				pending = sql.NullInt64{Int64: int64(preset.GetKind()), Valid: true}
+			}
+			delta := optionsChangeDelta(oldOptions, storedOptions)
+			var optimistic optionsCASResult
+			if !live || pending != dbAgent.PendingPermissionPreset {
+				optimistic, err = writeAgentOptionsAndPendingPreset(bgCtx(), svc.Queries, dbAgent, pending, delta)
+			} else {
+				optimistic, err = casPersistAgentOptions(bgCtx(), svc.Queries, agentID, dbAgent.Options, delta)
+			}
 			optimistic.report(agentID)
+			if errors.Is(err, errPendingPermissionPresetChanged) {
+				sendFailedPrecondition(sender, err.Error())
+				return
+			}
 			if err != nil {
 				slog.Error("failed to update agent settings", "agent_id", agentID, "error", err)
 				sendInternalError(sender, "failed to update agent settings")
@@ -854,19 +906,21 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			// otherwise its first compare-and-swap is guaranteed to miss (the row already moved)
 			// and burns an extra re-read before converging.
 			dbAgent.Options = optimistic.options
+			dbAgent.PendingPermissionPreset = pending
+			unlock()
 
 			// Apply each confirmed correction to the requested options. Keep a requested
 			// value when the agent is offline or the provider cannot confirm its readback.
-			settledOptions := newOptions
+			settledOptions := storedOptions
 			applyResult := unresolvedSettingsResult(newOptions)
-			if svc.Agents.HasAgent(agentID) {
+			if live {
 				// Try a live update first; fall back to a full restart for changes the
 				// provider can't apply in place (e.g. Claude Code switching effort to auto).
-				if settled, result := svc.applySettingsLive(dbAgent, newOptions); result.AppliedLive {
+				if settled, result := svc.applySettingsLive(dbAgent, newOptions, storedOptions, preset); result.AppliedLive {
 					settledOptions = settled
 					applyResult = result
 				} else {
-					settledOptions, applyResult = svc.applySettingsViaRestart(dbAgent, newOptions)
+					settledOptions, applyResult = svc.applySettingsViaRestart(dbAgent, newOptions, storedOptions, preset)
 				}
 			}
 
@@ -882,10 +936,10 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 			// Return each requested or indirectly changed axis. The client applies only
 			// confirmed settlements and keeps its optimistic value for unresolved axes.
+			settlements := settingsResponseSettlements(oldOptions, requested, newOptions, settledOptions, applyResult)
 			sendProtoResponse(sender, &leapmuxv1.UpdateAgentSettingsResponse{
-				OptionSettlements: protoOptionSettlements(settingsResponseSettlements(
-					oldOptions, requested, newOptions, settledOptions, applyResult,
-				)),
+				OptionSettlements:          protoOptionSettlements(settlements),
+				PermissionPresetSettlement: permissionPresetSettlement(preset, applyResult.Settlements),
 			})
 		})
 
@@ -1785,6 +1839,7 @@ func (svc *Service) agentToProto(a *db.Agent, live agentLiveness, gs *leapmuxv1.
 		AgentProvider:     a.AgentProvider,
 		OptionGroups:      svc.optionGroupsForAgent(a),
 		PermissionPresets: svc.Agents.Registry().PermissionPresets(a.AgentProvider),
+
 		StartupError:      derived.startupError,
 		StartupMessage:    derived.startupMessage,
 		StartupPrompt:     derived.startupPrompt,
@@ -1792,6 +1847,11 @@ func (svc *Service) agentToProto(a *db.Agent, live agentLiveness, gs *leapmuxv1.
 		SpawnedByAgentId:  a.SpawnedByAgentID,
 		ForkedFromAgentId: a.ForkedFromAgentID,
 		SupportsFork:      svc.agentSupportsFork(a),
+	}
+
+	if a.PendingPermissionPreset.Valid {
+		preset := leapmuxv1.PermissionPresetKind(a.PendingPermissionPreset.Int64)
+		info.PendingPermissionPreset = &preset
 	}
 
 	// Subagent linkage. parent_agent_id is set only for virtual child agents.
@@ -2749,6 +2809,24 @@ func protoOptionSettlements(settlements agent.OptionSettlements) map[string]*lea
 	return out
 }
 
+func permissionPresetSettlement(preset *leapmuxv1.PermissionPreset, settlements agent.OptionSettlements) leapmuxv1.PermissionPresetSettlement {
+	if preset == nil {
+		return leapmuxv1.PermissionPresetSettlement_PERMISSION_PRESET_SETTLEMENT_UNSPECIFIED
+	}
+	state := leapmuxv1.PermissionPresetSettlement_PERMISSION_PRESET_SETTLEMENT_APPLIED
+	for id, value := range preset.GetOptions() {
+		settlement := settlements[id]
+		if settlement.State != agent.OptionSettlementConfirmed {
+			state = leapmuxv1.PermissionPresetSettlement_PERMISSION_PRESET_SETTLEMENT_UNRESOLVED
+			continue
+		}
+		if settlement.Value == nil || *settlement.Value != value {
+			return leapmuxv1.PermissionPresetSettlement_PERMISSION_PRESET_SETTLEMENT_NOT_APPLIED
+		}
+	}
+	return state
+}
+
 // reportModelChange decides whether the settings_changed notification should carry
 // a model change: true when the prior stored model (oldModel) and the model the
 // session settled on (settledModel) differ after normalizing into the provider's
@@ -2902,7 +2980,7 @@ func (svc *Service) editCatalog(dbAgent *db.Agent, model string) []*leapmuxv1.Av
 // merges the rest over the agent's current options, resets an effort that the settled model
 // does not offer for catalog-effort providers (see resetEffortToAutoIfUnsupported), and fills
 // the provider's permission-mode and other defaults.
-func (svc *Service) sanitizeIncomingOptions(dbAgent *db.Agent, oldOptions, incoming OptionMap) OptionMap {
+func (svc *Service) sanitizeIncomingOptions(dbAgent *db.Agent, oldOptions, incoming OptionMap, preset *leapmuxv1.PermissionPreset) (OptionMap, error) {
 	agentID, provider := dbAgent.ID, dbAgent.AgentProvider
 	oldModel := oldOptions[agent.OptionIDModel]
 	// The model the edit settles on drives both the catalog the axis filter validates against and
@@ -2914,6 +2992,11 @@ func (svc *Service) sanitizeIncomingOptions(dbAgent *db.Agent, oldOptions, incom
 		newModel = m
 	}
 	catalog := svc.editCatalog(dbAgent, newModel)
+	if preset != nil && svc.Agents.HasAgent(agentID) {
+		if err := agent.ValidatePermissionPresetSelection(preset, catalog); err != nil {
+			return nil, err
+		}
+	}
 
 	accepted := svc.acceptExposedOptions(agentID, provider, incoming, catalog)
 	newOptions := svc.Agents.Registry().Plugin(provider).ResolveOptionConflicts(oldOptions, accepted)
@@ -2928,7 +3011,7 @@ func (svc *Service) sanitizeIncomingOptions(dbAgent *db.Agent, oldOptions, incom
 			newOptions[agent.OptionIDPermissionMode] = def
 		}
 	}
-	return resolveProviderDefaults(svc.Agents.Registry(), newOptions, provider)
+	return resolveProviderDefaults(svc.Agents.Registry(), newOptions, provider), nil
 }
 
 // optionsChangeDelta returns the minimal set of axes the edit changes: every key whose
@@ -2967,28 +3050,36 @@ func (svc *Service) applySettingsToRunningAgent(agentID string, applied OptionMa
 // effort back to auto, which needs a relaunch without --effort -- and the caller then
 // restarts. Returns the settled options (the request overlaid with what the provider
 // confirmed) and whether the change was applied live.
-func (svc *Service) applySettingsLive(dbAgent db.Agent, newOptions OptionMap) (OptionMap, agent.SettingsApplyResult) {
+func (svc *Service) applySettingsLive(dbAgent db.Agent, newOptions, storedOptions OptionMap, preset *leapmuxv1.PermissionPreset) (OptionMap, agent.SettingsApplyResult) {
 	agentID, provider := dbAgent.ID, dbAgent.AgentProvider
 	result := svc.applySettingsToRunningAgent(agentID, newOptions)
-	// Restart when the provider cannot apply the change or cannot capture a live snapshot.
 	if !result.AppliedLive || result.SurfacedOptions == nil {
-		return newOptions, result
+		return storedOptions, result
 	}
 	// Apply confirmed values and removals. Keep each unresolved requested value.
 	settledOptions := settleAppliedSettings(svc.Agents.Registry(), provider, newOptions, result)
+	for id := range preset.GetOptions() {
+		if result.Settlements[id].State != agent.OptionSettlementConfirmed {
+			if value, ok := storedOptions[id]; ok {
+				settledOptions[id] = value
+			} else {
+				delete(settledOptions, id)
+			}
+		}
+	}
 
 	// Persist EVERY axis the provider confirmed, not just model/effort: the optimistic
 	// write stored the REQUESTED values, so a clamp the provider applied to any axis (a
 	// re-spelled model, an effort downgrade, an ACP reasoning_effort the server lowered, a
 	// Codex permission setting it refused) would otherwise be lost from the DB row --
 	// and the AgentInfo broadcast built from it -- even though the running agent applied it.
-	// Diff against newOptions (what the optimistic write left on the row), NOT oldOptions, so
+	// Diff against storedOptions (what the optimistic write left on the row), so
 	// the delta also DELETES an axis the reconcile dropped that this very edit added -- a base
 	// of oldOptions would miss it (the orphan isn't in oldOptions). Persist via compare-and-swap
 	// on only those axes: two concurrent UpdateAgentSettings each merge their own delta, and a
 	// server-initiated PersistSettingsRefresh holding no lifecycle lock can't be clobbered --
 	// the CAS converges rather than letting a stale full-map write win.
-	if delta := optionsChangeDelta(newOptions, settledOptions); len(delta) > 0 {
+	if delta := optionsChangeDelta(storedOptions, settledOptions); len(delta) > 0 {
 		settled, err := casPersistAgentOptions(bgCtx(), svc.Queries, agentID, dbAgent.Options, delta)
 		settled.report(agentID)
 		if err != nil {
@@ -3001,23 +3092,23 @@ func (svc *Service) applySettingsLive(dbAgent db.Agent, newOptions OptionMap) (O
 // applySettingsViaRestart stops and restarts the agent on newOptions (for a change the
 // provider couldn't apply live), persists the confirmed settings, and returns the settled
 // options -- the request overlaid with what the relaunched session confirmed, or the
-// unchanged request when the restart fails.
-func (svc *Service) applySettingsViaRestart(dbAgent db.Agent, newOptions OptionMap) (OptionMap, agent.SettingsApplyResult) {
+// previously stored options when the restart fails.
+func (svc *Service) applySettingsViaRestart(dbAgent db.Agent, newOptions, storedOptions OptionMap, preset *leapmuxv1.PermissionPreset) (OptionMap, agent.SettingsApplyResult) {
 	agentID, provider := dbAgent.ID, dbAgent.AgentProvider
-	if _, err := svc.restartAgentPreservingSession(dbAgent, func(db.Agent) OptionMap { return newOptions }, settingsRestartMessages, restartTurnEndPending, nil); err != nil {
-		return newOptions, unresolvedSettingsResult(newOptions)
+	if _, err := svc.restartAgentPreservingSession(dbAgent, func(db.Agent) OptionMap { return newOptions }, settingsRestartMessages, restartTurnEndPending, nil, preset); err != nil {
+		return storedOptions, unresolvedSettingsResult(newOptions)
 	}
 	// Read the typed snapshot from the relaunched provider. A startup readback
 	// failure keeps its requested axes unresolved instead of confirming fallbacks.
 	result := svc.Agents.CurrentSettings(agentID)
 	if result.SurfacedOptions == nil {
-		return newOptions, unresolvedSettingsResult(newOptions)
+		return storedOptions, unresolvedSettingsResult(newOptions)
 	}
 	settled := settleAppliedSettings(svc.Agents.Registry(), provider, newOptions, result)
-	// Pass the pre-settle newOptions as `stored` (what the optimistic write left on the row,
-	// carrying the orphaned axes) so the persisted delta DELETES the axes the relaunched session
+	// Pass storedOptions as the state left by the optimistic write, which carries the
+	// orphaned axes, so the persisted delta deletes the axes the relaunched session
 	// no longer surfaces, while `settled` is the option set we want to keep.
-	activeDbAgent, err := svc.persistConfirmedAgentSettings(agentID, provider, newOptions, settled)
+	activeDbAgent, err := svc.persistConfirmedAgentSettings(agentID, provider, storedOptions, settled)
 	if err != nil {
 		slog.Warn("failed to persist confirmed settings after restart", "agent_id", agentID, "error", err)
 	} else {
@@ -3124,7 +3215,7 @@ func (svc *Service) validateLaunchedAgent(agentID string) (db.Agent, error) {
 // A failed launch clears a stale saved session ID. Each caller supplies its
 // own complete error messages and this function keeps the queue pause paired.
 // It returns the session ID that the replacement used.
-func (svc *Service) restartAgentPreservingSession(dbAgent db.Agent, optionsFor func(db.Agent) OptionMap, messages restartMessages, turnEnd restartTurnEnd, currentStop func() bool) (string, error) {
+func (svc *Service) restartAgentPreservingSession(dbAgent db.Agent, optionsFor func(db.Agent) OptionMap, messages restartMessages, turnEnd restartTurnEnd, currentStop func() bool, preset *leapmuxv1.PermissionPreset) (string, error) {
 	agentID, provider := dbAgent.ID, dbAgent.AgentProvider
 	if currentStop != nil && !currentStop() {
 		return "", errStopTargetChanged
@@ -3201,6 +3292,7 @@ func (svc *Service) restartAgentPreservingSession(dbAgent db.Agent, optionsFor f
 		agentOpts := svc.baseAgentOptions(agentID, current.WorkingDir, current.AgentProvider)
 		agentOpts.Session = agent.ResumeSession(resumeSessionID)
 		agentOpts.Options = options
+		agentOpts.RequiredPermissionPreset = preset
 		agentOpts.NewSessionDefaultOptionIDs = defaultSourcedOptionIDs(svc.Agents.Registry(), options, current.AgentProvider)
 		agentOpts.ConfirmStartupPrompt = svc.relaunchStartupPromptConfirmer(agentID, hold.handle)
 		sink, sourceErr := svc.Output.NewRootSink(agentID, current.AgentProvider)
@@ -3273,9 +3365,10 @@ func (svc *Service) restartAgentPreservingSession(dbAgent db.Agent, optionsFor f
 		// A failed mint or prelaunch read leaves the old process running. A
 		// postlaunch read fault stops the replacement, but cannot prove that
 		// the native session is stale. A control cleanup refusal or canceled
-		// startup confirmation also proves that no provider start ran. Preserve
-		// the saved ID in these cases.
-		if launched && !rowReadFailed && !errors.Is(err, errAgentProcessStartBlocked) && !errors.Is(err, agent.ErrStartupCanceled) {
+		// startup confirmation also proves that no provider start ran. A preset
+		// refusal says the requested settings were unavailable. Preserve the saved
+		// session ID in these cases.
+		if launched && !rowReadFailed && !errors.Is(err, errAgentProcessStartBlocked) && !errors.Is(err, agent.ErrStartupCanceled) && !errors.Is(err, agent.ErrPermissionPresetUnavailable) {
 			svc.clearAgentSessionID(agentID)
 		}
 		svc.Output.PersistLeapMuxNotification(agentID, provider, map[string]interface{}{

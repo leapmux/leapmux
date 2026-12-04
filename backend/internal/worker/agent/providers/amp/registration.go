@@ -110,14 +110,14 @@ func Registration() agent.Registration {
 		// feature, so LeapMux offers none.
 		DefaultModels: nil,
 		OptionGroups:  staticOptionGroups,
-		// A new session asks before each call. A session that stored no mode takes
-		// the same answer, so no resume ever opens with the checks turned off.
 		// Amp has two modes. Allow All answers every call at once, which is what
 		// Bypass means. No mode asks for the risky calls alone, so Amp offers no
 		// Smart preset.
 		PermissionPresets: agent.PermissionPresets{
 			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: contracts.AmpPermissionModeAllowAll},
 		},
+		// A new session asks before each call. A session that stored no mode takes
+		// the same answer, so no resume ever opens with the checks turned off.
 		PermissionDefaults: agent.PermissionDefaults{
 			NewSession: map[string]string{agent.OptionIDPermissionMode: contracts.AmpPermissionModeAsk},
 			Fallback:   contracts.AmpPermissionModeAsk,

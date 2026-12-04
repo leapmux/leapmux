@@ -17,7 +17,7 @@ import (
 )
 
 type codexSettingsPublicationGate struct {
-	agenttest.Sink
+	*agenttest.Sink
 	entered     chan struct{}
 	release     chan struct{}
 	enteredOnce sync.Once
@@ -221,13 +221,14 @@ func TestCodexTurnRetrySendsTheRetainedInputAfterRevert(t *testing.T) {
 func TestCodexTurnRetryStartWaitsForSettingsPublication(t *testing.T) {
 	t.Parallel()
 
-	gate := &codexSettingsPublicationGate{entered: make(chan struct{}), release: make(chan struct{})}
+	var a *Agent
+	a, sink, _ := newCodexAgentForRPC(t, retryResponder(&a, nil))
+	armRetryableTurn(t, a, sink)
+	refreshesBeforeRetry := sink.SettingsRefreshCount()
+	gate := &codexSettingsPublicationGate{Sink: sink, entered: make(chan struct{}), release: make(chan struct{})}
 	release := sync.OnceFunc(func() { close(gate.release) })
 	defer release()
-	var a *Agent
-	a, _, _ = newCodexAgentForRPC(t, retryResponder(&a, nil))
 	a.sink = agent.NewProviderServices(gate)
-	armRetryableTurn(t, a, &gate.Sink)
 	retryValue, err := a.BeginTurnRetry("turn-1", "gpt-5.5")
 	require.NoError(t, err)
 	require.NotNil(t, retryValue)
@@ -235,7 +236,14 @@ func TestCodexTurnRetryStartWaitsForSettingsPublication(t *testing.T) {
 	require.NoError(t, retry.Replace())
 	started := make(chan error, 1)
 	go func() { started <- retry.Start() }()
-	<-gate.entered
+	ctx := testutil.DeadlineContext(t)
+	select {
+	case <-gate.entered:
+	case err := <-started:
+		t.Fatalf("retry returned before publishing settings: %v", err)
+	case <-ctx.Done():
+		t.Fatal("retry did not publish settings")
+	}
 	require.NotNil(t, retry.start)
 	select {
 	case <-retry.start.done:
@@ -243,8 +251,13 @@ func TestCodexTurnRetryStartWaitsForSettingsPublication(t *testing.T) {
 	default:
 	}
 	release()
-	require.NoError(t, <-started)
-	require.Equal(t, 1, gate.SettingsRefreshCount())
+	select {
+	case err := <-started:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal("retry did not finish after publishing settings")
+	}
+	require.Equal(t, refreshesBeforeRetry+1, gate.SettingsRefreshCount())
 	refresh := gate.LastSettingsRefresh()
 	assert.Equal(t, "gpt-5.5", refresh.Model)
 	assert.Equal(t, "low", refresh.Effort)

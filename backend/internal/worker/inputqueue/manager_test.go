@@ -163,7 +163,10 @@ func TestManagerRefusesASteerOrPreemptionWhenNoTurnHoldsTheInputBack(t *testing.
 		idleErr, takenErr error
 	}{
 		{name: "steer", deliver: (*Manager).Steer, idleErr: ErrTurnEnded, takenErr: ErrSteeringState},
-		{name: "preempt", deliver: (*Manager).Preempt, idleErr: ErrPreemptionState, takenErr: ErrPreemptionState},
+		{name: "preempt", deliver: func(manager *Manager, ctx context.Context, agentID, inputID string) (Snapshot, error) {
+			result, err := manager.Preempt(ctx, agentID, inputID)
+			return result.Snapshot, err
+		}, idleErr: ErrPreemptionState, takenErr: ErrPreemptionState},
 	} {
 		input := NewItem{ID: "in-1", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "Read this now."}
 		t.Run(tc.name+" before the drain", func(t *testing.T) {
@@ -2795,7 +2798,8 @@ func TestManagerBackgroundWorkBypassSteerPreemptAdvance(t *testing.T) {
 
 		snap, err := manager.Preempt(ctx, "agent-1", "h1")
 		require.NoError(t, err)
-		assert.Equal(t, []string{"h2"}, queueSnapshotIDs(snap))
+		assert.Equal(t, []string{"h2"}, queueSnapshotIDs(snap.Snapshot))
+		assert.False(t, snap.InterruptRequested)
 		assert.Equal(t, []string{"h1"}, dispatcher.dispatches())
 		assert.Empty(t, dispatcher.interrupts())
 	})

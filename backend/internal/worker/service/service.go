@@ -914,6 +914,10 @@ func (svc *Service) startAgentWithTurnReset(ctx context.Context, opts agent.Opti
 	if err := svc.retireStoppedProcessControls(opts.AgentID); err != nil {
 		return nil, fmt.Errorf("%w: %w", errAgentProcessStartBlocked, notReadyStoreFault(err))
 	}
+	opts, err = svc.preparePendingPermissionPreset(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
 	// Release ConfirmStartupPrompt's captured startupEntry/GitRepoStatus once
 	// startup returns, because several providers retain opts by value for the
 	// running agent's lifetime.

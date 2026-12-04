@@ -81,12 +81,12 @@ and --dir.
 
 --permissions selects a standard permission preset, the same Smart or Bypass
 setting that the composer menu offers, whatever the provider calls it:
-  - smart: the provider runs routine calls and asks before the calls that it
-    judges risky.
-  - bypass: the agent runs every call without asking for approval.
+  - smart: select the provider's safety-assisted approval policy.
+  - bypass: skip routine approval prompts. Provider rules still apply.
 The command fails with invalid_argument when the provider offers no such
 preset, and when --permission-mode or --option sets one of the preset's
-axes to another value. "agent get" lists the presets of an agent.
+axes to another value. "agent get" lists the provider's standard presets.
+The agent's session determines which presets can apply.
 
 --request-id makes a retry safe. A second run with the same request id and
 the same arguments opens no second agent: it prints the agent that the first
@@ -94,7 +94,7 @@ run opened, and it queues the --message no second time. A run with the same
 request id and other arguments fails with conflict.`,
 			Examples: []cli.Example{
 				{Comment: "Start an agent beside this tab and keep its id.", Command: `A=$(leapmux agent open --provider claude --message "Run the tests" -q)`},
-				{Comment: "Start an agent that runs every call without asking.", Command: "leapmux agent open --provider codex --permissions bypass"},
+				{Comment: "Start a Codex agent with the Bypass permission preset.", Command: "leapmux agent open --provider codex --permissions bypass"},
 				{Comment: "Start an agent with a positional prompt.", Command: `leapmux agent open --provider claude "Review the diff"`},
 				{Comment: "Start an agent in a new git worktree.", Command: "leapmux agent open --worktree fix-flaky-spec --base main"},
 				{Comment: "Continue an earlier session that \"agent sessions\" lists.", Command: "leapmux agent open --provider claude --resume 4f6c1e0a-9b7d-4c2e-8f3a-2d5b6c7e8f90"},
@@ -152,16 +152,15 @@ message that starts with "-" needs "--" before it, so that a misspelled flag
 never reaches the agent as text.
 
 The agent's input queue holds the message until the agent reads it.
-"agent queue list" shows the queue. An agent that runs a turn reads the
-message when that turn ends.
+"agent queue list" shows the queue. Normally the queue holds new messages
+until the running turn ends and the queue can deliver them.
 
 --steer delivers the message into the running turn, and --preempt interrupts
-that turn so that the agent reads the message next. When no turn runs, the
-command does not fail: the agent reads the message as soon as its queue
-allows. The command fails with conflict when the running turn cannot take
+that turn so that the agent reads the message next. An idle agent accepts
+the message as an ordinary send. The command fails with conflict when a running turn cannot take
 the message, for example because the provider cannot steer the turn, or
 because another message waits ahead of the message. The message then stays
-in the queue, and the agent reads it when the turn ends.
+in the queue until the queue can deliver it.
 
 A message that a process in an agent tab sends reaches the recipient as that
 agent's message, not as the user's. The recipient reads it exactly as the
@@ -449,7 +448,7 @@ An agent cannot answer its own requests.`,
 			Examples: []cli.Example{
 				{Command: "leapmux agent set 87a19d5f --model opus --effort high"},
 				{Comment: "Set an option that only one provider has.", Command: "leapmux agent set 87a19d5f --option sandbox=workspace-write"},
-				{Comment: "Let the agent run every call without asking, whatever its provider calls that setting.", Command: "leapmux agent set 87a19d5f --permissions bypass"},
+				{Comment: "Select the agent's Bypass permission preset.", Command: "leapmux agent set 87a19d5f --permissions bypass"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.String("model", "", "model id")
@@ -629,9 +628,8 @@ func (r agentResult) QuietLines() []string {
 }
 
 // runAgentSend forwards a user message to the agent. The Worker queues it,
-// and the agent reads it when its current turn ends, unless --steer or
-// --preempt delivers it earlier; see deliverQueuedInput. With --wait it waits
-// for the agent's reply; see sendAndWait.
+// and sends it when the queue allows. With --steer or --preempt, it asks the
+// Worker to deliver it earlier. With --wait, it waits for the agent's reply.
 func runAgentSend(inv *cli.Invocation) (any, error) {
 	wait := boolFlag(inv, "wait")
 	steer := boolFlag(inv, "steer")
@@ -695,7 +693,7 @@ func runAgentSend(inv *cli.Invocation) (any, error) {
 			if err := w.Call(reqSession.ctx, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, spec.message.request(got.ID, inputID), &ack); err != nil {
 				return err
 			}
-			if delivery != sendDeliveryNormal && ack.GetAcceptedSeq() <= 0 {
+			if delivery != sendDeliveryNormal && ack.GetAcceptedSeq() <= 0 && queueHolds(ack.GetSnapshot(), inputID) {
 				stage = retryStageDuringWait
 				call := func(method string, in, out proto.Message) error { return w.Call(reqSession.ctx, method, in, out) }
 				return deliverQueuedInput(call, got.ID, inputID, delivery)

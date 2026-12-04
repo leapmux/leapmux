@@ -89,10 +89,10 @@ Start a new agent in a new tab.
 
 `--permissions` selects a standard permission preset, the same Smart or Bypass setting that the composer menu offers, whatever the provider calls it:
 
-- smart: the provider runs routine calls and asks before the calls that it judges risky.
-- bypass: the agent runs every call without asking for approval.
+- smart: select the provider's safety-assisted approval policy.
+- bypass: skip routine approval prompts. Provider rules still apply.
 
-The command fails with invalid_argument when the provider offers no such preset, and when `--permission-mode` or `--option` sets one of the preset's axes to another value. "agent get" lists the presets of an agent.
+The command fails with invalid_argument when the provider offers no such preset, and when `--permission-mode` or `--option` sets one of the preset's axes to another value. "agent get" lists the provider's standard presets. The agent's session determines which presets can apply.
 
 `--request-id` makes a retry safe. A second run with the same request id and the same arguments opens no second agent: it prints the agent that the first run opened, and it queues the `--message` no second time. A run with the same request id and other arguments fails with conflict.
 
@@ -141,7 +141,7 @@ _Common: `--permissions`, `--request-id`, `--timeout`, `--output-schema`, `--sch
 # Start an agent beside this tab and keep its id.
 A=$(leapmux agent open --provider claude --message "Run the tests" -q)
 
-# Start an agent that runs every call without asking.
+# Start a Codex agent with the Bypass permission preset.
 leapmux agent open --provider codex --permissions bypass
 
 # Start an agent with a positional prompt.
@@ -163,9 +163,9 @@ Send a message to an agent.
 
 The text is the second argument, "-" to read it from stdin, or `--file`. A message that starts with "-" needs "--" before it, so that a misspelled flag never reaches the agent as text.
 
-The agent's input queue holds the message until the agent reads it. "agent queue list" shows the queue. An agent that runs a turn reads the message when that turn ends.
+The agent's input queue holds the message until the agent reads it. "agent queue list" shows the queue. Normally the queue holds new messages until the running turn ends and the queue can deliver them.
 
-`--steer` delivers the message into the running turn, and `--preempt` interrupts that turn so that the agent reads the message next. When no turn runs, the command does not fail: the agent reads the message as soon as its queue allows. The command fails with conflict when the running turn cannot take the message, for example because the provider cannot steer the turn, or because another message waits ahead of the message. The message then stays in the queue, and the agent reads it when the turn ends.
+`--steer` delivers the message into the running turn, and `--preempt` interrupts that turn so that the agent reads the message next. An idle agent accepts the message as an ordinary send. The command fails with conflict when a running turn cannot take the message, for example because the provider cannot steer the turn, or because another message waits ahead of the message. The message then stays in the queue until the queue can deliver it.
 
 A message that a process in an agent tab sends reaches the recipient as that agent's message, not as the user's. The recipient reads it exactly as the sender wrote it, so a slash command in it runs as a command, and LeapMux shows the sender beside it. The Worker states the sender from the tab's own credentials, so no flag sets or hides it. A message that an agent sends to itself, such as a reminder that `--at` holds, reaches it as its own message too. A message from a terminal tab, or from outside LeapMux, reaches the agent as the user's.
 
@@ -508,7 +508,7 @@ leapmux agent set 87a19d5f --model opus --effort high
 # Set an option that only one provider has.
 leapmux agent set 87a19d5f --option sandbox=workspace-write
 
-# Let the agent run every call without asking, whatever its provider calls that setting.
+# Select the agent's Bypass permission preset.
 leapmux agent set 87a19d5f --permissions bypass
 ```
 

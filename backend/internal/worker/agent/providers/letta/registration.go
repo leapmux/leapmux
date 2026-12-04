@@ -47,12 +47,12 @@ func Registration() agent.Registration {
 		OptionGroups:        staticOptionGroups,
 		AdditionalOptionIDs: []string{agent.OptionIDEffort},
 		ManagesEffort:       true,
-		// A new session, and a session that stored no mode, run Standard:
-		// Letta's own default, which asks before the tools it marks.
 		// Unrestricted auto-approves every tool, which is what Bypass means.
 		PermissionPresets: agent.PermissionPresets{
 			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: contracts.LettaModeUnrestricted},
 		},
+		// A new session, and a session that stored no mode, run Standard:
+		// Letta's own default, which asks before the tools it marks.
 		PermissionDefaults: agent.PermissionDefaults{
 			NewSession: map[string]string{agent.OptionIDPermissionMode: contracts.LettaModeStandard},
 			Fallback:   contracts.LettaModeStandard,

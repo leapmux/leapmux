@@ -445,8 +445,8 @@ describe('ComposerPlusMenu', () => {
     await fireEvent.click(screen.getByTestId('composer-smart-permissions'))
 
     expect(onSettingChange).toHaveBeenCalledTimes(2)
-    expect(onSettingChange.mock.calls[0]![0]).toEqual(CODEX_PRESETS.bypass)
-    expect(onSettingChange.mock.calls[1]![0]).toEqual(CODEX_PRESETS.smart)
+    expect(onSettingChange.mock.calls[0]![0]).toEqual({ ...CODEX_PRESETS.bypass, permissionPreset: 'bypass' })
+    expect(onSettingChange.mock.calls[1]![0]).toEqual({ ...CODEX_PRESETS.smart, permissionPreset: 'smart' })
   })
 
   it('offers the Codex Smart preset directly above Bypass', () => {

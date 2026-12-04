@@ -23,7 +23,6 @@ type presetWorker struct {
 	opens []*leapmuxv1.OpenAgentRequest
 	sets  []*leapmuxv1.UpdateAgentSettingsRequest
 	// settlements answers each UpdateAgentSettings request.
-	settlements map[string]*leapmuxv1.AgentOptionSettlement
 }
 
 const (
@@ -50,9 +49,12 @@ func presetSourceInfo(id string) *leapmuxv1.AgentInfo {
 
 // startPresetIPC serves the caller's own agent selfID through a fake Hub and
 // the presetWorker, and makes selfID the calling tab.
-func startPresetIPC(t *testing.T, selfID string) *presetWorker {
+func startPresetIPC(t *testing.T, selfID string, settingsResponse *leapmuxv1.UpdateAgentSettingsResponse) *presetWorker {
 	t.Helper()
 	w := &presetWorker{}
+	if settingsResponse == nil {
+		settingsResponse = &leapmuxv1.UpdateAgentSettingsResponse{}
+	}
 	tab := &leapmuxv1.WorkspaceTab{
 		Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: selfID},
 		WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A",
@@ -101,7 +103,7 @@ func startPresetIPC(t *testing.T, selfID string) *presetWorker {
 				w.mu.Lock()
 				defer w.mu.Unlock()
 				w.sets = append(w.sets, &req)
-				return &leapmuxv1.UpdateAgentSettingsResponse{OptionSettlements: w.settlements}, nil
+				return settingsResponse, nil
 			default:
 				return nil, assert.AnError
 			}
@@ -134,7 +136,7 @@ func confirmedSettlement(value string) *leapmuxv1.AgentOptionSettlement {
 }
 
 func TestAgentOpen_PermissionsSendsThePresetToTheWorker(t *testing.T) {
-	w := startPresetIPC(t, fullTestID("self-ag"))
+	w := startPresetIPC(t, fullTestID("self-ag"), nil)
 
 	runControl(t, "agent", "open", "--provider", "claude", "--permissions", "bypass", "--no-focus").Data(t)
 
@@ -144,7 +146,7 @@ func TestAgentOpen_PermissionsSendsThePresetToTheWorker(t *testing.T) {
 }
 
 func TestAgentOpen_WithoutPermissionsSendsNoPreset(t *testing.T) {
-	w := startPresetIPC(t, fullTestID("self-ag"))
+	w := startPresetIPC(t, fullTestID("self-ag"), nil)
 
 	runControl(t, "agent", "open", "--provider", "claude", "--permission-mode", "plan", "--no-focus").Data(t)
 
@@ -157,7 +159,7 @@ func TestAgentOpen_WithoutPermissionsSendsNoPreset(t *testing.T) {
 // each axis that it sets, so the clone does not contradict the preset.
 func TestAgentFork_PermissionsReplacesTheClonedValuesOfThePreset(t *testing.T) {
 	selfID := fullTestID("self-ag")
-	w := startPresetIPC(t, selfID)
+	w := startPresetIPC(t, selfID, nil)
 
 	runControl(t, "agent", "fork", selfID, "--permissions", "smart", "--no-focus").Data(t)
 
@@ -171,7 +173,7 @@ func TestAgentFork_PermissionsReplacesTheClonedValuesOfThePreset(t *testing.T) {
 // the contradiction instead of the CLI choosing one of the two.
 func TestAgentFork_PermissionsKeepsAnExplicitFlagForTheWorkerToJudge(t *testing.T) {
 	selfID := fullTestID("self-ag")
-	w := startPresetIPC(t, selfID)
+	w := startPresetIPC(t, selfID, nil)
 
 	runControl(t, "agent", "fork", selfID, "--permissions", "bypass", "--permission-mode", "plan", "--no-focus").Data(t)
 
@@ -182,7 +184,7 @@ func TestAgentFork_PermissionsKeepsAnExplicitFlagForTheWorkerToJudge(t *testing.
 
 func TestAgentFork_WithoutPermissionsClonesEveryValue(t *testing.T) {
 	selfID := fullTestID("self-ag")
-	w := startPresetIPC(t, selfID)
+	w := startPresetIPC(t, selfID, nil)
 
 	runControl(t, "agent", "fork", selfID, "--no-focus").Data(t)
 
@@ -191,10 +193,14 @@ func TestAgentFork_WithoutPermissionsClonesEveryValue(t *testing.T) {
 	assert.Equal(t, "default", req.GetOptions()[optionids.PermissionMode])
 }
 
-func TestAgentSet_PermissionsAloneSendsThePresetAndReportsItsAxes(t *testing.T) {
+func TestAgentSet_PermissionsAloneReportsThePresetSettlement(t *testing.T) {
 	selfID := fullTestID("self-ag")
-	w := startPresetIPC(t, selfID)
-	w.settlements = map[string]*leapmuxv1.AgentOptionSettlement{optionids.PermissionMode: confirmedSettlement(presetBypassMode)}
+	w := startPresetIPC(t, selfID, &leapmuxv1.UpdateAgentSettingsResponse{
+		OptionSettlements: map[string]*leapmuxv1.AgentOptionSettlement{
+			optionids.PermissionMode: confirmedSettlement(presetBypassMode),
+		},
+		PermissionPresetSettlement: leapmuxv1.PermissionPresetSettlement_PERMISSION_PRESET_SETTLEMENT_APPLIED,
+	})
 
 	data := runControl(t, "agent", "set", selfID, "--permissions", "bypass").Data(t)
 
@@ -202,40 +208,43 @@ func TestAgentSet_PermissionsAloneSendsThePresetAndReportsItsAxes(t *testing.T) 
 	assert.Equal(t, selfID, req.GetAgentId())
 	assert.Equal(t, leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_BYPASS, req.GetSettings().GetPermissionPreset())
 	assert.Empty(t, req.GetSettings().GetOptions())
-	assert.Equal(t, map[string]any{optionids.PermissionMode: presetBypassMode}, data["applied"],
-		"the result reports each axis that the preset set")
+	assert.Equal(t, "applied", data["permission_preset_status"])
+	assert.Equal(t, map[string]any{}, data["applied"])
 }
 
-func TestAgentSet_PermissionsWithAnOptionSendsBoth(t *testing.T) {
+func TestAgentSet_ReportsARefusedPresetAndAnAppliedExplicitOption(t *testing.T) {
 	selfID := fullTestID("self-ag")
-	w := startPresetIPC(t, selfID)
-	w.settlements = map[string]*leapmuxv1.AgentOptionSettlement{
-		optionids.Model:          confirmedSettlement("sonnet"),
-		optionids.PermissionMode: confirmedSettlement(presetAutoMode),
-	}
+	w := startPresetIPC(t, selfID, &leapmuxv1.UpdateAgentSettingsResponse{
+		OptionSettlements: map[string]*leapmuxv1.AgentOptionSettlement{
+			optionids.Model:          confirmedSettlement("sonnet"),
+			optionids.PermissionMode: confirmedSettlement("default"),
+		},
+		PermissionPresetSettlement: leapmuxv1.PermissionPresetSettlement_PERMISSION_PRESET_SETTLEMENT_NOT_APPLIED,
+	})
 
 	data := runControl(t, "agent", "set", selfID, "--permissions", "smart", "--model", "sonnet").Data(t)
 
 	req := w.lastSet(t)
 	assert.Equal(t, leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_SMART, req.GetSettings().GetPermissionPreset())
 	assert.Equal(t, map[string]string{optionids.Model: "sonnet"}, req.GetSettings().GetOptions())
-	assert.Equal(t, map[string]any{optionids.Model: "sonnet", optionids.PermissionMode: presetAutoMode}, data["applied"])
+	assert.Equal(t, map[string]any{optionids.Model: "sonnet"}, data["applied"])
+	assert.Equal(t, "not_applied", data["permission_preset_status"])
 }
 
 func TestAgentSet_WithoutPermissionsReportsOnlyTheRequestedAxes(t *testing.T) {
 	selfID := fullTestID("self-ag")
-	w := startPresetIPC(t, selfID)
-	// An indirect change, such as an effort that a model switch resets, is not
-	// an axis of the request.
-	w.settlements = map[string]*leapmuxv1.AgentOptionSettlement{
-		optionids.Model:  confirmedSettlement("sonnet"),
-		optionids.Effort: confirmedSettlement("high"),
-	}
+	w := startPresetIPC(t, selfID, &leapmuxv1.UpdateAgentSettingsResponse{
+		OptionSettlements: map[string]*leapmuxv1.AgentOptionSettlement{
+			optionids.Model:  confirmedSettlement("sonnet"),
+			optionids.Effort: confirmedSettlement("high"),
+		},
+	})
 
 	data := runControl(t, "agent", "set", selfID, "--model", "sonnet").Data(t)
 
 	assert.Equal(t, leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED, w.lastSet(t).GetSettings().GetPermissionPreset())
 	assert.Equal(t, map[string]any{optionids.Model: "sonnet"}, data["applied"])
+	assert.NotContains(t, data, "permission_preset_status")
 }
 
 func TestPermissionsFlag_RefusesAnInvalidValue(t *testing.T) {
@@ -270,7 +279,7 @@ func TestPermissionsFlag_HelpListsThePresets(t *testing.T) {
 
 func TestAgentGet_ListsThePermissionPresets(t *testing.T) {
 	selfID := fullTestID("self-ag")
-	startPresetIPC(t, selfID)
+	startPresetIPC(t, selfID, nil)
 
 	data := runControl(t, "agent", "get", selfID).Data(t)
 

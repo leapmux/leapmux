@@ -405,9 +405,8 @@ func pageRowsAfter(afterSeq int64, list func(*leapmuxv1.ListAgentMessagesRequest
 
 // judgeQueued judges a message that still waits in the queue.
 func judgeQueued(state leapmuxv1.AgentActivityState, queue *leapmuxv1.AgentInputQueueSnapshot, item *leapmuxv1.QueuedAgentInput) (replyVerdict, error) {
-	if item.GetState() == leapmuxv1.AgentInputState_AGENT_INPUT_STATE_FAILED {
-		return replyVerdict{}, cli.Newf(cli.CodeInternal, "the agent did not receive the message: %s", item.GetError()).
-			WithHint("the message stays in the agent's input queue: retry or remove it in LeapMux")
+	if failure := queuedInputDeliveryFailure(item); failure != nil {
+		return replyVerdict{}, failure
 	}
 	verdict := replyVerdict{step: replyPending, message: messageQueued, paused: queue.GetPauseReason()}
 	if state == leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER {
@@ -537,9 +536,13 @@ func (e *replyEvaluator) evaluate(ctx context.Context, state leapmuxv1.AgentActi
 		return e.evaluateExact(ctx, exact)
 	}
 	queue := observation.GetSnapshot()
-	if i := slices.IndexFunc(queue.GetItems(), func(item *leapmuxv1.QueuedAgentInput) bool { return item.GetId() == e.spec.inputID }); i >= 0 {
+	baseline := e.spec.baseline
+	if accepted := observation.GetAcceptedSeq(); accepted > 0 {
+		// Acceptance can commit after the Worker captured the queue snapshot.
+		baseline = accepted - 1
+	} else if item := findQueuedInput(queue, e.spec.inputID); item != nil {
 		e.skippedReplies = false
-		verdict, err := judgeQueued(state, queue, queue.GetItems()[i])
+		verdict, err := judgeQueued(state, queue, item)
 		if err == nil && verdict.paused != e.noticed {
 			e.noticed = verdict.paused
 			if verdict.paused != leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_UNSPECIFIED {
@@ -556,7 +559,7 @@ func (e *replyEvaluator) evaluate(ctx context.Context, state leapmuxv1.AgentActi
 		return replyVerdict{step: replyPending, message: messageDelivered}, nil
 	}
 	e.skippedReplies = false
-	rows, err := e.reader.readRowsAfter(ctx, e.spec.baseline, "")
+	rows, err := e.reader.readRowsAfter(ctx, baseline, "")
 	if err != nil {
 		return replyVerdict{}, err
 	}
@@ -773,49 +776,101 @@ const (
 // call reaches queued for the agent agentID: it asks that Worker to steer the
 // input into the running turn, or to preempt that turn for the input.
 //
-// The Worker starts to deliver its queue in the background when it queues the
-// input. The steer or the preemption can therefore arrive when no turn runs,
-// or after that delivery took the input for a turn of its own. The Worker then
-// refuses it with failed_precondition, although nothing holds the input back
-// and the agent reads the input at once. Only the queue tells such a refusal
-// from one that a running turn causes, so this reads the queue after each
-// refusal. It returns the refusal when the input waits behind a running turn,
-// and when it cannot read the queue. It returns any other failure unchanged.
+// The Worker drains its queue independently. After a refusal, read the state of
+// this input to distinguish acceptance or normal queueing from a missed steer
+// or preemption. An input absent from the queue requires an acceptance receipt.
 func deliverQueuedInput(call workerCaller, agentID, inputID string, mode sendDeliveryMode) error {
+	var snapshot *leapmuxv1.AgentInputQueueSnapshot
+	var interruptRequested bool
 	var err error
 	switch mode {
-	case sendDeliveryNormal:
-		return nil
 	case sendDeliverySteer:
+		var response leapmuxv1.SteerQueuedAgentInputResponse
 		err = call(leapmuxv1connect.WorkerAgentInputServiceSteerQueuedAgentInputProcedure,
-			&leapmuxv1.SteerQueuedAgentInputRequest{AgentId: agentID, InputId: inputID}, nil)
+			&leapmuxv1.SteerQueuedAgentInputRequest{AgentId: agentID, InputId: inputID}, &response)
+		snapshot = response.GetSnapshot()
 	case sendDeliveryPreempt:
+		var response leapmuxv1.PreemptQueuedAgentInputResponse
 		err = call(leapmuxv1connect.WorkerAgentInputServicePreemptQueuedAgentInputProcedure,
-			&leapmuxv1.PreemptQueuedAgentInputRequest{AgentId: agentID, InputId: inputID}, nil)
+			&leapmuxv1.PreemptQueuedAgentInputRequest{AgentId: agentID, InputId: inputID}, &response)
+		snapshot = response.GetSnapshot()
+		interruptRequested = response.GetInterruptRequested()
+	default:
+		return nil
 	}
-	if err == nil || connect.CodeOf(err) != connect.CodeFailedPrecondition {
+	if err == nil {
+		item := findQueuedInput(snapshot, inputID)
+		if failure := queuedInputDeliveryFailure(item); failure != nil {
+			return failure
+		}
+		if item.GetState() == leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED && snapshot.GetActiveTurn() && !interruptRequested {
+			return &heldBackInputError{err: cli.Newf(cli.CodeConflict, "the running turn did not take the message"), agentID: agentID}
+		}
+		// A steer reserves its input until the Worker accepts it or records its
+		// queue state. During a preemption, the user can still remove a queued input.
+		if item != nil || mode == sendDeliverySteer {
+			return nil
+		}
+		err = &unknownInputDeliveryError{cli.Newf(cli.CodeConflict, "the Worker could not confirm that the preempted input was accepted")}
+	} else if connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		return err
 	}
 	var queue leapmuxv1.ListAgentInputQueueResponse
 	if call(leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure,
-		&leapmuxv1.ListAgentInputQueueRequest{AgentId: agentID}, &queue) != nil {
-		// Without the queue, nothing tells whether a running turn holds the
-		// input back, so the refusal stands as the Worker stated it.
+		&leapmuxv1.ListAgentInputQueueRequest{AgentId: agentID, ReplyInputId: inputID}, &queue) != nil {
 		return err
 	}
-	if !waitsBehindRunningTurn(queue.GetSnapshot(), inputID) {
+	if queue.GetAcceptedSeq() > 0 {
 		return nil
 	}
-	return &heldBackInputError{err: err, agentID: agentID}
+	snapshot = queue.GetSnapshot()
+	item := findQueuedInput(snapshot, inputID)
+	if item == nil {
+		return &unknownInputDeliveryError{err}
+	}
+	if failure := queuedInputDeliveryFailure(item); failure != nil {
+		return failure
+	}
+	switch item.GetState() {
+	case leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_AWAITING_ECHO:
+		return nil
+	case leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED:
+		if !snapshot.GetActiveTurn() || interruptRequested {
+			return nil
+		}
+		return &heldBackInputError{err: err, agentID: agentID}
+	default:
+		return err
+	}
 }
 
-// waitsBehindRunningTurn reports whether the input inputID waits in queue
-// while a turn runs. The agent reads such an input only when the turn ends.
-func waitsBehindRunningTurn(queue *leapmuxv1.AgentInputQueueSnapshot, inputID string) bool {
-	return queue.GetActiveTurn() && slices.ContainsFunc(queue.GetItems(), func(item *leapmuxv1.QueuedAgentInput) bool {
-		return item.GetId() == inputID && item.GetState() == leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED
-	})
+func findQueuedInput(queue *leapmuxv1.AgentInputQueueSnapshot, inputID string) *leapmuxv1.QueuedAgentInput {
+	for _, item := range queue.GetItems() {
+		if item.GetId() == inputID {
+			return item
+		}
+	}
+	return nil
 }
+
+// queuedInputDeliveryFailure reports a recorded failure even when the Worker
+// successfully returned the RPC that attempted delivery.
+func queuedInputDeliveryFailure(item *leapmuxv1.QueuedAgentInput) error {
+	switch item.GetState() {
+	case leapmuxv1.AgentInputState_AGENT_INPUT_STATE_FAILED:
+		return cli.Newf(cli.CodeInternal, "the agent did not receive the message: %s", item.GetError()).
+			WithHint("the message stays in the agent's input queue: retry or remove it in LeapMux")
+	case leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DELIVERY_UNCERTAIN:
+		return &unknownInputDeliveryError{cli.Newf(cli.CodeConflict, "the Worker could not confirm delivery: %s", item.GetError()).
+			WithHint("inspect the input queue before retrying because the agent may have already received the message")}
+	default:
+		return nil
+	}
+}
+
+type unknownInputDeliveryError struct{ error }
+
+func (e *unknownInputDeliveryError) Unwrap() error { return e.error }
 
 // heldBackInputError is a steer or a preemption that the Worker refused while
 // a running turn holds the input back. Its hint states that the message stays
@@ -830,7 +885,7 @@ var _ cli.HintProvider = (*heldBackInputError)(nil)
 func (e *heldBackInputError) Error() string { return e.err.Error() }
 func (e *heldBackInputError) Unwrap() error { return e.err }
 func (e *heldBackInputError) CLIHints() []string {
-	return []string{fmt.Sprintf("the message stays in the queue of agent %s, and the agent reads it when its current turn ends", e.agentID)}
+	return []string{fmt.Sprintf("the message stays in the queue of agent %s until the queue can deliver it", e.agentID)}
 }
 
 // replyWaitSession shares one activity feed and one persistent worker channel
@@ -1023,7 +1078,7 @@ func enqueueAgentInput(ctx context.Context, c control.Peer, t tabTarget, request
 
 // queueHolds reports whether queue holds the input inputID.
 func queueHolds(queue *leapmuxv1.AgentInputQueueSnapshot, inputID string) bool {
-	return slices.ContainsFunc(queue.GetItems(), func(item *leapmuxv1.QueuedAgentInput) bool { return item.GetId() == inputID })
+	return findQueuedInput(queue, inputID) != nil
 }
 
 // agentReplyEnded reports a wait for a reply that did not end with a settled

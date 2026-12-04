@@ -74,6 +74,19 @@ func TestNewRegistryRefusesAnUnusablePermissionPreset(t *testing.T) {
 			},
 			`smart permission preset: sets "sandbox" to an empty value`,
 		},
+		"a whitespace-only value": {
+			func(r *agent.Registration) {
+				r.PermissionPresets[agent.PermissionPresetSmart] = map[string]string{"sandbox": " \t"}
+			},
+			`smart permission preset: sets "sandbox" to an empty value`,
+		},
+		"a declared blank option ID": {
+			func(r *agent.Registration) {
+				r.AdditionalOptionIDs = append(r.AdditionalOptionIDs, " \t")
+				r.PermissionPresets[agent.PermissionPresetSmart] = map[string]string{" \t": "off"}
+			},
+			"empty option ID",
+		},
 		"a fixed permission mode that the group does not list": {
 			func(r *agent.Registration) {
 				r.FixedPermissionModes = true
@@ -120,6 +133,34 @@ func TestRegistryPermissionPresets(t *testing.T) {
 	assert.Empty(t, registry.PermissionPresets(leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX), "a provider with no Registration offers nothing")
 	none := agenttest.MustNewRegistry(testRegistration(presetProvider))
 	assert.Empty(t, none.PermissionPresets(presetProvider), "a provider that states no preset offers nothing")
+}
+
+func TestRegistryOwnsItsPermissionPresetMaps(t *testing.T) {
+	t.Parallel()
+
+	registration := presetRegistration()
+	registry := agenttest.MustNewRegistry(registration)
+	registration.PermissionPresets[agent.PermissionPresetSmart][agent.OptionIDPermissionMode] = "changed"
+	delete(registration.PermissionPresets, agent.PermissionPresetBypass)
+
+	returned, ok := registry.Registration(presetProvider)
+	require.True(t, ok)
+	returned.PermissionPresets[agent.PermissionPresetSmart][agent.OptionIDPermissionMode] = "also changed"
+	delete(returned.PermissionPresets, agent.PermissionPresetBypass)
+
+	options, err := registry.ApplyPermissionPreset(presetProvider, agent.PermissionPresetSmart, nil)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{agent.OptionIDPermissionMode: "auto"}, options)
+	assert.Len(t, registry.PermissionPresets(presetProvider), 2)
+}
+
+func TestPermissionPresetMatchesRequiresEveryAxis(t *testing.T) {
+	t.Parallel()
+	read := func(id string) string { return map[string]string{"mode": "on", "profile": "workspace"}[id] }
+	assert.False(t, agent.PermissionPresetMatches(nil, read))
+	assert.False(t, agent.PermissionPresetMatches(map[string]string{"unknown": ""}, read))
+	assert.False(t, agent.PermissionPresetMatches(map[string]string{"mode": "on", "profile": "full"}, read))
+	assert.True(t, agent.PermissionPresetMatches(map[string]string{"mode": "on", "profile": "workspace"}, read))
 }
 
 func TestRegistryApplyPermissionPreset(t *testing.T) {

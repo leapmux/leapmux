@@ -74,7 +74,7 @@ func (a *Agent) configure(opts agent.Options) acp.Hooks {
 	a.stateMu.Unlock()
 	a.steerReplies.home = grokHome(agent.StoredSessionQuery{HomeDir: opts.HomeDir})
 	a.steerReplies.workingDir = opts.WorkingDir
-	bypassApproval := Registration().PermissionPresets[agent.PermissionPresetBypass][contracts.GrokOptionApprovalMode]
+	bypass := Registration().PermissionPresets[agent.PermissionPresetBypass]
 	return acp.Hooks{
 		// A dismissed question lets Grok resume its model loop.
 		CancelBeforeControlWithdrawal: true,
@@ -83,7 +83,12 @@ func (a *Agent) configure(opts agent.Options) acp.Hooks {
 		WithBypassPermission: func(claim func()) {
 			a.stateMu.Lock()
 			defer a.stateMu.Unlock()
-			if a.approval.current == bypassApproval {
+			if agent.PermissionPresetMatches(bypass, func(id string) string {
+				if id == contracts.GrokOptionApprovalMode {
+					return a.approval.current
+				}
+				return ""
+			}) {
 				claim()
 			}
 		},

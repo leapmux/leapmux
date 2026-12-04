@@ -36,7 +36,7 @@ func (svc *Service) forceStopAgentTurn(dbAgent db.Agent, target agent.StopTarget
 		svc.forceStops.CompareAndDelete(owner, result)
 	}()
 	current := func() bool { return target.IsCurrent() && stop.IsCurrent() }
-	resumeSessionID, err := svc.restartAgentPreservingSession(dbAgent, storedRestartOptions, forcedStopMessages, restartTurnEndPending, current)
+	resumeSessionID, err := svc.restartAgentPreservingSession(dbAgent, storedRestartOptions, forcedStopMessages, restartTurnEndPending, current, nil)
 	if errors.Is(err, errStopTargetChanged) {
 		return nil
 	}

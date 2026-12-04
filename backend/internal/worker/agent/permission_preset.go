@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
@@ -20,6 +21,30 @@ import (
 // permission profile together. Cursor switches a launch option that is not the
 // permission mode at all. So no key is guaranteed.
 type PermissionPresets map[leapmuxv1.PermissionPresetKind]map[string]string
+
+// PermissionPresetMatches reports whether every option of a nonempty preset has its required value.
+func PermissionPresetMatches(options map[string]string, valueFor func(string) string) bool {
+	if len(options) == 0 {
+		return false
+	}
+	for id, value := range options {
+		if value == "" || valueFor(id) != value {
+			return false
+		}
+	}
+	return true
+}
+
+func (p PermissionPresets) clone() PermissionPresets {
+	if p == nil {
+		return nil
+	}
+	cloned := make(PermissionPresets, len(p))
+	for kind, options := range p {
+		cloned[kind] = maps.Clone(options)
+	}
+	return cloned
+}
 
 // The standard permission presets, by the names that a Registration states
 // them with.
@@ -59,11 +84,13 @@ func validatePermissionPresets(presets PermissionPresets, known map[string]bool,
 		for _, id := range slices.Sorted(maps.Keys(options)) {
 			value := options[id]
 			switch {
+			case strings.TrimSpace(id) == "":
+				errs = append(errs, fmt.Errorf("%s permission preset: sets an empty option ID", optionids.PermissionPresetName(kind)))
 			case !known[id]:
 				errs = append(errs, fmt.Errorf("%s permission preset: sets %q, which the provider does not carry", optionids.PermissionPresetName(kind), id))
-			case value == "":
+			case strings.TrimSpace(value) == "":
 				errs = append(errs, fmt.Errorf("%s permission preset: sets %q to an empty value", optionids.PermissionPresetName(kind), id))
-			case fixedModes && id == OptionIDPermissionMode && !groupOffers(groups, id, value):
+			case fixedModes && id == OptionIDPermissionMode && !groupListsValue(optionids.GroupByID(groups, id), value):
 				errs = append(errs, fmt.Errorf("%s permission preset: sets %q to %q, which the static group does not list", optionids.PermissionPresetName(kind), id, value))
 			}
 		}
@@ -71,12 +98,36 @@ func validatePermissionPresets(presets PermissionPresets, known map[string]bool,
 	return errors.Join(errs...)
 }
 
-// groupOffers reports whether the group id among groups lists value.
-func groupOffers(groups []*leapmuxv1.AvailableOptionGroup, id, value string) bool {
-	group := optionids.GroupByID(groups, id)
+// groupListsValue reports whether the group lists value as a selection.
+func groupListsValue(group *leapmuxv1.AvailableOptionGroup, value string) bool {
 	return group != nil && slices.ContainsFunc(group.GetOptions(), func(option *leapmuxv1.AvailableOption) bool {
 		return option.GetId() == value
 	})
+}
+
+// PermissionPreset returns a caller-owned definition of kind, or nil if the
+// provider does not offer it.
+func (r *Registry) PermissionPreset(provider leapmuxv1.AgentProvider, kind leapmuxv1.PermissionPresetKind) *leapmuxv1.PermissionPreset {
+	options, ok := r.byProvider[provider].PermissionPresets[kind]
+	if !ok {
+		return nil
+	}
+	return &leapmuxv1.PermissionPreset{Kind: kind, Options: maps.Clone(options)}
+}
+
+// ValidatePermissionPresetSelection checks the complete preset against the
+// live catalog. An unchanged option may already have the required value.
+func ValidatePermissionPresetSelection(preset *leapmuxv1.PermissionPreset, groups []*leapmuxv1.AvailableOptionGroup) error {
+	options := preset.GetOptions()
+	for _, id := range slices.Sorted(maps.Keys(options)) {
+		group := optionids.GroupByID(groups, id)
+		value := options[id]
+		if group != nil && (group.GetCurrentValue() == value || (group.GetMutable() && groupListsValue(group, value))) {
+			continue
+		}
+		return fmt.Errorf("%w: the %s preset requires %q to be %q, which this session cannot select", ErrPermissionPresetUnavailable, optionids.PermissionPresetName(preset.GetKind()), id, value)
+	}
+	return nil
 }
 
 // PermissionPresets returns the presets that the provider offers, in the order

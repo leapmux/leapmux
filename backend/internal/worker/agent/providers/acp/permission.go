@@ -34,15 +34,9 @@ func (b *Base) WithOptionValue(id, value string, claim func()) {
 func (b *Base) WithPresetOptions(preset map[string]string, claim func()) {
 	b.Mu.Lock()
 	defer b.Mu.Unlock()
-	if len(preset) == 0 || b.StoppedLocked() {
-		return
+	if !b.StoppedLocked() && agent.PermissionPresetMatches(preset, b.effectiveOptionLocked) {
+		claim()
 	}
-	for id, value := range preset {
-		if value == "" || b.effectiveOptionLocked(id) != value {
-			return
-		}
-	}
-	claim()
 }
 
 // BypassPresetHook returns the WithBypassPermission hook of a provider whose Bypass

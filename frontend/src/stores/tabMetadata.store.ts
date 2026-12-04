@@ -302,6 +302,15 @@ function mergeDefined(target: TabMetadata, fields: TabMetadata): void {
   }
 }
 
+/** Whether two arrays hold permission presets that are equal by content. */
+function samePermissionPresets(prev: unknown[], next: unknown[]): boolean {
+  return prev.length === next.length && prev.every((preset, index) => {
+    const other = next[index]
+    return isMessage(preset, PermissionPresetSchema) && isMessage(other, PermissionPresetSchema)
+      && equals(PermissionPresetSchema, preset, other)
+  })
+}
+
 /**
  * Would writing `next` over `prev` change anything a consumer can observe?
  *
@@ -334,15 +343,6 @@ function mergeDefined(target: TabMetadata, fields: TabMetadata): void {
  * `permissionPresets` arrives as new messages in each `ListAgents` reply, although
  * the presets of a provider never change, so its elements compare by content.
  */
-/** Whether two arrays hold permission presets that are equal by content. */
-function samePermissionPresets(prev: unknown[], next: unknown[]): boolean {
-  return prev.length === next.length && prev.every((preset, index) => {
-    const other = next[index]
-    return isMessage(preset, PermissionPresetSchema) && isMessage(other, PermissionPresetSchema)
-      && equals(PermissionPresetSchema, preset, other)
-  })
-}
-
 function sameStoredValue(prev: unknown, next: unknown): boolean {
   if (Object.is(prev, next))
     return true

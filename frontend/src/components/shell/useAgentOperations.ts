@@ -22,6 +22,7 @@ import { forgetAgentAttachments } from '~/components/chat/attachments'
 import { forgetAgentScheduleDrafts } from '~/components/chat/composer/scheduleDrafts'
 import { ControlResponseDeliveryError } from '~/components/chat/controls/controlResponseError'
 import { openAgentRequestOptions } from '~/components/chat/providers/registry'
+import { PERMISSION_PRESET_SPECS } from '~/components/chat/providerSettings'
 import { optionGroupLabel } from '~/components/chat/settingsGroups'
 import { showWarnToast } from '~/components/common/Toast'
 import { closeTabOnWorker } from '~/components/shell/closeTabOnWorker'
@@ -366,6 +367,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
    */
   const handleAgentSettingChange = async (agentId: string, change: ProviderSettingChange) => {
     const { sets } = change
+    const permissionPreset = PERMISSION_PRESET_SPECS.find(spec => spec.kind === change.permissionPreset)?.protoKind
     const keys = Object.keys(sets)
     if (keys.length === 0)
       return
@@ -422,6 +424,9 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
           agentId,
           settings: {
             options: { ...sets },
+            ...(permissionPreset === undefined
+              ? {}
+              : { permissionPreset }),
           },
         },
         {

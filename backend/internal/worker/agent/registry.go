@@ -212,6 +212,7 @@ func NewRegistry(regs ...Registration) (*Registry, error) {
 		if reg.ModelSubGroups == nil {
 			reg.ModelSubGroups = EffortSubGroups
 		}
+		reg.PermissionPresets = reg.PermissionPresets.clone()
 		r.byProvider[reg.Provider] = reg
 		r.providers = append(r.providers, reg.Provider)
 	}
@@ -301,6 +302,7 @@ func (r *Registry) AgentDirSpecs() []agentdir.Spec {
 // Registration returns the provider's Registration and whether it has one.
 func (r *Registry) Registration(provider leapmuxv1.AgentProvider) (Registration, bool) {
 	reg, ok := r.byProvider[provider]
+	reg.PermissionPresets = reg.PermissionPresets.clone()
 	return reg, ok
 }
 

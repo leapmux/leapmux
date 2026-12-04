@@ -23,8 +23,7 @@ LEFT JOIN native_agent_inputs AS binding ON binding.agent_id = input.agent_id
 WHERE input.agent_id = sqlc.arg(agent_id)
   AND input.id = sqlc.arg(input_id)
   AND input.source = sqlc.arg(user_source)
-  AND input.from_input_queue = 1
-  AND input.native_input_id <> '';
+  AND input.from_input_queue = 1;
 
 -- name: ListInputReplyMessages :many
 SELECT reply.*

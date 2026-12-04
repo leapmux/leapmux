@@ -7,6 +7,7 @@ import { effectiveCurrent, optionGroup, valueValidForGroup } from './settingsGro
 /** One atomic change to one or more provider settings. */
 export interface ProviderSettingChange {
   sets: Record<string, string>
+  permissionPreset?: PermissionPresetKind
 }
 
 export type ProviderSettingChangeHandler = (change: ProviderSettingChange) => void | Promise<void>
@@ -28,7 +29,7 @@ export type ProviderSettingChangeHandler = (change: ProviderSettingChange) => vo
  * and `leapmux agent open|fork|set --permissions` read one table.
  * {@link permissionPresetsFromProto} reads them.
  */
-export type ProviderPermissionPreset = ProviderSettingChange
+export type ProviderPermissionPreset = Pick<ProviderSettingChange, 'sets'>
 
 /**
  * The standard permission presets, from narrower to broader access.
@@ -142,8 +143,8 @@ export function permissionPresetActive(
  * Which standard preset represents the session's effective permission behavior.
  *
  * The last matching spec wins because the specs run from narrower to broader
- * access. Copilot can keep Assisted Approval and Allow All on together. Allow
- * All supplies the effective behavior, so Bypass wins in that state.
+ * access. If more than one preset matches, Bypass describes the effective
+ * permission behavior.
  */
 export function activePermissionPreset(
   presets: ProviderPermissionPresets,

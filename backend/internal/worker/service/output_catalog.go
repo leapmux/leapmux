@@ -440,6 +440,11 @@ func (sink *agentOutputSink) settleSettingsRefresh(refresh optionmap.Map, operat
 			(catalogFailure{message: "failed to fetch agent for settings broadcast", level: slog.LevelError, err: err}).report(sink.agentID)
 			return settingsRefreshSettlement{}, false
 		}
+		// The startup gate commits confirmed preset values and clears the pending
+		// selection together. Interim refreshes must leave the stored options alone.
+		if row.PendingPermissionPreset.Valid {
+			return settingsRefreshSettlement{}, false
+		}
 		startup := sink.h.agentStarting != nil && sink.h.agentStarting(sink.agentID)
 		var startupOptions string
 		var startupChanged bool
@@ -476,9 +481,15 @@ func (sink *agentOutputSink) admitSettingsRefresh(operation *catalogOperation, p
 	if !operation.currentLocked() {
 		return optionsCASResult{}, settingsRefreshSettlement{}, catalogFailure{}, operation.source.currentLocked()
 	}
+	if operation.source.publisher.processOutputRetired.Load() {
+		return optionsCASResult{}, settingsRefreshSettlement{}, catalogFailure{}, false
+	}
 	actual, err := sink.h.queries.GetAgentByID(bgCtx(), sink.agentID)
 	if err != nil {
 		return optionsCASResult{}, settingsRefreshSettlement{}, catalogFailure{message: "failed to fetch agent for settings broadcast", level: slog.LevelError, err: err}, false
+	}
+	if actual.PendingPermissionPreset.Valid {
+		return optionsCASResult{}, settingsRefreshSettlement{}, catalogFailure{}, false
 	}
 	if !sameCatalogRowInputs(actual, prepared.row) {
 		return optionsCASResult{}, settingsRefreshSettlement{}, catalogFailure{}, true
