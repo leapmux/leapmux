@@ -183,8 +183,8 @@ type RemoteBridgeOptions struct {
 	// (defaults to [<exe>, "daemon", "worker", "run", ...]). Used in tests.
 	WorkerCommand func(dataDir, workerName, encryptionMode, configPath string) *exec.Cmd
 
-	// StartupObserveTimeout caps the detached post-spawn lifecycle.Observe
-	// readiness wait (default 15s).
+	// StartupObserveTimeout limits how long the bridge waits for the spawned
+	// Worker to confirm that it is running (default 15s).
 	StartupObserveTimeout time.Duration
 
 	// StopTimeout caps lifecycle.Stop drain waits (default 35s, >= 30s).
@@ -1213,9 +1213,8 @@ func acquireOperationLockWithRetry(ctx context.Context, dataDir string) (func(),
 
 // wakeOrSpawnDetachedWorker wakes an already-running Worker via
 // lifecycle.Reconnect, or waits for a stopping Worker to release its runtime
-// lock and spawns a fresh detached Worker, confirming readiness via
-// lifecycle.Observe under a detached startup context so stdin EOF cannot cut
-// off readiness confirmation.
+// lock and spawns a fresh detached Worker. The bridge confirms readiness
+// through its authenticated endpoint even when stdin closes during startup.
 //
 // Serialized under lifecycle.OperationLock so two overlapping bridges never
 // race spawning competing detached Workers against the same dataDir.
@@ -1296,10 +1295,9 @@ func wakeOrSpawnDetachedWorker(
 	}
 	_ = logFile.Close()
 
-	// Wait for lifecycle.Observe(startupCtx, dataDir) to confirm ProcessRunning
-	// with matching cmd.Process.Pid under a DETACHED startup context so stdin
-	// EOF cannot abort startup confirmation before control.token, runtime.yaml,
-	// and /v1/status are all published for the new attempt.
+	// Wait for the spawned PID to report ProcessRunning on its authenticated
+	// endpoint. The startup context survives stdin EOF while the child publishes
+	// its token, record and status endpoint.
 	return waitForSpawnedWorkerReady(cmd, dataDir, opts.StartupObserveTimeout, env.Ephemeral)
 }
 
@@ -1344,11 +1342,8 @@ func waitForSpawnedWorkerReady(cmd *exec.Cmd, dataDir string, timeout time.Durat
 	}
 
 	for {
-		status, obsErr := lifecycle.Observe(startupCtx, dataDir)
-		if obsErr == nil &&
-			status.Process.State == lifecycle.ProcessRunning &&
-			status.Process.PID != nil &&
-			*status.Process.PID == pid {
+		running, obsErr := lifecycle.ProcessReportsRunning(startupCtx, dataDir, pid)
+		if running {
 			return nil
 		}
 		// Keep polling across ErrUnresponsive and transient startup states;

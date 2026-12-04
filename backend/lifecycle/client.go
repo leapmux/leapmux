@@ -220,24 +220,60 @@ func Observe(ctx context.Context, dataDirectory string) (Status, error) {
 
 	// The lock is held. Ask the endpoint; a silent one under a held
 	// lock is an unresponsive instance, never a stopped one.
+	live, err := requestLiveStatus(ctx, paths, record)
+	if err != nil {
+		return unresponsiveStatus(status, err)
+	}
+	return live, nil
+}
+
+// ProcessReportsRunning asks the authenticated endpoint of the recorded attempt
+// whether the specified process is running. A launcher can call it during startup
+// without competing with the child for the runtime lock.
+func ProcessReportsRunning(ctx context.Context, dataDirectory string, pid int) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if pid <= 0 {
+		return false, errors.New("a positive process ID is required")
+	}
+	paths, err := PathsFor(dataDirectory)
+	if err != nil {
+		return false, err
+	}
+	record, err := readRuntimeRecordOf(paths)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil || record.PID != pid {
+		return false, err
+	}
+	live, err := requestLiveStatus(ctx, paths, record)
+	if err != nil {
+		return false, err
+	}
+	return live.Process.State == ProcessRunning && live.Process.PID != nil && *live.Process.PID == pid, nil
+}
+
+func requestLiveStatus(ctx context.Context, paths Paths, record RuntimeRecord) (Status, error) {
 	token, tokenErr := ReadControlToken(paths.ControlToken)
 	if tokenErr != nil {
-		return unresponsiveStatus(status, fmt.Errorf("read the control token: %w", tokenErr))
+		return Status{}, fmt.Errorf("read the control token: %w", tokenErr)
 	}
 	if token == "" {
-		return unresponsiveStatus(status, errors.New("the control token is missing or empty"))
+		return Status{}, errors.New("the control token is missing or empty")
 	}
 	client, clientErr := newControlClient(record.ControlURL, token)
 	if clientErr != nil {
-		return unresponsiveStatus(status, fmt.Errorf("create the local control client: %w", clientErr))
+		return Status{}, fmt.Errorf("create the local control client: %w", clientErr)
 	}
 	defer client.http.CloseIdleConnections()
 	live, liveErr := client.Status(ctx)
 	if liveErr != nil {
-		return unresponsiveStatus(status, fmt.Errorf("request local status: %w", liveErr))
+		return Status{}, fmt.Errorf("request local status: %w", liveErr)
 	}
 	if !live.matchesAttempt(record) {
-		return unresponsiveStatus(status, errors.New("the response belongs to another instance or process attempt"))
+		return Status{}, errors.New("the response belongs to another instance or process attempt")
 	}
 	return live, nil
 }

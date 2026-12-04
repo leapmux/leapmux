@@ -267,3 +267,60 @@ func TestObserveAcceptsAnUnclaimedDirectory(t *testing.T) {
 	assert.Equal(t, ProcessStopped, status.Process.State)
 	assert.Equal(t, RegistrationNotApplicable, status.Registration.State)
 }
+
+func TestProcessReportsRunningDoesNotProbeTheStartupLock(t *testing.T) {
+	root := mustCanonical(t, t.TempDir())
+	paths := pathsFor(root)
+	// A directory at the lock path makes any attempt to open it as a lock fail.
+	// The child has not published its record, so readiness can be checked now.
+	require.NoError(t, os.MkdirAll(paths.RuntimeLock, 0o700))
+	running, err := ProcessReportsRunning(t.Context(), root, os.Getpid())
+	require.NoError(t, err)
+	assert.False(t, running)
+	for _, invalid := range []int{0, -1} {
+		running, err := ProcessReportsRunning(t.Context(), root, invalid)
+		require.Error(t, err)
+		assert.False(t, running)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	running, err = ProcessReportsRunning(ctx, root, os.Getpid())
+	require.ErrorIs(t, err, context.Canceled)
+	assert.False(t, running)
+}
+
+func TestProcessReportsRunningRequiresTheLiveProcessAndAttempt(t *testing.T) {
+	runtimeEnv(t)
+	r := startTestRuntime(t, RoleWorker, t.TempDir())
+	root := r.Paths().DataDir
+	original := r.Record()
+	running, err := ProcessReportsRunning(t.Context(), root, original.PID)
+	require.NoError(t, err)
+	require.True(t, running)
+
+	running, err = ProcessReportsRunning(t.Context(), root, original.PID+1)
+	require.NoError(t, err)
+	assert.False(t, running)
+
+	// The record alone cannot prove which process answered.
+	record := original
+	record.PID++
+	require.NoError(t, WriteRuntimeRecord(r.Paths().RuntimeRecord, record))
+	running, err = ProcessReportsRunning(t.Context(), root, record.PID)
+	require.NoError(t, err)
+	assert.False(t, running)
+
+	record = original
+	record.AttemptID, err = NewAttemptID()
+	require.NoError(t, err)
+	require.NoError(t, WriteRuntimeRecord(r.Paths().RuntimeRecord, record))
+	running, err = ProcessReportsRunning(t.Context(), root, record.PID)
+	require.Error(t, err)
+	assert.False(t, running)
+
+	require.NoError(t, WriteRuntimeRecord(r.Paths().RuntimeRecord, original))
+	require.NoError(t, WriteControlToken(r.Paths().ControlToken, "different-token"))
+	running, err = ProcessReportsRunning(t.Context(), root, original.PID)
+	require.Error(t, err)
+	assert.False(t, running)
+}
