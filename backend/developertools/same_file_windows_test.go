@@ -159,12 +159,33 @@ func TestWindowsWriterRechecksAccessAfterPublication(t *testing.T) {
 			w := fileWriter{store: store, journal: journal, persist: func() error { return store.save(journal, false) }, afterPublication: func(path string) {
 				require.NoError(t, windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil))
 			}}
-			require.ErrorIs(t, w.write(t.Context(), step), ErrReviewChanged)
+			err = w.write(t.Context(), step)
+			require.ErrorIs(t, err, ErrReviewChanged)
+			if !existing {
+				assert.ErrorContains(t, err, "verify access after publication")
+			}
 			assert.NotEqual(t, pb.SetupFileProgress_SETUP_FILE_PROGRESS_PUBLISHED, step.Progress)
 			assertFileBytes(t, step.Path, "updated profile\n")
 			if existing {
 				assertFileBytes(t, step.BackupPath, "original profile\n")
 			}
+		})
+	}
+}
+
+func TestWindowsAccessFieldIdentifiesTheDifference(t *testing.T) {
+	expected := backupMetadata{Security: []byte("O:SYG:SYD:P(A;;FR;;;SY)")}
+	for _, tc := range []struct {
+		field, security string
+	}{
+		{"owner", "O:BAG:SYD:P(A;;FR;;;SY)"},
+		{"primary group", "O:SYG:BAD:P(A;;FR;;;SY)"},
+		{"access-control state", "O:SYG:SYD:(A;;FR;;;SY)"},
+		{"encoded access list", "O:SYG:SYD:P(A;;FA;;;SY)"},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			current := backupMetadata{Security: []byte(tc.security)}
+			assert.Equal(t, tc.field, windowsAccessField(expected, current))
 		})
 	}
 }

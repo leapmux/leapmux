@@ -17,6 +17,10 @@ func readMetadata(file *os.File) (backupMetadata, error) {
 	if err != nil {
 		return backupMetadata{}, err
 	}
+	return windowsMetadataFromStat(file, info)
+}
+
+func windowsMetadataFromStat(file *os.File, info os.FileInfo) (backupMetadata, error) {
 	sddl, err := storedFileAccess(file)
 	if err != nil {
 		return backupMetadata{}, err
@@ -69,6 +73,10 @@ func storedFileAccess(file *os.File) (string, error) {
 }
 
 func copyAccessMetadata(_, target *os.File, m backupMetadata) error {
+	return setWindowsAccessMetadata(target, m, accessInformation)
+}
+
+func setWindowsAccessMetadata(target *os.File, m backupMetadata, information windows.SECURITY_INFORMATION) error {
 	sd, err := windows.SecurityDescriptorFromString(string(m.Security))
 	if err != nil {
 		return err
@@ -89,7 +97,7 @@ func copyAccessMetadata(_, target *os.File, m backupMetadata) error {
 	}
 	// Pass the complete descriptor so NTFS receives the inheritance control
 	// bits and ACE flags. SetSecurityInfo accepts the DACL and SIDs separately.
-	status, _, _ := ntSetSecurityObject.Call(uintptr(handle), uintptr(accessInformation), uintptr(unsafe.Pointer(sd)))
+	status, _, _ := ntSetSecurityObject.Call(uintptr(handle), uintptr(information), uintptr(unsafe.Pointer(sd)))
 	runtime.KeepAlive(sd)
 	if status != 0 {
 		return windows.NTStatus(status).Errno()

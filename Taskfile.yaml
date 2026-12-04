@@ -1295,9 +1295,9 @@ tasks:
         platforms: [darwin]
       - cmd: node --test desktop/go/testdata/native_setup_page.test.mjs
         platforms: [darwin]
+      # gotestsum reports Go's completed benchmark event as an unfinished test.
       - cmd: >-
-          cd backend && node ../scripts/run-go-tool.mjs gotestsum --format standard-verbose --
-          -vet=off -count=1 -timeout=10m
+          cd backend && go test -v -vet=off -count=1 -timeout=10m
           -run '^TestWindows(InPlaceRecoveryAfterProcessExit|NewFileRecoveryAfterProcessExit|CheckpointReadsTheSourceBeforeWritingLiveBytes)$'
           -bench '^BenchmarkWindowsInPlaceCLIWrite$' -benchtime=1x ./developertools
         platforms: [windows]

@@ -17,7 +17,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const newWindowsFileAccess = windows.GENERIC_READ | windows.GENERIC_WRITE | windows.DELETE | windows.WRITE_DAC | windows.WRITE_OWNER
+const newWindowsFileAccess = windows.GENERIC_READ | windows.GENERIC_WRITE | windows.DELETE | windows.WRITE_DAC
 
 type windowsStageAccess struct {
 	File    backupMetadata `json:"file"`
@@ -32,13 +32,13 @@ func (w fileWriter) writeNewWindowsFile(ctx context.Context, step *pb.SetupJourn
 			if resumingStage && errors.Is(err, ErrReviewChanged) {
 				return errors.Join(errUnverifiedStage, err)
 			}
-			return err
+			return fmt.Errorf("prepare the new file: %w", err)
 		}
 	}
 	if step.Progress == pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED && w.afterPrepared != nil {
 		w.afterPrepared(step.Path)
 	}
-	return w.retrySharing(ctx, step.Path, func(retry bool) error {
+	err := w.retrySharing(ctx, step.Path, func(retry bool) error {
 		if !retry && w.beforePublication != nil {
 			w.beforePublication(step.Path)
 		}
@@ -57,6 +57,10 @@ func (w fileWriter) writeNewWindowsFile(ctx context.Context, step *pb.SetupJourn
 			return w.finishNewWindowsFile(ctx, step, dst, file)
 		})
 	})
+	if err != nil {
+		return fmt.Errorf("publish the new file: %w", err)
+	}
+	return nil
 }
 
 func (w fileWriter) prepareNewWindowsFile(ctx context.Context, step *pb.SetupJournalStep, dst *reviewedDirectory) error {
@@ -99,7 +103,7 @@ func (w fileWriter) prepareNewWindowsFile(ctx context.Context, step *pb.SetupJou
 		}
 		expected, empty, err := inspectNewWindowsStage(ctx, file, step, dst, true)
 		if err != nil {
-			return err
+			return fmt.Errorf("verify the staged file before writing: %w", err)
 		}
 		if empty || expected.Private == "" {
 			// The stage contains no payload until the private DACL is durable.
@@ -125,7 +129,7 @@ func (w fileWriter) prepareNewWindowsFile(ctx context.Context, step *pb.SetupJou
 			}
 		}
 		if _, _, err := inspectNewWindowsStage(ctx, file, step, dst, false); err != nil {
-			return err
+			return fmt.Errorf("verify the staged file after writing: %w", err)
 		}
 		step.Progress = pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED
 		return w.persist()
@@ -201,7 +205,10 @@ func inspectNewWindowsStage(ctx context.Context, file *os.File, step *pb.SetupJo
 			return expected, true, nil
 		}
 	}
-	return expected, false, ErrReviewChanged
+	if staged.digest != step.ExpectedDigest && !(preparing && empty) {
+		return expected, false, fmt.Errorf("the staged contents differ from the reviewed file: %w", ErrReviewChanged)
+	}
+	return expected, false, fmt.Errorf("the stage no longer has the reviewed protection: %w", ErrReviewChanged)
 }
 
 // A crash between restricting the empty stage and saving its private
@@ -311,21 +318,61 @@ func readNewWindowsStageAccess(step *pb.SetupJournalStep, dst *reviewedDirectory
 	}
 	parent, err := storedFileAccess(dst.parent.dir)
 	if err != nil || parent != expected.Parent {
-		return expected, errors.Join(ErrReviewChanged, err)
+		return expected, fmt.Errorf("the destination directory's access rules no longer match the review: %w", errors.Join(ErrReviewChanged, err))
 	}
 	return expected, nil
 }
 
+// Keep the exact access comparison. Report the part that differed without
+// disclosing account identifiers or the contents of access rules.
+func verifyNewWindowsFileAccess(file *os.File, expected backupMetadata) (backupMetadata, error) {
+	current, err := readMetadata(file)
+	if err != nil {
+		return current, errors.Join(ErrReviewChanged, err)
+	}
+	if sameAccessMetadata(expected, current) {
+		return current, nil
+	}
+	if expected.Mode != current.Mode {
+		return current, fmt.Errorf("the file attributes differ from the reviewed attributes: %w", ErrReviewChanged)
+	}
+	return current, fmt.Errorf("the file's %s differs from the reviewed value: %w", windowsAccessField(expected, current), ErrReviewChanged)
+}
+
+func windowsAccessField(expected, current backupMetadata) string {
+	before, beforeErr := windows.SecurityDescriptorFromString(string(expected.Security))
+	after, afterErr := windows.SecurityDescriptorFromString(string(current.Security))
+	if beforeErr != nil || afterErr != nil {
+		return "access descriptor"
+	}
+	beforeOwner, _, beforeErr := before.Owner()
+	afterOwner, _, afterErr := after.Owner()
+	if beforeErr != nil || afterErr != nil || beforeOwner == nil || afterOwner == nil || !beforeOwner.Equals(afterOwner) {
+		return "owner"
+	}
+	beforeGroup, _, beforeErr := before.Group()
+	afterGroup, _, afterErr := after.Group()
+	if beforeErr != nil || afterErr != nil || beforeGroup == nil || afterGroup == nil || !beforeGroup.Equals(afterGroup) {
+		return "primary group"
+	}
+	beforeControl, _, beforeErr := before.Control()
+	afterControl, _, afterErr := after.Control()
+	if beforeErr != nil || afterErr != nil || beforeControl != afterControl {
+		return "access-control state"
+	}
+	return "encoded access list"
+}
+
 func (w fileWriter) finishNewWindowsFile(ctx context.Context, step *pb.SetupJournalStep, dst *reviewedDirectory, file *os.File) error {
 	if step.WindowsStagedObjectId == "" || step.AfterIdentity != step.WindowsStagedObjectId {
-		return ErrReviewChanged
+		return fmt.Errorf("the saved file identity differs from the staged object: %w", ErrReviewChanged)
 	}
 	if _, err := file.Seek(0, 0); err != nil {
 		return err
 	}
 	live, err := readEntryFile(ctx, file, observedFile{ancestor: dst.parent.ancestry}, false)
 	if err != nil || !newContentMatches(live, step) {
-		return errors.Join(ErrReviewChanged, err)
+		return fmt.Errorf("verify the contents and identity of the published file: %w", errors.Join(ErrReviewChanged, err))
 	}
 	expected, err := readNewWindowsStageAccess(step, dst)
 	if err != nil {
@@ -337,10 +384,10 @@ func (w fileWriter) finishNewWindowsFile(ctx context.Context, step *pb.SetupJour
 	}
 	if !sameAccessMetadata(expected.File, current) {
 		if step.Progress != pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED {
-			return ErrReviewChanged
+			return fmt.Errorf("the published file's access rules changed after setup: %w", ErrReviewChanged)
 		}
 		if expected.Private == "" || live.protection != expected.Private {
-			return ErrReviewChanged
+			return fmt.Errorf("the published file no longer has the reviewed staging permissions: %w", ErrReviewChanged)
 		}
 		if err := useronly.VerifyOpen(file); err != nil {
 			return errors.Join(ErrReviewChanged, err)
@@ -352,16 +399,15 @@ func (w fileWriter) finishNewWindowsFile(ctx context.Context, step *pb.SetupJour
 			return err
 		}
 		if err := verifyNewWindowsFileStreams(file); err != nil {
-			return err
+			return fmt.Errorf("verify the file streams before restoring access: %w", err)
 		}
 		// The same object already inherited its audit rules. Restore only
 		// the reviewed destination access after it reaches the final name.
-		if err := copyAccessMetadata(nil, file, expected.File); err != nil {
-			return err
+		if err := setWindowsAccessMetadata(file, expected.File, windows.DACL_SECURITY_INFORMATION); err != nil {
+			return fmt.Errorf("restore the reviewed file access list: %w", err)
 		}
-		current, err = readMetadata(file)
-		if err != nil || !sameAccessMetadata(expected.File, current) {
-			return errors.Join(ErrReviewChanged, err)
+		if _, err := verifyNewWindowsFileAccess(file, expected.File); err != nil {
+			return fmt.Errorf("restore inherited access on the published file: %w", err)
 		}
 	}
 	if err := file.Sync(); err != nil {
@@ -379,9 +425,9 @@ func (w fileWriter) finishNewWindowsFile(ctx context.Context, step *pb.SetupJour
 		return err
 	}
 	// Read the live object's protection after the last prerequisite check.
-	current, err = readMetadata(file)
-	if err != nil || !sameAccessMetadata(expected.File, current) {
-		return errors.Join(ErrReviewChanged, err)
+	current, err = verifyNewWindowsFileAccess(file, expected.File)
+	if err != nil {
+		return fmt.Errorf("verify access after publication: %w", err)
 	}
 	step.StagedProfileAccess, err = fileAccessFingerprint(current)
 	if err != nil {

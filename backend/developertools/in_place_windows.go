@@ -88,7 +88,7 @@ func inspectInPlaceHandle(file *os.File, objectID string) (string, int64, error)
 	if err != nil || id.object != objectID || id.links != 1 || !info.Mode().IsRegular() || info.Mode().Perm()&0o222 == 0 {
 		return "", 0, errors.Join(ErrReviewChanged, err)
 	}
-	metadata, err := readMetadata(file)
+	metadata, err := windowsMetadataFromStat(file, info)
 	if err != nil {
 		return "", 0, err
 	}
@@ -329,12 +329,14 @@ func writeInPlaceCheckpoint(ctx context.Context, file *os.File, target io.Reader
 	if _, err := io.ReadFull(io.NewSectionReader(target, offset, count), payload); err != nil {
 		return err
 	}
+	// The exclusive synchronous handle advances its file position after each
+	// write. The evidence checks read metadata without moving that position.
+	if _, err := file.Seek(offset, io.SeekStart); err != nil {
+		return err
+	}
 	for start := offset; start < next.DataOffset; {
 		end := nextInPlaceWriteOffset(start, next.DataOffset, int64(next.WriteQuantum))
 		if err := check(max(current.FileSize, start)); err != nil {
-			return err
-		}
-		if _, err := file.Seek(start, io.SeekStart); err != nil {
 			return err
 		}
 		var size uint32
