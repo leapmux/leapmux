@@ -11,7 +11,6 @@ function isBalanceMode(value: string): value is BalanceMode {
 
 export interface E2EOptions {
   workers: number
-  fileFilters?: string[]
   playwrightArgs: string[]
   reporters?: string
   outputDir?: string
@@ -28,6 +27,7 @@ export interface E2EOptions {
   /** The caller selected tests with --test-list. */
   testList: boolean
   balance: BalanceMode
+  inspectOnly: boolean
   serial: boolean
 }
 
@@ -50,6 +50,22 @@ const SERIAL_OPTIONS = new Set([
   '-u',
   '--update-source-method',
 ])
+const DISCOVERY_RUN_MODE_OPTIONS = new Set([
+  '--debug',
+  '--headed',
+  '--ui',
+  '--ui-host',
+  '--ui-port',
+  '--max-failures',
+  '-x',
+  '--global-timeout',
+  '--timeout',
+  '--trace',
+  '--update-snapshots',
+  '-u',
+  '--update-source-method',
+])
+
 /** Options whose next argument is always their value. The launcher consumes --workers, -j, --balance, and --failed-files-from. */
 const VALUE_OPTIONS = new Set([
   '--workers',
@@ -194,6 +210,7 @@ export function parseE2EOptions(args: readonly string[], capacity = availablePar
   let onlyChanged = false
   let narrowing: string | undefined
   let balance: BalanceMode | undefined
+  let inspectOnly = false
   const positionals: string[] = []
   const playwrightArgs: string[] = []
   const input = [...args]
@@ -222,6 +239,8 @@ export function parseE2EOptions(args: readonly string[], capacity = availablePar
       throw new Error('The E2E shared fixtures require serial tests inside each isolated shard. Use --workers instead of --fully-parallel.')
     if (SERIAL_OPTIONS.has(option))
       serial = true
+    if (option === '--help' || option === '-h' || option === '--list')
+      inspectOnly = true
     if (INSPECTED_FLAGS.has(option)) {
       if (separator >= 0)
         throw new Error(`The E2E ${option} option takes no value.`)
@@ -330,9 +349,6 @@ export function parseE2EOptions(args: readonly string[], capacity = availablePar
     reporters = [reporters ?? 'list', ...additionalReporters].join(',')
   return {
     workers: serial ? 1 : workers,
-    ...(positionals.length
-      ? { fileFilters: positionals }
-      : {}),
     playwrightArgs,
     ...(reporters === undefined
       ? {}
@@ -351,6 +367,7 @@ export function parseE2EOptions(args: readonly string[], capacity = availablePar
     passWithNoTests,
     testList,
     balance: balance ?? 'history',
+    inspectOnly,
     serial: serial || workers === 1,
   }
 }
@@ -377,8 +394,8 @@ function withoutRunOptions(args: readonly string[], removed: ReadonlySet<string>
     const option = argument.split('=', 1)[0]
     const takesValue = option !== undefined && VALUE_OPTIONS.has(option) && !argument.includes('=')
     if (option !== undefined && removed.has(option)) {
-      // A removed flag has no value. Keep the next argument, which can be a file filter.
-      if (takesValue)
+      // Consume a value only if this option would have taken it.
+      if (takesValue || (OPTIONAL_VALUE_OPTIONS.has(option) && !argument.includes('=') && isValueArgument(args[index + 1])))
         index++
       continue
     }
@@ -464,7 +481,10 @@ export function discoveryRunArgs(selection: ChildSelection): string[] {
     '--pass-with-no-tests',
     '--workers=1',
     '--retries=0',
-    ...childSelectionArgs(selection),
+    ...childSelectionArgs({
+      ...selection,
+      filters: withoutRunOptions(selection.filters, DISCOVERY_RUN_MODE_OPTIONS),
+    }),
   ]
 }
 

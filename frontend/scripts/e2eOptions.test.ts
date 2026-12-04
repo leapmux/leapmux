@@ -21,6 +21,7 @@ describe('parseE2EOptions', () => {
       passWithNoTests: false,
       testList: false,
       balance: 'history',
+      inspectOnly: false,
       serial: false,
     })
   })
@@ -1037,5 +1038,39 @@ describe('shardRunArgs', () => {
         '--pass-with-no-tests',
         '--test-list=/run/failed-files.txt',
       ])
+  })
+})
+
+describe('launcher inspection options', () => {
+  it.each(['--help', '-h', '--list'])('identifies %s as a native Playwright inspection', (option) => {
+    expect(parseE2EOptions([option], 10).inspectOnly).toBe(true)
+    expect(parseE2EOptions(['--', option], 10).inspectOnly).toBe(false)
+  })
+
+  it('removes runtime controls and their values without removing the selection', () => {
+    expect(discoveryRunArgs({
+      filters: [
+        '--debug',
+        'cli',
+        '--ui-port',
+        '9120',
+        '--update-snapshots',
+        'changed',
+        '--grep=--ui',
+        '--shard=1/2',
+        '--',
+        '--headed',
+      ],
+    })).toEqual([
+      '--list',
+      '--reporter=json',
+      '--pass-with-no-tests',
+      '--workers=1',
+      '--retries=0',
+      '--grep=--ui',
+      '--shard=1/2',
+      '--',
+      '--headed',
+    ])
   })
 })

@@ -1,6 +1,7 @@
 import type { CommandProcess } from './e2eCommandProcess'
-import type { ChildSelection } from './e2eOptions'
-import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import type { ChildSelection, StaticShard } from './e2eOptions'
+import type { E2EDiscoveredTestCoverage } from './e2eReports'
+import { constants, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
@@ -47,35 +48,17 @@ export function runRootParent(env: NodeJS.ProcessEnv = process.env, platform: No
     : '/tmp')
 }
 
-const setupSpecs = ['233-control-cli-auth-settings-skills.spec.ts', '427-developer-tools.spec.ts', '428-developer-tools-cli.spec.ts']
-
-export function needsSetupFixture(projectRoot: string, filters?: string[]): boolean {
-  const present = setupSpecs.filter(file => existsSync(join(projectRoot, 'frontend', 'tests', 'e2e', file)))
-  if (!filters?.length)
-    return present.length > 0
-  // Playwright treats positional filters as regular expressions against the full file path.
-  return filters.some((filter) => {
-    try {
-      const pattern = new RegExp(filter.replace(/:\d+(?::\d+)?$/, ''), 'i')
-      return present.some(file => pattern.test(join(projectRoot, 'frontend', 'tests', 'e2e', file).replaceAll('\\', '/')))
-    }
-    catch {
-      return present.length > 0
-    }
-  })
-}
-
 /**
  * Build the environment of a Playwright test run that owns the private run directory `runDir`, which is the run root
  * itself or a shard directory in it. The run states `runRoot` to the mock model server, whose guard refuses an
  * instruction file outside it (`tests/e2e/helpers/ancestorInstructions.ts`).
  */
-function privateRunEnvironment(env: NodeJS.ProcessEnv, runDir: string, runRoot: string, useSetupFixture = true): NodeJS.ProcessEnv {
+function privateRunEnvironment(env: NodeJS.ProcessEnv, runDir: string, runRoot: string, setupSource?: string): NodeJS.ProcessEnv {
   let fixtureBinary: string | undefined
-  if (useSetupFixture && env.LEAPMUX_E2E_SETUP_SOURCE) {
+  if (setupSource !== undefined) {
     const directory = join(runDir, 'setup-bin')
     mkdirSync(directory, { mode: 0o700 })
-    fixtureBinary = copyRunBinary(env.LEAPMUX_E2E_SETUP_SOURCE, directory)
+    fixtureBinary = copyRunBinary(setupSource, directory)
   }
   const noncePath = join(runDir, 'nonce')
   const nonce = crypto.randomUUID()
@@ -261,15 +244,6 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
     writeAncestorInstructionSentinels(runDir)
     // Copy the binary before another Task pipeline can replace the root build.
     const binary = copyRunBinary(join(projectRoot, LEAPMUX_BINARY_NAME), runDir)
-    if (needsSetupFixture(projectRoot, failedFiles?.files ?? options.fileFilters)) {
-      const fixtureDir = join(runDir, 'tagged')
-      mkdirSync(fixtureDir, { mode: 0o700 })
-      const source = join(fixtureDir, LEAPMUX_BINARY_NAME)
-      const code = await command(resolveTaskBin(), ['build-setup-e2e', `SETUP_E2E_BINARY=${source}`], { cwd: projectRoot, env })
-      if (interrupted || code !== 0)
-        return interrupted || code
-      env.LEAPMUX_E2E_SETUP_SOURCE = source
-    }
     const outputFileDir = join(outputRoot, 'runs', `e2e-${basename(runDir).slice(RUN_ROOT_PREFIX.length)}`)
     mkdirSync(outputFileDir, { recursive: true })
     let failedFilesList: string | undefined
@@ -280,10 +254,10 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
         ? 'file'
         : 'files'} from ${failedFiles.report}\n`)
     }
-    if (options.serial) {
+    const runSerial = async (setupSource?: string): Promise<number> => {
       runDirs.push(runDir)
       const serialEnv: NodeJS.ProcessEnv = {
-        ...privateRunEnvironment(env, runDir, runDir),
+        ...privateRunEnvironment(env, runDir, runDir, setupSource),
         LEAPMUX_E2E_OUTPUT_FILE_DIR: outputFileDir,
         // The Playwright CLI gives --last-failed-file precedence over this environment value.
         PLAYWRIGHT_LAST_RUN_OUTPUT_FILE: env.PLAYWRIGHT_LAST_RUN_OUTPUT_FILE || parentLastRun,
@@ -300,6 +274,9 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
       process.stdout.write(`E2E artifacts: ${outputFileDir}\n`)
       return interrupted || code
     }
+    if (options.inspectOnly)
+      return runSerial()
+
     // Playwright writes its last-run result back to the file that it reads.
     // Each child therefore reads a private copy of one snapshot, and only the merge writes the caller's state.
     let lastFailedSnapshot: string | undefined
@@ -317,20 +294,41 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
         ? {}
         : { testList: failedFilesList }),
     }
-    const discoveryDir = join(outputFileDir, 'discovery')
-    mkdirSync(discoveryDir)
-    const discoveryEnv = shardReporterEnvironment(env, discoveryDir)
-    const discoveryCode = await command('node', [
-      playwrightCli,
-      'test',
-      ...discoveryRunArgs(selection),
-    ], { cwd, env: discoveryEnv }, {
-      logPath: join(discoveryDir, 'console.log'),
-      label: 'discovery',
-    })
-    if (discoveryCode !== 0 || interrupted)
-      return interrupted || discoveryCode
-    const coverage = readDiscoveredTestCoverage(discoveryEnv.PLAYWRIGHT_JSON_OUTPUT_FILE!)
+    const discover = async (name: string, shard?: StaticShard): Promise<E2EDiscoveredTestCoverage | number> => {
+      const directory = join(outputFileDir, name)
+      mkdirSync(directory)
+      const discoveryEnv = shardReporterEnvironment(env, directory)
+      const code = await command('node', [
+        playwrightCli,
+        'test',
+        ...(shard === undefined
+          ? []
+          : [`--shard=${shard.index}/${shard.total}`]),
+        ...discoveryRunArgs(selection),
+      ], { cwd, env: discoveryEnv }, {
+        logPath: join(directory, 'console.log'),
+        label: name,
+      })
+      if (code !== 0 || interrupted)
+        return interrupted || code
+      return readDiscoveredTestCoverage(discoveryEnv.PLAYWRIGHT_JSON_OUTPUT_FILE!)
+    }
+    const coverage = await discover('discovery')
+    if (typeof coverage === 'number')
+      return coverage
+
+    const setupFiles = new Set(coverage.setupFixtureFiles)
+    let setupSource: string | undefined
+    if (setupFiles.size > 0) {
+      const fixtureDir = join(runDir, 'tagged')
+      mkdirSync(fixtureDir, { mode: 0o700 })
+      setupSource = join(fixtureDir, LEAPMUX_BINARY_NAME)
+      const code = await command(resolveTaskBin(), ['build-setup-e2e', `SETUP_E2E_BINARY=${setupSource}`], { cwd: projectRoot, env })
+      if (interrupted || code !== 0)
+        return interrupted || code
+    }
+    if (options.serial)
+      return runSerial(setupSource)
     if (failedFiles) {
       const discovered = new Set(coverage.files)
       const absent = failedFiles.files.filter(file => !discovered.has(file))
@@ -354,6 +352,21 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
     const total = plan.kind === 'static'
       ? plan.total
       : plan.shards.length
+    const staticSetupShards = new Set<number>()
+    if (plan.kind === 'static' && setupSource !== undefined) {
+      // Let Playwright assign cases to static shards, with the same selection
+      // and shard arguments that each test process receives.
+      const shards = await Promise.all(Array.from({ length: total }, (_, offset) => {
+        const index = offset + 1
+        return discover(`discovery-shard-${index}`, { index, total })
+      }))
+      for (const [offset, result] of shards.entries()) {
+        if (typeof result === 'number')
+          return result
+        if (result.setupFixtureFiles.length > 0)
+          staticSetupShards.add(offset + 1)
+      }
+    }
     const artifacts: string[] = []
     const commands: Promise<number>[] = []
     for (let index = 1; index <= total; index++) {
@@ -384,11 +397,12 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
         copyFileSync(lastFailedSnapshot, lastFailedFile, constants.COPYFILE_EXCL)
         shardSelection = { ...shardSelection, lastFailedFile }
       }
-      const selectedFiles = plan.kind === 'balanced'
-        ? plan.shards[index - 1]!.files.map(file => file.file)
-        : coverage.files
-      const useSetupFixture = selectedFiles.some(file => setupSpecs.includes(basename(file)))
-      const testEnv = shardReporterEnvironment(privateRunEnvironment(env, shardDir, runDir, useSetupFixture), shardArtifacts)
+      const useSetupFixture = plan.kind === 'balanced'
+        ? plan.shards[index - 1]!.files.some(file => setupFiles.has(file.file))
+        : staticSetupShards.has(index)
+      const testEnv = shardReporterEnvironment(privateRunEnvironment(env, shardDir, runDir, useSetupFixture
+        ? setupSource
+        : undefined), shardArtifacts)
       const shardArgs = shardRunArgs(shardSelection, plan.kind === 'static'
         ? { index, total }
         : undefined)

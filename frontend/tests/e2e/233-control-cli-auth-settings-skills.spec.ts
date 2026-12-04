@@ -13,6 +13,7 @@ import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { elevateSessionViaAPI, loginViaAPI } from './helpers/api'
 import { approveOAuthDeviceCode, CLIError, elevateCLICredential, mintCLITokenForAdmin, mintInteractiveOAuthCLI, readCLICredentialToken, runCLI, runCLILocal, runCLILocalText, spawnCLILive } from './helpers/cli'
+import { setupFixtureRequired } from './helpers/fixtureRequirements'
 import { createTestDirectory } from './helpers/runDirectory'
 
 test.describe('control CLI settings, auth, and skills', () => {
@@ -167,7 +168,7 @@ test.describe('control CLI settings, auth, and skills', () => {
     }
   })
 
-  test('lists, shows, installs, checks status, diffs, and uninstalls skills locally and on a worker', async ({ leapmuxServer }) => {
+  test('lists, shows, installs, checks status, diffs, and uninstalls skills locally and on a worker', setupFixtureRequired, async ({ leapmuxServer }) => {
     const cli = await mintCLITokenForAdmin(leapmuxServer)
     const projectDir = createTestDirectory('leapmux-cli-skills-')
     mkdirSync(join(projectDir, '.claude', 'skills'), { recursive: true })

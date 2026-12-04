@@ -7,6 +7,7 @@ import { test } from './fixtures'
 import { elevateSessionViaAPI, TEST_ADMIN_PASSWORD } from './helpers/api'
 import { approveOAuthDeviceCode, mintCLITokenForAdmin, spawnCLILive } from './helpers/cli'
 import { runDeveloperToolsCLI, startDeveloperToolsWorker, suiteDeveloperToolsHome } from './helpers/developerTools'
+import { setupFixtureRequired } from './helpers/fixtureRequirements'
 import { fetchHub } from './helpers/hubTransport'
 import { createTestDirectory } from './helpers/runDirectory'
 import { isInsideDirectory } from './helpers/runRoot'
@@ -35,7 +36,7 @@ function result<T>(out: { stdout: string, stderr: string, exitCode: number }): T
 }
 
 test.describe('developer tools CLI', () => {
-  test('previews, installs, inspects and removes local completion', async () => {
+  test('previews, installs, inspects and removes local completion', setupFixtureRequired, async () => {
     const home = suiteDeveloperToolsHome()
     const status = result<CLIReview>(await runDeveloperToolsCLI(home, ['setup', 'status', '--json']))
     expect(status.destinations).toHaveLength(1)
@@ -97,7 +98,7 @@ test.describe('developer tools CLI', () => {
       expect(existsSync(path)).toBe(false)
   })
 
-  test('removes the managed startup block twice without changing the surrounding profile', async () => {
+  test('removes the managed startup block twice without changing the surrounding profile', setupFixtureRequired, async () => {
     const home = join(createTestDirectory('developer-tools-uninstall-'), 'home')
     const status = result<CLIReview>(await runDeveloperToolsCLI(home, ['setup', 'status', '--json']))
     const shells = status.destinations[0]!.status!.installed_shells ?? []
@@ -161,7 +162,7 @@ test.describe('developer tools CLI', () => {
     }
   })
 
-  test('preserves an admitted operation on recovery and backs up one reviewed skill edit', async () => {
+  test('preserves an admitted operation on recovery and backs up one reviewed skill edit', setupFixtureRequired, async () => {
     const home = join(createTestDirectory('developer-tools-repair-'), 'home')
     const applied = result<CLIReview>(await runDeveloperToolsCLI(home, [
       'setup',
@@ -247,7 +248,7 @@ test.describe('developer tools CLI', () => {
     expect(inventory.units).toEqual([])
   })
 
-  test('confirms a literal profile path and records a failed verification on an empty command path', async () => {
+  test('confirms a literal profile path and records a failed verification on an empty command path', setupFixtureRequired, async () => {
     const home = join(createTestDirectory('developer-tools-profile-'), 'home')
     const env = { PATH: home }
     const current = result<CLIReview>(await runDeveloperToolsCLI(home, ['setup', 'status', '--json'], env))
@@ -301,7 +302,7 @@ test.describe('developer tools CLI', () => {
     expect(readFileSync(profile, 'utf8')).toBe(content)
   })
 
-  test('requires explicit setup consent on a built-in CLI login', async ({ leapmuxServer }) => {
+  test('requires explicit setup consent on a built-in CLI login', setupFixtureRequired, async ({ leapmuxServer }) => {
     const worker = await startDeveloperToolsWorker(leapmuxServer, 'developer-tools-oauth')
     try {
       const config = createTestDirectory('developer-tools-oauth-')
@@ -375,7 +376,7 @@ test.describe('developer tools CLI', () => {
     }
   })
 
-  test('applies one review to two persistent Workers and compares the remote skill with the bundle', async ({ leapmuxServer }) => {
+  test('applies one review to two persistent Workers and compares the remote skill with the bundle', setupFixtureRequired, async ({ leapmuxServer }) => {
     const one = await startDeveloperToolsWorker(leapmuxServer, 'developer-tools-cli-one')
     try {
       const two = await startDeveloperToolsWorker(leapmuxServer, 'developer-tools-cli-two')

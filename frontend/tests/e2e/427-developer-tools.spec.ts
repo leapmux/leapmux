@@ -14,6 +14,7 @@ import { test } from './fixtures'
 import { createWorkspaceViaAPI, getTestChannel } from './helpers/api'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
 import { runDeveloperToolsCLI, startDeveloperToolsWorker, suiteDeveloperToolsHome } from './helpers/developerTools'
+import { setupFixtureRequired } from './helpers/fixtureRequirements'
 import { createTestDirectory } from './helpers/runDirectory'
 import { isInsideDirectory } from './helpers/runRoot'
 import { getGlobalState } from './helpers/server'
@@ -32,7 +33,7 @@ async function openDeveloperTools(page: Page) {
   return page.getByTestId('developer-tools')
 }
 
-test('reviews two real Workers, preserves a changed file and recovers the original batch after a later installation', async ({ page, leapmuxServer }, testInfo) => {
+test('reviews two real Workers, preserves a changed file and recovers the original batch after a later installation', setupFixtureRequired, async ({ page, leapmuxServer }, testInfo) => {
   // The Worker discovers an executable called Nu, but there is no runtime
   // profile to read. Preview and Apply still use the production planner.
   const probeDir = createTestDirectory('unresolved-shell-')
@@ -317,7 +318,7 @@ test('reviews two real Workers, preserves a changed file and recovers the origin
   }
 })
 
-test('keeps the first agent available beside the Desktop invitation and coalesces the authenticated local Worker', async ({ page, leapmuxServer }) => {
+test('keeps the first agent available beside the Desktop invitation and coalesces the authenticated local Worker', setupFixtureRequired, async ({ page, leapmuxServer }) => {
   const { hubUrl, adminToken, workerId } = leapmuxServer
   const channel = await getTestChannel(hubUrl, adminToken)
   const inspected = await channel.callWorker(workerId, WorkerSystemService.method.inspectSetup, {})

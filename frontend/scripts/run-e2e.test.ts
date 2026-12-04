@@ -11,7 +11,7 @@ import { ANCESTOR_INSTRUCTION_FILES, ANCESTOR_INSTRUCTION_SENTINEL } from '../te
 import { copyRunBinary, LEAPMUX_BINARY_NAME, runBinaryPath } from '../tests/e2e/helpers/runBinary'
 import { RUN_ROOT_ENV } from '../tests/e2e/helpers/runRoot'
 import { initGitRepo } from '../tests/e2e/helpers/worktree'
-import { needsSetupFixture, runE2E, runRootParent } from './run-e2e'
+import { runE2E, runRootParent } from './run-e2e'
 import { spawnWindowsCommandJob } from './windowsCommandJob'
 
 vi.mock('node:child_process', async (importOriginal) => {
@@ -67,7 +67,7 @@ const runDirs = new Set<string>()
 const commandGroups = new Map<number, ChildProcess>()
 const releaseHeldCommands = new Set<() => Promise<void>>()
 /** The report that the mocked discovery run writes. A test replaces it to select other tests. */
-let discoveredReport: () => unknown
+let discoveredReport: (args: readonly string[]) => unknown
 /** The report that the mocked merge writes. A test replaces it to report other results. */
 let mergedReport: () => unknown
 /** A project root of this test's own, so no test reads or writes the real build output. */
@@ -269,8 +269,14 @@ function processes(exitCodes = [0, 0], inspect?: (env: NodeJS.ProcessEnv) => voi
   vi.mocked(spawn).mockImplementation(((command: string, args: string[], options: SpawnOptions) => {
     const env = { ...options.env }
     calls.push({ command, args, env })
+    if (command === 'task' && args[0] === 'build-setup-e2e') {
+      const destination = args.find(argument => argument.startsWith('SETUP_E2E_BINARY='))?.slice('SETUP_E2E_BINARY='.length)
+      if (!destination)
+        throw new Error('The tagged build did not specify its output file.')
+      writeFileSync(destination, 'tagged build fixture', { mode: 0o700 })
+    }
     if (args.includes('--list') && env.PLAYWRIGHT_JSON_OUTPUT_FILE) {
-      writeFileSync(env.PLAYWRIGHT_JSON_OUTPUT_FILE, JSON.stringify(discoveredReport()))
+      writeFileSync(env.PLAYWRIGHT_JSON_OUTPUT_FILE, JSON.stringify(discoveredReport(args)))
     }
     if (args.includes('--reporter=list,blob,json') && env.PLAYWRIGHT_BLOB_OUTPUT_DIR && env.LEAPMUX_E2E_OUTPUT_FILE_DIR) {
       const shard = args.find(argument => argument.startsWith('--shard='))?.replaceAll('/', '-') ?? basename(env.LEAPMUX_E2E_OUTPUT_FILE_DIR)
@@ -376,7 +382,7 @@ function heldSerialCommand(options: { stopFailure?: Error, inheritedPipe?: boole
   const state = { directory: '', trackedRecord: '' }
   let child: ChildProcess | undefined
   vi.mocked(spawn).mockImplementation((command, args, spawnOptions) => {
-    if (!args?.includes('test'))
+    if (!args?.includes('test') || args.includes('--list'))
       return completed(command, args as string[], spawnOptions as SpawnOptions)
     const nonce = spawnOptions?.env?.LEAPMUX_E2E_NONCE_PATH
     if (!nonce)
@@ -516,7 +522,7 @@ describe('end-to-end launcher', () => {
     vi.stubEnv('PLAYWRIGHT_JSON_OUTPUT_FILE', 'public-report.json')
     processes()
     expect(await runE2E(['--workers=1', '--output=public-output'], projectRoot)).toBe(0)
-    const child = calls.find(call => call.args.includes('test'))
+    const child = calls.find(call => call.args.includes('test') && !call.args.includes('--list'))
     if (!child)
       throw new Error('The controlled serial child is absent.')
     const outputFileDir = child.env.LEAPMUX_E2E_OUTPUT_FILE_DIR
@@ -543,7 +549,7 @@ describe('end-to-end launcher', () => {
     }))
     processes()
     expect(await runE2E(['--workers=1', '--last-failed', '--output=public-output'], projectRoot)).toBe(0)
-    const child = calls.find(call => call.args.includes('test'))
+    const child = calls.find(call => call.args.includes('test') && !call.args.includes('--list'))
     if (!child)
       throw new Error('The controlled serial child is absent.')
     expect(child.env.PLAYWRIGHT_LAST_RUN_OUTPUT_FILE)
@@ -1010,15 +1016,16 @@ describe('end-to-end launcher', () => {
     const output = captureOutput()
     expect(await runE2E(['--workers=1', '--failed-files'], projectRoot)).toBe(0)
     expect(output.stdout()).toContain(`E2E --failed-files: 1 file from ${combinedReportFile()}`)
-    // A serial run starts no discovery run and no shard: one Playwright process runs the complete files.
-    const children = calls.filter(call => call.command === 'node')
-    expect(children).toHaveLength(1)
-    const [child] = children
+    const children = calls.filter(call => call.command === 'node' && call.args.includes('test'))
+    expect(children).toHaveLength(2)
+    const discovery = children.find(call => call.args.includes('--list'))!
+    const child = children.find(call => !call.args.includes('--list'))!
     const list = child!.args.find(argument => argument.startsWith('--test-list='))?.slice('--test-list='.length)
     if (!list)
       throw new Error('The serial run did not receive the failed-file list.')
     expect(readFileSync(list, 'utf8')).toBe('second.spec.ts\n')
-    expect(child!.args).not.toContain('--list')
+    expect(discovery.args).toContain(`--test-list=${list}`)
+    expect(child.args).not.toContain('--list')
     expect(child!.args).not.toContain('--last-failed')
   })
 
@@ -1081,18 +1088,20 @@ describe('end-to-end launcher', () => {
     expect(calls).toEqual([])
   })
 
-  it('uses the cached backend build and passes development mode to both processes', async () => {
+  it('uses the cached backend build and keeps serial discovery and execution in development mode', async () => {
     processes()
     expect(await runE2E(['--workers=1', '--grep', 'a pattern with spaces'], projectRoot)).toBe(0)
     expect(calls[0]?.args).toEqual(['build-backend'])
-    expect(calls).toHaveLength(2)
+    expect(calls).toHaveLength(3)
     expect(calls.every(call => call.env.LEAPMUX_DEV === '1')).toBe(true)
-    expect(calls[1]?.args.slice(-2)).toEqual(['--grep', 'a pattern with spaces'])
+    expect(calls[1]?.args).toContain('--list')
+    for (const child of calls.slice(1))
+      expect(child.args.slice(-2)).toEqual(['--grep', 'a pattern with spaces'])
     expect(process.env.LEAPMUX_DEV).toBe('')
   })
 
   it.each([0, 3])('removes its nonce directory after Playwright exits with %i', async (exitCode) => {
-    processes([0, exitCode])
+    processes([0, 0, exitCode])
     expect(await runE2E(['--workers=1'], projectRoot)).toBe(exitCode)
     expect(runDirs.size).toBe(1)
     for (const dir of runDirs)
@@ -1118,7 +1127,8 @@ describe('end-to-end launcher', () => {
       return harness(command, args as string[], options as SpawnOptions)
     })
     expect(await runE2E(['--workers=1'], projectRoot)).toBe(0)
-    expect(calls).toHaveLength(2)
+    expect(calls).toHaveLength(3)
+    expect(runDirs.size).toBe(1)
   })
 
   it('keeps the run on its own binary when another pipeline rebuilds the root binary', async () => {
@@ -1146,7 +1156,7 @@ describe('end-to-end launcher', () => {
 
   it('stops recorded children when Playwright exits without global teardown', async () => {
     let record = ''
-    processes([0, 9], (env) => {
+    processes([0, 0, 9], (env) => {
       const directory = join(dirname(env.LEAPMUX_E2E_NONCE_PATH!), 'processes')
       mkdirSync(directory)
       record = join(directory, '123')
@@ -1169,7 +1179,7 @@ describe('end-to-end launcher', () => {
 
   it('retains process records when child termination fails', async () => {
     let record = ''
-    processes([0, 9], (env) => {
+    processes([0, 0, 9], (env) => {
       const directory = join(dirname(env.LEAPMUX_E2E_NONCE_PATH!), 'processes')
       mkdirSync(directory)
       record = join(directory, '123')
@@ -1213,7 +1223,9 @@ describe('end-to-end launcher', () => {
     processes()
     const build = vi.mocked(spawn).getMockImplementation()!
     const error = new Error('Cannot start Playwright')
-    vi.mocked(spawn).mockImplementationOnce(build).mockImplementationOnce((_command, _args, options) => {
+    vi.mocked(spawn).mockImplementation((command, args, options) => {
+      if (!args?.includes('test') || args.includes('--list'))
+        return build(command, args as string[], options as SpawnOptions)
       const noncePath = options!.env!.LEAPMUX_E2E_NONCE_PATH!
       runDirs.add(dirname(noncePath))
       const child = new EventEmitter()
@@ -1227,14 +1239,179 @@ describe('end-to-end launcher', () => {
   })
 })
 
-describe('needsSetupFixture', () => {
-  it('includes unfiltered, partial name, and targeted setup selections', () => {
-    const dir = join(projectRoot, 'frontend', 'tests', 'e2e')
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, '428-developer-tools-cli.spec.ts'), '')
-    expect(needsSetupFixture(projectRoot)).toBe(true)
-    expect(needsSetupFixture(projectRoot, ['428-developer'])).toBe(true)
-    expect(needsSetupFixture(projectRoot, ['tests/e2e/428-developer-tools-cli.spec.ts:25'])).toBe(true)
-    expect(needsSetupFixture(projectRoot, ['081-preferences-navigation.spec.ts'])).toBe(false)
+function fixtureSelection(cases: readonly { file: string, title: string, needsFixture: boolean }[]) {
+  return {
+    ...selectedReport(),
+    suites: cases.map(({ file, title, needsFixture }, index) => ({
+      file,
+      title: file,
+      specs: [
+        {
+          id: title,
+          title,
+          file,
+          line: index + 1,
+          column: 1,
+          tests: [
+            {
+              projectId: 'mock-chromium',
+              projectName: 'mock-chromium',
+              annotations: needsFixture
+                ? [
+                    { type: 'requires-setup-fixture' },
+                  ]
+                : [],
+              results: [
+                { status: 'passed', duration: 1 },
+              ],
+            },
+          ],
+        },
+      ],
+    })),
+  }
+}
+
+describe('setup fixture discovery', () => {
+  it.each(['428-developer-tools-cli.spec.ts', 'renamed-fixture.spec.ts'])('provides a private tagged binary to a serial selection in %s', async (file) => {
+    const tests = join(projectRoot, 'frontend', 'tests', 'e2e')
+    mkdirSync(tests, { recursive: true })
+    writeFileSync(join(tests, file), '')
+    const regex = `/${file.replaceAll('.', '\\.')}$/`
+    discoveredReport = (args) => {
+      expect(args).toContain(regex)
+      expect(args).toContain('tagged case')
+      return fixtureSelection([
+        { file, title: 'tagged case', needsFixture: true },
+      ])
+    }
+    const copies: string[] = []
+    processes([0, 0, 0, 0], (env) => {
+      if (env.LEAPMUX_E2E_SETUP_BINARY)
+        copies.push(readFileSync(env.LEAPMUX_E2E_SETUP_BINARY, 'utf8'))
+    })
+    expect(await runE2E([
+      '--workers=1',
+      regex,
+      '--grep',
+      'tagged case',
+    ], projectRoot)).toBe(0)
+    expect(calls.filter(call => call.args.includes('build-setup-e2e'))).toHaveLength(1)
+    const test = calls.find(call => call.args.includes('test') && !call.args.includes('--list'))
+    expect(test?.args).toContain(regex)
+    expect(test?.env.LEAPMUX_E2E_SETUP_BINARY).toContain('setup-bin')
+    expect(copies).toEqual(['tagged build fixture'])
+  })
+
+  it('keeps the ordinary case in a tagged spec on the ordinary binary', async () => {
+    const file = '428-developer-tools-cli.spec.ts'
+    const tests = join(projectRoot, 'frontend', 'tests', 'e2e')
+    mkdirSync(tests, { recursive: true })
+    writeFileSync(join(tests, file), '')
+    discoveredReport = (args) => {
+      expect(args).toContain('ordinary case')
+      return fixtureSelection([
+        { file, title: 'ordinary case', needsFixture: false },
+      ])
+    }
+    processes([], env => expect(env.LEAPMUX_E2E_SETUP_BINARY).toBeUndefined())
+    expect(await runE2E([
+      '--workers=1',
+      file,
+      '--grep',
+      'ordinary case',
+    ], projectRoot)).toBe(0)
+    expect(calls.some(call => call.args.includes('build-setup-e2e'))).toBe(false)
+  })
+
+  it.each(['--help', '--list'])('delegates %s without running its own test discovery', async (option) => {
+    discoveredReport = () => fixtureSelection([
+      { file: 'setup.spec.ts', title: 'tagged case', needsFixture: true },
+    ])
+    processes()
+    expect(await runE2E([option, '--reporter=line'], projectRoot)).toBe(0)
+    const playwright = calls.filter(call => call.command === 'node')
+    expect(playwright).toHaveLength(1)
+    expect(playwright[0]?.args).toContain(option)
+    expect(playwright[0]?.args).toContain('--reporter=line')
+    expect(calls.some(call => call.args.includes('build-setup-e2e'))).toBe(false)
+  })
+
+  it('lists the same serial selection without starting the interactive UI in discovery', async () => {
+    processes()
+    expect(await runE2E([
+      '--ui',
+      '--debug',
+      '--ui-port',
+      '7021',
+      '--grep=case',
+      '--',
+      '--ui',
+    ], projectRoot)).toBe(0)
+    const discover = calls.find(call => call.args.includes('--list'))
+    const execute = calls.find(call => call.args.includes('test') && !call.args.includes('--list'))
+    expect(discover?.args).toContain('--grep=case')
+    expect(discover?.args.slice(discover.args.indexOf('--'))).toEqual(['--', '--ui'])
+    expect(discover?.args.slice(0, discover.args.indexOf('--'))).not.toContain('--ui')
+    expect(discover?.args).not.toContain('--debug')
+    expect(discover?.args).not.toContain('--ui-port')
+    expect(execute?.args).toContain('--debug')
+    expect(execute?.args).toContain('--ui-port')
+  })
+
+  it('copies the tagged binary only to the balanced shard with the selected annotated file', async () => {
+    const tagged = { file: 'renamed-fixture.spec.ts', title: 'tagged case', needsFixture: true }
+    const ordinary = { file: 'ordinary.spec.ts', title: 'ordinary case', needsFixture: false }
+    const artifactRoot = join(projectRoot, 'frontend', 'test-results')
+    mkdirSync(artifactRoot, { recursive: true })
+    writeFileSync(join(artifactRoot, '.file-durations.json'), JSON.stringify({
+      version: 1,
+      files: {
+        [tagged.file]: { durationMs: 1000, cases: 1 },
+        [ordinary.file]: { durationMs: 100, cases: 1 },
+      },
+    }))
+    discoveredReport = () => fixtureSelection([tagged, ordinary])
+    mergedReport = () => fixtureSelection([tagged, ordinary])
+    const copies: (string | undefined)[] = []
+    processes([], (env) => {
+      copies.push(env.LEAPMUX_E2E_SETUP_BINARY && readFileSync(env.LEAPMUX_E2E_SETUP_BINARY, 'utf8'))
+    })
+    expect(await runE2E(['--workers=2'], projectRoot)).toBe(0)
+    expect(calls.filter(call => call.args.includes('build-setup-e2e'))).toHaveLength(1)
+    expect(calls.filter(call => call.args.includes('--list'))).toHaveLength(1)
+    const execution = calls.filter(call => call.args.includes('--reporter=list,blob,json'))
+    const lists = execution.map((call) => {
+      const path = call.args.find(arg => arg.startsWith('--test-list='))?.slice('--test-list='.length)
+      if (!path)
+        throw new Error('The balanced shard lacks its exact test list.')
+      return readFileSync(path, 'utf8')
+    })
+    expect(lists).toEqual([`${tagged.file}\n`, `${ordinary.file}\n`])
+    expect(copies).toEqual(['tagged build fixture', undefined])
+  })
+
+  it('uses the selected annotations from each static shard', async () => {
+    const file = '428-developer-tools-cli.spec.ts'
+    const tests = join(projectRoot, 'frontend', 'tests', 'e2e')
+    mkdirSync(tests, { recursive: true })
+    writeFileSync(join(tests, file), '')
+    const tagged = { file, title: 'tagged case', needsFixture: true }
+    const ordinary = { file: 'ordinary.spec.ts', title: 'ordinary case', needsFixture: false }
+    discoveredReport = args => fixtureSelection(args.includes('--shard=1/2')
+      ? [tagged]
+      : args.includes('--shard=2/2')
+        ? [ordinary]
+        : [tagged, ordinary])
+    mergedReport = () => fixtureSelection([tagged, ordinary])
+    const copies: (string | undefined)[] = []
+    processes([], (env) => {
+      copies.push(env.LEAPMUX_E2E_SETUP_BINARY && readFileSync(env.LEAPMUX_E2E_SETUP_BINARY, 'utf8'))
+    })
+    expect(await runE2E(['--workers=2', '--balance=off'], projectRoot)).toBe(0)
+    expect(calls.filter(call => call.args.includes('build-setup-e2e'))).toHaveLength(1)
+    expect(calls.filter(call => call.args.includes('--list')).map(call => call.args.find(arg => arg.startsWith('--shard='))))
+      .toEqual([undefined, '--shard=1/2', '--shard=2/2'])
+    expect(copies).toEqual(['tagged build fixture', undefined])
   })
 })
