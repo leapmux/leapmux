@@ -105,7 +105,7 @@ leapmux setup --hub https://hub.example.com --worker name:build-box --worker nam
 leapmux setup --hub https://hub.example.com --worker name:build-box --worker name:studio --completion --shell zsh --yes
 ```
 
-Read the result for each Worker before retrying. One Worker may have finished while another still needs attention.
+Apply and Resume wait while the Worker stays connected. Canceling ends your wait. A Worker that already started can still finish. If the reply is lost, LeapMux tries to read the saved result for that operation. After reconnecting, check each Worker’s result before starting another setup.
 
 ### Repair or recover a setup
 
