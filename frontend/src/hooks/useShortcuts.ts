@@ -23,6 +23,7 @@ import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { activateBindings, mergeKeybindings, unbindAll } from '~/lib/shortcuts/keybindings'
 import { syncMacMenuAccelerator } from '~/lib/shortcuts/tauriAccelerator'
 import { isTypingContext } from '~/lib/textInputBehavior'
+import { BROWSER_PANE_ATTRIBUTE, getFocusedBrowserPane } from '~/stores/focusedBrowserPane.store'
 import { getActiveChatPanel, getFocusedChatPanel } from '~/stores/focusedChatPanel.store'
 import { quakeKeyForTab } from '~/stores/quakeTerminal.store'
 import { canCloseTab, tabKey } from '~/stores/tab.helpers'
@@ -350,6 +351,12 @@ export function useShortcuts(props: UseShortcutsProps): void {
       act(target)
   }
 
+  // The pane that holds focus answers; the `browserPaneFocused` clause of the
+  // default binding keeps the chord out of every other surface.
+  cmd('browser.selectElement', 'Select Element', () => {
+    getFocusedBrowserPane()?.toggleElementPicker()
+  }, 'Browser')
+
   cmd('terminal.toggleQuake', 'Toggle Quake Terminal', () => withQuakeTarget(({ tab }) => props.quakePanel.toggle(tab)), 'Terminal')
   // Registered without a default chord, so Preferences lists them with proper
   // titles and a user can bind either one. A caller that wants a key that only
@@ -385,6 +392,13 @@ export function useShortcuts(props: UseShortcutsProps): void {
   })
 
   registerLazyContext('terminalFocused', isFocusInside('.xterm'))
+  // A Browser tab's page takes its keys while the pane holds focus, as a
+  // terminal does; see the `!browserFocused` clauses in the defaults.
+  registerLazyContext('browserFocused', isFocusInside('[data-browser-viewport]'))
+  // Anywhere in a Browser tab's pane: its toolbar, its banner, its page. While
+  // an agent controls, the page takes no focus, and a press on it focuses
+  // Take control in the banner, so the page alone would be too narrow.
+  registerLazyContext('browserPaneFocused', isFocusInside(`[${BROWSER_PANE_ATTRIBUTE}]`))
 
   const updateDialogOpen = () => {
     setContext('dialogOpen', document.querySelector('dialog[open]') !== null)
@@ -430,5 +444,7 @@ export function useShortcuts(props: UseShortcutsProps): void {
     unregisterLazyContext('chatInputFocused')
     unregisterLazyContext('chatInputEmpty')
     unregisterLazyContext('terminalFocused')
+    unregisterLazyContext('browserFocused')
+    unregisterLazyContext('browserPaneFocused')
   })
 }

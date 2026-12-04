@@ -1,0 +1,5 @@
+{
+  "_readme": "The limits of the files that the user gives a page of a Browser tab, which the Go worker and the TypeScript browser both compile in. When a page opens a file chooser, the pane's dialog sends the chosen files in one ProvideBrowserFiles request: at most providedFilesMax files, and at most providedBytesMax bytes in total, so the request fits the default payload budget (maxMessageSizeBytes in wire.json) with room for its envelope. The dialog refuses more before it reads a byte, and the worker refuses a request that holds more. Before this contract, the worker and the dialog each wrote both numbers.",
+  "providedFilesMax": 8,
+  "providedBytesMax": 15728640
+}

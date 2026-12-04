@@ -15,6 +15,7 @@ import { formatErrorMessage } from '~/lib/errors'
 import { isLoopbackAddress, isValidPort, normalizeBindAddr } from '~/lib/ipAddress'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './AddTunnelDialog.css'
+import { TUNNEL_KEY_MISMATCH_ADVICE, TUNNEL_KEY_MISMATCH_LEAD } from './tunnelKeyMismatch'
 import { trustWorkerOnFirstContact, verifyWorkerKey, WorkerKeyPinMissingError, WorkerKeyPinPresentError } from './verifyWorkerKey'
 
 export interface AddTunnelTarget {
@@ -297,9 +298,7 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
         <Show when={mismatch()}>
           {m => (
             <div class={styles.keyMismatch} role="alert" data-testid="tunnel-key-mismatch">
-              <p>
-                The Hub reported a different Worker key.
-              </p>
+              <p>{TUNNEL_KEY_MISMATCH_LEAD}</p>
               <p>
                 <strong>Expected:</strong>
                 {' '}
@@ -310,9 +309,7 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
                 {' '}
                 <code data-testid="tunnel-presented-fingerprint">{m().presentedFingerprint}</code>
               </p>
-              <p>
-                Compare the presented fingerprint with the one the Worker logs when it starts.
-              </p>
+              <p>{TUNNEL_KEY_MISMATCH_ADVICE}</p>
             </div>
           )}
         </Show>

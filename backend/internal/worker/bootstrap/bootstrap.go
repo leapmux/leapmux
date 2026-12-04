@@ -31,6 +31,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 	"github.com/leapmux/leapmux/internal/worker/crossworker"
@@ -41,7 +42,9 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/wakelock"
 	"github.com/leapmux/leapmux/internal/workerkeys"
 	"github.com/leapmux/leapmux/sshworker"
+	"github.com/leapmux/leapmux/tunnel"
 	"github.com/leapmux/leapmux/util/drain"
+	"golang.org/x/net/http/httpproxy"
 )
 
 // Params is everything Wire needs that worker.Run already knows.
@@ -103,9 +106,12 @@ type Params struct {
 	UseLoginShell           bool
 	SshEnabled              bool
 	SshAuthBroker           sshworker.InteractiveAuthBroker
-	HubBridgeDial           func(context.Context) (net.Conn, error)
-	DirectHubURL            func(context.Context) string
-	WakeLock                *wakelock.ActivityTracker
+	// Browser holds the browser flags; Wire builds the browser manager from
+	// them.
+	Browser       browser.Settings
+	HubBridgeDial func(context.Context) (net.Conn, error)
+	DirectHubURL  func(context.Context) string
+	WakeLock      *wakelock.ActivityTracker
 	// ShutdownDeadline ends every wait of Shutdown and WaitHandlers; see
 	// lifecycle.ShutdownDrainTimeout. worker.Run creates it and starts it
 	// when its run context ends. Nil lets service.New install one that
@@ -228,15 +234,16 @@ func (w *Wiring) Shutdown() {
 //
 // Ordering here is load-bearing, and each step says why:
 //
-//	channel manager -> service -> dispatcher -> remote IPC -> register
+//	channel manager -> service -> cross-Worker client -> browser manager
+//	  -> dispatcher -> remote IPC -> register
 //	  -> publish the manager to the connect loop
 //
 // Nothing the connect loop can reach is published until every handler is
 // registered behind it.
 func Wire(p Params) *Wiring {
 	// FIRST, before any side effect: PrepareAgentDirs starts a background sweep
-	// and the control IPC factory starts delegation.RunJanitor, so a keypair
-	// without a complete key set must fail before either can run. A restored or
+	// and newCrossWorker starts delegation.RunJanitor, so a keypair without a
+	// complete key set must fail before either can run. A restored or
 	// generated keypair always yields a complete set, so this is a wiring
 	// mistake, and Wire already panics on those.
 	keys, err := workerkeys.Of(p.CompositeKey)
@@ -302,6 +309,7 @@ func Wire(p Params) *Wiring {
 		UseLoginShell:       p.UseLoginShell,
 		SshEnabled:          p.SshEnabled,
 		SshAuthBroker:       p.SshAuthBroker,
+		BrowserEnabled:      p.Browser.Enabled,
 		HubBridgeDial:       p.HubBridgeDial,
 		DirectHubURL:        p.DirectHubURL,
 		WakeLock:            p.WakeLock,
@@ -309,6 +317,21 @@ func Wire(p Params) *Wiring {
 		ShutdownDeadline:    p.ShutdownDeadline,
 	})
 	svc.EnableSemanticEvents()
+	// The delegation store reports a refused tab to the orphan reconciler,
+	// which startBackgroundLoops builds later.
+	reconcileNow := &triggerRelay{}
+	// Built before the browser manager, whose routed sessions reach their
+	// network Worker through it, and before the control IPC factory, which
+	// relays the tabs' calls to sibling Workers through it.
+	siblings := newCrossWorker(p, reconcileNow.Trigger)
+	// One egress dialer for every browser egress path: the sessions of this
+	// Worker's browser, and a browser_egress tunnel open, through which a
+	// routed session of a sibling Worker reaches this Worker's network. It
+	// reads the environment's proxy settings once, here: Go's
+	// http.ProxyFromEnvironment caches them per process too.
+	egress := browser.NewEgressDialer(httpproxy.FromEnvironment().ProxyFunc())
+	svc.BrowserEgress = egress
+	svc.SetBrowserManager(newBrowserManager(p, svc, egress, siblings.client))
 	if err := terminal.ReapInitialCommandLaunches(p.DataDir); err != nil {
 		slog.Warn("remove abandoned terminal command handoffs failed", "error", err)
 	}
@@ -353,10 +376,7 @@ func Wire(p Params) *Wiring {
 	// the start of Shutdown at a stop for good. Either way it ends before
 	// Shutdown closes the sockets.
 	controlIPCLifetime, endControlIPCLifetime := context.WithCancel(p.Ctx)
-	// The delegation store reports a refused tab to the orphan reconciler,
-	// which startBackgroundLoops builds later.
-	reconcileNow := &triggerRelay{}
-	controlIPC := newControlIPCFactory(p, svc, dispatcher, controlIPCLifetime, reconcileNow.Trigger)
+	controlIPC := newControlIPCFactory(p, svc, dispatcher, controlIPCLifetime, siblings)
 	svc.ControlIPC = controlIPC
 
 	// Binds svc.Cleanup as the tracked-dispatch drain as well as
@@ -399,46 +419,59 @@ func Wire(p Params) *Wiring {
 	}
 }
 
-// newControlIPCFactory builds the per-agent local-IPC factory backing the
-// `leapmux control` CLI.
+// crossWorker is the Worker's client of its sibling Workers and the delegation
+// store that authenticates it. Both are nil when the pin store is unavailable.
+type crossWorker struct {
+	client     *crossworker.Client
+	delegation *crossworker.DelegationStore
+}
+
+// newCrossWorker builds the client of the sibling Workers: the tab sockets
+// relay calls through it, and a routed browser session reaches its network
+// Worker through it.
 //
 // Cross-worker calls use TOFU pin storage in the worker data dir;
 // failures there are non-fatal -- the worker still serves its own agents
 // over the existing E2EE channel, so a missing pin store degrades sibling
 // dispatch rather than the whole feature.
-func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Dispatcher, lifetime context.Context, onTabRefused func()) *controlipc.Factory {
+func newCrossWorker(p Params, onTabRefused func()) crossWorker {
 	pins, pinErr := crossworker.NewPinStore(p.DataDir)
 	if pinErr != nil {
 		slog.Warn("cross-worker pin store unavailable; sibling-worker calls disabled", "error", pinErr)
+		return crossWorker{}
 	}
-
-	var cwClient *crossworker.Client
-	var delegation *crossworker.DelegationStore
-	if pins != nil {
-		delegation = crossworker.NewDelegationStore(p.Client.Endpoint(), p.AuthToken, p.WorkerID)
-		// The mint's issued_for_tab_id comes from the worker's OWN open-tab tables,
-		// which are the authority on what this machine hosts. Wired as a closure so
-		// crossworker keeps no dependency on the worker DB -- the same shape
-		// TabSyncProvider below uses, and for the same reason.
-		delegation.LiveTab = liveTabForMint(db.New(p.DB))
-		// A tab row that the Hub purged while this worker was offline makes the
-		// Hub refuse every mint and renewal that states it, until the orphan
-		// reconciler closes the row. A refused tab runs the reconciler at once
-		// instead of at its next hourly pass.
-		delegation.OnTabRefused = onTabRefused
-		// Defense-in-depth: a periodic sweep drops cached delegation rows
-		// whose access token has expired AND whose refcount fell to zero
-		// through an abnormal Release path. The healthy lifecycle
-		// (Acquire -> GetBearer -> Release) already keeps the cache
-		// limited; this catches orphans.
-		go delegation.RunJanitor(p.Ctx, time.Hour)
-		// A channel that a delegation token opened lives no longer than the
-		// token. The renewer moves the expiry of each token that a live spawn
-		// refers to, so a tunnel of a tab stays open while the tab does.
-		go delegation.RunRenewer(p.Ctx, crossworker.DelegationRenewInterval)
-		cwClient = crossworker.New(p.Ctx, p.Client.Endpoint(), pins, delegation)
+	delegation := crossworker.NewDelegationStore(p.Client.Endpoint(), p.AuthToken, p.WorkerID)
+	// The mint's issued_for_tab_id comes from the worker's OWN open-tab tables,
+	// which are the authority on what this machine hosts. Wired as a closure so
+	// crossworker keeps no dependency on the worker DB -- the same shape
+	// TabSyncProvider below uses, and for the same reason.
+	delegation.LiveTab = liveTabForMint(db.New(p.DB))
+	// A tab row that the Hub purged while this worker was offline makes the
+	// Hub refuse every mint and renewal that states it, until the orphan
+	// reconciler closes the row. A refused tab runs the reconciler at once
+	// instead of at its next hourly pass.
+	delegation.OnTabRefused = onTabRefused
+	// Defense-in-depth: a periodic sweep drops cached delegation rows
+	// whose access token has expired AND whose refcount fell to zero
+	// through an abnormal Release path. The healthy lifecycle
+	// (Acquire -> GetBearer -> Release) already keeps the cache
+	// limited; this catches orphans.
+	go delegation.RunJanitor(p.Ctx, time.Hour)
+	// A channel that a delegation token opened lives no longer than the
+	// token. The renewer moves the expiry of each token that a live spawn
+	// refers to, so a tunnel of a tab stays open while the tab does.
+	go delegation.RunRenewer(p.Ctx, crossworker.DelegationRenewInterval)
+	return crossWorker{
+		client:     crossworker.New(p.Ctx, p.Client.Endpoint(), pins, delegation),
+		delegation: delegation,
 	}
+}
 
+// newControlIPCFactory builds the per-agent local-IPC factory backing the
+// `leapmux control` CLI. siblings relays the tabs' calls to sibling Workers;
+// without its client, a tab reaches only this Worker.
+func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Dispatcher, lifetime context.Context, siblings crossWorker) *controlipc.Factory {
+	delegation := siblings.delegation
 	var hubStreams controlipc.HubStreamer
 	var hubBridge controlipc.HubBridge
 	if delegation != nil {
@@ -457,7 +490,7 @@ func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Di
 	factory := &controlipc.Factory{
 		WorkerID:      p.WorkerID,
 		Dispatcher:    dispatcher,
-		CrossWorker:   cwClient,
+		CrossWorker:   siblings.client,
 		Sources:       svc,
 		HubBridge:     hubBridge,
 		HubStreams:    hubStreams,
@@ -486,8 +519,11 @@ func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Di
 }
 
 // liveTabForMint answers "a tab this worker currently hosts" for the delegation
-// mint and its renewal: an open agent or terminal tab, preferring a tab of a
-// workspace that is not archived, then an agent to a terminal.
+// mint and its renewal: an open agent, terminal, or BROWSER tab, preferring a
+// tab of a workspace that is not archived, then an agent to a terminal, and a
+// terminal to a BROWSER tab. A BROWSER tab qualifies because a Worker whose
+// only tab of the user is a routed BROWSER tab must still mint the bearer that
+// the tab's route to its network Worker needs. FILE and IMAGE tabs never do.
 //
 // The hub validates "does this worker own that tab", so the mint needs ONE tab
 // that the hub still holds. Not every open row qualifies: the hub purges a
@@ -519,6 +555,7 @@ func liveTabForMint(queries *db.Queries) crossworker.LiveTabProvider {
 		id, err := queries.GetOpenTabIDForMint(context.Background(), db.GetOpenTabIDForMintParams{
 			AgentTabType:    leapmuxv1.TabType_TAB_TYPE_AGENT,
 			TerminalTabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL,
+			BrowserTabType:  leapmuxv1.TabType_TAB_TYPE_BROWSER,
 		})
 		if err != nil {
 			return "", false
@@ -727,6 +764,7 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID)
 		leapmuxv1.TabType_TAB_TYPE_TERMINAL,
 		leapmuxv1.TabType_TAB_TYPE_FILE,
 		leapmuxv1.TabType_TAB_TYPE_IMAGE,
+		leapmuxv1.TabType_TAB_TYPE_BROWSER,
 		leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
 	} {
 		var ids []string
@@ -738,7 +776,7 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID)
 			ids, err = queries.ListAllAgentIDs(ctx)
 		case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 			ids, err = queries.ListAllTerminalIDs(ctx)
-		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
+		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_BROWSER:
 			// Worker publication supplies the canonical worker_id for payload tabs.
 			// The validator requires it on live tabs, so workspace_tab_owned includes
 			// them and ListOwnedByWorker returns them across tab types. Omitting this
@@ -804,4 +842,93 @@ func encryptionModeString(mode leapmuxv1.EncryptionMode) string {
 		return "classic"
 	}
 	return sshworker.DefaultEncryptionMode
+}
+
+// newBrowserManager builds the manager of the Worker's BROWSER tabs from the
+// browser flags. egress is the Worker's one browser egress dialer. siblings
+// opens the route of a session whose tab names a network Worker; nil (no pin
+// store) leaves routed sessions unavailable.
+func newBrowserManager(p Params, svc *service.Service, egress *browser.EgressDialer, siblings *crossworker.Client) *browser.Manager {
+	settings := p.Browser
+	var openRoute browser.OpenRouteFunc
+	if siblings != nil {
+		openRoute = openTunnelRoute(siblings)
+	}
+	return browser.NewManager(browser.ManagerConfig{
+		Locate: browser.LocateConfig{
+			ExplicitPath:  settings.Executable,
+			DataDir:       p.DataDir,
+			AllowDownload: settings.Download,
+		},
+		IdleTimeout: settings.IdleTimeout,
+		MaxSessions: settings.MaxSessions,
+		NoSandbox:   settings.NoSandbox,
+		Window:      settings.Window,
+		Clock:       p.Client.Clock(),
+		Dialer:      egress,
+		OpenRoute:   openRoute,
+		// The service rewrites a tab's stored URL from its session's changes.
+		OnSessionChange: svc.BrowserSessionChanged,
+		LiveTabIDs:      browserLiveTabIDs(svc.Queries),
+		// The service tells the user when an agent waits for an approval,
+		// and when an agent hands control over, and it clears each
+		// notification when its approval or hand-off ends.
+		OnApproval:      svc.BrowserApprovalRequested,
+		OnApprovalEnded: svc.BrowserApprovalEnded,
+		OnHandoff:       svc.BrowserHandoffRequested,
+		OnHandoffEnded:  svc.BrowserHandoffEnded,
+	})
+}
+
+// openTunnelRoute opens the route of a routed browser session: one tunnel
+// session to the network Worker, as the user, on a channel of its own.
+func openTunnelRoute(siblings *crossworker.Client) browser.OpenRouteFunc {
+	return func(ctx context.Context, userID userid.UserID, networkWorkerID string) (browser.Route, error) {
+		session, err := siblings.OpenTunnelSession(ctx, networkWorkerID, userID)
+		if err != nil {
+			return nil, err
+		}
+		return tunnelRoute{session: session}, nil
+	}
+}
+
+// tunnelRoute is a browser.Route over one tunnel session to the network
+// Worker. Each connection is a browser egress dial: the network Worker applies
+// the browser egress policy and states the class of the address that it
+// reached. A *tunnel.Conn is a net.Conn, as the tab tunnels already use it.
+type tunnelRoute struct {
+	session *crossworker.TunnelSession
+}
+
+func (r tunnelRoute) Dial(ctx context.Context, host string, port uint16) (net.Conn, browser.AddressClass, error) {
+	conn, err := r.session.DialWithOptions(ctx, host, uint32(port), tunnel.DialOptions{BrowserEgress: true})
+	if err != nil {
+		return nil, browser.ClassUnknown, err
+	}
+	// UNSPECIFIED reads as ClassUnknown, which the session's proxy closes and
+	// refuses.
+	return conn, browser.AddressClassOfTunnel(conn.AddressClass()), nil
+}
+
+func (r tunnelRoute) Done() <-chan struct{} { return r.session.Done() }
+
+func (r tunnelRoute) Close() { r.session.Close() }
+
+// browserLiveTabIDs lists the tabs that have a BROWSER payload row, of every
+// user: the browser manager's start removes the per-tab directories of every
+// other tab.
+func browserLiveTabIDs(queries *db.Queries) func(ctx context.Context) (map[string]struct{}, error) {
+	return func(ctx context.Context) (map[string]struct{}, error) {
+		rows, err := queries.ListAllWorkerTabPayloads(ctx)
+		if err != nil {
+			return nil, err
+		}
+		live := make(map[string]struct{}, len(rows))
+		for _, row := range rows {
+			if leapmuxv1.TabType(row.TabType) == leapmuxv1.TabType_TAB_TYPE_BROWSER {
+				live[row.TabID] = struct{}{}
+			}
+		}
+		return live, nil
+	}
 }

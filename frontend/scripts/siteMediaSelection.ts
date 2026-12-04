@@ -47,6 +47,7 @@ export type ScreenshotGroup
     | 'worker-key-mismatch'
     | 'launcher-view'
     | 'ssh-hosts'
+    | 'browser-tab'
 
 /** Every screenshot base name written by generate-site-media.ts, grouped by capture stage. */
 export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string[]>> = {
@@ -135,6 +136,12 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
     'worker-selector-ssh',
     'ssh-setup-desktop',
   ],
+  'browser-tab': [
+    'browser-tab-agent-control',
+    'browser-tab-user-control',
+    'browser-pick-popover',
+    'browser-approval-banner',
+  ],
 }
 
 const GROUP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ScreenshotGroup, boolean>> = {
@@ -153,6 +160,7 @@ const GROUP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ScreenshotGroup, boolean>> = {
   'worker-key-mismatch': true,
   'launcher-view': false,
   'ssh-hosts': false,
+  'browser-tab': false,
 }
 
 const SCREENSHOT_TO_GROUP = new Map<string, ScreenshotGroup>()

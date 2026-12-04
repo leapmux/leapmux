@@ -100,6 +100,21 @@
       "token": "admin:apps",
       "description": "Register, edit, vouch, retire and delete the hub's app registrations.",
       "consentSentence": "Register, edit, vouch, retire and delete the hub's app registrations."
+    },
+    "SCOPE_BROWSER_READ": {
+      "token": "browser:read",
+      "description": "Watch browser tabs on a worker and read their pages.",
+      "consentSentence": "See the pages in your browser tabs, including their text, screenshots, console messages and network requests."
+    },
+    "SCOPE_BROWSER_WRITE": {
+      "token": "browser:write",
+      "description": "Drive browser tabs on a worker.",
+      "consentSentence": "Act in your browser tabs: open pages, click, type, upload files and run scripts in them."
+    },
+    "SCOPE_BROWSER_CONTROL": {
+      "token": "browser:control",
+      "description": "Act as the user in browser tabs on a worker.",
+      "consentSentence": "Act as you in your browser tabs: take control from agents, answer their approvals, and change which agents may use them."
     }
   },
   "categories": [
@@ -155,6 +170,14 @@
       "label": "Tunnel",
       "scopes": [
         "SCOPE_TUNNEL_OPEN"
+      ]
+    },
+    {
+      "label": "Browser",
+      "scopes": [
+        "SCOPE_BROWSER_READ",
+        "SCOPE_BROWSER_WRITE",
+        "SCOPE_BROWSER_CONTROL"
       ]
     },
     {
@@ -216,6 +239,18 @@
     ],
     "SCOPE_ADMIN_APPS": [
       "SCOPE_ADMIN_READ"
+    ],
+    "SCOPE_BROWSER_READ": [
+      "SCOPE_WORKER_READ"
+    ],
+    "SCOPE_BROWSER_WRITE": [
+      "SCOPE_WORKER_READ",
+      "SCOPE_BROWSER_READ"
+    ],
+    "SCOPE_BROWSER_CONTROL": [
+      "SCOPE_WORKER_READ",
+      "SCOPE_BROWSER_READ",
+      "SCOPE_BROWSER_WRITE"
     ]
   }
 }

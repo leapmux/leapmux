@@ -16,15 +16,83 @@ export interface CLICommandNode {
   group?: boolean
 }
 
-/** Command runner function names whose argument-array literal specifies a CLI subcommand. */
-const RUNNER_CALLS: Record<string, number> = {
-  runCLI: 1,
-  runCLIText: 1,
-  runCLILocal: 0,
-  runCLILocalText: 0,
-  spawnCLILive: 1,
-  spawnTestProcess: 1,
-  spawn: 1,
+/** How a command runner function receives the CLI command of a call. */
+interface RunnerCall {
+  /** The position of the argument-array literal that specifies the command among the arguments of the call. */
+  argIndex: number
+  /** The command path that the runner puts before that array, such as `browser` for `browserCLI`. */
+  commandPrefix: readonly string[]
+}
+
+/**
+ * The command runner functions, by name, whose argument-array literal specifies a CLI subcommand. A map, so a call
+ * named like a property of every object, such as `toString`, finds no runner.
+ */
+const RUNNER_CALLS: ReadonlyMap<string, RunnerCall> = new Map(Object.entries({
+  runCLI: { argIndex: 1, commandPrefix: [] },
+  runCLIText: { argIndex: 1, commandPrefix: [] },
+  runCLILocal: { argIndex: 0, commandPrefix: [] },
+  runCLILocalText: { argIndex: 0, commandPrefix: [] },
+  spawnCLILive: { argIndex: 1, commandPrefix: [] },
+  spawnTestProcess: { argIndex: 1, commandPrefix: [] },
+  spawn: { argIndex: 1, commandPrefix: [] },
+  browserCLI: {
+    argIndex: 1,
+    commandPrefix: ['browser'],
+  },
+} satisfies Record<string, RunnerCall>))
+
+/**
+ * The tool-call builders, by name, whose argument at this position is a shell command line that a scripted agent runs.
+ * Each `leapmux <command>` in that line runs inside the agent's tab, so it exercises the command as a runner call does.
+ */
+const SHELL_COMMAND_CALLS: ReadonlyMap<string, number> = new Map([
+  ['bashToolCall', 2],
+])
+
+/** The stand-in for each substitution of a template literal. It holds no shell word, so it ends a command. */
+const SUBSTITUTION = '\u0000'
+
+/** The words of a shell command line that end the arguments of a command: operators, and redirections. */
+const SHELL_COMMAND_END = /^(?:&&|\|\||[;|&<>()]|\d?>.*|<.*)$/
+
+/**
+ * Split a command line into the token sequences after each `leapmux` word, without its flags. A sequence ends at a shell
+ * operator, at a redirection, or at `SUBSTITUTION`, the stand-in for a template substitution, whose value the audit
+ * cannot know.
+ */
+export function leapmuxCommandsInShellLine(line: string): string[][] {
+  const words = line.split(/\s+/).flatMap(word => word.split(/(&&|\|\||[;|&()])/)).filter(word => word !== '')
+  const commands: string[][] = []
+  for (let index = 0; index < words.length; index++) {
+    if (words[index] !== 'leapmux')
+      continue
+    const tokens: string[] = []
+    for (let next = index + 1; next < words.length; next++) {
+      const word = words[next]!
+      if (word === SUBSTITUTION || SHELL_COMMAND_END.test(word))
+        break
+      // Skip a flag, as a runner call's array does: the command path is the words that are not flags.
+      if (!word.startsWith('-'))
+        tokens.push(word)
+    }
+    commands.push(tokens)
+  }
+  return commands
+}
+
+/** The text of a string or template literal, with `SUBSTITUTION` in place of each substitution. */
+function literalShellText(expr: ts.Expression): string | undefined {
+  const inner = unwrapExpression(expr)
+  if (ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner))
+    return inner.text
+  if (ts.isTemplateExpression(inner)) {
+    return [
+      inner.head.text,
+      ...inner.templateSpans.map(span => span.literal.text),
+    ].join(` ${SUBSTITUTION} `)
+  }
+  return undefined
 }
 
 /** Named helper functions that wrap a fixed CLI leaf command. */
@@ -107,12 +175,18 @@ function resolveStringValues(expr: ts.Expression, bindings: ReadonlyMap<string, 
   return []
 }
 
-/** Expand an array literal of CLI args into all possible concrete leading token sequences. */
+/**
+ * Expand an array literal of CLI args into all possible concrete leading token sequences, each after `commandPrefix`,
+ * the command path that the runner puts before the array.
+ */
 function expandArgTokenSequences(
   arrayExpr: ts.ArrayLiteralExpression,
   bindings: ReadonlyMap<string, readonly string[]>,
+  commandPrefix: readonly string[],
 ): string[][] {
-  let prefixes: string[][] = [[]]
+  let prefixes: string[][] = [
+    [...commandPrefix],
+  ]
   for (const elem of arrayExpr.elements) {
     if (ts.isSpreadElement(elem))
       break
@@ -269,13 +343,14 @@ export function extractCoveredCommandsFromSource(
       if (localArrays.size > 0) {
         const scanStmt = (n: ts.Node) => {
           if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) {
-            const argIdx = RUNNER_CALLS[n.expression.text]
-            if (argIdx !== undefined && n.arguments[argIdx]) {
-              const arg = unwrapExpression(n.arguments[argIdx])
+            const runner = RUNNER_CALLS.get(n.expression.text)
+            const argument = runner && n.arguments[runner.argIndex]
+            if (runner && argument) {
+              const arg = unwrapExpression(argument)
               if (ts.isIdentifier(arg)) {
                 const arr = localArrays.get(arg.text)
                 if (arr) {
-                  for (const seq of expandArgTokenSequences(arr, bindings))
+                  for (const seq of expandArgTokenSequences(arr, bindings, runner.commandPrefix))
                     matchTokens(seq)
                 }
               }
@@ -293,11 +368,22 @@ export function extractCoveredCommandsFromSource(
       if (wrapped && knownLeafCommands.has(wrapped))
         covered.add(wrapped)
 
-      const argIdx = RUNNER_CALLS[callee]
-      if (argIdx !== undefined && node.arguments[argIdx]) {
-        const arg = unwrapExpression(node.arguments[argIdx])
+      const shellIndex = SHELL_COMMAND_CALLS.get(callee)
+      const shellArgument = shellIndex === undefined
+        ? undefined
+        : node.arguments[shellIndex]
+      const shellLine = shellArgument && literalShellText(shellArgument)
+      if (shellLine !== undefined) {
+        for (const tokens of leapmuxCommandsInShellLine(shellLine))
+          matchTokens(tokens)
+      }
+
+      const runner = RUNNER_CALLS.get(callee)
+      const argument = runner && node.arguments[runner.argIndex]
+      if (runner && argument) {
+        const arg = unwrapExpression(argument)
         if (ts.isArrayLiteralExpression(arg)) {
-          for (const seq of expandArgTokenSequences(arg, bindings))
+          for (const seq of expandArgTokenSequences(arg, bindings, runner.commandPrefix))
             matchTokens(seq)
         }
       }

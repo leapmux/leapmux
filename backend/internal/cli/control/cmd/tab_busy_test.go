@@ -343,11 +343,12 @@ func TestInspectTabsBusy_SkipsViewerTabs(t *testing.T) {
 	busy, err := inspectTabsBusy(call, []tabRef{
 		{tabType: leapmuxv1.TabType_TAB_TYPE_FILE, tabID: "file-1"},
 		{tabType: leapmuxv1.TabType_TAB_TYPE_IMAGE, tabID: "img-1"},
+		{tabType: leapmuxv1.TabType_TAB_TYPE_BROWSER, tabID: "browser-1"},
 	})
 
 	assert.Empty(t, busy)
 	require.NoError(t, err)
-	assert.Empty(t, asked, "a FILE or IMAGE tab is a viewer; nothing to ask about")
+	assert.Empty(t, asked, "a FILE, IMAGE or BROWSER tab is a viewer; nothing to ask about")
 }
 
 // --- tile close ------------------------------------------------------------

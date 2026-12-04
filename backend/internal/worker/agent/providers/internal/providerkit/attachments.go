@@ -3,8 +3,12 @@ package providerkit
 import (
 	"encoding/base64"
 	"fmt"
+	"path"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -95,6 +99,51 @@ func BuildInlineTextAttachmentBlock(attachment agent.ClassifiedAttachment) strin
 	}
 	builder.WriteString("</attached-file>")
 	return builder.String()
+}
+
+// AttachmentFileName returns a file name for an attachment that the Worker
+// writes into a directory of its own. The name is the base name of filename,
+// so the file stays inside the directory, and it is unique within one message:
+// a second `notes.md` becomes `notes-2.md`, or the next free number when
+// another file of the message has that name too. fallback replaces a filename
+// that has no base name, such as "" or "..". taken holds the names that the
+// message already uses, and AttachmentFileName adds the name it returns.
+func AttachmentFileName(filename, fallback string, taken map[string]bool) string {
+	return uniqueAttachmentName(attachmentBaseName(filename, fallback), taken)
+}
+
+// attachmentBaseName returns the base name of filename that a file may take,
+// or fallback when filename has none.
+//
+// It reads filename with slash semantics on every platform, so a Windows
+// backslash separator cannot survive into the name. It replaces each colon,
+// so neither a drive prefix such as "C:" nor a Windows stream name reaches
+// the file system, and each control character, so the name stays on one line
+// where a message states it.
+func attachmentBaseName(filename, fallback string) string {
+	base := path.Base(path.Clean("/" + strings.ReplaceAll(filename, `\`, "/")))
+	if base == "" || base == "." || base == "/" || base == ".." {
+		return fallback
+	}
+	return strings.Map(func(r rune) rune {
+		if r == ':' || unicode.IsControl(r) {
+			return '_'
+		}
+		return r
+	}, base)
+}
+
+// uniqueAttachmentName returns base, or base with a number before its
+// extension when taken holds base, and adds the result to taken.
+func uniqueAttachmentName(base string, taken map[string]bool) string {
+	ext := filepath.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	name := base
+	for n := 2; taken[name]; n++ {
+		name = stem + "-" + strconv.Itoa(n) + ext
+	}
+	taken[name] = true
+	return name
 }
 
 // attachedFileAttribute escapes an attribute value of the attached-file

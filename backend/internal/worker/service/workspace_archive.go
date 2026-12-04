@@ -306,7 +306,7 @@ func archiveTabIDs(owner userid.UserID, tabs []*leapmuxv1.TabIdent) (archiveTabS
 				terminalSeen[tab.GetTabId()] = struct{}{}
 				set.terminals = append(set.terminals, tab.GetTabId())
 			}
-		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
+		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_BROWSER:
 			// Payload-backed tabs own no process, so they take no teardown --
 			// but they DO take the flag, because they are references for the
 			// quake reference count and an archived tab is not a live one.
@@ -341,7 +341,8 @@ func archivableTabType(tabType leapmuxv1.TabType) bool {
 	case leapmuxv1.TabType_TAB_TYPE_AGENT,
 		leapmuxv1.TabType_TAB_TYPE_TERMINAL,
 		leapmuxv1.TabType_TAB_TYPE_FILE,
-		leapmuxv1.TabType_TAB_TYPE_IMAGE:
+		leapmuxv1.TabType_TAB_TYPE_IMAGE,
+		leapmuxv1.TabType_TAB_TYPE_BROWSER:
 		return true
 	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
 		return false
@@ -351,6 +352,15 @@ func archivableTabType(tabType leapmuxv1.TabType) bool {
 }
 
 func (svc *Service) stopArchivedTabs(changed archiveTabSet) {
+	// A BROWSER tab of the archived workspace closes its browser context and
+	// keeps its session, which reopens at its stored URL on its next use after
+	// the workspace is unarchived. A payload tab of another kind has no
+	// session, so the call does nothing for it.
+	if svc.Browsers != nil {
+		for _, ref := range changed.payloads {
+			svc.Browsers.SuspendSession(ref.tabID)
+		}
+	}
 	agentStarts := make(map[string]*startupEntry, len(changed.agents))
 	for _, agentID := range changed.agents {
 		agentStarts[agentID] = svc.AgentStartup.cancelForArchive(agentID)

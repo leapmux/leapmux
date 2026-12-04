@@ -44,3 +44,18 @@ WHERE user_id = sqlc.arg(user_id) AND tab_id = sqlc.arg(tab_id)
 INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, payload, working_dir)
 VALUES (?, ?, ?, ?, ?)
 ;
+
+-- name: ListWorkerTabPayloadsByUserAndType :many
+-- The payload tabs of one kind of an owner, newest first: by created_at,
+-- then by rowid for two rows of the same instant. An agent's default BROWSER
+-- tab is the first of these that it owns or is bound to; the owner and the
+-- binding live in the payload blob, so the caller decodes each row.
+SELECT * FROM worker_tab_payloads
+WHERE user_id = ? AND tab_type = ?
+ORDER BY created_at DESC, rowid DESC;
+
+-- name: UpdateWorkerTabPayload :execrows
+-- Rewrites a payload in place, such as a BROWSER tab's stored URL or binding.
+-- It never inserts, so a rewrite that races the tab's close changes nothing,
+-- and its row count tells the caller whether to publish the change.
+UPDATE worker_tab_payloads SET payload = ? WHERE user_id = ? AND tab_id = ?;

@@ -570,6 +570,8 @@ type scriptedOpenChannel struct {
 	mu           sync.Mutex
 	unregistered bool
 	other        []string
+	// openPayload is the OpenTunnelConn request that the dial sent.
+	openPayload []byte
 	// sent receives each other request's method too, so a test can wait for a
 	// request that the conn sends from a goroutine of its own.
 	sent chan string
@@ -582,7 +584,7 @@ func (c *scriptedOpenChannel) UnregisterStream(uint64) {
 	c.mu.Unlock()
 }
 
-func (c *scriptedOpenChannel) SendRPCNoWait(_ context.Context, method string, _ []byte, handlers RPCHandlers) (uint64, error) {
+func (c *scriptedOpenChannel) SendRPCNoWait(_ context.Context, method string, payload []byte, handlers RPCHandlers) (uint64, error) {
 	if method != leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure {
 		c.mu.Lock()
 		c.other = append(c.other, method)
@@ -596,6 +598,9 @@ func (c *scriptedOpenChannel) SendRPCNoWait(_ context.Context, method string, _ 
 	if handlers.Response != nil {
 		return 0, errors.New("OpenTunnelConn is server-streaming; the dial must not wait for a unary response")
 	}
+	c.mu.Lock()
+	c.openPayload = payload
+	c.mu.Unlock()
 	for _, frame := range c.frames {
 		handlers.Stream(frame)
 	}
@@ -629,11 +634,67 @@ func dialScripted(t *testing.T, frames ...*leapmuxv1.InnerStreamMessage) (*Conn,
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	ch := &scriptedOpenChannel{ctx: ctx, frames: frames, sent: make(chan string, 8)}
-	conn, err := dialTunnelContext(ctx, ch, "example.test", 443)
+	conn, err := dialTunnelContext(ctx, ch, "example.test", 443, DialOptions{})
 	if conn != nil {
 		t.Cleanup(func() { _ = conn.Close() })
 	}
 	return conn, ch, err
+}
+
+// openRequest decodes the OpenTunnelConn request that the dial sent.
+func (c *scriptedOpenChannel) openRequest(t *testing.T) *leapmuxv1.OpenTunnelConnRequest {
+	t.Helper()
+	c.mu.Lock()
+	payload := c.openPayload
+	c.mu.Unlock()
+	require.NotNil(t, payload, "the dial sent no OpenTunnelConn request")
+	var req leapmuxv1.OpenTunnelConnRequest
+	require.NoError(t, proto.Unmarshal(payload, &req))
+	return &req
+}
+
+// A browser egress dial states browser_egress in its request; a plain dial,
+// which DialTunnelContext makes with the zero options, does not.
+func TestDialTunnelStatesBrowserEgressOnlyWhenAsked(t *testing.T) {
+	for name, tc := range map[string]struct {
+		opts DialOptions
+		want bool
+	}{
+		"browser egress":   {opts: DialOptions{BrowserEgress: true}, want: true},
+		"the zero options": {opts: DialOptions{}, want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			ch := &scriptedOpenChannel{ctx: ctx, frames: []*leapmuxv1.InnerStreamMessage{openedFrame(t)}, sent: make(chan string, 8)}
+			conn, err := dialTunnelContext(ctx, ch, "example.test", 443, tc.opts)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = conn.Close() })
+			req := ch.openRequest(t)
+			assert.Equal(t, tc.want, req.GetBrowserEgress())
+			assert.Equal(t, "example.test", req.GetTargetAddr())
+			assert.Equal(t, uint32(443), req.GetTargetPort())
+		})
+	}
+}
+
+// Conn.AddressClass returns the class that the `opened` event carried, and
+// UNSPECIFIED when the event carried none, as a plain dial's does.
+func TestConnAddressClassIsTheClassOfTheOpenedEvent(t *testing.T) {
+	for name, class := range map[string]leapmuxv1.TunnelAddressClass{
+		"local":   leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_LOCAL,
+		"private": leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_PRIVATE,
+		"public":  leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_PUBLIC,
+		"none":    leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_UNSPECIFIED,
+	} {
+		t.Run(name, func(t *testing.T) {
+			conn, _, err := dialScripted(t, tunnelEventFrame(t, &leapmuxv1.TunnelConnEvent{
+				Event: &leapmuxv1.TunnelConnEvent_Opened{Opened: &leapmuxv1.TunnelConnOpened{AddressClass: class}},
+			}))
+			require.NoError(t, err)
+			assert.Equal(t, class, conn.AddressClass())
+		})
+	}
 }
 
 func TestDialTunnelCompletesOnTheOpenedEvent(t *testing.T) {
@@ -773,7 +834,7 @@ func TestConnReadReportsAFrameThatTheChannelRejectedAfterTheOpen(t *testing.T) {
 		rejection: &channelwire.RPCError{Code: errCodeResourceExhausted, Message: "message too large"},
 		sent:      make(chan string, 8),
 	}
-	conn, err := dialTunnelContext(ctx, ch, "example.test", 443)
+	conn, err := dialTunnelContext(ctx, ch, "example.test", 443, DialOptions{})
 	require.NoError(t, err, "the rejection came after the open, so the dial succeeds")
 	t.Cleanup(func() { _ = conn.Close() })
 
@@ -851,7 +912,7 @@ func TestDialTunnelClosesTheRemoteConnWhenItsContextEndsBeforeTheOpenedEvent(t *
 	operationCtx, cancelOperation := context.WithCancel(context.Background())
 	cancelOperation()
 
-	conn, err := dialTunnelContext(operationCtx, ch, "example.test", 443)
+	conn, err := dialTunnelContext(operationCtx, ch, "example.test", 443, DialOptions{})
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, conn)
 	assert.True(t, ch.unregistered.Load(), "the abandoned dial releases its stream registration")
@@ -876,7 +937,7 @@ func TestDialTunnelFailsWhenTheChannelEndsBeforeTheOpenedEvent(t *testing.T) {
 		cancelChannel()
 		ch := &silentOpenChannel{ctx: channelCtx, closeRequests: make(chan string, 1)}
 
-		conn, err := dialTunnelContext(context.Background(), ch, "example.test", 443)
+		conn, err := dialTunnelContext(context.Background(), ch, "example.test", 443, DialOptions{})
 		require.ErrorIs(t, err, context.Canceled)
 		assert.Nil(t, conn)
 		assert.True(t, ch.unregistered.Load(), "the failed dial releases its stream registration")

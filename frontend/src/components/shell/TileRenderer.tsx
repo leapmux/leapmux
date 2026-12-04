@@ -8,6 +8,7 @@ import type { BusyTab } from './tabBusyProbe'
 import type { TileActions, TilePopAction } from './TileActionsMenu'
 import type { useAgentOperations } from './useAgentOperations'
 import type { useTerminalOperations } from './useTerminalOperations'
+import type { SystemBrowserTarget } from '~/components/browser/openInSystemBrowser'
 import type { AgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import type { AgentLifecycleProps, ChatTimelineProps } from '~/components/chat/ChatView'
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
@@ -32,7 +33,7 @@ import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore, SplitOrientation, TilePredicates } from '~/stores/layout.store'
 import type { LayoutOwner } from '~/stores/layoutOwner'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
-import type { AgentTab, FileTab, ImageTab, Tab, TerminalTab } from '~/stores/tab.types'
+import type { AgentTab, BrowserTab, FileTab, ImageTab, Tab, TerminalTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
@@ -40,6 +41,7 @@ import type { WorkerOnlineStore } from '~/stores/workerOnline.store'
 import { createEffect, createMemo, createSignal, For, mapArray, onCleanup, Show, untrack } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { workerAgent } from '~/api/workerRpc'
+import { BrowserPane } from '~/components/browser/BrowserPane'
 import { AgentEditorPanel } from '~/components/chat/AgentEditorPanel'
 import { queueHeadAction } from '~/components/chat/agentInputQueuePolicy'
 import { AgentInputRecoveryDialog } from '~/components/chat/AgentInputRecoveryDialog'
@@ -60,6 +62,7 @@ import { bindBranchActions, focusedBranchAction } from '~/components/workspace/b
 import { tabGitToplevelForKey } from '~/components/workspace/branchKeys'
 import { AgentInputQueuePauseReason, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitFileStatusCode, TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { isTabOnScreen } from '~/hooks/watchPlan'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { createStableKeys } from '~/lib/keyedRows'
 import { detectFlavor, parentDirectory, relativeUnder } from '~/lib/paths'
@@ -73,6 +76,7 @@ import { warningText } from '~/styles/shared.css'
 import { createAgentInputQueueOperations } from './agentInputQueueOperations'
 import { createAgentInputRecoveryOperations } from './agentInputRecoveryOperations'
 import * as styles from './AppShell.css'
+import { createBrowserAgentDirectory } from './browserAgentDirectory'
 import { closePlanWithDispose, createCloseFlow } from './closeFlow'
 import { EmptyTilePlaceholder } from './EmptyTilePlaceholder'
 import { renameTab } from './renameTab'
@@ -163,6 +167,12 @@ interface TileRendererOpts {
     newShellLoading: () => boolean
     newAgentDialog: DialogState<NewTabTarget>
     newTerminalDialog: DialogState<NewTabTarget>
+    /**
+     * Open a Browser tab, or the New browser tab dialog when there is a Worker
+     * to choose. An empty target follows the current tab context, as the agent
+     * and terminal actions do; see `requestBrowserOpen`.
+     */
+    openBrowser: (target?: NewTabTarget) => void
   }
   /** Shell chrome state and the mobile overlay owner. */
   chrome: {
@@ -224,6 +234,12 @@ interface TileRendererOpts {
   /** Activate a local Markdown link or standalone local image clicked inside a tab pane. */
   onActivateLocalLink?: (rawHref: string, source: LocalLinkActivationSource) => void
   /**
+   * Open a Browser tab's page in the system's browser. The Desktop app
+   * supplies it; omit it in the web client, whose Browser tabs then offer no
+   * Open in system browser.
+   */
+  openInSystemBrowser?: ((target: SystemBrowserTarget) => void) | undefined
+  /**
    * Shared landmark-label cache instantiated by the shell alongside `chatStore`
    * so store invalidations and rail/outline reads observe the same cache.
    * Defaults to an isolated per-renderer cache when omitted in standalone tests.
@@ -248,6 +264,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
   } = opts.stores
   const { agentOps, termOps } = opts.ops
   const mruEditorDeps = opts.mruEditorDeps
+  const openBrowserPage = opts.openInSystemBrowser
 
   // The title of an agent tab in any workspace, by its id. A message from
   // another agent states its sender by it, in the transcript and in the queue.
@@ -290,6 +307,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     newShellLoading,
     newAgentDialog,
     newTerminalDialog,
+    openBrowser,
   } = opts.newTab
   const { isMobileLayout, mobileOverlay } = opts.chrome
   const { focusEditorRef, getScrollStateRef, forceScrollToBottomRef } = opts.refs
@@ -838,6 +856,11 @@ export function createTileRenderer(opts: TileRendererOpts) {
         activateTile(tileId)
         newTerminalDialog.open({})
       },
+      onNewBrowser: () => {
+        activateTile(tileId)
+        openBrowser()
+      },
+      ...optionalProp('browserInfo', workerInfoStore.workerInfo(workerId) ?? undefined),
       ...(providers !== undefined
         ? { availableProviders: providers }
         : {}),
@@ -967,14 +990,21 @@ export function createTileRenderer(opts: TileRendererOpts) {
         ? t
         : null
     }
-    // One pass over the tile's tabs produces buckets for the four For loops
-    // below. The source `getTabsForTile` is itself memoised, so this memo only
-    // re-runs when something in the tile actually changed.
+    const browserTab = () => {
+      const t = tab()
+      return t?.type === TabType.BROWSER
+        ? t
+        : null
+    }
+    // One pass over the tile's tabs produces buckets for the For loops below.
+    // The source `getTabsForTile` is itself memoised, so this memo only re-runs
+    // when something in the tile actually changed.
     const tabsByType = createMemo(() => {
       const agent: AgentTab[] = []
       const file: FileTab[] = []
       const image: ImageTab[] = []
       const terminal: TerminalTab[] = []
+      const browser: BrowserTab[] = []
       for (const t of view.forTile(tileId)) {
         if (t.type === TabType.AGENT)
           agent.push(t)
@@ -984,8 +1014,16 @@ export function createTileRenderer(opts: TileRendererOpts) {
           image.push(t)
         else if (t.type === TabType.TERMINAL)
           terminal.push(t)
+        else if (t.type === TabType.BROWSER)
+          browser.push(t)
       }
-      return { agent, file, image, terminal }
+      return {
+        agent,
+        file,
+        image,
+        terminal,
+        browser,
+      }
     })
     // The panes below key their `<For>`s on TAB IDs, not on the `Tab` objects.
     //
@@ -1006,6 +1044,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     const tileAgentTabIds = createStableKeys(() => tabsByType().agent, t => t.id)
     const tileFileTabIds = createStableKeys(() => tabsByType().file, t => t.id)
     const tileImageTabIds = createStableKeys(() => tabsByType().image, t => t.id)
+    const tileBrowserTabIds = createStableKeys(() => tabsByType().browser, t => t.id)
     const tileTerminals = () => tabsByType().terminal
     const agentScrollStates = new Map<string, () => SavedViewportScroll | undefined>()
     const agentScrollToBottoms = new Map<string, () => void>()
@@ -1412,6 +1451,45 @@ export function createTileRenderer(opts: TileRendererOpts) {
           }}
         </For>
 
+        <For each={tileBrowserTabIds()}>
+          {(browserTabId) => {
+            // Resolved reactively from the id, for the reason the FILE pane
+            // gives: the pane must survive a metadata change -- a new page
+            // URL, a binding -- instead of remounting, which would drop its
+            // stream and its drawn frame.
+            const bt = createMemo(() => view.getBrowserTab(browserTabId))
+            const agents = createBrowserAgentDirectory({
+              view,
+              repoGitStore,
+              agentActivityStore,
+              // The tile of the Browser tab takes the new agent, and its tab
+              // context fills a target that the tab leaves open. The Browser
+              // tab stays on screen, so its pick popover stays too.
+              openAgent: (target) => {
+                activateTile(tileId)
+                return agentOps.handleOpenAgent(undefined, target, { select: false })
+              },
+            }, bt)
+            return (
+              <div class={styles.tilePane} classList={{ [styles.tilePaneHidden]: browserTab()?.id !== browserTabId }}>
+                <BrowserPane
+                  tabId={browserTabId}
+                  workerId={bt()?.workerId ?? ''}
+                  ownerTabId={bt()?.ownerTabId}
+                  boundAgentId={bt()?.boundAgentId}
+                  onScreen={isTabOnScreen(bt(), activeWorkspace()?.id ?? null, selection.activeKeyForTile)}
+                  archived={isActiveWorkspaceArchived()}
+                  resolveTab={id => view.getAgentTab(id) ?? view.getTerminalTab(id)}
+                  agents={agents}
+                  onOpenInSystemBrowser={openBrowserPage === undefined
+                    ? undefined
+                    : url => openBrowserPage({ workerId: bt()?.workerId ?? '', url })}
+                />
+              </div>
+            )
+          }}
+        </For>
+
         <Show when={!tab() && activeWorkspace()}>
           <EmptyTilePlaceholder
             archived={isActiveWorkspaceArchived()}
@@ -1423,6 +1501,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
             onOpenTerminal={() => {
               focusTile(tileId)
               termOps.handleOpenTerminal()
+            }}
+            onOpenBrowser={() => {
+              focusTile(tileId)
+              openBrowser()
             }}
           />
         </Show>

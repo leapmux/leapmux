@@ -47,7 +47,7 @@ Run `leapmux --help` or `leapmux help <command>` for live usage. Unambiguous com
 
 | Group | Commands | Reference |
 |---|---|---|
-| Daily Work | `tree`, `workspace`, `section`, `tab`, `agent`, `terminal`, `events`, `notify`, `notification` | [Workspaces & Tabs](/docs/reference/commands/workspaces-and-tabs/), [Agents](/docs/reference/commands/agents/), [Terminals](/docs/reference/commands/terminals/) |
+| Daily Work | `tree`, `workspace`, `section`, `tab`, `agent`, `terminal`, `browser`, `events`, `notify`, `notification` | [Workspaces & Tabs](/docs/reference/commands/workspaces-and-tabs/), [Agents](/docs/reference/commands/agents/), [Terminals](/docs/reference/commands/terminals/), [Browser](/docs/reference/commands/browser/) |
 | Files & Git | `file`, `git`, `worktree` | [Git & Files](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`, `window`, `layout` | [Layout & Windows](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `ssh`, `tunnel` | [Auth & Session](/docs/reference/commands/auth-and-session/), [Workers & Events](/docs/reference/commands/workers-and-events/) |
@@ -79,7 +79,7 @@ Run `leapmux --help` or `leapmux help <command>` for live usage. Unambiguous com
 
 ## Mode commands
 
-Every `leapmux daemon <mode>` requires a subcommand. The first eight work in every mode; `daemon worker` adds three Worker commands. Use `run` only in containers.
+Every `leapmux daemon <mode>` requires a subcommand. The first eight work in every mode; `daemon worker` adds four Worker commands. Use `run` only in containers.
 
 | Command | Action |
 |---|---|
@@ -94,6 +94,7 @@ Every `leapmux daemon <mode>` requires a subcommand. The first eight work in eve
 | `daemon worker register` | Registers Worker and saves credentials without starting. |
 | `daemon worker deregister` | Deletes Worker on Hub and removes local credentials (stopped only). |
 | `daemon worker cross-worker-pins` | Manages local trust-on-first-use (TOFU) pin store. |
+| `daemon worker browser` | Installs, lists the system packages of, and checks the browser of browser tabs. |
 
 `start`, `restart`, `enable`, and `run` accept and persist mode runtime flags. `stop`, `status`, `logs`, and `disable` take only `--data-dir`, `--config`, and the options below:
 
@@ -106,7 +107,7 @@ Every `leapmux daemon <mode>` requires a subcommand. The first eight work in eve
 | `--environment-file` | `start`, `restart`, `enable`, `up` | none | YAML env-var map for service (`--environment-file=` clears it). |
 | `-f`, `--follow` | `logs` | off | Stream new log lines. |
 | `-n`, `--lines` | `logs` | `100` | Trailing lines (`0` = full log). |
-| `--json` | `status`, `logs`, `start`, `stop`, `restart`, `enable`, `disable`, `up`, `down`, `worker cross-worker-pins`, `recover *` | off | One `{"data": ...}` line (per-entry JSON lines for `logs --follow --json`). `worker register`/`deregister` accept `--json` syntactically but print plain text. |
+| `--json` | `status`, `logs`, `start`, `stop`, `restart`, `enable`, `disable`, `up`, `down`, `worker cross-worker-pins`, `worker browser`, `recover *` | off | One `{"data": ...}` line (per-entry JSON lines for `logs --follow --json`). `worker register`/`deregister` accept `--json` syntactically but print plain text. |
 
 **Exit codes:** `status` exits `0` running (including disconnected Worker or `dev` awaiting `/setup`), `8` stopped, `1` failed/unresponsive, `2` usage. Other mode commands and `recover` print `error: <code>: <message>` on stderr (`{"error": ...}` with `--json`) using the [CLI Guide](/docs/using/cli-guide/) exit codes (`Ctrl+C` exits `130`).
 
@@ -181,13 +182,22 @@ Standalone outbound-only Worker (`daemon worker register` once, then `start`/`re
 | `--max-message-size` | `0` (`16 MiB`) | Max payload size in bytes. |
 | `--agent-startup-timeout` / `--api-timeout` | `5m` / `10s` | Agent startup and JSON-RPC timeouts. |
 | `--agent-startup-concurrency` | `0` (`min(4, CPUs)`) | Concurrent agent restorations on restart. |
+| `--browser-enabled` / `--browser-download` | `true` / `true` | Allow browser tabs; download the pinned Chrome for Testing when no browser is installed. |
+| `--browser-executable` | *(empty → pinned Chrome for Testing)* | The browser that the Worker runs for browser tabs. |
+| `--browser-idle-timeout` / `--browser-max-sessions` | `15m` / `16` | Stop the idle browser after this long; maximum browser tabs at once. |
+| `--browser-no-sandbox` | `false` | Run the browser without its sandbox (a container that runs as root needs it). |
+| `--browser-window` | `auto` (`off` for a standalone Worker) | Give each page of the browser a window on this computer's display: `auto`, `on`, or `off`. For now, the window works on macOS only. |
 | `--db-max-conns` / `--db-cache-size` / `--db-mmap-size` | `4` / `0` / `0` | Worker SQLite pool, page cache, mmap bytes. |
 
-#### `worker register`, `worker deregister`, and `worker cross-worker-pins`
+#### `worker register`, `worker deregister`, `worker cross-worker-pins`, and `worker browser`
 
 - **`daemon worker register --hub <url> --registration-key <key> [--timeout 5m] [--data-dir] [--config]`** — registers and saves credentials without starting (`--hub` accepts `http[s]://`, `unix:`, `npipe:`; flags only). Re-running with identical values resumes an interrupted registration; existing credentials are refused.
 - **`daemon worker deregister [--timeout 30s] [--data-dir] [--config]`** — deletes Worker on Hub and removes `state.json` (keeps `worker.db`). Stop Worker first; credentials remain if deletion cannot be confirmed.
 - **`daemon worker cross-worker-pins <list|get <id>|remove <id>> [--data-dir] [--config]`** — local-only sibling-Worker TOFU pins (no running Worker). `get`/`remove` exit `4` (`not_found`) when absent; `--json` emits `{"data": {"pins": [...]}}` or `{"data": {"removed": "<id>"}}`.
+- **`daemon worker browser <install|deps|check> [--data-dir] [--config]`** — local-only commands for the browser of browser tabs (no running Worker):
+  - **`install [--dir <dir>] [--link <path>]`** downloads and verifies the pinned Chrome for Testing. Without `--dir`, it installs into the Worker's data directory and removes each older version that no process runs. With `--dir`, it removes nothing. `--link` makes `<path>` a symbolic link to the executable, and `-q` prints the executable alone.
+  - **`deps [--exe <path>]`** prints, one per line, the Debian or Ubuntu packages that the `deb.deps` of Chrome for Testing needs, with the `t64` names of Ubuntu 24.04 and later. It prints nothing outside Linux or without `apt-cache`.
+  - **`check [--exe <path>] [--stray-traffic]`** starts the browser as the Worker does and prints its version. It exits `7` (`unavailable`) with the message that a browser tab shows when the browser cannot start, and `4` (`not_found`) when no browser is installed; it downloads nothing. `--stray-traffic` also fails when the browser connects anywhere but a loopback page by itself.
 
 ## `version`, `recover`, `commands`, and `completion`
 
@@ -220,6 +230,8 @@ Hub modes (`hub`, `solo`, `dev`) read `LEAPMUX_HUB_*`; standalone Workers read `
 | `LEAPMUX_WORKER_DATA_DIR` | Worker `data_dir` | `/var/lib/leapmux/worker` |
 | `LEAPMUX_WORKER_ENCRYPTION_MODE` | Worker `encryption_mode` | `post-quantum` |
 | `LEAPMUX_WORKER_SSH_ENABLED` | Worker `ssh_enabled` | `true` |
+| `LEAPMUX_WORKER_BROWSER_EXECUTABLE` | Worker `browser_executable` | `/usr/bin/chromium` |
+| `LEAPMUX_HUB_BROWSER_EXECUTABLE` | Solo/Dev `browser_executable` (bundled Worker) | `/usr/bin/chromium` |
 | `LEAPMUX_WORKER_LOG_LEVEL` | Worker `log_level` | `info` |
 | `LEAPMUX_WORKER_AGENT_STARTUP_CONCURRENCY` | Worker `agent_startup_concurrency` | `4` |
 

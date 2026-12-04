@@ -1,0 +1,19 @@
+<!doctype html>
+<title>react18</title>
+<div id="root"><div class="bar"><span>Ready</span><button id="save" type="submit">Save</button></div></div>
+<script>
+// React 18's development build gives a host fiber a _debugSource. The fiber
+// on the node is the stale alternate: its file is gone, and only the
+// committed fiber of the root's current tree names the right one.
+const save = document.getElementById('save')
+const owner = { type: { name: 'SaveBar' } }
+const hostRoot = { tag: 3, return: null, sibling: null }
+hostRoot.stateNode = { current: hostRoot }
+const committed = { tag: 5, stateNode: save, return: hostRoot, child: null, sibling: null, _debugOwner: owner,
+  _debugSource: { fileName: '%WORKING_DIR%/src/SaveBar.tsx', lineNumber: 8, columnNumber: 7 } }
+const alternate = { tag: 5, stateNode: save, return: hostRoot, child: null, sibling: null, _debugOwner: owner,
+  _debugSource: { fileName: '%WORKING_DIR%/src/Stale.tsx', lineNumber: 3, columnNumber: 1 } }
+hostRoot.child = committed
+save.__reactFiber$r18 = alternate
+document.title = 'react18 ready'
+</script>

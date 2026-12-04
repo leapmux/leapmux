@@ -35,11 +35,12 @@ type ActivityCheck
     | { status: 'ready', tabs: BusyTab[] }
     | { status: 'failed', tabs: BusyTab[], message: string }
 
-function countTabs(tabs: readonly Tab[]): { agents: number, terminals: number, files: number, images: number } {
+function countTabs(tabs: readonly Tab[]): { agents: number, terminals: number, files: number, images: number, browsers: number } {
   let agents = 0
   let terminals = 0
   let files = 0
   let images = 0
+  let browsers = 0
   for (const t of tabs) {
     if (isAgentTab(t))
       agents++
@@ -49,8 +50,16 @@ function countTabs(tabs: readonly Tab[]): { agents: number, terminals: number, f
       files++
     else if (t.type === TabType.IMAGE)
       images++
+    else if (t.type === TabType.BROWSER)
+      browsers++
   }
-  return { agents, terminals, files, images }
+  return {
+    agents,
+    terminals,
+    files,
+    images,
+    browsers,
+  }
 }
 
 interface DeleteBranchDialogProps {
@@ -556,6 +565,9 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
                   : 0,
                 images: isWorktree()
                   ? tabCounts.images
+                  : 0,
+                browsers: isWorktree()
+                  ? tabCounts.browsers
                   : 0,
                 willStop: isWorktree(),
               }}

@@ -396,3 +396,11 @@ func TestDelegationCeilingExcludesWorkerAdmin(t *testing.T) {
 		assert.Falsef(t, ceiling.Allows(adminScope), "delegation ceiling must exclude %s", adminScope)
 	}
 }
+
+func TestDelegationCeilingReadsAndDrivesBrowsersButNeverControlsThem(t *testing.T) {
+	ceiling := authscope.DelegationCeiling()
+	assert.True(t, ceiling.Allows(leapmuxv1.Scope_SCOPE_BROWSER_READ))
+	assert.True(t, ceiling.Allows(leapmuxv1.Scope_SCOPE_BROWSER_WRITE))
+	assert.False(t, ceiling.Allows(leapmuxv1.Scope_SCOPE_BROWSER_CONTROL),
+		"an agent must never act as the user in a browser tab")
+}

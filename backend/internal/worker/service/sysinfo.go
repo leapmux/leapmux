@@ -26,7 +26,25 @@ func registerSysInfoHandlers(d ownerOnlyRegistrar, svc *Service) {
 			Build:           version.BuildInfoProto(),
 			SshHostsEnabled: svc.SshEnabled,
 			SshAvailable:    sshErr == nil,
+			Browser:         svc.browserAvailability(),
 		})
 	})
 	registerSkillsHandlers(d, svc)
+}
+
+// browserAvailability reports whether this Worker can run a browser, from
+// the manager's probe, which never downloads.
+func (svc *Service) browserAvailability() *leapmuxv1.BrowserAvailability {
+	out := &leapmuxv1.BrowserAvailability{Enabled: svc.BrowserEnabled}
+	if svc.Browsers == nil {
+		out.Reason = "This Worker runs no browser manager."
+		return out
+	}
+	availability := svc.Browsers.Availability()
+	out.Available = availability.Available
+	out.Executable = availability.Executable
+	out.Version = availability.Version
+	out.Reason = availability.Reason
+	out.InstallCommand = availability.InstallCommand
+	return out
 }

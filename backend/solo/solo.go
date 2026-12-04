@@ -26,6 +26,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/logging"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/internal/workerkeys"
 	"github.com/leapmux/leapmux/lifecycle"
@@ -1222,6 +1223,10 @@ func bringUpLocalWorker(ctx context.Context, p workerBringUp) error {
 	// running hub's settings snapshot rather than the launcher's config.
 	snap := p.server.SettingsManager().Snapshot(ctx)
 	workerTimeouts := settings.KeyTimeouts
+	browserSettings, err := browserSettingsFromExtras(p.hubCfg)
+	if err != nil {
+		return err
+	}
 
 	// readiness carries the worker's own verdict to this bring-up: nil
 	// after local initialization and Hub identity acceptance, or its failure
@@ -1292,6 +1297,7 @@ func bringUpLocalWorker(ctx context.Context, p workerBringUp) error {
 			AgentStartupConcurrency: p.hubCfg.ExtraInt("agent_startup_concurrency", 0),
 			EncryptionMode:          workerconfig.ParseEncryptionMode(p.hubCfg.ExtraString("encryption_mode", "")),
 			UseLoginShell:           p.hubCfg.ExtraBool("use_login_shell", true),
+			Browser:                 browserSettings,
 			SshEnabled:              true,
 			SshAuthBroker:           p.sshAuthBroker,
 			HubBridgeDial:           p.server.BridgeDial,
@@ -1656,7 +1662,41 @@ func defaultExtraFlags() []hubconfig.ExtraFlagDef {
 		hubconfig.BoolExtraFlag("use-login-shell", "use_login_shell", "", "wrap each agent invocation in the user's login shell", true),
 		hubconfig.IntExtraFlag("max-incomplete-chunked", "max_incomplete_chunked", "Timeout and limit options", fmt.Sprintf("maximum in-flight chunked sequences per channel for the embedded worker (0 = %d)", contracts.DefaultMaxIncompleteChunked), 0),
 		hubconfig.IntExtraFlag("agent-startup-concurrency", "agent_startup_concurrency", "Timeout and limit options", fmt.Sprintf("how many agents the embedded worker brings back at once after a restart (0 = %d, or the CPU count when that is lower)", workerconfig.DefaultMaxStartupConcurrency), 0),
+		hubconfig.BoolExtraFlag("browser-enabled", "browser_enabled", "Browser options", "allow browser tabs on the embedded worker", true),
+		hubconfig.StringExtraFlag("browser-executable", "browser_executable", "Browser options", "the browser that the embedded worker runs for browser tabs (default: the pinned Chrome for Testing)", ""),
+		hubconfig.BoolExtraFlag("browser-download", "browser_download", "Browser options", "let the embedded worker download the pinned Chrome for Testing when no browser is installed", true),
+		hubconfig.StringExtraFlag("browser-idle-timeout", "browser_idle_timeout", "Browser options", "stop the embedded worker's browser when no browser tab is used for this long, such as 15m", workerconfig.DefaultBrowserIdleTimeout.String()),
+		hubconfig.IntExtraFlag("browser-max-sessions", "browser_max_sessions", "Browser options", fmt.Sprintf("maximum browser tabs that run at once on the embedded worker (0 = %d)", workerconfig.DefaultBrowserMaxSessions), workerconfig.DefaultBrowserMaxSessions),
+		hubconfig.BoolExtraFlag("browser-no-sandbox", "browser_no_sandbox", "Browser options", "run the embedded worker's browser without its sandbox, which a container that runs as root needs; an exploit of a page then runs as this user", false),
+		hubconfig.StringExtraFlag("browser-window", "browser_window", "Browser options", "give each page of the embedded worker's browser a window on this machine's display, hidden until the user opens it: auto, on, or off (auto is on)", string(workerconfig.BrowserWindowAuto)),
 	}
+}
+
+// browserSettingsFromExtras reads the embedded Worker's browser flags from
+// the Hub's extras. An idle timeout that does not parse, and a browser_window
+// other than auto, on, or off, fail the start, with a message that states the
+// extra. The embedded Worker runs on the user's own machine, so its auto
+// browser_window is on.
+func browserSettingsFromExtras(cfg *hubconfig.Config) (browser.Settings, error) {
+	settings := browser.DefaultSettings()
+	settings.Enabled = cfg.ExtraBool("browser_enabled", settings.Enabled)
+	settings.Executable = cfg.ExtraString("browser_executable", settings.Executable)
+	settings.Download = cfg.ExtraBool("browser_download", settings.Download)
+	settings.MaxSessions = cfg.ExtraInt("browser_max_sessions", settings.MaxSessions)
+	settings.NoSandbox = cfg.ExtraBool("browser_no_sandbox", settings.NoSandbox)
+	window, err := workerconfig.ParseBrowserWindow(cfg.ExtraString("browser_window", ""))
+	if err != nil {
+		return browser.Settings{}, fmt.Errorf("%w (LEAPMUX_HUB_BROWSER_WINDOW, --browser-window)", err)
+	}
+	settings.Window = window.Enabled(true)
+	if raw := cfg.ExtraString("browser_idle_timeout", ""); raw != "" {
+		idle, err := time.ParseDuration(raw)
+		if err != nil || idle <= 0 {
+			return browser.Settings{}, fmt.Errorf("browser_idle_timeout (LEAPMUX_HUB_BROWSER_IDLE_TIMEOUT, --browser-idle-timeout) must be a positive duration such as 15m, got %q", raw)
+		}
+		settings.IdleTimeout = idle
+	}
+	return settings, nil
 }
 
 // defaultCLIFlags lists the subset of the HUB's own flags a solo or dev launcher

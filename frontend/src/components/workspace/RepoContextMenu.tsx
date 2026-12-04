@@ -8,6 +8,7 @@ import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger
 import { NewTabMenuItems } from '~/components/common/NewTabMenuItems'
 import { useAvailableProviders } from '~/hooks/useAvailableProviders'
 import { useAvailableShells } from '~/hooks/useAvailableShells'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import { RepositoryMenuItems } from './RepositoryMenuItems'
 import { RepositoryTargetMenu } from './RepositoryTargetMenu'
 
@@ -79,6 +80,10 @@ const CheckoutActions: Component<{
               onNewAgentAdvanced={() => actions().onNewAgentAdvanced()}
               onNewTerminalWithShell={shell => actions().onNewTerminalWithShell(shell)}
               onNewTerminalAdvanced={() => actions().onNewTerminalAdvanced()}
+              onNewBrowser={() => actions().onNewBrowser()}
+              browserInfo={menuOpen()
+                ? workerInfoStore.workerInfo(props.checkout.workerId) ?? undefined
+                : undefined}
             />
             <hr />
           </>
@@ -95,7 +100,7 @@ const CheckoutActions: Component<{
  *
  * The row had no menu at all before, so a user who wanted a repository's path
  * or wanted to open it had to find a branch under it first. Its sections match
- * the branch row's -- Agents, Terminals, Repository -- because a repository
+ * the branch row's -- Agents, Terminals, Browser, Repository -- because a repository
  * with one checkout and the branch inside it offer the same things, and two
  * shapes for that would be two shapes to learn.
  *

@@ -3330,6 +3330,7 @@ describe('useWorkspaceConnection offline worker cleanup', () => {
       dispose = d
       useWorkspaceConnection({
         workerOnline,
+        revealTab: vi.fn(),
         chatStore: createChatStore(),
         agentInputQueueStore: createAgentInputQueueStore(),
         view: tabs.view,
@@ -3375,6 +3376,7 @@ describe('useWorkspaceConnection chat history load', () => {
       dispose = d
       useWorkspaceConnection({
         workerOnline: createWorkerOnlineStore(),
+        revealTab: vi.fn(),
         chatStore: createChatStore(),
         agentInputQueueStore: createAgentInputQueueStore(),
         view: tabs.view,
@@ -3458,6 +3460,7 @@ describe('useWorkspaceConnection chat history load', () => {
       chatStore.liveTail.bump('a1', 10n + CATCH_UP_GAP_LIMIT + 1n)
       useWorkspaceConnection({
         workerOnline: createWorkerOnlineStore(),
+        revealTab: vi.fn(),
         chatStore,
         agentInputQueueStore: createAgentInputQueueStore(),
         view: tabs.view,
@@ -3627,6 +3630,7 @@ describe('useWorkspaceConnection replay ownership', () => {
       })
       useWorkspaceConnection({
         workerOnline: createWorkerOnlineStore(),
+        revealTab: vi.fn(),
         chatStore,
         agentInputQueueStore,
         view: tabs.view,

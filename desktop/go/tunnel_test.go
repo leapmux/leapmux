@@ -815,46 +815,67 @@ func newTestManagedChannel() (*managedChannel, *atomic.Bool) {
 	return &managedChannel{transport: fake}, &fake.closed
 }
 
-func TestTunnelManager_DefaultBindPort_PortForward(t *testing.T) {
-	// Verify that CreateTunnel uses TargetPort as default BindPort.
-	// We can't fully create (no channel), but we can check validation passes.
-	m := NewTunnelManager()
-	defer m.CloseAll()
+// TestTunnelManager_BindPortZeroBindsAFreePort: bind port 0 asks the OS for
+// a free port, and the created row reports the port that the listener bound.
+// Open in system browser relies on it when the page's own port is taken on
+// this computer.
+func TestTunnelManager_BindPortZeroBindsAFreePort(t *testing.T) {
+	for _, tunnelType := range []string{tunnelTypePortForward, tunnelTypeSocks5} {
+		t.Run(tunnelType, func(t *testing.T) {
+			m := NewTunnelManager()
+			t.Cleanup(m.CloseAll)
+			m.pool.openCh = func(context.Context, string, string, *tunnelpkg.OpenChannelOptions) (*managedChannel, error) {
+				ch, _ := newTestManagedChannel()
+				return ch, nil
+			}
+			var listener net.Listener
+			m.listen = func(network, address string) (net.Listener, error) {
+				assert.Equal(t, "127.0.0.1:0", address, "the bind asks for port 0")
+				l, err := net.Listen(network, address)
+				listener = l
+				return l, err
+			}
+			type dialedTarget struct {
+				addr string
+				port uint32
+			}
+			dialed := make(chan dialedTarget, 1)
+			m.dial = func(_ context.Context, _ *managedChannel, addr string, port uint32) (net.Conn, error) {
+				dialed <- dialedTarget{addr: addr, port: port}
+				target, peer := net.Pipe()
+				t.Cleanup(func() { _ = peer.Close() })
+				return target, nil
+			}
+			cfg := withTestExpectation(TunnelConfig{HubURL: "http://hub", WorkerID: "w1", Type: tunnelType, BindAddr: "127.0.0.1"})
+			if tunnelType == tunnelTypePortForward {
+				cfg.TargetAddr, cfg.TargetPort = "localhost", 5173
+			}
+			cfg.ChannelEpoch = m.currentEpoch()
 
-	cfg := withTestExpectation(TunnelConfig{
-		WorkerID:   "w1",
-		Type:       "port_forward",
-		TargetAddr: "10.0.0.1",
-		TargetPort: 3000,
-		BindAddr:   "127.0.0.1",
-		// BindPort: 0 — should default to 3000
-	})
-	cfg.ChannelEpoch = m.currentEpoch()
-
-	// This will fail at getOrOpenChannel (no Hub), but the validation should pass.
-	ctx := context.Background()
-	_, err := m.CreateTunnel(ctx, ctx, cfg)
-	require.Error(t, err)
-	// The error should be about channel, not about validation.
-	assert.Contains(t, err.Error(), "open channel")
-}
-
-func TestTunnelManager_DefaultBindPort_Socks5(t *testing.T) {
-	m := NewTunnelManager()
-	defer m.CloseAll()
-
-	cfg := withTestExpectation(TunnelConfig{
-		WorkerID: "w1",
-		Type:     tunnelTypeSocks5,
-		BindAddr: "127.0.0.1",
-		// BindPort: 0 — should default to 1080
-	})
-	cfg.ChannelEpoch = m.currentEpoch()
-
-	ctx := context.Background()
-	_, err := m.CreateTunnel(ctx, ctx, cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "open channel")
+			ctx := context.Background()
+			info, err := m.CreateTunnel(ctx, ctx, cfg)
+			require.NoError(t, err)
+			require.NotNil(t, listener)
+			bound := listener.Addr().(*net.TCPAddr).Port
+			assert.NotZero(t, info.BindPort, "the row reports the port that the OS chose")
+			assert.Equal(t, bound, info.BindPort, "the row reports the listener's own port")
+			rows := listTunnelRows(t, m, testTunnelOwner)
+			require.Len(t, rows, 1)
+			assert.Equal(t, bound, rows[0].BindPort, "the listing reports the bound port too")
+			if tunnelType != tunnelTypePortForward {
+				return
+			}
+			client, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(bound)))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = client.Close() })
+			select {
+			case got := <-dialed:
+				assert.Equal(t, dialedTarget{addr: "localhost", port: 5173}, got, "the bound port forwards to the target")
+			case <-time.After(30 * time.Second):
+				t.Fatal("a connection to the bound port reached no dial")
+			}
+		})
+	}
 }
 
 func TestTunnelManager_DefaultBindAddr(t *testing.T) {
@@ -879,9 +900,10 @@ func TestTunnelManager_DefaultBindAddr(t *testing.T) {
 // TestTunnelConfig_ValidateAndNormalize asserts the config defaulting and
 // validation rules DIRECTLY, without binding a socket or opening a channel --
 // the seam CreateTunnel's extracted validateAndNormalize provides. The
-// CreateTunnel-level tests above can only assert defaulting indirectly (they
-// infer it from reaching the "open channel" failure); here the normalized values
-// and the loopback-only invariant are checked at their source.
+// CreateTunnel-level TestTunnelManager_DefaultBindAddr can only assert the bind
+// address default indirectly (it infers it from reaching the "open channel"
+// failure); here the normalized values and the loopback-only invariant are
+// checked at their source.
 func TestTunnelConfig_ValidateAndNormalize(t *testing.T) {
 	t.Run("defaults", func(t *testing.T) {
 		cases := []struct {
@@ -891,28 +913,34 @@ func TestTunnelConfig_ValidateAndNormalize(t *testing.T) {
 			wantBindPort int
 		}{
 			{
-				name:         "port_forward defaults bind port to target port",
+				name:         "port_forward keeps bind port 0, which asks the OS for a free port",
 				cfg:          withTestExpectation(TunnelConfig{WorkerID: "w1", Type: tunnelTypePortForward, TargetAddr: "10.0.0.1", TargetPort: 3000, BindAddr: "127.0.0.1"}),
 				wantBindAddr: "127.0.0.1",
-				wantBindPort: 3000,
+				wantBindPort: 0,
 			},
 			{
-				name:         "socks5 defaults bind port to 1080",
+				name:         "socks5 keeps bind port 0, which asks the OS for a free port",
 				cfg:          withTestExpectation(TunnelConfig{WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "127.0.0.1"}),
 				wantBindAddr: "127.0.0.1",
-				wantBindPort: 1080,
+				wantBindPort: 0,
 			},
 			{
 				name:         "empty bind addr defaults to loopback",
 				cfg:          withTestExpectation(TunnelConfig{WorkerID: "w1", Type: tunnelTypePortForward, TargetAddr: "10.0.0.1", TargetPort: 3000}),
 				wantBindAddr: defaultTunnelBindAddr,
-				wantBindPort: 3000,
+				wantBindPort: 0,
 			},
 			{
 				name:         "explicit bind port is preserved",
 				cfg:          withTestExpectation(TunnelConfig{WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "127.0.0.1", BindPort: 9999}),
 				wantBindAddr: "127.0.0.1",
 				wantBindPort: 9999,
+			},
+			{
+				name:         "the highest port is preserved",
+				cfg:          withTestExpectation(TunnelConfig{WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "127.0.0.1", BindPort: 65535}),
+				wantBindAddr: "127.0.0.1",
+				wantBindPort: 65535,
 			},
 		}
 		for _, tc := range cases {
@@ -936,7 +964,9 @@ func TestTunnelConfig_ValidateAndNormalize(t *testing.T) {
 			{"port_forward missing target addr", TunnelConfig{WorkerID: "w1", Type: tunnelTypePortForward, TargetPort: 3000, BindAddr: "127.0.0.1"}, "targetAddr is required"},
 			{"port_forward target port out of range", TunnelConfig{WorkerID: "w1", Type: tunnelTypePortForward, TargetAddr: "10.0.0.1", TargetPort: 70000, BindAddr: "127.0.0.1"}, "targetPort must be 1-65535"},
 			{"non-loopback bind addr", TunnelConfig{WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "0.0.0.0"}, "loopback"},
-			{"bind port out of range", TunnelConfig{WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "127.0.0.1", BindPort: 70000}, "bindPort must be 1-65535"},
+			{"bind port out of range", TunnelConfig{WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "127.0.0.1", BindPort: 70000}, "bindPort must be 0-65535"},
+			{"bind port one past the highest port", TunnelConfig{WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "127.0.0.1", BindPort: 65536}, "bindPort must be 0-65535"},
+			{"negative bind port", TunnelConfig{WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "127.0.0.1", BindPort: -1}, "bindPort must be 0-65535"},
 			{"missing channel epoch", TunnelConfig{WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "127.0.0.1", ExpectedUserID: testTunnelOwner, ExpectedWorkerKeysHex: testExpectedWorkerKeysHex}, "channelEpoch is required"},
 		}
 		for _, tc := range cases {

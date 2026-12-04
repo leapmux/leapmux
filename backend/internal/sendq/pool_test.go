@@ -1333,3 +1333,88 @@ func TestPoolStillReclaimsWhileAnEarlierTeardownUnwinds(t *testing.T) {
 		"a peer above its floor is still reclaimable while an earlier victim unwinds")
 	assert.Equal(t, 1, runnerUpEvicts, "and it is torn down exactly once")
 }
+
+// A victim that survives its eviction -- a Writer that shed lanes down to its
+// floor -- is not on its way out. Leaving it marked would exempt it from every
+// later scan, so its backlog could grow back without limit; counting it would
+// report a disconnect that never happened.
+func TestPoolClearsTheMarkOfAVictimThatSurvived(t *testing.T) {
+	t.Parallel()
+
+	const (
+		capacity = 8 << 20
+		floor    = 1 << 20
+	)
+	p := NewPool(PoolConfig{Capacity: capacity, MinFloor: floor, MaxFloor: floor})
+	var victim *PoolMember
+	nominations := 0
+	victim = p.attachOwned(func(error) EvictOutcome {
+		nominations++
+		// Shed down to the floor, as a Writer with lanes does.
+		victim.Release(victim.Charged() - floor)
+		return EvictOutcome{Reclaimed: true, Survived: true}
+	})
+	require.Equal(t, Admitted, victim.charge(4<<20, 0))
+	asker := p.Attach(noEvict(t))
+
+	require.Equal(t, relieveEvicted, asker.relieve(capacity, 0))
+	assert.Equal(t, 1, nominations)
+	assert.Equal(t, int64(floor), victim.Charged())
+	p.mu.Lock()
+	marked := victim.evicting
+	p.mu.Unlock()
+	assert.False(t, marked, "a victim that survived must be nominable again")
+	assert.Zero(t, p.Evictions(), "a victim that survived was not evicted")
+
+	assert.Equal(t, relieveNoHog, asker.relieve(capacity, 0),
+		"a victim back at its floor is no hog, so the next scan finds nobody to reclaim from")
+	assert.Equal(t, 1, nominations, "and it must not be nominated again")
+	victim.Release(victim.Charged())
+}
+
+// Attach and AttachShared keep a bool evict. A member attached through either
+// has no lanes to shed, so its eviction never survives: the pool keeps its mark
+// and counts it.
+func TestPoolNeverLetsAMemberWithoutLanesSurvive(t *testing.T) {
+	t.Parallel()
+
+	const capacity = 8 << 20
+	tests := []struct {
+		name   string
+		attach func(p *Pool, evict func(error) bool) (*member, func())
+	}{
+		{
+			name: "Attach",
+			attach: func(p *Pool, evict func(error) bool) (*member, func()) {
+				m := p.Attach(evict)
+				require.Equal(t, Admitted, m.charge(4<<20, 0))
+				return m.member, func() { m.Release(m.Charged()) }
+			},
+		},
+		{
+			name: "AttachShared",
+			attach: func(p *Pool, evict func(error) bool) (*member, func()) {
+				m := p.AttachShared(evict)
+				require.Equal(t, Admitted, m.Admit(4<<20, 4<<20))
+				return m.member, func() { m.Release(m.Charged(), m.Charged()) }
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			p := NewPool(PoolConfig{Capacity: capacity, MinFloor: 1 << 10, MaxFloor: 1 << 10})
+			// Signals teardown and returns, so its bytes are still held.
+			victim, release := tt.attach(p, func(error) bool { return true })
+			t.Cleanup(release)
+			asker := p.Attach(noEvict(t))
+
+			require.Equal(t, relieveEvicted, asker.relieve(capacity, 0))
+			p.mu.Lock()
+			marked := victim.evicting
+			p.mu.Unlock()
+			assert.True(t, marked, "a member without lanes is on its way out once nominated")
+			assert.Equal(t, int64(1), p.Evictions())
+		})
+	}
+}

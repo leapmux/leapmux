@@ -61,7 +61,7 @@ func TestWorktreeCloseIgnoresUnrelatedMissingDirectory(t *testing.T) {
 
 func TestWorktreeRemovalSerializesTabAdmission(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL, leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE} {
+	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL, leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_BROWSER} {
 		t.Run(kind.String(), func(t *testing.T) {
 			fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "admission-race")
 			ctx := testutil.DeadlineContext(t)
@@ -103,10 +103,14 @@ func TestWorktreeRemovalSerializesTabAdmission(t *testing.T) {
 					} else {
 						admitted <- errors.New(fx.w.errors[0].message)
 					}
-				case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
+				case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_BROWSER:
 					payload := fileTabPayload(filepath.Join(fx.wtDir, "README.md"), fx.wtDir)
-					if kind == leapmuxv1.TabType_TAB_TYPE_IMAGE {
+					switch kind {
+					case leapmuxv1.TabType_TAB_TYPE_IMAGE:
 						payload = &leapmuxv1.TabPayload{WorkingDir: fx.wtDir, Kind: &leapmuxv1.TabPayload_Image{Image: &leapmuxv1.ImageTabPayload{AgentId: fx.tabID, Seq: 1}}}
+					case leapmuxv1.TabType_TAB_TYPE_BROWSER:
+						payload = &leapmuxv1.TabPayload{WorkingDir: fx.wtDir, Kind: &leapmuxv1.TabPayload_Browser{Browser: &leapmuxv1.BrowserTabPayload{Url: "http://localhost:5173/"}}}
+					default:
 					}
 					admitted <- fx.svc.TabPayloads.Register(ctx, RegisterTabPayloadParams{UserID: "user-1", TabID: "new-payload", Payload: payload})
 				case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:

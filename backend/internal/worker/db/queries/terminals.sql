@@ -151,8 +151,10 @@ SELECT tab_type, tab_id, working_dir, workspace_archived FROM tab_locations
 WHERE working_dir IN (sqlc.slice('working_dirs'));
 
 -- GetOpenTabIDForMint returns the tab that a delegation mint or renewal states
--- as its issued_for_tab_id: an agent or a terminal tab, never a FILE or IMAGE
--- tab. It answers sql.ErrNoRows when this Worker hosts neither.
+-- as its issued_for_tab_id: an agent, a terminal, or a BROWSER tab, never a
+-- FILE or IMAGE tab. A Worker whose only tab of the user is a routed BROWSER
+-- tab must still mint the bearer that the tab's route to its network Worker
+-- needs. It answers sql.ErrNoRows when this Worker hosts none of them.
 --
 -- It reads tab_locations, which lists open tabs and root agents only. The Hub
 -- refuses a child agent id, because a child agent is not a tab.
@@ -160,17 +162,20 @@ WHERE working_dir IN (sqlc.slice('working_dirs'));
 -- The tabs of a workspace that is not archived come first: the Hub purges a
 -- deleted workspace without telling this Worker, and the orphan reconciler
 -- closes its rows only on its next pass, so an archived tab can be one that
--- the Hub no longer knows. Inside each group an agent comes before a terminal.
--- is_agent states that order, so the order does not depend on the ordinals of
--- TabType. The comparison sits in a subquery because sqlc does not replace a
--- sqlc.arg in an ORDER BY clause and sends it to SQLite unchanged.
+-- the Hub no longer knows. Inside each group an agent comes first, then a
+-- terminal, then a BROWSER tab. is_agent and is_terminal state that order, so
+-- the order does not depend on the ordinals of TabType. The comparisons sit in
+-- a subquery because sqlc does not replace a sqlc.arg in an ORDER BY clause and
+-- sends it to SQLite unchanged.
 -- name: GetOpenTabIDForMint :one
 SELECT tab_id FROM (
-  SELECT tab_id, workspace_archived, tab_type = sqlc.arg(agent_tab_type) AS is_agent
+  SELECT tab_id, workspace_archived,
+         tab_type = sqlc.arg(agent_tab_type) AS is_agent,
+         tab_type = sqlc.arg(terminal_tab_type) AS is_terminal
   FROM tab_locations
-  WHERE tab_type IN (sqlc.arg(agent_tab_type), sqlc.arg(terminal_tab_type))
+  WHERE tab_type IN (sqlc.arg(agent_tab_type), sqlc.arg(terminal_tab_type), sqlc.arg(browser_tab_type))
 )
-ORDER BY workspace_archived, is_agent DESC
+ORDER BY workspace_archived, is_agent DESC, is_terminal DESC
 LIMIT 1;
 
 -- name: CreateTerminal :exec

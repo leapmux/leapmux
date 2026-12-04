@@ -4,7 +4,7 @@ import { create, toBinary } from '@bufbuild/protobuf'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChannelMessageSchema } from '~/generated/proto/leapmux/v1/channel_pb'
 import { ChannelError } from './channelError'
-import { ChannelRelay } from './channelRelay'
+import { CHANNEL_OVERFLOW_EVENT, ChannelRelay } from './channelRelay'
 
 function frame(msg: ChannelMessage): ArrayBuffer {
   const data = toBinary(ChannelMessageSchema, msg)
@@ -69,6 +69,7 @@ describe('channelRelay', () => {
       createWebSocket: () => sock,
       wsOpenTimeoutMs: 5_000,
       onFrame,
+      onChannelOverflow: () => {},
       onCloseDrain,
     })
 
@@ -88,6 +89,7 @@ describe('channelRelay', () => {
       createWebSocket: () => new FakeSocket(),
       wsOpenTimeoutMs: 5_000,
       onFrame: () => {},
+      onChannelOverflow: () => {},
       onCloseDrain: () => {},
     })
     expect(() => relay.send(new Uint8Array([1]))).toThrow(ChannelError)
@@ -100,6 +102,7 @@ describe('channelRelay', () => {
       createWebSocket: () => sock,
       wsOpenTimeoutMs: 100,
       onFrame: () => {},
+      onChannelOverflow: () => {},
       onCloseDrain: () => {},
     })
     const p = relay.ensureWebSocket()
@@ -114,6 +117,7 @@ describe('channelRelay', () => {
       createWebSocket: () => sock,
       wsOpenTimeoutMs: 5_000,
       onFrame: () => {},
+      onChannelOverflow: () => {},
       onCloseDrain: () => {},
       onFatalClose,
     })
@@ -137,6 +141,7 @@ describe('channelRelay', () => {
       createWebSocket: () => sock,
       wsOpenTimeoutMs: 5_000,
       onFrame,
+      onChannelOverflow: () => {},
       onCloseDrain: () => {},
     })
     const open = relay.ensureWebSocket()
@@ -162,6 +167,7 @@ describe('channelRelay', () => {
       createWebSocket: () => sock,
       wsOpenTimeoutMs: 5_000,
       onFrame,
+      onChannelOverflow: () => {},
       onCloseDrain: () => {},
     })
     const open = relay.ensureWebSocket()
@@ -187,6 +193,7 @@ describe('channelRelay', () => {
       },
       wsOpenTimeoutMs: 5_000,
       onFrame: () => {},
+      onChannelOverflow: () => {},
       onCloseDrain,
     })
     const open1 = relay.ensureWebSocket()
@@ -209,6 +216,39 @@ describe('channelRelay', () => {
     expect(onCloseDrain).not.toHaveBeenCalled()
   })
 
+  // A channel overflow is the desktop relay shedding one channel. It reaches the
+  // coordinator, never the frame path, and only from the current socket: a
+  // superseded socket's event must not close a channel of its successor.
+  it('reaches onChannelOverflow from the current socket only', async () => {
+    const sock1 = new FakeSocket()
+    const sock2 = new FakeSocket()
+    const sockets = [sock1, sock2]
+    const onFrame = vi.fn()
+    const onChannelOverflow = vi.fn()
+    const relay = new ChannelRelay({
+      createWebSocket: () => sockets.shift()!,
+      wsOpenTimeoutMs: 5_000,
+      onFrame,
+      onChannelOverflow,
+      onCloseDrain: () => {},
+    })
+    const open1 = relay.ensureWebSocket()
+    sock1.open()
+    await open1
+
+    sock1.emit(CHANNEL_OVERFLOW_EVENT, { channelId: 'ch-1' })
+    expect(onChannelOverflow).toHaveBeenCalledExactlyOnceWith('ch-1')
+    expect(onFrame).not.toHaveBeenCalled()
+    expect(relay.isOpen()).toBe(true)
+
+    sock1.close()
+    const open2 = relay.ensureWebSocket()
+    sock2.open()
+    await open2
+    sock1.emit(CHANNEL_OVERFLOW_EVENT, { channelId: 'ch-stale' })
+    expect(onChannelOverflow).toHaveBeenCalledTimes(1)
+  })
+
   it('preserves a successor dial when the prior socket closes while still dialing', async () => {
     const sock1 = new FakeSocket()
     const sock2 = new FakeSocket()
@@ -219,6 +259,7 @@ describe('channelRelay', () => {
       createWebSocket: () => sockets[createCount++]!,
       wsOpenTimeoutMs: 5_000,
       onFrame: () => {},
+      onChannelOverflow: () => {},
       onCloseDrain,
     })
     const open1 = relay.ensureWebSocket()
@@ -253,6 +294,7 @@ describe('channelRelay', () => {
       createWebSocket: () => sockets[createCount++]!,
       wsOpenTimeoutMs: 5_000,
       onFrame,
+      onChannelOverflow: () => {},
       onCloseDrain: () => {},
     })
     const open1 = relay.ensureWebSocket()
@@ -287,6 +329,7 @@ describe('channelRelay', () => {
       createWebSocket: () => sock,
       wsOpenTimeoutMs: 5_000,
       onFrame: () => {},
+      onChannelOverflow: () => {},
       onCloseDrain: () => {},
     })
     const p = relay.ensureWebSocket()
@@ -302,6 +345,7 @@ describe('channelRelay', () => {
       createWebSocket: () => sock,
       wsOpenTimeoutMs: 5_000,
       onFrame,
+      onChannelOverflow: () => {},
       onCloseDrain: () => {},
     })
     const open = relay.ensureWebSocket()
@@ -327,6 +371,7 @@ describe('channelRelay', () => {
       createWebSocket: () => sock,
       wsOpenTimeoutMs: 5_000,
       onFrame: () => {},
+      onChannelOverflow: () => {},
       onCloseDrain: () => {},
     })
     const open = relay.ensureWebSocket()
@@ -343,6 +388,7 @@ describe('channelRelay', () => {
       createWebSocket: () => sock,
       wsOpenTimeoutMs: 5_000,
       onFrame,
+      onChannelOverflow: () => {},
       onCloseDrain: () => {},
     })
     const open = relay.ensureWebSocket()
@@ -368,6 +414,7 @@ describe('channelRelay', () => {
       createWebSocket: () => sock,
       wsOpenTimeoutMs: 5_000,
       onFrame: () => {},
+      onChannelOverflow: () => {},
       onCloseDrain: () => {},
     })
     const open = relay.ensureWebSocket()
@@ -395,6 +442,7 @@ describe('channelRelay', () => {
         },
         wsOpenTimeoutMs: 5_000,
         onFrame: () => {},
+        onChannelOverflow: () => {},
         onCloseDrain,
         onFatalClose,
       })

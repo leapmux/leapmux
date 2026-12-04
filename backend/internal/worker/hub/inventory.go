@@ -82,7 +82,7 @@ func inventorySegments(ctx context.Context, inventory *leapmuxv1.WorkerTabInvent
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if tab == nil || tab.GetTabId() == "" || tab.GetTabType() < leapmuxv1.TabType_TAB_TYPE_AGENT || tab.GetTabType() > leapmuxv1.TabType_TAB_TYPE_IMAGE {
+		if tab == nil || tab.GetTabId() == "" || tab.GetTabType() < leapmuxv1.TabType_TAB_TYPE_AGENT || tab.GetTabType() > leapmuxv1.TabType_TAB_TYPE_BROWSER {
 			return nil, fmt.Errorf("invalid worker tab inventory entry")
 		}
 		if size(protowire.SizeTag(1)+protowire.SizeBytes(proto.Size(tab))) > channelwire.WorkerStreamMaxMessageBytes {

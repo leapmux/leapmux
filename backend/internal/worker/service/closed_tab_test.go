@@ -33,6 +33,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	"github.com/leapmux/leapmux/internal/worker/eventjournal"
@@ -235,6 +236,14 @@ type setupConfig struct {
 	terminalClock  quartz.Clock
 	maxMessageSize int
 	registry       *agent.Registry
+	browserEgress  *browser.EgressDialer
+}
+
+// withBrowserEgress sets the Service's browser egress dialer before
+// RegisterAll, as bootstrap does, so a browser_egress tunnel open dials
+// through d.
+func withBrowserEgress(d *browser.EgressDialer) setupOption {
+	return func(c *setupConfig) { c.browserEgress = d }
 }
 
 // withTerminalClock builds the Service's terminal Manager on clock, so a test
@@ -398,6 +407,7 @@ func setupTestService(t *testing.T, opts ...setupOption) (*Service, *testService
 	// database close registered above.
 	t.Cleanup(svc.InputQueue.StopAndWait)
 	svc.ControlIPC = cfg.remoteIPC
+	svc.BrowserEgress = cfg.browserEgress
 	// Before RegisterAll, exactly like every other field of Service: the
 	// struct's own contract makes that the last point at which a write is
 	// ordered ahead of every handler goroutine.

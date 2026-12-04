@@ -1,0 +1,439 @@
+// Package verifieddownload fetches a file over HTTPS whose size and SHA-256
+// the caller knows in advance, and hands it over only when both match.
+//
+// The SSH Worker's release download and the Worker's browser install share
+// it, so the checks that make a download safe to execute live in one place:
+// HTTPS only (redirects included), a size cap enforced before and while the
+// body is read, and a digest computed over the stream. It also retries a
+// failure that another attempt may not meet, such as a dropped connection,
+// so that one such failure does not fail a download of hundreds of MB.
+package verifieddownload
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"hash"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/coder/quartz"
+)
+
+// Spec states what a download must be: its HTTPS URL, its exact size in
+// bytes, and the lowercase hex SHA-256 of its bytes.
+type Spec struct {
+	URL    string
+	Size   int64
+	SHA256 string
+}
+
+// Options configures Fetch. The zero value is ready for use.
+type Options struct {
+	// Client sends the requests. Nil selects http.DefaultClient. Fetch never
+	// changes the client: it copies it and refuses every redirect to a URL
+	// that RequireHTTPS refuses.
+	Client *http.Client
+	// OnProgress, when not nil, receives the percentage of Spec.Size that the
+	// file holds, each time it grows. It never goes back: a retry resumes
+	// from the bytes that the file holds, and when the server cannot resume,
+	// the percentage waits until the new attempt passes it.
+	OnProgress func(percent int32)
+	// Clock times the waits between attempts. Nil selects the real clock.
+	Clock quartz.Clock
+}
+
+const (
+	// MaxAttempts caps the attempts of one Fetch.
+	MaxAttempts = 4
+	// FirstRetryDelay is the wait before the second attempt; each later
+	// wait is twice the one before.
+	FirstRetryDelay = time.Second
+	// RetryTimerTag tags the timer of a wait between attempts, for a test's
+	// trap.
+	RetryTimerTag = "verifieddownload-retry"
+	// copyBufferBytes is the size of the buffer that a body is read through.
+	copyBufferBytes = 32 << 10
+)
+
+// ErrorKind classifies a download that Fetch refused.
+type ErrorKind int
+
+const (
+	// ErrorSizeOutOfRange is a Spec whose size is zero or negative.
+	ErrorSizeOutOfRange ErrorKind = iota + 1
+	// ErrorHTTPStatus is a response whose status is neither 200 nor, for a
+	// resumed attempt, 206.
+	ErrorHTTPStatus
+	// ErrorTooLarge is a response that is longer than Spec.Size, by its
+	// Content-Length, its Content-Range, or its body.
+	ErrorTooLarge
+	// ErrorTruncated is a body that ended before Spec.Size bytes, or a server
+	// that states a smaller file.
+	ErrorTruncated
+	// ErrorDigestMismatch is a body whose SHA-256 is not Spec.SHA256.
+	ErrorDigestMismatch
+)
+
+// Error is a download that Fetch refused. Message is a phrase that states
+// what failed and names no subject, such as "truncated: expected 10 bytes,
+// got 9", so that each caller can name the download in its own words.
+type Error struct {
+	Kind    ErrorKind
+	Message string
+}
+
+func (e *Error) Error() string { return e.Message }
+
+func refusef(kind ErrorKind, format string, args ...any) *Error {
+	return &Error{Kind: kind, Message: fmt.Sprintf(format, args...)}
+}
+
+// transientError marks a failure that another attempt may not meet: a
+// connection that failed or dropped, a server error (5xx), or a body that
+// ended early. Every other failure is final: a size or a digest that does not
+// match, another status, a refused redirect, a certificate that does not
+// verify, or a file that cannot be written.
+type transientError struct{ err error }
+
+func (e *transientError) Error() string { return e.err.Error() }
+func (e *transientError) Unwrap() error { return e.err }
+
+// redirectError is a redirect that the client refused.
+type redirectError struct{ err error }
+
+func (e *redirectError) Error() string { return e.err.Error() }
+func (e *redirectError) Unwrap() error { return e.err }
+
+// RequireHTTPS refuses a URL that does not parse, or whose scheme is not
+// https, or that has no host.
+func RequireHTTPS(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("invalid download URL %q: %w", raw, err)
+	}
+	if !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
+		return fmt.Errorf("download URL %q must use https://", raw)
+	}
+	return nil
+}
+
+// Fetch downloads spec.URL into a new temporary file inside tempDir. It
+// returns that file, open and positioned at offset 0, only when it holds
+// exactly spec.Size bytes whose SHA-256 is spec.SHA256. On any failure it
+// closes and removes the file. The caller closes and removes the file it
+// returns.
+//
+// A transient failure (transientError) starts another attempt, up to
+// MaxAttempts, after a wait of FirstRetryDelay that doubles each time. An
+// attempt after the first asks for the bytes that the file lacks, with a
+// Range request, and starts again from the first byte when the server sends
+// the whole file instead. The digest covers the whole file either way. When
+// every attempt failed, the error is the last attempt's.
+func Fetch(ctx context.Context, spec Spec, tempDir string, opts Options) (*os.File, error) {
+	if spec.Size <= 0 {
+		return nil, refusef(ErrorSizeOutOfRange, "size %d is outside the allowed range (at least 1 byte)", spec.Size)
+	}
+	if err := RequireHTTPS(spec.URL); err != nil {
+		return nil, err
+	}
+	file, err := os.CreateTemp(tempDir, ".download-*")
+	if err != nil {
+		return nil, fmt.Errorf("create temporary file: %w", err)
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			_ = file.Close()
+			_ = os.Remove(file.Name())
+		}
+	}()
+	clock := opts.Clock
+	if clock == nil {
+		clock = quartz.NewReal()
+	}
+	d := &download{spec: spec, client: httpsOnly(opts.Client), file: file, hasher: sha256.New(), onProgress: opts.OnProgress}
+	delay := FirstRetryDelay
+	for attempt := 1; ; attempt++ {
+		err := d.attempt(ctx)
+		if err == nil {
+			break
+		}
+		var transient *transientError
+		if !errors.As(err, &transient) {
+			return nil, err
+		}
+		if attempt == MaxAttempts {
+			return nil, fmt.Errorf("%w (after %d attempts)", transient.err, attempt)
+		}
+		if err := wait(ctx, clock, delay); err != nil {
+			return nil, err
+		}
+		delay *= 2
+	}
+	want := strings.ToLower(spec.SHA256)
+	if got := hex.EncodeToString(d.hasher.Sum(nil)); got != want {
+		return nil, refusef(ErrorDigestMismatch, "SHA-256 mismatch: expected %s, got %s", want, got)
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return nil, fmt.Errorf("rewind the download: %w", err)
+	}
+	keep = true
+	return file, nil
+}
+
+// wait waits for delay on clock, or until ctx ends.
+func wait(ctx context.Context, clock quartz.Clock, delay time.Duration) error {
+	timer := clock.NewTimer(delay, RetryTimerTag)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// download is the state of one Fetch across its attempts: the file and the
+// digest of the bytes that it holds, and the validator that a resumed
+// attempt sends, so that a server whose file changed sends the whole new
+// file instead of the rest of it.
+type download struct {
+	spec       Spec
+	client     *http.Client
+	file       *os.File
+	hasher     hash.Hash
+	written    int64
+	validator  string
+	onProgress func(percent int32)
+	reported   int32
+}
+
+// attempt runs one request and appends its body to the file. It returns nil
+// once the file holds spec.Size bytes.
+func (d *download) attempt(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.spec.URL, nil)
+	if err != nil {
+		return fmt.Errorf("build request: %w", err)
+	}
+	resuming := d.written > 0
+	if resuming {
+		req.Header.Set("Range", "bytes="+strconv.FormatInt(d.written, 10)+"-")
+		if d.validator != "" {
+			req.Header.Set("If-Range", d.validator)
+		}
+	}
+	resp, err := d.client.Do(req)
+	if err != nil {
+		return requestFailure(ctx, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch {
+	case resp.StatusCode == http.StatusPartialContent && resuming:
+		if err := d.checkRange(resp); err != nil {
+			return err
+		}
+	case resp.StatusCode == http.StatusOK:
+		// A server that cannot resume, or whose file changed, sends the whole
+		// file again.
+		if err := d.restart(); err != nil {
+			return err
+		}
+		if resp.ContentLength > d.spec.Size {
+			return refusef(ErrorTooLarge, "exceeds declared size (%d > %d bytes)", resp.ContentLength, d.spec.Size)
+		}
+		if resp.ContentLength >= 0 && resp.ContentLength < d.spec.Size {
+			return refusef(ErrorTruncated, "truncated: the server states %d bytes, not %d", resp.ContentLength, d.spec.Size)
+		}
+		d.validator = validatorOf(resp)
+	case resp.StatusCode >= http.StatusInternalServerError:
+		return &transientError{refusef(ErrorHTTPStatus, "HTTP %d", resp.StatusCode)}
+	default:
+		return refusef(ErrorHTTPStatus, "HTTP %d", resp.StatusCode)
+	}
+	return d.copyBody(ctx, resp.Body)
+}
+
+// requestFailure classifies a request that got no response.
+func requestFailure(ctx context.Context, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	var redirect *redirectError
+	var certificate *tls.CertificateVerificationError
+	if errors.As(err, &redirect) || errors.As(err, &certificate) {
+		return err
+	}
+	return &transientError{err}
+}
+
+// checkRange accepts a 206 that sends the rest of the file, from the first
+// byte that the file lacks. A range that starts elsewhere makes the next
+// attempt start again from the first byte; a server that states another size
+// of the file fails the download.
+func (d *download) checkRange(resp *http.Response) error {
+	header := resp.Header.Get("Content-Range")
+	var start, end, total int64
+	if _, err := fmt.Sscanf(header, "bytes %d-%d/%d", &start, &end, &total); err != nil {
+		return d.restartLater(fmt.Errorf("HTTP 206 with the range %q, which does not parse", header))
+	}
+	switch {
+	case total > d.spec.Size:
+		return refusef(ErrorTooLarge, "exceeds declared size (%d > %d bytes)", total, d.spec.Size)
+	case total < d.spec.Size:
+		return refusef(ErrorTruncated, "truncated: the server states %d bytes, not %d", total, d.spec.Size)
+	case start != d.written:
+		return d.restartLater(fmt.Errorf("HTTP 206 with the range %q, not from byte %d", header, d.written))
+	}
+	return nil
+}
+
+// restartLater empties the file, so the next attempt asks for the whole
+// file, and makes err a transient failure.
+func (d *download) restartLater(err error) error {
+	if restartErr := d.restart(); restartErr != nil {
+		return restartErr
+	}
+	return &transientError{err}
+}
+
+// restart empties the file and its digest.
+func (d *download) restart() error {
+	if d.written == 0 {
+		return nil
+	}
+	if err := d.file.Truncate(0); err != nil {
+		return fmt.Errorf("empty the download for a new attempt: %w", err)
+	}
+	if _, err := d.file.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("empty the download for a new attempt: %w", err)
+	}
+	d.hasher.Reset()
+	d.written = 0
+	d.validator = ""
+	return nil
+}
+
+// copyBody appends a body to the file, up to spec.Size bytes, and reports
+// the progress. A body that ends early, or whose read fails, is transient;
+// a body longer than spec.Size and a failed write are final.
+func (d *download) copyBody(ctx context.Context, body io.Reader) error {
+	buf := make([]byte, copyBufferBytes)
+	for {
+		n, readErr := body.Read(buf)
+		if n > 0 {
+			if d.written+int64(n) > d.spec.Size {
+				return refusef(ErrorTooLarge, "exceeds declared size (%d bytes)", d.spec.Size)
+			}
+			if _, err := d.file.Write(buf[:n]); err != nil {
+				return fmt.Errorf("write the download: %w", err)
+			}
+			d.hasher.Write(buf[:n])
+			d.written += int64(n)
+			d.report()
+		}
+		switch {
+		case errors.Is(readErr, io.EOF):
+			if d.written < d.spec.Size {
+				return &transientError{refusef(ErrorTruncated, "truncated: expected %d bytes, got %d", d.spec.Size, d.written)}
+			}
+			return nil
+		case readErr != nil:
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			return &transientError{fmt.Errorf("read body: %w", readErr)}
+		}
+	}
+}
+
+// report sends the percentage of spec.Size that the file holds, when it
+// passed the last one that it sent.
+func (d *download) report() {
+	if d.onProgress == nil {
+		return
+	}
+	percent := int32(min(100, d.written*100/d.spec.Size))
+	if percent > d.reported {
+		d.reported = percent
+		d.onProgress(percent)
+	}
+}
+
+// validatorOf is the validator of a response that an If-Range sends back: a
+// strong ETag, else Last-Modified; empty when the response has neither, and
+// a resumed attempt then trusts the server's file to be the same one.
+func validatorOf(resp *http.Response) string {
+	if etag := resp.Header.Get("ETag"); etag != "" && !strings.HasPrefix(etag, "W/") {
+		return etag
+	}
+	return resp.Header.Get("Last-Modified")
+}
+
+// httpsOnly returns a copy of client that refuses a redirect to a URL that
+// RequireHTTPS refuses, and keeps the client's own redirect policy after that
+// check. Every refusal of a redirect is final: another attempt meets it again.
+func httpsOnly(client *http.Client) *http.Client {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	clone := *client
+	previous := client.CheckRedirect
+	clone.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := RequireHTTPS(req.URL.String()); err != nil {
+			return &redirectError{fmt.Errorf("redirect refused: %w", err)}
+		}
+		if previous != nil {
+			if err := previous(req, via); err != nil {
+				return &redirectError{err}
+			}
+			return nil
+		}
+		if len(via) >= 10 {
+			return &redirectError{errors.New("stopped after 10 redirects")}
+		}
+		return nil
+	}
+	return &clone
+}
+
+// CountingReader reports how much of R has been read, as a percentage of
+// Total, each time that percentage changes.
+type CountingReader struct {
+	R io.Reader
+	// Total is the number of bytes that 100 percent stands for. Zero or a
+	// negative value reports nothing.
+	Total int64
+	// OnPercent receives each new percentage, capped at 100. Nil reports
+	// nothing.
+	OnPercent func(int32)
+
+	read    int64
+	lastPct int32
+}
+
+func (c *CountingReader) Read(p []byte) (int, error) {
+	n, err := c.R.Read(p)
+	if n > 0 {
+		c.read += int64(n)
+		if c.Total > 0 && c.OnPercent != nil {
+			pct := int32((c.read * 100) / c.Total)
+			if pct > 100 {
+				pct = 100
+			}
+			if pct != c.lastPct {
+				c.lastPct = pct
+				c.OnPercent(pct)
+			}
+		}
+	}
+	return n, err
+}

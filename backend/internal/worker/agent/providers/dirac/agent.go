@@ -66,18 +66,27 @@ var _ agent.SteerPreparer = (*Agent)(nil)
 // `queued` or `sent`. A steer that reaches an idle session is refused, because
 // the whisper carries no turn to land in and Dirac buffers only the whispers
 // that arrive while a session has a pending prompt.
+//
+// The whisper carries text alone. Each image goes to a file under
+// .leapmux/tmp, and the text states its path (providerkit.PlanSteerImages).
+// The queue keeps an input with any other attachment for the next turn.
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	content, attachments := request.Content, request.Attachments
-	// The whisper carries text alone, so the queue keeps an attachment-bearing
-	// input for the next turn.
-	if err := providerkit.TextOnlySteer("Dirac", attachments); err != nil {
+	images, others, err := providerkit.PlanSteerImages(a.WorkingDir(), agent.ClassifyAttachments(request.Attachments))
+	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
+	if err := providerkit.TextOnlySteer("Dirac", others); err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	content := images.Text(request.Content)
 	if content == "" {
 		return agent.NativeInputReceipt{}, nil
 	}
+	if err := images.Write(); err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
 	var tracked *diracPendingSteer
-	err := a.WithActivePromptSession(func(sessionID string) error {
+	err = a.WithActivePromptSession(func(sessionID string) error {
 		params, err := json.Marshal(map[string]any{
 			"sessionId": sessionID,
 			"text":      content,

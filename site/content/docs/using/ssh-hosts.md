@@ -2,7 +2,7 @@
 title: "SSH Hosts"
 description: "Connect reachable Linux and Apple Silicon macOS machines to LeapMux over SSH with no remote LeapMux pre-install, from the Web UI, LeapMux Desktop, or the CLI."
 type: docs
-weight: 10
+weight: 11
 ---
 
 Already have SSH access to a remote devbox or GPU server? Connect it from the **Workers** sidebar with no LeapMux pre-install on the remote host. LeapMux runs OpenSSH from an online **gateway Worker** (your local Solo or Desktop Worker, or a standalone Worker that holds your `~/.ssh/config` and keys), installs a matching Worker binary in the remote user's home directory, and relays the remote Worker's Hub connection over an **SSH bridge**.

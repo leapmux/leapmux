@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"path"
 	"slices"
 	"sort"
@@ -279,7 +280,7 @@ func fetchWorkerTabData(ctx context.Context, c control.Peer, tabs []*leapmuxv1.W
 			wt.agents = append(wt.agents, t.GetTab().GetTabId())
 		case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 			wt.terminals = append(wt.terminals, t.GetTab().GetTabId())
-		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
+		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_BROWSER:
 			wt.viewers = append(wt.viewers, t.GetTab())
 		case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
 			// The Worker reports nothing for a tab of an unknown type.
@@ -435,7 +436,20 @@ func viewerTabTitle(kind leapmuxv1.TabType, payload *leapmuxv1.TabPayload) (stri
 		}
 		return "Image", true
 	}
+	if browserPayload := payload.GetBrowser(); kind == leapmuxv1.TabType_TAB_TYPE_BROWSER && browserPayload != nil {
+		return browserTabTitle(browserPayload.GetUrl()), true
+	}
 	return "", false
+}
+
+// browserTabTitle is a Browser tab's title in the CLI: its page's host, or
+// "Browser" for about:blank and a tab with no URL. The page's own title lives
+// only in the Worker's session, which this listing does not read.
+func browserTabTitle(rawURL string) string {
+	if u, err := url.Parse(rawURL); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return "Browser"
 }
 
 // fileTabBasename splits a path as the Worker would. A backslash in a POSIX

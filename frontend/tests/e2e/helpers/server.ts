@@ -34,6 +34,10 @@ export function hubSpawnEnv(
   return {
     ...process.env,
     ...mockAgentEnv(),
+    // The specs run headless. A dev or solo Worker defaults to a window for each page on this machine's display,
+    // as global-setup.ts states for the suite's own Worker; a caller may still choose otherwise.
+    LEAPMUX_HUB_BROWSER_WINDOW: 'off',
+    LEAPMUX_WORKER_BROWSER_WINDOW: 'off',
     ...extra,
     // Cursor sends the loopback mock's HTTP/2 calls through HTTP_PROXY even when
     // NO_PROXY lists loopback. Remove inherited and caller-supplied proxies.

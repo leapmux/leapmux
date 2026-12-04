@@ -246,6 +246,16 @@ tasks:
     cmds:
       - node scripts/download-cli-tools.mjs --sync-digests
 
+  sync-chrome-for-testing:
+    desc: Pin the Chrome for Testing archives of CHROME_FOR_TESTING_VERSION in versions.env
+    # The Worker embeds backend/internal/worker/browser/chrome-for-testing.sha256
+    # and installs only an archive that matches it. The script downloads every
+    # platform's archive, about 1 GiB in total, and writes nothing when one
+    # download fails. The Renovate post-upgrade step runs this task on the
+    # branch that bumps the version.
+    cmds:
+      - node scripts/sync-chrome-for-testing.mjs
+
   generate-proto:
     desc: Generate Protocol Buffer code
     sources:
@@ -1829,56 +1839,70 @@ tasks:
     cmds:
       - task: docker-build-alpine
       - task: docker-build-ubuntu
+      - task: docker-build-alpine-browser
+      - task: docker-build-ubuntu-browser
 
   docker-build-alpine:
     desc: Build Alpine Docker image
-    vars:
-      PLATFORM: '{{.PLATFORM | default "linux/amd64,linux/arm64"}}'
-      TAG: '{{.TAG | default "leapmux:latest"}}'
-      LOAD: '{{.LOAD | default "false"}}'
-    # Loading an image into the local docker store works for exactly one
-    # platform. Evaluate this in the template because Task's shell does not
-    # negate the printf/grep pipeline the same way as Bash.
-    preconditions:
-      - &docker_load_platform
-        sh: '{{if and (eq .LOAD "true") (contains "," .PLATFORM)}}exit 1{{else}}exit 0{{end}}'
-        msg: LOAD=true requires a single platform
     cmds:
-      - >-
-        docker buildx build
-        --platform {{.PLATFORM}}
-        {{if eq .LOAD "true"}}--load{{end}}
-        --build-arg BASE_IMAGE={{.ALPINE_IMAGE}}
-        --build-arg BUF_VERSION={{.BUF_VERSION}}
-        --build-arg TASK_VERSION={{.TASK_VERSION}}
-        --build-arg S6_OVERLAY_VERSION={{.S6_OVERLAY_VERSION}}
-        --build-arg BUN_VERSION={{.BUN_VERSION}}
-        --build-arg NODE_VERSION={{.NODE_VERSION}}
-        --build-arg GOLANG_VERSION={{.GOLANG_VERSION}}
-        --build-arg VERSION={{.VERSION}}
-        --build-arg COMMIT_HASH={{.COMMIT_HASH}}
-        --build-arg COMMIT_TIME={{.COMMIT_TIME}}
-        -f docker/Dockerfile
-        -t {{.TAG}}
-        .
+      - task: docker-build-image
+        vars:
+          BASE_IMAGE: '{{.ALPINE_IMAGE}}'
+          TARGET: runtime
+          TAG: '{{.TAG | default "leapmux:latest"}}'
 
   docker-build-ubuntu:
     desc: Build Ubuntu Docker image
+    cmds:
+      - task: docker-build-image
+        vars:
+          BASE_IMAGE: '{{.UBUNTU_IMAGE}}'
+          TARGET: runtime
+          TAG: '{{.TAG | default "leapmux:ubuntu"}}'
+
+  docker-build-alpine-browser:
+    desc: Build Alpine Docker image with a browser for browser tabs
+    cmds:
+      - task: docker-build-image
+        vars:
+          BASE_IMAGE: '{{.ALPINE_IMAGE}}'
+          TARGET: runtime-browser
+          TAG: '{{.TAG | default "leapmux:browser"}}'
+
+  docker-build-ubuntu-browser:
+    desc: Build Ubuntu Docker image with a browser for browser tabs
+    cmds:
+      - task: docker-build-image
+        vars:
+          BASE_IMAGE: '{{.UBUNTU_IMAGE}}'
+          TARGET: runtime-browser
+          TAG: '{{.TAG | default "leapmux:ubuntu-browser"}}'
+
+  docker-build-image:
+    internal: true
+    # Each variant calls this task with its own variables. Under the
+    # Taskfile's `run: once`, `task docker-build` would build only the first.
+    run: when_changed
+    requires:
+      vars: [BASE_IMAGE, TARGET, TAG]
     vars:
       PLATFORM: '{{.PLATFORM | default "linux/amd64,linux/arm64"}}'
-      TAG: '{{.TAG | default "leapmux:ubuntu"}}'
       LOAD: '{{.LOAD | default "false"}}'
     # Loading an image into the local docker store works for exactly one
     # platform. Evaluate this in the template because Task's shell does not
     # negate the printf/grep pipeline the same way as Bash.
     preconditions:
-      - *docker_load_platform
+      - sh: '{{if and (eq .LOAD "true") (contains "," .PLATFORM)}}exit 1{{else}}exit 0{{end}}'
+        msg: LOAD=true requires a single platform
     cmds:
+      # --target is required: without it, Buildx builds the Dockerfile's last
+      # stage, which is the browser image.
       - >-
         docker buildx build
         --platform {{.PLATFORM}}
         {{if eq .LOAD "true"}}--load{{end}}
-        --build-arg BASE_IMAGE={{.UBUNTU_IMAGE}}
+        --target {{.TARGET}}
+        --build-arg BASE_IMAGE={{.BASE_IMAGE}}
         --build-arg BUF_VERSION={{.BUF_VERSION}}
         --build-arg TASK_VERSION={{.TASK_VERSION}}
         --build-arg S6_OVERLAY_VERSION={{.S6_OVERLAY_VERSION}}

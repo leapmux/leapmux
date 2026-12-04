@@ -1,0 +1,453 @@
+package browser
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/quartz"
+
+	"github.com/leapmux/leapmux/internal/worker/browser/cdp"
+	"github.com/leapmux/leapmux/util/procutil"
+)
+
+// browserEnvNames are the variables that a browser process inherits from the
+// Worker. Nothing else reaches it: the Worker's environment holds control
+// tokens, sockets, and proxy settings, and the browser's egress goes through
+// the session's own proxy, not through HTTPS_PROXY. DISPLAY, WAYLAND_DISPLAY,
+// and XAUTHORITY let a windowed browser on Linux reach the session's display
+// (window.go); a headless browser ignores them.
+var browserEnvNames = map[string]bool{
+	"PATH":            true,
+	"HOME":            true,
+	"TMPDIR":          true,
+	"TEMP":            true,
+	"TMP":             true,
+	"LANG":            true,
+	"XDG_RUNTIME_DIR": true,
+	"DISPLAY":         true,
+	"WAYLAND_DISPLAY": true,
+	"XAUTHORITY":      true,
+}
+
+// browserEnvPrefixes are the families that a browser process inherits.
+var browserEnvPrefixes = []string{"LC_", "FONTCONFIG_"}
+
+// windowsEnvNames are the variables without which Chromium cannot start on
+// Windows.
+var windowsEnvNames = map[string]bool{
+	"SYSTEMROOT":   true,
+	"LOCALAPPDATA": true,
+	"APPDATA":      true,
+}
+
+// browserEnv returns the environment of a browser process: the allowlisted
+// variables of this Worker's environment.
+func browserEnv() []string { return filterBrowserEnv(os.Environ(), runtime.GOOS == "windows") }
+
+func filterBrowserEnv(environ []string, windows bool) []string {
+	var out []string
+	for _, entry := range environ {
+		name, _, ok := strings.Cut(entry, "=")
+		if !ok || name == "" {
+			continue
+		}
+		if browserEnvNames[name] || (windows && windowsEnvNames[strings.ToUpper(name)]) {
+			out = append(out, entry)
+			continue
+		}
+		for _, prefix := range browserEnvPrefixes {
+			if strings.HasPrefix(name, prefix) {
+				out = append(out, entry)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// RunDir is the directory that holds the user data directories of the shared
+// browser processes that this Worker runs. Every start names a new
+// run/<random> directory, and the stop, the idle stop, and the crash path
+// remove it; the manager's start sweeps the ones that a killed Worker left. A
+// profile's process keeps its own directory (ProfileDir) instead.
+func RunDir(dataDir string) string { return filepath.Join(dataDir, "browser", "run") }
+
+// processConfig is how one browser process starts.
+type processConfig struct {
+	exe       Executable
+	dataDir   string
+	noSandbox bool
+	clock     quartz.Clock
+	// startTimeout limits the wait for the first CDP answer.
+	startTimeout time.Duration
+	// profileDir is the user data directory of a profile's process, which
+	// outlives the process. Empty starts the shared browser in a new
+	// run/<random> directory, which the process's stop removes.
+	profileDir string
+	// proxyServer is the browser-wide proxy of a profile's process: the egress
+	// proxy of its one session. Empty selects a loopback listener that refuses
+	// every connection, so nothing outside a session's context reaches the
+	// network.
+	proxyServer string
+	// windowed starts the browser without --headless, so each page has a
+	// window on the display (window.go). ozonePlatform is the display server
+	// of a windowed browser on Linux, "wayland" or "x11"; empty elsewhere.
+	windowed      bool
+	ozonePlatform string
+}
+
+const (
+	// defaultStartTimeout is how long a start waits for the browser's first
+	// CDP answer. A cold start of Chrome for Testing takes about a second.
+	defaultStartTimeout = 30 * time.Second
+	// closeGrace is how long a stop waits for Browser.close to end the
+	// process before it terminates the tree.
+	closeGrace = 5 * time.Second
+	// stderrTailBytes is how much of the browser's standard error a start
+	// failure reports.
+	stderrTailBytes = 16 << 10
+)
+
+// browserProcess is one running Chromium and its CDP connection.
+type browserProcess struct {
+	conn  *cdp.Conn
+	owner *procutil.ProcessOwner
+	// runDir is the user data directory that the release removes; empty for a
+	// profile's process, whose directory outlives it.
+	runDir string
+	// refuse is the refusing listener of the shared browser; nil for a
+	// profile's process, whose proxy is its session's.
+	refuse  net.Listener
+	stderr  *tailBuffer
+	clock   quartz.Clock
+	version string
+	// windowed is true for a browser that runs without --headless: each of
+	// its pages has a window on the display (window.go).
+	windowed bool
+
+	// exited is closed when the root process exited and was reaped.
+	exited  chan struct{}
+	exitErr error
+
+	stopOnce sync.Once
+}
+
+// launchArgs are the browser's arguments on goos, apart from the pipe
+// arguments that cdp.Pipes adds and the user data directory.
+func launchArgs(cfg processConfig, proxyServer, goos string) []string {
+	var args []string
+	if !cfg.windowed {
+		args = append(args, "--headless")
+	}
+	args = append(args,
+		"--no-first-run",
+		"--no-default-browser-check",
+		"--disable-quic",
+		"--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+		"--disable-background-networking",
+		"--disable-component-update",
+		"--disable-sync",
+		"--password-store=basic",
+		"--use-mock-keychain",
+		// No window of the default profile opens; the sessions open their
+		// pages in their own browser contexts.
+		"--no-startup-window",
+		// Chromium's own requests in every context: the AI Mode eligibility
+		// check and the default search engine's preconnects (Probe results →
+		// Launch). Chrome for Testing 158.0.8127.107 also preconnects to the
+		// search engine through PreconnectToSearch, which the planner's probe
+		// of 159 did not see; TestSessionSendsNoStrayTraffic guards the list.
+		"--disable-features="+disabledFeatures,
+		// The shared browser: everything outside a session's context (the
+		// default profile's network time, account listing, and Safe Browsing
+		// keys) goes to a proxy that refuses every connection, so none of it
+		// leaves. A profile's process: its session's egress proxy, so
+		// Chromium's own requests from the profile leave through it, as a
+		// desktop Chrome's do.
+		"--proxy-server="+proxyServer,
+	)
+	if goos == "linux" {
+		// Docker gives a container 64 MB of /dev/shm, which the renderers of
+		// a few pages fill, and a renderer that runs out of it crashes. With
+		// this flag, the browser keeps that shared memory under its
+		// temporary directory instead.
+		args = append(args, "--disable-dev-shm-usage")
+	}
+	if cfg.windowed && cfg.ozonePlatform != "" {
+		// The display server of the session: native Wayland minimizes and
+		// restores a window on GNOME, KDE, and sway, so XWayland is never
+		// needed (Probe results → Window).
+		args = append(args, "--ozone-platform="+cfg.ozonePlatform)
+	}
+	if cfg.profileDir != "" {
+		// A profile's session uses the default browser context, which takes
+		// the browser-wide proxy. Without <-loopback>, Chromium would connect
+		// to localhost and *.localhost directly (Probe results → Launch).
+		args = append(args, "--proxy-bypass-list=<-loopback>")
+	}
+	if cfg.noSandbox {
+		args = append(args, "--no-sandbox")
+	}
+	return args
+}
+
+// startBrowser starts one browser process and waits for its first CDP
+// answer. A process that exits first is a start failure, which reports the
+// sandbox remedy when the browser refused to start for its sandbox.
+func startBrowser(ctx context.Context, cfg processConfig) (*browserProcess, error) {
+	if cfg.clock == nil {
+		cfg.clock = quartz.NewReal()
+	}
+	if cfg.startTimeout <= 0 {
+		cfg.startTimeout = defaultStartTimeout
+	}
+	userDataDir, runDir := cfg.profileDir, ""
+	if userDataDir == "" {
+		runDir = filepath.Join(RunDir(cfg.dataDir), randomID())
+		userDataDir = runDir
+	}
+	if err := os.MkdirAll(userDataDir, 0o700); err != nil {
+		return nil, fmt.Errorf("create the browser's user data directory: %w", err)
+	}
+	var refuse net.Listener
+	// undo releases what a start that failed took: the refusing listener and
+	// the run directory. A profile's directory stays.
+	undo := func() {
+		if refuse != nil {
+			_ = refuse.Close()
+		}
+		if runDir != "" {
+			_ = os.RemoveAll(runDir)
+		}
+	}
+	proxyServer := cfg.proxyServer
+	if proxyServer == "" {
+		var err error
+		if refuse, err = newRefusingListener(); err != nil {
+			undo()
+			return nil, err
+		}
+		proxyServer = "socks5://" + refuse.Addr().String()
+	}
+	pipes, err := cdp.NewPipes()
+	if err != nil {
+		undo()
+		return nil, err
+	}
+	cmd := exec.Command(cfg.exe.Path) // #nosec G204 -- the Worker's own browser
+	pipeArgs, err := pipes.Configure(cmd)
+	if err != nil {
+		pipes.Close()
+		undo()
+		return nil, err
+	}
+	cmd.Args = append(cmd.Args, pipeArgs...)
+	cmd.Args = append(cmd.Args, "--user-data-dir="+userDataDir)
+	cmd.Args = append(cmd.Args, launchArgs(cfg, proxyServer, runtime.GOOS)...)
+	cmd.Env = browserEnv()
+	tail := newTailBuffer(stderrTailBytes)
+	cmd.Stderr = tail
+	owner := procutil.PrepareProcess(cmd)
+	if err := owner.Start(); err != nil {
+		pipes.Close()
+		undo()
+		return nil, fmt.Errorf("start the browser %s: %w", cfg.exe.Path, err)
+	}
+	pipes.CloseChildEnds()
+	p := &browserProcess{
+		conn:     pipes.Conn(),
+		owner:    owner,
+		runDir:   runDir,
+		refuse:   refuse,
+		stderr:   tail,
+		clock:    cfg.clock,
+		windowed: cfg.windowed,
+		exited:   make(chan struct{}),
+	}
+	go func() {
+		p.exitErr = owner.Wait()
+		close(p.exited)
+	}()
+
+	startCtx, cancel := context.WithTimeout(ctx, cfg.startTimeout)
+	defer cancel()
+	var version struct {
+		Product string `json:"product"`
+	}
+	callErr := make(chan error, 1)
+	go func() { callErr <- p.conn.Call(startCtx, "", "Browser.getVersion", nil, &version) }()
+	select {
+	case err = <-callErr:
+	case <-p.exited:
+		err = errExitedBeforeAnswer
+	}
+	if err != nil {
+		if startCtx.Err() == nil {
+			// The call failed while the wait still ran, so the browser went
+			// away. Its exit closes the pipe, and the call can fail on the
+			// closed pipe just before the process is reaped.
+			err = errExitedBeforeAnswer
+		}
+		p.kill()
+		<-p.exited
+		return nil, startFailure(cfg, p, err)
+	}
+	p.version = version.Product
+	return p, nil
+}
+
+// errExitedBeforeAnswer is the cause of a start whose browser exited before
+// its first CDP answer. A windowed start that fails with it starts the browser
+// again headless (window.go).
+var errExitedBeforeAnswer = errors.New("the browser exited before it answered")
+
+// startError is a start that failed: the UnavailableError that a session
+// reports, and the cause of the failure. errors.As finds the UnavailableError,
+// and errors.Is finds errExitedBeforeAnswer.
+type startError struct {
+	unavailable *UnavailableError
+	cause       error
+}
+
+func (e *startError) Error() string   { return e.unavailable.Error() }
+func (e *startError) Unwrap() []error { return []error{e.unavailable, e.cause} }
+
+// startFailure explains a browser that never answered.
+func startFailure(cfg processConfig, p *browserProcess, cause error) error {
+	output := p.stderr.String()
+	if isSandboxFailure(output) {
+		return &startError{unavailable: &UnavailableError{Reason: sandboxMessage(cfg.exe.Path)}, cause: cause}
+	}
+	reason := fmt.Sprintf("The browser %s did not start: %v.", cfg.exe.Path, cause)
+	if trimmed := strings.TrimSpace(lastLines(output, 8)); trimmed != "" {
+		reason += " Its last output: " + trimmed
+	}
+	return &startError{unavailable: &UnavailableError{Reason: reason}, cause: cause}
+}
+
+// disabledFeatures are the Chromium features whose requests to Google a
+// session's context would otherwise send by itself.
+const disabledFeatures = "SearchEnginePreconnect2,PreconnectToSearch,AimServerRequestOnStartupEnabled"
+
+// rootSandboxMessage is the remedy of a browser that refuses to run as root.
+const rootSandboxMessage = "The browser refuses to run as root with its sandbox. Run the Worker as a user other than root, " +
+	"or run it with --browser-no-sandbox, which runs every page without the sandbox."
+
+// isSandboxFailure reports whether the browser refused to start because of
+// its sandbox.
+func isSandboxFailure(output string) bool {
+	return strings.Contains(output, "Running as root without --no-sandbox is not supported") ||
+		strings.Contains(output, "No usable sandbox!")
+}
+
+func lastLines(text string, n int) string {
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, " | ")
+}
+
+// stop asks the browser to close, waits up to closeGrace for it to exit, then
+// terminates its process tree and removes its run directory. The run directory
+// is removed even when the wait times out. A profile's process has no run
+// directory: Browser.close lets it commit its cookies to its own directory,
+// which stays.
+func (p *browserProcess) stop(budget time.Duration) {
+	p.stopOnce.Do(func() {
+		grace := closeGrace
+		if budget > 0 && budget < grace {
+			grace = budget
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), grace)
+		_ = p.conn.Call(ctx, "", "Browser.close", nil, nil)
+		cancel()
+		timer := p.clock.NewTimer(grace, "browser", "close")
+		select {
+		case <-p.exited:
+		case <-timer.C:
+			slog.Warn("the browser ignored Browser.close; terminating it")
+		}
+		timer.Stop()
+		p.release()
+	})
+}
+
+// kill terminates the process tree at once and removes the run directory.
+func (p *browserProcess) kill() {
+	p.stopOnce.Do(p.release)
+}
+
+func (p *browserProcess) release() {
+	if p.owner != nil {
+		if err := p.owner.Terminate(); err != nil {
+			slog.Warn("terminate the browser's process tree", "error", err)
+		}
+	}
+	_ = p.conn.Close()
+	if p.refuse != nil {
+		_ = p.refuse.Close()
+	}
+	if p.runDir != "" {
+		if err := os.RemoveAll(p.runDir); err != nil {
+			slog.Warn("remove the browser's run directory", "dir", p.runDir, "error", err)
+		}
+	}
+}
+
+// newRefusingListener binds a loopback listener that closes every connection
+// at once. It is the browser-wide --proxy-server, so every request outside a
+// session's context fails with a proxy error and reaches no network. A
+// listener that the Worker holds, not a closed port, because another program
+// could later bind a closed port.
+func newRefusingListener() (net.Listener, error) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, fmt.Errorf("listen for the browser's default proxy: %w", err)
+	}
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	return listener, nil
+}
+
+// tailBuffer keeps the last limit bytes written to it.
+type tailBuffer struct {
+	mu    sync.Mutex
+	limit int
+	buf   []byte
+}
+
+func newTailBuffer(limit int) *tailBuffer { return &tailBuffer{limit: limit} }
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf = append(t.buf, p...)
+	if over := len(t.buf) - t.limit; over > 0 {
+		t.buf = append(t.buf[:0], t.buf[over:]...)
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.buf)
+}

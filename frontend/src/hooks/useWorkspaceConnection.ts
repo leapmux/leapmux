@@ -240,6 +240,11 @@ export interface WorkspaceConnectionParams {
    * writer, and the surfaces that show a terminal status read the store.
    */
   workerOnline: WorkerOnlineStore
+  /**
+   * Bring a tab on screen, as a click on it in the sidebar does. A click on a
+   * terminal's desktop notification reveals the terminal's tab through it.
+   */
+  revealTab: (tab: Tab) => void
 }
 
 type ReplayTopic = 'activity' | 'goal' | 'tasks'
@@ -857,6 +862,11 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           view,
           isDetachedOnScreen: isQuakeTerminalOnScreen,
           detachedOwnerOf: params.quakeStore.badgeTabFor,
+          revealTabById: (tabId) => {
+            const tab = view.all().find(candidate => candidate.id === tabId)
+            if (tab)
+              params.revealTab(tab)
+          },
         })
         break
       case 'titleChanged':

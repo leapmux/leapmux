@@ -684,9 +684,10 @@ FROM worktree_tabs t;
 -- user_id therefore stays while workspace_id goes: it is an ID-UNIQUENESS
 -- requirement, not a tenancy one (see worktree_tab_liveness above).
 --
--- One table for both kinds. A FILE tab's path and an IMAGE tab's message
--- reference are the same class of secret, they are written, replayed, read and
--- deleted at exactly the same points in a tab's life, and every reader of the
+-- One table for every payload kind. A FILE tab's path, an IMAGE tab's message
+-- reference and a BROWSER tab's URL are the same class of secret, they are
+-- written, replayed, read and deleted at exactly the same points in a tab's
+-- life, and every reader of the
 -- shared columns (the worktree link, the branch group, the orphan reconciler,
 -- tab_locations) treats them identically. A second table would have to restate
 -- each of those and could then disagree with this one.
@@ -701,7 +702,9 @@ CREATE TABLE worker_tab_payloads (
     -- agent/terminal links as live and leak their worktrees.
     user_id      TEXT NOT NULL CHECK (user_id <> ''),
     tab_id       TEXT NOT NULL,
-    -- TabType of the tab this payload belongs to: 3 = FILE, 4 = IMAGE. Stored
+    -- TabType of the tab this payload belongs to: 3 = FILE, 4 = IMAGE,
+    -- 5 = BROWSER. TestWorkerTabPayloadTypesMatchThePayloadKinds pins the set
+    -- to the kinds of TabPayload's oneof. Stored
     -- rather than derived from the payload so tab_locations can project it
     -- without decoding a blob, and so a row whose payload the running binary
     -- cannot parse still reports which kind of tab it is.
@@ -712,11 +715,11 @@ CREATE TABLE worker_tab_payloads (
     -- newOwnedTabKey and bootstrap's payload-tab filter -- have no default
     -- case, so an out-of-range row would be keyed against nothing in the hub's
     -- tab list and reaped as an orphan.
-    tab_type     INTEGER NOT NULL CHECK (tab_type IN (3, 4)),
+    tab_type     INTEGER NOT NULL CHECK (tab_type IN (3, 4, 5)),
     -- The serialized leapmux.v1.TabPayload. Opaque here on purpose: the shared
     -- columns beside it are exactly what shared code reads, and the kind-
-    -- specific half belongs to the kind. Adding a third tab kind is a proto
-    -- change and no schema change.
+    -- specific half belongs to the kind. Adding a payload kind is a proto
+    -- change plus the tab_type CHECK above, and no other schema change.
     payload      BLOB NOT NULL,
     -- The tab's git working directory, and the reason such a tab is a
     -- first-class git citizen rather than a type shared code routes around.
@@ -892,7 +895,7 @@ CREATE TABLE tab_creations (
     worker_id TEXT NOT NULL CHECK (worker_id <> ''),
     tab_id TEXT NOT NULL,
     -- TabType ordinal. TestTabCreationEnumColumnsMatchProto pins the range.
-    tab_type INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 4),
+    tab_type INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 5),
     request_hash BLOB NOT NULL CHECK (length(request_hash) = 32),
     request_payload BLOB NOT NULL,
     publication_payload BLOB NOT NULL,

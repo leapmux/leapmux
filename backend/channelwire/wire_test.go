@@ -1,6 +1,7 @@
 package channelwire
 
 import (
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -354,6 +356,132 @@ func TestCloseNotification(t *testing.T) {
 	assert.False(t, IsCloseNotification(&leapmuxv1.ChannelMessage{Flags: got.GetFlags(), CorrelationId: 1}))
 	assert.False(t, IsCloseNotification(&leapmuxv1.ChannelMessage{Flags: got.GetFlags(), Ciphertext: []byte{1}}))
 	assert.NotSame(t, got, CloseNotification("ch1"), "each call builds its own message")
+}
+
+// lengthPrefixed frames payload as /ws/channel does: a 4-byte big-endian
+// length, then the payload.
+func lengthPrefixed(payload []byte) []byte {
+	frame := binary.BigEndian.AppendUint32(nil, uint32(len(payload)))
+	return append(frame, payload...)
+}
+
+// marshaledFrame is msg as /ws/channel frames it.
+func marshaledFrame(t *testing.T, msg *leapmuxv1.ChannelMessage) []byte {
+	t.Helper()
+	payload, err := proto.Marshal(msg)
+	require.NoError(t, err)
+	return lengthPrefixed(payload)
+}
+
+// PeekChannelID is what the desktop sidecar reads a relayed frame's channel
+// with, so the shell can tell channels apart. Every frame it cannot read must
+// come back as "no channel", never as a wrong channel, and never as a panic.
+func TestPeekChannelID(t *testing.T) {
+	t.Parallel()
+
+	ciphertext := make([]byte, 1000)
+	reversed := protowire.AppendTag(nil, 4, protowire.BytesType)
+	reversed = protowire.AppendBytes(reversed, ciphertext)
+	reversed = protowire.AppendTag(reversed, 3, protowire.VarintType)
+	reversed = protowire.AppendVarint(reversed, uint64(leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_MORE))
+	reversed = protowire.AppendTag(reversed, 2, protowire.VarintType)
+	reversed = protowire.AppendVarint(reversed, 7)
+	reversed = protowire.AppendTag(reversed, 1, protowire.BytesType)
+	reversed = protowire.AppendString(reversed, "ch-reversed")
+
+	repeated := protowire.AppendTag(nil, 1, protowire.BytesType)
+	repeated = protowire.AppendString(repeated, "ch-first")
+	repeated = protowire.AppendTag(repeated, 1, protowire.BytesType)
+	repeated = protowire.AppendString(repeated, "ch-last")
+
+	invalidUTF8 := protowire.AppendTag(nil, 1, protowire.BytesType)
+	invalidUTF8 = protowire.AppendBytes(invalidUTF8, []byte{0xff, 0xfe})
+
+	wrongWireType := protowire.AppendTag(nil, 1, protowire.VarintType)
+	wrongWireType = protowire.AppendVarint(wrongWireType, 5)
+
+	emptyID := protowire.AppendTag(nil, 1, protowire.BytesType)
+	emptyID = protowire.AppendString(emptyID, "")
+
+	// A later empty id wins as in a full decode, which leaves the frame with no
+	// channel.
+	clearedID := protowire.AppendTag(nil, 1, protowire.BytesType)
+	clearedID = protowire.AppendString(clearedID, "ch-1")
+	clearedID = protowire.AppendTag(clearedID, 1, protowire.BytesType)
+	clearedID = protowire.AppendString(clearedID, "")
+
+	// A full decode refuses the whole frame, so the id read before the bad
+	// field must not come back.
+	idThenTruncatedField := protowire.AppendTag(nil, 1, protowire.BytesType)
+	idThenTruncatedField = protowire.AppendString(idThenTruncatedField, "ch-1")
+	idThenTruncatedField = append(idThenTruncatedField, 0x22, 0x05, 'x')
+
+	// A field that this build does not know, of each wire type, is skipped.
+	unknownFields := protowire.AppendTag(nil, 99, protowire.VarintType)
+	unknownFields = protowire.AppendVarint(unknownFields, 1<<40)
+	unknownFields = protowire.AppendTag(unknownFields, 100, protowire.Fixed32Type)
+	unknownFields = protowire.AppendFixed32(unknownFields, 7)
+	unknownFields = protowire.AppendTag(unknownFields, 101, protowire.Fixed64Type)
+	unknownFields = protowire.AppendFixed64(unknownFields, 7)
+	unknownFields = protowire.AppendTag(unknownFields, 102, protowire.StartGroupType)
+	unknownFields = protowire.AppendTag(unknownFields, 102, protowire.EndGroupType)
+	unknownFields = protowire.AppendTag(unknownFields, 1, protowire.BytesType)
+	unknownFields = protowire.AppendString(unknownFields, "ch-unknown")
+
+	normal := marshaledFrame(t, &leapmuxv1.ChannelMessage{ChannelId: "ch-1", CorrelationId: 7, Ciphertext: ciphertext})
+	mismatched := append([]byte(nil), normal...)
+	binary.BigEndian.PutUint32(mismatched, uint32(len(normal)-contracts.LengthPrefixBytes+1))
+
+	tests := []struct {
+		name   string
+		frame  []byte
+		wantID string
+		wantOK bool
+	}{
+		{name: "a normal frame", frame: normal, wantID: "ch-1", wantOK: true},
+		{name: "a close sentinel", frame: marshaledFrame(t, CloseNotification("ch-2")), wantID: "ch-2", wantOK: true},
+		{name: "fields in reverse order", frame: lengthPrefixed(reversed), wantID: "ch-reversed", wantOK: true},
+		{name: "a repeated id, whose last value wins as in a full decode", frame: lengthPrefixed(repeated), wantID: "ch-last", wantOK: true},
+		{name: "a missing id", frame: marshaledFrame(t, &leapmuxv1.ChannelMessage{CorrelationId: 1, Ciphertext: ciphertext})},
+		{name: "an empty payload", frame: lengthPrefixed(nil)},
+		{name: "fewer than 4 bytes", frame: []byte{0, 0, 1}},
+		{name: "no bytes", frame: nil},
+		{name: "a length prefix that does not match", frame: mismatched},
+		{name: "a truncated tag varint", frame: lengthPrefixed([]byte{0x80})},
+		{name: "a truncated field varint", frame: lengthPrefixed([]byte{0x10, 0x80})},
+		{name: "a truncated id", frame: lengthPrefixed([]byte{0x0a, 0x05, 'c', 'h'})},
+		{name: "an id that is not UTF-8", frame: lengthPrefixed(invalidUTF8)},
+		{name: "an id with the wrong wire type", frame: lengthPrefixed(wrongWireType)},
+		{name: "an empty id", frame: lengthPrefixed(emptyID)},
+		{name: "an id that a later empty id clears", frame: lengthPrefixed(clearedID)},
+		{name: "an id followed by a truncated field", frame: lengthPrefixed(idThenTruncatedField)},
+		{name: "an id after unknown fields of every wire type", frame: lengthPrefixed(unknownFields), wantID: "ch-unknown", wantOK: true},
+		{name: "a field number of zero", frame: lengthPrefixed([]byte{0x02, 0x00})},
+		{name: "a length prefix longer than the payload", frame: append(binary.BigEndian.AppendUint32(nil, 1<<31), normal[contracts.LengthPrefixBytes:]...)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			id, ok := PeekChannelID(tt.frame)
+			assert.Equal(t, tt.wantOK, ok)
+			assert.Equal(t, tt.wantID, id)
+
+			// The peek must agree with a full decode of every frame whose
+			// length prefix holds: the same id, and no id where the decode
+			// fails.
+			if len(tt.frame) < contracts.LengthPrefixBytes ||
+				int(binary.BigEndian.Uint32(tt.frame)) != len(tt.frame)-contracts.LengthPrefixBytes {
+				return
+			}
+			var decoded leapmuxv1.ChannelMessage
+			if err := proto.Unmarshal(tt.frame[contracts.LengthPrefixBytes:], &decoded); err != nil {
+				assert.False(t, ok, "a frame that a full decode refuses has no channel: %v", err)
+				return
+			}
+			assert.Equal(t, decoded.GetChannelId(), id, "the peek reads the id that a full decode reads")
+			assert.Equal(t, decoded.GetChannelId() != "", ok)
+		})
+	}
 }
 
 func TestChunkContinuation(t *testing.T) {

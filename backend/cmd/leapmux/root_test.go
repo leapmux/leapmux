@@ -291,6 +291,7 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"  tab           List, close, rename, move and reveal tabs of every type, and set their status\n" +
 	"  agent         Start, message, watch and configure coding agents\n" +
 	"  terminal      Open, type into, read and resize terminals\n" +
+	"  browser       Open, read, and act on web pages in browser tabs that a Worker runs\n" +
 	"  events        Print what happens in your workspaces as it happens, one event per line\n" +
 	"  notify        Show a notification in every LeapMux window that you have open\n" +
 	"  notification  Send, list and clear recent Worker notifications\n" +
@@ -738,7 +739,7 @@ func TestRootCommandTree_Snapshot(t *testing.T) {
 		topLevel[top] = true
 	}
 	for _, wantTop := range []string{
-		"tree", "agent", "terminal", "tab", "workspace", "section", "events",
+		"tree", "agent", "terminal", "browser", "tab", "workspace", "section", "events",
 		"notify", "notification", "file", "git", "worktree", "tile", "window",
 		"layout", "worker", "ssh", "tunnel", "whoami", "auth", "context", "settings",
 		"doctor", "up", "down", "daemon", "admin", "recover", "rpc", "guide",
@@ -806,12 +807,21 @@ var controlReferenceGroups = []controlReferenceGroup{
 		commands:    []string{"terminal"},
 	},
 	{
+		slug:        "browser",
+		title:       "Browser",
+		description: "Reference for leapmux browser commands: open, read, and act on web pages in browser tabs.",
+		icon:        "globe-alt",
+		subtitle:    "Open, read, and act on web pages in browser tabs that a Worker runs.",
+		weight:      3,
+		commands:    []string{"browser"},
+	},
+	{
 		slug:        "workspaces-and-tabs",
 		title:       "Workspaces & Tabs",
 		description: "Reference for leapmux workspace, section, tab, and tree commands.",
 		icon:        "collection",
 		subtitle:    "Manage workspaces, sidebar sections, tabs, and the tree overview.",
-		weight:      3,
+		weight:      4,
 		commands:    []string{"workspace", "section", "tab", "tree"},
 	},
 	{
@@ -820,7 +830,7 @@ var controlReferenceGroups = []controlReferenceGroup{
 		description: "Reference for leapmux tile, window, and layout commands.",
 		icon:        "view-grid",
 		subtitle:    "Split tiles, arrange layouts, and manage floating windows.",
-		weight:      4,
+		weight:      5,
 		commands:    []string{"tile", "window", "layout"},
 	},
 	{
@@ -829,7 +839,7 @@ var controlReferenceGroups = []controlReferenceGroup{
 		description: "Reference for leapmux git, worktree, and file commands.",
 		icon:        "code",
 		subtitle:    "Inspect git state, manage worktrees, and browse or search files on a Worker.",
-		weight:      5,
+		weight:      6,
 		commands:    []string{"git", "worktree", "file"},
 	},
 	{
@@ -838,7 +848,7 @@ var controlReferenceGroups = []controlReferenceGroup{
 		description: "Reference for leapmux worker, ssh, tunnel, events, notify, and notification commands.",
 		icon:        "chip",
 		subtitle:    "Manage Workers, SSH hosts, TCP/stdio tunnels, live event streams, and notifications.",
-		weight:      6,
+		weight:      7,
 		commands:    []string{"worker", "ssh", "tunnel", "events", "notify", "notification"},
 	},
 	{
@@ -847,7 +857,7 @@ var controlReferenceGroups = []controlReferenceGroup{
 		description: "Reference for leapmux auth, context, settings, whoami, doctor, skill, guide, version, and rpc commands.",
 		icon:        "key",
 		subtitle:    "Sign in, set CLI context and preferences, run diagnostics, inspect skills, and call RPCs.",
-		weight:      7,
+		weight:      8,
 		commands:    []string{"auth", "context", "settings", "whoami", "doctor", "skill", "guide", "version", "rpc"},
 	},
 	{
@@ -856,7 +866,7 @@ var controlReferenceGroups = []controlReferenceGroup{
 		description: "Reference for leapmux admin commands: administer Hub users, sessions, settings, and tokens.",
 		icon:        "shield-check",
 		subtitle:    "Administer Hub users, sessions, settings, OAuth apps, and Workers.",
-		weight:      8,
+		weight:      9,
 		commands:    []string{"admin"},
 	},
 }

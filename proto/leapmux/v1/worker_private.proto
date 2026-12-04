@@ -181,8 +181,9 @@ message TabPayload {
   string working_dir = 1;
 
   oneof kind {
-    FileTabPayload  file  = 2;
-    ImageTabPayload image = 3;
+    FileTabPayload    file    = 2;
+    ImageTabPayload   image   = 3;
+    BrowserTabPayload browser = 4;
   }
 }
 
@@ -215,6 +216,33 @@ message ImageTabPayload {
   // the provider knew (a tool name, a file basename); there is nothing on the
   // resolve path that could recover it.
   string title = 4;
+}
+
+// BrowserTabPayload is the creation data of a BROWSER tab. The Worker rewrites
+// url and bound_agent_id in place (UpdateWorkerTabPayload) and publishes
+// TabPayloadRegistered again, so that a restarted Worker and a late client
+// read the current values.
+message BrowserTabPayload {
+  // The URL that the tab opens, and later the last committed main-frame URL of
+  // its active page. "about:blank" when a user opened the tab without one.
+  // Its scheme is http or https, or it is about:blank.
+  string url = 1;
+  // The agent or terminal tab that opened this tab; empty when a user opened
+  // it. The Worker sets it from the caller's SourceTabID; a request must leave
+  // it empty.
+  string owner_tab_id = 2;
+  // The agent that may drive this tab besides its owner, and that receives
+  // the user's element picks by default; empty when none is bound. The agent
+  // may run on another Worker of the user.
+  string bound_agent_id = 3;
+  // The Worker whose network carries this tab's traffic; empty is this Worker.
+  // A routed tab's proxy dials every destination through that Worker, which
+  // applies the browser egress policy.
+  string network_worker_id = 4;
+  // A named profile that persists logins; empty is a fresh, isolated context.
+  // It matches ^[a-z0-9][a-z0-9-]{0,31}$. Only the user opens a tab with a
+  // profile, and a profile backs one tab at a time.
+  string profile = 5;
 }
 
 message TabPayloadRegistered {

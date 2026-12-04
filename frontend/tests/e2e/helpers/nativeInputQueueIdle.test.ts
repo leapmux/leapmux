@@ -1,7 +1,7 @@
 import type { WatchAgentState, WatchEventsResponse } from '../../../src/generated/proto/leapmux/v1/watch_pb'
 import { create } from '@bufbuild/protobuf'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fakeChannelStream } from '~/test-support/channelStreamFake'
+import { fakeStreamChannel } from '~/test-support/channelStreamFake'
 import {
   AgentInputKind,
   AgentInputQueuePauseReason,
@@ -250,13 +250,13 @@ const testDeadline = () => Date.now() + WAIT_REPORT_MARGIN_MS + 60_000
 
 describe('waitForNativeInputQueueIdle', () => {
   it('sends the exact native subscription and cancels after acknowledged completion', async () => {
-    const stream = fakeChannelStream()
-    getTestChannel.mockResolvedValue(stream.channel)
+    const channel = fakeStreamChannel(WorkerWatchService.method.watchEvents)
+    getTestChannel.mockResolvedValue(channel.channel)
     const waiting = waitForNativeInputQueueIdle(server, 'agent-1', testDeadline)
-    await stream.ready
+    const stream = await channel.opened()
     expect(getTestChannel).toHaveBeenCalledExactlyOnceWith(server.hubUrl, server.adminToken)
-    expect(stream.channel.getOrOpenChannel).toHaveBeenCalledExactlyOnceWith(server.workerId)
-    const request = stream.channel.stream.mock.calls[0]
+    expect(channel.channel.getOrOpenChannel).toHaveBeenCalledExactlyOnceWith(server.workerId)
+    const request = channel.channel.stream.mock.calls[0]
     expect(request).toBeDefined()
     if (!request)
       throw new Error('The input queue wait did not create its native stream.')
@@ -282,10 +282,10 @@ describe('waitForNativeInputQueueIdle', () => {
   })
 
   it('waits for real native active-to-idle output without a completion timer', async () => {
-    const stream = fakeChannelStream()
-    getTestChannel.mockResolvedValue(stream.channel)
+    const channel = fakeStreamChannel(WorkerWatchService.method.watchEvents)
+    getTestChannel.mockResolvedValue(channel.channel)
     const waiting = waitForNativeInputQueueIdle(server, 'agent-1', testDeadline)
-    await stream.ready
+    const stream = await channel.opened()
     stream.message(acknowledgement())
     stream.message(queueFrame('agent-1', { revision: 8n }))
     expect(stream.cancel).not.toHaveBeenCalled()
@@ -304,20 +304,20 @@ describe('waitForNativeInputQueueIdle', () => {
       message: 'refused',
     },
   ])('cancels when the native stream fails validation: $message', async ({ frame, message }) => {
-    const stream = fakeChannelStream()
-    getTestChannel.mockResolvedValue(stream.channel)
+    const channel = fakeStreamChannel(WorkerWatchService.method.watchEvents)
+    getTestChannel.mockResolvedValue(channel.channel)
     const waiting = waitForNativeInputQueueIdle(server, 'agent-1', testDeadline)
-    await stream.ready
+    const stream = await channel.opened()
     stream.message(frame)
     await expect(waiting).rejects.toThrow(message)
     expect(stream.cancel).toHaveBeenCalledOnce()
   })
 
   it('preserves a native transport failure and cancels its stream', async () => {
-    const stream = fakeChannelStream()
-    getTestChannel.mockResolvedValue(stream.channel)
+    const channel = fakeStreamChannel(WorkerWatchService.method.watchEvents)
+    getTestChannel.mockResolvedValue(channel.channel)
     const waiting = waitForNativeInputQueueIdle(server, 'agent-1', testDeadline)
-    await stream.ready
+    const stream = await channel.opened()
     const failure = new Error('The native transport disconnected.')
     stream.error(failure)
     await expect(waiting).rejects.toBe(failure)
@@ -325,20 +325,20 @@ describe('waitForNativeInputQueueIdle', () => {
   })
 
   it('rejects a stream that ends before acknowledged completion', async () => {
-    const stream = fakeChannelStream()
-    getTestChannel.mockResolvedValue(stream.channel)
+    const channel = fakeStreamChannel(WorkerWatchService.method.watchEvents)
+    getTestChannel.mockResolvedValue(channel.channel)
     const waiting = waitForNativeInputQueueIdle(server, 'agent-1', testDeadline)
-    await stream.ready
+    const stream = await channel.opened()
     stream.end()
     await expect(waiting).rejects.toThrow('ended before completion')
     expect(stream.cancel).toHaveBeenCalledOnce()
   })
 
   it('keeps both the native failure and its cancellation failure', async () => {
-    const stream = fakeChannelStream()
-    getTestChannel.mockResolvedValue(stream.channel)
+    const channel = fakeStreamChannel(WorkerWatchService.method.watchEvents)
+    getTestChannel.mockResolvedValue(channel.channel)
     const waiting = waitForNativeInputQueueIdle(server, 'agent-1', testDeadline)
-    await stream.ready
+    const stream = await channel.opened()
     const nativeFailure = new Error('The native stream failed.')
     const cleanupFailure = new Error('The stream cancellation failed.')
     stream.cancel.mockImplementation(() => {
@@ -351,10 +351,10 @@ describe('waitForNativeInputQueueIdle', () => {
   })
 
   it('reports a cancellation failure after actual completion', async () => {
-    const stream = fakeChannelStream()
-    getTestChannel.mockResolvedValue(stream.channel)
+    const channel = fakeStreamChannel(WorkerWatchService.method.watchEvents)
+    getTestChannel.mockResolvedValue(channel.channel)
     const waiting = waitForNativeInputQueueIdle(server, 'agent-1', testDeadline)
-    await stream.ready
+    const stream = await channel.opened()
     const failure = new Error('The stream cancellation failed.')
     stream.cancel.mockImplementation(() => {
       throw failure
@@ -371,37 +371,39 @@ describe('waitForNativeInputQueueIdle', () => {
   })
 
   it('preserves a Worker channel failure before a stream exists', async () => {
-    const stream = fakeChannelStream()
+    const channel = fakeStreamChannel(WorkerWatchService.method.watchEvents)
     const failure = new Error('The Worker channel failed.')
-    stream.channel.getOrOpenChannel.mockRejectedValue(failure)
-    getTestChannel.mockResolvedValue(stream.channel)
+    channel.channel.getOrOpenChannel.mockRejectedValue(failure)
+    getTestChannel.mockResolvedValue(channel.channel)
     await expect(waitForNativeInputQueueIdle(server, 'agent-1', testDeadline)).rejects.toBe(failure)
-    expect(stream.channel.stream).not.toHaveBeenCalled()
+    expect(channel.channel.stream).not.toHaveBeenCalled()
   })
 
   it('preserves a failure to create the native stream', async () => {
-    const stream = fakeChannelStream()
+    const channel = fakeStreamChannel(WorkerWatchService.method.watchEvents)
     const failure = new Error('The native stream could not start.')
-    stream.channel.stream.mockImplementation(() => {
+    channel.channel.stream.mockImplementation(() => {
       throw failure
     })
-    getTestChannel.mockResolvedValue(stream.channel)
+    getTestChannel.mockResolvedValue(channel.channel)
     await expect(waitForNativeInputQueueIdle(server, 'agent-1', testDeadline)).rejects.toBe(failure)
-    expect(stream.cancel).not.toHaveBeenCalled()
+    expect(channel.channel.stream).toHaveBeenCalledOnce()
+    expect(channel.streams).toEqual([])
   })
 
   it('cancels a stream after its handler registration fails', async () => {
-    const stream = fakeChannelStream()
+    const channel = fakeStreamChannel(WorkerWatchService.method.watchEvents)
     const failure = new Error('The native handler could not start.')
-    stream.channel.stream.mockReturnValue({
-      ...stream.watch,
+    const open = channel.channel.stream.getMockImplementation()!
+    channel.channel.stream.mockImplementation((...args) => ({
+      ...open(...args),
       onMessage: () => {
         throw failure
       },
-    })
-    getTestChannel.mockResolvedValue(stream.channel)
+    }))
+    getTestChannel.mockResolvedValue(channel.channel)
     await expect(waitForNativeInputQueueIdle(server, 'agent-1', testDeadline)).rejects.toBe(failure)
-    expect(stream.cancel).toHaveBeenCalledOnce()
+    expect(channel.at(0).cancel).toHaveBeenCalledOnce()
   })
 
   it('rejects an empty agent ID before reading the deadline or opening a channel', async () => {
@@ -440,12 +442,12 @@ describe('waitForNativeInputQueueIdle', () => {
 
   it('cancels a pending stream at the existing whole-test failure deadline', async () => {
     vi.useFakeTimers()
-    const stream = fakeChannelStream()
-    getTestChannel.mockResolvedValue(stream.channel)
+    const channel = fakeStreamChannel(WorkerWatchService.method.watchEvents)
+    getTestChannel.mockResolvedValue(channel.channel)
     const deadline = Date.now() + WAIT_REPORT_MARGIN_MS + 100
     const waiting = waitForNativeInputQueueIdle(server, 'agent-1', () => deadline)
     const rejected = expect(waiting).rejects.toThrow('did not complete before the whole-test deadline')
-    await stream.ready
+    const stream = await channel.opened()
     await vi.advanceTimersByTimeAsync(100)
     await rejected
     expect(stream.cancel).toHaveBeenCalledOnce()
@@ -454,7 +456,7 @@ describe('waitForNativeInputQueueIdle', () => {
 
   it('does not create a late stream after the deadline ends during channel setup', async () => {
     vi.useFakeTimers()
-    const stream = fakeChannelStream()
+    const channel = fakeStreamChannel(WorkerWatchService.method.watchEvents)
     let release: ((value: string) => void) | undefined
     let signalEntry: (() => void) | undefined
     const entered = new Promise<void>((resolve) => {
@@ -463,11 +465,11 @@ describe('waitForNativeInputQueueIdle', () => {
     const opened = new Promise<string>((resolve) => {
       release = resolve
     })
-    stream.channel.getOrOpenChannel.mockImplementation(() => {
+    channel.channel.getOrOpenChannel.mockImplementation(() => {
       signalEntry?.()
       return opened
     })
-    getTestChannel.mockResolvedValue(stream.channel)
+    getTestChannel.mockResolvedValue(channel.channel)
     const deadline = Date.now() + WAIT_REPORT_MARGIN_MS + 100
     const waiting = waitForNativeInputQueueIdle(server, 'agent-1', () => deadline)
     const rejected = expect(waiting).rejects.toThrow('whole-test deadline')
@@ -476,16 +478,16 @@ describe('waitForNativeInputQueueIdle', () => {
     await rejected
     release?.('late-channel')
     await opened
-    expect(stream.channel.stream).not.toHaveBeenCalled()
+    expect(channel.channel.stream).not.toHaveBeenCalled()
     expect(vi.getTimerCount()).toBe(0)
   })
 
   it('handles a very large whole-test deadline without timer overflow', async () => {
     vi.useFakeTimers()
-    const stream = fakeChannelStream()
-    getTestChannel.mockResolvedValue(stream.channel)
+    const channel = fakeStreamChannel(WorkerWatchService.method.watchEvents)
+    getTestChannel.mockResolvedValue(channel.channel)
     const waiting = waitForNativeInputQueueIdle(server, 'agent-1', () => Number.MAX_SAFE_INTEGER)
-    await stream.ready
+    const stream = await channel.opened()
     await vi.advanceTimersByTimeAsync(2_147_483_647)
     expect(stream.cancel).not.toHaveBeenCalled()
     stream.message(acknowledgement())
@@ -495,12 +497,15 @@ describe('waitForNativeInputQueueIdle', () => {
   })
 
   it('keeps concurrent Worker agent subscriptions separate', async () => {
-    const first = fakeChannelStream()
-    const second = fakeChannelStream()
-    getTestChannel.mockResolvedValueOnce(first.channel).mockResolvedValueOnce(second.channel)
+    const firstChannel = fakeStreamChannel(WorkerWatchService.method.watchEvents)
+    const secondChannel = fakeStreamChannel(WorkerWatchService.method.watchEvents)
+    getTestChannel.mockResolvedValueOnce(firstChannel.channel).mockResolvedValueOnce(secondChannel.channel)
     const firstWait = waitForNativeInputQueueIdle(server, 'agent-1', testDeadline)
     const secondWait = waitForNativeInputQueueIdle(server, 'agent-2', testDeadline)
-    await Promise.all([first.ready, second.ready])
+    const [first, second] = await Promise.all([
+      firstChannel.opened(),
+      secondChannel.opened(),
+    ])
     first.message(acknowledgement(AGENT_WATCH_UPDATE_ID, undefined, { agentId: 'agent-1' }))
     second.message(acknowledgement(AGENT_WATCH_UPDATE_ID, undefined, { agentId: 'agent-2' }))
     // A distinct revision per agent identifies which agent's snapshot each wait returned.

@@ -106,7 +106,7 @@ type acpTerminalContext interface {
 	terminalError(id json.RawMessage, code int, message string)
 	terminalOK(id json.RawMessage, result any)
 	currentTerminalSessionID() string
-	currentWorkingDir() string
+	WorkingDir() string
 	terminalBaseEnv() []string
 }
 
@@ -155,7 +155,7 @@ func (h *acpTerminalHost) lockSession(sessionID string) (func(), error) {
 	return h.lifecycleMu.RUnlock, nil
 }
 
-func (h *acpTerminalHost) workingDir() string { return h.context.currentWorkingDir() }
+func (h *acpTerminalHost) workingDir() string { return h.context.WorkingDir() }
 
 func (h *acpTerminalHost) baseEnv() []string { return h.context.terminalBaseEnv() }
 
@@ -354,7 +354,10 @@ func (b *Base) CurrentSessionID() string {
 	return b.sessionID
 }
 
-func (b *Base) currentWorkingDir() string {
+// WorkingDir returns the directory that the session works in: the working
+// directory that the agent started with. It is empty until the session
+// starts.
+func (b *Base) WorkingDir() string {
 	b.Mu.Lock()
 	defer b.Mu.Unlock()
 	return b.workingDir

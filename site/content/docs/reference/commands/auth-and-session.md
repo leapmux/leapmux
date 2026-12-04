@@ -2,7 +2,7 @@
 title: "Auth & Session"
 description: "Reference for leapmux auth, context, settings, whoami, doctor, skill, guide, version, and rpc commands."
 type: docs
-weight: 7
+weight: 8
 ---
 
 <!-- The command tree generates this page. Do not edit it by hand: change the command, then run

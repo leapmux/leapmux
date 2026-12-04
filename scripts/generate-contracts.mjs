@@ -629,6 +629,59 @@ export function checkPagination(v) {
 }
 
 // ---------------------------------------------------------------------------
+// browser-profile: the rule of a named browser profile's name
+// ---------------------------------------------------------------------------
+
+// Names that a profile name must never be: each one would reach a path other
+// than the profile's own directory, or none.
+const BROWSER_PROFILE_REFUSED_NAMES = [
+  '',
+  '.',
+  '..',
+  'a/b',
+  'a\\b',
+  '../a',
+  '/a',
+]
+
+export function checkBrowserProfile(v) {
+  mustBe(v.namePattern.startsWith('^') && v.namePattern.endsWith('$'), 'browser-profile.json', 'namePattern must be anchored with ^ and $, so it matches a whole name')
+  let pattern
+  try {
+    pattern = new RegExp(v.namePattern)
+  }
+  catch (err) {
+    throw new ContractError('browser-profile.json', `namePattern is no regular expression: ${err.message}`)
+  }
+  for (const name of BROWSER_PROFILE_REFUSED_NAMES)
+    mustBe(!pattern.test(name), 'browser-profile.json', `namePattern must refuse ${JSON.stringify(name)}, which is no single path element of its own`)
+  mustBe(typeof v.nameRule === 'string' && v.nameRule.trim() !== '', 'browser-profile.json', 'nameRule must state the pattern to a person')
+  return {}
+}
+
+export function emitGoBrowserProfile(v) {
+  return `${GO_HEADER('browser-profile.json')}package contracts
+
+// BrowserProfileNamePattern is the rule of a named browser profile's name. A
+// name that matches is one path element under <DataDir>/browser/profiles.
+const BrowserProfileNamePattern = ${jsonString(v.namePattern)}
+
+// BrowserProfileNameRule states BrowserProfileNamePattern to a person.
+const BrowserProfileNameRule = ${jsonString(v.nameRule)}
+`
+}
+
+export function emitTsBrowserProfile(v) {
+  return `${TS_HEADER('browser-profile.json')}
+/** The rule of a named browser profile's name, as the Worker checks it. */
+export const BROWSER_PROFILE_NAME_PATTERN = new RegExp(${jsonString(v.namePattern)})
+
+/** BROWSER_PROFILE_NAME_PATTERN stated to a person. */
+export const BROWSER_PROFILE_NAME_RULE = ${jsonString(v.nameRule)} as const
+`
+}
+
+// ---------------------------------------------------------------------------
 // terminal: the scrollback of a rendered terminal
 // ---------------------------------------------------------------------------
 
@@ -648,6 +701,26 @@ export function checkFileRead(v, wire) {
   // max_message_size, and the stated default never applies.
   mustBe(v.readLimitBytes <= wire.maxMessageSizeBytes, 'file-read.json', `readLimitBytes must be <= maxMessageSizeBytes in wire.json (${wire.maxMessageSizeBytes}), the default payload budget that caps every read`)
   mustBe(v.readLimitBytes % 1024 === 0, 'file-read.json', 'readLimitBytes must be a whole number of KiB, because the help text of `leapmux file read --limit` and `git read --limit` states the default in KiB')
+  return {}
+}
+
+// ---------------------------------------------------------------------------
+// browser-files: the limits of the files that the user gives a page
+// ---------------------------------------------------------------------------
+
+/**
+ * The envelope that a ProvideBrowserFiles request needs beside its file bytes: the tab, the chooser, and each file's
+ * name and field tags. 1 MiB holds 8 names of 255 bytes many times over.
+ */
+const PROVIDED_FILES_ENVELOPE_BYTES = 1 << 20
+
+export function checkBrowserFiles(v, wire) {
+  mustBe(Number.isSafeInteger(v.providedFilesMax) && v.providedFilesMax > 0, 'browser-files.json', 'providedFilesMax must be a positive safe integer')
+  mustBe(Number.isSafeInteger(v.providedBytesMax) && v.providedBytesMax > 0, 'browser-files.json', 'providedBytesMax must be a positive safe integer')
+  mustBe(v.providedBytesMax % (1 << 20) === 0, 'browser-files.json', 'providedBytesMax must be a whole number of MiB, because the worker\'s refusal states it in MiB')
+  // The files travel in one request, which the default payload budget caps;
+  // without room for the envelope, a request at the limit would not fit.
+  mustBe(v.providedBytesMax + PROVIDED_FILES_ENVELOPE_BYTES <= wire.maxMessageSizeBytes, 'browser-files.json', `providedBytesMax must leave ${PROVIDED_FILES_ENVELOPE_BYTES} bytes of maxMessageSizeBytes in wire.json (${wire.maxMessageSizeBytes}) for the request's envelope`)
   return {}
 }
 
@@ -1927,6 +2000,8 @@ ${block('light')}
 ${block('dark')}
 \t}
 }`
+  const primary = /^rgb\((\d+) (\d+) (\d+)\)$/.exec(t.light['--primary'] ?? '')
+  mustBe(primary != null && primary.slice(1).every(c => Number(c) <= 255), 'theme-default.json', 'light --primary must be an rgb(R G B) color')
   return `${GO_HEADER('theme-default.json')}package contracts
 
 // OAuthPagePaletteCSS is the default palette's curated subset for the
@@ -1935,6 +2010,11 @@ ${block('dark')}
 // tokens rename one palette token (--danger-subtle is the palette's
 // --lm-danger-subtle: the page has no lm- namespace to keep).
 const OAuthPagePaletteCSS = ${goRawString(css)}
+
+// PrimaryLightRGB is the light palette's --primary, the teal of primary
+// actions, as red, green, and blue. The Worker's element picker draws its
+// highlight in it.
+var PrimaryLightRGB = [3]uint8{${primary.slice(1).join(', ')}}
 `
 }
 
@@ -8324,6 +8404,33 @@ export const TERMINAL_SCROLLBACK_LINES = ${v.scrollbackLines} as const
 `
 }
 
+export function emitGoBrowserFiles(v) {
+  return `${GO_HEADER('browser-files.json')}package contracts
+
+// BrowserProvidedFilesMax and BrowserProvidedBytesMax cap the files of one
+// ProvideBrowserFiles request: the files that the user gives a page's file
+// chooser, which fit the default payload budget together.
+const (
+${goConstBlock([
+  { name: 'BrowserProvidedFilesMax', value: v.providedFilesMax },
+  { name: 'BrowserProvidedBytesMax', value: v.providedBytesMax },
+])}
+)
+`
+}
+
+export function emitTsBrowserFiles(v) {
+  return `${TS_HEADER('browser-files.json')}
+/**
+ * The most files, and the most bytes in total, of one \`ProvideBrowserFiles\`
+ * request: the files that the user gives a page's file chooser, which fit the
+ * default payload budget together.
+ */
+export const BROWSER_PROVIDED_FILES_MAX = ${v.providedFilesMax} as const
+export const BROWSER_PROVIDED_BYTES_MAX = ${v.providedBytesMax} as const
+`
+}
+
 export function emitGoFileRead(v) {
   return `${GO_HEADER('file-read.json')}package contracts
 
@@ -8653,12 +8760,33 @@ const DOMAINS = [
     },
   },
   {
+    name: 'browser-profile',
+    emit(out, read) {
+      const v = read('browser-profile')
+      checkBrowserProfile(v)
+      out['backend/generated/contracts/browser-profile.go'] = emitGoBrowserProfile(v)
+      out['frontend/src/generated/contracts/browser-profile.ts'] = emitTsBrowserProfile(v)
+    },
+  },
+  {
     name: 'terminal',
     emit(out, read) {
       const v = read('terminal')
       checkTerminal(v)
       out['backend/generated/contracts/terminal.go'] = emitGoTerminal(v)
       out['frontend/src/generated/contracts/terminal.ts'] = emitTsTerminal(v)
+    },
+  },
+  {
+    name: 'browser-files',
+    reads: ['wire'],
+    emit(out, read) {
+      const v = read('browser-files')
+      // wire.json is read here too: the files of one request must fit the
+      // default payload budget.
+      checkBrowserFiles(v, read('wire'))
+      out['backend/generated/contracts/browser-files.go'] = emitGoBrowserFiles(v)
+      out['frontend/src/generated/contracts/browser-files.ts'] = emitTsBrowserFiles(v)
     },
   },
   {

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Test outer frame</title>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 24px; }
+    iframe { border: 1px solid #888888; width: 480px; max-width: 100%; height: 240px; }
+  </style>
+</head>
+<body>
+  <!--
+    The outer page of the cross-site frame. /other-origin/ redirects to the other origin of the test page server
+    (OTHER_ORIGIN_PREFIX in frontend/tests/e2e/helpers/testPages.ts), so the frame belongs to another site, and
+    Chromium runs it in a process of its own.
+  -->
+  <h1>Outer frame</h1>
+  <button type="button" id="outer">Press outside the frame</button>
+  <section id="result" aria-label="Outer result" aria-live="polite">Not pressed</section>
+  <iframe id="inner" title="Inner frame" src="/other-origin/frame-inner.html"></iframe>
+  <script>
+    document.getElementById('outer').addEventListener('click', () => {
+      document.getElementById('result').textContent = 'Pressed'
+    })
+  </script>
+</body>
+</html>

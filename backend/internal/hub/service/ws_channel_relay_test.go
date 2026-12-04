@@ -464,9 +464,21 @@ func TestChannelRelay_BearerRevocationClosesLiveConnection(t *testing.T) {
 		"the relay remained open after its authenticated lease was cancelled")
 }
 
-func TestChannelRelay_DelegationCannotAttachUnscopedChannel(t *testing.T) {
-	t.Parallel()
+// delegationRelayFixture is a user, a Worker of that user, and a delegation
+// bearer scoped to that Worker, for a test that relays through /ws/channel.
+type delegationRelayFixture struct {
+	st       store.Store
+	tv       *auth.TokenValidator
+	userID   string
+	workerID string
+	bearer   string
+	// authInfo is the AuthInfo of a channel that the bearer opened, so the relay
+	// lets the bearer's connection use it.
+	authInfo channelmgr.AuthInfo
+}
 
+func newDelegationRelayFixture(t *testing.T) delegationRelayFixture {
+	t.Helper()
 	st := hubtestutil.OpenTestStore(t)
 	tv, err := auth.NewTokenValidator(st, []byte("0123456789abcdef0123456789abcdef"))
 	require.NoError(t, err)
@@ -497,16 +509,39 @@ func TestChannelRelay_DelegationCannotAttachUnscopedChannel(t *testing.T) {
 		SecretHash:    tv.HashSecret(secret),
 		ExpiresAt:     time.Now().Add(time.Hour),
 	}))
-	bearer := auth.FormatBearer(auth.BearerKindDelegation, tokenID, secret)
+	return delegationRelayFixture{
+		st:       st,
+		tv:       tv,
+		userID:   userID,
+		workerID: workerID,
+		bearer:   auth.FormatBearer(auth.BearerKindDelegation, tokenID, secret),
+		authInfo: channelmgr.AuthInfo{Credential: auth.DelegationCredential(tokenID, workerID)},
+	}
+}
+
+// dial opens /ws/channel on srv with the fixture's bearer.
+func (f delegationRelayFixture) dial(ctx context.Context, t *testing.T, srv *httptest.Server) *websocket.Conn {
+	t.Helper()
+	hdr := http.Header{}
+	hdr.Set("Authorization", "Bearer "+f.bearer)
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/ws/channel",
+		&websocket.DialOptions{HTTPHeader: hdr})
+	require.NoError(t, err)
+	return conn
+}
+
+func TestChannelRelay_DelegationCannotAttachUnscopedChannel(t *testing.T) {
+	t.Parallel()
+
+	fx := newDelegationRelayFixture(t)
+	workerID := fx.workerID
 
 	cm := channelmgr.New(0)
 	wm := workermgr.New(workermgr.DenyAllReach())
 	unscopedChannelID := id.Generate()
 	scopedChannelID := id.Generate()
-	cm.RegisterWithAuthInfo(unscopedChannelID, workerID, userID, channelmgr.AuthInfo{}, nil)
-	cm.RegisterWithAuthInfo(scopedChannelID, workerID, userID, channelmgr.AuthInfo{
-		Credential: auth.DelegationCredential(tokenID, workerID),
-	}, nil)
+	cm.RegisterWithAuthInfo(unscopedChannelID, workerID, fx.userID, channelmgr.AuthInfo{}, nil)
+	cm.RegisterWithAuthInfo(scopedChannelID, workerID, fx.userID, fx.authInfo, nil)
 
 	workerMsgs := make(chan *leapmuxv1.ConnectResponse, 4)
 	wconn := workermgrtest.NewConnWithWrite(t, workerID, func(msg *leapmuxv1.ConnectResponse) error {
@@ -515,16 +550,11 @@ func TestChannelRelay_DelegationCannotAttachUnscopedChannel(t *testing.T) {
 	})
 	_, _ = wm.Register(wconn)
 
-	srv := httptest.NewServer(NewChannelRelayHandler(st, hubtestutil.TestSecretHasher(), wm, cm, newTestAuthContexts(t), nil, insecureCookies, sendq.NewMaxBytesPoolForTest()).WithTokenValidator(tv))
+	srv := httptest.NewServer(NewChannelRelayHandler(fx.st, hubtestutil.TestSecretHasher(), wm, cm, newTestAuthContexts(t), nil, insecureCookies, sendq.NewMaxBytesPoolForTest()).WithTokenValidator(fx.tv))
 	t.Cleanup(srv.Close)
-
-	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws/channel"
-	hdr := http.Header{}
-	hdr.Set("Authorization", "Bearer "+bearer)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: hdr})
-	require.NoError(t, err)
+	conn := fx.dial(ctx, t, srv)
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 
 	require.NoError(t, channelwire.WriteChannelMessage(ctx, conn, &leapmuxv1.ChannelMessage{
@@ -552,6 +582,283 @@ func TestChannelRelay_DelegationCannotAttachUnscopedChannel(t *testing.T) {
 	case <-time.After(time.Second):
 		require.Fail(t, "expected scoped delegation channel message to reach worker")
 	}
+}
+
+// toWorkerRecorder records what the Hub writes to one Worker connection.
+type toWorkerRecorder struct {
+	mu   sync.Mutex
+	sent []*leapmuxv1.ConnectResponse
+}
+
+func (r *toWorkerRecorder) write(msg *leapmuxv1.ConnectResponse) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sent = append(r.sent, msg)
+	return nil
+}
+
+// channelMessages counts the ChannelMessage frames the Worker received.
+func (r *toWorkerRecorder) channelMessages() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, msg := range r.sent {
+		if msg.GetChannelMessage() != nil {
+			n++
+		}
+	}
+	return n
+}
+
+// closes returns the channel ids of the ChannelClose frames the Worker
+// received, in order.
+func (r *toWorkerRecorder) closes() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var ids []string
+	for _, msg := range r.sent {
+		if c := msg.GetChannelClose(); c != nil {
+			ids = append(ids, c.GetChannelId())
+		}
+	}
+	return ids
+}
+
+// fromWorker relays one frame of channelID from the Worker to the frontend, as
+// the Worker stream's receive loop does.
+func fromWorker(ctx context.Context, svc *WorkerConnectorService, conn *workermgr.Conn, workerID, channelID string, correlationID uint64, ciphertext int) error {
+	return svc.processWorkerMessage(ctx, conn, workerID, &leapmuxv1.ConnectRequest{
+		Payload: &leapmuxv1.ConnectRequest_ChannelMessageResp{ChannelMessageResp: &leapmuxv1.ChannelMessage{
+			ChannelId:     channelID,
+			CorrelationId: correlationID,
+			Ciphertext:    make([]byte, ciphertext),
+		}},
+	}, nil)
+}
+
+// A channel that floods a tab's relay closes alone, end to end: the Hub
+// forgets it, the Worker is told, and the frontend reads its close. The relay
+// connection and the tab's other channel on the same Worker keep working.
+//
+// The shedding frame arrives through RelayWorkerMessage, which holds the
+// channel's operation lock, and a close takes that lock. A shed path that
+// closed the channel inline would deadlock right here, so the flood runs
+// against a deadline instead of hanging the suite.
+func TestChannelRelay_OverflowClosesOnlyTheOverflowingChannel(t *testing.T) {
+	t.Parallel()
+
+	fx := newDelegationRelayFixture(t)
+	cm := channelmgr.New(0)
+	wm := workermgr.New(workermgr.DenyAllReach())
+	channelA, channelB := id.Generate(), id.Generate()
+	cm.RegisterWithAuthInfo(channelA, fx.workerID, fx.userID, fx.authInfo, nil)
+	cm.RegisterWithAuthInfo(channelB, fx.workerID, fx.userID, fx.authInfo, nil)
+	toWorker := &toWorkerRecorder{}
+	wconn := workermgrtest.NewConnWithWrite(t, fx.workerID, toWorker.write)
+	_, _ = wm.Register(wconn)
+
+	const budget = 2 << 20
+	pool := sendq.NewPool(sendq.PoolConfig{Capacity: budget, MinFloor: budget, MaxFloor: budget})
+	srv := httptest.NewServer(NewChannelRelayHandler(fx.st, hubtestutil.TestSecretHasher(), wm, cm, newTestAuthContexts(t), nil, insecureCookies, pool).WithTokenValidator(fx.tv))
+	t.Cleanup(srv.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	conn := fx.dial(ctx, t, srv)
+	defer func() { _ = conn.CloseNow() }()
+	conn.SetReadLimit(channelwire.WSReadLimit)
+
+	// A channel binds to the connection at its first frame from the frontend.
+	for i, channelID := range []string{channelA, channelB} {
+		require.NoError(t, channelwire.WriteChannelMessage(ctx, conn, &leapmuxv1.ChannelMessage{
+			ChannelId: channelID, CorrelationId: uint64(i + 1), Ciphertext: []byte("bind"),
+		}))
+	}
+	require.Eventually(t, func() bool { return toWorker.channelMessages() == 2 }, 30*time.Second, time.Millisecond,
+		"precondition: both channels are bound to the connection")
+
+	// The frontend reads nothing, so the Hub's socket fills, and then its
+	// queue, until the queue sheds A.
+	svc := &WorkerConnectorService{hasher: hubtestutil.TestSecretHasher(), channelMgr: cm}
+	flooded := make(chan error, 1)
+	go func() {
+		for i := uint64(1); i < 20000; i++ {
+			if !cm.Exists(channelA) {
+				flooded <- nil
+				return
+			}
+			if err := fromWorker(ctx, svc, wconn, fx.workerID, channelA, i, 32<<10); err != nil {
+				flooded <- err
+				return
+			}
+		}
+		flooded <- errors.New("the flood never shed the channel")
+	}()
+	select {
+	case err := <-flooded:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal("the flood did not finish: a shed path closed the channel inline and deadlocked")
+	}
+
+	assert.False(t, cm.Exists(channelA), "the flooding channel is gone")
+	assert.True(t, cm.Exists(channelB), "the other channel stays")
+	require.Eventually(t, func() bool { return len(toWorker.closes()) > 0 }, 30*time.Second, time.Millisecond,
+		"the Worker must be told that the channel closed")
+
+	// B still relays, and the socket is open: the frontend reads A's frames
+	// that left before the shed, then A's close, then B's frame.
+	require.NoError(t, fromWorker(ctx, svc, wconn, fx.workerID, channelB, 1, 16))
+	require.True(t, cm.Exists(channelB))
+	sawClose := false
+	for {
+		msg, err := channelwire.ReadChannelMessage(ctx, conn)
+		require.NoError(t, err, "the relay connection must stay open")
+		if msg.GetChannelId() == channelA {
+			require.False(t, sawClose, "no frame of the shed channel may follow its close")
+			sawClose = channelwire.IsCloseNotification(msg)
+			continue
+		}
+		require.Equal(t, channelB, msg.GetChannelId())
+		require.True(t, sawClose, "the frontend reads the shed channel's close before the later frame of B")
+		break
+	}
+	assert.Equal(t, []string{channelA}, toWorker.closes(), "the Worker is told once, and only about A")
+}
+
+// A's frame can shed B, while RelayWorkerMessage holds A's operation lock and
+// a frontend frame of B holds B's. A shed path that closed B inline would wait
+// for B's lock under A's, and the frontend frame would never let go: the
+// classic two-lock deadlock. The close of B must wait on its own goroutine.
+func TestChannelRelay_OverflowThatShedsAnotherChannelDoesNotDeadlock(t *testing.T) {
+	t.Parallel()
+
+	const (
+		userID   = "user"
+		connID   = "conn"
+		workerID = "w1"
+		// fillRelayDataBudget fills lane "ch-1", so B is that channel.
+		channelA = "ch-2"
+		channelB = "ch-1"
+	)
+	cm := channelmgr.New(0)
+	wm := workermgr.New(workermgr.DenyAllReach())
+	toWorker := &toWorkerRecorder{}
+	wconn := workermgrtest.NewConnWithWrite(t, workerID, toWorker.write)
+	_, _ = wm.Register(wconn)
+	h := &ChannelRelayHandler{workerMgr: wm, channelMgr: cm, closeDispatcher: newWorkerCloseDispatcher(wm)}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	writer := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, func(channelID string) {
+		h.closeShedChannel(userID, connID, channelID)
+	}, userID, connID)
+	cm.BindUser(userID, connID, writer.enqueue, cancel)
+	allow := func(channelmgr.ChannelInfo) bool { return true }
+	for _, channelID := range []string{channelA, channelB} {
+		cm.RegisterWithAuthInfo(channelID, workerID, userID, channelmgr.AuthInfo{}, nil)
+		_, bound, err := cm.UseAuthorizedChannel(channelID, connID, allow, nil)
+		require.NoError(t, err)
+		require.True(t, bound)
+	}
+
+	// B fills the queue behind a parked drain, so B holds the most.
+	parkTheDrain(t, writer)
+	fillRelayDataBudget(t, writer)
+
+	// A frontend frame of B holds B's operation lock until released.
+	holding, release := make(chan struct{}), make(chan struct{})
+	routed := make(chan struct{})
+	go func() {
+		defer close(routed)
+		_, _, _ = cm.UseAuthorizedChannel(channelB, connID, allow, func(channelmgr.ChannelInfo) error {
+			close(holding)
+			<-release
+			return nil
+		})
+	}()
+	<-holding
+
+	svc := &WorkerConnectorService{hasher: hubtestutil.TestSecretHasher(), channelMgr: cm}
+	relayed := make(chan error, 1)
+	go func() { relayed <- fromWorker(ctx, svc, wconn, workerID, channelA, 1, 16) }()
+	select {
+	case err := <-relayed:
+		require.NoError(t, err, "A's frame is admitted once B is shed")
+	case <-time.After(30 * time.Second):
+		t.Fatal("A's frame did not return: the shed of B was closed inline under A's lock")
+	}
+	close(release)
+	<-routed
+
+	require.Eventually(t, func() bool { return !cm.Exists(channelB) }, 30*time.Second, time.Millisecond,
+		"the shed channel is closed once its lock is free")
+	require.Eventually(t, func() bool { return len(toWorker.closes()) == 1 }, 30*time.Second, time.Millisecond)
+	assert.Equal(t, []string{channelB}, toWorker.closes())
+	assert.True(t, cm.Exists(channelA))
+	assert.False(t, writer.inner.IsClosed())
+	select {
+	case <-ctx.Done():
+		t.Fatal("shedding one channel must not tear the connection down")
+	default:
+	}
+}
+
+// The shed belongs to the relay connection whose queue shed the channel. A tab
+// that reconnected can rebind the channel to a fresh connection before the
+// close of the old connection's shed runs, and that binding is the tab's live
+// channel: the close of the old shed must leave it open, and must tell neither
+// the fresh connection nor the Worker anything.
+func TestChannelRelay_ShedOfAnOldConnectionLeavesAReboundChannelOpen(t *testing.T) {
+	t.Parallel()
+
+	const (
+		userID    = "user"
+		workerID  = "w1"
+		channelID = "ch-1"
+	)
+	cm := channelmgr.New(0)
+	wm := workermgr.New(workermgr.DenyAllReach())
+	toWorker := &toWorkerRecorder{}
+	wconn := workermgrtest.NewConnWithWrite(t, workerID, toWorker.write)
+	_, _ = wm.Register(wconn)
+	h := &ChannelRelayHandler{workerMgr: wm, channelMgr: cm, closeDispatcher: newWorkerCloseDispatcher(wm)}
+
+	var (
+		mu      sync.Mutex
+		toFresh []*leapmuxv1.ChannelMessage
+	)
+	cm.BindUser(userID, "conn-fresh", func(msg *leapmuxv1.ChannelMessage) error {
+		mu.Lock()
+		defer mu.Unlock()
+		toFresh = append(toFresh, msg)
+		return nil
+	}, func() {})
+	cm.RegisterWithAuthInfo(channelID, workerID, userID, channelmgr.AuthInfo{}, nil)
+	_, bound, err := cm.UseAuthorizedChannel(channelID, "conn-fresh", func(channelmgr.ChannelInfo) bool { return true }, nil)
+	require.NoError(t, err)
+	require.True(t, bound, "precondition: the channel is bound to the fresh connection")
+	freshFrames := func() []*leapmuxv1.ChannelMessage {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]*leapmuxv1.ChannelMessage(nil), toFresh...)
+	}
+
+	h.closeShedChannel(userID, "conn-old", channelID)
+	assert.True(t, cm.Exists(channelID), "the shed of the old connection leaves the rebound channel open")
+	assert.Empty(t, freshFrames(), "the fresh connection reads no close")
+
+	// The fresh connection's own shed closes the channel. The close of the old
+	// shed enqueued nothing, so the Worker hears of the channel exactly once.
+	h.closeShedChannel(userID, "conn-fresh", channelID)
+	assert.False(t, cm.Exists(channelID))
+	frames := freshFrames()
+	require.Len(t, frames, 1)
+	assert.True(t, channelwire.IsCloseNotification(frames[0]))
+	assert.Equal(t, channelID, frames[0].GetChannelId())
+	flushCtx, cancelFlush := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelFlush()
+	require.NoError(t, wconn.Flush(flushCtx))
+	assert.Equal(t, []string{channelID}, toWorker.closes())
 }
 
 // A frame for a channel the Hub does not hold must come back as that channel's
@@ -645,6 +952,38 @@ func TestRelayFrontendMessageToWorker(t *testing.T) {
 		defer mu.Unlock()
 		assert.Equal(t, "ch", got[0].GetChannelMessage().GetChannelId())
 		assert.Equal(t, []byte("ct"), got[0].GetChannelMessage().GetCiphertext())
+	})
+
+	t.Run("a shed channel ends that channel only", func(t *testing.T) {
+		wm := workermgr.New(workermgr.DenyAllReach())
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		// No pump drains this conn, so its queue fills.
+		conn, _ := workermgr.NewConn(ctx, cancel, workermgr.ConnConfig{
+			WorkerID:      "w1",
+			Pool:          sendq.NewMaxBytesPoolForTest(),
+			Write:         func(context.Context, *leapmuxv1.ConnectResponse) error { return nil },
+			OnChannelShed: ignoreShedChannel,
+			Hello:         workermgrtest.TestHello(),
+		})
+		t.Cleanup(conn.Fence)
+		_, _ = wm.Register(conn)
+		h := &ChannelRelayHandler{workerMgr: wm, channelMgr: channelmgr.New(0)}
+
+		var err error
+		for i := uint64(1); err == nil && i < 2000; i++ {
+			err = h.relayFrontendMessageToWorker(channelmgr.ChannelInfo{ChannelID: "ch", WorkerID: "w1"},
+				&leapmuxv1.ChannelMessage{ChannelId: "ch", CorrelationId: i, Ciphertext: make([]byte, 60<<10)})
+		}
+		require.ErrorIs(t, err, errTerminalChannelRelay, "the read loop must close the shed channel")
+		select {
+		case <-conn.Done():
+			t.Fatal("a shed channel must not fence the Worker connection")
+		default:
+		}
+		require.NoError(t, h.relayFrontendMessageToWorker(
+			channelmgr.ChannelInfo{ChannelID: "other", WorkerID: "w1"}, msg("other")),
+			"the Worker's other channels keep relaying")
 	})
 
 	t.Run("fenced worker stream is terminal", func(t *testing.T) {

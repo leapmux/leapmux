@@ -17,6 +17,7 @@ import { SyntaxThemeControl } from './SyntaxThemeControl'
 import { TerminalThemeControl } from './TerminalThemeControl'
 import { ThemeControl } from './ThemeControl'
 import { TrustedProxiesControl } from './TrustedProxiesControl'
+import { WorkerBrowserPolicyControl } from './WorkerBrowserPolicyControl'
 
 /**
  * The administration twin of the account registrations panel: the same editor
@@ -107,6 +108,8 @@ export const CUSTOM_EDITORS: Record<CustomEditorId, CustomEditorComponent> = {
   syntaxTheme: SyntaxThemeControl,
   /** Curated LeapMux Agent Skills installed and auto-synced on connected Workers. */
   agentSkills: AgentSkillsControl,
+  /** Whether agents may use browsers on each Worker: Off, Ask, or On. */
+  agentBrowsers: WorkerBrowserPolicyControl,
   /** Opt-in local Worker toggle and status row for Desktop Distributed mode. */
   desktopLocalWorker: LocalWorkerSettingRow,
   /** Device-local interactive SSH authentication settings and diagnostics. */

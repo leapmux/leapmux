@@ -1,3 +1,4 @@
+import type { WorkerInfo } from '~/lib/workerInfoCache'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerAgent, workerTerminal } from '~/api/workerRpc'
@@ -27,6 +28,21 @@ vi.mock('~/api/workerRpc', () => ({
   },
 }))
 
+// The system info each Worker reported, by id. Only `workerInfo` is replaced:
+// the rest of the store stays real, because this tree reads it elsewhere.
+const workerInfoById = vi.hoisted(() => new Map<string, WorkerInfo>())
+const readWorkerInfo = vi.hoisted(() => vi.fn((workerId: string) => workerInfoById.get(workerId) ?? null))
+vi.mock('~/stores/workerInfo.store', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/stores/workerInfo.store')>()
+  return {
+    ...actual,
+    workerInfoStore: {
+      ...actual.workerInfoStore,
+      workerInfo: readWorkerInfo,
+    },
+  }
+})
+
 const listProviders = workerAgent.listAvailableProviders as unknown as ReturnType<typeof vi.fn>
 const listShells = workerTerminal.listAvailableShells as unknown as ReturnType<typeof vi.fn>
 
@@ -37,7 +53,23 @@ const listShells = workerTerminal.listAvailableShells as unknown as ReturnType<t
 
 beforeEach(() => {
   vi.clearAllMocks()
+  workerInfoById.clear()
 })
+
+/** A Worker's system info, as the store holds it. */
+function workerInfo(overrides: Partial<WorkerInfo> = {}): WorkerInfo {
+  return {
+    name: 'mac-mini',
+    os: 'darwin',
+    arch: 'arm64',
+    homeDir: '/Users/me',
+    version: '1.0.0',
+    commitHash: 'abc',
+    buildTime: '',
+    updatedAt: 1,
+    ...overrides,
+  }
+}
 
 function renderMenu(disabledReason?: string, isWorktree = false) {
   const actions = stubBranchMenuActions()
@@ -325,6 +357,37 @@ describe('BranchContextMenu', () => {
     })
   })
 
+  describe('the Browser section', () => {
+    it('opens a Browser tab through the action bound to this branch', async () => {
+      const { actions, trigger } = renderMenu()
+      await openMenu(trigger)
+      await fireEvent.click(screen.getByTestId('menu-new-browser'))
+
+      expect(actions.onNewBrowser).toHaveBeenCalledTimes(1)
+      expect(actions.onNewAgentAdvanced).not.toHaveBeenCalled()
+    })
+
+    // The menu states whether the BRANCH's Worker can run a browser, which is
+    // a different machine from the active tab's whenever the row is elsewhere.
+    it('disables the item with the reason that the branch Worker reports', async () => {
+      workerInfoById.set('w-1', workerInfo({ browserAvailable: false, browserEnabled: true, browserReason: 'No browser on w-1.' }))
+      workerInfoById.set('w-2', workerInfo({ browserAvailable: true, browserEnabled: true }))
+      const { actions, trigger } = renderMenu()
+      await openMenu(trigger)
+
+      const item = screen.getByTestId('menu-new-browser')
+      expect(item).toBeDisabled()
+      expect(document.getElementById(item.getAttribute('aria-describedby')!)?.textContent).toBe('No browser on w-1.')
+      await fireEvent.click(item)
+      expect(actions.onNewBrowser).not.toHaveBeenCalled()
+    })
+
+    it('reads no system info until the menu opens', () => {
+      renderMenu()
+      expect(readWorkerInfo).not.toHaveBeenCalled()
+    })
+  })
+
   // The offline restriction. Every item stays VISIBLE and disabled rather than
   // disappearing, because a row that silently loses its menu reads as a bug while
   // a dimmed item that states a reason says which machine to bring back.
@@ -364,6 +427,15 @@ describe('BranchContextMenu', () => {
       const { trigger } = renderMenu(reason)
       await openMenu(trigger)
       expect(screen.getByTestId(`menu-new-agent-${AgentProvider.CLAUDE_CODE}`)).toBeDisabled()
+    })
+
+    it('disables the Browser item with the same reason', async () => {
+      workerInfoById.set('w-1', workerInfo({ browserAvailable: true, browserEnabled: true }))
+      const { trigger } = renderMenu(reason)
+      await openMenu(trigger)
+      const item = screen.getByTestId('menu-new-browser')
+      expect(item).toBeDisabled()
+      expect(document.getElementById(item.getAttribute('aria-describedby')!)?.textContent).toBe(reason)
     })
 
     it('fires no action while disabled', async () => {
@@ -471,12 +543,18 @@ describe('BranchContextMenu repository section', () => {
     expect(screen.queryByText('Repository')).not.toBeInTheDocument()
   })
 
-  it('appears AFTER the Terminals section, so nothing above it moved', async () => {
+  it('appears AFTER the Browser section, so nothing above it moved', async () => {
     const { trigger } = renderWithRepository()
     await openMenu(trigger)
 
-    const headers = screen.getAllByText(/^(?:Agents|Terminals|Repository)$/).map(el => el.textContent)
-    expect(headers).toEqual(['Agents', 'Terminals', 'Repository'])
+    // The headers alone: the Browser ITEM spells its section's name too.
+    const headers = screen.getAllByText(/^(?:Agents|Terminals|Browser|Repository)$/, { selector: 'li' }).map(el => el.textContent)
+    expect(headers).toEqual([
+      'Agents',
+      'Terminals',
+      'Browser',
+      'Repository',
+    ])
   })
 
   // Every item of it either copies text the browser already holds or acts on

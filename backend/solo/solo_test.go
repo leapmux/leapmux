@@ -32,6 +32,7 @@ import (
 	"github.com/leapmux/leapmux/internal/logging"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	workerhub "github.com/leapmux/leapmux/internal/worker/hub"
 	"github.com/leapmux/leapmux/lifecycle"
@@ -359,6 +360,163 @@ func TestDefaultExtraFlagsCarryWorkerScopedKnobs(t *testing.T) {
 		"the koanf key is what bringUpLocalWorker reads out of Extras")
 	assert.NotContains(t, cfg.Extras, "max_message_size",
 		"max-message-size is a first-class hub flag forwarded into worker.RunConfig, not an Extra")
+}
+
+// TestBrowserExtrasReachTheEmbeddedWorker covers the browser extras: the
+// embedded Worker's browser.Settings keep their defaults (a Settings that Go
+// code builds field by field would disable browser tabs), and each extra
+// reaches the Worker from LEAPMUX_HUB_BROWSER_*.
+func TestBrowserExtrasReachTheEmbeddedWorker(t *testing.T) {
+	load := func(t *testing.T, args ...string) *hubconfig.Config {
+		t.Helper()
+		opts, _ := soloLoadOptions(Config{})
+		opts.DefaultConfigFile = filepath.Join(t.TempDir(), "nonexistent.yaml")
+		cfg, err := hubconfig.LoadWithOptions(args, opts)
+		require.NoError(t, err)
+		return cfg
+	}
+
+	t.Run("defaults", func(t *testing.T) {
+		settings, err := browserSettingsFromExtras(load(t))
+		require.NoError(t, err)
+		want := browser.DefaultSettings()
+		want.Window = true
+		assert.Equal(t, want, settings)
+		assert.True(t, settings.Enabled, "the embedded Worker allows browser tabs by default")
+		assert.True(t, settings.Window, "auto gives the embedded Worker's browser windows: it runs on the user's machine")
+	})
+
+	t.Run("environment", func(t *testing.T) {
+		t.Setenv("LEAPMUX_HUB_BROWSER_EXECUTABLE", "/usr/bin/chromium")
+		t.Setenv("LEAPMUX_HUB_BROWSER_NO_SANDBOX", "true")
+		t.Setenv("LEAPMUX_HUB_BROWSER_IDLE_TIMEOUT", "2m")
+		t.Setenv("LEAPMUX_HUB_BROWSER_MAX_SESSIONS", "3")
+		t.Setenv("LEAPMUX_HUB_BROWSER_DOWNLOAD", "false")
+		t.Setenv("LEAPMUX_HUB_BROWSER_WINDOW", "off")
+		settings, err := browserSettingsFromExtras(load(t))
+		require.NoError(t, err)
+		assert.Equal(t, browser.Settings{Enabled: true, Executable: "/usr/bin/chromium", Download: false, IdleTimeout: 2 * time.Minute, MaxSessions: 3, NoSandbox: true}, settings)
+	})
+
+	t.Run("each browser window value", func(t *testing.T) {
+		for value, want := range map[string]bool{"auto": true, "on": true, "off": false, "ON": true} {
+			settings, err := browserSettingsFromExtras(load(t, "--browser-window", value))
+			require.NoError(t, err, value)
+			assert.Equal(t, want, settings.Window, value)
+		}
+	})
+
+	t.Run("browser tabs turned off", func(t *testing.T) {
+		t.Setenv("LEAPMUX_HUB_BROWSER_ENABLED", "false")
+		settings, err := browserSettingsFromExtras(load(t))
+		require.NoError(t, err)
+		assert.False(t, settings.Enabled)
+
+		settings, err = browserSettingsFromExtras(load(t, "--browser-enabled=true"))
+		require.NoError(t, err)
+		assert.True(t, settings.Enabled, "the flag overrides the environment")
+	})
+
+	t.Run("an idle timeout that does not parse fails the start", func(t *testing.T) {
+		_, err := browserSettingsFromExtras(load(t, "--browser-idle-timeout", "soon"))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "browser_idle_timeout")
+		assert.Contains(t, err.Error(), "LEAPMUX_HUB_BROWSER_IDLE_TIMEOUT")
+	})
+
+	// The start refuses a duration of zero or below, as it refuses one that
+	// does not parse.
+	t.Run("an idle timeout of zero or below fails the start", func(t *testing.T) {
+		for _, value := range []string{"0s", "-1m"} {
+			_, err := browserSettingsFromExtras(load(t, "--browser-idle-timeout="+value))
+			require.Error(t, err, value)
+			assert.Contains(t, err.Error(), `must be a positive duration such as 15m, got "`+value+`"`)
+		}
+	})
+
+	t.Run("an idle timeout of the flag", func(t *testing.T) {
+		settings, err := browserSettingsFromExtras(load(t, "--browser-idle-timeout", "1h30m"))
+		require.NoError(t, err)
+		assert.Equal(t, 90*time.Minute, settings.IdleTimeout)
+	})
+
+	t.Run("a browser window value other than auto, on, or off fails the start", func(t *testing.T) {
+		_, err := browserSettingsFromExtras(load(t, "--browser-window", "maybe"))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `browser_window must be auto, on, or off, got "maybe"`)
+		assert.Contains(t, err.Error(), "LEAPMUX_HUB_BROWSER_WINDOW")
+	})
+}
+
+// TestSoloStart_EmbeddedWorkerGetsTheBrowserSettings checks the hop from the
+// extras into the embedded Worker's RunConfig.
+func TestSoloStart_EmbeddedWorkerGetsTheBrowserSettings(t *testing.T) {
+	t.Setenv("LEAPMUX_HUB_BROWSER_EXECUTABLE", "/usr/bin/chromium")
+	cfg := soloStartEnv(t, false)
+	d := newTestDeps()
+	kill := serveUntilKilled(t, d, nil)
+	t.Cleanup(kill)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	initialized := make(chan worker.RunConfig, 1)
+	d.runWorker = func(ctx context.Context, rc worker.RunConfig) error {
+		defer func() { _ = rc.Directory.Close() }()
+		rc.OnReady()
+		initialized <- rc
+		<-ctx.Done()
+		return nil
+	}
+	done := make(chan *Instance, 1)
+	go func() {
+		inst, _ := startForTest(ctx, cfg, d.deps)
+		done <- inst
+	}()
+	select {
+	case rc := <-initialized:
+		assert.True(t, rc.Browser.Enabled)
+		assert.Equal(t, "/usr/bin/chromium", rc.Browser.Executable)
+		assert.True(t, rc.Browser.Download)
+		assert.Equal(t, browser.DefaultIdleTimeout, rc.Browser.IdleTimeout)
+		assert.True(t, rc.Browser.Window, "browser_window auto reaches the embedded Worker as windows")
+		rc.OnConnectionState(worker.ConnectionState{Connected: true})
+	case <-time.After(soloTestTimeout):
+		t.Fatal("worker initialization did not begin")
+	}
+	select {
+	case inst := <-done:
+		if inst != nil {
+			require.NoError(t, inst.Stop())
+		}
+	case <-time.After(soloTestTimeout):
+		t.Fatal("startup did not finish")
+	}
+}
+
+// A browser extra that does not parse fails the start with the message that
+// states it, and the embedded Worker never runs.
+func TestSoloStart_FailsOnABrowserExtraThatDoesNotParse(t *testing.T) {
+	t.Setenv("LEAPMUX_HUB_BROWSER_WINDOW", "maybe")
+	cfg := soloStartEnv(t, false)
+	d := newTestDeps()
+	kill := serveUntilKilled(t, d, nil)
+	t.Cleanup(kill)
+	var workerRan atomic.Bool
+	d.runWorker = func(ctx context.Context, rc worker.RunConfig) error {
+		workerRan.Store(true)
+		_ = rc.Directory.Close()
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), soloTestTimeout)
+	defer cancel()
+	inst, err := startForTest(ctx, cfg, d.deps)
+
+	require.NoError(t, ctx.Err(), "the start must end with its own verdict")
+	require.Error(t, err)
+	assert.Nil(t, inst)
+	assert.Contains(t, err.Error(), `browser_window must be auto, on, or off, got "maybe"`)
+	assert.Contains(t, err.Error(), "LEAPMUX_HUB_BROWSER_WINDOW")
+	assert.False(t, workerRan.Load(), "the embedded Worker must not run with settings that do not parse")
 }
 
 // TestTypedExtrasReadThroughDefaults covers the Extras -> RunConfig hop with

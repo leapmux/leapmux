@@ -35,7 +35,14 @@ func (c *Client) OpenTunnelSession(ctx context.Context, targetWorkerID string, u
 // targetAddr:targetPort. A refusal of the sibling unwraps to a
 // *channelwire.RPCError with the sibling's code and message.
 func (s *TunnelSession) Dial(ctx context.Context, targetAddr string, targetPort uint32) (*tunnel.Conn, error) {
-	return tunnel.DialTunnelContext(ctx, s.ch, targetAddr, targetPort)
+	return s.DialWithOptions(ctx, targetAddr, targetPort, tunnel.DialOptions{})
+}
+
+// DialWithOptions is Dial with opts. A routed browser session dials with
+// tunnel.DialOptions.BrowserEgress, so the sibling applies the browser egress
+// policy and states the class of the address that it reached.
+func (s *TunnelSession) DialWithOptions(ctx context.Context, targetAddr string, targetPort uint32, opts tunnel.DialOptions) (*tunnel.Conn, error) {
+	return tunnel.DialTunnelContextWithOptions(ctx, s.ch, targetAddr, targetPort, opts)
 }
 
 // Done ends when the channel of the session closes: after Close, when the

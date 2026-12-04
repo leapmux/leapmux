@@ -79,8 +79,9 @@ func (r tabCloseBatchResult) RenderText(w io.Writer) error {
 	return nil
 }
 
-// runTabClose tombstones a tab via UserCRDT.SubmitOps and dispatches
-// worker-side teardown (CloseTab).
+// runTabCloseFor tombstones a tab via UserCRDT.SubmitOps and dispatches
+// worker-side teardown (CloseTab). It resolves the targets, and closeTabs
+// runs the rest.
 // The hub's remove-wins semantics mean the tab id is dead afterward;
 // recreating at the UI level mints a fresh id.
 //
@@ -136,6 +137,27 @@ func runTabCloseFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
 	if len(resolved) == 0 {
 		return nil, cli.Newf(cli.CodeNotFound, "no open child agent tabs to close")
 	}
+	return closeTabs(inv, s, resolved, tabCloseOptions{worktree: wt, allowSelf: allowSelf, allowBusy: allowBusy})
+}
+
+// tabCloseOptions holds the flags of a close that apply to every tab of the
+// batch.
+type tabCloseOptions struct {
+	// worktree is the parsed --worktree flag.
+	worktree tabCloseWorktree
+	// allowSelf permits a close of the tab that runs the command.
+	allowSelf bool
+	// allowBusy permits a close of a tab whose work is in progress.
+	allowBusy bool
+}
+
+// closeTabs closes resolved, the tabs that a close command already resolved
+// with their workspaces, tiles, Workers and types. It runs the self-target
+// guard of every tab first, then the CRDT bootstrap and its preflight, the
+// worktree preflight of a batch, and the close of each tab on its Worker.
+// `tab close`, `agent close`, `terminal close` and `browser close` share it.
+func closeTabs(inv *cli.Invocation, s *session, resolved []tabTarget, opts tabCloseOptions) (any, error) {
+	wt, allowSelf, allowBusy := opts.worktree, opts.allowSelf, opts.allowBusy
 
 	// Evaluate safety guards across every target before opening the CRDT or
 	// closing any tab, so a later self-target refusal never destroys earlier

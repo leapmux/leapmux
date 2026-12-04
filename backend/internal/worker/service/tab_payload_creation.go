@@ -11,6 +11,14 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// handleRegisterTabPayload is the RPC entry of RegisterTabPayload. It checks
+// the request and the caller, stamps a BROWSER payload's owner, and hands the
+// rest to registerTabPayloadCreation.
+//
+// Recovery after a restart calls registerTabPayloadCreation, never this
+// entry: the stored request already holds the owner, and a recovered caller
+// carries no SourceTabID, so the checks that depend on the transport would
+// refuse a creation that they already admitted.
 func (svc *Service) handleRegisterTabPayload(ctx context.Context, caller channel.Caller, r *leapmuxv1.RegisterTabPayloadRequest, sender channel.ResponseWriter) {
 	kind, err := tabPayloadType(r.GetPayload())
 	if err != nil {
@@ -21,6 +29,19 @@ func (svc *Service) handleRegisterTabPayload(ctx context.Context, caller channel
 		sendPermissionDenied(sender, "scope required for this tab kind")
 		return
 	}
+	if kind == leapmuxv1.TabType_TAB_TYPE_BROWSER {
+		if err := svc.authorizeBrowserPayload(ctx, caller, r.GetCreation().GetTabId(), r.GetPayload()); err != nil {
+			sendBrowserError(sender, err)
+			return
+		}
+		r = withBrowserOwner(caller, r)
+	}
+	svc.registerTabPayloadCreation(ctx, caller, r, kind, sender)
+}
+
+// registerTabPayloadCreation runs a payload tab's creation from an admitted
+// request: the RPC entry's, or the stored one that recovery resumes.
+func (svc *Service) registerTabPayloadCreation(ctx context.Context, caller channel.Caller, r *leapmuxv1.RegisterTabPayloadRequest, kind leapmuxv1.TabType, sender channel.ResponseWriter) {
 	svc.coordinateCreation(ctx, caller, r, r.GetCreation(), kind, sender, func(op *creationOperation, writer channel.ResponseWriter) { svc.preparePayloadCreation(op, writer) })
 }
 func (svc *Service) preparePayloadCreation(op *creationOperation, sender channel.ResponseWriter) {
@@ -41,9 +62,13 @@ func (svc *Service) preparePayloadCreation(op *creationOperation, sender channel
 		err = svc.persistPayloadCreation(op, stored)
 		release()
 		if err != nil {
-			if errors.Is(err, ErrInvalidTabPayload) {
+			var refusal *browserStatus
+			switch {
+			case errors.As(err, &refusal):
+				sendBrowserError(sender, err)
+			case errors.Is(err, ErrInvalidTabPayload):
 				sendInvalidArgument(sender, err.Error())
-			} else {
+			default:
 				sendInternalError(sender, err.Error())
 			}
 			return
@@ -61,6 +86,12 @@ func (svc *Service) preparePayloadCreation(op *creationOperation, sender channel
 }
 
 // persistPayloadCreation orders registration before cancellation can revoke the payload.
+//
+// A BROWSER payload that names a profile checks, in the transaction that
+// inserts its row, that no other tab's row names the profile. Every such
+// registration holds browserTabs.profileRegistration through the check and
+// the insert, so two tabs that name one profile can never both store a row,
+// whatever the check at the RPC entry saw.
 func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmuxv1.TabPayload) error {
 	blob, err := proto.Marshal(stored)
 	if err != nil {
@@ -68,7 +99,21 @@ func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmu
 	}
 	unlock := op.coordinator.lock(op.key())
 	defer unlock()
+	profile := stored.GetBrowser().GetProfile()
+	if profile != "" {
+		svc.browserTabs.profileRegistration.Lock()
+		defer svc.browserTabs.profileRegistration.Unlock()
+	}
 	err = op.persistLocked(&payloadCreationRuntime{}, func(ctx context.Context, q *db.Queries, _ *sql.Tx) error {
+		if profile != "" {
+			inUse, err := browserProfileInUseIn(ctx, q, profile, op.key().owner, op.key().tabID)
+			if err != nil {
+				return err
+			}
+			if inUse {
+				return profileInUseRefusal(profile)
+			}
+		}
 		if err := q.InsertWorkerTabPayload(ctx, db.InsertWorkerTabPayloadParams{UserID: op.key().owner, TabID: op.key().tabID, TabType: int64(op.publication.GetTabType()), Payload: blob, WorkingDir: stored.WorkingDir}); err != nil {
 			return err
 		}

@@ -13,9 +13,75 @@ const yaml = path => Bun.YAML.parse(readFileSync(join(root, path), 'utf8'))
 const actionSteps = path => yaml(path).runs.steps
 const expression = body => `\${{ ${body} }}`
 
+/** The image tasks, with the stage, the base image, and the default tag of each. */
+const imageTasks = {
+  'docker-build-alpine': { target: 'runtime', base: 'alpine-fixture', tag: 'leapmux:latest' },
+  'docker-build-ubuntu': { target: 'runtime', base: 'ubuntu-fixture', tag: 'leapmux:ubuntu' },
+  'docker-build-alpine-browser': { target: 'runtime-browser', base: 'alpine-fixture', tag: 'leapmux:browser' },
+  'docker-build-ubuntu-browser': { target: 'runtime-browser', base: 'ubuntu-fixture', tag: 'leapmux:ubuntu-browser' },
+}
+
+/**
+ * Writes a Taskfile with the image tasks of the real one, whose build only
+ * records its arguments, one JSON line per build, in `recorded`.
+ */
+function writeImageTaskfile(dir) {
+  const source = yaml('Taskfile.yaml')
+  const tasks = Object.fromEntries([
+    'docker-build',
+    ...Object.keys(imageTasks),
+  ].map(name => [name, source.tasks[name]]))
+  tasks['docker-build-image'] = {
+    ...source.tasks['docker-build-image'],
+    cmds: source.tasks['docker-build-image'].cmds.map(command => command.replace('docker buildx build', 'bun record.mjs buildx build')),
+  }
+  const vars = Object.fromEntries([
+    'BUF_VERSION',
+    'TASK_VERSION',
+    'S6_OVERLAY_VERSION',
+    'BUN_VERSION',
+    'NODE_VERSION',
+    'GOLANG_VERSION',
+    'VERSION',
+    'COMMIT_HASH',
+    'COMMIT_TIME',
+  ].map(key => [key, 'fixture']))
+  writeFileSync(join(dir, 'Taskfile.json'), JSON.stringify({
+    version: '3',
+    // The real Taskfile runs each task once unless the task says otherwise.
+    run: source.run,
+    vars: { ...vars, ALPINE_IMAGE: 'alpine-fixture', UBUNTU_IMAGE: 'ubuntu-fixture' },
+    tasks,
+  }))
+  writeFileSync(join(dir, 'record.mjs'), 'import {appendFileSync} from \'node:fs\';appendFileSync(\'recorded\',JSON.stringify(process.argv.slice(2))+\'\\n\')\n')
+}
+
+function runImageTask(dir, name, assignments = []) {
+  return spawnSync('task', [
+    '--taskfile',
+    join(dir, 'Taskfile.json'),
+    name,
+    ...assignments,
+  ], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      PLATFORM: '',
+      LOAD: '',
+      TAG: '',
+    },
+  })
+}
+
+function recordedBuilds(dir) {
+  return readFileSync(join(dir, 'recorded'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+}
+
+const argument = (args, flag) => args[args.indexOf(flag) + 1]
+
 describe('docker image tests', () => {
   it('evaluates Task defaults, load selection, and multi-platform refusal', () => {
-    const source = yaml('Taskfile.yaml')
     const cases = [
       {
         platform: 'linux/arm64',
@@ -33,59 +99,48 @@ describe('docker image tests', () => {
       { platform: 'linux/arm64', ok: true, loaded: false },
       { ok: true, loaded: false },
     ]
-    for (const name of ['docker-build-alpine', 'docker-build-ubuntu']) {
+    for (const [name, image] of Object.entries(imageTasks)) {
       for (const scenario of cases) {
         const dir = scratch.create('docker-task-load')
-        const task = {
-          ...source.tasks[name],
-          cmds: source.tasks[name].cmds.map(command => command.replace('docker buildx build', 'bun record.mjs buildx build')),
-        }
-        const vars = Object.fromEntries([
-          'ALPINE_IMAGE',
-          'UBUNTU_IMAGE',
-          'BUF_VERSION',
-          'TASK_VERSION',
-          'S6_OVERLAY_VERSION',
-          'BUN_VERSION',
-          'NODE_VERSION',
-          'GOLANG_VERSION',
-          'VERSION',
-          'COMMIT_HASH',
-          'COMMIT_TIME',
-        ].map(key => [key, 'fixture']))
-        writeFileSync(join(dir, 'Taskfile.json'), JSON.stringify({
-          version: '3',
-          vars,
-          tasks: { [name]: task },
-        }))
-        writeFileSync(join(dir, 'record.mjs'), 'import {writeFileSync} from \'node:fs\';writeFileSync(\'recorded\',JSON.stringify(process.argv.slice(2)))\n')
-        const assignments = [
+        writeImageTaskfile(dir)
+        const result = runImageTask(dir, name, [
           ...(scenario.platform
             ? [`PLATFORM=${scenario.platform}`]
             : []),
           ...(scenario.load
             ? [`LOAD=${scenario.load}`]
             : []),
-        ]
-        const result = spawnSync('task', [
-          '--taskfile',
-          join(dir, 'Taskfile.json'),
-          name,
-          ...assignments,
-        ], {
-          cwd: dir,
-          encoding: 'utf8',
-          env: { ...process.env, PLATFORM: '', LOAD: '' },
-        })
+        ])
         expect(result.status === 0, result.stdout + result.stderr).toBe(scenario.ok)
         expect(existsSync(join(dir, 'recorded'))).toBe(scenario.ok)
         if (scenario.ok) {
-          const args = JSON.parse(readFileSync(join(dir, 'recorded'), 'utf8'))
-          expect(args[args.indexOf('--platform') + 1]).toBe(scenario.platform ?? 'linux/amd64,linux/arm64')
+          const [args] = recordedBuilds(dir)
+          expect(argument(args, '--platform')).toBe(scenario.platform ?? 'linux/amd64,linux/arm64')
           expect(args.includes('--load')).toBe(scenario.loaded)
+          // Without --target, Buildx builds the last stage, the browser image.
+          expect(argument(args, '--target')).toBe(image.target)
+          expect(args).toContain(`BASE_IMAGE=${image.base}`)
+          expect(argument(args, '-t')).toBe(image.tag)
         }
       }
     }
+  })
+
+  it('builds every image variant once for docker-build, and each takes TAG', () => {
+    const dir = scratch.create('docker-task-all')
+    writeImageTaskfile(dir)
+    const result = runImageTask(dir, 'docker-build')
+    expect(result.status, result.stdout + result.stderr).toBe(0)
+    expect(recordedBuilds(dir).map(args => [
+      argument(args, '--target'),
+      argument(args, '-t'),
+    ]))
+      .toEqual(Object.values(imageTasks).map(image => [image.target, image.tag]))
+
+    const tagged = scratch.create('docker-task-tag')
+    writeImageTaskfile(tagged)
+    expect(runImageTask(tagged, 'docker-build-ubuntu-browser', ['TAG=leapmux:mine']).status).toBe(0)
+    expect(argument(recordedBuilds(tagged)[0], '-t')).toBe('leapmux:mine')
   })
 
   it('requires runtime tests for every published variant and architecture', () => {
@@ -106,11 +161,18 @@ describe('docker image tests', () => {
     const digest = job.steps.findIndex(step => step.uses === './.github/actions/upload-docker-digest')
     expect(digest).toBeGreaterThan(build)
     expect(job.steps[digest].if).toBeUndefined()
-    expect(job.strategy.matrix.variant).toEqual(['alpine', 'ubuntu'])
+    expect(job.strategy.matrix.variant).toEqual([
+      'alpine',
+      'ubuntu',
+      'alpine-browser',
+      'ubuntu-browser',
+    ])
     expect(job.strategy.matrix.arch).toEqual(['amd64', 'arm64'])
+    // The build takes the stage that setup-docker-build chose for the variant.
+    expect(job.steps[build].with.target).toBe(expression('steps.setup.outputs.target'))
   })
 
-  it('runs cleanup once after both variants publish and serializes the two publishers', () => {
+  it('runs cleanup once after every variant publishes and serializes the two publishers', () => {
     const workflowPath = '.github/workflows/publish-container.yaml'
     const snapshot = yaml('.github/workflows/docker.yaml').jobs.publish
     const release = yaml('.github/workflows/release.yaml').jobs
@@ -124,7 +186,19 @@ describe('docker image tests', () => {
     const { build, merge, prune } = yaml(workflowPath).jobs
     expect(build.steps[0].with.ref).toContain('refs/tags/v{0}')
     expect(merge.needs).toBe('build')
-    expect(merge.strategy.matrix.include.map(({ variant }) => variant)).toEqual(['alpine', 'ubuntu'])
+    expect(merge.strategy.matrix.include).toEqual([
+      { variant: 'alpine', suffix: '' },
+      { variant: 'ubuntu', suffix: '-ubuntu' },
+      { variant: 'alpine-browser', suffix: '-browser' },
+      { variant: 'ubuntu-browser', suffix: '-ubuntu-browser' },
+    ])
+    // A pattern such as digest-alpine-* would also take the digests of
+    // alpine-browser, whose files have the same names.
+    const downloads = merge.steps.filter(step => String(step.uses).startsWith('actions/download-artifact@'))
+    expect(downloads.map(step => step.with)).toEqual(['amd64', 'arm64'].map(arch => ({
+      name: `digest-${expression('matrix.variant')}-${arch}`,
+      path: `${expression('runner.temp')}/digests/${expression('matrix.variant')}`,
+    })))
     expect(prune.needs).toBe('merge')
     expect(prune.if).toBe('github.repository == \'leapmux/leapmux\'')
     expect(prune.strategy).toBeUndefined()
@@ -183,6 +257,26 @@ describe('docker image tests', () => {
         '1.2.3',
         '-ubuntu',
         ['1.2.3-ubuntu', '1-ubuntu', 'latest-ubuntu'],
+      ],
+      [
+        '',
+        '-browser',
+        ['dev-browser'],
+      ],
+      [
+        '1.2.3',
+        '-browser',
+        ['1.2.3-browser', '1-browser', 'latest-browser'],
+      ],
+      [
+        '',
+        '-ubuntu-browser',
+        ['dev-ubuntu-browser'],
+      ],
+      [
+        '1.2.3',
+        '-ubuntu-browser',
+        ['1.2.3-ubuntu-browser', '1-ubuntu-browser', 'latest-ubuntu-browser'],
       ],
     ]) {
       const result = run(version, suffix)

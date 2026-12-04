@@ -1,0 +1,203 @@
+/**
+ * A Browser tab that the user opens and drives.
+ *
+ * The user opens the tab from the new-tab menu or from an empty tile, so the
+ * user controls it from the start. Each click and key goes through the pane's
+ * canvas to the Worker's Chromium, and the page shows the result in the next
+ * screencast frame. The frame is a canvas, so each spec reads the page through
+ * `leapmux browser`, which acts as the user.
+ */
+
+import type { Page } from '@playwright/test'
+import type { CLIConfigDir } from './helpers/cli'
+import { join } from 'node:path'
+import { expect } from '@playwright/test'
+import { test } from './fixtures'
+import { browserCLI, browserElementText, browserFrameSeq, browserPane, browserTabs, clickPageElement, openBrowserTabViaUI, pageElementBoxOnScreen, screenBoxCenter, waitForBrowserFrame } from './helpers/browserTabs'
+import { mintCLITokenForAdmin } from './helpers/cli'
+import { cssAttributeValue } from './helpers/cssAttribute'
+import { createTestDirectory } from './helpers/runDirectory'
+import { tabById } from './helpers/ui'
+
+/** The `data` of a `get value` of the browser CLI. */
+interface BrowserRead {
+  value: string
+}
+
+/** The `data` of an `eval` of the browser CLI. */
+interface BrowserEval {
+  eval: unknown
+}
+
+/** The `data` of `leapmux browser list`. */
+interface BrowserTabList {
+  tabs: Array<{ tab_id: string }>
+}
+
+/** Evaluate `expression` in the page of the Browser tab `tabId`, as the user. */
+async function pageEval(cli: CLIConfigDir, tabId: string, expression: string): Promise<unknown> {
+  return (await browserCLI(cli, ['eval', expression, '--tab', tabId]) as BrowserEval).eval
+}
+
+/** Open a Browser tab at `url` through the new-tab menu, and wait for its first frame. */
+async function openPage(page: Page, url: string): Promise<string> {
+  const tabId = await openBrowserTabViaUI(page, url)
+  await waitForBrowserFrame(page, tabId, 0)
+  return tabId
+}
+
+test.describe('a Browser tab that the user drives', () => {
+  test('opens from the new-tab menu and from an empty tile', async ({ page, authenticatedWorkspace, testPages }) => {
+    void authenticatedWorkspace
+    const first = await openPage(page, testPages.url('form.html'))
+    await expect(tabById(page, first), 'the tab strip shows the page title').toContainText('Test form')
+
+    await page.locator('[data-testid="split-horizontal"]').first().click()
+    const emptyTiles = page.getByTestId('tile').filter({
+      hasNot: page.getByTestId('tab'),
+    })
+    await expect(emptyTiles).toHaveCount(1)
+    // The tile keeps its id after it gains a tab, unlike the filter above.
+    const tileId = await emptyTiles.getAttribute('data-tile-id')
+    if (!tileId)
+      throw new Error('The new tile has no id.')
+    const tile = page.locator(`[data-testid="tile"][data-tile-id="${cssAttributeValue(tileId)}"]`)
+    // Only the focused tile shows its actions, so focus the new tile first.
+    await tile.click()
+    await tile.getByTestId('empty-tile-open-browser').click()
+    await expect(browserTabs(page)).toHaveCount(2)
+    const second = tile.getByTestId('browser-pane')
+    await expect(second, 'the empty tile shows the new Browser tab').toBeVisible()
+    await expect(second.getByTestId('browser-reload'), 'the new Browser tab shows its page under the user\'s control').toBeEnabled()
+    await expect(second.getByTestId('browser-url'), 'the new Browser tab opens at about:blank').toHaveValue('')
+  })
+
+  test('passes the user\'s clicks and keys to the page', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
+    void authenticatedWorkspace
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const tabId = await openPage(page, testPages.url('form.html'))
+    await expect(browserPane(page, tabId).getByTestId('browser-control-banner')).toHaveAttribute('data-controller', 'user')
+
+    await clickPageElement(page, cli, tabId, 'css=#email')
+    await page.keyboard.type('ada@example.com')
+    await clickPageElement(page, cli, tabId, 'css=button[type="submit"]')
+    await expect.poll(() => browserElementText(cli, tabId, 'region', 'Status'), { message: 'the click on Save reaches the page' }).toBe('Saved')
+
+    const snapshot = await browserCLI(cli, ['snapshot', '--tab', tabId]) as { snapshot: string }
+    const email = /textbox "Email" \[ref=(e\d+)\]/.exec(snapshot.snapshot)?.[1]
+    expect(email, `the snapshot gives the Email field a ref:\n${snapshot.snapshot}`).toBeDefined()
+    const read = await browserCLI(cli, ['get', 'value', email!, '--tab', tabId]) as BrowserRead
+    expect(read.value).toBe('ada@example.com')
+  })
+
+  test('draws the menu of a <select> at the control, and sets the chosen value', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
+    void authenticatedWorkspace
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const tabId = await openPage(page, testPages.url('select.html'))
+    const control = await pageElementBoxOnScreen(page, cli, tabId, 'css=#theme')
+    const center = screenBoxCenter(control)
+    await page.mouse.click(center.x, center.y)
+
+    const popup = browserPane(page, tabId).getByTestId('browser-select-popup')
+    await expect(popup).toBeVisible()
+    const menu = await popup.boundingBox()
+    expect(menu, 'the menu has a box').not.toBeNull()
+    expect(Math.abs(menu!.x - control.x), 'the menu starts at the left edge of the control').toBeLessThan(4)
+    const gap = Math.min(Math.abs(menu!.y - (control.y + control.height)), Math.abs(menu!.y + menu!.height - control.y))
+    expect(gap, 'the menu opens right below or right above the control').toBeLessThan(8)
+
+    await popup.getByTestId('browser-select-option').filter({ hasText: 'Light' }).click()
+    await expect(popup).toBeHidden()
+    await expect.poll(() => browserElementText(cli, tabId, 'region', 'Chosen theme'), { message: 'the page receives the chosen value' }).toBe('light')
+  })
+
+  test('shows a confirm dialog of the page, and answers it', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
+    void authenticatedWorkspace
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const tabId = await openPage(page, testPages.url('dialogs.html'))
+    await clickPageElement(page, cli, tabId, 'css=#confirm')
+
+    const dialog = page.getByTestId('browser-dialog')
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByTestId('browser-dialog-message')).toHaveText('Discard the unsaved changes?')
+    await dialog.getByTestId('browser-dialog-ok').click()
+    await expect(dialog).toBeHidden()
+    await expect.poll(() => browserElementText(cli, tabId, 'region', 'Dialog result'), { message: 'OK confirms the dialog' }).toBe('confirmed')
+  })
+
+  test('lists a popup of the page in the page menu, and shows it when selected', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
+    void authenticatedWorkspace
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const tabId = await openPage(page, testPages.url('popup.html'))
+    await clickPageElement(page, cli, tabId, 'css=#open')
+    await expect.poll(() => browserElementText(cli, tabId, 'region', 'Popup result')).toBe('Opened a popup')
+
+    const pane = browserPane(page, tabId)
+    const shownSeq = browserFrameSeq(await pane.getByTestId('browser-viewport').getAttribute('data-frame-seq'))
+    await pane.getByTestId('browser-page-menu-trigger').click()
+    const popupItem = pane.getByTestId('browser-page-p2')
+    await expect(popupItem, 'the page menu lists the popup').toBeVisible()
+    await popupItem.click()
+    await expect(pane.getByTestId('browser-page-menu-trigger')).toContainText('p2')
+    await expect(pane.getByTestId('browser-url'), 'the toolbar shows the popup\'s page').toHaveValue(testPages.url('form.html'))
+    await waitForBrowserFrame(page, tabId, shownSeq)
+  })
+
+  test('goes back, forward, and reloads, and emulates a phone viewport', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
+    void authenticatedWorkspace
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const tabId = await openPage(page, testPages.url('form.html'))
+    const pane = browserPane(page, tabId)
+    const address = pane.getByTestId('browser-url')
+    await address.fill(testPages.url('select.html'))
+    await address.press('Enter')
+    await expect(address).toHaveValue(testPages.url('select.html'))
+
+    await pane.getByTestId('browser-back').click()
+    await expect(address, 'Back returns to the form').toHaveValue(testPages.url('form.html'))
+    await pane.getByTestId('browser-forward').click()
+    await expect(address, 'Forward returns to the select page').toHaveValue(testPages.url('select.html'))
+
+    // A reload starts a new document, which drops what the page's script set.
+    expect(await pageEval(cli, tabId, 'window.reloadMarker = 1')).toBe(1)
+    await pane.getByTestId('browser-reload').click()
+    await expect.poll(() => pageEval(cli, tabId, 'typeof window.reloadMarker'), { message: 'Reload loads the page again' }).toBe('undefined')
+
+    const shownSeq = browserFrameSeq(await pane.getByTestId('browser-viewport').getAttribute('data-frame-seq'))
+    await pane.getByTestId('browser-viewport-menu-trigger').click()
+    await pane.getByTestId('browser-viewport-390x844').click()
+    await expect.poll(() => pageEval(cli, tabId, '[window.innerWidth, window.innerHeight]'), { message: 'the page takes the phone viewport' }).toEqual([390, 844])
+    await waitForBrowserFrame(page, tabId, shownSeq)
+    const shot = await browserCLI(cli, [
+      'screenshot',
+      '--out',
+      join(createTestDirectory('browser-viewport-'), 'phone.png'),
+      '--tab',
+      tabId,
+    ]) as { width: number, height: number }
+    expect(shot.width / shot.height, 'the page has the aspect of the phone viewport').toBeCloseTo(390 / 844, 2)
+  })
+
+  test('resumes painting after another tab was in front', async ({ page, authenticatedWorkspace, testPages }) => {
+    const tabId = await openPage(page, testPages.url('form.html'))
+    const viewport = browserPane(page, tabId).getByTestId('browser-viewport')
+
+    await tabById(page, authenticatedWorkspace.agentId).click()
+    await expect(viewport, 'a hidden Browser tab draws no frame').not.toHaveAttribute('data-frame-seq', /./)
+    await tabById(page, tabId).click()
+    await waitForBrowserFrame(page, tabId, 0)
+  })
+
+  test('closes, and the Worker drops the Browser tab', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
+    void authenticatedWorkspace
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const tabId = await openPage(page, testPages.url('form.html'))
+    const listed = async () => (await browserCLI(cli, ['list']) as BrowserTabList).tabs.map(tab => tab.tab_id)
+    expect(await listed()).toContain(tabId)
+
+    await tabById(page, tabId).getByTestId('tab-close').click()
+    await expect(browserPane(page, tabId)).toHaveCount(0)
+    // The tab leaves the page before the Worker ends its session, so wait for the Worker.
+    await expect.poll(listed, { message: 'the Worker ends the session of the closed tab' }).not.toContain(tabId)
+  })
+})

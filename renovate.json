@@ -88,6 +88,14 @@
     ],
     "pinDigests": true
   },
+  "customDatasources": {
+    "chrome-for-testing": {
+      "defaultRegistryUrlTemplate": "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json",
+      "transformTemplates": [
+        "{\"releases\": [{\"version\": channels.Stable.version}]}"
+      ]
+    }
+  },
   "customManagers": [
     {
       "customType": "regex",

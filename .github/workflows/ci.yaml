@@ -39,6 +39,10 @@ jobs:
       group: compiled-go-native-linux-${{ matrix.arch }}-${{ github.ref }}
       cancel-in-progress: false
       queue: max
+    env:
+      # A browser integration test fails instead of skipping when it finds no
+      # browser.
+      LEAPMUX_TEST_REQUIRE_BROWSER: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -200,6 +204,29 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: task site
 
+      - name: Install the browser for the tests
+        # The browser integration tests run the pinned Chrome for Testing,
+        # which the Worker and the Ubuntu browser image install through the
+        # same command, and never the runner's own Chrome.
+        id: browser
+        uses: ./.github/actions/install-test-browser
+
+      - name: Prepare the runner for the browser
+        # The runner lacks some of the browser's libraries, and its AppArmor
+        # restriction of unprivileged user namespaces keeps Chrome for Testing
+        # from its sandbox.
+        env:
+          BROWSER_EXECUTABLE: ${{ steps.browser.outputs.executable }}
+        run: |
+          packages="$(./leapmux daemon worker browser deps --exe "$BROWSER_EXECUTABLE")"
+          if [ -z "$packages" ]; then
+            echo "::error::leapmux daemon worker browser deps found no package to install" >&2
+            exit 1
+          fi
+          # shellcheck disable=SC2086 # one argument per package
+          bash scripts/ci-apt.sh install $packages
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Test (full)
         if: matrix.arch == 'amd64'
         # `task test` tests every module. amd64 is the canonical
@@ -264,6 +291,10 @@ jobs:
       group: compiled-go-native-macos-${{ github.ref }}
       cancel-in-progress: false
       queue: max
+    env:
+      # A browser integration test fails instead of skipping when it finds no
+      # browser.
+      LEAPMUX_TEST_REQUIRE_BROWSER: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -276,6 +307,16 @@ jobs:
           test-shells: 'true'
           save-build-caches: ${{ github.ref == 'refs/heads/main' }}
           monitor-resources: ${{ vars.CI_RESOURCE_MONITOR == 'true' }}
+
+      - name: Build the backend for the browser install
+        # The tests below build it as well; this build generates the code
+        # first, and the tests reuse its output.
+        run: task build-backend
+
+      - name: Install the browser for the tests
+        # The browser integration tests run the pinned Chrome for Testing,
+        # never the runner's own Chrome.
+        uses: ./.github/actions/install-test-browser
 
       - name: Test native modules
         # Linux amd64 owns portable validation. Keep Go and Rust tests here
@@ -373,6 +414,10 @@ jobs:
       group: compiled-go-native-windows-${{ github.ref }}
       cancel-in-progress: false
       queue: max
+    env:
+      # A browser integration test fails instead of skipping when it finds no
+      # browser.
+      LEAPMUX_TEST_REQUIRE_BROWSER: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -385,6 +430,18 @@ jobs:
           test-shells: 'true'
           save-build-caches: ${{ github.ref == 'refs/heads/main' }}
           monitor-resources: ${{ vars.CI_RESOURCE_MONITOR == 'true' }}
+
+      - name: Build the backend for the browser install
+        # The tests below build it as well; this build generates the code
+        # first, and the tests reuse its output. Run under pwsh to preserve
+        # the MSVC PATH, as every task step of this job does.
+        shell: pwsh
+        run: task build-backend
+
+      - name: Install the browser for the tests
+        # The browser integration tests run the pinned Chrome for Testing,
+        # never the runner's own Chrome.
+        uses: ./.github/actions/install-test-browser
 
       - name: Test native modules
         # Run under pwsh to preserve the MSVC PATH. Git Bash prepends /usr/bin, whose link.exe
@@ -470,7 +527,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [alpine, ubuntu]
+        # Every variant that publish-container.yaml publishes, so a change
+        # that breaks the runtime-browser stage of docker/Dockerfile fails the
+        # pull request instead of the publication after the merge.
+        variant: [alpine, ubuntu, alpine-browser, ubuntu-browser]
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     permissions:
@@ -501,6 +561,7 @@ jobs:
         uses: ./.github/actions/build-docker-image
         with:
           variant: ${{ matrix.variant }}
+          target: ${{ steps.setup.outputs.target }}
           arch: amd64
           builder: ${{ steps.setup.outputs.builder }}
           go-modcache: ${{ steps.setup.outputs.go-modcache }}

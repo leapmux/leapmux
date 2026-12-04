@@ -236,6 +236,7 @@ export class ChannelManager {
       createWebSocket: () => this.transport.createWebSocket(),
       wsOpenTimeoutMs: opts.wsOpenTimeoutMs ?? 10_000,
       onFrame: (channelId, msg) => this.inbound.handleMessage(channelId, msg),
+      onChannelOverflow: channelId => this.handleChannelOverflow(channelId),
       onCloseDrain: (successorDialing, fatal) => this.handleRelayCloseDrain(successorDialing, fatal),
       onFatalClose: info => this.notifyFatalClose(info),
     })
@@ -855,6 +856,25 @@ export class ChannelManager {
       ...this.pool.keys(),
     ])
       void this.closeChannel(channelId, { streamTermination: 'error', reason: err })
+  }
+
+  /**
+   * The desktop's native relay shed `channelId` because this page fell behind
+   * reading it: the relay dropped frames of the channel, so the ciphertext
+   * stream has a hole and the channel cannot continue. Close only this channel,
+   * as a transport failure of one channel closes it: its pending calls fail
+   * with a transport error, and closeChannel tells the Hub, which closes it on
+   * the Worker too. The next getOrOpenChannel for that Worker opens a fresh
+   * channel. An id this manager does not hold is already gone.
+   */
+  private handleChannelOverflow(channelId: string): void {
+    if (!this.pool.get(channelId))
+      return
+    log.warn('the native relay shed a channel because the page fell behind; closing it', { channel_id: channelId })
+    void this.closeChannel(channelId, {
+      streamTermination: 'error',
+      reason: new ChannelError('transport', 'channel overflowed the native relay'),
+    })
   }
 
   /** The peer sent the CLOSE flag for `channelId`. */

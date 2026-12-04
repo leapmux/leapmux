@@ -51,6 +51,7 @@ Every control command takes these output flags, and every online command takes `
 {{< cards >}}
   {{< card link="/docs/reference/commands/agents/" title="Agents" icon="cube" subtitle="Start, message, queue, watch, and configure coding agents." >}}
   {{< card link="/docs/reference/commands/terminals/" title="Terminals" icon="terminal" subtitle="Open, type into, read, resize, and manage shell terminals." >}}
+  {{< card link="/docs/reference/commands/browser/" title="Browser" icon="globe-alt" subtitle="Open, read, and act on web pages in browser tabs that a Worker runs." >}}
   {{< card link="/docs/reference/commands/workspaces-and-tabs/" title="Workspaces & Tabs" icon="collection" subtitle="Manage workspaces, sidebar sections, tabs, and the tree overview." >}}
   {{< card link="/docs/reference/commands/layout-and-windows/" title="Layout & Windows" icon="view-grid" subtitle="Split tiles, arrange layouts, and manage floating windows." >}}
   {{< card link="/docs/reference/commands/git-and-files/" title="Git & Files" icon="code" subtitle="Inspect git state, manage worktrees, and browse or search files on a Worker." >}}

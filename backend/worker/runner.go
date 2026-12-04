@@ -22,6 +22,7 @@ import (
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/worker/bootstrap"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	"github.com/leapmux/leapmux/internal/worker/hub"
 	"github.com/leapmux/leapmux/internal/worker/wakelock"
@@ -74,6 +75,9 @@ type RunConfig struct {
 	// grants, local askpass IPC, conditional HostAgentProxy, and session/OS
 	// keyring credentials. Nil on headless/remote Workers.
 	SshAuthBroker sshworker.InteractiveAuthBroker
+	// Browser holds the browser flags. Start from browser.DefaultSettings:
+	// the zero value disables browser tabs.
+	Browser browser.Settings
 	// HubBridgeDial, when non-nil, dials the Hub's non-IPC bridge listener for
 	// SSH bridge proxying (used by Solo mode so local Workers never tunnel SSH
 	// over peer.IsLocalIPC == true).
@@ -341,6 +345,7 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		UseLoginShell:           cfg.UseLoginShell,
 		SshEnabled:              cfg.SshEnabled,
 		SshAuthBroker:           cfg.SshAuthBroker,
+		Browser:                 cfg.Browser,
 		HubBridgeDial:           cfg.HubBridgeDial,
 		DirectHubURL:            cfg.DirectHubURL,
 		WakeLock:                wakeLockTracker,

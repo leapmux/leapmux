@@ -13,6 +13,7 @@ import { CLAUDE_SUMMARIZER_PATTERN } from '../tests/e2e/helpers/manualCompaction
 import { readScenarioStatus } from '../tests/e2e/helpers/mockModelScenario'
 import { AMBIENT_SCENARIO_ID, describeScenarioStatus, lastUserText } from '../tests/e2e/helpers/mockModelScript'
 import { bashToolCall, editToolCall, readToolCall, updateTodosToolCall } from '../tests/e2e/helpers/providerToolCalls'
+import { SETTINGS_PAGE_PATH } from './siteBrowserPage'
 import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET } from './siteFixtures'
 
 /**
@@ -232,6 +233,89 @@ export function workspaceTabRules(): MockModelRule[] {
         toolCalls: [
           bashToolCall(AgentProvider.ANTIGRAVITY_CLI, antigravity.callId, antigravity.command),
         ],
+      },
+    },
+  ]
+}
+
+/** The part of BROWSER_TAB_TURN's prompt after its URL. The rules match it, because the URL differs in each run. */
+const BROWSER_TAB_PROMPT_TAIL = 'in a browser tab, and check that Save keeps the billing email.'
+
+/**
+ * The turn of the Browser tab screenshots. The agent opens the settings page of the billing app
+ * with `leapmux browser open`, so it owns the new Browser tab and controls it, and reads the page
+ * with a snapshot. The page server chooses its port at run time, so the prompt states the URL,
+ * and the rule copies the port from there.
+ */
+export const BROWSER_TAB_TURN = {
+  prompt: (url: string) => `Open ${url} ${BROWSER_TAB_PROMPT_TAIL}`,
+  callId: 'call_browser_open',
+  answer: 'The settings page is open in the browser tab beside this one. The billing email is `billing@acme.dev`, and the Save button is in the save bar at the bottom of the page.',
+  marker: 'in the save bar at the bottom of the page',
+} as const
+
+/**
+ * The turn of the approval banner screenshot, after BROWSER_TAB_TURN. The Worker asks first (the agent policy Ask), so
+ * the agent's next browser command, a snapshot, waits until the user answers in the Browser tab.
+ */
+export const BROWSER_APPROVAL_TURN = {
+  prompt: 'Read the settings form again before you change the billing email.',
+  callId: 'call_browser_reread',
+  answer: 'The form still shows `billing@acme.dev` as the billing email, so I can change it now.',
+  marker: 'so I can change it now',
+} as const
+
+/**
+ * The mock model rules of BROWSER_TAB_TURN and BROWSER_APPROVAL_TURN. Each follow-up rule precedes the rule of its
+ * prompt, which its request matches also. The rules of BROWSER_APPROVAL_TURN come first, because each request of it
+ * also holds BROWSER_TAB_TURN in its history.
+ */
+export function browserTabRules(): MockModelRule[] {
+  const tail = escapeRegExp(BROWSER_TAB_PROMPT_TAIL)
+  const approvalPrompt = escapeRegExp(BROWSER_APPROVAL_TURN.prompt)
+  return [
+    {
+      name: 'browser-approval-result',
+      when: {
+        userHistory: approvalPrompt,
+        body: BROWSER_APPROVAL_TURN.callId,
+      },
+      respond: { text: BROWSER_APPROVAL_TURN.answer },
+    },
+    {
+      name: 'browser-approval-read',
+      when: {
+        user: approvalPrompt,
+      },
+      respond: {
+        text: 'I will read the form again.',
+        toolCalls: [
+          bashToolCall(AgentProvider.CLAUDE_CODE, BROWSER_APPROVAL_TURN.callId, 'leapmux browser snapshot -i'),
+        ],
+      },
+    },
+    {
+      name: 'browser-tab-open-result',
+      when: {
+        userHistory: tail,
+        body: BROWSER_TAB_TURN.callId,
+      },
+      respond: { text: BROWSER_TAB_TURN.answer },
+    },
+    {
+      name: 'browser-tab-open',
+      when: {
+        user: tail,
+      },
+      respond: {
+        text: 'I will open the settings page in a browser tab beside this one, and read its form.',
+        toolCalls: [
+          bashToolCall(AgentProvider.CLAUDE_CODE, BROWSER_TAB_TURN.callId, `leapmux browser open http://localhost:{{port}}${SETTINGS_PAGE_PATH} && leapmux browser snapshot -i`),
+        ],
+        // The port of the prompt's URL, which the page server chose. The composer sends the URL as Markdown: a typed
+        // URL as `http\://…`, because the GFM autolink rule escapes its colon, and a parsed one as a link. The port
+        // and the path read the same in each form.
+        captures: { port: String.raw`localhost:(\d+)${escapeRegExp(SETTINGS_PAGE_PATH)}` },
       },
     },
   ]

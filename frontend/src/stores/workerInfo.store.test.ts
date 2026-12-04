@@ -110,6 +110,203 @@ describe('workerInfoStore', () => {
     })
   })
 
+  // The browser section feeds the new-tab menu's Browser item and a Browser
+  // tab's install command, so all four facts must survive the round trip.
+  it('hydrates the browser facts from the browser section of the reply', async () => {
+    await createRoot(async (dispose) => {
+      const id = uniqueWorkerId()
+      mockGetWorkerSystemInfo.mockResolvedValueOnce({
+        ...makeRespFor(id),
+        browser: {
+          available: false,
+          enabled: true,
+          reason: 'Chrome for Testing needs libnss3.so.',
+          installCommand: 'sudo apt-get install --no-install-recommends libnss3',
+          executable: '',
+          version: '',
+        },
+      })
+
+      const store = createWorkerInfoStore()
+      const info = await store.fetchWorkerInfo(id)
+
+      const expected = {
+        browserAvailable: false,
+        browserEnabled: true,
+        browserReason: 'Chrome for Testing needs libnss3.so.',
+        browserInstallCommand: 'sudo apt-get install --no-install-recommends libnss3',
+      }
+      expect(info).toMatchObject(expected)
+      expect(store.workerInfo(id)).toMatchObject(expected)
+      expect(await getWorkerInfo(id)).toMatchObject(expected)
+      dispose()
+    })
+  })
+
+  // A reply with no browser section says nothing about browsers, so nothing
+  // may read it as "unavailable".
+  it('leaves the browser facts absent when the reply has no browser section', async () => {
+    await createRoot(async (dispose) => {
+      const id = uniqueWorkerId()
+      mockGetWorkerSystemInfo.mockResolvedValueOnce(makeRespFor(id))
+
+      const info = await createWorkerInfoStore().fetchWorkerInfo(id)
+
+      expect(info).not.toHaveProperty('browserAvailable')
+      expect(info).not.toHaveProperty('browserEnabled')
+      expect(info).not.toHaveProperty('browserReason')
+      expect(info).not.toHaveProperty('browserInstallCommand')
+      dispose()
+    })
+  })
+
+  // A Browser tab's "Check again" asks the Worker again after the user
+  // installed what it lacked, which a reading of a minute ago cannot answer.
+  it('asks the Worker again inside the freshness window when forced', async () => {
+    await createRoot(async (dispose) => {
+      const id = uniqueWorkerId()
+      mockGetWorkerSystemInfo.mockResolvedValueOnce({
+        ...makeRespFor(id),
+        browser: {
+          available: false,
+          enabled: true,
+          reason: 'missing',
+          installCommand: '',
+          executable: '',
+          version: '',
+        },
+      })
+      mockGetWorkerSystemInfo.mockResolvedValueOnce({
+        ...makeRespFor(id),
+        browser: {
+          available: true,
+          enabled: true,
+          reason: '',
+          installCommand: '',
+          executable: '/usr/bin/chromium',
+          version: '158',
+        },
+      })
+
+      const store = createWorkerInfoStore()
+      await store.fetchWorkerInfo(id)
+      // Unforced: the first reading is fresh, so no second round trip.
+      await store.fetchWorkerInfo(id)
+      expect(mockGetWorkerSystemInfo).toHaveBeenCalledTimes(1)
+
+      const forced = await store.fetchWorkerInfo(id, { force: true })
+      expect(mockGetWorkerSystemInfo).toHaveBeenCalledTimes(2)
+      expect(forced?.browserAvailable).toBe(true)
+      expect(store.workerInfo(id)?.browserAvailable).toBe(true)
+      dispose()
+    })
+  })
+
+  it('asks again after a fetch that started before a forced call', async () => {
+    await createRoot(async (dispose) => {
+      const id = uniqueWorkerId()
+      const before = deferred<ReturnType<typeof makeRespFor>>()
+      mockGetWorkerSystemInfo.mockReturnValueOnce(before.promise)
+      mockGetWorkerSystemInfo.mockResolvedValueOnce({
+        ...makeRespFor(id),
+        name: 'after the change',
+      })
+
+      const store = createWorkerInfoStore()
+      const earlier = store.fetchWorkerInfo(id)
+      // The unforced fetch reads the stored reading first; wait until its
+      // round trip is in flight.
+      await vi.waitFor(() => expect(mockGetWorkerSystemInfo).toHaveBeenCalledTimes(1))
+      const forced = store.fetchWorkerInfo(id, { force: true })
+      const forcedToo = store.fetchWorkerInfo(id, { force: true })
+      await flush()
+      expect(mockGetWorkerSystemInfo).toHaveBeenCalledTimes(1)
+      before.resolve({
+        ...makeRespFor(id),
+        name: 'before the change',
+      })
+      expect((await earlier)?.name).toBe('before the change')
+      expect((await forced)?.name).toBe('after the change')
+      expect((await forcedToo)?.name).toBe('after the change')
+      expect(mockGetWorkerSystemInfo).toHaveBeenCalledTimes(2)
+      dispose()
+    })
+  })
+
+  // The fetch that a forced call waits for may fail. Its failure is no answer
+  // either, so the forced call still asks the Worker itself.
+  it('asks again after a failed fetch that started before a forced call', async () => {
+    await createRoot(async (dispose) => {
+      const id = uniqueWorkerId()
+      const before = deferred<ReturnType<typeof makeRespFor>>()
+      mockGetWorkerSystemInfo.mockReturnValueOnce(before.promise)
+      mockGetWorkerSystemInfo.mockResolvedValueOnce({
+        ...makeRespFor(id),
+        name: 'after the failure',
+      })
+
+      const store = createWorkerInfoStore()
+      const earlier = store.fetchWorkerInfo(id)
+      await vi.waitFor(() => expect(mockGetWorkerSystemInfo).toHaveBeenCalledTimes(1))
+      const forced = store.fetchWorkerInfo(id, { force: true })
+      await flush()
+      expect(mockGetWorkerSystemInfo).toHaveBeenCalledTimes(1)
+      before.reject(new Error('the channel closed'))
+      expect(await earlier).toBeNull()
+      expect((await forced)?.name).toBe('after the failure')
+      expect(mockGetWorkerSystemInfo).toHaveBeenCalledTimes(2)
+      expect(store.workerInfo(id)?.name).toBe('after the failure')
+      dispose()
+    })
+  })
+
+  // A failed Check again must not wipe what the Worker said before: the tab
+  // keeps showing the last answer instead of an empty one.
+  it('keeps the previous reading when a forced fetch fails', async () => {
+    await createRoot(async (dispose) => {
+      const id = uniqueWorkerId()
+      mockGetWorkerSystemInfo.mockResolvedValueOnce({
+        ...makeRespFor(id),
+        browser: {
+          available: false,
+          enabled: true,
+          reason: 'missing',
+          installCommand: 'install it',
+          executable: '',
+          version: '',
+        },
+      })
+      mockGetWorkerSystemInfo.mockRejectedValueOnce(new Error('the channel closed'))
+
+      const store = createWorkerInfoStore()
+      await store.fetchWorkerInfo(id)
+      await expect(store.fetchWorkerInfo(id, { force: true })).resolves.toBeNull()
+
+      expect(mockGetWorkerSystemInfo).toHaveBeenCalledTimes(2)
+      expect(store.workerInfo(id)).toMatchObject({
+        browserAvailable: false,
+        browserReason: 'missing',
+        browserInstallCommand: 'install it',
+      })
+      expect(await getWorkerInfo(id)).toMatchObject({ browserReason: 'missing' })
+      dispose()
+    })
+  })
+
+  // Nothing stored and nothing in flight: a forced call is one plain fetch.
+  it('fetches once when forced with nothing stored and nothing in flight', async () => {
+    await createRoot(async (dispose) => {
+      const id = uniqueWorkerId()
+      mockGetWorkerSystemInfo.mockResolvedValueOnce(makeRespFor(id))
+
+      const info = await createWorkerInfoStore().fetchWorkerInfo(id, { force: true })
+
+      expect(mockGetWorkerSystemInfo).toHaveBeenCalledOnce()
+      expect(info?.name).toBe(makeRespFor(id).name)
+      dispose()
+    })
+  })
+
   it('stores an empty build when the reply has no build message', async () => {
     await createRoot(async (dispose) => {
       const id = uniqueWorkerId()

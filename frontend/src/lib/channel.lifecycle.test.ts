@@ -204,6 +204,67 @@ describe('ChannelManager decrypt failure', () => {
   })
 })
 
+// The desktop's native relay sheds one channel when this page falls behind
+// reading it. That channel lost frames, so it cannot continue: it closes alone,
+// as a transport failure of one channel does, and the Hub is told so that the
+// Worker closes it too. Before, the relay closed itself and every channel of the
+// page went with it.
+describe('ChannelManager channel overflow', () => {
+  const h = new ChannelManagerTestHarness()
+  beforeEach(() => h.setup())
+  afterEach(() => h.teardown())
+
+  it('closes only that channel, fails its calls and streams with a transport error, and tells the Hub once', async () => {
+    const closeOnHub = vi.spyOn(h.transport, 'closeChannel')
+    const ch1 = await h.openTestChannel('w1')
+    const ch2 = await h.openTestChannel('w2')
+    const call = h.mgr.call(ch1, 'Test', new Uint8Array())
+    const callFailure = call.catch((err: unknown) => err)
+    const streamError = vi.fn()
+    h.mgr.stream(ch1, WorkerWatchService.method.watchEvents, {}).onError(streamError)
+
+    h.mockWs.simulateChannelOverflow(ch1)
+
+    const err = await callFailure
+    expect(err).toBeInstanceOf(ChannelError)
+    expect((err as ChannelError).source).toBe('transport')
+    expect(streamError).toHaveBeenCalledOnce()
+    expect((streamError.mock.calls[0]![0] as ChannelError).source).toBe('transport')
+    expect(h.mgr.isOpen(ch1)).toBe(false)
+    expect(h.mgr.isOpen(ch2)).toBe(true)
+    await vi.waitFor(() => expect(closeOnHub).toHaveBeenCalledExactlyOnceWith(ch1))
+
+    // A second notice for a channel that is already gone is no second close.
+    h.mockWs.simulateChannelOverflow(ch1)
+    await h.settle()
+    expect(closeOnHub).toHaveBeenCalledOnce()
+  })
+
+  it('does nothing for a channel it does not hold', async () => {
+    const closeOnHub = vi.spyOn(h.transport, 'closeChannel')
+    const ch1 = await h.openTestChannel('w1')
+
+    h.mockWs.simulateChannelOverflow('ch-unknown')
+    await h.settle()
+
+    expect(h.mgr.isOpen(ch1)).toBe(true)
+    expect(closeOnHub).not.toHaveBeenCalled()
+  })
+
+  it('opens a fresh channel for the next getOrOpenChannel to that Worker', async () => {
+    const ch1 = await h.openTestChannel('w1')
+    h.mockWs.simulateChannelOverflow(ch1)
+    expect(h.mgr.isOpen(ch1)).toBe(false)
+
+    const reopened = h.mgr.getOrOpenChannel('w1')
+    await h.settle()
+    await h.simulatePingAccept()
+    const ch2 = await reopened
+    expect(ch2).not.toBe(ch1)
+    expect(h.mgr.isOpen(ch2)).toBe(true)
+  })
+})
+
 describe('ChannelManager webSocket close', () => {
   const h = new ChannelManagerTestHarness()
   beforeEach(() => h.setup())

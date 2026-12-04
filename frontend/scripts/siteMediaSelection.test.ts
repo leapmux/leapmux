@@ -72,6 +72,18 @@ describe('parseMediaSelection', () => {
     expect(plan.needsVideoBrowser).toBe(false)
   })
 
+  it('captures the Browser tab screenshots in a workspace of their own, with no SSH fixture and no video browser', () => {
+    const plan = parseMediaSelection(['browser-tab-agent-control', 'site/static/images/docs/browser-pick-popover-dark.png'])
+    expect(plan.mode).toBe('run')
+    if (plan.mode !== 'run')
+      return
+    expect([...plan.screenshots].toSorted()).toEqual(['browser-pick-popover', 'browser-tab-agent-control'])
+    expect([...plan.groups]).toEqual(['browser-tab'])
+    expect(plan.needsMainWorkspace).toBe(false)
+    expect(plan.needsSshFixture).toBe(false)
+    expect(plan.needsVideoBrowser).toBe(false)
+  })
+
   it('selects clips by canonical name, short key, or filename and preserves canonical order', () => {
     const plan = parseMediaSelection(['transcript-navigation-dark-2x.mp4', 'fleet'])
     expect(plan.mode).toBe('run')

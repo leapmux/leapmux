@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Test form</title>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 24px; }
+    label { display: block; margin-top: 12px; }
+    input { font: inherit; padding: 4px 8px; width: 16em; max-width: 100%; }
+    button { font: inherit; margin-top: 12px; padding: 4px 16px; }
+    .spacer { height: 2400px; }
+  </style>
+</head>
+<body>
+  <!--
+    The form page of the browser specs (frontend/tests/e2e/helpers/testPages.ts serves it).
+    - Save writes "Saved" into the Status region. The region has a name, so a snapshot gives it a ref for `get text`.
+    - The form does not validate the email: a native validation bubble is not part of the screencast.
+    - Log an error writes one console error, which an action reports as an effect.
+    - The spacer makes the page taller than any viewport, so a swipe or a wheel scrolls it.
+  -->
+  <h1>Test form</h1>
+  <form id="form" novalidate>
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" autocomplete="off">
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="off">
+    <button type="submit">Save</button>
+  </form>
+  <section id="status" aria-label="Status" aria-live="polite">Not saved</section>
+  <button type="button" id="log-error">Log an error</button>
+  <div class="spacer" aria-hidden="true"></div>
+  <p>End of the page</p>
+  <script>
+    document.getElementById('form').addEventListener('submit', (event) => {
+      event.preventDefault()
+      document.getElementById('status').textContent = 'Saved'
+    })
+    document.getElementById('log-error').addEventListener('click', () => {
+      console.error('The test form logged an error')
+    })
+  </script>
+</body>
+</html>

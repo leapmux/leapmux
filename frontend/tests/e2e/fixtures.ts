@@ -1,19 +1,23 @@
 import type { BrowserContext, Page, ViewportSize } from '@playwright/test'
 import type { ModelScriptFixtures } from './helpers/modelScriptFixture'
 import type { SuiteServerState } from './helpers/suiteServer'
+import type { TestPageServer } from './helpers/testPages'
 import type { TranscriptGuardState } from './helpers/transcriptGuard'
 import type { AgentWorkspaceFixture, WorkspaceFixture } from './helpers/workspace'
 import { writeFileSync } from 'node:fs'
 import { basename, relative } from 'node:path'
 import { test as base } from '@playwright/test'
+import { WorkerBrowserAgentPolicy } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { isResizeObserverLoopError } from '~/lib/ignorableErrorEvents'
 import {
   closeTestChannels,
+  deleteAllBrowserProfilesViaAPI,
   deleteAllWorkspacesViaAPI,
   elevateSessionViaAPI,
   openPinnedModeAgentViaAPI,
   resetAllUserSettingsViaAPI,
   resetHubSettingsViaAPI,
+  setWorkerBrowserPolicyViaAPI,
   TEST_ADMIN_PASSWORD,
 } from './helpers/api'
 import { finishCleanup } from './helpers/cleanup'
@@ -23,6 +27,7 @@ import { modelScriptFixtures } from './helpers/modelScriptFixture'
 import { getGlobalState } from './helpers/server'
 import { attachServerLog } from './helpers/serverOutput'
 import { markSuiteServerLog, readSuiteServerLog } from './helpers/suiteServerLog'
+import { startTestPageServer } from './helpers/testPages'
 import { attachToastLog, clearRecordedToasts, installToastRecorder } from './helpers/toast'
 import { createTranscriptGuard, runTranscriptGuard } from './helpers/transcriptGuard'
 import { loginViaToken, openWorkspace } from './helpers/ui'
@@ -61,6 +66,7 @@ const ISOLATED_CONTEXT_SPECS = new Set([
   '080-turn-end-sound-preferences.spec.ts',
   '161-watch-stream-continuity.spec.ts',
   '426-desktop-solo-stop-confirm.spec.ts',
+  '435-browser-system-open.spec.ts',
   'ssh-hosts.spec.ts',
   // These install the Playwright clock, which no API removes from its context again.
   'codex/rate-limit-countdown.spec.ts',
@@ -200,6 +206,8 @@ export const test = base.extend<
   {
     sharedPageState: () => Promise<SharedPageState>
     leapmuxServer: ServerInfo
+    /** The server of the fixture pages that the browser specs load in a Browser tab. */
+    testPages: TestPageServer
   }
 >({
   ...modelScriptFixtures,
@@ -220,6 +228,21 @@ export const test = base.extend<
           closeAllUserEventsSubscriptions(),
           closeTestChannels(globalState.hubUrl),
         ])
+      }
+    },
+    { scope: 'worker' },
+  ],
+
+  // A worker starts the server at its first spec that asks for it, so a worker that runs no browser spec starts none.
+  testPages: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => {
+      const server = await startTestPageServer()
+      try {
+        await use(server)
+      }
+      finally {
+        await server.close()
       }
     },
     { scope: 'worker' },
@@ -332,7 +355,12 @@ export const test = base.extend<
         deleteAllWorkspacesViaAPI(hubUrl, adminToken),
         resetAllUserSettingsViaAPI(hubUrl, adminToken),
         resetHubSettingsViaAPI(hubUrl, adminToken, { baseline: baselineHubSettings, password: TEST_ADMIN_PASSWORD }),
+        // The Worker keeps its agent policy in its data directory, so a spec that sets ASK or OFF and then fails would
+        // change every later spec of the shard.
+        setWorkerBrowserPolicyViaAPI(leapmuxServer, WorkerBrowserAgentPolicy.ON),
       ])
+      // After the workspaces close, which closes the tabs that use a profile.
+      await deleteAllBrowserProfilesViaAPI(leapmuxServer)
       await use()
     },
     { auto: true },

@@ -8,6 +8,7 @@ import { equals, isMessage } from '@bufbuild/protobuf'
 import { batch, createEffect, createMemo, getOwner, onCleanup } from 'solid-js'
 import { createStore, produce, reconcile, unwrap } from 'solid-js/store'
 import { AgentStartupPromptSchema, PermissionPresetSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { assertNever } from '~/lib/assertNever'
 import { KEY_TAB_MRU, onStorageAccountChange, sessionStorageGet, sessionStorageSet, storageAccountId, storageAccountUserId } from '~/lib/browserStorage'
 import { hlcIsZero } from '~/lib/crdt/hlc'
 import { assignDefined } from '~/lib/jsonPick'
@@ -205,11 +206,28 @@ export interface ImageMeta {
 }
 
 /**
+ * A BROWSER tab: the three fields of its `BrowserTabPayload`.
+ *
+ * They travel to the worker over E2EE for the reason `filePath` does: a URL
+ * can name a signed-in page, so the hub must never see it. The worker rewrites
+ * the payload when the active page navigates or the user binds an agent, and
+ * publishes it again, so every field here can change after the tab opened.
+ */
+export interface BrowserMeta {
+  /** The last committed URL of the active page, as the worker stored it. */
+  browserUrl?: string | undefined
+  /** The agent or terminal tab that opened the tab; `''` when a user opened it. */
+  browserOwnerTabId?: string | undefined
+  /** The agent the user bound to the tab; `''` when none is bound. */
+  browserBoundAgentId?: string | undefined
+}
+
+/**
  * Everything about a tab the CRDT does not carry. The intersection is what
  * `patch` accepts, so a caller may still write any field -- see `SharedMeta`
  * for why that laxity is deliberate rather than an oversight.
  */
-export type TabMetadata = SharedMeta & AgentMeta & TerminalMeta & StartupMeta & FileMeta & ImageMeta
+export type TabMetadata = SharedMeta & AgentMeta & TerminalMeta & StartupMeta & FileMeta & ImageMeta & BrowserMeta
 
 /** Narrowing helpers for callers that only hold a `FileViewMode`-ish value. */
 export type { FileDiffBase, FileViewMode }
@@ -222,23 +240,38 @@ export type { FileDiffBase, FileViewMode }
  * field for field, because both mark the tab `hydrated` and whichever runs
  * second is what the tab keeps.
  *
- * Empty proto strings map to ABSENCE (via assignDefined) rather than `''`
- * because they arrive as proto3 fields: an absent one is `''`, and
- * `mergeDefined` treats a real `''` as a CLEARING write rather than as "no
- * opinion".
+ * Empty proto strings of a FILE or an IMAGE payload map to ABSENCE (via
+ * assignDefined) rather than `''` because they arrive as proto3 fields: an
+ * absent one is `''`, and `mergeDefined` treats a real `''` as a CLEARING write
+ * rather than as "no opinion". A BROWSER payload is the exception, and its case
+ * below says why.
  */
 export function tabPayloadMetadata(payload: TabPayloadView): TabMetadata {
   const shared: TabMetadata = { hydrated: true }
   assignDefined(shared, 'workingDir', payload.workingDir || undefined)
-  if (payload.kind === 'file') {
-    assignDefined(shared, 'filePath', payload.filePath || undefined)
-    return shared
+  switch (payload.kind) {
+    case 'file':
+      assignDefined(shared, 'filePath', payload.filePath || undefined)
+      return shared
+    case 'image':
+      assignDefined(shared, 'title', payload.title || undefined)
+      assignDefined(shared, 'imageAgentId', payload.agentId || undefined)
+      shared.imageSeq = payload.seq
+      shared.imageIndex = payload.imageIndex
+      return shared
+    case 'browser':
+      // The real values, `''` included, and NOT through `assignDefined`. The
+      // worker publishes the WHOLE payload again on every change, so each event
+      // states the current value of all three fields -- and an empty binding
+      // means the user unbound the agent. Mapping `''` to absence would keep
+      // the old agent bound on this client.
+      shared.browserUrl = payload.url
+      shared.browserOwnerTabId = payload.ownerTabId
+      shared.browserBoundAgentId = payload.boundAgentId
+      return shared
+    default:
+      return assertNever(payload)
   }
-  assignDefined(shared, 'title', payload.title || undefined)
-  assignDefined(shared, 'imageAgentId', payload.agentId || undefined)
-  shared.imageSeq = payload.seq
-  shared.imageIndex = payload.imageIndex
-  return shared
 }
 
 /**

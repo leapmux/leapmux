@@ -2,6 +2,7 @@ import type { SuiteServerState } from './helpers/suiteServer'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import process from 'node:process'
+import { chromium } from '@playwright/test'
 import { runBinaryPath } from './helpers/runBinary'
 import { isInsideDirectory, RUN_ROOT_ENV } from './helpers/runRoot'
 import { startSuiteServer } from './helpers/suiteServer'
@@ -41,7 +42,17 @@ export default async function globalSetup(): Promise<(() => Promise<void>) | und
     tmpDir,
     runRoot,
   }
-  const server = await startSuiteServer(baseState)
+  // The suite's Worker is the embedded Worker of `daemon dev`, which reads its browser settings from the Hub's
+  // LEAPMUX_HUB_* variables. It runs Playwright's own Chromium, so no shard downloads Chrome for Testing. Its
+  // browser runs without windows: the dev Worker's default would open a window for each page on this machine's
+  // display, and the specs run headless.
+  const server = await startSuiteServer({
+    ...baseState,
+    env: {
+      LEAPMUX_HUB_BROWSER_EXECUTABLE: chromium.executablePath(),
+      LEAPMUX_HUB_BROWSER_WINDOW: 'off',
+    },
+  })
   const state: E2EGlobalState = {
     ...baseState,
     ...server.state,

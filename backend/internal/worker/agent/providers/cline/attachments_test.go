@@ -26,21 +26,6 @@ func TestValidateAttachment(t *testing.T) {
 	assert.ErrorContains(t, validateAttachment(agent.ClassifiedAttachment{Kind: contracts.AttachmentMediaKindBinary, Filename: "a.bin"}), "binary")
 }
 
-func TestAttachmentFileNameStaysInsideAndUnique(t *testing.T) {
-	t.Parallel()
-	taken := map[string]bool{}
-	assert.Equal(t, "notes.md", attachmentFileName("notes.md", taken))
-	assert.Equal(t, "notes-2.md", attachmentFileName("notes.md", taken))
-	assert.Equal(t, "notes-3.md", attachmentFileName("dir/notes.md", taken))
-	assert.Equal(t, "passwd", attachmentFileName("../../etc/passwd", taken), "a path cannot leave the directory")
-	assert.Equal(t, "evil.txt", attachmentFileName(`..\..\evil.txt`, taken))
-	assert.Equal(t, "attachment.txt", attachmentFileName("", taken))
-	assert.Equal(t, "attachment-2.txt", attachmentFileName("..", taken))
-	taken = map[string]bool{"a-2.txt": true}
-	assert.Equal(t, "a.txt", attachmentFileName("a.txt", taken))
-	assert.Equal(t, "a-3.txt", attachmentFileName("a.txt", taken), "a number another file took is skipped")
-}
-
 func TestBuildInputWritesEachTextFileOfAMessage(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, func(c *rigConfig) { c.noSession = true })
@@ -61,6 +46,33 @@ func TestBuildInputWritesEachTextFileOfAMessage(t *testing.T) {
 	second, err := r.agent.buildInput("", []*leapmuxv1.Attachment{{Filename: "a.md", MimeType: "text/markdown", Data: []byte("C")}})
 	require.NoError(t, err)
 	assert.NotEqual(t, filepath.Dir(in.userFiles[0]), filepath.Dir(second.userFiles[0]), "each message has a directory of its own")
+}
+
+// A name that would leave the message's directory keeps its base name inside
+// it, and a text file with no name takes Cline's fallback name.
+func TestBuildInputKeepsEachTextFileInsideTheMessageDirectory(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, func(c *rigConfig) { c.noSession = true })
+	in, err := r.agent.buildInput("Read these.", []*leapmuxv1.Attachment{
+		{Filename: "../../evil.md", MimeType: "text/markdown", Data: []byte("A")},
+		{Filename: "", MimeType: "text/plain", Data: []byte("B")},
+		{Filename: `C:\notes\c:d.md`, MimeType: "text/markdown", Data: []byte("C")},
+	})
+	require.NoError(t, err)
+	require.Len(t, in.userFiles, 3)
+	dir := filepath.Dir(in.userFiles[0])
+	for i, want := range []struct{ name, data string }{
+		{"evil.md", "A"},
+		{"attachment.txt", "B"},
+		{"c_d.md", "C"},
+	} {
+		assert.Equal(t, dir, filepath.Dir(in.userFiles[i]), "every file of the message shares its directory")
+		assert.Equal(t, want.name, filepath.Base(in.userFiles[i]))
+		data, err := os.ReadFile(in.userFiles[i])
+		require.NoError(t, err)
+		assert.Equal(t, want.data, string(data))
+	}
+	assert.True(t, strings.HasPrefix(dir, r.agent.dir.Path()), "the files stay in the agent's directory")
 }
 
 func TestInputPayload(t *testing.T) {

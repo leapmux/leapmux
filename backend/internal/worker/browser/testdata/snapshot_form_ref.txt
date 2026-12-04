@@ -1,0 +1,3 @@
+- iframe "cross" [ref=e11]
+  - page "Inner" url=http://localhost:5173/inner
+    - button "Inner button" [ref=e12]

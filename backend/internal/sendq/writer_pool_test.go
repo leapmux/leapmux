@@ -2,6 +2,7 @@ package sendq
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -153,6 +154,189 @@ func TestWriterPoolPressureEvictsTheLargestHolder(t *testing.T) {
 	for i, w := range crowd {
 		assert.False(t, w.IsClosed(), "crowd member %d held far less and must be left alone", i)
 	}
+}
+
+// lanePooledWriter builds an undrained lane-aware writer on pool, with no
+// per-frame overhead, so a frame's charge is its ciphertext length.
+func lanePooledWriter(t *testing.T, pool *Pool, rec *laneRecorder) *Writer[*leapmuxv1.ChannelMessage] {
+	t.Helper()
+	cfg := laneConfig(rec)
+	cfg.MaxBytes = 0
+	cfg.Pool = pool
+	cfg.FrameOverhead = 0
+	w := newWriter(context.Background(), cfg)
+	t.Cleanup(w.Close)
+	return w
+}
+
+// enqueueWithDeadline runs w.Enqueue on its own goroutine and fails the test
+// instead of hanging the suite when the reclaim loop does not end.
+func enqueueWithDeadline(t *testing.T, w *Writer[*leapmuxv1.ChannelMessage], msg *leapmuxv1.ChannelMessage) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- w.Enqueue(msg) }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(30 * time.Second):
+		t.Fatal("Enqueue did not return: the reclaim loop kept nominating a victim")
+		return nil
+	}
+}
+
+// isEvicting reads the pool's nomination mark of w under the pool's mutex.
+func isEvicting(w *Writer[*leapmuxv1.ChannelMessage]) bool {
+	p := w.member.pool
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return w.member.evicting
+}
+
+// A pool eviction used to end the victim's whole connection. A victim with
+// lanes holds its backlog in channels, and closing the channels that hold the
+// most frees the same memory while every other channel keeps working. Once it
+// is back at its floor, it is no hog, so the reclaim loop must leave it alone.
+func TestWriterPoolPressureShedsALaneAwareVictimDownToItsFloor(t *testing.T) {
+	t.Parallel()
+
+	const (
+		capacity = 8 << 20
+		floor    = 512 << 10
+		lanes    = 8
+	)
+	setUp := func(t *testing.T) (*Pool, *Writer[*leapmuxv1.ChannelMessage], *laneRecorder) {
+		t.Helper()
+		pool := NewPool(PoolConfig{Capacity: capacity, MinFloor: floor, MaxFloor: floor})
+		rec := &laneRecorder{}
+		victim := lanePooledWriter(t, pool, rec)
+		for i := range lanes {
+			require.True(t, victim.TryEnqueue(laneFrameOfSize(fmt.Sprintf("lane-%d", i), 0, floor)))
+		}
+		require.Equal(t, int64(lanes*floor), victim.QueuedBytes(), "precondition: the victim holds 4 MiB")
+		return pool, victim, rec
+	}
+	assertShedToItsFloor := func(t *testing.T, pool *Pool, victim *Writer[*leapmuxv1.ChannelMessage], rec *laneRecorder) {
+		t.Helper()
+		sheds := rec.shedList()
+		assert.Len(t, sheds, lanes-1, "the victim sheds lanes until it is at its floor, and no further")
+		for _, shed := range sheds {
+			assert.Equal(t, 1, shed.frames)
+			assert.Equal(t, int64(floor), shed.bytes)
+		}
+		assert.Equal(t, int64(floor), victim.QueuedBytes())
+		assert.False(t, victim.IsClosed(), "a victim that shed down to its floor keeps its connection")
+		assert.Empty(t, rec.giveUpList())
+		assert.False(t, isEvicting(victim), "a victim that survived is no longer on its way out")
+		assert.Zero(t, pool.Evictions(), "a member that survived is not counted as evicted")
+	}
+
+	t.Run("the asker fits once the victim sheds", func(t *testing.T) {
+		t.Parallel()
+		pool, victim, rec := setUp(t)
+		asker, askerReason := pooledWriter(t, pool, 0)
+
+		require.NoError(t, enqueueWithDeadline(t, asker, testFrameOfSize(1, 5<<20)))
+		assert.Nil(t, askerReason.Load())
+		assertShedToItsFloor(t, pool, victim, rec)
+	})
+
+	t.Run("the asker still does not fit after the victim sheds", func(t *testing.T) {
+		t.Parallel()
+		pool, victim, rec := setUp(t)
+		askerRec := &laneRecorder{}
+		asker := lanePooledWriter(t, pool, askerRec)
+
+		// Larger than the room the victim's shed leaves: the second turn finds
+		// the victim at its floor and nobody else to reclaim from.
+		require.ErrorIs(t, enqueueWithDeadline(t, asker, laneFrameOfSize("asker", 0, capacity-floor/2)), ErrLaneShed,
+			"the asker's own channel closes rather than the victim being nominated again")
+		assert.Equal(t, []laneShed{{lane: "asker"}}, askerRec.shedList())
+		assertShedToItsFloor(t, pool, victim, rec)
+	})
+}
+
+// A victim whose connection lane alone holds more than its floor cannot get
+// back to its floor by closing channels. It closes them all and is then
+// evicted as a writer without lanes is, so the asker's loop still ends.
+func TestWriterPoolPressureEvictsALaneAwareVictimItsLanesCannotRelieve(t *testing.T) {
+	t.Parallel()
+
+	const (
+		capacity = 8 << 20
+		floor    = 512 << 10
+	)
+	pool := NewPool(PoolConfig{Capacity: capacity, MinFloor: floor, MaxFloor: floor})
+	rec := &laneRecorder{}
+	victim := lanePooledWriter(t, pool, rec)
+	require.True(t, victim.TryEnqueue(laneFrameOfSize("", 0, 2*floor)))
+	for i := range 4 {
+		require.True(t, victim.TryEnqueue(laneFrameOfSize(fmt.Sprintf("lane-%d", i), 0, floor)))
+	}
+	asker, askerReason := pooledWriter(t, pool, 0)
+
+	require.NoError(t, enqueueWithDeadline(t, asker, testFrameOfSize(1, 6<<20)))
+
+	assert.Len(t, rec.shedList(), 4, "every lane is shed before the eviction")
+	assert.Equal(t, []GiveUpReason{GiveUpPoolPressure}, rec.giveUpList())
+	assert.True(t, victim.IsClosed())
+	assert.Equal(t, int64(1), pool.Evictions())
+	assert.Nil(t, askerReason.Load())
+}
+
+// A victim with lanes whose backlog is all on the connection lane has no
+// channel to close, so it is evicted exactly as before.
+func TestWriterPoolPressureEvictsALaneAwareVictimThatHoldsOnlyTheConnectionLane(t *testing.T) {
+	t.Parallel()
+
+	const (
+		capacity = 8 << 20
+		floor    = 512 << 10
+	)
+	pool := NewPool(PoolConfig{Capacity: capacity, MinFloor: floor, MaxFloor: floor})
+	rec := &laneRecorder{}
+	victim := lanePooledWriter(t, pool, rec)
+	require.True(t, victim.TryEnqueue(laneFrameOfSize("", 0, 3<<20)))
+	asker, askerReason := pooledWriter(t, pool, 0)
+
+	require.NoError(t, enqueueWithDeadline(t, asker, testFrameOfSize(1, 6<<20)))
+
+	assert.Empty(t, rec.shedList())
+	assert.Equal(t, []GiveUpReason{GiveUpPoolPressure}, rec.giveUpList())
+	assert.True(t, victim.IsClosed())
+	assert.Equal(t, int64(1), pool.Evictions())
+	assert.Nil(t, askerReason.Load())
+}
+
+// A /ws/userevents subscriber has no lanes. An eviction still ends it, and the
+// pool still counts it, whatever kind of writer asked.
+func TestWriterPoolPressureStillEndsASharedMember(t *testing.T) {
+	t.Parallel()
+
+	const (
+		capacity = 8 << 20
+		floor    = 512 << 10
+		held     = 4 << 20
+	)
+	pool := NewPool(PoolConfig{Capacity: capacity, MinFloor: floor, MaxFloor: floor})
+	var (
+		subscriber *SharedMember
+		evictions  atomic.Int64
+	)
+	subscriber = pool.AttachShared(func(error) bool {
+		evictions.Add(1)
+		// A subscriber's teardown refunds every buffer it holds, then leaves.
+		subscriber.Release(held, held)
+		subscriber.Detach()
+		return true
+	})
+	require.Equal(t, Admitted, subscriber.Admit(held, held))
+	asker := lanePooledWriter(t, pool, &laneRecorder{})
+
+	require.NoError(t, enqueueWithDeadline(t, asker, laneFrameOfSize("asker", 0, 6<<20)))
+
+	assert.Equal(t, int64(1), evictions.Load(), "the subscriber is ended by the eviction")
+	assert.Equal(t, int64(1), pool.Evictions())
+	assert.Zero(t, pool.Members()-1, "only the asker is left")
 }
 
 // TestWriterPoolReportsPressureWhenNobodyIsAHog pins the honest diagnosis for

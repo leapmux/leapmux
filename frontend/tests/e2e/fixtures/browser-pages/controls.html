@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Test controls</title>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 24px; }
+    button, input, select { font: inherit; }
+    .row { margin-top: 12px; }
+    #list li { border: 1px solid #999; margin: 4px 0; padding: 4px 8px; width: 10em; }
+    .spacer { height: 2400px; }
+  </style>
+</head>
+<body>
+  <!--
+    The page of controls of the browser specs: one control for each action of `leapmux browser` that the form page
+    lacks. Each handler writes one line into the Event log region, so a spec reads the result of an action with
+    `get text css=#log`. The spacer makes the page taller than any viewport, so `scroll` scrolls it.
+  -->
+  <h1>Test controls</h1>
+  <p class="row"><a id="docs" href="form.html" title="Open the form">Docs link</a></p>
+  <p class="row" id="quote">Selectable text</p>
+  <div class="row"><label><input id="agree" type="checkbox"> Agree</label></div>
+  <div class="row"><button type="button" id="disabled" disabled>Disabled</button></div>
+  <div class="row"><button type="button" id="double">Double-click me</button></div>
+  <div class="row"><button type="button" id="hover">Hover over me</button></div>
+  <div class="row"><input id="name" aria-label="Name" autocomplete="off"></div>
+  <div class="row">
+    <label for="color">Color</label>
+    <select id="color" name="color">
+      <option value="red" selected>Red</option>
+      <option value="blue">Blue</option>
+    </select>
+  </div>
+  <div class="row"><label for="file">Attachment</label> <input id="file" type="file" multiple></div>
+  <ul id="list" aria-label="Items">
+    <li draggable="true" id="a">Item A</li>
+    <li draggable="true" id="b">Item B</li>
+    <li draggable="true" id="c">Item C</li>
+  </ul>
+  <section id="log" aria-label="Event log" aria-live="polite">No event yet</section>
+  <div class="spacer" aria-hidden="true"></div>
+  <p>End of the page</p>
+  <script>
+    const log = (line) => {
+      document.getElementById('log').textContent = line
+    }
+    document.getElementById('double').addEventListener('dblclick', () => log('double-clicked'))
+    document.getElementById('hover').addEventListener('mouseenter', () => log('hovered'))
+    document.getElementById('name').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter')
+        log(`pressed Enter: ${event.target.value}`)
+    })
+    document.getElementById('color').addEventListener('change', (event) => log(`color: ${event.target.value}`))
+    document.getElementById('file').addEventListener('change', (event) => {
+      log(`uploaded: ${Array.from(event.target.files, file => `${file.name} (${file.size} bytes)`).join(', ')}`)
+    })
+    let dragged
+    for (const item of document.querySelectorAll('#list li')) {
+      item.addEventListener('dragstart', (event) => {
+        dragged = item
+        event.dataTransfer.setData('text/plain', item.id)
+      })
+      item.addEventListener('dragover', event => event.preventDefault())
+      item.addEventListener('drop', (event) => {
+        event.preventDefault()
+        item.after(dragged)
+        log(`dropped ${dragged.id} after ${item.id}`)
+      })
+    }
+  </script>
+</body>
+</html>

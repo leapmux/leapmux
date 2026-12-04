@@ -12,6 +12,19 @@ const suiteServer = vi.hoisted(() => ({
 
 vi.mock('./helpers/suiteServer', () => ({ startSuiteServer: suiteServer.start }))
 
+/** The path that the mocked Playwright reports for its Chromium. */
+const PLAYWRIGHT_CHROMIUM = vi.hoisted(() => '/playwright-browsers/chromium/chrome')
+
+vi.mock('@playwright/test', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@playwright/test')>()
+  return {
+    ...actual,
+    chromium: {
+      executablePath: () => PLAYWRIGHT_CHROMIUM,
+    },
+  }
+})
+
 let directory: string
 /** The run root of the test, which holds the private directory as a shard directory. */
 let runRoot: string
@@ -68,7 +81,15 @@ describe('end-to-end global setup', () => {
       mockModelUrl: 'http://127.0.0.1:5678',
     })
     expect(process.env.PI_CODING_AGENT_DIR).toBe(state.piAgentDir)
-    expect(suiteServer.start).toHaveBeenCalledWith({ binaryPath: state.binaryPath, tmpDir: directory, runRoot })
+    // The suite's Worker runs Playwright's own Chromium, without windows. The variables reach the process only,
+    // not the state.
+    expect(suiteServer.start).toHaveBeenCalledWith({
+      binaryPath: state.binaryPath,
+      tmpDir: directory,
+      runRoot,
+      env: { LEAPMUX_HUB_BROWSER_EXECUTABLE: PLAYWRIGHT_CHROMIUM, LEAPMUX_HUB_BROWSER_WINDOW: 'off' },
+    })
+    expect(state).not.toHaveProperty('env')
     expect(state.runRoot).toBe(runRoot)
     await teardown?.()
     expect(suiteServer.stop).toHaveBeenCalledOnce()

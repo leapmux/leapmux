@@ -63,6 +63,7 @@ import { formatErrorMessage } from '~/lib/errors'
 import { createLogger } from '~/lib/logger'
 import { isMac } from '~/lib/shortcuts/platform'
 import { currentWorkerTrustScope, setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
+import { createNotificationClickRouter } from './desktopNotificationClicks'
 
 export type PlatformMode = 'web' | 'tauri-desktop-solo' | 'tauri-desktop-distributed' | 'tauri-mobile-distributed'
 
@@ -919,6 +920,36 @@ function loadTauriOpener() {
 
 function loadTauriNotification() {
   return (cachedTauriNotification ??= import('@tauri-apps/plugin-notification'))
+}
+
+/** A positive 32-bit notification id, which is the range that the plugin takes. */
+function randomNotificationId(): number {
+  return crypto.getRandomValues(new Uint32Array(1))[0]! >>> 1
+}
+
+function newNotificationClickRouter() {
+  return createNotificationClickRouter({
+    listen: async (handler) => {
+      const { onAction } = await loadTauriNotification()
+      return onAction(handler)
+    },
+    nextId: randomNotificationId,
+  })
+}
+
+/** What a click on each desktop notification of this page opens. */
+let notificationClicks = newNotificationClickRouter()
+
+/** A notification that the desktop app shows, and what a click on it opens. */
+export interface DesktopAppNotification {
+  title: string
+  body: string
+  /**
+   * Open what the notification is about. A click on the notification runs it
+   * after the shell brought the main window forward, which it does for every
+   * click (`notification_click.rs`).
+   */
+  open?: (() => void) | undefined
 }
 
 async function tauriInvoke<T>(
@@ -2057,6 +2088,7 @@ export async function refreshRuntimeState(): Promise<DesktopRuntimeState> {
 }
 
 export function resetDesktopBridgeStateForTests(): void {
+  notificationClicks = newNotificationClickRouter()
   tunnelSession.resetForTests()
   localWorkerSession.resetForTests()
   sidecarLogListenerGen++
@@ -2155,7 +2187,7 @@ export const platformBridge = {
   },
   // The sidecar checks the id before acting on a close. It runs open and
   // close requests on separate goroutines, so a stale close can arrive late.
-  async openChannelRelay(relayId: number, receiver: RelayReceiver): Promise<boolean> {
+  async openChannelRelay(relayId: number, receiver: ChannelRelayReceiver): Promise<boolean> {
     return openRelay('open_channel_relay', { relayId }, receiver)
   },
   async sendChannelMessage(relayId: number, data: ArrayBuffer | Uint8Array): Promise<void> {
@@ -2421,13 +2453,22 @@ export const platformBridge = {
     const result = await requestPermission()
     return result === 'granted'
   },
-  async showNotification(title: string, body: string, _tag?: string): Promise<void> {
+  async showNotification(notification: DesktopAppNotification): Promise<void> {
     if (!isTauriApp())
       return
     const { isPermissionGranted, sendNotification } = await loadTauriNotification()
     if (!(await isPermissionGranted()))
       throw new Error('notification permission denied')
-    sendNotification({ title, body })
+    const id = notification.open
+      ? await notificationClicks.register(notification.open)
+      : undefined
+    sendNotification({
+      title: notification.title,
+      body: notification.body,
+      ...(id === undefined
+        ? {}
+        : { id }),
+    })
   },
 }
 
@@ -2463,10 +2504,20 @@ export interface RelayReceiver {
   onMessage: (message: RelayMessage) => void
 }
 
+/** The receiver of the channel relay, which carries many channels. */
+export interface ChannelRelayReceiver extends RelayReceiver {
+  /**
+   * The native relay shed this channel because the renderer fell behind: it
+   * dropped the channel's queued frames, and drops its later ones. The relay
+   * itself stays open for every other channel.
+   */
+  onChannelOverflow: (channelId: string) => void
+}
+
 async function openRelay(
   command: 'open_channel_relay' | 'open_userevents_relay',
   args: Record<string, unknown>,
-  receiver: RelayReceiver,
+  receiver: RelayReceiver | ChannelRelayReceiver,
 ): Promise<boolean> {
   const { invoke } = await loadTauriCore()
   if (receiver.isAbandoned())
@@ -2484,7 +2535,7 @@ async function openRelay(
 async function pumpRelay(
   command: 'read_channel_relay' | 'read_userevents_relay',
   relayId: number,
-  receiver: RelayReceiver,
+  receiver: RelayReceiver | ChannelRelayReceiver,
   invoke: <T>(command: string, args?: Record<string, unknown>) => Promise<T>,
 ): Promise<void> {
   let cursor = 0n
@@ -2504,6 +2555,14 @@ async function pumpRelay(
       if (delivery.item.case === 'data') {
         const data = delivery.item.value
         receiver.onMessage(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer)
+        continue
+      }
+      if (delivery.item.case === 'channelOverflow') {
+        // Only the channel relay carries channels. A shed on any other relay
+        // is a protocol error, which closes it like any other.
+        if (!('onChannelOverflow' in receiver))
+          throw new Error('native relay shed a channel on a relay that carries none')
+        receiver.onChannelOverflow(delivery.item.value)
         continue
       }
       if (delivery.item.case === 'close') {

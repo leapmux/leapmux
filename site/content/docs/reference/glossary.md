@@ -181,14 +181,15 @@ See [Security & Authentication](/docs/admin/security-and-auth/).
 
 ### Tab
 
-One piece of content inside a tile. LeapMux has four tab types:
+One piece of content inside a tile. LeapMux has five tab types:
 
 - **Agent** — a coding-agent chat.
 - **Terminal** — an interactive shell (PTY).
+- **Browser** — a live web page that a browser on the Worker renders, which you and your agents can use.
 - **File** — a file viewer or git diff.
 - **Image** — an image returned by a tool call, opened for zoom and pan.
 
-Open Agent, Terminal, and File tabs from the tab bar; open Image tabs from chat tool results. Double-click non-file tabs to rename them, close tabs with **X** or middle-click, and drag tabs between tiles and workspaces. See [Tabs & Layout](/docs/using/tabs-and-layout/).
+Open Agent, Terminal, and Browser tabs from the tab bar. Open File tabs from the Files sidebar, and Image tabs from chat tool results. Double-click an Agent or Terminal tab to rename it. Close tabs with **X** or middle-click, and drag tabs between tiles and workspaces. See [Tabs & Layout](/docs/using/tabs-and-layout/) and [Browser Tabs](/docs/using/browser/).
 
 ### Tile (leaf / split / grid)
 
