@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // --- Pure-Go unified diff (Myers shortest edit script) ---
@@ -23,16 +24,72 @@ type diffEdit struct {
 	line string
 }
 
-// unifiedDiff produces a GNU unified diff between oldText (fromName) and
-// newText (toName) with 3 lines of context. It returns "" when both texts are
-// byte-identical.
+// UnifiedDiff produces a unified diff with three lines of context.
 func UnifiedDiff(fromName, toName, oldText, newText string) string {
+	diff, _ := formatUnifiedDiff(fromName, toName, oldText, newText, false)
+	return diff
+}
+
+// ReviewUnifiedDiff formats the original differences for a bounded UTF-8 review.
+func ReviewUnifiedDiff(fromName, toName, oldText, newText string) (string, bool) {
+	return formatUnifiedDiff(fromName, toName, oldText, newText, true)
+}
+
+// FormatReviewDiff prepares an existing diff for the same display limit.
+func FormatReviewDiff(diff string) (string, bool) {
+	output := diffOutput{review: true}
+	output.writeString(diff)
+	return output.String(), output.truncated
+}
+
+const maxReviewDiffBytes = 64 << 10
+
+type diffOutput struct {
+	strings.Builder
+	review    bool
+	truncated bool
+}
+
+func (b *diffOutput) Write(p []byte) (int, error) {
+	b.writeString(string(p))
+	return len(p), nil
+}
+
+func (b *diffOutput) writeString(s string) {
+	if !b.review {
+		b.WriteString(s)
+		return
+	}
+	if b.truncated {
+		return
+	}
+	if len(s) <= maxReviewDiffBytes-b.Len() && utf8.ValidString(s) {
+		b.WriteString(s)
+		return
+	}
+	for len(s) > 0 {
+		r, size := utf8.DecodeRuneInString(s)
+		if b.Len()+utf8.RuneLen(r) > maxReviewDiffBytes {
+			b.truncated = true
+			return
+		}
+		b.WriteRune(r)
+		s = s[size:]
+	}
+}
+
+func formatUnifiedDiff(fromName, toName, oldText, newText string, review bool) (string, bool) {
 	if oldText == newText {
-		return ""
+		return "", false
 	}
 	oldLines := splitLinesKeepNewline(oldText)
 	newLines := splitLinesKeepNewline(newText)
-	edits := computeDiffEdits(oldLines, newLines)
+	editLimit := maxDiffEdits
+	if review {
+		// A review falls back to a replacement hunk before storing a large trace.
+		editLimit = 512
+	}
+	edits := computeDiffEdits(oldLines, newLines, editLimit)
 
 	type indexedEdit struct {
 		op   diffOp
@@ -77,11 +134,11 @@ func UnifiedDiff(fromName, toName, oldText, newText string) string {
 		}
 	}
 	if len(spans) == 0 {
-		return ""
+		return "", false
 	}
 
-	var b strings.Builder
-	fmt.Fprintf(&b, "--- %s\n+++ %s\n", fromName, toName)
+	b := diffOutput{review: review}
+	_, _ = fmt.Fprintf(&b, "--- %s\n+++ %s\n", fromName, toName)
 	for _, sp := range spans {
 		oldStart, oldCount := 0, 0
 		newStart, newCount := 0, 0
@@ -113,7 +170,7 @@ func UnifiedDiff(fromName, toName, oldText, newText string) string {
 				newStart = seq[sp.start].newN - 1
 			}
 		}
-		fmt.Fprintf(&b, "@@ -%s +%s @@\n", formatHunkRange(oldStart, oldCount), formatHunkRange(newStart, newCount))
+		_, _ = fmt.Fprintf(&b, "@@ -%s +%s @@\n", formatHunkRange(oldStart, oldCount), formatHunkRange(newStart, newCount))
 		for _, e := range seq[sp.start:sp.end] {
 			var prefix byte
 			switch e.op {
@@ -125,15 +182,18 @@ func UnifiedDiff(fromName, toName, oldText, newText string) string {
 				prefix = '+'
 			}
 			hasNL := strings.HasSuffix(e.line, "\n")
-			b.WriteByte(prefix)
-			b.WriteString(strings.TrimSuffix(e.line, "\n"))
-			b.WriteByte('\n')
+			b.writeString(string(prefix))
+			b.writeString(strings.TrimSuffix(e.line, "\n"))
+			b.writeString("\n")
 			if !hasNL {
-				b.WriteString("\\ No newline at end of file\n")
+				b.writeString("\\ No newline at end of file\n")
+			}
+			if b.truncated {
+				return b.String(), true
 			}
 		}
 	}
-	return b.String()
+	return b.String(), b.truncated
 }
 
 func formatHunkRange(start, count int) string {
@@ -161,7 +221,7 @@ func splitLinesKeepNewline(s string) []string {
 	return lines
 }
 
-func computeDiffEdits(a, b []string) []diffEdit {
+func computeDiffEdits(a, b []string, editLimit int) []diffEdit {
 	prefix := 0
 	for prefix < len(a) && prefix < len(b) && a[prefix] == b[prefix] {
 		prefix++
@@ -188,7 +248,7 @@ func computeDiffEdits(a, b []string) []diffEdit {
 			out = append(out, diffEdit{op: diffDelete, line: line})
 		}
 	default:
-		out = append(out, myersDiff(aMid, bMid)...)
+		out = append(out, myersDiff(aMid, bMid, editLimit)...)
 	}
 
 	for i := len(a) - suffix; i < len(a); i++ {
@@ -202,12 +262,12 @@ func computeDiffEdits(a, b []string) []diffEdit {
 // trace memory growth.
 const maxDiffEdits = 2048
 
-func myersDiff(a, b []string) []diffEdit {
+func myersDiff(a, b []string, editLimit int) []diffEdit {
 	n, m := len(a), len(b)
-	if n-m > maxDiffEdits || m-n > maxDiffEdits {
+	if n-m > editLimit || m-n > editLimit {
 		return fallbackReplaceEdits(a, b)
 	}
-	limit := min(n+m, maxDiffEdits)
+	limit := min(n+m, editLimit)
 	offset := limit
 	v := make([]int, 2*limit+1)
 	trace := make([][]int, 0, min(limit+1, 64))

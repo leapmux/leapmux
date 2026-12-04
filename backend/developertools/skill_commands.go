@@ -20,12 +20,13 @@ type skillWork struct {
 	options skills.Options
 }
 type skillCommand struct {
-	work           map[skills.Target]map[string]skillWork
-	policy         *skills.WorkerState
-	startup        bool
-	policyRevision string
-	startupPins    map[skills.Target]skills.PinnedRoot
-	paths          map[skills.Target]string
+	work                map[skills.Target]map[string]skillWork
+	policy              *skills.WorkerState
+	startup             bool
+	policyRevision      string
+	reauthorizesStartup bool
+	startupPins         map[skills.Target]skills.PinnedRoot
+	paths               map[skills.Target]string
 }
 
 func (c *skillCommand) add(root skills.Target, names []string, remove bool, opts skills.Options) {
@@ -50,30 +51,39 @@ func (c *skillCommand) setupMode() pb.SetupMode {
 	return mode
 }
 
-func (h *Host) runSkillCommand(ctx context.Context, dryRun bool) (*pb.SetupReceipt, error) {
+func (h *Host) runSkillCommand(ctx context.Context, dryRun bool) (*pb.SetupReceipt, map[string]skills.Action, error) {
 	a, p, err := h.destination(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	intent := &pb.SetupIntent{DestinationId: a.destinationID(), Mode: h.command.setupMode(), Tools: []pb.SetupTool{pb.SetupTool_SETUP_TOOL_SKILLS}}
 	s := journalStore{a, p}
 	plan, err := h.makePlan(ctx, s, intent)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	approvals, err := approvedChanges(plan.response.Changes)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	outcomes := make(map[string]skills.Action)
+	for _, change := range plan.changes {
+		if change.skillOutcome != "" {
+			outcomes[change.review.Id] = change.skillOutcome
+		} else if dryRun && change.step.GetBeforeObjectId() != "" && !change.step.RemoveFile &&
+			change.review.GetKey().GetSkillName() != "" && filepath.Base(change.step.Path) != skills.MarkerFileName {
+			outcomes[change.review.Id] = skills.ActionUpdated
+		}
 	}
 	req := &pb.ApplySetupRequest{OperationId: uuid.NewString(), Intent: intent, Approved: approvals, ReviewDigest: plan.response.ReviewDigest}
 	if dryRun || len(approvals) == 0 {
 		j := s.newJournal(req.OperationId, h.config.Now().UnixMilli())
 		admitReviewed(j, req, plan, nil, nil)
 		j.Receipt.RequestedMode = intent.Mode
-		return j.Receipt, nil
+		return j.Receipt, outcomes, nil
 	}
 	out, err := h.Apply(ctx, req)
-	return out.GetReceipt(), err
+	return out.GetReceipt(), outcomes, err
 }
 
 // LocalSkills applies an explicit CLI install or uninstall to the resolved
@@ -83,7 +93,8 @@ func (h *Host) LocalSkills(ctx context.Context, dirs, labels, names []string, re
 	if err != nil {
 		return nil, err
 	}
-	return scope.runSkillCommand(ctx, dryRun)
+	receipt, _, err := scope.runSkillCommand(ctx, dryRun)
+	return receipt, err
 }
 
 func (h *Host) localSkillCommand(ctx context.Context, dirs, labels, names []string, remove, force bool) (*Host, error) {
@@ -120,11 +131,11 @@ func (h *Host) LocalSkillOutcomes(ctx context.Context, dirs, labels, names []str
 	if err != nil {
 		return nil, err
 	}
-	r, err := scope.runSkillCommand(ctx, dryRun)
+	r, plannedOutcomes, err := scope.runSkillCommand(ctx, dryRun)
 	if r == nil {
 		return nil, err
 	}
-	outcomes, outcomeErr := scope.skillOutcomes(a.Home, r, dryRun)
+	outcomes, outcomeErr := scope.skillOutcomes(a.Home, r, dryRun, plannedOutcomes)
 	return outcomes, errors.Join(err, outcomeErr)
 }
 
@@ -147,7 +158,7 @@ func (h *Host) WorkerSkillsUpdate(ctx context.Context, req skills.WorkerStateUpd
 	if err != nil {
 		return previous, nil, err
 	}
-	update, err := skills.ReviewWorkerUpdate(previous, a.Home, req)
+	update, err := skills.ReviewWorkerUpdate(previous, req)
 	if err != nil {
 		return previous, nil, err
 	}
@@ -156,7 +167,7 @@ func (h *Host) WorkerSkillsUpdate(ctx context.Context, req skills.WorkerStateUpd
 		return previous, nil, err
 	}
 	scope := *h
-	scope.command = &skillCommand{work: map[skills.Target]map[string]skillWork{}, policy: &update.State, policyRevision: revision, paths: make(map[skills.Target]string)}
+	scope.command = &skillCommand{work: map[skills.Target]map[string]skillWork{}, policy: &update.State, policyRevision: revision, reauthorizesStartup: req.AutoSync != nil && *req.AutoSync, paths: make(map[skills.Target]string)}
 	scope.extraTargets = slices.Clone(previous.Targets)
 	for _, t := range update.State.Targets {
 		if !slices.Contains(scope.extraTargets, t) {
@@ -166,7 +177,7 @@ func (h *Host) WorkerSkillsUpdate(ctx context.Context, req skills.WorkerStateUpd
 	for _, target := range scope.extraTargets {
 		path, err := skills.UserTargetDir(a.Home, target, h.config.Getenv)
 		if err != nil {
-			return previous, nil, err
+			return previous, nil, fmt.Errorf("%w: %w", skills.ErrInvalidWorkerStateUpdate, err)
 		}
 		scope.command.paths[target] = path
 	}
@@ -176,11 +187,11 @@ func (h *Host) WorkerSkillsUpdate(ctx context.Context, req skills.WorkerStateUpd
 	for _, work := range update.Install {
 		scope.command.add(work.Target, work.Skills, false, work.Options)
 	}
-	r, err := scope.runSkillCommand(ctx, dryRun)
+	r, plannedOutcomes, err := scope.runSkillCommand(ctx, dryRun)
 	if r == nil {
 		return previous, nil, err
 	}
-	outcomes, outcomeErr := scope.skillOutcomes(a.Home, r, dryRun)
+	outcomes, outcomeErr := scope.skillOutcomes(a.Home, r, dryRun, plannedOutcomes)
 	if dryRun {
 		return update.State, outcomes, errors.Join(err, outcomeErr)
 	}
@@ -191,7 +202,7 @@ func (h *Host) WorkerSkillsUpdate(ctx context.Context, req skills.WorkerStateUpd
 	return actual, outcomes, errors.Join(err, outcomeErr, stateErr)
 }
 
-func (h *Host) skillOutcomes(home string, r *pb.SetupReceipt, dryRun bool) ([]skills.TargetOutcome, error) {
+func (h *Host) skillOutcomes(home string, r *pb.SetupReceipt, dryRun bool, plannedOutcomes map[string]skills.Action) ([]skills.TargetOutcome, error) {
 	results := make([]skills.TargetOutcome, 0)
 	var failure error
 	for _, it := range r.Items {
@@ -233,7 +244,10 @@ func (h *Host) skillOutcomes(home string, r *pb.SetupReceipt, dryRun bool) ([]sk
 				switch it.Outcome {
 				case pb.SetupOutcome_SETUP_OUTCOME_SKIPPED, pb.SetupOutcome_SETUP_OUTCOME_KEPT:
 					if action == skills.ActionUnchanged {
-						action = skills.ActionSkippedModified
+						action = plannedOutcomes[it.ChangeId]
+						if action == "" {
+							action = skills.ActionSkippedModified
+						}
 					}
 				case pb.SetupOutcome_SETUP_OUTCOME_NOT_STARTED:
 					if !dryRun {
@@ -244,12 +258,15 @@ func (h *Host) skillOutcomes(home string, r *pb.SetupReceipt, dryRun bool) ([]sk
 				case pb.SetupOutcome_SETUP_OUTCOME_APPLIED:
 					if work.remove {
 						action = skills.ActionRemoved
-					} else if it.BackupPath != "" {
+					} else if it.BackupPath != "" || plannedOutcomes[it.ChangeId] == skills.ActionUpdated {
 						action = skills.ActionUpdated
 					} else if action != skills.ActionUpdated {
 						action = skills.ActionInstalled
 					}
 				case pb.SetupOutcome_SETUP_OUTCOME_UNCHANGED:
+					if plannedOutcomes[it.ChangeId] == skills.ActionNotInstalled {
+						action = skills.ActionNotInstalled
+					}
 				default:
 					failed = true
 				}
@@ -293,10 +310,7 @@ func (h *Host) RefreshConfiguredSkills(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if policyIsSuspended(saved, b) {
-		return nil
-	}
-	if !state.AutoSync || !proto.Equal(state.PolicyBinding, b) || len(state.Targets) == 0 || len(state.Enabled) == 0 {
+	if active, _ := workerStartupEligibility(state, b, saved); !active {
 		return nil
 	}
 	revision, err := skillPolicyRevision(state)
@@ -304,21 +318,11 @@ func (h *Host) RefreshConfiguredSkills(ctx context.Context) error {
 		return err
 	}
 	scope := *h
-	scope.command = &skillCommand{startup: true, work: map[skills.Target]map[string]skillWork{}, policyRevision: revision, startupPins: map[skills.Target]skills.PinnedRoot{}}
+	scope.command = &skillCommand{startup: true, work: map[skills.Target]map[string]skillWork{}, policyRevision: revision, startupPins: h.activeStartupSkillRoots(a, state)}
 	for _, root := range state.Targets {
-		pin, ok := state.ResolvedRoots[root]
-		if !ok || pin.DirectoryID == "" {
-			continue
+		if _, ok := scope.command.startupPins[root]; ok {
+			scope.command.add(root, state.Enabled, false, skills.Options{SkipProtected: true})
 		}
-		actual, eligible, err := inspectSkillRootPin(pin.Path)
-		if err != nil || !eligible || actual != pin {
-			continue
-		}
-		scope.command.startupPins[root] = pin
-		scope.command.add(root, state.Enabled, false, skills.Options{SkipProtected: true})
-	}
-	if len(scope.command.work) == 0 {
-		return nil
 	}
 	s := journalStore{a, p}
 	all, err := s.all(ctx)
@@ -353,6 +357,9 @@ func (h *Host) RefreshConfiguredSkills(ctx context.Context) error {
 				return e
 			}
 		}
+	}
+	if len(scope.command.work) == 0 {
+		return nil
 	}
 	var j *pb.SetupJournal
 	var lock *os.File

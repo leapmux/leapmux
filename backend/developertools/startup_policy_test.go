@@ -66,9 +66,13 @@ func TestChangingOnlyStartupRefreshPreservesTheEnrolledFilesAndPinnedRoots(t *te
 	raw, err = os.ReadFile(filepath.Join(moved, "leapmux-review", "SKILL.md"))
 	require.NoError(t, err)
 	assert.Equal(t, "keep my edited file", string(raw))
+	intent.Changes[0].Selected = true
+	_, preview = reviewedRequest(t, h, intent)
+	require.Len(t, preview.Changes, 1)
+	assert.Empty(t, preview.Changes[0].FilesJoiningUpdates)
+	assert.Contains(t, preview.Notes, "Review skill root agents before using it for startup updates.")
 	other := *h.principal
 	other.AuthorityID += "other"
-	intent.Changes[0].Selected = true
 	_, err = h.ForPrincipal(other).Preview(t.Context(), &pb.PreviewSetupRequest{Intent: intent})
 	require.ErrorContains(t, err, "another Worker registration")
 }

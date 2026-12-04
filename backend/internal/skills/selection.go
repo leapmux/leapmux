@@ -51,8 +51,8 @@ type ExplicitUpdate struct {
 	Remove, Install []TargetWork
 }
 
-func ReviewWorkerUpdate(previous WorkerState, home string, req WorkerStateUpdate) (ExplicitUpdate, error) {
-	p, err := planWorkerStateUpdate(previous, home, req)
+func ReviewWorkerUpdate(previous WorkerState, req WorkerStateUpdate) (ExplicitUpdate, error) {
+	p, err := planWorkerStateUpdate(previous, req)
 	if err != nil {
 		return ExplicitUpdate{}, err
 	}

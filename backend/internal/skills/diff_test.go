@@ -431,3 +431,18 @@ func TestUnifiedDiff_LargeDivergedFileUsesCappedFallbackFast(t *testing.T) {
 	assert.Contains(t, got, "+new-line-0\n")
 	assert.Contains(t, got, " common-footer\n")
 }
+
+func TestReviewUnifiedDiffLimitsWorkAndDisplay(t *testing.T) {
+	old := strings.Repeat("older local instructions with no common lines\n", 2000)
+	current := strings.Repeat("bundled instructions\n", 54)
+	diff, truncated := ReviewUnifiedDiff("old", "new", old, current)
+	assert.True(t, truncated)
+	assert.LessOrEqual(t, len(diff), maxReviewDiffBytes)
+	assert.Contains(t, diff, "-older local instructions")
+	result := testing.Benchmark(func(b *testing.B) {
+		for b.Loop() {
+			ReviewUnifiedDiff("old", "new", old, current)
+		}
+	})
+	assert.Less(t, result.AllocedBytesPerOp(), int64(5<<20))
+}

@@ -256,10 +256,23 @@ func markerFromStep(step *pb.SetupJournalStep, skillName string) (*skills.Marker
 
 func observeMarkerFiles(ctx context.Context, markerPath string, marker *skills.Marker, retiredFiles []string) (map[string]observedFile, string, error) {
 	dir := filepath.Dir(markerPath)
+	pin, eligible, err := inspectSkillRootPin(filepath.Dir(dir))
+	if err != nil || !eligible || pin.DirectoryID == "" {
+		return nil, "", errors.Join(ErrReviewChanged, err)
+	}
+	parent, err := inspectParentChecked(markerPath, &pin, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	complete := len(parent.remaining) == 1
+	parent.close()
+	if !complete {
+		return nil, "", ErrReviewChanged
+	}
 	files := make(map[string]observedFile, len(marker.Files))
 	revisions := []string{"skill-marker-files-v2"}
 	for _, rel := range slices.Sorted(maps.Keys(marker.Files)) {
-		file, err := observeRegular(ctx, filepath.Join(dir, filepath.FromSlash(rel)), false)
+		file, err := observeRegularWithSkillPin(ctx, filepath.Join(dir, filepath.FromSlash(rel)), false, &pin)
 		id := marker.FileIdentities[rel]
 		if err != nil || file.missing != "" || file.identity.links != 1 ||
 			file.digest != marker.Files[rel] || id != "" && file.identity.object != id {
@@ -274,7 +287,7 @@ func observeMarkerFiles(ctx context.Context, markerPath string, marker *skills.M
 		if retained || local == "." || local == skills.MarkerFileName || !filepath.IsLocal(local) || filepath.Clean(local) != local {
 			return nil, "", ErrReviewChanged
 		}
-		file, err := observeRegular(ctx, filepath.Join(dir, local), false)
+		file, err := observeRegularWithSkillPin(ctx, filepath.Join(dir, local), false, &pin)
 		if err != nil || file.missing == "" {
 			return nil, "", errors.Join(ErrReviewChanged, err)
 		}

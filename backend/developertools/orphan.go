@@ -408,11 +408,10 @@ func (h *Host) suspendPreviousPolicy(ctx context.Context, a Account, verified *p
 		return ErrReviewChanged
 	}
 	readPrevious := func() (*pb.SetupPolicyBinding, error) {
-		st, e := skills.LoadWorkerState(dataDir)
+		old, e := skills.LoadWorkerPolicyBinding(dataDir)
 		if e != nil {
 			return nil, e
 		}
-		old := st.PolicyBinding
 		if old == nil || old.AuthorityId != verified.AuthorityId || old.StoreId != verified.StoreId {
 			return nil, nil
 		}

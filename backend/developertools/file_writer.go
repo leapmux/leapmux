@@ -122,8 +122,12 @@ func prepareCaptureSlot(ctx context.Context, recovery *reviewedDirectory, step *
 }
 
 func (s journalStore) recoveryPath(j *pb.SetupJournal, step *pb.SetupJournalStep) string {
+	operation := j.Receipt.OperationId
+	if step.RecoveryOperationId != "" {
+		operation = step.RecoveryOperationId
+	}
 	return filepath.Join(s.account.stateRoot(), "backups", s.principal.namespace(s.account),
-		j.Receipt.OperationId, digestParts(step.ChangeId), "captured")
+		operation, digestParts(step.ChangeId), "captured")
 }
 
 func checkSystemCommand(j *pb.SetupJournal, step *pb.SetupJournalStep, pathTrusted func(string) bool) error {
@@ -318,6 +322,9 @@ func checkCapturedOriginal(ctx context.Context, recovery *reviewedDirectory, ste
 }
 
 func (w fileWriter) write(ctx context.Context, step *pb.SetupJournalStep) error {
+	if err := w.store.validateRecoveryOrigin(ctx, w.journal, step); err != nil {
+		return err
+	}
 	if err := validateDestinationPath(w.store.account, step.Path); err != nil {
 		return err
 	}

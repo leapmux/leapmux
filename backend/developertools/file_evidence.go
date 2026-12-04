@@ -58,10 +58,13 @@ type setupFileEvidence struct {
 // fileEvidence observes completed effects under the account lock. It never
 // creates a missing directory, stages a file or performs a pending write.
 func (s journalStore) fileEvidence(ctx context.Context, j *pb.SetupJournal, step *pb.SetupJournalStep) (setupFileEvidence, error) {
+	var evidence setupFileEvidence
+	if err := s.validateRecoveryOrigin(ctx, j, step); err != nil {
+		return evidence, err
+	}
 	if usesWindowsInPlace(step) {
 		return s.inPlaceFileEvidence(ctx, j, step)
 	}
-	var evidence setupFileEvidence
 	if step.StagedPath == "" && step.CapturePath == "" {
 		return evidence, nil
 	}

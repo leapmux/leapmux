@@ -562,9 +562,40 @@ func TestStartupSkillRefreshCannotEnrollAChangedRoot(t *testing.T) {
 	intent := selectOneSkill(a, "leapmux-review", skills.TargetClaude)
 	intent.Changes = append(intent.Changes, &pb.SetupChoice{Key: updatesKey(), Selected: true})
 	applySkillSelection(t, h, intent)
+	dir := filepath.Join(original, "skills", "leapmux-review")
+	path := filepath.Join(dir, "SKILL.md")
+	markerPath := filepath.Join(dir, skills.MarkerFileName)
+	raw, err := os.ReadFile(markerPath)
+	require.NoError(t, err)
+	marker, err := skills.DecodeMarker(raw, "leapmux-review")
+	require.NoError(t, err)
+	const old = "older reviewed instructions\n"
+	require.NoError(t, os.WriteFile(path, []byte(old), 0o600))
+	marker.Files["SKILL.md"] = blockDigest(old)
+	raw, err = skills.RecordBytes(marker)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(markerPath, raw, 0o600))
+
 	config = replacement
 	require.NoError(t, h.RefreshConfiguredSkills(t.Context()))
 	assert.NoFileExists(t, filepath.Join(replacement, "skills", "leapmux-review", "SKILL.md"))
+	raw, err = os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, old, string(raw))
+	status, err := h.Inspect(t.Context(), nil)
+	require.NoError(t, err)
+	index := slices.IndexFunc(status.Options, func(opt *pb.SetupOption) bool { return opt.Key.GetStartupUpdates() != nil })
+	require.NotEqual(t, -1, index)
+	assert.Contains(t, status.Options[index].Reason, replacement)
+	assert.Contains(t, status.Options[index].Reason, "paused")
+
+	config = original
+	require.NoError(t, h.RefreshConfiguredSkills(t.Context()))
+	raw, err = os.ReadFile(path)
+	require.NoError(t, err)
+	bundle, ok := skills.Lookup("leapmux-review")
+	require.True(t, ok)
+	assert.Equal(t, bundle.Content(), string(raw))
 }
 
 func TestWorkerSkillDeltaDoesNotReplaceAnInterveningPolicy(t *testing.T) {

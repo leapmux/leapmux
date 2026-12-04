@@ -80,6 +80,9 @@ func inspectParentChecked(path string, pin *skills.PinnedRoot, check func(*os.Fi
 			if pin.DirectoryID != id.object || pin.ParentID != ancestry || pin.Volume != filesystemVolume(id.object) {
 				return ErrReviewChanged
 			}
+			if err := checkSkillDirectory(dir); err != nil {
+				return errors.Join(ErrReviewChanged, err)
+			}
 			pinDepth = 0
 		}
 		objectID = id.object

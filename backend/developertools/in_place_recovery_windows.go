@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/skills"
 	"github.com/leapmux/leapmux/internal/util/filelock"
 	"github.com/leapmux/leapmux/util/useronly"
 )
@@ -109,7 +110,13 @@ func (h *Host) recoverWindowsJournal(ctx context.Context, store journalStore, op
 		steps[step.ChangeId] = step
 	}
 	stillPending := false
-	operationValid := canFinish && journal.BundleIdentity == bundleIdentity() && journal.DesktopSessionBinding == store.principal.DesktopSession && (journal.GetStartupRefresh() == nil || h.validateStartupPolicy(store, journal) == nil)
+	operationValid := canFinish && journal.BundleIdentity == bundleIdentity() && journal.DesktopSessionBinding == store.principal.DesktopSession
+	startup := journal.GetStartupRefresh() != nil
+	var startupPolicy skills.WorkerState
+	if operationValid && startup {
+		startupPolicy, err = h.validateStartupPolicy(store, journal)
+		operationValid = err == nil
+	}
 	for _, step := range journal.Steps {
 		if !startedWindowsFile(step) {
 			continue
@@ -125,8 +132,14 @@ func (h *Host) recoverWindowsJournal(ctx context.Context, store journalStore, op
 			continue
 		}
 		restore := step.WindowsInPlace.RestoreBaseline != nil || !operationValid || unit.OrphanEvidence != nil || step.FileReadRequired && !store.principal.CanReadFiles ||
-			item.Action == pb.SetupAction_SETUP_ACTION_SAVE_SKILL_SELECTION
-		w.checkPrerequisite = func() error { return store.checkPublishedPrerequisites(ctx, journal, step, item, steps) }
+			item.Action == pb.SetupAction_SETUP_ACTION_SAVE_SKILL_SELECTION ||
+			startup && !h.startupSkillUnitRootEligible(store.account, startupPolicy, unit.UnitId)
+		w.checkPrerequisite = func() error {
+			if startup && !h.startupSkillUnitRootEligible(store.account, startupPolicy, unit.UnitId) {
+				return ErrReviewChanged
+			}
+			return store.checkPublishedPrerequisites(ctx, journal, step, item, steps)
+		}
 		if !restore && w.checkWriteEvidence(ctx, step) != nil {
 			restore = true
 		}
@@ -187,6 +200,9 @@ func (w fileWriter) recoverInPlaceStep(ctx context.Context, step *pb.SetupJourna
 func (w fileWriter) recoverInPlaceContents(ctx context.Context, step *pb.SetupJournalStep, item *pb.SetupResultItem, restore bool) error {
 	if step.WindowsInPlace.Resolution == pb.SetupWindowsRecoveryResolution_SETUP_WINDOWS_RECOVERY_RESOLUTION_RESTORED {
 		return nil
+	}
+	if err := w.store.validateRecoveryOrigin(ctx, w.journal, step); err != nil {
+		return err
 	}
 	if err := validateDestinationPath(w.store.account, step.Path); err != nil {
 		return err

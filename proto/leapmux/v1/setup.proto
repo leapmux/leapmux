@@ -29,6 +29,7 @@ enum SetupMode {
   SETUP_MODE_CONFIGURE = 1;
   SETUP_MODE_UNINSTALL_COMPLETION = 2;
   SETUP_MODE_UNINSTALL_SKILLS = 3;
+  SETUP_MODE_RECOVER_SKILL_UNIT = 4;
 }
 
 enum SetupState {
@@ -214,6 +215,8 @@ message SetupChange {
   SetupRecovery next_action = 18;
   string manual_command = 19;
   bool backs_up_original = 20;
+  // The observed file revision for an explicit decision in this review.
+  string resource_revision = 21;
 }
 
 message PreviewSetupResponse {
@@ -268,6 +271,8 @@ message SetupResultItem {
   string successor_unit_id = 16;
   bool can_supersede = 17;
   SetupSuggestion set_suggestions = 18;
+  // Set when the held unit must be reviewed using its admitted work.
+  SetupMode recovery_mode = 19;
 }
 
 message SetupReceipt {
@@ -486,6 +491,10 @@ message SetupJournalStep {
   string windows_staged_object_id = 35;
   // Native owner, group, and DACL inherited by an empty sibling stage.
   bytes windows_staged_access = 36;
+  // Reviewed files that keep their existing ownership in the new marker.
+  repeated SetupSkillFileEvidence skill_marker_payloads = 37;
+  // The accepted predecessor that holds the captured original and stage.
+  string recovery_operation_id = 38;
 }
 
 // Original and desired private files define the exact bytes at each offset.
@@ -507,6 +516,11 @@ message SetupWindowsInPlace {
   // The frozen Apply checkpoint supplies the unwritten suffix during rollback.
   SetupWindowsWriteCheckpoint restore_baseline = 4;
   SetupWindowsRecoveryResolution resolution = 5;
+}
+
+message SetupSkillFileEvidence {
+  string path = 1;
+  string revision = 2;
 }
 
 message SetupProfilePath {

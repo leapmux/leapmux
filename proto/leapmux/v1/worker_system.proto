@@ -81,6 +81,7 @@ message WorkerSkillTargetStatus {
   string state = 2;
   string installed_version = 3;
   string path = 4;
+  string reason = 5;
 }
 
 message WorkerSkillStatus {
@@ -103,6 +104,10 @@ message GetWorkerSkillsResponse {
   repeated string targets = 2;
   string primary_skills_dir = 3;
   repeated WorkerSkillStatus skills = 4;
+  // Configured roots can differ from the roots inspected by a filtered request.
+  repeated string configured_targets = 5;
+  bool startup_updates_active = 6;
+  string startup_updates_reason = 7;
 }
 
 message WorkerSkillOutcome {

@@ -105,7 +105,7 @@ func TestVerifiedGreetingRefreshesTheSavedWorkersPolicyOnce(t *testing.T) {
 	dir := filepath.Join(first.HomeDir, ".agents", "skills", "leapmux-review")
 	path := filepath.Join(dir, "SKILL.md")
 	require.NoError(t, os.RemoveAll(dir))
-	second, _, _ := setupTestService(t)
+	second, secondDispatcher, _ := setupTestService(t)
 	second.HomeDir, second.DataDir, second.WorkerID = first.HomeDir, first.DataDir, first.WorkerID
 	second.SetupAccount, second.SetupAuthority = first.SetupAccount, first.SetupAuthority
 	second.SyncConfiguredSkills()
@@ -127,7 +127,10 @@ func TestVerifiedGreetingRefreshesTheSavedWorkersPolicyOnce(t *testing.T) {
 	second.AcceptSetupIdentity(t.Context(), "user-1")
 	<-second.setupRefresh.DoneChan()
 	assert.NoFileExists(t, path, "returning to an earlier owner must not silently reactivate its old policy")
-
+	status := getWorkerSkills(t, secondDispatcher)
+	assert.True(t, status.GetAutoSync())
+	assert.False(t, status.GetStartupUpdatesActive())
+	assert.Contains(t, status.GetStartupUpdatesReason(), "suspended")
 }
 
 func TestFailedSetupIdentityEvidenceKeepsReplacementOffline(t *testing.T) {

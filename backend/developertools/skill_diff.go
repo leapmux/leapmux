@@ -11,8 +11,8 @@ import (
 
 // DiffSkillRoot obtains the target directory without following a link in its
 // parent chain, then compares the rooted reader with the verified handle.
-func DiffSkillRoot(ctx context.Context, dir string, names []string, options skills.DiffOptions) ([]skills.SkillDiff, error) {
-	return readSkillRoot(ctx, dir, nil, func(root *os.Root) ([]skills.SkillDiff, error) {
+func DiffSkillRoot(ctx context.Context, dir string, pin *skills.PinnedRoot, names []string, options skills.DiffOptions) ([]skills.SkillDiff, error) {
+	return readSkillRoot(ctx, dir, pin, func(root *os.Root) ([]skills.SkillDiff, error) {
 		return skills.DiffAtRoot(root, dir, names, options)
 	})
 }

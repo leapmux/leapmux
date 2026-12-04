@@ -4,13 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/setupfs"
 )
 
 const WorkerStateFileName = "skills-state.json"
@@ -49,8 +50,7 @@ type WorkerStateUpdate struct {
 	StrictConflicts     bool
 }
 
-// WorkerState persists per-Worker skill auto-sync preferences under the
-// Worker's DataDir.
+// PinnedRoot identifies the directory and its ancestry that the Worker reviewed.
 type PinnedRoot struct {
 	Path        string `json:"path"`
 	Volume      string `json:"volume"`
@@ -58,6 +58,7 @@ type PinnedRoot struct {
 	ParentID    string `json:"parent_id"`
 }
 
+// WorkerState holds the saved skill choices in the Worker data directory.
 type WorkerState struct {
 	PolicyBinding *leapmuxv1.SetupPolicyBinding `json:"policy_binding,omitempty"`
 	ResolvedRoots map[Target]PinnedRoot         `json:"resolved_roots,omitempty"`
@@ -83,18 +84,62 @@ func defaultWorkerState() WorkerState {
 // LoadWorkerState reads <dataDir>/skills-state.json, returning defaults when
 // absent.
 func LoadWorkerState(dataDir string) (WorkerState, error) {
-	if strings.TrimSpace(dataDir) == "" {
+	raw, err := readWorkerState(dataDir)
+	if errors.Is(err, os.ErrNotExist) {
 		return defaultWorkerState(), nil
 	}
-	statePath := filepath.Join(dataDir, WorkerStateFileName)
-	raw, err := os.ReadFile(statePath)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return defaultWorkerState(), nil
-		}
-		return WorkerState{}, fmt.Errorf("read worker skills state: %w", err)
+		return WorkerState{}, err
 	}
 	return DecodeWorkerState(raw)
+}
+
+const maxWorkerStateBytes = 1 << 20
+
+func readWorkerState(dataDir string) ([]byte, error) {
+	if strings.TrimSpace(dataDir) == "" {
+		return nil, os.ErrNotExist
+	}
+	dir, err := os.OpenRoot(dataDir)
+	if err != nil {
+		return nil, fmt.Errorf("open Worker policy directory: %w", err)
+	}
+	defer func() { _ = dir.Close() }()
+	file, err := setupfs.OpenRegular(dir, WorkerStateFileName)
+	if err != nil {
+		return nil, fmt.Errorf("open Worker skill policy: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(file, maxWorkerStateBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read Worker skill policy: %w", err)
+	}
+	if len(raw) > maxWorkerStateBytes {
+		return nil, fmt.Errorf("the Worker skill policy exceeds %d bytes", maxWorkerStateBytes)
+	}
+	return raw, nil
+}
+
+// LoadWorkerPolicyBinding reads registration evidence independently of the
+// selection so a Worker can establish its identity and display a policy error.
+func LoadWorkerPolicyBinding(dataDir string) (*leapmuxv1.SetupPolicyBinding, error) {
+	raw, err := readWorkerState(dataDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var record *struct {
+		PolicyBinding *leapmuxv1.SetupPolicyBinding `json:"policy_binding"`
+	}
+	if err := json.Unmarshal(raw, &record); err != nil {
+		return nil, fmt.Errorf("parse Worker skill policy: %w", err)
+	}
+	if record == nil {
+		return nil, errors.New("parse Worker skill policy: unexpected null")
+	}
+	return record.PolicyBinding, nil
 }
 
 // DecodeWorkerState preserves the distinction between an explicitly empty
@@ -107,17 +152,10 @@ func DecodeWorkerState(raw []byte) (WorkerState, error) {
 	if st == nil {
 		return WorkerState{}, errors.New("parse worker skills state: unexpected null")
 	}
+	if _, err := validateTargetTokens(st.Targets); err != nil {
+		return WorkerState{}, fmt.Errorf("parse Worker skill policy: %w", err)
+	}
 	return normalizeWorkerState(*st), nil
-}
-
-func saveWorkerState(dataDir string, st WorkerState) error {
-	if strings.TrimSpace(dataDir) == "" {
-		return errors.New("worker data directory is not configured")
-	}
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return fmt.Errorf("create worker data directory: %w", err)
-	}
-	return writeJSONAtomic(filepath.Join(dataDir, WorkerStateFileName), normalizeWorkerState(st), 0o600)
 }
 
 func normalizeWorkerState(st WorkerState) WorkerState {
@@ -146,7 +184,6 @@ func normalizeWorkerState(st WorkerState) WorkerState {
 
 type targetOpStep struct {
 	target Target
-	dir    string
 	skills []string
 	opts   Options
 }
@@ -183,7 +220,7 @@ func validateTargetTokens(targets []Target) ([]Target, error) {
 	return out, nil
 }
 
-func planWorkerStateUpdate(prev WorkerState, homeDir string, req WorkerStateUpdate) (workerStatePlan, error) {
+func planWorkerStateUpdate(prev WorkerState, req WorkerStateUpdate) (workerStatePlan, error) {
 	hasSkillDelta := len(req.AddSkills) > 0 || len(req.RemoveSkills) > 0 || req.AddAllSkills || req.RemoveAllSkills
 	if req.UpdateEnabledSkills && hasSkillDelta {
 		return workerStatePlan{}, fmt.Errorf("%w: cannot combine UpdateEnabledSkills with delta skill fields", ErrInvalidWorkerStateUpdate)
@@ -239,9 +276,6 @@ func planWorkerStateUpdate(prev WorkerState, homeDir string, req WorkerStateUpda
 				}
 			}
 			next.Targets = filtered
-		}
-		if len(next.Targets) == 0 {
-			return workerStatePlan{}, fmt.Errorf("%w: at least one target must remain configured", ErrInvalidWorkerStateUpdate)
 		}
 	}
 
@@ -348,13 +382,8 @@ func planWorkerStateUpdate(prev WorkerState, homeDir string, req WorkerStateUpda
 			if len(stepSkills) == 0 {
 				continue
 			}
-			dir, err := ResolveStandardTargetDir(homeDir, t)
-			if err != nil {
-				return workerStatePlan{}, fmt.Errorf("%w: %w", ErrInvalidWorkerStateUpdate, err)
-			}
 			uninstallSteps = append(uninstallSteps, targetOpStep{
 				target: t,
-				dir:    dir,
 				skills: stepSkills,
 				opts:   uninstallOpts,
 			})
@@ -378,10 +407,6 @@ func planWorkerStateUpdate(prev WorkerState, homeDir string, req WorkerStateUpda
 		}
 
 		for _, t := range next.Targets {
-			dir, err := ResolveStandardTargetDir(homeDir, t)
-			if err != nil {
-				return workerStatePlan{}, fmt.Errorf("%w: %w", ErrInvalidWorkerStateUpdate, err)
-			}
 			isNewTarget := !slices.Contains(prev.Targets, t)
 
 			if narrowAdd {
@@ -392,7 +417,6 @@ func planWorkerStateUpdate(prev WorkerState, homeDir string, req WorkerStateUpda
 				if len(requested) > 0 {
 					syncSteps = append(syncSteps, targetOpStep{
 						target: t,
-						dir:    dir,
 						skills: requested,
 						opts:   strictOpts,
 					})
@@ -407,7 +431,6 @@ func planWorkerStateUpdate(prev WorkerState, homeDir string, req WorkerStateUpda
 					if len(other) > 0 {
 						syncSteps = append(syncSteps, targetOpStep{
 							target: t,
-							dir:    dir,
 							skills: other,
 							opts:   nonStrictOpts,
 						})
@@ -425,7 +448,6 @@ func planWorkerStateUpdate(prev WorkerState, homeDir string, req WorkerStateUpda
 			if len(toSync) > 0 {
 				syncSteps = append(syncSteps, targetOpStep{
 					target: t,
-					dir:    dir,
 					skills: toSync,
 					opts:   strictOpts,
 				})
@@ -440,114 +462,4 @@ func planWorkerStateUpdate(prev WorkerState, homeDir string, req WorkerStateUpda
 		uninstallSteps: uninstallSteps,
 		syncSteps:      syncSteps,
 	}, nil
-}
-
-// ApplyWorkerStateUpdate validates req, preflights all target operations,
-// removes disabled or explicitly uninstalled skills (and all previously enabled
-// skills from any removed targets), syncs affected skills and targets, and
-// persists the updated WorkerState only after disk operations succeed.
-func ApplyWorkerStateUpdate(dataDir, homeDir string, req WorkerStateUpdate) (WorkerState, []TargetOutcome, error) {
-	if strings.TrimSpace(dataDir) == "" || strings.TrimSpace(homeDir) == "" {
-		return WorkerState{}, nil, errors.New("worker home or data directory is not configured")
-	}
-	prev, err := LoadWorkerState(dataDir)
-	if err != nil {
-		return WorkerState{}, nil, err
-	}
-	plan, err := planWorkerStateUpdate(prev, homeDir, req)
-	if err != nil {
-		return WorkerState{}, nil, err
-	}
-
-	// Preflight every sync and uninstall target before mutating anything on
-	// disk so a blocked target or strict conflict never causes partial writes
-	// or premature removals.
-	type plannedUninstall struct {
-		step  targetOpStep
-		plans []uninstallPlan
-	}
-	type plannedInstall struct {
-		step     targetOpStep
-		plans    []installPlan
-		anyWrite bool
-	}
-
-	plannedInstalls := make([]plannedInstall, 0, len(plan.syncSteps))
-	for _, step := range plan.syncSteps {
-		plans, anyWrite, pErr := planInstall(step.dir, step.skills, step.opts)
-		if pErr != nil {
-			return WorkerState{}, nil, pErr
-		}
-		plannedInstalls = append(plannedInstalls, plannedInstall{step: step, plans: plans, anyWrite: anyWrite})
-	}
-	plannedUninstalls := make([]plannedUninstall, 0, len(plan.uninstallSteps))
-	for _, step := range plan.uninstallSteps {
-		plans, pErr := planUninstall(step.dir, step.skills, step.opts)
-		if pErr != nil {
-			return WorkerState{}, nil, pErr
-		}
-		plannedUninstalls = append(plannedUninstalls, plannedUninstall{step: step, plans: plans})
-	}
-
-	var outcomes []TargetOutcome
-	uninstalled := false
-	for _, pu := range plannedUninstalls {
-		res, uErr := executeUninstall(pu.step.dir, pu.plans)
-		if uErr != nil {
-			return WorkerState{}, nil, uErr
-		}
-		for _, o := range res {
-			outcomes = append(outcomes, TargetOutcome{
-				Name:   o.Name,
-				Target: pu.step.target,
-				Action: o.Action,
-				Path:   o.Path,
-			})
-		}
-		uninstalled = true
-	}
-
-	for _, pi := range plannedInstalls {
-		res, sErr := executeInstall(pi.step.dir, pi.plans, pi.anyWrite)
-		if sErr != nil {
-			if uninstalled {
-				// Record the already-completed removals without persisting
-				// failed additions so state matches disk.
-				remaining := make([]string, 0, len(prev.Enabled))
-				for _, name := range prev.Enabled {
-					if !slices.Contains(plan.toUninstall, name) {
-						remaining = append(remaining, name)
-					}
-				}
-				partial := prev
-				partial.Enabled = remaining
-				if len(plan.removedTargets) > 0 {
-					remainingTargets := make([]Target, 0, len(prev.Targets))
-					for _, t := range prev.Targets {
-						if !slices.Contains(plan.removedTargets, t) {
-							remainingTargets = append(remainingTargets, t)
-						}
-					}
-					if len(remainingTargets) > 0 {
-						partial.Targets = remainingTargets
-					}
-				}
-				_ = saveWorkerState(dataDir, partial)
-			}
-			return WorkerState{}, nil, sErr
-		}
-		for _, o := range res {
-			outcomes = append(outcomes, TargetOutcome{
-				Name:   o.Name,
-				Target: pi.step.target,
-				Action: o.Action,
-				Path:   o.Path,
-			})
-		}
-	}
-
-	if err := saveWorkerState(dataDir, plan.next); err != nil {
-		return WorkerState{}, nil, err
-	}
-	return normalizeWorkerState(plan.next), outcomes, nil
 }

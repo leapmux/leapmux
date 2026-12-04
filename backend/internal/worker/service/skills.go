@@ -8,8 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/leapmux/leapmux/developertools"
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -71,27 +69,33 @@ func (svc *Service) requestedSkillTargets(raw []string) ([]skills.Target, error)
 	return targets, nil
 }
 
-func (svc *Service) handleGetWorkerSkills(ctx context.Context, _ channel.Caller, req *leapmuxv1.GetWorkerSkillsRequest, sender channel.ResponseWriter) {
-	state, err := skills.LoadWorkerState(svc.DataDir)
-	if err != nil {
-		_ = sender.SendError(int32(codes.Internal), err.Error())
-		return
+func (svc *Service) workerSkillBinding() *leapmuxv1.SetupPolicyBinding {
+	descriptor, ok := svc.setupAssociation.Current()
+	if !ok {
+		return nil
 	}
+	return setupPolicyBinding(descriptor)
+}
+
+func (svc *Service) readWorkerSkillStatus(ctx context.Context, targets []skills.Target, projected *skills.WorkerState) (*leapmuxv1.GetWorkerSkillsResponse, error) {
+	var result *leapmuxv1.GetWorkerSkillsResponse
+	err := svc.newSetupHost().ReadWorkerSkillPolicy(ctx, svc.workerSkillBinding(), projected, func(policy developertools.WorkerSkillPolicy) error {
+		result = svc.buildWorkerSkillsResponseForState(ctx, policy, targets)
+		return nil
+	})
+	return result, err
+}
+
+func (svc *Service) handleGetWorkerSkills(ctx context.Context, _ channel.Caller, req *leapmuxv1.GetWorkerSkillsRequest, sender channel.ResponseWriter) {
 	targets, err := svc.requestedSkillTargets(req.GetTargets())
 	if err != nil {
 		_ = sender.SendError(int32(codes.InvalidArgument), err.Error())
 		return
 	}
-	filtered := state
-	if len(targets) > 0 {
-		filtered.Targets = targets
-	}
-	resp := svc.buildWorkerSkillsResponseForState(ctx, filtered)
-	if len(targets) > 0 {
-		resp.Targets = nil
-		for _, t := range state.Targets {
-			resp.Targets = append(resp.Targets, string(t))
-		}
+	resp, err := svc.readWorkerSkillStatus(ctx, targets, nil)
+	if err != nil {
+		_ = sender.SendError(int32(workerSkillsErrorCode(err)), err.Error())
+		return
 	}
 	sendMetadataOnlyResponse(sender, resp)
 }
@@ -102,73 +106,92 @@ func (svc *Service) handleDiffWorkerSkills(ctx context.Context, _ channel.Caller
 		_ = sender.SendError(int32(codes.InvalidArgument), err.Error())
 		return
 	}
-	if len(targets) == 0 {
-		st, e := skills.LoadWorkerState(svc.DataDir)
-		if e != nil {
-			_ = sender.SendError(int32(codes.Internal), e.Error())
-			return
-		}
-		targets = st.Targets
+	var reply *leapmuxv1.DiffWorkerSkillsResponse
+	host := svc.newSetupHost()
+	if targets == nil {
+		err = host.ReadWorkerSkillPolicy(ctx, svc.workerSkillBinding(), nil, func(policy developertools.WorkerSkillPolicy) error {
+			var err error
+			reply, err = svc.workerSkillDiff(ctx, req, targets, policy.State)
+			return err
+		})
+	} else {
+		err = host.ReadWorkerSkillFiles(ctx, func() error {
+			var err error
+			reply, err = svc.workerSkillDiff(ctx, req, targets, skills.WorkerState{})
+			return err
+		})
 	}
-	reply := new(leapmuxv1.DiffWorkerSkillsResponse)
-	total := 0
-	for _, target := range targets {
-		dir, e := skills.UserTargetDir(svc.HomeDir, target, os.Getenv)
-		if e != nil {
-			_ = sender.SendError(int32(codes.InvalidArgument), e.Error())
-			return
-		}
-		rows, e := developertools.DiffSkillRoot(ctx, dir, req.SkillNames, skills.DiffOptions{SkipNotInstalled: !req.IncludeMissing})
-		if e != nil {
-			_ = sender.SendError(int32(workerSkillsErrorCode(e)), e.Error())
-			return
-		}
-		for _, row := range rows {
-			for _, file := range row.Files {
-				diff := file.Diff
-				truncated := len(diff) > 64<<10
-				if truncated {
-					diff = diff[:64<<10]
-					for !utf8.ValidString(diff) && len(diff) > 0 {
-						diff = diff[:len(diff)-1]
-					}
-				}
-				total += len(diff) + len(file.RelPath) + len(row.Path) + len(row.Name) + 128
-				if total > contracts.MaxMessageSize {
-					_ = sender.SendError(int32(codes.ResourceExhausted), "compare fewer skill files at once")
-					return
-				}
-				reply.Files = append(reply.Files, &leapmuxv1.SetupSkillDiff{Target: string(target), Name: row.Name, Path: filepath.Join(dir, row.Name, filepath.FromSlash(file.RelPath)), State: string(row.State), RelativeFile: file.RelPath, UnifiedDiff: strings.ToValidUTF8(diff, ""), Truncated: truncated})
-			}
-		}
+	if err != nil {
+		_ = sender.SendError(int32(workerSkillsErrorCode(err)), err.Error())
+		return
 	}
 	sendMetadataOnlyResponse(sender, reply)
 }
 
-func (svc *Service) buildWorkerSkillsResponseForState(ctx context.Context, st skills.WorkerState) *leapmuxv1.GetWorkerSkillsResponse {
-	targets := st.Targets
+var errWorkerSkillDiffLimit = errors.New("compare fewer skill files at once")
+
+func (svc *Service) workerSkillDiff(ctx context.Context, req *leapmuxv1.DiffWorkerSkillsRequest, targets []skills.Target, state skills.WorkerState) (*leapmuxv1.DiffWorkerSkillsResponse, error) {
+	var pins map[skills.Target]skills.PinnedRoot
 	if targets == nil {
-		targets = []skills.Target{skills.TargetAgents}
+		targets, pins = state.Targets, state.ResolvedRoots
+	}
+	reply := new(leapmuxv1.DiffWorkerSkillsResponse)
+	total := 0
+	for _, target := range targets {
+		dir, err := skills.UserTargetDir(svc.HomeDir, target, os.Getenv)
+		if err != nil {
+			return nil, errors.Join(skills.ErrInvalidWorkerStateUpdate, err)
+		}
+		var pin *skills.PinnedRoot
+		if saved, ok := pins[target]; ok {
+			pin = &saved
+		}
+		rows, err := developertools.DiffSkillRoot(ctx, dir, pin, req.SkillNames, skills.DiffOptions{SkipNotInstalled: !req.IncludeMissing, ReviewPreview: true})
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			for _, file := range row.Files {
+				total += len(file.Diff) + len(file.RelPath) + len(row.Path) + len(row.Name) + 128
+				if total > contracts.MaxMessageSize {
+					return nil, errWorkerSkillDiffLimit
+				}
+				reply.Files = append(reply.Files, &leapmuxv1.SetupSkillDiff{
+					Target: string(target), Name: row.Name, State: string(row.State), RelativeFile: file.RelPath,
+					Path: filepath.Join(dir, row.Name, filepath.FromSlash(file.RelPath)), UnifiedDiff: file.Diff, Truncated: file.Truncated,
+				})
+			}
+		}
+	}
+	return reply, nil
+}
+
+func (svc *Service) buildWorkerSkillsResponseForState(ctx context.Context, policy developertools.WorkerSkillPolicy, targets []skills.Target) *leapmuxv1.GetWorkerSkillsResponse {
+	st := policy.State
+	if targets == nil {
+		targets = st.Targets
+	}
+	configuredTargets := make([]string, 0, len(st.Targets))
+	for _, target := range st.Targets {
+		configuredTargets = append(configuredTargets, string(target))
 	}
 
 	type resolvedTarget struct {
-		target      skills.Target
-		dir         string
-		statuses    []skills.SkillStatus
-		needsReview bool
+		target   skills.Target
+		dir      string
+		statuses []skills.SkillStatus
+		problem  error
 	}
 	resolved := make([]resolvedTarget, 0, len(targets))
 	targetNames := make([]string, 0, len(targets))
 	for _, t := range targets {
 		targetNames = append(targetNames, string(t))
 		var dir string
+		var err error
 		if svc.HomeDir != "" {
-			if d, err := skills.UserTargetDir(svc.HomeDir, t, os.Getenv); err == nil {
-				dir = d
-			}
+			dir, err = skills.UserTargetDir(svc.HomeDir, t, os.Getenv)
 		}
 		var statuses []skills.SkillStatus
-		var err error
 		if dir != "" {
 			var pin *skills.PinnedRoot
 			if saved, ok := st.ResolvedRoots[t]; ok {
@@ -177,10 +200,10 @@ func (svc *Service) buildWorkerSkillsResponseForState(ctx context.Context, st sk
 			statuses, err = developertools.InspectSkillRoot(ctx, dir, pin)
 		}
 		resolved = append(resolved, resolvedTarget{
-			target:      t,
-			dir:         dir,
-			statuses:    statuses,
-			needsReview: err != nil,
+			target:   t,
+			dir:      dir,
+			statuses: statuses,
+			problem:  err,
 		})
 	}
 
@@ -207,11 +230,14 @@ func (svc *Service) buildWorkerSkillsResponseForState(ctx context.Context, st sk
 					BundledVersion: bundledVersion,
 				}
 			}
-			if rt.needsReview {
+			var reason string
+			if rt.problem != nil {
 				disk.State = skills.StateNeedsReview
+				reason = rt.problem.Error()
 			}
 			states = append(states, disk.State)
 			targetStatuses = append(targetStatuses, &leapmuxv1.WorkerSkillTargetStatus{
+				Reason:           reason,
 				Target:           string(rt.target),
 				State:            string(disk.State),
 				InstalledVersion: disk.InstalledVersion,
@@ -235,15 +261,26 @@ func (svc *Service) buildWorkerSkillsResponseForState(ctx context.Context, st sk
 		})
 	}
 	return &leapmuxv1.GetWorkerSkillsResponse{
-		AutoSync:         st.AutoSync,
-		Targets:          targetNames,
-		PrimarySkillsDir: primaryDir,
-		Skills:           rows,
+		AutoSync:             st.AutoSync,
+		ConfiguredTargets:    configuredTargets,
+		StartupUpdatesActive: policy.StartupActive,
+		StartupUpdatesReason: policy.StartupReason,
+		Targets:              targetNames,
+		PrimarySkillsDir:     primaryDir,
+		Skills:               rows,
 	}
 }
 
 func workerSkillsErrorCode(err error) codes.Code {
 	switch {
+	case errors.Is(err, developertools.ErrSkillPolicyBusy):
+		return codes.Unavailable
+	case errors.Is(err, errWorkerSkillDiffLimit):
+		return codes.ResourceExhausted
+	case errors.Is(err, context.Canceled):
+		return codes.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return codes.DeadlineExceeded
 	case errors.Is(err, developertools.ErrFileReadRequired):
 		return codes.PermissionDenied
 	case errors.Is(err, skills.ErrUnknownSkill):
@@ -315,12 +352,14 @@ func (svc *Service) updateWorkerSkills(ctx context.Context, caller channel.Calle
 			Steps:      o.Steps,
 		})
 	}
-	resp := &leapmuxv1.UpdateWorkerSkillsResponse{
-		State:    svc.buildWorkerSkillsResponseForState(ctx, next),
-		Outcomes: protoOutcomes,
+	var projected *skills.WorkerState
+	if r.GetDryRun() {
+		projected = &next
 	}
-	if err != nil {
-		resp.Failure = err.Error()
+	status, statusErr := svc.readWorkerSkillStatus(ctx, nil, projected)
+	resp := &leapmuxv1.UpdateWorkerSkillsResponse{State: status, Outcomes: protoOutcomes}
+	if failure := errors.Join(err, statusErr); failure != nil {
+		resp.Failure = failure.Error()
 	}
 	return resp, codes.OK, nil
 }

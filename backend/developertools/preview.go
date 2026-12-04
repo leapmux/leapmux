@@ -24,6 +24,7 @@ type plannedChange struct {
 	recovery         pb.SetupRecovery
 	manual           string
 	expectedRevision string
+	skillOutcome     skills.Action
 }
 
 type destinationPlan struct {
@@ -358,7 +359,8 @@ func (h *Host) planDestination(ctx context.Context, s journalStore, intent *pb.S
 		return nil, err
 	}
 	out := &destinationPlan{intent: intent, response: &pb.PreviewSetupResponse{DestinationId: s.account.destinationID()}}
-	if len(intent.Predecessors) != 0 && intent.Mode != pb.SetupMode_SETUP_MODE_CONFIGURE {
+	if intent.Mode == pb.SetupMode_SETUP_MODE_RECOVER_SKILL_UNIT ||
+		len(intent.Predecessors) != 0 && intent.Mode != pb.SetupMode_SETUP_MODE_CONFIGURE {
 		if err := s.planUninstallRecovery(ctx, scan, state, out, options.rebuildingReview); err != nil {
 			return nil, err
 		}
@@ -535,7 +537,7 @@ func (h *Host) planDestination(ctx context.Context, s journalStore, intent *pb.S
 			}
 			c := fileChange(r, pb.SetupAction_SETUP_ACTION_INSTALL_SKILL, "Compare the installed and bundled skill file.")
 			c.review.Id = digestParts("compare", id)
-			c.review.Diff = skills.UnifiedDiff("a/"+r.row.Name, "b/"+r.row.Name, string(disk.content), want)
+			c.review.Diff, c.review.DiffTruncated = skills.ReviewUnifiedDiff("a/"+r.row.Name, "b/"+r.row.Name, string(disk.content), want)
 			out.add(c)
 			continue
 		}
@@ -615,13 +617,11 @@ func (h *Host) finishPlan(ctx context.Context, s journalStore, scan *inventory, 
 		c.review.Outcome = c.outcome
 		c.review.NextAction = c.recovery
 		c.review.ManualCommand = c.manual
-		if len(c.review.Diff) > 64<<10 {
-			// Avoid splitting a UTF-8 sequence before protobuf serialization.
-			c.review.Diff = strings.ToValidUTF8(c.review.Diff[:64<<10], "")
-			c.review.DiffTruncated = true
-		}
+		displayDiff, truncated := skills.FormatReviewDiff(c.review.Diff)
+		c.review.Diff = displayDiff
+		c.review.DiffTruncated = c.review.DiffTruncated || truncated
 		if c.step != nil {
-			c.review.BacksUpOriginal = c.review.Actionable && c.step.BeforeObjectId != "" && writesSetupFile(c.step, c.review.Action)
+			c.review.BacksUpOriginal = c.review.Actionable && c.step.BeforeObjectId != "" && c.step.RecoveryOperationId == "" && writesSetupFile(c.step, c.review.Action)
 			fileStep := proto.CloneOf(c.step)
 			fileStep.VerificationProjection = ""
 			evidence, err := revision(fileStep)

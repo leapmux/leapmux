@@ -49,6 +49,7 @@ func TestMarkerOnlyStartupReviewKeepsTheHeldSkillScope(t *testing.T) {
 		replacePayload bool
 		restoreRetired bool
 		atPublication  bool
+		relaxRoot      bool
 	}{
 		{name: "captured marker with current payloads", boundary: "capture"},
 		{name: "published marker", boundary: "publication"},
@@ -56,8 +57,12 @@ func TestMarkerOnlyStartupReviewKeepsTheHeldSkillScope(t *testing.T) {
 		{name: "foreign replacement after admission", boundary: "capture", updatedPayload: true, replacePayload: true},
 		{name: "foreign replacement before publication", boundary: "capture", replacePayload: true, atPublication: true},
 		{name: "retired file restored after admission", boundary: "capture", restoreRetired: true},
+		{name: "root permissions change before publication", boundary: "capture", atPublication: true, relaxRoot: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.relaxRoot && runtime.GOOS == "windows" {
+				t.Skip("exercises Unix directory write permissions")
+			}
 			_, fixture := newTestHost(t)
 			h, account := startupFixtureHost(t, fixture.Home, "worker-a")
 			root := filepath.Join(account.Home, ".agents", "skills")
@@ -151,8 +156,17 @@ func TestMarkerOnlyStartupReviewKeepsTheHeldSkillScope(t *testing.T) {
 			}
 			var original, foreign os.FileInfo
 			payloadPath := filepath.Join(dir, "SKILL.md")
-			if tc.replacePayload || tc.restoreRetired {
+			rootInfo, err := os.Stat(root)
+			require.NoError(t, err)
+			if tc.replacePayload || tc.restoreRetired || tc.relaxRoot {
 				changeDependency := func() {
+					if tc.relaxRoot {
+						require.NoError(t, os.Chmod(root, rootInfo.Mode().Perm()|0o022))
+						t.Cleanup(func() { _ = os.Chmod(root, rootInfo.Mode().Perm()) })
+						foreign, err = os.Stat(payloadPath)
+						require.NoError(t, err)
+						return
+					}
 					if tc.restoreRetired {
 						require.NoError(t, os.WriteFile(retiredPath, []byte(retiredContent), 0o600))
 						foreign, err = testutil.StatByHandle(retiredPath)
@@ -216,7 +230,7 @@ func TestMarkerOnlyStartupReviewKeepsTheHeldSkillScope(t *testing.T) {
 				assert.Equal(t, pb.SetupRecovery_SETUP_RECOVERY_UNSPECIFIED, result.Receipt.Items[0].NextAction)
 				assert.False(t, result.Receipt.Items[0].CanSupersede)
 			}
-			if tc.replacePayload || tc.restoreRetired {
+			if tc.replacePayload || tc.restoreRetired || tc.relaxRoot {
 				require.NotNil(t, foreign, "the fixture must change after durable admission")
 				assert.Equal(t, pb.SetupRecovery_SETUP_RECOVERY_REVIEW_AGAIN, result.Receipt.Items[0].NextAction)
 				if runtime.GOOS == "windows" {
@@ -226,6 +240,10 @@ func TestMarkerOnlyStartupReviewKeepsTheHeldSkillScope(t *testing.T) {
 				}
 				if tc.replacePayload {
 					require.False(t, os.SameFile(original, foreign))
+					retained, err := os.Stat(payloadPath)
+					require.NoError(t, err)
+					assert.True(t, os.SameFile(foreign, retained))
+				} else if tc.relaxRoot {
 					retained, err := os.Stat(payloadPath)
 					require.NoError(t, err)
 					assert.True(t, os.SameFile(foreign, retained))
@@ -243,6 +261,7 @@ func TestMarkerOnlyStartupReviewKeepsTheHeldSkillScope(t *testing.T) {
 				require.Len(t, failed.Receipt.Items, 1)
 				held := failed.Receipt.Items[0]
 				require.True(t, held.CanSupersede)
+				assert.Equal(t, pb.SetupMode_SETUP_MODE_UNSPECIFIED, held.GetRecoveryMode())
 				h.config.AdmitUnit = nil
 				h.beforePublication = nil
 				reviewRequest.Predecessors[0] = &pb.SetupPredecessor{
@@ -253,6 +272,8 @@ func TestMarkerOnlyStartupReviewKeepsTheHeldSkillScope(t *testing.T) {
 				if tc.replacePayload {
 					require.NoError(t, os.Remove(payloadPath))
 					require.NoError(t, os.Rename(payloadPath+".original", payloadPath))
+				} else if tc.relaxRoot {
+					require.NoError(t, os.Chmod(root, rootInfo.Mode().Perm()))
 				} else {
 					require.NoError(t, os.Remove(retiredPath))
 				}

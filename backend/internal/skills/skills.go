@@ -153,7 +153,7 @@ const (
 )
 
 // AggregateState rolls up per-target states for one skill by worst-case
-// severity: unmanaged > modified > outdated > not_installed > up_to_date.
+// severity: needs_review > unmanaged > modified > outdated > not_installed > up_to_date.
 // An empty slice returns StateNotInstalled.
 func AggregateState(states []State) State {
 	if len(states) == 0 {
@@ -935,7 +935,7 @@ func inspectSkillRootDetailed(skillRoot *os.Root, s Skill, st SkillStatus, retai
 			modified = true
 		}
 	}
-	if replaced || !bundleMatches && (modified || newFileConflict) {
+	if replaced || modified || newFileConflict {
 		st.State = StateModified
 		return skillInspection{status: st, marker: marker, diskBytes: diskBytes}
 	}

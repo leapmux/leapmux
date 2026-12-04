@@ -28,6 +28,7 @@ func configureSkillFixture(t *testing.T, svc *Service) {
 	require.NoError(t, err)
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	svc.HomeDir, svc.DataDir = home, dir
 	svc.WorkerID = "fixture-worker"
 	svc.SetupAuthority = "fixture-hub"

@@ -431,8 +431,12 @@ func (h *Host) executeJournal(ctx context.Context, s journalStore, j *pb.SetupJo
 // The account lock protects the policy and every file precondition until the
 // first write. Each file writer checks its precondition again at publication.
 func (h *Host) preflightStartupUnit(ctx context.Context, s journalStore, j *pb.SetupJournal, unit *pb.SetupJournalUnit) error {
-	if err := h.validateStartupPolicy(s, j); err != nil {
+	policy, err := h.validateStartupPolicy(s, j)
+	if err != nil {
 		return err
+	}
+	if !h.startupSkillUnitRootEligible(s.account, policy, unit.UnitId) {
+		return ErrReviewChanged
 	}
 	for _, step := range j.Steps {
 		if step.UnitId == unit.UnitId && step.Progress != pb.SetupFileProgress_SETUP_FILE_PROGRESS_RECORDED {
@@ -450,28 +454,28 @@ func (h *Host) preflightStartupUnit(ctx context.Context, s journalStore, j *pb.S
 	return nil
 }
 
-func (h *Host) validateStartupPolicy(s journalStore, j *pb.SetupJournal) error {
+func (h *Host) validateStartupPolicy(s journalStore, j *pb.SetupJournal) (skills.WorkerState, error) {
 	startup := j.GetStartupRefresh()
 
 	policy, e := skills.LoadWorkerState(h.config.PolicyDirectory)
 	if e != nil {
-		return e
+		return skills.WorkerState{}, e
 	}
 	data, e := skills.RecordBytes(policy)
 	if e != nil {
-		return e
+		return skills.WorkerState{}, e
 	}
 	accountState, e := readAccountState(s.account)
 	if e != nil {
-		return e
+		return skills.WorkerState{}, e
 	}
 	if policyIsSuspended(accountState, startup.Binding) {
-		return ErrReviewChanged
+		return skills.WorkerState{}, ErrReviewChanged
 	}
 	if !policy.AutoSync || !proto.Equal(startup.Binding, policy.PolicyBinding) || blockDigest(string(data)) != startup.PolicyRevision {
-		return ErrReviewChanged
+		return skills.WorkerState{}, ErrReviewChanged
 	}
-	return nil
+	return policy, nil
 }
 
 func reviewPendingItems(j *pb.SetupJournal, unitID string, reason error) {
@@ -511,6 +515,12 @@ func commitMetadata(ctx context.Context, a Account, j *pb.SetupJournal, step *pb
 		return err
 	}
 	if step.ConfirmPolicy != nil && sameBinding(step.ConfirmPolicy, j.PolicyBinding) {
+		if step.Path == "" {
+			policy, err := observeRegular(ctx, filepath.Join(j.PolicyDirectory, skills.WorkerStateFileName), false)
+			if err != nil || policy.missing != "" || policy.revision() != step.BeforeIdentity {
+				return errors.Join(ErrReviewChanged, err)
+			}
+		}
 		state.SuspendedPolicies = slices.DeleteFunc(state.SuspendedPolicies, func(p *pb.SetupPolicyBinding) bool { return sameBinding(p, step.ConfirmPolicy) })
 	}
 	if step.StandaloneSelection != nil {

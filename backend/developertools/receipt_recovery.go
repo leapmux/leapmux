@@ -117,6 +117,7 @@ func (s journalStore) projectReceipt(ctx context.Context, j *pb.SetupJournal, ow
 			}
 		}
 	}
+	skillUnits := skillRecoveryUnits(j)
 	for _, item := range r.Items {
 		if conflictingUnits[item.UnitId] {
 			if item.Outcome == pb.SetupOutcome_SETUP_OUTCOME_NOT_STARTED {
@@ -134,6 +135,9 @@ func (s journalStore) projectReceipt(ctx context.Context, j *pb.SetupJournal, ow
 			}
 		} else if held[item.UnitId] && item.NextAction == pb.SetupRecovery_SETUP_RECOVERY_REVIEW_AGAIN {
 			item.CanSupersede = true
+			if skillUnits[item.UnitId] {
+				item.RecoveryMode = pb.SetupMode_SETUP_MODE_RECOVER_SKILL_UNIT
+			}
 		}
 	}
 	if j.GetRequest() != nil {
