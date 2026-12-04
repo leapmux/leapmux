@@ -10,9 +10,10 @@ import { readNativeSidebarSnapshot } from '../helpers/nativeSidebarSnapshot'
 import { ANTIGRAVITY_BACKGROUND_TASK_ID_CAPTURE, antigravityManageTaskToolCall } from '../helpers/providerToolCalls'
 import { uniqueMarker } from '../helpers/shellArguments'
 import { backgroundTaskRows, expandBackgroundTasksSection, expectRowBecomesFinal } from '../helpers/subagentRegistry'
-import { assistantBubbles, chooseSettingsOption, expectNoControlBanner, sendMessage, toolCallRow, waitForAgentIdle, waitForSettingsIdle } from '../helpers/ui'
+import { assistantBubbles, expectNoControlBanner, sendMessage, toolCallRow, waitForAgentIdle } from '../helpers/ui'
 import { exerciseUngroupedNativeChildren, expectRowsInWorkflowGroup } from '../helpers/workflowGrouping'
 import { openAntigravityRunningChild, scriptAntigravityWorkflow } from './childScenarios'
+import { bypassToolRequests } from './scenarios'
 
 /** Expect `count` agent rows, each with the status. */
 async function expectAgentRowStatuses(rows: Locator, count: number, status: 'running' | 'succeeded' | 'stopped'): Promise<void> {
@@ -41,8 +42,7 @@ antigravityTest('keeps two exact native child UUIDs distinct without an invented
  */
 antigravityTest('runs the agents of a native workflow under its group, with commands that Bypass approves, across a reload', async ({ native }) => {
   const { page, modelScript } = native
-  await chooseSettingsOption(page, 'permissionMode-bypass')
-  await waitForSettingsIdle(page)
+  await bypassToolRequests(native)
   const parent = await currentNativeAgent(native)
   const workflow = await scriptAntigravityWorkflow(native, { agentCount: 2, gated: true })
   const gates = workflow.gates
@@ -144,8 +144,7 @@ antigravityTest('runs the agents of a native workflow under its group, with comm
  */
 antigravityTest('stops the agents of a native workflow that the parent kills', async ({ native }) => {
   const { page, modelScript } = native
-  await chooseSettingsOption(page, 'permissionMode-bypass')
-  await waitForSettingsIdle(page)
+  await bypassToolRequests(native)
   const parent = await currentNativeAgent(native)
   const workflow = await scriptAntigravityWorkflow(native, { agentCount: 2, gated: true })
   const killGate = `antigravity-workflow-kill-${uniqueMarker()}`

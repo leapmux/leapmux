@@ -65,7 +65,7 @@ func (a *Agent) applyStep(state *cascadeState, index int, step antigravityStep, 
 	}
 	a.linkChildren(state, index, step)
 	if step.runsWorkflow() && !isOpenStepStatus(step.Status) {
-		a.retireWorkflowAgents(state, index)
+		a.retireWorkflowAgents(state, index, step.Status)
 	}
 	if step.Type == contracts.AntigravityStepTypeErrorMessage && !isOpenStepStatus(step.Status) {
 		a.Mu.Lock()
@@ -543,14 +543,15 @@ func (state *cascadeState) turnEndLocked(completion agent.MessageCompletion) (ag
 // turn the workflow started and that ended with no finish step. agy fails such
 // an agent: it asks the agent three times to call finish, then ends the turn
 // with no error step, and the workflow states the agent as failed. A turn
-// that answers the user's own input to the agent's tab needs no finish. The
-// caller holds a.Mu.
+// that answers the user's own input to the agent's tab needs no finish, and
+// neither does any other child: a swarm worker's turn holds no finish step,
+// although its row is grouped too. The caller holds a.Mu.
 func (state *cascadeState) missedFinishLocked() bool {
 	if state.parent == nil || len(state.inputReplies) > 0 {
 		return false
 	}
 	record := state.parent.childKeys[state.id]
-	if record == nil || record.groupKey == "" {
+	if record == nil || record.kind != childWorkflowAgent {
 		return false
 	}
 	for index := range state.turnSteps {

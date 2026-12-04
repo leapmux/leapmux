@@ -329,18 +329,6 @@ func TestAgentMessageSenderTieCheck(t *testing.T) {
 	assert.ErrorContains(t, update(userMessage, "sender-tab", claude), "CHECK constraint failed", "a user message must state no sender")
 	assert.NoError(t, update(agentMessageOrdinal, "sender-tab", claude), "an agent message with its sender must remain valid")
 	assert.NoError(t, update(userMessage, "", nil), "a user message with no sender must remain valid")
-
-	// The sender's title belongs to the sender: a row with no sender holds no
-	// title, and a sender without a title (an agent that the user never named)
-	// is valid.
-	setTitle := func(title string) error {
-		_, err := store.ExecContext(t.Context(), "UPDATE agent_input_queue_items SET sender_title = ?", title)
-		return err
-	}
-	assert.ErrorContains(t, setTitle("Fix flaky spec"), "CHECK constraint failed", "a title with no sender must fail")
-	require.NoError(t, update(agentMessageOrdinal, "sender-tab", claude))
-	assert.NoError(t, setTitle("Fix flaky spec"), "an agent message keeps its sender's title")
-	assert.NoError(t, setTitle(""), "a sender with no title must remain valid")
 }
 
 func TestGoalUnknownStorageAcceptsFiveAndRejectsDerivedDormantSix(t *testing.T) {

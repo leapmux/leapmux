@@ -1,5 +1,5 @@
 import type { MockModelToolCall } from './mockModelScript'
-import type { QuestionRequest, TodoStatus } from './providerToolCalls'
+import type { AntigravitySwarmArguments, QuestionRequest, TodoStatus } from './providerToolCalls'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -15,8 +15,10 @@ import {
   ANTIGRAVITY_BACKGROUND_TASK_ID_CAPTURE,
   antigravityFinishToolCall,
   antigravityManageTaskToolCall,
+  antigravityPostMessageToolCall,
   antigravityRunWorkflowToolCall,
   antigravitySendMessageToolCall,
+  antigravitySwarmToolCall,
   askUserQuestionToolCall,
   backgroundBashToolCall,
   bashToolCall,
@@ -4581,6 +4583,57 @@ describe('antigravityManageTaskToolCall', () => {
       id: 'kill-1',
       name: 'manage_task',
       arguments: { Action: 'kill', TaskId: '{{taskId}}' },
+    })
+  })
+})
+
+describe('antigravitySwarmToolCall', () => {
+  it('passes a title action in the native lowercase argument names', () => {
+    expect(antigravitySwarmToolCall('title-1', { action: 'title', title: 'the parser rewrite' })).toEqual({
+      id: 'title-1',
+      name: 'swarm',
+      arguments: { action: 'title', title: 'the parser rewrite' },
+    })
+  })
+
+  it('passes the worker name and its brief for an add action', () => {
+    expect(antigravitySwarmToolCall('add-1', { action: 'add', name: 'parser', brief: 'You own src/parser.rs.' })).toEqual({
+      id: 'add-1',
+      name: 'swarm',
+      arguments: { action: 'add', name: 'parser', brief: 'You own src/parser.rs.' },
+    })
+  })
+
+  it('passes the worker name for a kill action', () => {
+    expect(antigravitySwarmToolCall('kill-1', { action: 'kill', name: 'parser' })).toEqual({
+      id: 'kill-1',
+      name: 'swarm',
+      arguments: { action: 'kill', name: 'parser' },
+    })
+  })
+
+  it('copies the request, so a later change to the request leaves the call unchanged', () => {
+    const request: AntigravitySwarmArguments = { action: 'title', title: 'first' }
+    const call = antigravitySwarmToolCall('title-2', request)
+    request.title = 'second'
+    expect(call.arguments).toEqual({ action: 'title', title: 'first' })
+  })
+})
+
+describe('antigravityPostMessageToolCall', () => {
+  it('posts to one channel of the board', () => {
+    expect(antigravityPostMessageToolCall('post-1', { text: '@coordinator [done]', channel: 'parser' })).toEqual({
+      id: 'post-1',
+      name: 'post_message',
+      arguments: { text: '@coordinator [done]', channel: 'parser' },
+    })
+  })
+
+  it('posts to the whole board with no channel argument', () => {
+    expect(antigravityPostMessageToolCall('post-2', { text: '@all stop' })).toEqual({
+      id: 'post-2',
+      name: 'post_message',
+      arguments: { text: '@all stop' },
     })
   })
 })

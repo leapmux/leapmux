@@ -124,6 +124,11 @@ export function antigravityToolName(step: AntigravityStep): string {
   return pickString(step.toolCall, 'name')
 }
 
+/** The render info that the language server writes for display in a finished generic step, or null for none. */
+export function antigravityRenderInfo(step: AntigravityStep): Record<string, unknown> | null {
+  return pickObject(pickObject(pickObject(step.raw, 'generic'), 'result'), 'stepRenderInfo')
+}
+
 export function antigravityGenericResult(step: AntigravityStep): string {
   const generic = pickObject(step.raw, 'generic')
   const result = pickObject(generic, 'result')

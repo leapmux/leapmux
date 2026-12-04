@@ -13,7 +13,8 @@
     "stepTypes",
     "stepStatuses",
     "permissionActions",
-    "toolNames"
+    "toolNames",
+    "swarmActions"
   ],
   "$defs": {
     "table": {
@@ -55,6 +56,9 @@
       "$ref": "#/$defs/table"
     },
     "toolNames": {
+      "$ref": "#/$defs/table"
+    },
+    "swarmActions": {
       "$ref": "#/$defs/table"
     }
   }

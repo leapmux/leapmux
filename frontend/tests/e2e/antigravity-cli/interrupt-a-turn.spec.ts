@@ -15,7 +15,8 @@ import { backgroundBashToolCall } from '../helpers/providerToolCalls'
 import { retryUntilPass } from '../helpers/retryUntilPass'
 import { quotePosixShellArgument, uniqueMarker } from '../helpers/shellArguments'
 import { backgroundTaskRows, expandBackgroundTasksSection } from '../helpers/subagentRegistry'
-import { assistantBubbles, chooseSettingsOption, interruptButton, resumePausedQueue, sendMessage, waitForAgentIdle, waitForSettingsIdle } from '../helpers/ui'
+import { assistantBubbles, interruptButton, resumePausedQueue, sendMessage, waitForAgentIdle } from '../helpers/ui'
+import { bypassToolRequests } from './scenarios'
 
 for (const kind of ['model', 'tool'] as const) {
   antigravityTest(`interrupts a held native ${kind} turn and keeps the session usable`, async ({ native, modelScript }) => {
@@ -39,8 +40,7 @@ for (const kind of ['model', 'tool'] as const) {
 }
 
 antigravityTest('stops the actual background shell after its foreground turn ends', async ({ native, page, modelScript }) => {
-  await chooseSettingsOption(page, 'permissionMode-bypass')
-  await waitForSettingsIdle(page)
+  await bypassToolRequests(native)
   const marker = uniqueMarker()
   await sendNativeAnswer(native, `Keep BACKGROUNDCONTEXT${marker}.`, `BACKGROUNDANSWER${marker}`)
   const before = await currentNativeAgent(native)

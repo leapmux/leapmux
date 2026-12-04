@@ -71,9 +71,7 @@ func dispatchCapturing(t *testing.T, caller Caller, req *leapmuxv1.InnerRpcReque
 // could state it would claim to be an agent of its choosing.
 func TestDispatcher_RefusesACallSourceOnAChannelThatNoSiblingOpened(t *testing.T) {
 	t.Parallel()
-	source := &leapmuxv1.CallSource{TabId: "agent-on-A", Agent: &leapmuxv1.CallSourceAgent{
-		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, Title: "Fix flaky spec",
-	}}
+	source := &leapmuxv1.CallSource{TabId: "agent-on-A", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}
 	callers := map[string]Caller{
 		"the browser":       NewCaller(userid.MustNew("user-1"), authscope.NonAdminGrant()),
 		"a local IPC token": LocalAgentCaller(userid.MustNew("user-1")),
@@ -111,30 +109,29 @@ func TestDispatcher_RefusesACallSourceOnAChannelThatNoSiblingOpened(t *testing.T
 }
 
 // On a relay channel the source becomes the caller's: the handler stamps the
-// tab of the sibling Worker, and the agent that the sibling stated, as it
-// stamps a local tab.
+// tab of the sibling Worker, and the provider of the agent that the sibling
+// stated, as it stamps a local tab.
 func TestDispatcher_ReadsTheCallSourceOfARelayedCall(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		name      string
-		source    *leapmuxv1.CallSource
-		wantTabID string
-		wantAgent SourceAgent
+		name         string
+		source       *leapmuxv1.CallSource
+		wantTabID    string
+		wantProvider leapmuxv1.AgentProvider
 	}{
 		{
-			name: "an agent tab",
-			source: &leapmuxv1.CallSource{TabId: "agent-on-A", Agent: &leapmuxv1.CallSourceAgent{
-				Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, Title: "Fix flaky spec",
-			}},
-			wantTabID: "agent-on-A",
-			wantAgent: SourceAgent{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, Title: "Fix flaky spec"},
+			name:         "an agent tab",
+			source:       &leapmuxv1.CallSource{TabId: "agent-on-A", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE},
+			wantTabID:    "agent-on-A",
+			wantProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 		},
 		{
-			name:      "an agent with no title",
-			source:    &leapmuxv1.CallSource{TabId: "agent-on-A", Agent: &leapmuxv1.CallSourceAgent{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}},
-			wantTabID: "agent-on-A",
-			wantAgent: SourceAgent{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX},
+			name:         "an agent tab of another provider",
+			source:       &leapmuxv1.CallSource{TabId: "agent-on-A", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX},
+			wantTabID:    "agent-on-A",
+			wantProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
 		},
+		// A terminal tab runs no agent, so the sibling states no provider.
 		{name: "a terminal tab", source: &leapmuxv1.CallSource{TabId: "term-on-A"}, wantTabID: "term-on-A"},
 		// A quake terminal of the sibling has no tab, so the sibling states no
 		// source at all.
@@ -149,23 +146,21 @@ func TestDispatcher_ReadsTheCallSourceOfARelayedCall(t *testing.T) {
 			codes, _ := w.refusals()
 			assert.Empty(t, codes)
 			assert.Equal(t, tc.wantTabID, got.SourceTabID)
-			assert.Equal(t, tc.wantAgent, got.SourceAgent)
+			assert.Equal(t, tc.wantProvider, got.SourceProvider)
 			assert.Equal(t, "worker-A", got.RelayWorkerID, "the caller keeps the relay")
 			assert.Equal(t, "user-1", got.UserID.String())
 		})
 	}
 }
 
-// A source that specifies no tab, or an agent of no known provider, cannot be
-// stamped, so the call fails instead of running with half a provenance.
+// A source that specifies no tab, or a provider that no enum value declares,
+// cannot be stamped, so the call fails instead of running with half a
+// provenance.
 func TestDispatcher_RefusesAMalformedCallSource(t *testing.T) {
 	t.Parallel()
 	cases := map[string]*leapmuxv1.CallSource{
-		"no tab":                  {Agent: &leapmuxv1.CallSourceAgent{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}},
-		"an agent of no provider": {TabId: "agent-on-A", Agent: &leapmuxv1.CallSourceAgent{Title: "Fix flaky spec"}},
-		"an agent of an unknown provider": {TabId: "agent-on-A", Agent: &leapmuxv1.CallSourceAgent{
-			Provider: leapmuxv1.AgentProvider(9999),
-		}},
+		"no tab":              {AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE},
+		"an unknown provider": {TabId: "agent-on-A", AgentProvider: leapmuxv1.AgentProvider(9999)},
 	}
 	for name, source := range cases {
 		t.Run(name, func(t *testing.T) {

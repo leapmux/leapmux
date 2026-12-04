@@ -614,9 +614,9 @@ enum AgentInputKind {
   // the control token of an agent's tab, the recipient's own included, becomes
   // this kind, with the sender stamped from the token, so no caller can forge
   // or drop the provenance. A call that a sibling Worker relays carries the
-  // sender that the sibling stamped from its own token (see CallSource). The agent receives it with a header that names the sender and
-  // states that it is not the operator's instruction. External enqueue refuses
-  // it as a requested kind.
+  // sender that the sibling stamped from its own token (see CallSource). The
+  // agent reads the text exactly as the sender wrote it. The transcript and the
+  // queue state the sender. External enqueue refuses it as a requested kind.
   AGENT_INPUT_KIND_AGENT_MESSAGE = 9;
 }
 

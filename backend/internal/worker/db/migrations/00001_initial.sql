@@ -403,17 +403,14 @@ CREATE TABLE agent_input_queue_items (
     -- the caller's control token, or from the sender that a sibling Worker
     -- states for a call that it relays. Empty for every other kind. The
     -- provider is an AgentProvider ordinal, NULL exactly when the tab id is
-    -- empty. The provider and the title are copies, kept because the sender's
-    -- row can be purged while the message waits, and the row of a sender on a
-    -- sibling Worker is never here. The title is the one that the sender had
-    -- The title is the one that the sender had when it sent the message, and
-    -- it may be empty. TestEnumColumnChecksMatchTheirProtoRanges pins the
+    -- empty. The provider is a copy, kept because the sender's row can be
+    -- purged while the message waits, and the row of a sender on a sibling
+    -- Worker is never here. TestEnumColumnChecksMatchTheirProtoRanges pins the
     -- sender_provider range.
     sender_tab_id   TEXT NOT NULL DEFAULT '',
     sender_provider INTEGER
         CHECK (sender_provider IS NULL OR typeof(sender_provider) = 'integer')
         CHECK (sender_provider BETWEEN 1 AND 31),
-    sender_title    TEXT NOT NULL DEFAULT '',
     text            TEXT NOT NULL DEFAULT '',
     target_mode     TEXT NOT NULL DEFAULT '',
     prepare_context INTEGER NOT NULL DEFAULT 0 CHECK (prepare_context IN (0, 1)),
@@ -446,8 +443,7 @@ CREATE TABLE agent_input_queue_items (
     -- a CHECK cannot bind a parameter, and TestAgentMessageSenderTieCheck pins
     -- the ordinal.
     CHECK ((kind = 9) = (sender_tab_id <> '')),
-    CHECK ((sender_tab_id = '') = (sender_provider IS NULL)),
-    CHECK (sender_tab_id <> '' OR sender_title = '')
+    CHECK ((sender_tab_id = '') = (sender_provider IS NULL))
 );
 -- The order of the inputs that the queue holds.
 CREATE UNIQUE INDEX idx_agent_input_queue_order

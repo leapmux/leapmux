@@ -1,6 +1,10 @@
 package antigravity
 
 import (
+	"context"
+	"encoding/json"
+	"log/slog"
+
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
@@ -96,13 +100,57 @@ func cascadeConfigForToken(token, workspace string) map[string]any {
 	}
 }
 
-func slashCommandItem(name string) map[string]any {
-	return map[string]any{"item": map[string]any{"slashCommand": map[string]any{
-		"info": map[string]any{"name": name, "type": antigravitySystemSlashCommand},
-	}}}
+// listedSlashCommand is one slash command that GetSlashCommands listed: its
+// name, its type, and the whole info object that the language server returned
+// for it.
+type listedSlashCommand struct {
+	Name string
+	Type string
+	Info json.RawMessage
 }
 
-func (a *Agent) loadSlashCommands() {
+// listedSlashCommandLocked returns the info object of the first listed command
+// of the name. A non-empty commandType also requires that type, and an empty
+// one takes any type. The caller holds a.Mu.
+func (a *Agent) listedSlashCommandLocked(name, commandType string) (json.RawMessage, bool) {
+	for _, command := range a.slashCommands {
+		if command.Name == name && (commandType == "" || command.Type == commandType) {
+			return command.Info, true
+		}
+	}
+	return nil, false
+}
+
+// slashCommandItem is the input item that runs the slash command whose info
+// object is info.
+func slashCommandItem(info json.RawMessage) map[string]any {
+	return map[string]any{"item": map[string]any{"slashCommand": map[string]any{"info": info}}}
+}
+
+// systemSlashCommandInfoLocked returns the info object of the system command
+// name, which LeapMux sends on its own (plan mode, a compaction), as
+// GetSlashCommands listed it. A skill that has the same name is never it. A
+// system command that the list lacks, as when the call failed at startup, gets
+// an info object that states only the name and the system type, which the
+// language server resolves by the name. The caller holds a.Mu.
+func (a *Agent) systemSlashCommandInfoLocked(name string) json.RawMessage {
+	if info, ok := a.listedSlashCommandLocked(name, antigravitySystemSlashCommand); ok {
+		return info
+	}
+	info, err := json.Marshal(map[string]string{"name": name, "type": antigravitySystemSlashCommand})
+	if err != nil {
+		// A map of two strings always encodes.
+		panic(err)
+	}
+	return info
+}
+
+// loadSlashCommands lists the slash commands of the root. A read that fails
+// is tried again (retryLanguageServerRead), because one failed read would
+// leave every typed skill command, /swarm included, plain text for the life
+// of the agent. A read that keeps failing keeps the list that the agent holds,
+// and logs a warning. The start never fails for it.
+func (a *Agent) loadSlashCommands(ctx context.Context) {
 	a.Mu.Lock()
 	if a.root == nil {
 		a.Mu.Unlock()
@@ -112,12 +160,20 @@ func (a *Agent) loadSlashCommands() {
 	config, err := a.cascadeConfigLocked()
 	a.Mu.Unlock()
 	if err != nil {
+		slog.Warn("antigravity list the slash commands", "agent_id", a.AgentID(), "cascade_id", id, "error", err)
 		return
 	}
-	commands, err := a.rpc.slashCommands(a.Context(), id, config)
-	if err == nil {
-		a.Mu.Lock()
-		a.slashCommands = commands
-		a.Mu.Unlock()
+	var commands []listedSlashCommand
+	err = a.retryLanguageServerRead(ctx, func(ctx context.Context) error {
+		var err error
+		commands, err = a.rpc.slashCommands(ctx, id, config)
+		return err
+	})
+	if err != nil {
+		slog.Warn("antigravity list the slash commands", "agent_id", a.AgentID(), "cascade_id", id, "error", err)
+		return
 	}
+	a.Mu.Lock()
+	a.slashCommands = commands
+	a.Mu.Unlock()
 }

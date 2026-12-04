@@ -159,10 +159,7 @@ func TestOpenAgentSpawnedByAgentLineage(t *testing.T) {
 
 	// 3. Relayed sibling-Worker agent caller stamps spawned_by_agent_id.
 	relayedResp := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher,
-		relayedCaller("remote-agent-9", channel.SourceAgent{
-			Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
-			Title:    "Remote Coordinator",
-		}),
+		relayedCaller("remote-agent-9", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX),
 		&leapmuxv1.OpenAgentRequest{
 			WorkingDir:    workingDir,
 			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC,

@@ -207,6 +207,38 @@ SET description = sqlc.arg(description),
 WHERE owner_agent_id = sqlc.arg(owner_agent_id)
   AND row_key = sqlc.arg(row_key);
 
+-- GetNewestAgentBackgroundTaskGroupLabel reads the label of the newest row
+-- (highest seq) of a registry group that states a label. A row with no label
+-- does not know the group's heading, so it never hides the label of an older
+-- row. It reads the table, not the capped display cache, so a group whose rows
+-- all left the cache still has its label.
+-- name: GetNewestAgentBackgroundTaskGroupLabel :one
+SELECT group_label FROM agent_background_tasks
+WHERE owner_agent_id = sqlc.arg(owner_agent_id) AND group_key = sqlc.arg(group_key)
+  AND group_label <> ''
+ORDER BY seq DESC
+LIMIT 1;
+
+-- RelabelAgentBackgroundTaskGroup gives every row of a registry group a new
+-- label. It changes only the label and updated_at, so no row's lifecycle or
+-- linkage changes. A row that already holds the label is left alone, and the
+-- keys of the changed rows come back so the caller updates its cache.
+-- name: RelabelAgentBackgroundTaskGroup :many
+UPDATE agent_background_tasks
+SET group_label = sqlc.arg(group_label),
+    updated_at = sqlc.arg(updated_at)
+WHERE owner_agent_id = sqlc.arg(owner_agent_id)
+  AND group_key = sqlc.arg(group_key)
+  AND group_label <> sqlc.arg(group_label)
+RETURNING row_key;
+
+-- ListAgentBackgroundTaskRowKeysByGroup lists the row keys of a registry group,
+-- oldest first. It reads the table, so a row past the display cap counts.
+-- name: ListAgentBackgroundTaskRowKeysByGroup :many
+SELECT row_key FROM agent_background_tasks
+WHERE owner_agent_id = sqlc.arg(owner_agent_id) AND group_key = sqlc.arg(group_key)
+ORDER BY seq;
+
 -- ResequenceAgentBackgroundTask gives a row a new seq, for one the display cache
 -- re-admitted after the cap evicted it.
 --

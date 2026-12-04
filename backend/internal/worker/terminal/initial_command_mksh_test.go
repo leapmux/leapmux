@@ -14,8 +14,6 @@ import (
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 func TestMkshInitialCommandPreservesNativeProfileSelection(t *testing.T) {
@@ -74,7 +72,7 @@ lm_profile="$lm_profile-selected"
 					if tc.inherited {
 						env = append(env, "ENV="+filepath.Join(home, "inherited rc"))
 					}
-					term, err := Start(testutil.DeadlineContext(t), Options{
+					term, err := Start(realShellContext(t), Options{
 						ID: "mksh-startup", Shell: shell, WorkingDir: home, InitialCommandDir: worker, ExtraEnv: env,
 						InitialCommand: `lm_retained=$(lm_profile_value)
 printf 'MKSH_VALUE_%s\n' "$lm_retained"
@@ -96,13 +94,13 @@ printf '%s|%s' "$$" "$lm_retained" > "$LEAPMUX_TEST_INITIAL"`,
 						term.Wait()
 					})
 					want := fmt.Sprintf("%d|%s", term.shellPID, tc.retained)
-					testutil.RequireEventually(t, func() bool {
+					requireShellEventually(t, func() bool {
 						data, err := os.ReadFile(initial)
 						screen, _ := term.ScreenSnapshot()
 						return err == nil && string(data) == want && strings.Contains(string(screen), "MKSH_VALUE_"+tc.retained)
 					}, "the original shell runs the command after its profiles")
 					require.NoError(t, term.SendInput([]byte(`printf '%s|%s' "$$" "$lm_retained" > "$LEAPMUX_TEST_NEXT"`+"\r")))
-					testutil.RequireEventually(t, func() bool {
+					requireShellEventually(t, func() bool {
 						data, err := os.ReadFile(next)
 						return err == nil && string(data) == want
 					}, "the next prompt keeps the command state")

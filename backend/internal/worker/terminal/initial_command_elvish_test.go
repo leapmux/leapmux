@@ -85,18 +85,18 @@ echo 'ELVISH_STARTUP_OUTPUT'
 		term.Stop()
 		term.Wait()
 	})
-	testutil.RequireEventually(t, func() bool {
+	requireShellEventually(t, func() bool {
 		screen, _ := term.ScreenSnapshot()
 		return strings.Contains(string(screen), "ELVISH_STARTUP_OUTPUT") &&
 			strings.Contains(string(screen), "ELVISH_STARTUP_PROMPT")
 	}, "the original shell should execute the initial command and return to the profile prompt")
 	require.NoError(t, term.SendInput([]byte(`echo $pid $counter $common:label $value (has-env LEAPMUX_INITIAL_COMMAND_FILE) > $E:LEAPMUX_TEST_STATE; edit:command-history &cmd-only | to-lines > $E:LEAPMUX_TEST_HISTORY`+"\r")))
 	want := fmt.Sprintf("%d 8 relative import initial-only-value π $false", term.shellPID)
-	testutil.RequireEventually(t, func() bool {
+	requireShellEventually(t, func() bool {
 		got, err := os.ReadFile(state)
 		return err == nil && strings.TrimSpace(string(got)) == want
 	}, "the interactive shell should see the shared profile bindings and initial command declarations")
-	testutil.RequireEventually(t, func() bool {
+	requireShellEventually(t, func() bool {
 		got, err := os.ReadFile(history)
 		return err == nil && strings.Contains(string(got), "LEAPMUX_TEST_HISTORY")
 	}, "Elvish should be able to read its command history")
@@ -178,7 +178,7 @@ fi
 			t.Error("the canceled startup did not stop")
 		}
 	})
-	testutil.RequireEventually(t, func() bool {
+	requireShellEventually(t, func() bool {
 		data, err := os.ReadFile(entered)
 		return err == nil && string(data) == "ready"
 	}, "the foreground process should read from the terminal before the startup hook")

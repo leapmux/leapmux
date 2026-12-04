@@ -144,10 +144,10 @@ The agent's input queue holds the message until the agent reads it.
 "agent queue list" shows the queue.
 
 A message that a process in an agent tab sends reaches the recipient as that
-agent's message, not as the user's. The recipient reads it after a line that
-states the sending agent and that the message is not from its operator, and
-LeapMux shows the sender beside it. The Worker states the sender from the
-tab's own credentials, so no flag sets or hides it. A message that an agent
+agent's message, not as the user's. The recipient reads it exactly as the
+sender wrote it, so a slash command in it runs as a command, and LeapMux shows
+the sender beside it. The Worker states the sender from the tab's own
+credentials, so no flag sets or hides it. A message that an agent
 sends to itself, such as a reminder that --at holds, reaches it as its own
 message too. A message from a terminal tab, or from outside LeapMux, reaches
 the agent as the user's.

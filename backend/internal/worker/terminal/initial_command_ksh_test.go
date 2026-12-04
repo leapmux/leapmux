@@ -84,7 +84,7 @@ lm_profile="$lm_profile-selected"
 					if os.Getenv("LEAPMUX_TEST_KSH_SYSTEM_PROFILE") == "1" && !tc.skipSystemProfile {
 						wantTrace = strings.Replace(wantTrace, "login\n", "login\nsystem:login\n", 1)
 					}
-					term, err := Start(testutil.DeadlineContext(t), Options{
+					term, err := Start(realShellContext(t), Options{
 						ID: "ksh-initial", Shell: shell, WorkingDir: home, InitialCommandDir: worker,
 						ExtraEnv: []string{"HOME=" + home, "LEAPMUX_TEST_TRACE=" + trace, "LEAPMUX_TEST_INITIAL=" + initial, "LEAPMUX_TEST_NEXT=" + next},
 						InitialCommand: `lm_value=$(lm_ksh_value)
@@ -107,16 +107,16 @@ printf 'KSH_INITIAL_%s\n' "$lm_value"`,
 						term.Wait()
 					})
 					want := fmt.Sprintf("%d|%s", term.shellPID, tc.variable)
-					testutil.RequireEventually(t, func() bool {
+					requireShellEventually(t, func() bool {
 						got, err := os.ReadFile(initial)
 						return err == nil && string(got) == want
 					}, "the startup command sees the login function and selected environment")
-					testutil.RequireEventually(t, func() bool {
+					requireShellEventually(t, func() bool {
 						screen, _ := term.ScreenSnapshot()
 						return strings.Contains(string(screen), "KSH_INITIAL_"+tc.variable)
 					}, "the shell sends startup output to the terminal")
 					require.NoError(t, term.SendInput([]byte(`printf '%s|%s' "$$" "$lm_value" > "$LEAPMUX_TEST_NEXT"`+"\r")))
-					testutil.RequireEventually(t, func() bool {
+					requireShellEventually(t, func() bool {
 						got, err := os.ReadFile(next)
 						return err == nil && string(got) == want
 					}, "the next prompt retains the startup command state")
@@ -131,7 +131,7 @@ func TestKsh93InitialCommandRefusesAnotherShellUsingTheKshName(t *testing.T) {
 	dir := t.TempDir()
 	shell := filepath.Join(dir, "ksh")
 	testutil.WriteExecutable(t, shell, "#!/bin/sh\nexec /bin/sh \"$@\"\n")
-	term, err := Start(testutil.DeadlineContext(t), Options{
+	term, err := Start(realShellContext(t), Options{
 		ID: "other-ksh", Shell: shell, WorkingDir: dir, InitialCommandDir: dir, InitialCommand: "exit 19",
 	}, quartz.NewReal(), func(Output) {})
 	require.ErrorContains(t, err, "must run KornShell 93 or mksh for an initial command")

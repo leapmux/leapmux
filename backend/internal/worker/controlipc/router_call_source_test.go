@@ -41,9 +41,7 @@ func (f *fakeCallSources) questions() []string {
 
 // agentSource is the description of the agent tab agent-1 of worker-A.
 func agentSource() *leapmuxv1.CallSource {
-	return &leapmuxv1.CallSource{TabId: "agent-1", Agent: &leapmuxv1.CallSourceAgent{
-		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, Title: "Fix flaky spec",
-	}}
+	return &leapmuxv1.CallSource{TabId: "agent-1", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}
 }
 
 func relayRouter(cross *fakeCrossWorker, sources *fakeCallSources) *controlipc.Router {

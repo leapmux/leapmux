@@ -13,8 +13,6 @@ import (
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 var cshTestExecutables = []string{"csh", "tcsh", "bsd-csh"}
@@ -72,7 +70,7 @@ echo "$$|$profile_kind|$login_value|$home|$HOME|$cwd" >! "$LM_TEST_FIRST"
 				term.Wait()
 			})
 			want := fmt.Sprintf("%d|%s|loaded|%s|%s|%s", term.shellPID, profileKind, home, home, root)
-			testutil.RequireEventually(t, func() bool {
+			requireShellEventually(t, func() bool {
 				got, err := os.ReadFile(first)
 				return err == nil && strings.TrimSpace(string(got)) == want
 			}, "the initial command sees both login profiles in the original shell")
@@ -81,7 +79,7 @@ echo "$$|$profile_kind|$login_value|$home|$HOME|$cwd" >! "$LM_TEST_FIRST"
 			assert.Contains(t, string(historyText), "echo original-csh-history")
 			require.NoError(t, term.SendInput([]byte(`echo "$$|$retained_value" >! "$LM_TEST_NEXT"; retained_alias >> "$LM_TEST_NEXT"; leapmux_initial_command >> "$LM_TEST_NEXT"`+"\r")))
 			wantNext := fmt.Sprintf("%d|initial command state\nretained-alias\nprofile-alias\n", term.shellPID)
-			testutil.RequireEventually(t, func() bool {
+			requireShellEventually(t, func() bool {
 				got, err := os.ReadFile(next)
 				return err == nil && string(got) == wantNext
 			}, "the next command sees the initial command state")

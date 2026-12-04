@@ -154,7 +154,7 @@ The text is the second argument, "-" to read it from stdin, or `--file`. A messa
 
 The agent's input queue holds the message until the agent reads it. "agent queue list" shows the queue.
 
-A message that a process in an agent tab sends reaches the recipient as that agent's message, not as the user's. The recipient reads it after a line that states the sending agent and that the message is not from its operator, and LeapMux shows the sender beside it. The Worker states the sender from the tab's own credentials, so no flag sets or hides it. A message that an agent sends to itself, such as a reminder that `--at` holds, reaches it as its own message too. A message from a terminal tab, or from outside LeapMux, reaches the agent as the user's.
+A message that a process in an agent tab sends reaches the recipient as that agent's message, not as the user's. The recipient reads it exactly as the sender wrote it, so a slash command in it runs as a command, and LeapMux shows the sender beside it. The Worker states the sender from the tab's own credentials, so no flag sets or hides it. A message that an agent sends to itself, such as a reminder that `--at` holds, reaches it as its own message too. A message from a terminal tab, or from outside LeapMux, reaches the agent as the user's.
 
 `--attach` attaches a file, once for each file. A message with an attachment needs no text. The CLI refuses a file that it cannot read, and a message whose text and attachments hold more than 10 MiB together. The Worker infers the type of each file from its name and its content, and it refuses a file that the agent's provider cannot read with invalid_argument. The error states the file.
 

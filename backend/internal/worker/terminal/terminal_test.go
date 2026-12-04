@@ -261,7 +261,7 @@ func TestTerminal_StartAndStop(t *testing.T) {
 	require.NoError(t, term.SendInput([]byte("echo hello"+testutil.TestShellEnter())), "SendInput")
 
 	// Wait for output.
-	testutil.AssertEventually(t, func() bool {
+	assertShellEventually(t, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return strings.Contains(string(output), "hello")
@@ -348,7 +348,7 @@ func TestTerminal_AppImage_ScrubsEnv(t *testing.T) {
 		}
 	}
 
-	testutil.AssertEventually(t, func() bool {
+	assertShellEventually(t, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		_, ok := executedBlock(string(output))
@@ -540,7 +540,7 @@ func TestManager_StartAndRemove(t *testing.T) {
 
 	// StopTerminal keeps it in the map (exited but not removed).
 	m.StopTerminal("tm-1")
-	testutil.AssertEventually(t, func() bool {
+	assertShellEventually(t, func() bool {
 		return m.IsExited("tm-1")
 	}, "expected IsExited = true after StopTerminal")
 
@@ -564,7 +564,7 @@ func TestManager_ExitedTerminalRejectsInput(t *testing.T) {
 
 	// Stop and wait for exit.
 	m.StopTerminal("tm-exit")
-	testutil.AssertEventually(t, func() bool {
+	assertShellEventually(t, func() bool {
 		return m.IsExited("tm-exit")
 	}, "expected terminal to exit")
 
@@ -869,7 +869,7 @@ func TestManager_NaturalExitRunsTheExitHandler(t *testing.T) {
 	command, err := testutil.TestShellOutputCommand(marker)
 	require.NoError(t, err)
 	require.NoError(t, m.SendInput(id, terminput.Input{Data: []byte(command + testutil.TestShellEnter())}))
-	testutil.AssertEventually(t, func() bool {
+	assertShellEventually(t, func() bool {
 		screen, _, _, _ := m.ScreenSnapshotSince(id, 0)
 		return bytes.Contains(screen, []byte(marker))
 	}, "expected the shell to execute the marker command")
@@ -1012,7 +1012,7 @@ func TestManager_ScreenSnapshotSince(t *testing.T) {
 	require.NoError(t, m.SendInput("tm-snap", terminput.Input{Data: []byte("echo snapshot_test" + testutil.TestShellEnter())}), "SendInput")
 
 	// Wait for the output to arrive.
-	testutil.AssertEventually(t, func() bool {
+	assertShellEventually(t, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return strings.Contains(string(output), "snapshot_test")
@@ -1041,7 +1041,7 @@ func TestManager_ScreenSnapshotSince(t *testing.T) {
 		"the injected mode bytes must produce a restore prefix on top of the counted bytes")
 
 	m.StopTerminal("tm-snap")
-	testutil.AssertEventually(t, func() bool {
+	assertShellEventually(t, func() bool {
 		return m.IsExited("tm-snap")
 	}, "expected terminal to exit")
 	m.RemoveTerminal("tm-snap")
@@ -1100,7 +1100,7 @@ func TestManager_SnapshotAfterExit(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, m.SendInput("tm-exit", terminput.Input{Data: []byte("echo before_exit" + testutil.TestShellEnter())}))
-	testutil.AssertEventually(t, func() bool {
+	assertShellEventually(t, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return strings.Contains(string(output), "before_exit")
@@ -1184,7 +1184,7 @@ func TestManager_AppendOutput_AdvancesOffset(t *testing.T) {
 	// agree pins baseline to a quiescent terminal; an interactive
 	// shell only writes again in response to stdin we never send.
 	var baseline int64
-	testutil.AssertEventually(t, func() bool {
+	assertShellEventually(t, func() bool {
 		_, off1, _, _ := m.ScreenSnapshotSince("tm-append", 0)
 		if off1 == 0 {
 			return false
@@ -1343,7 +1343,7 @@ func TestTerminal_AppendOutputCannotOvertakeLiveOutput(t *testing.T) {
 		defer mu.Unlock()
 		return shellChunks
 	}
-	testutil.AssertEventually(t, func() bool { return chunksSeen() > 0 },
+	assertShellEventually(t, func() bool { return chunksSeen() > 0 },
 		"expected the shell to start producing output")
 
 	const injectors, maxPerInjector, overlapChunks = 8, 500, 5
@@ -1364,7 +1364,7 @@ func TestTerminal_AppendOutputCannotOvertakeLiveOutput(t *testing.T) {
 			}
 		}()
 	}
-	testutil.AssertEventually(t, func() bool { return chunksSeen() >= target },
+	assertShellEventually(t, func() bool { return chunksSeen() >= target },
 		"expected PTY chunks to land while the notices were going in")
 	close(stop)
 	wg.Wait()
@@ -1430,7 +1430,7 @@ func TestSnapshotTerminal(t *testing.T) {
 	require.NoError(t, err, "StartTerminal")
 
 	require.NoError(t, m.SendInput(termID, terminput.Input{Data: []byte("echo snapshot_single" + testutil.TestShellEnter())}), "SendInput")
-	testutil.AssertEventually(t, func() bool {
+	assertShellEventually(t, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return strings.Contains(string(output), "snapshot_single")
@@ -1668,7 +1668,7 @@ func TestRestart_PreservesScreenBufferOffset(t *testing.T) {
 	require.NoError(t, m.StartTerminal(context.Background(), opts, func(Output) {}, nil), "StartTerminal")
 
 	require.NoError(t, m.SendInput(id, terminput.Input{Data: []byte("echo first" + testutil.TestShellEnter())}))
-	testutil.AssertEventually(t, func() bool {
+	assertShellEventually(t, func() bool {
 		s, _ := m.SnapshotTerminal(id)
 		return strings.Contains(string(s.Screen), "first")
 	}, "expected first command output")
@@ -1677,7 +1677,7 @@ func TestRestart_PreservesScreenBufferOffset(t *testing.T) {
 	// pre-restart cumulative offset (the value the frontend has cached as
 	// its resume cursor).
 	m.StopTerminal(id)
-	testutil.AssertEventually(t, func() bool { return m.IsExited(id) }, "exit")
+	assertShellEventually(t, func() bool { return m.IsExited(id) }, "exit")
 	preTerm, _ := m.currentTerminalLocked(id)
 	_, preTotal, _, _ := m.ScreenSnapshotSince(id, 0)
 	require.Greater(t, preTotal, int64(0), "should have written some bytes pre-restart")
@@ -1990,7 +1990,7 @@ func TestTerminalAndManagerExitCode(t *testing.T) {
 		exitCmd = "exit"
 	}
 	require.NoError(t, mgr.SendInput(id, terminput.Input{Data: []byte(exitCmd + testutil.TestShellEnter())}))
-	require.NoError(t, mgr.WaitForExitContext(testutil.DeadlineContext(t), id))
+	require.NoError(t, mgr.WaitForExitContext(realShellContext(t), id))
 
 	code, ok = term.ExitCode()
 	assert.True(t, ok)

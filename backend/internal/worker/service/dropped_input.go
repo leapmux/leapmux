@@ -17,9 +17,8 @@ import (
 // (see inputqueue.Store.SteeredInput). The copy keeps what the item was:
 //
 //   - A message from another agent comes back as a message from the same
-//     sender, with the text that the sender wrote. The dispatch of the copy
-//     puts the header before it, as for the original, so the recipient never
-//     reads it as its operator's instruction.
+//     sender, with the text that the sender wrote, which the recipient reads
+//     as it stands, as it read the original.
 //   - Every other input comes back as a user message with the text that the
 //     model would have read. For the user's own message, that is the message.
 //     A control reply answered a request of the turn that it steered into,
@@ -63,11 +62,6 @@ func droppedInputItem(agentID string, dropped agent.SteerRequest, origin inputqu
 		return item
 	}
 	sender := *origin.Sender
-	if sender.Title == "" {
-		// A transcript row keeps no title. Without the one that the header
-		// stated, the copy's header identifies the sender by its tab id.
-		sender.Title = agentMessageTitle(dropped.Content, sender, origin.Text)
-	}
 	item.Sender, item.Text = &sender, origin.Text
 	return item
 }

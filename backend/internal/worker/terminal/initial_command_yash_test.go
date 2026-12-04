@@ -12,8 +12,6 @@ import (
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 func TestYashInitialCommandKeepsLoginAndInteractiveState(t *testing.T) {
@@ -72,7 +70,7 @@ leapmux_test_startup() {
 				term.Wait()
 			})
 			require.NoError(t, term.SendInput([]byte(`printf '%s:%s:%s' "$$" "$leapmux_test_result" "$ENV" > "$LEAPMUX_TEST_RECEIPT.pending" && mv "$LEAPMUX_TEST_RECEIPT.pending" "$LEAPMUX_TEST_RECEIPT"`+"\r")))
-			testutil.RequireEventually(t, func() bool {
+			requireShellEventually(t, func() bool {
 				_, err := os.Stat(receipt)
 				return err == nil
 			})

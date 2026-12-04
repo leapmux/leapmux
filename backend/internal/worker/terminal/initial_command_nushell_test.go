@@ -15,8 +15,6 @@ import (
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 func nushellInitialCommandOptions(t *testing.T) Options {
@@ -66,18 +64,18 @@ def leapmux_command_value [] { 'command value π' }
 		term.Stop()
 		term.Wait()
 	})
-	testutil.RequireEventually(t, func() bool {
+	requireShellEventually(t, func() bool {
 		screen, _ := term.ScreenSnapshot()
 		return strings.Contains(string(screen), "printed startup output")
 	}, "the initial command's returned value should appear in the terminal")
 	require.NoError(t, term.SendInput([]byte(`$"($nu.pid):($env.LEAPMUX_TEST_COMMAND_STATE):(leapmux_command_value):($env.LEAPMUX_TEST_PROMPTS)" | %save --raw --force $env.LEAPMUX_TEST_STATE`+"\r")))
 	wantState := fmt.Sprintf("%d:profile value:command value π:1", term.shellPID)
-	testutil.RequireEventually(t, func() bool {
+	requireShellEventually(t, func() bool {
 		state, err := os.ReadFile(stateFile)
 		return err == nil && string(state) == wantState
 	}, "the original Nushell should retain its startup state and the first prompt hook")
 	require.NoError(t, term.SendInput([]byte(`$env.LEAPMUX_TEST_PROMPTS | into string | %save --raw --force $env.LEAPMUX_TEST_STATE`+"\r")))
-	testutil.RequireEventually(t, func() bool {
+	requireShellEventually(t, func() bool {
 		state, err := os.ReadFile(stateFile)
 		return err == nil && string(state) == "2"
 	}, "the next prompt should still run the user's hook")

@@ -70,7 +70,7 @@ func TestTestSinkRecordsDistinctBackgroundTaskStatuses(t *testing.T) {
 
 	sink.bgTasksMu.Lock()
 	log := append([]bgtask.Status(nil), sink.bgTaskStatuses["term_1"]...)
-	row := sink.bgTasks["term_1"]
+	row, _ := sink.bgTaskLocked("term_1")
 	sink.bgTasksMu.Unlock()
 
 	assert.Equal(t, []bgtask.Status{bgtask.StatusRunning, bgtask.StatusSucceeded}, log)

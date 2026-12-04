@@ -114,13 +114,13 @@ var leapmux-test-profile = 'elvish-login'
 				term.Stop()
 				term.Wait()
 			})
-			testutil.RequireEventually(t, func() bool {
+			requireShellEventually(t, func() bool {
 				return strings.Contains(output.String(), "LEAPMUX_PROMPT") || term.IsExited()
 			}, "the shell should reach the profile's prompt")
 			require.False(t, term.IsExited(), "the shell exited before it could read a command: %s", output.String())
 			require.NoError(t, term.SendInput([]byte(tt.command+"\r")))
 			want := fmt.Sprintf("%d %s", term.shellPID, tt.wantProfile)
-			testutil.RequireEventually(t, func() bool {
+			requireShellEventually(t, func() bool {
 				got, err := os.ReadFile(receipt)
 				return err == nil && strings.TrimSpace(string(got)) == want
 			}, "the original shell evaluation should see the startup profile and its own PID")

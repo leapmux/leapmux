@@ -1,40 +1,18 @@
 import type { AntigravityStep } from './toolCommon'
-import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { antigravityStep } from './toolCommon'
+import { antigravityGenericStep } from '~/test-support/antigravityFixtures'
 import { antigravityWorkflowRequest, antigravityWorkflowResult } from './workflow'
 
-/** A finished `run_workflow` step with the arguments and the rest of its native payload, as the parser reads it. */
-function parsedWorkflowStep(args: Record<string, unknown>, payload: Record<string, unknown>, metadata: Record<string, unknown> = {}): AntigravityStep {
-  const step = antigravityStep({
-    type: 'CORTEX_STEP_TYPE_GENERIC',
-    status: 'CORTEX_STEP_STATUS_DONE',
-    metadata: {
-      ...metadata,
-      toolCall: {
-        id: 'workflow-call',
-        name: 'run_workflow',
-        argumentsJson: JSON.stringify(args),
-      },
-    },
-    ...payload,
-  })
-  if (!step)
-    throw new Error('The workflow step does not parse.')
-  return step
-}
-
 function workflowStep(args: Record<string, unknown>, contentBlocks: unknown[] = [], metadata: Record<string, unknown> = {}): AntigravityStep {
-  return parsedWorkflowStep(args, {
+  return antigravityGenericStep('run_workflow', args, {
     generic: {
       args,
       result: {
         stepRenderInfo: { contentBlocks },
       },
     },
-  }, metadata)
+    metadata,
+  })
 }
 
 function card(conversationId: string, title: string): Record<string, unknown> {
@@ -258,33 +236,5 @@ describe('antigravityWorkflowResult', () => {
       sourceTrajectoryStepInfo: { cascadeId: 'parent-cascade' },
     }), '')
     expect(result?.agents.map(agent => agent.agentId)).toEqual(['conv-a'])
-  })
-})
-
-interface WorkflowAgentsCase {
-  why: string
-  generic?: unknown
-  agents: { conversationId: string, title: string }[]
-}
-
-/**
- * The browser half of `testdata/antigravity_workflow_agents_conformance.json`. The Worker suite replays the same file
- * against its own reader, so the transcript draws exactly the agents that the Worker opens.
- */
-describe('antigravity workflow agent conformance', () => {
-  const fixturePath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../../../../testdata/antigravity_workflow_agents_conformance.json')
-  const fixture = JSON.parse(readFileSync(fixturePath, 'utf8')) as { cases: WorkflowAgentsCase[] }
-
-  // A fixture that loads no case would pass while it asserts nothing.
-  it('loads the shared fixture', () => {
-    expect(fixture.cases.length).toBeGreaterThan(0)
-  })
-
-  it.each(fixture.cases)('$why', (c) => {
-    const result = antigravityWorkflowResult(parsedWorkflowStep({}, 'generic' in c
-      ? { generic: c.generic }
-      : {}), '')
-    expect(result === undefined).toBe(c.agents.length === 0)
-    expect(result?.agents.map(agent => ({ conversationId: agent.registryKey, title: agent.description })) ?? []).toEqual(c.agents)
   })
 })

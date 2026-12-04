@@ -168,7 +168,7 @@ export function PlanExecutionMessage(props: { text: string, context?: Expandable
 /**
  * The line above a message that another agent sent, where the user's own message
  * states nothing: the sending agent's icon and the title of its tab. It tells the
- * reader that the agent read this message as another agent's, not as the user's.
+ * reader that another agent sent this message, not the user.
  */
 function AgentMessageSenderLine(props: { sender: AgentMessageSender, context?: UserMessageRenderContext | undefined }): JSX.Element {
   return (

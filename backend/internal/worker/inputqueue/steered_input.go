@@ -16,12 +16,11 @@ import (
 // and the Worker reads this to queue the input again (see Store.SteeredInput).
 type SteeredInput struct {
 	// Sender is the agent tab that sent an agent message, and nil for every
-	// other input. Read from a transcript row, it holds no title, because the
-	// row states the sender as an AgentMessageSender, which has none.
+	// other input.
 	Sender *AgentSender
 	// Text is the text of the input as its writer wrote it, without anything
-	// that the Worker adds for the provider, such as the header of an agent
-	// message.
+	// that the Worker adds for the provider, such as the prefix of control
+	// feedback.
 	Text string
 	// Held reports that the queue keeps the input itself: it holds the input
 	// for a later delivery, or it keeps the row of an input that the user
@@ -37,10 +36,12 @@ type SteeredInput struct {
 //   - The queue row, while the steer is in flight. The provider took the
 //     input, and Accept has not yet written its transcript row. A provider can
 //     drop the steer in that window, for example at an interrupt that follows
-//     the steer at once. The row holds the sender with its title.
+//     the steer at once.
 //   - The transcript row, once Accept ran. Accept writes the row with the
 //     input id as its message id, and deletes the queue row, in one
-//     transaction. The row holds the sender without its title.
+//     transaction.
+//
+// Both rows hold the sender's tab and provider.
 //
 // A queue row in a state that no steer holds, such as QUEUED, and the row of an
 // input that the user removed, answer Held. An input that neither place holds

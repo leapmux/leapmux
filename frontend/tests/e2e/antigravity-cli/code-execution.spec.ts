@@ -1,7 +1,8 @@
 import { antigravityTest } from '../antigravity-fixtures'
 import { exerciseNativeCodeExecution, nativeCodeExecutionSchema } from '../helpers/nativeCodeExecution'
 import { expandNativeResultView } from '../helpers/nativeResultView'
-import { chooseSettingsOption, toolCallRow, waitForSettingsIdle } from '../helpers/ui'
+import { toolCallRow } from '../helpers/ui'
+import { bypassToolRequests } from './scenarios'
 
 /**
  * Antigravity runs a Python script that the model writes through run_workflow, and returns what the script prints, or
@@ -9,10 +10,7 @@ import { chooseSettingsOption, toolCallRow, waitForSettingsIdle } from '../helpe
  */
 antigravityTest('runs a native Python workflow script and keeps its output and its error after a reload', async ({ native }) => {
   await exerciseNativeCodeExecution(native, {
-    prepare: async () => {
-      await chooseSettingsOption(native.page, 'permissionMode-bypass')
-      await waitForSettingsIdle(native.page)
-    },
+    prepare: () => bypassToolRequests(native),
     scripts: marker => [
       {
         label: 'output',

@@ -97,11 +97,11 @@ var (
 	ErrPreemptionState = errors.New("queue state does not permit preemption")
 	ErrManagerStopped  = errors.New("agent input queue is stopped")
 	// ErrAgentMessageEdit refuses an edit of an agent message. Its text is what
-	// the sending agent wrote, and the recipient reads it under that agent's
-	// name, so an edit would put the user's words in the agent's mouth. The
-	// user deletes the message and sends one of their own instead. A browser
-	// shows this text as the reason that a queue row offers no edit (see
-	// editRefusal), and an agent can send a message to itself, so the text
+	// the sending agent wrote, and the transcript and the queue state that agent
+	// as its sender, so an edit would put the user's words in the agent's
+	// mouth. The user deletes the message and sends one of their own instead. A
+	// browser shows this text as the reason that a queue row offers no edit
+	// (see editRefusal), and an agent can send a message to itself, so the text
 	// claims no other agent.
 	ErrAgentMessageEdit = errors.New("an agent wrote this message, so it cannot be edited; delete it and send your own")
 	// ErrPlannedRestart refuses an explicit dispatch while the Worker replaces
@@ -169,14 +169,13 @@ type Attachment struct {
 // sibling Worker states for a call that it relays, never from the request, so
 // no caller can forge it.
 //
-// The input keeps copies of the sender's provider and title, because the
-// sender's row can be purged while the message waits, and the row of a sender
-// on a sibling Worker is never here. The title is the one that the sender had
-// when it sent the message; the header that the recipient reads states it.
+// The input keeps a copy of the sender's provider, because the sender's row
+// can be purged while the message waits, and the row of a sender on a sibling
+// Worker is never here. The browser labels the sender with the tab's current
+// title.
 type AgentSender struct {
 	TabID    string
 	Provider leapmuxv1.AgentProvider
-	Title    string
 }
 
 // Proto returns the sender as the wire states it, or nil for no sender.

@@ -120,3 +120,81 @@ func TestAntigravityReadStepCountNotFound(t *testing.T) {
 	assert.True(t, isStreamNotFound(err), "%v", err)
 	assert.False(t, errors.Is(err, io.EOF))
 }
+
+// slashCommands keeps the whole info object of each command, byte for byte,
+// because the language server needs it back unchanged to run a skill command.
+// A command with no info, or with no name, is skipped.
+func TestAntigravitySlashCommandsKeepEachInfo(t *testing.T) {
+	for _, scenario := range []struct {
+		name, reply string
+		want        []listedSlashCommand
+	}{
+		{
+			name: "every kind of entry",
+			reply: `{"commands":[{"info":` + swarmCommandInfo + `,"title":"swarm"},{"title":"no info"},{"info":null},` +
+				`{"info":"text"},{"info":{"type":"SLASH_COMMAND_TYPE_SYSTEM"}},{"info":{"name":"","type":"SLASH_COMMAND_TYPE_SYSTEM"}},` +
+				`{"info":` + compactCommandInfo + `}]}`,
+			want: []listedSlashCommand{
+				{Name: "swarm", Type: "SLASH_COMMAND_TYPE_SKILL", Info: json.RawMessage(swarmCommandInfo)},
+				{Name: "compact", Type: antigravitySystemSlashCommand, Info: json.RawMessage(compactCommandInfo)},
+			},
+		},
+		{name: "an empty list", reply: `{"commands":[]}`, want: []listedSlashCommand{}},
+		{name: "no list", reply: `{}`, want: []listedSlashCommand{}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			rpc := testAntigravityRPC(t, func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, languageServerService+"GetSlashCommands", r.URL.Path)
+				var request map[string]any
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+				assert.Equal(t, "cascade", request["cascadeId"])
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(scenario.reply))
+			})
+			commands, err := rpc.slashCommands(t.Context(), "cascade", map[string]any{})
+			require.NoError(t, err)
+			assert.Equal(t, scenario.want, commands)
+		})
+	}
+}
+
+func TestAntigravitySlashCommandsReturnsTheCallError(t *testing.T) {
+	rpc := testAntigravityRPC(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"message":"no cascade"}`))
+	})
+	commands, err := rpc.slashCommands(t.Context(), "cascade", map[string]any{})
+	require.ErrorContains(t, err, "no cascade")
+	assert.Nil(t, commands)
+}
+
+// cascadeSummaries reads each summary of GetAllCascadeTrajectories in the
+// shape of agy 1.5.14, and skips one of another shape, so one such summary
+// does not hide the rest.
+func TestAntigravityCascadeSummaries(t *testing.T) {
+	rpc := testAntigravityRPC(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, languageServerService+"GetAllCascadeTrajectories", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"trajectorySummaries":{` +
+			`"root":{"status":"CASCADE_RUN_STATUS_IDLE","trajectoryMetadata":{"rootConversationId":"root"}},` +
+			`"worker":{"status":"CASCADE_RUN_STATUS_IDLE","killed":true,"trajectoryMetadata":{"parentConversationId":"root","subagentSpec":{"typeName":"worker","role":"Swarm Worker (prober)"}}},` +
+			`"other-shape":{"killed":"yes"},` +
+			`"":{"trajectoryMetadata":{"parentConversationId":"root"}}}}`))
+	})
+	summaries, err := rpc.cascadeSummaries(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, map[string]cascadeSummary{
+		"root":   {},
+		"worker": {ParentID: "root", TypeName: antigravitySwarmWorkerType, Killed: true},
+	}, summaries)
+}
+
+func TestAntigravityCascadeSummariesReturnsTheCallError(t *testing.T) {
+	rpc := testAntigravityRPC(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"message":"busy"}`))
+	})
+	summaries, err := rpc.cascadeSummaries(t.Context())
+	require.ErrorContains(t, err, "busy")
+	assert.Nil(t, summaries)
+}

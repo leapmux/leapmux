@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
@@ -22,7 +23,12 @@ const (
 	pastEveryStep            = 1 << 30
 
 	antigravityCompactCommand     = "compact"
+	antigravityPlanCommand        = "plan"
 	antigravitySystemSlashCommand = "SLASH_COMMAND_TYPE_SYSTEM"
+
+	// antigravitySwarmWorkerType is the subagent type of a worker of a native
+	// swarm, as a cascade summary states it.
+	antigravitySwarmWorkerType = "worker"
 
 	// executorTerminationUserCanceled is the reason that the language server
 	// states for an execution that it canceled: a stop by the user, a kill of
@@ -223,6 +229,11 @@ type antigravityStep struct {
 		// CreatedAt is the time at which the language server created the step,
 		// in RFC 3339.
 		CreatedAt string `json:"createdAt"`
+		// SourceTrajectoryStepInfo states the cascade whose trajectory holds
+		// the step.
+		SourceTrajectoryStepInfo struct {
+			CascadeID string `json:"cascadeId"`
+		} `json:"sourceTrajectoryStepInfo"`
 	} `json:"metadata"`
 	RequestedInteraction json.RawMessage `json:"requestedInteraction"`
 	// The count distinguishes repeated requests of the same step.
@@ -266,7 +277,7 @@ type antigravityStep struct {
 	// Generic is the payload of a step in the language server's generic tool
 	// shape (CORTEX_STEP_TYPE_GENERIC). Its fields differ by tool, so it stays
 	// raw, and a reader decodes it only for the tool that it reads
-	// (workflowRun): a strict shape here would fail the decode of every
+	// (agentCards): a strict shape here would fail the decode of every
 	// generic step whose payload differs.
 	Generic      json.RawMessage         `json:"generic"`
 	Error        antigravityErrorDetails `json:"error"`
@@ -275,11 +286,12 @@ type antigravityStep struct {
 	} `json:"errorMessage"`
 }
 
-// workflowAgentCard is one agent that a run_workflow step started. Each
-// workflow agent runs in a cascade of its own, and the language server states
-// that cascade only in the agent card of the workflow step: the parent's
+// agentCard is one agent that a step states in its render info: an agent
+// that a run_workflow step started, or a worker that a swarm add or kill step
+// acts on. Each such agent runs in a cascade of its own, and the language
+// server states that cascade only in the agent card of the step: the parent's
 // subtrajectoryUpdates never lists it.
-type workflowAgentCard struct {
+type agentCard struct {
 	ConversationID string `json:"conversationId"`
 	Title          string `json:"title"`
 }
@@ -290,7 +302,7 @@ type workflowRun struct {
 	Description string
 	// Agents are the agents that the workflow started, in the order that it
 	// started them.
-	Agents []workflowAgentCard
+	Agents []agentCard
 }
 
 // runsWorkflow reports whether the step runs a workflow script.
@@ -302,14 +314,8 @@ func (step antigravityStep) runsWorkflow() bool {
 // run.
 //
 // The description is an argument of the call, which the browser reads from the
-// same field. The agents are in the step's render info, which the language
-// server writes for display, so the reader skips each content block that
-// identifies no agent, and reads the fields of a card one at a time: a card
-// whose title has another type still identifies its agent. A payload whose
-// render info has another shape states no agent, and an unreadable description
-// leaves the run without one.
-// testdata/antigravity_workflow_agents_conformance.json holds this reader and
-// the browser's to one rule.
+// same field and trims by the same rule, and an unreadable description leaves
+// the run without one. The agents are the step's agent cards (agentCards).
 func (step antigravityStep) workflowRun() workflowRun {
 	if !step.runsWorkflow() {
 		return workflowRun{}
@@ -319,8 +325,24 @@ func (step antigravityStep) workflowRun() workflowRun {
 		Description string `json:"Description"`
 	}
 	if json.Unmarshal([]byte(step.Metadata.ToolCall.ArgumentsJSON), &args) == nil {
-		run.Description = strings.TrimSpace(args.Description)
+		run.Description = agent.TrimJavaScriptSpace(args.Description)
 	}
+	run.Agents = step.agentCards()
+	return run
+}
+
+// agentCards reads the agent cards of a generic step, in block order.
+//
+// The cards are in the step's render info, which the language server writes
+// for display, so the reader skips each content block that identifies no
+// agent, and reads the fields of a card one at a time: a card whose title has
+// another type still identifies its agent. A payload whose render info has
+// another shape states no agent. A card of the cascade that ran the step
+// states no agent either: the step acts on other cascades. The title is
+// trimmed as the browser trims it (agent.TrimJavaScriptSpace).
+// testdata/antigravity_agent_cards_conformance.json holds this reader and the
+// browser's to one rule.
+func (step antigravityStep) agentCards() []agentCard {
 	var payload struct {
 		Result struct {
 			StepRenderInfo struct {
@@ -329,8 +351,10 @@ func (step antigravityStep) workflowRun() workflowRun {
 		} `json:"result"`
 	}
 	if len(step.Generic) == 0 || json.Unmarshal(step.Generic, &payload) != nil {
-		return run
+		return nil
 	}
+	own := step.Metadata.SourceTrajectoryStepInfo.CascadeID
+	var cards []agentCard
 	for _, raw := range payload.Result.StepRenderInfo.ContentBlocks {
 		var block struct {
 			Agent map[string]json.RawMessage `json:"agent"`
@@ -340,11 +364,37 @@ func (step antigravityStep) workflowRun() workflowRun {
 		}
 		conversationID, _ := providerkit.RawString(block.Agent["conversationId"])
 		title, _ := providerkit.RawString(block.Agent["title"])
-		if conversationID != "" {
-			run.Agents = append(run.Agents, workflowAgentCard{ConversationID: conversationID, Title: strings.TrimSpace(title)})
+		if conversationID != "" && conversationID != own {
+			cards = append(cards, agentCard{ConversationID: conversationID, Title: agent.TrimJavaScriptSpace(title)})
 		}
 	}
-	return run
+	return cards
+}
+
+// swarmCall is what a swarm step asks for: its action, such as
+// contracts.AntigravitySwarmActionAdd, and, for a title action, the title. Both
+// are trimmed as the browser trims them (agent.TrimJavaScriptSpace).
+type swarmCall struct {
+	Action string
+	Title  string
+}
+
+// readSwarmCall reads the arguments of a swarm step. Any other step, and
+// arguments that are not a JSON object, ask for nothing: the zero value. A
+// field that is not a string reads as empty.
+func (step antigravityStep) readSwarmCall() swarmCall {
+	if step.Metadata.ToolCall.Name != contracts.AntigravityToolSwarm {
+		return swarmCall{}
+	}
+	args, ok := providerkit.RawObject(json.RawMessage(step.Metadata.ToolCall.ArgumentsJSON))
+	if !ok {
+		return swarmCall{}
+	}
+	call := swarmCall{Action: agent.TrimJavaScriptSpace(providerkit.ObjectString(args, "action"))}
+	if call.Action == contracts.AntigravitySwarmActionTitle {
+		call.Title = agent.TrimJavaScriptSpace(providerkit.ObjectString(args, "title"))
+	}
+	return call
 }
 
 // messageRecipient reads the cascade that a send_message step addresses, and

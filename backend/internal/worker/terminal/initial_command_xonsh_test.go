@@ -12,8 +12,6 @@ import (
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 func TestXonshInitialCommandPreservesNativeProfileState(t *testing.T) {
@@ -39,7 +37,7 @@ def leapmux_test_prepare_prompt(**_):
 `), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(rcDir, "01-extra.py"), []byte("leapmux_seed *= 7\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(rcDir, "02-extra.xsh"), []byte("leapmux_seed += 1\n"), 0o600))
-	term, err := Start(testutil.DeadlineContext(t), Options{
+	term, err := Start(realShellContext(t), Options{
 		ID: "xonsh-startup", Shell: shell, WorkingDir: dir, InitialCommandDir: dir,
 		InitialCommand: `
 leapmux_startup_snapshot = leapmux_seed + leapmux_prompt_value
@@ -59,7 +57,7 @@ def leapmux_test_startup_value():
 			`Path($LEAPMUX_TEST_RECEIPT + ".pending").write_text(f"{os.getpid()}:{leapmux_test_startup_value()}:{leapmux_profiles_loaded}"); `+
 			`os.replace($LEAPMUX_TEST_RECEIPT + ".pending", $LEAPMUX_TEST_RECEIPT)`+"\r",
 	)))
-	testutil.RequireEventually(t, func() bool {
+	requireShellEventually(t, func() bool {
 		_, err := os.Stat(receipt)
 		return err == nil
 	})

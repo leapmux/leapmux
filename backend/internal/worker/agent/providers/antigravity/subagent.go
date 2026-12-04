@@ -10,13 +10,14 @@ import (
 	"slices"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
+	"github.com/leapmux/leapmux/util/validate"
+	"golang.org/x/sync/errgroup"
 )
 
 func (a *Agent) ensureChildren(parent *cascadeState) {
@@ -27,7 +28,7 @@ func (a *Agent) ensureChildren(parent *cascadeState) {
 	}
 	records := make([]pendingChild, 0, len(parent.childKeys))
 	for id, record := range parent.childKeys {
-		if record.state == nil && !record.refused {
+		if record.awaitsOpenLocked() {
 			records = append(records, pendingChild{id: id, record: record})
 		}
 	}
@@ -43,21 +44,50 @@ func (a *Agent) ensureChildren(parent *cascadeState) {
 	a.linkPendingChildSpans(parent)
 }
 
+// opensChildrenLocked reports whether the parent can still open the children
+// that it registered. A retired parent can: its stream closed because its work
+// ended, as when its workflow ended or its coordinator killed it, but a child
+// that its last frame added outlives it and needs a stream of its own. A
+// parent that the session no longer holds, or whose stream failed, cannot.
+// The caller holds a.Mu.
+func (a *Agent) opensChildrenLocked(parent *cascadeState) bool {
+	return a.cascadeCurrentLocked(parent) && parent.connectErr == nil
+}
+
+// awaitsOpenLocked reports whether the child still waits for ensureOneChild to
+// open it: it has no cascade yet, the registry accepted its identity, and no
+// kill ended it. The caller holds a.Mu.
+func (record *childKey) awaitsOpenLocked() bool {
+	return record.state == nil && !record.refused && !record.killed
+}
+
+// rowLabelLocked is the group label that the child's row takes when
+// ensureOneChild writes it. A swarm worker takes the label of its swarm as it
+// stands then (swarmGroupLabelLocked), so a title step needs to change no
+// record. Any other child takes the label that its step gave it. The caller
+// holds a.Mu.
+func (record *childKey) rowLabelLocked(parent *cascadeState) string {
+	if record.kind == childSwarmWorker {
+		return swarmGroupLabelLocked(swarmCoordinatorLocked(parent))
+	}
+	return record.groupLabel
+}
+
 func (a *Agent) ensureOneChild(parent *cascadeState, childID string, expectedRecord *childKey) {
 	a.childSetupMu.Lock()
 	defer a.childSetupMu.Unlock()
 	a.Mu.Lock()
-	if !a.cascadeCurrentLocked(parent) || parent.closed {
+	if !a.opensChildrenLocked(parent) {
 		a.Mu.Unlock()
 		return
 	}
 	record := parent.childKeys[childID]
-	if record == nil || record != expectedRecord || record.state != nil || record.refused {
+	if record == nil || record != expectedRecord || !record.awaitsOpenLocked() {
 		a.Mu.Unlock()
 		return
 	}
 	role, spawnSpan, stored, idle := record.role, record.spawnSpanID, record.stored, record.idle
-	groupKey, groupLabel, revivedAt := record.groupKey, record.groupLabel, record.revivedAt
+	groupKey, groupLabel, revivedAt := record.groupKey, record.rowLabelLocked(parent), record.revivedAt
 	a.Mu.Unlock()
 	childAgentID, err := parent.sink.EnsureChildAgent(agent.ChildAgentSpec{
 		RegistryRole: bgtask.RoleChildTask,
@@ -78,7 +108,7 @@ func (a *Agent) ensureOneChild(parent *cascadeState, childID string, expectedRec
 		return
 	}
 	a.Mu.Lock()
-	parentCurrent := a.cascadeCurrentLocked(parent) && !parent.closed && parent.childKeys[childID] == record
+	parentCurrent := a.opensChildrenLocked(parent) && parent.childKeys[childID] == record
 	a.Mu.Unlock()
 	if !parentCurrent {
 		a.queueChildRowClose(childID, bgtask.StatusStopped)
@@ -90,7 +120,7 @@ func (a *Agent) ensureOneChild(parent *cascadeState, childID string, expectedRec
 	state.rowOpen = true
 	state.revivedAt = revivedAt
 	a.Mu.Lock()
-	if !a.cascadeCurrentLocked(parent) || parent.closed || parent.childKeys[childID] != record {
+	if !a.opensChildrenLocked(parent) || parent.childKeys[childID] != record {
 		a.Mu.Unlock()
 		a.queueChildRowClose(childID, bgtask.StatusStopped)
 		return
@@ -133,42 +163,29 @@ func (a *Agent) startStoredChild(ctx context.Context, state *cascadeState) {
 	a.Mu.Lock()
 	revivedAt := state.revivedAt
 	a.Mu.Unlock()
-	var err error
-	for attempt := range 3 {
-		var count int
-		attemptCtx, cancel := context.WithTimeout(ctx, a.rpc.timeout)
-		count, err = a.rpc.readStepCount(attemptCtx, state.id)
+	var count int
+	err := a.retryLanguageServerRead(ctx, func(ctx context.Context) error {
+		var err error
+		count, err = a.rpc.readStepCount(ctx, state.id)
 		if err == nil && !revivedAt.IsZero() {
-			count, err = a.revivalBoundary(attemptCtx, state.id, count, revivedAt)
+			count, err = a.revivalBoundary(ctx, state.id, count, revivedAt)
 		}
-		cancel()
-		if err == nil {
-			a.Mu.Lock()
-			if state.closed || !a.cascadeCurrentLocked(state) {
-				a.Mu.Unlock()
-				return
-			}
-			state.seededCount = count
-			a.Mu.Unlock()
-			a.runCascadeStream(ctx, state)
-			return
+		return err
+	})
+	if err != nil {
+		if ctx.Err() == nil {
+			a.fatalCascade(state, err)
 		}
-		if isStreamNotFound(err) {
-			break
-		}
-		if attempt < 2 {
-			timer := a.clock.NewTimer(time.Duration(attempt+1)*100*time.Millisecond, antigravityStreamReconnectTimerTag)
-			select {
-			case <-ctx.Done():
-				timer.Stop(antigravityStreamReconnectTimerTag)
-				return
-			case <-timer.C:
-			}
-		}
+		return
 	}
-	if ctx.Err() == nil {
-		a.fatalCascade(state, err)
+	a.Mu.Lock()
+	if state.closed || !a.cascadeCurrentLocked(state) {
+		a.Mu.Unlock()
+		return
 	}
+	state.seededCount = count
+	a.Mu.Unlock()
+	a.runCascadeStream(ctx, state)
 }
 
 // installRegisteredChild opens a child that the agent's registry links to a
@@ -187,6 +204,14 @@ func (a *Agent) installRegisteredChild(childKey string) {
 	if record := a.adoptRegisteredChild(root, childKey, time.Time{}); record != nil {
 		a.ensureOneChild(root, childKey, record)
 	}
+}
+
+// joinSwarmLocked makes the stored child a worker of the swarm groupKey. Its
+// row takes the label of the swarm when it opens (rowLabelLocked): the stored
+// title that the resume restored, or no label while the title is unread, which
+// keeps the label that the row stores. The caller holds a.Mu.
+func (record *childKey) joinSwarmLocked(groupKey string) {
+	record.kind, record.groupKey = childSwarmWorker, groupKey
 }
 
 // adoptRegisteredChild registers childKey as a stored, idle child of parent
@@ -212,7 +237,7 @@ func (a *Agent) adoptRegisteredChild(parent *cascadeState, childKey string, revi
 	}
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
-	if !a.cascadeCurrentLocked(parent) || parent.closed || a.cascades[childKey] != nil {
+	if !a.opensChildrenLocked(parent) || a.cascades[childKey] != nil {
 		return nil
 	}
 	record := parent.childKeys[childKey]
@@ -221,7 +246,7 @@ func (a *Agent) adoptRegisteredChild(parent *cascadeState, childKey string, revi
 			record.stored, record.idle, record.revivedAt = true, true, revivedAt
 		}
 	}
-	if record == nil || record.state != nil || record.refused {
+	if record == nil || !record.awaitsOpenLocked() {
 		return nil
 	}
 	return record
@@ -321,11 +346,13 @@ func (a *Agent) revivalBoundary(ctx context.Context, cascadeID string, count int
 // ensureChildren opens a child agent, a registry row, and a stream for each.
 // A child cascade must be streamed: the language server asks for each
 // permission of the child in the child's own stream, and a step that waits
-// for an answer nobody gives waits forever.
+// for an answer nobody gives waits forever. It also follows the title and the
+// kill steps of a native swarm (followSwarmStep).
 func (a *Agent) linkChildren(parent *cascadeState, index int, step antigravityStep) {
 	a.linkSubagentResults(parent, index, step)
 	a.linkMessageRecipient(parent, step)
 	a.linkWorkflowAgents(parent, index, step)
+	a.followSwarmStep(parent, step)
 }
 
 // workflowGroupKey identifies the registry group of the run_workflow step at
@@ -336,16 +363,25 @@ func workflowGroupKey(cascadeID string, stepIndex int) string {
 	return "antigravity-workflow:" + cascadeID + ":" + strconv.Itoa(stepIndex)
 }
 
-// workflowGroupLabel is the heading of a workflow's registry group: the first
-// description that states text, trimmed, or else the word "Workflow", as the
-// browser titles a workflow call with no description.
-func workflowGroupLabel(descriptions ...string) string {
-	for _, description := range descriptions {
-		if label := strings.TrimSpace(description); label != "" {
+const (
+	// workflowFallbackLabel heads the group of a workflow with no description,
+	// as the browser titles a workflow call with no description.
+	workflowFallbackLabel = "Workflow"
+	// swarmFallbackLabel heads the group of a native swarm with no title.
+	swarmFallbackLabel = "Swarm"
+)
+
+// groupLabel is the heading of a registry group: the first candidate that
+// states text once cleaned as the registry cleans a label
+// (bgtask.Upsert.Clean), or else fallback. A candidate of invisible characters
+// alone states no text, because the registry would store it empty.
+func groupLabel(fallback string, candidates ...string) string {
+	for _, candidate := range candidates {
+		if label := validate.CleanNameTo(candidate, bgtask.LabelByteLimit); label != "" {
 			return label
 		}
 	}
-	return "Workflow"
+	return fallback
 }
 
 // childKeyLocked returns the record of the child cascade childID, and
@@ -359,7 +395,9 @@ func (parent *cascadeState) childKeyLocked(childID, role string) *childKey {
 	}
 	record := parent.childKeys[childID]
 	if record == nil {
-		record = &childKey{position: parent.nextChildPosition}
+		// A child is a subagent until the step that states it says otherwise
+		// (linkCardsLocked, joinSwarmLocked).
+		record = &childKey{kind: childSubagent, position: parent.nextChildPosition}
 		parent.nextChildPosition++
 		parent.childKeys[childID] = record
 	}
@@ -392,46 +430,403 @@ func (a *Agent) linkWorkflowAgents(parent *cascadeState, index int, step antigra
 			break
 		}
 	}
-	label := workflowGroupLabel(taskTitle, run.Description)
-	for _, card := range run.Agents {
+	label := groupLabel(workflowFallbackLabel, taskTitle, run.Description)
+	parent.linkCardsLocked(run.Agents, childWorkflowAgent, step.Metadata.ToolCall.ID, groupKey, label)
+}
+
+// linkCardsLocked registers each card as a child of kind of the cascade,
+// linked to the call spanID, with its row in the registry group groupKey
+// under label. The caller holds a.Mu.
+func (parent *cascadeState) linkCardsLocked(cards []agentCard, kind childKind, spanID, groupKey, label string) {
+	for _, card := range cards {
 		record := parent.childKeyLocked(card.ConversationID, card.Title)
 		if record == nil {
 			continue
 		}
-		record.spawnSpanID = step.Metadata.ToolCall.ID
-		record.groupKey = groupKey
-		record.groupLabel = label
+		record.kind, record.spawnSpanID, record.groupKey, record.groupLabel = kind, spanID, groupKey, label
 	}
 }
 
 // retireWorkflowAgents closes the stream of each agent of the run_workflow
-// step at index once the step has finished. agy ends every agent of a
-// workflow when the workflow ends, so nothing wakes such an agent again, and
-// a stream that stayed open held a connection and its workers for the life of
-// the whole agent. An agent that still works retires at its idle frame.
-func (a *Agent) retireWorkflowAgents(parent *cascadeState, index int) {
+// step at index once the step has finished with stepStatus. agy ends every
+// agent of a workflow when the workflow ends, so nothing wakes such an agent
+// again, and a stream that stayed open held a connection and its workers for
+// the life of the whole agent. An agent that still works retires at its idle
+// frame. An agent that stated no frame yet has no idle frame to come, so its
+// row closes here: as stopped when the workflow was canceled, and with an
+// unknown outcome otherwise.
+func (a *Agent) retireWorkflowAgents(parent *cascadeState, index int, stepStatus string) {
 	groupKey := workflowGroupKey(parent.id, index)
-	var cancels []context.CancelFunc
+	var retired retirement
 	a.Mu.Lock()
 	for _, record := range parent.childKeys {
 		if record.groupKey == groupKey && record.state != nil {
-			if cancel := record.state.retireLocked(); cancel != nil {
-				cancels = append(cancels, cancel)
-			}
+			retired.retireLocked(record.state)
 		}
 	}
 	a.Mu.Unlock()
-	for _, cancel := range cancels {
+	status := bgtask.StatusEndedWithUnknownOutcome
+	if stepStatus == contracts.AntigravityStepStatusCanceled {
+		status = bgtask.StatusStopped
+	}
+	a.finishRetirement(retired, status)
+}
+
+// retirement holds what retiring cascades leaves to do once a.Mu is free: the
+// cancel of each stream worker, and each cascade that the retire closed while
+// its row was still open. Such a cascade stated no frame yet, so no idle frame
+// of its own will close its row.
+type retirement struct {
+	cancels  []context.CancelFunc
+	openRows []*cascadeState
+}
+
+// retireLocked retires state (cascadeState.retireLocked) and keeps what the
+// retire leaves to do. The caller holds a.Mu.
+func (r *retirement) retireLocked(state *cascadeState) {
+	wasClosed := state.closed
+	if cancel := state.retireLocked(); cancel != nil {
+		r.cancels = append(r.cancels, cancel)
+	}
+	if !wasClosed && state.closed && state.rowOpen {
+		r.openRows = append(r.openRows, state)
+	}
+}
+
+// finishRetirement closes each open row of retired with status, then ends
+// each stream worker. The caller holds no lock.
+func (a *Agent) finishRetirement(retired retirement, status bgtask.Status) {
+	for _, state := range retired.openRows {
+		a.closeChildRow(state, status)
+	}
+	for _, cancel := range retired.cancels {
 		cancel()
 	}
 }
 
-// retireLocked closes the stream of an idle workflow agent and returns the
-// cancel of its stream worker, or nil when no worker runs. The caller calls it
-// without a.Mu. The cascade stays installed: input to the agent's tab reopens
-// it from its replay boundary (sendChild, reopenChildLocked). An agent that
-// still works, or waits for an answer or a background task, retires at its
-// idle frame instead. The caller holds a.Mu.
+// swarmGroupKey identifies the registry group of the native swarm that the
+// coordinator cascadeID runs. Every worker of the swarm joins it, also a
+// helper that a worker adds, so the coordinator's list shows one group for
+// each swarm.
+func swarmGroupKey(cascadeID string) string {
+	return "antigravity-swarm:" + cascadeID
+}
+
+// swarmGroupLabelLocked is the label that the row of a worker of the
+// coordinator's swarm takes when it opens: the swarm's title, or
+// swarmFallbackLabel for a swarm with no title. While a resume could not read
+// the stored title, a new row takes no label, so the stored title stays on the
+// swarm's other rows and the next resume reads it (restoreSwarmTitle). The
+// caller holds a.Mu.
+func swarmGroupLabelLocked(coordinator *cascadeState) string {
+	if coordinator.swarmTitleUnread {
+		return ""
+	}
+	return groupLabel(swarmFallbackLabel, coordinator.swarmTitle)
+}
+
+// swarmCoordinatorLocked returns the coordinator of the swarm that the cascade
+// belongs to: the top of its parent chain, the agent's root. agy lets only a
+// top-level conversation coordinate a swarm: it refuses a swarm add from a
+// child conversation that is not on the swarm's roster, and a join from any
+// child conversation. So a helper that a worker adds joins the root's swarm
+// however this process adopted the worker, also as a plain child that a
+// message revived. The caller holds a.Mu.
+func swarmCoordinatorLocked(state *cascadeState) *cascadeState {
+	for state.parent != nil {
+		state = state.parent
+	}
+	return state
+}
+
+// followSwarmStep follows the workers of a native swarm, which the swarm tool
+// of a coordinator or of a worker starts and ends. Each worker runs in a
+// cascade of its own, which the step states only in an agent card, and it asks
+// each permission in its own stream, so a worker that nobody streams never
+// runs its first command.
+//
+//   - add registers each card as a child of the cascade that ran the step.
+//   - title, once finished, heads the swarm's group with the title.
+//   - kill, once finished, retires each worker that its cards state. A kill
+//     card is never linked: the killer need not be the worker's parent.
+func (a *Agent) followSwarmStep(parent *cascadeState, step antigravityStep) {
+	call := step.readSwarmCall()
+	switch call.Action {
+	case contracts.AntigravitySwarmActionAdd:
+		a.linkAddedSwarmWorkers(parent, step)
+	case contracts.AntigravitySwarmActionTitle:
+		if step.Status == contracts.AntigravityStepStatusDone {
+			a.titleSwarm(parent, call.Title)
+		}
+	case contracts.AntigravitySwarmActionKill:
+		if step.Status == contracts.AntigravityStepStatusDone {
+			var ids []string
+			for _, card := range step.agentCards() {
+				ids = append(ids, card.ConversationID)
+			}
+			a.killSwarmWorkers(ids)
+		}
+	}
+}
+
+// linkAddedSwarmWorkers registers the workers that a swarm add step started
+// as children of the cascade that ran it, in the group of its swarm. A card's
+// title is the worker's name.
+func (a *Agent) linkAddedSwarmWorkers(parent *cascadeState, step antigravityStep) {
+	cards := step.agentCards()
+	if len(cards) == 0 {
+		return
+	}
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	// The label comes from the swarm when each worker's row opens
+	// (rowLabelLocked).
+	parent.linkCardsLocked(cards, childSwarmWorker, step.Metadata.ToolCall.ID, swarmGroupKey(swarmCoordinatorLocked(parent).id), "")
+}
+
+// titleSwarm heads the group of the swarm of the cascade with title. One
+// registry write relabels every stored row of the group, also a row whose
+// worker this process never opened. The coordinator then keeps the title, and
+// the row of each worker that opens later takes it (rowLabelLocked). A title
+// that the registry would store empty changes nothing.
+//
+// The registry write comes first, and memory follows it: a refused write
+// changes neither, so the group never holds two labels, and the next title
+// step tries again.
+//
+// ensureOneChild reads a worker's label under a.Mu and upserts it later, all
+// under childSetupMu, so the title takes childSetupMu first, in the same order:
+// neither one can fall between the other's read and its write.
+func (a *Agent) titleSwarm(parent *cascadeState, title string) {
+	title = validate.CleanNameTo(title, bgtask.LabelByteLimit)
+	if title == "" {
+		return
+	}
+	a.childSetupMu.Lock()
+	defer a.childSetupMu.Unlock()
+	a.Mu.Lock()
+	if !a.cascadeCurrentLocked(parent) {
+		a.Mu.Unlock()
+		return
+	}
+	coordinator := swarmCoordinatorLocked(parent)
+	groupKey := swarmGroupKey(coordinator.id)
+	a.Mu.Unlock()
+	if err := a.sink.RelabelBackgroundTaskGroup(groupKey, title); err != nil {
+		providerkit.LogRegistryRefusal("antigravity", "relabel a swarm group", err)
+		return
+	}
+	a.Mu.Lock()
+	coordinator.swarmTitle, coordinator.swarmTitleUnread = title, false
+	a.Mu.Unlock()
+}
+
+// killSwarmWorkers ends the workers ids that a swarm kill ended, under
+// childSetupMu, the order of ensureOneChild. Each record is marked killed, so
+// a worker that has not opened never opens, and the stream of an opened worker
+// retires (retireLocked). A running worker's turn ends canceled, which closes
+// its row as stopped, and the worker retires at its idle frame. An idle worker
+// whose row is still open, as one that has stated no frame yet, has its row
+// closed as stopped here. A finished row keeps its status.
+//
+// The record can be in the childKeys of any cascade: a worker that a worker
+// added is that worker's child.
+func (a *Agent) killSwarmWorkers(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	a.childSetupMu.Lock()
+	defer a.childSetupMu.Unlock()
+	var retired retirement
+	a.Mu.Lock()
+	for _, id := range ids {
+		for _, cascade := range a.cascades {
+			record := cascade.childKeys[id]
+			if record == nil {
+				continue
+			}
+			record.killed = true
+			if record.state != nil {
+				retired.retireLocked(record.state)
+			}
+		}
+	}
+	a.Mu.Unlock()
+	a.finishRetirement(retired, bgtask.StatusStopped)
+}
+
+// storedCascadeLoads is the number of stored cascades that a resume loads at
+// once. Each load makes the language server read one conversation from its
+// store, and the resume waits for all of them before the agent turns active.
+const storedCascadeLoads = 4
+
+// adoptStoredSwarmWorkers opens the workers of the swarm that the resumed root
+// coordinates, so a worker that a board post revives streams again: a restart
+// stops every worker, the resumed root's stream lists none of them, and a post
+// states no cascade ID.
+//
+// A fresh language server lists only the cascades that it loaded, so the
+// registry states the workers: the rows of the swarm's group. A load of each
+// worker (loadStoredCascades) lets the cascade summaries state each worker's
+// parent and whether a kill ended it while it ran, and the walk adopts the
+// workers from the root down (adoptSwarmTree). A resume never fails for any of
+// this.
+func (a *Agent) adoptStoredSwarmWorkers(ctx context.Context, root *cascadeState) {
+	groupKey := swarmGroupKey(root.id)
+	a.restoreSwarmTitle(root, groupKey)
+	keys, err := a.sink.ListBackgroundTaskGroupRowKeys(groupKey)
+	if err != nil {
+		slog.Warn("antigravity list the stored swarm workers", "agent_id", a.AgentID(), "cascade_id", root.id, "error", err)
+		return
+	}
+	if len(keys) == 0 {
+		// The swarm stores no row, so it stores no title that a new row could
+		// hide.
+		a.Mu.Lock()
+		root.swarmTitleUnread = false
+		a.Mu.Unlock()
+		return
+	}
+	summaries, err := a.loadStoredCascades(ctx, keys)
+	if err != nil {
+		slog.Warn("antigravity read the cascade summaries", "agent_id", a.AgentID(), "cascade_id", root.id, "error", err)
+		return
+	}
+	a.adoptSwarmTree(root, groupKey, summaries)
+}
+
+// restoreSwarmTitle gives the resumed root the title that its swarm's rows
+// store, unless the root's stream set a live title meanwhile. When the
+// registry cannot state the title, the title stays unread
+// (swarmGroupLabelLocked).
+func (a *Agent) restoreSwarmTitle(root *cascadeState, groupKey string) {
+	label, found, err := a.sink.LookupBackgroundTaskGroupLabel(groupKey)
+	if err != nil {
+		slog.Warn("antigravity read the swarm title", "agent_id", a.AgentID(), "cascade_id", root.id, "error", err)
+	}
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	if root.swarmTitle != "" {
+		return
+	}
+	switch {
+	case err != nil:
+		root.swarmTitleUnread = true
+	case found && label != swarmFallbackLabel:
+		root.swarmTitle = label
+	}
+}
+
+// loadStoredCascades loads the stored cascades keys into the fresh language
+// server, then reads the summary of every cascade that it loaded. A read of a
+// cascade's steps past the end loads it and transfers no step. A load that
+// fails is skipped: the summaries then state nothing of that cascade.
+//
+// Each key is a stored row key, sent to agy as a cascade ID, as every child
+// route of this provider sends one (childState, InterruptChild). That holds
+// because agy's cascade IDs are UUIDs, which the registry stores as they stand
+// (bgtask.NewRowKey).
+func (a *Agent) loadStoredCascades(ctx context.Context, keys []string) (map[string]cascadeSummary, error) {
+	var loads errgroup.Group
+	loads.SetLimit(storedCascadeLoads)
+	for _, key := range keys {
+		loads.Go(func() error {
+			if _, err := a.rpc.steps(ctx, key, pastEveryStep); err != nil {
+				slog.Debug("antigravity load a stored swarm worker", "agent_id", a.AgentID(), "cascade_id", key, "error", err)
+			}
+			return nil
+		})
+	}
+	_ = loads.Wait()
+	var summaries map[string]cascadeSummary
+	err := a.retryLanguageServerRead(ctx, func(ctx context.Context) error {
+		var err error
+		summaries, err = a.rpc.cascadeSummaries(ctx)
+		return err
+	})
+	return summaries, err
+}
+
+// swarmWorkerTree maps each cascade to the swarm workers that it added, as the
+// summaries state them, each list in ID order.
+func swarmWorkerTree(summaries map[string]cascadeSummary) map[string][]string {
+	tree := map[string][]string{}
+	for id, summary := range summaries {
+		if summary.TypeName == antigravitySwarmWorkerType && summary.ParentID != "" {
+			tree[summary.ParentID] = append(tree[summary.ParentID], id)
+		}
+	}
+	for _, workers := range tree {
+		slices.Sort(workers)
+	}
+	return tree
+}
+
+// adoptSwarmTree adopts the workers of the swarm groupKey breadth-first from
+// the root, so a parent is installed before its children. It adopts each
+// worker that the registry links, killed or not, so a live helper of a killed
+// worker has an installed parent, and then retires the killed workers, as a
+// kill retires them.
+func (a *Agent) adoptSwarmTree(root *cascadeState, groupKey string, summaries map[string]cascadeSummary) {
+	tree := swarmWorkerTree(summaries)
+	var killed []string
+	parents := []string{root.id}
+	for len(parents) > 0 {
+		parentID := parents[0]
+		parents = parents[1:]
+		a.Mu.Lock()
+		parent := a.cascades[parentID]
+		a.Mu.Unlock()
+		if parent == nil {
+			continue
+		}
+		for _, id := range tree[parentID] {
+			if !a.adoptStoredSwarmWorker(parent, id, groupKey) {
+				continue
+			}
+			parents = append(parents, id)
+			if summaries[id].Killed {
+				killed = append(killed, id)
+			}
+		}
+	}
+	a.killSwarmWorkers(killed)
+}
+
+// adoptStoredSwarmWorker adopts the stored worker id under parent as a worker
+// of the swarm groupKey, and reports whether the worker has a record now. A
+// worker that another path installed first, such as input to its tab, joins
+// the swarm as it stands, and the walk still reaches its stored helpers.
+func (a *Agent) adoptStoredSwarmWorker(parent *cascadeState, id, groupKey string) bool {
+	a.Mu.Lock()
+	if installed := a.cascades[id]; installed != nil {
+		if installed.parent != nil {
+			if record := installed.parent.childKeys[id]; record != nil && record.kind != childSwarmWorker {
+				record.joinSwarmLocked(groupKey)
+			}
+		}
+		a.Mu.Unlock()
+		return true
+	}
+	a.Mu.Unlock()
+	record := a.adoptRegisteredChild(parent, id, time.Time{})
+	if record == nil {
+		return false
+	}
+	a.Mu.Lock()
+	record.joinSwarmLocked(groupKey)
+	a.Mu.Unlock()
+	a.ensureOneChild(parent, id, record)
+	return true
+}
+
+// retireLocked closes the stream of an idle workflow agent or killed swarm
+// worker and returns the cancel of its stream worker, or nil when no worker
+// runs. The caller calls the cancel without a.Mu. The cascade stays
+// installed: input to the agent's tab reopens it from its replay boundary
+// (sendChild, reopenChildLocked). An agent that still works, or waits for an
+// answer or a background task, retires at its idle frame instead. The caller
+// holds a.Mu.
 func (state *cascadeState) retireLocked() context.CancelFunc {
 	if state.closed {
 		state.retireAtIdle = false
@@ -469,7 +864,7 @@ func (a *Agent) linkPendingChildSpans(parent *cascadeState) {
 	a.childSetupMu.Lock()
 	defer a.childSetupMu.Unlock()
 	a.Mu.Lock()
-	if !a.cascadeCurrentLocked(parent) || parent.closed {
+	if !a.opensChildrenLocked(parent) {
 		a.Mu.Unlock()
 		return
 	}
@@ -594,7 +989,7 @@ func (a *Agent) applyBackgroundTasks(state *cascadeState, patch *backgroundTasks
 // its title.
 func (task backgroundTask) upsert(cascadeID string) bgtask.Upsert {
 	if task.workflow {
-		label := workflowGroupLabel(task.title)
+		label := groupLabel(workflowFallbackLabel, task.title)
 		return bgtask.Upsert{
 			RowKey: task.rowKey, Kind: bgtask.KindWorkflow,
 			GroupKey: workflowGroupKey(cascadeID, task.stepIndex), GroupLabel: label,

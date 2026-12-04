@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"os"
 	"slices"
 	"sync"
 	"testing"
@@ -12,7 +11,6 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
-	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
@@ -24,12 +22,12 @@ import (
 // holds a phase heading and one agent card for each card, as the language
 // server writes them. A step with no cards has no render info, as the
 // pending first frame of a workflow has none.
-func workflowStep(status, callID, description string, cards ...workflowAgentCard) json.RawMessage {
+func workflowStep(status, callID, description string, cards ...agentCard) json.RawMessage {
 	return cardStep(contracts.AntigravityToolRunWorkflow, status, callID, description, cards...)
 }
 
 // cardStep is a generic step of the tool, in the shape of workflowStep.
-func cardStep(tool, status, callID, description string, cards ...workflowAgentCard) json.RawMessage {
+func cardStep(tool, status, callID, description string, cards ...agentCard) json.RawMessage {
 	args := map[string]any{"Description": description, "Script": "await agent('probe', schema={'type': 'string'})"}
 	argumentsJSON, _ := json.Marshal(args)
 	generic := map[string]any{"args": args}
@@ -69,8 +67,8 @@ func workflowTaskPatch(t *testing.T, taskID string, stepIndex int, description s
 func TestAntigravityWorkflowAgentsOpenAsGroupedChildren(t *testing.T) {
 	a, sink := testAgent(t)
 	a.streamCancel()
-	first := workflowAgentCard{ConversationID: "workflow-agent-a", Title: "Verify G01"}
-	second := workflowAgentCard{ConversationID: "workflow-agent-b", Title: "Verify G02"}
+	first := agentCard{ConversationID: "workflow-agent-a", Title: "Verify G01"}
+	second := agentCard{ConversationID: "workflow-agent-b", Title: "Verify G02"}
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
 		workflowStep(contracts.AntigravityStepStatusRunning, "workflow-call", "Verify the findings", first, second),
 	}))
@@ -85,7 +83,7 @@ func TestAntigravityWorkflowAgentsOpenAsGroupedChildren(t *testing.T) {
 	require.NotEmpty(t, workflow.GroupKey)
 
 	childAgentIDs := map[string]bool{}
-	for _, card := range []workflowAgentCard{first, second} {
+	for _, card := range []agentCard{first, second} {
 		row, ok := sink.BackgroundTask(card.ConversationID)
 		require.True(t, ok, "workflow agent %s has a row", card.ConversationID)
 		assert.Equal(t, bgtask.KindSubagent, row.Kind)
@@ -120,8 +118,8 @@ func TestAntigravityWorkflowAgentsOpenAsGroupedChildren(t *testing.T) {
 func TestAntigravityWorkflowFramesAddOnlyNewAgents(t *testing.T) {
 	a, sink := testAgent(t)
 	a.streamCancel()
-	first := workflowAgentCard{ConversationID: "workflow-agent-a", Title: "Discover"}
-	second := workflowAgentCard{ConversationID: "workflow-agent-b", Title: "Review"}
+	first := agentCard{ConversationID: "workflow-agent-a", Title: "Discover"}
+	second := agentCard{ConversationID: "workflow-agent-b", Title: "Review"}
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{3}, []json.RawMessage{
 		workflowStep(contracts.AntigravityStepStatusPending, "workflow-call", "Discover, then review"),
 	}))
@@ -150,8 +148,8 @@ func TestAntigravityWorkflowGroupsAreDistinctPerStep(t *testing.T) {
 	a, sink := testAgent(t)
 	a.streamCancel()
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{1, 4}, []json.RawMessage{
-		workflowStep(contracts.AntigravityStepStatusRunning, "first-call", "First workflow", workflowAgentCard{ConversationID: "agent-1", Title: "One"}),
-		workflowStep(contracts.AntigravityStepStatusRunning, "second-call", "Second workflow", workflowAgentCard{ConversationID: "agent-2", Title: "Two"}),
+		workflowStep(contracts.AntigravityStepStatusRunning, "first-call", "First workflow", agentCard{ConversationID: "agent-1", Title: "One"}),
+		workflowStep(contracts.AntigravityStepStatusRunning, "second-call", "Second workflow", agentCard{ConversationID: "agent-2", Title: "Two"}),
 	}))
 	one, ok := sink.BackgroundTask("agent-1")
 	require.True(t, ok)
@@ -169,12 +167,12 @@ func TestAntigravityWorkflowAgentsIgnoresCardsWithoutAChild(t *testing.T) {
 	a, sink := testAgent(t)
 	a.streamCancel()
 	notWorkflow := cardStep(contracts.AntigravityToolManageTask, contracts.AntigravityStepStatusDone, "task-call", "",
-		workflowAgentCard{ConversationID: "not-a-workflow-agent", Title: "Listed"})
+		agentCard{ConversationID: "not-a-workflow-agent", Title: "Listed"})
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0, 1}, []json.RawMessage{
 		notWorkflow,
 		workflowStep(contracts.AntigravityStepStatusRunning, "workflow-call", "Edge cards",
-			workflowAgentCard{ConversationID: "", Title: "No conversation"},
-			workflowAgentCard{ConversationID: "cascade", Title: "The cascade itself"},
+			agentCard{ConversationID: "", Title: "No conversation"},
+			agentCard{ConversationID: "cascade", Title: "The cascade itself"},
 		),
 	}))
 	assert.Empty(t, sink.BackgroundTasks())
@@ -261,7 +259,7 @@ func TestAntigravityWorkflowAgentPermissionIsAnsweredInItsCascade(t *testing.T) 
 	a.UpdateSettings(optionmap.Map{"permissionMode": contracts.AntigravityModeBypass})
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
 		workflowStep(contracts.AntigravityStepStatusRunning, "workflow-call", "Verify the findings",
-			workflowAgentCard{ConversationID: "workflow-agent", Title: "Verify G01"}),
+			agentCard{ConversationID: "workflow-agent", Title: "Verify G01"}),
 	}))
 	assert.Equal(t, "workflow-agent", receiveTestValue(t, answers), "the Worker answers the agent's permission in the agent's cascade")
 }
@@ -303,7 +301,7 @@ func TestAntigravityWorkflowAgentPermissionGoesToTheUserInTheParentTab(t *testin
 	a.root.sink = controlRecorder{ProviderServices: a.root.sink, mu: &mu, published: &published, canceled: &canceled}
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
 		workflowStep(contracts.AntigravityStepStatusRunning, "workflow-call", "Verify the findings",
-			workflowAgentCard{ConversationID: "workflow-agent", Title: "Verify G01"}),
+			agentCard{ConversationID: "workflow-agent", Title: "Verify G01"}),
 	}))
 	child := a.cascades["workflow-agent"]
 	require.NotNil(t, child)
@@ -357,13 +355,13 @@ func TestAntigravityNestedWorkflowAgentPermissionGoesToTheTopTab(t *testing.T) {
 	a.root.sink = controlRecorder{ProviderServices: a.root.sink, mu: &mu, published: &published, canceled: &canceled}
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
 		workflowStep(contracts.AntigravityStepStatusRunning, "outer-call", "Outer workflow",
-			workflowAgentCard{ConversationID: "outer-agent", Title: "Outer agent"}),
+			agentCard{ConversationID: "outer-agent", Title: "Outer agent"}),
 	}))
 	outer := a.cascades["outer-agent"]
 	require.NotNil(t, outer)
 	require.NoError(t, a.applyUpdate(outer, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
 		workflowStep(contracts.AntigravityStepStatusRunning, "inner-call", "Inner workflow",
-			workflowAgentCard{ConversationID: "inner-agent", Title: "Inner agent"}),
+			agentCard{ConversationID: "inner-agent", Title: "Inner agent"}),
 	}), false))
 	inner := a.cascades["inner-agent"]
 	require.NotNil(t, inner)
@@ -401,7 +399,7 @@ func TestAntigravityWorkflowAgentRequestBindsNoSteer(t *testing.T) {
 	a.streamCancel()
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
 		workflowStep(contracts.AntigravityStepStatusRunning, "workflow-call", "Verify the findings",
-			workflowAgentCard{ConversationID: "workflow-agent", Title: "Verify G01"}),
+			agentCard{ConversationID: "workflow-agent", Title: "Verify G01"}),
 	}))
 	child := a.cascades["workflow-agent"]
 	require.NotNil(t, child)
@@ -458,7 +456,7 @@ func TestAntigravityWorkflowRunSkipsWhatItCannotRead(t *testing.T) {
 	require.True(t, step.runsWorkflow())
 	run := step.workflowRun()
 	assert.Empty(t, run.Description, "an unreadable description leaves the run without one")
-	assert.Equal(t, []workflowAgentCard{{ConversationID: "readable-agent", Title: "Readable"}}, run.Agents)
+	assert.Equal(t, []agentCard{{ConversationID: "readable-agent", Title: "Readable"}}, run.Agents)
 
 	a, sink := testAgent(t)
 	a.streamCancel()
@@ -476,13 +474,13 @@ func TestAntigravityWorkflowAgentRunsANestedWorkflow(t *testing.T) {
 	a.streamCancel()
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
 		workflowStep(contracts.AntigravityStepStatusRunning, "outer-call", "Outer workflow",
-			workflowAgentCard{ConversationID: "outer-agent", Title: "Outer agent"}),
+			agentCard{ConversationID: "outer-agent", Title: "Outer agent"}),
 	}))
 	outer := a.cascades["outer-agent"]
 	require.NotNil(t, outer)
 	require.NoError(t, a.applyUpdate(outer, updateWithSteps(cascadeStatusRunning, []int{4}, []json.RawMessage{
 		workflowStep(contracts.AntigravityStepStatusRunning, "inner-call", "Inner workflow",
-			workflowAgentCard{ConversationID: "inner-agent", Title: "Inner agent"}),
+			agentCard{ConversationID: "inner-agent", Title: "Inner agent"}),
 	}), false))
 	inner := a.cascades["inner-agent"]
 	require.NotNil(t, inner, "the nested workflow agent is installed")
@@ -520,7 +518,7 @@ func (s childOrderSink) EnsureChildAgent(spec agent.ChildAgentSpec) (string, err
 // cards. The Worker opens them in the order of the cards, so the sidebar lists
 // them as the workflow started them.
 func TestAntigravityWorkflowAgentsOpenInCardOrder(t *testing.T) {
-	cards := []workflowAgentCard{
+	cards := []agentCard{
 		{ConversationID: "agent-01", Title: "One"},
 		{ConversationID: "agent-02", Title: "Two"},
 		{ConversationID: "agent-03", Title: "Three"},
@@ -582,7 +580,7 @@ func TestAntigravityWorkflowGroupLabel(t *testing.T) {
 			a.streamCancel()
 			require.NoError(t, a.applyBackgroundTasks(a.root, workflowTaskPatch(t, "cascade/task-0", 0, tc.taskDescription), true))
 			feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
-				workflowStep(contracts.AntigravityStepStatusRunning, "workflow-call", tc.stepDescription, workflowAgentCard{ConversationID: "agent-a", Title: "A"}),
+				workflowStep(contracts.AntigravityStepStatusRunning, "workflow-call", tc.stepDescription, agentCard{ConversationID: "agent-a", Title: "A"}),
 			}))
 			workflow, ok := sink.BackgroundTask("cascade/task-0")
 			require.True(t, ok)
@@ -694,46 +692,6 @@ func TestAntigravityUnregisteredChildKeyStaysNotReady(t *testing.T) {
 	assert.Empty(t, a.root.childKeys)
 }
 
-// antigravityWorkflowAgentsFixture mirrors
-// testdata/antigravity_workflow_agents_conformance.json.
-type antigravityWorkflowAgentsFixture struct {
-	Cases []struct {
-		Why     string              `json:"why"`
-		Generic json.RawMessage     `json:"generic"`
-		Agents  []workflowAgentCard `json:"agents"`
-	} `json:"cases"`
-}
-
-// The Worker half of testdata/antigravity_workflow_agents_conformance.json.
-// The browser suite replays the same file against antigravityWorkflowResult,
-// so the Worker opens a child for exactly the agents that the transcript draws.
-func TestAntigravityWorkflowAgentsConformance(t *testing.T) {
-	raw, err := os.ReadFile(testutil.RepoPath(t, "testdata", "antigravity_workflow_agents_conformance.json"))
-	require.NoError(t, err)
-	var fixture antigravityWorkflowAgentsFixture
-	require.NoError(t, json.Unmarshal(raw, &fixture))
-	// A fixture that loads no case would pass while it asserts nothing.
-	require.NotEmpty(t, fixture.Cases)
-	for _, tc := range fixture.Cases {
-		step := map[string]any{
-			"type": contracts.AntigravityStepTypeGeneric, "status": contracts.AntigravityStepStatusDone,
-			"metadata": map[string]any{"toolCall": map[string]any{"id": "workflow-call", "name": contracts.AntigravityToolRunWorkflow, "argumentsJson": "{}"}},
-		}
-		if tc.Generic != nil {
-			step["generic"] = tc.Generic
-		}
-		encoded, err := json.Marshal(step)
-		require.NoError(t, err, tc.Why)
-		decoded, err := decodeStep(encoded)
-		require.NoError(t, err, tc.Why)
-		agents := decoded.workflowRun().Agents
-		if agents == nil {
-			agents = []workflowAgentCard{}
-		}
-		assert.Equal(t, tc.Agents, agents, tc.Why)
-	}
-}
-
 // finishStep is the step that ends a workflow agent with its report.
 func finishStep() json.RawMessage {
 	return json.RawMessage(`{"type":"CORTEX_STEP_TYPE_FINISH","status":"CORTEX_STEP_STATUS_DONE",` +
@@ -747,7 +705,7 @@ func workflowAgentForTurnEnd(t *testing.T, a *Agent) *cascadeState {
 	t.Helper()
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
 		workflowStep(contracts.AntigravityStepStatusRunning, "workflow-call", "Verify",
-			workflowAgentCard{ConversationID: "workflow-agent", Title: "Verify G01"}),
+			agentCard{ConversationID: "workflow-agent", Title: "Verify G01"}),
 	}))
 	a.Mu.Lock()
 	child := a.cascades["workflow-agent"]
@@ -813,7 +771,7 @@ func TestAntigravityWorkflowAgentInputTurnWithoutFinishSucceeds(t *testing.T) {
 	t.Cleanup(func() { stopTestStreams(a) })
 	// The agent's own stream is not started: the test feeds its frames.
 	a.Mu.Lock()
-	a.root.childKeys["workflow-agent"] = &childKey{role: "Verify G01", groupKey: workflowGroupKey("cascade", 0), groupLabel: "Verify"}
+	a.root.childKeys["workflow-agent"] = &childKey{role: "Verify G01", groupKey: workflowGroupKey("cascade", 0), groupLabel: "Verify", kind: childWorkflowAgent}
 	a.Mu.Unlock()
 	child := newCascadeState("workflow-agent", a.sink.ChildSink("child-agent"), a.generation, false)
 	child.parent = a.root
@@ -849,7 +807,7 @@ func TestAntigravityWorkflowEndRetiresItsAgents(t *testing.T) {
 		require.NoError(t, a.applyUpdate(child, updateWithSteps(cascadeStatusRunning, []int{0, 1}, []json.RawMessage{plannerStep(contracts.AntigravityStepStatusDone, "Done."), finishStep()}), false))
 		require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
 		feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
-			workflowStep(contracts.AntigravityStepStatusDone, "workflow-call", "Verify", workflowAgentCard{ConversationID: "workflow-agent", Title: "Verify G01"}),
+			workflowStep(contracts.AntigravityStepStatusDone, "workflow-call", "Verify", agentCard{ConversationID: "workflow-agent", Title: "Verify G01"}),
 		}))
 		a.Mu.Lock()
 		closed, installed := child.closed, a.cascades["workflow-agent"] == child
@@ -863,7 +821,7 @@ func TestAntigravityWorkflowEndRetiresItsAgents(t *testing.T) {
 		child := workflowAgentForTurnEnd(t, a)
 		require.NoError(t, a.applyUpdate(child, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{plannerStep(contracts.AntigravityStepStatusRunning, "Working.")}), false))
 		feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
-			workflowStep(contracts.AntigravityStepStatusDone, "workflow-call", "Verify", workflowAgentCard{ConversationID: "workflow-agent", Title: "Verify G01"}),
+			workflowStep(contracts.AntigravityStepStatusDone, "workflow-call", "Verify", agentCard{ConversationID: "workflow-agent", Title: "Verify G01"}),
 		}))
 		a.Mu.Lock()
 		closedWhileWorking := child.closed
@@ -891,7 +849,7 @@ func TestAntigravityWorkflowEndRetiresItsAgents(t *testing.T) {
 		require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
 		require.NoError(t, a.applyUpdate(subagent, agentStateUpdate{Status: cascadeStatusIdle}, false))
 		feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
-			workflowStep(contracts.AntigravityStepStatusDone, "workflow-call", "Verify", workflowAgentCard{ConversationID: "workflow-agent", Title: "Verify G01"}),
+			workflowStep(contracts.AntigravityStepStatusDone, "workflow-call", "Verify", agentCard{ConversationID: "workflow-agent", Title: "Verify G01"}),
 		}))
 		a.Mu.Lock()
 		defer a.Mu.Unlock()
@@ -954,7 +912,7 @@ func TestAntigravityRetiredWorkflowAgentReopensOnInput(t *testing.T) {
 	receiveTestValue(t, opened)
 	receiveTestValue(t, child.connected)
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
-		workflowStep(contracts.AntigravityStepStatusDone, "workflow-call", "Verify", workflowAgentCard{ConversationID: "workflow-agent", Title: "Verify G01"}),
+		workflowStep(contracts.AntigravityStepStatusDone, "workflow-call", "Verify", agentCard{ConversationID: "workflow-agent", Title: "Verify G01"}),
 	}))
 	a.Mu.Lock()
 	done := child.streamDone

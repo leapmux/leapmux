@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/coder/quartz"
-	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/testutil/processtest"
 	"github.com/stretchr/testify/require"
 )
@@ -29,7 +28,7 @@ func waitForLifetimeTerminal(t *testing.T, terminal *Terminal) {
 	t.Helper()
 	select {
 	case <-terminal.exitCh:
-	case <-testutil.DeadlineContext(t).Done():
+	case <-realShellContext(t).Done():
 		t.Fatal("the owned terminal root did not exit")
 	}
 }

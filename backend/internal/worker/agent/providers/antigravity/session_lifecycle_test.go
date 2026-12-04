@@ -6,12 +6,15 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -19,6 +22,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// rpcTestAgent returns a test agent that talks to a fake language server, its
+// sink, and the requests that the agent sent to that server.
+func rpcTestAgent(t *testing.T) (*Agent, *agenttest.Sink, func(string) []map[string]any) {
+	t.Helper()
+	rpc, requests := fakeAntigravityRPC(t)
+	a, sink := testAgent(t)
+	a.rpc = rpc
+	return a, sink, requests
+}
 
 func fakeAntigravityRPC(t *testing.T) (antigravityRPC, func(string) []map[string]any) {
 	t.Helper()
@@ -53,9 +66,7 @@ func fakeAntigravityRPC(t *testing.T) (antigravityRPC, func(string) []map[string
 }
 
 func TestAntigravitySendInputBuildsStrictRequest(t *testing.T) {
-	rpc, requests := fakeAntigravityRPC(t)
-	a, _ := testAgent(t)
-	a.rpc = rpc
+	a, _, requests := rpcTestAgent(t)
 	require.NoError(t, agenttest.SendInput(a, "hello", nil))
 	require.Len(t, requests("SendUserCascadeMessage"), 1)
 	body := requests("SendUserCascadeMessage")[0]
@@ -70,21 +81,178 @@ func TestAntigravitySendInputBuildsStrictRequest(t *testing.T) {
 	assert.ErrorIs(t, agenttest.SendInput(a, "busy", nil), agent.ErrAgentBusy)
 }
 
-func TestAntigravitySlashAndCompactInput(t *testing.T) {
-	rpc, requests := fakeAntigravityRPC(t)
-	a, _ := testAgent(t)
-	a.rpc = rpc
-	a.slashCommands = []string{"compact", "plan"}
-	require.NoError(t, agenttest.SendInput(a, "/compact", nil))
-	items := requests("SendUserCascadeMessage")[0]["items"].([]any)
-	assert.Len(t, items, 1)
-	assert.Contains(t, items[0], "item")
-	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusRunning})
-	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
-	require.NoError(t, a.CompactContext())
-	items = requests("SendUserCascadeMessage")[1]["items"].([]any)
-	assert.Len(t, items, 1)
-	assert.Contains(t, items[0], "item")
+// Info objects in the shape that GetSlashCommands returns on agy 1.5.14. A
+// skill command states its skill only in modelFacingText and definitionPath.
+const (
+	swarmCommandInfo   = `{"name":"swarm","modelFacingText":"<SKILL>The user requested you read and use the \"swarm\" skill. The path to the skill file is:\n/home/.gemini/antigravity-cli/builtin/skills/native_swarm/SKILL.md</SKILL>","type":"SLASH_COMMAND_TYPE_SKILL","icon":"hub","definitionPath":"/home/.gemini/antigravity-cli/builtin/skills/native_swarm/SKILL.md"}`
+	planCommandInfo    = `{"name":"plan","modelFacingText":"<PLAN>Plan before you change anything.</PLAN>","type":"SLASH_COMMAND_TYPE_SYSTEM","icon":"checklist"}`
+	compactCommandInfo = `{"name":"compact","type":"SLASH_COMMAND_TYPE_SYSTEM","icon":"collapse_all"}`
+	// A skill of the user's that has the name of a system command.
+	planSkillInfo    = `{"name":"plan","type":"SLASH_COMMAND_TYPE_SKILL","definitionPath":"/work/.agents/skills/plan/SKILL.md"}`
+	compactSkillInfo = `{"name":"compact","type":"SLASH_COMMAND_TYPE_SKILL","definitionPath":"/work/.agents/skills/compact/SKILL.md"}`
+)
+
+// listedSlashCommands is the list that loadSlashCommands keeps for the info
+// objects.
+func listedSlashCommands(t *testing.T, infos ...string) []listedSlashCommand {
+	t.Helper()
+	commands := make([]listedSlashCommand, 0, len(infos))
+	for _, info := range infos {
+		var header struct {
+			Name string `json:"name"`
+			Type string `json:"type"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(info), &header))
+		commands = append(commands, listedSlashCommand{Name: header.Name, Type: header.Type, Info: json.RawMessage(info)})
+	}
+	return commands
+}
+
+// slashCommandTestAgent returns a test agent whose language server listed the
+// commands of the info objects, and the requests that the agent sent to it.
+func slashCommandTestAgent(t *testing.T, infos ...string) (*Agent, func(string) []map[string]any) {
+	t.Helper()
+	a, _, requests := rpcTestAgent(t)
+	a.slashCommands = listedSlashCommands(t, infos...)
+	return a, requests
+}
+
+// commandItem is the JSON of the input item that runs the command info.
+func commandItem(info string) string {
+	return `{"item":{"slashCommand":{"info":` + info + `}}}`
+}
+
+// sentMessage returns the only SendUserCascadeMessage request, and its items
+// as JSON.
+func sentMessage(t *testing.T, requests func(string) []map[string]any) (map[string]any, string) {
+	t.Helper()
+	sent := requests("SendUserCascadeMessage")
+	require.Len(t, sent, 1)
+	items, err := json.Marshal(sent[0]["items"])
+	require.NoError(t, err)
+	return sent[0], string(items)
+}
+
+// A typed command matches only a listed name, and the language server gets
+// back the whole info object that it listed: a skill command such as /swarm
+// reaches the model only through its modelFacingText and definitionPath. The
+// language server renders "/", the name, and the text item with nothing
+// between them, so the text keeps the whitespace after the name.
+func TestAntigravityTypedSlashCommandSendsTheListedInfo(t *testing.T) {
+	everyCommand := []string{swarmCommandInfo, planCommandInfo, compactCommandInfo}
+	for _, scenario := range []struct {
+		name, content string
+		listed        []string
+		wantItems     string
+	}{
+		{name: "a skill command with a task", content: "/swarm build it", listed: everyCommand,
+			wantItems: `[` + commandItem(swarmCommandInfo) + `,{"text":" build it"}]`},
+		{name: "a newline after the name", content: "/plan\nstep one", listed: everyCommand,
+			wantItems: `[` + commandItem(planCommandInfo) + `,{"text":"\nstep one"}]`},
+		{name: "a tab after the name", content: "/swarm\tbuild it", listed: everyCommand,
+			wantItems: `[` + commandItem(swarmCommandInfo) + `,{"text":"\tbuild it"}]`},
+		{name: "a Unicode space after the name", content: "/swarm\u3000build it", listed: everyCommand,
+			wantItems: `[` + commandItem(swarmCommandInfo) + `,{"text":"\u3000build it"}]`},
+		{name: "a command alone", content: "/compact", listed: everyCommand,
+			wantItems: `[` + commandItem(compactCommandInfo) + `]`},
+		{name: "a command with whitespace only", content: "/swarm   ", listed: everyCommand,
+			wantItems: `[` + commandItem(swarmCommandInfo) + `]`},
+		{name: "a name that only starts with a listed name", content: "/swarmx task", listed: []string{swarmCommandInfo},
+			wantItems: `[{"text":"/swarmx task"}]`},
+		{name: "a slash alone", content: "/", listed: everyCommand,
+			wantItems: `[{"text":"/"}]`},
+		{name: "an empty list", content: "/swarm task",
+			wantItems: `[{"text":"/swarm task"}]`},
+		{name: "a slash after other text", content: "run /swarm task", listed: everyCommand,
+			wantItems: `[{"text":"run /swarm task"}]`},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			a, requests := slashCommandTestAgent(t, scenario.listed...)
+			require.NoError(t, agenttest.SendInput(a, scenario.content, nil))
+			request, items := sentMessage(t, requests)
+			assert.JSONEq(t, scenario.wantItems, items)
+			// A message that runs a command gets no input receipt, and any
+			// other message gets one.
+			_, receipt := request["clientMessageId"]
+			assert.Equal(t, !strings.Contains(scenario.wantItems, "slashCommand"), receipt)
+		})
+	}
+}
+
+// Plan mode asks the model to plan first through the plan command, which
+// LeapMux sends with the info that the language server listed. A list that
+// lacks it, as after a failed GetSlashCommands call, falls back to the name
+// and the system type, which the language server resolves by the name.
+func TestAntigravityPlanModePrependsThePlanCommand(t *testing.T) {
+	for _, scenario := range []struct {
+		name     string
+		listed   []string
+		content  string
+		wantInfo string
+		wantText string
+	}{
+		// The language server renders "/", the name, and the text with nothing
+		// between them, so the text starts with a space: "/plan design it",
+		// never "/plandesign it".
+		{name: "listed", listed: []string{planCommandInfo}, content: "design it", wantInfo: planCommandInfo, wantText: " design it"},
+		{name: "not listed", content: "design it", wantInfo: `{"name":"plan","type":"SLASH_COMMAND_TYPE_SYSTEM"}`, wantText: " design it"},
+		{name: "a text that starts with a line break", listed: []string{planCommandInfo}, content: "\ndesign it", wantInfo: planCommandInfo, wantText: "\ndesign it"},
+		// Plan mode is the system command, never a skill that has its name.
+		{name: "a skill of the same name listed first", listed: []string{planSkillInfo, planCommandInfo}, content: "design it", wantInfo: planCommandInfo, wantText: " design it"},
+		{name: "only a skill of the same name", listed: []string{planSkillInfo}, content: "design it", wantInfo: `{"name":"plan","type":"SLASH_COMMAND_TYPE_SYSTEM"}`, wantText: " design it"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			a, requests := slashCommandTestAgent(t, scenario.listed...)
+			a.mode = contracts.AntigravityModePlan
+			require.NoError(t, agenttest.SendInput(a, scenario.content, nil))
+			_, items := sentMessage(t, requests)
+			text, err := json.Marshal(scenario.wantText)
+			require.NoError(t, err)
+			assert.JSONEq(t, `[`+commandItem(scenario.wantInfo)+`,{"text":`+string(text)+`}]`, items)
+		})
+	}
+}
+
+// A typed command with nothing after its name but a text attachment sends the
+// attachment as the text item. The text starts with a space, so the model
+// never reads the attachment glued to the command's name.
+func TestAntigravitySlashCommandSeparatesAnAttachment(t *testing.T) {
+	a, requests := slashCommandTestAgent(t, swarmCommandInfo)
+	attachment := &leapmuxv1.Attachment{Filename: "brief.txt", MimeType: "text/plain", Data: []byte("Own src/parser.rs.")}
+	require.NoError(t, agenttest.SendInput(a, "/swarm", []*leapmuxv1.Attachment{attachment}))
+
+	request, _ := sentMessage(t, requests)
+	items, ok := request["items"].([]any)
+	require.True(t, ok)
+	require.Len(t, items, 2)
+	textItem, ok := items[1].(map[string]any)
+	require.True(t, ok)
+	text, _ := textItem["text"].(string)
+	assert.True(t, strings.HasPrefix(text, " <attached-file"), "the text item is %q", text)
+}
+
+// CompactContext sends the compact command with the info that the language
+// server listed, else with the name and the system type.
+func TestAntigravityCompactContextSendsTheCompactCommand(t *testing.T) {
+	for _, scenario := range []struct {
+		name     string
+		listed   []string
+		wantInfo string
+	}{
+		{name: "listed", listed: []string{swarmCommandInfo, compactCommandInfo}, wantInfo: compactCommandInfo},
+		{name: "not listed", listed: []string{swarmCommandInfo}, wantInfo: `{"name":"compact","type":"SLASH_COMMAND_TYPE_SYSTEM"}`},
+		// The compaction is the system command, never a skill that has its name.
+		{name: "a skill of the same name listed first", listed: []string{compactSkillInfo, compactCommandInfo}, wantInfo: compactCommandInfo},
+		{name: "only a skill of the same name", listed: []string{compactSkillInfo}, wantInfo: `{"name":"compact","type":"SLASH_COMMAND_TYPE_SYSTEM"}`},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			a, requests := slashCommandTestAgent(t, scenario.listed...)
+			require.NoError(t, a.CompactContext())
+			request, items := sentMessage(t, requests)
+			assert.JSONEq(t, `[`+commandItem(scenario.wantInfo)+`]`, items)
+			assert.NotContains(t, request, "clientMessageId")
+		})
+	}
 }
 
 func TestAntigravityCompactionFollowsNativeCommandAndCheckpoint(t *testing.T) {
@@ -125,9 +293,7 @@ func TestAntigravityCompactionFollowsNativeCommandAndCheckpoint(t *testing.T) {
 }
 
 func TestAntigravitySteerPolicy(t *testing.T) {
-	rpc, requests := fakeAntigravityRPC(t)
-	a, _ := testAgent(t)
-	a.rpc = rpc
+	a, _, requests := rpcTestAgent(t)
 	assert.ErrorIs(t, agenttest.SteerInput(a, agent.SteerRequest{Content: "early"}), agent.ErrNoActiveTurn)
 	a.beginTurn(a.root)
 	require.NoError(t, agenttest.SteerInput(a, agent.SteerRequest{Content: "steer"}))
@@ -138,9 +304,7 @@ func TestAntigravitySteerPolicy(t *testing.T) {
 }
 
 func TestAntigravityInterruptCancelsRootOnly(t *testing.T) {
-	rpc, requests := fakeAntigravityRPC(t)
-	a, _ := testAgent(t)
-	a.rpc = rpc
+	a, _, requests := rpcTestAgent(t)
 	child := newCascadeState("child", a.sink.ChildSink("child"), 0, false)
 	child.parent = a.root
 	a.cascades["child"] = child
@@ -155,9 +319,7 @@ func TestAntigravityInterruptCancelsRootOnly(t *testing.T) {
 func TestAntigravityInterruptCancelsNativeBackgroundWork(t *testing.T) {
 	for _, active := range []bool{false, true} {
 		t.Run(fmt.Sprintf("active=%t", active), func(t *testing.T) {
-			rpc, requests := fakeAntigravityRPC(t)
-			a, sink := testAgent(t)
-			a.rpc = rpc
+			a, sink, requests := rpcTestAgent(t)
 			if active {
 				a.beginTurn(a.root)
 			}
@@ -251,7 +413,7 @@ func TestAntigravitySendRefusesRetiredCascade(t *testing.T) {
 			a.generation++
 			a.installRoot("replacement", false)
 			a.Mu.Unlock()
-			_, err := a.sendToStateCommand(retired, "do not send", nil, deliverPrompt, "")
+			_, err := a.sendToStateCommand(retired, "do not send", nil, deliverPrompt, nil)
 			if childInput {
 				assert.ErrorIs(t, err, agent.ErrChildRouteNotReady)
 			} else {
@@ -327,7 +489,7 @@ func TestAntigravityTurnSnapshotRequiresAnOpenObserverForSteering(t *testing.T) 
 func TestAntigravityClosedRootDoesNotReportAChildRouteFailure(t *testing.T) {
 	a, _ := testAgent(t)
 	a.root.closed = true
-	_, err := a.sendToStateCommand(a.root, "do not send", nil, deliverPrompt, "")
+	_, err := a.sendToStateCommand(a.root, "do not send", nil, deliverPrompt, nil)
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, agent.ErrChildRouteNotReady)
 	assert.Contains(t, err.Error(), "Antigravity")
@@ -523,9 +685,7 @@ func TestAntigravityIdleInterruptDoesNotLatchInterruptedFlagAndRollbackUsesGen(t
 
 	t.Run("idle interrupt leaves interrupted flag false and closes idle non-background tool", func(t *testing.T) {
 		t.Parallel()
-		rpc, _ := fakeAntigravityRPC(t)
-		a, sink := testAgent(t)
-		a.rpc = rpc
+		a, sink, _ := rpcTestAgent(t)
 		cmd := json.RawMessage(`{"type":"CORTEX_STEP_TYPE_RUN_COMMAND","status":"CORTEX_STEP_STATUS_RUNNING","metadata":{"toolCall":{"id":"cmd-1"}},"runCommand":{"command":"sleep 30"}}`)
 		feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{cmd}))
 		feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
@@ -542,9 +702,7 @@ func TestAntigravityIdleInterruptDoesNotLatchInterruptedFlagAndRollbackUsesGen(t
 
 	t.Run("idle interrupt with background task sets PreserveOpenSpans and preserves background tail", func(t *testing.T) {
 		t.Parallel()
-		rpc, _ := fakeAntigravityRPC(t)
-		a, sink := testAgent(t)
-		a.rpc = rpc
+		a, sink, _ := rpcTestAgent(t)
 		a.root.background["shell"] = backgroundTask{rowKey: "shell", stepIndex: 4}
 
 		var preserved bool
@@ -606,9 +764,7 @@ func TestAntigravityIdleInterruptDoesNotLatchInterruptedFlagAndRollbackUsesGen(t
 
 	t.Run("concurrent idle interrupt and stream update serialize without racing or duplicate rows", func(t *testing.T) {
 		t.Parallel()
-		rpc, _ := fakeAntigravityRPC(t)
-		a, sink := testAgent(t)
-		a.rpc = rpc
+		a, sink, _ := rpcTestAgent(t)
 		cmd := json.RawMessage(`{"type":"CORTEX_STEP_TYPE_RUN_COMMAND","status":"CORTEX_STEP_STATUS_RUNNING","metadata":{"toolCall":{"id":"cmd-race-0"}},"runCommand":{"command":"sleep 30"}}`)
 		feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{cmd}))
 		feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
@@ -634,4 +790,65 @@ func TestAntigravityIdleInterruptDoesNotLatchInterruptedFlagAndRollbackUsesGen(t
 		}
 		assert.Equal(t, 1, closingCount, "concurrent idle interrupt and step completion must persist exactly one closing row")
 	})
+}
+
+// The slash command list tries a failed read again on the agent's clock, so
+// one failed read at the start does not leave every typed skill command plain
+// text. A read that keeps failing keeps the list that the agent holds.
+func TestAntigravityLoadSlashCommandsRetriesAFailedRead(t *testing.T) {
+	for _, scenario := range []struct {
+		name     string
+		failures int32
+		waits    []time.Duration
+		listed   bool
+	}{
+		{name: "a second read succeeds", failures: 1, waits: []time.Duration{100 * time.Millisecond}, listed: true},
+		{name: "every read fails", failures: languageServerReadAttempts, waits: []time.Duration{100 * time.Millisecond, 200 * time.Millisecond}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			a, _ := testAgent(t)
+			a.slashCommands = listedSlashCommands(t, compactCommandInfo)
+			var reads atomic.Int32
+			a.rpc = testAntigravityRPC(t, func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, languageServerService+"GetSlashCommands", r.URL.Path)
+				if reads.Add(1) <= scenario.failures {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = w.Write([]byte(`{"message":"busy"}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"commands":[{"info":` + swarmCommandInfo + `}]}`))
+			})
+			clock := testutil.NewQuartzMock(t)
+			a.clock = clock
+			newTimer, _ := testutil.NewTimerTraps(t, clock, antigravityStreamReconnectTimerTag)
+			ctx := testutil.DeadlineContext(t)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				a.loadSlashCommands(t.Context())
+			}()
+			var waits []time.Duration
+			for range scenario.waits {
+				delay := testutil.WaitForTimer(t, ctx, newTimer)
+				waits = append(waits, delay)
+				clock.Advance(delay).MustWait(ctx)
+			}
+			receiveTestValue(t, done)
+
+			assert.Equal(t, scenario.waits, waits)
+			assert.Equal(t, min(scenario.failures+1, languageServerReadAttempts), reads.Load())
+			a.Mu.Lock()
+			defer a.Mu.Unlock()
+			info, _, matched := a.slashCommand("/swarm build it")
+			_, compactListed := a.listedSlashCommandLocked(antigravityCompactCommand, "")
+			if scenario.listed {
+				require.True(t, matched, "the typed skill command runs")
+				assert.JSONEq(t, swarmCommandInfo, string(info))
+				assert.False(t, compactListed, "the new list replaces the old one")
+			} else {
+				assert.False(t, matched)
+				assert.True(t, compactListed, "a read that keeps failing keeps the old list")
+			}
+		})
+	}
 }
