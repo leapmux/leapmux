@@ -56,13 +56,22 @@ if args.count == 3 && args[1] == "launch" {
     exit(0)
 }
 
-guard args.count == 7, args[1] == "drive", let pid = Int32(args[2]), pid > 0,
+guard args.count == 8, args[1] == "drive", let pid = Int32(args[2]), pid > 0,
       let started = Int64(args[3]), processStartTime(pid) == started else {
     fail("The packaged window driver requires the live app process identity.")
 }
 let checkout = args[4]
 let skill = args[5]
 let hub = args[6]
+struct PackagedSkillChoice: Decodable {
+    let label: String
+    let selected: Bool
+}
+guard let choiceBytes = try? Data(contentsOf: URL(fileURLWithPath: args[7])),
+      let choices = try? JSONDecoder().decode([PackagedSkillChoice].self, from: choiceBytes),
+      !choices.isEmpty else {
+    fail("The packaged window driver needs the reviewed skill choices.")
+}
 let bundle = URL(fileURLWithPath: checkout).appendingPathComponent("LeapMux Desktop.app").resolvingSymlinksInPath()
 guard let app = NSRunningApplication(processIdentifier: pid),
       app.bundleURL?.resolvingSymlinksInPath().path == bundle.path else {
@@ -286,9 +295,12 @@ if !AXIsProcessTrusted() {
     // The shared form exposes the tool choices as checkboxes in WebKit.
     // The status page puts its shortcuts inside collapsed disclosures.
     press(awaitControl("Review setup") { enabledButton("Review setup") }, "Review setup")
-    func selectTool(_ label: String, checked: Bool) {
+    func selectChoice(_ label: String, checked: Bool) {
         func checkbox() -> AXUIElement? {
-            find(root, label: label, role: kAXCheckBoxRole, prefix: true)
+            findMatching(root) {
+                matches($0, label, kAXCheckBoxRole, false) ||
+                    matches($0, label + " ", kAXCheckBoxRole, true)
+            }
         }
         let item = awaitControl(label, checkbox)
         guard let value = attribute(item, kAXValueAttribute) as? NSNumber else {
@@ -304,9 +316,9 @@ if !AXIsProcessTrusted() {
             }
         }
     }
-    selectTool("Command-line tools", checked: false)
-    selectTool("Shell completion", checked: false)
-    selectTool("Agent Skills", checked: true)
+    for choice in choices {
+        selectChoice(choice.label, checked: choice.selected)
+    }
     press(awaitControl("Review changes") { enabledButton("Review changes") }, "Review changes")
     _ = awaitElement(skill)
     guard !FileManager.default.fileExists(atPath: skill) else { fail("Preview already created the reviewed file.") }

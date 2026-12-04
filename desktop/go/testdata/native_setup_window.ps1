@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$Executable,
     [Parameter(Mandatory)][string]$Checkout,
-    [Parameter(Mandatory)][string]$SkillPath
+    [Parameter(Mandatory)][string]$SkillPath,
+    [Parameter(Mandatory)][string]$ChoicesPath
 )
 $ErrorActionPreference = 'Stop'
 $session = (Get-Process -Id $PID).SessionId
@@ -28,7 +29,7 @@ try {
         $app.Refresh()
         if ($app.MainWindowHandle -ne [IntPtr]::Zero) {
             Write-Output "Windows session $session displayed the packaged Desktop window for PID $($app.Id), handle $($app.MainWindowHandle)."
-            & node (Join-Path $PSScriptRoot 'native_setup_webview.mjs') $Checkout $port $SkillPath
+            & node (Join-Path $PSScriptRoot 'native_setup_webview.mjs') $Checkout $port $SkillPath $ChoicesPath
             if ($LASTEXITCODE -ne 0) { throw "Packaged WebView setup did not complete." }
             $null = $app.CloseMainWindow()
             $null = $app.WaitForExit(10000)

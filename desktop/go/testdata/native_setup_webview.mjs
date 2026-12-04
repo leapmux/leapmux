@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { startupPage } from './native_setup_page.mjs'
 
-const [checkout, port, skillPath] = process.argv.slice(2)
+const [checkout, port, skillPath, choicesPath] = process.argv.slice(2)
 const require = createRequire(join(checkout, 'frontend', 'package.json'))
 const { chromium, expect } = require('@playwright/test')
 const endpoint = `http://127.0.0.1:${port}`
@@ -49,9 +49,16 @@ try {
   assert.match(refusal, /missing .*session-binding header/i)
   await page.keyboard.press('Control+,')
   await page.getByTestId('preferences-nav-developer-tools').click()
-  const skillGroup = page.locator('details').filter({ has: page.locator('summary', { hasText: 'Agent Skills' }) })
-  await skillGroup.locator('summary').click()
-  await skillGroup.getByRole('button', { name: 'Install Agent Skills' }).click()
+  await page.getByRole('button', { name: 'Review setup', exact: true }).click()
+  const choices = JSON.parse(await readFile(choicesPath, 'utf8'))
+  assert.ok(Array.isArray(choices) && choices.length > 0, 'the window driver needs the reviewed skill choices')
+  for (const { label, selected } of choices) {
+    const escaped = RegExp.escape(label)
+    const box = page.getByRole('checkbox', { name: new RegExp(`^${escaped}(?:$| )`) })
+    if (await box.isChecked() !== selected)
+      await box.setChecked(selected)
+    assert.equal(await box.isChecked(), selected, label)
+  }
   await page.getByRole('button', { name: 'Review changes' }).click()
   await expect(page.getByText(skillPath, { exact: true }).first()).toBeVisible({ timeout: 30_000 })
   await assert.rejects(readFile(skillPath), { code: 'ENOENT' })

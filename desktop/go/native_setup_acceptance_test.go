@@ -61,38 +61,23 @@ func TestHostedDeveloperToolsSetup(t *testing.T) {
 	} else {
 		checkNativeSetup(t, cli, home)
 	}
-	checkAmbiguousNativeNuProfile(t, cli, nativeStatus(t, cli))
+	inventory := nativeStatus(t, cli)
+	checkAmbiguousNativeNuProfile(t, cli, inventory)
 	t.Run("packaged window", func(t *testing.T) {
-		skill := filepath.Join(home, ".agents", "skills", "leapmux-review", "SKILL.md")
-		require.NoFileExists(t, skill)
-		// Leave time for the independent sidecar check if the WebView stops responding.
-		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
-		defer cancel()
-		var command *exec.Cmd
-		var ownedMac *procutil.ProcessIdentity
-		if runtime.GOOS == "darwin" {
-			// Distributed mode signs in through the disposable Hub browser.
-			hub := solotest.Start(t)
-			driver := filepath.Join("testdata", "native_setup_window.swift")
-			app := launchNativeMacWindow(t, ctx, driver, filepath.Join(root, "LeapMux Desktop.app"))
-			ownedMac = &app
-			command = exec.CommandContext(ctx, "swift", driver, "drive", strconv.Itoa(app.PID), strconv.FormatInt(app.StartTime, 10), root, skill, hub.HubURL)
-			command.Stdin = strings.NewReader(solotest.LoginPassword)
-		} else {
-			app := filepath.Join(filepath.Dir(sidecar), "LeapMuxDesktop.exe")
-			command = exec.CommandContext(ctx, "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", filepath.Join("testdata", "native_setup_window.ps1"), app, root, skill)
+		for _, name := range []string{"initial", "repeat"} {
+			applied := false
+			if !t.Run(name, func(t *testing.T) {
+				applied = checkPackagedSkillWindow(t, root, sidecar, home, inventory)
+			}) {
+				return
+			}
+			if !applied {
+				if name == "initial" {
+					t.Skip("the hosted session could not exercise the packaged window")
+				}
+				t.Fatal("the second packaged window did not reach Apply")
+			}
 		}
-		trace := strings.TrimSpace(string(nativeWindowOutput(t, command)))
-		t.Log(trace)
-		skipped, err := packagedWindowUnavailable(trace, ownedMac)
-		require.NoError(t, err)
-		if skipped {
-			t.Skip("the hosted session could not exercise the packaged window")
-		}
-		require.Contains(t, trace, "PACKAGED_GUI_APPLIED")
-		content, err := os.ReadFile(skill)
-		require.NoError(t, err)
-		require.Contains(t, string(content), "name: leapmux-review")
 	})
 	t.Run("sidecar restart", func(t *testing.T) {
 		checkNativeSidecarRestart(t, sidecar, nativeStatus(t, cli))
@@ -393,6 +378,11 @@ func nativeCommandResources(t *testing.T, inv *pb.InspectSetupResponse) []*pb.Se
 // Preserve any runner-provided profile or executable across the test.
 func stageNativeEntry(t *testing.T, path string) {
 	t.Helper()
+	preserveNativeEntry(t, path, func() error { return os.Remove(path) })
+}
+
+func preserveNativeEntry(t *testing.T, path string, remove func() error) {
+	t.Helper()
 	require.True(t, filepath.IsAbs(path), path)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	var previous string
@@ -403,8 +393,8 @@ func stageNativeEntry(t *testing.T, path string) {
 		require.ErrorIs(t, err, os.ErrNotExist)
 	}
 	t.Cleanup(func() {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			t.Errorf("remove fixture %s: %v", path, err)
+		if err := remove(); err != nil && !os.IsNotExist(err) {
+			t.Errorf("remove fixture %s: %v (preserved entry: %s)", path, err, previous)
 			return
 		}
 		if previous != "" {
