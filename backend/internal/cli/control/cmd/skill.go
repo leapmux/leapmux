@@ -1193,7 +1193,7 @@ func (r workerSkillDiff) RenderText(w io.Writer) error {
 		return err
 	}
 	for _, f := range r.Files {
-		if _, err := fmt.Fprintf(w, "%s · %s · %s\n%s\n", cli.SanitizeSingleLine(f.Target), cli.SanitizeSingleLine(f.Name), cli.SanitizeSingleLine(f.Path), cli.SanitizeTerminalText(f.UnifiedDiff)); err != nil {
+		if _, err := fmt.Fprintf(w, "%s · %s · %s\n%s\n", termsanitize.SingleLine(f.Target), termsanitize.SingleLine(f.Name), termsanitize.SingleLine(f.Path), termsanitize.Text(f.UnifiedDiff)); err != nil {
 			return err
 		}
 		if f.Truncated {

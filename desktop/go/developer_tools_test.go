@@ -48,7 +48,7 @@ func TestEndDesktopSessionRevokesOnlyTheCapturedHubSession(t *testing.T) {
 	t.Cleanup(unblock)
 	var logouts atomic.Int32
 	base := p.client.Transport
-	p.client.Transport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+	p.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if isHubLogout(req.URL) {
 			if logouts.Add(1) == 1 {
 				close(started)
@@ -108,7 +108,7 @@ func TestEndDesktopSessionRevokesOnlyTheCapturedHubSession(t *testing.T) {
 func TestEndDesktopSessionKeepsItsOutcomeWhenTheHubIsOffline(t *testing.T) {
 	p := mustNewProxy(t, "https://hub.example.test")
 	var calls atomic.Int32
-	p.client.Transport = roundTripperFunc(func(*http.Request) (*http.Response, error) { calls.Add(1); return nil, errors.New("offline") })
+	p.client.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) { calls.Add(1); return nil, errors.New("offline") })
 	p.jar.SetCookies(p.base, []*http.Cookie{{Name: sessioncookie.Name, Value: "one", Path: "/"}})
 	a := &App{connection: &desktopConnection{ctx: t.Context(), proxy: p}}
 	binding := nativeBinding(p.jar)
@@ -296,7 +296,7 @@ func TestManagedWorkerUsesItsOwnVerifiedPolicyDirectory(t *testing.T) {
 func TestDesktopRefusesSetupFromAnUnadoptedSession(t *testing.T) {
 	p := mustNewProxy(t, "https://hub.example.test")
 	var calls atomic.Int32
-	p.client.Transport = roundTripperFunc(func(*http.Request) (*http.Response, error) {
+	p.client.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
 		calls.Add(1)
 		return nil, errors.New("unexpected request")
 	})

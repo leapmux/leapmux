@@ -9,6 +9,7 @@ import (
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 func setupAnswer(inv *cli.Invocation, question string) (string, error) {
@@ -53,7 +54,7 @@ func chooseDestinations(inv *cli.Invocation, r *setupRoutes) error {
 		if d.offline {
 			label += " (offline)"
 		}
-		if _, err := fmt.Fprintf(inv.Printer.Err, "  %d. %s\n", i+1, cli.SanitizeSingleLine(label)); err != nil {
+		if _, err := fmt.Fprintf(inv.Printer.Err, "  %d. %s\n", i+1, termsanitize.SingleLine(label)); err != nil {
 			return err
 		}
 	}
@@ -133,7 +134,7 @@ func chooseSetupOptions(inv *cli.Invocation, rows []*setupDestinationResult, s *
 		} else if o.on > 0 {
 			mark = "mixed"
 		}
-		if _, err := fmt.Fprintf(inv.Printer.Err, "%2d. [%s] %s\n", i+1, mark, cli.SanitizeSingleLine(o.label)); err != nil {
+		if _, err := fmt.Fprintf(inv.Printer.Err, "%2d. [%s] %s\n", i+1, mark, termsanitize.SingleLine(o.label)); err != nil {
 			return err
 		}
 	}
@@ -167,16 +168,16 @@ func chooseSetupOptions(inv *cli.Invocation, rows []*setupDestinationResult, s *
 
 func printReview(w io.Writer, p *pb.PreviewSetupResponse) error {
 	for _, c := range p.Changes {
-		if _, err := fmt.Fprintln(w, "  "+cli.SanitizeSingleLine(c.Summary)); err != nil {
+		if _, err := fmt.Fprintln(w, "  "+termsanitize.SingleLine(c.Summary)); err != nil {
 			return err
 		}
 		if c.Before != "" || c.After != "" {
-			if _, err := fmt.Fprintf(w, "    Before: %s\n    After: %s\n", cli.SanitizeSingleLine(c.Before), cli.SanitizeSingleLine(c.After)); err != nil {
+			if _, err := fmt.Fprintf(w, "    Before: %s\n    After: %s\n", termsanitize.SingleLine(c.Before), termsanitize.SingleLine(c.After)); err != nil {
 				return err
 			}
 		}
 		for _, line := range c.Paths {
-			if _, err := fmt.Fprintln(w, "    "+cli.SanitizeSingleLine(line)); err != nil {
+			if _, err := fmt.Fprintln(w, "    "+termsanitize.SingleLine(line)); err != nil {
 				return err
 			}
 		}
@@ -190,13 +191,13 @@ func printReview(w io.Writer, p *pb.PreviewSetupResponse) error {
 			values []string
 		}{{"Join startup refresh", c.FilesJoiningUpdates}, {"Leave startup refresh", c.FilesLeavingUpdates}, {"Keep installed", c.RetainedFiles}} {
 			for _, v := range group.values {
-				if _, err := fmt.Fprintf(w, "    %s: %s\n", group.label, cli.SanitizeSingleLine(v)); err != nil {
+				if _, err := fmt.Fprintf(w, "    %s: %s\n", group.label, termsanitize.SingleLine(v)); err != nil {
 					return err
 				}
 			}
 		}
 		if c.Diff != "" {
-			if _, err := fmt.Fprintln(w, cli.SanitizeTerminalText(c.Diff)); err != nil {
+			if _, err := fmt.Fprintln(w, termsanitize.Text(c.Diff)); err != nil {
 				return err
 			}
 			if c.DiffTruncated {
@@ -206,13 +207,13 @@ func printReview(w io.Writer, p *pb.PreviewSetupResponse) error {
 			}
 		}
 		if c.ManualCommand != "" {
-			if _, err := fmt.Fprintln(w, "    Manual command: "+cli.SanitizeSingleLine(c.ManualCommand)); err != nil {
+			if _, err := fmt.Fprintln(w, "    Manual command: "+termsanitize.SingleLine(c.ManualCommand)); err != nil {
 				return err
 			}
 		}
 	}
 	for _, note := range p.Notes {
-		if _, err := fmt.Fprintln(w, "  "+cli.SanitizeSingleLine(note)); err != nil {
+		if _, err := fmt.Fprintln(w, "  "+termsanitize.SingleLine(note)); err != nil {
 			return err
 		}
 	}

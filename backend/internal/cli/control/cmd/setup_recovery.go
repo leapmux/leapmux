@@ -12,6 +12,7 @@ import (
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/util/termsanitize"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -61,7 +62,7 @@ func newSetupProfile() *cobra.Command {
 			return nil, err
 		}
 		if !boolFlag(inv, "yes") && cli.SetupInteractive(inv) {
-			if _, err = fmt.Fprintf(inv.Printer.Err, "Account %s\nExecutable %s\nScope %s\nProfile %s\n", cli.SanitizeSingleLine(review.Account), cli.SanitizeSingleLine(review.Executable), cli.SanitizeSingleLine(review.Scope), cli.SanitizeSingleLine(review.Path)); err != nil {
+			if _, err = fmt.Fprintf(inv.Printer.Err, "Account %s\nExecutable %s\nScope %s\nProfile %s\n", termsanitize.SingleLine(review.Account), termsanitize.SingleLine(review.Executable), termsanitize.SingleLine(review.Scope), termsanitize.SingleLine(review.Path)); err != nil {
 				return nil, err
 			}
 		}

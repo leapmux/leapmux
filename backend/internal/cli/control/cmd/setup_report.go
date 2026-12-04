@@ -9,6 +9,7 @@ import (
 	"github.com/leapmux/leapmux/developertools"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/util/termsanitize"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
@@ -85,16 +86,16 @@ func (r *setupDestinationResult) label() string {
 }
 func (r setupReport) RenderText(w io.Writer) error {
 	for _, row := range r.Destinations {
-		if _, err := fmt.Fprintln(w, cli.SanitizeSingleLine(row.label())); err != nil {
+		if _, err := fmt.Fprintln(w, termsanitize.SingleLine(row.label())); err != nil {
 			return err
 		}
 		for _, reason := range row.Blocked {
-			if _, err := fmt.Fprintln(w, "  "+cli.SanitizeSingleLine(reason)); err != nil {
+			if _, err := fmt.Fprintln(w, "  "+termsanitize.SingleLine(reason)); err != nil {
 				return err
 			}
 		}
 		if row.Skipped != "" || row.Error != "" {
-			if _, err := fmt.Fprintln(w, "  "+cli.SanitizeSingleLine(row.Skipped+row.Error)); err != nil {
+			if _, err := fmt.Fprintln(w, "  "+termsanitize.SingleLine(row.Skipped+row.Error)); err != nil {
 				return err
 			}
 		}
@@ -105,22 +106,22 @@ func (r setupReport) RenderText(w io.Writer) error {
 		}
 		if r.showStatus && row.Status != nil {
 			for _, s := range row.Status.InstalledShells {
-				if _, err := fmt.Fprintf(w, "  %s  %s  %s  %s\n", shellName(s.Shell), cli.SanitizeSingleLine(s.Executable), cli.SanitizeSingleLine(s.ProfileId), cli.SanitizeSingleLine(s.InteractiveProfile)); err != nil {
+				if _, err := fmt.Fprintf(w, "  %s  %s  %s  %s\n", shellName(s.Shell), termsanitize.SingleLine(s.Executable), termsanitize.SingleLine(s.ProfileId), termsanitize.SingleLine(s.InteractiveProfile)); err != nil {
 					return err
 				}
 			}
 			for _, shell := range row.Status.OtherDetectedShells {
-				if _, err := fmt.Fprintln(w, "  Other detected shell: "+cli.SanitizeSingleLine(shell)); err != nil {
+				if _, err := fmt.Fprintln(w, "  Other detected shell: "+termsanitize.SingleLine(shell)); err != nil {
 					return err
 				}
 			}
 			for _, o := range row.Status.Options {
-				if _, err := fmt.Fprintf(w, "  %s  selected=%t  %s\n", cli.SanitizeSingleLine(setupKeyName(o.Key)), optionValue(o), cli.SanitizeSingleLine(o.Reason)); err != nil {
+				if _, err := fmt.Fprintf(w, "  %s  selected=%t  %s\n", termsanitize.SingleLine(setupKeyName(o.Key)), optionValue(o), termsanitize.SingleLine(o.Reason)); err != nil {
 					return err
 				}
 			}
 			for _, v := range row.Status.Resources {
-				if _, err := fmt.Fprintf(w, "  %s  %s  %s  %s  id=%s revision=%s\n", cli.SanitizeSingleLine(v.Name), strings.TrimPrefix(v.State.String(), "SETUP_STATE_"), cli.SanitizeSingleLine(v.Path), cli.SanitizeSingleLine(v.Reason), cli.SanitizeSingleLine(v.Id), cli.SanitizeSingleLine(v.Revision)); err != nil {
+				if _, err := fmt.Fprintf(w, "  %s  %s  %s  %s  id=%s revision=%s\n", termsanitize.SingleLine(v.Name), strings.TrimPrefix(v.State.String(), "SETUP_STATE_"), termsanitize.SingleLine(v.Path), termsanitize.SingleLine(v.Reason), termsanitize.SingleLine(v.Id), termsanitize.SingleLine(v.Revision)); err != nil {
 					return err
 				}
 				if v.Key.GetCliDirectory() == pb.SetupDirectory_SETUP_DIRECTORY_USER {
@@ -128,7 +129,7 @@ func (r setupReport) RenderText(w io.Writer) error {
 					if winner == "" {
 						winner = "unavailable"
 					}
-					if _, err := fmt.Fprintf(w, "    First %s on the inspected PATH: %s\n", cli.SanitizeSingleLine(v.Name), cli.SanitizeSingleLine(winner)); err != nil {
+					if _, err := fmt.Fprintf(w, "    First %s on the inspected PATH: %s\n", termsanitize.SingleLine(v.Name), termsanitize.SingleLine(winner)); err != nil {
 						return err
 					}
 				}
@@ -140,64 +141,64 @@ func (r setupReport) RenderText(w io.Writer) error {
 			}
 		}
 		if receipt := row.Receipt; receipt != nil {
-			if _, err := fmt.Fprintf(w, "  %s  %s\n", cli.SanitizeSingleLine(receipt.OperationId), strings.TrimPrefix(receipt.State.String(), "SETUP_RUN_STATE_")); err != nil {
+			if _, err := fmt.Fprintf(w, "  %s  %s\n", termsanitize.SingleLine(receipt.OperationId), strings.TrimPrefix(receipt.State.String(), "SETUP_RUN_STATE_")); err != nil {
 				return err
 			}
 			for _, v := range receipt.Items {
-				if _, err := fmt.Fprintf(w, "  %s  %s\n", strings.TrimPrefix(v.Outcome.String(), "SETUP_OUTCOME_"), cli.SanitizeSingleLine(v.Detail)); err != nil {
+				if _, err := fmt.Fprintf(w, "  %s  %s\n", strings.TrimPrefix(v.Outcome.String(), "SETUP_OUTCOME_"), termsanitize.SingleLine(v.Detail)); err != nil {
 					return err
 				}
 				for _, path := range v.Paths {
-					if _, err := fmt.Fprintln(w, "    "+cli.SanitizeSingleLine(path)); err != nil {
+					if _, err := fmt.Fprintln(w, "    "+termsanitize.SingleLine(path)); err != nil {
 						return err
 					}
 				}
 				if v.BackupPath != "" {
-					if _, err := fmt.Fprintln(w, "    Backup: "+cli.SanitizeSingleLine(v.BackupPath)); err != nil {
+					if _, err := fmt.Fprintln(w, "    Backup: "+termsanitize.SingleLine(v.BackupPath)); err != nil {
 						return err
 					}
 				}
 				if v.SuccessorOperationId != "" {
-					if _, err := fmt.Fprintln(w, "    Successor operation: "+cli.SanitizeSingleLine(v.SuccessorOperationId)); err != nil {
+					if _, err := fmt.Fprintln(w, "    Successor operation: "+termsanitize.SingleLine(v.SuccessorOperationId)); err != nil {
 						return err
 					}
 				}
 				if v.SuccessorUnitId != "" {
-					if _, err := fmt.Fprintln(w, "    Successor unit: "+cli.SanitizeSingleLine(v.SuccessorUnitId)); err != nil {
+					if _, err := fmt.Fprintln(w, "    Successor unit: "+termsanitize.SingleLine(v.SuccessorUnitId)); err != nil {
 						return err
 					}
 				}
 				if v.CanSupersede {
-					if _, err := fmt.Fprintln(w, "    Review unit: "+cli.SanitizeSingleLine(v.UnitId)); err != nil {
+					if _, err := fmt.Fprintln(w, "    Review unit: "+termsanitize.SingleLine(v.UnitId)); err != nil {
 						return err
 					}
 				}
 				if v.NextAction != 0 {
-					if _, err := fmt.Fprintf(w, "    %s  %s\n", strings.TrimPrefix(v.NextAction.String(), "SETUP_RECOVERY_"), cli.SanitizeSingleLine(v.ResourceId)); err != nil {
+					if _, err := fmt.Fprintf(w, "    %s  %s\n", strings.TrimPrefix(v.NextAction.String(), "SETUP_RECOVERY_"), termsanitize.SingleLine(v.ResourceId)); err != nil {
 						return err
 					}
 				}
 				if v.ManualCommand != "" {
-					if _, err := fmt.Fprintln(w, "    "+cli.SanitizeSingleLine(v.ManualCommand)); err != nil {
+					if _, err := fmt.Fprintln(w, "    "+termsanitize.SingleLine(v.ManualCommand)); err != nil {
 						return err
 					}
 				}
 			}
 		}
 		for _, v := range row.Outstanding {
-			if _, err := fmt.Fprintf(w, "  %s  resource=%s  operation=%s  %s\n", strings.TrimPrefix(v.NextAction, "SETUP_RECOVERY_"), cli.SanitizeSingleLine(v.ResourceID), cli.SanitizeSingleLine(v.OperationID), cli.SanitizeSingleLine(v.Detail)); err != nil {
+			if _, err := fmt.Fprintf(w, "  %s  resource=%s  operation=%s  %s\n", strings.TrimPrefix(v.NextAction, "SETUP_RECOVERY_"), termsanitize.SingleLine(v.ResourceID), termsanitize.SingleLine(v.OperationID), termsanitize.SingleLine(v.Detail)); err != nil {
 				return err
 			}
 		}
 		for _, h := range row.History {
-			if _, err := fmt.Fprintf(w, "  %s  %s  %d outstanding\n", cli.SanitizeSingleLine(h.OperationId), h.State, h.OutstandingItems); err != nil {
+			if _, err := fmt.Fprintf(w, "  %s  %s  %d outstanding\n", termsanitize.SingleLine(h.OperationId), h.State, h.OutstandingItems); err != nil {
 				return err
 			}
 		}
 	}
 	for _, batch := range r.Outgoing {
 		for _, d := range batch.Destinations {
-			if _, err := fmt.Fprintf(w, "Dispatch %s  %s  %s  %s\n", batch.BatchID, d.OperationID, cli.SanitizeSingleLine(d.DestinationID), d.Admission); err != nil {
+			if _, err := fmt.Fprintf(w, "Dispatch %s  %s  %s  %s\n", batch.BatchID, d.OperationID, termsanitize.SingleLine(d.DestinationID), d.Admission); err != nil {
 				return err
 			}
 		}

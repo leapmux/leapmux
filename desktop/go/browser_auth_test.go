@@ -656,9 +656,9 @@ func TestBrowserAuthCancelReleasesTheLifecycleLockBeforeClosingTheListener(t *te
 	assert.Empty(t, event.Failure)
 }
 
-type browserAuthRoundTripFunc func(*http.Request) (*http.Response, error)
+type roundTripFunc func(*http.Request) (*http.Response, error)
 
-func (f browserAuthRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
 }
 
@@ -693,7 +693,7 @@ func blockNextBrowserAuthTokenBody(t *testing.T, proxy *HubProxy) (<-chan contex
 	reading := make(chan context.Context, 1)
 	transport := proxy.client.Transport
 	var tokenStarted atomic.Bool
-	proxy.client.Transport = browserAuthRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+	proxy.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		first := r.URL.Path == "/oauth/token" && tokenStarted.CompareAndSwap(false, true)
 		resp, err := transport.RoundTrip(r)
 		if err == nil && first {

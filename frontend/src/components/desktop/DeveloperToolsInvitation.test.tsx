@@ -20,9 +20,27 @@ vi.mock('~/components/shell/UserMenuState', () => ({ openPreferences: open }))
 afterEach(() => {
   cleanup()
   claim.mockReset()
+  vi.restoreAllMocks()
 })
 
 describe('DeveloperToolsInvitation', () => {
+  it.each(['session change', 'unmount'])('keeps an interrupted invitation quiet (%s)', async (reason) => {
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const request = deferred<boolean>()
+    claim.mockReturnValue(request.promise)
+    const view = render(() => <DeveloperToolsInvitation ready />)
+    await waitFor(() => expect(claim).toHaveBeenCalledTimes(1))
+    if (reason === 'unmount')
+      view.unmount()
+    const failure = reason === 'session change'
+      ? new DOMException('Session changed', 'AbortError')
+      : new Error('The sidecar disconnected')
+    request.reject(failure)
+    await expect(request.promise).rejects.toBe(failure)
+    expect(warning).not.toHaveBeenCalled()
+    expect(screen.queryByRole('complementary')).toBeNull()
+  })
+
   it('waits for visible shell chrome and keeps a claim across workspace switches', async () => {
     const [chromeVisible, setChromeVisible] = createSignal(false)
     const [workspaceReady, setWorkspaceReady] = createSignal(true)

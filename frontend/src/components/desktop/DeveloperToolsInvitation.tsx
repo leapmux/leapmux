@@ -28,7 +28,8 @@ export function DeveloperToolsInvitation(props: { ready: boolean }) {
         setShow(true)
     }
     catch (err) {
-      log.debug('Could not check for a developer tools invitation', err)
+      if (!disposed && !(err instanceof DOMException && err.name === 'AbortError'))
+        log.warn('Could not check for a developer tools invitation', err)
     }
   }
   function dismiss() {
