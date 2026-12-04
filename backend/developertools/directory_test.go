@@ -69,7 +69,12 @@ func TestFileWriterDoesNotAdoptAReplacementForItsNewDirectory(t *testing.T) {
 	require.ErrorIs(t, writer.write(t.Context(), step), ErrReviewChanged)
 	assert.NoFileExists(t, step.Path)
 	assert.NoFileExists(t, filepath.Join(dir+".original", filepath.Base(step.Path)))
-	assert.Empty(t, journal.CreatedDirectories)
+	require.Len(t, journal.CreatedDirectories, 1)
+	original, err := inspectParent(filepath.Join(dir+".original", "child"))
+	require.NoError(t, err)
+	defer original.close()
+	assert.Equal(t, original.objectID, journal.CreatedDirectories[0].ObjectId)
+	assert.NotEmpty(t, journal.CreatedDirectories[0].StagingName)
 	assert.Equal(t, pb.SetupFileProgress_SETUP_FILE_PROGRESS_UNSPECIFIED, step.Progress)
 }
 

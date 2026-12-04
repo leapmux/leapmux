@@ -159,6 +159,30 @@ func bashLoaderPlacement(prefix, loader string) (bool, error) {
 	return false, nil
 }
 
+func profileMarkerOffsets(normalized string) (int, int, error) {
+	begin, end := -1, -1
+	pos := 0
+	for _, line := range strings.SplitAfter(normalized, "\n") {
+		switch strings.TrimSuffix(line, "\n") {
+		case profileBegin:
+			if begin >= 0 || end >= 0 {
+				return -1, -1, errors.New("the startup file has ambiguous LeapMux markers")
+			}
+			begin = pos
+		case profileEnd:
+			if begin < 0 || end >= 0 {
+				return -1, -1, errors.New("the startup file has ambiguous LeapMux markers")
+			}
+			end = pos + len(line)
+		}
+		pos += len(line)
+	}
+	if (begin >= 0) != (end >= 0) {
+		return -1, -1, errors.New("the startup file has an incomplete LeapMux block")
+	}
+	return begin, end, nil
+}
+
 func editStartupProfile(raw []byte, p shellProfile, priorDigest string, remove, replace bool) (profileEdit, error) {
 	if !p.installation.GetProfileResolved() || p.loader == "" {
 		return profileEdit{}, errors.New("the startup file needs review")
@@ -175,25 +199,9 @@ func editStartupProfile(raw []byte, p shellProfile, priorDigest string, remove, 
 	if strings.ContainsRune(normalized, '\r') || (eol == "\r\n" && strings.Contains(strings.ReplaceAll(text, eol, ""), "\n")) {
 		return profileEdit{}, errors.New("the startup file has inconsistent line endings")
 	}
-	begin, end := -1, -1
-	pos := 0
-	for _, line := range strings.SplitAfter(normalized, "\n") {
-		switch strings.TrimSuffix(line, "\n") {
-		case profileBegin:
-			if begin >= 0 || end >= 0 {
-				return profileEdit{}, errors.New("the startup file has ambiguous LeapMux markers")
-			}
-			begin = pos
-		case profileEnd:
-			if begin < 0 || end >= 0 {
-				return profileEdit{}, errors.New("the startup file has ambiguous LeapMux markers")
-			}
-			end = pos + len(line)
-		}
-		pos += len(line)
-	}
-	if (begin >= 0) != (end >= 0) {
-		return profileEdit{}, errors.New("the startup file has an incomplete LeapMux block")
+	begin, end, err := profileMarkerOffsets(normalized)
+	if err != nil {
+		return profileEdit{}, err
 	}
 	unchanged := profileEdit{content: slices.Clone(raw), blockDigest: priorDigest}
 	if remove && begin < 0 {

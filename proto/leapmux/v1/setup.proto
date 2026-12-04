@@ -569,6 +569,8 @@ message SetupCreatedDirectory {
   string path = 1;
   string parent_identity = 2;
   string object_id = 3;
+  // Present from durable preparation until the reviewed directory is published.
+  string staging_name = 4;
 }
 
 message SetupJournal {

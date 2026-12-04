@@ -113,6 +113,8 @@ func (s journalStore) projectReceipt(ctx context.Context, j *pb.SetupJournal, ow
 				}
 				if item.Outcome == pb.SetupOutcome_SETUP_OUTCOME_NEEDS_REVIEW && evidence.capturePath != "" {
 					item.Detail += " The captured original is at " + evidence.capturePath + "."
+				} else if item.Outcome == pb.SetupOutcome_SETUP_OUTCOME_NEEDS_REVIEW && evidence.unverifiedCapturePath != "" {
+					item.Detail += " Setup retained a different file at " + evidence.unverifiedCapturePath + "."
 				}
 			}
 		}

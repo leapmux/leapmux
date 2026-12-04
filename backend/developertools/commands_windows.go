@@ -41,8 +41,8 @@ func publishNewDirectory(dir *os.File, leaf string, private bool) (string, error
 	return id.object, errors.Join(err, file.Close())
 }
 
-func renameWindowsEntry(src *os.File, from string, dst *os.File, to string, replace bool, expected string) error {
-	file, err := setupfs.NativeEntry(src, from, windows.DELETE|windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE, synchronousEntry|windows.FILE_NON_DIRECTORY_FILE|windows.FILE_WRITE_THROUGH, windows.FILE_OPEN)
+func renameWindowsEntry(src *os.File, from string, dst *os.File, to string, replace bool, expected string, entryType uint32) error {
+	file, err := setupfs.NativeEntry(src, from, windows.DELETE|windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE, synchronousEntry|entryType|windows.FILE_WRITE_THROUGH, windows.FILE_OPEN)
 	if err != nil {
 		return err
 	}
@@ -92,10 +92,10 @@ func renameWindowsHandle(file, dst *os.File, to string, replace bool) error {
 	return err
 }
 func captureEntry(src *os.File, leaf string, recovery *os.File, slot, expected string) error {
-	return renameWindowsEntry(src, leaf, recovery, slot, true, expected)
+	return renameWindowsEntry(src, leaf, recovery, slot, true, expected, windows.FILE_NON_DIRECTORY_FILE)
 }
 func publishExclusive(src *os.File, from string, dst *os.File, to string) error {
-	return renameWindowsEntry(src, from, dst, to, false, "")
+	return renameWindowsEntry(src, from, dst, to, false, "", windows.FILE_NON_DIRECTORY_FILE)
 }
 
 func syncDirectoryHandle(*os.File) error {
@@ -217,4 +217,8 @@ func recoverySlotIdentity(dir *os.File, leaf string) (fileIdentity, error) {
 
 func isSetupSharingViolation(err error) bool {
 	return errors.Is(err, windows.ERROR_SHARING_VIOLATION)
+}
+
+func publishDirectoryExclusive(dir *os.File, from, to, expected string) error {
+	return renameWindowsEntry(dir, from, dir, to, false, expected, windows.FILE_DIRECTORY_FILE)
 }

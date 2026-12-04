@@ -250,7 +250,7 @@ func planCompletion(r *fileResource, data []byte, remove bool, repair *pb.SetupR
 	return c
 }
 
-func planProfile(ctx context.Context, r *fileResource, fields map[string]bool, remove bool, repair *pb.SetupRepair) (*plannedChange, error) {
+func (s journalStore) planProfile(ctx context.Context, r *fileResource, fields map[string]bool, remove bool, repair *pb.SetupRepair) (*plannedChange, error) {
 	c := fileChange(r, pb.SetupAction_SETUP_ACTION_EDIT_PROFILE, "Update the shell startup file.")
 	for _, alias := range r.profilePaths {
 		if alias.Path != r.row.Path {
@@ -303,7 +303,7 @@ func planProfile(ctx context.Context, r *fileResource, fields map[string]bool, r
 			c.recovery = pb.SetupRecovery_SETUP_RECOVERY_REVIEW_EDIT
 		}
 		if !r.observed && (repair == nil || repair.Decision != pb.SetupEditDecision_SETUP_EDIT_DECISION_KEEP) {
-			if err := planManualProfile(ctx, c, r, *primary, remove, repair != nil); err != nil {
+			if err := s.planManualProfile(ctx, c, r, *primary, remove, repair != nil); err != nil {
 				return nil, err
 			}
 		}
@@ -353,7 +353,9 @@ func planProfile(ctx context.Context, r *fileResource, fields map[string]bool, r
 	if shared != "" {
 		c.review.Summary += " " + shared
 	}
-	c.review.Diff = narrowDiff(edit.removed, edit.added)
+	if err := c.setStartupDiff(edit, prior, s.principal.CanReadFiles); err != nil {
+		return nil, err
+	}
 	c.step.RemoveManagedRecord = remove
 	if !remove {
 		c.recovery = pb.SetupRecovery_SETUP_RECOVERY_VERIFY
@@ -361,7 +363,21 @@ func planProfile(ctx context.Context, r *fileResource, fields map[string]bool, r
 	return c, nil
 }
 
-func planManualProfile(ctx context.Context, c *plannedChange, r *fileResource, profile shellProfile, remove, replace bool) error {
+// A managed block can contain a local edit. The same grant covers disclosing
+// that edit in a manual diff and replacing it in an approved operation.
+func (c *plannedChange) setStartupDiff(edit profileEdit, installedDigest string, canReadFiles bool) error {
+	changedBlock := edit.removed != "" && blockDigest(edit.removed) != installedDigest
+	if changedBlock && !canReadFiles {
+		return ErrFileReadRequired
+	}
+	if c.step != nil {
+		c.step.FileReadRequired = changedBlock
+	}
+	c.review.Diff = narrowDiff(edit.removed, edit.added)
+	return nil
+}
+
+func (s journalStore) planManualProfile(ctx context.Context, c *plannedChange, r *fileResource, profile shellProfile, remove, replace bool) error {
 	if remove && r.managed == nil {
 		return nil
 	}
@@ -370,10 +386,16 @@ func planManualProfile(ctx context.Context, c *plannedChange, r *fileResource, p
 		instruction = "Review the startup file and remove the LeapMux completion block manually."
 	}
 	content, err := readManualProfile(ctx, r.row.Path)
+	if errors.Is(err, errSetupTextTooLarge) {
+		c.needsReview(err.Error())
+		return nil
+	}
 	if err == nil {
 		edit, err := editStartupProfile(content, profile, r.managed.GetInstalledDigest(), remove, replace)
 		if err == nil {
-			c.review.Diff = narrowDiff(edit.removed, edit.added)
+			if err := c.setStartupDiff(edit, r.managed.GetInstalledDigest(), s.principal.CanReadFiles); err != nil {
+				return err
+			}
 			if c.review.Diff != "" {
 				instruction = fmt.Sprintf("Apply the shown change manually at line %d.", edit.line)
 			} else {
@@ -503,7 +525,7 @@ func (h *Host) planDestination(ctx context.Context, s journalStore, intent *pb.S
 			}
 			remove := intent.Mode == pb.SetupMode_SETUP_MODE_UNINSTALL_COMPLETION
 			if len(r.profiles) > 0 {
-				c, err = planProfile(ctx, r, fields, remove, repair)
+				c, err = s.planProfile(ctx, r, fields, remove, repair)
 			} else {
 				if _, done := scripts[family]; !done && !remove {
 					scripts[family], scriptErrors[family] = completionScript(ctx, h.config.Generator, family)

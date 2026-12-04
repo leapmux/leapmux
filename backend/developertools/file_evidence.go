@@ -50,9 +50,10 @@ func committedFileMatches(path string, file observedFile, journal *pb.SetupJourn
 }
 
 type setupFileEvidence struct {
-	backupPath  string
-	capturePath string
-	published   bool
+	backupPath            string
+	capturePath           string
+	unverifiedCapturePath string
+	published             bool
 }
 
 // fileEvidence observes completed effects under the account lock. It never
@@ -89,11 +90,24 @@ func (s journalStore) fileEvidence(ctx context.Context, j *pb.SetupJournal, step
 		if err != nil {
 			return evidence, errors.Join(backupErr, ErrReviewChanged, err)
 		}
-		if captured.identity.object == step.BeforeObjectId && captured.identity.links == 1 {
-			if err := recovery.check(); err != nil {
-				return evidence, err
+		if step.CapturePlaceholderIdentity != "" {
+			slot, slotErr := recoverySlotIdentity(recovery.parent.dir, "captured")
+			if slotErr != nil && !errors.Is(slotErr, os.ErrNotExist) {
+				return evidence, slotErr
 			}
-			evidence.capturePath = recovery.path
+			if slotErr == nil && slot.object != step.CapturePlaceholderIdentity {
+				if err := recovery.check(); err != nil {
+					return evidence, err
+				}
+				if slot.object == step.BeforeObjectId && slot.links == 1 {
+					evidence.capturePath = recovery.path
+				} else if step.Progress == pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED {
+					// Capture may have taken a different entry before the process
+					// recorded its identity. A replacement of a recorded capture
+					// provides no evidence of the file this operation retained.
+					evidence.unverifiedCapturePath = recovery.path
+				}
+			}
 		}
 	}
 	if backupErr != nil {
@@ -180,8 +194,11 @@ func (s journalStore) checkPendingFile(ctx context.Context, j *pb.SetupJournal, 
 		if err != nil {
 			return err
 		}
-		if (slot.missing != "" && step.CapturePlaceholderIdentity != "") ||
-			(slot.missing == "" && !matchesCapturePlaceholder(slot, step)) {
+		if slot.missing != "" && step.CapturePlaceholderIdentity != "" {
+			if err := checkedCaptureSeed(ctx, recovery, step); err != nil {
+				return err
+			}
+		} else if slot.missing == "" && !matchesCapturePlaceholder(slot, step) {
 			return ErrReviewChanged
 		}
 	}

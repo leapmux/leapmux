@@ -149,3 +149,30 @@ func TestReceiptReadersReturnDurableProgressDuringAFileWrite(t *testing.T) {
 	require.Equal(t, leapmuxv1.SetupRunState_SETUP_RUN_STATE_COMPLETE, finished.receipt.State)
 	assert.Equal(t, 2, writes)
 }
+
+func TestHistoryReportsMissingOperationLock(t *testing.T) {
+	host, account := newTestHost(t)
+	target := account.destinationID()
+	store, err := host.journalStore(t.Context(), target)
+	require.NoError(t, err)
+	old := uuid.NewString()
+	_, err = host.Retire(t.Context(), &leapmuxv1.RetireSetupRequest{DestinationId: target, OperationId: old})
+	require.NoError(t, err)
+	active := store.newJournal(uuid.NewString(), 1<<50)
+	req := &leapmuxv1.ListSetupResultsRequest{DestinationId: target}
+	require.NoError(t, withAccountLock(t.Context(), account, func() error {
+		lock, held, err := store.operationLock(active.Receipt.OperationId)
+		require.NoError(t, err)
+		require.True(t, held)
+		defer releaseOperation(lock)
+		return store.save(active, true)
+	}))
+	result, err := host.ListResults(t.Context(), req)
+	require.NoError(t, err)
+	require.Len(t, result.GetResults(), 2)
+	require.Equal(t, old, result.Results[1].OperationId)
+	require.NoError(t, os.Remove(store.path(active.Receipt.OperationId)+".lock"))
+	result, err = host.ListResults(t.Context(), req)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.Nil(t, result)
+}

@@ -46,15 +46,11 @@ func stageReplacement(ctx context.Context, recovery *reviewedDirectory, dst *rev
 		}
 		return syncDirectoryHandle(recovery.parent.dir)
 	}
-	for _, path := range step.ProfilePaths {
-		if path.ConfirmedLeafRevision == "" {
-			continue
-		}
+	if staged.mode.IsRegular() {
 		if staged.access == "" || step.StagedProfileAccess != "" && step.StagedProfileAccess != staged.access {
 			return ErrReviewChanged
 		}
 		step.StagedProfileAccess = staged.access
-		break
 	}
 	step.AfterIdentity = staged.identity.object
 	if step.ManagedAfter != nil {
@@ -148,6 +144,7 @@ func checkStagedEntry(recovery *reviewedDirectory, step *pb.SetupJournalStep, st
 		expectedObject = step.WindowsStagedObjectId
 	}
 	if staged.missing != "" || staged.identity.links != 1 || staged.digest != expectedDigest ||
+		!usesWindowsInPlace(step) && step.StagedProfileAccess != "" && staged.access != step.StagedProfileAccess ||
 		(expectedObject != "" && expectedObject != staged.identity.object) {
 		return ErrReviewChanged
 	}

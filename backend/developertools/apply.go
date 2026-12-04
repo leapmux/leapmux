@@ -333,10 +333,13 @@ func (h *Host) executeJournal(ctx context.Context, s journalStore, j *pb.SetupJo
 				switch {
 				case step.FileReadRequired && !s.principal.CanReadFiles:
 					err = ErrFileReadRequired
-				case item.Action == pb.SetupAction_SETUP_ACTION_KEEP_EDIT && step.Path != "" && unit.AcceptedPredecessor != nil &&
-					j.GetRequest().GetIntent().GetMode() != pb.SetupMode_SETUP_MODE_CONFIGURE:
+				case item.Action == pb.SetupAction_SETUP_ACTION_KEEP_EDIT && step.Path != "" && step.BeforeIdentity != "":
 					var current observedFile
-					current, err = observeRegular(ctx, step.Path, false)
+					if item.Key.GetCliDirectory() != pb.SetupDirectory_SETUP_DIRECTORY_UNSPECIFIED {
+						current, err = observeCommand(ctx, step.Path)
+					} else {
+						current, err = observeRegular(ctx, step.Path, item.Key.GetStartupProfileId() != "")
+					}
 					if err == nil && current.revision() != step.BeforeIdentity {
 						err = ErrReviewChanged
 					}
@@ -391,8 +394,17 @@ func (h *Host) executeJournal(ctx context.Context, s journalStore, j *pb.SetupJo
 					item.NextAction = pb.SetupRecovery_SETUP_RECOVERY_REVIEW_AGAIN
 					item.Detail = err.Error()
 					reviewPendingItems(j, unit.UnitId, err)
-					if step.CapturePath != "" {
-						item.Detail += ". Recovery file: " + step.CapturePath
+					if step.BackupPath != "" || step.CapturePath != "" {
+						evidence, _ := s.fileEvidence(ctx, j, step)
+						item.BackupPath = evidence.backupPath
+						if evidence.backupPath == "" {
+							item.BackupResourceId = ""
+						}
+						if evidence.capturePath != "" {
+							item.Detail += ". Recovery file: " + evidence.capturePath
+						} else if evidence.unverifiedCapturePath != "" {
+							item.Detail += ". Recovery file with a different identity: " + evidence.unverifiedCapturePath
+						}
 					}
 					done = false
 					break

@@ -293,7 +293,7 @@ func (s journalStore) reviewUninstallStep(ctx context.Context, scan *inventory, 
 		return change, nil
 	}
 	if completion && !step.RemoveFile {
-		change, err := planProfile(ctx, resource, nil, true, nil)
+		change, err := s.planProfile(ctx, resource, nil, true, nil)
 		if err != nil {
 			return nil, err
 		}

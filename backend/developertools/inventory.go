@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/shelldiscovery"
@@ -40,13 +41,15 @@ type inventory struct {
 	files       map[string]*fileResource
 }
 
+const unrepresentableSetupPath = "This path contains bytes that cannot be displayed as UTF-8. Choose another path for setup."
+
 func (h *Host) inspectCommands(scan *inventory, state *leapmuxv1.SetupAccountState) {
 	reply := scan.reply
 	runtimeDir := tabDirectory(h.config.Getenv)
 	dirs := scan.path.directories
 	scan.directories = commandDirectories(scan.account, h.config.Getenv, dirs)
 	source := h.config.CommandSource
-	trusted := filepath.IsAbs(source) && !sameDirectory(filepath.Dir(source), runtimeDir)
+	trusted := utf8.ValidString(source) && filepath.IsAbs(source) && !sameDirectory(filepath.Dir(source), runtimeDir)
 	if trusted {
 		info, err := os.Stat(source)
 		trusted = err == nil && info.Mode().IsRegular()
@@ -62,6 +65,10 @@ func (h *Host) inspectCommands(scan *inventory, state *leapmuxv1.SetupAccountSta
 		winners[spelling] = scan.path.winningCommand(spelling, dirs, nil)
 	}
 	for _, dir := range scan.directories {
+		if !utf8.ValidString(dir.path) {
+			reply.Options = append(reply.Options, &leapmuxv1.SetupOption{Key: directoryKey(dir.kind), Reason: unrepresentableSetupPath})
+			continue
+		}
 		opt := &leapmuxv1.SetupOption{Key: directoryKey(dir.kind), Applicable: trusted && dir.path != "", ResolvedPaths: []string{dir.path}}
 		switch {
 		case !opt.Applicable:
@@ -98,9 +105,13 @@ func (h *Host) inspectCommands(scan *inventory, state *leapmuxv1.SetupAccountSta
 					reason = "Setup found a command candidate outside the account's configured PATH."
 				}
 			}
+			candidate := candidates[spelling]
+			if !utf8.ValidString(candidate) || !utf8.ValidString(winner) || !utf8.ValidString(reason) {
+				status, reason, candidate = leapmuxv1.SetupState_SETUP_STATE_NEEDS_REVIEW, unrepresentableSetupPath, ""
+			}
 			reply.Resources = append(reply.Resources, &leapmuxv1.SetupResource{
 				Id: id, Key: opt.Key, Qualifiers: []*leapmuxv1.SetupKey{toolKey(leapmuxv1.SetupTool_SETUP_TOOL_COMMANDS)},
-				Name: spelling, Path: path, ResolvedPath: candidates[spelling], State: status, Reason: reason,
+				Name: spelling, Path: path, ResolvedPath: candidate, State: status, Reason: reason,
 			})
 		}
 	}
@@ -117,6 +128,10 @@ func (h *Host) inspectShells(scan *inventory, state *leapmuxv1.SetupAccountState
 	families := make(map[leapmuxv1.SetupShell]*leapmuxv1.SetupOption)
 	var installed []shellProfile
 	for _, path := range shells.Paths {
+		if !utf8.ValidString(path) {
+			reply.OtherDetectedShells = append(reply.OtherDetectedShells, "Shell with an executable path that cannot be displayed as UTF-8")
+			continue
+		}
 		first := resolveShellProfile(scan.account, h.config.Getenv, path, shells.Default)
 		if resolveProfile != nil {
 			resolveProfile(&first)
@@ -146,6 +161,12 @@ func (h *Host) inspectShells(scan *inventory, state *leapmuxv1.SetupAccountState
 			break
 		}
 		inst := p.installation
+		invalidPath := !utf8.ValidString(p.scriptDir) || !utf8.ValidString(inst.InteractiveProfile) || !utf8.ValidString(p.loginFile)
+		if invalidPath {
+			inst.ProfileResolved = false
+			inst.InteractiveProfile = ""
+			p.scriptDir, p.loginFile, p.loader, p.reason = "", "", "", unrepresentableSetupPath
+		}
 		if inst.Shell == leapmuxv1.SetupShell_SETUP_SHELL_UNSPECIFIED {
 			reply.OtherDetectedShells = append(reply.OtherDetectedShells, path)
 			continue
@@ -158,7 +179,11 @@ func (h *Host) inspectShells(scan *inventory, state *leapmuxv1.SetupAccountState
 			families[inst.Shell] = opt
 			reply.Options = append(reply.Options, opt)
 		}
-		if p.scriptDir != "" && filepath.IsAbs(h.config.Generator) {
+		if invalidPath && !opt.Applicable {
+			opt.Reason = unrepresentableSetupPath
+		}
+		if p.scriptDir != "" && filepath.IsAbs(h.config.Generator) && utf8.ValidString(h.config.Generator) {
+			opt.Reason = ""
 			opt.Applicable = true
 			opt.SelectedByDefault = opt.SelectedByDefault || inst.IsDefault
 		}
@@ -201,7 +226,7 @@ func (h *Host) newInventory(ctx context.Context, account Account, state *leapmux
 	}
 	scan := &inventory{account: account, path: h.searchPath(account), reply: &leapmuxv1.InspectSetupResponse{
 		DestinationId: account.destinationID(), WorkerId: h.config.WorkerID,
-		Hostname: host, Account: account.Name, Home: account.Home, Os: runtime.GOOS,
+		Hostname: strings.ToValidUTF8(host, "�"), Account: strings.ToValidUTF8(account.Name, "�"), Home: account.Home, Os: runtime.GOOS,
 		Suggestions: state.GetSuggestions(),
 	}}
 	h.inspectCommands(scan, state)
@@ -239,7 +264,7 @@ func (h *Host) newInventory(ctx context.Context, account Account, state *leapmux
 }
 
 func checkAccount(a Account) bool {
-	return a.ID != "" && filepath.IsAbs(a.Home) && a.InstallationID != "" && !strings.ContainsAny(a.InstallationID, `/\`) && filepath.IsLocal(a.InstallationID) && a.InstallationID != "."
+	return a.ID != "" && utf8.ValidString(a.Home) && utf8.ValidString(a.InstallationID) && utf8.ValidString(a.ID) && filepath.IsAbs(a.Home) && a.InstallationID != "" && !strings.ContainsAny(a.InstallationID, `/\`) && filepath.IsLocal(a.InstallationID) && a.InstallationID != "."
 }
 
 // Inspect reads the account and its saved settings. It may run trusted Nushell

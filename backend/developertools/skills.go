@@ -844,7 +844,7 @@ func (h *Host) planStartupPolicy(scan *inventory, p Principal, enabled bool, out
 	return nil
 }
 
-var ErrFileReadRequired = errors.New("file:read is required to compare or replace a protected skill file")
+var ErrFileReadRequired = errors.New("file:read is required to compare or replace a protected file")
 
 func (h *Host) skillPolicyChange(scan *inventory, next skills.WorkerState, unit string, confirm bool) (*plannedChange, error) {
 	si := scan.skills

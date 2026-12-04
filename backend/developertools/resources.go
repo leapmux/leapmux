@@ -62,7 +62,8 @@ func (h *Host) inspectFiles(ctx context.Context, scan *inventory, state *pb.Setu
 		if p == nil {
 			o, err = observeCommand(ctx, row.Path)
 		} else {
-			o, err = observeRegular(ctx, row.Path, false)
+			o, err = observeRegular(ctx, row.Path, isProfile)
+			o.content = nil
 		}
 		entry.file, entry.observed = o, err == nil
 		if err == nil {

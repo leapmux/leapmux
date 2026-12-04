@@ -142,6 +142,8 @@ func reserveUnits(ctx context.Context, s journalStore, j *pb.SetupJournal) error
 	if err != nil {
 		return err
 	}
+	rejected := make(map[string]string)
+	claimants := make(map[string]string)
 	for _, u := range j.Units {
 		pred := predecessors[u.UnitId]
 		if u.ReservationState == pb.SetupReservationState_SETUP_RESERVATION_STATE_REJECTED {
@@ -183,18 +185,34 @@ func reserveUnits(ctx context.Context, s journalStore, j *pb.SetupJournal) error
 			}
 		}
 		if !valid {
-			u.ReservationState = pb.SetupReservationState_SETUP_RESERVATION_STATE_REJECTED
-			for _, i := range j.Receipt.Items {
-				if i.UnitId == u.UnitId {
-					staleItem(i)
-					i.Detail = "An earlier setup operation holds this resource, or its reviewed revision changed."
-				}
-			}
+			rejected[u.UnitId] = "An earlier setup operation holds this resource, or its reviewed revision changed."
 			continue
 		}
 		slices.Sort(keys[u.UnitId])
 		u.PhysicalReservationKeys = slices.Compact(keys[u.UnitId])
 		u.AcceptedPredecessor = proto.CloneOf(pred)
+		for _, key := range u.PhysicalReservationKeys {
+			if other, claimed := claimants[key]; claimed {
+				const reason = "Two selected changes need the same file. Review these changes separately."
+				rejected[other] = reason
+				rejected[u.UnitId] = reason
+			} else {
+				claimants[key] = u.UnitId
+			}
+		}
+	}
+	for _, unit := range j.Units {
+		if _, conflict := rejected[unit.UnitId]; conflict {
+			unit.ReservationState = pb.SetupReservationState_SETUP_RESERVATION_STATE_REJECTED
+			unit.PhysicalReservationKeys = nil
+			unit.AcceptedPredecessor = nil
+		}
+	}
+	for _, item := range j.Receipt.Items {
+		if reason, conflict := rejected[item.UnitId]; conflict {
+			staleItem(item)
+			item.Detail = reason
+		}
 	}
 	return nil
 }

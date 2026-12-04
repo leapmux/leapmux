@@ -126,13 +126,15 @@ func TestStartupWriteRechecksCompletionEvidenceAtWriteBoundaries(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX startup file and generator")
 	}
-	for _, boundary := range []string{"capture", "publication"} {
+	for _, boundary := range []string{"capture", "publication", "competing save"} {
 		t.Run(boundary, func(t *testing.T) {
 			h, a := fileTestHost(t)
 			profile := filepath.Join(a.Home, ".zshrc")
 			script := filepath.Join(a.Home, ".zsh", "completions", "_leapmux")
 			const original = "compinit\n"
 			require.NoError(t, os.WriteFile(profile, []byte(original), 0o600))
+			originalInfo, err := testutil.StatByHandle(profile)
+			require.NoError(t, err)
 			request, _ := reviewedRequest(t, h, completionIntent(a))
 			called := false
 			changeScript := func(path string) {
@@ -142,6 +144,9 @@ func TestStartupWriteRechecksCompletionEvidenceAtWriteBoundaries(t *testing.T) {
 						require.NoError(t, os.Remove(script))
 					} else {
 						replaceWithSameBytes(t, script)
+						if boundary == "competing save" {
+							require.NoError(t, os.WriteFile(profile, []byte("user save\n"), 0o600))
+						}
 					}
 				}
 			}
@@ -167,13 +172,24 @@ func TestStartupWriteRechecksCompletionEvidenceAtWriteBoundaries(t *testing.T) {
 			saved, err := store.load(request.OperationId)
 			require.NoError(t, err)
 			step := findJournalStep(t, saved, item.ChangeId)
-			switch boundary {
-			case "capture":
+			capturePath := store.recoveryPath(saved, step)
+			if boundary == "competing save" {
+				assertFileBytes(t, profile, "user save\n")
+				assertFileBytes(t, capturePath, original)
+				assert.Contains(t, item.Detail, capturePath)
+			} else {
 				assertFileBytes(t, profile, original)
-				assertFileBytes(t, step.CapturePath, "")
-			case "publication":
-				assert.NoFileExists(t, profile)
-				assertFileBytes(t, step.CapturePath, original)
+				current, err := os.Stat(profile)
+				require.NoError(t, err)
+				assert.True(t, os.SameFile(originalInfo, current))
+				assert.NotContains(t, item.Detail, capturePath)
+				if boundary == "capture" {
+					assertFileBytes(t, capturePath, "")
+				} else {
+					assert.NoFileExists(t, capturePath)
+				}
+			}
+			if boundary != "capture" {
 				assertFileBytes(t, script+".original", "completion for zsh\n")
 				assertFileBytes(t, script, "completion for zsh\n")
 			}

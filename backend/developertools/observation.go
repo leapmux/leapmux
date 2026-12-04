@@ -19,6 +19,8 @@ import (
 
 const maxSetupText = 1 << 20
 
+var errSetupTextTooLarge = fmt.Errorf("the file exceeds the %d-byte setup preview limit", maxSetupText)
+
 type fileIdentity struct {
 	object string
 	links  uint64
@@ -281,14 +283,14 @@ func readEntryFile(ctx context.Context, file *os.File, out observedFile, keepByt
 
 func readSetupText(file *os.File, size int64) ([]byte, error) {
 	if size > maxSetupText {
-		return nil, fmt.Errorf("the file exceeds the %d-byte setup preview limit", maxSetupText)
+		return nil, errSetupTextTooLarge
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxSetupText+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(data) > maxSetupText {
-		return nil, ErrReviewChanged
+		return nil, errSetupTextTooLarge
 	}
 	return data, nil
 }

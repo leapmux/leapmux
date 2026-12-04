@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -102,6 +103,15 @@ func HoldVerificationLockPaused(t *testing.T, association *developertools.SetupA
 	finished := make(chan error, 1)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
+	lockPath := filepath.Join(home, ".local", "state", "leapmux", "developer-tools", "test", "account.lock")
+	contended := make(chan struct{})
+	var once sync.Once
+	var finishing atomic.Bool
+	ctx = filelock.WithContentionObserver(ctx, func(f *os.File) {
+		if finishing.Load() && f.Name() == lockPath {
+			once.Do(func() { close(contended) })
+		}
+	})
 	go func() {
 		_, err := host.Verify(ctx, verify)
 		finished <- err
@@ -120,7 +130,7 @@ func HoldVerificationLockPaused(t *testing.T, association *developertools.SetupA
 		return err == nil && reply.GetReceipt().GetState() == pb.SetupRunState_SETUP_RUN_STATE_IN_PROGRESS
 	}, 30*time.Second, 10*time.Millisecond)
 	require.Falsef(t, ended, "verification exited before its probe ran: %v", earlyError)
-	lock, err := os.OpenFile(filepath.Join(home, ".local", "state", "leapmux", "developer-tools", "test", "account.lock"), os.O_RDWR, 0)
+	lock, err := os.OpenFile(lockPath, os.O_RDWR, 0)
 	require.NoError(t, err)
 	var released sync.Once
 	release = func() {
@@ -139,8 +149,17 @@ func HoldVerificationLockPaused(t *testing.T, association *developertools.SetupA
 	before, err := host.Result(t.Context(), result)
 	require.NoError(t, err)
 	require.NoError(t, filelock.Lock(t.Context(), lock))
+	finishing.Store(true)
 	_, err = fifo.WriteString("continue\ncontinue\n")
 	require.NoError(t, err)
+	select {
+	case <-contended:
+	case err := <-finished:
+		finished <- err
+		t.Fatalf("Verify finished before it waited for its account lock: %v", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("Verify did not reach its final account lock")
+	}
 	return func() {
 		t.Helper()
 		// A public Result takes the account lock this fixture is holding.

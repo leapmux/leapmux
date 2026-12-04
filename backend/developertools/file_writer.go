@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/google/uuid"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
@@ -34,28 +35,20 @@ func parentForStep(step *pb.SetupJournalStep, j *pb.SetupJournal, persist func()
 			parent.parent.close()
 			return openReviewedDirectoryOrMissing(step.Path, ancestry)
 		}
-		var id string
 		if prior == nil {
-			id, err = parent.createChild(false, afterCreate)
-		} else {
-			id, err = childDirectoryIdentity(parent.parent.dir, component)
-			if err == nil {
-				err = parent.check()
-			}
+			prior, err = parent.stageDirectory(j, persist)
+		}
+		if err == nil {
+			err = parent.finishDirectory(prior, persist, afterCreate)
 		}
 		parent.parent.close()
+		if errors.Is(err, errDirectoryStaged) && persist == nil {
+			return openReviewedDirectoryOrMissing(step.Path, ancestry)
+		}
 		if err != nil {
 			return nil, err
 		}
-
-		if prior == nil {
-			j.CreatedDirectories = append(j.CreatedDirectories, &pb.SetupCreatedDirectory{Path: next, ParentIdentity: ancestry, ObjectId: id})
-			if err := persist(); err != nil {
-				return nil, err
-			}
-		} else if prior.ObjectId != id || prior.ParentIdentity != ancestry {
-			return nil, ErrReviewChanged
-		}
+		id := prior.ObjectId
 		ancestry = digestParts(ancestry, id)
 		dir = next
 	}
@@ -93,7 +86,22 @@ func matchesCapturePlaceholder(slot observedFile, step *pb.SetupJournalStep) boo
 		slot.identity.object != step.BeforeObjectId && slot.identity.object == step.CapturePlaceholderIdentity
 }
 
-func prepareCaptureSlot(ctx context.Context, recovery *reviewedDirectory, step *pb.SetupJournalStep) error {
+func captureSeedName(identity string) string {
+	return ".capture-" + digestParts(identity)
+}
+
+// Before the final slot exists, only the private seed with its recorded
+// identity can become the placeholder. An interrupted, unrecorded seed
+// never authorizes a capture.
+func checkedCaptureSeed(ctx context.Context, recovery *reviewedDirectory, step *pb.SetupJournalStep) error {
+	seed, err := observedEntry(ctx, recovery.parent.dir, captureSeedName(step.CapturePlaceholderIdentity), recovery.parent.ancestry)
+	if err != nil || !matchesCapturePlaceholder(seed, step) {
+		return errors.Join(ErrReviewChanged, err)
+	}
+	return recovery.check()
+}
+
+func (w fileWriter) prepareCaptureSlot(ctx context.Context, recovery *reviewedDirectory, step *pb.SetupJournalStep) error {
 	slot, err := observedEntry(ctx, recovery.parent.dir, "captured", recovery.parent.ancestry)
 	if err != nil {
 		return err
@@ -104,20 +112,40 @@ func prepareCaptureSlot(ctx context.Context, recovery *reviewedDirectory, step *
 		}
 		return recovery.check()
 	}
-	if step.CapturePlaceholderIdentity != "" {
-		return ErrReviewChanged
+	if step.CapturePlaceholderIdentity == "" {
+		if err := recovery.write(func(dir *os.File, _ string) error {
+			scratch := ".seed-" + uuid.NewString()
+			file, err := createRegularEntry(dir, scratch, 0o600)
+			if err != nil {
+				return err
+			}
+			id, err := inspectIdentity(file)
+			if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
+				return err
+			}
+			if err := publishExclusive(dir, scratch, dir, captureSeedName(id.object)); err != nil {
+				return err
+			}
+			if err := syncDirectoryHandle(dir); err != nil {
+				return err
+			}
+			step.CapturePlaceholderIdentity = id.object
+			return nil
+		}); err != nil {
+			return err
+		}
+		if err := w.persist(); err != nil {
+			return err
+		}
 	}
 	return recovery.write(func(dir *os.File, _ string) error {
-		file, err := createRegularEntry(dir, "captured", 0o600)
-		if err != nil {
+		if err := checkedCaptureSeed(ctx, recovery, step); err != nil {
 			return err
 		}
-		id, err := inspectIdentity(file)
-		if err := errors.Join(err, file.Sync(), file.Close(), syncDirectoryHandle(dir)); err != nil {
+		if err := publishExclusive(dir, captureSeedName(step.CapturePlaceholderIdentity), dir, "captured"); err != nil {
 			return err
 		}
-		step.CapturePlaceholderIdentity = id.object
-		return nil
+		return syncDirectoryHandle(dir)
 	})
 }
 
@@ -234,7 +262,7 @@ func (w fileWriter) prepare(ctx context.Context, step *pb.SetupJournalStep, dst,
 		return err
 	}
 	if step.BeforeObjectId != "" && !usesWindowsInPlace(step) {
-		if err := prepareCaptureSlot(ctx, recovery, step); err != nil {
+		if err := w.prepareCaptureSlot(ctx, recovery, step); err != nil {
 			return err
 		}
 		if err := w.persist(); err != nil {
@@ -321,6 +349,34 @@ func checkCapturedOriginal(ctx context.Context, recovery *reviewedDirectory, ste
 	return recovery.check()
 }
 
+// restoreCaptured returns the verified original to an empty, still-reviewed
+// entry. Another writer's entry and all evidence of an uncertain capture stay
+// in place. The private byte backup survives a successful restoration.
+func (w fileWriter) restoreCaptured(ctx context.Context, step *pb.SetupJournalStep, dst, recovery *reviewedDirectory) error {
+	restored := false
+	err := dst.write(func(dir *os.File, leaf string) error {
+		live, err := observedEntry(ctx, dir, leaf, dst.parent.ancestry)
+		if err != nil || live.missing == "" {
+			return err
+		}
+		if err := checkCapturedOriginal(ctx, recovery, step); err != nil {
+			return errors.Join(errUncertainCapture, err)
+		}
+		if err := publishExclusive(recovery.parent.dir, "captured", dir, leaf); err != nil {
+			return err
+		}
+		restored = true
+		return errors.Join(syncDirectoryHandle(dir), syncDirectoryHandle(recovery.parent.dir), recovery.check())
+	})
+	if err != nil || !restored {
+		return err
+	}
+	step.Progress = pb.SetupFileProgress_SETUP_FILE_PROGRESS_UNSPECIFIED
+	step.CapturePath = ""
+	step.CapturePlaceholderIdentity = ""
+	return w.persist()
+}
+
 func (w fileWriter) write(ctx context.Context, step *pb.SetupJournalStep) error {
 	if err := w.store.validateRecoveryOrigin(ctx, w.journal, step); err != nil {
 		return err
@@ -390,6 +446,7 @@ func (w fileWriter) write(ctx context.Context, step *pb.SetupJournalStep) error 
 		if live.missing == "" || step.Progress >= pb.SetupFileProgress_SETUP_FILE_PROGRESS_PUBLISHED || step.AfterIdentity == "" {
 			return ErrReviewChanged
 		}
+		published := false
 		if err := w.retrySharing(ctx, step.Path, func(retry bool) error {
 			return dst.write(func(dir *os.File, leaf string) error {
 				if err := recovery.check(); err != nil {
@@ -422,9 +479,13 @@ func (w fileWriter) write(ctx context.Context, step *pb.SetupJournalStep) error 
 				if err := publishExclusive(recovery.parent.dir, "new", dir, leaf); err != nil {
 					return err
 				}
+				published = true
 				return errors.Join(syncDirectoryHandle(dir), syncDirectoryHandle(recovery.parent.dir), recovery.check())
 			})
 		}); err != nil {
+			if !published && step.BeforeObjectId != "" && step.Progress == pb.SetupFileProgress_SETUP_FILE_PROGRESS_CAPTURED {
+				return errors.Join(err, w.restoreCaptured(ctx, step, dst, recovery))
+			}
 			return err
 		}
 		if w.afterPublication != nil {

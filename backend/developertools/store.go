@@ -207,6 +207,8 @@ func withExistingAccountLock(ctx context.Context, a Account, fn func() error) er
 	return lockAccount(ctx, a, nil, false, filelock.Lock, fn)
 }
 
+var errAccountStateMissing = errors.New("the setup state directory is missing")
+
 var errAccountLockBusy = errors.New("the setup account lock is held")
 
 func tryExistingAccountLock(ctx context.Context, a Account, fn func() error) error {
@@ -233,6 +235,9 @@ func tryAccountLock(ctx context.Context, file *os.File) error {
 func lockAccount(ctx context.Context, a Account, record func(*leapmuxv1.SetupCreatedDirectory), create bool, acquire func(context.Context, *os.File) error, fn func() error) error {
 	path := filepath.Join(a.stateRoot(), "account.lock")
 	dst, err := preparePrivateParent(path, create, record)
+	if !create && errors.Is(err, os.ErrNotExist) {
+		return errors.Join(errAccountStateMissing, err)
+	}
 	if err != nil {
 		return err
 	}

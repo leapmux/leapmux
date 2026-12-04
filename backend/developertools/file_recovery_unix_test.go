@@ -268,7 +268,9 @@ func TestProfilePreviewOffersOnlyInformationalEditsWithoutDurableIdentity(t *tes
 			}
 			id, err := keyID(profileKey(p.installation.ProfileId))
 			require.NoError(t, err)
-			change, err := planProfile(t.Context(), r, map[string]bool{id: true}, false, nil)
+			store, err := host.journalStore(t.Context(), account.destinationID())
+			require.NoError(t, err)
+			change, err := store.planProfile(t.Context(), r, map[string]bool{id: true}, false, nil)
 			require.NoError(t, err)
 			require.Nil(t, change.step)
 			assert.False(t, change.review.Actionable)

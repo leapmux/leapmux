@@ -265,13 +265,16 @@ func (h *Host) ListResults(ctx context.Context, req *leapmuxv1.ListSetupResultsR
 			err = list(receiptSnapshot{owned: owned})
 		}
 	}
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, errAccountStateMissing) {
 		if cursor != "" {
 			return nil, errors.New("the history cursor no longer identifies an operation")
 		}
 		return result, nil
 	}
-	return result, err
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func (h *Host) Retire(ctx context.Context, req *leapmuxv1.RetireSetupRequest) (*leapmuxv1.RetireSetupResponse, error) {

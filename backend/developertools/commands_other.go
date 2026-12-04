@@ -25,3 +25,7 @@ func recoverySlotIdentity(*os.File, string) (fileIdentity, error) {
 	return fileIdentity{}, errManualSetup
 }
 func isSetupSharingViolation(error) bool { return false }
+
+func publishDirectoryExclusive(dir *os.File, from, to, _ string) error {
+	return publishExclusive(dir, from, dir, to)
+}

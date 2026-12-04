@@ -197,7 +197,7 @@ func verificationFileEvidence(ctx context.Context, path string, step *pb.SetupJo
 			return input, nil
 		}
 	}
-	observation, err := observeRegular(ctx, path, false)
+	observation, err := observeRegular(ctx, path, true)
 	if err != nil {
 		return input, err
 	}

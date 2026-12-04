@@ -33,7 +33,8 @@ func TestSharedProfileGroupsByPhysicalParentAcrossAncestries(t *testing.T) {
 	require.NoError(t, err)
 	observed, err := observeRegular(t.Context(), path, false)
 	require.NoError(t, err)
-	change, err := planProfile(t.Context(), &fileResource{
+	var store journalStore
+	change, err := store.planProfile(t.Context(), &fileResource{
 		row:      &pb.SetupResource{Path: path, Revision: observed.revision()},
 		profiles: groups[firstKey],
 		file:     observed,

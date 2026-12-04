@@ -7,6 +7,14 @@ import (
 	"time"
 )
 
+type contentionObserverKey struct{}
+
+// WithContentionObserver notifies observe when Lock finds an occupied file.
+// The observer runs synchronously before the retry wait.
+func WithContentionObserver(ctx context.Context, observe func(*os.File)) context.Context {
+	return context.WithValue(ctx, contentionObserverKey{}, observe)
+}
+
 // Lock acquires an exclusive lock on file, waiting on contention and
 // honoring ctx cancellation before and after acquisition. On success,
 // ownership stays with the caller, who must call Unlock or Close.
@@ -32,6 +40,9 @@ func Lock(ctx context.Context, file *os.File) error {
 				return err
 			}
 			return nil
+		}
+		if observe, _ := ctx.Value(contentionObserverKey{}).(func(*os.File)); observe != nil {
+			observe(file)
 		}
 		// Lock is held by another process. Wait briefly, then retry.
 		select {

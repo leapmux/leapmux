@@ -3,6 +3,7 @@ package developertools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,28 +12,17 @@ import (
 	"github.com/leapmux/leapmux/internal/skills"
 )
 
-func managedBlock(text []byte) string {
-	s, _, err := decodeProfile(text)
+func managedBlock(raw []byte) (string, error) {
+	text, _, err := decodeProfile(raw)
 	if err != nil {
-		return ""
+		return "", err
 	}
-	start := false
-	var lines []string
-	for _, line := range strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n") {
-		if line == profileBegin {
-			if start {
-				return ""
-			}
-			start = true
-		}
-		if start {
-			lines = append(lines, line)
-		}
-		if start && line == profileEnd {
-			return strings.Join(lines, "\n") + "\n"
-		}
+	normalized := strings.ReplaceAll(text, "\r\n", "\n")
+	begin, end, err := profileMarkerOffsets(normalized)
+	if err != nil || begin < 0 {
+		return "", err
 	}
-	return ""
+	return normalized[begin:end], nil
 }
 
 var errUnknownComparison = errors.New("unknown setup comparison resource")
@@ -117,7 +107,15 @@ func compareBackupFile(ctx context.Context, id string, item *pb.SetupResultItem,
 		return nil, err
 	}
 	if item.Key.GetStartupProfileId() != "" {
-		c.review.Diff = narrowDiff(managedBlock(old.content), managedBlock(now.content))
+		original, err := managedBlock(old.content)
+		if err != nil {
+			return nil, fmt.Errorf("compare the backup: %w", err)
+		}
+		current, err := managedBlock(now.content)
+		if err != nil {
+			return nil, fmt.Errorf("compare the current file: %w", err)
+		}
+		c.review.Diff = narrowDiff(original, current)
 	} else {
 		c.review.Diff = skills.UnifiedDiff("backup/"+filepath.Base(step.Path), "current/"+filepath.Base(step.Path), string(old.content), string(now.content))
 	}
