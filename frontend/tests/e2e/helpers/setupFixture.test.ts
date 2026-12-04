@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -20,6 +20,20 @@ describe('setupFixtureEnvironment', () => {
     expect(one.HOME).not.toBe(two.HOME)
     expect(one.CLAUDE_CONFIG_DIR).toBe(join(one.HOME!, '.claude'))
     expect(one.ZDOTDIR).toBe(one.HOME)
+  })
+
+  it.each(['home', 'data'])('rejects a %s directory that resolves to the shared root', (alias) => {
+    const link = join(root, 'alias')
+    symlinkSync(root, link, 'junction')
+    const home = alias === 'home'
+      ? link
+      : join(root, 'fresh-home')
+    const data = alias === 'data'
+      ? link
+      : join(root, 'data')
+    expect(() => setupFixtureEnvironment(root, home, 'fixture', data, {})).toThrow('private directory')
+    expect(existsSync(join(root, '.config'))).toBe(false)
+    expect(existsSync(join(root, 'fresh-home'))).toBe(false)
   })
 
   it('refuses a harness configuration outside the run before creating it', () => {

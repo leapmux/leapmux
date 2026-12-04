@@ -21,9 +21,9 @@ function skipCsi(text: string, index: number): number {
   return text.length
 }
 
-function skipOsc(text: string, index: number): number {
+function skipControlString(text: string, index: number, allowBell: boolean): number {
   for (let i = index; i < text.length; i++) {
-    if (text[i] === BEL)
+    if (allowBell && text[i] === BEL)
       return i + 1
     if (text[i] === ESC && text[i + 1] === '\\')
       return i + 2
@@ -38,6 +38,21 @@ function isSingleCharEscapeFinal(char: string | undefined): boolean {
   return code >= 0x40 && code <= 0x5F
 }
 
+function endOfEscape(text: string, index: number): number | undefined {
+  const introducer = text[index + 1]
+  switch (introducer) {
+    case '[': return skipCsi(text, index + 2)
+    case ']': return skipControlString(text, index + 2, true)
+    case 'P':
+    case 'X':
+    case '^':
+    case '_': return skipControlString(text, index + 2, false)
+    default: return isSingleCharEscapeFinal(introducer)
+      ? index + 2
+      : undefined
+  }
+}
+
 export function stripUnsupportedAnsiControls(text: string): string {
   let result = ''
   for (let i = 0; i < text.length;) {
@@ -47,20 +62,11 @@ export function stripUnsupportedAnsiControls(text: string): string {
       continue
     }
 
-    const introducer = text[i + 1]
-    if (introducer === '[') {
-      const end = skipCsi(text, i + 2)
-      if (text[end - 1] === 'm')
+    const end = endOfEscape(text, i)
+    if (end !== undefined) {
+      if (text[i + 1] === '[' && text[end - 1] === 'm')
         result += text.slice(i, end)
       i = end
-      continue
-    }
-    if (introducer === ']') {
-      i = skipOsc(text, i + 2)
-      continue
-    }
-    if (isSingleCharEscapeFinal(introducer)) {
-      i += 2
       continue
     }
 
@@ -81,58 +87,22 @@ export function stripAnsi(text: string): string {
 export function stripAnsiPrefix(text: string, maxLength: number): string {
   if (!(maxLength > 0))
     return ''
-  const firstEsc = text.indexOf(ESC)
-  if (firstEsc === -1) {
-    return text.length <= maxLength
-      ? text
-      : text.slice(0, maxLength)
-  }
-
   let result = ''
-  let chunkStart = 0
-  let i = firstEsc
-
-  const appendSlice = (end: number): boolean => {
-    if (end <= chunkStart)
-      return false
-    const remaining = maxLength - result.length
-    const sliceLen = end - chunkStart
-    if (sliceLen >= remaining) {
-      result += text.slice(chunkStart, chunkStart + remaining)
-      return true
+  for (let offset = 0; offset < text.length && result.length < maxLength;) {
+    const chunk = text.slice(offset, offset + (maxLength - result.length))
+    const escape = chunk.indexOf(ESC)
+    if (escape < 0)
+      return result + chunk
+    result += chunk.slice(0, escape)
+    offset += escape
+    const end = endOfEscape(text, offset)
+    if (end === undefined) {
+      result += ESC
+      offset++
     }
-    result += text.slice(chunkStart, end)
-    return false
+    else {
+      offset = end
+    }
   }
-
-  while (i < text.length) {
-    const escIndex = text.indexOf(ESC, i)
-    if (escIndex === -1) {
-      appendSlice(text.length)
-      return result
-    }
-
-    const introducer = text[escIndex + 1]
-    let nextIndex: number | undefined
-    if (introducer === '[')
-      nextIndex = skipCsi(text, escIndex + 2)
-    else if (introducer === ']')
-      nextIndex = skipOsc(text, escIndex + 2)
-    else if (isSingleCharEscapeFinal(introducer))
-      nextIndex = escIndex + 2
-
-    if (nextIndex !== undefined) {
-      if (appendSlice(escIndex))
-        return result
-      chunkStart = nextIndex
-      i = nextIndex
-      continue
-    }
-
-    // Bare ESC without a recognized introducer stays in the current plain chunk.
-    i = escIndex + 1
-  }
-
-  appendSlice(text.length)
   return result
 }

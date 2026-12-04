@@ -6,6 +6,7 @@ import { delimiter, dirname, join } from 'node:path'
 import process from 'node:process'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
+import { TAURI_IPC_HEADER_SESSION_BINDING } from '../../src/generated/contracts/desktop'
 import { ApplySetupRequestSchema, ApplySetupResponseSchema, GetSetupResultRequestSchema, GetSetupResultResponseSchema, InspectSetupResponseSchema, ListSetupResultsResponseSchema, PreviewSetupRequestSchema, PreviewSetupResponseSchema, SetupAction, SetupDirectory, SetupMode, SetupOutcome, SetupReceiptSchema, SetupRecovery, SetupRunState, SetupShell, SetupSuggestion } from '../../src/generated/proto/leapmux/v1/setup_pb'
 import { WorkerSystemService } from '../../src/generated/proto/leapmux/v1/worker_system_pb'
 import { deferred } from '../../src/test-support/async'
@@ -447,13 +448,15 @@ test('keeps the first agent available beside the Desktop invitation and coalesce
     markerApplies++
     return Array.from(toBinary(ApplySetupResponseSchema, create(ApplySetupResponseSchema, { receipt })))
   })
-  await page.addInitScript((bytes) => {
+  await page.addInitScript(({ bytes, sessionHeader }) => {
     const win = window as unknown as Window & {
-      __TAURI_INVOKE__?: (cmd: string, args: Uint8Array) => Promise<unknown>
+      __TAURI_INVOKE__?: (cmd: string, args: Uint8Array, options?: { headers?: Record<string, string> }) => Promise<unknown>
       claimFixtureSetupSuggestion: () => Promise<boolean>
       fixtureSetupCommand: (cmd: string, args: number[]) => Promise<number[]>
     }
-    win.__TAURI_INVOKE__ = async (cmd, args) => {
+    win.__TAURI_INVOKE__ = async (cmd, args, options) => {
+      if ((cmd.includes('setup') || cmd === 'claim_setup_suggestion') && options?.headers?.[sessionHeader] !== 'fixture-session')
+        throw new Error('The fixture requires the authenticated Desktop session binding.')
       switch (cmd) {
         case 'get_runtime_state': return {
           shellMode: 'solo',
@@ -498,7 +501,7 @@ test('keeps the first agent available beside the Desktop invitation and coalesce
         default: throw new Error(`Unexpected Desktop command ${cmd}`)
       }
     }
-  }, bytes)
+  }, { bytes, sessionHeader: TAURI_IPC_HEADER_SESSION_BINDING })
   await loginViaToken(page, adminToken)
   const invitation = page.getByRole('complementary', { name: 'Developer tools invitation' })
   try {
@@ -533,6 +536,15 @@ test('keeps the first agent available beside the Desktop invitation and coalesce
   await invitation.getByRole('button', { name: 'Dismiss' }).click()
   await expect(invitation).toBeHidden()
   const panel = await openDeveloperTools(page)
+  const refused = await page.evaluate(async () => {
+    const bridge = window.__TAURI_INTERNALS__ as { invoke: (command: string, data: Uint8Array) => Promise<unknown> }
+    try {
+      await bridge.invoke('inspect_setup', new Uint8Array())
+      return false
+    }
+    catch { return true }
+  })
+  expect(refused).toBe(true)
   await expect(panel.getByTestId('setup-destination-desktop')).toBeChecked()
   await expect(panel.getByTestId(`setup-destination-${workerId}`)).toHaveCount(0)
   const suggestions = panel.getByRole('button', { name: /workspace setup suggestions/ })

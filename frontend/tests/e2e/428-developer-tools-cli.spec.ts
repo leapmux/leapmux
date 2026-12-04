@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer'
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import process from 'node:process'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { elevateSessionViaAPI, TEST_ADMIN_PASSWORD } from './helpers/api'
@@ -8,6 +9,7 @@ import { approveOAuthDeviceCode, mintCLITokenForAdmin, spawnCLILive } from './he
 import { runDeveloperToolsCLI, startDeveloperToolsWorker, suiteDeveloperToolsHome } from './helpers/developerTools'
 import { fetchHub } from './helpers/hubTransport'
 import { createTestDirectory } from './helpers/runDirectory'
+import { isInsideDirectory } from './helpers/runRoot'
 
 interface CLIReview {
   destinations: Array<{
@@ -97,23 +99,43 @@ test.describe('developer tools CLI', () => {
 
   test('removes the managed startup block twice without changing the surrounding profile', async () => {
     const home = join(createTestDirectory('developer-tools-uninstall-'), 'home')
-    const status = result<CLIReview>(await runDeveloperToolsCLI(home, [
-      'completion',
-      'status',
-      'bash',
-      '--json',
-    ]))
-    const profile = status.destinations[0]!.status!.installed_shells!.find(s => s.shell === 'SETUP_SHELL_BASH' && s.interactive_profile)?.interactive_profile
-    expect(profile).toBe(join(home, '.bashrc'))
-    const before = Buffer.from('# User profile\nexport KEEP_SETTING=first\n')
-    writeFileSync(profile!, before)
-
+    const status = result<CLIReview>(await runDeveloperToolsCLI(home, ['setup', 'status', '--json']))
+    const shells = status.destinations[0]!.status!.installed_shells ?? []
+    const preferred = process.platform === 'win32'
+      ? 'SETUP_SHELL_POWERSHELL'
+      : 'SETUP_SHELL_BASH'
+    const shell = shells.find(s => s.shell === preferred)
+      ?? shells.find(s => s.shell !== 'SETUP_SHELL_FISH' && s.interactive_profile)
+    expect(shell, 'the fixture needs a shell that loads a startup file').toBeDefined()
+    const family = shell!.shell.replace('SETUP_SHELL_', '').toLowerCase()
+    const candidate = shell!.interactive_profile
+    const profile = candidate && isInsideDirectory(candidate, home, { allowEqual: false })
+      ? candidate
+      : join(home, family === 'powershell'
+          ? 'fixture-profile.ps1'
+          : 'fixture-profile')
+    mkdirSync(dirname(profile), { recursive: true })
+    const before = Buffer.from('# User profile\n# Keep the first setting.\n')
+    writeFileSync(profile, before)
+    if (profile !== candidate) {
+      result(await runDeveloperToolsCLI(home, [
+        'setup',
+        'resolve-profile',
+        '--shell',
+        family,
+        '--profile-id',
+        shell!.profile_id,
+        '--profile-path',
+        profile,
+        '--json',
+      ]))
+    }
     const applied = result<CLIReview>(await runDeveloperToolsCLI(home, [
       'completion',
       'install',
-      'bash',
+      family,
       '--startup-file',
-      'bash',
+      family,
       '--yes',
       '--json',
     ]))
@@ -122,20 +144,20 @@ test.describe('developer tools CLI', () => {
       outcome: 'SETUP_OUTCOME_APPLIED',
       paths: [profile],
     }))
-    expect(readFileSync(profile!, 'utf8')).toContain('>>> LeapMux completion >>>')
-    const after = Buffer.from('export KEEP_SETTING_AFTER=second\n')
-    writeFileSync(profile!, after, { flag: 'a' })
+    expect(readFileSync(profile, 'utf8')).toContain('>>> LeapMux completion >>>')
+    const after = Buffer.from('# Keep the later setting.\n')
+    writeFileSync(profile, after, { flag: 'a' })
     const expected = Buffer.concat([before, after])
 
     for (let run = 0; run < 2; run++) {
       result(await runDeveloperToolsCLI(home, [
         'completion',
         'uninstall',
-        'bash',
+        family,
         '--yes',
         '--json',
       ]))
-      expect(readFileSync(profile!)).toEqual(expected)
+      expect(readFileSync(profile)).toEqual(expected)
     }
   })
 

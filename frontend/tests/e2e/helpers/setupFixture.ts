@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, realpathSync } from 'node:fs'
+import { constants, copyFileSync, existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
@@ -12,7 +12,7 @@ export const SETUP_BINARY_ENV = 'LEAPMUX_E2E_SETUP_BINARY'
 /** Keep account state, shell configuration and writable targets inside the disposable run. */
 export function setupFixtureEnvironment(runRoot: string, home: string, name: string, dataDir: string, base: NodeJS.ProcessEnv): Record<string, string> {
   for (const path of [home, dataDir]) {
-    if (!isInsideDirectory(path, runRoot) || path === runRoot)
+    if (!isInsideDirectory(path, runRoot, { allowEqual: false }))
       throw new Error('The setup fixture requires a private directory below the E2E run root.')
   }
   mkdirSync(home, { recursive: true, mode: 0o700 })
@@ -61,16 +61,36 @@ export function setupFixtureEnvironment(runRoot: string, home: string, name: str
 export function setupWorkerFixtureEnvironment(runRoot: string, dataDir: string, base: NodeJS.ProcessEnv): Record<string, string> {
   const home = join(dataDir, 'home')
   const account = createHash('sha256').update(dataDir).digest('hex')
-  return setupFixtureEnvironment(runRoot, home, account, dataDir, {
+  const env = setupFixtureEnvironment(runRoot, home, account, dataDir, {
     ...base,
     CLAUDE_CONFIG_DIR: join(home, '.claude'),
   })
+  if (base.CLAUDE_CONFIG_DIR) {
+    const source = join(base.CLAUDE_CONFIG_DIR, 'settings.json')
+    const copy = join(env.CLAUDE_CONFIG_DIR!, 'settings.json')
+    if (!isInsideDirectory(source, runRoot) || !isInsideDirectory(copy, home))
+      throw new Error('Claude fixture settings must stay inside the private run.')
+    if (existsSync(source) && !existsSync(copy)) {
+      try {
+        copyFileSync(source, copy, constants.COPYFILE_EXCL)
+      }
+      catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST')
+          throw err
+      }
+    }
+  }
+  return env
 }
 
-export async function verifyFixtureRoots(binary: string, runRoot: string, environment: NodeJS.ProcessEnv): Promise<void> {
+export async function verifyFixtureRoots(binary: string, runRoot: string, environment: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<void> {
   if (!isInsideDirectory(binary, runRoot))
     throw new Error('The setup fixture binary must belong to this E2E run.')
-  const { stdout } = await execute(binary, ['__setup-fixture-roots'], { env: environment, encoding: 'utf8' })
+  signal?.throwIfAborted()
+  const process = execute(binary, ['__setup-fixture-roots'], { env: environment, encoding: 'utf8', signal })
+  // execFile rejects on abort before the child closes its pipes.
+  const closed = new Promise<void>(resolve => process.child.once('close', () => resolve()))
+  const { stdout } = await process.finally(() => closed)
   const paths: unknown = JSON.parse(stdout)
   if (!Array.isArray(paths) || paths.length === 0 || paths.some(p => typeof p !== 'string' || !isInsideDirectory(p, runRoot)))
     throw new Error('The setup fixture reported an unsafe or empty set of destinations.')

@@ -23,6 +23,9 @@ import (
 	"github.com/leapmux/leapmux/solo"
 )
 
+// LoginPassword signs in to the temporary loopback Hub that Start creates.
+const LoginPassword = "correct-horse-battery-staple"
+
 // soloStopBudget is the ceiling on solo teardown.
 //
 // A healthy stop measures ~1.1s, and almost none of that is our work: it is
@@ -36,9 +39,6 @@ import (
 // This is the only solo bootstrap whose worker is fully CONNECTED by the time
 // Stop runs; backend/solo's own tests tear down before the worker's h2c
 // connection exists, so the same budget there would assert nothing.
-// LoginPassword signs in to the temporary loopback Hub that Start creates.
-const LoginPassword = "correct-horse-battery-staple"
-
 const soloStopBudget = 8 * time.Second
 
 // Instance holds the addresses, the IDs and the authenticated client of the

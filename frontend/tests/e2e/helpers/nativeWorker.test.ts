@@ -1,10 +1,12 @@
 import { Buffer } from 'node:buffer'
 import { ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { deferred } from '../../../src/test-support/async'
+import { createClaudeEnvironment } from './claudeEnvironment'
 import { spawnRegisteredWorker, spawnWorkerProcess, withNativeWorker } from './nativeWorker'
 import { createServerOutput } from './serverOutput'
 import { createTimingLogReceiver } from './timingFixture'
@@ -505,12 +507,43 @@ describe('spawnWorkerProcess', async () => {
 describe('spawnRegisteredWorker', () => {
   const hub = { hubUrl: server.hubUrl, adminToken: server.adminToken }
 
+  it('cancels the fixture probe before minting a registration key', async () => {
+    const controller = new AbortController()
+    const dir = join(scratchRoot, 'setup-bin')
+    calls.globalState.mockReturnValue({
+      binaryPath: join(dir, 'leapmux'),
+      runRoot: scratchRoot,
+      setupEnv: {},
+    })
+    const ready = deferred<void>()
+    const reason = new Error('The fixture stopped during its account check.')
+    calls.verifyFixtureRoots.mockImplementationOnce(async (_binary, _root, _env, signal?: AbortSignal) => {
+      ready.resolve()
+      if (!signal)
+        throw new Error('The probe has no cancellation signal.')
+      await new Promise<void>((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+    })
+    const operation = spawnRegisteredWorker(hub, {
+      name: 'Build',
+      dataDir: directory,
+      output: createServerOutput(),
+      signal: controller.signal,
+    })
+    const rejected = expect(operation).rejects.toBe(reason)
+    await ready.promise
+    controller.abort(reason)
+    await rejected
+    expect(calls.mint).not.toHaveBeenCalled()
+    expect(calls.spawn).not.toHaveBeenCalled()
+  })
+
   it('probes a private fixture account before registering and starting a second tagged Worker', async () => {
     const suite = {
       HOME: join(scratchRoot, 'suite-home'),
       CLAUDE_CONFIG_DIR: join(scratchRoot, 'suite-home', '.claude'),
       LEAPMUX_SETUP_TEST_ACCOUNT: 'suite-account',
     }
+    createClaudeEnvironment({ homeDir: suite.HOME, modelURL: 'http://127.0.0.1:1', modelKey: 'fixture' })
     const binary = join(scratchRoot, 'setup-bin', 'leapmux')
     calls.globalState.mockReturnValue({ binaryPath: binary, runRoot: scratchRoot, setupEnv: suite })
     await spawnRegisteredWorker(hub, {
@@ -520,6 +553,8 @@ describe('spawnRegisteredWorker', () => {
       output: createServerOutput(),
     })
     const home = join(directory, 'home')
+    const settings = join(home, '.claude', 'settings.json')
+    expect(readFileSync(settings, 'utf8')).toBe(readFileSync(join(suite.CLAUDE_CONFIG_DIR, 'settings.json'), 'utf8'))
     const isolated = {
       HOME: home,
       CLAUDE_CONFIG_DIR: join(home, '.claude'),
@@ -527,12 +562,22 @@ describe('spawnRegisteredWorker', () => {
       LEAPMUX_SETUP_TEST_HOME: home,
       LEAPMUX_SETUP_TEST_ACCOUNT: expect.not.stringMatching(/^suite-account$/),
     }
-    expect(calls.verifyFixtureRoots).toHaveBeenCalledWith(binary, scratchRoot, expect.objectContaining(isolated))
+    expect(calls.verifyFixtureRoots).toHaveBeenCalledWith(binary, scratchRoot, expect.objectContaining(isolated), undefined)
     expect(calls.verifyFixtureRoots.mock.invocationCallOrder[0]).toBeLessThan(calls.spawn.mock.invocationCallOrder[0]!)
     for (const [actualBinary, , launch] of calls.spawn.mock.calls) {
       expect(actualBinary).toBe(binary)
       expect(launch.env).toMatchObject(isolated)
     }
+    const saved = '{"fixture":"retained on restart"}'
+    writeFileSync(settings, saved)
+    await spawnWorkerProcess({
+      name: 'Build',
+      dataDir: directory,
+      env: suite,
+      hubUrl: hub.hubUrl,
+      output: createServerOutput(),
+    })
+    expect(readFileSync(settings, 'utf8')).toBe(saved)
   })
 
   it('cancels pending registration and joins its child before rejecting', async () => {

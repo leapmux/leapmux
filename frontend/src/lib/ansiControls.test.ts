@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { containsAnsi, stripAnsi, stripAnsiPrefix } from './ansiControls'
+import { describe, expect, it, vi } from 'vitest'
+import { containsAnsi, stripAnsi, stripAnsiPrefix, stripUnsupportedAnsiControls } from './ansiControls'
 
 const ESC = '\x1B'
 const RED = `${ESC}[31m`
@@ -70,7 +70,41 @@ describe('stripAnsi', () => {
   })
 })
 
+describe('ansi control string parsing', () => {
+  it.each(['P', 'X', '^', '_'])('removes the payload of a %s control string through its terminator', (introducer) => {
+    const control = `${ESC + introducer}device data${ESC}\\`
+    expect(stripUnsupportedAnsiControls(`a${control}b`)).toBe('ab')
+    expect(stripAnsi(`a${control}b`)).toBe('ab')
+    expect(stripAnsiPrefix(`a${control}bc`, 2)).toBe('ab')
+    expect(stripAnsi(`a${ESC}${introducer}unfinished`)).toBe('a')
+  })
+})
+
 describe('stripAnsiPrefix', () => {
+  it('limits its search for escapes after a short visible prefix', () => {
+    const run = 'x'.repeat(50_000)
+    const lengths: number[] = []
+    const original = String.prototype.indexOf
+    const search = vi.spyOn(String.prototype, 'indexOf').mockImplementation(function (this: string, pattern: string, start?: number) {
+      const index = original.call(this, pattern, start)
+      if (pattern === ESC) {
+        lengths.push((index < 0
+          ? this.length
+          : index) - (start ?? 0))
+      }
+      return index
+    })
+    let prefix: string
+    try {
+      prefix = stripAnsiPrefix(RED + run + RESET, 8)
+    }
+    finally {
+      search.mockRestore()
+    }
+    expect(prefix).toBe('xxxxxxxx')
+    expect(lengths.every(length => length <= 8)).toBe(true)
+  })
+
   it('returns empty string for empty input and non-positive or NaN limits', () => {
     expect(stripAnsiPrefix('', 10)).toBe('')
     expect(stripAnsiPrefix('plain', 0)).toBe('')

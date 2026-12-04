@@ -44,7 +44,7 @@ export async function spawnWorkerProcess(options: WorkerProcessOptions): Promise
   return launchWorkerProcess({ ...options, binaryPath, env })
 }
 
-async function prepareWorkerLaunch(options: Pick<WorkerProcessOptions, 'binaryPath' | 'dataDir' | 'env'>) {
+async function prepareWorkerLaunch(options: Pick<WorkerProcessOptions, 'binaryPath' | 'dataDir' | 'env'>, signal?: AbortSignal) {
   const state = getGlobalState()
   const binaryPath = options.binaryPath ?? state.binaryPath
   if (!state.setupEnv || binaryPath !== state.binaryPath)
@@ -55,7 +55,7 @@ async function prepareWorkerLaunch(options: Pick<WorkerProcessOptions, 'binaryPa
     ...options.env,
     ...fixture,
   }
-  await verifyFixtureRoots(binaryPath, state.runRoot, hubSpawnEnv(env))
+  await verifyFixtureRoots(binaryPath, state.runRoot, hubSpawnEnv(env), signal)
   return { binaryPath, env, fixture }
 }
 
@@ -117,7 +117,7 @@ export async function spawnRegisteredWorker(hub: WorkerHub, options: RegisteredW
   // The registration process is tracked with the worker so a suite
   // cleanup stops both.
   options.signal?.throwIfAborted()
-  const { binaryPath, env, fixture } = await prepareWorkerLaunch(options)
+  const { binaryPath, env, fixture } = await prepareWorkerLaunch(options, options.signal)
   options.signal?.throwIfAborted()
   const registrationKey = await mintRegistrationKeyViaAPI(hub.hubUrl, hub.adminToken)
   const previousWorkers = new Set(await listOnlineWorkerIDsViaAPI(hub.hubUrl, hub.adminToken))
