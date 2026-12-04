@@ -26,6 +26,7 @@ import (
 	"github.com/leapmux/leapmux/internal/shelldiscovery"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/util/useronly"
 	"github.com/leapmux/leapmux/util/version"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -727,11 +728,70 @@ func TestSetupCLIProjectsStartupOptOutToEveryBashProfile(t *testing.T) {
 	assert.ElementsMatch(t, []string{"interactive", "login"}, ids)
 }
 
-func TestSetupCLIPreviewsPowerShellScriptsWithStartupUpdatesDeclined(t *testing.T) {
-	fixture := newSetupFixture(t)
-	fixture.useCompletionShell("pwsh")
-	out := fixture.run("completion", "install", "powershell", "--this-computer", "--no-startup-file", "powershell", "--dry-run", "--json")
-	require.Zero(t, out.Code, out.Stdout+out.Stderr)
-	assert.Contains(t, out.Stdout, "SETUP_ACTION_WRITE_COMPLETION")
-	assert.NotContains(t, out.Stdout, "SETUP_RECOVERY_RESOLVE_PROFILE")
+const (
+	powerShellCompletionFixtureName = "powershell-completion-fixture"
+	powerShellCompletionScript      = "Register-ArgumentCompleter -Native -CommandName 'leapmux', 'lmx' -ScriptBlock { 'status' }\n"
+)
+
+func TestMain(m *testing.M) {
+	// The fixture copy handles generator requests before Go parses test flags.
+	if strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") != powerShellCompletionFixtureName {
+		os.Exit(m.Run())
+	}
+	if !slices.Equal(os.Args[1:], []string{"completion", "powershell", "--json"}) {
+		os.Exit(2)
+	}
+	response := map[string]map[string]string{
+		"data": {"shell": "powershell", "build_identity": version.Format(), "script": powerShellCompletionScript},
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(response); err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func TestSetupCLIPreviewsAndInstallsPowerShellCompletionWithStartupUpdatesDeclined(t *testing.T) {
+	testRoot := setupTestDir(t)
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	binary, err := os.ReadFile(executable)
+	require.NoError(t, err)
+	generator := filepath.Join(testRoot, powerShellCompletionFixtureName)
+	completionDir := filepath.Join(".config", "powershell", "Completions")
+	if runtime.GOOS == "windows" {
+		generator += ".exe"
+		completionDir = filepath.Join("Documents", "PowerShell", "Completions")
+	}
+	testutil.WriteExecutable(t, generator, string(binary))
+	newFixture := func(t *testing.T, home string) setupCLIFixture {
+		fixture := setupFixtureAtHome(t, home)
+		fixture.config.Generator = generator
+		pwsh := filepath.Join(home, "pwsh")
+		fixture.config.Shells = func() shelldiscovery.Inventory {
+			return shelldiscovery.Inventory{Paths: []string{pwsh}, Default: pwsh}
+		}
+		return fixture
+	}
+
+	args := []string{"completion", "install", "powershell", "--this-computer", "--no-startup-file", "powershell", "--json"}
+	completion := filepath.Join(completionDir, "leapmux-completion.ps1")
+	t.Run("preview", func(t *testing.T) {
+		fixture := newFixture(t, testRoot)
+		result := fixture.run(append(slices.Clone(args), "--dry-run")...)
+		require.Zero(t, result.Code, result.Stdout+result.Stderr)
+		assert.Contains(t, result.Stdout, "SETUP_ACTION_WRITE_COMPLETION")
+		assert.NotContains(t, result.Stdout, "SETUP_RECOVERY_RESOLVE_PROFILE")
+		assert.NoFileExists(t, filepath.Join(testRoot, completion))
+	})
+	t.Run("install", func(t *testing.T) {
+		home, err := useronly.MkdirTemp(testRoot, "install-")
+		require.NoError(t, err)
+		fixture := newFixture(t, home)
+		result := fixture.run(append(slices.Clone(args), "--yes")...)
+		require.Zero(t, result.Code, result.Stdout+result.Stderr)
+		assert.NotContains(t, result.Stdout, "SETUP_RECOVERY_RESOLVE_PROFILE")
+		installed, err := os.ReadFile(filepath.Join(home, completion))
+		require.NoError(t, err)
+		assert.Equal(t, powerShellCompletionScript, string(installed))
+	})
 }
