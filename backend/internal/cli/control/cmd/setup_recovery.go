@@ -31,7 +31,7 @@ func newSetupRecovery(verb string) *cobra.Command {
 	if verb == "verify" {
 		example += " --resource \"$resource_id\""
 	}
-	short := map[string]string{"history": "List outgoing dispatches and admitted setup operations", "result": "Read a setup receipt", "resume": "Continue an interrupted operation", "retire": "Resolve an uncertain dispatch before another review", "verify": "Verify the selected shell or manual command step"}[verb]
+	short := map[string]string{"history": "List outgoing dispatches and admitted setup operations", "result": "Read the receipt for one destination operation", "resume": "Continue an interrupted, approved operation", "retire": "Recover the receipt or prevent an unstarted operation from running", "verify": "Verify the selected shell or manual command step"}[verb]
 	long := short + ".\n\n" + setupRecoveryRoutingHelp
 	policy := temporarySshDryRun
 	switch verb {

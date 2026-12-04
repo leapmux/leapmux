@@ -26,13 +26,13 @@ Choose whichever method fits your workflow — all three install the same bundle
 
 {{< tab name="LeapMux CLI" selected=true >}}
 
-The CLI bundles the six LeapMux skills for offline installation. The shared user directory is `~/.agents/skills`. The `auto` target also detects user directories for installed harnesses. Claude uses its configured `CLAUDE_CONFIG_DIR` or `~/.claude`. Antigravity's user directory is `~/.gemini/config/skills`. For a remote request, the selected Worker resolves its own directories.
+The CLI bundles the six LeapMux skills for offline installation. The `auto` target includes `~/.agents/skills` and detects existing harness directories. For Claude it installs into the `skills` subdirectory of an absolute `CLAUDE_CONFIG_DIR` or the default `~/.claude`. Antigravity's user directory is `~/.gemini/config/skills`. For a remote request, the selected Worker resolves its own directories.
 
 ```sh
-# Install all skills into auto-detected targets (~/.agents/skills, plus ~/.claude/skills when present)
+# Install the bundled skills into the detected user directories
 leapmux skill install --all
 
-# Target one or more explicit directories: agents, claude, codex, cursor, gemini, or dir:<path>
+# Select the shared and Gemini CLI directories explicitly
 leapmux skill install --all --target agents --target gemini
 
 # Install specific skills into the current repository (.agents/skills, plus .claude/skills if present)
@@ -41,7 +41,7 @@ leapmux skill install leapmux leapmux-delegate --scope project
 # Install and enable startup auto-sync on a remote Worker
 leapmux skill install --all --worker name:build-box --auto-sync
 
-# Uninstall managed copies from the Claude target on the Worker
+# Stop updating the Claude target and remove the enabled skill copies there
 leapmux skill uninstall --worker name:build-box --target claude
 
 # Inspect installed status, diff local changes, view a skill, or remove one
@@ -50,6 +50,10 @@ leapmux skill diff
 leapmux skill show leapmux-review
 leapmux skill uninstall leapmux-council
 ```
+
+For remote `skill list` and `skill status`, your credential needs `worker:read`. Use `file:read` for `skill diff`, and `agent:write` for `skill install` and `skill uninstall`. Replacing or removing a protected file also requires `file:read`. [Combined setup permissions](/docs/using/cli-guide/#from-the-cli)
+
+On a Worker, `skill uninstall` takes either skill names (or `--all`) to remove them from the selected targets, or `--target` alone to remove that target from startup refresh and uninstall its enabled copies. The second form keeps the directory itself and the skills selected in other directories.
 
 {{< /tab >}}
 
@@ -62,7 +66,9 @@ Open **Preferences → Developer tools**. **Chat & Composer → Agent skills** o
 1. Select the destinations and open **Review setup**.
 2. Choose **Agent Skills**, the skills, and their target directories. Selecting only Claude's directory writes only there. The review identifies existing copies when two harnesses discover the same skill.
 3. Choose whether to update skills at Worker startup. Each Worker refreshes every selected skill in every selected directory. Unchecking a skill or directory keeps its installed files.
-4. Review the resolved directories and files on each machine. Apply the changes. Open **Review uninstall** under **Agent Skills** to remove owned copies from specific directories. If one of those directories is in the Worker's selection, uninstall also removes that skill from the Worker's selection across all directories. The review lists the files that stop receiving updates and the copies that stay installed.
+4. Choose **Review changes**, check the directories and files for each machine, and choose **Apply selected**.
+
+To remove a particular installed copy, return to **Current status**, select one destination, expand **Agent Skills**, and choose **Review uninstall**. Select the skill and directory to remove. If the directory is in the Worker’s saved selection, the skill leaves that selection across all directories, even when startup refresh is off. Copies in other directories stay installed. The review shows both effects before Apply.
 
 {{< /tab >}}
 
@@ -95,7 +101,7 @@ leapmux skill uninstall leapmux-review --target claude --dry-run
 LeapMux tracks installed skill versions and file checksums so updates stay safe:
 
 - **Unmodified managed skills** refresh cleanly on `leapmux skill install` or Worker startup auto-sync while keeping any extra files you added.
-- **Locally edited or pre-existing unmanaged skills** are never overwritten or deleted unless you pass `--force`. Run `leapmux skill diff` to inspect file-level unified diffs against the bundled catalog before overwriting local edits.
+- **Locally edited or pre-existing unmanaged skills** need explicit approval before replacement or removal. In the CLI, inspect them with `leapmux skill diff` before using `--force`. In Preferences, review the individual file before applying. Open its result afterward and choose **Compare with backup** to inspect the saved original.
 - **Symlinked skill paths** are refused for writes and removals to prevent modifying files outside the target directory.
 
 ## Machine-readable documentation
@@ -105,4 +111,4 @@ LeapMux also publishes [`/llms.txt`](/llms.txt), indexing every documentation pa
 ## Related chapters
 
 - [CLI Guide](/docs/using/cli-guide/) — the `leapmux` automation commands that Agent Skills orchestrate.
-- [Settings & Preferences](/docs/using/settings/#chat--composer) — managing Agent Skills per Worker in Preferences.
+- [Developer tools in Preferences](/docs/using/settings/#developer-tools) — managing Agent Skills per Worker in Preferences.

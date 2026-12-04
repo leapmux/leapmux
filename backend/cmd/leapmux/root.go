@@ -173,9 +173,9 @@ func newCompletionCommand(root *cobra.Command) *cobra.Command {
 			"It completes commands, flags, and the IDs of your tabs, agents, workspaces, and Workers.",
 		Examples: []cli.Example{
 			{Comment: "Load completion into the current zsh.", Command: "source <(leapmux completion zsh)"},
-			{Comment: "Install it for every new bash.", Command: "mkdir -p ~/.local/share/bash-completion/completions && leapmux completion bash > ~/.local/share/bash-completion/completions/leapmux"},
+			{Comment: "Install Bash completion for both leapmux and lmx.", Command: "leapmux completion install bash"},
 			{Comment: "Load completion into the current Elvish shell.", Command: "eval (leapmux completion elvish | slurp)"},
-			{Comment: "Save the Nushell module, then add use leapmux-completion.nu * to config.nu.", Command: "leapmux completion nushell | save ($nu.default-config-dir | path join leapmux-completion.nu)"},
+			{Comment: "Preview the script and startup-file changes for Nushell.", Command: "leapmux completion install nushell --dry-run"},
 		},
 		Complete: func(_ *cobra.Command, _ cli.ArgSpec, toComplete string) ([]string, cobra.ShellCompDirective) {
 			var out []string

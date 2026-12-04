@@ -2,7 +2,7 @@
 title: "Admin"
 description: "Reference for leapmux admin commands: administer Hub users, sessions, settings, and tokens."
 type: docs
-weight: 8
+weight: 9
 ---
 
 <!-- The command tree generates this page. Do not edit it by hand: change the command, then run

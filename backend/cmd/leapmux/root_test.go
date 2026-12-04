@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -17,10 +18,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/developertools"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/clitest"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
+	"github.com/leapmux/leapmux/internal/shelldiscovery"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/util/version"
 )
 
 func TestRunCLIExplicitRouting(t *testing.T) {
@@ -849,11 +853,20 @@ var controlReferenceGroups = []controlReferenceGroup{
 	{
 		slug:        "auth-and-session",
 		title:       "Auth & Session",
-		description: "Reference for leapmux auth, context, settings, whoami, doctor, setup, completion, skill, guide, version, and rpc commands.",
+		description: "Reference for leapmux auth, context, settings, whoami, doctor, guide, version, and rpc commands.",
 		icon:        "key",
-		subtitle:    "Sign in, set CLI context and preferences, run diagnostics, inspect skills, and call RPCs.",
+		subtitle:    "Sign in, set CLI context and preferences, run diagnostics, and call RPCs.",
 		weight:      7,
-		commands:    []string{"auth", "context", "settings", "whoami", "doctor", "setup", "completion", "skill", "guide", "version", "rpc"},
+		commands:    []string{"auth", "context", "settings", "whoami", "doctor", "guide", "version", "rpc"},
+	},
+	{
+		slug:        "developer-tools",
+		title:       "Developer tools",
+		description: "Reference for leapmux setup, completion, and skill commands.",
+		icon:        "code",
+		subtitle:    "Install CLI commands, shell completion, and Agent Skills. Inspect or repair an earlier setup.",
+		weight:      8,
+		commands:    []string{"setup", "completion", "skill"},
 	},
 	{
 		slug:        "admin",
@@ -861,7 +874,7 @@ var controlReferenceGroups = []controlReferenceGroup{
 		description: "Reference for leapmux admin commands: administer Hub users, sessions, settings, and tokens.",
 		icon:        "shield-check",
 		subtitle:    "Administer Hub users, sessions, settings, OAuth apps, and Workers.",
-		weight:      8,
+		weight:      9,
 		commands:    []string{"admin"},
 	},
 }
@@ -920,9 +933,12 @@ func renderControlReferenceGroup(tree cli.CommandTree, g controlReferenceGroup, 
 	fmt.Fprintf(&out, "---\ntitle: %q\ndescription: %q\ntype: docs\nweight: %d\n---\n\n",
 		g.title, g.description, g.weight)
 	out.WriteString(controlReferenceBanner)
-	if g.slug == "auth-and-session" {
+	switch g.slug {
+	case "auth-and-session":
 		out.WriteString("\nOnline commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command); offline commands (`guide`, `context show`, `context clear`) do not contact a Hub and reject `--hub`, `--ssh`, and `--via-worker` (and `context use` rejects `--via-worker`). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.\n\n")
-	} else {
+	case "developer-tools":
+		out.WriteString("\nUse these commands on this computer or on a Worker you own. Local setup does not require a Hub login. For a walkthrough of destination selection, shell startup files, and recovery, see [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools). For output options, see [Shared CLI flags](/docs/reference/commands/#flags-of-every-command).\n\n")
+	default:
 		out.WriteString("\nEvery command on this page also takes the [flags of every command](/docs/reference/commands/#flags-of-every-command). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.\n\n")
 	}
 	out.WriteString(strings.TrimRight(body.String(), "\n"))
@@ -1131,31 +1147,42 @@ func TestBashCompletionExampleInstallsIntoAFreshHome(t *testing.T) {
 	if err != nil {
 		t.Skip("requires Bash")
 	}
-	home := t.TempDir()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
 	raw := runTestCLI(t, "completion", "bash")
 	require.Equal(t, cli.ExitOK, raw.code, raw.stderr)
-	require.NoError(t, os.WriteFile(filepath.Join(home, "expected-completion"), []byte(raw.stdout), 0o600))
-	testutil.WriteExecutable(t, filepath.Join(home, "leapmux"), "#!/bin/sh\n[ \"$1\" = completion ] && [ \"$2\" = bash ] && exec /bin/cat \"$HOME/expected-completion\"\n")
+	generator := filepath.Join(home, "completion-generator")
+	testutil.WriteCompletionGenerator(t, generator, version.Format(), raw.stdout)
+	host := developertools.New(developertools.Config{
+		Account: func(context.Context) (developertools.Account, error) {
+			return developertools.Account{ID: "fixture", Name: "fixture", Home: home, InstallationID: "bash-example"}, nil
+		},
+		Generator: generator,
+		Getenv:    func(string) string { return "" },
+		Shells: func() shelldiscovery.Inventory {
+			return shelldiscovery.Inventory{Paths: []string{bash}, Default: bash}
+		},
+	})
 	root := newRootCommand(testCLIRunners(t))
 	command, _, err := root.Find([]string{"completion"})
 	require.NoError(t, err)
-	var script string
+	var args []string
 	for _, line := range strings.Split(command.Example, "\n") {
-		if strings.Contains(line, "leapmux completion bash >") {
-			script = strings.TrimSpace(line)
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "leapmux completion install bash") {
+			args = strings.Fields(line)[1:]
 			break
 		}
 	}
-	require.NotEmpty(t, script, command.Example)
-	destination := filepath.Join(home, ".local", "share", "bash-completion", "completions", "leapmux")
-	require.NoFileExists(t, destination)
-	probe := exec.CommandContext(t.Context(), bash, "--noprofile", "--norc", "-c", script)
-	probe.Env = append(os.Environ(), "HOME="+home, "PATH="+home+string(os.PathListSeparator)+os.Getenv("PATH"))
-	output, err := probe.CombinedOutput()
-	require.NoError(t, err, string(output))
-	installed, err := os.ReadFile(destination)
-	require.NoError(t, err)
-	assert.Equal(t, raw.stdout, string(installed))
+	require.NotEmpty(t, args, command.Example)
+	var out, stderr bytes.Buffer
+	ctx := cli.WithLocalSetupHost(t.Context(), host)
+	code := runCLI(ctx, append(args, "--yes"), strings.NewReader(""), &out, &stderr, testCLIRunners(t))
+	require.Equal(t, cli.ExitOK, code, "%s%s", stderr.String(), out.String())
+	for _, name := range []string{"leapmux", "lmx"} {
+		installed, err := os.ReadFile(filepath.Join(home, ".local", "share", "bash-completion", "completions", name))
+		require.NoError(t, err)
+		assert.Equal(t, raw.stdout, string(installed), name)
+	}
 }
 
 func TestBashCompletionFindsStaticCandidatesForEachSpelling(t *testing.T) {

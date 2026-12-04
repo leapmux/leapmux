@@ -168,6 +168,8 @@ Both variants support `linux/amd64` and `linux/arm64`. Pin a specific `:<version
 
 Set `LEAPMUX_MODE` to `hub`, `worker`, `dev`, or `solo`. Mount a persistent volume or host directory at `/data` (or override the base path with `LEAPMUX_DATA_DIR`) to preserve configuration, databases, encryption keys, Worker credentials, and the Developer tools installation identity across container replacements.
 
+To retain setup history and backups, also persist `~/.local/state/leapmux/developer-tools/` in the Worker’s OS account. Persist the command directories, shell completion and startup files, and skill directories you configure there if you want those files to survive replacement.
+
 | Mode | Configuration file | Default data directories |
 | --- | --- | --- |
 | `hub` | `/data/hub/hub.yaml` | `/data/hub/` |

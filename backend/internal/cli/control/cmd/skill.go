@@ -22,7 +22,7 @@ import (
 	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
-const skillStandalonePreviewHelp = "Use --dry-run to preview on standalone SSH. Writing requires a persistently registered Worker."
+const skillStandalonePreviewHelp = "On standalone SSH, use --dry-run to preview. To write on a remote machine, select a persistently registered Worker."
 
 const skillTargetUsage = "skill root ID, auto to discover installed roots, or dir:<path> locally (repeat for multiple roots)"
 
@@ -110,10 +110,11 @@ Codex metadata) into standard coding-agent skill directories so agents (Claude
 Code, Codex, OpenCode, Gemini CLI, Antigravity, Cursor, and others) can invoke
 them directly.
 
-By default, local installs use --target auto, which targets ~/.agents/skills
-(universal user scope discovered by Codex, OpenCode, Gemini CLI, Antigravity,
-and Cursor) plus ~/.claude/skills when ~/.claude exists and any existing
-tool-specific skills directories (codex, cursor, gemini). Pass --target
+For a user install, --target auto always includes ~/.agents/skills. It detects
+Claude's configuration directory (an absolute CLAUDE_CONFIG_DIR or ~/.claude) and installs
+under its skills subdirectory. It also detects existing Codex, Cursor, Gemini
+and Antigravity skill directories. Antigravity uses ~/.gemini/config/skills.
+Pass --target
 ` + strings.Join(targets, "|") + ` or --scope project to target
 another location. A custom dir:<path> applies only to local installation. Pass
 --worker <worker> to enable and sync skills on a remote Worker over E2EE (with
@@ -148,13 +149,13 @@ is passed.`,
 			Aliases:     []string{"rm", "remove"},
 			Short:       "Remove LeapMux-managed agent skills locally or from a Worker",
 			Mutates:     true,
-			Long:        "Remove LeapMux-managed agent skills locally or from a Worker.\n\n" + skillStandalonePreviewHelp,
+			Long:        "Remove LeapMux-managed agent skills locally or from a Worker.\n\nOn a Worker, specify skill names or --all to remove skills from its selected targets. To remove a target from startup updates and uninstall its enabled skill copies, specify --target alone. Other targets keep their selection.\n\n" + skillStandalonePreviewHelp,
 			Destructive: true,
 			Args:        map[string]string{"skill": "bundled skill names to remove (or pass --all)"},
 			Examples: []cli.Example{
 				{Command: "leapmux skill uninstall leapmux-council"},
 				{Command: "leapmux skill uninstall --all --worker name:build-box"},
-				{Comment: "Remove a target directory from a remote Worker.", Command: "leapmux skill uninstall --worker name:build-box --target claude"},
+				{Comment: "Stop updating the Claude target and remove its enabled skill copies.", Command: "leapmux skill uninstall --worker name:build-box --target claude"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				addSkillScopeFlags(fs, skillTargetUsage)
@@ -1266,7 +1267,7 @@ func runSkillUninstall(inv *cli.Invocation) (any, error) {
 		}
 		if len(removeTargets) > 0 && (all || len(rawNames) > 0) {
 			return nil, cli.Usagef("cannot combine skill names or --all with --target on a Worker").
-				WithHint("omit --target to uninstall skills from all configured targets, or omit skill names to remove a target directory")
+				WithHint("omit --target to uninstall skills from all configured targets, or use --target alone to stop updates there and remove its enabled skill copies")
 		}
 		if !all && len(rawNames) == 0 && len(removeTargets) == 0 && autoSyncPtr == nil {
 			return nil, cli.Usagef("specify one or more skill names, --all, --target, or --no-auto-sync").
