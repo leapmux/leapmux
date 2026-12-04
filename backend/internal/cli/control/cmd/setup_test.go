@@ -30,36 +30,54 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
 
 type setupCLIFixture struct {
-	t      *testing.T
-	home   string
-	config developertools.Config
+	t          *testing.T
+	home       string
+	commandDir string
+	stateDir   string
+	config     developertools.Config
 }
 
 func newSetupFixture(t *testing.T) setupCLIFixture {
-	home := setupTestDir(t)
-	dir := filepath.Join(home, ".local", "bin")
-	require.NoError(t, os.MkdirAll(dir, 0700))
-	exe := filepath.Join(home, "leapmux")
-	testutil.WriteExecutable(t, exe, "#!/bin/sh\nexit 1\n")
-	return setupFixtureAtHome(t, home)
+	t.Helper()
+	f := setupFixtureAtHome(t, setupTestDir(t))
+	require.NoError(t, os.MkdirAll(f.commandDir, 0o700))
+	testutil.WriteExecutable(t, f.config.CommandSource, "#!/bin/sh\nexit 1\n")
+	return f
 }
 
 func setupFixtureAtHome(t *testing.T, home string) setupCLIFixture {
-	dir := filepath.Join(home, ".local", "bin")
-	config := developertools.Config{Account: func(context.Context) (developertools.Account, error) {
-		return developertools.Account{ID: "test", Name: "fixture", Home: home, LocalData: home, InstallationID: "cli-fixture"}, nil
-	}, Getenv: func(k string) string {
-		if k == "PATH" {
-			return dir
-		}
-		return ""
-	}, Shells: func() shelldiscovery.Inventory { return shelldiscovery.Inventory{} }, CommandSource: filepath.Join(home, "leapmux")}
-	return setupCLIFixture{t, home, config}
+	account := developertools.Account{
+		ID: "test", Name: "fixture", Home: home, InstallationID: "cli-fixture",
+		LocalData: filepath.Join(home, "AppData", "Local"), RoamingData: filepath.Join(home, "AppData", "Roaming"),
+		Documents: filepath.Join(home, "Documents"),
+	}
+	commandDir := filepath.Join(home, ".local", "bin")
+	stateDir := filepath.Join(home, ".local", "state")
+	source := filepath.Join(home, "leapmux")
+	if runtime.GOOS == "windows" {
+		commandDir = filepath.Join(account.LocalData, "LeapMux", "bin")
+		stateDir = filepath.Join(account.LocalData, "LeapMux", "developer-tools")
+		source += ".exe"
+	}
+	config := developertools.Config{
+		Account: func(context.Context) (developertools.Account, error) { return account, nil },
+		Getenv: func(k string) string {
+			if k == "PATH" {
+				return commandDir
+			}
+			return ""
+		},
+		Shells:        func() shelldiscovery.Inventory { return shelldiscovery.Inventory{} },
+		CommandSource: source,
+	}
+	return setupCLIFixture{t: t, home: home, commandDir: commandDir, stateDir: stateDir, config: config}
 }
+
 func (f *setupCLIFixture) useCompletionShell(name string) {
 	f.t.Helper()
 	f.config.Generator = f.config.CommandSource
@@ -86,8 +104,43 @@ func TestSetupCLIUsageBeforeWrites(t *testing.T) {
 	for _, args := range [][]string{{"setup", "--yes"}, {"setup", "--auto-sync", "--yes"}, {"setup", "--path"}, {"setup", "--all", "--shell", "invalid", "--yes"}, {"setup", "--no-skills", "--target", "agents", "--dry-run"}, {"setup", "--completion", "--no-completion", "--yes"}, {"setup", "--startup-file", "bash", "--no-startup-file", "bash", "--dry-run"}, {"setup", "--all-shells", "--shell", "fish", "--dry-run"}, {"setup", "--all", "--force", "--yes"}, {"setup", "repair", "--resource", "resource", "--force", "--yes"}, {"setup", "repair", "--resource", "id", "--revision", "revision", "--keep", "--force", "--yes"}, {"setup", "repair", "--resource", "a", "--resource", "b", "--revision", "r", "--force", "--yes"}, {"setup", "result", "not-a-uuid"}, {"setup", "resolve-profile", "--shell", "bash", "--hub", "https://example.test"}, {"setup", "reconcile-local", "--worker", "self"}, {"setup", "--all", "--all-destinations", "--this-computer", "--dry-run"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) { out := f.run(append(args, "--json")...); out.requireFailure(t, cli.CodeUsage) })
 	}
-	assert.NoDirExists(t, filepath.Join(f.home, ".local", "state"))
+	assert.NoDirExists(t, f.stateDir)
 }
+func TestSetupCLIPreviewsTheNativeUserCommands(t *testing.T) {
+	f := newSetupFixture(t)
+	account, err := f.config.Account(t.Context())
+	require.NoError(t, err)
+	dir := filepath.Join(account.Home, ".local", "bin")
+	suffix := ""
+	if runtime.GOOS == "windows" {
+		dir = filepath.Join(account.LocalData, "LeapMux", "bin")
+		suffix = ".exe"
+	}
+
+	out := f.run("setup", "--path", "--dry-run", "--json")
+	var response struct {
+		Data struct {
+			Destinations []struct{ Review json.RawMessage }
+		}
+	}
+	require.NoError(t, json.Unmarshal(out.ok(t), &response))
+	require.Len(t, response.Data.Destinations, 1)
+	var review pb.PreviewSetupResponse
+	require.NoError(t, protojson.Unmarshal(response.Data.Destinations[0].Review, &review))
+	var paths []string
+	for _, change := range review.Changes {
+		if change.Actionable && change.Action == pb.SetupAction_SETUP_ACTION_INSTALL_COMMAND {
+			paths = append(paths, change.Paths...)
+		}
+	}
+	want := []string{filepath.Join(dir, "leapmux"+suffix), filepath.Join(dir, "lmx"+suffix)}
+	assert.ElementsMatch(t, want, paths)
+	for _, path := range want {
+		assert.NoFileExists(t, path)
+	}
+	assert.NoDirExists(t, f.stateDir)
+}
+
 func TestSetupCLIReviewedLocalLifecycle(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX executable links")
@@ -98,8 +151,8 @@ func TestSetupCLIReviewedLocalLifecycle(t *testing.T) {
 	require.Equal(t, 0, preview.Code, preview.Stdout+preview.Stderr)
 	assert.Empty(t, preview.Stderr)
 	assert.Contains(t, preview.Stdout, "SETUP_ACTION_INSTALL_COMMAND")
-	assert.NoDirExists(t, filepath.Join(f.home, ".local", "state"))
-	bin := filepath.Join(f.home, ".local", "bin")
+	assert.NoDirExists(t, f.stateDir)
+	bin := f.commandDir
 	for _, name := range []string{"leapmux", "lmx"} {
 		assert.NoFileExists(t, filepath.Join(bin, name))
 	}
@@ -476,7 +529,7 @@ func TestSetupCLIListsLocalRecoveryWithoutCreatingState(t *testing.T) {
 	assert.Contains(t, out.Stdout, "\"units\"")
 	missing := f.run("setup", "reconcile-local", "--unit", "absent", "--json")
 	assert.NotEqual(t, cli.ExitOK, missing.Code)
-	assert.NoDirExists(t, filepath.Join(f.home, ".local", "state"))
+	assert.NoDirExists(t, f.stateDir)
 }
 
 func TestSetupRefusesEphemeralSSHWritesBeforeConnecting(t *testing.T) {
@@ -495,7 +548,7 @@ func TestSetupCLIReportsAnExplicitUnavailableCommandSource(t *testing.T) {
 	out := f.run("setup", "--path", "--yes", "--json")
 	assert.NotEqual(t, cli.ExitOK, out.Code)
 	assert.Contains(t, out.Stdout, "\"blocked\"")
-	assert.NoDirExists(t, filepath.Join(f.home, ".local", "state"))
+	assert.NoDirExists(t, f.stateDir)
 }
 
 func TestSetupCLIStartupOptInAloneDoesNotInstallSkills(t *testing.T) {

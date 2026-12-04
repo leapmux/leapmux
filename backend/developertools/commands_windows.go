@@ -110,7 +110,7 @@ func removePrivateEntry(dir *os.File, name string) error {
 }
 
 func stageCommandLink(*os.File, string, string) error {
-	return errors.New("Windows CLI installation requires a native executable")
+	return errors.New("installing the CLI on Windows requires a native executable")
 }
 func checkDirectoryWrite(dir *os.File) (bool, bool, error) {
 	// FILE_WRITE_DATA grants FILE_ADD_FILE on a directory.

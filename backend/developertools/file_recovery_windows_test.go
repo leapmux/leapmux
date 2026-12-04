@@ -60,7 +60,7 @@ func TestFileWriterRetriesWindowsSharingOnlyAfterRevalidation(t *testing.T) {
 				},
 			}
 			err = writer.write(t.Context(), step)
-			require.Equal(t, 1, retries)
+			require.Equal(t, 1, retries, "the writer returned %v", err)
 			assertFileBytes(t, step.BackupPath, "original profile\n")
 			if condition != "original" {
 				if condition == "edited profile" {

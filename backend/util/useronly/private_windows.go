@@ -40,7 +40,7 @@ func verifyHandle(handle windows.Handle, path string) error {
 	if err != nil {
 		return fmt.Errorf("read private access for %s: %w", path, err)
 	}
-	owned, err := descriptorOwnedByCurrentUser(descriptor)
+	owned, err := DescriptorOwnedByCurrentUser(descriptor)
 	if err != nil {
 		return err
 	}

@@ -61,10 +61,13 @@ func OwnedByCurrentUser(path string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("read the owner of %s: %w", path, err)
 	}
-	return descriptorOwnedByCurrentUser(sd)
+	return DescriptorOwnedByCurrentUser(sd)
 }
 
-func descriptorOwnedByCurrentUser(sd *windows.SECURITY_DESCRIPTOR) (bool, error) {
+// DescriptorOwnedByCurrentUser checks the owner in a security descriptor obtained
+// from an open handle or a path. Windows may assign the creating token’s
+// default owner instead of its user SID.
+func DescriptorOwnedByCurrentUser(sd *windows.SECURITY_DESCRIPTOR) (bool, error) {
 	owner, _, err := sd.Owner()
 	if err != nil {
 		return false, fmt.Errorf("read the resource owner: %w", err)
