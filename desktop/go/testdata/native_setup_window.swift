@@ -328,6 +328,14 @@ if !AXIsProcessTrusted() {
     guard let content = try? String(contentsOfFile: skill, encoding: .utf8), content.contains("name: leapmux-review") else {
         fail("The packaged WebView did not install the reviewed skill.")
     }
+    // Preferences keeps the workspace controls outside the modal inaccessible.
+    let closePreferences = awaitControl("Close Preferences") {
+        guard let web = findMatching(root, { (attribute($0, kAXRoleAttribute) as? String) == "AXWebArea" }) else {
+            return nil
+        }
+        return find(web, label: "Close", role: kAXButtonRole)
+    }
+    press(closePreferences, "Close Preferences")
     press(awaitElement("Menu", kAXButtonRole), "workspace menu")
     press(awaitControl("Switch mode") { pressable("Switch mode...") }, "Switch mode")
     _ = awaitElement("Distributed", kAXButtonRole, prefix: true)
