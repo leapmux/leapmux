@@ -40,9 +40,7 @@ func TestHostedDeveloperToolsSetup(t *testing.T) {
 	if root == "" {
 		t.Skip("task test-native-setup supplies the packaged artifacts")
 	}
-	require.Equal(t, "true", os.Getenv("GITHUB_ACTIONS"))
-	require.Equal(t, "github-hosted", os.Getenv("RUNNER_ENVIRONMENT"))
-	require.NotEmpty(t, os.Getenv("GITHUB_RUN_ID"))
+	requireHostedNativeSetup(t)
 	for _, key := range []string{"LEAPMUX_SETUP_TEST_ROOT", "LEAPMUX_SETUP_TEST_ACCOUNT", "LEAPMUX_SETUP_TEST_HOME", "LEAPMUX_CONTROL_CLI"} {
 		t.Setenv(key, "")
 	}
@@ -57,31 +55,50 @@ func TestHostedDeveloperToolsSetup(t *testing.T) {
 			out := nativeOutput(t, "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", filepath.Join("testdata", "native_setup_standard_account.ps1"), "-Cli", cli)
 			t.Log(strings.TrimSpace(string(out)))
 		})
-		checkRedirectedNativeDocuments(t, cli, home)
-	} else {
-		checkNativeSetup(t, cli, home)
 	}
-	inventory := nativeStatus(t, cli)
-	checkAmbiguousNativeNuProfile(t, cli, inventory)
+	userDirectory := checkNativeCommands(t, cli, home)
+	if runtime.GOOS == "windows" {
+		t.Run("redirected Documents", func(t *testing.T) {
+			prepareNativeWindowsAccountPath(t, userDirectory)
+			checkRedirectedNativeDocuments(t, cli, userDirectory)
+		})
+	} else {
+		t.Run("shell profiles", func(t *testing.T) {
+			checkNativeProfiles(t, cli, userDirectory, nativeStatus(t, cli))
+		})
+	}
+	t.Run("ambiguous Nushell profile", func(t *testing.T) {
+		checkAmbiguousNativeNuProfile(t, cli, nativeStatus(t, cli))
+	})
 	t.Run("packaged window", func(t *testing.T) {
-		for _, name := range []string{"initial", "repeat"} {
-			applied := false
-			if !t.Run(name, func(t *testing.T) {
-				applied = checkPackagedSkillWindow(t, root, sidecar, home, inventory)
-			}) {
-				return
-			}
+		inventory := nativeStatus(t, cli)
+		applied := false
+		initialPassed := t.Run("initial", func(t *testing.T) {
+			applied = checkPackagedSkillWindow(t, root, sidecar, home, inventory)
 			if !applied {
-				if name == "initial" {
-					t.Skip("the hosted session could not exercise the packaged window")
-				}
-				t.Fatal("the second packaged window did not reach Apply")
+				t.Skip("the hosted session could not exercise the packaged window")
 			}
+		})
+		t.Run("repeat", func(t *testing.T) {
+			if !initialPassed || !applied {
+				t.Skip("the initial packaged window did not complete Apply")
+			}
+			require.True(t, checkPackagedSkillWindow(t, root, sidecar, home, inventory), "the second packaged window did not reach Apply")
+		})
+		if initialPassed && !applied {
+			t.Skip("the hosted session could not exercise the packaged window")
 		}
 	})
 	t.Run("sidecar restart", func(t *testing.T) {
 		checkNativeSidecarRestart(t, sidecar, nativeStatus(t, cli))
 	})
+}
+
+func requireHostedNativeSetup(t *testing.T) {
+	t.Helper()
+	require.Equal(t, "true", os.Getenv("GITHUB_ACTIONS"))
+	require.Equal(t, "github-hosted", os.Getenv("RUNNER_ENVIRONMENT"))
+	require.NotEmpty(t, os.Getenv("GITHUB_RUN_ID"))
 }
 
 func packagedWindowUnavailable(trace string, app *procutil.ProcessIdentity) (bool, error) {
@@ -145,7 +162,7 @@ func TestNativeSetupBrowserSignIn(t *testing.T) {
 	require.NotEmpty(t, resp.Cookies(), "the Hub issued a session after browser consent")
 }
 
-func checkRedirectedNativeDocuments(t *testing.T, cli, home string) {
+func checkRedirectedNativeDocuments(t *testing.T, cli, userDirectory string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "redirected Documents")
 	require.NoError(t, os.Mkdir(path, 0o700))
@@ -157,7 +174,7 @@ func checkRedirectedNativeDocuments(t *testing.T, cli, home string) {
 	require.True(t, filepath.IsAbs(original), original)
 	defer redirect(original)
 
-	checkNativeSetup(t, cli, home)
+	checkNativeProfiles(t, cli, userDirectory, nativeStatus(t, cli))
 	var profiles int
 	for _, shell := range nativeStatus(t, cli).InstalledShells {
 		if shell.Shell != pb.SetupShell_SETUP_SHELL_POWERSHELL {
@@ -217,7 +234,8 @@ func TestDeveloperToolsSetupWithFixtureBinary(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, filepath.IsLocal(rel), r)
 	}
-	checkNativeSetup(t, cli, home)
+	userDirectory := checkNativeCommands(t, cli, home)
+	checkNativeProfiles(t, cli, userDirectory, nativeStatus(t, cli))
 	if sidecar := os.Getenv("LEAPMUX_NATIVE_SETUP_FIXTURE_SIDECAR"); sidecar != "" {
 		checkNativeSidecarRestart(t, sidecar, nativeStatus(t, cli))
 	}
@@ -437,7 +455,7 @@ func exerciseNativeArgv(t *testing.T, exe string) {
 	}
 }
 
-func checkNativeSetup(t *testing.T, cli, home string) {
+func checkNativeCommands(t *testing.T, cli, home string) string {
 	t.Helper()
 	t.Logf("Native CLI version: %s", strings.TrimSpace(string(nativeOutput(t, cli, "--version"))))
 	initial := nativeStatus(t, cli)
@@ -453,7 +471,9 @@ func checkNativeSetup(t *testing.T, cli, home string) {
 		expectDir = filepath.Join(home, "bin")
 	}
 	assertNativePath(t, expectDir, userDir)
-	t.Setenv("PATH", userDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if runtime.GOOS != "windows" {
+		t.Setenv("PATH", userDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
 	for _, r := range commands {
 		assertNativePath(t, userDir, filepath.Dir(r.Path))
 		stageNativeEntry(t, r.Path)
@@ -475,7 +495,7 @@ func checkNativeSetup(t *testing.T, cli, home string) {
 		exerciseNativeArgv(t, r.Path)
 		t.Logf("Installed native command %s at %s, SHA256 %x, literal argv passed", r.Name, r.Path, digest)
 	}
-	checkNativeProfiles(t, cli, initial)
+	return userDir
 }
 
 func checkForeignNativeEntry(t *testing.T, cli, collision string) {
@@ -515,7 +535,7 @@ type nativeTestProfile struct {
 	path         string
 }
 
-func checkNativeProfiles(t *testing.T, cli string, initial *pb.InspectSetupResponse) {
+func checkNativeProfiles(t *testing.T, cli, userDirectory string, initial *pb.InspectSetupResponse) {
 	t.Helper()
 	family := "zsh"
 	expected := pb.SetupShell_SETUP_SHELL_ZSH
@@ -547,25 +567,34 @@ func checkNativeProfiles(t *testing.T, cli string, initial *pb.InspectSetupRespo
 	require.NoError(t, protojson.Unmarshal(row.Receipt, receipt))
 	require.NotEmpty(t, receipt.OperationId)
 	checkProfileBackups(t, family, originals, receipt)
-	checkFreshNativeCompletions(t, family, profiles)
 	reloaded := new(pb.SetupReceipt)
 	require.NoError(t, protojson.Unmarshal(nativeReport(t, cli, false, "setup", "result", receipt.OperationId).Receipt, reloaded))
 	require.True(t, proto.Equal(receipt, reloaded), "a new CLI process must read the same reviewed outcomes")
 	for _, profile := range profiles {
-		id := profile.installation.ProfileId
-		verified := new(pb.SetupReceipt)
-		require.NoError(t, protojson.Unmarshal(nativeReport(t, cli, false, "setup", "verify", "--resource", id).Receipt, verified))
-		require.True(t, slices.ContainsFunc(verified.Items, func(v *pb.SetupResultItem) bool {
-			return v.ResourceId == id && v.VerifiedRevision != "" && v.Outcome == pb.SetupOutcome_SETUP_OUTCOME_APPLIED
-		}), "verification did not confirm %s", profile.installation.Executable)
-		t.Logf("CLI verification receipt %s for %s", verified.OperationId, profile.installation.Executable)
-	}
-	finalStatus := nativeStatus(t, cli)
-	require.Equal(t, initial.DestinationId, finalStatus.DestinationId)
-	for _, profile := range profiles {
-		require.True(t, slices.ContainsFunc(finalStatus.Resources, func(v *pb.SetupResource) bool {
-			return v.Id == profile.installation.ProfileId && v.State == pb.SetupState_SETUP_STATE_VERIFIED
-		}), "a new process must recover verification for %s", profile.installation.Executable)
+		t.Run(profile.installation.Edition, func(t *testing.T) {
+			for _, name := range []string{"lmx", "leapmux"} {
+				t.Run(name, func(t *testing.T) {
+					checkFreshNativeCompletion(t, family, profile, name, userDirectory)
+				})
+			}
+			t.Run("CLI Verify", func(t *testing.T) {
+				id := profile.installation.ProfileId
+				t.Logf("CLI Verify for %s (%s), profile %s, lmx and leapmux in %s",
+					profile.installation.Edition, profile.installation.Executable, profile.path, userDirectory)
+				verified := new(pb.SetupReceipt)
+				require.NoError(t, protojson.Unmarshal(nativeReport(t, cli, false, "setup", "verify", "--resource", id).Receipt, verified))
+				require.True(t, slices.ContainsFunc(verified.Items, func(v *pb.SetupResultItem) bool {
+					return v.ResourceId == id && v.VerifiedRevision != "" && v.Outcome == pb.SetupOutcome_SETUP_OUTCOME_APPLIED
+				}), "verification did not confirm %s", profile.installation.Executable)
+				t.Logf("CLI verification receipt %s for %s", verified.OperationId, profile.installation.Executable)
+
+				finalStatus := nativeStatus(t, cli)
+				require.Equal(t, initial.DestinationId, finalStatus.DestinationId)
+				require.True(t, slices.ContainsFunc(finalStatus.Resources, func(v *pb.SetupResource) bool {
+					return v.Id == id && v.State == pb.SetupState_SETUP_STATE_VERIFIED
+				}), "a new process must recover verification for %s", profile.installation.Executable)
+			})
+		})
 	}
 }
 
@@ -646,8 +675,7 @@ func checkAmbiguousNativeNuProfile(t *testing.T, cli string, inv *pb.InspectSetu
 		return shell.Shell == pb.SetupShell_SETUP_SHELL_NUSHELL && !shell.IsDefault
 	})
 	if i < 0 {
-		t.Log("Native ambiguous-profile case unexecuted: the runner has no alternate Nushell installation.")
-		return
+		t.Skip("the runner has no alternate Nushell installation")
 	}
 	nu := inv.InstalledShells[i]
 	require.False(t, nu.ProfileResolved)
@@ -695,23 +723,36 @@ func checkProfileBackups(t *testing.T, family string, originals map[string][]byt
 	}
 }
 
-func checkFreshNativeCompletions(t *testing.T, family string, profiles []nativeTestProfile) {
+func checkFreshNativeCompletion(t *testing.T, family string, profile nativeTestProfile, name, userDirectory string) {
 	t.Helper()
-	for _, p := range profiles {
-		for _, name := range []string{"lmx", "leapmux"} {
-			var output []byte
-			if family == "powershell" {
-				t.Setenv("LEAPMUX_ACCEPTANCE_SPELLING", name)
-				output = nativeOutput(t, p.installation.Executable, "-NoLogo", "-NonInteractive", "-Command", `$n=$Env:LEAPMUX_ACCEPTANCE_SPELLING; $line="$n completi"; $items=[Management.Automation.CommandCompletion]::CompleteInput($line,$line.Length,$null).CompletionMatches.CompletionText; if ($items -notcontains 'completion') {exit 1}; Write-Output "candidate=completion" `)
-			} else {
-				// The real zsh completion function submits candidates through
-				// _describe. Its normal ZLE widget cannot run on a CI pipe.
-				output = nativeOutput(t, p.installation.Executable, "-ic", `n=$1; [[ -n ${_comps[$n]} ]] || exit 1; words=("$n" completi); CURRENT=2; _describe() { local c; for c in "${completions[@]}"; do [[ "${c%%:*}" == completion ]] && { print -r -- candidate=completion; return 0; }; done; return 1; }; "${_comps[$n]}"`, "native-fixture", name)
-			}
-			require.Contains(t, string(output), "candidate=completion")
-			t.Logf("Fresh %s session, first spelling %s, candidate completion", p.installation.Executable, name)
-		}
+	executable := profile.installation.Executable
+	var output []byte
+	if family == "powershell" {
+		expected := filepath.Join(userDirectory, name+".exe")
+		t.Setenv("LEAPMUX_ACCEPTANCE_SPELLING", name)
+		t.Setenv("LEAPMUX_ACCEPTANCE_COMMAND", expected)
+		t.Logf("Fresh %s session (%s) expects %s at %s", profile.installation.Edition, executable, name, expected)
+		output = nativeOutput(t, executable, "-NoLogo", "-NonInteractive", "-Command", `
+$n = $env:LEAPMUX_ACCEPTANCE_SPELLING
+$expected = $env:LEAPMUX_ACCEPTANCE_COMMAND
+$command = Get-Command -Name $n -ErrorAction Stop
+if ($command.CommandType -ne 'Application' -or $command.Path -ne $expected) {
+    throw "Expected $n as an application at $expected. Got $($command.CommandType) at $($command.Path)."
+}
+$line = "$n completi"
+$items = [Management.Automation.CommandCompletion]::CompleteInput($line, $line.Length, $null).CompletionMatches.CompletionText
+if ($items -cnotcontains 'completion' -and $items -cnotcontains 'completion ') {
+    throw "No completion candidate for $n at $($command.Path)."
+}
+Write-Output "candidate=completion"
+`)
+	} else {
+		// The real zsh completion function submits candidates through
+		// _describe. Its normal ZLE widget cannot run on a CI pipe.
+		output = nativeOutput(t, executable, "-ic", `n=$1; [[ -n ${_comps[$n]} ]] || exit 1; words=("$n" completi); CURRENT=2; _describe() { local c; for c in "${completions[@]}"; do [[ "${c%%:*}" == completion ]] && { print -r -- candidate=completion; return 0; }; done; return 1; }; "${_comps[$n]}"`, "native-fixture", name)
 	}
+	require.Contains(t, string(output), "candidate=completion")
+	t.Logf("Fresh %s session, first spelling %s, candidate completion", executable, name)
 }
 
 // Launch the executable from the shipped package and use its release stdio
