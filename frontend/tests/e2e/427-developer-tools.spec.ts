@@ -7,14 +7,17 @@ import process from 'node:process'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
 import { TAURI_IPC_HEADER_SESSION_BINDING } from '../../src/generated/contracts/desktop'
+import { WS_CHANNEL_ROUTE } from '../../src/generated/contracts/wire'
 import { ApplySetupRequestSchema, ApplySetupResponseSchema, GetSetupResultRequestSchema, GetSetupResultResponseSchema, InspectSetupResponseSchema, ListSetupResultsResponseSchema, PreviewSetupRequestSchema, PreviewSetupResponseSchema, SetupAction, SetupDirectory, SetupMode, SetupOutcome, SetupReceiptSchema, SetupRecovery, SetupRunState, SetupShell, SetupSuggestion } from '../../src/generated/proto/leapmux/v1/setup_pb'
 import { WorkerSystemService } from '../../src/generated/proto/leapmux/v1/worker_system_pb'
 import { deferred } from '../../src/test-support/async'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, getTestChannel } from './helpers/api'
+import { cleanupOnFailure, finishCleanup } from './helpers/cleanup'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
 import { runDeveloperToolsCLI, startDeveloperToolsWorker, suiteDeveloperToolsHome } from './helpers/developerTools'
 import { setupFixtureRequired } from './helpers/fixtureRequirements'
+import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
 import { isInsideDirectory } from './helpers/runRoot'
 import { getGlobalState } from './helpers/server'
@@ -47,6 +50,67 @@ async function openDeveloperTools(page: Page) {
   await page.getByRole('menuitem', { name: 'Developer tools...' }).click()
   return page.getByTestId('developer-tools')
 }
+
+test('shows the saved Worker result when the Apply reply is lost', setupFixtureRequired, async ({ browser, leapmuxServer }) => {
+  const { hubUrl, adminToken } = leapmuxServer
+  const worker = await startDeveloperToolsWorker(leapmuxServer, 'Lost reply')
+  const context = await cleanupOnFailure(() => browser.newContext({ baseURL: hubUrl }), worker.dispose)
+  try {
+    const page = await context.newPage()
+    let holdReplies = false
+    const interruptedRelay = deferred<() => void>()
+    await page.routeWebSocket(url => url.pathname === WS_CHANNEL_ROUTE, (client) => {
+      const server = client.connectToServer()
+      server.onMessage((message) => {
+        if (holdReplies) {
+          interruptedRelay.resolve(() => {
+            client.close({ code: 1001 })
+            server.close({ code: 1001 })
+          })
+        }
+        else {
+          client.send(message)
+        }
+      })
+    })
+    const workspace = await createWorkspaceViaAPI(hubUrl, adminToken, 'Apply reply')
+    await loginViaToken(page, adminToken)
+    await openWorkspace(page, workspace)
+    const panel = await openDeveloperTools(page)
+    await panel.getByTestId(`setup-destination-${worker.workerId}`).check()
+    await panel.locator('summary').filter({ hasText: 'Command-line tools' }).click()
+    await panel.getByRole('button', { name: 'Configure Command-line tools' }).click()
+    await panel.getByRole('button', { name: 'Review changes' }).click()
+
+    const channel = await getTestChannel(hubUrl, adminToken)
+    const { destinationId, recoveryScopeId } = await channel.callWorker(worker.workerId, WorkerSystemService.method.inspectSetup, {})
+    const history = () => channel.callWorker(worker.workerId, WorkerSystemService.method.listSetupResults, { destinationId, recoveryScopeId })
+    expect((await history()).results).toHaveLength(0)
+    holdReplies = true
+    await panel.getByRole('button', { name: 'Apply selected' }).click()
+    const operationId = await retryUntilPass(async () => {
+      const { results } = await history()
+      expect(results.map(result => result.state)).toEqual([SetupRunState.COMPLETE])
+      return results[0]!.operationId
+    })
+    const close = await interruptedRelay.promise
+    holdReplies = false
+    close()
+    await expect(panel.getByRole('heading', { name: 'Results by destination' })).toBeVisible()
+    await expect(panel.getByText(operationId, { exact: true })).toBeVisible()
+    const { receipt } = await channel.callWorker(worker.workerId, WorkerSystemService.method.getSetupResult, { destinationId, operationId, recoveryScopeId })
+    const applied = receipt?.items.find(item => item.outcome === SetupOutcome.APPLIED && item.detail)
+    expect(applied).toBeDefined()
+    await expect(panel.getByText(applied!.detail, { exact: true }).first()).toBeVisible()
+    await expect(panel.getByRole('button', { name: /retire an unstarted operation/ })).toHaveCount(0)
+  }
+  finally {
+    await finishCleanup([
+      context.close(),
+      worker.dispose(),
+    ])
+  }
+})
 
 test('reviews two real Workers, preserves a changed file and recovers the original batch after a later installation', setupFixtureRequired, async ({ page, leapmuxServer }, testInfo) => {
   // The Worker discovers an executable called Nu, but there is no runtime

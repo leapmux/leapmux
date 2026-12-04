@@ -56,6 +56,9 @@ function unaryOutcome(resp: InnerRpcResponse): UnaryOutcome {
  */
 export type StreamAction = { case: 'payload', payload: Uint8Array } | { case: 'cancel' }
 
+/** A numeric wait is in milliseconds. An omitted wait uses the configured RPC deadline. */
+export type ChannelReplyWait = number | 'while-connected'
+
 export interface PendingRequest {
   /** Receives the serialized response message of a successful call. */
   resolve: (payload: Uint8Array) => void
@@ -170,32 +173,29 @@ export class ChannelRpcMux {
     ch: RpcChannel,
     method: string,
     payload: Uint8Array,
-    timeoutMs?: number,
+    replyWait?: ChannelReplyWait,
     signal?: AbortSignal,
   ): Promise<Uint8Array> {
     const requestId = ch.nextRequestId++
-    const effectiveTimeoutMs = timeoutMs ?? this.deps.rpcTimeoutFn()
-
     return new Promise<Uint8Array>((resolve, reject) => {
-      const timeoutSec = Math.round(effectiveTimeoutMs / 1000)
-      // timer + cleanup + abortListener form a mutually-referencing
-      // teardown trio; lint-disable so the natural setup order can
-      // stay together instead of being split by the no-use-before-define
-      // rule.
-      /* eslint-disable ts/no-use-before-define */
+      let submitted = false
+      let timer: ReturnType<typeof setTimeout> | undefined
       let abortListener: (() => void) | undefined
       const cleanup = () => {
-        clearTimeout(timer)
+        if (timer !== undefined)
+          clearTimeout(timer)
         if (abortListener && signal)
           signal.removeEventListener('abort', abortListener)
       }
-      const timer = setTimeout(() => {
-        this.unregisterRequest(ch, requestId)
-        cleanup()
-        log.debug('inner RPC request timed out', { channel_id: ch.channelId, id: requestId, method })
-        reject(new ChannelError('client', `RPC call '${method}' timed out after ${timeoutSec}s (channel=${ch.channelId})`))
-      }, effectiveTimeoutMs)
-      /* eslint-enable ts/no-use-before-define */
+      if (replyWait !== 'while-connected') {
+        const effectiveTimeoutMs = replyWait ?? this.deps.rpcTimeoutFn()
+        timer = setTimeout(() => {
+          this.unregisterRequest(ch, requestId)
+          cleanup()
+          log.debug('inner RPC request timed out', { channel_id: ch.channelId, id: requestId, method })
+          reject(new ChannelError('client', `RPC call '${method}' timed out after ${Math.round(effectiveTimeoutMs / 1000)}s (channel=${ch.channelId})`))
+        }, effectiveTimeoutMs)
+      }
 
       log.debug('sending inner RPC request', {
         channel_id: ch.channelId,
@@ -211,7 +211,14 @@ export class ChannelRpcMux {
         },
         reject: (err) => {
           cleanup()
-          reject(err)
+          if (replyWait === 'while-connected' && submitted && err instanceof ChannelError && err.disconnected && !err.fatal
+            && (err.source === 'transport' || err.source === 'client')) {
+            // The same disconnect also rejects callers that were still opening the channel.
+            reject(new ChannelError(err.source, err.message, { ...err, replyLost: true }))
+          }
+          else {
+            reject(err)
+          }
         },
       })
 
@@ -240,6 +247,9 @@ export class ChannelRpcMux {
       if (sendErr) {
         cleanup()
         reject(sendErr)
+      }
+      else {
+        submitted = true
       }
     })
   }

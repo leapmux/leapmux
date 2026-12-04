@@ -17,7 +17,12 @@ export interface SetupDestination {
   error?: string
 }
 
-export function setupClient(workerId?: string): typeof desktopSetup {
+type SetupResultCall = typeof desktopSetup.getSetupResult
+type SetupClient = Omit<typeof desktopSetup, 'getSetupResult'> & {
+  getSetupResult: (req: Parameters<SetupResultCall>[0], opts?: { signal?: AbortSignal, retryUnavailable?: boolean }) => ReturnType<SetupResultCall>
+}
+
+export function setupClient(workerId?: string): SetupClient {
   if (!workerId) {
     if (!isTauriApp())
       throw new Error('Open LeapMux Desktop to reach this computer.')
@@ -163,8 +168,15 @@ export function reviewedRequest(intent: SetupIntent, preview: PreviewSetupRespon
   })
 }
 
+const recognizedSetupStates = new Set<SetupRunState>([
+  SetupRunState.IN_PROGRESS,
+  SetupRunState.COMPLETE,
+  SetupRunState.INTERRUPTED,
+  SetupRunState.RETIRED,
+])
+
 export function checkedReceipt(member: SetupMember, receipt: SetupReceipt | undefined) {
-  if (!receipt || receipt.state === SetupRunState.UNSPECIFIED || receipt.operationId !== member.operationId || receipt.destinationId !== member.destinationId
+  if (!receipt || !recognizedSetupStates.has(receipt.state) || receipt.operationId !== member.operationId || receipt.destinationId !== member.destinationId
     || !member.recoveryScopeId || receipt.recoveryScopeId !== member.recoveryScopeId) {
     throw new Error('The destination returned a different setup result.')
   }

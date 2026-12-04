@@ -3,7 +3,7 @@ import type { DestinationHistory, MemberResult } from './setupHistory'
 import type { ReviewedDestination } from './SetupReview'
 import type { Overrides } from './sharedChoices'
 import type { SetupDestination } from '~/api/developerTools'
-import type { InspectSetupResponse, SetupIntent, SetupPredecessor, SetupRepair, SetupResource, SetupResultItem } from '~/generated/proto/leapmux/v1/setup_pb'
+import type { InspectSetupResponse, SetupIntent, SetupPredecessor, SetupReceipt, SetupRepair, SetupResource, SetupResultItem } from '~/generated/proto/leapmux/v1/setup_pb'
 import type { SetupBatch, SetupMember } from '~/lib/developerToolsReceipts'
 import { create } from '@bufbuild/protobuf'
 import { batch, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js'
@@ -12,6 +12,7 @@ import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { useAuth } from '~/context/AuthContext'
 import { SetupAction, SetupEditDecision, SetupIntentSchema, SetupMode, SetupPredecessorSchema, SetupRecovery, SetupRepairSchema, SetupRunState, SetupSuggestion, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
+import { ChannelError } from '~/lib/channelError'
 import { setupSession } from '~/lib/developerToolsReceipts'
 import { formatErrorMessage } from '~/lib/errors'
 import { randomUUID } from '~/lib/idGenerator'
@@ -554,6 +555,38 @@ function DeveloperToolsSession() {
     setResults(rows)
     setView('results')
   }
+  async function runSetupMutation(member: SetupMember, signal: AbortSignal, send: () => Promise<{ receipt?: SetupReceipt | undefined }>) {
+    const session = setupSession()
+    session.check()
+    signal.throwIfAborted()
+    let response
+    try {
+      response = await send()
+    }
+    catch (err) {
+      session.check()
+      signal.throwIfAborted()
+      if (!member.workerId || !(err instanceof ChannelError) || !err.replyLost)
+        throw err
+      const destination = matchingDestination(member, destinations())
+      if (!destination?.online)
+        throw err
+      const observed = await readOperation(member, [destination], signal, { retryUnavailable: false })
+      session.check()
+      signal.throwIfAborted()
+      if (!observed.receipt) {
+        return {
+          observed: { ...observed, error: `The latest setup result is unconfirmed. ${observed.error ?? formatErrorMessage(err)}` },
+        }
+      }
+      return { receipt: observed.receipt, observed }
+    }
+    session.check()
+    signal.throwIfAborted()
+    return {
+      receipt: checkedReceipt(member, response.receipt),
+    }
+  }
   function apply() {
     const approved = review().filter(r => r.preview?.changes.some(c => c.actionable))
     if (busy() || !approved.length)
@@ -578,8 +611,9 @@ function DeveloperToolsSession() {
         try {
           session.check()
           signal.throwIfAborted()
-          const response = await setupClient(member.workerId).applySetup(requests[i]!, { signal })
-          const receipt = checkedReceipt(member, response.receipt)
+          const { receipt, observed } = await runSetupMutation(member, signal, () => setupClient(member.workerId).applySetup(requests[i]!, { signal }))
+          if (!receipt)
+            return observed
           await session.confirmAdmission(savedBatch.batchId, member, member.operationId)
           return { member, label: r.destination.label, receipt }
         }
@@ -768,9 +802,23 @@ function DeveloperToolsSession() {
       if ((!item || item.nextAction === SetupRecovery.RESUME) && !verificationReceipt(parent)) {
         setupSession().check()
         signal.throwIfAborted()
-        const reply = await rpc.resumeSetup(result.member, { signal })
-        checkedReceipt(result.member, reply.receipt)
-        await showMembers(results().map(r => r.member), signal, ds)
+        const { observed } = await runSetupMutation(result.member, signal, () => rpc.resumeSetup(result.member, { signal }))
+        if (observed) {
+          // Only this destination lost its reply. Keep the other batch rows and
+          // their verification attempts as they were when the user chose Resume.
+          if (observed.receipt)
+            await rememberObservedAdmissions([observed])
+          signal.throwIfAborted()
+          setResults(rows => rows.map(row => row.member === result.member
+            ? {
+                ...row,
+                ...observed,
+              }
+            : row))
+        }
+        else {
+          await showMembers(results().map(r => r.member), signal, ds)
+        }
       }
       else if (item && (verificationReceipt(parent) || item.action === SetupAction.VERIFY_SHELL || item.nextAction === SetupRecovery.VERIFY || item.nextAction === SetupRecovery.MANUAL_LINK)) {
         await verify(d, item.resourceId, item.expectedRevision, result, signal)

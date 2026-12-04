@@ -5,12 +5,13 @@ import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SetupAction, SetupDirectory, SetupEditDecision, SetupKeySchema, SetupMode, SetupOptionSchema, SetupOutcome, SetupReceiptSchema, SetupRecovery, SetupResourceSchema, SetupResultSummarySchema, SetupRunState, SetupState, SetupSuggestion } from '~/generated/proto/leapmux/v1/setup_pb'
 import { addSetupBatch, listSetupBatches, resetBrowserStorageForTests, setStorageAccountForTests, storageAccountId } from '~/lib/browserStorage'
+import { ChannelError } from '~/lib/channelError'
 import { currentWorkerTrustScope, setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
 import { deferred } from '~/test-support/async'
 import { setupHost } from '~/test-support/developerTools'
 import { DeveloperToolsControl } from './DeveloperToolsControl'
 
-const { apply, get, inspect, list, retire, preview, verify, fleet } = vi.hoisted(() => ({
+const { apply, get, inspect, list, resume, retire, preview, verify, fleet } = vi.hoisted(() => ({
   fleet: {
     ids: ['one', 'two'],
     offline: new Set<string>(),
@@ -23,6 +24,7 @@ const { apply, get, inspect, list, retire, preview, verify, fleet } = vi.hoisted
   inspect: vi.fn(),
   verify: vi.fn(),
   apply: vi.fn(),
+  resume: vi.fn(),
   get: vi.fn(),
   list: vi.fn(),
   retire: vi.fn(),
@@ -93,6 +95,7 @@ vi.mock('~/api/developerTools', async (load) => {
         ...await preview(id, req),
       }),
       applySetup: async (req: unknown) => scopedReceipt(id, await apply(id, req)),
+      resumeSetup: async (req: unknown) => scopedReceipt(id, await resume(id, req)),
       getSetupResult: async (req: unknown) => scopedReceipt(id, await get(id, req)),
       retireSetup: async (req: unknown) => scopedReceipt(id, await retire(id, req)),
       verifySetup: async (req: unknown) => scopedReceipt(id, await verify(id, req)),
@@ -163,15 +166,142 @@ afterEach(() => {
   resetBrowserStorageForTests()
   vi.unstubAllGlobals()
 })
-async function reviewBoth() {
-  await waitFor(() => expect(screen.getByLabelText('Select all available')).toBeEnabled())
-  fireEvent.click(screen.getByLabelText('Select all available'))
-  fireEvent.click(screen.getByRole('button', { name: 'Review setup' }))
+async function reviewSelected() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Review setup' }))
   fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
   return screen.findByRole('button', { name: 'Apply selected' })
 }
+async function reviewBoth() {
+  await waitFor(() => expect(screen.getByLabelText('Select all available')).toBeEnabled())
+  fireEvent.click(screen.getByLabelText('Select all available'))
+  return reviewSelected()
+}
 
 describe('DeveloperToolsControl', () => {
+  it('reads a lost Worker Apply receipt once and keeps an active operation visible', async () => {
+    fleet.ids = ['one']
+    apply.mockRejectedValue(new ChannelError('transport', 'The channel closed.', { replyLost: true }))
+    get.mockImplementation((id, req) => ({
+      receipt: create(SetupReceiptSchema, { ...req, destinationId: id, state: SetupRunState.IN_PROGRESS }),
+    }))
+    render(() => <DeveloperToolsControl />)
+    fireEvent.click(await reviewSelected())
+    await screen.findByRole('heading', { name: 'Results by destination' })
+    expect(get).toHaveBeenCalledOnce()
+    expect(get.mock.calls[0]![1]).toMatchObject({
+      operationId: apply.mock.calls[0]![1].operationId,
+      destinationId: 'one',
+      recoveryScopeId: 'scope-one',
+    })
+    expect(screen.getByText('The operation is still running.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /retire an unstarted operation/ })).toBeNull()
+    expect(apply).toHaveBeenCalledOnce()
+    const [stored] = await listSetupBatches(storageAccountId()!)
+    expect(stored!.destinations[0]!.confirmedOperationIds).toEqual([apply.mock.calls[0]![1].operationId])
+  })
+
+  it('reads a lost Worker Resume receipt once without repeating approved work', async () => {
+    fleet.ids = ['one']
+    apply.mockImplementation((id, req) => ({
+      receipt: create(SetupReceiptSchema, {
+        operationId: req.operationId,
+        destinationId: id,
+        state: SetupRunState.INTERRUPTED,
+        items: [
+          { nextAction: SetupRecovery.RESUME },
+        ],
+      }),
+    }))
+    resume.mockRejectedValue(new ChannelError('transport', 'The relay disconnected.', { replyLost: true }))
+    get.mockImplementation((id, req) => ({
+      receipt: create(SetupReceiptSchema, {
+        ...req,
+        destinationId: id,
+        state: SetupRunState.COMPLETE,
+        items: [
+          { outcome: SetupOutcome.APPLIED, detail: 'Finished the resumed setup.' },
+        ],
+      }),
+    }))
+    render(() => <DeveloperToolsControl />)
+    fireEvent.click(await reviewSelected())
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume approved changes' }))
+    await screen.findByText('Finished the resumed setup.')
+    expect(get).toHaveBeenCalledOnce()
+    expect(resume).toHaveBeenCalledOnce()
+    expect(apply).toHaveBeenCalledOnce()
+    expect(get.mock.calls[0]![1].operationId).toBe(apply.mock.calls[0]![1].operationId)
+  })
+
+  it.each(['recovery scope', 'run state'])('leaves an invalid %s unconfirmed and skips lookups for an explicit refusal', async (invalid) => {
+    apply.mockImplementation((id) => {
+      throw id === 'one'
+        ? new ChannelError('rpc', 'Worker refused setup.')
+        : new ChannelError('transport', 'The channel closed.', { replyLost: true })
+    })
+    get.mockImplementation((id, req) => ({
+      receipt: create(SetupReceiptSchema, {
+        ...req,
+        destinationId: id,
+        recoveryScopeId: invalid === 'recovery scope'
+          ? 'other-scope'
+          : req.recoveryScopeId,
+        state: invalid === 'run state'
+          ? 999 as SetupRunState
+          : SetupRunState.COMPLETE,
+      }),
+    }))
+    render(() => <DeveloperToolsControl />)
+    fireEvent.click(await reviewBoth())
+    await screen.findByRole('heading', { name: 'Results by destination' })
+    expect(screen.getByText('Worker refused setup.')).toBeVisible()
+    expect(screen.getByText('The latest setup result is unconfirmed. The destination returned a different setup result.')).toBeVisible()
+    expect(get).toHaveBeenCalledOnce()
+    expect(get.mock.calls[0]![0]).toBe('two')
+    const [stored] = await listSetupBatches(storageAccountId()!)
+    expect(stored!.destinations.every(d => !d.confirmedOperationIds?.length)).toBe(true)
+  })
+
+  it('abandons receipt reconciliation when the account changes during Apply', async () => {
+    fleet.ids = ['one']
+    const pending = deferred<void>()
+    apply.mockImplementation(async () => {
+      await pending.promise
+      throw new ChannelError('transport', 'The channel closed.', { replyLost: true })
+    })
+    render(() => <DeveloperToolsControl />)
+    fireEvent.click(await reviewSelected())
+    await waitFor(() => expect(apply).toHaveBeenCalledOnce())
+    sessionLifetime.abort()
+    pending.resolve()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply selected' })).toBeEnabled())
+    expect(get).not.toHaveBeenCalled()
+    expect(screen.queryByRole('heading', { name: 'Results by destination' })).toBeNull()
+  })
+
+  it('keeps admission confirmed when the latest Resume outcome is unavailable', async () => {
+    fleet.ids = ['one']
+    apply.mockImplementation((id, req) => ({
+      receipt: create(SetupReceiptSchema, {
+        operationId: req.operationId,
+        destinationId: id,
+        state: SetupRunState.INTERRUPTED,
+        items: [
+          { nextAction: SetupRecovery.RESUME },
+        ],
+      }),
+    }))
+    resume.mockRejectedValue(new ChannelError('transport', 'Disconnected.', { replyLost: true }))
+    get.mockRejectedValue(new Error('The Worker is offline.'))
+    render(() => <DeveloperToolsControl />)
+    fireEvent.click(await reviewSelected())
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume approved changes' }))
+    await screen.findByText('The latest setup result is unconfirmed. The Worker is offline.')
+    expect(screen.queryByRole('button', { name: 'Resume approved changes' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /retire an unstarted operation/ })).toBeNull()
+    expect(get).toHaveBeenCalledOnce()
+    expect(resume).toHaveBeenCalledOnce()
+  })
   it('keeps dispatching the approved batch while earlier results is unavailable', async () => {
     const gate = deferred<void>()
     fleet.ids = [

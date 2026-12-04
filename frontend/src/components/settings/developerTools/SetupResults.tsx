@@ -95,7 +95,8 @@ export function SetupResults(props: {
               <button type="button" class="outline" disabled={props.disabled || !row.member.recoveryScopeId} onClick={() => props.retire(row)}>Check admission and retire an unstarted operation</button>
             </Show>
             <Show when={row.receipt?.state === SetupRunState.RETIRED}><p>The destination retired this operation before it started.</p></Show>
-            <Show when={!verificationReceipt(row.receipt) && row.receipt?.items.some(item => item.nextAction === SetupRecovery.RESUME)}><button type="button" disabled={props.disabled} onClick={event => props.recover(row, undefined, event.currentTarget)}>Resume approved changes</button></Show>
+            <Show when={row.receipt?.state === SetupRunState.IN_PROGRESS}><p role="status">The operation is still running.</p></Show>
+            <Show when={!row.error && row.receipt?.state !== SetupRunState.IN_PROGRESS && !verificationReceipt(row.receipt) && row.receipt?.items.some(item => item.nextAction === SetupRecovery.RESUME)}><button type="button" disabled={props.disabled} onClick={event => props.recover(row, undefined, event.currentTarget)}>Resume approved changes</button></Show>
             <For each={row.receipt?.items}>
               {(item, index) => (
                 <article class={styles.item}>
@@ -122,7 +123,7 @@ export function SetupResults(props: {
                   </Show>
                   <Show when={item.backupResourceId}><button type="button" class="outline" disabled={props.disabled} onClick={() => props.compare(row, item.backupResourceId)}>Compare with backup</button></Show>
                   <Show when={item.manualCommand}><ManualStep command={item.manualCommand} /></Show>
-                  <Show when={recoveryAction(row.receipt, item) !== SetupRecovery.UNSPECIFIED && (item.nextAction !== SetupRecovery.RESUME || verificationReceipt(row.receipt)) && !settledVerification(row.parentReceipt, item.resourceId, item.expectedRevision) && !latestVerification(row, item)}>
+                  <Show when={!row.error && row.receipt?.state !== SetupRunState.IN_PROGRESS && recoveryAction(row.receipt, item) !== SetupRecovery.UNSPECIFIED && (item.nextAction !== SetupRecovery.RESUME || verificationReceipt(row.receipt)) && !settledVerification(row.parentReceipt, item.resourceId, item.expectedRevision) && !latestVerification(row, item)}>
                     <button
                       type="button"
                       class="outline"

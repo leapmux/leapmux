@@ -31,7 +31,7 @@ export function matchingDestination(member: Pick<SetupMember, 'destinationId' | 
     && !!member.recoveryScopeId && d.inventory.recoveryScopeId === member.recoveryScopeId && !d.error)
 }
 
-export async function readOperation(member: SetupMember, choices: SetupDestination[], signal: AbortSignal): Promise<MemberResult> {
+export async function readOperation(member: SetupMember, choices: SetupDestination[], signal: AbortSignal, options?: { retryUnavailable: boolean }): Promise<MemberResult> {
   const d = choices.find(d => d.route === (member.workerId ?? 'desktop'))
   const label = d?.label ?? (member.workerId
     ? `Worker ${member.workerId}`
@@ -46,7 +46,7 @@ export async function readOperation(member: SetupMember, choices: SetupDestinati
     // A saved batch can open before inventory discovery returns. The recorded
     // route owns the lookup. The receipt must also match the recorded scope.
     signal.throwIfAborted()
-    const result = await setupClient(member.workerId).getSetupResult(member, { signal })
+    const result = await setupClient(member.workerId).getSetupResult(member, { signal, ...options })
     return {
       member,
       label,
