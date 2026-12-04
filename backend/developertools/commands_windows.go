@@ -16,12 +16,29 @@ const synchronousEntry = windows.FILE_OPEN_REPARSE_POINT | windows.FILE_SYNCHRON
 func createRegularEntry(dir *os.File, leaf string, _ os.FileMode) (*os.File, error) {
 	return setupfs.NativeEntry(dir, leaf, windows.GENERIC_READ|windows.GENERIC_WRITE|windows.WRITE_DAC|windows.WRITE_OWNER|windows.SYNCHRONIZE, synchronousEntry|windows.FILE_NON_DIRECTORY_FILE|windows.FILE_WRITE_THROUGH, windows.FILE_CREATE)
 }
-func createDirectoryEntry(dir *os.File, leaf string) error {
-	file, err := setupfs.NativeEntry(dir, leaf, windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE, synchronousEntry|windows.FILE_DIRECTORY_FILE, windows.FILE_CREATE)
-	if err != nil {
-		return err
+func publishNewDirectory(dir *os.File, leaf string, private bool) (string, error) {
+	var sd *windows.SECURITY_DESCRIPTOR
+	access := uint32(windows.FILE_READ_ATTRIBUTES | windows.SYNCHRONIZE)
+	if private {
+		sddl, err := useronly.DirectorySDDL()
+		if err != nil {
+			return "", err
+		}
+		sd, err = windows.SecurityDescriptorFromString(sddl)
+		if err != nil {
+			return "", err
+		}
+		access |= windows.READ_CONTROL
 	}
-	return file.Close()
+	file, err := setupfs.NativeEntryWithSecurity(dir, leaf, access, synchronousEntry|windows.FILE_DIRECTORY_FILE, windows.FILE_CREATE, sd)
+	if err != nil {
+		return "", err
+	}
+	id, err := inspectIdentity(file)
+	if err == nil && private {
+		err = useronly.VerifyOpen(file)
+	}
+	return id.object, errors.Join(err, file.Close())
 }
 
 func renameWindowsEntry(src *os.File, from string, dst *os.File, to string, replace bool, expected string) error {
@@ -77,22 +94,6 @@ func publishExclusive(src *os.File, from string, dst *os.File, to string) error 
 	return renameWindowsEntry(src, from, dst, to, false, "")
 }
 
-func createPrivateDirectory(dir *os.File, leaf string) error {
-	sddl, err := useronly.DirectorySDDL()
-	if err != nil {
-		return err
-	}
-	sd, err := windows.SecurityDescriptorFromString(sddl)
-	if err != nil {
-		return err
-	}
-	file, err := setupfs.NativeEntryWithSecurity(dir, leaf, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE, synchronousEntry|windows.FILE_DIRECTORY_FILE, windows.FILE_CREATE, sd)
-	if err != nil {
-		return err
-	}
-	return file.Close()
-}
-
 func syncDirectoryHandle(*os.File) error {
 	// Windows file creation requests write-through. A directory handle cannot
 	// be flushed with FlushFileBuffers without volume-level privileges.
@@ -112,6 +113,11 @@ func stageCommandLink(*os.File, string, string) error {
 	return errors.New("Windows CLI installation requires a native executable")
 }
 func checkDirectoryWrite(dir *os.File) (bool, bool, error) {
+	// FILE_WRITE_DATA grants FILE_ADD_FILE on a directory.
+	return checkDirectoryAccess(dir, windows.FILE_WRITE_DATA)
+}
+
+func checkDirectoryAccess(dir *os.File, access uint32) (bool, bool, error) {
 	p, err := inspectParent(dir.Name())
 	if err != nil {
 		return false, false, err
@@ -127,12 +133,77 @@ func checkDirectoryWrite(dir *os.File) (bool, bool, error) {
 	if flags&windows.FILE_READ_ONLY_VOLUME != 0 {
 		return false, true, nil
 	}
-	child, err := setupfs.NativeEntry(p.dir, p.remaining[0], windows.FILE_WRITE_DATA|windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE, synchronousEntry|windows.FILE_DIRECTORY_FILE, windows.FILE_OPEN)
+	child, err := setupfs.NativeEntry(p.dir, p.remaining[0], access|windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE, synchronousEntry|windows.FILE_DIRECTORY_FILE, windows.FILE_OPEN)
 	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 		return false, false, nil
 	}
 	if err != nil {
 		return false, false, err
 	}
-	return true, false, child.Close()
+	defer func() { _ = child.Close() }()
+	current, err := inspectIdentity(child)
+	if err != nil {
+		return false, false, err
+	}
+	pinned, err := inspectIdentity(dir)
+	if err != nil || current != pinned {
+		return false, false, errors.Join(ErrReviewChanged, err)
+	}
+	return true, false, nil
+}
+
+func canPublishEntry(parent *inspectedParent) (bool, error) {
+	if len(parent.remaining) > 1 {
+		// FILE_APPEND_DATA grants FILE_ADD_SUBDIRECTORY on a directory.
+		writable, _, err := checkDirectoryAccess(parent.dir, windows.FILE_APPEND_DATA)
+		return writable, err
+	}
+	writable, _, err := checkDirectoryWrite(parent.dir)
+	if err != nil || !writable {
+		return false, err
+	}
+	// Capture opens the original with DELETE access. Check the same access
+	// without changing the entry when a replacement already exists.
+	entry, err := setupfs.NativeEntry(parent.dir, parent.remaining[0], windows.DELETE|windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE, synchronousEntry|windows.FILE_NON_DIRECTORY_FILE, windows.FILE_OPEN)
+	switch {
+	case errors.Is(err, windows.ERROR_ACCESS_DENIED):
+		return false, nil
+	case errors.Is(err, os.ErrNotExist), isSetupSharingViolation(err):
+		// An editor's sharing lock can clear before Apply. The writer
+		// rechecks the entry and retries according to the sharing policy.
+		return true, nil
+	case err != nil:
+		return false, err
+	default:
+		return true, entry.Close()
+	}
+}
+
+func publicationVolume(dir *os.File) (string, error) {
+	if !localSkillVolume(dir) {
+		return "", nil
+	}
+	var filesystem [16]uint16
+	var flags uint32
+	if err := windows.GetVolumeInformationByHandle(windows.Handle(dir.Fd()), nil, 0, nil, nil, &flags, &filesystem[0], uint32(len(filesystem))); err != nil {
+		return "", err
+	}
+	if windows.UTF16ToString(filesystem[:]) != "NTFS" || flags&windows.FILE_READ_ONLY_VOLUME != 0 {
+		return "", nil
+	}
+	id, err := inspectIdentity(dir)
+	return filesystemVolume(id.object), err
+}
+
+func recoverySlotIdentity(dir *os.File, leaf string) (fileIdentity, error) {
+	file, err := setupfs.OpenEntry(dir, leaf, false)
+	if err != nil {
+		return fileIdentity{}, err
+	}
+	defer func() { _ = file.Close() }()
+	return inspectIdentity(file)
+}
+
+func isSetupSharingViolation(err error) bool {
+	return errors.Is(err, windows.ERROR_SHARING_VIOLATION)
 }

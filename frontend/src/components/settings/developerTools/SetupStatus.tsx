@@ -121,7 +121,7 @@ export function SetupStatus(props: {
                                     : 'Off'}`}
                                 </p>
                                 <Show when={props.selected.length === 1 && field.option.applicable}>
-                                  <button type="button" class="outline" disabled={props.busy} onClick={() => props.startupUpdates(d, !initialChoice(field.option))}>
+                                  <button type="button" class="outline" data-setup-entry="startup-updates" disabled={props.busy} onClick={() => props.startupUpdates(d, !initialChoice(field.option))}>
                                     {initialChoice(field.option)
                                       ? 'Review turning off startup updates'
                                       : 'Review enabling startup updates'}
@@ -194,6 +194,7 @@ export function SetupStatus(props: {
                   <button
                     type="button"
                     class="outline"
+                    data-setup-entry="suggestions"
                     disabled={props.busy}
                     onClick={() => props.suggestions(d, d.inventory!.suggestions === SetupSuggestion.AVAILABLE
                       ? SetupSuggestion.MUTED

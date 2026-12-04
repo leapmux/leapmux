@@ -4,7 +4,6 @@ import (
 	"context"
 	"debug/buildinfo"
 	"errors"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -47,8 +46,8 @@ func manualLinkCommand(source, dest string) string {
 // The reviewed ln command writes its source argument verbatim into the
 // symlink. Path cleanup would accept a target the command did not create.
 func matchesReviewedSymlink(target, source string) bool { return target != "" && target == source }
-func manualLinkRevision(path, source, sourceProof string) string {
-	return digestParts("expected-manual-link-v1", path, source, sourceProof)
+func manualLinkRevision(path, parent, source, sourceProof string) string {
+	return digestParts("expected-manual-link-v2", path, parent, source, sourceProof)
 }
 
 func confirmManualLink(ctx context.Context, parent *pb.SetupJournal, item *pb.SetupResultItem) error {
@@ -62,39 +61,51 @@ func confirmManualLink(ctx context.Context, parent *pb.SetupJournal, item *pb.Se
 	if step == nil || step.StableSource == "" || !systemSourceTrusted(step.StableSource) || !systemSourceTrusted(filepath.Dir(step.Path)) {
 		return ErrReviewChanged
 	}
-	return confirmManualEntry(ctx, step, item)
+	if err := confirmManualEntry(ctx, step, item); err != nil {
+		return err
+	}
+	if !systemSourceTrusted(step.StableSource) || !systemSourceTrusted(filepath.Dir(step.Path)) {
+		return ErrReviewChanged
+	}
+	return nil
 }
 
 func confirmManualEntry(ctx context.Context, step *pb.SetupJournalStep, item *pb.SetupResultItem) error {
-	source, err := observeRegular(ctx, step.StableSource, false)
+	dst, err := openReviewedDirectory(step.Path, step.ParentIdentity)
 	if err != nil {
 		return err
 	}
-	if source.commandSourceRevision() != step.SourceRevision || manualLinkRevision(step.Path, step.StableSource, step.SourceRevision) != item.ExpectedRevision {
+	defer dst.parent.close()
+	if manualLinkRevision(step.Path, step.ParentIdentity, step.StableSource, step.SourceRevision) != item.ExpectedRevision {
 		return ErrReviewChanged
 	}
-	if runtime.GOOS == "windows" {
-		src, e := os.Stat(step.StableSource)
-		if e != nil {
-			return e
-		}
-		dst, e := os.Lstat(step.Path)
-		if e != nil {
-			return e
-		}
-		if !dst.Mode().IsRegular() || !os.SameFile(src, dst) {
-			return errors.New("the expected native hard link is missing")
-		}
-		return nil
-	}
-	current, err := observeCommand(ctx, step.Path)
+	source, err := observeCommandSource(ctx, step)
 	if err != nil {
 		return err
 	}
-	if !matchesReviewedSymlink(current.link, step.StableSource) {
+	current, err := observedEntry(ctx, dst.parent.dir, filepath.Base(step.Path), dst.parent.ancestry)
+	if err != nil {
+		return err
+	}
+	if runtime.GOOS == "windows" {
+		if current.missing != "" || !current.mode.IsRegular() || current.identity.object != source.identity.object {
+			return errors.New("the expected native hard link is missing")
+		}
+	} else if !matchesReviewedSymlink(current.link, step.StableSource) {
 		return errors.New("the command link does not point to the reviewed CLI")
 	}
-	return nil
+	return dst.check()
+}
+
+func observeCommandSource(ctx context.Context, step *pb.SetupJournalStep) (observedFile, error) {
+	source, err := observeRegular(ctx, step.StableSource, false)
+	if err != nil {
+		return observedFile{}, err
+	}
+	if source.missing != "" || source.commandSourceRevision() != step.SourceRevision {
+		return observedFile{}, ErrReviewChanged
+	}
+	return source, nil
 }
 
 func writableSystemDirectory(path string) (writable, readOnly bool, err error) {

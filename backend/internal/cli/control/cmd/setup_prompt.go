@@ -180,6 +180,11 @@ func printReview(w io.Writer, p *pb.PreviewSetupResponse) error {
 				return err
 			}
 		}
+		if c.BacksUpOriginal {
+			if _, err := fmt.Fprintln(w, "    Setup will back up the original file."); err != nil {
+				return err
+			}
+		}
 		for _, group := range []struct {
 			label  string
 			values []string

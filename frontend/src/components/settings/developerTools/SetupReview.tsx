@@ -69,6 +69,7 @@ export function SetupReview(props: { rows: ReviewedDestination[], disabled: bool
                       </div>
                     )}
                   </For>
+                  <Show when={change.backsUpOriginal}><p>Apply will save a backup of the original file.</p></Show>
                   <Show when={change.diff}><pre class={styles.pre}>{change.diff}</pre></Show>
                   <Show when={change.diffTruncated}><small>The destination truncated this comparison.</small></Show>
                   <Show when={change.manualCommand}><pre class={styles.pre}>{change.manualCommand}</pre></Show>

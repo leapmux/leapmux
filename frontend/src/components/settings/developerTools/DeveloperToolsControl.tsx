@@ -1,6 +1,5 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
-import type { DestinationHistory } from './setupHistory'
-import type { MemberResult } from './SetupResults'
+import type { DestinationHistory, MemberResult } from './setupHistory'
 import type { ReviewedDestination } from './SetupReview'
 import type { Overrides } from './sharedChoices'
 import type { SetupDestination } from '~/api/developerTools'
@@ -12,7 +11,7 @@ import { checkedReceipt, inspectDestinations, reviewedRequest, setupClient, visi
 import { isTauriApp } from '~/api/platformBridge'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { useAuth } from '~/context/AuthContext'
-import { SetupAction, SetupIntentSchema, SetupMode, SetupPredecessorSchema, SetupRecovery, SetupRepairSchema, SetupRunState, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
+import { SetupAction, SetupIntentSchema, SetupMode, SetupPredecessorSchema, SetupRecovery, SetupRepairSchema, SetupSuggestion, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
 import { setupSession } from '~/lib/developerToolsReceipts'
 import { formatErrorMessage } from '~/lib/errors'
 import { randomUUID } from '~/lib/idGenerator'
@@ -20,8 +19,8 @@ import { DestinationPicker } from './DestinationPicker'
 import * as styles from './DeveloperTools.css'
 import { RepairDialog } from './RepairDialog'
 import { SetupChoices } from './SetupChoices'
-import { discoverHistory, matchingDestination, memberFor, readMember } from './setupHistory'
-import { SetupResults, verificationReceipt } from './SetupResults'
+import { discoverHistory, hasFinished, matchingDestination, memberFor, readMember, verificationReceipt } from './setupHistory'
+import { SetupResults } from './SetupResults'
 import { SetupReview } from './SetupReview'
 import { SetupStatus } from './SetupStatus'
 import { includesResource, initialTask, projectChoices } from './sharedChoices'
@@ -224,15 +223,19 @@ function DeveloperToolsSession() {
     setReview(rows)
     setView('review')
   }
-  function reviewSetting(d: SetupDestination, setting: Partial<Pick<MessageInitShape<typeof SetupIntentSchema>, 'setSuggestions' | 'changes'>>) {
-    priorView = 'status'
+  type ReviewedSetting = Partial<Pick<MessageInitShape<typeof SetupIntentSchema>, 'setSuggestions' | 'changes' | 'predecessors'>>
+  async function previewSetting(d: SetupDestination, setting: ReviewedSetting, signal: AbortSignal, mode = SetupMode.CONFIGURE) {
+    priorView = view()
     priorSelection = selection()
     enteredFromRepair = true
     reviewTrigger = document.activeElement instanceof HTMLElement
       ? document.activeElement
       : null
-    const intent = create(SetupIntentSchema, { destinationId: d.inventory!.destinationId, mode: SetupMode.CONFIGURE, ...setting })
-    void run(signal => previewRows([d], () => intent, signal))
+    const intent = create(SetupIntentSchema, { destinationId: d.inventory!.destinationId, mode, ...setting })
+    await previewRows([d], () => intent, signal)
+  }
+  function reviewSetting(d: SetupDestination, setting: ReviewedSetting) {
+    void run(signal => previewSetting(d, setting, signal))
   }
   function preview() {
     void run(signal => previewRows(active(), d => projectChoices(d.inventory!, {
@@ -396,6 +399,14 @@ function DeveloperToolsSession() {
       if (!d)
         throw new Error('Reconnect the reviewed destination before continuing.')
       const parent = result.receipt!
+      if (item?.nextAction === SetupRecovery.REINSPECT) {
+        setSelection([d.route])
+        setOpenTool(verificationReceipt(parent) || item.action === SetupAction.VERIFY_SHELL
+          ? SetupTool.COMPLETION
+          : undefined)
+        setView('status')
+        return
+      }
       const rpc = setupClient(d.workerId)
       if ((!item || item.nextAction === SetupRecovery.RESUME) && !verificationReceipt(parent)) {
         setupSession().check()
@@ -410,20 +421,47 @@ function DeveloperToolsSession() {
       else if (item) {
         const resource = d.inventory!.resources.find(r => r.id === item.resourceId)
         const pred = create(SetupPredecessorSchema, { operationId: parent.operationId, unitId: item.unitId, journalRevision: parent.journalRevision })
-        edit(item.key?.option.case === 'cliDirectory'
-          ? SetupTool.COMMANDS
-          : item.key?.option.case === 'skillName' || item.key?.option.case === 'skillTarget' || item.key?.option.case === 'startupUpdates'
+        const uninstall = parent.requestedMode === SetupMode.UNINSTALL_SKILLS || parent.requestedMode === SetupMode.UNINSTALL_COMPLETION
+        if (item.nextAction === SetupRecovery.REVIEW_MARKER
+          || (uninstall && item.canSupersede && item.nextAction === SetupRecovery.REVIEW_AGAIN)) {
+          if (!item.canSupersede)
+            throw new Error('Refresh results to find the current operation holding this change.')
+          await previewSetting(d, {
+            predecessors: [pred],
+          }, signal, item.nextAction === SetupRecovery.REVIEW_MARKER
+            ? SetupMode.CONFIGURE
+            : parent.requestedMode)
+          return
+        }
+        if (item.setSuggestions !== SetupSuggestion.UNSPECIFIED) {
+          await previewSetting(d, {
+            setSuggestions: item.setSuggestions,
+            predecessors: item.canSupersede
+              ? [pred]
+              : [],
+          }, signal)
+          return
+        }
+        const key = item.key?.option.case
+        const tool = uninstall
+          ? parent.requestedMode === SetupMode.UNINSTALL_SKILLS
             ? SetupTool.SKILLS
-            : SetupTool.COMPLETION)
+            : SetupTool.COMPLETION
+          : key === 'cliDirectory'
+            ? SetupTool.COMMANDS
+            : key === 'skillName' || key === 'skillTarget' || key === 'startupUpdates'
+              ? SetupTool.SKILLS
+              : SetupTool.COMPLETION
+        edit(tool, uninstall ? parent.requestedMode : SetupMode.CONFIGURE)
         setSelection([d.route])
-        predecessors = parent.state === SetupRunState.INTERRUPTED
+        predecessors = item.canSupersede
           ? [pred]
           : []
         if (item.nextAction === SetupRecovery.REVIEW_EDIT && resource) {
           setView('results')
           repair(d, resource)
         }
-        else if (item.nextAction === SetupRecovery.REINSPECT || item.nextAction === SetupRecovery.RECONNECT || item.nextAction === SetupRecovery.RESOLVE_PROFILE) {
+        else if (item.nextAction === SetupRecovery.RECONNECT || item.nextAction === SetupRecovery.RESOLVE_PROFILE) {
           setOpenTool(item.nextAction === SetupRecovery.RESOLVE_PROFILE
             ? SetupTool.COMPLETION
             : undefined)
@@ -638,9 +676,9 @@ function DeveloperToolsSession() {
                     confirmLabel="Remove grouping from this browser?"
                     onClick={() => void run(async (signal) => {
                       const rows = await visitSetupDestinations(b.destinations, m => readMember(m, destinations(), signal))
-                      if (rows.some(r => !r.receipt || r.verifications?.some(v => !v.receipt) || r.receipt.state === SetupRunState.IN_PROGRESS || r.receipt.state === SetupRunState.INTERRUPTED))
+                      if (!rows.every(hasFinished))
                         throw new Error('Resolve unfinished operations before clearing their batch history.')
-                      await setupSession().forget(b.batchId)
+                      await setupSession().forget(b)
                       earlier()
                     })}
                   >

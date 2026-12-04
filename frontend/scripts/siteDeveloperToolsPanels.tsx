@@ -92,6 +92,7 @@ const reviews: ReviewedDestination[] = ds.map(d => ({
       ? [
           {
             action: SetupAction.EDIT_PROFILE,
+            backsUpOriginal: true,
             summary: 'Update the zsh startup file.',
             paths: ['/home/builder/.zshrc'],
             diff: '+fpath=(\'/home/builder/.zsh/completions\' $fpath)',

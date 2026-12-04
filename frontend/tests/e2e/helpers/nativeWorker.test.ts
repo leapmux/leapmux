@@ -19,6 +19,8 @@ const calls = vi.hoisted(() => ({
   directory: vi.fn(),
   environment: vi.fn(),
   alive: vi.fn(),
+  globalState: vi.fn(),
+  verifyFixtureRoots: vi.fn(),
 }))
 vi.mock('./api', () => ({
   mintRegistrationKeyViaAPI: calls.mint,
@@ -32,8 +34,13 @@ vi.mock('./process', () => ({ stopProcess: calls.stop }))
 vi.mock('./processTree', () => ({ isAlive: calls.alive }))
 vi.mock('./runDirectory', () => ({ createTestDirectory: calls.directory }))
 vi.mock('./server', () => ({
-  getGlobalState: () => ({ binaryPath: '/isolated/leapmux' }),
+  getGlobalState: calls.globalState,
   hubSpawnEnv: calls.environment,
+}))
+
+vi.mock('./setupFixture', async importOriginal => ({
+  ...await importOriginal<typeof import('./setupFixture')>(),
+  verifyFixtureRoots: calls.verifyFixtureRoots,
 }))
 
 const scratchRoot = resolve(process.cwd(), '../.tmp')
@@ -80,6 +87,7 @@ beforeEach(() => {
     stderr: new PassThrough(),
     pid: 31234,
   })
+  calls.globalState.mockReturnValue({ binaryPath: '/isolated/leapmux' })
   calls.mint.mockResolvedValue('private-registration-key')
   calls.list.mockResolvedValue(['suite-worker'])
   calls.online.mockResolvedValue('private-worker')
@@ -435,10 +443,10 @@ describe('withNativeWorker', () => {
   })
 })
 
-describe('spawnWorkerProcess', () => {
-  it('starts the Worker for the hub and the data directory, with the name in the environment and the output label', () => {
+describe('spawnWorkerProcess', async () => {
+  it('starts the Worker for the hub and the data directory, with the name in the environment and the output label', async () => {
     const output = createServerOutput()
-    expect(spawnWorkerProcess({
+    expect(await spawnWorkerProcess({
       hubUrl: server.hubUrl,
       name: 'restart-worker',
       dataDir: directory,
@@ -460,9 +468,9 @@ describe('spawnWorkerProcess', () => {
     expect(output.since(0)).toBe('[restart-worker] connected')
   })
 
-  it('appends the extra arguments, and unreferences a detached Worker', () => {
+  it('appends the extra arguments, and unreferences a detached Worker', async () => {
     const unref = vi.spyOn(proc, 'unref')
-    spawnWorkerProcess({
+    await spawnWorkerProcess({
       hubUrl: server.hubUrl,
       name: 'detached-worker',
       dataDir: directory,
@@ -482,9 +490,9 @@ describe('spawnWorkerProcess', () => {
     expect(unref).toHaveBeenCalledOnce()
   })
 
-  it('keeps an attached Worker referenced', () => {
+  it('keeps an attached Worker referenced', async () => {
     const unref = vi.spyOn(proc, 'unref')
-    spawnWorkerProcess({
+    await spawnWorkerProcess({
       hubUrl: server.hubUrl,
       name: 'attached-worker',
       dataDir: directory,
@@ -496,6 +504,36 @@ describe('spawnWorkerProcess', () => {
 
 describe('spawnRegisteredWorker', () => {
   const hub = { hubUrl: server.hubUrl, adminToken: server.adminToken }
+
+  it('probes a private fixture account before registering and starting a second tagged Worker', async () => {
+    const suite = {
+      HOME: join(scratchRoot, 'suite-home'),
+      CLAUDE_CONFIG_DIR: join(scratchRoot, 'suite-home', '.claude'),
+      LEAPMUX_SETUP_TEST_ACCOUNT: 'suite-account',
+    }
+    const binary = join(scratchRoot, 'setup-bin', 'leapmux')
+    calls.globalState.mockReturnValue({ binaryPath: binary, runRoot: scratchRoot, setupEnv: suite })
+    await spawnRegisteredWorker(hub, {
+      name: 'Build',
+      dataDir: directory,
+      env: suite,
+      output: createServerOutput(),
+    })
+    const home = join(directory, 'home')
+    const isolated = {
+      HOME: home,
+      CLAUDE_CONFIG_DIR: join(home, '.claude'),
+      LEAPMUX_SETUP_TEST_DATA_DIR: directory,
+      LEAPMUX_SETUP_TEST_HOME: home,
+      LEAPMUX_SETUP_TEST_ACCOUNT: expect.not.stringMatching(/^suite-account$/),
+    }
+    expect(calls.verifyFixtureRoots).toHaveBeenCalledWith(binary, scratchRoot, expect.objectContaining(isolated))
+    expect(calls.verifyFixtureRoots.mock.invocationCallOrder[0]).toBeLessThan(calls.spawn.mock.invocationCallOrder[0]!)
+    for (const [actualBinary, , launch] of calls.spawn.mock.calls) {
+      expect(actualBinary).toBe(binary)
+      expect(launch.env).toMatchObject(isolated)
+    }
+  })
 
   it('cancels pending registration and joins its child before rejecting', async () => {
     const registerProc = Object.assign(new ChildProcess(), {

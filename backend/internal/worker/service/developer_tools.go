@@ -95,12 +95,14 @@ func (svc *Service) AcceptSetupIdentity(ctx context.Context, owner string) {
 	svc.setupRefresh.Add()
 	svc.setupLifecycle.Unlock()
 	defer svc.setupRefresh.Done()
-	prev, _ := svc.setupAssociation.Current()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(svc.setupContext, cancel)
+	defer stop()
 	h := svc.newSetupHost()
-	if prev.OwnerID != "" && prev.OwnerID != owner {
-		svc.setupAssociation.Disconnect()
-	}
-	current, changed, err := svc.setupAssociation.Publish(ctx, h, svc.SetupAuthority, owner)
+	current, changed, err := svc.setupAssociation.PublishVerified(ctx, h, svc.SetupAuthority, owner, func(next developertools.SetupDescriptor) error {
+		return h.ObserveWorkerRegistration(ctx, setupPolicyBinding(next), false)
+	})
 	if err != nil {
 		slog.Warn("developer tools registration unavailable", "error", err)
 		return
@@ -114,9 +116,6 @@ func (svc *Service) AcceptSetupIdentity(ctx context.Context, owner string) {
 		return
 	}
 	b := setupPolicyBinding(current)
-	if err := h.ObserveWorkerRegistration(ctx, b, false); err != nil {
-		slog.Warn("cannot record the verified Worker change", "error", err)
-	}
 	key := strings.Join([]string{b.AuthorityId, b.WorkerId, b.OwnerId, b.StoreId}, "\x00")
 	svc.setupLifecycle.Lock()
 	defer svc.setupLifecycle.Unlock()
@@ -148,26 +147,61 @@ func setupPolicyBinding(d developertools.SetupDescriptor) *pb.SetupPolicyBinding
 	return &pb.SetupPolicyBinding{AuthorityId: d.AuthorityID, WorkerId: d.WorkerID, OwnerId: d.OwnerID, StoreId: d.PolicyStoreID}
 }
 func (svc *Service) RetireSetupRegistration(ctx context.Context) {
-	d, _ := svc.setupAssociation.Current()
-	svc.setupAssociation.Disconnect()
-	h := svc.newSetupHost()
-	b := setupPolicyBinding(d)
-	if d.WorkerID == "" {
-		if svc.SetupAuthority == "" || svc.WorkerID == "" {
+	descriptor, epoch, admitted := svc.setupAssociation.Retire()
+	deadline := svc.ShutdownDeadline
+	deadline.Start()
+	if svc.EphemeralSetup {
+		return
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	recorded := make(chan struct{})
+	go func() {
+		defer close(recorded)
+		h := svc.newSetupHost()
+		binding := setupPolicyBinding(descriptor)
+		if descriptor.WorkerID == "" {
+			if svc.SetupAuthority == "" || svc.WorkerID == "" {
+				return
+			}
+			store, err := developertools.PolicyStoreIdentity(svc.DataDir)
+			if err != nil {
+				slog.Warn("cannot establish policy directory for deleted registration", "error", err)
+				return
+			}
+			binding = &pb.SetupPolicyBinding{AuthorityId: svc.SetupAuthority, WorkerId: svc.WorkerID, StoreId: store}
+		}
+		if epoch != "" {
+			pendingEpoch := epoch
+			select {
+			case <-admitted:
+				pendingEpoch = ""
+			default:
+			}
+			if err := h.PersistWorkerDeletion(ctx, binding, pendingEpoch); err != nil {
+				slog.Warn("cannot persist verified Worker deletion evidence", "error", err)
+			}
+		}
+		select {
+		case <-admitted:
+		case <-ctx.Done():
 			return
 		}
-		store, err := developertools.PolicyStoreIdentity(svc.DataDir)
-		if err != nil {
-			slog.Warn("cannot establish policy directory for deleted registration", "error", err)
+		if ctx.Err() != nil {
 			return
 		}
-		b = &pb.SetupPolicyBinding{AuthorityId: svc.SetupAuthority, WorkerId: svc.WorkerID, StoreId: store}
-	}
-	if err := h.ObserveWorkerRegistration(ctx, b, true); err != nil {
-		slog.Warn("cannot record the deleted Worker registration", "error", err)
-	}
-
+		if err := h.ObserveWorkerRegistration(ctx, binding, true); err != nil {
+			slog.Warn("cannot record the deleted Worker registration", "error", err)
+		}
+	}()
+	deadline.Wait(recorded, "Worker setup deletion reconciliation did not finish before the shutdown deadline")
 }
+
+// SetupRefreshDone closes when the currently admitted skill refresh work finishes.
+func (svc *Service) SetupRefreshDone() <-chan struct{} {
+	return svc.setupRefresh.DoneChan()
+}
+
 func (svc *Service) DisconnectSetup() {
 	svc.setupAssociation.Disconnect()
 }

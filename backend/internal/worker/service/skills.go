@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -70,7 +71,7 @@ func (svc *Service) requestedSkillTargets(raw []string) ([]skills.Target, error)
 	return targets, nil
 }
 
-func (svc *Service) handleGetWorkerSkills(_ context.Context, _ channel.Caller, req *leapmuxv1.GetWorkerSkillsRequest, sender channel.ResponseWriter) {
+func (svc *Service) handleGetWorkerSkills(ctx context.Context, _ channel.Caller, req *leapmuxv1.GetWorkerSkillsRequest, sender channel.ResponseWriter) {
 	state, err := skills.LoadWorkerState(svc.DataDir)
 	if err != nil {
 		_ = sender.SendError(int32(codes.Internal), err.Error())
@@ -85,7 +86,7 @@ func (svc *Service) handleGetWorkerSkills(_ context.Context, _ channel.Caller, r
 	if len(targets) > 0 {
 		filtered.Targets = targets
 	}
-	resp := svc.buildWorkerSkillsResponseForState(filtered)
+	resp := svc.buildWorkerSkillsResponseForState(ctx, filtered)
 	if len(targets) > 0 {
 		resp.Targets = nil
 		for _, t := range state.Targets {
@@ -112,7 +113,7 @@ func (svc *Service) handleDiffWorkerSkills(ctx context.Context, _ channel.Caller
 	reply := new(leapmuxv1.DiffWorkerSkillsResponse)
 	total := 0
 	for _, target := range targets {
-		dir, e := skills.ResolveStandardTargetDir(svc.HomeDir, target)
+		dir, e := skills.UserTargetDir(svc.HomeDir, target, os.Getenv)
 		if e != nil {
 			_ = sender.SendError(int32(codes.InvalidArgument), e.Error())
 			return
@@ -144,16 +145,17 @@ func (svc *Service) handleDiffWorkerSkills(ctx context.Context, _ channel.Caller
 	sendMetadataOnlyResponse(sender, reply)
 }
 
-func (svc *Service) buildWorkerSkillsResponseForState(st skills.WorkerState) *leapmuxv1.GetWorkerSkillsResponse {
+func (svc *Service) buildWorkerSkillsResponseForState(ctx context.Context, st skills.WorkerState) *leapmuxv1.GetWorkerSkillsResponse {
 	targets := st.Targets
 	if targets == nil {
 		targets = []skills.Target{skills.TargetAgents}
 	}
 
 	type resolvedTarget struct {
-		target   skills.Target
-		dir      string
-		statuses []skills.SkillStatus
+		target      skills.Target
+		dir         string
+		statuses    []skills.SkillStatus
+		needsReview bool
 	}
 	resolved := make([]resolvedTarget, 0, len(targets))
 	targetNames := make([]string, 0, len(targets))
@@ -161,18 +163,24 @@ func (svc *Service) buildWorkerSkillsResponseForState(st skills.WorkerState) *le
 		targetNames = append(targetNames, string(t))
 		var dir string
 		if svc.HomeDir != "" {
-			if d, err := skills.ResolveStandardTargetDir(svc.HomeDir, t); err == nil {
+			if d, err := skills.UserTargetDir(svc.HomeDir, t, os.Getenv); err == nil {
 				dir = d
 			}
 		}
 		var statuses []skills.SkillStatus
+		var err error
 		if dir != "" {
-			statuses = skills.InspectAll(dir)
+			var pin *skills.PinnedRoot
+			if saved, ok := st.ResolvedRoots[t]; ok {
+				pin = &saved
+			}
+			statuses, err = developertools.InspectSkillRoot(ctx, dir, pin)
 		}
 		resolved = append(resolved, resolvedTarget{
-			target:   t,
-			dir:      dir,
-			statuses: statuses,
+			target:      t,
+			dir:         dir,
+			statuses:    statuses,
+			needsReview: err != nil,
 		})
 	}
 
@@ -198,6 +206,9 @@ func (svc *Service) buildWorkerSkillsResponseForState(st skills.WorkerState) *le
 					State:          skills.StateNotInstalled,
 					BundledVersion: bundledVersion,
 				}
+			}
+			if rt.needsReview {
+				disk.State = skills.StateNeedsReview
 			}
 			states = append(states, disk.State)
 			targetStatuses = append(targetStatuses, &leapmuxv1.WorkerSkillTargetStatus{
@@ -240,7 +251,7 @@ func workerSkillsErrorCode(err error) codes.Code {
 	case errors.Is(err, skills.ErrInvalidWorkerStateUpdate),
 		errors.Is(err, skills.ErrInvalidTarget):
 		return codes.InvalidArgument
-	case errors.Is(err, skills.ErrSkillModified),
+	case errors.Is(err, developertools.ErrReviewChanged), errors.Is(err, skills.ErrSkillModified),
 		errors.Is(err, skills.ErrSkillUnmanaged),
 		errors.Is(err, skills.ErrUnsafeSymlink):
 		return codes.Aborted
@@ -290,7 +301,7 @@ func (svc *Service) updateWorkerSkills(ctx context.Context, caller channel.Calle
 		Force:               r.GetForce(),
 		StrictConflicts:     r.GetStrictConflicts(),
 	}, r.GetDryRun())
-	if err != nil {
+	if err != nil && outcomes == nil {
 		return nil, workerSkillsErrorCode(err), err
 	}
 	protoOutcomes := make([]*leapmuxv1.WorkerSkillOutcome, 0, len(outcomes))
@@ -301,10 +312,15 @@ func (svc *Service) updateWorkerSkills(ctx context.Context, caller channel.Calle
 			Target:     string(o.Target),
 			Action:     string(o.Action),
 			Path:       o.Path,
+			Steps:      o.Steps,
 		})
 	}
-	return &leapmuxv1.UpdateWorkerSkillsResponse{
-		State:    svc.buildWorkerSkillsResponseForState(next),
+	resp := &leapmuxv1.UpdateWorkerSkillsResponse{
+		State:    svc.buildWorkerSkillsResponseForState(ctx, next),
 		Outcomes: protoOutcomes,
-	}, codes.OK, nil
+	}
+	if err != nil {
+		resp.Failure = err.Error()
+	}
+	return resp, codes.OK, nil
 }

@@ -131,13 +131,6 @@ func reserveUnits(ctx context.Context, s journalStore, j *pb.SetupJournal) error
 	if err != nil {
 		return err
 	}
-	predecessors := make(map[string]*pb.SetupPredecessor)
-	for _, pred := range j.GetRequest().GetIntent().GetPredecessors() {
-		if predecessors[pred.UnitId] != nil {
-			return errors.New("multiple predecessors requested for the same setup unit")
-		}
-		predecessors[pred.UnitId] = pred
-	}
 	keys := map[string][]string{}
 	for _, step := range j.Steps {
 		keys[step.UnitId] = append(keys[step.UnitId], step.PhysicalKeys...)
@@ -145,9 +138,12 @@ func reserveUnits(ctx context.Context, s journalStore, j *pb.SetupJournal) error
 			keys[step.UnitId] = append(keys[step.UnitId], digestParts("entry", step.Path), digestParts("physical-entry", step.ParentIdentity, filepath.Join(append(slices.Clone(step.MissingParentComponents), filepath.Base(step.Path))...)))
 		}
 	}
+	predecessors, err := s.reviewedPredecessors(j, keys)
+	if err != nil {
+		return err
+	}
 	for _, u := range j.Units {
 		pred := predecessors[u.UnitId]
-		delete(predecessors, u.UnitId)
 		if u.ReservationState == pb.SetupReservationState_SETUP_RESERVATION_STATE_REJECTED {
 			continue
 		}
@@ -200,10 +196,50 @@ func reserveUnits(ctx context.Context, s journalStore, j *pb.SetupJournal) error
 		u.PhysicalReservationKeys = slices.Compact(keys[u.UnitId])
 		u.AcceptedPredecessor = proto.CloneOf(pred)
 	}
-	if len(predecessors) > 0 {
-		return errors.New("the predecessor has no reviewed successor unit")
-	}
 	return nil
+}
+
+// Interactive setup groups the selected skills with their policy. Startup
+// refresh groups each copy on its own. For a startup predecessor, the signed
+// successor must include a step for the same physically reserved copy.
+func (s journalStore) reviewedPredecessors(j *pb.SetupJournal, keys map[string][]string) (map[string]*pb.SetupPredecessor, error) {
+	bySuccessor := make(map[string]*pb.SetupPredecessor)
+	for _, predecessor := range j.GetRequest().GetIntent().GetPredecessors() {
+		successorID := predecessor.UnitId
+		if !slices.ContainsFunc(j.Units, func(unit *pb.SetupJournalUnit) bool { return unit.UnitId == successorID }) {
+			prior, err := s.load(predecessor.OperationId)
+			if err != nil {
+				return nil, err
+			}
+			if prior.GetStartupRefresh() == nil {
+				return nil, errors.New("the predecessor has no reviewed successor unit")
+			}
+			i := slices.IndexFunc(prior.Units, func(unit *pb.SetupJournalUnit) bool { return unit.UnitId == predecessor.UnitId })
+			if i < 0 {
+				return nil, ErrReviewChanged
+			}
+			successorID = ""
+			for _, unit := range j.Units {
+				if !slices.ContainsFunc(keys[unit.UnitId], func(key string) bool {
+					return slices.Contains(prior.Units[i].PhysicalReservationKeys, key)
+				}) {
+					continue
+				}
+				if successorID != "" {
+					return nil, errors.New("the startup reservation matches multiple reviewed successor units")
+				}
+				successorID = unit.UnitId
+			}
+			if successorID == "" {
+				return nil, errors.New("the startup reservation has no reviewed successor unit")
+			}
+		}
+		if bySuccessor[successorID] != nil {
+			return nil, errors.New("review one predecessor for each successor unit")
+		}
+		bySuccessor[successorID] = predecessor
+	}
+	return bySuccessor, nil
 }
 
 func journalNamespace(a Account, j *pb.SetupJournal) (string, error) {

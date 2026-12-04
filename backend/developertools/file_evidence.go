@@ -1,0 +1,180 @@
+package developertools
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+
+	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+)
+
+func captureMatches(o observedFile, step *pb.SetupJournalStep) bool {
+	o.ancestor = step.ParentIdentity
+	return o.missing == "" && o.identity.object == step.BeforeObjectId && o.digest == step.BeforeDigest && o.identity.links == 1 && o.revision() == step.BeforeIdentity
+}
+
+func newContentMatches(o observedFile, step *pb.SetupJournalStep) bool {
+	if step.RemoveFile && step.AfterIdentity == "" {
+		return o.missing != ""
+	}
+	return o.missing == "" && o.identity.object == step.AfterIdentity && o.identity.links == 1 && o.digest == step.ExpectedDigest &&
+		(step.StagedProfileAccess == "" || o.access == step.StagedProfileAccess)
+}
+
+func committedFileMatches(path string, file observedFile, journal *pb.SetupJournal, step *pb.SetupJournalStep) bool {
+	if step.GetProgress() != pb.SetupFileProgress_SETUP_FILE_PROGRESS_RECORDED || !newContentMatches(file, step) {
+		return false
+	}
+	dst, err := parentForStep(step, journal, nil, nil)
+	if err != nil {
+		return false
+	}
+	defer dst.parent.close()
+	if len(dst.parent.remaining) != 1 {
+		return false
+	}
+	if dst.parent.ancestry == file.ancestor {
+		return true
+	}
+	for _, alias := range step.ProfilePaths {
+		if samePath(alias.Path, path) && alias.ParentIdentity == file.ancestor {
+			return true
+		}
+	}
+	return false
+}
+
+type setupFileEvidence struct {
+	backupPath  string
+	capturePath string
+	published   bool
+}
+
+// fileEvidence observes completed effects under the account lock. It never
+// creates a missing directory, stages a file or performs a pending write.
+func (s journalStore) fileEvidence(ctx context.Context, j *pb.SetupJournal, step *pb.SetupJournalStep) (setupFileEvidence, error) {
+	var evidence setupFileEvidence
+	if step.StagedPath == "" && step.CapturePath == "" {
+		return evidence, nil
+	}
+	recovery, err := privateParent(s.recoveryPath(j, step), false)
+	if err != nil {
+		return evidence, errors.Join(ErrReviewChanged, err)
+	}
+	defer recovery.parent.close()
+	var backupErr error
+	if step.BeforeObjectId != "" {
+		evidence.backupPath, err = verifiedBackup(ctx, recovery, step)
+		if err != nil && (!errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrReviewChanged) || step.BackupPath != "") {
+			backupErr = errors.Join(ErrReviewChanged, err)
+		}
+	}
+	if step.Progress < pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED {
+		return evidence, backupErr
+	}
+	var captured observedFile
+	if step.BeforeObjectId != "" {
+		captured, err = observedEntry(ctx, recovery.parent.dir, "captured", recovery.parent.ancestry)
+		if err != nil {
+			return evidence, errors.Join(backupErr, ErrReviewChanged, err)
+		}
+		if captured.identity.object == step.BeforeObjectId && captured.identity.links == 1 {
+			if err := recovery.check(); err != nil {
+				return evidence, err
+			}
+			evidence.capturePath = recovery.path
+		}
+	}
+	if backupErr != nil {
+		return evidence, backupErr
+	}
+	dst, err := parentForStep(step, j, nil, nil)
+	if err != nil {
+		return evidence, err
+	}
+	defer dst.parent.close()
+	if len(dst.parent.remaining) != 1 {
+		return evidence, nil
+	}
+	live, err := observedEntry(ctx, dst.parent.dir, filepath.Base(step.Path), dst.parent.ancestry)
+	if err != nil {
+		return evidence, errors.Join(ErrReviewChanged, err)
+	}
+	originalCaptured := step.BeforeObjectId != "" && captureMatches(captured, step)
+	if step.BeforeObjectId != "" && !originalCaptured && (step.Progress >= pb.SetupFileProgress_SETUP_FILE_PROGRESS_CAPTURED ||
+		!matchesCapturePlaceholder(captured, step) || !captureMatches(live, step)) {
+		return evidence, ErrReviewChanged
+	}
+	if newContentMatches(live, step) && (step.BeforeObjectId == "" || originalCaptured) {
+		if err := errors.Join(dst.check(), recovery.check(), checkCommandSource(ctx, j, step, systemSourceTrusted)); err != nil {
+			return evidence, err
+		}
+		evidence.published = true
+	} else if step.Progress >= pb.SetupFileProgress_SETUP_FILE_PROGRESS_PUBLISHED ||
+		(live.missing == "" && (originalCaptured || step.BeforeObjectId == "")) {
+		return evidence, ErrReviewChanged
+	}
+	return evidence, nil
+}
+
+func (s journalStore) checkPendingFile(ctx context.Context, j *pb.SetupJournal, step *pb.SetupJournalStep) error {
+	evidence, err := s.fileEvidence(ctx, j, step)
+	if err != nil || evidence.published {
+		return err
+	}
+	if err := checkCommandSource(ctx, j, step, systemSourceTrusted); err != nil {
+		return err
+	}
+	dst, err := parentForStep(step, j, nil, nil)
+	if err != nil {
+		return err
+	}
+	defer dst.parent.close()
+	if err := checkSetupRecoveryVolume(s.account, dst.parent.dir); err != nil {
+		return err
+	}
+	before := observedFile{missing: filepath.Join(dst.parent.remaining...)}
+	if len(dst.parent.remaining) == 1 {
+		before, err = observedEntry(ctx, dst.parent.dir, filepath.Base(step.Path), dst.parent.ancestry)
+		if err != nil {
+			return err
+		}
+	}
+	if step.BeforeObjectId != "" && !captureMatches(before, step) &&
+		step.Progress < pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED {
+		return ErrReviewChanged
+	}
+	if step.BeforeObjectId == "" && before.missing == "" {
+		return ErrReviewChanged
+	}
+	if step.StagedPath == "" {
+		return nil
+	}
+	recovery, err := privateParent(s.recoveryPath(j, step), false)
+	if err != nil {
+		return err
+	}
+	defer recovery.parent.close()
+	if step.BeforeObjectId != "" && step.Progress < pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED {
+		slot, err := observedEntry(ctx, recovery.parent.dir, "captured", recovery.parent.ancestry)
+		if err != nil {
+			return err
+		}
+		if (slot.missing != "" && step.CapturePlaceholderIdentity != "") ||
+			(slot.missing == "" && !matchesCapturePlaceholder(slot, step)) {
+			return ErrReviewChanged
+		}
+	}
+	if step.RemoveFile {
+		return nil
+	}
+	staged, err := observedEntry(ctx, recovery.parent.dir, "new", recovery.parent.ancestry)
+	if err != nil {
+		return err
+	}
+	if staged.missing != "" && step.AfterIdentity == "" && step.Progress < pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED {
+		return nil
+	}
+	return checkStagedEntry(recovery, step, staged, evidence.backupPath, stagedDigest(step))
+}

@@ -25,8 +25,10 @@ func TestManualWindowsHardlinkVerifiesTheReviewedExecutableAndNativeFileID(t *te
 	testutil.WriteExecutable(t, source, content)
 	before, err := observeRegular(t.Context(), source, false)
 	require.NoError(t, err)
-	step := &pb.SetupJournalStep{StableSource: source, Path: target, SourceRevision: before.commandSourceRevision()}
-	item := &pb.SetupResultItem{ExpectedRevision: manualLinkRevision(target, source, step.SourceRevision)}
+	destination, err := observeRegular(t.Context(), target, false)
+	require.NoError(t, err)
+	step := &pb.SetupJournalStep{StableSource: source, Path: target, ParentIdentity: destination.ancestor, SourceRevision: before.commandSourceRevision()}
+	item := &pb.SetupResultItem{ExpectedRevision: manualLinkRevision(target, step.ParentIdentity, source, step.SourceRevision)}
 	require.NoError(t, os.Link(source, target))
 	require.NoError(t, os.Link(source, filepath.Join(commands, "leapmux.exe")))
 	after, err := observeRegular(t.Context(), source, false)
@@ -48,5 +50,14 @@ func TestManualWindowsHardlinkVerifiesTheReviewedExecutableAndNativeFileID(t *te
 	changedInfo, err := os.Stat(source)
 	require.NoError(t, err)
 	require.True(t, os.SameFile(originalInfo, changedInfo), "changed the existing executable in place")
+	require.ErrorIs(t, confirmManualEntry(t.Context(), step, item), ErrReviewChanged)
+
+	require.NoError(t, os.Rename(commands, commands+".reviewed"))
+	require.NoError(t, os.Mkdir(commands, 0o700))
+	require.NoError(t, os.Link(source, target))
+	reviewedSource, err := observeRegular(t.Context(), source, false)
+	require.NoError(t, err)
+	step.SourceRevision = reviewedSource.commandSourceRevision()
+	item.ExpectedRevision = manualLinkRevision(target, step.ParentIdentity, source, step.SourceRevision)
 	require.ErrorIs(t, confirmManualEntry(t.Context(), step, item), ErrReviewChanged)
 }

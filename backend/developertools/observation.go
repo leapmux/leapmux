@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/leapmux/leapmux/internal/setupfs"
+	"github.com/leapmux/leapmux/internal/skills"
 )
 
 const maxSetupText = 1 << 20
@@ -21,6 +22,11 @@ const maxSetupText = 1 << 20
 type fileIdentity struct {
 	object string
 	links  uint64
+}
+
+func inspectIdentity(file *os.File) (fileIdentity, error) {
+	identity, err := setupfs.InspectIdentity(file)
+	return fileIdentity{object: identity.Object, links: identity.Links}, err
 }
 
 type observedFile struct {
@@ -39,10 +45,60 @@ type observedFile struct {
 type inspectedParent struct {
 	dir       *os.File
 	ancestry  string
+	objectID  string
 	remaining []string
 }
 
 func inspectParent(path string) (*inspectedParent, error) {
+	return inspectParentChecked(path, nil, nil)
+}
+
+// Check the saved skill root within the same no-follow traversal that opens
+// the file's parent. A separate root check cannot bind that observation.
+func inspectParentChecked(path string, pin *skills.PinnedRoot, check func(*os.File) error) (*inspectedParent, error) {
+	pinDepth := 0
+	if pin != nil {
+		child, err := filepath.Rel(pin.Path, path)
+		if err != nil || !filepath.IsLocal(child) || child == "." {
+			return nil, ErrReviewChanged
+		}
+		pinDepth = len(strings.Split(child, string(filepath.Separator)))
+	}
+	var ancestry, objectID string
+	parent, err := walkSetupParent(path, func(dir *os.File, remaining int) error {
+		if check != nil {
+			if err := check(dir); err != nil {
+				return err
+			}
+		}
+		id, err := inspectIdentity(dir)
+		if err != nil {
+			return err
+		}
+		if remaining == pinDepth {
+			if pin.DirectoryID != id.object || pin.ParentID != ancestry || pin.Volume != filesystemVolume(id.object) {
+				return ErrReviewChanged
+			}
+			pinDepth = 0
+		}
+		objectID = id.object
+		ancestry = digestParts(ancestry, objectID)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if pinDepth != 0 {
+		parent.close()
+		return nil, ErrReviewChanged
+	}
+	parent.ancestry, parent.objectID = ancestry, objectID
+	return parent, nil
+}
+
+// walkSetupParent opens each path component without following links. The
+// caller supplies the evidence to collect from the opened directories.
+func walkSetupParent(path string, inspect func(*os.File, int) error) (*inspectedParent, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, errors.New("setup requires a clean absolute path")
 	}
@@ -57,14 +113,11 @@ func inspectParent(path string) (*inspectedParent, error) {
 	if err != nil {
 		return nil, err
 	}
-	ancestry := ""
 	for len(parts) > 0 {
-		id, err := inspectIdentity(dir)
-		if err != nil {
+		if err := inspect(dir, len(parts)); err != nil {
 			_ = dir.Close()
 			return nil, err
 		}
-		ancestry = digestParts(ancestry, id.object)
 		if len(parts) == 1 {
 			break
 		}
@@ -79,7 +132,7 @@ func inspectParent(path string) (*inspectedParent, error) {
 		dir = next
 		parts = parts[1:]
 	}
-	return &inspectedParent{dir: dir, ancestry: ancestry, remaining: parts}, nil
+	return &inspectedParent{dir: dir, remaining: parts}, nil
 }
 
 func (p *inspectedParent) close() { _ = p.dir.Close() }
@@ -98,7 +151,11 @@ func (f observedFile) commandSourceRevision() string {
 }
 
 func observeRegular(ctx context.Context, path string, keepBytes bool) (observedFile, error) {
-	parent, err := inspectParent(path)
+	return observeRegularWithSkillPin(ctx, path, keepBytes, nil)
+}
+
+func observeRegularWithSkillPin(ctx context.Context, path string, keepBytes bool, pin *skills.PinnedRoot) (observedFile, error) {
+	parent, err := inspectParentChecked(path, pin, nil)
 	if err != nil {
 		return observedFile{}, err
 	}
@@ -107,7 +164,7 @@ func observeRegular(ctx context.Context, path string, keepBytes bool) (observedF
 	if err != nil {
 		return observedFile{}, err
 	}
-	current, err := inspectParent(path)
+	current, err := inspectParentChecked(path, pin, nil)
 	if err != nil {
 		return observedFile{}, err
 	}
@@ -176,15 +233,9 @@ func readEntry(ctx context.Context, parent *inspectedParent, keepBytes bool) (ob
 	out.mode = before.Mode()
 	hash := sha256.New()
 	if keepBytes {
-		if before.Size() > maxSetupText {
-			return observedFile{}, fmt.Errorf("the file exceeds the %d-byte setup preview limit", maxSetupText)
-		}
-		out.content, err = io.ReadAll(io.LimitReader(file, maxSetupText+1))
+		out.content, err = readSetupText(file, before.Size())
 		if err != nil {
 			return observedFile{}, err
-		}
-		if len(out.content) > maxSetupText {
-			return observedFile{}, ErrReviewChanged
 		}
 		_, _ = hash.Write(out.content)
 	} else {
@@ -214,6 +265,20 @@ func readEntry(ctx context.Context, parent *inspectedParent, keepBytes bool) (ob
 	return out, nil
 }
 
+func readSetupText(file *os.File, size int64) ([]byte, error) {
+	if size > maxSetupText {
+		return nil, fmt.Errorf("the file exceeds the %d-byte setup preview limit", maxSetupText)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxSetupText+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxSetupText {
+		return nil, ErrReviewChanged
+	}
+	return data, nil
+}
+
 func childDirectoryIdentity(parent *os.File, name string) (string, error) {
 	child, err := setupfs.OpenEntry(parent, name, true)
 	if err != nil {
@@ -222,4 +287,16 @@ func childDirectoryIdentity(parent *os.File, name string) (string, error) {
 	defer func() { _ = child.Close() }()
 	id, err := inspectIdentity(child)
 	return id.object, err
+}
+
+func observedEntry(ctx context.Context, dir *os.File, name, ancestor string) (observedFile, error) {
+	link, ok, err := readLinkAt(dir, name)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return observedFile{}, err
+	}
+	if ok {
+		link.ancestor = ancestor
+		return link, nil
+	}
+	return readEntry(ctx, &inspectedParent{dir: dir, remaining: []string{name}, ancestry: ancestor}, false)
 }

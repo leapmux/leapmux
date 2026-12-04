@@ -1115,3 +1115,106 @@ _describe() { print -rl -- "${completions[@]}"; }
 		})
 	}
 }
+
+func TestBashCompletionFindsStaticCandidatesForEachSpelling(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses native POSIX shell autoload")
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is unavailable")
+	}
+	dir := t.TempDir()
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	for _, name := range []string{"lmx", "leapmux"} {
+		require.NoError(t, os.Symlink(exe, filepath.Join(dir, name)))
+	}
+	const candidate = `
+n=$1
+COMP_WORDS=("$n" completi)
+COMP_CWORD=1
+COMP_LINE="$n completi"
+COMP_POINT=${#COMP_LINE}
+__start_leapmux "$n" completi "$n"
+for reply in "${COMPREPLY[@]}"; do
+    if [[ "${reply% }" == completion ]]; then
+        printf '%s\n' candidate-found
+        exit 0
+    fi
+done
+exit 1
+`
+	var dependency string
+	for _, path := range []string{
+		"/usr/share/bash-completion/bash_completion",
+		"/usr/local/share/bash-completion/bash_completion",
+		"/opt/homebrew/share/bash-completion/bash_completion",
+	} {
+		if _, err := os.Stat(path); err == nil {
+			dependency = path
+			break
+		}
+	}
+	probe := func(t *testing.T, name, check string, extra ...string) string {
+		t.Helper()
+		args := append([]string{"--noprofile", "--norc", "-c", check, "bash", name}, extra...)
+		cmd := exec.CommandContext(t.Context(), bash, args...)
+		cmd.Dir = dir
+		cmd.Env = []string{"HOME=" + dir, "BASH_COMPLETION_USER_DIR=" + dir, "PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"), runMainEnv + "=1"}
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+		return string(output)
+	}
+	const loadStdout = `
+generated=$("$2" completion bash) || exit
+source /dev/stdin <<< "$generated" || exit
+complete -p "$1" || exit
+`
+	t.Run("source stdout", func(t *testing.T) {
+		for _, name := range []string{"lmx", "leapmux"} {
+			t.Run(name, func(t *testing.T) {
+				result := probe(t, name, loadStdout, exe)
+				assert.Contains(t, result, "-F __start_leapmux "+name)
+			})
+		}
+	})
+	t.Run("candidates from sourced stdout", func(t *testing.T) {
+		if dependency == "" {
+			t.Skip("bash-completion is unavailable")
+		}
+		for _, name := range []string{"lmx", "leapmux"} {
+			t.Run(name, func(t *testing.T) {
+				result := probe(t, name, `source "$3" || exit`+"\n"+loadStdout+candidate, exe, dependency)
+				assert.Contains(t, strings.Split(result, "\n"), "candidate-found")
+			})
+		}
+	})
+	t.Run("native bash completion", func(t *testing.T) {
+		if dependency == "" {
+			t.Skip("bash-completion is unavailable")
+		}
+		script := runTestCLI(t, "completion", "bash")
+		require.Equal(t, cli.ExitOK, script.code, script.stderr)
+		completions := filepath.Join(dir, "completions")
+		require.NoError(t, os.Mkdir(completions, 0o700))
+		for _, name := range []string{"lmx", "leapmux"} {
+			require.NoError(t, os.WriteFile(filepath.Join(completions, name), []byte(script.stdout), 0o600))
+		}
+		const load = `
+source "$2"
+if complete -p "$1" >/dev/null 2>&1; then exit 1; fi
+if declare -F _comp_load >/dev/null; then _comp_load "$1"
+elif declare -F _completion_loader >/dev/null; then _completion_loader "$1"
+else exit 1
+fi
+complete -p "$1" >/dev/null || exit 1
+`
+		for _, name := range []string{"lmx", "leapmux"} {
+			t.Run(name, func(t *testing.T) {
+				result := probe(t, name, load+candidate, dependency)
+				assert.Contains(t, strings.Split(result, "\n"), "candidate-found")
+			})
+		}
+	})
+}

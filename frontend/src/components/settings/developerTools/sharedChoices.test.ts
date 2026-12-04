@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SetupShell, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
+import { SetupShell, SetupState, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
 import { setupHost } from '~/test-support/developerTools'
 
 import { effectiveChoice, initialTask, projectChoices, setOverride, sharedFields } from './sharedChoices'
@@ -22,6 +22,20 @@ describe('sharedFields', () => {
     expect(projectChoices(hosts[2]!, checked).changes).toEqual([])
     expect(setOverride(checked, field.field.id, undefined, field.eligible)).toEqual({})
     expect(setOverride(checked, field.field.id, true, [field.eligible[0]!])).toEqual({})
+  })
+  it('excludes a protected startup entry while retaining its completion scripts', () => {
+    const host = setupHost('build')
+    const [resource] = host.resources
+    resource!.state = SetupState.NEEDS_REVIEW
+    resource!.reason = 'Multiple directory entries refer to this file.'
+    const profile = [
+      ...sharedFields([host], {}).values(),
+    ].find(row => row.field.shell === SetupShell.NUSHELL)!
+    expect(profile.machines.size).toBe(0)
+    expect([...profile.reasons]).toEqual(['developer@build · Multiple directory entries refer to this file.'])
+    const intent = projectChoices(host, { [profile.field.id]: false })
+    expect(intent.tools).toContain(SetupTool.COMPLETION)
+    expect(intent.changes).toEqual([])
   })
   it('changes the Worker startup policy without enrolling first-time skill installation', () => {
     const host = setupHost('worker')

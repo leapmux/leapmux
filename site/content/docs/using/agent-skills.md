@@ -61,8 +61,8 @@ Open **Preferences → Developer tools**. **Chat & Composer → Agent skills** o
 
 1. Select the destinations and open **Review setup**.
 2. Choose **Agent Skills**, the skills, and their target directories. Selecting only Claude's directory writes only there. The review identifies existing copies when two harnesses discover the same skill.
-3. Choose whether to update skills at Worker startup. Each Worker keeps its own choice. Removing a skill or directory from this selection retains the files already installed there.
-4. Review the resolved directories and files on each machine. Apply the changes. To remove an installed copy, explicitly run `leapmux skill uninstall` for its target.
+3. Choose whether to update skills at Worker startup. Each Worker refreshes every selected skill in every selected directory. Unchecking a skill or directory keeps its installed files.
+4. Review the resolved directories and files on each machine. Apply the changes. Open **Review uninstall** under **Agent Skills** to remove owned copies from specific directories. If one of those directories is in the Worker's selection, uninstall also removes that skill from the Worker's selection across all directories. The review lists the files that stop receiving updates and the copies that stay installed.
 
 {{< /tab >}}
 

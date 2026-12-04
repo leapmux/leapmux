@@ -1,5 +1,6 @@
+import { Buffer } from 'node:buffer'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { elevateSessionViaAPI, TEST_ADMIN_PASSWORD } from './helpers/api'
@@ -15,7 +16,7 @@ interface CLIReview {
     operation_id?: string
     review?: { changes?: Array<{ paths?: string[], actionable?: boolean, action?: string }> }
     status?: {
-      installed_shells?: Array<{ shell: string, executable: string, profile_id: string }>
+      installed_shells?: Array<{ shell: string, executable: string, profile_id: string, interactive_profile?: string }>
       resources?: Array<{ id: string, revision: string, path: string, state: string }>
     }
     receipt?: {
@@ -75,7 +76,14 @@ test.describe('developer tools CLI', () => {
       family,
       '--json',
     ]))
-    expect(installed.destinations[0]!.status!.installed_shells!.every(s => s.shell === shell)).toBe(true)
+    const inventory = installed.destinations[0]!.status!
+    expect(new Set(inventory.installed_shells!.map(s => s.shell))).toEqual(new Set([shell]))
+    for (const path of paths) {
+      expect(inventory.resources).toContainEqual(expect.objectContaining({
+        path,
+        state: 'SETUP_STATE_UNVERIFIED',
+      }))
+    }
     result(await runDeveloperToolsCLI(home, [
       'completion',
       'uninstall',
@@ -85,6 +93,50 @@ test.describe('developer tools CLI', () => {
     ]))
     for (const path of paths)
       expect(existsSync(path)).toBe(false)
+  })
+
+  test('removes the managed startup block twice without changing the surrounding profile', async () => {
+    const home = join(createTestDirectory('developer-tools-uninstall-'), 'home')
+    const status = result<CLIReview>(await runDeveloperToolsCLI(home, [
+      'completion',
+      'status',
+      'bash',
+      '--json',
+    ]))
+    const profile = status.destinations[0]!.status!.installed_shells!.find(s => s.shell === 'SETUP_SHELL_BASH' && s.interactive_profile)?.interactive_profile
+    expect(profile).toBe(join(home, '.bashrc'))
+    const before = Buffer.from('# User profile\nexport KEEP_SETTING=first\n')
+    writeFileSync(profile!, before)
+
+    const applied = result<CLIReview>(await runDeveloperToolsCLI(home, [
+      'completion',
+      'install',
+      'bash',
+      '--startup-file',
+      'bash',
+      '--yes',
+      '--json',
+    ]))
+    expect(applied.destinations[0]!.receipt!.items).toContainEqual(expect.objectContaining({
+      action: 'SETUP_ACTION_EDIT_PROFILE',
+      outcome: 'SETUP_OUTCOME_APPLIED',
+      paths: [profile],
+    }))
+    expect(readFileSync(profile!, 'utf8')).toContain('>>> LeapMux completion >>>')
+    const after = Buffer.from('export KEEP_SETTING_AFTER=second\n')
+    writeFileSync(profile!, after, { flag: 'a' })
+    const expected = Buffer.concat([before, after])
+
+    for (let run = 0; run < 2; run++) {
+      result(await runDeveloperToolsCLI(home, [
+        'completion',
+        'uninstall',
+        'bash',
+        '--yes',
+        '--json',
+      ]))
+      expect(readFileSync(profile!)).toEqual(expected)
+    }
   })
 
   test('preserves an admitted operation on recovery and backs up one reviewed skill edit', async () => {
@@ -101,6 +153,12 @@ test.describe('developer tools CLI', () => {
     expect(original.state).toBe('SETUP_RUN_STATE_COMPLETE')
     const file = join(home, '.agents', 'skills', 'leapmux-review', 'SKILL.md')
     const sibling = join(home, '.agents', 'skills', 'leapmux', 'SKILL.md')
+    const marker = join(dirname(file), '.leapmux-skill.json')
+    const siblingMarker = join(dirname(sibling), '.leapmux-skill.json')
+    const fileIdentity = () => (JSON.parse(readFileSync(marker, 'utf8')) as { file_identities: Record<string, string> }).file_identities['SKILL.md']
+    const originalIdentity = fileIdentity()
+    expect(originalIdentity).toBeTruthy()
+    const originalSiblingMarker = readFileSync(siblingMarker, 'utf8')
     const bundled = readFileSync(file, 'utf8')
     const edited = '# Keep this local edit until exact repair\n'
     const otherEdit = '# Preserve this other local edit\n'
@@ -144,7 +202,8 @@ test.describe('developer tools CLI', () => {
       '--json',
     ]))
     const actionablePaths = review.destinations[0]!.review!.changes!.filter(c => c.actionable).flatMap(c => c.paths ?? [])
-    expect(actionablePaths).toEqual([file])
+    expect(actionablePaths).toEqual([file, marker])
+    expect(fileIdentity()).toBe(originalIdentity)
     expect(readFileSync(file, 'utf8')).toBe(edited)
     const repair = result<CLIReview>(await runDeveloperToolsCLI(home, [
       'setup',
@@ -158,6 +217,9 @@ test.describe('developer tools CLI', () => {
     expect(item.outcome).toBe('SETUP_OUTCOME_APPLIED')
     expect(readFileSync(item.backup_path!, 'utf8')).toBe(edited)
     expect(readFileSync(file, 'utf8')).toBe(bundled)
+    expect(fileIdentity()).toBeTruthy()
+    expect(fileIdentity()).not.toBe(originalIdentity)
+    expect(readFileSync(siblingMarker, 'utf8')).toBe(originalSiblingMarker)
     expect(readFileSync(sibling, 'utf8')).toBe(otherEdit)
     const inventory = result<{ units: unknown[] }>(await runDeveloperToolsCLI(home, ['setup', 'reconcile-local', '--json']))
     expect(inventory.units).toEqual([])

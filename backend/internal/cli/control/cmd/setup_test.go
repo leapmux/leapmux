@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -25,6 +26,8 @@ import (
 	"github.com/leapmux/leapmux/internal/shelldiscovery"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/util/version"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -42,6 +45,11 @@ func newSetupFixture(t *testing.T) setupCLIFixture {
 	require.NoError(t, os.MkdirAll(dir, 0700))
 	exe := filepath.Join(home, "leapmux")
 	testutil.WriteExecutable(t, exe, "#!/bin/sh\nexit 1\n")
+	return setupFixtureAtHome(t, home)
+}
+
+func setupFixtureAtHome(t *testing.T, home string) setupCLIFixture {
+	dir := filepath.Join(home, ".local", "bin")
 	config := developertools.Config{Account: func(context.Context) (developertools.Account, error) {
 		return developertools.Account{ID: "test", Name: "fixture", Home: home, LocalData: home, InstallationID: "cli-fixture"}, nil
 	}, Getenv: func(k string) string {
@@ -49,14 +57,28 @@ func newSetupFixture(t *testing.T) setupCLIFixture {
 			return dir
 		}
 		return ""
-	}, Shells: func() shelldiscovery.Inventory { return shelldiscovery.Inventory{} }, CommandSource: exe}
+	}, Shells: func() shelldiscovery.Inventory { return shelldiscovery.Inventory{} }, CommandSource: filepath.Join(home, "leapmux")}
 	return setupCLIFixture{t, home, config}
 }
+func (f *setupCLIFixture) useCompletionShell(name string) {
+	f.t.Helper()
+	f.config.Generator = f.config.CommandSource
+	testutil.WriteExecutable(f.t, f.config.Generator, "#!/bin/sh\ncase \"$1\" in --version) echo "+version.Format()+";; completion) printf 'completion for %s\\n' \"$2\";; esac\n")
+	executable := "/bin/" + name
+	f.config.Shells = func() shelldiscovery.Inventory {
+		return shelldiscovery.Inventory{Paths: []string{executable}, Default: executable}
+	}
+}
+
 func (f setupCLIFixture) run(args ...string) cliOutcome {
 	f.t.Helper()
 	var out, stderr bytes.Buffer
 	ctx := cli.WithLocalSetupHost(f.t.Context(), developertools.New(f.config))
-	code := cli.Execute(ctx, NewCommand(), args, strings.NewReader(""), &out, &stderr)
+	root := NewCommand()
+	completion := &cobra.Command{Use: "completion"}
+	AddCompletionManagement(completion)
+	root.AddCommand(completion)
+	code := cli.Execute(ctx, root, args, strings.NewReader(""), &out, &stderr)
 	return cliOutcome{Stdout: out.String(), Stderr: stderr.String(), Code: code}
 }
 func TestSetupCLIUsageBeforeWrites(t *testing.T) {
@@ -133,6 +155,105 @@ func TestSetupCLIRetiresUnknownDispatchBeforeReview(t *testing.T) {
 	assert.Contains(t, retired.Stdout, "SETUP_RUN_STATE_RETIRED")
 	after := f.run("setup", "history", "--json")
 	assert.Contains(t, after.Stdout, "\"admission\":\"retired\"")
+}
+
+func TestLocalSetupCLIRefusesReviewUntilMixedDispatchIsRetired(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("installs POSIX command links")
+	}
+	isolateCLIEnv(t)
+	f := newSetupFixture(t)
+	host := developertools.New(f.config)
+	status, err := host.Inspect(t.Context(), nil)
+	require.NoError(t, err)
+	identity := new(setupIdentityHub)
+	const owner = "owner"
+	identity.owner.Store(owner)
+	mux := http.NewServeMux()
+	service := connect.NewServer()
+	rpc.RegisterWorkerManagementServiceHandler(service, identity)
+	connecthttp.Mount(mux, service)
+	hub := hubtransporttest.NewServer(t, mux)
+	t.Cleanup(hub.Close)
+	liveCredentialFor(t, hub.URL)
+	local := developertools.OutgoingDestination{DestinationID: status.DestinationId, OperationID: uuid.NewString(), Route: "local", Admission: "unknown"}
+	worker := developertools.OutgoingDestination{DestinationID: "worker-account", WorkerID: "worker", OperationID: uuid.NewString(), Route: hub.URL, Admission: "unknown"}
+	batch := developertools.OutgoingBatch{BatchID: uuid.NewString(), AuthorityID: setupAuthority(hub.URL, owner), Destinations: []developertools.OutgoingDestination{local, worker}}
+	require.NoError(t, host.SaveOutgoing(t.Context(), batch))
+
+	for _, mode := range []string{"--dry-run", "--yes"} {
+		out := f.run("setup", "--path", mode, "--json")
+		assert.NotEqual(t, cli.ExitOK, out.Code, out.Stdout)
+		assert.Contains(t, out.Stdout, local.OperationID)
+		assert.NotContains(t, out.Stdout, worker.OperationID)
+		assert.NotContains(t, out.Stdout, "SETUP_ACTION_INSTALL_COMMAND")
+		assert.NoFileExists(t, filepath.Join(f.home, ".local", "bin", "leapmux"))
+	}
+	retired := f.run("setup", "retire", local.OperationID, "--hub", hub.URL, "--yes", "--json")
+	require.Equal(t, cli.ExitOK, retired.Code, retired.Stdout+retired.Stderr)
+	require.Contains(t, retired.Stdout, "SETUP_RUN_STATE_RETIRED")
+	out := f.run("setup", "--path", "--yes", "--json")
+	require.Equal(t, cli.ExitOK, out.Code, out.Stdout+out.Stderr)
+	assert.FileExists(t, filepath.Join(f.home, ".local", "bin", "leapmux"))
+}
+
+func TestCompletionStatusScopesPendingItemsToSelectedFamily(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX Bash and zsh fixtures")
+	}
+	f := newSetupFixture(t)
+	bash, zsh := filepath.Join(f.home, "bash"), filepath.Join(f.home, "zsh")
+	for _, exe := range []string{bash, zsh} {
+		testutil.WriteExecutable(t, exe, "#!/bin/sh\nexit 1\n")
+	}
+	generator := filepath.Join(f.home, "generator")
+	testutil.WriteExecutable(t, generator, "#!/bin/sh\nif [ \"$1\" = --version ]; then\n  printf '%s\\n' '"+version.Format()+"'\nelse\n  printf 'fixture completion for leapmux\\n'\nfi\n")
+	f.config.Generator = generator
+	f.config.Shells = func() shelldiscovery.Inventory {
+		return shelldiscovery.Inventory{Paths: []string{bash, zsh}, Default: zsh}
+	}
+	bashInstall := f.run("completion", "install", "bash", "--yes", "--json")
+	require.Equal(t, cli.ExitOK, bashInstall.Code, bashInstall.Stdout+bashInstall.Stderr)
+	protectedSkill := filepath.Join(f.home, ".agents", "skills", "leapmux-review", "SKILL.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(protectedSkill), 0o700))
+	require.NoError(t, os.WriteFile(protectedSkill, []byte("keep this unrelated skill"), 0o600))
+	mixedInstall := f.run("setup", "--completion", "--shell", "zsh", "--skills", "--yes", "--json")
+	require.NotEqual(t, cli.ExitOK, mixedInstall.Code, "the protected skill should require review")
+	status := func(args ...string) setupDestinationResult {
+		out := f.run(append(args, "--json")...)
+		require.Equal(t, cli.ExitOK, out.Code, out.Stdout+out.Stderr)
+		var report struct {
+			Data struct {
+				Destinations []setupDestinationResult
+			}
+		}
+		require.NoError(t, json.Unmarshal([]byte(out.Stdout), &report))
+		require.Len(t, report.Data.Destinations, 1)
+		return report.Data.Destinations[0]
+	}
+	all := status("setup", "status")
+	require.Len(t, all.History, 2)
+	require.True(t, slices.ContainsFunc(all.Outstanding, func(item setupOutstandingItem) bool {
+		return slices.Contains(item.Paths, protectedSkill)
+	}))
+	bashOnly := status("completion", "status", "bash")
+	zshOnly := status("completion", "status", "zsh")
+	require.Len(t, bashOnly.History, 1)
+	require.Len(t, zshOnly.History, 1)
+	assert.NotEqual(t, bashOnly.History[0].OperationId, zshOnly.History[0].OperationId)
+	require.True(t, slices.ContainsFunc(all.History, func(summary *pb.SetupResultSummary) bool {
+		return summary.OperationId == zshOnly.History[0].OperationId && summary.OutstandingItems > zshOnly.History[0].OutstandingItems
+	}))
+	for _, selected := range []setupDestinationResult{bashOnly, zshOnly} {
+		require.NotEmpty(t, selected.Outstanding)
+		assert.EqualValues(t, len(selected.Outstanding), selected.History[0].OutstandingItems)
+		for _, item := range selected.Outstanding {
+			assert.Equal(t, selected.History[0].OperationId, item.OperationID)
+		}
+	}
+	implicit := status("completion", "status")
+	assert.Equal(t, zshOnly.History, implicit.History)
+	assert.Equal(t, zshOnly.Outstanding, implicit.Outstanding)
 }
 func TestSetupCLIRepairRequiresCurrentRevisionAndOneResource(t *testing.T) {
 	if runtime.GOOS == "windows" {

@@ -15,7 +15,7 @@ func checkDirectoryWrite(dir *os.File) (bool, bool, error) {
 	if stat.Flags&unix.MNT_RDONLY != 0 {
 		return false, true, nil
 	}
-	err := unix.Faccessat(int(dir.Fd()), ".", unix.W_OK, unix.AT_EACCESS)
+	err := unix.Faccessat(int(dir.Fd()), ".", unix.W_OK|unix.X_OK, unix.AT_EACCESS)
 	if errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM) {
 		return false, false, nil
 	}

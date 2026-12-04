@@ -1855,7 +1855,8 @@ export const AppShell: Component = () => {
     />
   )
 
-  const invitation = <Show when={isTauriApp() && centerReady() && isWorkspaceRoute()}><DeveloperToolsInvitation /></Show>
+  // Keep the invitation owned by the shell while its active workspace changes.
+  const invitation = isTauriApp() && <DeveloperToolsInvitation ready={shellChromeVisible() && centerReady() && isWorkspaceRoute()} />
 
   const MobileShellLayer = () => (
     <MobileLayout

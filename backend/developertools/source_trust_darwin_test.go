@@ -23,11 +23,14 @@ func (i rootOwnedInfo) Sys() any {
 func TestSystemSourceChecksDarwinACL(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "source")
 	require.NoError(t, os.WriteFile(file, []byte("source"), 0o600))
-	info, err := os.Lstat(file)
+	handle, err := os.Open(file)
 	require.NoError(t, err)
-	require.True(t, systemObjectTrusted(file, rootOwnedInfo{info}))
+	defer func() { _ = handle.Close() }()
+	info, err := handle.Stat()
+	require.NoError(t, err)
+	require.True(t, systemObjectTrusted(handle, rootOwnedInfo{info}))
 	cmd := exec.CommandContext(t.Context(), "/bin/chmod", "+a", "everyone allow write", file)
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s", output)
-	assert.False(t, systemObjectTrusted(file, rootOwnedInfo{info}))
+	assert.False(t, systemObjectTrusted(handle, rootOwnedInfo{info}))
 }

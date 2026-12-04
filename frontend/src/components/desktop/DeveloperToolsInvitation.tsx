@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createSignal, on, onCleanup, Show } from 'solid-js'
 import { platformBridge } from '~/api/platformBridge'
 import { openPreferences } from '~/components/shell/UserMenuState'
 import { setupSession } from '~/lib/developerToolsReceipts'
@@ -6,13 +6,20 @@ import { createLogger } from '~/lib/logger'
 import * as styles from './DeveloperToolsInvitation.css'
 
 const log = createLogger('developerToolsInvitation')
-export function DeveloperToolsInvitation() {
+export function DeveloperToolsInvitation(props: { ready: boolean }) {
   const [show, setShow] = createSignal(false)
+  let claimStarted = false
   let disposed = false
   onCleanup(() => {
     disposed = true
   })
-  onMount(async () => {
+  createEffect(on(() => props.ready, (ready) => {
+    if (ready && !claimStarted) {
+      claimStarted = true
+      void claim()
+    }
+  }))
+  async function claim() {
     try {
       const session = setupSession()
       const claimed = await platformBridge.claimSetupSuggestion()
@@ -23,12 +30,12 @@ export function DeveloperToolsInvitation() {
     catch (err) {
       log.debug('Could not check for a developer tools invitation', err)
     }
-  })
+  }
   function dismiss() {
     setShow(false)
   }
   return (
-    <Show when={show()}>
+    <Show when={props.ready && show()}>
       <aside class={styles.banner} aria-label="Developer tools invitation">
         <strong>Set up developer tools</strong>
         <span>Choose command-line tools, shell completion, and Agent Skills for your machines.</span>

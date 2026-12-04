@@ -672,9 +672,9 @@ export function appendSetupVerification(account: StorageAccount, batchId: string
   return appendVerificationHistory(account, batchId, parent, operationId, known)
 }
 
-export function deleteSetupBatch(account: StorageAccount, batchId: string): Promise<void> {
+export function deleteSetupBatch(account: StorageAccount, batch: SetupBatch): Promise<void> {
   checkSetupHistoryAccount(account)
-  return removeSetupHistory(account, batchId)
+  return removeSetupHistory(account, batch)
 }
 
 /** Returns the TTL in ms for a registered localStorage name, or null if unknown. */

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -51,9 +52,9 @@ func TestInspectCommandsPreservesForeignEntries(t *testing.T) {
 	}
 	link := filepath.Join(dir, "lmx")
 	require.NoError(t, os.Symlink("missing-cli", link))
-	state, _ := commandObservation(link, "", nil)
+	state, _ := commandObservation(link, nil)
 	assert.Equal(t, leapmuxv1.SetupState_SETUP_STATE_UNMANAGED, state)
-	state, _ = commandObservation(link, "", &leapmuxv1.SetupManagedFile{Path: link, LinkTarget: "missing-cli"})
+	state, _ = commandObservation(link, &leapmuxv1.SetupManagedFile{Path: link, LinkTarget: "missing-cli"})
 	assert.Equal(t, leapmuxv1.SetupState_SETUP_STATE_OWNED_BROKEN, state)
 }
 
@@ -122,4 +123,135 @@ func TestAlreadyUsableExternalCommandKeepsItsPlaceOnPath(t *testing.T) {
 	require.NoError(t, err)
 	assert.NoFileExists(t, filepath.Join(userDir, commandFilename("leapmux")))
 	assert.FileExists(t, filepath.Join(userDir, commandFilename("lmx")))
+}
+
+func TestCommandDirectoryRequiresAtLeastOneUsableSpelling(t *testing.T) {
+	h, a := fileTestHost(t)
+	userDir := commandDirectories(a, h.config.Getenv, nil)[0].path
+	earlier := filepath.Join(a.Home, "earlier")
+	require.NoError(t, os.Mkdir(earlier, 0o700))
+	h.config.Getenv = func(key string) string {
+		if key == "PATH" {
+			return earlier + string(os.PathListSeparator) + userDir
+		}
+		return ""
+	}
+	for _, name := range []string{"leapmux", "lmx"} {
+		testutil.WriteExecutable(t, filepath.Join(earlier, commandFilename(name)), "another tool")
+	}
+	applicable := func() bool {
+		t.Helper()
+		scan, err := h.Inspect(t.Context(), nil)
+		require.NoError(t, err)
+		for _, option := range scan.Options {
+			if option.GetKey().GetCliDirectory() == leapmuxv1.SetupDirectory_SETUP_DIRECTORY_USER {
+				return option.Applicable
+			}
+		}
+		t.Fatal("user command directory missing")
+		return false
+	}
+	assert.False(t, applicable())
+	require.NoError(t, os.Remove(filepath.Join(earlier, commandFilename("lmx"))))
+	assert.True(t, applicable())
+}
+
+func TestNativeSetupUsesAccountPATHAndDisclosesUnknownPrecedence(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses the Unix account's conventional bin directory")
+	}
+	_, a := newTestHost(t)
+	t.Setenv("PATH", "")
+	t.Setenv("LEAPMUX_DEFAULT_SHELL", "")
+	t.Setenv("SHELL", "")
+	dir := filepath.Join(a.Home, "bin")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	nu := filepath.Join(dir, "nu")
+	testutil.WriteExecutable(t, nu, "nu fixture")
+	lmx := filepath.Join(dir, "lmx")
+	testutil.WriteExecutable(t, lmx, "lmx fixture")
+	source := filepath.Join(a.Home, "bundled")
+	testutil.WriteExecutable(t, source, "source fixture")
+	h := New(Config{Account: func(context.Context) (Account, error) { return a, nil }, CommandSource: source})
+	status, err := h.Inspect(t.Context(), nil)
+	require.NoError(t, err)
+	assert.True(t, slices.ContainsFunc(status.InstalledShells, func(shell *leapmuxv1.SetupShellInstallation) bool { return shell.Executable == nu }))
+	for _, option := range status.Options {
+		if option.GetKey().GetCliDirectory() == leapmuxv1.SetupDirectory_SETUP_DIRECTORY_USER {
+			assert.Contains(t, option.Reason, unknownPATHPrecedence)
+		}
+	}
+	var found bool
+	for _, row := range status.Resources {
+		if row.Name == "lmx" && row.GetKey().GetCliDirectory() == leapmuxv1.SetupDirectory_SETUP_DIRECTORY_USER {
+			found = true
+			assert.Equal(t, lmx, row.ResolvedPath)
+		}
+	}
+	require.True(t, found)
+	review, err := h.Preview(t.Context(), &leapmuxv1.PreviewSetupRequest{Intent: &leapmuxv1.SetupIntent{
+		DestinationId: status.DestinationId, Mode: leapmuxv1.SetupMode_SETUP_MODE_CONFIGURE, Tools: []leapmuxv1.SetupTool{leapmuxv1.SetupTool_SETUP_TOOL_COMMANDS},
+	}})
+	require.NoError(t, err)
+	assert.Contains(t, review.Notes, unknownPATHPrecedence)
+}
+
+func TestNativeSetupSeparatesPATHFromConventionalDiscovery(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses Unix account directory conventions")
+	}
+	_, a := newTestHost(t)
+	conventional := filepath.Join(a.Home, "bin")
+	destination := filepath.Join(a.Home, ".local", "bin")
+	require.NoError(t, os.MkdirAll(conventional, 0o700))
+	source := filepath.Join(a.Home, "bundled")
+	testutil.WriteExecutable(t, source, "CLI fixture")
+	for _, spelling := range []string{"leapmux", "lmx"} {
+		testutil.WriteExecutable(t, filepath.Join(conventional, spelling), "another tool")
+	}
+	h := New(Config{Account: func(context.Context) (Account, error) { return a, nil }, CommandSource: source})
+	older := filepath.Join(a.Home, "other-bin")
+	require.NoError(t, os.MkdirAll(older, 0o700))
+	for _, spelling := range []string{"leapmux", "lmx"} {
+		testutil.WriteExecutable(t, filepath.Join(older, spelling), "another tool")
+	}
+	for _, launcherPath := range []string{"", destination, older + string(os.PathListSeparator) + destination} {
+		t.Setenv("PATH", launcherPath)
+		scan, err := h.newInventory(t.Context(), a, nil)
+		require.NoError(t, err)
+		dir := scan.directories[0]
+		assert.Equal(t, launcherPath != "", dir.onPath)
+		assert.Equal(t, destination, dir.path)
+		option := scan.reply.Options[0]
+		assert.True(t, option.Applicable)
+		assert.Contains(t, option.Reason, unknownPATHPrecedence)
+		if launcherPath == "" {
+			assert.Contains(t, option.Reason, "Add this directory to your interactive PATH")
+		}
+		candidate := conventional
+		if launcherPath != "" && launcherPath != destination {
+			candidate = older
+		}
+		for _, row := range scan.reply.Resources[:2] {
+			assert.Equal(t, filepath.Join(candidate, row.Name), row.ResolvedPath)
+			assert.Equal(t, leapmuxv1.SetupState_SETUP_STATE_ABSENT, row.State)
+		}
+	}
+}
+
+func TestProjectedCommandFollowsTheDeclaredExtensionOrder(t *testing.T) {
+	dir := t.TempDir()
+	batch := filepath.Join(dir, "lmx.cmd")
+	native := filepath.Join(dir, "lmx.exe")
+	testutil.WriteExecutable(t, batch, "batch fixture")
+	testutil.WriteExecutable(t, native, "CLI fixture")
+	dirs := []string{dir}
+	account := accountSearchPath{extensions: []string{".cmd", ".exe"}}
+	launcher := accountSearchPath{extensions: []string{".exe", ".cmd"}}
+	assert.Equal(t, native, launcher.winningCommand("lmx", dirs, nil))
+	assert.Equal(t, batch, account.winningCommand("lmx", dirs, nil))
+	require.NoError(t, os.Remove(native))
+	assert.Equal(t, batch, account.winningCommand("lmx", dirs, func(path string) bool { return path == native }))
+	require.NoError(t, os.Remove(batch))
+	assert.Equal(t, native, account.winningCommand("lmx", dirs, func(path string) bool { return path == native }))
 }

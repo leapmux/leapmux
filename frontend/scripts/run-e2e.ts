@@ -70,9 +70,9 @@ export function needsSetupFixture(projectRoot: string, filters?: string[]): bool
  * itself or a shard directory in it. The run states `runRoot` to the mock model server, whose guard refuses an
  * instruction file outside it (`tests/e2e/helpers/ancestorInstructions.ts`).
  */
-function privateRunEnvironment(env: NodeJS.ProcessEnv, runDir: string, runRoot: string): NodeJS.ProcessEnv {
+function privateRunEnvironment(env: NodeJS.ProcessEnv, runDir: string, runRoot: string, useSetupFixture = true): NodeJS.ProcessEnv {
   let fixtureBinary: string | undefined
-  if (env.LEAPMUX_E2E_SETUP_SOURCE) {
+  if (useSetupFixture && env.LEAPMUX_E2E_SETUP_SOURCE) {
     const directory = join(runDir, 'setup-bin')
     mkdirSync(directory, { mode: 0o700 })
     fixtureBinary = copyRunBinary(env.LEAPMUX_E2E_SETUP_SOURCE, directory)
@@ -384,7 +384,11 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
         copyFileSync(lastFailedSnapshot, lastFailedFile, constants.COPYFILE_EXCL)
         shardSelection = { ...shardSelection, lastFailedFile }
       }
-      const testEnv = shardReporterEnvironment(privateRunEnvironment(env, shardDir, runDir), shardArtifacts)
+      const selectedFiles = plan.kind === 'balanced'
+        ? plan.shards[index - 1]!.files.map(file => file.file)
+        : coverage.files
+      const useSetupFixture = selectedFiles.some(file => setupSpecs.includes(basename(file)))
+      const testEnv = shardReporterEnvironment(privateRunEnvironment(env, shardDir, runDir, useSetupFixture), shardArtifacts)
       const shardArgs = shardRunArgs(shardSelection, plan.kind === 'static'
         ? { index, total }
         : undefined)

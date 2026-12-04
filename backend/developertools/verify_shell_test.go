@@ -131,3 +131,40 @@ func TestBashVerificationUsesTheReviewedStartupScope(t *testing.T) {
 		})
 	}
 }
+
+func TestBashVerificationDistinguishesScriptLoaderAndCandidateFailures(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("requires native Bash")
+	}
+	for _, tc := range []struct {
+		name     string
+		script   bool
+		startup  string
+		expected error
+	}{
+		{"missing script", false, "", errBashScriptMissing},
+		{"missing loader", true, "", errBashLoaderUnavailable},
+		{"missing candidate", true, "_init_completion() { return 0; }\n__start_leapmux() { COMPREPLY=(other); }\ncomplete -F __start_leapmux lmx\n", errBashCandidateMissing},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, a := newTestHost(t)
+			h.config.Getenv = func(key string) string {
+				if key == "PATH" {
+					return a.Home
+				}
+				return ""
+			}
+			cmd := filepath.Join(a.Home, "lmx")
+			testutil.WriteExecutable(t, cmd, "fixture")
+			completions := filepath.Join(a.Home, "completions")
+			require.NoError(t, os.Mkdir(completions, 0o700))
+			if tc.script {
+				require.NoError(t, os.WriteFile(filepath.Join(completions, "lmx"), []byte("# fixture\n"), 0o600))
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(a.Home, ".bashrc"), []byte(tc.startup), 0o600))
+			v := shellVerification{winners: map[string]string{"lmx": cmd}, profile: &shellProfile{scriptDir: completions, installation: &pb.SetupShellInstallation{Executable: bash, Shell: pb.SetupShell_SETUP_SHELL_BASH, ProfileScope: "interactive"}}}
+			assert.ErrorIs(t, verifySpelling(t.Context(), h, a, v, "lmx"), tc.expected)
+		})
+	}
+}

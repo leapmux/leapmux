@@ -88,18 +88,22 @@ function sameMember(a: SetupMember, b: SetupMember) {
   return a.operationId === b.operationId && a.destinationId === b.destinationId && a.workerId === b.workerId
 }
 
+function sameMembership(current: SetupMember[], previous: SetupMember[]) {
+  return previous.length === current.length && current.every((member, index) => {
+    const old = previous[index]!
+    const attempts = old.verificationOperationIds ?? []
+    return sameMember(old, member) && attempts.length === (member.verificationOperationIds?.length ?? 0)
+      && attempts.every((id, i) => member.verificationOperationIds?.[i] === id)
+  })
+}
+
 /** Compare every attempt as well as every primary operation inside the write transaction. */
 async function checkSetupHistory(db: SetupHistoryDb, account: string, known: SetupBatch[]) {
   const current = await db.entries.where('account').equals(account).toArray()
   const byBatch = new Map(known.map(b => [b.batchId, b.destinations]))
   const matches = current.length === byBatch.size && current.every((row) => {
     const previous = byBatch.get(row.batchId)
-    return previous && previous.length === row.destinations.length && row.destinations.every((m, i) => {
-      const old = previous[i]!
-      const attempts = old.verificationOperationIds ?? []
-      return sameMember(old, m) && attempts.length === (m.verificationOperationIds?.length ?? 0)
-        && attempts.every((id, j) => m.verificationOperationIds?.[j] === id)
-    })
+    return previous && sameMembership(row.destinations, previous)
   })
   if (!matches)
     throw new Error('Setup history changed in another window. Refresh the results before continuing.')
@@ -130,9 +134,15 @@ export async function appendVerificationHistory(account: string, batchId: string
   })
 }
 
-export async function removeSetupHistory(account: string, batchId: string): Promise<void> {
+export async function removeSetupHistory(account: string, batch: SetupBatch): Promise<void> {
   const db = await historyConnection.open()
-  await db.entries.delete([account, batchId])
+  await db.transaction('rw', db.entries, async () => {
+    const key: [string, string] = [account, batch.batchId]
+    const current = await db.entries.get(key)
+    if (!current || !sameMembership(current.destinations, batch.destinations))
+      throw new Error('Setup history changed in another window. Refresh the results before continuing.')
+    await db.entries.delete(key)
+  })
 }
 
 /**

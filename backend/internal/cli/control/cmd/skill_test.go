@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -10,12 +11,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/developertools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
@@ -356,6 +359,7 @@ type fakeWorkerSkill struct {
 }
 
 type skillWorkerDispatcher struct {
+	nextResult  *leapmuxv1.UpdateWorkerSkillsResponse
 	mu          sync.Mutex
 	methods     []string
 	updates     []*leapmuxv1.UpdateWorkerSkillsRequest
@@ -505,6 +509,11 @@ func (d *skillWorkerDispatcher) DispatchWith(_ context.Context, _ channel.Caller
 			d.nextErrCode = codes.OK
 			d.nextErrMsg = ""
 			_ = w.SendError(int32(code), msg)
+			return
+		}
+		if d.nextResult != nil {
+			writeProtoResponse(w, d.nextResult)
+			d.nextResult = nil
 			return
 		}
 		if in.AutoSync != nil {
@@ -1221,4 +1230,71 @@ func TestSkillCLILocalDryRunKeepsInstalledFiles(t *testing.T) {
 			assert.Contains(t, string(raw), "name: leapmux")
 		}
 	}
+}
+
+func TestSkillCLILocalPartialResultPrintsOnceAndExitsNonzero(t *testing.T) {
+	home := setupTestDir(t)
+	first, second := filepath.Join(home, "first"), filepath.Join(home, "second")
+	name := "leapmux-review"
+	success := filepath.Join(first, name, "SKILL.md")
+	failure := filepath.Join(second, name, "SKILL.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(success), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Dir(failure), 0o700))
+	require.NoError(t, os.WriteFile(success, []byte("local edit"), 0o600))
+	host := developertools.New(developertools.Config{
+		Account: func(context.Context) (developertools.Account, error) {
+			return developertools.Account{ID: "fixture", Home: home, LocalData: home, InstallationID: "partial"}, nil
+		},
+		Now: func() time.Time {
+			require.NoError(t, os.WriteFile(failure, []byte("concurrent local file"), 0o600))
+			return time.Now()
+		},
+	})
+	var stdout, stderr bytes.Buffer
+	ctx := cli.WithLocalSetupHost(t.Context(), host)
+	code := cli.Execute(ctx, leapmuxRoot(NewCommand()), []string{"skill", "install", name, "--target", "dir:" + first, "--target", "dir:" + second, "--force", "--json"}, strings.NewReader(""), &stdout, &stderr)
+	require.Equal(t, cli.ExitFailure, code, stderr.String())
+	assert.Empty(t, stderr.String())
+	var result struct {
+		Data skillMutationResult `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &result), stdout.String())
+	assert.NotEmpty(t, result.Data.Failure)
+	require.Len(t, result.Data.Results, 2)
+	assert.Equal(t, success, result.Data.Results[0].Path)
+	assert.Equal(t, "updated", result.Data.Results[0].Action)
+	assert.FileExists(t, result.Data.Results[0].BackupPath)
+	assert.Equal(t, failure, result.Data.Results[1].Path)
+	assert.Equal(t, "failed", result.Data.Results[1].Action)
+}
+
+func TestSkillCLIRemotePartialResultPrintsOnceAndExitsNonzero(t *testing.T) {
+	dispatcher := &skillWorkerDispatcher{nextResult: &leapmuxv1.UpdateWorkerSkillsResponse{
+		Failure: "Could not write the second root.",
+		Outcomes: []*leapmuxv1.WorkerSkillOutcome{
+			{Name: "leapmux-review", Target: "agents", Action: "updated", Path: "/first/SKILL.md", BackupPath: "/backups/first", Steps: []*leapmuxv1.SetupResultItem{
+				{Paths: []string{"/first/SKILL.md"}, Outcome: leapmuxv1.SetupOutcome_SETUP_OUTCOME_APPLIED, BackupPath: "/backups/first"},
+				{Paths: []string{"/first/other"}, Outcome: leapmuxv1.SetupOutcome_SETUP_OUTCOME_APPLIED, BackupPath: "/backups/other"},
+			}},
+			{Name: "leapmux-review", Target: "claude", Action: "failed", Path: "/second/SKILL.md", Steps: []*leapmuxv1.SetupResultItem{
+				{Paths: []string{"/second/SKILL.md"}, Outcome: leapmuxv1.SetupOutcome_SETUP_OUTCOME_FAILED, Detail: "Destination changed."},
+			}},
+		},
+	}}
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, dispatcher)
+	output := runControl(t, "skill", "install", "leapmux-review", "--worker", "worker-A")
+	require.Equal(t, cli.ExitFailure, output.Code, output.Stderr)
+	assert.Empty(t, output.Stderr)
+	var envelope struct {
+		Data skillMutationResult `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(output.Stdout), &envelope), output.Stdout)
+	assert.Equal(t, "worker-A", envelope.Data.WorkerID)
+	assert.Equal(t, "Could not write the second root.", envelope.Data.Failure)
+	require.Len(t, envelope.Data.Results, 2)
+	require.Len(t, envelope.Data.Results[0].Steps, 2)
+	assert.Equal(t, "/backups/other", envelope.Data.Results[0].Steps[1].BackupPath)
+	require.Len(t, envelope.Data.Results[1].Steps, 1)
+	assert.Equal(t, "failed", envelope.Data.Results[1].Steps[0].Outcome)
+	assert.Equal(t, "Destination changed.", envelope.Data.Results[1].Steps[0].Detail)
 }

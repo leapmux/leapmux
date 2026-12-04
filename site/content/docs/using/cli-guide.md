@@ -59,7 +59,7 @@ Open **Preferences → Developer tools** to inspect commands, shell completion a
 {{< screenshot src="preferences-developer-tools" alt="Developer tools in Preferences showing setup status and the selected machines" caption="Choose which machines to inspect or configure in Developer tools." >}}
 
 1. Select one or more destinations and choose **Review setup**.
-2. Choose the CLI directories, shells and skill directories to configure. **All detected shells** includes each supported shell installed on each selected machine. A count such as **2 of 3** shows availability. **Mixed** means the machines have different settings. Leave a mixed setting untouched to preserve each machine's choice.
+2. Choose the CLI directories, shells and skill directories to configure. **All detected shells** includes each supported shell installed on each selected machine. A count such as **2 of 3** shows availability. **Mixed** means the effective choices differ across machines or across eligible profiles on one machine. Different paths alone do not make a choice mixed. Leave a mixed choice untouched to preserve the individual settings.
 3. Choose **Review changes**. Each destination shows its account, absolute paths and proposed edits. An eligible startup-file edit starts selected. Clear that option to install the completion script alone.
 4. Choose **Apply selected**. Read the result for each machine. A result can include a backup path, a permission step or a shell that still needs verification. **Verify** starts a fresh shell on that machine and checks both `leapmux` and `lmx`.
 
@@ -78,11 +78,11 @@ A remote CLI credential needs the explicit `worker:setup` permission. Request `f
 
 ```sh
 leapmux auth login --hub https://hub.example.com --scope "worker:setup file:read"
-leapmux setup history
-leapmux setup result <operation-id>
+leapmux setup history --hub https://hub.example.com --worker name:build-box
+leapmux setup result <operation-id> --hub https://hub.example.com --worker name:build-box
 ```
 
-**Status** inspects the current installation. **History** records earlier operations, including work interrupted by a disconnect. Reopen the result before retrying. **Keep** acknowledges the reviewed local edit. A confirmed replacement backs up the original file first.
+**Status** inspects the current installation. **History** records earlier operations, including work interrupted by a disconnect. Without destination selectors, `leapmux setup history` lists local operations. Reopen the result before retrying. **Keep** acknowledges the reviewed local edit. A confirmed replacement backs up the original file first.
 
 ## Selecting targets
 

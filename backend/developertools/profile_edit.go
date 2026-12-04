@@ -143,6 +143,27 @@ func zshPlacement(text, loader string) (int, string, error) {
 	return pos, loader + "\nautoload -Uz compinit\ncompinit", nil
 }
 
+// bashLoaderPlacement accepts a reachable existing loader or an append after
+// declarations that setup can inspect without executing the startup file.
+func bashLoaderPlacement(prefix, loader string) (bool, error) {
+	prefix = bashInteractiveBody(prefix)
+	for prefix != "" {
+		if rest, ok := strings.CutPrefix(prefix, loader); ok && loader != "" && (rest == "" || strings.HasPrefix(rest, "\n")) {
+			return true, nil
+		}
+		line, rest, _ := strings.Cut(prefix, "\n")
+		line = strings.TrimSpace(line)
+		if loader != "" && line == loader {
+			return true, nil
+		}
+		if _, safe := bashStartupAssignment(line); !safe {
+			return false, errors.New("the Bash startup file needs review before adding or updating its completion loader")
+		}
+		prefix = rest
+	}
+	return false, nil
+}
+
 func editStartupProfile(raw []byte, p shellProfile, priorDigest string, remove, replace bool) (profileEdit, error) {
 	if !p.installation.GetProfileResolved() || p.loader == "" {
 		return profileEdit{}, errors.New("the startup file needs review")
@@ -195,7 +216,7 @@ func editStartupProfile(raw []byte, p shellProfile, priorDigest string, remove, 
 		if priorDigest == "" || blockDigest(removed) != priorDigest && (!replace || remove) {
 			return profileEdit{}, errors.New("the LeapMux block differs from the approved installation")
 		}
-	} else if !remove {
+	} else if !remove && p.installation.Shell != leapmuxv1.SetupShell_SETUP_SHELL_BASH {
 		offset := 0
 		for _, line := range strings.SplitAfter(normalized, "\n") {
 			if strings.TrimSpace(line) == p.loader || slices.Contains(p.existingLoaders, strings.TrimSpace(line)) {
@@ -213,6 +234,22 @@ func editStartupProfile(raw []byte, p shellProfile, priorDigest string, remove, 
 				return unchanged, nil
 			}
 			offset += len(line)
+		}
+	}
+	if !remove && p.installation.Shell == leapmuxv1.SetupShell_SETUP_SHELL_BASH {
+		if begin < 0 && p.usesBashAutoload {
+			return unchanged, nil
+		}
+		prefix, existing := normalized, p.loader
+		if begin >= 0 {
+			prefix, existing = normalized[:begin], ""
+		}
+		found, err := bashLoaderPlacement(prefix, existing)
+		if err != nil {
+			return profileEdit{}, err
+		}
+		if found && begin < 0 {
+			return unchanged, nil
 		}
 	}
 	loader := p.loader

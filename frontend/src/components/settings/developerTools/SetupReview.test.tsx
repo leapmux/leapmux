@@ -39,4 +39,38 @@ describe('SetupReview', () => {
     expect(screen.getByText('/a/SKILL.md')).toBeVisible()
     expect(screen.getByText('/a/keep.md')).toBeVisible()
   })
+  it('discloses a backup only for the existing startup file the host will replace', () => {
+    const destination = { route: 'build', label: 'Build', online: true }
+    render(() => (
+      <SetupReview
+        disabled={false}
+        onEdit={vi.fn()}
+        onApply={vi.fn()}
+        onRepair={vi.fn()}
+        rows={[
+          {
+            destination,
+            preview: create(PreviewSetupResponseSchema, {
+              changes: [
+                {
+                  action: SetupAction.EDIT_PROFILE,
+                  actionable: true,
+                  backsUpOriginal: true,
+                  paths: ['/build/.zshrc'],
+                },
+                {
+                  action: SetupAction.EDIT_PROFILE,
+                  actionable: true,
+                  paths: ['/build/.bashrc'],
+                },
+              ],
+            }),
+          },
+        ]}
+      />
+    ))
+    const disclosure = screen.getByText('Apply will save a backup of the original file.')
+    expect(disclosure.closest('article')).toHaveTextContent('/build/.zshrc')
+    expect(screen.getByText('/build/.bashrc').closest('article')).not.toHaveTextContent('backup')
+  })
 })

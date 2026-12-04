@@ -14,13 +14,30 @@ import (
 )
 
 type fileResource struct {
-	skill    *installedSkill
-	row      *pb.SetupResource
-	file     observedFile
-	observed bool
-	shell    *shellProfile
-	profiles []*shellProfile
-	managed  *pb.SetupManagedFile
+	skill        *installedSkill
+	row          *pb.SetupResource
+	file         observedFile
+	observed     bool
+	shell        *shellProfile
+	profiles     []*shellProfile
+	profilePaths []*pb.SetupProfilePath
+	managed      *pb.SetupManagedFile
+}
+
+func (r *fileResource) addProfilePath(p *shellProfile, observed observedFile) {
+	r.profiles = append(r.profiles, p)
+	path := p.installation.InteractiveProfile
+	for _, alias := range r.profilePaths {
+		if alias.Path == path {
+			if p.confirmedProfile.GetLeafRevision() != "" {
+				alias.ConfirmedLeafRevision = p.confirmedProfile.GetLeafRevision()
+			}
+			return
+		}
+	}
+	r.profilePaths = append(r.profilePaths, &pb.SetupProfilePath{
+		Path: path, ParentIdentity: observed.ancestor, ConfirmedLeafRevision: p.confirmedProfile.GetLeafRevision(),
+	})
 }
 
 func (h *Host) inspectFiles(ctx context.Context, scan *inventory, state *pb.SetupAccountState) error {
@@ -54,7 +71,7 @@ func (h *Host) inspectFiles(ctx context.Context, scan *inventory, state *pb.Setu
 			row.Revision = digestParts("unavailable", row.Id, row.Path, err.Error())
 		}
 		if p == nil {
-			if err == nil && o.missing != "" && row.ResolvedPath != "" {
+			if err == nil && o.missing != "" && row.ResolvedPath != "" && scan.path.precedenceKnown && slices.ContainsFunc(scan.path.directories, func(dir string) bool { return sameDirectory(dir, filepath.Dir(row.ResolvedPath)) }) {
 				external := true
 				for _, managed := range owned {
 					if samePath(managed.Path, row.ResolvedPath) && managed.InstalledObjectId != "" {
@@ -70,14 +87,11 @@ func (h *Host) inspectFiles(ctx context.Context, scan *inventory, state *pb.Setu
 					if (ae == nil && se == nil && os.SameFile(actual, source)) || (e == nil && externalLeapMux(winner)) {
 						row.State = pb.SetupState_SETUP_STATE_CURRENT
 						row.Reason = "The reported PATH already provides this command at " + row.ResolvedPath + "."
-					} else {
-						row.State = pb.SetupState_SETUP_STATE_SHADOWED
-						row.Reason = "Another executable already provides this command on the reported PATH. Review " + row.ResolvedPath + "."
 					}
 				}
 			}
 
-			if err == nil && o.missing == "" && record != nil {
+			if err == nil && o.missing == "" && record != nil && row.State != pb.SetupState_SETUP_STATE_SHADOWED {
 				switch {
 				case record.Path != row.Path || record.InstalledObjectId != o.identity.object:
 					row.State = pb.SetupState_SETUP_STATE_UNMANAGED
@@ -103,31 +117,46 @@ func (h *Host) inspectFiles(ctx context.Context, scan *inventory, state *pb.Setu
 			return nil
 		}
 
-		// Profiles can share one entry. Link count distinguishes an actual
-		// shared pathname from two hard links that a replacement would split.
+		// Group a shared entry even when the aliases use different ancestors.
+		// Separate leaf names stay separate, including hard links.
 		if isProfile {
-			group := filepath.Clean(row.Path)
-			if err == nil && o.missing == "" {
-				group = digestParts(o.ancestor, o.identity.object)
+			if err == nil && p.confirmedProfile.GetLeafRevision() != "" && !profileBindingMatches(p.confirmedProfile, &o) {
+				err = ErrReviewChanged
 			}
+			group := startupEntryKey(row.Path, o)
 			if shared := paths[group]; shared != nil {
 				delete(scan.files, row.Id)
-				shared.profiles = append(shared.profiles, p)
+				shared.addProfilePath(p, o)
+				o.ancestor = shared.file.ancestor
+				if o.missing != "" && shared.file.missing != "" {
+					o.missing = shared.file.missing
+				}
+				if err != nil || !shared.observed || o.revision() != shared.file.revision() {
+					shared.row.State = pb.SetupState_SETUP_STATE_NEEDS_REVIEW
+					shared.row.Reason = "The startup file changed while setup inspected its alternate paths."
+				}
 				shared.row.Qualifiers = append(shared.row.Qualifiers, row.Key)
 				return nil
 			}
 			paths[group] = entry
-			entry.profiles = []*shellProfile{p}
+			entry.addProfilePath(p, o)
 		}
 		switch {
 		case err != nil:
 			row.State = pb.SetupState_SETUP_STATE_NEEDS_REVIEW
 			row.Reason = err.Error()
+		case isProfile && record.GetInstalledDigest() != "" &&
+			(record.GetPath() != row.Path || record.GetInstalledObjectId() != o.identity.object):
+			row.State = pb.SetupState_SETUP_STATE_NEEDS_REVIEW
+			row.Reason = "A different file replaced the recorded startup file."
 		case o.missing != "":
 			row.State = pb.SetupState_SETUP_STATE_ABSENT
 		case o.identity.links > 1:
 			row.State = pb.SetupState_SETUP_STATE_NEEDS_REVIEW
 			row.Reason = "Multiple directory entries refer to this file."
+		case isProfile && !profileWritable(row.Path, o):
+			row.State = pb.SetupState_SETUP_STATE_NEEDS_REVIEW
+			row.Reason = "The existing startup file is read-only for this account."
 		case isProfile:
 			row.State = pb.SetupState_SETUP_STATE_UNVERIFIED
 		case record == nil || record.GetPath() != row.Path || record.GetInstalledObjectId() != o.identity.object:
@@ -165,11 +194,20 @@ func (h *Host) inspectFiles(ctx context.Context, scan *inventory, state *pb.Setu
 			id := digestParts("startup", path)
 			row := &pb.SetupResource{Id: id, Name: "Startup file", Key: profileKey(p.installation.ProfileId), Path: path, Qualifiers: []*pb.SetupKey{completionKey(p.installation.Shell)}}
 			if existing := scan.files[id]; existing != nil {
-				existing.profiles = append(existing.profiles, p)
+				if p.confirmedProfile != nil && !profileBindingMatches(p.confirmedProfile, &existing.file) {
+					existing.row.State = pb.SetupState_SETUP_STATE_NEEDS_REVIEW
+					existing.row.Reason = ErrReviewChanged.Error()
+				}
+				existing.addProfilePath(p, existing.file)
 				existing.row.Qualifiers = append(existing.row.Qualifiers, row.Key)
 			} else if err := add(row, p, true); err != nil {
 				return err
 			}
+		}
+	}
+	for _, r := range scan.files {
+		for _, alias := range r.profilePaths {
+			r.row.Revision = digestParts(r.row.Revision, alias.Path, alias.ParentIdentity, alias.ConfirmedLeafRevision)
 		}
 	}
 	for _, r := range scan.reply.Resources {
@@ -183,7 +221,7 @@ func (h *Host) inspectFiles(ctx context.Context, scan *inventory, state *pb.Setu
 	return nil
 }
 
-func (s *inventory) choices(intent *pb.SetupIntent) (map[string]bool, error) {
+func (s *inventory) choices(intent *pb.SetupIntent, rebuildingReview bool) (map[string]bool, error) {
 	fields := make(map[string]bool)
 	set := func(k *pb.SetupKey, selected bool) { id, _ := keyID(k); fields[id] = selected }
 	for _, o := range s.reply.Options {
@@ -199,6 +237,9 @@ func (s *inventory) choices(intent *pb.SetupIntent) (map[string]bool, error) {
 		k := choice.Key
 		if family := k.GetStartupFile(); family != 0 {
 			if !slices.ContainsFunc(s.profiles, func(p shellProfile) bool { return p.installation.Shell == family }) {
+				if rebuildingReview {
+					continue
+				}
 				return nil, errors.New("the selected shell is not installed")
 			}
 			familyUpdates[family] = choice.Selected
@@ -206,7 +247,8 @@ func (s *inventory) choices(intent *pb.SetupIntent) (map[string]bool, error) {
 		}
 		id, _ := keyID(k)
 		if _, ok := fields[id]; !ok {
-			if s.skills != nil && s.skills.problem != nil && (k.GetSkillName() != "" || k.GetSkillTarget() != "" || k.GetStartupUpdates() != nil) {
+			// Admission rejects signed changes that disappear from a rebuilt plan.
+			if rebuildingReview || s.skills != nil && s.skills.problem != nil && (k.GetSkillName() != "" || k.GetSkillTarget() != "" || k.GetStartupUpdates() != nil) {
 				continue
 			}
 			return nil, errors.New("a setup choice is unavailable on this destination")

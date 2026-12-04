@@ -62,6 +62,9 @@ func TerminalChoices() (shells []string, defaultShell string) {
 	return shells, defaultShell
 }
 
+// PlatformDefault returns the OS login shell hint without consulting user shell settings.
+func PlatformDefault() string { return detectDefaultShell() }
+
 func resolveDefaultShellOnce() string {
 	if shell := resolveShellEnv("LEAPMUX_DEFAULT_SHELL"); shell != "" {
 		slog.Debug("default shell from LEAPMUX_DEFAULT_SHELL", "shell", shell)
@@ -106,14 +109,20 @@ type Inventory struct {
 // Discover inspects the account's current PATH and the platform's shell locations.
 // It keeps separate invocation modes such as sh and bash for the same binary.
 func Discover() Inventory {
+	return DiscoverAccount(os.Getenv, filepath.SplitList(os.Getenv("PATH")), "")
+}
+
+// DiscoverAccount uses the destination's search directories and settings.
+// It does not run any shell initialization.
+func DiscoverAccount(getenv func(string) string, directories []string, preferred string) Inventory {
 	var candidates []string
 	if runtime.GOOS == "windows" {
-		if programs := os.Getenv("ProgramFiles"); filepath.IsAbs(programs) {
+		if programs := getenv("ProgramFiles"); filepath.IsAbs(programs) {
 			for _, edition := range []string{"7", "7-preview"} {
 				candidates = append(candidates, filepath.Join(programs, "PowerShell", edition, "pwsh.exe"))
 			}
 		}
-		if windows := os.Getenv("SystemRoot"); filepath.IsAbs(windows) {
+		if windows := getenv("SystemRoot"); filepath.IsAbs(windows) {
 			candidates = append(candidates, filepath.Join(windows, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"))
 		}
 	} else if f, err := os.Open("/etc/shells"); err == nil {
@@ -126,7 +135,7 @@ func Discover() Inventory {
 			}
 		}
 	}
-	directories := filepath.SplitList(os.Getenv("PATH"))
+	directories = append([]string(nil), directories...)
 	if runtime.GOOS != "windows" {
 		directories = append(directories, "/bin", "/usr/bin", "/usr/local/bin", "/opt/microsoft/powershell/7")
 		if runtime.GOOS == "darwin" {
@@ -135,38 +144,41 @@ func Discover() Inventory {
 			directories = append(directories, "/snap/bin")
 		}
 	}
-	preferred := resolveDefaultShellOnce()
-	if preferred != "" && filepath.Base(preferred) == preferred {
-		preferred, _ = exec.LookPath(preferred)
+	if preferred == "" {
+		preferred = detectDefaultShell()
 	}
-	return discover(preferred, directories, candidates)
+	hints := []string{getenv("LEAPMUX_DEFAULT_SHELL"), getenv("SHELL"), preferred}
+	return discover(hints, directories, candidates)
 }
 
-func discover(preferred string, directories, candidates []string) Inventory {
+func discover(hints, directories, candidates []string) Inventory {
 	var result Inventory
 	seen := make(map[string]bool)
-	add := func(path string) bool {
+	add := func(path string) string {
 		if !filepath.IsAbs(path) {
-			return false
+			return ""
+		}
+		if runtime.GOOS == "windows" && filepath.Ext(path) == "" {
+			path += ".exe"
 		}
 		path, err := exec.LookPath(path)
 		if err != nil {
-			return false
+			return ""
 		}
 		// Keep the invocation name when following a link. The same file can
 		// implement different shells depending on argv[0].
 		info, err := os.Stat(path)
 		if err != nil || !info.Mode().IsRegular() {
-			return false
+			return ""
 		}
 		resolved, err := filepath.EvalSymlinks(path)
 		if err != nil {
-			return false
+			return ""
 		}
 		key := BaseName(path) + "\x00" + resolved
 		if runtime.GOOS == "windows" {
 			if !strings.EqualFold(filepath.Ext(path), ".exe") {
-				return false
+				return ""
 			}
 			key = strings.ToLower(key)
 		}
@@ -174,10 +186,21 @@ func discover(preferred string, directories, candidates []string) Inventory {
 			seen[key] = true
 			result.Paths = append(result.Paths, path)
 		}
-		return true
+		return path
 	}
-	if add(preferred) {
-		result.Default = preferred
+	for _, hint := range hints {
+		if filepath.IsAbs(hint) {
+			result.Default = add(hint)
+		} else if hint != "" && filepath.Base(hint) == hint {
+			for _, dir := range directories {
+				if result.Default = add(filepath.Join(dir, hint)); result.Default != "" {
+					break
+				}
+			}
+		}
+		if result.Default != "" {
+			break
+		}
 	}
 	for _, dir := range directories {
 		if !filepath.IsAbs(dir) {

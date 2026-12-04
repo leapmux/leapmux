@@ -161,6 +161,7 @@ type ConnectionState struct {
 }
 
 type runCleanup struct {
+	setupAccount   func(context.Context) (developertools.Account, error)
 	inspectGate    *drain.Gate
 	closeDatabase  func(*sql.DB) error
 	closeDirectory func(*lifecycle.DirectoryLease) error
@@ -350,6 +351,9 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		WakeLock:                wakeLockTracker,
 		ShutdownDeadline:        shutdownDeadline,
 	})
+	if cleanup.setupAccount != nil {
+		wiring.Service.SetupAccount = cleanup.setupAccount
+	}
 
 	// Track external busy-work inspections so shutdown closes and drains them
 	// before wiring.Shutdown and before the deferred database close run.

@@ -20,11 +20,11 @@ func bundleIdentity() string {
 	return digestParts(b.Version, b.CommitHash, b.CommitTime, b.BuildTime, b.Branch)
 }
 
-func matchAdmitted(s journalStore, j *pb.SetupJournal, req *pb.ApplySetupRequest) (*pb.ApplySetupResponse, error) {
+func matchAdmitted(ctx context.Context, s journalStore, j *pb.SetupJournal, req *pb.ApplySetupRequest) (*pb.ApplySetupResponse, error) {
 	if !identicalAdmission(j.GetRequest(), req) {
 		return nil, ErrOperationConflict
 	}
-	r, err := s.publicReceipt(j)
+	r, err := s.linkedReceipt(ctx, j)
 	if err != nil {
 		return nil, err
 	}
@@ -62,6 +62,7 @@ func matchesCreatedParents(before, now *pb.SetupJournalStep, created []*pb.Setup
 	adjusted.ParentIdentity = now.ParentIdentity
 	adjusted.BeforeIdentity = now.BeforeIdentity
 	adjusted.MissingParentComponents = slices.Clone(now.MissingParentComponents)
+	adjusted.VerificationProjection = now.VerificationProjection
 	return proto.Equal(adjusted, now)
 }
 
@@ -84,7 +85,7 @@ func (h *Host) Apply(ctx context.Context, raw *pb.ApplySetupRequest) (*pb.ApplyS
 		return nil, errors.New("comparisons are preview-only")
 	}
 	if j, e := s.load(req.OperationId); e == nil {
-		return matchAdmitted(s, j, req)
+		return matchAdmitted(ctx, s, j, req)
 	} else if !errors.Is(e, ErrResultUnavailable) {
 		return nil, e
 	}
@@ -102,7 +103,7 @@ func (h *Host) Apply(ctx context.Context, raw *pb.ApplySetupRequest) (*pb.ApplyS
 	// Creating the private account store can also create an ancestor of an
 	// approved user tool directory. Collect the original observations first.
 	if _, e := os.Lstat(s.account.stateRoot()); errors.Is(e, os.ErrNotExist) {
-		before, err = h.makePlan(ctx, s, canonical)
+		before, err = h.planDestination(ctx, s, canonical, planOptions{rebuildingReview: true})
 		if err != nil {
 			return nil, err
 		}
@@ -124,13 +125,14 @@ func (h *Host) Apply(ctx context.Context, raw *pb.ApplySetupRequest) (*pb.ApplyS
 			if !errors.Is(e, ErrResultUnavailable) {
 				return e
 			}
-			plan, e := h.makePlan(ctx, s, canonical)
+			plan, e := h.planDestination(ctx, s, canonical, planOptions{rebuildingReview: true})
 			if e != nil {
 				return e
 			}
 			j = s.newJournal(req.OperationId, h.config.Now().UnixMilli())
 			j.Input = &pb.SetupJournal_Request{Request: req}
 			j.BundleIdentity = bundleIdentity()
+			j.PolicyDirectory = h.config.PolicyDirectory
 			j.CreatedDirectories = created
 			admitReviewed(j, req, plan, before, created)
 			if err := reserveUnits(ctx, s, j); err != nil {
@@ -155,10 +157,13 @@ func (h *Host) Apply(ctx context.Context, raw *pb.ApplySetupRequest) (*pb.ApplyS
 	}
 	if opLock != nil {
 		if err := h.executeJournal(ctx, s, j); err != nil {
+			if h.command != nil {
+				return &pb.ApplySetupResponse{Receipt: receiptForDisplay(j)}, err
+			}
 			return nil, err
 		}
 	}
-	r, err := s.publicReceipt(j)
+	r, err := s.linkedReceipt(ctx, j)
 	if err != nil {
 		return nil, err
 	}
@@ -166,9 +171,9 @@ func (h *Host) Apply(ctx context.Context, raw *pb.ApplySetupRequest) (*pb.ApplyS
 }
 
 func admitReviewed(j *pb.SetupJournal, req *pb.ApplySetupRequest, plan, prior *destinationPlan, created []*pb.SetupCreatedDirectory) {
-	approved := map[string]string{}
+	approved := map[string]*pb.SetupApproval{}
 	for _, a := range req.Approved {
-		approved[a.ChangeId] = a.Precondition
+		approved[a.ChangeId] = a
 	}
 	units := make(map[string]*pb.SetupJournalUnit)
 	unitFor := func(id string) *pb.SetupJournalUnit {
@@ -188,7 +193,7 @@ func admitReviewed(j *pb.SetupJournal, req *pb.ApplySetupRequest, plan, prior *d
 	}
 	for _, c := range plan.changes {
 		r := c.review
-		pre, asked := approved[r.Id]
+		approval, asked := approved[r.Id]
 		delete(approved, r.Id)
 		if r.Actionable && !asked {
 			continue
@@ -197,24 +202,49 @@ func admitReviewed(j *pb.SetupJournal, req *pb.ApplySetupRequest, plan, prior *d
 		j.Receipt.Items = append(j.Receipt.Items, item)
 		if asked {
 			u := unitFor(r.UnitId)
-			valid := r.Actionable && pre == r.Precondition
-			if old := before[r.Id]; !valid && old != nil && old.review.Precondition == pre && r.Actionable {
-				valid = matchesCreatedParents(old.step, c.step, created)
+			if approval.UnitId != r.UnitId {
+				unitFor(approval.UnitId).ReservationState = pb.SetupReservationState_SETUP_RESERVATION_STATE_REJECTED
+				u.ReservationState = pb.SetupReservationState_SETUP_RESERVATION_STATE_REJECTED
+				item.UnitId = approval.UnitId
+				staleItem(item)
+				continue
+			}
+			pre, projection, _ := strings.Cut(approval.Precondition, ":")
+			current, _, _ := strings.Cut(r.Precondition, ":")
+			valid := r.Actionable && pre == current
+			if old := before[r.Id]; !valid && old != nil && r.Actionable {
+				priorPrecondition, _, _ := strings.Cut(old.review.Precondition, ":")
+				valid = priorPrecondition == pre && matchesCreatedParents(old.step, c.step, created)
 			}
 			if !valid {
 				u.ReservationState = pb.SetupReservationState_SETUP_RESERVATION_STATE_REJECTED
 				staleItem(item)
 				continue
 			}
+			c.step.VerificationProjection = projection
+			if item.NextAction == pb.SetupRecovery_SETUP_RECOVERY_VERIFY && projection == "" {
+				item.NextAction = pb.SetupRecovery_SETUP_RECOVERY_REINSPECT
+			}
 			j.Steps = append(j.Steps, c.step)
 		}
 	}
 	for _, a := range req.Approved {
 		if _, missing := approved[a.ChangeId]; missing {
-			item := &pb.SetupResultItem{ChangeId: a.ChangeId, UnitId: a.ChangeId}
+			item := &pb.SetupResultItem{ChangeId: a.ChangeId, UnitId: a.UnitId}
+			for _, repair := range req.GetIntent().GetRepairs() {
+				if digestParts("change-v1", repair.ResourceId) == a.ChangeId {
+					item.ResourceId = repair.ResourceId
+					break
+				}
+			}
 			staleItem(item)
 			j.Receipt.Items = append(j.Receipt.Items, item)
-			unitFor(a.ChangeId).ReservationState = pb.SetupReservationState_SETUP_RESERVATION_STATE_REJECTED
+			unitFor(a.UnitId).ReservationState = pb.SetupReservationState_SETUP_RESERVATION_STATE_REJECTED
+		}
+	}
+	for _, item := range j.Receipt.Items {
+		if u := units[item.UnitId]; u != nil && u.ReservationState == pb.SetupReservationState_SETUP_RESERVATION_STATE_REJECTED {
+			staleItem(item)
 		}
 	}
 }
@@ -230,8 +260,12 @@ func (h *Host) executeJournal(ctx context.Context, s journalStore, j *pb.SetupJo
 	for _, it := range j.Receipt.Items {
 		items[it.ChangeId] = it
 	}
-	writer := fileWriter{afterCapture: h.afterCapture, afterPrepared: h.afterPrepared, beforePublication: h.beforePublication, store: s, journal: j, persist: func() error { return s.save(j, false) }}
-	for _, unit := range j.Units {
+	steps := make(map[string]*pb.SetupJournalStep, len(j.Steps))
+	for _, step := range j.Steps {
+		steps[step.ChangeId] = step
+	}
+	writer := fileWriter{afterCapture: h.afterCapture, afterPrepared: h.afterPrepared, beforePublication: h.beforePublication, afterPublication: h.afterPublication, store: s, journal: j, persist: func() error { return s.save(j, false) }}
+	for unitIndex, unit := range j.Units {
 		if unit.ReservationState != pb.SetupReservationState_SETUP_RESERVATION_STATE_HELD {
 			continue
 		}
@@ -242,10 +276,9 @@ func (h *Host) executeJournal(ctx context.Context, s journalStore, j *pb.SetupJo
 			if err != nil {
 				return withAccountLock(context.WithoutCancel(ctx), s.account, func() error {
 					j.Receipt.State = pb.SetupRunState_SETUP_RUN_STATE_INTERRUPTED
-					for _, it := range j.Receipt.Items {
-						if it.UnitId == unit.UnitId && it.Outcome == pb.SetupOutcome_SETUP_OUTCOME_NOT_STARTED {
-							it.NextAction = pb.SetupRecovery_SETUP_RECOVERY_REVIEW_AGAIN
-							it.Detail = err.Error()
+					for _, pending := range j.Units[unitIndex:] {
+						if pending.ReservationState == pb.SetupReservationState_SETUP_RESERVATION_STATE_HELD {
+							reviewPendingItems(j, pending.UnitId, err)
 						}
 					}
 					return writer.persist()
@@ -253,26 +286,6 @@ func (h *Host) executeJournal(ctx context.Context, s journalStore, j *pb.SetupJo
 			}
 		}
 		err := withAccountLock(ctx, s.account, func() error {
-			if startup := j.GetStartupRefresh(); startup != nil {
-				policy, e := skills.LoadWorkerState(h.config.PolicyDirectory)
-				if e != nil {
-					return e
-				}
-				data, e := skills.RecordBytes(policy)
-				if e != nil {
-					return e
-				}
-				accountState, e := readAccountState(s.account)
-				if e != nil {
-					return e
-				}
-				if policyIsSuspended(accountState, startup.Binding) {
-					return ErrReviewChanged
-				}
-				if !policy.AutoSync || !proto.Equal(startup.Binding, policy.PolicyBinding) || blockDigest(string(data)) != startup.PolicyRevision {
-					return ErrReviewChanged
-				}
-			}
 			all, e := allAccountJournals(ctx, s.account)
 			if e != nil {
 				return e
@@ -281,15 +294,17 @@ func (h *Host) executeJournal(ctx context.Context, s journalStore, j *pb.SetupJo
 			if e != nil {
 				return e
 			}
-			if successor, ok := idx.successors[unitIdentity{j.AuthorityId, j.PrincipalId, j.Receipt.OperationId, unit.UnitId}]; ok {
-				for _, it := range j.Receipt.Items {
-					if it.UnitId == unit.UnitId {
-						it.SuccessorOperationId = successor.operation
-						it.Detail = "A later review owns this unit."
-						it.NextAction = pb.SetupRecovery_SETUP_RECOVERY_UNSPECIFIED
+			if _, transferred := idx.successors[journalUnitIdentity(j, unit.UnitId)]; transferred {
+				return nil
+			}
+			if j.GetStartupRefresh() != nil {
+				if err := h.preflightStartupUnit(ctx, s, j, unit); err != nil {
+					if !errors.Is(err, ErrReviewChanged) {
+						return err
 					}
+					reviewPendingItems(j, unit.UnitId, err)
+					return writer.persist()
 				}
-				return writer.persist()
 			}
 			done := true
 			for _, step := range j.Steps {
@@ -309,31 +324,61 @@ func (h *Host) executeJournal(ctx context.Context, s journalStore, j *pb.SetupJo
 				switch {
 				case step.FileReadRequired && !s.principal.CanReadFiles:
 					err = ErrFileReadRequired
+				case item.Action == pb.SetupAction_SETUP_ACTION_KEEP_EDIT && step.Path != "" && unit.AcceptedPredecessor != nil &&
+					j.GetRequest().GetIntent().GetMode() != pb.SetupMode_SETUP_MODE_CONFIGURE:
+					var current observedFile
+					current, err = observeRegular(ctx, step.Path, false)
+					if err == nil && current.revision() != step.BeforeIdentity {
+						err = ErrReviewChanged
+					}
+				case step.SkillMarkerFilesRevision != "":
+					err = s.writeReviewedSkillMarker(ctx, writer, j, unit, step, item.Action)
 				case step.CreateSkillRoot != "":
 					var directory *reviewedDirectory
-					directory, err = parentForStep(step, j, writer.persist)
+					directory, err = parentForStep(step, j, writer.persist, writer.afterDirectoryCreated)
 					if err == nil {
 						directory.parent.close()
 					}
+				case item.Key.GetStartupUpdates() != nil && incompleteSkillWork(j, item):
+					err = errors.New("the skill policy could not be saved because required file changes did not complete")
 				case item.Action == pb.SetupAction_SETUP_ACTION_SAVE_SKILL_SELECTION && step.Path != "":
-					err = finalizeSkillPolicy(step, j)
+					err = finalizeSkillPolicy(ctx, step, j)
 					if err == nil {
 						err = writer.write(ctx, step)
 					}
-				case step.Path != "" && item.Action != pb.SetupAction_SETUP_ACTION_KEEP_EDIT && item.Action != pb.SetupAction_SETUP_ACTION_MANUAL_STEP:
-					err = writer.write(ctx, step)
+				case item.GetKey().GetSkillName() != "" && filepath.Base(step.Path) == skills.MarkerFileName:
+					err = finalizeSkillMarker(ctx, step, j, item.Key.GetSkillName())
+					if err == nil {
+						markerWriter := writer
+						markerWriter.checkPrerequisite = func() error {
+							return checkSkillMarkerPayloads(ctx, step, j, items)
+						}
+						err = markerWriter.write(ctx, step)
+					}
+				case writesSetupFile(step, item.Action):
+					stepWriter := writer
+					if len(step.CompletionPrerequisites) != 0 {
+						stepWriter.checkPrerequisite = func() error {
+							return validateCompletionPrerequisites(ctx, step, j, steps)
+						}
+					}
+					err = stepWriter.write(ctx, step)
 				}
-				if err == nil {
-					err = commitMetadata(s.account, j, step, item)
+				if err == nil && step.SkillMarkerFilesRevision == "" {
+					err = commitMetadata(ctx, s.account, j, step, item)
 				}
 				item.BackupPath = step.BackupPath
 				if step.BackupPath != "" {
-					item.BackupResourceId = digestParts("backup-v1", j.AuthorityId, j.PrincipalId, j.Receipt.OperationId, step.ChangeId)
+					item.BackupResourceId = backupResourceID(j, step.ChangeId)
 				}
 				if err != nil {
 					item.Outcome = pb.SetupOutcome_SETUP_OUTCOME_FAILED
+					if errors.Is(err, errUncertainCapture) {
+						item.Outcome = pb.SetupOutcome_SETUP_OUTCOME_NEEDS_REVIEW
+					}
 					item.NextAction = pb.SetupRecovery_SETUP_RECOVERY_REVIEW_AGAIN
 					item.Detail = err.Error()
+					reviewPendingItems(j, unit.UnitId, err)
 					if step.CapturePath != "" {
 						item.Detail += ". Recovery file: " + step.CapturePath
 					}
@@ -365,10 +410,84 @@ func (h *Host) executeJournal(ctx context.Context, s journalStore, j *pb.SetupJo
 			return nil
 		}
 	}
-	return withAccountLock(ctx, s.account, func() error { j.Receipt.State = pb.SetupRunState_SETUP_RUN_STATE_COMPLETE; return writer.persist() })
+	return withAccountLock(ctx, s.account, func() error {
+		h.finalizeVerificationEvidence(ctx, s, j)
+		j.Receipt.State = pb.SetupRunState_SETUP_RUN_STATE_COMPLETE
+		return writer.persist()
+	})
 }
 
-func commitMetadata(a Account, j *pb.SetupJournal, step *pb.SetupJournalStep, item *pb.SetupResultItem) error {
+// The account lock protects the policy and every file precondition until the
+// first write. Each file writer checks its precondition again at publication.
+func (h *Host) preflightStartupUnit(ctx context.Context, s journalStore, j *pb.SetupJournal, unit *pb.SetupJournalUnit) error {
+	startup := j.GetStartupRefresh()
+
+	policy, e := skills.LoadWorkerState(h.config.PolicyDirectory)
+	if e != nil {
+		return e
+	}
+	data, e := skills.RecordBytes(policy)
+	if e != nil {
+		return e
+	}
+	accountState, e := readAccountState(s.account)
+	if e != nil {
+		return e
+	}
+	if policyIsSuspended(accountState, startup.Binding) {
+		return ErrReviewChanged
+	}
+	if !policy.AutoSync || !proto.Equal(startup.Binding, policy.PolicyBinding) || blockDigest(string(data)) != startup.PolicyRevision {
+		return ErrReviewChanged
+	}
+	for _, step := range j.Steps {
+		if step.UnitId == unit.UnitId && step.Progress != pb.SetupFileProgress_SETUP_FILE_PROGRESS_RECORDED {
+			if err := s.checkPendingFile(ctx, j, step); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					return err
+				}
+				return fmt.Errorf("%w while rechecking %s: %w", ErrReviewChanged, step.Path, err)
+			}
+		}
+	}
+	return nil
+}
+
+func reviewPendingItems(j *pb.SetupJournal, unitID string, reason error) {
+	for _, item := range j.Receipt.Items {
+		if item.UnitId == unitID && item.Outcome == pb.SetupOutcome_SETUP_OUTCOME_NOT_STARTED {
+			item.NextAction = pb.SetupRecovery_SETUP_RECOVERY_REVIEW_AGAIN
+			item.Detail = reason.Error()
+		}
+	}
+}
+
+func incompleteSkillWork(journal *pb.SetupJournal, policy *pb.SetupResultItem) bool {
+	return slices.ContainsFunc(journal.Receipt.Items, func(item *pb.SetupResultItem) bool {
+		return item != policy && skillWorkIncomplete(item)
+	})
+}
+
+func skillWorkIncomplete(item *pb.SetupResultItem) bool {
+	if item.Key.GetSkillName() == "" && item.Key.GetSkillTarget() == "" {
+		return false
+	}
+	switch item.Outcome {
+	case pb.SetupOutcome_SETUP_OUTCOME_APPLIED, pb.SetupOutcome_SETUP_OUTCOME_UNCHANGED, pb.SetupOutcome_SETUP_OUTCOME_KEPT, pb.SetupOutcome_SETUP_OUTCOME_SKIPPED:
+		return false
+	default:
+		return true
+	}
+}
+
+func writesSetupFile(step *pb.SetupJournalStep, action pb.SetupAction) bool {
+	return step.Path != "" && step.CreateSkillRoot == "" && action != pb.SetupAction_SETUP_ACTION_KEEP_EDIT && action != pb.SetupAction_SETUP_ACTION_MANUAL_STEP
+}
+
+func commitMetadata(ctx context.Context, a Account, j *pb.SetupJournal, step *pb.SetupJournalStep, item *pb.SetupResultItem) error {
 	state, err := readAccountState(a)
 	if err != nil {
 		return err
@@ -391,6 +510,9 @@ func commitMetadata(a Account, j *pb.SetupJournal, step *pb.SetupJournalStep, it
 		if !choice.Selected {
 			state.DeclinedProfileIds = append(state.DeclinedProfileIds, id)
 		}
+	}
+	if err := advanceConfirmedProfiles(ctx, state, step); err != nil {
+		return err
 	}
 	if step.RemoveManagedRecord || step.ManagedAfter != nil {
 		state.ManagedFiles = slices.DeleteFunc(state.ManagedFiles, func(m *pb.SetupManagedFile) bool { return m.ResourceId == item.ResourceId })
@@ -423,6 +545,22 @@ func (h *Host) Resume(ctx context.Context, req *pb.ResumeSetupRequest) (*pb.Resu
 					return ErrFileReadRequired
 				}
 			}
+			if j.GetStartupRefresh() != nil {
+				journals, err := allAccountJournals(ctx, s.account)
+				if err != nil {
+					return err
+				}
+				index, err := recoverReservations(journals)
+				if err != nil {
+					return err
+				}
+				if slices.ContainsFunc(j.Units, func(unit *pb.SetupJournalUnit) bool {
+					_, transferred := index.successors[journalUnitIdentity(j, unit.UnitId)]
+					return transferred
+				}) {
+					return nil
+				}
+			}
 			if j.GetRequest() == nil {
 				return errors.New("only an admitted Apply can be resumed")
 			}
@@ -448,5 +586,9 @@ func (h *Host) Resume(ctx context.Context, req *pb.ResumeSetupRequest) (*pb.Resu
 			return nil, err
 		}
 	}
-	return &pb.ResumeSetupResponse{Receipt: proto.CloneOf(j.Receipt)}, nil
+	r, err := s.linkedReceipt(ctx, j)
+	if err != nil {
+		return nil, err
+	}
+	return &pb.ResumeSetupResponse{Receipt: r}, nil
 }

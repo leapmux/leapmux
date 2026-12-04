@@ -116,7 +116,7 @@ func outgoingBatches(ctx context.Context, a Account, authority string) ([]Outgoi
 		if err = json.Unmarshal(raw, &b); err != nil || b.BatchID != id {
 			return nil, errors.New("outgoing setup history contains a damaged record")
 		}
-		if b.AuthorityID != authority {
+		if authority != "" && b.AuthorityID != authority {
 			continue
 		}
 		if err := validateOutgoing(b); err != nil {
@@ -134,6 +134,34 @@ func (h *Host) ListOutgoing(ctx context.Context, authorityID string) ([]Outgoing
 	}
 	return outgoingBatches(ctx, a, authorityID)
 }
+
+// UncertainOutgoing returns pending dispatches that affect this CLI authority.
+// A local dispatch belongs to the OS account, including when its batch used a
+// Hub authority. Worker dispatches remain scoped to the initiating authority.
+func (h *Host) UncertainOutgoing(ctx context.Context, authorityID string) ([]OutgoingDestination, error) {
+	a, err := h.outgoingAccount(ctx, authorityID)
+	if err != nil {
+		return nil, err
+	}
+	batches, err := outgoingBatches(ctx, a, "")
+	if err != nil {
+		return nil, err
+	}
+	return uncertainOutgoing(batches, authorityID), nil
+}
+
+func uncertainOutgoing(batches []OutgoingBatch, authorityID string) []OutgoingDestination {
+	var pending []OutgoingDestination
+	for _, batch := range batches {
+		for _, destination := range batch.Destinations {
+			if destination.Admission == "unknown" && (destination.Route == "local" || batch.AuthorityID == authorityID) {
+				pending = append(pending, destination)
+			}
+		}
+	}
+	return pending
+}
+
 func (h *Host) SaveOutgoing(ctx context.Context, batch OutgoingBatch) error {
 	if err := validateOutgoing(batch); err != nil {
 		return err
@@ -148,18 +176,21 @@ func (h *Host) SaveOutgoing(ctx context.Context, batch OutgoingBatch) error {
 		return err
 	}
 	return withAccountLock(ctx, a, func() error {
-		current, e := outgoingBatches(ctx, a, batch.AuthorityID)
+		current, e := outgoingBatches(ctx, a, "")
 		if e != nil {
 			return e
 		}
 		prior := map[string]bool{}
 		unknown := map[string]string{}
+		for _, d := range uncertainOutgoing(current, batch.AuthorityID) {
+			unknown[digestParts(d.DestinationID, d.WorkerID, d.Route)] = d.OperationID
+		}
 		for _, b := range current {
+			if b.AuthorityID != batch.AuthorityID {
+				continue
+			}
 			for _, d := range b.Destinations {
 				prior[d.OperationID] = true
-				if d.Admission == "unknown" {
-					unknown[digestParts(d.DestinationID, d.WorkerID, d.Route)] = d.OperationID
-				}
 			}
 		}
 		for _, d := range batch.Destinations {

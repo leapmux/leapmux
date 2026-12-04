@@ -10,6 +10,7 @@ import (
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/authscope"
+	"github.com/leapmux/leapmux/internal/skills"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -127,4 +128,21 @@ func TestVerifiedGreetingRefreshesTheSavedWorkersPolicyOnce(t *testing.T) {
 	<-second.setupRefresh.DoneChan()
 	assert.NoFileExists(t, path, "returning to an earlier owner must not silently reactivate its old policy")
 
+}
+
+func TestFailedSetupIdentityEvidenceKeepsReplacementOffline(t *testing.T) {
+	svc, _, _ := setupTestService(t)
+	configureSkillFixture(t, svc)
+	previous, ok := svc.SetupAssociation().Current()
+	require.True(t, ok)
+	require.NoError(t, os.WriteFile(filepath.Join(svc.DataDir, skills.WorkerStateFileName), []byte("{"), 0o600))
+	svc.AcceptSetupIdentity(t.Context(), "new-owner")
+	_, online := svc.SetupAssociation().Current()
+	assert.False(t, online)
+	require.NoError(t, os.Remove(filepath.Join(svc.DataDir, skills.WorkerStateFileName)))
+	svc.AcceptSetupIdentity(t.Context(), "new-owner")
+	current, online := svc.SetupAssociation().Current()
+	require.True(t, online)
+	assert.Equal(t, "new-owner", current.OwnerID)
+	assert.Greater(t, current.Generation, previous.Generation)
 }

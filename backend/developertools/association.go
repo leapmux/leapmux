@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/google/uuid"
 	"github.com/leapmux/leapmux/util/drain"
 )
 
@@ -20,16 +21,24 @@ type SetupDescriptor struct {
 }
 
 type SetupAssociation struct {
-	mu       sync.Mutex
-	current  SetupDescriptor
-	host     *Host
-	online   bool
-	closed   bool
-	admitted drain.Counter
-	epoch    uint64
+	mu                sync.Mutex
+	transition        sync.Mutex
+	current           SetupDescriptor
+	host              *Host
+	online            bool
+	closed            bool
+	admitted          drain.Counter
+	epoch             uint64
+	registrationEpoch string
 }
 
 func (a *SetupAssociation) Publish(ctx context.Context, h *Host, hub, owner string) (SetupDescriptor, bool, error) {
+	return a.PublishVerified(ctx, h, hub, owner, nil)
+}
+
+// PublishVerified records the verified transition before making the replacement
+// available for admission.
+func (a *SetupAssociation) PublishVerified(ctx context.Context, h *Host, hub, owner string, verify func(SetupDescriptor) error) (SetupDescriptor, bool, error) {
 	if hub == "" || owner == "" || h.config.WorkerID == "" {
 		return SetupDescriptor{}, false, errors.New("the Worker registration is incomplete")
 	}
@@ -44,6 +53,9 @@ func (a *SetupAssociation) Publish(ctx context.Context, h *Host, hub, owner stri
 		a.online = false
 	}
 	a.mu.Unlock()
+
+	a.transition.Lock()
+	defer a.transition.Unlock()
 	account, err := h.config.Account(ctx)
 	if err != nil {
 		return SetupDescriptor{}, false, err
@@ -61,18 +73,39 @@ func (a *SetupAssociation) Publish(ctx context.Context, h *Host, hub, owner stri
 	}
 	next := SetupDescriptor{AuthorityID: hub, WorkerID: h.config.WorkerID, OwnerID: owner, PolicyDirectory: dir, PolicyStoreID: store, AccountID: account.ID, InstallationID: account.InstallationID, Generator: h.config.Generator, CommandSource: h.config.CommandSource}
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.closed || epoch != a.epoch {
+		a.mu.Unlock()
 		return SetupDescriptor{}, false, ErrReviewChanged
 	}
 	next.Generation = a.current.Generation
 	if a.online && a.current == next {
+		a.mu.Unlock()
 		return next, false, nil
+	}
+	a.online = false
+	admitted := a.admitted.DoneChan()
+	a.mu.Unlock()
+	if verify != nil {
+		select {
+		case <-admitted:
+		case <-ctx.Done():
+			return SetupDescriptor{}, false, ctx.Err()
+		}
+		if err := verify(next); err != nil {
+			return SetupDescriptor{}, false, err
+		}
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closed || epoch != a.epoch {
+		return SetupDescriptor{}, false, ErrReviewChanged
 	}
 	next.Generation++
 	host := *h
 	host.config.PolicyDirectory = dir
 	a.current = next
+	a.registrationEpoch = uuid.NewString()
 	a.host = &host
 	a.online = true
 	return next, true, nil
@@ -91,12 +124,19 @@ func (a *SetupAssociation) Current() (SetupDescriptor, bool) {
 // admitted units retain their lease until they publish their durable result.
 func (a *SetupAssociation) Disconnect() { a.mu.Lock(); a.online = false; a.epoch++; a.mu.Unlock() }
 func (a *SetupAssociation) Stop() <-chan struct{} {
+	_, _, done := a.Retire()
+	return done
+}
+
+// Retire closes admission and returns the last verified descriptor and the
+// epoch of its admitted work. No new lease can enter while deletion is recorded.
+func (a *SetupAssociation) Retire() (SetupDescriptor, string, <-chan struct{}) {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.closed = true
 	a.online = false
 	a.epoch++
-	a.mu.Unlock()
-	return a.admitted.DoneChan()
+	return a.current, a.registrationEpoch, a.admitted.DoneChan()
 }
 func (a *SetupAssociation) Close() { <-a.Stop() }
 
@@ -119,7 +159,7 @@ func (a *SetupAssociation) Bind(want SetupDescriptor, kind, principal, session s
 	if !a.online || a.closed || a.current != want || principal != want.OwnerID {
 		return nil, ErrReviewChanged
 	}
-	p := Principal{Kind: kind, AuthorityID: want.AuthorityID, UserID: principal, WorkerID: want.WorkerID, PolicyOwnerID: want.OwnerID, PolicyStoreID: want.PolicyStoreID, DesktopSession: session, CanReadFiles: readFiles}
+	p := Principal{Kind: kind, AuthorityID: want.AuthorityID, UserID: principal, WorkerID: want.WorkerID, PolicyOwnerID: want.OwnerID, PolicyStoreID: want.PolicyStoreID, DesktopSession: session, CanReadFiles: readFiles, registrationEpoch: a.registrationEpoch}
 	h := a.host.ForPrincipal(p)
 	h.config.AdmitUnit = func(_ context.Context, _ Principal) (func(), error) {
 		id, err := PolicyStoreIdentity(want.PolicyDirectory)

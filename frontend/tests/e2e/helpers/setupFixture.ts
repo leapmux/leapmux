@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdirSync, realpathSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import process from 'node:process'
@@ -30,9 +31,9 @@ export function setupFixtureEnvironment(runRoot: string, home: string, name: str
     ZDOTDIR: canonicalHome,
     CLAUDE_CONFIG_DIR: base.CLAUDE_CONFIG_DIR || join(canonicalHome, '.claude'),
     BASH_COMPLETION_USER_DIR: join(canonicalHome, '.local', 'share', 'bash-completion'),
-    LEAPMUX_DEFAULT_SHELL: process.platform === 'win32'
+    LEAPMUX_DEFAULT_SHELL: base.LEAPMUX_DEFAULT_SHELL ?? (process.platform === 'win32'
       ? 'pwsh'
-      : 'zsh',
+      : 'zsh'),
     LEAPMUX_SETUP_TEST_ROOT: realpathSync.native(runRoot),
     LEAPMUX_SETUP_TEST_HOME: canonicalHome,
     LEAPMUX_SETUP_TEST_ACCOUNT: name,
@@ -54,6 +55,16 @@ export function setupFixtureEnvironment(runRoot: string, home: string, name: str
     mkdirSync(path, { recursive: true, mode: 0o700 })
   }
   return env
+}
+
+/** A standalone Worker keeps the same fixture account when it restarts. */
+export function setupWorkerFixtureEnvironment(runRoot: string, dataDir: string, base: NodeJS.ProcessEnv): Record<string, string> {
+  const home = join(dataDir, 'home')
+  const account = createHash('sha256').update(dataDir).digest('hex')
+  return setupFixtureEnvironment(runRoot, home, account, dataDir, {
+    ...base,
+    CLAUDE_CONFIG_DIR: join(home, '.claude'),
+  })
 }
 
 export async function verifyFixtureRoots(binary: string, runRoot: string, environment: NodeJS.ProcessEnv): Promise<void> {

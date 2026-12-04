@@ -1,23 +1,25 @@
 import type { SetupReceipt } from '~/generated/proto/leapmux/v1/setup_pb'
 import { create } from '@bufbuild/protobuf'
-import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SetupAction, SetupOutcome, SetupReceiptSchema, SetupRecovery, SetupRunState } from '~/generated/proto/leapmux/v1/setup_pb'
+import { SetupAction, SetupMode, SetupOutcome, SetupReceiptSchema, SetupRecovery, SetupResultSummarySchema, SetupRunState, SetupSuggestion } from '~/generated/proto/leapmux/v1/setup_pb'
 import { listSetupBatches, resetBrowserStorageForTests, setStorageAccountForTests, storageAccountId } from '~/lib/browserStorage'
 import { currentWorkerTrustScope, setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
 import { deferred } from '~/test-support/async'
 import { setupHost } from '~/test-support/developerTools'
 import { DeveloperToolsControl } from './DeveloperToolsControl'
 
-const { apply, get, retire, preview, verify, fleet } = vi.hoisted(() => ({
+const { apply, get, list, retire, preview, verify, fleet } = vi.hoisted(() => ({
   fleet: {
     ids: ['one', 'two'],
     offline: new Set<string>(),
+    profileRevision: 'profile-revision',
   },
   verify: vi.fn(),
   apply: vi.fn(),
   get: vi.fn(),
+  list: vi.fn(),
   retire: vi.fn(),
   preview: vi.fn(),
 }))
@@ -28,24 +30,27 @@ vi.mock('~/api/developerTools', async (load) => {
   const actual = await load<typeof import('~/api/developerTools')>()
   return {
     ...actual,
-    inspectDestinations: async () => fleet.ids.map(id => ({
-      route: id,
-      workerId: id,
-      label: id,
-      ...(fleet.offline.has(id)
-        ? {}
-        : {
-            inventory: setupHost(id),
-          }),
-      online: !fleet.offline.has(id),
-    })),
+    inspectDestinations: async () => fleet.ids.map((id) => {
+      const inventory = setupHost(id)
+      for (const resource of inventory.resources)
+        resource.revision = fleet.profileRevision
+      return {
+        route: id,
+        workerId: id,
+        label: id,
+        ...(fleet.offline.has(id)
+          ? {}
+          : { inventory }),
+        online: !fleet.offline.has(id),
+      }
+    }),
     setupClient: (id: string) => ({
       previewSetup: (req: unknown) => preview(id, req),
       applySetup: (req: unknown) => apply(id, req),
       getSetupResult: (req: unknown) => get(id, req),
       retireSetup: (req: unknown) => retire(id, req),
       verifySetup: (req: unknown) => verify(id, req),
-      listSetupResults: () => ({ results: [], nextCursor: '' }),
+      listSetupResults: (req: unknown) => list(id, req),
     }),
   }
 })
@@ -58,6 +63,7 @@ beforeEach(() => {
   setStorageAccountForTests('setup-user')
   fleet.ids = ['one', 'two']
   fleet.offline.clear()
+  fleet.profileRevision = 'profile-revision'
   sessionLifetime = new AbortController()
   const scope = {
     userId: 'setup-user',
@@ -67,6 +73,7 @@ beforeEach(() => {
   }
   detach = setWorkerTrustScopeReader(() => scope)
   vi.clearAllMocks()
+  list.mockReset().mockReturnValue({ results: [], nextCursor: '' })
   preview.mockImplementation((id: string) => ({
     destinationId: id,
     reviewDigest: 'digest',
@@ -105,7 +112,9 @@ describe('DeveloperToolsControl', () => {
     await waitFor(() => expect(screen.getByLabelText('Select all available')).toBeEnabled())
     fireEvent.click(screen.getByTestId('setup-destination-one'))
     fireEvent.click(screen.getByText(/Agent Skills · No resources detected/))
-    fireEvent.click(screen.getByRole('button', { name: 'Review enabling startup updates' }))
+    const startup = screen.getByRole('button', { name: 'Review enabling startup updates' })
+    startup.focus()
+    fireEvent.click(startup)
     await screen.findByRole('button', { name: 'Apply selected' })
     expect(preview).toHaveBeenCalledTimes(1)
     const [worker, request] = preview.mock.calls[0]!
@@ -118,6 +127,89 @@ describe('DeveloperToolsControl', () => {
       },
       selected: true,
     })
+    const edit = screen.getByRole('button', { name: 'Edit selection' })
+    await waitFor(() => expect(edit).toBeEnabled())
+    fireEvent.click(edit)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Review enabling startup updates' })).toHaveFocus())
+  })
+
+  it('keeps two batches through a failed history read and discovers individual receipts after clearing grouping', async () => {
+    const receipts = new Map<string, SetupReceipt>()
+    apply.mockImplementation((id: string, req: { operationId: string }) => {
+      const receipt = create(SetupReceiptSchema, {
+        destinationId: id,
+        operationId: req.operationId,
+        state: SetupRunState.COMPLETE,
+        items: [
+          { detail: `Receipt ${receipts.size + 1}`, outcome: SetupOutcome.APPLIED },
+        ],
+      })
+      receipts.set(req.operationId, receipt)
+      return { receipt }
+    })
+    get.mockImplementation((_id, req) => ({
+      receipt: receipts.get(req.operationId),
+    }))
+    list.mockImplementation((id: string) => ({
+      results: [
+        ...receipts.values(),
+      ].filter(r => r.destinationId === id).map(r => create(SetupResultSummarySchema, {
+        operationId: r.operationId,
+        state: r.state,
+      })),
+      nextCursor: '',
+    }))
+    render(() => <DeveloperToolsControl />)
+    fireEvent.click(await reviewBoth())
+    await screen.findByText('Receipt 1')
+    fireEvent.click(screen.getByRole('button', { name: 'Current status' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Review setup' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Review setup' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply selected' }))
+    await screen.findByText('Receipt 4')
+    const batches = await listSetupBatches(storageAccountId()!)
+    expect(batches).toHaveLength(2)
+
+    const failedRead = vi.spyOn(IDBObjectStore.prototype, 'index').mockImplementationOnce(() => {
+      throw new DOMException('The history prefix could not be read.', 'UnknownError')
+    })
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Earlier results' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('The history prefix could not be read.')
+      expect(screen.queryByRole('button', { name: /View results for/ })).toBeNull()
+    }
+    finally {
+      failedRead.mockRestore()
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh history' }))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /View results for 2 destinations/ })).toHaveLength(2))
+    expect(await listSetupBatches(storageAccountId()!)).toEqual(batches)
+    for (const batch of batches) {
+      const group = screen.getByText(`Batch ${batch.batchId}`).parentElement!
+      fireEvent.click(within(group).getByRole('button', { name: 'Remove local grouping' }))
+      fireEvent.click(within(group).getByRole('button', { name: 'Remove grouping from this browser?' }))
+      await waitFor(() => expect(group).not.toBeInTheDocument())
+    }
+    expect(await listSetupBatches(storageAccountId()!)).toEqual([])
+    fleet.offline.add('two')
+    cleanup()
+    render(() => <DeveloperToolsControl />)
+    fireEvent.click(screen.getByRole('button', { name: 'Earlier results' }))
+    const one = [
+      ...receipts.values(),
+    ].filter(r => r.destinationId === 'one')
+    for (const receipt of one)
+      expect(await screen.findByRole('button', { name: receipt.operationId })).toBeVisible()
+    expect(screen.getByText('Offline', { exact: true })).toBeVisible()
+    expect(screen.queryByRole('button', { name: /View results for/ })).toBeNull()
+    for (const receipt of [
+      ...receipts.values(),
+    ].filter(r => r.destinationId === 'two'))
+      expect(screen.queryByRole('button', { name: receipt.operationId })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: one[0]!.operationId }))
+    expect(await screen.findByText('Receipt 1')).toBeVisible()
+    expect(screen.queryByText('Receipt 2')).toBeNull()
   })
 
   it('refuses Apply before any dispatch when the browser cannot commit the reviewed membership', async () => {
@@ -217,6 +309,70 @@ describe('DeveloperToolsControl', () => {
     expect(apply.mock.calls.map(([id]) => id)).toEqual(['one'])
   })
 
+  it('offers fresh review for a held unit and identifies an accepted successor without offering resume', async () => {
+    const receipts = new Map<string, SetupReceipt>()
+    apply.mockImplementation((id, req) => {
+      const receipt = create(SetupReceiptSchema, {
+        destinationId: id,
+        operationId: req.operationId,
+        journalRevision: 'reviewed-journal',
+        state: SetupRunState.INTERRUPTED,
+        items: id === 'two'
+          ? []
+          : [
+              {
+                action: SetupAction.INSTALL_COMMAND,
+                outcome: SetupOutcome.APPLIED,
+                detail: 'Installed the command',
+              },
+              {
+                unitId: 'held-unit',
+                action: SetupAction.SUGGESTIONS,
+                setSuggestions: SetupSuggestion.MUTED,
+                outcome: SetupOutcome.NOT_STARTED,
+                nextAction: SetupRecovery.REVIEW_AGAIN,
+                canSupersede: true,
+                detail: 'The old session ended',
+              },
+              {
+                unitId: 'fenced-unit',
+                outcome: SetupOutcome.FAILED,
+                successorOperationId: 'successor-operation',
+                successorUnitId: 'successor-unit',
+                detail: 'Preserved the earlier recovery file',
+              },
+            ],
+      })
+      receipts.set(req.operationId, receipt)
+      return { receipt }
+    })
+    get.mockImplementation((_id, req) => ({
+      receipt: receipts.get(req.operationId),
+    }))
+    render(() => <DeveloperToolsControl />)
+    fireEvent.click(await reviewBoth())
+    const recover = await screen.findByRole('button', { name: 'Review remaining changes' })
+    expect(screen.getByText('Installed the command')).toBeVisible()
+    expect(screen.getByText('Preserved the earlier recovery file')).toBeVisible()
+    expect(screen.getByText('successor-operation')).toBeVisible()
+    expect(screen.getByText('successor-unit')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Resume approved changes' })).toBeNull()
+    await waitFor(() => expect(recover).toBeEnabled())
+    fireEvent.click(recover)
+    await screen.findByRole('button', { name: 'Apply selected' })
+    await waitFor(() => expect(preview).toHaveBeenCalledTimes(3))
+    expect(preview.mock.calls[2]![1].intent.setSuggestions).toBe(SetupSuggestion.MUTED)
+    expect(preview.mock.calls[2]![1].intent.predecessors).toEqual([
+      expect.objectContaining({
+        operationId: [
+          ...receipts.values(),
+        ].find(receipt => receipt.destinationId === 'one')?.operationId,
+        journalRevision: 'reviewed-journal',
+        unitId: 'held-unit',
+      }),
+    ])
+  })
+
   it.each([
     {
       kind: 'interrupted',
@@ -271,6 +427,191 @@ describe('DeveloperToolsControl', () => {
     expect(verify.mock.calls.map(([, req]) => req.parentOperationId)).toEqual(['', ''])
     expect(verify.mock.calls[0]![1].operationId).not.toBe(verify.mock.calls[1]![1].operationId)
     expect(await listSetupBatches(storageAccountId()!)).toHaveLength(1)
+  })
+
+  it('reinspects a stale verification and verifies current inputs independently of the old batch', async () => {
+    const receipts = new Map<string, SetupReceipt>()
+    verify.mockImplementation((id, req) => {
+      const stale = receipts.size === 0
+      if (stale)
+        fleet.profileRevision = 'current-revision'
+      const receipt = create(SetupReceiptSchema, {
+        verificationParentOperationId: req.parentOperationId,
+        destinationId: id,
+        operationId: req.operationId,
+        state: SetupRunState.COMPLETE,
+        items: [
+          {
+            action: SetupAction.VERIFY_SHELL,
+            detail: stale ? 'Completion changed during the probe' : 'Verified current completion',
+            resourceId: req.resourceId,
+            expectedRevision: req.resourceRevision,
+            verifiedRevision: stale ? '' : req.resourceRevision,
+            outcome: stale ? SetupOutcome.FAILED : SetupOutcome.APPLIED,
+            nextAction: stale ? SetupRecovery.REINSPECT : SetupRecovery.UNSPECIFIED,
+          },
+        ],
+      })
+      receipts.set(req.operationId, receipt)
+      return { receipt }
+    })
+    get.mockImplementation((_id, req) => ({
+      receipt: receipts.get(req.operationId),
+    }))
+    fleet.ids = ['one']
+    render(() => <DeveloperToolsControl />)
+    fireEvent.click(await screen.findByText(/Shell completion ·/))
+    const firstVerify = screen.getByRole('button', { name: 'Verify both commands' })
+    await waitFor(() => expect(firstVerify).toBeEnabled())
+    fireEvent.click(firstVerify)
+    await screen.findByText('Completion changed during the probe')
+    const refresh = screen.getByRole('button', { name: 'Refresh status' })
+    await waitFor(() => expect(refresh).toBeEnabled())
+    fireEvent.click(refresh)
+    expect(verify).toHaveBeenCalledTimes(1)
+    expect(await listSetupBatches(storageAccountId()!)).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: 'All destination results' })).toHaveLength(1)
+    const verifyCurrent = await screen.findByRole('button', { name: 'Verify both commands' })
+    await waitFor(() => expect(verifyCurrent).toBeEnabled())
+    fireEvent.click(verifyCurrent)
+    await screen.findByText('Verified current completion')
+    expect(verify.mock.calls.map(([, req]) => req.resourceRevision)).toEqual(['profile-revision', 'current-revision'])
+    expect(verify.mock.calls.map(([, req]) => req.parentOperationId)).toEqual(['', ''])
+    expect(await listSetupBatches(storageAccountId()!)).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'All destination results' }))
+    expect(await screen.findByText('Completion changed during the probe')).toBeVisible()
+  })
+
+  it.each([
+    {
+      mode: SetupMode.CONFIGURE,
+      recovery: SetupRecovery.REVIEW_MARKER,
+      label: 'Review remaining skill update',
+      path: '/fixture/.agents/skills/example/.leapmux-skill.json',
+    },
+    {
+      mode: SetupMode.UNINSTALL_SKILLS,
+      recovery: SetupRecovery.REVIEW_AGAIN,
+      label: 'Review remaining changes',
+      path: '/fixture/.agents/skills/example/SKILL.md',
+    },
+    {
+      mode: SetupMode.UNINSTALL_COMPLETION,
+      recovery: SetupRecovery.REVIEW_AGAIN,
+      label: 'Review remaining changes',
+      path: '/fixture/.zsh/completions/_leapmux',
+    },
+  ])('reviews only the held predecessor and applies the reviewed change in mode $mode', async ({ mode, recovery, label, path }) => {
+    fleet.ids = ['one']
+    const predecessor = { operationId: 'held-operation', unitId: 'held-unit', journalRevision: 'held-revision' }
+    const prior = create(SetupReceiptSchema, {
+      destinationId: 'one',
+      operationId: predecessor.operationId,
+      journalRevision: predecessor.journalRevision,
+      requestedMode: mode,
+      state: SetupRunState.INTERRUPTED,
+      items: [
+        {
+          unitId: predecessor.unitId,
+          canSupersede: true,
+          nextAction: recovery,
+          paths: [path],
+        },
+      ],
+    })
+    const receipts = new Map([
+      [prior.operationId, prior],
+    ])
+    list.mockReturnValue({
+      results: [
+        { operationId: prior.operationId },
+      ],
+      nextCursor: '',
+    })
+    get.mockImplementation((_id, req) => ({
+      receipt: receipts.get(req.operationId),
+    }))
+    preview.mockImplementationOnce(id => ({
+      destinationId: id,
+      reviewDigest: 'held-review',
+      changes: [
+        {
+          id: 'only-change',
+          precondition: 'held-file',
+          summary: 'Change the reviewed file',
+          paths: [path],
+          actionable: true,
+        },
+      ],
+    }))
+    apply.mockImplementation((id, req) => {
+      const receipt = create(SetupReceiptSchema, {
+        destinationId: id,
+        operationId: req.operationId,
+        state: SetupRunState.COMPLETE,
+        items: [
+          {
+            detail: 'Applied the reviewed file',
+            paths: [path],
+            outcome: SetupOutcome.APPLIED,
+          },
+        ],
+      })
+      receipts.set(req.operationId, receipt)
+      return { receipt }
+    })
+    render(() => <DeveloperToolsControl />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Earlier results' }))
+    fireEvent.click(await screen.findByRole('button', { name: prior.operationId }))
+    const reviewAgain = await screen.findByRole('button', { name: label })
+    await waitFor(() => expect(reviewAgain).toBeEnabled())
+    fireEvent.click(reviewAgain)
+    const applyButton = await screen.findByRole('button', { name: 'Apply selected' })
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+    expect(screen.getByText(path, { exact: true })).toBeVisible()
+    await waitFor(() => expect(applyButton).toBeEnabled())
+    fireEvent.click(applyButton)
+    expect(await screen.findByText('Applied the reviewed file')).toBeVisible()
+    const intent = preview.mock.calls[0]![1].intent
+    expect(intent).toMatchObject({
+      destinationId: 'one',
+      mode,
+      predecessors: [predecessor],
+      tools: [],
+      changes: [],
+      repairs: [],
+      setSuggestions: SetupSuggestion.UNSPECIFIED,
+    })
+    expect(apply.mock.calls[0]![1]).toMatchObject({ intent, reviewDigest: 'held-review' })
+  })
+
+  it('opens the ordinary uninstall choices when the rejected unit holds no reservation', async () => {
+    fleet.ids = ['one']
+    const receipt = create(SetupReceiptSchema, {
+      destinationId: 'one',
+      operationId: 'rejected',
+      requestedMode: SetupMode.UNINSTALL_SKILLS,
+      state: SetupRunState.COMPLETE,
+      items: [
+        { nextAction: SetupRecovery.REVIEW_AGAIN },
+      ],
+    })
+    list.mockReturnValue({
+      results: [
+        { operationId: receipt.operationId },
+      ],
+      nextCursor: '',
+    })
+    get.mockReturnValue({ receipt })
+    render(() => <DeveloperToolsControl />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Earlier results' }))
+    fireEvent.click(await screen.findByRole('button', { name: receipt.operationId }))
+    const reviewAgain = await screen.findByRole('button', { name: 'Review remaining changes' })
+    await waitFor(() => expect(reviewAgain).toBeEnabled())
+    fireEvent.click(reviewAgain)
+    expect(await screen.findByRole('heading', { name: 'Choose installed items to uninstall' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Agent Skills' })).toBeVisible()
+    expect(preview).not.toHaveBeenCalled()
   })
 
   it('keeps an unconfirmed child UUID on the original Worker and retires it without reapplying either machine', async () => {
@@ -356,6 +697,7 @@ describe('DeveloperToolsControl', () => {
         verificationParentOperationId: req.parentOperationId,
         operationId: req.operationId,
         destinationId: id,
+        state: SetupRunState.COMPLETE,
         items: [
           {
             action: SetupAction.VERIFY_SHELL,

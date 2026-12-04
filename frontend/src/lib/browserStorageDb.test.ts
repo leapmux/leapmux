@@ -5,6 +5,7 @@ import {
   accountStorageKey,
   addSetupBatch,
   appendSetupVerification,
+  deleteSetupBatch,
   discardCorruptKeyPinMap,
   flushStorageWrites,
   hydrateStorageAccount,
@@ -1897,6 +1898,37 @@ describe('developer tools batch history', () => {
       await committed
       await expect(addSetupBatch(ACCOUNT, { ...batch, batchId: 'stale' }, previous)).rejects.toThrow(/another window/)
       expect((await listSetupBatches(ACCOUNT)).map(b => b.batchId).toSorted()).toEqual(['one', 'second-tab'])
+    }
+    finally {
+      otherTab.close()
+    }
+  })
+
+  it('keeps a verification another window commits after reading membership for removal', async () => {
+    await addSetupBatch(ACCOUNT, batch, [])
+    const [checked] = await listSetupBatches(ACCOUNT)
+    const otherTab = await idbRequestResult(indexedDB.open(IDB_SETUP_HISTORY_DATABASE_NAME))
+    const updated = {
+      ...batch,
+      destinations: [
+        {
+          ...batch.destinations[0]!,
+          verificationOperationIds: ['pending'],
+        },
+      ],
+    }
+    try {
+      const transaction = otherTab.transaction('entries', 'readwrite')
+      const committed = new Promise<void>((resolve, reject) => {
+        transaction.oncomplete = () => resolve()
+        transaction.onabort = () => reject(transaction.error)
+      })
+      transaction.objectStore('entries').put({ ...updated, account: ACCOUNT })
+      await committed
+      await expect(deleteSetupBatch(ACCOUNT, checked!)).rejects.toThrow(/another window/)
+      expect(await listSetupBatches(ACCOUNT)).toEqual([updated])
+      await deleteSetupBatch(ACCOUNT, updated)
+      expect(await listSetupBatches(ACCOUNT)).toEqual([])
     }
     finally {
       otherTab.close()

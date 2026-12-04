@@ -9,6 +9,7 @@ import (
 	"runtime"
 
 	"github.com/google/uuid"
+	"github.com/leapmux/leapmux/internal/shelldiscovery"
 )
 
 // nativeAccount uses account records and the OS installation identifier. A
@@ -22,6 +23,7 @@ func nativeAccount(ctx context.Context) (Account, error) {
 	if err != nil || machineID == uuid.Nil || account.ID == "" || !filepath.IsAbs(account.Home) {
 		return account, errors.New("the OS account or installation could not be identified")
 	}
+	account.LoginShell = shelldiscovery.PlatformDefault()
 	account.InstallationID = digestParts("installation-v1", machineID.String())
 	return account, nil
 }

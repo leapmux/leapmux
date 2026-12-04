@@ -1,5 +1,7 @@
-import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { deferred } from '~/test-support/async'
 import { DeveloperToolsInvitation } from './DeveloperToolsInvitation'
 
 const { claim, open } = vi.hoisted(() => ({
@@ -15,16 +17,37 @@ vi.mock('~/lib/developerToolsReceipts', () => ({
   }),
 }))
 vi.mock('~/components/shell/UserMenuState', () => ({ openPreferences: open }))
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  claim.mockReset()
+})
 
 describe('DeveloperToolsInvitation', () => {
+  it('waits for visible shell chrome and keeps a claim across workspace switches', async () => {
+    const [chromeVisible, setChromeVisible] = createSignal(false)
+    const [workspaceReady, setWorkspaceReady] = createSignal(true)
+    const request = deferred<boolean>()
+    claim.mockReturnValue(request.promise)
+    render(() => <DeveloperToolsInvitation ready={chromeVisible() && workspaceReady()} />)
+    expect(claim).not.toHaveBeenCalled()
+    setChromeVisible(true)
+    await waitFor(() => expect(claim).toHaveBeenCalledTimes(1))
+    setWorkspaceReady(false)
+    request.resolve(true)
+    await request.promise
+    expect(screen.queryByRole('complementary')).toBeNull()
+    setWorkspaceReady(true)
+    expect(await screen.findByRole('complementary')).toBeVisible()
+    expect(claim).toHaveBeenCalledTimes(1)
+  })
+
   it('shows the invitation only to the window that won the native claim and keeps the launcher available', async () => {
     claim.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
     render(() => (
       <>
         <button type="button">Open a new agent</button>
-        <DeveloperToolsInvitation />
-        <DeveloperToolsInvitation />
+        <DeveloperToolsInvitation ready />
+        <DeveloperToolsInvitation ready />
       </>
     ))
     const button = await screen.findByRole('button', { name: 'Review' })

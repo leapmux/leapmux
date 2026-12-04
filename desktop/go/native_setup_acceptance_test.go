@@ -48,15 +48,57 @@ func TestHostedDeveloperToolsSetup(t *testing.T) {
 	home, err := filepath.EvalSymlinks(account.HomeDir)
 	require.NoError(t, err)
 	t.Logf("Production package CLI %s, sidecar %s, OS account %s, home %s", cli, sidecar, account.Username, home)
-	checkNativeSetup(t, cli, home)
+	if runtime.GOOS == "windows" {
+		checkRedirectedNativeDocuments(t, cli, home)
+	} else {
+		checkNativeSetup(t, cli, home)
+	}
+	checkAmbiguousNativeNuProfile(t, cli, nativeStatus(t, cli))
+	skill := filepath.Join(home, ".agents", "skills", "leapmux-review", "SKILL.md")
+	require.NoFileExists(t, skill)
+	var trace string
 	if runtime.GOOS == "darwin" {
 		app := filepath.Join(root, "LeapMux Desktop.app")
-		t.Log(strings.TrimSpace(string(nativeOutput(t, "swift", filepath.Join("testdata", "native_setup_window.swift"), app))))
+		trace = strings.TrimSpace(string(nativeOutput(t, "swift", filepath.Join("testdata", "native_setup_window.swift"), app, skill)))
 	} else {
 		app := filepath.Join(filepath.Dir(sidecar), "LeapMuxDesktop.exe")
-		t.Log(strings.TrimSpace(string(nativeOutput(t, "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", filepath.Join("testdata", "native_setup_window.ps1"), app))))
+		trace = strings.TrimSpace(string(nativeOutput(t, "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", filepath.Join("testdata", "native_setup_window.ps1"), app, root, skill)))
+	}
+	t.Log(trace)
+	if !strings.Contains(trace, "PACKAGED_GUI_UNEXECUTED") {
+		require.Contains(t, trace, "PACKAGED_GUI_APPLIED")
+		content, err := os.ReadFile(skill)
+		require.NoError(t, err)
+		require.Contains(t, string(content), "name: leapmux-review")
 	}
 	checkNativeSidecarRestart(t, sidecar, nativeStatus(t, cli))
+}
+
+func checkRedirectedNativeDocuments(t *testing.T, cli, home string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "redirected Documents")
+	require.NoError(t, os.Mkdir(path, 0o700))
+	redirect := func(p string) string {
+		t.Helper()
+		return strings.TrimSpace(string(nativeOutput(t, "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", filepath.Join("testdata", "native_setup_documents.ps1"), p)))
+	}
+	original := redirect(path)
+	require.True(t, filepath.IsAbs(original), original)
+	defer redirect(original)
+
+	checkNativeSetup(t, cli, home)
+	var profiles int
+	for _, shell := range nativeStatus(t, cli).InstalledShells {
+		if shell.Shell != pb.SetupShell_SETUP_SHELL_POWERSHELL {
+			continue
+		}
+		profiles++
+		require.True(t, shell.ProfileResolved)
+		relative, err := filepath.Rel(path, shell.InteractiveProfile)
+		require.NoError(t, err)
+		require.True(t, filepath.IsLocal(relative), shell.InteractiveProfile)
+	}
+	require.Positive(t, profiles)
 }
 
 func checkNativeSidecarRestart(t *testing.T, sidecar string, cli *pb.InspectSetupResponse) {
@@ -353,9 +395,6 @@ func checkNativeProfiles(t *testing.T, cli string, initial *pb.InspectSetupRespo
 		expected = pb.SetupShell_SETUP_SHELL_POWERSHELL
 	}
 	profiles, originals, scripts := stageNativeProfiles(t, initial, expected)
-	if family == "powershell" {
-		confirmNativePowerShellProfiles(t, cli, profiles, originals, scripts)
-	}
 	nativeReport(t, cli, false, "completion", "install", family, "--no-startup-file", family, "--yes")
 	checkProfileOriginals(t, originals)
 	for _, script := range scripts {
@@ -424,8 +463,9 @@ func stageNativeProfiles(t *testing.T, initial *pb.InspectSetupResponse, expecte
 			original = []byte("# native startup fixture\nexport PATH=\"$HOME/" + relative + ":$PATH\"\nautoload -Uz compinit\ncompinit\n")
 		} else {
 			shellVersion = nativeOutput(t, inst.Executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()")
-			require.False(t, inst.ProfileResolved, "a new account must leave an unconfirmed PowerShell profile unresolved")
+			require.True(t, inst.ProfileResolved, "the destination runtime establishes its default current-user all-hosts profile")
 			profile = strings.TrimSpace(string(nativeOutput(t, inst.Executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $PROFILE.CurrentUserAllHosts")))
+			assertNativePath(t, profile, inst.InteractiveProfile)
 			original = []byte("\xef\xbb\xbf# native startup fixture\r\n")
 		}
 		require.True(t, filepath.IsAbs(profile))
@@ -465,24 +505,30 @@ func checkProfileOriginals(t *testing.T, originals map[string][]byte) {
 	}
 }
 
-func confirmNativePowerShellProfiles(t *testing.T, cli string, profiles []nativeTestProfile, originals map[string][]byte, scripts []string) {
+func checkAmbiguousNativeNuProfile(t *testing.T, cli string, inv *pb.InspectSetupResponse) {
 	t.Helper()
-	nativeReport(t, cli, true, "completion", "install", "powershell", "--startup-file", "powershell", "--yes")
-	for _, script := range scripts {
-		require.FileExists(t, script)
+	i := slices.IndexFunc(inv.InstalledShells, func(shell *pb.SetupShellInstallation) bool {
+		return shell.Shell == pb.SetupShell_SETUP_SHELL_NUSHELL && !shell.IsDefault
+	})
+	if i < 0 {
+		t.Log("Native ambiguous-profile case unexecuted: the runner has no alternate Nushell installation.")
+		return
 	}
-	checkProfileOriginals(t, originals)
-	for _, p := range profiles {
-		nativeOutput(t, cli, "setup", "resolve-profile", "--shell", "powershell", "--profile-id", p.installation.ProfileId, "--profile-path", p.path, "--yes", "--json")
-	}
-	checkProfileOriginals(t, originals)
-	inv := nativeStatus(t, cli)
-	for _, p := range profiles {
-		index := slices.IndexFunc(inv.InstalledShells, func(v *pb.SetupShellInstallation) bool { return v.ProfileId == p.installation.ProfileId })
-		require.NotEqual(t, -1, index)
-		require.True(t, inv.InstalledShells[index].ProfileResolved)
-		assertNativePath(t, p.path, inv.InstalledShells[index].InteractiveProfile)
-	}
+	nu := inv.InstalledShells[i]
+	require.False(t, nu.ProfileResolved)
+	profile := strings.TrimSpace(string(nativeOutput(t, nu.Executable, "--no-config-file", "--commands", "$nu.config-path")))
+	require.True(t, filepath.IsAbs(profile), profile)
+	stageNativeEntry(t, profile)
+	original := []byte("# Preserve this Nushell profile\n")
+	require.NoError(t, os.WriteFile(profile, original, 0o600))
+	nativeReport(t, cli, true, "completion", "install", "nushell", "--startup-file", "nushell", "--yes")
+	checkProfileOriginals(t, map[string][]byte{profile: original})
+	nativeOutput(t, cli, "setup", "resolve-profile", "--shell", "nushell", "--profile-id", nu.ProfileId, "--profile-path", profile, "--yes", "--json")
+	now := nativeStatus(t, cli)
+	require.True(t, slices.ContainsFunc(now.InstalledShells, func(shell *pb.SetupShellInstallation) bool {
+		return shell.ProfileId == nu.ProfileId && shell.ProfileResolved && sameNativePath(profile, shell.InteractiveProfile)
+	}))
+	checkProfileOriginals(t, map[string][]byte{profile: original})
 }
 
 func checkProfileBackups(t *testing.T, family string, originals map[string][]byte, receipt *pb.SetupReceipt) {

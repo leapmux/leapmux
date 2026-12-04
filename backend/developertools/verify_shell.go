@@ -27,16 +27,30 @@ _describe() { local c; for c in "${completions[@]}"; do [[ "${c%%:*}" == complet
 `
 const checkBash = `
 n=$LEAPMUX_SETUP_CHECK_NAME
+[[ -z "$LEAPMUX_SETUP_CHECK_MODULE" || -f "$LEAPMUX_SETUP_CHECK_MODULE" ]] || { printf '%s\n' "$LEAPMUX_SETUP_CHECK_MARK:script"; exit 1; }
 [[ $(type -t -- "$n") == file && $(type -P -- "$n") == "$LEAPMUX_SETUP_CHECK_EXE" ]] || exit 1
 if ! complete -p "$n" >/dev/null 2>&1; then
-    if declare -F _comp_load >/dev/null; then _comp_load "$n"; elif declare -F _completion_loader >/dev/null; then _completion_loader "$n"; fi
+    if declare -F _comp_load >/dev/null; then _comp_load "$n"
+    elif declare -F _completion_loader >/dev/null; then _completion_loader "$n"
+    else printf '%s\n' "$LEAPMUX_SETUP_CHECK_MARK:loader"; exit 1
+    fi
 fi
 [[ "$(complete -p "$n") " == *" -F __start_leapmux "* ]] || exit 1
+if ! declare -F _init_completion >/dev/null && ! declare -F _get_comp_words_by_ref >/dev/null; then
+    printf '%s\n' "$LEAPMUX_SETUP_CHECK_MARK:loader"; exit 1
+fi
 COMP_WORDS=("$n" completi); COMP_CWORD=1; COMP_LINE="$n completi"; COMP_POINT=${#COMP_LINE}
 __start_leapmux "$n" completi "$n"
 for c in "${COMPREPLY[@]}"; do [[ "${c% }" == completion ]] && { printf '%s\n' "$LEAPMUX_SETUP_CHECK_MARK"; exit 0; }; done
 exit 1
 `
+
+var (
+	errBashScriptMissing     = errors.New("the expected Bash completion script is missing")
+	errBashLoaderUnavailable = errors.New("bash-completion autoload support is unavailable")
+	errBashCandidateMissing  = errors.New("the Bash completion candidate is unavailable")
+)
+
 const checkFish = `
 set -l n $LEAPMUX_SETUP_CHECK_NAME
 test (type -t $n) = file; and test (command -s $n) = "$LEAPMUX_SETUP_CHECK_EXE"; or exit 1
@@ -78,6 +92,9 @@ func verifySpelling(ctx context.Context, h *Host, a Account, v shellVerification
 	case pb.SetupShell_SETUP_SHELL_ZSH:
 		args = []string{"-i", "-l", "-c", checkZsh}
 	case pb.SetupShell_SETUP_SHELL_BASH:
+		if v.profile.scriptDir != "" {
+			env = append(env, "LEAPMUX_SETUP_CHECK_MODULE="+filepath.Join(v.profile.scriptDir, name))
+		}
 		args = []string{"-i"}
 		if inst.ProfileScope == bashLoginProfileScope {
 			args = append(args, "-l")
@@ -110,13 +127,31 @@ func verifySpelling(ctx context.Context, h *Host, a Account, v shellVerification
 		return err
 	}
 	defer func() { _ = owner.Close() }()
-	if err := owner.Wait(); err != nil {
-		return errors.New("the interactive shell did not confirm command completion")
+	waitErr := owner.Wait()
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	for _, line := range strings.Split(output.buffer.String(), "\n") {
-		if strings.TrimSuffix(line, "\r") == marker {
-			return nil
+		switch strings.TrimSuffix(line, "\r") {
+		case marker:
+			if waitErr == nil {
+				return nil
+			}
+		case marker + ":script":
+			if inst.Shell == pb.SetupShell_SETUP_SHELL_BASH {
+				return errBashScriptMissing
+			}
+		case marker + ":loader":
+			if inst.Shell == pb.SetupShell_SETUP_SHELL_BASH {
+				return errBashLoaderUnavailable
+			}
 		}
+	}
+	if inst.Shell == pb.SetupShell_SETUP_SHELL_BASH {
+		return errBashCandidateMissing
+	}
+	if waitErr != nil {
+		return errors.New("the interactive shell did not confirm command completion")
 	}
 	return errors.New("the shell did not offer the completion candidate")
 }

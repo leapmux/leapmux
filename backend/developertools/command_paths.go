@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -43,13 +44,27 @@ func sameDirectory(a, b string) bool {
 	return err == nil && os.SameFile(first, second)
 }
 
+func sameCommandEntry(first, second string) bool {
+	if first == "" || second == "" {
+		return false
+	}
+	return samePath(first, filepath.Join(filepath.Dir(first), filepath.Base(second))) &&
+		sameDirectory(filepath.Dir(first), filepath.Dir(second))
+}
+
 // commandSearchPath omits relative directories and the private PATH entry a
 // Worker supplies to its tabs. Neither represents a persistent installation.
 func commandSearchPath(getenv func(string) string, runtimeDir string) []string {
+	return searchPathEntries(filepath.SplitList(getenv("PATH")), runtimeDir)
+}
+
+func searchPathEntries(entries []string, runtimeDir string) []string {
 	var dirs []string
-	for _, dir := range filepath.SplitList(getenv("PATH")) {
+	for _, dir := range entries {
 		if filepath.IsAbs(dir) && commandPathInScope(dir) && !sameDirectory(dir, runtimeDir) {
-			dirs = append(dirs, dir)
+			if !slices.Contains(dirs, dir) {
+				dirs = append(dirs, dir)
+			}
 		}
 	}
 	return dirs
@@ -84,11 +99,39 @@ func commandFilename(spelling string) string {
 	return spelling
 }
 
-func winningCommand(spelling string, dirs []string) string {
-	for _, dir := range dirs {
-		path, err := exec.LookPath(filepath.Join(dir, spelling))
-		if err == nil {
-			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+func commandPathExtensions(value string) []string {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+	if value == "" {
+		value = ".COM;.EXE;.BAT;.CMD"
+	}
+	extensions := []string{}
+	for _, ext := range strings.Split(strings.ToLower(value), ";") {
+		ext = strings.TrimSpace(ext)
+		if len(ext) > 1 && ext[0] == '.' && !strings.ContainsAny(ext, `/\:*?"<>|`) && !slices.Contains(extensions, ext) {
+			extensions = append(extensions, ext)
+		}
+	}
+	return extensions
+}
+
+func (s accountSearchPath) winningCommand(spelling string, directories []string, projected func(string) bool) string {
+	for _, dir := range directories {
+		base := filepath.Join(dir, spelling)
+		if s.extensions == nil {
+			if projected != nil && projected(base) {
+				return base
+			}
+			path, err := exec.LookPath(base)
+			if err == nil && regularCommand(path) {
+				return path
+			}
+			continue
+		}
+		for _, ext := range s.extensions {
+			path := base + ext
+			if projected != nil && projected(path) || regularCommand(path) {
 				return path
 			}
 		}
@@ -96,7 +139,12 @@ func winningCommand(spelling string, dirs []string) string {
 	return ""
 }
 
-func commandObservation(path, winner string, managed *leapmuxv1.SetupManagedFile) (leapmuxv1.SetupState, string) {
+func regularCommand(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func commandObservation(path string, managed *leapmuxv1.SetupManagedFile) (leapmuxv1.SetupState, string) {
 	info, err := os.Lstat(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -118,9 +166,6 @@ func commandObservation(path, winner string, managed *leapmuxv1.SetupManagedFile
 		return leapmuxv1.SetupState_SETUP_STATE_UNAVAILABLE, "Another type of file occupies this path."
 	default:
 		return leapmuxv1.SetupState_SETUP_STATE_UNMANAGED, "A regular file already occupies this path."
-	}
-	if winner != "" && !samePath(path, winner) {
-		return leapmuxv1.SetupState_SETUP_STATE_SHADOWED, "Another command appears earlier on PATH."
 	}
 	return leapmuxv1.SetupState_SETUP_STATE_CURRENT, ""
 }

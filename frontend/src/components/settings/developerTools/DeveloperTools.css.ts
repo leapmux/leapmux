@@ -10,6 +10,7 @@ export const panel = style({
 })
 export const card = style({
   display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr)',
   gap: 'var(--space-2)',
   minWidth: 0,
   margin: 0,
@@ -31,6 +32,26 @@ export const choice = style({
   gap: 'var(--space-2)',
   cursor: 'pointer',
 })
+// Oat draws the checked mark. Mixed needs its own mark.
+globalStyle(`${choice} input[type="checkbox"]:indeterminate`, {
+  backgroundColor: 'var(--primary)',
+  borderColor: 'var(--primary)',
+})
+globalStyle(`${choice} input[type="checkbox"]:indeterminate::after`, {
+  content: '""',
+  position: 'absolute',
+  insetBlockStart: '50%',
+  insetInline: '20%',
+  blockSize: '2px',
+  transform: 'translateY(-50%)',
+  borderRadius: 'var(--radius-small)',
+  backgroundColor: 'var(--primary-foreground)',
+})
+export const profileList = style({
+  marginBlockStart: 'var(--space-1)',
+  paddingInlineStart: 'var(--space-3)',
+})
+globalStyle(`${profileList} > :not(summary)`, { marginBlockStart: 'var(--space-2)' })
 export const metadata = style({ color: 'var(--muted-foreground)', fontSize: 'var(--text-7)' })
 export const pre = style({
   whiteSpace: 'pre-wrap',
@@ -42,6 +63,10 @@ export const pre = style({
   color: 'var(--foreground)',
 })
 export const item = style({ minWidth: 0, borderBlockStart: '1px solid var(--border)', paddingBlock: 'var(--space-2)' })
+export const shellFamily = style([
+  item,
+  { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 'var(--space-1)' },
+])
 globalStyle(`${panel} :is(h3,h4,p,ul,pre)`, { marginBlock: 0 })
 globalStyle(`${panel} :is(h3,h4)`, { fontSize: 'var(--text-6)', lineHeight: 1.4 })
 globalStyle(`${panel} summary`, { cursor: 'pointer' })

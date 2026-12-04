@@ -13,12 +13,20 @@ import (
 )
 
 type shellVerification struct {
-	profile  *shellProfile
-	revision string
-	winners  map[string]string
+	profile           *shellProfile
+	revision          string
+	publishedRevision string
+	winners           map[string]string
+	path              []string
+	extensions        []string
 }
 
 func (h *Host) verificationTarget(ctx context.Context, scan *inventory, id string, projected map[string]*pb.SetupJournalStep) (shellVerification, error) {
+	return h.shellEvidence(ctx, scan, id, projected, nil)
+}
+
+func (h *Host) shellEvidence(ctx context.Context, scan *inventory, id string, projected map[string]*pb.SetupJournalStep, journal *pb.SetupJournal) (shellVerification, error) {
+	published := journal != nil
 	var p *shellProfile
 	if f := scan.files[id]; f != nil {
 		p = f.shell
@@ -31,69 +39,229 @@ func (h *Host) verificationTarget(ctx context.Context, scan *inventory, id strin
 		p = &scan.profiles[i]
 	}
 	inst := p.installation
-	target := shellVerification{profile: p, winners: map[string]string{}}
-	parts := []string{"shell-verification-v1", scan.account.destinationID(), inst.ProfileId, inst.Executable, inst.ProfileScope}
-	// Resolve the executable's identity without running it. Launch only after
-	// a separately admitted verification with the same revision.
-	exeID, err := observedExecutableID(inst.Executable)
+	target := shellVerification{profile: p, winners: map[string]string{}, path: append([]string{}, scan.path.directories...), extensions: scan.path.extensions}
+	parts := []string{"shell-verification-v2", scan.account.destinationID(), inst.ProfileId, inst.Executable, inst.Edition,
+		inst.ProfileScope, inst.InteractiveProfile, p.contextRevision, strings.Join(target.path, string(os.PathListSeparator)), strings.Join(target.extensions, ";")}
+	exe, err := executableEvidence(ctx, scan, inst.Executable)
 	if err != nil {
 		return target, err
 	}
-	parts = append(parts, exeID)
-	for _, r := range scan.reply.Resources {
-		f := scan.files[r.Id]
+	parts = append(parts, exe.revision)
+	var publishedParts []string
+	if published {
+		publishedParts = slices.Clone(parts)
+	}
+	addEvidence := func(pathParts []string, input verificationInputEvidence) {
+		parts = append(parts, pathParts...)
+		parts = append(parts, input.projected)
+		if published {
+			publishedParts = append(publishedParts, pathParts...)
+			publishedParts = append(publishedParts, input.observed)
+		}
+	}
+	var startupAndScripts []string
+	for _, row := range scan.reply.Resources {
+		f := scan.files[row.Id]
 		if f == nil || f.shell == nil {
 			continue
 		}
-		matches := samePath(f.shell.installation.Executable, inst.Executable) && f.shell.installation.ProfileScope == inst.ProfileScope
+		matches := f.shell.installation.Shell == inst.Shell && sameDirectory(filepath.Dir(row.Path), p.scriptDir)
 		if len(f.profiles) > 0 {
 			matches = slices.ContainsFunc(f.profiles, func(linked *shellProfile) bool { return linked.installation.ProfileId == inst.ProfileId })
-		} else if !matches && f.shell.installation.Shell == inst.Shell {
-			matches = sameDirectory(filepath.Dir(r.Path), p.scriptDir)
 		}
-		if !matches {
-			continue
+		if matches {
+			startupAndScripts = append(startupAndScripts, row.Path)
+			if len(f.profiles) > 0 && p.installation.InteractiveProfile != row.Path {
+				startupAndScripts = append(startupAndScripts, p.installation.InteractiveProfile)
+			}
 		}
-		digest := f.file.digest
-		if planned := projected[r.Path]; planned != nil {
-			digest = planned.ExpectedDigest
-		}
-		parts = append(parts, r.Path, digest)
 	}
-	dirs := commandSearchPath(h.config.Getenv, tabDirectory(h.config.Getenv))
+	if p.loginFile != "" && !slices.Contains(startupAndScripts, p.loginFile) {
+		startupAndScripts = append(startupAndScripts, p.loginFile)
+	}
+	slices.Sort(startupAndScripts)
+	for _, path := range slices.Compact(startupAndScripts) {
+		evidence, err := verificationFileEvidence(ctx, path, projected[path], journal)
+		if err != nil {
+			return target, err
+		}
+		if published && h.afterVerificationObservation != nil {
+			h.afterVerificationObservation(path)
+		}
+		addEvidence([]string{path}, evidence)
+	}
+	var projectedCommands []*pb.SetupJournalStep
+	for _, step := range projected {
+		if step.StableSource != "" {
+			projectedCommands = append(projectedCommands, step)
+		}
+	}
 	for _, name := range []string{"leapmux", "lmx"} {
-		winner := winningCommand(name, dirs)
-		for _, dir := range dirs {
-			candidate := filepath.Join(dir, commandFilename(name))
-			if step := projected[candidate]; step != nil && step.StableSource != "" {
-				winner = candidate
-				break
+		var command *pb.SetupJournalStep
+		winner := scan.path.winningCommand(name, target.path, func(path string) bool {
+			for _, step := range projectedCommands {
+				if sameCommandEntry(path, step.Path) {
+					command = step
+					return true
+				}
 			}
-			if sameDirectory(filepath.Dir(winner), dir) {
-				break
-			}
-		}
+			return false
+		})
 		target.winners[name] = winner
-		digest := ""
-		if winner != "" {
-			if step := projected[winner]; step != nil && step.StableSource != "" {
-				digest = step.ManagedAfter.GetInstalledDigest()
-			} else {
-				resolved, err := filepath.EvalSymlinks(winner)
-				if err != nil {
-					return target, err
-				}
-				o, err := scan.executable(ctx, resolved)
-				if err != nil {
-					return target, err
-				}
-				digest = o.digest
-			}
+		evidence, err := verificationCommandEvidence(ctx, scan, winner, command, journal)
+		if err != nil {
+			return target, err
 		}
-		parts = append(parts, name, winner, digest)
+		addEvidence([]string{name, winner}, evidence)
 	}
 	target.revision = digestParts(parts...)
+	if published {
+		target.publishedRevision = digestParts(publishedParts...)
+	}
 	return target, nil
+}
+
+type verificationInputEvidence struct {
+	projected string
+	observed  string
+}
+
+func verificationFileEvidence(ctx context.Context, path string, step *pb.SetupJournalStep, journal *pb.SetupJournal) (verificationInputEvidence, error) {
+	var input verificationInputEvidence
+	if step != nil {
+		input.projected = digestParts("projected-file", step.ChangeId, step.ExpectedDigest)
+		if journal == nil {
+			return input, nil
+		}
+	}
+	observation, err := observeRegular(ctx, path, false)
+	if err != nil {
+		return input, err
+	}
+	if step != nil && !committedFileMatches(path, observation, journal, step) {
+		return input, ErrReviewChanged
+	}
+	if observation.missing != "" {
+		// Verification observes what the shell can load at this exact path.
+		// Creating a parent of an absent script does not change that input.
+		input.observed = digestParts("absent-shell-input", path)
+	} else {
+		input.observed = observation.revision()
+	}
+	if step == nil {
+		input.projected = input.observed
+	}
+	return input, nil
+}
+
+func verificationCommandEvidence(ctx context.Context, scan *inventory, path string, step *pb.SetupJournalStep, journal *pb.SetupJournal) (verificationInputEvidence, error) {
+	var input verificationInputEvidence
+	if path == "" {
+		return input, nil
+	}
+	if step == nil || step.StableSource == "" {
+		current, err := executableEvidence(ctx, scan, path)
+		return verificationInputEvidence{projected: current.revision, observed: current.revision}, err
+	}
+	input.projected = digestParts("projected-command", step.ChangeId, step.SourceRevision)
+	if journal == nil {
+		return input, nil
+	}
+	current, err := executableEvidence(ctx, scan, path)
+	if err != nil || !committedFileMatches(path, current.entry, journal, step) {
+		return input, ErrReviewChanged
+	}
+	source, err := scan.executable(ctx, step.StableSource)
+	if err != nil || source.commandSourceRevision() != step.SourceRevision {
+		return input, ErrReviewChanged
+	}
+	input.observed = current.revision
+	return input, nil
+}
+
+func projectFile(projected map[string]*pb.SetupJournalStep, step *pb.SetupJournalStep) {
+	projected[step.Path] = step
+	for _, path := range step.ProfilePaths {
+		projected[path.Path] = step
+	}
+}
+
+// Record a receipt revision only when every projected input matches the
+// reviewed postcondition. Capture the published object IDs at this point.
+func (h *Host) finalizeVerificationEvidence(ctx context.Context, s journalStore, j *pb.SetupJournal) {
+	projected := make(map[string]*pb.SetupJournalStep)
+	steps := make(map[string]*pb.SetupJournalStep)
+	for _, step := range j.Steps {
+		steps[step.ChangeId] = step
+	}
+	hasVerification := false
+	for _, item := range j.Receipt.Items {
+		step := steps[item.ChangeId]
+		if step == nil {
+			continue
+		}
+		if writesSetupFile(step, item.Action) {
+			projectFile(projected, step)
+		}
+		hasVerification = hasVerification || item.NextAction == pb.SetupRecovery_SETUP_RECOVERY_VERIFY &&
+			item.Outcome == pb.SetupOutcome_SETUP_OUTCOME_APPLIED && step.GetVerificationProjection() != ""
+	}
+	if !hasVerification {
+		return
+	}
+	state, err := readAccountState(s.account)
+	var scan *inventory
+	if err == nil {
+		scan, err = h.newInventory(ctx, s.account, state)
+	}
+	for _, item := range j.Receipt.Items {
+		if item.NextAction != pb.SetupRecovery_SETUP_RECOVERY_VERIFY || item.Outcome != pb.SetupOutcome_SETUP_OUTCOME_APPLIED {
+			continue
+		}
+		pin := steps[item.ChangeId].GetVerificationProjection()
+		if err == nil && pin != "" {
+			actual, e := h.shellEvidence(ctx, scan, item.ResourceId, projected, j)
+			if e == nil && actual.revision == pin {
+				item.ExpectedRevision = actual.publishedRevision
+				continue
+			}
+		}
+		item.ExpectedRevision = ""
+		item.NextAction = pb.SetupRecovery_SETUP_RECOVERY_REINSPECT
+	}
+}
+
+type verificationExecutable struct {
+	entry    observedFile
+	revision string
+}
+
+// Bind both the directory entry selected by PATH and its executable target.
+func executableEvidence(ctx context.Context, scan *inventory, path string) (verificationExecutable, error) {
+	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return verificationExecutable{}, err
+	}
+	lexicalPath := filepath.Join(parent, filepath.Base(path))
+	resolved, err := filepath.EvalSymlinks(lexicalPath)
+	if err != nil {
+		return verificationExecutable{}, err
+	}
+	entry, err := observeCommand(ctx, lexicalPath)
+	if err != nil || entry.missing != "" {
+		return verificationExecutable{}, ErrReviewChanged
+	}
+	object, err := scan.executable(ctx, resolved)
+	if err != nil || object.missing != "" {
+		return verificationExecutable{}, ErrReviewChanged
+	}
+	current, err := filepath.EvalSymlinks(path)
+	if err != nil || current != resolved {
+		return verificationExecutable{}, ErrReviewChanged
+	}
+	return verificationExecutable{
+		entry: entry, revision: digestParts(lexicalPath, entry.revision(), resolved, object.revision()),
+	}, nil
 }
 
 func tabDirectory(getenv func(string) string) string {
@@ -110,12 +278,20 @@ func (v shellVerification) probeEnv(h *Host, a Account, name, marker string) []s
 	env := make([]string, 0)
 	for _, pair := range os.Environ() {
 		k, _, _ := strings.Cut(pair, "=")
-		if k == "PATH" || k == "HOME" || k == "USERPROFILE" || strings.HasPrefix(k, "LEAPMUX_CONTROL_") || strings.HasPrefix(k, "LEAPMUX_SETUP_CHECK_") {
+		if strings.EqualFold(k, "PATH") || strings.EqualFold(k, "PATHEXT") || k == "HOME" || k == "USERPROFILE" || strings.HasPrefix(k, "LEAPMUX_CONTROL_") || strings.HasPrefix(k, "LEAPMUX_SETUP_CHECK_") {
 			continue
 		}
 		env = append(env, pair)
 	}
-	return append(env, "HOME="+a.Home, "USERPROFILE="+a.Home, "PATH="+strings.Join(commandSearchPath(h.config.Getenv, tabDirectory(h.config.Getenv)), string(os.PathListSeparator)), "LEAPMUX_SETUP_CHECK_NAME="+name, "LEAPMUX_SETUP_CHECK_EXE="+v.winners[name], "LEAPMUX_SETUP_CHECK_MARK="+marker)
+	path, extensions := v.path, v.extensions
+	if path == nil {
+		search := h.searchPath(a)
+		path, extensions = search.directories, search.extensions
+	}
+	if extensions != nil {
+		env = append(env, "PATHEXT="+strings.ToUpper(strings.Join(extensions, ";")))
+	}
+	return append(env, "HOME="+a.Home, "USERPROFILE="+a.Home, "PATH="+strings.Join(path, string(os.PathListSeparator)), "LEAPMUX_SETUP_CHECK_NAME="+name, "LEAPMUX_SETUP_CHECK_EXE="+v.winners[name], "LEAPMUX_SETUP_CHECK_MARK="+marker)
 }
 
 func (s *inventory) executable(ctx context.Context, path string) (observedFile, error) {

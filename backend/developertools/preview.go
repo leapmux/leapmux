@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -147,7 +148,7 @@ func (h *Host) planCommand(ctx context.Context, r *fileResource, repair *pb.Setu
 			c.review.Summary = "Save the manual step for the missing system command."
 			c.review.After = c.manual
 			c.recovery = pb.SetupRecovery_SETUP_RECOVERY_MANUAL_LINK
-			c.expectedRevision = manualLinkRevision(r.row.Path, source, c.step.SourceRevision)
+			c.expectedRevision = manualLinkRevision(r.row.Path, c.step.ParentIdentity, source, c.step.SourceRevision)
 			c.step.ManagedAfter = nil
 		}
 	}
@@ -216,12 +217,26 @@ func planCompletion(r *fileResource, data []byte, remove bool, repair *pb.SetupR
 
 func planProfile(ctx context.Context, r *fileResource, fields map[string]bool, remove bool, repair *pb.SetupRepair) (*plannedChange, error) {
 	c := fileChange(r, pb.SetupAction_SETUP_ACTION_EDIT_PROFILE, "Update the shell startup file.")
+	for _, alias := range r.profilePaths {
+		if alias.Path != r.row.Path {
+			c.review.Paths = append(c.review.Paths, alias.Path)
+		}
+	}
 	if repair == nil && !remove && r.managed.GetKeptRevision() == r.row.Revision {
 		c.outcome = pb.SetupOutcome_SETUP_OUTCOME_KEPT
 		c.review.Summary = "The reviewed startup edit is kept."
 		return c, nil
 	}
 	primary := r.profiles[0]
+	shared := ""
+	if len(r.profiles) > 1 {
+		profiles := make([]string, 0, len(r.profiles))
+		for _, profile := range r.profiles {
+			inst := profile.installation
+			profiles = append(profiles, fmt.Sprintf("%s %s (%s)", inst.Edition, inst.ProfileScope, inst.Executable))
+		}
+		shared = "The startup file is shared by " + strings.Join(profiles, ", ") + "."
+	}
 	if !remove {
 		enabled := 0
 		compatible := true
@@ -236,13 +251,18 @@ func planProfile(ctx context.Context, r *fileResource, fields map[string]bool, r
 			return c, nil
 		}
 		if enabled != len(r.profiles) || !compatible {
-			c.needsReview("Several shell profiles share this path. Align their startup choices to edit it.")
+			c.needsReview(shared + " Align their startup choices and loader placement to edit it.")
 			return c, nil
 		}
 	}
 
-	if !r.observed || r.file.identity.links > 1 {
-		c.needsReview("The startup file cannot be safely edited.")
+	if r.row.State == pb.SetupState_SETUP_STATE_NEEDS_REVIEW {
+		c.needsReview(r.row.Reason)
+		if !r.observed && (repair == nil || repair.Decision != pb.SetupEditDecision_SETUP_EDIT_DECISION_KEEP) {
+			if err := planManualProfile(ctx, c, r, *primary, remove, repair != nil); err != nil {
+				return nil, err
+			}
+		}
 		return c, nil
 	}
 	if remove && r.managed == nil {
@@ -252,12 +272,16 @@ func planProfile(ctx context.Context, r *fileResource, fields map[string]bool, r
 		return keepFile(r), nil
 	}
 	file, err := observeRegular(ctx, r.row.Path, true)
-	if err != nil || file.revision() != r.file.revision() {
+	if err != nil || file.revision() != r.file.revision() || file.missing == "" && !profileWritable(r.row.Path, file) {
 		c.needsReview("Inspect the startup file again before updating it.")
 		return c, nil
 	}
 	prior := r.managed.GetInstalledDigest()
-	edit, err := editStartupProfile(file.content, *primary, prior, remove, repair != nil)
+	profile := *primary
+	if !remove && profile.installation.Shell == pb.SetupShell_SETUP_SHELL_BASH {
+		profile.usesBashAutoload = existingBashAutoload(ctx, file.content)
+	}
+	edit, err := editStartupProfile(file.content, profile, prior, remove, repair != nil)
 	if err != nil {
 		c.needsReview(err.Error())
 		c.recovery = pb.SetupRecovery_SETUP_RECOVERY_REVIEW_EDIT
@@ -265,9 +289,15 @@ func planProfile(ctx context.Context, r *fileResource, fields map[string]bool, r
 	}
 	if bytes.Equal(file.content, edit.content) {
 		c.review.Summary = "The startup file needs no change."
+		if profile.usesBashAutoload {
+			c.review.Summary = "The startup file already initializes standard Bash completion. Verify completion in a fresh shell."
+		}
 		return c, nil
 	}
 	c.prepare(r, edit.content, &pb.SetupManagedFile{ResourceId: r.row.Id, Path: r.row.Path, InstalledDigest: edit.blockDigest, BundleVersion: version.Format()}, "", "")
+	if len(r.profilePaths) > 1 || len(r.profilePaths) == 1 && r.profilePaths[0].ConfirmedLeafRevision != "" {
+		c.step.ProfilePaths = r.profilePaths
+	}
 	switch {
 	case remove:
 		c.review.Summary = fmt.Sprintf("Remove the unchanged LeapMux block at line %d.", edit.line)
@@ -276,13 +306,49 @@ func planProfile(ctx context.Context, r *fileResource, fields map[string]bool, r
 	default:
 		c.review.Summary = fmt.Sprintf("Update shell completion at line %d.", edit.line)
 	}
+	if shared != "" {
+		c.review.Summary += " " + shared
+	}
 	c.review.Diff = narrowDiff(edit.removed, edit.added)
 	c.step.RemoveManagedRecord = remove
 	c.recovery = pb.SetupRecovery_SETUP_RECOVERY_VERIFY
 	return c, nil
 }
 
+func planManualProfile(ctx context.Context, c *plannedChange, r *fileResource, profile shellProfile, remove, replace bool) error {
+	if remove && r.managed == nil {
+		return nil
+	}
+	instruction := "Review the startup file and add its LeapMux completion loader manually."
+	if remove {
+		instruction = "Review the startup file and remove the LeapMux completion block manually."
+	}
+	content, err := readManualProfile(ctx, r.row.Path)
+	if err == nil {
+		edit, err := editStartupProfile(content, profile, r.managed.GetInstalledDigest(), remove, replace)
+		if err == nil {
+			c.review.Diff = narrowDiff(edit.removed, edit.added)
+			if c.review.Diff != "" {
+				instruction = fmt.Sprintf("Apply the shown change manually at line %d.", edit.line)
+			} else {
+				instruction = "The startup file needs no manual change."
+			}
+		}
+	}
+	c.needsReview(instruction)
+	return ctx.Err()
+}
+
+type planOptions struct {
+	rebuildingReview bool
+	compareBackup    func(string) (*plannedChange, error)
+}
+
 func (h *Host) makePlan(ctx context.Context, s journalStore, intent *pb.SetupIntent) (*destinationPlan, error) {
+	return h.planDestination(ctx, s, intent, planOptions{})
+}
+
+func (h *Host) planDestination(ctx context.Context, s journalStore, intent *pb.SetupIntent, options planOptions) (*destinationPlan, error) {
 	state, err := readAccountState(s.account)
 	if err != nil {
 		return nil, err
@@ -291,22 +357,70 @@ func (h *Host) makePlan(ctx context.Context, s journalStore, intent *pb.SetupInt
 	if err != nil {
 		return nil, err
 	}
-	fields, err := scan.choices(intent)
+	out := &destinationPlan{intent: intent, response: &pb.PreviewSetupResponse{DestinationId: s.account.destinationID()}}
+	if len(intent.Predecessors) != 0 && intent.Mode != pb.SetupMode_SETUP_MODE_CONFIGURE {
+		if err := s.planUninstallRecovery(ctx, scan, state, out, options.rebuildingReview); err != nil {
+			return nil, err
+		}
+		return h.finishPlan(ctx, s, scan, out)
+	}
+	pendingRemovals, err := s.observePredecessorPayloads(ctx, scan, intent.Predecessors)
 	if err != nil {
 		return nil, err
 	}
-	out := &destinationPlan{intent: intent, response: &pb.PreviewSetupResponse{DestinationId: s.account.destinationID()}}
+	fields, err := scan.choices(intent, options.rebuildingReview)
+	if err != nil {
+		return nil, err
+	}
+	if slices.Contains(intent.Tools, pb.SetupTool_SETUP_TOOL_COMMANDS) {
+		if !scan.path.precedenceKnown {
+			out.response.Notes = append(out.response.Notes, unknownPATHPrecedence)
+		}
+		for _, dir := range scan.directories {
+			if !dir.onPath && included(fields, directoryKey(dir.kind)) {
+				out.response.Notes = append(out.response.Notes, "Add "+dir.path+" to your interactive PATH to use commands installed there.")
+			}
+		}
+	}
+	if predecessor := markerReviewPredecessor(intent); predecessor != nil {
+		change, err := s.planStartupMarkerReview(ctx, scan, predecessor)
+		if err != nil {
+			if !options.rebuildingReview || !errors.Is(err, ErrReviewChanged) {
+				return nil, err
+			}
+		} else {
+			out.add(change)
+		}
+	}
 	repairs := make(map[string]*pb.SetupRepair)
 	for _, r := range intent.Repairs {
 		resource := scan.files[r.ResourceId]
 		if resource == nil || resource.row.Revision != r.Revision {
+			if options.rebuildingReview {
+				// The signed approval for this repair still carries its original
+				// unit. Admission rejects that unit if the repair is absent.
+				continue
+			}
 			return nil, ErrReviewChanged
 		}
 		repairs[r.ResourceId] = r
 	}
 	scripts := map[pb.SetupShell][]byte{}
 	scriptErrors := map[pb.SetupShell]error{}
-	for _, row := range scan.reply.Resources {
+	rows := slices.Clone(scan.reply.Resources)
+	slices.SortStableFunc(rows, func(a, b *pb.SetupResource) int {
+		aProfile := scan.files[a.Id] != nil && len(scan.files[a.Id].profiles) > 0
+		bProfile := scan.files[b.Id] != nil && len(scan.files[b.Id].profiles) > 0
+		switch {
+		case aProfile == bProfile:
+			return 0
+		case aProfile:
+			return 1
+		default:
+			return -1
+		}
+	})
+	for _, row := range rows {
 		r := scan.files[row.Id]
 		repair := repairs[row.Id]
 		var c *plannedChange
@@ -353,15 +467,24 @@ func (h *Host) makePlan(ctx context.Context, s journalStore, intent *pb.SetupInt
 		if !slices.Contains(intent.Tools, pb.SetupTool_SETUP_TOOL_COMPLETION) || !included(fields, completionKey(p.installation.Shell)) {
 			continue
 		}
-		if !p.installation.ProfileResolved && p.installation.Shell != pb.SetupShell_SETUP_SHELL_FISH {
-			out.response.Notes = append(out.response.Notes, p.reason)
-		}
 		k := profileKey(p.installation.ProfileId)
 		changed := slices.ContainsFunc(intent.Changes, func(ch *pb.SetupChoice) bool {
 			return proto.Equal(ch.Key, k) || ch.Key.GetStartupFile() == p.installation.Shell
 		})
 		value := included(fields, k)
-		if !changed || (value != slices.Contains(state.DeclinedProfileIds, p.installation.ProfileId)) {
+		declined := slices.Contains(state.DeclinedProfileIds, p.installation.ProfileId)
+		wantsProfile := value || !changed && !declined
+		if intent.Mode == pb.SetupMode_SETUP_MODE_CONFIGURE && wantsProfile && !p.installation.ProfileResolved && p.installation.Shell != pb.SetupShell_SETUP_SHELL_FISH {
+			id := digestParts("unresolved-profile", p.installation.ProfileId)
+			out.add(&plannedChange{
+				review: &pb.SetupChange{Id: id, UnitId: id, ResourceId: p.installation.ProfileId, Key: k,
+					Action:  pb.SetupAction_SETUP_ACTION_EDIT_PROFILE,
+					Summary: fmt.Sprintf("%s (%s) needs a startup profile. %s", p.installation.Edition, p.installation.Executable, p.reason)},
+				outcome:  pb.SetupOutcome_SETUP_OUTCOME_NEEDS_REVIEW,
+				recovery: pb.SetupRecovery_SETUP_RECOVERY_RESOLVE_PROFILE,
+			})
+		}
+		if !changed || value != declined {
 			continue
 		}
 		id := digestParts("profile-choice", p.installation.ProfileId)
@@ -379,17 +502,29 @@ func (h *Host) makePlan(ctx context.Context, s journalStore, intent *pb.SetupInt
 		}
 		r := scan.files[id]
 		if r == nil {
-			c, e := compareBackup(ctx, s, id)
+			if options.compareBackup == nil {
+				return nil, errUnknownComparison
+			}
+			c, e := options.compareBackup(id)
 			if e != nil {
 				return nil, e
 			}
 			out.add(c)
 			continue
 		}
-		if r != nil && r.skill != nil {
-			disk, e := observeRegular(ctx, r.row.Path, true)
-			if e != nil {
-				return nil, e
+		if r.skill != nil {
+			if h.beforeSkillComparison != nil {
+				h.beforeSkillComparison(r.row.Path)
+			}
+			if !r.observed {
+				return nil, ErrReviewChanged
+			}
+			disk, err := observeRegular(ctx, r.row.Path, true)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if err != nil || disk.revision() != r.file.revision() {
+				return nil, errors.Join(ErrReviewChanged, err)
 			}
 			want := ""
 			for _, f := range r.skill.skill.Files {
@@ -404,7 +539,7 @@ func (h *Host) makePlan(ctx context.Context, s journalStore, intent *pb.SetupInt
 			out.add(c)
 			continue
 		}
-		if r == nil || r.shell == nil || len(r.profiles) != 0 {
+		if r.shell == nil || len(r.profiles) != 0 {
 			return nil, errors.New("unknown completion comparison resource")
 		}
 		file, err := observeRegular(ctx, r.row.Path, true)
@@ -421,6 +556,61 @@ func (h *Host) makePlan(ctx context.Context, s journalStore, intent *pb.SetupInt
 		c.review.Id = digestParts("compare", id)
 		out.add(c)
 	}
+	for _, change := range out.changes {
+		if step := change.step; step != nil && pendingRemovals[step.Path] &&
+			!step.RemoveFile && writesSetupFile(step, change.review.Action) {
+			return nil, errors.New("this interrupted operation was removing the reviewed skill file")
+		}
+	}
+	return h.finishPlan(ctx, s, scan, out)
+}
+
+func (h *Host) finishPlan(ctx context.Context, s journalStore, scan *inventory, out *destinationPlan) (*destinationPlan, error) {
+	intent := out.intent
+	unavailable := make(map[string]error)
+	for _, c := range out.changes {
+		if c.step == nil || !writesSetupFile(c.step, c.review.Action) {
+			continue
+		}
+		if err := reviewPublication(s.account, c.step.Path, c.step.ParentIdentity); err != nil {
+			unavailable[c.review.UnitId] = err
+		}
+	}
+	for _, c := range out.changes {
+		if err := unavailable[c.review.UnitId]; err != nil && c.step != nil {
+			c.step = nil
+			c.review.Actionable = false
+			if c.review.Diff != "" {
+				c.needsReview("Apply the shown change manually because setup cannot safely publish files for this unit.")
+			} else {
+				c.needsReview(err.Error())
+			}
+		}
+	}
+	if intent.Mode == pb.SetupMode_SETUP_MODE_UNINSTALL_COMPLETION {
+		if err := addRetainedCompletionLoaders(ctx, scan, out); err != nil {
+			return nil, err
+		}
+	} else {
+		addCompletionPrerequisites(scan, out)
+	}
+	projected := make(map[string]*pb.SetupJournalStep)
+	for _, c := range out.changes {
+		if c.step != nil && writesSetupFile(c.step, c.review.Action) {
+			projectFile(projected, c.step)
+		}
+	}
+	for _, c := range out.changes {
+		if c.step != nil && c.recovery == pb.SetupRecovery_SETUP_RECOVERY_VERIFY {
+			evidence, e := h.verificationTarget(ctx, scan, c.review.ResourceId, projected)
+			c.expectedRevision = ""
+			if e == nil {
+				c.step.VerificationProjection = evidence.revision
+			} else {
+				c.recovery = pb.SetupRecovery_SETUP_RECOVERY_REINSPECT
+			}
+		}
+	}
 	for _, c := range out.changes {
 		c.review.Outcome = c.outcome
 		c.review.NextAction = c.recovery
@@ -431,26 +621,22 @@ func (h *Host) makePlan(ctx context.Context, s journalStore, intent *pb.SetupInt
 			c.review.DiffTruncated = true
 		}
 		if c.step != nil {
-			evidence, err := revision(c.step)
+			c.review.BacksUpOriginal = c.review.Actionable && c.step.BeforeObjectId != "" && writesSetupFile(c.step, c.review.Action)
+			fileStep := proto.CloneOf(c.step)
+			fileStep.VerificationProjection = ""
+			evidence, err := revision(fileStep)
 			if err != nil {
 				return nil, err
 			}
 			c.review.Precondition = digestParts(evidence, c.review.Before, c.review.After, c.review.Action.String())
-		}
-	}
-	projected := make(map[string]*pb.SetupJournalStep)
-	for _, c := range out.changes {
-		if c.step != nil && c.step.Path != "" {
-			projected[c.step.Path] = c.step
-		}
-	}
-	for _, c := range out.changes {
-		if c.recovery == pb.SetupRecovery_SETUP_RECOVERY_VERIFY {
-			evidence, e := h.verificationTarget(ctx, scan, c.review.ResourceId, projected)
-			if e == nil {
-				c.expectedRevision = evidence.revision
-			} else {
-				c.recovery = pb.SetupRecovery_SETUP_RECOVERY_REINSPECT
+			if c.review.Action == pb.SetupAction_SETUP_ACTION_SAVE_SKILL_SELECTION {
+				c.review.Precondition = digestParts(c.review.Precondition,
+					digestParts(c.review.FilesJoiningUpdates...),
+					digestParts(c.review.FilesLeavingUpdates...),
+					digestParts(c.review.RetainedFiles...))
+			}
+			if pin := c.step.VerificationProjection; pin != "" {
+				c.review.Precondition += ":" + pin
 			}
 		}
 	}
@@ -480,7 +666,23 @@ func (h *Host) Preview(ctx context.Context, req *pb.PreviewSetupRequest) (*pb.Pr
 	if err != nil {
 		return nil, err
 	}
-	plan, err := h.makePlan(ctx, s, intent)
+	var plan *destinationPlan
+	if len(intent.Predecessors) == 0 && len(intent.CompareResourceIds) == 0 {
+		plan, err = h.makePlan(ctx, s, intent)
+	} else {
+		entered := false
+		err = withExistingAccountLock(ctx, s.account, func() error {
+			entered = true
+			var err error
+			plan, err = h.planDestination(ctx, s, intent, planOptions{compareBackup: func(id string) (*plannedChange, error) {
+				return s.compareBackup(ctx, id)
+			}})
+			return err
+		})
+		if !entered && len(intent.Predecessors) == 0 && errors.Is(err, os.ErrNotExist) {
+			plan, err = h.makePlan(ctx, s, intent)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

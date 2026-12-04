@@ -116,7 +116,7 @@ func (m *ManagedInstance) Stop() error {
 	m.stopOnce.Do(func() {
 		m.shutdownDeadline.Start()
 		if association := m.association.Load(); association != nil {
-			association.Close()
+			m.shutdownDeadline.Wait(association.Stop(), "developer tool setup did not finish before the shutdown deadline")
 		}
 		m.cancelRun()
 	})

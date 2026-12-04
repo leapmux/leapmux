@@ -125,7 +125,7 @@ export function reviewedRequest(intent: SetupIntent, preview: PreviewSetupRespon
     intent,
     operationId,
     reviewDigest: preview.reviewDigest,
-    approved: preview.changes.filter(change => change.actionable).map(({ id, precondition }) => ({ changeId: id, precondition })),
+    approved: preview.changes.filter(change => change.actionable).map(({ id, precondition, unitId }) => ({ changeId: id, precondition, unitId })),
   })
 }
 

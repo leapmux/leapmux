@@ -28,7 +28,7 @@ func TestReviewBindsTheSelectedDestinationAndChanges(t *testing.T) {
 	require.Error(t, err)
 	a := Account{InstallationID: "installation", ID: "account"}
 	p := Principal{Kind: "worker", AuthorityID: "hub", UserID: "owner", WorkerID: "one"}
-	approvals, err := approvedChanges([]*leapmuxv1.SetupChange{{Id: "x", Actionable: true, Precondition: "r"}, {Id: "note"}, {Id: "y", Actionable: true, Precondition: "s"}})
+	approvals, err := approvedChanges([]*leapmuxv1.SetupChange{{Id: "x", Actionable: true, UnitId: "unit", Precondition: "r"}, {Id: "note"}, {Id: "y", Actionable: true, UnitId: "unit", Precondition: "s"}})
 	require.NoError(t, err)
 	require.Len(t, approvals, 2)
 	sign := func(key, session, bundle string, principal Principal, req *leapmuxv1.SetupIntent, items []*leapmuxv1.SetupApproval) string {
@@ -38,6 +38,10 @@ func TestReviewBindsTheSelectedDestinationAndChanges(t *testing.T) {
 		return token
 	}
 	token := sign("key", "session", "bundle", p, canonical, approvals)
+	reviewedUnit := approvals[0].UnitId
+	approvals[0].UnitId = "other"
+	assert.NotEqual(t, token, sign("key", "session", "bundle", p, canonical, approvals))
+	approvals[0].UnitId = reviewedUnit
 	assert.NotEqual(t, token, sign("other", "session", "bundle", p, canonical, approvals))
 	assert.NotEqual(t, token, sign("key", "new session", "bundle", p, canonical, approvals))
 	assert.NotEqual(t, token, sign("key", "session", "new bundle", p, canonical, approvals))

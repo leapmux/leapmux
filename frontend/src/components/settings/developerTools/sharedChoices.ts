@@ -1,6 +1,6 @@
 import type { InspectSetupResponse, SetupKey, SetupOption, SetupPredecessor, SetupRepair, SetupResource } from '~/generated/proto/leapmux/v1/setup_pb'
 import { create } from '@bufbuild/protobuf'
-import { SetupDirectory, SetupIntentSchema, SetupMode, SetupShell, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
+import { SetupDirectory, SetupIntentSchema, SetupMode, SetupShell, SetupState, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
 
 export const toolLabels: Record<SetupTool, string> = {
   [SetupTool.UNSPECIFIED]: 'Tools',
@@ -24,9 +24,26 @@ export interface Field {
   group: SetupTool
   option: SetupOption
   shell?: SetupShell
+  problem?: string
 }
 export type Overrides = Readonly<Record<string, boolean>>
 export function fieldsFor(host: InspectSetupResponse): Field[] {
+  const profiles = new Map(host.installedShells.map(p => [p.profileId, p]))
+  const profileCounts = new Map<string, number>()
+  const profileProblems = new Map<string, string>()
+  for (const profile of profiles.values()) {
+    const group = profileGroup(profile)
+    profileCounts.set(group, (profileCounts.get(group) ?? 0) + 1)
+  }
+  for (const resource of host.resources) {
+    if (resource.state !== SetupState.NEEDS_REVIEW && resource.state !== SetupState.UNAVAILABLE)
+      continue
+    // One inspected file may serve several profile IDs.
+    for (const key of [resource.key, ...resource.qualifiers]) {
+      if (key?.option.case === 'startupProfileId')
+        profileProblems.set(key.option.value, resource.reason || 'This startup file is unavailable.')
+    }
+  }
   return host.options.flatMap((option) => {
     const key = option.key?.option
     if (!key?.case)
@@ -62,24 +79,27 @@ export function fieldsFor(host: InspectSetupResponse): Field[] {
         },
       ]
       case 'startupProfileId': {
-        const p = host.installedShells.find(p => p.profileId === key.value)
-        if (!p)
+        const profile = profiles.get(key.value)
+        if (!profile)
           return []
-        const edition = p.shell === SetupShell.POWERSHELL
-          ? ` (${p.edition} · ${p.profileScope})`
-          : ''
+        const group = profileGroup(profile)
+        const ambiguous = (profileCounts.get(group) ?? 0) > 1
+        const label = [profile.edition, profile.profileScope, ambiguous && profile.executable].filter(Boolean).join(' · ')
+        const problem = profileProblems.get(profile.profileId) ?? (!option.applicable
+          ? option.reason || 'This startup file is unavailable.'
+          : undefined)
         return [
           {
             option,
-            id: JSON.stringify([
-              'profile',
-              p.shell,
-              p.edition,
-              p.profileScope,
-            ]),
-            label: `Update ${shellLabels[p.shell]} startup file${edition}`,
+            id: ambiguous
+              ? JSON.stringify([group, profile.executable])
+              : group,
+            label,
             group: SetupTool.COMPLETION,
-            shell: p.shell,
+            shell: profile.shell,
+            ...(problem === undefined
+              ? {}
+              : { problem }),
           },
         ]
       }
@@ -121,6 +141,15 @@ export function fieldsFor(host: InspectSetupResponse): Field[] {
   })
 }
 
+function profileGroup(profile: InspectSetupResponse['installedShells'][number]) {
+  return JSON.stringify([
+    'profile',
+    profile.shell,
+    profile.edition,
+    profile.profileScope,
+  ])
+}
+
 export function initialChoice(option: SetupOption): boolean {
   return option.savedChoice ?? option.selectedByDefault
 }
@@ -128,7 +157,7 @@ export function effectiveChoice(field: Field, overrides: Overrides) {
   return overrides[field.id] ?? initialChoice(field.option)
 }
 function available(field: Field, fields: Field[], overrides: Overrides) {
-  if (!field.option.applicable)
+  if (!field.option.applicable || field.problem)
     return false
   if (field.option.key?.option.case === 'tool' || field.option.key?.option.case === 'startupUpdates')
     return true
@@ -151,8 +180,16 @@ export function includesResource(host: InspectSetupResponse, resource: SetupReso
   })
 }
 
+export interface SharedField {
+  field: Field
+  eligible: Field[]
+  machines: Set<InspectSetupResponse>
+  installed: number
+  reasons: Set<string>
+}
+
 export function sharedFields(hosts: InspectSetupResponse[], overrides: Overrides) {
-  const byId = new Map<string, { field: Field, eligible: Field[], machines: Set<InspectSetupResponse>, installed: number, reasons: Set<string> }>()
+  const byId = new Map<string, SharedField>()
   for (const host of hosts) {
     const fields = fieldsFor(host)
     for (const field of fields) {
@@ -169,8 +206,9 @@ export function sharedFields(hosts: InspectSetupResponse[], overrides: Overrides
         row.eligible.push(field)
         row.machines.add(host)
       }
-      if (!field.option.applicable && field.option.reason)
-        row.reasons.add(`${host.account}@${host.hostname} · ${field.option.reason}`)
+      const reason = field.problem ?? (!field.option.applicable && field.option.reason)
+      if (reason)
+        row.reasons.add(`${host.account}@${host.hostname} · ${reason}`)
       byId.set(field.id, row)
     }
   }

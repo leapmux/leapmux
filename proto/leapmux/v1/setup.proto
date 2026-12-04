@@ -213,6 +213,7 @@ message SetupChange {
   SetupOutcome outcome = 17;
   SetupRecovery next_action = 18;
   string manual_command = 19;
+  bool backs_up_original = 20;
 }
 
 message PreviewSetupResponse {
@@ -225,6 +226,7 @@ message PreviewSetupResponse {
 message SetupApproval {
   string change_id = 1;
   string precondition = 2;
+  string unit_id = 3;
 }
 
 message ApplySetupRequest {
@@ -244,6 +246,7 @@ enum SetupRecovery {
   SETUP_RECOVERY_RECONNECT = 6;
   SETUP_RECOVERY_RESUME = 7;
   SETUP_RECOVERY_REVIEW_AGAIN = 8;
+  SETUP_RECOVERY_REVIEW_MARKER = 9;
 }
 
 message SetupResultItem {
@@ -262,6 +265,9 @@ message SetupResultItem {
   string unit_id = 13;
   string successor_operation_id = 14;
   string backup_resource_id = 15;
+  string successor_unit_id = 16;
+  bool can_supersede = 17;
+  SetupSuggestion set_suggestions = 18;
 }
 
 message SetupReceipt {
@@ -273,6 +279,8 @@ message SetupReceipt {
   string journal_revision = 6;
   // Present for verification receipts. An empty value identifies a standalone check.
   optional string verification_parent_operation_id = 7;
+  // The original operation determines which changes a successor can review.
+  SetupMode requested_mode = 8;
 }
 
 message ApplySetupResponse {
@@ -385,6 +393,8 @@ message SetupInteractiveProfile {
   string profile_id = 6;
   string executable_identity = 7;
   string context_revision = 8;
+  // Identity and protections of the reviewed leaf, or its reviewed absence.
+  string leaf_revision = 9;
 }
 
 message SetupStandaloneSkills {
@@ -464,6 +474,29 @@ message SetupJournalStep {
   string create_skill_root = 25;
   SetupStandaloneSkills standalone_selection = 26;
   SetupPolicyBinding confirm_policy = 27;
+  repeated SetupCompletionPrerequisite completion_prerequisites = 28;
+  string verification_projection = 29;
+  string skill_marker_files_revision = 30;
+  repeated SetupProfilePath profile_paths = 31;
+  // Paths relative to the skill directory whose absence the marker review requires.
+  repeated string skill_marker_retired_files = 32;
+  // Captured before publishing a replacement for a locally confirmed profile.
+  string staged_profile_access = 33;
+}
+
+message SetupProfilePath {
+  string path = 1;
+  string parent_identity = 2;
+  // Set when a local confirmation binds this path to the reviewed leaf.
+  string confirmed_leaf_revision = 3;
+}
+
+message SetupCompletionPrerequisite {
+  string path = 1;
+  oneof evidence {
+    string reviewed_revision = 2;
+    string change_id = 3;
+  }
 }
 
 message SetupStartupRefresh {
@@ -499,4 +532,6 @@ message SetupJournal {
   repeated SetupCreatedDirectory created_directories = 12;
   string bundle_identity = 13;
   SetupPolicyBinding policy_binding = 14;
+  string policy_directory = 15;
+  string registration_epoch = 16;
 }

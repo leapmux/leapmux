@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -14,12 +15,15 @@ import (
 )
 
 type shellProfile struct {
-	existingLoaders []string
-	contextRevision string
-	installation    *leapmuxv1.SetupShellInstallation
-	scriptDir       string
-	loader          string
-	reason          string
+	existingLoaders  []string
+	contextRevision  string
+	confirmedProfile *leapmuxv1.SetupInteractiveProfile
+	usesBashAutoload bool
+	installation     *leapmuxv1.SetupShellInstallation
+	scriptDir        string
+	loginFile        string
+	loader           string
+	reason           string
 }
 
 // absoluteSetting refuses relative overrides. Resolving them against a service's
@@ -142,6 +146,7 @@ func resolveShellProfile(account Account, getenv func(string) string, executable
 func (p *shellProfile) useConfirmedProfile(binding *leapmuxv1.SetupInteractiveProfile) {
 	inst := p.installation
 	inst.InteractiveProfile = binding.GetAbsolutePath()
+	p.confirmedProfile = binding
 	inst.ProfileResolved = true
 	p.reason = ""
 	if inst.Shell == leapmuxv1.SetupShell_SETUP_SHELL_NUSHELL {
@@ -162,6 +167,54 @@ func bashLoginProfile(home string) string {
 
 const bashLoginProfileScope = "login"
 
+var simpleBashStartupAssignment = regexp.MustCompile(`^(?:export[ 	]+)?([a-zA-Z_][a-zA-Z0-9_]*)=[a-zA-Z0-9_./:+,-]*$`)
+
+func bashrcSource(line string) bool {
+	switch line {
+	case `. "$HOME/.bashrc"`, `source "$HOME/.bashrc"`, `. ~/.bashrc`, `source ~/.bashrc`, `. "${HOME}/.bashrc"`, `source "${HOME}/.bashrc"`:
+		return true
+	}
+	return false
+}
+
+// bashStartupAssignment recognizes a comment, a blank line or a literal
+// assignment that lets startup continue. The returned variable identifies
+// assignments a caller needs to track when resolving a later source command.
+func bashStartupAssignment(line string) (name string, safe bool) {
+	if line == "" || strings.HasPrefix(line, "#") {
+		return "", true
+	}
+	if bashLiteralPathAssignment.MatchString(line) {
+		return "PATH", true
+	}
+	assignment := simpleBashStartupAssignment.FindStringSubmatch(line)
+	if len(assignment) != 2 {
+		return "", false
+	}
+	name = assignment[1]
+	switch name {
+	case "BASHOPTS", "BASH_VERSINFO", "EUID", "PPID", "SHELLOPTS", "UID":
+		// Assigning a readonly variable can stop startup under errexit.
+		return "", false
+	case "BASH_COMPAT", "BASH_XTRACEFD", "POSIXLY_CORRECT":
+		// These assignments can fail or change how Bash interprets later commands.
+		return "", false
+	default:
+		return name, true
+	}
+}
+
+// guardedBashrcSource recognizes the standard .profile forwarding block.
+// Commands after the block do not affect whether Bash reaches the source.
+func guardedBashrcSource(text string) bool {
+	lines := bashStartupCodeLines(text)
+	return len(lines) >= 5 &&
+		lines[0] == `if [ -n "$BASH_VERSION" ]; then` &&
+		lines[1] == `if [ -f "$HOME/.bashrc" ]; then` &&
+		bashrcSource(lines[2]) &&
+		lines[3] == "fi" && lines[4] == "fi"
+}
+
 // A login Bash reads the first available login profile. An unconditional
 // source of .bashrc makes the two invocation modes share one reviewed edit.
 func bashLoginScope(a Account, base shellProfile) (shellProfile, bool) {
@@ -173,28 +226,62 @@ func bashLoginScope(a Account, base shellProfile) (shellProfile, bool) {
 		path = filepath.Join(a.Home, ".bash_profile")
 	}
 	p := base
+	p.loginFile = path
 	i := proto.CloneOf(base.installation)
 	i.ProfileScope = bashLoginProfileScope
 	i.ProfileId = digestParts("profile-v1", a.destinationID(), i.Executable, i.Edition, i.ProfileScope)
 	i.InteractiveProfile = path
 	p.installation = i
+	// A POSIX login shell can also read .profile. Keep Bash completion out of
+	// that shell even when both shells use the same file.
+	if filepath.Base(path) == ".profile" {
+		p.loader = "if [ -n \"${BASH_VERSION-}\" ]; then\n    . " + quoteSh(filepath.Join(p.scriptDir, "leapmux")) + "\nfi"
+	}
 	before, err := observeRegular(context.Background(), path, true)
 	if err != nil {
 		p.reason = "Confirm the Bash login profile before editing it."
 		i.ProfileResolved = false
 		return p, true
 	}
-	for _, line := range strings.Split(string(before.content), "\n") {
-		switch strings.TrimSpace(line) {
-		case `. "$HOME/.bashrc"`, `source "$HOME/.bashrc"`, `. ~/.bashrc`, `source ~/.bashrc`, `. "${HOME}/.bashrc"`, `source "${HOME}/.bashrc"`:
-			i.InteractiveProfile = base.installation.InteractiveProfile
+	if existingBashAutoload(context.Background(), before.content) {
+		return p, true
+	}
+	text, _, err := decodeProfile(before.content)
+	text = bashInteractiveBody(strings.ReplaceAll(text, "\r\n", "\n"))
+	// A previously installed trailing loader does not affect whether Bash
+	// reaches any earlier source of .bashrc.
+	block := profileBegin + "\n" + p.loader + "\n" + profileEnd
+	if prefix, ok := strings.CutSuffix(strings.TrimSuffix(text, "\n"), block); ok && (prefix == "" || strings.HasSuffix(prefix, "\n")) {
+		text = prefix
+	}
+	reachable := err == nil
+	rc := base.installation.InteractiveProfile
+	if reachable && rc == joinUnder(a.Home, ".bashrc") && guardedBashrcSource(text) {
+		entry, err := observeRegular(context.Background(), rc, true)
+		if err == nil && entry.missing == "" {
+			i.InteractiveProfile = rc
+			p.loader = base.loader
 			return p, true
 		}
 	}
-	// A POSIX login shell can also read .profile. Keep Bash completion out of
-	// that shell even when both shells use the same file.
-	if filepath.Base(path) == ".profile" {
-		p.loader = "if [ -n \"${BASH_VERSION-}\" ]; then\n    . " + quoteSh(filepath.Join(p.scriptDir, "leapmux")) + "\nfi"
+	homeUnchanged := true
+	for _, raw := range strings.Split(text, "\n") {
+		line := strings.TrimSpace(raw)
+		if bashrcSource(line) && reachable && homeUnchanged {
+			i.InteractiveProfile = base.installation.InteractiveProfile
+			p.loader = base.loader
+			return p, true
+		}
+		// Do not execute the login file to prove that the source runs.
+		// Only simple assignments leave the next line demonstrably reachable.
+		name, safe := bashStartupAssignment(line)
+		reachable = reachable && safe
+		homeUnchanged = homeUnchanged && name != "HOME"
+	}
+	if !reachable {
+		p.reason = "Confirm how the Bash login profile loads .bashrc before editing it."
+		i.ProfileResolved = false
+		return p, true
 	}
 	return p, true
 }

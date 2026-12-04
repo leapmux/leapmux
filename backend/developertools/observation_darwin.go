@@ -1,34 +1,27 @@
 package developertools
 
 import (
-	"errors"
-	"fmt"
 	"os"
 	"strings"
 
+	"github.com/leapmux/leapmux/internal/setupfs"
 	"golang.org/x/sys/unix"
 )
 
-func inspectIdentity(f *os.File) (fileIdentity, error) {
-	var stat unix.Stat_t
-	if err := unix.Fstat(int(f.Fd()), &stat); err != nil {
-		return fileIdentity{}, err
-	}
-	if stat.Gen == 0 && stat.Btim.Sec == 0 && stat.Btim.Nsec == 0 {
-		return fileIdentity{}, errors.New("the volume does not provide a durable object identity")
-	}
-	return fileIdentity{object: fmt.Sprintf("%d/%d/%d/%d/%d", stat.Dev, stat.Ino, stat.Gen, stat.Btim.Sec, stat.Btim.Nsec), links: uint64(stat.Nlink)}, nil
+func linkIdentityAt(dir *os.File, name string) (fileIdentity, bool, error) {
+	identity, symlink, err := setupfs.InspectLinkIdentity(dir, name)
+	return fileIdentity{object: identity.Object, links: identity.Links}, symlink, err
 }
 
-func linkIdentityAt(dir *os.File, name string) (fileIdentity, bool, error) {
-	var stat unix.Stat_t
-	if err := unix.Fstatat(int(dir.Fd()), name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return fileIdentity{}, false, err
-	}
-	return fileIdentity{object: fmt.Sprintf("%d/%d/%d/%d/%d", stat.Dev, stat.Ino, stat.Gen, stat.Btim.Sec, stat.Btim.Nsec), links: uint64(stat.Nlink)}, stat.Mode&unix.S_IFMT == unix.S_IFLNK, nil
-}
 func localSkillVolume(dir *os.File) bool {
 	var stat unix.Statfs_t
 	return unix.Fstatfs(int(dir.Fd()), &stat) == nil && stat.Flags&unix.MNT_LOCAL != 0
 }
 func filesystemVolume(id string) string { v, _, _ := strings.Cut(id, "/"); return v }
+
+func entryNamesCaseSensitive(dir *os.File) bool {
+	// Darwin's pathconf(2) _PC_CASE_SENSITIVE selector applies to this volume.
+	const caseSensitive = 11
+	value, err := unix.Fpathconf(int(dir.Fd()), caseSensitive)
+	return err != nil || value != 0
+}

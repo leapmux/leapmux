@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -51,6 +52,7 @@ func TestApplyLeavesAnExactBackupAndReplaysAfterRestart(t *testing.T) {
 	req, preview := reviewedRequest(t, h, &pb.SetupIntent{DestinationId: a.destinationID(), Mode: pb.SetupMode_SETUP_MODE_CONFIGURE, Tools: []pb.SetupTool{pb.SetupTool_SETUP_TOOL_COMMANDS, pb.SetupTool_SETUP_TOOL_COMPLETION}})
 	for _, entry := range preview.Changes {
 		assert.NotContains(t, entry.Diff, "private-test-value")
+		assert.Equal(t, entry.Action == pb.SetupAction_SETUP_ACTION_EDIT_PROFILE, entry.BacksUpOriginal)
 	}
 	assert.NoDirExists(t, a.stateRoot())
 	out, err := h.Apply(t.Context(), req)
@@ -88,6 +90,47 @@ func TestApplyLeavesAnExactBackupAndReplaysAfterRestart(t *testing.T) {
 	assert.ErrorIs(t, err, ErrOperationConflict)
 }
 
+func TestApplyRetainsTheUnresolvedProfileAction(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture generator uses a POSIX shell")
+	}
+	h, a := fileTestHost(t)
+	h.config.Shells = func() shelldiscovery.Inventory {
+		return shelldiscovery.Inventory{Paths: []string{"/bin/pwsh"}, Default: "/bin/pwsh"}
+	}
+	scan, err := h.Inspect(t.Context(), nil)
+	require.NoError(t, err)
+	require.Len(t, scan.InstalledShells, 1)
+	profile := scan.InstalledShells[0]
+	require.False(t, profile.ProfileResolved)
+	req, preview := reviewedRequest(t, h, &pb.SetupIntent{
+		DestinationId: a.destinationID(), Mode: pb.SetupMode_SETUP_MODE_CONFIGURE,
+		Tools: []pb.SetupTool{pb.SetupTool_SETUP_TOOL_COMPLETION},
+	})
+	planned := slices.IndexFunc(preview.Changes, func(c *pb.SetupChange) bool {
+		return c.NextAction == pb.SetupRecovery_SETUP_RECOVERY_RESOLVE_PROFILE
+	})
+	require.NotEqual(t, -1, planned)
+	assert.False(t, preview.Changes[planned].Actionable)
+	assert.Equal(t, profile.ProfileId, preview.Changes[planned].Key.GetStartupProfileId())
+
+	result, err := h.Apply(t.Context(), req)
+	require.NoError(t, err)
+	fresh, err := New(h.config).Result(t.Context(), &pb.GetSetupResultRequest{DestinationId: req.Intent.DestinationId, OperationId: req.OperationId})
+	require.NoError(t, err)
+	require.True(t, proto.Equal(result.Receipt, fresh.Receipt))
+	assert.True(t, slices.ContainsFunc(fresh.Receipt.Items, func(item *pb.SetupResultItem) bool {
+		return item.Outcome == pb.SetupOutcome_SETUP_OUTCOME_APPLIED && item.Action == pb.SetupAction_SETUP_ACTION_WRITE_COMPLETION
+	}))
+	i := slices.IndexFunc(fresh.Receipt.Items, func(item *pb.SetupResultItem) bool {
+		return item.NextAction == pb.SetupRecovery_SETUP_RECOVERY_RESOLVE_PROFILE
+	})
+	require.NotEqual(t, -1, i)
+	assert.Equal(t, profile.ProfileId, fresh.Receipt.Items[i].Key.GetStartupProfileId())
+	assert.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_NEEDS_REVIEW, fresh.Receipt.Items[i].Outcome)
+	assert.Empty(t, fresh.Receipt.Items[i].Paths)
+}
+
 func TestApplyRechecksEachReviewedUnit(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fixture generator uses a POSIX shell")
@@ -121,12 +164,16 @@ func TestApplyRetainsRecoveryWhenReviewedDirectoryMovesAtPublication(t *testing.
 	require.NoError(t, os.Mkdir(zdir, 0o700))
 	path := filepath.Join(zdir, ".zshrc")
 	require.NoError(t, os.WriteFile(path, []byte("compinit\n"), 0o600))
-	h.config.Getenv = func(k string) string {
-		if k == "ZDOTDIR" {
-			return zdir
-		}
-		return ""
+	zsh := filepath.Join(a.Home, "zsh-fixture", "zsh")
+	require.NoError(t, os.Mkdir(filepath.Dir(zsh), 0o700))
+	testutil.WriteExecutable(t, zsh, "#!/bin/sh\nexit 0\n")
+	h.config.Shells = func() shelldiscovery.Inventory {
+		return shelldiscovery.Inventory{Paths: []string{zsh}, Default: zsh}
 	}
+	family := pb.SetupShell_SETUP_SHELL_ZSH
+	profile, err := h.ReviewProfile(t.Context(), family, "", path)
+	require.NoError(t, err)
+	require.NoError(t, h.ConfirmProfile(t.Context(), family, profile))
 	req, _ := reviewedRequest(t, h, &pb.SetupIntent{DestinationId: a.destinationID(), Mode: pb.SetupMode_SETUP_MODE_CONFIGURE, Tools: []pb.SetupTool{pb.SetupTool_SETUP_TOOL_COMPLETION}})
 	h.beforePublication = func(file string) {
 		if file == path {
@@ -229,4 +276,50 @@ func TestApplyPreservesAProfilePermissionChangeDuringPreparation(t *testing.T) {
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}
+
+func TestApplyKeepsIndependentChangesWhenExplicitShellDisappears(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture generator uses a POSIX shell")
+	}
+	h, account := fileTestHost(t)
+	scan, err := h.Inspect(t.Context(), nil)
+	require.NoError(t, err)
+	require.Len(t, scan.InstalledShells, 1)
+	intent := &pb.SetupIntent{
+		DestinationId: account.destinationID(), Mode: pb.SetupMode_SETUP_MODE_CONFIGURE,
+		Tools: []pb.SetupTool{pb.SetupTool_SETUP_TOOL_COMMANDS, pb.SetupTool_SETUP_TOOL_COMPLETION},
+		Changes: []*pb.SetupChoice{
+			{Key: completionKey(pb.SetupShell_SETUP_SHELL_ZSH), Selected: true},
+			{Key: profileKey(scan.InstalledShells[0].ProfileId), Selected: true},
+		},
+	}
+	req, review := reviewedRequest(t, h, intent)
+	h.config.Shells = func() shelldiscovery.Inventory { return shelldiscovery.Inventory{} }
+	_, err = h.Preview(t.Context(), &pb.PreviewSetupRequest{Intent: intent})
+	require.Error(t, err, "fresh Preview must reject the unavailable choice")
+	result, err := h.Apply(t.Context(), req)
+	require.NoError(t, err)
+	for _, change := range review.Changes {
+		if !change.Actionable {
+			continue
+		}
+		i := slices.IndexFunc(result.Receipt.Items, func(item *pb.SetupResultItem) bool { return item.ChangeId == change.Id })
+		require.NotEqual(t, -1, i)
+		item := result.Receipt.Items[i]
+		if change.Key.GetCliDirectory() != 0 {
+			assert.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_APPLIED, item.Outcome, "%s", item.Detail)
+			for _, path := range item.Paths {
+				assert.FileExists(t, path)
+			}
+		} else {
+			assert.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_NEEDS_REVIEW, item.Outcome)
+			assert.Equal(t, pb.SetupRecovery_SETUP_RECOVERY_REVIEW_AGAIN, item.NextAction)
+		}
+	}
+	for _, spelling := range []string{"leapmux", "lmx"} {
+		assert.FileExists(t, filepath.Join(account.Home, ".local", "bin", commandFilename(spelling)))
+	}
+	assert.NoFileExists(t, filepath.Join(account.Home, ".zshrc"))
+	assert.NoFileExists(t, filepath.Join(account.Home, ".zsh", "completions", "_leapmux"))
 }

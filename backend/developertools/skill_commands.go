@@ -24,6 +24,8 @@ type skillCommand struct {
 	policy         *skills.WorkerState
 	startup        bool
 	policyRevision string
+	startupPins    map[skills.Target]skills.PinnedRoot
+	paths          map[skills.Target]string
 }
 
 func (c *skillCommand) add(root skills.Target, names []string, remove bool, opts skills.Options) {
@@ -35,12 +37,25 @@ func (c *skillCommand) add(root skills.Target, names []string, remove bool, opts
 	}
 }
 
+func (c *skillCommand) setupMode() pb.SetupMode {
+	mode := pb.SetupMode_SETUP_MODE_CONFIGURE
+	for _, workByName := range c.work {
+		for _, work := range workByName {
+			if !work.remove {
+				return pb.SetupMode_SETUP_MODE_CONFIGURE
+			}
+			mode = pb.SetupMode_SETUP_MODE_UNINSTALL_SKILLS
+		}
+	}
+	return mode
+}
+
 func (h *Host) runSkillCommand(ctx context.Context, dryRun bool) (*pb.SetupReceipt, error) {
 	a, p, err := h.destination(ctx)
 	if err != nil {
 		return nil, err
 	}
-	intent := &pb.SetupIntent{DestinationId: a.destinationID(), Mode: pb.SetupMode_SETUP_MODE_CONFIGURE, Tools: []pb.SetupTool{pb.SetupTool_SETUP_TOOL_SKILLS}}
+	intent := &pb.SetupIntent{DestinationId: a.destinationID(), Mode: h.command.setupMode(), Tools: []pb.SetupTool{pb.SetupTool_SETUP_TOOL_SKILLS}}
 	s := journalStore{a, p}
 	plan, err := h.makePlan(ctx, s, intent)
 	if err != nil {
@@ -54,13 +69,11 @@ func (h *Host) runSkillCommand(ctx context.Context, dryRun bool) (*pb.SetupRecei
 	if dryRun || len(approvals) == 0 {
 		j := s.newJournal(req.OperationId, h.config.Now().UnixMilli())
 		admitReviewed(j, req, plan, nil, nil)
+		j.Receipt.RequestedMode = intent.Mode
 		return j.Receipt, nil
 	}
 	out, err := h.Apply(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	return out.Receipt, nil
+	return out.GetReceipt(), err
 }
 
 // LocalSkills applies an explicit CLI install or uninstall to the resolved
@@ -108,10 +121,11 @@ func (h *Host) LocalSkillOutcomes(ctx context.Context, dirs, labels, names []str
 		return nil, err
 	}
 	r, err := scope.runSkillCommand(ctx, dryRun)
-	if err != nil {
+	if r == nil {
 		return nil, err
 	}
-	return scope.skillOutcomes(a.Home, r, dryRun)
+	outcomes, outcomeErr := scope.skillOutcomes(a.Home, r, dryRun)
+	return outcomes, errors.Join(err, outcomeErr)
 }
 
 func canonicalExplicitDir(path string) (string, error) {
@@ -137,13 +151,24 @@ func (h *Host) WorkerSkillsUpdate(ctx context.Context, req skills.WorkerStateUpd
 	if err != nil {
 		return previous, nil, err
 	}
+	revision, err := skillPolicyRevision(previous)
+	if err != nil {
+		return previous, nil, err
+	}
 	scope := *h
-	scope.command = &skillCommand{work: map[skills.Target]map[string]skillWork{}, policy: &update.State}
+	scope.command = &skillCommand{work: map[skills.Target]map[string]skillWork{}, policy: &update.State, policyRevision: revision, paths: make(map[skills.Target]string)}
 	scope.extraTargets = slices.Clone(previous.Targets)
 	for _, t := range update.State.Targets {
 		if !slices.Contains(scope.extraTargets, t) {
 			scope.extraTargets = append(scope.extraTargets, t)
 		}
+	}
+	for _, target := range scope.extraTargets {
+		path, err := skills.UserTargetDir(a.Home, target, h.config.Getenv)
+		if err != nil {
+			return previous, nil, err
+		}
+		scope.command.paths[target] = path
 	}
 	for _, work := range update.Remove {
 		scope.command.add(work.Target, work.Skills, true, work.Options)
@@ -152,22 +177,22 @@ func (h *Host) WorkerSkillsUpdate(ctx context.Context, req skills.WorkerStateUpd
 		scope.command.add(work.Target, work.Skills, false, work.Options)
 	}
 	r, err := scope.runSkillCommand(ctx, dryRun)
-	if err != nil {
+	if r == nil {
 		return previous, nil, err
 	}
-	outcome, err := scope.skillOutcomes(a.Home, r, dryRun)
-	if err != nil {
-		return previous, outcome, err
-	}
+	outcomes, outcomeErr := scope.skillOutcomes(a.Home, r, dryRun)
 	if dryRun {
-		return update.State, outcome, nil
+		return update.State, outcomes, errors.Join(err, outcomeErr)
 	}
-	actual, err := skills.LoadWorkerState(h.config.PolicyDirectory)
-	return actual, outcome, err
+	actual, stateErr := skills.LoadWorkerState(h.config.PolicyDirectory)
+	if stateErr != nil {
+		actual = previous
+	}
+	return actual, outcomes, errors.Join(err, outcomeErr, stateErr)
 }
 
 func (h *Host) skillOutcomes(home string, r *pb.SetupReceipt, dryRun bool) ([]skills.TargetOutcome, error) {
-	var results []skills.TargetOutcome
+	results := make([]skills.TargetOutcome, 0)
 	var failure error
 	for _, it := range r.Items {
 		switch it.Outcome {
@@ -185,6 +210,9 @@ func (h *Host) skillOutcomes(home string, r *pb.SetupReceipt, dryRun bool) ([]sk
 			action := skills.ActionUnchanged
 			dir, ok := h.localSkillRoots[t]
 			if !ok {
+				dir, ok = h.command.paths[t]
+			}
+			if !ok {
 				var err error
 				dir, err = skills.UserTargetDir(home, t, h.config.Getenv)
 				if err != nil {
@@ -192,11 +220,14 @@ func (h *Host) skillOutcomes(home string, r *pb.SetupReceipt, dryRun bool) ([]sk
 				}
 			}
 			var backup string
+			var steps []*pb.SetupResultItem
+			failed, blocked := false, false
 			for _, it := range r.Items {
 				if len(it.Paths) == 0 || it.Key.GetSkillName() != name || dir != "" && !strings.HasPrefix(it.Paths[0], filepath.Join(dir, name)+string(filepath.Separator)) {
 					continue
 				}
-				if it.BackupPath != "" {
+				steps = append(steps, it)
+				if it.BackupPath != "" && (backup == "" || filepath.Base(it.Paths[0]) == "SKILL.md") {
 					backup = it.BackupPath
 				}
 				switch it.Outcome {
@@ -204,7 +235,13 @@ func (h *Host) skillOutcomes(home string, r *pb.SetupReceipt, dryRun bool) ([]sk
 					if action == skills.ActionUnchanged {
 						action = skills.ActionSkippedModified
 					}
-				case pb.SetupOutcome_SETUP_OUTCOME_NOT_STARTED, pb.SetupOutcome_SETUP_OUTCOME_APPLIED:
+				case pb.SetupOutcome_SETUP_OUTCOME_NOT_STARTED:
+					if !dryRun {
+						blocked = true
+						continue
+					}
+					fallthrough
+				case pb.SetupOutcome_SETUP_OUTCOME_APPLIED:
 					if work.remove {
 						action = skills.ActionRemoved
 					} else if it.BackupPath != "" {
@@ -212,12 +249,17 @@ func (h *Host) skillOutcomes(home string, r *pb.SetupReceipt, dryRun bool) ([]sk
 					} else if action != skills.ActionUpdated {
 						action = skills.ActionInstalled
 					}
+				case pb.SetupOutcome_SETUP_OUTCOME_UNCHANGED:
 				default:
-					// The top-level error reports a blocked or failed requested write.
-
+					failed = true
 				}
 			}
-			results = append(results, skills.TargetOutcome{Name: name, Target: t, Action: action, Path: filepath.Join(dir, name, "SKILL.md"), BackupPath: backup})
+			if failed {
+				action = skills.ActionFailed
+			} else if blocked {
+				action = skills.ActionNotStarted
+			}
+			results = append(results, skills.TargetOutcome{Name: name, Target: t, Action: action, Path: filepath.Join(dir, name, "SKILL.md"), BackupPath: backup, Steps: steps})
 		}
 	}
 	slices.SortFunc(results, func(a, b skills.TargetOutcome) int {
@@ -257,21 +299,22 @@ func (h *Host) RefreshConfiguredSkills(ctx context.Context) error {
 	if !state.AutoSync || !proto.Equal(state.PolicyBinding, b) || len(state.Targets) == 0 || len(state.Enabled) == 0 {
 		return nil
 	}
-	raw, err := skills.RecordBytes(state)
+	revision, err := skillPolicyRevision(state)
 	if err != nil {
 		return err
 	}
 	scope := *h
-	scope.command = &skillCommand{startup: true, work: map[skills.Target]map[string]skillWork{}, policyRevision: blockDigest(string(raw))}
+	scope.command = &skillCommand{startup: true, work: map[skills.Target]map[string]skillWork{}, policyRevision: revision, startupPins: map[skills.Target]skills.PinnedRoot{}}
 	for _, root := range state.Targets {
 		pin, ok := state.ResolvedRoots[root]
-		if !ok {
+		if !ok || pin.DirectoryID == "" {
 			continue
 		}
 		actual, eligible, err := inspectSkillRootPin(pin.Path)
 		if err != nil || !eligible || actual != pin {
 			continue
 		}
+		scope.command.startupPins[root] = pin
 		scope.command.add(root, state.Enabled, false, skills.Options{SkipProtected: true})
 	}
 	if len(scope.command.work) == 0 {
@@ -329,23 +372,34 @@ func (h *Host) RefreshConfiguredSkills(ctx context.Context) error {
 		}
 		j = s.newJournal(uuid.NewString(), h.config.Now().UnixMilli())
 		j.BundleIdentity = bundleIdentity()
+		j.PolicyDirectory = h.config.PolicyDirectory
 		j.Input = &pb.SetupJournal_StartupRefresh{StartupRefresh: &pb.SetupStartupRefresh{Binding: b, PolicyRevision: scope.command.policyRevision}}
 		admitReviewed(j, &pb.ApplySetupRequest{Approved: approvals}, plan, nil, nil)
-		if err = reserveUnits(ctx, s, j); err != nil {
-			return err
-		}
-		var ok bool
-		lock, ok, err = s.operationLock(j.Receipt.OperationId)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return ErrOperationConflict
-		}
-		return s.save(j, true)
+		return scope.withAdmission(ctx, p, func() error {
+			if err := reserveUnits(ctx, s, j); err != nil {
+				return err
+			}
+			var acquired bool
+			lock, acquired, err = s.operationLock(j.Receipt.OperationId)
+			if err != nil {
+				return err
+			}
+			if !acquired {
+				return ErrOperationConflict
+			}
+			return s.save(j, true)
+		})
 	})
 	if err != nil || j == nil {
 		return err
 	}
 	return scope.executeJournal(ctx, s, j)
+}
+
+func skillPolicyRevision(policy skills.WorkerState) (string, error) {
+	raw, err := skills.RecordBytes(policy)
+	if err != nil {
+		return "", err
+	}
+	return blockDigest(string(raw)), nil
 }

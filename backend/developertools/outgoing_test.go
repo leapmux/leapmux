@@ -45,3 +45,20 @@ func TestOutgoingMembershipFencesConcurrentUnknownDispatch(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, others)
 }
+
+func TestOutgoingFencesLocalDestinationAcrossAuthorities(t *testing.T) {
+	h, _ := newTestHost(t)
+	local := OutgoingDestination{DestinationID: "local-account", OperationID: uuid.NewString(), Route: "local", Admission: "unknown"}
+	worker := OutgoingDestination{DestinationID: "worker-account", WorkerID: "worker", OperationID: uuid.NewString(), Route: "https://hub.example", Admission: "unknown"}
+	mixed := OutgoingBatch{BatchID: uuid.NewString(), AuthorityID: "hub/user", Destinations: []OutgoingDestination{local, worker}}
+	require.NoError(t, h.SaveOutgoing(t.Context(), mixed))
+	history, err := h.ListOutgoing(t.Context(), "local")
+	require.NoError(t, err)
+	require.Empty(t, history)
+
+	local.OperationID = uuid.NewString()
+	batch := OutgoingBatch{BatchID: uuid.NewString(), AuthorityID: "local", Destinations: []OutgoingDestination{local}}
+	require.ErrorContains(t, h.SaveOutgoing(t.Context(), batch), mixed.Destinations[0].OperationID)
+	require.NoError(t, h.ConfirmOutgoing(t.Context(), mixed.AuthorityID, mixed.Destinations[0].OperationID, "retired"))
+	require.NoError(t, h.SaveOutgoing(t.Context(), batch))
+}

@@ -59,3 +59,36 @@ func TestSshWorkerKeepsOnlyItsStableCommandSource(t *testing.T) {
 	assert.Empty(t, StableWorkerCLI(path, filepath.Join(root, "hubs", "key")))
 	assert.Empty(t, StableWorkerCLI(path, filepath.Join(root, "ephemeral", "run")))
 }
+
+func TestReplacementAdmissionWaitsForVerifiedRegistrationEvidence(t *testing.T) {
+	h, a := newTestHost(t)
+	h.config.WorkerID = "worker"
+	h.config.PolicyDirectory = filepath.Join(a.Home, "worker")
+	require.NoError(t, os.Mkdir(h.config.PolicyDirectory, 0o700))
+	association := new(SetupAssociation)
+	original, _, err := association.Publish(t.Context(), h, "hub", "owner")
+	require.NoError(t, err)
+	entered, release := make(chan SetupDescriptor, 1), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := association.PublishVerified(t.Context(), h, "hub", "replacement", func(next SetupDescriptor) error {
+			entered <- next
+			<-release
+			return nil
+		})
+		done <- err
+	}()
+	replacement := <-entered
+	_, online := association.Current()
+	assert.False(t, online)
+	_, err = association.Bind(original, "worker", original.OwnerID, "", false)
+	assert.ErrorIs(t, err, ErrReviewChanged)
+	_, err = association.Bind(replacement, "worker", replacement.OwnerID, "", false)
+	assert.ErrorIs(t, err, ErrReviewChanged)
+	close(release)
+	require.NoError(t, <-done)
+	current, online := association.Current()
+	require.True(t, online)
+	assert.Equal(t, replacement.OwnerID, current.OwnerID)
+	assert.Greater(t, current.Generation, original.Generation)
+}

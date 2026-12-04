@@ -2,7 +2,6 @@ package developertools
 
 import (
 	"os"
-	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -16,12 +15,8 @@ func privilegedSID(sid *windows.SID) bool {
 		sid.String() == "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464" // TrustedInstaller
 }
 
-func systemObjectTrusted(path string, info os.FileInfo) bool {
-	stat, ok := info.Sys().(*syscall.Win32FileAttributeData)
-	if !ok || stat.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-		return false
-	}
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+func systemObjectTrusted(file *os.File, _ os.FileInfo) bool {
+	sd, err := windows.GetSecurityInfo(windows.Handle(file.Fd()), windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return false
 	}

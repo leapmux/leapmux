@@ -9,12 +9,34 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/developertools/developertoolstest"
 	"github.com/leapmux/leapmux/internal/logging"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/util/drain"
 	"github.com/leapmux/leapmux/worker"
 )
+
+func TestInstanceShutdownStopsWaitingForAdmittedSetupAtDeadline(t *testing.T) {
+	association, assertJournal := developertoolstest.HoldVerificationLock(t)
+	deadline := drain.NewDeadline(testutil.NewQuartzMock(t), 0)
+	inst := &Instance{shutdownDeadline: deadline}
+	inst.association.Store(association)
+
+	shutdown := make(chan struct{})
+	go func() {
+		inst.shutdown()
+		close(shutdown)
+	}()
+	select {
+	case <-shutdown:
+	case <-testutil.DeadlineContext(t).Done():
+		t.Fatal("the admitted verification held Solo shutdown past its deadline")
+	}
+	_, online := association.Current()
+	require.False(t, online)
+	assertJournal()
+}
 
 // The combined shutdown starts the one deadline that the Hub and the Worker
 // share, before it cancels either of them.

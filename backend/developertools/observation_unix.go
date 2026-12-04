@@ -49,3 +49,7 @@ func readLinkAt(dir *os.File, name string) (observedFile, bool, error) {
 	target := string(buf[:n])
 	return observedFile{identity: id, link: target, digest: blockDigest(target), mode: os.ModeSymlink}, true, nil
 }
+
+func canWriteProfileEntry(parent *os.File, leaf string) bool {
+	return unix.Faccessat(int(parent.Fd()), leaf, unix.W_OK, unix.AT_EACCESS|unix.AT_SYMLINK_NOFOLLOW) == nil
+}

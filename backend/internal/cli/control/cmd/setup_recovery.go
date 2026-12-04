@@ -149,6 +149,61 @@ func selectedHistory(batches []developertools.OutgoingBatch, r *setupRoutes) []d
 	}
 	return out
 }
+
+// Resolve an existing dispatch using the authenticated account and its saved
+// destination. Without a saved dispatch, keep the explicitly selected route.
+func resolveSetupRecoveryRoute(inv *cli.Invocation, r *setupRoutes, op string, readOnly bool) ([]developertools.OutgoingBatch, developertools.OutgoingDestination, bool, error) {
+	var member developertools.OutgoingDestination
+	batches, err := r.host.ListOutgoing(inv.Context, r.authority)
+	if err != nil {
+		return nil, member, false, err
+	}
+	member, found := outgoingFor(batches, op)
+	if len(r.destinations) == 0 {
+		// An explicit Hub and operation UUID select only that account's saved dispatch.
+		if !found {
+			return nil, member, false, developertools.ErrResultUnavailable
+		}
+		if member.Route == "local" && member.WorkerID == "" {
+			r.destinations = []setupDestination{{host: r.host}}
+		} else if member.Route == r.origin && member.WorkerID != "" {
+			r.destinations = []setupDestination{{session: r.sessions[0], worker: member.WorkerID}}
+		} else {
+			return nil, member, false, developertools.ErrResultUnavailable
+		}
+	}
+	if op != "" && !found && r.authority == "local" && !inv.Changed("this-computer") {
+		// Try the active authenticated Hub solely to recover an existing dispatch.
+		// Never connect to a Hub identified only by the contents of a saved record.
+		if candidate, e := openSessionForIntent(inv, workerTargetIntent{}, context.WithCancel, readOnly); e == nil {
+			r.sessions = append(r.sessions, candidate)
+			origin, user, e := setupPeerIdentity(candidate)
+			if e == nil {
+				authority := setupAuthority(origin, user)
+				remote, e := r.host.ListOutgoing(inv.Context, authority)
+				if e != nil {
+					return nil, member, false, e
+				}
+				if saved, ok := outgoingFor(remote, op); ok && (saved.Route == origin || saved.Route == "local") {
+					member, found, batches = saved, true, remote
+					r.authority, r.origin = authority, origin
+					if member.WorkerID != "" {
+						r.destinations = []setupDestination{{session: candidate, worker: member.WorkerID}}
+					}
+				}
+			}
+		}
+	}
+	if found {
+		selected := slices.IndexFunc(r.destinations, func(d setupDestination) bool { return d.worker == member.WorkerID })
+		if selected < 0 {
+			return nil, member, false, developertools.ErrResultUnavailable
+		}
+		r.destinations = []setupDestination{r.destinations[selected]}
+	}
+	return batches, member, found, nil
+}
+
 func runSetupRecovery(inv *cli.Invocation, verb string) (any, error) {
 	op := ""
 	switch verb {
@@ -177,52 +232,9 @@ func runSetupRecovery(inv *cli.Invocation, verb string) (any, error) {
 		return nil, err
 	}
 	defer r.close()
-	batches, err := r.host.ListOutgoing(inv.Context, r.authority)
+	batches, member, found, err := resolveSetupRecoveryRoute(inv, r, op, false)
 	if err != nil {
 		return nil, err
-	}
-	member, found := outgoingFor(batches, op)
-	if len(r.destinations) == 0 {
-		// An explicit Hub and operation UUID select only that account's saved dispatch.
-		if !found {
-			return nil, developertools.ErrResultUnavailable
-		}
-		if member.Route == "local" && member.WorkerID == "" {
-			r.destinations = []setupDestination{{host: r.host}}
-		} else if member.Route == r.origin && member.WorkerID != "" {
-			r.destinations = []setupDestination{{session: r.sessions[0], worker: member.WorkerID}}
-		} else {
-			return nil, developertools.ErrResultUnavailable
-		}
-	}
-	if op != "" && !found && r.authority == "local" && !inv.Changed("this-computer") {
-		// Try the active authenticated Hub solely to recover an existing dispatch.
-		// Never connect to a Hub identified only by the contents of a saved record.
-		if candidate, e := openSessionForIntent(inv, workerTargetIntent{}, context.WithCancel, false); e == nil {
-			r.sessions = append(r.sessions, candidate)
-			origin, user, e := setupPeerIdentity(candidate)
-			if e == nil {
-				authority := setupAuthority(origin, user)
-				remote, e := r.host.ListOutgoing(inv.Context, authority)
-				if e != nil {
-					return nil, e
-				}
-				if saved, ok := outgoingFor(remote, op); ok && (saved.Route == origin || saved.Route == "local") {
-					member, found, batches = saved, true, remote
-					r.authority, r.origin = authority, origin
-					if member.WorkerID != "" {
-						r.destinations = []setupDestination{{session: candidate, worker: member.WorkerID}}
-					}
-				}
-			}
-		}
-	}
-	if found {
-		selected := slices.IndexFunc(r.destinations, func(d setupDestination) bool { return d.worker == member.WorkerID })
-		if selected < 0 {
-			return nil, developertools.ErrResultUnavailable
-		}
-		r.destinations = []setupDestination{r.destinations[selected]}
 	}
 	if verb != "history" && len(r.destinations) != 1 {
 		return nil, cli.Usagef("select exactly one destination for this operation")

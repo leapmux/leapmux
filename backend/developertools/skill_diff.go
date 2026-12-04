@@ -12,14 +12,31 @@ import (
 // DiffSkillRoot obtains the target directory without following a link in its
 // parent chain, then compares the rooted reader with the verified handle.
 func DiffSkillRoot(ctx context.Context, dir string, names []string, options skills.DiffOptions) ([]skills.SkillDiff, error) {
+	return readSkillRoot(ctx, dir, nil, func(root *os.Root) ([]skills.SkillDiff, error) {
+		return skills.DiffAtRoot(root, dir, names, options)
+	})
+}
+
+// InspectSkillRoot reads metadata from the same verified directory used by the
+// diff path. A saved pin must still identify the root that the Worker displays.
+func InspectSkillRoot(ctx context.Context, dir string, pin *skills.PinnedRoot) ([]skills.SkillStatus, error) {
+	return readSkillRoot(ctx, dir, pin, func(root *os.Root) ([]skills.SkillStatus, error) {
+		return skills.InspectAtRoot(root, dir), nil
+	})
+}
+
+func readSkillRoot[T any](ctx context.Context, dir string, pin *skills.PinnedRoot, read func(*os.Root) ([]T, error)) ([]T, error) {
 	path := filepath.Join(dir, skills.MarkerFileName)
-	parent, err := inspectParent(path)
+	parent, err := inspectParentChecked(path, pin, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer parent.close()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if len(parent.remaining) > 1 {
-		return skills.DiffAtRoot(nil, dir, names, options)
+		return read(nil)
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -40,7 +57,7 @@ func DiffSkillRoot(ctx context.Context, dir string, names []string, options skil
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	rows, err := skills.DiffAtRoot(root, dir, names, options)
+	rows, err := read(root)
 	if err != nil {
 		return nil, err
 	}

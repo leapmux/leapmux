@@ -1,8 +1,8 @@
 import { create } from '@bufbuild/protobuf'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SetupReceiptSchema } from '~/generated/proto/leapmux/v1/setup_pb'
+import { SetupOutcome, SetupReceiptSchema, SetupRecovery, SetupRunState } from '~/generated/proto/leapmux/v1/setup_pb'
 import { setupHost } from '~/test-support/developerTools'
-import { readMember } from './setupHistory'
+import { hasFinished, readMember } from './setupHistory'
 
 const { get, route } = vi.hoisted(() => {
   const get = vi.fn()
@@ -44,5 +44,107 @@ describe('readMember', () => {
     ], new AbortController().signal)
     expect(row.error).toBeTruthy()
     expect(get).not.toHaveBeenCalled()
+  })
+})
+
+describe('hasFinished', () => {
+  it('keeps a completed receipt with outstanding manual work or unconfirmed admission', () => {
+    const receipt = create(SetupReceiptSchema, {
+      state: SetupRunState.COMPLETE,
+      items: [
+        { resourceId: 'link', nextAction: SetupRecovery.MANUAL_LINK },
+      ],
+    })
+    expect(hasFinished({ label: 'Build', member, receipt })).toBe(false)
+    expect(hasFinished({ label: 'Build', member })).toBe(false)
+  })
+
+  it.each([
+    {
+      resourceId: 'profile',
+      revision: 'r1',
+      parent: member.operationId,
+      state: SetupRunState.COMPLETE,
+      resolved: true,
+    },
+    {
+      resourceId: 'profile',
+      revision: 'r2',
+      parent: member.operationId,
+      state: SetupRunState.COMPLETE,
+      resolved: false,
+    },
+    {
+      resourceId: 'other',
+      revision: 'r1',
+      parent: member.operationId,
+      state: SetupRunState.COMPLETE,
+      resolved: false,
+    },
+    {
+      resourceId: 'profile',
+      revision: 'r1',
+      parent: 'other-parent',
+      state: SetupRunState.COMPLETE,
+      resolved: false,
+    },
+    {
+      resourceId: 'profile',
+      revision: 'r1',
+      parent: member.operationId,
+      state: SetupRunState.IN_PROGRESS,
+      resolved: false,
+    },
+  ])('requires a completed retry for the exact interrupted verification scope ($resourceId, $revision, $parent, $state)', ({ resourceId, revision, parent, state, resolved }) => {
+    const receipt = create(SetupReceiptSchema, { operationId: member.operationId, state: SetupRunState.COMPLETE })
+    function attempt(operationId: string, verificationParentOperationId: string, state: SetupRunState, resourceId: string, expectedRevision: string, outcome: SetupOutcome, verifiedRevision = '') {
+      return {
+        member: { ...member, operationId },
+        label: 'Build',
+        receipt: create(SetupReceiptSchema, {
+          operationId,
+          verificationParentOperationId,
+          state,
+          items: [
+            {
+              resourceId,
+              expectedRevision,
+              outcome,
+              verifiedRevision,
+            },
+          ],
+        }),
+      }
+    }
+    const interrupted = attempt('interrupted', member.operationId, SetupRunState.INTERRUPTED, 'profile', 'r1', SetupOutcome.NOT_STARTED)
+    const retry = attempt('retry', parent, state, resourceId, revision, SetupOutcome.APPLIED, revision)
+    expect(hasFinished({
+      label: 'Build',
+      member,
+      receipt,
+      verifications: [interrupted, retry],
+    })).toBe(resolved)
+  })
+
+  it.each([
+    [SetupRunState.IN_PROGRESS, false],
+    [SetupRunState.INTERRUPTED, false],
+    [SetupRunState.UNSPECIFIED, false],
+    [SetupRunState.COMPLETE, true],
+    [SetupRunState.RETIRED, true],
+  ])('checks whether child state %s permits removing a completed batch', (state, finished) => {
+    const result = {
+      label: 'Build',
+      member,
+      receipt: create(SetupReceiptSchema, { state: SetupRunState.COMPLETE }),
+      verifications: [
+        {
+          label: 'Build',
+          member: { ...member, operationId: 'verification' },
+          receipt: create(SetupReceiptSchema, { state, verificationParentOperationId: member.operationId }),
+        },
+      ],
+    }
+    expect(hasFinished(result)).toBe(finished)
   })
 })

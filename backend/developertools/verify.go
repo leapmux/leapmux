@@ -41,7 +41,7 @@ func (h *Host) Verify(ctx context.Context, req *pb.VerifySetupRequest) (*pb.Veri
 	var lock *os.File
 	defer func() { releaseOperation(lock) }()
 	if existing, e := s.load(req.OperationId); e == nil {
-		return verifiedReplay(s, existing, req)
+		return verifiedReplay(ctx, s, existing, req)
 	} else if !errors.Is(e, ErrResultUnavailable) {
 		return nil, e
 	}
@@ -124,7 +124,7 @@ func (h *Host) Verify(ctx context.Context, req *pb.VerifySetupRequest) (*pb.Veri
 		return nil, err
 	}
 	if lock == nil {
-		return verifiedReplay(s, j, req)
+		return verifiedReplay(ctx, s, j, req)
 	}
 	probe := h.verifySpelling
 	if probe == nil {
@@ -142,9 +142,12 @@ func (h *Host) Verify(ctx context.Context, req *pb.VerifySetupRequest) (*pb.Veri
 	}
 
 	err = withAccountLock(context.WithoutCancel(ctx), s.account, func() error {
+		inputChanged := false
 		if manualItem == nil {
-			current, e := h.checkTarget(ctx, s, req.ResourceId)
-			if e != nil || current.revision != req.ResourceRevision {
+			if ctx.Err() != nil {
+				failure = ctx.Err()
+			} else if current, e := h.checkTarget(ctx, s, req.ResourceId); e != nil || current.revision != req.ResourceRevision {
+				inputChanged = true
 				failure = ErrReviewChanged
 			}
 		} else if failure == nil {
@@ -162,7 +165,13 @@ func (h *Host) Verify(ctx context.Context, req *pb.VerifySetupRequest) (*pb.Veri
 		} else {
 			item.Outcome = pb.SetupOutcome_SETUP_OUTCOME_FAILED
 			item.NextAction = pb.SetupRecovery_SETUP_RECOVERY_VERIFY
-			item.Detail = "The shell could not verify both command names. Reinspect the destination and try again."
+			if inputChanged {
+				item.NextAction = pb.SetupRecovery_SETUP_RECOVERY_REINSPECT
+			}
+			item.Detail = verificationFailureDetail(failure)
+			if manualItem != nil {
+				item.Detail = "The manual command link does not match the reviewed directory and CLI. Reinspect the destination and try again."
+			}
 		}
 		j.Receipt.State = pb.SetupRunState_SETUP_RUN_STATE_COMPLETE
 		return s.save(j, false)
@@ -173,11 +182,11 @@ func (h *Host) Verify(ctx context.Context, req *pb.VerifySetupRequest) (*pb.Veri
 	return &pb.VerifySetupResponse{Receipt: proto.CloneOf(j.Receipt)}, nil
 }
 
-func verifiedReplay(s journalStore, j *pb.SetupJournal, req *pb.VerifySetupRequest) (*pb.VerifySetupResponse, error) {
+func verifiedReplay(ctx context.Context, s journalStore, j *pb.SetupJournal, req *pb.VerifySetupRequest) (*pb.VerifySetupResponse, error) {
 	if !identicalAdmission(j.GetVerification(), req) {
 		return nil, ErrOperationConflict
 	}
-	r, err := s.publicReceipt(j)
+	r, err := s.linkedReceipt(ctx, j)
 	if err != nil {
 		return nil, err
 	}
@@ -197,15 +206,7 @@ func verificationSucceeded(j *pb.SetupJournal, resource, revision string) bool {
 	return false
 }
 
-func (s journalStore) linkedReceipt(ctx context.Context, j *pb.SetupJournal) (*pb.SetupReceipt, error) {
-	r, err := s.publicReceipt(j)
-	if err != nil || j.GetRequest() == nil {
-		return r, err
-	}
-	all, err := s.all(ctx)
-	if err != nil {
-		return nil, err
-	}
+func projectLinkedOutcomes(r *pb.SetupReceipt, all []*pb.SetupJournal) {
 	for _, later := range all {
 		if later.GetRequest() == nil || later.Receipt.State != pb.SetupRunState_SETUP_RUN_STATE_COMPLETE {
 			continue
@@ -245,5 +246,21 @@ func (s journalStore) linkedReceipt(ctx context.Context, j *pb.SetupJournal) (*p
 			}
 		}
 	}
-	return r, nil
+}
+
+func verificationFailureDetail(failure error) string {
+	switch {
+	case errors.Is(failure, ErrReviewChanged):
+		return "The completion inputs changed during verification. Refresh the destination to verify the current files."
+	case errors.Is(failure, context.DeadlineExceeded):
+		return "Shell verification timed out."
+	case errors.Is(failure, errBashScriptMissing):
+		return "The expected Bash completion script is missing."
+	case errors.Is(failure, errBashLoaderUnavailable):
+		return "Bash autoload support is unavailable. Initialize bash-completion or use a Bash version that supports it."
+	case errors.Is(failure, errBashCandidateMissing):
+		return "Bash did not offer the expected completion candidate."
+	default:
+		return "The shell could not verify both command names. Reinspect the destination and try again."
+	}
 }

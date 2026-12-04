@@ -21,6 +21,7 @@ import (
 type Account struct {
 	ID, Name, Home                    string
 	InstallationID                    string
+	LoginShell                        string
 	LocalData, RoamingData, Documents string
 	ProgramFiles                      string
 }
@@ -56,32 +57,36 @@ type Config struct {
 }
 
 type Host struct {
-	command           *skillCommand
-	extraTargets      []skills.Target
-	localSkillRoots   map[skills.Target]string
-	config            Config
-	signingKey        [32]byte
-	principal         *Principal
-	beforePublication func(path string)
-	afterCapture      func(path string)
-	afterPrepared     func(path string)
-	verifySpelling    func(context.Context, *Host, Account, shellVerification, string) error
+	nativeEnvironment            bool
+	command                      *skillCommand
+	extraTargets                 []skills.Target
+	localSkillRoots              map[skills.Target]string
+	config                       Config
+	signingKey                   [32]byte
+	principal                    *Principal
+	beforePublication            func(path string)
+	afterPublication             func(path string)
+	afterCapture                 func(path string)
+	afterPrepared                func(path string)
+	afterProfileReview           func(path string)
+	afterVerificationObservation func(path string)
+	probeProfile                 func(context.Context, Account, *shelldiscoveryProfileProbe) string
+	verifySpelling               func(context.Context, *Host, Account, shellVerification, string) error
+	beforeSkillComparison        func(path string)
 }
 
 func New(config Config) *Host {
 	if config.Account == nil {
 		config.Account = nativeAccount
 	}
-	if config.Shells == nil {
-		config.Shells = shelldiscovery.Discover
-	}
+	nativeEnvironment := config.Getenv == nil
 	if config.Getenv == nil {
 		config.Getenv = os.Getenv
 	}
 	if config.Now == nil {
 		config.Now = time.Now
 	}
-	h := &Host{config: config}
+	h := &Host{config: config, nativeEnvironment: nativeEnvironment}
 	_, _ = rand.Read(h.signingKey[:])
 	return h
 }

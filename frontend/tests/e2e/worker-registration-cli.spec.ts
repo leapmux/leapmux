@@ -168,7 +168,7 @@ test.describe('registration dialog CLI', () => {
       expect(registered).toHaveLength(1)
       workerId = registered[0]!.id
       expect(registered[0]!.online).toBe(false)
-      runtime = spawnWorkerProcess({
+      runtime = await spawnWorkerProcess({
         hubUrl: leapmuxServer.hubUrl,
         name: 'copied-command-worker',
         dataDir: directory,

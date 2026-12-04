@@ -82,14 +82,24 @@ describe('reviewedRequest', () => {
       destinationId: 'one',
       reviewDigest: 'envelope',
       changes: [
-        { id: 'two', precondition: 'p2', actionable: true },
+        {
+          id: 'two',
+          precondition: 'p2',
+          unitId: 'shared',
+          actionable: true,
+        },
         { id: 'note' },
-        { id: 'one', precondition: 'p1', actionable: true },
+        {
+          id: 'one',
+          precondition: 'p1',
+          unitId: 'shared',
+          actionable: true,
+        },
       ],
     })
-    expect(reviewedRequest(intent, p, 'operation').approved.map(a => [a.changeId, a.precondition])).toEqual([
-      ['two', 'p2'],
-      ['one', 'p1'],
+    expect(reviewedRequest(intent, p, 'operation').approved.map(a => [a.changeId, a.precondition, a.unitId])).toEqual([
+      ['two', 'p2', 'shared'],
+      ['one', 'p1', 'shared'],
     ])
     expect(() => reviewedRequest(intent, { ...p, destinationId: 'two' }, 'operation')).toThrow(/destination/)
   })

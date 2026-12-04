@@ -1292,6 +1292,18 @@ tasks:
       LEAPMUX_NATIVE_SETUP_CHECKOUT: '{{.ROOT_DIR}}'
     cmds:
       - cd desktop/go && node ../../scripts/run-go-tool.mjs gotestsum --format standard-verbose -- -vet=off -count=1 -timeout=10m -run '^TestHostedDeveloperToolsSetup$' .
+      - task: test-desktop-setup-fixtures
+
+  test-desktop-setup-fixtures:
+    desc: Test Desktop setup and live Worker transitions with a disposable OS account
+    platforms: [darwin, linux]
+    deps: [prepare-backend]
+    env:
+      LEAPMUX_NATIVE_SETUP_FIXTURE_BINARY: '{{.ROOT_DIR}}/.tmp/setup-fixture-leapmux'
+    cmds:
+      - mkdir -p .tmp
+      - cd backend && go build -tags setup_e2e -o ../.tmp/setup-fixture-leapmux ./cmd/leapmux
+      - cd desktop/go && node ../../scripts/run-go-tool.mjs gotestsum --format standard-verbose -- -tags setup_e2e -count=1 -run '^Test(LiveDesktopSetupStopsAfterWorkerChanges|NativeSetupInvitationSharesTheCLIAccount)$' .
 
   assert-service-account-file:
     internal: true

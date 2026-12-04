@@ -20,14 +20,15 @@ import (
 // Principal describes trusted transport evidence. The adapter supplies these
 // values after authenticating the caller. Setup messages contain no such authority.
 type Principal struct {
-	Kind           string
-	AuthorityID    string
-	UserID         string
-	WorkerID       string
-	PolicyOwnerID  string
-	PolicyStoreID  string
-	DesktopSession string
-	CanReadFiles   bool
+	Kind              string
+	AuthorityID       string
+	UserID            string
+	WorkerID          string
+	PolicyOwnerID     string
+	PolicyStoreID     string
+	DesktopSession    string
+	CanReadFiles      bool
+	registrationEpoch string
 }
 
 func (p Principal) namespace(a Account) string {
@@ -181,11 +182,11 @@ func approvedChanges(changes []*leapmuxv1.SetupChange) ([]*leapmuxv1.SetupApprov
 		if !c.GetActionable() {
 			continue
 		}
-		if c.Id == "" || seen[c.Id] || c.Precondition == "" {
+		if c.Id == "" || seen[c.Id] || c.UnitId == "" || c.Precondition == "" {
 			return nil, fmt.Errorf("invalid review entry %q", c.Id)
 		}
 		seen[c.Id] = true
-		out = append(out, &leapmuxv1.SetupApproval{ChangeId: c.Id, Precondition: c.Precondition})
+		out = append(out, &leapmuxv1.SetupApproval{ChangeId: c.Id, Precondition: c.Precondition, UnitId: c.UnitId})
 	}
 	return out, nil
 }

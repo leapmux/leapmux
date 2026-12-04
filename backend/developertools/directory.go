@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
 // reviewedDirectory holds the exact directory authorized for a filesystem
@@ -12,8 +14,9 @@ import (
 // progress. Check again before admitting another operation and keep captures
 // available if the reviewed location changed.
 type reviewedDirectory struct {
-	path   string
-	parent *inspectedParent
+	path         string
+	parent       *inspectedParent
+	profilePaths []*pb.SetupProfilePath
 }
 
 func openReviewedDirectory(path, ancestry string) (*reviewedDirectory, error) {
@@ -37,6 +40,21 @@ func (d *reviewedDirectory) check() error {
 	if len(current.remaining) != 1 || current.ancestry != d.parent.ancestry {
 		return fmt.Errorf("%w: the directory at %s moved or was replaced", ErrReviewChanged, filepath.Dir(d.path))
 	}
+	for _, path := range d.profilePaths {
+		if path.Path == d.path && path.ConfirmedLeafRevision == "" {
+			continue
+		}
+		alias, err := openReviewedDirectory(path.Path, path.ParentIdentity)
+		if err != nil {
+			return err
+		}
+		matches := startupParentEntryKey(alias.parent) == startupParentEntryKey(current) &&
+			(path.ConfirmedLeafRevision == "" || ownedProfileDirectory(alias.parent.dir))
+		alias.parent.close()
+		if !matches {
+			return ErrReviewChanged
+		}
+	}
 	return nil
 }
 
@@ -46,4 +64,26 @@ func (d *reviewedDirectory) write(fn func(*os.File, string) error) error {
 	}
 	err := fn(d.parent.dir, filepath.Base(d.path))
 	return errors.Join(err, d.check())
+}
+
+// createChild accepts a directory only when the live entry still identifies
+// the object that the native create or exclusive publication returned.
+func (d *reviewedDirectory) createChild(private bool, afterCreate func(string)) (string, error) {
+	var created string
+	err := d.write(func(dir *os.File, name string) error {
+		var err error
+		created, err = publishNewDirectory(dir, name, private)
+		if err != nil {
+			return err
+		}
+		if afterCreate != nil {
+			afterCreate(d.path)
+		}
+		live, err := childDirectoryIdentity(dir, name)
+		if err != nil || live != created {
+			return errors.Join(ErrReviewChanged, err)
+		}
+		return syncDirectoryHandle(dir)
+	})
+	return created, err
 }

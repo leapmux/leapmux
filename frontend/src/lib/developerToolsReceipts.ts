@@ -76,9 +76,9 @@ export function setupSession() {
       check()
       return saved
     },
-    async forget(batchId: string) {
+    async forget(batch: SetupBatch) {
       check()
-      await deleteSetupBatch(account, batchId)
+      await deleteSetupBatch(account, batch)
       check()
     },
   }

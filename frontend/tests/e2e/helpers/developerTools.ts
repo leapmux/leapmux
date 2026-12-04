@@ -1,7 +1,6 @@
 import type { ServerInfo } from '../fixtures'
 import { execFile } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { dirname } from 'node:path'
 import { promisify } from 'node:util'
 import { deregisterWorkerViaAPI } from './api'
 import { spawnRegisteredWorker } from './nativeWorker'
@@ -9,7 +8,7 @@ import { stopProcess } from './process'
 import { createTestDirectory } from './runDirectory'
 import { getGlobalState, hubSpawnEnv } from './server'
 import { createServerOutput } from './serverOutput'
-import { setupFixtureEnvironment, verifyFixtureRoots } from './setupFixture'
+import { setupWorkerFixtureEnvironment, verifyFixtureRoots } from './setupFixture'
 
 const execute = promisify(execFile)
 
@@ -26,29 +25,16 @@ export interface DeveloperToolsWorker {
   dispose: () => Promise<void>
 }
 
-export async function startDeveloperToolsWorker(server: Pick<ServerInfo, 'hubUrl' | 'adminToken' | 'agentEnv'>, name: string): Promise<DeveloperToolsWorker> {
-  const state = getGlobalState()
+export async function startDeveloperToolsWorker(server: Pick<ServerInfo, 'hubUrl' | 'adminToken' | 'agentEnv'>, name: string, env = server.agentEnv): Promise<DeveloperToolsWorker> {
   suiteDeveloperToolsHome()
-  const dir = createTestDirectory('tools-worker-')
-  const home = join(dir, 'home')
-  const dataDir = join(dir, 'worker')
-  mkdirSync(dataDir, { mode: 0o700 })
-  const base = {
-    ...server.agentEnv,
-    CLAUDE_CONFIG_DIR: join(home, '.claude'),
-  }
-  const env = {
-    ...base,
-    ...setupFixtureEnvironment(state.runRoot, home, basename(dir), dataDir, base),
-  }
-  await verifyFixtureRoots(state.binaryPath, state.runRoot, hubSpawnEnv(env))
-  const { proc, workerId } = await spawnRegisteredWorker(server, {
+  const dataDir = createTestDirectory('tools-worker-')
+  const { proc, workerId, setupEnv } = await spawnRegisteredWorker(server, {
     name,
     dataDir,
     env,
-    binaryPath: state.binaryPath,
     output: createServerOutput(),
   })
+  const home = setupEnv!.HOME!
   return {
     home,
     workerId,
@@ -71,10 +57,7 @@ export async function runDeveloperToolsCLI(workerOrHome: Pick<DeveloperToolsWork
   const suite = suiteDeveloperToolsHome()
   const env = home === suite
     ? state.setupEnv!
-    : setupFixtureEnvironment(state.runRoot, home, basename(join(home, '..')), join(home, '..', 'worker'), {
-        ...state.agentEnv,
-        CLAUDE_CONFIG_DIR: join(home, '.claude'),
-      })
+    : setupWorkerFixtureEnvironment(state.runRoot, dirname(home), state.agentEnv)
   const effective = hubSpawnEnv({
     ...state.agentEnv,
     ...env,

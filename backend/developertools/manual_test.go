@@ -1,6 +1,7 @@
 package developertools
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -75,12 +76,16 @@ func TestManualConfirmationResolvesOnlyTheMatchingParentItem(t *testing.T) {
 	sibling.ResourceId = "leapmux"
 	sibling.ExpectedRevision = "sibling-revision"
 	parent.Receipt.Items = []*pb.SetupResultItem{item, sibling}
-	require.NoError(t, s.save(parent, true))
 	child := s.newJournal(uuid.NewString(), 2)
 	child.Input = &pb.SetupJournal_Verification{Verification: &pb.VerifySetupRequest{OperationId: child.Receipt.OperationId, ParentOperationId: parent.Receipt.OperationId, ResourceId: item.ResourceId, ResourceRevision: item.ExpectedRevision}}
 	child.Receipt.State = pb.SetupRunState_SETUP_RUN_STATE_COMPLETE
 	child.Receipt.Items = []*pb.SetupResultItem{{ResourceId: item.ResourceId, Outcome: pb.SetupOutcome_SETUP_OUTCOME_APPLIED, VerifiedRevision: item.ExpectedRevision}}
-	require.NoError(t, s.save(child, true))
+	require.NoError(t, withAccountLock(t.Context(), a, func() error {
+		if err := s.save(parent, true); err != nil {
+			return err
+		}
+		return s.save(child, true)
+	}))
 	out, err := h.Result(t.Context(), &pb.GetSetupResultRequest{DestinationId: a.destinationID(), OperationId: parent.Receipt.OperationId})
 	require.NoError(t, err)
 	actual := out.Receipt.Items[0]
@@ -121,4 +126,32 @@ func TestCommandSourceProofRetainsFileAndParentEvidence(t *testing.T) {
 	} else {
 		assert.NotEqual(t, f.commandSourceRevision(), linked.commandSourceRevision())
 	}
+}
+
+func TestManualConfirmationReportsManualLinkFailure(t *testing.T) {
+	h, account := newTestHost(t)
+	store, err := h.journalStore(t.Context(), account.destinationID())
+	require.NoError(t, err)
+	parent := store.newJournal(uuid.NewString(), 1)
+	parent.Input = &pb.SetupJournal_Request{Request: &pb.ApplySetupRequest{OperationId: parent.Receipt.OperationId}}
+	parent.Receipt.State = pb.SetupRunState_SETUP_RUN_STATE_COMPLETE
+	item := &pb.SetupResultItem{
+		ChangeId: "manual-command", ResourceId: "manual-command", ExpectedRevision: "reviewed",
+		Action: pb.SetupAction_SETUP_ACTION_MANUAL_STEP, NextAction: pb.SetupRecovery_SETUP_RECOVERY_MANUAL_LINK,
+	}
+	parent.Receipt.Items = []*pb.SetupResultItem{item}
+	require.NoError(t, store.save(parent, true))
+	h.verifySpelling = func(context.Context, *Host, Account, shellVerification, string) error {
+		t.Fatal("the manual command started a shell probe")
+		return nil
+	}
+	result, err := h.Verify(t.Context(), &pb.VerifySetupRequest{
+		OperationId: uuid.NewString(), DestinationId: account.destinationID(), ParentOperationId: parent.Receipt.OperationId,
+		ResourceId: item.ResourceId, ResourceRevision: item.ExpectedRevision,
+	})
+	require.NoError(t, err)
+	require.Len(t, result.Receipt.Items, 1)
+	assert.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_FAILED, result.Receipt.Items[0].Outcome)
+	assert.Contains(t, result.Receipt.Items[0].Detail, "manual command link")
+	assert.NotContains(t, result.Receipt.Items[0].Detail, "shell")
 }

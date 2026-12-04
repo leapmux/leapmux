@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,11 +23,12 @@ var ErrInvalidWorkerStateUpdate = errors.New("invalid worker skills update")
 // TargetOutcome reports what ApplyWorkerStateUpdate did for one skill in one
 // target directory.
 type TargetOutcome struct {
-	BackupPath string `json:"backup_path,omitempty"`
-	Name       string `json:"name"`
-	Target     Target `json:"target"`
-	Action     Action `json:"action"`
-	Path       string `json:"path"`
+	BackupPath string                       `json:"backup_path,omitempty"`
+	Name       string                       `json:"name"`
+	Target     Target                       `json:"target"`
+	Action     Action                       `json:"action"`
+	Path       string                       `json:"path"`
+	Steps      []*leapmuxv1.SetupResultItem `json:"steps,omitempty"`
 }
 
 // WorkerStateUpdate describes a replacement or atomic delta update to a
@@ -63,6 +65,11 @@ type WorkerState struct {
 	AutoSync bool     `json:"auto_sync"`
 	Enabled  []string `json:"enabled"`
 	Targets  []Target `json:"targets"`
+}
+
+// Enrolls reports whether both the skill and the target belong to the saved selection.
+func (st WorkerState) Enrolls(target Target, skill string) bool {
+	return slices.Contains(st.Targets, target) && slices.Contains(st.Enabled, skill)
 }
 
 func defaultWorkerState() WorkerState {
@@ -194,11 +201,10 @@ func planWorkerStateUpdate(prev WorkerState, homeDir string, req WorkerStateUpda
 		return workerStatePlan{}, fmt.Errorf("%w: cannot combine Targets with AddTargets or RemoveTargets", ErrInvalidWorkerStateUpdate)
 	}
 
-	next := WorkerState{
-		AutoSync: prev.AutoSync,
-		Enabled:  slices.Clone(prev.Enabled),
-		Targets:  slices.Clone(prev.Targets),
-	}
+	next := prev
+	next.ResolvedRoots = maps.Clone(prev.ResolvedRoots)
+	next.Enabled = slices.Clone(prev.Enabled)
+	next.Targets = slices.Clone(prev.Targets)
 	if req.AutoSync != nil {
 		next.AutoSync = *req.AutoSync
 	}

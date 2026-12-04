@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/shelldiscovery"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -29,6 +30,7 @@ func profileKey(id string) *leapmuxv1.SetupKey {
 }
 
 type inventory struct {
+	path        accountSearchPath
 	executables map[string]observedFile
 	skills      *skillInventory
 	account     Account
@@ -40,11 +42,8 @@ type inventory struct {
 
 func (h *Host) inspectCommands(scan *inventory, state *leapmuxv1.SetupAccountState) {
 	reply := scan.reply
-	runtimeDir := ""
-	if tabCLI := h.config.Getenv("LEAPMUX_CONTROL_CLI"); filepath.IsAbs(tabCLI) {
-		runtimeDir = filepath.Dir(tabCLI)
-	}
-	dirs := commandSearchPath(h.config.Getenv, runtimeDir)
+	runtimeDir := tabDirectory(h.config.Getenv)
+	dirs := scan.path.directories
 	scan.directories = commandDirectories(scan.account, h.config.Getenv, dirs)
 	source := h.config.CommandSource
 	trusted := filepath.IsAbs(source) && !sameDirectory(filepath.Dir(source), runtimeDir)
@@ -56,6 +55,12 @@ func (h *Host) inspectCommands(scan *inventory, state *leapmuxv1.SetupAccountSta
 	for _, item := range state.GetManagedFiles() {
 		managed[item.GetResourceId()] = item
 	}
+	candidates := make(map[string]string)
+	winners := make(map[string]string)
+	for _, spelling := range []string{"leapmux", "lmx"} {
+		candidates[spelling] = scan.path.winningCommand(spelling, scan.path.discovery, nil)
+		winners[spelling] = scan.path.winningCommand(spelling, dirs, nil)
+	}
 	for _, dir := range scan.directories {
 		opt := &leapmuxv1.SetupOption{Key: directoryKey(dir.kind), Applicable: trusted && dir.path != "", ResolvedPaths: []string{dir.path}}
 		switch {
@@ -64,31 +69,58 @@ func (h *Host) inspectCommands(scan *inventory, state *leapmuxv1.SetupAccountSta
 		case dir.kind == leapmuxv1.SetupDirectory_SETUP_DIRECTORY_SYSTEM && !systemSourceTrusted(source):
 			opt.Applicable = false
 			opt.Reason = "Other users could replace the source CLI or one of its parent directories."
+		case scan.path.precedenceKnown && scan.path.extensions != nil && !slices.Contains(scan.path.extensions, ".exe"):
+			opt.Applicable = false
+			opt.Reason = "The account’s PATHEXT does not include .exe."
 		case !dir.onPath:
 			opt.Reason = "Add this directory to your interactive PATH to use commands installed here."
+			if !scan.path.precedenceKnown {
+				opt.Reason += " " + unknownPATHPrecedence
+			}
+		case !scan.path.precedenceKnown:
+			opt.Reason = unknownPATHPrecedence
 		}
 		opt.SelectedByDefault = opt.Applicable && dir.kind == leapmuxv1.SetupDirectory_SETUP_DIRECTORY_USER
 		reply.Options = append(reply.Options, opt)
 		for _, spelling := range []string{"leapmux", "lmx"} {
 			path := joinUnder(dir.path, commandFilename(spelling))
-			winner := winningCommand(spelling, dirs)
+			winner := winners[spelling]
 			id := digestParts("command", dir.kind.String(), spelling)
-			status, reason := commandObservation(path, winner, managed[id])
+			status, reason := commandObservation(path, managed[id])
+			if scan.commandShadowsDestination(winner, path, spelling) {
+				status = leapmuxv1.SetupState_SETUP_STATE_SHADOWED
+				reason = "The command resolves to " + winner + " before it can use this file."
+			} else if candidates[spelling] != "" && reason == "" {
+				switch {
+				case !scan.path.precedenceKnown:
+					reason = "Setup found a command candidate but could not confirm interactive PATH precedence."
+				case winner == "":
+					reason = "Setup found a command candidate outside the account's configured PATH."
+				}
+			}
 			reply.Resources = append(reply.Resources, &leapmuxv1.SetupResource{
 				Id: id, Key: opt.Key, Qualifiers: []*leapmuxv1.SetupKey{toolKey(leapmuxv1.SetupTool_SETUP_TOOL_COMMANDS)},
-				Name: spelling, Path: path, ResolvedPath: winner, State: status, Reason: reason,
+				Name: spelling, Path: path, ResolvedPath: candidates[spelling], State: status, Reason: reason,
 			})
 		}
 	}
 }
 
-func (h *Host) inspectShells(scan *inventory, state *leapmuxv1.SetupAccountState) {
-	shells := h.config.Shells()
+func (h *Host) inspectShells(scan *inventory, state *leapmuxv1.SetupAccountState, resolveProfile func(*shellProfile)) {
+	var shells shelldiscovery.Inventory
+	if h.config.Shells != nil {
+		shells = h.config.Shells()
+	} else {
+		shells = shelldiscovery.DiscoverAccount(h.config.Getenv, scan.path.discovery, scan.account.LoginShell)
+	}
 	reply := scan.reply
 	families := make(map[leapmuxv1.SetupShell]*leapmuxv1.SetupOption)
 	var installed []shellProfile
 	for _, path := range shells.Paths {
 		first := resolveShellProfile(scan.account, h.config.Getenv, path, shells.Default)
+		if resolveProfile != nil {
+			resolveProfile(&first)
+		}
 		installed = append(installed, first)
 		if first.installation.Shell == leapmuxv1.SetupShell_SETUP_SHELL_BASH {
 			if login, ok := bashLoginScope(scan.account, first); ok {
@@ -105,16 +137,13 @@ func (h *Host) inspectShells(scan *inventory, state *leapmuxv1.SetupAccountState
 				continue
 			}
 			executable, err := observedExecutableID(path)
-			if err != nil || b.GetExecutableIdentity() != executable || b.GetContextRevision() != p.contextRevision {
-				continue
+			if err == nil && b.GetExecutableIdentity() == executable && b.GetContextRevision() == p.contextRevision && profileBindingMatches(b, nil) {
+				p.useConfirmedProfile(b)
+			} else {
+				p.installation.ProfileResolved = false
+				p.reason = "Confirm the startup file again because its path, protections or shell context changed."
 			}
-			parent, err := inspectParent(b.GetAbsolutePath())
-			if err == nil {
-				if len(parent.remaining) == 1 && parent.ancestry == b.ParentIdentity && ownedProfileDirectory(parent.dir) {
-					p.useConfirmedProfile(b)
-				}
-				parent.close()
-			}
+			break
 		}
 		inst := p.installation
 		if inst.Shell == leapmuxv1.SetupShell_SETUP_SHELL_UNSPECIFIED {
@@ -170,13 +199,17 @@ func (h *Host) newInventory(ctx context.Context, account Account, state *leapmux
 	if err != nil {
 		return nil, err
 	}
-	scan := &inventory{account: account, reply: &leapmuxv1.InspectSetupResponse{
+	scan := &inventory{account: account, path: h.searchPath(account), reply: &leapmuxv1.InspectSetupResponse{
 		DestinationId: account.destinationID(), WorkerId: h.config.WorkerID,
 		Hostname: host, Account: account.Name, Home: account.Home, Os: runtime.GOOS,
 		Suggestions: state.GetSuggestions(),
 	}}
 	h.inspectCommands(scan, state)
-	h.inspectShells(scan, state)
+	h.inspectShells(scan, state, func(p *shellProfile) { h.discoverRuntimeProfile(ctx, account, p) })
+	if err := h.inspectFiles(ctx, scan, state); err != nil {
+		return nil, err
+	}
+	scan.updateCommandEligibility()
 	for _, group := range []struct {
 		tool    leapmuxv1.SetupTool
 		applies func(*leapmuxv1.SetupKey) bool
@@ -188,9 +221,6 @@ func (h *Host) newInventory(ctx context.Context, account Account, state *leapmux
 			return opt.Applicable && group.applies(opt.Key)
 		})
 		scan.reply.Options = append(scan.reply.Options, &leapmuxv1.SetupOption{Key: toolKey(group.tool), Applicable: enabled, SelectedByDefault: enabled})
-	}
-	if err := h.inspectFiles(ctx, scan, state); err != nil {
-		return nil, err
 	}
 	optionCount, resourceCount := len(scan.reply.Options), len(scan.reply.Resources)
 	if err := h.inspectSkills(ctx, scan, state); err != nil {

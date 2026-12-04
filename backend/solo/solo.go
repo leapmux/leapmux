@@ -592,7 +592,7 @@ func (i *Instance) shutdown() {
 		// The combined shutdown begins here, for the Hub and the Worker alike.
 		i.shutdownDeadline.Start()
 		if association := i.association.Load(); association != nil {
-			association.Close()
+			i.shutdownDeadline.Wait(association.Stop(), "developer tool setup did not finish before the shutdown deadline")
 		}
 		if i.cancelWorker != nil {
 			i.cancelWorker()

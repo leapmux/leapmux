@@ -4,8 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/leapmux/leapmux/developertools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -95,7 +98,9 @@ func TestWorkerSkills_GetUpdateAndStartupSync(t *testing.T) {
 
 	agentsSkill := filepath.Join(svc.HomeDir, ".agents", "skills", "leapmux", "SKILL.md")
 	claudeSkill := filepath.Join(svc.HomeDir, ".claude", "skills", "leapmux-review", "SKILL.md")
+	claudeCore := filepath.Join(svc.HomeDir, ".claude", "skills", "leapmux", "SKILL.md")
 	assert.FileExists(t, agentsSkill)
+	assert.FileExists(t, claudeCore)
 	assert.FileExists(t, claudeSkill)
 
 	// Simulate startup auto-sync restoring a deleted enabled skill while
@@ -109,13 +114,34 @@ func TestWorkerSkills_GetUpdateAndStartupSync(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "# user custom\n", string(gotCustom), "startup auto-sync must not overwrite local edits")
 
-	// Disabling a clean managed skill removes it from disk.
-	updateWorkerSkillsOK(t, d, &leapmuxv1.UpdateWorkerSkillsRequest{
-		UpdateEnabledSkills: true,
-		EnabledSkills:       []string{"leapmux-review"},
-	})
-	_, statErr := os.Stat(agentsSkill)
-	assert.ErrorIs(t, statErr, os.ErrNotExist)
+	// An explicit named removal covers every configured directory.
+	removal := &leapmuxv1.UpdateWorkerSkillsRequest{RemoveSkills: []string{"leapmux"}, DryRun: true}
+	preview := updateWorkerSkillsOK(t, d, removal)
+	assert.False(t, findSkillStatus(t, preview.GetState(), "leapmux").GetEnabled())
+	require.Len(t, preview.GetOutcomes(), 2)
+	for _, outcome := range preview.GetOutcomes() {
+		assert.Equal(t, "leapmux", outcome.GetName())
+		assert.Equal(t, string(skills.ActionRemoved), outcome.GetAction())
+		assert.FileExists(t, outcome.GetPath())
+	}
+	assert.True(t, findSkillStatus(t, getWorkerSkills(t, d), "leapmux").GetEnabled())
+
+	removal.DryRun = false
+	result := updateWorkerSkillsOK(t, d, removal)
+	assert.Empty(t, result.GetFailure())
+	assert.Equal(t, []string{"agents", "claude"}, result.GetState().GetTargets())
+	assert.True(t, result.GetState().GetAutoSync())
+	removed := findSkillStatus(t, getWorkerSkills(t, d), "leapmux")
+	assert.False(t, removed.GetEnabled())
+	require.Len(t, removed.GetTargets(), 2)
+	for _, target := range removed.GetTargets() {
+		assert.Equal(t, string(skills.StateNotInstalled), target.GetState())
+	}
+	assert.NoFileExists(t, agentsSkill)
+	assert.NoFileExists(t, claudeCore)
+	after, err := os.ReadFile(claudeSkill)
+	require.NoError(t, err)
+	assert.Equal(t, gotCustom, after)
 }
 
 func TestWorkerSkills_GetReportsReferencesAndAggregatesPerTargetDrift(t *testing.T) {
@@ -394,4 +420,148 @@ func TestWorkerSkills_EmptyHomeDirAndNilRequest(t *testing.T) {
 	assert.Equal(t, codes.OK, code)
 	assert.Empty(t, got.GetOutcomes())
 	assert.False(t, got.GetState().GetAutoSync())
+}
+
+func TestWorkerSkillsStatusDetectsAnIdenticalForeignReplacement(t *testing.T) {
+	svc, d, _ := setupTestService(t)
+	configureSkillFixture(t, svc)
+	installed := updateWorkerSkillsOK(t, d, &leapmuxv1.UpdateWorkerSkillsRequest{AddSkills: []string{"leapmux-review"}})
+	require.Empty(t, installed.GetFailure())
+	status := func() *leapmuxv1.WorkerSkillTargetStatus {
+		t.Helper()
+		row := findSkillStatus(t, getWorkerSkills(t, d), "leapmux-review")
+		require.Len(t, row.GetTargets(), 1)
+		return row.GetTargets()[0]
+	}
+	before := status()
+	require.Equal(t, string(skills.StateUpToDate), before.GetState())
+	path := before.GetPath()
+	content, err := os.ReadFile(path)
+	require.NoError(t, err)
+	original, err := os.Stat(path)
+	require.NoError(t, err)
+	require.NoError(t, os.Rename(path, path+".original"))
+	require.NoError(t, os.WriteFile(path, content, original.Mode().Perm()))
+	replacement, err := os.Stat(path)
+	require.NoError(t, err)
+	require.False(t, os.SameFile(original, replacement))
+	assert.Equal(t, string(skills.StateModified), status().GetState())
+
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, os.Rename(path+".original", path))
+	require.Equal(t, string(skills.StateUpToDate), status().GetState())
+	require.NoError(t, os.Link(path, path+".link"))
+	assert.Equal(t, string(skills.StateNeedsReview), status().GetState())
+}
+
+func TestWorkerSkillsStatusRejectsARedirectedRoot(t *testing.T) {
+	svc, d, _ := setupTestService(t)
+	configureSkillFixture(t, svc)
+	installed := updateWorkerSkillsOK(t, d, &leapmuxv1.UpdateWorkerSkillsRequest{AddSkills: []string{"leapmux-review"}})
+	root := installed.GetState().GetPrimarySkillsDir()
+	require.DirExists(t, root)
+	moved := filepath.Join(svc.HomeDir, "moved-skills")
+	require.NoError(t, os.Rename(root, moved))
+	if err := os.Symlink(moved, root); err != nil {
+		t.Skipf("cannot create a symlink: %v", err)
+	}
+	row := findSkillStatus(t, getWorkerSkills(t, d), "leapmux-review")
+	require.Len(t, row.GetTargets(), 1)
+	assert.Equal(t, "needs_review", row.GetTargets()[0].GetState())
+	assert.Empty(t, row.GetTargets()[0].GetInstalledVersion())
+}
+
+func TestWorkerSkillsKeepsAnEmptySelectionAfterRestart(t *testing.T) {
+	svc, d, _ := setupTestService(t)
+	configureSkillFixture(t, svc)
+	installed := updateWorkerSkillsOK(t, d, &leapmuxv1.UpdateWorkerSkillsRequest{AddSkills: []string{"leapmux-review"}})
+	require.Empty(t, installed.GetFailure())
+	path := filepath.Join(svc.HomeDir, ".agents", "skills", "leapmux-review", "SKILL.md")
+
+	current, ok := svc.SetupAssociation().Current()
+	require.True(t, ok)
+	bound, err := svc.SetupAssociation().Bind(current, "worker", current.OwnerID, "", false)
+	require.NoError(t, err)
+	inventory, err := bound.Inspect(t.Context(), nil)
+	require.NoError(t, err)
+	intent := &leapmuxv1.SetupIntent{
+		DestinationId: inventory.GetDestinationId(), Mode: leapmuxv1.SetupMode_SETUP_MODE_CONFIGURE,
+		Tools:   []leapmuxv1.SetupTool{leapmuxv1.SetupTool_SETUP_TOOL_SKILLS},
+		Changes: []*leapmuxv1.SetupChoice{{Key: &leapmuxv1.SetupKey{Option: &leapmuxv1.SetupKey_SkillTarget{SkillTarget: "agents"}}, Selected: false}},
+	}
+	preview, err := bound.Preview(t.Context(), &leapmuxv1.PreviewSetupRequest{Intent: intent})
+	require.NoError(t, err)
+	req := &leapmuxv1.ApplySetupRequest{Intent: intent, OperationId: uuid.NewString(), ReviewDigest: preview.GetReviewDigest()}
+	for _, change := range preview.GetChanges() {
+		if change.GetActionable() {
+			req.Approved = append(req.Approved, &leapmuxv1.SetupApproval{ChangeId: change.GetId(), Precondition: change.GetPrecondition(), UnitId: change.GetUnitId()})
+		}
+	}
+	result, err := bound.Apply(t.Context(), req)
+	require.NoError(t, err)
+	for _, item := range result.GetReceipt().GetItems() {
+		assert.Equal(t, leapmuxv1.SetupOutcome_SETUP_OUTCOME_APPLIED, item.GetOutcome(), item.GetDetail())
+	}
+	immediate := updateWorkerSkillsOK(t, d, &leapmuxv1.UpdateWorkerSkillsRequest{AutoSync: proto.Bool(true)})
+	assert.Empty(t, immediate.GetFailure())
+	assertEmptySkillTargets := func(state *leapmuxv1.GetWorkerSkillsResponse) {
+		t.Helper()
+		require.NotNil(t, state)
+		assert.Empty(t, state.GetTargets())
+		assert.Empty(t, state.GetPrimarySkillsDir())
+		for _, row := range state.GetSkills() {
+			assert.Empty(t, row.GetTargets())
+		}
+	}
+	assertEmptySkillTargets(immediate.GetState())
+	assert.FileExists(t, path)
+
+	restarted, newDispatcher, _ := setupTestService(t)
+	restarted.HomeDir, restarted.DataDir = svc.HomeDir, svc.DataDir
+	restarted.WorkerID, restarted.SetupAuthority, restarted.SetupAccount = svc.WorkerID, svc.SetupAuthority, svc.SetupAccount
+	restarted.AcceptSetupIdentity(t.Context(), restarted.RegisteredBy().String())
+	<-restarted.setupRefresh.DoneChan()
+	assertEmptySkillTargets(getWorkerSkills(t, newDispatcher))
+	assert.FileExists(t, path)
+}
+
+func TestWorkerSkillsReturnsPartialResultsWithBackupSteps(t *testing.T) {
+	svc, d, _ := setupTestService(t)
+	configureSkillFixture(t, svc)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	name := "leapmux-review"
+	first := filepath.Join(svc.HomeDir, ".agents", "skills", name, "SKILL.md")
+	second := filepath.Join(svc.HomeDir, ".claude", "skills", name, "SKILL.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(first), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Dir(second), 0o700))
+	require.NoError(t, os.WriteFile(first, []byte("previous bytes"), 0o600))
+
+	svc.DisconnectSetup()
+	host := developertools.New(developertools.Config{
+		Account: svc.SetupAccount, WorkerID: svc.WorkerID, PolicyDirectory: svc.DataDir,
+		Now: func() time.Time {
+			require.NoError(t, os.WriteFile(second, []byte("concurrent local file"), 0o600))
+			return time.Now()
+		},
+	})
+	_, _, err := svc.SetupAssociation().Publish(t.Context(), host, svc.SetupAuthority, svc.RegisteredBy().String())
+	require.NoError(t, err)
+	resp := updateWorkerSkillsOK(t, d, &leapmuxv1.UpdateWorkerSkillsRequest{AddSkills: []string{name}, AddTargets: []string{"claude"}, Force: true})
+	require.NotEmpty(t, resp.GetFailure())
+	require.Len(t, resp.GetOutcomes(), 2)
+	success, failure := resp.GetOutcomes()[0], resp.GetOutcomes()[1]
+	require.Equal(t, "agents", success.GetTarget())
+	assert.Equal(t, "updated", success.GetAction())
+	backup, err := os.ReadFile(success.GetBackupPath())
+	require.NoError(t, err)
+	assert.Equal(t, "previous bytes", string(backup))
+	assert.True(t, slices.ContainsFunc(success.GetSteps(), func(step *leapmuxv1.SetupResultItem) bool {
+		return step.GetBackupPath() == success.GetBackupPath() && slices.Contains(step.GetPaths(), first)
+	}))
+	require.Equal(t, "claude", failure.GetTarget())
+	assert.Equal(t, "failed", failure.GetAction())
+	assert.True(t, slices.ContainsFunc(failure.GetSteps(), func(step *leapmuxv1.SetupResultItem) bool {
+		return step.GetOutcome() == leapmuxv1.SetupOutcome_SETUP_OUTCOME_FAILED && slices.Contains(step.GetPaths(), second)
+	}))
+	assert.Equal(t, []string{"agents"}, resp.GetState().GetTargets(), "a partial write cannot commit its new startup policy")
 }

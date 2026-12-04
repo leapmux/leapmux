@@ -195,7 +195,7 @@ func TestNativeSetupChecksEachWorkerAndSessionBeforeTheNextFile(t *testing.T) {
 				var paths []string
 				for _, item := range preview.Changes {
 					if item.Actionable {
-						request.Approved = append(request.Approved, &pb.SetupApproval{ChangeId: item.Id, Precondition: item.Precondition})
+						request.Approved = append(request.Approved, &pb.SetupApproval{ChangeId: item.Id, Precondition: item.Precondition, UnitId: item.UnitId})
 						if item.Action == pb.SetupAction_SETUP_ACTION_INSTALL_COMMAND {
 							paths = append(paths, item.Paths[0])
 						}
@@ -365,7 +365,7 @@ func TestNativeSetupReplacesOnlyTheReviewedFileAndReturnsItsBackup(t *testing.T)
 	request := &pb.ApplySetupRequest{Intent: intent, OperationId: uuid.NewString(), ReviewDigest: preview.ReviewDigest}
 	for _, change := range preview.Changes {
 		if change.Actionable {
-			request.Approved = append(request.Approved, &pb.SetupApproval{ChangeId: change.Id, Precondition: change.Precondition})
+			request.Approved = append(request.Approved, &pb.SetupApproval{ChangeId: change.Id, Precondition: change.Precondition, UnitId: change.UnitId})
 		}
 	}
 	require.NotEmpty(t, request.Approved)

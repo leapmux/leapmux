@@ -365,12 +365,31 @@ func (r skillReferencesResult) RenderText(w io.Writer) error {
 
 func (r skillReferencesResult) QuietLines() []string { return r.References }
 
+type skillMutationStep struct {
+	Paths      []string `json:"paths"`
+	Outcome    string   `json:"outcome"`
+	Detail     string   `json:"detail,omitempty"`
+	BackupPath string   `json:"backup_path,omitempty"`
+}
+
+func skillMutationSteps(items []*leapmuxv1.SetupResultItem) []skillMutationStep {
+	var steps []skillMutationStep
+	for _, item := range items {
+		steps = append(steps, skillMutationStep{
+			Paths: item.GetPaths(), Outcome: strings.ToLower(strings.TrimPrefix(item.GetOutcome().String(), "SETUP_OUTCOME_")),
+			Detail: item.GetDetail(), BackupPath: item.GetBackupPath(),
+		})
+	}
+	return steps
+}
+
 type skillMutationRow struct {
-	BackupPath string `json:"backup_path,omitempty" table:"BACKUP"`
-	Name       string `json:"name" table:"SKILL"`
-	Target     string `json:"target,omitempty" table:"TARGET"`
-	Action     string `json:"action" table:"ACTION"`
-	Path       string `json:"path,omitempty" table:"PATH"`
+	BackupPath string              `json:"backup_path,omitempty" table:"BACKUP"`
+	Name       string              `json:"name" table:"SKILL"`
+	Target     string              `json:"target,omitempty" table:"TARGET"`
+	Action     string              `json:"action" table:"ACTION"`
+	Path       string              `json:"path,omitempty" table:"PATH"`
+	Steps      []skillMutationStep `json:"steps,omitempty"`
 }
 
 type skillMutationRows []skillMutationRow
@@ -401,6 +420,7 @@ type skillMutationResult struct {
 	AutoSync *bool              `json:"auto_sync,omitempty"`
 	Targets  []string           `json:"targets,omitempty"`
 	Results  []skillMutationRow `json:"results"`
+	Failure  string             `json:"failure,omitempty"`
 }
 
 func (r skillMutationResult) DefaultHiddenColumns() []string {
@@ -409,9 +429,28 @@ func (r skillMutationResult) DefaultHiddenColumns() []string {
 
 func (r skillMutationResult) RenderTextWithOptions(w io.Writer, opts cli.TableOptions) error {
 	if len(r.Results) == 0 {
-		return writeSkillSummary(w, r.Scope, r.WorkerID, r.AutoSync, r.Targets, "")
+		if err := writeSkillSummary(w, r.Scope, r.WorkerID, r.AutoSync, r.Targets, ""); err != nil {
+			return err
+		}
+	} else if err := cli.WriteTableWithOptions(w, skillMutationRows(r.Results), opts); err != nil {
+		return err
 	}
-	return cli.WriteTableWithOptions(w, skillMutationRows(r.Results), opts)
+	if r.Failure == "" {
+		return nil
+	}
+	if _, err := fmt.Fprintln(w, r.Failure); err != nil {
+		return err
+	}
+	for _, row := range r.Results {
+		for _, step := range row.Steps {
+			if step.BackupPath != "" {
+				if _, err := fmt.Fprintf(w, "%s was backed up to %s\n", strings.Join(step.Paths, ", "), step.BackupPath); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func (r skillMutationResult) QuietLines() []string {
@@ -851,7 +890,7 @@ func skillMutationResultFromProto(workerID string, resp *leapmuxv1.UpdateWorkerS
 			Name:   o.GetName(),
 			Target: o.GetTarget(),
 			Action: o.GetAction(), BackupPath: o.GetBackupPath(),
-			Path: o.GetPath(),
+			Path: o.GetPath(), Steps: skillMutationSteps(o.GetSteps()),
 		})
 	}
 	var autoSync *bool
@@ -866,6 +905,7 @@ func skillMutationResultFromProto(workerID string, resp *leapmuxv1.UpdateWorkerS
 		AutoSync: autoSync,
 		Targets:  targets,
 		Results:  rows,
+		Failure:  resp.GetFailure(),
 	}
 }
 
@@ -935,14 +975,31 @@ func runLocalSkillMutation(
 		return skillMutationResult{}, err
 	}
 	outcomes, err := cli.LocalSetupHost(inv.Context).LocalSkillOutcomes(inv.Context, dirs, labels, names, remove, force, boolFlag(inv, "dry-run"))
-	if err != nil {
+	if err != nil && outcomes == nil {
 		return skillMutationResult{}, mapSkillDiskError(err, forceVerb)
 	}
 	rows := make([]skillMutationRow, 0, len(outcomes))
 	for _, o := range outcomes {
-		rows = append(rows, skillMutationRow{Name: o.Name, Target: string(o.Target), Action: string(o.Action), Path: o.Path, BackupPath: o.BackupPath})
+		rows = append(rows, skillMutationRow{Name: o.Name, Target: string(o.Target), Action: string(o.Action), Path: o.Path, BackupPath: o.BackupPath, Steps: skillMutationSteps(o.Steps)})
 	}
-	return skillMutationResult{Scope: scope, Targets: labels, Results: rows}, nil
+	result := skillMutationResult{Scope: scope, Targets: labels, Results: rows}
+	if err != nil {
+		result.Failure = err.Error()
+	}
+	return result, nil
+}
+
+func finishSkillMutation(inv *cli.Invocation, result skillMutationResult, err error) (any, error) {
+	if err != nil {
+		return nil, err
+	}
+	if result.Failure == "" {
+		return result, nil
+	}
+	if err := inv.Printer.Result(result); err != nil {
+		return nil, err
+	}
+	return nil, &cli.ExitStatus{Code: cli.ExitFailure}
 }
 
 func mutateWorkerSkills(
@@ -1050,14 +1107,16 @@ func runSkillInstall(inv *cli.Invocation) (any, error) {
 		if !all {
 			req.AddSkills = rawNames
 		}
-		return mutateWorkerSkills(inv, req, "overwrite")
+		result, err := mutateWorkerSkills(inv, req, "overwrite")
+		return finishSkillMutation(inv, result, err)
 	}
 
 	names, err := selectedSkillNames(inv)
 	if err != nil {
 		return nil, err
 	}
-	return runLocalSkillMutation(inv, names, inv.StringArray("target"), force, "overwrite", false)
+	result, err := runLocalSkillMutation(inv, names, inv.StringArray("target"), force, "overwrite", false)
+	return finishSkillMutation(inv, result, err)
 }
 
 func runSkillUninstall(inv *cli.Invocation) (any, error) {
@@ -1111,14 +1170,16 @@ func runSkillUninstall(inv *cli.Invocation) (any, error) {
 		if !all {
 			req.RemoveSkills = rawNames
 		}
-		return mutateWorkerSkills(inv, req, "remove")
+		result, err := mutateWorkerSkills(inv, req, "remove")
+		return finishSkillMutation(inv, result, err)
 	}
 
 	names, err := selectedSkillNames(inv)
 	if err != nil {
 		return nil, err
 	}
-	return runLocalSkillMutation(inv, names, inv.StringArray("target"), force, "remove", true)
+	result, err := runLocalSkillMutation(inv, names, inv.StringArray("target"), force, "remove", true)
+	return finishSkillMutation(inv, result, err)
 }
 
 type workerSkillDiff struct {

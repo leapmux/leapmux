@@ -25,6 +25,8 @@ type setupSelection struct {
 	keepDefaultTools      bool
 	mode                  pb.SetupMode
 	repair                *pb.SetupRepair
+	reviewOperation       string
+	reviewUnit            string
 }
 
 func pairedFlag(inv *cli.Invocation, name string) (value, changed bool, err error) {

@@ -1,14 +1,17 @@
 package developertools
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestRetirementAndHistorySurviveRestart(t *testing.T) {
@@ -62,4 +65,87 @@ func TestHistoryRefusesCorruptRecordsAndForeignPrincipals(t *testing.T) {
 	_, err = one.Result(t.Context(), req)
 	assert.Error(t, err)
 	assert.FileExists(t, filepath.Join(a.stateRoot(), "account.lock"))
+}
+
+func TestResultRetainsOriginalUninstallMode(t *testing.T) {
+	host, account := newTestHost(t)
+	store, err := host.journalStore(t.Context(), account.destinationID())
+	require.NoError(t, err)
+	for _, mode := range []leapmuxv1.SetupMode{leapmuxv1.SetupMode_SETUP_MODE_UNINSTALL_COMPLETION, leapmuxv1.SetupMode_SETUP_MODE_UNINSTALL_SKILLS} {
+		j := store.newJournal(uuid.NewString(), 1)
+		j.Input = &leapmuxv1.SetupJournal_Request{Request: &leapmuxv1.ApplySetupRequest{Intent: &leapmuxv1.SetupIntent{DestinationId: account.destinationID(), Mode: mode}, OperationId: j.Receipt.OperationId}}
+		j.Receipt.State = leapmuxv1.SetupRunState_SETUP_RUN_STATE_INTERRUPTED
+		require.NoError(t, withAccountLock(t.Context(), account, func() error { return store.save(j, true) }))
+		reply, err := host.Result(t.Context(), &leapmuxv1.GetSetupResultRequest{DestinationId: account.destinationID(), OperationId: j.Receipt.OperationId})
+		require.NoError(t, err)
+		require.Equal(t, mode, reply.Receipt.RequestedMode)
+	}
+}
+
+func TestReceiptReadersReturnDurableProgressDuringAFileWrite(t *testing.T) {
+	h, account := fileTestHost(t)
+	destination := account.destinationID()
+	req, _ := reviewedRequest(t, h, &leapmuxv1.SetupIntent{
+		DestinationId: destination, Mode: leapmuxv1.SetupMode_SETUP_MODE_CONFIGURE, Tools: []leapmuxv1.SetupTool{leapmuxv1.SetupTool_SETUP_TOOL_COMMANDS},
+	})
+	paused, release := make(chan struct{}), make(chan struct{})
+	writes := 0
+	h.beforePublication = func(string) {
+		writes++
+		if writes == 2 {
+			close(paused)
+			<-release
+		}
+	}
+	type result struct {
+		receipt *leapmuxv1.SetupReceipt
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		applied, err := h.Apply(t.Context(), req)
+		done <- result{applied.GetReceipt(), err}
+	}()
+	released := false
+	t.Cleanup(func() {
+		if !released {
+			close(release)
+			<-done
+		}
+	})
+	select {
+	case <-paused:
+	case finished := <-done:
+		released = true
+		close(release)
+		t.Fatalf("Apply returned before the second publication: %v", finished.err)
+	}
+	reader := New(h.config)
+	store, err := reader.journalStore(t.Context(), destination)
+	require.NoError(t, err)
+	journal, err := store.load(req.OperationId)
+	require.NoError(t, err)
+	durable := receiptForDisplay(journal)
+	require.Len(t, durable.Items, 2)
+	require.Equal(t, leapmuxv1.SetupOutcome_SETUP_OUTCOME_APPLIED, durable.Items[0].Outcome)
+	require.Equal(t, leapmuxv1.SetupOutcome_SETUP_OUTCOME_NOT_STARTED, durable.Items[1].Outcome)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	lookup := &leapmuxv1.GetSetupResultRequest{DestinationId: destination, OperationId: req.OperationId}
+	got, err := reader.Result(ctx, lookup)
+	assert.NoError(t, err)
+	assert.True(t, proto.Equal(durable, got.GetReceipt()))
+	replay, err := reader.Apply(ctx, req)
+	assert.NoError(t, err)
+	assert.True(t, proto.Equal(durable, replay.GetReceipt()))
+	listed, err := reader.ListResults(ctx, &leapmuxv1.ListSetupResultsRequest{DestinationId: destination})
+	assert.NoError(t, err)
+	assert.Equal(t, []*leapmuxv1.SetupResultSummary{receiptSummary(durable)}, listed.GetResults())
+	close(release)
+	released = true
+	finished := <-done
+	require.NoError(t, finished.err)
+	require.Equal(t, leapmuxv1.SetupRunState_SETUP_RUN_STATE_COMPLETE, finished.receipt.State)
+	assert.Equal(t, 2, writes)
 }

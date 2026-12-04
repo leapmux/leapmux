@@ -111,6 +111,7 @@ message WorkerSkillOutcome {
   string action = 3;
   string path = 4;
   string backup_path = 5;
+  repeated SetupResultItem steps = 6;
 }
 
 message UpdateWorkerSkillsRequest {
@@ -140,4 +141,6 @@ message UpdateWorkerSkillsRequest {
 message UpdateWorkerSkillsResponse {
   GetWorkerSkillsResponse state = 1;
   repeated WorkerSkillOutcome outcomes = 2;
+  // An admitted operation can fail after creating files or backups.
+  string failure = 3;
 }

@@ -353,7 +353,7 @@ leapmux setup status
 
 ### `leapmux setup repair`
 
-Review and resolve one protected resource at its exact revision.
+Review a protected resource or replace an interrupted setup unit.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
@@ -367,6 +367,8 @@ leapmux setup repair [flags]
 | `--dry-run` | preview without writing |
 | `--resource string` | one resource ID from setup status |
 | `--revision string` | exact inspected resource revision |
+| `--operation string` | previous operation ID from setup history |
+| `--unit string` | unit ID from the receipt when several units need a fresh review |
 | `--keep` | keep this version of the edited file |
 | `--force` | back up and replace this version |
 
@@ -374,6 +376,7 @@ _Common: `--worker`, `--this-computer`, `--all-destinations` (see [common argume
 
 ```sh
 leapmux setup repair --resource "$resource_id" --revision "$revision" --keep --dry-run
+leapmux setup repair --operation "$operation_id" --unit "$unit_id" --dry-run
 ```
 
 ### `leapmux setup history`

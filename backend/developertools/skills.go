@@ -8,7 +8,9 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/skills"
@@ -95,6 +97,7 @@ func (h *Host) inspectSkills(ctx context.Context, scan *inventory, state *pb.Set
 	si := &skillInventory{}
 	scan.skills = si
 	si.policy.Targets = []skills.Target{skills.TargetAgents}
+	si.policy.Enabled = []string{}
 	if h.config.PolicyDirectory != "" && h.principal != nil && h.principal.PolicyStoreID != "" {
 		storeID, err := PolicyStoreIdentity(h.config.PolicyDirectory)
 		if err != nil || storeID != h.principal.PolicyStoreID {
@@ -149,6 +152,11 @@ func (h *Host) inspectSkills(ctx context.Context, scan *inventory, state *pb.Set
 		if override, ok := h.localSkillRoots[t]; ok {
 			path, err = override, nil
 		}
+		if h.command != nil {
+			if reviewed, ok := h.command.paths[t]; ok {
+				path, err = reviewed, nil
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -178,11 +186,17 @@ func (h *Host) inspectSkills(ctx context.Context, scan *inventory, state *pb.Set
 		}
 		scan.reply.Options = append(scan.reply.Options, opt)
 		for _, root := range si.rootOptions {
+			var pin *skills.PinnedRoot
+			if h.command != nil && h.command.startup {
+				if saved, ok := h.command.startupPins[root.target]; ok {
+					pin = &saved
+				}
+			}
 			instance := &installedSkill{root: root, skill: s}
 			si.copies = append(si.copies, instance)
 			dir := filepath.Join(root.path, s.Name)
 			markerPath := filepath.Join(dir, skills.MarkerFileName)
-			m, err := observeRegular(ctx, markerPath, true)
+			m, err := observeRegularWithSkillPin(ctx, markerPath, true, pin)
 			id := digestParts("skill-marker", string(root.target), s.Name)
 			instance.markerFile = &fileResource{observed: err == nil, file: m, row: &pb.SetupResource{Id: id, Path: markerPath, Key: skillKey(s.Name)}}
 			if err != nil {
@@ -205,14 +219,15 @@ func (h *Host) inspectSkills(ctx context.Context, scan *inventory, state *pb.Set
 				path := filepath.Join(dir, filepath.FromSlash(rel))
 				id := digestParts("skill-file", string(root.target), s.Name, rel)
 				row := &pb.SetupResource{Id: id, Name: rel, Path: path, Key: skillKey(s.Name), Qualifiers: []*pb.SetupKey{skillTargetKey(string(root.target)), toolKey(pb.SetupTool_SETUP_TOOL_SKILLS)}}
-				o, err := observeRegular(ctx, path, false)
+				o, err := observeRegularWithSkillPin(ctx, path, false, pin)
 				r := &fileResource{row: row, file: o, observed: err == nil, skill: instance}
 				if err == nil && o.missing == "" {
 					instance.occupied = true
 				}
-				baseline := ""
+				var baseline, baselineIdentity string
 				if instance.marker != nil {
 					baseline = instance.marker.Files[rel]
+					baselineIdentity = instance.marker.FileIdentities[rel]
 				}
 				bundled := slices.IndexFunc(s.Files, func(f skills.SkillFile) bool { return f.RelPath == rel })
 				wanted := ""
@@ -233,6 +248,9 @@ func (h *Host) inspectSkills(ctx context.Context, scan *inventory, state *pb.Set
 					row.Reason = "The skill file has multiple directory entries."
 				case baseline == "":
 					row.State = pb.SetupState_SETUP_STATE_UNMANAGED
+				case baselineIdentity != o.identity.object:
+					row.State = pb.SetupState_SETUP_STATE_MODIFIED
+					row.Reason = "The installed skill file has been replaced."
 				case baseline != o.digest:
 					row.State = pb.SetupState_SETUP_STATE_MODIFIED
 				case wanted != o.digest:
@@ -240,7 +258,7 @@ func (h *Host) inspectSkills(ctx context.Context, scan *inventory, state *pb.Set
 				default:
 					row.State = pb.SetupState_SETUP_STATE_CURRENT
 				}
-				row.Revision = digestParts("skill-revision", path, o.revision(), baseline, wanted, s.ContentHash)
+				row.Revision = digestParts("skill-revision", path, o.revision(), baseline, baselineIdentity, wanted, s.ContentHash)
 				for _, owned := range state.GetManagedFiles() {
 					if owned.ResourceId == id {
 						r.managed = owned
@@ -267,6 +285,20 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 			out.add(&plannedChange{review: &pb.SetupChange{Id: "unavailable-skills", ResourceId: "unavailable-skills", Key: toolKey(pb.SetupTool_SETUP_TOOL_SKILLS), Action: pb.SetupAction_SETUP_ACTION_SAVE_SKILL_SELECTION, Summary: "The Worker’s saved skill settings need review."}, outcome: pb.SetupOutcome_SETUP_OUTCOME_NEEDS_REVIEW, recovery: pb.SetupRecovery_SETUP_RECOVERY_REINSPECT})
 		}
 		return nil
+	}
+
+	if h.command != nil && h.command.policyRevision != "" {
+		saved := si.policy
+		if f := si.policyFile; f != nil && f.file.missing == "" {
+			var err error
+			saved, err = skills.DecodeWorkerState(f.file.content)
+			if err != nil {
+				return err
+			}
+		}
+		if revision, err := skillPolicyRevision(saved); err != nil || revision != h.command.policyRevision {
+			return errors.Join(ErrReviewChanged, err)
+		}
 	}
 
 	if choice := startupPolicyChoice(intent); choice != nil {
@@ -312,17 +344,61 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 			return err
 		}
 	}
-	next.ResolvedRoots = map[skills.Target]skills.PinnedRoot{}
+	next.ResolvedRoots = maps.Clone(si.policy.ResolvedRoots)
+	if next.ResolvedRoots == nil {
+		next.ResolvedRoots = map[skills.Target]skills.PinnedRoot{}
+	}
+	for target := range next.ResolvedRoots {
+		if !slices.Contains(next.Targets, target) {
+			delete(next.ResolvedRoots, target)
+		}
+	}
 	if si.policyFile != nil {
 		next.PolicyBinding = &pb.SetupPolicyBinding{AuthorityId: s.principal.AuthorityID, WorkerId: s.principal.WorkerID, OwnerId: s.principal.UserID, StoreId: s.principal.PolicyStoreID}
 	}
-	remove := intent.Mode == pb.SetupMode_SETUP_MODE_UNINSTALL_SKILLS
-	var joining, leaving, retained []string
+	remove := h.command == nil && intent.Mode == pb.SetupMode_SETUP_MODE_UNINSTALL_SKILLS
+	if remove {
+		targets = equivalentSkillTargets(si.rootOptions, targets)
+		previous := si.policy
+		if si.suspended {
+			// Removing copies leaves the saved startup choice suspended.
+			previous, err = skills.DecodeWorkerState(si.policyFile.file.content)
+			if err != nil {
+				return err
+			}
+		}
+		next = removeSkillEnrollment(previous, targets, names)
+	}
+	createdRoots := make(map[string]bool)
+	var retained []string
 	start := len(out.changes)
+	describeSharedSkillRoots(out, si.rootOptions, targets)
+	for _, copy := range si.copies {
+		if !copy.occupied || !slices.Contains(targets, copy.root.target) || !slices.Contains(names, copy.skill.Name) {
+			continue
+		}
+		for _, other := range si.copies {
+			if other == copy || !other.occupied || other.skill.Name != copy.skill.Name ||
+				copy.root.physicalKey() == other.root.physicalKey() || !skillRootsOverlap(copy.root.target, other.root.target) {
+				continue
+			}
+			paths := []string{copy.root.path, other.root.path}
+			slices.Sort(paths)
+			note := fmt.Sprintf("%s already has copies in %s and %s.", copy.skill.Name, paths[0], paths[1])
+			if !slices.Contains(out.response.Notes, note) {
+				out.response.Notes = append(out.response.Notes, note)
+			}
+		}
+	}
 	for _, root := range si.rootOptions {
-		if slices.Contains(targets, root.target) && si.policyFile != nil {
+		if !remove && slices.Contains(targets, root.target) && si.policyFile != nil {
+			if saved, hadPin := next.ResolvedRoots[root.target]; h.command != nil && hadPin && h.command.work[root.target] == nil {
+				next.ResolvedRoots[root.target] = saved
+				continue
+			}
 			next.ResolvedRoots[root.target] = root.pin
-			if root.pin.DirectoryID == "" && root.eligible && requested && (h.command == nil || h.command.policy != nil) {
+			if root.pin.DirectoryID == "" && root.eligible && requested && (h.command == nil || h.command.policy != nil) && !createdRoots[root.physicalKey()] {
+				createdRoots[root.physicalKey()] = true
 				proof := filepath.Join(root.path, ".leapmux-directory-identity")
 				o, err := observeRegular(ctx, proof, false)
 				if err != nil {
@@ -331,6 +407,9 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 				r := &fileResource{file: o, row: &pb.SetupResource{Id: digestParts("skill-root", root.path), Key: skillTargetKey(string(root.target)), Path: proof}}
 				c := fileChange(r, pb.SetupAction_SETUP_ACTION_SAVE_SKILL_SELECTION, "Create the skill directory and record its identity.")
 				c.review.UnitId = unit
+				if h.command != nil {
+					c.review.UnitId = root.commandUnit()
+				}
 				c.review.Paths = []string{root.path}
 				c.prepare(r, nil, nil, "", "")
 				c.step.CreateSkillRoot = root.path
@@ -338,6 +417,7 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 			}
 		}
 	}
+	plannedCopies := make(map[string]bool)
 	for _, copy := range si.copies {
 		var work skillWork
 		removeCopy := remove
@@ -349,28 +429,40 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 				continue
 			}
 			removeCopy = work.remove
+			copyUnit = copy.root.commandUnit()
 			if h.command.startup {
+				if pin, ok := h.command.startupPins[copy.root.target]; !ok || !copy.root.eligible || copy.root.pin != pin {
+					continue
+				}
 				copyUnit = digestParts("skill-update", copy.root.path, copy.skill.Name)
 			}
 		}
 		selected := slices.Contains(targets, copy.root.target) && slices.Contains(names, copy.skill.Name)
-		was := slices.Contains(si.policy.Targets, copy.root.target) && slices.Contains(si.policy.Enabled, copy.skill.Name)
 		targetedRepair := slices.ContainsFunc(copy.files, func(f *fileResource) bool { return repairs[f.row.Id] != nil })
 		if h.command == nil && !targetedRepair && (!requested || !selected) {
-			if was && !selected {
-				for _, f := range copy.files {
-					if f.file.missing == "" {
-						retained = append(retained, f.row.Path)
-						if si.policy.AutoSync {
-							leaving = append(leaving, f.row.Path)
-						}
-					}
-				}
-			}
 			continue
 		}
+		copyID := digestParts(copy.root.physicalKey(), copy.skill.Name)
+		if plannedCopies[copyID] {
+			continue
+		}
+		if h.command != nil && removeCopy && slices.ContainsFunc(si.rootOptions, func(root *skillRoot) bool {
+			return root != copy.root && root.physicalKey() == copy.root.physicalKey() && next.Enrolls(root.target, copy.skill.Name)
+		}) {
+			continue
+		}
+		if !targetedRepair && slices.ContainsFunc(si.copies, func(other *installedSkill) bool {
+			return other != copy && other.skill.Name == copy.skill.Name && other.root.physicalKey() == copy.root.physicalKey() &&
+				slices.ContainsFunc(other.files, func(f *fileResource) bool { return repairs[f.row.Id] != nil })
+		}) {
+			continue
+		}
+		plannedCopies[copyID] = true
 		if !copy.root.eligible || copy.problem != "" {
 			if h.command != nil {
+				if h.command.startup {
+					continue
+				}
 				if info, e := os.Lstat(copy.root.path); e == nil && info.Mode().IsRegular() {
 					return fmt.Errorf("skill root %s is not a directory", copy.root.path)
 				}
@@ -387,6 +479,9 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 			if bad := slices.IndexFunc(copy.files, func(f *fileResource) bool {
 				return !f.observed || f.row.State == pb.SetupState_SETUP_STATE_NEEDS_REVIEW
 			}); bad >= 0 {
+				if h.command.startup {
+					continue
+				}
 				return fmt.Errorf("%w: %s", skills.ErrUnsafeSymlink, copy.files[bad].row.Path)
 			}
 			if removeCopy && !work.options.Force && protected >= 0 && work.options.SkipProtected {
@@ -407,10 +502,18 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 			maps.Copy(current, copy.marker.Files)
 		}
 		desired := maps.Clone(current)
-		physical := []string{digestParts("skill", copy.root.pin.ParentID, copy.root.pin.Path, copy.skill.Name), digestParts("skill-root-and-name", copy.root.path, copy.skill.Name)}
+		identities := make(map[string]string)
+		if copy.marker != nil {
+			maps.Copy(identities, copy.marker.FileIdentities)
+		}
+		physical := []string{digestParts("skill", copy.root.pin.ParentID, copy.root.pin.Path, copy.skill.Name), digestParts("skill-root-and-name", copy.root.path, copy.skill.Name), digestParts("skill-physical-copy", copyID)}
 		for _, f := range copy.files {
 			r := repairs[f.row.Id]
-			if targetedRepair && r == nil {
+			if targetedRepair && r == nil && (!requested || !selected) {
+				if f.row.State == pb.SetupState_SETUP_STATE_CURRENT {
+					desired[f.row.Name] = f.file.digest
+					identities[f.row.Name] = f.file.identity.object
+				}
 				continue
 			}
 			bundleIdx := slices.IndexFunc(copy.skill.Files, func(file skills.SkillFile) bool { return file.RelPath == f.row.Name })
@@ -419,14 +522,9 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 				bundled = &copy.skill.Files[bundleIdx]
 			}
 			retiring := removeCopy || bundled == nil
-			if !retiring && next.AutoSync && (!was || !si.policy.AutoSync) {
-				joining = append(joining, f.row.Path)
-			}
-			if (!next.AutoSync || !selected) && was && si.policy.AutoSync {
-				leaving = append(leaving, f.row.Path)
-			}
 			if retiring && f.file.missing != "" {
 				delete(desired, f.row.Name)
+				delete(identities, f.row.Name)
 				continue
 			}
 			if retiring && current[f.row.Name] == "" && r == nil && !work.options.Force {
@@ -478,6 +576,7 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 					c = keepFile(f)
 					c.review.UnitId = copyUnit
 					c.step.UnitId = copyUnit
+					c.step.PhysicalKeys = physical
 					out.add(c)
 					retained = append(retained, f.row.Path)
 					continue
@@ -506,18 +605,22 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 				c.prepare(f, nil, nil, "", "")
 				c.step.RemoveFile = true
 				delete(desired, f.row.Name)
+				delete(identities, f.row.Name)
 			} else {
 				if f.row.State == pb.SetupState_SETUP_STATE_CURRENT {
+					desired[f.row.Name] = bundled.ContentHash
+					identities[f.row.Name] = f.file.identity.object
 					continue
 				}
 				c.prepare(f, []byte(bundled.Content), nil, "", "")
 				desired[f.row.Name] = bundled.ContentHash
+				delete(identities, f.row.Name)
 			}
 			c.step.PhysicalKeys = physical
 			c.step.FileReadRequired = protected && h.command == nil
 			out.add(c)
 		}
-		if !maps.Equal(desired, current) || !removeCopy && len(desired) > 0 && copy.marker != nil && copy.marker.Version != skills.BundledVersion() {
+		if !maps.Equal(desired, current) || copy.marker != nil && !maps.Equal(identities, copy.marker.FileIdentities) || !removeCopy && len(desired) > 0 && copy.marker != nil && copy.marker.Version != skills.BundledVersion() {
 			f := copy.markerFile
 			c := fileChange(f, pb.SetupAction_SETUP_ACTION_INSTALL_SKILL, "Update the ownership marker for "+copy.skill.Name+".")
 			c.review.UnitId = copyUnit
@@ -525,7 +628,9 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 				c.prepare(f, nil, nil, "", "")
 				c.step.RemoveFile = true
 			} else {
-				data, err := skills.RecordBytes(skills.NewMarker(copy.skill, desired))
+				marker := skills.NewMarker(copy.skill, desired)
+				marker.FileIdentities = identities
+				data, err := skills.RecordBytes(marker)
 				if err != nil {
 					return err
 				}
@@ -535,20 +640,28 @@ func (h *Host) planSkills(ctx context.Context, s journalStore, scan *inventory, 
 			out.add(c)
 		}
 	}
-	if remove {
-		next.Enabled = slices.DeleteFunc(slices.Clone(si.policy.Enabled), func(n string) bool { return slices.Contains(names, n) })
-		next.Targets = slices.Clone(si.policy.Targets)
-		next.AutoSync = si.policy.AutoSync
-	}
-	if requested && (h.command == nil || h.command.policy != nil) {
+	selectionChanged := !remove || !slices.Equal(si.policy.Enabled, next.Enabled)
+	if requested && selectionChanged && (h.command == nil || h.command.policy != nil) {
 		c, err := h.skillPolicyChange(scan, next, unit)
 		if err != nil {
 			return err
 		}
 		if c != nil {
-			c.review.FilesJoiningUpdates = joining
-			c.review.FilesLeavingUpdates = leaving
-			c.review.RetainedFiles = retained
+			removedObjects := make(map[string]bool)
+			for _, change := range out.changes[start:] {
+				if change.step.GetRemoveFile() {
+					removedObjects[change.step.BeforeObjectId] = true
+				}
+			}
+			if remove && si.policyFile != nil {
+				c.step.ConfirmPolicy = nil
+				c.review.Summary = "Stop managing these skills in all selected directories on this Worker."
+				if si.suspended {
+					next.AutoSync = false
+					c.review.After = skillPolicyReviewText(next)
+				}
+			}
+			setSkillSelectionDetails(c.review, si, next, removedObjects, retained)
 			out.add(c)
 		}
 	}
@@ -601,33 +714,15 @@ func (h *Host) planStartupPolicy(scan *inventory, p Principal, enabled bool, out
 	change.review.Before = fmt.Sprint(si.policy.AutoSync)
 	change.review.After = fmt.Sprint(enabled)
 	for _, t := range next.Targets {
-		pin := next.ResolvedRoots[t]
-		if len(next.Enabled) == 0 {
-			continue
-		}
-		if pin.Path == "" || pin.DirectoryID == "" {
+		if len(next.Enabled) > 0 && next.ResolvedRoots[t].DirectoryID == "" {
 			out.response.Notes = append(out.response.Notes, "Review skill root "+string(t)+" before using it for startup updates.")
-			continue
-		}
-		for _, name := range next.Enabled {
-			bundle, ok := skills.Lookup(name)
-			if !ok {
-				continue
-			}
-			for _, file := range bundle.Files {
-				path := filepath.Join(pin.Path, name, filepath.FromSlash(file.RelPath))
-				if enabled {
-					change.review.FilesJoiningUpdates = append(change.review.FilesJoiningUpdates, path)
-				} else {
-					change.review.FilesLeavingUpdates = append(change.review.FilesLeavingUpdates, path)
-				}
-			}
 		}
 	}
+	setEnrollmentChanges(change.review, si.policy, next)
 	if !enabled {
 		for _, copy := range si.copies {
 			saved, ok := next.ResolvedRoots[copy.root.target]
-			if !ok || saved != copy.root.pin || !slices.Contains(next.Targets, copy.root.target) || !slices.Contains(next.Enabled, copy.skill.Name) {
+			if !ok || saved != copy.root.pin || !next.Enrolls(copy.root.target, copy.skill.Name) {
 				continue
 			}
 			for _, file := range copy.files {
@@ -663,8 +758,8 @@ func (h *Host) skillPolicyChange(scan *inventory, next skills.WorkerState, unit 
 			c.step.Path = ""
 			c.step.ReviewedPayload = nil
 		}
-		c.review.Before = fmt.Sprintf("Startup updates %t. Skills %v. Directories %v.", si.policy.AutoSync, si.policy.Enabled, si.policy.Targets)
-		c.review.After = fmt.Sprintf("Startup updates %t. Skills %v. Directories %v.", next.AutoSync, next.Enabled, next.Targets)
+		c.review.Before = skillPolicyReviewText(si.policy)
+		c.review.After = skillPolicyReviewText(next)
 
 		c.step.PhysicalKeys = []string{digestParts("worker-policy", h.principal.PolicyStoreID)}
 		return c, nil
@@ -687,14 +782,10 @@ func overlapReason(target *installedSkill, copies []*installedSkill, selected []
 		if other == target || other.skill.Name != target.skill.Name {
 			continue
 		}
-		redundant := sameDirectory(target.root.path, other.root.path) || skillRootsOverlap(target.root.target, other.root.target)
-		if !redundant {
+		if target.root.physicalKey() == other.root.physicalKey() || !skillRootsOverlap(target.root.target, other.root.target) {
 			continue
 		}
-		if target.occupied && other.occupied {
-			continue
-		}
-		if other.occupied {
+		if !target.occupied && other.occupied {
 			return fmt.Sprintf("Keep %s in %s. Adding it in %s would create a duplicate.", target.skill.Name, other.root.path, target.root.path)
 		}
 		if !target.occupied && other.root.target == skills.TargetAgents && slices.Contains(selected, skills.TargetAgents) {
@@ -714,7 +805,7 @@ func skillRootsOverlap(a, b skills.Target) bool {
 	return slices.Contains([]skills.Target{skills.TargetCodex, skills.TargetCursor, skills.TargetGemini, skills.TargetAntigravity}, other)
 }
 
-func finalizeSkillPolicy(step *pb.SetupJournalStep, j *pb.SetupJournal) error {
+func finalizeSkillPolicy(ctx context.Context, step *pb.SetupJournalStep, j *pb.SetupJournal) error {
 	// A startup-only policy carries its existing pins verbatim. There are no
 	// new target directories whose identities need to be recorded.
 	if startupPolicyChoice(j.GetRequest().GetIntent()) != nil {
@@ -727,7 +818,21 @@ func finalizeSkillPolicy(step *pb.SetupJournalStep, j *pb.SetupJournal) error {
 	if err := json.Unmarshal(step.ReviewedPayload, &policy); err != nil {
 		return err
 	}
+	var previous skills.WorkerState
+	if step.BeforeObjectId != "" {
+		saved, err := observeRegular(ctx, step.Path, true)
+		if err != nil || !captureMatches(saved, step) {
+			return errors.Join(ErrReviewChanged, err)
+		}
+		previous, err = skills.DecodeWorkerState(saved.content)
+		if err != nil {
+			return err
+		}
+	}
 	for t, reviewed := range policy.ResolvedRoots {
+		if saved, ok := previous.ResolvedRoots[t]; ok && reviewed == saved {
+			continue
+		}
 		current, ok, e := inspectSkillRootPin(reviewed.Path)
 		if e != nil || !ok {
 			return ErrReviewChanged
@@ -744,6 +849,197 @@ func finalizeSkillPolicy(step *pb.SetupJournalStep, j *pb.SetupJournal) error {
 	data, e := skills.RecordBytes(policy)
 	if e != nil {
 		return e
+	}
+	step.ReviewedPayload = data
+	step.ExpectedDigest = blockDigest(string(data))
+	return nil
+}
+
+func (r *skillRoot) physicalKey() string {
+	if r.eligible && r.pin.DirectoryID != "" {
+		return digestParts("verified-skill-root", r.pin.Volume, r.pin.DirectoryID)
+	}
+	path := r.path
+	if runtime.GOOS == "windows" {
+		path = strings.ToLower(path)
+	}
+	return digestParts("skill-root-path", path)
+}
+
+func (r *skillRoot) commandUnit() string {
+	return digestParts("explicit-skill-root", r.physicalKey())
+}
+
+func equivalentSkillTargets(roots []*skillRoot, selected []skills.Target) []skills.Target {
+	physical := make(map[string]bool, len(selected))
+	for _, root := range roots {
+		if slices.Contains(selected, root.target) {
+			physical[root.physicalKey()] = true
+		}
+	}
+	var targets []skills.Target
+	for _, root := range roots {
+		if physical[root.physicalKey()] {
+			targets = append(targets, root.target)
+		}
+	}
+	return targets
+}
+
+func describeSharedSkillRoots(out *destinationPlan, roots []*skillRoot, selected []skills.Target) {
+	type rootLabels struct {
+		path   string
+		labels []string
+	}
+	byRoot := make(map[string]rootLabels)
+	for _, root := range roots {
+		if !slices.Contains(selected, root.target) {
+			continue
+		}
+		key := root.physicalKey()
+		entry := byRoot[key]
+		entry.path = root.path
+		entry.labels = append(entry.labels, string(root.target))
+		byRoot[key] = entry
+	}
+	for _, key := range slices.Sorted(maps.Keys(byRoot)) {
+		entry := byRoot[key]
+		if len(entry.labels) > 1 {
+			out.response.Notes = append(out.response.Notes, fmt.Sprintf("The %s targets share %s.", strings.Join(entry.labels, ", "), entry.path))
+		}
+	}
+}
+
+func removeSkillEnrollment(previous skills.WorkerState, targets []skills.Target, names []string) skills.WorkerState {
+	if !slices.ContainsFunc(targets, func(target skills.Target) bool { return slices.Contains(previous.Targets, target) }) {
+		return previous
+	}
+	next := previous
+	next.Enabled = slices.DeleteFunc(slices.Clone(previous.Enabled), func(name string) bool {
+		return slices.Contains(names, name)
+	})
+	return next
+}
+
+func skillPolicyReviewText(policy skills.WorkerState) string {
+	return fmt.Sprintf("Startup updates %t. Skills %v. Directories %v.", policy.AutoSync, policy.Enabled, policy.Targets)
+}
+
+func setSkillSelectionDetails(change *pb.SetupChange, selection *skillInventory, next skills.WorkerState, removedObjects map[string]bool, retained []string) {
+	setEnrollmentChanges(change, selection.policy, next)
+	for _, copy := range selection.copies {
+		target := copy.root.target
+		name := copy.skill.Name
+		if !selection.policy.Enrolls(target, name) || next.Enrolls(target, name) {
+			continue
+		}
+		for _, file := range copy.files {
+			if file.observed && file.file.missing == "" && !removedObjects[file.file.identity.object] {
+				retained = append(retained, file.row.Path)
+			}
+		}
+	}
+	change.RetainedFiles = slices.Compact(slices.Sorted(slices.Values(retained)))
+}
+
+func setEnrollmentChanges(change *pb.SetupChange, previous, next skills.WorkerState) {
+	before, after := enrollmentPaths(previous), enrollmentPaths(next)
+	for _, path := range slices.Sorted(maps.Keys(before)) {
+		if !after[path] {
+			change.FilesLeavingUpdates = append(change.FilesLeavingUpdates, path)
+		}
+	}
+	for _, path := range slices.Sorted(maps.Keys(after)) {
+		if !before[path] {
+			change.FilesJoiningUpdates = append(change.FilesJoiningUpdates, path)
+		}
+	}
+}
+
+func enrollmentPaths(policy skills.WorkerState) map[string]bool {
+	paths := map[string]bool{}
+	if !policy.AutoSync {
+		return paths
+	}
+	for _, target := range policy.Targets {
+		pin := policy.ResolvedRoots[target]
+		if pin.Path == "" {
+			continue
+		}
+		for _, name := range policy.Enabled {
+			bundle, ok := skills.Lookup(name)
+			if !ok {
+				continue
+			}
+			for _, file := range bundle.Files {
+				paths[filepath.Join(pin.Path, name, filepath.FromSlash(file.RelPath))] = true
+			}
+		}
+	}
+	return paths
+}
+
+// Check every payload that the unit writes or retires. A keep decision leaves
+// the existing marker baseline in place and does not claim the current bytes.
+func checkSkillMarkerPayloads(ctx context.Context, marker *pb.SetupJournalStep, journal *pb.SetupJournal, items map[string]*pb.SetupResultItem) error {
+	dir := filepath.Dir(marker.Path)
+	for _, payload := range journal.Steps {
+		if payload == marker || payload.UnitId != marker.UnitId || !writesSetupFile(payload, items[payload.ChangeId].GetAction()) {
+			continue
+		}
+		rel, err := filepath.Rel(dir, payload.Path)
+		if err != nil || rel == "." || !filepath.IsLocal(rel) {
+			continue
+		}
+		file, err := observeRegular(ctx, payload.Path, false)
+		if err != nil || !committedFileMatches(payload.Path, file, journal, payload) {
+			return errors.Join(ErrReviewChanged, err)
+		}
+	}
+	return nil
+}
+
+// finalizeSkillMarker records each replacement identity from its completed
+// journal step. The observation also detects a file that changed after that step.
+func finalizeSkillMarker(ctx context.Context, step *pb.SetupJournalStep, journal *pb.SetupJournal, name string) error {
+	if step.RemoveFile || step.Progress != pb.SetupFileProgress_SETUP_FILE_PROGRESS_UNSPECIFIED {
+		return nil
+	}
+	marker, err := skills.DecodeMarker(step.ReviewedPayload, name)
+	if err != nil {
+		return err
+	}
+	if marker.FileIdentities == nil {
+		marker.FileIdentities = make(map[string]string, len(marker.Files))
+	}
+	writes := make(map[string]*pb.SetupJournalStep)
+	for _, file := range journal.Steps {
+		if file.UnitId == step.UnitId && file != step && file.AfterIdentity != "" && !file.RemoveFile {
+			writes[file.Path] = file
+		}
+	}
+	for rel, digest := range marker.Files {
+		path := filepath.Join(filepath.Dir(step.Path), filepath.FromSlash(rel))
+		write := writes[path]
+		if write == nil {
+			continue
+		}
+		if write.AfterIdentity == "" || write.Progress != pb.SetupFileProgress_SETUP_FILE_PROGRESS_RECORDED {
+			return ErrReviewChanged
+		}
+		identity := write.AfterIdentity
+		actual, err := observeRegular(ctx, path, false)
+		if err != nil {
+			return err
+		}
+		if actual.identity.object != identity || actual.digest != digest || actual.identity.links != 1 {
+			return ErrReviewChanged
+		}
+		marker.FileIdentities[rel] = identity
+	}
+	data, err := skills.RecordBytes(marker)
+	if err != nil {
+		return err
 	}
 	step.ReviewedPayload = data
 	step.ExpectedDigest = blockDigest(string(data))

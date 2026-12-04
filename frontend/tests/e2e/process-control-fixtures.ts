@@ -105,7 +105,7 @@ export async function restartWorker(serverInfo: SeparateServerInfo): Promise<voi
   await stopWorker(serverInfo)
   await waitForWorkerOffline(serverInfo)
 
-  const workerProc = spawnWorkerProcess({
+  const workerProc = await spawnWorkerProcess({
     hubUrl: serverInfo.hubUrl,
     name: SEPARATE_WORKER_NAME,
     dataDir: join(serverInfo.dataDir, 'worker'),
@@ -223,7 +223,7 @@ export const processTest = base.extend<
 
         // A separate process group protects the Worker from signals to the test runner.
         console.log('[e2e] Start the separate Worker.')
-        const { proc: workerProc, workerId } = await spawnRegisteredWorker({ hubUrl, adminToken }, {
+        const { proc: workerProc, workerId, setupEnv } = await spawnRegisteredWorker({ hubUrl, adminToken }, {
           name: SEPARATE_WORKER_NAME,
           dataDir: workerDataDir,
           env: agentDefaultsEnv(),
@@ -237,7 +237,10 @@ export const processTest = base.extend<
         const newuserToken = await signUpViaAPI(hubUrl, 'newuser', 'password123', 'New User', 'new@test.com')
 
         serverInfo = {
-          agentEnv: mockAgentEnv(),
+          agentEnv: {
+            ...mockAgentEnv(),
+            ...setupEnv,
+          },
           hubUrl,
           adminToken,
           workerId,

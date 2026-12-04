@@ -4,4 +4,4 @@ package developertools
 
 import "os"
 
-func systemObjectTrusted(string, os.FileInfo) bool { return false }
+func systemObjectTrusted(*os.File, os.FileInfo) bool { return false }

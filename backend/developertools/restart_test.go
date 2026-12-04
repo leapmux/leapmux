@@ -46,8 +46,13 @@ func TestRestartAfterCapture(t *testing.T) {
 				require.NoError(t, os.Rename(separate, path))
 			}
 		}
+		h.afterPublication = func(file string) {
+			if file == path && boundary == "published-with-changed-script" {
+				os.Exit(73)
+			}
+		}
 		h.afterCapture = func(file string) {
-			if file == path {
+			if file == path && boundary != "published-with-changed-script" {
 				os.Exit(73)
 			}
 		}
@@ -56,7 +61,7 @@ func TestRestartAfterCapture(t *testing.T) {
 		_, err = h.Apply(t.Context(), req)
 		t.Fatalf("writer returned before the crash boundary: %v", err)
 	}
-	for _, boundary := range []string{"prepared", "captured", "substitution"} {
+	for _, boundary := range []string{"prepared", "captured", "substitution", "published-with-changed-script"} {
 		t.Run(boundary, func(t *testing.T) {
 			_, fixture := fileTestHost(t)
 			home := fixture.Home
@@ -74,9 +79,29 @@ func TestRestartAfterCapture(t *testing.T) {
 			var code *exec.ExitError
 			require.True(t, errors.As(err, &code), "%s", output)
 			require.Equal(t, 73, code.ExitCode(), "%s", output)
+			if boundary == "published-with-changed-script" {
+				require.NoError(t, os.Remove(filepath.Join(home, ".zsh", "completions", "_leapmux")))
+			}
 			result, err := h.Result(t.Context(), &pb.GetSetupResultRequest{DestinationId: a.destinationID(), OperationId: id})
 			require.NoError(t, err)
 			require.Equal(t, pb.SetupRunState_SETUP_RUN_STATE_INTERRUPTED, result.Receipt.State)
+			if boundary == "published-with-changed-script" {
+				var profile *pb.SetupResultItem
+				for _, item := range result.Receipt.Items {
+					if item.Action == pb.SetupAction_SETUP_ACTION_EDIT_PROFILE {
+						profile = item
+						break
+					}
+				}
+				require.NotNil(t, profile)
+				require.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_NEEDS_REVIEW, profile.Outcome)
+				require.Equal(t, pb.SetupRecovery_SETUP_RECOVERY_REVIEW_AGAIN, profile.NextAction)
+				require.FileExists(t, profile.BackupPath)
+				data, err := os.ReadFile(path)
+				require.NoError(t, err)
+				require.Contains(t, string(data), "fpath=")
+				return
+			}
 			if boundary == "substitution" {
 				require.NoError(t, os.WriteFile(path, []byte("competing save"), 0o600))
 			}

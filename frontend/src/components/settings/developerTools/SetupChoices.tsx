@@ -1,9 +1,68 @@
-import type { Overrides } from './sharedChoices'
+import type { Field, Overrides } from './sharedChoices'
 import type { InspectSetupResponse } from '~/generated/proto/leapmux/v1/setup_pb'
 import { createEffect, createMemo, For, Show } from 'solid-js'
 import { SetupMode, SetupTool } from '~/generated/proto/leapmux/v1/setup_pb'
 import * as styles from './DeveloperTools.css'
-import { effectiveChoice, fieldsFor, initialChoice, setOverride, sharedFields, toolLabels } from './sharedChoices'
+import { effectiveChoice, fieldsFor, initialChoice, setOverride, sharedFields, shellLabels, toolLabels } from './sharedChoices'
+
+function Choice(props: {
+  label: string
+  count: string | number
+  hosts: number
+  eligible: Field[]
+  values: Overrides
+  changed: boolean
+  onToggle: (value?: boolean) => void
+  inputRef?: ((input: HTMLInputElement) => void) | undefined
+  focusFallback?: () => HTMLInputElement | undefined
+}) {
+  const selected = () => props.eligible.filter(field => effectiveChoice(field, props.values)).length
+  const mixed = () => selected() > 0 && selected() < props.eligible.length
+  let input!: HTMLInputElement
+  createEffect(() => {
+    input.indeterminate = mixed()
+  })
+  return (
+    <div class={styles.actions}>
+      <label class={styles.choice}>
+        <input
+          ref={(element) => {
+            input = element
+            props.inputRef?.(element)
+          }}
+          type="checkbox"
+          checked={selected() > 0 && !mixed()}
+          disabled={!props.eligible.length}
+          onChange={event => props.onToggle(event.currentTarget.checked)}
+        />
+        {props.label}
+        <Show when={mixed()}><strong>Mixed</strong></Show>
+        <span class={styles.metadata}>
+          {props.count}
+          {' of '}
+          {props.hosts}
+          {' machines'}
+        </span>
+      </label>
+      <Show when={props.changed}>
+        <button
+          type="button"
+          class="ghost"
+          aria-label={`Undo ${props.label}`}
+          onClick={() => {
+            props.onToggle()
+            if (input.disabled)
+              props.focusFallback?.()?.focus()
+            else
+              input.focus()
+          }}
+        >
+          Undo
+        </button>
+      </Show>
+    </div>
+  )
+}
 
 export function SetupChoices(props: { task?: Overrides, mode?: SetupMode, hosts: InspectSetupResponse[], overrides: Overrides, onChange: (next: Overrides) => void }) {
   const effective = createMemo(() => ({
@@ -11,17 +70,14 @@ export function SetupChoices(props: { task?: Overrides, mode?: SetupMode, hosts:
     ...props.overrides,
   }))
   const rows = createMemo(() => sharedFields(props.hosts, effective()))
-  function set(id: string, value?: boolean) {
-    const row = rows().get(id)
-    if (row)
-      props.onChange(setOverride(props.overrides, id, value, row.eligible, props.task))
-  }
-  function toggleGroup(ids: string[]) {
-    const select = ids.some(id => rows().get(id)!.eligible.some(f => !effectiveChoice(f, effective())))
+  function set(ids: string[], value?: boolean) {
     let values = props.overrides
     for (const id of ids)
-      values = setOverride(values, id, select, rows().get(id)!.eligible, props.task)
+      values = setOverride(values, id, value, rows().get(id)!.eligible, props.task)
     props.onChange(values)
+  }
+  function toggleGroup(ids: string[]) {
+    set(ids, ids.some(id => rows().get(id)!.eligible.some(f => !effectiveChoice(f, effective()))))
   }
   return (
     <>
@@ -32,69 +88,56 @@ export function SetupChoices(props: { task?: Overrides, mode?: SetupMode, hosts:
           : [SetupTool.COMMANDS, SetupTool.COMPLETION, SetupTool.SKILLS]}
       >
         {(group) => {
+          let groupInput: HTMLInputElement | undefined
+          const focusGroup = () => groupInput
           const ids = () => [
             ...rows(),
           ].filter(([, r]) => r.field.group === group).map(([id]) => id)
           const toggles = (kind: string) => ids().filter(id => rows().get(id)?.field.option.key?.option.case === kind && rows().get(id)!.eligible.length)
+          const families = () => [
+            ...new Set(ids().flatMap((id) => {
+              const field = rows().get(id)!.field
+              const key = field.option.key?.option
+              const shell = key?.case === 'completion'
+                ? key.value
+                : field.shell
+              return shell === undefined
+                ? []
+                : [shell]
+            })),
+          ].sort((left, right) => left - right)
+          const showField = (id: string, focusFallback = focusGroup, inputRef?: (input: HTMLInputElement) => void) => {
+            const row = () => rows().get(id)!
+            return (
+              <div>
+                <Choice
+                  label={row().field.label}
+                  count={row().field.option.key?.option.case === 'completion'
+                    ? `Installed on ${row().installed}`
+                    : row().machines.size}
+                  hosts={props.hosts.length}
+                  eligible={row().eligible}
+                  values={effective()}
+                  changed={Object.hasOwn(props.overrides, id)}
+                  onToggle={value => set([id], value)}
+                  inputRef={inputRef}
+                  focusFallback={focusFallback}
+                />
+                <For each={[
+                  ...row().reasons,
+                ]}
+                >
+                  {reason => <p class={styles.metadata}>{`Needs review · ${reason}`}</p>}
+                </For>
+              </div>
+            )
+          }
           return (
             <section class={styles.card}>
               <h3>{toolLabels[group]}</h3>
-              <For each={ids()}>
-                {(id) => {
-                  const row = () => rows().get(id)!
-                  const on = () => row().eligible.filter(f => effectiveChoice(f, effective())).length
-                  const mixed = () => on() > 0 && on() < row().eligible.length
-                  let input!: HTMLInputElement
-                  createEffect(() => {
-                    input.indeterminate = mixed()
-                  })
-                  return (
-                    <div>
-                      <div class={styles.actions}>
-                        <label class={styles.choice}>
-                          <input ref={input} type="checkbox" checked={on() > 0 && !mixed()} disabled={!row().eligible.length} onChange={e => set(id, e.currentTarget.checked)} />
-                          {row().field.label}
-                          <Show when={mixed()}><strong>Mixed</strong></Show>
-                          <span class={styles.metadata}>
-                            {row().field.option.key?.option.case === 'completion'
-                              ? `Installed on ${row().installed}`
-                              : row().machines.size}
-                            {' '}
-                            of
-                            {' '}
-                            {props.hosts.length}
-                            {' '}
-                            machines
-                          </span>
-                        </label>
-                        <Show when={Object.hasOwn(props.overrides, id)}>
-                          <button
-                            type="button"
-                            class="ghost"
-                            onClick={() => {
-                              set(id)
-                              input.focus()
-                            }}
-                          >
-                            Undo
-                          </button>
-                        </Show>
-                      </div>
-                      <For each={[
-                        ...row().reasons,
-                      ]}
-                      >
-                        {reason => (
-                          <p class={styles.metadata}>
-                            Needs review ·
-                            {reason}
-                          </p>
-                        )}
-                      </For>
-                    </div>
-                  )
-                }}
-              </For>
+              <Show when={rows().has(`tool:${group}`)}>
+                {showField(`tool:${group}`, undefined, input => groupInput = input)}
+              </Show>
               <For each={[
                 ['completion', 'All detected shells'],
                 ['skillTarget', 'All skill directories'],
@@ -107,6 +150,52 @@ export function SetupChoices(props: { task?: Overrides, mode?: SetupMode, hosts:
                   </Show>
                 )}
               </For>
+              <Show
+                when={group === SetupTool.COMPLETION}
+                fallback={(
+                  <For each={ids().filter(id => rows().get(id)!.field.option.key?.option.case !== 'tool')}>{id => showField(id)}</For>
+                )}
+              >
+                <For each={families()}>
+                  {(shell) => {
+                    const profiles = () => ids().filter(id => rows().get(id)!.field.shell === shell)
+                    const members = () => profiles().map(id => rows().get(id)!)
+                    const completionId = `completion:${shell}`
+                    let shellInput: HTMLInputElement | undefined
+                    const focusShell = () => shellInput?.isConnected && !shellInput.disabled
+                      ? shellInput
+                      : groupInput
+                    return (
+                      <div class={styles.shellFamily} role="group" aria-label={shellLabels[shell]}>
+                        <Show when={rows().has(completionId)}>
+                          {showField(completionId, focusGroup, input => shellInput = input)}
+                        </Show>
+                        <Show when={profiles().length > 0}>
+                          <Choice
+                            label={`Update ${shellLabels[shell]} startup file`}
+                            count={new Set(members().flatMap(member => [...member.machines])).size}
+                            hosts={props.hosts.length}
+                            eligible={members().flatMap(member => member.eligible)}
+                            values={effective()}
+                            changed={profiles().some(id => Object.hasOwn(props.overrides, id))}
+                            focusFallback={focusShell}
+                            onToggle={value => set(profiles().filter(id => value === undefined || rows().get(id)!.eligible.length), value)}
+                          />
+                          <details class={styles.profileList}>
+                            <summary>
+                              {`${shellLabels[shell]} startup profiles`}
+                              <Show when={members().some(member => member.reasons.size)}>
+                                <span class={styles.metadata}>{' · Needs review'}</span>
+                              </Show>
+                            </summary>
+                            <For each={profiles()}>{id => showField(id, focusShell)}</For>
+                          </details>
+                        </Show>
+                      </div>
+                    )
+                  }}
+                </For>
+              </Show>
               <Show when={group === SetupTool.SKILLS}><p class={styles.metadata}>Removing a skill or directory from startup updates keeps its installed copies.</p></Show>
             </section>
           )
@@ -126,15 +215,19 @@ export function SetupChoices(props: { task?: Overrides, mode?: SetupMode, hosts:
                 <For each={fieldsFor(host)}>
                   {field => (
                     <li>
-                      {field.label}
+                      {field.shell === undefined
+                        ? field.label
+                        : `${shellLabels[field.shell]} · ${field.label}`}
                       {' '}
                       ·
                       {' '}
-                      {field.option.applicable
-                        ? initialChoice(field.option)
-                          ? 'Selected'
-                          : 'Off'
-                        : 'Unavailable'}
+                      {field.problem
+                        ? 'Needs review'
+                        : field.option.applicable
+                          ? initialChoice(field.option)
+                            ? 'Selected'
+                            : 'Off'
+                          : 'Unavailable'}
                       {' '}
                       {field.option.resolvedPaths.join(', ')}
                     </li>

@@ -157,6 +157,21 @@ func (r setupReport) RenderText(w io.Writer) error {
 						return err
 					}
 				}
+				if v.SuccessorOperationId != "" {
+					if _, err := fmt.Fprintln(w, "    Successor operation: "+cli.SanitizeSingleLine(v.SuccessorOperationId)); err != nil {
+						return err
+					}
+				}
+				if v.SuccessorUnitId != "" {
+					if _, err := fmt.Fprintln(w, "    Successor unit: "+cli.SanitizeSingleLine(v.SuccessorUnitId)); err != nil {
+						return err
+					}
+				}
+				if v.CanSupersede {
+					if _, err := fmt.Fprintln(w, "    Review unit: "+cli.SanitizeSingleLine(v.UnitId)); err != nil {
+						return err
+					}
+				}
 				if v.NextAction != 0 {
 					if _, err := fmt.Fprintf(w, "    %s  %s\n", strings.TrimPrefix(v.NextAction.String(), "SETUP_RECOVERY_"), cli.SanitizeSingleLine(v.ResourceId)); err != nil {
 						return err

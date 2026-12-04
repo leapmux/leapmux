@@ -149,6 +149,7 @@ const (
 	StateOutdated     State = "outdated"
 	StateModified     State = "modified"
 	StateUnmanaged    State = "unmanaged"
+	StateNeedsReview  State = "needs_review"
 )
 
 // AggregateState rolls up per-target states for one skill by worst-case
@@ -181,6 +182,8 @@ func stateSeverity(st State) int {
 		return 3
 	case StateUnmanaged:
 		return 4
+	case StateNeedsReview:
+		return 5
 	default:
 		return 4
 	}
@@ -248,11 +251,12 @@ type SkillStatus struct {
 }
 
 type Marker struct {
-	Name        string            `json:"name"`
-	ManagedBy   string            `json:"managed_by"`
-	Version     string            `json:"version"`
-	ContentHash string            `json:"content_hash"`
-	Files       map[string]string `json:"files,omitempty"`
+	Name           string            `json:"name"`
+	ManagedBy      string            `json:"managed_by"`
+	Version        string            `json:"version"`
+	ContentHash    string            `json:"content_hash"`
+	Files          map[string]string `json:"files,omitempty"`
+	FileIdentities map[string]string `json:"file_identities,omitempty"`
 }
 
 type frontmatter struct {
@@ -710,30 +714,48 @@ func checkSafeManagedInRoot(skillRoot *os.Root, rel string) (string, error) {
 }
 
 func readSafeManagedInRoot(skillRoot *os.Root, rel string) ([]byte, error) {
+	raw, _, err := readManagedInRoot(skillRoot, rel, "")
+	return raw, err
+}
+
+var errSkillIdentityUnverified = errors.New("cannot verify the managed skill file identity")
+
+func readManagedInRoot(skillRoot *os.Root, rel, expectedIdentity string) ([]byte, bool, error) {
 	osRel, err := checkSafeManagedInRoot(skillRoot, rel)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	f, err := setupfs.OpenRegular(skillRoot, osRel)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer func() { _ = f.Close() }()
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	replaced := false
+	if expectedIdentity != "" {
+		identity, err := setupfs.InspectIdentity(f)
+		if err != nil {
+			return nil, false, errors.Join(errSkillIdentityUnverified, err)
+		}
+		if identity.Links != 1 {
+			return nil, false, errSkillIdentityUnverified
+		}
+		replaced = identity.Object != expectedIdentity
 	}
 	if fi.Size() > maxManagedFileBytes {
-		return nil, fmt.Errorf("%w: %s (%d bytes > %d)", ErrManagedFileTooLarge, filepath.Join(skillRoot.Name(), osRel), fi.Size(), maxManagedFileBytes)
+		return nil, replaced, fmt.Errorf("%w: %s (%d bytes > %d)", ErrManagedFileTooLarge, filepath.Join(skillRoot.Name(), osRel), fi.Size(), maxManagedFileBytes)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxManagedFileBytes+1))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if len(data) > maxManagedFileBytes {
-		return nil, fmt.Errorf("%w: %s (> %d bytes)", ErrManagedFileTooLarge, filepath.Join(skillRoot.Name(), osRel), maxManagedFileBytes)
+		return nil, replaced, fmt.Errorf("%w: %s (> %d bytes)", ErrManagedFileTooLarge, filepath.Join(skillRoot.Name(), osRel), maxManagedFileBytes)
 	}
-	return data, nil
+	return data, replaced, nil
 }
 
 func readSkillMarkerInRoot(skillRoot *os.Root, wantName string) (*Marker, error) {
@@ -839,14 +861,20 @@ func inspectSkillRootDetailed(skillRoot *os.Root, s Skill, st SkillStatus, retai
 	// so any unsafe symlink or non-regular file always classifies as unmanaged.
 	bundleMatches := true
 	newFileConflict := false
+	replaced := false
 	diskHashes := make(map[string]string, len(s.Files))
 	var diskBytes map[string][]byte
 	if retainBytes {
 		diskBytes = make(map[string][]byte, len(s.Files))
 	}
 	for _, f := range s.Files {
-		raw, err := readSafeManagedInRoot(skillRoot, f.RelPath)
+		raw, differentObject, err := readManagedInRoot(skillRoot, f.RelPath, marker.FileIdentities[f.RelPath])
+		replaced = replaced || differentObject
 		if err != nil {
+			if errors.Is(err, errSkillIdentityUnverified) {
+				st.State = StateNeedsReview
+				return skillInspection{status: st, marker: marker, diskBytes: diskBytes}
+			}
 			if errors.Is(err, ErrUnsafeSymlink) || errors.Is(err, ErrSkillUnmanaged) {
 				st.State = StateUnmanaged
 				return skillInspection{status: st, marker: marker, diskBytes: diskBytes}
@@ -871,11 +899,6 @@ func inspectSkillRootDetailed(skillRoot *os.Root, s Skill, st SkillStatus, retai
 	}
 
 	st.InstalledVersion = marker.Version
-	if bundleMatches {
-		st.State = StateUpToDate
-		return skillInspection{status: st, marker: marker, diskBytes: diskBytes}
-	}
-
 	// Distinguish local edits from upstream bundle updates across every tracked
 	// file. Scan all entries so unsafe paths deterministically return unmanaged.
 	modified := false
@@ -891,8 +914,13 @@ func inspectSkillRootDetailed(skillRoot *os.Root, s Skill, st SkillStatus, retai
 			}
 			continue
 		}
-		raw, err := readSafeManagedInRoot(skillRoot, cleanRel)
+		raw, differentObject, err := readManagedInRoot(skillRoot, cleanRel, marker.FileIdentities[cleanRel])
+		replaced = replaced || differentObject
 		if err != nil {
+			if errors.Is(err, errSkillIdentityUnverified) {
+				st.State = StateNeedsReview
+				return skillInspection{status: st, marker: marker, diskBytes: diskBytes}
+			}
 			if errors.Is(err, ErrUnsafeSymlink) || errors.Is(err, ErrSkillUnmanaged) {
 				st.State = StateUnmanaged
 				return skillInspection{status: st, marker: marker, diskBytes: diskBytes}
@@ -907,8 +935,12 @@ func inspectSkillRootDetailed(skillRoot *os.Root, s Skill, st SkillStatus, retai
 			modified = true
 		}
 	}
-	if modified || newFileConflict {
+	if replaced || !bundleMatches && (modified || newFileConflict) {
 		st.State = StateModified
+		return skillInspection{status: st, marker: marker, diskBytes: diskBytes}
+	}
+	if bundleMatches {
+		st.State = StateUpToDate
 		return skillInspection{status: st, marker: marker, diskBytes: diskBytes}
 	}
 	st.State = StateOutdated
@@ -948,14 +980,14 @@ func InspectOne(targetDir string, s Skill) SkillStatus {
 
 // InspectAll returns the status of every bundled skill in targetDir.
 func InspectAll(targetDir string) []SkillStatus {
-	src := loadBundledSkills()
-	out := make([]SkillStatus, 0, len(src))
 	targetRoot, err := os.OpenRoot(targetDir)
 	if err != nil {
 		state := StateNotInstalled
 		if !errors.Is(err, os.ErrNotExist) {
 			state = StateUnmanaged
 		}
+		src := loadBundledSkills()
+		out := make([]SkillStatus, 0, len(src))
 		for _, s := range src {
 			st := defaultSkillStatus(targetDir, s)
 			st.State = state
@@ -964,6 +996,14 @@ func InspectAll(targetDir string) []SkillStatus {
 		return out
 	}
 	defer func() { _ = targetRoot.Close() }()
+	return InspectAtRoot(targetRoot, targetDir)
+}
+
+// InspectAtRoot reads status from a caller-verified directory. A missing root
+// produces absent rows for the catalog.
+func InspectAtRoot(targetRoot *os.Root, targetDir string) []SkillStatus {
+	src := loadBundledSkills()
+	out := make([]SkillStatus, 0, len(src))
 	for _, s := range src {
 		out = append(out, inspectInTargetRoot(targetRoot, targetDir, s))
 	}
@@ -987,6 +1027,8 @@ const (
 	ActionSkippedUnmanaged Action = "skipped_unmanaged"
 	ActionRemoved          Action = "removed"
 	ActionNotInstalled     Action = "not_installed"
+	ActionFailed           Action = "failed"
+	ActionNotStarted       Action = "not_started"
 )
 
 // InstallOutcome reports what Install, Uninstall, or SyncEnabled did for one skill.
@@ -1041,6 +1083,8 @@ func planInstall(targetDir string, names []string, opts Options) ([]installPlan,
 			} else {
 				return nil, false, fmt.Errorf("skill %q at %s: %w", s.Name, st.Path, ErrSkillModified)
 			}
+		case StateNeedsReview:
+			return nil, false, fmt.Errorf("review skill %q at %s: %w", s.Name, st.Path, ErrUnsafeSymlink)
 		case StateUnmanaged:
 			if opts.Force {
 				p.action = ActionUpdated

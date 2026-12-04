@@ -85,7 +85,7 @@ func (s journalStore) newJournal(id string, now int64) *leapmuxv1.SetupJournal {
 	if p := s.principal; p.PolicyStoreID != "" {
 		binding = &leapmuxv1.SetupPolicyBinding{AuthorityId: p.AuthorityID, WorkerId: p.WorkerID, OwnerId: p.PolicyOwnerID, StoreId: p.PolicyStoreID}
 	}
-	return &leapmuxv1.SetupJournal{PolicyBinding: binding, AuthorityId: s.principal.journalAuthority(s.account), PrincipalId: s.principal.UserID, DesktopSessionBinding: s.principal.DesktopSession, Receipt: &leapmuxv1.SetupReceipt{DestinationId: s.account.destinationID(), OperationId: id, CreatedUnixMillis: now, State: leapmuxv1.SetupRunState_SETUP_RUN_STATE_IN_PROGRESS}}
+	return &leapmuxv1.SetupJournal{PolicyBinding: binding, RegistrationEpoch: s.principal.registrationEpoch, AuthorityId: s.principal.journalAuthority(s.account), PrincipalId: s.principal.UserID, DesktopSessionBinding: s.principal.DesktopSession, Receipt: &leapmuxv1.SetupReceipt{DestinationId: s.account.destinationID(), OperationId: id, CreatedUnixMillis: now, State: leapmuxv1.SetupRunState_SETUP_RUN_STATE_IN_PROGRESS}}
 }
 
 func (s journalStore) all(ctx context.Context) ([]*leapmuxv1.SetupJournal, error) {
@@ -133,8 +133,23 @@ func (h *Host) journalStore(ctx context.Context, destination string) (journalSto
 	return journalStore{a, p}, nil
 }
 
-func (s journalStore) publicReceipt(j *leapmuxv1.SetupJournal) (*leapmuxv1.SetupReceipt, error) {
+func receiptForDisplay(j *leapmuxv1.SetupJournal) *leapmuxv1.SetupReceipt {
 	r := proto.CloneOf(j.Receipt)
+	r.RequestedMode = j.GetRequest().GetIntent().GetMode()
+	if j.GetStartupRefresh() != nil {
+		r.RequestedMode = leapmuxv1.SetupMode_SETUP_MODE_CONFIGURE
+	}
+	for _, item := range r.Items {
+		if item.Action == leapmuxv1.SetupAction_SETUP_ACTION_SUGGESTIONS {
+			item.SetSuggestions = j.GetRequest().GetIntent().GetSetSuggestions()
+		}
+	}
+	return r
+}
+
+// publicReceipt checks operation ownership while the account lock is held.
+func (s journalStore) publicReceipt(j *leapmuxv1.SetupJournal) (*leapmuxv1.SetupReceipt, error) {
+	r := receiptForDisplay(j)
 	if r.State != leapmuxv1.SetupRunState_SETUP_RUN_STATE_IN_PROGRESS {
 		return r, nil
 	}
@@ -150,21 +165,16 @@ func (s journalStore) publicReceipt(j *leapmuxv1.SetupJournal) (*leapmuxv1.Setup
 	}
 	if free {
 		defer func() { _ = filelock.Unlock(lock) }()
-		// A writer could have completed between the first read and this lock.
-		current, err := s.load(r.OperationId)
-		if err != nil {
-			return nil, err
-		}
-		r = proto.CloneOf(current.Receipt)
-		if r.State == leapmuxv1.SetupRunState_SETUP_RUN_STATE_IN_PROGRESS {
-			r.State = leapmuxv1.SetupRunState_SETUP_RUN_STATE_INTERRUPTED
-			for _, item := range r.Items {
-				if item.Outcome == leapmuxv1.SetupOutcome_SETUP_OUTCOME_NOT_STARTED {
-					if j.GetVerification() != nil {
-						item.NextAction = leapmuxv1.SetupRecovery_SETUP_RECOVERY_VERIFY
-					} else {
-						item.NextAction = leapmuxv1.SetupRecovery_SETUP_RECOVERY_RESUME
-					}
+		r.State = leapmuxv1.SetupRunState_SETUP_RUN_STATE_INTERRUPTED
+		for _, item := range r.Items {
+			if item.Outcome == leapmuxv1.SetupOutcome_SETUP_OUTCOME_NOT_STARTED {
+				switch {
+				case j.GetVerification() != nil:
+					item.NextAction = leapmuxv1.SetupRecovery_SETUP_RECOVERY_VERIFY
+				case j.GetStartupRefresh() != nil || j.DesktopSessionBinding != s.principal.DesktopSession || j.BundleIdentity != bundleIdentity():
+					item.NextAction = leapmuxv1.SetupRecovery_SETUP_RECOVERY_REVIEW_AGAIN
+				default:
+					item.NextAction = leapmuxv1.SetupRecovery_SETUP_RECOVERY_RESUME
 				}
 			}
 		}
@@ -215,38 +225,56 @@ func (h *Host) ListResults(ctx context.Context, req *leapmuxv1.ListSetupResultsR
 	if err != nil {
 		return nil, err
 	}
-	journals, err := s.all(ctx)
-	if err != nil {
-		return nil, err
-	}
-	slices.SortFunc(journals, func(a, b *leapmuxv1.SetupJournal) int {
-		if c := cmp.Compare(b.Receipt.CreatedUnixMillis, a.Receipt.CreatedUnixMillis); c != 0 {
-			return c
-		}
-		return strings.Compare(a.Receipt.OperationId, b.Receipt.OperationId)
-	})
 	result := new(leapmuxv1.ListSetupResultsResponse)
-	for _, j := range journals {
-		if cursor != "" {
-			if j.Receipt.OperationId == cursor {
-				cursor = ""
+	list := func(snapshot receiptSnapshot) error {
+		journals := snapshot.owned
+		slices.SortFunc(journals, func(a, b *leapmuxv1.SetupJournal) int {
+			if c := cmp.Compare(b.Receipt.CreatedUnixMillis, a.Receipt.CreatedUnixMillis); c != 0 {
+				return c
 			}
-			continue
+			return strings.Compare(a.Receipt.OperationId, b.Receipt.OperationId)
+		})
+		for _, j := range journals {
+			if cursor != "" {
+				if j.Receipt.OperationId == cursor {
+					cursor = ""
+				}
+				continue
+			}
+			if uint32(len(result.Results)) == limit {
+				result.NextCursor = resultCursor(namespace, result.Results[len(result.Results)-1].OperationId)
+				break
+			}
+			r := receiptForDisplay(j)
+			if snapshot.index != nil {
+				var err error
+				r, err = s.projectReceipt(ctx, j, journals, snapshot.index)
+				if err != nil {
+					return err
+				}
+			}
+			result.Results = append(result.Results, receiptSummary(r))
 		}
-		if uint32(len(result.Results)) == limit {
-			result.NextCursor = resultCursor(namespace, result.Results[len(result.Results)-1].OperationId)
-			break
+		if cursor != "" {
+			return errors.New("the history cursor no longer identifies an operation")
 		}
-		r, err := s.linkedReceipt(ctx, j)
-		if err != nil {
-			return nil, err
-		}
-		result.Results = append(result.Results, receiptSummary(r))
+		return nil
 	}
-	if cursor != "" {
-		return nil, errors.New("the history cursor no longer identifies an operation")
+	err = s.withReceiptSnapshot(ctx, list)
+	if errors.Is(err, errAccountLockBusy) {
+		var owned []*leapmuxv1.SetupJournal
+		owned, err = s.all(ctx)
+		if err == nil {
+			err = list(receiptSnapshot{owned: owned})
+		}
 	}
-	return result, nil
+	if errors.Is(err, os.ErrNotExist) {
+		if cursor != "" {
+			return nil, errors.New("the history cursor no longer identifies an operation")
+		}
+		return result, nil
+	}
+	return result, err
 }
 
 func (h *Host) Retire(ctx context.Context, req *leapmuxv1.RetireSetupRequest) (*leapmuxv1.RetireSetupResponse, error) {
@@ -274,7 +302,7 @@ func (h *Host) Retire(ctx context.Context, req *leapmuxv1.RetireSetupRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	r, err := s.publicReceipt(j)
+	r, err := s.linkedReceipt(ctx, j)
 	if err != nil {
 		return nil, err
 	}

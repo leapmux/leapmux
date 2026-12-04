@@ -59,47 +59,61 @@ func privateParent(path string, create bool) (*reviewedDirectory, error) {
 	return preparePrivateParent(path, create, nil)
 }
 func preparePrivateParent(path string, create bool, record func(*leapmuxv1.SetupCreatedDirectory)) (*reviewedDirectory, error) {
-	for {
-		p, err := inspectParent(path)
-		if err != nil {
-			return nil, err
-		}
-		if len(p.remaining) == 1 {
-			if err := useronly.VerifyOpen(p.dir); err != nil {
-				p.close()
-				return nil, err
-			}
-			return &reviewedDirectory{path: path, parent: p}, nil
-		}
+	p, err := inspectParent(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(p.remaining) > 1 {
+		p.close()
 		if !create {
-			p.close()
 			return nil, os.ErrNotExist
 		}
-		child := filepath.Join(p.dir.Name(), p.remaining[0])
-		dst, err := openReviewedDirectory(child, p.ancestry)
-		p.close()
+		dir, ancestry := p.dir.Name(), p.ancestry
+		for _, name := range p.remaining[:len(p.remaining)-1] {
+			child := filepath.Join(dir, name)
+			dst, err := openReviewedDirectory(child, ancestry)
+			if err != nil {
+				return nil, err
+			}
+			id, err := dst.createChild(true, nil)
+			created := err == nil
+			if errors.Is(err, os.ErrExist) && !errors.Is(err, ErrReviewChanged) {
+				// A concurrent setup process may be creating the same store.
+				id, err = openPrivateChildIdentity(dst, name)
+			}
+			dst.parent.close()
+			if err != nil {
+				return nil, err
+			}
+			if created && record != nil {
+				record(&leapmuxv1.SetupCreatedDirectory{Path: child, ParentIdentity: ancestry, ObjectId: id})
+			}
+			dir, ancestry = child, digestParts(ancestry, id)
+		}
+		dst, err := openReviewedDirectory(path, ancestry)
 		if err != nil {
 			return nil, err
 		}
-		err = dst.write(func(dir *os.File, name string) error {
-			e := createPrivateDirectory(dir, name)
-			if e == nil && record != nil {
-				id, err := childDirectoryIdentity(dir, name)
-				if err != nil {
-					return err
-				}
-				record(&leapmuxv1.SetupCreatedDirectory{Path: child, ParentIdentity: p.ancestry, ObjectId: id})
-			}
-			if e != nil && !errors.Is(e, os.ErrExist) {
-				return e
-			}
-			return syncDirectoryHandle(dir)
-		})
-		dst.parent.close()
-		if err != nil {
-			return nil, err
-		}
+		p = dst.parent
 	}
+	if err := useronly.VerifyOpen(p.dir); err != nil {
+		p.close()
+		return nil, err
+	}
+	return &reviewedDirectory{path: path, parent: p}, nil
+}
+
+func openPrivateChildIdentity(dst *reviewedDirectory, name string) (string, error) {
+	child, err := setupfs.OpenEntry(dst.parent.dir, name, true)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = child.Close() }()
+	if err := useronly.VerifyOpen(child); err != nil {
+		return "", err
+	}
+	id, err := inspectIdentity(child)
+	return id.object, errors.Join(err, dst.check())
 }
 
 func readPrivateBytes(path string) ([]byte, error) {
@@ -186,14 +200,45 @@ func withAccountLock(ctx context.Context, a Account, fn func() error) error {
 	return withTrackedAccountLock(ctx, a, nil, fn)
 }
 func withTrackedAccountLock(ctx context.Context, a Account, record func(*leapmuxv1.SetupCreatedDirectory), fn func() error) error {
+	return lockAccount(ctx, a, record, true, filelock.Lock, fn)
+}
+
+func withExistingAccountLock(ctx context.Context, a Account, fn func() error) error {
+	return lockAccount(ctx, a, nil, false, filelock.Lock, fn)
+}
+
+var errAccountLockBusy = errors.New("the setup account lock is held")
+
+func tryExistingAccountLock(ctx context.Context, a Account, fn func() error) error {
+	return lockAccount(ctx, a, nil, false, tryAccountLock, fn)
+}
+
+func tryAccountLock(ctx context.Context, file *os.File) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ok, err := filelock.TryLock(file)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errAccountLockBusy
+	}
+	if err := ctx.Err(); err != nil {
+		return errors.Join(err, filelock.Unlock(file))
+	}
+	return nil
+}
+
+func lockAccount(ctx context.Context, a Account, record func(*leapmuxv1.SetupCreatedDirectory), create bool, acquire func(context.Context, *os.File) error, fn func() error) error {
 	path := filepath.Join(a.stateRoot(), "account.lock")
-	dst, err := preparePrivateParent(path, true, record)
+	dst, err := preparePrivateParent(path, create, record)
 	if err != nil {
 		return err
 	}
 	defer dst.parent.close()
 	f, err := setupfs.OpenEntry(dst.parent.dir, "account.lock", false)
-	if errors.Is(err, os.ErrNotExist) {
+	if create && errors.Is(err, os.ErrNotExist) {
 		err = dst.write(func(dir *os.File, name string) error {
 			lock, err := createRegularEntry(dir, name, 0o600)
 			if errors.Is(err, os.ErrExist) {
@@ -215,7 +260,7 @@ func withTrackedAccountLock(ctx context.Context, a Account, record func(*leapmux
 	if err := useronly.VerifyOpen(f); err != nil {
 		return err
 	}
-	if err := filelock.Lock(ctx, f); err != nil {
+	if err := acquire(ctx, f); err != nil {
 		return err
 	}
 	defer func() { _ = filelock.Unlock(f) }()
