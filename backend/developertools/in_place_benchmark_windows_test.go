@@ -91,6 +91,7 @@ func BenchmarkWindowsInPlaceCLIWrite(b *testing.B) {
 			require.NoError(b, err)
 			require.EqualValues(b, size, step.WindowsInPlace.Current.DataOffset)
 		}()
+		b.StartTimer()
 	}
 	b.ReportMetric(float64(writes)/float64(b.N), "native-writes/op")
 	b.ReportMetric(float64(saves)/float64(b.N), "journal-saves/op")
