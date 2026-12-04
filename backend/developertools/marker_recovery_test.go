@@ -11,6 +11,7 @@ import (
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/skills"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -153,17 +154,17 @@ func TestMarkerOnlyStartupReviewKeepsTheHeldSkillScope(t *testing.T) {
 				changeDependency := func() {
 					if tc.restoreRetired {
 						require.NoError(t, os.WriteFile(retiredPath, []byte(retiredContent), 0o600))
-						foreign, err = os.Stat(retiredPath)
+						foreign, err = testutil.StatByHandle(retiredPath)
 						require.NoError(t, err)
 						return
 					}
 					contents, e := os.ReadFile(payloadPath)
 					require.NoError(t, e)
-					original, err = os.Stat(payloadPath)
+					original, err = testutil.StatByHandle(payloadPath)
 					require.NoError(t, err)
 					require.NoError(t, os.Rename(payloadPath, payloadPath+".original"))
 					require.NoError(t, os.WriteFile(payloadPath, contents, 0o600))
-					foreign, err = os.Stat(payloadPath)
+					foreign, err = testutil.StatByHandle(payloadPath)
 					require.NoError(t, err)
 				}
 				if tc.atPublication {

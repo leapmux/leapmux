@@ -14,6 +14,7 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/skills"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -438,7 +439,7 @@ func TestWorkerSkillsStatusDetectsAnIdenticalForeignReplacement(t *testing.T) {
 	path := before.GetPath()
 	content, err := os.ReadFile(path)
 	require.NoError(t, err)
-	original, err := os.Stat(path)
+	original, err := testutil.StatByHandle(path)
 	require.NoError(t, err)
 	require.NoError(t, os.Rename(path, path+".original"))
 	require.NoError(t, os.WriteFile(path, content, original.Mode().Perm()))

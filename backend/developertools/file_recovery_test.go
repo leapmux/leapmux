@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -132,7 +133,7 @@ func TestManualEntryRefusesReplacementDirectory(t *testing.T) {
 
 func TestFileEvidenceProvesPublicationBeforeFinalJournalSave(t *testing.T) {
 	store, journal, step := newFileWriterFixture(t)
-	original, err := os.Stat(step.Path)
+	original, err := testutil.StatByHandle(step.Path)
 	require.NoError(t, err)
 	interrupted := errors.New("simulated stop before saving PUBLISHED")
 	writer := fileWriter{store: store, journal: journal, persist: func() error {
@@ -165,7 +166,7 @@ func TestFileEvidenceProvesPublicationBeforeFinalJournalSave(t *testing.T) {
 
 func TestFileWriterKeepsOriginalWhenBackupCannotBeVerified(t *testing.T) {
 	store, journal, step := newFileWriterFixture(t)
-	original, err := os.Stat(step.Path)
+	original, err := testutil.StatByHandle(step.Path)
 	require.NoError(t, err)
 	recovery, err := privateParent(store.recoveryPath(journal, step), true)
 	require.NoError(t, err)

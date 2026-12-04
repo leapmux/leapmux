@@ -85,7 +85,7 @@ func TestOrdinaryMarkerWriteRechecksThePublishedPayload(t *testing.T) {
 		if current == marker {
 			replaceWithSameBytes(t, path)
 			var err error
-			replacement, err = os.Stat(path)
+			replacement, err = testutil.StatByHandle(path)
 			require.NoError(t, err)
 		}
 	}
@@ -517,7 +517,7 @@ func preserveSkillFiles(t *testing.T, paths []string) func() {
 	}
 	saved := make([]savedFile, 0, len(paths))
 	for _, path := range paths {
-		identity, err := os.Stat(path)
+		identity, err := testutil.StatByHandle(path)
 		require.NoError(t, err)
 		content, err := os.ReadFile(path)
 		require.NoError(t, err)
@@ -672,7 +672,7 @@ func TestSkillComparisonRejectsAChangedInventoryFile(t *testing.T) {
 			path := filepath.Join(account.Home, ".agents", "skills", recoverySkill, "SKILL.md")
 			const reviewed = "reviewed local content\n"
 			require.NoError(t, os.WriteFile(path, []byte(reviewed), 0o600))
-			original, err := os.Stat(path)
+			original, err := testutil.StatByHandle(path)
 			require.NoError(t, err)
 			resource := setupResourceAt(t, h, path)
 			request := &pb.PreviewSetupRequest{Intent: &pb.SetupIntent{

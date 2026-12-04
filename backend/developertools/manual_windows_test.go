@@ -44,7 +44,7 @@ func TestManualWindowsHardlinkVerifiesTheReviewedExecutableAndNativeFileID(t *te
 	require.ErrorContains(t, confirmManualEntry(t.Context(), step, item), "expected native hard link")
 	require.NoError(t, os.Remove(target))
 	require.NoError(t, os.Link(source, target))
-	originalInfo, err := os.Stat(source)
+	originalInfo, err := testutil.StatByHandle(source)
 	require.NoError(t, err)
 	testutil.WriteExecutable(t, source, "different executable bytes")
 	changedInfo, err := os.Stat(source)

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -19,17 +18,6 @@ var (
 	errSelectedWorktreeUnproved     = errors.New("the Worker could not verify the selected Git worktree's filesystem identity")
 	errSelectedWorktreeNotDirectory = errors.New("the selected Git path is no longer a directory")
 )
-
-func verifyWorktreeDirectory(path string) (os.FileInfo, error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !info.IsDir() {
-		return nil, errSelectedWorktreeNotDirectory
-	}
-	return info, nil
-}
 
 // worktreeDirectoryID identifies a filesystem object for as long as it exists.
 // Creation time distinguishes file indexes reused on a filesystem; when a

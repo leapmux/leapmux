@@ -20,7 +20,7 @@ func TestFileWriterRetriesWindowsSharingOnlyAfterRevalidation(t *testing.T) {
 	for _, condition := range []string{"original", "edited profile", "edited completion script"} {
 		t.Run(condition, func(t *testing.T) {
 			store, journal, step := newFileWriterFixture(t)
-			original, err := os.Stat(step.Path)
+			original, err := testutil.StatByHandle(step.Path)
 			require.NoError(t, err)
 			script := filepath.Join(store.account.Home, "completion.ps1")
 			require.NoError(t, os.WriteFile(script, []byte("reviewed completion script"), 0o600))
