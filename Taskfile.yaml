@@ -1349,7 +1349,7 @@ tasks:
       # storetest.SQLContainer skips each test that starts a container.
       LEAPMUX_TEST_SKIP_DOCKER: '1'
     cmds:
-      - cd backend && node ../scripts/run-go-tool.mjs gotestsum --format pkgname-and-test-fails -- -vet=off ./...
+      - cd backend && node ../scripts/test-backend-no-docker.mjs {{if eq (.NATIVE_BACKEND_CI | default "") "true"}}--native{{end}}
 
   test-desktop:
     desc: Run desktop tests
@@ -1376,6 +1376,7 @@ tasks:
       - task: test-ci-monitor
       - task: test-ci-results
       - task: test-backend-no-docker-run
+        vars: { NATIVE_BACKEND_CI: 'true' }
       - task: test-desktop-run
       - task: test-cache-native
       # Linux cannot analyze Rust code behind macOS and Windows cfg attributes.
