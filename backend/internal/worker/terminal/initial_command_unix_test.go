@@ -424,7 +424,7 @@ func TestInitialCommandPreservesExitStatusAndResistsShadowedPrintf(t *testing.T)
 	profile := filepath.Join(dir, "profile")
 	require.NoError(t, os.WriteFile(profile, []byte("printf() { return 99; }\n"), 0o600))
 	receipt := filepath.Join(dir, "status")
-	term, err := Start(realShellContext(t), Options{
+	term, err := Start(realShellStartContext(t), Options{
 		ID: "status-and-printf", Shell: "/bin/sh", WorkingDir: dir, InitialCommandDir: dir,
 		InitialCommand: "(exit 42)",
 		ExtraEnv:       []string{"ENV=" + profile, "LEAPMUX_TEST_RECEIPT=" + receipt},
@@ -446,7 +446,7 @@ func TestRestartTerminal_InitialCommandSeesRegisteredTerminalAndRestoresOnFailur
 	dir := t.TempDir()
 	manager := NewManager()
 	const id = "restart-initial"
-	require.NoError(t, manager.StartTerminal(realShellContext(t), Options{
+	require.NoError(t, manager.StartTerminal(realShellStartContext(t), Options{
 		ID: id, Shell: "/bin/sh", WorkingDir: dir, Title: "Build Shell", InitialCommandDir: dir,
 		InitialCommand: "exit 0", ExtraEnv: []string{"ENV="},
 	}, func(Output) {}, nil))
@@ -460,7 +460,7 @@ func TestRestartTerminal_InitialCommandSeesRegisteredTerminalAndRestoresOnFailur
 	refused := errors.New("refused restart release")
 	var sawRegistered bool
 	var sawTitle string
-	err := manager.RestartTerminal(realShellContext(t), Options{
+	err := manager.RestartTerminal(realShellStartContext(t), Options{
 		ID: id, Shell: "/bin/sh", WorkingDir: dir, Title: "Build Shell", InitialCommandDir: dir,
 		InitialCommand: "printf restarted", ExtraEnv: []string{"ENV="},
 		ReleaseInitialCommand: func(context.Context, func() error) error {

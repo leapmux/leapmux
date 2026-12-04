@@ -22,21 +22,6 @@ func (clock initialCommandDeadlineClock) NewTicker(_ time.Duration, tags ...stri
 	return clock.Mock.NewTicker(2*initialCommandWait, tags...)
 }
 
-// The real shell can spend one handoff wait on readiness and another on
-// acknowledgment. Allow 15 more seconds for the process to start and exit.
-const realShellStartWindow = 2*initialCommandWait + 15*time.Second
-
-// realShellContext returns the context of a start that runs a real shell on the
-// real clock. testutil.DeadlineContext is a deadlock guard for mock-clock waits,
-// and its window is shorter than initialCommandWait, so a loaded machine ended
-// such a start before the production code decided.
-func realShellContext(t *testing.T) context.Context {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), realShellStartWindow)
-	t.Cleanup(cancel)
-	return ctx
-}
-
 func TestInitialCommandAcceptsAcknowledgementPublishedBeforeDeadline(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.DeadlineContext(t)
@@ -123,7 +108,7 @@ func TestReapInitialCommandLaunchesRemovesOnlyAbandonedLaunches(t *testing.T) {
 
 func assertInitialCommandExits(t *testing.T, opts Options, wantCode int, label string) {
 	t.Helper()
-	ctx := realShellContext(t)
+	ctx := realShellStartContext(t)
 	var output testutil.LogBuffer
 	term, err := Start(ctx, opts, quartz.NewReal(), func(chunk Output) {
 		_, _ = output.Write(chunk.Data)
@@ -155,7 +140,7 @@ func assertInitialCommandRefusalKeepsPrivate(t *testing.T, opts Options, witness
 		}
 		return refused
 	}
-	term, err := Start(realShellContext(t), opts, quartz.NewReal(), func(Output) {})
+	term, err := Start(realShellStartContext(t), opts, quartz.NewReal(), func(Output) {})
 	if term != nil {
 		t.Cleanup(func() {
 			term.Stop()

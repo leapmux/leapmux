@@ -72,7 +72,7 @@ lm_profile="$lm_profile-selected"
 					if tc.inherited {
 						env = append(env, "ENV="+filepath.Join(home, "inherited rc"))
 					}
-					term, err := Start(realShellContext(t), Options{
+					term, err := Start(realShellStartContext(t), Options{
 						ID: "mksh-startup", Shell: shell, WorkingDir: home, InitialCommandDir: worker, ExtraEnv: env,
 						InitialCommand: `lm_retained=$(lm_profile_value)
 printf 'MKSH_VALUE_%s\n' "$lm_retained"
