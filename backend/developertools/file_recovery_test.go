@@ -230,6 +230,20 @@ func TestInterruptedReceiptShowsChangedCaptureBeforeResume(t *testing.T) {
 		assert.NoFileExists(t, step.CapturePath)
 		assert.NoFileExists(t, step.BackupPath)
 	})
+
+	t.Run("replacement capture has the original bytes", func(t *testing.T) {
+		store, journal, step := interruptAfterCapture(t)
+		moved := step.CapturePath + ".original"
+		require.NoError(t, os.Rename(step.CapturePath, moved))
+		require.NoError(t, os.WriteFile(step.CapturePath, []byte("original profile\n"), 0o600))
+
+		item := readInterruptedFileItem(t, store, journal)
+		assert.NotContains(t, item.Detail, step.CapturePath)
+		assert.NotEmpty(t, item.BackupResourceId)
+		assert.Equal(t, step.BackupPath, item.BackupPath)
+		assertFileBytes(t, item.BackupPath, "original profile\n")
+		assertFileBytes(t, moved, "original profile\n")
+	})
 }
 
 func interruptAfterCapture(t *testing.T) (journalStore, *pb.SetupJournal, *pb.SetupJournalStep) {
