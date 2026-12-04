@@ -95,7 +95,7 @@ if !AXIsProcessTrusted() {
         while let next = remaining.popLast(), visited.count < 2000, labels.count < 50 {
             guard visited.insert(next).inserted else { continue }
             if let role = attribute(next, kAXRoleAttribute) as? String,
-               [kAXWindowRole, kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole, "AXWebArea"].contains(role) {
+               [kAXWindowRole, kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole, kAXTextFieldRole, "AXWebArea"].contains(role) {
                 let label = (attribute(next, kAXTitleAttribute) as? String)
                     ?? (attribute(next, kAXDescriptionAttribute) as? String) ?? ""
                 labels.append("\(role) \(label.prefix(100))")
@@ -147,9 +147,9 @@ if !AXIsProcessTrusted() {
         }
     }
     // A fresh signed-in account can have no workspace or an empty first workspace.
-    func signedInShellIsVisible() -> Bool {
-        return find(root, label: "Create a new workspace", role: kAXButtonRole, prefix: true) != nil
-            || find(root, label: "Open a new agent tab", role: kAXButtonRole, prefix: true) != nil
+    func signedInShell() -> AXUIElement? {
+        return find(root, label: "Create a new workspace", role: kAXButtonRole, prefix: true)
+            ?? find(root, label: "Open a new agent tab", role: kAXButtonRole, prefix: true)
     }
     let hub = CommandLine.arguments[3]
     guard let target = URLComponents(string: hub), target.scheme == "http",
@@ -158,58 +158,42 @@ if !AXIsProcessTrusted() {
     }
     guard let password = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8),
           !password.isEmpty else { fail("The disposable Hub needs its fixture password.") }
-    var distributed = false
-    var requestedConnection = false
-    var submittedPassword = false
-    let launchDeadline = Date().addingTimeInterval(60)
-    while Date() < launchDeadline && !app.isTerminated && !signedInShellIsVisible() {
-        if let connect = find(root, label: "Connect", role: kAXButtonRole) {
-            if (attribute(connect, kAXEnabledAttribute) as? Bool) == false {
-                if !distributed && find(root, label: "Solo mode needs Full Disk Access", role: nil, prefix: true) != nil {
-                    press(awaitElement("Distributed", kAXButtonRole, prefix: true), "Distributed")
-                    let field = awaitControl("Hub URL") {
-                        find(root, label: "Hub URL", role: kAXTextFieldRole)
-                            ?? find(root, label: "https://hub.example.com", role: kAXTextFieldRole)
-                    }
-                    replaceText(field, with: hub)
-                    _ = awaitControl("the disposable Hub URL in the launcher") {
-                        (attribute(field, kAXValueAttribute) as? String) == hub ? field : nil
-                    }
-                    distributed = true
-                    print("Selected Distributed mode and the disposable loopback Hub.")
-                }
-            } else if !requestedConnection {
-                press(connect, "Connect")
-                requestedConnection = true
-            }
-        }
-        if distributed && requestedConnection && !submittedPassword,
-           find(root, label: "Sign in", role: kAXButtonRole) != nil,
-           let field = findMatching(root, {
-               matches($0, "Password", kAXTextFieldRole, false)
-                   || (attribute($0, kAXSubroleAttribute) as? String) == kAXSecureTextFieldSubrole
-           }) {
-            replaceText(field, with: password)
-            _ = awaitControl("enabled Sign in button") {
-                guard let button = find(root, label: "Sign in", role: kAXButtonRole),
-                      (attribute(button, kAXEnabledAttribute) as? Bool) == true else { return nil }
-                return button
-            }
-            // Return follows the password in the same event queue.
-            for down in [true, false] {
-                guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(36), keyDown: down) else {
-                    fail("Could not submit the disposable Hub sign-in form.")
-                }
-                event.flags = []
-                event.postToPid(app.processIdentifier)
-            }
-            submittedPassword = true
-        }
-        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+    // Exercise the packaged Distributed launcher independently of Solo's disk access.
+    press(awaitElement("Distributed", kAXButtonRole, prefix: true), "Distributed")
+    let field = awaitControl("Hub URL") {
+        find(root, label: "Hub URL", role: kAXTextFieldRole)
+            ?? find(root, label: "https://hub.example.com", role: kAXTextFieldRole)
     }
-    guard signedInShellIsVisible() else {
-        fail("The packaged window did not enter the signed-in shell. Available controls: \(windowControls())")
+    replaceText(field, with: hub)
+    let connect = awaitControl("Connect to the disposable Hub") {
+        guard (attribute(field, kAXValueAttribute) as? String) == hub,
+              let button = find(root, label: "Connect", role: kAXButtonRole),
+              (attribute(button, kAXEnabledAttribute) as? Bool) == true else { return nil }
+        return button
     }
+    press(connect, "Connect")
+    let passwordField = awaitControl("the disposable Hub password field") {
+        guard find(root, label: "Sign in", role: kAXButtonRole) != nil else { return nil }
+        return findMatching(root) {
+            matches($0, "Password", kAXTextFieldRole, false)
+                || (attribute($0, kAXSubroleAttribute) as? String) == kAXSecureTextFieldSubrole
+        }
+    }
+    replaceText(passwordField, with: password)
+    _ = awaitControl("enabled Sign in button") {
+        guard let button = find(root, label: "Sign in", role: kAXButtonRole),
+              (attribute(button, kAXEnabledAttribute) as? Bool) == true else { return nil }
+        return button
+    }
+    // Return follows the password in the same event queue.
+    for down in [true, false] {
+        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(36), keyDown: down) else {
+            fail("Could not submit the disposable Hub sign-in form.")
+        }
+        event.flags = []
+        event.postToPid(app.processIdentifier)
+    }
+    _ = awaitControl("the signed-in workspace screen", signedInShell)
     for down in [true, false] {
         // ANSI virtual key 43 is Comma on the macOS keyboard.
         guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(43), keyDown: down) else {
