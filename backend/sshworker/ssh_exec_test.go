@@ -482,6 +482,7 @@ func TestRunnerMidFlightContextTimeoutAndCancel(t *testing.T) {
 
 const sshTestProcessRoleEnv = "LEAPMUX_TEST_GRANDCHILD_SSH_ROLE"
 const sshTestProcessAddressEnv = "LEAPMUX_TEST_GRANDCHILD_SSH_ADDRESS"
+const sshTestGrandchildStderr = "SSH test grandchild holds stderr open\n"
 
 func init() {
 	role := os.Getenv(sshTestProcessRoleEnv)
@@ -514,6 +515,9 @@ func init() {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
+		}
+		if _, err := io.WriteString(os.Stderr, sshTestGrandchildStderr); err != nil {
+			os.Exit(3)
 		}
 		if _, err := fmt.Fprintln(connection, os.Getpid()); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -605,6 +609,8 @@ func TestRunnerAndBridgeProcessKillGrandchildrenOnCancelAndClose(t *testing.T) {
 		})
 		grandchild := waitForSSHTestProcess(t, listener)
 
+		// Require Wait to drain inherited stderr without the fallback timer.
+		bp.Cmd.WaitDelay = 0
 		waitDone := make(chan error, 1)
 		go func() {
 			waitDone <- bp.Wait()
@@ -613,8 +619,16 @@ func TestRunnerAndBridgeProcessKillGrandchildrenOnCancelAndClose(t *testing.T) {
 
 		select {
 		case waitErr := <-waitDone:
-			require.Error(t, waitErr)
-			assert.NotErrorIs(t, waitErr, exec.ErrWaitDelay)
+			// The parent can reap its child and exit before teardown reaches it.
+			require.NotNil(t, bp.Cmd.ProcessState)
+			if bp.Cmd.ProcessState.Success() {
+				require.NoError(t, waitErr)
+			} else {
+				var exitErr *exec.ExitError
+				require.ErrorAs(t, waitErr, &exitErr)
+				assert.Same(t, bp.Cmd.ProcessState, exitErr.ProcessState)
+			}
+			assert.Contains(t, bp.Stderr(), sshTestGrandchildStderr)
 		case <-testutil.DeadlineContext(t).Done():
 			t.Fatal("BridgeProcess.Wait hung waiting on grandchild holding stderr pipe open")
 		}
