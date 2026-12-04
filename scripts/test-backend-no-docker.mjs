@@ -4,7 +4,10 @@ import { pathToFileURL } from 'node:url'
 import { runGoTool } from './run-go-tool.mjs'
 import { testReportPath } from './test-results-path.mjs'
 
-const developerToolsPackage = 'github.com/leapmux/leapmux/developertools'
+const windowsExtendedPackages = [
+  'github.com/leapmux/leapmux/developertools',
+  'github.com/leapmux/leapmux/internal/worker/service',
+]
 
 export function testBackendNoDocker({
   native = false,
@@ -24,18 +27,19 @@ export function testBackendNoDocker({
     ], options)
   }
 
-  // The Windows Developer Tools suite can exceed Go's default package deadline.
-  // Discover the remaining packages from the same module and environment.
+  // Discover both groups from the same module and environment.
   const packages = execFileSync('go', ['list', './...'], {
     ...options,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'inherit'],
   }).trim().split(/\r?\n/)
-  const remaining = packages.filter(name => name !== developerToolsPackage)
-  if (remaining.length === 0 || remaining.length !== packages.length - 1)
-    throw new Error(`Expected one ${developerToolsPackage} package alongside the other backend packages.`)
+  const remaining = packages.filter(name => !windowsExtendedPackages.includes(name))
+  if (new Set(packages).size !== packages.length || remaining.length === 0
+    || packages.length - remaining.length !== windowsExtendedPackages.length) {
+    throw new Error(`Expected a unique Windows backend package list including ${windowsExtendedPackages.join(' and ')}.`)
+  }
 
-  const report = testReportPath('go-backend-developertools', env)
+  const report = testReportPath('go-backend-windows-extended', env)
   const reportArgs = report === undefined
     ? []
     : ['--junitfile', report]
@@ -44,14 +48,15 @@ export function testBackendNoDocker({
     ...goTest,
     ...remaining,
   ], options)
-  const developerToolsStatus = runTests('gotestsum', [
+  // Earlier Windows Worker service passes reported up to about 27 minutes.
+  const extendedStatus = runTests('gotestsum', [
     ...format,
     ...reportArgs,
     ...goTest,
-    '-timeout=20m',
-    developerToolsPackage,
+    '-timeout=35m',
+    ...windowsExtendedPackages,
   ], options)
-  return backendStatus || developerToolsStatus
+  return backendStatus || extendedStatus
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

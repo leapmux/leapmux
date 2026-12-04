@@ -410,7 +410,7 @@ describe('testBackendNoDocker', () => {
     ])
   })
 
-  it('runs every Windows backend package once and keeps both reports when a package fails', () => {
+  it.each(['ordinary', 'extended'])('runs every Windows backend package once when the %s group fails', (failingGroup) => {
     mkdirSync(join(root, '.tmp'), { recursive: true })
     const cwd = mkdtempSync(join(root, '.tmp', 'ci-native-go-'))
     fixtures.push(cwd)
@@ -420,7 +420,21 @@ describe('testBackendNoDocker', () => {
     for (const [dir, testName, body] of [
       ['developertools', 'TestDeveloperTools', ''],
       ['developertools/developertoolstest', 'TestDeveloperToolsSupport', ''],
-      ['internal/independent', 'TestIndependentPackage', 't.Fatal("fixture failure")'],
+      [
+        'internal/independent',
+        'TestIndependentPackage',
+        failingGroup === 'ordinary'
+          ? 't.Fatal("fixture failure")'
+          : '',
+      ],
+      [
+        'internal/worker/service',
+        'TestWorkerService',
+        failingGroup === 'extended'
+          ? 't.Fatal("fixture failure")'
+          : '',
+      ],
+      ['internal/worker/service/servicehelper', 'TestWorkerServiceSupport', ''],
     ]) {
       mkdirSync(join(cwd, dir), { recursive: true })
       writeFileSync(join(cwd, dir, 'fixture_test.go'), `package fixture\nimport "testing"\nfunc ${testName}(t *testing.T) { ${body} }\n`)
@@ -443,17 +457,31 @@ describe('testBackendNoDocker', () => {
 
     expect(status).toBe(1)
     expect(goArgs).toEqual([
-      ['-vet=off', `${module}/developertools/developertoolstest`, `${module}/internal/independent`],
-      ['-vet=off', '-timeout=20m', `${module}/developertools`],
+      [
+        '-vet=off',
+        `${module}/developertools/developertoolstest`,
+        `${module}/internal/independent`,
+        `${module}/internal/worker/service/servicehelper`,
+      ],
+      [
+        '-vet=off',
+        '-timeout=35m',
+        `${module}/developertools`,
+        `${module}/internal/worker/service`,
+      ],
     ])
     const files = readdirSync(reports)
-    const developerToolsReport = 'go-backend-developertools.xml'
+    const extendedReportName = 'go-backend-windows-extended.xml'
     expect(files).toHaveLength(2)
-    expect(files).toContain(developerToolsReport)
-    const regularReport = readFileSync(join(reports, files.find(file => file !== developerToolsReport)), 'utf8')
+    expect(files).toContain(extendedReportName)
+    const regularReport = readFileSync(join(reports, files.find(file => file !== extendedReportName)), 'utf8')
     expect(regularReport).toContain('name="TestDeveloperToolsSupport"')
     expect(regularReport).toContain('name="TestIndependentPackage"')
-    expect(regularReport).toContain('failures="1"')
-    expect(readFileSync(join(reports, developerToolsReport), 'utf8')).toContain('name="TestDeveloperTools"')
+    expect(regularReport).toContain('name="TestWorkerServiceSupport"')
+    expect(regularReport).toContain(`failures="${Number(failingGroup === 'ordinary')}"`)
+    const extendedReport = readFileSync(join(reports, extendedReportName), 'utf8')
+    expect(extendedReport).toContain('name="TestDeveloperTools"')
+    expect(extendedReport).toContain('name="TestWorkerService"')
+    expect(extendedReport).toContain(`failures="${Number(failingGroup === 'extended')}"`)
   })
 })
