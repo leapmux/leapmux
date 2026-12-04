@@ -86,7 +86,7 @@ import { focusedRepoKeyFromTab, gitStatusProbePath } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSectionStore } from '~/stores/section.store'
 import { sshHostsStore } from '~/stores/sshHosts.store'
-import { agentTabToInfo, isSubagentTab, isTabReadyForGitStatus, mruSteerableAgentTab, rootAgentIdFor, tabKey } from '~/stores/tab.helpers'
+import { agentTabToInfo, isSubagentTab, isTabReadyForGitStatus, rootAgentIdFor, tabKey } from '~/stores/tab.helpers'
 import { createTabMetadataStore, useMetadataSweep } from '~/stores/tabMetadata.store'
 import { createTabSelectionStore, useSelectionSweep } from '~/stores/tabSelection.store'
 import { createTabStatusStore } from '~/stores/tabStatus.store'
@@ -899,22 +899,6 @@ export const AppShell: Component = () => {
     repoGitStore.setFocusedKey(focusedRepoKeyFromTab(tab, ctx, repoGitStore))
   })
 
-  // Get working directory and home directory from the MRU agent tab
-  const getMruAgentContext = (): Pick<TabContext, 'workerId' | 'workingDir' | 'homeDir'> => {
-    // Straight `.find` on the sorted tabs. Mapping every tab to a `${type}:${id}`
-    // key first, matching that on a string prefix, then slicing the id back out
-    // to re-look-up the tab allocated one string per tab and a second lookup for
-    // the winner -- `mruOrder` already returns the assembled `Tab` objects.
-    const agent = mruSteerableAgentTab(tabView.mruOrder(workspace.activeWorkspaceId() ?? ''))
-    if (!agent)
-      return { workerId: '', workingDir: '', homeDir: '' }
-    return {
-      workerId: agent.workerId ?? '',
-      workingDir: agent.workingDir ?? '',
-      homeDir: workerInfoStore.getHomeDir(agent.workerId ?? ''),
-    }
-  }
-
   const [leftSidebarVisible, setLeftSidebarVisible] = createSignal(true)
   const [rightSidebarVisible, setRightSidebarVisible] = createSignal(true)
 
@@ -1665,7 +1649,6 @@ export const AppShell: Component = () => {
       isActiveWorkspaceMutatable,
       isActiveWorkspaceArchived,
       activeWorkspace,
-      getMruAgentContext,
     },
     tab: {
       handleTabSelect: tabOps.handleTabSelect,
@@ -1775,7 +1758,6 @@ export const AppShell: Component = () => {
   // Use getters for reactive values so that LeftSidebar/RightSidebar props
   // remain reactive when accessed through the intermediate opts object.
   const sidebarOpts = (): SidebarElementsOpts => ({
-    mruEditorDeps,
     get workspaces() { return workspaceStore.state.workspaces },
     get activeWorkspaceId() { return workspace.activeWorkspaceId() },
     sectionStore,
@@ -1795,7 +1777,6 @@ export const AppShell: Component = () => {
     sectionActions,
     workspaceStartActions,
     getCurrentTabContext,
-    getMruAgentContext,
     get fileTreePath() { return fileTreePath() },
     onFileSelect: setFileTreePath,
     onFileOpen: tabOps.handleFileOpen,

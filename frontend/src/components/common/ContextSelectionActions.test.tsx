@@ -55,13 +55,15 @@ describe('ContextSelectionActions', () => {
     ))
     const quote = screen.getByRole('menuitem', { name: 'Quote branch reference' })
     const copy = screen.getByRole('menuitem', { name: 'Copy branch reference' })
-    const paste = screen.getByRole('menuitem', { name: 'Paste branch reference into chat' })
+    const paste = screen.getByRole('menuitem', { name: /^Paste branch reference$/ })
 
     expect(resolveDestination).toHaveBeenCalledWith({ workerId: 'worker', gitToplevel: '/checkout' })
     vi.useFakeTimers()
     try {
       expect(hoverForTooltip(quote)).toHaveTextContent('Quote branch reference → Checkout agent')
       unhoverTooltip(quote)
+      expect(hoverForTooltip(paste)).toHaveTextContent('Paste branch reference → Checkout agent')
+      unhoverTooltip(paste)
     }
     finally {
       vi.useRealTimers()
@@ -87,7 +89,7 @@ describe('ContextSelectionActions', () => {
     ))
 
     expect(screen.getByRole('menuitem', { name: 'Quote branch reference' })).toBeDisabled()
-    expect(screen.getByRole('menuitem', { name: 'Paste branch reference into chat' })).toBeDisabled()
+    expect(screen.getByRole('menuitem', { name: /^Paste branch reference$/ })).toBeDisabled()
     expect(screen.getByRole('menuitem', { name: 'Copy branch reference' })).toBeEnabled()
   })
 })

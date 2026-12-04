@@ -4,7 +4,6 @@ import type { FileSaveActions } from '~/components/common/fileSaveActions'
 import type { MenuInfoRow } from '~/components/common/MenuInfoRows'
 import type { PathFlavor } from '~/lib/paths'
 import type { PopoverPositionOptions } from '~/lib/popoverPosition'
-import AtSign from 'lucide-solid/icons/at-sign'
 import Copy from 'lucide-solid/icons/copy'
 import Download from 'lucide-solid/icons/download'
 import TerminalIcon from 'lucide-solid/icons/terminal'
@@ -31,7 +30,7 @@ import { formatFileMention } from '~/lib/quoteUtils'
  *
  * Items are gated by the callbacks / props that are actually provided:
  *   - `size` or `modTime` → the info block, then a separator
- *   - `onMention`     → "Mention in chat"
+ *   - `allowMention`  → "Mention in chat"
  *   - `isDir && onOpenTerminal` → "Open a terminal tab here"
  *   - always           → "Copy path"
  *   - `rootPath`       → "Copy relative path"
@@ -53,8 +52,9 @@ export interface FileActionsMenuProps extends ContextMenuTargetProps {
   size?: number
   /** Modification time as RFC3339. Omit when the caller has no stat. */
   modTime?: string
-  /** Optional handler for the "Mention in chat" item. */
-  onMention?: (path: string) => void
+  allowMention?: boolean | undefined
+  /** The file viewer's checkout when it already resolved the file's location. */
+  selectionCheckout?: string | undefined
   /** Optional handler for "Open terminal" — only shown for directories. */
   onOpenTerminal?: (dirPath: string) => void
   /** CSS class applied to the trigger IconButton. */
@@ -208,23 +208,17 @@ export const FileActionsMenu: Component<FileActionsMenuProps> = (props) => {
           subject={props.isDir ? 'directory reference' : 'file reference'}
           source={{
             workerId: props.workerId,
+            gitToplevel: props.selectionCheckout,
             workingDir: props.isDir
               ? props.path
               : parentDirectory(props.path, props.flavor),
           }}
           text={destination => formatFileMention(destination?.formatSourcePath(props.path) ?? props.path)}
           testIdPrefix={tid('reference')}
+          mentionTestId={props.allowMention
+            ? tid('mention-button')
+            : undefined}
         />
-        <Show when={props.onMention}>
-          <button
-            role="menuitem"
-            data-testid={tid('mention-button')}
-            onClick={() => props.onMention?.(props.path)}
-          >
-            <Icon icon={AtSign} size="sm" />
-            Mention in chat
-          </button>
-        </Show>
         <Show when={props.isDir && props.onOpenTerminal}>
           <button
             role="menuitem"

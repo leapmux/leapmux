@@ -14,7 +14,7 @@ import { QUICK_BROWN_FOX, sayExactly, sendScriptedMarkdownTurn, sendScriptedTurn
 import { selectedText } from './helpers/selection'
 import { waitTimeoutBeforeTestDeadline } from './helpers/testDeadline'
 import { expectToastRecorded } from './helpers/toast'
-import { agentTabs, ASSISTANT_BUBBLE_SELECTOR, clickTreeContextItem, composerEditor, firstAssistantMessageRow, loginViaToken, messageBubbles, openWorkspace, readAttached, sendMessage, tabById, treeRow, waitForAgentIdle } from './helpers/ui'
+import { agentTabs, ASSISTANT_BUBBLE_SELECTOR, clickTreeContextItem, composerEditor, firstAssistantMessageRow, loginViaToken, messageBubbles, openTreeContextMenu, openWorkspace, readAttached, sendMessage, tabById, treeMenuItem, treeRow, waitForAgentIdle } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { commitFile, initGitRepo } from './helpers/worktree'
 
@@ -247,6 +247,8 @@ test.describe('Quote and Mention', () => {
     await editor.fill('Review this file')
     const row = treeRow(page, 'package.json')
     await expect(row).toBeVisible()
+    await openTreeContextMenu(row, 'tree-reference-paste')
+    await expect(treeMenuItem(row, 'tree-reference-paste')).toHaveAccessibleName('Paste file reference')
     await clickTreeContextItem(row, 'tree-reference-paste')
 
     await expect(editor).toBeFocused()
@@ -324,9 +326,29 @@ test.describe('Quote and Mention', () => {
       await expect(editor).toContainText('From @example.ts (Line 1)')
       await expect(editor).toContainText(excerpt)
 
+      await editor.fill('Review this file')
       await tabById(page, recent).click()
       await expect(editor).toBeEditable()
-      await expect(editor).not.toContainText(excerpt)
+      await editor.fill('Draft on the other checkout')
+      const fileTab = page.getByRole('tab', { name: 'example.ts', exact: true })
+      await fileTab.click()
+      await page.getByTestId('file-actions-trigger').click()
+      const mention = page.getByTestId('file-actions-mention-button')
+      await mention.hover()
+      await expect(page.getByRole('tooltip').filter({ hasText: 'Mention in chat → Matching checkout' })).toBeVisible()
+      await mention.click()
+      await expect(editor).toBeFocused()
+      await expect(editor.locator(':scope > p')).toHaveText('Review this file @example.ts')
+
+      await tabById(page, recent).click()
+      await expect(editor.locator(':scope > p')).toHaveText('Draft on the other checkout')
+      await fileTab.click()
+      await clickTreeContextItem(treeRow(page, 'example.ts'), 'tree-mention-button')
+      await expect(editor).toBeFocused()
+      await expect(editor.locator(':scope > p')).toHaveText('Review this file @example.ts @example.ts')
+
+      await tabById(page, recent).click()
+      await expect(editor.locator(':scope > p')).toHaveText('Draft on the other checkout')
     }
     finally {
       rmSync(checkout, { recursive: true, force: true })

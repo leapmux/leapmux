@@ -1,10 +1,6 @@
 import type { EditorRef } from './editorRef.store'
-import type { Tab } from '~/stores/tab.types'
 import { describe, expect, it, vi } from 'vitest'
-import { __resetProviderRegistryForTest, registerProvider } from '~/components/chat/providers/registry'
-import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { computeSeparator, getEditorRef, insertIntoAgentEditor, insertIntoMruAgentEditor, registerEditorRef, unregisterEditorRef } from './editorRef.store'
+import { computeSeparator, getEditorRef, insertIntoAgentEditor, registerEditorRef, unregisterEditorRef } from './editorRef.store'
 
 /** An EditorRef with the parts a test does not care about filled in. */
 function makeRef(over: Partial<EditorRef> = {}): EditorRef {
@@ -72,170 +68,6 @@ describe('computeSeparator', () => {
 })
 
 /**
- * The AGENT narrowing lives here and nowhere else: `mruAgentEditorDeps` hands
- * over every tab type in MRU order. Nothing covered it — every case in
- * `mruAgentEditorDeps.test.ts` adds only agents, so deleting the filter left
- * the whole suite green while "quote to agent" would target whatever tab the
- * user last touched.
- */
-describe('insertIntoMruAgentEditor', () => {
-  const agent = (id: string): Tab => ({ type: TabType.AGENT, id, workspaceId: 'ws' })
-  const terminal = (id: string): Tab => ({ type: TabType.TERMINAL, id, workspaceId: 'ws' })
-
-  it('skips a non-agent tab at the MRU head and reaches the agent behind it', () => {
-    const set = vi.fn()
-    const activate = vi.fn()
-    registerEditorRef('a1', writableRef({
-      get: () => '',
-      set,
-    }))
-    try {
-      insertIntoMruAgentEditor(
-        // A terminal is the most recently touched tab; the agent is behind it.
-        {
-          mruTabs: () => [
-            terminal('t1'),
-            agent('a1'),
-          ],
-          activate,
-        },
-        'hello',
-      )
-      expect(set).toHaveBeenCalled()
-      expect(activate, 'a terminal must never be an editor target')
-        .not
-        .toHaveBeenCalledWith(expect.objectContaining({ id: 't1' }))
-    }
-    finally {
-      unregisterEditorRef('a1')
-    }
-  })
-
-  it('does nothing when the workspace holds no agent at all', () => {
-    const activate = vi.fn()
-    insertIntoMruAgentEditor({
-      mruTabs: () => [
-        terminal('t1'),
-      ],
-      activate,
-    }, 'hello')
-    expect(activate).not.toHaveBeenCalled()
-  })
-
-  it('skips a non-steerable child agent and reaches the steerable root behind it', () => {
-    const setRoot = vi.fn()
-    const activate = vi.fn()
-    // A non-steerable child has a parent and an explicit read-only capability.
-    // provider. Its composer is disabled and it must never receive an inserted
-    // mention or quote.
-    const nonSteerableChild: Tab = {
-      type: TabType.AGENT,
-      id: 'c1',
-      workspaceId: 'ws',
-      parentAgentId: 'root-1',
-      acceptsMessages: false,
-      agentProvider: AgentProvider.CLAUDE_CODE,
-    }
-    // The root is always steerable (no parentAgentId).
-    const root: Tab = { type: TabType.AGENT, id: 'root-1', workspaceId: 'ws' }
-    registerEditorRef('root-1', writableRef({
-      get: () => '',
-      set: setRoot,
-    }))
-    try {
-      insertIntoMruAgentEditor(
-        // Non-steerable child is MRU; the root is behind it.
-        {
-          mruTabs: () => [nonSteerableChild, root],
-          activate,
-        },
-        'hello',
-      )
-      expect(setRoot, 'the steerable root must receive the text').toHaveBeenCalled()
-      expect(activate, 'a non-steerable child must never be targeted')
-        .not
-        .toHaveBeenCalledWith(expect.objectContaining({ id: 'c1' }))
-    }
-    finally {
-      unregisterEditorRef('root-1')
-    }
-  })
-
-  it('targets a child that accepts messages directly', () => {
-    const setChild = vi.fn()
-    const activate = vi.fn()
-    // The backend-authoritative field permits direct child input.
-    const steerableChild: Tab = {
-      type: TabType.AGENT,
-      id: 'c1',
-      workspaceId: 'ws',
-      parentAgentId: 'root-1',
-      acceptsMessages: true,
-      agentProvider: AgentProvider.CODEX,
-    }
-    registerEditorRef('c1', writableRef({
-      get: () => '',
-      set: setChild,
-    }))
-    try {
-      insertIntoMruAgentEditor(
-        {
-          mruTabs: () => [steerableChild],
-          activate,
-        },
-        'hello',
-      )
-      expect(setChild, 'a steerable child receives the text').toHaveBeenCalled()
-      expect(activate).toHaveBeenCalledWith(expect.objectContaining({ id: 'c1' }))
-    }
-    finally {
-      unregisterEditorRef('c1')
-    }
-  })
-
-  it('uses the provider fallback before child hydration', () => {
-    const setChild = vi.fn()
-    const activate = vi.fn()
-    // acceptsMessages is unknown before listAgents hydration. Register a
-    // synthetic provider capability to exercise the fallback.
-    __resetProviderRegistryForTest()
-    registerProvider(AgentProvider.CODEX, {
-      transcript: {
-        classify: () => ({} as never),
-        spanRole: () => 'other',
-        extractRow: () => null,
-        extractDivider: () => null,
-      },
-      configuration: { supportsSubagentSend: true },
-    })
-    const codexChildUnhydrated: Tab = {
-      type: TabType.AGENT,
-      id: 'c1',
-      workspaceId: 'ws',
-      parentAgentId: 'root-1',
-      agentProvider: AgentProvider.CODEX,
-    }
-    registerEditorRef('c1', writableRef({
-      get: () => '',
-      set: setChild,
-    }))
-    try {
-      insertIntoMruAgentEditor(
-        {
-          mruTabs: () => [codexChildUnhydrated],
-          activate,
-        },
-        'hello',
-      )
-      expect(setChild, 'the provider fallback permits the pre-hydration child').toHaveBeenCalled()
-    }
-    finally {
-      unregisterEditorRef('c1')
-    }
-  })
-})
-
-/**
  * A read-only composer is MOUNTED and registered like any other -- a
  * non-steerable subagent's editor is disabled, not absent -- so the registry is
  * the only place that can refuse a write to it. Refusing here rather than at
@@ -277,17 +109,14 @@ describe('a read-only editor refuses writes', () => {
   // one boolean is what let the quote handler read a refusing editor as an
   // absent one and park text nothing would ever flush.
   it('makes insertIntoAgentEditor report queued when no editor is registered', () => {
-    vi.useFakeTimers()
     const set = vi.fn()
     try {
       expect(insertIntoAgentEditor('missing', 'quoted')).toBe('queued')
       registerEditorRef('missing', writableRef({ set }))
-      vi.advanceTimersByTime(100)
       expect(set).toHaveBeenCalledWith('quoted')
     }
     finally {
       unregisterEditorRef('missing')
-      vi.useRealTimers()
     }
   })
 
@@ -330,159 +159,27 @@ describe('a read-only editor refuses writes', () => {
     }
   })
 
-  // Writability is unknown when a queue is built, because the editor is not
-  // mounted yet. Flushing it into an editor that turns out to be read-only would
-  // land the text late -- and the draft layer would then persist it under that
-  // subagent's own key, where it survives a reload.
-  it('drops a queued insert when the editor registers read-only', () => {
-    const set = vi.fn()
-    const activate = vi.fn()
-    insertIntoMruAgentEditor(
-      {
-        mruTabs: () => [
-          { type: TabType.AGENT, id: 'later', workspaceId: 'ws' } as Tab,
-        ],
-        activate,
-      },
-      'queued',
-    )
-    registerEditorRef('later', readOnlyRef({ set }))
+  it('reports queued text refused by a read-only editor and never replays it', () => {
+    const id = 'later'
+    const onDropped = vi.fn()
+    const readOnly = readOnlyRef()
     try {
-      expect(set).not.toHaveBeenCalled()
+      expect(insertIntoAgentEditor(id, 'queued', 'inline', { onDropped })).toBe('queued')
+      registerEditorRef(id, readOnly)
+      expect(readOnly.get()).toBe('')
+      expect(onDropped).toHaveBeenCalledExactlyOnceWith('read-only')
+      expect(insertIntoAgentEditor(id, 'also refused', 'inline')).toBe('refused')
+
+      const writable = writableRef()
+      registerEditorRef(id, writable)
+      expect(writable.get()).toBe('')
     }
     finally {
-      unregisterEditorRef('later')
-    }
-  })
-
-  // Dropping is right; dropping SILENTLY is not. The destination is chosen from
-  // optimistic tab state -- a subagent tab opened from the sidebar has no
-  // parentAgentId until listAgents hydrates it, so it looks steerable and wins
-  // the MRU until its composer mounts and says otherwise. The text goes to the
-  // nearest agent that accepts messages, which is the same answer this function
-  // gives when the target is read-only up front.
-  it('re-routes a dropped queue to the nearest writable agent', () => {
-    const setRoot = vi.fn()
-    const notify = vi.fn()
-    const optimisticChild = { type: TabType.AGENT, id: 'c1', workspaceId: 'ws' } as Tab
-    const hydratedChild = {
-      type: TabType.AGENT,
-      id: 'c1',
-      workspaceId: 'ws',
-      parentAgentId: 'root-1',
-      acceptsMessages: false,
-    } as Tab
-    const root = { type: TabType.AGENT, id: 'root-1', workspaceId: 'ws' } as Tab
-    let hydrated = false
-    const deps = {
-      mruTabs: () => (hydrated
-        ? [hydratedChild, root]
-        : [optimisticChild, root]),
-      activate: vi.fn(),
-      notify,
-    }
-    registerEditorRef('root-1', writableRef({ set: setRoot }))
-    try {
-      insertIntoMruAgentEditor(deps, 'quoted')
-      // listAgents lands and the child's composer mounts read-only.
-      hydrated = true
-      registerEditorRef('c1', readOnlyRef())
-
-      expect(setRoot).toHaveBeenCalledWith('quoted')
-      expect(notify).toHaveBeenCalledOnce()
-    }
-    finally {
-      unregisterEditorRef('c1')
-      unregisterEditorRef('root-1')
-    }
-  })
-
-  // The other silent drop on this path: the MRU target is MOUNTED and refuses
-  // input, so the text is not queued either -- nothing would ever flush a queue
-  // for an editor that already registered. The user has to be told, or the
-  // quote disappears with the tab moving forward as if it had landed.
-  it('reports a refused insert instead of dropping it silently', () => {
-    const notify = vi.fn()
-    const activate = vi.fn()
-    const target = { type: TabType.AGENT, id: 'ro-target', workspaceId: 'ws' } as Tab
-    registerEditorRef('ro-target', readOnlyRef())
-    try {
-      insertIntoMruAgentEditor({
-        mruTabs: () => [target],
-        activate,
-        notify,
-      }, 'quoted')
-      expect(notify).toHaveBeenCalledOnce()
-      expect(activate).toHaveBeenCalledWith(target)
-    }
-    finally {
-      unregisterEditorRef('ro-target')
-    }
-  })
-
-  it('still flushes a queued insert when the editor registers writable', () => {
-    const set = vi.fn()
-    const activate = vi.fn()
-    insertIntoMruAgentEditor(
-      {
-        mruTabs: () => [
-          { type: TabType.AGENT, id: 'later2', workspaceId: 'ws' } as Tab,
-        ],
-        activate,
-      },
-      'queued',
-    )
-    registerEditorRef('later2', writableRef({ set }))
-    try {
-      expect(set).toHaveBeenCalledWith('queued')
-    }
-    finally {
-      unregisterEditorRef('later2')
+      unregisterEditorRef(id)
     }
   })
 })
 
-/**
- * Queueing is only correct when the editor is ABSENT. A mounted editor already
- * registered, so nothing will ever flush a queue for it -- text parked
- * there would land late on some later re-registration.
- */
-describe('insertIntoMruAgentEditor with a mounted read-only editor', () => {
-  it('drops the text rather than queueing it', () => {
-    const set = vi.fn()
-    const activate = vi.fn()
-    // A root tab (always steerable by tab state) whose live editor refuses
-    // input: the two sources disagree, and the editor is the one that knows.
-    registerEditorRef('root-1', readOnlyRef({ set }))
-    try {
-      insertIntoMruAgentEditor(
-        {
-          mruTabs: () => [
-            { type: TabType.AGENT, id: 'root-1', workspaceId: 'ws' } as Tab,
-          ],
-          activate,
-        },
-        'hello',
-      )
-      expect(set).not.toHaveBeenCalled()
-      // Nothing was parked: re-registering as writable must not replay it.
-      unregisterEditorRef('root-1')
-      const laterSet = vi.fn()
-      registerEditorRef('root-1', writableRef({ set: laterSet }))
-      expect(laterSet, 'a dropped insert must not resurface later').not.toHaveBeenCalled()
-    }
-    finally {
-      unregisterEditorRef('root-1')
-    }
-  })
-})
-
-/**
- * `writable` is a thunk, not a boolean, because a subagent tab answers from its
- * provider plugin until the worker's authoritative `acceptsMessages` arrives --
- * so the answer flips under a ref that was registered once. Reading it per call
- * is what makes the guard follow that change.
- */
 describe('writable is re-read on every write', () => {
   it('commits queued text before a replacement draft registers', () => {
     const id = 'replaced-draft'

@@ -1,6 +1,5 @@
 import type { Accessor, JSX } from 'solid-js'
 import type { LocalLinkActivationSource } from './localLinkActivation'
-import type { mruAgentEditorDeps } from './mruAgentEditorDeps'
 import type { SectionActions } from './sectionUtils'
 import type { TabContext } from './tabContext'
 import type { useTerminalOperations } from './useTerminalOperations'
@@ -26,16 +25,8 @@ import type { TabView } from '~/stores/tabView'
 import { mergeProps } from 'solid-js'
 import { LeftSidebar } from '~/components/shell/LeftSidebar'
 import { RightSidebar } from '~/components/shell/RightSidebar'
-import { relativizePath } from '~/lib/paths'
-import { formatFileMention } from '~/lib/quoteUtils'
-import { insertIntoMruAgentEditor } from '~/stores/editorRef.store'
 
 export interface SidebarElementsOpts {
-  /**
-   * Wiring for "insert this text into the MRU agent's editor", built once by
-   * AppShell and shared with the tile renderer. See `mruAgentEditorDeps`.
-   */
-  mruEditorDeps: ReturnType<typeof mruAgentEditorDeps>
   workspaces: Workspace[]
   activeWorkspaceId: string | null
   sectionStore: ReturnType<typeof createSectionStore>
@@ -53,7 +44,6 @@ export interface SidebarElementsOpts {
   onPostArchiveWorkspace: (workspaceId: string) => void
   sectionActions: SectionActions
   getCurrentTabContext: () => TabContext
-  getMruAgentContext: () => Pick<TabContext, 'workingDir' | 'homeDir'>
   fileTreePath: string
   onFileSelect: (path: string) => void
   onFileOpen: (path: string, openSource?: GitFilterTab) => void
@@ -145,31 +135,15 @@ export function buildCommonSidebarProps(opts: SidebarElementsOpts, display?: Sid
   // closure inside the getter would mint a new function on every read, and a
   // consumer that keys off the prop -- `<Show when={props.onOpenTerminal}>`,
   // any memo over it -- would see a change that never happened.
-  const fileMention = (path: string) => {
-    const mru = opts.getMruAgentContext()
-    insertIntoMruAgentEditor(opts.mruEditorDeps, formatFileMention(relativizePath(path, mru.workingDir, mru.homeDir)), 'inline')
-  }
   const openTerminal = (dirPath: string) => opts.termOps.handleOpenTerminal(dirPath)
   // mergeProps, not a hand-written forward list.
   //
-  // Every pass-through prop -- 34 of them -- is forwarded lazily by the
-  // mechanism rather than by 34 individually-correct `get` keywords, so a
-  // reactive field added to SidebarElementsOpts cannot reintroduce the
-  // whole-sidebar remount by being copied eagerly here, and a new pass-through
-  // needs no edit in this function at all. mergeProps copies an accessor
-  // descriptor AS an accessor for plain-object sources, which is what
-  // `sidebarOpts()` returns, so nothing below is invoked at build time.
+  // mergeProps forwards every pass-through prop lazily. A reactive field
+  // added to SidebarElementsOpts therefore keeps the sidebar mounted when
+  // its value changes.
   //
-  // Only the DERIVED entries are written out: the display block (defaulted or
-  // renamed), the three fields read off the current tab context, and the two
-  // handlers that depend on the archived state. Later sources win, so these shadow
-  // `opts` where the names would collide -- none do today.
-  //
-  // The trade: five shell-internal fields (mruEditorDeps, getCurrentTabContext,
-  // getMruAgentContext, termOps, isActiveWorkspaceArchived) ride along on the
-  // object. Sidebar code cannot reach them -- both sidebars are typed
-  // SidebarCommonProps, which does not declare them -- so this is runtime
-  // surface, not API surface.
+  // Derived getters read the current tab and archive state. Sidebar consumers
+  // receive only the public props they need.
   // Captured rather than returned inline so `solid/reactivity` can see what the
   // merged object is and check its use; returning the call directly leaves the
   // rule unable to analyse it.
@@ -189,12 +163,7 @@ export function buildCommonSidebarProps(opts: SidebarElementsOpts, display?: Sid
     get workingDir() { return opts.getCurrentTabContext().workingDir },
     get gitToplevel() { return opts.getCurrentTabContext().gitToplevel },
     get homeDir() { return opts.getCurrentTabContext().homeDir },
-    // Archived workspaces expose no mention/terminal affordance, and whether a
-    // workspace is archived can change while the sidebar is mounted -- so the
-    // undefined-vs-handler choice has to be re-read too, not frozen at build.
-    get onFileMention() {
-      return opts.isActiveWorkspaceArchived ? undefined : fileMention
-    },
+    get allowFileMention() { return !opts.isActiveWorkspaceArchived },
     get onOpenTerminal() {
       return opts.isActiveWorkspaceArchived ? undefined : openTerminal
     },

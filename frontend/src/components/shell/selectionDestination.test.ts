@@ -1,4 +1,4 @@
-import type { AgentTab } from '~/stores/tab.types'
+import type { AgentTab, Tab } from '~/stores/tab.types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { registerEditorRef, unregisterEditorRef } from '~/stores/editorRef.store'
@@ -43,7 +43,7 @@ function mountEditor(id: string, writable = () => true) {
   }
 }
 
-function fixture(tabs: AgentTab[], visible: string[], acceptsChat = (_agentId: string) => true) {
+function fixture(tabs: Tab[], visible: string[], acceptsChat = (_agentId: string) => true) {
   const activate = vi.fn()
   const notify = vi.fn()
   const resolve = createSelectionDestinationResolver({
@@ -98,6 +98,30 @@ describe('createSelectionDestinationResolver', () => {
     expect(resolve(source)?.formatSourcePath('/repo/src/main.ts')).toBe('/repo/src/main.ts')
     expect(resolve({ workerId: 'worker' })?.title).toBe('newest')
     expect(resolve()?.title).toBe('newest')
+  })
+
+  it('falls back to the newest writable agent for an inline mention', () => {
+    const writable = agent('recent-other-checkout', { gitToplevel: '/other', workingDir: '/other' })
+    const { resolve, activate } = fixture([
+      { id: 'terminal', type: TabType.TERMINAL, workspaceId: 'workspace' },
+      agent('read-only', { parentAgentId: 'parent', acceptsMessages: false }),
+      writable,
+      agent('hidden-match'),
+    ], ['terminal', 'read-only'])
+    const editor = mountEditor(writable.id)
+    const destination = resolve(source)
+    expect(destination?.title).toBe(writable.title)
+    expect(destination?.insert(`@${destination.formatSourcePath('/repo/file.ts')}`, 'inline')).toBe(true)
+    expect(editor.draft()).toBe('Existing draft @/repo/file.ts')
+    expect(activate).toHaveBeenCalledExactlyOnceWith(writable)
+  })
+
+  it('offers no destination when the workspace contains only non-writable tabs', () => {
+    const { resolve } = fixture([
+      { id: 'file', type: TabType.FILE, workspaceId: 'workspace' },
+      agent('read-only', { parentAgentId: 'parent', acceptsMessages: false }),
+    ], ['file', 'read-only'])
+    expect(resolve(source)).toBeUndefined()
   })
 
   it('matches equivalent Windows checkout paths on the same Worker', () => {

@@ -1,4 +1,6 @@
-/** The source context available to Quote and Paste. */
+import type { EditorInsertMode } from '~/stores/editorRef.store'
+
+/** The source context for selection actions. */
 export interface SelectionSource {
   agentId?: string | undefined
   workerId?: string | undefined
@@ -10,7 +12,7 @@ export interface SelectionSource {
 export interface SelectionDestination {
   title: string
   /** Returns whether this composer accepted or queued the insertion. */
-  insert: (markdown: string) => boolean
+  insert: (markdown: string, mode?: EditorInsertMode) => boolean
   formatSourcePath: (path: string) => string
 }
 

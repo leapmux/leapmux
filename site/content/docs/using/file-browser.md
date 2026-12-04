@@ -39,7 +39,7 @@ Hidden-file visibility and sort order persist per Worker and working directory. 
 Open the **`⋯`** menu on any row (or in the file viewer header) for quick actions:
 
 - **Size & Modified** — shows entry metadata; clicking the block copies path, size, and timestamp as JSON.
-- **Mention in chat** — inserts an `@`-mention into the active agent composer.
+- **Mention in chat** — inserts an `@`-mention inline in a writable agent’s draft. It prefers a visible agent on the same Worker and checkout, then falls back to the most recently used writable agent. Hover over the action to see which agent will receive the mention.
 - **Open a terminal tab here** — (directories only) opens a terminal tab rooted in that directory.
 - **Copy path** / **Copy relative path** — copies the full or workspace-relative path.
 - **Download** (web) or **Save as...** / **Save to Downloads** (desktop app) — saves files to your local machine.

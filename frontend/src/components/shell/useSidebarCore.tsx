@@ -77,7 +77,7 @@ export interface SidebarCommonProps {
   // always-present reactive getters that `buildCommonSidebarProps` mints, whose
   // undefined case (an archived workspace exposes no mention/terminal
   // affordance) cannot be expressed as an omitted key.
-  onFileMention: ((path: string) => void) | undefined
+  allowFileMention: boolean
   onOpenTerminal: ((dirPath: string) => void) | undefined
   gitStatusStore: ReturnType<typeof createRepoGitStore>
   /** Always provided via a reactive getter; undefined when no file tab is active. */
@@ -278,7 +278,7 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     get fileTreePath() { return props.fileTreePath },
     onFileSelect: props.onFileSelect,
     get onFileOpen() { return props.onFileOpen },
-    get onFileMention() { return props.onFileMention },
+    get allowFileMention() { return props.allowFileMention },
     get onOpenTerminal() { return props.onOpenTerminal },
     get gitStatusStore() { return props.gitStatusStore },
     get activeFilePath() { return props.activeFilePath },

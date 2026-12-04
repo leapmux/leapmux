@@ -259,7 +259,6 @@ interface RenderRendererOptions {
   repoGitStore?: ReturnType<typeof createRepoGitStore>
   /** The renderer object itself, for tests that read its shell helpers. */
   onRenderer?: (renderer: ReturnType<typeof createTileRenderer>) => void
-  getMruAgentContext?: () => { workerId: string, workingDir: string, homeDir: string }
   /** The shell's "scroll the transcript to the tail" ref, so a test can spy on it. */
   forceScrollToBottomRef?: ImperativeRef<() => void>
   /**
@@ -283,7 +282,6 @@ interface RenderRendererOptions {
 }
 
 function renderRenderer(s: RendererSetup, focusedTileId: string, options: RenderRendererOptions = {}) {
-  const getMruAgentContext = options.getMruAgentContext ?? (() => ({ workerId: 'w1', workingDir: '/repo', homeDir: '/home/me' }))
   const forceScrollToBottomRef = options.forceScrollToBottomRef ?? createImperativeRef<() => void>()
   return render(() => {
     const r = createTileRenderer({
@@ -352,7 +350,6 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         isActiveWorkspaceMutatable: () => true,
         isActiveWorkspaceArchived: options.isActiveWorkspaceArchived ?? (() => false),
         activeWorkspace: options.activeWorkspace ?? (() => ({ id: s.workspaceId })),
-        getMruAgentContext,
       },
       tab: {
         handleTabSelect: () => {},
@@ -574,17 +571,7 @@ describe('message contexts in tiles', () => {
  * with it, taking the user's in-progress text selection, each lifted per-message
  * expand/collapse choice, and the reading position.
  */
-/**
- * The MRU-agent context is one walk per tick, not one per pane.
- *
- * `getMruAgentContext` sorts the whole workspace's tabs, and the file pane used
- * to read it through two separate Solid prop getters (`rootPath`, `homeDir`) --
- * so N open file panes paid 2N sorts, and because the getters' tracked sources
- * include the account-wide tab join, ANY tab's MRU stamp or rename re-ran all of
- * them. That is the same per-metadata-patch account-wide recomputation the tab
- * join was restructured to eliminate.
- */
-describe('TileRenderer mru agent context', () => {
+describe('TileRenderer selection destinations', () => {
   it('stops relativizing a selection path after the destination changes Workers', async () => {
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!
@@ -668,32 +655,19 @@ describe('TileRenderer mru agent context', () => {
     const tileId = s.layoutStore.focusedTileId()!
     s.addFile('f1', tileId)
     s.addFile('f2', tileId)
-    const getMruAgentContext = vi.fn(() => ({ workerId: 'w1', workingDir: '/repo', homeDir: '/home/me' }))
+    const mruOrder = vi.spyOn(s.view, 'mruOrder')
 
-    renderRenderer(s, tileId, { getMruAgentContext })
+    renderRenderer(s, tileId)
     await screen.findAllByTestId('file-viewer')
 
-    // Two panes x two prop getters = 4 walks before the memo; the load-bearing
-    // property is that the count does not scale with the number of panes.
-    expect(getMruAgentContext.mock.calls.length).toBeLessThan(3)
+    expect(mruOrder).toHaveBeenCalledOnce()
   })
 
-  /**
-   * "Copy relative path" is relative to the FILE TAB's own dir, not the MRU
-   * agent's. Keyed on the agent it was a silent no-op in a workspace with no
-   * agent tab -- `getMruAgentContext` answers `''` there and `relativizePath`
-   * hands back the absolute path unchanged -- and it answered for the wrong
-   * checkout whenever the file was opened from a different one than the agent
-   * the user last clicked.
-   */
   it('roots the file pane at the tab\'s own working dir, with no agent present', async () => {
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!
     s.addFile('f1', tileId)
-    // No agent anywhere, so the old MRU base would have been ''.
-    const getMruAgentContext = vi.fn(() => ({ workerId: '', workingDir: '', homeDir: '' }))
-
-    renderRenderer(s, tileId, { getMruAgentContext })
+    renderRenderer(s, tileId)
     const viewer = await screen.findByTestId('file-viewer')
 
     expect(viewer.getAttribute('data-root')).toBe('/repo')

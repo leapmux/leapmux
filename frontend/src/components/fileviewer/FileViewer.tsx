@@ -176,7 +176,8 @@ export const FileViewer: Component<{
   displayMode?: string
   onDisplayModeChange?: (mode: string) => void
   selectionDestination?: SelectionDestination | undefined
-  onMention?: () => void
+  selectionCheckout?: string | undefined
+  allowMention?: boolean | undefined
   /**
    * Worker-root path, threaded through to the FileActionsMenu so its
    * "Copy relative path" item can show. Omit to hide that menu entry.
@@ -905,11 +906,8 @@ export const FileViewer: Component<{
                   modTime: modTime(),
                 }
               : {})}
-            {...(props.onMention !== undefined
-              ? {
-                  onMention: () => props.onMention?.(),
-                }
-              : {})}
+            selectionCheckout={props.selectionCheckout}
+            allowMention={props.allowMention}
             triggerClass={styles.viewToggleButton}
             triggerTestId="file-actions-trigger"
             actions={saveActions}

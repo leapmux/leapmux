@@ -442,16 +442,6 @@ export function agentTabSupportsInterrupt(tab: { type: TabType, parentAgentId?: 
 }
 
 /**
- * Find the most-recent agent tab that is STEERABLE. Used by callers that must
- * target a real (writable) agent for a mention/quote insert or a working-
- * directory lookup -- a non-steerable child (a read-only subagent transcript)
- * must never be selected. `tabs` is assumed already in MRU order.
- */
-export function mruSteerableAgentTab<T extends Tab>(tabs: readonly T[]): T | undefined {
-  return tabs.find(t => t.type === TabType.AGENT && isSteerableAgentTab(t))
-}
-
-/**
  * Swap the model-dependent groups (effort, and Claude's extended-thinking group
  * whose enabled label is "Adaptive" vs "On" per model) for the ones the selected
  * model carries in its `subGroups`. This lets an optimistic model switch update

@@ -1,5 +1,5 @@
+import type { MruAgentEditorDeps } from './mruAgentEditorDeps'
 import type { SelectionDestination, SelectionSource } from '~/components/common/selectionDestination'
-import type { MruAgentEditorDeps } from '~/stores/editorRef.store'
 import type { AgentTab, Tab } from '~/stores/tab.types'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -65,12 +65,12 @@ export function createSelectionDestinationResolver(deps: MruAgentEditorDeps & {
           ? relativizePath(absolute, target.workingDir, homeDir)
           : absolute
       },
-      insert: (markdown) => {
+      insert: (markdown, mode = 'block') => {
         // The menu can stay open while the workspace switches or the tab closes.
         const live = deps.isArchived()
           ? undefined
           : deps.mruTabs().find(tab => tab.id === target.id && isWritableAgent(tab))
-        if (!live || insertIntoAgentEditor(live.id, markdown, 'block', {
+        if (!live || insertIntoAgentEditor(live.id, markdown, mode, {
           canInsert: () => deps.acceptsChat(live.id),
           onDropped: unavailable,
         }) === 'refused') {

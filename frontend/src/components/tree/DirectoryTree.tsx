@@ -82,7 +82,7 @@ export interface DirectoryTreeProps {
   selectedPath: string
   onSelect: (path: string) => void
   onFileOpen?: (path: string) => void
-  onMention?: (path: string) => void
+  allowMention?: boolean | undefined
   onOpenTerminal?: (dirPath: string) => void
   /**
    * The tree's root row. REQUIRED, and an absolute path.
@@ -199,7 +199,7 @@ interface TreeContextValue {
   refreshVersion: () => number
   onSelect: (path: string) => void
   onFileOpen?: ((path: string) => void) | undefined
-  onMention?: ((path: string) => void) | undefined
+  allowMention?: boolean | undefined
   onOpenTerminal?: ((dirPath: string) => void) | undefined
   isNodeExpanded: (path: string) => boolean
   setNodeExpanded: (path: string, expanded: boolean) => void
@@ -299,9 +299,7 @@ const TreeContextMenu: Component<{
       {...(props.modTime !== undefined
         ? { modTime: props.modTime }
         : {})}
-      {...(tree.onMention !== undefined
-        ? { onMention: tree.onMention }
-        : {})}
+      allowMention={tree.allowMention}
       {...(tree.onOpenTerminal !== undefined
         ? { onOpenTerminal: tree.onOpenTerminal }
         : {})}
@@ -1505,7 +1503,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     refreshVersion,
     onSelect: path => props.onSelect(path),
     get onFileOpen() { return props.onFileOpen },
-    get onMention() { return props.onMention },
+    get allowMention() { return props.allowMention },
     get onOpenTerminal() { return props.onOpenTerminal },
     isNodeExpanded,
     setNodeExpanded,

@@ -1,3 +1,4 @@
+import type { SelectionDestination, SelectionSource } from './selectionDestination'
 import type { ActiveOp, FileSaveActions } from '~/components/common/fileSaveActions'
 import type { SaveActionsSpies } from '~/test-support/saveActionsMocks'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
@@ -40,9 +41,13 @@ vi.mock('~/components/common/fileSaveActions', async (importOriginal) => {
   }
 })
 
+const { ContextSelectionComposer } = await import('~/components/common/ContextSelectionActions')
 const { FileActionsMenu } = await import('~/components/common/FileActionsMenu')
 
-function renderMenu(overrides: Partial<Omit<Parameters<typeof FileActionsMenu>[0], 'rootPath'>> & { rootPath?: string | undefined } = {}) {
+function renderMenu(
+  overrides: Partial<Omit<Parameters<typeof FileActionsMenu>[0], 'rootPath'>> & { rootPath?: string | undefined } = {},
+  composer?: (source?: SelectionSource) => SelectionDestination | undefined,
+) {
   const { rootPath, ...rest } = overrides
   // Use a single merged object so an override replaces its default. `rootPath`
   // is merged by the `in` test rather than spread: the test that supplies
@@ -61,7 +66,9 @@ function renderMenu(overrides: Partial<Omit<Parameters<typeof FileActionsMenu>[0
     props.rootPath = '/repo'
   else if (rootPath !== undefined)
     props.rootPath = rootPath
-  return render(() => <FileActionsMenu {...props} />)
+  return render(() => composer
+    ? <ContextSelectionComposer.Provider value={composer}><FileActionsMenu {...props} /></ContextSelectionComposer.Provider>
+    : <FileActionsMenu {...props} />)
 }
 
 beforeEach(() => {
@@ -106,7 +113,7 @@ function openMenu(): void {
 describe('FileActionsMenu — item mount', () => {
   it('mounts no item while the menu has never opened', () => {
     renderMenu({
-      onMention: vi.fn(),
+      allowMention: true,
       size: 2048,
       modTime: '2026-05-01T10:00:00Z',
     })
@@ -115,8 +122,8 @@ describe('FileActionsMenu — item mount', () => {
 
   it('mounts the items before the popover shows', () => {
     renderMenu({
-      onMention: vi.fn(),
-    })
+      allowMention: true,
+    }, () => undefined)
     const popover = menuPopover()
     let itemsAtBeforeToggle: string[] = []
     let openAtBeforeToggle: boolean | undefined
@@ -131,6 +138,9 @@ describe('FileActionsMenu — item mount', () => {
 
     expect(openAtBeforeToggle).toBe(false)
     expect(itemsAtBeforeToggle).toEqual([
+      'file-actions-reference-quote',
+      'file-actions-reference-copy',
+      'file-actions-reference-paste',
       'file-actions-mention-button',
       'file-actions-copy-path-button',
       'file-actions-copy-relative-path-button',
@@ -338,17 +348,30 @@ describe('FileActionsMenu — common items', () => {
     expect(screen.getByTestId('file-actions-copy-relative-path-button')).toBeInTheDocument()
   })
 
-  it('shows Mention only when onMention is supplied', () => {
-    const { unmount } = renderMenu()
+  it('inserts the path relative to the destination as an inline mention', () => {
+    const insert = vi.fn(() => true)
+    const formatSourcePath = vi.fn(() => 'src/file.ts')
+    const resolve = vi.fn(() => ({ title: 'Checkout agent', insert, formatSourcePath }))
+    renderMenu({ allowMention: true, selectionCheckout: '/repo' }, resolve)
+    openMenu()
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Mention in chat' }))
+
+    expect(resolve).toHaveBeenCalledWith({ workerId: 'w1', workingDir: '/repo/src', gitToplevel: '/repo' })
+    expect(formatSourcePath).toHaveBeenCalledExactlyOnceWith('/repo/src/file.ts')
+    expect(insert).toHaveBeenCalledExactlyOnceWith('@src/file.ts', 'inline')
+  })
+
+  it('omits Mention when disabled by the caller and disables it without a destination', () => {
+    const { unmount } = renderMenu({}, () => undefined)
     openMenu()
     expect(screen.queryByTestId('file-actions-mention-button')).not.toBeInTheDocument()
     unmount()
 
-    const onMention = vi.fn()
-    renderMenu({ onMention })
+    renderMenu({ allowMention: true }, () => undefined)
     openMenu()
-    fireEvent.click(screen.getByTestId('file-actions-mention-button'))
-    expect(onMention).toHaveBeenCalledWith('/repo/src/file.ts')
+    expect(screen.getByTestId('file-actions-mention-button')).toBeDisabled()
+    expect(screen.getByTestId('file-actions-reference-copy')).toBeEnabled()
   })
 
   it('shows Open terminal only for directories (and with handler)', () => {

@@ -45,7 +45,6 @@ function proxyOpts(opts: SidebarElementsOpts, touched: string[]): SidebarElement
  * eagerly tracks nothing.
  */
 const STATIC_PASSTHROUGHS = new Set([
-  'mruEditorDeps',
   'sectionStore',
   'view',
   'selection',
@@ -61,7 +60,6 @@ const STATIC_PASSTHROUGHS = new Set([
   // One bundle now, not three parallel fields. See `SectionActions`.
   'sectionActions',
   'getCurrentTabContext',
-  'getMruAgentContext',
   'onFileSelect',
   'onFileOpen',
   'termOps',
@@ -89,7 +87,6 @@ function trackedOpts() {
   })
   const noop = () => {}
   const opts = {
-    mruEditorDeps: {},
     get workspaces() {
       reads.push('workspaces')
       return []
@@ -112,7 +109,6 @@ function trackedOpts() {
     onPostArchiveWorkspace: noop,
     sectionActions: { onNew: noop, onRename: noop, onDelete: noop },
     getCurrentTabContext: tabContext,
-    getMruAgentContext: () => ({ workingDir: '/repo', homeDir: '/home/u' }),
     get fileTreePath() {
       reads.push('fileTreePath')
       return '/repo'
@@ -302,11 +298,11 @@ describe('buildCommonSidebarProps', () => {
     } as unknown as SidebarElementsOpts
     const props = buildCommonSidebarProps(opts)
 
-    expect(props.onFileMention).toBeTypeOf('function')
+    expect(props.allowFileMention).toBe(true)
     expect(props.onOpenTerminal).toBeTypeOf('function')
 
     archived = true
-    expect(props.onFileMention).toBeUndefined()
+    expect(props.allowFileMention).toBe(false)
     expect(props.onOpenTerminal).toBeUndefined()
   })
 
@@ -318,7 +314,6 @@ describe('buildCommonSidebarProps', () => {
     const { opts } = trackedOpts()
     const props = buildCommonSidebarProps(opts)
 
-    expect(props.onFileMention).toBe(props.onFileMention)
     expect(props.onOpenTerminal).toBe(props.onOpenTerminal)
   })
 })

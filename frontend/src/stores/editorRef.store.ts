@@ -1,5 +1,4 @@
-import type { Tab } from '~/stores/tab.types'
-import { mruSteerableAgentTab } from '~/stores/tab.helpers'
+export type EditorInsertMode = 'block' | 'inline'
 
 export interface EditorRef {
   get: () => string
@@ -28,7 +27,7 @@ const pendingInserts = new Map<string, PendingInsert[]>()
 
 interface PendingInsert {
   text: string
-  mode: 'block' | 'inline'
+  mode: EditorInsertMode
   options: InsertOptions
 }
 
@@ -65,7 +64,7 @@ function guarded(ref: EditorRef): EditorRef {
 }
 
 /** Compute the separator to join `text` after `current` content. */
-export function computeSeparator(current: string, mode: 'block' | 'inline'): string {
+export function computeSeparator(current: string, mode: EditorInsertMode): string {
   if (!current)
     return ''
   if (mode === 'block')
@@ -134,7 +133,7 @@ export type InsertOutcome = 'inserted' | 'queued' | 'refused'
 export function insertIntoAgentEditor(
   agentId: string,
   text: string,
-  mode: 'block' | 'inline' = 'block',
+  mode: EditorInsertMode = 'block',
   options: InsertOptions = {},
 ): InsertOutcome {
   if (options.canInsert?.() === false)
@@ -164,71 +163,4 @@ function appendToDraft(ref: EditorRef, inserts: readonly Pick<PendingInsert, 'te
   if (ref.writable())
     ref.focus()
   return true
-}
-
-/**
- * Find the MRU agent tab and insert text into its editor.
- * Activates the agent tab and focuses the editor.
- */
-export interface MruAgentEditorDeps {
-  /**
-   * EVERY tab in the workspace on screen, most-recently-used first — not
-   * pre-filtered to agents. The narrowing below is the only one.
-   */
-  mruTabs: () => Tab[]
-  activate: (tab: Tab) => void
-  /**
-   * Tell the user the text did not go where the click implied. A thunk supplied
-   * by the shell, so this module keeps no UI import: it reports, and the shell
-   * decides whether that is a toast.
-   *
-   * A queued insertion may be refused when its destination registers. An
-   * insertion into an already mounted editor can also be refused.
-   */
-  notify?: (message: string) => void
-}
-
-export function insertIntoMruAgentEditor(
-  deps: MruAgentEditorDeps,
-  text: string,
-  mode: 'block' | 'inline' = 'block',
-): void {
-  // Tab state identifies the most recently used agent that accepts input.
-  // A registered editor can still reject the insertion.
-  const target = mruSteerableAgentTab(deps.mruTabs())
-  if (!target)
-    return
-  const agentId = target.id
-
-  // `onDropped` re-runs this whole resolution. The destination was chosen from
-  // TAB state, which is optimistic: a subagent tab opened from the sidebar has
-  // no parentAgentId until listAgents hydrates it, so it looks steerable and
-  // wins the MRU until its composer mounts and says otherwise. Re-resolving is
-  // completing the original request, not inventing a new one -- and the same
-  // answer this function already gives when the target is read-only up front.
-  //
-  // Registration publishes the editor before notifying rejected callers.
-  // A re-entrant insert into that editor returns 'refused'.
-  const outcome = insertIntoAgentEditor(agentId, text, mode, {
-    onDropped: (reason) => {
-      if (reason === 'read-only') {
-        insertIntoMruAgentEditor(deps, text, mode)
-        deps.notify?.('That subagent\'s composer is read-only. The text went to the nearest agent that accepts messages.')
-      }
-      else {
-        deps.notify?.('The composer changed before the text could be inserted.')
-      }
-    },
-  })
-  // Mounted and refusing: the two sources disagree (tab state said steerable,
-  // the live editor says otherwise) and the editor is the one that knows. The
-  // text is dropped rather than queued, because nothing would ever flush a queue
-  // for an editor that already registered -- so the user has to be told.
-  if (outcome === 'refused')
-    deps.notify?.('That agent\'s composer does not accept input. The text was not inserted.')
-
-  // Activate the agent tab (workspace + per-tile). AFTER the insert, never
-  // before: activation mounts the destination editor, and an editor that
-  // registers ahead of the queue finds it empty.
-  deps.activate(target)
 }

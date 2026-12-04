@@ -5,7 +5,6 @@ import type { LocalLinkActivationSource } from './localLinkActivation'
 import type { createMobileOverlayState } from './MobileLayout'
 import type { mruAgentEditorDeps } from './mruAgentEditorDeps'
 import type { BusyTab } from './tabBusyProbe'
-import type { TabContext } from './tabContext'
 import type { TileActions, TilePopAction } from './TileActionsMenu'
 import type { useAgentOperations } from './useAgentOperations'
 import type { useTerminalOperations } from './useTerminalOperations'
@@ -63,11 +62,9 @@ import { AgentInputQueuePauseReason, AgentStatus } from '~/generated/proto/leapm
 import { GitFileStatusCode, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { createStableKeys } from '~/lib/keyedRows'
-import { detectFlavor, parentDirectory, relativeUnder, relativizePath } from '~/lib/paths'
+import { detectFlavor, parentDirectory, relativeUnder } from '~/lib/paths'
 import { pluralize } from '~/lib/plural'
-import { formatFileMention } from '~/lib/quoteUtils'
 import { hasGoalSurface } from '~/stores/chatGoal'
-import { insertIntoMruAgentEditor } from '~/stores/editorRef.store'
 import { buildTilePredicateMap, CLOSE_MODE_NONE, getAllTileIds } from '~/stores/layout.store'
 import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab } from '~/stores/tab.helpers'
 import { emitMergeTabsIntoTile, emitReassignTabsToTile } from '~/stores/tabOps'
@@ -146,13 +143,8 @@ interface TileRendererOpts {
     isActiveWorkspaceMutatable: () => boolean
     isActiveWorkspaceArchived: () => boolean
     activeWorkspace: () => { id: string } | null
-    getMruAgentContext: () => Pick<TabContext, 'workerId' | 'workingDir' | 'homeDir'>
   }
-  /**
-   * Wiring for "insert this text into the MRU agent's editor", built once by
-   * AppShell. See `mruAgentEditorDeps` — the quote and mention handlers below
-   * used to hand-copy this object literal.
-   */
+  /** Workspace recency and tab activation for selection actions. */
   mruEditorDeps: ReturnType<typeof mruAgentEditorDeps>
   /** Per-tab handlers + in-flight close set. */
   tab: {
@@ -278,7 +270,6 @@ export function createTileRenderer(opts: TileRendererOpts) {
     isActiveWorkspaceMutatable,
     isActiveWorkspaceArchived,
     activeWorkspace,
-    getMruAgentContext,
   } = opts.workspace
   const actionableStartupPrompt = (tab: AgentTab | undefined) => {
     if (
@@ -316,19 +307,6 @@ export function createTileRenderer(opts: TileRendererOpts) {
     navigateBack: () => void
     noteReaderInput: () => void
   }>()
-  // One walk per tick for the whole renderer, not two per file pane.
-  // `getMruAgentContext` sorts the workspace's tabs on every call, and the file
-  // pane reads it through Solid prop GETTERS -- `rootPath` and `homeDir` are two
-  // separate reads, so an account with N open file panes paid 2N sorts, and the
-  // getters' tracked sources include the account-wide tab join, so any tab's MRU
-  // stamp or title rename re-ran all of them.
-  //
-  // Reuse the context while its Worker and directories match. Two Workers can
-  // have identical paths but need different file references.
-  const mruAgentContext = createMemo(() => getMruAgentContext(), undefined, {
-    equals: (a, b) => a.workerId === b.workerId && a.workingDir === b.workingDir && a.homeDir === b.homeDir,
-  })
-
   const visibleAgentIds = createMemo(() => {
     const tileIds = isMobileLayout()
       ? [
@@ -1336,27 +1314,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
             // survive a metadata change instead of remounting the viewer on one.
             const ft = createMemo(() => view.getFileTab(fileTabId))
             const filePath = () => ft()?.filePath ?? ''
-            // MRU-agent-relative, deliberately UNLIKE `rootPath` below. This
-            // string is typed into that agent's editor (`insertIntoMruAgentEditor`),
-            // so the agent's own dir is the base that makes it resolvable there.
-            const fileRelPath = (path: string) => {
-              const ctx = mruAgentContext()
-              return ft()?.workerId === ctx.workerId
-                ? relativizePath(path, ctx.workingDir, ctx.homeDir)
-                : path
-            }
-            // The TAB's own dir, unlike `fileRelPath` above. This one reaches
-            // FileActionsMenu's "Copy relative path", which is about the file the
-            // tab is showing -- so it is relative to where that tab lives, not to
-            // whichever agent the user happened to click last. Keying it on the
-            // MRU agent also made the menu item a silent no-op in a workspace with
-            // no agent at all: `getMruAgentContext` answers `''` there, and
-            // `relativizePath` returns the absolute path unchanged for an empty
-            // base. The `parentDirectory` fallback covers the CRDT-first mount,
-            // where the dir is empty until the worker echo lands -- the same
-            // fallback `getCurrentTabContext` already writes for FILE tabs.
+            // Copy relative path uses the file tab's working directory.
+            // The parent covers file tabs whose metadata is still loading.
             const fileRootPath = () => ft()?.workingDir || parentDirectory(filePath())
-            const selectionDestination = createMemo(() => {
+            const selectionSource = createMemo(() => {
               const source = ft()
               if (!source)
                 return undefined
@@ -1367,7 +1328,11 @@ export function createTileRenderer(opts: TileRendererOpts) {
               const gitToplevel = checkoutAtFile || (tabCheckout && relativeUnder(workingDir, tabCheckout, detectFlavor(tabCheckout)) !== null
                 ? tabCheckout
                 : undefined)
-              return resolveSelectionDestination({ ...location, gitToplevel })
+              return { ...location, gitToplevel }
+            })
+            const selectionDestination = createMemo(() => {
+              const source = selectionSource()
+              return source && resolveSelectionDestination(source)
             })
             const fileHomeDir = () => workerInfoStore.getHomeDir(ft()?.workerId ?? '')
             const fileLocalLinkContext = buildLocalLinkContext({
@@ -1400,13 +1365,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
                     {...optionalProp('displayMode', ft()?.displayMode)}
                     onDisplayModeChange={mode => metadata.patch(fileTabId, { displayMode: mode })}
                     selectionDestination={selectionDestination()}
-                    {...(isActiveWorkspaceArchived()
-                      ? {}
-                      : {
-                          onMention: () => {
-                            insertIntoMruAgentEditor(mruEditorDeps, formatFileMention(fileRelPath(filePath())), 'inline')
-                          },
-                        })}
+                    selectionCheckout={selectionSource()?.gitToplevel}
+                    allowMention={!isActiveWorkspaceArchived()}
                     {...optionalProp('fileViewMode', ft()?.fileViewMode)}
                     {...optionalProp('fileDiffBase', ft()?.fileDiffBase)}
                     {...optionalProp('gitFileStatus', gitEntry())}
