@@ -306,7 +306,10 @@ func TestDesktopClaimWaitsForAuthenticatedWorkerStartup(t *testing.T) {
 	require.NoError(t, err)
 	binary, err := os.Executable()
 	require.NoError(t, err)
-	account := developertools.Account{Home: home, ID: "fixture", Name: "owner", InstallationID: "local"}
+	account := developertools.Account{
+		Home: home, ID: "fixture", Name: "owner", InstallationID: "local",
+		LocalData: home, RoamingData: home, Documents: home,
+	}
 	host := developertools.New(developertools.Config{
 		CommandSource: binary,
 		Account: func(context.Context) (developertools.Account, error) {
