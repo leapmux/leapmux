@@ -3348,3 +3348,25 @@ func encryptInner(t *testing.T, session *noiseutil.Session, msg *leapmuxv1.Inner
 	require.NoError(t, err)
 	return channelwire.SealChannelMessage(session, channelID, correlationID, flags, plain)
 }
+
+func TestBoundSenderRefusesCanceledStreamPayloadBeforeItsFirstFrame(t *testing.T) {
+	t.Parallel()
+	workerSession, _ := setupTestSessions(t)
+	emitted := 0
+	sender := &boundSender{requestID: 1, sender: &channelSender{
+		channelID:      "test-ch",
+		session:        workerSession,
+		maxReassembled: 1024,
+		sendFn: func(*leapmuxv1.ConnectRequest) error {
+			emitted++
+			return nil
+		},
+	}}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	require.ErrorIs(t, sender.SendStreamContext(ctx, &leapmuxv1.InnerStreamMessage{Payload: []byte("sample")}), context.Canceled)
+	assert.Zero(t, emitted)
+	require.NoError(t, sender.SendStream(&leapmuxv1.InnerStreamMessage{End: true}))
+	assert.Equal(t, 1, emitted)
+}

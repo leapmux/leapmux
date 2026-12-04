@@ -314,7 +314,12 @@ func TestRoutedSessionCloseDuringTheRouteOpenLeavesNothing(t *testing.T) {
 	t.Parallel()
 	router := newFakeRouter(t, nil)
 	release := router.block(t)
-	f := routedFixture(t, router)
+	f := routedFixture(t, router, func(cfg *ManagerConfig) {
+		cfg.OpenRoute = func(ctx context.Context, userID userid.UserID, workerID string) (Route, error) {
+			// The remote Worker has already accepted the open.
+			return router.open(context.WithoutCancel(ctx), userID, workerID)
+		}
+	})
 	s := f.routedSession("tab-close-during-route")
 	opened := make(chan error, 1)
 	go func() { opened <- s.EnsureOpen(t.Context()) }()
@@ -329,6 +334,29 @@ func TestRoutedSessionCloseDuringTheRouteOpenLeavesNothing(t *testing.T) {
 	f.m.mu.Lock()
 	assert.Nil(t, f.m.proc, "a session that closed during its route's open starts no browser")
 	f.m.mu.Unlock()
+}
+
+func TestRoutedSessionSuspendsDuringTheRouteOpen(t *testing.T) {
+	t.Parallel()
+	router := newFakeRouter(t, nil)
+	release := router.block(t)
+	f := routedFixture(t, router, func(cfg *ManagerConfig) {
+		cfg.OpenRoute = func(ctx context.Context, userID userid.UserID, workerID string) (Route, error) {
+			// The remote Worker has already accepted the open.
+			return router.open(context.WithoutCancel(ctx), userID, workerID)
+		}
+	})
+	s := f.routedSession("tab-suspend-route")
+	opened := make(chan error, 1)
+	go func() { opened <- s.EnsureOpen(t.Context()) }()
+	<-router.started
+	f.m.SuspendSession(s.TabID())
+	release()
+	require.Error(t, <-opened)
+	assert.True(t, router.route(t, 0).closed(), "the invalidated route is closed")
+	assert.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED, s.State().GetStatus())
+	assert.Nil(t, s.Proxy())
+	assert.Zero(t, f.server.called("Target.createBrowserContext"))
 }
 
 // When the route ends, the next dial opens it again. While that open fails,
@@ -568,4 +596,43 @@ func TestRoutedSessionDialStopsWaitingForASharedOpenWithItsContext(t *testing.T)
 	require.NoError(t, <-opener)
 	assert.Equal(t, 2, router.openCount(), "the dial that stopped waiting started no open of its own")
 	assert.Equal(t, []string{"app.test"}, router.route(t, 1).hosts())
+}
+
+type heldRouteFailure struct {
+	publishing chan struct{}
+	release    chan struct{}
+}
+
+func (e heldRouteFailure) Error() string {
+	close(e.publishing)
+	<-e.release
+	return "route test failure"
+}
+
+func TestRouteKeepsReopenReservedUntilStatusPublishes(t *testing.T) {
+	t.Parallel()
+	s := newSessionFixture(t, nil).session("route-publish", "")
+	failure := heldRouteFailure{publishing: make(chan struct{}), release: make(chan struct{})}
+	var attempts atomic.Int32
+	r := newSessionRoute(s, userid.MustNew("user-1"), routeTestWorker, func(ctx context.Context, _ userid.UserID, _ string) (Route, error) {
+		if attempts.Add(1) == 1 {
+			return nil, failure
+		}
+		return nil, ctx.Err()
+	})
+	s.route = r
+	first := make(chan error, 1)
+	go func() {
+		_, err := r.ensure(t.Context())
+		first <- err
+	}()
+	<-failure.publishing
+	r.mu.Lock()
+	stillReserved := r.flight != nil
+	r.mu.Unlock()
+	close(failure.release)
+	assert.True(t, stillReserved, "the next attempt must wait for status publication")
+	assert.Equal(t, int32(1), attempts.Load())
+	var routeErr *RouteError
+	assert.ErrorAs(t, <-first, &routeErr)
 }

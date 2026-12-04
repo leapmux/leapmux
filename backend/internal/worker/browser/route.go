@@ -144,26 +144,31 @@ func (r *sessionRoute) ensure(ctx context.Context) (Route, error) {
 // the session's status message.
 func (r *sessionRoute) runOpen(ctx context.Context, flight *routeFlight) {
 	route, err := r.open(ctx)
-	r.mu.Lock()
-	r.flight = nil
-	closed := r.closed
-	if err == nil && !closed {
-		r.current = route
+	var failure *RouteError
+	if err != nil {
+		failure = &RouteError{NetworkWorkerID: r.networkWorkerID, Cause: err}
+		err = failure
 	}
-	r.mu.Unlock()
-	switch {
-	case err != nil:
-		routeErr := &RouteError{NetworkWorkerID: r.networkWorkerID, Cause: err}
-		r.s.setRouteStatus(r, routeErr)
-		err = routeErr
-	case closed:
+	// Status publication takes the session lock. Reserve the flight until
+	// that publication finishes, so a later open cannot publish ahead of it.
+	statusChanged := r.s.setRouteStatus(r, failure)
+	r.mu.Lock()
+	if r.closed && err == nil {
+		r.mu.Unlock()
 		route.Close()
 		route, err = nil, errRouteClosed
-	default:
-		r.s.setRouteStatus(r, nil)
+		r.mu.Lock()
+	}
+	if err == nil {
+		r.current = route
 	}
 	flight.route, flight.err = route, err
 	close(flight.done)
+	r.flight = nil
+	r.mu.Unlock()
+	if statusChanged {
+		r.s.changed()
+	}
 }
 
 // close ends the route for good: the current route closes, and an open in
@@ -197,7 +202,7 @@ func ended(done <-chan struct{}) bool {
 // and returns nil for a session that dials from this Worker. The open checks
 // the session's closed state when it ends, and closes the route that it
 // opened when the session closed meanwhile.
-func (s *Session) openRoute(ctx context.Context) (*sessionRoute, error) {
+func (s *Session) openRoute(ctx context.Context, flight *sessionOpen) (*sessionRoute, error) {
 	s.mu.Lock()
 	userID, networkWorkerID := s.key.UserID, s.key.NetworkWorkerID
 	s.mu.Unlock()
@@ -213,7 +218,7 @@ func (s *Session) openRoute(ctx context.Context) (*sessionRoute, error) {
 		r.close()
 		return nil, err
 	}
-	if err := s.checkOpen(); err != nil {
+	if err := s.checkOpening(ctx, flight, nil); err != nil {
 		r.close()
 		return nil, err
 	}
@@ -224,15 +229,16 @@ func (s *Session) openRoute(ctx context.Context) (*sessionRoute, error) {
 // the status message of a ready session, or clears the message that the route
 // stated before when failure is nil. A session that suspended, closed, or
 // holds another route keeps its message.
-func (s *Session) setRouteStatus(r *sessionRoute, failure *RouteError) {
+func (s *Session) setRouteStatus(r *sessionRoute, failure *RouteError) bool {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.closed || s.route != r {
-		s.mu.Unlock()
-		return
+		return false
 	}
 	before := s.statusMessage
 	message := ""
 	if failure == nil {
+		s.statusRouteError = nil
 		if s.routeStatus != "" && s.statusMessage == s.routeStatus {
 			s.statusMessage = ""
 		}
@@ -242,9 +248,5 @@ func (s *Session) setRouteStatus(r *sessionRoute, failure *RouteError) {
 		s.statusRouteError = failure
 	}
 	s.routeStatus = message
-	changed := s.statusMessage != before
-	s.mu.Unlock()
-	if changed {
-		s.changed()
-	}
+	return s.statusMessage != before
 }

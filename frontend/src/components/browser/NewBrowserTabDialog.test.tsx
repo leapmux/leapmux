@@ -376,6 +376,24 @@ describe('NewBrowserTabDialog', () => {
     expect(menuOptionLabels(PROFILE)).toEqual(['(fresh, isolated)', 'ci', 'New profile...'])
   })
 
+  it.each(['resolves', 'rejects'])('keeps the latest list when the first request of the same host %s last', async (result) => {
+    const first = deferred<readonly string[]>()
+    listProfiles.mockImplementationOnce(() => first.promise)
+    renderDialog()
+    pickMenuValue(HOST, 'w-build')
+    await profilesLoaded()
+    profilesByWorker.set('w-laptop', ['current'])
+    pickMenuValue(HOST, 'w-laptop')
+    await profilesLoaded()
+    if (result === 'resolves')
+      first.resolve(['removed'])
+    else
+      first.reject(new Error('the first lookup failed'))
+    await settle()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(menuOptionLabels(PROFILE)).toEqual(['(fresh, isolated)', 'current', 'New profile...'])
+  })
+
   it('refuses a new profile name of white space alone', async () => {
     const { onOpen } = renderDialog()
     await profilesLoaded()

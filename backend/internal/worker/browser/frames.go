@@ -136,10 +136,10 @@ func frameOrigin(frame *cdp.Frame) (origin, host string) {
 	return "", ""
 }
 
-// readSrcdocOrigin reads the document's effective origin in LeapMux's world.
+// readEffectiveFrameOrigin reads the document's effective origin in LeapMux's world.
 // Chromium can report "://" in the frame tree for both inherited and
 // sandboxed srcdoc documents. An opaque document has no site to allow.
-func (p *Page) readSrcdocOrigin(ctx context.Context, ref NodeRef) (origin, host string) {
+func (p *Page) readEffectiveFrameOrigin(ctx context.Context, ref NodeRef) (origin, host string) {
 	var world cdppage.CreateIsolatedWorldResult
 	if err := p.callOn(ctx, ref.SessionID, cdppage.CommandCreateIsolatedWorld,
 		&cdppage.CreateIsolatedWorldParams{FrameID: ref.FrameID, WorldName: isolatedWorldName}, &world); err != nil || world.ExecutionContextID == 0 {

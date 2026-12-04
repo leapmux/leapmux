@@ -10,7 +10,9 @@ import (
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -57,6 +59,58 @@ func activityEntries(t *testing.T, s *Session, limit int32) []*leapmuxv1.Browser
 	result, err := s.Activity(&leapmuxv1.BrowserActivityQuery{Limit: limit})
 	require.NoError(t, err)
 	return result.GetEntries()
+}
+
+func TestActivityCapsTheExcerptOfAnApprovalOutcome(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-approval-limit", "agent-tab")
+	s.mu.Lock()
+	s.logApprovalLocked(&leapmuxv1.BrowserApproval{
+		Kind:    leapmuxv1.BrowserApprovalKind_BROWSER_APPROVAL_KIND_ORIGIN_WRITE,
+		AgentId: "agent-tab",
+		Origin:  "https://" + strings.Repeat("x", activityExcerptBytes) + ".test",
+	}, approvalOutcome{err: errors.New(strings.Repeat("한", activityExcerptBytes))})
+	s.mu.Unlock()
+
+	out, err := s.Activity(&leapmuxv1.BrowserActivityQuery{})
+	require.NoError(t, err)
+	require.Len(t, out.GetEntries(), 1)
+	entry := out.GetEntries()[0]
+	assert.LessOrEqual(t, len(entry.GetOrigin()), activityExcerptBytes)
+	assert.LessOrEqual(t, len(entry.GetResult()), activityExcerptBytes)
+	assert.True(t, strings.HasSuffix(entry.GetOrigin(), "…"))
+	assert.True(t, strings.HasSuffix(entry.GetResult(), "…"))
+	_, err = proto.Marshal(out)
+	require.NoError(t, err)
+}
+
+func TestActivityFitsAllRetainedEntriesInOneReply(t *testing.T) {
+	t.Parallel()
+	fixture := newSessionFixture(t, nil)
+	session := fixture.session("tab-activity", "agent-tab")
+	text := strings.Repeat("🙂", 3000)
+	for range maxActivityEntries + 1 {
+		session.finishActivity(&leapmuxv1.BrowserActivityEntry{
+			AgentId: "agent-tab",
+			Verb:    "click",
+			Origin:  "https://example.test/" + text,
+			Ref:     text,
+			Element: text,
+		}, errors.New(text))
+	}
+
+	result, err := session.Activity(&leapmuxv1.BrowserActivityQuery{Limit: maxActivityEntries})
+	require.NoError(t, err)
+	entries := result.GetEntries()
+	require.Len(t, entries, maxActivityEntries)
+	assert.Equal(t, uint64(2), entries[0].GetSeq())
+	assert.True(t, strings.HasSuffix(entries[0].GetElement(), "…"))
+	assert.Equal(t, uint64(maxActivityEntries+1), entries[len(entries)-1].GetSeq())
+	reply := &leapmuxv1.InspectBrowserResponse{Result: &leapmuxv1.InspectBrowserResponse_Activity{Activity: result}}
+	_, err = proto.Marshal(reply)
+	require.NoError(t, err)
+	assert.Less(t, proto.Size(reply), contracts.MaxMessageSize)
 }
 
 func TestActivityRecordsAnAgentsFillThatChangesNoOtherState(t *testing.T) {
@@ -429,6 +483,17 @@ func TestActivityLogsTheOriginThatAnActionActsAt(t *testing.T) {
 }
 
 // Each action that takes a locator states its element in the log.
+func TestActivityRecordsDragOriginsInTargetOrder(t *testing.T) {
+	t.Parallel()
+	entry := &leapmuxv1.BrowserActivityEntry{Origin: "https://top.test"}
+	recordActivityFrameOrigins(entry, []reachedFrame{
+		{origin: "https://source.test"},
+		{origin: "https://source.test"},
+		{origin: "https://destination.test"},
+	})
+	assert.Equal(t, "https://source.test, https://destination.test", entry.GetOrigin())
+}
+
 func TestActivityDescribesTheTargetOfEachActionWithALocator(t *testing.T) {
 	t.Parallel()
 	f := newSessionFixture(t, nil)

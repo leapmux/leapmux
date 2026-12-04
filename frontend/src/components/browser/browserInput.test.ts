@@ -18,6 +18,7 @@ import {
   modifiersOf,
   mouseButtonOf,
   mouseInput,
+  pickerPointerLeaveInput,
   wheelDelta,
   wheelInput,
 } from './browserInput'
@@ -50,6 +51,8 @@ function describeEvent(event: BrowserInputEvent): string {
       return `COMPOSE ${event.event.value.text}`
     case 'insertText':
       return `INSERT ${event.event.value}`
+    case 'pickerPointerLeave':
+      return `LEAVE ${event.event.value}`
     default:
       return 'NONE'
   }
@@ -91,6 +94,16 @@ function setupQueue(ids: string[] = ['viewer-1', 'viewer-2', 'viewer-3']) {
 }
 
 describe('createBrowserInputQueue', () => {
+  it('keeps a picker departure between pointer moves in the same batch', () => {
+    const { queue, runFrame, sentAt } = setupQueue()
+    queue.push(move(10))
+    queue.push(pickerPointerLeaveInput('activation-1'))
+    queue.push(move(20))
+    queue.push(move(30))
+    runFrame()
+    expect(sentAt(0).batch.events.map(describeEvent)).toEqual(['MOVE@10', 'LEAVE activation-1', 'MOVE@30'])
+  })
+
   afterEach(() => {
     vi.useRealTimers()
   })
@@ -114,7 +127,7 @@ describe('createBrowserInputQueue', () => {
     expect(sentAt(0).batch.events.map(describeEvent)).toEqual(['MOVE@2', 'DOWN@2', 'MOVE@4'])
   })
 
-  it('never merges wheels, keys, compositions or text', () => {
+  it('keeps ordinary wheels, keys, compositions and text separate', () => {
     const { queue, runFrame, sentAt } = setupQueue()
     const key = {
       ...NO_KEYS,
@@ -189,6 +202,74 @@ describe('createBrowserInputQueue', () => {
     expect(sends).toHaveLength(2)
     expect(sentAt(1).batch.seq).toBe(2n)
     expect(sentAt(1).batch.events.map(describeEvent)).toEqual(['DOWN@2', 'DOWN@3'])
+  })
+
+  it('combines sustained wheel input while waiting for the previous batch', async () => {
+    const { queue, runFrame, sends, sentAt } = setupQueue()
+    queue.push(wheelInput({ x: 32, y: 40 }, { x: 0, y: 2 }, 0))
+    runFrame()
+    for (let index = 0; index < 524; index++)
+      queue.push(wheelInput({ x: 32, y: 40 }, { x: 1, y: 2 }, 0))
+
+    expect(sends).toHaveLength(1)
+    expect(sentAt(0).batch.events.map(describeEvent)).toEqual(['WHEEL 0,2'])
+    sentAt(0).result.resolve()
+    await flush()
+
+    expect(sentAt(1).batch.events).toHaveLength(1)
+    expect(sentAt(1).batch.events[0]?.event.value).toMatchObject({
+      x: 32,
+      y: 40,
+      deltaX: 524,
+      deltaY: 1048,
+      modifiers: 0,
+    })
+  })
+
+  it('preserves wheel target, modifier and direction changes and discrete input', async () => {
+    const { queue, runFrame, sentAt } = setupQueue()
+    const scroll = (x: number, delta: number, modifiers = 0) => {
+      queue.push(wheelInput({ x, y: 5 }, { x: 0, y: delta }, modifiers))
+    }
+    queue.push(press(1))
+    runFrame()
+
+    scroll(1, 10)
+    scroll(1, 20)
+    scroll(2, 40)
+    scroll(2, -80)
+    scroll(2, -160, CDP_MODIFIER.ctrl)
+    queue.push(press(2))
+    scroll(2, -320, CDP_MODIFIER.ctrl)
+    queue.push(insertTextInput('keep'))
+
+    sentAt(0).result.resolve()
+    await flush()
+    expect(sentAt(1).batch.events.map(describeEvent)).toEqual([
+      'WHEEL 0,30',
+      'WHEEL 0,40',
+      'WHEEL 0,-80',
+      'WHEEL 0,-160',
+      'DOWN@2',
+      'WHEEL 0,-320',
+      'INSERT keep',
+    ])
+  })
+
+  it('keeps wheel deltas separate when their sum would overflow', async () => {
+    const { queue, runFrame, sentAt } = setupQueue()
+    queue.push(press(1))
+    runFrame()
+
+    for (let index = 0; index < 2; index++)
+      queue.push(wheelInput({ x: 1, y: 1 }, { x: 0, y: Number.MAX_VALUE }, 0))
+    sentAt(0).result.resolve()
+    await flush()
+
+    expect(sentAt(1).batch.events.map(describeEvent)).toEqual([
+      'WHEEL 0,1.7976931348623157e+308',
+      'WHEEL 0,1.7976931348623157e+308',
+    ])
   })
 
   it('sends a failed batch once more, with the same seq, when the stream reconnects', async () => {

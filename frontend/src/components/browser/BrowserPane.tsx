@@ -5,14 +5,15 @@ import type { PaneRect } from './browserGeometry'
 import type { BrowserInputQueue } from './browserInput'
 import type { SendPickResult } from './browserPick'
 import type { PickSend } from './BrowserPickPopover'
-import type { BrowserStreamHandle, BrowserViewSize } from './browserStream'
+import type { BrowserFrameDelivery, BrowserStreamHandle, BrowserViewSize } from './browserStream'
 import type { BrowserAction } from './BrowserToolbar'
 import type { BrowserViewportGeometry } from './BrowserViewport'
-import type { BrowserApprovalDecision, BrowserDevServer, BrowserDialog as BrowserDialogState, BrowserDownload, BrowserFileChooser, BrowserFrame, BrowserPick, BrowserRecording, BrowserRect, BrowserSelectPopup as BrowserSelectPopupState } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { BrowserApprovalDecision, BrowserDevServer, BrowserDialog as BrowserDialogState, BrowserDownload, BrowserFileChooser, BrowserPick, BrowserRecording, BrowserRect, BrowserSelectPopup as BrowserSelectPopupState } from '~/generated/proto/leapmux/v1/browser_pb'
 import type { Tab } from '~/stores/tab.types'
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { workerBrowser } from '~/api/workerRpc'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
+import { BROWSER_VIEWPORT_MAX_DEVICE_SCALE_FACTOR, BROWSER_VIEWPORT_MAX_SIZE_PX, BROWSER_VIEWPORT_MIN_SIZE_PX } from '~/generated/contracts/browser-viewport'
 import { BrowserController, BrowserReadField, BrowserRecordOperation, BrowserSessionStatus, BrowserWindowOperation } from '~/generated/proto/leapmux/v1/browser_pb'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { randomUUID } from '~/lib/idGenerator'
@@ -43,8 +44,6 @@ import { BrowserViewport } from './BrowserViewport'
 const log = createLogger('BrowserPane')
 
 /** The page viewport's limits, in CSS px, as `BrowserViewport` states them. */
-const MIN_VIEWPORT_PX = 200
-const MAX_VIEWPORT_PX = 3840
 
 /** How long Fit to pane waits for a resize to settle before it sizes the page. */
 const FIT_DEBOUNCE_MS = 300
@@ -62,10 +61,12 @@ export interface BrowserPaneProps {
   tabId: string
   /** The Worker that runs the tab's browser; empty while the tab has none yet. */
   workerId: string
-  /** The agent or terminal tab that opened this tab; `''` for the user, undefined before the payload arrives. */
-  ownerTabId: string | undefined
-  /** The agent bound to this tab; `''` for none, undefined before the payload arrives. */
-  boundAgentId: string | undefined
+  /** The Worker that carries the browser's network traffic. */
+  networkWorkerId: string
+  /** The agent or terminal tab that opened this tab; `''` for the user. */
+  ownerTabId: string
+  /** The agent bound to this tab; `''` for none. */
+  boundAgentId: string
   /**
    * The tab is on screen: the active tab of its tile, in the active workspace
    * (`isTabOnScreen`). The pane holds a stream only then.
@@ -145,12 +146,14 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
   const [streamGeneration, setStreamGeneration] = createSignal(0)
   const reopenStream = () => setStreamGeneration(n => n + 1)
   const [controlBusy, setControlBusy] = createSignal(false)
-  const [fitToPane, setFitToPane] = createSignal(false)
+  const [fitToPane, setFitToPane] = createSignal(true)
   const [pickerBusy, setPickerBusy] = createSignal(false)
   const [openPick, setOpenPick] = createSignal<OpenPick>()
   // The dev servers that the Worker reported last: the start page lists
   // them, and the To: menu suggests the agent that serves the page's port.
-  const [devServers, setDevServers] = createSignal<readonly BrowserDevServer[]>([])
+  const [devServers, setDevServers] = createSignal<{ workerId: string, servers: readonly BrowserDevServer[] }>()
+  let devServersRead = 0
+  const networkWorkerId = createMemo(() => props.networkWorkerId)
   const [activityOpen, setActivityOpen] = createSignal(false)
   const [recordBusy, setRecordBusy] = createSignal(false)
   const [windowBusy, setWindowBusy] = createSignal(false)
@@ -159,25 +162,19 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
   // The tab's downloads, as the Worker listed them last.
   const [downloads, setDownloads] = createSignal<readonly BrowserDownload[]>([])
 
-  // Plain variables: the stream reads the size when it opens and on each
-  // change, and the effect below must not reopen the stream for a resize.
-  let view: BrowserViewSize = { width: 0, height: 0, devicePixelRatio: 1 }
+  const [view, setView] = createSignal<BrowserViewSize>({ width: 0, height: 0, devicePixelRatio: 1 })
   let stream: BrowserStreamHandle | undefined
   let input: BrowserInputQueue | undefined
-  let drawFrame: ((frame: BrowserFrame) => void) | undefined
+  let drawFrame: ((delivery: BrowserFrameDelivery) => void) | undefined
   let readGeometry: (() => BrowserViewportGeometry) | undefined
   let takeControlButton: HTMLButtonElement | undefined
-  let fitTimer: ReturnType<typeof setTimeout> | undefined
   // The newest live frame that arrived while the player showed. The pane
   // neither decodes nor acknowledges it, so the Worker sends no more than two
   // such frames, and the player and the live page never both hold decoded
   // bitmaps. The pane draws it when the player closes; acknowledging it then
   // lets the frames flow again.
-  let heldFrame: BrowserFrame | undefined
+  let heldFrame: BrowserFrameDelivery | undefined
   let root!: HTMLDivElement
-  // This pane started the picker that runs, so it stops it when it leaves the
-  // screen; a picker that another viewer started is that viewer's.
-  let startedPicker = false
   // The input id of the last send of the open pick, kept while its note and
   // its agent stay the same; see `SendPickRequest.inputId`.
   let sendAttempt: { pick: BrowserPick, agentId: string, note: string, inputId: string } | undefined
@@ -197,12 +194,12 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
     if (!onScreen() || !workerId)
       return
     const queue = createBrowserInputQueue(batch => workerBrowser.sendBrowserInput(workerId, { tabId, ...batch }))
-    const handle = openBrowserStream(workerId, tabId, view, {
-      onFrame: (frame) => {
+    const handle = openBrowserStream(workerId, tabId, untrack(view), {
+      onFrame: (delivery) => {
         if (untrack(playing))
-          heldFrame = frame
+          heldFrame = delivery
         else
-          showLiveFrame(frame, handle)
+          showLiveFrame(delivery)
       },
       onPick: showPick,
       onReconnected: () => queue.streamReconnected(),
@@ -220,14 +217,12 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
     })
   })
 
-  onCleanup(() => clearTimeout(fitTimer))
-
   /** Hand a live frame to the viewport, or acknowledge it at once while no viewport draws. */
-  function showLiveFrame(frame: BrowserFrame, handle: BrowserStreamHandle) {
+  function showLiveFrame(delivery: BrowserFrameDelivery) {
     if (drawFrame)
-      drawFrame(frame)
+      drawFrame(delivery)
     else
-      handle.ack(frame.seq)
+      delivery.acknowledge()
   }
 
   // The player closed: the live frame that waited is drawn now, which
@@ -237,8 +232,8 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
       return
     const frame = heldFrame
     heldFrame = undefined
-    if (frame && stream)
-      showLiveFrame(frame, stream)
+    if (frame)
+      showLiveFrame(frame)
   }, { defer: true }))
 
   // A hidden pane holds no stream, so it plays nothing either.
@@ -397,31 +392,56 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
 
   /** A toolbar action. A fixed viewport size ends Fit to pane. */
   const actFromToolbar = (action: BrowserAction) => {
-    if (action.case === 'viewport') {
+    if (action.case === 'viewport')
       setFitToPane(false)
-      clearTimeout(fitTimer)
-    }
     act(action)
   }
 
-  /** Size the page viewport to the pane, within the Worker's limits. */
-  const fitViewportToPane = () => {
-    const width = Math.round(Math.min(Math.max(view.width, MIN_VIEWPORT_PX), MAX_VIEWPORT_PX))
-    const height = Math.round(Math.min(Math.max(view.height, MIN_VIEWPORT_PX), MAX_VIEWPORT_PX))
-    act({
-      case: 'viewport',
-      value: { width, height },
-    })
-  }
+  const canFit = createMemo(() => fitToPane() && onScreen() && userControls()
+    && browserStore.connection(props.tabId) === 'open'
+    && state()?.status === BrowserSessionStatus.READY)
+  const fitViewport = createMemo(() => {
+    const { width, height, devicePixelRatio } = view()
+    if (!(width > 0 && height > 0))
+      return undefined
+    return {
+      width: Math.round(Math.min(Math.max(width, BROWSER_VIEWPORT_MIN_SIZE_PX), BROWSER_VIEWPORT_MAX_SIZE_PX)),
+      height: Math.round(Math.min(Math.max(height, BROWSER_VIEWPORT_MIN_SIZE_PX), BROWSER_VIEWPORT_MAX_SIZE_PX)),
+      deviceScaleFactor: Number.isFinite(devicePixelRatio)
+        ? Math.min(Math.max(devicePixelRatio, 1), BROWSER_VIEWPORT_MAX_DEVICE_SCALE_FACTOR)
+        : 1,
+    }
+  }, undefined, {
+    equals: (a, b) => a?.width === b?.width && a?.height === b?.height && a?.deviceScaleFactor === b?.deviceScaleFactor,
+  })
+
+  createEffect(on([
+    canFit,
+    fitViewport,
+    stableWorkerId,
+    stableTabId,
+  ], ([eligible, viewport, workerId, tabId], previous) => {
+    if (!eligible || !viewport || !workerId)
+      return
+    // The state can become ready after the first measurement. Fit as soon as
+    // both are available, then debounce resizes of the same live pane.
+    const resizing = previous?.[0] && previous[1] && previous[2] === workerId && previous[3] === tabId
+    const timer = setTimeout(() => {
+      if (!canFit() || fitViewport() !== viewport || stableWorkerId() !== workerId || stableTabId() !== tabId)
+        return
+      const current = state()?.viewport
+      if (current?.width === viewport.width && current.height === viewport.height
+        && (current.deviceScaleFactor || 1) === viewport.deviceScaleFactor) {
+        return
+      }
+      act({ case: 'viewport', value: viewport })
+    }, resizing ? FIT_DEBOUNCE_MS : 0)
+    onCleanup(() => clearTimeout(timer))
+  }))
 
   const onViewSize = (next: BrowserViewSize) => {
-    view = next
+    setView(next)
     stream?.resize(next)
-    // Fit to pane follows the pane, while the user may set the size.
-    if (fitToPane() && userControls()) {
-      clearTimeout(fitTimer)
-      fitTimer = setTimeout(fitViewportToPane, FIT_DEBOUNCE_MS)
-    }
   }
 
   const setControl = (next: BrowserController) => {
@@ -481,6 +501,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
 
   // --- The element picker ---
 
+  const pickerActivationId = () => state()?.pickerActivationId ?? ''
   const pickerActive = () => state()?.pickerActive === true
   // Not disabled while a call is on its way: a focused button that turns
   // disabled hands the focus to the document, and the Esc that should cancel
@@ -494,33 +515,58 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
   // state can report the picker on before the reply to the start arrives, so
   // an Esc in between asks to stop while the start still runs; dropping that
   // ask would leave the picker on after an Esc that the pane consumed.
-  let wantedPicker: boolean | undefined
+  let wantedPicker: { active: boolean, stopActivationId: string } | undefined
   // What the call on its way asks for.
   let requestedPicker = false
 
-  const setPicker = (active: boolean) => {
-    if (!props.workerId)
+  let ownedPicker: {
+    workerId: string
+    tabId: string
+    activationId: string
+    start: Promise<unknown>
+    observed: boolean
+  } | undefined
+
+  const setPicker = (active: boolean, stopActivationId = pickerActivationId()) => {
+    const workerId = props.workerId
+    const tabId = props.tabId
+    if (!workerId || !onScreen())
       return
     if (pickerBusy()) {
-      wantedPicker = active
+      wantedPicker = { active, stopActivationId }
       return
     }
+    const activationId = active
+      ? randomUUID()
+      : stopActivationId
+    if (!activationId)
+      return
     requestedPicker = active
     setPickerBusy(true)
-    void workerBrowser.setBrowserPicker(props.workerId, { tabId: props.tabId, active })
-      .then(() => {
-        startedPicker = active
-      })
-      .catch(err => showWarnToast(active
-        ? 'Cannot start selecting an element'
-        : 'Cannot stop selecting an element', err))
-      .finally(() => {
-        setPickerBusy(false)
-        const next = wantedPicker
-        wantedPicker = undefined
-        if (next !== undefined && next !== pickerActive())
-          setPicker(next)
-      })
+    const request = workerBrowser.setBrowserPicker(workerId, { tabId, active, activationId })
+    if (active) {
+      ownedPicker = {
+        workerId,
+        tabId,
+        activationId,
+        start: request,
+        observed: false,
+      }
+    }
+    void request.then(() => {
+      if (!active && ownedPicker?.activationId === activationId)
+        ownedPicker = undefined
+    }).catch(err => showWarnToast(active
+      ? 'Cannot start selecting an element'
+      : 'Cannot stop selecting an element', err)).finally(() => {
+      setPickerBusy(false)
+      const next = wantedPicker
+      wantedPicker = undefined
+      if (workerId !== props.workerId || tabId !== props.tabId)
+        return
+      if (next && (!next.active || !pickerActive()))
+        setPicker(next.active, next.stopActivationId)
+    })
   }
 
   /**
@@ -530,27 +576,45 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
    */
   const togglePicker = () => {
     const on = pickerBusy()
-      ? wantedPicker ?? requestedPicker
+      ? wantedPicker?.active ?? requestedPicker
       : pickerActive()
-    if (on)
-      setPicker(false)
-    else if (pickerEnabled())
+    if (on) {
+      setPicker(false, pickerBusy() && requestedPicker
+        ? ownedPicker?.activationId
+        : pickerActivationId())
+    }
+    else if (pickerEnabled()) {
       setPicker(true)
+    }
   }
 
-  // The Worker turns the picker off after a pick, a cancel, a navigation and
-  // a hand-back; whoever started it no longer holds it then.
   createEffect(() => {
-    if (!pickerActive())
-      startedPicker = false
+    const active = pickerActivationId()
+    if (!ownedPicker)
+      return
+    if (ownedPicker.activationId === active)
+      ownedPicker.observed = true
+    else if (ownedPicker.observed)
+      ownedPicker = undefined
   })
 
-  // A hidden pane cannot pick, and a picker left running keeps the agent
-  // waiting, so the pane that started it stops it when it leaves the screen.
-  createEffect(() => {
-    if (!onScreen() && pickerActive() && startedPicker)
-      setPicker(false)
-  })
+  // Leaving the screen or disposing the pane releases its own activation.
+  // Wait for its start to settle even when the stream never reported it.
+  createEffect(on([stableWorkerId, stableTabId, onScreen], ([, , visible]) => {
+    if (!visible)
+      return
+    onCleanup(() => {
+      const picker = ownedPicker
+      ownedPicker = undefined
+      wantedPicker = undefined
+      if (!picker)
+        return
+      const { workerId, tabId, activationId, start } = picker
+      const release = () => workerBrowser.setBrowserPicker(workerId, { tabId, active: false, activationId })
+      void start.then(release, release)
+        .catch(err => showWarnToast('Cannot stop selecting an element', err))
+    })
+  }))
 
   // Esc stops the picker while focus is anywhere in the pane. A menu or a
   // dialog inside the pane closes itself on Esc first, one layer per press.
@@ -623,28 +687,41 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
   }
 
   /** Ask the Worker for its dev servers, and keep them for the suggestions. */
-  const listDevServers = async (): Promise<readonly BrowserDevServer[]> => {
-    const response = await workerBrowser.listBrowserDevServers(props.workerId, {})
-    setDevServers(response.servers)
-    return response.servers
+  const listDevServers = async (workerId: string): Promise<readonly BrowserDevServer[]> => {
+    const read = ++devServersRead
+    const { servers } = await workerBrowser.listBrowserDevServers(workerId, {})
+    if (read === devServersRead && workerId === networkWorkerId())
+      setDevServers({ workerId, servers })
+    return servers
   }
 
   /** A To: menu opens: the suggestions read the dev servers, which may have changed. */
   const refreshSuggestions = () => {
-    if (props.boundAgentId || !props.workerId)
+    const workerId = networkWorkerId()
+    if (props.boundAgentId || !workerId)
       return
-    listDevServers().catch(err => log.debug('the dev servers did not answer; the menu suggests no server owner', { err }))
+    listDevServers(workerId).catch(err => log.debug('the dev servers did not answer; the menu suggests no server owner', { err }))
   }
 
   // With no binding, the To: menus suggest agents. Nothing goes anywhere
   // until the user chooses one.
-  const suggestions = createMemo(() => props.boundAgentId
-    ? []
-    : browserBindSuggestions({
-        agents: props.agents.agents(),
-        ownerTabId: props.ownerTabId,
-        server: servingAgent(devServers(), activePage()?.url),
-      }))
+  const suggestions = createMemo(() => {
+    if (props.boundAgentId)
+      return []
+    const workerId = networkWorkerId()
+    const listed = devServers()
+    const agents = props.agents.agents()
+    const server = listed && listed.workerId === workerId
+      ? servingAgent(listed.servers, activePage()?.url)
+      : undefined
+    return browserBindSuggestions({
+      agents,
+      ownerTabId: props.ownerTabId,
+      server: agents.some(agent => agent.id === server?.agentId && agent.workerId === workerId)
+        ? server
+        : undefined,
+    })
+  })
 
   /** The toolbar's To: menu binds the tab at once. */
   const bindTo = (agentId: string) => {
@@ -702,7 +779,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
     && state()?.status === BrowserSessionStatus.READY
     && activePage()?.url === BLANK_PAGE_URL
 
-  const agentName = () => nameOfTab(props.ownerTabId ?? '') ?? nameOfTab(props.boundAgentId ?? '')
+  const agentName = () => nameOfTab(props.ownerTabId) ?? nameOfTab(props.boundAgentId)
 
   const dialog = createMemo(() => state()?.dialog, undefined, { equals: sameDialog })
   // The user answers through a modal, which only a tab on screen may show; an
@@ -747,10 +824,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
         disabled={!userControls()}
         fitToPane={fitToPane()}
         onAct={actFromToolbar}
-        onFitToPane={() => {
-          setFitToPane(true)
-          fitViewportToPane()
-        }}
+        onFitToPane={() => setFitToPane(true)}
         onCopyUrl={() => {
           void copyTextToClipboard(activePage()?.url ?? '').then((copied) => {
             if (copied)
@@ -831,16 +905,17 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
       </BrowserControlBanner>
       <div class={styles.content}>
         <BrowserViewport
-          active={onScreen()}
-          inputEnabled={userControls() && playing() === undefined}
+          active={onScreen() && playing() === undefined}
+          fitToPane={fitToPane()}
+          inputEnabled={onScreen() && userControls() && playing() === undefined}
           picking={pickerActive()}
+          pickerActivationId={pickerActivationId()}
           frameRef={(draw) => {
             drawFrame = draw
           }}
           onFrameDone={(frame, painted) => {
             if (painted)
               browserStore.applyFrame(props.tabId, frame)
-            stream?.ack(frame.seq)
           }}
           onViewSize={onViewSize}
           onInput={event => input?.push(event)}
@@ -859,25 +934,34 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
             ? workerInfoStore.workerInfo(props.workerId)?.browserInstallCommand
             : undefined}
           restartNotice={browserStore.restartNotice(props.tabId)}
+          onScreen={onScreen()}
+          persistentProfile={state()?.persistentProfile}
           networkWorkerName={networkWorkerName()}
           onCheckAgain={() => {
             void workerInfoStore.fetchWorkerInfo(props.workerId, { force: true })
             reopenStream()
           }}
           onStartAgain={reopenStream}
-          onDismissRestartNotice={() => browserStore.dismissRestartNotice(props.tabId)}
+          onDismissRestartNotice={id => browserStore.dismissRestartNotice(props.tabId, id)}
         />
-        <Show when={startPageShown()}>
-          <BrowserStartPage
-            listServers={listDevServers}
-            resolveTab={props.resolveTab}
-            disabledReason={userControls()
-              ? undefined
-              : props.archived
-                ? ARCHIVED_REASON
-                : AGENT_CONTROLS_REASON}
-            onOpen={url => act({ case: 'navigateUrl', value: url })}
-          />
+        <Show when={startPageShown() && networkWorkerId()} keyed>
+          {workerId => (
+            <BrowserStartPage
+              listServers={() => listDevServers(workerId)}
+              resolveTab={(id) => {
+                const tab = props.resolveTab(id)
+                return tab?.workerId === workerId
+                  ? tab
+                  : undefined
+              }}
+              disabledReason={userControls()
+                ? undefined
+                : props.archived
+                  ? ARCHIVED_REASON
+                  : AGENT_CONTROLS_REASON}
+              onOpen={url => act({ case: 'navigateUrl', value: url })}
+            />
+          )}
         </Show>
         {/* Kept while the pane is hidden, so a note survives a switch of
             tabs; the hidden pane hides it with the rest. */}
@@ -886,7 +970,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
             <BrowserPickPopover
               pick={open.pick}
               anchor={() => pickAnchor(open.pick.box)}
-              boundAgentId={props.boundAgentId ?? ''}
+              boundAgentId={props.boundAgentId}
               directory={props.agents}
               suggestions={suggestions()}
               onBindMenuOpen={refreshSuggestions}
@@ -923,7 +1007,6 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
             workerId={props.workerId}
             tabId={props.tabId}
             chooser={chooser}
-            origin={hostOf(activePage()?.url)}
           />
         )}
       </Show>

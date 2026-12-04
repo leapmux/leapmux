@@ -122,3 +122,8 @@ func ChildKindsForTest(s *Session, pageID string) []string {
 	sort.Strings(kinds)
 	return kinds
 }
+
+// SyncWindowKeepAliveForTest waits for the minimized page's keep-alive cast.
+func SyncWindowKeepAliveForTest(s *Session) {
+	s.updateKeepAlive()
+}

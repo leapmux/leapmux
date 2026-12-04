@@ -6,6 +6,9 @@ package browser
 // libraries that the browser links against.
 func MissingLibraries(string) []string { return nil }
 
+// CanResolveDebianPackages reports false outside Linux.
+func CanResolveDebianPackages() bool { return false }
+
 // DebianPackages reports no packages outside Linux.
 func DebianPackages(string) (packages, unresolved []string, ok bool) { return nil, nil, false }
 

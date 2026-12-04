@@ -50,7 +50,7 @@ func registerBrowserHandlers(o ownerOnlyRegistrar, svc *Service) {
 	registerOwnerGuarded(o, leapmuxv1connect.WorkerBrowserServiceInspectBrowserProcedure, dispatchTracked, svc.handleInspectBrowser)
 	registerOwnerGuarded(o, leapmuxv1connect.WorkerBrowserServiceActOnBrowserProcedure, dispatchTracked, svc.handleActOnBrowser)
 	registerOwnerGuarded(o, leapmuxv1connect.WorkerBrowserServiceWaitForBrowserProcedure, dispatchTracked, svc.handleWaitForBrowser)
-	registerOwnerGuarded(o, leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, dispatchPlain, svc.handleListBrowserTabs)
+	registerOwnerGuarded(o, leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, dispatchTracked, svc.handleListBrowserTabs)
 	registerOwnerGuarded(o, leapmuxv1connect.WorkerBrowserServiceSetBrowserPickerProcedure, dispatchTracked, svc.handleSetBrowserPicker)
 	registerOwnerGuarded(o, leapmuxv1connect.WorkerBrowserServiceListBrowserDevServersProcedure, dispatchPlain, svc.handleListBrowserDevServers)
 	registerOwnerGuarded(o, leapmuxv1connect.WorkerBrowserServiceAnswerBrowserApprovalProcedure, dispatchPlain, svc.handleAnswerBrowserApproval)
@@ -73,9 +73,13 @@ func browserActor(caller channel.Caller) browser.Actor {
 
 // browserCall is a call that resolved its tab.
 type browserCall struct {
+	ctx     context.Context
+	release func()
+	owner   userid.UserID
 	actor   browser.Actor
 	tabID   string
 	session browserSession
+	stored  browserRow
 }
 
 // browserRow is a BROWSER tab's stored row, decoded.
@@ -154,6 +158,9 @@ type browserCallRequest struct {
 	// approvalTimeoutMs is how long an agent's call waits for the user's OPEN
 	// approval; 0 selects the default.
 	approvalTimeoutMs int32
+	// action lets a refused OPEN approval record the authenticated agent's
+	// action. An unguarded navigation may also report a missing default.
+	action *leapmuxv1.ActOnBrowserRequest
 }
 
 // resolveBrowserCall resolves the call's tab (resolveBrowserTab), and then
@@ -166,11 +173,34 @@ func (svc *Service) resolveBrowserCall(ctx context.Context, caller channel.Calle
 	if !ok {
 		return nil, false
 	}
+	if resolved == nil {
+		action := call.action
+		if action.GetReportMissingDefault() && action.GetTarget().GetPageId() == "" && action.GetExpectUrlPrefix() == "" {
+			if _, navigating := action.GetAction().(*leapmuxv1.ActOnBrowserRequest_NavigateUrl); navigating {
+				sendProtoResponse(sender, &leapmuxv1.ActOnBrowserResponse{MissingDefault: true})
+				return nil, false
+			}
+		}
+		sendNotFoundError(sender, msgNoDefaultBrowser)
+		return nil, false
+	}
 	if !resolved.actor.User && svc.browserPolicy.Get() == leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ASK {
-		if err := resolved.session.AdmitAgent(ctx, resolved.actor, call.summary, call.approvalTimeoutMs); err != nil {
-			sendBrowserSessionError(sender, err)
+		if err := resolved.session.AdmitAgent(resolved.ctx, resolved.actor, call.summary, call.approvalTimeoutMs, call.scope != leapmuxv1.Scope_SCOPE_BROWSER_READ && call.action.GetRecord() == nil); err != nil {
+			if call.action != nil {
+				resolved.session.LogRefusal(resolved.actor, call.action, err)
+			}
+			resolved.sendError(sender, err)
+			resolved.release()
 			return nil, false
 		}
+	}
+	if cause := context.Cause(resolved.ctx); cause != nil {
+		if !resolved.actor.User && call.action != nil {
+			resolved.session.LogRefusal(resolved.actor, call.action, cause)
+		}
+		sendBrowserCallError(sender, cause)
+		resolved.release()
+		return nil, false
 	}
 	return resolved, true
 }
@@ -178,15 +208,15 @@ func (svc *Service) resolveBrowserCall(ctx context.Context, caller channel.Calle
 // resolveBrowserTab applies the shared rules of a browser method, in the
 // plan's order: the archive, then the availability and the agent policy OFF,
 // then the tab and its ownership. It registers the tab's session under the
-// tab's lock. On a refusal it answers and reports false.
+// tab's lock. A nil result with true means there is no implicit default.
+// On a refusal it answers and reports false.
 func (svc *Service) resolveBrowserTab(ctx context.Context, caller channel.Caller, tabID string, scope leapmuxv1.Scope, sender channel.ResponseWriter) (*browserCall, bool) {
 	actor := browserActor(caller)
 	if tabID == "" {
-		// No row, so no archive check: a disabled Worker answers first.
-		if svc.refuseBrowsersDisabled(sender) || svc.refuseAgentBrowsersOff(actor, sender) {
-			return nil, false
-		}
 		if actor.User {
+			if svc.refuseBrowsersDisabled(sender) {
+				return nil, false
+			}
 			sendInvalidArgument(sender, msgBrowserTabNeeded)
 			return nil, false
 		}
@@ -196,8 +226,10 @@ func (svc *Service) resolveBrowserTab(ctx context.Context, caller channel.Caller
 			return nil, false
 		}
 		if !found {
-			sendNotFoundError(sender, msgNoDefaultBrowser)
-			return nil, false
+			if svc.refuseBrowsersDisabled(sender) || svc.refuseAgentBrowsersOff(actor, sender) {
+				return nil, false
+			}
+			return nil, true
 		}
 		tabID = id
 	}
@@ -240,7 +272,8 @@ func (svc *Service) resolveBrowserTab(ctx context.Context, caller channel.Caller
 	if _, known := svc.browserTabs.knownURL(tabID); !known {
 		svc.browserTabs.rememberURL(tabID, row.payload.GetUrl())
 	}
-	return &browserCall{actor: actor, tabID: tabID, session: session}, true
+	callCtx, release := svc.browserTabs.beginUse(ctx, caller.UserID, actor, tabID, scope)
+	return &browserCall{ctx: callCtx, release: release, owner: caller.UserID, actor: actor, tabID: tabID, session: session, stored: row}, true
 }
 
 // refuseBrowsersDisabled answers when the Worker runs no browsers, and
@@ -320,6 +353,8 @@ func (svc *Service) handleInspectBrowser(ctx context.Context, caller channel.Cal
 	if !ok {
 		return
 	}
+	defer call.release()
+	ctx = call.ctx
 	release := svc.Browsers.Hold(call.tabID)
 	defer release()
 	pageID := req.GetTarget().GetPageId()
@@ -391,11 +426,11 @@ func (svc *Service) handleInspectBrowser(ctx context.Context, caller channel.Cal
 		return
 	}
 	if err != nil {
-		sendBrowserSessionError(sender, err)
+		call.sendError(sender, err)
 		return
 	}
 	resp.Target = targetInfo(call.session, pageID)
-	sendProtoResponse(sender, resp)
+	call.respond(sender, resp)
 }
 
 // openThen opens the session, then runs a read that needs its pages.
@@ -415,29 +450,42 @@ func (svc *Service) handleActOnBrowser(ctx context.Context, caller channel.Calle
 		sendBrowserSessionError(sender, err)
 		return
 	}
-	call, ok := svc.resolveBrowserCall(ctx, caller, browserCallRequest{tabID: req.GetTarget().GetTabId(), scope: leapmuxv1.Scope_SCOPE_BROWSER_WRITE, summary: browser.ActionVerb(req), approvalTimeoutMs: req.GetApprovalTimeoutMs()}, sender)
+	call, ok := svc.resolveBrowserCall(ctx, caller, browserCallRequest{tabID: req.GetTarget().GetTabId(), scope: leapmuxv1.Scope_SCOPE_BROWSER_WRITE, summary: browser.ActionVerb(req), approvalTimeoutMs: req.GetApprovalTimeoutMs(), action: req}, sender)
 	if !ok {
 		return
 	}
+	defer call.release()
+	ctx = call.ctx
 	release := svc.Browsers.Hold(call.tabID)
 	defer release()
 	if upload, isUpload := req.GetAction().(*leapmuxv1.ActOnBrowserRequest_Upload); isUpload && !call.actor.User {
 		paths, err := svc.stageAgentUploads(ctx, caller, call.tabID, upload.Upload.GetPaths())
 		if err != nil {
 			call.session.LogRefusal(call.actor, req, err)
-			sendBrowserSessionError(sender, err)
+			call.sendError(sender, err)
 			return
 		}
 		staged := proto.CloneOf(req)
 		staged.GetUpload().Paths = paths
 		req = staged
 	}
-	resp, err := call.session.Act(ctx, call.actor, req)
+	var resp *leapmuxv1.ActOnBrowserResponse
+	var err error
+	if call.actor.User && req.GetRecord().GetOperation() == leapmuxv1.BrowserRecordOperation_BROWSER_RECORD_OPERATION_START {
+		unlock, allowed := svc.lockBrowserMutation(call, sender)
+		if !allowed {
+			return
+		}
+		resp, err = call.session.Act(ctx, call.actor, req)
+		unlock()
+	} else {
+		resp, err = call.session.Act(ctx, call.actor, req)
+	}
 	if err != nil {
-		sendBrowserSessionError(sender, err)
+		call.sendError(sender, err)
 		return
 	}
-	sendProtoResponse(sender, resp)
+	call.respond(sender, resp)
 }
 
 func (svc *Service) handleWaitForBrowser(ctx context.Context, caller channel.Caller, req *leapmuxv1.WaitForBrowserRequest, sender channel.ResponseWriter) {
@@ -445,14 +493,16 @@ func (svc *Service) handleWaitForBrowser(ctx context.Context, caller channel.Cal
 	if !ok {
 		return
 	}
+	defer call.release()
+	ctx = call.ctx
 	release := svc.Browsers.Hold(call.tabID)
 	defer release()
 	resp, err := call.session.Wait(ctx, req)
 	if err != nil {
-		sendBrowserSessionError(sender, err)
+		call.sendError(sender, err)
 		return
 	}
-	sendProtoResponse(sender, resp)
+	call.respond(sender, resp)
 }
 
 // stageAgentUploads checks every path before it copies any file. Each path
@@ -463,11 +513,28 @@ func (svc *Service) stageAgentUploads(ctx context.Context, caller channel.Caller
 	if caller.RelayWorkerID != "" {
 		return nil, &browser.RefusedError{Message: msgRelayedUpload}
 	}
-	root, err := svc.callerWorkingDir(ctx, caller.SourceTabID)
+	unlock := svc.browserTabs.lock(tabID)
+	defer unlock()
+	row, found, err := svc.readBrowserRow(ctx, caller, tabID)
 	if err != nil {
 		return nil, err
 	}
-	sources := make([]string, 0, len(paths))
+	if !found {
+		return nil, &browser.NotFoundError{Message: fmt.Sprintf("no browser tab %s", tabID)}
+	}
+	if !row.agentMayUse(caller.SourceTabID) {
+		return nil, &browser.RefusedError{Message: errForeignBrowserTab}
+	}
+	workingDir, err := svc.callerWorkingDir(ctx, caller.SourceTabID)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(workingDir)
+	if err != nil {
+		return nil, &browser.RefusedError{Message: fmt.Sprintf("the working directory %s cannot be read: %v", workingDir, err)}
+	}
+	defer func() { _ = root.Close() }()
+	sources := make([]checkedUpload, 0, len(paths))
 	for _, path := range paths {
 		source, err := checkUploadPath(root, path)
 		if err != nil {
@@ -485,7 +552,7 @@ func (svc *Service) stageAgentUploads(ctx context.Context, caller channel.Caller
 // copyAgentUploadBatch gives each file its own directory. The browser uses
 // the basename, so files from different source directories can keep the
 // same name. A failed copy discards all files in the batch.
-func copyAgentUploadBatch(root, parent string, sources []string) (_ []string, err error) {
+func copyAgentUploadBatch(root *os.Root, parent string, sources []checkedUpload) (_ []string, err error) {
 	copies := make([]string, 0, len(sources))
 	if len(sources) == 0 {
 		return copies, nil
@@ -504,7 +571,7 @@ func copyAgentUploadBatch(root, parent string, sources []string) (_ []string, er
 		if err := os.Mkdir(fileDir, 0o700); err != nil {
 			return nil, err
 		}
-		target := filepath.Join(fileDir, filepath.Base(source))
+		target := filepath.Join(fileDir, filepath.Base(source.relativePath))
 		if err := copyUpload(root, source, target); err != nil {
 			return nil, err
 		}
@@ -532,35 +599,45 @@ func (svc *Service) callerWorkingDir(ctx context.Context, sourceTabID string) (s
 	return real, nil
 }
 
-// checkUploadPath resolves an upload path and checks it against the rule.
-func checkUploadPath(root, path string) (string, error) {
+// checkedUpload identifies the file that the service validated. The copy
+// checks that the open file still has this identity and remains regular.
+type checkedUpload struct {
+	displayPath  string
+	relativePath string
+	info         os.FileInfo
+}
+
+// checkUploadPath resolves an absolute source to a path relative to the
+// caller's working directory. The root checks containment again on the file
+// operations that follow.
+func checkUploadPath(root *os.Root, path string) (checkedUpload, error) {
 	if !filepath.IsAbs(path) {
-		return "", &browser.RefusedError{Message: fmt.Sprintf("%s is not an absolute path", path)}
+		return checkedUpload{}, &browser.RefusedError{Message: fmt.Sprintf("%s is not an absolute path", path)}
 	}
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return "", &browser.RefusedError{Message: fmt.Sprintf("%s cannot be read: %v", path, err)}
+		return checkedUpload{}, &browser.RefusedError{Message: fmt.Sprintf("%s cannot be read: %v", path, err)}
 	}
-	if !inside(root, real) {
-		return "", &browser.RefusedError{Message: fmt.Sprintf("%s is outside the working directory %s", path, root)}
+	relativePath, err := filepath.Rel(root.Name(), real)
+	if err != nil || !insideRelativePath(relativePath) {
+		return checkedUpload{}, &browser.RefusedError{Message: fmt.Sprintf("%s is outside the working directory %s", path, root.Name())}
 	}
-	info, err := os.Lstat(real)
+	info, err := root.Lstat(relativePath)
 	if err != nil {
-		return "", &browser.RefusedError{Message: fmt.Sprintf("%s cannot be read: %v", path, err)}
+		return checkedUpload{}, &browser.RefusedError{Message: fmt.Sprintf("%s cannot be read: %v", path, err)}
 	}
 	if !info.Mode().IsRegular() {
-		return "", &browser.RefusedError{Message: fmt.Sprintf("%s is not a regular file", path)}
+		return checkedUpload{}, &browser.RefusedError{Message: fmt.Sprintf("%s is not a regular file", path)}
 	}
 	if info.Size() > maxAgentUploadBytes {
-		return "", &browser.RefusedError{Message: fmt.Sprintf("%s is larger than %d MiB", path, maxAgentUploadBytes>>20)}
+		return checkedUpload{}, &browser.RefusedError{Message: fmt.Sprintf("%s is larger than %d MiB", path, maxAgentUploadBytes>>20)}
 	}
-	return real, nil
+	return checkedUpload{displayPath: path, relativePath: relativePath, info: info}, nil
 }
 
-// inside reports whether path is root or below it.
-func inside(root, path string) bool {
-	rel, err := filepath.Rel(root, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+// insideRelativePath reports whether a relative path stays within its root.
+func insideRelativePath(relativePath string) bool {
+	return relativePath != ".." && !strings.HasPrefix(relativePath, ".."+string(filepath.Separator)) && !filepath.IsAbs(relativePath)
 }
 
 // newChildDir makes the next free numbered directory under parent.
@@ -581,27 +658,23 @@ func newChildDir(parent string) (string, error) {
 	}
 }
 
-// copyUpload copies a checked file. It opens the file, then checks again that
-// the path still resolves to itself inside root and that the open file is
-// the one it names, so a link swapped between the check and the open sends
-// nothing outside root.
-func copyUpload(root, source, target string) error {
-	in, err := os.Open(source) // #nosec G304 -- checked by checkUploadPath and again below
+// copyUpload opens the source relative to the caller's directory handle and
+// copies only the regular file that the service checked.
+func copyUpload(root *os.Root, source checkedUpload, target string) error {
+	in, err := root.OpenFile(source.relativePath, agentUploadReadFlags, 0)
 	if err != nil {
-		return &browser.RefusedError{Message: fmt.Sprintf("%s cannot be read: %v", source, err)}
+		return &browser.RefusedError{Message: fmt.Sprintf("%s cannot be read: %v", source.displayPath, err)}
 	}
 	defer func() { _ = in.Close() }()
 	opened, err := in.Stat()
 	if err != nil {
 		return err
 	}
-	again, err := filepath.EvalSymlinks(source)
-	if err != nil || again != source || !inside(root, again) {
-		return &browser.RefusedError{Message: fmt.Sprintf("%s changed while it was uploaded", source)}
+	if !opened.Mode().IsRegular() || !os.SameFile(opened, source.info) {
+		return &browser.RefusedError{Message: fmt.Sprintf("%s changed while it was uploaded", source.displayPath)}
 	}
-	named, err := os.Lstat(source)
-	if err != nil || !os.SameFile(opened, named) || !opened.Mode().IsRegular() {
-		return &browser.RefusedError{Message: fmt.Sprintf("%s changed while it was uploaded", source)}
+	if opened.Size() > maxAgentUploadBytes {
+		return &browser.RefusedError{Message: fmt.Sprintf("%s is larger than %d MiB", source.displayPath, maxAgentUploadBytes>>20)}
 	}
 	out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -610,7 +683,7 @@ func copyUpload(root, source, target string) error {
 	written, copyErr := io.Copy(out, io.LimitReader(in, maxAgentUploadBytes+1))
 	closeErr := out.Close()
 	if copyErr == nil && written > maxAgentUploadBytes {
-		copyErr = &browser.RefusedError{Message: fmt.Sprintf("%s is larger than %d MiB", source, maxAgentUploadBytes>>20)}
+		copyErr = &browser.RefusedError{Message: fmt.Sprintf("%s is larger than %d MiB", source.displayPath, maxAgentUploadBytes>>20)}
 	}
 	if copyErr != nil || closeErr != nil {
 		_ = os.Remove(target)
@@ -632,10 +705,16 @@ func (svc *Service) handleSetBrowserControl(ctx context.Context, caller channel.
 	if !ok {
 		return
 	}
+	defer call.release()
+	unlock, allowed := svc.lockBrowserMutation(call, sender)
+	if !allowed {
+		return
+	}
 	// Taking control cancels the agent's action in flight before the new
 	// controller is published (Session.SetController).
 	call.session.SetController(req.GetController())
-	sendProtoResponse(sender, &leapmuxv1.SetBrowserControlResponse{Controller: call.session.Controller()})
+	unlock()
+	sendProtoResponse(sender, &leapmuxv1.SetBrowserControlResponse{Controller: req.GetController()})
 }
 
 func (svc *Service) handleBindBrowserTab(ctx context.Context, caller channel.Caller, req *leapmuxv1.BindBrowserTabRequest, sender channel.ResponseWriter) {
@@ -679,6 +758,13 @@ func (svc *Service) handleBindBrowserTab(ctx context.Context, caller channel.Cal
 		}
 		p.BoundAgentId = agentID
 		return true
+	}, func() {
+		svc.browserTabs.cancelUses(caller.UserID, tabID, errBrowserAccessRevoked, func(use *browserUse) bool {
+			return !use.actor.User && use.actor.AgentTabID != row.payload.GetOwnerTabId() && use.actor.AgentTabID != agentID
+		})
+		if session, registered := svc.Browsers.Registered(tabID); registered {
+			session.SetBoundAgent(agentID)
+		}
 	})
 	if errors.Is(err, errBrowserTabGone) {
 		sendNotFoundError(sender, fmt.Sprintf("no browser tab %s", tabID))
@@ -688,9 +774,6 @@ func (svc *Service) handleBindBrowserTab(ctx context.Context, caller channel.Cal
 		sendInternalError(sender, err.Error())
 		return
 	}
-	if session, registered := svc.Browsers.Registered(tabID); registered {
-		session.SetBoundAgent(agentID)
-	}
 	sendProtoResponse(sender, &leapmuxv1.BindBrowserTabResponse{})
 }
 
@@ -699,13 +782,15 @@ func (svc *Service) handleSendBrowserInput(ctx context.Context, caller channel.C
 	if !ok {
 		return
 	}
+	defer call.release()
+	ctx = call.ctx
 	release := svc.Browsers.Hold(call.tabID)
 	defer release()
 	if err := call.session.ApplyInput(ctx, req.GetViewerId(), req.GetSeq(), req.GetEvents()); err != nil {
-		sendBrowserSessionError(sender, err)
+		call.sendError(sender, err)
 		return
 	}
-	sendProtoResponse(sender, &leapmuxv1.SendBrowserInputResponse{})
+	call.respond(sender, &leapmuxv1.SendBrowserInputResponse{})
 }
 
 // ---- SetBrowserPicker ------------------------------------------------------------
@@ -718,13 +803,15 @@ func (svc *Service) handleSetBrowserPicker(ctx context.Context, caller channel.C
 	if !ok {
 		return
 	}
+	defer call.release()
+	ctx = call.ctx
 	release := svc.Browsers.Hold(call.tabID)
 	defer release()
-	if err := call.session.SetPicker(ctx, req.GetActive()); err != nil {
-		sendBrowserSessionError(sender, err)
+	if err := call.session.SetPicker(ctx, req.GetActive(), req.GetActivationId()); err != nil {
+		call.sendError(sender, err)
 		return
 	}
-	sendProtoResponse(sender, &leapmuxv1.SetBrowserPickerResponse{})
+	call.respond(sender, &leapmuxv1.SetBrowserPickerResponse{})
 }
 
 // ---- OpenBrowserCdpEndpoint, SetBrowserRawCdp ---------------------------------
@@ -738,17 +825,24 @@ func (svc *Service) handleOpenBrowserCdpEndpoint(ctx context.Context, caller cha
 	if !ok {
 		return
 	}
+	defer call.release()
+	ctx = call.ctx
 	release := svc.Browsers.Hold(call.tabID)
 	defer release()
 	resp, err := openThen(ctx, call.session, func() (*leapmuxv1.OpenBrowserCdpEndpointResponse, error) {
+		unlock := svc.browserTabs.lock(call.tabID)
+		defer unlock()
+		if err := context.Cause(ctx); err != nil {
+			return nil, err
+		}
 		return call.session.OpenCDPEndpoint(call.actor)
 	})
 	if err != nil {
-		sendBrowserSessionError(sender, err)
+		call.sendError(sender, err)
 		return
 	}
 	resp.Target = targetInfo(call.session, "")
-	sendProtoResponse(sender, resp)
+	call.respond(sender, resp)
 }
 
 // handleSetBrowserRawCdp allows or forbids raw CDP for a tab. It is a user's
@@ -759,13 +853,32 @@ func (svc *Service) handleSetBrowserRawCdp(ctx context.Context, caller channel.C
 	if !ok {
 		return
 	}
+	defer call.release()
+	unlock, allowed := svc.lockBrowserMutation(call, sender)
+	if !allowed {
+		return
+	}
 	call.session.SetRawCDP(req.GetAllowed())
+	unlock()
 	sendProtoResponse(sender, &leapmuxv1.SetBrowserRawCdpResponse{})
 }
 
 // ---- ListBrowserTabs ----------------------------------------------------------
 
-func (svc *Service) handleListBrowserTabs(ctx context.Context, caller channel.Caller, _ *leapmuxv1.ListBrowserTabsRequest, sender channel.ResponseWriter) {
+func (svc *Service) handleListBrowserTabs(ctx context.Context, caller channel.Caller, req *leapmuxv1.ListBrowserTabsRequest, sender channel.ResponseWriter) {
+	if req.TabId != nil {
+		call, ok := svc.resolveBrowserCall(ctx, caller, browserCallRequest{
+			tabID: req.GetTabId(), scope: leapmuxv1.Scope_SCOPE_BROWSER_READ,
+			summary: "page list", approvalTimeoutMs: req.GetApprovalTimeoutMs(),
+		}, sender)
+		if ok {
+			defer call.release()
+			call.respond(sender, &leapmuxv1.ListBrowserTabsResponse{Tabs: []*leapmuxv1.BrowserTabSummary{
+				browserTabSummary(call.stored, call.session),
+			}})
+		}
+		return
+	}
 	actor := browserActor(caller)
 	if svc.refuseBrowsersDisabled(sender) || svc.refuseAgentBrowsersOff(actor, sender) {
 		return
@@ -795,15 +908,43 @@ func (svc *Service) handleListBrowserTabs(ctx context.Context, caller channel.Ca
 		if !actor.User && !stored.agentMayUse(actor.AgentTabID) {
 			continue
 		}
-		resp.Tabs = append(resp.Tabs, svc.browserTabSummary(stored))
+		if summary := svc.discoverBrowserTab(ctx, caller, actor, stored); summary != nil {
+			resp.Tabs = append(resp.Tabs, summary)
+		}
 	}
 	sendProtoResponse(sender, resp)
+}
+
+// discoverBrowserTab checks an agent's current binding under the tab lock
+// before it reads live page data. The list's row may predate a rebind.
+func (svc *Service) discoverBrowserTab(ctx context.Context, caller channel.Caller, actor browser.Actor, stored browserRow) *leapmuxv1.BrowserTabSummary {
+	if !actor.User {
+		unlock := svc.browserTabs.lock(stored.row.TabID)
+		defer unlock()
+		current, found, err := svc.readBrowserRow(ctx, caller, stored.row.TabID)
+		if err != nil {
+			slog.Warn("browser: read a tab during discovery", "tab_id", stored.row.TabID, "error", err)
+			return nil
+		}
+		if !found || !current.agentMayUse(actor.AgentTabID) {
+			return nil
+		}
+		stored = current
+	}
+	session, _ := svc.Browsers.Registered(stored.row.TabID)
+	if !actor.User && svc.browserPolicy.Get() == leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ASK &&
+		(session == nil || !session.AgentAdmitted(actor.AgentTabID)) {
+		return &leapmuxv1.BrowserTabSummary{
+			TabId: stored.row.TabID, OwnerTabId: stored.payload.GetOwnerTabId(), BoundAgentId: stored.payload.GetBoundAgentId(),
+		}
+	}
+	return browserTabSummary(stored, session)
 }
 
 // browserTabSummary describes a tab: its row, and its session's live state
 // when one is registered. A tab with no session is SUSPENDED: it opens at its
 // stored URL on its next use.
-func (svc *Service) browserTabSummary(stored browserRow) *leapmuxv1.BrowserTabSummary {
+func browserTabSummary(stored browserRow, session browserSession) *leapmuxv1.BrowserTabSummary {
 	p := stored.payload
 	summary := &leapmuxv1.BrowserTabSummary{
 		TabId:        stored.row.TabID,
@@ -816,8 +957,7 @@ func (svc *Service) browserTabSummary(stored browserRow) *leapmuxv1.BrowserTabSu
 	if p.GetOwnerTabId() != "" {
 		summary.Controller = leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT
 	}
-	session, registered := svc.Browsers.Registered(stored.row.TabID)
-	if !registered {
+	if session == nil {
 		return summary
 	}
 	state := session.State()
@@ -876,11 +1016,12 @@ func (svc *Service) handleDeleteBrowserProfile(ctx context.Context, _ channel.Ca
 // stores them and signals the stream goroutine, and never blocks: it runs on
 // the channel's receive path.
 type browserWatch struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	view   atomic.Pointer[browser.ViewSize]
-	ack    atomic.Uint64
-	notify chan struct{}
+	ctx     context.Context
+	cancel  context.CancelFunc
+	view    atomic.Pointer[browser.ViewSize]
+	ack     atomic.Uint64
+	sending atomic.Pointer[browserSentFrames]
+	notify  chan struct{}
 }
 
 func (w *browserWatch) OnClientFrame(payload []byte) {
@@ -893,16 +1034,32 @@ func (w *browserWatch) OnClientFrame(payload []byte) {
 		view := viewSizeOf(req.GetView())
 		w.view.Store(&view)
 	}
-	for {
-		current := w.ack.Load()
-		if req.GetAckFrameSeq() <= current || w.ack.CompareAndSwap(current, req.GetAckFrameSeq()) {
-			break
+	seq := req.GetAckFrameSeq()
+	if sent := w.sending.Load(); seq != 0 && sent != nil && (seq == sent.latest || seq == sent.previous) {
+		for {
+			current := w.ack.Load()
+			if seq <= current || w.ack.CompareAndSwap(current, seq) {
+				break
+			}
 		}
 	}
 	select {
 	case w.notify <- struct{}{}:
 	default:
 	}
+}
+
+// The viewer gives the stream at most two frames awaiting an acknowledgement.
+type browserSentFrames struct {
+	latest, previous uint64
+}
+
+func (w *browserWatch) rememberSentFrame(seq uint64) {
+	sent := browserSentFrames{latest: seq}
+	if previous := w.sending.Load(); previous != nil {
+		sent.previous = previous.latest
+	}
+	w.sending.Store(&sent)
 }
 
 func (w *browserWatch) OnCancel() { w.cancel() }
@@ -920,10 +1077,12 @@ func (svc *Service) handleWatchBrowser(ctx context.Context, caller channel.Calle
 	if !ok {
 		return
 	}
+	defer call.release()
 	release := svc.Browsers.Hold(call.tabID)
 	defer release()
-	streamCtx, cancel := context.WithCancel(ctx)
+	streamCtx, cancel := context.WithCancel(call.ctx)
 	defer cancel()
+	sender = browserWatchSender{ResponseWriter: sender, ctx: streamCtx}
 	w := &browserWatch{ctx: streamCtx, cancel: cancel, notify: make(chan struct{}, 1)}
 	initial := viewSizeOf(req.GetView())
 	w.view.Store(&initial)
@@ -939,18 +1098,20 @@ func (svc *Service) handleWatchBrowser(ctx context.Context, caller channel.Calle
 	defer unsubscribe()
 	picks, unsubscribePicks := call.session.SubscribePicks()
 	defer unsubscribePicks()
-	var opening sync.WaitGroup
-	opening.Add(1)
-	go func() {
-		defer opening.Done()
-		// A failure shows in the state, which the stream sends.
-		_ = call.session.EnsureOpen(streamCtx)
-	}()
-	defer opening.Wait()
 	if !sendBrowserEvent(sender, &leapmuxv1.BrowserEvent{Event: &leapmuxv1.BrowserEvent_State{State: call.session.State()}}) {
 		return
 	}
+	var opening sync.WaitGroup
+	opening.Go(func() {
+		// A failure shows in the state, which the stream sends.
+		_ = call.session.EnsureOpen(streamCtx)
+	})
+	defer func() {
+		cancel()
+		opening.Wait()
+	}()
 	lastView := initial
+	var lastAck uint64
 	frames := viewer.Frames()
 	for {
 		select {
@@ -970,7 +1131,8 @@ func (svc *Service) handleWatchBrowser(ctx context.Context, caller channel.Calle
 				lastView = view
 				viewer.Resize(view)
 			}
-			if seq := w.ack.Load(); seq > 0 {
+			if seq := w.ack.Load(); seq > lastAck {
+				lastAck = seq
 				viewer.Ack(seq)
 			}
 		case frame, open := <-frames:
@@ -990,6 +1152,9 @@ func (svc *Service) handleWatchBrowser(ctx context.Context, caller channel.Calle
 				viewer.Ack(frame.GetSeq())
 				continue
 			}
+			// Record the sequence before handing the frame to the transport.
+			// An acknowledgement can arrive before SendStream returns.
+			w.rememberSentFrame(frame.GetSeq())
 			if sender.SendStream(&leapmuxv1.InnerStreamMessage{Payload: raw}) != nil {
 				return
 			}

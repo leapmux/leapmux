@@ -418,15 +418,61 @@ func TestTrustAPageThatMovesBeforeTheActionRunsNothing(t *testing.T) {
 	req := evalRequest("'unchecked'", 0)
 	checked, err := f.s.approveWrite(t.Context(), f.agent, req)
 	require.NoError(t, err)
-	assert.Equal(t, writeApproval{gated: true}, checked)
-	require.NoError(t, f.s.recheckWrite(t.Context(), checked, p1, req), "the page is still where the check saw it")
-	require.NoError(t, f.s.recheckWrite(t.Context(), writeApproval{}, p1, req), "an ungated action is never rechecked")
+	assert.Empty(t, checked.approved)
+	_, err = f.s.recheckWrite(t.Context(), checked, p1, req)
+	require.NoError(t, err, "the page is still where the check saw it")
+	_, err = f.s.recheckWrite(t.Context(), writeApproval{}, p1, req)
+	require.NoError(t, err, "an ungated action is never rechecked")
+	f.goTo("http://localhost:3001/")
+	_, err = f.s.recheckWrite(t.Context(), checked, p1, req)
+	assert.ErrorContains(t, err, "the page moved to http://localhost:3001")
 	f.goTo("https://example.test/")
-	assert.ErrorContains(t, f.s.recheckWrite(t.Context(), checked, p1, req), "the page moved to https://example.test")
-	approved := writeApproval{gated: true, approved: []string{"https://example.test"}}
-	require.NoError(t, f.s.recheckWrite(t.Context(), approved, p1, req), "the approved origin runs")
+	_, err = f.s.recheckWrite(t.Context(), checked, p1, req)
+	assert.ErrorContains(t, err, "the page moved to https://example.test")
+	approved := writeApproval{
+		initialFrames: []reachedFrame{{origin: "https://example.test"}},
+		approved:      []string{"https://example.test"},
+	}
+	_, err = f.s.recheckWrite(t.Context(), approved, p1, req)
+	require.NoError(t, err, "the approved origin runs")
 	f.goTo("http://localhost:3000/")
-	assert.ErrorContains(t, f.s.recheckWrite(t.Context(), approved, p1, req), "the page moved to http://localhost:3000", "an approval covers its own origin only")
+	_, err = f.s.recheckWrite(t.Context(), approved, p1, req)
+	assert.ErrorContains(t, err, "the page moved to http://localhost:3000", "an approval covers its own origin only")
+}
+
+func TestTrustALoopbackOriginMoveWhileAnActionWaitsForTheLock(t *testing.T) {
+	t.Parallel()
+	f := newTrustFixture(t, nil)
+	f.goTo("http://localhost:3000/")
+	p := pageOf(t, f.s, "")
+
+	f.s.actionMu.Lock()
+	unlock := sync.OnceFunc(f.s.actionMu.Unlock)
+	defer unlock()
+	checked := make(chan struct{})
+	capture := sync.OnceFunc(func() { close(checked) })
+	f.server.hook("Page.getFrameTree", func(json.RawMessage) (any, error) {
+		tree := f.server.frameTree(p.sessionID)
+		capture()
+		return tree, nil
+	})
+	ctx := testutil.DeadlineContext(t)
+	done := f.actAsync(ctx, f.agent, evalRequest("'stayed-put'", 0))
+	select {
+	case <-checked:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	f.server.emit(p.sessionID, "Page.frameNavigated", map[string]any{"frame": map[string]any{
+		"id": "frame-1", "loaderId": "loopback-move", "url": "http://localhost:3001/",
+		"securityOrigin": "http://localhost:3001", "mimeType": "text/html",
+	}})
+	eventually(t, "the new loopback origin", func() bool { return p.URL() == "http://localhost:3001/" })
+	unlock()
+
+	requireActionRefused(t, f.result(done), "the page moved to http://localhost:3001; the action did not run")
+	assert.False(t, f.wasEvaluated("'stayed-put'"))
+	assert.Empty(t, f.announced, "both origins ordinarily allow writes")
 }
 
 func TestTrustAUsersActionIsNeverGated(t *testing.T) {
@@ -519,7 +565,7 @@ func TestTrustAnApprovalWithNoOriginTakesNoSite(t *testing.T) {
 	f := newTrustFixture(t, nil)
 	done := make(chan error, 1)
 	go func() {
-		done <- f.s.awaitApproval(t.Context(), f.agent, leapmuxv1.BrowserApprovalKind_BROWSER_APPROVAL_KIND_ORIGIN_WRITE, "", "snapshot", time.Minute)
+		done <- f.s.awaitApproval(t.Context(), f.agent, leapmuxv1.BrowserApprovalKind_BROWSER_APPROVAL_KIND_ORIGIN_WRITE, "", "snapshot", time.Minute, true)
 	}()
 	approval := f.nextApproval()
 	var argErr *ArgumentError
@@ -905,7 +951,11 @@ func TestTrustRecheckRefusesAnActionThatNoLongerReachesAnApprovedOrigin(t *testi
 		{[]string{"https://example.test", "https://other.test"}, "the action no longer reaches https://other.test, which the user approved; the action did not run"},
 		{[]string{"https://example.test", ""}, "the action no longer reaches a document whose site is unknown, which the user approved; the action did not run"},
 	} {
-		err := f.s.recheckWrite(t.Context(), writeApproval{gated: true, approved: tc.approved}, p, req)
+		w := writeApproval{
+			initialFrames: []reachedFrame{{origin: tc.approved[0]}, {origin: tc.approved[1]}},
+			approved:      tc.approved,
+		}
+		_, err := f.s.recheckWrite(t.Context(), w, p, req)
 		var refused *RefusedError
 		require.ErrorAs(t, err, &refused, tc.approved)
 		assert.Equal(t, tc.want, refused.Message)
@@ -921,12 +971,12 @@ func TestTrustAnApprovalOfAnEndedWaitIsNeverAnnounced(t *testing.T) {
 	f := newTrustFixture(t, nil)
 	f.goTo("https://example.test/")
 	f.s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
-	err := f.s.awaitApproval(t.Context(), f.agent, leapmuxv1.BrowserApprovalKind_BROWSER_APPROVAL_KIND_ORIGIN_WRITE, "https://example.test", "eval \"1\"", time.Minute)
+	err := f.s.awaitApproval(t.Context(), f.agent, leapmuxv1.BrowserApprovalKind_BROWSER_APPROVAL_KIND_ORIGIN_WRITE, "https://example.test", "eval \"1\"", time.Minute, true)
 	requireActionRefused(t, err, msgUserTookControl)
 
 	f.s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
 	f.m.CloseSession(f.s.key.UserID, "tab-trust")
-	err = f.s.awaitApproval(t.Context(), f.agent, leapmuxv1.BrowserApprovalKind_BROWSER_APPROVAL_KIND_ORIGIN_WRITE, "https://example.test", "eval \"1\"", time.Minute)
+	err = f.s.awaitApproval(t.Context(), f.agent, leapmuxv1.BrowserApprovalKind_BROWSER_APPROVAL_KIND_ORIGIN_WRITE, "https://example.test", "eval \"1\"", time.Minute, true)
 	require.ErrorIs(t, err, errSessionClosed)
 	assert.Empty(t, f.announced, "neither wait was announced")
 	assert.Empty(t, f.s.State().GetApprovals())
@@ -986,14 +1036,21 @@ func TestTrustStateEndsEachApprovalOnce(t *testing.T) {
 		return &pendingApproval{approval: &leapmuxv1.BrowserApproval{ApprovalId: id, Summary: "click"}, outcome: make(chan approvalOutcome, 1)}
 	}
 	first, second := pending("approval-1"), pending("approval-2")
-	state := &trustState{waiting: []*pendingApproval{first, second}}
+	f := newTrustFixture(t, nil)
+	s := f.s
+	state := &s.trust
+	s.mu.Lock()
+	state.waiting = []*pendingApproval{first, second}
+	s.mu.Unlock()
 	assert.Nil(t, (&trustState{}).approvalsLocked(), "no approval waits")
 
 	resolved := make(chan struct{})
 	go func() {
 		defer close(resolved)
-		state.resolveLocked(first, approvalOutcome{decision: leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ONCE})
-		state.resolveLocked(first, approvalOutcome{decision: leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_DENY})
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.resolveApprovalLocked(first, approvalOutcome{decision: leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ONCE})
+		s.resolveApprovalLocked(first, approvalOutcome{decision: leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_DENY})
 	}()
 	select {
 	case <-resolved:
@@ -1002,6 +1059,9 @@ func TestTrustStateEndsEachApprovalOnce(t *testing.T) {
 	}
 	assert.Equal(t, leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ONCE, (<-first.outcome).decision, "the first outcome wins")
 	assert.Empty(t, first.outcome)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	assert.Equal(t, uint64(1), s.activity.lastSeq(), "the second answer appends nothing")
 	assert.False(t, state.removeLocked(first), "an ended approval no longer waits")
 	assert.Nil(t, state.find("approval-1"))
 
@@ -1013,11 +1073,12 @@ func TestTrustStateEndsEachApprovalOnce(t *testing.T) {
 	assert.Equal(t, "click", state.find("approval-2").approval.GetSummary())
 
 	stop := errors.New("the tab closed")
-	state.withdrawAllLocked(stop)
+	s.withdrawAllApprovalsLocked(stop)
 	assert.ErrorIs(t, (<-second.outcome).err, stop)
 	assert.Empty(t, state.waiting)
-	state.withdrawAllLocked(stop)
+	s.withdrawAllApprovalsLocked(stop)
 	assert.Empty(t, second.outcome, "a withdrawal of nothing sends nothing")
+	assert.Equal(t, uint64(2), s.activity.lastSeq(), "the withdrawal appends one entry")
 }
 
 // An element that the accessibility tree gives no role or name reads as its

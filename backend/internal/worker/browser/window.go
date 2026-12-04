@@ -249,9 +249,31 @@ func (s *Session) showWindowLocked(ctx context.Context, p *Page) error {
 	previous := s.shownPage
 	windowID := p.windowID
 	bounds := p.windowBounds
+	pages := s.sortedPagesLocked()
 	s.mu.Unlock()
 	if windowID == 0 {
 		return &ActionError{Message: "the browser did not report the window of the page"}
+	}
+
+	// A Chromium window can contain several tabs. Guard every page that
+	// could take input in it before restoring or following the window.
+	for _, page := range pages {
+		s.mu.Lock()
+		sameWindow := page.proc == p.proc && page.windowID == windowID
+		lifted := s.controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT && page.inputLifts > 0
+		s.mu.Unlock()
+		if !sameWindow {
+			continue
+		}
+		if lifted {
+			return errGuardNotSet
+		}
+		if err := s.applyPageGuard(ctx, page); err != nil {
+			if previous != nil && previous.windowID == windowID {
+				_ = s.hideWindowLocked(ctx)
+			}
+			return err
+		}
 	}
 	switch {
 	case previous == p:
@@ -459,11 +481,18 @@ func (s *Session) hideNewWindow(ctx context.Context, p *Page) {
 		slog.Debug("browser: find the window of a page", "tab_id", s.tabID, "error", err)
 		return
 	}
+	s.windowMu.Lock()
+	defer s.windowMu.Unlock()
 	s.mu.Lock()
 	p.windowID = found.WindowID
 	shared := s.shownPage != nil && s.shownPage.windowID == found.WindowID
 	s.mu.Unlock()
 	if shared {
+		if err := s.applyPageGuard(ctx, p); errors.Is(err, errGuardNotSet) {
+			if hideErr := s.hideWindowLocked(ctx); hideErr != nil {
+				slog.Error("browser: hide the window of a page that takes input", "tab_id", s.tabID, "page_id", p.id, "error", hideErr)
+			}
+		}
 		return
 	}
 	if err := setWindowBounds(ctx, p.proc, found.WindowID, &cdpbrowser.Bounds{WindowState: cdpbrowser.WindowStateMinimized}); err != nil {
@@ -587,17 +616,26 @@ func (s *Session) syncInputGuard() {
 // serializes the decision with its call, so two syncs never send opposite
 // calls out of order. A set that fails hides the page's shown window.
 func (s *Session) syncPageGuard(p *Page) error {
+	ctx, cancel := context.WithTimeout(s.m.ctx, pageCallTimeout)
+	defer cancel()
+	err := s.applyPageGuard(ctx, p)
+	if errors.Is(err, errGuardNotSet) {
+		s.hideWindowOf(p)
+	}
+	return err
+}
+
+// applyPageGuard sets or lifts the flag without changing window visibility.
+// A caller that holds windowMu handles the hide itself when a set fails.
+func (s *Session) applyPageGuard(ctx context.Context, p *Page) error {
 	s.guardMu.Lock()
+	defer s.guardMu.Unlock()
 	s.mu.Lock()
 	want, have, stopped := s.guardWantedLocked(p), p.ignoringInput, p.stopped
 	s.mu.Unlock()
 	if stopped || want == have {
-		// A page that left the session takes no call.
-		s.guardMu.Unlock()
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(s.m.ctx, pageCallTimeout)
-	defer cancel()
 	// Past the dialog race of Page.call: the browser takes the flag while a
 	// JavaScript dialog is open.
 	err := p.proc.conn.Call(ctx, p.sessionID, input.CommandSetIgnoreInputEvents, &input.SetIgnoreInputEventsParams{Ignore: want}, nil)
@@ -605,9 +643,9 @@ func (s *Session) syncPageGuard(p *Page) error {
 		s.mu.Lock()
 		p.ignoringInput = want
 		s.mu.Unlock()
+		return nil
 	}
-	s.guardMu.Unlock()
-	if err == nil || p.isStopped() {
+	if p.isStopped() {
 		return nil
 	}
 	if !want {
@@ -615,7 +653,6 @@ func (s *Session) syncPageGuard(p *Page) error {
 		return fmt.Errorf("lift the input guard of the page: %w", err)
 	}
 	slog.Error("browser: set the input guard of a page again; hiding its window", "tab_id", s.tabID, "page_id", p.id, "error", err)
-	s.hideWindowOf(p)
 	return fmt.Errorf("%w: %w", errGuardNotSet, err)
 }
 
@@ -632,7 +669,7 @@ func (s *Session) hideWindowOf(p *Page) {
 	s.windowMu.Lock()
 	defer s.windowMu.Unlock()
 	s.mu.Lock()
-	shown := s.shownPage == p
+	shown := s.shownPage != nil && s.shownPage.proc == p.proc && s.shownPage.windowID == p.windowID
 	s.mu.Unlock()
 	if !shown {
 		return

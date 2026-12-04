@@ -161,7 +161,6 @@ test.describe('leapmux browser', () => {
 
     const requests = (await browserCLI(cli, [
       'network',
-      'list',
       '--all',
       '--tab',
       tabId,

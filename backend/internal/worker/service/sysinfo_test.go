@@ -173,3 +173,21 @@ func TestGetWorkerSystemInfoReportsAnUnavailableBrowser(t *testing.T) {
 		InstallCommand: "leapmux worker browser install",
 	}, resp.GetBrowser()), "got %v", resp.GetBrowser())
 }
+
+func TestGetWorkerSystemInfoReportsWhyTheBrowserIsDisabled(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, writer := setupTestService(t)
+	svc.BrowserEnabled = false
+	fake := newFakeBrowserManager(svc)
+	fake.availability = &browser.Availability{Available: true}
+	svc.Browsers = fake
+
+	dispatch(dispatcher, leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, &leapmuxv1.GetWorkerSystemInfoRequest{}, writer)
+	require.Empty(t, writer.errors)
+	require.Len(t, writer.responses, 1)
+	var response leapmuxv1.GetWorkerSystemInfoResponse
+	require.NoError(t, proto.Unmarshal(writer.responses[0].GetPayload(), &response))
+	assert.False(t, response.GetBrowser().GetEnabled())
+	assert.True(t, response.GetBrowser().GetAvailable())
+	assert.Contains(t, response.GetBrowser().GetReason(), "--browser-enabled=false")
+}

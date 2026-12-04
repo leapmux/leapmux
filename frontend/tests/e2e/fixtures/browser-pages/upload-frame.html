@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Embedded file upload</title>
+  <style>
+    body { margin: 0; }
+    iframe, input { height: 160px; width: 320px; border: 0; }
+  </style>
+</head>
+<body>
+  <script>
+    if (location.search === '?child') {
+      const input = document.createElement('input')
+      input.type = 'file'
+      input.setAttribute('aria-label', 'Attachment')
+      input.addEventListener('change', async () => {
+        const file = input.files[0]
+        parent.postMessage({ name: file.name, text: await file.text() }, '*')
+      })
+      document.body.append(input)
+      parent.postMessage('ready', '*')
+    } else {
+      const frame = document.createElement('iframe')
+      frame.id = 'destination'
+      frame.title = 'Upload destination'
+      frame.src = '/other-origin/upload-frame.html?child'
+      addEventListener('message', (event) => {
+        if (event.source !== frame.contentWindow)
+          return
+        if (event.data === 'ready')
+          window.uploadFrameReady = true
+        else
+          window.uploadedFile = event.data
+      })
+      document.body.append(frame)
+    }
+  </script>
+</body>
+</html>

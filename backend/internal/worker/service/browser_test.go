@@ -2,10 +2,12 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -78,7 +80,7 @@ func browserRequest(method, tabID string) proto.Message {
 	case leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure:
 		return &leapmuxv1.ListBrowserTabsRequest{}
 	case leapmuxv1connect.WorkerBrowserServiceSetBrowserPickerProcedure:
-		return &leapmuxv1.SetBrowserPickerRequest{TabId: tabID, Active: true}
+		return &leapmuxv1.SetBrowserPickerRequest{TabId: tabID, Active: true, ActivationId: "activation-1"}
 	case leapmuxv1connect.WorkerBrowserServiceListBrowserDevServersProcedure:
 		return &leapmuxv1.ListBrowserDevServersRequest{}
 	case leapmuxv1connect.WorkerBrowserServiceReadBrowserRecordingProcedure:
@@ -511,14 +513,6 @@ func TestBrowserWatchStream(t *testing.T) {
 	view, _, _ := viewer.snapshot()
 	assert.Equal(t, browser.ViewSize{Width: 800, Height: 600, DPR: 1}, view)
 
-	resize, err := proto.Marshal(&leapmuxv1.WatchBrowserRequest{TabId: "b-watch", View: &leapmuxv1.BrowserViewSize{Width: 1024, Height: 700, DevicePixelRatio: 2}, AckFrameSeq: 1})
-	require.NoError(t, err)
-	w.deliverStreamRequest(resize, false)
-	eventuallyTrue(t, "the resize", func() bool {
-		view, acks, _ := viewer.snapshot()
-		return view == browser.ViewSize{Width: 1024, Height: 700, DPR: 2} && len(acks) > 0
-	})
-
 	returned := make(chan struct{})
 	go func() {
 		w.deliverStreamRequest([]byte{0xff, 0x01, 0x02}, false)
@@ -542,6 +536,15 @@ func TestBrowserWatchStream(t *testing.T) {
 		}
 		return false
 	})
+
+	resize, err := proto.Marshal(&leapmuxv1.WatchBrowserRequest{TabId: "b-watch", View: &leapmuxv1.BrowserViewSize{Width: 1024, Height: 700, DevicePixelRatio: 2}, AckFrameSeq: 1})
+	require.NoError(t, err)
+	w.deliverStreamRequest(resize, false)
+	eventuallyTrue(t, "the resize", func() bool {
+		view, acks, _ := viewer.snapshot()
+		return view == browser.ViewSize{Width: 1024, Height: 700, DPR: 2} && len(acks) > 0
+	})
+
 	session.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
 	eventuallyTrue(t, "the state change", func() bool {
 		w.mu.Lock()
@@ -1033,13 +1036,16 @@ func TestBrowserSetPickerReachesTheSession(t *testing.T) {
 	svc, d, fake := setupBrowserService(t)
 	registerStoredBrowserTab(t, svc, "b-pick", "")
 	for _, active := range []bool{true, false} {
-		w := callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceSetBrowserPickerProcedure, &leapmuxv1.SetBrowserPickerRequest{TabId: "b-pick", Active: active})
+		w := callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceSetBrowserPickerProcedure, &leapmuxv1.SetBrowserPickerRequest{TabId: "b-pick", Active: active, ActivationId: "activation-1"})
 		requireBrowserAllowed(t, w, "SetBrowserPicker")
 	}
 	session := fake.session("b-pick")
 	session.mu.Lock()
 	defer session.mu.Unlock()
-	assert.Equal(t, []bool{true, false}, session.pickerCalls)
+	assert.Equal(t, []pickerCall{
+		{active: true, activationID: "activation-1"},
+		{active: false, activationID: "activation-1"},
+	}, session.pickerCalls)
 }
 
 // A binding needs a tab that exists, writes the row even when no session is
@@ -1176,6 +1182,39 @@ func awaitWatchEnd(t *testing.T, done <-chan struct{}) {
 	}
 }
 
+type refusingInitialBrowserStateWriter struct{ *testResponseWriter }
+
+func (w refusingInitialBrowserStateWriter) SendStream(message *leapmuxv1.InnerStreamMessage) error {
+	if err := w.testResponseWriter.SendStream(message); err != nil {
+		return err
+	}
+	return errors.New("the viewer disconnected")
+}
+
+func TestBrowserWatchSendsInitialStateBeforeOpeningTheSession(t *testing.T) {
+	t.Parallel()
+	svc, d, fake := setupBrowserService(t)
+	const tabID = "b-startup-order"
+	registerStoredBrowserTab(t, svc, tabID, "")
+	_, err := fake.Session(t.Context(), browser.SessionKey{UserID: testTabOwner, TabID: tabID, Restored: true})
+	require.NoError(t, err)
+	session := fake.session(tabID)
+	require.NotNil(t, session)
+	session.state.Status = leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED
+	started := false
+	session.onEnsureOpen = func() { started = true }
+
+	writer := refusingInitialBrowserStateWriter{newTestWriter()}
+	done := startBrowserWatch(t, d, writer, tabID)
+	awaitWatchEnd(t, done)
+	messages := writer.streamsSnapshot()
+	require.Len(t, messages, 1)
+	var event leapmuxv1.BrowserEvent
+	require.NoError(t, proto.Unmarshal(messages[0].GetPayload(), &event))
+	assert.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED, event.GetState().GetStatus())
+	assert.False(t, started, "the viewer must receive the initial state before the Watch call starts the browser")
+}
+
 // A session that closes, because its tab closed, ends the stream with End and
 // releases the viewer and the hold.
 func TestBrowserWatchEndsWhenTheSessionCloses(t *testing.T) {
@@ -1240,37 +1279,40 @@ func TestBrowserWatchWithoutAStreamBinding(t *testing.T) {
 	fake.mu.Unlock()
 }
 
-// A client frame that carries an older acknowledgement, as a reordered frame
-// does, keeps the newest one: the viewer is never told that fewer frames
-// arrived.
-func TestBrowserWatchKeepsTheNewestAcknowledgement(t *testing.T) {
+func TestBrowserWatchIgnoresAcknowledgementsForUnsentFrames(t *testing.T) {
 	t.Parallel()
 	svc, d, fake := setupBrowserService(t)
 	registerStoredBrowserTab(t, svc, "b-ack", "")
 	w := newTestWriter()
 	done := startBrowserWatch(t, d, w, "b-ack")
+	defer func() {
+		w.deliverStreamRequest(nil, true)
+		awaitWatchEnd(t, done)
+	}()
 	viewer := watchViewer(t, w, fake, "b-ack")
-	deliver := func(req *leapmuxv1.WatchBrowserRequest) {
-		raw, err := proto.Marshal(req)
+	deliver := func(seq uint64, width int32) {
+		raw, err := proto.Marshal(&leapmuxv1.WatchBrowserRequest{
+			TabId: "b-ack", AckFrameSeq: seq,
+			View: &leapmuxv1.BrowserViewSize{Width: width, Height: 480, DevicePixelRatio: 1},
+		})
 		require.NoError(t, err)
 		w.deliverStreamRequest(raw, false)
+		eventuallyTrue(t, "the client frame's resize", func() bool {
+			view, _, _ := viewer.snapshot()
+			return view.Width == int(width)
+		})
 	}
 
-	deliver(&leapmuxv1.WatchBrowserRequest{TabId: "b-ack", AckFrameSeq: 5})
-	eventuallyTrue(t, "the acknowledgement", func() bool {
-		_, acks, _ := viewer.snapshot()
-		return len(acks) > 0
-	})
-	deliver(&leapmuxv1.WatchBrowserRequest{TabId: "b-ack", AckFrameSeq: 3, View: &leapmuxv1.BrowserViewSize{Width: 640, Height: 480, DevicePixelRatio: 1}})
-	eventuallyTrue(t, "the second client frame", func() bool {
-		view, acks, _ := viewer.snapshot()
-		return view.Width == 640 && len(acks) > 1
-	})
+	viewer.frames <- &leapmuxv1.BrowserFrame{Seq: 5, PageId: "p1", Jpeg: []byte{0xff, 0xd8}}
+	eventuallyTrue(t, "the delivered frame", func() bool { return len(streamedFrameSeqs(t, w)) == 1 })
+	deliver(99, 641)
+	deliver(5, 642)
+	deliver(4, 643)
+	// A second valid frame synchronizes with the previous acknowledgement.
+	viewer.frames <- &leapmuxv1.BrowserFrame{Seq: 6, PageId: "p1", Jpeg: []byte{0xff, 0xd8}}
+	eventuallyTrue(t, "the second delivered frame", func() bool { return len(streamedFrameSeqs(t, w)) == 2 })
 	_, acks, _ := viewer.snapshot()
-	assert.Equal(t, []uint64{5, 5}, acks)
-
-	w.deliverStreamRequest(nil, true)
-	awaitWatchEnd(t, done)
+	assert.Equal(t, []uint64{5}, acks)
 }
 
 // ---- Upload staging ----------------------------------------------------------
@@ -1368,15 +1410,24 @@ func TestBrowserAgentUploadOfTwoFilesThatShareAName(t *testing.T) {
 
 func TestCopyAgentUploadBatchRemovesItsCopiesOnFailure(t *testing.T) {
 	t.Parallel()
-	root, err := filepath.EvalSymlinks(t.TempDir())
+	rootDir, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
+	root, err := os.OpenRoot(rootDir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = root.Close() })
 	staging := t.TempDir()
-	first := writeUploadFile(t, filepath.Join(root, "first.txt"), "first")
-	other, err := copyAgentUploadBatch(root, staging, []string{first})
+	first := writeUploadFile(t, filepath.Join(rootDir, "first.txt"), "first")
+	second := writeUploadFile(t, filepath.Join(rootDir, "second.txt"), "second")
+	firstChecked, err := checkUploadPath(root, first)
+	require.NoError(t, err)
+	secondChecked, err := checkUploadPath(root, second)
+	require.NoError(t, err)
+	other, err := copyAgentUploadBatch(root, staging, []checkedUpload{firstChecked})
 	require.NoError(t, err)
 	require.Len(t, other, 1)
 
-	paths, err := copyAgentUploadBatch(root, staging, []string{first, filepath.Join(root, "missing.txt")})
+	require.NoError(t, os.Remove(second))
+	paths, err := copyAgentUploadBatch(root, staging, []checkedUpload{firstChecked, secondChecked})
 	require.ErrorContains(t, err, "cannot be read")
 	assert.Empty(t, paths)
 	assert.NoDirExists(t, filepath.Join(staging, "2"), "the failed batch leaves no partial copies")
@@ -1411,10 +1462,10 @@ func TestBrowserAgentUploadSizeLimit(t *testing.T) {
 	assert.EqualValues(t, maxAgentUploadBytes, info.Size(), "the copy holds the whole file")
 }
 
-// inside compares path components, not string prefixes: a name that starts
+// insideRelativePath compares path components, not string prefixes: a name that starts
 // with two dots lies inside, and a sibling whose name extends the root's does
 // not.
-func TestInsideComparesPathComponents(t *testing.T) {
+func TestInsideRelativePathComparesPathComponents(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join(t.TempDir(), "repo")
 	for _, tc := range []struct {
@@ -1430,6 +1481,277 @@ func TestInsideComparesPathComponents(t *testing.T) {
 		{root + "-sibling", false},
 		{filepath.Join(root, "..", "x"), false},
 	} {
-		assert.Equal(t, tc.want, inside(root, tc.path), "path %s", tc.path)
+		relativePath, err := filepath.Rel(root, tc.path)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, insideRelativePath(relativePath), "path %s", tc.path)
 	}
+}
+
+func TestBrowserCloseSerializesRowRetirement(t *testing.T) {
+	t.Parallel()
+	for _, closeKind := range []string{"direct", "reconciliation", "creation cancellation"} {
+		t.Run(closeKind, func(t *testing.T) {
+			svc, d, fake := setupBrowserService(t)
+			const tabID = "b-closing-locked"
+			if closeKind == "creation cancellation" {
+				seedPendingBrowserCreation(t, svc, tabID, "agent-tab")
+			}
+			registerStoredBrowserTab(t, svc, tabID, "agent-tab")
+			unlock := sync.OnceFunc(svc.browserTabs.lock(tabID))
+			t.Cleanup(unlock)
+			done := make(chan struct{})
+			w := newTestWriter()
+			go func() {
+				defer close(done)
+				if closeKind == "reconciliation" {
+					svc.CloseTabForReconcile(leapmuxv1.TabType_TAB_TYPE_BROWSER, "user-1", tabID)
+					return
+				}
+				dispatchBrowserCaller(d, browserUserCaller(), leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER), w)
+			}()
+			waitForBrowserTabLockReferences(t, svc, tabID, 2)
+			_, err := svc.TabPayloads.Get(t.Context(), "user-1", tabID)
+			assert.NoError(t, err, "the row remains readable while another call holds the lock")
+			unlock()
+			<-done
+			assert.Empty(t, w.errors)
+			closed, rowGone := fake.calls()
+			assert.Equal(t, []string{"user-1/" + tabID}, closed)
+			assert.Equal(t, []bool{true}, rowGone)
+		})
+	}
+}
+
+func waitForBrowserTabLockReferences(t *testing.T, svc *Service, tabID string, count int) {
+	t.Helper()
+	eventuallyTrue(t, "the Browser tab callers to reach the lock", func() bool {
+		svc.browserTabs.mu.Lock()
+		defer svc.browserTabs.mu.Unlock()
+		l := svc.browserTabs.locks[tabID]
+		return l != nil && l.refs == count
+	})
+}
+
+func TestBrowserArchivePrecedesAvailabilityAndPolicyOnTheDefaultTab(t *testing.T) {
+	t.Parallel()
+	svc, d, fake := setupBrowserService(t)
+	registerStoredBrowserTab(t, svc, "b-archived", "agent-tab")
+	_, err := svc.ApplyTabArchiveState(t.Context(), leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED,
+		userid.MustNew("user-1"),
+		[]*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_BROWSER, TabId: "b-archived"}})
+	require.NoError(t, err)
+	agent := browserAgentCaller("agent-tab")
+	for _, enabled := range []bool{false, true} {
+		svc.BrowserEnabled = enabled
+		for _, policy := range []leapmuxv1.WorkerBrowserAgentPolicy{
+			leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_OFF,
+			leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ON,
+		} {
+			require.NoError(t, svc.browserPolicy.Set(policy))
+			for _, tabID := range []string{"", "b-archived"} {
+				_, refusal := actTarget(t, d, agent, tabID)
+				assert.Equal(t, int32(codes.FailedPrecondition), refusal.code)
+				assert.Contains(t, refusal.message, "archived workspace", "tab %q, enabled %t, policy %s", tabID, enabled, policy)
+			}
+		}
+	}
+	assert.Empty(t, fake.registrations())
+	svc.BrowserEnabled = false
+	_, refusal := actTarget(t, d, browserAgentCaller("no-tab"), "")
+	assert.Equal(t, msgBrowsersDisabled, refusal.message)
+}
+
+func TestBrowserUploadDoesNotStageAfterCloseDuringAdmission(t *testing.T) {
+	t.Parallel()
+	svc, d, fake := setupBrowserService(t)
+	svc.DataDir = t.TempDir()
+	wd := seedUploadingAgent(t, svc, "agent-tab")
+	file := writeUploadFile(t, filepath.Join(wd, "sample.txt"), "sample")
+	const tabID = "b-upload-closing"
+	registerStoredBrowserTab(t, svc, tabID, "agent-tab")
+	session := openBrowserSession(t, d, fake, tabID)
+	require.NoError(t, svc.browserPolicy.Set(leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ASK))
+	admitting := make(chan struct{})
+	continueAdmission := make(chan struct{})
+	session.mu.Lock()
+	session.onAdmit = func() {
+		close(admitting)
+		<-continueAdmission
+	}
+	session.mu.Unlock()
+	done := make(chan *testResponseWriter, 1)
+	go func() { done <- actUpload(t, d, "agent-tab", tabID, file) }()
+	<-admitting
+	w := newTestWriter()
+	dispatchBrowserCaller(d, browserUserCaller(), leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER), w)
+	close(continueAdmission)
+
+	requireNoRejection(t, w)
+	upload := <-done
+	assert.Equal(t, int32(codes.NotFound), browserAnswerError(upload).code)
+	dir, err := browser.TabDir(svc.DataDir, browser.TabDirUploads, tabID)
+	require.NoError(t, err)
+	assert.NoDirExists(t, dir)
+	assert.Empty(t, session.actions())
+}
+
+func TestBrowserOPENRefusalRecordsAnAgentAction(t *testing.T) {
+	t.Parallel()
+	svc, d, fake := setupBrowserService(t)
+	const tabID = "b-admission-log"
+	registerStoredBrowserTab(t, svc, tabID, "agent-tab")
+	session := openBrowserSession(t, d, fake, tabID)
+	require.NoError(t, svc.browserPolicy.Set(leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ASK))
+	for _, message := range []string{"the user denied this action", "the approval timed out"} {
+		session.setAdmitErr(&browser.RefusedError{Message: message})
+		_, refusal := actTarget(t, d, browserAgentCaller("agent-tab"), tabID)
+		assert.Equal(t, int32(codes.FailedPrecondition), refusal.code)
+		assert.Equal(t, message, refusal.message)
+	}
+	_, refusal := actTarget(t, d, browserAgentCaller("unbound-agent"), tabID)
+	assert.Contains(t, refusal.message, errForeignBrowserTab)
+	result, err := session.Activity(&leapmuxv1.BrowserActivityQuery{})
+	require.NoError(t, err)
+	require.Len(t, result.GetEntries(), 2)
+	assert.Equal(t, "the user denied this action", result.GetEntries()[0].GetResult())
+	assert.Equal(t, "the approval timed out", result.GetEntries()[1].GetResult())
+	for _, entry := range result.GetEntries() {
+		assert.Equal(t, "agent-tab", entry.GetAgentId())
+	}
+	assert.Empty(t, session.actions())
+}
+
+func TestBrowserTargetlessListWithholdsPageDataUntilAdmission(t *testing.T) {
+	t.Parallel()
+	svc, d, fake := setupBrowserService(t)
+	const tabID = "b-discovery-only"
+	registerStoredBrowserTab(t, svc, tabID, "agent-tab")
+	session := openBrowserSession(t, d, fake, tabID)
+	require.NoError(t, svc.browserPolicy.Set(leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ASK))
+	tabs := listBrowserTabs(t, d, browserAgentCaller("agent-tab"))
+	require.Len(t, tabs, 1)
+	assert.Equal(t, tabID, tabs[0].GetTabId())
+	assert.Equal(t, "agent-tab", tabs[0].GetOwnerTabId())
+	assert.Empty(t, tabs[0].GetUrl())
+	assert.Empty(t, tabs[0].GetTitle())
+	assert.Empty(t, tabs[0].GetPages())
+	assert.Empty(t, tabs[0].GetActivePageId())
+	assert.Empty(t, session.agentAdmissions(), "discovery asks for no admission")
+}
+
+func TestCopyUploadRefusesSourceReplacementBeforeOpen(t *testing.T) {
+	t.Parallel()
+	rootDir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	root, err := os.OpenRoot(rootDir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = root.Close() })
+	source := writeUploadFile(t, filepath.Join(rootDir, "original.txt"), "original")
+	checked, err := checkUploadPath(root, source)
+	require.NoError(t, err)
+	require.NoError(t, os.Rename(source, filepath.Join(rootDir, "moved.txt")))
+	writeUploadFile(t, source, "replacement")
+
+	target := filepath.Join(t.TempDir(), "staged.txt")
+	require.ErrorContains(t, copyUpload(root, checked, target), "changed while it was uploaded")
+	assert.NoFileExists(t, target)
+}
+
+func TestBrowserPageListTargetsTheDefaultAndWaitsForOPENApproval(t *testing.T) {
+	t.Parallel()
+	svc, d, fake := setupBrowserService(t)
+	registerStoredBrowserTab(t, svc, "b-older", "agent-tab")
+	registerStoredBrowserTab(t, svc, "b-newer", "agent-tab")
+	registerStoredBrowserTab(t, svc, "b-foreign", "other-agent")
+	setCreatedAt(t, svc, "b-older", "2026-12-02T10:00:00.000Z")
+	setCreatedAt(t, svc, "b-newer", "2026-12-02T10:00:00.000Z")
+	setCreatedAt(t, svc, "b-foreign", "2026-12-03T10:00:00.000Z")
+	older := openBrowserSession(t, d, fake, "b-older")
+	newer := openBrowserSession(t, d, fake, "b-newer")
+	require.NoError(t, svc.browserPolicy.Set(leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ASK))
+	caller := browserAgentCaller("agent-tab")
+	method := leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure
+
+	discovered := listBrowserTabs(t, d, caller)
+	assert.Equal(t, []string{"b-newer", "b-older"}, summaryIDs(discovered))
+	for _, summary := range discovered {
+		assert.Empty(t, summary.GetPages())
+		assert.Empty(t, summary.GetTitle())
+		assert.Empty(t, summary.GetUrl())
+	}
+
+	newer.setAdmitErr(&browser.RefusedError{Message: "the user denied this action"})
+	req := &leapmuxv1.ListBrowserTabsRequest{TabId: proto.String(""), ApprovalTimeoutMs: 90000}
+	w := callBrowser(t, d, caller, method, req)
+	requireBrowserCode(t, w, codes.FailedPrecondition, "the user denied")
+	assert.Empty(t, w.responsesSnapshot())
+	assert.Equal(t, []fakeAdmission{{agentTabID: "agent-tab", summary: "page list", approvalTimeoutMs: 90000}}, newer.agentAdmissions())
+	assert.Empty(t, older.agentAdmissions())
+
+	newer.setAdmitErr(nil)
+	w = callBrowser(t, d, caller, method, req)
+	var resp leapmuxv1.ListBrowserTabsResponse
+	requireBrowserAllowed(t, w, "the user allowed the page list")
+	require.Len(t, w.responsesSnapshot(), 1)
+	require.NoError(t, proto.Unmarshal(w.responsesSnapshot()[0].GetPayload(), &resp))
+	require.Equal(t, []string{"b-newer"}, summaryIDs(resp.GetTabs()))
+	assert.Equal(t, "p1", resp.GetTabs()[0].GetActivePageId())
+	assert.Equal(t, "Fake page", resp.GetTabs()[0].GetTitle())
+
+	discovered = listBrowserTabs(t, d, caller)
+	require.Len(t, discovered, 2)
+	assert.Equal(t, "Fake page", discovered[0].GetTitle())
+	assert.Empty(t, discovered[1].GetPages())
+	w = callBrowser(t, d, caller, method, &leapmuxv1.ListBrowserTabsRequest{TabId: proto.String("b-foreign")})
+	requireBrowserCode(t, w, codes.FailedPrecondition, errForeignBrowserTab)
+}
+
+func TestBrowserActSeparatesMissingDefaultFromAnExplicitTarget(t *testing.T) {
+	t.Parallel()
+	_, d, _ := setupBrowserService(t)
+	caller := browserAgentCaller("agent-tab")
+	method := leapmuxv1connect.WorkerBrowserServiceActOnBrowserProcedure
+	req := &leapmuxv1.ActOnBrowserRequest{
+		Target:               &leapmuxv1.BrowserTarget{},
+		Action:               &leapmuxv1.ActOnBrowserRequest_NavigateUrl{NavigateUrl: "about:blank"},
+		ReportMissingDefault: true,
+	}
+	w := callBrowser(t, d, caller, method, req)
+	require.Zero(t, browserAnswerError(w).code)
+	var resp leapmuxv1.ActOnBrowserResponse
+	require.Len(t, w.responsesSnapshot(), 1)
+	require.NoError(t, proto.Unmarshal(w.responsesSnapshot()[0].GetPayload(), &resp))
+	assert.True(t, resp.GetMissingDefault())
+	assert.Nil(t, resp.GetTarget())
+
+	for _, target := range []*leapmuxv1.BrowserTarget{{TabId: "b-missing"}, {PageId: "p9"}} {
+		req.Target = target
+		w := callBrowser(t, d, caller, method, req)
+		requireBrowserCode(t, w, codes.NotFound, "")
+	}
+	req.Target = &leapmuxv1.BrowserTarget{}
+	req.ExpectUrlPrefix = "http://localhost:5173/current"
+	w = callBrowser(t, d, caller, method, req)
+	requireBrowserCode(t, w, codes.NotFound, "")
+}
+
+func TestBrowserBindRefusesWhenItsPayloadUpdateAffectsNoRow(t *testing.T) {
+	t.Parallel()
+	svc, d, fake := setupBrowserService(t)
+	const tabID = "b-bind-no-update"
+	registerStoredBrowserTab(t, svc, tabID, "")
+	session := openBrowserSession(t, d, fake, tabID)
+	_, err := svc.DB.ExecContext(t.Context(), `
+		CREATE TRIGGER omit_browser_update BEFORE UPDATE OF payload ON worker_tab_payloads
+		WHEN OLD.tab_id = 'b-bind-no-update'
+		BEGIN
+			SELECT RAISE(IGNORE);
+		END;
+	`)
+	require.NoError(t, err)
+	w := callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceBindBrowserTabProcedure,
+		&leapmuxv1.BindBrowserTabRequest{TabId: tabID, AgentId: "agent-proposed"})
+	requireBrowserCode(t, w, codes.NotFound, tabID)
+	assert.Empty(t, session.boundAgent())
+	assert.Empty(t, storedBrowserPayload(t, svc, tabID).GetBoundAgentId())
 }

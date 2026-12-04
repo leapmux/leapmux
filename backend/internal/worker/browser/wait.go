@@ -50,40 +50,55 @@ func (s *Session) Wait(ctx context.Context, req *leapmuxv1.WaitForBrowserRequest
 	if err != nil {
 		return nil, err
 	}
+	waitCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	deadline := clock.NewTimer(timeout, "browser", "wait")
+	defer deadline.Stop()
+	go func() {
+		select {
+		case <-deadline.C:
+			cancel(context.DeadlineExceeded)
+		case <-waitCtx.Done():
+		}
+	}()
+
 	var p *Page
-	if cond.needsPage {
-		if err := s.EnsureOpen(ctx); err != nil {
+	result := func(met bool, err error) (*leapmuxv1.WaitForBrowserResponse, error) {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		elapsed := clock.Since(start)
+		if elapsed >= timeout || context.Cause(waitCtx) == context.DeadlineExceeded {
+			return s.waitResult(p, false, elapsed), nil
+		}
+		if err != nil {
 			return nil, err
 		}
+		return s.waitResult(p, met, elapsed), nil
+	}
+	if cond.needsPage {
+		if err := s.EnsureOpen(waitCtx); err != nil {
+			return result(false, err)
+		}
 		if p, err = s.page(req.GetTarget().GetPageId()); err != nil {
-			return nil, err
+			return result(false, err)
 		}
 	}
 	changes, unsubscribe := s.Subscribe()
 	defer unsubscribe()
-	deadline := clock.NewTimer(timeout, "browser", "wait")
-	defer deadline.Stop()
 	for {
-		met, err := cond.check(ctx, s, p)
-		if err != nil {
-			return nil, err
+		met, err := cond.check(waitCtx, s, p)
+		if met || err != nil {
+			return result(met, err)
 		}
-		if met {
-			return s.waitResult(p, true, clock.Since(start)), nil
-		}
-		timedOut, err := s.waitForChange(ctx, changes, deadline.C, cond.polled)
-		if err != nil {
-			return nil, err
-		}
-		if timedOut {
-			return s.waitResult(p, false, clock.Since(start)), nil
+		if err := s.waitForChange(waitCtx, changes, cond.polled); err != nil {
+			return result(false, err)
 		}
 	}
 }
 
-// waitForChange waits for a state change, the next poll of a polled
-// condition, or the deadline, and reports whether the deadline passed.
-func (s *Session) waitForChange(ctx context.Context, changes <-chan struct{}, deadline <-chan time.Time, polled bool) (bool, error) {
+// waitForChange waits for a state change, the next poll, or cancellation.
+func (s *Session) waitForChange(ctx context.Context, changes <-chan struct{}, polled bool) error {
 	var poll <-chan time.Time
 	if polled {
 		timer := s.m.clock.NewTimer(waitPoll, "browser", "wait-poll")
@@ -92,13 +107,11 @@ func (s *Session) waitForChange(ctx context.Context, changes <-chan struct{}, de
 	}
 	select {
 	case <-changes:
-		return false, nil
+		return nil
 	case <-poll:
-		return false, nil
-	case <-deadline:
-		return true, nil
+		return nil
 	case <-ctx.Done():
-		return false, ctx.Err()
+		return ctx.Err()
 	}
 }
 

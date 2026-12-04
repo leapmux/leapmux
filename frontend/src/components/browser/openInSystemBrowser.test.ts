@@ -1,6 +1,8 @@
 import type { SystemBrowserDeps } from './openInSystemBrowser'
 import type { CreateTunnelResult, TunnelConfig, TunnelInfo } from '~/api/platformBridge'
 import type { WorkerTrustScope } from '~/context/AuthContext'
+import { once } from 'node:events'
+import { createConnection, createServer } from 'node:net'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { tunnelKeyMismatchMessage } from '~/components/workers/tunnelKeyMismatch'
 import { movedPortMessage, openInSystemBrowser } from './openInSystemBrowser'
@@ -254,15 +256,74 @@ describe('openInSystemBrowser', () => {
   // The whole 127.0.0.0/8 block is loopback, and the tunnel dials the address
   // that the page states.
   it('tunnels a page on another address of the IPv4 loopback block', async () => {
-    const tunnels = fakeTunnels([], created(8000, { targetAddr: '127.0.0.2', targetPort: 8000 }))
+    const tunnels = fakeTunnels([], created(8000, { targetAddr: '127.0.0.2', targetPort: 8000, bindAddr: '127.0.0.2' }))
     await openInSystemBrowser({ workerId: 'w-remote', url: 'http://127.0.0.2:8000/' }, deps(tunnels))
     expect(tunnels.add.mock.calls[0]?.[0]).toMatchObject({
       targetAddr: '127.0.0.2',
       targetPort: 8000,
-      bindAddr: '127.0.0.1',
+      bindAddr: '127.0.0.2',
       bindPort: 8000,
     })
     expect(bridge.openExternalUrl).toHaveBeenCalledExactlyOnceWith('http://127.0.0.2:8000/')
+  })
+
+  it('creates a matching loopback listener when a tunnel has a different bind address', async () => {
+    const tunnels = fakeTunnels([
+      {
+        id: 'different-bind',
+        workerId: 'w-remote',
+        type: 'port_forward',
+        targetAddr: '127.0.0.2',
+        targetPort: 8000,
+        bindAddr: '::1',
+        bindPort: 6100,
+      },
+    ], created(8000, { targetAddr: '127.0.0.2', targetPort: 8000, bindAddr: '127.0.0.2' }))
+    await openInSystemBrowser({ workerId: 'w-remote', url: 'https://127.0.0.2:8000/settings' }, deps(tunnels))
+    expect(tunnels.add).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ bindAddr: '127.0.0.2' }), SCOPE)
+    expect(bridge.openExternalUrl).toHaveBeenCalledExactlyOnceWith('https://127.0.0.2:8000/settings')
+  })
+
+  it('opens a reachable local listener when the requested literal cannot bind', async () => {
+    const listener = createServer(socket => socket.end())
+    try {
+      const tunnels = fakeTunnels([])
+      tunnels.add.mockImplementation(async (config) => {
+        if (config.bindAddr !== '127.0.0.1')
+          throw new Error('address unavailable')
+        listener.listen(0, config.bindAddr)
+        await once(listener, 'listening')
+        const address = listener.address()
+        if (!address || typeof address === 'string')
+          throw new Error('the listener has no TCP address')
+        return created(address.port, { bindAddr: address.address })
+      })
+      const desktop = deps(tunnels)
+      desktop.isLocalWorker = id => id === 'w-local'
+      await openInSystemBrowser({ workerId: 'w-remote', url: 'https://127.0.0.2:8000/settings?q=1#top' }, desktop)
+      expect(tunnels.add).toHaveBeenLastCalledWith(expect.objectContaining({
+        workerId: 'w-remote',
+        bindAddr: '127.0.0.1',
+        targetAddr: '127.0.0.2',
+      }), SCOPE)
+      const opened = new URL(bridge.openExternalUrl.mock.calls[0]![0])
+      expect(opened.protocol).toBe('https:')
+      expect(opened.hostname).toBe('127.0.0.1')
+      expect(opened.pathname + opened.search + opened.hash).toBe('/settings?q=1#top')
+      const socket = createConnection({
+        host: opened.hostname,
+        port: Number(opened.port),
+      })
+      try {
+        await once(socket, 'connect')
+      }
+      finally {
+        socket.destroy()
+      }
+    }
+    finally {
+      listener.close()
+    }
   })
 
   // The native side may report an IPv6 target with its brackets.

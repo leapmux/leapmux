@@ -185,79 +185,88 @@ describe('createBrowserStore', () => {
   })
 
   describe('the restart notice', () => {
+    const restart = { id: 'first-restart' }
+
+    it('notices a restart that already finished before this client started watching', () => {
+      const store = createBrowserStore()
+      const resumed = state({ restart })
+      store.applyState('b1', resumed)
+      expect(store.restartNotice('b1')?.id).toBe(restart.id)
+
+      store.dismissRestartNotice('b1', restart.id)
+      store.applyState('b1', resumed)
+      expect(store.restartNotice('b1')).toBeUndefined()
+
+      store.applyState('b1', state({
+        restart: { id: 'second-restart' },
+      }))
+      store.dismissRestartNotice('b1', restart.id)
+      expect(store.restartNotice('b1')?.id).toBe('second-restart')
+    })
+
     it('raises once a suspended session is ready again, through starting', () => {
       const store = createBrowserStore()
-      store.applyState('b1', state({ status: BrowserSessionStatus.SUSPENDED }))
-      expect(store.restartNotice('b1')).toBe(false)
-      store.applyState('b1', state({ status: BrowserSessionStatus.STARTING }))
-      expect(store.restartNotice('b1')).toBe(false)
-      store.applyState('b1', state({ status: BrowserSessionStatus.READY }))
-      expect(store.restartNotice('b1')).toBe(true)
+      store.applyState('b1', state({ status: BrowserSessionStatus.SUSPENDED, restart }))
+      expect(store.restartNotice('b1')).toBeUndefined()
+      store.applyState('b1', state({ status: BrowserSessionStatus.STARTING, restart }))
+      expect(store.restartNotice('b1')).toBeUndefined()
+      store.applyState('b1', state({ restart }))
+      expect(store.restartNotice('b1')?.id).toBe(restart.id)
     })
 
     it('stays down for a session that was never suspended', () => {
       const store = createBrowserStore()
       store.applyState('b1', state({ status: BrowserSessionStatus.STARTING }))
-      store.applyState('b1', state({ status: BrowserSessionStatus.READY }))
-      expect(store.restartNotice('b1')).toBe(false)
+      store.applyState('b1', state())
+      expect(store.restartNotice('b1')).toBeUndefined()
     })
 
     it('raises only once per restart', () => {
       const store = createBrowserStore()
-      store.applyState('b1', state({ status: BrowserSessionStatus.SUSPENDED }))
-      store.applyState('b1', state({ status: BrowserSessionStatus.READY }))
-      store.dismissRestartNotice('b1')
-      store.applyState('b1', state({ status: BrowserSessionStatus.READY, activePageId: 'p2' }))
-      expect(store.restartNotice('b1')).toBe(false)
+      store.applyState('b1', state({ restart }))
+      store.dismissRestartNotice('b1', restart.id)
+      store.applyState('b1', state({ restart, activePageId: 'p2' }))
+      expect(store.restartNotice('b1')).toBeUndefined()
     })
 
-    // Nothing came back, so nothing restarted.
     it('stays down when the browser turns out to be unavailable', () => {
       const store = createBrowserStore()
-      store.applyState('b1', state({ status: BrowserSessionStatus.SUSPENDED }))
-      store.applyState('b1', state({ status: BrowserSessionStatus.UNAVAILABLE }))
-      store.applyState('b1', state({ status: BrowserSessionStatus.READY }))
-      expect(store.restartNotice('b1')).toBe(false)
+      store.applyState('b1', state({ status: BrowserSessionStatus.SUSPENDED, restart }))
+      store.applyState('b1', state({ status: BrowserSessionStatus.UNAVAILABLE, restart }))
+      expect(store.restartNotice('b1')).toBeUndefined()
     })
 
-    // UNSPECIFIED states nothing, so it neither raises the notice nor
-    // forgets the suspension that a READY then ends.
-    it('keeps a pending restart across a state that states no status', () => {
+    it('waits for a ready state even if an earlier state already identifies the restart', () => {
       const store = createBrowserStore()
-      store.applyState('b1', state({ status: BrowserSessionStatus.SUSPENDED }))
-      store.applyState('b1', state({ status: BrowserSessionStatus.UNSPECIFIED }))
-      expect(store.restartNotice('b1')).toBe(false)
-      store.applyState('b1', state({ status: BrowserSessionStatus.READY }))
-      expect(store.restartNotice('b1')).toBe(true)
+      store.applyState('b1', state({ status: BrowserSessionStatus.UNSPECIFIED, restart }))
+      expect(store.restartNotice('b1')).toBeUndefined()
+      store.applyState('b1', state({ restart }))
+      expect(store.restartNotice('b1')?.id).toBe(restart.id)
     })
 
     it('raises for one tab only', () => {
       const store = createBrowserStore()
-      store.applyState('b1', state({ status: BrowserSessionStatus.SUSPENDED }))
-      store.applyState('b2', state({ tabId: 'b2', status: BrowserSessionStatus.READY }))
-      store.applyState('b1', state({ status: BrowserSessionStatus.READY }))
-      expect(store.restartNotice('b1')).toBe(true)
-      expect(store.restartNotice('b2')).toBe(false)
+      store.applyState('b1', state({ restart }))
+      store.applyState('b2', state({ tabId: 'b2' }))
+      expect(store.restartNotice('b1')?.id).toBe(restart.id)
+      expect(store.restartNotice('b2')).toBeUndefined()
     })
 
-    // A tab id that comes back after a drop is a new tab, and it did not
-    // restart.
     it('forgets a pending restart and a raised notice when the tab is dropped', () => {
       const store = createBrowserStore()
-      store.applyState('b1', state({ status: BrowserSessionStatus.SUSPENDED }))
-      store.applyState('b2', state({ tabId: 'b2', status: BrowserSessionStatus.SUSPENDED }))
-      store.applyState('b2', state({ tabId: 'b2', status: BrowserSessionStatus.READY }))
-      expect(store.restartNotice('b2')).toBe(true)
+      store.applyState('b1', state({ status: BrowserSessionStatus.SUSPENDED, restart }))
+      store.applyState('b2', state({ tabId: 'b2', restart }))
+      expect(store.restartNotice('b2')?.id).toBe(restart.id)
       store.dropTabs(['b1', 'b2'])
-      expect(store.restartNotice('b2')).toBe(false)
-      store.applyState('b1', state({ status: BrowserSessionStatus.READY }))
-      expect(store.restartNotice('b1')).toBe(false)
+      expect(store.restartNotice('b2')).toBeUndefined()
+      store.applyState('b1', state())
+      expect(store.restartNotice('b1')).toBeUndefined()
     })
 
     it('ignores a dismissal for a tab that it never held', () => {
       const store = createBrowserStore()
-      expect(() => store.dismissRestartNotice('never-seen')).not.toThrow()
-      expect(store.restartNotice('never-seen')).toBe(false)
+      expect(() => store.dismissRestartNotice('never-seen', restart.id)).not.toThrow()
+      expect(store.restartNotice('never-seen')).toBeUndefined()
     })
   })
 

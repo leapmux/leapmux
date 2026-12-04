@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { browserCLI, browserPane, clickPageElement, openBrowserTabViaUI, waitForBrowserFrame } from './helpers/browserTabs'
+import { browserCLI, browserPane, clickPageElement, openBrowserTabViaUI, pageElementBoxOnScreen, screenBoxCenter, waitForBrowserFrame } from './helpers/browserTabs'
 import { mintCLITokenForAdmin } from './helpers/cli'
 import { createTestDirectory } from './helpers/runDirectory'
 import { TEST_PAGES_DIR } from './helpers/testPages'
@@ -180,5 +180,144 @@ test.describe('the evidence of a Browser tab', () => {
       tabId,
     ]) as BrowserEval).eval, 'the page receives the chosen file')
       .toContain(`uploaded: report.txt (${readFileSync(fixture).length} bytes)`)
+  })
+
+  test('identifies the cross-origin frame that receives a file', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
+    void authenticatedWorkspace
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const tabId = await openPage(page, testPages.url('upload-frame.html'))
+    await expect.poll(async () => (await browserCLI(cli, [
+      'eval',
+      'Boolean(window.uploadFrameReady)',
+      '--tab',
+      tabId,
+    ]) as BrowserEval).eval).toBe(true)
+    await clickPageElement(page, cli, tabId, 'css=#destination')
+
+    const origin = new URL(testPages.otherOriginUrl('upload-frame.html')).origin
+    const chooser = page.getByTestId('browser-file-chooser')
+    await expect(chooser.getByRole('heading')).toHaveText(`Upload to ${origin}`)
+    const fixture = join(TEST_PAGES_DIR, 'report.txt')
+    const [fileChooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      chooser.getByTestId('browser-file-chooser-choose').click(),
+    ])
+    await fileChooser.setFiles(fixture)
+    await expect(chooser).toBeHidden()
+    await expect.poll(async () => (await browserCLI(cli, [
+      'eval',
+      'window.uploadedFile || null',
+      '--tab',
+      tabId,
+    ]) as BrowserEval).eval)
+      .toEqual({
+        name: 'report.txt',
+        text: readFileSync(fixture, 'utf8'),
+      })
+  })
+})
+
+test.describe('touch input in the Browser tab', () => {
+  test.use({ hasTouch: true })
+
+  test('focuses the local keyboard on a tap and sends its text to the page', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
+    void authenticatedWorkspace
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const tabId = await openPage(page, testPages.url('form.html'))
+    const keyboard = browserPane(page, tabId).getByTestId('browser-keyboard')
+    const point = screenBoxCenter(await pageElementBoxOnScreen(page, cli, tabId, 'css=#email'))
+    await expect(keyboard).not.toBeFocused()
+    await page.touchscreen.tap(point.x, point.y)
+    await expect(keyboard).toBeFocused()
+    await page.keyboard.insertText('ada@example.com')
+    await expect.poll(async () => (await browserCLI(cli, [
+      'eval',
+      'document.querySelector("#email").value',
+      '--tab',
+      tabId,
+    ]) as BrowserEval).eval)
+      .toBe('ada@example.com')
+  })
+})
+
+test.describe('Fit to pane on a high-DPR display', () => {
+  test.use({
+    deviceScaleFactor: 2,
+    viewport: { width: 960, height: 660 },
+  })
+
+  test('fits the page and keeps the canvas filled as the pane grows', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
+    void authenticatedWorkspace
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const tabId = await openPage(page, testPages.url('form.html'))
+    const pane = browserPane(page, tabId)
+    const viewport = pane.getByTestId('browser-viewport')
+    const canvas = viewport.locator('canvas')
+
+    await pane.getByTestId('browser-viewport-menu-trigger').click()
+    await expect(pane.getByTestId('browser-viewport-fit')).toHaveAttribute('aria-checked', 'true')
+    await page.keyboard.press('Escape')
+
+    const expectCurrentFit = async () => {
+      const { width, height } = (await viewport.boundingBox())!
+      const expectedWidth = Math.round(width)
+      const expectedHeight = Math.round(height)
+      await expect.poll(async () => (await browserCLI(cli, [
+        'eval',
+        '[innerWidth, innerHeight, devicePixelRatio]',
+        '--tab',
+        tabId,
+      ]) as BrowserEval).eval).toEqual([expectedWidth, expectedHeight, 2])
+
+      // JPEG pixels are opaque. Sample just inside each corner so a 1× JPEG
+      // letterboxed on the 2× canvas fails even when its aspect is correct.
+      await expect.poll(() => canvas.evaluate((element: HTMLCanvasElement) => {
+        const { width, height } = element
+        const context = element.getContext('2d')
+        const edge = 8
+        if (!context || width <= edge * 2 || height <= edge * 2)
+          return undefined
+        const alpha = (x: number, y: number) => context.getImageData(x, y, 1, 1).data[3]
+        return {
+          width,
+          height,
+          filled: [
+            alpha(edge, edge),
+            alpha(width - edge, edge),
+            alpha(edge, height - edge),
+            alpha(width - edge, height - edge),
+          ]
+            .every(value => value === 255),
+        }
+      })).toEqual({
+        width: Math.round(width * 2),
+        height: Math.round(height * 2),
+        filled: true,
+      })
+      return { width, height }
+    }
+
+    const initial = await expectCurrentFit()
+    await page.setViewportSize({ width: 1210, height: 760 })
+    const grown = await expectCurrentFit()
+    expect(grown.width).toBeGreaterThan(initial.width)
+    expect(grown.height).toBeGreaterThan(initial.height)
+
+    const sizeMenu = pane.getByTestId('browser-viewport-menu-trigger')
+    await sizeMenu.click()
+    await pane.getByTestId('browser-viewport-390x844').click()
+    await expect.poll(async () => Number(await viewport.getAttribute('data-frame-aspect'))).toBeCloseTo(390 / 844, 2)
+    await sizeMenu.click()
+    await pane.getByTestId('browser-viewport-fit').click()
+    await expectCurrentFit()
+
+    await clickPageElement(page, cli, tabId, 'css=#email')
+    await page.keyboard.insertText('retina@example.com')
+    await expect.poll(async () => (await browserCLI(cli, [
+      'eval',
+      'document.querySelector("#email").value',
+      '--tab',
+      tabId,
+    ]) as BrowserEval).eval).toBe('retina@example.com')
   })
 })

@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -252,6 +253,148 @@ func TestWriterPoolPressureShedsALaneAwareVictimDownToItsFloor(t *testing.T) {
 			"the asker's own channel closes rather than the victim being nominated again")
 		assert.Equal(t, []laneShed{{lane: "asker"}}, askerRec.shedList())
 		assertShedToItsFloor(t, pool, victim, rec)
+	})
+}
+
+func TestWriterPoolPressureDoesNotNominateARefilledSurvivorAgain(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			capacity = 1024
+			floor    = 128
+		)
+		pool := NewPool(PoolConfig{Capacity: capacity, MinFloor: floor, MaxFloor: floor})
+		rec := &laneRecorder{}
+		victim := lanePooledWriter(t, pool, rec)
+		shedInitial := make(chan struct{})
+		refillDone := make(chan struct{})
+		victim.cfg.OnLaneShed = func(lane string, frames int, bytes int64) {
+			rec.onLaneShed(lane, frames, bytes)
+			if lane == "initial" {
+				close(shedInitial)
+				<-refillDone
+			}
+		}
+		require.True(t, victim.TryEnqueue(laneFrameOfSize("initial", 1, 600)))
+		asker := lanePooledWriter(t, pool, &laneRecorder{})
+		result := make(chan error, 1)
+		go func() { result <- asker.Enqueue(laneFrameOfSize("first-request", 2, 900)) }()
+
+		<-shedInitial
+		refilled := victim.TryEnqueue(laneFrameOfSize("refilled", 3, 600))
+		close(refillDone)
+		require.True(t, refilled)
+		assert.ErrorIs(t, <-result, ErrLaneShed)
+		assert.Equal(t, []laneShed{{lane: "initial", frames: 1, bytes: 600}}, rec.shedList())
+		assert.Equal(t, int64(600), victim.QueuedBytes())
+
+		require.NoError(t, asker.Enqueue(laneFrameOfSize("second-request", 4, 900)))
+		assert.Equal(t, []laneShed{
+			{lane: "initial", frames: 1, bytes: 600},
+			{lane: "refilled", frames: 1, bytes: 600},
+		}, rec.shedList(), "an independent admission can nominate the writer again")
+		assert.False(t, victim.IsClosed())
+		assert.Zero(t, pool.Evictions())
+		assert.Equal(t, []string{"second-request/4"}, drainLanes(asker))
+	})
+}
+
+func TestWriterPoolPressureAdmitsAReplyAfterTheWriterDrains(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const capacity = 1024
+		pool := NewPool(PoolConfig{Capacity: capacity, MinFloor: capacity, MaxFloor: capacity})
+		rec := &laneRecorder{}
+		writer := lanePooledWriter(t, pool, rec)
+		reachedVerdict := make(chan struct{})
+		drainDone := make(chan struct{})
+		writer.testHookBeforePressureVerdict = func() {
+			close(reachedVerdict)
+			<-drainDone
+		}
+		require.True(t, writer.TryEnqueue(laneFrameOfSize("flood", 1, 900)))
+		result := make(chan error, 1)
+		go func() { result <- writer.Enqueue(laneFrameOfSize("reply", 2, 200)) }()
+
+		<-reachedVerdict
+		drained := drainLanes(writer)
+		close(drainDone)
+
+		assert.Equal(t, []string{"flood/1"}, drained)
+		require.NoError(t, <-result)
+		assert.Empty(t, rec.shedList())
+		assert.Empty(t, rec.giveUpList())
+		assert.Equal(t, int64(200), pool.Used())
+		assert.Equal(t, []string{"reply/2"}, drainLanes(writer))
+		assert.Zero(t, pool.Used())
+	})
+}
+
+func TestWriterPoolPressureKeepsThePeerWhenTheAskerDrainsBeforeTheScan(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			capacity = 1024
+			floor    = 128
+		)
+		pool := NewPool(PoolConfig{Capacity: capacity, MinFloor: floor, MaxFloor: floor})
+		rec := &laneRecorder{}
+		peer := lanePooledWriter(t, pool, rec)
+		asker := lanePooledWriter(t, pool, &laneRecorder{})
+		require.True(t, peer.TryEnqueue(laneFrameOfSize("peer", 1, 450)))
+		require.True(t, asker.TryEnqueue(laneFrameOfSize("backlog", 2, 200)))
+		reachedScan := make(chan struct{})
+		pool.testHookBeforeReclaimScan = func() { close(reachedScan) }
+		result := make(chan error, 1)
+
+		// The pool has already observed pressure by the time the enqueue
+		// reaches the scan. Keep the scan locked until the asker drains.
+		pool.mu.Lock()
+		go func() { result <- asker.Enqueue(laneFrameOfSize("reply", 3, 300)) }()
+		<-reachedScan
+		drained := drainLanes(asker)
+		pool.mu.Unlock()
+
+		assert.Equal(t, []string{"backlog/2"}, drained)
+		require.NoError(t, <-result)
+		assert.Empty(t, rec.shedList())
+		assert.Empty(t, rec.giveUpList())
+		assert.Equal(t, int64(750), pool.Used())
+		assert.Equal(t, []string{"reply/3"}, drainLanes(asker))
+		assert.Equal(t, []string{"peer/1"}, drainLanes(peer))
+	})
+}
+
+func TestWriterPoolPressureKeepsThePeerWhenTheAskerClosesBeforeTheScan(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			capacity = 1024
+			floor    = 128
+		)
+		pool := NewPool(PoolConfig{Capacity: capacity, MinFloor: floor, MaxFloor: floor})
+		rec := &laneRecorder{}
+		peer := lanePooledWriter(t, pool, rec)
+		asker := lanePooledWriter(t, pool, &laneRecorder{})
+		require.True(t, peer.TryEnqueue(laneFrameOfSize("peer", 1, 900)))
+		reachedScan := make(chan struct{})
+		askerClosed := make(chan struct{})
+		pool.testHookBeforeReclaimScan = func() {
+			close(reachedScan)
+			<-askerClosed
+		}
+		result := make(chan error, 1)
+		go func() { result <- asker.Enqueue(laneFrameOfSize("reply", 2, 200)) }()
+
+		<-reachedScan
+		asker.Close()
+		close(askerClosed)
+
+		assert.ErrorIs(t, <-result, ErrClosed)
+		assert.Empty(t, rec.shedList())
+		assert.Empty(t, rec.giveUpList())
+		assert.Equal(t, int64(900), pool.Used())
+		assert.Equal(t, []string{"peer/1"}, drainLanes(peer))
 	})
 }
 

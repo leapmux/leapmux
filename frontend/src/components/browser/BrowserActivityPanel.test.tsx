@@ -19,7 +19,7 @@ vi.mock('~/api/workerRpc', () => ({
   },
 }))
 
-const { ACTIVITY_LIMIT, BrowserActivityPanel, formatClockTime } = await import('./BrowserActivityPanel')
+const { BrowserActivityPanel, formatClockTime } = await import('./BrowserActivityPanel')
 const styles = await import('./BrowserPane.css')
 
 /** A local time on a fixed day, in unix ms, so a test reads the clock it states. */
@@ -123,7 +123,7 @@ describe('BrowserActivityPanel', () => {
       target: { tabId: 'b1' },
       query: {
         case: 'activity',
-        value: { limit: ACTIVITY_LIMIT },
+        value: { limit: 1000 },
       },
     })
 
@@ -389,8 +389,8 @@ describe('BrowserActivityPanel', () => {
     expect(await screen.findByTestId('browser-activity-empty')).toHaveTextContent('No agent has acted in this tab yet.')
   })
 
-  it('says that it shows the newest entries when the log holds as many as it reads', async () => {
-    entries = Array.from({ length: ACTIVITY_LIMIT }, (_, i) => ({
+  it('shows the oldest and newest retained entries in order', async () => {
+    entries = Array.from({ length: 1000 }, (_, i) => ({
       seq: BigInt(i + 1),
       timeUnixMs: at(9, 0, 0),
       agentId: 'agent-1',
@@ -398,20 +398,16 @@ describe('BrowserActivityPanel', () => {
       result: 'ok',
     }))
     renderPanel()
-    expect(await screen.findByText(`Showing the newest ${ACTIVITY_LIMIT} actions.`)).toBeInTheDocument()
-  })
-
-  it('says nothing of the limit for a log that holds one entry fewer', async () => {
-    entries = Array.from({ length: ACTIVITY_LIMIT - 1 }, (_, i) => ({
-      seq: BigInt(i + 1),
-      timeUnixMs: at(9, 0, 0),
-      agentId: 'agent-1',
-      verb: 'scroll',
-      result: 'ok',
+    expect(rpc.inspectBrowser).toHaveBeenCalledWith('w-1', expect.objectContaining({
+      query: {
+        case: 'activity',
+        value: { limit: 1000 },
+      },
     }))
-    renderPanel()
-    await waitFor(() => expect(screen.getAllByTestId('browser-activity-entry')).toHaveLength(ACTIVITY_LIMIT - 1))
-    expect(screen.queryByText(`Showing the newest ${ACTIVITY_LIMIT} actions.`)).toBeNull()
+    const rows = await screen.findAllByTestId('browser-activity-entry')
+    expect(rows).toHaveLength(1000)
+    expect(rows[0]).toHaveAttribute('data-seq', '1')
+    expect(rows.at(-1)).toHaveAttribute('data-seq', '1000')
   })
 
   // A Worker that answers with another kind of evidence states no log.

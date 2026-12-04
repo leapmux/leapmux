@@ -28,18 +28,29 @@ type viewerInput struct {
 	next uint64
 	// admitted holds the seqs from next up that arrived: waiting or applying.
 	admitted map[uint64]bool
+	// expiredThrough lets the viewer skip missing positions before this seq.
+	expiredThrough uint64
+	finished       bool
 	// advanced is closed, and replaced, each time next moves.
 	advanced chan struct{}
 	lastUsed time.Time
 }
 
 func (v *viewerInput) advance(to uint64) {
-	if to <= v.next {
-		return
-	}
 	v.next = to
 	close(v.advanced)
 	v.advanced = make(chan struct{})
+}
+
+func (v *viewerInput) skipMissing() {
+	if v.next >= v.expiredThrough || v.admitted[v.next] {
+		return
+	}
+	next := v.expiredThrough
+	for seq := range v.admitted {
+		next = min(next, seq)
+	}
+	v.advance(next)
 }
 
 // codeKeyCodes maps a physical key (KeyboardEvent.code) to its virtual key
@@ -65,17 +76,21 @@ func (s *Session) ApplyInput(ctx context.Context, viewerID string, seq uint64, e
 	if !admitted {
 		return nil
 	}
-	turn, err := s.waitForTurn(ctx, vi, seq)
-	if err != nil || !turn {
+	if err := s.waitForTurn(ctx, vi, seq); err != nil {
 		return err
 	}
 	defer func() {
 		s.inputMu.Lock()
 		delete(vi.admitted, seq)
-		vi.advance(seq + 1)
+		if seq == ^uint64(0) {
+			vi.finished = true
+		} else {
+			vi.advance(seq + 1)
+			vi.skipMissing()
+		}
 		s.inputMu.Unlock()
 	}()
-	return s.dispatchInput(ctx, events)
+	return s.dispatchInput(ctx, viewerID, events)
 }
 
 // admitInput records a seq of a viewer, and reports false for one that was
@@ -98,54 +113,55 @@ func (s *Session) admitInput(viewerID string, seq uint64) (*viewerInput, bool) {
 		s.inputs[viewerID] = vi
 	}
 	vi.lastUsed = now
-	if seq < vi.next || vi.admitted[seq] {
+	if vi.finished || seq < vi.next || vi.admitted[seq] {
 		return vi, false
 	}
 	vi.admitted[seq] = true
 	return vi, true
 }
 
-// waitForTurn waits until every batch before seq applied, or for 2 s, which
-// skips the ones still missing. It reports false for a batch that a later
-// one's skip passed over.
-func (s *Session) waitForTurn(ctx context.Context, vi *viewerInput, seq uint64) (bool, error) {
+// waitForTurn waits for the earlier admitted batches to apply. Once the
+// hold expires, missing positions before seq no longer delay a batch.
+func (s *Session) waitForTurn(ctx context.Context, vi *viewerInput, seq uint64) error {
 	var hold <-chan time.Time
+	timerStarted := false
 	for {
 		s.inputMu.Lock()
-		switch {
-		case vi.next == seq:
-			s.inputMu.Unlock()
-			return true, nil
-		case vi.next > seq:
+		if err := ctx.Err(); err != nil {
 			delete(vi.admitted, seq)
+			vi.skipMissing()
 			s.inputMu.Unlock()
-			return false, nil
+			return err
+		}
+		if vi.next == seq {
+			s.inputMu.Unlock()
+			return nil
 		}
 		advanced := vi.advanced
 		s.inputMu.Unlock()
-		if hold == nil {
+
+		if !timerStarted {
 			timer := s.m.clock.NewTimer(inputHoldTimeout, "browser", "input-hold")
 			defer timer.Stop()
 			hold = timer.C
+			timerStarted = true
 		}
 		select {
 		case <-advanced:
 		case <-hold:
+			hold = nil
 			s.inputMu.Lock()
-			vi.advance(seq)
+			vi.expiredThrough = max(vi.expiredThrough, seq)
+			vi.skipMissing()
 			s.inputMu.Unlock()
 		case <-ctx.Done():
-			s.inputMu.Lock()
-			delete(vi.admitted, seq)
-			s.inputMu.Unlock()
-			return false, ctx.Err()
 		}
 	}
 }
 
 // dispatchInput sends a batch's events to the active page under the action
 // lock, so no agent action runs between them.
-func (s *Session) dispatchInput(ctx context.Context, events []*leapmuxv1.BrowserInputEvent) error {
+func (s *Session) dispatchInput(ctx context.Context, viewerID string, events []*leapmuxv1.BrowserInputEvent) error {
 	s.actionMu.Lock()
 	defer s.actionMu.Unlock()
 	if s.Controller() != leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER {
@@ -154,12 +170,18 @@ func (s *Session) dispatchInput(ctx context.Context, events []*leapmuxv1.Browser
 	if err := s.EnsureOpen(ctx); err != nil {
 		return err
 	}
-	p, err := s.page("")
-	if err != nil {
-		return err
+	s.mu.Lock()
+	userControls := s.controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER
+	p := s.pages[s.active]
+	s.mu.Unlock()
+	if !userControls {
+		return &RefusedError{Message: msgTakeControl}
+	}
+	if p == nil {
+		return &NotFoundError{Message: msgNoPage}
 	}
 	for _, event := range events {
-		err := p.dispatchInputEvent(ctx, event)
+		err := p.dispatchInputEvent(ctx, viewerID, event)
 		if errors.Is(err, errDialogOpen) {
 			// The input opened a dialog; the pane draws it from the state.
 			return nil
@@ -171,10 +193,13 @@ func (s *Session) dispatchInput(ctx context.Context, events []*leapmuxv1.Browser
 	return nil
 }
 
-func (p *Page) dispatchInputEvent(ctx context.Context, event *leapmuxv1.BrowserInputEvent) error {
+func (p *Page) dispatchInputEvent(ctx context.Context, viewerID string, event *leapmuxv1.BrowserInputEvent) error {
 	switch e := event.GetEvent().(type) {
 	case *leapmuxv1.BrowserInputEvent_Mouse:
-		return p.dispatchMouseInput(ctx, e.Mouse)
+		return p.dispatchMouseInput(ctx, viewerID, e.Mouse)
+	case *leapmuxv1.BrowserInputEvent_PickerPointerLeave:
+		p.s.pickerPointerLeave(ctx, viewerID, e.PickerPointerLeave)
+		return nil
 	case *leapmuxv1.BrowserInputEvent_Wheel:
 		w := e.Wheel
 		return p.call(ctx, input.CommandDispatchMouseEvent, &wheelEventParams{
@@ -196,18 +221,13 @@ func (p *Page) dispatchInputEvent(ctx context.Context, event *leapmuxv1.BrowserI
 	}
 }
 
-func (p *Page) dispatchMouseInput(ctx context.Context, m *leapmuxv1.BrowserMouseInput) error {
+func (p *Page) dispatchMouseInput(ctx context.Context, viewerID string, m *leapmuxv1.BrowserMouseInput) error {
 	var kind input.DispatchMouseEventType
 	button := input.MouseButtonNone
 	switch m.GetAction() {
 	case leapmuxv1.BrowserMouseAction_BROWSER_MOUSE_ACTION_MOVE:
 		kind = input.DispatchMouseEventTypeMouseMoved
-		p.s.mu.Lock()
-		picking := p.s.pickerActive && p.s.pickerPage == p
-		p.s.mu.Unlock()
-		if picking {
-			p.pickerPointer(ctx, point{m.GetX(), m.GetY()})
-		}
+		p.pickerPointer(ctx, viewerID, point{m.GetX(), m.GetY()})
 	case leapmuxv1.BrowserMouseAction_BROWSER_MOUSE_ACTION_DOWN:
 		kind = input.DispatchMouseEventTypeMousePressed
 		button, _ = mouseButton(m.GetButton())

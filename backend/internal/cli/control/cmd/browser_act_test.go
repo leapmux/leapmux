@@ -80,12 +80,17 @@ func TestBrowserHandoff_WaitsUntilTheUserHandsTheTabBack(t *testing.T) {
 		ApprovalTimeoutMs: 60000,
 	}, waits[0])
 
-	data := runControl(t, "browser", "handoff", "Sign in", "--wait", "--timeout", "90s").Data(t)
+	data := runControl(t, "browser", "handoff", "Sign in", "--wait", "--timeout", "90s", "--approval-timeout", "17s").Data(t)
 	assert.Equal(t, true, data["waited"])
 	assert.Equal(t, float64(12), data["elapsed_ms"])
 	waits = recordedWaits(t, w)
 	require.Len(t, waits, 2)
 	assert.Equal(t, int32(90000), waits[1].GetTimeoutMs())
+	assert.Equal(t, int32(17000), waits[1].GetApprovalTimeoutMs())
+	acts := w.recorded(leapmuxv1connect.WorkerBrowserServiceActOnBrowserProcedure)
+	require.Len(t, acts, 2)
+	firstCall := decodeCall(t, acts[1], &leapmuxv1.ActOnBrowserRequest{}).(*leapmuxv1.ActOnBrowserRequest)
+	assert.Equal(t, int32(17000), firstCall.GetApprovalTimeoutMs())
 }
 
 // A user who does not hand the tab back within --timeout ends the command

@@ -11,8 +11,8 @@ import (
 	"github.com/leapmux/leapmux/internal/tabcreation"
 )
 
-// refusedTabIDs are the ids that no per-tab path may take; the lifecycle
-// tests of the service reuse the list.
+// refusedTabIDs are the ids that no per-tab path may take. The service's
+// close tests cover the same ids.
 var refusedTabIDs = []string{"..", "../..", "a/../b", "/abs", "", strings.Repeat("x", tabcreation.MaxTabIDBytes+1), `a\b`, "a b", "."}
 
 func TestTabDir(t *testing.T) {

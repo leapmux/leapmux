@@ -13,8 +13,9 @@ type CommandInfo struct {
 	Path    string `json:"path" table:"COMMAND"`
 	Summary string `json:"summary" table:"SUMMARY"`
 	// Description is the long help of the command, when it has one.
-	Description           string     `json:"description,omitempty"`
-	Usage                 string     `json:"usage"`
+	Description string `json:"description,omitempty"`
+	Usage       string `json:"usage"`
+	// RunsWithoutSubcommand reports that a group also has an action of its own.
 	RunsWithoutSubcommand bool       `json:"runs_without_subcommand,omitempty"`
 	Group                 bool       `json:"group,omitempty"`
 	Mutates               bool       `json:"mutates,omitempty"`
@@ -138,7 +139,7 @@ func describeOne(cmd *cobra.Command) CommandInfo {
 		QuietUnsupported: IsQuietUnsupported(cmd),
 		Aliases:          cmd.Aliases,
 	}
-	info.RunsWithoutSubcommand = info.Group && readCommandMeta(cmd, func(m *commandMeta) bool { return m.leaf })
+	info.RunsWithoutSubcommand = info.Group && commandRuns(cmd)
 	if !info.Group || info.RunsWithoutSubcommand {
 		info.Args = ArgsOf(cmd)
 	}

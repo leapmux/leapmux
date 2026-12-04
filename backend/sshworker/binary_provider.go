@@ -340,14 +340,14 @@ func (p *BinaryProvider) resolveLocalOrDownloadEntry(
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	archiveFile, err := verifieddownload.Fetch(ctx, verifieddownload.Spec{URL: entry.URL, Size: entry.Size, SHA256: entry.SHA256}, tmpDir, verifieddownload.Options{
-		Client: p.httpClient(),
-		OnProgress: func(pct int32) {
-			if onProgress != nil {
-				onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_DOWNLOADING_BINARY, fmt.Sprintf("Downloading %s locally", entry.Role), pct)
-			}
-		},
-	})
+	var archiveProgress func(int32)
+	if onProgress != nil {
+		message := fmt.Sprintf("Downloading %s locally", entry.Role)
+		archiveProgress = func(pct int32) {
+			onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_DOWNLOADING_BINARY, message, pct)
+		}
+	}
+	archiveFile, err := verifieddownload.Fetch(ctx, p.httpClient(), verifieddownload.Spec{URL: entry.URL, Size: entry.Size, SHA256: entry.SHA256}, tmpDir, archiveProgress)
 	if err != nil {
 		return "", releaseArchiveError(entry.URL, err)
 	}

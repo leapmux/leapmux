@@ -231,7 +231,7 @@ Pool gauges and counters carry `pool="relay"`, `pool="worker"`, or `pool="userev
 | `leapmux_sendq_pool_used_bytes` | Gauge | `pool` | Currently queued bytes across the pool. |
 | `leapmux_sendq_pool_members` | Gauge | `pool` | Active connections drawing from the pool. |
 | `leapmux_sendq_pool_evictions_total` | Counter | `pool` | Connections disconnected to reclaim pool memory. A connection that frees enough by closing its largest channels stays connected and is not counted here; each channel it closes counts in `leapmux_sendq_lane_sheds_total`. |
-| `leapmux_sendq_lane_sheds_total` | Counter | `pool` | Channels closed because they held the most queued bytes when a queue went over its budget or the pool reclaimed its memory (`relay`, `worker`). The connection and its other channels stay open. |
+| `leapmux_sendq_lane_sheds_total` | Counter | `pool` | Channels closed because they held the most queued bytes when a queue went over its budget or the pool reclaimed its memory (`relay`, `worker`). The connection stays open if the sheds free enough memory. If the pool still evicts it, that connection also counts in `leapmux_sendq_pool_evictions_total`. |
 | `leapmux_sendq_pool_overcommits_total` | Counter | `pool` | Guaranteed per-connection floors granted without spare pool room. Sustained growth means the budget is undersized. |
 | `leapmux_sendq_giveups_total` | Counter | `pool`, `reason` | Outbound queues torn down by pool (`relay`, `worker`, `userevents`, plus `worker_client` for a Worker's private outbound queue to the Hub) and cause (`over_budget`, `pool_pressure`, `stall`, `write_timeout`, `write_error`). |
 

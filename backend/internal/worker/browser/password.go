@@ -21,8 +21,11 @@ import (
 // page, and isPasswordAttributes for the attributes that DOM.describeNode
 // reports. TestPasswordRuleAgreesInGoAndInThePage holds them to one result.
 
-// msgPasswordTyping refuses an agent's text or keys into a password field.
-const msgPasswordTyping = "the agent may not type a password; ask the user with `leapmux browser handoff`"
+const (
+	passwordHandoffHint = "; ask the user with `leapmux browser handoff`"
+	msgPasswordTyping   = "the agent may not type a password" + passwordHandoffHint
+	msgPasswordWithheld = "the value of a password field is withheld from agents" + passwordHandoffHint
+)
 
 // passwordFieldJS declares isPasswordField(e), the page's spelling of the
 // rule. It is a function declaration, for the body of another function.

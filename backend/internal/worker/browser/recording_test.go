@@ -87,7 +87,7 @@ func isRunning(r *recorder, rec *recording) bool {
 func sizeOf(r *recorder, rec *recording) int64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return rec.size()
+	return rec.quotaSize()
 }
 
 func frameCount(r *recorder, rec *recording) int {
@@ -724,6 +724,67 @@ func TestRecordingTheCloseOfATabDeletesItsRecordings(t *testing.T) {
 	requireIndexMatchesTheDisk(t, second)
 }
 
+func TestRecordingFailedTabCleanupChargesOnlyTheRemainingFiles(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	<-f.m.sweepDone
+	s := f.session("tab-cleanup", "")
+	rec := startRecording(t, f, s, userActor)
+	r := f.m.recorder
+	r.append(rec, frameOf(100, 1))
+	r.removeAll = func(dir string) error {
+		if !assert.Equal(t, filepath.Dir(rec.dir), dir) {
+			return errors.New("unexpected cleanup path")
+		}
+		if err := os.Remove(filepath.Join(rec.dir, recordingIndexFile)); err != nil {
+			return err
+		}
+		return os.ErrPermission
+	}
+
+	f.m.CloseSession(s.UserID(), "tab-cleanup")
+	assert.False(t, isRunning(r, rec))
+	assert.Zero(t, holdCount(f.m))
+	assert.FileExists(t, filepath.Join(rec.dir, recordingFramesFile))
+	assert.NoFileExists(t, filepath.Join(rec.dir, recordingIndexFile))
+	assert.Positive(t, totalOf(r), "the remaining files still take quota")
+	requireIndexMatchesTheDisk(t, f)
+	list, err := r.list(t.Context(), "tab-cleanup")
+	require.NoError(t, err)
+	assert.Empty(t, list, "the closed tab's recordings are hidden")
+	_, err = r.acquireRead("tab-cleanup", rec.id, 0, 1)
+	var notFound *NotFoundError
+	require.ErrorAs(t, err, &notFound)
+
+	r.removeAll = os.RemoveAll
+	f.m.CloseSession(s.UserID(), "tab-cleanup")
+	assert.NoDirExists(t, rec.dir)
+	assert.Zero(t, totalOf(r))
+}
+
+func TestRecordingFailedIndexWriteReleasesTheReservationAtStopAndLoad(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	f := newManagerAt(t, dataDir, nil, nil)
+	s := f.session("tab-index", "")
+	rec := startRecording(t, f, s, userActor)
+	f.m.recorder.append(rec, frameOf(100, 1))
+	requireIndexMatchesTheDisk(t, f)
+	// A directory at index.bin prevents the atomic file replacement on all platforms.
+	require.NoError(t, os.Mkdir(filepath.Join(rec.dir, recordingIndexFile), 0o700))
+	require.NoError(t, f.m.recorder.stop(s, userActor))
+	requireIndexMatchesTheDisk(t, f)
+	list, err := f.m.recorder.list(t.Context(), "tab-index")
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Equal(t, totalOf(f.m.recorder), list[0].GetBytes())
+
+	f.m.Shutdown(5 * time.Second)
+	reloaded := newManagerAt(t, dataDir, nil, nil)
+	<-reloaded.m.sweepDone
+	requireIndexMatchesTheDisk(t, reloaded)
+}
+
 func TestRecordingTheShutdownStopsEveryRecording(t *testing.T) {
 	t.Parallel()
 	f := newSessionFixture(t, nil)
@@ -872,29 +933,44 @@ func TestRecordingReadOfADamagedFrameFails(t *testing.T) {
 	r.mu.Unlock()
 }
 
-// A frame larger than the 8 MiB cap of a reply goes out alone, so a reader
-// always moves on.
-func TestRecordingReadSendsAFrameOverTheCapAlone(t *testing.T) {
+func TestRecordingStopsBeforeWritingAFrameAboveTheReadCap(t *testing.T) {
 	t.Parallel()
 	f := newSessionFixture(t, nil)
 	<-f.m.sweepDone
 	s := f.session("tab-huge", "")
 	rec := startRecording(t, f, s, userActor)
-	huge := frameOf(maxRecordingReadBytes+1, 1)
-	f.m.recorder.append(rec, huge)
-	f.m.recorder.append(rec, frameOf(10, 2))
+	f.m.recorder.append(rec, frameOf(10, 1))
+	f.m.recorder.append(rec, frameOf(maxRecordingReadBytes-1, 2))
+	f.m.recorder.append(rec, frameOf(10, 3))
 
+	assert.False(t, isRunning(f.m.recorder, rec))
+	assert.Contains(t, s.State().GetStatusMessage(), "too large to read")
 	resp, err := readFrames(t, s, rec.id, 0, 0)
 	require.NoError(t, err)
 	require.Len(t, resp.GetFrames(), 1)
-	assert.Equal(t, huge, resp.GetFrames()[0].GetJpeg())
-	assert.False(t, resp.GetEnd())
-	assert.Equal(t, int32(1), resp.GetNextIndex())
-	resp, err = readFrames(t, s, rec.id, resp.GetNextIndex(), 0)
-	require.NoError(t, err)
-	require.Len(t, resp.GetFrames(), 1)
-	assert.Equal(t, int32(1), resp.GetFrames()[0].GetIndex())
+	assert.Equal(t, frameOf(10, 1), resp.GetFrames()[0].GetJpeg())
 	assert.True(t, resp.GetEnd())
+	requireIndexMatchesTheDisk(t, f)
+}
+
+func TestRecordingRefusesToReadAnOversizedFrameAlreadyOnDisk(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	dir := filepath.Join(dataDir, "browser", "recordings", "tab-huge", "huge")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	writeRecordingFrames(t, dir, []int64{5, 6}, frameOf(10, 1), frameOf(maxRecordingReadBytes+1, 2))
+	f := newManagerAt(t, dataDir, nil, nil)
+	s := f.session("tab-huge", "")
+
+	first, err := readFrames(t, s, "huge", 0, 0)
+	require.NoError(t, err)
+	require.Len(t, first.GetFrames(), 1)
+	assert.Equal(t, int32(1), first.GetNextIndex())
+	assert.False(t, first.GetEnd())
+
+	resp, err := readFrames(t, s, "huge", first.GetNextIndex(), 0)
+	require.ErrorContains(t, err, "frame 1 of the recording is too large")
+	assert.Nil(t, resp)
 }
 
 // writeRecordingFrames writes frames.bin with one frame of each payload, at

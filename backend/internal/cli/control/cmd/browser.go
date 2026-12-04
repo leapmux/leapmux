@@ -538,12 +538,9 @@ func browserWorkerError(err error) error {
 	return cli.Newf(cli.CodeBrowserRefused, "%s", message).WithCause(err)
 }
 
-// isMissingBrowserTab reports whether err is the Worker's NotFound for a call
-// that addressed no tab id: the caller has no default browser tab.
-func isMissingBrowserTab(err error) bool {
-	var coded *codedRPCError
-	return errors.As(err, &coded) && coded.Code == stageRPCError && connect.CodeOf(err) == connect.CodeNotFound
-}
+// errNoDefaultBrowser is the Worker's explicit result for an unguarded
+// navigation when the caller has no default browser tab.
+var errNoDefaultBrowser = errors.New("no default browser tab")
 
 // listBrowserTabs reads ListBrowserTabs from workerID. An agent's list holds
 // only the tabs that it owns or is bound to.
@@ -556,64 +553,26 @@ func (s *session) listBrowserTabs(workerID string) ([]*leapmuxv1.BrowserTabSumma
 	return resp.GetTabs(), nil
 }
 
-// browserTabSummary returns the summary of the browser tab that tabInput, a
-// --tab value, addresses. Without a tab it returns the caller's only browser
-// tab (see soleBrowserTab).
-func (s *session) browserTabSummary(tabInput string) (*leapmuxv1.BrowserTabSummary, error) {
-	if tabInput == "" {
-		return s.soleBrowserTab()
-	}
-	t, err := s.resolveBrowserTab(tabInput, resolve.Need{WorkerID: true})
-	if err != nil {
-		return nil, err
-	}
-	tabs, err := s.listBrowserTabs(t.WorkerID)
-	if err != nil {
-		return nil, err
-	}
-	for _, tab := range tabs {
-		if tab.GetTabId() == t.ID {
-			return tab, nil
-		}
-	}
-	return nil, cli.Newf(cli.CodeNotFound, "browser tab %s is not one that you may use", cli.ShortID(t.ID)).
-		WithHint(`an agent may use only a browser tab that it opened or that the user bound to it; list yours with "leapmux browser list"`)
-}
-
-// soleBrowserTab returns the browser tab of the caller when the caller has
-// exactly one.
-//
-// The command needs the tab's id, and the Worker reports the default browser
-// tab only by acting on it: ListBrowserTabs states neither which tab is the
-// default nor an order. One tab is the default without doubt, because an
-// agent's list holds exactly the tabs that it owns or is bound to. With two or
-// more, the command refuses instead of choosing a tab that the Worker would
-// not choose.
-func (s *session) soleBrowserTab() (*leapmuxv1.BrowserTabSummary, error) {
+// defaultBrowserTabID reads the caller's default Browser tab for close.
+// ListBrowserTabs orders the calling agent's accessible tabs by the same
+// created_at and rowid rule as a browser call with no explicit tab.
+func (s *session) defaultBrowserTabID() (string, error) {
 	if err := s.requireCallingTab(); err != nil {
-		return nil, err
+		return "", err
 	}
 	workerID, err := s.workerScope()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	tabs, err := s.listBrowserTabs(workerID)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	switch len(tabs) {
-	case 0:
-		return nil, cli.Newf(cli.CodeNotFound, "this tab owns no browser tab and is bound to none").
+	if len(tabs) == 0 {
+		return "", cli.Newf(cli.CodeNotFound, "this tab owns no browser tab and is bound to none").
 			WithHint(`open one with "leapmux browser open <url>"`)
-	case 1:
-		return tabs[0], nil
 	}
-	e := cli.Newf(cli.CodeAmbiguousTarget, "this tab owns or is bound to %d browser tabs", len(tabs)).
-		WithHint("pass --%s <tab>", browserTabFlag)
-	for _, tab := range tabs {
-		e.Candidates = append(e.Candidates, cli.Candidate{ID: tab.GetTabId(), Kind: "browser", Title: cmp.Or(tab.GetTitle(), tab.GetUrl())})
-	}
-	return nil, e
+	return tabs[0].GetTabId(), nil
 }
 
 func newBrowserOpenLeaf() *cobra.Command {
@@ -662,8 +621,7 @@ the Worker refuses it. One tab at a time uses a profile.`,
 			for _, name := range newBrowserTabFlags {
 				cli.SetFlagGroup(fs, name, browserNewTabGroup)
 			}
-			addBrowserTargetFlags(fs)
-			addBrowserApprovalFlag(fs)
+			addBrowserActionFlags(fs)
 		},
 		FlagComplete: map[string]cobra.CompletionFunc{"after": completeTabPositionFlag},
 		Run:          runBrowserOpen,
@@ -703,14 +661,22 @@ func runBrowserOpen(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	tabInput := browserTabInput(inv)
+	expectURL := stringFlag(inv, browserExpectURLFlag)
+	if inv.Changed(browserExpectURLFlag) && expectURL == "" {
+		return nil, cli.Usagef("--%s is empty", browserExpectURLFlag)
+	}
 	switch {
 	case url == "" && !newTab:
 		return nil, cli.Usagef("give the URL to open").
 			WithHint("pass --new without a URL to open a blank browser tab")
 	case newTab && (tabInput != "" || pageID != ""):
 		return nil, cli.Usagef("--%s opens a new browser tab, so it excludes --%s and --%s", newTabFlag, browserTabFlag, browserPageFlag)
+	case newTab && expectURL != "":
+		return nil, cli.Usagef("--%s opens a new browser tab, so it excludes --%s", newTabFlag, browserExpectURLFlag)
 	case inv.Changed("after") && (tabInput != "" || pageID != ""):
 		return nil, cli.Usagef("--after places a new browser tab, so it excludes --%s and --%s, which navigate an open one", browserTabFlag, browserPageFlag)
+	case inv.Changed("after") && expectURL != "":
+		return nil, cli.Usagef("--after places a new browser tab, so it excludes --%s", browserExpectURLFlag)
 	}
 	focus := boolFlag(inv, "focus")
 	s, err := openSessionWith(inv, browserLimit(browserActionBudget(approvalTimeout)))
@@ -718,14 +684,12 @@ func runBrowserOpen(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	if !newTab && (tabInput != "" || s.hasCallingTab()) {
-		result, err := navigateBrowserTab(s, tabInput, pageID, url, focus, approvalTimeout)
+	if !newTab && (tabInput != "" || pageID != "" || expectURL != "" || s.hasCallingTab()) {
+		result, err := navigateBrowserTab(s, tabInput, pageID, url, expectURL, focus, approvalTimeout)
 		if err == nil {
 			return result, nil
 		}
-		// Only a missing default tab leads to a new one. An explicit --tab
-		// that the Worker does not find is the caller's mistake.
-		if tabInput != "" || !isMissingBrowserTab(err) {
+		if !errors.Is(err, errNoDefaultBrowser) {
 			return nil, err
 		}
 	}
@@ -735,17 +699,26 @@ func runBrowserOpen(inv *cli.Invocation) (any, error) {
 // navigateBrowserTab navigates the browser tab that tabInput addresses, or the
 // default one, to url. The navigation waits up to approvalTimeout for each
 // approval that it needs.
-func navigateBrowserTab(s *session, tabInput, pageID, url string, focus bool, approvalTimeout time.Duration) (any, error) {
+func navigateBrowserTab(s *session, tabInput, pageID, url, expectURL string, focus bool, approvalTimeout time.Duration) (any, error) {
 	b, err := s.browserCallFor(tabInput, pageID)
 	if err != nil {
 		return nil, err
 	}
+	reportMissingDefault := tabInput == "" && pageID == "" && expectURL == ""
 	resp, err := b.act(&leapmuxv1.ActOnBrowserRequest{
-		Action:            &leapmuxv1.ActOnBrowserRequest_NavigateUrl{NavigateUrl: url},
-		ApprovalTimeoutMs: int32(approvalTimeout.Milliseconds()),
+		Action:               &leapmuxv1.ActOnBrowserRequest_NavigateUrl{NavigateUrl: url},
+		ApprovalTimeoutMs:    int32(approvalTimeout.Milliseconds()),
+		ExpectUrlPrefix:      expectURL,
+		ReportMissingDefault: reportMissingDefault,
 	})
 	if err != nil {
 		return nil, err
+	}
+	if resp.GetMissingDefault() {
+		if reportMissingDefault {
+			return nil, errNoDefaultBrowser
+		}
+		return nil, cli.Newf(cli.CodeNotFound, "the browser tab does not exist")
 	}
 	if focus {
 		// A reveal is a hint to the open windows; the navigation succeeded
@@ -875,8 +848,8 @@ func newBrowserCloseLeaf() *cobra.Command {
 
 The close runs as "leapmux tab close" does: the Worker checks the close first,
 then the hub removes the tab, then the Worker closes the session and deletes
-its files. An agent may close only a browser tab that it opened. Without --tab,
-close closes your browser tab when you have exactly one.`,
+its files. Without --tab, close selects the newest browser tab that your tab
+owns or is bound to. An agent may close only a browser tab that it opened.`,
 		Mutates:     true,
 		Destructive: true,
 		Examples: []cli.Example{
@@ -906,11 +879,11 @@ func runBrowserClose(inv *cli.Invocation) (any, error) {
 	defer s.Close()
 	tabInput := browserTabInput(inv)
 	if tabInput == "" {
-		tab, err := s.soleBrowserTab()
+		tabID, err := s.defaultBrowserTabID()
 		if err != nil {
 			return nil, err
 		}
-		tabInput = "id:" + tab.GetTabId()
+		tabInput = "id:" + tabID
 	}
 	got, err := s.resolveBrowserTab(tabInput, resolve.Need{WorkspaceID: true, TileID: true, WorkerID: true})
 	if err != nil {
@@ -923,8 +896,10 @@ func runBrowserClose(inv *cli.Invocation) (any, error) {
 func newBrowserPageCommand() *cobra.Command {
 	return cli.Group("page", "Open, list, select, and close the pages of a browser tab",
 		browserLeaf(cli.Leaf{
-			Use:     "new [url]",
-			Short:   "Open a new page in a browser tab",
+			Use:   "new [url]",
+			Short: "Open a new page in a browser tab",
+			Long: `Open a new page in a browser tab.
+--expect-url checks the existing page given by --page, or the active page by default.`,
 			Mutates: true,
 			Args: map[string]string{
 				"url": `An http or https URL, or "about:blank" (default: "about:blank").`,
@@ -932,7 +907,7 @@ func newBrowserPageCommand() *cobra.Command {
 			Examples: []cli.Example{
 				{Command: "leapmux browser page new http://localhost:5173/settings"},
 			},
-			Flags: addBrowserTabActionFlags,
+			Flags: addBrowserActionFlags,
 			Run: func(inv *cli.Invocation) (any, error) {
 				result, err := runBrowserAction(inv, func(inv *cli.Invocation) (*leapmuxv1.ActOnBrowserRequest, error) {
 					return browserPageAction(leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_NEW, "", strings.TrimSpace(inv.Arg("url"))), nil
@@ -949,7 +924,7 @@ func newBrowserPageCommand() *cobra.Command {
 			Examples: []cli.Example{
 				{Command: "leapmux browser page list"},
 			},
-			Flags: addBrowserTabFlag,
+			Flags: addBrowserTabReadFlags,
 			Run:   runBrowserPageList,
 		}),
 		newBrowserPageOperationLeaf("select", "Make a page the active page of its browser tab", leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_SELECT),
@@ -961,8 +936,11 @@ func newBrowserPageCommand() *cobra.Command {
 // on one page that their argument gives.
 func newBrowserPageOperationLeaf(verb, short string, op leapmuxv1.BrowserPageOperation) *cobra.Command {
 	return browserLeaf(cli.Leaf{
-		Use:         verb + " <page>",
-		Short:       short,
+		Use:   verb + " <page>",
+		Short: short,
+		Long: short + `.
+--expect-url checks the positional page. If you give --page, its id must match
+the positional page.`,
 		Mutates:     true,
 		Destructive: op == leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_CLOSE,
 		Args: map[string]string{
@@ -971,14 +949,28 @@ func newBrowserPageOperationLeaf(verb, short string, op leapmuxv1.BrowserPageOpe
 		Examples: []cli.Example{
 			{Command: "leapmux browser page " + verb + " p2"},
 		},
-		Flags: addBrowserTabActionFlags,
+		Flags: func(fs *pflag.FlagSet) {
+			addBrowserActionFlags(fs)
+			fs.Lookup(browserPageFlag).Usage = "page id matching the positional argument"
+		},
 		Run: func(inv *cli.Invocation) (any, error) {
 			result, err := runBrowserAction(inv, func(inv *cli.Invocation) (*leapmuxv1.ActOnBrowserRequest, error) {
 				page := strings.TrimSpace(inv.Arg("page"))
 				if page == "" {
 					return nil, cli.Usagef("the page is empty")
 				}
-				return browserPageAction(op, page, ""), nil
+				flagPage, err := browserPageID(inv)
+				if err != nil {
+					return nil, err
+				}
+				if flagPage != "" && flagPage != page {
+					return nil, cli.Usagef("--page must match the positional page")
+				}
+				req := browserPageAction(op, page, "")
+				if stringFlag(inv, browserExpectURLFlag) != "" {
+					req.Target = &leapmuxv1.BrowserTarget{PageId: page}
+				}
+				return req, nil
 			})
 			if err != nil {
 				return nil, err
@@ -996,16 +988,27 @@ func browserPageAction(op leapmuxv1.BrowserPageOperation, pageID, url string) *l
 }
 
 func runBrowserPageList(inv *cli.Invocation) (any, error) {
-	s, err := openSession(inv)
+	approvalTimeout, err := browserApprovalTimeout(inv)
 	if err != nil {
 		return nil, err
 	}
-	defer s.Close()
-	tab, err := s.browserTabSummary(browserTabInput(inv))
+	b, err := openBrowserCall(inv, browserLimit(browserReadBudget(approvalTimeout)))
 	if err != nil {
 		return nil, err
 	}
-	return browserPageListOf(tab), nil
+	defer b.close()
+	var resp leapmuxv1.ListBrowserTabsResponse
+	if err := b.invoke(leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, &leapmuxv1.ListBrowserTabsRequest{
+		TabId:             proto.String(b.target.GetTabId()),
+		ApprovalTimeoutMs: b.approvalTimeoutMs(),
+	}, &resp); err != nil {
+		return nil, err
+	}
+	tabs := resp.GetTabs()
+	if len(tabs) != 1 || tabs[0].GetTabId() == "" || (b.target.GetTabId() != "" && tabs[0].GetTabId() != b.target.GetTabId()) {
+		return nil, cli.Newf(cli.CodeInternal, "the Worker did not return the requested browser tab")
+	}
+	return browserPageListOf(tabs[0]), nil
 }
 
 func newBrowserDevServersLeaf() *cobra.Command {

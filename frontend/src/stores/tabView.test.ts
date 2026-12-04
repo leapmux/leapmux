@@ -397,9 +397,6 @@ describe('tabView', () => {
     })
   })
 
-  // The BROWSER arm copies the three payload fields under their tab names, and
-  // a tab whose payload has not arrived leaves them undefined -- not `''`,
-  // which would claim that a user opened it.
   it('copies every browser metadata field onto the assembled tab', () => {
     withTestBridge((harness) => {
       createRoot((dispose) => {
@@ -414,15 +411,17 @@ describe('tabView', () => {
 
         const unhydrated = view.getBrowserTab('b1')!
         expect(unhydrated.type).toBe(TabType.BROWSER)
-        expect(unhydrated.url).toBeUndefined()
-        expect(unhydrated.ownerTabId).toBeUndefined()
-        expect(unhydrated.boundAgentId).toBeUndefined()
+        expect(unhydrated.url).toBe('')
+        expect(unhydrated.ownerTabId).toBe('')
+        expect(unhydrated.boundAgentId).toBe('')
+        expect(unhydrated.networkWorkerId).toBe('')
 
         metadata.patch('b1', {
           workingDir: '/repo',
           browserUrl: 'http://localhost:5173/settings',
           browserOwnerTabId: 'agent-1',
           browserBoundAgentId: 'agent-2',
+          browserNetworkWorkerId: 'wkr-route',
         })
 
         const tab = view.getBrowserTab('b1')!
@@ -433,6 +432,7 @@ describe('tabView', () => {
         expect(tab.url).toBe('http://localhost:5173/settings')
         expect(tab.ownerTabId).toBe('agent-1')
         expect(tab.boundAgentId).toBe('agent-2')
+        expect(tab.networkWorkerId).toBe('wkr-route')
         dispose()
       })
     })

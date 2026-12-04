@@ -166,13 +166,13 @@ describe('NewTabMenuItems', () => {
       expect(reasonOf(item)).toBe('Browser tabs are turned off on this Worker (--browser-enabled=false).')
     })
 
-    // Both are false: the switch the Worker's owner set says more than which
-    // libraries are missing.
-    it('names the turned-off switch before the missing browser', () => {
+    it.each([true, false])('shows the Worker reason while disabled and availability is %s', (browserAvailable) => {
       renderItems({
-        browserInfo: { browserAvailable: false, browserEnabled: false, browserReason: 'No browser.' },
+        browserInfo: { browserAvailable, browserEnabled: false, browserReason: 'Browser tabs are disabled by this Worker.' },
       })
-      expect(reasonOf(screen.getByTestId('menu-new-browser'))).toBe('Browser tabs are turned off on this Worker (--browser-enabled=false).')
+      const item = screen.getByTestId('menu-new-browser')
+      expect(item).toBeDisabled()
+      expect(reasonOf(item)).toBe('Browser tabs are disabled by this Worker.')
     })
 
     it('gives the block\'s own reason first', () => {

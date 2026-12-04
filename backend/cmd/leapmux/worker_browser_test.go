@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -33,6 +34,9 @@ import (
 
 // fakeBrowserProduct is what the fake browser answers to Browser.getVersion.
 const fakeBrowserProduct = "FakeChrome/158.0.0.1"
+
+// The browser forwards LC_* variables to its child process.
+const fakeBrowserExtraURL = "LC_LEAPMUX_TEST_EXTRA_BROWSER_URL"
 
 // runAsFakeBrowser lets this test binary stand in for a browser: `browser
 // check` starts it as the browser executable, and Chromium's launch arguments
@@ -58,6 +62,7 @@ func runAsFakeBrowser(args []string) (code int, ok bool) {
 		product += " (no sandbox)"
 	}
 	reader := bufio.NewReader(in)
+	var proxyURL string
 	for {
 		raw, err := reader.ReadBytes(0)
 		if err != nil {
@@ -66,13 +71,35 @@ func runAsFakeBrowser(args []string) (code int, ok bool) {
 		var call struct {
 			ID     int    `json:"id"`
 			Method string `json:"method"`
+			Params struct {
+				ProxyServer string `json:"proxyServer"`
+				URL         string `json:"url"`
+			} `json:"params"`
 		}
 		if json.Unmarshal(raw[:len(raw)-1], &call) != nil {
 			continue
 		}
 		result := map[string]any{}
-		if call.Method == "Browser.getVersion" {
+		switch call.Method {
+		case "Browser.getVersion":
 			result = map[string]any{"product": product, "protocolVersion": "1.3"}
+		case "Target.createBrowserContext":
+			proxyURL = call.Params.ProxyServer
+			result["browserContextId"] = "fixture-context"
+		case "Target.createTarget":
+			result["targetId"] = "fixture-target"
+		case "Target.attachToTarget":
+			result["sessionId"] = "fixture-session"
+		case "Target.closeTarget":
+			result["success"] = true
+		case "Page.navigate":
+			result["frameId"] = "fixture-frame"
+			if extra := os.Getenv(fakeBrowserExtraURL); extra != "" {
+				if err := fakeBrowserNavigate(out, proxyURL, call.Params.URL, extra); err != nil {
+					_, _ = fmt.Fprintln(os.Stderr, err)
+					return 2, true
+				}
+			}
 		}
 		reply, _ := json.Marshal(map[string]any{"id": call.ID, "result": result})
 		if _, err := out.Write(append(reply, 0)); err != nil {
@@ -82,6 +109,53 @@ func runAsFakeBrowser(args []string) (code int, ok bool) {
 			return 0, true
 		}
 	}
+}
+
+// fakeBrowserNavigate sends the page request and the test's extra request
+// through the browser context's proxy. It then reports the title it read.
+func fakeBrowserNavigate(out io.Writer, proxyURL, page, extra string) error {
+	proxy, err := url.Parse(proxyURL)
+	if err != nil || proxy.Scheme != "socks5" || proxy.Host == "" {
+		return fmt.Errorf("invalid proxy for the browser fixture: %q", proxyURL)
+	}
+	transport := &http.Transport{Proxy: http.ProxyURL(proxy)}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport}
+	load := func(address string) ([]byte, error) {
+		resp, err := client.Get(address)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("browser fixture GET %s returned %s", address, resp.Status)
+		}
+		return io.ReadAll(resp.Body)
+	}
+	body, err := load(page)
+	if err != nil {
+		return err
+	}
+	if _, err := load(extra); err != nil {
+		return err
+	}
+	_, title, _ := strings.Cut(string(body), "<title>")
+	title, _, _ = strings.Cut(title, "</title>")
+	if title == "" {
+		return errors.New("the loopback fixture page has no title")
+	}
+	event, err := json.Marshal(map[string]any{
+		"method": "Target.targetInfoChanged",
+		"params": map[string]any{"targetInfo": map[string]any{
+			"targetId": "fixture-target", "browserContextId": "fixture-context",
+			"type": "page", "title": title, "url": page,
+		}},
+	})
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(append(event, 0))
+	return err
 }
 
 // fakeBrowserPipes are the fake browser's CDP pipes: descriptors 3 (it reads)
@@ -340,6 +414,14 @@ func plantDebDeps(t *testing.T, exe string) {
 		[]byte("libasound2 (>= 1.0.17)\nlibgbm1 | libgbm1t64\nlibgone0 (>= 1)\n"), 0o644))
 }
 
+func TestWorkerBrowserDepsSucceedsWithoutAnInstalledBrowserWhenAptCacheIsUnavailable(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	o := runBrowserCLI(t, t.TempDir(), "deps")
+	assert.Equal(t, cli.ExitOK, o.code, o.stderr)
+	assert.Empty(t, o.stdout)
+	assert.Empty(t, o.stderr)
+}
+
 func TestWorkerBrowserDepsResolvesTheDebDepsOfTheExecutable(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "chrome-linux64", "chrome")
 	plantDebDeps(t, exe)
@@ -385,6 +467,10 @@ func TestWorkerBrowserDepsReadsTheBrowserOfTheDataDirectory(t *testing.T) {
 }
 
 func TestWorkerBrowserDepsRefusesAMissingExecutable(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Debian package resolution only applies to Linux")
+	}
+	fakeAptCache(t, "libasound2")
 	o := runBrowserCLI(t, t.TempDir(), "deps", "--exe", filepath.Join(t.TempDir(), "absent", "chrome"))
 	assert.Equal(t, cli.ExitNotFound, o.code)
 	assert.Contains(t, o.stderr, "does not exist")
@@ -473,6 +559,29 @@ func TestWorkerBrowserCheckDownloadsNothing(t *testing.T) {
 	o = runBrowserCLI(t, dataDir, "check")
 	assert.Equal(t, cli.ExitUnavailable, o.code)
 	assert.Contains(t, o.stderr, "--browser-download=false", "the message is the one that a browser tab shows")
+}
+
+func TestWorkerBrowserCheckFailsWhenTheBrowserMakesAnExtraConnection(t *testing.T) {
+	clearBrowserEnv(t)
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	var requests atomic.Int32
+	extra := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = io.WriteString(w, "fixture")
+	}))
+	t.Cleanup(extra.Close)
+	t.Setenv(fakeBrowserExtraURL, extra.URL)
+	dir := t.TempDir()
+	code, stdout, stderr := runMain(t, []string{
+		"daemon", "worker", "browser", "check", "--exe", exe, "--stray-traffic",
+		"--data-dir", dir, "--config", filepath.Join(dir, "absent-worker.yaml"),
+	})
+
+	assert.Equal(t, int32(1), requests.Load())
+	assert.Equal(t, cli.ExitFailure, code, stderr)
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, "the browser connected by itself to "+extra.Listener.Addr().String())
 }
 
 // The real browser passes the stray-traffic check, which the -browser images

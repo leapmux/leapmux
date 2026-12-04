@@ -1844,12 +1844,24 @@ impl RelayOwnerQueue {
         self.push(RelayReadItem::Close(close), String::new(), 0);
     }
 
-    /// Clears the queue and closes the owner with 1006, because the renderer
-    /// fell behind.
-    fn close_behind(&mut self) {
-        self.items.clear();
-        self.queued_bytes = 0;
+    /// Drops the backlog and closes the owner with 1006 when the renderer
+    /// falls behind. The channel relay keeps the front item if a read already
+    /// returned it. The renderer can repeat that read until it acknowledges
+    /// the item.
+    fn close_behind(&mut self, overflow: RelayOverflow) {
+        let keep_front = overflow == RelayOverflow::ShedChannel
+            && self
+                .items
+                .front()
+                .is_some_and(|item| item.cursor <= self.delivered_through);
+        self.items.truncate(usize::from(keep_front));
         self.channel_bytes.clear();
+        self.queued_bytes = 0;
+        if let Some(item) = self.items.front().filter(|item| item.bytes > 0) {
+            self.queued_bytes = item.bytes;
+            self.channel_bytes
+                .insert(item.channel_id.clone(), item.bytes);
+        }
         self.close(proto::RelayClose {
             code: 1006,
             reason: "the renderer fell behind the native relay".to_string(),
@@ -1877,12 +1889,12 @@ impl RelayOwnerQueue {
         let bytes = data.len();
         while self.queued_bytes + bytes > max_bytes {
             if overflow == RelayOverflow::CloseOwner || channel_id.is_empty() {
-                self.close_behind();
+                self.close_behind(overflow);
                 return;
             }
             let victim = self.channel_to_shed(channel_id, bytes);
             if victim.is_empty() {
-                self.close_behind();
+                self.close_behind(overflow);
                 return;
             }
             self.shed(&victim);
@@ -4427,30 +4439,40 @@ mod tests {
         assert_eq!(slot.byte_counts(1), (4, 4));
     }
 
+    async fn read_queued_relay_item(
+        slot: &RelayChannelSlot,
+        after_cursor: u64,
+    ) -> proto::RelayReadResponse {
+        tokio::time::timeout(Duration::from_secs(1), slot.read(1, after_cursor))
+            .await
+            .unwrap_or_else(|_| panic!("no relay item after cursor {after_cursor}"))
+            .expect("read the queued relay item")
+    }
+
     // The renderer acknowledges by cursor and repeats a read whose invoke
     // failed. A shed that removes items in the middle of the queue must keep
     // both promises: cursors only increase, and a repeated read of one cursor
     // returns the same item.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn channel_relay_shed_keeps_cursors_and_repeated_reads() {
         let slot = shedding_slot(10);
         slot.send_raw(1, "a", vec![1; 2]);
         slot.send_raw(1, "b", vec![2; 3]);
         slot.send_raw(1, "a", vec![3; 2]);
-        let first = slot.read(1, 0).await.expect("read the first frame");
+        let first = read_queued_relay_item(&slot, 0).await;
         assert_eq!(first.cursor, 1);
 
         // b holds 7 bytes counting its frame, so b is shed from the middle.
         slot.send_raw(1, "b", vec![2; 4]);
 
-        assert_eq!(slot.read(1, 0).await.expect("repeat the read"), first);
-        let second = slot.read(1, first.cursor).await.expect("read on");
+        assert_eq!(read_queued_relay_item(&slot, 0).await, first);
+        let second = read_queued_relay_item(&slot, first.cursor).await;
         assert_eq!(second.cursor, 3);
         assert_eq!(
             second.item,
             Some(proto::relay_read_response::Item::Data(vec![3; 2]))
         );
-        let notice = slot.read(1, second.cursor).await.expect("read the notice");
+        let notice = read_queued_relay_item(&slot, second.cursor).await;
         assert_eq!(notice.cursor, 4);
         assert_eq!(
             notice.item,
@@ -4503,6 +4525,42 @@ mod tests {
         slot.send_raw(1, "a", vec![1; 2]);
         slot.send_raw(1, "a", vec![1; 3]);
         assert_eq!(queued_items(&slot, 1), vec![closed_behind]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn channel_relay_owner_overflow_preserves_a_returned_frame_until_acknowledgment() {
+        for (incoming_channel, first_channel) in [("", "a"), ("b", "")] {
+            let slot = shedding_slot(10);
+            slot.send_raw(1, first_channel, vec![1; 6]);
+            slot.send_raw(1, "b", vec![2; 2]);
+            let first = read_queued_relay_item(&slot, 0).await;
+            assert_eq!(first.cursor, 1);
+
+            // The incoming frame has no channel, or the connection queue
+            // holds more than b even after counting b's new frame.
+            slot.send_raw(1, incoming_channel, vec![3; 3]);
+
+            assert_eq!(read_queued_relay_item(&slot, 0).await, first);
+            assert_eq!(slot.byte_counts(1), (6, 6));
+            assert_eq!(
+                slot.queued(1).len(),
+                2,
+                "only the returned frame and close remain"
+            );
+
+            let close = read_queued_relay_item(&slot, first.cursor).await;
+            assert_eq!(close.cursor, 3, "the unread frame was discarded");
+            assert_eq!(
+                close.item,
+                Some(proto::relay_read_response::Item::Close(proto::RelayClose {
+                    code: 1006,
+                    reason: "the renderer fell behind the native relay".to_string(),
+                    was_clean: false,
+                }))
+            );
+            assert_eq!(slot.byte_counts(1), (0, 0));
+            assert_eq!(read_queued_relay_item(&slot, first.cursor).await, close);
+        }
     }
 
     #[test]

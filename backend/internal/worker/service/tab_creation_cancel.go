@@ -109,10 +109,9 @@ func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Ca
 		return true
 	}
 	if row.State == creationPending || row.State == creationPublished {
-		changed, err := svc.Queries.RequestTabCreationCancel(c.ctx, db.RequestTabCreationCancelParams{State: creationCancelRequested, CancelAction: sql.NullInt64{Int64: int64(action), Valid: true}, UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID, State_2: row.State})
-		if err != nil || changed != 1 {
+		if err := svc.requestPendingCreationCancellation(c.ctx, caller, row, action); err != nil {
 			unlock()
-			sendInternalError(sender, "failed to persist tab creation cancellation")
+			sendBrowserError(sender, err)
 			return true
 		}
 		row.State = creationCancelRequested
@@ -136,6 +135,33 @@ func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Ca
 		sendProtoResponse(sender, result)
 	}
 	return true
+}
+
+// requestPendingCreationCancellation checks recording protection in the
+// same critical section that admits a Browser cancellation. The journal
+// does the retirement and cleanup later, after the Hub reaches a decision.
+func (svc *Service) requestPendingCreationCancellation(ctx context.Context, caller channel.Caller, row db.TabCreation, action leapmuxv1.WorktreeAction) error {
+	owner, ownerOK := userid.OwnerFilter(caller.UserID)
+	if !ownerOK {
+		return errCreationOwnerMissing
+	}
+	kind := leapmuxv1.TabType(row.TabType)
+	unlock := svc.lockBrowserTabForRetirement(newOwnedTabKey(kind, row.TabID, owner))
+	defer unlock()
+	if kind == leapmuxv1.TabType_TAB_TYPE_BROWSER {
+		if err := svc.checkBrowserClose(ctx, caller, row.TabID); err != nil {
+			return err
+		}
+	}
+	changed, err := svc.Queries.RequestTabCreationCancel(ctx, db.RequestTabCreationCancelParams{
+		State:        creationCancelRequested,
+		CancelAction: sql.NullInt64{Int64: int64(action), Valid: true},
+		UserID:       owner, WorkerID: row.WorkerID, TabID: row.TabID, State_2: row.State,
+	})
+	if err != nil || changed != 1 {
+		return errors.New("failed to persist tab creation cancellation")
+	}
+	return nil
 }
 
 type creationCancellationFlight struct {
@@ -278,6 +304,10 @@ func (svc *Service) runCreationCancellation(ctx context.Context, row db.TabCreat
 	if current.State != creationCancelRequested {
 		return nil, errors.New("tab cancellation changed before cleanup")
 	}
+	replayRequest, err := creationCancellationReplayRequest(current)
+	if err != nil {
+		return nil, fmt.Errorf("encode the cancellation replay request: %w", err)
+	}
 	journal, err := loadCreationCancelJournal(svc, current)
 	if err != nil {
 		return nil, err
@@ -285,12 +315,11 @@ func (svc *Service) runCreationCancellation(ctx context.Context, row db.TabCreat
 	if err := journal.prepare(ctx, current); err != nil {
 		return nil, err
 	}
-	if err := journal.retire(ctx); err != nil {
+	if err := journal.retireAndApplyEffects(ctx); err != nil {
 		return nil, err
 	}
 	snapshot := journal.progress.Snapshot
 	retirement := *journal.progress.Retirement
-	svc.applyTabCloseEffects(ctx, newOwnedTabKey(snapshot.TabType, snapshot.TabID, snapshot.UserID), retirement)
 	result, err := svc.continueTabClose(ctx, snapshot, retirement.RetiredLiveRow, journal)
 	if err != nil {
 		return nil, err
@@ -304,7 +333,11 @@ func (svc *Service) runCreationCancellation(ctx context.Context, row db.TabCreat
 	if payload == nil {
 		payload = []byte{}
 	}
-	changed, err := svc.Queries.FinishTabCreationCancel(ctx, db.FinishTabCreationCancelParams{State: creationCanceled, CloseResponsePayload: sql.Null[[]byte]{V: payload, Valid: true}, UserID: ownerID.String(), WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationCancelRequested})
+	changed, err := svc.Queries.FinishTabCreationCancel(ctx, db.FinishTabCreationCancelParams{
+		State: creationCanceled, CloseResponsePayload: sql.Null[[]byte]{V: payload, Valid: true},
+		RequestPayload: replayRequest, UserID: ownerID.String(), WorkerID: row.WorkerID, TabID: row.TabID,
+		State_2: creationCancelRequested,
+	})
 	if err != nil {
 		return nil, err
 	}

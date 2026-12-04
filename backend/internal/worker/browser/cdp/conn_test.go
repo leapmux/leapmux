@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -166,6 +167,45 @@ func TestConnLateResponseNeverReachesAnotherCall(t *testing.T) {
 	fake.send(t, map[string]any{"id": idOf(next), "result": map[string]string{"value": "mine"}})
 	require.NoError(t, <-done)
 	assert.Equal(t, "mine", got.Value)
+}
+
+func TestConnCallCancelsWhileWritingOrWaitingForTheWriter(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		connReads, fakeWrites := io.Pipe()
+		fakeReads, connWrites := io.Pipe()
+		conn := NewConn(connReads, connWrites)
+		defer func() { _ = fakeWrites.Close() }()
+		defer func() { _ = fakeReads.Close() }()
+		defer func() { _ = conn.Close() }()
+
+		for i, method := range []string{"First.call", "Second.call"} {
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() { done <- conn.Call(ctx, "", method, nil, nil) }()
+			synctest.Wait()
+			cancel()
+			synctest.Wait()
+			select {
+			case err := <-done:
+				assert.ErrorIs(t, err, context.Canceled)
+			default:
+				t.Fatalf("call %d still waits after cancellation", i+1)
+			}
+			conn.mu.Lock()
+			assert.Empty(t, conn.pending)
+			conn.mu.Unlock()
+		}
+
+		reader := bufio.NewReader(fakeReads)
+		message, err := reader.ReadBytes(0)
+		require.NoError(t, err)
+		assert.Contains(t, string(message), "First.call", "finish writing the frame that already began")
+		go func() { _ = conn.Call(t.Context(), "", "Third.call", nil, nil) }()
+		message, err = reader.ReadBytes(0)
+		require.NoError(t, err)
+		assert.Contains(t, string(message), "Third.call", "skip the cancelled call that never began writing")
+	})
 }
 
 func TestConnEventsReachOnlyTheirSessionInOrder(t *testing.T) {
@@ -374,7 +414,7 @@ func TestConnStartToKeepsTheResponseInOrderWithTheEvents(t *testing.T) {
 	f, conn := newFake(t, MaxMessageBytes)
 	stream := conn.Subscribe("S1")
 	t.Cleanup(stream.Close)
-	id, err := conn.StartTo(stream, "S1", "Runtime.enable", json.RawMessage(`{"a":1}`))
+	id, err := conn.StartTo(t.Context(), stream, "S1", "Runtime.enable", json.RawMessage(`{"a":1}`))
 	require.NoError(t, err)
 	cmd := f.next(t)
 	assert.Equal(t, id, idOf(cmd))
@@ -401,7 +441,7 @@ func TestConnStartToDeliversABrowserError(t *testing.T) {
 	f, conn := newFake(t, MaxMessageBytes)
 	stream := conn.Subscribe("")
 	t.Cleanup(stream.Close)
-	id, err := conn.StartTo(stream, "S9", "DOM.resolveNode", nil)
+	id, err := conn.StartTo(t.Context(), stream, "S9", "DOM.resolveNode", nil)
 	require.NoError(t, err)
 	cmd := f.next(t)
 	_, hasParams := cmd["params"]
@@ -443,7 +483,7 @@ func TestEventStreamCloseDropsTheResponsesOfItsCalls(t *testing.T) {
 	t.Parallel()
 	f, conn := newFake(t, MaxMessageBytes)
 	stream := conn.Subscribe("")
-	id, err := conn.StartTo(stream, "", "Slow.call", nil)
+	id, err := conn.StartTo(t.Context(), stream, "", "Slow.call", nil)
 	require.NoError(t, err)
 	f.next(t)
 	stream.Close()
@@ -470,7 +510,7 @@ func TestConnEndEndsAStreamWithACallInFlight(t *testing.T) {
 	t.Parallel()
 	f, conn := newFake(t, MaxMessageBytes)
 	stream := conn.Subscribe("S1")
-	_, err := conn.StartTo(stream, "S1", "Pending.call", nil)
+	_, err := conn.StartTo(t.Context(), stream, "S1", "Pending.call", nil)
 	require.NoError(t, err)
 	f.next(t)
 	require.NoError(t, conn.Close())
@@ -478,7 +518,7 @@ func TestConnEndEndsAStreamWithACallInFlight(t *testing.T) {
 	assert.False(t, ok, "the end of the connection ends the stream")
 	stream.Follow("S2") // the connection ended; Follow must not panic
 	stream.Close()
-	_, err = conn.StartTo(stream, "S1", "After.end", nil)
+	_, err = conn.StartTo(t.Context(), stream, "S1", "After.end", nil)
 	require.ErrorIs(t, err, ErrClosed)
 }
 

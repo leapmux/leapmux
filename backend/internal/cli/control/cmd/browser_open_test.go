@@ -35,6 +35,7 @@ func TestBrowserOpen_KeepsAnyOtherFailureOfTheDefaultTab(t *testing.T) {
 		{connect.CodeFailedPrecondition, cli.CodeBrowserRefused},
 		{connect.CodePermissionDenied, cli.CodePermissionDenied},
 		{connect.CodeInvalidArgument, cli.CodeInvalidArgument},
+		{connect.CodeNotFound, cli.CodeNotFound},
 	} {
 		t.Run(tc.code.String(), func(t *testing.T) {
 			const message = "the user controls this browser tab"
@@ -171,13 +172,12 @@ func TestBrowserOpen_RefusesAPublicationOfAnotherTab(t *testing.T) {
 }
 
 // On another Worker, a missing default browser tab also makes `open` create
-// one there: the Worker's NotFound reaches the caller through the relay with
-// its code.
+// one there: the Worker's explicit result reaches the caller through the relay.
 func TestBrowserOpen_CreatesATabOnTheWorkerWhoseDefaultTabIsMissing(t *testing.T) {
 	local := &fakeBrowserWorker{}
 	remote := &fakeBrowserWorker{answers: map[string]func([]byte) (proto.Message, error){
 		leapmuxv1connect.WorkerBrowserServiceActOnBrowserProcedure: func([]byte) (proto.Message, error) {
-			return nil, connect.NewError(connect.CodeNotFound, "no browser tab; run `leapmux browser open <url>`")
+			return &leapmuxv1.ActOnBrowserResponse{MissingDefault: true}, nil
 		},
 	}}
 	startBrowserIPCWithSibling(t, &recordingHub{locateTab: testAgentTabRow()}, local, remote)
@@ -189,4 +189,46 @@ func TestBrowserOpen_CreatesATabOnTheWorkerWhoseDefaultTabIsMissing(t *testing.T
 		leapmuxv1connect.WorkerBrowserServiceActOnBrowserProcedure,
 		leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,
 	}, remote.methods())
+}
+
+func TestBrowserOpen_KeepsAnUnknownPageFailure(t *testing.T) {
+	w := &fakeBrowserWorker{answers: map[string]func([]byte) (proto.Message, error){
+		leapmuxv1connect.WorkerBrowserServiceActOnBrowserProcedure: func([]byte) (proto.Message, error) {
+			return nil, connect.NewError(connect.CodeNotFound, "no page p9")
+		},
+	}}
+	startBrowserIPC(t, &recordingHub{locateTab: testAgentTabRow()}, w)
+
+	f := runControl(t, "browser", "open", "--page", "p9", "http://localhost:5173/").requireFailure(t, cli.CodeNotFound)
+	assert.Equal(t, "no page p9", f.Message)
+	assert.Empty(t, recordedRegistrations(t, w))
+}
+
+func TestBrowserOpen_ForwardsAnExpectedURLAndPreservesARefusal(t *testing.T) {
+	w := &fakeBrowserWorker{answers: map[string]func([]byte) (proto.Message, error){
+		leapmuxv1connect.WorkerBrowserServiceActOnBrowserProcedure: func([]byte) (proto.Message, error) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, "the page no longer matches the expected URL")
+		},
+	}}
+	startBrowserIPC(t, &recordingHub{locateTab: testAgentTabRow()}, w)
+
+	f := runControl(t, "browser", "open", "http://localhost:5173/next", "--expect-url", "http://localhost:5173/current").requireFailure(t, cli.CodeBrowserRefused)
+	assert.Equal(t, "the page no longer matches the expected URL", f.Message)
+	calls := w.recorded(leapmuxv1connect.WorkerBrowserServiceActOnBrowserProcedure)
+	require.Len(t, calls, 1)
+	req := decodeCall(t, calls[0], &leapmuxv1.ActOnBrowserRequest{}).(*leapmuxv1.ActOnBrowserRequest)
+	assert.Equal(t, "http://localhost:5173/current", req.GetExpectUrlPrefix())
+	assert.False(t, req.GetReportMissingDefault())
+	assert.Empty(t, recordedRegistrations(t, w))
+}
+
+func TestBrowserOpen_RejectsGuardWithNewTabFlags(t *testing.T) {
+	w := &fakeBrowserWorker{}
+	startBrowserIPC(t, &recordingHub{}, w)
+	for _, flags := range [][]string{{"--new"}, {"--network", "other"}, {"--profile", "testing"}, {"--after", "self"}} {
+		args := append([]string{"browser", "open", "http://localhost:5173/next", "--expect-url", "http://localhost:5173/current"}, flags...)
+		f := runControl(t, args...).requireFailure(t, cli.CodeUsage)
+		assert.Contains(t, f.Message, "excludes --expect-url")
+	}
+	assert.Empty(t, w.methods())
 }

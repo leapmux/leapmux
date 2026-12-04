@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
 	"strconv"
@@ -19,6 +20,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
 )
 
 // cdpTestWait limits one wait of a raw CDP test; nothing asserts it.
@@ -1659,4 +1661,100 @@ func TestCdpProxyRefusesTheBrowsersOwnTargetsOfTheContext(t *testing.T) {
 		assert.NotContains(t, string(event.Params), "extension-session")
 	}
 	assert.NotNil(t, client.Call("extension-session", "Runtime.enable", nil).Error)
+}
+
+func TestCdpProxyRebindRevokesOnlyTheFormerBoundAgent(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-rebound-cdp", "owner")
+	f.open(s)
+	s.SetBoundAgent("former")
+	s.SetRawCDP(true)
+	open := func(actor Actor) string {
+		t.Helper()
+		endpoint, err := s.OpenCDPEndpoint(actor)
+		require.NoError(t, err)
+		return endpoint.GetWsUrl()
+	}
+	former := open(Actor{AgentTabID: "former"})
+	owner := open(Actor{AgentTabID: "owner"})
+	user := open(Actor{User: true})
+	oldClient, _, err := DialCDPForTest(t, former)
+	require.NoError(t, err)
+	require.Nil(t, oldClient.Call("", "Browser.getVersion", nil).Error)
+	s.SetBoundAgent("current")
+	// Inspect the already-created handles before attempting any later call.
+	s.mu.Lock()
+	remaining := len(s.cdp.clients)
+	tokens := len(s.cdp.tokens)
+	s.mu.Unlock()
+	require.Zero(t, remaining, "the old binding no longer admits the connected client")
+	require.Equal(t, 2, tokens, "the owner and user retain their credentials")
+	for _, endpoint := range []string{owner, user, open(Actor{AgentTabID: "current"})} {
+		client, _, err := DialCDPForTest(t, endpoint)
+		require.NoError(t, err)
+		require.Nil(t, client.Call("", "Browser.getVersion", nil).Error)
+	}
+}
+
+type blockedCDPWriter struct {
+	started chan struct{}
+	release chan struct{}
+	writes  atomic.Int32
+}
+
+func (w *blockedCDPWriter) Write(p []byte) (int, error) {
+	if w.writes.Add(1) == 1 {
+		close(w.started)
+		<-w.release
+	}
+	return len(p), nil
+}
+
+func (*blockedCDPWriter) Close() error { return nil }
+
+func TestCdpProxyDisconnectCancelsAForwardWaitingForThePipe(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.DeadlineContext(t)
+	writer := &blockedCDPWriter{started: make(chan struct{}), release: make(chan struct{})}
+	reader, peer := io.Pipe()
+	t.Cleanup(func() { _ = peer.Close() })
+	proc := &browserProcess{conn: cdpconn.NewConn(reader, writer)}
+	client := newCDPClient(&cdpEndpoint{}, Actor{}, nil, proc, "", func() {})
+	t.Cleanup(client.events.Close)
+	cdpCallDone := make(chan struct{})
+	go func() {
+		defer close(cdpCallDone)
+		_, _ = proc.conn.Start("", "Browser.getVersion", nil)
+	}()
+	<-writer.started
+	release := sync.OnceFunc(func() { close(writer.release) })
+	t.Cleanup(release)
+	forward := make(chan error, 1)
+	go func() {
+		forward <- client.forward(1, cdpIncoming{SessionID: "fake-page", Method: "Runtime.getIsolateId"})
+	}()
+	eventually(t, "the queued forward to acquire its response lock", func() bool {
+		if client.callsMu.TryLock() {
+			client.callsMu.Unlock()
+			return false
+		}
+		return true
+	})
+	disconnected := make(chan struct{})
+	go func() {
+		client.disconnect("")
+		close(disconnected)
+	}()
+	select {
+	case <-disconnected:
+	case <-ctx.Done():
+		t.Error("disconnect waited for the client's queued write")
+		release()
+		<-disconnected
+	}
+	release()
+	<-cdpCallDone
+	assert.ErrorIs(t, <-forward, context.Canceled)
+	assert.Equal(t, int32(1), writer.writes.Load())
 }

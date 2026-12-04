@@ -8764,6 +8764,42 @@ const DOMAINS = [
     },
   },
   {
+    name: 'browser-activity',
+    emit(out, read) {
+      const { maxEntries } = read('browser-activity')
+      out['backend/generated/contracts/browser-activity.go'] = `${GO_HEADER('browser-activity.json')}package contracts
+
+// BrowserActivityMaxEntries is the capacity of a Browser tab's activity log.
+const BrowserActivityMaxEntries = ${maxEntries}
+`
+      out['frontend/src/generated/contracts/browser-activity.ts'] = `${TS_HEADER('browser-activity.json')}
+/** The capacity of a Browser tab's activity log. */
+export const BROWSER_ACTIVITY_MAX_ENTRIES = ${maxEntries} as const
+`
+    },
+  },
+  {
+    name: 'browser-viewport',
+    emit(out, read) {
+      const { minSizePx, maxSizePx, maxDeviceScaleFactor } = read('browser-viewport')
+      if (minSizePx > maxSizePx)
+        throw new Error('browser-viewport: minSizePx must not exceed maxSizePx')
+      out['backend/generated/contracts/browser-viewport.go'] = `${GO_HEADER('browser-viewport.json')}package contracts
+
+const (
+\tBrowserViewportMinSizePx            = ${minSizePx}
+\tBrowserViewportMaxSizePx            = ${maxSizePx}
+\tBrowserViewportMaxDeviceScaleFactor = ${maxDeviceScaleFactor}
+)
+`
+      out['frontend/src/generated/contracts/browser-viewport.ts'] = `${TS_HEADER('browser-viewport.json')}
+export const BROWSER_VIEWPORT_MIN_SIZE_PX = ${minSizePx} as const
+export const BROWSER_VIEWPORT_MAX_SIZE_PX = ${maxSizePx} as const
+export const BROWSER_VIEWPORT_MAX_DEVICE_SCALE_FACTOR = ${maxDeviceScaleFactor} as const
+`
+    },
+  },
+  {
     name: 'browser-profile',
     emit(out, read) {
       const v = read('browser-profile')

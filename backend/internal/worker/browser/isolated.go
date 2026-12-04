@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/chromedp/cdproto/cdp"
 	cdppage "github.com/chromedp/cdproto/page"
@@ -39,6 +40,7 @@ type worldKey struct {
 
 // world is one of LeapMux's isolated worlds: one per document of a frame.
 type world struct {
+	modeMu   sync.Mutex
 	key      worldKey
 	uniqueID string
 	frameID  cdp.FrameID
@@ -70,36 +72,54 @@ func (p *Page) worldCreated(sessionID string, ev runtime.EventExecutionContextCr
 	w := &world{key: worldKey{sessionID, ev.Context.ID}, uniqueID: ev.Context.UniqueID, frameID: aux.FrameID}
 	p.s.mu.Lock()
 	p.worlds[w.key] = w
-	userControls := p.s.controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER
 	p.s.mu.Unlock()
-	go p.setWorldMode(w, userControls)
+	go p.setWorldMode(w)
 }
 
 // worldDestroyed forgets a world whose document went away.
 func (p *Page) worldDestroyed(sessionID, uniqueID string) {
 	p.s.mu.Lock()
-	defer p.s.mu.Unlock()
+	changed := false
 	for key, w := range p.worlds {
 		if key.sessionID == sessionID && w.uniqueID == uniqueID {
 			delete(p.worlds, key)
+			changed = p.clearSelectPopupLocked(w) || changed
 		}
+	}
+	p.s.mu.Unlock()
+	if changed {
+		p.s.changed()
 	}
 }
 
 // worldsCleared forgets every world of a session.
 func (p *Page) worldsCleared(sessionID string) {
 	p.s.mu.Lock()
-	defer p.s.mu.Unlock()
-	for key := range p.worlds {
+	changed := false
+	for key, w := range p.worlds {
 		if key.sessionID == sessionID {
 			delete(p.worlds, key)
+			changed = p.clearSelectPopupLocked(w) || changed
 		}
+	}
+	p.s.mu.Unlock()
+	if changed {
+		p.s.changed()
 	}
 }
 
 // setWorldMode tells one world whether the user controls the tab, which
 // decides whether it intercepts a <select>.
-func (p *Page) setWorldMode(w *world, userControls bool) {
+func (p *Page) setWorldMode(w *world) {
+	w.modeMu.Lock()
+	defer w.modeMu.Unlock()
+	p.s.mu.Lock()
+	current := p.worlds[w.key] == w
+	userControls := p.s.controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER
+	p.s.mu.Unlock()
+	if !current {
+		return
+	}
 	ctx, cancel := context.WithTimeout(p.ctx, pageCallTimeout)
 	defer cancel()
 	expression := "globalThis.__leapmuxUserControls = " + strconv.FormatBool(userControls)
@@ -109,7 +129,7 @@ func (p *Page) setWorldMode(w *world, userControls bool) {
 }
 
 // setWorldModes tells every world of the session who controls the tab.
-func (s *Session) setWorldModes(userControls bool) {
+func (s *Session) setWorldModes() {
 	s.mu.Lock()
 	type target struct {
 		p *Page
@@ -123,7 +143,7 @@ func (s *Session) setWorldModes(userControls bool) {
 	}
 	s.mu.Unlock()
 	for _, t := range targets {
-		go t.p.setWorldMode(t.w, userControls)
+		go t.p.setWorldMode(t.w)
 	}
 }
 
@@ -211,8 +231,27 @@ type selectReport struct {
 // and what the state shows.
 type popup struct {
 	page  *Page
-	world worldKey
+	world *world
 	state *leapmuxv1.BrowserSelectPopup
+}
+
+// clearSelectPopupLocked clears this page's popup when its world matches.
+// A nil world clears any popup of the page.
+func (p *Page) clearSelectPopupLocked(w *world) bool {
+	popup := p.s.popup
+	if popup == nil || popup.page != p || (w != nil && popup.world != w) {
+		return false
+	}
+	p.s.popup = nil
+	return true
+}
+
+func (p *Page) clearSelectPopupForFrameLocked(frameID cdp.FrameID) bool {
+	popup := p.s.popup
+	if popup == nil || popup.world == nil || popup.world.frameID != frameID {
+		return false
+	}
+	return p.clearSelectPopupLocked(popup.world)
 }
 
 // onBindingCalled handles a call of LeapMux's binding. The binding exists only
@@ -226,15 +265,20 @@ func (p *Page) onBindingCalled(sessionID string, ev runtime.EventBindingCalled) 
 		return
 	}
 	key := worldKey{sessionID, ev.ExecutionContextID}
-	p.s.mu.Lock()
+	s := p.s
+	s.mu.Lock()
 	w := p.worlds[key]
-	userControls := p.s.controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER
-	p.s.mu.Unlock()
-	if !userControls {
+	if w == nil || s.pages[s.active] != p || s.controller != leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER {
+		s.mu.Unlock()
 		return
 	}
+	activeRevision := s.activeRevision
+	controllerRevision := s.controllerRevision
+	pageNavigation := p.navigations
+	loaderID := p.frames[w.frameID]
+	s.mu.Unlock()
 	anchor := &leapmuxv1.BrowserRect{X: report.Anchor.X, Y: report.Anchor.Y, Width: report.Anchor.Width, Height: report.Anchor.Height}
-	if sessionID != p.sessionID && w != nil {
+	if sessionID != p.sessionID {
 		// A <select> of an out-of-process iframe reports its box in the
 		// iframe's own viewport.
 		ctx, cancel := context.WithTimeout(p.ctx, pageCallTimeout)
@@ -247,8 +291,13 @@ func (p *Page) onBindingCalled(sessionID string, ev runtime.EventBindingCalled) 
 	for _, o := range report.Options {
 		state.Options = append(state.Options, &leapmuxv1.BrowserSelectOption{Value: o.Value, Label: o.Label, Selected: o.Selected, Disabled: o.Disabled, Group: o.Group})
 	}
-	p.s.mu.Lock()
-	p.s.popup = &popup{page: p, world: key, state: state}
-	p.s.mu.Unlock()
-	p.s.changed()
+	s.mu.Lock()
+	if s.activeRevision != activeRevision || s.controllerRevision != controllerRevision || s.pages[s.active] != p ||
+		p.navigations != pageNavigation || p.worlds[key] != w || p.frames[w.frameID] != loaderID {
+		s.mu.Unlock()
+		return
+	}
+	s.popup = &popup{page: p, world: w, state: state}
+	s.mu.Unlock()
+	s.changed()
 }

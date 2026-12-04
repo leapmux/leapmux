@@ -33,7 +33,7 @@ describe('tabPayloadView', () => {
       url: 'http://localhost:5173/settings',
       boundAgentId: 'agent-1',
       workingDir: '/repo',
-      networkWorkerId: '',
+      networkWorkerId: 'w-route',
       profile: '',
     }))
     const payload = fromBinary(TabPayloadSchema, toBinary(TabPayloadSchema, built))
@@ -43,6 +43,7 @@ describe('tabPayloadView', () => {
       ownerTabId: '',
       boundAgentId: 'agent-1',
       workingDir: '/repo',
+      networkWorkerId: 'w-route',
     })
   })
 
@@ -120,6 +121,7 @@ describe('tabTypeOfPayload', () => {
     expect(tabTypeOfPayload({
       kind: 'browser',
       workingDir: '/repo',
+      networkWorkerId: '',
       url: 'about:blank',
       ownerTabId: '',
       boundAgentId: '',

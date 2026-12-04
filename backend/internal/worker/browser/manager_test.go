@@ -273,6 +273,107 @@ func TestManagerShutdownKillsABrowserThatIgnoresClose(t *testing.T) {
 	assert.True(t, os.IsNotExist(err), "the run directory is removed even when the stop timed out")
 }
 
+// processWaitObservation reports when a caller reaches process's wait.
+type processWaitObservation struct {
+	context.Context
+	waiting func()
+}
+
+func (c processWaitObservation) Done() <-chan struct{} {
+	c.waiting()
+	return c.Context.Done()
+}
+
+func TestManagerWaitsForSharedReapBeforeStartingAnotherBrowser(t *testing.T) {
+	t.Parallel()
+	for _, ending := range []string{"idle", "crash"} {
+		t.Run(ending, func(t *testing.T) {
+			f := newSessionFixture(t, nil)
+			ctx := testutil.DeadlineContext(t)
+			reaped := make(chan struct{})
+			release := sync.OnceFunc(func() { close(reaped) })
+			defer release()
+			old := inProcessBrowser(t, f.server, nil)
+			old.exited = reaped
+			f.m.startFn = func(context.Context) (*browserProcess, error) {
+				return inProcessBrowser(t, newFakeCDPServer(), nil), nil
+			}
+			f.m.mu.Lock()
+			f.m.proc = old
+			f.m.armIdleLocked()
+			interval := f.m.idleInterval
+			f.m.loops.Go(func() { f.m.watchProcess(old) })
+			f.m.mu.Unlock()
+			switch ending {
+			case "idle":
+				go f.m.idleStop(old, interval)
+			case "crash":
+				require.NoError(t, old.conn.Close())
+			}
+			<-old.conn.Done()
+			eventually(t, "the old process to leave service", func() bool {
+				f.m.mu.Lock()
+				defer f.m.mu.Unlock()
+				return f.m.proc == nil
+			})
+			waiting := make(chan struct{})
+			watch := processWaitObservation{Context: ctx, waiting: sync.OnceFunc(func() { close(waiting) })}
+			newBrowser := make(chan *browserProcess, 1)
+			go func() {
+				proc, err := f.m.process(watch)
+				assert.NoError(t, err)
+				newBrowser <- proc
+			}()
+			<-waiting
+			f.m.mu.Lock()
+			assert.Nil(t, f.m.start, "the replacement must wait for the old process to be reaped")
+			assert.Nil(t, f.m.proc)
+			f.m.mu.Unlock()
+			release()
+			assert.NotSame(t, old, <-newBrowser)
+		})
+	}
+}
+
+func TestManagerShutdownUsesOneBudgetWhenTheBrowserDoesNotAnswerClose(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	f := newSessionFixture(t, clock)
+	s := f.session("tab-unanswered-close", "")
+	f.open(s)
+	s.mu.Lock()
+	proc := s.proc
+	s.mu.Unlock()
+	proc.runDir = filepath.Join(t.TempDir(), "run")
+	require.NoError(t, os.MkdirAll(proc.runDir, 0o700))
+	received, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	f.server.hook("Browser.close", func(json.RawMessage) (any, error) {
+		close(received)
+		<-release
+		return nil, nil
+	})
+	const budget = 20 * time.Millisecond
+	grace := clock.Trap().NewTimer("browser", "close")
+	defer grace.Close()
+	done := make(chan struct{})
+	go func() {
+		f.m.Shutdown(budget)
+		close(done)
+	}()
+	// The budget measures the entire exchange, including the missing reply.
+	timer := grace.MustWait(ctx)
+	assert.Equal(t, budget, timer.Duration)
+	assert.Zero(t, f.server.called("Browser.close"), "the grace starts before sending the close")
+	timer.MustRelease(ctx)
+	<-received
+	clock.Advance(budget).MustWait(ctx)
+	<-done
+	assert.True(t, connEnded(proc))
+	assert.NoDirExists(t, proc.runDir)
+}
+
 func TestManagerFiltersTheBrowserEnvironment(t *testing.T) {
 	t.Setenv("LEAPMUX_CONTROL_SOCK", "/tmp/control.sock")
 	t.Setenv("HTTPS_PROXY", "http://proxy.example:3128")
@@ -583,6 +684,8 @@ func TestManagerTellsACallerThatLeavesWhetherTheBrowserDownloads(t *testing.T) {
 			t.Parallel()
 			server := newFakeCDPServer()
 			gate := make(chan struct{})
+			started := make(chan struct{})
+			onStart := sync.OnceFunc(func() { close(started) })
 			var starts atomic.Int32
 			m := NewManager(ManagerConfig{Locate: LocateConfig{DataDir: t.TempDir()}})
 			t.Cleanup(func() { m.Shutdown(5 * time.Second) })
@@ -590,6 +693,7 @@ func TestManagerTellsACallerThatLeavesWhetherTheBrowserDownloads(t *testing.T) {
 			t.Cleanup(release)
 			m.startFn = func(context.Context) (*browserProcess, error) {
 				starts.Add(1)
+				onStart()
 				<-gate
 				return inProcessBrowser(t, server, nil), nil
 			}
@@ -598,8 +702,12 @@ func TestManagerTellsACallerThatLeavesWhetherTheBrowserDownloads(t *testing.T) {
 			require.NoError(t, err)
 
 			left, cancel := context.WithCancel(t.Context())
+			t.Cleanup(cancel)
+			first := make(chan error, 1)
+			go func() { first <- s.EnsureOpen(left) }()
+			testutil.Receive(t, started, "the browser start to begin")
 			cancel()
-			err = s.EnsureOpen(left)
+			err = testutil.Receive(t, first, "the first caller to leave")
 			var unavailable *UnavailableError
 			require.ErrorAs(t, err, &unavailable)
 			assert.Equal(t, tc.want, unavailable.Reason)
@@ -662,13 +770,14 @@ func TestManagerKillsABrowserThatStartedDuringTheShutdown(t *testing.T) {
 	server := newFakeCDPServer()
 	called := make(chan struct{})
 	gate := make(chan struct{})
-	var proc *browserProcess
+	started := make(chan *browserProcess, 1)
 	m := NewManager(ManagerConfig{Locate: LocateConfig{DataDir: t.TempDir()}})
 	t.Cleanup(func() { m.Shutdown(time.Second) })
 	m.startFn = func(context.Context) (*browserProcess, error) {
 		close(called)
 		<-gate
-		proc = inProcessBrowser(t, server, nil)
+		proc := inProcessBrowser(t, server, nil)
+		started <- proc
 		return proc, nil
 	}
 	s, err := m.Session(t.Context(), SessionKey{UserID: userid.MustNew("user-1"), TabID: "tab-late-start"})
@@ -679,6 +788,7 @@ func TestManagerKillsABrowserThatStartedDuringTheShutdown(t *testing.T) {
 	m.Shutdown(5 * time.Second)
 	close(gate)
 	require.ErrorIs(t, <-opened, ErrShutdown)
+	proc := <-started
 	select {
 	case <-proc.conn.Done():
 	case <-time.After(30 * time.Second):
@@ -736,8 +846,8 @@ func TestManagerIdleStopThatFiresLateStopsNothing(t *testing.T) {
 	f.m.mu.Unlock()
 	require.NotNil(t, proc)
 
-	f.m.idleStop(proc)
-	f.m.idleStop(&browserProcess{})
+	f.m.idleStop(proc, 0)
+	f.m.idleStop(&browserProcess{}, 0)
 	f.m.mu.Lock()
 	running := f.m.proc
 	f.m.mu.Unlock()
@@ -913,5 +1023,44 @@ func TestSessionStatusOfAnOpenError(t *testing.T) {
 		{"any other failure", errors.New("Target creation failed"), leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED},
 	} {
 		assert.Equal(t, tc.want, sessionStatusOf(tc.err), tc.name)
+	}
+}
+
+type idleCallbackClock struct {
+	quartz.Clock
+	callbacks chan func()
+}
+
+func (c idleCallbackClock) AfterFunc(d time.Duration, fn func(), tags ...string) *quartz.Timer {
+	if slices.Equal(tags, []string{"browser", "idle"}) || slices.Equal(tags, []string{"browser", "profile-idle"}) {
+		c.callbacks <- fn
+	}
+	return c.Clock.AfterFunc(d, fn, tags...)
+}
+
+func TestManagerExpiredIdleCallbackCannotClaimReplacementInterval(t *testing.T) {
+	t.Parallel()
+	for _, profile := range []string{"", "work"} {
+		t.Run(strconv.Quote(profile), func(t *testing.T) {
+			t.Parallel()
+			clock := idleCallbackClock{Clock: testutil.NewQuartzMock(t), callbacks: make(chan func(), 4)}
+			f := newManagerFixture(t, fakeBehavior{}, clock, nil)
+			const tab = "tab-replaced-idle"
+			var s *Session
+			if profile == "" {
+				s = f.session(tab)
+			} else {
+				s = f.profileSession(tab, profile)
+			}
+			f.open(s)
+			expired := <-clock.callbacks
+			// The timer callback already started but has yet to acquire the lock.
+			f.m.Hold(tab)()
+			replacement := <-clock.callbacks
+			expired()
+			require.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY, s.State().GetStatus())
+			replacement()
+			require.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED, s.State().GetStatus())
+		})
 	}
 }

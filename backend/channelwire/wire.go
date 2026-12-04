@@ -713,7 +713,7 @@ func PeekChannelID(frame []byte) (string, bool) {
 	var id string
 	for len(payload) > 0 {
 		num, typ, n := protowire.ConsumeTag(payload)
-		if n < 0 {
+		if n < 0 || !num.IsValid() {
 			return "", false
 		}
 		payload = payload[n:]

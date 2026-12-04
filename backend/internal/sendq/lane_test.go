@@ -2,6 +2,7 @@ package sendq
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -431,6 +432,11 @@ func TestWriterLaneShedCallbackRunsWithNoLockHeld(t *testing.T) {
 	cfg := laneConfig(rec)
 	cfg.OnLaneShed = func(lane string, frames int, bytes int64) {
 		rec.onLaneShed(lane, frames, bytes)
+		if !w.mu.TryLock() {
+			reentry <- errors.New("OnLaneShed ran with the writer's mutex held")
+			return
+		}
+		w.mu.Unlock()
 		queueLen.Store(int64(w.QueuedLen()))
 		reentry <- w.Enqueue(laneFrame("c", 7))
 	}
@@ -446,7 +452,12 @@ func TestWriterLaneShedCallbackRunsWithNoLockHeld(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("OnLaneShed ran with a lock of the writer held")
 	}
-	require.NoError(t, <-reentry, "an enqueue from inside OnLaneShed must be admitted")
+	select {
+	case err := <-reentry:
+		require.NoError(t, err, "an enqueue from inside OnLaneShed must be admitted")
+	default:
+		t.Fatal("Enqueue completed without reporting a lane shed")
+	}
 	assert.Zero(t, queueLen.Load(), "OnLaneShed sees the queue after the shed")
 	assert.Equal(t, []string{"c/7", "b/0"}, drainLanes(w))
 }
@@ -464,7 +475,16 @@ func TestWriterLaneShedUnderConcurrency(t *testing.T) {
 		rounds    = 200
 	)
 	rec := &laneRecorder{}
-	w := newLaneWriter(t, rec)
+	firstShed := make(chan struct{})
+	signalFirstShed := sync.OnceFunc(func() { close(firstShed) })
+	cfg := laneConfig(rec)
+	cfg.OnLaneShed = func(lane string, frames int, bytes int64) {
+		rec.onLaneShed(lane, frames, bytes)
+		signalFirstShed()
+	}
+	w := newWriter(t.Context(), cfg)
+	t.Cleanup(w.Close)
+	enqueueN(t, w, "initial-lane", laneBudgetFrames)
 
 	var (
 		producersWG sync.WaitGroup
@@ -472,6 +492,8 @@ func TestWriterLaneShedUnderConcurrency(t *testing.T) {
 		helpersWG   sync.WaitGroup
 		mismatches  atomic.Int64
 	)
+	stopHelpers := sync.OnceFunc(func() { close(stop) })
+	defer stopHelpers()
 	for p := range producers {
 		producersWG.Go(func() {
 			for i := range rounds {
@@ -484,17 +506,6 @@ func TestWriterLaneShedUnderConcurrency(t *testing.T) {
 			}
 		})
 	}
-	// A drainer, so admissions keep happening after the first sheds.
-	helpersWG.Go(func() {
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-			}
-			w.PopForTest()
-		}
-	})
 	// A checker, so the ledger is compared while the producers run.
 	helpersWG.Go(func() {
 		for {
@@ -508,8 +519,24 @@ func TestWriterLaneShedUnderConcurrency(t *testing.T) {
 			}
 		}
 	})
+	select {
+	case <-firstShed:
+	case <-time.After(30 * time.Second):
+		t.Fatal("concurrent producers did not shed from the full queue")
+	}
+	// A drainer, so admissions keep happening after the first sheds.
+	helpersWG.Go(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			w.PopForTest()
+		}
+	})
 	producersWG.Wait()
-	close(stop)
+	stopHelpers()
 	helpersWG.Wait()
 
 	require.NotEmpty(t, rec.shedList(), "precondition: the budget is small enough that the producers shed")
@@ -797,7 +824,7 @@ func TestWriterLaneVerdictLeavesAnAskerThatAnotherCallShed(t *testing.T) {
 			w.lanes.markShed("a")
 			w.mu.Unlock()
 
-			assert.Equal(t, laneVerdictShedAsker, w.shedForVerdict("a", laneFrameCharge, unfittable))
+			assert.Equal(t, laneVerdictShedAsker, w.applyPressureVerdict(laneFrame("a", 0), "a", laneFrameCharge, unfittable))
 			assert.Empty(t, rec.shedList(), "the call that shed the lane reported it")
 			assert.Empty(t, rec.giveUpList())
 			assert.Equal(t, 4, w.QueuedLen(), "the verdict removes nothing")
@@ -949,6 +976,17 @@ func TestWriterLanePoolReclaimUnderConcurrency(t *testing.T) {
 		recs = append(recs, rec)
 	}
 
+	// Admit 60 of the pool's 64 frames. The requester's fifth frame
+	// exceeds both the four-frame floor and the remaining four frames.
+	initialFrames := [...]int{32, 16, 8, 4}
+	for i, frames := range initialFrames {
+		enqueueN(t, all[i], "initial-lane", frames)
+	}
+	require.NoError(t, all[3].Enqueue(laneFrame("requester-lane", 0)),
+		"reclaim on the largest peer admits the request")
+	require.Equal(t, []laneShed{{lane: "initial-lane", frames: 32, bytes: 32 * laneFrameCharge}}, recs[0].shedList())
+	assert.Empty(t, recs[3].shedList(), "the requester did not shed its own lane")
+
 	var (
 		producersWG sync.WaitGroup
 		helpersWG   sync.WaitGroup
@@ -1006,12 +1044,9 @@ func TestWriterLanePoolReclaimUnderConcurrency(t *testing.T) {
 	helpersWG.Wait()
 	forgets.Wait()
 
-	sheds := 0
 	for i, rec := range recs {
-		sheds += len(rec.shedList())
 		assert.Empty(t, rec.giveUpList(), "writer %d gave up", i)
 	}
-	require.Positive(t, sheds, "precondition: the pool is small enough that the writers shed")
 	assert.Zero(t, mismatches.Load(), "the lanes' bytes must equal each member's charge under its writer's lock")
 	assert.Zero(t, pool.Evictions(), "a writer that survived by shedding channels is not counted as evicted")
 	var queued int64

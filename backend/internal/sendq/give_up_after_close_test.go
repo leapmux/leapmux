@@ -3,6 +3,7 @@ package sendq
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,7 +22,7 @@ import (
 // closed:
 //   - Enqueue reads the writer open, then releases its lock to reclaim pool
 //     bytes or to shed a lane. A Close in that window leaves the byte-budget
-//     verdict to a closed writer: shedForVerdict answers laneVerdictGiveUp
+//     verdict to a closed writer: applyPressureVerdict answers laneVerdictGiveUp
 //     for it.
 //   - The pool nominates a victim and evicts it with no lock held, so a Close
 //     can come between the two.
@@ -41,7 +42,8 @@ func TestWriterGivesUpNothingThatCloseClosed(t *testing.T) {
 			name:  "the byte-budget verdict of Enqueue",
 			lanes: true,
 			giveUp: func(w *Writer[*leapmuxv1.ChannelMessage]) bool {
-				require.Equal(t, laneVerdictGiveUp, w.shedForVerdict("ch-1", 1, false))
+				require.Equal(t, laneVerdictGiveUp,
+					w.applyPressureVerdict(laneFrameOfSize("ch-1", 0, 1), "ch-1", 1, false))
 				return w.giveUp(GiveUpOverBudget, ErrOverBudget)
 			},
 		},
@@ -172,6 +174,93 @@ func TestWriterLeavesTheGiveUpOfAWatchdogToTheWatchdog(t *testing.T) {
 			// The watchdog's give-up then reports the timeout.
 			assert.False(t, w.giveUp(GiveUpWriteTimeout, errors.New("write timed out after 1h0m0s")), "the popped frame already left the budget")
 			assert.Equal(t, []GiveUpReason{GiveUpWriteTimeout}, rec.giveUpList())
+		})
+	}
+}
+
+func TestWriterWatchdogCancelsTheConnectionWhenTheWriteReturns(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "successful write"},
+		{name: "failed write", err: errors.New("write failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			deadline, stop := context.WithTimeout(t.Context(), 30*time.Second)
+			defer stop()
+
+			rec := &laneRecorder{}
+			writeStarted := make(chan struct{})
+			writeReturning := make(chan struct{})
+			releaseWrite := make(chan struct{})
+			releaseWatchdog := make(chan struct{})
+			watchdogClaimed := make(chan struct{})
+			drainStopped := make(chan struct{})
+			watchdogFinished := make(chan struct{})
+			finishWrite := sync.OnceFunc(func() { close(releaseWrite) })
+			finishTimeout := sync.OnceFunc(func() { close(releaseWatchdog) })
+			defer finishWrite()
+			defer finishTimeout()
+
+			cfg := laneConfig(rec)
+			cfg.WriteTimeout = time.Hour
+			cfg.Write = func(context.Context, *leapmuxv1.ChannelMessage) error {
+				close(writeStarted)
+				<-releaseWrite
+				close(writeReturning)
+				return tc.err
+			}
+			cfg.OnGiveUp = func(reason GiveUpReason, err error) {
+				rec.onGiveUp(reason, err)
+				cancel()
+			}
+			w := newWriter(ctx, cfg)
+			w.testHookAfterWatchdogClaim = func() {
+				close(watchdogClaimed)
+				<-releaseWatchdog
+			}
+			go func() {
+				defer close(drainStopped)
+				w.run()
+			}()
+			await := func(done <-chan struct{}, what string) {
+				t.Helper()
+				select {
+				case <-done:
+				case <-deadline.Done():
+					t.Fatalf("timed out waiting for %s", what)
+				}
+			}
+
+			require.NoError(t, w.Enqueue(laneFrame("ch-1", 1)))
+			await(writeStarted, "the write to start")
+			go func() {
+				defer close(watchdogFinished)
+				w.expireWatchdog()
+			}()
+			await(watchdogClaimed, "the watchdog to claim the write")
+			claimAllowsClose := w.mu.TryLock()
+			if claimAllowsClose {
+				w.mu.Unlock()
+			}
+			finishWrite()
+			await(writeReturning, "the transport to return")
+			if claimAllowsClose {
+				// Reproduce the race by letting the drain close before the
+				// watchdog records the give-up when the claim allows it.
+				await(drainStopped, "the drain to close without the watchdog")
+			}
+			finishTimeout()
+			await(drainStopped, "the drain to stop")
+			await(watchdogFinished, "the watchdog to finish")
+			assert.ErrorIs(t, ctx.Err(), context.Canceled, "the timeout cancels the connection")
+			assert.Equal(t, []GiveUpReason{GiveUpWriteTimeout}, rec.giveUpList())
+			assert.True(t, w.GaveUp())
 		})
 	}
 }

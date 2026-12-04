@@ -118,3 +118,11 @@ func (p *PolicyStore) Set(policy leapmuxv1.WorkerBrowserAgentPolicy) error {
 	p.policy = policy
 	return nil
 }
+
+// AgentAdmitted reports whether the user admitted the agent to this session.
+// The tab list uses it to disclose details without starting an OPEN approval.
+func (s *Session) AgentAdmitted(agentTabID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.closed && s.trust.admitted[agentTabID]
+}

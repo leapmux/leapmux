@@ -42,17 +42,19 @@ export type FrameMetrics = Pick<BrowserFrameInfo, 'deviceWidth' | 'deviceHeight'
  * fit, keeping its aspect, and centered, so the rest of the pane is a
  * letterbox.
  *
- * Never drawn larger than the frame itself: one DIP of the page takes at most
- * one CSS px of the pane, so a small page viewport in a large pane keeps its
- * real size instead of blowing up its pixels.
+ * The frame keeps its native size or shrinks unless the caller allows
+ * enlargement to fill the pane.
  *
  * Null when either size is empty -- a pane in mid-layout reports 0x0 -- so
  * every caller treats "nothing is drawn" in one place.
  */
-export function fitFrame(pane: Size, frame: Size): PaneRect | null {
+export function fitFrame(pane: Size, frame: Size, allowEnlargement = false): PaneRect | null {
   if (!(pane.width > 0 && pane.height > 0 && frame.width > 0 && frame.height > 0))
     return null
-  const scale = Math.min(pane.width / frame.width, pane.height / frame.height, 1)
+  const fitScale = Math.min(pane.width / frame.width, pane.height / frame.height)
+  const scale = allowEnlargement
+    ? fitScale
+    : Math.min(fitScale, 1)
   const width = frame.width * scale
   const height = frame.height * scale
   return {
@@ -74,23 +76,26 @@ function pageScale(metrics: FrameMetrics): number {
  * Map a pane point to page CSS px.
  *
  * Null when nothing is drawn, when the point is in the letterbox, and when it
- * is above the content's top edge (`offset_top`) -- no page element is there
- * to receive it.
+ * is above the content's top edge (`offset_top`). A drag can clamp input to
+ * the content so that its release still reaches the page.
  */
-export function paneToPage(point: Point, drawn: PaneRect | null, metrics: FrameMetrics): Point | null {
-  if (!drawn || !(metrics.deviceWidth > 0 && metrics.deviceHeight > 0))
-    return null
-  if (point.x < drawn.x || point.x >= drawn.x + drawn.width || point.y < drawn.y || point.y >= drawn.y + drawn.height)
+export function paneToPage(point: Point, drawn: PaneRect | null, metrics: FrameMetrics, edge: 'reject' | 'clamp' = 'reject'): Point | null {
+  if (!drawn || !(drawn.width > 0 && drawn.height > 0 && metrics.deviceWidth > 0 && metrics.deviceHeight > 0))
     return null
   const dipX = (point.x - drawn.x) * metrics.deviceWidth / drawn.width
   const dipY = (point.y - drawn.y) * metrics.deviceHeight / drawn.height - metrics.offsetTop
-  if (dipY < 0)
-    return null
+  const contentHeight = metrics.deviceHeight - metrics.offsetTop
   const scale = pageScale(metrics)
-  return {
-    x: dipX / scale,
-    y: dipY / scale,
+  if (edge === 'clamp' && contentHeight > 0) {
+    // The right and bottom edges are exclusive. Keep the point inside them.
+    return {
+      x: Math.max(0, Math.min(dipX, metrics.deviceWidth - 0.001)) / scale,
+      y: Math.max(Math.max(0, -metrics.offsetTop), Math.min(dipY, contentHeight - 0.001)) / scale,
+    }
   }
+  if (dipX < 0 || dipX >= metrics.deviceWidth || point.y < drawn.y || dipY < 0 || dipY >= contentHeight)
+    return null
+  return { x: dipX / scale, y: dipY / scale }
 }
 
 /**

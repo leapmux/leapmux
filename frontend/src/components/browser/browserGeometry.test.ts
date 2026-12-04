@@ -38,6 +38,15 @@ describe('fitFrame', () => {
     })
   })
 
+  it('enlarges the frame while preserving its aspect when the caller allows it', () => {
+    expect(fitFrame({ width: 1000, height: 800 }, { width: 400, height: 200 }, true)).toEqual({
+      x: 0,
+      y: 150,
+      width: 1000,
+      height: 500,
+    })
+  })
+
   it('draws nothing in a pane of 0x0', () => {
     expect(fitFrame({ width: 0, height: 0 }, { width: 1280, height: 800 })).toBeNull()
   })

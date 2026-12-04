@@ -504,7 +504,7 @@ func TestCreationCancellation_DistinguishesEmptyAndAbsentRecordedResults(t *test
 	row := savedPayloadCancellation(t, svc, t.TempDir())
 	_, err := recordedCreationCloseResponse(row)
 	require.ErrorContains(t, err, "no recorded result")
-	changed, err := svc.Queries.FinishTabCreationCancel(t.Context(), db.FinishTabCreationCancelParams{State: creationCanceled, CloseResponsePayload: sql.Null[[]byte]{V: []byte{}, Valid: true}, UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationCancelRequested})
+	changed, err := svc.Queries.FinishTabCreationCancel(t.Context(), db.FinishTabCreationCancelParams{State: creationCanceled, CloseResponsePayload: sql.Null[[]byte]{V: []byte{}, Valid: true}, RequestPayload: []byte{}, UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationCancelRequested})
 	require.NoError(t, err)
 	require.Equal(t, int64(1), changed)
 	completed, err := svc.Queries.GetTabCreation(t.Context(), db.GetTabCreationParams{UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID})
@@ -524,7 +524,7 @@ func TestCreationCancellation_RetriesMarkerDeletionDurabilityBeforeClearingProgr
 	require.NoError(t, err)
 	require.NoError(t, journal.prepare(t.Context(), row))
 	require.NoError(t, journal.retire(t.Context()))
-	_, err = svc.Queries.FinishTabCreationCancel(t.Context(), db.FinishTabCreationCancelParams{State: creationCanceled, CloseResponsePayload: sql.Null[[]byte]{V: []byte{}, Valid: true}, UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationCancelRequested})
+	_, err = svc.Queries.FinishTabCreationCancel(t.Context(), db.FinishTabCreationCancelParams{State: creationCanceled, CloseResponsePayload: sql.Null[[]byte]{V: []byte{}, Valid: true}, RequestPayload: []byte{}, UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationCancelRequested})
 	require.NoError(t, err)
 	key := db.GetTabCreationParams{UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID}
 	calls := 0
@@ -564,7 +564,7 @@ func TestCreationCancellation_ConcurrentCompletedCleanupPreservesTheResult(t *te
 	require.NoError(t, err)
 	require.NoError(t, journal.prepare(t.Context(), row))
 	require.NoError(t, journal.retire(t.Context()))
-	_, err = svc.Queries.FinishTabCreationCancel(t.Context(), db.FinishTabCreationCancelParams{State: creationCanceled, CloseResponsePayload: sql.Null[[]byte]{V: []byte{}, Valid: true}, UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationCancelRequested})
+	_, err = svc.Queries.FinishTabCreationCancel(t.Context(), db.FinishTabCreationCancelParams{State: creationCanceled, CloseResponsePayload: sql.Null[[]byte]{V: []byte{}, Valid: true}, RequestPayload: []byte{}, UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationCancelRequested})
 	require.NoError(t, err)
 	row, err = svc.Queries.GetTabCreation(t.Context(), db.GetTabCreationParams{UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID})
 	require.NoError(t, err)

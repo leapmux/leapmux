@@ -141,6 +141,14 @@ func TestApplyInputAppliesAnEarlyBatchAfterTwoSeconds(t *testing.T) {
 	assert.Equal(t, []string{"1", "2", "3", "5"}, got.get())
 	require.NoError(t, s.ApplyInput(t.Context(), "viewer", 4, textBatch("4")))
 	assert.Equal(t, []string{"1", "2", "3", "5"}, got.get(), "a batch that the hold skipped is not applied late")
+
+	last := make(chan error, 1)
+	go func() { last <- s.ApplyInput(ctx, "viewer", ^uint64(0), textBatch("last")) }()
+	holds.MustWait(ctx).MustRelease(ctx)
+	clock.Advance(inputHoldTimeout).MustWait(ctx)
+	require.NoError(t, <-last)
+	require.NoError(t, s.ApplyInput(ctx, "viewer", ^uint64(0), textBatch("duplicate")))
+	assert.Equal(t, []string{"1", "2", "3", "5", "last"}, got.get())
 }
 
 func TestApplyInputNeedsTheUserInControl(t *testing.T) {
@@ -151,6 +159,60 @@ func TestApplyInputNeedsTheUserInControl(t *testing.T) {
 	err := s.ApplyInput(t.Context(), "viewer", 1, textBatch("x"))
 	requireActionRefused(t, err, msgTakeControl)
 	assert.Zero(t, f.server.called("Input.insertText"))
+}
+
+func TestApplyInputClearsOnlyTheDepartingPickersHighlight(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-picker-departure", "")
+	f.open(s)
+	page := pageOf(t, s, "p1")
+	move := &leapmuxv1.BrowserInputEvent{Event: &leapmuxv1.BrowserInputEvent_Mouse{
+		Mouse: &leapmuxv1.BrowserMouseInput{Action: leapmuxv1.BrowserMouseAction_BROWSER_MOUSE_ACTION_MOVE, X: 20, Y: 20},
+	}}
+	leave := func(activationID string) *leapmuxv1.BrowserInputEvent {
+		return &leapmuxv1.BrowserInputEvent{Event: &leapmuxv1.BrowserInputEvent_PickerPointerLeave{PickerPointerLeave: activationID}}
+	}
+	apply := func(viewerID string, seq uint64, events ...*leapmuxv1.BrowserInputEvent) {
+		t.Helper()
+		require.NoError(t, s.ApplyInput(t.Context(), viewerID, seq, events))
+	}
+
+	require.NoError(t, s.SetPicker(t.Context(), true, "previous"))
+	require.NoError(t, s.SetPicker(t.Context(), false, "previous"))
+	require.NoError(t, s.SetPicker(t.Context(), true, "current"))
+	startCalls := f.server.called("Overlay.setInspectMode")
+	apply("first-viewer", 1, move, leave("previous"))
+	apply("second-viewer", 1, leave("current"))
+	assert.Equal(t, startCalls, f.server.called("Overlay.setInspectMode"), "stale and foreign departures leave the current highlight")
+
+	apply("first-viewer", 2, leave("current"), leave("current"), move)
+	apply("first-viewer", 2, leave("current"))
+	apply("first-viewer", 3, leave("current"))
+	calls := f.server.callLog("Input.dispatchMouseEvent", "Overlay.setInspectMode")[startCalls:]
+	var methods []string
+	for _, call := range calls {
+		assert.Equal(t, page.sessionID, call.sessionID)
+		methods = append(methods, call.method)
+		if call.method == "Overlay.setInspectMode" {
+			var params struct {
+				Mode string `json:"mode"`
+			}
+			require.NoError(t, json.Unmarshal(call.params, &params))
+			assert.Equal(t, "searchForNode", params.Mode)
+		}
+	}
+	assert.Equal(t, []string{"Input.dispatchMouseEvent", "Overlay.setInspectMode", "Input.dispatchMouseEvent", "Overlay.setInspectMode"}, methods)
+	assert.Equal(t, "current", s.State().GetPickerActivationId(), "leaving the page keeps the picker active")
+
+	otherPage, err := s.openPage(t.Context(), AboutBlank, false)
+	require.NoError(t, err)
+	apply("first-viewer", 4, move)
+	require.NoError(t, s.selectPage(otherPage.id))
+	apply("first-viewer", 5, leave("current"))
+	hides := f.server.callLog("Overlay.setInspectMode")[startCalls:]
+	require.Len(t, hides, 3, "the departure still clears when the viewer changed pages")
+	assert.Equal(t, page.sessionID, hides[2].sessionID)
 }
 
 func TestApplyInputMapsEachEventKind(t *testing.T) {
@@ -197,7 +259,7 @@ func TestApplyInputMapsEachEventKind(t *testing.T) {
 // A batch that arrives early waits for the ones before it. When the hold of
 // a later batch passes over a missing one, a batch that waits for that
 // missing one is skipped, and it is not applied when it arrives again.
-func TestApplyInputSkipsABatchThatAHoldPassedOver(t *testing.T) {
+func TestApplyInputSkipsOnlyTheMissingBatch(t *testing.T) {
 	t.Parallel()
 	clock := testutil.NewQuartzMock(t)
 	ctx := testutil.DeadlineContext(t)
@@ -216,18 +278,59 @@ func TestApplyInputSkipsABatchThatAHoldPassedOver(t *testing.T) {
 	third := make(chan error, 1)
 	go func() { third <- s.ApplyInput(t.Context(), "viewer", 3, textBatch("3")) }()
 	holds.MustWait(ctx).MustRelease(ctx)
-	// Batch 4's hold ends first: it passes over batch 2, and so over batch 3,
-	// which waited for batch 2.
+	// Batch 4's hold ends first. Sequence 2 is missing, but sequence 3
+	// must still apply before sequence 4.
 	clock.Advance(time.Second).MustWait(ctx)
 	require.NoError(t, <-fourth)
-	require.NoError(t, <-third, "a batch that a hold passed over is no error")
-	assert.Equal(t, []string{"1", "4"}, got.get())
+	require.NoError(t, <-third)
+	assert.Equal(t, []string{"1", "3", "4"}, got.get())
 
 	for _, seq := range []uint64{2, 3} {
 		require.NoError(t, s.ApplyInput(t.Context(), "viewer", seq, textBatch("late")))
 	}
 	require.NoError(t, s.ApplyInput(t.Context(), "viewer", 5, textBatch("5")))
-	assert.Equal(t, []string{"1", "4", "5"}, got.get(), "a passed-over batch is not applied late")
+	assert.Equal(t, []string{"1", "3", "4", "5"}, got.get(), "a missing or duplicate batch is not applied late")
+}
+
+func TestApplyInputKeepsItsCurrentBatchAcrossALaterHoldTimeout(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	f := newSessionFixture(t, clock)
+	s := f.session("tab-input-dispatch", "")
+	f.open(s)
+	entered, proceed := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(proceed) })
+	defer release()
+	f.server.hook("Input.insertText", func(params json.RawMessage) (any, error) {
+		if string(params) == `{"text":"1"}` {
+			close(entered)
+			<-proceed
+		}
+		return nil, nil
+	})
+	first := make(chan error, 1)
+	go func() { first <- s.ApplyInput(ctx, "viewer", 1, textBatch("1")) }()
+	<-entered
+	holds := clock.Trap().NewTimer("browser", "input-hold")
+	defer holds.Close()
+	fourth := make(chan error, 1)
+	go func() { fourth <- s.ApplyInput(ctx, "viewer", 4, textBatch("4")) }()
+	holds.MustWait(ctx).MustRelease(ctx)
+	clock.Advance(time.Second).MustWait(ctx)
+	third := make(chan error, 1)
+	go func() { third <- s.ApplyInput(ctx, "viewer", 3, textBatch("3")) }()
+	holds.MustWait(ctx).MustRelease(ctx)
+	clock.Advance(time.Second).MustWait(ctx)
+	release()
+	require.NoError(t, <-first)
+	require.NoError(t, <-third)
+	require.NoError(t, <-fourth)
+	var sent []string
+	for _, call := range f.server.callLog("Input.insertText") {
+		sent = append(sent, string(call.params))
+	}
+	assert.Equal(t, []string{`{"text":"1"}`, `{"text":"3"}`, `{"text":"4"}`}, sent)
 }
 
 // A batch whose context ends while it waits for an earlier one fails with the

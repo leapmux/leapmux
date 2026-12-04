@@ -385,18 +385,18 @@ func TestWindowKeepAliveScreencast(t *testing.T) {
 	}
 	eventually(t, "the keep-alive screencast of a minimized page with no viewer", sequence("keep-alive"))
 
-	// A viewer's screencast replaces it, with no stop between: a page runs
-	// one screencast at a time.
+	// Chromium requires the keep-alive screencast to stop before a viewer
+	// can start a full-size screencast.
 	viewer := s.Watch(ViewSize{Width: 800, Height: 600, DPR: 1})
-	eventually(t, "the viewer's screencast", sequence("keep-alive", "viewer"))
+	eventually(t, "the viewer's screencast", sequence("keep-alive", "stop", "viewer"))
 	viewer.Close()
-	eventually(t, "the keep-alive screencast after the last viewer left", sequence("keep-alive", "viewer", "stop", "keep-alive"))
+	eventually(t, "the keep-alive screencast after the last viewer left", sequence("keep-alive", "stop", "viewer", "stop", "keep-alive"))
 
 	// SHOW stops it, and HIDE starts it again.
 	showWindow(t, s)
-	eventually(t, "the stop at SHOW", sequence("keep-alive", "viewer", "stop", "keep-alive", "stop"))
+	eventually(t, "the stop at SHOW", sequence("keep-alive", "stop", "viewer", "stop", "keep-alive", "stop"))
 	hideWindow(t, s)
-	eventually(t, "the keep-alive screencast after HIDE", sequence("keep-alive", "viewer", "stop", "keep-alive", "stop", "keep-alive"))
+	eventually(t, "the keep-alive screencast after HIDE", sequence("keep-alive", "stop", "viewer", "stop", "keep-alive", "stop", "keep-alive"))
 
 	// A popup's window is minimized and kept alive too.
 	f.server.emit("", "Target.targetCreated", popupInfo(s, p1, "popup-keepalive"))
@@ -760,6 +760,18 @@ func TestWindowHidesTheWindowWhenTheGuardCannotBeSetAgain(t *testing.T) {
 	assert.Contains(t, boundsCalls(f.server, window)[shownAt:], minimized)
 	assert.Contains(t, logs.messages(slog.LevelError), "browser: set the input guard of a page again; hiding its window")
 	assert.Zero(t, tabHolds(f.m, "tab-guard-fails"))
+
+	before := len(boundsCalls(f.server, window))
+	_, err = s.windowAction(t.Context(), "", leapmuxv1.BrowserWindowOperation_BROWSER_WINDOW_OPERATION_SHOW)
+	require.ErrorIs(t, err, errGuardNotSet)
+	assert.False(t, s.State().GetWindowShown())
+	assert.NotContains(t, boundsCalls(f.server, window)[before:], map[string]any{"windowState": "normal"})
+
+	refuse.Lock()
+	failing = false
+	refuse.Unlock()
+	showWindow(t, s)
+	assert.True(t, s.State().GetWindowShown())
 }
 
 // The plan's check: when the user closes the shown window of the last page,

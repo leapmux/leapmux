@@ -2,9 +2,11 @@ package browser
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -60,10 +62,12 @@ type Session struct {
 	mu                     sync.Mutex
 	status                 leapmuxv1.BrowserSessionStatus
 	statusMessage          string
+	restartID              string
 	closed                 bool
 	key                    SessionKey
 	url                    string
 	controller             leapmuxv1.BrowserController
+	controllerRevision     uint64
 	handBackAt             time.Time
 	navigatedSinceHandBack bool
 	viewport               *leapmuxv1.BrowserViewport
@@ -85,11 +89,15 @@ type Session struct {
 	routeStatus      string
 	statusRouteError *RouteError
 	pages            map[string]*Page
+	pageOpenings     map[*pageOpening]struct{}
 	active           string
+	activeRevision   uint64
 	nextPage         int
 	opening          chan struct{}
+	openFlight       *sessionOpen
 
-	subscribers map[chan struct{}]struct{}
+	openInvalidated chan struct{}
+	subscribers     map[chan struct{}]struct{}
 
 	// refs maps the session's refs to nodes; it has its own lock.
 	refs *RefTable
@@ -97,13 +105,10 @@ type Session struct {
 	// popup is the <select> popup that the user opened; nil when none is.
 	popup *popup
 
-	// The picker: whether it runs and on which page, whether it took control
-	// from the agents, and the session whose frame holds the highlight.
+	// The current picker and the activation that owns temporary control.
 	// Guarded by mu.
-	pickerActive      bool
-	pickerTookControl bool
-	pickerPage        *Page
-	highlighted       string
+	picker        *pickerActivation
+	pickerControl *pickerActivation
 	// picks are the session's last picks, with a read cursor per caller;
 	// pickSubscribers receive each new one. Guarded by mu.
 	picks           *ring[*leapmuxv1.BrowserPick]
@@ -158,6 +163,8 @@ type Session struct {
 	castScheduled bool
 	castTimer     *quartz.Timer
 	castMu        sync.Mutex
+	// A window's new screencast has not supplied a frame to its viewers yet.
+	windowFrameSeed *screencast
 
 	// rawCDPAllowed is whether the user allows raw CDP for the tab, and cdp
 	// is the tab's raw CDP endpoint, nil while none runs (cdpproxy.go).
@@ -190,8 +197,10 @@ type Session struct {
 
 func newSession(m *Manager, key SessionKey) *Session {
 	status := leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_STARTING
+	var restartID string
 	if key.Restored {
 		status = leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED
+		restartID = rand.Text()
 	}
 	controller := leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER
 	if key.OwnerTabID != "" {
@@ -202,16 +211,18 @@ func newSession(m *Manager, key SessionKey) *Session {
 		url = AboutBlank
 	}
 	return &Session{
-		m:           m,
-		tabID:       key.TabID,
-		key:         key,
-		url:         url,
-		status:      status,
-		controller:  controller,
-		viewport:    &leapmuxv1.BrowserViewport{Width: defaultViewportWidth, Height: defaultViewportHeight, DeviceScaleFactor: 1},
-		pages:       map[string]*Page{},
-		subscribers: map[chan struct{}]struct{}{},
-		refs:        NewRefTable(),
+		m:               m,
+		tabID:           key.TabID,
+		openInvalidated: make(chan struct{}),
+		key:             key,
+		url:             url,
+		status:          status,
+		restartID:       restartID,
+		controller:      controller,
+		viewport:        &leapmuxv1.BrowserViewport{Width: defaultViewportWidth, Height: defaultViewportHeight, DeviceScaleFactor: 1},
+		pages:           map[string]*Page{},
+		subscribers:     map[chan struct{}]struct{}{},
+		refs:            NewRefTable(),
 
 		picks:           newRing[*leapmuxv1.BrowserPick](maxPicks),
 		pickSubscribers: map[chan *leapmuxv1.BrowserPick]struct{}{},
@@ -249,8 +260,19 @@ func (s *Session) BoundAgent() string {
 // tab's payload row, the binding's one source.
 func (s *Session) SetBoundAgent(agentID string) {
 	s.mu.Lock()
+	previous := s.key.BoundAgentID
 	s.key.BoundAgentID = agentID
+	disconnect := s.revokeRawCDPAgentLocked(previous)
+	if previous != "" && !s.agentMayUseLocked(previous) {
+		delete(s.trust.admitted, previous)
+		for _, pending := range slices.Clone(s.trust.waiting) {
+			if pending.approval.GetAgentId() == previous {
+				s.resolveApprovalLocked(pending, approvalOutcome{err: &RefusedError{Message: msgOtherAgent}})
+			}
+		}
+	}
 	s.mu.Unlock()
+	disconnect()
 	s.changed()
 }
 
@@ -320,12 +342,13 @@ func (s *Session) State() *leapmuxv1.BrowserState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	state := &leapmuxv1.BrowserState{
-		TabId:         s.tabID,
-		Status:        s.status,
-		StatusMessage: s.statusMessage,
-		ActivePageId:  s.active,
-		Controller:    s.controller,
-		Viewport:      cloneViewport(s.viewport),
+		TabId:             s.tabID,
+		Status:            s.status,
+		StatusMessage:     s.statusMessage,
+		ActivePageId:      s.active,
+		Controller:        s.controller,
+		Viewport:          cloneViewport(s.viewport),
+		PersistentProfile: s.key.Profile != "",
 	}
 	for _, p := range s.sortedPagesLocked() {
 		state.Pages = append(state.Pages, p.infoLocked())
@@ -338,7 +361,10 @@ func (s *Session) State() *leapmuxv1.BrowserState {
 			state.FileChooser = active.chooser.state()
 		}
 	}
-	state.PickerActive = s.pickerActive
+	if s.picker != nil {
+		state.PickerActive = true
+		state.PickerActivationId = s.picker.id
+	}
 	if s.popup != nil && s.popup.page.id == s.active {
 		state.SelectPopup = proto.Clone(s.popup.state).(*leapmuxv1.BrowserSelectPopup)
 	}
@@ -355,6 +381,9 @@ func (s *Session) State() *leapmuxv1.BrowserState {
 	state.RawCdpAllowed = s.rawCDPAllowed
 	state.WindowSupported = s.windowSupportedLocked()
 	state.WindowShown = s.shownPage != nil
+	if s.restartID != "" {
+		state.Restart = &leapmuxv1.BrowserRestart{Id: s.restartID}
+	}
 	return state
 }
 
@@ -440,38 +469,53 @@ func (s *Session) withheldLocked() bool {
 // calls share one open, and a call waits for the reopen of a last page that
 // went away (reopenLastPage).
 func (s *Session) EnsureOpen(ctx context.Context) error {
+	s.mu.Lock()
+	invalidated := s.openInvalidated
 	for {
-		s.mu.Lock()
 		if s.closed {
 			s.mu.Unlock()
 			return errSessionClosed
 		}
-		// The opening comes first: a reopen holds it while the session is
-		// open and has no page.
+		if err := context.Cause(ctx); err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		if s.openInvalidated != invalidated {
+			s.mu.Unlock()
+			return errSessionSuspended
+		}
 		if s.opening != nil {
 			opening := s.opening
 			s.mu.Unlock()
 			select {
 			case <-opening:
-				continue
+			case <-invalidated:
 			case <-ctx.Done():
 				return ctx.Err()
 			}
+			s.mu.Lock()
+			continue
 		}
 		if s.proc != nil {
 			s.mu.Unlock()
 			return nil
 		}
-		opening := make(chan struct{})
-		s.opening = opening
+		openCtx, cancel := context.WithCancel(ctx)
+		flight := &sessionOpen{done: make(chan struct{}), cancel: cancel}
+		s.opening = flight.done
+		s.openFlight = flight
 		s.status = leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_STARTING
 		s.mu.Unlock()
 		s.changed()
-		err := s.open(ctx)
+		err := s.open(openCtx, flight)
+		cancel()
 		s.mu.Lock()
-		s.opening = nil
-		close(opening)
-		if err != nil && !s.closed {
+		if invalid := s.openErrorLocked(flight); invalid != nil {
+			err = invalid
+			if s.m.ctx.Err() != nil {
+				err = ErrShutdown
+			}
+		} else if err != nil {
 			s.status = sessionStatusOf(err)
 			s.statusMessage = err.Error()
 			s.statusRouteError = nil
@@ -480,10 +524,22 @@ func (s *Session) EnsureOpen(ctx context.Context) error {
 				s.statusRouteError = routeErr
 			}
 		}
+		s.opening = nil
+		s.openFlight = nil
+		close(flight.done)
 		s.mu.Unlock()
 		s.changed()
 		return err
 	}
+}
+
+// sessionOpen owns a first open's resources through their publication or
+// disposal. Its identity changes when a session suspends or closes.
+type sessionOpen struct {
+	done   chan struct{}
+	cancel context.CancelFunc
+	// proc is the process the open uses, once known. The session's mu guards it.
+	proc *browserProcess
 }
 
 // open runs the steps of EnsureOpen. When a step fails, or the session
@@ -494,25 +550,13 @@ func (s *Session) EnsureOpen(ctx context.Context) error {
 // A routed session opens its route first, before it starts the browser: a
 // network Worker that is offline fails the open without a browser start. Its
 // proxy then dials through the route instead of the Worker's own dialer.
-func (s *Session) open(ctx context.Context) (err error) {
-	route, err := s.openRoute(ctx)
+func (s *Session) open(ctx context.Context, flight *sessionOpen) (err error) {
+	route, err := s.openRoute(ctx, flight)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if err != nil && route != nil {
-			route.close()
-		}
-	}()
-	s.mu.Lock()
 	profileName := s.key.Profile
-	s.mu.Unlock()
 	var proc *browserProcess
-	if profileName == "" {
-		if proc, err = s.m.process(ctx); err != nil {
-			return err
-		}
-	}
 	dial := s.m.cfg.Dialer.Dial
 	if route != nil {
 		dial = route.Dial
@@ -521,28 +565,32 @@ func (s *Session) open(ctx context.Context) (err error) {
 	var profile *profileProcess
 	var contextID cdp.BrowserContextID
 	var first *Page
+	var opening *pageOpening
 	defer func() {
+		if opening != nil {
+			defer s.releasePageSlot(opening)
+		}
 		if err == nil {
 			return
 		}
-		if first != nil {
-			first.stop()
+		if opening != nil {
+			s.discardPage(opening, first)
 		}
-		if contextID != "" {
-			disposeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = proc.conn.Call(disposeCtx, "", target.CommandDisposeBrowserContext, &target.DisposeBrowserContextParams{BrowserContextID: contextID}, nil)
-			cancel()
-		}
-		if profile != nil {
-			s.m.stopProfile(profile, closeGrace)
-		}
-		_ = proxy.Close()
+		openResources{m: s.m, proc: proc, contextID: contextID, profile: profile, proxy: proxy, route: route}.release()
 	}()
+	if profileName == "" {
+		if proc, err = s.m.process(ctx); err != nil {
+			return err
+		}
+		if err := s.checkOpening(ctx, flight, proc); err != nil {
+			return err
+		}
+	}
 	proxyURL, err := proxy.Listen()
 	if err != nil {
 		return err
 	}
-	if err := s.checkOpen(); err != nil {
+	if err := s.checkOpening(ctx, flight, proc); err != nil {
 		return err
 	}
 	if profileName != "" {
@@ -553,34 +601,46 @@ func (s *Session) open(ctx context.Context) (err error) {
 		}
 		proc = profile.proc
 	} else {
-		disposeOnDetach := true
-		var created target.CreateBrowserContextResult
-		if err := proc.conn.Call(ctx, "", target.CommandCreateBrowserContext, &target.CreateBrowserContextParams{
-			DisposeOnDetach: &disposeOnDetach,
-			ProxyServer:     proxyURL,
-			// <-loopback> sends localhost and *.localhost through the proxy
-			// too; without it Chromium connects to them directly (Probe
-			// results → Launch).
-			ProxyBypassList: "<-loopback>",
-		}, &created); err != nil {
-			return fmt.Errorf("open the tab's browser context: %w", err)
+		if contextID, err = s.createBrowserContext(ctx, proc, proxyURL); err != nil {
+			return err
 		}
-		contextID = created.BrowserContextID
 	}
-	if err := s.checkOpen(); err != nil {
+	if err := s.checkOpening(ctx, flight, proc); err != nil {
 		return err
 	}
 	if err := s.setDownloadBehavior(ctx, proc, contextID); err != nil {
 		return err
 	}
-	first, err = s.createPage(ctx, proc, contextID, s.URL())
+	if err := s.checkOpening(ctx, flight, proc); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if err := s.openErrorLocked(flight); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	opening = s.reservePageLocked(proc)
+	s.mu.Unlock()
+	first, err = s.createPage(ctx, opening, contextID, s.URL())
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
-	if s.closed {
+	if err := s.openErrorLocked(flight); err != nil {
 		s.mu.Unlock()
-		return errSessionClosed
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	if connEnded(proc) {
+		s.mu.Unlock()
+		return cdpconn.ErrClosed
+	}
+	if err := s.publishPageLocked(opening, first); err != nil {
+		s.mu.Unlock()
+		return err
 	}
 	s.proc = proc
 	s.contextID = contextID
@@ -588,8 +648,7 @@ func (s *Session) open(ctx context.Context) (err error) {
 	s.proxy = proxy
 	s.route = route
 	s.routeStatus = ""
-	s.pages = map[string]*Page{first.id: first}
-	s.active = first.id
+	s.setActivePageLocked(first.id)
 	s.status = leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY
 	s.statusMessage = ""
 	s.mu.Unlock()
@@ -599,19 +658,235 @@ func (s *Session) open(ctx context.Context) (err error) {
 	return nil
 }
 
-// checkOpen fails when the session closed, so an open that a close overtook
-// stops at its next step.
-func (s *Session) checkOpen() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// createBrowserContext receives Chromium's reply even after an open was
+// cancelled. When its caller leaves, it owns disposal of the context.
+func (s *Session) createBrowserContext(ctx context.Context, proc *browserProcess, proxyURL string) (cdp.BrowserContextID, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	type reply struct {
+		id  cdp.BrowserContextID
+		err error
+	}
+	replied := make(chan reply)
+	go func() {
+		createCtx, cancel := context.WithTimeout(s.m.ctx, defaultStartTimeout)
+		defer cancel()
+		var created target.CreateBrowserContextResult
+		err := proc.conn.Call(createCtx, "", target.CommandCreateBrowserContext, &target.CreateBrowserContextParams{
+			DisposeOnDetach: ptr(true),
+			ProxyServer:     proxyURL,
+			// <-loopback> sends localhost and *.localhost through the proxy
+			// too. Without it Chromium connects to them directly.
+			ProxyBypassList: "<-loopback>",
+		}, &created)
+		if err != nil && errors.Is(createCtx.Err(), context.DeadlineExceeded) {
+			// Chromium did not identify the context. Closing CDP
+			// disposes the contexts created with DisposeOnDetach.
+			_ = proc.conn.Close()
+		}
+		select {
+		case replied <- reply{id: created.BrowserContextID, err: err}:
+		case <-ctx.Done():
+			if created.BrowserContextID != "" {
+				openResources{m: s.m, proc: proc, contextID: created.BrowserContextID}.release()
+			}
+		}
+	}()
+	select {
+	case result := <-replied:
+		if result.err != nil {
+			return result.id, fmt.Errorf("open the tab's browser context: %w", result.err)
+		}
+		return result.id, nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+var errSessionSuspended = errors.New("the browser tab was suspended")
+
+// openErrorLocked checks the generation before an open publishes its result.
+func (s *Session) openErrorLocked(flight *sessionOpen) error {
 	if s.closed {
 		return errSessionClosed
+	}
+	if s.openFlight != flight {
+		return errSessionSuspended
 	}
 	return nil
 }
 
+func (s *Session) checkOpening(ctx context.Context, flight *sessionOpen, proc *browserProcess) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.openErrorLocked(flight); err != nil {
+		return err
+	}
+	flight.proc = proc
+	return ctx.Err()
+}
+
+// pageOpening reserves one page slot and records a target end during setup.
+type pageOpening struct {
+	proc           *browserProcess
+	target         target.ID
+	ended          bool
+	end            pageEnd
+	targetInfo     *target.Info
+	cleanupPending bool
+	// A target can end before Chromium replies to Target.createTarget.
+	// The opening keeps those events only until the reply identifies its target.
+	earlyEnds map[target.ID]pageEnd
+}
+
+func (s *Session) reservePageLocked(proc *browserProcess) *pageOpening {
+	opening := &pageOpening{proc: proc}
+	if s.pageOpenings == nil {
+		s.pageOpenings = make(map[*pageOpening]struct{})
+	}
+	s.pageOpenings[opening] = struct{}{}
+	return opening
+}
+
+func (s *Session) releasePageSlot(opening *pageOpening) {
+	s.mu.Lock()
+	if !opening.cleanupPending {
+		delete(s.pageOpenings, opening)
+	}
+	s.mu.Unlock()
+}
+
+func (s *Session) finishPageCleanup(opening *pageOpening) {
+	s.mu.Lock()
+	delete(s.pageOpenings, opening)
+	s.mu.Unlock()
+}
+
+func (s *Session) pageOpeningErrorLocked(opening *pageOpening) error {
+	if _, pending := s.pageOpenings[opening]; !pending {
+		return errSessionSuspended
+	}
+	if opening.ended {
+		if opening.end == pageCrashed {
+			return errors.New("the page crashed before setup finished")
+		}
+		return errors.New("the page closed before setup finished")
+	}
+	return nil
+}
+
+func (s *Session) publishPageLocked(opening *pageOpening, p *Page) error {
+	if err := s.pageOpeningErrorLocked(opening); err != nil {
+		return err
+	}
+	if info := opening.targetInfo; info != nil && info.URL == p.url {
+		p.title = info.Title
+		p.browserTargetURL = info.URL
+	}
+	delete(s.pageOpenings, opening)
+	s.pages[p.id] = p
+	return nil
+}
+
+func (s *Session) setActivePageLocked(pageID string) {
+	if s.active != pageID {
+		s.popup = nil
+		s.active = pageID
+		s.activeRevision++
+	}
+}
+
+// discardPage closes a target whose setup failed or whose session stopped
+// before publication. Chromium already removed a destroyed target.
+func (s *Session) discardPage(opening *pageOpening, p *Page) {
+	if p != nil {
+		p.stop()
+	}
+	s.mu.Lock()
+	targetID := opening.target
+	destroyed := opening.ended && opening.end == pageClosed
+	s.mu.Unlock()
+	if targetID != "" && !destroyed {
+		s.closePageTarget(opening.proc, targetID)
+	}
+}
+
+// discardFailedPage keeps a canceled action from waiting for Chromium to
+// close its unpublished page. The cleanup retains the page slot.
+func (s *Session) discardFailedPage(ctx context.Context, opening *pageOpening, p *Page) {
+	if ctx.Err() == nil {
+		s.discardPage(opening, p)
+		return
+	}
+	s.mu.Lock()
+	if opening.cleanupPending {
+		s.mu.Unlock()
+		return
+	}
+	opening.cleanupPending = true
+	s.mu.Unlock()
+	go func() {
+		defer s.finishPageCleanup(opening)
+		s.discardPage(opening, p)
+	}()
+}
+
+func (s *Session) closePageTarget(proc *browserProcess, id target.ID) {
+	ctx, cancel := context.WithTimeout(s.m.ctx, pageCallTimeout)
+	defer cancel()
+	if err := proc.conn.Call(ctx, "", target.CommandCloseTarget, &target.CloseTargetParams{TargetID: id}, nil); err != nil && !errors.Is(err, cdpconn.ErrClosed) {
+		slog.Debug("browser: close a page", "tab_id", s.tabID, "error", err)
+	}
+}
+
+// requestPageTarget lets the caller leave even after Chromium accepted a
+// create request. The goroutine closes an unclaimed target when its reply
+// arrives and releases the reserved slot only after cleanup.
+func (s *Session) requestPageTarget(ctx context.Context, opening *pageOpening, params *target.CreateTargetParams) (target.ID, error) {
+	type creationResult struct {
+		targetID target.ID
+		err      error
+	}
+	result := make(chan creationResult)
+	callerLeft := make(chan struct{})
+	go func() {
+		createCtx, cancel := context.WithTimeout(s.m.ctx, pageCallTimeout)
+		defer cancel()
+		var created target.CreateTargetResult
+		err := context.Cause(ctx)
+		if err == nil {
+			err = opening.proc.conn.Call(createCtx, "", target.CommandCreateTarget, params, &created)
+		}
+		select {
+		case result <- creationResult{targetID: created.TargetID, err: err}:
+		case <-callerLeft:
+			defer s.finishPageCleanup(opening)
+			if err == nil && created.TargetID != "" {
+				s.mu.Lock()
+				end, ended := opening.earlyEnds[created.TargetID]
+				s.mu.Unlock()
+				if !ended || end != pageClosed {
+					s.closePageTarget(opening.proc, created.TargetID)
+				}
+			}
+		}
+	}()
+	select {
+	case reply := <-result:
+		return reply.targetID, reply.err
+	case <-ctx.Done():
+		s.mu.Lock()
+		opening.cleanupPending = true
+		s.mu.Unlock()
+		close(callerLeft)
+		return "", context.Cause(ctx)
+	}
+}
+
 // createPage opens a page in the session's context at url and attaches to it.
-func (s *Session) createPage(ctx context.Context, proc *browserProcess, contextID cdp.BrowserContextID, url string) (*Page, error) {
+func (s *Session) createPage(ctx context.Context, opening *pageOpening, contextID cdp.BrowserContextID, url string) (*Page, error) {
+	proc := opening.proc
 	if url == "" {
 		url = AboutBlank
 	}
@@ -627,15 +902,27 @@ func (s *Session) createPage(ctx context.Context, proc *browserProcess, contextI
 		params.WindowState = target.WindowStateMinimized
 		params.Focus = ptr(false)
 	}
-	var created target.CreateTargetResult
-	if err := proc.conn.Call(ctx, "", target.CommandCreateTarget, params, &created); err != nil {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	targetID, err := s.requestPageTarget(ctx, opening, params)
+	if err != nil {
 		return nil, fmt.Errorf("open a page: %w", err)
 	}
-	p, err := s.attachPage(ctx, proc, created.TargetID)
+	s.mu.Lock()
+	opening.target = targetID
+	opening.end, opening.ended = opening.earlyEnds[targetID]
+	opening.earlyEnds = nil
+	err = s.pageOpeningErrorLocked(opening)
+	s.mu.Unlock()
 	if err != nil {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = proc.conn.Call(closeCtx, "", target.CommandCloseTarget, &target.CloseTargetParams{TargetID: created.TargetID}, nil)
-		cancel()
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	p, err := s.attachPage(ctx, proc, targetID)
+	if err != nil {
 		return nil, err
 	}
 	if url != AboutBlank {
@@ -684,12 +971,21 @@ func pageID(number int) string { return "p" + strconv.Itoa(number) }
 // session, which reopens at its stored URL on its next use. message, when not
 // empty, becomes the state's status message.
 func (s *Session) suspend(message string) {
+	s.suspendOn(nil, message)
+}
+
+// suspendOn detaches only the session that used proc. A nil process
+// suspends any generation, as when its workspace is archived.
+func (s *Session) suspendOn(proc *browserProcess, message string) {
 	s.mu.Lock()
-	if s.closed {
+	if s.closed || (proc != nil && s.proc != proc && (s.openFlight == nil || s.openFlight.proc != proc)) {
 		s.mu.Unlock()
 		return
 	}
 	held := s.detachLocked()
+	if held.proc != nil {
+		s.restartID = rand.Text()
+	}
 	s.status = leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED
 	s.statusMessage = message
 	// The raw CDP clients' pages are gone; the endpoint stays, and a client
@@ -705,6 +1001,10 @@ func (s *Session) suspend(message string) {
 // and the browser context, the pages, the proxy, and the raw CDP endpoint go
 // away.
 func (s *Session) close() {
+	s.closeAt(s.m.clock.Now().Add(closeGrace))
+}
+
+func (s *Session) closeAt(deadline time.Time) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -712,7 +1012,7 @@ func (s *Session) close() {
 	}
 	s.closed = true
 	held := s.detachLocked()
-	s.trust.withdrawAllLocked(errSessionClosed)
+	s.withdrawAllApprovalsLocked(errSessionClosed)
 	handoffEnded := s.endHandoffLocked()
 	closeCDP := s.detachCDPLocked(cdpReasonTabClosed)
 	s.mu.Unlock()
@@ -721,7 +1021,7 @@ func (s *Session) close() {
 	}
 	closeCDP()
 	s.closeViewers()
-	held.release()
+	held.releaseAt(deadline)
 	s.changed()
 }
 
@@ -743,11 +1043,20 @@ type openResources struct {
 // downloads in progress end with its browser context, and its shown window
 // with its pages.
 func (s *Session) detachLocked() openResources {
+	close(s.openInvalidated)
+	s.openInvalidated = make(chan struct{})
+	if s.openFlight != nil {
+		s.openFlight.cancel()
+		s.openFlight = nil
+	}
 	held := openResources{m: s.m, pages: s.sortedPagesLocked(), proc: s.proc, contextID: s.contextID, profile: s.profile, proxy: s.proxy, route: s.route, windowHold: s.windowHold}
 	s.popup = nil
+	s.clearPickerLocked()
+	s.pickerControl = nil
 	s.dropUnfinishedDownloadsLocked()
 	s.pages = map[string]*Page{}
-	s.active = ""
+	s.pageOpenings = nil
+	s.setActivePageLocked("")
 	s.proc = nil
 	s.contextID = ""
 	s.profile = nil
@@ -770,6 +1079,10 @@ func (s *Session) detachLocked() openResources {
 // Browser.close, so it commits its cookies before the proxy goes. The hold
 // of a shown window ends last.
 func (h openResources) release() {
+	h.releaseAt(h.m.clock.Now().Add(closeGrace))
+}
+
+func (h openResources) releaseAt(deadline time.Time) {
 	if h.windowHold != nil {
 		defer h.windowHold()
 	}
@@ -777,10 +1090,10 @@ func (h openResources) release() {
 		p.stop()
 	}
 	if h.profile != nil {
-		h.m.stopProfile(h.profile, closeGrace)
+		h.m.stopProfileAt(h.profile, deadline)
 	}
-	if h.proc != nil && h.contextID != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if remaining := deadline.Sub(h.m.clock.Now()); h.proc != nil && h.contextID != "" && remaining > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), remaining)
 		if err := h.proc.conn.Call(ctx, "", target.CommandDisposeBrowserContext, &target.DisposeBrowserContextParams{BrowserContextID: h.contextID}, nil); err != nil && !errors.Is(err, cdpconn.ErrClosed) {
 			slog.Debug("browser: dispose a browser context", "error", err)
 		}
@@ -804,48 +1117,67 @@ func (s *Session) Proxy() *EgressProxy {
 // onTargetCreated adopts a page that a page of this session opened
 // (window.open, a link with target=_blank) when the session has room; beyond
 // MaxPages it closes the target and logs an error to the opener's console.
-func (s *Session) onTargetCreated(info *target.Info) {
+func (s *Session) onTargetCreated(proc *browserProcess, info *target.Info) {
 	if info.Type != "page" || (info.OpenerID == "" && info.OpenerFrameID == "") {
 		return
 	}
 	s.mu.Lock()
-	proc := s.proc
-	full := len(s.pages) >= MaxPages
-	var opener *Page
+	if s.closed || s.proc != proc || (s.contextID != "" && s.contextID != info.BrowserContextID) {
+		s.mu.Unlock()
+		return
+	}
 	for _, p := range s.pages {
-		if p.targetID == info.OpenerID {
-			opener = p
+		if p.targetID == info.TargetID {
+			s.mu.Unlock()
+			return
 		}
 	}
+	for opening := range s.pageOpenings {
+		if opening.target == info.TargetID {
+			s.mu.Unlock()
+			return
+		}
+	}
+	if len(s.pages)+len(s.pageOpenings) >= MaxPages {
+		var opener *Page
+		for _, p := range s.pages {
+			if p.targetID == info.OpenerID {
+				opener = p
+				break
+			}
+		}
+		s.mu.Unlock()
+		go func() {
+			s.closePageTarget(proc, info.TargetID)
+			if opener != nil {
+				opener.logError(fmt.Sprintf("LeapMux closed a page that this page opened: a browser tab holds at most %d pages", MaxPages))
+			}
+		}()
+		return
+	}
+	opening := s.reservePageLocked(proc)
+	opening.target = info.TargetID
 	s.mu.Unlock()
-	if proc == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(s.m.ctx, 30*time.Second)
+	go s.adoptPopup(opening)
+}
+
+func (s *Session) adoptPopup(opening *pageOpening) {
+	defer s.releasePageSlot(opening)
+	ctx, cancel := context.WithTimeout(s.m.ctx, pageCallTimeout)
 	defer cancel()
-	if full {
-		_ = proc.conn.Call(ctx, "", target.CommandCloseTarget, &target.CloseTargetParams{TargetID: info.TargetID}, nil)
-		if opener != nil {
-			opener.logError(fmt.Sprintf("LeapMux closed a page that this page opened: a browser tab holds at most %d pages", MaxPages))
-		}
-		return
+	p, err := s.attachPage(ctx, opening.proc, opening.target)
+	if err == nil {
+		s.mu.Lock()
+		err = s.publishPageLocked(opening, p)
+		s.mu.Unlock()
 	}
-	p, err := s.attachPage(ctx, proc, info.TargetID)
 	if err != nil {
+		s.discardPage(opening, p)
 		slog.Debug("browser: adopt a popup", "tab_id", s.tabID, "error", err)
 		return
 	}
-	s.mu.Lock()
-	if s.closed || s.proc != proc {
-		s.mu.Unlock()
-		p.stop()
-		return
-	}
-	s.pages[p.id] = p
-	s.mu.Unlock()
 	s.syncInputGuard()
-	// The popup's title and URL may have changed while it attached, before
-	// the session listed it: read them now that a change finds the page.
+	// A title or URL change during attachment could not find the page.
 	go p.refreshTitle()
 	s.changed()
 }
@@ -878,48 +1210,66 @@ func (e pageEnd) endText(windowed bool) string {
 // in the browser, so the session closes it. A shown window that ends is
 // hidden. When the page was the last one of an open session, the session
 // opens it again (reopenLastPage).
-func (s *Session) onTargetDestroyed(targetID target.ID, end pageEnd) {
+func (s *Session) onTargetDestroyed(proc *browserProcess, targetID target.ID, end pageEnd) {
 	s.mu.Lock()
-	var gone *Page
-	for id, p := range s.pages {
-		if p.targetID == targetID {
-			gone = p
-			delete(s.pages, id)
-			if s.active == id {
-				s.active = ""
-				if next := s.sortedPagesLocked(); len(next) > 0 {
-					s.active = next[0].id
-				}
+	for opening := range s.pageOpenings {
+		if opening.proc != proc {
+			continue
+		}
+		switch opening.target {
+		case targetID:
+			opening.ended, opening.end = true, end
+		case "":
+			if opening.earlyEnds == nil {
+				opening.earlyEnds = make(map[target.ID]pageEnd)
 			}
+			opening.earlyEnds[targetID] = end
+		}
+	}
+	var gone *Page
+	for _, p := range s.pages {
+		if p.proc == proc && p.targetID == targetID {
+			gone = p
+			break
 		}
 	}
 	if gone == nil {
 		s.mu.Unlock()
 		return
 	}
-	releaseHold := s.forgetShownLocked(gone)
+	releaseHold, publish := s.removePageLocked(gone)
 	reopen := s.planReopenLocked(gone, end)
 	s.mu.Unlock()
 	gone.stop()
 	releaseHold()
 	if end == pageCrashed {
-		go s.closeCrashedTarget(gone)
+		go s.closePageTarget(gone.proc, gone.targetID)
 	}
 	if reopen != nil {
+		// An action can hold actionMu while waiting for this page to open.
 		go s.reopenLastPage(reopen)
 	}
-	s.changed()
+	publish()
 }
 
-// closeCrashedTarget closes the target of a page whose renderer crashed: the
-// target stays in the browser after the crash, with a window in a windowed
-// browser.
-func (s *Session) closeCrashedTarget(p *Page) {
-	ctx, cancel := context.WithTimeout(s.m.ctx, pageCallTimeout)
-	defer cancel()
-	if err := p.proc.conn.Call(ctx, "", target.CommandCloseTarget, &target.CloseTargetParams{TargetID: p.targetID}, nil); err != nil && !errors.Is(err, cdpconn.ErrClosed) {
-		slog.Debug("browser: close a crashed page", "tab_id", s.tabID, "error", err)
+// removePageLocked removes the page and finds the resources to release.
+func (s *Session) removePageLocked(p *Page) (func(), func()) {
+	delete(s.pages, p.id)
+	if s.active == p.id {
+		next := ""
+		if pages := s.sortedPagesLocked(); len(pages) > 0 {
+			next = pages[0].id
+		}
+		s.setActivePageLocked(next)
 	}
+	if s.picker != nil && s.picker.page == p {
+		s.clearPickerLocked()
+	}
+	releaseHold := s.forgetShownLocked(p)
+	if picker := s.pickerControl; picker != nil && picker.page == p {
+		return releaseHold, s.returnPickerControlLocked(picker)
+	}
+	return releaseHold, s.changed
 }
 
 // reopenPlan is the reopen of a session's last page: the browser and the
@@ -931,6 +1281,7 @@ type reopenPlan struct {
 	url       string
 	reason    string
 	opening   chan struct{}
+	slot      *pageOpening
 }
 
 // planReopenLocked decides what follows the end of the page gone. Only the
@@ -939,17 +1290,20 @@ type reopenPlan struct {
 // without a page, and its status message says so. It returns nil when nothing
 // is opened again. The caller holds mu.
 func (s *Session) planReopenLocked(gone *Page, end pageEnd) *reopenPlan {
+	reopenedBeforeLoad := s.reopened == gone
+	if reopenedBeforeLoad {
+		s.reopened = nil
+	}
 	if len(s.pages) > 0 || s.closed || s.proc == nil || s.opening != nil {
 		return nil
 	}
 	reason := end.endText(gone.proc.windowed)
-	if s.reopened == gone {
-		s.reopened = nil
+	if reopenedBeforeLoad {
 		s.statusMessage = reason + " again before it loaded, so the tab did not open it again. Open a page from the Pages menu, or with `leapmux browser page new`."
 		s.reopenStatus = s.statusMessage
 		return nil
 	}
-	plan := &reopenPlan{proc: s.proc, contextID: s.contextID, url: s.url, reason: reason, opening: make(chan struct{})}
+	plan := &reopenPlan{proc: s.proc, contextID: s.contextID, url: s.url, reason: reason, opening: make(chan struct{}), slot: s.reservePageLocked(s.proc)}
 	s.opening = plan.opening
 	s.status = leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_STARTING
 	return plan
@@ -963,7 +1317,8 @@ func (s *Session) planReopenLocked(gone *Page, end pageEnd) *reopenPlan {
 func (s *Session) reopenLastPage(plan *reopenPlan) {
 	ctx, cancel := context.WithTimeout(s.m.ctx, defaultStartTimeout)
 	defer cancel()
-	p, err := s.createPage(ctx, plan.proc, plan.contextID, plan.url)
+	defer s.releasePageSlot(plan.slot)
+	p, err := s.createPage(ctx, plan.slot, plan.contextID, plan.url)
 	s.mu.Lock()
 	s.opening = nil
 	close(plan.opening)
@@ -971,18 +1326,20 @@ func (s *Session) reopenLastPage(plan *reopenPlan) {
 		// The suspension or the close set the status; the page's target went
 		// with the browser context, or with the browser.
 		s.mu.Unlock()
-		if p != nil {
-			p.stop()
-		}
+		s.discardPage(plan.slot, p)
 		return
 	}
 	s.status = leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY
+	if err == nil {
+		err = s.publishPageLocked(plan.slot, p)
+	}
 	if err != nil {
 		slog.Warn("browser: open the last page of a browser tab again", "tab_id", s.tabID, "error", err)
 		s.statusMessage = fmt.Sprintf("%s, and the tab could not open it again: %v. Open a page from the Pages menu, or with `leapmux browser page new`.", plan.reason, err)
 	} else {
-		s.pages[p.id] = p
-		s.active = p.id
+		if s.active == "" {
+			s.setActivePageLocked(p.id)
+		}
 		// A page at about:blank loads nothing more; any other page counts
 		// as reopened until it loads.
 		if plan.url != AboutBlank && !p.lifecycle["load"] {
@@ -994,6 +1351,8 @@ func (s *Session) reopenLastPage(plan *reopenPlan) {
 	s.mu.Unlock()
 	if err == nil {
 		s.syncInputGuard()
+	} else {
+		s.discardPage(plan.slot, p)
 	}
 	s.changed()
 }
@@ -1007,16 +1366,22 @@ func (s *Session) clearReopenStatusLocked() {
 	s.reopenStatus = ""
 }
 
-// onTargetInfoChanged updates a page's title and URL. The page reads its
-// history again when the browser reports a new URL, even if the renderer
-// already reported it. The renderer's first history read can precede the
-// browser's commit.
-func (s *Session) onTargetInfoChanged(info *target.Info) {
+// onTargetInfoChanged stores metadata for a page that is opening or updates a
+// published page. A published page reads its history again on a new browser
+// URL because the renderer's first history read can precede the commit.
+func (s *Session) onTargetInfoChanged(proc *browserProcess, info *target.Info) {
 	s.mu.Lock()
+	for opening := range s.pageOpenings {
+		if opening.proc == proc && opening.target == info.TargetID {
+			opening.targetInfo = info
+			s.mu.Unlock()
+			return
+		}
+	}
 	changed := false
 	var navigated []*Page
 	for _, p := range s.pages {
-		if p.targetID != info.TargetID {
+		if p.proc != proc || p.targetID != info.TargetID {
 			continue
 		}
 		if p.browserTargetURL != info.URL {
@@ -1090,23 +1455,25 @@ func (s *Session) Navigate(ctx context.Context, pageID, url string) error {
 // windowed browser, the change sets or lifts the pages' input guard before
 // it is published (window.go).
 func (s *Session) SetController(controller leapmuxv1.BrowserController) {
-	s.setController(controller, false)
+	s.mu.Lock()
+	s.pickerControl = nil
+	var picker *pickerActivation
+	if controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT {
+		picker = s.clearPickerLocked()
+	}
+	finish := s.setControllerLocked(controller)
+	s.mu.Unlock()
+	s.finishPickerAsync(picker)
+	finish()
 }
 
-// setController changes the controller. byPicker marks the picker's own
-// change: taking control for a pick records it, and the change back clears
-// the record.
-func (s *Session) setController(controller leapmuxv1.BrowserController, byPicker bool) {
-	s.mu.Lock()
+// setControllerLocked changes the controller under mu and returns the work
+// that must finish after releasing mu.
+func (s *Session) setControllerLocked(controller leapmuxv1.BrowserController) func() {
 	previous := s.controller
 	s.controller = controller
-	s.pickerTookControl = byPicker && controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER
-	var stopPicking *Page
-	if controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT && s.pickerActive {
-		stopPicking = s.pickerPage
-		s.pickerActive = false
-		s.pickerPage = nil
-		s.highlighted = ""
+	if previous != controller {
+		s.controllerRevision++
 	}
 	if previous == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER && controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT {
 		s.handBackAt = s.m.clock.Now()
@@ -1122,7 +1489,7 @@ func (s *Session) setController(controller leapmuxv1.BrowserController, byPicker
 	if controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER {
 		// So do the agents' actions that wait for an approval, and a raw CDP
 		// client never acts while the user controls.
-		s.trust.withdrawAllLocked(&RefusedError{Message: msgUserTookControl})
+		s.withdrawAllApprovalsLocked(&RefusedError{Message: msgUserTookControl})
 		closeCDP = s.detachCDPLocked(cdpReasonUserTookControl)
 	} else {
 		// A popup is the user's: it closes when the agents take over, and
@@ -1130,22 +1497,18 @@ func (s *Session) setController(controller leapmuxv1.BrowserController, byPicker
 		s.popup = nil
 		handoffEnded = s.endHandoffLocked()
 	}
-	s.mu.Unlock()
-	if handoffEnded {
-		s.reportHandoffEnded()
+	return func() {
+		if handoffEnded {
+			s.reportHandoffEnded()
+		}
+		// Before the control change returns, so no raw CDP message reaches the
+		// browser after the caller sees USER.
+		closeCDP()
+		if previous != controller {
+			s.setWorldModes()
+		}
+		// The input guard follows the current controller (window.go).
+		s.syncInputGuard()
+		s.changed()
 	}
-	// Before the control change returns, so no raw CDP message reaches the
-	// browser after the caller sees USER.
-	closeCDP()
-	if stopPicking != nil {
-		go stopPicking.stopInspecting()
-	}
-	if previous != controller {
-		s.setWorldModes(controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
-	}
-	// Before the change is published: under USER, the input that the user
-	// gives a shown window reaches the page; under AGENT, it no longer does
-	// (window.go).
-	s.syncInputGuard()
-	s.changed()
 }

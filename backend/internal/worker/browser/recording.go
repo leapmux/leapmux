@@ -15,6 +15,9 @@ import (
 	"sort"
 	"sync"
 
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
+
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/util/atomicfile"
@@ -57,10 +60,6 @@ const (
 	maxRecordingReadLimit     = 120
 	// maxRecordingReadBytes stops a read before its response passes 8 MiB.
 	maxRecordingReadBytes = 8 << 20
-	// recordedFrameOverhead bounds what one frame adds to a response beyond
-	// its JPEG bytes: the field tags, the index, the time, and the lengths.
-	recordedFrameOverhead = 64
-
 	// The starters that meta.json records.
 	starterUser  = "user"
 	starterAgent = "agent"
@@ -68,12 +67,13 @@ const (
 
 // The refusals and the status messages of recordings.
 const (
-	msgAlreadyRecording     = "this browser tab is recording already; stop it with `leapmux browser record stop`"
-	msgNotRecording         = "this browser tab is not recording"
-	msgUserStartedRecording = "the user started this recording"
-	msgRecordingQuota       = "The recording stopped: the recordings on this Worker take all of their %d MB. Close a browser tab that holds recordings to free room."
-	msgRecordingEvicted     = "The recording stopped, and the Worker deleted it to make room for a recording that the user started."
-	msgRecordingWriteFailed = "The recording stopped: the Worker could not write it (%v)."
+	msgAlreadyRecording       = "this browser tab is recording already; stop it with `leapmux browser record stop`"
+	msgNotRecording           = "this browser tab is not recording"
+	msgUserStartedRecording   = "the user started this recording"
+	msgRecordingQuota         = "The recording stopped: the recordings on this Worker take all of their %d MB. Close a browser tab that holds recordings to free room."
+	msgRecordingEvicted       = "The recording stopped, and the Worker deleted it to make room for a recording that the user started."
+	msgRecordingFrameTooLarge = "The recording stopped because a frame was too large to read."
+	msgRecordingWriteFailed   = "The recording stopped: the Worker could not write it (%v)."
 )
 
 // recordingMeta is meta.json.
@@ -97,9 +97,14 @@ type recording struct {
 	order uint64
 	// offsets holds the offset of each frame in frames.bin.
 	offsets     []int64
-	framesBytes int64
-	metaBytes   int64
-	running     bool
+	framesBytes int64 // The bytes of the complete frames that a read can access.
+	// These sizes reflect the files, including bytes of any incomplete frame.
+	framesFileBytes int64
+	metaBytes       int64
+	indexBytes      int64
+	running         bool
+	// A closed tab's remaining files still use quota after a failed cleanup.
+	closedTab bool
 	// readers counts the ReadBrowserRecording calls that read it; a read
 	// recording is never evicted.
 	readers int
@@ -115,7 +120,16 @@ type recording struct {
 
 // size is what the recording takes on disk, its index included.
 func (r *recording) size() int64 {
-	return r.metaBytes + r.framesBytes + int64(len(r.offsets))*indexEntrySize
+	return r.metaBytes + r.framesFileBytes + r.indexBytes
+}
+
+// quotaSize also includes the space the final index will need while recording.
+func (r *recording) quotaSize() int64 {
+	size := r.size()
+	if r.running {
+		size += int64(len(r.offsets)) * indexEntrySize
+	}
+	return size
 }
 
 func (r *recording) info() *leapmuxv1.BrowserRecording {
@@ -142,6 +156,8 @@ type recorder struct {
 	dataDir string
 	quota   int64
 
+	removeAll func(string) error
+
 	mu         sync.Mutex
 	total      int64
 	recordings map[string]map[string]*recording
@@ -149,7 +165,7 @@ type recorder struct {
 }
 
 func newRecorder(m *Manager, dataDir string) *recorder {
-	return &recorder{m: m, dataDir: dataDir, quota: defaultRecordingQuota, recordings: map[string]map[string]*recording{}}
+	return &recorder{m: m, dataDir: dataDir, quota: defaultRecordingQuota, removeAll: os.RemoveAll, recordings: map[string]map[string]*recording{}}
 }
 
 // waitReady waits for the manager's start to load the recordings on disk.
@@ -171,7 +187,7 @@ func (r *recorder) addLocked(rec *recording) {
 		r.recordings[rec.tabID] = byID
 	}
 	byID[rec.id] = rec
-	r.total += rec.size()
+	r.total += rec.quotaSize()
 }
 
 func (r *recorder) removeLocked(rec *recording) {
@@ -183,7 +199,7 @@ func (r *recorder) removeLocked(rec *recording) {
 	if len(byID) == 0 {
 		delete(r.recordings, rec.tabID)
 	}
-	r.total -= rec.size()
+	r.total -= rec.quotaSize()
 }
 
 // start begins a recording of s that actor started, and makes it the
@@ -292,23 +308,26 @@ func (r *recorder) stopLocked(rec *recording, reason string) {
 	if !rec.running {
 		return
 	}
+	before := rec.quotaSize()
 	rec.running = false
 	rec.end = r.m.clock.Now().UnixMilli()
 	if err := rec.file.Close(); err != nil {
 		slog.Warn("browser: close a recording's frames file", "dir", rec.dir, "error", err)
 	}
 	rec.file = nil
-	before := rec.size()
 	if err := writeRecordingIndex(rec.dir, rec.offsets); err != nil {
 		// The start's load rebuilds a missing index from frames.bin.
 		slog.Warn("browser: write a recording's index", "dir", rec.dir, "error", err)
+		rec.indexBytes = recordingFileSize(rec.dir, recordingIndexFile, rec.indexBytes)
+	} else {
+		rec.indexBytes = int64(len(rec.offsets)) * indexEntrySize
 	}
 	if n, err := writeRecordingMeta(rec.dir, rec.meta()); err != nil {
 		slog.Warn("browser: write a recording's end time", "dir", rec.dir, "error", err)
 	} else {
 		rec.metaBytes = n
 	}
-	r.total += rec.size() - before
+	r.total += rec.quotaSize() - before
 	if rec.release != nil {
 		rec.release()
 		rec.release = nil
@@ -339,12 +358,17 @@ func (r *recorder) stopLocked(rec *recording, reason string) {
 // the frame before it, and makes room under the quota first. A frame of a
 // recording that stopped is dropped.
 func (r *recorder) append(rec *recording, jpeg []byte) {
-	if len(jpeg) == 0 || int64(len(jpeg)) > math.MaxUint32 {
+	if len(jpeg) == 0 {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !rec.running {
+		return
+	}
+	at := r.m.clock.Now().UnixMilli()
+	if recordingResponseOverhead+recordingFrameWireSize(len(rec.offsets), at, int64(len(jpeg))) > maxRecordingReadBytes {
+		r.stopLocked(rec, msgRecordingFrameTooLarge)
 		return
 	}
 	hash := sha256.Sum256(jpeg)
@@ -356,17 +380,21 @@ func (r *recorder) append(rec *recording, jpeg []byte) {
 		return
 	}
 	frame := make([]byte, frameHeaderSize+len(jpeg))
-	binary.BigEndian.PutUint64(frame[0:8], uint64(r.m.clock.Now().UnixMilli()))
+	binary.BigEndian.PutUint64(frame[0:8], uint64(at))
 	binary.BigEndian.PutUint32(frame[8:12], uint32(len(jpeg)))
 	copy(frame[frameHeaderSize:], jpeg)
 	if _, err := rec.file.Write(frame); err != nil {
 		// A frame that the disk took only in part would break the file.
-		_ = rec.file.Truncate(rec.framesBytes)
+		if truncateErr := rec.file.Truncate(rec.framesBytes); truncateErr != nil {
+			slog.Warn("browser: remove a partial recording frame", "dir", rec.dir, "error", truncateErr)
+			r.refreshDiskUsageLocked(rec)
+		}
 		r.stopLocked(rec, fmt.Sprintf(msgRecordingWriteFailed, err))
 		return
 	}
 	rec.offsets = append(rec.offsets, rec.framesBytes)
 	rec.framesBytes += int64(len(frame))
+	rec.framesFileBytes = rec.framesBytes
 	rec.lastHash = hash
 	r.total += need
 }
@@ -382,7 +410,7 @@ func (r *recorder) makeRoomLocked(rec *recording, need int64) bool {
 	candidates := r.evictionOrderLocked(rec)
 	var freeable int64
 	for _, c := range candidates {
-		freeable += c.size()
+		freeable += c.quotaSize()
 	}
 	if r.total-freeable+need > r.quota {
 		r.stopLocked(rec, fmt.Sprintf(msgRecordingQuota, r.quota/1_000_000))
@@ -437,7 +465,7 @@ func (r *recorder) evictionOrderLocked(rec *recording) []*recording {
 	oldestFirst(agentsFinished)
 	oldestFirst(usersFinished)
 	sort.Slice(agentsRunning, func(i, j int) bool {
-		if a, b := agentsRunning[i].size(), agentsRunning[j].size(); a != b {
+		if a, b := agentsRunning[i].quotaSize(), agentsRunning[j].quotaSize(); a != b {
 			return a > b
 		}
 		return agentsRunning[i].order < agentsRunning[j].order
@@ -456,8 +484,9 @@ func (r *recorder) evictionOrderLocked(rec *recording) []*recording {
 // matching the disk.
 func (r *recorder) evictLocked(rec *recording) {
 	r.stopLocked(rec, msgRecordingEvicted)
-	if err := os.RemoveAll(rec.dir); err != nil {
+	if err := r.removeAll(rec.dir); err != nil {
 		slog.Warn("browser: delete a recording to make room", "dir", rec.dir, "error", err)
+		r.refreshDiskUsageLocked(rec)
 		return
 	}
 	r.removeLocked(rec)
@@ -471,7 +500,7 @@ func (r *recorder) forgetTab(tabID string) {
 	defer r.mu.Unlock()
 	for _, rec := range r.recordings[tabID] {
 		r.stopLocked(rec, "")
-		r.removeLocked(rec)
+		rec.closedTab = true
 	}
 	if r.dataDir == "" {
 		return
@@ -480,9 +509,45 @@ func (r *recorder) forgetTab(tabID string) {
 	if err != nil {
 		return
 	}
-	if err := os.RemoveAll(dir); err != nil {
+	if err := r.removeAll(dir); err != nil {
 		// The next start's sweep removes what remains: the tab has no row.
 		slog.Warn("browser: delete a closed tab's recordings", "dir", dir, "error", err)
+		for _, rec := range r.recordings[tabID] {
+			if _, err := os.Lstat(rec.dir); errors.Is(err, os.ErrNotExist) {
+				r.removeLocked(rec)
+			} else {
+				r.refreshDiskUsageLocked(rec)
+			}
+		}
+		return
+	}
+	for _, rec := range r.recordings[tabID] {
+		r.removeLocked(rec)
+	}
+}
+
+// refreshDiskUsageLocked accounts for files that a failed operation may have
+// written in part or only partly removed. Keep the last size of a file the
+// Worker cannot stat, so a permission error cannot release its quota.
+func (r *recorder) refreshDiskUsageLocked(rec *recording) {
+	before := rec.quotaSize()
+	rec.framesFileBytes = recordingFileSize(rec.dir, recordingFramesFile, rec.framesFileBytes)
+	rec.metaBytes = recordingFileSize(rec.dir, recordingMetaFile, rec.metaBytes)
+	rec.indexBytes = recordingFileSize(rec.dir, recordingIndexFile, rec.indexBytes)
+	r.total += rec.quotaSize() - before
+}
+
+func recordingFileSize(dir, name string, previous int64) int64 {
+	info, err := os.Lstat(filepath.Join(dir, name))
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return 0
+	case err != nil:
+		return previous
+	case !info.Mode().IsRegular():
+		return 0
+	default:
+		return info.Size()
 	}
 }
 
@@ -506,7 +571,9 @@ func (r *recorder) list(ctx context.Context, tabID string) ([]*leapmuxv1.Browser
 	defer r.mu.Unlock()
 	recs := make([]*recording, 0, len(r.recordings[tabID]))
 	for _, rec := range r.recordings[tabID] {
-		recs = append(recs, rec)
+		if !rec.closedTab {
+			recs = append(recs, rec)
+		}
 	}
 	sort.Slice(recs, func(i, j int) bool {
 		if recs[i].start != recs[j].start {
@@ -539,7 +606,7 @@ func (r *recorder) acquireRead(tabID, id string, from, limit int) (*recordingRea
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rec := r.recordings[tabID][id]
-	if rec == nil {
+	if rec == nil || rec.closedTab {
 		return nil, &NotFoundError{Message: fmt.Sprintf("this browser tab has no recording %s; list them with `leapmux browser record list`", id)}
 	}
 	rec.readers++
@@ -557,9 +624,8 @@ func (r *recorder) releaseRead(read *recordingRead) {
 	r.mu.Unlock()
 }
 
-// read returns up to limit frames of a tab's recording from an index, and
-// stops before the response passes 8 MiB. A frame larger than that alone
-// still goes out alone, so a reader always moves on.
+// read returns up to limit frames of a tab's recording and stops before
+// the serialized response passes 8 MiB.
 func (r *recorder) read(ctx context.Context, tabID string, req *leapmuxv1.ReadBrowserRecordingRequest) (*leapmuxv1.ReadBrowserRecordingResponse, error) {
 	id := req.GetRecordingId()
 	if !tabcreation.ValidTabID(id) {
@@ -600,7 +666,7 @@ func (read *recordingRead) frames(out *leapmuxv1.ReadBrowserRecordingResponse, f
 		return fmt.Errorf("open the recording: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	size := 0
+	size := recordingResponseOverhead
 	var header [frameHeaderSize]byte
 	for i, offset := range read.offsets {
 		if _, err := f.ReadAt(header[:], offset); err != nil {
@@ -611,17 +677,39 @@ func (read *recordingRead) frames(out *leapmuxv1.ReadBrowserRecordingResponse, f
 		if offset+frameHeaderSize+length > read.framesBytes {
 			return fmt.Errorf("frame %d of the recording is damaged", from+i)
 		}
-		if len(out.Frames) > 0 && size+int(length)+recordedFrameOverhead > maxRecordingReadBytes {
+		index := from + i
+		frameSize := recordingFrameWireSize(index, at, length)
+		if recordingResponseOverhead+frameSize > maxRecordingReadBytes {
+			if len(out.Frames) > 0 {
+				break
+			}
+			return fmt.Errorf("frame %d of the recording is too large to read", index)
+		}
+		if size+frameSize > maxRecordingReadBytes {
 			break
 		}
 		jpeg := make([]byte, length)
 		if _, err := f.ReadAt(jpeg, offset+frameHeaderSize); err != nil {
 			return fmt.Errorf("read frame %d of the recording: %w", from+i, err)
 		}
-		out.Frames = append(out.Frames, &leapmuxv1.BrowserRecordedFrame{Index: int32(from + i), TimeUnixMs: at, Jpeg: jpeg})
-		size += int(length) + recordedFrameOverhead
+		out.Frames = append(out.Frames, &leapmuxv1.BrowserRecordedFrame{Index: int32(index), TimeUnixMs: at, Jpeg: jpeg})
+		size += frameSize
 	}
 	return nil
+}
+
+// Reserve enough bytes for end and next_index at any position in the recording.
+var recordingResponseOverhead = proto.Size(&leapmuxv1.ReadBrowserRecordingResponse{End: true, NextIndex: math.MaxInt32})
+
+func recordingFrameWireSize(index int, at, jpegBytes int64) int {
+	if jpegBytes > maxRecordingReadBytes {
+		return maxRecordingReadBytes + 1
+	}
+	size := proto.Size(&leapmuxv1.BrowserRecordedFrame{Index: int32(index), TimeUnixMs: at})
+	if jpegBytes > 0 {
+		size += protowire.SizeTag(3) + protowire.SizeBytes(int(jpegBytes)) // BrowserRecordedFrame.jpeg
+	}
+	return protowire.SizeTag(1) + protowire.SizeBytes(size) // ReadBrowserRecordingResponse.frames
 }
 
 // ---- The start's load --------------------------------------------------------
@@ -692,6 +780,7 @@ func loadRecording(dir, tabID, id string) (*recording, error) {
 		}
 		rec.start, rec.end = meta.StartUnixMs, meta.EndUnixMs
 	} else {
+		rec.metaBytes = recordingFileSize(dir, recordingMetaFile, metaBytes)
 		slog.Warn("browser: a recording's meta.json cannot be read; it counts as the user's", "dir", dir, "error", err)
 		if info, statErr := os.Stat(dir); statErr == nil {
 			rec.start = info.ModTime().UnixMilli()
@@ -728,7 +817,8 @@ func loadRecording(dir, tabID, id string) (*recording, error) {
 			slog.Warn("browser: rewrite a recording's index", "dir", dir, "error", err)
 		}
 	}
-	rec.offsets, rec.framesBytes = offsets, valid
+	rec.offsets, rec.framesBytes, rec.framesFileBytes = offsets, valid, valid
+	rec.indexBytes = recordingFileSize(dir, recordingIndexFile, 0)
 	if rec.end == 0 {
 		rec.end = max(lastTime, rec.start)
 	}

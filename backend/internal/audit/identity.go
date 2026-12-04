@@ -30,6 +30,8 @@ package audit
 var identityComparisonSites = map[string]string{
 	// Recovery accepts only a nonzero row owner matching the delivered Worker identity.
 	"internal/worker/service.(*Service).resumeTabCreation": "TestCreationRecovery_RejectsZeroAndForeignStoredOwners",
+	// Browser call cancellation requires a matching, nonzero owner.
+	"internal/worker/service.(*browserTabState).cancelUses": "TestBrowserCancellationRequiresMatchingOwner",
 	// ---- hub/service: grant polarity (false means "deny") ----
 
 	// Workspace access is owner-only, and this is the single door onto it.

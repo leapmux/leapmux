@@ -1476,11 +1476,16 @@ func (svc *Service) shutdown() {
 	// The browser closes its sessions, asks Chromium to close, and kills its
 	// process tree after the grace.
 	stops.Go(func() {
-		// The pending URL rewrites read their sessions, so they run before
-		// the browser stops, and before the database closes.
-		svc.flushBrowserURLRewrites()
+		sessions := svc.stopBrowserURLRewrites()
 		if svc.Browsers != nil {
 			svc.Browsers.Shutdown(svc.ShutdownDeadline.Cap(browserStopTimeout))
+		}
+		// Chromium can commit a navigation while shutdown starts. The
+		// sessions still hold their final URLs after Chromium stops.
+		for _, session := range sessions {
+			unlock := svc.browserTabs.lock(session.TabID())
+			svc.rewriteBrowserURLLocked(bgCtx(), session)
+			unlock()
 		}
 	})
 	stops.Wait()

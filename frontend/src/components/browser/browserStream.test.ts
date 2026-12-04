@@ -1,4 +1,5 @@
-import type { BrowserEvent, BrowserFrame, BrowserPick, WatchBrowserRequestSchema } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { BrowserFrameDelivery } from './browserStream'
+import type { BrowserEvent, BrowserPick, WatchBrowserRequestSchema } from '~/generated/proto/leapmux/v1/browser_pb'
 import type { FakeStreamChannel } from '~/test-support/channelStreamFake'
 import { create } from '@bufbuild/protobuf'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -110,7 +111,7 @@ describe('openBrowserStream', () => {
 
   it('passes state events to the store and frames to the handler, and no frame to the store', async () => {
     const store = createBrowserStore()
-    const frames: BrowserFrame[] = []
+    const frames: BrowserFrameDelivery[] = []
     const handle = openBrowserStream('w-1', 'b1', VIEW, {
       onFrame: frame => frames.push(frame),
     }, store)
@@ -120,7 +121,7 @@ describe('openBrowserStream', () => {
 
     expect(store.state('b1')?.status).toBe(BrowserSessionStatus.READY)
     expect(store.connection('b1')).toBe('open')
-    expect(frames.map(frame => frame.seq)).toEqual([1n])
+    expect(frames.map(delivery => delivery.frame.seq)).toEqual([1n])
     // The pane records what it PAINTED; the stream records no frame.
     expect(store.frame('b1')).toBeUndefined()
     handle.close()
@@ -158,13 +159,14 @@ describe('openBrowserStream', () => {
   // Every follow-up states the whole request, so the Worker never reads a
   // missing view as a pane of 0x0.
   it('sends an acknowledgement as a follow-up with the same tab and the current view', async () => {
+    const frames: BrowserFrameDelivery[] = []
     const handle = openBrowserStream('w-1', 'b1', VIEW, {
-      onFrame: vi.fn(),
+      onFrame: frame => frames.push(frame),
     }, createBrowserStore())
     await tick()
     for (let seq = 1n; seq <= 4n; seq++)
       channel.at(0).message(frameEvent(seq))
-    handle.ack(4n)
+    frames[3]!.acknowledge()
     expect(channel.at(0).send).toHaveBeenLastCalledWith({
       tabId: 'b1',
       view: { width: 800, height: 600, devicePixelRatio: 2 },
@@ -174,13 +176,14 @@ describe('openBrowserStream', () => {
   })
 
   it('sends a new size as a follow-up with the same tab and the newest acknowledgement', async () => {
+    const frames: BrowserFrameDelivery[] = []
     const handle = openBrowserStream('w-1', 'b1', VIEW, {
-      onFrame: vi.fn(),
+      onFrame: frame => frames.push(frame),
     }, createBrowserStore())
     await tick()
     channel.at(0).message(frameEvent(1n))
     channel.at(0).message(frameEvent(2n))
-    handle.ack(2n)
+    frames[1]!.acknowledge()
     handle.resize({ width: 1024.4, height: 700.6, devicePixelRatio: 1 })
     expect(channel.at(0).send).toHaveBeenLastCalledWith({
       tabId: 'b1',
@@ -191,39 +194,37 @@ describe('openBrowserStream', () => {
   })
 
   it('sends nothing for a resize to the same size or an older acknowledgement', async () => {
+    const frames: BrowserFrameDelivery[] = []
     const handle = openBrowserStream('w-1', 'b1', VIEW, {
-      onFrame: vi.fn(),
+      onFrame: frame => frames.push(frame),
     }, createBrowserStore())
     await tick()
     for (let seq = 1n; seq <= 3n; seq++)
       channel.at(0).message(frameEvent(seq))
-    handle.ack(3n)
+    frames[2]!.acknowledge()
     channel.at(0).send.mockClear()
-    handle.ack(2n)
-    handle.ack(3n)
+    frames[1]!.acknowledge()
+    frames[2]!.acknowledge()
     handle.resize({ ...VIEW })
     expect(channel.at(0).send).not.toHaveBeenCalled()
     handle.close()
   })
 
-  // A frame of the old stream may still be decoding when the stream comes
-  // back. Its acknowledgement names a seq that the new stream never sent, and
-  // taking it would swallow the new stream's own acknowledgements up to it.
-  it('ignores an acknowledgement of a frame that the current stream never delivered', async () => {
+  it('ignores an old delivery even when the new stream reuses its sequence', async () => {
+    const frames: BrowserFrameDelivery[] = []
     const handle = openBrowserStream('w-1', 'b1', VIEW, {
-      onFrame: vi.fn(),
+      onFrame: frame => frames.push(frame),
     }, createBrowserStore())
     await tick()
-    for (let seq = 1n; seq <= 9n; seq++)
-      channel.at(0).message(frameEvent(seq))
+    channel.at(0).message(frameEvent(1n))
     channel.at(0).error(new Error('gone'))
+    expect(frames[0]?.isCurrent()).toBe(false)
     await tick(WORKER_STREAM_RECONNECT_BACKOFF.initialMs)
-    channel.at(1).message(stateEvent())
     channel.at(1).message(frameEvent(1n))
 
-    handle.ack(9n)
+    frames[0]!.acknowledge()
     expect(channel.at(1).send).not.toHaveBeenCalled()
-    handle.ack(1n)
+    frames[1]!.acknowledge()
     expect(channel.at(1).send).toHaveBeenLastCalledWith(expect.objectContaining({ ackFrameSeq: 1n }))
     handle.close()
   })
@@ -417,39 +418,31 @@ describe('openBrowserStream', () => {
   })
 
   it('keeps the highest seq delivered when frames arrive out of order', async () => {
+    const frames: BrowserFrameDelivery[] = []
     const handle = openBrowserStream('w-1', 'b1', VIEW, {
-      onFrame: vi.fn(),
+      onFrame: frame => frames.push(frame),
     }, createBrowserStore())
     await tick()
     channel.at(0).message(frameEvent(3n))
     channel.at(0).message(frameEvent(2n))
-    handle.ack(3n)
+    frames[0]!.acknowledge()
     expect(channel.at(0).send).toHaveBeenLastCalledWith(expect.objectContaining({ ackFrameSeq: 3n }))
-    handle.close()
-  })
-
-  it('ignores an acknowledgement before the first frame', async () => {
-    const handle = openBrowserStream('w-1', 'b1', VIEW, {
-      onFrame: vi.fn(),
-    }, createBrowserStore())
-    await tick()
-    handle.ack(1n)
-    expect(channel.at(0).send).not.toHaveBeenCalled()
     handle.close()
   })
 
   // The stream may be gone between the pane's paint and its acknowledgement;
   // the loop learns that through onError, never through the pane's call.
   it('keeps a follow-up that the stream refuses from reaching the pane', async () => {
+    const frames: BrowserFrameDelivery[] = []
     const handle = openBrowserStream('w-1', 'b1', VIEW, {
-      onFrame: vi.fn(),
+      onFrame: frame => frames.push(frame),
     }, createBrowserStore())
     await tick()
     channel.at(0).message(frameEvent(1n))
     channel.at(0).send.mockImplementation(() => {
       throw new Error('The stream is closed.')
     })
-    expect(() => handle.ack(1n)).not.toThrow()
+    expect(() => frames[0]!.acknowledge()).not.toThrow()
     expect(() => handle.resize({ width: 10, height: 10, devicePixelRatio: 1 })).not.toThrow()
     handle.close()
   })

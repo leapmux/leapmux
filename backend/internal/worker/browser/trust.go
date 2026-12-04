@@ -73,12 +73,11 @@ type approvalOutcome struct {
 }
 
 // writeApproval is what the trust zones decided for an action before the
-// action lock: whether the action is subject to them, and the origins that
-// the user's answers cover, in the order that the approvals asked; approved
-// is empty when no frame that the action reaches needed an approval.
+// action lock: the frames it would reach, and which origins the user approved
+// for this action. A nil initialFrames means the action needed no check.
 type writeApproval struct {
-	gated    bool
-	approved []string
+	initialFrames []reachedFrame
+	approved      []string
 }
 
 // reachedFrame is a frame that an action's input reaches, with the origin of
@@ -91,8 +90,8 @@ type reachedFrame struct {
 	main bool
 }
 
-// movedRefusal refuses an action whose frame moved to an origin that the
-// action may not act on without an approval.
+// movedRefusal refuses an action whose frame reached a different origin at
+// the second check.
 func (f reachedFrame) movedRefusal() error {
 	where := "the page"
 	if !f.main {
@@ -261,7 +260,7 @@ func (p *Page) writeFrames(ctx context.Context, req *leapmuxv1.ActOnBrowserReque
 		f := reachedFrame{main: id != "" && id == frames.main}
 		if known := frames.byID[id]; known != nil {
 			if known.origin == "about:srcdoc" {
-				known.origin, known.host = p.readSrcdocOrigin(ctx, known.ref)
+				known.origin, known.host = p.readEffectiveFrameOrigin(ctx, known.ref)
 			}
 			f.origin, f.host = known.origin, known.host
 		}
@@ -350,65 +349,56 @@ func (s *Session) approveWrite(ctx context.Context, actor Actor, req *leapmuxv1.
 	if err != nil {
 		return writeApproval{}, err
 	}
+	approval := writeApproval{initialFrames: reached}
 	needed := s.unapprovedOrigins(reached)
 	if len(needed) == 0 {
-		return writeApproval{gated: true}, nil
+		return approval, nil
 	}
 	summary, err := p.actionSummary(ctx, verb, req)
 	if err != nil {
-		return writeApproval{}, err
+		return approval, err
 	}
-	approval := writeApproval{gated: true}
 	for _, f := range needed {
 		// An answer to an earlier approval, or to another action's, may have
 		// allowed this origin meanwhile.
 		if !s.needsApproval(f.origin, f.host) {
 			continue
 		}
-		if err := s.awaitApproval(ctx, actor, leapmuxv1.BrowserApprovalKind_BROWSER_APPROVAL_KIND_ORIGIN_WRITE, f.origin, summary, approvalTimeout(req.GetApprovalTimeoutMs())); err != nil {
-			return writeApproval{}, err
+		if err := s.awaitApproval(ctx, actor, leapmuxv1.BrowserApprovalKind_BROWSER_APPROVAL_KIND_ORIGIN_WRITE, f.origin, summary, approvalTimeout(req.GetApprovalTimeoutMs()), true); err != nil {
+			return approval, err
 		}
 		approval.approved = append(approval.approved, f.origin)
 	}
 	return approval, nil
 }
 
-// recheckWrite runs under the action lock, right before a gated action: a
-// page or a frame can move between the check and the action, so it reads the
-// frames that the action reaches again. An approved action runs only while it
-// reaches each origin that the user approved, and every other frame that it
-// reaches still needs no approval; an action that needed no approval runs
-// only where it still needs none.
-func (s *Session) recheckWrite(ctx context.Context, w writeApproval, p *Page, req *leapmuxv1.ActOnBrowserRequest) error {
-	if !w.gated {
-		return nil
+// recheckWrite runs under the action lock. It compares the origin of each
+// reached frame in target order, so a drag whose endpoints switch origins
+// is a move even though the two origins remain the same.
+func (s *Session) recheckWrite(ctx context.Context, w writeApproval, p *Page, req *leapmuxv1.ActOnBrowserRequest) ([]reachedFrame, error) {
+	if w.initialFrames == nil {
+		return nil, nil
 	}
 	reached, err := p.writeFrames(ctx, req)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	var unapproved []reachedFrame
-	for _, f := range reached {
+	for i, f := range reached {
+		if i >= len(w.initialFrames) || f.origin != w.initialFrames[i].origin {
+			return nil, f.movedRefusal()
+		}
+		if !slices.Contains(w.approved, f.origin) && s.needsApproval(f.origin, f.host) {
+			return nil, f.movedRefusal()
+		}
+	}
+	if len(reached) < len(w.initialFrames) {
+		f := w.initialFrames[len(reached)]
 		if slices.Contains(w.approved, f.origin) {
-			continue
+			return nil, &RefusedError{Message: fmt.Sprintf("the action no longer reaches %s, which the user approved; the action did not run", siteText(f.origin))}
 		}
-		if s.needsApproval(f.origin, f.host) {
-			return f.movedRefusal()
-		}
-		unapproved = append(unapproved, f)
+		return nil, &RefusedError{Message: fmt.Sprintf("the action no longer reaches %s; the action did not run", siteText(f.origin))}
 	}
-	for _, origin := range w.approved {
-		if slices.ContainsFunc(reached, func(f reachedFrame) bool { return f.origin == origin }) {
-			continue
-		}
-		// The approval described an action on origin, which the action no
-		// longer reaches: it would now act only where the user saw nothing.
-		if len(unapproved) > 0 {
-			return unapproved[0].movedRefusal()
-		}
-		return &RefusedError{Message: fmt.Sprintf("the action no longer reaches %s, which the user approved; the action did not run", siteText(origin))}
-	}
-	return nil
+	return reached, nil
 }
 
 // awaitApproval adds an approval to the state, tells the user, and waits for
@@ -416,17 +406,32 @@ func (s *Session) recheckWrite(ctx context.Context, w writeApproval, p *Page, re
 // answers it, when the caller's context ends, when the timeout passes, when
 // the user takes control, and when the tab closes. Only ALLOW_ONCE and
 // ALLOW_ORIGIN return nil.
-func (s *Session) awaitApproval(ctx context.Context, actor Actor, kind leapmuxv1.BrowserApprovalKind, origin, summary string, timeout time.Duration) error {
+func (s *Session) awaitApproval(ctx context.Context, actor Actor, kind leapmuxv1.BrowserApprovalKind, origin, summary string, timeout time.Duration, requireControl bool) error {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		return errSessionClosed
 	}
-	if s.controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER {
-		// The user took control after the caller's check: taking control
-		// withdraws every approval, this one included.
+	if err := context.Cause(ctx); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	if !s.agentMayUseLocked(actor.AgentTabID) {
+		s.mu.Unlock()
+		return &RefusedError{Message: msgOtherAgent}
+	}
+	if kind == leapmuxv1.BrowserApprovalKind_BROWSER_APPROVAL_KIND_OPEN && s.trust.admitted[actor.AgentTabID] {
+		s.mu.Unlock()
+		return nil
+	}
+	if requireControl && s.controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER {
+		// A write needs agent control even before it waits for approval.
 		s.mu.Unlock()
 		return &RefusedError{Message: msgUserTookControl}
+	}
+	if kind == leapmuxv1.BrowserApprovalKind_BROWSER_APPROVAL_KIND_ORIGIN_WRITE && s.trust.allowed[origin] {
+		s.mu.Unlock()
+		return nil
 	}
 	s.trust.issued++
 	pending := &pendingApproval{
@@ -460,16 +465,23 @@ func (s *Session) awaitApproval(ctx context.Context, actor Actor, kind leapmuxv1
 	case <-ctx.Done():
 		// A caller that left takes its approval with it, so no later answer
 		// runs an action that nobody waits for.
-		s.withdrawApproval(pending)
-		return ctx.Err()
+		err := ctx.Err()
+		s.withdrawApproval(pending, err)
+		return err
 	case <-timer.C:
-		if !s.withdrawApproval(pending) {
+		err := &RefusedError{Message: "no answer within " + strconv.FormatFloat(timeout.Seconds(), 'f', -1, 64) + " s"}
+		if !s.withdrawApproval(pending, err) {
 			// An answer came at the same moment, and it wins.
 			outcome = <-pending.outcome
 			break
 		}
-		return &RefusedError{Message: "no answer within " + strconv.FormatFloat(timeout.Seconds(), 'f', -1, 64) + " s"}
+		return err
 	}
+	return outcome.refusal()
+}
+
+// refusal is the error an agent receives when the approval does not allow its call.
+func (outcome approvalOutcome) refusal() error {
 	switch {
 	case outcome.err != nil:
 		return outcome.err
@@ -485,10 +497,10 @@ func (s *Session) awaitApproval(ctx context.Context, actor Actor, kind leapmuxv1
 // timeoutMs, with ActOnBrowserRequest.approval_timeout_ms' default and limit.
 // The approval's summary is summary, the waiting call's CLI command, such as
 // "snapshot" (ActionVerb, InspectVerb). ALLOW_ONCE and ALLOW_ORIGIN both
-// admit the agent until the session closes; DENY refuses the call, and the
-// agent's next call asks again. A user is never asked, and neither is an
-// admitted agent.
-func (s *Session) AdmitAgent(ctx context.Context, actor Actor, summary string, timeoutMs int32) error {
+// admit the agent while it can use the session. DENY refuses the call, and the
+// agent's next call asks again. A user and an admitted agent are never asked.
+// requireControl refuses a new wait when the user controls the session.
+func (s *Session) AdmitAgent(ctx context.Context, actor Actor, summary string, timeoutMs int32, requireControl bool) error {
 	if actor.User {
 		return nil
 	}
@@ -498,29 +510,14 @@ func (s *Session) AdmitAgent(ctx context.Context, actor Actor, summary string, t
 	if err := validateApprovalTimeout(timeoutMs); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	admitted := s.trust.admitted[actor.AgentTabID]
-	s.mu.Unlock()
-	if admitted {
-		return nil
-	}
-	if err := s.awaitApproval(ctx, actor, leapmuxv1.BrowserApprovalKind_BROWSER_APPROVAL_KIND_OPEN, "", summary, approvalTimeout(timeoutMs)); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	if s.trust.admitted == nil {
-		s.trust.admitted = map[string]bool{}
-	}
-	s.trust.admitted[actor.AgentTabID] = true
-	s.mu.Unlock()
-	return nil
+	return s.awaitApproval(ctx, actor, leapmuxv1.BrowserApprovalKind_BROWSER_APPROVAL_KIND_OPEN, "", summary, approvalTimeout(timeoutMs), requireControl)
 }
 
 // withdrawApproval takes an approval out of the state, and reports whether it
 // still waited.
-func (s *Session) withdrawApproval(pending *pendingApproval) bool {
+func (s *Session) withdrawApproval(pending *pendingApproval, err error) bool {
 	s.mu.Lock()
-	waited := s.trust.removeLocked(pending)
+	waited := s.resolveApprovalLocked(pending, approvalOutcome{err: err})
 	s.mu.Unlock()
 	if waited {
 		s.changed()
@@ -550,37 +547,44 @@ func (s *Session) AnswerApproval(approvalID string, decision leapmuxv1.BrowserAp
 		return &NotFoundError{Message: fmt.Sprintf("no approval %s waits: it was answered, withdrawn, or timed out", approvalID)}
 	}
 	origin := pending.approval.GetOrigin()
-	if pending.approval.GetKind() == leapmuxv1.BrowserApprovalKind_BROWSER_APPROVAL_KIND_OPEN {
-		// An OPEN approval has no site: both Allow answers admit the agent
-		// for the session, and so answer its other OPEN approvals too.
-		if decision != leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_DENY {
-			for _, other := range append([]*pendingApproval(nil), s.trust.waiting...) {
-				if other != pending && other.approval.GetKind() == leapmuxv1.BrowserApprovalKind_BROWSER_APPROVAL_KIND_OPEN && other.approval.GetAgentId() == pending.approval.GetAgentId() {
-					s.trust.resolveLocked(other, approvalOutcome{decision: decision})
-				}
+	kind := pending.approval.GetKind()
+	agentID := pending.approval.GetAgentId()
+	var matches func(*leapmuxv1.BrowserApproval) bool
+	if decision != leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_DENY {
+		switch {
+		case kind == leapmuxv1.BrowserApprovalKind_BROWSER_APPROVAL_KIND_OPEN:
+			// Both Allow answers admit the agent for the session and answer
+			// its other OPEN approvals. Admission and insertion use one lock.
+			if s.trust.admitted == nil {
+				s.trust.admitted = map[string]bool{}
+			}
+			s.trust.admitted[agentID] = true
+			matches = func(approval *leapmuxv1.BrowserApproval) bool {
+				return approval.GetKind() == kind && approval.GetAgentId() == agentID
+			}
+		case decision == leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ORIGIN:
+			if origin == "" {
+				s.mu.Unlock()
+				return &ArgumentError{Message: "this approval has no site to allow; answer ALLOW_ONCE or DENY"}
+			}
+			if s.trust.allowed == nil {
+				s.trust.allowed = map[string]bool{}
+			}
+			s.trust.allowed[origin] = true
+			matches = func(approval *leapmuxv1.BrowserApproval) bool {
+				return approval.GetKind() == kind && approval.GetOrigin() == origin
 			}
 		}
-		s.trust.resolveLocked(pending, approvalOutcome{decision: decision})
-		s.mu.Unlock()
-		s.changed()
-		return nil
 	}
-	if decision == leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ORIGIN {
-		if origin == "" {
-			s.mu.Unlock()
-			return &ArgumentError{Message: "this approval has no site to allow; answer ALLOW_ONCE or DENY"}
-		}
-		if s.trust.allowed == nil {
-			s.trust.allowed = map[string]bool{}
-		}
-		s.trust.allowed[origin] = true
-		for _, other := range append([]*pendingApproval(nil), s.trust.waiting...) {
-			if other != pending && other.approval.GetKind() == pending.approval.GetKind() && other.approval.GetOrigin() == origin {
-				s.trust.resolveLocked(other, approvalOutcome{decision: decision})
+	outcome := approvalOutcome{decision: decision}
+	s.resolveApprovalLocked(pending, outcome)
+	if matches != nil {
+		for _, other := range slices.Clone(s.trust.waiting) {
+			if matches(other.approval) {
+				s.resolveApprovalLocked(other, outcome)
 			}
 		}
 	}
-	s.trust.resolveLocked(pending, approvalOutcome{decision: decision})
 	s.mu.Unlock()
 	s.changed()
 	return nil
@@ -608,18 +612,21 @@ func (t *trustState) removeLocked(pending *pendingApproval) bool {
 	return false
 }
 
-// resolveLocked ends a waiting approval with an outcome. An approval that no
-// longer waits receives nothing, so each approval ends once.
-func (t *trustState) resolveLocked(pending *pendingApproval, outcome approvalOutcome) {
-	if t.removeLocked(pending) {
-		pending.outcome <- outcome
+// resolveApprovalLocked logs and sends the outcome of an approval once,
+// before its waiting caller can resume.
+func (s *Session) resolveApprovalLocked(pending *pendingApproval, outcome approvalOutcome) bool {
+	if !s.trust.removeLocked(pending) {
+		return false
 	}
+	s.logApprovalLocked(pending.approval, outcome)
+	pending.outcome <- outcome
+	return true
 }
 
-// withdrawAllLocked ends every waiting approval with err.
-func (t *trustState) withdrawAllLocked(err error) {
-	for len(t.waiting) > 0 {
-		t.resolveLocked(t.waiting[0], approvalOutcome{err: err})
+// withdrawAllApprovalsLocked ends every waiting approval with err.
+func (s *Session) withdrawAllApprovalsLocked(err error) {
+	for len(s.trust.waiting) > 0 {
+		s.resolveApprovalLocked(s.trust.waiting[0], approvalOutcome{err: err})
 	}
 }
 

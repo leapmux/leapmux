@@ -143,9 +143,11 @@ type Manager struct {
 	sessions map[string]*Session
 	// proc is the shared browser, the one of every session without a
 	// profile; start is its start in flight, and idleTimer its idle stop.
-	proc      *browserProcess
-	start     *startFlight
-	idleTimer *quartz.Timer
+	proc         *browserProcess
+	start        *startFlight
+	stopping     *sharedStop
+	idleTimer    *quartz.Timer
+	idleInterval uint64
 	// holds counts the holds of each tab (Hold). The shared browser's idle
 	// stop waits for every hold of a tab without a profile, and a profile's
 	// for the holds of its tab.
@@ -177,15 +179,22 @@ type Manager struct {
 
 	// startFn starts a browser process; a test replaces it with an
 	// in-process fake.
-	startFn func(ctx context.Context) (*browserProcess, error)
+	startFn        func(ctx context.Context) (*browserProcess, error)
+	startProfileFn func(name, proxyURL string) (*browserProcess, error)
 }
 
 // startFlight is one start of the browser, shared by every caller that waits
 // for it.
 type startFlight struct {
 	done chan struct{}
-	proc *browserProcess
 	err  error
+}
+
+// sharedStop keeps the shared process reserved until it has been reaped
+// and its sessions have been suspended.
+type sharedStop struct {
+	proc *browserProcess
+	done chan struct{}
 }
 
 // NewManager builds the manager and sweeps what an earlier Worker left: every
@@ -430,26 +439,47 @@ func (m *Manager) armIdleLocked() {
 		return
 	}
 	proc := m.proc
-	m.idleTimer = m.clock.AfterFunc(m.cfg.IdleTimeout, func() { m.idleStop(proc) }, "browser", "idle")
+	m.idleInterval++
+	interval := m.idleInterval
+	m.idleTimer = m.clock.AfterFunc(m.cfg.IdleTimeout, func() { m.idleStop(proc, interval) }, "browser", "idle")
 }
 
 // idleStop stops the shared browser proc when it still runs and nothing holds
 // it. The sessions of the profiles keep their own browsers.
-func (m *Manager) idleStop(proc *browserProcess) {
+func (m *Manager) idleStop(proc *browserProcess, interval uint64) {
 	m.mu.Lock()
-	m.idleTimer = nil
-	if m.proc != proc || m.sharedHeldLocked() || m.shutdown {
+	if m.proc != proc || m.idleTimer == nil || m.idleInterval != interval || m.sharedHeldLocked() || m.shutdown {
 		m.mu.Unlock()
 		return
 	}
-	m.proc = nil
+	stopping := m.beginSharedStopLocked(proc)
 	sessions := m.sharedSessionsLocked()
 	m.mu.Unlock()
 	slog.Info("browser: stopping the idle browser", "idle_timeout", m.cfg.IdleTimeout)
 	for _, s := range sessions {
-		s.suspend("")
+		s.suspendOn(proc, "")
 	}
 	proc.stop(closeGrace)
+	<-proc.exited
+	m.finishSharedStop(stopping)
+}
+
+func (m *Manager) beginSharedStopLocked(proc *browserProcess) *sharedStop {
+	m.proc = nil
+	if m.idleTimer != nil {
+		m.idleTimer.Stop()
+		m.idleTimer = nil
+	}
+	stopping := &sharedStop{proc: proc, done: make(chan struct{})}
+	m.stopping = stopping
+	return stopping
+}
+
+func (m *Manager) finishSharedStop(stopping *sharedStop) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.stopping = nil
+	close(stopping.done)
 }
 
 func (m *Manager) sessionsLocked() []*Session {
@@ -488,6 +518,17 @@ func (m *Manager) process(ctx context.Context) (*browserProcess, error) {
 			m.mu.Unlock()
 			return p, nil
 		}
+		if stopping := m.stopping; stopping != nil {
+			m.mu.Unlock()
+			select {
+			case <-stopping.done:
+				continue
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-m.ctx.Done():
+				return nil, ErrShutdown
+			}
+		}
 		flight := m.start
 		if flight == nil {
 			flight = &startFlight{done: make(chan struct{})}
@@ -500,9 +541,8 @@ func (m *Manager) process(ctx context.Context) (*browserProcess, error) {
 			if flight.err != nil {
 				return nil, flight.err
 			}
-			if flight.proc != nil {
-				return flight.proc, nil
-			}
+			// Recheck the process. It can end or begin stopping before
+			// the waiter runs.
 		case <-ctx.Done():
 			if percent := m.progress.Load(); percent > 0 && percent < 100 {
 				return nil, &UnavailableError{Reason: fmt.Sprintf("the browser is downloading (%d%%); try again in a moment", percent)}
@@ -535,7 +575,7 @@ func (m *Manager) runStart(flight *startFlight) {
 		m.armIdleLocked()
 	}
 	m.mu.Unlock()
-	flight.proc, flight.err = proc, err
+	flight.err = err
 	close(flight.done)
 }
 
@@ -576,9 +616,6 @@ func (m *Manager) executable() (Executable, error) {
 	m.mu.Unlock()
 	result, err, _ := m.locate.Do("locate", func() (any, error) {
 		cfg := m.cfg.Locate
-		if cfg.Clock == nil {
-			cfg.Clock = m.clock
-		}
 		cfg.OnProgress = func(percent int32) {
 			m.progress.Store(percent)
 			if m.cfg.Locate.OnProgress != nil {
@@ -603,25 +640,26 @@ func (m *Manager) executable() (Executable, error) {
 // directory. It restarts nothing; the next use starts the browser again, so a
 // crashing browser does not loop.
 func (m *Manager) watchProcess(proc *browserProcess) {
-	<-proc.conn.Done()
+	select {
+	case <-m.ctx.Done():
+		return
+	case <-proc.conn.Done():
+	}
 	m.mu.Lock()
 	if m.proc != proc {
 		m.mu.Unlock()
 		return
 	}
-	m.proc = nil
-	if m.idleTimer != nil {
-		m.idleTimer.Stop()
-		m.idleTimer = nil
-	}
+	stopping := m.beginSharedStopLocked(proc)
 	sessions := m.sharedSessionsLocked()
 	m.mu.Unlock()
 	proc.kill()
 	<-proc.exited
 	slog.Warn("browser: the browser ended unexpectedly", "error", proc.conn.Err(), "exit", proc.exitErr)
 	for _, s := range sessions {
-		s.suspend("The browser stopped unexpectedly. The next use starts it again.")
+		s.suspendOn(proc, "The browser stopped unexpectedly. The next use starts it again.")
 	}
+	m.finishSharedStop(stopping)
 }
 
 // routeTargetEvents hands each target event of the browser proc to the
@@ -641,7 +679,7 @@ func (m *Manager) routeTargetEvents(proc *browserProcess, sessionOf func(cdp.Bro
 		// failure of the discovery itself.
 		slog.Warn("browser: discover targets", "error", err)
 	}
-	for {
+	for m.ctx.Err() == nil {
 		event, ok := events.Next(m.ctx)
 		if !ok {
 			return
@@ -651,28 +689,34 @@ func (m *Manager) routeTargetEvents(proc *browserProcess, sessionOf func(cdp.Bro
 			var ev target.EventTargetCreated
 			if cdpconn.DecodeEvent(event, &ev) == nil && ev.TargetInfo != nil {
 				if s := sessionOf(ev.TargetInfo.BrowserContextID); s != nil {
-					go s.onTargetCreated(ev.TargetInfo)
+					s.onTargetCreated(proc, ev.TargetInfo)
 				}
 			}
 		case "Target.targetInfoChanged":
 			var ev target.EventTargetInfoChanged
 			if cdpconn.DecodeEvent(event, &ev) == nil && ev.TargetInfo != nil {
 				if s := sessionOf(ev.TargetInfo.BrowserContextID); s != nil {
-					s.onTargetInfoChanged(ev.TargetInfo)
+					s.onTargetInfoChanged(proc, ev.TargetInfo)
+				} else if ev.TargetInfo.Type == "page" {
+					// The first page can report metadata before its session
+					// publishes the browser context.
+					for _, s := range m.allSessions() {
+						s.onTargetInfoChanged(proc, ev.TargetInfo)
+					}
 				}
 			}
 		case "Target.targetDestroyed":
 			var ev target.EventTargetDestroyed
 			if cdpconn.DecodeEvent(event, &ev) == nil {
 				for _, s := range m.allSessions() {
-					s.onTargetDestroyed(ev.TargetID, pageClosed)
+					s.onTargetDestroyed(proc, ev.TargetID, pageClosed)
 				}
 			}
 		case "Target.targetCrashed":
 			var ev target.EventTargetCrashed
 			if cdpconn.DecodeEvent(event, &ev) == nil {
 				for _, s := range m.allSessions() {
-					s.onTargetDestroyed(ev.TargetID, pageCrashed)
+					s.onTargetDestroyed(proc, ev.TargetID, pageCrashed)
 				}
 			}
 		case "Browser.downloadWillBegin":
@@ -732,6 +776,7 @@ func (m *Manager) Shutdown(budget time.Duration) {
 	}
 	m.shutdown = true
 	proc := m.proc
+	stopping := m.stopping
 	m.proc = nil
 	if m.idleTimer != nil {
 		m.idleTimer.Stop()
@@ -741,37 +786,47 @@ func (m *Manager) Shutdown(budget time.Duration) {
 	m.sessions = map[string]*Session{}
 	m.mu.Unlock()
 	m.cancel()
-	// Each recording stops and writes its index before its session closes.
-	m.recorder.stopAll()
+	loopsEnded := make(chan struct{})
+	go func() {
+		m.loops.Wait()
+		close(loopsEnded)
+	}()
+	// Start the shared browser's grace independently of session disposal.
 	var closing sync.WaitGroup
+	if proc != nil {
+		closing.Go(func() { proc.stopAt(deadline) })
+	}
+	if stopping != nil {
+		closing.Go(func() {
+			stopping.proc.stopAt(deadline)
+			<-stopping.done
+		})
+	}
+	closing.Go(func() { m.stopAllProfiles(deadline) })
+	// Each recording writes its index before its session closes.
+	m.recorder.stopAll()
 	for _, s := range sessions {
-		closing.Go(s.close)
+		closing.Go(func() { s.closeAt(deadline) })
 	}
 	closing.Wait()
-	// A profile's process that no session holds any more, such as one whose
-	// open failed while the shutdown began, stops too.
-	m.stopAllProfiles(budget)
-	if proc != nil {
-		proc.stop(budget)
-	}
-	m.waitForLoops(deadline)
+	m.waitForLoops(deadline, loopsEnded)
 }
 
 // waitForLoops waits until every event loop of the browsers ended, or until
 // deadline passes. The loops end at once: the manager's context ended, and
 // every browser's connection closed with its stop.
-func (m *Manager) waitForLoops(deadline time.Time) {
-	ended := make(chan struct{})
-	go func() {
-		m.loops.Wait()
-		close(ended)
-	}()
+func (m *Manager) waitForLoops(deadline time.Time, loopsEnded <-chan struct{}) {
+	if ended(loopsEnded) {
+		return
+	}
 	timer := m.clock.NewTimer(max(0, deadline.Sub(m.clock.Now())), "browser", "shutdown-loops")
 	defer timer.Stop()
 	select {
-	case <-ended:
+	case <-loopsEnded:
 	case <-timer.C:
-		slog.Warn("browser: the browser's event loops still run after the shutdown's budget")
+		if !ended(loopsEnded) {
+			slog.Warn("browser: the browser's event loops still run after the shutdown's budget")
+		}
 	}
 }
 

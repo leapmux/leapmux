@@ -1,4 +1,5 @@
-import { resolve } from 'node:path'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { auditE2ECLICoverage, extractCoveredCommandsFromSource, leapmuxCommandsInShellLine } from './cliCoverage'
@@ -120,10 +121,34 @@ describe('CLI E2E command coverage', () => {
     ]).toEqual([])
   })
 
-  it('exercises every runnable leaf command of the leapmux binary in Playwright E2E specs', () => {
-    const { leafCommands, uncovered } = auditE2ECLICoverage(REPO_ROOT, E2E_DIR)
-    expect(leafCommands.length).toBeGreaterThan(250)
-    expect(uncovered, `Uncovered CLI leaf commands (${uncovered.length}):\n${uncovered.join('\n')}`).toEqual([])
+  it('exercises every runnable command of the leapmux binary in Playwright E2E specs', () => {
+    const { runnableCommands, uncovered } = auditE2ECLICoverage(REPO_ROOT, E2E_DIR)
+    expect(runnableCommands.length).toBeGreaterThan(250)
+    expect(uncovered, `Uncovered CLI commands (${uncovered.length}):\n${uncovered.join('\n')}`).toEqual([])
+  })
+
+  it('audits browser network separately from browser network show', () => {
+    const scratch = join(REPO_ROOT, '.tmp')
+    mkdirSync(scratch, { recursive: true })
+    const e2eDir = mkdtempSync(join(scratch, 'cli-coverage-'))
+    try {
+      const spec = join(e2eDir, 'network.spec.ts')
+      const show = 'await browserCLI(cli, [\'network\', \'show\', \'request-id\'])'
+      const list = 'await browserCLI(cli, [\'network\', \'--failed\'])'
+      writeFileSync(spec, `${list}\n${show}\n`)
+      const both = auditE2ECLICoverage(REPO_ROOT, e2eDir)
+      expect(both.runnableCommands).not.toContain('browser')
+      expect(both.covered.get('browser network')).toEqual(['network.spec.ts'])
+      expect(both.covered.get('browser network show')).toEqual(['network.spec.ts'])
+
+      writeFileSync(spec, `${show}\n`)
+      const onlyShow = auditE2ECLICoverage(REPO_ROOT, e2eDir)
+      expect(onlyShow.uncovered).toContain('browser network')
+      expect(onlyShow.uncovered).not.toContain('browser network show')
+    }
+    finally {
+      rmSync(e2eDir, { recursive: true, force: true })
+    }
   })
 })
 

@@ -77,6 +77,7 @@ type snapNode struct {
 	states      []string
 	ref         string
 	interactive bool
+	password    bool
 	text        bool
 	// loc is the node's DOM location: the element itself, or for a text
 	// node the element that holds the text.
@@ -238,7 +239,7 @@ func (c *frameConverter) convert(n *accessibility.Node, parent *accessibility.No
 		return c.children(n, nil)
 	}
 	node := c.element(n, strings.ToLower(role), name)
-	if !opaqueRoles[role] {
+	if !opaqueRoles[role] && !node.password {
 		node.children = c.children(n, node)
 	}
 	return []*snapNode{node}
@@ -263,11 +264,12 @@ func (c *frameConverter) element(n *accessibility.Node, role, name string) *snap
 		node.states = append(node.states, "level="+level)
 	}
 	if valueRoles[role] {
-		node.value = axText(n.Value)
-	}
-	if role == "textbox" && c.isPassword(n) {
-		node.states = append(node.states, "password")
-		node.value = ""
+		node.password = c.isPassword(n)
+		if node.password {
+			node.states = append(node.states, "password")
+		} else {
+			node.value = axText(n.Value)
+		}
 	}
 	if n.BackendDOMNodeID != 0 && (node.interactive || role == "iframe" || (refContainerRoles[role] && strings.TrimSpace(name) != "")) {
 		node.ref = c.b.refs.Assign(node.loc)
@@ -275,7 +277,7 @@ func (c *frameConverter) element(n *accessibility.Node, role, name string) *snap
 	return node
 }
 
-// isPassword reads whether a textbox is a password field (password.go).
+// isPassword reads whether an element is a password field (password.go).
 // Chromium masks the value of an <input type="password"> already, but not of
 // a text field whose autocomplete attribute marks a password; the outline
 // marks both and never shows a value.

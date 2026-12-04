@@ -1152,7 +1152,7 @@ func (p *pickHarness) pickAt(x, y float64) *leapmuxv1.BrowserPick {
 	p.t.Helper()
 	picks, unsubscribe := p.s.SubscribePicks()
 	defer unsubscribe()
-	require.NoError(p.t, p.s.SetPicker(p.ctx, true))
+	require.NoError(p.t, p.s.SetPicker(p.ctx, true, "test-activation"))
 	p.seq++
 	require.NoError(p.t, p.s.ApplyInput(p.ctx, "picker", p.seq, mouseClickBatch(x, y)))
 	select {
@@ -1376,4 +1376,56 @@ func TestFileChooserOfARealPage(t *testing.T) {
 		return evalJSONOn(t, ctx, s, "window.names || null") == `["a.png","b.pdf"]`
 	})
 	assert.Equal(t, `"pdf bytes"`, evalJSONOn(t, ctx, s, "document.getElementById('f').files[1].text()"), "the page reads the user's file")
+}
+
+func TestFileChooserReportsItsRealFramesOrigin(t *testing.T) {
+	t.Parallel()
+	const input = `<body style="margin:0">
+<input type="file" style="width:300px;height:100px"
+ onchange="this.files[0].text().then(text => parent.postMessage(text, '*'))">
+<script>parent.postMessage('ready', '*')</script>
+</body>`
+	child := servePages(t, map[string]string{"/": input})
+	_, childPort, err := net.SplitHostPort(child.Listener.Addr().String())
+	require.NoError(t, err)
+	childURL := "http://localhost:" + childPort
+	for _, tc := range []struct {
+		name    string
+		sandbox string
+		origin  string
+	}{
+		{name: "cross site", origin: childURL},
+		{name: "opaque sandbox", sandbox: ` sandbox="allow-scripts"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := servePages(t, map[string]string{"/": `<body style="margin:0">
+<script>addEventListener('message', e => { window.received = e.data })</script>
+<iframe src="` + childURL + `/"` + tc.sandbox + ` style="border:0;width:300px;height:200px"></iframe>
+</body>`})
+			h := newHarness(t)
+			s := h.open("tab-frame-chooser", srv.URL+"/")
+			ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
+			defer cancel()
+			eventually(t, "the frame to load", func() bool {
+				return evalJSONOn(t, ctx, s, "window.received || null") == `"ready"`
+			})
+			_, err := s.Act(ctx, browser.Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Click{
+				Click: &leapmuxv1.BrowserPointerAction{Locator: &leapmuxv1.BrowserLocator{Locator: &leapmuxv1.BrowserLocator_Point{
+					Point: &leapmuxv1.BrowserPoint{X: 75, Y: 50},
+				}}},
+			}})
+			require.NoError(t, err)
+			state := waitState(t, s, "the frame's file chooser", func(st *leapmuxv1.BrowserState) bool { return st.GetFileChooser() != nil })
+			chooser := state.GetFileChooser()
+			assert.Equal(t, tc.origin, chooser.GetOrigin())
+
+			require.NoError(t, s.ProvideFiles(ctx, &leapmuxv1.ProvideBrowserFilesRequest{
+				ChooserId: chooser.GetChooserId(),
+				Files:     []*leapmuxv1.BrowserProvidedFile{{FileName: "report.txt", Data: []byte("contents of report")}},
+			}))
+			eventually(t, "the frame to receive the file", func() bool {
+				return evalJSONOn(t, ctx, s, "window.received || null") == `"contents of report"`
+			})
+		})
+	}
 }

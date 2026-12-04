@@ -156,6 +156,8 @@ func formPage() *fixtureReader {
 				return &cdp.Node{NodeName: "INPUT", Attributes: []string{"id", "pw", "type", "password"}}, nil
 			case backend == 4:
 				return &cdp.Node{NodeName: "INPUT", Attributes: []string{"type", "email"}}, nil
+			case backend == 6:
+				return &cdp.Node{NodeName: "SELECT"}, nil
 			}
 			return nil, errors.New("no such node")
 		},
@@ -272,7 +274,31 @@ func TestSnapshotTreatsAFieldThatCannotBeDescribedAsAPassword(t *testing.T) {
 	text, _, _ := renderOutline(buildFixture(t, reader, NewRefTable()), outlineOptions{maxChars: defaultSnapshotChars})
 	assert.Contains(t, text, `textbox "Email" [ref=e1] [password]`)
 	assert.NotContains(t, text, "ada@example.com")
-	assert.Contains(t, text, "  - iframe \"same\" [ref=e9]\n  - iframe \"cross\" [ref=e10]\n", "an iframe that cannot be described shows no frame")
+	assert.Contains(t, text, `combobox "Color" [ref=e5] [password]`)
+	assert.NotContains(t, text, "Blue", "an unreadable control's descendants can carry its value")
+	assert.NotContains(t, text, "Inner", "an iframe that cannot be described shows no frame")
+}
+
+func TestSnapshotRedactsAPasswordSearchbox(t *testing.T) {
+	t.Parallel()
+	reader := formPage()
+	for _, node := range reader.frames[reader.main].nodes {
+		if node.BackendDOMNodeID == 5 {
+			node.Role = &accessibility.Value{Value: json.RawMessage(`"searchbox"`)}
+			withValue(node, "sample-password")
+		}
+	}
+	describe := reader.describe
+	reader.describe = func(sessionID string, backend cdp.BackendNodeID) (*cdp.Node, error) {
+		if backend == 5 {
+			return &cdp.Node{NodeName: "INPUT", Attributes: []string{"type", "search", "autocomplete", "new-password"}}, nil
+		}
+		return describe(sessionID, backend)
+	}
+	root := buildFixture(t, reader, NewRefTable())
+	text, _, _ := renderOutline(root, outlineOptions{maxChars: defaultSnapshotChars})
+	assert.Contains(t, text, `searchbox "Password" [ref=e2] [password]`)
+	assert.NotContains(t, text, "sample-password")
 }
 
 func TestFindElements(t *testing.T) {
@@ -524,6 +550,9 @@ func TestOutlineShowsTheStatesOfAnElement(t *testing.T) {
 		if backend == 6 {
 			// A text field that the page marks as a password.
 			return &cdp.Node{NodeName: "INPUT", Attributes: []string{"type", "text", "autocomplete", "username current-password"}}, nil
+		}
+		if backend == 7 {
+			return &cdp.Node{NodeName: "INPUT", Attributes: []string{"type", "search"}}, nil
 		}
 		return nil, errors.New("no such node")
 	}

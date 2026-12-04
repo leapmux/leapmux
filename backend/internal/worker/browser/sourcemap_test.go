@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 // vlq encodes the base64 VLQ of a source map segment.
@@ -103,6 +106,55 @@ func TestSourceMapsCacheAndForget(t *testing.T) {
 	maps.reset()
 	_, _ = maps.mapperFor(t.Context(), "http://x/a.js", load)
 	assert.Equal(t, 3, loads, "a navigation drops the cache")
+}
+
+func TestSourceMapsDiscardsLoadsThatCrossNavigation(t *testing.T) {
+	t.Parallel()
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprintf("failed load=%t", fail), func(t *testing.T) {
+			maps := newSourceMaps()
+			ctx := testutil.DeadlineContext(t)
+			const script = "http://localhost:5173/a.js"
+			mapURL := "data:application/json;base64," + base64.StdEncoding.EncodeToString([]byte(testSourceMap()))
+			started, release := make(chan struct{}), make(chan struct{})
+			finished := make(chan bool, 1)
+			go func() {
+				_, ok := maps.mapperFor(ctx, script, func(ctx context.Context) (*sourcemapConsumer, error) {
+					close(started)
+					select {
+					case <-release:
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+					if fail {
+						return nil, errors.New("map not available in the previous document")
+					}
+					return loadSourceMap(ctx, script, mapURL, nil)
+				})
+				finished <- ok
+			}()
+			select {
+			case <-started:
+			case <-ctx.Done():
+				t.Fatal("source map load did not start")
+			}
+			maps.reset()
+			close(release)
+			select {
+			case ok := <-finished:
+				assert.False(t, ok, "navigation discards the previous document's result")
+			case <-ctx.Done():
+				t.Fatal("source map load did not end")
+			}
+			loads := 0
+			_, ok := maps.mapperFor(ctx, script, func(ctx context.Context) (*sourcemapConsumer, error) {
+				loads++
+				return loadSourceMap(ctx, script, mapURL, nil)
+			})
+			assert.True(t, ok)
+			assert.Equal(t, 1, loads, "the new document loads its own source map")
+		})
+	}
 }
 
 func TestDecodeDataURLRefusesAMalformedURL(t *testing.T) {

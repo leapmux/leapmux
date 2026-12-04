@@ -130,6 +130,7 @@ function setup(
   // default) means nothing is running, which is the normal case.
   opts: {
     unbootstrapped?: boolean
+    emptyWorkspace?: boolean
     busyReason?: TabBusyReason | null
     getActiveWorkspaceId?: () => string | undefined
     /** The Worker and directory of the current tab; defaults to `w-1` at `/tmp`. */
@@ -151,9 +152,11 @@ function setup(
   const tileId = 'tile-1'
   layoutStore.setFocusedTile(tileId)
 
-  addAgent(stores, 'agent-a', tileId, 'a')
-  addAgent(stores, 'agent-b', tileId, 'b')
-  selection.setActiveById(TabType.AGENT, 'agent-a')
+  if (!opts.emptyWorkspace) {
+    addAgent(stores, 'agent-a', tileId, 'a')
+    addAgent(stores, 'agent-b', tileId, 'b')
+    selection.setActiveById(TabType.AGENT, 'agent-a')
+  }
 
   // handleAgentClose / handleTerminalClose return Promise<CloseTabResponse |
   // undefined>, but these tests only assert how they're invoked (call args),
@@ -408,6 +411,45 @@ describe('useTabOperations', () => {
         })
       })
 
+      it.each(['resolves', 'rejects'])('keeps the original placement when the profile lookup %s after selection changes', async (result) => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops, view, layoutStore, tileId, addAgent, listBrowserProfiles } = setup()
+            const otherTile = layoutStore.splitTile(tileId, 'horizontal')!
+            addAgent('agent-c', otherTile)
+            const sourceTile = view.getById(TabType.AGENT, 'agent-a')!.tileId!
+            expect(sourceTile).not.toBe(otherTile)
+            layoutStore.setFocusedTile(sourceTile)
+
+            const listing = deferred<readonly string[]>()
+            listBrowserProfiles.mockReturnValueOnce(listing.promise)
+            ops.requestBrowserOpen({ workerId: 'w-1', workingDir: '/repo' })
+            ops.handleTabSelect(view.getById(TabType.AGENT, 'agent-c')!)
+            expect(layoutStore.focusedTileIdFor('ws-test')).toBe(otherTile)
+            if (result === 'resolves')
+              listing.resolve([])
+            else
+              listing.reject(new Error('listing failed'))
+            await settle()
+            expect(mockRegisterTabPayload).toHaveBeenCalledOnce()
+            const [, request] = mockRegisterTabPayload.mock.calls[0] ?? []
+            expect(request).toMatchObject({
+              payload: { workingDir: '/repo' },
+              creation: {
+                placement: {
+                  workspaceId: 'ws-test',
+                  destination: { case: 'tileId', value: sourceTile },
+                  relativeTabId: 'agent-a',
+                },
+              },
+            })
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+
       // The branch and repository menus pass their checkout, which is often on
       // another machine than the focused tab.
       it('runs the browser where the target says, not where the current tab is', async () => {
@@ -478,17 +520,63 @@ describe('useTabOperations', () => {
         })
       })
 
+      it.each([
+        {
+          onlineWorkerIds: ['w-1'],
+          choice: 'one Worker',
+        },
+        {
+          onlineWorkerIds: ['w-1', 'w-2'],
+          choice: 'two Workers',
+        },
+      ])('opens the first browser with $choice online', async ({ onlineWorkerIds }) => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops } = setup(DEFAULT_SCROLL_STATE, () => true, {
+              tabContext: { workerId: '', workingDir: '' },
+              emptyWorkspace: true,
+              onlineWorkerIds,
+            })
+            ops.requestBrowserOpen()
+            await settle()
+            expect(mockShowWarnToast).not.toHaveBeenCalled()
+            if (onlineWorkerIds.length === 1) {
+              expect(mockRegisterTabPayload).toHaveBeenCalledOnce()
+              const [workerId, request] = mockRegisterTabPayload.mock.calls[0]!
+              expect(workerId).toBe('w-1')
+              expect(request).toMatchObject({
+                payload: {
+                  workingDir: '',
+                  kind: {
+                    case: 'browser',
+                    value: { url: 'about:blank' },
+                  },
+                },
+              })
+            }
+            else {
+              expect(mockRegisterTabPayload).not.toHaveBeenCalled()
+              expect(ops.newBrowserTabDialog.value()).toMatchObject({ hostWorkerId: 'w-1', workingDir: '' })
+            }
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+
       it('warns and registers nothing when no Worker is known at all', async () => {
         await createRoot(async (dispose) => {
           try {
             const { ops } = setup(DEFAULT_SCROLL_STATE, () => true, {
               tabContext: { workerId: '', workingDir: '' },
-              getActiveWorkspaceId: () => 'ws-empty',
+              emptyWorkspace: true,
+              onlineWorkerIds: [],
             })
             ops.requestBrowserOpen()
             await settle()
             expect(mockRegisterTabPayload).not.toHaveBeenCalled()
-            expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('this workspace has no Worker yet'))
+            expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('no Worker'))
             expect(ops.newBrowserTabDialog.value()).toBeNull()
           }
           finally {
@@ -508,7 +596,7 @@ describe('useTabOperations', () => {
             ops.requestBrowserOpen({ workerId: 'w-2', workingDir: '/srv/repo' })
             await settle()
             expect(mockRegisterTabPayload).not.toHaveBeenCalled()
-            expect(ops.newBrowserTabDialog.value()).toEqual({ hostWorkerId: 'w-2', workingDir: '/srv/repo' })
+            expect(ops.newBrowserTabDialog.value()).toMatchObject({ hostWorkerId: 'w-2', workingDir: '/srv/repo' })
             // The dialog lists the profiles of the host that the user picks.
             expect(listBrowserProfiles).not.toHaveBeenCalled()
           }
@@ -528,7 +616,7 @@ describe('useTabOperations', () => {
             ops.requestBrowserOpen()
             await settle()
             expect(mockRegisterTabPayload).not.toHaveBeenCalled()
-            expect(ops.newBrowserTabDialog.value()).toEqual({ hostWorkerId: 'w-1', workingDir: '/tmp' })
+            expect(ops.newBrowserTabDialog.value()).toMatchObject({ hostWorkerId: 'w-1', workingDir: '/tmp' })
           }
           finally {
             dispose()
@@ -577,7 +665,7 @@ describe('useTabOperations', () => {
             ops.requestBrowserOpen({ workerId: 'w-2', workingDir: '/srv/repo' })
             await settle()
             expect(listBrowserProfiles).toHaveBeenCalledExactlyOnceWith('w-2')
-            expect(ops.newBrowserTabDialog.value()).toEqual({ hostWorkerId: 'w-2', workingDir: '/srv/repo' })
+            expect(ops.newBrowserTabDialog.value()).toMatchObject({ hostWorkerId: 'w-2', workingDir: '/srv/repo' })
           }
           finally {
             dispose()
@@ -653,9 +741,12 @@ describe('useTabOperations', () => {
       it('keeps the target\'s working directory on the target\'s Worker', async () => {
         await createRoot(async (dispose) => {
           try {
-            const { ops } = setup()
+            const { ops } = setup(DEFAULT_SCROLL_STATE, () => true, {
+              onlineWorkerIds: ['w-1', 'w-2'],
+            })
+            ops.requestBrowserOpen({ workerId: 'w-1', workingDir: '/srv/repo' })
             ops.openBrowserFromDialog(
-              { hostWorkerId: 'w-1', workingDir: '/srv/repo' },
+              ops.newBrowserTabDialog.value()!,
               {
                 hostWorkerId: 'w-1',
                 networkWorkerId: 'w-2',
@@ -687,9 +778,12 @@ describe('useTabOperations', () => {
       it('drops the target\'s working directory on another Worker', async () => {
         await createRoot(async (dispose) => {
           try {
-            const { ops } = setup()
+            const { ops } = setup(DEFAULT_SCROLL_STATE, () => true, {
+              onlineWorkerIds: ['w-1', 'w-2'],
+            })
+            ops.requestBrowserOpen({ workerId: 'w-1', workingDir: '/srv/repo' })
             ops.openBrowserFromDialog(
-              { hostWorkerId: 'w-1', workingDir: '/srv/repo' },
+              ops.newBrowserTabDialog.value()!,
               {
                 hostWorkerId: 'w-2',
                 networkWorkerId: '',

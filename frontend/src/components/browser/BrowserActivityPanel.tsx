@@ -5,18 +5,12 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from
 import { workerBrowser } from '~/api/workerRpc'
 import { IconButton } from '~/components/common/IconButton'
 import { Tooltip } from '~/components/common/Tooltip'
+import { BROWSER_ACTIVITY_MAX_ENTRIES } from '~/generated/contracts/browser-activity'
 import { formatErrorMessage } from '~/lib/errors'
 import { errorText } from '~/styles/shared.css'
 import { hostOfOrigin } from './BrowserApprovalBanner'
 import * as styles from './BrowserPane.css'
 import { formatPlayerTime } from './BrowserRecordingPlayer'
-
-/**
- * How many of the newest log entries the drawer reads. The Worker keeps up to
- * 1,000; the drawer reads the log again after every agent action, so it asks
- * for fewer, and says so when the log holds more.
- */
-export const ACTIVITY_LIMIT = 200
 
 /** The result of an action that succeeded, as the Worker states it. */
 const RESULT_OK = 'ok'
@@ -131,7 +125,7 @@ export const BrowserActivityPanel: Component<BrowserActivityPanelProps> = (props
         target: { tabId: props.tabId },
         query: {
           case: 'activity',
-          value: { limit: ACTIVITY_LIMIT },
+          value: { limit: BROWSER_ACTIVITY_MAX_ENTRIES },
         },
       })
       if (disposed || response.result.case !== 'activity')
@@ -221,41 +215,36 @@ export const BrowserActivityPanel: Component<BrowserActivityPanelProps> = (props
         </Show>
         <Show when={entries()}>
           {list => (
-            <>
-              <Show when={list().length >= ACTIVITY_LIMIT}>
-                <p class={styles.activityNote}>{`Showing the newest ${ACTIVITY_LIMIT} actions.`}</p>
-              </Show>
-              <Show when={list().length > 0} fallback={<p class={styles.activityNote} data-testid="browser-activity-empty">No agent has acted in this tab yet.</p>}>
-                <ol class={styles.activityList}>
-                  <For each={list()}>
-                    {entry => (
-                      <li class={styles.activityEntry} data-testid="browser-activity-entry" data-seq={entry.seq.toString()}>
-                        <div class={styles.activityLine}>
-                          <span class={styles.activityTime}>{formatClockTime(entry.timeUnixMs)}</span>
-                          <span class={styles.activityAgent}>{actorName(entry.agentId)}</span>
-                          <span class={styles.activityVerb}>
-                            {entry.ref
-                              ? `${entry.verb} ${entry.ref}`
-                              : entry.verb}
-                          </span>
-                        </div>
-                        <div class={`${styles.activityLine} ${styles.activityDetail}`}>
-                          <span class={styles.activityTarget}>{entry.element || hostOfOrigin(entry.origin)}</span>
-                          <span
-                            class={entry.result === RESULT_OK
-                              ? styles.activityResult
-                              : `${styles.activityResult} ${styles.activityResultFailed}`}
-                            data-testid="browser-activity-result"
-                          >
-                            {entry.result}
-                          </span>
-                        </div>
-                      </li>
-                    )}
-                  </For>
-                </ol>
-              </Show>
-            </>
+            <Show when={list().length > 0} fallback={<p class={styles.activityNote} data-testid="browser-activity-empty">No agent has acted in this tab yet.</p>}>
+              <ol class={styles.activityList}>
+                <For each={list()}>
+                  {entry => (
+                    <li class={styles.activityEntry} data-testid="browser-activity-entry" data-seq={entry.seq.toString()}>
+                      <div class={styles.activityLine}>
+                        <span class={styles.activityTime}>{formatClockTime(entry.timeUnixMs)}</span>
+                        <span class={styles.activityAgent}>{actorName(entry.agentId)}</span>
+                        <span class={styles.activityVerb}>
+                          {entry.ref
+                            ? `${entry.verb} ${entry.ref}`
+                            : entry.verb}
+                        </span>
+                      </div>
+                      <div class={`${styles.activityLine} ${styles.activityDetail}`}>
+                        <span class={styles.activityTarget}>{entry.element || hostOfOrigin(entry.origin)}</span>
+                        <span
+                          class={entry.result === RESULT_OK
+                            ? styles.activityResult
+                            : `${styles.activityResult} ${styles.activityResultFailed}`}
+                          data-testid="browser-activity-result"
+                        >
+                          {entry.result}
+                        </span>
+                      </div>
+                    </li>
+                  )}
+                </For>
+              </ol>
+            </Show>
           )}
         </Show>
       </div>

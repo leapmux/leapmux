@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"sync"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -91,6 +92,8 @@ func (svc *Service) closePayloadTab(ctx context.Context, caller channel.Caller, 
 	if !requireCloseScopes(sender, caller, leapmuxv1.Scope_SCOPE_FILE_READ, action) {
 		return
 	}
+	unlock := sync.OnceFunc(svc.browserTabs.lock(tabID))
+	defer unlock()
 	// The STORED kind decides which worktree_tabs link to drop -- the link row
 	// carries the tab type, so closing an IMAGE tab as FILE would leave its link
 	// behind.
@@ -112,7 +115,7 @@ func (svc *Service) closePayloadTab(ctx context.Context, caller channel.Caller, 
 	} else if tabType == leapmuxv1.TabType_TAB_TYPE_BROWSER && svc.refuseForeignBrowserClose(ctx, caller, sender, tabID) {
 		return
 	}
-	sendProtoResponse(sender, svc.closePayloadTabCommon(userID, tabID, tabType, action, dropWorktreeLink))
+	sendProtoResponse(sender, svc.closePayloadTabWithLifetimeLock(userID, tabID, tabType, action, dropWorktreeLink, unlock))
 }
 
 // requireCloseScopes answers PermissionDenied unless the caller's grant holds
@@ -220,6 +223,14 @@ func closeWorktreeDispositionFor(action leapmuxv1.WorktreeAction, linkPolicy wor
 // worktree-removal branch. An UNSPECIFIED action never enters that branch
 // anyway, so the shared flow is correct for it.
 func (svc *Service) closePayloadTabCommon(userID, tabID string, tabType leapmuxv1.TabType, action leapmuxv1.WorktreeAction, linkPolicy worktreeLinkPolicy) *leapmuxv1.CloseTabResponse {
+	key := newOwnedTabKey(tabType, tabID, userID)
+	return svc.closePayloadTabWithLifetimeLock(userID, tabID, tabType, action, linkPolicy, svc.lockBrowserTabForRetirement(key))
+}
+
+// closePayloadTabWithLifetimeLock releases the lock after retirement and
+// its effects, before worktree cleanup. The RPC path takes the same lock
+// before it reads the stored kind and checks recording protection.
+func (svc *Service) closePayloadTabWithLifetimeLock(userID, tabID string, tabType leapmuxv1.TabType, action leapmuxv1.WorktreeAction, linkPolicy worktreeLinkPolicy, unlock func()) *leapmuxv1.CloseTabResponse {
 	// Read BEFORE the teardown, because the reap below needs the row's
 	// working_dir and the revoke deletes the row on the way out.
 	//
@@ -237,8 +248,12 @@ func (svc *Service) closePayloadTabCommon(userID, tabID string, tabType leapmuxv
 		linkPolicy,
 		func() { svc.stopPayloadTabForClose(userID, tabID, tabType, payloadWorkingDir, linkPolicy) },
 		func() (bool, error) {
-			retirement, err := svc.retireTabResource(bgCtx(), svc.Queries, newOwnedTabKey(tabType, tabID, userID))
-			svc.applyTabCloseEffects(bgCtx(), newOwnedTabKey(tabType, tabID, userID), retirement)
+			key := newOwnedTabKey(tabType, tabID, userID)
+			defer unlock()
+			retirement, err := svc.retireTabResource(bgCtx(), svc.Queries, key)
+			if err == nil || tabType != leapmuxv1.TabType_TAB_TYPE_BROWSER {
+				svc.applyTabCloseEffects(bgCtx(), key, retirement)
+			}
 			return retirement.RetiredLiveRow, err
 		},
 	)

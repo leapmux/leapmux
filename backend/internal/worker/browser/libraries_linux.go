@@ -69,6 +69,9 @@ func (r libraryResolver) missing(exe string) []string {
 	return missing
 }
 
+// CanResolveDebianPackages reports whether apt-cache is available.
+func CanResolveDebianPackages() bool { return systemLibraries.hasAptCache() }
+
 // DebianPackages resolves the deb.deps file that Chrome for Testing ships
 // beside its executable into the packages of this system: each entry becomes
 // the first of its alternatives, or that name with a t64 suffix (the names

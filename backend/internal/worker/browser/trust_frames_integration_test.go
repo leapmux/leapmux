@@ -110,6 +110,15 @@ func TestTrustAFrameOfAnotherSiteOnARealPage(t *testing.T) {
 
 	require.NoError(t, asks(clickRequest(payRef), leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ONCE, "an allowed ref in the frame"))
 	eventually(t, "the approved click in the frame", paid)
+	activity, err := s.Activity(&leapmuxv1.BrowserActivityQuery{Limit: 2})
+	require.NoError(t, err)
+	entries := activity.GetEntries()
+	require.Len(t, entries, 2)
+	assert.Equal(t, "approve origin write", entries[0].GetVerb())
+	assert.Equal(t, frameOrigin, entries[0].GetOrigin())
+	assert.Equal(t, "click", entries[1].GetVerb())
+	assert.Equal(t, frameOrigin, entries[1].GetOrigin())
+	assert.Equal(t, payRef, entries[1].GetRef())
 
 	// The user puts the focus into the frame's field; the agent's keys with no
 	// element follow it there.

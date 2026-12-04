@@ -416,6 +416,13 @@ func TestPeekChannelID(t *testing.T) {
 	idThenTruncatedField = protowire.AppendString(idThenTruncatedField, "ch-1")
 	idThenTruncatedField = append(idThenTruncatedField, 0x22, 0x05, 'x')
 
+	idThenLargestField := protowire.AppendTag(nil, 1, protowire.BytesType)
+	idThenLargestField = protowire.AppendString(idThenLargestField, "ch-1")
+	idThenOversizedField := protowire.AppendTag(append([]byte(nil), idThenLargestField...), protowire.MaxValidNumber+1, protowire.VarintType)
+	idThenOversizedField = protowire.AppendVarint(idThenOversizedField, 1)
+	idThenLargestField = protowire.AppendTag(idThenLargestField, protowire.MaxValidNumber, protowire.VarintType)
+	idThenLargestField = protowire.AppendVarint(idThenLargestField, 1)
+
 	// A field that this build does not know, of each wire type, is skipped.
 	unknownFields := protowire.AppendTag(nil, 99, protowire.VarintType)
 	unknownFields = protowire.AppendVarint(unknownFields, 1<<40)
@@ -455,6 +462,8 @@ func TestPeekChannelID(t *testing.T) {
 		{name: "an empty id", frame: lengthPrefixed(emptyID)},
 		{name: "an id that a later empty id clears", frame: lengthPrefixed(clearedID)},
 		{name: "an id followed by a truncated field", frame: lengthPrefixed(idThenTruncatedField)},
+		{name: "an id followed by the largest valid field number", frame: lengthPrefixed(idThenLargestField), wantID: "ch-1", wantOK: true},
+		{name: "an id followed by a field number above the limit", frame: lengthPrefixed(idThenOversizedField)},
 		{name: "an id after unknown fields of every wire type", frame: lengthPrefixed(unknownFields), wantID: "ch-unknown", wantOK: true},
 		{name: "a field number of zero", frame: lengthPrefixed([]byte{0x02, 0x00})},
 		{name: "a length prefix longer than the payload", frame: append(binary.BigEndian.AppendUint32(nil, 1<<31), normal[contracts.LengthPrefixBytes:]...)},

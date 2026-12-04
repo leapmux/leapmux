@@ -2,7 +2,9 @@ package browser
 
 import (
 	"context"
+	"log/slog"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -20,6 +22,9 @@ const (
 	// screencastDebounce delays a restart after a viewer's size or the active
 	// page changes, so a pane that a drag resizes restarts once.
 	screencastDebounce = 200 * time.Millisecond
+	// A minimized static page may take much longer to produce its first live
+	// frame. Give live capture a chance before requesting a still frame.
+	windowFrameSeedDelay = 250 * time.Millisecond
 	// maxFramesInFlight is how many frames a viewer may hold unacknowledged.
 	maxFramesInFlight = 2
 )
@@ -47,11 +52,11 @@ type Viewer struct {
 	pending  *leapmuxv1.BrowserFrame
 	closed   bool
 
-	// wake is the one-slot mailbox of the viewer's goroutine.
-	wake   chan struct{}
-	frames chan *leapmuxv1.BrowserFrame
-	done   chan struct{}
-	once   sync.Once
+	// frames holds at most one reserved frame. The reservation becomes
+	// delivered credit when the stream reader takes it from the channel.
+	frames    chan *leapmuxv1.BrowserFrame
+	reserved  bool
+	closeOnce sync.Once
 }
 
 // Watch registers a viewer of the session's active page.
@@ -59,9 +64,7 @@ func (s *Session) Watch(view ViewSize) *Viewer {
 	v := &Viewer{
 		s:      s,
 		view:   view,
-		wake:   make(chan struct{}, 1),
-		frames: make(chan *leapmuxv1.BrowserFrame),
-		done:   make(chan struct{}),
+		frames: make(chan *leapmuxv1.BrowserFrame, 1),
 	}
 	s.mu.Lock()
 	if s.viewers == nil {
@@ -69,7 +72,6 @@ func (s *Session) Watch(view ViewSize) *Viewer {
 	}
 	s.viewers[v] = struct{}{}
 	s.mu.Unlock()
-	go v.run()
 	// The first viewer starts the screencast at once; a later size change
 	// waits for the debounce.
 	go s.updateScreencast()
@@ -83,25 +85,11 @@ func (v *Viewer) Frames() <-chan *leapmuxv1.BrowserFrame { return v.frames }
 // acknowledgement of a seq that the viewer never received is ignored.
 func (v *Viewer) Ack(seq uint64) {
 	v.mu.Lock()
-	known := false
-	for _, s := range v.inFlight {
-		if s == seq {
-			known = true
-			break
-		}
-	}
-	if known {
-		kept := v.inFlight[:0]
-		for _, s := range v.inFlight {
-			if s > seq {
-				kept = append(kept, s)
-			}
-		}
-		v.inFlight = kept
-	}
-	v.mu.Unlock()
-	if known {
-		v.signal()
+	defer v.mu.Unlock()
+	v.recordDeliveryLocked()
+	if index := slices.Index(v.inFlight, seq); index >= 0 {
+		v.inFlight = slices.Delete(v.inFlight, 0, index+1)
+		v.deliverLocked()
 	}
 }
 
@@ -110,22 +98,26 @@ func (v *Viewer) Resize(view ViewSize) {
 	v.mu.Lock()
 	changed := v.view != view
 	v.view = view
+	if view.empty() {
+		v.pending = nil
+		v.takeBackReservationLocked()
+	}
 	v.mu.Unlock()
 	if changed {
 		v.s.scheduleScreencast()
-		v.signal()
 	}
 }
 
 // Close leaves the screencast. The last viewer that leaves stops it, unless a
 // recording in progress keeps it running.
 func (v *Viewer) Close() {
-	v.once.Do(func() {
+	v.closeOnce.Do(func() {
 		v.mu.Lock()
 		v.closed = true
 		v.pending = nil
+		v.takeBackReservationLocked()
+		close(v.frames)
 		v.mu.Unlock()
-		close(v.done)
 		v.s.mu.Lock()
 		delete(v.s.viewers, v)
 		v.s.mu.Unlock()
@@ -139,55 +131,47 @@ func (v *Viewer) size() ViewSize {
 	return v.view
 }
 
-func (v *Viewer) signal() {
-	select {
-	case v.wake <- struct{}{}:
-	default:
-	}
-}
-
-// offer hands a frame to the viewer without waiting: it replaces the frame
-// that waits, and the viewer's goroutine sends it when fewer than two are in
-// flight. A viewer with no size takes no frame.
+// offer replaces any unread frame. Only a frame that the reader took uses
+// delivered credit, so a slow reader gets the latest waiting frame.
 func (v *Viewer) offer(frame *leapmuxv1.BrowserFrame) {
 	v.mu.Lock()
+	defer v.mu.Unlock()
 	if v.closed || v.view.empty() {
-		v.mu.Unlock()
 		return
 	}
+	v.takeBackReservationLocked()
 	v.pending = frame
-	v.mu.Unlock()
-	v.signal()
+	v.deliverLocked()
 }
 
-// run sends the waiting frame whenever the viewer has room, until it closes.
-func (v *Viewer) run() {
-	defer close(v.frames)
-	for {
+func (v *Viewer) recordDeliveryLocked() {
+	if v.reserved && len(v.frames) == 0 {
+		v.nextSeq++
+		v.inFlight = append(v.inFlight, v.nextSeq)
+		v.reserved = false
+	}
+}
+
+func (v *Viewer) takeBackReservationLocked() {
+	if v.reserved {
 		select {
-		case <-v.wake:
-		case <-v.done:
-			return
-		}
-		for {
-			v.mu.Lock()
-			if v.closed || v.pending == nil || len(v.inFlight) >= maxFramesInFlight {
-				v.mu.Unlock()
-				break
-			}
-			v.nextSeq++
-			frame := cloneFrame(v.pending)
-			frame.Seq = v.nextSeq
-			v.inFlight = append(v.inFlight, frame.Seq)
-			v.pending = nil
-			v.mu.Unlock()
-			select {
-			case v.frames <- frame:
-			case <-v.done:
-				return
-			}
+		case <-v.frames:
+			v.reserved = false
+		default:
+			v.recordDeliveryLocked()
 		}
 	}
+}
+
+func (v *Viewer) deliverLocked() {
+	if v.closed || v.reserved || v.pending == nil || len(v.inFlight) >= maxFramesInFlight {
+		return
+	}
+	frame := cloneFrame(v.pending)
+	frame.Seq = v.nextSeq + 1
+	v.pending = nil
+	v.reserved = true
+	v.frames <- frame
 }
 
 func cloneFrame(f *leapmuxv1.BrowserFrame) *leapmuxv1.BrowserFrame {
@@ -205,6 +189,7 @@ func cloneFrame(f *leapmuxv1.BrowserFrame) *leapmuxv1.BrowserFrame {
 
 // screencast is what the session asks Chromium to stream: a page, and the
 // largest frame that a viewer wants.
+// See https://github.com/leapmux/leapmux/issues/749 for video streaming alternatives.
 type screencast struct {
 	page          *Page
 	width, height int64
@@ -307,11 +292,9 @@ func (s *Session) applyScreencast(force bool) {
 		s.mu.Unlock()
 		return
 	}
-	s.cast = want
-	if want.page != nil {
-		// The start below replaces the page's keep-alive screencast.
-		want.page.keepAlive = false
-	}
+	keepAlive := want.page != nil && want.page.keepAlive
+	s.cast = screencast{}
+	s.windowFrameSeed = nil
 	s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(s.m.ctx, pageCallTimeout)
 	defer cancel()
@@ -319,6 +302,23 @@ func (s *Session) applyScreencast(force bool) {
 		_ = have.page.call(ctx, cdppage.CommandStopScreencast, nil, nil)
 	}
 	if want.page != nil {
+		if keepAlive {
+			// Chromium refuses to start a screencast while one is already
+			// active. Stop the minimized window's keep-alive cast first.
+			if err := want.page.proc.conn.Call(ctx, want.page.sessionID, cdppage.CommandStopScreencast, nil, nil); err != nil {
+				slog.Debug("browser: stop the keep-alive screencast for a viewer", "tab_id", s.tabID, "page_id", want.page.id, "error", err)
+				return
+			}
+		}
+		s.mu.Lock()
+		want.page.keepAlive = false
+		s.cast = want
+		var seed *screencast
+		if want.page.proc.windowed && len(s.viewers) > 0 {
+			seed = &want
+			s.windowFrameSeed = seed
+		}
+		s.mu.Unlock()
 		if err := want.page.call(ctx, cdppage.CommandStartScreencast, &cdppage.StartScreencastParams{
 			Format:        cdppage.StartScreencastFormatJpeg,
 			Quality:       ptr(int64(screencastQuality)),
@@ -330,9 +330,46 @@ func (s *Session) applyScreencast(force bool) {
 			s.mu.Lock()
 			if s.cast == want {
 				s.cast = screencast{}
+				s.windowFrameSeed = nil
 			}
 			s.mu.Unlock()
+		} else if seed != nil {
+			go s.seedWindowFrame(seed)
 		}
+	}
+}
+
+// seedWindowFrame supplies a viewer's first image if the minimized window
+// stays static. An actual frame or a new cast invalidates the still image.
+func (s *Session) seedWindowFrame(seed *screencast) {
+	timer := s.m.clock.NewTimer(windowFrameSeedDelay, "browser", "first-window-frame")
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-seed.page.ctx.Done():
+		return
+	}
+	s.mu.Lock()
+	needed := s.windowFrameSeed == seed && s.pages[s.active] == seed.page && len(s.viewers) > 0
+	s.mu.Unlock()
+	if !needed {
+		return
+	}
+	ctx, cancel := context.WithTimeout(seed.page.ctx, pageCallTimeout)
+	defer cancel()
+	frame, err := seed.page.captureWindowFrame(ctx, seed.width, seed.height)
+	if err != nil {
+		slog.Debug("browser: capture the initial window frame", "error", err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.windowFrameSeed != seed || s.pages[s.active] != seed.page {
+		return
+	}
+	s.windowFrameSeed = nil
+	for viewer := range s.viewers {
+		viewer.offer(frame)
 	}
 }
 
@@ -352,20 +389,17 @@ func (p *Page) onScreencastFrame(ev *cdppage.EventScreencastFrame) {
 		frame.ScrollOffsetX, frame.ScrollOffsetY = m.ScrollOffsetX, m.ScrollOffsetY
 	}
 	p.s.mu.Lock()
-	current := p.s.cast.page == p
-	viewers := make([]*Viewer, 0, len(p.s.viewers))
-	for v := range p.s.viewers {
-		viewers = append(viewers, v)
-	}
-	recording := p.s.recording
-	p.s.mu.Unlock()
-	if !current {
+	if p.s.cast.page != p {
+		p.s.mu.Unlock()
 		// A frame of a page that the screencast left.
 		return
 	}
-	for _, v := range viewers {
+	p.s.windowFrameSeed = nil
+	for v := range p.s.viewers {
 		v.offer(frame)
 	}
+	recording := p.s.recording
+	p.s.mu.Unlock()
 	if recording != nil {
 		// Outside the session's lock: the recorder's lock comes first.
 		p.s.m.recorder.append(recording, ev.Data)

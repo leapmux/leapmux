@@ -1,4 +1,4 @@
-import type { CreateTunnelResult, TunnelConfig, TunnelInfo } from '~/api/platformBridge'
+import type { TunnelConfig, TunnelInfo } from '~/api/platformBridge'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { TunnelStore } from '~/stores/tunnel.store'
 import { openExternalUrl } from '~/api/platformBridge'
@@ -9,7 +9,7 @@ import { createLogger } from '~/lib/logger'
 
 const log = createLogger('openInSystemBrowser')
 
-/** The page that Open in system browser opens, and the Worker whose browser shows it. */
+/** The page to open and the Worker whose network reaches it. */
 export interface SystemBrowserTarget {
   workerId: string
   url: string
@@ -73,10 +73,9 @@ function portOf(url: URL): number {
  *      opens nothing.
  *   5. It opens the page at the bound port.
  *
- * The opened URL keeps the page's scheme, host, path, query, and hash, and
- * changes only the port, so the page keeps its origin when the port is free:
- * a `*.localhost` name reaches loopback on this computer too, and the tunnel
- * binds the loopback family of the page's host.
+ * The opened URL keeps the page's scheme, path, query and hash. It uses the
+ * original loopback literal when the computer can bind it. A localhost name
+ * stays in the URL and the tunnel listens at 127.0.0.1.
  */
 export async function openInSystemBrowser(target: SystemBrowserTarget, deps: SystemBrowserDeps): Promise<void> {
   let page: URL
@@ -104,23 +103,36 @@ export async function openInSystemBrowser(target: SystemBrowserTarget, deps: Sys
   const targetAddr = isLocalhostName(host)
     ? 'localhost'
     : host
-  const scope = deps.scope()
-  const bound = await tunnelPort(target.workerId, targetAddr, port, parseIPv6(host)
+  const fallback = parseIPv6(host)
     ? '::1'
-    : '127.0.0.1', scope, deps)
-  if (bound === undefined)
+    : '127.0.0.1'
+  const bindAddr = isLocalhostName(host)
+    ? fallback
+    : host
+  let tunnel: TunnelInfo | undefined
+  try {
+    tunnel = await findOrCreateTunnel(target.workerId, targetAddr, port, bindAddr, fallback, deps.scope(), deps)
+  }
+  catch (err) {
+    showWarnToast('Could not open the page in your browser.', err)
+    return
+  }
+  if (!tunnel)
     return
   const opened = new URL(page.href)
-  opened.port = String(bound)
+  if (!isLocalhostName(host) && bareHost(tunnel.bindAddr) !== host) {
+    const boundHost = bareHost(tunnel.bindAddr)
+    opened.hostname = parseIPv6(boundHost)
+      ? `[${boundHost}]`
+      : boundHost
+    showInfoToast(`This computer could not listen on ${page.hostname}. The page opens at ${opened.hostname}.`)
+  }
+  opened.port = String(tunnel.bindPort)
   await openExternalUrl(opened.href)
 }
 
-/**
- * The local port of a tunnel to the Worker's targetAddr and port: a running
- * one, or a new one. undefined when no tunnel can carry the page; the user
- * then saw why.
- */
-async function tunnelPort(workerId: string, targetAddr: string, port: number, bindAddr: string, scope: WorkerTrustScope, deps: SystemBrowserDeps): Promise<number | undefined> {
+/** Find or create a tunnel that the system browser can reach. */
+async function findOrCreateTunnel(workerId: string, targetAddr: string, port: number, bindAddr: string, fallback: string, scope: WorkerTrustScope, deps: SystemBrowserDeps): Promise<TunnelInfo | undefined> {
   try {
     await deps.tunnels.refresh(scope)
   }
@@ -128,41 +140,40 @@ async function tunnelPort(workerId: string, targetAddr: string, port: number, bi
     // The add below reads the native side again and reports its own failure.
     log.debug('the tunnel list did not refresh; a running tunnel may be missed', err)
   }
-  const running = deps.tunnels.tunnelsForWorker(workerId).find(tunnel => carriesPage(tunnel, targetAddr, port))
-  if (running)
-    return running.bindPort
+  const openAt = async (address: string): Promise<TunnelInfo | undefined> => {
+    const running = deps.tunnels.tunnelsForWorker(workerId)
+      .find(tunnel => carriesPage(tunnel, targetAddr, port) && bareHost(tunnel.bindAddr) === address)
+    if (running)
+      return running
 
-  const config: TunnelConfig = {
-    workerId,
-    type: 'port_forward',
-    targetAddr,
-    targetPort: port,
-    bindAddr,
-    bindPort: port,
-  }
-  let result: CreateTunnelResult
-  let moved = false
-  try {
-    result = await deps.tunnels.add(config, scope)
-  }
-  catch (first) {
-    log.debug('the page\'s own port did not bind; asking for a free port', first)
-    try {
-      result = await deps.tunnels.add({ ...config, bindPort: 0 }, scope)
-      moved = true
+    const config: TunnelConfig = {
+      workerId,
+      type: 'port_forward',
+      targetAddr,
+      targetPort: port,
+      bindAddr: address,
+      bindPort: port,
     }
-    catch (err) {
-      showWarnToast('Could not open the page in your browser.', err)
+    let usedFreePort = false
+    const result = await deps.tunnels.add(config, scope).catch((err: unknown) => {
+      log.debug('the page\'s own port did not bind; asking for a free port', err)
+      usedFreePort = true
+      return deps.tunnels.add({ ...config, bindPort: 0 }, scope)
+    })
+    if (result.kind === 'workerKeyMismatch') {
+      showStickyWarnToast(tunnelKeyMismatchMessage(result.keyMismatch))
       return undefined
     }
+    if (usedFreePort)
+      showInfoToast(movedPortMessage(port, result.info.bindPort))
+    return result.info
   }
-  if (result.kind === 'workerKeyMismatch') {
-    showStickyWarnToast(tunnelKeyMismatchMessage(result.keyMismatch))
-    return undefined
-  }
-  if (moved)
-    showInfoToast(movedPortMessage(port, result.info.bindPort))
-  return result.info.bindPort
+
+  if (bindAddr === fallback)
+    return openAt(bindAddr)
+  // macOS can reject a loopback literal such as 127.0.0.2 if it is not
+  // configured locally. The Worker can still dial that address on its side.
+  return openAt(bindAddr).catch(() => openAt(fallback))
 }
 
 /** Whether a running tunnel forwards to the page's host and port. A stopped row carries a key mismatch and forwards nothing. */

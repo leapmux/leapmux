@@ -160,7 +160,7 @@ func collectCommonEntries(cmds []CommandInfo, globalNames map[string]bool) commo
 	}
 
 	for _, c := range cmds {
-		if c.Group {
+		if c.Group && !c.RunsWithoutSubcommand {
 			continue
 		}
 		for _, a := range c.Args {

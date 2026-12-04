@@ -2,7 +2,7 @@ import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { BrowserAgentDirectory } from './BrowserBindMenu'
 import type { BrowserPaneProps } from './BrowserPane'
 import type { ToastAction } from '~/components/common/Toast'
-import type { BrowserEvent, BrowserInputEvent, BrowserPickSchema, WatchBrowserRequestSchema } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { BrowserEvent, BrowserInputEvent, BrowserPickSchema, SetBrowserPickerRequestSchema, WatchBrowserRequestSchema } from '~/generated/proto/leapmux/v1/browser_pb'
 import type { AgentTab, Tab } from '~/stores/tab.types'
 import type { FakeStreamChannel } from '~/test-support/channelStreamFake'
 import { create } from '@bufbuild/protobuf'
@@ -10,16 +10,19 @@ import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-lib
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { __resetProviderRegistryForTest, registerProvider } from '~/components/chat/providers/registry'
-import { AgentInputKind, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { createBrowserAgentDirectory } from '~/components/shell/browserAgentDirectory'
+import { AgentActivityState, AgentInputKind, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { BrowserApprovalDecision, BrowserApprovalKind, BrowserController, BrowserDialogKind, BrowserEventSchema, BrowserReadField, BrowserRecordOperation, BrowserRectSchema, BrowserSessionStatus, BrowserStateSchema, BrowserWindowOperation, WorkerBrowserService } from '~/generated/proto/leapmux/v1/browser_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { ChannelError } from '~/lib/channelError'
 import { WORKER_STREAM_RECONNECT_BACKOFF } from '~/lib/workerPrivateEvents'
 import { getFocusedBrowserPane } from '~/stores/focusedBrowserPane.store'
+import { createRepoGitStore } from '~/stores/repoGit.store'
 import { deferred, flush } from '~/test-support/async'
 import { fakeStreamChannel } from '~/test-support/channelStreamFake'
 
 type WatchBrowserChannel = FakeStreamChannel<typeof WatchBrowserRequestSchema, typeof BrowserEventSchema>
+type BrowserStateInit = Extract<MessageInitShape<typeof BrowserStateSchema>, { $typeName?: never }>
 
 // The E2EE channel: each stream that the pane opens is one that the test drives.
 const streamFixture = vi.hoisted(() => ({ current: undefined as WatchBrowserChannel | undefined }))
@@ -50,7 +53,7 @@ const rpc = vi.hoisted(() => ({
     arch: 'x64',
     homeDir: '/h',
   })),
-  setBrowserPicker: vi.fn(),
+  setBrowserPicker: vi.fn<(workerId: string, request: MessageInitShape<typeof SetBrowserPickerRequestSchema>) => Promise<unknown>>(),
   setBrowserRawCdp: vi.fn(),
   bindBrowserTab: vi.fn(),
   listBrowserDevServers: vi.fn(),
@@ -199,13 +202,16 @@ function directory(overrides: Partial<BrowserAgentDirectory> = {}): BrowserAgent
   }
 }
 
-function stateEvent(state: MessageInitShape<typeof BrowserStateSchema>): BrowserEvent {
+function stateEvent(state: BrowserStateInit): BrowserEvent {
   return create(BrowserEventSchema, {
     event: {
       case: 'state',
       value: {
         tabId: 'b1',
         status: BrowserSessionStatus.READY,
+        // Matches the pane's default test dimensions. The Fit fixtures start
+        // with a different viewport so they can observe the resize request.
+        viewport: { width: 640, height: 800, deviceScaleFactor: 1 },
         activePageId: 'p1',
         pages: [
           { pageId: 'p1', url: 'http://localhost:5173/settings', title: 'Settings' },
@@ -234,9 +240,11 @@ function frameEvent(seq: bigint): BrowserEvent {
 
 function renderPane(overrides: Partial<BrowserPaneProps> = {}) {
   const [onScreen, setOnScreen] = createSignal(overrides.onScreen ?? true)
+  const [networkWorkerId, setNetworkWorkerId] = createSignal(overrides.networkWorkerId ?? overrides.workerId ?? 'w-1')
   const props: BrowserPaneProps = {
     tabId: 'b1',
     workerId: 'w-1',
+    networkWorkerId: 'w-1',
     ownerTabId: 'agent-1',
     boundAgentId: '',
     onScreen: true,
@@ -245,8 +253,8 @@ function renderPane(overrides: Partial<BrowserPaneProps> = {}) {
     agents: directory(),
     ...overrides,
   }
-  const { unmount } = render(() => <BrowserPane {...props} onScreen={onScreen()} />)
-  return { setOnScreen, unmount }
+  const { unmount } = render(() => <BrowserPane {...props} onScreen={onScreen()} networkWorkerId={networkWorkerId()} />)
+  return { setOnScreen, setNetworkWorkerId, unmount }
 }
 
 /**
@@ -312,7 +320,7 @@ function viewportActs() {
     .map(action => action.value)
 }
 
-async function openedPane(state: MessageInitShape<typeof BrowserStateSchema>, overrides: Partial<BrowserPaneProps> = {}) {
+async function openedPane(state: BrowserStateInit, overrides: Partial<BrowserPaneProps> = {}) {
   const pane = renderPane(overrides)
   await flush()
   await flush()
@@ -363,6 +371,7 @@ describe('BrowserPane', () => {
       <BrowserPane
         tabId="b1"
         workerId={tab().workerId}
+        networkWorkerId={tab().workerId}
         ownerTabId="agent-1"
         boundAgentId=""
         onScreen={tab().workerId !== ''}
@@ -394,6 +403,57 @@ describe('BrowserPane', () => {
 
   // Not painted, but answered: the Worker sends no more frames than two that
   // wait for an answer, and the store records only what the pane shows.
+  it('discards a pending paint when the stream reconnects and reuses the sequence', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'Date'],
+    })
+    try {
+      const previous = deferred<ImageBitmap>()
+      const current = deferred<ImageBitmap>()
+      const staleBitmap = {
+        width: 800,
+        height: 800,
+        close: vi.fn(),
+      } as unknown as ImageBitmap
+      const newBitmap = {
+        width: 1280,
+        height: 800,
+        close: vi.fn(),
+      } as unknown as ImageBitmap
+      const decode = vi.mocked(createImageBitmap)
+      decode.mockReturnValueOnce(previous.promise).mockReturnValueOnce(current.promise)
+      await openedPane({ controller: BrowserController.USER })
+      const oldStream = channel.last()
+      oldStream.message(frameEvent(1n))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(decode).toHaveBeenCalledTimes(1)
+
+      oldStream.error(new Error('The channel closed.'))
+      await vi.advanceTimersByTimeAsync(WORKER_STREAM_RECONNECT_BACKOFF.maxMs)
+      expect(channel.streams).toHaveLength(2)
+      const newStream = channel.last()
+      newStream.message(frameEvent(1n))
+      await vi.advanceTimersByTimeAsync(0)
+
+      previous.resolve(staleBitmap)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(staleBitmap.close).toHaveBeenCalledOnce()
+      expect(newStream.send).not.toHaveBeenCalled()
+      expect(browserStore.frame('b1')).toBeUndefined()
+      expect(screen.getByTestId('browser-viewport')).not.toHaveAttribute('data-frame-seq')
+
+      expect(decode).toHaveBeenCalledTimes(2)
+      current.resolve(newBitmap)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(newStream.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ackFrameSeq: 1n }))
+      expect(browserStore.frame('b1')?.seq).toBe(1n)
+      expect(screen.getByTestId('browser-viewport')).toHaveAttribute('data-frame-aspect', '1.6')
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('acknowledges a frame that does not decode, and records no frame', async () => {
     vi.mocked(createImageBitmap).mockRejectedValueOnce(new Error('bad jpeg'))
     await openedPane({ controller: BrowserController.AGENT })
@@ -719,6 +779,9 @@ describe('BrowserPane', () => {
 
   describe('Fit to pane', () => {
     beforeEach(() => {
+      vi.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout'],
+      })
       FakeResizeObserver.instances = []
       vi.stubGlobal('ResizeObserver', FakeResizeObserver)
     })
@@ -727,36 +790,87 @@ describe('BrowserPane', () => {
       vi.useRealTimers()
     })
 
+    async function openFitPane(state: BrowserStateInit = {}) {
+      const pane = await openedPane({
+        controller: BrowserController.USER,
+        viewport: { width: 1280, height: 800, deviceScaleFactor: 1 },
+        ...state,
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      return pane
+    }
+
     function chooseViewport(testId: string) {
       fireEvent.click(screen.getByTestId('browser-viewport-menu-trigger'))
       fireEvent.click(screen.getByTestId(testId))
     }
 
-    it('sizes the page viewport to the pane', async () => {
-      await openedPane({ controller: BrowserController.USER })
-      chooseViewport('browser-viewport-fit')
+    it('selects Fit to pane by default and fits a ready pane', async () => {
+      await openFitPane()
+      fireEvent.click(screen.getByTestId('browser-viewport-menu-trigger'))
+      expect(screen.getByTestId('browser-viewport-fit')).toHaveAttribute('aria-checked', 'true')
       expect(viewportActs()).toEqual([
-        { width: 640, height: 800 },
+        { width: 640, height: 800, deviceScaleFactor: 1 },
+      ])
+    })
+
+    it('fits the measured size when the Worker becomes ready under user control', async () => {
+      await openFitPane({ status: BrowserSessionStatus.STARTING })
+      resizeViewport(1050, 690)
+      expect(viewportActs()).toEqual([])
+
+      channel.last().message(stateEvent({ controller: BrowserController.USER }))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(viewportActs()).toEqual([
+        { width: 1050, height: 690, deviceScaleFactor: 1 },
+      ])
+    })
+
+    it('waits for a nonempty viewport before fitting', async () => {
+      paneOfSize(0, 0)
+      await openFitPane()
+      expect(viewportActs()).toEqual([])
+      resizeViewport(850, 555)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(viewportActs()).toEqual([
+        { width: 850, height: 555, deviceScaleFactor: 1 },
+      ])
+    })
+
+    it('keeps dimensions in CSS pixels and applies the client device pixel ratio', async () => {
+      vi.stubGlobal('devicePixelRatio', 2)
+      paneOfSize(980, 715)
+      await openFitPane()
+      expect(viewportActs()).toEqual([
+        { width: 980, height: 715, deviceScaleFactor: 2 },
+      ])
+      expect(channel.last().request.view).toEqual({ width: 980, height: 715, devicePixelRatio: 2 })
+    })
+
+    it('does not fit until the user takes control', async () => {
+      await openFitPane({ controller: BrowserController.AGENT })
+      resizeViewport(880, 675)
+      expect(viewportActs()).toEqual([])
+      channel.last().message(stateEvent({ controller: BrowserController.USER }))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(viewportActs()).toEqual([
+        { width: 880, height: 675, deviceScaleFactor: 1 },
       ])
     })
 
     it('keeps the page viewport within the Worker\'s limits, in whole px', async () => {
+      vi.stubGlobal('devicePixelRatio', 6)
       paneOfSize(120.4, 5000)
-      await openedPane({ controller: BrowserController.USER })
-      chooseViewport('browser-viewport-fit')
+      await openFitPane()
       expect(viewportActs()).toEqual([
-        { width: 200, height: 3840 },
+        { width: 200, height: 3840, deviceScaleFactor: 4 },
       ])
     })
 
     // A drag of the pane's edge resizes it many times; the page resizes once,
     // after the last one.
     it('follows the pane once a resize settles, and tells the stream each new size at once', async () => {
-      await openedPane({ controller: BrowserController.USER })
-      chooseViewport('browser-viewport-fit')
-      vi.useFakeTimers({
-        toFake: ['setTimeout', 'clearTimeout'],
-      })
+      await openFitPane()
       resizeViewport(1000, 600)
       vi.advanceTimersByTime(200)
       resizeViewport(1002.4, 601)
@@ -767,51 +881,68 @@ describe('BrowserPane', () => {
       expect(viewportActs()).toHaveLength(1)
       vi.advanceTimersByTime(1)
       expect(viewportActs()).toEqual([
-        { width: 640, height: 800 },
-        { width: 1002, height: 601 },
+        { width: 640, height: 800, deviceScaleFactor: 1 },
+        { width: 1002, height: 601, deviceScaleFactor: 1 },
       ])
     })
 
     it('stops following the pane once a fixed size is chosen, and drops a fit that waited', async () => {
-      await openedPane({ controller: BrowserController.USER })
-      chooseViewport('browser-viewport-fit')
-      vi.useFakeTimers({
-        toFake: ['setTimeout', 'clearTimeout'],
-      })
+      await openFitPane()
       resizeViewport(1000, 600)
       chooseViewport('browser-viewport-1280x800')
       vi.advanceTimersByTime(300)
       resizeViewport(900, 500)
+      channel.last().message(stateEvent({
+        controller: BrowserController.USER,
+        viewport: { width: 1280, height: 800, deviceScaleFactor: 1 },
+      }))
       vi.advanceTimersByTime(300)
+      fireEvent.click(screen.getByTestId('browser-viewport-menu-trigger'))
+      expect(screen.getByTestId('browser-viewport-fit')).toHaveAttribute('aria-checked', 'false')
+      expect(screen.getByTestId('browser-viewport-1280x800')).toHaveAttribute('aria-checked', 'true')
       expect(viewportActs()).toEqual([
-        { width: 640, height: 800 },
+        { width: 640, height: 800, deviceScaleFactor: 1 },
         { width: 1280, height: 800 },
       ])
     })
 
     it('does not follow the pane while an agent controls', async () => {
-      await openedPane({ controller: BrowserController.USER })
-      chooseViewport('browser-viewport-fit')
+      await openFitPane()
       channel.last().message(stateEvent({ controller: BrowserController.AGENT }))
       await flush()
-      vi.useFakeTimers({
-        toFake: ['setTimeout', 'clearTimeout'],
-      })
       resizeViewport(1000, 600)
       vi.advanceTimersByTime(300)
       expect(viewportActs()).toEqual([
-        { width: 640, height: 800 },
+        { width: 640, height: 800, deviceScaleFactor: 1 },
       ])
     })
 
-    it('sizes nothing on a resize while Fit to pane is off', async () => {
-      await openedPane({ controller: BrowserController.USER })
-      vi.useFakeTimers({
-        toFake: ['setTimeout', 'clearTimeout'],
-      })
+    it.each(['hands control back', 'hides the pane', 'collapses the viewport'])('drops a pending fit when the user %s', async (transition) => {
+      const { setOnScreen } = await openFitPane()
       resizeViewport(1000, 600)
-      vi.advanceTimersByTime(300)
-      expect(viewportActs()).toEqual([])
+      if (transition === 'hands control back')
+        channel.last().message(stateEvent({ controller: BrowserController.AGENT }))
+      else if (transition === 'hides the pane')
+        setOnScreen(false)
+      else
+        resizeViewport(0, 0)
+      await vi.advanceTimersByTimeAsync(300)
+      expect(viewportActs()).toEqual([
+        { width: 640, height: 800, deviceScaleFactor: 1 },
+      ])
+    })
+
+    it('can select Fit to pane after using a fixed preset', async () => {
+      await openFitPane()
+      chooseViewport('browser-viewport-1280x800')
+      resizeViewport(1000, 600)
+      chooseViewport('browser-viewport-fit')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(viewportActs()).toEqual([
+        { width: 640, height: 800, deviceScaleFactor: 1 },
+        { width: 1280, height: 800 },
+        { width: 1000, height: 600, deviceScaleFactor: 1 },
+      ])
     })
   })
 
@@ -1079,29 +1210,101 @@ describe('BrowserPane', () => {
   })
 
   it('shows the restart notice once a suspended session is ready again', async () => {
-    await openedPane({ status: BrowserSessionStatus.SUSPENDED, controller: BrowserController.AGENT })
-    channel.last().message(stateEvent({ status: BrowserSessionStatus.STARTING, controller: BrowserController.AGENT }))
-    channel.last().message(stateEvent({ status: BrowserSessionStatus.READY, controller: BrowserController.AGENT }))
+    const restart = { id: 'first-restart' }
+    await openedPane({ status: BrowserSessionStatus.SUSPENDED, controller: BrowserController.AGENT, restart })
+    channel.last().message(stateEvent({ status: BrowserSessionStatus.STARTING, controller: BrowserController.AGENT, restart }))
+    channel.last().message(stateEvent({ status: BrowserSessionStatus.READY, controller: BrowserController.AGENT, restart }))
     await flush()
     expect(screen.getByTestId('browser-restart-notice')).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('browser-restart-notice-dismiss'))
     expect(screen.queryByTestId('browser-restart-notice')).toBeNull()
   })
+  it('keeps a later restart notice for its own eight seconds', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'performance'],
+    })
+    try {
+      await openedPane({
+        restart: { id: 'first' },
+      })
+      await vi.advanceTimersByTimeAsync(4_000)
+      channel.last().message(stateEvent({
+        restart: { id: 'second' },
+      }))
+      await vi.advanceTimersByTimeAsync(4_000)
+      expect(screen.getByTestId('browser-restart-notice')).toBeInTheDocument()
+      await vi.advanceTimersByTimeAsync(4_000)
+      expect(screen.queryByTestId('browser-restart-notice')).toBeNull()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('pauses a restart notice while the pane is hidden', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'performance'],
+    })
+    try {
+      const { setOnScreen } = await openedPane({
+        restart: { id: 'first' },
+      })
+      await vi.advanceTimersByTimeAsync(3_000)
+      setOnScreen(false)
+      await vi.advanceTimersByTimeAsync(8_000)
+      expect(screen.queryByTestId('browser-restart-notice')).toBeNull()
+
+      setOnScreen(true)
+      await vi.advanceTimersByTimeAsync(4_999)
+      expect(screen.getByTestId('browser-restart-notice')).toBeInTheDocument()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(screen.queryByTestId('browser-restart-notice')).toBeNull()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('describes a stop and restart of a persistent profile without claiming lost sign-ins', async () => {
+    await openedPane({ status: BrowserSessionStatus.SUSPENDED, persistentProfile: true })
+    expect(screen.getByTestId('browser-status-suspended')).toHaveTextContent('It starts again at its last page and keeps its sign-ins.')
+    channel.last().message(stateEvent({
+      status: BrowserSessionStatus.READY,
+      persistentProfile: true,
+      restart: { id: 'persistent' },
+    }))
+    await flush()
+    expect(screen.getByTestId('browser-restart-notice')).toHaveTextContent('The browser restarted, so this page was reloaded.')
+    expect(screen.getByTestId('browser-restart-notice')).not.toHaveTextContent('Sign-ins were lost.')
+  })
+
   describe('the element picker', () => {
+    const otherActivationId = 'another-viewer-activation'
+    const startId = () => {
+      const call = rpc.setBrowserPicker.mock.calls.find(([, request]) => request.active)
+      if (!call?.[1].activationId)
+        throw new Error('The pane sent no picker activation ID.')
+      return call[1].activationId
+    }
+
     it('starts the picker from Select element, even while an agent controls', async () => {
       await openedPane({ controller: BrowserController.AGENT })
       fireEvent.click(screen.getByTestId('browser-pick'))
       await flush()
-      expect(rpc.setBrowserPicker).toHaveBeenCalledExactlyOnceWith('w-1', { tabId: 'b1', active: true })
+      expect(rpc.setBrowserPicker).toHaveBeenCalledExactlyOnceWith('w-1', {
+        tabId: 'b1',
+        active: true,
+        activationId: expect.any(String),
+      })
     })
 
     it('shows the picker running: Select element pressed, and the banner says how to pick', async () => {
-      await openedPane({ controller: BrowserController.USER, pickerActive: true })
+      await openedPane({ controller: BrowserController.USER, pickerActive: true, pickerActivationId: otherActivationId })
       expect(screen.getByTestId('browser-pick')).toHaveAttribute('aria-pressed', 'true')
       expect(screen.getByTestId('browser-control-banner')).toHaveTextContent('Click an element to select it. Esc cancels.')
       fireEvent.click(screen.getByTestId('browser-pick'))
       await flush()
-      expect(rpc.setBrowserPicker).toHaveBeenCalledExactlyOnceWith('w-1', { tabId: 'b1', active: false })
+      expect(rpc.setBrowserPicker).toHaveBeenCalledExactlyOnceWith('w-1', { tabId: 'b1', active: false, activationId: otherActivationId })
     })
 
     it('disables Select element in an archived workspace and before the browser is ready', async () => {
@@ -1113,12 +1316,12 @@ describe('BrowserPane', () => {
     })
 
     it('stops the picker on Esc, and the page never sees the key', async () => {
-      await openedPane({ controller: BrowserController.USER, pickerActive: true })
+      await openedPane({ controller: BrowserController.USER, pickerActive: true, pickerActivationId: otherActivationId })
       const keyboard = screen.getByTestId('browser-keyboard')
       keyboard.focus()
       fireEvent.keyDown(keyboard, { key: 'Escape', code: 'Escape' })
       fireEvent.keyUp(keyboard, { key: 'Escape', code: 'Escape' })
-      expect(rpc.setBrowserPicker).toHaveBeenCalledExactlyOnceWith('w-1', { tabId: 'b1', active: false })
+      expect(rpc.setBrowserPicker).toHaveBeenCalledExactlyOnceWith('w-1', { tabId: 'b1', active: false, activationId: otherActivationId })
       // A key after it reaches the page, and nothing of the Esc came before it.
       fireEvent.keyDown(keyboard, { key: 'a', code: 'KeyA' })
       fireEvent.keyUp(keyboard, { key: 'a', code: 'KeyA' })
@@ -1138,8 +1341,16 @@ describe('BrowserPane', () => {
       }))
       await openedPane({ controller: BrowserController.USER })
       fireEvent.click(screen.getByTestId('browser-pick'))
-      expect(rpc.setBrowserPicker).toHaveBeenCalledExactlyOnceWith('w-1', { tabId: 'b1', active: true })
-      channel.last().message(stateEvent({ controller: BrowserController.USER, pickerActive: true }))
+      expect(rpc.setBrowserPicker).toHaveBeenCalledExactlyOnceWith('w-1', {
+        tabId: 'b1',
+        active: true,
+        activationId: expect.any(String),
+      })
+      channel.last().message(stateEvent({
+        controller: BrowserController.USER,
+        pickerActive: true,
+        pickerActivationId: startId(),
+      }))
       await flush()
 
       const keyboard = screen.getByTestId('browser-keyboard')
@@ -1149,7 +1360,11 @@ describe('BrowserPane', () => {
 
       answerStart()
       await waitFor(() => expect(rpc.setBrowserPicker).toHaveBeenCalledTimes(2))
-      expect(rpc.setBrowserPicker).toHaveBeenLastCalledWith('w-1', { tabId: 'b1', active: false })
+      expect(rpc.setBrowserPicker).toHaveBeenLastCalledWith('w-1', {
+        tabId: 'b1',
+        active: false,
+        activationId: startId(),
+      })
     })
 
     // A focused button that turns disabled loses the focus to the document,
@@ -1176,15 +1391,23 @@ describe('BrowserPane', () => {
       fireEvent.click(pick)
       fireEvent.click(pick)
       expect(rpc.setBrowserPicker).toHaveBeenCalledOnce()
-      channel.last().message(stateEvent({ controller: BrowserController.USER, pickerActive: true }))
+      channel.last().message(stateEvent({
+        controller: BrowserController.USER,
+        pickerActive: true,
+        pickerActivationId: startId(),
+      }))
       await flush()
       answerStart()
       await waitFor(() => expect(rpc.setBrowserPicker).toHaveBeenCalledTimes(2))
-      expect(rpc.setBrowserPicker).toHaveBeenLastCalledWith('w-1', { tabId: 'b1', active: false })
+      expect(rpc.setBrowserPicker).toHaveBeenLastCalledWith('w-1', {
+        tabId: 'b1',
+        active: false,
+        activationId: startId(),
+      })
     })
 
     it('leaves Esc to a menu inside the pane while the picker runs', async () => {
-      await openedPane({ controller: BrowserController.USER, pickerActive: true })
+      await openedPane({ controller: BrowserController.USER, pickerActive: true, pickerActivationId: otherActivationId })
       fireEvent.click(screen.getByTestId('browser-bind-trigger'))
       fireEvent.keyDown(screen.getByTestId('browser-bind-new-agent'), { key: 'Escape', code: 'Escape' })
       expect(rpc.setBrowserPicker).not.toHaveBeenCalled()
@@ -1195,22 +1418,79 @@ describe('BrowserPane', () => {
       screen.getByTestId('browser-more-menu-trigger').focus()
       getFocusedBrowserPane()?.toggleElementPicker()
       await flush()
-      expect(rpc.setBrowserPicker).toHaveBeenCalledExactlyOnceWith('w-1', { tabId: 'b1', active: true })
+      expect(rpc.setBrowserPicker).toHaveBeenCalledExactlyOnceWith('w-1', {
+        tabId: 'b1',
+        active: true,
+        activationId: expect.any(String),
+      })
     })
 
     it('stops a picker that it started when it leaves the screen', async () => {
       const { setOnScreen } = await openedPane({ controller: BrowserController.AGENT })
       fireEvent.click(screen.getByTestId('browser-pick'))
       await flush()
-      channel.last().message(stateEvent({ controller: BrowserController.USER, pickerActive: true }))
+      channel.last().message(stateEvent({
+        controller: BrowserController.USER,
+        pickerActive: true,
+        pickerActivationId: startId(),
+      }))
       await flush()
       setOnScreen(false)
       await flush()
-      expect(rpc.setBrowserPicker).toHaveBeenLastCalledWith('w-1', { tabId: 'b1', active: false })
+      expect(rpc.setBrowserPicker).toHaveBeenLastCalledWith('w-1', {
+        tabId: 'b1',
+        active: false,
+        activationId: startId(),
+      })
+    })
+
+    it.each(['hide before the active event', 'hide after the active event', 'unmount'] as const)('releases a pending start on %s', async (leave) => {
+      let answerStart!: () => void
+      rpc.setBrowserPicker.mockImplementationOnce(() => new Promise<unknown>((resolve) => {
+        answerStart = () => resolve({})
+      }))
+      const { setOnScreen, unmount } = await openedPane({ controller: BrowserController.AGENT })
+      fireEvent.click(screen.getByTestId('browser-pick'))
+      expect(rpc.setBrowserPicker).toHaveBeenCalledOnce()
+      if (leave === 'hide after the active event') {
+        channel.last().message(stateEvent({
+          controller: BrowserController.USER,
+          pickerActive: true,
+          pickerActivationId: startId(),
+        }))
+        await flush()
+      }
+      if (leave === 'unmount')
+        unmount()
+      else
+        setOnScreen(false)
+      await flush()
+      answerStart()
+      await waitFor(() => expect(rpc.setBrowserPicker).toHaveBeenCalledTimes(2))
+      expect(rpc.setBrowserPicker).toHaveBeenLastCalledWith('w-1', {
+        tabId: 'b1',
+        active: false,
+        activationId: startId(),
+      })
+    })
+
+    it('releases only its pending activation after another viewer starts a picker', async () => {
+      const start = deferred<unknown>()
+      rpc.setBrowserPicker.mockReturnValueOnce(start.promise)
+      const { setOnScreen } = await openedPane({ controller: BrowserController.AGENT })
+      fireEvent.click(screen.getByTestId('browser-pick'))
+      const ownId = startId()
+      channel.last().message(stateEvent({ controller: BrowserController.USER, pickerActive: true, pickerActivationId: otherActivationId }))
+      await flush()
+      setOnScreen(false)
+      await flush()
+      start.resolve({})
+      await waitFor(() => expect(rpc.setBrowserPicker).toHaveBeenCalledTimes(2))
+      expect(rpc.setBrowserPicker).toHaveBeenLastCalledWith('w-1', { tabId: 'b1', active: false, activationId: ownId })
     })
 
     it('leaves a picker that another viewer started when it leaves the screen', async () => {
-      const { setOnScreen } = await openedPane({ controller: BrowserController.USER, pickerActive: true })
+      const { setOnScreen } = await openedPane({ controller: BrowserController.USER, pickerActive: true, pickerActivationId: otherActivationId })
       setOnScreen(false)
       await flush()
       expect(rpc.setBrowserPicker).not.toHaveBeenCalled()
@@ -1222,16 +1502,24 @@ describe('BrowserPane', () => {
       const { setOnScreen } = await openedPane({ controller: BrowserController.USER })
       fireEvent.click(screen.getByTestId('browser-pick'))
       await flush()
-      channel.last().message(stateEvent({ controller: BrowserController.USER, pickerActive: true }))
+      channel.last().message(stateEvent({
+        controller: BrowserController.USER,
+        pickerActive: true,
+        pickerActivationId: startId(),
+      }))
       await flush()
-      channel.last().message(stateEvent({ controller: BrowserController.USER, pickerActive: false }))
+      channel.last().message(stateEvent({ controller: BrowserController.USER, pickerActive: false, pickerActivationId: '' }))
       await flush()
       // Another viewer starts the picker now.
-      channel.last().message(stateEvent({ controller: BrowserController.USER, pickerActive: true }))
+      channel.last().message(stateEvent({ controller: BrowserController.USER, pickerActive: true, pickerActivationId: otherActivationId }))
       await flush()
       setOnScreen(false)
       await flush()
-      expect(rpc.setBrowserPicker).toHaveBeenCalledExactlyOnceWith('w-1', { tabId: 'b1', active: true })
+      expect(rpc.setBrowserPicker).toHaveBeenCalledExactlyOnceWith('w-1', {
+        tabId: 'b1',
+        active: true,
+        activationId: expect.any(String),
+      })
     })
 
     it('warns when the picker does not start, and when it does not stop', async () => {
@@ -1241,7 +1529,7 @@ describe('BrowserPane', () => {
       fireEvent.click(screen.getByTestId('browser-pick'))
       await waitFor(() => expect(toasts.showWarnToast).toHaveBeenCalledWith('Cannot start selecting an element', refusal))
 
-      channel.last().message(stateEvent({ controller: BrowserController.USER, pickerActive: true }))
+      channel.last().message(stateEvent({ controller: BrowserController.USER, pickerActive: true, pickerActivationId: otherActivationId }))
       await flush()
       rpc.setBrowserPicker.mockRejectedValueOnce(refusal)
       fireEvent.click(screen.getByTestId('browser-pick'))
@@ -1250,7 +1538,7 @@ describe('BrowserPane', () => {
 
     // An Esc that only the input method sees ends a composition, not the picker.
     it('leaves an Esc that an input method takes to the input method', async () => {
-      await openedPane({ controller: BrowserController.USER, pickerActive: true })
+      await openedPane({ controller: BrowserController.USER, pickerActive: true, pickerActivationId: otherActivationId })
       fireEvent.keyDown(screen.getByTestId('browser-keyboard'), { key: 'Escape', code: 'Escape', isComposing: true })
       expect(rpc.setBrowserPicker).not.toHaveBeenCalled()
     })
@@ -1523,9 +1811,26 @@ describe('BrowserPane', () => {
       const remote: AgentTab = { ...OTHER, workerId: 'w-2' }
       await pickedPane({
         boundAgentId: '',
-        agents: directory({
-          agents: () => [OWNER, remote],
-        }),
+        agents: createBrowserAgentDirectory({
+          view: {
+            mruOrder: () => [OWNER, remote],
+            getAgentTab: id => [OWNER, remote].find(agent => agent.id === id),
+          },
+          repoGitStore: createRepoGitStore(),
+          agentActivityStore: {
+            publishedState: () => AgentActivityState.IDLE,
+          },
+          openAgent: async () => undefined,
+        }, () => ({
+          type: TabType.BROWSER,
+          id: 'b1',
+          workspaceId: 'ws',
+          workerId: 'w-1',
+          url: '',
+          ownerTabId: OWNER.id,
+          boundAgentId: '',
+          networkWorkerId: '',
+        })),
       })
       chooseAgent('agent-2')
       fireEvent.click(screen.getByTestId('browser-pick-send'))
@@ -1743,6 +2048,37 @@ describe('BrowserPane', () => {
       expect(rpc.actOnBrowser).toHaveBeenCalledWith('w-1', {
         target: { tabId: 'b1' },
         action: { case: 'navigateUrl', value: 'http://localhost:5173' },
+      })
+    })
+
+    it('discards servers from the previous network Worker', async () => {
+      const initial = deferred<{ servers: Array<{ port: number, url: string }> }>()
+      rpc.listBrowserDevServers
+        .mockImplementationOnce(() => initial.promise)
+        .mockResolvedValueOnce({
+          servers: [
+            { port: 8000, url: 'http://localhost:8000' },
+          ],
+        })
+      const { setNetworkWorkerId } = await openedPane(
+        { controller: BrowserController.USER, pages: BLANK },
+        { networkWorkerId: 'w-2' },
+      )
+      expect(rpc.listBrowserDevServers).toHaveBeenCalledExactlyOnceWith('w-2', {})
+      setNetworkWorkerId('w-3')
+      const server = await screen.findByTestId('browser-dev-server-8000')
+      expect(rpc.listBrowserDevServers).toHaveBeenLastCalledWith('w-3', {})
+      initial.resolve({
+        servers: [
+          { port: 9000, url: 'http://localhost:9000' },
+        ],
+      })
+      await flush()
+      expect(screen.queryByTestId('browser-dev-server-9000')).toBeNull()
+      fireEvent.click(server)
+      expect(rpc.actOnBrowser).toHaveBeenCalledExactlyOnceWith('w-1', {
+        target: { tabId: 'b1' },
+        action: { case: 'navigateUrl', value: 'http://localhost:8000' },
       })
     })
 
@@ -2074,18 +2410,24 @@ describe('BrowserPane', () => {
     // frames wait undecoded and unacknowledged, so the Worker sends no more,
     // and the newest one is drawn when the player closes.
     it('holds the live frames while the player shows, and draws the newest when it closes', async () => {
+      FakeResizeObserver.instances = []
+      vi.stubGlobal('ResizeObserver', FakeResizeObserver)
       await openedPane({ controller: BrowserController.AGENT })
       const viewport = screen.getByTestId('browser-viewport')
       channel.last().message(frameEvent(1n))
       await waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '1'))
       await openPlayer()
       const decoded = bitmaps.length
+      const canvas = viewport.querySelector('canvas')!
+      expect(canvas.width).toBe(0)
+      expect(canvas.height).toBe(0)
+      resizeViewport(500, 700)
 
       channel.last().message(frameEvent(2n))
       channel.last().message(frameEvent(3n))
       await flush()
       await flush()
-      expect(viewport).toHaveAttribute('data-frame-seq', '1')
+      expect(viewport).not.toHaveAttribute('data-frame-seq')
       expect(bitmaps).toHaveLength(decoded)
       expect(acks()).not.toContain(2n)
       expect(acks()).not.toContain(3n)
@@ -2094,6 +2436,36 @@ describe('BrowserPane', () => {
       await waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '3'))
       expect(acks()).toContain(3n)
       expect(acks()).not.toContain(2n)
+    })
+
+    it('drops a playback-held frame that belonged to a disconnected stream', async () => {
+      await openedPane({ controller: BrowserController.AGENT })
+      await openPlayer()
+      vi.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'Date'],
+      })
+      try {
+        const oldStream = channel.last()
+        oldStream.message(frameEvent(1n))
+        oldStream.error(new Error('The channel closed.'))
+        await vi.advanceTimersByTimeAsync(WORKER_STREAM_RECONNECT_BACKOFF.maxMs)
+        const newStream = channel.last()
+        expect(newStream).not.toBe(oldStream)
+
+        fireEvent.click(screen.getByTestId('browser-recording-close'))
+        await vi.advanceTimersByTimeAsync(0)
+        const viewport = screen.getByTestId('browser-viewport')
+        expect(viewport).not.toHaveAttribute('data-frame-seq')
+        expect(newStream.send).not.toHaveBeenCalled()
+
+        newStream.message(frameEvent(1n))
+        await vi.advanceTimersByTimeAsync(0)
+        expect(viewport).toHaveAttribute('data-frame-seq', '1')
+        expect(newStream.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ackFrameSeq: 1n }))
+      }
+      finally {
+        vi.useRealTimers()
+      }
     })
 
     it('sends no input to the page while the player shows', async () => {
@@ -2276,7 +2648,7 @@ describe('BrowserPane', () => {
         controller: BrowserController.USER,
         fileChooser: { chooserId: 'chooser-1', multiple: false, accept: '.pdf' },
       })
-      expect(screen.getByTestId('browser-file-chooser')).toHaveTextContent('Upload to localhost:5173')
+      expect(screen.getByTestId('browser-file-chooser')).toHaveTextContent('Upload to the page')
       expect(screen.getByTestId('browser-file-chooser-request')).toHaveTextContent('The page asks for a file (.pdf).')
     })
 

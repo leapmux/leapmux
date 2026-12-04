@@ -9,6 +9,7 @@ import (
 	goruntime "runtime"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/chromedp/cdproto/cdp"
 	cdpdom "github.com/chromedp/cdproto/dom"
@@ -18,6 +19,7 @@ import (
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/cdproto/target"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
 )
@@ -42,10 +44,6 @@ const (
 	maxTypeDelay = 1000
 	// dragSteps is the number of moves between a drag's press and release.
 	dragSteps = 5
-	// The limits of a viewport, in CSS px and as a device scale factor.
-	minViewportSize  = 200
-	maxViewportSize  = 3840
-	maxViewportScale = 4
 )
 
 // Actor is the caller of a session method: the user, or an agent that its
@@ -172,12 +170,17 @@ func (s *Session) Act(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrow
 		return s.windowAction(ctx, req.GetTarget().GetPageId(), window.Window.GetOperation())
 	}
 	approval, err := s.approveWrite(ctx, actor, req)
+	recordActivityFrameOrigins(activity, approval.initialFrames)
 	if err != nil {
 		return nil, err
 	}
 	s.actionMu.Lock()
 	defer s.actionMu.Unlock()
 	s.mu.Lock()
+	if err := context.Cause(ctx); err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
 	if err := s.checkActorLocked(actor, controllerExempt(req)); err != nil {
 		s.mu.Unlock()
 		return nil, err
@@ -190,19 +193,19 @@ func (s *Session) Act(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrow
 		defer func() {
 			s.mu.Lock()
 			s.agentCancel = nil
+			cause := context.Cause(actx)
 			s.mu.Unlock()
 			cancel(nil)
+			if errors.Is(cause, errUserTookControl) {
+				resp, err = nil, &RefusedError{Message: msgUserTookControl}
+			}
 		}()
 	}
 	s.mu.Unlock()
-	resp, err = s.act(actx, actor, req, approval)
-	if err != nil && errors.Is(context.Cause(actx), errUserTookControl) {
-		return nil, &RefusedError{Message: msgUserTookControl}
-	}
-	return resp, err
+	return s.act(actx, actor, req, approval, activity)
 }
 
-func (s *Session) act(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrowserRequest, approval writeApproval) (*leapmuxv1.ActOnBrowserResponse, error) {
+func (s *Session) act(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrowserRequest, approval writeApproval, activity *leapmuxv1.BrowserActivityEntry) (*leapmuxv1.ActOnBrowserResponse, error) {
 	if record, ok := req.GetAction().(*leapmuxv1.ActOnBrowserRequest_Record); ok {
 		// A recording acts on the session, not on a page: an open dialog or
 		// an expected URL does not stop it.
@@ -228,8 +231,16 @@ func (s *Session) act(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrow
 	if err := checkPageGuards(p, req); err != nil {
 		return nil, err
 	}
-	if err := s.recheckWrite(ctx, approval, p, req); err != nil {
+	frames, err := s.recheckWrite(ctx, approval, p, req)
+	if err != nil {
 		return nil, err
+	}
+	if len(frames) > 0 {
+		recordActivityFrameOrigins(activity, frames)
+	} else if activity != nil {
+		if _, navigates := activityNavigationURL(req); !navigates {
+			activity.Origin = urlOrigin(p.URL())
+		}
 	}
 	mark := p.markEffects()
 	evalJSON, err := s.runAction(ctx, actor, p, req)
@@ -371,11 +382,11 @@ func argumentURL(url string) error {
 }
 
 func validateViewport(v *leapmuxv1.BrowserViewport) error {
-	if v.GetWidth() < minViewportSize || v.GetWidth() > maxViewportSize || v.GetHeight() < minViewportSize || v.GetHeight() > maxViewportSize {
-		return &ArgumentError{Message: fmt.Sprintf("the viewport must be between %d and %d CSS px on each side", minViewportSize, maxViewportSize)}
+	if v.GetWidth() < contracts.BrowserViewportMinSizePx || v.GetWidth() > contracts.BrowserViewportMaxSizePx || v.GetHeight() < contracts.BrowserViewportMinSizePx || v.GetHeight() > contracts.BrowserViewportMaxSizePx {
+		return &ArgumentError{Message: fmt.Sprintf("the viewport must be between %d and %d CSS px on each side", contracts.BrowserViewportMinSizePx, contracts.BrowserViewportMaxSizePx)}
 	}
-	if scale := v.GetDeviceScaleFactor(); scale != 0 && (scale < 1 || scale > maxViewportScale) {
-		return &ArgumentError{Message: fmt.Sprintf("the device scale factor must be between 1 and %d", maxViewportScale)}
+	if scale := v.GetDeviceScaleFactor(); scale != 0 && (scale < 1 || scale > contracts.BrowserViewportMaxDeviceScaleFactor) {
+		return &ArgumentError{Message: fmt.Sprintf("the device scale factor must be between 1 and %d", contracts.BrowserViewportMaxDeviceScaleFactor)}
 	}
 	return nil
 }
@@ -1346,33 +1357,53 @@ func evalCallError(err error, ctx context.Context) error {
 	return err
 }
 
-// evalJSON is the JSON of an eval's result, cut at 64 KiB on a character
-// boundary. undefined reads as null; NaN, Infinity, -0, and a BigInt read as
-// a JSON string of their text.
+// evalJSON encodes the eval result. A large string keeps its prefix. A
+// large object, array or number returns a JSON object with a text preview.
+// Undefined reads as null. NaN, Infinity, -0 and BigInt read as their text.
 func evalJSON(result *runtime.RemoteObject) string {
-	var text string
-	switch {
-	case result == nil:
-		text = "null"
-	case len(result.Value) > 0:
-		text = string(result.Value)
-	case result.UnserializableValue != "":
-		quoted, _ := json.Marshal(string(result.UnserializableValue))
-		text = string(quoted)
-	default:
-		text = "null"
+	if result == nil {
+		return "null"
+	}
+	text := string(result.Value)
+	if text == "" {
+		if result.UnserializableValue == "" {
+			return "null"
+		}
+		return evalJSONPreview(string(result.UnserializableValue), "", "")
 	}
 	if len(text) <= maxEvalJSON {
 		return text
 	}
-	cut := maxEvalJSON
-	for cut > 0 && !utf8RuneStart(text[cut]) {
-		cut--
+	if text[0] == '"' {
+		var value string
+		if json.Unmarshal(result.Value, &value) == nil {
+			return evalJSONPreview(value, "", "")
+		}
 	}
-	return text[:cut]
+	return evalJSONPreview(text, `{"truncated":true,"preview":`, "}")
 }
 
-func utf8RuneStart(b byte) bool { return b&0xC0 != 0x80 }
+// evalJSONPreview keeps the longest prefix that fits after JSON escaping.
+func evalJSONPreview(value, prefix, suffix string) string {
+	limit := maxEvalJSON - len(prefix) - len(suffix)
+	low, high := 0, min(len(value), limit)
+	best := []byte(`""`)
+	for low <= high {
+		middle := low + (high-low)/2
+		end := middle
+		for end < len(value) && !utf8.RuneStart(value[end]) {
+			end--
+		}
+		encoded, _ := json.Marshal(value[:end])
+		if len(encoded) <= limit {
+			best = encoded
+			low = middle + 1
+		} else {
+			high = middle - 1
+		}
+	}
+	return prefix + string(best) + suffix
+}
 
 // ---- Navigation -------------------------------------------------------------
 
@@ -1483,30 +1514,35 @@ func (s *Session) pageAction(ctx context.Context, a *leapmuxv1.BrowserPageAction
 // MaxPages pages.
 func (s *Session) openPage(ctx context.Context, url string, activate bool) (*Page, error) {
 	s.mu.Lock()
-	proc, contextID, count := s.proc, s.contextID, len(s.pages)
-	s.mu.Unlock()
-	if count >= MaxPages {
-		return nil, &LimitError{Message: fmt.Sprintf("a browser tab holds at most %d pages; close one first", MaxPages)}
-	}
-	if proc == nil {
+	proc, contextID := s.proc, s.contextID
+	if s.closed || proc == nil {
+		s.mu.Unlock()
 		return nil, errSessionClosed
 	}
-	if url == "" {
-		url = AboutBlank
+	if len(s.pages)+len(s.pageOpenings) >= MaxPages {
+		s.mu.Unlock()
+		return nil, &LimitError{Message: fmt.Sprintf("a browser tab holds at most %d pages; close one first", MaxPages)}
 	}
-	p, err := s.createPage(ctx, proc, contextID, url)
+	opening := s.reservePageLocked(proc)
+	s.mu.Unlock()
+	defer s.releasePageSlot(opening)
+	p, err := s.createPage(ctx, opening, contextID, url)
 	if err != nil {
+		s.discardFailedPage(ctx, opening, p)
 		return nil, err
 	}
 	s.mu.Lock()
-	if s.closed || s.proc != proc {
-		s.mu.Unlock()
-		p.stop()
-		return nil, errSessionClosed
+	err = context.Cause(ctx)
+	if err == nil {
+		err = s.publishPageLocked(opening, p)
 	}
-	s.pages[p.id] = p
+	if err != nil {
+		s.mu.Unlock()
+		s.discardFailedPage(ctx, opening, p)
+		return nil, err
+	}
 	if activate || s.active == "" {
-		s.active = p.id
+		s.setActivePageLocked(p.id)
 	}
 	// A new page ends what the reopen of a last page said, such as that the
 	// tab has no page (reopenLastPage).
@@ -1524,7 +1560,7 @@ func (s *Session) selectPage(pageID string) error {
 		s.mu.Unlock()
 		return &NotFoundError{Message: fmt.Sprintf("the browser tab has no page %s", pageID)}
 	}
-	s.active = pageID
+	s.setActivePageLocked(pageID)
 	s.mu.Unlock()
 	s.changed()
 	return nil
@@ -1543,21 +1579,15 @@ func (s *Session) closePage(ctx context.Context, pageID string) error {
 		s.mu.Unlock()
 		return &LimitError{Message: "a browser tab keeps at least one page; close the tab instead"}
 	}
-	delete(s.pages, p.id)
-	if s.active == p.id {
-		s.active = s.sortedPagesLocked()[0].id
-	}
 	proc := s.proc
-	// The page's window closes with it, so a shown window of the page is
-	// hidden.
-	releaseHold := s.forgetShownLocked(p)
+	releaseHold, publish := s.removePageLocked(p)
 	s.mu.Unlock()
 	p.stop()
 	releaseHold()
 	if proc != nil {
 		_ = proc.conn.Call(ctx, "", target.CommandCloseTarget, &target.CloseTargetParams{TargetID: p.targetID}, nil)
 	}
-	s.changed()
+	publish()
 	return nil
 }
 
@@ -1587,7 +1617,7 @@ func (s *Session) setViewport(ctx context.Context, v *leapmuxv1.BrowserViewport)
 func (s *Session) answerSelectPopup(ctx context.Context, a *leapmuxv1.BrowserSelectPopupAnswer) error {
 	s.mu.Lock()
 	pop := s.popup
-	if pop == nil || pop.state.GetPopupId() != a.GetPopupId() {
+	if pop == nil || pop.world == nil || pop.state.GetPopupId() != a.GetPopupId() {
 		s.mu.Unlock()
 		return &NotFoundError{Message: "the <select> popup is no longer open"}
 	}
@@ -1596,9 +1626,9 @@ func (s *Session) answerSelectPopup(ctx context.Context, a *leapmuxv1.BrowserSel
 	s.changed()
 	quoted, _ := json.Marshal(a.GetPopupId())
 	var result runtime.EvaluateResult
-	if err := pop.page.callOn(ctx, pop.world.sessionID, runtime.CommandEvaluate, &runtime.EvaluateParams{
-		Expression: "globalThis.__leapmuxPopupElement(" + string(quoted) + ")",
-		ContextID:  pop.world.contextID,
+	if err := pop.page.callOn(ctx, pop.world.key.sessionID, runtime.CommandEvaluate, &runtime.EvaluateParams{
+		Expression:      "globalThis.__leapmuxPopupElement(" + string(quoted) + ")",
+		UniqueContextID: pop.world.uniqueID,
 	}, &result); err != nil {
 		return err
 	}
@@ -1610,6 +1640,6 @@ func (s *Session) answerSelectPopup(ctx context.Context, a *leapmuxv1.BrowserSel
 	if result.Result == nil || result.Result.ObjectID == "" {
 		return &ActionError{Message: "the <select> of the popup is gone from the page"}
 	}
-	e := &element{p: pop.page, sessionID: pop.world.sessionID, objectID: result.Result.ObjectID}
+	e := &element{p: pop.page, sessionID: pop.world.key.sessionID, objectID: result.Result.ObjectID}
 	return e.selectValues(ctx, a.GetValues())
 }

@@ -352,18 +352,27 @@ func closeBrowserRequest(tabID string, tabType leapmuxv1.TabType) *leapmuxv1.Clo
 	return &leapmuxv1.CloseTabRequest{Tab: &leapmuxv1.TabIdent{TabType: tabType, TabId: tabID}}
 }
 
+var refusedBrowserCloseIDs = []string{"..", "../..", "a/../b", "/abs", "", strings.Repeat("x", tabcreation.MaxTabIDBytes+1), `a\b`, "a b", "."}
+
 func TestCloseBrowserTab_RefusesAnInvalidTabID(t *testing.T) {
 	t.Parallel()
 	svc, d, _ := setupTestService(t)
 	fake := newFakeBrowserManager(svc)
 	svc.Browsers = fake
-	for _, id := range []string{"..", "../..", "a/../b", "/abs"} {
+	svc.DataDir = t.TempDir()
+	keep := seedTabDirs(t, svc.DataDir, "kept-tab")
+	other := filepath.Join(svc.DataDir, "other")
+	require.NoError(t, os.Mkdir(other, 0o700))
+	for _, id := range refusedBrowserCloseIDs {
 		w := newTestWriter()
 		dispatchBrowserCaller(d, browserUserCaller(), leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest(id, leapmuxv1.TabType_TAB_TYPE_BROWSER), w)
 		requireRejection(t, w, codes.InvalidArgument)
 	}
 	closed, _ := fake.calls()
-	assert.Empty(t, closed, "an invalid id reaches no session and no deletion")
+	assert.Empty(t, closed, "an invalid id reaches no session")
+	for _, dir := range append(keep, other) {
+		assert.DirExists(t, dir)
+	}
 }
 
 func TestCloseBrowserTab_AnAgentClosesOnlyItsOwnTab(t *testing.T) {
@@ -432,7 +441,8 @@ func TestCloseBrowserTab_ConvergenceAndANilManager(t *testing.T) {
 
 func seedPendingBrowserCreation(t *testing.T, svc *Service, tabID, owner string) db.GetTabCreationParams {
 	t.Helper()
-	request := registerBrowserRequest(tabID, browserTabPayload("", owner, ""))
+	request := registerBrowserRequest(tabID, browserTabPayload("http://localhost:5173/pending", owner, ""))
+	request.Payload.WorkingDir = t.TempDir()
 	requestPayload, err := proto.Marshal(request)
 	require.NoError(t, err)
 	publicationPayload, err := proto.Marshal(&leapmuxv1.TabPublication{Creation: request.Creation, TabType: leapmuxv1.TabType_TAB_TYPE_BROWSER})
@@ -486,6 +496,7 @@ func TestInspectBrowserClose_RefusesAForeignTab(t *testing.T) {
 	requireRejection(t, last(browserAgentCaller("agent-tab"), "b-other"), codes.FailedPrecondition)
 	requireRejection(t, last(browserQuakeCaller(), "b-user"), codes.FailedPrecondition)
 	requireRejection(t, batch(browserAgentCaller("agent-tab"), "b-mine", "b-other"), codes.FailedPrecondition)
+	requireRejection(t, batch(browserQuakeCaller(), "b-user"), codes.FailedPrecondition)
 	requireNoRejection(t, last(browserAgentCaller("agent-tab"), "b-mine"))
 	requireNoRejection(t, last(browserUserCaller(), "b-other"))
 	requireNoRejection(t, batch(browserAgentCaller("agent-tab"), "b-mine"))
@@ -678,7 +689,7 @@ func TestBrowserTabShutdownWritesThePendingRewrite(t *testing.T) {
 	defer debounce.Close()
 	go session.navigate("http://localhost:5173/before-shutdown", svc.BrowserSessionChanged)
 	debounce.MustWait(ctx).MustRelease(ctx)
-	svc.flushBrowserURLRewrites()
+	svc.stopBrowserURLRewrites()
 	assert.Equal(t, "http://localhost:5173/before-shutdown", storedBrowserPayload(t, svc, "b-down").GetUrl())
 }
 
@@ -743,8 +754,10 @@ func TestBrowserTabCloseOfARefusedIDRemovesNothing(t *testing.T) {
 	keep := seedTabDirs(t, svc.DataDir, "kept-tab")
 	other := filepath.Join(svc.DataDir, "other")
 	require.NoError(t, os.MkdirAll(other, 0o700))
-	for _, id := range []string{"..", "../..", "a/../b", "/abs", "", strings.Repeat("x", tabcreation.MaxTabIDBytes+1)} {
+	for _, id := range refusedBrowserCloseIDs {
+		unlock := svc.browserTabs.lock(id)
 		svc.browserTabClosed(userid.MustNew("user-1"), id)
+		unlock()
 	}
 	for _, dir := range append(keep, other, filepath.Join(svc.DataDir, "browser")) {
 		assert.DirExists(t, dir)
@@ -798,7 +811,7 @@ func TestBrowserTabStateLockSerializesEachTabAndForgetsIt(t *testing.T) {
 // refused with Internal, and persists nothing.
 func TestCancelBrowserCreation_TheOwnerAndTheUserCancel(t *testing.T) {
 	t.Parallel()
-	svc, d, _ := setupTestService(t)
+	svc, d, fake := setupBrowserService(t)
 	for _, tc := range []struct {
 		tabID  string
 		caller channel.Caller
@@ -807,13 +820,37 @@ func TestCancelBrowserCreation_TheOwnerAndTheUserCancel(t *testing.T) {
 		{"b-users", browserUserCaller()},
 	} {
 		key := seedPendingBrowserCreation(t, svc, tc.tabID, "agent-tab")
+		registerStoredBrowserTab(t, svc, tc.tabID, "agent-tab")
 		w := newTestWriter()
 		dispatchBrowserCaller(d, tc.caller, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest(tc.tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER), w)
 		requireNoRejection(t, w)
 		row, err := svc.Queries.GetTabCreation(t.Context(), key)
 		require.NoError(t, err)
 		assert.Equal(t, creationCanceled, row.State, tc.tabID)
+
+		replay := newTestWriter()
+		dispatchBrowserCaller(d, browserAgentCaller("agent-tab"), leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest(tc.tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER), replay)
+		requireNoRejection(t, replay)
+		require.Len(t, replay.responsesSnapshot(), 1)
+		assert.Equal(t, w.responsesSnapshot()[0].GetPayload(), replay.responsesSnapshot()[0].GetPayload())
+
+		for _, foreign := range []channel.Caller{browserAgentCaller("other-agent"), browserQuakeCaller()} {
+			refused := newTestWriter()
+			dispatchBrowserCaller(d, foreign, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest(tc.tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER), refused)
+			assert.Equal(t, errForeignBrowserTab, requireRejection(t, refused, codes.FailedPrecondition).message)
+		}
+
+		var replayRequest leapmuxv1.RegisterTabPayloadRequest
+		require.NoError(t, proto.Unmarshal(row.RequestPayload, &replayRequest))
+		assert.True(t, proto.Equal(&replayRequest, &leapmuxv1.RegisterTabPayloadRequest{
+			Payload: browserTabPayload("", "agent-tab", ""),
+		}), "the completed cancellation keeps only the Browser owner")
+		assert.Empty(t, row.RuntimePayload)
 	}
+
+	closed, rowGone := fake.calls()
+	assert.Equal(t, []string{"user-1/b-own", "user-1/b-users"}, closed)
+	assert.Equal(t, []bool{true, true}, rowGone)
 
 	key := seedPendingBrowserCreation(t, svc, "b-garbled", "agent-tab")
 	_, err := svc.DB.ExecContext(t.Context(), "UPDATE tab_creations SET request_payload = X'FF' WHERE tab_id = ?", key.TabID)
@@ -896,7 +933,13 @@ func TestBrowserShutdownWritesThePendingRewriteBeforeTheBrowserStops(t *testing.
 	var storedAtStop *leapmuxv1.TabPayload
 	var readErr error
 	fake.mu.Lock()
-	fake.onShutdown = func() { storedAtStop, readErr = svc.TabPayloads.Get(context.Background(), "user-1", "b-shutdown") }
+	fake.onShutdown = func() {
+		storedAtStop, readErr = svc.TabPayloads.Get(context.Background(), "user-1", "b-shutdown")
+		session.navigate("http://localhost:5173/during-shutdown", svc.BrowserSessionChanged)
+		fake.mu.Lock()
+		delete(fake.sessions, "b-shutdown")
+		fake.mu.Unlock()
+	}
 	fake.mu.Unlock()
 	d.CloseAdmission()
 	svc.Shutdown()
@@ -907,6 +950,7 @@ func TestBrowserShutdownWritesThePendingRewriteBeforeTheBrowserStops(t *testing.
 	assert.LessOrEqual(t, budgets[0], 10*time.Second)
 	require.NoError(t, readErr)
 	assert.Equal(t, "http://localhost:5173/last", storedAtStop.GetBrowser().GetUrl(), "the rewrite ran before the browser stopped")
+	assert.Equal(t, "http://localhost:5173/during-shutdown", storedBrowserPayload(t, svc, "b-shutdown").GetUrl())
 }
 
 // The close inspections read each tab's stored kind: an agent's batch that
@@ -1010,4 +1054,90 @@ func TestBrowserSessionChangedSchedulesNothingWithoutANewURL(t *testing.T) {
 	svc.Browsers = nil
 	svc.BrowserSessionChanged("b-same")
 	assert.Zero(t, pendingRewrites())
+}
+
+func TestBrowserShutdownJoinsARewriteAlreadyWaitingForItsTab(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	svc, d, fake := setupBrowserService(t, withClock(clock))
+	const tabID = "b-shutdown-running"
+	registerStoredBrowserTab(t, svc, tabID, "")
+	session := openBrowserSession(t, d, fake, tabID)
+	debounce := clock.Trap().AfterFunc("browser", "url-rewrite")
+	defer debounce.Close()
+	go session.navigate("http://localhost:5173/last", svc.BrowserSessionChanged)
+	debounce.MustWait(ctx).MustRelease(ctx)
+
+	unlock := sync.OnceFunc(svc.browserTabs.lock(tabID))
+	t.Cleanup(unlock)
+	advance := clock.Advance(browserURLRewriteDebounce)
+	waitForBrowserTabLockReferences(t, svc, tabID, 2)
+
+	var storedAtStop *leapmuxv1.TabPayload
+	var readErr error
+	fake.mu.Lock()
+	fake.onShutdown = func() {
+		storedAtStop, readErr = svc.TabPayloads.Get(context.Background(), "user-1", tabID)
+	}
+	fake.mu.Unlock()
+
+	d.CloseAdmission()
+	done := make(chan struct{})
+	go func() {
+		svc.Shutdown()
+		close(done)
+	}()
+	// Shutdown must either wait at the tab lock or incorrectly close the
+	// browser while the rewrite still waits for it.
+	eventuallyTrue(t, "shutdown to reach the Browser tab", func() bool {
+		select {
+		case <-done:
+			return true
+		default:
+		}
+		svc.browserTabs.mu.Lock()
+		defer svc.browserTabs.mu.Unlock()
+		return svc.browserTabs.locks[tabID].refs == 3
+	})
+	unlock()
+	advance.MustWait(ctx)
+	<-done
+	require.NoError(t, readErr)
+	assert.Equal(t, "http://localhost:5173/last", storedAtStop.GetBrowser().GetUrl())
+}
+
+func TestBrowserBindingAndURLRewriteWaitForTheSameTabLock(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	svc, d, fake := setupBrowserService(t, withClock(clock))
+	const tabID = "b-binding-concurrent"
+	registerStoredBrowserTab(t, svc, tabID, "")
+	session := openBrowserSession(t, d, fake, tabID)
+	debounce := clock.Trap().AfterFunc("browser", "url-rewrite")
+	defer debounce.Close()
+	go session.navigate("http://localhost:5173/moved", svc.BrowserSessionChanged)
+	debounce.MustWait(ctx).MustRelease(ctx)
+
+	unlock := sync.OnceFunc(svc.browserTabs.lock(tabID))
+	t.Cleanup(unlock)
+	binding := make(chan *testResponseWriter, 1)
+	go func() {
+		binding <- callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceBindBrowserTabProcedure,
+			&leapmuxv1.BindBrowserTabRequest{TabId: tabID, AgentId: "agent-new"})
+	}()
+	waitForBrowserTabLockReferences(t, svc, tabID, 2)
+	advance := clock.Advance(browserURLRewriteDebounce)
+	waitForBrowserTabLockReferences(t, svc, tabID, 3)
+	before := storedBrowserPayload(t, svc, tabID)
+	assert.Empty(t, before.GetBoundAgentId())
+	assert.Equal(t, "http://localhost:5173/", before.GetUrl())
+
+	unlock()
+	require.Zero(t, browserAnswerError(<-binding).code)
+	advance.MustWait(ctx)
+	after := storedBrowserPayload(t, svc, tabID)
+	assert.Equal(t, "agent-new", after.GetBoundAgentId())
+	assert.Equal(t, "http://localhost:5173/moved", after.GetUrl())
 }

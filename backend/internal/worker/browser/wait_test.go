@@ -46,6 +46,42 @@ func TestWaitForTextThatAppearsLater(t *testing.T) {
 	assert.Equal(t, "p1", resp.GetTarget().GetPageId())
 }
 
+func TestWaitTimesOutDuringAnEvaluation(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	f := newSessionFixture(t, clock)
+	s := f.session("tab-wait-evaluation", "")
+	f.open(s)
+	started, release := make(chan struct{}), make(chan struct{})
+	f.server.hook("Runtime.evaluate", func(json.RawMessage) (any, error) {
+		close(started)
+		<-release
+		return map[string]any{"result": map[string]any{"type": "boolean", "value": true}}, nil
+	})
+	defer close(release)
+	done := make(chan *leapmuxv1.WaitForBrowserResponse, 1)
+	go func() {
+		resp, err := s.Wait(ctx, &leapmuxv1.WaitForBrowserRequest{
+			TimeoutMs: 100,
+			Condition: &leapmuxv1.WaitForBrowserRequest_Text{Text: "Saved"},
+		})
+		assert.NoError(t, err)
+		done <- resp
+	}()
+	<-started
+	clock.Advance(100 * time.Millisecond).MustWait(ctx)
+	var resp *leapmuxv1.WaitForBrowserResponse
+	select {
+	case resp = <-done:
+	case <-ctx.Done():
+		t.Fatal("the wait did not return while Chromium still held its reply")
+	}
+	require.NotNil(t, resp)
+	assert.False(t, resp.GetMet(), "an evaluation that finishes after the deadline cannot satisfy the wait")
+	assert.Equal(t, int64(100), resp.GetElapsedMs())
+}
+
 func TestWaitTimeoutDefaultsAndLimits(t *testing.T) {
 	t.Parallel()
 	clock := testutil.NewQuartzMock(t)

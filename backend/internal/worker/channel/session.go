@@ -1028,6 +1028,10 @@ func (s *channelSender) peekSendNeedsRekey() bool {
 // sendEncryptedAfter is sendEncrypted plus an optional hook that runs after the
 // final chunk is on the wire, while the SendGate frame permit is still held.
 func (s *channelSender) sendEncryptedAfter(requestID uint64, envelope *leapmuxv1.InnerMessage, afterFinal func()) error {
+	return s.sendEncryptedContext(context.Background(), requestID, envelope, afterFinal)
+}
+
+func (s *channelSender) sendEncryptedContext(ctx context.Context, requestID uint64, envelope *leapmuxv1.InnerMessage, afterFinal func()) error {
 	data, err := proto.Marshal(envelope)
 	if err != nil {
 		// Deliberately NOT ErrMessageRejected. That sentinel means "this
@@ -1047,8 +1051,17 @@ func (s *channelSender) sendEncryptedAfter(requestID uint64, envelope *leapmuxv1
 			len(data), s.maxReassembled, ErrMessageRejected)
 	}
 
-	return s.gate.Send(context.Background(), s.lifetime, requestID, data,
+	started := false
+	return s.gate.Send(ctx, s.lifetime, requestID, data,
 		func(chunk []byte, flags leapmuxv1.ChannelMessageFlags) error {
+			if !started {
+				// The gate can grant an uncontended permit to a canceled
+				// caller. Check again before encrypting the first frame.
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				started = true
+			}
 			frame, err := channelwire.SealChannelMessage(s.session, s.channelID, requestID, flags, chunk)
 			if err != nil {
 				return fmt.Errorf("encrypt inner message: %w", err)
@@ -1230,6 +1243,12 @@ func (b *boundSender) QueueStreamError(code int32, message string) {
 }
 
 func (b *boundSender) SendStream(msg *leapmuxv1.InnerStreamMessage) error {
+	return b.SendStreamContext(context.Background(), msg)
+}
+
+// SendStreamContext allows a canceled caller to withdraw a stream message
+// that has yet to start sending. An in-progress message sends every chunk.
+func (b *boundSender) SendStreamContext(ctx context.Context, msg *leapmuxv1.InnerStreamMessage) error {
 	slog.Debug("sending inner stream message",
 		"channel_id", b.sender.channelID,
 		"correlation_id", b.requestID,
@@ -1240,7 +1259,12 @@ func (b *boundSender) SendStream(msg *leapmuxv1.InnerStreamMessage) error {
 		"error_message", msg.GetError().GetMessage(),
 		"payload_len", len(msg.GetPayload()),
 	)
-	if err := b.sender.sendStream(b.requestID, msg); err != nil {
+	if err := b.sender.sendEncryptedContext(ctx, b.requestID, &leapmuxv1.InnerMessage{
+		Kind: &leapmuxv1.InnerMessage_Stream{Stream: msg},
+	}, nil); err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
 		return b.logSendFailure("inner stream message", err)
 	}
 	return nil

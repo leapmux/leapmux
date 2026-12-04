@@ -1,6 +1,6 @@
 import type { Message } from '@bufbuild/protobuf'
 import type { Accessor, Setter } from 'solid-js'
-import type { BrowserFrame, BrowserState } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { BrowserFrame, BrowserRestart, BrowserState } from '~/generated/proto/leapmux/v1/browser_pb'
 import { createSignal } from 'solid-js'
 import { BrowserSessionStatus } from '~/generated/proto/leapmux/v1/browser_pb'
 import { onStorageAccountChange } from '~/lib/browserStorage'
@@ -67,10 +67,10 @@ interface Entry {
   setFrame: Setter<BrowserFrameInfo | undefined>
   connection: Accessor<{ status: BrowserConnection, error: string | undefined }>
   setConnection: Setter<{ status: BrowserConnection, error: string | undefined }>
-  restartNotice: Accessor<boolean>
-  setRestartNotice: Setter<boolean>
-  /** The session reported SUSPENDED, and no READY has followed yet. */
-  suspendedSinceReady: boolean
+  restartNotice: Accessor<BrowserRestart | undefined>
+  setRestartNotice: Setter<BrowserRestart | undefined>
+  /** The restart whose ready state the store most recently reported. */
+  lastRestartId: string | undefined
   /** The lease that may write `connection`; see `BrowserConnectionLease`. */
   lease: object | undefined
 }
@@ -83,7 +83,7 @@ function createEntry(): Entry {
   const [connection, setConnection] = createSignal<{ status: BrowserConnection, error: string | undefined }>(IDLE, {
     equals: (a, b) => a.status === b.status && a.error === b.error,
   })
-  const [restartNotice, setRestartNotice] = createSignal(false)
+  const [restartNotice, setRestartNotice] = createSignal<BrowserRestart>()
   return {
     state,
     setState,
@@ -93,7 +93,7 @@ function createEntry(): Entry {
     setConnection,
     restartNotice,
     setRestartNotice,
-    suspendedSinceReady: false,
+    lastRestartId: undefined,
     lease: undefined,
   }
 }
@@ -119,8 +119,8 @@ export function createBrowserStore() {
     found.setState(undefined)
     found.setFrame(undefined)
     found.setConnection(IDLE)
-    found.setRestartNotice(false)
-    found.suspendedSinceReady = false
+    found.setRestartNotice(undefined)
+    found.lastRestartId = undefined
     found.lease = undefined
   }
 
@@ -166,38 +166,25 @@ export function createBrowserStore() {
     },
 
     /**
-     * Whether the tab's session came back from SUSPENDED and the pane has not
-     * told the user yet. The browser restarted, so the page was reloaded and
-     * its sign-ins are gone; the pane says so once per restart.
+     * The most recent ready restart that the pane still needs to show.
      */
-    restartNotice(tabId: string): boolean {
+    restartNotice(tabId: string): BrowserRestart | undefined {
       return entry(tabId).restartNotice()
     },
 
-    dismissRestartNotice(tabId: string): void {
-      entries.get(tabId)?.setRestartNotice(false)
+    dismissRestartNotice(tabId: string, restartId: string): void {
+      const found = entries.get(tabId)
+      if (found?.restartNotice()?.id === restartId)
+        found.setRestartNotice(undefined)
     },
 
     /** Store the state that the Worker reported, replacing the previous one. */
     applyState(tabId: string, state: BrowserState): void {
       const found = entry(tabId)
-      switch (state.status) {
-        case BrowserSessionStatus.SUSPENDED:
-          found.suspendedSinceReady = true
-          break
-        case BrowserSessionStatus.READY:
-          if (found.suspendedSinceReady)
-            found.setRestartNotice(true)
-          found.suspendedSinceReady = false
-          break
-        case BrowserSessionStatus.UNAVAILABLE:
-          // An unavailable browser did not restart: nothing came back.
-          found.suspendedSinceReady = false
-          break
-        default:
-          // STARTING is the step between SUSPENDED and READY, and keeps the
-          // flag; UNSPECIFIED states nothing.
-          break
+      const restart = state.restart
+      if (state.status === BrowserSessionStatus.READY && restart?.id && restart.id !== found.lastRestartId) {
+        found.lastRestartId = restart.id
+        found.setRestartNotice(restart)
       }
       found.setState(state)
     },

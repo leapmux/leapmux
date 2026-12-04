@@ -26,9 +26,12 @@ func sourceTree(t *testing.T, files ...string) string {
 	return real
 }
 
-func resolve(t *testing.T, root, given, project string, confirm func(string) bool) (string, bool) {
+func resolve(t *testing.T, root, given, project string, confirm func(sourceFile) bool) (string, bool) {
 	t.Helper()
 	file, ok := resolveSourcePath(root, newSourceIndex(root), given, project, confirm)
+	if ok {
+		require.NoError(t, file.file.Close())
+	}
 	return file.rel, ok
 }
 
@@ -47,13 +50,13 @@ func TestResolveSourcePath(t *testing.T) {
 	require.True(t, ok, "a dev-server path with one suffix match")
 	assert.Equal(t, "web/src/App.jsx", rel)
 
-	confirmB := func(abs string) bool { return filepath.Base(filepath.Dir(filepath.Dir(abs))) == "b" }
+	confirmB := func(file sourceFile) bool { return file.rel == "b/src/App.svelte" }
 	rel, ok = resolve(t, root, "src/App.svelte", "", confirmB)
 	require.True(t, ok, "two matches, of which one confirms")
 	assert.Equal(t, "b/src/App.svelte", rel)
-	_, ok = resolve(t, root, "src/App.svelte", "", func(string) bool { return false })
+	_, ok = resolve(t, root, "src/App.svelte", "", func(sourceFile) bool { return false })
 	assert.False(t, ok, "two matches, of which none confirms")
-	_, ok = resolve(t, root, "src/App.svelte", "", func(string) bool { return true })
+	_, ok = resolve(t, root, "src/App.svelte", "", func(sourceFile) bool { return true })
 	assert.False(t, ok, "two matches that both confirm")
 
 	_, ok = resolve(t, root, "Only.tsx", "", nil)
@@ -66,6 +69,30 @@ func TestResolveSourcePath(t *testing.T) {
 	rel, ok = resolve(t, root, "src/Card.tsx", filepath.Join(root, "web"), nil)
 	require.True(t, ok, "a relative path under $sdt_projectPath")
 	assert.Equal(t, "web/src/Card.tsx", rel)
+}
+
+func TestResolveSourcePathKeepsTheFileThatConfirmedTheLocation(t *testing.T) {
+	t.Parallel()
+	root := sourceTree(t, "a/src/App.tsx", "b/src/App.tsx")
+	first := filepath.Join(root, "a", "src", "App.tsx")
+	require.NoError(t, os.WriteFile(first, []byte("<button>Save</button>"), 0o600))
+	replacement := filepath.Join(root, "Replacement.tsx")
+	require.NoError(t, os.WriteFile(replacement, []byte("<div>Different file</div>"), 0o600))
+	element := sourceCheck{tag: "button", text: "Save"}
+	resolved, ok := resolveSourcePath(root, newSourceIndex(root), "/src/App.tsx", "", func(file sourceFile) bool {
+		if !confirmsSourceLine(file.file, 1, element) {
+			return false
+		}
+		require.NoError(t, os.Rename(first, filepath.Join(root, "Original.tsx")))
+		require.NoError(t, os.Rename(replacement, first))
+		return true
+	})
+	require.True(t, ok)
+	assert.Equal(t, "a/src/App.tsx", resolved.rel)
+	defer func() { require.NoError(t, resolved.file.Close()) }()
+	line, approximate := checkSourceLine(resolved.file, 1, element)
+	assert.Equal(t, 1, line)
+	assert.False(t, approximate, "the source check uses the same file as confirmation")
 }
 
 func TestResolveSourcePathRefusesLinksOut(t *testing.T) {
@@ -135,7 +162,7 @@ func TestResolveSourcePathProjectPathStaysInsideTheRoot(t *testing.T) {
 	t.Parallel()
 	root := sourceTree(t, "web/src/Card.tsx", "web/other/src/Card.tsx")
 	outside := sourceTree(t, "src/Card.tsx")
-	confirmOther := func(abs string) bool { return filepath.Base(filepath.Dir(filepath.Dir(abs))) == "other" }
+	confirmOther := func(file sourceFile) bool { return file.rel == "web/other/src/Card.tsx" }
 	rel, ok := resolve(t, root, "src/Card.tsx", outside, confirmOther)
 	require.True(t, ok, "the project path's file is outside the root, so the index resolves it")
 	assert.Equal(t, "web/other/src/Card.tsx", rel)
