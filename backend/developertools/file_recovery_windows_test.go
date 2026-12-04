@@ -65,7 +65,7 @@ func TestFileWriterRetriesWindowsSharingOnlyAfterRevalidation(t *testing.T) {
 					require.ErrorIs(t, err, ErrReviewChanged)
 					assertFileBytes(t, step.Path, "concurrent editor bytes")
 				} else {
-					require.ErrorContains(t, err, "reviewed completion script")
+					require.ErrorContains(t, err, "reviewed completion dependency")
 					assertFileBytes(t, step.Path, "original profile\n")
 				}
 				assertFileBytes(t, step.StagedPath, "updated profile\n")

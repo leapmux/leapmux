@@ -82,6 +82,7 @@ func openReviewedDirectoryOrMissing(path, ancestry string) (*reviewedDirectory, 
 }
 
 var errUncertainCapture = errors.New("the captured original no longer matches the reviewed file")
+var errUnverifiedStage = errors.New("cannot verify the staged file. Review the change again")
 
 func matchesCapturePlaceholder(slot observedFile, step *pb.SetupJournalStep) bool {
 	return step.CapturePlaceholderIdentity != "" && slot.mode.IsRegular() &&

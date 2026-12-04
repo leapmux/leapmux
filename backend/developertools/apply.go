@@ -343,7 +343,7 @@ func (h *Host) executeJournal(ctx context.Context, s journalStore, j *pb.SetupJo
 				}
 				if err != nil {
 					item.Outcome = pb.SetupOutcome_SETUP_OUTCOME_FAILED
-					if errors.Is(err, errUncertainCapture) {
+					if errors.Is(err, errUncertainCapture) || errors.Is(err, errUnverifiedStage) {
 						item.Outcome = pb.SetupOutcome_SETUP_OUTCOME_NEEDS_REVIEW
 					}
 					item.NextAction = pb.SetupRecovery_SETUP_RECOVERY_REVIEW_AGAIN

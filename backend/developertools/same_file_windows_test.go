@@ -61,7 +61,6 @@ func TestWindowsNewFileInheritsTheReviewedParentAccess(t *testing.T) {
 	require.Positive(t, inherited)
 	unrecognized := filepath.Join(parent.Name(), ".leapmux-unrecognized.new")
 	require.NoError(t, os.WriteFile(unrecognized, []byte("unrecognized scratch file"), 0o600))
-	step.StagedPath = unrecognized
 	writer := fileWriter{store: store, journal: journal, persist: func() error { return store.save(journal, false) },
 		afterPrepared: func(path string) {
 			require.Equal(t, step.Path, path)
@@ -81,6 +80,23 @@ func TestWindowsNewFileInheritsTheReviewedParentAccess(t *testing.T) {
 	actual, err := observeRegular(t.Context(), step.Path, false)
 	require.NoError(t, err)
 	assert.Equal(t, step.WindowsStagedObjectId, actual.identity.object)
+}
+
+func TestWindowsNewFileRefusesAnUnrecognizedRecordedStage(t *testing.T) {
+	store, journal, step := newFileWriterFixture(t)
+	require.NoError(t, os.Remove(step.Path))
+	absent, err := observeRegular(t.Context(), step.Path, false)
+	require.NoError(t, err)
+	step.BeforeIdentity, step.BeforeObjectId, step.BeforeDigest = absent.revision(), "", ""
+	step.StagedPath = filepath.Join(filepath.Dir(step.Path), ".leapmux-unrecognized.new")
+	require.NoError(t, os.WriteFile(step.StagedPath, []byte("existing file"), 0o600))
+
+	writer := fileWriter{store: store, journal: journal, persist: func() error { return store.save(journal, false) }}
+	err = writer.write(t.Context(), step)
+	require.ErrorIs(t, err, ErrReviewChanged)
+	require.ErrorIs(t, err, errUnverifiedStage)
+	assertFileBytes(t, step.StagedPath, "existing file")
+	assert.NoFileExists(t, step.Path)
 }
 
 func TestWindowsPublicationRequiresSupportedVolumes(t *testing.T) {

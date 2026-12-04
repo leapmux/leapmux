@@ -27,7 +27,11 @@ type windowsStageAccess struct {
 
 func (w fileWriter) writeNewWindowsFile(ctx context.Context, step *pb.SetupJournalStep, dst *reviewedDirectory) error {
 	if step.Progress == pb.SetupFileProgress_SETUP_FILE_PROGRESS_UNSPECIFIED {
+		resumingStage := step.StagedPath != ""
 		if err := w.prepareNewWindowsFile(ctx, step, dst); err != nil {
+			if resumingStage && errors.Is(err, ErrReviewChanged) {
+				return errors.Join(errUnverifiedStage, err)
+			}
 			return err
 		}
 	}

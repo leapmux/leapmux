@@ -82,7 +82,9 @@ func TestWindowsNewFileRecoveryAfterProcessExit(t *testing.T) {
 				})
 				require.NoError(t, err)
 				if tc.phase == "before identity" || tc.edit {
-					assert.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_NEEDS_REVIEW, response.Receipt.Items[0].Outcome)
+					item := response.Receipt.Items[0]
+					assert.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_NEEDS_REVIEW, item.Outcome, item.Detail)
+					assert.Equal(t, pb.SetupRecovery_SETUP_RECOVERY_REVIEW_AGAIN, item.NextAction)
 					require.NoFileExists(t, step.Path)
 					if tc.edit {
 						assertFileBytes(t, saved.StagedPath, "intervening stage edit")
