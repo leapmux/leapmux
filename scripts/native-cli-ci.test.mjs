@@ -73,12 +73,14 @@ describe('runHostedSetup', () => {
     expect(task.preconditions[0].sh).toBe('node scripts/native-cli-ci.mjs --assert-hosted')
     expect(task.env.LEAPMUX_NATIVE_SETUP_CHECKOUT).toBe('{{.ROOT_DIR}}')
     expect(task.deps).toContain('build-desktop')
-    expect(task.cmds[0]).toEqual({
-      cmd: 'cd frontend && bun run playwright install --only-shell chromium',
-      platforms: ['darwin'],
-    })
-    expect(task.cmds[1]).toContain('HostedDeveloperToolsSetup')
-    expect(task.cmds[1]).toContain('NativeSetupBrowserSignIn')
+    const install = task.cmds.findIndex(step => step.cmd === 'cd frontend && bun run playwright install --only-shell chromium')
+    expect(install).toBeGreaterThanOrEqual(0)
+    expect(task.cmds[install].platforms).toEqual(['darwin'])
+    const commands = task.cmds.map(step => typeof step === 'string'
+      ? step
+      : step.cmd ?? '')
+    for (const testName of ['HostedDeveloperToolsSetup', 'NativeSetupBrowserSignIn', 'native_setup_page.test.mjs'])
+      expect(commands.findIndex(command => command.includes(testName))).toBeGreaterThan(install)
   })
 })
 
