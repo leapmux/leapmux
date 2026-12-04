@@ -1,3 +1,4 @@
+import type { ListAvailableProvidersResponse } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { CloseTabResponse } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { ControlRequest } from '~/stores/control.store'
@@ -27,6 +28,7 @@ import { testControlRequest } from '~/test-support/controlRequests'
 import { installTestBridge } from '~/test-support/crdtBridge'
 import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
+import { availableProvidersResponse } from '~/test-support/workerRpcMocks'
 import { queueEditDraftKey } from '../chat/composer/draftIdentity'
 
 let publisher: ReturnType<typeof createCanonicalTabPublisher>
@@ -35,7 +37,7 @@ const mockCloseTab = vi.fn<(workerId: string, req: { tab?: { tabType: TabType, t
 const mockOpenAgent = vi.fn()
 const mockInterruptAgent = vi.fn()
 const mockUpdateAgentSettings = vi.fn()
-const mockListAvailableProviders = vi.fn().mockResolvedValue({ providers: [] })
+const mockListAvailableProviders = vi.fn<typeof workerAgent.listAvailableProviders>().mockResolvedValue(availableProvidersResponse([]))
 const mockShowWarnToast = vi.fn()
 const mockUpdateAgentGoal = vi.fn()
 const mockApproveAutoReviewDenial = vi.fn()
@@ -70,7 +72,7 @@ vi.mock('~/api/workerRpc', async (importOriginal) => {
       approveAutoReviewDenial: (...args: unknown[]) => mockApproveAutoReviewDenial(...args),
       respondAgentStartupPrompt: (...args: unknown[]) => mockRespondAgentStartupPrompt(...args),
       retryAgentTurn: (...args: unknown[]) => mockRetryAgentTurn(...args),
-      listAvailableProviders: (...args: unknown[]) => mockListAvailableProviders(...args),
+      listAvailableProviders: (...args: Parameters<typeof workerAgent.listAvailableProviders>) => mockListAvailableProviders(...args),
     },
   }
 })
@@ -219,7 +221,7 @@ describe('useAgentOperations', () => {
     vi.mocked(workerAgent.answerControl).mockResolvedValue(create(AnswerControlResponseSchema, { state: ControlResponseState.COMPLETED }))
     mockOpenAgent.mockReset()
     mockListAvailableProviders.mockReset()
-    mockListAvailableProviders.mockResolvedValue({ providers: [] })
+    mockListAvailableProviders.mockResolvedValue(availableProvidersResponse([]))
     localStorageClearForTests()
   })
 
@@ -227,9 +229,7 @@ describe('useAgentOperations', () => {
     it('uses the active agent tab provider for quick create', async () => {
       await createRoot(async (dispose) => {
         try {
-          mockListAvailableProviders.mockResolvedValue({
-            providers: [AgentProvider.CLAUDE_CODE, AgentProvider.CODEX],
-          })
+          mockListAvailableProviders.mockResolvedValue(availableProvidersResponse([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX]))
           mockOpenAgent.mockResolvedValue({
             agent: create(AgentInfoSchema, {
               id: 'new-agent',
@@ -270,9 +270,7 @@ describe('useAgentOperations', () => {
     it('opens on the target\'s worker and directory when one is given', async () => {
       await createRoot(async (dispose) => {
         try {
-          mockListAvailableProviders.mockResolvedValue({
-            providers: [AgentProvider.CLAUDE_CODE],
-          })
+          mockListAvailableProviders.mockResolvedValue(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
           mockOpenAgent.mockResolvedValue({
             agent: create(AgentInfoSchema, { id: 'new-agent', workerId: 'w-2', workingDir: '/other/worktree' }),
           })
@@ -298,18 +296,14 @@ describe('useAgentOperations', () => {
     it('chooses a provider from the target worker for quick open', async () => {
       await createRoot(async (dispose) => {
         try {
-          mockListAvailableProviders.mockResolvedValueOnce({
-            providers: [AgentProvider.CLAUDE_CODE],
-          })
+          mockListAvailableProviders.mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
           mockOpenAgent.mockResolvedValue({
             agent: create(AgentInfoSchema, { id: 'new-agent', workerId: 'w-2' }),
           })
           const { ops } = setup()
           await flush()
 
-          mockListAvailableProviders.mockResolvedValueOnce({
-            providers: [AgentProvider.CODEX],
-          })
+          mockListAvailableProviders.mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CODEX]))
           await ops.providerStore.refresh('w-2')
           await ops.handleOpenAgent(undefined, { workerId: 'w-2', workingDir: '/other/repo' })
 
@@ -326,9 +320,7 @@ describe('useAgentOperations', () => {
     it('falls back to the current tab context when no target is given', async () => {
       await createRoot(async (dispose) => {
         try {
-          mockListAvailableProviders.mockResolvedValue({
-            providers: [AgentProvider.CLAUDE_CODE],
-          })
+          mockListAvailableProviders.mockResolvedValue(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
           mockOpenAgent.mockResolvedValue({
             agent: create(AgentInfoSchema, { id: 'new-agent', workerId: 'w-1', workingDir: '/tmp' }),
           })
@@ -366,9 +358,7 @@ describe('useAgentOperations', () => {
     it('shows the active tab\'s branch until the worker reports, even across workers', async () => {
       await createRoot(async (dispose) => {
         try {
-          mockListAvailableProviders.mockResolvedValue({
-            providers: [AgentProvider.CLAUDE_CODE],
-          })
+          mockListAvailableProviders.mockResolvedValue(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
           mockOpenAgent.mockResolvedValue({
             agent: create(AgentInfoSchema, {
               id: 'new-agent',
@@ -425,9 +415,7 @@ describe('useAgentOperations', () => {
     it('prefers the response\'s own toplevel over the active tab\'s guess on the row', async () => {
       await createRoot(async (dispose) => {
         try {
-          mockListAvailableProviders.mockResolvedValue({
-            providers: [AgentProvider.CLAUDE_CODE],
-          })
+          mockListAvailableProviders.mockResolvedValue(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
           mockOpenAgent.mockResolvedValue({
             agent: create(AgentInfoSchema, {
               id: 'new-agent',
@@ -466,9 +454,7 @@ describe('useAgentOperations', () => {
     it('falls back to the MRU provider when the active tab is not an agent tab', async () => {
       await createRoot(async (dispose) => {
         try {
-          mockListAvailableProviders.mockResolvedValue({
-            providers: [AgentProvider.CLAUDE_CODE, AgentProvider.CODEX],
-          })
+          mockListAvailableProviders.mockResolvedValue(availableProvidersResponse([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX]))
           mockOpenAgent.mockResolvedValue({
             agent: create(AgentInfoSchema, {
               id: 'new-agent',
@@ -586,9 +572,7 @@ describe('useAgentOperations', () => {
     it('refuses before the worker RPC when the workspace has no projected tree', async () => {
       await createRoot(async (dispose) => {
         try {
-          mockListAvailableProviders.mockResolvedValue({
-            providers: [AgentProvider.CLAUDE_CODE],
-          })
+          mockListAvailableProviders.mockResolvedValue(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
           // The bridge delivers ws-1's tree; the shell answers for a
           // workspace the bootstrap never delivered, so placement has no
           // projected tile to resolve to.
@@ -612,9 +596,7 @@ describe('useAgentOperations', () => {
     it('does not record an MRU provider use when the open is refused', async () => {
       await createRoot(async (dispose) => {
         try {
-          mockListAvailableProviders.mockResolvedValue({
-            providers: [AgentProvider.CLAUDE_CODE, AgentProvider.CODEX],
-          })
+          mockListAvailableProviders.mockResolvedValue(availableProvidersResponse([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX]))
           const { ops } = setup('ws-never-bootstrapped')
 
           await flush()
@@ -1762,9 +1744,7 @@ describe('useAgentOperations', () => {
       await createRoot(async (dispose) => {
         try {
           mockShowWarnToast.mockClear()
-          mockListAvailableProviders.mockResolvedValue({
-            providers: [AgentProvider.CLAUDE_CODE],
-          })
+          mockListAvailableProviders.mockResolvedValue(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
           const { ops } = setup()
           await flush()
           expect(ops.providerStore.providers('w-1')).toEqual([AgentProvider.CLAUDE_CODE])
@@ -1778,7 +1758,7 @@ describe('useAgentOperations', () => {
 
     it('ignores a reply that arrives after its scope is disposed', async () => {
       mockShowWarnToast.mockClear()
-      let resolveList: (v: unknown) => void = () => {}
+      let resolveList: (value: ListAvailableProvidersResponse) => void = () => {}
       mockListAvailableProviders.mockImplementation(() => new Promise((r) => {
         resolveList = r
       }))
@@ -1793,9 +1773,7 @@ describe('useAgentOperations', () => {
       expect(mockListAvailableProviders).toHaveBeenCalledTimes(1)
 
       dispose()
-      resolveList({
-        providers: [AgentProvider.CLAUDE_CODE],
-      })
+      resolveList(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
       await flush()
       expect(ops.providerStore.providers('w-1')).toBeUndefined()
       expect(mockShowWarnToast).not.toHaveBeenCalled()
@@ -1806,24 +1784,20 @@ describe('useAgentOperations', () => {
     it('aborts the previous scan when a newer one starts', async () => {
       await createRoot(async (dispose) => {
         try {
-          const first = deferred<{ providers: AgentProvider[] }>()
+          const first = deferred<ListAvailableProvidersResponse>()
           mockListAvailableProviders.mockReturnValueOnce(first.promise)
           const { ops } = setup()
           await flush()
 
-          mockListAvailableProviders.mockResolvedValueOnce({
-            providers: [AgentProvider.CODEX],
-          })
+          mockListAvailableProviders.mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CODEX]))
           void ops.providerStore.refresh('w-1')
           await flush()
           expect(ops.providerStore.providers('w-1')).toEqual([AgentProvider.CODEX])
 
-          const signal = mockListAvailableProviders.mock.calls[0]?.[2].signal as AbortSignal
-          expect(signal.aborted).toBe(true)
+          const signal = mockListAvailableProviders.mock.calls[0]?.[2]?.signal
+          expect(signal?.aborted).toBe(true)
 
-          first.resolve({
-            providers: [AgentProvider.CLAUDE_CODE],
-          })
+          first.resolve(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
           await flush()
           expect(ops.providerStore.providers('w-1')).toEqual([AgentProvider.CODEX])
         }

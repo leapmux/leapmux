@@ -20,6 +20,7 @@ import { localStorageClearForTests, localStorageSet, PREFIX_WORKSPACE_GIT_MODE, 
 import { createRepoGitStore } from '~/stores/repoGit.store'
 /// <reference types="vitest/globals" />
 import { withPreferences } from '~/test-support/preferencesProvider'
+import { availableProvidersResponse } from '~/test-support/workerRpcMocks'
 import { NewWorkspaceDialog } from './NewWorkspaceDialog'
 import { gitModeStickyKey, readStickyGitMode } from './workspaceStartPoint'
 
@@ -66,9 +67,7 @@ vi.mock('~/api/workerRpc', () => ({
   workerAgent: {
     openAgent: vi.fn(),
     listAgentSessions: vi.fn(async () => ({ sessions: [] })),
-    listAvailableProviders: vi.fn(async () => ({
-      providers: [AgentProvider.CLAUDE_CODE],
-    })),
+    listAvailableProviders: vi.fn(async () => availableProvidersResponse([AgentProvider.CLAUDE_CODE])),
   },
   workerGit: {
     getGitWorkingTreeState: vi.fn(async () => ({ $typeName: 'leapmux.v1.GetGitWorkingTreeStateResponse', isDirty: false })),

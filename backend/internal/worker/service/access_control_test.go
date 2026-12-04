@@ -24,6 +24,7 @@ import (
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/rpcaccess"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -893,7 +894,9 @@ func TestListAvailableProvidersLetsTheOwnerRetryAnIncompleteScan(t *testing.T) {
 	require.Len(t, retried.responses, 1)
 	var response leapmuxv1.ListAvailableProvidersResponse
 	require.NoError(t, proto.Unmarshal(retried.responses[0].GetPayload(), &response))
-	assert.Equal(t, []leapmuxv1.AgentProvider{provider}, response.GetProviders())
+	require.Len(t, response.GetProviders(), 1)
+	assert.Equal(t, provider, response.GetProviders()[0].GetProvider())
+	assert.Equal(t, []leapmuxv1.PermissionPresetKind{agent.PermissionPresetSmart, agent.PermissionPresetBypass}, response.GetProviders()[0].GetPermissionPresets())
 	assert.Equal(t, 2, probes)
 }
 

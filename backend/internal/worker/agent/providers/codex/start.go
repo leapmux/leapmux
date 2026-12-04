@@ -257,7 +257,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		a.resumingThread.Store(false)
 		cleanup()
 		<-modelCatalog
-		return nil, err
+		return nil, &agent.PermissionPresetSessionError{ResumeHandle: thread.ID, Err: err}
 	}
 	// Under the lock: the read loop has been running since before the handshake
 	// and reads threadID through isMainThreadID on every routed notification.

@@ -44,7 +44,7 @@ func (d *phase2bWorkerDispatcher) DispatchWith(_ context.Context, _ channel.Call
 	case strings.HasSuffix(req.GetMethod(), "/InspectTerminalProcesses"):
 		writeProtoResponse(rw, &leapmuxv1.InspectTerminalProcessesResponse{Terminals: d.processes})
 	case strings.HasSuffix(req.GetMethod(), "/ListAvailableProviders"):
-		writeProtoResponse(rw, &leapmuxv1.ListAvailableProvidersResponse{Providers: d.providers})
+		writeProtoResponse(rw, &leapmuxv1.ListAvailableProvidersResponse{Providers: availableProviderRecords(d.providers...)})
 	case strings.HasSuffix(req.GetMethod(), "/ListAvailableShells"):
 		writeProtoResponse(rw, &leapmuxv1.ListAvailableShellsResponse{Shells: d.shells})
 	default:

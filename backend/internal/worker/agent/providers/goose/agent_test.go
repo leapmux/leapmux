@@ -161,12 +161,48 @@ func TestHelperProcessGooseCLI(*testing.T) {
 				return `{"models":{"currentModelId":"fast-model","availableModels":[{"modelId":"fast-model","name":"Fast Model"}]},"modes":{"currentModeId":"approve","availableModes":[{"id":"auto","name":"Auto"},{"id":"approve","name":"Approve"},{"id":"smart_approve","name":"Smart Approve"}]}}`, false, true
 			}
 			return "", false, false
-		case acp.MethodSessionSetConfigOption, acp.MethodSessionSetModel, acp.MethodSessionSetMode, acp.MethodSessionPrompt:
+		case acp.MethodSessionSetConfigOption, acp.MethodSessionSetMode:
+			if scenario == "mode-refused" {
+				return `{"code":-32602,"message":"unknown permission mode"}`, true, true
+			}
+			return `{}`, false, true
+		case acp.MethodSessionSetModel, acp.MethodSessionPrompt:
 			return `{}`, false, true
 		default:
 			return "", false, false
 		}
 	})
+}
+
+func TestStartGooseCLI_ReportsPermissionPresetRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		preset *leapmuxv1.PermissionPreset
+	}{
+		{name: "raw mode selection"},
+		{name: "preset selects the mode", preset: &leapmuxv1.PermissionPreset{
+			Kind:    agent.PermissionPresetSmart,
+			Options: Registration().PermissionPresets[agent.PermissionPresetSmart],
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			installFakeGooseCLI(t, "mode-refused")
+			provider, err := Start(t.Context(), agent.Options{
+				AgentID:                  "goose-mode-refused",
+				WorkingDir:               t.TempDir(),
+				Shell:                    testutil.TestShell(),
+				Options:                  map[string]string{agent.OptionIDPermissionMode: contracts.GooseModeSmartApprove},
+				RequiredPermissionPreset: tc.preset,
+			}, agent.NewProviderServices(&agenttest.Sink{}))
+			require.Nil(t, provider)
+			require.ErrorContains(t, err, "unknown permission mode")
+			if tc.preset != nil {
+				require.ErrorIs(t, err, agent.ErrPermissionPresetUnavailable)
+			} else {
+				require.NotErrorIs(t, err, agent.ErrPermissionPresetUnavailable)
+			}
+		})
+	}
 }
 
 func TestStartGooseCLI_NewSessionHandshake(t *testing.T) {

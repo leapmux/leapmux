@@ -28,9 +28,10 @@ type openAgentArgs struct {
 	Options map[string]string
 	// PermissionPreset asks the Worker to add the options of a standard
 	// permission preset to Options. UNSPECIFIED adds none.
-	PermissionPreset leapmuxv1.PermissionPresetKind
-	WorkingDir       string
-	InitialMessage   *string
+	PermissionPreset          leapmuxv1.PermissionPresetKind
+	PreferredPermissionPreset leapmuxv1.PermissionPresetKind
+	WorkingDir                string
+	InitialMessage            *string
 	// SessionID resumes the agent's earlier session (`--resume`).
 	SessionID string
 	// ForkSource identifies the source agent whose conversation history is forked.
@@ -151,14 +152,15 @@ func openAgentAndAddTab(ctx context.Context, c control.Peer, w workerCall, args 
 		opts = map[string]string{}
 	}
 	request := &leapmuxv1.OpenAgentRequest{
-		Creation:         creation,
-		AgentProvider:    args.Provider,
-		Options:          opts,
-		PermissionPreset: args.PermissionPreset,
-		Title:            args.Title,
-		WorkingDir:       args.WorkingDir,
-		GitSetup:         args.GitSetup,
-		InitialMessage:   args.InitialMessage,
+		Creation:                  creation,
+		AgentProvider:             args.Provider,
+		Options:                   opts,
+		PermissionPreset:          args.PermissionPreset,
+		PreferredPermissionPreset: args.PreferredPermissionPreset,
+		Title:                     args.Title,
+		WorkingDir:                args.WorkingDir,
+		GitSetup:                  args.GitSetup,
+		InitialMessage:            args.InitialMessage,
 	}
 	switch {
 	case args.ForkSource != nil:

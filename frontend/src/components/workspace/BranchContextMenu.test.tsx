@@ -7,6 +7,7 @@ import { AvailableProvidersContext, createAvailableProvidersStore } from '~/hook
 import { GitMode } from '~/hooks/useGitModeState'
 import { stubBranchMenuActions } from '~/test-support/branchMenu'
 import { withPreferences } from '~/test-support/preferencesProvider'
+import { availableProvidersResponse } from '~/test-support/workerRpcMocks'
 import { BranchContextMenu } from './BranchContextMenu'
 
 // Children contract: BranchContextMenu wraps a DropdownMenu with the three
@@ -16,9 +17,7 @@ import { BranchContextMenu } from './BranchContextMenu'
 
 vi.mock('~/api/workerRpc', () => ({
   workerAgent: {
-    listAvailableProviders: vi.fn(async () => ({
-      providers: [AgentProvider.CLAUDE_CODE, AgentProvider.CODEX],
-    })),
+    listAvailableProviders: vi.fn(async () => availableProvidersResponse([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX])),
   },
   workerTerminal: {
     listAvailableShells: vi.fn(async () => ({

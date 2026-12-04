@@ -28,13 +28,16 @@ type presetWorker struct {
 const (
 	presetAutoMode   = "auto"
 	presetBypassMode = "bypassPermissions"
+	smartPreset      = leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_SMART
+	bypassPreset     = leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_BYPASS
+	presetWorkerID   = "worker-A"
 )
 
 // presetSourceInfo is the caller's own agent: a Claude agent in Default
 // mode, whose provider offers Smart and Bypass.
 func presetSourceInfo(id string) *leapmuxv1.AgentInfo {
 	return &leapmuxv1.AgentInfo{
-		Id: id, Title: "Source", WorkerId: "worker-A", WorkingDir: "/repo",
+		Id: id, Title: "Source", WorkerId: presetWorkerID, WorkingDir: "/repo",
 		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 		OptionGroups: []*leapmuxv1.AvailableOptionGroup{
 			{Id: optionids.Model, CurrentValue: "opus"},
@@ -57,7 +60,7 @@ func startPresetIPC(t *testing.T, selfID string, settingsResponse *leapmuxv1.Upd
 	}
 	tab := &leapmuxv1.WorkspaceTab{
 		Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: selfID},
-		WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A",
+		WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: presetWorkerID,
 	}
 	startPhase3BIPC(t,
 		func(method string, _ []byte) (proto.Message, error) {
@@ -69,13 +72,18 @@ func startPresetIPC(t *testing.T, selfID string, settingsResponse *leapmuxv1.Upd
 			case leapmuxv1connect.WorkspaceServiceLocateTileProcedure:
 				return &leapmuxv1.LocateTileResponse{WorkspaceId: "ws-1"}, nil
 			case leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure:
-				return &leapmuxv1.GetWorkerResponse{Worker: &leapmuxv1.Worker{Id: "worker-A", Online: true}}, nil
+				return &leapmuxv1.GetWorkerResponse{Worker: &leapmuxv1.Worker{Id: presetWorkerID, Online: true}}, nil
 			default:
 				return &leapmuxv1.ListTabsResponse{Tabs: []*leapmuxv1.WorkspaceTab{tab}}, nil
 			}
 		},
 		func(method string, body []byte) (proto.Message, error) {
 			switch method {
+			case leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure:
+				return &leapmuxv1.ListAvailableProvidersResponse{Providers: []*leapmuxv1.AvailableAgentProvider{
+					{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, PermissionPresets: []leapmuxv1.PermissionPresetKind{smartPreset, bypassPreset}},
+					{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE},
+				}}, nil
 			case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
 				return &leapmuxv1.ListAgentsResponse{Agents: []*leapmuxv1.AgentInfo{presetSourceInfo(selfID)}}, nil
 			case leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:
@@ -87,7 +95,7 @@ func startPresetIPC(t *testing.T, selfID string, settingsResponse *leapmuxv1.Upd
 				w.opens = append(w.opens, &req)
 				w.mu.Unlock()
 				return &leapmuxv1.OpenAgentResponse{
-					Agent: &leapmuxv1.AgentInfo{Id: req.GetCreation().GetTabId(), WorkerId: "worker-A", Title: req.GetTitle()},
+					Agent: &leapmuxv1.AgentInfo{Id: req.GetCreation().GetTabId(), WorkerId: presetWorkerID, Title: req.GetTitle()},
 					Publication: &leapmuxv1.PublishedTab{
 						Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: req.GetCreation().GetTabId()},
 						WorkspaceId: req.GetCreation().GetPlacement().GetWorkspaceId(),
@@ -111,7 +119,7 @@ func startPresetIPC(t *testing.T, selfID string, settingsResponse *leapmuxv1.Upd
 	)
 	t.Setenv(controlenv.TabIDVariable, selfID)
 	t.Setenv(controlenv.TabTypeVariable, "agent")
-	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+	t.Setenv(controlenv.WorkerIDVariable, presetWorkerID)
 	return w
 }
 
@@ -153,6 +161,33 @@ func TestAgentOpen_WithoutPermissionsSendsNoPreset(t *testing.T) {
 	req := w.lastOpen(t)
 	assert.Equal(t, leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED, req.GetPermissionPreset())
 	assert.Equal(t, "plan", req.GetOptions()[optionids.PermissionMode])
+}
+
+func TestAgentOpen_PrefersSmartWithoutRequiringIt(t *testing.T) {
+	w := startPresetIPC(t, fullTestID("self-ag"), nil)
+
+	runControl(t, "agent", "open", "--provider", "claude", "--prefer-permissions", "smart", "--no-focus").Data(t)
+
+	req := w.lastOpen(t)
+	assert.Equal(t, smartPreset, req.GetPreferredPermissionPreset())
+	assert.Zero(t, req.GetPermissionPreset())
+	assert.NotContains(t, req.GetOptions(), optionids.PermissionMode)
+}
+
+func TestAgentProviders_ListsPresetsBeforeOpeningATab(t *testing.T) {
+	startPresetIPC(t, fullTestID("self-ag"), nil)
+
+	t.Setenv(controlenv.TabIDVariable, "")
+	t.Setenv(controlenv.TabTypeVariable, "")
+	data := runControl(t, "agent", "providers", "--worker", "self").Data(t)
+	rows := data["providers"].([]any)
+	require.Len(t, rows, 2)
+	claude := rows[0].(map[string]any)
+	assert.Contains(t, claude["aliases"], "claude")
+	assert.Equal(t, []any{"smart", "bypass"}, claude["permission_presets"])
+	openCode := rows[1].(map[string]any)
+	assert.Contains(t, openCode["aliases"], "opencode")
+	assert.Equal(t, []any{}, openCode["permission_presets"])
 }
 
 // A fork clones the source's settings. The preset replaces the cloned value of
@@ -255,12 +290,15 @@ func TestPermissionsFlag_RefusesAnInvalidValue(t *testing.T) {
 		args    []string
 		message string
 	}{
-		"agent set with an unknown preset":   {[]string{"agent", "set", agID, "--permissions", "yolo"}, `--permissions is "yolo"; use smart or bypass`},
-		"agent set with an empty preset":     {[]string{"agent", "set", agID, "--permissions", " "}, "--permissions is empty"},
-		"agent set with a capitalized word":  {[]string{"agent", "set", agID, "--permissions", "Bypass"}, `--permissions is "Bypass"`},
-		"agent open with an unknown preset":  {[]string{"agent", "open", "--permissions", "unspecified"}, `--permissions is "unspecified"`},
-		"agent fork with an unknown preset":  {[]string{"agent", "fork", agID, "--permissions", "ask"}, `--permissions is "ask"`},
-		"agent set with nothing else to set": {[]string{"agent", "set", agID}, "nothing to set"},
+		"agent set with an unknown preset":    {[]string{"agent", "set", agID, "--permissions", "yolo"}, `--permissions is "yolo"; use smart or bypass`},
+		"agent set with an empty preset":      {[]string{"agent", "set", agID, "--permissions", " "}, "--permissions is empty"},
+		"agent set with a capitalized word":   {[]string{"agent", "set", agID, "--permissions", "Bypass"}, `--permissions is "Bypass"`},
+		"agent open with an unknown preset":   {[]string{"agent", "open", "--permissions", "unspecified"}, `--permissions is "unspecified"`},
+		"agent open with both preset flags":   {[]string{"agent", "open", "--permissions", "smart", "--prefer-permissions", "smart"}, "choose either"},
+		"agent open preferring bypass":        {[]string{"agent", "open", "--prefer-permissions", "bypass"}, `--prefer-permissions is "bypass"`},
+		"agent open with an empty preference": {[]string{"agent", "open", "--prefer-permissions", ""}, `--prefer-permissions is ""`},
+		"agent fork with an unknown preset":   {[]string{"agent", "fork", agID, "--permissions", "ask"}, `--permissions is "ask"`},
+		"agent set with nothing else to set":  {[]string{"agent", "set", agID}, "nothing to set"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := runControl(t, append(tc.args, "--hub", "https://stub.invalid")...).requireFailure(t, cli.CodeUsage)

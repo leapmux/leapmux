@@ -889,11 +889,14 @@ func New(cfg Config) *Service {
 }
 
 func (svc *Service) startAgent(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
-	start := svc.startAgentFn
-	if start == nil {
-		start = svc.Agents.StartAgent
+	return svc.startAgentWithTurnReset(ctx, opts, sink, svc.agentLauncher())
+}
+
+func (svc *Service) agentLauncher() agentLauncher {
+	if svc.startAgentFn != nil {
+		return svc.startAgentFn
 	}
-	return svc.startAgentWithTurnReset(ctx, opts, sink, start)
+	return svc.Agents.StartAgent
 }
 
 // startAgentWithTurnReset retires stopped-process controls and reconciles queue

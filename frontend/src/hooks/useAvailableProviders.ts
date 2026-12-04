@@ -41,7 +41,7 @@ export function createAvailableProvidersStore() {
     let discovered: AgentProvider[]
     try {
       const response = await workerAgent.listAvailableProviders(workerId, {}, { signal: request.signal })
-      discovered = [...response.providers]
+      discovered = response.providers.map(available => available.provider)
     }
     catch (error) {
       if (!request.signal.aborted) {

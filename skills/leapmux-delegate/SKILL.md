@@ -15,31 +15,51 @@ Read the **leapmux** skill first for preflight, addressing, waiting, and safety 
 
 Before spawning agents:
 
-1. Check available Workers and providers (`leapmux worker list`, `leapmux agent providers`) and current git state (`leapmux git status`).
+1. Check available Workers with `leapmux worker list` and current git state with `leapmux git status`. Run `leapmux agent providers --worker "$WORKER" --json` to check the selected Worker's provider aliases and `permission_presets` before opening a tab.
 2. Split the task into **disjoint file or module slices** so two agents never modify the same files concurrently.
 3. Give each agent a short, descriptive `--title` (for example `parser-fix`, `cli-docs`) and its own git worktree branch (`--worktree <branch>`).
 
 ## 2. Launch Parallel Agents in Isolated Worktrees
 
-Write each detailed assignment under `.leapmux/tmp/` (`mkdir -p .leapmux/tmp` first) and pass `--file` so multiline prompts never break shell quoting:
+Use Smart for delegated implementation when the selected provider offers it. Pass `--prefer-permissions smart` so the Worker uses ordinary settings if it cannot apply the complete preset during startup. If the provider's `permission_presets` omits `smart`, you can omit the flag too. Use `--permissions bypass` only when the user explicitly authorizes Bypass for this work.
+
+Write each assignment under `.leapmux/tmp/` and pass it with `--file`. Start a background watcher in the coordinator's agent tab immediately after each successful launch. Run the following in one shell to keep the launch, watcher, and child IDs together.
 
 ```sh
+mkdir -p .leapmux/tmp
+
+watch_child() {
+  (
+    if leapmux agent wait "$1" --until waiting_for_user --timeout 20m >/dev/null; then
+      leapmux agent send self "Child agent $1 needs input. Run leapmux agent requests $1." --steer
+    fi
+  ) </dev/null >".leapmux/tmp/watch-$1.log" 2>&1 &
+}
+
 A1=$(leapmux agent open \
+  --worker "$WORKER" \
+  --provider "$PROVIDER" \
+  --prefer-permissions smart \
   --worktree feat/parser-fix \
   --base main \
   --title parser-fix \
   --no-focus \
   --file .leapmux/tmp/brief-parser-fix.md \
-  -q)
+  -q) && watch_child "$A1"
 
 A2=$(leapmux agent open \
+  --worker "$WORKER" \
+  --provider "$PROVIDER" \
+  --prefer-permissions smart \
   --worktree feat/cli-docs \
   --base main \
   --title cli-docs \
   --no-focus \
   --file .leapmux/tmp/brief-cli-docs.md \
-  -q)
+  -q) && watch_child "$A2"
 ```
+
+The watcher sends one alert per wait. Its redirected input and output allow the launch command to return while it waits. When the coordinator receives the alert, inspect the child's current requests. If the coordinator will continue other work after resolving the prompt, re-arm the watcher once the child leaves `waiting_for_user`. For a longer delegation, start another watcher after the previous one times out. Keep one watcher per child.
 
 Every delegated brief must state:
 
@@ -50,7 +70,7 @@ Every delegated brief must state:
 
 ## 3. Wait Without Polling and Triage Prompts
 
-Block until any active child finishes or asks for input. Because `agent wait --any` matches initial states, pass only the still-active child IDs on each iteration (dropping finished `idle` children) and loop until all children are `idle`:
+When you are ready to supervise the children directly, block until any active child finishes or asks for input. Because `agent wait --any` matches initial states, pass only the still-active child IDs on each iteration (dropping finished `idle` children) and loop until all children are `idle`:
 
 ```sh
 leapmux agent wait "$A1" "$A2" --any --timeout 20m

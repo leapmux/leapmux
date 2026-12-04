@@ -92,7 +92,9 @@ Start a new agent in a new tab.
 - smart: select the provider's safety-assisted approval policy.
 - bypass: skip routine approval prompts. Provider rules still apply.
 
-The command fails with invalid_argument when the provider offers no such preset, and when `--permission-mode` or `--option` sets one of the preset's axes to another value. "agent get" lists the provider's standard presets. The agent's session determines which presets can apply.
+The command fails with invalid_argument when the provider offers no such preset, and when `--permission-mode` or `--option` sets one of the preset's axes to another value. "agent providers" lists the presets each provider registers. The agent's session determines which presets can apply.
+
+`--prefer-permissions` smart selects Smart when the provider can apply the complete preset. If the provider cannot select it, or an explicit option conflicts with it, the Worker uses the ordinary launch settings. Choose either `--prefer-permissions` or `--permissions`.
 
 `--request-id` makes a retry safe. A second run with the same request id and the same arguments opens no second agent: it prints the agent that the first run opened, and it queues the `--message` no second time. A run with the same request id and other arguments fails with conflict.
 
@@ -112,6 +114,7 @@ leapmux agent open [prompt] [flags]
 | `--model string` | model |
 | `--effort string` | reasoning effort |
 | `--permission-mode string` | permission mode |
+| `--prefer-permissions string` | prefer Smart permissions when the provider can select them (one of: smart) |
 | `--option string` | provider option as key=value; repeat it for more than one; "agent get `--options`" lists them (repeatable) |
 | `--title string` | tab title (default: the worker picks one) |
 | `-m, --message string` | queue a first message with the agent creation ("-" reads stdin) |
@@ -143,6 +146,9 @@ A=$(leapmux agent open --provider claude --message "Run the tests" -q)
 
 # Start a Codex agent with the Bypass permission preset.
 leapmux agent open --provider codex --permissions bypass
+
+# Use Smart permissions when the provider offers them.
+leapmux agent open --prefer-permissions smart
 
 # Start an agent with a positional prompt.
 leapmux agent open --provider claude "Review the diff"
@@ -1323,7 +1329,7 @@ leapmux agent request-status 87a19d5f 550e8400-e29b-41d4-a716-446655440000 --jso
 
 ### `leapmux agent providers`
 
-List the agent providers that a worker offers.
+List the providers and their registered permission presets on a worker.
 
 ```text
 leapmux agent providers [flags]

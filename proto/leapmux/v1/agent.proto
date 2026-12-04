@@ -327,6 +327,10 @@ message OpenAgentRequest {
   // refuses a preset that the provider does not offer, and a preset that sets
   // an option to another value than `options` gives it.
   PermissionPresetKind permission_preset = 12;
+  // Prefer Smart when the provider can select the complete preset. Use the
+  // ordinary launch options if the preset is unavailable or conflicts with an
+  // explicit option. Mutually exclusive with permission_preset.
+  PermissionPresetKind preferred_permission_preset = 13;
 }
 
 message OpenAgentResponse {
@@ -1666,7 +1670,14 @@ enum PermissionPresetSettlement {
 message ListAvailableProvidersRequest {}
 
 message ListAvailableProvidersResponse {
-  repeated AgentProvider providers = 1;
+  repeated AvailableAgentProvider providers = 1;
+}
+
+message AvailableAgentProvider {
+  AgentProvider provider = 1;
+  // Preset kinds registered by the provider. Native session policy can narrow
+  // which values the provider can select at startup.
+  repeated PermissionPresetKind permission_presets = 2;
 }
 
 // ListAgentSessions offers the sessions a user can resume in one working

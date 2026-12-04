@@ -20,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
+	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
 
@@ -85,8 +86,13 @@ setting that the composer menu offers, whatever the provider calls it:
   - bypass: skip routine approval prompts. Provider rules still apply.
 The command fails with invalid_argument when the provider offers no such
 preset, and when --permission-mode or --option sets one of the preset's
-axes to another value. "agent get" lists the provider's standard presets.
-The agent's session determines which presets can apply.
+axes to another value. "agent providers" lists the presets each provider
+registers. The agent's session determines which presets can apply.
+
+--prefer-permissions smart selects Smart when the provider can apply the
+complete preset. If the provider cannot select it, or an explicit option
+conflicts with it, the Worker uses the ordinary launch settings.
+Choose either --prefer-permissions or --permissions.
 
 --request-id makes a retry safe. A second run with the same request id and
 the same arguments opens no second agent: it prints the agent that the first
@@ -95,6 +101,7 @@ request id and other arguments fails with conflict.`,
 			Examples: []cli.Example{
 				{Comment: "Start an agent beside this tab and keep its id.", Command: `A=$(leapmux agent open --provider claude --message "Run the tests" -q)`},
 				{Comment: "Start a Codex agent with the Bypass permission preset.", Command: "leapmux agent open --provider codex --permissions bypass"},
+				{Comment: "Use Smart permissions when the provider offers them.", Command: "leapmux agent open --prefer-permissions smart"},
 				{Comment: "Start an agent with a positional prompt.", Command: `leapmux agent open --provider claude "Review the diff"`},
 				{Comment: "Start an agent in a new git worktree.", Command: "leapmux agent open --worktree fix-flaky-spec --base main"},
 				{Comment: "Continue an earlier session that \"agent sessions\" lists.", Command: "leapmux agent open --provider claude --resume 4f6c1e0a-9b7d-4c2e-8f3a-2d5b6c7e8f90"},
@@ -107,9 +114,11 @@ request id and other arguments fails with conflict.`,
 				fs.String("effort", "", "reasoning effort")
 				fs.String("permission-mode", "", "permission mode")
 				addPermissionsFlag(fs)
+				fs.String(preferPermissionsFlag, "", "prefer Smart permissions when the provider can select them")
+				cli.SetEnum(fs, preferPermissionsFlag, "smart")
 				fs.StringArray("option", nil, `provider option as key=value; repeat it for more than one; "agent get --options" lists them`)
 				fs.String("title", "", "tab title (default: the worker picks one)")
-				for _, name := range []string{"provider", "model", "effort", "permission-mode", permissionsFlag, "option", "title"} {
+				for _, name := range []string{"provider", "model", "effort", "permission-mode", permissionsFlag, preferPermissionsFlag, "option", "title"} {
 					cli.SetFlagGroup(fs, name, "Agent")
 				}
 				fs.StringP("message", "m", "", `queue a first message with the agent creation ("-" reads stdin)`)
@@ -521,7 +530,7 @@ A message that another agent sent prints its sender after its source, and
 		cli.SetCommandGroup(newAgentRequestStatusCommand(), "Transcript & Inspection"),
 		cli.SetCommandGroup(withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:   "providers",
-			Short: "List the agent providers that a worker offers",
+			Short: "List the providers and their registered permission presets on a worker",
 			Examples: []cli.Example{
 				{Command: "leapmux agent providers"},
 				{Command: "leapmux agent providers --worker name:build-box"},
@@ -961,6 +970,8 @@ type providerRow struct {
 	// Aliases lists every spelling that --provider accepts for the
 	// provider, the canonical one first.
 	Aliases []string `json:"aliases" table:"ALIASES"`
+	// PermissionPresets lists the registered names before native discovery.
+	PermissionPresets []string `json:"permission_presets" table:"PERMISSION PRESETS"`
 }
 
 // providerList is the result of `agent providers`.
@@ -995,8 +1006,13 @@ func runAgentProviders(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	rows := make([]providerRow, 0, len(resp.GetProviders()))
-	for _, p := range resp.GetProviders() {
-		rows = append(rows, providerRow{Name: agentProviderName(p), Aliases: agentlabels.AliasesFor(p)})
+	for _, available := range resp.GetProviders() {
+		provider := available.GetProvider()
+		presets := make([]string, 0, len(available.GetPermissionPresets()))
+		for _, kind := range available.GetPermissionPresets() {
+			presets = append(presets, optionids.PermissionPresetName(kind))
+		}
+		rows = append(rows, providerRow{Name: agentProviderName(provider), Aliases: agentlabels.AliasesFor(provider), PermissionPresets: presets})
 	}
 	return providerList{Providers: rows}, nil
 }
@@ -1077,11 +1093,11 @@ func resolveProvider(ctx context.Context, raw string, list providerListerFn) (le
 		return 0, cli.Newf(cli.CodeConflict, "the worker has no agent provider installed").
 			WithHint("install a provider on the worker, or pass --provider")
 	case 1:
-		return providers[0], nil
+		return providers[0].GetProvider(), nil
 	default:
 		names := make([]string, 0, len(providers))
 		for _, p := range providers {
-			names = append(names, agentlabels.DisplayName(p))
+			names = append(names, agentlabels.DisplayName(p.GetProvider()))
 		}
 		return 0, cli.Usagef("the worker offers more than one provider (%s)", strings.Join(names, ", ")).
 			WithHint("pass --provider to choose one")

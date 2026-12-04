@@ -127,6 +127,16 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	// the pending claim and the provider's resume argument. The confirmed
 	// session column stays empty until the provider reports its identity.
 	agentProvider := agent.ProviderOrDefault(r.GetAgentProvider())
+	if kind := r.GetPreferredPermissionPreset(); kind != leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
+		if kind != agent.PermissionPresetSmart {
+			sendInvalidArgument(sender, "Smart is the only preferred permission preset")
+			return
+		}
+		if r.GetPermissionPreset() != leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
+			sendInvalidArgument(sender, "choose either a required or preferred permission preset")
+			return
+		}
+	}
 	var (
 		resumeSessionID   string
 		forkSourceAgentID string
@@ -477,6 +487,7 @@ func (svc *Service) finishAgentCreation(op *creationOperation, sender channel.Re
 	opts.Options = runtime.Options
 	request := op.request.(*leapmuxv1.OpenAgentRequest)
 	opts.RequiredPermissionPreset = svc.Agents.Registry().PermissionPreset(row.AgentProvider, request.GetPermissionPreset())
+	opts.PreferredPermissionPreset = svc.Agents.Registry().PreferredPermissionPreset(row.AgentProvider, request.GetPreferredPermissionPreset(), request.GetOptions())
 	opts.NewSessionDefaultOptionIDs = runtime.DefaultedIDs
 	opts.ExtraEnv = remoteEnvs
 	response := &leapmuxv1.OpenAgentResponse{Agent: svc.agentToProto(&row, svc.agentLivenessOf(&row), nil), Publication: publication}

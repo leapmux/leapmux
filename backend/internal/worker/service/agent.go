@@ -1311,15 +1311,20 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 		// should never take as long as the MCP-heavy agent handshake.
 		ctx, cancel := context.WithTimeout(ctx, svc.agentAPITimeout())
 		defer cancel()
-		providers, complete := svc.Agents.Registry().ListAvailable(ctx, svc.agentShell(), svc.agentLoginShell())
+		registry := svc.Agents.Registry()
+		providers, complete := registry.ListAvailable(ctx, svc.agentShell(), svc.agentLoginShell())
 		if !complete {
 			// The shell may fail before any executable lookup runs.
 			sendUnavailable(sender, "provider scan did not finish; retry")
 			return
 		}
-		sendProtoResponse(sender, &leapmuxv1.ListAvailableProvidersResponse{
-			Providers: providers,
-		})
+		available := make([]*leapmuxv1.AvailableAgentProvider, 0, len(providers))
+		for _, provider := range providers {
+			available = append(available, &leapmuxv1.AvailableAgentProvider{
+				Provider: provider, PermissionPresets: registry.PermissionPresetKinds(provider),
+			})
+		}
+		sendProtoResponse(sender, &leapmuxv1.ListAvailableProvidersResponse{Providers: available})
 	})
 
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, dispatchPlain, handleWatchEvents(svc))
@@ -2082,7 +2087,7 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 	svc.broadcastAgentStarting(&dbAgent, phase2Msg, gitStatus, nil)
 	agent.TraceStartupPhase(agentID, "before_start_agent")
 	startedOpts := agentOpts
-	confirmedSettings, startErr := svc.startAgent(ctx, agentOpts, sink)
+	confirmedSettings, appliedPreference, startErr := svc.startAgentWithPermissionPreference(ctx, initialOpts, agentOpts, sink)
 	agent.TraceStartupPhase(agentID, "after_start_agent")
 
 	// Re-read to detect whether CloseTab landed during startup
@@ -2154,6 +2159,17 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 		slog.Warn("agent startup: failed to refresh settings before active persist", "agent_id", agentID, "error", err)
 	}
 	latestOpts, confirmedForPersist := resolveConfirmedStartupSettings(svc.Agents.Registry(), startedOpts, initialOpts, confirmedSettings, &dbAgent)
+	unchangedOptions := maps.Equal(initialOpts.Options, latestOpts.Options)
+	if appliedPreference != nil && !unchangedOptions {
+		if samePermissionPresetAxes(appliedPreference, initialOpts.Options, latestOpts.Options) {
+			latestOpts.Options = svc.optionsWithPermissionPreference(latestOpts.AgentProvider, latestOpts.Options, appliedPreference)
+		} else {
+			for id := range appliedPreference.GetOptions() {
+				delete(confirmedForPersist, id)
+			}
+		}
+	}
+	latestOpts.PreferredPermissionPreset = nil
 
 	activeDbAgent, err := svc.persistConfirmedAgentSettingsPreservingStartedSettings(agentID, dbAgent.Options, latestOpts, confirmedForPersist, dbAgent.OptionGroups)
 	if err != nil {
@@ -2169,7 +2185,7 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 	// resets the effort to auto and so needs a relaunch) returns false; we
 	// relaunch below so the switch takes effect rather than being silently dropped.
 	relaunch := false
-	if !maps.Equal(initialOpts.Options, latestOpts.Options) {
+	if !unchangedOptions {
 		if !svc.Agents.UpdateSettings(agentID, latestOpts.Options).AppliedLive {
 			relaunch = true
 		}

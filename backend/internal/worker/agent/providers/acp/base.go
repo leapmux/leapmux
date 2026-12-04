@@ -2988,8 +2988,15 @@ func (b *Base) ApplyPermissionModeStartup(handshake *SessionResult, opts agentap
 	return b.applySecondaryStartup(handshake, opts, requestedModel, func() error {
 		b.applyHandshakeMode(handshake, defaultMode)
 		b.finishSessionUpdates()
-		return b.applyStartupPermissionMode(
-			opts.PermissionMode(), opts.NewSessionDefaultOptionIDs[agentapi.OptionIDPermissionMode])
+		mode := opts.PermissionMode()
+		err := b.applyStartupPermissionMode(mode, opts.NewSessionDefaultOptionIDs[agentapi.OptionIDPermissionMode])
+		// A native reply to the mode write can refuse the preset before the
+		// Manager receives a settings snapshot for this session.
+		var refusal *providerkit.JSONRPCResponseError
+		if mode == opts.RequiredPermissionPreset.GetOptions()[agentapi.OptionIDPermissionMode] && errors.As(err, &refusal) {
+			return fmt.Errorf("%w: %w", agentapi.ErrPermissionPresetUnavailable, err)
+		}
+		return err
 	})
 }
 

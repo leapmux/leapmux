@@ -163,6 +163,9 @@ type Options struct {
 	// RequiredPermissionPreset holds an explicit selection that this startup must
 	// confirm. It comes from the request that starts or replaces the process.
 	RequiredPermissionPreset *leapmuxv1.PermissionPreset
+	// PreferredPermissionPreset is an optional selection for initial creation.
+	// The service attempts it with the baseline in Options available for fallback.
+	PreferredPermissionPreset *leapmuxv1.PermissionPreset
 	// CommitPendingPermissionPreset records the validated selection before the
 	// Manager publishes the running process. The provider never receives it.
 	CommitPendingPermissionPreset func(context.Context) error
@@ -199,8 +202,8 @@ type Options struct {
 // the option map remains the single representation.
 func (o Options) Get(id string) string { return o.Options[id] }
 
-// CheckRequiredPermissionPreset rejects a fallback for an explicitly selected
-// preset. valueFor reads the options the provider can select or has confirmed.
+// CheckRequiredPermissionPreset checks every option of the required preset.
+// valueFor reads the options the provider can select or has confirmed.
 func (o Options) CheckRequiredPermissionPreset(valueFor func(string) string) error {
 	preset := o.RequiredPermissionPreset
 	if preset == nil || PermissionPresetMatches(preset.GetOptions(), valueFor) {

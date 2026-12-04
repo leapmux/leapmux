@@ -73,10 +73,14 @@ func TestCodexStartupRequiresTheExplicitPermissionPreset(t *testing.T) {
 			}
 			require.ErrorIs(t, err, agent.ErrPermissionPresetUnavailable)
 			assert.Nil(t, started)
+			var refusedSession *agent.PermissionPresetSessionError
 			if test.threadStarts {
 				assert.FileExists(t, marker)
+				require.ErrorAs(t, err, &refusedSession)
+				assert.Equal(t, "thread-1", refusedSession.ResumeHandle)
 			} else {
 				assert.NoFileExists(t, marker)
+				assert.NotErrorAs(t, err, &refusedSession)
 			}
 		})
 	}

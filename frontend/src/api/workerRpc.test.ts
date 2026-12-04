@@ -123,13 +123,23 @@ describe('callWorker retries an Unavailable reply', () => {
     callWorkerMock
       .mockRejectedValueOnce(unavailable())
       .mockResolvedValueOnce({
-        providers: [1],
+        providers: [
+          {
+            provider: 1,
+            permissionPresets: [1],
+          },
+        ],
       })
 
     const p = workerAgent.listAvailableProviders('w-1')
     await vi.advanceTimersByTimeAsync(200)
     await expect(p).resolves.toEqual({
-      providers: [1],
+      providers: [
+        {
+          provider: 1,
+          permissionPresets: [1],
+        },
+      ],
     })
     expect(callWorkerMock).toHaveBeenCalledTimes(2)
   })

@@ -62,6 +62,16 @@ var (
 	ErrPermissionPresetConflict = errors.New("the permission preset conflicts with an option of the request")
 )
 
+// PermissionPresetSessionError reports a preset refusal after the provider
+// opened a native session. A startup retry can resume that session.
+type PermissionPresetSessionError struct {
+	ResumeHandle string
+	Err          error
+}
+
+func (e *PermissionPresetSessionError) Error() string { return e.Err.Error() }
+func (e *PermissionPresetSessionError) Unwrap() error { return e.Err }
+
 // validatePermissionPresets refuses a preset that could not select anything:
 //
 //   - a kind that is UNSPECIFIED or not a PermissionPresetKind value;
@@ -115,6 +125,18 @@ func (r *Registry) PermissionPreset(provider leapmuxv1.AgentProvider, kind leapm
 	return &leapmuxv1.PermissionPreset{Kind: kind, Options: maps.Clone(options)}
 }
 
+// PreferredPermissionPreset returns the whole preset when the provider offers
+// it and the request agrees with every explicitly set option it selects.
+func (r *Registry) PreferredPermissionPreset(provider leapmuxv1.AgentProvider, kind leapmuxv1.PermissionPresetKind, requested map[string]string) *leapmuxv1.PermissionPreset {
+	preset := r.PermissionPreset(provider, kind)
+	for id, value := range preset.GetOptions() {
+		if current, set := requested[id]; set && current != value {
+			return nil
+		}
+	}
+	return preset
+}
+
 // ValidatePermissionPresetSelection checks the complete preset against the
 // live catalog. An unchanged option may already have the required value.
 func ValidatePermissionPresetSelection(preset *leapmuxv1.PermissionPreset, groups []*leapmuxv1.AvailableOptionGroup) error {
@@ -136,10 +158,15 @@ func ValidatePermissionPresetSelection(preset *leapmuxv1.PermissionPreset, group
 func (r *Registry) PermissionPresets(provider leapmuxv1.AgentProvider) []*leapmuxv1.PermissionPreset {
 	presets := r.byProvider[provider].PermissionPresets
 	published := make([]*leapmuxv1.PermissionPreset, 0, len(presets))
-	for _, kind := range slices.Sorted(maps.Keys(presets)) {
+	for _, kind := range r.PermissionPresetKinds(provider) {
 		published = append(published, &leapmuxv1.PermissionPreset{Kind: kind, Options: maps.Clone(presets[kind])})
 	}
 	return published
+}
+
+// PermissionPresetKinds lists the provider's registered presets in enum order.
+func (r *Registry) PermissionPresetKinds(provider leapmuxv1.AgentProvider) []leapmuxv1.PermissionPresetKind {
+	return slices.Sorted(maps.Keys(r.byProvider[provider].PermissionPresets))
 }
 
 // ApplyPermissionPreset returns options with the provider's preset of kind

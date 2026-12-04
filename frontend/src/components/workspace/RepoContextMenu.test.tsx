@@ -6,13 +6,12 @@ import { workerAgent, workerTerminal } from '~/api/workerRpc'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { stubBranchMenuActions } from '~/test-support/branchMenu'
 import { withPreferences } from '~/test-support/preferencesProvider'
+import { availableProvidersResponse } from '~/test-support/workerRpcMocks'
 import { RepoContextMenu } from './RepoContextMenu'
 
 vi.mock('~/api/workerRpc', () => ({
   workerAgent: {
-    listAvailableProviders: vi.fn(async () => ({
-      providers: [AgentProvider.CLAUDE_CODE],
-    })),
+    listAvailableProviders: vi.fn(async () => availableProvidersResponse([AgentProvider.CLAUDE_CODE])),
   },
   workerTerminal: {
     listAvailableShells: vi.fn(async () => ({

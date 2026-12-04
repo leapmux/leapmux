@@ -279,7 +279,7 @@ func appendRetryPositionalPrompt(inv *cli.Invocation, parts []string) []string {
 func buildAgentOpenRetryCmd(inv *cli.Invocation, requestID string) string {
 	parts := []string{"leapmux", "agent", "open"}
 	parts = appendSharedOpenRetryFlags(inv, parts, []string{
-		"provider", "model", "effort", "permission-mode", "permissions", "title",
+		"provider", "model", "effort", "permission-mode", permissionsFlag, preferPermissionsFlag, "title",
 		"message", "file", "resume", "dir", "worktree", "use-worktree",
 		"checkout", "new-branch", "base", "workspace", "tile", "worker",
 		"before", "after",

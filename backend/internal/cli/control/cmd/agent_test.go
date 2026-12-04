@@ -75,12 +75,20 @@ func TestResolveProvider_EmptyAutoPicksWhenWorkerHasOne(t *testing.T) {
 		assert.Equal(t, leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure, method)
 		resp, ok := out.(*leapmuxv1.ListAvailableProvidersResponse)
 		require.True(t, ok)
-		resp.Providers = []leapmuxv1.AgentProvider{leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}
+		resp.Providers = availableProviderRecords(leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
 		return nil
 	}
 	got, err := resolveProvider(context.Background(), "", list)
 	require.NoError(t, err)
 	assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, got)
+}
+
+func availableProviderRecords(providers ...leapmuxv1.AgentProvider) []*leapmuxv1.AvailableAgentProvider {
+	records := make([]*leapmuxv1.AvailableAgentProvider, 0, len(providers))
+	for _, provider := range providers {
+		records = append(records, &leapmuxv1.AvailableAgentProvider{Provider: provider})
+	}
+	return records
 }
 
 // TestResolveProvider_EmptyAmbiguousReturnsTypedError pins the disambig
@@ -91,10 +99,10 @@ func TestResolveProvider_EmptyAutoPicksWhenWorkerHasOne(t *testing.T) {
 func TestResolveProvider_EmptyAmbiguousReturnsTypedError(t *testing.T) {
 	list := func(_ context.Context, _ string, _ proto.Message, out proto.Message) error {
 		resp := out.(*leapmuxv1.ListAvailableProvidersResponse)
-		resp.Providers = []leapmuxv1.AgentProvider{
+		resp.Providers = availableProviderRecords(
 			leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 			leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
-		}
+		)
 		return nil
 	}
 	_, err := resolveProvider(context.Background(), "", list)

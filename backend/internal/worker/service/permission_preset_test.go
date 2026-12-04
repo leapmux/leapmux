@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -129,6 +131,187 @@ func TestOpenAgent_RefusesAnExplicitEmptyPermissionPresetOption(t *testing.T) {
 	msg := requireInvalidArgument(t, w)
 	assert.Contains(t, msg, `the bypass permission preset sets "permissionMode" to "bypassPermissions", and the request sets it to ""`)
 	assert.Zero(t, countAgentRows(t, svc))
+}
+
+func TestOpenAgent_PrefersTheWholePermissionPreset(t *testing.T) {
+	t.Parallel()
+
+	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+	const profileID = contracts.CodexOptionPermissionProfile
+	for _, tc := range []struct {
+		name             string
+		options          map[string]string
+		reportedMode     string
+		firstError       error
+		wantAttempts     []leapmuxv1.PermissionPresetKind
+		wantMode         string
+		wantProfile      string
+		wantFailure      string
+		wantResumeHandle string
+	}{
+		{
+			name: "each Smart option is confirmed", reportedMode: codex.ModeApproveForMe,
+			wantAttempts: []leapmuxv1.PermissionPresetKind{agent.PermissionPresetSmart},
+			wantMode:     codex.ModeApproveForMe, wantProfile: codex.ProfileWorkspace,
+		},
+		{
+			name: "a partial confirmation restores ordinary options", reportedMode: codex.ModeAskForApproval,
+			wantAttempts: []leapmuxv1.PermissionPresetKind{agent.PermissionPresetSmart, 0},
+			wantMode:     codex.ModeAskForApproval, wantProfile: codex.ProfileReadOnly,
+		},
+		{
+			name:         "retry resumes the native session that refused Smart",
+			firstError:   &agent.PermissionPresetSessionError{ResumeHandle: "existing-thread", Err: agent.ErrPermissionPresetUnavailable},
+			wantAttempts: []leapmuxv1.PermissionPresetKind{agent.PermissionPresetSmart, 0},
+			wantMode:     codex.ModeAskForApproval, wantProfile: codex.ProfileReadOnly, wantResumeHandle: "existing-thread",
+		},
+		{
+			name: "a conflicting explicit option takes precedence", options: map[string]string{agent.OptionIDPermissionMode: codex.ModeUnlessTrusted},
+			wantAttempts: []leapmuxv1.PermissionPresetKind{0},
+			wantMode:     codex.ModeUnlessTrusted, wantProfile: codex.ProfileReadOnly,
+		},
+		{
+			name: "an unrelated startup failure is returned", firstError: errors.New("native transport failed"),
+			wantAttempts: []leapmuxv1.PermissionPresetKind{agent.PermissionPresetSmart},
+			wantMode:     codex.ModeAskForApproval, wantProfile: codex.ProfileReadOnly, wantFailure: "native transport failed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			registration, ok := testRegistry.Registration(provider)
+			require.True(t, ok)
+			registration.ProviderOptionDefaults = maps.Clone(registration.ProviderOptionDefaults)
+			registration.ProviderOptionDefaults[profileID] = codex.ProfileReadOnly
+			svc, d, w := setupTestService(t, withRegistry(agenttest.MustNewRegistry(registration)))
+			defer drainAllInFlight(svc)
+			var launches []agent.Options
+			svc.startAgentFn = func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
+				launches = append(launches, opts)
+				return svc.Agents.StartAgentWith(ctx, opts, sink, func(_ context.Context, opts agent.Options, _ agent.ProviderServices) (agent.Agent, error) {
+					if len(launches) == 1 && tc.firstError != nil {
+						return nil, tc.firstError
+					}
+					mode := opts.PermissionMode()
+					if len(launches) == 1 && tc.reportedMode != "" {
+						mode = tc.reportedMode
+					}
+					return &presetCatalogAgent{RunningAgent: agenttest.NewRunningAgent(opts.AgentID), groups: []*leapmuxv1.AvailableOptionGroup{
+						{Id: agent.OptionIDPermissionMode, CurrentValue: mode},
+						{Id: profileID, CurrentValue: opts.Get(profileID)},
+						{Id: contracts.CodexOptionCollaborationMode, CurrentValue: opts.Get(contracts.CodexOptionCollaborationMode)},
+					}}, nil
+				})
+			}
+			options := map[string]string{contracts.CodexOptionCollaborationMode: codex.CollaborationPlan}
+			maps.Copy(options, tc.options)
+			dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
+				WorkingDir: initRepo(t), AgentProvider: provider, Options: options,
+				PreferredPermissionPreset: agent.PermissionPresetSmart,
+			}, w)
+			require.Empty(t, w.errors)
+			require.Len(t, w.responses, 1)
+			svc.AgentStartup.WaitForInFlight()
+			require.Len(t, launches, len(tc.wantAttempts))
+			for i, kind := range tc.wantAttempts {
+				assert.Equal(t, kind, launches[i].RequiredPermissionPreset.GetKind())
+				assert.Equal(t, codex.CollaborationPlan, launches[i].Get(contracts.CodexOptionCollaborationMode))
+				if kind == agent.PermissionPresetSmart {
+					assert.Equal(t, codex.ModeApproveForMe, launches[i].PermissionMode())
+					assert.Equal(t, codex.ProfileWorkspace, launches[i].Get(profileID))
+				}
+			}
+			last := launches[len(launches)-1]
+			assert.Equal(t, tc.wantResumeHandle, last.Session.ResumeID())
+			if last.RequiredPermissionPreset == nil {
+				assert.Equal(t, tc.wantMode, last.PermissionMode())
+				assert.Equal(t, tc.wantProfile, last.Get(profileID))
+			}
+			row, err := svc.Queries.GetAgentByID(t.Context(), last.AgentID)
+			require.NoError(t, err)
+			if tc.wantFailure == "" {
+				assert.Empty(t, row.StartupError)
+			} else {
+				assert.Contains(t, row.StartupError, tc.wantFailure)
+			}
+			assert.Equal(t, tc.wantFailure == "", svc.Agents.HasAgent(last.AgentID))
+			stored := parseOptions(row.Options)
+			assert.Equal(t, tc.wantMode, stored[agent.OptionIDPermissionMode])
+			assert.Equal(t, tc.wantProfile, stored[profileID])
+			assert.Equal(t, codex.CollaborationPlan, stored[contracts.CodexOptionCollaborationMode])
+		})
+	}
+}
+
+func TestOpenAgent_UsesOrdinarySettingsWhenSmartIsUnregistered(t *testing.T) {
+	t.Parallel()
+	svc, d, w := setupTestService(t)
+	defer drainAllInFlight(svc)
+	var launches []agent.Options
+	svc.startAgentFn = func(_ context.Context, opts agent.Options, _ agent.ProviderServices) (map[string]string, error) {
+		launches = append(launches, opts)
+		return nil, nil
+	}
+
+	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
+		WorkingDir: initRepo(t), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE,
+		PreferredPermissionPreset: agent.PermissionPresetSmart,
+	}, w)
+	require.Empty(t, w.errors)
+	require.Len(t, w.responses, 1)
+	svc.AgentStartup.WaitForInFlight()
+	require.Len(t, launches, 1)
+	assert.Nil(t, launches[0].RequiredPermissionPreset)
+}
+
+func TestOpenAgent_UsesOrdinaryStartupWhenDefaultsAlreadySelectSmart(t *testing.T) {
+	t.Parallel()
+	svc, d, w := setupTestService(t)
+	defer drainAllInFlight(svc)
+	var launches []agent.Options
+	svc.startAgentFn = func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
+		launches = append(launches, opts)
+		return svc.Agents.StartAgentWith(ctx, opts, sink, func(_ context.Context, opts agent.Options, _ agent.ProviderServices) (agent.Agent, error) {
+			// Claude can fall back to Default when its Auto mode is unavailable.
+			return &presetCatalogAgent{RunningAgent: agenttest.NewRunningAgent(opts.AgentID), groups: []*leapmuxv1.AvailableOptionGroup{
+				{Id: agent.OptionIDPermissionMode, CurrentValue: contracts.ClaudeModeDefault},
+			}}, nil
+		})
+	}
+	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
+		WorkingDir: initRepo(t), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		PreferredPermissionPreset: agent.PermissionPresetSmart,
+	}, w)
+	require.Empty(t, w.errors)
+	svc.AgentStartup.WaitForInFlight()
+	require.Len(t, launches, 1, "the normal provider fallback needs one process")
+	assert.Equal(t, contracts.ClaudeModeAuto, launches[0].PermissionMode())
+	assert.Nil(t, launches[0].RequiredPermissionPreset)
+	assert.True(t, svc.Agents.HasAgent(launches[0].AgentID))
+	assert.Equal(t, contracts.ClaudeModeDefault, onlyAgentOptions(t, svc)[agent.OptionIDPermissionMode])
+}
+
+func TestOpenAgent_RejectsInvalidPermissionPreferences(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		preferred leapmuxv1.PermissionPresetKind
+		required  leapmuxv1.PermissionPresetKind
+		message   string
+	}{
+		{agent.PermissionPresetBypass, 0, "Smart is the only preferred permission preset"},
+		{agent.PermissionPresetSmart, agent.PermissionPresetBypass, "choose either a required or preferred permission preset"},
+	} {
+		t.Run(tc.message, func(t *testing.T) {
+			t.Parallel()
+			svc, d, w := setupTestService(t)
+			defer drainAllInFlight(svc)
+			dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
+				WorkingDir: initRepo(t), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+				PreferredPermissionPreset: tc.preferred, PermissionPreset: tc.required,
+			}, w)
+			assert.Contains(t, requireInvalidArgument(t, w), tc.message)
+			assert.Zero(t, countAgentRows(t, svc))
+		})
+	}
 }
 
 // ---------- UpdateAgentSettings ----------

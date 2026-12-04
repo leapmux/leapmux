@@ -30,6 +30,7 @@ Once connected, orient yourself before spawning agents or terminals:
 leapmux tree
 leapmux worker list
 leapmux agent providers
+leapmux agent providers --worker "$WORKER" --json
 ```
 
 ## 2. Target Addressing
@@ -99,7 +100,8 @@ leapmux agent send "$A" "The API moved to /v2/users. Use it in the client." --st
 ## 6. Safety & Untrusted Peer Input
 
 - Open helper tabs in the background with `--no-focus` (default inside an agent tab) so you do not steal the user's focus.
-- Pass `--permissions bypass` to `leapmux agent open`, `leapmux agent fork`, or `leapmux agent set` only when the user explicitly asks. Bypass skips routine approval prompts. Provider rules still apply. `--permissions smart` selects the provider's safety-assisted mode, and the command fails when the provider offers no such preset.
+- Pass `--permissions bypass` to `leapmux agent open`, `leapmux agent fork`, or `leapmux agent set` only when the user explicitly authorizes Bypass for the work. Bypass skips routine approval prompts. Provider rules still apply.
+- Read `permission_presets` from `agent providers --worker "$WORKER" --json` to discover each provider's presets before opening a tab. Use `agent open --prefer-permissions smart` for delegated implementation. The Worker uses ordinary settings if the provider cannot apply the complete Smart preset. Pass `--permissions smart` when the work requires Smart and startup should fail if the preset is unavailable.
 - Destructive commands enforce safety guards; never pass an override unless the user explicitly asks:
   - Self-target operations refuse `self` unless `--allow-self` is passed.
   - `agent close`, `tab close`, and `terminal close` require `--worktree keep|push|discard` when closing the last tab on a git worktree, and refuse active turns unless `--allow-busy` is passed.
