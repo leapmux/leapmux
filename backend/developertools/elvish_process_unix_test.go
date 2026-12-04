@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -46,7 +47,7 @@ func TestElvishVerificationReapsItsNativeChild(t *testing.T) {
 				ready, err := os.OpenFile(readyPath, os.O_RDWR|unix.O_NONBLOCK, 0)
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = ready.Close() })
-				testutil.WriteExecutable(t, exe, body+"printf 1 > "+quoteSh(readyPath)+"\n"+tc.body)
+				writeElvishVerificationFixture(t, exe, tc.label, body+"printf 1 > "+quoteSh(readyPath)+"\n"+tc.body)
 				results := make(chan error, 1)
 				go func() { results <- verifySpelling(ctx, h, account, target, "lmx") }()
 				received := make(chan error, 1)
@@ -73,7 +74,7 @@ func TestElvishVerificationReapsItsNativeChild(t *testing.T) {
 					t.Fatalf("the probe exited before cancellation: %v", err)
 				}
 			} else {
-				testutil.WriteExecutable(t, exe, body+tc.body)
+				writeElvishVerificationFixture(t, exe, tc.label, body+tc.body)
 				probeErr = verifySpelling(ctx, h, account, target, "lmx")
 			}
 			child, err := os.ReadFile(pidPath)
@@ -83,6 +84,7 @@ func TestElvishVerificationReapsItsNativeChild(t *testing.T) {
 			var status unix.WaitStatus
 			_, err = unix.Wait4(pid, &status, unix.WNOHANG, nil)
 			require.ErrorIs(t, err, unix.ECHILD)
+			require.ErrorIs(t, unix.Kill(pid, 0), unix.ESRCH)
 			switch {
 			case tc.cancel:
 				require.ErrorIs(t, probeErr, context.Canceled)
@@ -93,4 +95,22 @@ func TestElvishVerificationReapsItsNativeChild(t *testing.T) {
 			}
 		})
 	}
+}
+
+const testElvishVerificationModeEnv = "LEAPMUX_TEST_ELVISH_VERIFICATION_MODE"
+
+func writeElvishVerificationFixture(t *testing.T, path, mode, script string) {
+	t.Helper()
+	if runtime.GOOS != "darwin" {
+		testutil.WriteExecutable(t, path, script)
+		return
+	}
+	// The Darwin launcher verifies a signed Mach-O image. Reuse the signed
+	// test binary to record the same process events as the shell fixture.
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	image, err := os.ReadFile(executable)
+	require.NoError(t, err)
+	testutil.WriteExecutable(t, path, string(image))
+	t.Setenv(testElvishVerificationModeEnv, mode)
 }

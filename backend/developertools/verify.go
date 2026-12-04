@@ -235,6 +235,8 @@ func verificationFailureDetail(failure error) string {
 		return "The completion inputs changed during verification. Refresh the destination to verify the current files."
 	case errors.Is(failure, context.DeadlineExceeded):
 		return "Shell verification timed out."
+	case errors.Is(failure, errVerificationImageUnprovable):
+		return "macOS could not verify the identity of this shell executable. Select its signed executable in Setup or check both completions in your shell."
 	case errors.Is(failure, errBashScriptMissing):
 		return "The expected Bash completion script is missing."
 	case errors.Is(failure, errBashLoaderUnavailable):

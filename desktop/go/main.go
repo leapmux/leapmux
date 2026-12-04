@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 
+	"github.com/leapmux/leapmux/developertools"
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/util/clockjump"
 	"github.com/leapmux/leapmux/util/procutil"
@@ -29,6 +30,9 @@ const (
 )
 
 func main() {
+	if code, handled := developertools.RunShellVerificationHelper(os.Args[1:]); handled {
+		os.Exit(code)
+	}
 	// The solo worker this sidecar runs can start this executable again as a
 	// provider helper, with no argument (see worker.RunAgentHelper). The check
 	// comes before run sets up logging: the helper's stderr reaches the

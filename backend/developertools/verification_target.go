@@ -296,7 +296,7 @@ func (h *Host) finalizeVerificationEvidence(ctx context.Context, s journalStore,
 
 type verificationExecutable struct {
 	entry    observedFile
-	object   fileIdentity
+	object   observedFile
 	resolved string
 	revision string
 }
@@ -325,7 +325,7 @@ func executableEvidence(ctx context.Context, scan *inventory, path string) (veri
 		return verificationExecutable{}, ErrReviewChanged
 	}
 	return verificationExecutable{
-		entry: entry, object: object.identity, resolved: resolved,
+		entry: entry, object: object, resolved: resolved,
 		revision: digestParts(lexicalPath, entry.revision(), resolved, object.revision()),
 	}, nil
 }

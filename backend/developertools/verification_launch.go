@@ -19,7 +19,7 @@ func openVerificationExecutable(executable verificationExecutable) (*os.File, er
 		return nil, errors.Join(ErrReviewChanged, err)
 	}
 	identity, err := inspectIdentity(file)
-	if err != nil || identity != executable.object {
+	if err != nil || identity != executable.object.identity {
 		_ = file.Close()
 		return nil, errors.Join(ErrReviewChanged, err)
 	}

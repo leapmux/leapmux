@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/leapmux/leapmux/developertools"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/logging"
 	"github.com/leapmux/leapmux/internal/servicelaunch"
@@ -36,6 +37,9 @@ func defaultCLIRunners() cliRunners {
 }
 
 func main() {
+	if code, handled := developertools.RunShellVerificationHelper(os.Args[1:]); handled {
+		os.Exit(code)
+	}
 	if code, handled := runConsoleHelper(os.Args[1:], os.Stdin, [2]io.Writer{os.Stdout, os.Stderr}); handled {
 		os.Exit(code)
 	}

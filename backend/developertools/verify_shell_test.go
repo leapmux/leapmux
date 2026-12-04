@@ -154,25 +154,39 @@ func TestVerificationSourcesConfirmedZshAndPowerShellProfiles(t *testing.T) {
 }
 
 func TestBashVerificationUsesTheReviewedStartupScope(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses a POSIX executable to record Bash startup arguments")
+	bash, err := exec.LookPath("bash")
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("requires native Bash")
 	}
-	h, a := newTestHost(t)
-	executable := filepath.Join(a.Home, "bash")
-	testutil.WriteExecutable(t, executable, "#!/bin/sh\nfor arg do printf '%s\\n' \"$arg\"; done > \"$HOME/bash-args\"\nprintf '%s\\n' \"$LEAPMUX_SETUP_CHECK_MARK\"\n")
-	for _, tc := range []struct {
-		scope  string
-		prefix []string
-	}{
-		{"interactive", []string{"-i", "-c"}},
-		{"login", []string{"-i", "-l", "-c"}},
-	} {
-		t.Run(tc.scope, func(t *testing.T) {
-			v := shellVerification{winners: map[string]string{"lmx": "/bin/lmx"}, profile: &shellProfile{installation: &pb.SetupShellInstallation{Executable: executable, Shell: pb.SetupShell_SETUP_SHELL_BASH, ProfileScope: tc.scope}}}
-			require.NoError(t, verifySpelling(t.Context(), h, a, v, "lmx"))
-			args, err := os.ReadFile(filepath.Join(a.Home, "bash-args"))
+	for _, scope := range []string{"interactive", "login"} {
+		t.Run(scope, func(t *testing.T) {
+			host, account := newTestHost(t)
+			winner := filepath.Join(account.Home, "lmx")
+			testutil.WriteExecutable(t, winner, "#!/bin/sh\nexit 0\n")
+			const loader = `
+if shopt -q login_shell; then scope=login; else scope=interactive; fi
+printf '%s\n' "$scope" > "$HOME/bash-scope"
+_init_completion() { return 0; }
+__start_leapmux() { COMPREPLY=(completion); }
+complete -F __start_leapmux lmx
+`
+			profile := filepath.Join(account.Home, "reviewed bash profile")
+			require.NoError(t, os.WriteFile(profile, []byte(loader), 0o600))
+			target := shellVerification{
+				winners: map[string]string{"lmx": winner},
+				path:    []string{account.Home},
+				profile: &shellProfile{
+					installation: &pb.SetupShellInstallation{
+						Executable: bash, Shell: pb.SetupShell_SETUP_SHELL_BASH,
+						InteractiveProfile: profile, ProfileScope: scope,
+					},
+					confirmedProfile: &pb.SetupInteractiveProfile{},
+				},
+			}
+			require.NoError(t, verifySpelling(t.Context(), host, account, target, "lmx"))
+			actual, err := os.ReadFile(filepath.Join(account.Home, "bash-scope"))
 			require.NoError(t, err)
-			assert.True(t, strings.HasPrefix(string(args), strings.Join(tc.prefix, "\n")+"\n\n"), "received %q", strings.SplitN(string(args), "\n\n", 2)[0])
+			assert.Equal(t, scope+"\n", string(actual))
 		})
 	}
 }
