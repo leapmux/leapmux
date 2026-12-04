@@ -51,6 +51,9 @@ func TestAntigravityAutoAnswerModes(t *testing.T) {
 		want                 bool
 	}{
 		{mode: contracts.AntigravityModeDefault, action: "write_file", target: inside},
+		{mode: contracts.AntigravityModeAuto, action: "write_file", target: inside},
+		{mode: contracts.AntigravityModeAuto, action: "command", target: inside},
+		{mode: contracts.AntigravityModeAuto, action: "read_file", target: outside},
 		{mode: contracts.AntigravityModePlan, action: "write_file", target: inside},
 		{mode: contracts.AntigravityModeAcceptEdits, action: "write_file", target: inside, want: true},
 		{mode: contracts.AntigravityModeAcceptEdits, action: "command", target: inside},
@@ -172,20 +175,25 @@ func TestAntigravityWorkspacePathBoundaries(t *testing.T) {
 }
 
 func TestAntigravityPermissionPublishesAndWithdraws(t *testing.T) {
-	a, sink := testControlAgent(t)
-	a.root.trajectoryID = "trajectory"
-	raw := []byte(`{"type":"CORTEX_STEP_TYPE_GENERIC","status":"CORTEX_STEP_STATUS_WAITING","metadata":{"toolCall":{"id":"call","name":"run_command"}},"requestedInteraction":{"permission":{"resource":{"action":"command","target":"echo"},"actionDescription":"Run echo"}}}`)
-	step, err := decodeStep(raw)
-	require.NoError(t, err)
-	a.root.steps[0] = &stepState{status: contracts.AntigravityStepStatusWaiting, raw: raw}
-	a.registerInteraction(a.root, 0, step, step.Metadata.ToolCall.ID)
-	require.Equal(t, 1, sink.PublishedControlCount())
-	request := sink.LastPublishedControl()
-	assert.Equal(t, "cascade", request.AgentSessionID)
-	assert.Contains(t, string(request.Payload), "run_command")
-	step.Status = contracts.AntigravityStepStatusCanceled
-	assert.NoError(t, a.applyStep(a.root, 0, step, a.root.steps[0].raw))
-	assert.Equal(t, []string{request.RequestID}, sink.CanceledControls())
+	for _, mode := range []string{contracts.AntigravityModeDefault, contracts.AntigravityModeAuto} {
+		t.Run(mode, func(t *testing.T) {
+			a, sink := testControlAgent(t)
+			a.mode = mode
+			a.root.trajectoryID = "trajectory"
+			raw := []byte(`{"type":"CORTEX_STEP_TYPE_GENERIC","status":"CORTEX_STEP_STATUS_WAITING","metadata":{"toolCall":{"id":"call","name":"run_command"}},"requestedInteraction":{"permission":{"resource":{"action":"command","target":"echo"},"actionDescription":"Run echo"}}}`)
+			step, err := decodeStep(raw)
+			require.NoError(t, err)
+			a.root.steps[0] = &stepState{status: contracts.AntigravityStepStatusWaiting, raw: raw}
+			a.registerInteraction(a.root, 0, step, step.Metadata.ToolCall.ID)
+			require.Equal(t, 1, sink.PublishedControlCount())
+			request := sink.LastPublishedControl()
+			assert.Equal(t, "cascade", request.AgentSessionID)
+			assert.Contains(t, string(request.Payload), "run_command")
+			step.Status = contracts.AntigravityStepStatusCanceled
+			assert.NoError(t, a.applyStep(a.root, 0, step, a.root.steps[0].raw))
+			assert.Equal(t, []string{request.RequestID}, sink.CanceledControls())
+		})
+	}
 }
 
 // Every interaction control has a request ID that AnswerControlRequest reads

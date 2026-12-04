@@ -14,7 +14,12 @@ import { exerciseAntigravityAutoEditWrite } from './scenarios'
 
 antigravityTest('changes native permission modes and restores the actual file permission behavior', async ({ native, page }) => {
   await waitForSettingsHydrated(page)
-  await expectSettingsOptionsOffered(page, 'permissionMode', Object.values(ANTIGRAVITY_MODE))
+  await expectSettingsOptionsOffered(page, 'permissionMode', [
+    ANTIGRAVITY_MODE.Default,
+    ANTIGRAVITY_MODE.AcceptEdits,
+    ANTIGRAVITY_MODE.Plan,
+    ANTIGRAVITY_MODE.Bypass,
+  ])
   await chooseSettingsOption(page, 'permissionMode-default')
   await waitForSettingsIdle(page)
   await exerciseNativePermissionWrite(native)

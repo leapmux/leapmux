@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/coder/quartz"
+	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
@@ -23,6 +24,10 @@ var _ agent.StartFunc = Start
 const antigravityStopSignal = syscall.SIGTERM
 
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	mode := opts.PermissionMode()
+	if mode != "" && !validAntigravityMode(mode) {
+		return nil, fmt.Errorf("permission mode %q is not valid for Antigravity", mode)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	registration := Registration()
 	spec, err := providerkit.ResolveLaunch(ctx, opts, registration)
@@ -69,9 +74,6 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		a.model = agent.DefaultModelSentinel
 	}
 	a.effort = opts.Effort()
-	if mode := opts.PermissionMode(); validAntigravityMode(mode) {
-		a.mode = mode
-	}
 	if workspace, err := filepath.EvalSymlinks(opts.WorkingDir); err == nil {
 		a.workspace = workspace
 	}
@@ -106,6 +108,16 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	if err := a.discoverLSPort(ctx, opts.EffectiveStartupTimeout()); err != nil {
 		return cleanup("language server", err)
 	}
+	autoPermissions, autoErr := a.discoverAutoPermissions(ctx)
+	if mode == contracts.AntigravityModeAuto && autoErr != nil {
+		return cleanup("permission mode", fmt.Errorf("%w: Antigravity Auto is unavailable: %v", agent.ErrPermissionPresetUnavailable, autoErr))
+	}
+	a.Mu.Lock()
+	a.autoPermissions = autoPermissions
+	if mode != "" {
+		a.mode = mode
+	}
+	a.Mu.Unlock()
 	if err := a.loadCatalog(); err != nil {
 		return cleanup("model catalog", err)
 	}

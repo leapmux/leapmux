@@ -5887,11 +5887,11 @@
         "verified": true
       },
       "antigravity-cli": {
-        "support": "agent-limit",
-        "userNote": "Antigravity Auto mode needs the terminal sandbox. This integration keeps the sandbox off and has no proof that Auto mode stays safe under that configuration.",
-        "detailNote": "Antigravity Auto mode needs the terminal sandbox. This integration keeps the sandbox off and has no proof that Auto mode stays safe under that configuration. The Antigravity spec confirms that LeapMux exposes no corresponding feature.",
+        "support": "supported",
+        "userNote": "Smart permissions uses Antigravity Auto when the account and terminal sandbox support it. File reads and writes outside the workspace require review unless a permission rule allows them.",
+        "detailNote": "On macOS arm64, signed-in agy 1.5.24 allowed a harmless unsandboxed command under Auto, while the sandbox-only policy requested permission. Auto requested review for a disposable outside-workspace deletion and honored explicit Ask and Deny rules. The browser spec verifies preferred startup and the live shortcut with a controlled capability peer, and verifies Default fallback and native write approval with the API-key fixture.",
         "spec": "frontend/tests/e2e/antigravity-cli/smart-permissions-shortcut.spec.ts",
-        "audit": "covered-negative",
+        "audit": "source-verified",
         "verified": true,
         "testStatus": "passed"
       }

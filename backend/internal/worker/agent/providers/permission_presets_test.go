@@ -130,6 +130,7 @@ func TestPermissionPresets(t *testing.T) {
 			agent.PermissionPresetBypass: mode(contracts.MuseApprovalModeAllowAll),
 		},
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI: {
+			agent.PermissionPresetSmart:  mode(contracts.AntigravityModeAuto),
 			agent.PermissionPresetBypass: mode(contracts.AntigravityModeBypass),
 		},
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_FAST_AGENT: {

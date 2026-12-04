@@ -3,7 +3,9 @@ package antigravity
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
+	"slices"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -19,16 +21,26 @@ var antigravityStaticModes = []agent.OptionDef{
 	{Id: contracts.AntigravityModeBypass, Name: "Bypass", Description: "Allow every tool action without asking."},
 }
 
-func antigravityModeGroup(current string) *leapmuxv1.AvailableOptionGroup {
-	return agent.SelectGroup(agent.OptionIDPermissionMode, "Permissions", agent.OptionOrderPermissionMode, current, antigravityStaticModes)
+var antigravityAutoMode = agent.OptionDef{
+	Id: contracts.AntigravityModeAuto, Name: "Auto",
+	Description: "Allow workspace edits and let Antigravity review commands that need to run outside the terminal sandbox.",
+}
+
+func antigravityModeGroup(current string, autoAvailable bool) *leapmuxv1.AvailableOptionGroup {
+	modes := antigravityStaticModes
+	if autoAvailable {
+		modes = slices.Insert(slices.Clone(modes), 2, antigravityAutoMode)
+	}
+	return agent.SelectGroup(agent.OptionIDPermissionMode, "Permissions", agent.OptionOrderPermissionMode, current, modes)
 }
 
 func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	a.Mu.Lock()
 	catalog, model, effort, mode := a.catalog, a.model, a.effort, a.mode
+	autoAvailable := a.autoPermissions != nil
 	a.Mu.Unlock()
 	groups := providerkit.ModelAndEffortGroups(catalog.models, model, effort, agent.EffortGroupLabel, nil)
-	return append(groups, antigravityModeGroup(mode))
+	return append(groups, antigravityModeGroup(mode, autoAvailable))
 }
 
 func (a *Agent) SettingsSnapshot() agent.SettingsApplyResult {
@@ -38,6 +50,10 @@ func (a *Agent) SettingsSnapshot() agent.SettingsApplyResult {
 func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult {
 	a.settingsMu.Lock()
 	defer a.settingsMu.Unlock()
+	requestedMode := options[agent.OptionIDPermissionMode]
+	if requestedMode == contracts.AntigravityModeAuto {
+		a.refreshAutoPermissionSettings()
+	}
 	a.Mu.Lock()
 	model, effort, mode := a.model, a.effort, a.mode
 	catalog := a.catalog
@@ -47,8 +63,8 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	if requested := options[agent.OptionIDEffort]; requested != "" {
 		effort = requested
 	}
-	if requested := options[agent.OptionIDPermissionMode]; requested != "" && validAntigravityMode(requested) {
-		mode = requested
+	if validAntigravityMode(requestedMode) && (requestedMode != contracts.AntigravityModeAuto || a.autoPermissions != nil) {
+		mode = requestedMode
 	}
 	model, settledEffort := catalog.settleSelection(model, effort)
 	a.model, a.effort, a.mode = model, settledEffort, mode
@@ -60,7 +76,28 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	return a.SettingsSnapshot()
 }
 
+// The account capability belongs to this process, but the CLI settings file
+// may have changed since startup. Read it before confirming a live selection.
+func (a *Agent) refreshAutoPermissionSettings() {
+	a.Mu.Lock()
+	current := a.autoPermissions
+	a.Mu.Unlock()
+	if current == nil {
+		return
+	}
+	settings, err := readAutoPermissionSettings(current.path)
+	a.Mu.Lock()
+	a.autoPermissions = settings
+	if err != nil && a.mode == contracts.AntigravityModeAuto {
+		a.mode = contracts.AntigravityModeDefault
+	}
+	a.Mu.Unlock()
+}
+
 func validAntigravityMode(mode string) bool {
+	if mode == contracts.AntigravityModeAuto {
+		return true
+	}
 	for _, definition := range antigravityStaticModes {
 		if definition.Id == mode {
 			return true
@@ -74,23 +111,49 @@ func (a *Agent) cascadeConfigLocked() (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return cascadeConfigForToken(variant.token, a.workspace), nil
+	var auto *autoPermissionSettings
+	if a.mode == contracts.AntigravityModeAuto {
+		auto = a.autoPermissions
+		if auto == nil {
+			return nil, errors.New("the Antigravity Auto permission settings are unavailable")
+		}
+	}
+	return cascadeConfigForToken(variant.token, a.workspace, auto), nil
 }
 
-func cascadeConfigForToken(token, workspace string) map[string]any {
+func cascadeConfigForToken(token, workspace string, auto *autoPermissionSettings) map[string]any {
+	readWorkspace := "read_file(" + workspace + ")"
+	defaultGrants := map[string]any{"ask": []string{"write_file(/)"}}
+	effectiveGrants := map[string]any{"allow": []string{readWorkspace}}
+	enterprise := map[string]any{"enforceWorkspaceValidation": true}
+	commandPolicy := "CASCADE_COMMANDS_AUTO_EXECUTION_OFF"
+	if auto != nil {
+		commandPolicy = "CASCADE_COMMANDS_AUTO_EXECUTION_AUTO"
+		// Auto can allow outside-workspace writes before consulting default
+		// grants. This native setting preserves review for outside file access.
+		enterprise["enforceOutsideWorkspaceFileReview"] = true
+		defaultGrants["allow"] = []string{readWorkspace}
+		effectiveGrants["allow"] = append([]string{readWorkspace, "write_file(" + workspace + ")"}, auto.Allow...)
+		if len(auto.Ask) != 0 {
+			effectiveGrants["ask"] = auto.Ask
+		}
+		if len(auto.Deny) != 0 {
+			effectiveGrants["deny"] = auto.Deny
+		}
+	}
 	return map[string]any{
 		"plannerConfig": map[string]any{
 			"planModel":      token,
 			"conversational": map[string]any{"agenticMode": true},
 			"toolConfig": map[string]any{
 				"runCommand": map[string]any{
-					"enableTerminalSandbox": false,
-					"autoCommandConfig":     map[string]any{"autoExecutionPolicy": "CASCADE_COMMANDS_AUTO_EXECUTION_OFF"},
+					"enableTerminalSandbox": auto != nil,
+					"autoCommandConfig":     map[string]any{"autoExecutionPolicy": commandPolicy},
 				},
 				"permissionConfig": map[string]any{
-					"enterpriseConfig": map[string]any{"enforceWorkspaceValidation": true},
-					"effectiveGrants":  map[string]any{"allow": []string{"read_file(" + workspace + ")"}},
-					"defaultGrants":    map[string]any{"ask": []string{"write_file(/)"}},
+					"enterpriseConfig": enterprise,
+					"effectiveGrants":  effectiveGrants,
+					"defaultGrants":    defaultGrants,
 				},
 				"autoAllowAllInteractions": false,
 				"notifyUser":               map[string]any{"artifactReviewMode": "ARTIFACT_REVIEW_MODE_ALWAYS"},

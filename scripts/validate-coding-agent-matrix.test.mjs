@@ -1479,13 +1479,20 @@ describe('validateCodingAgentMatrix', () => {
         verified: true,
         spec: 'frontend/tests/e2e/antigravity-cli/swarm-mode.spec.ts',
       })
+      expect(checklist.cells['smart-permissions-shortcut']['antigravity-cli']).toMatchObject({
+        support: 'supported',
+        audit: 'source-verified',
+        testStatus: 'passed',
+        verified: true,
+        spec: 'frontend/tests/e2e/antigravity-cli/smart-permissions-shortcut.spec.ts',
+      })
       const counts = { 'supported': 0, 'agent-limit': 0, 'leapmux-limit': 0 }
       for (const row of Object.values(checklist.cells)) {
         for (const cell of Object.values(row))
           counts[cell.support] += 1
       }
       // A deliberate change of a verdict changes these numbers. Update them with the checklist.
-      expect(counts).toEqual({ 'supported': 1237, 'agent-limit': 450, 'leapmux-limit': 18 })
+      expect(counts).toEqual({ 'supported': 1238, 'agent-limit': 449, 'leapmux-limit': 18 })
       for (const provider of [
         'claude-code',
         'codex',
