@@ -1,8 +1,9 @@
 /// <reference types="vitest/globals" />
 import { create } from '@bufbuild/protobuf'
 import { render, screen, waitFor } from '@solidjs/testing-library'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as platformBridgeModule from '~/api/platformBridge'
+import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import {
   SshErrorCode,
   SshHostConfigSchema,
@@ -29,46 +30,53 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
   }
 })
 
-// Stub Popover API for DropdownMenu.
-beforeAll(() => {
-  HTMLElement.prototype.showPopover = vi.fn()
-  HTMLElement.prototype.hidePopover = vi.fn()
-  HTMLElement.prototype.togglePopover = vi.fn()
-})
-
-function renderMenu(opts?: { hasTunnels?: boolean, autoRegistered?: boolean, online?: boolean }) {
+function renderMenu(opts?: { hasTunnels?: boolean, autoRegistered?: boolean, online?: boolean, workerMention?: string }) {
   const onAddTunnel = vi.fn()
   const onDeleteAllTunnels = vi.fn()
   const onDeregister = vi.fn()
+  const insert = vi.fn(() => true)
 
   render(() => (
-    <WorkerContextMenu
-      worker={{
-        info: {
-          name: 'test',
-          os: 'linux',
-          arch: 'amd64',
-          homeDir: '/home',
-          version: '1.0',
-          commitHash: '',
-          buildTime: '',
-          updatedAt: Date.now(),
-        },
-        autoRegistered: opts?.autoRegistered ?? false,
-        online: opts?.online ?? true,
-        hasTunnels: opts?.hasTunnels ?? false,
-        onAddTunnel,
-        onDeleteAllTunnels,
-        onDeregister,
-      }}
-    />
+    <ContextSelectionComposer.Provider value={() => ({
+      title: 'Recent agent',
+      insert,
+      formatSourcePath: path => path,
+    })}
+    >
+      <WorkerContextMenu
+        worker={{
+          info: {
+            name: 'test',
+            os: 'linux',
+            arch: 'amd64',
+            homeDir: '/home',
+            version: '1.0',
+            commitHash: '',
+            buildTime: '',
+            updatedAt: Date.now(),
+          },
+          autoRegistered: opts?.autoRegistered ?? false,
+          online: opts?.online ?? true,
+          hasTunnels: opts?.hasTunnels ?? false,
+          onAddTunnel,
+          onDeleteAllTunnels,
+          onDeregister,
+        }}
+        workerMention={opts?.workerMention}
+      />
+    </ContextSelectionComposer.Provider>
   ))
 
   // Open the dropdown.
   const trigger = screen.getByRole('button')
   trigger.click()
 
-  return { onAddTunnel, onDeleteAllTunnels, onDeregister }
+  return {
+    onAddTunnel,
+    onDeleteAllTunnels,
+    onDeregister,
+    insert,
+  }
 }
 
 describe('WorkerContextMenu', () => {
@@ -77,6 +85,23 @@ describe('WorkerContextMenu', () => {
     showInfoToast.mockClear()
     copyTextToClipboard.mockClear()
     copyTextToClipboard.mockImplementation(async () => true)
+  })
+
+  it('separates Mention from Worker info and Deregister', () => {
+    const { insert } = renderMenu({ workerMention: 'Worker test_name' })
+    const items = Array.from(document.querySelector('menu')!.children, item =>
+      item.tagName === 'HR'
+        ? 'divider'
+        : item.textContent?.trim())
+    expect(items[0]).toContain('linux (amd64)')
+    expect(items.slice(1)).toEqual([
+      'divider',
+      'Mention in chat',
+      'divider',
+      'Deregister...',
+    ])
+    screen.getByTestId('worker-mention-button').click()
+    expect(insert).toHaveBeenCalledExactlyOnceWith('Worker test\\_name', 'inline')
   })
 
   it('"add tunnel..." hidden when tunnel not available', async () => {

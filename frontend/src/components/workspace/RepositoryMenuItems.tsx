@@ -1,15 +1,18 @@
 import type { Component } from 'solid-js'
+import Copy from 'lucide-solid/icons/copy'
 import { Show } from 'solid-js'
 import { revealInFileManager } from '~/api/platformBridge'
-import { ContextSelectionActions } from '~/components/common/ContextSelectionActions'
 import { ExternalAppMenuItems } from '~/components/common/ExternalAppMenuItems'
+import { Icon } from '~/components/common/Icon'
+import { MentionInChatMenuItem } from '~/components/common/MentionInChatMenuItem'
 import { SubMenu } from '~/components/common/SubMenu'
 import { useExternalApps } from '~/hooks/useExternalApps'
 import { copyTextToClipboard } from '~/lib/clipboard'
+import { formatFileMention } from '~/lib/quoteUtils'
 import { menuSectionHeader } from '~/styles/shared.css'
 import { menuItem } from './workspaceMenuItem'
 
-/** One checkout, with the two facts its actions depend on. */
+/** The checkout identified by this group of repository actions. */
 export interface RepositoryCheckout {
   workerId?: string | undefined
   /** Working-tree root. What every action here acts on. */
@@ -22,6 +25,7 @@ export interface RepositoryCheckout {
 
 export interface RepositoryMenuItemsProps {
   checkout: () => RepositoryCheckout
+  allowMention?: boolean
 }
 
 /**
@@ -40,9 +44,7 @@ export interface RepositoryMenuItemsProps {
  * this took before was threaded through three components to prevent a
  * collision that cannot occur, and no test read any of its values.
  *
- * Every action is a read, which is why an ARCHIVED workspace keeps the whole
- * block: copying a URL, copying a path, revealing a directory and opening an
- * application all leave the workspace exactly as it was.
+ * Archived workspaces keep clipboard and local-app actions.
  *
  * It stands the application probe up ITSELF rather than taking one as a prop.
  * Three surfaces used to do that at three different levels -- one hoisted for a
@@ -54,6 +56,13 @@ export interface RepositoryMenuItemsProps {
  */
 export const RepositoryMenuItems: Component<RepositoryMenuItemsProps> = (props) => {
   const toplevel = () => props.checkout().gitToplevel
+  const copyItem = (label: string, text: () => string) => menuItem(
+    <>
+      <Icon icon={Copy} size="sm" />
+      {label}
+    </>,
+    () => void copyTextToClipboard(text()),
+  )
 
   // Only for a LOCAL checkout: a remote worker's path either does not exist on
   // this machine or is a different directory, so there is nothing here to open.
@@ -62,22 +71,23 @@ export const RepositoryMenuItems: Component<RepositoryMenuItemsProps> = (props) 
   return (
     <>
       <li class={menuSectionHeader}>Repository</li>
-      <ContextSelectionActions
-        subject="repository reference"
-        source={props.checkout()}
-        text={() => `Repository ${toplevel()}`}
-        testIdPrefix="repository-reference"
-      />
+      <Show when={props.allowMention !== false && toplevel()}>
+        <MentionInChatMenuItem
+          source={props.checkout()}
+          text={destination => `Repository ${formatFileMention(destination.formatSourcePath(toplevel()))}`}
+          testId="repository-mention-button"
+        />
+      </Show>
 
       {/* Hidden with no origin: there is no URL to copy. */}
       <Show when={props.checkout().originUrl}>
-        {url => menuItem('Copy repository URL', () => void copyTextToClipboard(url()))}
+        {url => copyItem('Copy repository URL', url)}
       </Show>
 
       {/* NOT gated on locality, unlike the three below. A remote worker's
           path is exactly the thing a user wants on the clipboard -- to paste
           into an ssh session on the machine that has it. */}
-      {menuItem('Copy repository path', () => void copyTextToClipboard(toplevel()))}
+      {copyItem('Copy repository path', toplevel)}
 
       {/* These open the LOCAL file manager or the LOCAL application, so a
           remote worker's absolute path either does not exist here or --

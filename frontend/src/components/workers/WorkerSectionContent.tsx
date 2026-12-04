@@ -565,7 +565,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                       </Show>
                       <WorkerContextMenu
                         contextMenuFor={rowEl}
-                        workerReference={`Worker ${workerName() || worker.id}`}
+                        workerMention={`Worker ${workerName() || worker.id}`}
                         worker={{
                           info: props.workerInfo(worker.id),
                           autoRegistered: worker.autoRegistered,

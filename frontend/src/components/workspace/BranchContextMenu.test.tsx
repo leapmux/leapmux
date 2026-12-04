@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerAgent, workerTerminal } from '~/api/workerRpc'
+import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { AvailableProvidersContext, createAvailableProvidersStore } from '~/hooks/useAvailableProviders'
 import { GitMode } from '~/hooks/useGitModeState'
@@ -153,6 +154,66 @@ describe('BranchContextMenu', () => {
   // because a worktree has a branch checked out and the dialog still changes
   // that branch.
   describe('on a worktree row', () => {
+    it.each([
+      { isWorktree: true, deleteKind: 'worktree', text: 'Worktree @../retry (branch retry\\_update)' },
+      { isWorktree: false, deleteKind: 'branch', text: 'Branch retry\\_update at @../retry' },
+    ])('separates Mention from creation and deletion for a $deleteKind', async ({ isWorktree, deleteKind, text }) => {
+      const insert = vi.fn(() => true)
+      const resolve = vi.fn(() => ({
+        title: 'Checkout agent',
+        insert,
+        formatSourcePath: () => '../retry',
+      }))
+      const { container } = render(withPreferences(() => (
+        <ContextSelectionComposer.Provider value={resolve}>
+          <BranchContextMenu
+            workerId="w-1"
+            branchName="retry_update"
+            checkoutPath="/checkouts/retry"
+            isWorktree={isWorktree}
+            actions={stubBranchMenuActions()}
+            repository={() => ({
+              workerId: 'w-1',
+              gitToplevel: '/checkouts/retry',
+              originUrl: '',
+              isLocal: false,
+            })}
+          />
+        </ContextSelectionComposer.Provider>
+      )))
+      await openMenu(screen.getByRole('button'))
+
+      const items = Array.from(container.querySelector('menu')!.children, item =>
+        item.tagName === 'HR'
+          ? 'divider'
+          : item.textContent?.trim())
+      expect(items.slice(0, 7)).toEqual([
+        'Switch to branch...',
+        'Create new branch...',
+        'Create new worktree...',
+        'divider',
+        'Mention in chat',
+        'divider',
+        `Delete ${deleteKind}...`,
+      ])
+      expect(items.some(item => /^(?:Quote|Copy|Paste) (?:branch|worktree) reference$/.test(item ?? ''))).toBe(false)
+      const repositoryHeading = items.indexOf('Repository')
+      expect(repositoryHeading).toBeGreaterThanOrEqual(0)
+      expect(items.slice(repositoryHeading, repositoryHeading + 3)).toEqual([
+        'Repository',
+        'Mention in chat',
+        'Copy repository path',
+      ])
+      expect(items.filter(item => item === 'Mention in chat')).toHaveLength(2)
+      fireEvent.click(screen.getByTestId('branch-mention-button'))
+      expect(resolve).toHaveBeenCalledWith({ workerId: 'w-1', gitToplevel: '/checkouts/retry' })
+      expect(insert).toHaveBeenCalledExactlyOnceWith(text, 'inline')
+
+      await openMenu(screen.getByRole('button'))
+      fireEvent.click(screen.getByTestId('repository-mention-button'))
+      expect(insert).toHaveBeenNthCalledWith(2, 'Repository @../retry', 'inline')
+    })
+
     it('labels the delete item after the worktree', async () => {
       const { trigger } = renderMenu(undefined, true)
       await fireEvent.click(trigger)

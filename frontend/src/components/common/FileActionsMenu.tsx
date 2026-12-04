@@ -10,10 +10,10 @@ import TerminalIcon from 'lucide-solid/icons/terminal'
 import { createMemo, createSignal, getOwner, runWithOwner, Show } from 'solid-js'
 import { isTauriApp } from '~/api/platformBridge'
 import { RelativeTimeAgo } from '~/components/chat/RelativeTime'
-import { ContextSelectionActions } from '~/components/common/ContextSelectionActions'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { createFileSaveActions } from '~/components/common/fileSaveActions'
 import { Icon } from '~/components/common/Icon'
+import { MentionInChatMenuItem } from '~/components/common/MentionInChatMenuItem'
 import { MenuInfoButton } from '~/components/common/MenuInfoRows'
 import { moreHorizontalTrigger } from '~/components/common/moreHorizontalTrigger'
 import { copyTextToClipboard } from '~/lib/clipboard'
@@ -204,21 +204,19 @@ export const FileActionsMenu: Component<FileActionsMenuProps> = (props) => {
         <Show when={infoRows().length > 0}>
           <hr />
         </Show>
-        <ContextSelectionActions
-          subject={props.isDir ? 'directory reference' : 'file reference'}
-          source={{
-            workerId: props.workerId,
-            gitToplevel: props.selectionCheckout,
-            workingDir: props.isDir
-              ? props.path
-              : parentDirectory(props.path, props.flavor),
-          }}
-          text={destination => formatFileMention(destination?.formatSourcePath(props.path) ?? props.path)}
-          testIdPrefix={tid('reference')}
-          mentionTestId={props.allowMention
-            ? tid('mention-button')
-            : undefined}
-        />
+        <Show when={props.allowMention}>
+          <MentionInChatMenuItem
+            source={{
+              workerId: props.workerId,
+              gitToplevel: props.selectionCheckout,
+              workingDir: props.isDir
+                ? props.path
+                : parentDirectory(props.path, props.flavor),
+            }}
+            text={destination => formatFileMention(destination.formatSourcePath(props.path))}
+            testId={tid('mention-button')}
+          />
+        </Show>
         <Show when={props.isDir && props.onOpenTerminal}>
           <button
             role="menuitem"

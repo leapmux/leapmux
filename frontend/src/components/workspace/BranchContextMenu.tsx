@@ -4,15 +4,16 @@ import type { RepositoryCheckout } from './RepositoryMenuItems'
 import type { ContextMenuTargetProps, DropdownTriggerProps } from '~/components/common/DropdownMenu'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
 import { createSignal, Show } from 'solid-js'
-import { ContextSelectionActions } from '~/components/common/ContextSelectionActions'
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
+import { MentionInChatMenuItem } from '~/components/common/MentionInChatMenuItem'
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
 import { NewTabMenuItems } from '~/components/common/NewTabMenuItems'
 import { workingTreeDeleteLabel } from '~/components/common/WorkingTree'
 import { useAvailableProviders } from '~/hooks/useAvailableProviders'
 import { useAvailableShells } from '~/hooks/useAvailableShells'
 import { GitMode, gitModeMenuLabel } from '~/hooks/useGitModeState'
+import { escapeMarkdownProse, formatFileMention } from '~/lib/quoteUtils'
 import { dangerMenuItem } from '~/styles/shared.css'
 import { RepositoryMenuItems } from './RepositoryMenuItems'
 
@@ -50,7 +51,7 @@ interface BranchContextMenuProps extends ContextMenuTargetProps {
    */
   'repository'?: () => RepositoryCheckout
   /**
-   * Why EVERY item is unusable, or undefined when they are usable. Each action
+   * Why branch management and tab creation are unavailable, if they are. Each action
    * runs on the Worker the repository is on -- one reads the branch state,
    * another mutates it, and the rest start an agent or a terminal there -- so
    * one reason disables the whole menu rather than one item at a time.
@@ -141,25 +142,29 @@ export const BranchContextMenu: Component<BranchContextMenuProps> = (props) => {
           radio label plus the three dots an item that opens a dialog carries.
           One table, so the item the user picks states what they then see -- and
           renaming a radio cannot leave this menu stating the old name. */}
-      <Show when={menuOpen() && props.branchName}>
-        {branchName => (
-          <ContextSelectionActions
-            subject={props.isWorktree ? 'worktree reference' : 'branch reference'}
-            source={{ workerId: props.workerId, gitToplevel: props.checkoutPath }}
-            text={() => {
-              const branch = `Branch ${branchName()}`
-              return props.checkoutPath
-                ? `${branch}
-Checkout ${props.checkoutPath}`
-                : branch
-            }}
-            testIdPrefix="branch-reference"
-          />
-        )}
-      </Show>
       {changeItem(GitMode.SwitchBranch)}
       {changeItem(GitMode.CreateBranch)}
       {changeItem(GitMode.CreateWorktree)}
+      <Show when={menuOpen() && props.branchName}>
+        {branchName => (
+          <MentionInChatMenuItem
+            source={{ workerId: props.workerId, gitToplevel: props.checkoutPath }}
+            text={(destination) => {
+              const path = props.checkoutPath
+                ? formatFileMention(destination.formatSourcePath(props.checkoutPath))
+                : undefined
+              const name = escapeMarkdownProse(branchName())
+              if (props.isWorktree && path)
+                return `Worktree ${path} (branch ${name})`
+              return path
+                ? `Branch ${name} at ${path}`
+                : `Branch ${name}`
+            }}
+            testId="branch-mention-button"
+            separatorBefore
+          />
+        )}
+      </Show>
       <hr />
       <DisabledReasonMenuItem
         reason={props.disabledReason}
@@ -184,10 +189,8 @@ Checkout ${props.checkoutPath}`
         onNewTerminalWithShell={shell => props.actions.onNewTerminalWithShell(shell)}
         onNewTerminalAdvanced={() => props.actions.onNewTerminalAdvanced()}
       />
-      {/* `disabledReason` deliberately does NOT reach this block. Every item
-          in it either copies text the browser already holds or acts on THIS
-          machine, so an offline Worker leaves all of it usable while it
-          disables everything above. */}
+      {/* Repository commands use the checkout details already available to the menu.
+          They do not need a live connection to the checkout's Worker. */}
       {/* Mounted on OPEN, unlike everything above it. One of these menus
           exists per branch row of every workspace, and this block builds a
           resource of its own -- so an eager mount pays for a probe context

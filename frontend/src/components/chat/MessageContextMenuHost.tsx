@@ -6,6 +6,7 @@ import type { PopoverAnchor } from '~/lib/popoverPosition'
 import { createSignal, For, Show, useContext } from 'solid-js'
 import { pressAnchorRect } from '~/components/common/contextMenuGesture'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
+import { Icon } from '~/components/common/Icon'
 import { MenuInfoButton } from '~/components/common/MenuInfoRows'
 import { Tooltip } from '~/components/common/Tooltip'
 import { createStableContext } from '~/lib/createStableContext'
@@ -147,6 +148,7 @@ export const MessageContextMenuHostProvider: ParentComponent = (props) => {
                 data-testid={`message-menu-${action.id}`}
                 onClick={() => action.run()}
               >
+                <Icon icon={action.icon} size="sm" aria-hidden="true" />
                 {action.label}
               </button>
             </Tooltip>
@@ -163,6 +165,7 @@ export const MessageContextMenuHostProvider: ParentComponent = (props) => {
               data-testid={`message-menu-${action.id}`}
               onClick={() => action.run()}
             >
+              <Icon icon={action.icon} size="sm" aria-hidden="true" />
               {action.label}
             </button>
           )}

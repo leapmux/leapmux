@@ -1,6 +1,5 @@
 import type { JSX } from 'solid-js'
 import type { SelectionDestination, SelectionSource } from './selectionDestination'
-import AtSign from 'lucide-solid/icons/at-sign'
 import { createMemo, For, Show, useContext } from 'solid-js'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { createStableContext } from '~/lib/createStableContext'
@@ -15,36 +14,29 @@ export const ContextSelectionComposer = createStableContext<
   (source?: SelectionSource) => SelectionDestination | undefined
 >('common/ContextSelectionActions')
 
-const selectionActionsWithMention = [
-  ...selectionActions,
-  { action: 'mention', icon: AtSign },
-] as const
-
-export function ContextSelectionActions(props: {
-  subject: string
-  text: (destination?: SelectionDestination) => string
-  testIdPrefix: string
-  mentionTestId?: string | undefined
-  source?: SelectionSource | undefined
-}): JSX.Element {
+export function useMenuSelectionDestination(source: () => SelectionSource | undefined) {
   const composer = useContext(ContextSelectionComposer)
   const menuOpen = useContext(DropdownMenuOpen)
   const destination = createMemo(() => menuOpen?.() === false
     ? undefined
-    : composer?.(props.source))
+    : composer?.(source()))
+  return { hasComposer: composer !== undefined, destination }
+}
+
+const ACTION_LABELS = { quote: 'Quote', copy: 'Copy', paste: 'Paste' } as const
+
+export function ContextSelectionActions(props: {
+  subject: string
+  text: () => string
+  testIdPrefix: string
+  source?: SelectionSource | undefined
+}): JSX.Element {
+  const { hasComposer, destination } = useMenuSelectionDestination(() => props.source)
   return (
-    <Show when={composer}>
-      <For each={props.mentionTestId ? selectionActionsWithMention : selectionActions}>
+    <Show when={hasComposer}>
+      <For each={selectionActions}>
         {({ action, icon }) => {
-          const label = () => {
-            if (action === 'mention')
-              return 'Mention in chat'
-            return action === 'paste'
-              ? `Paste ${props.subject}`
-              : `${action === 'quote'
-                ? 'Quote'
-                : 'Copy'} ${props.subject}`
-          }
+          const label = () => `${ACTION_LABELS[action]} ${props.subject}`
           const title = () => action === 'copy'
             ? undefined
             : destination()?.title
@@ -56,9 +48,7 @@ export function ContextSelectionActions(props: {
               <button
                 type="button"
                 role="menuitem"
-                data-testid={action === 'mention'
-                  ? props.mentionTestId
-                  : `${props.testIdPrefix}-${action}`}
+                data-testid={`${props.testIdPrefix}-${action}`}
                 disabled={action !== 'copy' && !destination()}
                 onClick={() => {
                   if (action === 'copy') {
@@ -68,11 +58,7 @@ export function ContextSelectionActions(props: {
                   const target = destination()
                   if (!target)
                     return
-                  const text = props.text(target)
-                  if (action === 'mention') {
-                    target.insert(text, 'inline')
-                    return
-                  }
+                  const text = props.text()
                   target.insert(action === 'quote'
                     ? formatChatQuote(text)
                     : text)

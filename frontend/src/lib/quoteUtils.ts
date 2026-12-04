@@ -294,7 +294,7 @@ function childrenToMarkdown(parent: Node): string {
 const MARKDOWN_INLINE_SYNTAX = /[\\`*_[\]~<>&|]/g
 const MARKDOWN_BLOCK_SYNTAX = /^( {0,3})(#{1,6}(?=\s|$)|[-+=](?=\s|$)|(?:-{2,}|={2,})(?=[ \t]*$)|\d{1,9}[.)](?=\s|$))/gm
 
-function escapeSelectedProse(text: string): string {
+export function escapeMarkdownProse(text: string): string {
   return text.replace(MARKDOWN_INLINE_SYNTAX, match => `\\${match}`)
     .replace(MARKDOWN_BLOCK_SYNTAX, (_match, indent: string, marker: string) =>
       `${indent + marker.slice(0, -1)}\\${marker.at(-1)}`)
@@ -303,7 +303,7 @@ function escapeSelectedProse(text: string): string {
 /** Convert a DOM node tree to a markdown string, preserving inline formatting. */
 export function nodeToMarkdown(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE)
-    return escapeSelectedProse(node.textContent ?? '')
+    return escapeMarkdownProse(node.textContent ?? '')
 
   if (node instanceof Element) {
     if (node.matches(SKIPPED_SELECTION_SELECTOR))

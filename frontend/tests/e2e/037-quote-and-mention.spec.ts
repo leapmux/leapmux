@@ -240,21 +240,24 @@ test.describe('Quote and Mention', () => {
     await expect(editor).toContainText('@package.json')
   })
 
-  test('pastes a file reference from the tree into the current agent draft', async ({ page, authenticatedWorkspace }) => {
+  test('keeps Mention and path copying in file and directory menus', async ({ page, authenticatedWorkspace }) => {
     void authenticatedWorkspace
-    const editor = composerEditor(page)
-    await expect(editor).toBeEditable()
-    await editor.fill('Review this file')
-    const row = treeRow(page, 'package.json')
-    await expect(row).toBeVisible()
-    await openTreeContextMenu(row, 'tree-reference-paste')
-    await expect(treeMenuItem(row, 'tree-reference-paste')).toHaveAccessibleName('Paste file reference')
-    await clickTreeContextItem(row, 'tree-reference-paste')
+    await expect(composerEditor(page)).toBeEditable()
 
-    await expect(editor).toBeFocused()
-    await expect(editor).toContainText('Review this file')
-    await expect(editor).toContainText('@package.json')
-    await expect(editor.locator('blockquote')).toHaveCount(0)
+    for (const [name, subject] of [
+      ['package.json', 'file'],
+      ['src', 'directory'],
+    ]) {
+      const row = treeRow(page, name!)
+      await openTreeContextMenu(row, 'tree-mention-button')
+      await expect(treeMenuItem(row, 'tree-mention-button')).toBeEnabled()
+      await expect(treeMenuItem(row, 'tree-copy-path-button')).toBeEnabled()
+      await expect(treeMenuItem(row, 'tree-copy-relative-path-button')).toBeEnabled()
+      for (const action of ['Quote', 'Copy', 'Paste']) {
+        await expect(row.getByRole('menuitem', { name: `${action} ${subject} reference`, exact: true })).toHaveCount(0)
+      }
+      await page.keyboard.press('Escape')
+    }
   })
 
   test('shows and uses the visible agent on the source checkout', async ({ page, leapmuxServer }) => {

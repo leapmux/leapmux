@@ -138,9 +138,6 @@ describe('FileActionsMenu — item mount', () => {
 
     expect(openAtBeforeToggle).toBe(false)
     expect(itemsAtBeforeToggle).toEqual([
-      'file-actions-reference-quote',
-      'file-actions-reference-copy',
-      'file-actions-reference-paste',
       'file-actions-mention-button',
       'file-actions-copy-path-button',
       'file-actions-copy-relative-path-button',
@@ -348,6 +345,18 @@ describe('FileActionsMenu — common items', () => {
     expect(screen.getByTestId('file-actions-copy-relative-path-button')).toBeInTheDocument()
   })
 
+  it.each([false, true])('keeps Mention and copy paths without reference actions for directory = %s', (isDir) => {
+    renderMenu({ allowMention: true, isDir }, () => undefined)
+    openMenu()
+
+    expect(screen.getByTestId('file-actions-mention-button')).toBeInTheDocument()
+    expect(screen.getByTestId('file-actions-copy-path-button')).toBeEnabled()
+    expect(screen.getByTestId('file-actions-copy-relative-path-button')).toBeEnabled()
+    expect(menuItems().map(item => item.textContent?.trim())).not.toEqual(expect.arrayContaining([
+      expect.stringMatching(/^(?:Quote|Copy|Paste) (?:file|directory) reference$/),
+    ]))
+  })
+
   it('inserts the path relative to the destination as an inline mention', () => {
     const insert = vi.fn(() => true)
     const formatSourcePath = vi.fn(() => 'src/file.ts')
@@ -371,7 +380,7 @@ describe('FileActionsMenu — common items', () => {
     renderMenu({ allowMention: true }, () => undefined)
     openMenu()
     expect(screen.getByTestId('file-actions-mention-button')).toBeDisabled()
-    expect(screen.getByTestId('file-actions-reference-copy')).toBeEnabled()
+    expect(screen.getByTestId('file-actions-copy-path-button')).toBeEnabled()
   })
 
   it('shows Open terminal only for directories (and with handler)', () => {
