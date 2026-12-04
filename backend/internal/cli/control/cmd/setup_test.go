@@ -196,7 +196,13 @@ func TestSetupCLIRetiresUnknownDispatchBeforeReview(t *testing.T) {
 	info, err := h.Inspect(t.Context(), nil)
 	require.NoError(t, err)
 	op := uuid.NewString()
-	require.NoError(t, h.SaveOutgoing(t.Context(), developertools.OutgoingBatch{BatchID: uuid.NewString(), AuthorityID: "local", Destinations: []developertools.OutgoingDestination{{OperationID: op, DestinationID: info.DestinationId, Route: "local", Admission: "unknown"}}}))
+	require.NoError(t, h.SaveOutgoing(t.Context(), developertools.OutgoingBatch{
+		BatchID: uuid.NewString(), AuthorityID: "local",
+		Destinations: []developertools.OutgoingDestination{{
+			DestinationID: info.DestinationId, RecoveryScopeID: info.RecoveryScopeId,
+			OperationID: op, Route: "local", Admission: "unknown",
+		}},
+	}))
 	refused := f.run("setup", "--path", "--dry-run", "--json")
 	require.NotEqual(t, 0, refused.Code)
 	assert.Contains(t, refused.Stdout, op)
@@ -229,7 +235,10 @@ func TestLocalSetupCLIRefusesReviewUntilMixedDispatchIsRetired(t *testing.T) {
 	hub := hubtransporttest.NewServer(t, mux)
 	t.Cleanup(hub.Close)
 	liveCredentialFor(t, hub.URL)
-	local := developertools.OutgoingDestination{DestinationID: status.DestinationId, OperationID: uuid.NewString(), Route: "local", Admission: "unknown"}
+	local := developertools.OutgoingDestination{
+		DestinationID: status.DestinationId, RecoveryScopeID: status.RecoveryScopeId,
+		OperationID: uuid.NewString(), Route: "local", Admission: "unknown",
+	}
 	worker := developertools.OutgoingDestination{DestinationID: "worker-account", WorkerID: "worker", OperationID: uuid.NewString(), Route: hub.URL, Admission: "unknown"}
 	batch := developertools.OutgoingBatch{BatchID: uuid.NewString(), AuthorityID: setupAuthority(hub.URL, owner), Destinations: []developertools.OutgoingDestination{local, worker}}
 	require.NoError(t, host.SaveOutgoing(t.Context(), batch))

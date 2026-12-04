@@ -202,18 +202,8 @@ func TestSetupCLIReviewsAStartupMarkerWithoutAPublicPayloadRepair(t *testing.T) 
 	for _, skill := range skills.Names() {
 		intent.Changes = append(intent.Changes, &pb.SetupChoice{Key: &pb.SetupKey{Option: &pb.SetupKey_SkillName{SkillName: skill}}, Selected: skill == name})
 	}
-	first, err := host.Preview(t.Context(), &pb.PreviewSetupRequest{Intent: intent})
-	require.NoError(t, err)
-	install := &pb.ApplySetupRequest{Intent: intent, ReviewDigest: first.ReviewDigest, OperationId: uuid.NewString()}
-	for _, change := range first.Changes {
-		if change.Actionable {
-			install.Approved = append(install.Approved, &pb.SetupApproval{ChangeId: change.Id, UnitId: change.UnitId, Precondition: change.Precondition})
-		}
-	}
-	require.NotEmpty(t, install.Approved)
-	installed, err := host.Apply(t.Context(), install)
-	require.NoError(t, err)
-	for _, item := range installed.Receipt.Items {
+	installed := applyFixtureSetup(t, host, intent)
+	for _, item := range installed.Items {
 		require.NotEqual(t, pb.SetupOutcome_SETUP_OUTCOME_FAILED, item.Outcome, item.Detail)
 	}
 	dir := filepath.Join(remote.home, ".agents", "skills", name)
@@ -231,8 +221,9 @@ func TestSetupCLIReviewsAStartupMarkerWithoutAPublicPayloadRepair(t *testing.T) 
 	require.NoError(t, err)
 
 	refuse.Store(true)
-	require.NoError(t, host.RefreshConfiguredSkills(t.Context()))
+	err = host.RefreshConfiguredSkills(t.Context())
 	refuse.Store(false)
+	require.ErrorIs(t, err, developertools.ErrStartupSkillRefreshInterrupted)
 	require.NotNil(t, interrupted)
 	require.Len(t, interrupted.Steps, 1)
 	assert.Equal(t, path, interrupted.Steps[0].Path)

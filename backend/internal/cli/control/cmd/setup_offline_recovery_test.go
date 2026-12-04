@@ -20,7 +20,8 @@ func TestSetupCLIRetiresALocalMixedDispatchWithoutHubAccess(t *testing.T) {
 	const origin = "https://lost-setup-hub.example"
 	authority := setupAuthority(origin, "former-user")
 	local := developertools.OutgoingDestination{
-		OperationID: uuid.NewString(), DestinationID: status.DestinationId, Route: "local", Admission: "unknown",
+		DestinationID: status.DestinationId, RecoveryScopeID: status.RecoveryScopeId,
+		OperationID: uuid.NewString(), Route: "local", Admission: "unknown",
 	}
 	remote := developertools.OutgoingDestination{
 		OperationID: uuid.NewString(), DestinationID: "remote-destination", WorkerID: id.Generate(), Route: origin, Admission: "unknown",
