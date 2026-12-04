@@ -1,15 +1,25 @@
 package developertools
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"unsafe"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/setupfs"
 	"golang.org/x/sys/windows"
+)
+
+type inPlaceMode uint8
+
+const (
+	applyInPlace inPlaceMode = iota
+	recoverInPlace
+	restoreInPlace
 )
 
 type openedInPlaceContents struct {
@@ -103,10 +113,10 @@ func (w fileWriter) writeInPlace(ctx context.Context, step *pb.SetupJournalStep,
 		return err
 	}
 	defer contents.close()
-	return w.updateInPlace(ctx, step, dst, recovery, contents.inPlaceContents, false)
+	return w.updateInPlace(ctx, step, dst, recovery, contents.inPlaceContents, applyInPlace)
 }
 
-func (w fileWriter) updateInPlace(ctx context.Context, step *pb.SetupJournalStep, dst, recovery *reviewedDirectory, contents inPlaceContents, restore bool) error {
+func (w fileWriter) updateInPlace(ctx context.Context, step *pb.SetupJournalStep, dst, recovery *reviewedDirectory, contents inPlaceContents, mode inPlaceMode) error {
 	return w.retrySharing(ctx, step.Path, func(retry bool) error {
 		if !retry && w.beforePublication != nil {
 			w.beforePublication(step.Path)
@@ -115,7 +125,7 @@ func (w fileWriter) updateInPlace(ctx context.Context, step *pb.SetupJournalStep
 			if err := recovery.check(); err != nil {
 				return err
 			}
-			if !restore {
+			if mode != restoreInPlace {
 				if err := w.checkWriteEvidence(ctx, step); err != nil {
 					return err
 				}
@@ -125,7 +135,7 @@ func (w fileWriter) updateInPlace(ctx context.Context, step *pb.SetupJournalStep
 				return err
 			}
 			defer func() { _ = file.Close() }()
-			if err := w.updateInPlaceHandle(ctx, file, step, dst, recovery, contents, restore); err != nil {
+			if err := w.updateInPlaceHandle(ctx, file, step, dst, recovery, contents, mode); err != nil {
 				return err
 			}
 			return file.Close()
@@ -133,7 +143,7 @@ func (w fileWriter) updateInPlace(ctx context.Context, step *pb.SetupJournalStep
 	})
 }
 
-func (w fileWriter) updateInPlaceHandle(ctx context.Context, file *os.File, step *pb.SetupJournalStep, dst, recovery *reviewedDirectory, contents inPlaceContents, restore bool) error {
+func (w fileWriter) updateInPlaceHandle(ctx context.Context, file *os.File, step *pb.SetupJournalStep, dst, recovery *reviewedDirectory, contents inPlaceContents, mode inPlaceMode) error {
 	access, size, err := inspectInPlaceHandle(file, step.BeforeObjectId)
 	if err != nil {
 		return err
@@ -143,7 +153,7 @@ func (w fileWriter) updateInPlaceHandle(ctx context.Context, file *os.File, step
 		return err
 	}
 	if state == nil {
-		if restore || step.Progress != pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED {
+		if mode != applyInPlace || step.Progress != pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED {
 			return ErrReviewChanged
 		}
 		before, err := readEntryFile(ctx, file, observedFile{ancestor: dst.parent.ancestry}, false)
@@ -162,16 +172,46 @@ func (w fileWriter) updateInPlaceHandle(ctx context.Context, file *os.File, step
 		if access != state.AccessFingerprint {
 			return ErrReviewChanged
 		}
-		point, err := matchingInPlaceCheckpoint(ctx, file, size, contents, state)
-		if err != nil {
-			return err
-		}
-		state.Current, state.Pending = point, nil
-		if restore && state.RestoreBaseline == nil {
-			if point.DataOffset == 0 && point.FileSize == contents.originalSize {
+		var point *pb.SetupWindowsWriteCheckpoint
+		if mode != applyInPlace {
+			original, err := matchesInPlaceArtifact(ctx, file, size, contents.original, contents.originalSize)
+			if err != nil {
+				return err
+			}
+			if original {
+				if err := errors.Join(dst.check(), recovery.check()); err != nil {
+					return err
+				}
 				state.Resolution = pb.SetupWindowsRecoveryResolution_SETUP_WINDOWS_RECOVERY_RESOLUTION_RESTORED
+				state.Pending = nil
 				return w.persist()
 			}
+			desired, err := matchesInPlaceArtifact(ctx, file, size, contents.desired, contents.desiredSize)
+			if err != nil {
+				return err
+			}
+			if desired {
+				if mode == restoreInPlace || state.RestoreBaseline != nil {
+					if err := errors.Join(dst.check(), recovery.check()); err != nil {
+						return err
+					}
+					state.Resolution = pb.SetupWindowsRecoveryResolution_SETUP_WINDOWS_RECOVERY_RESOLUTION_PRESERVED_DESIRED
+					state.Pending = nil
+					return w.persist()
+				}
+				point = &pb.SetupWindowsWriteCheckpoint{DataOffset: size, FileSize: size}
+			}
+		}
+		if point == nil {
+			var err error
+			point, err = matchingInPlaceCheckpoint(ctx, file, size, contents, state)
+			if err != nil {
+				return err
+			}
+		}
+		point.WriteQuantum = 0
+		state.Current, state.Pending = point, nil
+		if mode == restoreInPlace && state.RestoreBaseline == nil {
 			state.RestoreBaseline = point
 			state.Current = &pb.SetupWindowsWriteCheckpoint{FileSize: point.FileSize}
 		}
@@ -217,11 +257,22 @@ func (w fileWriter) updateInPlaceHandle(ctx context.Context, file *os.File, step
 	return w.persist()
 }
 
+func matchesInPlaceArtifact(ctx context.Context, file *os.File, liveSize int64, artifact io.ReaderAt, size int64) (bool, error) {
+	if liveSize != size {
+		return false, nil
+	}
+	return equalInPlaceContents(ctx, io.NewSectionReader(file, 0, size), io.NewSectionReader(artifact, 0, size), size)
+}
+
 func (w fileWriter) writeInPlaceCheckpoints(ctx context.Context, file *os.File, step *pb.SetupJournalStep, dst, recovery *reviewedDirectory, target io.ReaderAt, targetSize int64) error {
 	state := step.WindowsInPlace
+	quantum := windowsInPlaceQuantum(file)
 	for next := nextInPlaceCheckpoint(state.Current, targetSize); next != nil; next = nextInPlaceCheckpoint(state.Current, targetSize) {
 		if err := errors.Join(ctx.Err(), dst.check(), recovery.check()); err != nil {
 			return err
+		}
+		if next.DataOffset > state.Current.DataOffset {
+			next.WriteQuantum = quantum
 		}
 		state.Pending = next
 		if err := w.persist(); err != nil {
@@ -230,20 +281,26 @@ func (w fileWriter) writeInPlaceCheckpoints(ctx context.Context, file *os.File, 
 		if w.beforeInPlaceMutation != nil {
 			w.beforeInPlaceMutation(step.Path)
 		}
-		access, size, err := inspectInPlaceHandle(file, step.BeforeObjectId)
-		if err != nil || access != state.AccessFingerprint || size != state.Current.FileSize {
-			return errors.Join(ErrReviewChanged, err)
+		check := func(size int64) error {
+			if err := errors.Join(ctx.Err(), dst.check(), recovery.check()); err != nil {
+				return err
+			}
+			access, liveSize, err := inspectInPlaceHandle(file, step.BeforeObjectId)
+			if err != nil || access != state.AccessFingerprint || liveSize != size {
+				return errors.Join(ErrReviewChanged, err)
+			}
+			return nil
 		}
-		if err := writeInPlaceCheckpoint(ctx, file, target, state.Current, next); err != nil {
+		if err := writeInPlaceCheckpoint(ctx, file, target, state.Current, next, check, w.afterInPlaceWrite); err != nil {
 			return err
 		}
 		if w.afterInPlaceMutation != nil {
 			w.afterInPlaceMutation(step.Path)
 		}
-		access, size, err = inspectInPlaceHandle(file, step.BeforeObjectId)
-		if err != nil || access != state.AccessFingerprint || size != next.FileSize {
-			return errors.Join(ErrReviewChanged, err)
+		if err := check(next.FileSize); err != nil {
+			return err
 		}
+		next.WriteQuantum = 0
 		state.Current, state.Pending = next, nil
 		if err := w.persist(); err != nil {
 			return err
@@ -252,23 +309,78 @@ func (w fileWriter) writeInPlaceCheckpoints(ctx context.Context, file *os.File, 
 	return nil
 }
 
-func writeInPlaceCheckpoint(ctx context.Context, file *os.File, target io.ReaderAt, current, next *pb.SetupWindowsWriteCheckpoint) error {
-	if next.DataOffset == current.DataOffset {
+func writeInPlaceCheckpoint(ctx context.Context, file *os.File, target io.ReaderAt, current, next *pb.SetupWindowsWriteCheckpoint, check func(int64) error, afterWrite func(int64)) error {
+	offset, count := current.DataOffset, next.DataOffset-current.DataOffset
+	if count == 0 {
+		if err := check(current.FileSize); err != nil {
+			return err
+		}
 		if err := file.Truncate(next.FileSize); err != nil {
 			return err
 		}
-	} else {
-		offset, count := current.DataOffset, next.DataOffset-current.DataOffset
-		n, err := io.Copy(io.NewOffsetWriter(file, offset), io.NewSectionReader(target, offset, count))
-		if err != nil || n != count {
-			return errors.Join(io.ErrUnexpectedEOF, err)
+		return file.Sync()
+	}
+	if count < 0 || count > inPlaceWriteRange {
+		return ErrReviewChanged
+	}
+	// Read the whole source range before touching the live handle. A short
+	// artifact read must leave the current checkpoint intact.
+	payload := make([]byte, count)
+	if _, err := io.ReadFull(io.NewSectionReader(target, offset, count), payload); err != nil {
+		return err
+	}
+	for start := offset; start < next.DataOffset; {
+		end := nextInPlaceWriteOffset(start, next.DataOffset, int64(next.WriteQuantum))
+		if err := check(max(current.FileSize, start)); err != nil {
+			return err
 		}
-		match, err := equalInPlaceContents(ctx, io.NewSectionReader(file, offset, count), io.NewSectionReader(target, offset, count), count)
-		if err != nil || !match {
-			return errors.Join(ErrReviewChanged, err)
+		if _, err := file.Seek(start, io.SeekStart); err != nil {
+			return err
 		}
+		var size uint32
+		if err := windows.WriteFile(windows.Handle(file.Fd()), payload[start-offset:end-offset], &size, nil); err != nil {
+			return err
+		}
+		if size != uint32(end-start) {
+			return io.ErrShortWrite
+		}
+		if afterWrite != nil {
+			afterWrite(end)
+		}
+		if err := check(max(current.FileSize, end)); err != nil {
+			return err
+		}
+		start = end
+	}
+	match, err := equalInPlaceContents(ctx, io.NewSectionReader(file, offset, count), bytes.NewReader(payload), count)
+	if err != nil || !match {
+		return errors.Join(ErrReviewChanged, err)
 	}
 	return file.Sync()
+}
+
+type windowsStorageInfo struct {
+	logical, physical, performance, effective uint32
+	flags, sectorOffset, partitionOffset      uint32
+}
+
+func windowsInPlaceQuantum(file *os.File) uint32 {
+	handle := windows.Handle(file.Fd())
+	var fileInfo windows.ByHandleFileInformation
+	if windows.GetFileInformationByHandle(handle, &fileInfo) != nil ||
+		fileInfo.FileAttributes&(windows.FILE_ATTRIBUTE_COMPRESSED|windows.FILE_ATTRIBUTE_ENCRYPTED|windows.FILE_ATTRIBUTE_SPARSE_FILE) != 0 {
+		return 0
+	}
+	var storage windowsStorageInfo
+	const fileStorageInfo = 16
+	const storageAligned = 3
+	if windows.GetFileInformationByHandleEx(handle, fileStorageInfo, (*byte)(unsafe.Pointer(&storage)), uint32(unsafe.Sizeof(storage))) != nil ||
+		storage.flags&storageAligned != storageAligned || storage.sectorOffset != 0 || storage.partitionOffset != 0 ||
+		!validInPlaceQuantum(int64(storage.effective)) || storage.logical == 0 || storage.effective%storage.logical != 0 ||
+		storage.physical < storage.effective || storage.physical%storage.effective != 0 {
+		return 0
+	}
+	return storage.effective
 }
 
 func windowsLeafModeAllowsWrite(parent *inspectedParent) (bool, error) {

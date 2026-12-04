@@ -71,7 +71,11 @@ func (h *Host) RecoverInterruptedFiles(ctx context.Context) error {
 }
 
 func startedWindowsFile(step *pb.SetupJournalStep) bool {
-	return usesWindowsInPlace(step) && step.WindowsInPlace != nil && step.Progress != pb.SetupFileProgress_SETUP_FILE_PROGRESS_RECORDED
+	if step.Progress == pb.SetupFileProgress_SETUP_FILE_PROGRESS_RECORDED {
+		return false
+	}
+	return usesWindowsInPlace(step) && step.WindowsInPlace != nil ||
+		usesWindowsNewFile(step) && len(step.WindowsStagedAccess) != 0 && step.Progress >= pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED
 }
 
 func (h *Host) recoverWindowsJournal(ctx context.Context, store journalStore, op string, canFinish bool) error {
@@ -93,7 +97,7 @@ func (h *Host) recoverWindowsJournal(ctx context.Context, store journalStore, op
 		return err
 	}
 	w := fileWriter{store: store, journal: journal, persist: func() error { return store.save(journal, false) },
-		beforeInPlaceMutation: h.beforeInPlaceMutation, afterInPlaceMutation: h.afterInPlaceMutation}
+		beforeInPlaceMutation: h.beforeInPlaceMutation, afterInPlaceMutation: h.afterInPlaceMutation, afterInPlaceWrite: h.afterInPlaceWrite}
 	if !slices.ContainsFunc(journal.Steps, startedWindowsFile) {
 		return w.clearSettledWindowsWrite()
 	}
@@ -131,7 +135,7 @@ func (h *Host) recoverWindowsJournal(ctx context.Context, store journalStore, op
 		if transferred || unit.ReservationState != pb.SetupReservationState_SETUP_RESERVATION_STATE_HELD {
 			continue
 		}
-		restore := step.WindowsInPlace.RestoreBaseline != nil || !operationValid || unit.OrphanEvidence != nil || step.FileReadRequired && !store.principal.CanReadFiles ||
+		restore := step.GetWindowsInPlace().GetRestoreBaseline() != nil || !operationValid || unit.OrphanEvidence != nil || step.FileReadRequired && !store.principal.CanReadFiles ||
 			!writesSetupFile(step) || step.GetOperation() == pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_WORKER_SKILL_POLICY ||
 			startup && !h.startupSkillUnitRootEligible(store.account, startupPolicy, unit.UnitId)
 		w.checkPrerequisite = func() error {
@@ -143,7 +147,15 @@ func (h *Host) recoverWindowsJournal(ctx context.Context, store journalStore, op
 		if !restore && w.checkWriteEvidence(ctx, step) != nil {
 			restore = true
 		}
-		if err := w.recoverInPlaceStep(ctx, step, item, restore); err != nil {
+		if usesWindowsNewFile(step) {
+			final, err := w.recoverNewWindowsStep(ctx, step, item, restore)
+			if err != nil {
+				return err
+			}
+			if !final {
+				continue
+			}
+		} else if err := w.recoverInPlaceStep(ctx, step, item, restore); err != nil {
 			return err
 		}
 		if item.Outcome == pb.SetupOutcome_SETUP_OUTCOME_APPLIED && !slices.ContainsFunc(journal.Steps, func(s *pb.SetupJournalStep) bool {
@@ -175,10 +187,8 @@ func (w fileWriter) recoverInPlaceStep(ctx context.Context, step *pb.SetupJourna
 		return nil
 	}
 	if err == nil && step.WindowsInPlace.Resolution == pb.SetupWindowsRecoveryResolution_SETUP_WINDOWS_RECOVERY_RESOLUTION_UNSPECIFIED {
-		if !isReviewedMarkerStep(step) && (step.ManagedAfter != nil || step.RemoveManagedRecord || len(step.ProfilePaths) != 0) {
-			if err := commitMetadata(ctx, w.store.account, w.journal, step, item); err != nil {
-				return err
-			}
+		if err := w.commitRecoveredFileMetadata(ctx, step, item); err != nil {
+			return err
 		}
 		item.Outcome = pb.SetupOutcome_SETUP_OUTCOME_APPLIED
 		item.Detail = "Setup finished this interrupted file write."
@@ -188,6 +198,9 @@ func (w fileWriter) recoverInPlaceStep(ctx context.Context, step *pb.SetupJourna
 	} else {
 		staleItem(item)
 		item.Detail = "The original file is in place. Review it again to apply the edit."
+		if step.WindowsInPlace.Resolution == pb.SetupWindowsRecoveryResolution_SETUP_WINDOWS_RECOVERY_RESOLUTION_PRESERVED_DESIRED {
+			item.Detail = "Setup kept the complete edited file. Review it again to confirm its setup state."
+		}
 		if err != nil {
 			step.WindowsInPlace.Resolution = pb.SetupWindowsRecoveryResolution_SETUP_WINDOWS_RECOVERY_RESOLUTION_CONFLICT
 			item.Detail = "Setup could not establish the interrupted file’s current state. It kept the live file."
@@ -198,7 +211,8 @@ func (w fileWriter) recoverInPlaceStep(ctx context.Context, step *pb.SetupJourna
 }
 
 func (w fileWriter) recoverInPlaceContents(ctx context.Context, step *pb.SetupJournalStep, item *pb.SetupResultItem, restore bool) error {
-	if step.WindowsInPlace.Resolution == pb.SetupWindowsRecoveryResolution_SETUP_WINDOWS_RECOVERY_RESOLUTION_RESTORED {
+	if resolution := step.WindowsInPlace.Resolution; resolution == pb.SetupWindowsRecoveryResolution_SETUP_WINDOWS_RECOVERY_RESOLUTION_RESTORED ||
+		resolution == pb.SetupWindowsRecoveryResolution_SETUP_WINDOWS_RECOVERY_RESOLUTION_PRESERVED_DESIRED {
 		return nil
 	}
 	if err := w.store.validateRecoveryOrigin(ctx, w.journal, step); err != nil {
@@ -231,5 +245,16 @@ func (w fileWriter) recoverInPlaceContents(ctx context.Context, step *pb.SetupJo
 		return err
 	}
 	defer contents.close()
-	return w.updateInPlace(ctx, step, dst, recovery, contents.inPlaceContents, restore)
+	mode := recoverInPlace
+	if restore {
+		mode = restoreInPlace
+	}
+	return w.updateInPlace(ctx, step, dst, recovery, contents.inPlaceContents, mode)
+}
+
+func (w fileWriter) commitRecoveredFileMetadata(ctx context.Context, step *pb.SetupJournalStep, item *pb.SetupResultItem) error {
+	if isReviewedMarkerStep(step) || step.ManagedAfter == nil && !step.RemoveManagedRecord && len(step.ProfilePaths) == 0 {
+		return nil
+	}
+	return commitMetadata(ctx, w.store.account, w.journal, step, item)
 }

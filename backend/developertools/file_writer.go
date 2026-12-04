@@ -187,11 +187,16 @@ func usesWindowsInPlace(step *pb.SetupJournalStep) bool {
 	return runtime.GOOS == "windows" && step.BeforeObjectId != "" && !step.RemoveFile
 }
 
+func usesWindowsNewFile(step *pb.SetupJournalStep) bool {
+	return runtime.GOOS == "windows" && step.BeforeObjectId == "" && !step.RemoveFile
+}
+
 type fileWriter struct {
 	afterPrepared, afterCapture                 func(string)
 	beforePublication, afterPublication         func(string)
 	beforeSharingRetry                          func(string)
 	beforeInPlaceMutation, afterInPlaceMutation func(string)
+	afterInPlaceWrite                           func(int64)
 	afterDirectoryCreated                       func(string)
 	checkPrerequisite                           func() error
 	systemPathTrusted                           func(string) bool
@@ -415,7 +420,7 @@ func (w fileWriter) write(ctx context.Context, step *pb.SetupJournalStep) error 
 	if usesWindowsInPlace(step) {
 		return w.writeInPlace(ctx, step, dst, recovery)
 	}
-	if runtime.GOOS == "windows" && step.BeforeObjectId == "" && !step.RemoveFile {
+	if usesWindowsNewFile(step) {
 		return w.writeNewWindowsFile(ctx, step, dst)
 	}
 	if step.Progress == pb.SetupFileProgress_SETUP_FILE_PROGRESS_UNSPECIFIED {

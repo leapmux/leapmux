@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unsafe"
 
 	"github.com/google/uuid"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -19,8 +20,9 @@ import (
 const newWindowsFileAccess = windows.GENERIC_READ | windows.GENERIC_WRITE | windows.DELETE | windows.WRITE_DAC | windows.WRITE_OWNER
 
 type windowsStageAccess struct {
-	File   backupMetadata `json:"file"`
-	Parent string         `json:"parent"`
+	File    backupMetadata `json:"file"`
+	Parent  string         `json:"parent"`
+	Private string         `json:"private,omitempty"`
 }
 
 func (w fileWriter) writeNewWindowsFile(ctx context.Context, step *pb.SetupJournalStep, dst *reviewedDirectory) error {
@@ -59,58 +61,166 @@ func (w fileWriter) prepareNewWindowsFile(ctx context.Context, step *pb.SetupJou
 		if err != nil || present.missing == "" {
 			return errors.Join(ErrReviewChanged, err)
 		}
-		step.StagedPath = filepath.Join(filepath.Dir(step.Path), ".leapmux-"+uuid.NewString()+".new")
-		step.WindowsStagedObjectId, step.WindowsStagedAccess = "", nil
-		step.ExpectedDigest = stagedDigest(step)
-		if err := w.persist(); err != nil {
+		if err := w.checkWriteEvidence(ctx, step); err != nil {
 			return err
 		}
-		name := filepath.Base(step.StagedPath)
-		// Create the empty file in the destination directory so NTFS assigns
-		// its applicable inherited audit and access rules.
-		file, err := setupfs.OpenExclusiveRegular(dir, name, newWindowsFileAccess, windows.FILE_CREATE)
+		if step.StagedPath == "" {
+			step.StagedPath = filepath.Join(filepath.Dir(step.Path), ".leapmux-"+uuid.NewString()+".new")
+			step.ExpectedDigest = stagedDigest(step)
+			if err := w.persist(); err != nil {
+				return err
+			}
+		}
+		name, err := windowsStageName(step)
 		if err != nil {
+			return err
+		}
+		create := step.WindowsStagedObjectId == ""
+		disposition := uint32(windows.FILE_OPEN)
+		if create {
+			disposition = windows.FILE_CREATE
+		}
+		file, err := setupfs.OpenExclusiveRegular(dir, name, newWindowsFileAccess, disposition)
+		if err != nil {
+			if create && errors.Is(err, os.ErrExist) {
+				return ErrReviewChanged
+			}
 			return err
 		}
 		defer func() { _ = file.Close() }()
-		id, err := inspectIdentity(file)
-		if err != nil || id.links != 1 {
-			return errors.Join(ErrReviewChanged, err)
+		if create {
+			if err := w.saveNewWindowsStageIdentity(file, step, dst); err != nil {
+				return err
+			}
 		}
-		meta, err := readMetadata(file)
+		expected, empty, err := inspectNewWindowsStage(ctx, file, step, dst, true)
 		if err != nil {
 			return err
 		}
-		parent, err := storedFileAccess(dir)
-		if err != nil {
-			return err
+		if empty || expected.Private == "" {
+			// The stage contains no payload until the private DACL is durable.
+			// The DACL change leaves the inherited SACL in place.
+			if err := restrictWindowsStage(file); err != nil {
+				return err
+			}
+			if err := file.Sync(); err != nil {
+				return err
+			}
+			expected.Private, err = windowsFileProtection(file)
+			if err != nil {
+				return err
+			}
+			if err := w.saveNewWindowsStageAccess(step, expected); err != nil {
+				return err
+			}
+			if err := w.checkWriteEvidence(ctx, step); err != nil {
+				return err
+			}
+			if err := writeWindowsStagePayload(file, step); err != nil {
+				return err
+			}
 		}
-		step.WindowsStagedAccess, err = json.Marshal(windowsStageAccess{File: meta, Parent: parent})
-		if err != nil {
+		if _, _, err := inspectNewWindowsStage(ctx, file, step, dst, false); err != nil {
 			return err
-		}
-		step.WindowsStagedObjectId, step.AfterIdentity = id.object, id.object
-		if err := w.persist(); err != nil {
-			return err
-		}
-		// The scratch file is empty until its access becomes private. This
-		// changes the DACL only and leaves the inherited SACL in place.
-		if err := restrictWindowsStage(file); err != nil {
-			return err
-		}
-		if err := writeWindowsStagePayload(file, step); err != nil {
-			return err
-		}
-		if _, err := file.Seek(0, 0); err != nil {
-			return err
-		}
-		written, err := readEntryFile(ctx, file, observedFile{}, false)
-		if err != nil || !newContentMatches(written, step) {
-			return errors.Join(ErrReviewChanged, err)
 		}
 		step.Progress = pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED
 		return w.persist()
 	})
+}
+
+func windowsStageName(step *pb.SetupJournalStep) (string, error) {
+	name := filepath.Base(step.StagedPath)
+	id, prefix := strings.CutPrefix(name, ".leapmux-")
+	id, suffix := strings.CutSuffix(id, ".new")
+	if filepath.Dir(step.StagedPath) != filepath.Dir(step.Path) || !prefix || !suffix || !canonicalUUID(id) {
+		return "", ErrReviewChanged
+	}
+	return name, nil
+}
+
+func (w fileWriter) saveNewWindowsStageIdentity(file *os.File, step *pb.SetupJournalStep, dst *reviewedDirectory) error {
+	id, err := inspectIdentity(file)
+	if err != nil || id.links != 1 {
+		return errors.Join(ErrReviewChanged, err)
+	}
+	meta, err := readMetadata(file)
+	if err != nil {
+		return err
+	}
+	parent, err := storedFileAccess(dst.parent.dir)
+	if err != nil {
+		return err
+	}
+	step.WindowsStagedObjectId, step.AfterIdentity = id.object, id.object
+	return w.saveNewWindowsStageAccess(step, windowsStageAccess{File: meta, Parent: parent})
+}
+
+func (w fileWriter) saveNewWindowsStageAccess(step *pb.SetupJournalStep, access windowsStageAccess) error {
+	var err error
+	step.WindowsStagedAccess, err = json.Marshal(access)
+	if err != nil {
+		return err
+	}
+	return w.persist()
+}
+
+func windowsFileProtection(file *os.File) (string, error) {
+	meta, err := readMetadata(file)
+	if err != nil {
+		return "", err
+	}
+	return fileAccessFingerprint(meta)
+}
+
+func inspectNewWindowsStage(ctx context.Context, file *os.File, step *pb.SetupJournalStep, dst *reviewedDirectory, preparing bool) (windowsStageAccess, bool, error) {
+	expected, err := readNewWindowsStageAccess(step, dst)
+	if err != nil {
+		return expected, false, err
+	}
+	if _, err := file.Seek(0, 0); err != nil {
+		return expected, false, err
+	}
+	staged, err := readEntryFile(ctx, file, observedFile{}, false)
+	if err != nil || step.WindowsStagedObjectId == "" || staged.identity.object != step.WindowsStagedObjectId || staged.identity.links != 1 {
+		return expected, false, errors.Join(ErrReviewChanged, err)
+	}
+	empty := staged.digest == blockDigest("")
+	if expected.Private != "" && staged.protection == expected.Private && (newContentMatches(staged, step) || preparing && empty) {
+		return expected, empty, useronly.VerifyOpen(file)
+	}
+	if preparing && empty && expected.Private == "" {
+		inherited, err := fileAccessFingerprint(expected.File)
+		if err != nil {
+			return expected, false, err
+		}
+		if staged.protection == inherited || emptyStageHasReviewedOwner(file, expected.File) {
+			return expected, true, nil
+		}
+	}
+	return expected, false, ErrReviewChanged
+}
+
+// A crash between restricting the empty stage and saving its private
+// fingerprint leaves no payload. Only the reviewed owner and group can
+// re-establish the private DACL on that same recorded object.
+func emptyStageHasReviewedOwner(file *os.File, expected backupMetadata) bool {
+	if useronly.VerifyOpen(file) != nil {
+		return false
+	}
+	current, err := windows.GetSecurityInfo(windows.Handle(file.Fd()), windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION)
+	if err != nil {
+		return false
+	}
+	original, err := windows.SecurityDescriptorFromString(string(expected.Security))
+	if err != nil {
+		return false
+	}
+	owner, _, err := current.Owner()
+	wantOwner, _, ownerErr := original.Owner()
+	group, _, groupErr := current.Group()
+	wantGroup, _, wantGroupErr := original.Group()
+	return errors.Join(err, ownerErr, groupErr, wantGroupErr) == nil && owner != nil && wantOwner != nil && group != nil && wantGroup != nil && owner.Equals(wantOwner) && group.Equals(wantGroup)
 }
 
 func restrictWindowsStage(file *os.File) error {
@@ -157,23 +267,30 @@ func writeWindowsStagePayload(file *os.File, step *pb.SetupJournalStep) error {
 }
 
 func (w fileWriter) publishNewWindowsFile(ctx context.Context, step *pb.SetupJournalStep, dst *reviewedDirectory, leaf string) error {
-	if step.Progress != pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED || step.WindowsStagedObjectId == "" ||
-		filepath.Dir(step.StagedPath) != filepath.Dir(step.Path) || !strings.HasPrefix(filepath.Base(step.StagedPath), ".leapmux-") {
+	if step.Progress != pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED {
 		return ErrReviewChanged
 	}
-	file, err := setupfs.OpenExclusiveRegular(dst.parent.dir, filepath.Base(step.StagedPath), newWindowsFileAccess, windows.FILE_OPEN)
+	name, err := windowsStageName(step)
+	if err != nil {
+		return err
+	}
+	file, err := setupfs.OpenExclusiveRegular(dst.parent.dir, name, newWindowsFileAccess, windows.FILE_OPEN)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = file.Close() }()
-	if err := useronly.VerifyOpen(file); err != nil {
+	if _, _, err := inspectNewWindowsStage(ctx, file, step, dst, false); err != nil {
 		return err
 	}
-	staged, err := readEntryFile(ctx, file, observedFile{}, false)
-	if err != nil || staged.identity.object != step.WindowsStagedObjectId || !newContentMatches(staged, step) {
-		return errors.Join(ErrReviewChanged, err)
+	// An adjacent stage is not a started publication. Index the admission
+	// before the first change to the final name.
+	if err := w.store.retainPendingWindowsWrite(w.journal); err != nil {
+		return err
 	}
-	if _, err := readNewWindowsStageAccess(step, dst); err != nil {
+	if err := w.checkWriteEvidence(ctx, step); err != nil {
+		return err
+	}
+	if err := dst.check(); err != nil {
 		return err
 	}
 	if err := renameWindowsHandle(file, dst.parent.dir, leaf, false); err != nil {
@@ -218,8 +335,20 @@ func (w fileWriter) finishNewWindowsFile(ctx context.Context, step *pb.SetupJour
 		if step.Progress != pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED {
 			return ErrReviewChanged
 		}
+		if expected.Private == "" || live.protection != expected.Private {
+			return ErrReviewChanged
+		}
 		if err := useronly.VerifyOpen(file); err != nil {
 			return errors.Join(ErrReviewChanged, err)
+		}
+		if err := w.checkWriteEvidence(ctx, step); err != nil {
+			return err
+		}
+		if err := dst.check(); err != nil {
+			return err
+		}
+		if err := verifyNewWindowsFileStreams(file); err != nil {
+			return err
 		}
 		// The same object already inherited its audit rules. Restore only
 		// the reviewed destination access after it reaches the final name.
@@ -271,32 +400,72 @@ func windowsNewFileAccessMatches(step *pb.SetupJournalStep, dst *reviewedDirecto
 }
 
 func checkPendingWindowsNewFile(ctx context.Context, step *pb.SetupJournalStep, dst *reviewedDirectory, live observedFile) error {
-	if _, err := readNewWindowsStageAccess(step, dst); err != nil {
-		return err
+	name, err := windowsStageName(step)
+	if err != nil || len(dst.parent.remaining) != 1 {
+		return errors.Join(ErrReviewChanged, err)
 	}
-	path := step.Path
-	if live.missing != "" {
-		if filepath.Dir(step.StagedPath) != filepath.Dir(step.Path) || !strings.HasPrefix(filepath.Base(step.StagedPath), ".leapmux-") {
+	if live.missing == "" {
+		if step.Progress < pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED || !newContentMatches(live, step) {
 			return ErrReviewChanged
 		}
-		path = step.StagedPath
-		var err error
-		live, err = observedEntry(ctx, dst.parent.dir, filepath.Base(path), dst.parent.ancestry)
+		expected, err := readNewWindowsStageAccess(step, dst)
 		if err != nil {
 			return err
 		}
+		inherited, err := fileAccessFingerprint(expected.File)
+		if err != nil || live.protection != inherited && live.protection != expected.Private {
+			return errors.Join(ErrReviewChanged, err)
+		}
+		return dst.check()
 	}
-	if step.WindowsStagedObjectId == "" || step.WindowsStagedObjectId != live.identity.object || !newContentMatches(live, step) {
-		return ErrReviewChanged
-	}
-	file, err := setupfs.OpenEntry(dst.parent.dir, filepath.Base(path), false)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = file.Close() }()
-	id, err := inspectIdentity(file)
-	if err != nil || id != live.identity {
+	file, err := setupfs.OpenEntry(dst.parent.dir, name, false)
+	if step.WindowsStagedObjectId == "" {
+		if errors.Is(err, os.ErrNotExist) {
+			return dst.check()
+		}
+		if file != nil {
+			_ = file.Close()
+		}
 		return errors.Join(ErrReviewChanged, err)
 	}
-	return errors.Join(useronly.VerifyOpen(file), dst.check())
+	if err != nil {
+		return errors.Join(ErrReviewChanged, err)
+	}
+	defer func() { _ = file.Close() }()
+	_, _, err = inspectNewWindowsStage(ctx, file, step, dst, step.Progress == pb.SetupFileProgress_SETUP_FILE_PROGRESS_UNSPECIFIED)
+	return errors.Join(err, dst.check())
+}
+
+// The default payload digest does not cover named streams. Check the open
+// object before an operation could expose or discard an intervening stream.
+func verifyNewWindowsFileStreams(file *os.File) error {
+	handle := windows.Handle(file.Fd())
+	var flags uint32
+	if err := windows.GetVolumeInformationByHandle(handle, nil, 0, nil, nil, &flags, nil, 0); err != nil {
+		return err
+	}
+	const namedStreams = 0x00040000
+	if flags&namedStreams == 0 {
+		return nil
+	}
+	// A buffer for one unnamed stream is sufficient. A longer list fails
+	// the check without reading or retaining the independent stream names.
+	var stream struct {
+		Next, NameBytes  uint32
+		Size, Allocation int64
+		Name             [8]uint16
+	}
+	const fileStreamInfo = 7
+	err := windows.GetFileInformationByHandleEx(handle, fileStreamInfo, (*byte)(unsafe.Pointer(&stream)), uint32(unsafe.Sizeof(stream)))
+	if errors.Is(err, windows.ERROR_HANDLE_EOF) {
+		return nil
+	}
+	if err != nil {
+		return errors.Join(ErrReviewChanged, err)
+	}
+	if stream.Next != 0 || stream.NameBytes != 0 &&
+		(stream.NameBytes != 14 || windows.UTF16ToString(stream.Name[:7]) != "::$DATA") {
+		return ErrReviewChanged
+	}
+	return nil
 }

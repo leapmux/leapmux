@@ -1,6 +1,7 @@
 package developertools
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 
@@ -79,4 +80,51 @@ func TestNextInPlaceCheckpoint(t *testing.T) {
 			assert.Equal(t, tc.want.FileSize, got.FileSize)
 		})
 	}
+}
+
+func TestOrderedInPlaceRangeEvidence(t *testing.T) {
+	const sector = 512
+	oldBlock := bytes.Repeat([]byte{'o'}, sector)
+	newBlock := bytes.Repeat([]byte{'n'}, sector)
+	original, desired := bytes.Repeat(oldBlock, 4), bytes.Repeat(newBlock, 4)
+	blocks := func(a, b, c, d []byte) []byte { return bytes.Join([][]byte{a, b, c, d}, nil) }
+	contents := inPlaceContents{original: bytes.NewReader(original), desired: bytes.NewReader(desired), originalSize: int64(len(original)), desiredSize: int64(len(desired))}
+	state := &pb.SetupWindowsInPlace{
+		Current: &pb.SetupWindowsWriteCheckpoint{FileSize: int64(len(original))},
+		Pending: &pb.SetupWindowsWriteCheckpoint{DataOffset: 3 * sector, FileSize: int64(len(original)), WriteQuantum: sector},
+	}
+	t.Run("ordered prefix", func(t *testing.T) {
+		live := blocks(newBlock, newBlock, oldBlock, oldBlock)
+		checkpoint, err := matchingInPlaceCheckpoint(t.Context(), bytes.NewReader(live), int64(len(live)), contents, state)
+		require.NoError(t, err)
+		require.EqualValues(t, 2*sector, checkpoint.DataOffset)
+	})
+	for _, tc := range []struct {
+		name string
+		live []byte
+	}{
+		{"out of order", blocks(newBlock, oldBlock, newBlock, oldBlock)},
+		{"outside intended range", blocks(newBlock, newBlock, oldBlock, newBlock)},
+		{"torn sector", blocks(newBlock, append(bytes.Clone(newBlock[:sector/2]), oldBlock[sector/2:]...), oldBlock, oldBlock)},
+		{"unknown bytes", append([]byte{'?'}, original[1:]...)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := matchingInPlaceCheckpoint(t.Context(), bytes.NewReader(tc.live), int64(len(tc.live)), contents, state)
+			require.ErrorIs(t, err, ErrReviewChanged)
+		})
+	}
+	t.Run("grew by several sectors", func(t *testing.T) {
+		contents.originalSize = sector - 1
+		state := &pb.SetupWindowsInPlace{
+			Current: &pb.SetupWindowsWriteCheckpoint{FileSize: sector - 1},
+			Pending: &pb.SetupWindowsWriteCheckpoint{DataOffset: 4 * sector, FileSize: 4 * sector, WriteQuantum: sector},
+		}
+		live := desired[:2*sector]
+		checkpoint, err := matchingInPlaceCheckpoint(t.Context(), bytes.NewReader(live), int64(len(live)), contents, state)
+		require.NoError(t, err)
+		require.EqualValues(t, len(live), checkpoint.DataOffset)
+		live = desired[:2*sector+1]
+		_, err = matchingInPlaceCheckpoint(t.Context(), bytes.NewReader(live), int64(len(live)), contents, state)
+		require.ErrorIs(t, err, ErrReviewChanged)
+	})
 }

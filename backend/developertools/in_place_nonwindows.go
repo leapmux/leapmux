@@ -33,3 +33,7 @@ func checkPendingWindowsNewFile(context.Context, *pb.SetupJournalStep, *reviewed
 }
 
 func (fileWriter) clearSettledWindowsWrite() error { return nil }
+
+func (journalStore) newWindowsFileEvidence(context.Context, *pb.SetupJournal, *pb.SetupJournalStep) (setupFileEvidence, error) {
+	return setupFileEvidence{}, ErrReviewChanged
+}

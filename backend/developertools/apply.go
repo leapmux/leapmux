@@ -274,7 +274,7 @@ func (h *Host) executeJournal(ctx context.Context, s journalStore, j *pb.SetupJo
 	for _, step := range j.Steps {
 		steps[step.ChangeId] = step
 	}
-	writer := fileWriter{afterCapture: h.afterCapture, afterPrepared: h.afterPrepared, beforePublication: h.beforePublication, afterPublication: h.afterPublication, beforeInPlaceMutation: h.beforeInPlaceMutation, afterInPlaceMutation: h.afterInPlaceMutation, store: s, journal: j, persist: func() error { return s.save(j, false) }}
+	writer := fileWriter{afterCapture: h.afterCapture, afterPrepared: h.afterPrepared, beforePublication: h.beforePublication, afterPublication: h.afterPublication, beforeInPlaceMutation: h.beforeInPlaceMutation, afterInPlaceMutation: h.afterInPlaceMutation, afterInPlaceWrite: h.afterInPlaceWrite, store: s, journal: j, persist: func() error { return s.save(j, false) }}
 	for unitIndex, unit := range j.Units {
 		if unit.ReservationState != pb.SetupReservationState_SETUP_RESERVATION_STATE_HELD {
 			continue
@@ -369,7 +369,7 @@ func (h *Host) executeJournal(ctx context.Context, s journalStore, j *pb.SetupJo
 				if err := writer.persist(); err != nil {
 					return err
 				}
-				if step.WindowsInPlace != nil {
+				if step.WindowsInPlace != nil || len(step.WindowsStagedAccess) != 0 {
 					if err := writer.clearSettledWindowsWrite(); err != nil {
 						return err
 					}

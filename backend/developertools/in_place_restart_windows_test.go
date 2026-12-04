@@ -35,9 +35,18 @@ func TestWindowsInPlaceRecoveryAfterProcessExit(t *testing.T) {
 				os.Exit(73)
 			}
 		}
-		if phase == "during rollback" {
+		insideRange := func(offset int64) {
+			if offset >= 32<<10 {
+				os.Exit(73)
+			}
+		}
+		if phase == "during rollback" || phase == "inside rollback range" {
 			h.config.WorkerID = "unbound"
-			h.afterInPlaceMutation = stop
+			if phase == "inside rollback range" {
+				h.afterInPlaceWrite = insideRange
+			} else {
+				h.afterInPlaceMutation = stop
+			}
 			err := h.RecoverInterruptedFiles(t.Context())
 			t.Fatalf("rollback returned before the crash boundary %v", err)
 		}
@@ -63,7 +72,9 @@ func TestWindowsInPlaceRecoveryAfterProcessExit(t *testing.T) {
 				}
 				return nil
 			}}
-			if phase == "before write" {
+			if phase == "inside apply range" {
+				writer.afterInPlaceWrite = insideRange
+			} else if phase == "before write" {
 				writer.beforeInPlaceMutation = stop
 			} else if phase != "after intent" && phase != "after checkpoint" {
 				writer.afterInPlaceMutation = stop
@@ -73,21 +84,30 @@ func TestWindowsInPlaceRecoveryAfterProcessExit(t *testing.T) {
 		t.Fatalf("writer returned before the crash boundary %v", err)
 	}
 
+	const largeSize = (4 << 20) + (64 << 10)
+	largeOriginal, largeDesired := strings.Repeat("o", largeSize), strings.Repeat("n", largeSize)
 	for _, tc := range []struct {
-		name, phase, original, desired string
-		rollback, edit, replace        bool
+		name, phase, original, desired, rollback, edit string
+		wantOriginal, replace, revoked                 bool
 	}{
-		{name: "after intent", phase: "after intent", original: "long original", desired: "short"},
+		{name: "after intent", phase: "after intent", original: "long original", desired: "short", wantOriginal: true},
 		{name: "after checkpoint", phase: "after checkpoint", original: "long original", desired: "short"},
-		{name: "before write", phase: "before write", original: "long original", desired: "short"},
+		{name: "before write", phase: "before write", original: "long original", desired: "short", wantOriginal: true},
 		{name: "written prefix", original: "long original", desired: "short"},
 		{name: "after truncate", phase: "after truncate", original: "long original", desired: "short"},
 		{name: "grown beyond first write", original: "old", desired: strings.Repeat("n", (4<<20)+2)},
 		{name: "truncate to zero", original: "old"},
 		{name: "grow from zero", desired: "new"},
 		{name: "different object with the same bytes", original: "long original", desired: "short", replace: true},
-		{name: "intervening editor save", original: "long original", desired: "short", edit: true},
-		{name: "interrupted rollback", original: "long original", desired: "short", rollback: true},
+		{name: "intervening editor save", original: "long original", desired: "short", edit: "intervening edit"},
+		{name: "interrupted rollback", original: "long original", desired: "short", rollback: "during rollback"},
+		{name: "inside an ordered Apply range", phase: "inside apply range", original: largeOriginal, desired: largeDesired},
+		{name: "inside an ordered rollback range", original: largeOriginal, desired: largeDesired, rollback: "inside rollback range"},
+		{name: "user edit after interrupted rollback", original: largeOriginal, desired: largeDesired, rollback: "inside rollback range", edit: "intervening edit"},
+		{name: "editor restores the exact original in place", original: largeOriginal, desired: largeDesired, edit: largeOriginal, wantOriginal: true},
+		{name: "editor saves the exact desired file in place", original: largeOriginal, desired: largeDesired, edit: largeDesired},
+		{name: "editor saves the exact desired file after revocation", original: largeOriginal, desired: largeDesired, edit: largeDesired, revoked: true},
+
 		{name: "live operation owner", phase: "live owner", original: "long original", desired: "short"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -152,9 +172,6 @@ func TestWindowsInPlaceRecoveryAfterProcessExit(t *testing.T) {
 			active, err := pendingWindowsWrites(account)
 			require.NoError(t, err)
 			require.Equal(t, []windowsPendingWrite{store.pendingWindowsWrite(journal)}, active)
-			if tc.edit {
-				require.NoError(t, os.WriteFile(step.Path, []byte("intervening edit"), 0o600))
-			}
 			var replacementBytes []byte
 			if tc.replace {
 				replacementBytes, err = os.ReadFile(step.Path)
@@ -163,9 +180,40 @@ func TestWindowsInPlaceRecoveryAfterProcessExit(t *testing.T) {
 				require.NoError(t, os.WriteFile(step.Path, replacementBytes, 0o600))
 				stream = step.Path + ".original:fixture"
 			}
-			if tc.rollback {
-				crash("during rollback")
+			if tc.rollback != "" {
+				crash(tc.rollback)
 				h.config.WorkerID = "unbound"
+			}
+			if tc.phase == "inside apply range" || tc.rollback == "inside rollback range" {
+				pending, err := store.load(journal.Receipt.OperationId)
+				require.NoError(t, err)
+				point := pending.Steps[0].WindowsInPlace
+				require.NotNil(t, point.Pending)
+				live, err := os.ReadFile(step.Path)
+				require.NoError(t, err)
+				offset := int(point.Pending.DataOffset)
+				if point.Pending.WriteQuantum != 0 {
+					offset = int(point.Current.DataOffset) + int(max(32<<10, point.Pending.WriteQuantum))
+					assert.Less(t, int64(offset), point.Pending.DataOffset)
+					t.Logf("child exited at byte offset %d inside pending range ending at %d", offset, point.Pending.DataOffset)
+				} else {
+					t.Log("the volume did not prove sector geometry; the child exited after the single native write")
+				}
+				if tc.rollback == "" {
+					require.True(t, string(live) == tc.desired[:offset]+tc.original[offset:], "the child stopped after a complete native write in Apply")
+				} else {
+					base := int(point.RestoreBaseline.DataOffset)
+					require.True(t, string(live) == tc.original[:offset]+tc.desired[offset:base]+tc.original[base:], "the child stopped after a complete native write in rollback")
+				}
+			}
+			if tc.edit != "" {
+				require.NoError(t, os.WriteFile(step.Path, []byte(tc.edit), 0o600))
+			}
+			if tc.revoked {
+				h.config.WorkerID = "unbound"
+			}
+			if tc.edit != "" || tc.wantOriginal {
+				h.beforeInPlaceMutation = func(string) { t.Fatal("recovery must leave the current bytes in place") }
 			}
 
 			require.NoError(t, h.RecoverInterruptedFiles(t.Context()))
@@ -177,13 +225,19 @@ func TestWindowsInPlaceRecoveryAfterProcessExit(t *testing.T) {
 			case tc.replace:
 				assert.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_NEEDS_REVIEW, result.Outcome)
 				assertFileBytes(t, step.Path, string(replacementBytes))
-			case tc.edit:
+			case tc.edit != "" && tc.edit != tc.original && tc.edit != tc.desired:
 				assert.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_NEEDS_REVIEW, result.Outcome)
-				assertFileBytes(t, step.Path, "intervening edit")
-			case tc.rollback:
+				assert.Contains(t, result.Detail, "It kept the live file")
+				assertFileBytes(t, step.Path, tc.edit)
+			case tc.revoked:
+				assert.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_NEEDS_REVIEW, result.Outcome)
+				assert.Contains(t, result.Detail, "kept the complete edited file")
+				assertFileBytes(t, step.Path, tc.desired)
+			case tc.rollback != "" || tc.wantOriginal:
 				assert.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_NEEDS_REVIEW, result.Outcome)
 				assert.Contains(t, result.Detail, "The original file is in place")
 				assertFileBytes(t, step.Path, tc.original)
+				t.Log("startup found or restored the exact original file")
 			default:
 				assert.Equal(t, pb.SetupOutcome_SETUP_OUTCOME_APPLIED, result.Outcome, result.Detail)
 				assertFileBytes(t, step.Path, tc.desired)

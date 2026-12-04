@@ -538,12 +538,15 @@ message SetupJournalStep {
 message SetupWindowsWriteCheckpoint {
   int64 data_offset = 1;
   int64 file_size = 2;
+  // A pending range writes successive sectors of this size. Zero means one native mutation.
+  uint32 write_quantum = 3;
 }
 
 enum SetupWindowsRecoveryResolution {
   SETUP_WINDOWS_RECOVERY_RESOLUTION_UNSPECIFIED = 0;
   SETUP_WINDOWS_RECOVERY_RESOLUTION_RESTORED = 1;
   SETUP_WINDOWS_RECOVERY_RESOLUTION_CONFLICT = 2;
+  SETUP_WINDOWS_RECOVERY_RESOLUTION_PRESERVED_DESIRED = 3;
 }
 
 message SetupWindowsInPlace {

@@ -73,6 +73,7 @@ type Host struct {
 	afterCapture                 func(path string)
 	beforeInPlaceMutation        func(path string)
 	afterInPlaceMutation         func(path string)
+	afterInPlaceWrite            func(offset int64)
 	afterPrepared                func(path string)
 	afterProfileReview           func(path string)
 	afterVerificationObservation func(path string)

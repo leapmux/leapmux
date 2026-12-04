@@ -100,13 +100,93 @@ func matchingInPlaceCheckpoint(ctx context.Context, actual io.ReaderAt, size int
 			return point, nil
 		}
 	}
-	return nil, ErrReviewChanged
+	point, err := orderedInPlacePrefix(ctx, actual, size, c, state)
+	if err != nil {
+		return nil, err
+	}
+	match, err := inPlaceCheckpointMatches(ctx, actual, size, c, state, point)
+	if err != nil {
+		return nil, err
+	}
+	if !match {
+		return nil, ErrReviewChanged
+	}
+	return point, nil
+}
+
+// A single ordered range can leave only a contiguous prefix of completed
+// sector writes. Bytes outside the range are checked by the full matcher.
+func orderedInPlacePrefix(ctx context.Context, actual io.ReaderAt, size int64, c inPlaceContents, state *pb.SetupWindowsInPlace) (*pb.SetupWindowsWriteCheckpoint, error) {
+	before, pending := state.Current, state.Pending
+	q := int64(pending.GetWriteQuantum())
+	if !validInPlaceQuantum(q) || before == nil || pending.DataOffset <= before.DataOffset ||
+		pending.DataOffset-before.DataOffset > inPlaceWriteRange || size < before.FileSize || size > pending.FileSize ||
+		pending.FileSize != max(before.FileSize, pending.DataOffset) {
+		return nil, nil
+	}
+	if size > before.FileSize {
+		if size < pending.DataOffset && size%q != 0 {
+			return nil, nil
+		}
+		return &pb.SetupWindowsWriteCheckpoint{DataOffset: size, FileSize: size}, nil
+	}
+	begin, end := before.DataOffset, min(size, pending.DataOffset)
+	var previous io.Reader
+	target := c.desired
+	if state.RestoreBaseline != nil {
+		var err error
+		previous, err = c.applyRange(begin, end, state.RestoreBaseline)
+		if err != nil {
+			return nil, err
+		}
+		target = c.original
+	} else {
+		previous = io.NewSectionReader(c.original, begin, end-begin)
+	}
+	buf := make([]byte, 3*int(q))
+	live, old, next := buf[:q], buf[q:2*q], buf[2*q:]
+	prefix := begin
+	for offset := begin; offset < end; {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		boundary := nextInPlaceWriteOffset(offset, pending.DataOffset, q)
+		n := min(end, boundary) - offset
+		if _, err := io.ReadFull(io.NewSectionReader(actual, offset, n), live[:n]); err != nil {
+			return nil, err
+		}
+		if _, err := io.ReadFull(previous, old[:n]); err != nil {
+			return nil, err
+		}
+		if _, err := io.ReadFull(io.NewSectionReader(target, offset, n), next[:n]); err != nil {
+			return nil, err
+		}
+		if prefix == offset && offset+n == boundary && bytes.Equal(live[:n], next[:n]) {
+			prefix = boundary
+		} else if !bytes.Equal(live[:n], old[:n]) {
+			return nil, nil
+		}
+		offset += n
+	}
+	return &pb.SetupWindowsWriteCheckpoint{DataOffset: prefix, FileSize: size}, nil
+}
+
+const inPlaceWriteRange = 4 << 20
+
+func validInPlaceQuantum(q int64) bool {
+	return q >= 512 && q <= 64<<10 && q&(q-1) == 0
+}
+
+func nextInPlaceWriteOffset(offset, end, quantum int64) int64 {
+	if quantum == 0 {
+		return end
+	}
+	return offset + min(end-offset, quantum-offset%quantum)
 }
 
 func nextInPlaceCheckpoint(current *pb.SetupWindowsWriteCheckpoint, targetSize int64) *pb.SetupWindowsWriteCheckpoint {
-	const writeSize = 4 << 20
 	if current.DataOffset < targetSize {
-		offset := current.DataOffset + min(writeSize, targetSize-current.DataOffset)
+		offset := current.DataOffset + min(inPlaceWriteRange, targetSize-current.DataOffset)
 		return &pb.SetupWindowsWriteCheckpoint{DataOffset: offset, FileSize: max(current.FileSize, offset)}
 	}
 	if current.FileSize != targetSize {

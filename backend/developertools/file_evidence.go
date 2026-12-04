@@ -69,6 +69,9 @@ func (s journalStore) fileEvidence(ctx context.Context, j *pb.SetupJournal, step
 	if usesWindowsInPlace(step) {
 		return s.inPlaceFileEvidence(ctx, j, step)
 	}
+	if usesWindowsNewFile(step) && step.StagedPath != "" {
+		return s.newWindowsFileEvidence(ctx, j, step)
+	}
 	if step.StagedPath == "" && step.CapturePath == "" {
 		return evidence, nil
 	}
@@ -178,7 +181,7 @@ func (s journalStore) checkPendingFile(ctx context.Context, j *pb.SetupJournal, 
 		(step.Progress < pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED || usesWindowsInPlace(step) && step.WindowsInPlace == nil) {
 		return ErrReviewChanged
 	}
-	if len(step.WindowsStagedAccess) != 0 && step.Progress >= pb.SetupFileProgress_SETUP_FILE_PROGRESS_PREPARED {
+	if usesWindowsNewFile(step) && step.StagedPath != "" {
 		return checkPendingWindowsNewFile(ctx, step, dst, before)
 	}
 	if step.BeforeObjectId == "" && before.missing == "" {
