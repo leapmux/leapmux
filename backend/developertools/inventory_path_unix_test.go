@@ -43,3 +43,41 @@ func TestInventoryIsolatesAnUnrepresentableShellPath(t *testing.T) {
 	_, err = os.Lstat(invalid)
 	assert.ErrorIs(t, err, os.ErrNotExist)
 }
+
+func TestInventoryIsolatesAnUnrepresentableSkillDirectory(t *testing.T) {
+	h, a := fileTestHost(t)
+	config := filepath.Join(a.Home, "private-\xff")
+	old := filepath.Join(a.Home, ".claude")
+	require.NoError(t, os.Mkdir(old, 0o700))
+	applySkillSelection(t, h, selectOneSkill(a, "leapmux-review", "claude"))
+	installed := filepath.Join(old, "skills", "leapmux-review", "SKILL.md")
+	original, err := os.ReadFile(installed)
+	require.NoError(t, err)
+	h.config.Getenv = func(key string) string {
+		if key == "CLAUDE_CONFIG_DIR" {
+			return config
+		}
+		return ""
+	}
+	inventory, err := h.Inspect(t.Context(), nil)
+	require.NoError(t, err)
+	_, err = proto.Marshal(inventory)
+	require.NoError(t, err)
+	for _, target := range []string{"agents", "claude"} {
+		i := slices.IndexFunc(inventory.Options, func(o *pb.SetupOption) bool { return o.Key.GetSkillTarget() == target })
+		require.NotEqual(t, -1, i)
+		option := inventory.Options[i]
+		if target == "agents" {
+			assert.True(t, option.Applicable)
+			continue
+		}
+		assert.False(t, option.Applicable)
+		assert.Empty(t, option.ResolvedPaths)
+		assert.Contains(t, option.Reason, "UTF-8")
+	}
+	req, _ := reviewedRequest(t, h, &pb.SetupIntent{DestinationId: a.destinationID(), Mode: pb.SetupMode_SETUP_MODE_CONFIGURE, Tools: []pb.SetupTool{pb.SetupTool_SETUP_TOOL_COMMANDS}})
+	_, err = h.Apply(t.Context(), req)
+	require.NoError(t, err)
+	assertFileBytes(t, installed, string(original))
+	assert.NoDirExists(t, filepath.Join(a.Home, "private-�"))
+}

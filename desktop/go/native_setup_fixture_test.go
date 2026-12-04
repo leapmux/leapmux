@@ -15,6 +15,7 @@ import (
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/solo/solotest"
+	"github.com/leapmux/leapmux/util/procutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -71,10 +72,12 @@ func checkPackagedSkillWindow(t *testing.T, checkout, sidecar, home string, inve
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
 	var command *exec.Cmd
+	var ownedMac *procutil.ProcessIdentity
 	if runtime.GOOS == "darwin" {
 		hub := solotest.Start(t)
 		driver := filepath.Join("testdata", "native_setup_window.swift")
 		app := launchNativeMacWindow(t, ctx, driver, filepath.Join(checkout, "LeapMux Desktop.app"))
+		ownedMac = &app
 		command = exec.CommandContext(ctx, "swift", driver, "drive", strconv.Itoa(app.PID), strconv.FormatInt(app.StartTime, 10), checkout, skill, hub.HubURL, choicesPath)
 		command.Stdin = strings.NewReader(solotest.LoginPassword)
 	} else {
@@ -85,7 +88,9 @@ func checkPackagedSkillWindow(t *testing.T, checkout, sidecar, home string, inve
 	}
 	trace := strings.TrimSpace(string(nativeWindowOutput(t, command)))
 	t.Log(trace)
-	if strings.Contains(trace, "PACKAGED_GUI_UNEXECUTED") {
+	skipped, err := packagedWindowUnavailable(trace, ownedMac)
+	require.NoError(t, err)
+	if skipped {
 		return false
 	}
 	require.Contains(t, trace, "PACKAGED_GUI_APPLIED")

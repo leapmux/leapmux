@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/skills"
@@ -165,20 +166,23 @@ func (h *Host) inspectSkills(ctx context.Context, scan *inventory, state *pb.Set
 				path, err = reviewed, nil
 			}
 		}
-		if err != nil {
-			return err
+		if err == nil && !utf8.ValidString(path) {
+			path, err = "", errors.New("the skill directory contains invalid UTF-8")
 		}
 		root := &skillRoot{target: t, path: path}
-		root.pin, root.eligible, err = inspectSkillRootPin(path)
-		if err != nil {
-			root.reason = err.Error()
-			root.err = err
+		if err == nil {
+			root.pin, root.eligible, err = inspectSkillRootPin(path)
 		}
-		if saved, ok := si.policy.ResolvedRoots[t]; ok && saved != root.pin {
+		if err != nil {
+			root.reason, root.err = err.Error(), err
+		} else if saved, ok := si.policy.ResolvedRoots[t]; ok && saved != root.pin {
 			root.reason = "Review the changed skill directory before saving its new identity."
 		}
 		si.rootOptions = append(si.rootOptions, root)
-		opt := &pb.SetupOption{Key: skillTargetKey(string(t)), Applicable: root.eligible, SelectedByDefault: t == skills.TargetAgents, ResolvedPaths: []string{path}, Reason: root.reason}
+		opt := &pb.SetupOption{Key: skillTargetKey(string(t)), Applicable: root.eligible, SelectedByDefault: t == skills.TargetAgents, Reason: root.reason}
+		if root.path != "" {
+			opt.ResolvedPaths = []string{root.path}
+		}
 		if si.hadSelection {
 			opt.SavedChoice = proto.Bool(slices.Contains(si.policy.Targets, t))
 		}
@@ -208,6 +212,9 @@ func (h *Host) inspectSkills(ctx context.Context, scan *inventory, state *pb.Set
 		}
 		scan.reply.Options = append(scan.reply.Options, opt)
 		for _, root := range si.rootOptions {
+			if root.path == "" {
+				continue
+			}
 			var pin *skills.PinnedRoot
 			if h.command != nil && h.command.startup {
 				if saved, ok := h.command.startupPins[root.target]; ok {

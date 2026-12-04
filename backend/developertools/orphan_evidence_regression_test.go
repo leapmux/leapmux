@@ -149,7 +149,7 @@ func TestResumeOfAForcedWorkerSkillCommandStillRequiresFileRead(t *testing.T) {
 	stop()
 	require.Error(t, err)
 	interrupted := findInterruptedSkillCommand(t, h, account)
-	request := &pb.ResumeSetupRequest{DestinationId: account.destinationID(), OperationId: interrupted.OperationId}
+	request := &pb.ResumeSetupRequest{DestinationId: account.destinationID(), OperationId: interrupted.OperationId, RecoveryScopeId: interrupted.RecoveryScopeId}
 	p := *h.principal
 	p.CanReadFiles = false
 	_, err = h.ForPrincipal(p).Resume(t.Context(), request)
