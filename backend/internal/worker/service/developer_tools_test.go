@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -235,12 +237,33 @@ func TestFailedSetupIdentityEvidenceKeepsReplacementOffline(t *testing.T) {
 	configureSkillFixture(t, svc)
 	previous, ok := svc.SetupAssociation().Current()
 	require.True(t, ok)
-	require.NoError(t, os.WriteFile(filepath.Join(svc.DataDir, skills.WorkerStateFileName), []byte("{"), 0o600))
-	svc.AcceptSetupIdentity(t.Context(), "new-owner")
+	// Hold the failed publication before its goroutine finishes. The next
+	// greeting must recheck the repaired evidence during that interval.
+	failed, release := make(chan struct{}, 1), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	logger := slog.Default()
+	slog.SetDefault(slog.New(controlFailureLogObserver{Handler: logger.Handler(), observe: func(record slog.Record) {
+		if record.Message == "developer tools registration unavailable" {
+			failed <- struct{}{}
+			<-release
+		}
+	}}))
+	defer func() {
+		unblock()
+		<-svc.SetupRefreshDone()
+		slog.SetDefault(logger)
+	}()
+	ctx := t.Context()
+	path := filepath.Join(svc.DataDir, skills.WorkerStateFileName)
+	require.NoError(t, os.WriteFile(path, []byte("{"), 0o600))
+	svc.QueueSetupIdentity(ctx, svc.SetupAuthority, "new-owner")
+	testutil.Receive(t, failed, "the failed registration")
 	_, online := svc.SetupAssociation().Current()
 	assert.False(t, online)
-	require.NoError(t, os.Remove(filepath.Join(svc.DataDir, skills.WorkerStateFileName)))
-	svc.AcceptSetupIdentity(t.Context(), "new-owner")
+	require.NoError(t, os.Remove(path))
+	verified := svc.QueueSetupIdentity(ctx, svc.SetupAuthority, "new-owner")
+	unblock()
+	testutil.Receive(t, verified, "verification of the second greeting")
 	current, online := svc.SetupAssociation().Current()
 	require.True(t, online)
 	assert.Equal(t, "new-owner", current.OwnerID)

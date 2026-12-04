@@ -129,7 +129,13 @@ func (svc *Service) QueueSetupIdentity(ctx context.Context, authority, owner str
 	previous := svc.setupWork
 	if previous != nil && previous.context.Err() == nil && previous.authority == authority &&
 		previous.owner == owner && previous.directory == svc.DataDir {
-		return previous.verified
+		select {
+		case <-previous.verified:
+			// Verification finished. A failed publication still needs a retry
+			// even if its goroutine has not finished reporting the failure.
+		default:
+			return previous.verified
+		}
 	}
 	current, online := svc.setupAssociation.Current()
 	h := svc.newSetupHost()
