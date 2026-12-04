@@ -3,12 +3,20 @@ import { vanillaExtractPlugin } from '@vanilla-extract/vite-plugin'
 import { createServer } from 'vite'
 import solid from 'vite-plugin-solid'
 
-/** Serve the product components with controlled inventories for both operating systems. */
+/** Serve the setup flow with read-only sample data. The product controller owns navigation and focus. */
 export async function startDeveloperToolsMedia() {
+  const fixture = fileURLToPath(new URL('./siteDeveloperToolsFixture.ts', import.meta.url))
   const server = await createServer({
     configFile: false,
     root: fileURLToPath(new URL('..', import.meta.url)),
-    resolve: { tsconfigPaths: true },
+    resolve: {
+      tsconfigPaths: true,
+      alias: {
+        '~/api/developerTools': fixture,
+        '~/context/AuthContext': fixture,
+        '~/lib/developerToolsReceipts': fixture,
+      },
+    },
     plugins: [
       vanillaExtractPlugin(),
       solid({ hot: false }),

@@ -78,11 +78,12 @@ async function captureDeveloperToolsViews(recorded: Record<string, ClipRect>) {
         deviceScaleFactor: 2,
       })
       for (const theme of ['light', 'dark'] as const) {
-        await page.goto(`${fixture.url}?theme=${theme}&view=status`)
-        await page.getByRole('button', { name: 'Review setup' }).waitFor()
+        await page.goto(`${fixture.url}?theme=${theme}`)
+        await page.getByRole('checkbox', { name: 'Select all available' }).check()
         await snap(page, 'preferences-developer-tools', theme, await requireBox(page.locator('main'), 'developer tools status'), recorded)
-        await page.goto(`${fixture.url}?theme=${theme}&view=review`)
-        await page.getByRole('button', { name: 'Apply selected' }).waitFor()
+        await page.getByRole('button', { name: 'Review setup' }).click()
+        await page.getByRole('button', { name: 'Review changes' }).click()
+        await page.getByRole('heading', { name: 'Review changes', exact: true }).and(page.locator(':focus')).waitFor()
         await snap(page, 'developer-tools-review', theme, await requireBox(page.locator('main'), 'multi-machine review'), recorded)
       }
     }

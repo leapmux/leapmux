@@ -228,7 +228,13 @@ test('reviews two real Workers, preserves a changed file and recovers the origin
       }
       await panel.getByRole('button', { name: 'Review changes' }).focus()
       await page.keyboard.press('Enter')
-      await expect(panel.getByRole('heading', { name: 'Review changes' })).toBeFocused()
+      const reviewHeading = panel.getByRole('heading', { name: 'Review changes' })
+      await expect(reviewHeading).toBeFocused()
+      await expect(reviewHeading).toHaveCSS('outline-style', 'solid')
+      await panel.getByRole('button', { name: 'Edit selection' }).click()
+      await panel.getByRole('button', { name: 'Review changes' }).click()
+      await expect(reviewHeading).toBeFocused()
+      await expect(reviewHeading).toHaveCSS('outline-style', 'none')
       await expectSetupFooter(panel.getByRole('button', { name: 'Apply selected' }))
       const primary = a.resources.find(r => r.key?.option.case === 'cliDirectory' && r.key.option.value === SetupDirectory.USER && r.name === 'leapmux')!
       expect(isInsideDirectory(primary.path, first.home)).toBe(true)
