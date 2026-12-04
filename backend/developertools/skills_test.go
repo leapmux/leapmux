@@ -651,7 +651,8 @@ func TestLocalSkillOutcomeReportsSuccessfulAndFailedRoots(t *testing.T) {
 			require.NoError(t, os.WriteFile(blocked, []byte("concurrent local file"), 0o600))
 		}
 	}
-	outcomes, err := h.LocalSkillOutcomes(t.Context(), []string{first, second}, []string{"first", "second"}, []string{name}, false, true, false)
+	mutation, err := h.LocalSkillOutcomes(t.Context(), []string{first, second}, []string{"first", "second"}, []string{name}, false, true, false)
+	outcomes := mutation.Outcomes
 	require.Error(t, err)
 	require.Len(t, outcomes, 2)
 	assert.Equal(t, skills.ActionUpdated, outcomes[0].Action)
@@ -684,7 +685,8 @@ func TestLocalSkillOutcomeSurvivesJournalSaveFailureAfterPublication(t *testing.
 	} else {
 		h.beforePublication = blockJournalSave
 	}
-	outcomes, err := h.LocalSkillOutcomes(t.Context(), []string{dir}, []string{"explicit-root"}, []string{"leapmux-review"}, false, true, false)
+	mutation, err := h.LocalSkillOutcomes(t.Context(), []string{dir}, []string{"explicit-root"}, []string{"leapmux-review"}, false, true, false)
+	outcomes := mutation.Outcomes
 	require.Error(t, err)
 	require.Len(t, outcomes, 1)
 	assert.Equal(t, skills.ActionFailed, outcomes[0].Action)

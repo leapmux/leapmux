@@ -319,6 +319,13 @@ func (s journalStore) reviewUninstallStep(ctx context.Context, scan *inventory, 
 		currentResource.file = current
 		return planCompletion(&currentResource, nil, true, nil), nil
 	}
+	if repair != nil {
+		change.review.Action = pb.SetupAction_SETUP_ACTION_BACK_UP_AND_REPLACE
+		change.review.Summary = "Back up and replace the reviewed local file."
+		if step.RemoveFile {
+			change.review.Summary = "Back up and remove the reviewed local file."
+		}
+	}
 	if step.FileReadRequired || repair != nil {
 		file, err := observeRegular(ctx, step.Path, true)
 		if err != nil || file.revision() != current.revision() {

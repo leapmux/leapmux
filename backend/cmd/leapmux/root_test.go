@@ -1082,6 +1082,9 @@ func hostname(t *testing.T) string {
 }
 
 func TestZshCompletionAutoloadsEachSpellingFirst(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a POSIX zsh fixture")
+	}
 	zsh, err := exec.LookPath("zsh")
 	if err != nil {
 		t.Skip("zsh is unavailable")
@@ -1118,6 +1121,41 @@ _describe() { print -rl -- "${completions[@]}"; }
 			assert.Contains(t, string(output), "completion:")
 		})
 	}
+}
+
+func TestBashCompletionExampleInstallsIntoAFreshHome(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a POSIX Bash fixture")
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("requires Bash")
+	}
+	home := t.TempDir()
+	raw := runTestCLI(t, "completion", "bash")
+	require.Equal(t, cli.ExitOK, raw.code, raw.stderr)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "expected-completion"), []byte(raw.stdout), 0o600))
+	testutil.WriteExecutable(t, filepath.Join(home, "leapmux"), "#!/bin/sh\n[ \"$1\" = completion ] && [ \"$2\" = bash ] && exec /bin/cat \"$HOME/expected-completion\"\n")
+	root := newRootCommand(testCLIRunners(t))
+	command, _, err := root.Find([]string{"completion"})
+	require.NoError(t, err)
+	var script string
+	for _, line := range strings.Split(command.Example, "\n") {
+		if strings.Contains(line, "leapmux completion bash >") {
+			script = strings.TrimSpace(line)
+			break
+		}
+	}
+	require.NotEmpty(t, script, command.Example)
+	destination := filepath.Join(home, ".local", "share", "bash-completion", "completions", "leapmux")
+	require.NoFileExists(t, destination)
+	probe := exec.CommandContext(t.Context(), bash, "--noprofile", "--norc", "-c", script)
+	probe.Env = append(os.Environ(), "HOME="+home, "PATH="+home+string(os.PathListSeparator)+os.Getenv("PATH"))
+	output, err := probe.CombinedOutput()
+	require.NoError(t, err, string(output))
+	installed, err := os.ReadFile(destination)
+	require.NoError(t, err)
+	assert.Equal(t, raw.stdout, string(installed))
 }
 
 func TestBashCompletionFindsStaticCandidatesForEachSpelling(t *testing.T) {

@@ -535,10 +535,42 @@ func TestSetupCLIListsLocalRecoveryWithoutCreatingState(t *testing.T) {
 func TestSetupRefusesEphemeralSSHWritesBeforeConnecting(t *testing.T) {
 	isolateCLIEnv(t)
 	f := newSetupFixture(t)
-	for _, args := range [][]string{{"setup", "--path", "--yes", "--ssh", "test-host"}, {"skill", "install", "leapmux", "--ssh", "test-host"}} {
-		out := f.run(append(args, "--json")...)
-		failure := out.requireFailure(t, cli.CodeUsage)
-		assert.Contains(t, failure.Message, "select a persistent Worker")
+	writes := [][]string{
+		{"setup", "--path", "--yes"},
+		{"skill", "install", "leapmux"},
+		{"skill", "uninstall", "leapmux"},
+	}
+	for _, args := range writes {
+		for _, route := range [][]string{{"--ssh=ssh://"}, {"--worker", "ssh:ssh://"}} {
+			withRoute := append(slices.Clone(args), route...)
+			out := f.run(append(withRoute, "--dry-run=false", "--json")...)
+			assert.Contains(t, out.requireFailure(t, cli.CodeUsage).Message, "select a persistent Worker")
+		}
+	}
+	for _, args := range [][]string{
+		{"setup", "status"},
+		{"setup", "--path", "--dry-run"},
+		{"skill", "list"},
+		{"skill", "diff", "leapmux"},
+		{"skill", "install", "leapmux", "--dry-run"},
+		{"skill", "uninstall", "leapmux", "--dry-run"},
+	} {
+		out := f.run(append(args, "--ssh=ssh://", "--json")...)
+		assert.Contains(t, out.requireFailure(t, cli.CodeUsage).Message, "invalid SSH target")
+	}
+}
+
+func TestSkillMutationDeclaresStandaloneSSHPreviewOnly(t *testing.T) {
+	for _, verb := range []string{"install", "uninstall"} {
+		root := NewCommand()
+		command, _, err := root.Find([]string{"skill", verb})
+		require.NoError(t, err)
+		inv := &cli.Invocation{Context: t.Context(), Command: command}
+		allowed, _ := commandAllowsTemporarySsh(inv)
+		assert.False(t, allowed, verb)
+		require.NoError(t, command.Flags().Set("dry-run", "true"))
+		previewAllowed, _ := commandAllowsTemporarySsh(inv)
+		assert.True(t, previewAllowed, verb)
 	}
 }
 

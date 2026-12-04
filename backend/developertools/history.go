@@ -136,7 +136,11 @@ func receiptForDisplay(j *leapmuxv1.SetupJournal) *leapmuxv1.SetupReceipt {
 	if j.GetStartupRefresh() != nil {
 		r.RequestedMode = leapmuxv1.SetupMode_SETUP_MODE_CONFIGURE
 	}
+	startup := startupPolicyChoice(j.GetRequest().GetIntent())
 	for _, item := range r.Items {
+		if startup != nil && item.Action == leapmuxv1.SetupAction_SETUP_ACTION_SAVE_SKILL_SELECTION && item.Key.GetStartupUpdates() != nil {
+			item.StartupUpdates = proto.Bool(startup.Selected)
+		}
 		if item.Action == leapmuxv1.SetupAction_SETUP_ACTION_SUGGESTIONS {
 			item.SetSuggestions = j.GetRequest().GetIntent().GetSetSuggestions()
 		}

@@ -148,4 +148,5 @@ message UpdateWorkerSkillsResponse {
   repeated WorkerSkillOutcome outcomes = 2;
   // An admitted operation can fail after creating files or backups.
   string failure = 3;
+  SetupReceipt receipt = 4;
 }

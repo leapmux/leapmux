@@ -7,10 +7,15 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 
 	"testing"
 
 	"github.com/creack/pty"
+	"github.com/leapmux/leapmux/developertools"
+	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -43,7 +48,7 @@ func TestSuggestSetupClaimsOnlyForInteractiveSuccess(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			inv := makeInv()
 			tc.change(inv)
-			suggestSetup(inv, func(context.Context) (bool, error) {
+			suggestSetup(inv, func(context.Context, func() error) (bool, error) {
 				t.Fatal("suppressed hint consumed the invitation")
 				return false, nil
 			})
@@ -52,15 +57,15 @@ func TestSuggestSetupClaimsOnlyForInteractiveSuccess(t *testing.T) {
 	for _, key := range []string{"CI", "LEAPMUX_CONTROL_SOCK", "LEAPMUX_CONTROL_NO_PROMPT"} {
 		t.Run(key, func(t *testing.T) {
 			t.Setenv(key, "1")
-			suggestSetup(makeInv(), func(context.Context) (bool, error) {
+			suggestSetup(makeInv(), func(context.Context, func() error) (bool, error) {
 				t.Fatal("environment suppressed the invitation")
 				return false, nil
 			})
 		})
 	}
 	calls := 0
-	suggestSetup(makeInv(), func(context.Context) (bool, error) { calls++; return false, errors.New("inspect failed") })
-	suggestSetup(makeInv(), func(context.Context) (bool, error) { calls++; return true, nil })
+	suggestSetup(makeInv(), func(context.Context, func() error) (bool, error) { calls++; return false, errors.New("inspect failed") })
+	suggestSetup(makeInv(), func(_ context.Context, deliver func() error) (bool, error) { calls++; return true, deliver() })
 	assert.Equal(t, 2, calls)
 
 	var buf [512]byte
@@ -68,4 +73,48 @@ func TestSuggestSetupClaimsOnlyForInteractiveSuccess(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(buf[:n]), "Run leapmux setup")
 
+}
+
+func TestSuggestSetupPreservesTheInvitationWhenTheTerminalWriteFails(t *testing.T) {
+	for _, variable := range []string{"CI", "LEAPMUX_CONTROL_SOCK", "LEAPMUX_CONTROL_NO_PROMPT"} {
+		t.Setenv(variable, "")
+	}
+	master, slave, err := pty.Open()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = master.Close(); _ = slave.Close() })
+	readOnly, err := os.Open(slave.Name())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = readOnly.Close() })
+	_, err = readOnly.WriteString("fixture")
+	require.Error(t, err)
+
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	source := filepath.Join(home, "fixture-cli")
+	testutil.WriteExecutable(t, source, "#!/bin/sh\nexit 0\n")
+	host := developertools.New(developertools.Config{
+		CommandSource: source,
+		Account: func(context.Context) (developertools.Account, error) {
+			return developertools.Account{ID: "fixture", Home: home, InstallationID: "suggestion-write"}, nil
+		},
+		Getenv: func(string) string { return "" },
+	})
+	cmd := &cobra.Command{Use: "up"}
+	AddOutputFlags(cmd)
+	cmd.Flags().AddFlagSet(cmd.PersistentFlags())
+	inv := &Invocation{
+		Context: WithLocalSetupHost(t.Context(), host), Stdin: slave, Command: cmd,
+		Printer: &Printer{Out: slave, Err: readOnly},
+	}
+	require.True(t, SetupInteractive(inv))
+	SuggestSetup(inv)
+	status, err := host.Inspect(t.Context(), nil)
+	require.NoError(t, err)
+	require.Equal(t, pb.SetupSuggestion_SETUP_SUGGESTION_AVAILABLE, status.Suggestions)
+
+	inv.Printer.Err = slave
+	SuggestSetup(inv)
+	status, err = host.Inspect(t.Context(), nil)
+	require.NoError(t, err)
+	assert.Equal(t, pb.SetupSuggestion_SETUP_SUGGESTION_CONSUMED, status.Suggestions)
 }

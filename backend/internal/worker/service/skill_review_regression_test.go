@@ -147,9 +147,11 @@ func TestWorkerSkillDiffKeepsValidTextAfterMalformedBytes(t *testing.T) {
 	require.Len(t, w.responses, 1)
 	var result pb.DiffWorkerSkillsResponse
 	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &result))
-	index := slices.IndexFunc(result.GetFiles(), func(f *pb.SetupSkillDiff) bool { return f.GetRelativeFile() == "SKILL.md" })
+	require.Len(t, result.GetResults(), 1)
+	files := result.GetResults()[0].GetFiles()
+	index := slices.IndexFunc(files, func(f *pb.SetupSkillFileDiff) bool { return f.GetRelativeFile() == "SKILL.md" })
 	require.NotEqual(t, -1, index)
-	file := result.Files[index]
+	file := files[index]
 	assert.True(t, file.Truncated)
 	assert.True(t, utf8.ValidString(file.UnifiedDiff))
 	assert.LessOrEqual(t, len(file.UnifiedDiff), 64<<10)

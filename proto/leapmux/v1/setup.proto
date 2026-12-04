@@ -135,6 +135,7 @@ message SetupResource {
   string reason = 8;
   string revision = 9;
   repeated SetupKey qualifiers = 10;
+  string path_winner = 11;
 }
 
 message SetupShellInstallation {
@@ -275,6 +276,7 @@ message SetupResultItem {
   SetupSuggestion set_suggestions = 18;
   // Set when the held unit must be reviewed using its admitted work.
   SetupMode recovery_mode = 19;
+  optional bool startup_updates = 20;
 }
 
 message SetupReceipt {
@@ -317,6 +319,7 @@ message SetupResultSummary {
   SetupRunState state = 2;
   int64 created_unix_millis = 3;
   uint32 outstanding_items = 4;
+  string recovery_scope_id = 5;
 }
 
 message ListSetupResultsResponse {
@@ -355,6 +358,8 @@ message VerifySetupRequest {
 
 message VerifySetupResponse {
   SetupReceipt receipt = 1;
+  // The Worker confirmed that it rejected the request before saving a journal.
+  string pre_admission_rejection = 2;
 }
 
 message DiffWorkerSkillsRequest {
@@ -368,13 +373,17 @@ message SetupSkillDiff {
   string name = 2;
   string path = 3;
   string state = 4;
-  string relative_file = 5;
-  string unified_diff = 6;
-  bool truncated = 7;
+  repeated SetupSkillFileDiff files = 5;
+}
+
+message SetupSkillFileDiff {
+  string relative_file = 1;
+  string unified_diff = 2;
+  bool truncated = 3;
 }
 
 message DiffWorkerSkillsResponse {
-  repeated SetupSkillDiff files = 1;
+  repeated SetupSkillDiff results = 1;
 }
 
 message SetupManagedFile {

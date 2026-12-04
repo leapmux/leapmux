@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -114,9 +115,19 @@ func resolveCommand(root *cobra.Command, source string, parts []string) (*cobra.
 	if cmd == nil || cmd == root {
 		return nil, fmt.Errorf("%s refers to unresolved command %q (rest=%v)", source, strings.Join(parts, " "), rest)
 	}
-	if cmd.HasAvailableSubCommands() && len(rest) > 0 && len(cli.ParseArgSpecs(cmd.Use)) == 0 {
-		return nil, fmt.Errorf("%s refers to unknown subcommand %q under %q", source, rest[0], cmd.CommandPath())
+	if cmd.HasAvailableSubCommands() && len(rest) > 0 {
+		specs := cli.ParseArgSpecs(cmd.Use)
+		if len(specs) == 0 {
+			return nil, fmt.Errorf("%s refers to unknown subcommand %q under %q", source, rest[0], cmd.CommandPath())
+		}
+		if len(rest) > len(specs) && !specs[len(specs)-1].Variadic {
+			return nil, fmt.Errorf("%s passes unexpected positional arguments to %q", source, cmd.CommandPath())
+		}
+		if cmd.Parent() == root && cmd.Name() == "completion" && !slices.Contains(shells, rest[0]) {
+			return nil, fmt.Errorf("%s refers to unknown completion shell %q", source, rest[0])
+		}
 	}
+
 	return cmd, nil
 }
 
@@ -831,6 +842,7 @@ func TestSkillDocHelpers_ShellExtractionAndFlagValidation(t *testing.T) {
 			{"leapmux", "commands", "--compact", "--json"},
 			{"leapmux", "commands", "agent", "--depth", "1"},
 			{"leapmux", "completion", "zsh"},
+			{"leapmux", "completion", "install", "zsh"},
 			{"leapmux", "daemon", "solo", "status"},
 			{"leapmux", "up", "--help"},
 			{"leapmux", "down", "--help"},
@@ -842,6 +854,8 @@ func TestSkillDocHelpers_ShellExtractionAndFlagValidation(t *testing.T) {
 		}
 
 		invalid := [][]string{
+			{"leapmux", "completion", "isntall", "zsh"},
+			{"leapmux", "completion", "posix"},
 			{"leapmux", "commands", "--hub", "https://hub.example"},
 			{"leapmux", "--hub", "https://hub.example", "commands"},
 			{"leapmux", "commands", "--bogus"},

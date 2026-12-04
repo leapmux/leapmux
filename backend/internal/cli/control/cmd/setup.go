@@ -17,10 +17,10 @@ import (
 
 func newSetupCommand() *cobra.Command {
 	root := cli.NewLeaf(cli.Leaf{Use: "setup", Examples: []cli.Example{{Command: "leapmux setup"}, {Command: "leapmux setup --worker name:build-box --path --dry-run --json"}}, Short: "Select, review, and install developer tools on this computer or Workers", Mutates: true, QuietUnsupported: true, Flags: addSetupFlags, Run: func(inv *cli.Invocation) (any, error) { return runSetup(inv, false) }})
-	status := cli.NewLeaf(cli.Leaf{Use: "status", Examples: []cli.Example{{Command: "leapmux setup status"}}, Short: "Inspect installed tools and outstanding recovery actions", Flags: addDestinationFlags, Run: func(inv *cli.Invocation) (any, error) { return setupStatus(inv, false) }})
+	status := withSshPolicy(cli.NewLeaf(cli.Leaf{Use: "status", Examples: []cli.Example{{Command: "leapmux setup status"}}, Short: "Inspect installed tools and outstanding recovery actions", Flags: addDestinationFlags, Run: func(inv *cli.Invocation) (any, error) { return setupStatus(inv, false) }}), commandSshPolicy{temporary: temporarySshAllow})
 	root.AddCommand(status, newSetupRepair(), newSetupRecovery("history"), newSetupRecovery("result"), newSetupRecovery("resume"), newSetupRecovery("retire"), newSetupRecovery("verify"), newSetupProfile(), newSetupReconcile())
 	cli.MarkLocalUnlessFlags(root, "worker", "ssh", "all-destinations")
-	return withSshPolicy(root, commandSshPolicy{temporary: temporarySshAllow})
+	return withSshPolicy(root, commandSshPolicy{temporary: temporarySshDryRun})
 }
 
 // AddCompletionManagement registers installed-file management under the raw
@@ -47,12 +47,16 @@ func AddCompletionManagement(root *cobra.Command) {
 			},
 		})
 		cli.MarkLocalUnlessFlags(leaf, "worker", "ssh", "all-destinations")
-		root.AddCommand(withSshPolicy(leaf, commandSshPolicy{temporary: temporarySshAllow}))
+		policy := temporarySshDryRun
+		if verb == "status" {
+			policy = temporarySshAllow
+		}
+		root.AddCommand(withSshPolicy(leaf, commandSshPolicy{temporary: policy}))
 	}
 }
 
-// A repair binds one resource and one revision. pflag.String accepts repeated
-// values and uses the last one, which would discard part of the requested scope.
+// A recovery uses one operation and one unit. A repeated scalar would
+// silently replace part of the requested scope.
 type repairArgument struct {
 	flag, value string
 	supplied    bool
@@ -71,20 +75,19 @@ func newSetupRepair() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{Use: "repair", Examples: []cli.Example{
 		{Command: "leapmux setup repair --resource \"$resource_id\" --revision \"$revision\" --keep --dry-run"},
 		{Command: "leapmux setup repair --operation \"$operation_id\" --unit \"$unit_id\" --dry-run"},
-	}, Short: "Review a protected resource or replace an interrupted setup unit", Mutates: true, QuietUnsupported: true,
+	}, Short: "Review a protected resource or replace an interrupted setup unit", Long: "Review a protected resource or replace an interrupted setup unit.\n\n" + setupRecoveryRoutingHelp, Mutates: true, QuietUnsupported: true,
 		Flags: func(f *pflag.FlagSet) {
 			addDestinationFlags(f)
 			addApplyFlags(f)
-			f.Var(&repairArgument{flag: "resource"}, "resource", "one resource ID from setup status")
-			f.Var(&repairArgument{flag: "revision"}, "revision", "exact inspected resource revision")
+			f.StringArray("resource", nil, "resource ID from setup status; repeat for one interrupted skill unit")
+			f.StringArray("revision", nil, "exact inspected revision for the corresponding --resource")
+			f.StringArray("decision", nil, "keep or backup-and-replace for the corresponding --resource")
 			f.Var(&repairArgument{flag: "operation"}, "operation", "previous operation ID from setup history")
 			f.Var(&repairArgument{flag: "unit"}, "unit", "unit ID from the receipt when several units need a fresh review")
 			f.Bool("keep", false, "keep this version of the edited file")
 			f.Bool("force", false, "back up and replace this version")
 		},
 		Run: func(inv *cli.Invocation) (any, error) {
-			keep, force := boolFlag(inv, "keep"), boolFlag(inv, "force")
-			id, rev := stringFlag(inv, "resource"), stringFlag(inv, "revision")
 			op, unit := stringFlag(inv, "operation"), stringFlag(inv, "unit")
 			if inv.Changed("operation") && !validSetupOperation(op) {
 				return nil, cli.Usagef("provide a canonical operation UUID")
@@ -92,19 +95,58 @@ func newSetupRepair() *cobra.Command {
 			if inv.Changed("unit") && (op == "" || strings.TrimSpace(unit) == "") {
 				return nil, cli.Usagef("--unit requires a unit ID and --operation")
 			}
-			selection := setupSelection{mode: pb.SetupMode_SETUP_MODE_CONFIGURE, reviewOperation: op, reviewUnit: unit}
-			if op == "" || inv.Changed("resource") || inv.Changed("revision") || inv.Changed("keep") || inv.Changed("force") {
-				if keep == force || id == "" || rev == "" {
-					return nil, cli.Usagef("a resource repair requires --resource, --revision, and exactly one of --keep or --force")
-				}
-				decision := pb.SetupEditDecision_SETUP_EDIT_DECISION_KEEP
-				if force {
-					decision = pb.SetupEditDecision_SETUP_EDIT_DECISION_BACK_UP_AND_REPLACE
-				}
-				selection.repair = &pb.SetupRepair{ResourceId: id, Revision: rev, Decision: decision}
+			repairs, err := parseSetupRepairs(inv, op)
+			if err != nil {
+				return nil, err
 			}
+			selection := setupSelection{mode: pb.SetupMode_SETUP_MODE_CONFIGURE, reviewOperation: op, reviewUnit: unit, repairs: repairs}
 			return runReviewedSetup(inv, selection, false)
 		}})
+}
+
+func parseSetupRepairs(inv *cli.Invocation, operation string) ([]*pb.SetupRepair, error) {
+	resources, revisions, decisions := inv.StringArray("resource"), inv.StringArray("revision"), inv.StringArray("decision")
+	keep, force := boolFlag(inv, "keep"), boolFlag(inv, "force")
+	if len(resources) == 0 && len(revisions) == 0 && len(decisions) == 0 && !keep && !force && operation != "" {
+		return nil, nil
+	}
+	if len(resources) == 0 || len(resources) != len(revisions) {
+		return nil, cli.Usagef("supply one --revision for each --resource")
+	}
+	if operation == "" && len(resources) != 1 {
+		return nil, cli.Usagef("multiple resources require one interrupted skill unit and --operation")
+	}
+	if len(decisions) == 0 {
+		if len(resources) != 1 || keep == force {
+			return nil, cli.Usagef("use --decision for each resource, or --keep or --force for one resource")
+		}
+		decision := "keep"
+		if force {
+			decision = "backup-and-replace"
+		}
+		decisions = []string{decision}
+	} else if keep || force || len(decisions) != len(resources) {
+		return nil, cli.Usagef("supply one --decision for each --resource without --keep or --force")
+	}
+	repairs := make([]*pb.SetupRepair, 0, len(resources))
+	seen := make(map[string]bool, len(resources))
+	for i, resource := range resources {
+		if strings.TrimSpace(resource) == "" || strings.TrimSpace(revisions[i]) == "" || seen[resource] {
+			return nil, cli.Usagef("each repair requires a distinct resource ID and an exact revision")
+		}
+		seen[resource] = true
+		var decision pb.SetupEditDecision
+		switch decisions[i] {
+		case "keep":
+			decision = pb.SetupEditDecision_SETUP_EDIT_DECISION_KEEP
+		case "backup-and-replace":
+			decision = pb.SetupEditDecision_SETUP_EDIT_DECISION_BACK_UP_AND_REPLACE
+		default:
+			return nil, cli.Usagef("unknown repair decision %q", decisions[i])
+		}
+		repairs = append(repairs, &pb.SetupRepair{ResourceId: resource, Revision: revisions[i], Decision: decision})
+	}
+	return repairs, nil
 }
 
 func runSetup(inv *cli.Invocation, completion bool) (any, error) {
@@ -112,7 +154,7 @@ func runSetup(inv *cli.Invocation, completion bool) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	choose := !sel.allTools && len(sel.tools) == 0 && len(sel.choices) == 0 && sel.repair == nil
+	choose := !sel.allTools && len(sel.tools) == 0 && len(sel.choices) == 0 && len(sel.repairs) == 0
 	if choose && !cli.SetupInteractive(inv) {
 		return nil, cli.Usagef("select tools explicitly with --all, --path, --completion, or --skills")
 	}
@@ -161,6 +203,7 @@ func inspectDestinations(ctx context.Context, r *setupRoutes) setupReport {
 			return
 		}
 		row.Status, row.DestinationID = reply, reply.DestinationId
+		row.recoveryScopeID = reply.RecoveryScopeId
 	})
 	return report
 }
@@ -174,7 +217,7 @@ func runReviewedSetup(inv *cli.Invocation, sel setupSelection, choose bool) (any
 		return nil, err
 	}
 	defer r.close()
-	var member developertools.OutgoingDestination
+	var member outgoingMember
 	var found bool
 	if sel.reviewOperation != "" {
 		_, member, found, err = resolveSetupRecoveryRoute(inv, r, sel.reviewOperation, dry)
@@ -182,7 +225,7 @@ func runReviewedSetup(inv *cli.Invocation, sel setupSelection, choose bool) (any
 			return nil, err
 		}
 	}
-	if (sel.repair != nil || sel.reviewOperation != "") && len(r.destinations) != 1 {
+	if (len(sel.repairs) != 0 || sel.reviewOperation != "") && len(r.destinations) != 1 {
 		return nil, cli.Usagef("select exactly one destination for this repair")
 	}
 	if choose {
@@ -233,7 +276,11 @@ func runReviewedSetup(inv *cli.Invocation, sel setupSelection, choose bool) (any
 		row.Blocked = sel.blockedReasons(row.Status)
 		row.intent = sel.intent(row.Status)
 		if sel.reviewOperation != "" {
-			if e := reviewSetupUnit(inv.Context, d, row.intent, row.Status, sel.reviewOperation, sel.reviewUnit); e != nil {
+			scope := member.RecoveryScopeID
+			if scope == "" {
+				scope = row.recoveryScopeID
+			}
+			if e := reviewSetupUnit(inv.Context, d, row.intent, row.Status, sel.reviewOperation, sel.reviewUnit, scope); e != nil {
 				row.Error = e.Error()
 				return
 			}
@@ -243,7 +290,7 @@ func runReviewedSetup(inv *cli.Invocation, sel setupSelection, choose bool) (any
 			row.Error = e.Error()
 			return
 		}
-		if review.DestinationId != row.DestinationID {
+		if review.DestinationId != row.DestinationID || review.RecoveryScopeId != row.recoveryScopeID {
 			row.Error = "The review belongs to another destination."
 			return
 		}
@@ -262,12 +309,13 @@ func runReviewedSetup(inv *cli.Invocation, sel setupSelection, choose bool) (any
 		if len(row.approved) == 0 {
 			continue
 		}
-		row.OperationID = uuid.NewString()
+		row.OperationID, row.outgoingBatchID = uuid.NewString(), batch.BatchID
 		route := r.origin
 		if r.destinations[i].worker == "" {
 			route = "local"
 		}
-		batch.Destinations = append(batch.Destinations, developertools.OutgoingDestination{OperationID: row.OperationID, DestinationID: row.DestinationID, WorkerID: row.WorkerID, Route: route, Admission: "unknown"})
+		batch.Destinations = append(batch.Destinations, developertools.OutgoingDestination{OperationID: row.OperationID, DestinationID: row.DestinationID, WorkerID: row.WorkerID, Route: route, Admission: "unknown",
+			RecoveryScopeID: row.recoveryScopeID})
 	}
 	if len(batch.Destinations) == 0 {
 		return finishSetup(inv, report)
@@ -302,7 +350,7 @@ func runReviewedSetup(inv *cli.Invocation, sel setupSelection, choose bool) (any
 		if row.OperationID == "" {
 			return
 		}
-		res, e := d.apply(inv.Context, &pb.ApplySetupRequest{Intent: row.intent, OperationId: row.OperationID, ReviewDigest: row.Review.ReviewDigest, Approved: row.approved})
+		res, e := d.apply(inv.Context, &pb.ApplySetupRequest{Intent: row.intent, OperationId: row.OperationID, ReviewDigest: row.Review.ReviewDigest, Approved: row.approved, RecoveryScopeId: row.recoveryScopeID})
 		if e != nil {
 			row.Error = e.Error()
 			return
@@ -314,7 +362,7 @@ func runReviewedSetup(inv *cli.Invocation, sel setupSelection, choose bool) (any
 	return finishSetup(inv, report)
 }
 func recordSetupReceipt(ctx context.Context, r *setupRoutes, row *setupDestinationResult, receipt *pb.SetupReceipt) error {
-	if receipt == nil || receipt.OperationId != row.OperationID || receipt.DestinationId != row.DestinationID {
+	if !setupReceiptMatches(row.OperationID, row.DestinationID, row.recoveryScopeID, receipt) {
 		return fmt.Errorf("the receipt does not identify the reviewed operation")
 	}
 	row.Receipt = receipt
@@ -322,8 +370,13 @@ func recordSetupReceipt(ctx context.Context, r *setupRoutes, row *setupDestinati
 	if receipt.State == pb.SetupRunState_SETUP_RUN_STATE_RETIRED {
 		admission = "retired"
 	}
-	return r.host.ConfirmOutgoing(ctx, r.authority, row.OperationID, admission)
+	return r.host.ConfirmOutgoing(ctx, r.authority, row.outgoingBatchID, row.OperationID, admission)
 }
+func setupReceiptMatches(operation, destination, scope string, receipt *pb.SetupReceipt) bool {
+	return receipt != nil && receipt.OperationId == operation && receipt.DestinationId == destination &&
+		(scope == "" || receipt.RecoveryScopeId == scope)
+}
+
 func setupStatus(inv *cli.Invocation, completion bool) (any, error) {
 	var shells []pb.SetupShell
 	if completion {
@@ -362,7 +415,7 @@ func setupStatus(inv *cli.Invocation, completion bool) (any, error) {
 				completionResources[resource.Id] = true
 			}
 		}
-		hs, e := d.history(inv.Context, row.DestinationID)
+		hs, e := d.history(inv.Context, row.DestinationID, row.recoveryScopeID)
 		if e != nil {
 			row.Error = e.Error()
 			return
@@ -371,7 +424,11 @@ func setupStatus(inv *cli.Invocation, completion bool) (any, error) {
 			if h.OutstandingItems == 0 {
 				continue
 			}
-			resp, e := d.result(inv.Context, row.DestinationID, h.OperationId)
+			scope := h.RecoveryScopeId
+			if scope == "" {
+				scope = row.recoveryScopeID
+			}
+			resp, e := d.result(inv.Context, row.DestinationID, h.OperationId, scope)
 			if e != nil {
 				row.Error = e.Error()
 				return

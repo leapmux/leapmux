@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"slices"
 
 	"github.com/leapmux/leapmux/developertools"
@@ -151,16 +150,23 @@ func (svc *Service) workerSkillDiff(ctx context.Context, req *leapmuxv1.DiffWork
 			return nil, err
 		}
 		for _, row := range rows {
+			total += len(row.Path) + len(row.Name) + len(row.State) + len(target) + 128
+			if total > contracts.MaxMessageSize {
+				return nil, errWorkerSkillDiffLimit
+			}
+			result := &leapmuxv1.SetupSkillDiff{
+				Target: string(target), Name: row.Name, State: string(row.State), Path: row.Path,
+			}
 			for _, file := range row.Files {
-				total += len(file.Diff) + len(file.RelPath) + len(row.Path) + len(row.Name) + 128
+				total += len(file.Diff) + len(file.RelPath) + 64
 				if total > contracts.MaxMessageSize {
 					return nil, errWorkerSkillDiffLimit
 				}
-				reply.Files = append(reply.Files, &leapmuxv1.SetupSkillDiff{
-					Target: string(target), Name: row.Name, State: string(row.State), RelativeFile: file.RelPath,
-					Path: filepath.Join(dir, row.Name, filepath.FromSlash(file.RelPath)), UnifiedDiff: file.Diff, Truncated: file.Truncated,
+				result.Files = append(result.Files, &leapmuxv1.SetupSkillFileDiff{
+					RelativeFile: file.RelPath, UnifiedDiff: file.Diff, Truncated: file.Truncated,
 				})
 			}
+			reply.Results = append(reply.Results, result)
 		}
 	}
 	return reply, nil
@@ -323,7 +329,7 @@ func (svc *Service) updateWorkerSkills(ctx context.Context, caller channel.Calle
 	if err != nil {
 		return nil, codes.InvalidArgument, err
 	}
-	next, outcomes, err := host.WorkerSkillsUpdate(ctx, skills.WorkerStateUpdate{
+	next, result, err := host.WorkerSkillsUpdate(ctx, skills.WorkerStateUpdate{
 		AutoSync:            autoSync,
 		UpdateEnabledSkills: r.GetUpdateEnabledSkills(),
 		EnabledSkills:       r.GetEnabledSkills(),
@@ -338,11 +344,11 @@ func (svc *Service) updateWorkerSkills(ctx context.Context, caller channel.Calle
 		Force:               r.GetForce(),
 		StrictConflicts:     r.GetStrictConflicts(),
 	}, r.GetDryRun())
-	if err != nil && outcomes == nil {
+	if err != nil && result.Outcomes == nil && result.Receipt == nil {
 		return nil, workerSkillsErrorCode(err), err
 	}
-	protoOutcomes := make([]*leapmuxv1.WorkerSkillOutcome, 0, len(outcomes))
-	for _, o := range outcomes {
+	protoOutcomes := make([]*leapmuxv1.WorkerSkillOutcome, 0, len(result.Outcomes))
+	for _, o := range result.Outcomes {
 		protoOutcomes = append(protoOutcomes, &leapmuxv1.WorkerSkillOutcome{
 			BackupPath: o.BackupPath,
 			Name:       o.Name,
@@ -357,7 +363,7 @@ func (svc *Service) updateWorkerSkills(ctx context.Context, caller channel.Calle
 		projected = &next
 	}
 	status, statusErr := svc.readWorkerSkillStatus(ctx, nil, projected)
-	resp := &leapmuxv1.UpdateWorkerSkillsResponse{State: status, Outcomes: protoOutcomes}
+	resp := &leapmuxv1.UpdateWorkerSkillsResponse{State: status, Outcomes: protoOutcomes, Receipt: result.Receipt}
 	if failure := errors.Join(err, statusErr); failure != nil {
 		resp.Failure = failure.Error()
 	}

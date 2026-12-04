@@ -3,12 +3,14 @@
 package cmd
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/leapmux/leapmux/developertools"
+	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/clitest"
 	"github.com/stretchr/testify/assert"
@@ -62,4 +64,42 @@ func TestSetupTerminalDisclosesBackupBeforeConfirmation(t *testing.T) {
 	records, err := host.ListOutgoing(ctx, "local")
 	require.NoError(t, err)
 	assert.Empty(t, records)
+}
+
+func TestSetupTerminalRejectsSkillRootChoicesWhileSkillsAreOff(t *testing.T) {
+	fixture := newSetupFixture(t)
+	require.NoError(t, os.Mkdir(filepath.Join(fixture.home, ".claude"), 0o700))
+
+	terminal := clitest.NewSetupTerminal(t)
+	host := developertools.New(fixture.config)
+	ctx := cli.WithLocalSetupHost(terminal.Context, host)
+	status, err := host.Inspect(ctx, nil)
+	require.NoError(t, err)
+	numbers := make(map[string]int)
+	for _, option := range status.Options {
+		key := setupKeyName(option.Key)
+		if option.Applicable && numbers[key] == 0 {
+			numbers[key] = len(numbers) + 1
+		}
+		if option.Key.GetTool() == pb.SetupTool_SETUP_TOOL_SKILLS {
+			require.False(t, optionValue(option))
+		}
+	}
+	root, group, agents := numbers["target claude"], numbers["tool skills"], numbers["target agents"]
+	require.Positive(t, root)
+	require.Positive(t, group)
+	require.Positive(t, agents)
+	run := func(input string) (int, string) {
+		t.Helper()
+		terminal.Enter(t, input+"\n")
+		return terminal.Run(t, func() int {
+			return cli.Execute(ctx, NewCommand(), []string{"setup", "--this-computer", "--dry-run"}, terminal.Terminal, terminal.Terminal, terminal.Terminal)
+		})
+	}
+	code, out := run(fmt.Sprintf("+%d", root))
+	require.Equal(t, cli.ExitUsage, code, out)
+	assert.Contains(t, out, "enable Agent Skills in the same answer")
+	code, out = run(fmt.Sprintf("+%d +%d -%d", group, root, agents))
+	require.Equal(t, cli.ExitOK, code, out)
+	assert.Contains(t, out, filepath.Join(fixture.home, ".claude", "skills", "leapmux", "SKILL.md"))
 }

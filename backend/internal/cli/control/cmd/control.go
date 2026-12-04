@@ -670,6 +670,7 @@ type temporarySshPolicy uint8
 const (
 	temporarySshUnset temporarySshPolicy = iota
 	temporarySshAllow
+	temporarySshDryRun
 	temporarySshRequireWait
 )
 
@@ -955,6 +956,8 @@ func commandAllowsTemporarySsh(inv *cli.Invocation) (allowed bool, waitHint bool
 		case temporarySshUnset:
 		case temporarySshAllow:
 			return true, false
+		case temporarySshDryRun:
+			return boolFlag(inv, "dry-run"), false
 		case temporarySshRequireWait:
 			if flag := inv.Command.Flags().Lookup("wait"); flag != nil && flag.Value.String() == "true" {
 				return true, false

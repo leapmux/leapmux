@@ -24,7 +24,7 @@ type setupSelection struct {
 	allTools              bool
 	keepDefaultTools      bool
 	mode                  pb.SetupMode
-	repair                *pb.SetupRepair
+	repairs               []*pb.SetupRepair
 	reviewOperation       string
 	reviewUnit            string
 }
@@ -193,20 +193,34 @@ func optionValue(o *pb.SetupOption) bool {
 	}
 	return o.SelectedByDefault
 }
+func (s setupSelection) toolSelected(option *pb.SetupOption) bool {
+	selected, explicit := s.tools[option.Key.GetTool()]
+	if explicit {
+		return selected
+	}
+	return option.Applicable && (s.allTools || s.keepDefaultTools && optionValue(option))
+}
+
+func (s setupSelection) hasApplicableSkillTarget(status *pb.InspectSetupResponse) bool {
+	return len(s.targets) == 0 || slices.ContainsFunc(status.Options, func(o *pb.SetupOption) bool {
+		return o.Applicable && slices.Contains(s.targets, o.Key.GetSkillTarget())
+	})
+}
+
 func (s setupSelection) intent(status *pb.InspectSetupResponse) *pb.SetupIntent {
 	i := &pb.SetupIntent{DestinationId: status.DestinationId, Mode: s.mode}
-	if s.repair != nil {
-		i.Repairs = []*pb.SetupRepair{s.repair}
+	if len(s.repairs) != 0 {
+		i.Repairs = slices.Clone(s.repairs)
 		return i
 	}
+	hasSkillTarget := s.hasApplicableSkillTarget(status)
 	for _, o := range status.Options {
 		k := o.Key
+		if !hasSkillTarget && (k.GetTool() == skillsTool || k.GetSkillTarget() != "" || k.GetSkillName() != "" || k.GetStartupUpdates() != nil) {
+			continue
+		}
 		if group := k.GetTool(); group != 0 {
-			selected, overridden := s.tools[group]
-			if !overridden {
-				selected = o.Applicable && (s.allTools || s.keepDefaultTools && optionValue(o))
-			}
-			if selected {
+			if s.toolSelected(o) {
 				i.Tools = append(i.Tools, group)
 			}
 			continue
@@ -253,8 +267,23 @@ func (s setupSelection) blockedReasons(status *pb.InspectSetupResponse) []string
 				}
 			}
 			blocked = append(blocked, reason)
-		case o.Key.GetSkillTarget() != "" && slices.Contains(s.targets, o.Key.GetSkillTarget()):
-			blocked = append(blocked, "Skill root "+o.Key.GetSkillTarget()+" is unavailable. "+o.Reason)
+		}
+	}
+	for _, target := range s.targets {
+		i := slices.IndexFunc(status.Options, func(o *pb.SetupOption) bool { return o.Key.GetSkillTarget() == target })
+		if i < 0 {
+			blocked = append(blocked, "Skill root "+target+" is unavailable on this destination.")
+		} else if option := status.Options[i]; !option.Applicable {
+			blocked = append(blocked, strings.TrimSpace("Skill root "+target+" is unavailable. "+option.Reason))
+		}
+	}
+	if s.mode == pb.SetupMode_SETUP_MODE_CONFIGURE {
+		for _, family := range s.shells {
+			if !slices.ContainsFunc(status.Options, func(o *pb.SetupOption) bool {
+				return o.Key.GetCompletion() != 0 && shellName(o.Key.GetCompletion()) == family && o.Applicable
+			}) {
+				blocked = append(blocked, "Shell completion for "+family+" is unavailable on this destination.")
+			}
 		}
 	}
 	return blocked

@@ -39,13 +39,16 @@ func SetupInteractive(inv *Invocation) bool {
 // SuggestSetup lets the OS account arbitrate the one-time invitation. Neither
 // a failed inspection nor a noninteractive login consumes it.
 func SuggestSetup(inv *Invocation) {
-	suggestSetup(inv, func(ctx context.Context) (bool, error) { return LocalSetupHost(ctx).ClaimSuggestion(ctx) })
+	suggestSetup(inv, func(ctx context.Context, deliver func() error) (bool, error) {
+		return LocalSetupHost(ctx).PresentSuggestion(ctx, deliver)
+	})
 }
-func suggestSetup(inv *Invocation, claim func(context.Context) (bool, error)) {
+func suggestSetup(inv *Invocation, present func(context.Context, func() error) (bool, error)) {
 	if !SetupInteractive(inv) || inv.Changed("format") || inv.Changed("quiet") || inv.Changed("json") || os.Getenv("CI") != "" || os.Getenv("LEAPMUX_CONTROL_SOCK") != "" {
 		return
 	}
-	if won, err := claim(inv.Context); err == nil && won {
-		_, _ = fmt.Fprintln(inv.Printer.Err, "Run leapmux setup to review developer tools for this account.")
-	}
+	_, _ = present(inv.Context, func() error {
+		_, err := fmt.Fprintln(inv.Printer.Err, "Run leapmux setup to review developer tools for this account.")
+		return err
+	})
 }

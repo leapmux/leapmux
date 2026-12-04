@@ -109,9 +109,13 @@ func (h *Host) inspectCommands(scan *inventory, state *leapmuxv1.SetupAccountSta
 			if !utf8.ValidString(candidate) || !utf8.ValidString(winner) || !utf8.ValidString(reason) {
 				status, reason, candidate = leapmuxv1.SetupState_SETUP_STATE_NEEDS_REVIEW, unrepresentableSetupPath, ""
 			}
+			pathWinner := ""
+			if scan.path.precedenceKnown && utf8.ValidString(winner) {
+				pathWinner = winner
+			}
 			reply.Resources = append(reply.Resources, &leapmuxv1.SetupResource{
 				Id: id, Key: opt.Key, Qualifiers: []*leapmuxv1.SetupKey{toolKey(leapmuxv1.SetupTool_SETUP_TOOL_COMMANDS)},
-				Name: spelling, Path: path, ResolvedPath: candidate, State: status, Reason: reason,
+				Name: spelling, Path: path, ResolvedPath: candidate, State: status, Reason: reason, PathWinner: pathWinner,
 			})
 		}
 	}

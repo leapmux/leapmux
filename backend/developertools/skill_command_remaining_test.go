@@ -40,23 +40,24 @@ func TestSkillDryRunDistinguishesAnUpdateFromAnInstall(t *testing.T) {
 	request := skills.WorkerStateUpdate{AddSkills: []string{"leapmux", recoverySkill}, SyncNow: true}
 	_, dry, err := h.WorkerSkillsUpdate(t.Context(), request, true)
 	require.NoError(t, err)
-	for _, outcome := range dry {
+	assert.Nil(t, dry.Receipt)
+	for _, outcome := range dry.Outcomes {
 		assert.Empty(t, outcome.BackupPath)
 	}
 	for name, action := range map[string]skills.Action{"leapmux": skills.ActionInstalled, recoverySkill: skills.ActionUpdated} {
-		index := slices.IndexFunc(dry, func(outcome skills.TargetOutcome) bool { return outcome.Name == name })
+		index := slices.IndexFunc(dry.Outcomes, func(outcome skills.TargetOutcome) bool { return outcome.Name == name })
 		require.NotEqual(t, -1, index)
-		assert.Equal(t, action, dry[index].Action)
+		assert.Equal(t, action, dry.Outcomes[index].Action)
 	}
 	checkOriginal()
 	_, applied, err := h.WorkerSkillsUpdate(t.Context(), request, false)
 	require.NoError(t, err)
-	index := slices.IndexFunc(applied, func(outcome skills.TargetOutcome) bool { return outcome.Name == recoverySkill })
+	index := slices.IndexFunc(applied.Outcomes, func(outcome skills.TargetOutcome) bool { return outcome.Name == recoverySkill })
 	require.NotEqual(t, -1, index)
-	assert.Equal(t, skills.ActionUpdated, applied[index].Action)
-	require.NotEmpty(t, applied[index].BackupPath)
+	assert.Equal(t, skills.ActionUpdated, applied.Outcomes[index].Action)
+	require.NotEmpty(t, applied.Outcomes[index].BackupPath)
 	// A copy has several files. The returned primary backup belongs to SKILL.md.
-	backup, err := os.ReadFile(applied[index].BackupPath)
+	backup, err := os.ReadFile(applied.Outcomes[index].BackupPath)
 	require.NoError(t, err)
 	assert.Equal(t, data, backup)
 }
@@ -64,7 +65,8 @@ func TestSkillDryRunDistinguishesAnUpdateFromAnInstall(t *testing.T) {
 func TestLocalSkillUninstallReportsAnAbsentCopy(t *testing.T) {
 	h, a := newTestHost(t)
 	root := filepath.Join(a.Home, "unused")
-	outcomes, err := h.LocalSkillOutcomes(t.Context(), []string{root}, []string{"custom"}, []string{recoverySkill}, true, false, false)
+	mutation, err := h.LocalSkillOutcomes(t.Context(), []string{root}, []string{"custom"}, []string{recoverySkill}, true, false, false)
+	outcomes := mutation.Outcomes
 	require.NoError(t, err)
 	require.Len(t, outcomes, 1)
 	assert.Equal(t, skills.ActionNotInstalled, outcomes[0].Action)

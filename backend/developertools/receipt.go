@@ -44,7 +44,7 @@ func reviewMatches(expected, provided string) bool {
 // receiptSummary counts only work that has a recovery action. A skipped
 // optional item without a next action does not make the batch incomplete.
 func receiptSummary(r *leapmuxv1.SetupReceipt) *leapmuxv1.SetupResultSummary {
-	s := &leapmuxv1.SetupResultSummary{OperationId: r.OperationId, State: r.State, CreatedUnixMillis: r.CreatedUnixMillis}
+	s := &leapmuxv1.SetupResultSummary{OperationId: r.OperationId, State: r.State, CreatedUnixMillis: r.CreatedUnixMillis, RecoveryScopeId: r.RecoveryScopeId}
 	for _, item := range r.Items {
 		if item.GetNextAction() != leapmuxv1.SetupRecovery_SETUP_RECOVERY_UNSPECIFIED {
 			s.OutstandingItems++

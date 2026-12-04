@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
@@ -398,8 +398,7 @@ test.describe('developer tools CLI', () => {
         const bundle = readFileSync(copy(two.home), 'utf8')
         expect(readFileSync(copy(one.home), 'utf8')).toBe(bundle)
 
-        writeFileSync(copy(one.home), '# Edited on the first Worker\n')
-        const diff = result<{ files: Array<{ unified_diff: string }> }>(await runDeveloperToolsCLI(home, [
+        const diffCommand = [
           'skill',
           'diff',
           name,
@@ -407,9 +406,41 @@ test.describe('developer tools CLI', () => {
           one.workerId,
           '--target',
           'agents',
+        ]
+        const clean = await runDeveloperToolsCLI(home, [...diffCommand, '--hub', cfg.hubURL], env)
+        expect(clean.exitCode, clean.stderr).toBe(0)
+        expect(clean.stdout).toContain('No differences on the selected Worker.')
+
+        renameSync(copy(one.home), join(one.home, 'original-skill-file'))
+        writeFileSync(copy(one.home), bundle)
+        const ownership = await runDeveloperToolsCLI(home, [...diffCommand, '--hub', cfg.hubURL], env)
+        expect(ownership.exitCode, ownership.stderr).toBe(0)
+        expect(ownership.stdout).toContain(`${copy(one.home)} (modified)`)
+        interface SkillDiff {
+          results: Array<{
+            target: string
+            path: string
+            state: string
+            files?: Array<{ unified_diff: string }>
+          }>
+        }
+        const machineDiffCommand = [
+          ...diffCommand,
           ...hub,
-        ], env))
-        expect(diff.files.some(f => f.unified_diff.includes('-# Edited on the first Worker'))).toBe(true)
+        ]
+        const ownershipJSON = result<SkillDiff>(await runDeveloperToolsCLI(home, machineDiffCommand, env))
+        expect(ownershipJSON.results).toHaveLength(1)
+        const row = ownershipJSON.results[0]!
+        expect(row).toMatchObject({
+          target: 'agents',
+          path: copy(one.home),
+          state: 'modified',
+        })
+        expect(row.files ?? []).toHaveLength(0)
+
+        writeFileSync(copy(one.home), '# Edited on the first Worker\n')
+        const diff = result<SkillDiff>(await runDeveloperToolsCLI(home, machineDiffCommand, env))
+        expect(diff.results[0]!.files?.some(f => f.unified_diff.includes('-# Edited on the first Worker'))).toBe(true)
 
         result(await runDeveloperToolsCLI(home, [
           'skill',

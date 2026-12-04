@@ -1075,11 +1075,13 @@ func TestResolveLocalTargetDir_RelativeAndTilde(t *testing.T) {
 	assert.Equal(t, filepath.Clean(home), gotHome)
 	assert.Equal(t, "dir:"+filepath.Clean(home), homeLabel)
 
-	// Relative dir:<rel> stays CWD-relative and is NOT joined with baseDir.
+	// Custom paths are resolved against the current working directory.
 	gotRel, relLabel, err := ResolveLocalTargetDir(projectDir, "dir:./custom/skills")
 	require.NoError(t, err)
 	wantRel := filepath.Join("custom", "skills")
-	assert.Equal(t, wantRel, gotRel)
+	wantAbs, err := filepath.Abs(wantRel)
+	require.NoError(t, err)
+	assert.Equal(t, wantAbs, gotRel)
 	assert.Equal(t, "dir:"+wantRel, relLabel)
 }
 

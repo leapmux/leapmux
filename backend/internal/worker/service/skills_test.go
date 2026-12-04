@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -442,15 +444,38 @@ func TestWorkerSkillsStatusDetectsAnIdenticalForeignReplacement(t *testing.T) {
 	require.NoError(t, err)
 	original, err := testutil.StatByHandle(path)
 	require.NoError(t, err)
-	require.NoError(t, os.Rename(path, path+".original"))
+	moved := filepath.Join(svc.HomeDir, "original-skill")
+	require.NoError(t, os.Rename(path, moved))
 	require.NoError(t, os.WriteFile(path, content, original.Mode().Perm()))
 	replacement, err := os.Stat(path)
 	require.NoError(t, err)
 	require.False(t, os.SameFile(original, replacement))
 	assert.Equal(t, string(skills.StateModified), status().GetState())
+	diffWriter := newTestWriter()
+	dispatch(d, leapmuxv1connect.WorkerSystemServiceDiffWorkerSkillsProcedure, &leapmuxv1.DiffWorkerSkillsRequest{SkillNames: []string{"leapmux-review"}}, diffWriter)
+	var diff leapmuxv1.DiffWorkerSkillsResponse
+	require.Empty(t, diffWriter.errors)
+	require.Len(t, diffWriter.responses, 1)
+	require.NoError(t, proto.Unmarshal(diffWriter.responses[0].GetPayload(), &diff))
+	wire, err := (protojson.MarshalOptions{UseProtoNames: true}).Marshal(&diff)
+	require.NoError(t, err)
+	var reply struct {
+		Results []struct {
+			Target string
+			State  string
+			Path   string
+			Files  []json.RawMessage
+		}
+	}
+	require.NoError(t, json.Unmarshal(wire, &reply))
+	require.Len(t, reply.Results, 1, string(wire))
+	assert.Equal(t, "agents", reply.Results[0].Target)
+	assert.Equal(t, string(skills.StateModified), reply.Results[0].State)
+	assert.Equal(t, path, reply.Results[0].Path)
+	assert.Empty(t, reply.Results[0].Files)
 
 	require.NoError(t, os.Remove(path))
-	require.NoError(t, os.Rename(path+".original", path))
+	require.NoError(t, os.Rename(moved, path))
 	require.Equal(t, string(skills.StateUpToDate), status().GetState())
 	require.NoError(t, os.Link(path, path+".link"))
 	assert.Equal(t, string(skills.StateNeedsReview), status().GetState())
@@ -566,4 +591,27 @@ func TestWorkerSkillsReturnsPartialResultsWithBackupSteps(t *testing.T) {
 		return step.GetOutcome() == leapmuxv1.SetupOutcome_SETUP_OUTCOME_FAILED && slices.Contains(step.GetPaths(), second)
 	}))
 	assert.Equal(t, []string{"agents"}, resp.GetState().GetTargets(), "a partial write cannot commit its new startup policy")
+	wire, err := (protojson.MarshalOptions{UseProtoNames: true}).Marshal(resp)
+	require.NoError(t, err)
+	var result struct{ Receipt json.RawMessage }
+	require.NoError(t, json.Unmarshal(wire, &result))
+	require.NotEmpty(t, result.Receipt, "an admitted partial mutation reports its durable receipt")
+	receipt := new(leapmuxv1.SetupReceipt)
+	require.NoError(t, protojson.Unmarshal(result.Receipt, receipt))
+	require.NotEmpty(t, receipt.OperationId)
+	resultWriter := newTestWriter()
+	dispatch(d, leapmuxv1connect.WorkerSystemServiceGetSetupResultProcedure, &leapmuxv1.GetSetupResultRequest{
+		OperationId: receipt.OperationId, DestinationId: receipt.DestinationId, RecoveryScopeId: receipt.RecoveryScopeId,
+	}, resultWriter)
+	var saved leapmuxv1.GetSetupResultResponse
+	require.Empty(t, resultWriter.errors)
+	require.Len(t, resultWriter.responses, 1)
+	require.NoError(t, proto.Unmarshal(resultWriter.responses[0].GetPayload(), &saved))
+	require.NotNil(t, saved.Receipt)
+	assert.Equal(t, receipt.OperationId, saved.Receipt.OperationId)
+	assert.Equal(t, receipt.RecoveryScopeId, saved.Receipt.RecoveryScopeId)
+	assert.True(t, slices.ContainsFunc(saved.Receipt.Items, func(step *leapmuxv1.SetupResultItem) bool {
+		return step.GetBackupPath() == success.GetBackupPath() && slices.Contains(step.GetPaths(), first)
+	}))
+
 }

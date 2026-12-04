@@ -47,7 +47,7 @@ Drive workspaces, agents, terminals, files, and layouts directly with
 	completion := newCompletionCommand(root)
 	cli.DisallowInheritedFlagsHere(completion, "hub", "ssh", "via-worker")
 	cmdcontrol.AddCompletionManagement(completion)
-	cli.MarkLocalUnlessFlags(completion, "worker", "all-destinations", "ssh")
+	cli.MarkLocalUnlessSubcommandFlags(completion, "worker", "all-destinations", "ssh")
 	root.AddCommand(completion)
 	root.AddCommand(newSshBridgeCommand())
 	assignRootCommandGroups(root)
@@ -60,9 +60,8 @@ Drive workspaces, agents, terminals, files, and layouts directly with
 	return root
 }
 
-// assignRootCommandGroups assigns task-grouped help sections to top-level
-// commands so `leapmux --help` reads cleanly by workflow rather than one flat
-// list of 28 commands.
+// assignRootCommandGroups organizes top-level commands by workflow in
+// `leapmux --help`.
 func assignRootCommandGroups(root *cobra.Command) {
 	root.InitDefaultHelpCmd()
 	groups := map[string]string{
@@ -174,7 +173,7 @@ func newCompletionCommand(root *cobra.Command) *cobra.Command {
 			"It completes commands, flags, and the IDs of your tabs, agents, workspaces, and Workers.",
 		Examples: []cli.Example{
 			{Comment: "Load completion into the current zsh.", Command: "source <(leapmux completion zsh)"},
-			{Comment: "Install it for every new bash.", Command: "leapmux completion bash > ~/.local/share/bash-completion/completions/leapmux"},
+			{Comment: "Install it for every new bash.", Command: "mkdir -p ~/.local/share/bash-completion/completions && leapmux completion bash > ~/.local/share/bash-completion/completions/leapmux"},
 			{Comment: "Load completion into the current Elvish shell.", Command: "eval (leapmux completion elvish | slurp)"},
 			{Comment: "Save the Nushell module, then add use leapmux-completion.nu * to config.nu.", Command: "leapmux completion nushell | save ($nu.default-config-dir | path join leapmux-completion.nu)"},
 		},

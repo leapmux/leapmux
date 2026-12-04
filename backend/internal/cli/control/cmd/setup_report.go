@@ -25,19 +25,21 @@ type setupOutstandingItem struct {
 	ManualCommand string   `json:"manual_command,omitempty"`
 }
 type setupDestinationResult struct {
-	Blocked       []string                 `json:"blocked,omitempty"`
-	Outstanding   []setupOutstandingItem   `json:"outstanding,omitempty"`
-	WorkerID      string                   `json:"worker_id,omitempty"`
-	DestinationID string                   `json:"destination_id,omitempty"`
-	OperationID   string                   `json:"operation_id,omitempty"`
-	Error         string                   `json:"error,omitempty"`
-	Skipped       string                   `json:"skipped,omitempty"`
-	Status        *pb.InspectSetupResponse `json:"-"`
-	Review        *pb.PreviewSetupResponse `json:"-"`
-	Receipt       *pb.SetupReceipt         `json:"-"`
-	History       []*pb.SetupResultSummary `json:"history,omitempty"`
-	intent        *pb.SetupIntent
-	approved      []*pb.SetupApproval
+	recoveryScopeID string
+	outgoingBatchID string
+	Blocked         []string                 `json:"blocked,omitempty"`
+	Outstanding     []setupOutstandingItem   `json:"outstanding,omitempty"`
+	WorkerID        string                   `json:"worker_id,omitempty"`
+	DestinationID   string                   `json:"destination_id,omitempty"`
+	OperationID     string                   `json:"operation_id,omitempty"`
+	Error           string                   `json:"error,omitempty"`
+	Skipped         string                   `json:"skipped,omitempty"`
+	Status          *pb.InspectSetupResponse `json:"-"`
+	Review          *pb.PreviewSetupResponse `json:"-"`
+	Receipt         *pb.SetupReceipt         `json:"-"`
+	History         []*pb.SetupResultSummary `json:"history,omitempty"`
+	intent          *pb.SetupIntent
+	approved        []*pb.SetupApproval
 }
 
 func (r setupDestinationResult) MarshalJSON() ([]byte, error) {
@@ -125,12 +127,17 @@ func (r setupReport) RenderText(w io.Writer) error {
 					return err
 				}
 				if v.Key.GetCliDirectory() == pb.SetupDirectory_SETUP_DIRECTORY_USER {
-					winner := v.ResolvedPath
-					if winner == "" {
-						winner = "unavailable"
+					command := termsanitize.SingleLine(v.Name)
+					var line string
+					if v.PathWinner != "" {
+						line = "First " + command + " on the inspected PATH: " + termsanitize.SingleLine(v.PathWinner)
+					} else if v.ResolvedPath != "" {
+						line = "Discovered " + command + " candidate: " + termsanitize.SingleLine(v.ResolvedPath)
 					}
-					if _, err := fmt.Fprintf(w, "    First %s on the inspected PATH: %s\n", termsanitize.SingleLine(v.Name), termsanitize.SingleLine(winner)); err != nil {
-						return err
+					if line != "" {
+						if _, err := fmt.Fprintln(w, "    "+line); err != nil {
+							return err
+						}
 					}
 				}
 			}

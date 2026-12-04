@@ -2,6 +2,7 @@ package developertools
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -10,6 +11,12 @@ import (
 // ClaimSuggestion consumes the invitation only when commands or completion need attention.
 // Concurrent CLI and Desktop callers share the OS account's lock.
 func (h *Host) ClaimSuggestion(ctx context.Context) (bool, error) {
+	return h.PresentSuggestion(ctx, func() error { return nil })
+}
+
+// PresentSuggestion delivers the invitation under the account lock. A failed
+// delivery leaves it available for another eligible presentation.
+func (h *Host) PresentSuggestion(ctx context.Context, deliver func() error) (bool, error) {
 	a, p, err := h.destination(ctx)
 	if err != nil {
 		return false, err
@@ -28,10 +35,17 @@ func (h *Host) ClaimSuggestion(ctx context.Context) (bool, error) {
 			if err != nil || !actionable {
 				return err
 			}
+			path := filepath.Join(a.stateRoot(), "state.pb")
 			state.Suggestions = pb.SetupSuggestion_SETUP_SUGGESTION_CONSUMED
-			err = savePrivateRecord(filepath.Join(a.stateRoot(), "state.pb"), state, false)
-			won = err == nil
-			return err
+			if err := savePrivateRecord(path, state, false); err != nil {
+				return err
+			}
+			if err := deliver(); err != nil {
+				state.Suggestions = pb.SetupSuggestion_SETUP_SUGGESTION_AVAILABLE
+				return errors.Join(err, savePrivateRecord(path, state, false))
+			}
+			won = true
+			return nil
 		})
 	})
 	return won, err

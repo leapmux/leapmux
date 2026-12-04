@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"google.golang.org/protobuf/encoding/protojson"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -19,6 +21,8 @@ import (
 	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/util/termsanitize"
 )
+
+const skillStandalonePreviewHelp = "Use --dry-run to preview on standalone SSH. Writing requires a persistently registered Worker."
 
 const skillTargetUsage = "skill root ID, auto to discover installed roots, or dir:<path> locally (repeat for multiple roots)"
 
@@ -61,6 +65,12 @@ func newSkillCommand() *cobra.Command {
 	})
 
 	skillRemotePolicy := commandSshPolicy{temporary: temporarySshAllow}
+	skillPreviewPolicy := commandSshPolicy{temporary: temporarySshDryRun}
+	targets := []string{"auto"}
+	for _, target := range skills.StandardTargets() {
+		targets = append(targets, string(target))
+	}
+	targets = append(targets, "dir:<path>")
 	cmd := cli.SetAliases(cli.Group("skill", "Inspect and install LeapMux agent skills locally or on a Worker",
 		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:     "list",
@@ -104,10 +114,12 @@ By default, local installs use --target auto, which targets ~/.agents/skills
 (universal user scope discovered by Codex, OpenCode, Gemini CLI, Antigravity,
 and Cursor) plus ~/.claude/skills when ~/.claude exists and any existing
 tool-specific skills directories (codex, cursor, gemini). Pass --target
-auto|agents|claude|codex|cursor|gemini|dir:<path> or --scope project to target
+` + strings.Join(targets, "|") + ` or --scope project to target
 another location. A custom dir:<path> applies only to local installation. Pass
 --worker <worker> to enable and sync skills on a remote Worker over E2EE (with
 optional --auto-sync to keep them updated on Worker startup).
+
+` + skillStandalonePreviewHelp + `
 
 Installing via the leapmux CLI always matches the installed binary offline;
 installing via "npx skills add leapmux/leapmux" tracks the main branch.
@@ -130,12 +142,13 @@ is passed.`,
 			},
 			Complete: completeSkillNames,
 			Run:      runSkillInstall,
-		}), skillRemotePolicy),
+		}), skillPreviewPolicy),
 		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:         "uninstall [skill]...",
 			Aliases:     []string{"rm", "remove"},
 			Short:       "Remove LeapMux-managed agent skills locally or from a Worker",
 			Mutates:     true,
+			Long:        "Remove LeapMux-managed agent skills locally or from a Worker.\n\n" + skillStandalonePreviewHelp,
 			Destructive: true,
 			Args:        map[string]string{"skill": "bundled skill names to remove (or pass --all)"},
 			Examples: []cli.Example{
@@ -152,7 +165,7 @@ is passed.`,
 			},
 			Complete: completeSkillNames,
 			Run:      runSkillUninstall,
-		}), skillRemotePolicy),
+		}), skillPreviewPolicy),
 	), "skills")
 	cli.MarkLocalUnlessFlags(cmd, workerFlag, "ssh")
 	return cmd
@@ -253,7 +266,46 @@ func (rows skillRows) DefaultHiddenColumns() []string {
 	return hidden
 }
 
+type skillWorkerPolicyStatus struct {
+	ConfiguredTargets    *[]string `json:"configured_targets,omitempty"`
+	StartupUpdatesActive *bool     `json:"startup_updates_active,omitempty"`
+	StartupUpdatesReason string    `json:"startup_updates_reason,omitempty"`
+}
+
+func workerPolicyStatus(response *leapmuxv1.GetWorkerSkillsResponse) skillWorkerPolicyStatus {
+	if response == nil {
+		return skillWorkerPolicyStatus{}
+	}
+	return skillWorkerPolicyStatus{
+		ConfiguredTargets:    ptrconv.Ptr(ptrconv.NonNil(response.GetConfiguredTargets())),
+		StartupUpdatesActive: ptrconv.Ptr(response.GetStartupUpdatesActive()),
+		StartupUpdatesReason: response.GetStartupUpdatesReason(),
+	}
+}
+
+func (p skillWorkerPolicyStatus) renderText(w io.Writer, inspectedTargets []string) error {
+	if p.ConfiguredTargets != nil && !slices.Equal(*p.ConfiguredTargets, inspectedTargets) {
+		clean := make([]string, 0, len(*p.ConfiguredTargets))
+		for _, target := range *p.ConfiguredTargets {
+			clean = append(clean, termsanitize.SingleLine(target))
+		}
+		label := "none"
+		if len(clean) != 0 {
+			label = strings.Join(clean, ", ")
+		}
+		if _, err := fmt.Fprintf(w, "Configured targets: %s\n", label); err != nil {
+			return err
+		}
+	}
+	if p.StartupUpdatesReason != "" {
+		_, err := fmt.Fprintf(w, "Startup updates inactive: %s\n", termsanitize.SingleLine(p.StartupUpdatesReason))
+		return err
+	}
+	return nil
+}
+
 type skillListResult struct {
+	skillWorkerPolicyStatus
 	Scope            string     `json:"scope"`
 	WorkerID         string     `json:"worker_id,omitempty"`
 	AutoSync         *bool      `json:"auto_sync,omitempty"`
@@ -284,6 +336,9 @@ type skillStatusResult struct {
 
 func (r skillStatusResult) RenderTextWithOptions(w io.Writer, opts cli.TableOptions) error {
 	if err := writeSkillSummary(w, r.Scope, r.WorkerID, r.AutoSync, r.Targets, r.PrimarySkillsDir); err != nil {
+		return err
+	}
+	if err := r.renderText(w, r.Targets); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintln(w); err != nil {
@@ -415,12 +470,30 @@ func (rows skillMutationRows) DefaultHiddenColumns() []string {
 }
 
 type skillMutationResult struct {
-	Scope    string             `json:"scope"`
-	WorkerID string             `json:"worker_id,omitempty"`
-	AutoSync *bool              `json:"auto_sync,omitempty"`
-	Targets  []string           `json:"targets,omitempty"`
-	Results  []skillMutationRow `json:"results"`
-	Failure  string             `json:"failure,omitempty"`
+	skillWorkerPolicyStatus
+	Scope    string                  `json:"scope"`
+	WorkerID string                  `json:"worker_id,omitempty"`
+	AutoSync *bool                   `json:"auto_sync,omitempty"`
+	Targets  []string                `json:"targets,omitempty"`
+	Results  []skillMutationRow      `json:"results"`
+	Failure  string                  `json:"failure,omitempty"`
+	Receipt  *leapmuxv1.SetupReceipt `json:"-"`
+}
+
+func (r skillMutationResult) MarshalJSON() ([]byte, error) {
+	type fields skillMutationResult
+	out := struct {
+		fields
+		Receipt json.RawMessage `json:"receipt,omitempty"`
+	}{fields: fields(r)}
+	if r.Receipt != nil {
+		raw, err := (protojson.MarshalOptions{UseProtoNames: true}).Marshal(r.Receipt)
+		if err != nil {
+			return nil, err
+		}
+		out.Receipt = raw
+	}
+	return json.Marshal(out)
 }
 
 func (r skillMutationResult) DefaultHiddenColumns() []string {
@@ -435,16 +508,43 @@ func (r skillMutationResult) RenderTextWithOptions(w io.Writer, opts cli.TableOp
 	} else if err := cli.WriteTableWithOptions(w, skillMutationRows(r.Results), opts); err != nil {
 		return err
 	}
+	if err := r.renderText(w, r.Targets); err != nil {
+		return err
+	}
+	if receipt := r.Receipt; receipt != nil {
+		if _, err := fmt.Fprintf(w, "Setup operation %s on %s.\n", termsanitize.SingleLine(receipt.OperationId), termsanitize.SingleLine(receipt.DestinationId)); err != nil {
+			return err
+		}
+		shown := make(map[string]bool)
+		for _, item := range receipt.Items {
+			if item.NextAction == leapmuxv1.SetupRecovery_SETUP_RECOVERY_UNSPECIFIED || item.UnitId == "" {
+				continue
+			}
+			action := strings.ToLower(strings.ReplaceAll(strings.TrimPrefix(item.NextAction.String(), "SETUP_RECOVERY_"), "_", " "))
+			unit := termsanitize.SingleLine(item.UnitId)
+			line := "  " + unit + " · " + action
+			if !shown[line] {
+				if _, err := fmt.Fprintln(w, line); err != nil {
+					return err
+				}
+				shown[line] = true
+			}
+		}
+	}
 	if r.Failure == "" {
 		return nil
 	}
-	if _, err := fmt.Fprintln(w, r.Failure); err != nil {
+	if _, err := fmt.Fprintln(w, termsanitize.SingleLine(r.Failure)); err != nil {
 		return err
 	}
 	for _, row := range r.Results {
 		for _, step := range row.Steps {
 			if step.BackupPath != "" {
-				if _, err := fmt.Fprintf(w, "%s was backed up to %s\n", strings.Join(step.Paths, ", "), step.BackupPath); err != nil {
+				paths := make([]string, len(step.Paths))
+				for i, path := range step.Paths {
+					paths[i] = termsanitize.SingleLine(path)
+				}
+				if _, err := fmt.Fprintf(w, "%s was backed up to %s\n", strings.Join(paths, ", "), termsanitize.SingleLine(step.BackupPath)); err != nil {
 					return err
 				}
 			}
@@ -873,12 +973,13 @@ func skillListResultFromProto(workerID string, resp *leapmuxv1.GetWorkerSkillsRe
 		})
 	}
 	return skillListResult{
-		Scope:            "worker",
-		WorkerID:         workerID,
-		AutoSync:         ptrconv.Ptr(resp.GetAutoSync()),
-		Targets:          resp.GetTargets(),
-		PrimarySkillsDir: resp.GetPrimarySkillsDir(),
-		Skills:           rows,
+		skillWorkerPolicyStatus: workerPolicyStatus(resp),
+		Scope:                   "worker",
+		WorkerID:                workerID,
+		AutoSync:                ptrconv.Ptr(resp.GetAutoSync()),
+		Targets:                 resp.GetTargets(),
+		PrimarySkillsDir:        resp.GetPrimarySkillsDir(),
+		Skills:                  rows,
 	}
 }
 
@@ -900,12 +1001,14 @@ func skillMutationResultFromProto(workerID string, resp *leapmuxv1.UpdateWorkerS
 		targets = st.GetTargets()
 	}
 	return skillMutationResult{
-		Scope:    "worker",
-		WorkerID: workerID,
-		AutoSync: autoSync,
-		Targets:  targets,
-		Results:  rows,
-		Failure:  resp.GetFailure(),
+		skillWorkerPolicyStatus: workerPolicyStatus(resp.GetState()),
+		Scope:                   "worker",
+		WorkerID:                workerID,
+		AutoSync:                autoSync,
+		Targets:                 targets,
+		Results:                 rows,
+		Failure:                 resp.GetFailure(),
+		Receipt:                 resp.GetReceipt(),
 	}
 }
 
@@ -974,15 +1077,15 @@ func runLocalSkillMutation(
 	if err != nil {
 		return skillMutationResult{}, err
 	}
-	outcomes, err := cli.LocalSetupHost(inv.Context).LocalSkillOutcomes(inv.Context, dirs, labels, names, remove, force, boolFlag(inv, "dry-run"))
-	if err != nil && outcomes == nil {
+	mutation, err := cli.LocalSetupHost(inv.Context).LocalSkillOutcomes(inv.Context, dirs, labels, names, remove, force, boolFlag(inv, "dry-run"))
+	if err != nil && mutation.Outcomes == nil && mutation.Receipt == nil {
 		return skillMutationResult{}, mapSkillDiskError(err, forceVerb)
 	}
-	rows := make([]skillMutationRow, 0, len(outcomes))
-	for _, o := range outcomes {
+	rows := make([]skillMutationRow, 0, len(mutation.Outcomes))
+	for _, o := range mutation.Outcomes {
 		rows = append(rows, skillMutationRow{Name: o.Name, Target: string(o.Target), Action: string(o.Action), Path: o.Path, BackupPath: o.BackupPath, Steps: skillMutationSteps(o.Steps)})
 	}
-	result := skillMutationResult{Scope: scope, Targets: labels, Results: rows}
+	result := skillMutationResult{Scope: scope, Targets: labels, Results: rows, Receipt: mutation.Receipt}
 	if err != nil {
 		result.Failure = err.Error()
 	}
@@ -999,6 +1102,11 @@ func finishSkillMutation(inv *cli.Invocation, result skillMutationResult, err er
 	if err := inv.Printer.Result(result); err != nil {
 		return nil, err
 	}
+	if inv.Printer.Format == cli.FormatQuiet {
+		if err := inv.Printer.Notice("%s", termsanitize.SingleLine(result.Failure)); err != nil {
+			return nil, err
+		}
+	}
 	return nil, &cli.ExitStatus{Code: cli.ExitFailure}
 }
 
@@ -1011,7 +1119,8 @@ func mutateWorkerSkills(
 	if err != nil {
 		return skillMutationResult{}, err
 	}
-	s, err := openSessionForIntent(inv, intent, rpcDeadline, req.DryRun)
+	allowStandalone, _ := commandAllowsTemporarySsh(inv)
+	s, err := openSessionForIntent(inv, intent, rpcDeadline, allowStandalone)
 	if err != nil {
 		return skillMutationResult{}, err
 	}
@@ -1184,35 +1293,49 @@ func runSkillUninstall(inv *cli.Invocation) (any, error) {
 
 type workerSkillDiff struct {
 	WorkerID string                      `json:"worker_id"`
-	Files    []*leapmuxv1.SetupSkillDiff `json:"files"`
+	Results  []*leapmuxv1.SetupSkillDiff `json:"results"`
+}
+
+func hasWorkerSkillDifference(row *leapmuxv1.SetupSkillDiff) bool {
+	return row.GetState() != string(skills.StateUpToDate) || len(row.GetFiles()) != 0
 }
 
 func (r workerSkillDiff) RenderText(w io.Writer) error {
-	if len(r.Files) == 0 {
+	if !slices.ContainsFunc(r.Results, hasWorkerSkillDifference) {
 		_, err := fmt.Fprintln(w, "No differences on the selected Worker.")
 		return err
 	}
-	for _, f := range r.Files {
-		if _, err := fmt.Fprintf(w, "%s · %s · %s\n%s\n", termsanitize.SingleLine(f.Target), termsanitize.SingleLine(f.Name), termsanitize.SingleLine(f.Path), termsanitize.Text(f.UnifiedDiff)); err != nil {
+	for _, row := range r.Results {
+		if !hasWorkerSkillDifference(row) {
+			continue
+		}
+		if _, err := fmt.Fprintf(w, "%s · %s · %s (%s)\n", termsanitize.SingleLine(row.Target), termsanitize.SingleLine(row.Name), termsanitize.SingleLine(row.Path), termsanitize.SingleLine(row.State)); err != nil {
 			return err
 		}
-		if f.Truncated {
-			if _, err := fmt.Fprintln(w, "The Worker truncated this diff."); err != nil {
+		for _, file := range row.Files {
+			if _, err := fmt.Fprintln(w, termsanitize.Text(file.UnifiedDiff)); err != nil {
 				return err
+			}
+			if file.Truncated {
+				if _, err := fmt.Fprintln(w, "The Worker truncated this diff."); err != nil {
+					return err
+				}
 			}
 		}
 	}
 	return nil
 }
+
 func (r workerSkillDiff) QuietLines() []string {
 	var out []string
-	for _, f := range r.Files {
-		if !slices.Contains(out, f.Name) {
-			out = append(out, f.Name)
+	for _, row := range r.Results {
+		if hasWorkerSkillDifference(row) && !slices.Contains(out, row.Name) {
+			out = append(out, row.Name)
 		}
 	}
 	return out
 }
+
 func remoteSkillDiff(inv *cli.Invocation) (any, error) {
 	if inv.Changed("scope") {
 		return nil, cli.Usagef("--scope applies only to local skills")
@@ -1238,5 +1361,5 @@ func remoteSkillDiff(inv *cli.Invocation) (any, error) {
 	if err = callInnerRPC(s.ctx, s.c, worker, leapmuxv1connect.WorkerSystemServiceDiffWorkerSkillsProcedure, &leapmuxv1.DiffWorkerSkillsRequest{SkillNames: names, Targets: targets, IncludeMissing: all || len(names) > 0}, &reply); err != nil {
 		return nil, err
 	}
-	return workerSkillDiff{worker, ptrconv.NonNil(reply.Files)}, nil
+	return workerSkillDiff{worker, ptrconv.NonNil(reply.Results)}, nil
 }

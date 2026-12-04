@@ -17,6 +17,8 @@ import (
 	"github.com/spf13/pflag"
 )
 
+const setupRecoveryRoutingHelp = "Select the destination shown by setup history. Use --all-destinations only when a saved dispatch identifies one of the selected destinations."
+
 func newSetupRecovery(verb string) *cobra.Command {
 	use := verb
 	if verb == "result" || verb == "resume" || verb == "retire" {
@@ -29,7 +31,17 @@ func newSetupRecovery(verb string) *cobra.Command {
 	if verb == "verify" {
 		example += " --resource \"$resource_id\""
 	}
-	return cli.NewLeaf(cli.Leaf{Use: use, Examples: []cli.Example{{Command: example}}, Short: map[string]string{"history": "List outgoing dispatches and admitted setup operations", "result": "Read a setup receipt", "resume": "Continue an interrupted operation", "retire": "Resolve an uncertain dispatch before another review", "verify": "Verify the selected shell or manual command step"}[verb], QuietUnsupported: true, Mutates: verb == "resume" || verb == "retire" || verb == "verify", Flags: func(f *pflag.FlagSet) {
+	short := map[string]string{"history": "List outgoing dispatches and admitted setup operations", "result": "Read a setup receipt", "resume": "Continue an interrupted operation", "retire": "Resolve an uncertain dispatch before another review", "verify": "Verify the selected shell or manual command step"}[verb]
+	long := short + ".\n\n" + setupRecoveryRoutingHelp
+	policy := temporarySshDryRun
+	switch verb {
+	case "history":
+		long = ""
+		policy = temporarySshAllow
+	case "result":
+		policy = temporarySshAllow
+	}
+	return withSshPolicy(cli.NewLeaf(cli.Leaf{Use: use, Long: long, Examples: []cli.Example{{Command: example}}, Short: short, QuietUnsupported: true, Mutates: verb == "resume" || verb == "retire" || verb == "verify", Flags: func(f *pflag.FlagSet) {
 		addDestinationFlags(f)
 		if verb == "resume" || verb == "retire" {
 			f.Bool("yes", false, "confirm this recovery operation")
@@ -38,7 +50,7 @@ func newSetupRecovery(verb string) *cobra.Command {
 			f.String("resource", "", "resource ID from setup status or an operation receipt")
 			f.String("operation", "", "parent operation ID from the receipt")
 		}
-	}, Run: func(inv *cli.Invocation) (any, error) { return runSetupRecovery(inv, verb) }})
+	}, Run: func(inv *cli.Invocation) (any, error) { return runSetupRecovery(inv, verb) }}), commandSshPolicy{temporary: policy})
 }
 
 func newSetupProfile() *cobra.Command {
@@ -124,15 +136,29 @@ func validSetupOperation(op string) bool {
 	id, e := uuid.Parse(op)
 	return e == nil && id != uuid.Nil && id.String() == op
 }
-func outgoingFor(batches []developertools.OutgoingBatch, op string) (developertools.OutgoingDestination, bool) {
+
+type outgoingMember struct {
+	developertools.OutgoingDestination
+	batchID string
+}
+
+func outgoingFor(batches []developertools.OutgoingBatch, op string) (outgoingMember, bool) {
+	var found outgoingMember
 	for _, b := range batches {
 		for _, d := range b.Destinations {
-			if d.OperationID == op {
-				return d, true
+			if d.OperationID != op {
+				continue
+			}
+			member := outgoingMember{OutgoingDestination: d, batchID: b.BatchID}
+			if d.Admission == "unknown" {
+				return member, true
+			}
+			if found.OperationID == "" {
+				found = member
 			}
 		}
 	}
-	return developertools.OutgoingDestination{}, false
+	return found, found.OperationID != ""
 }
 func selectedHistory(batches []developertools.OutgoingBatch, r *setupRoutes) []developertools.OutgoingBatch {
 	var out []developertools.OutgoingBatch
@@ -153,8 +179,8 @@ func selectedHistory(batches []developertools.OutgoingBatch, r *setupRoutes) []d
 
 // Resolve an existing dispatch using the authenticated account and its saved
 // destination. Without a saved dispatch, keep the explicitly selected route.
-func resolveSetupRecoveryRoute(inv *cli.Invocation, r *setupRoutes, op string, readOnly bool) ([]developertools.OutgoingBatch, developertools.OutgoingDestination, bool, error) {
-	var member developertools.OutgoingDestination
+func resolveSetupRecoveryRoute(inv *cli.Invocation, r *setupRoutes, op string, readOnly bool) ([]developertools.OutgoingBatch, outgoingMember, bool, error) {
+	var member outgoingMember
 	batches, err := r.host.ListOutgoing(inv.Context, r.authority)
 	if err != nil {
 		return nil, member, false, err
@@ -242,7 +268,7 @@ func runSetupRecovery(inv *cli.Invocation, verb string) (any, error) {
 	}
 	var report setupReport
 	if found && verb != "verify" {
-		report.Destinations = []*setupDestinationResult{{WorkerID: member.WorkerID, DestinationID: member.DestinationID}}
+		report.Destinations = []*setupDestinationResult{{WorkerID: member.WorkerID, DestinationID: member.DestinationID, recoveryScopeID: member.RecoveryScopeID, outgoingBatchID: member.batchID}}
 	} else {
 		report = inspectDestinations(inv.Context, r)
 	}
@@ -258,33 +284,40 @@ func runSetupRecovery(inv *cli.Invocation, verb string) (any, error) {
 		if found && member.DestinationID != id {
 			return nil, developertools.ErrResultUnavailable
 		}
+		if found && member.RecoveryScopeID != "" {
+			row.recoveryScopeID = member.RecoveryScopeID
+		}
 		var receipt *pb.SetupReceipt
 		switch verb {
 		case "history":
-			row.History, err = d.history(inv.Context, id)
+			row.History, err = d.history(inv.Context, id, row.recoveryScopeID)
 		case "result":
 			var reply *pb.GetSetupResultResponse
-			reply, err = d.result(inv.Context, id, op)
+			reply, err = d.result(inv.Context, id, op, row.recoveryScopeID)
 			receipt = reply.GetReceipt()
 		case "resume":
 			var reply *pb.ResumeSetupResponse
-			reply, err = setupCall(inv.Context, d, rpc.WorkerSystemServiceResumeSetupProcedure, &pb.ResumeSetupRequest{DestinationId: id, OperationId: op}, new(pb.ResumeSetupResponse), (*developertools.Host).Resume)
+			reply, err = setupCall(inv.Context, d, rpc.WorkerSystemServiceResumeSetupProcedure, &pb.ResumeSetupRequest{DestinationId: id, OperationId: op, RecoveryScopeId: row.recoveryScopeID}, new(pb.ResumeSetupResponse), (*developertools.Host).Resume)
 			receipt = reply.GetReceipt()
 		case "retire":
 			if !found {
 				return nil, developertools.ErrResultUnavailable
 			}
 			var reply *pb.RetireSetupResponse
-			reply, err = setupCall(inv.Context, d, rpc.WorkerSystemServiceRetireSetupProcedure, &pb.RetireSetupRequest{DestinationId: id, OperationId: op}, new(pb.RetireSetupResponse), (*developertools.Host).Retire)
+			reply, err = setupCall(inv.Context, d, rpc.WorkerSystemServiceRetireSetupProcedure, &pb.RetireSetupRequest{DestinationId: id, OperationId: op, RecoveryScopeId: row.recoveryScopeID}, new(pb.RetireSetupResponse), (*developertools.Host).Retire)
 			receipt = reply.GetReceipt()
 		case "verify":
 			receipt, err = verifySetup(inv, r, d, row, op)
+			var usage *cli.Error
+			if errors.As(err, &usage) && usage.Code == cli.CodeUsage {
+				return nil, err
+			}
 		}
 		if err == nil && verb != "history" && verb != "verify" {
 			row.OperationID = op
 			if found {
 				err = recordSetupReceipt(inv.Context, r, row, receipt)
-			} else if receipt == nil || receipt.DestinationId != id || receipt.OperationId != op {
+			} else if !setupReceiptMatches(op, id, row.recoveryScopeID, receipt) {
 				err = developertools.ErrResultUnavailable
 			} else {
 				row.Receipt = receipt
@@ -300,11 +333,16 @@ func verifySetup(inv *cli.Invocation, r *setupRoutes, d setupDestination, row *s
 	resource := stringFlag(inv, "resource")
 	revision := ""
 	if parent != "" {
-		resp, e := d.result(inv.Context, row.DestinationID, parent)
+		resp, e := d.result(inv.Context, row.DestinationID, parent, row.recoveryScopeID)
 		if e != nil {
 			return nil, e
 		}
-		for _, i := range resp.GetReceipt().GetItems() {
+		parentReceipt := resp.GetReceipt()
+		if !setupReceiptMatches(parent, row.DestinationID, row.recoveryScopeID, parentReceipt) {
+			return nil, developertools.ErrResultUnavailable
+		}
+		row.recoveryScopeID = parentReceipt.RecoveryScopeId
+		for _, i := range parentReceipt.Items {
 			if i.ResourceId == resource && (i.NextAction == pb.SetupRecovery_SETUP_RECOVERY_VERIFY || i.NextAction == pb.SetupRecovery_SETUP_RECOVERY_MANUAL_LINK) {
 				revision = i.ExpectedRevision
 				break
@@ -312,28 +350,39 @@ func verifySetup(inv *cli.Invocation, r *setupRoutes, d setupDestination, row *s
 		}
 	} else {
 		for _, i := range row.Status.Resources {
-			if i.Id == resource {
+			if i.Id == resource && i.Key.GetStartupProfileId() == resource &&
+				(i.State == pb.SetupState_SETUP_STATE_UNVERIFIED || i.State == pb.SetupState_SETUP_STATE_VERIFIED) {
 				revision = i.Revision
 				break
 			}
 		}
 	}
 	if revision == "" {
-		return nil, errors.New("the resource has no current verification revision")
+		return nil, cli.Usagef("select a Verify resource from setup status or the requested operation receipt")
 	}
 	op := uuid.NewString()
 	route := "local"
 	if d.worker != "" {
 		route = r.origin
 	}
-	batch := developertools.OutgoingBatch{BatchID: uuid.NewString(), AuthorityID: r.authority, Destinations: []developertools.OutgoingDestination{{DestinationID: row.DestinationID, WorkerID: d.worker, OperationID: op, Route: route, Admission: "unknown"}}}
+	batch := developertools.OutgoingBatch{BatchID: uuid.NewString(), AuthorityID: r.authority, Destinations: []developertools.OutgoingDestination{{DestinationID: row.DestinationID, WorkerID: d.worker, OperationID: op, Route: route, Admission: "unknown",
+		RecoveryScopeID: row.recoveryScopeID}}}
 	if err := r.host.SaveOutgoing(inv.Context, batch); err != nil {
 		return nil, err
 	}
-	row.OperationID = op
-	reply, err := setupCall(inv.Context, d, rpc.WorkerSystemServiceVerifySetupProcedure, &pb.VerifySetupRequest{DestinationId: row.DestinationID, OperationId: op, ResourceId: resource, ResourceRevision: revision, ParentOperationId: parent}, new(pb.VerifySetupResponse), (*developertools.Host).Verify)
+	row.OperationID, row.outgoingBatchID = op, batch.BatchID
+	reply, err := setupCall(inv.Context, d, rpc.WorkerSystemServiceVerifySetupProcedure, &pb.VerifySetupRequest{DestinationId: row.DestinationID, OperationId: op, ResourceId: resource, ResourceRevision: revision, ParentOperationId: parent, RecoveryScopeId: row.recoveryScopeID}, new(pb.VerifySetupResponse), (*developertools.Host).Verify)
+	if err == nil && reply.GetPreAdmissionRejection() != "" {
+		if reply.GetReceipt() != nil {
+			return nil, errors.New("the Worker returned both a verification rejection and a receipt")
+		}
+		err = errors.Join(developertools.ErrVerificationNotAdmitted, errors.New(reply.GetPreAdmissionRejection()))
+	}
+	if errors.Is(err, developertools.ErrVerificationNotAdmitted) {
+		return nil, errors.Join(err, r.host.ConfirmOutgoing(context.WithoutCancel(inv.Context), r.authority, batch.BatchID, op, "rejected"))
+	}
 	if err != nil {
 		return nil, err
 	}
-	return reply.Receipt, recordSetupReceipt(inv.Context, r, row, reply.Receipt)
+	return reply.GetReceipt(), recordSetupReceipt(inv.Context, r, row, reply.GetReceipt())
 }

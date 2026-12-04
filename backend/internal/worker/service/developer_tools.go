@@ -23,8 +23,16 @@ func registerDeveloperTools(d ownerOnlyRegistrar, svc *Service) {
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceListSetupResultsProcedure, dispatchTracked, setupRPC(svc, (*developertools.Host).ListResults))
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceResumeSetupProcedure, dispatchTracked, setupRPC(svc, (*developertools.Host).Resume))
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceRetireSetupProcedure, dispatchTracked, setupRPC(svc, (*developertools.Host).Retire))
-	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceVerifySetupProcedure, dispatchTracked, setupRPC(svc, (*developertools.Host).Verify))
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceVerifySetupProcedure, dispatchTracked, setupRPC(svc, verifySetupResponse))
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceDiffWorkerSkillsProcedure, dispatchTracked, svc.handleDiffWorkerSkills)
+}
+
+func verifySetupResponse(host *developertools.Host, ctx context.Context, request *pb.VerifySetupRequest) (*pb.VerifySetupResponse, error) {
+	reply, err := host.Verify(ctx, request)
+	if errors.Is(err, developertools.ErrVerificationNotAdmitted) {
+		return &pb.VerifySetupResponse{PreAdmissionRejection: developertools.ErrReviewChanged.Error()}, nil
+	}
+	return reply, err
 }
 
 func setupRPC[Req, Resp proto.Message](svc *Service, run func(*developertools.Host, context.Context, Req) (Resp, error)) func(context.Context, channel.Caller, Req, channel.ResponseWriter) {

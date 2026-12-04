@@ -13,11 +13,12 @@ import (
 )
 
 type OutgoingDestination struct {
-	DestinationID string `json:"destinationId"`
-	WorkerID      string `json:"workerId,omitempty"`
-	OperationID   string `json:"operationId"`
-	Route         string `json:"route"`
-	Admission     string `json:"admission"`
+	DestinationID   string `json:"destinationId"`
+	RecoveryScopeID string `json:"recoveryScopeId,omitempty"`
+	WorkerID        string `json:"workerId,omitempty"`
+	OperationID     string `json:"operationId"`
+	Route           string `json:"route"`
+	Admission       string `json:"admission"`
 }
 
 type OutgoingBatch struct {
@@ -60,7 +61,7 @@ func validateOutgoing(b OutgoingBatch) error {
 		}
 		locations[k] = true
 		switch d.Admission {
-		case "unknown", "admitted", "retired":
+		case "unknown", "admitted", "retired", "rejected":
 		default:
 			return errors.New("invalid setup admission state")
 		}
@@ -132,7 +133,23 @@ func (h *Host) ListOutgoing(ctx context.Context, authorityID string) ([]Outgoing
 	if err != nil {
 		return nil, err
 	}
-	return outgoingBatches(ctx, a, authorityID)
+	if authorityID != "local" {
+		return outgoingBatches(ctx, a, authorityID)
+	}
+	batches, err := outgoingBatches(ctx, a, "")
+	if err != nil {
+		return nil, err
+	}
+	for i := range batches {
+		batches[i].Destinations = slices.DeleteFunc(batches[i].Destinations, func(d OutgoingDestination) bool {
+			return !localOutgoingMember(a, d)
+		})
+	}
+	return slices.DeleteFunc(batches, func(b OutgoingBatch) bool { return len(b.Destinations) == 0 }), nil
+}
+
+func localOutgoingMember(a Account, d OutgoingDestination) bool {
+	return d.Route == "local" && d.DestinationID == a.destinationID()
 }
 
 // UncertainOutgoing returns pending dispatches that affect this CLI authority.
@@ -208,8 +225,8 @@ func (h *Host) SaveOutgoing(ctx context.Context, batch OutgoingBatch) error {
 		return savePrivateBytes(outgoingPath(a, batch.BatchID), data, true)
 	})
 }
-func (h *Host) ConfirmOutgoing(ctx context.Context, authorityID, operationID, admission string) error {
-	if !canonicalUUID(operationID) || admission != "admitted" && admission != "retired" {
+func (h *Host) ConfirmOutgoing(ctx context.Context, authorityID, batchID, operationID, admission string) error {
+	if !canonicalUUID(batchID) || !canonicalUUID(operationID) || admission != "admitted" && admission != "retired" && admission != "rejected" {
 		return errors.New("invalid setup admission confirmation")
 	}
 	a, err := h.outgoingAccount(ctx, authorityID)
@@ -217,13 +234,20 @@ func (h *Host) ConfirmOutgoing(ctx context.Context, authorityID, operationID, ad
 		return err
 	}
 	return withAccountLock(ctx, a, func() error {
-		list, e := outgoingBatches(ctx, a, authorityID)
+		batchAuthority := authorityID
+		if authorityID == "local" {
+			batchAuthority = ""
+		}
+		list, e := outgoingBatches(ctx, a, batchAuthority)
 		if e != nil {
 			return e
 		}
 		for _, b := range list {
+			if b.BatchID != batchID {
+				continue
+			}
 			for i, d := range b.Destinations {
-				if d.OperationID != operationID {
+				if d.OperationID != operationID || authorityID == "local" && !localOutgoingMember(a, d) {
 					continue
 				}
 				if d.Admission == admission {

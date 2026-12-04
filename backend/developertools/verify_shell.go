@@ -79,11 +79,14 @@ $matches = [System.Management.Automation.CommandCompletion]::CompleteInput($line
 if ($matches -ccontains 'completion' -or $matches -ccontains 'completion ') { Write-Output $env:LEAPMUX_SETUP_CHECK_MARK } else { exit 1 }
 `
 
+// ShellVerificationProbeTimeout caps one spelling in the reviewed shell.
+const ShellVerificationProbeTimeout = 15 * time.Second
+
 func verifySpelling(ctx context.Context, h *Host, a Account, v shellVerification, name string) error {
 	if v.winners[name] == "" {
 		return errors.New("the command is unavailable on the inspected PATH")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, ShellVerificationProbeTimeout)
 	defer cancel()
 	marker := "leapmux-verified-" + uuid.NewString()
 	env := v.probeEnv(h, a, name, marker)

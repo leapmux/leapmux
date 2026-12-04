@@ -355,6 +355,8 @@ leapmux setup status
 
 Review a protected resource or replace an interrupted setup unit.
 
+Select the destination shown by setup history. Use `--all-destinations` only when a saved dispatch identifies one of the selected destinations.
+
 _Mutates state · Does not support `-q` / `--quiet`._
 
 ```text
@@ -365,8 +367,9 @@ leapmux setup repair [flags]
 |---|---|
 | `--yes` | confirm the reviewed changes |
 | `--dry-run` | preview without writing |
-| `--resource string` | one resource ID from setup status |
-| `--revision string` | exact inspected resource revision |
+| `--resource string` | resource ID from setup status; repeat for one interrupted skill unit (repeatable) |
+| `--revision string` | exact inspected revision for the corresponding `--resource` (repeatable) |
+| `--decision string` | keep or backup-and-replace for the corresponding `--resource` (repeatable) |
 | `--operation string` | previous operation ID from setup history |
 | `--unit string` | unit ID from the receipt when several units need a fresh review |
 | `--keep` | keep this version of the edited file |
@@ -399,6 +402,8 @@ leapmux setup history
 
 Read a setup receipt.
 
+Select the destination shown by setup history. Use `--all-destinations` only when a saved dispatch identifies one of the selected destinations.
+
 _Does not support `-q` / `--quiet`._
 
 ```text
@@ -414,6 +419,8 @@ leapmux setup result e51319ed-31b0-44ae-9475-314c39b02c47
 ### `leapmux setup resume`
 
 Continue an interrupted operation.
+
+Select the destination shown by setup history. Use `--all-destinations` only when a saved dispatch identifies one of the selected destinations.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
@@ -435,6 +442,8 @@ leapmux setup resume e51319ed-31b0-44ae-9475-314c39b02c47 --yes
 
 Resolve an uncertain dispatch before another review.
 
+Select the destination shown by setup history. Use `--all-destinations` only when a saved dispatch identifies one of the selected destinations.
+
 _Mutates state · Does not support `-q` / `--quiet`._
 
 ```text
@@ -454,6 +463,8 @@ leapmux setup retire e51319ed-31b0-44ae-9475-314c39b02c47 --yes
 ### `leapmux setup verify`
 
 Verify the selected shell or manual command step.
+
+Select the destination shown by setup history. Use `--all-destinations` only when a saved dispatch identifies one of the selected destinations.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
@@ -528,7 +539,7 @@ leapmux completion <shell> [flags]
 source <(leapmux completion zsh)
 
 # Install it for every new bash.
-leapmux completion bash > ~/.local/share/bash-completion/completions/leapmux
+mkdir -p ~/.local/share/bash-completion/completions && leapmux completion bash > ~/.local/share/bash-completion/completions/leapmux
 
 # Load completion into the current Elvish shell.
 eval (leapmux completion elvish | slurp)
@@ -718,7 +729,9 @@ leapmux skill diff --all --scope project
 
 Install bundled LeapMux SKILL.md playbooks (plus companion references and Codex metadata) into standard coding-agent skill directories so agents (Claude Code, Codex, OpenCode, Gemini CLI, Antigravity, Cursor, and others) can invoke them directly.
 
-By default, local installs use `--target` auto, which targets ~/.agents/skills (universal user scope discovered by Codex, OpenCode, Gemini CLI, Antigravity, and Cursor) plus ~/.claude/skills when ~/.claude exists and any existing tool-specific skills directories (codex, cursor, gemini). Pass `--target` auto|agents|claude|codex|cursor|gemini|dir:&lt;path&gt; or `--scope` project to target another location. A custom dir:&lt;path&gt; applies only to local installation. Pass `--worker` &lt;worker&gt; to enable and sync skills on a remote Worker over E2EE (with optional `--auto-sync` to keep them updated on Worker startup).
+By default, local installs use `--target` auto, which targets ~/.agents/skills (universal user scope discovered by Codex, OpenCode, Gemini CLI, Antigravity, and Cursor) plus ~/.claude/skills when ~/.claude exists and any existing tool-specific skills directories (codex, cursor, gemini). Pass `--target` auto|agents|claude|codex|cursor|gemini|antigravity|dir:&lt;path&gt; or `--scope` project to target another location. A custom dir:&lt;path&gt; applies only to local installation. Pass `--worker` &lt;worker&gt; to enable and sync skills on a remote Worker over E2EE (with optional `--auto-sync` to keep them updated on Worker startup).
+
+Use `--dry-run` to preview on standalone SSH. Writing requires a persistently registered Worker.
 
 Installing via the leapmux CLI always matches the installed binary offline; installing via "npx skills add leapmux/leapmux" tracks the main branch.
 
@@ -759,6 +772,8 @@ leapmux skill install --all --worker name:build-box --auto-sync
 ### `leapmux skill uninstall`
 
 Remove LeapMux-managed agent skills locally or from a Worker.
+
+Use `--dry-run` to preview on standalone SSH. Writing requires a persistently registered Worker.
 
 _Aliases: `rm`, `remove` · Mutates state._
 

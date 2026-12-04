@@ -93,12 +93,23 @@ func TestSetupCLIUsesTheSavedWorkerForAFreshReview(t *testing.T) {
 
 func connectSetupWorker(t *testing.T, host *developertools.Host, worker, user, origin string) {
 	t.Helper()
+	connectSetupWorkers(t, map[string]*developertools.Host{worker: host}, user, origin)
+}
+
+func connectSetupWorkers(t *testing.T, hosts map[string]*developertools.Host, user, origin string) {
+	t.Helper()
+	var workers []*pb.Worker
+	for worker := range hosts {
+		workers = append(workers, &pb.Worker{Id: worker, Online: true, RegisteredBy: user})
+	}
+	slices.SortFunc(workers, func(a, b *pb.Worker) int { return strings.Compare(a.Id, b.Id) })
 	peer := startScriptedIPCWithWhoami(t, &scriptedIPC{callInner: func(req *pb.CallInnerRequest) (*pb.InnerRpcResponse, error) {
 		method := strings.TrimPrefix(req.Method, "worker.")
 		if strings.TrimPrefix(method, "hub.") == rpc.WorkerManagementServiceListWorkersProcedure {
-			return marshalReply(t, &pb.ListWorkersResponse{Workers: []*pb.Worker{{Id: worker, Online: true, RegisteredBy: user}}}), nil
+			return marshalReply(t, &pb.ListWorkersResponse{Workers: workers}), nil
 		}
-		if req.TargetWorkerId != worker {
+		host := hosts[req.TargetWorkerId]
+		if host == nil {
 			return nil, connect.NewError(connect.CodeNotFound, fmt.Sprintf("unexpected Worker %q", req.TargetWorkerId))
 		}
 		ctx := t.Context()
@@ -116,6 +127,11 @@ func connectSetupWorker(t *testing.T, host *developertools.Host, worker, user, o
 			var q pb.ApplySetupRequest
 			if err = proto.Unmarshal(req.Payload, &q); err == nil {
 				out, err = host.Apply(ctx, &q)
+			}
+		case rpc.WorkerSystemServiceListSetupResultsProcedure:
+			var q pb.ListSetupResultsRequest
+			if err = proto.Unmarshal(req.Payload, &q); err == nil {
+				out, err = host.ListResults(ctx, &q)
 			}
 		case rpc.WorkerSystemServiceGetSetupResultProcedure:
 			var q pb.GetSetupResultRequest

@@ -545,8 +545,12 @@ func resolveLocalTargetDir(baseDir, raw string, getenv func(string) string) (dir
 			}
 			custom = pathutil.ExpandHome(custom, home)
 		}
-		dir = filepath.Clean(custom)
-		return dir, "dir:" + dir, nil
+		label = "dir:" + filepath.Clean(custom)
+		dir, err = filepath.Abs(custom)
+		if err != nil {
+			return "", "", fmt.Errorf("resolve skill directory %q: %w", custom, err)
+		}
+		return dir, label, nil
 	}
 	norm, err := NormalizeTarget(trimmed)
 	if err != nil {

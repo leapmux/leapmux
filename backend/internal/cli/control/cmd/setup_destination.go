@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/leapmux/leapmux/developertools"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -197,11 +198,20 @@ func setupCall[Q proto.Message, R proto.Message](ctx context.Context, d setupDes
 	if d.host != nil {
 		return local(d.host, ctx, q)
 	}
-	request, cancel := rpcDeadline(ctx)
+	request, cancel := setupCallDeadline(ctx, method)
 	defer cancel()
 	err := callInnerRPC(request, d.session.c, d.worker, method, q, reply)
 	return reply, err
 }
+func setupCallDeadline(ctx context.Context, method string) (context.Context, context.CancelFunc) {
+	if method == rpc.WorkerSystemServiceVerifySetupProcedure {
+		// Leave time to open the channel, inspect the inputs, and save and
+		// return the receipt after both probe budgets.
+		return context.WithTimeout(ctx, 2*developertools.ShellVerificationProbeTimeout+15*time.Second)
+	}
+	return rpcDeadline(ctx)
+}
+
 func (d setupDestination) inspect(ctx context.Context) (*pb.InspectSetupResponse, error) {
 	return setupCall(ctx, d, rpc.WorkerSystemServiceInspectSetupProcedure, &pb.InspectSetupRequest{}, new(pb.InspectSetupResponse), (*developertools.Host).Inspect)
 }
@@ -211,14 +221,14 @@ func (d setupDestination) preview(ctx context.Context, intent *pb.SetupIntent) (
 func (d setupDestination) apply(ctx context.Context, q *pb.ApplySetupRequest) (*pb.ApplySetupResponse, error) {
 	return setupCall(ctx, d, rpc.WorkerSystemServiceApplySetupProcedure, q, new(pb.ApplySetupResponse), (*developertools.Host).Apply)
 }
-func (d setupDestination) result(ctx context.Context, id, op string) (*pb.GetSetupResultResponse, error) {
-	return setupCall(ctx, d, rpc.WorkerSystemServiceGetSetupResultProcedure, &pb.GetSetupResultRequest{DestinationId: id, OperationId: op}, new(pb.GetSetupResultResponse), (*developertools.Host).Result)
+func (d setupDestination) result(ctx context.Context, id, op, scope string) (*pb.GetSetupResultResponse, error) {
+	return setupCall(ctx, d, rpc.WorkerSystemServiceGetSetupResultProcedure, &pb.GetSetupResultRequest{DestinationId: id, OperationId: op, RecoveryScopeId: scope}, new(pb.GetSetupResultResponse), (*developertools.Host).Result)
 }
-func (d setupDestination) history(ctx context.Context, id string) ([]*pb.SetupResultSummary, error) {
+func (d setupDestination) history(ctx context.Context, id, scope string) ([]*pb.SetupResultSummary, error) {
 	var out []*pb.SetupResultSummary
 	cursor := ""
 	for {
-		r, err := setupCall(ctx, d, rpc.WorkerSystemServiceListSetupResultsProcedure, &pb.ListSetupResultsRequest{DestinationId: id, Cursor: cursor, Limit: 100}, new(pb.ListSetupResultsResponse), (*developertools.Host).ListResults)
+		r, err := setupCall(ctx, d, rpc.WorkerSystemServiceListSetupResultsProcedure, &pb.ListSetupResultsRequest{DestinationId: id, Cursor: cursor, Limit: 100, RecoveryScopeId: scope}, new(pb.ListSetupResultsResponse), (*developertools.Host).ListResults)
 		if err != nil {
 			return nil, err
 		}

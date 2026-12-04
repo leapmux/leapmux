@@ -163,6 +163,25 @@ func chooseSetupOptions(inv *cli.Invocation, rows []*setupDestinationResult, s *
 			s.choices[o.key] = v
 		}
 	}
+	for _, row := range rows {
+		var skillsSelected bool
+		for _, option := range row.Status.GetOptions() {
+			if option.Key.GetTool() == skillsTool {
+				skillsSelected = s.toolSelected(option)
+				break
+			}
+		}
+		if skillsSelected {
+			continue
+		}
+		for _, option := range row.Status.GetOptions() {
+			if option.Key.GetSkillTarget() != "" && option.Applicable {
+				if _, changed := s.choices[setupKeyName(option.Key)]; changed {
+					return cli.Usagef("enable Agent Skills in the same answer to change a skill root")
+				}
+			}
+		}
+	}
 	return nil
 }
 

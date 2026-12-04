@@ -38,8 +38,8 @@ func TestOutgoingMembershipFencesConcurrentUnknownDispatch(t *testing.T) {
 	op := items[0].Destinations[0].OperationID
 	err = h.SaveOutgoing(t.Context(), makeBatch())
 	require.ErrorContains(t, err, op)
-	require.NoError(t, h.ConfirmOutgoing(t.Context(), "hub/user", op, "retired"))
-	assert.ErrorIs(t, h.ConfirmOutgoing(t.Context(), "hub/user", op, "admitted"), ErrOperationConflict)
+	require.NoError(t, h.ConfirmOutgoing(t.Context(), "hub/user", items[0].BatchID, op, "retired"))
+	assert.ErrorIs(t, h.ConfirmOutgoing(t.Context(), "hub/user", items[0].BatchID, op, "admitted"), ErrOperationConflict)
 	require.NoError(t, h.SaveOutgoing(t.Context(), makeBatch()))
 	others, err := h.ListOutgoing(t.Context(), "other")
 	require.NoError(t, err)
@@ -47,18 +47,20 @@ func TestOutgoingMembershipFencesConcurrentUnknownDispatch(t *testing.T) {
 }
 
 func TestOutgoingFencesLocalDestinationAcrossAuthorities(t *testing.T) {
-	h, _ := newTestHost(t)
-	local := OutgoingDestination{DestinationID: "local-account", OperationID: uuid.NewString(), Route: "local", Admission: "unknown"}
+	h, account := newTestHost(t)
+	local := OutgoingDestination{DestinationID: account.destinationID(), OperationID: uuid.NewString(), Route: "local", Admission: "unknown"}
 	worker := OutgoingDestination{DestinationID: "worker-account", WorkerID: "worker", OperationID: uuid.NewString(), Route: "https://hub.example", Admission: "unknown"}
 	mixed := OutgoingBatch{BatchID: uuid.NewString(), AuthorityID: "hub/user", Destinations: []OutgoingDestination{local, worker}}
 	require.NoError(t, h.SaveOutgoing(t.Context(), mixed))
 	history, err := h.ListOutgoing(t.Context(), "local")
 	require.NoError(t, err)
-	require.Empty(t, history)
+	require.Len(t, history, 1)
+	assert.Equal(t, []OutgoingDestination{local}, history[0].Destinations)
+	require.ErrorIs(t, h.ConfirmOutgoing(t.Context(), "local", mixed.BatchID, worker.OperationID, "retired"), ErrResultUnavailable)
 
 	local.OperationID = uuid.NewString()
 	batch := OutgoingBatch{BatchID: uuid.NewString(), AuthorityID: "local", Destinations: []OutgoingDestination{local}}
 	require.ErrorContains(t, h.SaveOutgoing(t.Context(), batch), mixed.Destinations[0].OperationID)
-	require.NoError(t, h.ConfirmOutgoing(t.Context(), mixed.AuthorityID, mixed.Destinations[0].OperationID, "retired"))
+	require.NoError(t, h.ConfirmOutgoing(t.Context(), "local", mixed.BatchID, mixed.Destinations[0].OperationID, "retired"))
 	require.NoError(t, h.SaveOutgoing(t.Context(), batch))
 }

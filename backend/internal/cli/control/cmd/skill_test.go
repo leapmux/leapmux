@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/developertools"
@@ -459,10 +460,12 @@ func (d *skillWorkerDispatcher) stateLocked() *leapmuxv1.GetWorkerSkillsResponse
 		})
 	}
 	return &leapmuxv1.GetWorkerSkillsResponse{
-		AutoSync:         d.autoSync,
-		Targets:          append([]string(nil), d.targets...),
-		PrimarySkillsDir: "/home/dev/.agents/skills",
-		Skills:           rows,
+		AutoSync:             d.autoSync,
+		Targets:              append([]string(nil), d.targets...),
+		ConfiguredTargets:    append([]string(nil), d.targets...),
+		StartupUpdatesActive: d.autoSync,
+		PrimarySkillsDir:     "/home/dev/.agents/skills",
+		Skills:               rows,
 	}
 }
 
@@ -484,9 +487,11 @@ func (d *skillWorkerDispatcher) DispatchWith(_ context.Context, _ channel.Caller
 		}
 		reply := &leapmuxv1.DiffWorkerSkillsResponse{}
 		for _, diff := range diffs {
+			row := &leapmuxv1.SetupSkillDiff{Target: "agents", Name: diff.Name, Path: diff.Path, State: string(diff.State)}
 			for _, f := range diff.Files {
-				reply.Files = append(reply.Files, &leapmuxv1.SetupSkillDiff{Target: "agents", Name: diff.Name, Path: diff.Path, State: string(diff.State), RelativeFile: f.RelPath, UnifiedDiff: f.Diff})
+				row.Files = append(row.Files, &leapmuxv1.SetupSkillFileDiff{RelativeFile: f.RelPath, UnifiedDiff: f.Diff, Truncated: f.Truncated})
 			}
+			reply.Results = append(reply.Results, row)
 		}
 		writeProtoResponse(w, reply)
 	case leapmuxv1connect.WorkerSystemServiceGetWorkerSkillsProcedure:
@@ -1212,10 +1217,35 @@ func TestSkillCLIWorkerReceivesTargetFiltersAndDryRun(t *testing.T) {
 	assert.Equal(t, []string{"leapmux"}, disp.updates[1].RemoveSkills)
 }
 
+func TestSkillStatusShowsConfiguredRootsAndSuspendedUpdates(t *testing.T) {
+	result := skillStatusResult{skillListResult: skillListResultFromProto("worker-A", &leapmuxv1.GetWorkerSkillsResponse{
+		AutoSync: true, Targets: []string{"claude"}, ConfiguredTargets: []string{"agents"},
+		StartupUpdatesReason: "Review pinned skill roots.",
+	})}
+	raw, err := json.Marshal(result)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"configured_targets":["agents"]`)
+	assert.Contains(t, string(raw), `"startup_updates_active":false`)
+	var out bytes.Buffer
+	require.NoError(t, result.RenderTextWithOptions(&out, cli.TableOptions{}))
+	assert.Contains(t, out.String(), "Targets: claude\n")
+	assert.Contains(t, out.String(), "Configured targets: agents\n")
+	assert.Contains(t, out.String(), "Startup updates inactive: Review pinned skill roots.\n")
+}
+
+func TestSkillInstallHelpListsAntigravityAsAnExplicitTarget(t *testing.T) {
+	out := runControlText(t, "skill", "install", "--help")
+	require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+	assert.Contains(t, out.Stdout, "|antigravity|")
+}
+
 func TestSkillCLILocalDryRunKeepsInstalledFiles(t *testing.T) {
 	root := setupTestDir(t)
 	dir := filepath.Join(root, "skills")
-	args := []string{"leapmux", "--target", "dir:" + dir}
+	t.Chdir(root)
+	args := []string{"leapmux", "--target", "dir:./skills"}
+	before := runControl(t, "skill", "diff", "leapmux", "--target", "dir:./skills")
+	require.Equal(t, cli.ExitOK, before.Code, before.Stdout+before.Stderr)
 	for _, verb := range []string{"install", "uninstall"} {
 		preview := runControl(t, append(append([]string{"skill", verb}, args...), "--dry-run")...)
 		require.Equal(t, cli.ExitOK, preview.Code, preview.Stdout+preview.Stderr)
@@ -1230,6 +1260,9 @@ func TestSkillCLILocalDryRunKeepsInstalledFiles(t *testing.T) {
 			assert.Contains(t, string(raw), "name: leapmux")
 		}
 	}
+	uninstalled := runControl(t, append([]string{"skill", "uninstall"}, args...)...)
+	require.Equal(t, cli.ExitOK, uninstalled.Code, uninstalled.Stdout+uninstalled.Stderr)
+	assert.NoFileExists(t, filepath.Join(dir, "leapmux", "SKILL.md"))
 }
 
 func TestSkillCLILocalPartialResultPrintsOnceAndExitsNonzero(t *testing.T) {
@@ -1266,10 +1299,45 @@ func TestSkillCLILocalPartialResultPrintsOnceAndExitsNonzero(t *testing.T) {
 	assert.FileExists(t, result.Data.Results[0].BackupPath)
 	assert.Equal(t, failure, result.Data.Results[1].Path)
 	assert.Equal(t, "failed", result.Data.Results[1].Action)
+	var reported struct {
+		Data struct{ Receipt json.RawMessage }
+	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &reported))
+	require.NotEmpty(t, reported.Data.Receipt)
+	receipt := new(leapmuxv1.SetupReceipt)
+	require.NoError(t, protojson.Unmarshal(reported.Data.Receipt, receipt))
+	require.True(t, validSetupOperation(receipt.OperationId))
+	found, err := host.Result(t.Context(), &leapmuxv1.GetSetupResultRequest{
+		DestinationId: receipt.DestinationId, OperationId: receipt.OperationId, RecoveryScopeId: receipt.RecoveryScopeId,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, receipt.OperationId, found.GetReceipt().GetOperationId())
+	assert.True(t, slices.ContainsFunc(found.GetReceipt().GetItems(), func(step *leapmuxv1.SetupResultItem) bool {
+		return step.GetBackupPath() == result.Data.Results[0].BackupPath && slices.Contains(step.GetPaths(), success)
+	}))
+
+}
+
+func TestSkillCLIRendersPartialFailureOnOneLine(t *testing.T) {
+	dispatcher := &skillWorkerDispatcher{nextResult: &leapmuxv1.UpdateWorkerSkillsResponse{
+		Failure: "first failure\nsecond fragment",
+		Outcomes: []*leapmuxv1.WorkerSkillOutcome{{
+			Name: "leapmux-review", Target: "agents", Action: "updated",
+			Steps: []*leapmuxv1.SetupResultItem{{
+				Paths: []string{"/first\nchanged", "/second\rfile"}, BackupPath: "/backup\nlast",
+				Outcome: leapmuxv1.SetupOutcome_SETUP_OUTCOME_APPLIED,
+			}},
+		}},
+	}}
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, dispatcher)
+	out := runControlText(t, "skill", "install", "leapmux-review", "--worker", "worker-A")
+	require.Equal(t, cli.ExitFailure, out.Code, out.Stdout+out.Stderr)
+	assert.Equal(t, 1, strings.Count(out.Stdout, "first failure second fragment\n"))
+	assert.Equal(t, 1, strings.Count(out.Stdout, "/first changed, /second file was backed up to /backup last\n"))
 }
 
 func TestSkillCLIRemotePartialResultPrintsOnceAndExitsNonzero(t *testing.T) {
-	dispatcher := &skillWorkerDispatcher{nextResult: &leapmuxv1.UpdateWorkerSkillsResponse{
+	partial := &leapmuxv1.UpdateWorkerSkillsResponse{
 		Failure: "Could not write the second root.",
 		Outcomes: []*leapmuxv1.WorkerSkillOutcome{
 			{Name: "leapmux-review", Target: "agents", Action: "updated", Path: "/first/SKILL.md", BackupPath: "/backups/first", Steps: []*leapmuxv1.SetupResultItem{
@@ -1280,7 +1348,8 @@ func TestSkillCLIRemotePartialResultPrintsOnceAndExitsNonzero(t *testing.T) {
 				{Paths: []string{"/second/SKILL.md"}, Outcome: leapmuxv1.SetupOutcome_SETUP_OUTCOME_FAILED, Detail: "Destination changed."},
 			}},
 		},
-	}}
+	}
+	dispatcher := &skillWorkerDispatcher{nextResult: partial}
 	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, dispatcher)
 	output := runControl(t, "skill", "install", "leapmux-review", "--worker", "worker-A")
 	require.Equal(t, cli.ExitFailure, output.Code, output.Stderr)
@@ -1297,4 +1366,13 @@ func TestSkillCLIRemotePartialResultPrintsOnceAndExitsNonzero(t *testing.T) {
 	require.Len(t, envelope.Data.Results[1].Steps, 1)
 	assert.Equal(t, "failed", envelope.Data.Results[1].Steps[0].Outcome)
 	assert.Equal(t, "Destination changed.", envelope.Data.Results[1].Steps[0].Detail)
+
+	dispatcher.mu.Lock()
+	dispatcher.nextResult = partial
+	dispatcher.mu.Unlock()
+	quiet := runControlText(t, "skill", "install", "leapmux-review", "--worker", "worker-A", "--quiet")
+	require.Equal(t, cli.ExitFailure, quiet.Code, quiet.Stdout+quiet.Stderr)
+	assert.Equal(t, "leapmux-review\n", quiet.Stdout)
+	assert.Equal(t, "Could not write the second root.\n", quiet.Stderr)
+
 }

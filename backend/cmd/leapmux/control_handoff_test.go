@@ -551,6 +551,8 @@ func TestControlHandoffOptOutAndSubcommandAwareLocalOnly(t *testing.T) {
 			{"setup", "status"},
 			{"setup", "reconcile-local", "--ssh", "gpu"},
 			{"completion", "bash"},
+			{"completion", "bash", "--ssh", "gpu-box"},
+			{"completion", "--ssh", "gpu-box", "bash"},
 			{"skill", "list"},
 			{"skill", "ls"},
 			{"skill", "status"},

@@ -22,6 +22,9 @@ func (h *Host) checkTarget(ctx context.Context, s journalStore, resource string)
 	return h.verificationTarget(ctx, scan, resource, nil)
 }
 
+// ErrVerificationNotAdmitted identifies a rejection before journal creation.
+var ErrVerificationNotAdmitted = errors.New("verification was not admitted")
+
 // A verification UUID owns exactly one sequence of fresh shell processes.
 // Once the start record exists, another request may read it but cannot launch it again.
 func (h *Host) Verify(ctx context.Context, req *pb.VerifySetupRequest) (*pb.VerifySetupResponse, error) {
@@ -105,10 +108,10 @@ func (h *Host) Verify(ctx context.Context, req *pb.VerifySetupRequest) (*pb.Veri
 		if manualItem == nil {
 			target, e = h.checkTarget(ctx, s, req.ResourceId)
 			if e != nil {
-				return e
+				return errors.Join(ErrVerificationNotAdmitted, e)
 			}
 			if target.revision != req.ResourceRevision {
-				return ErrReviewChanged
+				return errors.Join(ErrVerificationNotAdmitted, ErrReviewChanged)
 			}
 		}
 

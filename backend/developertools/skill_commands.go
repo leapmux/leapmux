@@ -122,21 +122,37 @@ func (h *Host) localSkillCommand(ctx context.Context, dirs, labels, names []stri
 	return &scope, nil
 }
 
-func (h *Host) LocalSkillOutcomes(ctx context.Context, dirs, labels, names []string, remove, force, dryRun bool) ([]skills.TargetOutcome, error) {
+// SkillMutationResult keeps the target outcomes and the receipt for
+// an admitted skill operation. A dry run has no durable receipt.
+type SkillMutationResult struct {
+	Outcomes []skills.TargetOutcome
+	Receipt  *pb.SetupReceipt
+}
+
+func (h *Host) skillMutationResult(home string, receipt *pb.SetupReceipt, dryRun bool, planned map[string]skills.Action) (SkillMutationResult, error) {
+	outcomes, err := h.skillOutcomes(home, receipt, dryRun, planned)
+	result := SkillMutationResult{Outcomes: outcomes}
+	if receipt.JournalRevision != "" {
+		result.Receipt = receipt
+	}
+	return result, err
+}
+
+func (h *Host) LocalSkillOutcomes(ctx context.Context, dirs, labels, names []string, remove, force, dryRun bool) (SkillMutationResult, error) {
 	scope, err := h.localSkillCommand(ctx, dirs, labels, names, remove, force)
 	if err != nil {
-		return nil, err
+		return SkillMutationResult{}, err
 	}
 	a, _, err := scope.destination(ctx)
 	if err != nil {
-		return nil, err
+		return SkillMutationResult{}, err
 	}
 	r, plannedOutcomes, err := scope.runSkillCommand(ctx, dryRun)
 	if r == nil {
-		return nil, err
+		return SkillMutationResult{}, err
 	}
-	outcomes, outcomeErr := scope.skillOutcomes(a.Home, r, dryRun, plannedOutcomes)
-	return outcomes, errors.Join(err, outcomeErr)
+	result, outcomeErr := scope.skillMutationResult(a.Home, r, dryRun, plannedOutcomes)
+	return result, errors.Join(err, outcomeErr)
 }
 
 func canonicalExplicitDir(path string) (string, error) {
@@ -146,25 +162,25 @@ func canonicalExplicitDir(path string) (string, error) {
 	return path, nil
 }
 
-func (h *Host) WorkerSkillsUpdate(ctx context.Context, req skills.WorkerStateUpdate, dryRun bool) (skills.WorkerState, []skills.TargetOutcome, error) {
+func (h *Host) WorkerSkillsUpdate(ctx context.Context, req skills.WorkerStateUpdate, dryRun bool) (skills.WorkerState, SkillMutationResult, error) {
 	a, p, err := h.destination(ctx)
 	if err != nil {
-		return skills.WorkerState{}, nil, err
+		return skills.WorkerState{}, SkillMutationResult{}, err
 	}
 	if p.WorkerID == "" || h.config.PolicyDirectory == "" || p.PolicyStoreID == "" {
-		return skills.WorkerState{}, nil, errors.New("the Worker skill policy is unavailable")
+		return skills.WorkerState{}, SkillMutationResult{}, errors.New("the Worker skill policy is unavailable")
 	}
 	previous, err := skills.LoadWorkerState(h.config.PolicyDirectory)
 	if err != nil {
-		return previous, nil, err
+		return previous, SkillMutationResult{}, err
 	}
 	update, err := skills.ReviewWorkerUpdate(previous, req)
 	if err != nil {
-		return previous, nil, err
+		return previous, SkillMutationResult{}, err
 	}
 	revision, err := skillPolicyRevision(previous)
 	if err != nil {
-		return previous, nil, err
+		return previous, SkillMutationResult{}, err
 	}
 	scope := *h
 	scope.command = &skillCommand{work: map[skills.Target]map[string]skillWork{}, policy: &update.State, policyRevision: revision, reauthorizesStartup: req.AutoSync != nil && *req.AutoSync, paths: make(map[skills.Target]string)}
@@ -177,7 +193,7 @@ func (h *Host) WorkerSkillsUpdate(ctx context.Context, req skills.WorkerStateUpd
 	for _, target := range scope.extraTargets {
 		path, err := skills.UserTargetDir(a.Home, target, h.config.Getenv)
 		if err != nil {
-			return previous, nil, fmt.Errorf("%w: %w", skills.ErrInvalidWorkerStateUpdate, err)
+			return previous, SkillMutationResult{}, fmt.Errorf("%w: %w", skills.ErrInvalidWorkerStateUpdate, err)
 		}
 		scope.command.paths[target] = path
 	}
@@ -189,17 +205,17 @@ func (h *Host) WorkerSkillsUpdate(ctx context.Context, req skills.WorkerStateUpd
 	}
 	r, plannedOutcomes, err := scope.runSkillCommand(ctx, dryRun)
 	if r == nil {
-		return previous, nil, err
+		return previous, SkillMutationResult{}, err
 	}
-	outcomes, outcomeErr := scope.skillOutcomes(a.Home, r, dryRun, plannedOutcomes)
+	result, outcomeErr := scope.skillMutationResult(a.Home, r, dryRun, plannedOutcomes)
 	if dryRun {
-		return update.State, outcomes, errors.Join(err, outcomeErr)
+		return update.State, result, errors.Join(err, outcomeErr)
 	}
 	actual, stateErr := skills.LoadWorkerState(h.config.PolicyDirectory)
 	if stateErr != nil {
 		actual = previous
 	}
-	return actual, outcomes, errors.Join(err, outcomeErr, stateErr)
+	return actual, result, errors.Join(err, outcomeErr, stateErr)
 }
 
 func (h *Host) skillOutcomes(home string, r *pb.SetupReceipt, dryRun bool, plannedOutcomes map[string]skills.Action) ([]skills.TargetOutcome, error) {
