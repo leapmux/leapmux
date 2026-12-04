@@ -4,6 +4,7 @@ import { createMemo, For, Show, useContext } from 'solid-js'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { createStableContext } from '~/lib/createStableContext'
 import { formatChatQuote } from '~/lib/quoteUtils'
+import { DropdownMenuOpen } from './DropdownMenu'
 import { Icon } from './Icon'
 import { selectionActions } from './SelectionActions'
 import { selectionActionTitle } from './selectionDestination'
@@ -15,12 +16,15 @@ export const ContextSelectionComposer = createStableContext<
 
 export function ContextSelectionActions(props: {
   subject: string
-  text: () => string
+  text: (destination?: SelectionDestination) => string
   testIdPrefix: string
   source?: SelectionSource | undefined
 }): JSX.Element {
   const composer = useContext(ContextSelectionComposer)
-  const destination = createMemo(() => composer?.(props.source))
+  const menuOpen = useContext(DropdownMenuOpen)
+  const destination = createMemo(() => menuOpen?.() === false
+    ? undefined
+    : composer?.(props.source))
   return (
     <Show when={composer}>
       <For each={selectionActions}>
@@ -44,15 +48,17 @@ export function ContextSelectionActions(props: {
                 data-testid={`${props.testIdPrefix}-${action}`}
                 disabled={action !== 'copy' && !destination()}
                 onClick={() => {
-                  const text = props.text()
                   if (action === 'copy') {
-                    void copyTextToClipboard(text)
+                    void copyTextToClipboard(props.text())
+                    return
                   }
-                  else {
-                    destination()?.insert(action === 'quote'
-                      ? formatChatQuote(text)
-                      : text)
-                  }
+                  const target = destination()
+                  if (!target)
+                    return
+                  const text = props.text(target)
+                  target.insert(action === 'quote'
+                    ? formatChatQuote(text)
+                    : text)
                 }}
               >
                 <Icon icon={icon} size="sm" />

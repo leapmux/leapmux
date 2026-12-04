@@ -212,7 +212,7 @@ export const FileActionsMenu: Component<FileActionsMenuProps> = (props) => {
               ? props.path
               : parentDirectory(props.path, props.flavor),
           }}
-          text={() => formatFileMention(props.path)}
+          text={destination => formatFileMention(destination?.formatSourcePath(props.path) ?? props.path)}
           testIdPrefix={tid('reference')}
         />
         <Show when={props.onMention}>

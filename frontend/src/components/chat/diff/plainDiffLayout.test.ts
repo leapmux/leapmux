@@ -111,6 +111,12 @@ function expandPierreColumn(
       slot: {
         kind: 'line',
         lineNumber: String(gProps['data-column-number'] ?? ''),
+        unifiedIndex: Number(String(cProps['data-line-index']).split(',')[0]),
+        ...(cProps['data-alt-line'] !== undefined
+          ? {
+              alternateLineNumber: String(cProps['data-alt-line']),
+            }
+          : {}),
         lineKind: mapPierreLineKind(cProps['data-line-type']),
         text,
         cut: hasExpandButton(spec.content),
@@ -289,33 +295,33 @@ describe('buildPlainDiffLayout', () => {
         },
         {
           kind: 'row',
-          slot: {
+          slot: expect.objectContaining({
             kind: 'line',
             lineNumber: '4',
             lineKind: 'context',
             text: 'const l4 = 4',
             cut: false,
-          },
+          }),
         },
         {
           kind: 'row',
-          slot: {
+          slot: expect.objectContaining({
             kind: 'line',
             lineNumber: '5',
             lineKind: 'deletion',
             text: 'const l5 = 5',
             cut: false,
-          },
+          }),
         },
         {
           kind: 'row',
-          slot: {
+          slot: expect.objectContaining({
             kind: 'line',
             lineNumber: '5',
             lineKind: 'addition',
             text: 'const l5 = 50',
             cut: false,
-          },
+          }),
         },
         {
           kind: 'separator',
@@ -459,13 +465,13 @@ describe('buildPlainDiffLayout', () => {
     expect(prependedSplit.items[0]).toEqual({
       kind: 'row',
       left: { kind: 'buffer' },
-      right: {
+      right: expect.objectContaining({
         kind: 'line',
         lineNumber: '1',
         lineKind: 'addition',
         text: 'head',
         cut: false,
-      },
+      }),
     })
     expect(buildPlainDiffLayoutFromHunks(prependedParams, 'split')).toEqual(prependedSplit)
   })
@@ -490,23 +496,23 @@ describe('buildPlainDiffLayout', () => {
     expect(unified.items).toEqual([
       {
         kind: 'row',
-        slot: {
+        slot: expect.objectContaining({
           kind: 'line',
           lineNumber: '1',
           lineKind: 'deletion',
           text: 'old 1',
           cut: false,
-        },
+        }),
       },
       {
         kind: 'row',
-        slot: {
+        slot: expect.objectContaining({
           kind: 'line',
           lineNumber: '2',
           lineKind: 'deletion',
           text: 'old 2',
           cut: false,
-        },
+        }),
       },
       {
         kind: 'row',
@@ -514,13 +520,13 @@ describe('buildPlainDiffLayout', () => {
       },
       {
         kind: 'row',
-        slot: {
+        slot: expect.objectContaining({
           kind: 'line',
           lineNumber: '1',
           lineKind: 'addition',
           text: 'new 1',
           cut: false,
-        },
+        }),
       },
     ])
     expect(buildPlainDiffLayoutFromHunks(eofChangeParams, 'unified')).toEqual(unified)
@@ -529,30 +535,30 @@ describe('buildPlainDiffLayout', () => {
     expect(split.items).toEqual([
       {
         kind: 'row',
-        left: {
+        left: expect.objectContaining({
           kind: 'line',
           lineNumber: '1',
           lineKind: 'deletion',
           text: 'old 1',
           cut: false,
-        },
-        right: {
+        }),
+        right: expect.objectContaining({
           kind: 'line',
           lineNumber: '1',
           lineKind: 'addition',
           text: 'new 1',
           cut: false,
-        },
+        }),
       },
       {
         kind: 'row',
-        left: {
+        left: expect.objectContaining({
           kind: 'line',
           lineNumber: '2',
           lineKind: 'deletion',
           text: 'old 2',
           cut: false,
-        },
+        }),
         right: { kind: 'buffer' },
       },
       {
@@ -619,25 +625,25 @@ describe('buildPlainDiffLayout', () => {
     expect(layout.items).toEqual([
       {
         kind: 'row',
-        left: {
+        left: expect.objectContaining({
           kind: 'line',
           lineNumber: '1',
           lineKind: 'deletion',
           text: 'z'.repeat(PIERRE_TOKENIZE_MAX_LINE_LENGTH),
           cut: true,
-        },
+        }),
         right: { kind: 'buffer' },
       },
       {
         kind: 'row',
         left: { kind: 'buffer' },
-        right: {
+        right: expect.objectContaining({
           kind: 'line',
           lineNumber: '1',
           lineKind: 'addition',
           text: 'short',
           cut: false,
-        },
+        }),
       },
     ])
     expect(buildPlainDiffLayoutFromHunks(params, 'split')).toEqual(layout)
@@ -650,6 +656,7 @@ describe('buildPlainDiffLayout', () => {
       lineKind: 'deletion',
       text: longBody,
       cut: false,
+      unifiedIndex: 0,
     })
 
     // Raw ANSI length > PIERRE_TOKENIZE_MAX_LINE_LENGTH with visible length <= limit
@@ -675,13 +682,13 @@ describe('buildPlainDiffLayout', () => {
     const ansiRawCutLayout = buildPlainDiffLayout(ansiRawCutMeta, 'unified')
     expect(ansiRawCutLayout.items[0]).toEqual({
       kind: 'row',
-      slot: {
+      slot: expect.objectContaining({
         kind: 'line',
         lineNumber: '1',
         lineKind: 'deletion',
         text: 'a'.repeat(700),
         cut: true,
-      },
+      }),
     })
     expect(buildPlainDiffLayoutFromHunks(ansiRawCutParams, 'unified')).toEqual(ansiRawCutLayout)
   })
@@ -763,13 +770,13 @@ describe('buildPlainDiffLayout', () => {
     expect(buildPlainDiffLayout(bothChangeMeta, 'unified').items).toEqual([
       {
         kind: 'row',
-        slot: {
+        slot: expect.objectContaining({
           kind: 'line',
           lineNumber: '1',
           lineKind: 'deletion',
           text: 'old',
           cut: false,
-        },
+        }),
       },
       {
         kind: 'row',
@@ -777,13 +784,13 @@ describe('buildPlainDiffLayout', () => {
       },
       {
         kind: 'row',
-        slot: {
+        slot: expect.objectContaining({
           kind: 'line',
           lineNumber: '1',
           lineKind: 'addition',
           text: 'new',
           cut: false,
-        },
+        }),
       },
       {
         kind: 'row',
@@ -817,48 +824,48 @@ describe('buildPlainDiffLayout', () => {
     expect(pureInsLayout.items).toEqual([
       {
         kind: 'row',
-        left: {
+        left: expect.objectContaining({
           kind: 'line',
           lineNumber: '1',
           lineKind: 'context',
           text: 'line 1',
           cut: false,
-        },
-        right: {
+        }),
+        right: expect.objectContaining({
           kind: 'line',
           lineNumber: '1',
           lineKind: 'context',
           text: 'line 1',
           cut: false,
-        },
+        }),
       },
       {
         kind: 'row',
         left: { kind: 'buffer' },
-        right: {
+        right: expect.objectContaining({
           kind: 'line',
           lineNumber: '2',
           lineKind: 'addition',
           text: 'inserted',
           cut: false,
-        },
+        }),
       },
       {
         kind: 'row',
-        left: {
+        left: expect.objectContaining({
           kind: 'line',
           lineNumber: '2',
           lineKind: 'context',
           text: 'line 2',
           cut: false,
-        },
-        right: {
+        }),
+        right: expect.objectContaining({
           kind: 'line',
           lineNumber: '3',
           lineKind: 'context',
           text: 'line 2',
           cut: false,
-        },
+        }),
       },
     ])
     expect(buildPlainDiffLayoutFromHunks(pureInsParams, 'split')).toEqual(pureInsLayout)
@@ -882,48 +889,48 @@ describe('buildPlainDiffLayout', () => {
     expect(pureDelLayout.items).toEqual([
       {
         kind: 'row',
-        left: {
+        left: expect.objectContaining({
           kind: 'line',
           lineNumber: '1',
           lineKind: 'context',
           text: 'line 1',
           cut: false,
-        },
-        right: {
+        }),
+        right: expect.objectContaining({
           kind: 'line',
           lineNumber: '1',
           lineKind: 'context',
           text: 'line 1',
           cut: false,
-        },
+        }),
       },
       {
         kind: 'row',
-        left: {
+        left: expect.objectContaining({
           kind: 'line',
           lineNumber: '2',
           lineKind: 'deletion',
           text: 'line 2',
           cut: false,
-        },
+        }),
         right: { kind: 'buffer' },
       },
       {
         kind: 'row',
-        left: {
+        left: expect.objectContaining({
           kind: 'line',
           lineNumber: '3',
           lineKind: 'context',
           text: 'line 3',
           cut: false,
-        },
-        right: {
+        }),
+        right: expect.objectContaining({
           kind: 'line',
           lineNumber: '2',
           lineKind: 'context',
           text: 'line 3',
           cut: false,
-        },
+        }),
       },
     ])
     expect(buildPlainDiffLayoutFromHunks(pureDelParams, 'split')).toEqual(pureDelLayout)

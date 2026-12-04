@@ -1369,6 +1369,7 @@ export const AppShell: Component = () => {
       return undefined
     const current = chatStore.goal.get(rootId)
     const surface: GoalSurface = {
+      agentId: rootId,
       ...(pluginFor(tabView.getAgentTab(rootId)?.agentProvider)?.session?.goalStatusUnconfirmed
         ? { statusUnconfirmed: true as const }
         : {}),

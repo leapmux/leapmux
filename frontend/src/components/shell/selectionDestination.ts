@@ -7,33 +7,39 @@ import { cleanPath, detectFlavor, isAbsolute, pathEq, relativizePath, resolvePat
 import { getEditorRef, insertIntoAgentEditor } from '~/stores/editorRef.store'
 import { isSteerableAgentTab } from '~/stores/tab.helpers'
 
-function isWritableAgent(tab: Tab): tab is AgentTab {
-  return tab.type === TabType.AGENT && isSteerableAgentTab(tab) && getEditorRef(tab.id)?.writable() !== false
-}
-
 export function createSelectionDestinationResolver(deps: MruAgentEditorDeps & {
   isArchived: () => boolean
+  acceptsChat: (agentId: string) => boolean
   visibleAgentIds: () => ReadonlySet<string>
   checkout: (source: SelectionSource) => string
   homeDir: (workerId: string) => string
 }): (source?: SelectionSource) => SelectionDestination | undefined {
+  const isWritableAgent = (tab: Tab): tab is AgentTab =>
+    tab.type === TabType.AGENT && isSteerableAgentTab(tab)
+    && deps.acceptsChat(tab.id) && getEditorRef(tab.id)?.writable() !== false
   return (source) => {
     if (deps.isArchived())
       return undefined
     const tabs = deps.mruTabs()
-    const ownTab = source?.agentId
-      ? tabs.find(tab => tab.id === source.agentId && isWritableAgent(tab))
+    const owner = source?.agentId
+      ? tabs.find(tab => tab.type === TabType.AGENT && tab.id === source.agentId)
       : undefined
-    const workerId = source?.workerId
-    const checkout = source?.workerId
-      ? deps.checkout(source)
+    const sourceContext = {
+      ...owner,
+      ...source,
+    }
+    const workerId = sourceContext.workerId
+    const checkout = workerId
+      ? deps.checkout(sourceContext)
       : ''
     const visibleAgentIds = checkout
       ? deps.visibleAgentIds()
       : undefined
     const flavor = detectFlavor(checkout)
     const normalizedCheckout = cleanPath(checkout, flavor)
-    const target = ownTab ?? tabs.find(tab =>
+    const target = (owner && isWritableAgent(owner)
+      ? owner
+      : undefined) ?? tabs.find(tab =>
       visibleAgentIds?.has(tab.id)
       && tab.workerId === workerId
       && isWritableAgent(tab)
@@ -47,28 +53,32 @@ export function createSelectionDestinationResolver(deps: MruAgentEditorDeps & {
     return {
       title,
       formatSourcePath: (path) => {
-        if (!workerId || target.workerId !== workerId)
+        if (!workerId)
           return path
         const homeDir = deps.homeDir(workerId)
         const expanded = untildify(path, homeDir)
-        const base = source?.workingDir
+        const base = sourceContext.workingDir
         const absolute = base && !isAbsolute(expanded) && !expanded.startsWith('~')
           ? resolvePath(base, expanded)
           : expanded
-        return isAbsolute(absolute)
+        return isAbsolute(absolute) && target.workerId === workerId
           ? relativizePath(absolute, target.workingDir, homeDir)
-          : path
+          : absolute
       },
       insert: (markdown) => {
         // The menu can stay open while the workspace switches or the tab closes.
         const live = deps.isArchived()
           ? undefined
           : deps.mruTabs().find(tab => tab.id === target.id && isWritableAgent(tab))
-        if (!live || insertIntoAgentEditor(live.id, markdown, 'block', unavailable) === 'refused') {
+        if (!live || insertIntoAgentEditor(live.id, markdown, 'block', {
+          canInsert: () => deps.acceptsChat(live.id),
+          onDropped: unavailable,
+        }) === 'refused') {
           unavailable()
-          return
+          return false
         }
         deps.activate(live)
+        return true
       },
     }
   }

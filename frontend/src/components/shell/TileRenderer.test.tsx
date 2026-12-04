@@ -23,6 +23,7 @@ import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
 import { createTabTaskScope } from '~/stores/chatBackgroundTasks'
 import { createControlStore } from '~/stores/control.store'
+import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { tabKey } from '~/stores/tab.helpers'
 import { emitAddTab, emitRemoveTab } from '~/stores/tabOps'
@@ -255,6 +256,7 @@ interface RenderRendererOptions {
   activeWorkspace?: () => { id: string } | null
   /** The control store the renderer reads, so a test can seed its requests. */
   controlStore?: ReturnType<typeof createControlStore>
+  repoGitStore?: ReturnType<typeof createRepoGitStore>
   /** The renderer object itself, for tests that read its shell helpers. */
   onRenderer?: (renderer: ReturnType<typeof createTileRenderer>) => void
   getMruAgentContext?: () => { workerId: string, workingDir: string, homeDir: string }
@@ -305,7 +307,7 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         agentActivityStore: createAgentActivityStore(),
         layoutStore: s.layoutStore,
         agentSessionStore: createAgentSessionStore(),
-        repoGitStore: createRepoGitStore(),
+        repoGitStore: options.repoGitStore ?? createRepoGitStore(),
         workerOnline: options.workerOnline ?? createWorkerOnlineStore(),
       },
       // The shell builds this once and shares it with the close guard, so the
@@ -618,6 +620,27 @@ describe('TileRenderer mru agent context', () => {
 
     s.addTerminal('shell', otherTile)
     expect(viewer).toHaveAttribute('data-selection-destination', 'Recent agent')
+  })
+
+  it('uses the file checkout when the opener works in another checkout', async () => {
+    const s = createSetup()
+    const agentTile = s.layoutStore.splitTile(s.layoutStore.focusedTileId(), 'horizontal')!
+    const sourceTile = s.layoutStore.owner().findHeirTile(agentTile)!
+    s.addAgent('matching', agentTile, 'File checkout', 'worker-1')
+    s.metadata.patch('matching', { gitToplevel: '/file-checkout', workingDir: '/file-checkout' })
+    s.addAgent('opener', sourceTile, 'Opener checkout', 'worker-1')
+    s.metadata.patch('opener', { gitToplevel: '/opener', workingDir: '/opener' })
+    s.addFile('f1', sourceTile)
+    s.metadata.patch('f1', { filePath: '/file-checkout/f1.ts', workingDir: '/opener', gitToplevel: '/opener' })
+    const repoGitStore = createRepoGitStore()
+    repoGitStore.upsert(repoKey('worker-1', '/file-checkout'), { workerId: 'worker-1', toplevel: '/file-checkout' })
+    repoGitStore.upsert(repoKey('worker-1', '/opener'), { workerId: 'worker-1', toplevel: '/opener' })
+    renderRenderer(s, sourceTile, {
+      extraTileIds: [agentTile],
+      repoGitStore,
+    })
+
+    expect(await screen.findByTestId('file-viewer')).toHaveAttribute('data-selection-destination', 'File checkout')
   })
 
   it('counts an active floating tile on desktop and uses recency on mobile', async () => {

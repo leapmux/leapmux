@@ -12,7 +12,7 @@ export interface EditorRefHandlersOptions {
   onDocument: (markdown: string) => void
   sendRef?: (send: () => void | Promise<void>) => void
   focusRef?: (focus: () => void) => void
-  contentRef?: (get: () => string, set: (text: string) => void) => void
+  contentRef?: (get: () => string, set: (text: string) => boolean) => void
   insertRef?: (insert: (text: string) => void) => void
   handleSend: () => void | Promise<void>
 }
@@ -79,8 +79,11 @@ export function setupEditorRefHandlers(opts: EditorRefHandlersOptions): void {
           applied = serializeEditorDocument(ctx.get(editorViewCtx).state.doc, ctx.get(serializerCtx))
         })
         opts.onDocument(applied)
+        return true
       }
-      catch { /* editor may not be ready */ }
+      catch {
+        return false
+      }
     },
   )
 

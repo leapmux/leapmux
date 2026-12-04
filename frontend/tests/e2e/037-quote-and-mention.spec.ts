@@ -10,11 +10,11 @@ import { captureClipboardText } from './helpers/clipboardCapture'
 import { selectedAgentTab } from './helpers/nativeScenario'
 import { editToolCall } from './helpers/providerToolCalls'
 import { createTestDirectory } from './helpers/runDirectory'
-import { QUICK_BROWN_FOX, sayExactly, sendScriptedTurn } from './helpers/scriptedTurn'
+import { QUICK_BROWN_FOX, sayExactly, sendScriptedMarkdownTurn, sendScriptedTurn } from './helpers/scriptedTurn'
 import { selectedText } from './helpers/selection'
 import { waitTimeoutBeforeTestDeadline } from './helpers/testDeadline'
 import { expectToastRecorded } from './helpers/toast'
-import { agentTabs, ASSISTANT_BUBBLE_SELECTOR, clickTreeContextItem, composerEditor, firstAssistantMessageRow, loginViaToken, messageBubbles, openWorkspace, sendMessage, tabById, treeRow, waitForAgentIdle } from './helpers/ui'
+import { agentTabs, ASSISTANT_BUBBLE_SELECTOR, clickTreeContextItem, composerEditor, firstAssistantMessageRow, loginViaToken, messageBubbles, openWorkspace, readAttached, sendMessage, tabById, treeRow, waitForAgentIdle } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { commitFile, initGitRepo } from './helpers/worktree'
 
@@ -84,6 +84,30 @@ test.describe('Quote and Mention', () => {
     await expect(editor).toBeFocused()
     await expect(editor).toContainText(QUICK_BROWN_FOX)
     await expect(editor.locator('blockquote')).toHaveCount(0)
+  })
+
+  test('pastes literal Markdown punctuation as prose', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await sendScriptedMarkdownTurn(page, modelScript, {
+      prompt: 'Show literal Markdown punctuation.',
+      answer: '\\# Heading with \\*literal stars\\*',
+    })
+    const paragraph = firstAssistantMessageRow(page).locator('[data-testid="message-content"] p')
+    await expect(paragraph).toHaveText('# Heading with *literal stars*')
+    await readAttached(paragraph, 'the literal Markdown selection', (matches) => {
+      const element = matches.find(match => match.isConnected)
+      const node = element?.firstChild
+      if (!element || !node)
+        return null
+      const selection = window.getSelection()!
+      selection.setBaseAndExtent(node, 0, node, node.textContent!.length)
+      element.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+      return selection.toString() || null
+    })
+    await page.getByTestId('paste-selection-button').click()
+
+    const editor = composerEditor(page)
+    await expect(editor.locator('p')).toHaveText('# Heading with *literal stars*')
+    await expect(editor.locator('h1, em')).toHaveCount(0)
   })
 
   test('text selection copy button copies to clipboard', async ({ page, authenticatedWorkspace, modelScript }) => {
@@ -227,7 +251,7 @@ test.describe('Quote and Mention', () => {
 
     await expect(editor).toBeFocused()
     await expect(editor).toContainText('Review this file')
-    await expect(editor).toContainText(`@${join(frontendRoot, 'package.json')}`)
+    await expect(editor).toContainText('@package.json')
     await expect(editor.locator('blockquote')).toHaveCount(0)
   })
 
@@ -276,15 +300,19 @@ test.describe('Quote and Mention', () => {
         '--focus',
       ])
 
-      const line = page.locator('[data-testid="file-viewer-content"]:visible [data-line-num="1"]', { hasText: excerpt }).first()
-      await expect(line).toBeVisible()
-      await line.evaluate((element) => {
+      const viewer = page.locator('[data-testid="file-viewer-content"]:visible')
+      await expect(viewer.locator('diffs-container [data-line-num="1"]', { hasText: excerpt })).toBeVisible()
+      await viewer.evaluate((element) => {
+        const line = element.querySelector('diffs-container')?.shadowRoot?.querySelector('[data-line-num="1"]')
+        if (!line)
+          throw new Error('The highlighted file line is unavailable.')
         const range = document.createRange()
-        range.selectNodeContents(element)
+        range.selectNodeContents(line)
         const selection = window.getSelection()!
         selection.removeAllRanges()
         selection.addRange(range)
-        element.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, composed: true }))
+        document.dispatchEvent(new Event('selectionchange'))
+        line.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, composed: true }))
       })
       const quote = page.getByTestId('quote-selection-button')
       await expect(quote).toHaveAccessibleName('Quote → Matching checkout')

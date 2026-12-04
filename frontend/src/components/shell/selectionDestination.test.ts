@@ -43,7 +43,7 @@ function mountEditor(id: string, writable = () => true) {
   }
 }
 
-function fixture(tabs: AgentTab[], visible: string[]) {
+function fixture(tabs: AgentTab[], visible: string[], acceptsChat = (_agentId: string) => true) {
   const activate = vi.fn()
   const notify = vi.fn()
   const resolve = createSelectionDestinationResolver({
@@ -52,6 +52,7 @@ function fixture(tabs: AgentTab[], visible: string[]) {
     checkout: tab => tab.gitToplevel ?? '',
     homeDir: () => '',
     isArchived: () => false,
+    acceptsChat,
     activate,
     notify,
   })
@@ -106,6 +107,31 @@ describe('createSelectionDestinationResolver', () => {
     ], ['newest', 'matching'])
 
     expect(resolve({ workerId: 'worker', gitToplevel: 'c:/repo' })?.title).toBe('matching')
+  })
+
+  it('resolves a relative file path against its source on a different Worker', () => {
+    const { resolve } = fixture([
+      agent('remote', { workerId: 'remote' }),
+    ], ['remote'])
+    expect(resolve(source)?.formatSourcePath('src/main.ts')).toBe('/repo/src/main.ts')
+  })
+
+  it('skips an agent showing a control response and refuses a stale destination', () => {
+    const tabs = [
+      agent('question'),
+      agent('chat'),
+    ]
+    const blocked = new Set<string>(['question'])
+    const { resolve, notify, activate } = fixture(tabs, ['question', 'chat'], id => !blocked.has(id))
+    const editor = mountEditor('chat')
+    const destination = resolve(source)
+    expect(destination?.title).toBe('chat')
+
+    blocked.add('chat')
+    expect(destination?.insert('incoming selection')).toBe(false)
+    expect(editor.draft()).toBe('Existing draft')
+    expect(activate).not.toHaveBeenCalled()
+    expect(notify).toHaveBeenCalledOnce()
   })
 
   it('skips a registered read-only composer and reports when a chosen destination closes', () => {

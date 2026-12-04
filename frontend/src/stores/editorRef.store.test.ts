@@ -8,10 +8,7 @@ import { computeSeparator, getEditorRef, insertIntoAgentEditor, insertIntoMruAge
 
 /** An EditorRef with the parts a test does not care about filled in. */
 function makeRef(over: Partial<EditorRef> = {}): EditorRef {
-  // `get` reads back what `set` wrote, rather than a constant ''. The flush in
-  // registerEditorRef retries every 50 ms while `get()` reads empty, so a fake
-  // that never reflects the write keeps firing timers for ~500 ms after the test
-  // that armed it finished -- into whichever test runs next in this module.
+  // Keep the draft in sync with writes through the test ref.
   let content = ''
   const ref: EditorRef = {
     get: () => content,
@@ -21,14 +18,16 @@ function makeRef(over: Partial<EditorRef> = {}): EditorRef {
     writable: () => true,
   }
   // A `set` override still records; keep the content mirror behind it so `get`
-  // stays consistent for the retry check.
+  // still reflects accepted changes.
   if (over.set) {
     const overridden = over.set
     over = {
       ...over,
       set: (value) => {
-        content = value
-        overridden(value)
+        const accepted = overridden(value)
+        if (accepted !== false)
+          content = value
+        return accepted
       },
     }
   }
@@ -335,7 +334,7 @@ describe('a read-only editor refuses writes', () => {
   // mounted yet. Flushing it into an editor that turns out to be read-only would
   // land the text late -- and the draft layer would then persist it under that
   // subagent's own key, where it survives a reload.
-  it('drops a queued insert when the editor registers read-only', async () => {
+  it('drops a queued insert when the editor registers read-only', () => {
     const set = vi.fn()
     const activate = vi.fn()
     insertIntoMruAgentEditor(
@@ -349,8 +348,6 @@ describe('a read-only editor refuses writes', () => {
     )
     registerEditorRef('later', readOnlyRef({ set }))
     try {
-      // The flush is scheduled on a timer, so give it more than its own delay.
-      await new Promise(resolve => setTimeout(resolve, 120))
       expect(set).not.toHaveBeenCalled()
     }
     finally {
@@ -364,7 +361,7 @@ describe('a read-only editor refuses writes', () => {
   // the MRU until its composer mounts and says otherwise. The text goes to the
   // nearest agent that accepts messages, which is the same answer this function
   // gives when the target is read-only up front.
-  it('re-routes a dropped queue to the nearest writable agent', async () => {
+  it('re-routes a dropped queue to the nearest writable agent', () => {
     const setRoot = vi.fn()
     const notify = vi.fn()
     const optimisticChild = { type: TabType.AGENT, id: 'c1', workspaceId: 'ws' } as Tab
@@ -390,7 +387,6 @@ describe('a read-only editor refuses writes', () => {
       // listAgents lands and the child's composer mounts read-only.
       hydrated = true
       registerEditorRef('c1', readOnlyRef())
-      await new Promise(resolve => setTimeout(resolve, 120))
 
       expect(setRoot).toHaveBeenCalledWith('quoted')
       expect(notify).toHaveBeenCalledOnce()
@@ -424,7 +420,7 @@ describe('a read-only editor refuses writes', () => {
     }
   })
 
-  it('still flushes a queued insert when the editor registers writable', async () => {
+  it('still flushes a queued insert when the editor registers writable', () => {
     const set = vi.fn()
     const activate = vi.fn()
     insertIntoMruAgentEditor(
@@ -438,7 +434,6 @@ describe('a read-only editor refuses writes', () => {
     )
     registerEditorRef('later2', writableRef({ set }))
     try {
-      await new Promise(resolve => setTimeout(resolve, 120))
       expect(set).toHaveBeenCalledWith('queued')
     }
     finally {
@@ -453,7 +448,7 @@ describe('a read-only editor refuses writes', () => {
  * there would land late on some later re-registration.
  */
 describe('insertIntoMruAgentEditor with a mounted read-only editor', () => {
-  it('drops the text rather than queueing it', async () => {
+  it('drops the text rather than queueing it', () => {
     const set = vi.fn()
     const activate = vi.fn()
     // A root tab (always steerable by tab state) whose live editor refuses
@@ -474,7 +469,6 @@ describe('insertIntoMruAgentEditor with a mounted read-only editor', () => {
       unregisterEditorRef('root-1')
       const laterSet = vi.fn()
       registerEditorRef('root-1', writableRef({ set: laterSet }))
-      await new Promise(resolve => setTimeout(resolve, 120))
       expect(laterSet, 'a dropped insert must not resurface later').not.toHaveBeenCalled()
     }
     finally {
@@ -490,6 +484,44 @@ describe('insertIntoMruAgentEditor with a mounted read-only editor', () => {
  * is what makes the guard follow that change.
  */
 describe('writable is re-read on every write', () => {
+  it('commits queued text before a replacement draft registers', () => {
+    const id = 'replaced-draft'
+    const onDropped = vi.fn()
+    const first = makeRef()
+    const replacement = makeRef()
+    try {
+      expect(insertIntoAgentEditor(id, 'original draft only', 'block', { onDropped })).toBe('queued')
+      registerEditorRef(id, first)
+      unregisterEditorRef(id)
+      registerEditorRef(id, replacement)
+      expect(first.get()).toBe('original draft only')
+      expect(replacement.get()).toBe('')
+      expect(onDropped).not.toHaveBeenCalled()
+    }
+    finally {
+      unregisterEditorRef(id)
+    }
+  })
+
+  it('reports a write that the registered editor refuses', () => {
+    const id = 'refuses-write'
+    const onDropped = vi.fn()
+    expect(insertIntoAgentEditor(id, 'queued', 'block', { onDropped })).toBe('queued')
+    const editor = makeRef({
+      set: () => false,
+    })
+    const release = registerEditorRef(id, editor)
+    try {
+      expect(onDropped).toHaveBeenCalledWith('unavailable')
+      expect(insertIntoAgentEditor(id, 'direct')).toBe('refused')
+      expect(editor.get()).toBe('')
+      expect(editor.focus).not.toHaveBeenCalled()
+    }
+    finally {
+      release()
+    }
+  })
+
   it('follows a ref that becomes writable after registration', () => {
     const set = vi.fn()
     let writable = false
@@ -510,65 +542,46 @@ describe('writable is re-read on every write', () => {
     }
   })
 
-  // The flush retries for ~500 ms after registration, and the worker's
-  // authoritative acceptsMessages can arrive inside that window. Checking
-  // writability once, at registration, let the later attempts write into a
-  // composer that already turned read-only -- where the draft layer persists
-  // the text under that subagent's key and it survives a reload.
-  it('stops a queued flush when the editor turns read-only mid-retry', async () => {
-    const set = vi.fn()
-    const activate = vi.fn()
-    let writable = true
-    insertIntoMruAgentEditor(
-      {
-        mruTabs: () => [
-          { type: TabType.AGENT, id: 'flip-flush', workspaceId: 'ws' } as Tab,
-        ],
-        activate,
-      },
-      'queued',
-    )
-    registerEditorRef('flip-flush', makeRef({
-      get: () => '',
-      set,
-      writable: () => writable,
-    }))
+  it('refuses delivery when the destination policy changes before registration', () => {
+    const id = 'flip-flush'
+    const onDropped = vi.fn()
+    let allowed = true
+    expect(insertIntoAgentEditor(id, 'queued', 'block', {
+      canInsert: () => allowed,
+      onDropped,
+    })).toBe('queued')
+    allowed = false
+    const editor = makeRef()
+    const release = registerEditorRef(id, editor)
     try {
-      writable = false
-      await new Promise(resolve => setTimeout(resolve, 200))
-      expect(set).not.toHaveBeenCalled()
+      expect(editor.get()).toBe('')
+      expect(editor.focus).not.toHaveBeenCalled()
+      expect(onDropped).toHaveBeenCalledWith('unavailable')
     }
     finally {
-      unregisterEditorRef('flip-flush')
+      release()
     }
   })
 
-  // A tab can close inside the same retry window. Without re-reading the
-  // registry the loop kept calling set() and finally focus() on an unmounted
-  // composer, stealing focus from whatever replaced it.
-  it('stops a queued flush when the editor unregisters mid-retry', async () => {
-    const set = vi.fn()
-    const focus = vi.fn()
-    const activate = vi.fn()
-    insertIntoMruAgentEditor(
-      {
-        mruTabs: () => [
-          { type: TabType.AGENT, id: 'gone-flush', workspaceId: 'ws' } as Tab,
-        ],
-        activate,
-      },
-      'queued',
-    )
-    // `get` stays empty so the flush would retry to its 10-attempt limit.
-    registerEditorRef('gone-flush', makeRef({
-      get: () => '',
-      set,
-      focus,
-    }))
-    unregisterEditorRef('gone-flush')
-    await new Promise(resolve => setTimeout(resolve, 200))
-    expect(set).not.toHaveBeenCalled()
-    expect(focus).not.toHaveBeenCalled()
+  it('refuses writes through a stale registration and keeps the newer ref registered', () => {
+    const id = 'gone-flush'
+    const first = makeRef()
+    const releaseFirst = registerEditorRef(id, first)
+    const held = getEditorRef(id)!
+    const replacement = makeRef()
+    const releaseReplacement = registerEditorRef(id, replacement)
+    try {
+      releaseFirst()
+      held.set('stale write')
+      held.insert('stale insert')
+      expect(first.get()).toBe('')
+      expect(first.insert).not.toHaveBeenCalled()
+      expect(insertIntoAgentEditor(id, 'new draft')).toBe('inserted')
+      expect(replacement.get()).toBe('new draft')
+    }
+    finally {
+      releaseReplacement()
+    }
   })
 
   it('follows a ref that becomes read-only after registration', () => {

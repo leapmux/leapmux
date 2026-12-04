@@ -1,7 +1,7 @@
 import type { Component } from 'solid-js'
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
-import { createMemo, For, Show } from 'solid-js'
-import { ContextSelectionActions } from '~/components/common/ContextSelectionActions'
+import { createMemo, For, Show, useContext } from 'solid-js'
+import { ContextSelectionActions, ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { moreHorizontalTrigger } from '~/components/common/moreHorizontalTrigger'
@@ -27,15 +27,16 @@ const ACTIONS: { action: GoalAction, label: string, danger?: boolean }[] = [
  * Clear removes the goal without a confirmation. It does not delete provider artifacts.
  */
 export const GoalActionsMenu: Component<GoalActionsMenuProps> = (props) => {
+  const composer = useContext(ContextSelectionComposer)
   // Filter the stable action objects so For preserves each retained row and its tooltip as state changes.
   const offered = createMemo(() =>
-    ACTIONS.filter(({ action }) =>
-      goalActionState(props.goal, action).kind !== 'hidden'),
+    props.goal.onAction
+      ? ACTIONS.filter(({ action }) => goalActionState(props.goal, action).kind !== 'hidden')
+      : [],
   )
 
-  // Show a trigger only when a handler and at least one supported action exist.
   return (
-    <Show when={props.goal.onAction && offered().length > 0}>
+    <Show when={offered().length > 0 || (composer && props.goal.current?.objective)}>
       <DropdownMenu
         trigger={moreHorizontalTrigger({
           'title': 'Goal actions',
@@ -50,6 +51,9 @@ export const GoalActionsMenu: Component<GoalActionsMenuProps> = (props) => {
               subject="goal"
               text={objective}
               testIdPrefix="goal-reference"
+              source={props.goal.agentId
+                ? { agentId: props.goal.agentId }
+                : undefined}
             />
           )}
         </Show>

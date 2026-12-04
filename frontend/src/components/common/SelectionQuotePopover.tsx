@@ -7,6 +7,7 @@ import { copyTextToClipboard } from '~/lib/clipboard'
 import { extractSelectionExcerpt, formatSelectionExcerpt } from '~/lib/quoteUtils'
 import {
   clientRectsFromRanges,
+  composedContains,
   resolvedSelectionHasText,
   resolveSelectionInContainer,
 } from '~/lib/shadowDomSelection'
@@ -89,7 +90,7 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     if (!resolvedSelectionHasText(selection, resolved))
       return null
     const excerpt = extractSelectionExcerpt(selection, wrapperRef, resolved.ranges)
-    if (!excerpt.markdown)
+    if (excerpt.length === 0)
       return null
     return { selection, excerpt }
   }
@@ -150,6 +151,8 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
 
       const lastRect = rects.at(-1)!
 
+      previousFocus = undefined
+      toolbarSelection = null
       // Place at the end of the selection, then clamp so it stays on-screen.
       const left = lastRect.right
       const top = lastRect.top - 34
@@ -202,11 +205,7 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     const destination = action === 'copy'
       ? undefined
       : props.destination
-    const sourcePath = payload.excerpt.source?.filePath ?? props.sourceFilePath
-    const path = sourcePath && destination
-      ? destination.formatSourcePath(sourcePath)
-      : sourcePath
-    const markdown = formatSelectionExcerpt(payload.excerpt, action === 'quote', path)
+    const markdown = formatSelectionExcerpt(payload.excerpt, action === 'quote', props.sourceFilePath, destination?.formatSourcePath)
     if (action === 'copy') {
       const revision = selectionRevision
       void copyTextToClipboard(markdown).then((copied) => {
@@ -224,12 +223,14 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
       })
       return
     }
-    if (!destination)
+    if (!destination?.insert(markdown))
       return
-    // The browser uses the same Selection object for the source highlight and
-    // the new editor caret. Clear the highlight before the editor takes focus.
-    clearSelectionAndHide(payload.selection)
-    destination.insert(markdown)
+    // Clear only a selection still in the source. A focused composer can
+    // already hold the caret in the same browser Selection object.
+    if (resolveActiveSelection())
+      clearSelectionAndHide(payload.selection)
+    else
+      hidePopover()
   }
 
   const handleSelectionChange = () => {
@@ -243,6 +244,17 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
   }
 
   const handleKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented)
+      return
+    const target = event.target
+    if (event.shiftKey && (event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End')) {
+      const anchor = target === document.body || target === document
+        ? window.getSelection()?.anchorNode
+        : target
+      if (anchor instanceof Node && composedContains(wrapperRef, anchor) && !popoverRef?.contains(anchor))
+        scheduleShowForSelection()
+      return
+    }
     if (!visible() || !popoverRef)
       return
     if (event.key === 'Escape') {
@@ -257,31 +269,31 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
       restoreFocus?.focus()
       return
     }
-    if (event.key === 'Tab' && !event.shiftKey && !popoverRef.contains(document.activeElement) && resolveActiveSelection()) {
+    const focused = document.activeElement
+    const fromSource = focused === document.body || (focused !== null && wrapperRef.contains(focused))
+    if (event.key === 'Tab' && !event.shiftKey && previousFocus === undefined && fromSource && !popoverRef.contains(focused) && resolveActiveSelection()) {
       const button = popoverRef.querySelector<HTMLButtonElement>('button:not(:disabled)')
       if (!button)
         return
       toolbarSelection = readSelectionPayload()
       event.preventDefault()
-      previousFocus = document.activeElement instanceof HTMLElement
-        ? document.activeElement
+      previousFocus = focused instanceof HTMLElement
+        ? focused
         : undefined
       button.focus()
     }
   }
 
-  const handleKeyUp = (event: KeyboardEvent) => {
-    if (event.shiftKey && (event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End'))
-      scheduleShowForSelection()
-  }
-
   onMount(() => {
     const el = wrapperRef
+    const handleMouseUp = (event: MouseEvent) => {
+      if (event.target instanceof Node && !popoverRef?.contains(event.target))
+        scheduleShowForSelection()
+    }
     el.addEventListener('mousedown', handleMouseDown)
-    el.addEventListener('mouseup', scheduleShowForSelection)
+    el.addEventListener('mouseup', handleMouseUp)
     document.addEventListener('selectionchange', handleSelectionChange)
     document.addEventListener('keydown', handleKeyDown, true)
-    document.addEventListener('keyup', handleKeyUp)
     // The gesture belongs here rather than at each prose surface, because this
     // wrapper IS the prose: the chat transcript and both file views mount it
     // around the text they let a reader select, and it already answers "is the
@@ -289,10 +301,9 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     const detachTapSelect = attachTapSelect(el, { onSelect: scheduleShowForSelection })
     onCleanup(() => {
       el.removeEventListener('mousedown', handleMouseDown)
-      el.removeEventListener('mouseup', scheduleShowForSelection)
+      el.removeEventListener('mouseup', handleMouseUp)
       document.removeEventListener('selectionchange', handleSelectionChange)
       document.removeEventListener('keydown', handleKeyDown, true)
-      document.removeEventListener('keyup', handleKeyUp)
       detachTapSelect()
       cancelScheduledFrames()
       setSelectionActive(false)

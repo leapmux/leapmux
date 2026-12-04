@@ -499,8 +499,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
             const workerName = createMemo(() =>
               linkedSsh()?.host.config?.displayName
               || props.workerInfo(worker.id)?.name
-              || linkedSsh()?.host.config?.target
-              || '\u2014',
+              || linkedSsh()?.host.config?.target,
             )
             const status = (): WorkerPresence => (worker.online
               ? 'connected'
@@ -531,7 +530,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                       : ''}`}
                   />
                   <ClippedText
-                    text={workerName()}
+                    text={workerName() || '\u2014'}
                     class={listStyles.itemTitle}
                     testId="worker-name"
                   />
@@ -566,7 +565,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                       </Show>
                       <WorkerContextMenu
                         contextMenuFor={rowEl}
-                        workerReference={`Worker ${props.workerInfo(worker.id)?.name || worker.id}`}
+                        workerReference={`Worker ${workerName() || worker.id}`}
                         worker={{
                           info: props.workerInfo(worker.id),
                           autoRegistered: worker.autoRegistered,

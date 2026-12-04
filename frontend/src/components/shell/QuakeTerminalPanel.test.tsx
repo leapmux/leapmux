@@ -263,6 +263,24 @@ describe('QuakeTerminalPanel', () => {
     expect(view.getAttribute('data-visible')).toBe('true')
   })
 
+  it('withdraws pending terminal focus when the user focuses the Hide button', () => {
+    const { getByRole, getByTestId } = mount({
+      entry: {
+        keyId: KEY,
+        workerId: 'w1',
+        workingDir: '/repo',
+        workspaceId: 'ws1',
+        open: true,
+      },
+    })
+    const terminal = getByTestId('terminal-view')
+    expect(terminal).toHaveAttribute('data-focus-requested', 'true')
+    const hide = getByRole('button', { name: 'Hide the quake terminal' })
+    hide.focus()
+    expect(hide).toHaveFocus()
+    expect(terminal).toHaveAttribute('data-focus-requested', 'false')
+  })
+
   it('holds the panel open for a background owner, so its shell keeps painting', () => {
     // No entry for the ACTIVE tab, but a companion still exists elsewhere.
     const { getByTestId } = mount({

@@ -4,15 +4,38 @@ import { describe, expect, it, vi } from 'vitest'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { hoverForTooltip, unhoverTooltip } from '~/test-support/clipStub'
 import { ContextSelectionActions, ContextSelectionComposer } from './ContextSelectionActions'
+import { DropdownMenu } from './DropdownMenu'
 
 vi.mock('~/lib/clipboard', () => ({
   copyTextToClipboard: vi.fn().mockResolvedValue(true),
 }))
 
 describe('ContextSelectionActions', () => {
+  it('resolves an action destination only while its dropdown is open', () => {
+    const [title, setTitle] = createSignal('First agent')
+    const resolve = vi.fn((agentTitle: string) => ({
+      title: agentTitle,
+      insert: vi.fn(() => true),
+      formatSourcePath: (path: string) => path,
+    }))
+    const resolveCurrentDestination = () => resolve(title())
+    render(() => (
+      <ContextSelectionComposer.Provider value={resolveCurrentDestination}>
+        <DropdownMenu trigger={props => <button type="button" {...props}>Open references</button>} data-testid="references">
+          <ContextSelectionActions subject="reference" testIdPrefix="reference" text={() => 'Selection'} />
+        </DropdownMenu>
+      </ContextSelectionComposer.Provider>
+    ))
+    expect(resolve).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Open references' }))
+    expect(resolve).toHaveBeenCalledOnce()
+    fireEvent.keyDown(screen.getByTestId('references'), { key: 'Escape' })
+    setTitle('Second agent')
+    expect(resolve).toHaveBeenCalledOnce()
+  })
   it('copies and inserts the current reference with the selected formatting', () => {
     const [reference, setReference] = createSignal('Branch current')
-    const insert = vi.fn()
+    const insert = vi.fn(() => true)
     const resolveDestination = vi.fn(() => ({
       title: 'Checkout agent',
       insert,

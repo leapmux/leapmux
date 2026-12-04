@@ -17,7 +17,7 @@ import {
   ensurePierreSurfaceLoaded,
 } from '~/lib/pierreSurfaceLoader'
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
-import { extractSelectionExcerpt } from '~/lib/quoteUtils'
+import { extractSelectionExcerpt, formatSelectionExcerpt } from '~/lib/quoteUtils'
 import { serializePierreNodeText } from '~/lib/shadowDomSelection'
 import { _resetSyntaxThemeForTests, setSyntaxTheme } from '~/lib/syntaxThemeStore'
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
@@ -1436,7 +1436,7 @@ describe('DiffView', () => {
       sel.removeAllRanges()
       sel.addRange(range)
 
-      expect(extractSelectionExcerpt(sel, container).markdown).toBe('```diff\n-old\n+alpha\n+\n+beta\n```')
+      expect(formatSelectionExcerpt(extractSelectionExcerpt(sel, container), false)).toBe('From @quote.ts:\n\n```diff\n-old\n+alpha\n+\n+beta\n```')
       expect(serializePierreNodeText(container)).toBe('old\nalpha\n\nbeta')
       sel.removeAllRanges()
     })

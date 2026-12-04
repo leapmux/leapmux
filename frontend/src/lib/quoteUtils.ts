@@ -3,6 +3,7 @@ import {
   LOCAL_IMAGE_ATTRIBUTE,
   LOCAL_LINK_ATTRIBUTE,
 } from './localLinks'
+import { diffSelectionRuns } from './selectionDiff'
 import {
   isShadowRoot,
   selectionRangesInContainer,
@@ -13,35 +14,55 @@ import {
 interface LineRange {
   startLine: number
   endLine: number
-  beforeChange?: boolean
 }
 
-export interface SelectionExcerpt {
+interface SelectionPart {
   markdown: string
   source?: {
     filePath?: string | undefined
+    previousFilePath?: string | undefined
     lines?: LineRange | undefined
+    beforeChange?: boolean | undefined
   }
 }
+
+type SelectionExcerpt = readonly SelectionPart[]
 
 export function formatSelectionExcerpt(
   excerpt: SelectionExcerpt,
   quote: boolean,
-  filePath?: string,
+  fallbackPath?: string,
+  formatPath: (path: string) => string = path => path,
 ): string {
-  const body = quote
-    ? formatChatQuote(excerpt.markdown)
-    : excerpt.markdown
-  const path = filePath ?? excerpt.source?.filePath
-  if (!path)
-    return body
-  const lines = excerpt.source?.lines
-  const location = lines
-    ? ` (Line ${lines.startLine}${lines.startLine === lines.endLine
-      ? ''
-      : `-${lines.endLine}`}${lines.beforeChange ? ', before change' : ''})`
-    : ''
-  return `From ${formatFileMention(path)}${location}:\n\n${body}`
+  const body = excerpt.map(({ markdown, source }) => {
+    const text = quote
+      ? formatChatQuote(markdown).slice(0, -2)
+      : markdown
+    const path = source?.filePath ?? (excerpt.length === 1
+      ? fallbackPath
+      : undefined)
+    if (!path)
+      return text
+    const lines = source?.lines
+    const location = lines
+      ? `Line ${lines.startLine}${lines.startLine === lines.endLine
+        ? ''
+        : `-${lines.endLine}`}`
+      : undefined
+    const details = [
+      location,
+      source?.beforeChange ? 'before change' : undefined,
+      source?.previousFilePath
+        ? `previously ${formatFileMention(formatPath(source.previousFilePath))}`
+        : undefined,
+    ].filter(Boolean).join(', ')
+    return `From ${formatFileMention(formatPath(path))}${details
+      ? ` (${details})`
+      : ''}:\n\n${text}`
+  }).join('\n\n')
+  return quote && body
+    ? `${body}\n\n`
+    : body
 }
 
 /**
@@ -87,12 +108,12 @@ function codeContainerForRange(range: Range): Element | null {
   return element?.closest(CODE_CONTAINER_SELECTOR) ?? null
 }
 
-function codeFilePath(code: Element): string | undefined {
+function codeAttribute(code: Element, attribute: string): string | undefined {
   let element = code
   for (;;) {
-    const path = element.closest('[data-file-path]')?.getAttribute('data-file-path')
-    if (path)
-      return path
+    const value = element.closest(`[${attribute}]`)?.getAttribute(attribute)
+    if (value != null)
+      return value
     const root = element.getRootNode()
     if (!isShadowRoot(root))
       return undefined
@@ -100,101 +121,86 @@ function codeFilePath(code: Element): string | undefined {
   }
 }
 
-function diffChangeMarker(line: Element): string {
-  const kind = line.getAttribute('data-line-type') ?? line.getAttribute('data-plain-diff-change')
-  if (kind === 'change-deletion' || kind === 'deletion')
-    return '-'
-  if (kind === 'change-addition' || kind === 'addition')
-    return '+'
-  return ' '
-}
-
-function diffLineSide(line: Element): 'before' | 'after' | undefined {
-  const marker = diffChangeMarker(line)
-  if (marker === '-' || line.closest('[data-deletions], [data-selection-diff-side="before"]'))
-    return 'before'
-  if (marker === '+' || line.closest('[data-additions], [data-selection-diff-side="after"]'))
-    return 'after'
-  return undefined
-}
-
-/** Intersect the browser's ranges with each code line, excluding diff chrome. */
-function selectedDiffLines(code: Element, ranges: readonly Range[]) {
-  const rows = code.querySelectorAll('[data-line], [data-plain-line][data-line-num]')
-  const selected = []
-  for (const row of rows) {
-    if (row.closest(SKIPPED_SELECTION_SELECTOR))
-      continue
-    for (const range of ranges) {
-      if (!range.intersectsNode(row))
-        continue
-      const rowRange = row.ownerDocument.createRange()
-      rowRange.selectNodeContents(row)
-      const clipped = range.cloneRange()
-      if (range.compareBoundaryPoints(Range.START_TO_START, rowRange) < 0)
-        clipped.setStart(row, 0)
-      if (range.compareBoundaryPoints(Range.END_TO_END, rowRange) > 0)
-        clipped.setEnd(row, row.childNodes.length)
-      if (!clipped.collapsed) {
-        selected.push({
-          row,
-          range: clipped,
-          side: diffLineSide(row),
-        })
-      }
-    }
-  }
-  return selected
-}
-
-function diffLineRange(lines: ReturnType<typeof selectedDiffLines>, beforeChange: boolean): LineRange | undefined {
-  const numbers = lines.map(({ row, side }) => {
-    const alternate = beforeChange && side === undefined
-      ? row.getAttribute('data-alt-line')
-      : null
-    return Number(alternate ?? row.getAttribute('data-line-num') ?? row.getAttribute('data-line'))
-  })
-  const first = numbers[0]
-  if (first === undefined || first <= 0 || numbers.some((line, index) => !Number.isSafeInteger(line) || line !== first + index))
-    return undefined
-  return { startLine: first, endLine: first + numbers.length - 1, beforeChange }
-}
-
-function codeExcerpt(code: Element, ranges: readonly Range[]): SelectionExcerpt {
-  const source = {
-    filePath: codeFilePath(code),
-  }
-  let lines: LineRange | undefined
+function codeParts(code: Element, ranges: readonly Range[]): SelectionPart[] {
+  const filePath = codeAttribute(code, 'data-file-path')
   if (code.matches(DIFF_SELECTOR)) {
-    const selected = selectedDiffLines(code, ranges)
-    const sides = new Set(selected.map(line => line.side))
-    if (sides.has('before') && sides.has('after')) {
-      const text = selected.map(({ row, range }) =>
-        diffChangeMarker(row) + serializePierreNodeText(range.cloneContents()).replace(/\n$/, ''),
-      ).join('\n')
-      return {
-        markdown: fenceCode(text, 'diff'),
-        source,
-      }
-    }
-    lines = diffLineRange(selected, sides.has('before'))
+    const previousPath = codeAttribute(code, 'data-selection-previous-path')
+    const isSnippet = codeAttribute(code, 'data-selection-snippet') !== undefined
+    return diffSelectionRuns(code, ranges, !isSnippet).map(run => ({
+      markdown: fenceCode(run.text, run.patch
+        ? 'diff'
+        : codeLanguage(code)),
+      source: {
+        filePath: run.beforeChange
+          ? previousPath ?? filePath
+          : filePath,
+        previousFilePath: run.patch ? previousPath : undefined,
+        beforeChange: run.beforeChange,
+        lines: run.lines,
+      },
+    }))
   }
-  else {
-    lines = lineRangeForRanges(ranges) ?? undefined
-  }
+
   const text = ranges.map(range => serializePierreNodeText(range.cloneContents())).join('\n')
-  return {
-    markdown: fenceCode(text, codeLanguage(code)),
-    source: { ...source, lines },
-  }
+  if (text.length === 0)
+    return []
+  return [
+    {
+      markdown: fenceCode(text, codeLanguage(code)),
+      source: { filePath, lines: lineRangeForRanges(ranges) ?? undefined },
+    },
+  ]
 }
 
-/**
- * Extract markdown-like text from a DOM selection, preserving inline formatting
- * and serializing open Shadow DOM segments in document order.
- * Falls back to plain `selection.toString()` when no container is passed and
- * no range is available.
- */
+function attributedCodeBlocks(range: Range): Element[] {
+  const ancestor = range.commonAncestorContainer
+  if (!(ancestor instanceof Element))
+    return []
+  return [
+    ...ancestor.querySelectorAll(CODE_CONTAINER_SELECTOR),
+  ]
+    .filter(code => !code.closest(SKIPPED_SELECTION_SELECTOR)
+      && range.intersectsNode(code) && codeAttribute(code, 'data-file-path') !== undefined)
+}
+
+function appendSelectionRanges(
+  range: Range,
+  append: (range: Range, code: Element | null) => void,
+): void {
+  const code = codeContainerForRange(range)
+  if (code) {
+    append(range, code)
+    return
+  }
+
+  let rest = range
+  for (const block of attributedCodeBlocks(range)) {
+    if (!rest.intersectsNode(block))
+      continue
+    const bounds = block.ownerDocument.createRange()
+    bounds.selectNodeContents(block)
+
+    if (rest.compareBoundaryPoints(Range.START_TO_START, bounds) < 0) {
+      const before = rest.cloneRange()
+      before.setEndBefore(block)
+      append(before, null)
+    }
+    const selectedCode = rest.cloneRange()
+    if (rest.compareBoundaryPoints(Range.START_TO_START, bounds) < 0)
+      selectedCode.setStart(block, 0)
+    if (rest.compareBoundaryPoints(Range.END_TO_END, bounds) <= 0) {
+      append(selectedCode, block)
+      return
+    }
+    selectedCode.setEnd(block, block.childNodes.length)
+    append(selectedCode, block)
+    rest = rest.cloneRange()
+    rest.setStartAfter(block)
+  }
+  append(rest, null)
+}
+
+/** Extract selected Markdown in document order, with an optional source on each code part. */
 export function extractSelectionExcerpt(
   selection: Selection,
   container?: Node,
@@ -202,39 +208,48 @@ export function extractSelectionExcerpt(
 ): SelectionExcerpt {
   const ranges = preResolvedRanges ?? selectionRangesInContainer(selection, container ?? document)
   if (ranges.length === 0) {
-    return {
-      markdown: container
-        ? ''
-        : selection.toString(),
-    }
+    const markdown = container
+      ? ''
+      : selection.toString()
+    return markdown
+      ? [
+          { markdown },
+        ]
+      : []
   }
 
-  const firstCode = codeContainerForRange(ranges[0]!)
-  if (firstCode && ranges.every(range => codeContainerForRange(range) === firstCode))
-    return codeExcerpt(firstCode, ranges)
+  const parts: SelectionPart[] = []
+  let code: Element | null = null
+  let codeRanges: Range[] = []
+  const flushCode = () => {
+    if (code)
+      parts.push(...codeParts(code, codeRanges))
+    code = null
+    codeRanges = []
+  }
 
-  const parts: string[] = []
-  for (const range of ranges) {
-    if (typeof range.cloneContents === 'function') {
-      const fragment = range.cloneContents()
-      const code = codeContainerForRange(range)
-      const md = code
-        ? codeExcerpt(code, [range]).markdown
-        : nodeToMarkdown(fragment).trim()
-      if (md)
-        parts.push(md)
+  const append = (range: Range, container: Element | null) => {
+    if (container) {
+      if (code !== container)
+        flushCode()
+      code = container
+      codeRanges.push(range)
+      return
     }
-    else {
-      const text = (Object.hasOwn(range, 'toString') || range instanceof Range)
-        ? range.toString().trim()
-        : selection.toString().trim()
-      if (text)
-        parts.push(text)
+    const markdown = typeof range.cloneContents === 'function'
+      ? nodeToMarkdown(range.cloneContents()).trim()
+      : (Object.hasOwn(range, 'toString') || range instanceof Range
+          ? range.toString()
+          : selection.toString()).trim()
+    if (markdown) {
+      flushCode()
+      parts.push({ markdown })
     }
   }
-  return {
-    markdown: parts.join('\n\n'),
-  }
+  for (const range of ranges)
+    appendSelectionRanges(range, append)
+  flushCode()
+  return parts
 }
 
 function isPierreLineElement(node: Node): boolean {
@@ -276,27 +291,27 @@ function childrenToMarkdown(parent: Node): string {
   return out
 }
 
+const MARKDOWN_INLINE_SYNTAX = /[\\`*_[\]~<>&|]/g
+const MARKDOWN_BLOCK_SYNTAX = /^( {0,3})(#{1,6}(?=\s|$)|[-+=](?=\s|$)|(?:-{2,}|={2,})(?=[ \t]*$)|\d{1,9}[.)](?=\s|$))/gm
+
+function escapeSelectedProse(text: string): string {
+  return text.replace(MARKDOWN_INLINE_SYNTAX, match => `\\${match}`)
+    .replace(MARKDOWN_BLOCK_SYNTAX, (_match, indent: string, marker: string) =>
+      `${indent + marker.slice(0, -1)}\\${marker.at(-1)}`)
+}
+
 /** Convert a DOM node tree to a markdown string, preserving inline formatting. */
 export function nodeToMarkdown(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE)
-    return node.textContent ?? ''
+    return escapeSelectedProse(node.textContent ?? '')
 
   if (node instanceof Element) {
     if (node.matches(SKIPPED_SELECTION_SELECTOR))
       return ''
     if (node.matches(CODE_CONTAINER_SELECTOR)) {
-      if (node.matches(DIFF_SELECTOR)) {
-        const range = node.ownerDocument.createRange()
-        range.selectNodeContents(node)
-        return `\n${codeExcerpt(node, [range]).markdown}\n`
-      }
-      const code = node.querySelector('code')
-      const text = node.matches('pre:not([data-file], [data-diff])')
-        ? code?.textContent ?? node.textContent ?? ''
-        : serializePierreNodeText(node)
-      return text.length > 0
-        ? `\n${fenceCode(text, codeLanguage(node))}\n`
-        : ''
+      const range = node.ownerDocument.createRange()
+      range.selectNodeContents(node)
+      return codeParts(node, [range]).map(part => `\n${part.markdown}\n`).join('\n')
     }
     if (isPierreBlockElement(node))
       return serializePierreNodeText(node)
@@ -386,30 +401,13 @@ export function nodeToMarkdown(node: Node): string {
   }
 }
 
-/**
- * Extract line range from a DOM selection by inspecting the first segment's
- * start boundary and the last segment's end boundary for `data-line-num`.
- */
-export function extractLineRange(
-  selection: Selection,
-  container?: Node,
-  preResolvedRanges?: readonly Range[],
-): { startLine: number, endLine: number } | null {
-  const ranges = preResolvedRanges ?? selectionRangesInContainer(selection, container ?? document)
-  return lineRangeForRanges(ranges, selection)
-}
-
-function lineRangeForRanges(ranges: readonly Range[], selection?: Selection): LineRange | null {
+function lineRangeForRanges(ranges: readonly Range[]): LineRange | null {
   const first = ranges[0]
   const last = ranges.at(-1)
   if (!first || !last)
     return null
-  const startLine = first.startContainer
-    ? resolveStartLine(first)
-    : findAncestorLineNum(selection?.anchorNode ?? null)
-  const endLine = last.endContainer
-    ? resolveEndLine(last)
-    : findAncestorLineNum(selection?.focusNode ?? null)
+  const startLine = resolveStartLine(first)
+  const endLine = resolveEndLine(last)
   if (startLine === null || endLine === null)
     return null
   return {

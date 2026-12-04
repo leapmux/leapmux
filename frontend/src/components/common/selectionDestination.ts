@@ -9,7 +9,8 @@ export interface SelectionSource {
 /** A resolved composer. Use this same object to describe and deliver an insertion. */
 export interface SelectionDestination {
   title: string
-  insert: (markdown: string) => void
+  /** Returns whether this composer accepted or queued the insertion. */
+  insert: (markdown: string) => boolean
   formatSourcePath: (path: string) => string
 }
 

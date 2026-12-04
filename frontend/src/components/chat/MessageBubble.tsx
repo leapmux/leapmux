@@ -276,7 +276,6 @@ interface MessageBubbleProps {
   prepared?: PreparedMessage
   workingDir?: string
   homeDir?: string
-  onReply?: (quotedText: string) => void
   selectionDestination?: SelectionDestination | undefined
   /** Lifted state and lookups owned by the parent ChatView. */
   host?: MessageBubbleHost
@@ -533,11 +532,9 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
     ? 'split'
     : 'unified')
 
-  // Memoize the wrapped onReply so callers reading `context.onReply` get a
-  // stable reference between renders. Recomputes only when `props.onReply`
-  // identity changes.
+  // Keep the reply handler stable while the destination stays the same.
   const wrappedOnReply = createMemo(() => {
-    const onReply = props.selectionDestination?.insert ?? props.onReply
+    const onReply = props.selectionDestination?.insert
     return onReply
       ? (text: string) => onReply(formatChatQuote(text))
       : undefined
@@ -862,7 +859,14 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
   const actionsCaller = createMemo((): ToolHeaderActionsCallerProps => {
     const copyContentLabel = toolMeta()?.copyLabel
     const destination = props.selectionDestination
-    const reply = destination?.insert ?? props.onReply
+    const insert = (quote: boolean) => {
+      const text = quotableText()
+      if (!props.premeasureMode && text) {
+        destination?.insert(quote
+          ? formatChatQuote(text)
+          : text)
+      }
+    }
     return {
       destinationTitle: destination?.title,
       contentCopied: resultCopied(),
@@ -873,22 +877,10 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
       ...(copyContentLabel !== undefined
         ? { copyContentLabel }
         : {}),
-      ...(quotableText()
-        ? {
-            onReply: () => {
-              const text = quotableText()
-              if (!props.premeasureMode && text)
-                reply?.(formatChatQuote(text))
-            },
-          }
-        : {}),
       ...(quotableText() && destination
         ? {
-            onPaste: () => {
-              const text = quotableText()
-              if (!props.premeasureMode && text)
-                destination.insert(text)
-            },
+            onReply: () => insert(true),
+            onPaste: () => insert(false),
           }
         : {}),
       ...(proseText()

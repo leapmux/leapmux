@@ -34,7 +34,7 @@ import { flavorFromOs } from '~/lib/paths'
 import { rateLimitResetTooltip, rateLimitStatusLabel } from '~/lib/rateLimitUtils'
 import { dismissSoftKeyboard } from '~/lib/softKeyboard'
 import { requestInstanceId } from '~/stores/control.store'
-import { registerEditorRef, unregisterEditorRef } from '~/stores/editorRef.store'
+import { registerEditorRef } from '~/stores/editorRef.store'
 import { registerChatPanel, unregisterChatPanel } from '~/stores/focusedChatPanel.store'
 import { repoGitView } from '~/stores/repoGit'
 import { optionValuesFromGroups } from '~/stores/tab.helpers'
@@ -747,18 +747,17 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     const draftKey = activeDraftKey()
     const content = editorContentRef
     const focus = editorFocusFn
-    // A mounted editor can still hold the previous agent's document while
-    // the next draft loads. Park insertions until this draft owns the view.
+    // Register the editor once it displays the current draft.
     if (!draftKey || documentDraftKey() !== draftKey || !editorReady() || !content || !focus)
       return
-    untrack(() => registerEditorRef(agentId, {
+    const release = untrack(() => registerEditorRef(agentId, {
       get: content.get,
       set: content.set,
       focus,
       insert: text => editorInsertFn?.(text),
       writable: () => !disabled(),
     }))
-    onCleanup(() => unregisterEditorRef(agentId))
+    onCleanup(release)
   })
   let triggerSend: (() => void | Promise<void>) | undefined
 

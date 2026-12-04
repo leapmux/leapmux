@@ -38,10 +38,10 @@ function mockSelection(selection: Partial<Selection> | null): void {
   vi.spyOn(window, 'getSelection').mockReturnValue(withRange as Selection | null)
 }
 
-function destination(insert: (markdown: string) => void) {
+function destination(insert: (markdown: string) => boolean | void) {
   return {
     title: 'Review agent',
-    insert,
+    insert: (markdown: string) => insert(markdown) !== false,
     formatSourcePath: (path: string) => path,
   }
 }
@@ -194,6 +194,86 @@ describe('selection quote popover', () => {
       document.dispatchEvent(new Event('selectionchange'))
       fireEvent.click(quote)
       expect(insert).toHaveBeenCalledWith('> brown\n\n')
+    })
+
+    it('does not take Tab back after focus leaves the selection actions', () => {
+      render(() => (
+        <>
+          <SelectionQuotePopover destination={destination(vi.fn())}>
+            <p data-testid="selectable">{TEXT}</p>
+          </SelectionQuotePopover>
+          <button type="button">Next control</button>
+        </>
+      ))
+      const paragraph = screen.getByTestId('selectable')
+      withLayout(paragraph.firstChild as Text)
+      doubleTap(paragraph, TEXT.indexOf('brown') + 2)
+      fireEvent.keyDown(document.body, { key: 'Tab' })
+      expect(screen.getByTestId('quote-selection-button')).toHaveFocus()
+
+      const next = screen.getByRole('button', { name: 'Next control' })
+      next.focus()
+      const offset = TEXT.indexOf('brown')
+      window.getSelection()?.setBaseAndExtent(paragraph.firstChild!, offset, paragraph.firstChild!, offset + 5)
+      expect(window.getSelection()?.toString()).toBe('brown')
+      expect(fireEvent.keyDown(next, { key: 'Tab' })).toBe(true)
+      expect(next).toHaveFocus()
+    })
+
+    it('shows the selection actions if Shift is released before ArrowRight', () => {
+      render(() => (
+        <SelectionQuotePopover>
+          <p data-testid="selectable" tabindex="0">{TEXT}</p>
+        </SelectionQuotePopover>
+      ))
+      const paragraph = screen.getByTestId('selectable')
+      const text = paragraph.firstChild as Text
+      withLayout(text)
+      const frames: FrameRequestCallback[] = []
+      vi.mocked(window.requestAnimationFrame).mockImplementation((callback) => {
+        frames.push(callback)
+        return frames.length
+      })
+      paragraph.focus()
+      const selection = window.getSelection()!
+      selection.collapse(text, 0)
+      fireEvent.keyDown(paragraph, { key: 'ArrowRight', shiftKey: true })
+      selection.extend(text, 1)
+      fireEvent(document, new Event('selectionchange'))
+      fireEvent.keyUp(paragraph, { key: 'Shift' })
+      fireEvent.keyUp(paragraph, { key: 'ArrowRight' })
+      for (const frame of frames)
+        frame(0)
+      expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
+    })
+
+    it('preserves the selection when the destination rejects the insertion', () => {
+      render(() => (
+        <SelectionQuotePopover destination={destination(() => false)}>
+          <p data-testid="selectable">{TEXT}</p>
+        </SelectionQuotePopover>
+      ))
+      const paragraph = screen.getByTestId('selectable')
+      withLayout(paragraph.firstChild as Text)
+      doubleTap(paragraph, TEXT.indexOf('brown') + 2)
+      fireEvent.click(screen.getByTestId('quote-selection-button'))
+      expect(window.getSelection()?.toString()).toBe('brown')
+      expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
+    })
+
+    it('does not schedule a selection frame for keyboard navigation in another surface', () => {
+      render(() => (
+        <>
+          <SelectionQuotePopover><p data-testid="selectable">{TEXT}</p></SelectionQuotePopover>
+          <input aria-label="Outside input" />
+        </>
+      ))
+      withLayout(screen.getByTestId('selectable').firstChild as Text)
+      const outside = screen.getByRole('textbox', { name: 'Outside input' })
+      outside.focus()
+      fireEvent.keyDown(outside, { key: 'ArrowRight', shiftKey: true })
+      fireEvent.keyUp(outside, { key: 'ArrowRight', shiftKey: true })
+      expect(window.requestAnimationFrame).not.toHaveBeenCalled()
     })
 
     it('keeps copy available with no chat destination', () => {

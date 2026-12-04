@@ -63,7 +63,7 @@ import { AgentInputQueuePauseReason, AgentStatus } from '~/generated/proto/leapm
 import { GitFileStatusCode, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { createStableKeys } from '~/lib/keyedRows'
-import { parentDirectory, relativizePath } from '~/lib/paths'
+import { detectFlavor, parentDirectory, relativeUnder, relativizePath } from '~/lib/paths'
 import { pluralize } from '~/lib/plural'
 import { formatFileMention } from '~/lib/quoteUtils'
 import { hasGoalSurface } from '~/stores/chatGoal'
@@ -265,11 +265,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
   // Roots and writable children stay interactive. isSteerableAgentTab resolves
   // acceptsMessages with a supportsSubagentSend fallback before hydration.
   //
-  // One predicate feeds the composer gate, its hint, and quote routing. The
-  // separate interrupt capability can remain available on a read-only child.
-  // This predicate takes an agent ID because the quote
-  // handlers run per TAB inside the tile loop while the composer is built for
-  // the focused tab alone.
+  // This tab capability controls composer writes and file drops.
   const isSubagentReadOnly = (agentId: string): boolean => {
     const t = view.getAgentTab(agentId)
     // Absent tab -> not read-only: nothing is mounted to refuse, and the write
@@ -355,6 +351,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     ...mruEditorDeps,
     mruTabs: selectionTabs,
     isArchived: isActiveWorkspaceArchived,
+    acceptsChat: agentId => controlStore.shownRequest(agentId) === null,
     visibleAgentIds,
     checkout: source => tabGitToplevelForKey(source, repoGitStore),
     homeDir: workerInfoStore.getHomeDir,
@@ -1119,6 +1116,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
             const goalSurface = createMemo<GoalSurface | undefined>(() => {
               const rootId = bgRootFor(agentId)
               const surface: GoalSurface = {
+                agentId: rootId,
                 ...(pluginFor(view.getAgentTab(rootId)?.agentProvider)?.session?.goalStatusUnconfirmed
                   ? { statusUnconfirmed: true as const }
                   : {}),
@@ -1360,10 +1358,16 @@ export function createTileRenderer(opts: TileRendererOpts) {
             const fileRootPath = () => ft()?.workingDir || parentDirectory(filePath())
             const selectionDestination = createMemo(() => {
               const source = ft()
-              return source && resolveSelectionDestination({
-                ...source,
-                workingDir: fileRootPath(),
-              })
+              if (!source)
+                return undefined
+              const workingDir = parentDirectory(filePath())
+              const location = { workerId: source.workerId, workingDir }
+              const checkoutAtFile = tabGitToplevelForKey(location, repoGitStore)
+              const tabCheckout = source.gitToplevel
+              const gitToplevel = checkoutAtFile || (tabCheckout && relativeUnder(workingDir, tabCheckout, detectFlavor(tabCheckout)) !== null
+                ? tabCheckout
+                : undefined)
+              return resolveSelectionDestination({ ...location, gitToplevel })
             })
             const fileHomeDir = () => workerInfoStore.getHomeDir(ft()?.workerId ?? '')
             const fileLocalLinkContext = buildLocalLinkContext({

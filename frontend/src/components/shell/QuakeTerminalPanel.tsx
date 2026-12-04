@@ -94,9 +94,10 @@ export const QuakeTerminalPanel: Component<QuakeTerminalPanelProps> = (props) =>
 
   const open = () => firstSlideArmed() && entry()?.open === true
   const [focusRequested, setFocusRequested] = createSignal(false)
+  let terminalBody: HTMLDivElement | undefined
 
   /**
-   * Two jobs the panel element owns, both of which need the element itself.
+   * The panel element supplies initial layout, inertness and focus scope.
    *
    * FIRST SLIDE. A CSS transition interpolates between two computed values,
    * and the panel does not exist until the first open of its lifetime -- so an
@@ -139,15 +140,12 @@ export const QuakeTerminalPanel: Component<QuakeTerminalPanelProps> = (props) =>
       // The terminal may mount after the Worker answers. An outside click
       // cancels the request even if the element it hits already has focus.
       const document = el.ownerDocument
-      const outsidePanel = (target: EventTarget | null) => target instanceof Node && !el.contains(target)
+      const isInTerminal = (target: EventTarget | null) => target instanceof Node && terminalBody?.contains(target) === true
       const onPointerDown = (event: PointerEvent) => {
-        if (event.target instanceof Element && !event.target.closest('button'))
-          setFocusRequested(!outsidePanel(event.target))
-        else if (outsidePanel(event.target))
-          setFocusRequested(false)
+        setFocusRequested(isInTerminal(event.target))
       }
       const onFocusIn = (event: FocusEvent) => {
-        if (outsidePanel(event.target))
+        if (!isInTerminal(event.target))
           setFocusRequested(false)
       }
       document.addEventListener('pointerdown', onPointerDown, true)
@@ -217,7 +215,7 @@ export const QuakeTerminalPanel: Component<QuakeTerminalPanelProps> = (props) =>
               />
             )}
           </Show>
-          <div class={styles.quakeBody}>
+          <div ref={terminalBody} class={styles.quakeBody}>
             <TerminalView
               terminals={terminals()}
               isWorkerStreamOnline={props.isWorkerStreamOnline}
