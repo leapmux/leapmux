@@ -232,6 +232,8 @@ function DeveloperToolsSession() {
       return
     batch(() => {
       finishDraft()
+      setDestinations(previous => previous.map(({ inventory: _inventory, error: _error, ...route }) => route))
+      setDiscovering(true)
       setOpenTool(undefined)
       setParentBatch([])
       setView('status')
@@ -239,7 +241,6 @@ function DeveloperToolsSession() {
       setComparison(undefined)
     })
     const { signal } = setupSession()
-    setDiscovering(true)
     void refreshDestinations(signal, true).catch((err) => {
       if (!signal.aborted && !(err instanceof DOMException && err.name === 'AbortError'))
         setError(formatErrorMessage(err))
@@ -869,6 +870,7 @@ function DeveloperToolsSession() {
         <Match when={view() === 'status'}>
           <SetupStatus
             selected={active()}
+            discovering={discovering()}
             openTool={openTool()}
             refresh={status}
             history={earlier}

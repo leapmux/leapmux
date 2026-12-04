@@ -52,6 +52,7 @@ function profileConfirmation(shell: SetupShellInstallation) {
 export function SetupStatus(props: {
   selected: SetupDestination[]
   openTool?: SetupTool | undefined
+  discovering?: boolean
   busy: boolean
   refresh: () => void
   history: () => void
@@ -102,7 +103,16 @@ export function SetupStatus(props: {
           {d => (
             <article class={styles.card}>
               <h3>{d.label}</h3>
-              <Show when={d.inventory && !d.error} fallback={<p>{d.error ?? 'Worker offline. Connect this Worker to inspect its files.'}</p>}>
+              <Show
+                when={d.inventory && !d.error}
+                fallback={(
+                  <p>
+                    {d.error ?? (props.discovering && d.online
+                      ? 'Inspecting current setup…'
+                      : 'Worker offline. Connect this Worker to inspect its files.')}
+                  </p>
+                )}
+              >
                 <p class={styles.metadata}>
                   {d.inventory!.os}
                   {' '}
