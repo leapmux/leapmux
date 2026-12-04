@@ -2,6 +2,7 @@ import type { GoalAction, GoalSurface, SessionGoal } from '~/stores/chatGoal'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { describe, expect, it, vi } from 'vitest'
+import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { AgentGoalSchema, AgentGoalStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { protoGoalToStore } from '~/stores/chatGoal'
 import { dangerMenuItem } from '~/styles/shared.css'
@@ -27,6 +28,20 @@ function surface(over: Record<string, unknown> = {}): GoalSurface {
 }
 
 describe('GoalActionsMenu', () => {
+  it('offers reference actions for a read-only goal and passes the owning agent', () => {
+    const resolve = vi.fn(() => undefined)
+    const { getByTestId, queryByTestId } = render(() => (
+      <ContextSelectionComposer.Provider value={resolve}>
+        <GoalActionsMenu goal={surface({ actions: [], onAction: undefined, agentId: 'owner' })} />
+      </ContextSelectionComposer.Provider>
+    ))
+    fireEvent.click(getByTestId('goal-actions-trigger'))
+    expect(getByTestId('goal-reference-copy')).toBeEnabled()
+    expect(getByTestId('goal-reference-paste')).toBeDisabled()
+    expect(queryByTestId('goal-action-clear')).toBeNull()
+    expect(getByTestId('goal-actions-menu').querySelector('hr')).toBeNull()
+    expect(resolve).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'owner' }))
+  })
   it('offers the verbs in the order they read', () => {
     const { getAllByRole } = render(() => (
       <GoalActionsMenu goal={surface()} />
@@ -38,6 +53,32 @@ describe('GoalActionsMenu', () => {
         'Replace goal…',
         'Clear goal',
       ])
+  })
+
+  it('separates the reference actions between Replace and Clear goal', () => {
+    const { getByTestId } = render(() => (
+      <ContextSelectionComposer.Provider value={() => undefined}>
+        <GoalActionsMenu goal={surface()} />
+      </ContextSelectionComposer.Provider>
+    ))
+    fireEvent.click(getByTestId('goal-actions-trigger'))
+    const rows = [
+      ...getByTestId('goal-actions-menu').querySelectorAll('button[role="menuitem"], hr'),
+    ]
+      .map(row => row.tagName === 'HR'
+        ? 'divider'
+        : row.textContent?.trim())
+    expect(rows).toEqual([
+      'Pause',
+      'Resume',
+      'Replace goal…',
+      'divider',
+      'Quote goal',
+      'Copy goal',
+      'Paste goal',
+      'divider',
+      'Clear goal',
+    ])
   })
 
   it('runs the action its menu item states', () => {

@@ -16,7 +16,7 @@ import { repoKey } from './repoGit'
 // failed a 5s test on a cold Vite cache. `./tab.helpers` already pulls
 // `./repoGit` into the static graph, so nothing here forces the dynamic form.
 import { createRepoGitStore } from './repoGit.store'
-import { agentTabSupportsInterrupt, agentTabToInfo, canCloseTab, canRenameTab, deriveOptionGroupTabFields, descendantAgentTabs, isSameRepo, isSteerableAgentTab, isSubagentTab, isTabReadyForGitStatus, keepLiveTerminalStatus, LIVE_CATALOG_FIELDS, LIVE_STATUS_FIELDS, mruSteerableAgentTab, openedAgentTabFields, openedTerminalMetadata, planOptimisticRepoGit, protoToAgentTabFields, resolveOptimisticGitInfo, rootAgentIdFor, setOptionValue, tabDisplayLabel, tabTooltipShowWhen, tabTooltipText, TERMINAL_LIVE_STATUS_FIELDS, terminalDisplayStatus, terminalMetadata, terminalProgressView, withoutClientHeldTerminalFields, withoutLiveCatalogFields, withoutLiveStatusFields } from './tab.helpers'
+import { agentTabSupportsInterrupt, agentTabToInfo, canCloseTab, canRenameTab, deriveOptionGroupTabFields, descendantAgentTabs, isSameRepo, isSteerableAgentTab, isSubagentTab, isTabReadyForGitStatus, keepLiveTerminalStatus, LIVE_CATALOG_FIELDS, LIVE_STATUS_FIELDS, openedAgentTabFields, openedTerminalMetadata, planOptimisticRepoGit, protoToAgentTabFields, resolveOptimisticGitInfo, rootAgentIdFor, setOptionValue, tabDisplayLabel, tabTooltipShowWhen, tabTooltipText, TERMINAL_LIVE_STATUS_FIELDS, terminalDisplayStatus, terminalMetadata, terminalProgressView, withoutClientHeldTerminalFields, withoutLiveCatalogFields, withoutLiveStatusFields } from './tab.helpers'
 import { TERMINAL_DISCONNECTED } from './tab.types'
 import { createTabMetadataStore } from './tabMetadata.store'
 
@@ -1482,36 +1482,6 @@ describe('agentTabSupportsInterrupt', () => {
 
   it('keeps a root interruptible whatever the field states', () => {
     expect(agentTabSupportsInterrupt({ type: TabType.AGENT, acceptsInterrupt: false })).toBe(true)
-  })
-})
-
-describe('mruSteerableAgentTab', () => {
-  it('returns the first steerable agent tab in MRU order', () => {
-    const tabs: Tab[] = [
-      file(),
-      // A non-steerable child appears first in MRU but must be skipped.
-      agent({ id: 'child', parentAgentId: 'root', acceptsMessages: false }),
-      agent({ id: 'root', acceptsMessages: true }),
-    ]
-    expect(mruSteerableAgentTab(tabs)?.id).toBe('root')
-  })
-
-  it('returns undefined when no steerable agent tab is present', () => {
-    const tabs: Tab[] = [
-      file(),
-      terminal(),
-      agent({ id: 'child', parentAgentId: 'root', acceptsMessages: false }),
-    ]
-    expect(mruSteerableAgentTab(tabs)).toBeUndefined()
-  })
-
-  it('skips non-AGENT tabs even when they appear first', () => {
-    const tabs: Tab[] = [
-      file(),
-      terminal(),
-      agent({ id: 'root' }),
-    ]
-    expect(mruSteerableAgentTab(tabs)?.id).toBe('root')
   })
 })
 

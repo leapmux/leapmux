@@ -225,6 +225,12 @@ function renderPlainDiffSlot(
       <div
         class={cellContentClass(diffPlainContent, slot.lineKind, isLeft)}
         data-plain-line=""
+        data-line-num={slot.lineNumber}
+        data-alt-line={slot.alternateLineNumber}
+        data-line-index={slot.unifiedIndex}
+        data-selection-diff-side={isLeft
+          ? 'before'
+          : isRight ? 'after' : undefined}
         data-plain-diff-change={changeAttr}
       >
         {slot.text === '' && !slot.cut
@@ -354,6 +360,8 @@ export function DiffView(props: {
   diff: ComputedDiff
   view: DiffViewPreference
   filePath?: string
+  previousFilePath?: string | undefined
+  hasFileCoordinates?: boolean
   originalFile?: string | DiffOriginalContext
   showLineNumbers?: boolean
   context?: MarkdownRenderContext
@@ -467,7 +475,15 @@ export function DiffView(props: {
           </div>
         )}
       </Show>
-      <div class={diffContainer} data-file-diff data-file-path={props.filePath}>
+      <div
+        class={diffContainer}
+        data-file-diff
+        data-file-path={props.filePath}
+        data-selection-previous-path={props.previousFilePath}
+        data-selection-snippet={props.hasFileCoordinates === false
+          ? ''
+          : undefined}
+      >
         <Show when={showPlainFallback()}>
           <PlainDiffBody
             fileDiff={activePierreDiff()}

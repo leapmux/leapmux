@@ -126,7 +126,7 @@ export interface MarkdownEditorImperative {
   persistDraftRef?: (persist: (key: string, updateMetadata?: () => void) => boolean) => void
   sendRef?: (send: () => void | Promise<void>) => void
   focusRef?: (focus: () => void) => void
-  contentRef?: (get: () => string, set: (text: string) => void) => void
+  contentRef?: (get: () => string, set: (text: string) => boolean) => void
   insertRef?: (insert: (text: string) => void) => void
   /** Called once the editor is fully initialized with draft content. */
   onReady?: () => void
@@ -1050,8 +1050,8 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
         // for a freshly opened queue edit is empty. The read is asynchronous,
         // so "notify first" is no longer the same instant as "document ready";
         // it was, when the draft load was synchronous.
-        notifyDocumentDraftReady?.(newDraftKey)
         notifyDraftKeyChanged?.(newDraftKey)
+        notifyDocumentDraftReady?.(newDraftKey)
       }).catch((error: unknown) => {
         if (disposed || getDraftKey() !== newDraftKey)
           return

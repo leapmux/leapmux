@@ -153,6 +153,8 @@ export function FileEditDiffBody(props: {
             diff={computed()}
             view={props.diff.view()}
             filePath={props.source.filePath}
+            previousFilePath={props.source.previousPath}
+            hasFileCoordinates={props.source.showLineNumbers !== false}
             {...(gapSource() !== undefined
               ? {
                   originalFile: gapSource()!,

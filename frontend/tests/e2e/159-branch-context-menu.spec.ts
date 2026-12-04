@@ -75,6 +75,9 @@ test.describe('Branch context menu', () => {
       const item = page.getByRole('menuitem', { name: 'Create new worktree...' })
       await row.click({ button: 'right' })
       await expect(item).toBeVisible()
+      const menu = page.locator('menu:popover-open').filter({ has: item })
+      await expect(menu.getByTestId('branch-mention-button')).toBeVisible()
+      await expect(menu.getByTestId('repository-mention-button')).toBeVisible()
 
       const transcript = chatScrollContainer(page)
       const before = await transcript.evaluate(el => el.scrollTop)

@@ -2,6 +2,7 @@ import type { Component } from 'solid-js'
 import type { UnsupportedReason } from './UnsupportedFileView'
 import type { ComparedVersions, ShownVersionDiff, VersionRead } from './versionDiff'
 import type { ComputedDiff } from '~/components/chat/diff/diffCompute'
+import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
 import type { FileViewMode } from '~/lib/fileType'
@@ -174,8 +175,9 @@ export const FileViewer: Component<{
   filePath: string
   displayMode?: string
   onDisplayModeChange?: (mode: string) => void
-  onQuote?: (text: string, startLine?: number, endLine?: number) => void
-  onMention?: () => void
+  selectionDestination?: SelectionDestination | undefined
+  selectionCheckout?: string | undefined
+  allowMention?: boolean | undefined
   /**
    * Worker-root path, threaded through to the FileActionsMenu so its
    * "Copy relative path" item can show. Omit to hide that menu entry.
@@ -904,11 +906,8 @@ export const FileViewer: Component<{
                   modTime: modTime(),
                 }
               : {})}
-            {...(props.onMention !== undefined
-              ? {
-                  onMention: () => props.onMention?.(),
-                }
-              : {})}
+            selectionCheckout={props.selectionCheckout}
+            allowMention={props.allowMention}
             triggerClass={styles.viewToggleButton}
             triggerTestId="file-actions-trigger"
             actions={saveActions}
@@ -942,9 +941,7 @@ export const FileViewer: Component<{
                     content={version().bytes}
                     filePath={filePathValue()}
                     totalSize={version().bytes.length}
-                    {...(props.onQuote !== undefined
-                      ? { onQuote: props.onQuote }
-                      : {})}
+                    selectionDestination={props.selectionDestination}
                   />
                 )}
               </Show>
@@ -969,6 +966,7 @@ export const FileViewer: Component<{
                 filePath={filePathValue()}
                 readLimit={FILE_READ_LIMIT_BYTES}
                 readiness={diffReadiness}
+                selectionDestination={props.selectionDestination}
               />
             )}
           </Show>
@@ -1007,9 +1005,7 @@ export const FileViewer: Component<{
                       content={content()!}
                       filePath={filePathValue()}
                       totalSize={totalSize()}
-                      {...(props.onQuote !== undefined
-                        ? { onQuote: props.onQuote }
-                        : {})}
+                      selectionDestination={props.selectionDestination}
                     />
                   </Match>
                   <Match when={viewMode() === 'markdown' && content()}>
@@ -1018,9 +1014,7 @@ export const FileViewer: Component<{
                       filePath={filePathValue()}
                       totalSize={totalSize()}
                       mode={displayMode()}
-                      {...(props.onQuote !== undefined
-                        ? { onQuote: props.onQuote }
-                        : {})}
+                      selectionDestination={props.selectionDestination}
                     />
                   </Match>
                   <Match when={viewMode() === 'image' && content()}>
@@ -1029,9 +1023,7 @@ export const FileViewer: Component<{
                       filePath={filePathValue()}
                       totalSize={totalSize()}
                       mode={displayMode()}
-                      {...(props.onQuote !== undefined
-                        ? { onQuote: props.onQuote }
-                        : {})}
+                      selectionDestination={props.selectionDestination}
                     />
                   </Match>
                 </Switch>

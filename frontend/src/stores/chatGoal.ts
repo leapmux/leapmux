@@ -65,6 +65,8 @@ export interface GoalProgress {
  * That omission could remove counters or controls from a visible goal.
  */
 export interface GoalSurface {
+  /** The agent that owns the goal, including when a child transcript displays it. */
+  agentId?: string
   /** Keep the objective visible without an unconfirmed status or detail. */
   statusUnconfirmed?: true
   /** The stored goal, or undefined when the agent has none. */

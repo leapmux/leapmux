@@ -11,6 +11,7 @@ import type { RenderReadiness } from './renderReadiness'
 import type { ToolCallMeta } from './results/tools/meta'
 import type { RowExtractionContext } from './rowModelCache'
 import type { PreparedMessage } from './rowPreparation'
+import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { MessageSpanIdentity } from '~/lib/messageSpan'
 import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
@@ -112,6 +113,7 @@ function injectCopyButton(pre: HTMLPreElement): (() => void) | undefined {
 
   const host = document.createElement('div')
   host.style.display = 'contents'
+  host.setAttribute('data-selection-skip', '')
 
   const dispose = render(() => {
     const { copied, copy } = useCopyButton(() => {
@@ -274,7 +276,7 @@ interface MessageBubbleProps {
   prepared?: PreparedMessage
   workingDir?: string
   homeDir?: string
-  onReply?: (quotedText: string) => void
+  selectionDestination?: SelectionDestination | undefined
   /** Lifted state and lookups owned by the parent ChatView. */
   host?: MessageBubbleHost
   /** Hidden premeasurement pass: keep layout structure, skip interactive/expensive chrome. */
@@ -530,11 +532,9 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
     ? 'split'
     : 'unified')
 
-  // Memoize the wrapped onReply so callers reading `context.onReply` get a
-  // stable reference between renders. Recomputes only when `props.onReply`
-  // identity changes.
+  // Keep the reply handler stable while the destination stays the same.
   const wrappedOnReply = createMemo(() => {
-    const onReply = props.onReply
+    const onReply = props.selectionDestination?.insert
     return onReply
       ? (text: string) => onReply(formatChatQuote(text))
       : undefined
@@ -688,13 +688,6 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
    * where it cut, which puts a marker in their draft for them to remove.
    */
   const quotableText = createMemo(() => proseText() ?? toolMeta()?.copyableContent() ?? null)
-
-  const handleReply = () => {
-    const text = quotableText()
-    if (text && props.onReply) {
-      props.onReply(formatChatQuote(text))
-    }
-  }
 
   const { copied: markdownCopied, copy: copyMarkdown } = useCopyButton(() => props.premeasureMode
     ? undefined
@@ -865,7 +858,17 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
   // same string under two names.
   const actionsCaller = createMemo((): ToolHeaderActionsCallerProps => {
     const copyContentLabel = toolMeta()?.copyLabel
+    const destination = props.selectionDestination
+    const insert = (quote: boolean) => {
+      const text = quotableText()
+      if (!props.premeasureMode && text) {
+        destination?.insert(quote
+          ? formatChatQuote(text)
+          : text)
+      }
+    }
     return {
+      destinationTitle: destination?.title,
       contentCopied: resultCopied(),
       markdownCopied: markdownCopied(),
       ...(hasCopyableResult()
@@ -874,11 +877,10 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
       ...(copyContentLabel !== undefined
         ? { copyContentLabel }
         : {}),
-      ...(quotableText()
+      ...(quotableText() && destination
         ? {
-            onReply: props.premeasureMode
-              ? () => {}
-              : handleReply,
+            onReply: () => insert(true),
+            onPaste: () => insert(false),
           }
         : {}),
       ...(proseText()

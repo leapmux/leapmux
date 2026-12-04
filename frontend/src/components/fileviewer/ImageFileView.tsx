@@ -1,5 +1,6 @@
 import type { JSX } from 'solid-js'
 import type { ZoomMode } from '~/components/common/panZoomMath'
+import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { FileDisplayMode } from '~/stores/tab.types'
 import { createSignal, Match, Switch } from 'solid-js'
 import { PanZoomImage } from '~/components/common/PanZoomImage'
@@ -18,7 +19,7 @@ export function ImageFileView(props: {
    * directly).
    */
   mode: FileDisplayMode
-  onQuote?: (text: string, startLine?: number, endLine?: number) => void
+  selectionDestination?: SelectionDestination | undefined
 }): JSX.Element {
   const isSvg = () => isSvgExtension(props.filePath)
   const [zoom, setZoom] = createSignal<ZoomMode>('fit')
@@ -38,9 +39,7 @@ export function ImageFileView(props: {
       content={props.content}
       filePath={props.filePath}
       totalSize={props.totalSize ?? props.content.length}
-      {...(props.onQuote !== undefined
-        ? { onQuote: props.onQuote }
-        : {})}
+      selectionDestination={props.selectionDestination}
     />
   )
 

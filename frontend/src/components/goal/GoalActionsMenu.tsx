@@ -1,6 +1,7 @@
 import type { Component } from 'solid-js'
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
-import { createMemo, For, Show } from 'solid-js'
+import { createMemo, For, Show, useContext } from 'solid-js'
+import { ContextSelectionActions, ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { moreHorizontalTrigger } from '~/components/common/moreHorizontalTrigger'
@@ -12,12 +13,11 @@ export interface GoalActionsMenuProps {
   goal: GoalSurface
 }
 
-/** Display actions in this order. Separate the destructive Clear action and use its warning color. */
-const ACTIONS: { action: GoalAction, label: string, danger?: boolean }[] = [
+/** Provider actions that precede the reference group. */
+const ACTIONS: { action: GoalAction, label: string }[] = [
   { action: 'pause', label: 'Pause' },
   { action: 'resume', label: 'Resume' },
   { action: 'set', label: 'Replace goal…' },
-  { action: 'clear', label: 'Clear goal', danger: true },
 ]
 
 /**
@@ -26,15 +26,36 @@ const ACTIONS: { action: GoalAction, label: string, danger?: boolean }[] = [
  * Clear removes the goal without a confirmation. It does not delete provider artifacts.
  */
 export const GoalActionsMenu: Component<GoalActionsMenuProps> = (props) => {
+  const composer = useContext(ContextSelectionComposer)
   // Filter the stable action objects so For preserves each retained row and its tooltip as state changes.
   const offered = createMemo(() =>
-    ACTIONS.filter(({ action }) =>
-      goalActionState(props.goal, action).kind !== 'hidden'),
+    props.goal.onAction
+      ? ACTIONS.filter(({ action }) => goalActionState(props.goal, action).kind !== 'hidden')
+      : [],
   )
 
-  // Show a trigger only when a handler and at least one supported action exist.
+  const objective = () => composer ? props.goal.current?.objective : undefined
+  const clearVisible = () => !!props.goal.onAction && goalActionState(props.goal, 'clear').kind !== 'hidden'
+  const actionItem = (action: GoalAction, label: string, className?: string) => (
+    <DisabledReasonMenuItem
+      reason={(() => {
+        const state = goalActionState(props.goal, action)
+        return state.kind === 'disabled'
+          ? state.reason
+          : undefined
+      })()}
+      {...(className
+        ? { class: className }
+        : {})}
+      data-testid={`goal-action-${action}`}
+      onClick={() => props.goal.onAction?.(action)}
+    >
+      {label}
+    </DisabledReasonMenuItem>
+  )
+
   return (
-    <Show when={props.goal.onAction && offered().length > 0}>
+    <Show when={offered().length > 0 || objective() || clearVisible()}>
       <DropdownMenu
         trigger={moreHorizontalTrigger({
           'title': 'Goal actions',
@@ -43,35 +64,26 @@ export const GoalActionsMenu: Component<GoalActionsMenuProps> = (props) => {
         aria-label="Goal actions"
         data-testid="goal-actions-menu"
       >
-        <For each={offered()}>
-          {(item, index) => {
-            // Read capabilities reactively so the disabled state and its reason stay consistent after a process restart.
-            const reason = () => {
-              const state = goalActionState(props.goal, item.action)
-              return state.kind === 'disabled'
-                ? state.reason
-                : undefined
-            }
-            return (
-              <>
-                {/* Separate the destructive action when another action precedes it. */}
-                <Show when={item.danger && index() > 0}>
-                  <hr />
-                </Show>
-                <DisabledReasonMenuItem
-                  reason={reason()}
-                  {...(item.danger
-                    ? { class: dangerMenuItem }
-                    : {})}
-                  data-testid={`goal-action-${item.action}`}
-                  onClick={() => props.goal.onAction?.(item.action)}
-                >
-                  {item.label}
-                </DisabledReasonMenuItem>
-              </>
-            )
-          }}
-        </For>
+        <For each={offered()}>{item => actionItem(item.action, item.label)}</For>
+        <Show when={objective()}>
+          {text => (
+            <>
+              <Show when={offered().length > 0}><hr /></Show>
+              <ContextSelectionActions
+                subject="goal"
+                text={text}
+                testIdPrefix="goal-reference"
+                source={props.goal.agentId
+                  ? { agentId: props.goal.agentId }
+                  : undefined}
+              />
+            </>
+          )}
+        </Show>
+        <Show when={clearVisible()}>
+          <Show when={offered().length > 0 || objective()}><hr /></Show>
+          {actionItem('clear', 'Clear goal', dangerMenuItem)}
+        </Show>
       </DropdownMenu>
     </Show>
   )

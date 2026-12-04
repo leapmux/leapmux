@@ -365,6 +365,8 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
           <BranchContextMenu
             isWorktree={branch().isWorktree}
             workerId={props.branchWorkerId ?? ''}
+            branchName={branch().name}
+            checkoutPath={props.workingTree.directory}
             actions={branch().actions}
             {...(props.branchDisabledReason === undefined
               ? {}

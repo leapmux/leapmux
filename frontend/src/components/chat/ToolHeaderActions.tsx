@@ -65,20 +65,18 @@ export function ToolHeaderActions(props: {
                 e.stopPropagation()
               action.run()
             }}
-            title={liveAction(id).label}
+            title={liveAction(id).tooltip ?? liveAction(id).label}
           />
         )
 
   /*
     One order, READ LEFT TO RIGHT ON SCREEN, for every row: timestamp, then the
     copies from broadest (the whole envelope) to narrowest (the rendered content),
-    then Quote. A tool header and a message row used to disagree here, which put
+    then Paste and Quote. A tool header and a message row used to disagree here, which put
     the same two buttons in different places depending on the row above.
 
-    A MIRRORED row (a right-aligned user message) moves Quote only, from last to
-    second, so it still lands nearest the bubble on its right. Everything else
-    keeps its place: timestamp, Quote, JSON, Markdown, Content. `leadingActions`
-    owns both orders.
+    A mirrored row puts Quote and Paste closest to the right-aligned bubble.
+    `leadingActions` supplies the order for each row.
 
     A mirrored row's SOURCE order is not its render order. That toolbar is a
     two-column `direction: rtl` grid (see `messageRowEnd > toolHeaderActions` in
@@ -86,11 +84,11 @@ export function ToolHeaderActions(props: {
     in the RIGHT cell:
 
       source [Quote, timestamp]  renders  timestamp  Quote
-      source [Markdown, JSON]    renders  JSON       Markdown
-      source [Content]           renders             Content
+      source [JSON, Paste]        renders  Paste      JSON
+      source [Content, Markdown] renders  Markdown   Content
 
     `swapPairs` below derives that source order from the screen order, so the two
-    arms cannot drift apart the way two hand-written lists could. `<For>` then
+    layouts use the same ordering rules. `<For>` then
     reorders the SAME elements into that order, keeping each button's node (and
     focus) through the flip.
   */

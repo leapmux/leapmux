@@ -5,16 +5,18 @@ import { frontendRoot } from '~/test-support/sourceTree'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, openAgentViaAPI } from './helpers/api'
+import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { captureClipboardText } from './helpers/clipboardCapture'
 import { selectedAgentTab } from './helpers/nativeScenario'
 import { editToolCall } from './helpers/providerToolCalls'
 import { createTestDirectory } from './helpers/runDirectory'
-import { QUICK_BROWN_FOX, sayExactly, sendScriptedTurn } from './helpers/scriptedTurn'
+import { QUICK_BROWN_FOX, sayExactly, sendScriptedMarkdownTurn, sendScriptedTurn } from './helpers/scriptedTurn'
 import { selectedText } from './helpers/selection'
 import { waitTimeoutBeforeTestDeadline } from './helpers/testDeadline'
 import { expectToastRecorded } from './helpers/toast'
-import { agentTabs, ASSISTANT_BUBBLE_SELECTOR, clickTreeContextItem, composerEditor, firstAssistantMessageRow, loginViaToken, messageBubbles, openWorkspace, sendMessage, treeRow, waitForAgentIdle } from './helpers/ui'
+import { agentTabs, ASSISTANT_BUBBLE_SELECTOR, clickTreeContextItem, composerEditor, firstAssistantMessageRow, loginViaToken, messageBubbles, openTreeContextMenu, openWorkspace, readAttached, sendMessage, tabById, treeMenuItem, treeRow, waitForAgentIdle } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
+import { commitFile, initGitRepo } from './helpers/worktree'
 
 test.describe('Quote and Mention', () => {
   // The mention tests reach files of the frontend directory through the file tree.
@@ -70,6 +72,42 @@ test.describe('Quote and Mention', () => {
     const editorText = await editor.textContent()
     expect(editorText).toContain('my follow-up')
     expect(blockquoteText).not.toContain('my follow-up')
+  })
+
+  test('pastes a whole assistant message into the draft', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await sendScriptedTurn(page, modelScript, sayExactly(QUICK_BROWN_FOX))
+    const message = firstAssistantMessageRow(page)
+    await message.hover()
+    await message.getByTestId('message-paste').click()
+
+    const editor = composerEditor(page)
+    await expect(editor).toBeFocused()
+    await expect(editor).toContainText(QUICK_BROWN_FOX)
+    await expect(editor.locator('blockquote')).toHaveCount(0)
+  })
+
+  test('pastes literal Markdown punctuation as prose', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await sendScriptedMarkdownTurn(page, modelScript, {
+      prompt: 'Show literal Markdown punctuation.',
+      answer: '\\# Heading with \\*literal stars\\*',
+    })
+    const paragraph = firstAssistantMessageRow(page).locator('[data-testid="message-content"] p')
+    await expect(paragraph).toHaveText('# Heading with *literal stars*')
+    await readAttached(paragraph, 'the literal Markdown selection', (matches) => {
+      const element = matches.find(match => match.isConnected)
+      const node = element?.firstChild
+      if (!element || !node)
+        return null
+      const selection = window.getSelection()!
+      selection.setBaseAndExtent(node, 0, node, node.textContent!.length)
+      element.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+      return selection.toString() || null
+    })
+    await page.getByTestId('paste-selection-button').click()
+
+    const editor = composerEditor(page)
+    await expect(editor.locator('p')).toHaveText('# Heading with *literal stars*')
+    await expect(editor.locator('h1, em')).toHaveCount(0)
   })
 
   test('text selection copy button copies to clipboard', async ({ page, authenticatedWorkspace, modelScript }) => {
@@ -178,6 +216,9 @@ test.describe('Quote and Mention', () => {
 
     // Verify the editor now contains a blockquote (Milkdown renders > text as <blockquote>)
     await expect(editor.locator('blockquote')).toBeVisible()
+    await expect(editor).toBeFocused()
+    await page.keyboard.type('My question about the selection')
+    await expect(editor.locator(':scope > p').last()).toHaveText('My question about the selection')
   })
 
   test('AtSign mention button in DirectoryTree context menu', async ({ page, authenticatedWorkspace }) => {
@@ -197,6 +238,125 @@ test.describe('Quote and Mention', () => {
 
     // Verify the editor contains @package.json (the path is relative to cwd)
     await expect(editor).toContainText('@package.json')
+  })
+
+  test('keeps Mention and path copying in file and directory menus', async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
+    await expect(composerEditor(page)).toBeEditable()
+
+    for (const [name, subject] of [
+      ['package.json', 'file'],
+      ['src', 'directory'],
+    ]) {
+      const row = treeRow(page, name!)
+      await openTreeContextMenu(row, 'tree-mention-button')
+      await expect(treeMenuItem(row, 'tree-mention-button')).toBeEnabled()
+      await expect(treeMenuItem(row, 'tree-copy-path-button')).toBeEnabled()
+      await expect(treeMenuItem(row, 'tree-copy-relative-path-button')).toBeEnabled()
+      for (const action of ['Quote', 'Copy', 'Paste']) {
+        await expect(row.getByRole('menuitem', { name: `${action} ${subject} reference`, exact: true })).toHaveCount(0)
+      }
+      await page.keyboard.press('Escape')
+    }
+  })
+
+  test('shows and uses the visible agent on the source checkout', async ({ page, leapmuxServer }) => {
+    const checkout = createTestDirectory('leapmux-selection-checkout-')
+    const other = createTestDirectory('leapmux-selection-other-')
+    try {
+      const excerpt = 'export const checkoutExcerpt = 42'
+      initGitRepo(checkout)
+      commitFile(checkout, 'example.ts', `${excerpt}\n`, 'initial')
+      initGitRepo(other)
+      commitFile(other, 'other.ts', 'export const other = 0\n', 'initial')
+      const workspaceId = await createWorkspaceViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, 'Selection destination')
+      const cli = await mintCLITokenForAdmin(leapmuxServer)
+      const initial = await runCLI(cli, ['layout', 'get', workspaceId]) as { root_node_id: string }
+      await runCLI(cli, [
+        'tile',
+        'split',
+        initial.root_node_id,
+        '--direction',
+        'horizontal',
+      ])
+      const layout = await runCLI(cli, ['layout', 'get', workspaceId]) as { tree: { children: { node_id: string }[] } }
+      const [sourceTile, matchingTile] = layout.tree.children
+      const matching = await openAgentViaAPI(leapmuxServer, workspaceId, checkout, {
+        tileId: matchingTile!.node_id,
+        title: 'Matching checkout',
+      })
+      const recent = await openAgentViaAPI(leapmuxServer, workspaceId, other, {
+        tileId: sourceTile!.node_id,
+        title: 'Recent agent',
+      })
+      await waitForAgentStartupViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, leapmuxServer.workerId, workspaceId)
+      await loginViaToken(page, leapmuxServer.adminToken)
+      await openWorkspace(page, workspaceId)
+      await tabById(page, matching).click()
+      await tabById(page, recent).click()
+      await runCLI(cli, [
+        'file',
+        'open',
+        join(checkout, 'example.ts'),
+        '--workspace',
+        workspaceId,
+        '--tile',
+        sourceTile!.node_id,
+        '--focus',
+      ])
+
+      const viewer = page.locator('[data-testid="file-viewer-content"]:visible')
+      await expect(viewer.locator('diffs-container [data-line-num="1"]', { hasText: excerpt })).toBeVisible()
+      await viewer.evaluate((element) => {
+        const line = element.querySelector('diffs-container')?.shadowRoot?.querySelector('[data-line-num="1"]')
+        if (!line)
+          throw new Error('The highlighted file line is unavailable.')
+        const range = document.createRange()
+        range.selectNodeContents(line)
+        const selection = window.getSelection()!
+        selection.removeAllRanges()
+        selection.addRange(range)
+        document.dispatchEvent(new Event('selectionchange'))
+        line.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, composed: true }))
+      })
+      const quote = page.getByTestId('quote-selection-button')
+      await expect(quote).toHaveAccessibleName('Quote → Matching checkout')
+      await quote.hover()
+      await expect(page.getByRole('tooltip').filter({ hasText: 'Quote → Matching checkout' })).toBeVisible()
+      await quote.click()
+      const editor = composerEditor(page)
+      await expect(editor).toBeFocused()
+      await expect(editor).toContainText('From @example.ts (Line 1)')
+      await expect(editor).toContainText(excerpt)
+
+      await editor.fill('Review this file')
+      await tabById(page, recent).click()
+      await expect(editor).toBeEditable()
+      await editor.fill('Draft on the other checkout')
+      const fileTab = page.getByRole('tab', { name: 'example.ts', exact: true })
+      await fileTab.click()
+      await page.getByTestId('file-actions-trigger').click()
+      const mention = page.getByTestId('file-actions-mention-button')
+      await mention.hover()
+      await expect(page.getByRole('tooltip').filter({ hasText: 'Mention in chat → Matching checkout' })).toBeVisible()
+      await mention.click()
+      await expect(editor).toBeFocused()
+      await expect(editor.locator(':scope > p')).toHaveText('Review this file @example.ts')
+
+      await tabById(page, recent).click()
+      await expect(editor.locator(':scope > p')).toHaveText('Draft on the other checkout')
+      await fileTab.click()
+      await clickTreeContextItem(treeRow(page, 'example.ts'), 'tree-mention-button')
+      await expect(editor).toBeFocused()
+      await expect(editor.locator(':scope > p')).toHaveText('Review this file @example.ts @example.ts')
+
+      await tabById(page, recent).click()
+      await expect(editor.locator(':scope > p')).toHaveText('Draft on the other checkout')
+    }
+    finally {
+      rmSync(checkout, { recursive: true, force: true })
+      rmSync(other, { recursive: true, force: true })
+    }
   })
 
   test('AtSign mention button in file view toolbar', async ({ page, authenticatedWorkspace }) => {
@@ -362,6 +522,9 @@ test.describe('Quote and Mention', () => {
     // Verify the editor contains the expected format with "From @package.json (Line ...)" and the quoted text
     await expect(editor).toContainText('From @package.json (Line ')
     await expect(editor).toContainText(expectedLineText)
+    await expect(editor).toBeFocused()
+    await page.keyboard.type('Review this selection')
+    await expect(editor.locator(':scope > p').last()).toHaveText('Review this selection')
   })
 
   test('quotes a text selection from a chat diff view into the composer editor', async ({ page, leapmuxServer, modelScript }) => {
@@ -414,7 +577,8 @@ test.describe('Quote and Mention', () => {
 
       const blockquote = editor.locator('blockquote')
       await expect(blockquote).toBeVisible()
-      await expect(blockquote).toContainText('const newQuoteValue = 42')
+      await expect(blockquote.locator('pre code')).toContainText('const newQuoteValue = 42')
+      await expect(editor).toContainText('From @sample.ts (Line 1)')
     }
     finally {
       rmSync(dir, { recursive: true, force: true })

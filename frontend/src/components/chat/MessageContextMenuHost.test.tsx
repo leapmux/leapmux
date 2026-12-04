@@ -1,6 +1,8 @@
 import type { MessageAction } from './messageActions'
 import type { MessageContextMenuHost } from './MessageContextMenuHost'
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
+import Copy from 'lucide-solid/icons/copy'
+import Trash from 'lucide-solid/icons/trash'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MessageContextMenuHostProvider, useMessageContextMenu } from './MessageContextMenuHost'
 
@@ -83,6 +85,30 @@ describe('MessageContextMenuHost', () => {
     expect(screen.getByTestId('message-menu-copy-json')).toBeInTheDocument()
     expect(screen.getByTestId('message-menu-quote')).toBeInTheDocument()
     expect(screen.queryByTestId('message-menu-expand')).not.toBeInTheDocument()
+  })
+
+  it('shows action icons and keeps the send time as metadata', () => {
+    const { host } = renderHost()
+    host!.open({
+      press: { clientX: 150, clientY: 60 },
+      actions: [
+        {
+          ...action('copy-markdown'),
+          icon: Copy,
+        },
+        {
+          ...dangerAction('expand'),
+          icon: Trash,
+        },
+      ],
+      createdAt: '2025-01-15T10:00:00.000Z',
+    })
+
+    expect(screen.getByTestId('message-menu-copy-markdown').querySelector('svg[aria-hidden="true"]')).toBeInTheDocument()
+    expect(screen.getByTestId('message-menu-expand').querySelector('svg[aria-hidden="true"]')).toBeInTheDocument()
+    const sent = screen.getByTestId('message-menu-info')
+    expect(sent).toHaveTextContent('Sent:')
+    expect(sent.querySelector(':scope > svg')).toBeNull()
   })
 
   it('lists the actions in the reverse of the toolbar order', () => {

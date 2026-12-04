@@ -8,10 +8,12 @@ import { createMemo, Show } from 'solid-js'
 import { getCapabilities, isTunnelAvailable } from '~/api/platformBridge'
 import { RelativeTimeAgo } from '~/components/chat/RelativeTime'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
+import { MentionInChatMenuItem } from '~/components/common/MentionInChatMenuItem'
 import { MenuInfoButton } from '~/components/common/MenuInfoRows'
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
 import { SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { prettifyJson } from '~/lib/jsonFormat'
+import { escapeMarkdownProse } from '~/lib/quoteUtils'
 import { dangerMenuItem } from '~/styles/shared.css'
 import { formatSshTargetSummary, isSshAuthRequired, sshHostDisplayName } from './sshHostFormat'
 
@@ -33,6 +35,7 @@ export interface WorkerContextMenuWorker {
 export interface WorkerContextMenuProps extends ContextMenuTargetProps {
   /** Linked registered Worker details and actions; omitted for an unlinked SSH host row. */
   worker?: WorkerContextMenuWorker | undefined
+  workerMention?: string | undefined
   /** Linked SSH host configuration & status paired with its gateway Worker ID. */
   sshHost?: ManagedSshHost | undefined
   /** Gateway Worker display name shown in info panel and copied JSON when >1 gateway exists. */
@@ -175,6 +178,15 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
         copyText={infoJson}
         toastMessage="Worker info copied to clipboard"
       />
+      <Show when={props.workerMention}>
+        {reference => (
+          <MentionInChatMenuItem
+            text={() => escapeMarkdownProse(reference())}
+            testId="worker-mention-button"
+            separatorBefore={infoRows().length > 0}
+          />
+        )}
+      </Show>
       <Show when={canManageSsh() && props.sshHost}>
         {host => (
           <>

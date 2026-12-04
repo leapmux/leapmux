@@ -6,7 +6,9 @@ import type { PopoverAnchor } from '~/lib/popoverPosition'
 import { createSignal, For, Show, useContext } from 'solid-js'
 import { pressAnchorRect } from '~/components/common/contextMenuGesture'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
+import { Icon } from '~/components/common/Icon'
 import { MenuInfoButton } from '~/components/common/MenuInfoRows'
+import { Tooltip } from '~/components/common/Tooltip'
 import { createStableContext } from '~/lib/createStableContext'
 import { dangerMenuItem } from '~/styles/shared.css'
 import { RelativeTimeAgo } from './RelativeTime'
@@ -140,13 +142,16 @@ export const MessageContextMenuHostProvider: ParentComponent = (props) => {
         </Show>
         <For each={menuActions()}>
           {action => (
-            <button
-              role="menuitem"
-              data-testid={`message-menu-${action.id}`}
-              onClick={() => action.run()}
-            >
-              {action.label}
-            </button>
+            <Tooltip text={action.tooltip ?? ''}>
+              <button
+                role="menuitem"
+                data-testid={`message-menu-${action.id}`}
+                onClick={() => action.run()}
+              >
+                <Icon icon={action.icon} size="sm" aria-hidden="true" />
+                {action.label}
+              </button>
+            </Tooltip>
           )}
         </For>
         <Show when={dangerActions().length > 0 && menuActions().length > 0}>
@@ -160,6 +165,7 @@ export const MessageContextMenuHostProvider: ParentComponent = (props) => {
               data-testid={`message-menu-${action.id}`}
               onClick={() => action.run()}
             >
+              <Icon icon={action.icon} size="sm" aria-hidden="true" />
               {action.label}
             </button>
           )}

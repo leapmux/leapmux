@@ -8,10 +8,10 @@ import type { JSX } from 'solid-js'
  * test id: the popover it sits in already has one, and one id per repository
  * would be a selector nobody can predict.
  */
-export function menuItem(label: string, onClick: () => void, testId?: string): JSX.Element {
+export function menuItem(content: JSX.Element, onClick: () => void, testId?: string): JSX.Element {
   return (
     <button type="button" role="menuitem" data-testid={testId} onClick={onClick}>
-      {label}
+      {content}
     </button>
   )
 }

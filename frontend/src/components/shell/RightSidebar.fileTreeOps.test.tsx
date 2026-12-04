@@ -70,7 +70,7 @@ function makeProps() {
     fileTreePath: '/repo',
     onFileSelect: vi.fn(),
     onFileOpen: vi.fn(),
-    onFileMention: vi.fn(),
+    allowFileMention: true,
     onOpenTerminal: vi.fn(),
     gitStatusStore: {
       refresh: vi.fn(),

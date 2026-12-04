@@ -159,7 +159,7 @@ export const CONTROL_ALLOW_CHOICE_ID = 'control-allow-choice-pill'
 /** Ref object for getting/setting editor content programmatically. */
 export interface EditorContentRef {
   get: () => string
-  set: (text: string) => void
+  set: (text: string) => boolean | void
 }
 
 export interface ContentProps {

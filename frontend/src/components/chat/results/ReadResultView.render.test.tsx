@@ -10,7 +10,7 @@ import {
 } from '~/lib/highlightsEngine'
 import { PIERRE_TOKENIZE_MAX_LINE_LENGTH } from '~/lib/pierreConstants'
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
-import { extractLineRange, extractSelectionMarkdown } from '~/lib/quoteUtils'
+import { extractSelectionExcerpt, formatSelectionExcerpt } from '~/lib/quoteUtils'
 import { serializePierreNodeText } from '~/lib/shadowDomSelection'
 import { _resetSyntaxThemeForTests, setSyntaxTheme } from '~/lib/syntaxThemeStore'
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
@@ -1028,7 +1028,7 @@ describe('ReadResultView', () => {
     expect(container.textContent).toContain('const pausedAgain = 2')
   })
 
-  it('quotes and serializes PlainReadBody lines without doubling newlines and resolves gutter/row boundaries in extractLineRange', () => {
+  it('quotes and serializes PlainReadBody lines without doubling newlines and resolves gutter/row boundaries in the selection excerpt', () => {
     const { container } = render(() => (
       <ReadResultView
         lines={[
@@ -1047,7 +1047,7 @@ describe('ReadResultView', () => {
     sel.removeAllRanges()
     sel.addRange(range)
 
-    expect(extractSelectionMarkdown(sel, container)).toBe('alpha\n\nbeta')
+    expect(formatSelectionExcerpt(extractSelectionExcerpt(sel, container), false)).toBe('From @quote.ts (Line 10-12):\n\n```\nalpha\n\nbeta\n```')
     expect(serializePierreNodeText(container)).toBe('alpha\n\nbeta')
 
     // Selection starting inside gutter of line 10 and ending at (row 12, offset 1) between gutter and content.
@@ -1058,7 +1058,7 @@ describe('ReadResultView', () => {
     boundaryRange.setEnd(rows[2]!, 1)
     sel.removeAllRanges()
     sel.addRange(boundaryRange)
-    expect(extractLineRange(sel, container)).toEqual({ startLine: 10, endLine: 12 })
+    expect(extractSelectionExcerpt(sel, container)[0]?.source?.lines).toEqual({ startLine: 10, endLine: 12 })
     sel.removeAllRanges()
   })
 

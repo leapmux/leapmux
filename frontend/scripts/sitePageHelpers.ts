@@ -161,7 +161,7 @@ export async function snap(
   page: Page,
   name: string,
   theme: 'light' | 'dark',
-  clip: ClipRect,
+  clip: ClipRect | (() => Promise<ClipRect>),
   recorded: Record<string, ClipRect>,
 ): Promise<void> {
   if (activeSnapFilter && !activeSnapFilter.has(name))
@@ -169,10 +169,13 @@ export async function snap(
   const outPath = join(OUT_DIR, `${name}-${theme}.png`)
   await settleMermaidCards(page, `${name}-${theme}`)
   await settleSyntaxColors(page, `${name}-${theme}`)
-  await page.screenshot({ path: outPath, clip, animations: 'disabled' })
+  const rect = typeof clip === 'function'
+    ? await clip()
+    : clip
+  await page.screenshot({ path: outPath, clip: rect, animations: 'disabled' })
   if (theme === 'light')
-    recorded[name] = clip
-  console.log(`  wrote ${name}-${theme}.png (${clip.width}x${clip.height} @2x)`)
+    recorded[name] = rect
+  console.log(`  wrote ${name}-${theme}.png (${rect.width}x${rect.height} @2x)`)
 }
 
 export async function typeComposerAndSend(page: Page, text: string): Promise<void> {

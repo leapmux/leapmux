@@ -84,8 +84,7 @@ const CheckoutActions: Component<{
           </>
         )}
       </Show>
-      {/* `disabledReason` deliberately does NOT reach this block: every item
-          copies text the browser already holds or acts on THIS machine. */}
+      {/* The repository section resolves its own clipboard, mention and local-app actions. */}
       <RepositoryMenuItems checkout={() => props.checkout} />
     </>
   )

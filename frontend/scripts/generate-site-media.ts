@@ -484,22 +484,43 @@ async function captureDialogsAndMenus(
   // 2. Branch group context menu (left sidebar tab tree).
   const wsChildren = page.locator(`[data-testid="workspace-children-${wsMain}"]:visible`).first()
   const branchRow = wsChildren.locator('[data-testid="tab-tree-branch-group"]:visible').first()
-  await branchRow.hover()
-  await branchRow.locator('[aria-expanded]').first().click()
-  await page.getByRole('menuitem', { name: 'Switch to branch...' }).first().waitFor({ state: 'visible', timeout: 10_000 })
-  await page.waitForTimeout(150)
-  const branchMenu = page.locator('menu[popover]:visible').first()
-  const branchRowBox = await requireBox(branchRow, 'branch row')
-  const branchMenuBox = await requireBox(branchMenu, 'branch context menu')
-  const branchTop = Math.max(0, Math.min(branchRowBox.y - 36, branchMenuBox.y - 24))
-  await snap(page, 'branch-context-menu', theme, clampClip({
-    x: 0,
-    y: branchTop,
-    width: Math.max(branchRowBox.x + branchRowBox.width + 80, branchMenuBox.x + branchMenuBox.width + 48),
-    height: Math.min(VIEWPORT.height - branchTop, (branchMenuBox.y + branchMenuBox.height + 36) - branchTop),
-  }), recorded)
-  await page.keyboard.press('Escape')
-  await branchMenu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+  try {
+    await branchRow.hover()
+    await branchRow.locator('[aria-expanded]').first().click()
+    await page.getByRole('menuitem', { name: 'Switch to branch...' }).first().waitFor({ state: 'visible', timeout: 10_000 })
+    await page.getByRole('menuitem', { name: 'Copy repository path', exact: true }).first().waitFor({ state: 'visible', timeout: 10_000 })
+    await page.waitForTimeout(150)
+    const branchMenu = page.locator('menu[popover]:visible').first()
+    const initialBranchRow = await requireBox(branchRow, 'branch row')
+    const menuContentHeight = await branchMenu.evaluate(menu => menu.scrollHeight)
+    const branchViewport = {
+      ...VIEWPORT,
+      height: Math.max(VIEWPORT.height, Math.ceil(initialBranchRow.y + initialBranchRow.height + menuContentHeight + 192)),
+    }
+    await page.setViewportSize(branchViewport)
+    await snap(page, 'branch-context-menu', theme, async () => {
+      const branchMenuBox = await waitFor('the full branch context menu to fit', async () => {
+        const box = await requireBox(branchMenu, 'branch context menu')
+        const clipped = await branchMenu.evaluate(menu => menu.scrollHeight > menu.clientHeight + 1)
+        return !clipped && box.y + box.height <= branchViewport.height
+          ? box
+          : null
+      })
+      const branchRowBox = await requireBox(branchRow, 'branch row')
+      const branchTop = Math.max(0, Math.min(branchRowBox.y - 36, branchMenuBox.y - 24))
+      return clampClip({
+        x: 0,
+        y: branchTop,
+        width: Math.max(branchRowBox.x + branchRowBox.width + 80, branchMenuBox.x + branchMenuBox.width + 48),
+        height: branchMenuBox.y + branchMenuBox.height + 36 - branchTop,
+      }, branchViewport)
+    }, recorded)
+    await page.keyboard.press('Escape')
+    await branchMenu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+  }
+  finally {
+    await page.setViewportSize(VIEWPORT)
+  }
 
   // 3. File browser context menu (right sidebar Files panel).
   const fileRow = page.locator('[data-testid="tree-row"]:visible').filter({ hasText: 'backoff.go' }).first()

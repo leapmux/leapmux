@@ -120,6 +120,17 @@ describe('MessageBubble a message from another agent', () => {
   })
 })
 
+function testSelectionDestination(onInsert?: (text: string) => void) {
+  return {
+    title: '',
+    insert: (text: string) => {
+      onInsert?.(text)
+      return true
+    },
+    formatSourcePath: (path: string) => path,
+  }
+}
+
 describe('standalone MCP result actions', () => {
   const output = Array.from({ length: 8 }, (_, index) => `Line ${index}`).join('\n')
   it.each([
@@ -721,7 +732,7 @@ describe('thinking message toolbar buttons', () => {
 
     render(() => (
       <PreferencesProvider>
-        <MessageBubble message={msg} onReply={() => {}} />
+        <MessageBubble message={msg} selectionDestination={testSelectionDestination()} />
       </PreferencesProvider>
     ))
 
@@ -729,7 +740,7 @@ describe('thinking message toolbar buttons', () => {
     expect(screen.queryByTestId('message-copy-markdown')).toBeInTheDocument()
   })
 
-  it('orders the toolbar timestamp, Copy Raw JSON, Copy Markdown, then Quote', () => {
+  it('orders the toolbar timestamp, Copy Raw JSON, Copy Markdown, Paste, and Quote', () => {
     const innerMsg = {
       type: 'assistant',
       message: {
@@ -745,7 +756,7 @@ describe('thinking message toolbar buttons', () => {
 
     render(() => (
       <PreferencesProvider>
-        <MessageBubble message={msg} onReply={() => {}} />
+        <MessageBubble message={msg} selectionDestination={testSelectionDestination()} />
       </PreferencesProvider>
     ))
 
@@ -755,7 +766,12 @@ describe('thinking message toolbar buttons', () => {
     const ids = [
       ...toolbar.querySelectorAll('[data-testid]'),
     ].map(el => el.getAttribute('data-testid'))
-    expect(ids).toEqual(['message-copy-json', 'message-copy-markdown', 'message-quote'])
+    expect(ids).toEqual([
+      'message-copy-json',
+      'message-copy-markdown',
+      'message-paste',
+      'message-quote',
+    ])
     // The timestamp leads, ahead of every button.
     const timestamp = toolbar.querySelector(`.${toolHeaderTimestamp}`)
     expect(timestamp).not.toBeNull()
@@ -774,7 +790,7 @@ describe('thinking message toolbar buttons', () => {
 
     render(() => (
       <PreferencesProvider>
-        <MessageBubble message={msg} onReply={() => {}} />
+        <MessageBubble message={msg} selectionDestination={testSelectionDestination()} />
       </PreferencesProvider>
     ))
 
@@ -782,7 +798,12 @@ describe('thinking message toolbar buttons', () => {
     const ids = [
       ...toolbar.querySelectorAll('[data-testid]'),
     ].map(el => el.getAttribute('data-testid'))
-    expect(ids).toEqual(['message-quote', 'message-copy-markdown', 'message-copy-json'])
+    expect(ids).toEqual([
+      'message-quote',
+      'message-copy-json',
+      'message-paste',
+      'message-copy-markdown',
+    ])
     const timestamp = toolbar.querySelector(`.${toolHeaderTimestamp}`)
     expect(timestamp).not.toBeNull()
     expect(timestamp!.compareDocumentPosition(screen.getByTestId('message-quote')))
@@ -846,7 +867,7 @@ describe('thinking message toolbar buttons', () => {
 
     render(() => (
       <PreferencesProvider>
-        <MessageBubble message={msg} onReply={onReply} premeasureMode />
+        <MessageBubble message={msg} selectionDestination={testSelectionDestination(onReply)} premeasureMode />
       </PreferencesProvider>
     ))
 
@@ -880,7 +901,7 @@ describe('thinking message toolbar buttons', () => {
 
     render(() => (
       <PreferencesProvider>
-        <MessageBubble message={msg} onReply={() => {}} />
+        <MessageBubble message={msg} selectionDestination={testSelectionDestination()} />
       </PreferencesProvider>
     ))
 
@@ -933,7 +954,7 @@ describe('thinking message expansion preference', () => {
 
     render(() => (
       <PreferencesProvider>
-        <MessageBubble message={msg} onReply={() => {}} />
+        <MessageBubble message={msg} selectionDestination={testSelectionDestination()} />
       </PreferencesProvider>
     ))
   }
@@ -983,7 +1004,7 @@ describe('thinking message expansion preference', () => {
         <>
           <button onClick={() => prefs.setExpandAgentThoughts(false)}>collapse-default</button>
           <button onClick={() => prefs.setExpandAgentThoughts(true)}>expand-default</button>
-          <MessageBubble message={msg} onReply={() => {}} />
+          <MessageBubble message={msg} selectionDestination={testSelectionDestination()} />
         </>
       )
     }
@@ -2448,7 +2469,7 @@ describe('edit/write tool_use rendering', () => {
           <MessageContextMenuHostProvider>
             <MessageBubble
               message={msg}
-              onReply={() => {}}
+              selectionDestination={testSelectionDestination()}
               {...(opts.premeasureMode !== undefined
                 ? { premeasureMode: opts.premeasureMode }
                 : {})}
@@ -2768,7 +2789,7 @@ describe('edit/write tool_use rendering', () => {
     it('renders without a host, so a bare bubble is unaffected', () => {
       const { container } = render(() => (
         <PreferencesProvider>
-          <MessageBubble message={agentMsg()} onReply={() => {}} />
+          <MessageBubble message={agentMsg()} selectionDestination={testSelectionDestination()} />
         </PreferencesProvider>
       ))
 
@@ -2812,7 +2833,7 @@ describe('tool row toolbar labels', () => {
 
     render(() => (
       <PreferencesProvider>
-        <MessageBubble message={msg} onReply={() => {}} />
+        <MessageBubble message={msg} selectionDestination={testSelectionDestination()} />
       </PreferencesProvider>
     ))
 
@@ -2826,12 +2847,30 @@ describe('tool row toolbar labels', () => {
 // ---------------------------------------------------------------------------
 
 describe('tool row quote', () => {
+  it('omits composer actions when a message has no writable destination', () => {
+    const msg = makeMsg({
+      source: MessageSource.AGENT,
+      content: rawContent({
+        type: 'assistant',
+        message: {
+          content: [
+            { type: 'text', text: 'This message is quotable.' },
+          ],
+        },
+      }),
+    })
+    render(() => <PreferencesProvider><MessageBubble message={msg} /></PreferencesProvider>)
+    expect(screen.getByTestId('message-toolbar')).toBeInTheDocument()
+    expect(screen.queryByTestId('message-quote')).toBeNull()
+    expect(screen.queryByTestId('message-paste')).toBeNull()
+  })
+
   /** Return the text that Quote supplies after the test renders and clicks one bubble. */
   function quoteOf(msg: ReturnType<typeof makeMsg>): string[] {
     const quoted: string[] = []
     render(() => (
       <PreferencesProvider>
-        <MessageBubble message={msg} onReply={text => quoted.push(text)} />
+        <MessageBubble message={msg} selectionDestination={testSelectionDestination(text => quoted.push(text))} />
       </PreferencesProvider>
     ))
     fireEvent.click(screen.getByTestId('message-quote'))

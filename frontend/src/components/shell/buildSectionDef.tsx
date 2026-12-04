@@ -106,7 +106,7 @@ export interface SectionDefContext {
   fileTreePath: string
   onFileSelect: (path: string) => void
   onFileOpen: ((path: string, openSource?: GitFilterTab) => void) | undefined
-  onFileMention: ((path: string) => void) | undefined
+  allowFileMention: boolean
   onOpenTerminal: ((dirPath: string) => void) | undefined
   gitStatusStore: ReturnType<typeof createRepoGitStore>
   /** Always provided via a reactive getter; undefined when no file tab is active. */
@@ -371,9 +371,7 @@ export function buildSectionDef(
             {...(ctx.onFileOpen !== undefined
               ? { onFileOpen: ctx.onFileOpen }
               : {})}
-            {...(ctx.onFileMention !== undefined
-              ? { onMention: ctx.onFileMention }
-              : {})}
+            allowMention={ctx.allowFileMention}
             {...(ctx.onOpenTerminal !== undefined
               ? { onOpenTerminal: ctx.onOpenTerminal }
               : {})}

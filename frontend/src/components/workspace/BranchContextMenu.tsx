@@ -6,12 +6,14 @@ import type { ChangeBranchMode } from '~/hooks/useGitModeState'
 import { createSignal, Show } from 'solid-js'
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
+import { MentionInChatMenuItem } from '~/components/common/MentionInChatMenuItem'
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
 import { NewTabMenuItems } from '~/components/common/NewTabMenuItems'
 import { workingTreeDeleteLabel } from '~/components/common/WorkingTree'
 import { useAvailableProviders } from '~/hooks/useAvailableProviders'
 import { useAvailableShells } from '~/hooks/useAvailableShells'
 import { GitMode, gitModeMenuLabel } from '~/hooks/useGitModeState'
+import { escapeMarkdownProse, formatFileMention } from '~/lib/quoteUtils'
 import { dangerMenuItem } from '~/styles/shared.css'
 import { RepositoryMenuItems } from './RepositoryMenuItems'
 
@@ -25,6 +27,8 @@ interface BranchContextMenuProps extends ContextMenuTargetProps {
    * and that is a different machine whenever the row is on another one.
    */
   'workerId': string
+  'branchName'?: string | undefined
+  'checkoutPath'?: string | undefined
   /**
    * True iff the row's checkout is a linked worktree. It labels the DELETE item
    * only: deleting a worktree removes a whole directory, and calling that
@@ -47,7 +51,7 @@ interface BranchContextMenuProps extends ContextMenuTargetProps {
    */
   'repository'?: () => RepositoryCheckout
   /**
-   * Why EVERY item is unusable, or undefined when they are usable. Each action
+   * Why branch management and tab creation are unavailable, if they are. Each action
    * runs on the Worker the repository is on -- one reads the branch state,
    * another mutates it, and the rest start an agent or a terminal there -- so
    * one reason disables the whole menu rather than one item at a time.
@@ -141,6 +145,26 @@ export const BranchContextMenu: Component<BranchContextMenuProps> = (props) => {
       {changeItem(GitMode.SwitchBranch)}
       {changeItem(GitMode.CreateBranch)}
       {changeItem(GitMode.CreateWorktree)}
+      <Show when={menuOpen() && props.branchName}>
+        {branchName => (
+          <MentionInChatMenuItem
+            source={{ workerId: props.workerId, gitToplevel: props.checkoutPath }}
+            text={(destination) => {
+              const path = props.checkoutPath
+                ? formatFileMention(destination.formatSourcePath(props.checkoutPath))
+                : undefined
+              const name = escapeMarkdownProse(branchName())
+              if (props.isWorktree && path)
+                return `Worktree ${path} (branch ${name})`
+              return path
+                ? `Branch ${name} at ${path}`
+                : `Branch ${name}`
+            }}
+            testId="branch-mention-button"
+            separatorBefore
+          />
+        )}
+      </Show>
       <hr />
       <DisabledReasonMenuItem
         reason={props.disabledReason}
@@ -165,10 +189,8 @@ export const BranchContextMenu: Component<BranchContextMenuProps> = (props) => {
         onNewTerminalWithShell={shell => props.actions.onNewTerminalWithShell(shell)}
         onNewTerminalAdvanced={() => props.actions.onNewTerminalAdvanced()}
       />
-      {/* `disabledReason` deliberately does NOT reach this block. Every item
-          in it either copies text the browser already holds or acts on THIS
-          machine, so an offline Worker leaves all of it usable while it
-          disables everything above. */}
+      {/* Repository commands use the checkout details already available to the menu.
+          They do not need a live connection to the checkout's Worker. */}
       {/* Mounted on OPEN, unlike everything above it. One of these menus
           exists per branch row of every workspace, and this block builds a
           resource of its own -- so an eager mount pays for a probe context

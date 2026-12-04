@@ -11,6 +11,7 @@ import type { EpisodeHeaderNavigation } from './timeline/EpisodeHeader'
 import type { ReadPositionDeps } from './timeline/readPosition'
 import type { ChatLoadedRows, ChatScrollState, PaginationCallbacks, UseChatScrollResult } from './useChatScroll'
 import type { ChatVirtualizerRange } from './useChatVirtualizer'
+import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { TodoItem } from '~/models/todo'
 import type { LiveModelAPIRetry } from '~/stores/agentSession.store'
@@ -28,7 +29,6 @@ import { Tooltip } from '~/components/common/Tooltip'
 import { usePreferences } from '~/context/PreferencesContext'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { messageSpanIdentity } from '~/lib/messageSpan'
-import { formatChatQuote } from '~/lib/quoteUtils'
 import { onSyntaxThemeChange } from '~/lib/syntaxThemeStore'
 import { motion } from '~/styles/tokens'
 import { AgentStartupBanner } from './AgentStartupBanner'
@@ -285,10 +285,7 @@ interface ChatViewProps {
   onScrollApiReady?: (api: ChatScrollApi) => void
   /** Monotonic counter that increments on every addMessage (including thread merges). */
   messageVersion?: number
-  /** Called when the user quotes selected text in a chat message. */
-  onQuote?: (text: string) => void
-  /** Called when the user clicks the reply button on an assistant message. */
-  onReply?: (quotedText: string) => void
+  selectionDestination?: SelectionDestination | undefined
   /** Shared message and entity resolver for this agent. */
   messageContext?: MessageContextResolver
   /** Agent status / startup / thinking telemetry (see AgentLifecycleProps). */
@@ -986,9 +983,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
       {...(props.homeDir !== undefined
         ? { homeDir: props.homeDir }
         : {})}
-      {...(props.onReply !== undefined
-        ? { onReply: props.onReply }
-        : {})}
+      selectionDestination={props.selectionDestination}
       premeasureMode={premeasureMode}
       pending={entry.pending}
       readiness={readiness}
@@ -1509,7 +1504,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
               <div class={styles.messageListSpacer} />
               <SelectionQuotePopover
                 class={styles.messageListSelectionRoot}
-                onQuote={text => props.onQuote?.(formatChatQuote(text))}
+                destination={props.selectionDestination}
                 onSelectionActiveChange={setTextSelectionActive}
               >
                 <div class={styles.messageListContent}>

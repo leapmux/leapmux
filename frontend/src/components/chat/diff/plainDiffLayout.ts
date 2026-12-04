@@ -17,6 +17,8 @@ export type PlainDiffLineKind = 'context' | 'addition' | 'deletion'
 export interface PlainDiffLineSlot {
   kind: 'line'
   lineNumber: string
+  alternateLineNumber?: string
+  unifiedIndex: number
   lineKind: PlainDiffLineKind
   text: string
   cut: boolean
@@ -91,15 +93,18 @@ function projectDiffToPlainLayout(
   const formatLine = (raw: string): { text: string, cut: boolean } =>
     formatPierrePlainLine(stripTrailingLf(raw), lineLimit, stripPrefix)
 
+  let nextUnifiedIndex = 0
   const makeLineSlot = (
     raw: string,
     lineNumber: number,
     lineKind: PlainDiffLineKind,
+    unifiedIndex = nextUnifiedIndex++,
   ): PlainDiffLineSlot => {
     const { text, cut } = formatLine(raw)
     return {
       kind: 'line',
       lineNumber: String(lineNumber),
+      unifiedIndex,
       lineKind,
       text,
       cut,
@@ -123,23 +128,19 @@ function projectDiffToPlainLayout(
   }
 
   const pushContextRow = (delIndex: number, delNum: number, addIndex: number, addNum: number): void => {
-    const { text, cut } = formatLine(source.readAdditionLine(addIndex))
+    const after = makeLineSlot(source.readAdditionLine(addIndex), addNum, 'context')
+    const alternateLineNumber = String(delNum)
     if (isSplit) {
       splitItems.push({
         kind: 'row',
         left: {
-          kind: 'line',
-          lineNumber: String(delNum),
-          lineKind: 'context',
-          text,
-          cut,
+          ...after,
+          lineNumber: alternateLineNumber,
+          alternateLineNumber: after.lineNumber,
         },
         right: {
-          kind: 'line',
-          lineNumber: String(addNum),
-          lineKind: 'context',
-          text,
-          cut,
+          ...after,
+          alternateLineNumber,
         },
       })
     }
@@ -147,11 +148,8 @@ function projectDiffToPlainLayout(
       unifiedItems.push({
         kind: 'row',
         slot: {
-          kind: 'line',
-          lineNumber: String(addNum),
-          lineKind: 'context',
-          text,
-          cut,
+          ...after,
+          alternateLineNumber,
         },
       })
     }
@@ -173,6 +171,7 @@ function projectDiffToPlainLayout(
     }
     else {
       pushSeparator(count, edge.first, edge.last)
+      nextUnifiedIndex += count
     }
   }
 
@@ -265,14 +264,17 @@ function projectDiffToPlainLayout(
         }
         else {
           const rows = Math.max(block.deletions, block.additions)
+          const firstDeletion = nextUnifiedIndex
+          const firstAddition = firstDeletion + block.deletions
+          nextUnifiedIndex = firstAddition + block.additions
           for (let i = 0; i < rows; i++) {
             splitItems.push({
               kind: 'row',
               left: i < block.deletions
-                ? makeLineSlot(source.readDeletionLine(delIndex + i), delNum + i, 'deletion')
+                ? makeLineSlot(source.readDeletionLine(delIndex + i), delNum + i, 'deletion', firstDeletion + i)
                 : { kind: 'buffer' },
               right: i < block.additions
-                ? makeLineSlot(source.readAdditionLine(addIndex + i), addNum + i, 'addition')
+                ? makeLineSlot(source.readAdditionLine(addIndex + i), addNum + i, 'addition', firstAddition + i)
                 : { kind: 'buffer' },
             })
           }

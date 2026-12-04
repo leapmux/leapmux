@@ -33,7 +33,7 @@ function setup() {
 }
 
 /**
- * The wiring `insertIntoMruAgentEditor` needs, built once instead of hand-copied
+ * The wiring the selection destination resolver needs, built once instead of hand-copied
  * at three call sites (TileRenderer's quote and mention handlers, and the
  * sidebar's file mention).
  */
@@ -74,7 +74,7 @@ describe('mruAgentEditorDeps', () => {
    * `AppShell.activeTab` reads `activeTabForTile(focusedTileId())`, so an agent
    * promoted in a tile the user is not focused on would receive the inserted
    * text while the centre pane, `getCurrentTabContext` and every tab shortcut
-   * kept answering for a different tab. `insertIntoMruAgentEditor` already
+   * kept answering for a different tab. The editor registry already
    * pulls DOM focus into that editor, so carrying tile focus is what makes the
    * two agree.
    */

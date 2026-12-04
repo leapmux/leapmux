@@ -342,7 +342,7 @@ export function ReadResultView(props: {
   })
 
   return (
-    <div class={codeViewContainer} data-code-view="">
+    <div class={codeViewContainer} data-code-view="" data-file-path={props.filePath}>
       <Show when={lines().length > 0}>
         <Show when={pierre.showPlain()}>
           <PlainReadBody

@@ -1,6 +1,7 @@
 import type { JSX } from 'solid-js'
 import type { NumberedFileLine } from '../chat/model/readFileResult'
 import type { MarkdownRenderContext } from '~/components/chat/renderContext'
+import type { SelectionDestination } from '~/components/common/selectionDestination'
 import { createMemo, createSignal } from 'solid-js'
 import { ReadResultView } from '~/components/chat/results/ReadResultView'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
@@ -10,7 +11,7 @@ export function TextFileView(props: {
   content: Uint8Array
   filePath: string
   totalSize: number
-  onQuote?: (text: string, startLine?: number, endLine?: number) => void
+  selectionDestination?: SelectionDestination | undefined
 }): JSX.Element {
   const [textSelectionActive, setTextSelectionActive] = createSignal(false)
   const readContext: MarkdownRenderContext = { textSelectionActive }
@@ -30,7 +31,8 @@ export function TextFileView(props: {
   return (
     <div class={styles.textViewContainer}>
       <SelectionQuotePopover
-        onQuote={(text, startLine, endLine) => props.onQuote?.(text, startLine, endLine)}
+        destination={props.selectionDestination}
+        sourceFilePath={props.filePath}
         onSelectionActiveChange={setTextSelectionActive}
       >
         <ReadResultView

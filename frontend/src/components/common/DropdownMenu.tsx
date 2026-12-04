@@ -4,6 +4,7 @@ import type { PopoverAnchor, PopoverPositionOptions } from '~/lib/popoverPositio
 import type { VisualViewportChange } from '~/lib/visualViewport'
 import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
+import { createStableContext } from '~/lib/createStableContext'
 import { calcPopoverPosition } from '~/lib/popoverPosition'
 import { createRafCoalescer } from '~/lib/rafCoalesce'
 import { subscribeVisualViewport } from '~/lib/visualViewport'
@@ -12,6 +13,8 @@ import { clippedText, menuItemContent, menuItemDetail } from '~/styles/shared.cs
 import { ClippedText } from './ClippedText'
 import { attachContextMenuGesture, holdIsOverMenu, pressAnchorRect } from './contextMenuGesture'
 import { dismissActiveTooltip } from './Tooltip'
+
+export const DropdownMenuOpen = createStableContext<Accessor<boolean> | undefined>('common/DropdownMenuOpen')
 
 /**
  * Marks a dropdown's trigger element. An enclosing popover's dismiss handler
@@ -1211,7 +1214,9 @@ export function DropdownMenu(props: DropdownMenuProps) {
             popoverEl.hidePopover()
         }}
       >
-        {props.children}
+        <DropdownMenuOpen.Provider value={isOpen}>
+          {props.children}
+        </DropdownMenuOpen.Provider>
       </Dynamic>
     </ot-dropdown>
   )

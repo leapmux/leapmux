@@ -191,7 +191,9 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
           <hr />
         </Show>
         <RepositoryMenuItems
+          allowMention={!props.isArchived}
           checkout={() => ({
+            workerId: repo.startPoint.workerId,
             gitToplevel: repo.startPoint.gitToplevel,
             originUrl: repoGitView(
               { workerId: repo.startPoint.workerId, gitToplevel: repo.startPoint.gitToplevel },

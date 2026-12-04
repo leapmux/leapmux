@@ -2,6 +2,7 @@ import type { RepositoryCheckout } from './RepositoryMenuItems'
 import type { ExternalApp } from '~/api/platformBridge'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { _resetExternalAppCacheForTests } from '~/lib/externalApps'
 import { editorApp, fileManagerApp } from '~/test-support/externalAppFixtures'
 import { RepositoryMenuItems } from './RepositoryMenuItems'
@@ -108,6 +109,25 @@ afterEach(() => {
 })
 
 describe('RepositoryMenuItems', () => {
+  it('mentions the chosen checkout inline and retains the repository copy actions', () => {
+    const insert = vi.fn(() => true)
+    const resolve = vi.fn(() => ({
+      title: 'Repository agent',
+      insert,
+      formatSourcePath: () => '.',
+    }))
+    const checkout = { ...LOCAL, isLocal: false, workerId: 'worker-1' }
+    render(() => (
+      <ContextSelectionComposer.Provider value={resolve}>
+        <menu data-testid="host"><RepositoryMenuItems checkout={() => checkout} /></menu>
+      </ContextSelectionComposer.Provider>
+    ))
+    expect(items()).toEqual(['Mention in chat', 'Copy repository URL', 'Copy repository path'])
+    screen.getByTestId('repository-mention-button').click()
+    expect(resolve).toHaveBeenCalledWith(checkout)
+    expect(insert).toHaveBeenCalledExactlyOnceWith('Repository @.', 'inline')
+  })
+
   it('offers every row for a local checkout with an origin', async () => {
     await renderItems(LOCAL, [
       editorApp('vscode', 'Visual Studio Code'),
@@ -151,14 +171,18 @@ describe('RepositoryMenuItems', () => {
   it('copies the checkout path, not the origin URL', async () => {
     await renderItems(LOCAL)
 
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy repository path', hidden: true }))
+    const item = screen.getByRole('menuitem', { name: 'Copy repository path', hidden: true })
+    expect(item.querySelector('svg')).toBeInTheDocument()
+    fireEvent.click(item)
     expect(copyTextMock).toHaveBeenCalledWith('/home/me/leapmux')
   })
 
   it('copies the origin URL from its own row', async () => {
     await renderItems(LOCAL)
 
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy repository URL', hidden: true }))
+    const item = screen.getByRole('menuitem', { name: 'Copy repository URL', hidden: true })
+    expect(item.querySelector('svg')).toBeInTheDocument()
+    fireEvent.click(item)
     expect(copyTextMock).toHaveBeenCalledWith('https://example.com/o/r.git')
   })
 
