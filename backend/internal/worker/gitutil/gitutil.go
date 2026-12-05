@@ -827,3 +827,21 @@ func SplitNUL(data []byte) []string {
 	}
 	return parts
 }
+
+// NewReviewedGitCmd builds a command for an isolated reviewed push. Its process
+// environment excludes Git overrides, trace settings and routing overrides.
+func NewReviewedGitCmd(ctx context.Context, configHome string, args ...string) *exec.Cmd {
+	cmd := NewGitCmd(ctx, args...)
+	env := append([]string(nil), gitEnvPins...)
+	for _, name := range []string{"PATH", "SYSTEMROOT", "WINDIR", "TMPDIR", "TMP", "TEMP"} {
+		if value, ok := os.LookupEnv(name); ok {
+			env = append(env, name+"="+value)
+		}
+	}
+	cmd.Env = append(env,
+		"HOME="+configHome, "USERPROFILE="+configHome, "XDG_CONFIG_HOME="+configHome,
+		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull,
+		"GIT_ALLOW_PROTOCOL=https",
+	)
+	return cmd
+}

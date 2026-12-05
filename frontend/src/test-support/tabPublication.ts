@@ -24,21 +24,25 @@ export function createCanonicalTabPublisher(harness: TestBridgeHandle) {
     harness.pending.consumeRemote(newBatch(ops))
   }
 
-  function receipt(type: TabType, id: string, at: { workspaceId?: string, tileId?: string, position?: string } = {}) {
+  function receipt(type: TabType, id: string, at: { workspaceId?: string, tileId?: string, position?: string, parentTabId?: string } = {}) {
     return create(PublishedTabSchema, {
       tab: { tabType: type, tabId: id },
       workspaceId: at.workspaceId ?? harness.workspaceId,
       tileId: at.tileId ?? harness.rootTileId,
       position: at.position ?? 'n',
+      parentTabId: at.parentTabId ?? '',
     })
   }
 
-  function publish(type: TabType, id: string, at: { workspaceId?: string, tileId?: string, workerId?: string, position?: string, presentation?: TabPresentation | undefined } = {}) {
+  function publish(type: TabType, id: string, at: { workspaceId?: string, tileId?: string, workerId?: string, position?: string, parentTabId?: string, nativeRootAgentId?: string, presentation?: TabPresentation | undefined } = {}) {
     const result = receipt(type, id, at)
     const ops = [
       setTabTileId(context, type, id, result.tileId),
       setTabPosition(context, type, id, result.position),
       setTabWorkerId(context, type, id, at.workerId ?? 'w1'),
+      presentationOp(type, id, at.nativeRootAgentId
+        ? { case: 'nativeRootAgentId', value: at.nativeRootAgentId }
+        : { case: 'parentTabId', value: result.parentTabId }),
     ]
     const preferences = at.presentation
     if (preferences?.displayMode !== undefined)
@@ -85,6 +89,7 @@ export function createCanonicalTabPublisher(harness: TestBridgeHandle) {
       workerId,
       tileId,
       workspaceId: placement.workspaceId,
+      parentTabId: placement.parentTabId,
       presentation: creation.presentation,
     })
   }

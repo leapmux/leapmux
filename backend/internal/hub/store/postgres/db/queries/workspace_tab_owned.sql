@@ -2,22 +2,23 @@
 -- The update branch must set rendered too, or a flip of the flag alone is lost.
 -- The composite workspace key is checked on the update branch as well, so a
 -- row cannot move into a workspace its user does not own.
-INSERT INTO workspace_tab_owned (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, rendered)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO workspace_tab_owned (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, parent_tab_id, rendered)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT (user_id, tab_id) DO UPDATE SET
     workspace_id = EXCLUDED.workspace_id,
     tab_type     = EXCLUDED.tab_type,
     worker_id    = EXCLUDED.worker_id,
     tile_id      = EXCLUDED.tile_id,
     position     = EXCLUDED.position,
+    parent_tab_id = EXCLUDED.parent_tab_id,
     rendered     = EXCLUDED.rendered;
 
 -- BulkUpsertOwnedTabs inserts N rows in one round-trip, parallel arrays
--- expanded via UNNEST. The caller passes eight equal-length slices;
+-- expanded via UNNEST. The caller passes nine equal-length slices;
 -- shorter slices truncate the row count (UNNEST stops at the shortest
 -- column), but the adapter guards length parity before invoking sqlc.
 -- name: BulkUpsertOwnedTabs :exec
-INSERT INTO workspace_tab_owned (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, rendered)
+INSERT INTO workspace_tab_owned (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, parent_tab_id, rendered)
 SELECT unnest(sqlc.arg(user_ids)::TEXT[]),
        unnest(sqlc.arg(workspace_ids)::TEXT[]),
        unnest(sqlc.arg(tab_types)::INTEGER[]),
@@ -25,6 +26,7 @@ SELECT unnest(sqlc.arg(user_ids)::TEXT[]),
        unnest(sqlc.arg(worker_ids)::TEXT[]),
        unnest(sqlc.arg(tile_ids)::TEXT[]),
        unnest(sqlc.arg(positions)::TEXT[]),
+       unnest(sqlc.arg(parent_tab_ids)::TEXT[]),
        unnest(sqlc.arg(rendered_flags)::BOOLEAN[])
 ON CONFLICT (user_id, tab_id) DO UPDATE SET
     workspace_id = EXCLUDED.workspace_id,
@@ -32,6 +34,7 @@ ON CONFLICT (user_id, tab_id) DO UPDATE SET
     worker_id    = EXCLUDED.worker_id,
     tile_id      = EXCLUDED.tile_id,
     position     = EXCLUDED.position,
+    parent_tab_id = EXCLUDED.parent_tab_id,
     rendered     = EXCLUDED.rendered;
 
 -- BulkDeleteOwnedTabs deletes N (user_id, tab_id) pairs in one

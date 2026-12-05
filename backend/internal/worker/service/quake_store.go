@@ -31,6 +31,7 @@ type QuakeTerminalStore struct {
 	mu          sync.Mutex
 	byID        map[string]*QuakeTerminal
 	byDir       map[string]*QuakeTerminal
+	retiring    map[string]*QuakeTerminal
 	closedIDs   map[string]struct{}
 	closedOrder []string
 
@@ -44,6 +45,7 @@ func NewQuakeTerminalStore() *QuakeTerminalStore {
 	return &QuakeTerminalStore{
 		byID:      make(map[string]*QuakeTerminal),
 		byDir:     make(map[string]*QuakeTerminal),
+		retiring:  make(map[string]*QuakeTerminal),
 		closedIDs: make(map[string]struct{}),
 	}
 }
@@ -189,6 +191,42 @@ func (s *QuakeTerminalStore) SetStartupError(id, errMsg string) bool {
 func (s *QuakeTerminalStore) Delete(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.unregister(id)
+}
+
+func (s *QuakeTerminalStore) beginRetirement(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.byID[id]
+	if entry == nil {
+		return false
+	}
+	s.retiring[id] = entry
+	s.unregister(id)
+	return true
+}
+
+func (s *QuakeTerminalStore) finishRetirement(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.retiring, id)
+}
+
+func (s *QuakeTerminalStore) referencedDirectories() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dirs := make([]string, 0, len(s.byID)+len(s.retiring))
+	for _, q := range s.byID {
+		dirs = append(dirs, q.WorkingDir)
+	}
+	for _, q := range s.retiring {
+		dirs = append(dirs, q.WorkingDir)
+	}
+	return dirs
+}
+
+// unregister removes an active registration while the caller holds the store lock.
+func (s *QuakeTerminalStore) unregister(id string) {
 	q, ok := s.byID[id]
 	if !ok {
 		return

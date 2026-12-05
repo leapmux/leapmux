@@ -1378,6 +1378,7 @@ func TestInspectLastTabClose_WorktreeFileTabHoldsWorktree(t *testing.T) {
 			err := svc.TabPayloads.RevokeRow(context.Background(), "user-1", "file-tab-1")
 			return err == nil, err
 		},
+		nil,
 	)
 	require.Equal(t, "", closeResult.GetFailureMessage(), "FILE close must not report a failure")
 	count, err = svc.Queries.CountWorktreeTabs(context.Background(), wtID)
@@ -1892,6 +1893,7 @@ func TestCloseTabCommon_FileLastTabRemoveWorktree(t *testing.T) {
 			err := svc.TabPayloads.RevokeRow(context.Background(), "user-1", "file-only-tab")
 			return err == nil, err
 		},
+		nil,
 	)
 	require.Equal(t, "", result.GetFailureMessage(), "REMOVE on last FILE tab must succeed; got: %s / %s", result.GetFailureMessage(), result.GetFailureDetail())
 
@@ -6169,9 +6171,8 @@ func TestEnsureTrackedWorktreeWith_ProbesToFillSingleMissingHint(t *testing.T) {
 	assert.Equal(t, "partial-branch", row.BranchName, "missing branchName must be filled by the probe")
 }
 
-// Warm path: an existing DB row short-circuits before any hint or probe
-// logic runs. Synthetic hints supplied here must NOT replace the row.
-func TestEnsureTrackedWorktreeWith_ReturnsExistingRowBeforeProbingOrHinting(t *testing.T) {
+// A stale tracking row cannot attach to the checkout of another repository.
+func TestEnsureTrackedWorktreeWith_RefusesConflictingRepositoryHints(t *testing.T) {
 	t.Parallel()
 
 	svc, _, _ := setupTestService(t)
@@ -6185,9 +6186,8 @@ func TestEnsureTrackedWorktreeWith_ReturnsExistingRowBeforeProbingOrHinting(t *t
 
 	// Second call with bogus hints must return the same id and leave
 	// the row's fields unchanged.
-	secondID, err := svc.ensureTrackedWorktreeWith(context.Background(), wtDir, "/bogus", "/bogus/.git", "bogus-branch")
-	require.NoError(t, err)
-	assert.Equal(t, firstID, secondID, "warm path must reuse the existing row")
+	_, err = svc.ensureTrackedWorktreeWith(context.Background(), wtDir, "/bogus", "/bogus/.git", "bogus-branch")
+	require.ErrorIs(t, err, errTrackedWorktreeRepository)
 
 	row, err := svc.Queries.GetWorktreeByID(context.Background(), firstID)
 	require.NoError(t, err)
@@ -7118,7 +7118,7 @@ func assertUnconfirmedWorktreePreserved(t *testing.T, svc *Service, ctx context.
 			untracked[name] = content
 		}
 	}
-	result := svc.closeAgentTabCommon("user-1", tabID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink)
+	result := svc.closeAgentTabCommon("user-1", tabID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink, nil)
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, result.WorktreeRemoval)
 	if before != nil {
 		assert.DirExists(t, wt.WorktreePath)
@@ -7527,7 +7527,7 @@ func TestSubdirectorySymlinkUsesCanonicalGitTopLevel(t *testing.T) {
 		if !tc.prompt {
 			assert.Equal(t, leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_NONE, resp.Target)
 		}
-		closed := svc.closeAgentTabCommon("user-1", tc.id, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, dropWorktreeLink)
+		closed := svc.closeAgentTabCommon("user-1", tc.id, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, dropWorktreeLink, nil)
 		assert.Empty(t, closed.FailureMessage)
 	}
 }

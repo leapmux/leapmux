@@ -1,4 +1,5 @@
-import type { Component } from 'solid-js'
+import type { Component, JSX } from 'solid-js'
+import type { TabParentOptions } from './TabParentPicker'
 import type { AgentCreationSubmission } from './useTabCreation'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
@@ -26,11 +27,16 @@ import { GitMode } from '~/hooks/useGitModeState'
 import { useWorkerDialog } from '~/hooks/useWorkerDialog'
 import { formatErrorMessage } from '~/lib/errors'
 import { randomAgentTitle } from '~/lib/tabTitles'
+import { createTabParentDraft, TabParentPicker } from './TabParentPicker'
 
 interface NewAgentDialogProps {
+  parentOptions?: TabParentOptions | undefined
+  forkHeader?: JSX.Element
+  hideWorkerSelector?: boolean | undefined
   defaultWorkerId?: string
   defaultWorkingDir?: string
-  defaultAgentProvider?: AgentProvider
+  defaultAgentProvider?: AgentProvider | undefined
+  initialOptions?: Readonly<Record<string, string>> | undefined
   /**
    * When this returns a string, no tab can be placed right now (no
    * workspace, or its tree has not arrived): submit is disabled and the
@@ -52,6 +58,7 @@ interface NewAgentDialogProps {
 }
 
 export const NewAgentDialog: Component<NewAgentDialogProps> = (props) => {
+  const parentDraft = createTabParentDraft(() => props.parentOptions)
   const { submit: { submitting, error, setError, formHandler }, worker, gitMode, pathInfo } = useWorkerDialog({
     submit: { fallback: 'Failed to create agent' },
     worker: {
@@ -66,7 +73,12 @@ export const NewAgentDialog: Component<NewAgentDialogProps> = (props) => {
   })
   const tree = createDirectoryTreeState()
 
-  const { agentProvider, recordProviderUse, noProviders, picker } = useWorkerAgentProviderSelection(worker.workerId)
+  const providerSelection = useWorkerAgentProviderSelection(worker.workerId)
+  const { recordProviderUse, picker } = providerSelection
+  const agentProvider = () => props.defaultAgentProvider ?? providerSelection.agentProvider()
+  const noProviders = () => props.defaultAgentProvider === undefined
+    ? providerSelection.noProviders()
+    : !providerSelection.available().includes(props.defaultAgentProvider)
 
   const [startupChoice, setStartupChoice] = createSignal<{ provider: AgentProvider, values: Record<string, string> }>()
   const startupGroups = createMemo(() => {
@@ -77,9 +89,20 @@ export const NewAgentDialog: Component<NewAgentDialogProps> = (props) => {
   })
   const startupValues = () => {
     const choice = startupChoice()
-    return choice && choice.provider === agentProvider()
-      ? choice.values
-      : {}
+    const initial = Object.fromEntries(startupGroups().flatMap((group) => {
+      const value = props.initialOptions?.[group.id]
+      return value !== undefined && group.options.some(option => option.value === value)
+        ? [
+            [group.id, value],
+          ]
+        : []
+    }))
+    return choice?.provider === agentProvider()
+      ? {
+          ...initial,
+          ...choice?.values,
+        }
+      : initial
   }
   const setStartupValue = (id: string, value: string) => {
     const provider = agentProvider()
@@ -110,6 +133,8 @@ export const NewAgentDialog: Component<NewAgentDialogProps> = (props) => {
   const blockedReason = createMemo(() => props.blockedReason?.())
 
   const submitDisabled = () => {
+    if (parentDraft.issue())
+      return true
     // Hoisted so the spread narrows; the state takes no explicit undefined.
     const reason = blockedReason()
     return isAgentCreateDisabled({
@@ -134,6 +159,8 @@ export const NewAgentDialog: Component<NewAgentDialogProps> = (props) => {
     if (provider === undefined)
       throw new Error('No agent provider available')
     await props.onCreate({
+      parentTabId: parentDraft.parentTabId(),
+      onParentInvalid: parentDraft.invalidate,
       workerId: worker.workerId(),
       seedGitFromActiveTab: gitMode.gitMode() === GitMode.Current,
       request: {
@@ -152,6 +179,7 @@ export const NewAgentDialog: Component<NewAgentDialogProps> = (props) => {
         ...openAgentRequestOptions(provider),
         options: {
           ...openAgentRequestOptions(provider).options,
+          ...props.initialOptions,
           ...resolveStartupOptionValues(startupGroups(), startupValues()),
         },
         gitSetup: gitMode.toGitSetup(),
@@ -171,7 +199,7 @@ export const NewAgentDialog: Component<NewAgentDialogProps> = (props) => {
 
   return (
     <WorkerCreationDialogShell
-      title="New agent"
+      title={props.forkHeader ? 'Fork agent' : 'New agent'}
       worker={worker}
       submitting={submitting.loading()}
       error={error()}
@@ -182,16 +210,20 @@ export const NewAgentDialog: Component<NewAgentDialogProps> = (props) => {
         <DialogFormFooter
           submitting={submitting.loading()}
           submitDisabled={submitDisabled()}
-          submitLabel="Create"
+          submitLabel={props.forkHeader ? 'Fork agent' : 'Create'}
           submittingLabel="Creating..."
           onClose={() => props.onClose()}
         />
       )}
     >
+      {props.forkHeader}
+      <Show when={props.parentOptions}>
+        <TabParentPicker draft={parentDraft} disabled={submitting.loading()} />
+      </Show>
       <DialogTopSection>
         <DialogTopRow>
-          <WorkerSelector state={worker} />
-          <AgentProviderSelector {...picker} />
+          <Show when={!props.hideWorkerSelector}><WorkerSelector state={worker} /></Show>
+          <Show when={!props.forkHeader}><AgentProviderSelector {...picker} /></Show>
         </DialogTopRow>
         <TitleInput state={title} />
         <AgentStartupOptions groups={startupGroups()} selected={startupValues()} onChange={setStartupValue} disabled={submitting.loading()} />
@@ -201,12 +233,14 @@ export const NewAgentDialog: Component<NewAgentDialogProps> = (props) => {
         left={<DirectorySelector state={worker} tree={tree} repoGitStore={props.repoGitStore} />}
         right={(
           <>
-            <ResumeSessionField
-              state={sessionId}
-              workerId={worker.workerId()}
-              workingDir={worker.workingDir()}
-              agentProvider={agentProvider()}
-            />
+            <Show when={!props.forkHeader}>
+              <ResumeSessionField
+                state={sessionId}
+                workerId={worker.workerId()}
+                workingDir={worker.workingDir()}
+                agentProvider={agentProvider()}
+              />
+            </Show>
             <Show when={worker.workerId()}>
               <GitOptionsLoader gitInfo={pathInfo}>
                 {() => (

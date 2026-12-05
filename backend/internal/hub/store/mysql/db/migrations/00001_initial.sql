@@ -419,6 +419,7 @@ CREATE TABLE workspace_tab_owned (
     worker_id    VARCHAR(255) NOT NULL,
     tile_id      VARCHAR(255) NOT NULL,
     position     TEXT NOT NULL,
+    parent_tab_id VARCHAR(255) NOT NULL DEFAULT '',
     -- No DEFAULT: SQL that omits it fails instead of storing "not rendered".
     rendered     BOOLEAN NOT NULL,
     PRIMARY KEY (user_id, tab_id),
@@ -768,8 +769,8 @@ CREATE TABLE worker_tab_publications (
     request_hash VARBINARY(32) NOT NULL CHECK (length(request_hash) = 32),
     response_payload LONGBLOB NOT NULL,
     PRIMARY KEY (user_id, worker_id, tab_id),
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-    FOREIGN KEY (worker_id) REFERENCES workers(id) ON DELETE CASCADE
+    UNIQUE (user_id, tab_id),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) COLLATE=utf8mb4_bin;
 
 CREATE INDEX idx_worker_tab_publications_worker ON worker_tab_publications(worker_id);

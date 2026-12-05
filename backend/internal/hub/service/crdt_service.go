@@ -90,13 +90,17 @@ func (s *CRDTService) SubmitOps(
 	if err != nil {
 		return nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("get manager: %w", err))
 	}
+	tabAuthorization := &crdt.TabSubmitAuthorization{Scopes: user.Scopes}
+	if user.Credential.SessionID() != "" || user.SoloAuthenticated() {
+		tabAuthorization.WorkerRetired = s.tabWorkerRetired
+	}
 	results, err := mgr.Submit(ctx, crdt.SubmitInput{
-
 		Batches:                 req.GetBatches(),
 		PrincipalID:             user.ID.String(),
 		OriginClient:            user.ID.String(),
 		WorkerScope:             submitWorkerBound(user, workerScope),
 		CanCloseArtifactViewers: canCloseArtifactViewers(user),
+		TabAuthorization:        tabAuthorization,
 	})
 	if err != nil {
 		return nil, wrappedConnectError(connect.CodeInternal, err)
@@ -133,6 +137,16 @@ func (s *CRDTService) CloseArtifactViewer(
 	return &leapmuxv1.CloseArtifactViewerResponse{}, nil
 }
 
+func (s *CRDTService) tabWorkerRetired(ctx context.Context, workerID string) (bool, error) {
+	if workerID == "" {
+		return false, nil
+	}
+	_, err := s.store.Workers().GetByID(ctx, workerID)
+	if errors.Is(err, store.ErrNotFound) {
+		return true, nil
+	}
+	return false, err
+}
 // GetMaterialized returns a one-shot snapshot of the per-user CRDT
 // projection. This is the unary equivalent of the `/ws/userevents`
 // initial UserMaterialized event -- useful for CLI callers that submit one

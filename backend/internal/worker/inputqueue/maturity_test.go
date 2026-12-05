@@ -161,7 +161,7 @@ func TestMaturityWaitsForDrainRecoveredAfterRecovery(t *testing.T) {
 	waitForDrainToSettle(t, manager, "agent-1")
 	assert.Empty(t, dispatchedIDs(dispatcher), "a recovered queue waits for DrainRecovered")
 
-	require.NoError(t, manager.DrainRecovered(t.Context()))
+	require.NoError(t, manager.DrainRecovered(t.Context(), approveRecoveredQueue))
 	eventuallyDispatches(t, dispatcher, []string{"recovered"})
 }
 
@@ -190,7 +190,7 @@ func TestMaturityWaitsForRecoveryAdmissionDuringPublication(t *testing.T) {
 	require.NoError(t, manager.RecoverState(t.Context(), nil))
 	require.True(t, published)
 	assert.Empty(t, dispatchedIDs(dispatcher), "publication must not dispatch before owner reconciliation")
-	require.NoError(t, manager.DrainRecovered(t.Context()))
+	require.NoError(t, manager.DrainRecovered(t.Context(), approveRecoveredQueue))
 	eventuallyDispatches(t, dispatcher, []string{"recovered"})
 }
 
@@ -454,7 +454,7 @@ func TestMaturityRecoveryRestoresTheTimer(t *testing.T) {
 	managerTwo := NewManager(NewStore(database, second), dispatcher, &recordingObserver{})
 	t.Cleanup(managerTwo.StopAndWait)
 	require.NoError(t, managerTwo.RecoverState(t.Context(), nil))
-	require.NoError(t, managerTwo.DrainRecovered(t.Context()))
+	require.NoError(t, managerTwo.DrainRecovered(t.Context(), approveRecoveredQueue))
 	waitForDrainToSettle(t, managerTwo, "agent-1")
 	assert.Empty(t, dispatchedIDs(dispatcher), "a future head waits for its deadline after recovery")
 

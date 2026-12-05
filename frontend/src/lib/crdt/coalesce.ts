@@ -152,6 +152,8 @@ const TAB_POLICY: Record<FieldCase<SetTabRegisterOp>, RegisterPolicy> = {
   displayMode: 'LWW_NOT_COALESCED',
   fileViewMode: 'LWW_NOT_COALESCED',
   fileDiffBase: 'LWW_NOT_COALESCED',
+  parentTabId: 'LWW_NOT_COALESCED',
+  nativeRootAgentId: 'LWW_NOT_COALESCED',
 }
 
 const FLOATING_WINDOW_POLICY: Record<FieldCase<SetFloatingWindowRegisterOp>, RegisterPolicy> = {

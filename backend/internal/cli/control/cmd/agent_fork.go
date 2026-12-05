@@ -246,6 +246,7 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 		}
 		var openErr error
 		result, openErr = openAgentAndAddTab(timed.ctx, s.c, w, openAgentArgs{
+			ParentTabID:      p.ParentTabID,
 			WorkspaceID:      p.WorkspaceID,
 			WorkerID:         p.WorkerID,
 			TileID:           p.TileID,
@@ -285,20 +286,30 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 			return nil, err
 		}
 		receipt := retryReceipt{
-			RequestID:    flags.requestID,
-			Explicit:     flags.explicitRequestID,
-			RetryCommand: buildAgentForkRetryCmd(inv, flags.requestID),
+			RequestID: flags.requestID,
+			Explicit:  flags.explicitRequestID,
+		}
+		frozen := &launchReplayPlacement{placement: p, sourceID: srcTarget.ID, dir: dir}
+		if agentLaunchCanReplay(inv) {
+			receipt.RetryCommand = formatAgentForkRetryCmd(inv, flags.requestID, frozen)
 		}
 		if opened {
 			receipt.CreatedAgentID = result.Agent.GetId()
 			receipt.QueryCommand = buildAgentRequestStatusCmd(result.Agent.GetId(), flags.requestID)
+		} else {
+			receipt.QueryCommand = buildAgentLaunchStatusCmd(requestScopedID(flags.requestID, requestScopeAgentFork, p.WorkerID), p.WorkerID)
 		}
 		return nil, wrapRetryReceipt(err, retryStageDuringSend, receipt)
 	}
 
 	return finishAgentLaunch(inv, s, p, result, flags, agentLaunchMeta{
-		verb:          "forked",
-		buildRetryCmd: buildAgentForkRetryCmd,
+		verb: "forked",
+		buildRetryCmd: func(inv *cli.Invocation, requestID string) string {
+			if !agentLaunchCanReplay(inv) {
+				return ""
+			}
+			return formatAgentForkRetryCmd(inv, requestID, &launchReplayPlacement{placement: p, sourceID: srcTarget.ID, dir: dir})
+		},
 	})
 }
 
@@ -351,5 +362,9 @@ func (s *session) placementForFork(src tabTarget) (placement, error) {
 		p.WorkspaceID = exp.Inputs.WorkspaceID
 		p.TileID = ""
 	}
-	return p, nil
+	parent, err := s.launchParent()
+	if err != nil {
+		return placement{}, err
+	}
+	return s.chooseParentPlacement(p, exp, parent)
 }

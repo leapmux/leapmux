@@ -996,11 +996,14 @@ CREATE TABLE tab_creations (
     -- WorktreeAction ordinal. NULL means no cancellation.
     -- TestTabCreationEnumColumnsMatchProto pins the range.
     cancel_action INTEGER CHECK (cancel_action IS NULL OR typeof(cancel_action) = 'integer') CHECK (cancel_action BETWEEN 1 AND 2),
+    cancel_mode INTEGER CHECK (cancel_mode IS NULL OR typeof(cancel_mode) = 'integer') CHECK (cancel_mode BETWEEN 1 AND 3),
     -- NULL means no checkpoint/result. X'' is a recorded empty close response.
     cancel_progress_payload BLOB,
     close_response_payload BLOB,
+    teardown_pending BOOLEAN NOT NULL DEFAULT FALSE CHECK (teardown_pending IN (0, 1)),
     failure_message TEXT NOT NULL DEFAULT '',
     created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    CHECK ((cancel_action IS NULL) = (cancel_mode IS NULL)),
     PRIMARY KEY (user_id, worker_id, tab_id)
 );
 CREATE INDEX idx_tab_creations_pending ON tab_creations(worker_id, state);

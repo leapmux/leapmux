@@ -758,5 +758,6 @@ func (r *Router) caller(info TokenInfo) channel.Caller {
 	if info.TabType == leapmuxv1.TabType_TAB_TYPE_AGENT {
 		c.ControlLaunchID = info.ControlLaunchID
 	}
+	c.InitiatingWorkerID = r.WorkerID
 	return c
 }

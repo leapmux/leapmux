@@ -282,6 +282,7 @@ func TestCRDTService_SubmitOps_StampsPrincipalAndOrigin(t *testing.T) {
 	t.Parallel()
 
 	env := setupCRDTService(t)
+	seedCRDTServiceTab(t, env.mgr, "tA")
 	ctx := auth.WithUser(context.Background(), sessionCaller(env.userID))
 
 	req := &leapmuxv1.SubmitOpsRequest{
@@ -311,6 +312,7 @@ func TestCRDTService_SubmitOps_OriginClientIdSpoofingRejected(t *testing.T) {
 	t.Parallel()
 
 	env := setupCRDTService(t)
+	seedCRDTServiceTab(t, env.mgr, "tB")
 	ctx := auth.WithUser(context.Background(), sessionCaller(env.userID))
 
 	spoofed := addTabOps("op2", "tB", "root1", "wkr1", "p1")
@@ -354,6 +356,7 @@ func TestCRDTService_SubmitOps_TabOutsideAnyWorkspaceRejected(t *testing.T) {
 	t.Parallel()
 
 	env := setupCRDTService(t)
+	seedCRDTServiceTab(t, env.mgr, "tOrphan")
 
 	// A live leaf that no workspace register claims — reachable only by
 	// seeding it internally, since a client batch creating it would fail
@@ -382,12 +385,12 @@ func TestCRDTService_SubmitOps_TabOutsideAnyWorkspaceRejected(t *testing.T) {
 	assert.Equal(t, leapmuxv1.BatchRejectionReason_BATCH_REJECTION_TAB_PLACEMENT_INVALID, rejected.GetReason())
 
 	// Nothing was committed: the tab never entered the materialized state.
-	assert.NotContains(t, env.mgr.State().GetTabs(), "tOrphan")
+	assert.Equal(t, "root1", env.mgr.State().GetTabs()["tOrphan"].GetTileId().GetValue())
 	// And the seeded workspace's own root still takes tabs — the guard
 	// rejects the placement, not the submitter.
 	req2 := &leapmuxv1.SubmitOpsRequest{
 
-		Batches: batchesAtEpoch(env.mgr.Materialized(crdt.SubscriberFilter{}).GetCurrentEpoch(), []*leapmuxv1.OpBatch{{BatchId: "b-ok", Ops: addTabOps("opY", "tFine", "root1", "wkr1", "p1")}}),
+		Batches: batchesAtEpoch(env.mgr.Materialized(crdt.SubscriberFilter{}).GetCurrentEpoch(), []*leapmuxv1.OpBatch{{BatchId: "b-ok", Ops: addTabOps("opY", "tOrphan", "root1", "wkr1", "p1")}}),
 	}
 	resp2, err := env.svc.SubmitOps(ctx, req2)
 	require.NoError(t, err)
@@ -693,12 +696,23 @@ func (j *memJournal) recordPublication(userID string, r crdt.PublicationReceipt)
 	copy := r
 	copy.RequestHash = append([]byte(nil), r.RequestHash...)
 	copy.Response = proto.CloneOf(r.Response)
-	j.publications[userID+"/"+r.WorkerID+"/"+r.TabID] = &copy
+	j.publications[userID+"/"+r.TabID] = &copy
 }
-func (j *memJournal) LookupTabPublication(_ context.Context, userID, workerID, tabID string) (*crdt.PublicationReceipt, error) {
+func (j *memJournal) LookupTabPublication(ctx context.Context, userID, workerID, tabID string) (*crdt.PublicationReceipt, error) {
+	receipt, err := j.LookupTabPublicationByTabID(ctx, userID, tabID)
+	if err != nil {
+		return nil, err
+	}
+	if receipt.WorkerID != workerID {
+		return nil, crdt.ErrNotFound
+	}
+	return receipt, nil
+}
+
+func (j *memJournal) LookupTabPublicationByTabID(_ context.Context, userID, tabID string) (*crdt.PublicationReceipt, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	r := j.publications[userID+"/"+workerID+"/"+tabID]
+	r := j.publications[userID+"/"+tabID]
 	if r == nil {
 		return nil, crdt.ErrNotFound
 	}
@@ -720,7 +734,19 @@ func (j *memJournal) CommitRejectedTabPublication(_ context.Context, userID stri
 func (*memJournal) LookupHostedTabState(_ context.Context, _, _, tabID string) (*leapmuxv1.WorkerTabState, error) {
 	return &leapmuxv1.WorkerTabState{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: tabID}, ArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE}, nil
 }
-
 func (*memJournal) ConfirmArtifactViewerClose(context.Context, string, string, string) error {
 	return crdt.ErrArtifactViewerDenied
+}
+
+func (*memJournal) LookupOwnedTabWorker(context.Context, string, string) (string, error) {
+	return "", crdt.ErrNotFound
+}
+
+func seedCRDTServiceTab(t *testing.T, manager *crdt.Manager, tabID string) {
+	t.Helper()
+	results, err := manager.SubmitInternal(t.Context(), crdt.SubmitInput{Batches: []*leapmuxv1.OpBatch{{
+		BatchId: "seed-" + tabID, Ops: addTabOps("seed-op-"+tabID, tabID, "root1", "wkr1", "n"),
+	}}})
+	require.NoError(t, err)
+	require.NotNil(t, results[0].GetCommitted())
 }

@@ -56,6 +56,8 @@ export interface RenderedTab {
   readonly displayMode?: number | undefined
   readonly fileViewMode?: number | undefined
   readonly fileDiffBase?: string | undefined
+  readonly parentTabId?: string | undefined
+  readonly nativeRootAgentId?: string | undefined
 }
 
 /** Immutable once returned, for the reason {@link RenderTree} gives. */
@@ -144,6 +146,8 @@ interface CachedTab {
   displayMode: TabRecord['displayMode']
   fileViewMode: TabRecord['fileViewMode']
   fileDiffBase: TabRecord['fileDiffBase']
+  parentTabId: TabRecord['parentTabId']
+  nativeRootAgentId: TabRecord['nativeRootAgentId']
   /**
    * The resolved workspace, which depends on the node topology rather than on the
    * tab's own registers: a floating window moving between workspaces, or a peer
@@ -408,6 +412,8 @@ export class ProjectionCache {
       && prev.displayMode === rec.displayMode
       && prev.fileViewMode === rec.fileViewMode
       && prev.fileDiffBase === rec.fileDiffBase
+      && prev.parentTabId === rec.parentTabId
+      && prev.nativeRootAgentId === rec.nativeRootAgentId
       && prev.workspaceId === workspaceId) {
       this.nextTabs.set(rec.tabId, prev)
       return prev.row
@@ -429,6 +435,8 @@ export class ProjectionCache {
       displayMode: rec.displayMode,
       fileViewMode: rec.fileViewMode,
       fileDiffBase: rec.fileDiffBase,
+      parentTabId: rec.parentTabId,
+      nativeRootAgentId: rec.nativeRootAgentId,
       workspaceId,
       row,
     })
@@ -1164,6 +1172,8 @@ export function project(state: UserCrdtState, cache?: ProjectionCache): Projecti
       displayMode: t.displayMode?.value,
       fileViewMode: t.fileViewMode?.value,
       fileDiffBase: t.fileDiffBase?.value,
+      parentTabId: t.parentTabId?.value,
+      nativeRootAgentId: t.nativeRootAgentId?.value,
     })
     // Both views report the same `tile_id`, because the rendered tree now
     // advertises every leaf under its own node id -- see the SPLIT collapse in

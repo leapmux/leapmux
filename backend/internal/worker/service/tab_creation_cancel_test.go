@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -80,7 +81,7 @@ func TestCreationCancellation_OwnsCleanupAfterRecoveryCallerCancels(t *testing.T
 		publication, err := proto.Marshal(&leapmuxv1.TabPublication{Creation: creationIntent("caller-cancel"), TabType: leapmuxv1.TabType_TAB_TYPE_FILE})
 		require.NoError(t, err)
 		require.NoError(t, svc.Queries.InsertTabCreation(t.Context(), db.InsertTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: "caller-cancel", TabType: int64(leapmuxv1.TabType_TAB_TYPE_FILE), RequestHash: make([]byte, 32), RequestPayload: []byte{}, PublicationPayload: publication, RuntimePayload: []byte{}, PublicationResult: []byte{}, State: creationPending}))
-		changed, err := svc.Queries.RequestTabCreationCancel(t.Context(), db.RequestTabCreationCancelParams{State: creationCancelRequested, CancelAction: sql.NullInt64{Int64: int64(leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP), Valid: true}, UserID: "user-1", WorkerID: svc.WorkerID, TabID: "caller-cancel", State_2: creationPending})
+		changed, err := svc.Queries.RequestTabCreationCancel(t.Context(), db.RequestTabCreationCancelParams{State: creationCancelRequested, CancelAction: sql.NullInt64{Int64: int64(leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP), Valid: true}, CancelMode: sql.NullInt64{Int64: int64(cancelUnpublished), Valid: true}, UserID: "user-1", WorkerID: svc.WorkerID, TabID: "caller-cancel", State_2: creationPending})
 		require.NoError(t, err)
 		require.Equal(t, int64(1), changed)
 		key := db.GetTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: "caller-cancel"}
@@ -89,16 +90,16 @@ func TestCreationCancellation_OwnsCleanupAfterRecoveryCallerCancels(t *testing.T
 		release := make(chan struct{})
 		observed := make(chan error, 1)
 		var first sync.Once
-		svc.CancelTabPublication = func(ctx context.Context, _ *leapmuxv1.TabPublication) error {
+		svc.CancelTabPublication = func(ctx context.Context, _ *leapmuxv1.TabPublication, _ leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
 			first.Do(func() { observed <- ctx.Err() })
 			if err := ctx.Err(); err != nil {
-				return err
+				return 0, err
 			}
 			select {
 			case <-release:
-				return nil
+				return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
 			case <-ctx.Done():
-				return ctx.Err()
+				return 0, ctx.Err()
 			}
 		}
 		caller, cancel := context.WithCancel(t.Context())
@@ -152,13 +153,17 @@ func TestCreationCancellation_CloseCallerDetachesWhileOwnedCleanupContinues(t *t
 			return nil, ctx.Err()
 		}
 	}
-	svc.CancelTabPublication = func(ctx context.Context, _ *leapmuxv1.TabPublication) error {
+	var fences atomic.Int32
+	svc.CancelTabPublication = func(ctx context.Context, _ *leapmuxv1.TabPublication, _ leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+		if fences.Add(1) == 1 {
+			return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
+		}
 		cancellationOnce.Do(func() { close(cancellationEntered) })
 		select {
 		case <-releaseCancellation:
-			return nil
+			return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
 		case <-ctx.Done():
-			return ctx.Err()
+			return 0, ctx.Err()
 		}
 	}
 	method, creation := creationRequestForTest(t, leapmuxv1.TabType_TAB_TYPE_FILE, "close-caller", directory)

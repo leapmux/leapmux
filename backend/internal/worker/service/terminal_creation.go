@@ -492,7 +492,14 @@ func (svc *Service) registerQuakeTerminal(
 			}
 		}
 		candidate.CreatedAt = nowMillis()
+		releaseAdmission, err := svc.worktreeLifecycle.admit(candidate.WorkingDir)
+		if err != nil {
+			svc.TerminalStartup.abandon(startupHandle)
+			sendFailedPrecondition(sender, err.Error())
+			return nil, nil, false
+		}
 		existing, created := svc.QuakeTerminals.RegisterOrAdopt(candidate)
+		releaseAdmission()
 		if created {
 			return startupCtx, startupHandle, true
 		}

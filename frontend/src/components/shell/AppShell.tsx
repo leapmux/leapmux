@@ -16,7 +16,7 @@ import type { LinkConfirmState } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
-import type { Tab } from '~/stores/tab.types'
+import type { FileOpenSource, Tab, TabItemOps } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
@@ -60,6 +60,7 @@ import { assertNever } from '~/lib/assertNever'
 import { BOOT_PHASE_READY, BOOT_SPLASH_ENTER_MS, setBootPhase, setBootShell } from '~/lib/bootSplashTheme'
 import { KEY_ACTIVE_WORKSPACE, localStorageGet, onStorageAccountChange } from '~/lib/browserStorage'
 import { getCRDTBridge } from '~/lib/crdt'
+import { canSetTabParent } from '~/lib/crdt/tabHierarchy'
 import { hasWorkspaceDesktopChrome } from '~/lib/desktopChrome'
 import { attachDismissSoftKeyboardOnTap } from '~/lib/dismissSoftKeyboardOnTap'
 import { hubOrigin } from '~/lib/hubSite'
@@ -80,7 +81,7 @@ import { createAgentActivityStore } from '~/stores/agentActivity.store'
 import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
-import { createTabTaskScope, shouldShowBackgroundTasksSection } from '~/stores/chatBackgroundTasks'
+import { childTabBackgroundTask, createTabTaskScope, shouldShowBackgroundTasksSection } from '~/stores/chatBackgroundTasks'
 import { hasGoalSurface, shouldShowGoalsAndTodosSection } from '~/stores/chatGoal'
 import { createControlStore } from '~/stores/control.store'
 import { createFloatingWindowStore } from '~/stores/floatingWindow.store'
@@ -90,9 +91,9 @@ import { focusedRepoKeyFromTab, gitStatusProbePath } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSectionStore } from '~/stores/section.store'
 import { sshHostsStore } from '~/stores/sshHosts.store'
-import { agentTabToInfo, isSubagentTab, isTabReadyForGitStatus, rootAgentIdFor, tabKey } from '~/stores/tab.helpers'
+import { agentTabToInfo, isTabReadyForGitStatus, rootAgentIdFor, tabKey } from '~/stores/tab.helpers'
 import { createTabMetadataStore, useMetadataSweep } from '~/stores/tabMetadata.store'
-import { hasLiveTabRecord } from '~/stores/tabOps'
+import { hasLiveTabRecord, setTabParent } from '~/stores/tabOps'
 import { createTabSelectionStore, useSelectionSweep } from '~/stores/tabSelection.store'
 import { createTabStatusStore } from '~/stores/tabStatus.store'
 import { createTabTunnelStore } from '~/stores/tabTunnel.store'
@@ -102,11 +103,14 @@ import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { createWorkspaceStore } from '~/stores/workspace.store'
 import * as styles from './AppShell.css'
 import { AppShellDialogs } from './AppShellDialogs'
+import { NewChildTabDialog, OpenChildFileDialog, SetTabParentDialog } from './ChildTabDialogs'
+import { CloseTabTreeDialog } from './CloseTabTreeDialog'
 import { CustomTitlebar } from './CustomTitlebar'
 import * as titlebarStyles from './CustomTitlebar.css'
 import { DesktopLayout } from './DesktopLayout'
 import { followActiveTabSelection } from './fileTreeSelection'
 import { FloatingWindowLayer } from './FloatingWindowLayer'
+import { ForkAgentDialog } from './ForkAgentDialog'
 import { GridPopoverHostProvider } from './GridPopoverHost'
 import { handleBranchChanged } from './handleBranchChanged'
 import { createLocalLinkActivator } from './localLinkActivation'
@@ -325,6 +329,17 @@ export const AppShell: Component = () => {
   // shared `dialogs` record below once tabOps exists.
   const newAgentDialog = createDialogState<NewTabTarget>()
   const newTerminalDialog = createDialogState<NewTabTarget>()
+  const reparentDialog = createDialogState<Tab>()
+  const childTabDialog = createDialogState<Tab>()
+  const openChildFileDialog = createDialogState<{
+    path: string
+    openSource?: FileOpenSource | undefined
+    workspaceId: string
+    workerId: string
+    workingDir: string
+    focusedTabId?: string | undefined
+  }>()
+  const forkDialog = createDialogState<{ tab: Tab, focusedTabId?: string | undefined }>()
   const newWorkspaceDialog = createDialogState<NewWorkspacePayload>()
   const confirmDeleteWsDialog = createDialogState<WorkspaceConfirmPayload>()
   const confirmArchiveWsDialog = createDialogState<WorkspaceConfirmPayload>()
@@ -352,13 +367,6 @@ export const AppShell: Component = () => {
     branchName: ref.branchName,
     isWorktree: ref.isWorktree,
     initialMode,
-  })
-  const openDeleteBranchDialog = (ref: BranchRef) => deleteBranchDialog.open({
-    workerId: ref.workerId,
-    gitToplevel: ref.gitToplevel,
-    branchName: ref.branchName,
-    isWorktree: ref.isWorktree,
-    tabs: ref.tabs,
   })
 
   // Every untrusted anchor the app renders, wherever it lands. `document.body`
@@ -492,6 +500,10 @@ export const AppShell: Component = () => {
 
   // Late-bound ref: set once useTabOperations is initialized (after useWorkspaceConnection).
   let isAgentClosing: (agentId: string) => boolean = () => false
+  const canNotifyOnCompletion = (agentId: string) => {
+    const record = getCRDTBridge()?.confirmedState?.()?.tabs[agentId]
+    return record?.parentTabId?.value === '' && !record.nativeRootAgentId
+  }
   const handleAgentSettled = useAgentSettled({
     preferences: {
       turnEndSound: () => preferences.turnEndSound(),
@@ -502,20 +514,17 @@ export const AppShell: Component = () => {
     getActiveWorkspaceId: () => workspace.activeWorkspaceId(),
     ownClientId,
     isAgentClosing: agentId => isAgentClosing(agentId),
-    // Three states, not two. A parent link says "child". Its ABSENCE says
-    // "root" only once the worker has answered for this tab: a tab restored
-    // from the CRDT carries no link until listAgents replies, and reading that
-    // as "root" is what would let a child spend the cooldown.
-    isSubagent: (agentId) => {
-      const tab = tabView.getAgentTab(agentId)
-      if (!tab)
-        return undefined
-      if (isSubagentTab(tab))
-        return true
-      return tabMetadata.get(agentId)?.hydrated === true
-        ? false
-        : undefined
-    },
+    isSubagent: agentId => !canNotifyOnCompletion(agentId),
+  })
+
+  createEffect(() => {
+    const records = getCRDTBridge()?.confirmedState?.()?.tabs
+    if (!records)
+      return
+    for (const tab of Object.values(records)) {
+      if (tab.parentTabId?.value || tab.nativeRootAgentId)
+        tabMetadata.patchExisting(tab.tabId, { hasCompletionNotification: false })
+    }
   })
 
   // The turn-end refresh, restricted and coalesced: which turn end can show in
@@ -549,6 +558,7 @@ export const AppShell: Component = () => {
     getActiveQuakeKeyId: () => activeQuakeKeyIdRef?.() ?? null,
     getActiveWorkspaceId: () => workspace.activeWorkspaceId(),
     onAgentSettled: handleAgentSettled,
+    canNotifyOnCompletion,
     // Per TURN, not per settle: the working tree changed even when a subagent
     // keeps the agent busy afterwards. The gate decides which turn end can
     // show in the tree the user sees, and collapses a burst of them.
@@ -1289,11 +1299,26 @@ export const AppShell: Component = () => {
       return null
     return rootAgentIdFor((id: string) => tabView.getAgentTab(id), tab.id)
   })
-  const activeBackgroundTasks = createMemo(() =>
-    activeRootAgentId()
-      ? chatStore.backgroundTasks.get(activeRootAgentId()!)
-      : [],
-  )
+  const activeBackgroundTasks = createMemo(() => {
+    const active = activeTab()
+    const rootId = activeRootAgentId()
+    const native = rootId
+      ? chatStore.backgroundTasks.get(rootId)
+      : []
+    if (!active)
+      return native
+    const children = tabView.forWorkspace(active.workspaceId).flatMap(tab =>
+      tab.type === TabType.AGENT && tab.parentTabId === active.id
+        ? [
+            childTabBackgroundTask(tab, agentActivityStore.publishedState(tab.id)),
+          ]
+        : [],
+    )
+    return [
+      ...native,
+      ...children,
+    ]
+  })
   // Whether the worker could not answer for this root's registry. Keeps a
   // FAILURE distinguishable from an empty registry: the section is hidden when
   // empty, so without this a worker that cannot read the table takes the whole
@@ -1366,7 +1391,12 @@ export const AppShell: Component = () => {
   const onOpenBackgroundTask = (item: { childAgentId?: string, parentAgentId?: string, title?: string }) => {
     if (!item.childAgentId)
       return
-    openSubagentTab(
+    const child = tabView.getAgentTab(item.childAgentId)
+    if (child?.parentTabId !== undefined) {
+      tabOps.handleTabSelect(child)
+      return
+    }
+    void openSubagentTab(
       {
         view: tabView,
         layoutStore,
@@ -1561,7 +1591,16 @@ export const AppShell: Component = () => {
    */
   const branchActions: BranchRefActions = {
     onChangeBranch: openChangeBranchDialog,
-    onDeleteBranch: openDeleteBranchDialog,
+    onDeleteBranch: ref => deleteBranchDialog.open({
+      workerId: ref.workerId,
+      gitToplevel: ref.gitToplevel,
+      branchName: ref.branchName,
+      isWorktree: ref.isWorktree,
+      tabs: ref.tabs,
+      ...(ref.isWorktree && {
+        affectedTabs: tabOps.affectedWorktreeTabs(ref.tabs),
+      }),
+    }),
     onNewAgent: (ref, provider) => atBranch(ref, target => void agentOps.handleOpenAgent(provider, target)),
     onNewAgentAdvanced: ref => atBranch(ref, target => newAgentDialog.open(target)),
     onNewTerminalWithShell: (ref, shell) => atBranch(ref, target => void termOps.handleOpenTerminalWithShell(shell, target)),
@@ -1643,12 +1682,29 @@ export const AppShell: Component = () => {
     getWorkspaceId: () => workspace.activeWorkspaceId() ?? undefined,
   })
 
+  const chooseFileParent = (path: string, at: { workerId: string, workingDir: string }, openSource?: FileOpenSource) => {
+    const workspaceId = workspace.activeWorkspaceId()
+    if (!workspaceId || !isWorkspaceMutatableById(workspaceId))
+      return
+    openChildFileDialog.open({
+      path,
+      openSource,
+      workspaceId,
+      workerId: at.workerId,
+      workingDir: at.workingDir,
+      focusedTabId: activeTab()?.id,
+    })
+  }
+
   const localLinkActivator = createLocalLinkActivator({
     statFile: (workerId, req) => workerFile.statFile(workerId, req),
-    openFile: (path, at, target) => {
+    openFile: (path, at, target, placement) => {
       if (isMobileLayout())
         mobileOverlayState.closeAll()
-      tabOps.handleFileOpen(path, undefined, at, target)
+      if (placement === 'child')
+        chooseFileParent(path, at)
+      else
+        tabOps.handleFileOpen(path, undefined, at, target)
     },
     revealDirectory: ({ path, canonicalPath }) => {
       const filesSection = sectionStore.state.sections.find(s => s.sectionType === SectionType.FILES)
@@ -1723,6 +1779,13 @@ export const AppShell: Component = () => {
       : prev))
   }
 
+  const tabHierarchyActions = {
+    onChooseParent: tab => reparentDialog.open(tab),
+    onDetach: tab => void setTabParent(tab, ''),
+    onOpenChild: tab => childTabDialog.open(tab),
+    onFork: tab => forkDialog.open({ tab, focusedTabId: activeTab()?.id }),
+  } satisfies TabItemOps
+
   const tileRenderer = createTileRenderer({
     agentComposerActionStates,
     mruEditorDeps,
@@ -1751,10 +1814,12 @@ export const AppShell: Component = () => {
     tab: {
       handleTabSelect: tabOps.handleTabSelect,
       handleTabClose: tabOps.handleTabClose,
+      closeTabTree: tabOps.closeTabTree,
       probeBusy: busyProbe.probeMany,
       setIsTabEditing: tabOps.setIsTabEditing,
       isTabEditing: tabOps.isTabEditing,
       closingTabKeys: tabOps.closingTabKeys,
+      hierarchyActions: tabHierarchyActions,
     },
     newTab: {
       newAgentLoadingProvider,
@@ -1881,6 +1946,7 @@ export const AppShell: Component = () => {
     get fileTreePath() { return fileTreePath() },
     onFileSelect: setFileTreePath,
     onFileOpen: tabOps.handleFileOpen,
+    onFileOpenAsChild: (path, openSource) => chooseFileParent(path, getCurrentTabContext(), openSource),
     get isActiveWorkspaceArchived() { return isActiveWorkspaceArchived() },
     get showGoalsAndTodos() { return showGoalsAndTodos() },
     get activeTodos() { return activeTodos() },
@@ -1924,6 +1990,7 @@ export const AppShell: Component = () => {
     },
     tabItemOps: {
       onClose: tabOps.handleTabClose,
+      ...tabHierarchyActions,
       onRename: (tab, title) => renameTab({ view: tabView, metadata: tabMetadata }, tab, title),
       get closingKeys() { return tabOps.closingTabKeys() },
     },
@@ -2096,6 +2163,20 @@ export const AppShell: Component = () => {
             onIntraTileReorder={tileDrag.handleIntraTileReorder}
             onCrossTileMove={tileDrag.handleCrossTileMove}
             onCrossWorkspaceMove={handleCrossWorkspaceMove}
+            canReparent={(workspaceId, key, parentId) => {
+              const tab = tabView.get(key)
+              const state = getCRDTBridge()?.speculativeState()
+              return Boolean(tab && state && tab.workspaceId === workspaceId && canSetTabParent(state, tab.id, parentId))
+            }}
+            onReparent={(workspaceId, key, parentId) => {
+              const tab = tabView.get(key)
+              if (tab?.workspaceId === workspaceId) {
+                void setTabParent(tab, parentId).then((committed) => {
+                  if (committed)
+                    selection.setActiveById(tab.type, tab.id)
+                })
+              }
+            }}
             lookupTileIdForTab={tileDrag.lookupTileIdForTab}
             renderDragOverlay={tileDrag.renderDragOverlay}
           >
@@ -2171,6 +2252,8 @@ export const AppShell: Component = () => {
                 <tileRenderer.StartupPromptDialog />
 
                 <AppShellDialogs
+                  parentTabs={workspaceId => tabView.forWorkspace(workspaceId)}
+                  focusedTabId={() => activeTab()?.id}
                   creation={creation}
                   dialogs={dialogs}
                   // The dialog states a refusal in its own slot, in the provider's words, so this
@@ -2192,6 +2275,105 @@ export const AppShell: Component = () => {
                   loadWorkspaces={loadWorkspaces}
                   repoGitStore={repoGitStore}
                 />
+                <Show when={reparentDialog.value()} keyed>
+                  {tab => (
+                    <SetTabParentDialog
+                      tab={tab}
+                      tabs={() => {
+                        const state = getCRDTBridge()?.speculativeState()
+                        return state
+                          ? tabView.forWorkspace(tab.workspaceId).filter(candidate => canSetTabParent(state, tab.id, candidate.id))
+                          : []
+                      }}
+                      onSet={parentId => setTabParent(tab, parentId).then((committed) => {
+                        if (committed)
+                          selection.setActiveById(tab.type, tab.id)
+                        return committed
+                      })}
+                      onCancel={() => reparentDialog.close()}
+                    />
+                  )}
+                </Show>
+                <Show when={childTabDialog.value()} keyed>
+                  {parent => (
+                    <NewChildTabDialog
+                      parent={tabView.get(tabKey(parent)) ?? parent}
+                      onCancel={() => childTabDialog.close()}
+                      onOpen={(kind, path, fileView) => {
+                        const currentParent = tabView.get(tabKey(parent))
+                        if (!currentParent) {
+                          showWarnToast('The parent tab has closed. Choose an open tab.')
+                          return
+                        }
+                        childTabDialog.close()
+                        const target = {
+                          parentTabId: currentParent.id,
+                          workspaceId: currentParent.workspaceId,
+                          workerId: currentParent.workerId ?? '',
+                          workingDir: currentParent.workingDir ?? '',
+                        }
+                        if (kind === 'agent')
+                          newAgentDialog.open(target)
+                        else if (kind === 'terminal')
+                          newTerminalDialog.open(target)
+                        else
+                          tabOps.handleFileOpen(path, fileView, target)
+                      }}
+                    />
+                  )}
+                </Show>
+                <Show when={openChildFileDialog.value()} keyed>
+                  {draft => (
+                    <OpenChildFileDialog
+                      path={draft.path}
+                      tabs={() => tabView.forWorkspace(draft.workspaceId)}
+                      defaultParentId={draft.focusedTabId}
+                      onCancel={() => openChildFileDialog.close()}
+                      onOpen={(parentTabId) => {
+                        openChildFileDialog.close()
+                        tabOps.handleFileOpen(draft.path, draft.openSource, {
+                          workerId: draft.workerId,
+                          workingDir: draft.workingDir,
+                          workspaceId: draft.workspaceId,
+                          parentTabId,
+                        })
+                      }}
+                    />
+                  )}
+                </Show>
+                <Show when={forkDialog.value()} keyed>
+                  {fork => (
+                    <Show when={tabView.getAgentTab(fork.tab.id)}>
+                      {source => (
+                        <ForkAgentDialog
+                          source={source()}
+                          tabs={() => tabView.forWorkspace(fork.tab.workspaceId)}
+                          focusedTabId={fork.focusedTabId}
+                          repoGitStore={repoGitStore}
+                          onCreate={input => creation.openAgent({
+                            ...input,
+                            workspaceId: fork.tab.workspaceId,
+                            viewIdentity: forkDialog.value,
+                            retryKey: `fork:${fork.tab.id}`,
+                            onObserved: () => forkDialog.close(),
+                          })}
+                          onCancel={() => forkDialog.close()}
+                        />
+                      )}
+                    </Show>
+                  )}
+                </Show>
+                <Show when={tabOps.closeTree()}>
+                  {tree => (
+                    <CloseTabTreeDialog
+                      review={tree().review}
+                      onCancel={tree().cancel}
+                      onMove={tree().move}
+                      onCloseTabs={tree().confirm}
+                      onPush={tree().push}
+                    />
+                  )}
+                </Show>
 
                 <workerSection.Dialogs />
 

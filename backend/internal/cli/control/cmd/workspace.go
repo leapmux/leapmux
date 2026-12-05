@@ -493,9 +493,11 @@ type workspaceDeleteResult struct {
 
 // workerCleanup is the outcome of one Worker's cleanup.
 type workerCleanup struct {
-	WorkerID string `json:"worker_id" table:"WORKER,short"`
-	Status   string `json:"status" table:"STATUS,state"`
-	Error    string `json:"error,omitempty" table:"ERROR"`
+	WorkerID    string   `json:"worker_id" table:"WORKER,short"`
+	Status      string   `json:"status" table:"STATUS,state"`
+	Error       string   `json:"error,omitempty" table:"ERROR"`
+	PendingTabs []string `json:"pending_tabs,omitempty"`
+	FailedTabs  []string `json:"failed_tabs,omitempty"`
 }
 
 // runWorkspaceDelete drops the workspace row and fans out CleanupWorkspace
@@ -618,10 +620,25 @@ func runWorkspaceCleanupFanout(ctx context.Context, workerTabs []*leapmuxv1.Work
 	for i, wt := range workerTabs {
 		g.Go(func() error {
 			entry := workerCleanup{WorkerID: wt.GetWorkerId(), Status: "ok"}
-			if _, err := call(ctx, wt.GetWorkerId(), wt.GetTabs()); err != nil {
+			response, err := call(ctx, wt.GetWorkerId(), wt.GetTabs())
+			if err != nil {
 				entry.Status = "failed"
 				entry.Error = err.Error()
 				failed.Store(true)
+			} else {
+				for _, tab := range response.GetPendingTabs() {
+					entry.PendingTabs = append(entry.PendingTabs, tab.GetTabId())
+				}
+				for _, tab := range response.GetFailedTabs() {
+					entry.FailedTabs = append(entry.FailedTabs, tab.GetTabId())
+				}
+				if len(entry.FailedTabs) != 0 {
+					entry.Status = "failed"
+					failed.Store(true)
+				} else if len(entry.PendingTabs) != 0 {
+					entry.Status = "pending"
+					failed.Store(true)
+				}
 			}
 			entries[i] = entry
 			return nil

@@ -16,7 +16,8 @@ import (
 // Removal takes the worktree root's write lock through its final reference check and Git operation.
 // The zero value is ready for use. A Service and its payload store must share one instance.
 type WorktreeLifecycle struct {
-	locks sync.Map
+	locks     sync.Map
+	admission sync.RWMutex
 	// beforeAdmissionFn controls the point before lock acquisition in tests.
 	beforeAdmissionFn func()
 }
@@ -64,6 +65,7 @@ func (l *WorktreeLifecycle) admit(dirs ...string) (func(), error) {
 	if l.beforeAdmissionFn != nil {
 		l.beforeAdmissionFn()
 	}
+	releaseAdmission := l.beginCreation()
 	locks := make([]*sync.RWMutex, 0, len(ordered))
 	for _, key := range ordered {
 		lock := l.directoryLock(key)
@@ -74,6 +76,7 @@ func (l *WorktreeLifecycle) admit(dirs ...string) (func(), error) {
 		for i := len(locks) - 1; i >= 0; i-- {
 			locks[i].RUnlock()
 		}
+		releaseAdmission()
 	}
 	for _, dir := range existing {
 		canonical, err := canonicalGitDirectory(dir.original)
@@ -83,6 +86,16 @@ func (l *WorktreeLifecycle) admit(dirs ...string) (func(), error) {
 		}
 	}
 	return release, nil
+}
+
+func (l *WorktreeLifecycle) beginCreation() func() {
+	l.admission.RLock()
+	return l.admission.RUnlock
+}
+
+func (l *WorktreeLifecycle) beginReviewedRemoval() func() {
+	l.admission.Lock()
+	return l.admission.Unlock
 }
 
 func (l *WorktreeLifecycle) remove(dir string) func() {

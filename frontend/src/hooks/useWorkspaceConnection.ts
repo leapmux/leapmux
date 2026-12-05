@@ -217,6 +217,7 @@ export interface WorkspaceConnectionParams {
    * badge.
    */
   onAgentSettled?: (agentId: string, numToolUses?: number) => void
+  canNotifyOnCompletion?: (agentId: string) => boolean
   /**
    * Refresh git status and the directory tree after each turn ends.
    * onAgentSettled can occur later when a subagent still runs after that turn.
@@ -681,6 +682,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           view,
           getActiveWorkspaceId: params.getActiveWorkspaceId,
           agentActivityStore,
+          canNotifyOnCompletion: params.canNotifyOnCompletion,
           ...(params.onAgentSettled !== undefined
             ? { onAgentSettled: params.onAgentSettled }
             : {}),

@@ -15,6 +15,7 @@ type RenderedTab struct {
 	WorkerID    string
 	TileID      string
 	Position    string
+	ParentTabID string
 }
 
 // OwnedTab is every non-tombstoned tab. Worker reconciliation reads
@@ -313,6 +314,7 @@ func projectTabRow(
 		WorkerID:    t.GetWorkerId().GetValue(),
 		TileID:      tile,
 		Position:    t.GetPosition().GetValue(),
+		ParentTabID: t.GetParentTabId().GetValue(),
 	}
 	if tileIsLeaf(state, tile) {
 		return row, row

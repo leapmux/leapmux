@@ -220,6 +220,7 @@ export function protoToAgentTabFields(
     startupPrompt: agent.startupPrompt ?? null,
     acceptsMessages: agent.acceptsMessages,
     acceptsInterrupt: agent.acceptsInterrupt,
+    supportsFork: agent.supportsFork,
     queueHeadDispatch: agent.queueHeadDispatch,
     permissionPresets: agent.permissionPresets,
     ...deriveOptionGroupTabFields(agent.optionGroups),

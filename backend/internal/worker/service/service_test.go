@@ -478,6 +478,9 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 		PublishTab:                 fixturePublishTab,
 		ResolveTabPublication:      fixtureResolveTabPublication,
 		CancelTabPublication:       fixtureCancelTabPublication,
+		CheckTabRetirement:         fixtureRetiredTabs,
+		PlaceNativeAgentTab:        fixturePlaceNativeAgentTab,
+		RetireNativeAgentTabs:      fixtureRetireNativeTabs,
 		CheckNotificationWorkspace: func(context.Context, string) error { return nil },
 	}
 

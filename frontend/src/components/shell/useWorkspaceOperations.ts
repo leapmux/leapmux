@@ -452,11 +452,13 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       // 2. Clean up resources on each worker via E2EE. Each worker gets exactly
       //    its own tabs; tab ids are unique per USER, not per worker, so a tab
       //    id sent to the wrong machine would close a live tab there.
-      await Promise.all(
-        resp.workerTabs.map(wt =>
-          workerTab.cleanupWorkspace(wt.workerId, { tabs: wt.tabs }).catch(() => {}),
-        ),
+      const cleanup = await Promise.allSettled(
+        resp.workerTabs.map(wt => workerTab.cleanupWorkspace(wt.workerId, { tabs: wt.tabs })),
       )
+      if (cleanup.some(result => result.status === 'rejected'
+        || result.value.pendingTabs.length > 0 || result.value.failedTabs.length > 0)) {
+        showWarnToast('Workspace deleted. Worker cleanup is pending.')
+      }
 
       // A bulk caller passes `refresh: false` and runs this ONCE for the whole
       // set. Both calls are full-collection RPCs, so a per-item refresh costs

@@ -475,7 +475,16 @@ message AgentActivityChanged {
   // zero-tool turn, so unset and 0 must stay distinguishable: unset means
   // "ring", 0 means "this turn did nothing worth interrupting the user for".
   optional int32 num_tool_uses = 2;
+  AgentSettleCause settle_cause = 3;
 }
+
+enum AgentSettleCause {
+  AGENT_SETTLE_CAUSE_UNSPECIFIED = 0;
+  AGENT_SETTLE_CAUSE_TURN_ENDED = 1;
+  AGENT_SETTLE_CAUSE_INPUT_REQUIRED = 2;
+  AGENT_SETTLE_CAUSE_PROCESS_EXIT = 3;
+}
+
 
 // CatchUpStart is broadcast at the START of a WatchEvents (re)subscribe, BEFORE the
 // message replay burst. It carries the agent's authoritative live-tail seq and the

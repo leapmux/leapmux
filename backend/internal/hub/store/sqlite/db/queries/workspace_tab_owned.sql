@@ -2,14 +2,15 @@
 -- The update branch must set rendered too, or a flip of the flag alone is lost.
 -- The composite workspace key is checked on the update branch as well, so a
 -- row cannot move into a workspace its user does not own.
-INSERT INTO workspace_tab_owned (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, rendered)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO workspace_tab_owned (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, parent_tab_id, rendered)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (user_id, tab_id) DO UPDATE SET
     workspace_id = excluded.workspace_id,
     tab_type     = excluded.tab_type,
     worker_id    = excluded.worker_id,
     tile_id      = excluded.tile_id,
     position     = excluded.position,
+    parent_tab_id = excluded.parent_tab_id,
     rendered     = excluded.rendered;
 
 -- BulkUpsertTabs runs the above upsert against N rows in one statement. sqlc
@@ -18,12 +19,12 @@ ON CONFLICT (user_id, tab_id) DO UPDATE SET
 -- runtime:
 --
 --   INSERT INTO workspace_tab_owned
---     (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, rendered)
---   VALUES (?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?), ...
+--     (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, parent_tab_id, rendered)
+--   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?, ?), ...
 --   ON CONFLICT (user_id, tab_id) DO UPDATE SET ... (same as UpsertOwnedTab)
 --
 -- The adapter chunks the input to stay under SQLITE_MAX_VARIABLE_NUMBER
--- (999 by default; 8 params per row -> 124 rows per chunk).
+-- (999 by default; 9 params per row -> 111 rows per chunk).
 
 -- BulkDeleteTabs deletes N (user_id, tab_id) pairs in one statement.
 -- Adapter-built SQL (see the BulkUpsertTabs note above):

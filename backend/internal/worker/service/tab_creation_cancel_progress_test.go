@@ -27,7 +27,7 @@ func savedPayloadCancellation(t *testing.T, svc *Service, directory string) db.T
 	publication, err := proto.Marshal(&leapmuxv1.TabPublication{Creation: creationIntent(id), TabType: leapmuxv1.TabType_TAB_TYPE_FILE})
 	require.NoError(t, err)
 	require.NoError(t, svc.Queries.InsertTabCreation(t.Context(), db.InsertTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: id, TabType: int64(leapmuxv1.TabType_TAB_TYPE_FILE), RequestHash: make([]byte, 32), RequestPayload: []byte{}, PublicationPayload: publication, RuntimePayload: []byte{}, PublicationResult: []byte{}, State: creationPending}))
-	changed, err := svc.Queries.RequestTabCreationCancel(t.Context(), db.RequestTabCreationCancelParams{State: creationCancelRequested, CancelAction: sql.NullInt64{Int64: int64(leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE), Valid: true}, UserID: "user-1", WorkerID: svc.WorkerID, TabID: id, State_2: creationPending})
+	changed, err := svc.Queries.RequestTabCreationCancel(t.Context(), db.RequestTabCreationCancelParams{State: creationCancelRequested, CancelAction: sql.NullInt64{Int64: int64(leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE), Valid: true}, CancelMode: sql.NullInt64{Int64: int64(cancelUnpublished), Valid: true}, UserID: "user-1", WorkerID: svc.WorkerID, TabID: id, State_2: creationPending})
 	require.NoError(t, err)
 	require.Equal(t, int64(1), changed)
 	row, err := svc.Queries.GetTabCreation(t.Context(), db.GetTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: id})
@@ -188,7 +188,7 @@ func TestCreationCancellation_RepeatsTeardownFromPreparedCheckpoint(t *testing.T
 	svc, _, _ := setupTestService(t)
 	directory := t.TempDir()
 	_ = savedAgentCreation(t, svc, creationStartupIntent{Plan: gitModePlan{Mode: gitModeUseCurrent, WorkingDir: directory, PlannedWorkingDir: directory}})
-	changed, err := svc.Queries.RequestTabCreationCancel(t.Context(), db.RequestTabCreationCancelParams{State: creationCancelRequested, CancelAction: sql.NullInt64{Int64: int64(leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP), Valid: true}, UserID: "user-1", WorkerID: svc.WorkerID, TabID: "saved", State_2: creationPublished})
+	changed, err := svc.Queries.RequestTabCreationCancel(t.Context(), db.RequestTabCreationCancelParams{State: creationCancelRequested, CancelAction: sql.NullInt64{Int64: int64(leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP), Valid: true}, CancelMode: sql.NullInt64{Int64: int64(cancelRetired), Valid: true}, UserID: "user-1", WorkerID: svc.WorkerID, TabID: "saved", State_2: creationPublished})
 	require.NoError(t, err)
 	require.Equal(t, int64(1), changed)
 	stops := 0
@@ -326,15 +326,21 @@ func TestCreationCancellation_NeverRepairsASavedMarker(t *testing.T) {
 	assert.DirExists(t, worktree.WorkingDir)
 }
 
-func TestCreationCancellation_CommittedPayloadCloseUsesTheStoredKind(t *testing.T) {
+func TestCreationCancellation_CommittedPayloadCloseRequiresTheStoredKind(t *testing.T) {
 	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	row := savedPayloadCancellation(t, svc, t.TempDir())
-	_, err := svc.DB.ExecContext(t.Context(), `UPDATE tab_creations SET state = ?, cancel_action = NULL WHERE tab_id = ?`, creationCommitted, row.TabID)
+	_, err := svc.DB.ExecContext(t.Context(), `UPDATE tab_creations SET state = ?, cancel_action = NULL, cancel_mode = NULL WHERE tab_id = ?`, creationCommitted, row.TabID)
 	require.NoError(t, err)
 	w := newTestWriter()
 	caller := channel.NewCaller(userid.MustNew(row.UserID), mustScopes("worker:read file:read"))
 	svc.handleCloseTab(t.Context(), caller, &leapmuxv1.CloseTabRequest{Tab: &leapmuxv1.TabIdent{TabId: row.TabID, TabType: leapmuxv1.TabType_TAB_TYPE_IMAGE}}, w)
+	require.Len(t, w.rejections(), 1)
+	_, err = svc.TabPayloads.Get(t.Context(), row.UserID, row.TabID)
+	require.NoError(t, err)
+	w = newTestWriter()
+	svc.handleCloseTab(t.Context(), caller, &leapmuxv1.CloseTabRequest{Tab: &leapmuxv1.TabIdent{TabId: row.TabID, TabType: leapmuxv1.TabType_TAB_TYPE_FILE}}, w)
+
 	assert.Empty(t, w.rejections())
 	require.Len(t, w.responsesSnapshot(), 1)
 	_, err = svc.TabPayloads.Get(t.Context(), row.UserID, row.TabID)

@@ -114,15 +114,12 @@ describe('useAgentSettled', () => {
       expect(rang.map(e => e.detail.agentId)).toEqual(['root-1'])
     })
 
-    it('rings for a tab whose lineage has not arrived, rather than swallowing it', () => {
-      // A child restored from the CRDT after a reload carries no parent link
-      // until listAgents replies. A swallowed completion is worse than a
-      // spurious one, so the unknown case rings.
+    it('stays quiet until the canonical tab placement arrives', () => {
       makeHandler({
         isSubagent: () => undefined,
       })('a-1')
 
-      expect(rang.map(e => e.detail.agentId)).toEqual(['a-1'])
+      expect(rang).toEqual([])
     })
 
     it('leaves the cooldown unspent for a tab whose lineage has not arrived', () => {
@@ -137,7 +134,7 @@ describe('useAgentSettled', () => {
       vi.advanceTimersByTime(50)
       settled('root-1')
 
-      expect(rang.map(e => e.detail.agentId)).toEqual(['unknown-1', 'root-1'])
+      expect(rang.map(e => e.detail.agentId)).toEqual(['root-1'])
     })
 
     it('still rings for the root when a sibling child is open', () => {

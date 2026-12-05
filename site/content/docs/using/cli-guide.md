@@ -124,6 +124,10 @@ On Windows, Setup updates an existing writable file in place to preserve its acc
 
 ## Selecting targets
 
+Use `--child` with `agent open`, `agent fork`, `terminal open`, or `file open` to use the initiating tab as parent. From outside a managed tab, pass `--parent <tab>`. The parent sets the destination workspace unless you supply a destination constraint in the same workspace. You can choose another Worker or directory for the child.
+
+Use `leapmux tab set-parent <tab> <parent>` or `leapmux tab set-parent <tab> --top-level` to change placement. Workspace `tree` shows these links. Agent lineage selectors continue to follow the agent's execution history.
+
 Commands accept targets (`<agent>`, `<terminal>`, `<tab>`, `<workspace>`, `<worker>`) in several forms:
 
 | Selector | Example | Matches |

@@ -41,7 +41,7 @@ func TestCloseAgentBlocksNewStartBeforeTeardown(t *testing.T) {
 	}
 	closed := make(chan struct{})
 	go func() {
-		svc.closeAgentTabCommon("", agentID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, dropWorktreeLink)
+		svc.closeAgentTabCommon("", agentID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, dropWorktreeLink, nil)
 		close(closed)
 	}()
 	select {
@@ -100,12 +100,26 @@ func TestAgentResumeCloseBeforeRegistrationStopsLateProcess(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("the resume did not enter the held provider start")
 	}
-	svc.CloseTabForReconcile(leapmuxv1.TabType_TAB_TYPE_AGENT, "", agentID)
+	closeFinished := make(chan struct{})
+	go func() {
+		defer close(closeFinished)
+		svc.CloseTabForReconcile(leapmuxv1.TabType_TAB_TYPE_AGENT, "", agentID)
+	}()
+	testutil.RequireEventually(t, func() bool {
+		row, err := svc.Queries.GetAgentByID(ctx, agentID)
+		return err == nil && row.ClosedAt.Valid
+	}, "the Worker did not record the admitted close")
 	row, err := svc.Queries.GetAgentByID(ctx, agentID)
 	require.NoError(t, err)
 	require.True(t, row.ClosedAt.Valid, "close stamps the row before the provider registers")
 	release()
 	resumer.WaitForSweepForTest()
+	select {
+	case <-closeFinished:
+	case <-ctx.Done():
+		t.Fatal("the Worker did not join the late process")
+	}
+
 	assert.True(t, late.IsStopped(), "a process that registers after close cannot survive")
 	assert.False(t, svc.Agents.HasAgent(agentID))
 	// The catch-up replays on the session goroutine after the watch registers,
@@ -214,6 +228,8 @@ func TestCatchUpReplayDoesNotReportALateProcessOfAClosedTab(t *testing.T) {
 	t.Cleanup(func() { svc.Agents.StopAndWaitAgent(agentID) })
 	startEntered := make(chan struct{})
 	releaseStart := make(chan struct{})
+	letStartGo := sync.OnceFunc(func() { close(releaseStart) })
+	defer letStartGo()
 	svc.startBackgroundAgentFn = func(startCtx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
 		return svc.Agents.StartAgentWith(startCtx, opts, sink,
 			func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
@@ -231,9 +247,17 @@ func TestCatchUpReplayDoesNotReportALateProcessOfAClosedTab(t *testing.T) {
 	case <-ctx.Done():
 		require.FailNow(t, "the resume never entered its provider start")
 	}
-	svc.CloseTabForReconcile(leapmuxv1.TabType_TAB_TYPE_AGENT, "", agentID)
+	closeFinished := make(chan struct{})
+	go func() {
+		defer close(closeFinished)
+		svc.CloseTabForReconcile(leapmuxv1.TabType_TAB_TYPE_AGENT, "", agentID)
+	}()
+	testutil.RequireEventually(t, func() bool {
+		row, err := svc.Queries.GetAgentByID(ctx, agentID)
+		return err == nil && row.ClosedAt.Valid
+	}, "the Worker did not record the admitted close")
 	require.True(t, requireAgentRow(t, svc, agentID).ClosedAt.Valid, "fixture check: the close stamped the row")
-	close(releaseStart)
+	letStartGo()
 	select {
 	case <-late.stopEntered:
 	case <-ctx.Done():
@@ -254,6 +278,11 @@ func TestCatchUpReplayDoesNotReportALateProcessOfAClosedTab(t *testing.T) {
 	}, inputQueueWait, 10*time.Millisecond, "the catch-up never completed")
 	letStopGo()
 	resumer.WaitForSweepForTest()
+	select {
+	case <-closeFinished:
+	case <-ctx.Done():
+		t.Fatal("the Worker did not join the late process")
+	}
 
 	for _, event := range watchedAgentEvents(watcher) {
 		if status := event.GetStatusChange(); status != nil {
@@ -279,7 +308,7 @@ func holdCloseBeforeTeardown(t *testing.T, svc *Service, agentID string) func() 
 	closed := make(chan struct{})
 	go func() {
 		defer close(closed)
-		svc.closeAgentTabCommon("", agentID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, dropWorktreeLink)
+		svc.closeAgentTabCommon("", agentID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, dropWorktreeLink, nil)
 	}()
 	select {
 	case <-held:
@@ -433,7 +462,7 @@ func TestCloseAgentReleasesAdmissionAfterDatabaseFailure(t *testing.T) {
 		WHEN NEW.id = 'agent-close-write-fault' BEGIN SELECT RAISE(ABORT, 'the close write failed'); END`)
 	require.NoError(t, err)
 	result := svc.closeAgentTabCommon("", agentID,
-		leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, dropWorktreeLink)
+		leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, dropWorktreeLink, nil)
 	_, err = svc.DB.ExecContext(ctx, "DROP TRIGGER reject_agent_close")
 	require.NoError(t, err)
 	require.Contains(t, result.GetFailureDetail(), "the close write failed")
@@ -459,7 +488,7 @@ func TestCloseAgentReleasesAdmissionAfterPanic(t *testing.T) {
 	func() {
 		defer func() { assert.Equal(t, "close teardown probe failed", recover()) }()
 		svc.closeAgentTabCommon("", agentID,
-			leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, dropWorktreeLink)
+			leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, dropWorktreeLink, nil)
 	}()
 	svc.beforeAgentCloseTeardownFn = nil
 
@@ -1036,13 +1065,13 @@ func TestNestedRemoveDuringStartupCannotAuthorizeRollback(t *testing.T) {
 			if terminal {
 				createTerminalForPath(t, svc, "nested", nested)
 				h := svc.TerminalStartup.begin("nested", func() {})
-				svc.closeTerminalTabCommon("user-1", "nested", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink)
+				svc.closeTerminalTabCommon("user-1", "nested", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink, nil)
 				disposition, _ = svc.TerminalStartup.dispositionOf(h)
 				svc.TerminalStartup.finishEntry(h)
 			} else {
 				createAgentForPath(t, svc, "nested", nested)
 				h := svc.AgentStartup.begin("nested", func() {})
-				svc.closeAgentTabCommon("user-1", "nested", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink)
+				svc.closeAgentTabCommon("user-1", "nested", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink, nil)
 				disposition, _ = svc.AgentStartup.dispositionOf(h)
 				svc.AgentStartup.finishEntry(h)
 			}
@@ -1059,7 +1088,7 @@ func TestWorkspaceDeletionDuringStartupPreservesCreatedWorktree(t *testing.T) {
 	gm := createWorktreeForTest(t, svc, repo, "startup-workspace")
 	row := createAgentRowForTest(t, svc, gm.WorkingDir)
 	h := svc.AgentStartup.begin(row.ID, func() {})
-	svc.closeTabForDeletedWorkspace(leapmuxv1.TabType_TAB_TYPE_AGENT, "user-1", row.ID)
+	svc.closeTabForConvergence(leapmuxv1.TabType_TAB_TYPE_AGENT, "user-1", row.ID, keepWorktreeLinkForReconciler)
 	svc.failAgentStartup(&row, gm, context.Canceled, nil, h)
 	svc.AgentStartup.finishEntry(h)
 	assert.DirExists(t, gm.WorkingDir)

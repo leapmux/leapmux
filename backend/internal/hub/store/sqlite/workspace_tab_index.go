@@ -15,10 +15,10 @@ import (
 
 // bulkUpsertChunkRows is the per-statement row cap for bulk-upsert SQL
 // constructed at runtime. SQLite's default SQLITE_MAX_VARIABLE_NUMBER
-// is 999 (older builds) and 32766 (3.32+); the eight-column upsert
-// uses 8 placeholders per row, so 124 rows (992 placeholders) stays
+// is 999 (older builds) and 32766 (3.32+); the nine-column upsert
+// uses 9 placeholders per row, so 111 rows (999 placeholders) stay
 // under the conservative 999-param cap.
-const bulkUpsertChunkRows = 124
+const bulkUpsertChunkRows = 111
 
 // bulkDeleteChunkRows is the per-statement key cap for bulk-delete
 // SQL. Two placeholders per (user_id, tab_id) pair -> 499 keys per
@@ -40,6 +40,7 @@ func (s *workspaceTabIndexStore) UpsertOwned(ctx context.Context, p store.Upsert
 		WorkerID:    p.WorkerID,
 		TileID:      p.TileID,
 		Position:    p.Position,
+		ParentTabID: p.ParentTabID,
 		Rendered:    p.Rendered,
 	}))
 }
@@ -48,7 +49,7 @@ func (s *workspaceTabIndexStore) UpsertOwned(ctx context.Context, p store.Upsert
 // INSERT ... VALUES (...), (...) ON CONFLICT DO UPDATE statement.
 func (s *workspaceTabIndexStore) BulkUpsert(ctx context.Context, rows []store.UpsertTabParams) error {
 	return sqlutil.BulkUpsertTabs(ctx, s.conn.exec, rows, sqlutil.BulkUpsertTabsConfig{
-		ConflictSuffix: " ON CONFLICT (user_id, tab_id) DO UPDATE SET workspace_id = excluded.workspace_id, tab_type = excluded.tab_type, worker_id = excluded.worker_id, tile_id = excluded.tile_id, position = excluded.position, rendered = excluded.rendered",
+		ConflictSuffix: " ON CONFLICT (user_id, tab_id) DO UPDATE SET workspace_id = excluded.workspace_id, tab_type = excluded.tab_type, worker_id = excluded.worker_id, tile_id = excluded.tile_id, position = excluded.position, parent_tab_id = excluded.parent_tab_id, rendered = excluded.rendered",
 		ChunkRows:      bulkUpsertChunkRows,
 	}, s.conn.queryError)
 }
@@ -242,6 +243,7 @@ func tabRowFromDB(r gendb.WorkspaceTabOwned) store.WorkspaceTabRow {
 		WorkerID:    r.WorkerID,
 		TileID:      r.TileID,
 		Position:    r.Position,
+		ParentTabID: r.ParentTabID,
 		Rendered:    r.Rendered,
 	}
 }

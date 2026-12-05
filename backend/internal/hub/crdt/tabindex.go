@@ -23,6 +23,7 @@ type TabIndexRow struct {
 	WorkerID    string
 	TileID      string
 	Position    string
+	ParentTabID string
 	// Rendered is true when the tab's tile is a live leaf reachable from a
 	// registered root, that is, when Project lists the tab in RenderedTabs.
 	Rendered bool
@@ -145,6 +146,7 @@ func indexRow(owned *OwnedTab, rendered bool) TabIndexRow {
 		WorkerID:    owned.WorkerID,
 		TileID:      owned.TileID,
 		Position:    owned.Position,
+		ParentTabID: owned.ParentTabID,
 		Rendered:    rendered,
 	}
 }

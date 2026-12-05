@@ -71,6 +71,7 @@ export function tabBuildKey(t: Tab, store: RepoGitStore): string {
     // Structure: a subagent tab renders UNDER its parent, so the link decides
     // where the row sits. It is written once (undefined -> id, at hydration),
     // so including it costs one rebuild per subagent rather than churn.
+    t.parentTabId ?? '',
     isAgentTab(t)
       ? t.parentAgentId ?? ''
       : '',
@@ -171,70 +172,55 @@ export interface TabNode {
   children: TabNode[]
 }
 
-function parentAgentIdOf(tab: Tab): string | undefined {
-  // The VALUE, not the boolean: the nesting walk needs the id it points at.
-  // `isSubagentTab` answers the same question one bit narrower, so ask it first
-  // and keep the two spellings of "this tab has a parent" in agreement.
-  return isSubagentTab(tab) && isAgentTab(tab)
-    ? tab.parentAgentId
-    : undefined
-}
-
-/**
- * Fold a flat, already-sorted tab list into the subagent tree the sidebar draws.
- *
- * A child agent tab (one with `parentAgentId`) hangs under its parent when that
- * parent is in the SAME list; otherwise it stays at the top level, because the
- * parent tab is closed or sits in a different branch group and there is no row
- * to hang it from. Nesting is per direct parent only -- a subagent whose own
- * subagent is open renders two levels deep, but a tab whose parent is absent is
- * NOT re-parented onto a surviving grandparent, which would claim a lineage the
- * user cannot see.
- *
- * Order within every level is the input order, so the caller's sort still
- * decides it. Pure: it reads only the fields above and allocates a fresh forest.
- */
 export function nestSubagentTabs(tabs: readonly Tab[]): TabNode[] {
-  // Keyed by the composite tabKey, not by a bare id. `tabKey` is namespaced by
-  // TYPE precisely because an AGENT and a TERMINAL tab can share an id, and a
-  // parent link only ever identifies an AGENT -- so a bare-id lookup let a non-agent
-  // tab resolve to the agent's node, push it into the forest twice, and drop the
-  // non-agent row entirely.
-  const agentNodeKey = (id: string) => tabKey({ type: TabType.AGENT, id } as Tab)
-  const nodeByKey = new Map<string, TabNode>()
-  for (const tab of tabs) {
-    if (isAgentTab(tab))
-      nodeByKey.set(tabKey(tab), { tab, children: [] })
-  }
-
-  // True when walking up from `from` reaches `targetId`. Guards against a
-  // parent cycle: the worker cannot produce one (parent_agent_id is a DAG
-  // rooted at a main agent), but attaching both ends of a cycle would recurse
-  // forever in the renderer, so a suspect link demotes the tab to a root
-  // instead. The visited set also limits a chain that repeats for any reason.
-  const reaches = (from: TabNode, targetId: string): boolean => {
-    const seen = new Set<string>()
-    let id = parentAgentIdOf(from.tab)
-    while (id && !seen.has(id)) {
-      if (id === targetId)
-        return true
-      seen.add(id)
-      const next = nodeByKey.get(agentNodeKey(id))
-      id = next
-        ? parentAgentIdOf(next.tab)
+  const nodes = new Map<string, TabNode>(tabs.map(tab => [
+    tabKey(tab),
+    { tab, children: [] },
+  ]))
+  const ordinaryById = new Map(tabs.filter(tab => tab.parentTabId !== undefined).map(tab => [
+    tab.id,
+    tabKey(tab),
+  ]))
+  const parents = new Map<string, string>()
+  for (const [key, node] of nodes) {
+    const tab = node.tab
+    const parent = tab.parentTabId
+      ? ordinaryById.get(tab.parentTabId)
+      : isSubagentTab(tab) && isAgentTab(tab) && tab.parentAgentId
+        ? tabKey({ type: TabType.AGENT, id: tab.parentAgentId })
         : undefined
+    if (parent && parent !== key && nodes.get(parent)?.tab.workspaceId === tab.workspaceId)
+      parents.set(key, parent)
+  }
+  const visited = new Set<string>()
+  for (const key of parents.keys()) {
+    if (visited.has(key))
+      continue
+    const chain = new Map<string, number>()
+    const path: string[] = []
+    let current: string | undefined = key
+    while (current && !visited.has(current)) {
+      const cycle = chain.get(current)
+      if (cycle !== undefined) {
+        for (const member of path.slice(cycle))
+          parents.delete(member)
+        break
+      }
+      chain.set(current, path.length)
+      path.push(current)
+      current = parents.get(current)
     }
-    return false
+    for (const processed of path)
+      visited.add(processed)
   }
 
   const roots: TabNode[] = []
-  for (const tab of tabs) {
-    const node = nodeByKey.get(tabKey(tab)) ?? { tab, children: [] }
-    const parentId = parentAgentIdOf(tab)
-    const parent = parentId
-      ? nodeByKey.get(agentNodeKey(parentId))
+  for (const [key, node] of nodes) {
+    const parentKey = parents.get(key)
+    const parent = parentKey
+      ? nodes.get(parentKey)
       : undefined
-    if (parent && parent !== node && !reaches(parent, tab.id))
+    if (parent)
       parent.children.push(node)
     else
       roots.push(node)
@@ -347,6 +333,7 @@ export interface RepoGroup {
 export interface TabTree {
   groups: RepoGroup[]
   ungrouped: Tab[]
+  roots: TabNode[]
 }
 
 /**
@@ -618,6 +605,7 @@ export function buildTree(
   return {
     groups,
     ungrouped: sort(ungrouped),
+    roots: nestSubagentTabs(sort(tabs)),
   }
 }
 

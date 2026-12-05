@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -69,16 +70,27 @@ func TestClosedTerminalWatchRecordsAnInFlightExitBeforeRetirement(t *testing.T) 
 	require.NoError(t, err)
 
 	closed := newTestWriter()
-	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
-		Tab: terminalTabIdent(terminalID), WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
-	}, closed)
-	require.Empty(t, closed.errors)
-	require.Len(t, closed.responses, 1)
+	closeDone := make(chan struct{})
+	go func() {
+		defer close(closeDone)
+		dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+			Tab: terminalTabIdent(terminalID), WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
+		}, closed)
+	}()
 	ctx := testutil.DeadlineContext(t)
 	select {
 	case <-exitEntered:
 	case <-ctx.Done():
 		t.Fatal("the shell exit callback did not enter")
+	}
+	testutil.RequireEventually(t, func() bool {
+		_, _, err := journal.Open(ctx, tab, nil)
+		return errors.Is(err, eventjournal.ErrAdmission)
+	}, "the Worker did not retire access to the live terminal feed")
+	select {
+	case <-closeDone:
+		t.Fatal("the Worker confirmed teardown while the terminal exit was held")
+	default:
 	}
 	_, _, err = journal.Open(ctx, tab, nil)
 	require.ErrorIs(t, err, eventjournal.ErrAdmission)
@@ -98,6 +110,13 @@ func TestClosedTerminalWatchRecordsAnInFlightExitBeforeRetirement(t *testing.T) 
 		}, writer)
 	}()
 	release()
+	select {
+	case <-closeDone:
+	case <-ctx.Done():
+		t.Fatal("the terminal close did not finish")
+	}
+	require.Empty(t, closed.rejections())
+	require.Len(t, closed.responsesSnapshot(), 1)
 	select {
 	case <-done:
 	case <-ctx.Done():
@@ -379,13 +398,25 @@ func TestClosedAgentTreeWaitsForItsExitAndAdmittedChildPublication(t *testing.T)
 	releaseChild := sync.OnceFunc(finishChild)
 	defer releaseChild()
 	closedRoot := newTestWriter()
-	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-		&leapmuxv1.CloseTabRequest{Tab: agentTabIdent(rootID)}, closedRoot)
-	require.Empty(t, closedRoot.errors)
+	closeDone := make(chan struct{})
+	go func() {
+		defer close(closeDone)
+		dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
+			&leapmuxv1.CloseTabRequest{Tab: agentTabIdent(rootID)}, closedRoot)
+	}()
 	select {
 	case <-exitEntered:
 	case <-ctx.Done():
 		t.Fatal("the root exit publisher did not enter")
+	}
+	testutil.RequireEventually(t, func() bool {
+		_, _, err := journal.Open(ctx, child, nil)
+		return errors.Is(err, eventjournal.ErrAdmission)
+	}, "the Worker did not retire access to the live agent feed")
+	select {
+	case <-closeDone:
+		t.Fatal("the Worker confirmed teardown while the agent exit was held")
+	default:
 	}
 	_, _, err = journal.Open(ctx, child, nil)
 	require.ErrorIs(t, err, eventjournal.ErrAdmission)
@@ -400,6 +431,13 @@ func TestClosedAgentTreeWaitsForItsExitAndAdmittedChildPublication(t *testing.T)
 		AgentId: childID, Event: &leapmuxv1.AgentEvent_TurnEnd{TurnEnd: &leapmuxv1.AgentTurnEnd{}},
 	})
 	releaseChild()
+	select {
+	case <-closeDone:
+	case <-ctx.Done():
+		t.Fatal("the agent close did not finish")
+	}
+	require.Empty(t, closedRoot.rejections())
+	require.Len(t, closedRoot.responsesSnapshot(), 1)
 	caller := channel.NewCaller(svc.RegisteredBy(), mustScopes("worker:read agent:read"))
 	for _, start := range []*leapmuxv1.SemanticWatchReady{rootStart, childStart} {
 		writer := newTestWriter()

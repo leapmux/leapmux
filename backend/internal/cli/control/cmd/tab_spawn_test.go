@@ -67,7 +67,10 @@ func (d *creationPublicationDispatcher) DispatchWith(_ context.Context, _ channe
 		_ = w.SendError(int32(codes.Unavailable), "publication outcome remains unknown")
 		return
 	}
-	publication := &leapmuxv1.PublishedTab{Tab: &leapmuxv1.TabIdent{TabType: kind, TabId: creation.GetTabId()}, WorkspaceId: creation.GetPlacement().GetWorkspaceId(), TileId: "root-1", Position: "hub-rank"}
+	publication := &leapmuxv1.PublishedTab{
+		Tab: &leapmuxv1.TabIdent{TabType: kind, TabId: creation.GetTabId()}, WorkspaceId: creation.GetPlacement().GetWorkspaceId(),
+		TileId: "root-1", Position: "hub-rank", ParentTabId: creation.GetPlacement().GetParentTabId(),
+	}
 	switch d.invalidReceipt {
 	case "id":
 		publication.Tab.TabId = "different"

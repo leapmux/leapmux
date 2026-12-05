@@ -12,7 +12,7 @@ import { LastTabCloseTarget } from '~/generated/proto/leapmux/v1/git_pb'
 import { TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { BatchCommittedSchema, CloseArtifactViewerResponseSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { ChannelError } from '~/lib/channelError'
-import { getCRDTBridge } from '~/lib/crdt'
+import { getCRDTBridge } from '~/lib/crdt/bridge'
 import { createChatStore, MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
 import { emitAddTab, emitRemoveTab } from '~/stores/tabOps'
 import { deferred, flush } from '~/test-support/async'
@@ -2284,75 +2284,70 @@ describe('useTabOperations.closeTabWithAction', () => {
     })
   })
 
-  it('makes closeWorktreeTabsAndReport toast the worker REMOVED outcome', async () => {
+  it('waits for the Hub to commit the reviewed subtree before keeping the worktree', async () => {
     await createRoot(async (dispose) => {
       const { view, ops, handleAgentClose } = setup()
-      handleAgentClose.mockResolvedValue({ worktreeRemoval: WorktreeRemovalOutcome.REMOVED })
-      const agent = view.getById(TabType.AGENT, 'agent-a')!
+      publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1', position: 'a' })
+      publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', position: 'b', parentTabId: 'agent-a' })
+      const root = view.getById(TabType.AGENT, 'agent-a')!
+      const child = view.getById(TabType.AGENT, 'agent-b')!
+      const ack = deferred<{ kind: 'committed' }>()
+      const commit = vi.fn(() => ack.promise)
+      getCRDTBridge()!.commit = commit
 
-      ops.closeWorktreeTabsAndReport([agent], WorktreeAction.REMOVE, true)
-      await settle()
+      const result = ops.closeWorktreeTabsKeeping([root], [root, child])
+      expect(commit).toHaveBeenCalledWith(expect.objectContaining({
+        tabClosePlans: [
+          expect.objectContaining({
+            descendants: [
+              expect.objectContaining({
+                tab: expect.objectContaining({ tabId: child.id }),
+              }),
+            ],
+          }),
+        ],
+      }))
+      expect(handleAgentClose).not.toHaveBeenCalled()
 
-      expect(handleAgentClose).toHaveBeenCalledWith('agent-a', WorktreeAction.REMOVE)
-      expect(mockShowInfoToast).toHaveBeenCalledWith('Worktree removed')
+      ack.resolve({ kind: 'committed' })
+      await expect(result).resolves.toBe(true)
+      expect(handleAgentClose.mock.calls).toEqual([
+        [root.id, WorktreeAction.KEEP, 'w-1'],
+        [child.id, WorktreeAction.KEEP, 'w-1'],
+      ])
+      expect(mockShowInfoToast).toHaveBeenCalledWith('Tabs closed. Worktree kept on disk.')
       dispose()
     })
   })
 
-  it('makes closeWorktreeTabsAndReport report a tab with no definitive result as unconfirmed', async () => {
-    // awaitCloseResult resolves undefined when the close RPC rejects; the
-    // fold must treat that as "outcome unknown" — NOT a clean no-op — so the
-    // report says it could not confirm the removal rather than "not removed".
+  it('keeps the reviewed close unresolved after the Hub cannot acknowledge it', async () => {
     await createRoot(async (dispose) => {
       const { view, ops, handleAgentClose } = setup()
-      handleAgentClose.mockResolvedValue(undefined)
-      const agent = view.getById(TabType.AGENT, 'agent-a')!
+      publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+      const root = view.getById(TabType.AGENT, 'agent-a')!
+      getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'unknown' } as const))
 
-      ops.closeWorktreeTabsAndReport([agent], WorktreeAction.REMOVE, true)
-      await settle()
-
-      expect(mockShowInfoToast).toHaveBeenCalledWith('Could not confirm the worktree removal')
+      await expect(ops.closeWorktreeTabsKeeping([root], [root])).resolves.toBe(false)
+      expect(handleAgentClose).not.toHaveBeenCalled()
+      expect(mockShowInfoToast).not.toHaveBeenCalled()
+      expect(mockShowWarnToast).toHaveBeenCalledWith('The Hub could not confirm this close. Check the current workspace tabs.')
       dispose()
     })
   })
 
-  it('makes closeWorktreeTabsAndReport let a definitive REMOVED win over a sibling with no result', async () => {
-    // The fold is an OR across the whole group, not a single per-group verdict:
-    // one tab's close removed the worktree while another's was indeterminate
-    // (rejected RPC). Both flags are recorded, and the reporter's precedence
-    // (removed wins) then decides the toast.
-    await createRoot(async (dispose) => {
-      const { view, ops, handleAgentClose, addAgent } = setup()
-      handleAgentClose
-        .mockResolvedValueOnce({ worktreeRemoval: WorktreeRemovalOutcome.REMOVED })
-        .mockResolvedValueOnce(undefined)
-      addAgent('agent-b')
-      const a = view.getById(TabType.AGENT, 'agent-a')!
-      const b = view.getById(TabType.AGENT, 'agent-b')!
-
-      ops.closeWorktreeTabsAndReport([a, b], WorktreeAction.REMOVE, true)
-      await settle()
-
-      expect(mockShowInfoToast).toHaveBeenCalledWith('Worktree removed')
-      dispose()
-    })
-  })
-
-  it('closes the tabs and states the worktree stays when closeWorktreeTabsAndReport receives KEEP', async () => {
-    // The Delete branch dialog's escape hatch for a refused removal. KEEP asks
-    // for no removal, so there is no removal outcome to report -- saying
-    // "Worktree not removed" here would read as a failure rather than the
-    // choice the user made.
+  it('refuses a worktree keep when a child joined after the review', async () => {
     await createRoot(async (dispose) => {
       const { view, ops, handleAgentClose } = setup()
-      handleAgentClose.mockResolvedValue({ worktreeRemoval: WorktreeRemovalOutcome.UNSPECIFIED })
-      const agent = view.getById(TabType.AGENT, 'agent-a')!
+      publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+      const root = view.getById(TabType.AGENT, 'agent-a')!
+      const reviewed = ops.affectedWorktreeTabs([root])
+      publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: root.id })
+      const commit = vi.fn(async () => ({ kind: 'committed' } as const))
+      getCRDTBridge()!.commit = commit
 
-      ops.closeWorktreeTabsAndReport([agent], WorktreeAction.KEEP, false)
-      await settle()
-
-      expect(handleAgentClose).toHaveBeenCalledWith('agent-a', WorktreeAction.KEEP)
-      expect(mockShowInfoToast).toHaveBeenCalledWith('Tabs closed; worktree kept on disk')
+      await expect(ops.closeWorktreeTabsKeeping([root], reviewed)).resolves.toBe(false)
+      expect(commit).not.toHaveBeenCalled()
+      expect(handleAgentClose).not.toHaveBeenCalled()
       dispose()
     })
   })

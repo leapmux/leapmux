@@ -13,9 +13,9 @@ Read the **leapmux** skill first. Load [references/handoff-template.md](referenc
 
 ## 1. Choose the Right Handoff Mode
 
-- **Self-handoff on the same provider, model, and options (clean session)**: use `leapmux agent fork self --fresh` with a structured briefing file. It clones provider, model, options, and working directory into a clean empty session. An active agent running `/leapmux-handoff` is mid-turn (`WORKING`), so native history forking of `self` is rejected while the turn is running.
-- **Switch provider or move to another Worker** (handing off from Claude Code to Codex, or moving heavy builds to a remote Worker): use `leapmux agent open` with a structured briefing file.
-- **Fork an idle agent with native history** (branching an approach or moving onto a new git worktree while keeping prior context and prompt cache): once the source agent's turn finishes, run `leapmux agent fork <agent-id>` from another tab, terminal, or external CLI.
+- **Self-handoff on the same provider, model, and options (clean session)**: use `leapmux agent fork self --fresh --top-level` with a structured briefing file. It clones provider, model, options, and working directory into a clean empty session. An active agent running `/leapmux-handoff` is mid-turn (`WORKING`), so native history forking of `self` is rejected while the turn is running.
+- **Switch provider or move to another Worker** (handing off from Claude Code to Codex, or moving heavy builds to a remote Worker): use `leapmux agent open --top-level` with a structured briefing file.
+- **Fork an idle agent with native history** (branching an approach or moving onto a new git worktree while keeping prior context and prompt cache): once the source agent's turn finishes, run `leapmux agent fork <agent-id> --top-level` from another tab, terminal, or external CLI.
 
 Inspect `leapmux worker list`, `leapmux agent providers`, and `leapmux git status` before launching.
 
@@ -34,7 +34,7 @@ If the user asks you to keep supervising the handoff while you do other work, st
 **Option A — Self-handoff with cloned provider, model, and options (clean empty session):**
 
 ```sh
-leapmux agent fork self \
+leapmux agent fork self --top-level \
   --fresh \
   --worktree feat/next-phase \
   --title handoff-impl \
@@ -46,7 +46,7 @@ leapmux agent fork self \
 Pass `--dir` with the repository path on the target Worker so the CLI does not forward the local tab's working directory to another machine:
 
 ```sh
-leapmux agent open \
+leapmux agent open --top-level \
   --worker name:build-box \
   --dir /path/to/repo \
   --provider codex \
@@ -59,7 +59,7 @@ leapmux agent open \
 **Option C — Native history fork of an idle agent (from another tab, terminal, or external CLI after the source turn finishes):**
 
 ```sh
-leapmux agent fork <idle-agent-id> \
+leapmux agent fork <idle-agent-id> --top-level \
   --worktree feat/next-phase \
   --title handoff-impl \
   "Continue with phase 2 using the settled design."

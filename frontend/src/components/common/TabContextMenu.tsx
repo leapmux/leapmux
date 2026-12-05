@@ -19,6 +19,10 @@ export interface TabPopAction {
 export interface TabContextMenuProps extends ContextMenuTargetProps {
   /** Start the inline rename. Omit to hide the item. */
   'onRename'?: () => void
+  'onChooseParent'?: () => void
+  'onDetach'?: () => void
+  'onOpenChild'?: () => void
+  'onFork'?: () => void
   /** Close the tab. Omit to hide the item -- a tab the surface refuses to close has no Close. */
   'onClose'?: () => void
   /** A close is already in flight. The item stays visible, so the row's menu does not reshape mid-click. */
@@ -46,7 +50,7 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
  * a right-click that falls through to the browser's own.
  */
 export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
-  const hasAnyItem = () => Boolean(props.onRename || props.onClose || props.pop)
+  const hasAnyItem = () => Boolean(props.onRename || props.onClose || props.pop || props.onChooseParent || props.onDetach || props.onOpenChild || props.onFork)
 
   return (
     <Show when={hasAnyItem()}>
@@ -70,6 +74,18 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
               {pop().label}
             </button>
           )}
+        </Show>
+        <Show when={props.onOpenChild}>
+          {open => <button type="button" role="menuitem" onClick={open()}>New child tab…</button>}
+        </Show>
+        <Show when={props.onFork}>
+          {fork => <button type="button" role="menuitem" onClick={fork()}>Fork agent…</button>}
+        </Show>
+        <Show when={props.onChooseParent}>
+          {choose => <button type="button" role="menuitem" onClick={choose()}>{props.onDetach ? 'Change tab parent…' : 'Make child tab…'}</button>}
+        </Show>
+        <Show when={props.onDetach}>
+          {detach => <button type="button" role="menuitem" onClick={detach()}>Move to top level</button>}
         </Show>
 
         <Show when={props.onClose}>

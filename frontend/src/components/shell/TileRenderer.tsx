@@ -1,6 +1,6 @@
 import type { Component, JSX } from 'solid-js'
 import type { NewTabTarget } from './AppShellDialogs'
-import type { CloseFlow } from './closeFlow'
+import type { CloseFlow, ClosePlan } from './closeFlow'
 import type { LocalLinkActivationSource } from './localLinkActivation'
 import type { createMobileOverlayState } from './MobileLayout'
 import type { mruAgentEditorDeps } from './mruAgentEditorDeps'
@@ -16,6 +16,7 @@ import type { LabelRequest, LandmarkLabelCache } from '~/components/chat/timelin
 import type { BranchMenuActions, BranchRefActions } from '~/components/workspace/branchActions'
 import type { AgentInputProcessRecovery, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { CrdtOp } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { DialogState } from '~/hooks/createDialogState'
 import type { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import type { ImperativeRef } from '~/lib/imperativeRef'
@@ -33,7 +34,7 @@ import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore, SplitOrientation, TilePredicates } from '~/stores/layout.store'
 import type { LayoutOwner } from '~/stores/layoutOwner'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
-import type { AgentTab, ArtifactTab, ArtifactViewMode, FileTab, ImageTab, Tab, TerminalTab } from '~/stores/tab.types'
+import type { AgentTab, ArtifactTab, ArtifactViewMode, FileTab, ImageTab, Tab, TabItemOps, TerminalTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
@@ -62,6 +63,9 @@ import { bindBranchActions, focusedBranchAction } from '~/components/workspace/b
 import { tabGitToplevelForKey } from '~/components/workspace/branchKeys'
 import { AgentInputQueuePauseReason, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitFileStatusCode, TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { NodeKind } from '~/generated/proto/leapmux/v1/user_crdt_pb'
+import { ctxFromBridge, getCRDTBridge } from '~/lib/crdt/bridge'
+import { setNodeKind, tombstoneFloatingWindow } from '~/lib/crdt/ops'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { createStableKeys } from '~/lib/keyedRows'
 import { detectFlavor, parentDirectory, relativeUnder } from '~/lib/paths'
@@ -70,6 +74,7 @@ import { hasGoalSurface } from '~/stores/chatGoal'
 import { buildTilePredicateMap, CLOSE_MODE_NONE, getAllTileIds } from '~/stores/layout.store'
 import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab } from '~/stores/tab.helpers'
 import { emitMergeTabsIntoTile, emitReassignTabsToTile } from '~/stores/tabOps'
+import { buildCloseSubtreeOps, buildCloseTileOps } from '~/stores/tileOps'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { warningText } from '~/styles/shared.css'
 import { createAgentInputQueueOperations } from './agentInputQueueOperations'
@@ -152,11 +157,17 @@ interface TileRendererOpts {
   tab: {
     handleTabSelect: (tab: Tab) => void
     handleTabClose: (tab: Tab, opts?: { skipBusyConfirm?: boolean }) => Promise<boolean>
+    closeTabTree?: ((tabs: readonly Tab[], structure: {
+      target: { case: 'nodeId' | 'floatingWindowId', value: string }
+      ops: CrdtOp[]
+      onMove?: (() => void) | undefined
+    }) => Promise<boolean>) | undefined
     /** Which of a set of tabs are running work; see tabBusyProbe. */
     probeBusy: (tabs: readonly Tab[]) => Promise<BusyTab[]>
     setIsTabEditing: (tileId: string, fn: () => boolean) => () => void
     isTabEditing: () => boolean
     closingTabKeys: () => Set<string>
+    hierarchyActions?: TabItemOps
   }
   /** New-tab loading flags + dialog handles. */
   newTab: {
@@ -484,6 +495,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       homeDir: spec.homeDir,
       workerOs: workerId => workerInfoStore.getOs(workerId),
       getOnActivate: () => onActivateLocalLink,
+      canOpenChild: isActiveWorkspaceMutatable,
       ...(spec.activateSource
         ? { activateSource: spec.activateSource }
         : {}),
@@ -563,6 +575,44 @@ export function createTileRenderer(opts: TileRendererOpts) {
       ...view.forTile(id),
     ])
 
+  const withReviewedClose = (plan: ClosePlan, kind: 'tile' | 'grid' | 'window', id: string): ClosePlan => {
+    if (!opts.tab.closeTabTree)
+      return plan
+    const bridge = getCRDTBridge()
+    const state = bridge?.speculativeState()
+    if (!bridge || !state)
+      return plan
+    const ctx = ctxFromBridge(bridge)
+    const floating = kind === 'window'
+      ? state.floatingWindows[id]
+      : undefined
+    const isRootGrid = kind === 'grid' && !state.nodes[id]?.parentId
+    const ops = kind === 'tile'
+      ? buildCloseTileOps(ctx, state, id)
+      : buildCloseSubtreeOps(ctx, state, floating?.rootNodeId ?? id, { tombstoneRoot: !isRootGrid })
+    if (floating)
+      ops.push(tombstoneFloatingWindow(ctx, id))
+    if (isRootGrid)
+      ops.push(setNodeKind(ctx, id, NodeKind.LEAF))
+    return {
+      ...plan,
+      async reviewedClose() {
+        await opts.tab.closeTabTree?.(plan.tabs, {
+          target: {
+            case: kind === 'window'
+              ? 'floatingWindowId'
+              : 'nodeId',
+            value: id,
+          },
+          ops,
+          ...(plan.tabs.length
+            ? { onMove: plan.preserve }
+            : {}),
+        })
+      },
+    }
+  }
+
   // Tile-close flow.
   interface ClosingTile {
     tileId: string
@@ -577,7 +627,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       // `removeEmptyFloatingWindow` may dispose mid-iteration), so
       // dispose serves both the preserve-and-discard-structure path and
       // the bare finalize path without a re-entry guard.
-      return closePlanWithDispose({
+      return withReviewedClose(closePlanWithDispose({
         tabs: collectTabsFromTiles([ctx.tileId]),
         merge: () => {
           const heirId = findHeirForTile(ctx.tileId)
@@ -599,7 +649,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
           }
         },
         dispose: () => removeTileFromLayout(ctx.tileId, originalWindowId),
-      })
+      }), 'tile', ctx.tileId)
     },
   })
 
@@ -645,7 +695,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         ...fws.getWindowTileIdSet(ctx.windowId) ?? [],
       ]
       const tabs = collectTabsFromTiles(tileIds)
-      return closePlanWithDispose({
+      return withReviewedClose(closePlanWithDispose({
         tabs,
         merge: () => {
           const targetTileId = layoutStore.owner().firstLeafId()
@@ -663,7 +713,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
           }
         },
         dispose: () => finishCloseFloatingWindow(ctx.windowId, tileIds),
-      })
+      }), 'window', ctx.windowId)
     },
   })
 
@@ -727,7 +777,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       // the captured owner rather than re-resolving.
       const owner = ownerOf(ctx.ownerTileId)
       const tileIds = owner.collectTileIdsInGrid(ctx.gridId)
-      return {
+      return withReviewedClose({
         tabs: collectTabsFromTiles(tileIds),
         preserve: () => {
           // Carry the selection of the cell the user was IN onto the
@@ -763,7 +813,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         finalize: () => {
           owner.removeGrid(ctx.gridId)
         },
-      }
+      }, 'grid', ctx.gridId)
     },
   })
 
@@ -1008,6 +1058,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
           : {})}
         tileActions={liveActions()}
         tabPop={tab => tabPopFor(tileId, tab)}
+        hierarchyActions={opts.tab.hierarchyActions}
       />
     )
   }

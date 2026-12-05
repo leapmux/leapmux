@@ -633,13 +633,14 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure, dispatchTracked, func(ctx context.Context, caller channel.Caller, r *leapmuxv1.InspectTabsCloseRequest, sender channel.ResponseWriter) {
 		ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
 		defer cancel()
-		resp, err := svc.inspectTabsClose(ctx, r.GetTabs(), caller.UserID.String())
+		prepare := r.GetPrepareCheckoutActions() && caller.Allows(leapmuxv1.Scope_SCOPE_GIT_WRITE)
+		checkouts, err := svc.inspectCloseCheckouts(ctx, r.GetTabs(), caller.UserID, prepare)
 		if err != nil {
 			slog.Error("inspect tabs close failed", "tab_count", len(r.GetTabs()), "error", err)
 			sendInternalError(sender, err.Error())
 			return
 		}
-		sendProtoResponse(sender, resp)
+		sendProtoResponse(sender, svc.closeCheckoutInspections(ctx, caller.UserID.String(), r.GetTabs(), checkouts))
 	})
 
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServicePushBranchProcedure, dispatchTracked, func(_ context.Context, caller channel.Caller, r *leapmuxv1.PushBranchRequest, sender channel.ResponseWriter) {
@@ -660,6 +661,10 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		// killed at pushBranchTimeout.
 		ctx, cancel := context.WithTimeout(bgCtx(), pushBranchTimeout)
 		defer cancel()
+		if r.GetReviewedPushSelectionId() != "" {
+			sendProtoResponse(sender, svc.pushReviewedCommit(ctx, caller, r))
+			return
+		}
 		workingDir := r.GetWorkingDir()
 		if workingDir == "" {
 			sendInvalidArgument(sender, "working_dir is required")
@@ -696,7 +701,12 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		// subprocesses on channel teardown.
 		ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
 		defer cancel()
-		resp, err := svc.inspectBranchDeletion(ctx, dirPath, r.GetBranchNameHint())
+		var resp *leapmuxv1.InspectBranchDeletionResponse
+		if r.GetPrepareWorktreeRemoval() {
+			resp, err = svc.inspectReviewedBranchDeletion(ctx, caller, dirPath)
+		} else {
+			resp, err = svc.inspectBranchDeletion(ctx, dirPath, r.GetBranchNameHint())
+		}
 		if err != nil {
 			slog.Error("inspect branch deletion failed", "path", dirPath, "error", err)
 			sendInternalError(sender, err.Error())
@@ -716,6 +726,25 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		// InspectBranchDeletion above.
 		ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
 		defer cancel()
+		if selectionID := r.GetRemovalSelectionId(); selectionID != "" {
+			if refuseUngranted(sender, caller, leapmuxv1.Scope_SCOPE_GIT_WRITE) {
+				return
+			}
+			selection, err := svc.worktreeRemovalSelections.read(selectionID, caller.UserID, pathutil.CanonicalizeAbsent(dirPath), svc.Clock.Now(), false)
+			if err == nil {
+				var info *gitPathInfo
+				info, err = selection.verify(ctx)
+				if err == nil {
+					err = svc.reviewRemovalEligibility(ctx, info)
+				}
+			}
+			resp := &leapmuxv1.InspectWorktreeRemovalResponse{}
+			if err != nil {
+				resp.BlockedReason = err.Error()
+			}
+			sendProtoResponse(sender, resp)
+			return
+		}
 		resp, err := svc.inspectWorktreeRemoval(ctx, dirPath)
 		if err != nil {
 			slog.Error("inspect worktree removal failed", "path", dirPath, "error", err)

@@ -2,14 +2,15 @@
 -- The update branch must set rendered too, or a flip of the flag alone is lost.
 -- The composite workspace key is checked on the update branch as well, so a
 -- row cannot move into a workspace its user does not own.
-INSERT INTO workspace_tab_owned (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, rendered)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO workspace_tab_owned (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, parent_tab_id, rendered)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE
     workspace_id = VALUES(workspace_id),
     tab_type     = VALUES(tab_type),
     worker_id    = VALUES(worker_id),
     tile_id      = VALUES(tile_id),
     position     = VALUES(position),
+    parent_tab_id = VALUES(parent_tab_id),
     rendered     = VALUES(rendered);
 
 -- BulkUpsertTabs runs the above upsert against N rows in one statement. sqlc
@@ -18,8 +19,8 @@ ON DUPLICATE KEY UPDATE
 -- runtime:
 --
 --   INSERT INTO workspace_tab_owned
---     (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, rendered)
---   VALUES (?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?), ...
+--     (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, parent_tab_id, rendered)
+--   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?, ?), ...
 --   ON DUPLICATE KEY UPDATE ... (same as UpsertOwnedTab)
 --
 -- The adapter chunks the input to stay under MySQL's max_prepared_stmt

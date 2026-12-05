@@ -230,13 +230,53 @@ func buildAgentSendRetryCmd(inv *cli.Invocation, agentID, text string, wait bool
 	return strings.Join(parts, " ")
 }
 
-func appendSharedOpenRetryFlags(inv *cli.Invocation, parts []string, stringFlags []string) []string {
+type launchReplayPlacement struct {
+	placement placement
+	sourceID  string
+	dir       string
+}
+
+func agentLaunchCanReplay(inv *cli.Invocation) bool {
+	return inv != nil && inv.Arg("prompt") != "-" && stringFlag(inv, "message") != "-" && stringFlag(inv, "file") != "-"
+}
+
+func appendSharedOpenRetryFlags(inv *cli.Invocation, parts []string, stringFlags []string, frozen *launchReplayPlacement) []string {
 	if inv == nil {
 		return parts
 	}
 	for _, flagName := range stringFlags {
+		if frozen != nil {
+			switch flagName {
+			case "workspace", "worker", "tile", "before", "after", "parent", "dir":
+				continue
+			}
+		}
 		if inv.Changed(flagName) {
 			parts = append(parts, "--"+flagName, shellquote.POSIX.Arg(stringFlag(inv, flagName)))
+		}
+	}
+	if frozen != nil {
+		p := frozen.placement
+		parts = append(parts, "--worker", shellquote.POSIX.Arg("id:"+p.WorkerID), "--workspace", shellquote.POSIX.Arg("id:"+p.WorkspaceID))
+		if p.TileID != "" {
+			parts = append(parts, "--tile", shellquote.POSIX.Arg("id:"+p.TileID))
+		}
+		if p.ParentTabID == "" {
+			parts = append(parts, "--top-level")
+		} else {
+			parts = append(parts, "--parent", shellquote.POSIX.Arg("id:"+p.ParentTabID))
+		}
+		if p.Position.refID != "" {
+			parts = append(parts, flagLabelForPositionKind(p.Position.kind), shellquote.POSIX.Arg("id:"+p.Position.refID))
+		}
+		if frozen.dir != "" {
+			parts = append(parts, "--dir", shellquote.POSIX.Arg(frozen.dir))
+		}
+	} else if inv.Command.Flag("top-level") != nil {
+		for _, flag := range []string{"child", "top-level"} {
+			if boolFlag(inv, flag) {
+				parts = append(parts, "--"+flag)
+			}
 		}
 	}
 	for _, opt := range inv.StringArray("option") {
@@ -277,30 +317,40 @@ func appendRetryPositionalPrompt(inv *cli.Invocation, parts []string) []string {
 }
 
 func buildAgentOpenRetryCmd(inv *cli.Invocation, requestID string) string {
+	return formatAgentOpenRetryCmd(inv, requestID, nil)
+}
+
+func formatAgentOpenRetryCmd(inv *cli.Invocation, requestID string, frozen *launchReplayPlacement) string {
 	parts := []string{"leapmux", "agent", "open"}
 	parts = appendSharedOpenRetryFlags(inv, parts, []string{
 		"provider", "model", "effort", "permission-mode", permissionsFlag, preferPermissionsFlag, "title",
 		"message", "file", "resume", "dir", "worktree", "use-worktree",
 		"checkout", "new-branch", "base", "workspace", "tile", "worker",
-		"before", "after",
-	})
+		"before", "after", "parent",
+	}, frozen)
 	parts = append(parts, "--request-id", shellquote.POSIX.Arg(requestID))
 	parts = appendRetryPositionalPrompt(inv, parts)
 	return strings.Join(parts, " ")
 }
 
 func buildAgentForkRetryCmd(inv *cli.Invocation, requestID string) string {
+	return formatAgentForkRetryCmd(inv, requestID, nil)
+}
+
+func formatAgentForkRetryCmd(inv *cli.Invocation, requestID string, frozen *launchReplayPlacement) string {
 	parts := []string{"leapmux", "agent", "fork"}
 	if inv != nil {
-		if agent := inv.Arg("agent"); agent != "" {
+		if frozen != nil {
+			parts = append(parts, shellquote.POSIX.Arg("id:"+frozen.sourceID))
+		} else if agent := inv.Arg("agent"); agent != "" {
 			parts = append(parts, shellquote.POSIX.Arg(agent))
 		}
 		parts = appendSharedOpenRetryFlags(inv, parts, []string{
 			"model", "effort", "permission-mode", "permissions", "title",
 			"message", "file", "dir", "worktree", "use-worktree",
 			"checkout", "new-branch", "base", "workspace", "tile", "worker",
-			"before", "after",
-		})
+			"before", "after", "parent",
+		}, frozen)
 		if inv.Changed("fresh") && boolFlag(inv, "fresh") {
 			parts = append(parts, "--fresh")
 		}

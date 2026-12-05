@@ -25,23 +25,23 @@ func TestPublishTab_ReplayDoesNotMoveOrRevive(t *testing.T) {
 	manager, _, _ := runManager(t, "user-1", allowAll{}, 1000)
 	seedRootInternal(t, manager, "ws", "root")
 	request := publicationRequest("tab")
-	first, err := manager.PublishTab(t.Context(), "worker", request)
+	first, err := manager.PublishTab(t.Context(), "worker", request, nil)
 	require.NoError(t, err)
 	require.NotNil(t, first.GetPublished())
 	results, err := manager.SubmitInternal(t.Context(), crdt.SubmitInput{Batches: []*leapmuxv1.OpBatch{addTabBatch(t, "move", "tab", "root", "worker", "z")}})
 	require.NoError(t, err)
 	require.NotNil(t, results[0].GetCommitted())
-	again, err := manager.PublishTab(t.Context(), "worker", request)
+	again, err := manager.PublishTab(t.Context(), "worker", request, nil)
 	require.NoError(t, err)
 	assert.True(t, proto.Equal(first, again))
 	assert.Equal(t, "z", manager.Materialized(crdt.SubscriberFilter{}).GetTabs()["tab"].GetPosition().GetValue())
 	changed := proto.CloneOf(request)
 	changed.Creation.Placement.Insertion = leapmuxv1.TabInsertion_TAB_INSERTION_FIRST
-	_, err = manager.PublishTab(t.Context(), "worker", changed)
+	_, err = manager.PublishTab(t.Context(), "worker", changed, nil)
 	require.Error(t, err)
 	_, err = manager.SubmitInternal(t.Context(), crdt.SubmitInput{Batches: []*leapmuxv1.OpBatch{{BatchId: "close", Ops: []*leapmuxv1.CrdtOp{{OpId: "close-op", Body: &leapmuxv1.CrdtOp_TombstoneTab{TombstoneTab: &leapmuxv1.TombstoneTabOp{Tab: first.GetPublished().GetTab()}}}}}}})
 	require.NoError(t, err)
-	again, err = manager.PublishTab(t.Context(), "worker", request)
+	again, err = manager.PublishTab(t.Context(), "worker", request, nil)
 	require.NoError(t, err)
 	assert.True(t, proto.Equal(first, again))
 	assert.NotContains(t, manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), "tab")
@@ -54,14 +54,14 @@ func TestPublishTab_CommitAndRejectionFailuresRemainRetryable(t *testing.T) {
 	journal.mu.Lock()
 	journal.commitErr = failure
 	journal.mu.Unlock()
-	response, err := manager.PublishTab(t.Context(), "worker", publicationRequest("tab"))
+	response, err := manager.PublishTab(t.Context(), "worker", publicationRequest("tab"), nil)
 	require.ErrorIs(t, err, failure)
 	assert.Nil(t, response)
 	assert.NotContains(t, manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), "tab")
 	journal.mu.Lock()
 	journal.commitErr = nil
 	journal.mu.Unlock()
-	response, err = manager.PublishTab(t.Context(), "worker", publicationRequest("tab"))
+	response, err = manager.PublishTab(t.Context(), "worker", publicationRequest("tab"), nil)
 	require.NoError(t, err)
 	require.NotNil(t, response.GetPublished())
 	invalid := publicationRequest("invalid")
@@ -69,19 +69,19 @@ func TestPublishTab_CommitAndRejectionFailuresRemainRetryable(t *testing.T) {
 	journal.mu.Lock()
 	journal.commitErr = failure
 	journal.mu.Unlock()
-	response, err = manager.PublishTab(t.Context(), "worker", invalid)
+	response, err = manager.PublishTab(t.Context(), "worker", invalid, nil)
 	require.ErrorIs(t, err, failure)
 	assert.Nil(t, response)
 	journal.mu.Lock()
 	journal.commitErr = nil
 	journal.mu.Unlock()
-	response, err = manager.PublishTab(t.Context(), "worker", invalid)
+	response, err = manager.PublishTab(t.Context(), "worker", invalid, nil)
 	require.NoError(t, err)
 	require.NotNil(t, response.GetRejected())
 	manager.SeedStateForTest(func(state *leapmuxv1.UserCrdtState) {
 		state.Nodes["missing"] = &leapmuxv1.NodeRecord{NodeId: "missing", ParentId: "root", Kind: &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_LEAF}}
 	})
-	repeated, err := manager.PublishTab(t.Context(), "worker", invalid)
+	repeated, err := manager.PublishTab(t.Context(), "worker", invalid, nil)
 	require.NoError(t, err)
 	assert.True(t, proto.Equal(response, repeated))
 	assert.NotContains(t, manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), "invalid")
@@ -90,13 +90,13 @@ func TestPublishTab_CommitAndRejectionFailuresRemainRetryable(t *testing.T) {
 func TestPublishTab_ResolvesInsertionAndSerializesConcurrentCalls(t *testing.T) {
 	manager, _, _ := runManager(t, "user-1", allowAll{}, 1000)
 	seedRootInternal(t, manager, "ws", "root")
-	last, err := manager.PublishTab(t.Context(), "worker", publicationRequest("last"))
+	last, err := manager.PublishTab(t.Context(), "worker", publicationRequest("last"), nil)
 	require.NoError(t, err)
 	require.NotNil(t, last.GetPublished())
 	firstRequest := publicationRequest("first")
 	firstRequest.Creation.Placement.Destination = &leapmuxv1.TabPlacement_FirstLeaf{FirstLeaf: &emptypb.Empty{}}
 	firstRequest.Creation.Placement.Insertion = leapmuxv1.TabInsertion_TAB_INSERTION_FIRST
-	first, err := manager.PublishTab(t.Context(), "worker", firstRequest)
+	first, err := manager.PublishTab(t.Context(), "worker", firstRequest, nil)
 	require.NoError(t, err)
 	require.NotNil(t, first.GetPublished())
 	assert.Less(t, first.GetPublished().GetPosition(), last.GetPublished().GetPosition())
@@ -108,7 +108,7 @@ func TestPublishTab_ResolvesInsertionAndSerializesConcurrentCalls(t *testing.T) 
 	errs := make(chan error, 8)
 	for range 8 {
 		wg.Go(func() {
-			response, err := manager.PublishTab(t.Context(), "worker", middleRequest)
+			response, err := manager.PublishTab(t.Context(), "worker", middleRequest, nil)
 			responses <- response
 			errs <- err
 		})
@@ -156,7 +156,7 @@ func TestPublishTab_FirstLeafUsesVisibleGridOrder(t *testing.T) {
 	})
 	request := publicationRequest("open-in-grid")
 	request.Creation.Placement.Destination = &leapmuxv1.TabPlacement_FirstLeaf{FirstLeaf: &emptypb.Empty{}}
-	response, err := manager.PublishTab(t.Context(), "worker", request)
+	response, err := manager.PublishTab(t.Context(), "worker", request, nil)
 	require.NoError(t, err)
 	require.NotNil(t, response.GetPublished(), "publication response: %v", response)
 	assert.Equal(t, first, response.GetPublished().GetTileId())
@@ -175,7 +175,7 @@ func TestPublishTab_KeepsCanonicalAuthorization(t *testing.T) {
 		t.Run(fmt.Sprintf("workspace_%t_worker_%t", auth.workspace, auth.worker), func(t *testing.T) {
 			manager, _, _ := runManager(t, "user-1", auth, 1000)
 			seedRootInternal(t, manager, "ws", "root")
-			response, err := manager.PublishTab(t.Context(), "worker", publicationRequest("denied"))
+			response, err := manager.PublishTab(t.Context(), "worker", publicationRequest("denied"), nil)
 			require.NoError(t, err)
 			require.NotNil(t, response.GetRejected())
 			assert.Empty(t, manager.Materialized(crdt.SubscriberFilter{}).GetTabs())
@@ -213,7 +213,7 @@ func TestPublishTab_PreservesInsertionWhenRanksNeedRebalancing(t *testing.T) {
 			request := publicationRequest("new")
 			request.Creation.Placement.Insertion = tc.insertion
 			request.Creation.Placement.RelativeTabId = tc.reference
-			response, err := manager.PublishTab(t.Context(), "worker", request)
+			response, err := manager.PublishTab(t.Context(), "worker", request, nil)
 			require.NoError(t, err)
 			require.NotNil(t, response.GetPublished())
 			ordered := func() []string {
@@ -232,7 +232,7 @@ func TestPublishTab_PreservesInsertionWhenRanksNeedRebalancing(t *testing.T) {
 			}
 			assert.Equal(t, tc.want, ordered())
 			before := manager.Materialized(crdt.SubscriberFilter{})
-			replay, err := manager.PublishTab(t.Context(), "worker", request)
+			replay, err := manager.PublishTab(t.Context(), "worker", request, nil)
 			require.NoError(t, err)
 			assert.True(t, proto.Equal(response, replay))
 			assert.True(t, proto.Equal(before, manager.Materialized(crdt.SubscriberFilter{})), "replay must not rebalance again")
@@ -240,23 +240,35 @@ func TestPublishTab_PreservesInsertionWhenRanksNeedRebalancing(t *testing.T) {
 	}
 }
 
-func TestCancelTabPublication_PreventsLatePublishAndRemovesCommittedTab(t *testing.T) {
+func TestCancelTabPublication_FencesOnlyUnpublishedAttempts(t *testing.T) {
 	for _, publishFirst := range []bool{false, true} {
 		t.Run(fmt.Sprintf("published_%t", publishFirst), func(t *testing.T) {
 			manager, _, _ := runManager(t, "user-1", allowAll{}, 1000)
 			seedRootInternal(t, manager, "ws", "root")
 			request := publicationRequest("canceled")
 			if publishFirst {
-				response, err := manager.PublishTab(t.Context(), "worker", request)
+				response, err := manager.PublishTab(t.Context(), "worker", request, nil)
 				require.NoError(t, err)
 				require.NotNil(t, response.GetPublished())
 			}
-			require.NoError(t, manager.CancelTabPublication(t.Context(), "worker", request))
-			require.NoError(t, manager.CancelTabPublication(t.Context(), "worker", request))
-			response, err := manager.PublishTab(t.Context(), "worker", request)
+			for range 2 {
+				outcome, err := manager.CancelTabPublication(t.Context(), "worker", request, leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_UNPUBLISHED_ONLY)
+				require.NoError(t, err)
+				if publishFirst {
+					assert.Equal(t, leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_HOSTED, outcome)
+				} else {
+					assert.Equal(t, leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, outcome)
+				}
+			}
+			response, err := manager.PublishTab(t.Context(), "worker", request, nil)
 			require.NoError(t, err)
-			require.NotNil(t, response.GetRejected())
-			assert.NotContains(t, manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), "canceled")
+			if publishFirst {
+				require.NotNil(t, response.GetPublished())
+				assert.Contains(t, manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), "canceled")
+			} else {
+				require.NotNil(t, response.GetRejected())
+				assert.NotContains(t, manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), "canceled")
+			}
 		})
 	}
 }
@@ -265,26 +277,30 @@ func TestCancelTabPublication_PreservesTabOnMismatchAndStorageFailure(t *testing
 	manager, journal, _ := runManager(t, "user-1", allowAll{}, 1000)
 	seedRootInternal(t, manager, "ws", "root")
 	request := publicationRequest("protected")
-	response, err := manager.PublishTab(t.Context(), "worker", request)
+	response, err := manager.PublishTab(t.Context(), "worker", request, nil)
 	require.NoError(t, err)
 	require.NotNil(t, response.GetPublished())
 	changed := proto.CloneOf(request)
 	changed.Creation.Placement.Insertion = leapmuxv1.TabInsertion_TAB_INSERTION_FIRST
-	require.Error(t, manager.CancelTabPublication(t.Context(), "worker", changed))
+	_, err = manager.CancelTabPublication(t.Context(), "worker", changed, lostResourceMode)
+	require.Error(t, err)
 	assert.Contains(t, manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), "protected")
 	failure := errors.New("cancellation storage failed")
 	journal.mu.Lock()
 	journal.commitErr = failure
 	journal.mu.Unlock()
-	require.ErrorIs(t, manager.CancelTabPublication(t.Context(), "worker", request), failure)
+	_, err = manager.CancelTabPublication(t.Context(), "worker", request, lostResourceMode)
+	require.ErrorIs(t, err, failure)
 	assert.Contains(t, manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), "protected")
 	journal.mu.Lock()
 	journal.commitErr = nil
 	journal.mu.Unlock()
-	response, err = manager.PublishTab(t.Context(), "worker", request)
+	response, err = manager.PublishTab(t.Context(), "worker", request, nil)
 	require.NoError(t, err)
 	require.NotNil(t, response.GetPublished())
-	require.NoError(t, manager.CancelTabPublication(t.Context(), "worker", request))
+	outcome, err := manager.CancelTabPublication(t.Context(), "worker", request, lostResourceMode)
+	require.NoError(t, err)
+	require.Equal(t, leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, outcome)
 	assert.NotContains(t, manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), "protected")
 }
 
@@ -292,7 +308,7 @@ func TestResolveTabPublication_PreservesReceiptAfterClose(t *testing.T) {
 	manager, _, _ := runManager(t, "user-1", allowAll{}, 1000)
 	seedRootInternal(t, manager, "ws", "root")
 	request := publicationRequest("resolved")
-	published, err := manager.PublishTab(t.Context(), "worker", request)
+	published, err := manager.PublishTab(t.Context(), "worker", request, nil)
 	require.NoError(t, err)
 	current, err := manager.ResolveTabPublication(t.Context(), "worker", request)
 	require.NoError(t, err)
@@ -315,7 +331,7 @@ func TestCancelTabPublication_PreservesReassignedCanonicalTab(t *testing.T) {
 	manager, _, _ := runManager(t, "user-1", allowAll{}, 1000)
 	seedRootInternal(t, manager, "ws", "root")
 	request := publicationRequest("reassigned")
-	result, err := manager.PublishTab(t.Context(), "worker", request)
+	result, err := manager.PublishTab(t.Context(), "worker", request, nil)
 	require.NoError(t, err)
 	require.NotNil(t, result.GetPublished())
 	results, err := manager.SubmitInternal(t.Context(), crdt.SubmitInput{Batches: []*leapmuxv1.OpBatch{addTabBatch(t, "reassign-worker", "reassigned", "root", "replacement-worker", "n")}})
@@ -324,11 +340,167 @@ func TestCancelTabPublication_PreservesReassignedCanonicalTab(t *testing.T) {
 	current, err := manager.ResolveTabPublication(t.Context(), "worker", request)
 	require.NoError(t, err)
 	require.Equal(t, leapmuxv1.TabPublicationPresence_TAB_PUBLICATION_PRESENCE_REASSIGNED, current.GetPresence())
-	require.NoError(t, manager.CancelTabPublication(t.Context(), "worker", request), "cancel only the old Worker-scoped creation")
+	_, err = manager.CancelTabPublication(t.Context(), "worker", request, lostResourceMode)
+	require.Error(t, err, "another Worker holds the canonical tab")
 	tab := manager.Materialized(crdt.SubscriberFilter{}).GetTabs()["reassigned"]
 	require.NotNil(t, tab)
 	assert.Equal(t, "replacement-worker", tab.GetWorkerId().GetValue())
-	replay, err := manager.PublishTab(t.Context(), "worker", request)
+	replay, err := manager.PublishTab(t.Context(), "worker", request, nil)
 	require.NoError(t, err)
-	require.NotNil(t, replay.GetRejected())
+	require.NotNil(t, replay.GetPublished())
+}
+
+const lostResourceMode = leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_LOST_RESOURCE
+
+func TestPublishChildTabAcrossWorkersAndCloseExactSubtree(t *testing.T) {
+	t.Parallel()
+	manager, journal, _ := runManager(t, "user-1", allowAll{}, 1000)
+	seedRootInternal(t, manager, "ws", "root")
+	parentRequest := publicationRequest("parent")
+	parentRequest.TabType = leapmuxv1.TabType_TAB_TYPE_TERMINAL
+	parent, err := manager.PublishTab(t.Context(), "parent-worker", parentRequest, nil)
+	require.NoError(t, err)
+	require.NotNil(t, parent.GetPublished())
+
+	childRequest := publicationRequest("child")
+	childRequest.Creation.Placement.ParentTabId = "parent"
+	childRequest.InitiatingAuthority = &leapmuxv1.TabPublication_DirectClient{DirectClient: &emptypb.Empty{}}
+	child, err := manager.PublishTab(t.Context(), "child-worker", childRequest, func(_ context.Context, workers ...string) (bool, error) {
+		return slices.Equal(workers, []string{"child-worker", "parent-worker"}), nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, "parent", child.GetPublished().GetParentTabId())
+	state := manager.Materialized(crdt.SubscriberFilter{})
+	require.NotNil(t, state.GetTabs()["parent"].GetParentTabId())
+	require.Empty(t, state.GetTabs()["parent"].GetParentTabId().GetValue())
+	require.Equal(t, "parent", state.GetTabs()["child"].GetParentTabId().GetValue())
+	journal.mu.Lock()
+	childIndex := journal.indexRows["child"]
+	journal.mu.Unlock()
+	require.Equal(t, "parent", childIndex.ParentTabID)
+
+	epoch := state.GetCurrentEpoch()
+	closeOp := func(ident *leapmuxv1.TabIdent) *leapmuxv1.CrdtOp {
+		return &leapmuxv1.CrdtOp{Body: &leapmuxv1.CrdtOp_TombstoneTab{TombstoneTab: &leapmuxv1.TombstoneTabOp{Tab: ident}}}
+	}
+	submit := func(batch *leapmuxv1.OpBatch) *leapmuxv1.BatchResult {
+		t.Helper()
+		batch.Epoch = epoch
+		results, err := manager.Submit(t.Context(), crdt.SubmitInput{PrincipalID: "user-1", OriginClient: "client", Batches: []*leapmuxv1.OpBatch{batch}})
+		require.NoError(t, err)
+		require.Len(t, results, 1)
+		return results[0]
+	}
+	parentID, childID := parent.GetPublished().GetTab(), child.GetPublished().GetTab()
+	ops := []*leapmuxv1.CrdtOp{closeOp(parentID), closeOp(childID)}
+	refused := submit(&leapmuxv1.OpBatch{BatchId: "unguarded", Ops: ops})
+	require.Equal(t, leapmuxv1.BatchRejectionReason_BATCH_REJECTION_TAB_SUBTREE_CHANGED, refused.GetRejected().GetReason())
+	require.Contains(t, manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), "parent")
+	target := func(ident *leapmuxv1.TabIdent) *leapmuxv1.TabCloseTarget {
+		row := state.GetTabs()[ident.GetTabId()]
+		return &leapmuxv1.TabCloseTarget{Tab: ident, WorkspaceId: "ws", WorkerId: row.GetWorkerId().GetValue(), ParentTabId: row.GetParentTabId().GetValue(), ParentHlc: row.GetParentTabId().GetHlc()}
+	}
+	plan := &leapmuxv1.TabClosePlan{Root: target(parentID), Descendants: []*leapmuxv1.TabCloseTarget{target(childID)}}
+	commit := submit(&leapmuxv1.OpBatch{BatchId: "guarded", Ops: ops, TabClosePlans: []*leapmuxv1.TabClosePlan{plan}})
+	require.NotNil(t, commit.GetCommitted(), commit)
+	retired, err := manager.CheckTabRetirement(t.Context(), "child-worker", []*leapmuxv1.TabIdent{parentID, childID})
+	require.NoError(t, err)
+	require.Len(t, retired, 1)
+	require.Equal(t, "child", retired[0].GetTabId())
+
+	duplicate, err := manager.PublishTab(t.Context(), "another-worker", childRequest, nil)
+	require.NoError(t, err)
+	require.NotNil(t, duplicate.GetRejected())
+	original, err := manager.PublishTab(t.Context(), "child-worker", childRequest, nil)
+	require.NoError(t, err)
+	require.True(t, proto.Equal(child, original))
+}
+
+func TestTabHierarchyRejectsStaleCloseAfterDetachAndAttach(t *testing.T) {
+	t.Parallel()
+	manager, _, _ := runManager(t, "user-1", allowAll{}, 1000)
+	seedRootInternal(t, manager, "ws", "root")
+	parent, err := manager.PublishTab(t.Context(), "worker", publicationRequest("parent"), nil)
+	require.NoError(t, err)
+	request := publicationRequest("child")
+	request.Creation.Placement.ParentTabId = "parent"
+	request.InitiatingAuthority = &leapmuxv1.TabPublication_DirectClient{DirectClient: &emptypb.Empty{}}
+	child, err := manager.PublishTab(t.Context(), "worker", request, func(context.Context, ...string) (bool, error) { return true, nil })
+	require.NoError(t, err)
+	require.NotNil(t, child.GetPublished())
+
+	state := manager.Materialized(crdt.SubscriberFilter{})
+	parentTab, childTab := parent.GetPublished().GetTab(), child.GetPublished().GetTab()
+	toTarget := func(ident *leapmuxv1.TabIdent) *leapmuxv1.TabCloseTarget {
+		record := state.GetTabs()[ident.GetTabId()]
+		return &leapmuxv1.TabCloseTarget{
+			Tab: ident, WorkspaceId: "ws", WorkerId: "worker",
+			ParentTabId: record.GetParentTabId().GetValue(), ParentHlc: record.GetParentTabId().GetHlc(),
+		}
+	}
+	plan := &leapmuxv1.TabClosePlan{
+		Root: toTarget(parentTab), Descendants: []*leapmuxv1.TabCloseTarget{toTarget(childTab)},
+	}
+	submit := func(batchID string, ops []*leapmuxv1.CrdtOp, plans ...*leapmuxv1.TabClosePlan) *leapmuxv1.BatchResult {
+		t.Helper()
+		batch := &leapmuxv1.OpBatch{BatchId: batchID, Epoch: state.GetCurrentEpoch(), Ops: ops, TabClosePlans: plans}
+		outcomes, err := manager.Submit(t.Context(), crdt.SubmitInput{PrincipalID: "user-1", OriginClient: "device", Batches: []*leapmuxv1.OpBatch{batch}})
+		require.NoError(t, err)
+		require.Len(t, outcomes, 1)
+		return outcomes[0]
+	}
+	setParent := func(tab *leapmuxv1.TabIdent, parent string) *leapmuxv1.CrdtOp {
+		return &leapmuxv1.CrdtOp{Body: &leapmuxv1.CrdtOp_SetTabRegister{
+			SetTabRegister: &leapmuxv1.SetTabRegisterOp{Tab: tab, Field: &leapmuxv1.SetTabRegisterOp_ParentTabId{ParentTabId: parent}},
+		}}
+	}
+	require.NotNil(t, submit("detach", []*leapmuxv1.CrdtOp{setParent(childTab, "")}).GetCommitted())
+	require.NotNil(t, submit("reattach", []*leapmuxv1.CrdtOp{setParent(childTab, "parent")}).GetCommitted())
+	cycle := submit("cycle", []*leapmuxv1.CrdtOp{setParent(parentTab, "child")})
+	require.Equal(t, leapmuxv1.BatchRejectionReason_BATCH_REJECTION_TAB_PARENT_INVALID, cycle.GetRejected().GetReason())
+
+	closeOps := make([]*leapmuxv1.CrdtOp, 0, 2)
+	for _, tab := range []*leapmuxv1.TabIdent{parentTab, childTab} {
+		closeOps = append(closeOps, &leapmuxv1.CrdtOp{Body: &leapmuxv1.CrdtOp_TombstoneTab{TombstoneTab: &leapmuxv1.TombstoneTabOp{Tab: tab}}})
+	}
+	stale := submit("stale-close", closeOps, plan)
+	require.Equal(t, leapmuxv1.BatchRejectionReason_BATCH_REJECTION_TAB_SUBTREE_CHANGED, stale.GetRejected().GetReason())
+	final := manager.Materialized(crdt.SubscriberFilter{})
+	require.Contains(t, final.GetTabs(), "parent")
+	require.Contains(t, final.GetTabs(), "child")
+}
+
+func TestInventoryDetachesSurvivingChildAndClosesNativeTranscript(t *testing.T) {
+	t.Parallel()
+	manager, _, _ := runManager(t, "user-1", allowAll{}, 1000)
+	seedRootInternal(t, manager, "ws", "root")
+	published, err := manager.PublishTab(t.Context(), "worker", publicationRequest("native-root"), nil)
+	require.NoError(t, err)
+	require.NotNil(t, published.GetPublished())
+	inventory, err := manager.BeginWorkerTabInventory(t.Context(), "worker")
+	require.NoError(t, err)
+
+	allowReach := func(context.Context, ...string) (bool, error) { return true, nil }
+	ordinaryChild := publicationRequest("ordinary-child")
+	ordinaryChild.Creation.Placement.ParentTabId = "native-root"
+	ordinaryChild.InitiatingAuthority = &leapmuxv1.TabPublication_DirectClient{DirectClient: &emptypb.Empty{}}
+	child, err := manager.PublishTab(t.Context(), "other-worker", ordinaryChild, allowReach)
+	require.NoError(t, err)
+	require.NotNil(t, child.GetPublished())
+	viewRequest := &leapmuxv1.PlaceNativeAgentTabRequest{
+		Creation: publicationRequest("native-view").GetCreation(), RootAgentId: "native-root",
+		InitiatingAuthority: &leapmuxv1.PlaceNativeAgentTabRequest_DirectClient{DirectClient: &emptypb.Empty{}},
+	}
+	view, err := manager.PlaceNativeAgentTab(t.Context(), "worker", viewRequest, allowReach)
+	require.NoError(t, err)
+	require.Equal(t, "native-view", view.GetTab().GetTabId())
+	require.NoError(t, manager.FinishWorkerTabInventory(t.Context(), inventory))
+
+	state := manager.Materialized(crdt.SubscriberFilter{})
+	require.NotContains(t, state.GetTabs(), "native-root")
+	require.NotContains(t, state.GetTabs(), "native-view")
+	require.NotNil(t, state.GetTabs()["ordinary-child"].GetParentTabId())
+	require.Empty(t, state.GetTabs()["ordinary-child"].GetParentTabId().GetValue())
+	_, err = manager.PlaceNativeAgentTab(t.Context(), "worker", viewRequest, allowReach)
+	require.Error(t, err)
 }

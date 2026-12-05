@@ -13,6 +13,8 @@ import {
   setTabWorkerId,
   tombstoneTab,
 } from '~/lib/crdt'
+import { setTabParent as buildSetTabParent } from '~/lib/crdt/ops'
+import { canSetTabParent, clearSeparatedParents, tabWorkspaces } from '~/lib/crdt/tabHierarchy'
 import { after, first, positionAtInsertIdx } from '~/lib/lexorank'
 import { tabKey } from './tab.helpers'
 
@@ -270,10 +272,32 @@ export function emitMoveTabToWorkspace(
   tileId: string,
   position: string,
 ): string | null {
+  const state = getCRDTBridge()?.speculativeState()
+  const workspace = state
+    ? tabWorkspaces(state)(tileId)
+    : undefined
   return emitOps(ctx => [
     setTabTileId(ctx, type, id, tileId),
     setTabPosition(ctx, type, id, position),
+    ...(state && workspace
+      ? clearSeparatedParents(ctx, state, new Map([
+          [id, workspace],
+        ]))
+      : []),
   ])
+}
+
+export async function setTabParent(tab: Tab, parentId: string): Promise<boolean> {
+  const bridge = getCRDTBridge()
+  const state = bridge?.speculativeState()
+  if (!bridge?.commit || !state || !canSetTabParent(state, tab.id, parentId))
+    return false
+  if (state.tabs[tab.id]?.parentTabId?.value === parentId)
+    return true
+  const result = await bridge.commit(newBatch([
+    buildSetTabParent(ctxFromBridge(bridge), tab.type, tab.id, parentId),
+  ]))
+  return result.kind === 'committed'
 }
 
 /** Position for a tab appended to the end of a tile's existing tabs. */

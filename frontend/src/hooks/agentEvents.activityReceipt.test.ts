@@ -6,20 +6,18 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { handleActivityChanged } from '~/hooks/agentEvents'
 import { AGENT_SETTLED_EVENT } from '~/lib/agentSettledEvent'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
-import { emitAddTab } from '~/stores/tabOps'
 import { installTestBridge } from '~/test-support/crdtBridge'
+import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
 
 const WORKSPACE_ID = 'settled-receipt-workspace'
 
 function receiptStores(onAgentSettled: (agentId: string, toolUses?: number) => void) {
   const bridge = installTestBridge({ workspaceId: WORKSPACE_ID })
+  const publisher = createCanonicalTabPublisher(bridge)
   const tabs = createTestTabStores(WORKSPACE_ID)
   for (const [index, id] of ['agent-1', 'agent-2'].entries()) {
-    emitAddTab({
-      type: TabType.AGENT,
-      id,
-      tileId: bridge.rootTileId,
+    publisher.publish(TabType.AGENT, id, {
       position: `p${index + 1}`,
       workerId: 'worker-1',
     })

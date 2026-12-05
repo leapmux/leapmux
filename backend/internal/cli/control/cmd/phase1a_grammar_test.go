@@ -164,6 +164,8 @@ func (w *phase1aWorker) DispatchWith(_ context.Context, _ channel.Caller, req *l
 		})
 	case leapmuxv1connect.WorkerTerminalServiceListTerminalsProcedure:
 		writeProtoResponse(writer, &leapmuxv1.ListTerminalsResponse{})
+	case leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure:
+		writeProtoResponse(writer, &leapmuxv1.InspectTabsCloseResponse{})
 	case leapmuxv1connect.WorkerAgentServiceRenameAgentProcedure:
 		var in leapmuxv1.RenameAgentRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
@@ -176,7 +178,7 @@ func (w *phase1aWorker) DispatchWith(_ context.Context, _ channel.Caller, req *l
 		var in leapmuxv1.CloseTabRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
 		w.closedTabs = append(w.closedTabs, in.GetTab().GetTabId())
-		writeProtoResponse(writer, &leapmuxv1.CloseTabResponse{})
+		writeProtoResponse(writer, &leapmuxv1.CloseTabResponse{TeardownState: leapmuxv1.TabTeardownState_TAB_TEARDOWN_STATE_CONFIRMED})
 	default:
 		writeProtoResponse(writer, &leapmuxv1.NotifyResponse{})
 	}
@@ -350,9 +352,9 @@ func TestPhase1A_SymmetricTypedVerbsAndVariadicTargets(t *testing.T) {
 	state := newStateBuilder().
 		workspace("ws-1", "tile-1").
 		leafNode("tile-1", "", "0|a:").
-		tab("ag-aaaa1111", "tile-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		tab("ag-bbbb2222", "tile-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		tab("tm-cccc3333", "tile-1", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
+		tabOnWorker("ag-aaaa1111", "tile-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabOnWorker("ag-bbbb2222", "tile-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabOnWorker("tm-cccc3333", "tile-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
 		st
 	hub := &recordingHub{
 		materialized: state,

@@ -15,8 +15,8 @@ import (
 
 // bulkUpsertChunkRows is the per-statement row cap for bulk-upsert
 // SQL constructed at runtime. MySQL allows up to 65535 placeholders per
-// prepared statement; the eight-column upsert uses 8 per row, so 4096
-// rows (32768 placeholders) stays well under that limit while still
+// prepared statement; the nine-column upsert uses 9 per row, so 4096
+// rows (36864 placeholders) stays well under that limit while still
 // avoiding pathological packet sizes (max_allowed_packet defaults to
 // 64 MB, way more than 4096 rows worth of small VARCHARs).
 const bulkUpsertChunkRows = 4096
@@ -41,6 +41,7 @@ func (s *workspaceTabIndexStore) UpsertOwned(ctx context.Context, p store.Upsert
 		WorkerID:    p.WorkerID,
 		TileID:      p.TileID,
 		Position:    p.Position,
+		ParentTabID: p.ParentTabID,
 		Rendered:    p.Rendered,
 	}))
 }
@@ -49,7 +50,7 @@ func (s *workspaceTabIndexStore) UpsertOwned(ctx context.Context, p store.Upsert
 // INSERT ... VALUES (...), (...) ON DUPLICATE KEY UPDATE statement.
 func (s *workspaceTabIndexStore) BulkUpsert(ctx context.Context, rows []store.UpsertTabParams) error {
 	return sqlutil.BulkUpsertTabs(ctx, s.conn.exec, rows, sqlutil.BulkUpsertTabsConfig{
-		ConflictSuffix: " ON DUPLICATE KEY UPDATE workspace_id = VALUES(workspace_id), tab_type = VALUES(tab_type), worker_id = VALUES(worker_id), tile_id = VALUES(tile_id), position = VALUES(position), rendered = VALUES(rendered)",
+		ConflictSuffix: " ON DUPLICATE KEY UPDATE workspace_id = VALUES(workspace_id), tab_type = VALUES(tab_type), worker_id = VALUES(worker_id), tile_id = VALUES(tile_id), position = VALUES(position), parent_tab_id = VALUES(parent_tab_id), rendered = VALUES(rendered)",
 		ChunkRows:      bulkUpsertChunkRows,
 	}, s.conn.queryError)
 }
@@ -244,6 +245,7 @@ func tabRowFromDB(r gendb.WorkspaceTabOwned) store.WorkspaceTabRow {
 		WorkerID:    r.WorkerID,
 		TileID:      r.TileID,
 		Position:    r.Position,
+		ParentTabID: r.ParentTabID,
 		Rendered:    r.Rendered,
 	}
 }

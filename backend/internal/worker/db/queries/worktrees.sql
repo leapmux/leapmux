@@ -87,6 +87,17 @@ FROM tab_locations l
 LEFT JOIN worker_tab_payloads p
   ON p.tab_type = l.tab_type AND p.tab_id = l.tab_id AND p.user_id = l.user_id;
 
+-- name: ListRetiringTabWorkingDirs :many
+SELECT a.working_dir
+FROM tab_creations c
+JOIN agents a ON c.tab_type = sqlc.arg(agent_tab_type) AND a.id = c.tab_id
+WHERE (c.teardown_pending OR c.state = sqlc.arg(cancel_requested_state)) AND a.closed_at IS NOT NULL
+UNION ALL
+SELECT t.working_dir
+FROM tab_creations c
+JOIN terminals t ON c.tab_type = sqlc.arg(terminal_tab_type) AND t.id = c.tab_id
+WHERE (c.teardown_pending OR c.state = sqlc.arg(cancel_requested_state)) AND t.closed_at IS NOT NULL;
+
 -- name: DeleteDeadWorktreeTabs :exec
 -- sqlc requires this qualifier because the correlated view exposes worktree_id too.
 DELETE FROM worktree_tabs
@@ -100,3 +111,5 @@ WHERE worktree_tabs.worktree_id = ?
       AND l.user_id = worktree_tabs.user_id
       AND l.is_live = 0
   );
+-- name: ListTrackedWorktreePaths :many
+SELECT worktree_path FROM worktrees WHERE deleted_at IS NULL;

@@ -25,6 +25,10 @@ Each tile displays a **tab bar** along the top and shows one active tab at a tim
 
 ### Opening tabs
 
+New tabs open at the top level. In the New agent, New terminal, or Fork agent dialog, choose **Child tab** under **Placement**. Select a parent in the workspace. The picker starts with the tab you were using when you opened the dialog. A tab's context menu also offers **New child tab…**.
+
+A child can use a different Worker, repository, branch, worktree, or working directory. The workspace sidebar displays it under its parent. The child keeps its own checkout and tile.
+
 In any active (non-archived) workspace, open tabs from the tile's tab bar or keyboard:
 
 - **Recent agent buttons** — up to two buttons for your most recently used providers appear directly in the tab bar. Press `⌘N` / `Ctrl+N` to open an agent in the active tab's directory (or open **New workspace** when no workspace is active).
@@ -48,6 +52,8 @@ Use **Open in tab** on a saved artifact in Chat to inspect that revision in the 
 
 ### Closing tabs
 
+Closing a parent closes all of its descendant tabs. The confirmation lists the tabs and running work. It gives each affected last checkout its own choice and selects **Keep worktree** by default. Detach any child subtree you want to keep before you close its parent.
+
 Close a tab by clicking its **×** button, middle-clicking it, or pressing `⌘W` / `Ctrl+W` for the active tab.
 
 {{< callout type="info" >}}
@@ -66,6 +72,10 @@ If the tab's Worker is offline, LeapMux skips confirmation dialogs and closes th
 Closing an artifact tab releases that view's reference after the close is confirmed. A retained chat message or another view can still keep the revision available. An artifact tab has no worktree reference. See [Saved artifacts and HTML](/docs/admin/security-and-auth/#saved-artifacts-and-html).
 
 ### Moving and reordering tabs
+
+Drag a sidebar tab onto another tab row in the same workspace to attach it. Drop it on **Move to top level** to clear its parent. The context menu offers the same actions. Moving tabs across workspaces clears any links whose endpoints move apart.
+
+The sidebar displays child agent tabs in **Background tasks** when their parent is active. Child turn completion stays quiet. Prompts, errors, and working status stay visible.
 
 Drag any tab to reorganize it:
 

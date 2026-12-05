@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
 import { showWarnToast } from '~/components/common/Toast'
 import { AgentInfoSchema } from '~/generated/proto/leapmux/v1/agent_pb'
-import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { createDialogState, createUpdatableDialogState } from '~/hooks/createDialogState'
 import { GitMode } from '~/hooks/useGitModeState'
 import { repoKey } from '~/stores/repoGit'
@@ -178,12 +178,8 @@ function renderDialogs(
     registerPayload: vi.fn(async () => true),
     openWorkspace: vi.fn(async () => true),
   }
-  const closeWorktreeTabs = vi.fn().mockResolvedValue({
-    removed: true,
-    failed: false,
-    stillReferenced: false,
-    unknown: false,
-  })
+  const closeReviewedWorktree = vi.fn().mockResolvedValue(true)
+  const closeWorktreeTabsKeeping = vi.fn().mockResolvedValue(true)
   // `placementTileId` answers where a new tab would land — `''` means no
   // projected tree. `hasPlaceableTab` asks exactly this, so one knob drives
   // every guard-reason case.
@@ -204,13 +200,13 @@ function renderDialogs(
   // of the click handler, which vitest reported as an unhandled error rather
   // than as a failing test.
   // `satisfies` type-checks the fields this fixture DOES fill, so a rename
-  // of `closeWorktreeTabs` or a change to the TabContext shape fails to
+  // of `closeWorktreeTabsKeeping` or a change to the TabContext shape fails to
   // compile. The one widening cast stays at the render call, because each
   // test makes only the branch dialogs' <Show> conditions truthy, so every
   // other dialog's props stay unread. The alternative constructs eight
   // operational stores (agentOps / termOps / view / metadata / …) that the
   // closed dialogs never ask for.
-  const tabOps = { closeWorktreeTabsAndReport: closeWorktreeTabs } satisfies Pick<ReturnType<typeof useTabOperations>, 'closeWorktreeTabsAndReport'>
+  const tabOps = { closeWorktreeTabsKeeping, closeReviewedWorktree } satisfies Pick<ReturnType<typeof useTabOperations>, 'closeWorktreeTabsKeeping' | 'closeReviewedWorktree'>
   const repoGitStore = createRepoGitStore()
   const props = {
     creation,
@@ -238,7 +234,7 @@ function renderDialogs(
     creation,
     dialogs,
     onBranchChanged,
-    closeWorktreeTabs,
+    closeReviewedWorktree,
     placementTileId,
     firstLeafIdFor,
   }
@@ -394,7 +390,7 @@ describe('AppShellDialogs branch dialogs', () => {
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
       makeInspectResp({ isWorktree: true, worktreePath: '/wt' }),
     )
-    const { dialogs, closeWorktreeTabs, onBranchChanged } = renderDialogs()
+    const { dialogs, closeReviewedWorktree, onBranchChanged } = renderDialogs()
     const tabs = [
       makeTab(),
     ]
@@ -411,8 +407,8 @@ describe('AppShellDialogs branch dialogs', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm?' })).toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
 
-    await waitFor(() => expect(closeWorktreeTabs).toHaveBeenCalledWith(tabs, WorktreeAction.REMOVE, true))
-    expect(closeWorktreeTabs.mock.calls[0]?.[0]).toBe(tabs)
+    await waitFor(() => expect(closeReviewedWorktree).toHaveBeenCalledWith(tabs, 'w1', '/wt', 'reviewed-worktree', undefined))
+    expect(closeReviewedWorktree.mock.calls[0]?.[0]).toBe(tabs)
     // The worktree path removes the tabs outright. There is no branch to
     // stamp, so the dialog must not tell the parent that a branch changed.
     await waitFor(() => expect(dialogs.deleteBranch.value()).toBeNull())

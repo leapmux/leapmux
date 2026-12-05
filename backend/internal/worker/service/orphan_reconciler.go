@@ -32,14 +32,15 @@ import (
 // The reconciler runs every interval (default 1 hour) and on
 // explicit Trigger() calls (e.g. on worker reconnect).
 type OrphanReconciler struct {
-	queries  *db.Queries
-	listFn   func(ctx context.Context) (*leapmuxv1.ListOwnedTabsForWorkerResponse, error)
-	now      func() time.Time
-	interval time.Duration
-	trigger  chan struct{}
-	stop     chan struct{}
-	done     chan struct{}
-	logger   *slog.Logger
+	drainTabTeardowns func(context.Context) error
+	queries           *db.Queries
+	listFn            func(ctx context.Context) (*leapmuxv1.ListOwnedTabsForWorkerResponse, error)
+	now               func() time.Time
+	interval          time.Duration
+	trigger           chan struct{}
+	stop              chan struct{}
+	done              chan struct{}
+	logger            *slog.Logger
 
 	// cleanupWorktreeLinks removes dead database links only. Nil disables this cleanup pass.
 	cleanupWorktreeLinks func(ctx context.Context, wt db.Worktree) error
@@ -65,9 +66,10 @@ type OrphanReconciler struct {
 // subprocess is part of the shared per-type teardown the Close*Tab hooks run, so
 // a caller cannot wire one without the other.
 type OrphanReconcilerOptions struct {
-	Interval time.Duration
-	Now      func() time.Time
-	Logger   *slog.Logger
+	DrainTabTeardowns func(context.Context) error
+	Interval          time.Duration
+	Now               func() time.Time
+	Logger            *slog.Logger
 	// TabGrace overrides orphanTabGrace, the delay between a tab first looking
 	// absent from the hub and a case that tears it down. Zero selects the default.
 	// A negative value disables the grace, which only a test that drives the
@@ -139,6 +141,7 @@ func NewOrphanReconciler(queries *db.Queries, listFn func(ctx context.Context) (
 		panic("service: NewOrphanReconciler requires a resume hook when it reads Hub tab state")
 	}
 	return &OrphanReconciler{
+		drainTabTeardowns:      opts.DrainTabTeardowns,
 		queries:                queries,
 		listFn:                 listFn,
 		now:                    opts.Now,
@@ -309,6 +312,12 @@ func (r *OrphanReconciler) reconcileOnce(ctx context.Context) bool {
 	// agent/terminal, so it would be invisible to the hasAnyLocalRows
 	// short-circuit below.
 	converged := r.reconcileWorktrees(ctx)
+	if r.drainTabTeardowns != nil {
+		if err := r.drainTabTeardowns(ctx); err != nil {
+			r.logger.Warn("orphan reconciler: drain tab teardowns", "error", err)
+			converged = false
+		}
+	}
 
 	if r.listFn == nil {
 		return converged

@@ -54,7 +54,7 @@ func TestWorktreeCloseIgnoresUnrelatedMissingDirectory(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, inspection.ShouldPrompt)
 	require.Empty(t, inspection.ErrorHint)
-	result := fx.svc.closeAgentTabCommon("user-1", fx.tabID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink)
+	result := fx.svc.closeAgentTabCommon("user-1", fx.tabID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink, nil)
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, result.WorktreeRemoval)
 	assert.NoDirExists(t, fx.wtDir)
 }
@@ -78,7 +78,7 @@ func TestWorktreeRemovalSerializesTabAdmission(t *testing.T) {
 			fx.svc.worktreeLifecycle.beforeAdmissionFn = func() { close(admissionReady) }
 			closed := make(chan *leapmuxv1.CloseTabResponse, 1)
 			go func() {
-				result := fx.svc.closeAgentTabCommon("user-1", fx.tabID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink)
+				result := fx.svc.closeAgentTabCommon("user-1", fx.tabID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink, nil)
 				closed <- result
 			}()
 			select {
@@ -142,7 +142,7 @@ func TestWorktreeCloseIgnoresDeadLinks(t *testing.T) {
 	t.Parallel()
 	fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "dead-links")
 	fx.svc.registerTabForWorktree(fx.wtID, leapmuxv1.TabType_TAB_TYPE_AGENT, "absent")
-	result := fx.svc.closeAgentTabCommon("user-1", fx.tabID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink)
+	result := fx.svc.closeAgentTabCommon("user-1", fx.tabID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink, nil)
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, result.WorktreeRemoval)
 	assert.NoDirExists(t, fx.wtDir)
 }
@@ -151,7 +151,7 @@ func TestWorktreeCloseResolvesMissingRootLink(t *testing.T) {
 	t.Parallel()
 	fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "missing-link")
 	require.NoError(t, fx.svc.Queries.DeleteWorktreeTabsByWorktreeID(context.Background(), fx.wtID))
-	result := fx.svc.closeAgentTabCommon("user-1", fx.tabID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink)
+	result := fx.svc.closeAgentTabCommon("user-1", fx.tabID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink, nil)
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, result.WorktreeRemoval)
 	assert.NoDirExists(t, fx.wtDir)
 }
@@ -219,7 +219,7 @@ func TestNestedReferencesBeforeRootTracking(t *testing.T) {
 			// Remove the backfill to prove that removal checks live directories too.
 			require.NoError(t, svc.Queries.DeleteWorktreeTabsByWorktreeID(context.Background(), result.WorktreeID))
 			svc.registerTabForWorktree(result.WorktreeID, leapmuxv1.TabType_TAB_TYPE_AGENT, "root")
-			closed := svc.closeAgentTabCommon("user-1", "root", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink)
+			closed := svc.closeAgentTabCommon("user-1", "root", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink, nil)
 			assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_STILL_REFERENCED, closed.WorktreeRemoval)
 			checkout.assertPreserved(t)
 		})
@@ -245,7 +245,7 @@ func TestNestedRepositoryUsesItsOwnTopLevel(t *testing.T) {
 	wtID, err := svc.ensureTrackedWorktree(context.Background(), wt)
 	require.NoError(t, err)
 	svc.registerTabForWorktree(wtID, leapmuxv1.TabType_TAB_TYPE_AGENT, "outer")
-	result := svc.closeAgentTabCommon("user-1", "outer", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink)
+	result := svc.closeAgentTabCommon("user-1", "outer", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink, nil)
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_STILL_REFERENCED, result.WorktreeRemoval)
 	assert.DirExists(t, inner)
 	assert.DirExists(t, filepath.Join(inner, ".git"))
@@ -265,7 +265,7 @@ func TestNestedUnreadableReferencePreservesCheckout(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, inspection.ShouldPrompt)
 	assert.NotEmpty(t, inspection.ErrorHint)
-	closed := svc.closeAgentTabCommon("user-1", "root", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink)
+	closed := svc.closeAgentTabCommon("user-1", "root", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink, nil)
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, closed.WorktreeRemoval)
 	checkout.assertPreserved(t)
 }
@@ -290,7 +290,7 @@ func TestNestedRepositoryPayloadAndTerminalPreserveCheckout(t *testing.T) {
 			wtID, err := svc.ensureTrackedWorktree(context.Background(), wt)
 			require.NoError(t, err)
 			svc.registerTabForWorktree(wtID, leapmuxv1.TabType_TAB_TYPE_AGENT, "outer")
-			result := svc.closeAgentTabCommon("user-1", "outer", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink)
+			result := svc.closeAgentTabCommon("user-1", "outer", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink, nil)
 			assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_STILL_REFERENCED, result.WorktreeRemoval)
 			assert.DirExists(t, filepath.Join(inner, ".git"))
 			checkout.assertPreserved(t)

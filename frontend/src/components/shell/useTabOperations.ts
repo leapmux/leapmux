@@ -1,15 +1,16 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { BusyTabConfirmState } from './BusyTabCloseDialog'
+import type { CloseCheckout, CloseTabTreeReview } from './CloseTabTreeDialog'
 import type { TabBusyProbe, TabBusyReason } from './tabBusyProbe'
 import type { TabContext } from './tabContext'
 import type { useAgentOperations } from './useAgentOperations'
 import type { TabCreationCoordinator } from './useTabCreation'
 import type { useTerminalOperations } from './useTerminalOperations'
-import type { WorktreeCloseSummary } from '~/components/shell/closeResultToast'
 import type { LastTabCloseChoice, LastTabConfirmState } from '~/components/shell/LastTabCloseDialog'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
-import type { InspectLastTabCloseResponse } from '~/generated/proto/leapmux/v1/git_pb'
+import type { InspectLastTabCloseResponse, TabCloseReviewedPush } from '~/generated/proto/leapmux/v1/git_pb'
 import type { TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import type { CrdtOp } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { CloseTabResponse } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { FileNavigationRequest, FileNavigationTarget } from '~/lib/linkFragments'
 import type { createChatStore } from '~/stores/chat.store'
@@ -29,7 +30,11 @@ import { summarizeWorktreeCloses, warnWorktreeUnreachable, worktreeRemovalToast 
 import { closeTabOnWorker } from '~/components/shell/closeTabOnWorker'
 import { getTerminalInstance } from '~/components/terminal/TerminalView'
 import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
+import { ReviewedPushOutcome, ReviewedWorktreeRemovalOutcome, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
+import { TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { createDialogState, createUpdatableDialogState } from '~/hooks/createDialogState'
+import { ctxFromBridge, getCRDTBridge } from '~/lib/crdt/bridge'
+import { guardedTabCloseBatch, planTabClose } from '~/lib/crdt/tabHierarchy'
 import { isAbsolute } from '~/lib/paths'
 import { artifactTabPayload, fileTabPayload, imageTabPayload } from '~/lib/tabPayload'
 import { MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
@@ -37,6 +42,7 @@ import { descendantAgentTabs, isSubagentTab, tabDisplayLabel, tabKey } from '~/s
 import { isPayloadBackedTabType } from '~/stores/tab.types'
 import { emitRemoveTab, hasLiveTabRecord, removeArtifactTabConfirmed } from '~/stores/tabOps'
 import { encodeFileViewMode } from '~/stores/tabPresentation'
+import { closeCheckoutKey } from './CloseTabTreeDialog'
 import { focusTile, removeEmptyFloatingWindow } from './tileLifecycle'
 import { isDefinitiveTabCreationError } from './useTabCreation'
 
@@ -333,7 +339,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
    * window is limited by the per-tab dedup of the worker's CloseTab
    * (idempotent close).
    */
-  const closeTabWithAction = (tab: Tab, worktreeAction: WorktreeAction): Promise<CloseTabResponse | undefined> => {
+  const closeTabWithAction = (tab: Tab, worktreeAction: WorktreeAction, layoutCommitted = false): Promise<CloseTabResponse | undefined> => {
     if (tab.type === TabType.ARTIFACT)
       return closeArtifactTab(tab).then(() => undefined)
     // A tab in a workspace that is not the one on screen (DeleteBranchDialog
@@ -356,10 +362,14 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
 
     let closeResult: Promise<CloseTabResponse | undefined>
     if (tab.type === TabType.AGENT) {
-      closeResult = agentOps.handleAgentClose(tab.id, worktreeAction)
+      closeResult = layoutCommitted
+        ? agentOps.handleAgentClose(tab.id, worktreeAction, tab.workerId ?? '')
+        : agentOps.handleAgentClose(tab.id, worktreeAction)
     }
     else if (tab.type === TabType.TERMINAL) {
-      closeResult = termOps.handleTerminalClose(tab.id, worktreeAction)
+      closeResult = layoutCommitted
+        ? termOps.handleTerminalClose(tab.id, worktreeAction, tab.workerId ?? '')
+        : termOps.handleTerminalClose(tab.id, worktreeAction)
     }
     else if (isPayloadBackedTabType(tab.type)) {
       // Mirrors handleAgentClose / handleTerminalClose: sync local
@@ -368,7 +378,8 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       // server-side, so worktreeAction REMOVE actually removes the
       // worktree from disk once no other tabs reference it — matching
       // the AGENT / TERMINAL last-close behavior.
-      emitRemoveTab(tab.type, tab.id)
+      if (!layoutCommitted)
+        emitRemoveTab(tab.type, tab.id)
       closeResult = closeTabOnWorker(tab.workerId ?? '', tab, worktreeAction, 'Failed to close tab')
     }
     else {
@@ -381,110 +392,11 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     return closeResult
   }
 
-  /**
-   * Close every tab in a worktree branch group with WorktreeAction.REMOVE
-   * and report what actually happened to the worktree. Drives the
-   * DeleteBranchDialog worktree path: it fires all the per-tab closes
-   * (sync local cleanup happens immediately), awaits their results, and
-   * folds the per-close WorktreeRemovalOutcome into one summary so the
-   * dialog can toast the truth instead of optimistically assuming
-   * removal.
-   *
-   * Per-tab close failures already surface their own warn toast via
-   * `toastCloseFailure` inside the close helpers (that's the worktree
-   * path + stderr the user needs for manual cleanup); this returns the
-   * aggregate so the caller only adds the POSITIVE outcome message.
-   */
-  const closeWorktreeTabs = async (tabs: readonly Tab[], action: WorktreeAction): Promise<WorktreeCloseSummary> => {
-    const results = await Promise.all(
-      // Isolate each per-tab close. closeTabWithAction runs synchronous
-      // store mutations (removeTab, focus migration, floating-window prune)
-      // before returning its promise, so a throw there — not just an RPC
-      // rejection, which the close helpers already swallow — would reject
-      // the whole Promise.all and discard the other tabs' (and the
-      // worktree-removal) outcomes, surfacing a misleading "Delete failed".
-      // Guard each so one tab's failure can't abort the group.
-      tabs.map(tab =>
-        Promise.resolve()
-          .then(() => closeTabWithAction(tab, action))
-          .catch((err) => {
-            showWarnToast('Failed to close tab', err)
-            return undefined
-          }),
-      ),
-    )
-    return summarizeWorktreeCloses(results)
-  }
-
-  /**
-   * Close a whole branch group and report what happened to its worktree, as a
-   * hand-off: it returns at once and the report lands when the closes settle.
-   *
-   * This lives here, and not in the dialog that asks for it, because the work
-   * outlives that dialog. Each agent close stops a subprocess, which takes a
-   * 3-second grace before the kill, and `git worktree remove` then deletes the
-   * whole directory — seconds on a tree that holds node_modules. The dialog
-   * dismisses immediately, so a promise chain rooted in its closure would
-   * report against an owner that is already disposed.
-   *
-   * `trackedAtInspect` is the caller's inspect-time snapshot of whether
-   * LeapMux tracked the worktree. worktreeRemovalToast ranks it BELOW every
-   * definitive worker outcome, because it can go stale between inspect and
-   * confirm.
-   */
-  const closeWorktreeTabsAndReport = (tabs: readonly Tab[], action: WorktreeAction, trackedAtInspect: boolean): void => {
-    void closeWorktreeTabs(tabs, action)
-      .then((summary) => {
-        // A KEEP close asked for no removal, so there is no removal outcome to
-        // report. Say what the user actually chose.
-        if (action !== WorktreeAction.REMOVE) {
-          showInfoToast('Tabs closed; worktree kept on disk')
-          return
-        }
-        // Toast the REAL outcome. worktreeRemovalToast owns the precedence
-        // (ground truth over the stale inspect-time snapshot); null means stay
-        // silent because a FAILED close already warned.
-        const message = worktreeRemovalToast(summary, trackedAtInspect)
-        if (message)
-          showInfoToast(message)
-      })
-      // closeWorktreeTabs guards each per-tab close and folds every failure
-      // into its summary, so it should never reject. Keep the handler anyway:
-      // a rejection here would otherwise be an unhandled rejection nobody sees.
-      .catch(err => showWarnToast('Failed to close the branch group', err))
-  }
-
-  /**
-   * Close every subagent tab below `tab`, deepest first.
-   *
-   * A child agent tab is a transcript its parent's provider feeds, and it owns
-   * no process of its own -- so once the parent tab is gone there is nothing
-   * that can add to it, and the sidebar promotes it to a top-level row claiming
-   * a lineage the user can no longer see.
-   *
-   * LOCAL ONLY: no per-child CloseTab RPC. A child close is UI-only on the
-   * worker (`closeAgentTabCommon` returns before any teardown for a row with a
-   * parent), and the ONE RPC the clicked tab fires already stamps `closed_at`
-   * over the whole subtree, so a call per child would cost one round trip each
-   * to do nothing. Each child still gets the full local ladder -- the store
-   * reclamation `retireAgentTabLocally` owns, the tombstone, and the two layout
-   * steps -- which is what an `emitRemoveTab` on its own would skip.
-   *
-   * Deepest first, so each tab goes before the one that placed it and the
-   * parent's own close is the one that finds the tile empty.
-   *
-   * Called from the COMMIT phase only, so a cancelled worktree prompt leaves
-   * the whole subtree open.
-   */
   const closeSubagentTabsUnder = (tab: Tab) => {
     if (tab.type !== TabType.AGENT)
       return
     for (const child of descendantAgentTabs(view.all(), tab.id)) {
-      // Isolated per child, for the same reason `closeWorktreeTabs` isolates
-      // its own closes: these are synchronous store and layout mutations, and
-      // this runs one statement before the CLICKED tab's close. An unguarded
-      // throw here would skip that close entirely, leaving the tab the user
-      // asked to close on screen with nothing to say why.
+      // One failed store or layout update must let the requested tab close proceed.
       try {
         agentOps.retireAgentTabLocally(child.id)
         emitRemoveTab(TabType.AGENT, child.id)
@@ -511,7 +423,398 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
    * FILE-only worktree close goes through the same `git worktree
    * remove` pipeline as an AGENT- or TERMINAL-only one.
    */
+  interface StructuralClose {
+    target: { case: 'nodeId' | 'floatingWindowId', value: string }
+    ops: CrdtOp[]
+    onMove?: (() => void) | undefined
+  }
+
+  interface ActiveCloseTree {
+    review: CloseTabTreeReview
+    confirm: (selected: ReadonlySet<string>) => Promise<string | undefined>
+    push: (row: CloseCheckout, selected: TabCloseReviewedPush) => Promise<string>
+    cancel: () => void
+    move?: (() => void) | undefined
+  }
+
+  const [closeTree, setCloseTree] = createSignal<ActiveCloseTree | null>(null)
+  let closeTreeInFlight = false
+
+  function topologyTabs(topology: ReturnType<typeof planTabClose>) {
+    return [
+      ...topology.ordinary,
+      ...topology.native,
+    ].flatMap((record) => {
+      const tab = view.getById(record.tabType, record.tabId)
+      return tab
+        ? [tab]
+        : []
+    })
+  }
+
+  function affectedWorktreeTabs(seeds: readonly Tab[]): Tab[] {
+    const state = getCRDTBridge()?.confirmedState?.()
+    return state
+      ? topologyTabs(planTabClose(state, seeds.map(tab => tab.id), true))
+      : [...seeds]
+  }
+
+  async function inspectCheckoutSet(tabs: readonly Tab[], prepareCheckoutActions: boolean) {
+    const byWorker = new Map<string, Tab[]>()
+    const hints: string[] = []
+    for (const tab of tabs) {
+      if (!tab.workerId) {
+        hints.push(`The Worker for ${tabDisplayLabel(tab)} could not be reached.`)
+        continue
+      }
+      const members = byWorker.get(tab.workerId)
+      if (members)
+        members.push(tab)
+      else
+        byWorker.set(tab.workerId, [tab])
+    }
+    const results = await Promise.all([...byWorker].map(async ([workerId, members]) => {
+      try {
+        const reply = await workerGit.inspectTabsClose(workerId, {
+          tabs: members.map(tab => ({ tabType: tab.type, tabId: tab.id })),
+          prepareCheckoutActions,
+        })
+        for (const item of reply.items) {
+          if (item.errorHint)
+            hints.push(item.errorHint)
+        }
+        return reply.checkouts.map(review => ({ workerId, review }))
+      }
+      catch {
+        hints.push(`The Worker could not inspect the checkouts for ${members.map(tabDisplayLabel).join(', ')}.`)
+        return []
+      }
+    }))
+    return {
+      checkouts: results.flat(),
+      hints,
+    }
+  }
+
+  async function commitTabTopology(
+    topology: ReturnType<typeof planTabClose>,
+    tabs: readonly Tab[],
+    structure?: StructuralClose,
+    action: WorktreeAction = WorktreeAction.KEEP,
+    physical: readonly Tab[] = tabs,
+  ) {
+    const bridge = getCRDTBridge()
+    if (!bridge?.commit)
+      return { status: 'unavailable' as const, error: 'The workspace is not ready to close these tabs.' }
+    const batch = guardedTabCloseBatch(
+      ctxFromBridge(bridge),
+      topology,
+      structure?.ops ?? [],
+      structure
+        ? [
+            {
+              target: structure.target,
+              physicalTabs: physical.map(tab => ({ tabType: tab.type, tabId: tab.id })),
+            },
+          ]
+        : [],
+    )
+    const response = await bridge.commit(batch)
+    if (response.kind !== 'committed') {
+      return {
+        status: response.kind,
+        error: response.kind === 'rejected'
+          ? 'The tab set or layout changed. Review the tabs again.'
+          : 'The Hub could not confirm this close. Check the current workspace tabs.',
+      }
+    }
+    const ordinary = new Set(topology.ordinary.map(tab => tab.tabId))
+    const results = await Promise.all(tabs.map(async (tab) => {
+      if (!ordinary.has(tab.id)) {
+        if (tab.type === TabType.AGENT)
+          agentOps.retireAgentTabLocally(tab.id)
+        return [tab.id, undefined] as const
+      }
+      try {
+        return [tab.id, await closeTabWithAction(tab, action, true)] as const
+      }
+      catch {
+        return [tab.id, undefined] as const
+      }
+    }))
+    return {
+      status: 'committed' as const,
+      results: new Map(results),
+    }
+  }
+
+  async function closeTabTree(seeds: readonly Tab[], structure?: StructuralClose, forceReview = false): Promise<boolean> {
+    if (closeTreeInFlight)
+      return false
+    closeTreeInFlight = true
+    try {
+      return await reviewTabTreeClose(seeds, structure, forceReview)
+    }
+    finally {
+      closeTreeInFlight = false
+    }
+  }
+
+  async function reviewTabTreeClose(seeds: readonly Tab[], structure: StructuralClose | undefined, forceReview: boolean): Promise<boolean> {
+    const state = getCRDTBridge()?.confirmedState?.() ?? getCRDTBridge()?.speculativeState()
+    if (!state)
+      return false
+    const seedIDs = seeds.map(tab => tab.id)
+    let topology = planTabClose(state, seedIDs, !structure)
+    let tabs = topologyTabs(topology)
+    let ordinary = tabs.filter(tab => tab.parentTabId !== undefined)
+    if (!forceReview && tabs.length === 0 && structure) {
+      const result = await commitTabTopology(topology, tabs, structure, WorktreeAction.KEEP, seeds)
+      if (result.error)
+        showWarnToast(result.error)
+      return result.error === undefined
+    }
+    const buildReview = async () => {
+      const [busy, checkoutSet] = await Promise.all([
+        opts.busyProbe.probeMany(ordinary),
+        inspectCheckoutSet(ordinary, true),
+      ])
+      return { tabs, busy, ...checkoutSet }
+    }
+    const initialReview = await buildReview()
+    const fingerprint = (row: CloseCheckout) => JSON.stringify([
+      closeCheckoutKey(row),
+      row.review.worktreeId,
+      row.review.branchName,
+      row.review.gitState,
+      row.review.disposition,
+      row.review.tabs.map(tab => tab.tabId).sort(),
+    ])
+    return await new Promise<boolean>((resolve) => {
+      const updateReview = (next: Awaited<ReturnType<typeof inspectCheckoutSet>>) => {
+        setCloseTree(current => current && ({
+          ...current,
+          review: {
+            ...current.review,
+            ...next,
+          },
+        }))
+      }
+      setCloseTree({
+        review: initialReview,
+        cancel: () => {
+          setCloseTree(null)
+          resolve(false)
+        },
+        ...(structure?.onMove
+          ? {
+              move: () => {
+                setCloseTree(null)
+                structure.onMove?.()
+                resolve(false)
+              },
+            }
+          : {}),
+        push: async (row, selection) => {
+          let message: string
+          try {
+            const result = await workerGit.pushBranch(row.workerId, {
+              workingDir: selection.workingDir,
+              reviewedPushSelectionId: selection.selectionId,
+            })
+            message = result.reviewedOutcome === ReviewedPushOutcome.CONFIRMED
+              ? 'Pushed the reviewed commit.'
+              : result.reviewedErrorHint || 'The remote update could not be confirmed. Review it before retrying.'
+          }
+          catch {
+            message = 'The remote update could not be confirmed. Review it before retrying.'
+          }
+          const refreshed = await inspectCheckoutSet(ordinary, true)
+          const replacement = refreshed.checkouts.find(candidate => closeCheckoutKey(candidate) === closeCheckoutKey(row))
+          setCloseTree(current => current && ({
+            ...current,
+            review: {
+              ...current.review,
+              checkouts: current.review.checkouts.flatMap((candidate) => {
+                if (candidate !== row)
+                  return [candidate]
+                return replacement
+                  ? [replacement]
+                  : []
+              }),
+              hints: refreshed.hints,
+            },
+          }))
+          return message
+        },
+        confirm: async (selected) => {
+          const review = closeTree()?.review
+          if (!review)
+            return 'The close confirmation is no longer available.'
+          const removals = review.checkouts.filter(row => selected.has(closeCheckoutKey(row)))
+          const current = await inspectCheckoutSet(ordinary, false)
+          if (removals.some(row => !current.checkouts.some(next => fingerprint(next) === fingerprint(row)))) {
+            updateReview(await inspectCheckoutSet(ordinary, true))
+            return 'The checkout review changed. Confirm the new checkout choices.'
+          }
+          for (const row of removals) {
+            try {
+              const result = await workerGit.inspectWorktreeRemoval(row.workerId, {
+                path: row.review.checkoutPath,
+                removalSelectionId: row.review.removalSelectionId,
+              })
+              if (result.blockedReason) {
+                updateReview(await inspectCheckoutSet(ordinary, true))
+                return result.blockedReason
+              }
+            }
+            catch {
+              return `The Worker could not verify ${row.review.checkoutPath}. Review it again or keep it on disk.`
+            }
+          }
+          const outcome = await commitTabTopology(topology, tabs, structure, WorktreeAction.KEEP, seeds)
+          if (outcome.status === 'rejected' && !structure) {
+            const fresh = getCRDTBridge()?.confirmedState?.()
+            if (fresh) {
+              topology = planTabClose(fresh, seedIDs, true)
+              tabs = topologyTabs(topology)
+              ordinary = tabs.filter(tab => tab.parentTabId !== undefined)
+              if (tabs.length === 0) {
+                setCloseTree(null)
+                showWarnToast(outcome.error)
+                resolve(false)
+                return undefined
+              }
+              const updatedReview = await buildReview()
+              setCloseTree(current => current && ({ ...current, review: updatedReview }))
+            }
+            return outcome.error
+          }
+          if (outcome.error) {
+            setCloseTree(null)
+            showWarnToast(outcome.error)
+            resolve(false)
+            return undefined
+          }
+          setCloseTree(null)
+          for (const row of removals) {
+            if (!row.review.tabs.length || row.review.tabs.some(tab =>
+              outcome.results?.get(tab.tabId)?.teardownState !== TabTeardownState.CONFIRMED,
+            )) {
+              showWarnToast(`Tabs closed. Worker cleanup is pending for ${row.review.checkoutPath}.`)
+              continue
+            }
+            try {
+              const result = await workerGit.removeGitWorktree(row.workerId, {
+                path: row.review.checkoutPath,
+                removalSelectionId: row.review.removalSelectionId,
+                force: false,
+                deleteBranch: false,
+              })
+              if (result.reviewedOutcome === ReviewedWorktreeRemovalOutcome.CONFIRMED)
+                showInfoToast(`Deleted worktree ${row.review.checkoutPath}. The branch is available.`)
+              else
+                showWarnToast(`${row.review.checkoutPath} · ${result.reviewedErrorHint || 'Worktree removal could not be confirmed.'}`)
+              if (result.cleanupWarning)
+                showWarnToast(result.cleanupWarning)
+            }
+            catch {
+              showWarnToast(`Tabs closed. Worktree removal could not be confirmed for ${row.review.checkoutPath}.`)
+            }
+          }
+          resolve(true)
+          return undefined
+        },
+      })
+    })
+  }
+
+  function reviewedWorktreeTabs(seeds: readonly Tab[], reviewed?: readonly Tab[]) {
+    const state = getCRDTBridge()?.confirmedState?.() ?? getCRDTBridge()?.speculativeState()
+    if (!state)
+      return undefined
+    const topology = planTabClose(state, seeds.map(tab => tab.id), true)
+    const closing = topologyTabs(topology)
+    if (reviewed) {
+      const reviewedKeys = new Set(reviewed.map(tabKey))
+      if (closing.length !== reviewedKeys.size || closing.some(tab => !reviewedKeys.has(tabKey(tab)))) {
+        showWarnToast('The tabs affected by this checkout changed. Reopen the dialog to review them.')
+        return undefined
+      }
+    }
+    return { topology, closing }
+  }
+
+  const closeWorktreeTabsKeeping = async (seeds: readonly Tab[], reviewed?: readonly Tab[]): Promise<boolean> => {
+    const plan = reviewedWorktreeTabs(seeds, reviewed)
+    if (!plan)
+      return false
+    const outcome = await commitTabTopology(plan.topology, plan.closing)
+    if (outcome.error) {
+      showWarnToast(outcome.error)
+      return false
+    }
+    showInfoToast('Tabs closed. Worktree kept on disk.')
+    return true
+  }
+
+  const closeReviewedWorktree = async (tabs: readonly Tab[], workerId: string, path: string, selectionId: string, reviewedTabs?: readonly Tab[]): Promise<boolean> => {
+    const plan = reviewedWorktreeTabs(tabs, reviewedTabs)
+    if (!plan)
+      return false
+    const { topology, closing } = plan
+    if (topology.ordinary.length > 0) {
+      const review = await inspectCheckoutSet(closing.filter(tab => tab.parentTabId !== undefined), false)
+      const checkout = review.checkouts.find(row => row.workerId === workerId && row.review.checkoutPath === path)
+      if (!checkout || checkout.review.disposition === TabCloseCheckoutDisposition.STILL_IN_USE
+        || checkout.review.disposition === TabCloseCheckoutDisposition.UNVERIFIED) {
+        showWarnToast('The Worker could not confirm the checkout and all of its tabs.')
+        return false
+      }
+      const outcome = await commitTabTopology(topology, closing)
+      if (outcome.error) {
+        showWarnToast(outcome.error)
+        return false
+      }
+      if (!checkout.review.tabs.length || checkout.review.tabs.some(tab =>
+        outcome.results?.get(tab.tabId)?.teardownState !== TabTeardownState.CONFIRMED,
+      )) {
+        showWarnToast(`Tabs closed. Worker cleanup is pending for ${path}.`)
+        return true
+      }
+    }
+    if (topology.ordinary.length === 0 && closing.length > 0) {
+      const outcome = await commitTabTopology(topology, closing)
+      if (outcome.error) {
+        showWarnToast(outcome.error)
+        return false
+      }
+    }
+    try {
+      const result = await workerGit.removeGitWorktree(workerId, { path, removalSelectionId: selectionId })
+      if (result.reviewedOutcome === ReviewedWorktreeRemovalOutcome.CONFIRMED)
+        showInfoToast(`Deleted worktree ${path}. The branch is available.`)
+      else
+        showWarnToast(`${path} · ${result.reviewedErrorHint || 'Worktree removal could not be confirmed.'}`)
+      if (result.cleanupWarning)
+        showWarnToast(result.cleanupWarning)
+    }
+    catch {
+      showWarnToast(`Worktree removal could not be confirmed for ${path}.`)
+    }
+    return true
+  }
+
   const handleTabClose = async (tab: Tab, closeOpts?: { skipBusyConfirm?: boolean }): Promise<boolean> => {
+    const bridge = getCRDTBridge()
+    const state = bridge?.commit
+      ? bridge.speculativeState()
+      : undefined
+    const topology = state
+      ? planTabClose(state, [tab.id], true)
+      : undefined
+    if (topology && topology.ordinary.length > 1)
+      return await closeTabTree([tab])
     const key = tabKey(tab)
     if (closingTabKeys().has(key))
       return false
@@ -533,6 +836,12 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     // a child agent as tab-close-only (no teardown, no closed_at), so skip the
     // inspect/worktree prompt entirely and commit KEEP. Transcript + registry
     // survive; the tab can be revived (Part 5b).
+    if (topology && isSubagentTab(tab)) {
+      const result = await commitTabTopology(topology, [tab])
+      if (result.error)
+        showWarnToast(result.error)
+      return result.error === undefined
+    }
     if (isSubagentTab(tab)) {
       addClosingTabKey(key)
       try {
@@ -644,6 +953,27 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       removeClosingTabKey(key)
     }
 
+    if (topology) {
+      const accompanying = topology.native.flatMap((record) => {
+        const viewTab = view.getById(record.tabType, record.tabId)
+        return viewTab
+          ? [viewTab]
+          : []
+      })
+      const outcome = await commitTabTopology(topology, [tab, ...accompanying], undefined, worktreeAction)
+      if (outcome.error) {
+        showWarnToast(outcome.error)
+      }
+      else if (worktreeAction === WorktreeAction.REMOVE) {
+        const message = worktreeRemovalToast(summarizeWorktreeCloses([
+          outcome.results?.get(tab.id),
+        ]), trackedAtInspect)
+        if (message)
+          showInfoToast(message)
+      }
+      return outcome.error === undefined
+    }
+
     // Commit phase: synchronous UI mutations first so the tab
     // disappears immediately, then fire-and-forget worker cleanup and
     // hub unregister. closeTabWithAction owns both halves for AGENT,
@@ -660,13 +990,9 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     // hand-off, so the promise the user's choice produced was the only place
     // that could ever say what happened to the worktree — and dropping it left
     // "still in use elsewhere" and a degrade-to-KEEP silently contradicting
-    // what the user was told. The Delete branch dialog reports the identical
-    // verdict through the identical mapper.
+    // what the user was told.
     //
-    // Wrapped in Promise.resolve() for the same reason closeWorktreeTabs
-    // wraps its own calls: closeTabWithAction runs synchronous store mutations
-    // before it returns, so a throw there is not a rejection to catch. The
-    // wrapper turns both shapes into one.
+    // Capture synchronous store failures as well as RPC rejection.
     const closing = Promise.resolve().then(() => closeTabWithAction(tab, worktreeAction))
     if (worktreeAction === WorktreeAction.REMOVE) {
       void closing
@@ -714,6 +1040,8 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
   const persistPayloadTab = (open: {
     key: string
     workerId: string
+    parentTabId?: string | undefined
+    workspaceId?: string | undefined
     payload: ReturnType<typeof fileTabPayload>
     label: string
     metadataPatch?: Partial<TabMetadata> | undefined
@@ -722,10 +1050,13 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     presentation?: MessageInitShape<typeof TabPresentationSchema>
     origin?: { workspaceId: string, tileId: string }
   }) => {
-    const workspaceId = open.origin?.workspaceId ?? getActiveWorkspaceId() ?? ''
+    const workspaceId = open.origin?.workspaceId ?? open.workspaceId ?? getActiveWorkspaceId() ?? ''
     const key = JSON.stringify([
       workspaceId,
       open.workerId,
+      open.parentTabId,
+      open.presentation?.fileViewMode,
+      open.presentation?.fileDiffBase,
       open.payload.kind?.case,
       open.key,
     ])
@@ -755,6 +1086,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     const completion = opts.creation.registerPayload({
       workspaceId,
       workerId: open.workerId,
+      parentTabId: open.parentTabId,
       retryKey: 'payload-open',
       request: { payload: open.payload },
       ...(open.origin
@@ -835,7 +1167,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
      * the focused tile's context, which is what it means. A chat row supplies
      * the agent's own, because the file it names lives on that agent's machine.
      */
-    at?: { workerId: string, workingDir: string },
+    at?: { workerId: string, workingDir: string, parentTabId?: string | undefined, workspaceId?: string | undefined },
     target?: FileNavigationRequest,
   ) => {
     const ctx = at ?? getCurrentTabContext()
@@ -846,8 +1178,22 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       ? { ...target, nonce: ++fileNavNonce }
       : undefined
 
-    const existingTab = view.forWorkspace(getActiveWorkspaceId() ?? '').find(
-      (t): t is FileTab => t.type === TabType.FILE && t.filePath === path && t.workerId === ctx.workerId,
+    // Determine initial view mode based on open source.
+    let fileViewMode: FileTab['fileViewMode'] = 'working'
+    let fileDiffBase: FileTab['fileDiffBase']
+    if (openSource === 'staged') {
+      fileViewMode = 'unified-diff'
+      fileDiffBase = 'head-vs-staged'
+    }
+    else if (openSource === 'changed' || openSource === 'unstaged') {
+      fileViewMode = 'unified-diff'
+      fileDiffBase = 'head-vs-working'
+    }
+
+    const existingTab = view.forWorkspace(at?.workspaceId ?? getActiveWorkspaceId() ?? '').find(
+      (t): t is FileTab => t.type === TabType.FILE && t.filePath === path && t.workerId === ctx.workerId
+        && (!at?.parentTabId || (t.parentTabId === at.parentTabId && t.workingDir === ctx.workingDir
+          && t.fileViewMode === fileViewMode && t.fileDiffBase === fileDiffBase)),
     )
     if (existingTab) {
       batch(() => {
@@ -866,21 +1212,11 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       return
     }
 
-    // Determine initial view mode based on open source.
-    let fileViewMode: FileTab['fileViewMode'] = 'working'
-    let fileDiffBase: FileTab['fileDiffBase']
-    if (openSource === 'staged') {
-      fileViewMode = 'unified-diff'
-      fileDiffBase = 'head-vs-staged'
-    }
-    else if (openSource === 'changed' || openSource === 'unstaged') {
-      fileViewMode = 'unified-diff'
-      fileDiffBase = 'head-vs-working'
-    }
-
     persistPayloadTab({
       key: path,
       workerId: ctx.workerId,
+      parentTabId: at?.parentTabId,
+      workspaceId: at?.workspaceId,
       payload: fileTabPayload(path, ctx.workingDir),
       label: 'Cannot open the file',
       ...(nextTarget === undefined
@@ -1009,10 +1345,14 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     closingTabKeys,
     busyTabConfirmDialog,
     lastTabConfirmDialog,
+    closeTree,
+    closeTabTree,
+    closeReviewedWorktree,
+    affectedWorktreeTabs,
     handleTabSelect,
     handleTabClose,
     closeTabWithAction,
-    closeWorktreeTabsAndReport,
+    closeWorktreeTabsKeeping,
     handleFileOpen,
     findArtifactViewer,
     handleArtifactOpen,

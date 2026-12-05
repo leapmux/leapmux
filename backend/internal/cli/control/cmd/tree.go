@@ -62,6 +62,7 @@ type treeTab struct {
 	WorkerID        string    `json:"worker_id"`
 	WorkspaceID     string    `json:"workspace_id" table:"WORKSPACE,short"`
 	TileID          string    `json:"tile_id,omitempty"`
+	ParentTabID     string    `json:"parent_tab_id"`
 	Here            bool      `json:"here,omitempty"`
 	RunningCommands []string  `json:"running_commands,omitempty"`
 	PendingRequests []string  `json:"pending_requests,omitempty"`
@@ -515,6 +516,7 @@ func assembleTreeTabs(tabs []*leapmuxv1.WorkspaceTab, wdata workerTabData, selfT
 			WorkerID:        t.GetWorkerId(),
 			WorkspaceID:     t.GetWorkspaceId(),
 			TileID:          t.GetTileId(),
+			ParentTabID:     t.GetParentTabId(),
 			Here:            selfTab != "" && id == selfTab,
 			RunningCommands: wdata.termProcs[id],
 			PendingRequests: wdata.pendingReqs[id],
@@ -577,9 +579,17 @@ func assembleTreeTabs(tabs []*leapmuxv1.WorkspaceTab, wdata workerTabData, selfT
 	parentOf := map[string]string{}
 	nestedChild := map[string]bool{}
 	unopenedSubagent := map[string]bool{}
+	for _, id := range openedOrder {
+		parentID := tabByID[id].ParentTabID
+		if parent := tabByID[parentID]; parent != nil && parentID != id && parent.WorkspaceID == tabByID[id].WorkspaceID {
+			childIDsByParent[parentID] = append(childIDsByParent[parentID], id)
+			parentOf[id] = parentID
+			nestedChild[id] = true
+		}
+	}
 	var unopenedIDs []string
 	for aid, det := range wdata.details {
-		if det.Agent == nil {
+		if det.Agent == nil || nestedChild[aid] {
 			continue
 		}
 		parentID := det.Agent.GetParentAgentId()

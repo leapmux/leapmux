@@ -1,11 +1,11 @@
 package postgres
 
 import (
-	"bytes"
 	"context"
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/leapmux/leapmux/internal/hub/keystore"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	gendb "github.com/leapmux/leapmux/internal/hub/store/postgres/generated/db"
 	"github.com/leapmux/leapmux/internal/hub/store/sqlutil"
@@ -26,11 +26,34 @@ func (s *workerTabPublicationStore) Get(ctx context.Context, key store.WorkerTab
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	responsePayload, err := s.conn.ks.OpenBytes(row.ResponsePayload, sqlutil.WorkerTabPublicationResponseAAD(owner, key.WorkerID, key.TabID))
+	return s.decode(owner, key.WorkerID, key.TabID, row.RequestHash, row.ResponsePayload)
+}
+
+func (s *workerTabPublicationStore) GetByTabID(ctx context.Context, userID userid.UserID, tabID string) (*store.LocatedWorkerTabPublication, error) {
+	owner, ok := userid.OwnerFilter(userID)
+	if !ok || tabID == "" {
+		return nil, store.ErrNotFound
+	}
+	row, err := s.conn.q.GetWorkerTabPublicationByTabID(ctx, gendb.GetWorkerTabPublicationByTabIDParams{UserID: owner, TabID: tabID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, store.ErrNotFound
+	}
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	publication, err := s.decode(owner, row.WorkerID, tabID, row.RequestHash, row.ResponsePayload)
 	if err != nil {
 		return nil, err
 	}
-	return &store.WorkerTabPublication{RequestHash: row.RequestHash, ResponsePayload: responsePayload}, nil
+	return &store.LocatedWorkerTabPublication{WorkerID: row.WorkerID, WorkerTabPublication: *publication}, nil
+}
+
+func (s *workerTabPublicationStore) decode(owner, workerID, tabID string, hash []byte, payload keystore.Ciphertext) (*store.WorkerTabPublication, error) {
+	response, err := s.conn.ks.OpenBytes(payload, sqlutil.WorkerTabPublicationResponseAAD(owner, workerID, tabID))
+	if err != nil {
+		return nil, err
+	}
+	return &store.WorkerTabPublication{RequestHash: hash, ResponsePayload: response}, nil
 }
 
 func (s *workerTabPublicationStore) Insert(ctx context.Context, p store.InsertWorkerTabPublicationParams) error {
@@ -44,35 +67,4 @@ func (s *workerTabPublicationStore) Insert(ctx context.Context, p store.InsertWo
 	}
 	err = s.conn.q.InsertWorkerTabPublication(ctx, gendb.InsertWorkerTabPublicationParams{UserID: userID, WorkerID: p.WorkerID, TabID: p.TabID, RequestHash: p.RequestHash, ResponsePayload: responsePayload})
 	return mapErr(err)
-}
-
-// Replace preserves the original request identity while changing its result.
-func (s *workerTabPublicationStore) Replace(ctx context.Context, p store.InsertWorkerTabPublicationParams) error {
-	if err := p.Validate(); err != nil {
-		return err
-	}
-	owner, ownerOK := userid.OwnerFilter(p.UserID)
-	if !ownerOK {
-		return store.ErrInvalidArgument
-	}
-	responsePayload, err := s.conn.ks.SealBytes(p.ResponsePayload, sqlutil.WorkerTabPublicationResponseAAD(owner, p.WorkerID, p.TabID))
-	if err != nil {
-		return err
-	}
-	changed, err := s.conn.q.ReplaceWorkerTabPublication(ctx, gendb.ReplaceWorkerTabPublicationParams{UserID: owner, WorkerID: p.WorkerID, TabID: p.TabID, RequestHash: p.RequestHash, ResponsePayload: responsePayload})
-	if err != nil {
-		return mapErr(err)
-	}
-	if changed != 0 {
-		return nil
-	}
-	// MySQL can report zero changed rows for an identical replacement.
-	previous, err := s.Get(ctx, p.WorkerTabPublicationKey)
-	if err != nil {
-		return err
-	}
-	if bytes.Equal(previous.RequestHash, p.RequestHash) && bytes.Equal(previous.ResponsePayload, p.ResponsePayload) {
-		return nil
-	}
-	return store.ErrNotFound
 }

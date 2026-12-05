@@ -9,6 +9,7 @@ const MAX_CANONICAL_ROOT_CACHE_ENTRIES = 64
 
 export interface LocalLinkActivationSource extends LocalLinkResolveOptions {
   workerId: string
+  placement?: 'child'
   /** Bring the originating tile/tab into focus before opening or revealing. */
   activateSource?: () => void
 }
@@ -18,7 +19,7 @@ export interface LocalLinkActivationDeps {
     info?: { path: string, isDir: boolean } | undefined
     canonicalPath?: string | undefined
   }>
-  openFile: (path: string, at: { workerId: string, workingDir: string }, target?: FileNavigationRequest) => void
+  openFile: (path: string, at: { workerId: string, workingDir: string }, target?: FileNavigationRequest, placement?: 'child') => void
   revealDirectory: (target: { path: string, canonicalPath?: string }) => void
   showWarning: (message: string, cause?: unknown) => void
 }
@@ -191,22 +192,24 @@ export function createLocalLinkActivator(deps: LocalLinkActivationDeps): {
         : (matched.usedLineStripped && parsed.colonLineRange !== undefined
             ? { lineRange: parsed.colonLineRange }
             : undefined)
-      if (target !== undefined) {
-        deps.openFile(filePath, {
-          workerId: source.workerId,
-          workingDir,
-        }, target)
+      const at = {
+        workerId: source.workerId,
+        workingDir,
       }
-      else {
-        deps.openFile(filePath, {
-          workerId: source.workerId,
-          workingDir,
-        })
-      }
+      if (source.placement === 'child')
+        deps.openFile(filePath, at, target, 'child')
+      else if (target !== undefined)
+        deps.openFile(filePath, at, target)
+      else
+        deps.openFile(filePath, at)
       return
     }
 
     const logicalPath = matched.info.path || matched.matchedCandidate
+    if (source.placement === 'child') {
+      deps.showWarning(`Choose a file to open as a child tab. ${logicalPath} is a directory.`)
+      return
+    }
     const canonicalPath = matched.canonicalPath
     const treeRoot = source.workingDir || source.homeDir
     if (!treeRoot) {

@@ -189,9 +189,17 @@ func (r *AgentResumer) Start(ctx context.Context) {
 	// stopped is the second half of the stopping() check above, and the half
 	// that cannot be lost to a race: a Stop that lands between that check and
 	// this lock still refuses this sweep.
-	if r.started || r.stopped {
+	if r.stopped {
 		return
 	}
+	select {
+	case <-r.done:
+	default:
+		if r.done != nil {
+			return
+		}
+	}
+	first := !r.started
 	r.started = true
 	done := make(chan struct{})
 	r.done = done
@@ -199,10 +207,12 @@ func (r *AgentResumer) Start(ctx context.Context) {
 		defer close(done)
 		// Recovered queue dispatch shares the resume sweep's owner and shutdown
 		// preconditions. It must not start a process before either is true.
-		if err := r.svc.InputQueue.DrainRecovered(ctx); err != nil && !errors.Is(err, inputqueue.ErrManagerStopped) {
+		if err := r.svc.InputQueue.DrainRecovered(ctx, r.svc.currentHostedAgent); err != nil && !errors.Is(err, inputqueue.ErrManagerStopped) {
 			slog.Warn("drain recovered agent input queues failed", "error", err)
 		}
-		r.sweep(ctx)
+		if first {
+			r.sweep(ctx)
+		}
 	}()
 }
 

@@ -342,12 +342,23 @@ func (f *fakeJournal) recordPublication(userID string, r crdt.PublicationReceipt
 	copy := r
 	copy.RequestHash = append([]byte(nil), r.RequestHash...)
 	copy.Response = proto.CloneOf(r.Response)
-	f.publications[userID+"/"+r.WorkerID+"/"+r.TabID] = &copy
+	f.publications[userID+"/"+r.TabID] = &copy
 }
-func (f *fakeJournal) LookupTabPublication(_ context.Context, userID, workerID, tabID string) (*crdt.PublicationReceipt, error) {
+func (f *fakeJournal) LookupTabPublication(ctx context.Context, userID, workerID, tabID string) (*crdt.PublicationReceipt, error) {
+	receipt, err := f.LookupTabPublicationByTabID(ctx, userID, tabID)
+	if err != nil {
+		return nil, err
+	}
+	if receipt.WorkerID != workerID {
+		return nil, crdt.ErrNotFound
+	}
+	return receipt, nil
+}
+
+func (f *fakeJournal) LookupTabPublicationByTabID(_ context.Context, userID, tabID string) (*crdt.PublicationReceipt, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	r := f.publications[userID+"/"+workerID+"/"+tabID]
+	r := f.publications[userID+"/"+tabID]
 	if r == nil {
 		return nil, crdt.ErrNotFound
 	}
@@ -375,7 +386,16 @@ func (f *fakeJournal) LookupHostedTabState(_ context.Context, _, workerID, tabID
 	}
 	return &leapmuxv1.WorkerTabState{Tab: &leapmuxv1.TabIdent{TabType: row.TabType, TabId: tabID}, ArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE}, nil
 }
-
 func (*fakeJournal) ConfirmArtifactViewerClose(context.Context, string, string, string) error {
 	return crdt.ErrArtifactViewerDenied
+}
+
+func (f *fakeJournal) LookupOwnedTabWorker(_ context.Context, _, tabID string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	row, ok := f.indexRows[tabID]
+	if !ok {
+		return "", crdt.ErrNotFound
+	}
+	return row.WorkerID, nil
 }

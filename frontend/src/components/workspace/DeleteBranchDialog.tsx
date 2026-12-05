@@ -16,19 +16,16 @@ import { BranchSelect, partitionBranches } from '~/components/workspace/BranchSe
 import { resolveStampedBranch } from '~/components/workspace/branchStamp'
 import { BranchStatusInfo, hasPushableWork } from '~/components/workspace/BranchStatusInfo'
 import { PushBranchButton } from '~/components/workspace/PushBranchButton'
-import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
 import { useDeleteBranchInspect } from '~/hooks/useDeleteBranchInspect'
 import { useDialogSubmit } from '~/hooks/useDialogSubmit'
 import { useWorkerHomeDir } from '~/hooks/useWorkerHomeDir'
 import { formatErrorMessage } from '~/lib/errors'
-import { createLogger } from '~/lib/logger'
 import { flavorFromOs } from '~/lib/paths'
 import { isAgentTab, isTerminalTab } from '~/stores/tab.types'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { errorText, warningText } from '~/styles/shared.css'
-
-const log = createLogger('DeleteBranchDialog')
 
 type ActivityCheck
   = | { status: 'checking' }
@@ -76,23 +73,10 @@ interface DeleteBranchDialogProps {
   isWorktree: boolean
   /** Snapshot of tabs in the branch group at dialog-open time. */
   tabs: Tab[]
-  /**
-   * Close every tab in the group with `action`, and report what actually
-   * happened to the worktree when the closes settle. Routes through the
-   * parent's shared close pipeline so each tab runs the full cleanup
-   * (control-store, attachments, xterm instance disposal, per-tab
-   * close-failure toast, focus migration, empty-floating-window prune).
-   *
-   * It returns nothing, and the dialog does not await it. The work outlives
-   * this dialog by seconds, so the report belongs to the pipeline that owns
-   * the work and not to a closure rooted in a dismissed component. See
-   * `closeWorktreeTabsAndReport` in useTabOperations.
-   *
-   * `trackedAtInspect` is the dialog's inspect-time snapshot of whether
-   * LeapMux tracked the worktree; the reporter ranks it below every
-   * definitive worker outcome.
-   */
-  closeWorktreeTabs: (tabs: readonly Tab[], action: WorktreeAction, trackedAtInspect: boolean) => void
+  /** The reviewed tab subtrees that a worktree close will retire. */
+  affectedTabs?: readonly Tab[] | undefined
+  closeWorktreeTabsKeeping: (tabs: readonly Tab[], affectedTabs?: readonly Tab[]) => Promise<boolean>
+  closeReviewedWorktree?: (tabs: readonly Tab[], workerId: string, path: string, selectionId: string, affectedTabs?: readonly Tab[]) => Promise<boolean>
 
   /**
    * What closing this group would interrupt, per tab.
@@ -208,7 +192,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
   // props.tabs is a snapshot frozen at dialog-open time per the
   // DeleteBranchDialogProps contract, so a one-shot read is correct.
   // eslint-disable-next-line solid/reactivity
-  const tabCounts = countTabs(props.tabs)
+  const tabCounts = countTabs(props.affectedTabs ?? props.tabs)
   // The dir the group shares, taken from any tab in it. `workingDir` is
   // client-side metadata on the joined tab, so this needs no worker row -- which
   // is what retires the old anchor-tab dance: an anchor's worker-side row could
@@ -241,7 +225,11 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
 
   const removalBlockedReason = createMemo(() => {
     const i = info()
-    return i?.isWorktree ? i.worktreeRemovalBlockedReason : ''
+    return i?.isWorktree
+      ? i.worktreeRemovalBlockedReason || (!i.removalSelectionId
+        ? 'The Worker could not prepare a deletion for this checkout.'
+        : '')
+      : ''
   })
 
   // Check activity only when the Worker confirms this action stops tabs.
@@ -251,7 +239,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
     setActivityCheck({ status: 'failed', tabs, message: formatErrorMessage(err, fallback) || fallback })
   }
   const activityFetch = createGuardedFetch<void, TabActivityCheck>({
-    fetch: () => props.checkActivity(props.tabs),
+    fetch: () => props.checkActivity(props.affectedTabs ?? props.tabs),
     applySuccess: ({ busyTabs: tabs, errors }) => {
       if (errors.length > 0)
         reportActivityError(errors[0], tabs)
@@ -301,81 +289,33 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
     return !isOnlyBranch() && switchTo() !== ''
   }
 
-  // The escape hatch for a refused removal. The tabs are still closable — only
-  // the removal is refused — so this offers exactly what the last-tab dialog's
-  // "Close anyway" offers: close the group and leave the worktree on disk.
-  // Without it the dialog is a dead end, and the user closes the group one tab
-  // at a time to reach the same state.
-  //
-  // The `trackedAtInspect` argument is inert for a KEEP: the reporter reads it
-  // only to rank an inspect-time snapshot against a REMOVAL outcome, and a KEEP
-  // asks for no removal.
   const handleCloseTabsKeepingWorktree = () => {
     if (!canCloseWorktreeTabs() || !removalBlockedReason())
       return
-    props.closeWorktreeTabs(props.tabs, WorktreeAction.KEEP, false)
-    props.onClose()
+    void run(async () => {
+      if (await props.closeWorktreeTabsKeeping(props.tabs, props.affectedTabs))
+        props.onClose()
+    })
   }
 
-  // Worktree removal is coupled to the tab closes — the same path the
-  // last-tab-close dialog uses — rather than a dedicated worktree-removal
-  // RPC. The dialog PREFLIGHTS the removal, then hands the closes off and
-  // dismisses itself without awaiting them.
-  //
-  // It does not await, because the work behind those closes is long and
-  // asks the user nothing. Each agent close stops a subprocess, which
-  // waits out a 3-second grace before it kills the process tree. Then
-  // `git worktree remove` deletes the whole directory, which takes
-  // seconds on a tree that holds node_modules or target. An await held
-  // the dialog under its busy overlay for that whole time, and a slow
-  // delete then looked the same as a stopped one.
-  //
-  // The preflight is the cost of that. A dialog that already closed
-  // cannot render a refusal, so the refusals git states up front (a
-  // locked worktree, a path git removes never) are raised HERE, while the
-  // dialog is still open and the tabs are still alive. Everything the
-  // preflight cannot state still arrives as the outcome toast below.
-  const handleWorktreeDelete = (i: InspectBranchDeletionResponse) => {
+  const handleWorktreeDelete = (info: InspectBranchDeletionResponse) => {
     void run(async () => {
-      // Refuse before anything is destroyed. A blocked reason is a normal,
-      // predicted outcome, so it sets the banner and returns rather than
-      // travels as an exception -- the reader can tell it apart from a
-      // transport failure at the site.
-      //
-      // A REJECTED preflight is not a refusal. The worker returns an error
-      // when it cannot answer, and it fails open on exactly that error
-      // (see worktreeRemovalBlockedReason); this surface must agree, or one
-      // worker state refuses a delete on one surface and allows it on the
-      // other. The close then reports the real outcome, which is what it
-      // did before the preflight existed.
-      let blockedReason = ''
-      try {
-        const preflight = await workerGit.inspectWorktreeRemoval(props.workerId, {
-          path: props.gitToplevel,
-        })
-        blockedReason = preflight.blockedReason
-      }
-      catch (err) {
-        log.warn('worktree removal preflight failed; handing the closes off unqualified', err)
-      }
-      if (blockedReason) {
-        setError(blockedReason)
+      if (!info.removalSelectionId || !props.closeReviewedWorktree) {
+        setError('Review the checkout again before deleting it.')
         return
       }
-
-      // closeWorktreeTabs hands every tab to closeTabWithAction with
-      // WorktreeAction.REMOVE (local cleanup is synchronous, so the tabs
-      // vanish immediately) and reports the worker's verdict when it lands.
-      // The worker ref-counts worktree_tabs (type-agnostic — FILE tabs
-      // included) and runs `git worktree remove` + branch delete + DB
-      // soft-delete once the LAST referencing tab closes, serializing
-      // concurrent closes per worktree so there is no double-remove.
-      //
-      // `i.worktreeId` is read HERE, before the close, because it is the
-      // inspect-time snapshot the reporter ranks below the worker's own
-      // outcome.
-      props.closeWorktreeTabs(props.tabs, WorktreeAction.REMOVE, Boolean(i.worktreeId))
-      props.onClose()
+      const path = info.worktreePath || props.gitToplevel
+      const preflight = await workerGit.inspectWorktreeRemoval(props.workerId, {
+        path,
+        removalSelectionId: info.removalSelectionId,
+      })
+      if (preflight.blockedReason) {
+        await inspect.refresh()
+        setError(preflight.blockedReason)
+        return
+      }
+      if (await props.closeReviewedWorktree(props.tabs, props.workerId, path, info.removalSelectionId, props.affectedTabs))
+        props.onClose()
     })
   }
 
@@ -587,7 +527,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
                   when={isWorktree()}
                   fallback="Deleting removes the branch. This working directory switches to the branch you pick below."
                 >
-                  Deleting removes this directory and the branch.
+                  Deleting removes this worktree directory. Its branch stays available.
                 </Show>
               </div>
             </Show>

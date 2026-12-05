@@ -5,6 +5,7 @@ import type { MenuInfoRow } from '~/components/common/MenuInfoRows'
 import type { PathFlavor } from '~/lib/paths'
 import type { PopoverPositionOptions } from '~/lib/popoverPosition'
 import Copy from 'lucide-solid/icons/copy'
+import CornerDownRight from 'lucide-solid/icons/corner-down-right'
 import Download from 'lucide-solid/icons/download'
 import TerminalIcon from 'lucide-solid/icons/terminal'
 import { createMemo, createSignal, getOwner, runWithOwner, Show } from 'solid-js'
@@ -57,6 +58,7 @@ export interface FileActionsMenuProps extends ContextMenuTargetProps {
   selectionCheckout?: string | undefined
   /** Optional handler for "Open terminal" — only shown for directories. */
   onOpenTerminal?: (dirPath: string) => void
+  onOpenAsChild?: ((path: string) => void) | undefined
   /** CSS class applied to the trigger IconButton. */
   triggerClass?: string
   /** data-testid for the trigger IconButton (default: 'file-actions-trigger'). */
@@ -216,6 +218,12 @@ export const FileActionsMenu: Component<FileActionsMenuProps> = (props) => {
             text={destination => formatFileMention(destination.formatSourcePath(props.path))}
             testId={tid('mention-button')}
           />
+        </Show>
+        <Show when={!props.isDir && props.onOpenAsChild}>
+          <button role="menuitem" type="button" data-testid={tid('open-as-child')} onClick={() => props.onOpenAsChild?.(props.path)}>
+            <Icon icon={CornerDownRight} size="sm" />
+            Open as child…
+          </button>
         </Show>
         <Show when={props.isDir && props.onOpenTerminal}>
           <button

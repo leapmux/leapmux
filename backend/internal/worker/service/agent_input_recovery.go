@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
+	"google.golang.org/protobuf/proto"
 )
 
 // Readiness never authorizes a process replacement. Native work can start
@@ -277,4 +278,67 @@ func registerAgentInputRecoveryHandlers(d ownerOnlyRegistrar, svc *Service) {
 			}
 			sendProtoResponse(sender, &leapmuxv1.RecoverAgentInputProcessResponse{Snapshot: svc.queueSnapshotProto(snapshot)})
 		})
+}
+
+// currentHostedAgent resolves a queue entry to the exact ordinary root the
+// current Worker registration owns. Native queues inherit only that root's
+// proven hosting.
+func (svc *Service) currentHostedAgent(ctx context.Context, agentID string) (bool, error) {
+	owner := svc.RegisteredBy()
+	if owner.IsZero() || svc.WorkerID == "" {
+		return false, nil
+	}
+	rootID, err := svc.Queries.GetRootAgentID(ctx, agentID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	root, err := svc.Queries.GetAgentByID(ctx, rootID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (root.ParentAgentID.Valid || root.ClosedAt.Valid || root.WorkspaceArchived)) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	row, err := svc.readTabCreationIdentity(ctx, db.GetTabCreationParams{UserID: owner.String(), WorkerID: svc.WorkerID, TabID: rootID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if row.TabType != int64(leapmuxv1.TabType_TAB_TYPE_AGENT) || row.TeardownPending ||
+		(row.State != creationCommitted && row.State != creationPublished) {
+		return false, nil
+	}
+	publication := &leapmuxv1.TabPublication{}
+	if err := proto.Unmarshal(row.PublicationPayload, publication); err != nil {
+		return false, err
+	}
+	if publication.GetCreation().GetTabId() != rootID || publication.GetTabType() != leapmuxv1.TabType_TAB_TYPE_AGENT {
+		return false, errors.New("the saved agent publication has a different identity")
+	}
+	observation, err := svc.ResolveTabPublication(ctx, publication)
+	if err != nil {
+		return false, err
+	}
+	resolvedTab := observation.GetReceipt().GetPublished().GetTab()
+	return resolvedTab.GetTabId() == rootID && resolvedTab.GetTabType() == leapmuxv1.TabType_TAB_TYPE_AGENT &&
+		observation.GetPresence() == leapmuxv1.TabPublicationPresence_TAB_PUBLICATION_PRESENCE_HOSTED &&
+		observation.GetArchiveState() == leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE, nil
+}
+
+func (svc *Service) requireCurrentHostedAgent(agentID string) error {
+	ctx, cancel := context.WithTimeout(bgCtx(), svc.creationAttemptTimeout())
+	defer cancel()
+	allowed, err := svc.currentHostedAgent(ctx, agentID)
+	if err != nil {
+		return notReadyInput(err)
+	}
+	if !allowed {
+		return notReadyInput(errors.New("the agent is unavailable on the current Worker registration"))
+	}
+	return nil
 }

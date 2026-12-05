@@ -16,6 +16,10 @@ message TabCreation {
 message TabPublication {
   TabCreation creation = 1;
   TabType tab_type = 2;
+  oneof initiating_authority {
+    google.protobuf.Empty direct_client = 3;
+    string initiating_worker_id = 4;
+  }
 }
 
 // TabPlacement captures the client's intent before resource creation starts.
@@ -28,6 +32,7 @@ message TabPlacement {
   }
   TabInsertion insertion = 4;
   string relative_tab_id = 5;
+  string parent_tab_id = 6;
 }
 
 enum TabInsertion {
@@ -68,6 +73,7 @@ message PublishedTab {
   string workspace_id = 2;
   string tile_id = 3;
   string position = 4;
+  string parent_tab_id = 5;
 }
 
 // QuakeTerminalTarget requests a directory-owned shell without a Hub tab.

@@ -69,3 +69,34 @@ export const tabRenameInput = style({
     boxShadow: '0 0 0 2px var(--ring)',
   },
 })
+
+export const childDisclosure = style({
+  padding: 0,
+  width: 16,
+  height: 16,
+  border: 0,
+  background: 'transparent',
+  color: 'var(--muted-foreground)',
+  flexShrink: 0,
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+})
+
+export const parentDropHint = style({
+  color: 'var(--primary)',
+  fontSize: 'var(--text-8)',
+})
+
+export const topLevelDrop = style({
+  marginInline: 'var(--space-2)',
+  padding: 'var(--space-1)',
+  border: '1px dashed var(--border)',
+  borderRadius: 'var(--radius-medium)',
+  selectors: {
+    '&[data-active="true"]': {
+      borderColor: 'var(--primary)',
+      color: 'var(--primary)',
+    },
+  },
+})

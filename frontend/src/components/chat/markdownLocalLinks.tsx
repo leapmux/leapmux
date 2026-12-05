@@ -11,6 +11,7 @@ import { flavorFromOs } from '~/lib/paths'
  */
 export interface MarkdownLocalLinkActivationSource extends LocalLinkResolveOptions {
   workerId: string
+  placement?: 'child'
   /** Bring the originating tile/tab into focus before opening or revealing. */
   activateSource?: () => void
 }
@@ -26,7 +27,8 @@ export interface MarkdownLocalLinkActivationSource extends LocalLinkResolveOptio
  */
 export interface MarkdownLocalLinkContextValue extends Readonly<LocalLinkResolveOptions> {
   readonly workerId: string
-  readonly onActivate: (rawHref: string) => void
+  readonly onActivate: (rawHref: string, placement?: 'child') => void
+  readonly canOpenChild?: boolean
 }
 
 export interface CreateMarkdownLocalLinkContextSpec {
@@ -37,6 +39,7 @@ export interface CreateMarkdownLocalLinkContextSpec {
   workerOs: (workerId: string) => string | undefined
   getOnActivate: () => ((rawHref: string, source: MarkdownLocalLinkActivationSource) => void) | undefined
   activateSource?: () => void
+  canOpenChild?: () => boolean
 }
 
 /**
@@ -63,7 +66,8 @@ export function createMarkdownLocalLinkContext(
     get workingDir() { return workingDir() },
     get homeDir() { return homeDir() },
     get flavor() { return flavor() },
-    onActivate: (rawHref: string) => {
+    get canOpenChild() { return spec.canOpenChild?.() ?? false },
+    onActivate: (rawHref: string, placement?: 'child') => {
       const handler = spec.getOnActivate()
       if (!handler)
         return
@@ -75,6 +79,7 @@ export function createMarkdownLocalLinkContext(
         workingDir: spec.workingDir(),
         homeDir: spec.homeDir(),
         flavor: currentFlavor,
+        ...(placement && { placement }),
         ...(spec.activateSource
           ? { activateSource: spec.activateSource }
           : {}),
@@ -100,9 +105,13 @@ export function withMarkdownLocalLinkBeforeActivate(
     get workingDir() { return parent.workingDir },
     get homeDir() { return parent.homeDir },
     get flavor() { return parent.flavor },
-    onActivate: (rawHref: string) => {
+    get canOpenChild() { return parent.canOpenChild ?? false },
+    onActivate: (rawHref: string, placement?: 'child') => {
       beforeActivate()
-      parent.onActivate(rawHref)
+      if (placement)
+        parent.onActivate(rawHref, placement)
+      else
+        parent.onActivate(rawHref)
     },
   }
 }

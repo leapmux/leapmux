@@ -127,7 +127,10 @@ func TestCreationOutcome_ReplaysOnlyACurrentlyHostedPublication(t *testing.T) {
 					receipt, err := fixturePublishTab(ctx, r)
 					return &leapmuxv1.ResolveTabPublicationResponse{Receipt: receipt, Presence: presence, ArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED}, err
 				}
-				svc.CancelTabPublication = func(context.Context, *leapmuxv1.TabPublication) error { cancellations.Add(1); return nil }
+				svc.CancelTabPublication = func(context.Context, *leapmuxv1.TabPublication, leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+					cancellations.Add(1)
+					return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
+				}
 				retry := newTestWriter()
 				dispatch(dispatcher, method, request, retry)
 				if presence == leapmuxv1.TabPublicationPresence_TAB_PUBLICATION_PRESENCE_HOSTED {
@@ -519,13 +522,17 @@ func TestCreationOutcome_LateRejectionPreservesAnAdmittedRemove(t *testing.T) {
 			return nil, ctx.Err()
 		}
 	}
-	svc.CancelTabPublication = func(ctx context.Context, _ *leapmuxv1.TabPublication) error {
+	var fences atomic.Int32
+	svc.CancelTabPublication = func(ctx context.Context, _ *leapmuxv1.TabPublication, _ leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+		if fences.Add(1) == 1 {
+			return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
+		}
 		enteredCancel.Do(func() { close(cancellationEntered) })
 		select {
 		case <-cancellationRelease:
-			return nil
+			return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
 		case <-ctx.Done():
-			return ctx.Err()
+			return 0, ctx.Err()
 		}
 	}
 	method, request := creationRequestForTest(t, leapmuxv1.TabType_TAB_TYPE_FILE, "late-rejection", worktree.WorkingDir)

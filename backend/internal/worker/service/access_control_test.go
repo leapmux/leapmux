@@ -224,6 +224,15 @@ func TestAccessControl_AgentHandlers_NotFound(t *testing.T) {
 
 			dispatch(d, tc.method, tc.req("agent-missing"), w)
 
+			if tc.method == leapmuxv1connect.WorkerTabServiceCloseTabProcedure {
+				require.Empty(t, w.errors)
+				require.Len(t, w.responses, 1)
+				response := &leapmuxv1.CloseTabResponse{}
+				require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), response))
+				assert.Equal(t, teardownPending, response.GetTeardownState())
+				return
+			}
+
 			require.Len(t, w.errors, 1, "%s: expected one error", tc.method)
 			assert.Equal(t, codeNotFound, w.errors[0].code, "%s: expected NOT_FOUND", tc.method)
 			assert.Empty(t, w.responses)
@@ -256,6 +265,15 @@ func TestAccessControl_TerminalHandlers_NotFound(t *testing.T) {
 			_, d, w := setupTestService(t)
 
 			dispatch(d, tc.method, tc.req("term-missing"), w)
+
+			if tc.method == leapmuxv1connect.WorkerTabServiceCloseTabProcedure {
+				require.Empty(t, w.errors)
+				require.Len(t, w.responses, 1)
+				response := &leapmuxv1.CloseTabResponse{}
+				require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), response))
+				assert.Equal(t, teardownPending, response.GetTeardownState())
+				return
+			}
 
 			require.Len(t, w.errors, 1, "%s: expected one error", tc.method)
 			assert.Equal(t, codeNotFound, w.errors[0].code, "%s: expected NOT_FOUND", tc.method)
@@ -429,6 +447,12 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerTabServiceCleanupWorkspaceProcedure, leapmuxv1connect.WorkerTabServiceCleanupWorkspaceProcedure, func() proto.Message {
 			return &leapmuxv1.CleanupWorkspaceRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerTabServiceOpenNativeAgentTabProcedure, leapmuxv1connect.WorkerTabServiceOpenNativeAgentTabProcedure, func() proto.Message {
+			return &leapmuxv1.OpenNativeAgentTabRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerTabServiceGetAgentLaunchStatusProcedure, leapmuxv1connect.WorkerTabServiceGetAgentLaunchStatusProcedure, func() proto.Message {
+			return &leapmuxv1.GetAgentLaunchStatusRequest{AttemptedAgentId: "agent"}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure, leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure, func() proto.Message {
 			return &leapmuxv1.GetTabPayloadRequest{TabId: "tab-1"}
@@ -1757,7 +1781,7 @@ func TestAccessControl_CloseTabRequiresTheScopeOfItsTabType(t *testing.T) {
 		defer drainAllInFlight(svc)
 		repo := filepath.Join(t.TempDir(), "repo")
 		require.NoError(t, svc.TabPayloads.Register(context.Background(), RegisterTabPayloadParams{
-			UserID: owner.String(), TabID: "image-1", Payload: fileTabPayload(filepath.Join(repo, "image"), repo),
+			UserID: owner.String(), TabID: "image-1", Payload: &leapmuxv1.TabPayload{WorkingDir: repo, Kind: &leapmuxv1.TabPayload_Image{Image: &leapmuxv1.ImageTabPayload{AgentId: "source", Seq: 1}}},
 		}))
 		image := &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_IMAGE, TabId: "image-1"}
 

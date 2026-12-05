@@ -20,6 +20,7 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 var errCreationOwnerMissing = errors.New("tab creation requires a user identity")
@@ -40,6 +41,8 @@ type creationLock struct {
 }
 type creationFlight struct {
 	hash     []byte
+	tabType  leapmuxv1.TabType
+	workerID string
 	done     chan struct{}
 	response *leapmuxv1.InnerRpcResponse
 	code     int32
@@ -58,6 +61,7 @@ type tabCreationCoordinator struct {
 	recoveryAgain   bool
 	flights         map[creationKey]*creationFlight
 	cancellations   map[creationKey]*creationCancellationFlight
+	teardowns       map[creationKey]struct{}
 	locks           map[creationKey]*creationLock
 	workers         sync.WaitGroup
 	generation      uint64
@@ -166,10 +170,16 @@ func (svc *Service) coordinateCreation(ctx context.Context, caller channel.Calle
 			sendFailedPrecondition(sender, "the Worker is shutting down")
 			return
 		}
-		flight = &creationFlight{hash: hash, done: make(chan struct{})}
+		flight = &creationFlight{hash: hash, tabType: kind, workerID: svc.WorkerID, done: make(chan struct{})}
 		c.flights[key] = flight
 		c.workers.Add(1)
-		op := &creationOperation{coordinator: c, caller: caller, request: captured, publication: &leapmuxv1.TabPublication{Creation: proto.CloneOf(creation), TabType: kind}, hash: hash}
+		publication := &leapmuxv1.TabPublication{Creation: proto.CloneOf(creation), TabType: kind}
+		if caller.InitiatingWorkerID == "" {
+			publication.InitiatingAuthority = &leapmuxv1.TabPublication_DirectClient{DirectClient: &emptypb.Empty{}}
+		} else {
+			publication.InitiatingAuthority = &leapmuxv1.TabPublication_InitiatingWorkerId{InitiatingWorkerId: caller.InitiatingWorkerID}
+		}
+		op := &creationOperation{coordinator: c, caller: caller, request: captured, publication: publication, hash: hash}
 		privateWriter, _ := sender.(metadataOnlyPayloadWriter)
 		privateProcedure := privateWriter.procedure
 		go func() {
@@ -275,19 +285,31 @@ func (op *creationOperation) publish() (*leapmuxv1.PublishedTab, error) {
 	c := op.coordinator
 	svc := c.svc
 	for {
+		unlock := c.lock(op.key())
 		row, err := svc.Queries.GetTabCreation(c.ctx, queryKey)
+		present := true
+		if err == nil && (row.State == creationPending || row.State == creationPublished || row.State == creationCommitted) {
+			present, err = op.resourcePresent(c.ctx, svc.Queries)
+			if err == nil && !present {
+				err = op.markLostResourceLocked(c.ctx, row)
+			}
+		}
+		unlock()
 		if err != nil {
 			if err := c.waitRetry(); err != nil {
 				return nil, err
 			}
 			continue
 		}
+		if !present {
+			return nil, &creationAbortedError{message: "the Worker no longer has the tab's resource"}
+		}
 		if row.State == creationPublished || row.State == creationCommitted {
 			result := &leapmuxv1.PublishTabResponse{}
 			if err := proto.Unmarshal(row.PublicationResult, result); err != nil {
 				return nil, err
 			}
-			if result.GetPublished() == nil {
+			if !op.matchesPublication(result.GetPublished()) {
 				return nil, errors.New("the saved tab publication is invalid")
 			}
 			return proto.CloneOf(result.GetPublished()), nil
@@ -305,6 +327,19 @@ func (op *creationOperation) publish() (*leapmuxv1.PublishedTab, error) {
 		attempt, cancel := context.WithTimeout(c.ctx, timeout)
 		response, publishErr := svc.PublishTab(attempt, op.publication)
 		cancel()
+		var hosted *leapmuxv1.ResolveTabPublicationResponse
+		payloadTab := op.publication.GetTabType() == leapmuxv1.TabType_TAB_TYPE_FILE || op.publication.GetTabType() == leapmuxv1.TabType_TAB_TYPE_IMAGE
+		if payloadTab && publishErr == nil && response.GetPublished() != nil {
+			attempt, cancel := context.WithTimeout(c.ctx, timeout)
+			hosted, publishErr = svc.ResolveTabPublication(attempt, op.publication)
+			cancel()
+			if publishErr == nil && hosted.GetReceipt().GetRejected() != nil {
+				return nil, op.finishUnavailablePublication("the Hub canceled this tab creation")
+			}
+			if publishErr == nil && !proto.Equal(hosted.GetReceipt(), response) {
+				publishErr = errors.New("the Hub could not confirm the publication receipt")
+			}
+		}
 		if publishErr == nil && response.GetOutcome() != nil {
 			unlock := c.lock(op.key())
 			if rejected := response.GetRejected(); rejected != nil {
@@ -317,9 +352,26 @@ func (op *creationOperation) publish() (*leapmuxv1.PublishedTab, error) {
 					return nil, &creationAbortedError{message: fmt.Sprintf("the Hub rejected tab creation: %s", rejected.GetMessage())}
 				}
 			} else if published := response.GetPublished(); published != nil {
+				present, err := op.resourcePresent(c.ctx, svc.Queries)
+				if err != nil {
+					unlock()
+					return nil, err
+				}
+				if !present {
+					err := op.markLostResourceLocked(c.ctx, row)
+					unlock()
+					if err != nil {
+						return nil, err
+					}
+					return nil, &creationAbortedError{message: "the Worker no longer has the tab's resource"}
+				}
 				if !op.matchesPublication(published) {
 					unlock()
 					return nil, errors.New("the Hub returned an invalid tab publication")
+				}
+				if payloadTab && hosted.GetPresence() != leapmuxv1.TabPublicationPresence_TAB_PUBLICATION_PRESENCE_HOSTED {
+					unlock()
+					return nil, op.finishUnavailablePublication("the Hub no longer hosts this tab on this Worker")
 				}
 				payload, marshalErr := proto.Marshal(response)
 				if marshalErr != nil {
@@ -548,13 +600,26 @@ func (c *tabCreationCoordinator) runCreationFlight(op *creationOperation, flight
 		case err != nil:
 			// A transient read cannot abandon an admitted durable creation.
 		default:
-			if !bytes.Equal(row.RequestHash, op.hash) || row.TabType != int64(op.publication.GetTabType()) {
+			if err := op.loadSavedPublication(row); err != nil {
 				sendFailedPrecondition(writer, "the tab ID belongs to a different creation request")
 				return
 			}
 			op.record = &row
 			op.persisted = true
 			if row.State == creationCommitted || (row.State == creationPublished && svc.creationStartupOwned(op.publication.GetTabType(), row.TabID)) {
+				present, err := op.resourcePresent(c.ctx, svc.Queries)
+				if err != nil {
+					sendInternalError(writer, err.Error())
+					return
+				}
+				if !present {
+					if err := op.finishClosedResource(); err != nil {
+						sendInternalError(writer, err.Error())
+					} else {
+						sendCreationError(writer, &creationAbortedError{message: "the Worker no longer has the tab's resource"})
+					}
+					return
+				}
 				svc.replyCommittedCreation(op, writer)
 				return
 			}
@@ -607,5 +672,25 @@ func (svc *Service) creationAttemptTimeout() time.Duration {
 }
 
 func (op *creationOperation) matchesPublication(published *leapmuxv1.PublishedTab) bool {
-	return published != nil && proto.Equal(published.GetTab(), &leapmuxv1.TabIdent{TabType: op.publication.GetTabType(), TabId: op.key().tabID}) && published.GetWorkspaceId() == op.publication.GetCreation().GetPlacement().GetWorkspaceId()
+	placement := op.publication.GetCreation().GetPlacement()
+	return published != nil &&
+		proto.Equal(published.GetTab(), &leapmuxv1.TabIdent{TabType: op.publication.GetTabType(), TabId: op.key().tabID}) &&
+		published.GetWorkspaceId() == placement.GetWorkspaceId() && published.GetParentTabId() == placement.GetParentTabId()
+}
+
+func (op *creationOperation) loadSavedPublication(row db.TabCreation) error {
+	expected := op.dbKey()
+	if row.UserID != expected.UserID || row.WorkerID != expected.WorkerID || row.TabID != expected.TabID ||
+		!bytes.Equal(row.RequestHash, op.hash) || row.TabType != int64(op.publication.GetTabType()) {
+		return errors.New("the saved tab creation has a different identity")
+	}
+	publication := &leapmuxv1.TabPublication{}
+	if err := proto.Unmarshal(row.PublicationPayload, publication); err != nil {
+		return fmt.Errorf("decode the saved publication: %w", err)
+	}
+	if publication.GetTabType() != op.publication.GetTabType() || !proto.Equal(publication.GetCreation(), op.publication.GetCreation()) {
+		return errors.New("the saved publication has different placement or presentation")
+	}
+	op.publication = publication
+	return nil
 }

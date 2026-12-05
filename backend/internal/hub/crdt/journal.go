@@ -98,7 +98,9 @@ type Journal interface {
 
 	// Publication receipts have no retry expiry and commit with the tab batch.
 	LookupTabPublication(context.Context, string, string, string) (*PublicationReceipt, error)
+	LookupTabPublicationByTabID(context.Context, string, string) (*PublicationReceipt, error)
 	LookupHostedTabState(context.Context, string, string, string) (*leapmuxv1.WorkerTabState, error)
+	LookupOwnedTabWorker(context.Context, string, string) (string, error)
 	CommitRejectedTabPublication(context.Context, string, PublicationReceipt) error
 	ConfirmArtifactViewerClose(ctx context.Context, userID, workerID, tabID string) error
 
@@ -248,7 +250,6 @@ type LifecycleOutboxReader interface {
 // PublicationReceipt retains the result for one immutable Worker creation.
 // Its owner is the journal operation's userID, not a second row-level authority.
 type PublicationReceipt struct {
-	Replace     bool
 	WorkerID    string
 	TabID       string
 	RequestHash []byte
