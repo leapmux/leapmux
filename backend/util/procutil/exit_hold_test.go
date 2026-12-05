@@ -75,9 +75,9 @@ func TestExitHolds_SubscribesOnceForOverlappingHolds(t *testing.T) {
 
 	releaseFirst := mustHold(t, holds)
 	require.Len(t, r.subscriptions, 2)
-	assert.Equal(t, []os.Signal{syscall.SIGHUP}, r.subscriptions[0].signals,
+	assert.Equal(t, []os.Signal{syscall.SIGHUP}, r.subscriptions[1].signals,
 		"one channel takes the hang-up alone, and never SIGINT or SIGTERM")
-	assert.Equal(t, []os.Signal{syscall.SIGPIPE}, r.subscriptions[1].signals)
+	assert.Equal(t, []os.Signal{syscall.SIGPIPE}, r.subscriptions[0].signals)
 	assert.NotEqual(t, r.subscriptions[0].channel, r.subscriptions[1].channel)
 
 	releaseSecond := mustHold(t, holds)
@@ -91,7 +91,7 @@ func TestExitHolds_SubscribesOnceForOverlappingHolds(t *testing.T) {
 	assert.Zero(t, r.raises)
 }
 
-func TestExitHolds_RaisesOneHangUpAfterItUnsubscribed(t *testing.T) {
+func TestExitHolds_RaisesOneHangUpWhileTheNoticeHasPipeProtection(t *testing.T) {
 	holds, r := newRecordedExitHolds(syscall.SIGHUP)
 	release := mustHold(t, holds)
 
@@ -99,8 +99,8 @@ func TestExitHolds_RaisesOneHangUpAfterItUnsubscribed(t *testing.T) {
 	release()
 
 	assert.Equal(t, 1, r.raises)
-	assert.Equal(t, 2, r.unsubscribedAtRaise,
-		"the raise comes after both unsubscriptions, so the raised hang-up finds no subscriber and ends the process")
+	assert.Equal(t, 1, r.unsubscribedAtRaise,
+		"the hang-up subscription ends before the raise, and the notice still has pipe protection")
 }
 
 func TestExitHolds_RaisesNothingWithoutAHangUp(t *testing.T) {
@@ -288,7 +288,7 @@ func TestExitHolds_RaisesOnlyAtTheLastReleaseOfOverlappingHolds(t *testing.T) {
 
 	releaseSecond()
 	assert.Equal(t, 1, r.raises)
-	assert.Equal(t, 2, r.unsubscribedAtRaise)
+	assert.Equal(t, 1, r.unsubscribedAtRaise)
 }
 
 // The notice comes once a period, not once a process: a hang-up in each of two

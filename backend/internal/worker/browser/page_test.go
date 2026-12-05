@@ -3,13 +3,16 @@ package browser
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	cdplog "github.com/chromedp/cdproto/log"
 	cdppage "github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
@@ -18,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
 )
 
@@ -269,7 +273,13 @@ func TestPageOpenedWithACommittedDocumentTakesItsURL(t *testing.T) {
 	f.server.emit("", "Target.targetCreated", popupInfo(s, p1, "popup-committed"))
 	eventually(t, "the popup", func() bool { return len(s.Pages()) == 2 })
 	p2 := pageOf(t, s, "p2")
-	assert.Equal(t, "https://example.com/welcome#top", s.Pages()[1].GetUrl())
+	const popupURL = "https://example.com/welcome#top"
+	assert.Equal(t, popupURL, s.Pages()[1].GetUrl())
+	require.NoError(t, s.selectPage(p2.id))
+	metadata, active := s.TabPage()
+	require.True(t, active)
+	assert.Equal(t, popupURL, metadata.URL)
+	assert.Equal(t, popupURL, s.URL())
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	assert.Equal(t, "popup-main", string(p2.mainFrameID))
@@ -387,6 +397,7 @@ func TestPageCallEndsWhenADialogOpens(t *testing.T) {
 	f.server.emit(p1.sessionID, "Page.javascriptDialogClosed", map[string]any{"result": false, "userInput": ""})
 	eventually(t, "the dialog to close", func() bool { return p1.Dialog() == nil })
 	require.NoError(t, p1.call(t.Context(), "Page.bringToFront", nil, nil), "a call after the dialog closed reaches the browser")
+	assert.Equal(t, 1, f.server.called("Fake.hold"), "only the call made before the dialog opened reached Chromium")
 }
 
 // The page reads its history one read at a time: the asks that arrive while
@@ -442,7 +453,8 @@ func TestPageHistoryReadsRunOneAtATimeAndTheLastOneWins(t *testing.T) {
 	eventually(t, "the first read", func() bool { return readCount() == 1 })
 	commit(2)
 	commit(3)
-	eventually(t, "the later commits", func() bool { return p1.URL() == "https://example.com/3" })
+	flushPageEvents(t, f, p1)
+	assert.Equal(t, "https://example.com/3", p1.URL())
 	assert.Equal(t, 1, readCount(), "no read starts while one runs")
 	release()
 	eventually(t, "the reads to end", func() bool {
@@ -643,6 +655,10 @@ func TestPageNavigatedWithinDocumentReadsTheTitle(t *testing.T) {
 		page := s.Pages()[0]
 		return page.GetTitle() == "Section 2" && page.GetUrl() == "https://example.com/doc#s2"
 	})
+	metadata, active := s.TabPage()
+	require.True(t, active)
+	assert.Equal(t, TabPageMetadata{URL: "https://example.com/doc#s2", Title: "Section 2"}, metadata)
+	assert.Equal(t, "https://example.com/doc#s2", s.URL())
 }
 
 func TestRingReadWhileStopsAtTheFirstRefusedEntry(t *testing.T) {
@@ -706,4 +722,123 @@ func TestPageRegistersAnAttachmentBeforeHandlingItsDetach(t *testing.T) {
 	require.Len(t, ChildKindsForTest(s, p.id), 1)
 	p.handle(cdpconn.Event{Method: "Target.detachedFromTarget", Params: json.RawMessage(`{"sessionId":"short-lived-child"}`)})
 	assert.Empty(t, ChildKindsForTest(s, p.id))
+}
+
+func TestPageLoadEventFromChildDoesNotFinishTheMainPage(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-child-load", "")
+	f.open(s)
+	p := pageOf(t, s, "p1")
+	p.setLoading(true)
+	p.handle(cdpconn.Event{SessionID: "child-session", Method: "Page.loadEventFired"})
+	assert.True(t, s.Pages()[0].GetLoading())
+	p.handle(cdpconn.Event{SessionID: p.sessionID, Method: "Page.loadEventFired"})
+	assert.False(t, s.Pages()[0].GetLoading())
+}
+
+func TestRetiredPageNavigationKeepsTheHandBackWindow(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-retired-navigation", "")
+	f.open(s)
+	p := pageOf(t, s, "p1")
+	f.m.SuspendSession(s.TabID())
+	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
+	p.handle(cdpconn.Event{SessionID: p.sessionID, Method: "Page.frameNavigated", Params: json.RawMessage(`{
+		"frame": {"id": "frame-1", "loaderId": "retired-loader", "url": "https://example.test/", "securityOrigin": "https://example.test", "mimeType": "text/html"}
+	}`)})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	assert.True(t, s.withheldLocked(), "a retired page cannot end the current hand-back window")
+}
+
+func TestDelayedPageTitleReadKeepsNewerTargetMetadata(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-ordered-metadata", "")
+	f.open(s)
+	p := pageOf(t, s, "p1")
+	started, respond := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(respond) })
+	defer release()
+	f.server.hook("Target.getTargetInfo", func(json.RawMessage) (any, error) {
+		close(started)
+		<-respond
+		return map[string]any{"targetInfo": &target.Info{TargetID: p.targetID, Type: "page", URL: "https://example.test/", Title: "Earlier title"}}, nil
+	})
+	done := make(chan struct{})
+	go func() {
+		p.refreshTitle()
+		close(done)
+	}()
+	testutil.Receive(t, started, "the old title read to start")
+	s.onTargetInfoChanged(p.proc, &target.Info{TargetID: p.targetID, Type: "page", URL: "https://example.test/", Title: "Newer title"})
+	release()
+	testutil.Receive(t, done, "the old title reply to be processed")
+	assert.Equal(t, "Newer title", s.Pages()[0].GetTitle())
+}
+
+func TestPageSerializesInitialAndNavigationHistoryReads(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-startup-history", "")
+	f.open(s)
+	p := newPage(s, pageOf(t, s, "p1").proc, 2, "initial-history-target", "initial-history-session")
+	defer p.stop()
+	reading, reply := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(reply) })
+	defer release()
+	var reads atomic.Int32
+	f.server.hook("Page.getNavigationHistory", func(json.RawMessage) (any, error) {
+		if reads.Add(1) == 1 {
+			close(reading)
+			<-reply
+			return map[string]any{"currentIndex": 0, "entries": []any{}}, nil
+		}
+		return map[string]any{"currentIndex": 1, "entries": []any{}}, nil
+	})
+	started := make(chan error, 1)
+	go func() { started <- p.start(testutil.DeadlineContext(t), s.State().GetViewport()) }()
+	testutil.Receive(t, reading, "the first history read to start")
+	p.historyReads.mu.Lock()
+	assert.True(t, p.historyReads.running, "the initial read holds the same reservation as navigation reads")
+	p.historyReads.mu.Unlock()
+	p.frameNavigated(p.sessionID, &cdp.Frame{ID: "frame-1", LoaderID: "new-loader", URL: "https://example.test/new"}, false)
+	release()
+	require.NoError(t, testutil.Receive(t, started, "the initial history read to finish"))
+	eventually(t, "the newer history to update Back", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return p.canGoBack
+	})
+	assert.EqualValues(t, 2, reads.Load())
+}
+
+func TestPageResumesAChildAfterItsSetupWriteTimesOut(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		connReads, fakeWrites := io.Pipe()
+		fakeReads, connWrites := io.Pipe()
+		defer func() { _ = fakeReads.Close() }()
+		defer func() { _ = fakeWrites.Close() }()
+		conn := cdpconn.NewConn(connReads, connWrites)
+		defer func() { _ = conn.Close() }()
+		proc := &browserProcess{conn: conn}
+		s := newSession(&Manager{ctx: t.Context()}, SessionKey{TabID: "tab-paused-child"})
+		p := newPage(s, proc, 1, "page-target", "page-session")
+		defer p.stop()
+		p.attachChild(target.EventAttachedToTarget{
+			SessionID: "child-session", TargetInfo: &target.Info{TargetID: "child-target", Type: "worker"}, WaitingForDebugger: true,
+		})
+		// Chromium has not read its pipe, so the setup writer cannot finish.
+		// The bubble advances to the end of the setup budget.
+		<-time.After(pageCallTimeout)
+		synctest.Wait()
+		fake := newFakeCDPServer()
+		go fake.serve(fakeReads, fakeWrites)
+		synctest.Wait()
+		assert.Equal(t, 1, fake.called("Runtime.runIfWaitingForDebugger"))
+		assert.False(t, connEnded(proc), "the recovered writer can continue serving the browser")
+	})
 }

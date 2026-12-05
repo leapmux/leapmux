@@ -55,13 +55,17 @@ var windowsEnvNames = map[string]bool{
 func browserEnv() []string { return filterBrowserEnv(os.Environ(), runtime.GOOS == "windows") }
 
 func filterBrowserEnv(environ []string, windows bool) []string {
-	var out []string
+	// A nil Cmd.Env would inherit the Worker environment.
+	out := make([]string, 0, len(environ))
 	for _, entry := range environ {
 		name, _, ok := strings.Cut(entry, "=")
 		if !ok || name == "" {
 			continue
 		}
-		if browserEnvNames[name] || (windows && windowsEnvNames[strings.ToUpper(name)]) {
+		if windows {
+			name = strings.ToUpper(name)
+		}
+		if browserEnvNames[name] || (windows && windowsEnvNames[name]) {
 			out = append(out, entry)
 			continue
 		}
@@ -76,7 +80,7 @@ func filterBrowserEnv(environ []string, windows bool) []string {
 }
 
 // RunDir is the directory that holds the user data directories of the shared
-// browser processes that this Worker runs. Every start names a new
+// browser processes that this Worker runs. Every start creates a new
 // run/<random> directory, and the stop, the idle stop, and the crash path
 // remove it; the manager's start sweeps the ones that a killed Worker left. A
 // profile's process keeps its own directory (ProfileDir) instead.
@@ -177,6 +181,8 @@ func launchArgs(cfg processConfig, proxyServer, goos string) []string {
 		// Chromium's own requests from the profile leave through it, as a
 		// desktop Chrome's do.
 		"--proxy-server="+proxyServer,
+		// Use the proxy for loopback requests in the default browser context.
+		"--proxy-bypass-list=<-loopback>",
 	)
 	if goos == "linux" {
 		// Docker gives a container 64 MB of /dev/shm, which the renderers of
@@ -190,12 +196,6 @@ func launchArgs(cfg processConfig, proxyServer, goos string) []string {
 		// restores a window on GNOME, KDE, and sway, so XWayland is never
 		// needed (Probe results → Window).
 		args = append(args, "--ozone-platform="+cfg.ozonePlatform)
-	}
-	if cfg.profileDir != "" {
-		// A profile's session uses the default browser context, which takes
-		// the browser-wide proxy. Without <-loopback>, Chromium would connect
-		// to localhost and *.localhost directly (Probe results → Launch).
-		args = append(args, "--proxy-bypass-list=<-loopback>")
 	}
 	if cfg.noSandbox {
 		args = append(args, "--no-sandbox")
@@ -259,6 +259,11 @@ func startBrowser(ctx context.Context, cfg processConfig) (*browserProcess, erro
 	cmd.Env = browserEnv()
 	tail := newTailBuffer(stderrTailBytes)
 	cmd.Stderr = tail
+	if err := context.Cause(ctx); err != nil {
+		pipes.Close()
+		undo()
+		return nil, err
+	}
 	owner := procutil.PrepareProcess(cmd)
 	if err := owner.Start(); err != nil {
 		pipes.Close()
@@ -294,10 +299,8 @@ func startBrowser(ctx context.Context, cfg processConfig) (*browserProcess, erro
 		err = errExitedBeforeAnswer
 	}
 	if err != nil {
-		if startCtx.Err() == nil {
-			// The call failed while the wait still ran, so the browser went
-			// away. Its exit closes the pipe, and the call can fail on the
-			// closed pipe just before the process is reaped.
+		if startCtx.Err() == nil && errors.Is(err, cdp.ErrClosed) {
+			// Chromium's exit closes the pipe before Wait necessarily returns.
 			err = errExitedBeforeAnswer
 		}
 		p.kill()
@@ -374,6 +377,8 @@ func (p *browserProcess) stop(budget time.Duration) {
 func (p *browserProcess) stopAt(deadline time.Time) {
 	grace := min(closeGrace, deadline.Sub(p.clock.Now()))
 	if grace > 0 {
+		timer := p.clock.NewTimer(grace, "browser", "close")
+		defer timer.Stop()
 		p.closeOnce.Do(func() {
 			if !connEnded(p) {
 				p.closing = true
@@ -381,8 +386,6 @@ func (p *browserProcess) stopAt(deadline time.Time) {
 			}
 		})
 		if p.closing {
-			timer := p.clock.NewTimer(grace, "browser", "close")
-			defer timer.Stop()
 			select {
 			case <-p.exited:
 			case <-timer.C:

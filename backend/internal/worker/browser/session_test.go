@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -14,8 +15,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/target"
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
@@ -24,6 +27,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
 )
 
 // sessionFixture runs a manager whose browser is an in-process fake.
@@ -1618,4 +1622,107 @@ func TestSessionDoesNotPublishAPageWhoseNavigationWasCanceled(t *testing.T) {
 	})
 	assert.Equal(t, []string{"p1"}, pageIDs(s))
 	assert.Equal(t, "p1", s.ActivePageID())
+}
+
+func TestSessionDisposesTheBrowserAfterAnUnansweredTargetCreate(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		connReads, fakeWrites := io.Pipe()
+		fakeReads, connWrites := io.Pipe()
+		defer func() { _ = fakeReads.Close() }()
+		defer func() { _ = fakeWrites.Close() }()
+		conn := cdpconn.NewConn(connReads, connWrites)
+		defer func() { _ = conn.Close() }()
+		fake := newFakeCDPServer()
+		requested, release := make(chan struct{}), make(chan struct{})
+		defer close(release)
+		fake.hook("Target.createTarget", func(json.RawMessage) (any, error) {
+			close(requested)
+			<-release
+			return map[string]any{"targetId": "late-target"}, nil
+		})
+		go fake.serve(fakeReads, fakeWrites)
+		proc := &browserProcess{conn: conn}
+		s := &Session{m: &Manager{ctx: t.Context()}}
+		opening := s.reservePageLocked(proc)
+		id, err := s.requestPageTarget(t.Context(), opening, &target.CreateTargetParams{URL: AboutBlank})
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Empty(t, id)
+		assert.True(t, ended(requested), "Chromium received the command before the deadline")
+		assert.True(t, connEnded(proc), "Chromium can no longer retain a target the Worker could not identify")
+	})
+}
+
+func TestSessionReopensAFirstPageThatClosesDuringInputGuardSetup(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	f.m.startFn = func(context.Context) (*browserProcess, error) {
+		proc := inProcessBrowser(t, f.server, f.clock)
+		proc.windowed = true
+		return proc, nil
+	}
+	s := f.session("tab-first-page-closed", "agent-tab")
+	settingGuard, releaseGuard := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseGuard) })
+	defer release()
+	var guardCalls atomic.Int32
+	f.server.hook("Input.setIgnoreInputEvents", func(json.RawMessage) (any, error) {
+		if guardCalls.Add(1) == 1 {
+			close(settingGuard)
+			<-releaseGuard
+		}
+		return nil, nil
+	})
+	opened := make(chan error, 1)
+	go func() { opened <- s.EnsureOpen(testutil.DeadlineContext(t)) }()
+	testutil.Receive(t, settingGuard, "the first page to install its input guard")
+	page := pageOf(t, s, "p1")
+	s.onTargetDestroyed(page.proc, page.targetID, pageClosed)
+	release()
+	require.NoError(t, testutil.Receive(t, opened, "the first session open to finish"))
+	assert.Equal(t, "p2", s.ActivePageID())
+}
+
+func TestSessionKeepsAPopupOpenedDuringInitialNavigation(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	const initialURL = "https://example.test/initial"
+	s, err := f.m.Session(t.Context(), SessionKey{TabID: "tab-early-popup", URL: initialURL})
+	require.NoError(t, err)
+	releaseCommit := sync.OnceFunc(f.server.holdCommits())
+	defer releaseCommit()
+	opened := make(chan error, 1)
+	go func() { opened <- s.EnsureOpen(testutil.DeadlineContext(t)) }()
+	eventually(t, "the first request to navigate", func() bool { return f.server.called("Page.navigate") == 1 })
+	var first *pageOpening
+	s.mu.Lock()
+	for opening := range s.pageOpenings {
+		first = opening
+		break
+	}
+	s.mu.Unlock()
+	require.NotNil(t, first)
+	f.server.mu.Lock()
+	var contextID string
+	for id := range f.server.contexts {
+		contextID = id
+		break
+	}
+	f.server.mu.Unlock()
+	require.NotEmpty(t, contextID)
+	f.server.emit("", "Target.targetCreated", map[string]any{"targetInfo": &target.Info{
+		TargetID: "early-popup", Type: "page", OpenerID: first.target, BrowserContextID: cdp.BrowserContextID(contextID), URL: AboutBlank,
+	}})
+	f.server.emit("", "Target.targetInfoChanged", map[string]any{"targetInfo": &target.Info{
+		TargetID: first.target, Type: "page", BrowserContextID: cdp.BrowserContextID(contextID), Title: "Router checkpoint", URL: initialURL,
+	}})
+	eventually(t, "the root router to process both events", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return first.targetInfo != nil && first.targetInfo.Title == "Router checkpoint"
+	})
+	releaseCommit()
+	require.NoError(t, testutil.Receive(t, opened, "the first session open to finish"))
+	eventually(t, "the reserved popup to attach", func() bool { return len(s.Pages()) == 2 })
+	assert.Equal(t, target.ID("early-popup"), pageOf(t, s, "p2").targetID)
 }

@@ -46,7 +46,13 @@ func TestFilterBrowserEnvKeepsOnlyTheAllowlist(t *testing.T) {
 		"PATH=/usr/bin", "LC_ALL=C.UTF-8", "FONTCONFIG_PATH=/etc/fonts",
 		"SystemRoot=C:\\Windows", "LOCALAPPDATA=C:\\Users\\a\\AppData\\Local", "HOME=",
 	}, filterBrowserEnv(environ, true), "a Windows name matches in any case")
-	assert.Empty(t, filterBrowserEnv(nil, true))
+	for _, windows := range []bool{false, true} {
+		assert.Equal(t, []string{}, filterBrowserEnv(nil, windows))
+		assert.Equal(t, []string{}, filterBrowserEnv([]string{"UNRELATED=example"}, windows))
+	}
+	mixedCase := []string{"Path=C:\\Programs", "lc_all=C.UTF-8", "fontconfig_path=fonts"}
+	assert.Equal(t, mixedCase, filterBrowserEnv(mixedCase, true))
+	assert.Empty(t, filterBrowserEnv(mixedCase, false), "POSIX environment names are case-sensitive")
 }
 
 func TestTailBufferKeepsTheLastBytes(t *testing.T) {
@@ -380,3 +386,17 @@ type discardBrowserCommands struct{}
 
 func (discardBrowserCommands) Write(p []byte) (int, error) { return len(p), nil }
 func (discardBrowserCommands) Close() error                { return nil }
+
+func TestStartBrowserPreservesAProtocolError(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	writeFakeBehavior(t, dataDir, fakeBehavior{Mode: "reject-version"})
+	_, err := startBrowser(testutil.DeadlineContext(t), processConfig{
+		exe: Executable{Path: testBinary(t)}, dataDir: dataDir,
+	})
+	var protocolError *cdpconn.Error
+	require.ErrorAs(t, err, &protocolError)
+	assert.Equal(t, "version query refused", protocolError.Message)
+	assert.NotErrorIs(t, err, errExitedBeforeAnswer)
+	assert.Empty(t, runDirEntries(t, dataDir))
+}

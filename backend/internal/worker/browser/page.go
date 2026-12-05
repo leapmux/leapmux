@@ -46,6 +46,7 @@ type Page struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	done   chan struct{}
+	events *cdpconn.EventStream
 
 	// The fields below are guarded by the session's mutex.
 	url          string
@@ -58,6 +59,9 @@ type Page struct {
 	// browserTargetURL is the last URL from the browser's Target domain.
 	// The renderer can update url before the browser commits its history.
 	browserTargetURL string
+	// metadataRevision changes when a target update arrives or a title read
+	// starts. A later update or read supersedes earlier reads.
+	metadataRevision uint64
 	// navigations counts the main frame's committed navigations.
 	navigations uint64
 	// worlds are LeapMux's isolated worlds in the page's documents.
@@ -194,11 +198,7 @@ func (p *Page) callOn(ctx context.Context, sessionID, method string, params, res
 	p.s.mu.Lock()
 	signal := p.dialogSignal
 	p.s.mu.Unlock()
-	pending, err := p.proc.conn.StartContext(ctx, sessionID, method, params)
-	if err != nil {
-		return err
-	}
-	err = pending.WaitUntil(ctx, signal, result)
+	err := p.proc.conn.CallUntil(ctx, signal, sessionID, method, params, result)
 	if errors.Is(err, cdpconn.ErrStopped) {
 		return errDialogOpen
 	}
@@ -209,8 +209,16 @@ func (p *Page) callOn(ctx context.Context, sessionID, method string, params, res
 // loop: the page's events, its child targets' events, the focus emulation
 // that lets input work in a page that no viewer shows, and the viewport.
 func (p *Page) start(ctx context.Context, viewport *leapmuxv1.BrowserViewport) error {
-	events := p.proc.conn.Subscribe(p.sessionID)
-	go p.loop(events)
+	// Reserve the initial history read before the event loop can schedule a
+	// newer one. Navigation events can request another read in the meantime.
+	p.historyReads.mu.Lock()
+	p.historyReads.running = true
+	p.historyReads.mu.Unlock()
+	defer p.continueHistoryRefresh()
+	p.s.mu.Lock()
+	p.events = p.proc.conn.Subscribe(p.sessionID)
+	p.s.mu.Unlock()
+	go p.loop(p.events)
 	for _, step := range []cdpStep{
 		{cdppage.CommandEnable, nil},
 		{cdppage.CommandSetLifecycleEventsEnabled, &cdppage.SetLifecycleEventsEnabledParams{Enabled: true}},
@@ -266,6 +274,9 @@ func (p *Page) readFrameTree(ctx context.Context) error {
 		p.mainFrameID = main.ID
 		if url := main.URL + main.URLFragment; url != "" {
 			p.url = url
+			if url != AboutBlank {
+				p.recordCommittedURLLocked(url)
+			}
 		}
 	}
 	return nil
@@ -284,18 +295,29 @@ func deviceMetrics(v *leapmuxv1.BrowserViewport) *emulation.SetDeviceMetricsOver
 // ended.
 func (p *Page) stop() {
 	p.s.mu.Lock()
+	finish := p.retireLocked()
+	p.s.mu.Unlock()
+	finish()
+}
+
+// retireLocked marks the page retired before it leaves the session. It returns
+// the work that stops the streams after the caller releases the session lock.
+func (p *Page) retireLocked() func() {
 	if p.stopped {
-		p.s.mu.Unlock()
-		return
+		return func() {}
 	}
 	p.stopped = true
-	children := p.children
-	p.children = map[string]*childTarget{}
-	p.s.mu.Unlock()
-	p.s.refs.ForgetPage(p.id)
-	p.cancel()
-	for _, child := range children {
-		child.events.Close()
+	events, children := p.events, p.children
+	p.children = nil
+	return func() {
+		p.s.refs.ForgetPage(p.id)
+		p.cancel()
+		if events != nil {
+			events.Close()
+		}
+		for _, child := range children {
+			child.events.Close()
+		}
 	}
 }
 
@@ -354,9 +376,14 @@ func (p *Page) handle(event cdpconn.Event) {
 			p.lifecycleEvent(ev)
 		}
 	case "Page.loadEventFired":
-		p.setLoading(false)
+		if event.SessionID == p.sessionID {
+			p.setLoading(false)
+		}
 	case "Page.navigatedWithinDocument":
-		go p.refreshTitle()
+		var ev cdppage.EventNavigatedWithinDocument
+		if event.SessionID == p.sessionID && cdpconn.DecodeEvent(event, &ev) == nil {
+			p.navigatedWithinDocument(ev)
+		}
 	case "Page.javascriptDialogOpening":
 		var ev cdppage.EventJavascriptDialogOpening
 		if cdpconn.DecodeEvent(event, &ev) == nil {
@@ -457,6 +484,10 @@ func (p *Page) handle(event cdpconn.Event) {
 // Chromium sends it no lifecycle events, so the commit marks it loaded.
 func (p *Page) frameNavigated(sessionID string, frame *cdp.Frame, restored bool) {
 	p.s.mu.Lock()
+	if p.stopped {
+		p.s.mu.Unlock()
+		return
+	}
 	previousLoader := p.frames[frame.ID]
 	p.frames[frame.ID] = frame.LoaderID
 	main := frame.ParentID == "" && sessionID == p.sessionID
@@ -464,7 +495,8 @@ func (p *Page) frameNavigated(sessionID string, frame *cdp.Frame, restored bool)
 	if main {
 		p.mainFrameID = frame.ID
 		p.navigations++
-		p.url = frame.URL + frame.URLFragment
+		p.recordCommittedURLLocked(frame.URL + frame.URLFragment)
+		p.s.navigatedSinceHandBack = true
 		p.setDialogLocked(nil)
 		p.chooser = nil
 		p.clearSelectPopupLocked(nil)
@@ -489,16 +521,50 @@ func (p *Page) frameNavigated(sessionID string, frame *cdp.Frame, restored bool)
 	p.s.mu.Unlock()
 	p.s.finishPickerAsync(picker)
 	if main {
-		p.s.commitMainFrame(p, frame.URL+frame.URLFragment)
 		p.scheduleHistoryRefresh()
-	} else if popupClosed {
+	}
+	if main || popupClosed {
 		p.s.changed()
+	}
+}
+
+// navigatedWithinDocument records a main-frame history or fragment change.
+// The page keeps its document state and the user's hand-back privacy window.
+func (p *Page) navigatedWithinDocument(event cdppage.EventNavigatedWithinDocument) {
+	p.s.mu.Lock()
+	if p.stopped || event.FrameID == "" || event.FrameID != p.mainFrameID {
+		p.s.mu.Unlock()
+		return
+	}
+	p.recordCommittedURLLocked(event.URL)
+	p.s.mu.Unlock()
+	p.scheduleHistoryRefresh()
+	go p.refreshTitle()
+	p.s.changed()
+}
+
+// recordCommittedURLLocked records the page's committed URL. The session
+// remembers the active page's last allowed location for its next open.
+func (p *Page) recordCommittedURLLocked(url string) {
+	p.url = url
+	if URLAllowed(url) == nil {
+		p.committedURL = url
+		if p.s.active == p.id {
+			p.s.url = url
+		}
+	}
+	if p.s.active == p.id && p.s.reopened == nil {
+		p.s.clearReopenStatusLocked()
 	}
 }
 
 // frameDetached forgets a frame that left the page, and makes its refs stale.
 func (p *Page) frameDetached(frameID cdp.FrameID) {
 	p.s.mu.Lock()
+	if p.stopped {
+		p.s.mu.Unlock()
+		return
+	}
 	delete(p.frames, frameID)
 	p.s.refs.FrameDetached(frameID)
 	popupClosed := p.clearSelectPopupForFrameLocked(frameID)
@@ -510,7 +576,7 @@ func (p *Page) frameDetached(frameID cdp.FrameID) {
 
 func (p *Page) lifecycleEvent(ev cdppage.EventLifecycleEvent) {
 	p.s.mu.Lock()
-	if ev.FrameID != p.mainFrameID && p.mainFrameID != "" {
+	if p.stopped || (ev.FrameID != p.mainFrameID && p.mainFrameID != "") {
 		p.s.mu.Unlock()
 		return
 	}
@@ -538,15 +604,51 @@ func (p *Page) lifecycleEvent(ev cdppage.EventLifecycleEvent) {
 	p.s.changed()
 }
 
-// refreshTitle reads the page's title and URL from its target.
+// refreshTitle reads the title and URL of the page's target. An update or
+// read that starts later can supersede this read before its reply arrives.
 func (p *Page) refreshTitle() {
+	p.s.mu.Lock()
+	revision := p.currentMetadataRevisionLocked()
+	if revision == nil {
+		p.s.mu.Unlock()
+		return
+	}
+	(*revision)++
+	readRevision := *revision
+	p.s.mu.Unlock()
+
 	ctx, cancel := context.WithTimeout(p.ctx, pageCallTimeout)
 	defer cancel()
 	var info target.GetTargetInfoResult
-	if err := p.proc.conn.Call(ctx, "", target.CommandGetTargetInfo, &target.GetTargetInfoParams{TargetID: p.targetID}, &info); err != nil || info.TargetInfo == nil {
+	if err := p.proc.conn.Call(ctx, "", target.CommandGetTargetInfo, &target.GetTargetInfoParams{TargetID: p.targetID}, &info); err != nil || info.TargetInfo == nil || info.TargetInfo.TargetID != p.targetID {
 		return
 	}
-	p.s.onTargetInfoChanged(p.proc, info.TargetInfo)
+	p.s.mu.Lock()
+	revision = p.currentMetadataRevisionLocked()
+	if revision == nil || *revision != readRevision {
+		p.s.mu.Unlock()
+		return
+	}
+	refreshHistory, changed := p.s.updateTargetInfoLocked(p.proc, info.TargetInfo)
+	p.s.mu.Unlock()
+	p.s.finishTargetInfoUpdate(refreshHistory, changed)
+}
+
+// currentMetadataRevisionLocked finds the revision while the page is opening
+// or published. Publishing carries the opening's revision to the page.
+func (p *Page) currentMetadataRevisionLocked() *uint64 {
+	if p.stopped {
+		return nil
+	}
+	if p.s.pages[p.id] == p {
+		return &p.metadataRevision
+	}
+	for opening := range p.s.pageOpenings {
+		if opening.proc == p.proc && opening.target == p.targetID {
+			return &opening.metadataRevision
+		}
+	}
+	return nil
 }
 
 func (p *Page) setLoading(loading bool) {
@@ -620,6 +722,17 @@ func (p *Page) scheduleHistoryRefresh() {
 	h.running = true
 	h.mu.Unlock()
 	go p.runHistoryRefresh()
+}
+
+func (p *Page) continueHistoryRefresh() {
+	h := &p.historyReads
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.dirty {
+		go p.runHistoryRefresh()
+	} else {
+		h.running = false
+	}
 }
 
 // runHistoryRefresh reads the history until no ask is left.
@@ -833,7 +946,7 @@ func (p *Page) attachChild(ev target.EventAttachedToTarget) {
 		p.s.mu.Unlock()
 		return
 	}
-	ctx, cancel := context.WithTimeout(p.ctx, pageCallTimeout)
+	ctx, cancel := context.WithCancel(p.ctx)
 	child := &childTarget{
 		sessionID: sessionID,
 		targetID:  ev.TargetInfo.TargetID,
@@ -848,7 +961,8 @@ func (p *Page) attachChild(ev target.EventAttachedToTarget) {
 }
 
 func (p *Page) prepareChild(ctx context.Context, child *childTarget, waitingForDebugger bool) {
-	defer child.cancel()
+	setupCtx, cancel := context.WithTimeout(ctx, pageCallTimeout)
+	defer cancel()
 	sessionID := child.sessionID
 	// Every call is written before any answer is read: a child that waits for
 	// its debugger answers Runtime.enable only after the resume, so waiting
@@ -870,20 +984,20 @@ func (p *Page) prepareChild(ctx context.Context, child *childTarget, waitingForD
 			cdpStep{target.CommandSetAutoAttach, &target.SetAutoAttachParams{AutoAttach: true, WaitForDebuggerOnStart: true, Flatten: ptr(true)}},
 		)
 	}
-	if waitingForDebugger {
-		steps = append(steps, cdpStep{runtime.CommandRunIfWaitingForDebugger, nil})
-	}
 	pending := make([]*cdpconn.Pending, 0, len(steps))
 	for _, step := range steps {
-		call, err := p.proc.conn.StartContext(ctx, sessionID, step.method, step.params)
+		call, err := p.proc.conn.StartContext(setupCtx, sessionID, step.method, step.params)
 		if err != nil {
 			slog.Debug("browser: prepare a child target", "method", step.method, "kind", child.kind, "error", err)
 			break
 		}
 		pending = append(pending, call)
 	}
+	if waitingForDebugger {
+		p.resumeChild(ctx, child)
+	}
 	for i, call := range pending {
-		if err := call.Wait(ctx, nil); err != nil {
+		if err := call.Wait(setupCtx, nil); err != nil {
 			slog.Debug("browser: prepare a child target", "method", steps[i].method, "kind", child.kind, "error", err)
 		}
 	}
@@ -893,6 +1007,29 @@ func (p *Page) prepareChild(ctx context.Context, child *childTarget, waitingForD
 		p.s.mu.Unlock()
 		if picker != nil {
 			go p.inspectAttachedChild(picker, sessionID)
+		}
+	}
+}
+
+// resumeChild gives a paused target a fresh deadline even if its setup timed
+// out while queueing a command. A child whose resume fails can be detached.
+func (p *Page) resumeChild(ctx context.Context, child *childTarget) {
+	resumeCtx, cancel := context.WithTimeout(ctx, pageCallTimeout)
+	err := p.proc.conn.Call(resumeCtx, child.sessionID, runtime.CommandRunIfWaitingForDebugger, nil, nil)
+	cancel()
+	if err == nil || ctx.Err() != nil {
+		return
+	}
+	slog.Debug("browser: resume a child target", "kind", child.kind, "error", err)
+	detachCtx, cancel := context.WithTimeout(ctx, pageCallTimeout)
+	err = p.proc.conn.Call(detachCtx, "", target.CommandDetachFromTarget, &target.DetachFromTargetParams{SessionID: target.SessionID(child.sessionID)}, nil)
+	cancel()
+	if err == nil {
+		p.detachChild(child.sessionID)
+	} else if ctx.Err() == nil {
+		slog.Debug("browser: detach a paused child target", "kind", child.kind, "error", err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			_ = p.proc.conn.Close()
 		}
 	}
 }

@@ -1678,17 +1678,18 @@ func shouldWarnNonLoopback(cfg Config, exposed bool) bool {
 // reassembly budget in session.go), which is what this forwards to. Do not "restore"
 // it as a hub flag -- it would be dead there.
 func defaultExtraFlags() []hubconfig.ExtraFlagDef {
+	browserDefaults := browser.DefaultSettings()
 	return []hubconfig.ExtraFlagDef{
 		hubconfig.StringExtraFlag("encryption-mode", "encryption_mode", "", "encryption mode (classic, post-quantum)", "post-quantum"),
 		hubconfig.BoolExtraFlag("use-login-shell", "use_login_shell", "", "wrap each agent invocation in the user's login shell", true),
 		hubconfig.IntExtraFlag("max-incomplete-chunked", "max_incomplete_chunked", "Timeout and limit options", fmt.Sprintf("maximum in-flight chunked sequences per channel for the embedded worker (0 = %d)", contracts.DefaultMaxIncompleteChunked), 0),
 		hubconfig.IntExtraFlag("agent-startup-concurrency", "agent_startup_concurrency", "Timeout and limit options", fmt.Sprintf("how many agents the embedded worker brings back at once after a restart (0 = %d, or the CPU count when that is lower)", workerconfig.DefaultMaxStartupConcurrency), 0),
-		hubconfig.BoolExtraFlag("browser-enabled", "browser_enabled", "Browser options", "allow browser tabs on the embedded worker", true),
+		hubconfig.BoolExtraFlag("browser-enabled", "browser_enabled", "Browser options", "allow browser tabs on the embedded worker", browserDefaults.Enabled),
 		hubconfig.StringExtraFlag("browser-executable", "browser_executable", "Browser options", "the browser that the embedded worker runs for browser tabs (default: the pinned Chrome for Testing)", ""),
-		hubconfig.BoolExtraFlag("browser-download", "browser_download", "Browser options", "let the embedded worker download the pinned Chrome for Testing when no browser is installed", true),
-		hubconfig.StringExtraFlag("browser-idle-timeout", "browser_idle_timeout", "Browser options", "stop the embedded worker's browser when no browser tab is used for this long, such as 15m", workerconfig.DefaultBrowserIdleTimeout.String()),
-		hubconfig.IntExtraFlag("browser-max-sessions", "browser_max_sessions", "Browser options", fmt.Sprintf("maximum browser tabs that run at once on the embedded worker (0 = %d)", workerconfig.DefaultBrowserMaxSessions), workerconfig.DefaultBrowserMaxSessions),
-		hubconfig.BoolExtraFlag("browser-no-sandbox", "browser_no_sandbox", "Browser options", "run the embedded worker's browser without its sandbox, which a container that runs as root needs; an exploit of a page then runs as this user", false),
+		hubconfig.BoolExtraFlag("browser-download", "browser_download", "Browser options", "let the embedded worker download the pinned Chrome for Testing when no browser is installed", browserDefaults.Download),
+		hubconfig.StringExtraFlag("browser-idle-timeout", "browser_idle_timeout", "Browser options", "stop the embedded worker's browser when no browser tab is used for this long, such as 15m", browserDefaults.IdleTimeout.String()),
+		hubconfig.IntExtraFlag("browser-max-sessions", "browser_max_sessions", "Browser options", fmt.Sprintf("maximum browser tabs that run at once on the embedded worker (0 = %d)", browserDefaults.MaxSessions), browserDefaults.MaxSessions),
+		hubconfig.BoolExtraFlag("browser-no-sandbox", "browser_no_sandbox", "Browser options", "run the embedded worker's browser without its sandbox, which a container that runs as root needs; an exploit of a page then runs as this user", browserDefaults.NoSandbox),
 		hubconfig.StringExtraFlag("browser-window", "browser_window", "Browser options", "give each page of the embedded worker's browser a window on this machine's display, hidden until the user opens it: auto, on, or off (auto is on)", string(workerconfig.BrowserWindowAuto)),
 	}
 }

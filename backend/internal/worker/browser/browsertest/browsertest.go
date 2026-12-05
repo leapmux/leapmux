@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	// ExecutableVariable names a browser executable to use as it is; CI sets
-	// it to the Chrome for Testing that it installed.
+	// ExecutableVariable specifies the browser executable. CI sets it to
+	// the Chrome for Testing that it installed.
 	ExecutableVariable = "LEAPMUX_TEST_BROWSER_EXECUTABLE"
 	// RequireVariable, set to 1, makes a test that finds no browser install
 	// the pinned one instead of skipping.

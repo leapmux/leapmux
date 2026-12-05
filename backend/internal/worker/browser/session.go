@@ -77,13 +77,13 @@ type Session struct {
 	// of its own process, profile.
 	proc      *browserProcess
 	contextID cdp.BrowserContextID
-	profile   *profileProcess
+	profile   *profileReservation
 	proxy     *EgressProxy
 	// route carries the proxy's connections through the network Worker of a
 	// routed session; nil for a session that dials from this Worker.
 	// routeStatus is the status message that the route stated while it could
 	// not open again (route.go). statusRouteError is the route error whose
-	// text a status message took, so the state names its network Worker while
+	// text a status message took, so the state identifies its network Worker while
 	// that text is still the message. Guarded by mu.
 	route            *sessionRoute
 	routeStatus      string
@@ -94,6 +94,7 @@ type Session struct {
 	activeRevision   uint64
 	nextPage         int
 	opening          chan struct{}
+	openingLoss      *pageLoss
 	openFlight       *sessionOpen
 
 	openInvalidated chan struct{}
@@ -549,11 +550,17 @@ func (s *Session) EnsureOpen(ctx context.Context) error {
 				s.statusRouteError = routeErr
 			}
 		}
-		s.opening = nil
 		s.openFlight = nil
-		close(flight.done)
+		reopen := s.finishPageOpenLocked()
 		s.mu.Unlock()
+		if reopen != nil {
+			go s.reopenLastPage(reopen)
+		}
 		s.changed()
+		if reopen != nil && err == nil {
+			s.mu.Lock()
+			continue
+		}
 		return err
 	}
 }
@@ -564,7 +571,8 @@ type sessionOpen struct {
 	done   chan struct{}
 	cancel context.CancelFunc
 	// proc is the process the open uses, once known. The session's mu guards it.
-	proc *browserProcess
+	proc      *browserProcess
+	contextID cdp.BrowserContextID
 }
 
 // open runs the steps of EnsureOpen. When a step fails, or the session
@@ -587,7 +595,7 @@ func (s *Session) open(ctx context.Context, flight *sessionOpen) (err error) {
 		dial = route.Dial
 	}
 	proxy := NewEgressProxy(dial)
-	var profile *profileProcess
+	var profile *profileReservation
 	var contextID cdp.BrowserContextID
 	var first *Page
 	var opening *pageOpening
@@ -601,6 +609,13 @@ func (s *Session) open(ctx context.Context, flight *sessionOpen) (err error) {
 		if opening != nil {
 			s.discardPage(opening, first)
 		}
+		s.mu.Lock()
+		for popup := range s.pageOpenings {
+			if popup.waitingFor == flight {
+				delete(s.pageOpenings, popup)
+			}
+		}
+		s.mu.Unlock()
 		openResources{m: s.m, proc: proc, contextID: contextID, profile: profile, proxy: proxy, route: route}.release()
 	}()
 	if profileName == "" {
@@ -621,7 +636,7 @@ func (s *Session) open(ctx context.Context, flight *sessionOpen) (err error) {
 	if profileName != "" {
 		// The profile's process takes the session's proxy as its
 		// browser-wide proxy, and the session uses its default context.
-		if profile, err = s.m.startProfile(s, proxyURL); err != nil {
+		if profile, err = s.m.startProfile(ctx, s, proxyURL); err != nil {
 			return err
 		}
 		proc = profile.proc
@@ -644,6 +659,7 @@ func (s *Session) open(ctx context.Context, flight *sessionOpen) (err error) {
 		s.mu.Unlock()
 		return err
 	}
+	flight.contextID = contextID
 	opening = s.reservePageLocked(proc)
 	s.mu.Unlock()
 	first, err = s.createPage(ctx, opening, contextID, s.URL())
@@ -676,7 +692,17 @@ func (s *Session) open(ctx context.Context, flight *sessionOpen) (err error) {
 	s.setActivePageLocked(first.id)
 	s.status = leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY
 	s.statusMessage = ""
+	var popups []*pageOpening
+	for popup := range s.pageOpenings {
+		if popup.waitingFor == flight {
+			popup.waitingFor = nil
+			popups = append(popups, popup)
+		}
+	}
 	s.mu.Unlock()
+	for _, popup := range popups {
+		go s.adoptPopup(popup)
+	}
 	// Before the open returns, so no agent input reaches the first page of a
 	// windowed browser before its input guard holds (window.go).
 	s.syncInputGuard()
@@ -754,12 +780,15 @@ func (s *Session) checkOpening(ctx context.Context, flight *sessionOpen, proc *b
 
 // pageOpening reserves one page slot and records a target end during setup.
 type pageOpening struct {
-	proc           *browserProcess
-	target         target.ID
-	ended          bool
-	end            pageEnd
-	targetInfo     *target.Info
-	cleanupPending bool
+	proc             *browserProcess
+	target           target.ID
+	ended            bool
+	end              pageEnd
+	targetInfo       *target.Info
+	metadataRevision uint64
+	cleanupPending   bool
+	// waitingFor owns a popup until its initial session open publishes.
+	waitingFor *sessionOpen
 	// A target can end before Chromium replies to Target.createTarget.
 	// The opening keeps those events only until the reply identifies its target.
 	earlyEnds map[target.ID]pageEnd
@@ -809,6 +838,7 @@ func (s *Session) publishPageLocked(opening *pageOpening, p *Page) error {
 		p.title = info.Title
 		p.browserTargetURL = info.URL
 	}
+	p.metadataRevision = opening.metadataRevision
 	delete(s.pageOpenings, opening)
 	s.pages[p.id] = p
 	return nil
@@ -885,6 +915,11 @@ func (s *Session) requestPageTarget(ctx context.Context, opening *pageOpening, p
 		err := context.Cause(ctx)
 		if err == nil {
 			err = opening.proc.conn.Call(createCtx, "", target.CommandCreateTarget, params, &created)
+			if err != nil && errors.Is(createCtx.Err(), context.DeadlineExceeded) {
+				// Chromium might still create a target whose ID we cannot
+				// recover. Closing CDP lets the manager reap that browser.
+				_ = opening.proc.conn.Close()
+			}
 		}
 		select {
 		case result <- creationResult{targetID: created.TargetID, err: err}:
@@ -1002,13 +1037,22 @@ func (s *Session) suspend(message string) {
 	s.suspendOn(nil, message)
 }
 
-// suspendOn detaches only the session that used proc. A nil process
-// suspends any generation, as when its workspace is archived.
+// suspendOn suspends the session that used proc and publishes its state.
 func (s *Session) suspendOn(proc *browserProcess, message string) {
+	if release := s.detachForSuspension(proc, message); release != nil {
+		release()
+		s.changed()
+	}
+}
+
+// detachForSuspension takes the open resources of the matching process. A
+// nil process suspends any generation, as when its workspace is archived.
+// The caller releases the resources before notifying session observers.
+func (s *Session) detachForSuspension(proc *browserProcess, message string) func() {
 	s.mu.Lock()
 	if s.closed || (proc != nil && s.proc != proc && (s.openFlight == nil || s.openFlight.proc != proc)) {
 		s.mu.Unlock()
-		return
+		return nil
 	}
 	held := s.detachLocked()
 	if held.proc != nil {
@@ -1020,9 +1064,10 @@ func (s *Session) suspendOn(proc *browserProcess, message string) {
 	// that connects again finds the reopened pages.
 	disconnectCDP := s.disconnectCDPClientsLocked(cdpReasonBrowserStopped)
 	s.mu.Unlock()
-	disconnectCDP()
-	held.release()
-	s.changed()
+	return func() {
+		disconnectCDP()
+		held.release()
+	}
 }
 
 // close ends the session for good: an open in flight fails at its next step,
@@ -1057,10 +1102,10 @@ func (s *Session) closeAt(deadline time.Time) {
 // releases.
 type openResources struct {
 	m         *Manager
-	pages     []*Page
+	stopPages []func()
 	proc      *browserProcess
 	contextID cdp.BrowserContextID
-	profile   *profileProcess
+	profile   *profileReservation
 	proxy     *EgressProxy
 	route     *sessionRoute
 	// windowHold is the hold of a shown window; nil when none was shown.
@@ -1077,13 +1122,17 @@ func (s *Session) detachLocked() openResources {
 		s.openFlight.cancel()
 		s.openFlight = nil
 	}
-	held := openResources{m: s.m, pages: s.sortedPagesLocked(), proc: s.proc, contextID: s.contextID, profile: s.profile, proxy: s.proxy, route: s.route, windowHold: s.windowHold}
+	held := openResources{m: s.m, proc: s.proc, contextID: s.contextID, profile: s.profile, proxy: s.proxy, route: s.route, windowHold: s.windowHold}
+	for _, page := range s.sortedPagesLocked() {
+		held.stopPages = append(held.stopPages, page.retireLocked())
+	}
 	s.popup = nil
 	s.clearPickerLocked()
 	s.pickerControl = nil
 	s.dropUnfinishedDownloadsLocked()
 	s.pages = map[string]*Page{}
 	s.pageOpenings = nil
+	s.openingLoss = nil
 	s.setActivePageLocked("")
 	s.proc = nil
 	s.contextID = ""
@@ -1114,8 +1163,8 @@ func (h openResources) releaseAt(deadline time.Time) {
 	if h.windowHold != nil {
 		defer h.windowHold()
 	}
-	for _, p := range h.pages {
-		p.stop()
+	for _, stop := range h.stopPages {
+		stop()
 	}
 	if h.profile != nil {
 		h.m.stopProfileAt(h.profile, deadline)
@@ -1150,7 +1199,13 @@ func (s *Session) onTargetCreated(proc *browserProcess, info *target.Info) {
 		return
 	}
 	s.mu.Lock()
-	if s.closed || s.proc != proc || (s.contextID != "" && s.contextID != info.BrowserContextID) {
+	var waitingFor *sessionOpen
+	contextID := s.contextID
+	if s.proc != proc && s.openFlight != nil && s.openFlight.proc == proc {
+		waitingFor = s.openFlight
+		contextID = waitingFor.contextID
+	}
+	if s.closed || (s.proc != proc && waitingFor == nil) || (contextID != "" && contextID != info.BrowserContextID) {
 		s.mu.Unlock()
 		return
 	}
@@ -1185,18 +1240,35 @@ func (s *Session) onTargetCreated(proc *browserProcess, info *target.Info) {
 	}
 	opening := s.reservePageLocked(proc)
 	opening.target = info.TargetID
+	opening.targetInfo = info
+	opening.waitingFor = waitingFor
 	s.mu.Unlock()
-	go s.adoptPopup(opening)
+	if waitingFor == nil {
+		go s.adoptPopup(opening)
+	}
 }
 
 func (s *Session) adoptPopup(opening *pageOpening) {
 	defer s.releasePageSlot(opening)
+	s.mu.Lock()
+	err := s.pageOpeningErrorLocked(opening)
+	s.mu.Unlock()
+	if err != nil {
+		s.discardPage(opening, nil)
+		return
+	}
 	ctx, cancel := context.WithTimeout(s.m.ctx, pageCallTimeout)
 	defer cancel()
 	p, err := s.attachPage(ctx, opening.proc, opening.target)
 	if err == nil {
 		s.mu.Lock()
+		if p.committedURL == "" && p.url == AboutBlank {
+			p.committedURL = AboutBlank
+		}
 		err = s.publishPageLocked(opening, p)
+		if err == nil && s.active == "" {
+			s.setActivePageLocked(p.id)
+		}
 		s.mu.Unlock()
 	}
 	if err != nil {
@@ -1266,9 +1338,13 @@ func (s *Session) onTargetDestroyed(proc *browserProcess, targetID target.ID, en
 		return
 	}
 	releaseHold, publish := s.removePageLocked(gone)
-	reopen := s.planReopenLocked(gone, end)
+	var reopen *reopenPlan
+	if len(s.pages) == 0 && s.opening != nil {
+		s.openingLoss = &pageLoss{page: gone, end: end}
+	} else {
+		reopen = s.planReopenLocked(gone, end)
+	}
 	s.mu.Unlock()
-	gone.stop()
 	releaseHold()
 	if end == pageCrashed {
 		go s.closePageTarget(gone.proc, gone.targetID)
@@ -1282,6 +1358,7 @@ func (s *Session) onTargetDestroyed(proc *browserProcess, targetID target.ID, en
 
 // removePageLocked removes the page and finds the resources to release.
 func (s *Session) removePageLocked(p *Page) (func(), func()) {
+	finishRetirement := p.retireLocked()
 	delete(s.pages, p.id)
 	if s.active == p.id {
 		next := ""
@@ -1293,11 +1370,33 @@ func (s *Session) removePageLocked(p *Page) (func(), func()) {
 	if s.picker != nil && s.picker.page == p {
 		s.clearPickerLocked()
 	}
-	releaseHold := s.forgetShownLocked(p)
+	windowHold := s.forgetShownLocked(p)
+	releaseHold := func() {
+		finishRetirement()
+		windowHold()
+	}
 	if picker := s.pickerControl; picker != nil && picker.page == p {
 		return releaseHold, s.returnPickerControlLocked(picker)
 	}
 	return releaseHold, s.changed
+}
+
+type pageLoss struct {
+	page *Page
+	end  pageEnd
+}
+
+// finishPageOpenLocked releases the open waiters and reserves a replacement
+// if the last page disappeared after publication while setup still ran.
+func (s *Session) finishPageOpenLocked() *reopenPlan {
+	close(s.opening)
+	s.opening = nil
+	loss := s.openingLoss
+	s.openingLoss = nil
+	if loss != nil {
+		return s.planReopenLocked(loss.page, loss.end)
+	}
+	return nil
 }
 
 // reopenPlan is the reopen of a session's last page: the browser and the
@@ -1308,7 +1407,6 @@ type reopenPlan struct {
 	contextID cdp.BrowserContextID
 	url       string
 	reason    string
-	opening   chan struct{}
 	slot      *pageOpening
 }
 
@@ -1331,8 +1429,8 @@ func (s *Session) planReopenLocked(gone *Page, end pageEnd) *reopenPlan {
 		s.reopenStatus = s.statusMessage
 		return nil
 	}
-	plan := &reopenPlan{proc: s.proc, contextID: s.contextID, url: s.url, reason: reason, opening: make(chan struct{}), slot: s.reservePageLocked(s.proc)}
-	s.opening = plan.opening
+	plan := &reopenPlan{proc: s.proc, contextID: s.contextID, url: s.url, reason: reason, slot: s.reservePageLocked(s.proc)}
+	s.opening = make(chan struct{})
 	s.status = leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_STARTING
 	return plan
 }
@@ -1348,9 +1446,8 @@ func (s *Session) reopenLastPage(plan *reopenPlan) {
 	defer s.releasePageSlot(plan.slot)
 	p, err := s.createPage(ctx, plan.slot, plan.contextID, plan.url)
 	s.mu.Lock()
-	s.opening = nil
-	close(plan.opening)
 	if s.closed || s.proc != plan.proc || s.contextID != plan.contextID {
+		s.finishPageOpenLocked()
 		// The suspension or the close set the status; the page's target went
 		// with the browser context, or with the browser.
 		s.mu.Unlock()
@@ -1382,6 +1479,12 @@ func (s *Session) reopenLastPage(plan *reopenPlan) {
 	} else {
 		s.discardPage(plan.slot, p)
 	}
+	s.mu.Lock()
+	reopen := s.finishPageOpenLocked()
+	s.mu.Unlock()
+	if reopen != nil {
+		go s.reopenLastPage(reopen)
+	}
 	s.changed()
 }
 
@@ -1399,33 +1502,39 @@ func (s *Session) clearReopenStatusLocked() {
 // URL because the renderer's first history read can precede the commit.
 func (s *Session) onTargetInfoChanged(proc *browserProcess, info *target.Info) {
 	s.mu.Lock()
+	refreshHistory, changed := s.updateTargetInfoLocked(proc, info)
+	s.mu.Unlock()
+	s.finishTargetInfoUpdate(refreshHistory, changed)
+}
+
+func (s *Session) updateTargetInfoLocked(proc *browserProcess, info *target.Info) (refreshHistory *Page, changed bool) {
 	for opening := range s.pageOpenings {
 		if opening.proc == proc && opening.target == info.TargetID {
+			opening.metadataRevision++
 			opening.targetInfo = info
-			s.mu.Unlock()
-			return
+			return nil, false
 		}
 	}
-	changed := false
-	var navigated []*Page
 	for _, p := range s.pages {
 		if p.proc != proc || p.targetID != info.TargetID {
 			continue
 		}
+		p.metadataRevision++
 		if p.browserTargetURL != info.URL {
 			p.browserTargetURL = info.URL
-			navigated = append(navigated, p)
+			refreshHistory = p
 		}
-		if p.title == info.Title && p.url == info.URL {
-			continue
-		}
+		changed = p.title != info.Title || p.url != info.URL
 		p.title = info.Title
 		p.url = info.URL
-		changed = true
+		break
 	}
-	s.mu.Unlock()
-	for _, p := range navigated {
-		p.scheduleHistoryRefresh()
+	return refreshHistory, changed
+}
+
+func (s *Session) finishTargetInfoUpdate(refreshHistory *Page, changed bool) {
+	if refreshHistory != nil {
+		refreshHistory.scheduleHistoryRefresh()
 	}
 	if changed {
 		s.changed()
@@ -1437,34 +1546,14 @@ func (s *Session) onTargetInfoChanged(proc *browserProcess, info *target.Info) {
 func (s *Session) ownsContext(contextID cdp.BrowserContextID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return contextID != "" && s.contextID == contextID
+	return contextID != "" && (s.contextID == contextID || (s.openFlight != nil && s.openFlight.contextID == contextID))
 }
 
 // runsOn reports whether the session's open runs in the browser proc.
 func (s *Session) runsOn(proc *browserProcess) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return proc != nil && s.proc == proc
-}
-
-// commitMainFrame records a committed main-frame URL of a page: the stored
-// URL follows the active page, and the hand-back window ends. A navigation
-// of the active page after a reopened page loaded also ends the status
-// message of the reopen.
-func (s *Session) commitMainFrame(p *Page, url string) {
-	s.mu.Lock()
-	s.navigatedSinceHandBack = true
-	if URLAllowed(url) == nil {
-		p.committedURL = url
-		if s.active == p.id {
-			s.url = url
-		}
-	}
-	if s.active == p.id && s.reopened == nil {
-		s.clearReopenStatusLocked()
-	}
-	s.mu.Unlock()
-	s.changed()
+	return proc != nil && (s.proc == proc || (s.openFlight != nil && s.openFlight.proc == proc))
 }
 
 // Navigate loads url in a page, the active page for an empty id.

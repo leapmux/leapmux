@@ -466,10 +466,14 @@ func TestSoloStart_EmbeddedWorkerGetsTheBrowserSettings(t *testing.T) {
 		<-ctx.Done()
 		return nil
 	}
-	done := make(chan *Instance, 1)
+	type startResult struct {
+		instance *Instance
+		err      error
+	}
+	done := make(chan startResult, 1)
 	go func() {
-		inst, _ := startForTest(ctx, cfg, d.deps)
-		done <- inst
+		inst, err := startForTest(ctx, cfg, d.deps)
+		done <- startResult{instance: inst, err: err}
 	}()
 	select {
 	case rc := <-initialized:
@@ -483,10 +487,10 @@ func TestSoloStart_EmbeddedWorkerGetsTheBrowserSettings(t *testing.T) {
 		t.Fatal("worker initialization did not begin")
 	}
 	select {
-	case inst := <-done:
-		if inst != nil {
-			require.NoError(t, inst.Stop())
-		}
+	case result := <-done:
+		require.NoError(t, result.err)
+		require.NotNil(t, result.instance)
+		require.NoError(t, result.instance.Stop())
 	case <-time.After(soloTestTimeout):
 		t.Fatal("startup did not finish")
 	}

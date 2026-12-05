@@ -551,7 +551,7 @@ func TestActionsOnARealPage(t *testing.T) {
 		return page != nil && page.GetTitle() == "Actions"
 	})
 
-	t.Run("a covered button names what covers it", func(t *testing.T) {
+	t.Run("a covered button reports what covers it", func(t *testing.T) {
 		_, err := a.click(a.ref("button", "Covered"))
 		requireActionError(t, err, `covered by <div id="overlay" class="veil">`)
 	})
@@ -1225,7 +1225,7 @@ func TestPickReadsEachFrameworksSource(t *testing.T) {
 		// frame stands in.
 		requireSource(t, p.pick("#library"), "src/SaveBar.tsx", 8, "SaveBar", "react")
 	})
-	t.Run("vue names the file that wrote the element", func(t *testing.T) {
+	t.Run("vue reports the file that wrote the element", func(t *testing.T) {
 		p := openPickPage(t, h, srv, dir, "pick-vue", "vue.html", "vue ready")
 		requireSource(t, p.pick("#save"), "src/Settings.vue", 4, "Settings", "vue")
 		requireSource(t, p.pick("#written"), "src/Writer.vue", 3, "Writer", "vue")

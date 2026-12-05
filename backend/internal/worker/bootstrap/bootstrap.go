@@ -869,8 +869,8 @@ func encryptionModeString(mode leapmuxv1.EncryptionMode) string {
 
 // newBrowserManager builds the manager of the Worker's BROWSER tabs from the
 // browser flags. egress is the Worker's one browser egress dialer. siblings
-// opens the route of a session whose tab names a network Worker; nil (no pin
-// store) leaves routed sessions unavailable.
+// opens the route of a session whose tab specifies a network Worker. Without
+// a pin store, routed sessions are unavailable.
 func newBrowserManager(p Params, svc *service.Service, egress *browser.EgressDialer, siblings *crossworker.Client) *browser.Manager {
 	settings := p.Browser
 	var openRoute browser.OpenRouteFunc

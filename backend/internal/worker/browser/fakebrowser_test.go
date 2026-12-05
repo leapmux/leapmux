@@ -121,6 +121,11 @@ func runFakeBrowserProcess(args []string) int {
 	}
 	server := newFakeCDPServer()
 	server.ignoreClose = behavior.Mode == "ignore-close"
+	if behavior.Mode == "reject-version" {
+		server.hook("Browser.getVersion", func(json.RawMessage) (any, error) {
+			return nil, errors.New("version query refused")
+		})
+	}
 	server.exit = func(code int) { os.Exit(code) }
 	server.serve(in, out)
 	return 0

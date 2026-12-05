@@ -97,6 +97,10 @@ func (h *exitHolds) hold() (release func(), ok bool) {
 	if h.active == 0 {
 		// The first hold of a period subscribes. A further one finds the
 		// subscription in place.
+		// A subscription is what turns SIGPIPE into a failed write. Nothing
+		// reads this channel.
+		h.pipes = make(chan os.Signal, 1)
+		h.subscribe(h.pipes, syscall.SIGPIPE)
 		if len(h.hangUp) > 0 {
 			// Capacity one: a closing terminal sends SIGHUP more than once,
 			// and the hold needs to know only that one arrived.
@@ -105,10 +109,6 @@ func (h *exitHolds) hold() (release func(), ok bool) {
 			h.subscribe(h.hangUps, h.hangUp...)
 			go watchHangUps(h.hangUps, h.hungUp, h.noticeHangUp)
 		}
-		// A subscription is what turns SIGPIPE into a failed write. Nothing
-		// reads this channel.
-		h.pipes = make(chan os.Signal, 1)
-		h.subscribe(h.pipes, syscall.SIGPIPE)
 	}
 	h.active++
 	var once sync.Once
@@ -129,10 +129,10 @@ func watchHangUps(hangUps <-chan os.Signal, hungUp chan<- bool, notice func()) {
 	hungUp <- arrived
 }
 
-// release ends one hold. The last one of a period unsubscribes both channels
-// first, and then raises one SIGHUP when one arrived during the period. It
-// raises while it holds mu, so seal cannot return, and main cannot exit with
-// another status, before the hang-up ends the process.
+// release ends one hold. The last release stops intercepting SIGHUP and
+// raises it again if one arrived during the hold. The SIGPIPE subscription
+// protects the asynchronous notice until SIGHUP ends the process. The
+// release keeps mu through the raise so seal cannot return first.
 func (h *exitHolds) release() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -150,12 +150,12 @@ func (h *exitHolds) release() {
 		hungUp = <-h.hungUp
 		h.hangUps, h.hungUp = nil, nil
 	}
-	h.unsubscribe(h.pipes)
-	h.pipes = nil
-	h.idle.Broadcast()
 	if hungUp {
 		h.raiseHangUp()
 	}
+	h.unsubscribe(h.pipes)
+	h.pipes = nil
+	h.idle.Broadcast()
 }
 
 // seal waits until no hold is active, and then refuses every later hold. It
@@ -172,7 +172,7 @@ func (h *exitHolds) seal() {
 
 // HangUpNotice is the line that a process writes to standard error when a
 // SIGHUP arrives while it holds its exit.
-const HangUpNotice = "notice: received SIGHUP; exiting after the work in progress completes"
+const HangUpNotice = "notice: received SIGHUP. Exiting after the work in progress completes"
 
 // noticeHangUpOnStderr writes HangUpNotice to standard error. A failed write
 // changes nothing: the terminal that hung up may be the standard error.

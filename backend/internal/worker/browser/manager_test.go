@@ -404,6 +404,7 @@ func TestManagerLaunchFlags(t *testing.T) {
 		assert.Contains(t, args, "--headless")
 		assert.Contains(t, args, "--remote-debugging-pipe")
 		assert.Contains(t, args, "--disable-features="+disabledFeatures)
+		assert.Equal(t, "<-loopback>", flagValue(args, "proxy-bypass-list"))
 		var proxy string
 		for _, arg := range args {
 			if v, ok := strings.CutPrefix(arg, "--proxy-server=socks5://"); ok {
@@ -620,34 +621,26 @@ func TestManagerShutdownWhileTargetDiscoveryWaitsLogsNothing(t *testing.T) {
 		<-release
 		return nil, nil
 	})
-	f.open(f.session("tab-shutdown", ""))
-	select {
-	case <-asked:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the manager did not turn target discovery on")
-	}
-
+	s := f.session("tab-shutdown", "")
+	opened := make(chan error, 1)
+	go func() { opened <- s.EnsureOpen(testutil.DeadlineContext(t)) }()
+	testutil.Receive(t, asked, "the manager to turn target discovery on")
 	f.m.Shutdown(5 * time.Second)
+	require.ErrorIs(t, testutil.Receive(t, opened, "the canceled session open"), ErrShutdown)
 	assert.NotContains(t, logs.String(), "discover targets", "a shutdown is no failure of the discovery")
 	assert.False(t, browserLoopsRunning(), "Shutdown waits for the browser's event loops")
 }
 
-// A browser that refuses target discovery while the manager runs is a
-// failure worth a warning.
-//
-// Not parallel: it captures the process-wide logger.
-func TestManagerLogsATargetDiscoveryThatFails(t *testing.T) {
-	logs := testutil.CaptureDefaultLogger(t)
+func TestManagerRefusesABrowserThatCannotDiscoverTargets(t *testing.T) {
+	t.Parallel()
 	f := newSessionFixture(t, nil)
 	f.server.hook("Target.setDiscoverTargets", func(json.RawMessage) (any, error) {
 		return nil, &fakeCDPError{"Discovery refused"}
 	})
-	f.open(f.session("tab-refused", ""))
-	eventually(t, "the warning", func() bool {
-		text := logs.String()
-		return strings.Contains(text, "browser: discover targets") && strings.Contains(text, "Discovery refused")
-	})
-	assert.Contains(t, logs.String(), "level=WARN")
+	s := f.session("tab-refused", "")
+	require.ErrorContains(t, s.EnsureOpen(testutil.DeadlineContext(t)), "Discovery refused")
+	assert.Zero(t, f.server.called("Target.createBrowserContext"))
+	assert.Empty(t, s.Pages())
 }
 
 func TestManagerAvailabilityReportsTheExplicitExecutable(t *testing.T) {
@@ -785,9 +778,20 @@ func TestManagerKillsABrowserThatStartedDuringTheShutdown(t *testing.T) {
 	opened := make(chan error, 1)
 	go func() { opened <- s.EnsureOpen(t.Context()) }()
 	<-called
-	m.Shutdown(5 * time.Second)
+	closed := make(chan struct{})
+	go func() {
+		m.Shutdown(5 * time.Second)
+		close(closed)
+	}()
+	testutil.Receive(t, m.ctx.Done(), "shutdown to cancel the browser manager")
+	select {
+	case <-closed:
+		t.Fatal("shutdown returned while a browser launch still owned its resources")
+	default:
+	}
 	close(gate)
 	require.ErrorIs(t, <-opened, ErrShutdown)
+	testutil.Receive(t, closed, "shutdown to join the late browser launch")
 	proc := <-started
 	select {
 	case <-proc.conn.Done():
@@ -1061,6 +1065,95 @@ func TestManagerExpiredIdleCallbackCannotClaimReplacementInterval(t *testing.T) 
 			require.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY, s.State().GetStatus())
 			replacement()
 			require.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED, s.State().GetStatus())
+		})
+	}
+}
+
+func TestManagerShutdownBudgetIncludesAStoppedBrowserNotification(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	var session atomic.Pointer[Session]
+	var reported atomic.Bool
+	notifying, releaseNotification := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseNotification) })
+	defer release()
+	f := newManagerFixture(t, fakeBehavior{}, clock, func(cfg *ManagerConfig) {
+		cfg.OnSessionChange = func(string) {
+			s := session.Load()
+			if s != nil && s.State().GetStatus() == leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED && reported.CompareAndSwap(false, true) {
+				close(notifying)
+				<-releaseNotification
+			}
+		}
+	})
+	s := f.session("tab-shutdown-notification")
+	session.Store(s)
+	f.open(s)
+	proc := f.process()
+	// The stopped browser is already reaped. The only remaining work is its
+	// session change callback, which must not hold shutdown past its budget.
+	require.NoError(t, proc.conn.Close())
+	testutil.Receive(t, notifying, "the stopped browser to publish suspension")
+	trap := clock.Trap().NewTimer("browser", "shutdown-loops")
+	defer trap.Close()
+	const budget = time.Second
+	done := make(chan struct{})
+	go func() {
+		f.m.Shutdown(budget)
+		close(done)
+	}()
+	timer := trap.MustWait(ctx)
+	assert.Equal(t, budget, timer.Duration)
+	timer.MustRelease(ctx)
+	clock.Advance(budget).MustWait(ctx)
+	testutil.Receive(t, done, "shutdown to stop waiting at its budget")
+	assert.True(t, ended(proc.exited))
+}
+
+func TestManagerRestartsWhileASuspensionNotificationIsRunning(t *testing.T) {
+	t.Parallel()
+	for _, crash := range []bool{false, true} {
+		name := "idle"
+		if crash {
+			name = "crash"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			clock := testutil.NewQuartzMock(t)
+			ctx := testutil.DeadlineContext(t)
+			var session atomic.Pointer[Session]
+			var reported atomic.Bool
+			callbackStarted, releaseCallback := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(releaseCallback) })
+			defer release()
+			f := newManagerFixture(t, fakeBehavior{}, clock, func(cfg *ManagerConfig) {
+				cfg.OnSessionChange = func(tabID string) {
+					s := session.Load()
+					if s != nil && s.TabID() == tabID && s.State().GetStatus() == leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED && reported.CompareAndSwap(false, true) {
+						close(callbackStarted)
+						<-releaseCallback
+					}
+				}
+			})
+			first := f.session("tab-first-suspension")
+			second := f.session("tab-second-suspension")
+			session.Store(first)
+			f.open(first)
+			old := f.process()
+			if crash {
+				require.NoError(t, old.conn.Close())
+			} else {
+				idle := clock.Advance(f.m.cfg.IdleTimeout)
+				defer func() { idle.MustWait(ctx) }()
+				// Release the callback before waiting for the timer callback
+				// to finish, including when a regression assertion fails.
+				defer release()
+			}
+			testutil.Receive(t, callbackStarted, "the old session's suspension notification")
+			require.NoError(t, second.EnsureOpen(ctx))
+			assert.NotSame(t, old, f.process())
+			assert.True(t, ended(old.exited))
 		})
 	}
 }

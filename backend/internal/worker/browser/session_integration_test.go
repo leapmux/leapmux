@@ -80,3 +80,24 @@ func TestSessionStartsANewBrowserAfterTheOldOneWasKilled(t *testing.T) {
 	require.Len(t, restarted, 1)
 	assert.NotEqual(t, pids[0], restarted[0])
 }
+
+func TestSessionRestoresTheLastSameDocumentURL(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	srv := servePages(t, map[string]string{
+		"/":     `<title>Before</title><script>history.pushState({}, "", "/next#section"); document.title = "Next"</script>`,
+		"/next": `<title>Restored</title>`,
+	})
+	s := h.open("tab-history-state", srv.URL+"/")
+	wantURL := srv.URL + "/next#section"
+	waitState(t, s, "the history state URL and title to persist", func(*leapmuxv1.BrowserState) bool {
+		metadata, active := s.TabPage()
+		return active && metadata.URL == wantURL && metadata.Title == "Next"
+	})
+	h.manager.SuspendSession(s.TabID())
+	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
+	defer cancel()
+	require.NoError(t, s.EnsureOpen(ctx))
+	state := waitState(t, s, "the restored history state", activeTitleIs("Restored"))
+	assert.Equal(t, wantURL, activePage(state).GetUrl())
+}

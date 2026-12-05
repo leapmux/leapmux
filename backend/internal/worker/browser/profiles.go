@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,11 +17,12 @@ import (
 	"github.com/coder/quartz"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
 )
 
 // A named profile keeps a user's sign-ins across Worker restarts. Its session
 // runs in a browser process of its own, with the user data directory
-// <DataDir>/browser/profiles/<name>, and uses that process's default browser
+// below <DataDir>/browser/profiles, and uses that process's default browser
 // context, which persists. The session's egress proxy is the process's
 // browser-wide proxy, so Chromium's own requests from the profile (network
 // time, account listing, Safe Browsing keys) leave through it, as a desktop
@@ -60,7 +63,18 @@ func ProfileDir(dataDir, name string) (string, error) {
 	if dataDir == "" {
 		return "", &RefusedError{Message: "this Worker has no data directory to keep browser profiles in"}
 	}
-	return filepath.Join(ProfilesDir(dataDir), name), nil
+	return filepath.Join(ProfilesDir(dataDir), profileDirComponent(name)), nil
+}
+
+var windowsDeviceName = regexp.MustCompile(`^(aux|con|nul|prn|com[0-9]|lpt[0-9])$`)
+
+// profileDirComponent escapes Windows device names on every platform. The
+// leading underscore cannot occur in a user-facing profile name.
+func profileDirComponent(name string) string {
+	if windowsDeviceName.MatchString(name) {
+		return "_" + name
+	}
+	return name
 }
 
 // singletonLockName is the lock that Chromium keeps in a user data directory
@@ -68,12 +82,15 @@ func ProfileDir(dataDir, name string) (string, error) {
 // next process then refuses the directory.
 const singletonLockName = "SingletonLock"
 
-// profileProcess is the browser process of one profile and of the one tab that
-// uses it.
-type profileProcess struct {
-	name  string
-	tabID string
-	proc  *browserProcess
+// profileReservation holds exclusive use of one profile directory during
+// launch, browser use and reap, or deletion.
+type profileReservation struct {
+	name     string
+	tabID    string
+	proc     *browserProcess
+	deleting bool
+	// released closes when this reservation no longer owns the profile.
+	released chan struct{}
 	// idleTimer is the process's idle stop; guarded by the manager's mu.
 	idleTimer    *quartz.Timer
 	idleInterval uint64
@@ -81,20 +98,20 @@ type profileProcess struct {
 }
 
 // stopIdleTimer stops the idle stop. The caller holds the manager's mu.
-func (pp *profileProcess) stopIdleTimer() {
+func (pp *profileReservation) stopIdleTimer() {
 	if pp.idleTimer != nil {
 		pp.idleTimer.Stop()
 		pp.idleTimer = nil
 	}
 }
 
-// profileInUseError is the refusal of a second tab that names a profile.
+// profileInUseError is the refusal of a second tab that uses the profile.
 func profileInUseError(name string) error {
 	return &RefusedError{Message: fmt.Sprintf("the profile %s is in use by another browser tab", name)}
 }
 
 // profileInUseLocked reports whether a tab uses the profile name on this
-// manager: a registered session names it, or its process runs. The caller
+// manager: a registered session uses it, or its process runs. The caller
 // holds mu.
 func (m *Manager) profileInUseLocked(name string) bool {
 	if m.profiles[name] != nil {
@@ -108,60 +125,109 @@ func (m *Manager) profileInUseLocked(name string) bool {
 	return false
 }
 
-// startProfile starts the browser process of s's profile, whose browser-wide
-// proxy is proxyURL, the session's egress proxy. The profile's lock covers
-// the start, so a delete never races it, and so does the removal of a stale
-// SingletonLock: no process of this manager owns the directory then.
-func (m *Manager) startProfile(s *Session, proxyURL string) (*profileProcess, error) {
-	s.mu.Lock()
+// startProfile reserves one profile while its browser launches. The caller
+// can leave before the launch answers, in which case the launch reaps what
+// it started and releases the reservation.
+func (m *Manager) startProfile(ctx context.Context, s *Session, proxyURL string) (*profileReservation, error) {
 	name, tabID := s.key.Profile, s.tabID
-	s.mu.Unlock()
-	m.profileMu.Lock()
-	defer m.profileMu.Unlock()
-	m.mu.Lock()
-	if m.shutdown {
+	for {
+		if err := context.Cause(ctx); err != nil {
+			return nil, err
+		}
+		m.mu.Lock()
+		if m.shutdown {
+			m.mu.Unlock()
+			return nil, ErrShutdown
+		}
+		if current := m.profiles[name]; current != nil {
+			m.mu.Unlock()
+			if current.deleting || current.tabID != tabID {
+				return nil, profileInUseError(name)
+			}
+			// The session serializes its opens. Its previous process can
+			// remain reserved while suspension reaps it.
+			select {
+			case <-current.released:
+				continue
+			case <-ctx.Done():
+				return nil, context.Cause(ctx)
+			case <-m.ctx.Done():
+				return nil, ErrShutdown
+			}
+		}
+		pp := &profileReservation{name: name, tabID: tabID, released: make(chan struct{})}
+		result := make(chan error)
+		m.profiles[name] = pp
+		m.loops.Go(func() { m.launchProfile(ctx, pp, proxyURL, result) })
 		m.mu.Unlock()
-		return nil, ErrShutdown
+		select {
+		case err := <-result:
+			if err != nil {
+				return nil, err
+			}
+			return pp, nil
+		case <-ctx.Done():
+			return nil, context.Cause(ctx)
+		case <-m.ctx.Done():
+			return nil, ErrShutdown
+		}
 	}
-	if pp := m.profiles[name]; pp != nil {
-		m.mu.Unlock()
-		// One open of a session at a time stops its process before the next
-		// open starts, so only another tab can hold it.
-		return nil, profileInUseError(name)
-	}
-	m.mu.Unlock()
-	start := m.startProfileProcess
-	if m.startProfileFn != nil {
-		start = m.startProfileFn
-	}
-	proc, err := start(name, proxyURL)
-	if err != nil {
-		return nil, err
-	}
-	pp := &profileProcess{name: name, tabID: tabID, proc: proc}
-	m.mu.Lock()
-	if m.shutdown {
-		m.mu.Unlock()
-		proc.kill()
-		<-proc.exited
-		return nil, ErrShutdown
-	}
-	m.profiles[name] = pp
-	m.armProfileIdleLocked(pp)
-	// Under mu while shutdown is false, as Manager.loops requires.
-	m.loops.Go(func() { m.watchProfile(pp) })
-	m.loops.Go(func() {
-		m.routeTargetEvents(proc, func(cdp.BrowserContextID) *Session { return m.sessionOfProfile(pp) })
-	})
-	m.mu.Unlock()
-	return pp, nil
 }
 
-// startProfileProcess starts one profile's browser. The caller holds
-// profileMu and found no process of the profile running.
-func (m *Manager) startProfileProcess(name, proxyURL string) (*browserProcess, error) {
+func (m *Manager) launchProfile(ctx context.Context, pp *profileReservation, proxyURL string, result chan<- error) {
+	var proc *browserProcess
+	var err error
+	if m.startProfileFn != nil {
+		proc, err = m.startProfileFn(pp.name, proxyURL)
+	} else {
+		proc, err = m.startProfileProcess(ctx, pp.name, proxyURL)
+	}
+	var targetEvents *cdpconn.EventStream
+	if err == nil {
+		targetEvents, err = discoverTargets(ctx, proc)
+	}
+	published := false
+	if err == nil {
+		m.mu.Lock()
+		if !m.shutdown && ctx.Err() == nil {
+			pp.proc = proc
+			published = true
+			m.armProfileIdleLocked(pp)
+			m.loops.Go(func() { m.watchProfile(pp) })
+			m.loops.Go(func() {
+				m.routeTargetEvents(proc, targetEvents, func(cdp.BrowserContextID) *Session { return m.sessionOfProfile(pp) })
+			})
+		} else if m.shutdown {
+			err = ErrShutdown
+		} else {
+			err = context.Cause(ctx)
+		}
+		m.mu.Unlock()
+	}
+	if !published {
+		if proc != nil {
+			proc.kill()
+			<-proc.exited
+		}
+		m.forgetProfile(pp)
+	}
+	select {
+	case result <- err:
+		return
+	case <-ctx.Done():
+	case <-m.ctx.Done():
+	}
+	if published {
+		m.stopProfileAt(pp, m.clock.Now().Add(closeGrace))
+	}
+}
+
+// startProfileProcess runs while its launch holds the profile reservation.
+func (m *Manager) startProfileProcess(ctx context.Context, name, proxyURL string) (*browserProcess, error) {
 	select {
 	case <-m.sweepDone:
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
 	case <-m.ctx.Done():
 		return nil, ErrShutdown
 	}
@@ -169,12 +235,24 @@ func (m *Manager) startProfileProcess(name, proxyURL string) (*browserProcess, e
 	if err != nil {
 		return nil, err
 	}
-	exe, err := m.executable()
+	exe, err := m.executable(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("create the directory of the profile %s: %w", name, err)
+	if err := context.Cause(ctx); err != nil {
+		return nil, err
+	}
+	for _, location := range []string{ProfilesDir(m.cfg.Locate.DataDir), dir} {
+		if err := os.MkdirAll(location, 0o700); err != nil {
+			return nil, fmt.Errorf("create the directory of the profile %s: %w", name, err)
+		}
+		info, err := os.Lstat(location)
+		if err != nil {
+			return nil, fmt.Errorf("inspect the directory of the profile %s: %w", name, err)
+		}
+		if !info.IsDir() {
+			return nil, &RefusedError{Message: fmt.Sprintf("the profile %s requires a directory at %s", name, location)}
+		}
 	}
 	return m.window.start(func(windowed bool, ozonePlatform string) (*browserProcess, error) {
 		// Before each start: a windowed start that exited can leave its lock
@@ -182,7 +260,7 @@ func (m *Manager) startProfileProcess(name, proxyURL string) (*browserProcess, e
 		if err := os.Remove(filepath.Join(dir, singletonLockName)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			slog.Warn("browser: remove a stale SingletonLock of a profile", "profile", name, "error", err)
 		}
-		return startBrowser(m.ctx, processConfig{
+		return startBrowser(ctx, processConfig{
 			exe:           exe,
 			dataDir:       m.cfg.Locate.DataDir,
 			noSandbox:     m.cfg.NoSandbox,
@@ -196,7 +274,7 @@ func (m *Manager) startProfileProcess(name, proxyURL string) (*browserProcess, e
 }
 
 // sessionOfProfile is the session that the process pp runs, while it runs it.
-func (m *Manager) sessionOfProfile(pp *profileProcess) *Session {
+func (m *Manager) sessionOfProfile(pp *profileReservation) *Session {
 	m.mu.Lock()
 	s := m.sessions[pp.tabID]
 	m.mu.Unlock()
@@ -208,33 +286,33 @@ func (m *Manager) sessionOfProfile(pp *profileProcess) *Session {
 
 // stopProfileAt stops a profile's process with Browser.close. Its
 // reservation stays visible to starts and deletions until it is reaped.
-func (m *Manager) stopProfileAt(pp *profileProcess, deadline time.Time) {
+func (m *Manager) stopProfileAt(pp *profileReservation, deadline time.Time) {
 	m.mu.Lock()
-	ownStop := !pp.stopping
 	pp.stopping = true
 	pp.stopIdleTimer()
 	m.mu.Unlock()
 	pp.proc.stopAt(deadline)
 	<-pp.proc.exited
-	if ownStop {
-		m.forgetProfile(pp)
-	}
+	m.forgetProfile(pp)
 }
 
-func (m *Manager) forgetProfile(pp *profileProcess) {
+func (m *Manager) forgetProfile(pp *profileReservation) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.profiles[pp.name] == pp {
 		delete(m.profiles, pp.name)
+		close(pp.released)
 	}
 }
 
 // stopAllProfiles stops the remaining profile processes in parallel.
 func (m *Manager) stopAllProfiles(deadline time.Time) {
 	m.mu.Lock()
-	left := make([]*profileProcess, 0, len(m.profiles))
+	left := make([]*profileReservation, 0, len(m.profiles))
 	for _, pp := range m.profiles {
-		left = append(left, pp)
+		if pp.proc != nil {
+			left = append(left, pp)
+		}
 	}
 	m.mu.Unlock()
 	var stopping sync.WaitGroup
@@ -245,7 +323,7 @@ func (m *Manager) stopAllProfiles(deadline time.Time) {
 }
 
 // watchProfile handles an unexpected end of the CDP connection.
-func (m *Manager) watchProfile(pp *profileProcess) {
+func (m *Manager) watchProfile(pp *profileReservation) {
 	select {
 	case <-m.ctx.Done():
 		return
@@ -271,7 +349,7 @@ func (m *Manager) watchProfile(pp *profileProcess) {
 
 // armProfileIdleLocked starts a profile's idle timer when nothing holds its
 // tab. The caller holds mu.
-func (m *Manager) armProfileIdleLocked(pp *profileProcess) {
+func (m *Manager) armProfileIdleLocked(pp *profileReservation) {
 	if pp.idleTimer != nil || pp.stopping || m.shutdown || m.holds[pp.tabID] > 0 || m.profiles[pp.name] != pp {
 		return
 	}
@@ -282,7 +360,7 @@ func (m *Manager) armProfileIdleLocked(pp *profileProcess) {
 
 // profileIdleStop suspends a profile's session, which stops its process,
 // when the process still runs and nothing holds its tab.
-func (m *Manager) profileIdleStop(pp *profileProcess, interval uint64) {
+func (m *Manager) profileIdleStop(pp *profileReservation, interval uint64) {
 	m.mu.Lock()
 	if m.profiles[pp.name] != pp || pp.idleTimer == nil || pp.idleInterval != interval || pp.stopping || m.holds[pp.tabID] > 0 || m.shutdown {
 		m.mu.Unlock()
@@ -291,13 +369,14 @@ func (m *Manager) profileIdleStop(pp *profileProcess, interval uint64) {
 	pp.stopping = true
 	pp.stopIdleTimer()
 	s := m.sessions[pp.tabID]
+	m.loops.Add(1)
 	m.mu.Unlock()
+	defer m.loops.Done()
 	slog.Info("browser: stopping the idle browser of a profile", "profile", pp.name, "idle_timeout", m.cfg.IdleTimeout)
 	if s != nil {
 		s.suspendOn(pp.proc, "")
 	}
 	m.stopProfileAt(pp, m.clock.Now().Add(closeGrace))
-	m.forgetProfile(pp)
 }
 
 // ListProfiles lists the named profiles of this Worker: the directories under
@@ -307,17 +386,26 @@ func (m *Manager) ListProfiles() ([]string, error) {
 	if m.cfg.Locate.DataDir == "" {
 		return nil, nil
 	}
-	entries, err := os.ReadDir(ProfilesDir(m.cfg.Locate.DataDir))
+	storage := ProfilesDir(m.cfg.Locate.DataDir)
+	info, err := os.Lstat(storage)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("list the browser profiles: %w", err)
 	}
+	if !info.IsDir() {
+		return nil, &RefusedError{Message: fmt.Sprintf("list the browser profiles: expected a directory at %s", storage)}
+	}
+	entries, err := os.ReadDir(storage)
+	if err != nil {
+		return nil, fmt.Errorf("list the browser profiles: %w", err)
+	}
 	var names []string
 	for _, entry := range entries {
-		if entry.IsDir() && ValidProfileName(entry.Name()) {
-			names = append(names, entry.Name())
+		name := strings.TrimPrefix(entry.Name(), "_")
+		if entry.IsDir() && ValidProfileName(name) && profileDirComponent(name) == entry.Name() {
+			names = append(names, name)
 		}
 	}
 	slices.Sort(names)
@@ -325,37 +413,49 @@ func (m *Manager) ListProfiles() ([]string, error) {
 }
 
 // DeleteProfile removes a profile's directory and its sign-ins. inUse reports
-// whether a tab's stored payload names the profile, which the caller reads
+// whether a tab's stored payload specifies the profile, which the caller reads
 // from the tabs that it stores.
 //
 // It refuses a name that is no profile name before the name joins a path, and
-// a profile in use: one that inUse reports, that a registered session names,
-// or whose process runs. The profile's lock covers the check and the removal,
-// and also every start of a profile's process, so a delete never races a
-// start, and a directory is never removed while its process runs.
+// a profile in use: one that inUse reports, that a registered session uses,
+// or whose process runs. Its deletion reservation covers the payload check
+// and removal, so neither session registration nor startup can race deletion.
 func (m *Manager) DeleteProfile(name string, inUse func() (bool, error)) error {
 	dir, err := ProfileDir(m.cfg.Locate.DataDir, name)
 	if err != nil {
 		return err
 	}
-	m.profileMu.Lock()
-	defer m.profileMu.Unlock()
 	m.mu.Lock()
-	busy := m.profileInUseLocked(name)
+	if m.profileInUseLocked(name) {
+		m.mu.Unlock()
+		return profileDeleteInUseError(name)
+	}
+	reservation := &profileReservation{name: name, deleting: true, released: make(chan struct{})}
+	m.profiles[name] = reservation
 	m.mu.Unlock()
-	if !busy {
-		if busy, err = inUse(); err != nil {
-			return err
+	defer m.forgetProfile(reservation)
+	inUseByTab, err := inUse()
+	if err != nil {
+		return err
+	}
+	if inUseByTab {
+		return profileDeleteInUseError(name)
+	}
+	for _, location := range []string{ProfilesDir(m.cfg.Locate.DataDir), dir} {
+		info, err := os.Lstat(location)
+		if errors.Is(err, os.ErrNotExist) || (err == nil && !info.IsDir()) {
+			return &NotFoundError{Message: fmt.Sprintf("no browser profile %s on this Worker", name)}
 		}
-	}
-	if busy {
-		return &RefusedError{Message: fmt.Sprintf("the profile %s is in use by a browser tab; close the tab first", name)}
-	}
-	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
-		return &NotFoundError{Message: fmt.Sprintf("no browser profile %s on this Worker", name)}
+		if err != nil {
+			return fmt.Errorf("inspect the directory of the profile %s: %w", name, err)
+		}
 	}
 	if err := os.RemoveAll(dir); err != nil {
 		return fmt.Errorf("delete the browser profile %s: %w", name, err)
 	}
 	return nil
+}
+
+func profileDeleteInUseError(name string) error {
+	return &RefusedError{Message: fmt.Sprintf("the profile %s is in use by a browser tab. Close the tab first", name)}
 }

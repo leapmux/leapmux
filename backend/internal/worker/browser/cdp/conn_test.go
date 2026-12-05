@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -776,4 +777,94 @@ func TestEventStreamDropsAPushAfterItsClose(t *testing.T) {
 	stream.push(Event{Method: "Late.event"})
 	_, ok := stream.TryNext()
 	assert.False(t, ok)
+}
+
+func TestConnCloseWakesAStreamThatUnfollowedAllSessions(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		_, conn := newFake(t, MaxMessageBytes)
+		stream := conn.Subscribe("A")
+		defer stream.Close()
+		stream.Unfollow("A")
+		result := make(chan bool, 1)
+		go func() {
+			_, ok := stream.Next(t.Context())
+			result <- ok
+		}()
+		synctest.Wait()
+		require.NoError(t, conn.Close())
+		synctest.Wait()
+		select {
+		case ok := <-result:
+			assert.False(t, ok)
+		default:
+			t.Fatal("Next still waits after the connection closed")
+		}
+	})
+}
+
+func TestConnStartToRefusesAnUnavailableEventStream(t *testing.T) {
+	t.Parallel()
+	fake, conn := newFake(t, MaxMessageBytes)
+	_, otherConn := newFake(t, MaxMessageBytes)
+	foreign := otherConn.Subscribe("")
+	defer foreign.Close()
+	closed := conn.Subscribe("")
+	closed.Close()
+	for _, stream := range []*EventStream{nil, foreign, closed} {
+		_, err := conn.StartTo(t.Context(), stream, "", "Unavailable.call", nil)
+		require.Error(t, err)
+	}
+	stream := conn.Subscribe("")
+	defer stream.Close()
+	id, err := conn.StartTo(t.Context(), stream, "", "Live.call", nil)
+	require.NoError(t, err)
+	cmd := fake.next(t)
+	assert.Equal(t, "Live.call", cmd["method"])
+	fake.send(t, map[string]any{"id": id, "result": map[string]any{}})
+	assert.Equal(t, id, nextEvent(t, stream).ID)
+}
+
+func TestUnreadCDPStreamLimitsItsQueuedEvents(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		label      string
+		maxMessage int
+		event      string
+		count      int
+	}{
+		{"bytes", 1024, `{"method":"Page.event","params":{"data":"` + strings.Repeat("a", 700) + `"}}`, 2},
+		{"count", MaxMessageBytes, `{"method":"Page.event"}`, maxQueuedEvents + 1},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			t.Parallel()
+			_, conn := newFake(t, tc.maxMessage)
+			stream := conn.Subscribe("")
+			defer stream.Close()
+			for range tc.count - 1 {
+				conn.dispatch([]byte(tc.event))
+			}
+			require.NoError(t, conn.Err())
+			conn.dispatch([]byte(tc.event))
+			require.ErrorContains(t, conn.Err(), "event stream queue limit exceeded")
+			_, ok := stream.TryNext()
+			assert.False(t, ok, "the overflow releases the unread events")
+		})
+	}
+}
+
+func TestConnReportsThePeerClosingItsCommandPipe(t *testing.T) {
+	t.Parallel()
+	pipes, err := NewPipes()
+	require.NoError(t, err)
+	t.Cleanup(pipes.Close)
+	conn := pipes.Conn()
+	t.Cleanup(func() { _ = conn.Close() })
+	// The reader of commands ends while the response pipe stays open.
+	require.NoError(t, pipes.childReader.Close())
+	err = conn.Call(t.Context(), "", "Browser.getVersion", nil, nil)
+	require.ErrorIs(t, err, ErrClosed)
+	var writeError *os.PathError
+	require.ErrorAs(t, err, &writeError)
+	assert.Equal(t, "write", writeError.Op)
 }

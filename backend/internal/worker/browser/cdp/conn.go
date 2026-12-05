@@ -32,6 +32,13 @@ import (
 // biggest legitimate message, and the screenshot path caps it far below this.
 const MaxMessageBytes = 256 << 20
 
+const (
+	maxQueuedEvents     = 16_384
+	maxQueuedEventBytes = 32 << 20
+)
+
+var errEventQueueFull = errors.New("cdp: event stream queue limit exceeded")
+
 // ErrClosed is the error of a call on a connection that ended.
 var ErrClosed = errors.New("cdp: connection closed")
 
@@ -53,9 +60,8 @@ func (e *Error) Error() string {
 // event type.
 func DecodeEvent(event Event, out any) error { return cdpjson.Unmarshal(event.Params, out) }
 
-// Event is one event that the browser sent. On a stream that StartTo
-// names, it is also the response of a call: ID is then not 0, and Method
-// and Params are empty.
+// Event is one event that the browser sent. A stream that StartTo uses also carries call
+// responses. A response has a nonzero ID and empty Method and Params.
 type Event struct {
 	// SessionID is the session of the target that sent it; empty for the
 	// browser itself.
@@ -84,6 +90,7 @@ type outgoing struct {
 
 type writeRequest struct {
 	ctx     context.Context
+	stop    <-chan struct{}
 	payload []byte
 	done    chan error
 }
@@ -129,7 +136,9 @@ type Conn struct {
 	// streams lists, for each session, the streams that follow it. A stream
 	// can follow several sessions.
 	streams map[string][]*EventStream
-	err     error
+	// subscribers owns the streams even when they follow no session.
+	subscribers map[*EventStream]struct{}
+	err         error
 
 	done      chan struct{}
 	closeOnce sync.Once
@@ -146,13 +155,14 @@ func NewConn(r io.ReadCloser, w io.WriteCloser) *Conn {
 
 func newConn(r io.ReadCloser, w io.WriteCloser, maxMessage int) *Conn {
 	c := &Conn{
-		r:          r,
-		w:          w,
-		writes:     make(chan writeRequest),
-		pending:    make(map[int64]pendingCall),
-		streams:    make(map[string][]*EventStream),
-		done:       make(chan struct{}),
-		maxMessage: maxMessage,
+		r:           r,
+		w:           w,
+		writes:      make(chan writeRequest),
+		pending:     make(map[int64]pendingCall),
+		streams:     make(map[string][]*EventStream),
+		subscribers: make(map[*EventStream]struct{}),
+		done:        make(chan struct{}),
+		maxMessage:  maxMessage,
 	}
 	go c.readLoop()
 	go c.writeLoop()
@@ -183,11 +193,17 @@ func (c *Conn) Close() error {
 // *Error. When ctx ends first, the call forgets its id, so a late response is
 // dropped instead of reaching another call.
 func (c *Conn) Call(ctx context.Context, sessionID, method string, params, result any) error {
-	pending, err := c.StartContext(ctx, sessionID, method, params)
+	return c.CallUntil(ctx, nil, sessionID, method, params, result)
+}
+
+// CallUntil also stops when stop closes. The writer skips a stopped command
+// that it has yet to begin and finishes the framing of a write already underway.
+func (c *Conn) CallUntil(ctx context.Context, stop <-chan struct{}, sessionID, method string, params, result any) error {
+	pending, err := c.start(ctx, stop, sessionID, method, params)
 	if err != nil {
 		return err
 	}
-	return pending.Wait(ctx, result)
+	return pending.WaitUntil(ctx, stop, result)
 }
 
 // Pending is a call whose message the connection wrote and whose response
@@ -211,8 +227,12 @@ func (c *Conn) Start(sessionID, method string, params any) (*Pending, error) {
 
 // StartContext is Start with a context for queueing and writing the command.
 func (c *Conn) StartContext(ctx context.Context, sessionID, method string, params any) (*Pending, error) {
+	return c.start(ctx, nil, sessionID, method, params)
+}
+
+func (c *Conn) start(ctx context.Context, stop <-chan struct{}, sessionID, method string, params any) (*Pending, error) {
 	reply := make(chan response, 1)
-	id, err := c.send(ctx, pendingCall{reply: reply}, sessionID, method, params)
+	id, err := c.send(ctx, stop, pendingCall{reply: reply}, sessionID, method, params)
 	if err != nil {
 		return nil, err
 	}
@@ -226,11 +246,14 @@ func (c *Conn) StartContext(ctx context.Context, sessionID, method string, param
 // in which the browser sent them. A response that arrives after s closed is
 // dropped. params may be a json.RawMessage, which is written as it is.
 func (c *Conn) StartTo(ctx context.Context, s *EventStream, sessionID, method string, params any) (int64, error) {
-	return c.send(ctx, pendingCall{stream: s}, sessionID, method, params)
+	if s == nil || s.conn != c {
+		return 0, errors.New("cdp: the event stream belongs to a different connection or is missing")
+	}
+	return c.send(ctx, s.done, pendingCall{stream: s}, sessionID, method, params)
 }
 
 // send registers the call's destination, then writes the call.
-func (c *Conn) send(ctx context.Context, call pendingCall, sessionID, method string, params any) (int64, error) {
+func (c *Conn) send(ctx context.Context, stop <-chan struct{}, call pendingCall, sessionID, method string, params any) (int64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -240,19 +263,23 @@ func (c *Conn) send(ctx context.Context, call pendingCall, sessionID, method str
 		c.mu.Unlock()
 		return 0, err
 	}
+	if signalClosed(stop) {
+		c.mu.Unlock()
+		return 0, ErrStopped
+	}
 	c.nextID++
 	id := c.nextID
 	c.pending[id] = call
 	c.mu.Unlock()
 
-	if err := c.write(ctx, outgoing{ID: id, Method: method, Params: params, SessionID: sessionID}); err != nil {
+	if err := c.write(ctx, stop, outgoing{ID: id, Method: method, Params: params, SessionID: sessionID}); err != nil {
 		c.forget(id)
 		return 0, err
 	}
 	return id, nil
 }
 
-// ErrStopped is the error of WaitUntil when its stop channel closed first.
+// ErrStopped reports that a call stopped when its stop channel closed.
 var ErrStopped = errors.New("cdp: the wait for the response stopped")
 
 // Wait waits for the call's response, the end of ctx, or the end of the
@@ -266,6 +293,9 @@ func (p *Pending) Wait(ctx context.Context, result any) error {
 func (p *Pending) WaitUntil(ctx context.Context, stop <-chan struct{}, result any) error {
 	select {
 	case resp := <-p.reply:
+		if signalClosed(stop) {
+			return ErrStopped
+		}
 		if resp.err != nil {
 			return resp.err
 		}
@@ -293,7 +323,16 @@ func (c *Conn) forget(id int64) {
 	c.mu.Unlock()
 }
 
-func (c *Conn) write(ctx context.Context, msg outgoing) error {
+func signalClosed(signal <-chan struct{}) bool {
+	select {
+	case <-signal:
+		return true
+	default:
+		return false
+	}
+}
+
+func (c *Conn) write(ctx context.Context, stop <-chan struct{}, msg outgoing) error {
 	// cdproto's JSON layer, not encoding/json: a cdproto type can hold a raw
 	// JSON value (runtime.CallArgument.Value), which encoding/json would
 	// write as base64.
@@ -301,11 +340,13 @@ func (c *Conn) write(ctx context.Context, msg outgoing) error {
 	if err != nil {
 		return fmt.Errorf("cdp: encode %s: %w", msg.Method, err)
 	}
-	req := writeRequest{ctx: ctx, payload: append(payload, 0), done: make(chan error, 1)}
+	req := writeRequest{ctx: ctx, stop: stop, payload: append(payload, 0), done: make(chan error, 1)}
 	select {
 	case c.writes <- req:
 	case <-ctx.Done():
 		return ctx.Err()
+	case <-stop:
+		return ErrStopped
 	case <-c.done:
 		return c.Err()
 	}
@@ -314,6 +355,8 @@ func (c *Conn) write(ctx context.Context, msg outgoing) error {
 		return err
 	case <-ctx.Done():
 		return ctx.Err()
+	case <-stop:
+		return ErrStopped
 	case <-c.done:
 		return c.Err()
 	}
@@ -329,6 +372,10 @@ func (c *Conn) writeLoop() {
 				req.done <- err
 				continue
 			}
+			if signalClosed(req.stop) {
+				req.done <- ErrStopped
+				continue
+			}
 			// Once the writer begins a frame, finish it even if its
 			// caller cancelled. The next frame needs the NUL separator.
 			n, err := c.w.Write(req.payload)
@@ -336,6 +383,9 @@ func (c *Conn) writeLoop() {
 				err = io.ErrShortWrite
 			}
 			if err != nil {
+				if errors.Is(err, io.ErrClosedPipe) || isPeerPipeClosed(err) {
+					err = fmt.Errorf("%w: %w", ErrClosed, err)
+				}
 				err = fmt.Errorf("cdp: write: %w", err)
 				c.fail(err)
 			}
@@ -346,14 +396,15 @@ func (c *Conn) writeLoop() {
 
 // Subscribe returns a stream of the events of one session (empty for the
 // browser). Several streams of one session each receive every event. The
-// reader never blocks on a stream: its queue grows until the subscriber reads
-// it or closes it. Follow adds the events of another session to the stream.
+// reader never waits for a subscriber. If its queue fills, the connection
+// ends with an error. Follow adds the events of another session to the stream.
 func (c *Conn) Subscribe(sessionID string) *EventStream {
-	s := &EventStream{conn: c, sessions: map[string]struct{}{}, notify: make(chan struct{}, 1)}
+	s := &EventStream{conn: c, sessions: map[string]struct{}{}, notify: make(chan struct{}, 1), done: make(chan struct{})}
 	c.mu.Lock()
 	if c.err != nil {
-		s.ended = true
+		s.end(false)
 	} else {
+		c.subscribers[s] = struct{}{}
 		c.followLocked(s, sessionID)
 	}
 	c.mu.Unlock()
@@ -398,6 +449,7 @@ func (c *Conn) unsubscribe(s *EventStream) {
 		// fail already dropped every stream and every pending call.
 		return
 	}
+	delete(c.subscribers, s)
 	for sessionID := range s.sessions {
 		c.unfollowLocked(s, sessionID)
 	}
@@ -416,7 +468,8 @@ func (c *Conn) fail(err error) {
 		c.err = err
 		pending := c.pending
 		c.pending = nil
-		streams := c.streams
+		subscribers := c.subscribers
+		c.subscribers = nil
 		c.streams = nil
 		c.mu.Unlock()
 		close(c.done)
@@ -426,10 +479,8 @@ func (c *Conn) fail(err error) {
 				call.reply <- response{err: err}
 			}
 		}
-		for _, list := range streams {
-			for _, s := range list {
-				s.end()
-			}
+		for s := range subscribers {
+			s.end(false)
 		}
 		_ = c.w.Close()
 		_ = c.r.Close()
@@ -487,13 +538,13 @@ func (c *Conn) dispatch(raw []byte) {
 		if msg.Error != nil {
 			cdpErr = &Error{Code: msg.Error.Code, Message: msg.Error.Message, Data: msg.Error.Data}
 		}
-		// The result outlives the read buffer, so it gets its own copy.
-		var result json.RawMessage
-		if cdpErr == nil {
-			result = append(json.RawMessage(nil), msg.Result...)
+		// Unmarshal already gave each RawMessage its own copy of the bytes.
+		result := msg.Result
+		if cdpErr != nil {
+			result = nil
 		}
 		if call.stream != nil {
-			call.stream.push(Event{SessionID: msg.SessionID, ID: msg.ID, Result: result, Err: cdpErr})
+			c.push(call.stream, Event{SessionID: msg.SessionID, ID: msg.ID, Result: result, Err: cdpErr})
 			return
 		}
 		if cdpErr != nil {
@@ -506,13 +557,24 @@ func (c *Conn) dispatch(raw []byte) {
 	if msg.Method == "" {
 		return
 	}
-	event := Event{SessionID: msg.SessionID, Method: msg.Method, Params: append(json.RawMessage(nil), msg.Params...)}
+	event := Event{SessionID: msg.SessionID, Method: msg.Method, Params: msg.Params}
 	c.mu.Lock()
 	streams := append([]*EventStream(nil), c.streams[msg.SessionID]...)
 	c.mu.Unlock()
 	for _, s := range streams {
-		s.push(event)
+		if !c.push(s, event) {
+			return
+		}
 	}
+}
+
+func (c *Conn) push(s *EventStream, event Event) bool {
+	if s.push(event) {
+		return true
+	}
+	s.end(true)
+	c.fail(errEventQueueFull)
+	return false
 }
 
 // EventStream is the events of the sessions that it follows, and the
@@ -524,10 +586,11 @@ type EventStream struct {
 	// mutex guards it.
 	sessions map[string]struct{}
 
-	mu     sync.Mutex
-	queue  []Event
-	ended  bool
-	notify chan struct{}
+	mu         sync.Mutex
+	queue      []Event
+	queueBytes int
+	notify     chan struct{}
+	done       chan struct{}
 }
 
 // Follow adds the events of a session to the stream, from the next message
@@ -536,10 +599,7 @@ func (s *EventStream) Follow(sessionID string) {
 	c := s.conn
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	s.mu.Lock()
-	ended := s.ended
-	s.mu.Unlock()
-	if c.err != nil || ended {
+	if c.err != nil || signalClosed(s.done) {
 		return
 	}
 	c.followLocked(s, sessionID)
@@ -557,22 +617,42 @@ func (s *EventStream) Unfollow(sessionID string) {
 	c.unfollowLocked(s, sessionID)
 }
 
-func (s *EventStream) push(event Event) {
-	s.mu.Lock()
-	if s.ended {
-		s.mu.Unlock()
-		return
+func (e Event) payloadBytes() int {
+	size := len(e.Method) + len(e.SessionID) + len(e.Params) + len(e.Result)
+	if e.Err != nil {
+		size += len(e.Err.Message) + len(e.Err.Data)
 	}
-	s.queue = append(s.queue, event)
-	s.mu.Unlock()
-	s.wake()
+	return size
 }
 
-func (s *EventStream) end() {
+// push returns false when delivering an event would exhaust the queue. An
+// empty stream can take one large response up to the transport message limit.
+func (s *EventStream) push(event Event) bool {
 	s.mu.Lock()
-	s.ended = true
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	if signalClosed(s.done) {
+		return true
+	}
+	size := event.payloadBytes()
+	if len(s.queue) >= maxQueuedEvents || (len(s.queue) > 0 && s.queueBytes+size > min(maxQueuedEventBytes, s.conn.maxMessage)) {
+		return false
+	}
+	s.queue = append(s.queue, event)
+	s.queueBytes += size
 	s.wake()
+	return true
+}
+
+func (s *EventStream) end(dropQueue bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if dropQueue {
+		s.queue = nil
+		s.queueBytes = 0
+	}
+	if !signalClosed(s.done) {
+		close(s.done)
+	}
 }
 
 func (s *EventStream) wake() {
@@ -587,20 +667,18 @@ func (s *EventStream) wake() {
 func (s *EventStream) Next(ctx context.Context) (Event, bool) {
 	for {
 		s.mu.Lock()
-		if len(s.queue) > 0 {
-			event := s.queue[0]
-			s.queue[0] = Event{}
-			s.queue = s.queue[1:]
+		if event, ok := s.popLocked(); ok {
 			s.mu.Unlock()
 			return event, true
 		}
-		ended := s.ended
+		ended := signalClosed(s.done)
 		s.mu.Unlock()
 		if ended {
 			return Event{}, false
 		}
 		select {
 		case <-s.notify:
+		case <-s.done:
 		case <-ctx.Done():
 			return Event{}, false
 		}
@@ -612,10 +690,15 @@ func (s *EventStream) Next(ctx context.Context) (Event, bool) {
 func (s *EventStream) TryNext() (Event, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.popLocked()
+}
+
+func (s *EventStream) popLocked() (Event, bool) {
 	if len(s.queue) == 0 {
 		return Event{}, false
 	}
 	event := s.queue[0]
+	s.queueBytes -= event.payloadBytes()
 	s.queue[0] = Event{}
 	s.queue = s.queue[1:]
 	return event, true
@@ -626,10 +709,6 @@ func (s *EventStream) TryNext() (Event, bool) {
 func (s *EventStream) Close() {
 	// ended is set first: a Follow that runs during the close then adds
 	// nothing that the unsubscribe below would miss.
-	s.mu.Lock()
-	s.ended = true
-	s.queue = nil
-	s.mu.Unlock()
+	s.end(true)
 	s.conn.unsubscribe(s)
-	s.wake()
 }

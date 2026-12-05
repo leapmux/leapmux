@@ -6,9 +6,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,7 +45,7 @@ func TestProfileNames(t *testing.T) {
 }
 
 // profileProcessOf is the process of a profile that runs, or nil.
-func profileProcessOf(m *Manager, name string) *profileProcess {
+func profileProcessOf(m *Manager, name string) *profileReservation {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.profiles[name]
@@ -318,14 +320,14 @@ func TestDeleteProfile(t *testing.T) {
 		assert.DirExists(t, outside)
 	})
 
-	t.Run("a profile that a tab's payload names", func(t *testing.T) {
+	t.Run("a profile that a tab's payload specifies", func(t *testing.T) {
 		t.Parallel()
 		f := newManagerFixture(t, fakeBehavior{}, nil, nil)
 		makeProfiles(t, f.dataDir, "work")
 		err := f.m.DeleteProfile("work", func() (bool, error) { return true, nil })
 		var refused *RefusedError
 		require.ErrorAs(t, err, &refused)
-		assert.Equal(t, "the profile work is in use by a browser tab; close the tab first", err.Error())
+		assert.Equal(t, "the profile work is in use by a browser tab. Close the tab first", err.Error())
 		assert.DirExists(t, filepath.Join(ProfilesDir(f.dataDir), "work"))
 	})
 
@@ -375,24 +377,19 @@ func TestDeleteProfileNeverRacesItsStart(t *testing.T) {
 	}
 	started := make(chan error, 1)
 	go func() {
-		_, err := f.m.startProfile(s, "socks5://127.0.0.1:1")
+		_, err := f.m.startProfile(t.Context(), s, "socks5://127.0.0.1:1")
 		started <- err
 	}()
 	<-launching
-	acquired := f.m.profileMu.TryLock()
-	if acquired {
-		f.m.profileMu.Unlock()
-	}
-	assert.False(t, acquired, "startup holds the profile lock during the launch")
 	deleted := make(chan error, 1)
 	go func() {
 		deleted <- f.m.DeleteProfile("work", func() (bool, error) { return false, nil })
 	}()
 	assert.FileExists(t, marker)
-	release()
-	require.NoError(t, <-started)
 	var refused *RefusedError
-	require.ErrorAs(t, <-deleted, &refused)
+	require.ErrorAs(t, testutil.Receive(t, deleted, "deletion to see the launch reservation"), &refused)
+	release()
+	require.NoError(t, testutil.Receive(t, started, "the reserved profile to finish launching"))
 	assert.FileExists(t, marker, "the launch kept the whole profile directory")
 }
 
@@ -406,7 +403,7 @@ func TestDeleteProfileRefusesWhileTheCrashedProcessIsStillReaping(t *testing.T) 
 	release := sync.OnceFunc(func() { close(reaped) })
 	defer release()
 	proc.exited = reaped
-	p := &profileProcess{name: "work", tabID: "retired-tab", proc: proc}
+	p := &profileReservation{name: "work", tabID: "retired-tab", proc: proc, released: make(chan struct{})}
 	f.m.mu.Lock()
 	f.m.profiles["work"] = p
 	f.m.loops.Go(func() { f.m.watchProfile(p) })
@@ -490,4 +487,105 @@ func TestProfileSessionOfAWorkerWithNoDataDirectoryIsRefused(t *testing.T) {
 
 	err = f.m.DeleteProfile("other", func() (bool, error) { return false, nil })
 	require.ErrorAs(t, err, &refused, "nor is there a profile to delete")
+}
+
+func TestProfileCanReopenWhileTheCrashNotificationIsRunning(t *testing.T) {
+	t.Parallel()
+	var session atomic.Pointer[Session]
+	var reported atomic.Bool
+	callbackStarted, releaseCallback := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseCallback) })
+	defer release()
+	f := newManagerFixture(t, fakeBehavior{}, nil, func(cfg *ManagerConfig) {
+		cfg.OnSessionChange = func(string) {
+			s := session.Load()
+			if s != nil && s.State().GetStatus() == leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED && reported.CompareAndSwap(false, true) {
+				close(callbackStarted)
+				<-releaseCallback
+			}
+		}
+	})
+	s := f.profileSession("tab-profile-restart", "work")
+	session.Store(s)
+	f.open(s)
+	old := profileProcessOf(f.m, "work")
+	require.NoError(t, old.proc.conn.Close())
+	testutil.Receive(t, callbackStarted, "the suspension notification to start")
+	require.NoError(t, s.EnsureOpen(testutil.DeadlineContext(t)))
+	assert.NotSame(t, old, profileProcessOf(f.m, "work"))
+}
+
+func TestProfileStartDoesNotBlockOtherProfiles(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	launching, gate := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	f.m.startProfileFn = func(name, _ string) (*browserProcess, error) {
+		if name == "first" {
+			close(launching)
+			<-gate
+		}
+		return inProcessBrowser(t, newFakeCDPServer(), nil), nil
+	}
+	first, err := f.m.Session(t.Context(), SessionKey{TabID: "first", Profile: "first"})
+	require.NoError(t, err)
+	second, err := f.m.Session(t.Context(), SessionKey{TabID: "second", Profile: "second"})
+	require.NoError(t, err)
+	openCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	firstResult := make(chan error, 1)
+	go func() { firstResult <- first.EnsureOpen(openCtx) }()
+	testutil.Receive(t, launching, "the first profile to start launching")
+	cancel()
+	secondResult := make(chan error, 1)
+	go func() { secondResult <- second.EnsureOpen(testutil.DeadlineContext(t)) }()
+	require.ErrorIs(t, testutil.Receive(t, firstResult, "the canceled caller to leave while Chromium starts"), context.Canceled)
+	require.NoError(t, testutil.Receive(t, secondResult, "the other profile to open independently"))
+	release()
+}
+
+func TestProfileUsesAnOrdinaryDirectoryForReservedWindowsNames(t *testing.T) {
+	t.Parallel()
+	f := newManagerFixture(t, fakeBehavior{}, nil, nil)
+	for _, name := range []string{"con", "prn", "aux", "nul", "com1", "com9", "lpt1", "lpt9"} {
+		dir, err := ProfileDir(f.dataDir, name)
+		require.NoError(t, err)
+		assert.NotEqual(t, name, filepath.Base(dir))
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		assert.Contains(t, mustList(t, f.m), name)
+		require.NoError(t, f.m.DeleteProfile(name, func() (bool, error) { return false, nil }))
+		assert.NoDirExists(t, dir)
+	}
+}
+
+func TestProfileRequiresARealDirectory(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("creating directory symlinks can require Windows developer mode")
+	}
+	f := newManagerFixture(t, fakeBehavior{}, nil, nil)
+	dir, err := ProfileDir(f.dataDir, "work")
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(dir), 0o700))
+	require.NoError(t, os.Symlink(t.TempDir(), dir))
+	assert.Empty(t, mustList(t, f.m))
+	s := f.profileSession("tab-symlink", "work")
+	var refused *RefusedError
+	require.ErrorAs(t, s.EnsureOpen(testutil.DeadlineContext(t)), &refused)
+}
+
+func TestProfileRefusesLinkedStorageBeforeCreatingItsDirectory(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("creating directory symlinks can require Windows developer mode")
+	}
+	f := newManagerFixture(t, fakeBehavior{}, nil, nil)
+	storage := ProfilesDir(f.dataDir)
+	other := t.TempDir()
+	require.NoError(t, os.Symlink(other, storage))
+	s := f.profileSession("tab-linked-profile-storage", "work")
+	var refused *RefusedError
+	require.ErrorAs(t, s.EnsureOpen(testutil.DeadlineContext(t)), &refused)
+	assert.NoDirExists(t, filepath.Join(other, "work"))
 }

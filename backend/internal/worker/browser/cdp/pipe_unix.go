@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"syscall"
 )
 
 // Configure hands the browser its ends as file descriptors 3 (the browser
@@ -17,4 +18,8 @@ func (p *Pipes) Configure(cmd *exec.Cmd) ([]string, error) {
 	}
 	cmd.ExtraFiles = []*os.File{p.childReader, p.childWriter}
 	return []string{"--remote-debugging-pipe"}, nil
+}
+
+func isPeerPipeClosed(err error) bool {
+	return errors.Is(err, syscall.EPIPE)
 }
