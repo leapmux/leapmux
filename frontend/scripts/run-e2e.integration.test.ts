@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, readdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import process from 'node:process'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isObject } from '../src/lib/jsonPick'
 import { withCleanup } from '../tests/e2e/helpers/cleanup'
 import { cleanupLauncherFixtureProject, createLauncherFixtureProject, FILE_CHECK_INTERVAL_MS, fixtureStringField, launcherFixtureDiagnostics, readFixtureRecord, releaseFixtureProcesses, runLauncherFixtureProject, startLauncher } from '../tests/e2e/helpers/launcherFixtureProject'
@@ -33,6 +33,11 @@ const CANCELLATION_CASES = [
   { signal: 'SIGTERM' as const, code: 143 },
 ]
 const fixtures = new Set<string>()
+const runArtifactEngineFixtures = process.env.LEAPMUX_ARTIFACT_ENGINES === '1'
+
+beforeEach(() => {
+  vi.stubEnv('LEAPMUX_ARTIFACT_ENGINES', undefined)
+})
 
 afterEach((context) => {
   const passed = context.task.result?.state === 'pass'
@@ -554,7 +559,8 @@ describe('runE2E Playwright integration', () => {
     expect(BigInt(fixtureStringField(beta, 'started'))).toBeGreaterThanOrEqual(BigInt(fixtureStringField(alphaExit, 'finished')))
   }, INTEGRATION_DEADLINE_MS)
 
-  it.runIf(process.env.LEAPMUX_ARTIFACT_ENGINES === '1').each(['firefox', 'webkit'])('runs the selected %s browser and replaces the prior qualification report', async (engine) => {
+  it.runIf(runArtifactEngineFixtures).each(['firefox', 'webkit'])('runs the selected %s browser and replaces the prior qualification report', async (engine) => {
+    vi.stubEnv('LEAPMUX_ARTIFACT_ENGINES', '1')
     const root = createFixture({ browserTrace: true })
     const reportPath = join(root, 'qualification.json')
     writeFileSync(reportPath, JSON.stringify({ suites: [] }))
@@ -582,11 +588,14 @@ describe('runE2E Playwright integration', () => {
     const nonce = fixtureStringField(entry, 'nonce')
     expect(readFixtureRecord(join(run.records, `browser-alpha-${nonce}.json`))).toMatchObject({ label: 'alpha', nonce })
     expect(existsSync(join(run.records, 'entry-beta.json'))).toBe(false)
-    const privateReports = [
+    const reports = [
       ...retainedArtifactFiles(root).keys(),
     ].filter(path => basename(path) === 'report.json')
-    expect(privateReports).toHaveLength(1)
-    expect(readFixtureRecord(privateReports[0]!)).toEqual(run.report)
+    expect(reports).toHaveLength(2)
+    const discoveryReport = reports.find(path => basename(dirname(path)) === 'discovery')
+    const executionReport = reports.find(path => basename(dirname(path)) !== 'discovery')
+    expect(discoveryReport).toBeDefined()
+    expect(readFixtureRecord(executionReport!)).toEqual(run.report)
     requireAllRunDirsRemoved(root)
   }, INTEGRATION_DEADLINE_MS)
 
