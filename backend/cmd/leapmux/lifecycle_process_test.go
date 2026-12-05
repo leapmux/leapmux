@@ -30,6 +30,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/util/filelock"
+	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
 	"github.com/leapmux/leapmux/util/atomicfile"
@@ -688,8 +689,10 @@ func TestStopControlsForegroundProcess(t *testing.T) {
 		t.Fatalf("the runtime did not exit after the stop: %s", output.String())
 	}
 	assert.False(t, lockHeld(paths), "the runtime lock released before the stop verb returned")
-	state, err := cfg.LoadState()
+	runtimeConfig := workerconfig.Config{DataDir: dataDir}
+	state, err := runtimeConfig.LoadState()
 	require.NoError(t, err)
+	require.NotNil(t, state, "the stopped Worker must retain its persisted identity")
 	keys, err := state.CompositeKeypair()
 	require.NoError(t, err)
 	signingKey, err := keys.SlhdsaPublicKeyBytes()
@@ -707,6 +710,7 @@ func TestStopControlsForegroundProcess(t *testing.T) {
 			continue
 		}
 		fingerprintLogs++
+		assert.Equal(t, "worker initialized", record["msg"])
 		assert.Equal(t, hex.EncodeToString(digest[:]), fingerprint)
 		assert.Equal(t, hex.EncodeToString(bundle), record["public_key_hex"])
 		assert.Equal(t, state.WorkerID, record["worker_id"])

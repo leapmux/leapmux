@@ -390,10 +390,6 @@ func TestOpenChannelVerifiesEachWorkerKeyAgainstThePin(t *testing.T) {
 	})
 }
 
-// The hub's key set is checked before any pin decision. A set that is absent,
-// partial or wrongly sized refuses the open: the pin store never compares it or
-// records it as a first-contact pin, and the hub registers no channel. A pin
-// store is optional, so the check must not depend on one.
 func TestOpenChannelRejectsUnsupportedModeBeforeThePin(t *testing.T) {
 	key, err := noiseutil.GenerateCompositeKeypair()
 	require.NoError(t, err)
@@ -412,6 +408,10 @@ func TestOpenChannelRejectsUnsupportedModeBeforeThePin(t *testing.T) {
 	}
 }
 
+// The hub's key set is checked before any pin decision. A set that is absent,
+// partial, wrongly sized, or off-curve refuses the open: the pin store never
+// compares it or records it as a first-contact pin, and the Hub registers no
+// channel. A pin store is optional, so the check must not depend on one.
 func TestOpenChannelRefusesAnIncompleteKeySetBeforeThePin(t *testing.T) {
 	key, err := noiseutil.GenerateCompositeKeypair()
 	require.NoError(t, err)
@@ -425,6 +425,18 @@ func TestOpenChannelRefusesAnIncompleteKeySetBeforeThePin(t *testing.T) {
 		"a short p521 key": {
 			keys:    &leapmuxv1.WorkerPublicKeys{P521: valid.GetP521()[1:], Mlkem: valid.GetMlkem(), Slhdsa: valid.GetSlhdsa()},
 			wantErr: "worker P-521 public key is 132 bytes",
+		},
+		"a bad p521 prefix": {
+			keys:    &leapmuxv1.WorkerPublicKeys{P521: make([]byte, contracts.P521PublicKeySize), Mlkem: valid.GetMlkem(), Slhdsa: valid.GetSlhdsa()},
+			wantErr: "P-521 public key must start with the uncompressed SEC 1 prefix",
+		},
+		"an off-curve p521 key": {
+			keys: func() *leapmuxv1.WorkerPublicKeys {
+				point := make([]byte, contracts.P521PublicKeySize)
+				point[0] = 0x04
+				return &leapmuxv1.WorkerPublicKeys{P521: point, Mlkem: valid.GetMlkem(), Slhdsa: valid.GetSlhdsa()}
+			}(),
+			wantErr: "invalid P-521 public key",
 		},
 		"no mlkem key": {
 			keys:    &leapmuxv1.WorkerPublicKeys{P521: valid.GetP521(), Slhdsa: valid.GetSlhdsa()},

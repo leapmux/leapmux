@@ -25,10 +25,7 @@ func Encode(keys *leapmuxv1.WorkerPublicKeys) ([]byte, error) {
 	if err := Validate(keys); err != nil {
 		return nil, err
 	}
-	encoded := make([]byte, 0, BundleSize)
-	encoded = append(encoded, keys.GetP521()...)
-	encoded = append(encoded, keys.GetMlkem()...)
-	return append(encoded, keys.GetSlhdsa()...), nil
+	return noise.EncodeCompositePublicKey(keys.GetP521(), keys.GetMlkem(), keys.GetSlhdsa()), nil
 }
 
 // ParseBundle validates the canonical representation and owns the returned bytes.

@@ -283,6 +283,8 @@ export interface TunnelConfig {
   targetPort: number
   bindAddr: string
   bindPort: number
+  /** A stopped mismatch row removed atomically after successful recreation. */
+  replacesTunnelId?: string
 }
 
 export interface TunnelInfo extends TunnelConfig {

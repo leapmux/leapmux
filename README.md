@@ -126,8 +126,13 @@ Solo and dev register their embedded Worker automatically. A fresh dev instance 
 The connections use these protocols:
 
 - Frontend↔Hub uses ConnectRPC.
-- Frontend↔Worker uses signed hybrid post-quantum Noise_NK over one WebSocket that the Hub relays.
+- Frontend↔Worker uses a signed hybrid `Noise_NK` handshake and an encrypted WebSocket that the Hub relays.
 - Worker↔Hub uses ConnectRPC for registration and one WebSocket for its stream.
+
+The Worker's `--encryption-mode` option defaults to `post-quantum`, the only supported mode.
+The handshake combines P-521 ECDH with ML-KEM-1024. The Worker's SLH-DSA-SHAKE-256f signature authenticates the transcript, including the selected `EncryptionMode` ID.
+The client requests an in-band rekey after an hour or at the soft nonce limit to rotate transport keys while the channel stays open.
+See the [cryptography operator guide](https://leapmux.dev/docs/admin/cryptography/) for the handshake and rekey details.
 
 The Hub routes traffic but cannot read Frontend↔Worker content.
 The wire format uses Protocol Buffers in [`/proto/leapmux/v1/`](proto/leapmux/v1/).

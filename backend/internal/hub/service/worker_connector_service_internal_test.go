@@ -336,19 +336,13 @@ func TestValidateWorkerHello(t *testing.T) {
 			EncryptionMode: mode,
 		}}}
 	}
-	classic := leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM
 	pq := leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM
-
-	for name, msg := range map[string]*leapmuxv1.ConnectRequest{
-		"classic with every key":      hello(classic, nil),
-		"post-quantum with every key": hello(pq, nil),
-	} {
-		t.Run("accepts "+name, func(t *testing.T) {
-			got, err := validateWorkerHello(msg)
-			require.NoError(t, err)
-			assert.Same(t, msg.GetHello(), got)
-		})
-	}
+	t.Run("accepts post-quantum with every key", func(t *testing.T) {
+		msg := hello(pq, nil)
+		got, err := validateWorkerHello(msg)
+		require.NoError(t, err)
+		assert.Same(t, msg.GetHello(), got)
+	})
 
 	// A first message that is not a hello, or a mode that is not supported.
 	for name, msg := range map[string]*leapmuxv1.ConnectRequest{
@@ -365,7 +359,7 @@ func TestValidateWorkerHello(t *testing.T) {
 
 	t.Run("refuses a hello with no keys", func(t *testing.T) {
 		_, err := validateWorkerHello(&leapmuxv1.ConnectRequest{Payload: &leapmuxv1.ConnectRequest_Hello{
-			Hello: &leapmuxv1.WorkerHello{EncryptionMode: classic},
+			Hello: &leapmuxv1.WorkerHello{EncryptionMode: pq},
 		}})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "missing")
@@ -377,17 +371,17 @@ func TestValidateWorkerHello(t *testing.T) {
 		msg *leapmuxv1.ConnectRequest
 		key string
 	}{
-		"classic with mlkem but no slhdsa": {
-			msg: hello(classic, func(k *leapmuxv1.WorkerPublicKeys) { k.Slhdsa = nil }), key: "slhdsa",
+		"missing slhdsa": {
+			msg: hello(pq, func(k *leapmuxv1.WorkerPublicKeys) { k.Slhdsa = nil }), key: "slhdsa",
 		},
-		"classic with slhdsa but no mlkem": {
-			msg: hello(classic, func(k *leapmuxv1.WorkerPublicKeys) { k.Mlkem = nil }), key: "mlkem",
+		"missing mlkem": {
+			msg: hello(pq, func(k *leapmuxv1.WorkerPublicKeys) { k.Mlkem = nil }), key: "mlkem",
 		},
 		"a short p521": {
-			msg: hello(classic, func(k *leapmuxv1.WorkerPublicKeys) { k.P521 = k.P521[:len(k.P521)-1] }), key: "P-521",
+			msg: hello(pq, func(k *leapmuxv1.WorkerPublicKeys) { k.P521 = k.P521[:len(k.P521)-1] }), key: "P-521",
 		},
 		"a long p521": {
-			msg: hello(classic, func(k *leapmuxv1.WorkerPublicKeys) { k.P521 = append(k.P521, 0) }), key: "P-521",
+			msg: hello(pq, func(k *leapmuxv1.WorkerPublicKeys) { k.P521 = append(k.P521, 0) }), key: "P-521",
 		},
 		"a short mlkem": {
 			msg: hello(pq, func(k *leapmuxv1.WorkerPublicKeys) { k.Mlkem = k.Mlkem[:100] }), key: "mlkem",

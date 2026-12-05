@@ -451,7 +451,12 @@ describe('AddTunnelDialog key trust', () => {
     fireEvent.click(screen.getByTestId('tunnel-verify-key'))
     await vi.advanceTimersByTimeAsync(0)
     expect(screen.getByTestId('tunnel-create')).toBeEnabled()
-    expect(verifyWorkerKey).toHaveBeenCalledExactlyOnceWith('w1', target.scope, expect.any(AbortSignal))
+    expect(verifyWorkerKey).toHaveBeenCalledExactlyOnceWith(
+      'w1',
+      target.scope,
+      expect.any(AbortSignal),
+      mismatch.keyMismatch.expectedPublicKeyHex,
+    )
     expect(add).toHaveBeenCalledOnce()
     submit()
     await vi.advanceTimersByTimeAsync(0)
@@ -469,6 +474,7 @@ describe('AddTunnelDialog key trust', () => {
         targetPort: 8443,
         bindAddr: '::1',
         bindPort: 9443,
+        replacesTunnelId: 'stopped-tunnel',
       },
       approval: approve(scope),
     }
@@ -526,6 +532,7 @@ describe('AddTunnelDialog key trust', () => {
       'w1',
       scope,
       expect.any(AbortSignal),
+      'verified',
     ))
     await vi.advanceTimersByTimeAsync(1_000)
     expect(screen.getByTestId('tunnel-create')).toBeEnabled()
@@ -582,6 +589,7 @@ describe('AddTunnelDialog key trust', () => {
         bindPort: 9443,
       },
       firstContactRequired: true as const,
+      expectedPublicKeyHex: mismatch.keyMismatch.expectedPublicKeyHex,
     }
     const add = vi.fn().mockResolvedValue({
       kind: 'created',
@@ -603,6 +611,12 @@ describe('AddTunnelDialog key trust', () => {
 
     fireEvent.click(screen.getByTestId('tunnel-verify-key'))
     await vi.waitFor(() => expect(screen.getByTestId('tunnel-create')).toBeEnabled())
+    expect(verifyWorkerKey).toHaveBeenCalledExactlyOnceWith(
+      'w1',
+      scope,
+      expect.any(AbortSignal),
+      replacement.expectedPublicKeyHex,
+    )
     submit()
     await vi.waitFor(() => expect(add).toHaveBeenCalledExactlyOnceWith(
       { ...replacement.config, targetAddr: 'edited.internal' },
@@ -683,7 +697,12 @@ describe('AddTunnelDialog key trust', () => {
     submit()
 
     fireEvent.click(await screen.findByTestId('tunnel-verify-key'))
-    expect(verifyWorkerKey).toHaveBeenCalledExactlyOnceWith('w1', target.scope, expect.any(AbortSignal))
+    expect(verifyWorkerKey).toHaveBeenCalledExactlyOnceWith(
+      'w1',
+      target.scope,
+      expect.any(AbortSignal),
+      mismatch.keyMismatch.expectedPublicKeyHex,
+    )
     authState.setUserId?.('user-2')
     verification.resolve(approve(target.scope))
     await settle()

@@ -1,7 +1,6 @@
 package config
 
 import (
-	"os"
 	"strings"
 
 	"github.com/knadh/koanf/parsers/yaml"
@@ -32,32 +31,9 @@ func EnvKey(name, prefix string) string {
 	return strings.ToLower(suffix)
 }
 
-// EnvironmentInput supplies one managed config key. A nil Value excludes all
-// inherited spellings of that key and lets the YAML or default provide it.
-type EnvironmentInput struct {
-	Key   string
-	Value *string
-}
-
-func (i *EnvironmentInput) environ(prefix string) func() []string {
-	if i == nil {
-		return nil
-	}
-	return func() []string {
-		source := os.Environ()
-		selected := source[:0]
-		for _, entry := range source {
-			name, _, _ := strings.Cut(entry, "=")
-			if EnvKey(name, prefix) != i.Key {
-				selected = append(selected, entry)
-			}
-		}
-		if i.Value != nil {
-			selected = append(selected, prefix+strings.ToUpper(i.Key)+"="+*i.Value)
-		}
-		return selected
-	}
-}
+// EnvironmentInput holds the effective environment for config loading.
+// A nil input reads the process environment.
+type EnvironmentInput []string
 
 // envProvider reads the environment as koanf keys. Keys in listKeys take a
 // comma-delimited value and become a []string, which is the one shape a
@@ -67,10 +43,14 @@ func (i *EnvironmentInput) environ(prefix string) func() []string {
 //
 // A list key's VALUE that must contain a comma belongs in the config file or a
 // repeated flag, where it needs no separator at all.
-func envProvider(prefix string, listKeys map[string]bool, input *EnvironmentInput) koanf.Provider {
+func envProvider(prefix string, listKeys map[string]bool, input EnvironmentInput) koanf.Provider {
+	var environ func() []string
+	if input != nil {
+		environ = func() []string { return input }
+	}
 	return env.Provider(Delim, env.Opt{
 		Prefix:      prefix,
-		EnvironFunc: input.environ(prefix),
+		EnvironFunc: environ,
 		TransformFunc: func(s string, value string) (string, any) {
 			key := EnvKey(s, prefix)
 			if listKeys[key] {

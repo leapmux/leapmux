@@ -139,7 +139,6 @@ export function newTestChannelManager(transport: ChannelTransport, opts: TestCha
   const record: TestSessionHost = { host, ports: [] }
   hosts.add(record)
   const manager = new ChannelManager(transport, {
-    keyPins: acceptingKeyPins(),
     workerTrustScope: readTestScope,
     ...managerOpts,
     spawnSessionWorker: () => {
@@ -510,7 +509,6 @@ export class ChannelManagerTestHarness {
         idleRekeyIntervalMs: 0,
       },
       installWakeListener: false,
-      keyPins: acceptingKeyPins(),
     })
   }
 
@@ -878,7 +876,6 @@ export function makeIdentityCipherManager(
       idleRekeyIntervalMs: 0,
     },
     installWakeListener: false,
-    keyPins: acceptingKeyPins(),
     ...opts,
   })
 }

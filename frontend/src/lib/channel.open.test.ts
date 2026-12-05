@@ -9,6 +9,7 @@ import {
   INNER_ENVELOPE_HEADROOM,
   MAX_CHUNK_SIZE,
   MAX_CONFIGURABLE_MESSAGE_SIZE,
+  P521_PUBLIC_KEY_SIZE,
 } from '~/generated/contracts/wire'
 import {
   EncryptionMode,
@@ -89,6 +90,41 @@ describe('ChannelManager openChannel', () => {
       expect(resolve).not.toHaveBeenCalled()
       expect(handshake1).not.toHaveBeenCalled()
       expect(open).not.toHaveBeenCalled()
+    }
+    finally {
+      manager.closeAll()
+    }
+  })
+
+  it('refuses an uncompressed off-curve Worker point before resolving a distinct pin', async () => {
+    const workerId = 'off-curve'
+    const pin = {
+      publicKeyHex: testKeyPinHex('13'),
+      firstSeen: 1,
+    }
+    await seedKeyPin(workerId, pin)
+    const params = await h.transport.getWorkerHandshakeParams(workerId)
+    const p521PublicKey = new Uint8Array(P521_PUBLIC_KEY_SIZE)
+    p521PublicKey[0] = 4
+    vi.spyOn(h.transport, 'getWorkerHandshakeParams').mockResolvedValue({
+      ...params,
+      keys: { ...params.keys, p521PublicKey },
+    })
+    const confirm = vi.fn()
+    const pins = acceptingKeyPins(confirm)
+    const resolve = vi.spyOn(pins, 'resolve')
+    const open = vi.spyOn(h.transport, 'openChannel')
+    const manager = newTestChannelManager(h.transport, { keyPins: pins })
+    try {
+      await expect(manager.openChannel(workerId)).rejects.toMatchObject({
+        source: 'transport',
+        disconnected: false,
+        message: expect.stringMatching(/Invalid Worker P-521 public key: .*not on curve/),
+      })
+      expect(resolve).not.toHaveBeenCalled()
+      expect(confirm).not.toHaveBeenCalled()
+      expect(open).not.toHaveBeenCalled()
+      expect((await readKeyPinState()).pins[workerId]).toEqual(pin)
     }
     finally {
       manager.closeAll()
@@ -733,15 +769,16 @@ describe('ChannelManager openChannel', () => {
       rpcTimeoutFn: () => 20,
     })
     try {
-      const openPromise = brokenMgr.openChannel('w1')
+      const failure = brokenMgr.openChannel('w1').catch((err: unknown) => err)
       await h.settle()
       await brokenWs.waitForOpenListener()
       brokenWs.simulateOpen()
-      await h.settle()
-      // The worker never answers the ping: the session is dead in at least one
-      // direction. The open must fail rather than cache a broken channel.
-      await expect(openPromise).rejects.toThrow(`RPC call '${procedureOf(WorkerSystemService.method.ping)}' timed out`)
-      expect(brokenMgr.isOpen('ch-1')).toBe(false)
+      // The worker never answers the ping. The open must fail before it can
+      // make the channel available to callers.
+      expect(await failure).toMatchObject({
+        message: expect.stringContaining(`RPC call '${procedureOf(WorkerSystemService.method.ping)}' timed out`),
+      })
+      expect(brokenMgr.hasOpenChannel('w1')).toBe(false)
     }
     finally {
       brokenMgr.closeAll()
@@ -1384,6 +1421,145 @@ describe('ChannelManager openChannelForKeyReview', () => {
     }
   })
 
+  it('serializes a tunnel review with its expected key and cancellation behind an ordinary Ping', async () => {
+    const h = setup()
+    const liveKey = testKeyPinHex('02')
+    const tunnelKey = testKeyPinHex('01')
+    const operation = new AbortController()
+    await seedKeyPin('worker', { publicKeyHex: liveKey, firstSeen: 1 })
+    vi.mocked(h.transport.getWorkerHandshakeParams).mockResolvedValue(h.params(2))
+    h.confirmKeyPin.mockResolvedValue('accept')
+    try {
+      const ordinary = h.cm.openChannel('worker')
+      await waitForPendingChannel(h.cm, 'ch-1')
+
+      const review = h.cm.openChannelForKeyReview('worker', operation.signal, tunnelKey)
+      await settle()
+      expect(h.transport.getWorkerHandshakeParams).toHaveBeenCalledTimes(1)
+      expect(h.confirmKeyPin).not.toHaveBeenCalled()
+
+      const socket = await h.socket.promise
+      await simulatePingAcceptOnWs(socket, 'ch-1')
+      await expect(ordinary).resolves.toBe('ch-1')
+
+      await vi.waitFor(() => {
+        expect(h.confirmKeyPin).toHaveBeenCalledExactlyOnceWith('worker', tunnelKey, liveKey, expect.any(AbortSignal))
+      })
+      await waitForPendingChannel(h.cm, 'ch-2')
+      await simulatePingAcceptOnWs(socket, 'ch-2')
+      await expect(review).resolves.toMatchObject({ publicKeyHex: liveKey })
+    }
+    finally {
+      h.cm.closeAll()
+    }
+  })
+
+  it('does not share a plain review result with a historical tunnel review', async () => {
+    const h = setup()
+    const oldKey = testKeyPinHex('01')
+    const liveKey = testKeyPinHex('02')
+    const historicalKey = testKeyPinHex('03')
+    const firstDecision = deferred<KeyPinDecision>()
+    const secondDecision = deferred<KeyPinDecision>()
+    await seedKeyPin('worker', { publicKeyHex: oldKey, firstSeen: 1 })
+    vi.mocked(h.transport.getWorkerHandshakeParams).mockResolvedValue(h.params(2))
+    h.confirmKeyPin.mockReturnValueOnce(firstDecision.promise).mockReturnValueOnce(secondDecision.promise)
+    try {
+      const plain = h.cm.openChannelForKeyReview('worker')
+      await vi.waitFor(() => expect(h.confirmKeyPin).toHaveBeenCalledTimes(1))
+      const specific = h.cm.openChannelForKeyReview('worker', new AbortController().signal, historicalKey)
+      await settle()
+      expect(h.transport.getWorkerHandshakeParams).toHaveBeenCalledTimes(1)
+
+      firstDecision.resolve('accept')
+      await waitForPendingChannel(h.cm, 'ch-1')
+      const socket = await h.socket.promise
+      await simulatePingAcceptOnWs(socket, 'ch-1')
+      await expect(plain).resolves.toMatchObject({ publicKeyHex: liveKey })
+
+      await vi.waitFor(() => {
+        expect(h.confirmKeyPin).toHaveBeenNthCalledWith(2, 'worker', historicalKey, liveKey, expect.any(AbortSignal))
+      })
+      secondDecision.resolve('accept')
+      await waitForPendingChannel(h.cm, 'ch-2')
+      await simulatePingAcceptOnWs(socket, 'ch-2')
+      await expect(specific).resolves.toMatchObject({ publicKeyHex: liveKey })
+      expect(h.transport.getWorkerHandshakeParams).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      h.cm.closeAll()
+    }
+  })
+
+  it('keeps overlapping tunnel reviews with different historical keys separate', async () => {
+    const h = setup()
+    const liveKey = testKeyPinHex('02')
+    const firstHistoricalKey = testKeyPinHex('01')
+    const secondHistoricalKey = testKeyPinHex('03')
+    const firstDecision = deferred<KeyPinDecision>()
+    const secondDecision = deferred<KeyPinDecision>()
+    await seedKeyPin('worker', { publicKeyHex: liveKey, firstSeen: 1 })
+    vi.mocked(h.transport.getWorkerHandshakeParams).mockResolvedValue(h.params(2))
+    h.confirmKeyPin.mockReturnValueOnce(firstDecision.promise).mockReturnValueOnce(secondDecision.promise)
+    try {
+      const first = h.cm.openChannelForKeyReview('worker', new AbortController().signal, firstHistoricalKey)
+      await vi.waitFor(() => expect(h.confirmKeyPin).toHaveBeenCalledTimes(1))
+      const second = h.cm.openChannelForKeyReview('worker', new AbortController().signal, secondHistoricalKey)
+      await settle()
+      expect(h.transport.getWorkerHandshakeParams).toHaveBeenCalledTimes(1)
+
+      firstDecision.resolve('accept')
+      await waitForPendingChannel(h.cm, 'ch-1')
+      const socket = await h.socket.promise
+      await simulatePingAcceptOnWs(socket, 'ch-1')
+      await expect(first).resolves.toMatchObject({ publicKeyHex: liveKey })
+
+      await vi.waitFor(() => {
+        expect(h.confirmKeyPin).toHaveBeenNthCalledWith(2, 'worker', secondHistoricalKey, liveKey, expect.any(AbortSignal))
+      })
+      secondDecision.resolve('accept')
+      await waitForPendingChannel(h.cm, 'ch-2')
+      await simulatePingAcceptOnWs(socket, 'ch-2')
+      await expect(second).resolves.toMatchObject({ publicKeyHex: liveKey })
+      expect(h.transport.getWorkerHandshakeParams).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      h.cm.closeAll()
+    }
+  })
+
+  it('does not let an obsolete review queue block the next identity generation', async () => {
+    const h = setup()
+    const oldLookup = deferred<ReturnType<typeof h.params>>()
+    const lookup = vi.mocked(h.transport.getWorkerHandshakeParams)
+    lookup.mockReturnValueOnce(oldLookup.promise).mockResolvedValue(h.params(2))
+    await seedKeyPin('worker', {
+      firstSeen: 1,
+      publicKeyHex: testKeyPinHex('01'),
+    })
+    h.confirmKeyPin.mockResolvedValue('accept')
+    try {
+      const obsolete = h.cm.openChannelForKeyReview('worker', new AbortController().signal, testKeyPinHex('03'))
+      const obsoleteResult = obsolete.catch((err: unknown) => err)
+      await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(1))
+
+      h.retireIdentity()
+      const current = h.cm.openChannelForKeyReview('worker', new AbortController().signal, testKeyPinHex('04'))
+      await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2))
+      await waitForPendingChannel(h.cm, 'ch-1')
+      await simulatePingAcceptOnWs(await h.socket.promise, 'ch-1')
+      await expect(current).resolves.toMatchObject({
+        publicKeyHex: testKeyPinHex('02'),
+      })
+
+      oldLookup.resolve(h.params(2))
+      expect(await obsoleteResult).toBeInstanceOf(Error)
+    }
+    finally {
+      h.cm.closeAll()
+    }
+  })
+
   it('preserves the explicit rejection and lets the next review prompt again', async () => {
     const h = setup()
     const previous = testKeyPinHex('01')
@@ -1396,7 +1572,7 @@ describe('ChannelManager openChannelForKeyReview', () => {
       expect(h.transport.openChannel).not.toHaveBeenCalled()
       expect((await readKeyPinState()).pins.worker?.publicKeyHex).toBe(previous)
 
-      const next = h.cm.openChannelForKeyReview('worker')
+      const next = h.cm.openChannelForKeyReview('worker', undefined, testKeyPinHex('03'))
       await waitForPendingChannel(h.cm, 'ch-1')
       await simulatePingAcceptOnWs(await h.socket.promise, 'ch-1')
       await expect(next).resolves.toEqual({
@@ -1408,6 +1584,7 @@ describe('ChannelManager openChannelForKeyReview', () => {
         },
       })
       expect(h.confirmKeyPin).toHaveBeenCalledTimes(2)
+      expect(h.confirmKeyPin).toHaveBeenLastCalledWith('worker', previous, candidate, expect.any(AbortSignal))
       expect((await readKeyPinState()).pins.worker?.publicKeyHex).toBe(candidate)
     }
     finally {
@@ -1415,7 +1592,45 @@ describe('ChannelManager openChannelForKeyReview', () => {
     }
   })
 
-  it('requires an existing pin when reviewing a key', async () => {
+  it('reviews the expected tunnel key when the current pin already matches the live announcement', async () => {
+    const h = setup()
+    const tunnelKey = testKeyPinHex('01')
+    const liveKey = testKeyPinHex('02')
+    const pin = { publicKeyHex: liveKey, firstSeen: 1 }
+    await seedKeyPin('worker', pin)
+    vi.mocked(h.transport.getWorkerHandshakeParams).mockResolvedValue(h.params(2))
+    const confirmed = deferred<KeyPinDecision>()
+    h.confirmKeyPin.mockReturnValue(confirmed.promise)
+    try {
+      const review = h.cm.openChannelForKeyReview('worker', undefined, tunnelKey)
+      const refusal = review.catch((err: unknown) => err)
+      await vi.waitFor(() => {
+        expect(h.transport.openChannel).not.toHaveBeenCalled()
+        expect(h.confirmKeyPin).toHaveBeenCalledExactlyOnceWith('worker', tunnelKey, liveKey, expect.any(AbortSignal))
+      })
+      confirmed.resolve('reject')
+      expect(await refusal).toBeInstanceOf(KeyPinRejectedError)
+      expect(h.transport.openChannel).not.toHaveBeenCalled()
+      expect((await readKeyPinState()).pins.worker).toEqual(pin)
+
+      h.confirmKeyPin.mockResolvedValueOnce('accept')
+      const accepted = h.cm.openChannelForKeyReview('worker', undefined, tunnelKey)
+      await waitForPendingChannel(h.cm, 'ch-1')
+      await simulatePingAcceptOnWs(await h.socket.promise, 'ch-1')
+      await expect(accepted).resolves.toMatchObject({
+        publicKeyHex: liveKey,
+        pinSnapshot: { pin, removalRevision: 0 },
+      })
+      expect(h.confirmKeyPin).toHaveBeenLastCalledWith('worker', tunnelKey, liveKey, expect.any(AbortSignal))
+      expect(h.confirmKeyPin).toHaveBeenCalledTimes(2)
+      expect((await readKeyPinState()).pins.worker).toEqual(pin)
+    }
+    finally {
+      h.cm.closeAll()
+    }
+  })
+
+  it('requires an existing pin when review has no historical key', async () => {
     const h = setup()
     try {
       await expect(h.cm.openChannelForKeyReview('worker')).rejects.toBeInstanceOf(KeyPinMissingReviewError)
@@ -1428,13 +1643,46 @@ describe('ChannelManager openChannelForKeyReview', () => {
     }
   })
 
-  it('reports a pin removed after review proof but before commit', async () => {
+  it('reviews a historical tunnel key when the browser pin is absent', async () => {
     const h = setup()
+    const historicalKey = testKeyPinHex('01')
+    const liveKey = testKeyPinHex('02')
+    vi.mocked(h.transport.getWorkerHandshakeParams).mockResolvedValue(h.params(2))
+    h.confirmKeyPin.mockResolvedValueOnce('reject').mockResolvedValueOnce('accept')
+    try {
+      await expect(h.cm.openChannelForFirstContactReview('worker', undefined, historicalKey)).rejects.toBeInstanceOf(KeyPinRejectedError)
+      expect(h.confirmKeyPin).toHaveBeenCalledWith('worker', historicalKey, liveKey, expect.any(AbortSignal))
+      expect((await readKeyPinState()).pins).toEqual({})
+
+      const accepted = h.cm.openChannelForFirstContactReview('worker', undefined, historicalKey)
+      await waitForPendingChannel(h.cm, 'ch-1')
+      await simulatePingAcceptOnWs(await h.socket.promise, 'ch-1')
+      await expect(accepted).resolves.toMatchObject({
+        publicKeyHex: liveKey,
+        pinSnapshot: {
+          pin: expect.objectContaining({ publicKeyHex: liveKey }),
+        },
+      })
+      expect(h.confirmKeyPin).toHaveBeenCalledTimes(2)
+      expect((await readKeyPinState()).pins.worker?.publicKeyHex).toBe(liveKey)
+    }
+    finally {
+      h.cm.closeAll()
+    }
+  })
+
+  it.each([false, true])('reports pin removal after proof with a changed tunnel key: %s', async (changedTunnelKey) => {
+    const h = setup()
+    const liveKey = testKeyPinHex('02')
+    const expectedKey = changedTunnelKey
+      ? testKeyPinHex('01')
+      : liveKey
     await seedKeyPin('worker', {
-      publicKeyHex: testKeyPinHex('02'),
+      publicKeyHex: liveKey,
       firstSeen: 1,
     })
     vi.mocked(h.transport.getWorkerHandshakeParams).mockResolvedValue(h.params(2))
+    h.confirmKeyPin.mockResolvedValueOnce('accept')
     const resolve = h.keyPins.resolve.bind(h.keyPins)
     vi.spyOn(h.keyPins, 'resolve').mockImplementationOnce(async (...args) => {
       const decision = await resolve(...args)
@@ -1452,8 +1700,9 @@ describe('ChannelManager openChannelForKeyReview', () => {
     })
 
     try {
-      const review = h.cm.openChannelForKeyReview('worker')
+      const review = h.cm.openChannelForKeyReview('worker', undefined, expectedKey)
       await waitForPendingChannel(h.cm, 'ch-1')
+      expect(h.confirmKeyPin).toHaveBeenCalledTimes(changedTunnelKey ? 1 : 0)
       await simulatePingAcceptOnWs(await h.socket.promise, 'ch-1')
       await expect(review).rejects.toBeInstanceOf(KeyPinMissingReviewError)
     }

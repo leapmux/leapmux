@@ -2,7 +2,7 @@ import type { EntropyVector } from '~/test-support/noiseVectors'
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js'
 import { describe, expect, it, vi } from 'vitest'
-import { NOISE_HANDSHAKE_SIGNATURE_LABEL, SLHDSA_SIG_SIZE } from '~/generated/contracts/wire'
+import { HANDSHAKE_MODE_SIZE, NOISE_HANDSHAKE_SIGNATURE_LABEL, P521_PUBLIC_KEY_SIZE, SLHDSA_SIG_SIZE } from '~/generated/contracts/wire'
 import { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
 import { allZero, entropy, expectHandshakeFrames, handshakeStateIsZero, handshakeVector, handshakeVectors, readNoiseVectors, vectorKeys } from '~/test-support/noiseVectors'
 import { concatBytes } from './bytes'
@@ -106,12 +106,23 @@ describe('hybrid Noise handshake', () => {
     expectStateZero(handshakeState)
   })
 
-  it.each([0, 2, 100, 0x8000_0000, 0xFFFF_FFFF])('refuses an invalid echoed mode %i', async (mode) => {
+  it.each([0, 2, 100, 0x8000_0000, 0xFFFF_FFFF])('refuses an invalid echoed mode %i before checking an off-curve point', async (mode) => {
     const { handshakeState } = start()
     const message = hexToBytes(handshake.message2Hex)
     new DataView(message.buffer, message.byteOffset).setUint32(0, mode)
+    message.fill(0, HANDSHAKE_MODE_SIZE, HANDSHAKE_MODE_SIZE + P521_PUBLIC_KEY_SIZE)
+    message[HANDSHAKE_MODE_SIZE] = 4
     const verify = vi.fn()
     await expect(initiatorHandshake2(handshakeState, message, verify)).rejects.toThrow(/encryption mode/i)
+    expect(verify).not.toHaveBeenCalled()
+    expectStateZero(handshakeState)
+  })
+
+  it.each([0, 1, 2, HANDSHAKE_MODE_SIZE - 1])('refuses a mode prefix of %i bytes and zeroes the state', async (size) => {
+    const { handshakeState } = start()
+    const prefix = hexToBytes(handshake.message2Hex).subarray(0, size)
+    const verify = vi.fn()
+    await expect(initiatorHandshake2(handshakeState, prefix, verify)).rejects.toThrow('missing handshake encryption mode')
     expect(verify).not.toHaveBeenCalled()
     expectStateZero(handshakeState)
   })

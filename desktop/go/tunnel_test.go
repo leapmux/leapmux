@@ -1410,9 +1410,8 @@ func TestTunnelManager_UsesFixedPinOnCreateAndReconnect(t *testing.T) {
 			require.Nil(t, refused)
 			initialMismatch := keyMismatchOf(err)
 			require.NotNil(t, initialMismatch)
-			assert.NotEmpty(t, initialMismatch.ExpectedPublicKeyHex)
-			assert.NotEmpty(t, initialMismatch.PresentedPublicKeyHex)
-			assert.NotEqual(t, initialMismatch.ExpectedPublicKeyHex, initialMismatch.PresentedPublicKeyHex)
+			assert.Equal(t, testExpectedWorkerKeysHex, initialMismatch.ExpectedPublicKeyHex)
+			assert.Equal(t, testOtherWorkerKeysHex, initialMismatch.PresentedPublicKeyHex)
 			assert.Zero(t, binds.Load(), "a refused create must never bind")
 			assert.Empty(t, listTunnelRows(t, m, testTunnelOwner))
 
@@ -1456,12 +1455,31 @@ func TestTunnelManager_UsesFixedPinOnCreateAndReconnect(t *testing.T) {
 			rows := listTunnelRows(t, m, testTunnelOwner)
 			require.Len(t, rows, 1)
 			assert.Equal(t, info.ID, rows[0].ID)
-			assert.Equal(t, initialMismatch, rows[0].KeyMismatch)
+			require.NotNil(t, rows[0].KeyMismatch)
+			assert.Equal(t, testExpectedWorkerKeysHex, rows[0].KeyMismatch.ExpectedPublicKeyHex)
+			assert.Equal(t, testOtherWorkerKeysHex, rows[0].KeyMismatch.PresentedPublicKeyHex)
 			assert.Empty(t, listTunnelRows(t, m, "other-user"))
 			assert.EqualValues(t, 1, binds.Load())
 			listener, err := net.Listen("tcp", net.JoinHostPort(info.BindAddr, strconv.Itoa(info.BindPort)))
 			require.NoError(t, err, "the stopped tunnel must have released the listener before its hint")
-			require.NoError(t, listener.Close())
+			portReservation = listener
+			replacementCfg := cfg
+			replacementCfg.ExpectedWorkerKeysHex = testOtherWorkerKeysHex
+			replacementCfg.ReplacesTunnelID = info.ID
+			announcements <- testOtherWorkerKeysHex
+			replacementInfo, err := m.CreateTunnel(t.Context(), t.Context(), replacementCfg)
+			require.NoError(t, err)
+			assert.NotEqual(t, info.ID, replacementInfo.ID)
+			select {
+			case <-changed:
+			default:
+				t.Fatal("a successful replacement must publish one list invalidation")
+			}
+			rows = listTunnelRows(t, m, testTunnelOwner)
+			require.Len(t, rows, 1)
+			assert.Equal(t, replacementInfo.ID, rows[0].ID)
+			assert.Nil(t, rows[0].KeyMismatch)
+			assert.EqualValues(t, 2, binds.Load())
 		})
 	}
 }
@@ -2279,8 +2297,12 @@ func TestNativeTunnelTransfersAfterAWorkerKeyRefusal(t *testing.T) {
 	config.ChannelEpoch = manager.currentEpoch()
 	refused := config
 	refused.ExpectedWorkerKeysHex = testOtherWorkerKeysHex
-	_, err = manager.CreateTunnel(ctx, ctx, refused)
-	require.ErrorAs(t, err, new(*tunnelpkg.WorkerKeyMismatchError))
+	refusedTunnel, err := manager.CreateTunnel(ctx, ctx, refused)
+	var mismatch *tunnelpkg.WorkerKeyMismatchError
+	require.ErrorAs(t, err, &mismatch)
+	require.Nil(t, refusedTunnel)
+	assert.Equal(t, testOtherWorkerKeysHex, mismatch.ExpectedPublicKeyHex)
+	assert.Equal(t, verifiedBundle, mismatch.PresentedPublicKeyHex)
 	require.Empty(t, listTunnelRows(t, manager, instance.UserID))
 
 	second, err := manager.CreateTunnel(ctx, ctx, config)

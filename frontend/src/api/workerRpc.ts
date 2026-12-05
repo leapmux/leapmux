@@ -174,12 +174,22 @@ export async function resolveTunnelTrust(workerId: string, scope: WorkerTrustSco
   return verified.pin.publicKeyHex
 }
 
-export async function refreshWorkerTrustForTunnel(workerId: string, scope: WorkerTrustScope, operationSignal?: AbortSignal): Promise<TunnelKeyApproval> {
-  return reviewWorkerTrustForTunnel(workerId, scope, operationSignal, false)
+export async function refreshWorkerTrustForTunnel(
+  workerId: string,
+  scope: WorkerTrustScope,
+  operationSignal?: AbortSignal,
+  expectedPublicKeyHex?: string,
+): Promise<TunnelKeyApproval> {
+  return reviewWorkerTrustForTunnel(workerId, scope, operationSignal, false, expectedPublicKeyHex)
 }
 
-export async function establishWorkerTrustForTunnel(workerId: string, scope: WorkerTrustScope, operationSignal?: AbortSignal): Promise<TunnelKeyApproval> {
-  return reviewWorkerTrustForTunnel(workerId, scope, operationSignal, true)
+export async function establishWorkerTrustForTunnel(
+  workerId: string,
+  scope: WorkerTrustScope,
+  operationSignal?: AbortSignal,
+  expectedPublicKeyHex?: string,
+): Promise<TunnelKeyApproval> {
+  return reviewWorkerTrustForTunnel(workerId, scope, operationSignal, true, expectedPublicKeyHex)
 }
 
 async function reviewWorkerTrustForTunnel(
@@ -187,11 +197,12 @@ async function reviewWorkerTrustForTunnel(
   scope: WorkerTrustScope,
   operationSignal: AbortSignal | undefined,
   firstContact: boolean,
+  expectedPublicKeyHex?: string,
 ): Promise<TunnelKeyApproval> {
   const expectedUserId = requireTunnelTrustAccount(scope)
   const review = firstContact
-    ? await channelManager.openChannelForFirstContactReview(workerId, operationSignal)
-    : await channelManager.openChannelForKeyReview(workerId, operationSignal)
+    ? await channelManager.openChannelForFirstContactReview(workerId, operationSignal, expectedPublicKeyHex)
+    : await channelManager.openChannelForKeyReview(workerId, operationSignal, expectedPublicKeyHex)
   requireTunnelTrustAccount(scope)
   if (review.scope !== scope)
     throw new TunnelKeyApprovalExpiredError()

@@ -121,19 +121,22 @@ export const tunnelIcon = style({
  */
 export const tunnelStopped = style({
   paddingLeft: '20px',
-  paddingBottom: 'var(--space-2)',
+  paddingBottom: 'var(--space-1)',
   display: 'flex',
   flexDirection: 'column',
-  gap: 'var(--space-2)',
+  gap: 'var(--space-1)',
 })
 
 export const tunnelStoppedReason = style({
-  color: 'var(--danger)',
+  color: 'var(--danger-text)',
+  fontSize: 'var(--text-8)',
+  lineHeight: 'var(--leading-normal)',
 })
 
 export const tunnelStoppedActions = style({
   display: 'flex',
-  gap: 'var(--space-2)',
+  flexWrap: 'wrap',
+  gap: 'var(--space-1)',
 })
 
 export const emptyWrap = style({

@@ -986,7 +986,7 @@ func TestConnect_SendsWorkerIdentityFirst(t *testing.T) {
 	defer cancel()
 	stream := dialWorkerOverUnixSocket(t, ctx, env.mux, regResp.GetAuthToken())
 	// The worker sends its hello before the Hub greets it.
-	require.NoError(t, stream.Send(helloRequest(classicHello(0x31))))
+	require.NoError(t, stream.Send(helloRequest(postQuantumHello(0x31))))
 
 	first, err := stream.Receive()
 	require.NoError(t, err)
@@ -1031,7 +1031,7 @@ func openAdminWorkerStream(t *testing.T, env *regKeyEnv) (*workerTestPeer, *stor
 	t.Cleanup(cancel)
 	stream := dialWorker(t, ctx, env.server, regResp.GetAuthToken())
 	t.Cleanup(func() { _ = stream.Close() })
-	require.NoError(t, stream.Send(helloRequest(classicHello(0x31))))
+	require.NoError(t, stream.Send(helloRequest(postQuantumHello(0x31))))
 	return stream, worker
 }
 
@@ -1833,7 +1833,7 @@ func TestConnect_FencedRegistryRefusesWithServiceRestart(t *testing.T) {
 	// The registry is fenced before this stream opens, and the Hub reads the
 	// hello before Register refuses the connection, so this Send normally
 	// succeeds. The close frame carries the refusal.
-	require.NoError(t, stream.Send(helloRequest(classicHello(0x31))))
+	require.NoError(t, stream.Send(helloRequest(postQuantumHello(0x31))))
 
 	_, err = stream.Receive()
 	require.Error(t, err, "a fenced registry must refuse the connection, not hold the stream open")
@@ -2095,9 +2095,9 @@ func TestConnectAndDisconnectNotifyTheOwnersUserEvents(t *testing.T) {
 		return stream
 	}
 
-	// Both connections present the ONE key set the worker registered, in two
-	// modes: the pin is about the keys, not the cipher choice.
-	first := connectStream(classicHello(0x31))
+	// Both connections present the one registered key set and the supported
+	// mode. Replacement changes the connection membership alone.
+	first := connectStream(postQuantumHello(0x31))
 	requireWorkersChanged(t, events, "the owner heard nothing when the worker came online")
 	// The hub announces after Register published the connection.
 	assert.True(t, env.wMgr.OnlineForTrustedPath(workerID), "a list read after the announcement shows the worker online")
@@ -2181,10 +2181,13 @@ func TestRegisterRefusesAnIncompleteKeySetWithoutConsumingTheKey(t *testing.T) {
 	for name, keys := range map[string]*leapmuxv1.WorkerPublicKeys{
 		"keys absent":      nil,
 		"a short p521 key": cloneWith(func(k *leapmuxv1.WorkerPublicKeys) { k.P521 = k.P521[:16] }),
-		// The right size, but a low-order point: every handshake fails at its
-		// DH, so the pin would leave the worker unreachable.
-		"a low-order p521 key": cloneWith(func(k *leapmuxv1.WorkerPublicKeys) {
+		"a bad p521 prefix": cloneWith(func(k *leapmuxv1.WorkerPublicKeys) {
 			k.P521 = make([]byte, contracts.P521PublicKeySize)
+		}),
+		// The exact SEC 1 width and prefix still need a point on P-521.
+		"an off-curve p521 key": cloneWith(func(k *leapmuxv1.WorkerPublicKeys) {
+			k.P521 = make([]byte, contracts.P521PublicKeySize)
+			k.P521[0] = 0x04
 		}),
 		"ML-KEM absent":  cloneWith(func(k *leapmuxv1.WorkerPublicKeys) { k.Mlkem = nil }),
 		"SLH-DSA absent": cloneWith(func(k *leapmuxv1.WorkerPublicKeys) { k.Slhdsa = nil }),

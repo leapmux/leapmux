@@ -647,7 +647,7 @@ describe('BrowserChannelTransport createWebSocket', () => {
 describe('resolveTunnelTrust', () => {
   const workerId = 'worker'
   const savedPin = {
-    pin: { publicKeyHex: 'committed', firstSeen: 1000, pinId: '000000000000000000000000000003e8' },
+    pin: { publicKeyHex: 'committed', firstSeen: 1000 },
     removalRevision: 0,
   }
 
@@ -711,14 +711,14 @@ describe('resolveTunnelTrust', () => {
     },
     {
       snapshot: {
-        pin: { publicKeyHex: 'committed', firstSeen: 3000, pinId: '00000000000000000000000000000bb8' },
+        pin: { publicKeyHex: 'committed', firstSeen: 3000 },
         removalRevision: 1,
       },
       message: 'Verify the Worker key again',
     },
     {
       snapshot: {
-        pin: { publicKeyHex: 'replacement', firstSeen: 1000, pinId: '000000000000000000000000000003e8' },
+        pin: { publicKeyHex: 'replacement', firstSeen: 1000 },
         removalRevision: 0,
       },
       message: 'Verify the Worker key again',
@@ -729,7 +729,7 @@ describe('resolveTunnelTrust', () => {
     const dispose = setExpectedUserId(() => scope)
     try {
       seams.reviewOpen.mockResolvedValueOnce({ publicKeyHex: 'committed', scope, pinSnapshot: savedPin })
-      const approval = await refreshWorkerTrustForTunnel(workerId, scope)
+      const approval = await refreshWorkerTrustForTunnel(workerId, scope, undefined, 'previous')
       expect(approval).toEqual({
         workerId,
         expectedUserId: 'account',
@@ -737,7 +737,7 @@ describe('resolveTunnelTrust', () => {
         publicKeyHex: 'committed',
         pinSnapshot: savedPin,
       })
-      expect(seams.reviewOpen).toHaveBeenCalledExactlyOnceWith(workerId, undefined)
+      expect(seams.reviewOpen).toHaveBeenCalledExactlyOnceWith(workerId, undefined, 'previous')
       seams.readPin.mockResolvedValueOnce(savedPin).mockResolvedValueOnce(snapshot)
       await expect(resolveTunnelTrust(workerId, scope, approval)).resolves.toBe('committed')
       await expect(resolveTunnelTrust(workerId, scope, approval)).rejects.toThrow(message)
@@ -755,7 +755,7 @@ describe('establishWorkerTrustForTunnel', () => {
     const scope = trustScope('account', 3)
     const dispose = setExpectedUserId(() => scope)
     const pinSnapshot = {
-      pin: { publicKeyHex: 'committed', firstSeen: 1000, pinId: '000000000000000000000000000003e8' },
+      pin: { publicKeyHex: 'committed', firstSeen: 1000 },
       removalRevision: 4,
     }
     seams.firstContactOpen.mockResolvedValueOnce({ publicKeyHex: 'committed', scope, pinSnapshot })
@@ -767,7 +767,7 @@ describe('establishWorkerTrustForTunnel', () => {
         publicKeyHex: 'committed',
         pinSnapshot,
       })
-      expect(seams.firstContactOpen).toHaveBeenCalledExactlyOnceWith('worker', undefined)
+      expect(seams.firstContactOpen).toHaveBeenCalledExactlyOnceWith('worker', undefined, undefined)
     }
     finally {
       dispose()

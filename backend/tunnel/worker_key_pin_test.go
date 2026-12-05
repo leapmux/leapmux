@@ -14,9 +14,8 @@ import (
 	"github.com/leapmux/leapmux/internal/workerkeys"
 )
 
-// compositeHexOf returns the exact composite hex encoding of a generated key
-// set: p521 || mlkem || slhdsa, hex-encoded -- the encoding
-// NewExpectedWorkerKeyPin decodes.
+// compositeHexOf assembles the generated P-521, ML-KEM, and SLH-DSA public
+// keys in bundle order, then encodes the bytes in hexadecimal.
 func compositeHexOf(t *testing.T) (string, *noiseutil.CompositeKeypair) {
 	t.Helper()
 	ck, err := noiseutil.GenerateCompositeKeypair()
@@ -99,6 +98,8 @@ func TestExpectedWorkerKeyPinRefusesADifferentSet(t *testing.T) {
 
 	var mismatch *WorkerKeyMismatchError
 	require.ErrorAs(t, err, &mismatch)
+	assert.Equal(t, compositeHex, mismatch.ExpectedPublicKeyHex)
+	assert.Equal(t, otherHex, mismatch.PresentedPublicKeyHex)
 	expected, err := workerkeys.Of(ck)
 	require.NoError(t, err)
 	assert.Equal(t, workerkeys.Fingerprint(expected), mismatch.ExpectedFingerprint)
@@ -122,6 +123,8 @@ func TestExpectedWorkerKeyPinMismatchSurvivesWrapping(t *testing.T) {
 
 	var mismatch *WorkerKeyMismatchError
 	require.ErrorAs(t, wrapped, &mismatch)
+	assert.Equal(t, compositeHex, mismatch.ExpectedPublicKeyHex)
+	assert.Equal(t, otherHex, mismatch.PresentedPublicKeyHex)
 	assert.NotEmpty(t, mismatch.ExpectedFingerprint)
 	assert.NotEmpty(t, mismatch.PresentedFingerprint)
 	assert.NotEqual(t, mismatch.ExpectedFingerprint, mismatch.PresentedFingerprint)

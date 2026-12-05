@@ -380,19 +380,10 @@ func Wire(p Params) *Wiring {
 
 	// Only now is the manager reachable from the connect loop.
 	p.Client.SetChannelMgr(channelMgr)
+	// Advertise the channel mode and the complete registered key bundle in
+	// the Worker hello.
 	p.Client.EncryptionMode = p.EncryptionMode
 	p.Client.PublicKeys = keys
-	// All three keys go out regardless of mode, because they are the
-	// worker's IDENTITY, not this session's cipher choice. What selects
-	// the handshake is EncryptionMode above, read on its own by
-	// startInitiatorHandshake (backend/tunnel/channel.go), so a classic
-	// worker advertising them still gets the classic handshake.
-	//
-	// Sending them only in post-quantum mode -- which the CLI did, and which
-	// unifying the two entry points spread to solo/desktop -- makes a classic
-	// worker's WorkerHello carry empty ML-KEM and SLH-DSA keys. The Hub refuses
-	// such a hello with InvalidArgument, because it pins the complete key set
-	// the worker registered with, so the worker could not connect at all.
 
 	// The Hub owns workers.registered_by and re-delivers it on every
 	// connect, so the worker never caches it. It arrives before any

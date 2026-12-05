@@ -1,7 +1,6 @@
 package workermgr
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -23,7 +22,7 @@ import (
 )
 
 // testHello is the WorkerHello every Conn in this package's tests is built
-// with: a classic-mode worker presenting the complete key set from
+// with: a Worker presenting the complete post-quantum key set from
 // workerkeystest. workermgrtest builds the same set from the same fixture,
 // because it imports this package and this package's tests cannot import it
 // back.
@@ -292,38 +291,30 @@ func TestConnFlushWaitsForEveryQueuedFrame(t *testing.T) {
 // neither the caller's hello nor a returned response is shared with it, so no
 // later write can make two answers for one connection disagree.
 func TestConnHandshakeIsAnImmutableSnapshot(t *testing.T) {
-	hello := &leapmuxv1.WorkerHello{
-		Keys: &leapmuxv1.WorkerPublicKeys{
-			P521:   bytes.Repeat([]byte{0x01}, 32),
-			Mlkem:  bytes.Repeat([]byte{0x02}, 1568),
-			Slhdsa: bytes.Repeat([]byte{0x03}, 64),
-		},
-		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
-	}
+	expected := testHello()
+	hello := testHello()
 	conn, _ := NewConn(context.Background(), func() {}, "w1", "u1", sendq.NewMaxBytesPoolForTest(), func(context.Context, *leapmuxv1.ConnectResponse) error {
 		return nil
 	}, nil, hello)
 	t.Cleanup(conn.Fence)
 
-	// Change the caller's hello after construction.
-	hello.EncryptionMode = leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM
-	hello.Keys.P521[0] = 0xff
+	changedKeys := workerkeystest.Keys(0x6b)
+	// Mutate both the hello fields and the key bytes that existed at construction.
+	hello.EncryptionMode = leapmuxv1.EncryptionMode(98)
+	copy(hello.Keys.P521, changedKeys.P521)
 	hello.Keys.Mlkem = nil
 
 	first := conn.Handshake()
-	assert.Equal(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, first.GetEncryptionMode())
-	assert.Equal(t, bytes.Repeat([]byte{0x01}, 32), first.GetKeys().GetP521())
-	assert.Len(t, first.GetKeys().GetMlkem(), 1568)
+	require.Equal(t, expected.GetEncryptionMode(), first.GetEncryptionMode())
+	require.True(t, proto.Equal(expected.GetKeys(), first.GetKeys()))
 
-	// Change a returned response.
-	first.EncryptionMode = leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM
-	first.Keys.P521[0] = 0xee
+	first.EncryptionMode = leapmuxv1.EncryptionMode(99)
+	copy(first.Keys.P521, changedKeys.P521)
 	first.Keys.Slhdsa = nil
 
 	second := conn.Handshake()
-	assert.Equal(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, second.GetEncryptionMode())
-	assert.Equal(t, bytes.Repeat([]byte{0x01}, 32), second.GetKeys().GetP521())
-	assert.Len(t, second.GetKeys().GetSlhdsa(), 64)
+	assert.Equal(t, expected.GetEncryptionMode(), second.GetEncryptionMode())
+	assert.True(t, proto.Equal(expected.GetKeys(), second.GetKeys()))
 }
 
 func TestNewConnRequiresAHello(t *testing.T) {

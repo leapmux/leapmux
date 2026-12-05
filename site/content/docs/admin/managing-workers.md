@@ -170,9 +170,16 @@ The `worker initialized` record on the Worker console prints the full key as `pu
 
 {{< screenshot src="worker-key-mismatch" alt="Worker public key changed dialog showing the expected and announced full public keys and SHA-256 digests" caption="Compare the announced key and digest with the Worker console before accepting." >}}
 
-If the browser presents a changed key, choose **Reject** until you can check the Worker host. Compare the announced key and SHA-256 digest with the console record. Choose **Accept** and confirm only when both values match. The pin changes after the Worker proves the key.
+If the browser presents a changed key, choose **Reject** until you can check the Worker host. Compare the announced key and SHA-256 digest with the console record. Reload the browser page, or restart LeapMux Desktop, and reopen the Worker to show the comparison again. Choose **Accept** and confirm only when both values match. The pin changes after the Worker proves the key. A stopped desktop tunnel can retry directly with **Verify Worker key**.
 
-The CLI and sibling Workers refuse an unexpected key. Use `leapmux worker pins get <worker>` or `leapmux daemon worker cross-worker-pins get <worker>` to inspect the stored pin. Remove the old pin only after checking the Worker console. Manage browser and Desktop pins under **Preferences → Advanced → Trusted worker keys**.
+The CLI and sibling Workers refuse an unexpected key. Compare the `presented` SHA-256 digest in the refusal with `key_sha256` for the same `worker_id` on the target Worker's console. Remove the old pin only after the digests match. The client pins the new key after a successful signed handshake and encrypted Ping.
+
+| Pin store | List pinned Workers | Inspect a stored pin | Remove a stale pin after verification |
+| --- | --- | --- | --- |
+| Direct CLI on the machine that made the connection | `leapmux worker pins list` | `leapmux worker pins get <worker>` | `leapmux worker pins remove <worker>` |
+| Sibling pins on the initiating Worker host | `leapmux daemon worker cross-worker-pins list` | `leapmux daemon worker cross-worker-pins get <worker-id>` | `leapmux daemon worker cross-worker-pins remove <worker-id>` |
+
+For the direct CLI, use the same Hub as the refused connection. Pass `--hub <url>` when it used a different Hub from your CLI default. For sibling pins, select the initiating Worker instance with `--data-dir` or `--config` when needed. Use the full ID from the list for `<worker-id>`. Manage browser and Desktop pins under **Preferences → Advanced → Trusted worker keys**.
 
 See [Cryptography & Key Architecture](/docs/admin/cryptography/#pinning-verification-and-audit) for trust stores and tunnel admission. SSH-hosted Workers also use OpenSSH host-key verification through the gateway's `known_hosts` file.
 

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
@@ -40,6 +41,33 @@ func (s EnvironmentSources) Merge() map[string]string {
 	maps.Copy(values, s.File)
 	maps.Copy(values, s.Saved)
 	return values
+}
+
+// OverlayEnvironment returns the inherited environment with the managed values
+// applied using the platform's rules for matching variable names.
+func OverlayEnvironment(inherited []string, overrides map[string]string) []string {
+	return overlayEnvironment(inherited, overrides, runtime.GOOS == "windows")
+}
+
+func overlayEnvironment(inherited []string, overrides map[string]string, caseInsensitive bool) []string {
+	remaining := maps.Clone(overrides)
+	effective := make([]string, 0, len(inherited)+len(overrides))
+	for _, entry := range inherited {
+		name, _, _ := strings.Cut(entry, "=")
+		key := environmentKey(name, caseInsensitive)
+		if value, replaced := remaining[key]; replaced {
+			effective = append(effective, key+"="+value)
+			delete(remaining, key)
+		} else {
+			effective = append(effective, entry)
+		}
+	}
+	// Preserve the order of inherited entries. Append new entries in a fixed
+	// order so config keys with multiple raw spellings resolve consistently.
+	for _, name := range slices.Sorted(maps.Keys(remaining)) {
+		effective = append(effective, name+"="+remaining[name])
+	}
+	return effective
 }
 
 // LoadEnvironmentSources reads and validates both managed environment sources.

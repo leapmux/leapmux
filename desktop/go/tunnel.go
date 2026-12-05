@@ -73,6 +73,9 @@ type TunnelConfig struct {
 	// fenced on a listing that a reset has since invalidated is refused before
 	// a listener is bound or a channel opened.
 	ChannelEpoch string
+	// ReplacesTunnelID is a stopped mismatch row removed only after this create
+	// has bound and registered its successor.
+	ReplacesTunnelID string
 }
 
 // validateAndNormalize checks the config's required fields and fills in the
@@ -377,6 +380,12 @@ func (m *TunnelManager) CreateTunnel(operationCtx, lifetimeCtx context.Context, 
 	if err := m.awaitAdmission(operationCtx, lifetimeCtx, admittedEpoch); err != nil {
 		return nil, err
 	}
+	m.mu.Lock()
+	replacement, err := m.replacementTunnelLocked(cfg)
+	m.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	expect := channelExpectation{
 		userID:        cfg.ExpectedUserID,
 		keysHex:       cfg.ExpectedWorkerKeysHex,
@@ -398,6 +407,16 @@ func (m *TunnelManager) CreateTunnel(operationCtx, lifetimeCtx context.Context, 
 	if err := m.checkAdmissionLocked(operationCtx, lifetimeCtx, admittedEpoch); err != nil {
 		m.mu.Unlock()
 		return nil, err
+	}
+	if replacement != nil {
+		current, replacementErr := m.replacementTunnelLocked(cfg)
+		if replacementErr != nil || current != replacement {
+			m.mu.Unlock()
+			if replacementErr != nil {
+				return nil, replacementErr
+			}
+			return nil, fmt.Errorf("the stopped tunnel changed while its replacement was opening")
+		}
 	}
 	listener, err := m.listen("tcp", bindAddr)
 	if err != nil {
@@ -435,6 +454,10 @@ func (m *TunnelManager) CreateTunnel(operationCtx, lifetimeCtx context.Context, 
 		admittedEpoch: admittedEpoch,
 	}
 	m.tunnels[tunnelID] = t
+	if replacement != nil {
+		replacement.state = tunnelRemoving
+		delete(m.tunnels, replacement.info.ID)
+	}
 	m.mu.Unlock()
 
 	if cfg.Type == tunnelTypeSocks5 {
@@ -452,6 +475,23 @@ func (m *TunnelManager) CreateTunnel(operationCtx, lifetimeCtx context.Context, 
 		m.onChanged()
 	}
 	return &info, nil
+}
+
+func (m *TunnelManager) replacementTunnelLocked(cfg TunnelConfig) (*tunnel, error) {
+	if cfg.ReplacesTunnelID == "" {
+		return nil, nil
+	}
+	replaced := m.tunnels[cfg.ReplacesTunnelID]
+	if replaced == nil || replaced.state != tunnelStoppingForMismatch || replaced.info.KeyMismatch == nil {
+		return nil, fmt.Errorf("the tunnel being replaced is no longer stopped by a Worker key mismatch")
+	}
+	if replaced.info.WorkerID != cfg.WorkerID || replaced.expect.userID != cfg.ExpectedUserID {
+		return nil, fmt.Errorf("the tunnel being replaced belongs to another Worker or user")
+	}
+	if replaced.info.KeyMismatch.PresentedPublicKeyHex != cfg.ExpectedWorkerKeysHex {
+		return nil, fmt.Errorf("the approved Worker key no longer matches the stopped tunnel")
+	}
+	return replaced, nil
 }
 
 // awaitAdmission waits for any older epoch to finish cleanup. The lock

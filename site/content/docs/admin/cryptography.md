@@ -108,10 +108,10 @@ The full key is lowercase hexadecimal for the 133-byte P-521 point, 1,568-byte M
 | Client | Local trust | What happens on a key change |
 | --- | --- | --- |
 | **Browser and Desktop** | Per-account IndexedDB trust store | Compare the announced public key and SHA-256 digest with the Worker console. Choose **Accept** only after they match. |
-| **Worker to sibling Worker** | `<data_dir>/cross_worker_pins.json` | Inspect the stored pin with `leapmux daemon worker cross-worker-pins get`. Remove it after confirming the Worker keys. |
-| **`leapmux` CLI** | `<config-dir>/<scheme>_<hub-host>/pins.json` | Inspect the stored pin with `leapmux worker pins get`. Remove it after confirming the Worker keys. |
+| **Worker to sibling Worker** | `<data_dir>/cross_worker_pins.json` | The initiating Worker refuses the key and reports the presented SHA-256 digest. |
+| **`leapmux` CLI** | `<config-dir>/<scheme>_<hub-host>/pins.json` | The CLI refuses the key and reports the presented SHA-256 digest. |
 
-Clients automatically pin an unpinned Worker after the signature and encrypted Ping succeed. Browser pins expire after a year of inactivity. To remove a pin, open **Preferences → Advanced → Trusted worker keys**.
+Clients automatically pin an unpinned Worker after the signature and encrypted Ping succeed. All browser pins for an account expire together after a year without access to that account's pin store. To remove a browser pin, open **Preferences → Advanced → Trusted worker keys**. For the CLI and sibling Worker pin commands, see [Managing Workers](/docs/admin/managing-workers/#tofu-key-pinning).
 
 A browser that loads code from the Hub relies on the integrity of that code. The Hub authenticates the caller and determines the access scope of each channel.
 

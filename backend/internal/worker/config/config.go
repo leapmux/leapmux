@@ -281,7 +281,7 @@ type LoadOptions struct {
 	// and shows; config is always registered. The config file and
 	// LEAPMUX_WORKER_* variables still reach every key.
 	CLIFlags    []string
-	Environment *internalconfig.EnvironmentInput
+	Environment internalconfig.EnvironmentInput
 }
 
 // Load parses worker configuration from defaults, config file, env vars, and CLI flags.
@@ -378,6 +378,50 @@ func (f *Flags) Register(fs *pflag.FlagSet) {
 // configuration: the defaults, then the config file, then the environment,
 // then the flags that the command line set.
 func (f *Flags) Load(fs *pflag.FlagSet) (*Config, error) {
+	k, configPath, err := f.loadSources(fs)
+	if err != nil {
+		return nil, err
+	}
+
+	var cfg Config
+	if err := internalconfig.Unmarshal(k, &cfg); err != nil {
+		return nil, fmt.Errorf("unmarshal config: %w", err)
+	}
+
+	// Resolve the timeouts before anything reads one.
+	cfg.applyDurationDefaults()
+
+	// Resolve relative data_dir against config file directory.
+	cfg.DataDir = internalconfig.ResolveDataDir(cfg.DataDir, configPath, defaultConfigDir)
+
+	return &cfg, nil
+}
+
+// SelectDataDirectory resolves an instance without decoding its runtime settings.
+func (f *Flags) SelectDataDirectory(fs *pflag.FlagSet) (string, error) {
+	k, configPath, err := f.loadSources(fs)
+	if err != nil {
+		return "", err
+	}
+	return internalconfig.SelectDataDirectory(k, configPath, defaultConfigDir)
+}
+
+// SelectEncryptionMode resolves only the launch mode for native preflight.
+func (f *Flags) SelectEncryptionMode(fs *pflag.FlagSet) (leapmuxv1.EncryptionMode, error) {
+	k, _, err := f.loadSources(fs)
+	if err != nil {
+		return leapmuxv1.EncryptionMode_ENCRYPTION_MODE_UNSPECIFIED, err
+	}
+	var selection struct {
+		EncryptionMode string `koanf:"encryption_mode"`
+	}
+	if err := internalconfig.Unmarshal(k, &selection); err != nil {
+		return leapmuxv1.EncryptionMode_ENCRYPTION_MODE_UNSPECIFIED, fmt.Errorf("unmarshal config: %w", err)
+	}
+	return ParseEncryptionMode(selection.EncryptionMode)
+}
+
+func (f *Flags) loadSources(fs *pflag.FlagSet) (*koanf.Koanf, string, error) {
 	configPath := fs.Lookup("config").Value.String()
 
 	fieldMap := make(map[string]string, len(workerFlagDefs))
@@ -396,21 +440,9 @@ func (f *Flags) Load(fs *pflag.FlagSet) (*Config, error) {
 	// The worker has no list-typed environment variable: every key it reads
 	// holds one value.
 	if err := internalconfig.Load(k, defaults, configPath, EnvironmentPrefix, nil, fp, f.opts.Environment); err != nil {
-		return nil, fmt.Errorf("load config: %w", err)
+		return nil, "", fmt.Errorf("load config: %w", err)
 	}
-
-	var cfg Config
-	if err := internalconfig.Unmarshal(k, &cfg); err != nil {
-		return nil, fmt.Errorf("unmarshal config: %w", err)
-	}
-
-	// Resolve the timeouts before anything reads one.
-	cfg.applyDurationDefaults()
-
-	// Resolve relative data_dir against config file directory.
-	cfg.DataDir = internalconfig.ResolveDataDir(cfg.DataDir, configPath, defaultConfigDir)
-
-	return &cfg, nil
+	return k, configPath, nil
 }
 
 // Validate checks the configuration and ensures required directories exist.

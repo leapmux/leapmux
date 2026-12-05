@@ -133,6 +133,7 @@ export class ChannelPool<T extends PooledChannel = PooledChannel> {
     scope: ChannelOpenScope,
     factory: () => Promise<string>,
     mode: ChannelOpenMode = 'ordinary',
+    shareSameMode = true,
   ): Promise<string> {
     scope.assertCurrent()
     let flights = this.openingChannels.get(scope)
@@ -146,6 +147,13 @@ export class ChannelPool<T extends PooledChannel = PooledChannel> {
     const flightMode = mode === 'first-contact-review'
       ? 'firstContactReview'
       : mode
+    const sameMode = flights[flightMode].get(workerId)
+    if (!shareSameMode && sameMode !== undefined) {
+      return sameMode.then(
+        () => this.dedupeOpen(workerId, scope, factory, mode, false),
+        () => this.dedupeOpen(workerId, scope, factory, mode, false),
+      )
+    }
     const previous = Object.entries(flights)
       .filter(([candidate]) => candidate !== flightMode)
       .map(([, cache]) => cache.get(workerId))

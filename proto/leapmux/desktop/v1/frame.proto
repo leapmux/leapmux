@@ -573,6 +573,10 @@ message TunnelConfig {
   string expected_worker_keys_hex = 7;
   string expected_user_id = 8;
   string channel_epoch = 9;
+  // A stopped mismatch row that this successful create replaces. Empty for a
+  // new tunnel. The sidecar removes the stopped row only after the new listener
+  // is bound and registered.
+  string replaces_tunnel_id = 10;
 }
 
 message TunnelInfo {

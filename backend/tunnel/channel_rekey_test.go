@@ -787,39 +787,72 @@ func TestChannelRekeyDuplicateAckDoesNotDoubleRotate(t *testing.T) {
 	assert.Equal(t, recvNonce+1, ch.session.Receive.Nonce(), "Receive advances once for the duplicate Ack decrypt only")
 }
 
-// TestChannelRekeyAckWithBadResponderEphemeralCancels proves the fresh-DH
-// agreement is fail-closed: a RekeyAck whose dh_pub is not a valid 32-byte
-// P521 point must not rotate keys onto an attacker-controllable derivation.
-// The channel cancels and the waiting sender observes a terminal error rather
-// than a retryable Reject.
+// A RekeyAck must carry a valid 133-byte uncompressed P-521 point. Refuse an
+// invalid point even when the Worker supplies a valid ML-KEM ciphertext.
 func TestChannelRekeyAckWithBadResponderEphemeralCancels(t *testing.T) {
-	ch, peer, peerWS, _ := pairedRekeyChannel(t)
-	ch.rekey.lastRekeyAt = time.Now().Add(-contracts.SessionKeyMaxAge - time.Second)
+	offCurve := make([]byte, contracts.P521PublicKeySize)
+	offCurve[0] = 4 // Uncompressed SEC 1 prefix. The point (0, 0) is off-curve.
+	for _, tc := range []struct {
+		name      string
+		point     []byte
+		wantError string
+	}{
+		{"truncated point", offCurve[:len(offCurve)-1], "P-521 public key is 132 bytes, want 133"},
+		{"off-curve point", offCurve, "invalid P-521 public key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ch, peer, peerWS, workerKey := pairedRekeyChannel(t, rekeyChannelOption{apply: func(ch *Channel) {
+				ch.closeFinished = make(chan struct{})
+			}})
+			ch.rekey.lastRekeyAt = time.Now().Add(-contracts.SessionKeyMaxAge - time.Second)
+			done := make(chan error, 1)
+			go func() { done <- ch.ensureRekeyed(context.Background()) }()
+			corr, request := awaitRekeyRequest(t, peer, peerWS)
+			pqSecret, ciphertext, err := noiseutil.AnswerRekeyPQ(workerKey.MlkemDecapsulationKey,
+				request.GetMlkemStaticCt(), request.GetMlkemEphemeralPub())
+			require.NoError(t, err)
+			noiseutil.Zero(pqSecret)
 
-	done := make(chan error, 1)
-	go func() {
-		done <- ch.ensureRekeyed(context.Background())
-	}()
+			ch.mu.Lock()
+			material, attempt := ch.rekey.rekeyMaterial, ch.rekey.rekeyDone
+			ch.mu.Unlock()
+			require.NotNil(t, material)
+			require.NotNil(t, attempt)
+			initialSendNonce, initialReceiveNonce := ch.session.Send.Nonce(), ch.session.Receive.Nonce()
+			writePeerMessage(t, peer, peerWS, corr, &leapmuxv1.InnerMessage{
+				Kind: &leapmuxv1.InnerMessage_RekeyAck{RekeyAck: &leapmuxv1.RekeyAck{
+					DhPub:            tc.point,
+					MlkemEphemeralCt: ciphertext,
+				}},
+			})
 
-	corr, _ := awaitRekeyRequest(t, peer, peerWS)
-
-	// Ack with a too-short dh_pub: handleRekeyAck must reject it and close.
-	badPub := make([]byte, contracts.P521PublicKeySize-1)
-	pt, err := proto.Marshal(&leapmuxv1.InnerMessage{
-		Kind: &leapmuxv1.InnerMessage_RekeyAck{RekeyAck: &leapmuxv1.RekeyAck{
-			DhPub: badPub,
-		}},
-	})
-	require.NoError(t, err)
-	ct := sealChannelPlaintextForTunnel(t, peer, corr, pt)
-	require.NoError(t, channelwire.WriteChannelMessage(context.Background(), peerWS, ct))
-
-	select {
-	case err := <-done:
-		require.Error(t, err, "bad responder ephemeral must surface a terminal error")
-		assert.True(t, ch.Closed(), "bad responder ephemeral must cancel the channel")
-	case <-time.After(eventWaitLimit):
-		t.Fatal("ensureRekeyed did not complete after bad Ack")
+			select {
+			case err := <-done:
+				require.ErrorContains(t, err, "invalid rekey Ack public point: "+tc.wantError)
+				assert.True(t, ch.Closed(), "an invalid point must cancel the channel before waking the sender")
+			case <-time.After(eventWaitLimit):
+				t.Fatal("ensureRekeyed did not complete after the invalid Ack")
+			}
+			select {
+			case <-ch.closeFinished:
+			case <-time.After(eventWaitLimit):
+				t.Fatal("the receive loop did not clean up after the invalid Ack")
+			}
+			assert.Equal(t, initialSendNonce, ch.session.Send.Nonce(), "the send key must not rotate")
+			assert.Equal(t, initialReceiveNonce+1, ch.session.Receive.Nonce(), "the Ack advances the receive nonce without rotating the key")
+			select {
+			case <-attempt:
+			default:
+				t.Fatal("the invalid Ack did not disarm the rekey watchdog")
+			}
+			assert.Nil(t, ch.rekey.rekeyMaterial)
+			assert.Nil(t, ch.rekey.rekeyDone)
+			assert.Empty(t, ch.rekey.rekeyWaiters)
+			assert.Equal(t, make([]byte, contracts.P521PrivateKeySize), material.ephemeralScalar)
+			require.NotNil(t, material.pq)
+			assert.True(t, slices.Equal(material.pq.StaticCiphertext, make([]byte, contracts.MlkemCiphertextSize)),
+				"the rejected Ack must clear the ML-KEM offer")
+		})
 	}
 }
 

@@ -4,7 +4,7 @@ import type { HybridHandshakeState, RekeyPQOffer } from './noise-hybrid'
 import { fromBinary } from '@bufbuild/protobuf'
 import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js'
 import { describe, expect, it, vi } from 'vitest'
-import { DEFAULT_REJECT_BACKOFF_MS, MAX_CHUNK_SIZE, SESSION_KEY_HARD_CEILING_MS, SESSION_KEY_MAX_AGE_MS } from '~/generated/contracts/wire'
+import { DEFAULT_REJECT_BACKOFF_MS, MAX_CHUNK_SIZE, P521_PUBLIC_KEY_SIZE, SESSION_KEY_HARD_CEILING_MS, SESSION_KEY_MAX_AGE_MS } from '~/generated/contracts/wire'
 import { ChannelMessageFlags, ChannelMessageSchema, EncryptionMode, InnerMessageSchema } from '~/generated/proto/leapmux/v1/channel_pb'
 import { blankHybridHandshakeState } from '~/test-support/channelSessionDoubles'
 import { handshakeStateIsZero } from '~/test-support/noiseVectors'
@@ -673,81 +673,6 @@ describe('ChannelSession handleRekeyOutcome', () => {
     expect(cipher.send.rekeyWithSecret).not.toHaveBeenCalled()
   })
 
-  it('ends the session and zeroes the fresh secrets on an accept with a bad responder key', () => {
-    // The attacker-controlled-Ack path: an Ack whose responder ephemeral is the
-    // wrong size must end the session AND wipe the fresh secrets.
-    const cipher = mockCipher()
-    const ch = makeChannel({ session: cipher })
-    ch.rekeyWait = vi.fn()
-    ch.rekeyRequestId = 9
-    // ensureRekeyed installs rekeyAbort (the close/teardown funnel) whenever it
-    // arms a waiter; mirror that here so the bad-pub path's rekeyAbort?.() call
-    // has a real target. Like the real funnel, it clears the slot, so the
-    // dispose that ends the session finds nothing more to abort.
-    const rekeyAbort = vi.fn(() => {
-      ch.rekeyAbort = null
-      ch.rekeyWait = null
-      ch.rekeyRequestId = null
-    })
-    ch.rekeyAbort = rekeyAbort
-    const ePriv = generateP521Ephemeral().privateKey.slice()
-    const pq = filledPQOffer()
-    ch.rekeyMaterial = { ePriv, pq }
-    const { session, ended } = harness()
-
-    session.handleRekeyOutcome(ch, true, 0, 9, {
-      dhPub: new Uint8Array(7),
-      mlkemEphemeralCt: new Uint8Array(1568),
-    }) // wrong-size dh_pub
-
-    expect(ended).toHaveLength(1)
-    expect(ended[0]).toMatchObject({
-      source: 'transport',
-      message: 'rekey ack key agreement failed',
-      disconnected: false,
-    })
-    // The teardown funnels through rekeyAbort (clearRekeySlot + reject) rather
-    // than hand-nulling rekeyWait.
-    expect(rekeyAbort).toHaveBeenCalledOnce()
-    expect(allZero(ePriv)).toBe(true)
-    expectOfferZero(pq)
-    expect(cipher.send.destroy).toHaveBeenCalledOnce()
-  })
-
-  it('ends the session and zeroes the ephemeral key when the responder key is low-order', () => {
-    const cipher = mockCipher()
-    const ch = makeChannel({ session: cipher })
-    ch.rekeyWait = vi.fn()
-    ch.rekeyRequestId = 9
-    const rekeyAbort = vi.fn(() => {
-      ch.rekeyAbort = null
-      ch.rekeyWait = null
-      ch.rekeyRequestId = null
-    })
-    ch.rekeyAbort = rekeyAbort
-    const ePriv = generateP521Ephemeral().privateKey.slice()
-    ch.rekeyMaterial = {
-      ePriv,
-      pq: filledPQOffer(),
-    }
-    const { session, ended } = harness()
-
-    session.handleRekeyOutcome(ch, true, 0, 9, {
-      dhPub: new Uint8Array(32),
-      mlkemEphemeralCt: new Uint8Array(1568),
-    })
-
-    expect(ended).toHaveLength(1)
-    expect(ended[0]).toMatchObject({
-      source: 'transport',
-      message: 'rekey ack key agreement failed',
-      disconnected: false,
-    })
-    expect(rekeyAbort).toHaveBeenCalledOnce()
-    expect(allZero(ePriv)).toBe(true)
-    expect(cipher.send.destroy).toHaveBeenCalledOnce()
-  })
-
   it('ignores mismatched correlation ids', () => {
     const { session } = harness()
     const cipher = mockCipher()
@@ -964,10 +889,11 @@ describe('ChannelSession post-quantum rekey', () => {
     expect(request.mlkemEphemeralPub).toEqual(offer.ephemeralPublicKey)
     const responder = generateP521Ephemeral()
     const answer = ml_kem1024.encapsulate(request.mlkemEphemeralPub)
-    const expectedDH = p521SharedSecret(material.ePriv.slice(), responder.publicKey)
+    const expectedDH = p521SharedSecret(responder.privateKey, request.dhPub)
+    const expectedStaticPQ = ml_kem1024.decapsulate(request.mlkemStaticCt, worker.secretKey)
     const expectedPQ = ml_kem1024.decapsulate(answer.cipherText, offer.ephemeralSecretKey)
     const expectedPQPair = new Uint8Array([
-      ...offer.staticSharedSecret,
+      ...expectedStaticPQ,
       ...expectedPQ,
     ])
 
@@ -981,7 +907,12 @@ describe('ChannelSession post-quantum rekey', () => {
     expect(receivePQ).toEqual(expectedPQPair)
     expectOfferZero(offer)
     expect(allZero(material.ePriv)).toBe(true)
+    responder.privateKey.fill(0)
+    expectedDH.fill(0)
+    expectedStaticPQ.fill(0)
     expectedPQ.fill(0)
+    expectedPQPair.fill(0)
+    answer.sharedSecret.fill(0)
   })
 
   it('ends the session and zeroes the offer for a wrong-size Ack ciphertext', async () => {
@@ -1009,9 +940,13 @@ describe('ChannelSession post-quantum rekey', () => {
     expect(allZero(material.ePriv)).toBe(true)
   })
 
-  it('zeroes the offer when a low-order responder key makes derivation fail', async () => {
+  it.each([
+    { description: 'short', size: 32, cause: /P-521 public key is 32 bytes, want 133/ },
+    { description: 'off-curve', size: P521_PUBLIC_KEY_SIZE, cause: /bad point: is not on curve/ },
+  ])('refuses a $description P-521 Ack point and wipes the offer', async ({ size, cause }) => {
     const worker = workerKey()
-    const ch = agedChannel({ workerMlkemPub: worker.publicKey })
+    const cipher = mockCipher()
+    const ch = agedChannel({ workerMlkemPub: worker.publicKey, session: cipher })
     const { session, frames, ended } = harness()
     const pending = session.ensureRekeyed(ch)
     await yieldToEventLoop()
@@ -1019,13 +954,41 @@ describe('ChannelSession post-quantum rekey', () => {
     const material = ch.rekeyMaterial!
     const offer = material.pq!
     const answer = ml_kem1024.encapsulate(request.mlkemEphemeralPub)
-    session.handleRekeyOutcome(ch, true, 0, id, {
-      dhPub: new Uint8Array(32),
-      mlkemEphemeralCt: answer.cipherText,
-    })
-    await expect(pending).rejects.toMatchObject({ source: 'transport' })
+    const dhPub = new Uint8Array(size)
+    dhPub[0] = 4
+    const diagnostics = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      session.handleRekeyOutcome(ch, true, 0, id, {
+        dhPub,
+        mlkemEphemeralCt: answer.cipherText,
+      })
+      await expect(pending).rejects.toMatchObject({ source: 'transport' })
+      expect(diagnostics).toHaveBeenCalledWith(
+        '[channel]',
+        'rekey ack key agreement failed, closing channel',
+        expect.objectContaining({
+          error: expect.stringMatching(cause),
+        }),
+      )
+    }
+    finally {
+      diagnostics.mockRestore()
+      answer.sharedSecret.fill(0)
+    }
     expect(ended).toHaveLength(1)
-    expect(ended[0]).toMatchObject({ source: 'transport', disconnected: false })
+    expect(ended[0]).toMatchObject({
+      source: 'transport',
+      message: 'rekey ack key agreement failed',
+      disconnected: false,
+    })
+    expect(ch.rekeyWait).toBeNull()
+    expect(ch.rekeyAbort).toBeNull()
+    expect(ch.rekeyRequestId).toBeNull()
+    expect(ch.rekeyMaterial).toBeNull()
+    expect(cipher.send.rekeyWithSecret).not.toHaveBeenCalled()
+    expect(cipher.receive.rekeyWithSecret).not.toHaveBeenCalled()
+    expect(cipher.send.destroy).toHaveBeenCalledOnce()
+    expect(cipher.receive.destroy).toHaveBeenCalledOnce()
     expectOfferZero(offer)
     expect(allZero(material.ePriv)).toBe(true)
   })

@@ -56,7 +56,7 @@ Each Worker generates a persistent composite static keypair at registration, and
 
 {{< screenshot src="worker-key-mismatch" alt="Worker public key changed dialog showing the expected and announced full public keys and SHA-256 digests" caption="Compare the announced key and digest with the Worker console before accepting." >}}
 
-See [Managing Workers](/docs/admin/managing-workers/#tofu-key-pinning) for host-local export and the verification steps.
+See [Managing Workers](/docs/admin/managing-workers/#tofu-key-pinning) for the Worker console fields and the steps to verify a changed key.
 
 ## SSH hosts and gateways
 

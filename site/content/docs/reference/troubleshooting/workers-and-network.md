@@ -123,9 +123,25 @@ The browser blocks Worker traffic when the live public keys differ from the stor
 
 {{< screenshot src="worker-key-mismatch" alt="Worker public key changed dialog showing the expected and announced full public keys and SHA-256 digests" caption="Compare the announced key and digest with the Worker console before accepting." >}}
 
-Choose **Reject** while you investigate. On the Worker host, find `public_key_hex` and `key_sha256` in the `worker initialized` record. Compare them with the announced key and digest in the dialog. Choose **Accept** and confirm when both values match. The replacement commits after the Worker proves its key.
+Choose **Reject** while you investigate. On the Worker host, find `public_key_hex` and `key_sha256` in the `worker initialized` record. Compare them with the announced key and digest in the dialog. Reload the browser page, or restart LeapMux Desktop, and reopen the Worker to show the comparison again. Choose **Accept** and confirm when both values match. The replacement commits after the Worker proves its key. A stopped desktop tunnel can retry directly with **Verify Worker key**.
 
-The CLI and sibling Workers refuse the connection. Inspect their stored keys with `leapmux worker pins get <worker>` or `leapmux daemon worker cross-worker-pins get <worker>`. Verify the Worker before removing a stale pin.
+The CLI and sibling Workers report a `presented` SHA-256 digest when they refuse a changed key. Compare it with `key_sha256` in the `worker initialized` record for the same `worker_id` on the target host. Run the remove command only after the digests match.
+
+For a direct CLI connection, run these commands on the machine that made the connection. Use the same Hub as the refused connection.
+
+```sh
+leapmux worker pins list
+leapmux worker pins get <worker>
+leapmux worker pins remove <worker>
+```
+
+For a sibling Worker connection, run these commands on the initiating Worker host. Select its instance with `--data-dir` or `--config` when needed. Use the full ID from the list for `<worker-id>`.
+
+```sh
+leapmux daemon worker cross-worker-pins list
+leapmux daemon worker cross-worker-pins get <worker-id>
+leapmux daemon worker cross-worker-pins remove <worker-id>
+```
 
 ## SSH hosts and gateways
 

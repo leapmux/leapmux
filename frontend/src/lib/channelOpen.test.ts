@@ -193,15 +193,6 @@ describe('ChannelOpen openUncached', () => {
     expect(h.steps.indexOf('prepare')).toBeLessThan(h.steps.indexOf('getWorkerHandshakeParams'))
   })
 
-  it('refuses an invalid curve point before beginning the handshake', async () => {
-    const h = openHarness()
-    h.session.validateWorkerPoint.mockRejectedValueOnce(new Error('invalid P-521 point'))
-    await expect(h.open.openUncached('w1', h.scope, 'ordinary')).rejects.toThrow('invalid P-521 point')
-    expect(h.session.validateWorkerPoint).toHaveBeenCalledExactlyOnceWith(keys.p521PublicKey)
-    expect(h.session.beginHandshake).not.toHaveBeenCalled()
-    expect(h.transport.openChannel).not.toHaveBeenCalled()
-  })
-
   it('hands the handshake to finishHandshake, and does not abandon it on success', async () => {
     const h = openHarness()
 

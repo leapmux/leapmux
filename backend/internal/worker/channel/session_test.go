@@ -2551,10 +2551,9 @@ func TestHandleMessage_RekeyAcceptAndReject(t *testing.T) {
 }
 
 // TestHandleMessage_RekeyBadEphemeralCancels covers the worker's fail-closed
-// validation: a RekeyRequest whose dh_pub is not a 32-byte P521 point must
-// cancel the session and send no Ack/Reject, rather than rotating onto a
-// derivation the peer could predict. The fresh-DH agreement is what closes the
-// #321 forward-secrecy gap, so a peer that did not run it must not advance keys.
+// validation of a RekeyRequest. The Worker requires a valid 133-byte P-521
+// point in uncompressed SEC 1 format. An invalid point cancels the session
+// before key rotation or any Ack or Reject.
 func TestHandleMessage_RekeyBadEphemeralCancels(t *testing.T) {
 	t.Parallel()
 
@@ -2568,13 +2567,10 @@ func TestHandleMessage_RekeyBadEphemeralCancels(t *testing.T) {
 	require.NotNil(t, sess)
 	sess.lastRekeyAt = time.Now().Add(-contracts.MinRekeyInterval - time.Second)
 
-	// Build a RekeyRequest with a too-short dh_pub the way a non-compliant
-	// initiator would.
-	envelope := &leapmuxv1.InnerMessage{
-		Kind: &leapmuxv1.InnerMessage_RekeyRequest{RekeyRequest: &leapmuxv1.RekeyRequest{
-			DhPub: []byte("too-short"),
-		}},
-	}
+	// Keep both ML-KEM inputs valid so only the shortened P-521 point can close
+	// the channel.
+	envelope, _ := initiatorStartRekey(t, kp.MlkemPublicKeyBytes())
+	envelope.GetRekeyRequest().DhPub = []byte("too-short")
 	pt, err := proto.Marshal(envelope)
 	require.NoError(t, err)
 	ct := sealChannelPlaintext(t, initiator, channelID, 200, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED, pt)

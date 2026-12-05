@@ -132,6 +132,8 @@ message ChannelOpenRequest {
 // Worker -> Hub: response to channel open request.
 message ChannelOpenResponse {
   string channel_id = 1;
+  // On success, a four-byte unsigned big-endian mode ID followed by Noise_NK message 2.
+  // The Worker echoes the request's mode ID. The Hub relays the payload unchanged.
   bytes handshake_payload = 2;
   string error = 3;
   // Effective max_message_size (= min(hub, worker)) when open succeeds.

@@ -64,15 +64,48 @@ func managedConfigArguments(spec lifecycle.ServiceSpec) []string {
 	return append([]string{"--config", spec.ConfigFile, "--data-dir", spec.DataDirectory}, spec.RuntimeArguments...)
 }
 
-func managedEncryptionModeInput(role lifecycle.Role, sources servicelaunch.EnvironmentSources) (*internalconfig.EnvironmentInput, error) {
-	var prefix string
+// managedEnvironment prepares the exported variables and the configuration
+// environment from one read of the launch's sources.
+func managedEnvironment(launch servicelaunch.LaunchSpec) (map[string]string, internalconfig.EnvironmentInput, error) {
+	sources, err := launch.LoadEnvironmentSources()
+	if err != nil {
+		return nil, nil, err
+	}
+	values := sources.Merge()
+	modeInput, err := managedEncryptionModeInput(launch.Mode, sources)
+	if err != nil {
+		return nil, nil, err
+	}
+	input := servicelaunch.OverlayEnvironment(os.Environ(), values)
+	prefix := managedEncryptionModePrefix(launch.Mode)
+	filtered := input[:0]
+	for _, entry := range input {
+		name, _, _ := strings.Cut(entry, "=")
+		normalized := internalconfig.EnvKey(name, prefix)
+		if normalized != "encryption_mode" && !strings.HasPrefix(normalized, "encryption_mode"+internalconfig.Delim) {
+			filtered = append(filtered, entry)
+		}
+	}
+	return values, append(filtered, modeInput...), nil
+}
+
+func managedEncryptionModePrefix(role lifecycle.Role) string {
 	switch role {
 	case lifecycle.RoleWorker:
-		prefix = workerconfig.EnvironmentPrefix
+		return workerconfig.EnvironmentPrefix
 	case lifecycle.RoleSolo, lifecycle.RoleDev:
-		prefix = hubconfig.EnvironmentPrefix
+		return hubconfig.EnvironmentPrefix
 	default:
-		return nil, nil
+		return ""
+	}
+}
+
+// managedEncryptionModeInput supplies only the selected mode to preflight.
+// Other inherited settings belong to the managed child's launch environment.
+func managedEncryptionModeInput(role lifecycle.Role, sources servicelaunch.EnvironmentSources) (internalconfig.EnvironmentInput, error) {
+	prefix := managedEncryptionModePrefix(role)
+	if prefix == "" {
+		return internalconfig.EnvironmentInput{}, nil
 	}
 
 	const key = "encryption_mode"
@@ -97,10 +130,15 @@ func managedEncryptionModeInput(role lifecycle.Role, sources servicelaunch.Envir
 	if err != nil {
 		return nil, fmt.Errorf("saved environment: %w", err)
 	}
-	if saved != nil {
-		return &internalconfig.EnvironmentInput{Key: key, Value: saved}, nil
+	mode := saved
+	if mode == nil {
+		mode = file
 	}
-	return &internalconfig.EnvironmentInput{Key: key, Value: file}, nil
+
+	if mode != nil {
+		return internalconfig.EnvironmentInput{prefix + strings.ToUpper(key) + "=" + *mode}, nil
+	}
+	return internalconfig.EnvironmentInput{}, nil
 }
 
 func applyManagedEnvironment(spec lifecycle.ServiceSpec, values map[string]string) (func() error, error) {

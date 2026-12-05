@@ -68,11 +68,21 @@ func PrepareParsed(cfg Config, flags *hubconfig.Flags, fs *pflag.FlagSet) (*Prep
 // SelectParsedDataDirectory resolves an instance selector without preparing its
 // Worker for launch.
 func SelectParsedDataDirectory(flags *hubconfig.Flags, fs *pflag.FlagSet) (string, error) {
-	hubCfg, err := flags.Load(fs)
+	dataDir, err := flags.SelectDataDirectory(fs)
 	if err != nil {
 		return "", fmt.Errorf("load hub config: %w", err)
 	}
-	return hubCfg.DataDir, nil
+	return dataDir, nil
+}
+
+// SelectParsedEncryptionMode resolves only the Worker's suite for native
+// preflight, before the managed service can be changed or stopped.
+func SelectParsedEncryptionMode(flags *hubconfig.Flags, fs *pflag.FlagSet) (leapmuxv1.EncryptionMode, error) {
+	value, err := flags.SelectExtraString(fs, "encryption_mode", workerconfig.DefaultEncryptionMode)
+	if err != nil {
+		return leapmuxv1.EncryptionMode_ENCRYPTION_MODE_UNSPECIFIED, fmt.Errorf("load hub config: %w", err)
+	}
+	return workerconfig.ParseEncryptionMode(value)
 }
 
 func soloRole(devMode bool) lifecycle.Role {

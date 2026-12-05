@@ -556,10 +556,11 @@ func TestTamperedMlkemCiphertextCausesAEADFailure(t *testing.T) {
 	require.NoError(t, err)
 	defer hs.Clear()
 
-	const staticCiphertextOffset = dhLen + contracts.MlkemPublicKeySize + chacha20poly1305.Overhead
+	const staticCiphertextOffset = modeLen + dhLen + contracts.MlkemPublicKeySize + chacha20poly1305.Overhead
 	msg1[staticCiphertextOffset] ^= 0xFF
 	msg2, session, err := ResponderHandshake(workerKey, testWorkerID, testMode, msg1)
-	require.Error(t, err, "the encrypted static ciphertext must authenticate at message 1")
+	require.ErrorContains(t, err, "decrypt message1 static ML-KEM ciphertext",
+		"the encrypted static ciphertext must authenticate at message 1")
 	assert.Nil(t, msg2)
 	assert.Nil(t, session)
 }
@@ -901,28 +902,53 @@ func TestHandshakeRefusesAnEmptyWorkerID(t *testing.T) {
 func TestHandshakeRefusesInvalidModeBeforeCrypto(t *testing.T) {
 	worker, err := GenerateCompositeKeypair()
 	require.NoError(t, err)
-	state, message := startTestHandshake(t, worker, testWorkerID)
+	_, message := startTestHandshake(t, worker, testWorkerID)
+	for length := 0; length < modeLen; length++ {
+		t.Run(fmt.Sprintf("responder prefix length %d", length), func(t *testing.T) {
+			_, session, err := ResponderHandshake(nil, testWorkerID, testMode, message[:length])
+			require.ErrorContains(t, err, "handshake encryption mode")
+			assert.Nil(t, session)
+		})
+	}
 	for _, mode := range []uint32{0, 2, 100, 0x80000000, 0xffffffff} {
-		t.Run(strconv.FormatUint(uint64(mode), 10), func(t *testing.T) {
+		t.Run("responder mode "+strconv.FormatUint(uint64(mode), 10), func(t *testing.T) {
 			altered := slices.Clone(message)
 			binary.BigEndian.PutUint32(altered[:modeLen], mode)
-			clear(altered[modeLen:]) // An invalid point cannot mask the mode error.
+			clear(altered[modeLen:])
+			altered[modeLen] = 0x04 // An off-curve point cannot mask the mode error.
 			_, session, err := ResponderHandshake(nil, testWorkerID, testMode, altered)
 			require.ErrorContains(t, err, "encryption mode")
 			assert.Nil(t, session)
 		})
 	}
-	_, session, err := ResponderHandshake(nil, testWorkerID, testMode, message[:modeLen-1])
-	require.ErrorContains(t, err, "encryption mode")
-	assert.Nil(t, session)
-	response, workerSession, err := ResponderHandshake(worker, testWorkerID, testMode, message)
-	require.NoError(t, err)
-	defer workerSession.Zero()
-	binary.BigEndian.PutUint32(response[:modeLen], 2)
-	initiator, err := state.Finish(response)
-	require.ErrorContains(t, err, "encryption mode")
-	assert.Nil(t, initiator)
-	assert.Nil(t, state.ss)
+	finish := func(t *testing.T, alter func([]byte) []byte) {
+		t.Helper()
+		state, request := startTestHandshake(t, worker, testWorkerID)
+		response, workerSession, err := ResponderHandshake(worker, testWorkerID, testMode, request)
+		require.NoError(t, err)
+		defer workerSession.Zero()
+		initiator, err := state.Finish(alter(response))
+		require.ErrorContains(t, err, "encryption mode")
+		assert.Nil(t, initiator)
+		assert.Nil(t, state.ss)
+		assert.Equal(t, make([]byte, contracts.P521PrivateKeySize), state.p521Scalar)
+		assert.Equal(t, make([]byte, mlkem.SeedSize), state.mlkemSeed)
+	}
+	for length := 0; length < modeLen; length++ {
+		t.Run(fmt.Sprintf("initiator prefix length %d", length), func(t *testing.T) {
+			finish(t, func(response []byte) []byte { return response[:length] })
+		})
+	}
+	for _, mode := range []uint32{0, 2, 100, 0x80000000, 0xffffffff} {
+		t.Run("initiator mode "+strconv.FormatUint(uint64(mode), 10), func(t *testing.T) {
+			finish(t, func(response []byte) []byte {
+				binary.BigEndian.PutUint32(response[:modeLen], mode)
+				clear(response[modeLen : modeLen+dhLen])
+				response[modeLen] = 0x04
+				return response
+			})
+		})
+	}
 }
 
 func TestProtocolNameStartsTheHandshakeHash(t *testing.T) {

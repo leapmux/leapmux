@@ -86,7 +86,7 @@ func registerLifecycleFlags(mode, verb string, fs *pflag.FlagSet) (*lifecycleFla
 	return registerLifecycleFlagsWithEnvironment(mode, verb, fs, nil)
 }
 
-func registerLifecycleFlagsWithEnvironment(mode, verb string, fs *pflag.FlagSet, environment *internalconfig.EnvironmentInput) (*lifecycleFlags, error) {
+func registerLifecycleFlagsWithEnvironment(mode, verb string, fs *pflag.FlagSet, environment internalconfig.EnvironmentInput) (*lifecycleFlags, error) {
 	role, err := lifecycle.ParseRole(mode)
 	if err != nil {
 		return nil, err
@@ -169,7 +169,7 @@ func loadLifecycleCommand(mode, verb string, args []string) (*lifecycleConfigura
 	return loadLifecycleCommandWithEnvironment(mode, verb, args, nil)
 }
 
-func loadLifecycleCommandWithEnvironment(mode, verb string, args []string, input *internalconfig.EnvironmentInput) (*lifecycleConfiguration, lifecycleOptions, error) {
+func loadLifecycleCommandWithEnvironment(mode, verb string, args []string, input internalconfig.EnvironmentInput) (*lifecycleConfiguration, lifecycleOptions, error) {
 	var flags *lifecycleFlags
 	fs, err := internalconfig.ParseFlags("leapmux "+mode+" "+verb, args, func(fs *pflag.FlagSet) error {
 		var regErr error
@@ -267,7 +267,7 @@ func selectsOnly(verb string) bool {
 }
 
 // validateNativeEncryptionMode validates the configuration selected by the
-// merged service candidate. The managed child uses the same mode environment.
+// merged service candidate with the same environment rules as the managed child.
 func validateNativeEncryptionMode(launch servicelaunch.LaunchSpec) error {
 	switch launch.Mode {
 	case lifecycle.RoleWorker, lifecycle.RoleSolo, lifecycle.RoleDev:
@@ -282,11 +282,30 @@ func validateNativeEncryptionMode(launch servicelaunch.LaunchSpec) error {
 	if err != nil {
 		return err
 	}
-	configuration, _, err := loadLifecycleCommandWithEnvironment(launch.Mode.String(), "run", managedConfigArguments(lifecycle.ServiceSpec(launch)), input)
+	args := managedConfigArguments(lifecycle.ServiceSpec(launch))
+	var flags *lifecycleFlags
+	fs, err := internalconfig.ParseFlags("leapmux "+launch.Mode.String()+" run", args, func(fs *pflag.FlagSet) error {
+		var registerErr error
+		flags, registerErr = registerLifecycleFlagsWithEnvironment(launch.Mode.String(), "run", fs, input)
+		return registerErr
+	})
 	if err != nil {
 		return err
 	}
-	return configuration.validateRuntime()
+	if launch.Mode == lifecycle.RoleWorker {
+		if err := refuseWorkerRegistrationFlags(fs); err != nil {
+			return err
+		}
+	}
+	switch launch.Mode {
+	case lifecycle.RoleWorker:
+		_, err = flags.worker.SelectEncryptionMode(fs)
+	case lifecycle.RoleSolo, lifecycle.RoleDev:
+		_, err = solo.SelectParsedEncryptionMode(flags.solo, fs)
+	case lifecycle.RoleHub:
+		return nil
+	}
+	return err
 }
 
 // loadConfiguration loads the mode's configuration from fs.
@@ -313,7 +332,15 @@ func (f *lifecycleFlags) loadConfiguration(fs *pflag.FlagSet) (*lifecycleConfigu
 			return runHubForeground(ctx, runtime, cfg)
 		}
 	case lifecycle.RoleWorker:
-		cfg, loadErr := f.worker.Load(fs)
+		var cfg *workerconfig.Config
+		var loadErr error
+		if f.verb == "run" {
+			cfg, loadErr = f.worker.Load(fs)
+		} else {
+			var dataDir string
+			dataDir, loadErr = f.worker.SelectDataDirectory(fs)
+			cfg = &workerconfig.Config{DataDir: dataDir}
+		}
 		if loadErr != nil {
 			return nil, loadErr
 		}
@@ -322,10 +349,12 @@ func (f *lifecycleFlags) loadConfiguration(fs *pflag.FlagSet) (*lifecycleConfigu
 			return nil, loadErr
 		}
 		configuration.dataDirectory = cfg.DataDir
-		configuration.executeForeground = func(ctx context.Context, runtime *lifecycle.Runtime) error {
-			return runWorkerForeground(ctx, runtime, cfg)
+		if f.verb == "run" {
+			configuration.executeForeground = func(ctx context.Context, runtime *lifecycle.Runtime) error {
+				return runWorkerForeground(ctx, runtime, cfg)
+			}
+			configuration.validateRuntime = cfg.ValidateRuntime
 		}
-		configuration.validateRuntime = cfg.ValidateRuntime
 		configuration.checkStartup = func(directory *lifecycle.DirectoryLease) error {
 			if directory == nil || directory.Closed() || directory.Mode() != lifecycle.RoleWorker || directory.Path() != configuration.dataDirectory {
 				return fmt.Errorf("worker startup requires its held data directory lease")

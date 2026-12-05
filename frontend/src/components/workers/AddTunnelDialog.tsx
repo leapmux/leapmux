@@ -23,7 +23,7 @@ export interface AddTunnelTarget {
   scope: WorkerTrustScope
   replacement?: { config: TunnelConfig } & (
     | { approval: TunnelKeyApproval, firstContactRequired?: never }
-    | { approval?: never, firstContactRequired: true }
+    | { approval?: never, firstContactRequired: true, expectedPublicKeyHex: string }
   )
 }
 
@@ -35,8 +35,7 @@ interface AddTunnelDialogProps {
 
 type FormTrust
   = | { kind: 'ordinary' }
-    | { kind: 'needsReview' }
-    | { kind: 'needsFirstContact' }
+    | { kind: 'needsReview' | 'needsFirstContact', expectedPublicKeyHex: string | undefined }
     | { kind: 'approved', approval: TunnelKeyApproval }
 
 export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
@@ -56,7 +55,7 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
     ? String(original.bindPort)
     : '')
   const [trust, setTrust] = createSignal<FormTrust>(target.replacement?.firstContactRequired
-    ? { kind: 'needsFirstContact' }
+    ? { kind: 'needsFirstContact', expectedPublicKeyHex: target.replacement.expectedPublicKeyHex }
     : target.replacement?.approval
       ? { kind: 'approved', approval: target.replacement.approval }
       : { kind: 'ordinary' })
@@ -70,10 +69,14 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
     onError: (err) => {
       if (!identityIsLive())
         return
+      const current = trust()
+      const expectedPublicKeyHex = current.kind === 'approved'
+        ? current.approval.publicKeyHex
+        : undefined
       if (err instanceof TunnelKeyPinMissingError)
-        setTrust({ kind: 'needsFirstContact' })
+        setTrust({ kind: 'needsFirstContact', expectedPublicKeyHex })
       else if (err instanceof TunnelKeyApprovalExpiredError)
-        setTrust({ kind: 'needsReview' })
+        setTrust({ kind: 'needsReview', expectedPublicKeyHex })
       setSubmissionError(formatErrorMessage(err, 'Could not create the tunnel. Adjust the fields and try again.'))
     },
   })
@@ -146,8 +149,8 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
     setSubmissionError(null)
     try {
       const approval = currentTrust.kind === 'needsFirstContact'
-        ? await trustWorkerOnFirstContact(workerId, scope, reviewLifetime.signal)
-        : await verifyWorkerKey(workerId, scope, reviewLifetime.signal)
+        ? await trustWorkerOnFirstContact(workerId, scope, reviewLifetime.signal, currentTrust.expectedPublicKeyHex)
+        : await verifyWorkerKey(workerId, scope, reviewLifetime.signal, currentTrust.expectedPublicKeyHex)
       if (!identityIsLive())
         return
       setTrust({ kind: 'approved', approval })
@@ -155,9 +158,9 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
     catch (err) {
       if (identityIsLive()) {
         if (err instanceof WorkerKeyPinMissingError)
-          setTrust({ kind: 'needsFirstContact' })
+          setTrust({ ...currentTrust, kind: 'needsFirstContact' })
         else if (err instanceof WorkerKeyPinPresentError)
-          setTrust({ kind: 'needsReview' })
+          setTrust({ ...currentTrust, kind: 'needsReview' })
         setSubmissionError(formatErrorMessage(err, 'Could not verify the Worker key.'))
       }
     }
@@ -193,13 +196,16 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
       // Submit the same address the validator sees after stripping brackets.
       bindAddr: normalizeBindAddr(bindAddr()),
       bindPort: effectiveBindPort,
+      ...(original?.replacesTunnelId
+        ? { replacesTunnelId: original.replacesTunnelId }
+        : {}),
     }, scope, currentTrust.kind === 'approved'
       ? currentTrust.approval
       : undefined)
     if (!identityIsLive())
       return
     if (result.kind === 'workerKeyMismatch') {
-      setTrust({ kind: 'needsReview' })
+      setTrust({ kind: 'needsReview', expectedPublicKeyHex: result.keyMismatch.expectedPublicKeyHex })
       return
     }
     props.onCreated(result.info)

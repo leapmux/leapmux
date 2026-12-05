@@ -54,6 +54,7 @@ import { ChannelRpcMux } from './channelRpc'
 import { ChannelSessionClient } from './channelSessionClient'
 import { formatErrorMessage } from './errors'
 import { fatalCloseError } from './fatalCloseMessage'
+import { createKeyedQueue } from './keyedQueue'
 import { KeyPinStore } from './keyPinStore'
 import { createLogger } from './logger'
 import { procedureOf } from './rpcProcedure'
@@ -211,6 +212,7 @@ export class ChannelManager {
   private lastOpenScope: ChannelOpenScope | undefined
   private recoverablePoolGeneration: number | undefined
   private keyPins: KeyPinStore
+  private readonly reviewQueues = new WeakMap<ChannelOpenScope, ReturnType<typeof createKeyedQueue>>()
 
   private errorListeners = new Set<(workerId: string, error: ChannelError) => void>()
   private fatalCloseListeners = new Set<(info: FatalCloseInfo) => void>()
@@ -401,55 +403,76 @@ export class ChannelManager {
   }
 
   /** Verify the current announcement through a fresh open for a user-initiated review. */
-  async openChannelForKeyReview(workerId: string, operationSignal?: AbortSignal): Promise<{ publicKeyHex: string, scope: WorkerTrustScope, pinSnapshot: WorkerKeyPinSnapshot }> {
-    return this.openChannelForReview(workerId, 'review', operationSignal)
+  async openChannelForKeyReview(
+    workerId: string,
+    operationSignal?: AbortSignal,
+    expectedPublicKeyHex?: string,
+  ): Promise<{ publicKeyHex: string, scope: WorkerTrustScope, pinSnapshot: WorkerKeyPinSnapshot }> {
+    return this.openChannelForReview(workerId, 'review', operationSignal, expectedPublicKeyHex)
   }
 
   /** Establish trust through a deliberate first-contact review of an unpinned Worker. */
-  async openChannelForFirstContactReview(workerId: string, operationSignal?: AbortSignal): Promise<{ publicKeyHex: string, scope: WorkerTrustScope, pinSnapshot: WorkerKeyPinSnapshot }> {
-    return this.openChannelForReview(workerId, 'first-contact-review', operationSignal)
+  async openChannelForFirstContactReview(
+    workerId: string,
+    operationSignal?: AbortSignal,
+    expectedPublicKeyHex?: string,
+  ): Promise<{ publicKeyHex: string, scope: WorkerTrustScope, pinSnapshot: WorkerKeyPinSnapshot }> {
+    return this.openChannelForReview(workerId, 'first-contact-review', operationSignal, expectedPublicKeyHex)
   }
 
   private async openChannelForReview(
     workerId: string,
     mode: 'review' | 'first-contact-review',
     operationSignal?: AbortSignal,
+    expectedPublicKeyHex?: string,
   ): Promise<{ publicKeyHex: string, scope: WorkerTrustScope, pinSnapshot: WorkerKeyPinSnapshot }> {
     const captured = this.captureOpenScope()
     const identity = captured.identity
     if (identity === undefined || identity.userId === null)
       throw new ChannelError('client', 'Sign in to review the Worker key.')
-    const scope: ChannelOpenScope = operationSignal === undefined
-      ? captured
-      : {
-          ...captured,
-
-          signal: AbortSignal.any([captured.signal, operationSignal]),
-
-          assertCurrent: () => {
-            captured.assertCurrent()
-            operationSignal.throwIfAborted()
-          },
+    const review = async () => {
+      const scope = operationSignal === undefined
+        ? captured
+        : {
+            ...captured,
+            signal: AbortSignal.any([captured.signal, operationSignal]),
+            assertCurrent: () => {
+              captured.assertCurrent()
+              operationSignal.throwIfAborted()
+            },
+          }
+      const shareReview = operationSignal === undefined && expectedPublicKeyHex === undefined
+      const channelId = await this.openScopedChannel(workerId, scope, mode, expectedPublicKeyHex, captured, shareReview)
+      const channel = this.verifiedChannel(channelId, scope)
+      if (channel.committedPin === undefined)
+        throw new ChannelError('client', 'The reviewed Worker key has no committed pin state.')
+      const candidates = [
+        ...this.pool.entries(),
+      ]
+      for (const [candidateId, candidate] of candidates) {
+        if (candidateId !== channelId
+          && candidate.workerId === workerId
+          && candidate.userId === channel.userId) {
+          void this.closeChannel(candidateId)
         }
-    const channelId = await this.openScopedChannel(workerId, scope, mode)
-    const channel = this.verifiedChannel(channelId, scope)
-    if (channel.committedPin === undefined)
-      throw new ChannelError('client', 'The reviewed Worker key has no committed pin state.')
-    const candidates = [
-      ...this.pool.entries(),
-    ]
-    for (const [candidateId, candidate] of candidates) {
-      if (candidateId !== channelId
-        && candidate.workerId === workerId
-        && candidate.userId === channel.userId) {
-        void this.closeChannel(candidateId)
+      }
+      return {
+        publicKeyHex: channel.publicKeyHex,
+        scope: identity,
+        pinSnapshot: channel.committedPin,
       }
     }
-    return {
-      publicKeyHex: channel.publicKeyHex,
-      scope: identity,
-      pinSnapshot: channel.committedPin,
+    // A tunnel review carries per-attempt cancellation and may carry a distinct
+    // historical key. Queue those attempts without changing the pool scope that
+    // serializes them with ordinary opens. Plain reviews keep same-policy dedup.
+    let queue = this.reviewQueues.get(captured)
+    if (queue === undefined) {
+      queue = createKeyedQueue()
+      this.reviewQueues.set(captured, queue)
     }
+    return operationSignal !== undefined || expectedPublicKeyHex !== undefined
+      ? await queue.run(workerId, review)
+      : await review()
   }
 
   /** Capture the identity and pool lifetime before a call can wait or retry. */
@@ -494,11 +517,23 @@ export class ChannelManager {
     return ch
   }
 
-  private openScopedChannel(workerId: string, scope: ChannelOpenScope, mode: ChannelOpenMode): Promise<string> {
-    return this.pool.dedupeOpen(workerId, scope, () => this.openChannelUncached(workerId, scope, mode), mode)
+  private openScopedChannel(
+    workerId: string,
+    scope: ChannelOpenScope,
+    mode: ChannelOpenMode,
+    reviewExpectedPublicKeyHex?: string,
+    coordinationScope: ChannelOpenScope = scope,
+    shareSameMode = true,
+  ): Promise<string> {
+    return this.pool.dedupeOpen(workerId, coordinationScope, () => this.openChannelUncached(workerId, scope, mode, reviewExpectedPublicKeyHex), mode, shareSameMode)
   }
 
-  private async openChannelUncached(workerId: string, scope: ChannelOpenScope, mode: ChannelOpenMode): Promise<string> {
+  private async openChannelUncached(
+    workerId: string,
+    scope: ChannelOpenScope,
+    mode: ChannelOpenMode,
+    reviewExpectedPublicKeyHex?: string,
+  ): Promise<string> {
     // Fail before the Hub round-trip, not just before the dial. The open path
     // is openChannel RPC -> WS dial -> closeChannel rollback, so a latch that
     // only guarded the dial would still let every retry cost the hub two RPCs.
@@ -509,7 +544,7 @@ export class ChannelManager {
     if (fatal) {
       throw fatalCloseError(fatal)
     }
-    return this.open.openUncached(workerId, scope, mode)
+    return this.open.openUncached(workerId, scope, mode, reviewExpectedPublicKeyHex)
   }
 
   /** Round-trip WorkerSystemService.Ping to prove that both sides can decrypt. */

@@ -84,7 +84,12 @@ export class ChannelOpen<T extends OpeningChannel = OpeningChannel> {
    * Open path without pool reuse / single-flight — only called as the factory
    * inside ChannelPool.getOrOpenChannel / dedupeOpen (which already own the lock).
    */
-  async openUncached(workerId: string, scope: ChannelOpenScope, mode: ChannelOpenMode): Promise<string> {
+  async openUncached(
+    workerId: string,
+    scope: ChannelOpenScope,
+    mode: ChannelOpenMode,
+    reviewExpectedPublicKeyHex?: string,
+  ): Promise<string> {
     scope.assertCurrent()
     const retirement = new AbortController()
     const signal = AbortSignal.any([scope.signal, retirement.signal])
@@ -113,6 +118,9 @@ export class ChannelOpen<T extends OpeningChannel = OpeningChannel> {
           ? {}
           : { identitySignal: scope.identity.signal }),
         review: mode === 'review',
+        ...(reviewExpectedPublicKeyHex === undefined
+          ? {}
+          : { reviewExpectedPublicKeyHex }),
         firstContactReview: mode === 'first-contact-review',
         assertCurrent: scope.assertCurrent,
       })
@@ -303,7 +311,8 @@ export class ChannelOpen<T extends OpeningChannel = OpeningChannel> {
     if (
       (mode === 'review'
         && (err instanceof KeyPinRejectedError || err instanceof KeyPinMissingReviewError))
-      || (mode === 'first-contact-review' && err instanceof KeyPinPresentFirstContactError)
+      || (mode === 'first-contact-review'
+        && (err instanceof KeyPinPresentFirstContactError || err instanceof KeyPinRejectedError))
     ) {
       throw err
     }

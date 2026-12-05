@@ -11,6 +11,7 @@ import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getCapabilities, isTunnelAvailable, platformBridge } from '~/api/platformBridge'
+import { compactControl } from '~/components/common/CompactControl.css'
 import { actionSlot, actionSlotResting } from '~/components/tree/sidebarActions.css'
 import * as listStyles from '~/components/workspace/workspaceList.css'
 import { TabTunnelProvider } from '~/context/TabTunnelContext'
@@ -517,8 +518,9 @@ describe('WorkerSectionContent stopped tunnel rows', () => {
       ],
     })
     expect(screen.getByTestId('tunnel-stopped')).toBeInTheDocument()
-    expect(screen.getByTestId('tunnel-stopped-reason')).toHaveTextContent(/The Hub reported a different Worker key/)
-    expect(screen.getByTestId('tunnel-verify-key')).toBeVisible()
+    expect(screen.getByTestId('tunnel-stopped-reason')).toHaveTextContent('Stopped. Worker key changed.')
+    expect(screen.getByTestId('tunnel-verify-key')).toHaveClass(compactControl, 'outline')
+    expect(screen.getByTestId('tunnel-remove')).toHaveClass(compactControl, 'outline')
   })
 
   it('keeps the row label so the tunnel is still identified', () => {
@@ -563,7 +565,12 @@ describe('WorkerSectionContent stopped tunnel rows', () => {
 
     const scope = authState.scope!()
     await vi.waitFor(() => expect(onAddTunnel).toHaveBeenCalledOnce())
-    expect(verifyWorkerKey).toHaveBeenCalledExactlyOnceWith('w1', scope, expect.any(AbortSignal))
+    expect(verifyWorkerKey).toHaveBeenCalledExactlyOnceWith(
+      'w1',
+      scope,
+      expect.any(AbortSignal),
+      stoppedTunnel().keyMismatch!.expectedPublicKeyHex,
+    )
     expect(onAddTunnel).toHaveBeenCalledExactlyOnceWith({
       worker,
       scope,
@@ -573,6 +580,7 @@ describe('WorkerSectionContent stopped tunnel rows', () => {
           type: 'port_forward',
           bindAddr: '127.0.0.1',
           bindPort: 3000,
+          replacesTunnelId: 't1',
           targetAddr: '10.0.0.1',
           targetPort: 8080,
         },
@@ -602,10 +610,12 @@ describe('WorkerSectionContent stopped tunnel rows', () => {
           type: 'port_forward',
           bindAddr: '127.0.0.1',
           bindPort: 3000,
+          replacesTunnelId: 't1',
           targetAddr: '10.0.0.1',
           targetPort: 8080,
         },
         firstContactRequired: true,
+        expectedPublicKeyHex: stoppedTunnel().keyMismatch!.expectedPublicKeyHex,
       },
     }))
   })
@@ -628,7 +638,21 @@ describe('WorkerSectionContent stopped tunnel rows', () => {
     expect(screen.getByTestId('tunnel-verify-key')).toBeEnabled()
   })
 
-  it('aborts review when the stopped row disappears', async () => {
+  it.each([
+    { event: 'disappears', nextRows: [] },
+    {
+      event: 'reports a different announcement',
+      nextRows: [
+        {
+          ...stoppedTunnel(),
+          keyMismatch: {
+            ...stoppedTunnel().keyMismatch!,
+            presentedPublicKeyHex: testKeyPinHex('12'),
+          },
+        },
+      ],
+    },
+  ])('aborts review when the stopped row $event', async ({ nextRows }) => {
     const [rows, setRows] = createSignal<TunnelInfo[]>([
       stoppedTunnel(),
     ])
@@ -647,9 +671,14 @@ describe('WorkerSectionContent stopped tunnel rows', () => {
     fireEvent.click(screen.getByTestId('tunnel-verify-key'))
     expect(signal?.aborted).toBe(false)
 
-    setRows([])
+    setRows(nextRows)
     await settle()
     expect(signal?.aborted).toBe(true)
+
+    setRows([
+      stoppedTunnel(),
+    ])
+    await settle()
     review.resolve(approve(authState.scope!()))
     await settle()
     expect(onAddTunnel).not.toHaveBeenCalled()

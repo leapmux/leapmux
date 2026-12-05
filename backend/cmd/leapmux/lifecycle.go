@@ -369,15 +369,11 @@ func runLifecycleForeground(line lifecycleCommandLine, invocation runInvocation)
 		if err != nil {
 			return err
 		}
-		sources, err := launch.LoadEnvironmentSources()
+		values, input, err := managedEnvironment(launch)
 		if err != nil {
 			return err
 		}
-		input, err := managedEncryptionModeInput(managed.Mode, sources)
-		if err != nil {
-			return err
-		}
-		restore, err := applyManagedEnvironment(*managed, sources.Merge())
+		restore, err := applyManagedEnvironment(*managed, values)
 		if err != nil {
 			return err
 		}

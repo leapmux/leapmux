@@ -1,14 +1,16 @@
-import type { Page } from '@playwright/test'
+import type { Page, Request } from '@playwright/test'
 import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { expect } from '@playwright/test'
 import { MLKEM_PUBLIC_KEY_SIZE, P521_PUBLIC_KEY_SIZE, SLHDSA_PUBLIC_KEY_SIZE } from '../../src/generated/contracts/wire'
+import { ChannelService } from '../../src/generated/proto/leapmux/v1/channel_pb'
 import { accountStorageKey, KEY_KEY_PINS, storageAccountFor } from '../../src/lib/browserStorage'
+import { procedureOf } from '../../src/lib/rpcProcedure'
 import { testKeyPinHex } from '../../src/test-support/keyPins'
 import { test } from './fixtures'
 import { readEntry, writeEntry } from './helpers/storage'
-import { loginViaToken, openWorkspace, waitForWorkspaceReady } from './helpers/ui'
+import { loginViaToken, openNewTerminalDialog, openWorkspace, waitForWorkspaceReady } from './helpers/ui'
 
 /**
  * The stored key-pins key for the signed-in account.
@@ -188,7 +190,12 @@ test.describe('Key Pinning', () => {
     // Tamper with the pinned key to trigger a mismatch on next channel open.
     const tamperedKeyHex = await tamperKeyPin(page, account, workerId)
 
-    // Reload to trigger new channel open.
+    const openRequests: Request[] = []
+    const openPath = procedureOf(ChannelService.method.openChannel)
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === openPath && request.postDataJSON()?.workerId === workerId)
+        openRequests.push(request)
+    })
     await page.reload()
 
     // The key pinning dialog should appear.
@@ -203,7 +210,11 @@ test.describe('Key Pinning', () => {
     // Dialog should dismiss.
     await expect(dialog).not.toBeVisible()
 
-    // The pin should NOT be updated (still the fake key).
+    // The terminal dialog tries to load shells from the Worker.
+    await openNewTerminalDialog(page)
+    await expect(page.getByRole('dialog', { name: 'New terminal' })).toContainText('Worker public key rejected by user')
+    expect(openRequests).toHaveLength(0)
+
     const unchangedPin = await getKeyPin(page, account, workerId)
     expect(unchangedPin).not.toBeNull()
     expect(unchangedPin!.publicKeyHex).toBe(tamperedKeyHex)

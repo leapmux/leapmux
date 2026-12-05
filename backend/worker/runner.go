@@ -69,7 +69,7 @@ type RunConfig struct {
 	// startup handshake at once (0 = 4, or the CPU core count when that is
 	// lower). It does not limit how many agents run.
 	AgentStartupConcurrency int
-	EncryptionMode          leapmuxv1.EncryptionMode // Encryption mode (classic, post-quantum)
+	EncryptionMode          leapmuxv1.EncryptionMode // Supported encryption mode for the Worker hello and channel handshakes.
 	UseLoginShell           bool                     // Wrap claude invocation in user's login shell
 	// SshEnabled enables Worker-hosted SshHostService supervision.
 	SshEnabled bool
