@@ -92,6 +92,11 @@ Use `leapmux skill install --all` or Preferences auto-sync when you want skills 
 
 Use a dry run to inspect the effect of an explicit install or uninstall. Compare a remote copy with that Worker's bundled version before deciding what to keep.
 
+On Windows, Setup checks the access rules for new skill files and directories.
+If inheritance would let another ordinary account change a new entry, Setup
+gives it an account-only access list. Windows still applies its audit rules.
+Setup preserves the access rules of existing directories and files.
+
 ```sh
 leapmux skill install leapmux-review --target claude --dry-run
 leapmux skill diff leapmux-review --worker name:build-box --target claude
