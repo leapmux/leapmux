@@ -190,7 +190,7 @@ beforeEach(() => {
   calls.length = 0
   commandGroups.clear()
   vi.mocked(spawnWindowsCommandJob).mockClear()
-  discoveredReport = selectedReport
+  discoveredReport = () => selectedReport()
   mergedReport = selectedReport
   // Mocked command PIDs must never select a real process or process group.
   vi.spyOn(process, 'kill').mockImplementation(signalCommandGroup)
@@ -229,12 +229,12 @@ function signalCommandGroup(pid: number, signal: string | number = 'SIGTERM'): t
   return true
 }
 
-function selectedReport() {
+function selectedReport(projectName = 'mock-chromium') {
   return {
     config: {
       projects: [
         {
-          name: 'mock-chromium',
+          name: projectName,
           testDir: join(projectRoot, 'frontend/tests/e2e'),
         },
       ],
@@ -251,8 +251,8 @@ function selectedReport() {
           column: 1,
           tests: [
             {
-              projectId: 'mock-chromium',
-              projectName: 'mock-chromium',
+              projectId: projectName,
+              projectName,
               results: [
                 { status: 'passed', duration: 125 },
               ],
@@ -915,6 +915,79 @@ describe('end-to-end launcher', () => {
     writeCombinedReport([])
     processes()
     expect(await runE2E(['--workers=2', '--failed-files'], projectRoot)).toBe(0)
+    expect(calls).toEqual([])
+  })
+
+  it.each([
+    { status: 'passed', exit: 0 },
+    { status: 'skipped', exit: 1 },
+  ])('requires an executed test in an opted-in serial browser project when the result is $status', async ({ status, exit }) => {
+    vi.stubEnv('LEAPMUX_ARTIFACT_ENGINES', '1')
+    discoveredReport = () => selectedReport('artifact-firefox')
+    const report = selectedReport('artifact-firefox')
+    for (const suite of report.suites) {
+      for (const spec of suite.specs) {
+        spec.tests[0]!.results[0]!.status = status
+      }
+    }
+    processes([0, 0, 0], (env) => {
+      const destination = env.PLAYWRIGHT_JSON_OUTPUT_FILE
+      if (destination)
+        writeFileSync(destination, JSON.stringify(report))
+    })
+    const output = captureOutput()
+    const code = await runE2E(['--workers=1', '--project=artifact-firefox', '--only-changed'], projectRoot)
+    expect(code).toBe(exit)
+    expect(calls[1]?.args).toEqual(expect.arrayContaining(['--list', '--project=artifact-firefox']))
+    expect(calls[2]?.args).toEqual(expect.arrayContaining(['--reporter=list,json', '--project=artifact-firefox']))
+    if (status === 'skipped')
+      expect(output.stderr()).toContain('No successful tests for firefox.')
+  })
+
+  it('requires a fresh serial browser report when a previous report exists at the requested destination', async () => {
+    vi.stubEnv('LEAPMUX_ARTIFACT_ENGINES', '1')
+    discoveredReport = () => selectedReport('artifact-firefox')
+    const destination = join(projectRoot, 'previous-qualification.json')
+    vi.stubEnv('PLAYWRIGHT_JSON_OUTPUT_FILE', destination)
+    const prior = JSON.stringify(selectedReport('artifact-firefox'))
+    writeFileSync(destination, prior)
+    processes()
+
+    const output = captureOutput()
+    expect(await runE2E(['--workers=1', '--project=artifact-firefox', '--only-changed'], projectRoot)).toBe(1)
+    expect(output.stderr()).toContain('Playwright wrote no qualification report.')
+    expect(readFileSync(destination, 'utf8')).toBe(prior)
+  })
+
+  it('refuses an empty failed-file rerun for engine qualification', async () => {
+    vi.stubEnv('LEAPMUX_ARTIFACT_ENGINES', '1')
+    writeCombinedReport([])
+    processes()
+    const output = captureOutput()
+    expect(await runE2E(['--workers=2', '--project=artifact-firefox', '--failed-files'], projectRoot)).toBe(1)
+    expect(output.stderr()).toContain('requires at least one test')
+    expect(calls).toEqual([])
+  })
+
+  it.each([
+    {
+      projects: ['--project=ArTiFaCt-FiReFoX'],
+    },
+    {
+      projects: ['--project=artifact-*'],
+    },
+    {
+      projects: ['--project', 'mock-chromium', 'artifact-webkit'],
+    },
+    {
+      projects: ['--project=artifact-webkit', 'tests/e2e/239-artifact-html-preview.spec.ts'],
+    },
+  ])('refuses an empty qualification override for project arguments $projects', async ({ projects }) => {
+    vi.stubEnv('LEAPMUX_ARTIFACT_ENGINES', '1')
+    processes()
+    const output = captureOutput()
+    expect(await runE2E(['--workers=2', '--pass-with-no-tests', ...projects], projectRoot)).toBe(1)
+    expect(output.stderr()).toContain('requires at least one test')
     expect(calls).toEqual([])
   })
 

@@ -12,6 +12,13 @@ import { workspaceArtifactDiscovery } from './artifactDiscovery'
 import { invalidateArtifactHistory } from './artifactHistory'
 import { artifactScroll, artifactStack, artifactToolbar } from './artifacts.css'
 
+function describeRevisionCandidate(candidate: ArtifactRevisionCandidate): string {
+  const message = `${candidate.title} v${candidate.ordinal} · message ${candidate.seq}`
+  return candidate.position === undefined
+    ? message
+    : `${message}, block ${candidate.position}`
+}
+
 export function ArtifactRevisionPicker(props: {
   target: { kind: 'base', revision: ArtifactRevision, address: ArtifactAddress } | { kind: 'candidate', candidate: ArtifactRevisionCandidate }
   workerId: string
@@ -30,18 +37,36 @@ export function ArtifactRevisionPicker(props: {
       ? queue().candidates(props.workerId, target.revision.kind, target.address.ref?.artifactId ?? '')
       : queue().candidates(props.workerId, target.candidate.kind, target.candidate.ref.artifactId)
   })
-  const matches = createMemo(() => choices().filter(candidate => candidate.title.toLocaleLowerCase().includes(search().trim().toLocaleLowerCase())))
+  const labels = createMemo(() => {
+    const counts = new Map<string, number>()
+    const target = props.target
+    const comparable = target.kind === 'candidate'
+      ? [
+          ...choices(),
+          target.candidate,
+        ]
+      : choices()
+    for (const choice of comparable) {
+      const label = describeRevisionCandidate(choice)
+      counts.set(label, (counts.get(label) ?? 0) + 1)
+    }
+    return counts
+  })
+  const label = (candidate: ArtifactRevisionCandidate) => {
+    const description = describeRevisionCandidate(candidate)
+    return (labels().get(description) ?? 0) > 1
+      ? `${description} · revision ${candidate.ref.revisionId}`
+      : description
+  }
+  const matches = createMemo(() => {
+    const query = search().trim().toLocaleLowerCase()
+    return choices().filter(candidate => label(candidate).toLocaleLowerCase().includes(query)).slice(0, 50)
+  })
   const selection = () => choices().find(candidate => candidate.ref.revisionId === selectedId())
   const controller = new AbortController()
   let menu: HTMLElement | undefined
   onCleanup(() => controller.abort())
 
-  const label = (candidate: ArtifactRevisionCandidate) => {
-    const message = `${candidate.title} v${candidate.ordinal} · message ${candidate.seq}`
-    return candidate.position === undefined
-      ? message
-      : `${message}, block ${candidate.position}`
-  }
   async function save() {
     const selected = selection()
     if (selected === undefined || saving())
@@ -106,13 +131,14 @@ export function ArtifactRevisionPicker(props: {
               </button>
             )}
           >
-            <input type="search" aria-label="Filter artifact titles" value={search()} onInput={event => setSearch(event.currentTarget.value)} />
+            <input type="search" aria-label="Filter artifact revisions" value={search()} onInput={event => setSearch(event.currentTarget.value)} />
             <div class={artifactScroll}>
-              <For each={matches()} fallback={<p>No titles match.</p>}>
+              <For each={matches()} fallback={<p>No revisions match.</p>}>
                 {candidate => (
                   <DropdownMenuCheckableItem
                     kind="radio"
                     label={label(candidate)}
+                    revealClippedLabel
                     checked={selectedId() === candidate.ref.revisionId}
                     onSelect={() => {
                       setSelectedId(candidate.ref.revisionId)

@@ -1,5 +1,5 @@
 import type { ParsedArtifactHtml } from './artifactHtmlParser'
-import type { PreviewRequest, PreviewRequestIdentity, PreviewResponse } from './artifactHtmlProtocol'
+import type { PreviewRequest, PreviewRequestIdentity, PreviewResponse, ProjectionControlValue, ProjectionNode } from './artifactHtmlProtocol'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { isObject } from '~/lib/jsonPick'
 import { parseArtifactHtml } from './artifactHtmlParser'
@@ -54,19 +54,40 @@ function parseRequest(value: unknown): PreviewRequest | undefined {
   return undefined
 }
 
+function readProjectionControlValues(value: unknown, nodes: readonly ProjectionNode[]): Map<string, ProjectionControlValue> | undefined {
+  if (!Array.isArray(value) || value.length > HTML_PREVIEW_LIMITS.nodes)
+    return undefined
+
+  const inputIds = new Set(nodes.filter(node => node.tag === 'input').map(node => node.id))
+  if (value.length !== inputIds.size)
+    return undefined
+
+  const controls = new Map<string, ProjectionControlValue>()
+  for (const control of value) {
+    if (!isObject(control) || !isProjectionNodeID(control.nodeId) || !inputIds.delete(control.nodeId)
+      || typeof control.value !== 'string' || control.value.length > HTML_PREVIEW_LIMITS.stringLength
+      || typeof control.checked !== 'boolean') {
+      return undefined
+    }
+    controls.set(control.nodeId, { nodeId: control.nodeId, value: control.value, checked: control.checked })
+  }
+  return controls
+}
+
 function servePreview(port: MessagePort, connection: PreviewRequestIdentity) {
   let lastRequestId = 0
   let parsed: ParsedArtifactHtml | undefined
-  let reducedMotion = false
   let guest: PreviewGuest | undefined
   let processing = false
   let ended = false
   const post = (response: PreviewResponse) => port.postMessage(response)
   function dispose() {
     ended = true
-    guest?.dispose()
     guest = undefined
     port.close()
+    // This Worker owns the interpreter. A guest failure can leave QuickJS
+    // cleanup unable to run, so release the whole Worker after sending its result.
+    globalThis.close()
   }
   async function accept(message: MessageEvent<unknown>) {
     if (ended || processing)
@@ -78,8 +99,11 @@ function servePreview(port: MessagePort, connection: PreviewRequestIdentity) {
       try {
         if (parsed.diagnostic)
           throw new Error('The document uses features outside the active preview profile.')
+        const controls = readProjectionControlValues(message.data.controls, parsed.nodes)
+        if (controls === undefined)
+          throw new Error('The preview returned invalid control values.')
         const { createArtifactHtmlGuest } = await import('./artifactHtmlGuest')
-        guest = await createArtifactHtmlGuest(parsed, reducedMotion)
+        guest = await createArtifactHtmlGuest(parsed, { controls })
         port.postMessage({ ...connection, type: 'prepared' })
       }
       catch {
@@ -108,7 +132,6 @@ function servePreview(port: MessagePort, connection: PreviewRequestIdentity) {
     processing = true
     try {
       if (request.type === 'init' && parsed === undefined) {
-        reducedMotion = request.reducedMotion
         parsed = parseArtifactHtml(request.markup)
         post({
           ...identity,
@@ -132,7 +155,6 @@ function servePreview(port: MessagePort, connection: PreviewRequestIdentity) {
           dispose()
       }
       else if (request.type === 'motion') {
-        reducedMotion = request.reducedMotion
         post({ ...identity, type: 'done' })
       }
       else {

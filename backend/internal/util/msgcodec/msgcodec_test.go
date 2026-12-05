@@ -2,9 +2,11 @@ package msgcodec
 
 import (
 	"bytes"
+	"encoding/hex"
 	"fmt"
 	"testing"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -142,6 +144,59 @@ func TestDecompressExactRejectsBadLengthAndTrailingData(t *testing.T) {
 			decoded, err := DecompressExact(tc.data, tc.compression, tc.size, tc.maximum)
 			require.Error(t, err)
 			assert.Nil(t, decoded)
+		})
+	}
+}
+
+func TestCompressIfSmallerKeepsRawBytesWhenFrameIsEqual(t *testing.T) {
+	t.Parallel()
+	prefix, err := hex.DecodeString("22301fb8d82978daf007b05614969f3403d0062673f5594495798d340c0a17e8")
+	require.NoError(t, err)
+	input := append(prefix, bytes.Repeat([]byte{0xff}, 22)...)
+	frame, compression := Compress(input)
+	require.Equal(t, leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD, compression)
+	require.Len(t, frame, len(input))
+	require.NotEqual(t, input, frame)
+	decoded, err := Decompress(frame, compression)
+	require.NoError(t, err)
+	require.Equal(t, input, decoded)
+
+	stored, encoding := CompressIfSmaller(input)
+	assert.Equal(t, leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE, encoding)
+	assert.Equal(t, input, stored)
+}
+
+func TestDecompressExactChecksWindowIndependentlyOfOutputSize(t *testing.T) {
+	t.Parallel()
+	input := []byte("a\r\n")
+	const limit = 4 * 1024
+	const encoding = leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD
+	for _, tc := range []struct {
+		name       string
+		descriptor byte
+		window     uint64
+	}{
+		{"at limit", 0x10, limit},
+		{"above limit", 0x11, limit + 512},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The frame has a separate window descriptor and one raw block.
+			frame := append([]byte{0x28, 0xb5, 0x2f, 0xfd, 0, tc.descriptor, 0x19, 0, 0}, input...)
+			var header zstd.Header
+			require.NoError(t, header.Decode(frame))
+			assert.Equal(t, tc.window, header.WindowSize)
+			decoded, err := Decompress(frame, encoding)
+			require.NoError(t, err)
+			require.Equal(t, input, decoded)
+
+			decoded, err = DecompressExact(frame, encoding, len(input), limit)
+			if tc.window > limit {
+				require.ErrorIs(t, err, zstd.ErrWindowSizeExceeded)
+				assert.Nil(t, decoded)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, input, decoded)
 		})
 	}
 }

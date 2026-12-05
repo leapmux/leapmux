@@ -32,6 +32,8 @@ func TestValidateReportChecksStrictInputAndRelationships(t *testing.T) {
 		{`"version":1`, `"version":2`, "version"},
 		{`"version":1`, `"version":1,"version":1`, "duplicate"},
 		{`"version":1`, `"version":1,"outside":true`, "unknown field"},
+		{`"graph":{`, `"markdown":"Notes","graph":{`, "oneof"},
+		{`"columns":[{"id":"delay","label":"Delay"}]`, `"columns":[]`, "table jobs must have between"},
 		{`"id":"b","label":"B"`, `"id":"a","label":"B"`, "duplicate ID"},
 		{`"to":"b"`, `"to":"missing"`, "unknown node"},
 		{`"rowId":"first"`, `"rowId":"second"`, "unknown row"},

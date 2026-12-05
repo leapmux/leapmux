@@ -4,8 +4,9 @@ VALUES (?, ?, ?, ?, ?);
 
 -- name: CreateArtifactSnapshot :exec
 INSERT INTO artifact_snapshots (id, kind, schema_version, media_type, file_name, source,
-    content_compression, uncompressed_size, sha256)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+    content_compression, uncompressed_size, sha256, markdown_preview, markdown_preview_compression,
+    markdown_preview_size, markdown_preview_sha256)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: AppendArtifactRevision :one
 INSERT INTO artifact_revisions (id, artifact_id, ordinal, snapshot_id, title, summary, created_at)

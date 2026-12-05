@@ -210,7 +210,7 @@ function ensureRender(text: string, artifactBlocks: boolean): WorkerDemand {
   // exactly what the clear removed and no later read would re-dispatch,
   // because a cache hit never does.
   const dispatchPair = syntaxThemePair()
-  const suffix = artifactBlocks ? 'reviewable-blocks' : undefined
+  const suffix = artifactBlocks ? 'reviewable-blocks-v3' : undefined
   const dispatchNs = markdownArtifactNs(suffix)
   const complete = (result: MarkdownRenderResult | null): void => {
     // Inject the reply's shared token-style rules FIRST, whatever becomes of its

@@ -1,4 +1,4 @@
-import type { FileDiffBase, FileOpenSource, FileViewMode } from './tab.types'
+import type { ArtifactViewMode, FileDiffBase, FileOpenSource, FileViewMode } from './tab.types'
 import type { AgentProvider, AgentStartupPrompt, AgentStatus, AvailableOptionGroup, PermissionPreset, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
@@ -213,6 +213,7 @@ export interface ImageMeta {
  */
 export type TabMetadata = SharedMeta & AgentMeta & TerminalMeta & StartupMeta & FileMeta & ImageMeta & {
   artifactAddress?: ArtifactAddress | undefined
+  artifactViewMode?: ArtifactViewMode | undefined
 }
 
 /** Narrowing helpers for callers that only hold a `FileViewMode`-ish value. */

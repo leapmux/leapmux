@@ -41,6 +41,7 @@ import { TABBAR_ZONE_PREFIX, useTabDrag } from './TabDragContext'
 import { TabSheet } from './TabSheet'
 import { terminalStatusClassList } from './terminalStatus'
 import { TileActionsMenu } from './TileActionsMenu'
+import { focusTabBarAfterClose } from './tileLifecycle'
 import { UserMenuItems } from './UserMenuItems'
 
 const TabBarTooltip: Component<{ text: string, children: JSX.Element }> = tipProps => (
@@ -134,7 +135,8 @@ interface TabBarProps {
    */
   isEditingRef?: (fn: () => boolean) => () => void
   onSelect: (tab: Tab) => void
-  onClose: (tab: Tab) => void
+  onClose: (tab: Tab) => void | boolean | Promise<boolean>
+  focusedTileId?: () => string | null
   onRename: (tab: Tab, title: string) => void
   /** New-tab plumbing (loading flags, shell list, advanced dialog hooks). */
   newTab: TabBarNewTabProps
@@ -403,6 +405,23 @@ export const TabBar: Component<TabBarProps> = (props) => {
     return { row, rowEl, setRowEl }
   }
 
+  const closeFromButton = async (event: MouseEvent & { currentTarget: HTMLButtonElement }, tab: Tab) => {
+    const trigger = event.currentTarget
+    const restoreFocus = document.activeElement === trigger
+    const sourceBar = trigger.closest<HTMLElement>('[data-testid="tab-bar"]')
+    const closed = await props.onClose(tab)
+    if (!restoreFocus || (document.activeElement !== document.body && document.activeElement !== trigger))
+      return
+    if (closed === false) {
+      trigger.focus()
+      return
+    }
+    if (trigger.isConnected && document.activeElement === trigger)
+      return
+
+    focusTabBarAfterClose(props.focusedTileId?.(), sourceBar)
+  }
+
   /** How one row differs between the desktop strip and the mobile sheet. */
   interface TabRowSurface {
     rowClass: string
@@ -499,12 +518,13 @@ export const TabBar: Component<TabBarProps> = (props) => {
               ? IconButtonState.Loading
               : IconButtonState.Enabled}
             data-testid="tab-close"
+            title="Close tab"
             onPointerDown={e => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation()
               if (isClosing())
                 return
-              props.onClose(tab())
+              void closeFromButton(e, tab())
             }}
           />
         </Show>
@@ -662,7 +682,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
   )
 
   return (
-    <div class={styles.tabBar} data-testid="tab-bar">
+    <div class={styles.tabBar} data-testid="tab-bar" data-tab-bar-tile-id={props.tileId} tabIndex={-1}>
       <Show
         when={props.mobile}
         fallback={(

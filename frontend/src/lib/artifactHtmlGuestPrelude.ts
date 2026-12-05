@@ -8,13 +8,16 @@ export const guestPrelude = String.raw`
   const listeners = new Map()
   const timers = new Map()
   let nextTimer = 0
-  let motionReduced = false
   const read = (node, name) => node.attributes.find(attr => attr.name === name)?.value
-  const write = (node, name, value) => {
-    emit('attribute', node.id, name, value)
+  const store = (node, name, value) => {
+    if (node.control && (name === 'value' || name === 'checked')) node.control[name] = value
     const existing = node.attributes.find(attr => attr.name === name)
     if (existing) existing.value = value
     else node.attributes.push({ name, value })
+  }
+  const write = (node, name, value) => {
+    emit('attribute', node.id, name, value)
+    store(node, name, value)
   }
   const children = new Map()
   for (const node of input) {
@@ -56,12 +59,11 @@ export const guestPrelude = String.raw`
         get textContent() { return nodeText(node.id) },
         set textContent(value) {
           const text = String(value)
-          emit('text', node.id, '', text)
-          node.text = text
+          if (emit('text', node.id, '', text)) node.text = text
         },
-        get value() { return read(node, 'value') || '' },
+        get value() { return node.control?.value ?? read(node, 'value') ?? '' },
         set value(value) { write(node, 'value', String(value)) },
-        get checked() { return !!read(node, 'checked') },
+        get checked() { return node.control?.checked ?? !!read(node, 'checked') },
         set checked(value) { write(node, 'checked', !!value) },
         classList,
         getAttribute(name) { return read(node, String(name)) ?? null },
@@ -112,7 +114,6 @@ export const guestPrelude = String.raw`
   })
   function request(callback, delay, frame, args) {
     if (typeof callback !== 'function') throw new TypeError('Timer callback must be a function')
-    if (motionReduced) return 0
     const timer = ++nextTimer
     schedule(String(timer), Number(delay), frame)
     timers.set(timer, { callback, args, frame })
@@ -133,11 +134,6 @@ export const guestPrelude = String.raw`
   }
   for (const [name, value] of Object.entries(api)) Object.defineProperty(globalThis, name, { value })
   return (kind, value, event, field, checked) => {
-    if (kind === 'motion') {
-      motionReduced = value
-      if (motionReduced) for (const timer of timers.keys()) clearTimer(timer)
-      return
-    }
     if (kind === 'timer') {
       const timerId = Number(value)
       const timer = timers.get(timerId)
@@ -148,10 +144,7 @@ export const guestPrelude = String.raw`
     const node = nodes.get(value)
     if (!node || !eventNames.has(event)) return
     for (const [name, change] of [['value', field], ['checked', checked]]) {
-      if (change === undefined) continue
-      const attr = node.attributes.find(attr => attr.name === name)
-      if (attr) attr.value = change
-      else node.attributes.push({ name, value: change })
+      if (change !== undefined) store(node, name, change)
     }
     const target = element(node)
     const message = Object.freeze({ type: event, target, currentTarget: target })

@@ -106,14 +106,15 @@ func (j *memJournal) CommitBatch(_ context.Context, c crdt.CommitBatch) error {
 	// fields; crdt.CommitBatch states the former once, so reassemble it here
 	// the way the real journal adapter does when it writes the row.
 	j.dedup[c.Dedup.BatchID] = crdt.RecentBatchRecord{
-		UserID:            c.UserID,
-		BatchID:           c.Dedup.BatchID,
-		BodyHash:          c.Dedup.BodyHash,
-		PrincipalID:       c.PrincipalID,
-		CanonicalFirstHLC: c.Dedup.CanonicalFirstHLC,
-		OpCount:           c.Dedup.OpCount,
-		Epoch:             c.Epoch,
-		ExpiresAt:         c.Dedup.ExpiresAt,
+		UserID:                   c.UserID,
+		BatchID:                  c.Dedup.BatchID,
+		BodyHash:                 c.Dedup.BodyHash,
+		PrincipalID:              c.PrincipalID,
+		CanonicalFirstHLC:        c.Dedup.CanonicalFirstHLC,
+		OpCount:                  c.Dedup.OpCount,
+		Epoch:                    c.Epoch,
+		ExpiresAt:                c.Dedup.ExpiresAt,
+		ClosedArtifactPlacements: c.Dedup.ClosedArtifactPlacements,
 	}
 	return nil
 }

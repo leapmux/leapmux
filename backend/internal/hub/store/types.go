@@ -391,15 +391,16 @@ type UserStateRow struct {
 
 // UserRecentBatchIDRow is a dedup-table row.
 type UserRecentBatchIDRow struct {
-	UserID              string
-	BatchID             string
-	BodyHash            []byte
-	PrincipalID         string
-	CanonicalPhysicalMs int64
-	CanonicalLogical    int64
-	OpCount             int64
-	Epoch               int64
-	ExpiresAt           time.Time
+	UserID                   string
+	BatchID                  string
+	BodyHash                 []byte
+	PrincipalID              string
+	CanonicalPhysicalMs      int64
+	CanonicalLogical         int64
+	OpCount                  int64
+	Epoch                    int64
+	ClosedArtifactPlacements []byte
+	ExpiresAt                time.Time
 }
 
 // LifecycleOutboxRow is the persisted outbox payload.
@@ -1183,15 +1184,16 @@ type UpsertUserStateParams struct {
 }
 
 type InsertUserRecentBatchIDParams struct {
-	UserID              userid.UserID
-	BatchID             string
-	BodyHash            []byte
-	PrincipalID         string
-	CanonicalPhysicalMs int64
-	CanonicalLogical    int64
-	OpCount             int64
-	Epoch               int64
-	ExpiresAt           time.Time
+	UserID                   userid.UserID
+	BatchID                  string
+	BodyHash                 []byte
+	PrincipalID              string
+	CanonicalPhysicalMs      int64
+	CanonicalLogical         int64
+	OpCount                  int64
+	Epoch                    int64
+	ClosedArtifactPlacements []byte
+	ExpiresAt                time.Time
 }
 
 type InsertLifecycleOutboxParams struct {

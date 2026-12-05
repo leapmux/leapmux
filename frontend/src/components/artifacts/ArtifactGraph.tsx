@@ -10,6 +10,10 @@ const nodeHeight = 42
 const gridWidth = 188
 const gridHeight = 112
 
+function svgPoint(point: { x: number, y: number }): string {
+  return `${point.x} ${point.y}`
+}
+
 export function ArtifactGraph(props: {
   graph: ArtifactReportGraph
   title: string
@@ -28,6 +32,8 @@ export function ArtifactGraph(props: {
   ])))
   const activeIndex = () => {
     const selection = props.selectedRowId
+    if (selection === props.graph.steps[props.index]?.rowId)
+      return props.index
     const selectedIndex = selection === undefined
       ? -1
       : props.graph.steps.findIndex(value => value.rowId === selection)
@@ -50,8 +56,18 @@ export function ArtifactGraph(props: {
       const length = Math.hypot(target.x - source.x, target.y - source.y)
       if (length === 0) {
         const spread = 27 + index * 10
+        const start = { x: source.x - 14, y: source.y - 21 }
+        const controls = [
+          { x: source.x - spread, y: source.y - 68 },
+          { x: source.x + spread, y: source.y - 68 },
+        ]
+        const end = { x: source.x + 14, y: source.y - 21 }
         return [
-          { edge, path: `M${source.x - 14} ${source.y - 21} C${source.x - spread} ${source.y - 68} ${source.x + spread} ${source.y - 68} ${source.x + 14} ${source.y - 21}` },
+          {
+            edge,
+            points: [start, ...controls, end],
+            path: `M${svgPoint(start)} C${controls.map(svgPoint).join(' ')} ${svgPoint(end)}`,
+          },
         ]
       }
       const vx = (target.x - source.x) / length
@@ -63,10 +79,36 @@ export function ArtifactGraph(props: {
       const start = { x: source.x + vx * border, y: source.y + vy * border }
       const end = { x: target.x - vx * border, y: target.y - vy * border }
       return [
-        { edge, path: `M${start.x} ${start.y} Q${x} ${y} ${end.x} ${end.y}` },
+        {
+          edge,
+          points: [
+            start,
+            { x, y },
+            end,
+          ],
+          path: `M${svgPoint(start)} Q${x} ${y} ${svgPoint(end)}`,
+        },
       ]
     })
   })
+  const viewBox = createMemo(() => {
+    const padding = 8
+    let left = 0
+    let top = 0
+    let right = columns() * gridWidth
+    let bottom = Math.max(1, Math.ceil(props.graph.nodes.length / columns())) * gridHeight
+    // Every Bézier curve lies inside the convex hull of its endpoints and control points.
+    for (const { points } of edgePaths()) {
+      for (const point of points) {
+        left = Math.min(left, point.x - padding)
+        top = Math.min(top, point.y - padding)
+        right = Math.max(right, point.x + padding)
+        bottom = Math.max(bottom, point.y + padding)
+      }
+    }
+    return `${left} ${top} ${right - left} ${bottom - top}`
+  })
+  const nodeLabels = createMemo(() => new Map(props.graph.nodes.map(node => [node.id, node.label])))
   return (
     <div class={artifactStack}>
       <div class={artifactScroll}>
@@ -74,7 +116,7 @@ export function ArtifactGraph(props: {
           class={artifactGraphCanvas}
           role="img"
           aria-label={props.title}
-          viewBox={`0 0 ${columns() * gridWidth} ${Math.ceil(props.graph.nodes.length / columns()) * gridHeight}`}
+          viewBox={viewBox()}
         >
           <defs>
             <marker id={markerId} viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto">
@@ -130,15 +172,18 @@ export function ArtifactGraph(props: {
       <ArtifactTimeline steps={props.graph.steps} index={activeIndex()} onStep={props.onStep} visible={props.visible} reducedMotion={props.reducedMotion} playback={props.playback} />
       <details>
         <summary>Diagram description</summary>
-        <ul>
+        <ul aria-label="Nodes">
+          <For each={props.graph.nodes}>{node => <li>{node.label}</li>}</For>
+        </ul>
+        <ul aria-label="Connections">
           <For each={props.graph.edges}>
             {edge => (
               <li>
-                {props.graph.nodes.find(node => node.id === edge.from)?.label}
+                {nodeLabels().get(edge.from)}
                 {' '}
                 →
                 {' '}
-                {props.graph.nodes.find(node => node.id === edge.to)?.label}
+                {nodeLabels().get(edge.to)}
                 {edge.label
                   ? ` · ${edge.label}`
                   : ''}
@@ -146,6 +191,20 @@ export function ArtifactGraph(props: {
             )}
           </For>
         </ul>
+        <Show when={props.graph.steps.length > 0}>
+          <ol aria-label="Timeline steps">
+            <For each={props.graph.steps}>
+              {step => (
+                <li>
+                  {step.label}
+                  {step.description
+                    ? `: ${step.description}`
+                    : ''}
+                </li>
+              )}
+            </For>
+          </ol>
+        </Show>
       </details>
     </div>
   )

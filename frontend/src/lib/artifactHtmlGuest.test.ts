@@ -1,7 +1,9 @@
 import type { PreviewRequestIdentity } from './artifactHtmlProtocol'
-import { describe, expect, it } from 'vitest'
+import { QuickJSRuntime } from 'quickjs-emscripten'
+import { describe, expect, it, vi } from 'vitest'
 import { createArtifactHtmlGuest } from './artifactHtmlGuest'
 import { parseArtifactHtml } from './artifactHtmlParser'
+import { HTML_PREVIEW_LIMITS } from './artifactHtmlProtocol'
 
 const identity: PreviewRequestIdentity = { previewId: 'preview-1', runGeneration: 1, requestId: 1 }
 
@@ -17,7 +19,9 @@ describe('createArtifactHtmlGuest', () => {
         }));
       </script>
     `)
-    const guest = await createArtifactHtmlGuest(parsed, false, () => 0)
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
     try {
       expect(guest.run({ ...identity, type: 'start' })).toEqual([
         { ...identity, type: 'done' },
@@ -45,23 +49,108 @@ describe('createArtifactHtmlGuest', () => {
     }
   })
 
+  it('retains scheduled callbacks through motion changes and accepts new callbacks while paused', async () => {
+    const parsed = parseArtifactHtml(`
+      <button id="queue">Queue another callback</button><p id="status">Waiting</p>
+      <script>
+        const status = document.getElementById('status');
+        requestAnimationFrame(() => { status.textContent = 'Frame ran'; });
+        document.getElementById('queue').addEventListener('click', () => {
+          setTimeout(() => { status.textContent = 'Timer ran'; }, 5);
+        });
+      </script>
+    `)
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
+        { type: 'timerScheduled', timerId: '1', frame: true },
+        { type: 'done' },
+      ])
+      expect(guest.run({
+        ...identity,
+        requestId: 2,
+        type: 'motion',
+        reducedMotion: false,
+      })).toMatchObject([
+        { type: 'done' },
+      ])
+      expect(guest.run({
+        ...identity,
+        requestId: 3,
+        type: 'motion',
+        reducedMotion: true,
+      })).toMatchObject([
+        { type: 'done' },
+      ])
+
+      const nodeId = parsed.nodes.find(node => node.tag === 'button')!.id
+      expect(guest.run({
+        ...identity,
+        requestId: 4,
+        type: 'input',
+        nodeId,
+        event: 'click',
+      })).toMatchObject([
+        {
+          type: 'timerScheduled',
+          timerId: '2',
+          frame: false,
+          delayMs: 5,
+        },
+        { type: 'done' },
+      ])
+      expect(guest.run({
+        ...identity,
+        requestId: 5,
+        type: 'motion',
+        reducedMotion: false,
+      })).toMatchObject([
+        { type: 'done' },
+      ])
+      for (const [index, text] of ['Frame ran', 'Timer ran'].entries()) {
+        expect(guest.run({
+          ...identity,
+          requestId: 6 + index,
+          type: 'timer',
+          timerId: String(index + 1),
+        })).toMatchObject([
+          {
+            type: 'patch',
+            ops: [
+              { text },
+            ],
+          },
+          { type: 'done' },
+        ])
+      }
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
   it.each([32, 33])('enforces the pending-job count when the script queues %s jobs', async (jobs) => {
     const parsed = parseArtifactHtml(`<p id="result">0</p><script>
       for (let number = 1; number <= ${jobs}; number++) {
         Promise.resolve().then(() => { document.getElementById('result').textContent = number; });
       }
     </script>`)
-    const guest = await createArtifactHtmlGuest(parsed, false, () => 0)
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
     try {
       const responses = guest.run({ ...identity, type: 'start' })
       if (jobs === 32) {
         expect(responses[0]).toMatchObject({
           type: 'patch',
-          ops: expect.arrayContaining([
-            { nodeId: 'n0', text: '32' },
-          ]),
+          ops: Array.from({ length: jobs }, (_, index) => ({
+            nodeId: 'n0',
+            text: String(index + 1),
+          })),
         })
-        expect(responses.at(-1)?.type).toBe('done')
+        expect(responses.map(frame => frame.type)).toEqual(['patch', 'done'])
       }
       else {
         expect(responses).toMatchObject([
@@ -77,23 +166,149 @@ describe('createArtifactHtmlGuest', () => {
     }
   })
 
-  it('interrupts a non-yielding host timer without returning a patch', async () => {
-    const parsed = parseArtifactHtml('<p>Static</p><script>setTimeout(() => { for (;;) {} }, 1)</script>')
-    let interruptChecks = 0
-    const guest = await createArtifactHtmlGuest(parsed, false, () => ++interruptChecks)
+  it('delivers the patch from a handled Promise rejection before completion', async () => {
+    const parsed = parseArtifactHtml('<p id="result">Waiting</p><script>Promise.reject(new Error("Empty sample")).catch(() => { document.getElementById("result").textContent = "No samples"; });</script>')
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
     try {
-      const started = guest.run({ ...identity, type: 'start' })
-      expect(started[0]).toMatchObject({ type: 'timerScheduled', timerId: '1', delayMs: 1 })
-      const response = guest.run({
-        ...identity,
-        requestId: 2,
-        type: 'timer',
-        timerId: '1',
-      })
-      expect(response).toMatchObject([
+      expect(guest.run({ ...identity, type: 'start' })).toEqual([
+        {
+          ...identity,
+          type: 'patch',
+          ops: [
+            { nodeId: 'n0', text: 'No samples' },
+          ],
+        },
+        { ...identity, type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('refuses a finite continuation chain that still has work after the job cap', async () => {
+    const parsed = parseArtifactHtml('<p id="result">Waiting</p><script>let rows = 34; function readRow() { if (--rows > 0) Promise.resolve().then(readRow); else document.getElementById("result").textContent = "Finished"; } Promise.resolve().then(readRow);</script>')
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
         {
           type: 'failure',
-          reason: expect.stringContaining('time limit'),
+          reason: expect.stringContaining('pending job limit'),
+        },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('interrupts a timer callback while its finite calculation is still executing', async () => {
+    const parsed = parseArtifactHtml(`<p id="result">Static</p><script>
+      setTimeout(() => {
+        let sum = 0;
+        for (let sample = 0; sample < 100_000; sample++) sum += sample % 11;
+        document.getElementById('result').textContent = sum;
+      }, 1);
+    </script>`)
+    const setInterruptHandler = QuickJSRuntime.prototype.setInterruptHandler
+    let timerInProgress = false
+    let interruptObserved = false
+    let currentTime = 0
+    const registerInterrupt = vi.spyOn(QuickJSRuntime.prototype, 'setInterruptHandler').mockImplementation(function (this: QuickJSRuntime, callback) {
+      setInterruptHandler.call(this, (runtime) => {
+        if (timerInProgress)
+          currentTime = HTML_PREVIEW_LIMITS.sliceMs + 1
+        const interrupt = callback(runtime)
+        if (timerInProgress && interrupt)
+          interruptObserved = true
+        return interrupt
+      })
+    })
+    try {
+      const guest = await createArtifactHtmlGuest(parsed, {
+        now: () => currentTime,
+      })
+      try {
+        expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
+          { type: 'timerScheduled', timerId: '1', delayMs: 1 },
+          { type: 'done' },
+        ])
+        timerInProgress = true
+        expect(guest.run({
+          ...identity,
+          requestId: 2,
+          type: 'timer',
+          timerId: '1',
+        })).toMatchObject([
+          {
+            type: 'failure',
+            reason: expect.stringContaining('time limit'),
+          },
+        ])
+        expect(interruptObserved).toBe(true)
+      }
+      finally {
+        guest.dispose()
+      }
+    }
+    finally {
+      registerInterrupt.mockRestore()
+    }
+  })
+
+  it('reads the browser control value while retaining the authored value attribute', async () => {
+    const parsed = parseArtifactHtml(`<input id="scale" type="range" min="100" max="120">
+      <input id="toggle" type="checkbox" checked><p id="result"></p><script>
+        const scale = document.getElementById('scale');
+        const toggle = document.getElementById('toggle');
+        document.getElementById('result').textContent =
+          [scale.value, scale.getAttribute('value'), toggle.value, toggle.checked].join('|');
+      </script>`)
+    const [range, checkbox] = parsed.nodes.filter(node => node.tag === 'input')
+    const controls = new Map([
+      [
+        range!.id,
+        { nodeId: range!.id, value: '110', checked: false },
+      ],
+      [
+        checkbox!.id,
+        { nodeId: checkbox!.id, value: 'on', checked: false },
+      ],
+    ])
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+      controls,
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
+        {
+          type: 'patch',
+          ops: [
+            { text: '110||on|false' },
+          ],
+        },
+        { type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('refuses to replace projected element descendants with text', async () => {
+    const parsed = parseArtifactHtml('<p id="summary"><strong id="value">Static</strong></p><script>document.getElementById("summary").textContent = "Changed";</script>')
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
+        {
+          type: 'failure',
+          reason: expect.stringContaining('outside the preview profile'),
         },
       ])
     }

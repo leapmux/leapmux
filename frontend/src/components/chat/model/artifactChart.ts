@@ -3,6 +3,8 @@ import type { ArtifactChartSnapshot } from '~/generated/proto/leapmux/v1/artifac
 import { create } from '@bufbuild/protobuf'
 import { ArtifactChartShape, ArtifactChartSnapshotSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
 
+import { chartSeriesId } from './chartResult'
+
 const toProtoShape: Readonly<Record<ChartShape, ArtifactChartShape>> = {
   bar: ArtifactChartShape.BAR,
   line: ArtifactChartShape.LINE,
@@ -25,30 +27,37 @@ export function snapshotChart(chart: ChartResult): ArtifactChartSnapshot {
     labels: chart.labels,
     error: chart.error ?? '',
     truncated: chart.truncated ?? false,
-    series: chart.series.map((series, index) => ({
-      id: `series-${index + 1}`,
-      label: series.label ?? '',
-      shape: series.shape === undefined
-        ? ArtifactChartShape.UNSPECIFIED
-        : toProtoShape[series.shape],
-      data: series.values === undefined
-        ? {
-            case: 'points' as const,
-            value: {
-              points: series.points.map(point => ({
-                x: point.x,
-                y: point.y,
-                ...(point.r === undefined
-                  ? {}
-                  : { radius: point.r }),
-              })),
+    series: chart.series.map((series, index) => {
+      const shape = series.shape ?? chart.shape
+      const emptyCoordinates = (shape === 'scatter' || shape === 'bubble') && series.values?.length === 0
+      const points = series.points ?? (emptyCoordinates
+        ? []
+        : undefined)
+      return {
+        id: chartSeriesId(series, index),
+        label: series.label ?? '',
+        shape: series.shape === undefined
+          ? ArtifactChartShape.UNSPECIFIED
+          : toProtoShape[series.shape],
+        data: points === undefined
+          ? {
+              case: 'values' as const,
+              value: { values: series.values ?? [] },
+            }
+          : {
+              case: 'points' as const,
+              value: {
+                points: points.map(point => ({
+                  x: point.x,
+                  y: point.y,
+                  ...(shape === 'scatter' || point.r === undefined
+                    ? {}
+                    : { radius: point.r }),
+                })),
+              },
             },
-          }
-        : {
-            case: 'values' as const,
-            value: { values: series.values },
-          },
-    })),
+      }
+    }),
   })
 }
 
@@ -74,6 +83,7 @@ export function readArtifactChart(snapshot: ArtifactChartSnapshot): ChartResult 
     series: snapshot.series.map((series) => {
       const seriesShape = fromProtoShape.get(series.shape)
       const metadata = {
+        id: series.id,
         ...(seriesShape === undefined
           ? {}
           : { shape: seriesShape }),

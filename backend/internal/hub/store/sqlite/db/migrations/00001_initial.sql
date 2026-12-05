@@ -428,6 +428,7 @@ CREATE TABLE user_recent_batch_ids (
     canonical_logical     BIGINT NOT NULL,
     op_count              INTEGER NOT NULL CHECK (op_count > 0),
     epoch                 BIGINT NOT NULL,
+    closed_artifact_placements BLOB, -- canonical close placements for exact batch replay
     expires_at            DATETIME NOT NULL,
     PRIMARY KEY (user_id, batch_id)
 );

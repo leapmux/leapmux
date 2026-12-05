@@ -1,7 +1,7 @@
 import type { DefaultTreeAdapterTypes } from 'parse5'
 import type { AllowedDeclaration, PreviewDiagnostic, ProjectionKeyframes, ProjectionNode, ProjectionStyle } from './artifactHtmlProtocol'
-import { generate, parse as parseCSS } from 'css-tree'
-import { parse } from 'parse5'
+import { generate, parse as parseCSS, tokenize, tokenTypes } from 'css-tree'
+import { defaultTreeAdapter, parse } from 'parse5'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import {
   allowProjectionAttribute,
@@ -31,6 +31,97 @@ const booleanNames = new Set(['open', 'checked', 'disabled'])
 const classicScriptTypes = new Set(['', 'text/javascript', 'application/javascript'])
 const ignoredHeadTags = new Set(['meta', 'title'])
 const styleSpace = /\s+/gu
+
+const maxHtmlTreeNodes = HTML_PREVIEW_LIMITS.nodes * 4
+const maxHtmlTreeDepth = HTML_PREVIEW_LIMITS.nodeDepth + 8
+const maxCssTokens = HTML_PREVIEW_LIMITS.styleRules * HTML_PREVIEW_LIMITS.declarations * 12
+const treeLimit = Symbol('preview tree limit')
+
+/** Cap tree construction separately from the smaller projection budget. */
+function parseHtmlTree(markup: string) {
+  const document = defaultTreeAdapter.createDocument()
+  let entries = 0
+  let limitLine: number | undefined
+  function addEntry() {
+    if (++entries > maxHtmlTreeNodes)
+      throw treeLimit
+  }
+  function checkDepth(parent: DefaultTreeAdapterTypes.ParentNode, line?: number) {
+    let depth = 0
+    for (let ancestor: DefaultTreeAdapterTypes.ParentNode | null = parent; ancestor !== null; ancestor = defaultTreeAdapter.getParentNode(ancestor) ?? null) {
+      if (++depth > maxHtmlTreeDepth) {
+        limitLine = line
+        throw treeLimit
+      }
+    }
+  }
+  const treeAdapter: typeof defaultTreeAdapter = {
+    ...defaultTreeAdapter,
+    createDocument: () => document,
+    createDocumentFragment() {
+      addEntry()
+      return defaultTreeAdapter.createDocumentFragment()
+    },
+    createElement(...args) {
+      addEntry()
+      return defaultTreeAdapter.createElement(...args)
+    },
+    createCommentNode(data) {
+      addEntry()
+      return defaultTreeAdapter.createCommentNode(data)
+    },
+    appendChild(parent, node) {
+      checkDepth(parent, node.sourceCodeLocation?.startLine)
+      defaultTreeAdapter.appendChild(parent, node)
+    },
+    insertBefore(parent, node, reference) {
+      checkDepth(parent, node.sourceCodeLocation?.startLine)
+      defaultTreeAdapter.insertBefore(parent, node, reference)
+    },
+    insertText(parent, text) {
+      addEntry()
+      checkDepth(parent)
+      defaultTreeAdapter.insertText(parent, text)
+    },
+    insertTextBefore(parent, text, reference) {
+      addEntry()
+      checkDepth(parent)
+      defaultTreeAdapter.insertTextBefore(parent, text, reference)
+    },
+  }
+  try {
+    parse(markup, { sourceCodeLocationInfo: true, treeAdapter })
+    return { document }
+  }
+  catch (error) {
+    if (error !== treeLimit)
+      throw error
+    return {
+      document,
+      diagnostic: { line: limitLine, reason: 'The HTML tree exceeds the preview structure limit.' },
+    }
+  }
+}
+
+const cssOpenTokens: ReadonlySet<number> = new Set([
+  tokenTypes.Function,
+  tokenTypes.LeftSquareBracket,
+  tokenTypes.LeftParenthesis,
+  tokenTypes.LeftCurlyBracket,
+])
+const cssCloseTokens: ReadonlySet<number> = new Set([
+  tokenTypes.RightSquareBracket,
+  tokenTypes.RightParenthesis,
+  tokenTypes.RightCurlyBracket,
+])
+
+function allowedWrapperAttribute(tag: string, name: string, value: string) {
+  if (tag === 'head')
+    return false
+  if (name === 'lang')
+    return value === '' || /^[a-z]{2,8}(?:-[a-z0-9]{1,8}){0,8}$/iu.test(value)
+  return name === 'dir' && /^(?:ltr|rtl|auto)$/iu.test(value)
+}
 
 export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
   const result: ParsedArtifactHtml = {
@@ -71,8 +162,20 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
     return allowed
   }
 
+  let cssTokens = 0
   const readCss = (source: string, line: number, inline: boolean): AllowedDeclaration[] => {
     try {
+      let depth = 0
+      tokenize(source, (token) => {
+        if (++cssTokens > maxCssTokens)
+          throw treeLimit
+        if (cssOpenTokens.has(token))
+          depth++
+        else if (cssCloseTokens.has(token))
+          depth = Math.max(0, depth - 1)
+        if (depth > HTML_PREVIEW_LIMITS.nodeDepth)
+          throw treeLimit
+      })
       const parsed = parseCSS(source, {
         context: inline ? 'declarationList' : 'stylesheet',
       })
@@ -131,32 +234,34 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
         diagnostic(line, 'The stylesheet contains an unsupported rule.')
       }
     }
-    catch {
-      diagnostic(line, 'The stylesheet could not be parsed.')
+    catch (error) {
+      diagnostic(line, error === treeLimit
+        ? 'The stylesheet exceeds the preview structure limit.'
+        : 'The stylesheet could not be parsed.')
     }
     return []
   }
 
   const ids = new Set<string>()
   let limitReported = false
+  function canProject(line: number | undefined, depth: number) {
+    if (depth <= HTML_PREVIEW_LIMITS.nodeDepth && result.nodes.length < HTML_PREVIEW_LIMITS.nodes)
+      return true
+    diagnostic(line, 'The HTML exceeds the preview structure limit.')
+    limitReported = true
+    return false
+  }
+
   function visit(node: ParseNode, parentId: string | null, depth: number, inSvg: boolean, inHead: boolean) {
     if (limitReported)
       return
     const line = node.sourceCodeLocation?.startLine
-    if (depth > HTML_PREVIEW_LIMITS.nodeDepth || result.nodes.length >= HTML_PREVIEW_LIMITS.nodes) {
-      diagnostic(line, 'The HTML exceeds the preview structure limit.')
-      limitReported = true
-      return
-    }
     if ('value' in node && node.nodeName === '#text') {
       if (inHead || node.value === '')
         return
       for (let offset = 0; offset < node.value.length; offset += HTML_PREVIEW_LIMITS.stringLength) {
-        if (result.nodes.length >= HTML_PREVIEW_LIMITS.nodes) {
-          diagnostic(line, 'The HTML exceeds the preview structure limit.')
-          limitReported = true
+        if (!canProject(line, depth))
           return
-        }
         result.nodes.push({
           id: `n${result.nodes.length}`,
           parentId,
@@ -173,8 +278,16 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
     const tag = node.tagName
     const lineNumber = line ?? 1
     if (node.namespaceURI === htmlNamespace && transparentTags.has(tag)) {
+      if (node.attrs.length > 24)
+        diagnostic(line, 'An element exceeds the attribute limit.')
+      for (const { name, namespace, value } of node.attrs.slice(0, 24)) {
+        if (namespace !== undefined || !allowedWrapperAttribute(tag, name, value)) {
+          const attributeLine = node.sourceCodeLocation?.attrs?.[name]?.startLine ?? lineNumber
+          diagnostic(attributeLine, `Unsupported ${name.slice(0, 64)} attribute on <${tag}>.`)
+        }
+      }
       for (const child of node.childNodes)
-        visit(child, parentId, depth + 1, inSvg, inHead || tag === 'head')
+        visit(child, parentId, depth, inSvg, inHead || tag === 'head')
       return
     }
     if (inHead && ignoredHeadTags.has(tag)) {
@@ -205,6 +318,8 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
       diagnostic(line, `The <${tag.slice(0, 64)}> element is outside the preview profile.`)
       return
     }
+    if (!canProject(line, depth))
+      return
     const projected: ProjectionNode = {
       id: `n${result.nodes.length}`,
       parentId,
@@ -238,7 +353,9 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
     for (const child of node.childNodes)
       visit(child, projected.id, depth + 1, isSvgProjectionTag(tag), inHead)
   }
-  const document = parse(markup, { sourceCodeLocationInfo: true })
+  const { document, diagnostic: treeDiagnostic } = parseHtmlTree(markup)
+  if (treeDiagnostic)
+    result.diagnostic = treeDiagnostic
   for (const node of document.childNodes)
     visit(node, null, 0, false, false)
   return result

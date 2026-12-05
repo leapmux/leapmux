@@ -21,6 +21,7 @@ import { controlPayloadIsObject } from '~/components/chat/model/controlPrompt'
 import { controlEditorRoleFromWire, controlPayloadFaultFromWire, controlPromptFromWire } from '~/components/chat/model/controlPromptWire'
 import { compactionContextTokens } from '~/components/chat/notificationEntries'
 import { providerFor, resolvedSpanRole, resolveMessageForRendering } from '~/components/chat/providers/registry'
+import { prepareMessage } from '~/components/chat/rowPreparation'
 import { mergeStableOptionGroupRefs, OPTION_ID_MODEL, optionGroup } from '~/components/chat/settingsGroups'
 import { COMPACTION_FIELD, GOAL_PROGRESS_FIELD, MODEL_API_RETRY_FIELD, MODEL_API_RETRY_PHASE, PROMPT_SUGGESTION_FIELD, RATE_LIMIT_FIELD, RATE_LIMIT_UPDATE_FIELD, RATE_LIMIT_UPDATE_MODE, RUNNING_TOOL_FIELD, RUNNING_TOOL_RETRY_FIELD, SESSION_INFO_KEY, TURN_RETRY_OFFER_FIELD } from '~/generated/contracts/session-info'
 import { NOTIFICATION_TYPE } from '~/generated/contracts/worker-vocab'
@@ -656,8 +657,25 @@ export function handleAgentMessage(
 
   chatStore.addMessage(agentId, msg, replayCoveredThrough)
   const artifactTab = view.getAgentTab(agentId)
-  if (artifactTab?.workerId && artifactTab.workspaceId)
-    workspaceArtifactDiscovery(artifactTab.workspaceId).offer(artifactTab.workerId, msg)
+  if (artifactTab?.workerId && artifactTab.workspaceId && (msg.artifactDiscoveryFingerprint.length === 32 || msg.source === MessageSource.LEAPMUX)) {
+    const prepared = prepareMessage(msg, { original: parsed })
+    const request = msg.spanId === ''
+      ? undefined
+      : chatStore.getSpanMessage(agentId, messageSpanIdentity(msg), 'request')
+    const span = request === undefined
+      ? undefined
+      : {
+          request: prepareMessage(request).resolved,
+          role: resolvedSpanRole(prepared.resolved, msg.agentProvider),
+          visibleRows: { request: true },
+        }
+    workspaceArtifactDiscovery(artifactTab.workspaceId).offer(artifactTab.workerId, msg, prepared, {
+      replay: catchUpPhase === 'catchingUp',
+      ...(span === undefined
+        ? {}
+        : { span }),
+    })
+  }
 
   // A tool's result row means that the tool stopped. Clear its live progress and badge.
   if (applyCurrentState && catchUpPhase === 'live')

@@ -6,12 +6,13 @@ import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { DragDropProvider } from '@thisbeyond/solid-dnd'
-import { createEffect, createRoot, createSignal, For, Show } from 'solid-js'
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createEffect, createRoot, createSignal, For, mergeProps, Show } from 'solid-js'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
 import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, LandmarkKind, MessageSource, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { setCRDTBridge } from '~/lib/crdt'
@@ -77,6 +78,16 @@ vi.mock('~/context/PreferencesContext', () => ({
 const chatViewState = vi.hoisted(() => ({
   props: undefined as undefined | Parameters<typeof import('~/components/chat/ChatView').ChatView>[0],
   suppressScrollApi: false,
+  onScrollApiReady: undefined as undefined | Parameters<typeof import('~/components/chat/ChatView').ChatView>[0]['onScrollApiReady'],
+}))
+const artifactViewState = vi.hoisted(() => ({
+  props: undefined as undefined | Parameters<typeof import('~/components/artifacts/ArtifactTabView').ArtifactTabView>[0],
+}))
+vi.mock('~/components/artifacts/ArtifactTabView', () => ({
+  ArtifactTabView: (props: NonNullable<typeof artifactViewState.props>) => {
+    artifactViewState.props = props
+    return <div data-testid="artifact-reader" />
+  },
 }))
 const editorPanelState = vi.hoisted(() => ({
   props: undefined as undefined | Parameters<typeof import('~/components/chat/AgentEditorPanel').AgentEditorPanel>[0],
@@ -108,7 +119,12 @@ vi.mock('~/components/chat/ChatView', async (importOriginal) => {
           when={!chatViewState.suppressScrollApi}
           fallback={<div data-testid="suppressed-chat-view" />}
         >
-          {actual.ChatView(props)}
+          {actual.ChatView(mergeProps(props, {
+            get onScrollApiReady() {
+              return (api: Parameters<NonNullable<typeof props.onScrollApiReady>>[0]) =>
+                (chatViewState.onScrollApiReady ?? props.onScrollApiReady)?.(api)
+            },
+          }))}
         </Show>
       )
     },
@@ -239,6 +255,7 @@ type RendererSetup = ReturnType<typeof createTestTabStores> & {
 }
 
 interface RenderRendererOptions {
+  onRevealArtifactOrigin?: NonNullable<Parameters<typeof createTileRenderer>[0]['onRevealArtifactOrigin']>
   onOpenChatImage?: NonNullable<Parameters<typeof createTileRenderer>[0]['onOpenChatImage']>
   onNewAgent?: (provider: AgentProvider) => void
   onNewTerminal?: () => void
@@ -315,6 +332,9 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         tasksForRoot: () => [],
       }),
       clientId: () => 'test-client',
+      ...(options.onRevealArtifactOrigin
+        ? { onRevealArtifactOrigin: options.onRevealArtifactOrigin }
+        : {}),
       ...(options.onOpenChatImage
         ? { onOpenChatImage: options.onOpenChatImage }
         : {}),
@@ -1076,6 +1096,98 @@ describe('TileRenderer composer send', () => {
 })
 
 describe('TileRenderer history jumps', () => {
+  it('keeps the artifact selected until its exact source message is available', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    const chatStore = createChatStore()
+    s.addAgent('a1', tileId)
+    emitAddTab({
+      type: TabType.ARTIFACT,
+      id: 'viewer',
+      tileId,
+      position: 'b',
+      workerId: 'worker-1',
+    })
+    s.metadata.patch('viewer', {
+      artifactAddress: create(ArtifactAddressSchema, {
+        ref: { artifactId: 'report', revisionId: 'v1' },
+        source: {
+          reference: { case: 'tabId', value: 'viewer' },
+        },
+      }),
+    })
+    s.selection.setActive(s.view.getArtifactTab('viewer')!)
+    const jumpToMessage = vi.fn().mockResolvedValue('found')
+    const scrollApi = deferred<() => void>()
+    chatViewState.onScrollApiReady = api => scrollApi.resolve(() => {
+      chatViewState.props?.onScrollApiReady?.({ ...api, jumpToMessage })
+    })
+    onTestFinished(() => {
+      chatViewState.onScrollApiReady = undefined
+    })
+    const response = deferred<boolean>()
+    const seek = vi.spyOn(chatStore, 'jumpToMessagesAroundSeq').mockReturnValueOnce(response.promise)
+    const reveal = vi.fn(s.selection.setActive)
+    artifactViewState.props = undefined
+    renderRenderer(s, tileId, { chatStore, onRevealArtifactOrigin: reveal })
+    await screen.findByTestId('artifact-reader')
+    const signal = new AbortController().signal
+
+    const pending = artifactViewState.props!.backToMessage('worker-1', 'a1', 5n, 'original-message', signal)
+    expect(seek).toHaveBeenCalledExactlyOnceWith('worker-1', 'a1', 5n, signal, 'original-message')
+    expect(reveal).not.toHaveBeenCalled()
+    response.resolve(false)
+    await expect(pending).resolves.toBe(false)
+    expect(s.selection.activeTabForTile(tileId)?.id).toBe('viewer')
+    expect(reveal).not.toHaveBeenCalled()
+
+    const provideExactSource = async () => {
+      chatStore.setMessages('a1', [
+        makeMessage({
+          id: 'original-message',
+          seq: 5n,
+          source: MessageSource.USER,
+          content: rawContent({ content: 'Source' }),
+        }),
+      ])
+      return true
+    }
+    seek.mockImplementationOnce(provideExactSource)
+    const delayed = artifactViewState.props!.backToMessage('worker-1', 'a1', 5n, 'original-message', signal)
+    await waitFor(() => expect(s.selection.activeTabForTile(tileId)?.id).toBe('a1'))
+    expect(jumpToMessage).not.toHaveBeenCalled()
+    jumpToMessage.mockResolvedValueOnce('missing')
+    chatStore.setMessages('a1', [
+      makeMessage({
+        id: 'replacement-message',
+        seq: 5n,
+        source: MessageSource.USER,
+        content: rawContent({ content: 'Replacement' }),
+      }),
+    ])
+    const register = await scrollApi.promise
+    register()
+    await expect(delayed).resolves.toBe(false)
+    expect(jumpToMessage).toHaveBeenCalledExactlyOnceWith(5n, 'original-message')
+    expect(s.selection.activeTabForTile(tileId)?.id).toBe('viewer')
+
+    seek.mockImplementationOnce(provideExactSource)
+    await expect(artifactViewState.props!.backToMessage('worker-1', 'a1', 5n, 'original-message', signal)).resolves.toBe(true)
+    expect(s.selection.activeTabForTile(tileId)?.id).toBe('a1')
+
+    s.addAgent('newer-agent', tileId)
+    s.selection.setActive(s.view.getArtifactTab('viewer')!)
+    const admission = deferred<'missing'>()
+    jumpToMessage.mockReturnValueOnce(admission.promise)
+    seek.mockImplementationOnce(provideExactSource)
+    const older = artifactViewState.props!.backToMessage('worker-1', 'a1', 5n, 'original-message', signal)
+    await waitFor(() => expect(jumpToMessage).toHaveBeenCalledTimes(3))
+    s.selection.setActive(s.view.getAgentTab('newer-agent')!)
+    admission.resolve('missing')
+    await expect(older).resolves.toBe(false)
+    expect(s.selection.activeTabForTile(tileId)?.id).toBe('newer-agent')
+  })
+
   it('passes the signal of a history jump to the store, and the result back', async () => {
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!

@@ -6,6 +6,12 @@ weight: 4
 
 Use an artifact when a result should remain available after the agent finishes. Ask for a Mermaid diagram, a carousel, a Markdown table, or a fenced CSV or TSV table. For a report with several sections, ask the agent to publish a report. LeapMux recognizes supported visuals in a completed reply without an Agent Skill.
 
+Try this prompt in Chat.
+
+```text
+Draw a Mermaid flowchart that shows a CI job moving from the queue to a runner, then reporting its result.
+```
+
 ## Inspect and share a revision
 
 A single visual can appear inline. Open it with **Open in tab** to inspect that revision separately in the same tile. The revision control lists available versions. Open a newer revision to compare it with the one you already have open. Use **Back to message** to return to the source when it is available.
@@ -16,9 +22,13 @@ On a narrow screen, **More** holds the save, link, and download actions. The rev
 
 {{< screenshot src="interactive-artifacts-mobile" alt="A saved Mermaid diagram in the single-column mobile layout" >}}
 
-Use **Copy revision link** to link to the exact version. The link opens after sign-in for an account with access. Use **Download original** to save the input bytes. A CSV or TSV table preserves values such as `0042` in the preview. Use **Copy as Markdown** on an inline delimited table when you need a Markdown version.
+Use **Copy revision link** to link to the exact version. The link opens after sign-in for an account with access. Use **Download original** to save the input bytes. A CSV or TSV table preserves values such as `0042` in the preview. Use **Copy as Markdown** inline or in the saved tab when you need a Markdown version. Use **Source** in the tab to inspect the saved text.
 
 In a report, switch to **Data** and choose **Download CSV** on a table. The export uses the current filters and escapes text that starts like a spreadsheet formula. **Download original** saves the report's original JSON.
+
+The Worker stores the original bytes and compresses a snapshot when it saves space. A confirmed tab close releases that view's reference. Other views and retained transcript messages can still keep the revision available. Periodic cleanup removes a family after its newest revision passes the retention cutoff and all references are gone. [Saved artifacts and HTML](/docs/admin/security-and-auth/#saved-artifacts-and-html)
+
+In a saved raster preview, use **Zoom in** and **Zoom out**. An animated image opens still. Use **Play** when playback is available. An opaque binary card shows the file name, media type, and size. Open the card to inspect the saved revision, or use **Download** on the card or **Download original** in the tab to save the file.
 
 ## Quote something to the agent
 
@@ -42,10 +52,52 @@ Save this example as `ci-report.json` on the Worker that runs the agent.
 {
   "version": 1,
   "title": "CI queue",
-  "summary": "The build queue completed twelve jobs.",
+  "summary": "Compare CI wait time by branch and follow the queue.",
+  "tables": [
+    {
+      "id": "jobs",
+      "title": "Queue jobs",
+      "columns": [
+        {"id": "job", "label": "Job"},
+        {"id": "branch", "label": "Branch"},
+        {"id": "wait", "label": "Wait (minutes)"}
+      ],
+      "rows": [
+        {"id": "lint", "cells": [{"text": "Lint"}, {"text": "main"}, {"number": 0}]},
+        {"id": "test", "cells": [{"text": "Tests"}, {"text": "feature"}, {"number": 3}]}
+      ]
+    }
+  ],
+  "filters": [
+    {"id": "branch", "label": "Branch", "tableId": "jobs", "columnId": "branch"}
+  ],
   "blocks": [
-    {"id": "results", "title": "Build results", "metric": {"label": "Completed", "value": "12"}},
-    {"id": "queue", "title": "Queue flow", "mermaid": "flowchart LR\n  Queue --> Runner --> Complete"}
+    {"id": "results", "title": "Jobs", "tableId": "jobs"},
+    {
+      "id": "wait",
+      "title": "Wait by job",
+      "chart": {
+        "table": {
+          "tableId": "jobs",
+          "labelColumnId": "job",
+          "seriesColumnIds": ["wait"],
+          "shape": "ARTIFACT_CHART_SHAPE_BAR"
+        }
+      }
+    },
+    {
+      "id": "queue",
+      "title": "Queue flow",
+      "graph": {
+        "selectionTableId": "jobs",
+        "nodes": [{"id": "queue", "label": "Queue"}, {"id": "runner", "label": "Runner"}],
+        "edges": [{"id": "assign", "from": "queue", "to": "runner", "label": "Assign job"}],
+        "steps": [
+          {"id": "enqueue", "label": "Enqueue", "description": "Lint enters the queue.", "nodeIds": ["queue"], "durationMs": 1000, "rowId": "lint"},
+          {"id": "dispatch", "label": "Assign", "description": "A runner claims Tests.", "nodeIds": ["runner"], "edgeIds": ["assign"], "durationMs": 1000, "rowId": "test"}
+        ]
+      }
+    }
   ]
 }
 ```
@@ -53,6 +105,8 @@ Save this example as `ci-report.json` on the Worker that runs the agent.
 ```sh
 leapmux artifact publish --kind report --input ci-report.json --request-id ci-report-1 --json
 ```
+
+On the report card, choose **Open in tab**. Set **Branch** to **feature** to see the **Tests** row and its three-minute wait in the chart. Return **Branch** to **All** and select **Tests** in the table to highlight its category in the chart and its step in the graph. Use **Previous**, **Next**, or **Play** to follow the queue. To export the filtered rows, go to **Data** and choose **Download CSV**.
 
 The command returns the artifact ID, revision ID, revision number, and source message ID. Reuse the request ID when retrying the same input and metadata. Use the IDs from the receipt to publish a new version with `leapmux artifact revise`. The [artifact command reference](/docs/reference/commands/artifacts/) lists the required flags and supported formats.
 
@@ -64,6 +118,10 @@ CSV and TSV use a header and the same number of fields in each record. Files use
 
 Published HTML opens in an artifact tab. Repository `.html` and `.htm` files also offer **Preview** in the [File Browser](/docs/using/file-browser/). The artifact opens a saved revision. The file viewer reads the Working, Head, or Staged copy you select.
 
-Preview first shows a static document. Use **Run preview** to start supported scripts and **Stop preview** to return to the static view. The preview supports a standalone subset of HTML, CSS, SVG, and JavaScript. It isolates scripts from the browser and operating system. Use **Source** or download the bytes when the document uses unsupported features. See [Security & Authentication](/docs/admin/security-and-auth/) for what the preview and Hub can access and [artifact troubleshooting](/docs/reference/troubleshooting/artifacts/) for recovery steps.
+Use **Open interactive preview** on an HTML artifact card to see the static document. Use **Run preview** to start author scripts and **Stop preview** to return to the static view. The preview isolates scripts from the browser and operating system.
+
+The preview supports embedded raster images and simple SVG shapes, inline CSS and scoped selectors, and selected CSS animations. Inline scripts can find elements in a virtual document, update text or supported attributes, and listen for click, input, and change events. The authoring reference gives the supported operations and a runnable slider example. [Artifact authoring](/skills/leapmux/references/artifact-authoring.md)
+
+Use **Source** or **Download HTML source** when a document needs features outside the preview profile. [Security & Authentication](/docs/admin/security-and-auth/#saved-artifacts-and-html) · [Artifact troubleshooting](/docs/reference/troubleshooting/artifacts/)
 
 Active preview is available in supported browsers. This desktop build offers Source, static Preview, and Download.

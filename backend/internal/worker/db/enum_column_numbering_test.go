@@ -52,6 +52,12 @@ func integerEnumColumns() []integerEnumColumn {
 		{"worker_tab_payloads.tab_type", "UPDATE worker_tab_payloads SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM worker_tab_payloads", int64(leapmuxv1.TabType_TAB_TYPE_FILE), int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT), nil, false},
 		{"artifact_snapshots.kind", "UPDATE artifact_snapshots SET kind = ?", "SELECT typeof(kind), kind FROM artifact_snapshots", 1, int64(leapmuxv1.ArtifactKind_ARTIFACT_KIND_TSV), nil, false},
 		{"artifact_snapshots.content_compression", fmt.Sprintf("UPDATE artifact_snapshots SET content_compression = ?1, uncompressed_size = CASE WHEN ?1 = %d THEN 2 ELSE 1 END", leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD), "SELECT typeof(content_compression), content_compression FROM artifact_snapshots", int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE), int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD), nil, false},
+		{"artifact_snapshots.markdown_preview_compression", fmt.Sprintf(`UPDATE artifact_snapshots
+			SET kind = %d, markdown_preview = X'01', markdown_preview_sha256 = zeroblob(32), markdown_preview_compression = ?1,
+			markdown_preview_size = CASE WHEN ?1 = %d THEN 2 ELSE 1 END`,
+			leapmuxv1.ArtifactKind_ARTIFACT_KIND_MERMAID, leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD),
+			"SELECT typeof(markdown_preview_compression), markdown_preview_compression FROM artifact_snapshots",
+			int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE), int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD), nil, false},
 		{"tab_creations.cancel_action", "UPDATE tab_creations SET cancel_action = ?", "SELECT typeof(cancel_action), cancel_action FROM tab_creations", 1, 2, nil, true},
 		{"agents.agent_provider", "UPDATE agents SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM agents", 1, int64(len(leapmuxv1.AgentProvider_name) - 1), nil, false},
 		{"agents.goal_status", "UPDATE agents SET goal_status = ?", "SELECT typeof(goal_status), goal_status FROM agents", 0, 5, nil, false},
@@ -877,4 +883,38 @@ func TestBackgroundTaskCanonicalRolePredicatesMatchProtoOrdinals(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(content), "CREATE UNIQUE INDEX idx_agent_background_tasks_canonical_child")
 	assert.Contains(t, string(content), fmt.Sprintf("CHECK (child_agent_id <> '' OR role = %d)", leapmuxv1.BackgroundTaskRole_BACKGROUND_TASK_ROLE_TASK_OUTCOME))
+}
+
+func TestArtifactSnapshotMarkdownPreviewChecks(t *testing.T) {
+	t.Parallel()
+	connection := integerEnumStore(t)
+	const raw = leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE
+	const compressed = leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD
+	setPreview := func(kind leapmuxv1.ArtifactKind, value []byte, size int, compression leapmuxv1.ContentCompression) error {
+		var digest []byte
+		if value != nil {
+			digest = make([]byte, 32)
+		}
+		_, err := connection.ExecContext(t.Context(), `UPDATE artifact_snapshots SET kind = ?, markdown_preview = ?,
+			markdown_preview_size = ?, markdown_preview_compression = ?, markdown_preview_sha256 = ?`,
+			kind, value, size, compression, digest)
+		return err
+	}
+	limit := []byte(strings.Repeat("é", contracts.MaxArtifactMarkupBytes/2))
+	for ordinal := int32(1); ordinal <= lastDeclaredOrdinal(t, leapmuxv1.ArtifactKind_name); ordinal++ {
+		kind := leapmuxv1.ArtifactKind(ordinal)
+		require.NoError(t, setPreview(kind, nil, 0, raw))
+		switch kind {
+		case leapmuxv1.ArtifactKind_ARTIFACT_KIND_MERMAID, leapmuxv1.ArtifactKind_ARTIFACT_KIND_CAROUSEL,
+			leapmuxv1.ArtifactKind_ARTIFACT_KIND_TABLE:
+			require.NoError(t, setPreview(kind, limit, len(limit), raw))
+			require.Error(t, setPreview(kind, append(limit, 'a'), len(limit)+1, raw))
+			require.NoError(t, setPreview(kind, []byte{1}, len(limit), compressed))
+			require.Error(t, setPreview(kind, []byte{1}, len(limit)+1, compressed))
+			require.Error(t, setPreview(kind, []byte{1}, 1, compressed))
+			require.Error(t, setPreview(kind, []byte{1}, 2, raw))
+		default:
+			require.Error(t, setPreview(kind, []byte{1}, 1, raw))
+		}
+	}
 }

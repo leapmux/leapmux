@@ -126,6 +126,8 @@ type Service struct {
 	beforeTabStatusSetFn func()
 	// afterPayloadPersistenceFn pauses payload creation before Hub publication in tests.
 	afterPayloadPersistenceFn func(context.Context)
+	// beforeArtifactDiscoveryWriteFn pauses a prepared discovery before its write transaction in tests.
+	beforeArtifactDiscoveryWriteFn func()
 	// afterWorktreeBranchProbeFn controls the branch-selection boundary in tests.
 	afterWorktreeBranchProbeFn func()
 	// beforeGitIndexLockFn synchronizes the point before withGitIndexLock

@@ -630,7 +630,10 @@ export function verifyBuiltSiteArtifacts(publicDir, checklist) {
     errors.push('llms.txt: contains HTML-escaped entities')
 
   const llmsSmallPath = resolve(publicDir, 'llms-small.txt')
-  if (existsSync(llmsSmallPath)) {
+  if (!existsSync(llmsSmallPath)) {
+    errors.push('site/public/llms-small.txt: missing compact Markdown guide index')
+  }
+  else {
     const llmsSmall = readFileSync(llmsSmallPath, 'utf8')
     if (!llmsSmall.includes(`/${ARTIFACT_GUIDE}`))
       errors.push(`llms-small.txt: missing /${ARTIFACT_GUIDE} entry`)

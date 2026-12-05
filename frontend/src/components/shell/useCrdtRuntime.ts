@@ -6,8 +6,7 @@ import type { CheckpointRecorder, CheckpointRecorderOptions, HydratedBase } from
 import type { HydrationPayload, PersistedBase } from '~/lib/crdt/hydrate'
 import type { createActiveClientStore } from '~/lib/presence/activeClient'
 import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
-import { batch, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
-import { userCRDTClient } from '~/api/clients'
+import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { channelManager } from '~/api/workerRpc'
 import { showStickyWarnToast, showWarnToast } from '~/components/common/Toast'
 import { storageAccountUserId } from '~/lib/browserStorage'
@@ -659,6 +658,10 @@ export function useCrdtRuntime(opts: UseCrdtRuntimeOpts): CrdtRuntime {
       setCRDTBridge(null)
       return
     }
+    let active = true
+    onCleanup(() => {
+      active = false
+    })
     void opsSubmitter.restoreOutbox()
     setCRDTBridge({
       workspaceId: () => opts.getWorkspaceId(),
@@ -666,25 +669,10 @@ export function useCrdtRuntime(opts: UseCrdtRuntimeOpts): CrdtRuntime {
         opsSubmitter.enqueue(batch)
         return batch.batchId
       },
-      submitConfirmed: async (operation) => {
-        if (pendingMgr() !== mgr || opts.storageAccount() !== uid)
-          return false
-        operation.epoch = mgr.state.currentEpoch
-        const response = await userCRDTClient.submitOps({
-          batches: [operation],
-        })
-        const result = response.results.find(value => value.batchId === operation.batchId)
-        if (result?.outcome.case !== 'committed' || pendingMgr() !== mgr || opts.storageAccount() !== uid)
-          return false
-        const committed = result.outcome.value
-        batch(() => {
-          // Both mutations are in one Solid batch. No view can observe an
-          // optimistic close if the Hub refuses it.
-          mgr.submit(operation)
-          mgr.consumeBatchCommitted(operation.batchId, committed)
-        })
-        return true
-      },
+      submitConfirmed: operation => opsSubmitter.submitConfirmed(
+        operation,
+        () => active && pendingMgr() === mgr && opts.storageAccount() === uid,
+      ),
       // Start an immediate keepalive send. A normal fetch is cancelled with the
       // unloading page; an unacknowledged keepalive send remains in the durable
       // outbox for the next load. See CRDTBridge.flushNow.

@@ -1,6 +1,6 @@
 import type { HLCClock } from './hlc'
 import type { UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
-import type { OpBatch } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import type { BatchCommitted, OpBatch } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { createSignal } from 'solid-js'
 
 /**
@@ -47,7 +47,7 @@ export interface CRDTBridge {
    */
   enqueue: (batch: OpBatch) => string
   /** Submit an operation without a speculative edit. */
-  submitConfirmed?: (batch: OpBatch) => Promise<boolean>
+  submitConfirmed?: (batch: OpBatch) => Promise<BatchCommitted | undefined>
   /**
    * Send everything queued NOW, for a page-unload handler.
    *

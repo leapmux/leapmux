@@ -554,6 +554,71 @@ describe('runE2E Playwright integration', () => {
     expect(BigInt(fixtureStringField(beta, 'started'))).toBeGreaterThanOrEqual(BigInt(fixtureStringField(alphaExit, 'finished')))
   }, INTEGRATION_DEADLINE_MS)
 
+  it.runIf(process.env.LEAPMUX_ARTIFACT_ENGINES === '1').each(['firefox', 'webkit'])('runs the selected %s browser and replaces the prior qualification report', async (engine) => {
+    const root = createFixture({ browserTrace: true })
+    const reportPath = join(root, 'qualification.json')
+    writeFileSync(reportPath, JSON.stringify({ suites: [] }))
+    const project = `artifact-${engine}`
+    const run = await runLauncherFixtureProject(root, {
+      workers: 1,
+      args: [`--project=${project}`, 'alpha.spec.ts'],
+      browserTrace: true,
+      expectedCases: ['alpha'],
+      reportPath,
+    })
+    expect(run.code, launcherFixtureDiagnostics(run)).toBe(0)
+    expect(run.cases).toEqual([
+      expect.objectContaining({
+        file: 'alpha.spec.ts',
+        title: 'executes alpha',
+        status: 'expected',
+        results: [
+          expect.objectContaining({ status: 'passed' }),
+        ],
+      }),
+    ])
+    const entry = readFixtureRecord(join(run.records, 'entry-alpha.json'))
+    expect(entry).toMatchObject({ projectName: project, browserName: engine })
+    const nonce = fixtureStringField(entry, 'nonce')
+    expect(readFixtureRecord(join(run.records, `browser-alpha-${nonce}.json`))).toMatchObject({ label: 'alpha', nonce })
+    expect(existsSync(join(run.records, 'entry-beta.json'))).toBe(false)
+    const privateReports = [
+      ...retainedArtifactFiles(root).keys(),
+    ].filter(path => basename(path) === 'report.json')
+    expect(privateReports).toHaveLength(1)
+    expect(readFixtureRecord(privateReports[0]!)).toEqual(run.report)
+    requireAllRunDirsRemoved(root)
+  }, INTEGRATION_DEADLINE_MS)
+
+  it('refuses an empty browser qualification after real parallel Playwright discovery', async () => {
+    vi.stubEnv('LEAPMUX_ARTIFACT_ENGINES', '1')
+    const root = createFixture()
+    const reportPath = join(root, 'qualification.json')
+    const runner = startLauncher(root, {
+      args: [
+        '--workers=2',
+        '--project=artifact-firefox',
+        'missing.spec.ts',
+        `--output=${join(root, 'retained-artifacts')}`,
+      ],
+      reportPath,
+    })
+    const records = join(root, 'records')
+    await withCleanup(async () => {
+      expect(await runner.completion).toEqual({ code: 1, signal: null })
+      expect(readFileSync(runner.log, 'utf8')).toContain('No tests selected for firefox.')
+      expect(readdirSync(records)).toEqual(['policy.json'])
+      expect(existsSync(reportPath)).toBe(false)
+      const reports = [
+        ...retainedArtifactFiles(root).keys(),
+      ].filter(path => basename(path) === 'report.json')
+      expect(reports).toHaveLength(1)
+      expect(basename(dirname(reports[0]!))).toBe('discovery')
+      expect(readFixtureRecord(reports[0]!)).toMatchObject({ suites: [] })
+      requireAllRunDirsRemoved(root)
+    }, () => stopPrivateRunner(root, records, runner))
+  }, INTEGRATION_DEADLINE_MS)
+
   it.each([
     { workers: 1 as const, parallelRelease: false },
     { workers: 2 as const, parallelRelease: true },

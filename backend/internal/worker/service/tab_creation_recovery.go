@@ -113,9 +113,17 @@ func (svc *Service) resumeTabCreation(ctx context.Context, row db.TabCreation) e
 			return errors.New("pending terminal creation has no creation grant")
 		}
 		request = &leapmuxv1.OpenTerminalRequest{}
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
 		if !callerReadsTabType(caller, leapmuxv1.TabType(row.TabType)) {
 			return errors.New("pending payload creation has no creation grant")
+		}
+		request = &leapmuxv1.RegisterTabPayloadRequest{}
+	case leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+		if !caller.Allows(leapmuxv1.Scope_SCOPE_FILE_READ) ||
+			!caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_READ) ||
+			!caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_WRITE) ||
+			!caller.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE) {
+			return errors.New("pending artifact creation has no creation grant")
 		}
 		request = &leapmuxv1.RegisterTabPayloadRequest{}
 	default:
@@ -132,7 +140,23 @@ func (svc *Service) resumeTabCreation(ctx context.Context, row db.TabCreation) e
 	case *leapmuxv1.OpenTerminalRequest:
 		svc.handleOpenTerminal(ctx, caller, request, writer)
 	case *leapmuxv1.RegisterTabPayloadRequest:
-		svc.handleRegisterTabPayload(ctx, caller, request, writer)
+		kind, err := tabPayloadType(request.GetPayload())
+		if err != nil || int64(kind) != row.TabType || request.GetCreation().GetTabId() != row.TabID {
+			return errors.New("pending tab payload does not match its creation record")
+		}
+		if kind != leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+			svc.handleRegisterTabPayload(ctx, caller, request, writer)
+			break
+		}
+		// The pending row, payload and pin committed together after direct
+		// owner admission. Replay publishes that exact row with no live channel.
+		svc.coordinateCreation(ctx, caller, request, request.GetCreation(), kind, writer, func(op *creationOperation, result channel.ResponseWriter) {
+			if op.record == nil {
+				sendFailedPrecondition(result, "the admitted artifact creation is missing")
+				return
+			}
+			svc.preparePayloadCreation(op, result)
+		})
 	}
 	if err := ctx.Err(); err != nil {
 		return err

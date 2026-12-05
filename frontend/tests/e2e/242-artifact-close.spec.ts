@@ -1,0 +1,405 @@
+import type { Page } from '@playwright/test'
+import type { OpBatch } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import { create, fromJson, toJson } from '@bufbuild/protobuf'
+import { Code } from '@connectrpc/connect'
+import { expect } from '@playwright/test'
+import { WS_USER_EVENTS_ROUTE } from '~/generated/contracts/wire'
+import { ArtifactRepresentation, WorkerArtifactService } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { UserCrdtStateSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
+import { GetMaterializedResponseSchema, SubmitOpsRequestSchema, SubmitOpsResponseSchema, UserCRDT } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import { WorkerPrivateService } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { generateId, HLCClock } from '~/lib/crdt'
+import { procedureOf } from '~/lib/rpcProcedure'
+import { emitRemoveFloatingWindow } from '~/stores/floatingWindowOps'
+import { getTestChannel } from './helpers/api'
+import { withCleanup } from './helpers/cleanup'
+import { mintCLITokenForAdmin, runCLI, runCLIText } from './helpers/cli'
+import { selectedAgentTabId } from './helpers/nativeScenario'
+import { retryUntilPass } from './helpers/retryUntilPass'
+import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
+import { clearRecordedToasts, expectToastRecorded } from './helpers/toast'
+import { assistantBubbles, tabById, tiles, visibleOnly } from './helpers/ui'
+import { decodeUserEventsFrame } from './helpers/userEventsWatch'
+import { ensureWorkerOnline, restartWorker, stopWorker, processTest as test, waitForWorkerOffline } from './process-control-fixtures'
+
+const VIEWER_TITLE = 'CSV table'
+const SOURCE = 'Task,Wait\nBuild,042'
+const SUBMIT_OPS = procedureOf(UserCRDT.method.submitOps)
+function closesViewer(batch: OpBatch, tabId: string) {
+  return batch.ops.some(op => op.body.case === 'tombstoneTab' && op.body.value.tab?.tabId === tabId)
+}
+
+function viewer(page: Page) {
+  return visibleOnly(page.getByRole('region', { name: VIEWER_TITLE, exact: true }))
+}
+
+async function openSample(page: Page, script: Parameters<typeof sendScriptedMarkdownTurn>[1]) {
+  const agentId = await selectedAgentTabId(page)
+  await sendScriptedMarkdownTurn(page, script, { prompt: 'Show the close fixture.', answer: `Saved close fixture\n\n\`\`\`csv\n${SOURCE}\n\`\`\`` })
+  await assistantBubbles(page).filter({ hasText: 'Saved close fixture' }).getByRole('button', { name: 'Open in tab' }).click()
+  await expect(viewer(page).getByRole('cell', { name: '042' })).toBeVisible()
+  const tab = page.getByRole('tab', { name: `${VIEWER_TITLE} Close tab`, selected: true, exact: true })
+  const [viewerTabId, revisionId] = await Promise.all([
+    tab.getAttribute('data-tab-id'),
+    viewer(page).getAttribute('data-artifact-revision'),
+  ])
+  if (!viewerTabId || !revisionId)
+    throw new Error('The reader needs a published tab and saved revision.')
+  return { agentId, viewerTabId, revisionId }
+}
+
+async function closeWindowFixture(page: Page, cli: Parameters<typeof runCLI>[0], workspaceId: string, tabIds: string[]) {
+  const window = await runCLI(cli, [
+    'window',
+    'create',
+    workspaceId,
+    '--width',
+    '0.68',
+    '--height',
+    '0.7',
+  ]) as { id: string, root_node_id: string }
+  for (const id of tabIds) {
+    await runCLI(cli, [
+      'tab',
+      'move',
+      id,
+      '--tile',
+      window.root_node_id,
+    ])
+  }
+  const frame = page.getByTestId('floating-window').filter({
+    has: tabById(page, tabIds[tabIds.length - 1]!),
+  })
+  await expect(frame).toBeVisible()
+  return { window, frame }
+}
+
+for (const shape of ['tile', 'grid', 'floating window'] as const) {
+  test(`keeps the ${shape} and its artifact open when Close All rejects that viewer`, async ({ page, authenticatedWorkspace, separateHubWorker, modelScript }) => {
+    const { workspaceId } = authenticatedWorkspace
+    const { agentId, viewerTabId, revisionId } = await openSample(page, modelScript)
+    const { hubUrl, adminToken, workerId } = separateHubWorker
+    const cli = await mintCLITokenForAdmin(separateHubWorker)
+    const readWorkspaceTabIds = async () => {
+      const result = await runCLI(cli, [
+        'tab',
+        'list',
+        '--workspace',
+        workspaceId,
+      ]) as { tabs: { id: string }[] }
+      return result.tabs.map(tab => tab.id).sort()
+    }
+    expect(await readWorkspaceTabIds()).toEqual([agentId, viewerTabId].sort())
+
+    let frame = tiles(page).filter({
+      has: tabById(page, viewerTabId),
+    })
+    let close = frame.getByTestId('close-tile')
+    let dialog = 'Close tile'
+    let windowId: string | undefined
+    if (shape === 'tile') {
+      await frame.getByTestId('split-horizontal').click()
+      await expect(tiles(page)).toHaveCount(2)
+    }
+    else if (shape === 'grid') {
+      await frame.getByTestId('make-grid').click()
+      await page.getByTestId('grid-size-cell-1-1').click()
+      frame = page.getByTestId('tile-grid')
+      close = frame.getByTestId('close-grid')
+      dialog = 'Close grid'
+      await expect(frame).toBeVisible()
+    }
+    else {
+      const windowFixture = await closeWindowFixture(page, cli, workspaceId, [agentId, viewerTabId])
+      frame = windowFixture.frame
+      windowId = windowFixture.window.id
+      close = frame.getByTestId('floating-window-close')
+      dialog = 'Close floating window'
+    }
+
+    let refusingCleanup = false
+    let refused = 0
+    const refusingViewer = (url: URL) => url.pathname === SUBMIT_OPS
+    await page.route(refusingViewer, async (route) => {
+      const request = fromJson(SubmitOpsRequestSchema, route.request().postDataJSON())
+      const shouldRefuse = refusingCleanup
+        ? request.batches.some(batch => batch.ops.some(op => op.body.case === 'tombstoneFloatingWindow' && op.body.value.windowId === windowId))
+        : request.batches.some(batch => closesViewer(batch, viewerTabId))
+      if (!shouldRefuse) {
+        await route.fallback()
+        return
+      }
+      refused++
+      await route.fulfill({
+        status: 403,
+        json: { code: 'permission_denied', message: 'The test refused this viewer close.' },
+      })
+    })
+    await withCleanup(async () => {
+      await close.click()
+      const confirm = page.getByRole('dialog', { name: dialog })
+      await confirm.getByRole('button', { name: 'Close all tabs' }).click()
+      await confirm.getByRole('button', { name: 'Confirm?' }).click()
+      await expectToastRecorded(page, 'The test refused this viewer close.')
+      expect(refused).toBe(1)
+      await confirm.getByRole('button', { name: 'Cancel' }).click()
+      await expect(frame).toBeVisible()
+      await expect(tabById(page, agentId)).toHaveCount(0)
+      await expect(tabById(page, viewerTabId)).toBeVisible()
+      await expect.poll(readWorkspaceTabIds).toEqual([viewerTabId])
+      const channel = await getTestChannel(hubUrl, adminToken)
+      const readViewerPin = () => channel.callWorker(workerId, WorkerPrivateService.method.getTabPayload, { tabId: viewerTabId })
+      const expectViewerPin = async () => {
+        const saved = await readViewerPin()
+        expect(saved.payload?.kind).toMatchObject({
+          case: 'artifact',
+          value: {
+            ref: { revisionId },
+            source: {
+              reference: { case: 'tabId', value: viewerTabId },
+            },
+          },
+        })
+      }
+      await expectViewerPin()
+
+      if (windowId !== undefined) {
+        const artifactTab = tabById(page, viewerTabId)
+        const closeArtifactTab = artifactTab.getByTestId('tab-close')
+        await clearRecordedToasts(page)
+        await artifactTab.hover()
+        await closeArtifactTab.focus()
+        await closeArtifactTab.click()
+        await expectToastRecorded(page, 'The test refused this viewer close.')
+        await expect(closeArtifactTab).toBeFocused()
+        expect(refused).toBe(2)
+        await expect(frame).toBeVisible()
+        await expect.poll(readWorkspaceTabIds).toEqual([viewerTabId])
+        await expectViewerPin()
+
+        refusingCleanup = true
+        await closeArtifactTab.click()
+        await expect(artifactTab).toHaveCount(0)
+        await expect.poll(() => refused).toBe(3)
+        await expect.poll(readWorkspaceTabIds).toEqual([])
+        const result = await runCLI(cli, ['window', 'list', workspaceId]) as { windows: { id: string }[] }
+        expect(result.windows.map(window => window.id)).toContain(windowId)
+        await retryUntilPass(async () => {
+          await expect(readViewerPin()).rejects.toMatchObject({ source: 'rpc', code: Code.NotFound })
+        })
+      }
+    }, () => page.unroute(refusingViewer))
+  })
+}
+
+test('recovers a lost close reply and cleans up the window that held the moved viewer', async ({ page, authenticatedWorkspace, separateHubWorker, modelScript }) => {
+  const { workspaceId } = authenticatedWorkspace
+  const { workerId } = separateHubWorker
+  const { viewerTabId } = await openSample(page, modelScript)
+  const cli = await mintCLITokenForAdmin(separateHubWorker)
+  const { window: original } = await closeWindowFixture(page, cli, workspaceId, [viewerTabId])
+  let moved: { id: string, root_node_id: string } | undefined
+  const artifact = tabById(page, viewerTabId)
+  const close = artifact.getByTestId('tab-close')
+  const endpoint = (url: URL) => url.pathname === SUBMIT_OPS
+  const submitted: OpBatch[] = []
+  let recoveredTile: string | undefined
+  await page.route(endpoint, async (route) => {
+    const request = fromJson(SubmitOpsRequestSchema, route.request().postDataJSON())
+    const batch = request.batches.find(batch => closesViewer(batch, viewerTabId))
+    if (!batch) {
+      await route.fallback()
+      return
+    }
+    submitted.push(batch)
+    if (submitted.length === 1) {
+      await expect(artifact).toBeVisible()
+      moved = await runCLI(cli, [
+        'window',
+        'create',
+        workspaceId,
+        '--width',
+        '0.64',
+        '--height',
+        '0.66',
+      ]) as { id: string, root_node_id: string }
+      await runCLI(cli, [
+        'tab',
+        'move',
+        viewerTabId,
+        '--tile',
+        moved.root_node_id,
+      ])
+    }
+    if (!moved)
+      throw new Error('The move must commit before submitting the close.')
+    const response = await route.fetch()
+    await expect(response).toBeOK()
+    const result = fromJson(SubmitOpsResponseSchema, await response.json()).results[0]
+    expect(result?.outcome.case).toBe('committed')
+    if (submitted.length === 1) {
+      // Receive the confirmed close over UserEvents before losing the HTTP reply.
+      await expect(artifact).toHaveCount(0)
+      await route.abort()
+      return
+    }
+    if (result?.outcome.case === 'committed') {
+      const placement = result.outcome.value.closedArtifactPlacements[viewerTabId]
+      expect(placement).toMatchObject({ workspaceId, workerId, tileId: moved.root_node_id })
+      recoveredTile = placement?.tileId
+    }
+    await route.fulfill({ response })
+  })
+  await withCleanup(async () => {
+    await artifact.hover()
+    await close.focus()
+    await close.click()
+    await expect.poll(() => moved !== undefined && recoveredTile === moved.root_node_id).toBe(true)
+    expect(submitted).toHaveLength(2)
+    expect(submitted[1]).toEqual(submitted[0])
+    await expect.poll(async () => {
+      const result = await runCLI(cli, ['window', 'list', workspaceId]) as { windows: { id: string }[] }
+      return result.windows.map(window => window.id)
+    }).toEqual([original.id])
+  }, () => page.unroute(endpoint))
+})
+
+async function submitWindowCloseFromStore(page: Page, workspaceId: string, workerId: string, windowId: string, tileId: string, viewerTabId: string) {
+  const headers = { 'Connect-Protocol-Version': '1' }
+  const snapshot = await page.request.post(procedureOf(UserCRDT.method.getMaterialized), { headers, data: {} })
+  await expect(snapshot).toBeOK()
+  const { state: materialized } = fromJson(GetMaterializedResponseSchema, await snapshot.json())
+  if (!materialized)
+    throw new Error('The offline window close requires a Hub layout snapshot.')
+  const state = create(UserCrdtStateSchema, {
+    userId: materialized.userId,
+    nodes: materialized.nodes,
+    tabs: materialized.tabs,
+    floatingWindows: materialized.floatingWindows,
+    workspaces: materialized.workspaces,
+    maxHlc: materialized.maxHlc,
+  })
+  const clock = new HLCClock(generateId())
+  clock.observe(materialized.maxHlc)
+  const batches: OpBatch[] = []
+  emitRemoveFloatingWindow({
+    workspaceId: () => workspaceId,
+    enqueue: (batch) => {
+      batches.push({ ...batch, epoch: materialized.currentEpoch })
+      return batch.batchId
+    },
+    flushNow: () => {},
+    clock: () => clock,
+    originClientId: () => clock.clientId,
+    speculativeState: () => state,
+  }, windowId)
+  expect(batches).toHaveLength(1)
+  const response = await page.request.post(SUBMIT_OPS, {
+    headers,
+    data: toJson(SubmitOpsRequestSchema, create(SubmitOpsRequestSchema, { batches })),
+  })
+  await expect(response).toBeOK()
+  const { results } = fromJson(SubmitOpsResponseSchema, await response.json())
+  expect(results).toHaveLength(1)
+  const outcome = results[0]?.outcome
+  expect(outcome?.case).toBe('committed')
+  if (outcome?.case === 'committed') {
+    expect(outcome.value.closedArtifactPlacements[viewerTabId]).toMatchObject({
+      workspaceId,
+      workerId,
+      tileId,
+    })
+  }
+}
+
+for (const source of ['CLI', 'browser store'] as const) {
+  test(`commits an offline mixed window close from the ${source} in one batch and applies the viewer proof on reconnect`, async ({ page, authenticatedWorkspace, separateHubWorker, modelScript }) => {
+    const { workspaceId } = authenticatedWorkspace
+    const { hubUrl, adminToken, workerId } = separateHubWorker
+    const { agentId, viewerTabId, revisionId } = await openSample(page, modelScript)
+    const cli = await mintCLITokenForAdmin(separateHubWorker)
+    const restricted = await mintCLITokenForAdmin(separateHubWorker, {
+      scopes: [
+        'workspace:read',
+        'workspace:write',
+        'worker:read',
+        'agent:read',
+        'file:read',
+      ],
+    })
+    const { window, frame } = await closeWindowFixture(page, cli, workspaceId, [agentId, viewerTabId])
+    const channel = await getTestChannel(hubUrl, adminToken)
+    const payload = await channel.callWorker(workerId, WorkerPrivateService.method.getTabPayload, { tabId: viewerTabId })
+    const ref = payload.payload?.kind.case === 'artifact'
+      ? payload.payload.kind.value.ref
+      : undefined
+    expect(ref?.revisionId).toBe(revisionId)
+    const readExactSource = async () => {
+      const connected = await getTestChannel(hubUrl, adminToken)
+      return connected.callWorker(workerId, WorkerArtifactService.method.getArtifact, {
+        address: {
+          ref,
+          source: {
+            reference: { case: 'tabId', value: viewerTabId },
+          },
+        },
+        representation: ArtifactRepresentation.SOURCE,
+      })
+    }
+    expect(new TextDecoder().decode((await readExactSource()).chunk)).toBe(SOURCE)
+
+    const batches: OpBatch[] = []
+    let hasInitialLayout = false
+    page.on('websocket', (socket) => {
+      if (new URL(socket.url()).pathname !== WS_USER_EVENTS_ROUTE)
+        return
+      socket.on('framereceived', ({ payload }) => {
+        const event = decodeUserEventsFrame(payload)?.event
+        if (event?.case === 'initial' || event?.case === 'delta')
+          hasInitialLayout = true
+        else if (event?.case === 'batch')
+          batches.push(event.value)
+      })
+    })
+    await page.reload()
+    await expect.poll(() => hasInitialLayout).toBe(true)
+    await expect(frame).toBeVisible()
+    await withCleanup(async () => {
+      await stopWorker(separateHubWorker)
+      await waitForWorkerOffline(separateHubWorker)
+      const argv = [
+        'window',
+        'close',
+        window.id,
+        '--allow-busy',
+      ]
+      const denied = await runCLIText(restricted, argv, { allowNonZero: true })
+      expect(denied.code).not.toBe(0)
+      expect(denied.stdout + denied.stderr).toMatch(/permission|forbidden|denied|scope/iu)
+      await expect(frame).toBeVisible()
+      await expect(tabById(page, agentId)).toBeVisible()
+      await expect(tabById(page, viewerTabId)).toBeVisible()
+      expect(batches.filter(batch => closesViewer(batch, viewerTabId))).toHaveLength(0)
+
+      if (source === 'CLI')
+        await runCLI(cli, argv)
+      else
+        await submitWindowCloseFromStore(page, workspaceId, workerId, window.id, window.root_node_id, viewerTabId)
+      await expect(frame).toHaveCount(0)
+      await expect(tabById(page, agentId)).toHaveCount(0)
+      await expect(tabById(page, viewerTabId)).toHaveCount(0)
+      const commits = batches.filter(batch => closesViewer(batch, viewerTabId))
+      expect(commits).toHaveLength(1)
+      expect(commits[0]?.ops.some(op => op.body.case === 'tombstoneTab' && op.body.value.tab?.tabId === agentId)).toBe(true)
+      expect(commits[0]?.ops.some(op => op.body.case === 'tombstoneFloatingWindow' && op.body.value.windowId === window.id)).toBe(true)
+      await restartWorker(separateHubWorker)
+      await retryUntilPass(async () => {
+        const session = await getTestChannel(hubUrl, adminToken)
+        await expect(session.callWorker(workerId, WorkerPrivateService.method.getTabPayload, { tabId: viewerTabId }))
+          .rejects
+          .toMatchObject({ source: 'rpc', code: Code.NotFound })
+      })
+      await expect(readExactSource()).rejects.toMatchObject({ source: 'rpc', code: Code.PermissionDenied })
+    }, () => ensureWorkerOnline(separateHubWorker))
+  })
+}

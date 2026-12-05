@@ -1,4 +1,4 @@
-import type { AllowedDeclaration, ProjectionEvent, ProjectionKeyframes, ProjectionNode, ProjectionPatch, ProjectionStyle } from '~/lib/artifactHtmlProtocol'
+import type { AllowedDeclaration, ProjectionControlValue, ProjectionEvent, ProjectionKeyframes, ProjectionNode, ProjectionPatch, ProjectionStyle } from '~/lib/artifactHtmlProtocol'
 import { MAX_ARTIFACT_RASTER_DIMENSION, MAX_ARTIFACT_RASTER_PIXELS } from '~/generated/contracts/artifacts'
 import { HTML_PREVIEW_LIMITS, isSvgProjectionTag, rasterSource } from '~/lib/artifactHtmlProtocol'
 import { base64ToUint8Array } from '~/lib/base64'
@@ -68,6 +68,10 @@ function writeAttribute(node: Element, name: string, value: string | number | bo
     node.checked = value === true
     return
   }
+  writeStaticAttribute(node, name, value)
+}
+
+function writeStaticAttribute(node: Element, name: string, value: string | number | boolean | null) {
   if (value === null || value === false) {
     node.removeAttribute(name)
     return
@@ -131,7 +135,14 @@ export function mountArtifactHtmlProjection(
         element.setAttribute('src', url)
         continue
       }
-      writeAttribute(element, attribute.name, attribute.value)
+      writeStaticAttribute(element, attribute.name, attribute.value)
+    }
+    if (element instanceof HTMLInputElement) {
+      const authoredValue = element.getAttribute('value')
+      // Set the live value after type, min, max and step. An empty range value
+      // lets the browser compute its default from all of those attributes.
+      if (authoredValue !== null || element.type === 'range')
+        element.value = authoredValue ?? ''
     }
     for (const declaration of item.declarations)
       element.style.setProperty(declaration.property, cssValue(declaration))
@@ -165,15 +176,40 @@ export function mountArtifactHtmlProjection(
   shadow.replaceChildren(stylesheet, motion, surface)
   return {
     imageUnavailable,
+    controlValues(): ProjectionControlValue[] {
+      const controls: ProjectionControlValue[] = []
+      for (const [nodeId, node] of nodes) {
+        if (node instanceof HTMLInputElement) {
+          controls.push({
+            nodeId,
+            value: node.value.slice(0, HTML_PREVIEW_LIMITS.stringLength),
+            checked: node.checked,
+          })
+        }
+      }
+      return controls
+    },
     patch(patches: readonly ProjectionPatch[]) {
       for (const patch of patches) {
         const element = nodes.get(patch.nodeId)
         if (!(element instanceof Element) || !surface.contains(element))
           continue
-        if ('text' in patch)
-          element.textContent = patch.text
-        else
+        if ('text' in patch) {
+          if (element.childElementCount > 0)
+            continue
+          const first = element.firstChild
+          if (first === null) {
+            element.appendChild(document.createTextNode(patch.text))
+          }
+          else {
+            first.nodeValue = patch.text
+            for (let sibling = first.nextSibling; sibling !== null; sibling = sibling.nextSibling)
+              sibling.nodeValue = ''
+          }
+        }
+        else {
           writeAttribute(element, patch.attribute, patch.value)
+        }
       }
     },
     setMotion(running: boolean, reduced: boolean) {

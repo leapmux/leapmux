@@ -35,7 +35,7 @@ export interface ArtifactQuoteContext {
 }
 
 function escapeQuoteContext(value: string): string {
-  return value.replace(/\s+/gu, ' ').trim().replace(/[\\`*_{}[\]()<>#+.!|~-]/gu, '\\$&')
+  return escapeMarkdownProse(value.replace(/\s+/gu, ' ').trim())
 }
 
 export function formatArtifactQuote(excerpt: SelectionExcerpt, context: ArtifactQuoteContext): string {

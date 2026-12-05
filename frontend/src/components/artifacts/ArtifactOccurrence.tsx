@@ -43,7 +43,7 @@ export function ArtifactOccurrence(props: {
     const context = props.context
     const observed = revision()
     const ref = observed?.address?.ref
-    if (!context || !observed || !ref || observed.originMessageId !== context.messageId)
+    if (!context || context.workspaceArchived || !observed || !ref || observed.originMessageId !== context.messageId)
       return undefined
     return {
       workerId: context.workerId,

@@ -50,8 +50,8 @@ func ValidateReport(report *leapmuxv1.ArtifactReport) error {
 	if err := ValidateMetadata(report.Title, report.Summary); err != nil {
 		return err
 	}
-	if proto.Size(report) > contracts.MaxArtifactMarkupBytes {
-		return invalid("decoded report exceeds %d bytes", contracts.MaxArtifactMarkupBytes)
+	if err := validateDecodedSize(report, "report"); err != nil {
+		return err
 	}
 	if len(report.Blocks) == 0 || len(report.Blocks) > contracts.MaxArtifactBlocks {
 		return invalid("report must have between 1 and %d blocks", contracts.MaxArtifactBlocks)
@@ -90,6 +90,13 @@ func ValidateReport(report *leapmuxv1.ArtifactReport) error {
 		if err := validateBlock(block, tables); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func validateDecodedSize(message proto.Message, field string) error {
+	if proto.Size(message) > contracts.MaxArtifactMarkupBytes {
+		return invalid("decoded %s exceeds %d bytes", field, contracts.MaxArtifactMarkupBytes)
 	}
 	return nil
 }

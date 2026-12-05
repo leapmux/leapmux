@@ -172,7 +172,7 @@ function isAvifFtypBox(bytes: Uint8Array, head: string): boolean {
 }
 
 /** Recognize common raster image signatures from leading magic bytes, or undefined if unrecognized. */
-function sniffRasterImageMime(bytes: Uint8Array): string | undefined {
+export function sniffRasterImageMime(bytes: Uint8Array): string | undefined {
   if (bytes.length < 3)
     return undefined
   const head = IMAGE_HEADER_DECODER.decode(bytes.subarray(0, 64))

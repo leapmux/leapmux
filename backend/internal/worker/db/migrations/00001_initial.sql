@@ -767,11 +767,24 @@ CREATE TABLE artifact_snapshots (
     media_type TEXT NOT NULL CHECK (length(media_type) BETWEEN 1 AND 127),
     file_name TEXT NOT NULL DEFAULT '' CHECK (length(file_name) <= 255),
     source BLOB NOT NULL CHECK (length(source) BETWEEN 1 AND 4194304),
+    -- ArtifactKind MERMAID through TABLE may hold a separately encoded Markdown preview.
+    markdown_preview BLOB,
+    markdown_preview_compression INTEGER NOT NULL DEFAULT 1
+        CHECK (typeof(markdown_preview_compression) = 'integer') CHECK (markdown_preview_compression BETWEEN 1 AND 2),
+    markdown_preview_size INTEGER NOT NULL DEFAULT 0
+        CHECK (typeof(markdown_preview_size) = 'integer') CHECK (markdown_preview_size BETWEEN 0 AND 524288),
+    markdown_preview_sha256 BLOB,
     content_compression INTEGER NOT NULL CHECK (typeof(content_compression) = 'integer') CHECK (content_compression BETWEEN 1 AND 2),
     uncompressed_size INTEGER NOT NULL CHECK (typeof(uncompressed_size) = 'integer') CHECK (uncompressed_size BETWEEN 1 AND 4194304),
     sha256 BLOB NOT NULL CHECK (length(sha256) = 32)
         CHECK ((content_compression = 1 AND length(source) = uncompressed_size)
-            OR (content_compression = 2 AND length(source) < uncompressed_size))
+            OR (content_compression = 2 AND length(source) < uncompressed_size)),
+    CHECK ((markdown_preview IS NULL AND markdown_preview_sha256 IS NULL
+            AND markdown_preview_compression = 1 AND markdown_preview_size = 0)
+        OR (kind BETWEEN 3 AND 5 AND typeof(markdown_preview) = 'blob' AND length(markdown_preview) > 0
+            AND typeof(markdown_preview_sha256) = 'blob' AND length(markdown_preview_sha256) = 32
+            AND ((markdown_preview_compression = 1 AND length(markdown_preview) = markdown_preview_size)
+                OR (markdown_preview_compression = 2 AND length(markdown_preview) < markdown_preview_size))))
 );
 
 CREATE TABLE artifact_revisions (

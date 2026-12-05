@@ -9,7 +9,7 @@ import type { TileActions, TilePopAction } from './TileActionsMenu'
 import type { useAgentOperations } from './useAgentOperations'
 import type { useTerminalOperations } from './useTerminalOperations'
 import type { AgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
-import type { AgentLifecycleProps, ChatTimelineProps } from '~/components/chat/ChatView'
+import type { AgentLifecycleProps, ChatScrollApi, ChatTimelineProps } from '~/components/chat/ChatView'
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
 import type { StepTarget } from '~/components/chat/timeline/chatNavigator'
 import type { LabelRequest, LandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
@@ -33,7 +33,7 @@ import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore, SplitOrientation, TilePredicates } from '~/stores/layout.store'
 import type { LayoutOwner } from '~/stores/layoutOwner'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
-import type { AgentTab, ArtifactTab, FileTab, ImageTab, Tab, TerminalTab } from '~/stores/tab.types'
+import type { AgentTab, ArtifactTab, ArtifactViewMode, FileTab, ImageTab, Tab, TerminalTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
@@ -198,8 +198,9 @@ interface TileRendererOpts {
    * belongs to plus the message identity the bubble stamped; the shell resolves
    * it to either a FILE tab (when the provider named a file) or an IMAGE tab.
    */
-  onOpenArtifact?: (address: ArtifactAddress, origin: { workerId: string, tileId: string, workspaceId: string }) => void
-  onRevealArtifactOrigin?: (tab: AgentTab) => void
+  onOpenArtifact?: (address: ArtifactAddress, origin: { workerId: string, tileId: string, workspaceId: string }, mode?: ArtifactViewMode) => void
+  originalViewerCloseFor?: (tab: ArtifactTab | undefined) => (() => Promise<boolean>) | undefined
+  onRevealArtifactOrigin?: (tab: AgentTab | ArtifactTab) => void
   onOpenChatImage?: (image: {
     agentId: string
     seq: bigint
@@ -310,19 +311,115 @@ export function createTileRenderer(opts: TileRendererOpts) {
     isOutlineOpen: () => boolean
     navigateBack: () => void
     noteReaderInput: () => void
-    jumpToMessage?: ((seq: bigint) => Promise<boolean>) | undefined
+    jumpToMessage?: ChatScrollApi['jumpToMessage']
   }>()
-  const [artifactOriginSeek, setArtifactOriginSeek] = createSignal<{ id: string, seq: bigint }>()
-  const backToArtifactMessage = async (workerId: string, agentId: string, seq: bigint) => {
-    const agent = view.getAgentTab(agentId)
-    if (!agent || agent.workerId !== workerId || !opts.onRevealArtifactOrigin)
+  const [scrollApiVersion, setScrollApiVersion] = createSignal(0)
+  const focusedTab = () => {
+    const tileId = layoutStore.focusedTileId()
+    return tileId
+      ? selection.activeTabForTile(tileId)
+      : undefined
+  }
+  const navigation = createMemo(() => {
+    const tab = focusedTab()
+    return JSON.stringify([
+      activeWorkspace()?.id,
+      layoutStore.focusedTileId(),
+      tab?.type,
+      tab?.id,
+    ])
+  })
+  let navigationVersion = 0
+  let lastNavigation = untrack(navigation)
+  const [artifactOriginSeek, setArtifactOriginSeek] = createSignal<{
+    agentId: string
+    viewerId: string
+    seq: bigint
+    messageId: string
+    navigation: string
+    started: boolean
+    resolve: (found: boolean) => void
+  }>()
+
+  function finishArtifactOriginSeek(found: boolean) {
+    const seek = untrack(artifactOriginSeek)
+    if (seek) {
+      setArtifactOriginSeek(undefined)
+      seek.resolve(found)
+    }
+  }
+  onCleanup(() => finishArtifactOriginSeek(false))
+
+  createEffect(() => {
+    const currentNavigation = navigation()
+    if (currentNavigation !== lastNavigation) {
+      lastNavigation = currentNavigation
+      navigationVersion++
+    }
+    const seek = artifactOriginSeek()
+    if (!seek)
+      return
+    if (currentNavigation !== seek.navigation) {
+      finishArtifactOriginSeek(false)
+      return
+    }
+    scrollApiVersion()
+    const jump = chatHandlers.get(seek.agentId)?.jumpToMessage
+    if (!jump || seek.started)
+      return
+    seek.started = true
+    void untrack(() => jump(seek.seq, seek.messageId)).then((outcome) => {
+      if (artifactOriginSeek() !== seek)
+        return
+      const current = navigation() === seek.navigation
+      finishArtifactOriginSeek(current && outcome === 'found')
+      if (current && outcome === 'missing') {
+        const viewer = view.getArtifactTab(seek.viewerId)
+        if (viewer && opts.onRevealArtifactOrigin) {
+          opts.onRevealArtifactOrigin(viewer)
+          showWarnToast('The source message is unavailable. The saved revision is still here.')
+        }
+      }
+    }, () => {
+      if (artifactOriginSeek() === seek)
+        finishArtifactOriginSeek(false)
+    })
+  })
+
+  const backToArtifactMessage = async (viewerId: string, workerId: string, agentId: string, seq: bigint, messageId: string, signal: AbortSignal) => {
+    const origin = view.getAgentTab(agentId)
+    const reveal = opts.onRevealArtifactOrigin
+    if (!origin || origin.workerId !== workerId || !messageId || !reveal)
       return false
-    opts.onRevealArtifactOrigin(agent)
-    const ready = chatHandlers.get(agentId)?.jumpToMessage
-    if (ready)
-      return ready(seq)
-    setArtifactOriginSeek({ id: agentId, seq })
-    return true
+    const startedAt = navigationVersion
+    try {
+      if (!await chatStore.jumpToMessagesAroundSeq(workerId, agentId, seq, signal, messageId))
+        return false
+    }
+    catch {
+      return false
+    }
+    const agent = view.getAgentTab(agentId)
+    if (!agent || agent.workerId !== workerId || signal.aborted || navigationVersion !== startedAt)
+      return false
+    if (!chatStore.getMessages(agentId).some(message => message.id === messageId && message.seq === seq))
+      return false
+    finishArtifactOriginSeek(false)
+    reveal(agent)
+    if (focusedTab()?.id !== agentId || activeWorkspace()?.id !== agent.workspaceId)
+      return false
+    const sourceNavigation = untrack(navigation)
+    return new Promise<boolean>((resolve) => {
+      setArtifactOriginSeek({
+        agentId,
+        viewerId,
+        seq,
+        messageId,
+        navigation: sourceNavigation,
+        resolve,
+        started: false,
+      })
+    })
   }
   const visibleAgentIds = createMemo(() => {
     const tileIds = isMobileLayout()
@@ -896,6 +993,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
           handleTabSelect(tab)
         }}
         onClose={handleTabClose}
+        focusedTileId={layoutStore.focusedTileId}
         onRename={(tab, title) => renameTab({ view, metadata }, tab, title)}
         newTab={buildNewTabProps(tileId, workerId())}
         {...(isMobileLayout()
@@ -1264,10 +1362,11 @@ export function createTileRenderer(opts: TileRendererOpts) {
                       agentId={agentId}
                       artifactWorkerId={agent()?.workerId}
                       artifactWorkspaceId={agent()?.workspaceId}
-                      onOpenArtifact={(address) => {
+                      artifactWorkspaceArchived={isActiveWorkspaceArchived()}
+                      onOpenArtifact={(address, mode) => {
                         const origin = agent()
                         if (origin?.workerId)
-                          opts.onOpenArtifact?.(address, { workerId: origin.workerId, workspaceId: origin.workspaceId, tileId })
+                          opts.onOpenArtifact?.(address, { workerId: origin.workerId, workspaceId: origin.workspaceId, tileId }, mode)
                       }}
                       isChildTranscript={isSubagentTab(agent())}
                       messages={chatStore.getMessages(agentId)}
@@ -1315,11 +1414,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           noteReaderInput: api.noteReaderInput,
                           jumpToMessage: api.jumpToMessage,
                         })
-                        const seek = artifactOriginSeek()
-                        if (seek?.id === agentId) {
-                          setArtifactOriginSeek(undefined)
-                          void api.jumpToMessage?.(seek.seq)
-                        }
+                        if (artifactOriginSeek()?.agentId === agentId)
+                          setScrollApiVersion(value => value + 1)
                         if (agentTab()?.id === agentId) {
                           getScrollStateRef.set(api.getScrollState)
                           forceScrollToBottomRef.set(api.forceScrollToBottom)
@@ -1474,15 +1570,19 @@ export function createTileRenderer(opts: TileRendererOpts) {
                     <ArtifactTabView
                       workerId={artifact()?.workerId ?? ''}
                       workspaceId={artifact()?.workspaceId ?? ''}
+                      workspaceArchived={isActiveWorkspaceArchived()}
                       address={address}
                       visible={visible()}
+                      viewMode={metadata.get(artifactTabId)?.artifactViewMode}
+                      onViewModeChange={artifactViewMode => metadata.patch(artifactTabId, { artifactViewMode })}
                       onTitle={title => metadata.patch(artifactTabId, { title })}
                       onRevision={(next) => {
                         const origin = artifact()
                         if (origin?.workerId)
                           opts.onOpenArtifact?.(next, { workerId: origin.workerId, workspaceId: origin.workspaceId, tileId })
                       }}
-                      backToMessage={backToArtifactMessage}
+                      backToMessage={(...source) => backToArtifactMessage(artifactTabId, ...source)}
+                      closeOriginalViewer={opts.originalViewerCloseFor?.(artifact())}
                       selectionDestination={(agentId) => {
                         const source = artifact()
                         return source?.workerId

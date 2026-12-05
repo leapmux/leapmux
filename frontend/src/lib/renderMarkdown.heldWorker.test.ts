@@ -74,6 +74,19 @@ describe('renderMarkdown shared token-style classes', () => {
     expect(dispatchesFor(text)).toHaveLength(0)
   })
 
+  it('derives reviewable Markdown again when its persisted parse may omit later blocks', async () => {
+    const text = 'Reviewable timing samples'
+    const previous = plainRenderedMarkdown('<p>Parse with the earlier block limit</p>')
+    await putArtifact(markdownArtifactNs('reviewable-blocks-v2'), text, { d: previous, s: {} })
+
+    expect(requestMarkdownDocument(text, undefined, true)).toBeUndefined()
+    const fresh = plainRenderedMarkdown('<p>Parse from the current worker</p>')
+    await replyTo(text, { document: fresh, styles: {} })
+    await vi.waitFor(() => {
+      expect(requestMarkdownDocument(text, undefined, true)).toEqual(fresh)
+    })
+  })
+
   it('rejects a legacy plain-string or v4 {h, s} or malformed {d} artifact and falls through to the worker', async () => {
     const legacyPlain = 'legacy artifact body'
     await putArtifact(markdownArtifactNs(), legacyPlain, '<p>legacy</p>')

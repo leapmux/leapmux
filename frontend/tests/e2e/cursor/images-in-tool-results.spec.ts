@@ -3,7 +3,7 @@ import { expect } from '@playwright/test'
 import { cursorTest } from '../cursor-fixtures'
 import { cursorGenerateImageToolCall } from '../helpers/providerToolCalls'
 import { expectToolRowImage, toolResultImageForName, writeToolImage } from '../helpers/toolImages'
-import { sendMessage, toolRows, visibleOnly, waitForAgentIdle } from '../helpers/ui'
+import { messageBubbles, sendMessage, toolRows, visibleOnly, waitForAgentIdle } from '../helpers/ui'
 
 cursorTest('opens a path-only native GenerateImage result in the file viewer after reload', async ({ authenticatedCursorWorkspace, page, modelScript }) => {
   const workingDir = authenticatedCursorWorkspace.workingDir
@@ -27,6 +27,12 @@ cursorTest('opens a path-only native GenerateImage result in the file viewer aft
   await expectToolRowImage(page, 'A teal square')
   const image = await toolResultImageForName(page, 'A teal square')
   await expect(image).toHaveAttribute('alt', 'A teal square')
+  const result = messageBubbles(page).filter({
+    has: page.getByRole('img', { name: 'A teal square', exact: true }),
+  })
+  await expect(result).toHaveCount(1)
+  await expect(result.locator('[data-artifact-revision]')).toHaveCount(0)
+  await expect(result.getByRole('button', { name: 'Open in tab', exact: true })).toHaveCount(0)
   await expect(visibleOnly(page.locator('[data-artifact-title="Generated image"]'))).toHaveCount(0)
   await image.locator('..').click()
   const file = visibleOnly(page.getByTestId('file-viewer-content'))

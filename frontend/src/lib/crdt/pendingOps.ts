@@ -335,6 +335,7 @@ export class PendingOpsManager {
    * and the op-log is bounded by the checkpoint rewrite either way.
    */
   private readonly pendingOwnEchoBatchIds = new Set<string>()
+  private readonly awaitingConfirmation = new Map<string, OpBatch>()
 
   constructor(
     // The RAW Hub user id (see `newState`), which seeds the pre-bootstrap
@@ -605,6 +606,11 @@ export class PendingOpsManager {
     // rendered with the cursor already past the batch. `batchEnd` closes it.
     if (idx >= 0)
       this.state.pendingBatches.splice(idx, 1)
+    const submission = this.awaitingConfirmation.get(batch.batchId)
+    if (submission && submission.ops.length === batch.ops.length
+      && batch.ops.every((op, index) => op.canonicalHlc && op.opId === submission.ops[index]?.opId)) {
+      this.awaitingConfirmation.delete(batch.batchId)
+    }
   }
 
   /**
@@ -739,6 +745,14 @@ export class PendingOpsManager {
     // batch (consumeRemote already ticked) for no observable change.
   }
 
+  /** Track an in-flight batch so its acknowledgement can apply it without speculation. */
+  trackConfirmedSubmission(batch: OpBatch): () => void {
+    this.awaitingConfirmation.set(batch.batchId, batch)
+    return () => {
+      this.awaitingConfirmation.delete(batch.batchId)
+    }
+  }
+
   /** Apply a BatchCommitted: replace pending batch's HLCs with canonical and apply to confirmed. */
   consumeBatchCommitted(batchId: string, committed: BatchCommitted): void {
     const idx = this.state.pendingBatches.findIndex(b => b.batchId === batchId)
@@ -759,11 +773,7 @@ export class PendingOpsManager {
     // exists to avoid.
     if (committed.epoch > this.state.currentEpoch)
       this.state.currentEpoch = committed.epoch
-    if (idx < 0) {
-      this.notify?.()
-      return
-    }
-    const batch = this.state.pendingBatches[idx]
+    const batch = this.state.pendingBatches[idx] ?? this.awaitingConfirmation.get(batchId)
     if (batch === undefined) {
       this.notify?.()
       return
@@ -820,7 +830,9 @@ export class PendingOpsManager {
       case: 'batch',
       value: { batchId: batch.batchId, ops: batch.ops },
     })
-    this.state.pendingBatches.splice(idx, 1)
+    if (idx >= 0)
+      this.state.pendingBatches.splice(idx, 1)
+    this.awaitingConfirmation.delete(batchId)
     this.recomputeSpeculative()
     this.notify?.()
   }

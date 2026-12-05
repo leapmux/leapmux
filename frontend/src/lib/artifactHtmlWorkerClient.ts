@@ -1,6 +1,6 @@
-import type { PreviewDiagnostic, PreviewRequest, PreviewRequestIdentity, ProjectionEvent, ProjectionNode, ProjectionPatch } from './artifactHtmlProtocol'
+import type { PreviewDiagnostic, PreviewRequest, PreviewRequestIdentity, ProjectionControlValue, ProjectionEvent, ProjectionPatch, ProjectionUpdateTarget } from './artifactHtmlProtocol'
 import type { readPreviewTree } from './artifactHtmlValidation'
-import { HTML_PREVIEW_LIMITS, matchesPreviewIdentity } from './artifactHtmlProtocol'
+import { HTML_PREVIEW_LIMITS, matchesPreviewIdentity, projectionUpdateTargets } from './artifactHtmlProtocol'
 import { readPreviewDiagnostic, readProjectionPatches, readPreviewTree as validateTree } from './artifactHtmlValidation'
 
 type RequestPayload<T = PreviewRequest> = T extends PreviewRequest ? Omit<T, keyof PreviewRequestIdentity> : never
@@ -10,6 +10,11 @@ interface TimerUpdate {
   schedule: boolean
   delayMs: number
   animationFrame: boolean
+}
+interface PreviewTimer {
+  animationFrame: boolean
+  remainingMs: number
+  scheduled?: { deadline: number, cancel: () => void } | undefined
 }
 interface Outstanding {
   request: PreviewRequest
@@ -48,9 +53,9 @@ export function createArtifactHtmlWorkerClient(
   const worker = createWorker()
   const { port1, port2 } = new MessageChannel()
   const connection = { previewId, runGeneration, requestId: 0 }
-  const queue: (RequestPayload | { type: 'prepare' })[] = []
-  const timers = new Map<string, () => void>()
-  let elements = new Map<string, ProjectionNode['tag']>()
+  const queue: (RequestPayload | { type: 'prepare', controls: readonly ProjectionControlValue[] })[] = []
+  const timers = new Map<string, PreviewTimer>()
+  let elements = new Map<string, ProjectionUpdateTarget>()
   let stopped = false
   let connected = false
   let ready = false
@@ -75,8 +80,8 @@ export function createArtifactHtmlWorkerClient(
       clearTimeout(pending.watchdog)
     pending = undefined
     queue.length = 0
-    for (const cancel of timers.values())
-      cancel()
+    for (const timer of timers.values())
+      timer.scheduled?.cancel()
     timers.clear()
     port1.close()
     worker.terminate()
@@ -105,9 +110,14 @@ export function createArtifactHtmlWorkerClient(
     const payload = queue.shift()!
     if (payload.type === 'prepare') {
       interpreterWatchdog = setTimeout(fail, HTML_PREVIEW_LIMITS.startupTimeoutMs, 'The isolated preview interpreter could not be loaded.')
-      port1.postMessage({ ...connection, type: 'prepare' })
+      port1.postMessage({
+        ...connection,
+        ...payload,
+      })
       return
     }
+    if (payload.type === 'timer')
+      timers.delete(payload.timerId)
     const request: PreviewRequest = {
       ...payload,
       previewId,
@@ -141,32 +151,49 @@ export function createArtifactHtmlWorkerClient(
     pump()
   }
 
-  function updateTimer(timer: TimerUpdate): boolean {
-    if (!timer.schedule) {
-      timers.get(timer.id)?.()
-      timers.delete(timer.id)
-      const queued = queue.findIndex(request => request.type === 'timer' && request.timerId === timer.id)
+  function scheduleTimer(id: string, timer: PreviewTimer) {
+    const deadline = performance.now() + timer.remainingMs
+    const scheduled = {
+      deadline,
+      cancel: timer.animationFrame
+        ? startFrame()
+        : startTimeout(),
+    }
+    timer.scheduled = scheduled
+
+    function tick() {
+      if (timer.scheduled !== scheduled)
+        return
+      timer.scheduled = undefined
+      timer.remainingMs = 0
+      enqueue({ type: 'timer', timerId: id })
+    }
+
+    function startFrame() {
+      const handle = requestAnimationFrame(tick)
+      return () => cancelAnimationFrame(handle)
+    }
+    function startTimeout() {
+      const handle = setTimeout(tick, timer.remainingMs)
+      return () => clearTimeout(handle)
+    }
+  }
+
+  function updateTimer(update: TimerUpdate): boolean {
+    if (!update.schedule) {
+      timers.get(update.id)?.scheduled?.cancel()
+      timers.delete(update.id)
+      const queued = queue.findIndex(request => request.type === 'timer' && request.timerId === update.id)
       if (queued !== -1)
         queue.splice(queued, 1)
       return true
     }
-    if (motionReduced)
-      return true
-    if (timers.has(timer.id) || timers.size >= HTML_PREVIEW_LIMITS.timers)
+    if (timers.has(update.id) || timers.size >= HTML_PREVIEW_LIMITS.timers)
       return false
-    const tick = () => {
-      timers.delete(timer.id)
-      if (!motionReduced)
-        enqueue({ type: 'timer', timerId: timer.id })
-    }
-    if (timer.animationFrame) {
-      const frame = requestAnimationFrame(tick)
-      timers.set(timer.id, () => cancelAnimationFrame(frame))
-    }
-    else {
-      const handle = setTimeout(tick, timer.delayMs)
-      timers.set(timer.id, () => clearTimeout(handle))
-    }
+    const timer = { remainingMs: update.delayMs, animationFrame: update.animationFrame }
+    timers.set(update.id, timer)
+    if (!motionReduced)
+      scheduleTimer(update.id, timer)
     return true
   }
 
@@ -253,7 +280,7 @@ export function createArtifactHtmlWorkerClient(
         if (current.request.type === 'init') {
           if (!current.tree)
             return invalid()
-          elements = new Map(current.tree.nodes.map(node => [node.id, node.tag]))
+          elements = projectionUpdateTargets(current.tree.nodes)
           ready = true
           callbacks.onTree(current.tree)
           callbacks.onReady()
@@ -290,12 +317,12 @@ export function createArtifactHtmlWorkerClient(
   }
 
   return {
-    start() {
+    start(controls: readonly ProjectionControlValue[]) {
       if (ready && !stopped && !didRequestStart) {
         didRequestStart = true
         // Load the interpreter only after Run. Authored operations keep their
         // own, shorter watchdog once the Worker has finished loading it.
-        queue.push({ type: 'prepare' })
+        queue.push({ type: 'prepare', controls })
         pump()
       }
     },
@@ -311,19 +338,28 @@ export function createArtifactHtmlWorkerClient(
       }
     },
     motion(reducedMotion: boolean) {
-      if (motionReduced === reducedMotion)
+      if (stopped || motionReduced === reducedMotion)
         return
       motionReduced = reducedMotion
       if (reducedMotion) {
-        for (const cancel of timers.values())
-          cancel()
-        timers.clear()
+        const now = performance.now()
+        for (const timer of timers.values()) {
+          if (timer.scheduled) {
+            timer.remainingMs = Math.max(0, timer.scheduled.deadline - now)
+            timer.scheduled.cancel()
+            timer.scheduled = undefined
+          }
+        }
         for (let index = queue.length - 1; index >= 0; index--) {
           if (queue[index]?.type === 'timer')
             queue.splice(index, 1)
         }
       }
       enqueue({ type: 'motion', reducedMotion })
+      if (!reducedMotion && !stopped) {
+        for (const [id, timer] of timers)
+          scheduleTimer(id, timer)
+      }
     },
     dispose: retire,
   }

@@ -3,7 +3,9 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import {
+  ArtifactAddressSchema,
   ArtifactKind,
+  ArtifactOriginSchema,
   ArtifactRepresentation,
   ArtifactRevisionSchema,
   GetArtifactResponseSchema,
@@ -44,6 +46,36 @@ afterEach(() => {
 })
 
 describe('readArtifactBody', () => {
+  it('verifies a normalized preview separately from its exact Markdown source', async () => {
+    const source = new TextEncoder().encode('```mermaid\r\n> graph LR\r\n> ```')
+    const preview = new TextEncoder().encode('```mermaid\ngraph LR\n```')
+    const metadata = create(ArtifactRevisionSchema, {
+      ...revision,
+      kind: ArtifactKind.MERMAID,
+      sourceSize: BigInt(source.length),
+      sha256: sha256(source),
+    })
+    const request = vi.spyOn(workerArtifact, 'getArtifact')
+      .mockResolvedValueOnce(page(preview, metadata, preview))
+      .mockResolvedValueOnce(page(source, metadata, source))
+    const signal = new AbortController().signal
+    const rendered = await readArtifactBody('worker-1', address, ArtifactRepresentation.PREVIEW, signal)
+    const exact = await readArtifactBody('worker-1', address, ArtifactRepresentation.SOURCE, signal)
+    expect(Array.from(rendered.bytes)).toEqual(Array.from(preview))
+    expect(rendered.sourceVerified).toBe(false)
+    expect(Array.from(exact.bytes)).toEqual(Array.from(source))
+    expect(exact.sourceVerified).toBe(true)
+    expect(request.mock.calls.map(([, input]) => input?.representation)).toEqual([ArtifactRepresentation.PREVIEW, ArtifactRepresentation.SOURCE])
+  })
+
+  it('refuses a binary preview that differs from its saved bytes despite a self-consistent page', async () => {
+    const changed = Uint8Array.of(0, 255, 0, 1)
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(page(changed, revision, changed))
+    await expect(readArtifactBody('worker-1', address, ArtifactRepresentation.PREVIEW, new AbortController().signal))
+      .rejects
+      .toThrow('Artifact source did not match its saved digest')
+  })
+
   it('uses advancing offsets and returns exact bytes for a separate table representation', async () => {
     const table = Uint8Array.of(0x12, 0x20, 0x21, 0x10, 0x40)
     const request = vi.spyOn(workerArtifact, 'getArtifact')
@@ -55,6 +87,46 @@ describe('readArtifactBody', () => {
     expect(result.bytes).toEqual(table)
     expect(result.revision).toEqual(revision)
     expect(request.mock.calls.map(([, input]) => input?.offset)).toEqual([0n, 2n])
+  })
+
+  const cloneOrigin = create(ArtifactOriginSchema, {
+    agentId: 'clone',
+    messageId: 'new',
+    messageSeq: 3n,
+  })
+  it.each([
+    {
+      label: 'clears a removed origin',
+      latestOrigin: undefined,
+      expectedOrigin: { originAgentId: '', originMessageId: '', originMessageSeq: 0n },
+    },
+    {
+      label: 'uses the latest origin',
+      latestOrigin: cloneOrigin,
+      expectedOrigin: { originAgentId: 'clone', originMessageId: 'new', originMessageSeq: 3n },
+    },
+  ])('$label when a pinned transfer finishes', async ({ latestOrigin, expectedOrigin }) => {
+    const pinnedAddress = create(ArtifactAddressSchema, {
+      ref: address.ref,
+      source: {
+        reference: { case: 'tabId', value: 'saved-tab' },
+      },
+    })
+    const pinned = { ...revision, address: pinnedAddress }
+    const initial = page(source.slice(0, 2), pinned)
+    initial.origin = create(ArtifactOriginSchema, { agentId: 'agent', messageId: 'first', messageSeq: 2n })
+    const final = page(source.slice(2), pinned)
+    final.origin = latestOrigin
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValueOnce(initial).mockResolvedValueOnce(final)
+
+    const result = await readArtifactBody('worker-1', pinnedAddress, ArtifactRepresentation.SOURCE, new AbortController().signal)
+
+    expect(result.bytes).toEqual(source)
+    expect(result.revision).toEqual({
+      ...pinned,
+      ...expectedOrigin,
+    })
+    expect(pinned.originMessageId).toBe('')
   })
 
   it('refuses changed revision metadata even when both pages carry matching bytes', async () => {

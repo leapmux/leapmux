@@ -80,6 +80,7 @@ export interface UseWorkerSectionOpts {
 export interface WorkerSection {
   workers: () => Worker[]
   workersLoaded: () => boolean
+  workersRefreshing: () => boolean
   sshHosts: () => ManagedSshHost[]
   sshGatewayWorkers: () => SshGatewayWorker[]
   /**
@@ -107,6 +108,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
 
   const [workers, setWorkers] = createSignal<Worker[]>([])
   const [workersLoaded, setWorkersLoaded] = createSignal(false)
+  const [workersRefreshing, setWorkersRefreshing] = createSignal(false)
   const [workersError, setWorkersError] = createSignal<string | null>(null)
   const [deregisterTarget, setDeregisterTarget] = createSignal<Worker | null>(null)
   const [addTunnelTarget, setAddTunnelTarget] = createSignal<AddTunnelTarget | null>(null)
@@ -191,6 +193,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
       }
       finally {
         activeFetch = null
+        setWorkersRefreshing(false)
         if (resolveQueued) {
           const done = resolveQueued
           queuedFetch = null
@@ -200,6 +203,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
       }
     })()
     activeFetch = run
+    setWorkersRefreshing(true)
     return run
   }
 
@@ -586,6 +590,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   return {
     workers,
     workersLoaded,
+    workersRefreshing,
     sshHosts: sshHostsStore.hosts,
     sshGatewayWorkers,
     refetchWorkers,

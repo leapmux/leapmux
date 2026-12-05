@@ -33,29 +33,31 @@ func (s *userRecentBatchIDStore) Get(ctx context.Context, userID userid.UserID, 
 		return nil, s.conn.queryError(err)
 	}
 	return &store.UserRecentBatchIDRow{
-		UserID:              row.UserID,
-		BatchID:             row.BatchID,
-		BodyHash:            row.BodyHash,
-		PrincipalID:         row.PrincipalID,
-		CanonicalPhysicalMs: row.CanonicalPhysicalMs,
-		CanonicalLogical:    row.CanonicalLogical,
-		OpCount:             row.OpCount,
-		Epoch:               row.Epoch,
-		ExpiresAt:           row.ExpiresAt.Time,
+		UserID:                   row.UserID,
+		BatchID:                  row.BatchID,
+		BodyHash:                 row.BodyHash,
+		PrincipalID:              row.PrincipalID,
+		CanonicalPhysicalMs:      row.CanonicalPhysicalMs,
+		CanonicalLogical:         row.CanonicalLogical,
+		OpCount:                  row.OpCount,
+		Epoch:                    row.Epoch,
+		ClosedArtifactPlacements: row.ClosedArtifactPlacements,
+		ExpiresAt:                row.ExpiresAt.Time,
 	}, nil
 }
 
 func (s *userRecentBatchIDStore) Insert(ctx context.Context, p store.InsertUserRecentBatchIDParams) error {
 	return s.conn.queryError(s.conn.q.InsertRecentBatchID(ctx, gendb.InsertRecentBatchIDParams{
-		UserID:              p.UserID.String(),
-		BatchID:             p.BatchID,
-		BodyHash:            p.BodyHash,
-		PrincipalID:         p.PrincipalID,
-		CanonicalPhysicalMs: p.CanonicalPhysicalMs,
-		CanonicalLogical:    p.CanonicalLogical,
-		OpCount:             p.OpCount,
-		Epoch:               p.Epoch,
-		ExpiresAt:           sqltime.NewSQLiteTime(p.ExpiresAt),
+		UserID:                   p.UserID.String(),
+		BatchID:                  p.BatchID,
+		BodyHash:                 p.BodyHash,
+		PrincipalID:              p.PrincipalID,
+		CanonicalPhysicalMs:      p.CanonicalPhysicalMs,
+		CanonicalLogical:         p.CanonicalLogical,
+		OpCount:                  p.OpCount,
+		Epoch:                    p.Epoch,
+		ClosedArtifactPlacements: p.ClosedArtifactPlacements,
+		ExpiresAt:                sqltime.NewSQLiteTime(p.ExpiresAt),
 	}))
 }
 

@@ -203,6 +203,8 @@ export interface ImageTab extends BaseTab {
  * Discriminated union of every tab kind. Narrow with `switch (tab.type)`
  * or the per-kind guards below.
  */
+export type ArtifactViewMode = 'preview' | 'data' | 'source'
+
 export interface ArtifactTab extends BaseTab {
   type: TabType.ARTIFACT
   artifactAddress?: ArtifactAddress | undefined

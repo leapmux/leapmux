@@ -491,6 +491,36 @@ describe('chatHistoryPaginator', () => {
           : after)
     }
 
+    it('preserves the transcript window when the exact source message is missing', async () => {
+      const h = harness({
+        messages: [
+          makeMsg(1n),
+        ],
+      })
+      routeByAnchor(page([
+        makeMsg(4n),
+      ], false), page([
+        makeMsg(6n),
+      ], false))
+
+      await expect(h.paginator.jumpToMessagesAroundSeq('w', 'a', 5n, undefined, 'source-message')).resolves.toBe(false)
+
+      expect(h.applyMessages).not.toHaveBeenCalled()
+    })
+
+    it('requires the original message ID as well as the source sequence', async () => {
+      const h = harness({ messages: [] })
+      const replacement = makeMsg(5n, 'different-message')
+      routeByAnchor(page([replacement], false), page([], false))
+      await expect(h.paginator.jumpToMessagesAroundSeq('w', 'a', 5n, undefined, 'source-message')).resolves.toBe(false)
+      expect(h.applyMessages).not.toHaveBeenCalled()
+
+      const original = makeMsg(5n, 'source-message')
+      routeByAnchor(page([original], false), page([], false))
+      await expect(h.paginator.jumpToMessagesAroundSeq('w', 'a', 5n, undefined, 'source-message')).resolves.toBe(true)
+      expect(h.applyMessages).toHaveBeenCalledExactlyOnceWith('a', [original], false)
+    })
+
     it('keeps the newer copy of an id that moved across the seek cursor', async () => {
       const h = harness({
         messages: [],

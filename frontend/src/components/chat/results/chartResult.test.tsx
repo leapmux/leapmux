@@ -122,6 +122,51 @@ describe('the chart body (ChartResultBody)', () => {
     expect(bubble.querySelector('circle')?.getAttribute('r')).toBe('12')
   })
 
+  it.each([-1e150, 1e150])('draws finite plot coordinates for a singleton at %s', (coordinate) => {
+    const container = draw({
+      type: 'bubble',
+      data: {
+        datasets: [
+          {
+            data: [
+              { x: coordinate, y: coordinate, r: 0 },
+            ],
+          },
+        ],
+      },
+    })
+    const circle = container.querySelector('circle')
+    expect(circle).not.toBeNull()
+    for (const axis of ['cx', 'cy'])
+      expect(Number.isFinite(Number(circle?.getAttribute(axis)))).toBe(true)
+    expect(circle).toHaveAttribute('r', '0')
+  })
+
+  it('places zero between both signed magnitude limits on each chart axis', () => {
+    const container = draw({
+      type: 'scatter',
+      data: {
+        datasets: [
+          {
+            data: [-1e150, 0, 1e150].map(value => ({ x: value, y: value })),
+          },
+        ],
+      },
+    })
+    const points = Array.from(container.querySelectorAll('circle'))
+    expect(points).toHaveLength(3)
+    const [left, center, right] = points.map(point => Number(point.getAttribute('cx')))
+    const [bottom, middle, top] = points.map(point => Number(point.getAttribute('cy')))
+    expect([left, center, right].every(Number.isFinite)).toBe(true)
+    expect([bottom, middle, top].every(Number.isFinite)).toBe(true)
+    expect(left).toBeLessThan(center!)
+    expect(center).toBeLessThan(right!)
+    expect(bottom).toBeGreaterThan(middle!)
+    expect(middle).toBeGreaterThan(top!)
+    expect(center).toBeCloseTo((left! + right!) / 2)
+    expect(middle).toBeCloseTo((bottom! + top!) / 2)
+  })
+
   // A radar and a polar area plot on angular axes, which neither plane above shares.
   // The reader still gets every number, which the configuration dump buried.
   it('falls back to the values for a shape it draws no picture for', () => {

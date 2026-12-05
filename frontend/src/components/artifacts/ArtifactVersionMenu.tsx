@@ -14,14 +14,13 @@ export function ArtifactVersionMenu(props: {
   const [versions, setVersions] = createSignal<ArtifactRevision[]>([])
   const [earlier, setEarlier] = createSignal(0n)
   const [failed, setFailed] = createSignal(false)
-  const [refresh, setRefresh] = createSignal(0)
   const [loading, setLoading] = createSignal(false)
   let current: AbortController | undefined
+  let refreshPending = false
 
   function load(before: bigint, append: boolean) {
-    if (!props.visible)
+    if (current || !props.visible)
       return
-    current?.abort()
     const controller = new AbortController()
     current = controller
     setLoading(true)
@@ -37,29 +36,42 @@ export function ArtifactVersionMenu(props: {
             ]
           : result.revisions)
         setEarlier(result.nextBeforeOrdinal)
-        setLoading(false)
       },
       () => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted)
           setFailed(true)
-          setLoading(false)
-        }
       },
-    )
+    ).finally(() => {
+      if (current !== controller)
+        return
+      current = undefined
+      setLoading(false)
+      if (refreshPending) {
+        refreshPending = false
+        load(0n, false)
+      }
+    })
+  }
+
+  function refresh() {
+    if (current)
+      refreshPending = true
+    else
+      load(0n, false)
   }
 
   createEffect(() => {
     const artifactId = props.address.ref?.artifactId
     if (!props.visible || !artifactId)
       return
-    onCleanup(onArtifactHistoryChange(props.workerId, artifactId, () => setRefresh(value => value + 1)))
-  })
-  createEffect(() => {
-    refresh()
-    if (props.visible) {
-      load(0n, false)
-      onCleanup(() => current?.abort())
-    }
+    const unsubscribe = onArtifactHistoryChange(props.workerId, artifactId, refresh)
+    load(0n, false)
+    onCleanup(() => {
+      unsubscribe()
+      current?.abort()
+      current = undefined
+      refreshPending = false
+    })
   })
 
   const newest = () => versions()[0]
@@ -88,7 +100,7 @@ export function ArtifactVersionMenu(props: {
           </Show>
           <Show when={failed()}>
             <span role="status">Revision history is unavailable.</span>
-            <button type="button" onClick={() => setRefresh(value => value + 1)}>Retry</button>
+            <button type="button" onClick={refresh}>Retry</button>
           </Show>
         </div>
       </details>

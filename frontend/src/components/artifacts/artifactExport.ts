@@ -2,24 +2,49 @@ import type { ArtifactRevision } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { ArtifactReportRow, ArtifactReportTable } from '~/generated/proto/leapmux/v1/artifact_report_pb'
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 
+// Leave room in a 255-byte path component for the desktop save's temporary suffix.
+const maxDownloadNameBytes = 240
+const filenameEncoder = new TextEncoder()
+
 export function artifactDownloadName(revision: ArtifactRevision): string {
-  return versionedFilename(revision.fileName || revision.title, revision.ordinal, defaultArtifactExtension(revision))
+  const fallbackExtension = defaultArtifactExtension(revision)
+  const fileName = sanitizeFilename(revision.fileName)
+  if (!fileName)
+    return versionedFilename(sanitizeFilename(revision.title), revision.ordinal, fallbackExtension)
+
+  const dot = fileName.lastIndexOf('.')
+  if (dot < 0)
+    return versionedFilename(fileName, revision.ordinal, fallbackExtension)
+
+  const base = fileName.slice(0, dot)
+  const extension = revision.kind === ArtifactKind.CSV || revision.kind === ArtifactKind.TSV
+    ? fallbackExtension
+    : fileName.slice(dot)
+  return versionedFilename(base, revision.ordinal, extension, fallbackExtension)
 }
 
 export function artifactTableDownloadName(table: ArtifactReportTable, ordinal: bigint): string {
-  return versionedFilename(`${table.title || table.id}.csv`, ordinal, '.csv')
+  return versionedFilename(sanitizeFilename(table.title || table.id), ordinal, '.csv')
 }
 
-function versionedFilename(name: string, ordinal: bigint, fallbackExtension: string): string {
-  const fileName = name.replace(/[\\/:"<>*?|\p{Cc}\p{Cf}]/gu, '_').replace(/^[. ]+|[. ]+$/gu, '')
-  const dot = fileName.lastIndexOf('.')
-  const base = dot > 0
-    ? fileName.slice(0, dot)
-    : fileName || 'artifact'
-  const suppliedExtension = dot > 0
-    ? fileName.slice(dot)
-    : ''
-  return `${Array.from(base).slice(0, 180).join('')}-v${ordinal}${suppliedExtension || fallbackExtension}`
+function sanitizeFilename(name: string): string {
+  return name.replace(/[\\/:"<>*?|\p{Cc}\p{Cf}]/gu, '_').replace(/^[. ]+|[. ]+$/gu, '')
+}
+
+function versionedFilename(base: string, ordinal: bigint, extension: string, fallbackExtension = extension): string {
+  const version = `-v${ordinal}`
+  const extensionBytes = filenameEncoder.encode(extension).length
+  // Reserve enough space for the first character of any UTF-8 basename.
+  const suffix = version + (version.length + extensionBytes + 4 <= maxDownloadNameBytes
+    ? extension
+    : fallbackExtension)
+  const windowsDeviceName = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/iu
+  const stem = windowsDeviceName.test(base)
+    ? `_${base}`
+    : base || 'artifact'
+  const space = maxDownloadNameBytes - filenameEncoder.encode(suffix).length
+  const { read } = filenameEncoder.encodeInto(stem, new Uint8Array(space))
+  return stem.slice(0, read) + suffix
 }
 
 function defaultArtifactExtension(revision: ArtifactRevision): string {
@@ -53,6 +78,11 @@ function escapeGfmCell(text: string): string {
   return text
     .replace(/\r\n|\r|\n/gu, ' ↵ ')
     .replace(/[\\|`*_{}[\]<>~!&]/gu, token => `\\${token}`)
+    // GFM trims raw edge whitespace before it decodes character references.
+    // A literal vertical tab survives parsing, but its character reference becomes U+FFFD.
+    .replace(/^\s+|\s+$/gu, edge => Array.from(edge, character => character === '\v'
+      ? character
+      : `&#${character.codePointAt(0)};`).join(''))
 }
 
 export function copyGfmTable(table: ArtifactReportTable): string {

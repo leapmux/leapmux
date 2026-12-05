@@ -1,7 +1,10 @@
 import type { JSX } from 'solid-js'
 import type { ArtifactPlayback } from './artifactViewState'
 import type { ArtifactTimelineStep } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import ListChecks from 'lucide-solid/icons/list-checks'
 import { createEffect, createUniqueId, onCleanup, Show } from 'solid-js'
+import { IconButton } from '~/components/common/IconButton'
+import { selectElement } from '~/components/common/selectionIntent'
 import { artifactToolbar } from './artifacts.css'
 
 export function ArtifactTimeline(props: {
@@ -17,6 +20,7 @@ export function ArtifactTimeline(props: {
   const pause = () => props.playback.release(id)
   onCleanup(pause)
   const step = () => props.steps[props.index]
+  let stepElement!: HTMLParagraphElement
 
   createEffect(() => {
     if (!props.visible || props.reducedMotion)
@@ -65,16 +69,20 @@ export function ArtifactTimeline(props: {
             </button>
             <button type="button" disabled={props.index + 1 === props.steps.length} onClick={() => choose(props.index + 1)}>Next</button>
             <button type="button" onClick={() => choose(0)}>Restart</button>
-            <span>
-              Step
-              {props.index + 1}
-              {' '}
-              of
-              {props.steps.length}
-            </span>
+            <span>{`Step ${props.index + 1} of ${props.steps.length}`}</span>
           </div>
-          <p role="status" data-artifact-element={current().label}>
+          <p ref={stepElement} role="status" data-artifact-element={current().label} data-artifact-element-id={current().id}>
             <strong>{current().label}</strong>
+            <IconButton
+              icon={ListChecks}
+              title={`Select timeline step ${current().label}`}
+              data-selection-skip
+              onClick={(event) => {
+                pause()
+                const selected = current()
+                selectElement(event.currentTarget, stepElement, selected.description || selected.label)
+              }}
+            />
             {' '}
             {current().description}
           </p>

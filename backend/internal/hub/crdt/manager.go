@@ -1297,7 +1297,7 @@ func (m *Manager) processBatch(ctx context.Context, in SubmitInput, batch *leapm
 		// Full dedup hit — reconstruct per-op CommittedOps from the
 		// stored first canonical HLC + op_count (logicals are
 		// contiguous within a batch, same physical and client).
-		return makeDedupHitResult(batch, dedupRow, m.state.GetCurrentEpoch()), nil
+		return makeDedupHitResult(batch, dedupRow, m.state.GetCurrentEpoch(), canReportArtifactClosePlacements(in)), nil
 	}
 	if op := rejectedArtifactViewerOp(m.state, in, batch); op != nil {
 		return rejectBatch(batch, leapmuxv1.BatchRejectionReason_BATCH_REJECTION_FORBIDDEN_WORKSPACE, op.GetOpId()), nil
@@ -1335,7 +1335,8 @@ func (m *Manager) processBatch(ctx context.Context, in SubmitInput, batch *leapm
 	preState := m.state
 
 	// 11. Commit: journal + tab index + state advance, all in one tx.
-	if err := m.commit(ctx, in, batch, working, res); err != nil {
+	closePlacements, err := m.commit(ctx, in, batch, working, res)
+	if err != nil {
 		if errors.Is(err, ErrArtifactViewerDenied) {
 			return rejectBatch(batch, leapmuxv1.BatchRejectionReason_BATCH_REJECTION_FORBIDDEN_WORKSPACE, ""), nil
 		}
@@ -1500,12 +1501,36 @@ func (m *Manager) processBatch(ctx context.Context, in SubmitInput, batch *leapm
 		BatchId: batch.GetBatchId(),
 		Outcome: &leapmuxv1.BatchResult_Committed{
 			Committed: &leapmuxv1.BatchCommitted{
-				Committed: committed,
-				MaxHlc:    maxHLC,
-				Epoch:     m.state.GetCurrentEpoch(),
+				Committed:                committed,
+				MaxHlc:                   maxHLC,
+				Epoch:                    m.state.GetCurrentEpoch(),
+				ClosedArtifactPlacements: closePlacements,
 			},
 		},
 	}, nil
+}
+
+func canReportArtifactClosePlacements(in SubmitInput) bool {
+	return in.CanCloseArtifactViewers && !in.Internal
+}
+
+func closedArtifactPlacements(in SubmitInput, facts []*leapmuxv1.LayoutEventFact) map[string]*leapmuxv1.LayoutTabPlacement {
+	if !canReportArtifactClosePlacements(in) {
+		return nil
+	}
+	var placements map[string]*leapmuxv1.LayoutTabPlacement
+	for _, fact := range facts {
+		tab := fact.GetTab()
+		if tab.GetKind() != leapmuxv1.LayoutTabChangeKind_LAYOUT_TAB_CHANGE_KIND_CLOSED ||
+			tab.GetTab().GetTabType() != leapmuxv1.TabType_TAB_TYPE_ARTIFACT || tab.GetBefore() == nil {
+			continue
+		}
+		if placements == nil {
+			placements = make(map[string]*leapmuxv1.LayoutTabPlacement)
+		}
+		placements[tab.GetTab().GetTabId()] = tab.GetBefore()
+	}
+	return placements
 }
 
 // runDedup checks the batch's batch_id against user_recent_batch_ids.
@@ -1558,7 +1583,7 @@ func (m *Manager) runDedup(ctx context.Context, in SubmitInput, batch *leapmuxv1
 // state stays at `m.state` and the canonical HLCs minted for this batch
 // are simply discarded (they're strictly greater than any future tick,
 // so no client can observe them).
-func (m *Manager) commit(ctx context.Context, in SubmitInput, batch *leapmuxv1.OpBatch, working *leapmuxv1.UserCrdtState, res ValidationResult) error {
+func (m *Manager) commit(ctx context.Context, in SubmitInput, batch *leapmuxv1.OpBatch, working *leapmuxv1.UserCrdtState, res ValidationResult) (map[string]*leapmuxv1.LayoutTabPlacement, error) {
 	// DiffProjectionForBatch skips the per-tab chain walks for tabs the
 	// batch cannot possibly transition. Non-structural batches (the
 	// common case: user-triggered tab open/move/close) re-project only
@@ -1567,10 +1592,11 @@ func (m *Manager) commit(ctx context.Context, in SubmitInput, batch *leapmuxv1.O
 	// pre-existing path (which projected both states unconditionally), so
 	// this is a strict improvement.
 	diff, layoutFacts := projectionDiffAndLayoutFacts(m.state, working, batch.GetOps())
+	closePlacements := closedArtifactPlacements(in, layoutFacts)
 
 	hash, err := BatchBodyHash(batch)
 	if err != nil {
-		return fmt.Errorf("hash batch body: %w", err)
+		return nil, fmt.Errorf("hash batch body: %w", err)
 	}
 	// Persist the per-batch AffectedEntities (the {pre, post} workspace
 	// transitions ValidateBatch computed) alongside the OpBatch. The resume
@@ -1584,11 +1610,12 @@ func (m *Manager) commit(ctx context.Context, in SubmitInput, batch *leapmuxv1.O
 		PrincipalID: in.PrincipalID,
 		Epoch:       m.state.GetCurrentEpoch(),
 		Dedup: DedupEntry{
-			BatchID:           batch.GetBatchId(),
-			BodyHash:          hash,
-			CanonicalFirstHLC: HLCClone(batch.GetOps()[0].GetCanonicalHlc()),
-			OpCount:           int64(len(batch.GetOps())),
-			ExpiresAt:         m.now().Add(DedupTTL),
+			BatchID:                  batch.GetBatchId(),
+			BodyHash:                 hash,
+			CanonicalFirstHLC:        HLCClone(batch.GetOps()[0].GetCanonicalHlc()),
+			OpCount:                  int64(len(batch.GetOps())),
+			ExpiresAt:                m.now().Add(DedupTTL),
+			ClosedArtifactPlacements: closePlacements,
 		},
 		IndexDiff:       diff,
 		Transitions:     transitions,
@@ -1598,14 +1625,14 @@ func (m *Manager) commit(ctx context.Context, in SubmitInput, batch *leapmuxv1.O
 		ArtifactCloses:  artifactViewerCloses(m.state, in, batch),
 		NewTabIDs:       newTabIDs(m.state, batch),
 	}); err != nil {
-		return fmt.Errorf("commit batch: %w", err)
+		return nil, fmt.Errorf("commit batch: %w", err)
 	}
 
 	m.commitState(working)
 	if len(layoutFacts) != 0 || in.layoutLifecycle != nil {
 		m.signalLayoutEvents()
 	}
-	return nil
+	return closePlacements, nil
 }
 
 // commitState is the SOLE mutator of m.state: it swaps in a new generation

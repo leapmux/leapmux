@@ -21,6 +21,7 @@ export interface MarkdownArtifactCandidate {
   startByte: number
   endByte: number
   source: string
+  markdownPreview?: string
 }
 
 export interface MarkdownTableSegment {
@@ -88,7 +89,7 @@ function segmentCharLength(segment: MarkdownSegment): number {
     }
     return total
   }
-  const artifactLength = segment.artifact?.source.length ?? 0
+  const artifactLength = (segment.artifact?.source.length ?? 0) + (segment.artifact?.markdownPreview?.length ?? 0)
   if (segment.kind === 'table')
     return segment.sourceHtml.length + artifactLength
   if (segment.kind === 'mermaid')
@@ -167,12 +168,15 @@ function isValidCandidate(value: unknown, state: ValidationState): value is Mark
       'csv',
       'tsv',
     ].includes(value.kind)
+    || (value.markdownPreview !== undefined && typeof value.markdownPreview !== 'string')
     || typeof value.source !== 'string' || typeof value.startByte !== 'number' || typeof value.endByte !== 'number'
     || !Number.isSafeInteger(value.startByte) || !Number.isSafeInteger(value.endByte)
     || value.startByte < 0 || value.endByte <= value.startByte) {
     return false
   }
-  state.chars += value.source.length
+  state.chars += value.source.length + (typeof value.markdownPreview === 'string'
+    ? value.markdownPreview.length
+    : 0)
   return state.chars <= state.maxChars
 }
 

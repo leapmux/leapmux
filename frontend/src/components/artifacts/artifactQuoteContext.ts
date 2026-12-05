@@ -51,6 +51,7 @@ export function resolveArtifactQuoteContext(ranges: readonly AbstractRange[]): (
     }
   }
   const label = elementLabel(exactElement)
+  const elementId = exactElement?.getAttribute('data-artifact-element-id')
   return {
     title,
     revision,
@@ -59,6 +60,9 @@ export function resolveArtifactQuoteContext(ranges: readonly AbstractRange[]): (
       && scope.getAttribute('data-artifact-revision') === identity
       && scope.getAttribute('data-artifact-ordinal') === revision
       && [...sourceNodes].every(node => node.isConnected && nearestContext(node, 'data-artifact-revision') === scope)
-      && (exactElement === undefined || (exactElement.isConnected && elementLabel(exactElement) === label)),
+      && (exactElement === undefined || (exactElement.isConnected
+        && nearestContext(exactElement, 'data-artifact-revision') === scope
+        && exactElement.getAttribute('data-artifact-element-id') === elementId
+        && elementLabel(exactElement) === label)),
   }
 }

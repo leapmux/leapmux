@@ -504,8 +504,10 @@ func (h *OutputHandler) storePreparedNotification(queries *db.Queries, in notifi
 			message: &leapmuxv1.AgentChatMessage{Id: messageID, Source: in.source, AgentSessionId: in.content.AgentSessionID, AgentProvider: in.provider,
 				Content: compressed, ContentCompression: compression, SupplementalContent: renderingCompressed,
 				SupplementalContentCompression: renderingCompression,
-				LandmarkKind:                   agent.EffectiveLandmarkKind(in.prepared.landmark, in.completion),
-				Completion:                     in.completion, TranscriptOnly: in.stale,
+				ArtifactDiscoveryFingerprint: artifactMessageFingerprint(compressed, supplementalCompressed, in.source,
+					leapmuxv1.AssembledMessageKind_ASSEMBLED_MESSAGE_KIND_UNSPECIFIED, in.completion, compression, supplementalCompression),
+				LandmarkKind: agent.EffectiveLandmarkKind(in.prepared.landmark, in.completion),
+				Completion:   in.completion, TranscriptOnly: in.stale,
 				Seq: seq, SpanLines: in.lines, CreatedAt: timefmt.Format(now)},
 		}, nil
 	}

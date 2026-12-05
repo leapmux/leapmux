@@ -1,4 +1,4 @@
-import type { AllowedDeclaration, PreviewDiagnostic, PreviewResponse, ProjectionKeyframes, ProjectionNode, ProjectionPatch, ProjectionStyle } from './artifactHtmlProtocol'
+import type { AllowedDeclaration, PreviewDiagnostic, PreviewResponse, ProjectionKeyframes, ProjectionNode, ProjectionPatch, ProjectionStyle, ProjectionUpdateTarget } from './artifactHtmlProtocol'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { isObject } from '~/lib/jsonPick'
 import {
@@ -110,24 +110,26 @@ export function readPreviewDiagnostic(value: unknown): PreviewDiagnostic | undef
   return { line: value.line, reason: value.reason }
 }
 
-export function readProjectionPatches(value: unknown, elements: ReadonlyMap<string, ProjectionNode['tag']>): ProjectionPatch[] | undefined {
+export function readProjectionPatches(value: unknown, elements: ReadonlyMap<string, ProjectionUpdateTarget>): ProjectionPatch[] | undefined {
   if (!Array.isArray(value) || value.length > HTML_PREVIEW_LIMITS.maxPatches)
     return undefined
   const patches: ProjectionPatch[] = []
   for (const patch of value) {
     if (!isObject(patch) || !isProjectionNodeID(patch.nodeId))
       return undefined
-    const tag = elements.get(patch.nodeId)
-    if (tag === undefined || tag === '#text')
+    const target = elements.get(patch.nodeId)
+    if (target === undefined)
       return undefined
-    if (typeof patch.text === 'string' && patch.text.length <= HTML_PREVIEW_LIMITS.stringLength && patch.attribute === undefined) {
+    if ('text' in patch) {
+      if (!target.acceptsText || typeof patch.text !== 'string' || patch.text.length > HTML_PREVIEW_LIMITS.stringLength || patch.attribute !== undefined)
+        return undefined
       patches.push({ nodeId: patch.nodeId, text: patch.text })
       continue
     }
     const attribute = patch.attribute
     const attributeValue = patch.value
     if (typeof attribute !== 'string' || (attributeValue !== null && typeof attributeValue !== 'string' && typeof attributeValue !== 'boolean' && typeof attributeValue !== 'number')
-      || (typeof attributeValue === 'number' && !Number.isFinite(attributeValue)) || !allowProjectionPatch(tag, attribute, attributeValue)) {
+      || (typeof attributeValue === 'number' && !Number.isFinite(attributeValue)) || !allowProjectionPatch(target.tag, attribute, attributeValue)) {
       return undefined
     }
     patches.push({ nodeId: patch.nodeId, attribute, value: attributeValue })

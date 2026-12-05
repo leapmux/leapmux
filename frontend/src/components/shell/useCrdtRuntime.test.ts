@@ -1,15 +1,18 @@
 import type { StorageAccount } from '~/lib/browserStorage'
 import type { CheckpointRecorder, CheckpointRecorderOptions } from '~/lib/crdt/checkpointRecorder'
 import { create, toBinary } from '@bufbuild/protobuf'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { userCRDTClient } from '~/api/clients'
 import { channelManager } from '~/api/workerRpc'
 import { CLOSE_REASON_TOO_MANY_CONNECTIONS } from '~/generated/contracts/wire'
-import { UserCrdtStateSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
-import { WatchUserEventSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { HLCSchema, TabRecordSchema, UserCrdtStateSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
+import { OpBatchSchema, SubmitOpsResponseSchema, WatchUserEventSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { KEY_CLIENT_ID, sessionStorageSet, storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
-import { PendingOpsManager } from '~/lib/crdt'
+import { getCRDTBridge, PendingOpsManager, setCRDTBridge } from '~/lib/crdt'
 import { fullCheckpointDelta } from '~/lib/crdt/checkpointChunks'
 import { CHECKPOINT_OP_LOG_THRESHOLD } from '~/lib/crdt/checkpointRecorder'
 import {
@@ -23,6 +26,7 @@ import {
 } from '~/lib/crdt/checkpointStore'
 
 import { createActiveClientStore } from '~/lib/presence/activeClient'
+import { deferred } from '~/test-support/async'
 import { createOpLogAppender } from '~/test-support/opLog'
 import { useCrdtRuntime } from './useCrdtRuntime'
 
@@ -54,6 +58,7 @@ const userEventsSpy = vi.hoisted(() => ({
   // `useUserEvents` compares it against each frame's raw `user_id`, so a
   // storage account here refuses every frame the hub sends.
   userId: null as null | (() => string),
+  pending: null as null | (() => PendingOpsManager | null),
 }))
 vi.mock('./useUserEvents', () => ({
   useUserEvents: (opts: {
@@ -62,12 +67,14 @@ vi.mock('./useUserEvents', () => ({
     onWorkersChanged?: () => void
     onWorkspaceLifecycleChanged?: () => void
     userId: () => string
+    pending: () => PendingOpsManager | null
   }) => {
     userEventsSpy.ready = opts.ready ?? (() => true)
     userEventsSpy.onFatalClose = opts.onFatalClose ?? null
     userEventsSpy.onWorkersChanged = opts.onWorkersChanged ?? null
     userEventsSpy.onWorkspaceLifecycleChanged = opts.onWorkspaceLifecycleChanged ?? null
     userEventsSpy.userId = opts.userId
+    userEventsSpy.pending = opts.pending
     return {
       bootstrapped: () => false,
       clock: () => null,
@@ -1217,6 +1224,125 @@ describe('useCrdtRuntime hub identity', () => {
       expect(runtime.crdtState()?.userId).toBe('user-x')
       expect(Object.keys(runtime.crdtState()!.workspaces)).toEqual(['ws-2'])
       expect(userEventsSpy.userId!()).toBe('user-x')
+    }
+    finally {
+      dispose()
+    }
+  })
+})
+
+describe('useCrdtRuntime confirmed artifact close', () => {
+  beforeEach(() => {
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    vi.stubGlobal('IDBKeyRange', IDBKeyRange)
+    sessionStorageSet(KEY_CLIENT_ID, CLIENT)
+    _resetCheckpointStoreForTest()
+    userEventsSpy.ready = null
+    userEventsSpy.pending = null
+    setCRDTBridge(null)
+  })
+
+  afterEach(() => {
+    setCRDTBridge(null)
+    _resetCheckpointStoreForTest()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it.each([false, true])('recovers an exact close after losing its response with an earlier echo=%s', async (echo) => {
+    const artifact = { tabId: 'viewer', tabType: TabType.ARTIFACT }
+    const from = { value: 'old-tile', hlc: WM }
+    const moved = { workspaceId: 'ws-1', tileId: 'new-tile', workerId: 'worker' }
+    const state = seededState('user-a')
+    state.tabs.viewer = create(TabRecordSchema, { ...artifact, tileId: from })
+    await writeCheckpointAndTruncateOpLog(accountOf('user-a'), CLIENT, fullCheckpointDelta(state), WM, 1n)
+    const { dispose } = mountRuntime(() => accountOf('user-a'))
+    try {
+      await settleUntil(() => userEventsSpy.ready?.() === true)
+      const bridge = getCRDTBridge()!
+      const mgr = userEventsSpy.pending?.()
+      expect(mgr).toBeTruthy()
+      const operation = create(OpBatchSchema, {
+        batchId: 'close',
+        ops: [
+          {
+            opId: 'close-op',
+            body: {
+              case: 'tombstoneTab',
+              value: { tab: artifact },
+            },
+          },
+        ],
+      })
+      const canonicalHlc = create(HLCSchema, { physical: 20n, logical: 0n, clientId: 'hub' })
+      const submit = vi.spyOn(userCRDTClient, 'submitOps')
+      submit.mockImplementationOnce(async () => {
+        expect(bridge.speculativeState()?.tabs.viewer?.tombstoneAt).toBeUndefined()
+        if (echo) {
+          mgr?.consumeRemote(create(OpBatchSchema, {
+            ...operation,
+            ops: operation.ops.map(op => ({ ...op, canonicalHlc })),
+          }))
+        }
+        throw new ConnectError('response was lost', Code.Unavailable)
+      })
+      submit.mockResolvedValueOnce(create(SubmitOpsResponseSchema, {
+        results: [
+          {
+            batchId: 'close',
+            outcome: {
+              case: 'committed',
+              value: {
+                committed: [
+                  { opId: 'close-op', canonicalHlc },
+                ],
+                epoch: 1n,
+                closedArtifactPlacements: { viewer: moved },
+              },
+            },
+          },
+        ],
+      }))
+
+      const result = await bridge.submitConfirmed?.(operation)
+      expect(submit).toHaveBeenCalledTimes(2)
+      expect(submit.mock.calls[0]?.[0]).toEqual(submit.mock.calls[1]?.[0])
+      expect(result?.closedArtifactPlacements.viewer).toMatchObject(moved)
+      expect(bridge.speculativeState()?.tabs.viewer?.tombstoneAt).toMatchObject(canonicalHlc)
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('drops an ambiguous close response when the account changes before retry', async () => {
+    const [account, setAccount] = createSignal(accountOf('user-a'))
+    await seedCheckpoint('user-a')
+    const { dispose } = mountRuntime(account)
+    try {
+      await settleUntil(() => userEventsSpy.ready?.() === true)
+      const operation = create(OpBatchSchema, {
+        batchId: 'close',
+        ops: [
+          {
+            opId: 'close-op',
+            body: {
+              case: 'tombstoneTab',
+              value: {
+                tab: { tabId: 'viewer', tabType: TabType.ARTIFACT },
+              },
+            },
+          },
+        ],
+      })
+      const pendingResponse = deferred<never>()
+      const submit = vi.spyOn(userCRDTClient, 'submitOps').mockReturnValueOnce(pendingResponse.promise)
+      const close = getCRDTBridge()!.submitConfirmed?.(operation)
+      expect(submit).toHaveBeenCalledTimes(1)
+      setAccount(accountOf('user-b'))
+      pendingResponse.reject(new ConnectError('response was lost', Code.DeadlineExceeded))
+      await expect(close).resolves.toBeUndefined()
+      expect(submit).toHaveBeenCalledTimes(1)
     }
     finally {
       dispose()

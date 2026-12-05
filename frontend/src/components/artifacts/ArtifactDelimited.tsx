@@ -8,6 +8,7 @@ import { ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { copyGfmTable } from './artifactExport'
 import { ArtifactTable } from './ArtifactTable'
+import { artifactViewKey, artifactViewState } from './artifactViewState'
 import { useArtifactBody } from './useArtifactBody'
 
 export function CopyDelimitedMarkdown(props: { table: ArtifactReportTable }) {
@@ -24,6 +25,24 @@ export function CopyDelimitedMarkdown(props: { table: ArtifactReportTable }) {
             : 'Copy failed'}
         </span>
       </Show>
+    </>
+  )
+}
+
+export function ArtifactDelimitedTable(props: {
+  table: ArtifactReportTable
+  workerId: string
+  revisionId: string
+}) {
+  const view = () => artifactViewState(props.workerId, props.revisionId)
+  return (
+    <>
+      <ArtifactTable
+        table={props.table}
+        sort={view().state.sorts[artifactViewKey(props.table.id)]}
+        onSort={sort => view().setState('sorts', artifactViewKey(props.table.id), sort)}
+      />
+      <CopyDelimitedMarkdown table={props.table} />
     </>
   )
 }
@@ -52,12 +71,9 @@ export function ArtifactDelimited(props: {
   })
   return (
     <Switch fallback={props.fallback}>
-      <Match when={table()}>
+      <Match when={table()} keyed>
         {data => (
-          <>
-            <ArtifactTable table={data()} />
-            <CopyDelimitedMarkdown table={data()} />
-          </>
+          <ArtifactDelimitedTable table={data} workerId={props.workerId} revisionId={props.address.ref?.revisionId ?? ''} />
         )}
       </Match>
       <Match when={error() !== undefined}>

@@ -59,3 +59,32 @@ func TestParseDelimitedTableRejectsInvalidRecords(t *testing.T) {
 	assert.Len(t, table.GetColumns(), 2)
 	assert.Empty(t, table.GetRows())
 }
+
+func TestParseDelimitedTableReportsFirstMismatchedField(t *testing.T) {
+	t.Parallel()
+	for name, format := range map[string]struct {
+		kind      leapmuxv1.ArtifactKind
+		delimiter string
+	}{
+		"csv": {leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV, ","},
+		"tsv": {leapmuxv1.ArtifactKind_ARTIFACT_KIND_TSV, "\t"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			header := strings.Join([]string{"name", "time", "unit"}, format.delimiter)
+			for _, test := range []struct {
+				name  string
+				cells []string
+				want  string
+			}{
+				{name: "missing", cells: []string{"item", "10"}, want: "record 2, field 3"},
+				{name: "extra", cells: []string{"item", "10", "ms", "extra"}, want: "record 2, field 4"},
+			} {
+				t.Run(test.name, func(t *testing.T) {
+					source := header + "\r\n\r\n" + strings.Join(test.cells, format.delimiter)
+					_, err := ParseDelimitedTable(format.kind, []byte(source))
+					require.ErrorContains(t, err, test.want)
+				})
+			}
+		})
+	}
+}

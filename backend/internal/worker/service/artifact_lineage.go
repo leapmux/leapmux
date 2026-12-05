@@ -26,7 +26,7 @@ func (svc *Service) linkArtifactRevision(ctx context.Context, caller channel.Cal
 	defer func() { _ = tx.Rollback() }()
 	q := svc.Queries.WithTx(tx)
 	base := req.GetBase()
-	if err := svc.authorizeArtifactViewerCreation(ctx, q, caller, base); err != nil {
+	if err := svc.authorizeArtifactAddressFor(ctx, q, caller, base, false); err != nil {
 		return nil, err
 	}
 	owner := caller.UserID.String()
@@ -34,7 +34,7 @@ func (svc *Service) linkArtifactRevision(ctx context.Context, caller channel.Cal
 	if err != nil {
 		return nil, err
 	}
-	candidate, occurrence, err := linkCandidate(ctx, q, owner, req)
+	candidate, occurrence, err := loadLinkCandidateOccurrence(ctx, q, owner, req)
 	if err != nil {
 		return nil, err
 	}
@@ -50,6 +50,12 @@ func (svc *Service) linkArtifactRevision(ctx context.Context, caller channel.Cal
 			return nil, artifactLinkConflict()
 		}
 	case errors.Is(err, sql.ErrNoRows):
+		if err := checkArtifactViewerWorkspace(ctx, q, owner, base); err != nil {
+			return nil, err
+		}
+		if err := checkLinkCandidateEligibility(ctx, q, occurrence); err != nil {
+			return nil, err
+		}
 		link, err = svc.appendLinkedArtifactRevision(ctx, q, original, candidate, occurrence)
 		if err != nil {
 			return nil, err
@@ -73,7 +79,7 @@ func (svc *Service) linkArtifactRevision(ctx context.Context, caller channel.Cal
 	return meta, nil
 }
 
-func linkCandidate(ctx context.Context, q *db.Queries, owner string, req *leapmuxv1.LinkArtifactRevisionRequest) (db.GetArtifactRevisionRow, db.GetArtifactMessageAccessRow, error) {
+func loadLinkCandidateOccurrence(ctx context.Context, q *db.Queries, owner string, req *leapmuxv1.LinkArtifactRevisionRequest) (db.GetArtifactRevisionRow, db.GetArtifactMessageAccessRow, error) {
 	candidate, err := loadArtifactRevision(ctx, q, owner, req.GetCandidate())
 	if err != nil {
 		return candidate, db.GetArtifactMessageAccessRow{}, err
@@ -85,17 +91,19 @@ func linkCandidate(ctx context.Context, q *db.Queries, owner string, req *leapmu
 	if errors.Is(err, sql.ErrNoRows) {
 		return candidate, row, errArtifactAccess
 	}
-	if err != nil {
-		return candidate, row, err
-	}
-	if fingerprint := row.ArtifactMessageRef.ObservedMessageSha256; len(fingerprint) != 0 && !bytes.Equal(fingerprint, storedArtifactFingerprint(row.Message)) {
-		return candidate, row, errArtifactAccess
-	}
-	agent, err := q.GetAgentByID(ctx, row.Message.AgentID)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && agent.WorkspaceArchived) {
-		return candidate, row, errArtifactAccess
-	}
 	return candidate, row, err
+}
+
+func checkLinkCandidateEligibility(ctx context.Context, q *db.Queries, occurrence db.GetArtifactMessageAccessRow) error {
+	fingerprint := occurrence.ArtifactMessageRef.ObservedMessageSha256
+	if len(fingerprint) != 0 && !bytes.Equal(fingerprint, storedArtifactFingerprint(occurrence.Message)) {
+		return errArtifactAccess
+	}
+	agent, err := q.GetAgentByID(ctx, occurrence.Message.AgentID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && agent.WorkspaceArchived) {
+		return errArtifactAccess
+	}
+	return err
 }
 
 func (svc *Service) appendLinkedArtifactRevision(ctx context.Context, q *db.Queries, base, candidate db.GetArtifactRevisionRow, occurrence db.GetArtifactMessageAccessRow) (db.ArtifactRevisionLink, error) {

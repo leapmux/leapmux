@@ -109,3 +109,25 @@ export function removeEmptyFloatingWindow(
     },
   )
 }
+
+/** Restore keyboard focus to a surviving tab or tab-bar control after close. */
+export function focusTabBarAfterClose(focusedTileId: string | null | undefined, sourceBar?: HTMLElement | null): void {
+  const focusedBar = focusedTileId
+    ? document.querySelector<HTMLElement>(`[data-testid="tab-bar"][data-tab-bar-tile-id="${CSS.escape(focusedTileId)}"]`)
+    : undefined
+  for (const bar of [focusedBar, sourceBar]) {
+    if (!bar?.isConnected)
+      continue
+    const selected = bar.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+    const candidates = bar.querySelectorAll<HTMLElement>([
+      '[data-testid="tab-chip"]',
+      '[role="tab"][data-testid="tab"]',
+      'button:not([disabled])',
+    ].join(','))
+    for (const element of [selected, ...candidates, bar]) {
+      element?.focus()
+      if (document.activeElement === element)
+        return
+    }
+  }
+}

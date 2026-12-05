@@ -574,6 +574,19 @@ describe('verifyBuiltSiteArtifacts', () => {
     }
   })
 
+  it('requires the compact agent index file', () => {
+    const dir = createMockPublicDir()
+    try {
+      rmSync(join(dir, 'llms-small.txt'))
+      expect(verifyBuiltSiteArtifacts(dir, checklist)).toEqual([
+        'site/public/llms-small.txt: missing compact Markdown guide index',
+      ])
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('rejects unexpanded shortcodes, leaked comments, escaped entities, duplicate OG alt, and FlexSearch JSON', () => {
     const dir = createMockPublicDir()
     try {

@@ -171,6 +171,33 @@ export interface ProjectionNode {
   declarations: AllowedDeclaration[]
   text?: string
 }
+export interface ProjectionControlValue {
+  nodeId: string
+  value: string
+  checked: boolean
+}
+export interface ProjectionUpdateTarget {
+  tag: Exclude<AllowedTag, '#text'>
+  acceptsText: boolean
+}
+
+/** Text updates may change text inside an element but must preserve its element descendants. */
+export function projectionUpdateTargets(nodes: readonly ProjectionNode[]): Map<string, ProjectionUpdateTarget> {
+  const containers = new Set(nodes.flatMap(node => node.tag === '#text' || node.parentId === null
+    ? []
+    : [node.parentId]))
+  const targets = new Map<string, ProjectionUpdateTarget>()
+  for (const { id, tag } of nodes) {
+    if (tag !== '#text') {
+      targets.set(id, {
+        tag,
+        acceptsText: !containers.has(id) && tag !== 'input' && tag !== 'img' && tag !== 'br' && tag !== 'hr' && tag !== 'col',
+      })
+    }
+  }
+  return targets
+}
+
 export type ProjectionPatch
   = | { nodeId: string, text: string }
     | { nodeId: string, attribute: string, value: string | number | boolean | null }

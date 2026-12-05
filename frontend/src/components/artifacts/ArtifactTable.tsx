@@ -1,7 +1,10 @@
 import type { JSX } from 'solid-js'
 import type { ArtifactReportCell, ArtifactReportRow, ArtifactReportTable } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import ListChecks from 'lucide-solid/icons/list-checks'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import { markdownContent } from '~/components/chat/markdownEditor/markdownContent.css'
+import { IconButton } from '~/components/common/IconButton'
+import { selectElement } from '~/components/common/selectionIntent'
 import { artifactScroll, artifactSelectedRow, artifactTableCell } from './artifacts.css'
 
 export type ArtifactCellValue = string | number | boolean | undefined
@@ -28,6 +31,10 @@ export function ArtifactTable(props: {
   sort?: ArtifactSort | undefined
   onSort?: ((sorting: ArtifactSort) => void) | undefined
 }): JSX.Element {
+  const [localSelected, setLocalSelected] = createSignal<string>()
+  const selected = () => props.onSelect === undefined
+    ? localSelected()
+    : props.selected
   const [localSort, setLocalSort] = createSignal<ArtifactSort>()
   const sort = () => props.onSort === undefined
     ? localSort()
@@ -79,24 +86,60 @@ export function ArtifactTable(props: {
         </thead>
         <tbody>
           <For each={rows()}>
-            {row => (
-              <tr
-                classList={{ [artifactSelectedRow]: props.selected === row.id }}
-                data-artifact-element={row.id.replace(/^row-(\d+)$/, 'row $1')}
-              >
-                <For each={row.cells}>
-                  {(cell, index) => (
-                    <td class={artifactTableCell}>
-                      <Show when={index() === 0 && props.onSelect !== undefined} fallback={String(artifactCellValue(cell) ?? '')}>
-                        <button type="button" aria-pressed={props.selected === row.id} onClick={() => props.onSelect?.(row.id)}>
-                          {String(artifactCellValue(cell) ?? '') || 'Select row'}
-                        </button>
-                      </Show>
-                    </td>
-                  )}
-                </For>
-              </tr>
-            )}
+            {(row) => {
+              const label = row.id.replace(/^row-(\d+)$/, 'row $1')
+              let element!: HTMLTableRowElement
+              const selectRow = (trigger: HTMLButtonElement) => {
+                const update = props.onSelect ?? setLocalSelected
+                update(row.id)
+                const excerpt = row.cells.map(cell => String(artifactCellValue(cell) ?? '')).join(' | ')
+                selectElement(trigger, element, excerpt)
+              }
+              return (
+                <tr
+                  ref={element}
+                  classList={{ [artifactSelectedRow]: selected() === row.id }}
+                  data-artifact-element={label}
+                  data-artifact-element-id={row.id}
+                >
+                  <For each={row.cells}>
+                    {(cell, index) => {
+                      const value = String(artifactCellValue(cell) ?? '')
+                      return (
+                        <td class={artifactTableCell}>
+                          <Show when={index() === 0} fallback={value}>
+                            <Show
+                              when={props.onSelect}
+                              fallback={(
+                                <>
+                                  <span>{value}</span>
+                                  <IconButton
+                                    icon={ListChecks}
+                                    title={`Select ${label}`}
+                                    aria-pressed={selected() === row.id}
+                                    data-selection-skip
+                                    onClick={event => selectRow(event.currentTarget)}
+                                  />
+                                </>
+                              )}
+                            >
+                              <button
+                                type="button"
+                                aria-pressed={selected() === row.id}
+                                aria-description={`Select ${label} for Quote, Copy, or Paste into chat.`}
+                                onClick={event => selectRow(event.currentTarget)}
+                              >
+                                {value || 'Select row'}
+                              </button>
+                            </Show>
+                          </Show>
+                        </td>
+                      )
+                    }}
+                  </For>
+                </tr>
+              )
+            }}
           </For>
         </tbody>
       </table>

@@ -302,10 +302,7 @@ func (op *creationOperation) publish() (*leapmuxv1.PublishedTab, error) {
 		if publishErr == nil && response.GetOutcome() != nil {
 			unlock := c.lock(op.key())
 			if rejected := response.GetRejected(); rejected != nil {
-				changed, rejectErr := svc.Queries.RejectTabCreation(c.ctx, db.RejectTabCreationParams{State: creationRejected, FailureMessage: rejected.GetMessage(), UserID: validatedOwner, WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationPending})
-				if rejectErr == nil && changed == 1 {
-					svc.closeTabForConvergence(op.publication.GetTabType(), row.UserID, row.TabID, dropWorktreeLink)
-				}
+				changed, rejectErr := svc.rejectTabCreation(c.ctx, row, rejected.GetMessage())
 				unlock()
 				if rejectErr == nil {
 					if changed == 0 {
@@ -351,6 +348,47 @@ func (op *creationOperation) publish() (*leapmuxv1.PublishedTab, error) {
 			return nil, err
 		}
 	}
+}
+
+// rejectTabCreation runs under the creation lock. Artifact rejection records
+// the definitive Hub result and removes the unpublished viewer in one commit.
+func (svc *Service) rejectTabCreation(ctx context.Context, row db.TabCreation, message string) (int64, error) {
+	params := db.RejectTabCreationParams{
+		State: creationRejected, FailureMessage: message, UserID: row.UserID,
+		WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationPending,
+	}
+	kind := leapmuxv1.TabType(row.TabType)
+	if kind != leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+		changed, err := svc.Queries.RejectTabCreation(ctx, params)
+		if err == nil && changed == 1 {
+			svc.closeTabForConvergence(kind, row.UserID, row.TabID, dropWorktreeLink)
+		}
+		return changed, err
+	}
+
+	tx, err := svc.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := svc.Queries.WithTx(tx)
+	changed, err := q.RejectTabCreation(ctx, params)
+	if err != nil || changed == 0 {
+		return changed, err
+	}
+	key := newOwnedTabKey(kind, row.TabID, row.UserID)
+	retirement, err := svc.retireTabResource(ctx, q, key)
+	if err != nil {
+		return 0, err
+	}
+	if retirement.PayloadRevoked && retirement.PayloadKind != kind {
+		return 0, errors.New("tab payload kind changed before publication rejection")
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	svc.applyTabCloseEffects(ctx, key, retirement)
+	return changed, nil
 }
 
 const tabCreationRetryTimerTag = "tab-creation-retry"

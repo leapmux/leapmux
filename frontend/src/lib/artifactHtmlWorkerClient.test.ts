@@ -56,9 +56,9 @@ describe('createArtifactHtmlWorkerClient', () => {
       await ready
       expect(requests).toHaveLength(1)
       const preparing = nextRequest()
-      client.start()
+      client.start([])
       await vi.advanceTimersByTimeAsync(1000 / HTML_PREVIEW_LIMITS.rate + 1)
-      expect(await preparing).toEqual({ ...identity, type: 'prepare' })
+      expect(await preparing).toEqual({ ...identity, type: 'prepare', controls: [] })
 
       const elapsed = HTML_PREVIEW_LIMITS.requestTimeoutMs + 1
       await vi.advanceTimersByTimeAsync(elapsed)

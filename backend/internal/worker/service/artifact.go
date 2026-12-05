@@ -94,8 +94,7 @@ func revisionMeta(row db.ArtifactRevision, source *leapmuxv1.ArtifactSource, kin
 	}
 }
 
-func attachArtifactOrigin(ctx context.Context, q *db.Queries, caller channel.Caller, meta *leapmuxv1.ArtifactRevision) error {
-	address := meta.GetAddress()
+func findArtifactOrigin(ctx context.Context, q *db.Queries, caller channel.Caller, address *leapmuxv1.ArtifactAddress) (*leapmuxv1.ArtifactOrigin, error) {
 	preferredMessageID := address.GetSource().GetMessageId()
 	if preferredMessageID != "" {
 		agentID := ""
@@ -108,24 +107,22 @@ func attachArtifactOrigin(ctx context.Context, q *db.Queries, caller channel.Cal
 			RevisionID: address.GetRef().GetRevisionId(),
 		})
 		if err == nil {
-			meta.OriginAgentId, meta.OriginMessageId, meta.OriginMessageSeq = row.Message.AgentID, row.Message.ID, row.Message.Seq
-			return nil
+			return &leapmuxv1.ArtifactOrigin{AgentId: row.Message.AgentID, MessageId: row.Message.ID, MessageSeq: row.Message.Seq}, nil
 		}
 		if caller.LocalControl || !errors.Is(err, sql.ErrNoRows) {
-			return err
+			return nil, err
 		}
 	}
 	row, err := q.FindArtifactRevisionOrigin(ctx, db.FindArtifactRevisionOriginParams{
 		OwnerUserID: caller.UserID.String(), RevisionID: address.GetRef().GetRevisionId(),
 	})
 	if err == nil {
-		meta.OriginAgentId, meta.OriginMessageId, meta.OriginMessageSeq = row.AgentID, row.ID, row.Seq
-		return nil
+		return &leapmuxv1.ArtifactOrigin{AgentId: row.AgentID, MessageId: row.ID, MessageSeq: row.Seq}, nil
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return nil, nil
 	}
-	return err
+	return nil, err
 }
 
 func (svc *Service) getArtifact(ctx context.Context, caller channel.Caller, req *leapmuxv1.GetArtifactRequest, sender channel.ResponseWriter) (*leapmuxv1.GetArtifactResponse, error) {
@@ -144,8 +141,8 @@ func (svc *Service) getArtifact(ctx context.Context, caller channel.Caller, req 
 	if err != nil {
 		return nil, err
 	}
-	meta := artifactMeta(row, address.GetSource())
-	if err := attachArtifactOrigin(ctx, q, caller, meta); err != nil {
+	origin, err := findArtifactOrigin(ctx, q, caller, address)
+	if err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -158,7 +155,8 @@ func (svc *Service) getArtifact(ctx context.Context, caller channel.Caller, req 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return artifactChunk(meta, body, req.GetOffset(), req.GetLimit(), svc.payloadBudget(sender))
+	response := &leapmuxv1.GetArtifactResponse{Revision: artifactMeta(row, address.GetSource()), Origin: origin}
+	return artifactChunk(response, body, req.GetOffset(), req.GetLimit(), svc.payloadBudget(sender))
 }
 
 func artifactRepresentation(row db.ArtifactSnapshot, representation leapmuxv1.ArtifactRepresentation) ([]byte, error) {
@@ -172,11 +170,30 @@ func artifactRepresentation(row db.ArtifactSnapshot, representation leapmuxv1.Ar
 	if err != nil {
 		return nil, err
 	}
+	delimited := row.Kind == leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV || row.Kind == leapmuxv1.ArtifactKind_ARTIFACT_KIND_TSV
 	switch representation {
 	case leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE:
 		return data, nil
+	case leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_PREVIEW:
+		if len(row.MarkdownPreview) > 0 {
+			if len(row.MarkdownPreviewSha256) != sha256.Size || row.MarkdownPreviewSize < 1 || row.MarkdownPreviewSize > contracts.MaxArtifactMarkupBytes {
+				return nil, errors.New("invalid stored Markdown preview metadata")
+			}
+			preview, err := artifact.DecodeSnapshot(artifact.Snapshot{
+				Source: row.MarkdownPreview, Compression: row.MarkdownPreviewCompression,
+				UncompressedSize: int(row.MarkdownPreviewSize), SHA256: [sha256.Size]byte(row.MarkdownPreviewSha256),
+			})
+			if err != nil {
+				return nil, err
+			}
+			return preview, nil
+		}
+		if !delimited {
+			return data, nil
+		}
+		fallthrough
 	case leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_DELIMITED_TABLE:
-		if row.Kind != leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV && row.Kind != leapmuxv1.ArtifactKind_ARTIFACT_KIND_TSV {
+		if !delimited {
 			return nil, artifactInvalid("this artifact has no delimited table representation")
 		}
 		table, err := artifact.ParseDelimitedTable(row.Kind, data)
@@ -189,15 +206,13 @@ func artifactRepresentation(row db.ArtifactSnapshot, representation leapmuxv1.Ar
 	}
 }
 
-func artifactChunk(meta *leapmuxv1.ArtifactRevision, data []byte, offset uint64, limit uint32, budget int64) (*leapmuxv1.GetArtifactResponse, error) {
+func artifactChunk(response *leapmuxv1.GetArtifactResponse, data []byte, offset uint64, limit uint32, budget int64) (*leapmuxv1.GetArtifactResponse, error) {
 	total := uint64(len(data))
 	if offset > total {
 		return nil, artifactInvalid("artifact read offset exceeds representation length")
 	}
 	sum := sha256.Sum256(data)
-	response := &leapmuxv1.GetArtifactResponse{
-		Revision: meta, TotalSize: total, RepresentationSha256: sum[:],
-	}
+	response.TotalSize, response.RepresentationSha256 = total, sum[:]
 	space := budget - int64(proto.Size(response))
 	remaining := total - offset
 	if remaining == 0 && space >= 0 {
@@ -266,9 +281,11 @@ func (svc *Service) listArtifactRevisions(ctx context.Context, caller channel.Ca
 	for _, row := range rows[:min(len(rows), int(limit))] {
 		meta := revisionMeta(row.ArtifactRevision, source, row.Kind, row.SchemaVersion,
 			row.MediaType, row.FileName, row.UncompressedSize, row.Sha256, row.DerivedFromRevisionID)
-		if err := attachArtifactOrigin(ctx, q, caller, meta); err != nil {
+		origin, err := findArtifactOrigin(ctx, q, caller, meta.GetAddress())
+		if err != nil {
 			return nil, err
 		}
+		meta.OriginAgentId, meta.OriginMessageId, meta.OriginMessageSeq = origin.GetAgentId(), origin.GetMessageId(), origin.GetMessageSeq()
 		size := int64(protowire.SizeTag(1) + protowire.SizeBytes(proto.Size(meta)))
 		if used+size+cursorOverhead > budget {
 			break

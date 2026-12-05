@@ -12,6 +12,7 @@ import type { Tab } from '~/stores/tab.types'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import { createEffect, onCleanup, onMount } from 'solid-js'
+import { focusTabBarAfterClose } from '~/components/shell/tileLifecycle'
 import { openPreferences } from '~/components/shell/UserMenuState'
 import { TAB_TYPE_WIRE_TOKEN } from '~/generated/contracts/tab-types'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -182,8 +183,12 @@ export function useShortcuts(props: UseShortcutsProps): void {
     // controls from. An archived workspace keeps EVERY tab it held, so a
     // shortcut that closed one would be the only surface that disagrees -- and
     // the user would have no visible control to undo it with.
-    if (tab && canCloseTab(props.isActiveWorkspaceArchived()))
-      tabOps.handleTabClose(tab)
+    if (!tab || !canCloseTab(props.isActiveWorkspaceArchived()))
+      return
+    void (async () => {
+      if (await tabOps.handleTabClose(tab) && document.activeElement === document.body)
+        focusTabBarAfterClose(layoutStore.focusedTileId())
+    })()
   }, 'Tab')
   cmd('app.toggleLeftSidebar', 'Toggle Left Sidebar', toggleLeftSidebar, 'Layout')
   cmd('app.toggleRightSidebar', 'Toggle Right Sidebar', toggleRightSidebar, 'Layout')

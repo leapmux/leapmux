@@ -848,6 +848,20 @@ function collectJsDeps() {
     return { deps, warnings, errors }
   }
 
+  const quickJsEnginePackages = []
+  if (runtimeDeps.has('quickjs-emscripten')) {
+    const wrapper = JSON.parse(readFileSync(join(nodeModules, 'quickjs-emscripten', 'package.json'), 'utf8'))
+    // The frontend bundles WASM variants with their own upstream engine notice.
+    for (const dependency of Object.keys(wrapper.dependencies ?? {})) {
+      if (dependency.startsWith('@jitl/quickjs-wasmfile-')) {
+        quickJsEnginePackages.push(dependency)
+        runtimeDeps.add(dependency)
+      }
+    }
+    if (quickJsEnginePackages.length === 0)
+      errors.push('JS: quickjs-emscripten lists no expected QuickJS WASM engine packages')
+  }
+
   // Collect package directories (flat + scoped).
   /** @type {Array<{pkgDir: string, pkgName: string}>} */
   const packages = []
@@ -932,6 +946,11 @@ function collectJsDeps() {
     unit: 'runtime dependency',
     names: listOverrideNames(LICENSE_OVERRIDES_JS),
   }))
+  const recorded = new Set(deps.map(dependency => dependency.name))
+  for (const dependency of quickJsEnginePackages) {
+    if (!recorded.has(dependency))
+      errors.push(`JS: missing bundled QuickJS engine notice for ${dependency}`)
+  }
 
   deps.sort((a, b) => a.name.localeCompare(b.name))
   return { deps, warnings, errors }

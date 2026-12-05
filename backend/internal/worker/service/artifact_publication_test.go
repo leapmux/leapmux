@@ -35,9 +35,9 @@ func artifactTestCaller(t *testing.T, svc *Service) channel.Caller {
 	return caller
 }
 
-func artifactPublicationFixture(t *testing.T) (*Service, *testServiceDispatcher, channel.Caller, agent.ProviderServices) {
+func artifactPublicationFixture(t *testing.T, opts ...setupOption) (*Service, *testServiceDispatcher, channel.Caller, agent.ProviderServices) {
 	t.Helper()
-	svc, dispatcher, _ := setupTestService(t)
+	svc, dispatcher, _ := setupTestService(t, opts...)
 	const agentID, launchID = "artifact-publisher", "ipc-launch"
 	seedArtifactAgent(t, svc, agentID)
 	sink := newTestRootOutputSink(t, svc.Output, agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
@@ -49,7 +49,7 @@ func artifactPublicationFixture(t *testing.T) (*Service, *testServiceDispatcher,
 	return svc, dispatcher, caller, sink
 }
 
-func callArtifactRPC(t *testing.T, dispatcher *testServiceDispatcher, caller channel.Caller, procedure string, req, response proto.Message) *testResponseWriter {
+func callArtifactRPC(t *testing.T, dispatcher testRPCDispatcher, caller channel.Caller, procedure string, req, response proto.Message) *testResponseWriter {
 	t.Helper()
 	data, err := proto.Marshal(req)
 	require.NoError(t, err)
@@ -220,4 +220,155 @@ func TestArtifactPublicationLogsMetadataForAnAuthorizedParserRefusal(t *testing.
 	assert.Contains(t, result.errors[0].message, marker)
 	assert.Contains(t, logs.String(), "private request")
 	assert.NotContains(t, logs.String(), marker)
+}
+
+func TestArtifactPublicationRollsBackEachWriteBoundary(t *testing.T) {
+	t.Parallel()
+	tables := []string{"artifact_families", "artifact_snapshots", "artifact_revisions", "messages", "artifact_message_refs", "artifact_publication_receipts"}
+	for _, table := range tables {
+		t.Run(table, func(t *testing.T) {
+			t.Parallel()
+			svc, dispatcher, publisher, _ := artifactPublicationFixture(t)
+			watch := newTestWriter()
+			registerAgentWatch(svc, watch.ChannelID(), publisher.SourceTabID, leapmuxv1.WatchMode_WATCH_MODE_FULL, watch)
+			request := &leapmuxv1.PublishArtifactRequest{
+				RequestId: "commit-boundary", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML,
+				Title: "Report", Source: []byte("<p>Committed report</p>"),
+			}
+			_, err := svc.DB.ExecContext(t.Context(), "CREATE TRIGGER refuse_artifact_write BEFORE INSERT ON "+table+
+				" BEGIN SELECT RAISE(ABORT, 'test refuses this write'); END")
+			require.NoError(t, err)
+			refusal := callArtifactRPC(t, dispatcher, publisher, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, request, nil)
+			require.Len(t, refusal.errors, 1)
+			assert.EqualValues(t, codes.Internal, refusal.errors[0].code)
+			assert.Empty(t, decodeAgentEvents(watch))
+			counts := make(map[string]int, len(tables))
+			for _, written := range tables {
+				counts[written] = 0
+			}
+			assertArtifactTableCounts(t, svc, counts)
+			row, err := svc.Queries.GetAgentByID(t.Context(), publisher.SourceTabID)
+			require.NoError(t, err)
+			assert.Zero(t, row.MessageSeqHwm)
+
+			_, err = svc.DB.ExecContext(t.Context(), "DROP TRIGGER refuse_artifact_write")
+			require.NoError(t, err)
+			var success leapmuxv1.ArtifactPublication
+			callArtifactRPC(t, dispatcher, publisher, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, request, &success)
+			assert.EqualValues(t, 1, success.GetMessageSeq())
+			events := decodeAgentEvents(watch)
+			require.Len(t, events, 1)
+			assert.Equal(t, success.GetRevision().GetOriginMessageId(), events[0].GetAgentMessage().GetId())
+			for _, written := range tables {
+				counts[written] = 1
+			}
+			assertArtifactTableCounts(t, svc, counts)
+		})
+	}
+}
+
+func TestArtifactPublicationRejectsNonAgentOriginsThroughRPC(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, publisher, _ := artifactPublicationFixture(t)
+	request := &leapmuxv1.PublishArtifactRequest{RequestId: "valid-report", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML,
+		Title: "Report", Source: []byte("<p>Valid report</p>")}
+	direct := artifactTestCaller(t, svc)
+	relay := direct
+	relay.RelayWorkerID = "sibling-worker"
+	relay.SourceTabID = publisher.SourceTabID
+	relayWithoutTab := relay
+	relayWithoutTab.SourceTabID = ""
+	terminal := channel.LocalIPCCaller(svc.RegisteredBy())
+	terminal.SourceTabID = "terminal"
+	quake := channel.LocalIPCCaller(svc.RegisteredBy())
+	procedure := leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure
+	for label, caller := range map[string]channel.Caller{
+		"direct": direct, "relay": relay, "relay without a source tab": relayWithoutTab, "terminal": terminal, "quake": quake,
+	} {
+		t.Run(label, func(t *testing.T) {
+			require.True(t, caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_WRITE))
+			refusal := callArtifactRPC(t, dispatcher, caller, procedure, request, nil)
+			require.Len(t, refusal.errors, 1)
+			assert.EqualValues(t, codes.PermissionDenied, refusal.errors[0].code)
+		})
+	}
+	assertArtifactTableCounts(t, svc, map[string]int{"artifact_revisions": 0, "messages": 0})
+	var result leapmuxv1.ArtifactPublication
+	callArtifactRPC(t, dispatcher, publisher, procedure, request, &result)
+	assert.Equal(t, publisher.SourceTabID, result.GetRevision().GetOriginAgentId())
+}
+
+func TestArtifactPublicationRetiredByStopAndRemintCannotCommit(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, sink, provider := stopOwnershipFixture(t)
+	svc.ControlIPC = &agentIPCRecorder{}
+	const agentID = "agent-1"
+	sink.UpdateSessionID("artifact-session")
+	require.True(t, svc.agentCleanups.registerResource(agentID, controlIPCResource{launchID: "old-ipc"}))
+	old := channel.LocalIPCCaller(svc.RegisteredBy())
+	old.SourceTabID, old.ControlLaunchID = agentID, "old-ipc"
+	turn := svc.Output.captureArtifactTurn(agentID)
+	require.NotNil(t, turn)
+	require.True(t, svc.matchesArtifactLaunch(old))
+	request := &leapmuxv1.PublishArtifactRequest{RequestId: "retired-publication", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML,
+		Title: "Report", Source: []byte("<p>Report</p>")}
+	digest, err := artifactPublicationDigest(request)
+	require.NoError(t, err)
+	prepared, err := svc.prepareArtifactPublication(t.Context(), old, request, digest, turn)
+	require.NoError(t, err)
+
+	stopWriter, done := dispatchHeldStop(t, dispatcher, false)
+	stop := receiveHeldStop(t, provider)
+	finishHeldStop(t, stop, done, nil)
+	require.Empty(t, stopWriter.rejections())
+	row, err := svc.Queries.GetAgentByID(t.Context(), agentID)
+	require.NoError(t, err)
+	envs, err := svc.remintAgentControlIPC(agent.Options{AgentID: agentID, AgentProvider: row.AgentProvider, WorkingDir: row.WorkingDir}, "test")
+	require.NoError(t, err)
+	require.NotEmpty(t, envs)
+	svc.agentCleanups.mu.Lock()
+	replacement := old
+	replacement.ControlLaunchID = svc.agentCleanups.m[agentID].launchID
+	svc.agentCleanups.mu.Unlock()
+	require.NotEqual(t, old.ControlLaunchID, replacement.ControlLaunchID)
+	require.True(t, svc.matchesArtifactLaunch(replacement))
+	sink.SetTurnState(agent.TurnState{Active: true, TurnSequence: 2}, 2)
+
+	result, committed, err := svc.commitArtifactPublication(t.Context(), old, turn, prepared)
+	require.ErrorIs(t, err, errArtifactAccess)
+	assert.False(t, committed)
+	assert.Nil(t, result)
+	assertArtifactTableCounts(t, svc, map[string]int{"artifact_revisions": 0, "artifact_publication_receipts": 0})
+	var success leapmuxv1.ArtifactPublication
+	callArtifactRPC(t, dispatcher, replacement, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, request, &success)
+	assert.Equal(t, agentID, success.GetRevision().GetOriginAgentId())
+}
+
+func TestArtifactPublicationCommitBeforeArchiveRemainsReadable(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, publisher, _ := artifactPublicationFixture(t)
+	request := &leapmuxv1.PublishArtifactRequest{RequestId: "before-archive", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML,
+		Title: "Report", Source: []byte("<p>Report</p>")}
+	var before leapmuxv1.ArtifactPublication
+	procedure := leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure
+	callArtifactRPC(t, dispatcher, publisher, procedure, request, &before)
+	row := seedArtifactMessage(t, svc, publisher.SourceTabID, "finished-before-archive")
+	_, err := svc.Queries.SetAgentWorkspaceArchived(t.Context(), db.SetAgentWorkspaceArchivedParams{ID: row.AgentID, WorkspaceArchived: true})
+	require.NoError(t, err)
+	var retry leapmuxv1.ArtifactPublication
+	callArtifactRPC(t, dispatcher, publisher, procedure, request, &retry)
+	assert.True(t, proto.Equal(&before, &retry))
+	request.RequestId = "after-archive"
+	refusal := callArtifactRPC(t, dispatcher, publisher, procedure, request, nil)
+	require.Len(t, refusal.errors, 1)
+	assert.EqualValues(t, codes.FailedPrecondition, refusal.errors[0].code)
+	owner := artifactTestCaller(t, svc)
+	got := readArtifactTestSource(t, dispatcher, owner, before.GetRevision().GetAddress())
+	assert.Equal(t, request.GetSource(), got.GetChunk())
+	var discovered leapmuxv1.DiscoverArtifactsResponse
+	callArtifactRPC(t, dispatcher, owner, leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure,
+		discoverArtifactRequest(row, testDiscoveryCSV("md:v1:0:0:20", "Name\nA")), &discovered)
+	require.Len(t, discovered.GetBlocks(), 1)
+	require.NotNil(t, discovered.GetBlocks()[0].GetRevision())
+	assertArtifactTableCounts(t, svc, map[string]int{"artifact_revisions": 2, "artifact_publication_receipts": 1, "messages": 2})
 }

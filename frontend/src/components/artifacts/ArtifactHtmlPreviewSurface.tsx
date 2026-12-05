@@ -1,6 +1,6 @@
 import type { PreviewDiagnostic } from '~/lib/artifactHtmlProtocol'
 import type { readPreviewTree } from '~/lib/artifactHtmlValidation'
-import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import { isTauriApp } from '~/api/platformBridge'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { createArtifactHtmlWorkerClient } from '~/lib/artifactHtmlWorkerClient'
@@ -102,21 +102,28 @@ export function ArtifactHtmlPreviewSurface(props: { bytes: Uint8Array, visible: 
     })
   })
 
+  const hasMotionOrScripts = createMemo(() => {
+    const document = tree()
+    return document !== undefined && (document.scripts || document.keyframes.length > 0
+      || document.style.some(rule => rule.declarations.some(declaration => declaration.property.startsWith('transition-')))
+      || document.nodes.some(node => node.declarations.some(declaration => declaration.property.startsWith('transition-'))))
+  })
+
   const run = () => {
     const document = tree()
-    if (!supportsActivePreview || phase() !== 'static' || !client || !document || diagnostic())
+    if (!supportsActivePreview || phase() !== 'static' || !client || !projection || !document || diagnostic())
       return
     if (document.scripts) {
       setPhase('starting')
-      client.start()
+      client.start(projection.controlValues())
     }
-    else if (document.keyframes.length > 0) {
+    else if (hasMotionOrScripts()) {
       setPhase('running')
       projection?.setMotion(true, prefersReducedMotion())
     }
   }
   const canControl = () => phase() === 'starting' || phase() === 'running' || phase() === 'stopped'
-    || (supportsActivePreview && phase() === 'static' && !diagnostic() && (tree()?.scripts || (tree()?.keyframes.length ?? 0) > 0))
+    || (supportsActivePreview && phase() === 'static' && !diagnostic() && hasMotionOrScripts())
   const actionLabel = () => {
     switch (phase()) {
       case 'starting':
@@ -154,7 +161,7 @@ export function ArtifactHtmlPreviewSurface(props: { bytes: Uint8Array, visible: 
         )}
       </Show>
       <Show when={imageUnavailable()}><p role="status">An embedded image exceeds the preview limits or could not be verified.</p></Show>
-      <Show when={!supportsActivePreview && !diagnostic() && (tree()?.scripts || (tree()?.keyframes.length ?? 0) > 0)}>
+      <Show when={!supportsActivePreview && !diagnostic() && hasMotionOrScripts()}>
         <p role="status">This desktop build shows a static preview. Open the file in LeapMux in a supported browser to run it.</p>
       </Show>
       <div ref={setMount} class={previewRegion} role="region" aria-label="HTML preview" tabIndex={0} />

@@ -191,11 +191,12 @@ type CorruptRow struct {
 // read back from the DB stands alone, with no enclosing commit to take them
 // from.
 type DedupEntry struct {
-	BatchID           string
-	BodyHash          []byte
-	CanonicalFirstHLC *leapmuxv1.HLC
-	OpCount           int64
-	ExpiresAt         time.Time
+	BatchID                  string
+	BodyHash                 []byte
+	CanonicalFirstHLC        *leapmuxv1.HLC
+	OpCount                  int64
+	ExpiresAt                time.Time
+	ClosedArtifactPlacements map[string]*leapmuxv1.LayoutTabPlacement
 }
 
 // CompactBatch carries the inputs to Journal.CompactBatch.
@@ -211,14 +212,15 @@ type CompactBatch struct {
 // the per-op HLCs of a retry response are reconstructed as
 // (canon.physical, canon.logical+i, canon.client) for i in [0, OpCount).
 type RecentBatchRecord struct {
-	UserID            string
-	BatchID           string
-	BodyHash          []byte
-	PrincipalID       string
-	CanonicalFirstHLC *leapmuxv1.HLC
-	OpCount           int64
-	Epoch             int64
-	ExpiresAt         time.Time
+	UserID                   string
+	BatchID                  string
+	BodyHash                 []byte
+	PrincipalID              string
+	CanonicalFirstHLC        *leapmuxv1.HLC
+	OpCount                  int64
+	Epoch                    int64
+	ExpiresAt                time.Time
+	ClosedArtifactPlacements map[string]*leapmuxv1.LayoutTabPlacement
 }
 
 // LifecycleOutboxRow is the wire shape of a single outbox payload the

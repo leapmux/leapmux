@@ -22,7 +22,7 @@ import { ROW_ALIGN_OFFSET_PX } from './chatLayoutShift'
 // view moves once, when the row and the rows of its view are measured.
 // ---------------------------------------------------------------------------
 
-export type SeekLanding = 'nearest' | 'at-or-after'
+export type SeekLanding = 'nearest' | 'at-or-after' | 'exact'
 export type SeekOutcome = 'moved' | 'unchanged' | 'failed'
 
 export interface ChatSeek {
@@ -34,6 +34,8 @@ export interface ChatSeek {
    * fetch failed).
    */
   jumpToSeq: (seq: bigint, alignOffsetPx?: number, landing?: SeekLanding) => Promise<SeekOutcome>
+  /** Place an exact source already fetched by the caller, without fetching a replacement. */
+  jumpToLoadedMessage: (seq: bigint, messageId: string) => Promise<SeekOutcome>
   /**
    * Seek to a saved row anchor with its offset inside the row (and align offset 0).
    * Fetches the page around `anchor.seq` when the row is outside the loaded window.
@@ -98,16 +100,18 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
    * The promise settles on every path, because that of requestPlace does.
    */
   const resolveLoadedRowId = (seq: bigint, landing: SeekLanding): string | undefined => {
+    if (landing === 'exact')
+      return ctx.loadedRows.exactId?.(seq)
     if (landing === 'at-or-after' && ctx.loadedRows.firstAtOrAfterId)
       return ctx.loadedRows.firstAtOrAfterId(seq) ?? ctx.loadedRows.nearestId(seq)
     return ctx.loadedRows.nearestId(seq)
   }
 
-  const landOn = (seq: bigint, offsetWithinRow: number, alignOffsetPx: number, landing: SeekLanding): Promise<SeekOutcome> => {
+  const landOn = (seq: bigint, offsetWithinRow: number, alignOffsetPx: number, landing: SeekLanding, expectedId?: string): Promise<SeekOutcome> => {
     if (!ctx.getVisibleEl())
       return Promise.resolve('failed')
     const id = resolveLoadedRowId(seq, landing)
-    if (!id)
+    if (!id || (expectedId !== undefined && id !== expectedId))
       return Promise.resolve('failed')
     ctx.cancelScrollAnimation()
     // Resolve the row's top via the anchor resolver after the rebase of the placement, so
@@ -118,6 +122,8 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
     let placed: boolean | null = null
     return ctx.requestPlace({ kind: 'row', anchor }, () => {
       placed = ctx.placeAt(() => {
+        if (landing === 'exact' && ctx.loadedRows.exactId?.(seq) !== id)
+          return null
         const resolved = ctx.virt.scrollTopNearAnchor(anchor)
         return resolved == null
           ? null
@@ -218,6 +224,15 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
   const jumpToSeq = (seq: bigint, alignOffsetPx = ROW_ALIGN_OFFSET_PX, landing: SeekLanding = 'nearest'): Promise<SeekOutcome> =>
     seekTo(seq, 0, alignOffsetPx, landing)
 
+  const jumpToLoadedMessage = (seq: bigint, messageId: string): Promise<SeekOutcome> =>
+    batch(() => {
+      if (ctx.loadedRows.exactId?.(seq) !== messageId)
+        return Promise.resolve('failed')
+      ctx.abandonHistoryJump()
+      ctx.retakeScrollControl()
+      return landOn(seq, 0, ROW_ALIGN_OFFSET_PX, 'exact', messageId)
+    })
+
   const jumpToAnchor = (anchor: { seq: bigint, offsetWithinRow: number }): Promise<SeekOutcome> =>
     seekTo(anchor.seq, anchor.offsetWithinRow, 0, 'nearest')
 
@@ -233,5 +248,10 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
     ctx.placeAt(() => ctx.virt.placementScrollTopOf(top))
   }
 
-  return { jumpToSeq, jumpToAnchor, previewScrollTo }
+  return {
+    jumpToSeq,
+    jumpToLoadedMessage,
+    jumpToAnchor,
+    previewScrollTo,
+  }
 }

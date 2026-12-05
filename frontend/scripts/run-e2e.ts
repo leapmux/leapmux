@@ -8,6 +8,7 @@ import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { inspect } from 'node:util'
+import { escapeRegExp } from '../src/lib/regexp'
 import { writeAncestorInstructionSentinels } from '../tests/e2e/helpers/ancestorInstructions'
 import { finishCleanup } from '../tests/e2e/helpers/cleanup'
 import { stopTrackedProcesses } from '../tests/e2e/helpers/processRegistry'
@@ -16,9 +17,9 @@ import { RUN_ROOT_ENV, RUN_ROOT_PREFIX } from '../tests/e2e/helpers/runRoot'
 import { runCommand } from './e2eCommand'
 import { lastRunStatePath, readLastFailedState } from './e2eLastRunReporter'
 import { discoveryRunArgs, parseE2EOptions, serialRunArgs, shardRunArgs, shardSelectionArgs } from './e2eOptions'
-import { assertMergedTestCoverage, assertReportIsCurrent, collectShardBlobs, LAST_RUN_REPORT_FILE, mergedJsonDestination, readDiscoveredTestCoverage, readFailedReportFiles, reportedFileDurations, shardReporterEnvironment } from './e2eReports'
+import { assertMergedTestCoverage, assertReportIsCurrent, collectShardBlobs, LAST_RUN_REPORT_FILE, mergedJsonDestination, readDiscoveredTestCoverage, readFailedReportFiles, reportedFileDurations, shardReporterEnvironment, successfulReportProjects } from './e2eReports'
 import { DURATION_HISTORY_FILE, formatShardPlan, mergeDurationHistory, planShards, readDurationHistory, testListContent, writeDurationHistory } from './e2eShardPlan'
-import { writeFileAtomically } from './e2eStateFiles'
+import { readOptionalStateFile, writeFileAtomically } from './e2eStateFiles'
 import { deleteRepositoryGitEnv } from './gitRepositoryEnv'
 import { resolveTaskBin } from './resolve-task-bin'
 
@@ -140,14 +141,15 @@ function recordDurationHistory(path: string, report: unknown): void {
  */
 export async function runE2E(args: string[], projectRoot: string = root): Promise<number> {
   const options = parseE2EOptions(args)
-  const artifactEngine = artifactEngineProject(options.playwrightArgs)
-  if (artifactEngine && process.env.LEAPMUX_ARTIFACT_ENGINES !== '1') {
-    process.stderr.write('Set LEAPMUX_ARTIFACT_ENGINES=1 to run an artifact preview browser project.\n')
-    return 1
-  }
-  if (artifactEngine && options.passWithNoTests) {
-    process.stderr.write('Artifact preview browser qualification requires at least one test. Remove --pass-with-no-tests.\n')
-    return 1
+  const enginesEnabled = process.env.LEAPMUX_ARTIFACT_ENGINES === '1'
+  const artifactEngines = selectedArtifactEngines(options.projects, enginesEnabled)
+  if (artifactEngines.length > 0) {
+    if (!enginesEnabled) {
+      process.stderr.write('Set LEAPMUX_ARTIFACT_ENGINES=1 to run an artifact preview browser project.\n')
+      return 1
+    }
+    if (options.passWithNoTests)
+      return missingQualificationTests('Remove --pass-with-no-tests.')
   }
   const cwd = join(projectRoot, 'frontend')
   const outputRoot = resolve(cwd, options.outputDir ?? 'test-results')
@@ -172,6 +174,8 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
     if (options.failedFilesFrom === undefined)
       assertReportIsCurrent(report, lastRunState)
     if (files.length === 0) {
+      if (artifactEngines.length > 0)
+        return missingQualificationTests(`No failed E2E test files exist in ${report}.`)
       process.stdout.write(`No failed E2E test files exist in ${report}.\n`)
       return 0
     }
@@ -240,7 +244,9 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
       LEAPMUX_E2E_OUTPUT_FILE_DIR: undefined,
       LEAPMUX_E2E_NONCE_PATH: undefined,
       LEAPMUX_E2E_NONCE: undefined,
-      LEAPMUX_E2E_ARTIFACT_ENGINE: artifactEngine,
+      LEAPMUX_E2E_ARTIFACT_ENGINE: artifactEngines.length > 0
+        ? artifactEngines.join(',')
+        : undefined,
       [RUN_ROOT_ENV]: undefined,
     }
     const buildCode = await command(resolveTaskBin(), ['build-backend'], { cwd: projectRoot, env })
@@ -266,9 +272,23 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
     }
     const runSerial = async (setupSource?: string): Promise<number> => {
       runDirs.push(runDir)
+      const qualificationReport = artifactEngines.length > 0
+        ? join(outputFileDir, 'report.json')
+        : undefined
+      const reporters = qualificationReport === undefined
+        ? undefined
+        : [
+            ...new Set([
+              ...(options.reporters ?? 'list').split(','),
+              'json',
+            ]),
+          ].join(',')
       const serialEnv: NodeJS.ProcessEnv = {
         ...privateRunEnvironment(env, runDir, runDir, setupSource),
         LEAPMUX_E2E_OUTPUT_FILE_DIR: outputFileDir,
+        ...(qualificationReport === undefined
+          ? {}
+          : { PLAYWRIGHT_JSON_OUTPUT_FILE: qualificationReport }),
         // The Playwright CLI gives --last-failed-file precedence over this environment value.
         PLAYWRIGHT_LAST_RUN_OUTPUT_FILE: env.PLAYWRIGHT_LAST_RUN_OUTPUT_FILE || parentLastRun,
       }
@@ -277,12 +297,22 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
         'test',
         '--workers=1',
         '--retries=0',
-        ...serialRunArgs(options.playwrightArgs, join(outputFileDir, 'test-results'), failedFilesList),
+        ...serialRunArgs(options.playwrightArgs, join(outputFileDir, 'test-results'), failedFilesList, reporters),
       ], { cwd, env: serialEnv }, {
         logPath: join(outputFileDir, 'console.log'),
       })
       process.stdout.write(`E2E artifacts: ${outputFileDir}\n`)
-      return interrupted || code
+      if (interrupted || qualificationReport === undefined)
+        return interrupted || code
+      const reportText = readOptionalStateFile(qualificationReport)
+      if (reportText === undefined)
+        return code || missingQualificationTests('Playwright wrote no qualification report.')
+      const requestedReport = mergedJsonDestination(process.env, cwd, outputFileDir)
+      if (requestedReport !== qualificationReport)
+        writeFileAtomically(requestedReport, reportText)
+      else if (options.reporters?.split(',').includes('json'))
+        process.stdout.write(`${reportText}\n`)
+      return code || verifyArtifactQualification(JSON.parse(reportText), artifactEngines)
     }
     if (options.inspectOnly)
       return runSerial()
@@ -326,6 +356,9 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
     const coverage = await discover('discovery')
     if (typeof coverage === 'number')
       return coverage
+    const missingEngines = artifactEngines.filter(engine => !coverage.cases.some(test => test.projectName.toLowerCase() === `artifact-${engine}`))
+    if (missingEngines.length > 0)
+      return missingQualificationTests(`No tests selected for ${missingEngines.join(', ')}.`)
 
     const setupFiles = new Set(coverage.setupFixtureFiles)
     let setupSource: string | undefined
@@ -464,8 +497,10 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
     process.stdout.write(`E2E combined JSON report: ${mergedReportPath}\n`)
     if (options.reporters?.split(',').includes('json') && !process.env.PLAYWRIGHT_JSON_OUTPUT_FILE && !process.env.PLAYWRIGHT_JSON_OUTPUT_NAME)
       process.stdout.write(`${mergedText}\n`)
-    return code?.status === 'fulfilled'
-      ? code.value
+    if (code?.status === 'fulfilled')
+      return code.value
+    return artifactEngines.length > 0
+      ? verifyArtifactQualification(merged, artifactEngines)
       : 0
   }
 
@@ -559,19 +594,29 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
   }
 }
 
-function artifactEngineProject(args: readonly string[]): 'firefox' | 'webkit' | undefined {
-  for (const [index, argument] of args.entries()) {
-    const value = argument === '--project'
-      ? args[index + 1]
-      : argument.startsWith('--project=')
-        ? argument.slice(10)
-        : undefined
-    if (value === 'artifact-firefox')
-      return 'firefox'
-    if (value === 'artifact-webkit')
-      return 'webkit'
+function verifyArtifactQualification(report: unknown, engines: readonly string[]): number {
+  const successful = successfulReportProjects(report)
+  const missing = engines.filter(engine => !successful.has(`artifact-${engine}`))
+  return missing.length === 0
+    ? 0
+    : missingQualificationTests(`No successful tests for ${missing.join(', ')}.`)
+}
+
+function missingQualificationTests(reason: string): number {
+  process.stderr.write(`Artifact preview browser qualification requires at least one test per selected engine. ${reason}\n`)
+  return 1
+}
+
+function selectedArtifactEngines(projects: readonly string[] | undefined, enabled: boolean) {
+  const engines = ['firefox', 'webkit']
+  if (projects === undefined) {
+    return enabled
+      ? engines
+      : []
   }
-  return undefined
+  // Playwright's project filters match case-insensitively and use only '*' as a wildcard.
+  const patterns = projects.map(project => new RegExp(`^${project.split('*').map(escapeRegExp).join('.*')}$`, 'iu'))
+  return engines.filter(engine => patterns.some(pattern => (enabled || !pattern.test('mock-chromium')) && pattern.test(`artifact-${engine}`)))
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

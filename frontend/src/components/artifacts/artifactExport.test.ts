@@ -1,10 +1,10 @@
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
 import { ArtifactKind, ArtifactRevisionSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import { ArtifactReportCellSchema, ArtifactReportColumnSchema, ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
 import { renderPlainOrSource } from '~/lib/markdownProcessor'
 import { collectRenderedMarkdownHtml } from '~/lib/markdownSegments'
-import { artifactDownloadName, copyGfmTable, exportArtifactTableCsv } from './artifactExport'
+import { artifactDownloadName, artifactTableDownloadName, copyGfmTable, exportArtifactTableCsv } from './artifactExport'
 
 describe('copyGfmTable', () => {
   it('keeps literal text in the correct cells when the Markdown is read back', () => {
@@ -37,6 +37,32 @@ describe('copyGfmTable', () => {
     ])
     expect(host.querySelector('script')).toBeNull()
   })
+  it('round-trips significant spaces and tabs at either edge of a cell', () => {
+    const text = [
+      '  timing ',
+      '\tmeasurement\t',
+      '   ',
+      '\u00A0notes ',
+      '\u000B',
+      ' \u000Btiming\t',
+      '\tmeasurement\u000B ',
+      '',
+    ]
+    const table = create(ArtifactReportTableSchema, {
+      columns: text.map(label => create(ArtifactReportColumnSchema, { label })),
+      rows: [
+        {
+          cells: text.map(value => create(ArtifactReportCellSchema, {
+            value: { case: 'text', value },
+          })),
+        },
+      ],
+    })
+    const host = document.createElement('div')
+    host.innerHTML = collectRenderedMarkdownHtml(renderPlainOrSource(copyGfmTable(table)).document).join('')
+    expect(Array.from(host.querySelectorAll('th'), cell => cell.textContent)).toEqual(text)
+    expect(Array.from(host.querySelectorAll('td'), cell => cell.textContent)).toEqual(text)
+  })
 })
 
 describe('artifactDownloadName', () => {
@@ -47,6 +73,39 @@ describe('artifactDownloadName', () => {
       ordinal: 12n,
     })
     expect(artifactDownloadName(revision)).toBe('_timings-v12.tsv')
+  })
+  it.each([
+    [ArtifactKind.CSV, 'quarterly.results-v2.csv'],
+    [ArtifactKind.TSV, 'quarterly.results-v2.tsv'],
+  ])('uses the delimited format suffix for a dotted title', (kind, filename) => {
+    const revision = create(ArtifactRevisionSchema, { kind, title: 'quarterly.results', ordinal: 2n })
+    expect(artifactDownloadName(revision)).toBe(filename)
+  })
+
+  it('replaces an explicit filename extension that differs from its delimited format', () => {
+    const revision = create(ArtifactRevisionSchema, { kind: ArtifactKind.TSV, fileName: 'measurements.csv', ordinal: 3n })
+    expect(artifactDownloadName(revision)).toBe('measurements-v3.tsv')
+  })
+
+  it('preserves a usable explicit extension for an opaque binary', () => {
+    const revision = create(ArtifactRevisionSchema, { kind: ArtifactKind.BINARY, fileName: 'recording.flac', ordinal: 4n })
+    expect(artifactDownloadName(revision)).toBe('recording-v4.flac')
+  })
+
+  it('fits multibyte names and the native temporary suffix in one path component', () => {
+    const label = '😀測定'.repeat(42)
+    const ordinal = 18446744073709551615n
+    const revision = create(ArtifactRevisionSchema, { kind: ArtifactKind.CSV, title: label, ordinal })
+    const table = create(ArtifactReportTableSchema, { title: label })
+    for (const name of [
+      artifactDownloadName(revision),
+      artifactTableDownloadName(table, ordinal),
+    ]) {
+      expect(name).toMatch(/-v18446744073709551615\.csv$/u)
+      expect(name).not.toContain('\uFFFD')
+      expect(new TextEncoder().encode(`${name}.leapmux.tmp`).length).toBeLessThanOrEqual(255)
+      expect(label.startsWith(name.split('-v')[0]!)).toBe(true)
+    }
   })
 })
 

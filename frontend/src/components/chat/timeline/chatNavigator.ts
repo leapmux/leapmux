@@ -1,5 +1,5 @@
 import type { Accessor } from 'solid-js'
-import type { SeekOutcome } from '../chatSeek'
+import type { SeekLanding, SeekOutcome } from '../chatSeek'
 import type { TimelineEntry } from './landmark'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
 import { createEffect, createMemo, createSignal, untrack } from 'solid-js'
@@ -7,7 +7,6 @@ import { lowerBoundBySeq } from '~/lib/binarySearch'
 import { LANDMARK_LANES } from './landmark'
 
 export type StepTarget = 'prompt' | 'attention' | 'error'
-export type SeekLanding = 'nearest' | 'at-or-after'
 
 export interface JumpOptions {
   /** The place that Back returns to. Default: the scroll state at the call. */
@@ -35,6 +34,8 @@ export interface ChatNavigatorDeps {
 export interface ChatNavigator {
   /** Land on `seq`. Records the origin when none is recorded. */
   jumpTo: (seq: bigint, options?: JumpOptions) => Promise<boolean>
+  /** Record the navigation to a message placed by the exact loaded-row seek. */
+  jumpToLoadedMessage: (seq: bigint, place: () => Promise<SeekOutcome>) => Promise<SeekOutcome>
   /** Put the view back at `origin`. Records nothing. */
   restoreOrigin: (origin: SavedViewportScroll) => void
   /** Return to the recorded origin and forget it. */
@@ -207,15 +208,13 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
 
   const canGoBack = createMemo(() => origin() !== undefined)
 
-  async function jumpTo(seq: bigint, options?: JumpOptions): Promise<boolean> {
+  async function recordJump(seq: bigint, place: () => Promise<SeekOutcome>, requestedOrigin?: SavedViewportScroll): Promise<SeekOutcome> {
     const beforeState = deps.scrollState()
     const candidate = origin() === undefined
-      ? (options?.origin ?? beforeState)
+      ? (requestedOrigin ?? beforeState)
       : undefined
     const epoch = ++jumpEpoch
-    const outcome = options?.landing !== undefined
-      ? await deps.jumpToSeq(seq, options.alignOffsetPx, options.landing)
-      : await deps.jumpToSeq(seq, options?.alignOffsetPx)
+    const outcome = await place()
     if (epoch === jumpEpoch && (outcome === 'moved' || outcome === 'unchanged')) {
       const afterState = deps.scrollState()
       if (origin() === undefined && isRecordableOrigin(candidate) && !sameScrollSpot(candidate, afterState))
@@ -231,6 +230,13 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
         })
       }
     }
+    return outcome
+  }
+
+  async function jumpTo(seq: bigint, options?: JumpOptions): Promise<boolean> {
+    const outcome = await recordJump(seq, () => options?.landing !== undefined
+      ? deps.jumpToSeq(seq, options.alignOffsetPx, options.landing)
+      : deps.jumpToSeq(seq, options?.alignOffsetPx), options?.origin)
     return outcome === 'moved'
   }
 
@@ -317,6 +323,7 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
 
   return {
     jumpTo,
+    jumpToLoadedMessage: recordJump,
     restoreOrigin,
     back,
     clearOrigin,

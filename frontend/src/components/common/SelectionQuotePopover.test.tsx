@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { flush } from '~/test-support/async'
+import { deferred, flush } from '~/test-support/async'
 import { stubRect } from '~/test-support/clipStub'
 import { pointerEvent } from '~/test-support/pointer'
 import { createComposedSelectionStub, mountPierreShadow } from '~/test-support/shadowDomQueries'
@@ -194,6 +194,62 @@ describe('selection quote popover', () => {
       document.dispatchEvent(new Event('selectionchange'))
       fireEvent.click(quote)
       expect(insert).toHaveBeenCalledWith('> brown\n\n')
+    })
+
+    it('shows and focuses the selection actions from a focused scroll container', () => {
+      const insert = vi.fn()
+      render(() => (
+        <div data-testid="scroll-container" tabIndex={0}>
+          <SelectionQuotePopover destination={destination(insert)}>
+            <p data-testid="selectable">{TEXT}</p>
+          </SelectionQuotePopover>
+        </div>
+      ))
+      const scroll = screen.getByTestId('scroll-container')
+      const text = screen.getByTestId('selectable').firstChild as Text
+      withLayout(text)
+      const frames: FrameRequestCallback[] = []
+      vi.mocked(window.requestAnimationFrame).mockImplementation((callback) => {
+        frames.push(callback)
+        return frames.length
+      })
+      scroll.focus()
+      const selection = window.getSelection()!
+      selection.collapse(text, 0)
+      fireEvent.keyDown(scroll, { key: 'ArrowRight', shiftKey: true })
+      selection.extend(text, 1)
+      for (const frame of frames)
+        frame(0)
+      expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
+
+      const quote = screen.getByTestId('quote-selection-button')
+      expect(fireEvent.keyDown(scroll, { key: 'Tab' })).toBe(false)
+      expect(quote).toHaveFocus()
+      fireEvent.click(quote)
+      expect(insert).toHaveBeenCalledWith('> t\n\n')
+    })
+
+    it.each([false, true])('leaves Tab to the scroll container when selection crosses the wrapper: %s', (crossesWrapper) => {
+      render(() => (
+        <div data-testid="scroll-container" tabIndex={0}>
+          <SelectionQuotePopover destination={destination(vi.fn())}>
+            <p data-testid="selectable">{TEXT}</p>
+          </SelectionQuotePopover>
+          <p data-testid="outside">outside text</p>
+        </div>
+      ))
+      const paragraph = screen.getByTestId('selectable')
+      const inside = paragraph.firstChild as Text
+      const outside = screen.getByTestId('outside').firstChild as Text
+      withLayout(inside)
+      doubleTap(paragraph, 2)
+      expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
+
+      const scroll = screen.getByTestId('scroll-container')
+      scroll.focus()
+      window.getSelection()!.setBaseAndExtent(crossesWrapper ? inside : outside, 0, outside, 4)
+      expect(fireEvent.keyDown(scroll, { key: 'Tab' })).toBe(true)
+      expect(scroll).toHaveFocus()
     })
 
     it('does not take Tab back after focus leaves the selection actions', () => {
@@ -555,6 +611,69 @@ describe('selection quote popover', () => {
       requestFrame.mockRestore()
       cancelFrame.mockRestore()
     }
+  })
+
+  it.each([true, false])('keeps a newer source range during a clipboard write (selectionchange: %s)', async (notify) => {
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    const originalRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+    const { promise, resolve } = deferred<void>()
+    const writeText = vi.fn(() => promise)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [
+        {
+          left: 0,
+          right: 10,
+          top: 10,
+          bottom: 20,
+        },
+      ],
+    })
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      callback(0)
+      return 1
+    })
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+    const selection = window.getSelection()!
+    onTestFinished(() => {
+      selection.removeAllRanges()
+      if (originalClipboard)
+        Object.defineProperty(navigator, 'clipboard', originalClipboard)
+      else
+        Reflect.deleteProperty(navigator, 'clipboard')
+      if (originalRects)
+        Object.defineProperty(Range.prototype, 'getClientRects', originalRects)
+      else
+        Reflect.deleteProperty(Range.prototype, 'getClientRects')
+    })
+
+    render(() => (
+      <SelectionQuotePopover>
+        <p data-testid="first">first text</p>
+        <p data-testid="second">second text</p>
+      </SelectionQuotePopover>
+    ))
+    const first = screen.getByTestId('first')
+    const second = screen.getByTestId('second')
+    selection.selectAllChildren(first)
+    fireEvent.mouseUp(first)
+    fireEvent.keyDown(document, { key: 'Tab' })
+    const copy = screen.getByRole('button', { name: 'Copy' })
+    expect(copy).toHaveFocus()
+    fireEvent.click(copy)
+    expect(writeText).toHaveBeenCalledWith('first text')
+
+    selection.selectAllChildren(second)
+    if (notify)
+      fireEvent(document, new Event('selectionchange'))
+    resolve()
+    await flush()
+    expect(selection.toString()).toBe('second text')
+    expect(copy).toHaveFocus()
   })
 
   it('clamps within visualViewport above the iOS keyboard and repositions live on viewport shifts', () => {

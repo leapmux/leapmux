@@ -30,7 +30,37 @@ leapmux artifact publish --kind binary --input - --file-name results.zip \
   --title 'CI raw results' --media-type application/zip --request-id ci-archive-1 --json < results.zip
 ```
 
-Supply a title for an image or binary stream when it has no filename. Keep binary input as bytes. HTML previews are self-contained, so use inline scripts and styles and supported local raster data. Prepare an ordinary file download for HTML that depends on general browser APIs.
+Supply a title for an image or binary stream when it has no filename. Keep binary input as bytes.
+
+## HTML preview profile
+
+Publish a self-contained UTF-8 HTML file with `--kind html`. Preview starts with static markup. The reader selects **Run preview** to start inline classic scripts and supported animation.
+
+- Use headings, paragraphs, lists, tables, disclosure controls, buttons, and text, number, range, or checkbox inputs. Embed PNG or JPEG data directly. Use inline SVG shapes and text, with numeric geometry, paths, and simple fills and strokes.
+- Style the document with inline declarations or a `<style>` element. Use simple type, class, and ID selectors, including child or descendant relationships. Use supported layout, spacing, text, and color properties, or animate supported values with keyframes and transitions.
+- Find a virtual element with `document.getElementById` or `document.querySelector`. Set `textContent` on a text-only element such as a status paragraph. Use `value`, `checked`, `classList`, and supported attributes to update controls and styles. Listen for `click`, `input`, or `change` using `addEventListener`. Use `setTimeout` or `requestAnimationFrame` for scheduled work and `console.log` for preview messages.
+
+Use ordinary report blocks or an original HTML download for work that needs remote resources, modules, navigation, or general browser APIs.
+
+Save this example as `queue.html`. The range input updates the queue target after the reader selects **Run preview**.
+
+```html
+<!doctype html>
+<label>Queue target <input id="target" type="range" min="1" max="9" value="2"></label>
+<p id="status">Static queue</p>
+<script>
+  const status = document.getElementById('status');
+  const target = document.getElementById('target');
+  status.textContent = 'Queue ready';
+  target.addEventListener('input', () => {
+    status.textContent = 'Queue target ' + target.value;
+  });
+</script>
+```
+
+```sh
+leapmux artifact publish --kind html --input queue.html --title 'Queue controls' --request-id queue-controls-1 --json
+```
 
 ## Update a revision
 

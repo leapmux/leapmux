@@ -49,8 +49,18 @@ func (stages *artifactDiscoveryTransfers) retireLocked(stage *artifactDiscoveryT
 		return
 	}
 	delete(stages.stages, stage.id)
-	stage.timer.Stop()
-	stage.stopCancellation()
+	stage.stopStaging()
+}
+
+func (stage *artifactDiscoveryTransfer) stopStaging() {
+	if stage.timer != nil {
+		stage.timer.Stop()
+		stage.timer = nil
+	}
+	if stage.stopCancellation != nil {
+		stage.stopCancellation()
+		stage.stopCancellation = nil
+	}
 }
 
 func (stages *artifactDiscoveryTransfers) refreshLocked(stage *artifactDiscoveryTransfer, clock quartz.Clock) {
@@ -62,7 +72,7 @@ func (stages *artifactDiscoveryTransfers) refreshLocked(stage *artifactDiscovery
 	stage.timer = clock.AfterFunc(artifactDiscoveryIdleTimeout, func() {
 		stages.mu.Lock()
 		defer stages.mu.Unlock()
-		if stage.progress == progress {
+		if !stage.committing && stage.progress == progress {
 			stages.retireLocked(stage)
 		}
 	})
@@ -154,7 +164,9 @@ func (svc *Service) startArtifactDiscoveryTransfer(ctx context.Context, caller c
 	stage.stopCancellation = context.AfterFunc(stage.lifetime.Context(), func() {
 		stages.mu.Lock()
 		defer stages.mu.Unlock()
-		stages.retireLocked(stage)
+		if !stage.committing {
+			stages.retireLocked(stage)
+		}
 	})
 	if stages.stages == nil {
 		stages.stages = make(map[string]*artifactDiscoveryTransfer)
@@ -183,7 +195,12 @@ func (svc *Service) loadDiscoveryBatch(caller channel.Caller, request *leapmuxv1
 			stages.mu.Unlock()
 			return nil, nil, artifactInvalid("artifact discovery transfer is incomplete or already committing")
 		}
+		// The commit owns the bytes and keeps the transfer slot until finish.
+		// An idle timeout or channel close can no longer release that slot.
 		stage.committing = true
+		stage.stopStaging()
+		data := stage.data
+		stage.data = nil
 		stages.mu.Unlock()
 
 		finish := func() {
@@ -192,7 +209,7 @@ func (svc *Service) loadDiscoveryBatch(caller channel.Caller, request *leapmuxv1
 			stages.retireLocked(stage)
 		}
 		var batch leapmuxv1.ArtifactDiscoveryBatch
-		if sha256.Sum256(stage.data) != stage.digest || proto.Unmarshal(stage.data, &batch) != nil ||
+		if sha256.Sum256(data) != stage.digest || proto.Unmarshal(data, &batch) != nil ||
 			batch.GetMessageId() != stage.messageID {
 			finish()
 			return nil, nil, artifactInvalid("artifact discovery transfer does not match its source or digest")

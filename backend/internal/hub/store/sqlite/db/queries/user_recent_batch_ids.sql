@@ -5,7 +5,7 @@ SELECT * FROM user_recent_batch_ids WHERE user_id = ? AND batch_id = ?;
 INSERT INTO user_recent_batch_ids (
     user_id, batch_id, body_hash, principal_id,
     canonical_physical_ms, canonical_logical,
-    op_count, epoch, expires_at
+    op_count, epoch, expires_at, closed_artifact_placements
 ) VALUES (
     sqlc.arg(user_id),
     sqlc.arg(batch_id),
@@ -15,7 +15,8 @@ INSERT INTO user_recent_batch_ids (
     sqlc.arg(canonical_logical),
     sqlc.arg(op_count),
     sqlc.arg(epoch),
-    sqlc.arg(expires_at)
+    sqlc.arg(expires_at),
+    sqlc.arg(closed_artifact_placements)
 );
 
 -- name: DeleteExpiredRecentBatchIDs :execresult

@@ -1,16 +1,22 @@
 import type { QuickJSHandle, QuickJSRuntime } from 'quickjs-emscripten'
 import type { ParsedArtifactHtml } from './artifactHtmlParser'
-import type { PreviewDiagnostic, PreviewRequest, PreviewRequestIdentity, PreviewResponse, ProjectionPatch } from './artifactHtmlProtocol'
+import type { PreviewDiagnostic, PreviewRequest, PreviewRequestIdentity, PreviewResponse, ProjectionControlValue, ProjectionPatch } from './artifactHtmlProtocol'
 import { getQuickJS } from 'quickjs-emscripten'
 import { guestPrelude } from './artifactHtmlGuestPrelude'
-import { allowProjectionPatch, HTML_PREVIEW_LIMITS, projectionSelector } from './artifactHtmlProtocol'
+import { allowProjectionPatch, HTML_PREVIEW_LIMITS, projectionSelector, projectionUpdateTargets } from './artifactHtmlProtocol'
 
 const timerIdPattern = /^[1-9]\d{0,9}$/u
 const cleanDiagnostic = (value: string) => value.replaceAll(/[\r\n]+/gu, ' ').slice(0, 240)
 
 type GuestRequest = Extract<PreviewRequest, { type: 'start' | 'input' | 'timer' | 'motion' }>
 
-export async function createArtifactHtmlGuest(parsed: ParsedArtifactHtml, reducedMotion: boolean, now = () => performance.now()) {
+export async function createArtifactHtmlGuest(
+  parsed: ParsedArtifactHtml,
+  { now = () => performance.now(), controls = new Map() }: {
+    now?: () => number
+    controls?: ReadonlyMap<string, ProjectionControlValue>
+  } = {},
+) {
   const wasm = await getQuickJS()
   const runtime = wasm.newRuntime()
   runtime.setMemoryLimit(HTML_PREVIEW_LIMITS.heapBytes)
@@ -18,7 +24,7 @@ export async function createArtifactHtmlGuest(parsed: ParsedArtifactHtml, reduce
   let deadline = Infinity
   runtime.setInterruptHandler(() => now() > deadline)
   const vm = runtime.newContext()
-  const nodes = new Map(parsed.nodes.map(node => [node.id, node]))
+  const targets = projectionUpdateTargets(parsed.nodes)
   const waitingTimers = new Set<string>()
   let operation: PreviewRequestIdentity | undefined
   let patches: ProjectionPatch[] = []
@@ -55,27 +61,27 @@ export async function createArtifactHtmlGuest(parsed: ParsedArtifactHtml, reduce
 
   const emit = vm.newFunction('emit', (op, id, attr, value) => {
     if (failure || !operation)
-      return
+      return vm.false
     const kind = readGuestString(op, 16)
     if (kind === 'log') {
       const text = readGuestString(value, 512)
       if (text !== undefined)
         output({ ...operation, type: 'log', text })
-      return
+      return vm.false
     }
     const nodeId = readGuestString(id, 8)
-    const node = nodeId === undefined
+    const target = nodeId === undefined
       ? undefined
-      : nodes.get(nodeId)
-    if (node === undefined || node.tag === '#text' || patches.length >= HTML_PREVIEW_LIMITS.maxPatches) {
+      : targets.get(nodeId)
+    if (nodeId === undefined || target === undefined || patches.length >= HTML_PREVIEW_LIMITS.maxPatches) {
       diagnostic('The script exceeded the update limit or tried to update an unknown element.')
-      return
+      return vm.false
     }
     if (kind === 'text') {
       const text = readGuestString(value, HTML_PREVIEW_LIMITS.stringLength)
-      if (text !== undefined) {
-        patches.push({ nodeId: node.id, text })
-        return
+      if (target.acceptsText && text !== undefined) {
+        patches.push({ nodeId, text })
+        return vm.true
       }
     }
     if (kind === 'attribute') {
@@ -83,12 +89,13 @@ export async function createArtifactHtmlGuest(parsed: ParsedArtifactHtml, reduce
       const finalValue = vm.typeof(value) === 'boolean'
         ? vm.eq(value, vm.true)
         : readGuestString(value, HTML_PREVIEW_LIMITS.stringLength)
-      if (attribute !== undefined && finalValue !== undefined && allowProjectionPatch(node.tag, attribute, finalValue)) {
-        patches.push({ nodeId: node.id, attribute, value: finalValue })
-        return
+      if (attribute !== undefined && finalValue !== undefined && allowProjectionPatch(target.tag, attribute, finalValue)) {
+        patches.push({ nodeId, attribute, value: finalValue })
+        return vm.true
       }
     }
     diagnostic('The script requested a change outside the preview profile.')
+    return vm.false
   })
 
   const schedule = vm.newFunction('schedule', (id, delay, animationFrame) => {
@@ -168,6 +175,7 @@ export async function createArtifactHtmlGuest(parsed: ParsedArtifactHtml, reduce
       parentId,
       tag,
       text,
+      control: controls.get(id),
       attributes: attributes.filter(attribute => attribute.name !== 'src'),
     }))
     // Construct the JSON value through the realm's own JSON parser before any
@@ -196,7 +204,6 @@ export async function createArtifactHtmlGuest(parsed: ParsedArtifactHtml, reduce
     dispatch = prepared.value
     frameOrigin = now()
     deadline = frameOrigin + HTML_PREVIEW_LIMITS.sliceMs
-    sendToGuest(['motion', reducedMotion])
     for (const script of parsed.scripts) {
       if (failure)
         break
@@ -260,9 +267,7 @@ export async function createArtifactHtmlGuest(parsed: ParsedArtifactHtml, reduce
           sendToGuest(['timer', request.timerId, now() - frameOrigin])
         break
       case 'motion':
-        reducedMotion = request.reducedMotion
-        if (hasStarted)
-          sendToGuest(['motion', reducedMotion])
+        // The host pauses timer dispatch without changing the guest timer queue.
         break
     }
     completeJobs(runtime)

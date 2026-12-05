@@ -443,6 +443,7 @@ CREATE TABLE user_recent_batch_ids (
     canonical_logical     BIGINT NOT NULL,
     op_count              INT NOT NULL CHECK (op_count > 0),
     epoch                 BIGINT NOT NULL,
+    closed_artifact_placements LONGBLOB, -- canonical close placements for exact batch replay
     expires_at            DATETIME(6) NOT NULL,
     PRIMARY KEY (user_id, batch_id),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE

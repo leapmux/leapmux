@@ -1,15 +1,15 @@
-import type { ChatRow } from '~/components/chat/model/row'
 import type { ArtifactAddress, DiscoveredArtifactRevision } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactViewMode } from '~/stores/tab.types'
 
 export interface ArtifactInlineContext {
   workerId: string
   workspaceId: string
   messageId: string
   messageSeq: bigint
+  workspaceArchived?: boolean | undefined
   lookup: (locator: string) => DiscoveredArtifactRevision | undefined
   failed: () => boolean
   retry: () => void
-  observeToolRow?: ((row: ChatRow, retry?: boolean) => void) | undefined
-  open?: ((address: ArtifactAddress) => void) | undefined
+  open?: ((address: ArtifactAddress, mode?: ArtifactViewMode) => void) | undefined
   visible: () => boolean
 }

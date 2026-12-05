@@ -1,0 +1,431 @@
+package service
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/hub/crdt"
+	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/channel"
+	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
+)
+
+func publishViewerFixture(t *testing.T, svc *Service) *leapmuxv1.ArtifactAddress {
+	t.Helper()
+	const agentID, launchID = "artifact-publisher", "ipc-launch"
+	seedArtifactAgent(t, svc, agentID)
+	sink := newTestRootOutputSink(t, svc.Output, agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
+	sink.UpdateSessionID("artifact-session")
+	sink.SetTurnState(agent.TurnState{Active: true, TurnSequence: 1}, 1)
+	require.True(t, svc.agentCleanups.registerResource(agentID, controlIPCResource{launchID: launchID}))
+	caller := channel.LocalIPCCaller(svc.RegisteredBy())
+	caller.SourceTabID, caller.ControlLaunchID = agentID, launchID
+	publication, err := svc.publishArtifactRevision(t.Context(), caller, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "report", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY, Title: "Report", Source: []byte{0, 255},
+	}, nil)
+	require.NoError(t, err)
+	return publication.GetRevision().GetAddress()
+}
+
+func artifactViewerCreation(intent *leapmuxv1.TabCreation, address *leapmuxv1.ArtifactAddress) *leapmuxv1.RegisterTabPayloadRequest {
+	return &leapmuxv1.RegisterTabPayloadRequest{
+		Creation: intent,
+		Payload:  &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_Artifact{Artifact: address}},
+	}
+}
+
+func TestArtifactViewerCreationRecoversAfterDisconnectAndWorkerRestart(t *testing.T) {
+	t.Parallel()
+	for _, published := range []bool{false, true} {
+		name := "offline before publication"
+		if published {
+			name = "lost acknowledgement"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			hub := newRecoveryPublicationHub(t)
+			directory := t.TempDir()
+			path := filepath.Join(directory, "worker.db")
+			database := openRecoveryDatabase(t, path)
+			cfg := hub.config(database, directory)
+			attempted := make(chan string, 2)
+			cfg.PublishTab = func(ctx context.Context, publication *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+				if published && publication.GetTabType() == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+					result, err := hub.manager.PublishTab(ctx, hub.workerID, publication)
+					if err != nil || result.GetPublished() == nil {
+						return result, err
+					}
+				}
+				select {
+				case attempted <- publication.GetCreation().GetTabId():
+				default:
+				}
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			svc, dispatcher := newRecoveryService(t, cfg)
+			address := publishViewerFixture(t, svc)
+			const tabID = "viewer"
+			request := artifactViewerCreation(hub.intent(tabID), address)
+			data, err := proto.Marshal(request)
+			require.NoError(t, err)
+			owner := artifactTestCaller(t, svc)
+			writer, done := newTestWriter(), make(chan struct{})
+			go func() {
+				defer close(done)
+				dispatcher.DispatchWith(t.Context(), owner, &leapmuxv1.InnerRpcRequest{
+					Method: leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure, Payload: data,
+				}, writer)
+			}()
+			ctx := creationOutcomeContext(t)
+			select {
+			case id := <-attempted:
+				require.Equal(t, tabID, id)
+			case <-done:
+				t.Fatalf("creation ended before publication: %v", writer.rejections())
+			case <-ctx.Done():
+				t.Fatal("publication did not start")
+			}
+
+			// Persist an unrelated creation before dropping the connection.
+			const otherID = "unrelated-terminal"
+			method, other := recoveryCreationRequest(t, leapmuxv1.TabType_TAB_TYPE_TERMINAL, hub.intent(otherID), directory)
+			otherDone := make(chan struct{})
+			go func() {
+				defer close(otherDone)
+				dispatchRecoveryRequest(ctx, svc, dispatcher, method, other, newTestWriter())
+			}()
+			select {
+			case id := <-attempted:
+				require.Equal(t, otherID, id)
+			case <-otherDone:
+				t.Fatal("the unrelated creation stopped before publication")
+			case <-ctx.Done():
+				t.Fatal("the unrelated creation did not reach publication")
+			}
+
+			svc.Shutdown()
+			<-done
+			<-otherDone
+			require.NoError(t, database.Close())
+			freshDatabase := openRecoveryDatabase(t, path)
+			fresh, _ := newRecoveryService(t, hub.config(freshDatabase, directory))
+			key := db.GetTabCreationParams{UserID: hub.owner.String(), WorkerID: hub.workerID, TabID: tabID}
+			row, err := fresh.Queries.GetTabCreation(ctx, key)
+			require.NoError(t, err)
+			require.Equal(t, creationPending, row.State)
+
+			// Hold the proof request in flight while the unrelated creation
+			// converges. When the proof request fails, it cannot release a pin.
+			proofCtx, stopProofs := context.WithCancel(ctx)
+			defer stopProofs()
+			checking, finishProof := make(chan []string, 1), make(chan struct{})
+			_, proofDone := fresh.StartArtifactViewerReconciler(proofCtx, func(ctx context.Context, ids []string, _ func(*leapmuxv1.CheckArtifactViewerRevocationsResponse) error) error {
+				select {
+				case checking <- ids:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+				select {
+				case <-finishProof:
+					return errors.New("the proof service is unavailable")
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			})
+			select {
+			case ids := <-checking:
+				require.Equal(t, []string{tabID}, ids)
+			case <-ctx.Done():
+				t.Fatal("the proof request did not start")
+			}
+			starts := failCreationProcessStarts(fresh)
+			require.NoError(t, fresh.ResolvePendingTabCreations(ctx))
+			fresh.TerminalStartup.WaitForInFlight()
+			require.EqualValues(t, 1, starts.Load())
+			require.Contains(t, hub.manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), otherID)
+			close(finishProof)
+			stopProofs()
+			<-proofDone
+			require.NoError(t, fresh.ResolvePendingTabCreations(ctx))
+			row, err = fresh.Queries.GetTabCreation(ctx, key)
+			require.NoError(t, err)
+			require.Equal(t, creationCommitted, row.State)
+			require.Contains(t, hub.manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), tabID)
+
+			payload, err := fresh.TabPayloads.Get(ctx, hub.owner.String(), tabID)
+			require.NoError(t, err)
+			require.Equal(t, tabID, payload.GetArtifact().GetSource().GetTabId())
+			body, err := fresh.getArtifact(ctx, artifactTestCaller(t, fresh), &leapmuxv1.GetArtifactRequest{
+				Address: payload.GetArtifact(), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE,
+			}, nil)
+			require.NoError(t, err)
+			require.Equal(t, []byte{0, 255}, body.GetChunk())
+
+			// A stale Worker inventory can omit the Hub placement without
+			// granting permission to release its private bytes.
+			inventory, err := hub.manager.BeginWorkerTabInventory(ctx, hub.workerID)
+			require.NoError(t, err)
+			inventory.RecordHostedTabs([]*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: otherID}})
+			require.NoError(t, hub.manager.FinishWorkerTabInventory(ctx, inventory))
+			require.NotContains(t, hub.manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), tabID)
+			readProofs := func(ctx context.Context, ids []string, apply func(*leapmuxv1.CheckArtifactViewerRevocationsResponse) error) error {
+				confirmed, err := hub.store.ArtifactViewerLifetimes().ListRevoked(ctx, hub.owner, hub.workerID, ids)
+				if err != nil {
+					return err
+				}
+				return apply(&leapmuxv1.CheckArtifactViewerRevocationsResponse{
+					OwnerUserId: hub.owner.String(), WorkerId: hub.workerID, ConfirmedTabIds: confirmed,
+				})
+			}
+			require.NoError(t, fresh.reconcileArtifactViewers(ctx, readProofs))
+			_, err = fresh.TabPayloads.Get(ctx, hub.owner.String(), tabID)
+			require.NoError(t, err)
+
+			fresh.Shutdown()
+			require.NoError(t, freshDatabase.Close())
+			hub.manager.TickHousekeeping(ctx)
+			require.NotContains(t, hub.manager.State().GetTabs(), tabID)
+			require.NoError(t, hub.manager.CloseArtifactViewer(ctx, hub.workerID, tabID))
+			reconnected, _ := newRecoveryService(t, hub.config(openRecoveryDatabase(t, path), directory))
+			_, err = reconnected.TabPayloads.Get(ctx, hub.owner.String(), tabID)
+			require.NoError(t, err, "an offline close cannot remove the locally stored pin")
+			require.NoError(t, reconnected.reconcileArtifactViewers(ctx, readProofs))
+			require.NoError(t, reconnected.reconcileArtifactViewers(ctx, readProofs))
+			_, err = reconnected.TabPayloads.Get(ctx, hub.owner.String(), tabID)
+			require.ErrorIs(t, err, ErrTabPayloadNotFound)
+
+		})
+	}
+}
+
+func TestArtifactViewerCreationRejectsAndRetiresOnlyUnpublishedPin(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, publisher, _ := artifactPublicationFixture(t)
+	owner := artifactTestCaller(t, svc)
+	var publication leapmuxv1.ArtifactPublication
+	callArtifactRPC(t, dispatcher, publisher, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+		&leapmuxv1.PublishArtifactRequest{
+			RequestId: "report", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY, Title: "Report", Source: []byte{0, 255},
+		}, &publication)
+	address := publication.GetRevision().GetAddress()
+	const rejectedID, publishedID = "rejected-viewer", "published-viewer"
+	method := leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure
+	callArtifactRPC(t, dispatcher, owner, method, artifactViewerCreation(creationIntent(publishedID), address), &leapmuxv1.RegisterTabPayloadResponse{})
+	svc.PublishTab = func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+		return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{
+			Rejected: &leapmuxv1.RejectedTabPublication{Message: "The workspace is archived."},
+		}}, nil
+	}
+	request := artifactViewerCreation(creationIntent(rejectedID), address)
+	for range 2 {
+		result := callArtifactRPC(t, dispatcher, owner, method, request, nil)
+		require.Len(t, result.rejections(), 1)
+		require.EqualValues(t, codes.Aborted, result.rejections()[0].code)
+	}
+	row, err := svc.Queries.GetTabCreation(t.Context(), db.GetTabCreationParams{UserID: owner.UserID.String(), WorkerID: svc.WorkerID, TabID: rejectedID})
+	require.NoError(t, err)
+	require.Equal(t, creationRejected, row.State)
+	_, err = svc.TabPayloads.Get(t.Context(), owner.UserID.String(), rejectedID)
+	require.ErrorIs(t, err, ErrTabPayloadNotFound)
+	_, err = svc.Queries.GetArtifactTabAccess(t.Context(), db.GetArtifactTabAccessParams{
+		UserID: owner.UserID.String(), ArtifactID: address.GetRef().GetArtifactId(), TabID: rejectedID,
+	})
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	surviving, err := svc.TabPayloads.Get(t.Context(), owner.UserID.String(), publishedID)
+	require.NoError(t, err)
+	body, err := svc.getArtifact(t.Context(), owner, &leapmuxv1.GetArtifactRequest{
+		Address: surviving.GetArtifact(), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE,
+	}, nil)
+	require.NoError(t, err)
+	require.Equal(t, []byte{0, 255}, body.GetChunk())
+}
+
+func TestArtifactViewerCreationRejectionRollsBackWhenPinDeleteFails(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	svc, dispatcher, _ := setupTestService(t, withClock(clock))
+	trap, stop := testutil.NewTimerTraps(t, clock, tabCreationRetryTimerTag)
+	address := publishViewerFixture(t, svc)
+	owner := artifactTestCaller(t, svc)
+	ctx := creationOutcomeContext(t)
+	const id = "blocked-viewer"
+	_, err := svc.DB.ExecContext(ctx, `CREATE TRIGGER fail_payload_delete BEFORE DELETE ON worker_tab_payloads
+		WHEN old.tab_id = 'blocked-viewer' BEGIN SELECT RAISE(ABORT, 'blocked test delete'); END`)
+	require.NoError(t, err)
+	var publishCount atomic.Int32
+	svc.PublishTab = func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+		publishCount.Add(1)
+		return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{
+			Rejected: &leapmuxv1.RejectedTabPublication{Message: "The workspace is archived."},
+		}}, nil
+	}
+	payload, err := proto.Marshal(artifactViewerCreation(creationIntent(id), address))
+	require.NoError(t, err)
+	writer, done := newTestWriter(), make(chan struct{})
+	go func() {
+		defer close(done)
+		dispatcher.DispatchWith(ctx, owner, &leapmuxv1.InnerRpcRequest{
+			Method: leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure, Payload: payload,
+		}, writer)
+	}()
+	timer := trap.MustWait(ctx)
+	require.Equal(t, time.Second, timer.Duration)
+	key := db.GetTabCreationParams{UserID: owner.UserID.String(), WorkerID: svc.WorkerID, TabID: id}
+	creation, err := svc.Queries.GetTabCreation(ctx, key)
+	require.NoError(t, err)
+	require.Equal(t, creationPending, creation.State)
+	_, err = svc.TabPayloads.Get(ctx, owner.UserID.String(), id)
+	require.NoError(t, err)
+	_, err = svc.DB.ExecContext(ctx, "DROP TRIGGER fail_payload_delete")
+	require.NoError(t, err)
+	timer.MustRelease(ctx)
+	testutil.AdvanceAndAwaitStop(t, ctx, clock, time.Second, stop)
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("the rejection did not finish after retirement became possible")
+	}
+	require.EqualValues(t, 2, publishCount.Load())
+	require.Len(t, writer.rejections(), 1)
+	require.EqualValues(t, codes.Aborted, writer.rejections()[0].code)
+	creation, err = svc.Queries.GetTabCreation(ctx, key)
+	require.NoError(t, err)
+	require.Equal(t, creationRejected, creation.State)
+	_, err = svc.TabPayloads.Get(ctx, owner.UserID.String(), id)
+	require.ErrorIs(t, err, ErrTabPayloadNotFound)
+}
+
+func TestArtifactViewerCancellationRecoversAfterWorkerRestart(t *testing.T) {
+	t.Parallel()
+	hub := newRecoveryPublicationHub(t)
+	directory := t.TempDir()
+	path := filepath.Join(directory, "worker.db")
+	database := openRecoveryDatabase(t, path)
+	cfg := hub.config(database, directory)
+	publishing, canceling := make(chan struct{}), make(chan struct{})
+	cfg.PublishTab = func(ctx context.Context, _ *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+		close(publishing)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	cfg.CancelTabPublication = func(ctx context.Context, _ *leapmuxv1.TabPublication) error {
+		close(canceling)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	svc, dispatcher := newRecoveryService(t, cfg)
+	owner := artifactTestCaller(t, svc)
+	address := publishViewerFixture(t, svc)
+	const id = "cancel-viewer"
+	ctx := creationOutcomeContext(t)
+	const register = leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure
+	const closeTab = leapmuxv1connect.WorkerTabServiceCloseTabProcedure
+	request := artifactViewerCreation(hub.intent(id), address)
+	closeRequest := &leapmuxv1.CloseTabRequest{
+		Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT, TabId: id},
+	}
+	dispatch := func(d *channel.Dispatcher, caller channel.Caller, method string, message proto.Message) *testResponseWriter {
+		payload, err := proto.Marshal(message)
+		if err != nil {
+			panic(err)
+		}
+		writer := newTestWriter()
+		d.DispatchWith(ctx, caller, &leapmuxv1.InnerRpcRequest{Method: method, Payload: payload}, writer)
+		return writer
+	}
+	registered := make(chan *testResponseWriter, 1)
+	go func() { registered <- dispatch(dispatcher, owner, register, request) }()
+	select {
+	case <-publishing:
+	case writer := <-registered:
+		t.Fatalf("registration did not reach the Hub: %v", writer.rejections())
+	case <-ctx.Done():
+		t.Fatal("registration did not start")
+	}
+	delegated := owner
+	delegated.RelayWorkerID = "other-worker"
+	for _, caller := range []channel.Caller{delegated, channel.LocalIPCCaller(owner.UserID)} {
+		write := dispatch(dispatcher, caller, register, request)
+		require.Len(t, write.rejections(), 1)
+		require.EqualValues(t, codes.PermissionDenied, write.rejections()[0].code)
+		closed := dispatch(dispatcher, caller, closeTab, closeRequest)
+		require.Len(t, closed.rejections(), 1)
+		require.EqualValues(t, codes.PermissionDenied, closed.rejections()[0].code)
+	}
+	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE} {
+		otherType := proto.CloneOf(closeRequest)
+		otherType.Tab.TabType = kind
+		closed := dispatch(dispatcher, owner, closeTab, otherType)
+		require.Len(t, closed.rejections(), 1)
+		require.EqualValues(t, codes.PermissionDenied, closed.rejections()[0].code)
+	}
+	const getPayload = leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure
+	getRequest := &leapmuxv1.GetTabPayloadRequest{TabId: id}
+	fileReader := channel.NewCaller(owner.UserID, mustScopes("file:read"))
+	fileReader.ChannelLifetime = owner.ChannelLifetime
+	for _, caller := range []channel.Caller{fileReader, delegated, channel.LocalIPCCaller(owner.UserID)} {
+		hidden := dispatch(dispatcher, caller, getPayload, getRequest)
+		require.Len(t, hidden.rejections(), 1)
+		require.EqualValues(t, codes.NotFound, hidden.rejections()[0].code)
+		require.Empty(t, hidden.responsesSnapshot())
+	}
+	read := dispatch(dispatcher, owner, getPayload, getRequest)
+	require.Empty(t, read.rejections())
+	require.Len(t, read.responsesSnapshot(), 1)
+	response := &leapmuxv1.GetTabPayloadResponse{}
+	require.NoError(t, proto.Unmarshal(read.responsesSnapshot()[0].GetPayload(), response))
+	require.Equal(t, id, response.GetPayload().GetArtifact().GetSource().GetTabId())
+	fileRequest := &leapmuxv1.RegisterTabPayloadRequest{
+		Creation: request.GetCreation(),
+		Payload:  fileTabPayload(filepath.Join(directory, "file.txt"), directory),
+	}
+	replaced := dispatch(dispatcher, owner, register, fileRequest)
+	require.Len(t, replaced.rejections(), 1)
+	require.EqualValues(t, codes.FailedPrecondition, replaced.rejections()[0].code)
+	stored, err := svc.TabPayloads.Get(ctx, owner.UserID.String(), id)
+	require.NoError(t, err)
+	require.Equal(t, address.GetRef().GetRevisionId(), stored.GetArtifact().GetRef().GetRevisionId())
+
+	closeResult := make(chan *testResponseWriter, 1)
+	go func() { closeResult <- dispatch(dispatcher, owner, closeTab, closeRequest) }()
+	select {
+	case <-canceling:
+	case writer := <-closeResult:
+		t.Fatalf("close did not reach the Hub: %v", writer.rejections())
+	case <-ctx.Done():
+		t.Fatal("close did not persist cancellation")
+	}
+	svc.Shutdown()
+	<-registered
+	<-closeResult
+	require.NoError(t, database.Close())
+
+	fresh, freshDispatcher := newRecoveryService(t, hub.config(openRecoveryDatabase(t, path), directory))
+	key := db.GetTabCreationParams{UserID: owner.UserID.String(), WorkerID: svc.WorkerID, TabID: id}
+	row, err := fresh.Queries.GetTabCreation(ctx, key)
+	require.NoError(t, err)
+	require.Equal(t, creationCancelRequested, row.State)
+	require.NoError(t, fresh.ResolvePendingTabCreations(ctx))
+	row, err = fresh.Queries.GetTabCreation(ctx, key)
+	require.NoError(t, err)
+	require.Equal(t, creationCanceled, row.State)
+	require.NotContains(t, hub.manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), id)
+	_, err = fresh.TabPayloads.Get(ctx, owner.UserID.String(), id)
+	require.ErrorIs(t, err, ErrTabPayloadNotFound)
+	replayed := dispatch(freshDispatcher, artifactTestCaller(t, fresh), closeTab, closeRequest)
+	require.Empty(t, replayed.rejections())
+	require.Len(t, replayed.responsesSnapshot(), 1)
+	require.Equal(t, row.CloseResponsePayload.V, replayed.responsesSnapshot()[0].GetPayload())
+}

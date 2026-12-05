@@ -192,6 +192,8 @@ message BatchCommitted {
   repeated CommittedOp committed = 1;
   HLC                  max_hlc   = 2;
   int64                epoch     = 3;
+  // The last placement of each artifact viewer closed by this batch.
+  map<string, LayoutTabPlacement> closed_artifact_placements = 4;
 }
 
 message CommittedOp {

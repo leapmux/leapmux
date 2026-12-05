@@ -145,4 +145,34 @@ describe('ArtifactInline', () => {
     }))
     expect(request).not.toHaveBeenCalled()
   })
+
+  it('opens saved HTML in Source or Preview without loading its body in the transcript', () => {
+    const open = vi.fn()
+    const request = vi.spyOn(workerArtifact, 'getArtifact').mockRejectedValue(new Error('unexpected call'))
+    render(() => (
+      <ArtifactInline
+        publication={{ ...publication, artifactKind: ArtifactKind.HTML, inline: false }}
+        context={{
+          workerId: 'worker-1',
+          workspaceId: 'workspace-1',
+          messageId: 'message-1',
+          messageSeq: 1n,
+          lookup: () => undefined,
+          failed: () => false,
+          retry: vi.fn(),
+          visible: () => true,
+          open,
+        }}
+      />
+    ))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Source' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open interactive preview' }))
+    const address = expect.objectContaining({
+      ref: expect.objectContaining({ artifactId: publication.artifactId, revisionId: publication.revisionId }),
+    })
+    expect(open).toHaveBeenNthCalledWith(1, address, 'source')
+    expect(open).toHaveBeenNthCalledWith(2, address, 'preview')
+    expect(request).not.toHaveBeenCalled()
+  })
 })

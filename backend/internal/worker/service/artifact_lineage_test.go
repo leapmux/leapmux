@@ -8,6 +8,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
@@ -92,4 +93,48 @@ func TestArtifactLinkRefusesArchivedCandidate(t *testing.T) {
 	assert.NotEqual(t, base.Address.Ref.ArtifactId, linked.Address.Ref.ArtifactId)
 	assert.Equal(t, base.Address.Ref.RevisionId, linked.DerivedFromRevisionId)
 	assert.EqualValues(t, 1, linked.Ordinal)
+}
+
+func TestArtifactLinkReplaysTheExactRetainedOccurrenceAfterCorrection(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	owner := artifactTestCaller(t, svc)
+	seedArtifactAgent(t, svc, "agent")
+	base := observeCSV(t, svc, owner, "agent", "base", "Timing\n1")
+	otherBase := observeCSV(t, svc, owner, "agent", "other-base", "Timing\n2")
+	candidate := observeCSV(t, svc, owner, "agent", "candidate", "Timing\n03")
+	request := &leapmuxv1.LinkArtifactRevisionRequest{
+		Base: base.GetAddress(), Candidate: candidate.GetAddress().GetRef(), CandidateMessageId: "candidate",
+	}
+	first, err := svc.linkArtifactRevision(t.Context(), owner, request, nil)
+	require.NoError(t, err)
+
+	corrected, compression := msgcodec.Compress([]byte(`{"content":"Corrected measurement"}`))
+	_, err = svc.DB.ExecContext(t.Context(), "UPDATE messages SET content = ?, content_compression = ? WHERE id = ?",
+		corrected, compression, request.GetCandidateMessageId())
+	require.NoError(t, err)
+
+	replay, err := svc.linkArtifactRevision(t.Context(), owner, request, nil)
+	require.NoError(t, err)
+	assert.True(t, proto.Equal(first, replay))
+
+	newLink := proto.CloneOf(request)
+	newLink.Base = otherBase.GetAddress()
+	_, err = svc.linkArtifactRevision(t.Context(), owner, newLink, nil)
+	assert.ErrorIs(t, err, errArtifactAccess)
+	assertArtifactTableCounts(t, svc, map[string]int{"artifact_revision_links": 1, "artifact_revisions": 4})
+
+	_, err = svc.Queries.SetAgentWorkspaceArchived(t.Context(), db.SetAgentWorkspaceArchivedParams{
+		ID: "agent", WorkspaceArchived: true,
+	})
+	require.NoError(t, err)
+	archivedReplay, err := svc.linkArtifactRevision(t.Context(), owner, request, nil)
+	require.NoError(t, err)
+	assert.True(t, proto.Equal(first, archivedReplay))
+
+	_, err = svc.DB.ExecContext(t.Context(), "DELETE FROM messages WHERE id = ?", request.GetCandidateMessageId())
+	require.NoError(t, err)
+	_, err = svc.linkArtifactRevision(t.Context(), owner, request, nil)
+	assert.ErrorIs(t, err, errArtifactAccess)
+	assertArtifactTableCounts(t, svc, map[string]int{"artifact_revision_links": 1, "artifact_revisions": 4})
 }

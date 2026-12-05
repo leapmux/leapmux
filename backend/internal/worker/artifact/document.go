@@ -22,13 +22,14 @@ import (
 
 const SchemaVersion = 1
 
-// Document supplies validated metadata independently of the immutable source.
+// Document supplies validated metadata and optional Markdown for rendering.
 type Document struct {
-	MediaType string
-	FileName  string
-	Inline    bool
-	Title     string
-	Summary   string
+	MediaType       string
+	FileName        string
+	Inline          bool
+	Title           string
+	Summary         string
+	MarkdownPreview *Snapshot
 }
 
 // InputError describes an invalid artifact source or its associated metadata.
@@ -109,7 +110,41 @@ func ValidateSource(kind leapmuxv1.ArtifactKind, data []byte, claimedType, suppl
 	return doc, nil
 }
 
+func isMarkdownKind(kind leapmuxv1.ArtifactKind) bool {
+	switch kind {
+	case leapmuxv1.ArtifactKind_ARTIFACT_KIND_MERMAID, leapmuxv1.ArtifactKind_ARTIFACT_KIND_CAROUSEL,
+		leapmuxv1.ArtifactKind_ARTIFACT_KIND_TABLE:
+		return true
+	default:
+		return false
+	}
+}
+
+// ValidateMarkdownPreview checks the optional rendering text without changing the source.
+func ValidateMarkdownPreview(kind leapmuxv1.ArtifactKind, preview string) error {
+	if preview == "" {
+		return nil
+	}
+	if !isMarkdownKind(kind) {
+		return invalid("this artifact has no Markdown preview representation")
+	}
+	if len(preview) > contracts.MaxArtifactMarkupBytes {
+		return invalid("Markdown preview may have at most %d bytes", contracts.MaxArtifactMarkupBytes)
+	}
+	if !utf8.ValidString(preview) || strings.TrimSpace(preview) == "" {
+		return invalid("Markdown preview must contain visible UTF-8 content")
+	}
+	return nil
+}
+
 func validateText(kind leapmuxv1.ArtifactKind, data []byte, doc *Document) error {
+	if isMarkdownKind(kind) {
+		if strings.TrimSpace(string(data)) == "" {
+			return invalid("artifact source must contain visible content")
+		}
+		doc.MediaType, doc.Inline = "text/markdown", true
+		return nil
+	}
 	switch kind {
 	case leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT:
 		var report leapmuxv1.ArtifactReport
@@ -120,18 +155,15 @@ func validateText(kind leapmuxv1.ArtifactKind, data []byte, doc *Document) error
 			return err
 		}
 		doc.MediaType, doc.Title, doc.Summary = "application/json", report.Title, report.Summary
-		if len(report.Blocks) == 1 {
-			switch report.Blocks[0].Body.(type) {
-			case *leapmuxv1.ArtifactReportBlock_TableId, *leapmuxv1.ArtifactReportBlock_Mermaid,
-				*leapmuxv1.ArtifactReportBlock_Chart, *leapmuxv1.ArtifactReportBlock_Graph:
-				doc.Inline = true
-			}
-		}
+		doc.Inline = len(report.Blocks) == 1
 		return nil
 	case leapmuxv1.ArtifactKind_ARTIFACT_KIND_CHART:
 		var chart leapmuxv1.ArtifactChartSnapshot
 		if err := protojson.Unmarshal(data, &chart); err != nil {
 			return invalid("invalid chart: %v", err)
+		}
+		if err := validateDecodedSize(&chart, "chart"); err != nil {
+			return err
 		}
 		doc.MediaType, doc.Inline = "application/json", true
 		return validateChart(&chart, "chart")
@@ -145,13 +177,6 @@ func validateText(kind leapmuxv1.ArtifactKind, data []byte, doc *Document) error
 		return err
 	case leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML:
 		doc.MediaType = "text/html"
-		return nil
-	case leapmuxv1.ArtifactKind_ARTIFACT_KIND_MERMAID, leapmuxv1.ArtifactKind_ARTIFACT_KIND_CAROUSEL,
-		leapmuxv1.ArtifactKind_ARTIFACT_KIND_TABLE:
-		if strings.TrimSpace(string(data)) == "" {
-			return invalid("artifact source must contain visible content")
-		}
-		doc.MediaType, doc.Inline = "text/markdown", true
 		return nil
 	default:
 		return invalid("unsupported artifact kind %s", kind)

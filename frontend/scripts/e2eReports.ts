@@ -190,6 +190,20 @@ export function readDiscoveredTestCoverage(path: string): E2EDiscoveredTestCover
   return discoveredTestCoverage(JSON.parse(readFileSync(path, 'utf8')))
 }
 
+/** Identify projects with at least one completed and passing browser test. */
+export function successfulReportProjects(report: unknown): Set<string> {
+  const projects = new Set<string>()
+  visitReportSpecs(report, (spec) => {
+    for (const test of spec.tests) {
+      if (isObject(test) && typeof test.projectName === 'string' && Array.isArray(test.results)
+        && test.results.some(result => isObject(result) && result.status === 'passed')) {
+        projects.add(test.projectName.toLowerCase())
+      }
+    }
+  })
+  return projects
+}
+
 /** Collect one complete Playwright blob report from each finished shard without replacing another shard's file. */
 export function collectShardBlobs(artifactDirs: readonly string[], destination: string): void {
   mkdirSync(destination, { recursive: true })

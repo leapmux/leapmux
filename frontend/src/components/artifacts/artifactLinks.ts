@@ -8,6 +8,7 @@ import {
   sessionStorageRemove,
   sessionStorageSet,
 } from '~/lib/browserStorage'
+import { randomUUID } from '~/lib/idGenerator'
 
 export interface ArtifactLink {
   workspaceId: string
@@ -125,34 +126,49 @@ export function saveArtifactContinuation(hash: string, origin: string): void {
   }
   sessionStorageSet(KEY_ARTIFACT_CONTINUATION, {
     origin,
+    id: randomUUID(),
     fields: tuple(link),
   })
 }
 
-/**
- * Take a pending link once, for the app origin that received it. Call after sign-in.
- * The shell must still check workspace and Worker access before opening a view.
- */
+function readArtifactContinuation() {
+  return sessionStorageGet<{ id?: unknown, origin?: unknown, fields?: unknown }>(KEY_ARTIFACT_CONTINUATION)
+}
+
+const openingContinuations = new Set<string>()
+
+/** Authorize the saved link, then start opening it while the same continuation is current. */
 export async function takeArtifactContinuation(
   origin: string,
   authorize: (link: ArtifactLink) => Promise<boolean>,
+  open: (link: ArtifactLink) => Promise<boolean>,
 ): Promise<ArtifactLink | undefined> {
-  const saved = sessionStorageGet<{ origin?: unknown, fields?: unknown }>(KEY_ARTIFACT_CONTINUATION)
-  const link = saved?.origin === origin
+  const saved = readArtifactContinuation()
+  const link = saved?.origin === origin && typeof saved.id === 'string'
     ? linkFields(saved.fields)
     : undefined
-  if (link === undefined) {
+  if (!link || typeof saved?.id !== 'string') {
     clearArtifactContinuation()
     return undefined
   }
+  const id = saved.id
   const permitted = await authorize(link)
-  // Navigation or sign-out may have replaced this continuation while the
-  // authorized Worker call was outstanding.
-  const current = sessionStorageGet<{ origin?: unknown, fields?: unknown }>(KEY_ARTIFACT_CONTINUATION)
-  if (current?.origin !== origin || JSON.stringify(current.fields) !== JSON.stringify(saved?.fields))
+  if (readArtifactContinuation()?.id !== id || openingContinuations.has(id))
     return undefined
-  clearArtifactContinuation()
-  return permitted ? link : undefined
+  if (!permitted)
+    throw new Error('The artifact link is unavailable.')
+
+  openingContinuations.add(id)
+  try {
+    if (!await open(link))
+      throw new Error('The artifact link is unavailable.')
+    if (readArtifactContinuation()?.id === id)
+      clearArtifactContinuation()
+    return link
+  }
+  finally {
+    openingContinuations.delete(id)
+  }
 }
 
 export function clearArtifactContinuation(): void {

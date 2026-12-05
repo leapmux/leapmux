@@ -1,19 +1,20 @@
 import type { JSX } from 'solid-js'
 import type { ArtifactBody } from './artifactData'
 import { fromBinary, fromJsonString } from '@bufbuild/protobuf'
-import { createMemo, Match, Show, Switch } from 'solid-js'
+import { Match, Show, Switch } from 'solid-js'
 import { MarkdownText } from '~/components/chat/MarkdownText'
 import { readArtifactChart } from '~/components/chat/model/artifactChart'
+import { chartHasData } from '~/components/chat/model/chartResult'
 import { ChartResultBody } from '~/components/chat/results/chartResult'
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { ArtifactChartSnapshotSchema, ArtifactReportSchema, ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
-import { CopyDelimitedMarkdown } from './ArtifactDelimited'
+import { formatBytes } from '~/lib/formatBytes'
+import { ArtifactDelimitedTable } from './ArtifactDelimited'
 import { ArtifactHtmlPreview } from './ArtifactHtmlPreview'
 import { ArtifactRaster } from './ArtifactRaster'
 import { ArtifactReportBody } from './ArtifactReportBody'
-import { fencedArtifactMarkdown } from './artifactReportModel'
-import { ArtifactTable } from './ArtifactTable'
-import { artifactViewState } from './artifactViewState'
+import { artifactReportHasData, fencedArtifactMarkdown } from './artifactReportModel'
+import { artifactMarkdownViewContext, artifactViewState } from './artifactViewState'
 
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
@@ -68,72 +69,91 @@ function documentValue(body: ArtifactBody) {
   }
 }
 
+type ArtifactDocumentValue = ReturnType<typeof documentValue>
+
+export function readArtifactDocument(body: ArtifactBody): ArtifactDocumentValue | undefined {
+  try {
+    return documentValue(body)
+  }
+  catch {
+    return undefined
+  }
+}
+
+export function artifactDocumentHasData(document: ArtifactDocumentValue | undefined): boolean {
+  switch (document?.kind) {
+    case 'table':
+      return true
+    case 'chart':
+      return chartHasData(document.value)
+    case 'report':
+      return artifactReportHasData(document.value)
+    default:
+      return false
+  }
+}
+
 export function ArtifactDocument(props: {
   workerId: string
   body: ArtifactBody
+  document: ArtifactDocumentValue | undefined
   visible: boolean
   dataOnly?: boolean
 }): JSX.Element {
-  const value = createMemo(() => {
-    try {
-      return documentValue(props.body)
-    }
-    catch {
-      return undefined
-    }
-  })
-  const view = () => artifactViewState(props.workerId, props.body.revision.address?.ref?.revisionId ?? '')
+  const revisionId = () => props.body.revision.address?.ref?.revisionId ?? ''
+  const view = () => artifactViewState(props.workerId, revisionId())
   return (
-    <Show when={value()} fallback={<p role="status">The saved artifact could not be read.</p>}>
+    <Show when={props.document} keyed fallback={<p role="status">The saved artifact could not be read.</p>}>
       {document => (
         <Switch>
-          <Match when={document().kind === 'report'
-            ? (document() as Extract<ReturnType<typeof documentValue>, { kind: 'report' }>).value
-            : undefined}
-          >
+          <Match when={document.kind === 'report' && document.value}>
             {report => <ArtifactReportBody report={report()} revisionOrdinal={props.body.revision.ordinal} visible={props.visible} view={view()} dataOnly={props.dataOnly === true} />}
           </Match>
-          <Match when={document().kind === 'chart'
-            ? (document() as Extract<ReturnType<typeof documentValue>, { kind: 'chart' }>).value
-            : undefined}
-          >
-            {chart => <ChartResultBody source={chart()} />}
+          <Match when={document.kind === 'chart' && document.value}>
+            {chart => <ChartResultBody source={chart()} dataOnly={props.dataOnly} />}
           </Match>
-          <Match when={document().kind === 'table'
-            ? (document() as Extract<ReturnType<typeof documentValue>, { kind: 'table' }>).value
-            : undefined}
-          >
+          <Match when={document.kind === 'table' && document.value}>
             {table => (
-              <>
-                <ArtifactTable table={table()} />
-                <CopyDelimitedMarkdown table={table()} />
-              </>
+              <ArtifactDelimitedTable table={table()} workerId={props.workerId} revisionId={revisionId()} />
             )}
           </Match>
-          <Match when={document().kind === 'markdown'}>
-            <MarkdownText
-              text={(document() as Extract<ReturnType<typeof documentValue>, { kind: 'markdown' }>).value}
-              context={{ sourceViewInParent: props.body.revision.kind === ArtifactKind.MERMAID }}
-            />
+          <Match when={document.kind === 'markdown'
+            ? document
+            : undefined}
+          >
+            {markdown => (
+              <MarkdownText
+                text={markdown().value}
+                context={{
+                  ...artifactMarkdownViewContext(view(), 'document'),
+                  sourceViewInParent: props.body.revision.kind === ArtifactKind.MERMAID,
+                }}
+              />
+            )}
           </Match>
-          <Match when={document().kind === 'html'}>
+          <Match when={document.kind === 'html'}>
             <ArtifactHtmlPreview bytes={props.body.bytes} visible={props.visible} />
           </Match>
-          <Match when={document().kind === 'image'}>
+          <Match when={document.kind === 'image'}>
             <ArtifactRaster
               bytes={props.body.bytes}
               mediaType={props.body.revision.mediaType}
               title={props.body.revision.title}
               visible={props.visible}
+              view={view()}
             />
           </Match>
-          <Match when={document().kind === 'binary'}>
+          <Match when={document.kind === 'binary'}>
             <p>
               {props.body.revision.fileName || props.body.revision.title}
               {' '}
               ·
               {' '}
               {props.body.revision.mediaType}
+              {' '}
+              ·
+              {' '}
+              {formatBytes(props.body.bytes.byteLength)}
             </p>
           </Match>
         </Switch>

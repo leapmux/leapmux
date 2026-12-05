@@ -266,7 +266,7 @@ func laggedRetentionWatermark(maxHlc, compactionWatermark *leapmuxv1.HLC, ttl ti
 // (first.Physical, first.Logical+i, first.ClientId) since the manager
 // minted contiguous-logical HLCs at commit time within a single Tick
 // window.
-func makeDedupHitResult(batch *leapmuxv1.OpBatch, row *RecentBatchRecord, epoch int64) *leapmuxv1.BatchResult {
+func makeDedupHitResult(batch *leapmuxv1.OpBatch, row *RecentBatchRecord, epoch int64, reportArtifactPlacements bool) *leapmuxv1.BatchResult {
 	ops := batch.GetOps()
 	first := row.CanonicalFirstHLC
 	committed := make([]*leapmuxv1.CommittedOp, len(ops))
@@ -285,13 +285,18 @@ func makeDedupHitResult(batch *leapmuxv1.OpBatch, row *RecentBatchRecord, epoch 
 		Logical:  first.GetLogical() + row.OpCount - 1,
 		ClientId: first.GetClientId(),
 	}
+	var placements map[string]*leapmuxv1.LayoutTabPlacement
+	if reportArtifactPlacements {
+		placements = row.ClosedArtifactPlacements
+	}
 	return &leapmuxv1.BatchResult{
 		BatchId: batch.GetBatchId(),
 		Outcome: &leapmuxv1.BatchResult_Committed{
 			Committed: &leapmuxv1.BatchCommitted{
-				Committed: committed,
-				MaxHlc:    max,
-				Epoch:     epoch,
+				Committed:                committed,
+				MaxHlc:                   max,
+				Epoch:                    epoch,
+				ClosedArtifactPlacements: placements,
 			},
 		},
 	}

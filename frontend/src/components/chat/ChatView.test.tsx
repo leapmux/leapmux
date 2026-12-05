@@ -442,6 +442,12 @@ vi.mock('./useChatVirtualizer', async () => {
           version()
           return virtualizerState.range
         },
+        isInViewport: (id: string) => {
+          version()
+          const index = indexOfId(id)
+          const { start, end } = virtualizerState.range
+          return index >= start && index < end
+        },
         geometryVersion: version,
         totalHeight: () => totalHeight,
         layoutShift: () => virtualizerState.layoutShift,
@@ -6494,6 +6500,49 @@ describe('chat view virtualized with stubbed deps', () => {
       fireEvent.click(backBtn)
       await Promise.resolve()
       expect(queryByTestId('chat-episode-header-step-buttons')).toBeNull()
+    })
+
+    it('records the timeline Back target when the exact artifact source lands', async () => {
+      let api!: ChatScrollApi
+      const { getByTestId } = render(() => (
+        <ChatView
+          messages={[
+            message('m1', 1),
+            message('m5', 5),
+          ]}
+          timeline={buildTimeline({
+            minSeq: 1n,
+            maxSeq: 5n,
+            landmarks: [
+              lm(1, LandmarkKind.USER_MESSAGE),
+              lm(5, LandmarkKind.USER_MESSAGE),
+            ],
+          })}
+          onScrollApiReady={(ready) => { api = ready }}
+        />
+      ))
+      admitRows()
+      const scroll = mockState.scrollStub as {
+        getScrollState: () => unknown
+        jumpToLoadedMessage: ReturnType<typeof vi.fn>
+        scrollToBottom: ReturnType<typeof vi.fn>
+      }
+      scroll.getScrollState = () => ({ atBottom: true, hasMoreNewer: false })
+      scroll.jumpToLoadedMessage = vi.fn(async () => {
+        scroll.getScrollState = () => ({
+          atBottom: false,
+          hasMoreNewer: false,
+          anchor: { id: 'm1', seq: 1n, offsetWithinRow: 0 },
+        })
+        return 'moved' as const
+      })
+
+      expect(await api.jumpToMessage?.(1n, 'm1')).toBe('found')
+      expect(scroll.jumpToLoadedMessage).toHaveBeenCalledExactlyOnceWith(1n, 'm1')
+      const back = getByTestId('chat-episode-header-back')
+      expect(back).toBeEnabled()
+      fireEvent.click(back)
+      expect(scroll.scrollToBottom).toHaveBeenCalledOnce()
     })
 
     it('reports read position on wheel, header pointerdown, and api.step, and not on bare scroll', async () => {

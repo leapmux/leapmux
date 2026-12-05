@@ -17,7 +17,9 @@ Publish, download, and manage saved artifacts.
 
 ### `leapmux artifact publish`
 
-Publish an artifact in the current agent turn.
+Run this command in an agent tab with LEAPMUX_ARTIFACTS=1. The command uses its local socket and token. It rejects `--hub`, `--ssh`, and `--via-worker`.
+
+`--kind` defines how the Worker reads the source bytes. `--format` defines how the command prints the publication receipt.
 
 _Mutates state._
 
@@ -41,7 +43,9 @@ leapmux artifact publish --kind csv --input timings.csv --request-id timings-1 -
 
 ### `leapmux artifact revise`
 
-Publish a revision from an exact base in the current agent turn.
+Pass exactly one of `--source-message` and `--source-tab` to identify the base. The Worker requires an exact source message from the current agent's transcript on this local route. The Worker accepts saved tabs only on direct owner reads.
+
+Run this command in an agent tab with LEAPMUX_ARTIFACTS=1. The command uses its local socket and token. It rejects `--hub`, `--ssh`, and `--via-worker`. `--kind` defines the source format and defaults to the base kind. `--format` defines how the command prints the publication receipt.
 
 _Mutates state._
 
@@ -68,7 +72,9 @@ leapmux artifact revise a1 --base-revision r1 --source-message m1 --input report
 
 ### `leapmux artifact get`
 
-Download the original bytes of an exact artifact revision.
+Pass exactly one of `--source-message` and `--source-tab`. A read from an agent tab requires an exact source message in that agent's transcript. A read using a saved tab requires a direct owner session to the Worker.
+
+The command verifies the full download before writing any bytes. A successful `--output` path replaces that file. Use `--output` - for raw bytes on stdout.
 
 ```text
 leapmux artifact get <artifact> [flags]
@@ -102,7 +108,7 @@ leapmux artifact report-schema
 
 ### `leapmux artifact close-view`
 
-Close a saved artifact tab by exact Worker and tab IDs.
+Close the saved tab through a direct Hub session. The command rejects `--ssh` and `--via-worker`.
 
 _Mutates state._
 

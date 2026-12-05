@@ -208,7 +208,8 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 		ID: "snapshot-1", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY,
 		SchemaVersion: 1, MediaType: "application/octet-stream",
 		Source: []byte{4}, UncompressedSize: 1, Sha256: make([]byte, 32),
-		ContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
+		ContentCompression:         leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
+		MarkdownPreviewCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
 	}))
 	_, err = queries.AppendArtifactRevision(ctx, gendb.AppendArtifactRevisionParams{
 		ID: "revision-1", ArtifactID: "family-1", SnapshotID: "snapshot-1",

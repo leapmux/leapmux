@@ -3,16 +3,16 @@ import type { artifactViewState } from './artifactViewState'
 import type { ArtifactReport, ArtifactReportBlock, ArtifactReportRow, ArtifactReportTable } from '~/generated/proto/leapmux/v1/artifact_report_pb'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { MarkdownText } from '~/components/chat/MarkdownText'
-import { readArtifactChart } from '~/components/chat/model/artifactChart'
 import { ChartResultBody } from '~/components/chat/results/chartResult'
 import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
 import { saveBytesFile } from '~/lib/fileDownload'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { artifactTableDownloadName, exportArtifactTableCsv } from './artifactExport'
 import { ArtifactGraph } from './ArtifactGraph'
-import { fencedArtifactMarkdown, filterCellKey, filterOptions, projectTableChart } from './artifactReportModel'
+import { ALL_FILTER_VALUES_LABEL, fencedArtifactMarkdown, filterCellKey, filterOptions, fixedReportChart, projectTableChart, reportDataChart } from './artifactReportModel'
 import { artifactStack, artifactSummary, artifactTitle, artifactToolbar } from './artifacts.css'
 import { artifactCellValue, ArtifactTable } from './ArtifactTable'
+import { artifactMarkdownViewContext, artifactViewKey } from './artifactViewState'
 
 type State = ReturnType<typeof artifactViewState>
 
@@ -29,7 +29,7 @@ export function ArtifactReportBody(props: {
     const filters = props.report.filters
       .filter(filter => filter.tableId === table.id)
       .flatMap((filter) => {
-        const value = props.view.state.filters[filter.id]
+        const value = props.view.state.filters[artifactViewKey(filter.id)]
         if (value === undefined)
           return []
         const index = table.columns.findIndex(column => column.id === filter.columnId)
@@ -70,8 +70,8 @@ export function ArtifactReportBody(props: {
       rows={visibleRows(table)}
       selected={selectedRowId(table.id)}
       onSelect={rowId => selectRow(table.id, rowId)}
-      sort={props.view.state.sorts[table.id]}
-      onSort={next => props.view.setState('sorts', table.id, next)}
+      sort={props.view.state.sorts[artifactViewKey(table.id)]}
+      onSort={next => props.view.setState('sorts', artifactViewKey(table.id), next)}
     />
   )
 
@@ -95,9 +95,9 @@ export function ArtifactReportBody(props: {
   const renderBlock = (block: ArtifactReportBlock): JSX.Element => {
     switch (block.body.case) {
       case 'markdown':
-        return <MarkdownText text={block.body.value} />
+        return <MarkdownText text={block.body.value} context={artifactMarkdownViewContext(props.view, block.id)} />
       case 'mermaid':
-        return <MarkdownText text={fencedArtifactMarkdown('mermaid', block.body.value)} />
+        return <MarkdownText text={fencedArtifactMarkdown('mermaid', block.body.value)} context={artifactMarkdownViewContext(props.view, block.id)} />
       case 'metric':
         return (
           <p>
@@ -116,8 +116,12 @@ export function ArtifactReportBody(props: {
       }
       case 'chart': {
         const source = block.body.value.source
-        if (source.case === 'snapshot')
-          return <ChartResultBody source={readArtifactChart(source.value)} />
+        const sectionTitle = props.report.blocks.length > 1
+          ? block.title
+          : undefined
+        const chart = fixedReportChart(block)
+        if (chart !== undefined)
+          return <ChartResultBody source={chart} sectionTitle={sectionTitle} />
         if (source.case !== 'table')
           return null
         return (
@@ -126,6 +130,7 @@ export function ArtifactReportBody(props: {
               <>
                 <ChartResultBody
                   source={projectTableChart(source.value, table(), visibleRows(table()), block.title)}
+                  sectionTitle={sectionTitle}
                   selection={{
                     get selectedIndex() {
                       const selected = selectedRowId(table().id)
@@ -159,9 +164,9 @@ export function ArtifactReportBody(props: {
             visible={props.visible}
             reducedMotion={prefersReducedMotion()}
             playback={props.view.playback}
-            index={props.view.state.steps[block.id] ?? 0}
+            index={props.view.state.steps[artifactViewKey(block.id)] ?? 0}
             onStep={(index) => {
-              props.view.setState('steps', block.id, index)
+              props.view.setState('steps', artifactViewKey(block.id), index)
               const rowId = graph.steps[index]?.rowId
               if (rowId && graph.selectionTableId)
                 selectRow(graph.selectionTableId, rowId)
@@ -188,8 +193,8 @@ export function ArtifactReportBody(props: {
                   <ArtifactFilter
                     label={filter.label}
                     options={filterOptions(table(), filter.columnId)}
-                    value={props.view.state.filters[filter.id]}
-                    select={value => props.view.setState('filters', filter.id, value)}
+                    value={props.view.state.filters[artifactViewKey(filter.id)]}
+                    select={value => props.view.setState('filters', artifactViewKey(filter.id), value)}
                   />
                 )}
               </Show>
@@ -201,17 +206,31 @@ export function ArtifactReportBody(props: {
       <Show
         when={!props.dataOnly}
         fallback={(
-          <For each={props.report.tables}>
-            {table => (
-              <section class={artifactStack} aria-label={table.title}>
-                <div class={artifactToolbar}>
-                  <h3 class={artifactTitle}>{table.title}</h3>
-                  <button type="button" class="outline" disabled={exporting()} onClick={() => void downloadTable(table)}>Download CSV</button>
-                </div>
-                {tableView(table)}
-              </section>
-            )}
-          </For>
+          <>
+            <For each={props.report.tables}>
+              {table => (
+                <section class={artifactStack} aria-label={table.title}>
+                  <div class={artifactToolbar}>
+                    <h3 class={artifactTitle}>{table.title}</h3>
+                    <button type="button" class="outline" disabled={exporting()} onClick={() => void downloadTable(table)}>Download CSV</button>
+                  </div>
+                  {tableView(table)}
+                </section>
+              )}
+            </For>
+            <For each={props.report.blocks}>
+              {block => (
+                <Show when={reportDataChart(block)}>
+                  {chart => (
+                    <section class={artifactStack} aria-label={block.title}>
+                      <h3 class={artifactTitle}>{block.title}</h3>
+                      <ChartResultBody source={chart()} sectionTitle={block.title} dataOnly />
+                    </section>
+                  )}
+                </Show>
+              )}
+            </For>
+          </>
         )}
       >
         <For each={props.report.blocks}>
@@ -250,11 +269,35 @@ function ArtifactFilter(props: {
   select: (value: string | undefined) => void
 }): JSX.Element {
   const [query, setQuery] = createSignal('')
-  const current = () => props.options.find(option => option.id === props.value)?.label ?? 'All'
+  let popover: HTMLElement | undefined
+  let triggerElement: HTMLButtonElement | undefined
+  function choose(value: string | undefined) {
+    props.select(value)
+    if (popover?.matches(':popover-open')) {
+      popover.hidePopover()
+      triggerElement?.focus({ preventScroll: true })
+    }
+  }
+  const options = createMemo(() => props.options)
+  const current = () => options().find(option => option.id === props.value)?.label ?? ALL_FILTER_VALUES_LABEL
   return (
     <DropdownMenu
+      as="div"
+      aria-label={`${props.label} choices`}
+      popoverRef={(element) => { popover = element }}
+      onToggle={(open) => {
+        if (!open)
+          setQuery('')
+      }}
       trigger={trigger => (
-        <button type="button" {...trigger}>
+        <button
+          type="button"
+          {...trigger}
+          ref={(element) => {
+            trigger.ref(element)
+            triggerElement = element
+          }}
+        >
           {props.label}
           {' '}
           {current()}
@@ -267,9 +310,9 @@ function ArtifactFilter(props: {
         value={query()}
         onInput={event => setQuery(event.currentTarget.value)}
       />
-      <DropdownMenuCheckableItem kind="radio" label="All" checked={props.value === undefined} onSelect={() => props.select(undefined)} />
-      <For each={props.options.filter(option => option.label.toLowerCase().includes(query().toLowerCase()))}>
-        {option => <DropdownMenuCheckableItem kind="radio" label={option.label} checked={props.value === option.id} onSelect={() => props.select(option.id)} />}
+      <DropdownMenuCheckableItem kind="radio" label={ALL_FILTER_VALUES_LABEL} checked={props.value === undefined} onSelect={() => choose(undefined)} />
+      <For each={options().filter(option => option.label.toLowerCase().includes(query().toLowerCase()))}>
+        {option => <DropdownMenuCheckableItem kind="radio" label={option.label} checked={props.value === option.id} onSelect={() => choose(option.id)} />}
       </For>
     </DropdownMenu>
   )

@@ -13,10 +13,12 @@ import type {
   RenderedMarkdown,
 } from './markdownSegments'
 import rehypeStringify from 'rehype-stringify'
+import remarkGfm from 'remark-gfm'
 import remarkRehype from 'remark-rehype'
+import remarkStringify from 'remark-stringify'
 import { unified } from 'unified'
 import { SKIP, visit } from 'unist-util-visit'
-import { MAX_ARTIFACT_BLOCKS, MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
+import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { resolveHighlightsLang, tokenizeLines } from './highlightsCore'
 import { isLocalLinkHref, LOCAL_LINK_ATTRIBUTE } from './localLinks'
 import { createMarkdownParser } from './markdownParse'
@@ -65,6 +67,10 @@ interface RichFileData {
 
 /** Singleton HAST fragment stringifier reused across rich-segment extraction. */
 const hastFragmentStringifier = unified().use(rehypeStringify)
+
+const artifactMarkdownStringifier = unified()
+  .use(remarkGfm, { tableCellPadding: false, tablePipeAlign: false })
+  .use(remarkStringify, { fences: true })
 
 function stringifyHastNodes(nodes: readonly RootContent[]): string {
   if (nodes.length === 0)
@@ -152,27 +158,46 @@ function remarkRichBlocks(options: { getProcessor: () => { processSync: (input: 
     const source = String(file.value ?? '')
     let meta: Map<string, RichSlotRecord> | undefined
     let token: string | undefined
-    let candidates = 0
     const encoder = new TextEncoder()
+    let lastOffset = 0
+    let lastByte = 0
 
     const candidateFor = (node: Code | Table, kind: MarkdownArtifactCandidate['kind'], delimitedSource?: string) => {
       const start = node.position?.start.offset
       const end = node.position?.end.offset
-      if (!data.artifactBlocks || depth > 0 || candidates >= MAX_ARTIFACT_BLOCKS
+      if (!data.artifactBlocks || depth > 0
         || start === undefined || end === undefined || start >= end) {
         return undefined
       }
       const body = delimitedSource ?? source.slice(start, end)
       if (body === '' || body.length > MAX_ARTIFACT_MARKUP_BYTES || encoder.encode(body).length > MAX_ARTIFACT_MARKUP_BYTES)
         return undefined
-      const startByte = encoder.encode(source.slice(0, start)).length
+      // The exact slice starts at the block token. Container markers and indentation
+      // remain on its later lines, so the preview serializes the already parsed block.
+      const markdownPreview = delimitedSource === undefined && node.position?.start.column !== 1
+        ? artifactMarkdownStringifier.stringify({
+            type: 'root',
+            children: [node],
+          })
+        : undefined
+      if (markdownPreview !== undefined && encoder.encode(markdownPreview).length > MAX_ARTIFACT_MARKUP_BYTES)
+        return undefined
+      // The traversal visits blocks in source order. Reuse the previous byte
+      // offset to avoid encoding the entire prefix for every block.
+      const startByte = start >= lastOffset
+        ? lastByte + encoder.encode(source.slice(lastOffset, start)).length
+        : encoder.encode(source.slice(0, start)).length
       const endByte = startByte + encoder.encode(source.slice(start, end)).length
-      candidates++
+      lastOffset = end
+      lastByte = endByte
       return {
         kind,
         startByte,
         endByte,
         source: body,
+        ...(markdownPreview === undefined
+          ? {}
+          : { markdownPreview }),
       }
     }
 
@@ -253,7 +278,24 @@ function remarkRichBlocks(options: { getProcessor: () => { processSync: (input: 
         return [SKIP, index + 1]
       }
 
-      if ((node.lang === 'csv' || node.lang === 'tsv') && isCodeFenceClosed(source, node)) {
+      if (data.artifactBlocks && (node.lang === 'csv' || node.lang === 'tsv') && isCodeFenceClosed(source, node, true)) {
+        const diagnostic = node.value.trim() === ''
+          ? 'The table requires a header.'
+          : encoder.encode(node.value).length > MAX_ARTIFACT_MARKUP_BYTES
+            ? `The table exceeds the ${MAX_ARTIFACT_MARKUP_BYTES}-byte limit.`
+            : undefined
+        if (diagnostic !== undefined) {
+          parent.children.splice(index + 1, 0, {
+            type: 'paragraph',
+            data: {
+              hProperties: { role: 'status' },
+            },
+            children: [
+              { type: 'text', value: diagnostic },
+            ],
+          })
+          return [SKIP, index + 2]
+        }
         const artifact = candidateFor(node, node.lang, node.value)
         if (artifact === undefined)
           return undefined

@@ -1,6 +1,7 @@
 package db_test
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	"testing"
 	"time"
@@ -25,15 +26,18 @@ func TestArtifactStorageCollectsOnlyExpiredUnreferencedFamilies(t *testing.T) {
 	q := db.New(connection)
 	expired := sqltime.NewSQLiteTime(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	cutoff := sqltime.NewSQLiteTime(time.Date(2026, 1, 8, 0, 0, 0, 0, time.UTC))
+	body := []byte{0, 255}
+	digest := sha256.Sum256(body)
 	require.NoError(t, q.CreateArtifactSnapshot(ctx, db.CreateArtifactSnapshotParams{
-		ID:                 "shared",
-		Kind:               leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY,
-		SchemaVersion:      1,
-		MediaType:          "application/octet-stream",
-		Source:             []byte{0, 255},
-		ContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
-		UncompressedSize:   2,
-		Sha256:             make([]byte, 32),
+		ID:                         "shared",
+		Kind:                       leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY,
+		SchemaVersion:              1,
+		MediaType:                  "application/octet-stream",
+		Source:                     body,
+		ContentCompression:         leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
+		UncompressedSize:           int64(len(body)),
+		Sha256:                     digest[:],
+		MarkdownPreviewCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
 	}))
 	for _, family := range []struct {
 		id   string
@@ -64,6 +68,22 @@ func TestArtifactStorageCollectsOnlyExpiredUnreferencedFamilies(t *testing.T) {
 	require.NoError(t, q.BindArtifactMessage(ctx, db.BindArtifactMessageParams{
 		MessageID: "reply", BlockLocator: "published", RevisionID: "message-v1",
 	}))
+	const promoted = "message-v2"
+	_, err = q.AppendArtifactRevision(ctx, db.AppendArtifactRevisionParams{
+		ID: promoted, ArtifactID: "message", SnapshotID: "shared", Title: "Promoted results", CreatedAt: expired,
+	})
+	require.NoError(t, err)
+	require.NoError(t, q.BindArtifactMessage(ctx, db.BindArtifactMessageParams{
+		MessageID: "reply", BlockLocator: "md:v1:0:0:20", RevisionID: "viewer-v1",
+	}))
+	require.NoError(t, q.BindArtifactMessage(ctx, db.BindArtifactMessageParams{
+		MessageID: "reply", BlockLocator: "linked:message-v1", RevisionID: promoted,
+	}))
+	require.NoError(t, q.CreateArtifactRevisionLink(ctx, db.CreateArtifactRevisionLinkParams{
+		BaseRevisionID: "message-v1", CandidateRevisionID: "viewer-v1",
+		CandidateMessageID: "reply", PromotedRevisionID: promoted,
+	}))
+
 	for _, tab := range []struct {
 		id   string
 		kind leapmuxv1.TabType
@@ -102,7 +122,7 @@ func TestArtifactStorageCollectsOnlyExpiredUnreferencedFamilies(t *testing.T) {
 		require.NoError(t, tx.Commit())
 	}
 	sweep(cutoff, 1, 0)
-	for _, revisionID := range []string{"message-v1", "viewer-v1", "at-cutoff-v1"} {
+	for _, revisionID := range []string{"message-v1", promoted, "viewer-v1", "at-cutoff-v1"} {
 		_, err := q.GetArtifactRevision(ctx, db.GetArtifactRevisionParams{OwnerUserID: "user", ID: revisionID})
 		require.NoError(t, err)
 	}
@@ -113,6 +133,19 @@ func TestArtifactStorageCollectsOnlyExpiredUnreferencedFamilies(t *testing.T) {
 	require.NoError(t, err)
 	_, err = q.GetArtifactHead(ctx, "viewer")
 	require.NoError(t, err, "closing a viewer only releases its reference")
+	staleLink, err := q.GetArtifactRevisionLink(ctx, "message-v1")
+	require.NoError(t, err, "removing the source and viewer leaves the receipt until collection")
+	assert.Equal(t, promoted, staleLink.PromotedRevisionID)
 	sweep(cutoff, 2, 0)
+	_, err = q.GetArtifactRevisionLink(ctx, "message-v1")
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	_, err = q.GetArtifactHead(ctx, "message")
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	_, err = q.GetArtifactHead(ctx, "viewer")
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	retained, err := q.GetArtifactRevision(ctx, db.GetArtifactRevisionParams{OwnerUserID: "user", ID: "at-cutoff-v1"})
+	require.NoError(t, err)
+	assert.Equal(t, body, retained.ArtifactSnapshot.Source)
+	assert.Equal(t, digest[:], retained.ArtifactSnapshot.Sha256)
 	sweep(sqltime.NewSQLiteTime(time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC)), 1, 1)
 }

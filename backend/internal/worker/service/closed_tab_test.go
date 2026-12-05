@@ -232,12 +232,13 @@ func (w *testResponseWriter) streamsSnapshot() []*leapmuxv1.InnerStreamMessage {
 type setupOption func(*setupConfig)
 
 type setupConfig struct {
-	remoteIPC      ControlIPCFactory
-	rewriteQuery   func(string) string
-	clock          quartz.Clock
-	terminalClock  quartz.Clock
-	maxMessageSize int
-	registry       *agent.Registry
+	remoteIPC                    ControlIPCFactory
+	rewriteQuery                 func(string) string
+	clock                        quartz.Clock
+	terminalClock                quartz.Clock
+	maxMessageSize               int
+	registry                     *agent.Registry
+	beforeArtifactDiscoveryWrite func()
 }
 
 // withTerminalClock builds the Service's terminal Manager on clock, so a test
@@ -400,6 +401,7 @@ func setupTestService(t *testing.T, opts ...setupOption) (*Service, *testService
 	// database close registered above.
 	t.Cleanup(svc.InputQueue.StopAndWait)
 	svc.ControlIPC = cfg.remoteIPC
+	svc.beforeArtifactDiscoveryWriteFn = cfg.beforeArtifactDiscoveryWrite
 	// Before RegisterAll, exactly like every other field of Service: the
 	// struct's own contract makes that the last point at which a write is
 	// ordered ahead of every handler goroutine.

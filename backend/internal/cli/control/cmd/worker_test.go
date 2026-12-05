@@ -24,6 +24,7 @@ import (
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/util/timefmt"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -892,4 +893,20 @@ func TestProbeWorkerNamesAndSshTargets_ProbesOnlineWorkersInParallel(t *testing.
 	assert.NotContains(t, names, "wrk-offline")
 	assert.Equal(t, "gpu-box", targets["wrk-non-gw-1"])
 	assert.Equal(t, int32(3), h.opens.Load(), "must dial each online worker once and skip offline workers")
+}
+
+func TestGuardBulkCloseSkipsOfflineArtifactViewer(t *testing.T) {
+	isolateCLIEnv(t)
+	server := connect.NewServer()
+	leapmuxv1connect.RegisterChannelServiceHandler(server, offlineWorkerHub{})
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(0))
+	srv := hubtransporttest.NewServer(t, mux)
+	client, err := control.NewClientOrAnonymous(srv.URL)
+	require.NoError(t, err)
+	const id = "saved-artifact"
+	state := newStateBuilder().tabOnWorker(id, "tile", fullTestID("offline-worker"), leapmuxv1.TabType_TAB_TYPE_ARTIFACT).st
+	cc := &crdtCall{ctx: t.Context(), c: client, bs: &CRDTBootstrap{State: state}}
+	refs := []crdt.TabRef{{TabID: id, TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT}}
+	require.NoError(t, guardBulkCloseTabs(nil, cc, refs, false))
 }

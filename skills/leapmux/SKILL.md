@@ -1,6 +1,6 @@
 ---
 name: leapmux
-description: Foundational reference for driving LeapMux tabs, workspaces, coding agents, terminals, worktrees, and Workers via the `leapmux` CLI. Activate when running inside a LeapMux tab (`$LEAPMUX_CONTROL_SOCK`) or when the user explicitly asks to inspect or control LeapMux. Do not activate for ordinary local shell or subagent tasks unrelated to LeapMux. Use this skill to publish or revise an artifact such as a saved report or file during an active LeapMux agent turn.
+description: Foundational reference for driving LeapMux tabs, workspaces, coding agents, terminals, worktrees, and Workers via the `leapmux` CLI. Activate when running inside a LeapMux tab (`$LEAPMUX_CONTROL_SOCK`) or when the user explicitly asks to inspect or control LeapMux. Do not activate for ordinary local shell or subagent tasks unrelated to LeapMux.
 ---
 
 # LeapMux Control Reference

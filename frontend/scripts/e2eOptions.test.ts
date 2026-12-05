@@ -119,7 +119,16 @@ describe('parseE2EOptions', () => {
       '--project=mock-chromium',
       'provider/file.spec.ts',
     ]
-    expect(parseE2EOptions(args, 10)).toMatchObject({ playwrightArgs: args, reporters: 'json', outputDir: 'folder with spaces' })
+    expect(parseE2EOptions(args, 10)).toMatchObject({
+      playwrightArgs: args,
+      projects: ['mock-chromium'],
+      reporters: 'json',
+      outputDir: 'folder with spaces',
+    })
+  })
+
+  it('counts a positional after an attached project as a file filter for --failed-files', () => {
+    expect(() => parseE2EOptions(['--failed-files', '--project=mock-chromium', 'artifact-webkit'], 10)).toThrow('--failed-files')
   })
 
   it('keeps filters after the argument separator unchanged', () => {
@@ -461,8 +470,8 @@ describe('parseE2EOptions failed files', () => {
       args: [
         '--failed-files',
         '--project=one',
-        'two',
-        'three',
+        '--project=two',
+        '--project=three',
       ],
     },
     {
@@ -848,6 +857,10 @@ describe('shardSelectionArgs', () => {
     },
     {
       args: ['--project=one', '--reporter=json', 'a.spec.ts'],
+      expected: ['a.spec.ts', '--project=one'],
+    },
+    {
+      args: ['--project=one', 'a.spec.ts', '--reporter=json'],
       expected: ['a.spec.ts', '--project=one'],
     },
     {

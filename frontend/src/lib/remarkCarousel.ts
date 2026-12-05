@@ -79,17 +79,17 @@ export function splitCarouselSlides(raw: string): string[] {
  * lacks position offsets, or is closed implicitly by trailing content after
  * its end offset), and `false` for an unclosed streaming fence at EOF.
  */
-export function isCodeFenceClosed(source: string, node: Code): boolean {
+export function isCodeFenceClosed(source: string, node: Code, requireExplicit = false): boolean {
   const startOffset = node.position?.start?.offset
   const endOffset = node.position?.end?.offset
   if (startOffset === undefined || endOffset === undefined)
-    return true
+    return !requireExplicit
 
   const slice = source.slice(startOffset, endOffset)
   const lines = slice.split(/\r?\n/)
   const openingMatch = OPENING_FENCE_RE.exec(lines[0] ?? '')
   if (!openingMatch)
-    return true
+    return !requireExplicit
 
   const fence = openingMatch[1]!
   const fenceChar = fence[0]!
@@ -105,6 +105,9 @@ export function isCodeFenceClosed(source: string, node: Code): boolean {
     if (closingRe.test(lines[lines.length - 1]!))
       return true
   }
+
+  if (requireExplicit)
+    return false
 
   // Without an explicit closing fence, check whether trailing text past
   // `endOffset` implicitly closed the fence (such as exiting a blockquote or

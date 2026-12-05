@@ -77,6 +77,9 @@ func (definitions reportSchemaBuilder) message(descriptor protoreflect.MessageDe
 		for alternative := 0; alternative < oneof.Fields().Len(); alternative++ {
 			choices = append(choices, reportSchemaObject{"required": []string{oneof.Fields().Get(alternative).JSONName()}})
 		}
+		if oneof.FullName() == "leapmux.v1.ArtifactReportCell.value" {
+			choices = append(choices, reportSchemaObject{"not": reportSchemaObject{"anyOf": choices}})
+		}
 		constraints = append(constraints, reportSchemaObject{"oneOf": choices})
 	}
 	if len(constraints) > 0 {

@@ -329,6 +329,28 @@ func TestRunWindowClose_DirtyWorktreeGuard(t *testing.T) {
 	assert.Len(t, hub.submitted, 1)
 }
 
+func TestRunWindowClose_DoesNotProbeAnOfflineArtifactWorker(t *testing.T) {
+	state := floatingWindowFixture()
+	state.Tabs["artifact"] = &leapmuxv1.TabRecord{
+		TabId:    "artifact",
+		TabType:  leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
+		TileId:   &leapmuxv1.LWWString{Value: "fw-a"},
+		Position: &leapmuxv1.LWWString{Value: "z"},
+		WorkerId: &leapmuxv1.LWWString{Value: "offline-worker"},
+	}
+	hub := &opCaptureHub{recordingHub: &recordingHub{materialized: state}}
+	startCustomSpawnIPC(t, hub, &closeDispatcher{})
+
+	data := runControl(t, "window", "close", "win-1234").Data(t)
+	require.Equal(t, float64(4), data["tabs_closed"])
+	require.Len(t, hub.submitted, 1)
+	next := validateOpsAgainstMaterialized(t, state, hub.submitted[0])
+	for _, id := range []string{"artifact", "tab-1", "tab-2", "tab-3"} {
+		require.False(t, crdt.HLCIsZero(next.Tabs[id].GetTombstoneAt()), id)
+	}
+	require.False(t, crdt.HLCIsZero(next.FloatingWindows["win-1234"].GetTombstoneAt()))
+}
+
 // EFFICIENCY-21: window list aggregates subtree tab counts in one pass and
 // filters by workspace when an argument is supplied.
 func TestRunWindowList_CountsSubtreeTabsAndFiltersWorkspace(t *testing.T) {

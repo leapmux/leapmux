@@ -44,13 +44,18 @@ func newArtifactCommand() *cobra.Command {
 	group := cli.Group("artifact", "Publish, download, and manage saved artifacts",
 		newArtifactPublishCommand(), newArtifactReviseCommand(), newArtifactGetCommand(),
 		newArtifactReportSchemaCommand(), newArtifactCloseViewCommand())
-	group.Long = "Publish artifacts in the current agent turn when LEAPMUX_ARTIFACTS=1. Download an exact revision from an authorized source message or saved tab."
+	group.Long = "Publish artifacts through the current agent tab socket when LEAPMUX_ARTIFACTS=1. Download an exact revision from an authorized source message or saved tab."
 	return group
 }
 
 func newArtifactPublishCommand() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use: "publish", Short: "Publish an artifact in the current agent turn", Mutates: true,
+		Long: `Run this command in an agent tab with LEAPMUX_ARTIFACTS=1. The command uses
+its local socket and token. It rejects --hub, --ssh, and --via-worker.
+
+--kind defines how the Worker reads the source bytes. --format defines how
+the command prints the publication receipt.`,
 		Examples: []cli.Example{{Command: "leapmux artifact publish --kind csv --input timings.csv --request-id timings-1 --json"}},
 		Flags: func(fs *pflag.FlagSet) {
 			addArtifactPublicationFlags(fs)
@@ -63,6 +68,15 @@ func newArtifactPublishCommand() *cobra.Command {
 func newArtifactReviseCommand() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use: "revise <artifact>", Short: "Publish a revision from an exact base in the current agent turn", Mutates: true,
+		Long: `Pass exactly one of --source-message and --source-tab to identify the base.
+The Worker requires an exact source message from the current agent's
+transcript on this local route. The Worker accepts saved tabs only on
+direct owner reads.
+
+Run this command in an agent tab with LEAPMUX_ARTIFACTS=1. The command uses
+its local socket and token. It rejects --hub, --ssh, and --via-worker.
+--kind defines the source format and defaults to the base kind. --format
+defines how the command prints the publication receipt.`,
 		Examples: []cli.Example{{Command: "leapmux artifact revise a1 --base-revision r1 --source-message m1 --input report.json --request-id run-2 --json"}},
 		Flags: func(fs *pflag.FlagSet) {
 			addArtifactPublicationFlags(fs)
@@ -228,6 +242,12 @@ func readArtifactInput(stdin io.Reader, path string) (data []byte, err error) {
 func newArtifactGetCommand() *cobra.Command {
 	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use: "get <artifact>", Short: "Download the original bytes of an exact artifact revision",
+		Long: `Pass exactly one of --source-message and --source-tab. A read from an agent
+tab requires an exact source message in that agent's transcript. A read
+using a saved tab requires a direct owner session to the Worker.
+
+The command verifies the full download before writing any bytes. A successful
+--output path replaces that file. Use --output - for raw bytes on stdout.`,
 		Examples: []cli.Example{{Command: "leapmux artifact get a1 --revision r1 --source-message m1 --output ci-report.json"}},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.String("revision", "", "exact revision ID")
@@ -289,21 +309,21 @@ func readArtifactTransfer(address *leapmuxv1.ArtifactAddress, fetch func(*leapmu
 	var digest []byte
 	var metadata *leapmuxv1.ArtifactRevision
 	for {
-		const chunkLimit = 64 * 1024
 		r, err := fetch(&leapmuxv1.GetArtifactRequest{
 			Address: address, Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE,
-			Offset: uint64(len(data)), Limit: chunkLimit,
+			Offset: uint64(len(data)), Limit: contracts.MaxArtifactSourceBytes,
 		})
 		if err != nil {
 			return nil, err
 		}
 		total, chunk := r.GetTotalSize(), r.GetChunk()
 		if total == 0 || total > contracts.MaxArtifactSourceBytes || total < uint64(len(data)) ||
-			len(chunk) == 0 || len(chunk) > chunkLimit || uint64(len(chunk)) > total-uint64(len(data)) ||
+			len(chunk) == 0 || uint64(len(chunk)) > total-uint64(len(data)) ||
 			!proto.Equal(r.GetRevision().GetAddress(), address) || r.GetRevision().GetSourceSize() != total ||
 			len(r.GetRepresentationSha256()) != sha256.Size || !bytes.Equal(r.GetRepresentationSha256(), r.GetRevision().GetSha256()) {
 			return nil, errors.New("the Worker returned an invalid artifact range")
 		}
+		// The reply carries live navigation origin separately from immutable revision metadata.
 		if metadata == nil {
 			metadata, digest = proto.CloneOf(r.GetRevision()), slices.Clone(r.GetRepresentationSha256())
 			data = make([]byte, 0, int(total))
@@ -324,6 +344,7 @@ func readArtifactTransfer(address *leapmuxv1.ArtifactAddress, fetch func(*leapmu
 func newArtifactCloseViewCommand() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use: "close-view", Short: "Close a saved artifact tab by exact Worker and tab IDs", Mutates: true, Destructive: true,
+		Long:     "Close the saved tab through a direct Hub session. The command rejects --ssh and --via-worker.",
 		Examples: []cli.Example{{Command: "leapmux artifact close-view --worker-id w1 --tab-id t1"}},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.String("worker-id", "", "exact Worker ID from the artifact viewer")

@@ -49,9 +49,13 @@ Traffic analysis (message timing, sizes, and active Worker mappings) remains vis
 
 ### Saved artifacts and HTML
 
-The Worker stores artifact revisions and their source bytes in its local database. The Hub receives tab placement and opaque tab IDs. Artifact titles, source messages, and bytes travel over the authenticated, encrypted Worker channel. A revision link carries its reference in the URL fragment, which the browser uses after authentication and an access check.
+The Worker stores artifact revisions and their original source bytes in its local SQLite database. It compresses a snapshot only when compression uses less space. **Download original** restores the exact bytes for that revision.
 
-The HTML preview constructs the static document from a restricted set of markup and styles. When a user selects **Run preview**, a dedicated Web Worker executes supported JavaScript with a virtual document and time and memory limits. The script can update that projection through validated messages. Network, clipboard, storage, and filesystem access are unavailable to the script. Closing or hiding the preview terminates its runtime. See [Interactive Artifacts](/docs/using/interactive-artifacts/#open-html) for the preview controls and download behavior.
+Retained transcript messages and open artifact tabs keep references to revisions. A confirmed tab close releases that tab's reference when the Worker applies the confirmation. The Worker's periodic cleanup removes an artifact family when the newest revision is past the normal message retention cutoff and no transcript or view still refers to a revision in the family.
+
+The Hub receives tab placement and opaque tab IDs. Artifact titles, source messages, and bytes travel over the authenticated, encrypted Worker channel. A revision link carries its reference in the URL fragment, which the browser uses after authentication and an access check. A download gives the recipient a file they can keep or share. **Quote** puts an editable excerpt and its context in the Chat draft. Sending that draft publishes it as an ordinary chat message.
+
+The HTML preview constructs the static document from a restricted set of markup and styles. When a user selects **Run preview**, a dedicated Web Worker executes supported JavaScript with a virtual document and time and memory limits. The script can update that projection through validated messages. Network, clipboard, storage, and filesystem access are unavailable to the script. Closing or hiding the preview terminates its runtime. **Download HTML source** exports the authored document for use outside the preview. See [Interactive Artifacts](/docs/using/interactive-artifacts/#open-html) for the preview controls.
 
 ## Worker identity and TOFU pinning
 

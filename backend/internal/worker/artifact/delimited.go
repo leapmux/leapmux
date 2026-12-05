@@ -55,6 +55,10 @@ func ParseDelimitedTable(kind leapmuxv1.ArtifactKind, data []byte) (*leapmuxv1.A
 		if errors.Is(err, io.EOF) {
 			return table, nil
 		}
+		if errors.Is(err, csv.ErrFieldCount) {
+			return nil, invalid("delimited record %d, field %d: expected %d fields, found %d",
+				record+1, min(len(header), len(cells))+1, len(header), len(cells))
+		}
 		if err != nil {
 			return nil, invalid("delimited record %d: %v", record+1, err)
 		}

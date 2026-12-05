@@ -31,9 +31,13 @@ func (svc *Service) authorizeArtifactViewerCreation(ctx context.Context, q *db.Q
 	if _, err := loadArtifactRevision(ctx, q, caller.UserID.String(), address.GetRef()); err != nil {
 		return err
 	}
+	return checkArtifactViewerWorkspace(ctx, q, caller.UserID.String(), address)
+}
+
+func checkArtifactViewerWorkspace(ctx context.Context, q *db.Queries, owner string, address *leapmuxv1.ArtifactAddress) error {
 	source := address.GetSource()
 	if tabID := source.GetTabId(); tabID != "" {
-		payload, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: caller.UserID.String(), TabID: tabID})
+		payload, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: owner, TabID: tabID})
 		if err != nil {
 			return err
 		}
@@ -43,7 +47,7 @@ func (svc *Service) authorizeArtifactViewerCreation(ctx context.Context, q *db.Q
 		return nil
 	}
 	row, err := q.GetArtifactMessageAccess(ctx, db.GetArtifactMessageAccessParams{
-		OwnerUserID: caller.UserID.String(), ArtifactID: address.GetRef().GetArtifactId(), MessageID: source.GetMessageId(),
+		OwnerUserID: owner, ArtifactID: address.GetRef().GetArtifactId(), MessageID: source.GetMessageId(),
 	})
 	if err != nil {
 		return err

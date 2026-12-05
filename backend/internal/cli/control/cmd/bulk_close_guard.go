@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"golang.org/x/sync/errgroup"
@@ -24,7 +25,12 @@ func guardBulkCloseTabs(printer *cli.Printer, cc *crdtCall, tabs []crdt.TabRef, 
 	if allowBusy || len(tabs) == 0 {
 		return nil
 	}
-	byWorker, order, workerless := groupTabsByWorker(tabs, cc.bs.State)
+	// Artifact viewers have no process or checkout. Keep them in the
+	// caller's canonical close batch without contacting their Workers.
+	probeTabs := slices.DeleteFunc(slices.Clone(tabs), func(tab crdt.TabRef) bool {
+		return tab.TabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT
+	})
+	byWorker, order, workerless := groupTabsByWorker(probeTabs, cc.bs.State)
 
 	var probeErrors []error
 	for _, t := range workerless {

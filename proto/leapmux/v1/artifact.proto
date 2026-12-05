@@ -79,6 +79,9 @@ message DiscoveredArtifact {
   bytes source = 4;
   string media_type = 5;
   string file_name = 6;
+  // Normalized Markdown for rendering when the source is nested.
+  // The source remains the exact observed bytes.
+  string markdown_preview = 7;
 }
 message ArtifactDiscoveryBatch {
   string message_id = 1;
@@ -124,6 +127,8 @@ enum ArtifactRepresentation {
   ARTIFACT_REPRESENTATION_UNSPECIFIED = 0;
   ARTIFACT_REPRESENTATION_SOURCE = 1;
   ARTIFACT_REPRESENTATION_DELIMITED_TABLE = 2;
+  // The representation that the saved kind uses for its preview.
+  ARTIFACT_REPRESENTATION_PREVIEW = 3;
 }
 message GetArtifactRequest {
   ArtifactAddress address = 1;
@@ -131,11 +136,19 @@ message GetArtifactRequest {
   uint64 offset = 3;
   uint32 limit = 4;
 }
+message ArtifactOrigin {
+  string agent_id = 1;
+  string message_id = 2;
+  int64 message_seq = 3;
+}
 message GetArtifactResponse {
+  // Range identity excludes the live origin fields in ArtifactRevision.
   ArtifactRevision revision = 1;
   uint64 total_size = 2;
   bytes representation_sha256 = 3;
   bytes chunk = 4;
+  // The current authorized occurrence, if one is still available.
+  ArtifactOrigin origin = 5;
 }
 message ListArtifactRevisionsRequest {
   ArtifactAddress address = 1;

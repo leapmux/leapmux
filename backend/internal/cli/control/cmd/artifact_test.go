@@ -2,19 +2,26 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/worker/artifact"
+	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
 
 func TestArtifactCLIPublishPreservesFilesAndStdin(t *testing.T) {
@@ -39,12 +46,19 @@ func TestArtifactCLIPublishPreservesFilesAndStdin(t *testing.T) {
 	require.Zero(t, result.Code, result.Stderr)
 	calls := worker.recorded()
 	require.Len(t, calls, 2)
-	for index, body := range [][]byte{source, binary} {
+	for index, input := range []struct {
+		kind leapmuxv1.ArtifactKind
+		body []byte
+	}{
+		{kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV, body: source},
+		{kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY, body: binary},
+	} {
 		call := calls[index]
 		assert.Equal(t, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, call.procedure)
 		var request leapmuxv1.PublishArtifactRequest
 		require.NoError(t, proto.Unmarshal(call.payload, &request))
-		assert.Equal(t, body, request.Source)
+		assert.Equal(t, input.body, request.Source)
+		assert.Equal(t, input.kind, request.Kind)
 		if index == 0 {
 			assert.Equal(t, "sample.csv", request.FileName)
 			assert.Equal(t, "csv-1", request.RequestId)
@@ -52,11 +66,72 @@ func TestArtifactCLIPublishPreservesFilesAndStdin(t *testing.T) {
 	}
 }
 
-func TestArtifactCLIInputRefusesOversize(t *testing.T) {
-	t.Parallel()
-	data := bytes.Repeat([]byte{255}, contracts.MaxArtifactSourceBytes+1)
-	_, err := readArtifactInput(bytes.NewReader(data), "-")
-	require.ErrorContains(t, err, "artifact input must contain")
+func TestArtifactCLIPublishRefusesOversizedStdinBeforeRPC(t *testing.T) {
+	worker := &rpcDispatcher{}
+	startRPCIPC(t, &rpcHub{}, worker)
+	result := runControlIn(t, string(bytes.Repeat([]byte{255}, contracts.MaxArtifactSourceBytes+1)),
+		"artifact", "publish", "--kind", "binary", "--input", "-", "--request-id", "oversized")
+	require.NotZero(t, result.Code)
+	assert.Contains(t, result.Stderr, "artifact input must contain")
+	assert.Empty(t, worker.recorded())
+}
+
+func TestArtifactCLIPublicationRequiresCurrentTabSocket(t *testing.T) {
+	worker := &rpcDispatcher{}
+	startRPCIPC(t, &rpcHub{}, worker)
+	args := []string{"artifact", "publish", "--kind", "csv", "--input", "-", "--request-id", "attempt"}
+	for _, flag := range []string{"--hub=https://example.invalid", "--ssh=other", "--via-worker=sibling"} {
+		t.Run(flag, func(t *testing.T) {
+			result := runControlIn(t, "column\r\n", append(append([]string{}, args...), flag)...)
+			require.NotZero(t, result.Code)
+		})
+	}
+	t.Setenv(controlenv.TokenVariable, "")
+	result := runControlIn(t, "column\r\n", args...)
+	require.NotZero(t, result.Code)
+	assert.Contains(t, result.Stderr, "LEAPMUX_ARTIFACTS=1")
+	assert.Empty(t, worker.recorded())
+}
+
+func TestArtifactCLIGetUsesTheExactSourceTab(t *testing.T) {
+	body := []byte("cell")
+	sum := sha256.Sum256(body)
+	var mu sync.Mutex
+	var callers []channel.Caller
+	var calls []*leapmuxv1.GetArtifactRequest
+	startRPCIPC(t, &rpcHub{}, funcDispatcher(func(_ context.Context, caller channel.Caller, incoming *leapmuxv1.InnerRpcRequest, writer channel.ResponseWriter) {
+		request := new(leapmuxv1.GetArtifactRequest)
+		if err := proto.Unmarshal(incoming.GetPayload(), request); err != nil {
+			_ = writer.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		mu.Lock()
+		calls, callers = append(calls, request), append(callers, caller)
+		mu.Unlock()
+		writeProtoResponse(writer, &leapmuxv1.GetArtifactResponse{
+			Revision:  &leapmuxv1.ArtifactRevision{Address: request.Address, SourceSize: uint64(len(body)), Sha256: sum[:]},
+			TotalSize: uint64(len(body)), RepresentationSha256: sum[:], Chunk: body,
+		})
+	}))
+	prefix := []string{"artifact", "get", "a1", "--revision", "r1"}
+	for _, flags := range [][]string{nil, {"--source-tab", ""}, {"--source-message", "message", "--source-tab", "tab"}} {
+		result := runControlText(t, append(prefix, flags...)...)
+		require.NotZero(t, result.Code)
+		assert.Contains(t, result.Stderr, "specify exactly one")
+	}
+	result := runControlText(t, append(prefix, "--source-tab", "tab")...)
+	require.Zero(t, result.Code, result.Stderr)
+	assert.Equal(t, string(body), result.Stdout)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, calls, 1)
+	assert.Equal(t, "a1", calls[0].Address.GetRef().GetArtifactId())
+	assert.Equal(t, "r1", calls[0].Address.GetRef().GetRevisionId())
+	assert.Equal(t, "tab", calls[0].Address.GetSource().GetTabId())
+	assert.Empty(t, calls[0].Address.GetSource().GetMessageId())
+	require.Len(t, callers, 1)
+	assert.True(t, callers[0].LocalControl)
+	assert.Equal(t, "agent-1", callers[0].SourceTabID)
 }
 
 func TestArtifactCLIGetVerifiesEveryChunkBeforeWriting(t *testing.T) {
@@ -91,6 +166,48 @@ func TestArtifactCLIGetVerifiesEveryChunkBeforeWriting(t *testing.T) {
 	}
 }
 
+func TestArtifactCLIGetKeepsMetadataChecksWhenTheNavigationOriginDisappears(t *testing.T) {
+	t.Parallel()
+	body := []byte("data")
+	sum := sha256.Sum256(body)
+	address := &leapmuxv1.ArtifactAddress{
+		Ref:    &leapmuxv1.ArtifactRef{ArtifactId: "artifact", RevisionId: "revision"},
+		Source: &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_TabId{TabId: "saved-tab"}},
+	}
+	for _, test := range []struct {
+		name        string
+		changeTitle bool
+	}{
+		{name: "same metadata"},
+		{name: "different title", changeTitle: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			data, err := readArtifactTransfer(address, func(req *leapmuxv1.GetArtifactRequest) (*leapmuxv1.GetArtifactResponse, error) {
+				revision := &leapmuxv1.ArtifactRevision{
+					Address: address, SourceSize: uint64(len(body)), Sha256: sum[:], Title: "Measurement",
+				}
+				reply := &leapmuxv1.GetArtifactResponse{
+					Revision: revision, TotalSize: uint64(len(body)), RepresentationSha256: sum[:],
+					Chunk: body[req.Offset : req.Offset+2],
+				}
+				if req.Offset == 0 {
+					reply.Origin = &leapmuxv1.ArtifactOrigin{AgentId: "agent", MessageId: "message", MessageSeq: 1}
+				} else if test.changeTitle {
+					revision.Title = "Changed measurement"
+				}
+				return reply, nil
+			})
+			if test.changeTitle {
+				require.ErrorContains(t, err, "artifact changed during download")
+				assert.Nil(t, data)
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, body, data)
+			}
+		})
+	}
+}
+
 func TestArtifactCLIReportSchemaPrintsCanonicalFieldNames(t *testing.T) {
 	result := runControlText(t, "artifact", "report-schema")
 	require.Zero(t, result.Code, result.Stderr)
@@ -99,6 +216,60 @@ func TestArtifactCLIReportSchemaPrintsCanonicalFieldNames(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(result.Stdout), &schema))
 	assert.Contains(t, schema.Defs["leapmux.v1.ArtifactTimelineStep"].Properties, "durationMs")
+}
+
+func TestArtifactCLIReportSchemaMatchesWorkerCellAlternatives(t *testing.T) {
+	result := runControlText(t, "artifact", "report-schema")
+	require.Zero(t, result.Code, result.Stderr)
+	spec, err := compileOutputSchema([]byte(result.Stdout), 0)
+	require.NoError(t, err)
+
+	const prefix = `{"version":1,"title":"Queue","tables":[{"id":"jobs","title":"Jobs","columns":[{"id":"wait","label":"Wait"}],"rows":[{"id":"job","cells":[`
+	const suffix = `]}]}],"blocks":[{"id":"jobs","title":"Jobs","tableId":"jobs"}]}`
+	for _, tc := range []struct {
+		name  string
+		cell  string
+		valid bool
+	}{
+		{name: "blank", cell: `{}`, valid: true},
+		{name: "one value", cell: `{"number":0}`, valid: true},
+		{name: "conflicting values", cell: `{"number":0,"text":"queued"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := []byte(prefix + tc.cell + suffix)
+			var instance any
+			require.NoError(t, json.Unmarshal(input, &instance))
+			assert.Equal(t, tc.valid, spec.schema.Validate(instance) == nil)
+			var report leapmuxv1.ArtifactReport
+			err := protojson.Unmarshal(input, &report)
+			if err == nil {
+				err = artifact.ValidateReport(&report)
+			}
+			assert.Equal(t, tc.valid, err == nil)
+		})
+	}
+}
+
+func TestArtifactCLIGetUsesOneReplyWhenTheSourceFits(t *testing.T) {
+	t.Parallel()
+	body := bytes.Repeat([]byte{0xAF}, contracts.MaxArtifactSourceBytes)
+	sum := sha256.Sum256(body)
+	address := &leapmuxv1.ArtifactAddress{
+		Ref:    &leapmuxv1.ArtifactRef{ArtifactId: "a", RevisionId: "r"},
+		Source: &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_MessageId{MessageId: "m"}},
+	}
+	requests := 0
+	got, err := readArtifactTransfer(address, func(req *leapmuxv1.GetArtifactRequest) (*leapmuxv1.GetArtifactResponse, error) {
+		requests++
+		end := min(req.Offset+uint64(req.Limit), uint64(len(body)))
+		return &leapmuxv1.GetArtifactResponse{
+			Revision:  &leapmuxv1.ArtifactRevision{Address: address, SourceSize: uint64(len(body)), Sha256: sum[:]},
+			TotalSize: uint64(len(body)), RepresentationSha256: sum[:], Chunk: body[req.Offset:end],
+		}, nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, requests)
+	assert.True(t, bytes.Equal(body, got))
 }
 
 func TestArtifactCLIGetReplacesAFileOnlyAfterVerification(t *testing.T) {
@@ -131,4 +302,16 @@ func TestArtifactCLIGetReplacesAFileOnlyAfterVerification(t *testing.T) {
 	data, err = os.ReadFile(output)
 	require.NoError(t, err)
 	assert.Equal(t, good, data)
+
+	directory := filepath.Join(t.TempDir(), "existing")
+	require.NoError(t, os.Mkdir(directory, 0o700))
+	protected := filepath.Join(directory, "result.bin")
+	require.NoError(t, os.WriteFile(protected, old, 0o600))
+	args[len(args)-1] = directory
+	collision := runControlText(t, args...)
+	require.NotZero(t, collision.Code)
+	assert.Empty(t, collision.Stdout)
+	data, err = os.ReadFile(protected)
+	require.NoError(t, err)
+	assert.Equal(t, old, data)
 }

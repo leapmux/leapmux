@@ -12,6 +12,7 @@ function isBalanceMode(value: string): value is BalanceMode {
 export interface E2EOptions {
   workers: number
   playwrightArgs: string[]
+  projects?: string[]
   reporters?: string
   outputDir?: string
   /** The caller selected --last-failed. */
@@ -111,8 +112,7 @@ const OPTIONAL_VALUE_OPTIONS = new Set([
 const VARIADIC_OPTIONS = new Set(['--project'])
 /**
  * Options that select fewer tests of the selected files. They conflict with --failed-files, which reruns every test of its files.
- * --project is absent on purpose: playwright.config.ts defines one project, so a project filter keeps every test of a file,
- * and Playwright itself refuses an unknown project name.
+ * Project filters remain available so callers can rerun complete files for a specific browser.
  */
 const NARROWING_OPTIONS = new Set([
   '--grep',
@@ -213,6 +213,7 @@ export function parseE2EOptions(args: readonly string[], capacity = availablePar
   let inspectOnly = false
   const positionals: string[] = []
   const playwrightArgs: string[] = []
+  const projects: string[] = []
   const input = [...args]
   for (let index = 0; index < input.length; index++) {
     const expanded = shortArguments(input[index]!)
@@ -332,9 +333,15 @@ export function parseE2EOptions(args: readonly string[], capacity = availablePar
     playwrightArgs.push(argument)
     if (separator < 0)
       playwrightArgs.push(value)
-    if (VARIADIC_OPTIONS.has(option)) {
-      while (isValueArgument(input[index + 1]))
-        playwrightArgs.push(input[++index]!)
+    if (option === '--project') {
+      projects.push(value)
+      if (separator < 0) {
+        while (isValueArgument(input[index + 1])) {
+          const project = input[++index]!
+          playwrightArgs.push(project)
+          projects.push(project)
+        }
+      }
     }
   }
   if (failedFiles) {
@@ -350,6 +357,9 @@ export function parseE2EOptions(args: readonly string[], capacity = availablePar
   return {
     workers: serial ? 1 : workers,
     playwrightArgs,
+    ...(projects.length === 0
+      ? {}
+      : { projects }),
     ...(reporters === undefined
       ? {}
       : { reporters }),
@@ -401,10 +411,11 @@ function withoutRunOptions(args: readonly string[], removed: ReadonlySet<string>
     }
     if (option !== undefined && VARIADIC_OPTIONS.has(option)) {
       last.push(argument)
-      if (takesValue)
+      if (takesValue) {
         last.push(args[++index]!)
-      while (isValueArgument(args[index + 1]))
-        last.push(args[++index]!)
+        while (isValueArgument(args[index + 1]))
+          last.push(args[++index]!)
+      }
       continue
     }
     if (option !== undefined && OPTIONAL_VALUE_OPTIONS.has(option) && !argument.includes('=')) {
@@ -438,12 +449,19 @@ export function shardSelectionArgs(args: readonly string[]): string[] {
   ]))
 }
 
-/** Keep serial test artifacts inside this run without changing reporters or test filters. */
-export function serialRunArgs(args: readonly string[], outputDir: string, testList?: string): string[] {
+export function serialRunArgs(args: readonly string[], outputDir: string, testList?: string, qualificationReporters?: string): string[] {
+  const removed = new Set(['--output'])
+  const reporterOverride = []
+  if (qualificationReporters !== undefined) {
+    removed.add('--reporter')
+    removed.add('--add-reporter')
+    reporterOverride.push(`--reporter=${qualificationReporters}`)
+  }
   return [
     `--output=${outputDir}`,
     ...testListArgs(testList),
-    ...withoutRunOptions(args, new Set(['--output'])),
+    ...reporterOverride,
+    ...withoutRunOptions(args, removed),
   ]
 }
 

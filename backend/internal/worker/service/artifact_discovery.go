@@ -10,10 +10,13 @@ import (
 	"errors"
 	"hash"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -85,6 +88,14 @@ type discoveryCandidate struct {
 	diagnostic string
 }
 
+type discoveryDiagnostic struct {
+	block *leapmuxv1.DiscoveredArtifactRevision
+	text  string
+}
+
+// The stored locator adds a separator and the hexadecimal snapshot digest.
+const maxArtifactBlockLocatorBytes = 115
+
 var artifactBlockLocator = regexp.MustCompile(`^(md:v1:(0|[1-9][0-9]{0,8}):(0|[1-9][0-9]{0,8}):[1-9][0-9]{0,8}|chart:v1:0|image:v1:(0|[1-9][0-9]{0,8}))$`)
 
 func validArtifactLocator(kind leapmuxv1.ArtifactKind, locator string) bool {
@@ -125,7 +136,7 @@ func prepareArtifactDiscovery(batch *leapmuxv1.ArtifactDiscoveryBatch) ([]discov
 	}
 	var totalBytes int
 	for _, block := range blocks {
-		totalBytes += len(block.GetSource())
+		totalBytes += len(block.GetSource()) + len(block.GetMarkdownPreview())
 		if totalBytes > contracts.MaxArtifactSourceBytes {
 			return nil, artifactInvalid("artifact discovery source exceeds the total size limit")
 		}
@@ -141,16 +152,26 @@ func prepareArtifactDiscovery(batch *leapmuxv1.ArtifactDiscoveryBatch) ([]discov
 		seen[locator] = struct{}{}
 		candidate := discoveryCandidate{input: block}
 		switch {
-		case len(locator) > 115 || !validArtifactLocator(block.GetKind(), locator):
+		case len(locator) > maxArtifactBlockLocatorBytes || !validArtifactLocator(block.GetKind(), locator):
 			candidate.diagnostic = "unsupported artifact block locator"
 		default:
 			doc, err := artifact.ValidateSource(block.GetKind(), block.GetSource(), block.GetMediaType(), block.GetFileName())
 			if err == nil {
 				err = artifact.ValidateMetadata(block.GetTitle(), "")
 			}
+			if err == nil {
+				err = artifact.ValidateMarkdownPreview(block.GetKind(), block.GetMarkdownPreview())
+			}
 			if err != nil {
 				candidate.diagnostic = err.Error()
 			} else {
+				if markdown := block.GetMarkdownPreview(); markdown != "" {
+					preview, err := artifact.EncodeSnapshot([]byte(markdown))
+					if err != nil {
+						return nil, err
+					}
+					doc.MarkdownPreview = &preview
+				}
 				snapshot, err := artifact.EncodeSnapshot(block.GetSource())
 				if err != nil {
 					return nil, err
@@ -176,6 +197,9 @@ func (svc *Service) discoverArtifacts(ctx context.Context, caller channel.Caller
 	prepared, err := prepareArtifactDiscovery(batch)
 	if err != nil {
 		return nil, err
+	}
+	if svc.beforeArtifactDiscoveryWriteFn != nil {
+		svc.beforeArtifactDiscoveryWriteFn()
 	}
 	tx, err := svc.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -208,11 +232,17 @@ func (svc *Service) discoverArtifacts(ctx context.Context, caller channel.Caller
 	}
 
 	response := &leapmuxv1.DiscoverArtifactsResponse{}
+	var diagnostics []discoveryDiagnostic
 	now := sqltime.NewSQLiteTime(svc.Clock.Now())
 	for _, candidate := range prepared {
-		result := &leapmuxv1.DiscoveredArtifactRevision{BlockLocator: candidate.input.GetBlockLocator()}
+		result := &leapmuxv1.DiscoveredArtifactRevision{}
+		if locator := candidate.input.GetBlockLocator(); len(locator) <= maxArtifactBlockLocatorBytes {
+			result.BlockLocator = locator
+		}
+		// Results keep input order even when a locator is too long to return.
 		if candidate.diagnostic != "" {
-			result.Result = &leapmuxv1.DiscoveredArtifactRevision_Diagnostic{Diagnostic: candidate.diagnostic}
+			result.Result = &leapmuxv1.DiscoveredArtifactRevision_Diagnostic{}
+			diagnostics = append(diagnostics, discoveryDiagnostic{block: result, text: candidate.diagnostic})
 		} else {
 			meta, err := persistArtifactObservation(ctx, q, caller, originalMessageID, originalAgentID,
 				message, matches, batch.GetMessageSha256(), candidate, now)
@@ -223,13 +253,40 @@ func (svc *Service) discoverArtifacts(ctx context.Context, caller channel.Caller
 		}
 		response.Blocks = append(response.Blocks, result)
 	}
-	if int64(proto.Size(response)) > svc.payloadBudget(sender) {
-		return nil, &artifactRequestError{code: codes.ResourceExhausted, message: "discovery results exceed the channel budget"}
+	if err := fitArtifactDiscoveryDiagnostics(response, diagnostics, svc.payloadBudget(sender)); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return response, nil
+}
+
+// fitArtifactDiscoveryDiagnostics reserves the encoded sizes of all revisions
+// before sharing the remaining response bytes among invalid candidates.
+func fitArtifactDiscoveryDiagnostics(response *leapmuxv1.DiscoverArtifactsResponse, diagnostics []discoveryDiagnostic, budget int64) error {
+	remaining := budget - int64(proto.Size(response))
+	if remaining < 0 {
+		return &artifactRequestError{code: codes.ResourceExhausted, message: "discovery results exceed the channel budget"}
+	}
+	for i, diagnostic := range diagnostics {
+		block := diagnostic.block
+		message := strings.ToValidUTF8(diagnostic.text, "�")
+		emptySize := proto.Size(block)
+		extraSize := func(length int) int64 {
+			// Both the diagnostic and its enclosing block use length prefixes.
+			change := protowire.SizeBytes(length) - protowire.SizeBytes(0)
+			return int64(protowire.SizeBytes(emptySize+change) - protowire.SizeBytes(emptySize))
+		}
+		share := remaining / int64(len(diagnostics)-i)
+		length := sort.Search(len(message)+1, func(length int) bool { return extraSize(length) > share }) - 1
+		for length < len(message) && !utf8.RuneStart(message[length]) {
+			length--
+		}
+		block.Result = &leapmuxv1.DiscoveredArtifactRevision_Diagnostic{Diagnostic: message[:length]}
+		remaining -= extraSize(length)
+	}
+	return nil
 }
 
 func artifactDiscoveryMessage(ctx context.Context, q *db.Queries, messageID string, fingerprint []byte) (db.Message, error) {
@@ -316,9 +373,17 @@ func artifactMessageSource(messageID string) *leapmuxv1.ArtifactSource {
 }
 
 func createArtifactSnapshot(ctx context.Context, q *db.Queries, snapshotID string, kind leapmuxv1.ArtifactKind, doc artifact.Document, snapshot artifact.Snapshot) error {
-	return q.CreateArtifactSnapshot(ctx, db.CreateArtifactSnapshotParams{
+	params := db.CreateArtifactSnapshotParams{
 		ID: snapshotID, Kind: kind, SchemaVersion: artifact.SchemaVersion, MediaType: doc.MediaType, FileName: doc.FileName,
 		Source: snapshot.Source, ContentCompression: snapshot.Compression,
 		UncompressedSize: int64(snapshot.UncompressedSize), Sha256: snapshot.SHA256[:],
-	})
+		MarkdownPreviewCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
+	}
+	if preview := doc.MarkdownPreview; preview != nil {
+		params.MarkdownPreview = preview.Source
+		params.MarkdownPreviewCompression = preview.Compression
+		params.MarkdownPreviewSize = int64(preview.UncompressedSize)
+		params.MarkdownPreviewSha256 = preview.SHA256[:]
+	}
+	return q.CreateArtifactSnapshot(ctx, params)
 }

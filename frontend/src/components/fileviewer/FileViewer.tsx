@@ -45,6 +45,7 @@ import { ViewToggle } from './ViewToggle'
 
 /** The limit of each git read: the HEAD and staged versions stop where the working copy does. */
 const GIT_READ_LIMIT = BigInt(FILE_READ_LIMIT_BYTES)
+const WORKING_HTML_CHECK_INTERVAL_MS = 1000
 
 /** What the viewer loads for the view mode of the tab: the unified and split views load one diff of a base (see diffSourceMode). */
 type DiffSourceMode = 'working' | 'head' | 'staged' | 'diff:head-vs-working' | 'diff:head-vs-staged'
@@ -276,7 +277,7 @@ export const FileViewer: Component<{
   // by the indicator that replaces DiffView for binary diffs — we
   // can't show a meaningful unified/split view of binary bytes.
   const binaryDiffMessage = createMemo<string | null>(() => {
-    if (!isDiffMode() || viewMode() !== 'binary')
+    if (!isDiffMode() || (!isLikelyBinaryExt(ext()) && (loading() || error() || viewMode() !== 'binary')))
       return null
     return binaryDiffMessageFromGit(
       props.gitFileStatus,
@@ -310,11 +311,13 @@ export const FileViewer: Component<{
       ? { signal }
       : undefined)
 
+  const [workingHtmlVersion, setWorkingHtmlVersion] = createSignal(0)
   // Load working copy content.
   createEffect(on(
     () => [
       workerIdValue(),
       filePathValue(),
+      workingHtmlVersion(),
     ] as const,
     async ([workerId, filePath]) => {
       let resolveBytes!: (bytes: Uint8Array | null) => void
@@ -486,6 +489,45 @@ export const FileViewer: Component<{
   })
   /** Whether the view shows the working copy as it is, with no git version. */
   const isWorkingMode = () => diffSourceMode() === 'working'
+
+  // The Worker has no file watch RPC. Check metadata while the Working HTML tab
+  // is visible, including after a failed read so the same path can recover.
+  createEffect(() => {
+    const workerId = workerIdValue()
+    const path = filePathValue()
+    if (!workerId || !path || !isHtmlExt(ext()) || !isWorkingMode() || props.visible === false || loading())
+      return
+    const snapshot = content() === null
+      ? undefined
+      : {
+          size: BigInt(totalSize()),
+          modTime: modTime(),
+        }
+    const controller = new AbortController()
+    let nextCheck: ReturnType<typeof setTimeout>
+    const scheduleCheck = () => {
+      nextCheck = setTimeout(() => void check(), WORKING_HTML_CHECK_INTERVAL_MS)
+    }
+    async function check() {
+      const result = await workerFile.statFile(workerId, { path }, { signal: controller.signal }).catch(() => undefined)
+      if (controller.signal.aborted)
+        return
+      const info = result?.info
+      if (info === undefined
+        ? snapshot === undefined
+        : info.size === snapshot?.size && info.modTime === snapshot.modTime) {
+        scheduleCheck()
+        return
+      }
+      // End the old preview before waiting for the replacement bytes.
+      setWorkingHtmlVersion(version => version + 1)
+    }
+    scheduleCheck()
+    onCleanup(() => {
+      clearTimeout(nextCheck)
+      controller.abort()
+    })
+  })
 
   /**
    * What the current ref or diff mode loaded, or undefined while it loads and in
@@ -713,13 +755,9 @@ export const FileViewer: Component<{
    * size and any truncation. In the ref and diff modes it states only a
    * truncation, because the size it holds is the working copy's.
    */
-  const statusBarShown = () => {
-    if (loading() || error())
-      return false
-    if (!isWorkingMode())
-      return gitVersionTruncated()
-    return !shouldShowUnsupported() && (totalSize() > 0 || isTruncated())
-  }
+  const statusBarShown = () => isWorkingMode()
+    ? !loading() && !error() && !shouldShowUnsupported() && (totalSize() > 0 || isTruncated())
+    : gitVersionTruncated()
 
   const handleShowAnyway = async () => {
     // Snapshot worker/path at click time. If the user navigates away
@@ -759,8 +797,18 @@ export const FileViewer: Component<{
     setShowAnyway(true)
   }
 
+  /** The reason that the read of a ref or diff mode failed, or undefined. */
+  const gitReadFailure = (): string | undefined => {
+    const loaded = gitModeContent()
+    return loaded?.kind === 'failed'
+      ? loaded.message
+      : undefined
+  }
+
   const showToolbar = () => fileViewModeValue() !== undefined
-  const showFloatingActions = () => !loading() && !error()
+  const showFloatingActions = () => isWorkingMode()
+    ? !loading() && !error()
+    : !diffLoading() && !gitReadFailure()
   const hasTopChrome = () => showToolbar() || showFloatingActions()
 
   // Markdown and SVG-image viewers expose a render/source/split toggle
@@ -809,14 +857,6 @@ export const FileViewer: Component<{
       ? loaded
       : undefined
   }
-  /** The reason that the read of a ref or diff mode failed, or undefined. */
-  const gitReadFailure = (): string | undefined => {
-    const loaded = gitModeContent()
-    return loaded?.kind === 'failed'
-      ? loaded.message
-      : undefined
-  }
-
   const diffViewPref = (): DiffViewPreference =>
     fileViewModeValue() === 'split-diff'
       ? 'split'
@@ -871,7 +911,7 @@ export const FileViewer: Component<{
   // mode's content is ready: versions loaded and Pierre diff painted.
   createEffect(on(
     () => [
-      loading(),
+      isWorkingMode() && loading(),
       gitModePending(),
       diffReadiness.replacing(),
       isDiffMode(),
@@ -986,14 +1026,17 @@ export const FileViewer: Component<{
         data-testid="file-viewer-content"
         ref={contentRef}
       >
-        <Show when={loading() || gitModePending()}>
+        <Show when={isWorkingMode()
+          ? loading()
+          : gitModePending()}
+        >
           <div class={styles.loadingState} data-testid="file-viewer-loading">Loading...</div>
         </Show>
-        <Show when={error()}>
+        <Show when={isWorkingMode() && error()}>
           <div class={styles.errorState}>{error()}</div>
         </Show>
-        <Show when={!loading() && !error()}>
-          {/* Ref mode: show HEAD or staged content as text */}
+        <Show when={!isWorkingMode() || (!loading() && !error())}>
+          {/* Ref mode shows the selected Git content. */}
           <Show when={refVersion()}>
             {ref => (
               <Show

@@ -2,7 +2,7 @@ import type { Accessor } from 'solid-js'
 import type { AdmissionRequest, AdmissionTarget, AdmissionViewAnchor, RowAdmission } from './chatRowAdmission'
 import type { AnchorRow } from './chatScrollAnchor'
 import type { ChatScrollController } from './chatScrollPreserve'
-import type { SeekOutcome } from './chatSeek'
+import type { SeekLanding, SeekOutcome } from './chatSeek'
 import type { UseChatVirtualizerResult, ViewportLead } from './useChatVirtualizer'
 import type { AgentChatMessage, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { HistoryPagePurpose, LandingRefillPages, SavedViewportScroll, ScrollAnchor, ViewportHistoryIntent } from '~/stores/chatTypes'
@@ -70,6 +70,8 @@ export interface ChatLoadedRows {
   nearestId: (seq: bigint) => string | undefined
   /** The id of the first loaded visible row at or after `seq`, or `undefined` with no such row. */
   firstAtOrAfterId?: (seq: bigint) => string | undefined
+  /** The id of the loaded visible row at the exact sequence. */
+  exactId?: (seq: bigint) => string | undefined
   /** The first loaded visible row, with its seq when it has one, or `undefined` with no row. */
   first: () => AnchorRow | undefined
 }
@@ -634,7 +636,8 @@ export interface UseChatScrollResult {
    * an in-window aligned landing, or a fetch-around-seq window swap then land. Resolves
    * to a {@link SeekOutcome} (`'moved'`, `'unchanged'`, or `'failed'`).
    */
-  jumpToSeq: (seq: bigint, alignOffsetPx?: number, landing?: 'nearest' | 'at-or-after') => Promise<SeekOutcome>
+  jumpToSeq: (seq: bigint, alignOffsetPx?: number, landing?: SeekLanding) => Promise<SeekOutcome>
+  jumpToLoadedMessage: (seq: bigint, messageId: string) => Promise<SeekOutcome>
   /**
    * Seek to a saved row anchor with its offset inside the row (and align offset 0).
    * Fetches the page around `anchor.seq` when the row is outside the loaded window.
@@ -2363,6 +2366,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
     },
     scrollToBottom,
     jumpToSeq: (seq, alignOffsetPx, landing) => chatSeek.jumpToSeq(seq, alignOffsetPx, landing),
+    jumpToLoadedMessage: chatSeek.jumpToLoadedMessage,
     jumpToAnchor: anchor => chatSeek.jumpToAnchor(anchor),
     previewScrollTo: top => chatSeek.previewScrollTo(top),
     takeReaderInput,

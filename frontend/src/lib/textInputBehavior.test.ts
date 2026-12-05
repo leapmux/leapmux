@@ -231,6 +231,24 @@ describe('isTypingContext', () => {
     expect(focused(document.createElement('input'))).toBe(true)
   })
 
+  it('follows focus through nested open shadow roots', () => {
+    const host = document.createElement('div')
+    const inner = document.createElement('div')
+    const input = document.createElement('input')
+    const button = document.createElement('button')
+    document.body.append(host)
+    host.attachShadow({ mode: 'open' }).append(inner)
+    inner.attachShadow({ mode: 'open' }).append(input, button)
+
+    input.focus()
+    expect(document.activeElement).toBe(host)
+    expect(inner.shadowRoot?.activeElement).toBe(input)
+    expect(isTypingContext()).toBe(true)
+
+    button.focus()
+    expect(isTypingContext()).toBe(false)
+  })
+
   it('reports a focused textarea as typing', () => {
     expect(focused(document.createElement('textarea'))).toBe(true)
   })

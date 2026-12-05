@@ -9,7 +9,7 @@ import { saveBytesFile } from '~/lib/fileDownload'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { ArtifactActions } from './ArtifactActions'
 import { readArtifactBody } from './artifactData'
-import { ArtifactDocument } from './ArtifactDocument'
+import { ArtifactDocument, readArtifactDocument } from './ArtifactDocument'
 import { artifactDownloadName } from './artifactExport'
 import { artifactStack, artifactSummary, artifactSurface, artifactTitle } from './artifacts.css'
 import { useArtifactBody } from './useArtifactBody'
@@ -123,13 +123,14 @@ export function ArtifactInline(props: {
       <Show when={downloadFailed()}><p role="status">The artifact download failed. Try again.</p></Show>
       <Show
         when={body()}
+        keyed
         fallback={(
           <Show when={reservedHeight()}>{height => <div aria-hidden="true" style={{ height: `${height()}px` }} />}</Show>
         )}
       >
         {loaded => (
-          <div class={artifactStack} ref={element => measurePreview(element, loaded())}>
-            <ArtifactDocument workerId={props.context?.workerId ?? ''} body={loaded()} visible={visible()} />
+          <div class={artifactStack} ref={element => measurePreview(element, loaded)}>
+            <ArtifactDocument workerId={props.context?.workerId ?? ''} body={loaded} document={readArtifactDocument(loaded)} visible={visible()} />
           </div>
         )}
       </Show>
@@ -137,7 +138,8 @@ export function ArtifactInline(props: {
         <ArtifactActions
           address={address()}
           open={props.context?.open}
-          promotion={props.context
+          html={props.publication.artifactKind === ArtifactKind.HTML}
+          promotion={props.context && !props.context.workspaceArchived
             ? {
                 workerId: props.context.workerId,
                 workspaceId: props.context.workspaceId,

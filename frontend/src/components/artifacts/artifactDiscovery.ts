@@ -1,5 +1,6 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { ChatRow } from '~/components/chat/model/row'
+import type { ToolSpanContext } from '~/components/chat/rowExtractionTypes'
 import type { PreparedMessage } from '~/components/chat/rowPreparation'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import type {
@@ -29,17 +30,12 @@ import { uint8ArrayToBase64 } from '~/lib/base64'
 import { onStorageAccountChange } from '~/lib/browserStorage'
 import { decodeImageBytes } from '~/lib/imageBlocks'
 import { requestMarkdownDocument } from '~/lib/renderMarkdown'
+import { isArtifactRasterMediaType } from './artifactRasterSource'
 
 type Block = MessageInitShape<typeof DiscoveredArtifactSchema>
 const chunkSize = 48 * 1024
 const memoryEntries = 1024
 const encoder = new TextEncoder()
-const rasterTypes = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/gif',
-  'image/webp',
-])
 
 const markdownKinds: Readonly<Record<MarkdownArtifactCandidate['kind'], { kind: ArtifactKind, title: string }>> = {
   mermaid: { kind: ArtifactKind.MERMAID, title: 'Mermaid diagram' },
@@ -68,6 +64,7 @@ function collectMarkdownBlocks(out: Block[], document: RenderedMarkdown, part: n
         ...markdownKinds[candidate.kind],
         blockLocator: markdownArtifactLocator(part, candidate),
         source: encoder.encode(candidate.source),
+        markdownPreview: candidate.markdownPreview ?? '',
       })
     }
   }
@@ -96,10 +93,12 @@ function waitForArtifactMarkdown(text: string, signal: AbortSignal): Promise<Ren
   })
 }
 
-async function buildDiscoveryBatch(prepared: PreparedMessage, signal: AbortSignal, toolRow?: ChatRow): Promise<ArtifactDiscoveryBatch | undefined> {
+async function buildDiscoveryBatch(prepared: PreparedMessage, signal: AbortSignal, messageSha256: Uint8Array, options: DiscoveryOptions): Promise<ArtifactDiscoveryBatch | undefined> {
   const { message } = prepared
-  const extracted = extractPreparedRow(prepared)
-  const row = toolRow ?? (extracted.kind === 'row'
+  const extracted = extractPreparedRow(prepared, options.span
+    ? { span: options.span }
+    : {})
+  const row = options.toolRow ?? (extracted.kind === 'row'
     ? extracted.row
     : undefined)
   if (row === undefined)
@@ -110,14 +109,12 @@ async function buildDiscoveryBatch(prepared: PreparedMessage, signal: AbortSigna
       ? [row.text]
       : row.segments.filter(segment => segment.kind === 'text').map(segment => segment.text)
     for (const [index, text] of parts.entries()) {
-      if (blocks.length >= MAX_ARTIFACT_BATCH)
-        break
       if (text !== '')
         collectMarkdownBlocks(blocks, await waitForArtifactMarkdown(text, signal), index)
     }
   }
-  if (toolRow?.kind === 'tool' && toolRow.call.status === 'completed') {
-    const call = toolRow.call
+  if (row.kind === 'tool' && row.call.status === 'completed') {
+    const call = row.call
     if (call.kind === 'chart' && !('unparsed' in call.result)) {
       const snapshot = snapshotChart(call.result)
       blocks.push({
@@ -127,12 +124,12 @@ async function buildDiscoveryBatch(prepared: PreparedMessage, signal: AbortSigna
         source: encoder.encode(toJsonString(ArtifactChartSnapshotSchema, snapshot)),
       })
     }
-    for (const [index, image] of imagesForRow(toolRow).entries()) {
+    for (const [index, image] of imagesForRow(row).entries()) {
       const blockLocator = embeddedImageArtifactLocator(image, index)
       if (blockLocator === undefined)
         continue
       const binary = decodeImageBytes(image)
-      if (!binary || !rasterTypes.has(binary.mimeType) || binary.content.byteLength > MAX_ARTIFACT_SOURCE_BYTES)
+      if (!binary || !isArtifactRasterMediaType(binary.mimeType) || binary.content.byteLength > MAX_ARTIFACT_SOURCE_BYTES)
         continue
       blocks.push({
         blockLocator,
@@ -148,7 +145,7 @@ async function buildDiscoveryBatch(prepared: PreparedMessage, signal: AbortSigna
     return undefined
   return create(ArtifactDiscoveryBatchSchema, {
     messageId: message.id,
-    messageSha256: message.artifactDiscoveryFingerprint,
+    messageSha256,
     blocks,
   })
 }
@@ -163,7 +160,7 @@ export function embeddedImageArtifactLocator(source: ImageResultSource, index: n
     : undefined
 }
 
-export function isArtifactToolResult(row: ChatRow | null | undefined): boolean {
+function isArtifactToolResult(row: ChatRow | null | undefined): boolean {
   return row?.kind === 'tool' && row.call.status === 'completed'
     && (row.call.kind === 'chart' || imagesForRow(row).some(hasEmbeddedImage))
 }
@@ -173,15 +170,16 @@ function* partitionDiscovery(batch: ArtifactDiscoveryBatch): Iterable<ArtifactDi
   let total = 0
   let blocks: typeof batch.blocks = []
   for (const block of batch.blocks) {
-    if (block.source.length > MAX_ARTIFACT_SOURCE_BYTES)
+    const size = block.source.length + encoder.encode(block.markdownPreview).length
+    if (size > MAX_ARTIFACT_SOURCE_BYTES)
       continue
-    if (blocks.length >= MAX_ARTIFACT_BATCH || total + block.source.length > MAX_ARTIFACT_SOURCE_BYTES) {
+    if (blocks.length >= MAX_ARTIFACT_BATCH || total + size > MAX_ARTIFACT_SOURCE_BYTES) {
       yield create(ArtifactDiscoveryBatchSchema, { messageId: batch.messageId, messageSha256: batch.messageSha256, blocks })
       total = 0
       blocks = []
     }
     blocks.push(block)
-    total += block.source.length
+    total += size
   }
   if (blocks.length > 0)
     yield create(ArtifactDiscoveryBatchSchema, { messageId: batch.messageId, messageSha256: batch.messageSha256, blocks })
@@ -263,43 +261,67 @@ interface DiscoveryState {
   fingerprint: string
   workerId: string
   candidates: readonly ArtifactRevisionCandidate[]
-  renderedToolRow: boolean
+  hasToolContext: boolean
+}
+
+interface DiscoveryOptions {
+  retry?: boolean
+  replay?: boolean
+  span?: ToolSpanContext
+  toolRow?: ChatRow
 }
 
 export function createArtifactDiscovery() {
   const [version, setVersion] = createSignal(0)
   const states = new Map<string, DiscoveryState>()
+  const inactive = new Set<string>()
+  const observers = new Map<string, number>()
+  const replayAfterFailure = new WeakSet<DiscoveryState>()
   let lifetime = new AbortController()
   let queue = Promise.resolve()
+
+  function evictInactive() {
+    while (inactive.size > memoryEntries) {
+      const oldest = inactive.values().next().value
+      if (oldest === undefined)
+        break
+      inactive.delete(oldest)
+      states.delete(oldest)
+    }
+  }
 
   const setState = (key: string, state: DiscoveryState) => {
     states.delete(key)
     states.set(key, state)
-    if (state.status !== 'queued' && states.size > memoryEntries) {
-      for (const [oldKey, oldState] of states) {
-        if (oldState.status !== 'queued' && oldKey !== key) {
-          states.delete(oldKey)
-          break
-        }
-      }
+    inactive.delete(key)
+    if (state.status !== 'queued' && !observers.has(key)) {
+      inactive.add(key)
+      evictInactive()
     }
     setVersion(value => value + 1)
   }
 
-  const offer = (workerId: string, message: AgentChatMessage, prepared?: PreparedMessage, options: { retry?: boolean, toolRow?: ChatRow } = {}) => {
+  const offer = (workerId: string, message: AgentChatMessage, prepared?: PreparedMessage, options: DiscoveryOptions = {}) => {
     const key = discoveryKey(workerId, message)
     if (message.source !== MessageSource.AGENT && message.source !== MessageSource.LEAPMUX)
       return
-    const fingerprint = uint8ArrayToBase64(message.artifactDiscoveryFingerprint)
+    const messageSha256 = message.artifactDiscoveryFingerprint
+    const fingerprint = uint8ArrayToBase64(messageSha256)
     const state = states.get(key)
-    const toolRow = options.toolRow
-    const renderedToolRow = isArtifactToolResult(toolRow)
-    if (toolRow !== undefined && !renderedToolRow)
+    if (options.toolRow !== undefined && !isArtifactToolResult(options.toolRow))
       return
-    if (state?.fingerprint === fingerprint && (!renderedToolRow || state.renderedToolRow) && (state.status !== 'failed' || !options.retry))
-      return
-    const origin = { workerId, fingerprint, renderedToolRow }
-    if (message.artifactDiscoveryFingerprint.length !== 32) {
+    const hasToolContext = options.span?.request !== undefined || options.toolRow !== undefined
+    if (state?.fingerprint === fingerprint) {
+      const shouldRetry = state.status === 'failed' && (options.retry || options.replay)
+      const hasNewContext = hasToolContext && !state.hasToolContext
+      if (!shouldRetry && !hasNewContext) {
+        if (state.status === 'queued' && (options.replay || options.retry))
+          replayAfterFailure.add(state)
+        return
+      }
+    }
+    const origin = { workerId, fingerprint, hasToolContext }
+    if (messageSha256.length !== 32) {
       const extracted = message.source === MessageSource.LEAPMUX
         ? extractPreparedRow(prepared ?? prepareMessage(message))
         : undefined
@@ -343,7 +365,14 @@ export function createArtifactDiscovery() {
       const candidates: ArtifactRevisionCandidate[] = []
       try {
         signal.throwIfAborted()
-        const batch = await buildDiscoveryBatch(prepared ?? prepareMessage(message), signal, renderedToolRow ? toolRow : undefined)
+        const batch = await buildDiscoveryBatch(prepared ?? prepareMessage(message), signal, messageSha256, options)
+        if (states.get(key) !== queued || signal.aborted)
+          return
+        if (uint8ArrayToBase64(message.artifactDiscoveryFingerprint) !== fingerprint) {
+          states.delete(key)
+          setVersion(value => value + 1)
+          return
+        }
         if (batch !== undefined) {
           for (const part of partitionDiscovery(batch)) {
             for (const result of await discoverBatch(workerId, part, signal)) {
@@ -383,6 +412,8 @@ export function createArtifactDiscovery() {
             blocks,
             candidates,
           })
+          if (replayAfterFailure.has(queued))
+            offer(workerId, message, prepared, { ...options, retry: true })
         }
       }
     })
@@ -390,6 +421,31 @@ export function createArtifactDiscovery() {
 
   return {
     offer,
+    observe(workerId: string, message: AgentChatMessage, prepared?: PreparedMessage, options?: DiscoveryOptions): () => void {
+      const key = discoveryKey(workerId, message)
+      observers.set(key, (observers.get(key) ?? 0) + 1)
+      inactive.delete(key)
+      offer(workerId, message, prepared, options)
+      const { signal } = lifetime
+      return () => {
+        if (signal.aborted)
+          return
+        const count = observers.get(key) ?? 0
+        if (count > 1) {
+          observers.set(key, count - 1)
+          return
+        }
+        observers.delete(key)
+        const state = states.get(key)
+        if (state !== undefined && state.status !== 'queued') {
+          inactive.add(key)
+          if (inactive.size > memoryEntries) {
+            evictInactive()
+            setVersion(value => value + 1)
+          }
+        }
+      }
+    },
     state(workerId: string, message: AgentChatMessage): DiscoveryState | undefined {
       version()
       const value = states.get(discoveryKey(workerId, message))
@@ -408,13 +464,15 @@ export function createArtifactDiscovery() {
             result.set(candidate.ref.revisionId, candidate)
         }
       }
-      return Array.from(result.values()).reverse().slice(0, 50)
+      return Array.from(result.values()).reverse()
     },
     dispose() {
       lifetime.abort()
       lifetime = new AbortController()
       queue = Promise.resolve()
       states.clear()
+      inactive.clear()
+      observers.clear()
       setVersion(value => value + 1)
     },
   }
