@@ -35,10 +35,18 @@ function Test-FirstUseSkillTarget([string]$Program, [string]$HomeDir) {
 }
 
 function Test-FirstUseSkillInstall([string]$Program, [string]$HomeDir, [string]$UserSid) {
+    $sections = [Security.AccessControl.AccessControlSections]::Owner -bor [Security.AccessControl.AccessControlSections]::Access
+    $profileAcl = Get-Acl -LiteralPath $HomeDir
+    $profileDescriptor = $profileAcl.GetSecurityDescriptorSddlForm($sections)
+    $ownerSid = $profileAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    $requiresPrivateChildren = $ownerSid -in @('S-1-5-18', 'S-1-5-32-544')
+    if (!$requiresPrivateChildren -and $ownerSid -cne $UserSid) {
+        throw "The first-use skill profile has unexpected initial owner SID $ownerSid."
+    }
+    $profileCase = if ($requiresPrivateChildren) { 'privileged-owner fallback' } else { 'account-owned profile' }
+    [Console]::WriteLine("The first-use skill profile initially had owner SID $ownerSid ($profileCase).")
     $root = Test-FirstUseSkillTarget $Program $HomeDir
     $agents = [IO.Path]::GetDirectoryName($root)
-    $sections = [Security.AccessControl.AccessControlSections]::Owner -bor [Security.AccessControl.AccessControlSections]::Access
-    $profileDescriptor = (Get-Acl -LiteralPath $HomeDir).GetSecurityDescriptorSddlForm($sections)
     $setupArgs = @('setup','--skills','--target','agents','--this-computer','--json')
     $preview = Invoke-NativeSetupCli $Program 'first-use skill preview' ($setupArgs + '--dry-run')
     $review = ($preview | ConvertFrom-Json).data.destinations[0].review
@@ -58,16 +66,20 @@ function Test-FirstUseSkillInstall([string]$Program, [string]$HomeDir, [string]$
     }
     foreach ($path in @($agents, $root, $skill)) {
         $acl = Get-Acl -LiteralPath $path
+        if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $UserSid) {
+            throw "Setup did not create a directory owned by the disposable account at $path."
+        }
+        if (!$requiresPrivateChildren) { continue }
         $foreignAccess = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object {
             $_.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and $_.IdentityReference.Value -ne $UserSid
         })
-        if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $UserSid -or !$acl.AreAccessRulesProtected -or $foreignAccess.Count) {
+        if (!$acl.AreAccessRulesProtected -or $foreignAccess.Count) {
             throw "Setup did not create a private directory owned by the disposable account at $path."
         }
     }
     $currentDescriptor = (Get-Acl -LiteralPath $HomeDir).GetSecurityDescriptorSddlForm($sections)
     if ($currentDescriptor -cne $profileDescriptor) { throw 'The skill install changed the existing profile owner or access rules.' }
-    return "The packaged CLI installed the first skill and its ownership marker at $skill."
+    return "The packaged CLI installed the first skill and its ownership marker at $skill ($profileCase)."
 }
 
 $ErrorActionPreference = 'Stop'
@@ -160,8 +172,13 @@ function Invoke-StandardUser([string]$Step) {
         $output = $child.StandardOutput.ReadToEndAsync()
         $diagnostic = $child.StandardError.ReadToEndAsync()
         if (!$child.WaitForExit(120000)) { $child.Kill($true); throw "Standard-user $Step timed out." }
-        if ($child.ExitCode -ne 0) { throw "Standard-user $Step failed. $($diagnostic.GetAwaiter().GetResult())" }
-        return $output.GetAwaiter().GetResult().Trim()
+        $trace = $output.GetAwaiter().GetResult().Trim()
+        if ($child.ExitCode -ne 0) {
+            $details = $diagnostic.GetAwaiter().GetResult()
+            if ($Step -eq 'Skills' -and $trace) { $details = "$trace$([Environment]::NewLine)$details" }
+            throw "Standard-user $Step failed. $details"
+        }
+        return $trace
     } finally { $child.Dispose() }
 }
 

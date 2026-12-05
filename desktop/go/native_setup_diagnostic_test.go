@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -67,6 +68,7 @@ function Invoke-NativeSetupCli($program, $step, $arguments) {
     }
     @{ data = @{ destinations = @(@{ status = @{ home = $homeDir; options = @($target) } }) } } | ConvertTo-Json -Depth 8
 }
+
 $null = Test-FirstUseSkillTarget 'fixture-cli' $homeDir
 $target.Remove('applicable')
 $target.reason = "Setup cannot use $homeDir for skills because its owner differs."
@@ -80,6 +82,112 @@ Test-FirstUseSkillTarget 'fixture-cli' $homeDir
 	message := string(out)
 	assert.Contains(t, message, "Setup refused the absent skill directory")
 	assert.Contains(t, message, "owner differs")
+}
+
+func TestNativeFirstUseSkillChecksTheInitialProfileOwner(t *testing.T) {
+	const userSid = "S-1-5-21-10-20-30-1001"
+	const script = `
+$homeDir = $env:LEAPMUX_NATIVE_FIXTURE_HOME
+$userSid = $env:LEAPMUX_NATIVE_FIXTURE_USER
+$root = Join-Path (Join-Path $homeDir '.agents') 'skills'
+$skill = Join-Path $root 'leapmux'
+$payload = Join-Path $skill 'SKILL.md'
+$script:installed = $false
+
+function Test-FirstUseSkillTarget($Program, $HomeDir) {
+    if ($Program -cne 'fixture-cli' -or $HomeDir -cne $homeDir) { throw 'Unexpected fixture target.' }
+    return $root
+}
+
+function Get-Acl($LiteralPath) {
+    $isHome = $LiteralPath -ceq $homeDir
+    if (!$isHome -and !($LiteralPath -in @((Split-Path -Parent $root), $root, $skill))) { throw 'Unexpected ACL lookup.' }
+    $owner = if ($isHome) { $env:LEAPMUX_NATIVE_FIXTURE_OWNER } else { $userSid }
+    $profileDescriptor = if ($isHome -and $script:installed -and $env:LEAPMUX_NATIVE_FIXTURE_CHANGED -ceq 'true') { 'changed' } else { 'original' }
+    $rules = @([pscustomobject]@{ AccessControlType = [Security.AccessControl.AccessControlType]::Allow; IdentityReference = @{ Value = $userSid } })
+    if ($env:LEAPMUX_NATIVE_FIXTURE_FOREIGN_ACCESS -ceq 'true') {
+        $rules += [pscustomobject]@{ AccessControlType = [Security.AccessControl.AccessControlType]::Allow; IdentityReference = @{ Value = 'S-1-5-18' } }
+        $rules += [pscustomobject]@{ AccessControlType = [Security.AccessControl.AccessControlType]::Allow; IdentityReference = @{ Value = 'S-1-5-32-544' } }
+    }
+    $acl = [pscustomobject]@{
+        OwnerSid = $owner
+        Descriptor = $profileDescriptor
+        Rules = $rules
+        AreAccessRulesProtected = $env:LEAPMUX_NATIVE_FIXTURE_PROTECTED -ceq 'true'
+    }
+    $acl | Add-Member -MemberType ScriptMethod -Name GetOwner -Value { return @{ Value = $this.OwnerSid } }
+    $acl | Add-Member -MemberType ScriptMethod -Name GetSecurityDescriptorSddlForm -Value { return $this.Descriptor }
+    $acl | Add-Member -MemberType ScriptMethod -Name GetAccessRules -Value { return $this.Rules }
+    return $acl
+}
+
+function Invoke-NativeSetupCli($Program, $Step, $Arguments) {
+    if ($Program -cne 'fixture-cli' -or ($Arguments[0..5] -join ' ') -cne 'setup --skills --target agents --this-computer --json') {
+        throw 'Unexpected first-use invocation.'
+    }
+    switch ($Step) {
+        'first-use skill preview' {
+            if ($Arguments[-1] -cne '--dry-run' -or $script:installed) { throw 'The preview changed the fixture.' }
+            return @{ data = @{ destinations = @(@{ review = @{ changes = @(@{ actionable = $true; action = 'SETUP_ACTION_INSTALL_SKILL' }) } }) } } | ConvertTo-Json -Depth 8
+        }
+        'first-use skill install' {
+            if ($Arguments[-1] -cne '--yes' -or $script:installed) { throw 'The fixture install ran twice or lacked confirmation.' }
+            $script:installed = $true
+            [IO.Directory]::CreateDirectory($skill) | Out-Null
+            [IO.File]::WriteAllText($payload, 'fixture skill')
+            [IO.File]::WriteAllText((Join-Path $skill '.leapmux-skill.json'), '{}')
+            return @{ data = @{ destinations = @(@{ receipt = @{ state = 'SETUP_RUN_STATE_COMPLETE'; items = @(@{
+                outcome = 'SETUP_OUTCOME_APPLIED'; paths = @($payload)
+            }) } }) } } | ConvertTo-Json -Depth 8
+        }
+        default { throw "Unexpected first-use step $Step." }
+    }
+}
+
+Test-FirstUseSkillInstall 'fixture-cli' $homeDir $userSid
+if (!$script:installed) { throw 'The fixture did not install the skill.' }
+`
+	for _, tc := range []struct {
+		name, owner, wantCase, wantError  string
+		protected, foreignAccess, changed bool
+	}{
+		{name: "account-owned profile allows inherited system and administrator access", owner: userSid, foreignAccess: true, wantCase: "account-owned profile"},
+		{name: "SYSTEM profile requires private children", owner: "S-1-5-18", protected: true, wantCase: "privileged-owner fallback"},
+		{name: "Administrators profile requires private children", owner: "S-1-5-32-544", protected: true, wantCase: "privileged-owner fallback"},
+		{name: "privileged profile rejects unprotected children", owner: "S-1-5-18", wantError: "did not create a private directory"},
+		{name: "privileged profile rejects outside access even with protection", owner: "S-1-5-32-544", protected: true, foreignAccess: true, wantError: "did not create a private directory"},
+		{name: "account-owned profile still requires unchanged access rules", owner: userSid, foreignAccess: true, changed: true, wantError: "changed the existing profile owner or access rules"},
+		{name: "refuses evidence from a different account", owner: "S-1-5-19", wantError: "unexpected initial owner"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := nativeSetupFixtureCommand(t, "native_setup_standard_account.ps1", "Test-FirstUseSkillInstall", script)
+			home := t.TempDir()
+			cmd.Env = append(cmd.Env,
+				"LEAPMUX_NATIVE_FIXTURE_HOME="+home,
+				"LEAPMUX_NATIVE_FIXTURE_USER="+userSid,
+				"LEAPMUX_NATIVE_FIXTURE_OWNER="+tc.owner,
+				"LEAPMUX_NATIVE_FIXTURE_PROTECTED="+strconv.FormatBool(tc.protected),
+				"LEAPMUX_NATIVE_FIXTURE_FOREIGN_ACCESS="+strconv.FormatBool(tc.foreignAccess),
+				"LEAPMUX_NATIVE_FIXTURE_CHANGED="+strconv.FormatBool(tc.changed),
+			)
+			out, err := cmd.CombinedOutput()
+			if tc.wantError != "" {
+				require.Error(t, err)
+				assert.Contains(t, string(out), tc.wantError)
+				assert.Contains(t, string(out), tc.owner)
+				if tc.owner == "S-1-5-19" {
+					assert.NoDirExists(t, filepath.Join(home, ".agents"))
+				}
+				return
+			}
+			require.NoError(t, err, string(out))
+			assert.Contains(t, string(out), tc.owner)
+			assert.Contains(t, string(out), tc.wantCase)
+			if tc.wantCase == "account-owned profile" {
+				assert.NotContains(t, string(out), "privileged-owner fallback")
+			}
+		})
+	}
 }
 
 func TestWindowsSetupWindowChecksThePreviewAndInstalledSkill(t *testing.T) {
