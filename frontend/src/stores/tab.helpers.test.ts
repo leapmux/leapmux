@@ -1377,6 +1377,16 @@ describe('descendantAgentTabs', () => {
 })
 
 describe('isSubagentTab', () => {
+  it('treats a canonical native transcript as read-only before hydration', () => {
+    const native = { type: TabType.AGENT, nativeRootAgentId: 'root' }
+    const child = { type: TabType.AGENT, parentTabId: 'root' }
+    expect(isSubagentTab(native)).toBe(true)
+    expect(isSteerableAgentTab(native)).toBe(false)
+    expect(agentTabSupportsInterrupt(native)).toBe(false)
+    expect(isSubagentTab(child)).toBe(false)
+    expect(isSteerableAgentTab(child)).toBe(true)
+  })
+
   it('returns true only for an agent tab that carries a parent link', () => {
     expect(isSubagentTab({ type: TabType.AGENT, parentAgentId: 'root' })).toBe(true)
     expect(isSubagentTab({ type: TabType.AGENT })).toBe(false)

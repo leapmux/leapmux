@@ -97,7 +97,10 @@ Choose either --prefer-permissions or --permissions.
 --request-id makes a retry safe. A second run with the same request id and
 the same arguments opens no second agent: it prints the agent that the first
 run opened, and it queues the --message no second time. A run with the same
-request id and other arguments fails with conflict.`,
+request id and other arguments fails with conflict. A retry must reach the
+same Hub and Worker. A command in standalone no-Hub mode starts a temporary
+Hub and closes it when the command exits, so no later command can check or
+repeat its launch.`,
 			Examples: []cli.Example{
 				{Comment: "Start an agent beside this tab and keep its id.", Command: `A=$(leapmux agent open --provider claude --message "Run the tests" -q)`},
 				{Comment: "Start a Codex agent with the Bypass permission preset.", Command: "leapmux agent open --provider codex --permissions bypass"},

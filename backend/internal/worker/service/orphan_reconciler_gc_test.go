@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"log/slog"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +17,35 @@ import (
 )
 
 func ignoreAgentResume([]string) {}
+
+// reconcilerLog is a slog.Handler that records the message of every record a
+// reconciler writes, so a test can tell a pass that closed a tab from one that
+// deferred or excluded it.
+type reconcilerLog struct {
+	mu       sync.Mutex
+	messages []string
+}
+
+func (l *reconcilerLog) logger() *slog.Logger { return slog.New(l) }
+
+func (l *reconcilerLog) Enabled(context.Context, slog.Level) bool { return true }
+
+func (l *reconcilerLog) Handle(_ context.Context, record slog.Record) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.messages = append(l.messages, record.Message)
+	return nil
+}
+
+func (l *reconcilerLog) WithAttrs([]slog.Attr) slog.Handler { return l }
+
+func (l *reconcilerLog) WithGroup(string) slog.Handler { return l }
+
+func (l *reconcilerLog) recorded() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.messages)
+}
 
 func TestReconcileWorktreeLinksCleansImmediately(t *testing.T) {
 	t.Parallel()
@@ -228,13 +260,13 @@ func TestWorktreeLiveness_CountAndCandidates_AcrossTabTypes(t *testing.T) {
 }
 
 // TestReconcileFileTabs_RoutesThroughSharedTeardownHonouringKeep pins the FILE
-// branch of the reconciler against the shared teardown, and pins which link policy
-// that teardown applies.
+// branch of the reconciler against the shared teardown, and pins what that
+// teardown does with the tab's worktree link.
 //
 // The branch used to hand-roll its own teardown, diverging from the AGENT and
-// TERMINAL branches. It now routes through closePayloadTabCommon like they do, with
-// dropWorktreeLink -- the same policy an ONLINE KEEP close uses. That is what
-// KEEP means: a zero-link worktree is excluded from
+// TERMINAL branches. It now routes through closePayloadTabCommon like they do,
+// and drops the tab's worktree link the way an ONLINE KEEP close does. That is
+// what KEEP means: a zero-link worktree is excluded from
 // ListOrphanCandidateWorktrees, so the DIRECTORY SURVIVES rather than being
 // reaped. A reconciler reap is the offline half of a user's tab close, and an
 // offline close pins KEEP, so honouring it here is what stops the offline path
@@ -404,13 +436,15 @@ func TestReconcileOnce_LocalProbeFailureIsNotConvergence(t *testing.T) {
 // with zero links, which excludes it from ListOrphanCandidateWorktrees forever.
 
 // TestReconcileTabs_DefersTheReapUntilTheGraceElapses pins that one pass is not
-// enough to tear a tab down, and that a later pass past the window still does.
+// enough to tear a tab down, that a later pass past the window still does, and
+// that only the pass which completes the teardown reports a closure.
 func TestReconcileTabs_DefersTheReapUntilTheGraceElapses(t *testing.T) {
 	t.Parallel()
 
 	svc, _, _ := setupTestService(t)
 	q := svc.Queries
 	ctx := context.Background()
+	logs := &reconcilerLog{}
 
 	require.NoError(t, q.CreateAgent(ctx, db.CreateAgentParams{
 		ID: "racing-agent", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
@@ -427,6 +461,7 @@ func TestReconcileTabs_DefersTheReapUntilTheGraceElapses(t *testing.T) {
 		ResumeAgents: ignoreAgentResume,
 		Now:          func() time.Time { return clock },
 		TabGrace:     10 * time.Second,
+		Logger:       logs.logger(),
 	})
 
 	assert.False(t, rec.reconcileOnce(ctx),
@@ -435,12 +470,54 @@ func TestReconcileTabs_DefersTheReapUntilTheGraceElapses(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, row.ClosedAt.Valid,
 		"the first pass must not preempt the close RPC that is still in flight")
+	assert.Empty(t, logs.recorded(), "a pass that defers the reap closes nothing, so it reports no closure")
 
 	clock = clock.Add(11 * time.Second)
 	assert.True(t, rec.reconcileOnce(ctx), "the reap is due, so this pass converges")
 	row, err = q.GetAgentByID(ctx, "racing-agent")
 	require.NoError(t, err)
 	assert.True(t, row.ClosedAt.Valid, "a tab absent past the grace is still reaped")
+	assert.Equal(t, []string{"orphan reconciler: closed stale agent"}, logs.recorded(),
+		"the completed teardown is the only pass that reports a closure, and it reports it once")
+}
+
+// TestReconcileTabs_QuakeTerminalWaitsOutTheGraceWithoutAClosureRecord pins
+// that the quake scan serves the same grace window as the other scans, and that
+// it reports no closure on either pass: the shell's retirement finishes in the
+// background, so the scan itself confirms nothing.
+func TestReconcileTabs_QuakeTerminalWaitsOutTheGraceWithoutAClosureRecord(t *testing.T) {
+	t.Parallel()
+
+	svc, _, _ := setupTestService(t)
+	defer drainAllInFlight(svc)
+	q := svc.Queries
+	ctx := context.Background()
+	logs := &reconcilerLog{}
+
+	_, created := svc.QuakeTerminals.RegisterOrAdopt(QuakeTerminal{ID: "quake", WorkingDir: t.TempDir()})
+	require.True(t, created)
+	listFn := func(context.Context) (*leapmuxv1.ListOwnedTabsForWorkerResponse, error) {
+		return &leapmuxv1.ListOwnedTabsForWorkerResponse{OwnerUserId: "user-1"}, nil
+	}
+	clock := time.Now()
+	rec := NewOrphanReconciler(q, listFn, OrphanReconcilerOptions{
+		BeginTabReconciliation: svc.BeginTabReconciliation,
+		ListOpenQuakeTerminals: svc.QuakeTerminals.ListOpen,
+
+		ResumeAgents: ignoreAgentResume,
+		Now:          func() time.Time { return clock },
+		TabGrace:     10 * time.Second,
+		Logger:       logs.logger(),
+	})
+
+	assert.False(t, rec.reconcileOnce(ctx), "a deferred quake reap is outstanding work, so the pass has NOT converged")
+	assert.True(t, svc.QuakeTerminals.Has("quake"), "the first pass must leave the shell alone")
+	assert.Empty(t, logs.recorded(), "a pass that defers the quake reap closes nothing, so it reports no closure")
+
+	clock = clock.Add(11 * time.Second)
+	assert.True(t, rec.reconcileOnce(ctx), "the quake reap is due, so this pass converges")
+	assert.False(t, svc.QuakeTerminals.Has("quake"), "a quake terminal whose directory has no tabs left is closed past the grace")
+	assert.Empty(t, logs.recorded(), "the quake scan hands the shell to a background retirement, so it reports no closure")
 }
 
 // TestReconcileTabs_RestartsTheClockWhenTheHubListsTheTabAgain pins that the

@@ -32,7 +32,7 @@ import { NewTerminalDialog } from './NewTerminalDialog'
 import { placeWorkspaceInSection } from './placeWorkspaceInSection'
 import { SectionNameDialog } from './SectionNameDialog'
 import { useSectionOperations } from './useSectionOperations'
-import { isDefinitiveTabCreationError } from './useTabCreation'
+import { isParentTabCreationError } from './useTabCreation'
 
 export interface KeyPinConfirmState {
   workerId: string
@@ -85,12 +85,6 @@ export interface ChangeBranchState extends RepoRef {
 }
 
 export interface DeleteBranchState extends RepoRef {
-  /**
-   * Current branch label, threaded so the dialog can seed its path-info
-   * snapshot and skip the mount-time getGitInfo probe. `null` when the
-   * tab group has no current branch (sidebar's "(no branch)" bucket).
-   */
-  branchName: string | null
   /**
    * True iff `gitToplevel` resolves to a linked worktree (mirrors the sidebar's
    * BranchGroup.isWorktree, exactly as `ChangeBranchState.isWorktree` does).
@@ -284,7 +278,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
                   viewIdentity,
                   onObserved: () => props.dialogs.newAgent.close(),
                   onError: (error) => {
-                    if (isDefinitiveTabCreationError(error))
+                    if (isParentTabCreationError(error))
                       destination = undefined
                     input.onError(error)
                   },
@@ -327,7 +321,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
                   viewIdentity,
                   onObserved: () => props.dialogs.newTerminal.close(),
                   onError: (error) => {
-                    if (isDefinitiveTabCreationError(error))
+                    if (isParentTabCreationError(error))
                       destination = undefined
                     input.onError(error)
                   },
@@ -601,7 +595,6 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
             <DeleteBranchDialog
               workerId={state.workerId}
               gitToplevel={state.gitToplevel}
-              branchName={state.branchName}
               isWorktree={state.isWorktree}
               tabs={state.tabs}
               affectedTabs={state.worktreeTabReview?.tabs}

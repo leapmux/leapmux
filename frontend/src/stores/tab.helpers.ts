@@ -12,7 +12,7 @@ import { assignDefined } from '~/lib/jsonPick'
 import { basename } from '~/lib/paths'
 import { updateSettingsLabelCache } from '~/lib/settingsLabelCache'
 import { repoKey, repoKeyFromTab, upsertRepoGitFromProtoStatus } from './repoGit'
-import { isPayloadBackedTabType, isTerminalTab, TERMINAL_DISCONNECTED } from './tab.types'
+import { isAgentTab, isPayloadBackedTabType, isTerminalTab, TERMINAL_DISCONNECTED } from './tab.types'
 
 /**
  * Module note: helpers over `Tab` records — no signals. Lives in its own
@@ -311,9 +311,6 @@ export function rootAgentIdFor(
   getAgentTab: (id: string) => AgentTab | undefined,
   agentId: string,
 ): string {
-  const start = getAgentTab(agentId)
-  if (start?.rootAgentId)
-    return start.rootAgentId
   let current = agentId
   const visited = new Set<string>()
   while (true) {
@@ -321,8 +318,9 @@ export function rootAgentIdFor(
       return agentId // cycle guard: fall back to the input
     visited.add(current)
     const tab = getAgentTab(current)
-    if (tab?.rootAgentId)
-      return tab.rootAgentId
+    const root = tab?.nativeRootAgentId || tab?.rootAgentId
+    if (root)
+      return root
     if (!tab || !tab.parentAgentId)
       return current
     current = tab.parentAgentId
@@ -347,9 +345,13 @@ export function rootAgentIdFor(
  * but the visited set makes the walk finish anyway rather than recurse forever.
  */
 export function descendantAgentTabs(tabs: readonly Tab[], agentId: string): AgentTab[] {
-  const childrenByParent = new Map<string, AgentTab[]>()
-  for (const tab of tabs) {
-    if (tab.type !== TabType.AGENT || !tab.parentAgentId)
+  return agentDescendants(tabs.filter(isAgentTab), agentId)
+}
+
+export function agentDescendants<T extends { id: string, parentAgentId?: string | undefined }>(agents: readonly T[], agentId: string): T[] {
+  const childrenByParent = new Map<string, T[]>()
+  for (const tab of agents) {
+    if (!tab.parentAgentId)
       continue
     const siblings = childrenByParent.get(tab.parentAgentId)
     if (siblings)
@@ -358,7 +360,7 @@ export function descendantAgentTabs(tabs: readonly Tab[], agentId: string): Agen
       childrenByParent.set(tab.parentAgentId, [tab])
   }
 
-  const out: AgentTab[] = []
+  const out: T[] = []
   const visited = new Set<string>([agentId])
   // Depth-first, appending each tab AFTER its own descendants, so the result
   // reads deepest first.
@@ -375,30 +377,15 @@ export function descendantAgentTabs(tabs: readonly Tab[], agentId: string): Agen
   return out
 }
 
-/**
- * Whether this tab is a SUBAGENT transcript rather than a root agent.
- *
- * `parentAgentId` is the link, and it is set only for a virtual child agent
- * (see AgentTab). A non-agent tab and an absent tab both answer false, so a
- * caller that holds a lookup result passes it straight in.
- *
- * Two paths write the link. `openSubagentTab` seeds it from the registry row
- * when it places the tab, and `listAgents` hydration confirms it
- * (AgentInfo.parent_agent_id). So a child this client opened answers true from
- * its first frame.
- *
- * One window remains, and it belongs to a tab this client did NOT place: a
- * child restored from the CRDT after a reload carries no link until its
- * hydration reply lands, because tab metadata is in-memory. This predicate
- * answers false there, which reads as "root". A caller for which that answer is
- * harmful must ask whether the tab is hydrated as well -- see `isSubagent` in
- * UseAgentSettledOpts, which distinguishes "root" from "not known yet".
- */
-// Tab-shaped inputs keep `| undefined` optionals: tab rows are assembled from
-// metadata records whose absent fields read as undefined (see tab.types.ts), so
-// these params admit a whole Tab without rebuilding it per call site.
-export function isSubagentTab(tab: { type: TabType, parentAgentId?: string | undefined } | undefined): boolean {
-  return tab?.type === TabType.AGENT && !!tab.parentAgentId
+interface NativeTabIdentity {
+  type: TabType
+  nativeRootAgentId?: string | undefined
+  parentAgentId?: string | undefined
+}
+
+/** The Hub's native root identifies a transcript before its Worker metadata arrives. */
+export function isSubagentTab(tab: NativeTabIdentity | undefined): boolean {
+  return tab?.type === TabType.AGENT && Boolean(tab.nativeRootAgentId || tab.parentAgentId)
 }
 
 /**
@@ -414,10 +401,10 @@ export function isSubagentTab(tab: { type: TabType, parentAgentId?: string | und
  * actually refuses a write, because the mounted editor is the one that knows and
  * every route to a composer goes through that registry.
  */
-export function isSteerableAgentTab(tab: { type: TabType, parentAgentId?: string | undefined, acceptsMessages?: boolean | undefined, agentProvider?: AgentProvider | undefined }): boolean {
+export function isSteerableAgentTab(tab: NativeTabIdentity & { acceptsMessages?: boolean | undefined, agentProvider?: AgentProvider | undefined }): boolean {
   if (tab.type !== TabType.AGENT)
     return false
-  if (!tab.parentAgentId)
+  if (!isSubagentTab(tab))
     return true
   // acceptsMessages (backend-authoritative) wins when present. Before
   // hydration, fall back to the provider plugin's supportsSubagentSend so
@@ -435,10 +422,10 @@ export function isSteerableAgentTab(tab: { type: TabType, parentAgentId?: string
  * capability, so the answer cannot drift from the code that interrupts. Until
  * the worker's answer arrives, a child tab offers no Interrupt control.
  */
-export function agentTabSupportsInterrupt(tab: { type: TabType, parentAgentId?: string | undefined, acceptsInterrupt?: boolean | undefined } | undefined): boolean {
+export function agentTabSupportsInterrupt(tab: (NativeTabIdentity & { acceptsInterrupt?: boolean | undefined }) | undefined): boolean {
   if (tab?.type !== TabType.AGENT)
     return false
-  if (!tab.parentAgentId)
+  if (!isSubagentTab(tab))
     return true
   return tab.acceptsInterrupt === true
 }

@@ -813,7 +813,7 @@ describe('tabMetadata', () => {
       })
     })
 
-    // A tab that leaves and comes back (`emitReviveTab`) must be sweepable
+    // A tab that leaves and returns through authenticated placement must be sweepable
     // again, which it is only if the revive puts it back among the seen ids.
     it('retires a revived tab a second time', async () => {
       await createRoot(async (dispose) => {

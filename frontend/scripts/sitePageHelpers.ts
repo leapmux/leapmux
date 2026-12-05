@@ -354,9 +354,11 @@ export async function prepareActiveInputQueue(page: Page): Promise<Locator> {
     const tileClose = lastTile.locator('[data-testid="close-tile"]').first()
     if (await tileClose.isVisible().catch(() => false)) {
       await tileClose.click()
-      const closeAll = page.getByRole('button', { name: 'Close all tabs', exact: true })
-      if (await closeAll.waitFor({ state: 'visible', timeout: 1_500 }).then(() => true, () => false))
-        await closeAll.click()
+      // A tile that still holds tabs opens the "Close tabs" dialog, whose
+      // confirm button names the number of tabs it closes.
+      const closeTabs = page.getByRole('dialog', { name: 'Close tabs' }).getByRole('button', { name: /^Close \d+ tabs?$/ })
+      if (await closeTabs.waitFor({ state: 'visible', timeout: 1_500 }).then(() => true, () => false))
+        await closeTabs.click()
     }
     await page.waitForTimeout(250)
   }

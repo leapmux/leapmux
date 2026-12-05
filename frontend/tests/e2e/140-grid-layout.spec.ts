@@ -34,7 +34,7 @@ test.describe('Grid layout', () => {
     await expect(page.locator('[data-testid="close-grid"]')).toHaveCount(1)
   })
 
-  test('Convert to tile preserves the agent tab on the merged tile', async ({ page, authenticatedWorkspace }) => {
+  test('Move tabs replaces the grid with a tile and preserves the agent tab', async ({ page, authenticatedWorkspace }) => {
     void authenticatedWorkspace
     // The fixture pre-seeds an agent tab; capture the count and use it as the
     // baseline so we don't depend on it being exactly 1.
@@ -45,8 +45,9 @@ test.describe('Grid layout', () => {
     await makeGrid(page, 2, 2)
 
     await page.locator('[data-testid="close-grid"]').click()
-    await expect(page.locator('[data-testid="close-grid-dialog"]')).toBeVisible()
-    await page.locator('[data-testid="close-grid-convert"]').click()
+    const closeTabs = page.getByRole('dialog', { name: 'Close tabs' })
+    await expect(closeTabs).toBeVisible()
+    await closeTabs.getByRole('button', { name: 'Move tabs' }).click()
 
     // Grid is gone, exactly one tile, agent tabs preserved.
     await expect(page.locator('[data-testid="tile-grid"]')).toHaveCount(0)
@@ -70,10 +71,29 @@ test.describe('Grid layout', () => {
     await expect(tiles(page)).toHaveCount(40)
   })
 
-  // Drag-resize and no-tab close-grid paths are covered by the unit tests
-  // (TilingLayout/GridRenderer setDragColRatios behaviour, layout.store
-  // removeGrid for the empty-grid case). The corresponding e2e flows depend
-  // on Playwright pointer-event synthesis for the column drag and on the
-  // worktree-confirmation dialog for closing the workspace's seeded agent
-  // tab, both of which are environment-fragile in CI.
+  test('Close grid removes an empty grid at once and leaves the neighboring tab in place', async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
+    await expect(tiles(page)).toHaveCount(1)
+    const baseline = await agentTabs(page).count()
+    // The seeded agent stays on the left tile, so the right tile starts empty.
+    await page.locator('[data-testid="split-horizontal"]').first().click()
+    await expect(tiles(page)).toHaveCount(2)
+
+    await page.locator('[data-testid="make-grid"]').nth(1).click()
+    await expect(page.locator('[data-testid="grid-size-popover"]')).toBeVisible()
+    await page.locator('[data-testid="grid-size-cell-1-1"]').click()
+    await expect(page.locator('[data-testid="tile-grid"]')).toBeVisible()
+    await expect(tiles(page)).toHaveCount(5)
+
+    // No tab sits in the grid, so the close commits at once and opens no dialog.
+    await page.locator('[data-testid="close-grid"]').click()
+    await expect(page.locator('[data-testid="tile-grid"]')).toHaveCount(0)
+    await expect(page.getByRole('dialog', { name: 'Close tabs' })).toHaveCount(0)
+    await expect(tiles(page)).toHaveCount(1)
+    await expectAgentTabCount(page, baseline)
+  })
+
+  // Drag-resize has no e2e flow: it depends on Playwright pointer-event
+  // synthesis for the column drag, which is environment-fragile in CI. The unit
+  // tests of TilingLayout and GridRenderer cover setDragColRatios behaviour.
 })

@@ -14,7 +14,6 @@ type tabCloseSnapshot struct {
 	TabID           string
 	UserID          string
 	Action          leapmuxv1.WorktreeAction
-	LinkPolicy      worktreeLinkPolicy
 	WorkingDir      string
 	RootEligible    bool
 	RemovalInfo     *gitPathInfo

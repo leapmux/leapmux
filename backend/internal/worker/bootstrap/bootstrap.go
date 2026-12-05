@@ -455,7 +455,9 @@ func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Di
 
 	var hubStreams controlipc.HubStreamer
 	var hubBridge controlipc.HubBridge
+	var delegationLifecycle controlipc.DelegationLifecycle
 	if delegation != nil {
+		delegationLifecycle = delegation
 		hubStreams = controlipc.NewHubEventStreamer(p.Client.Endpoint(), delegation)
 		// HubBridge mirrors HubStreamer for unary hub-bound RPCs
 		// (workspace/tab/tile/layout). Wired with the same delegation
@@ -474,7 +476,7 @@ func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Di
 		Streams:       svc,
 		LocalTunnels:  svc,
 		TabTunnels:    svc.TabTunnels,
-		Delegation:    delegation,
+		Delegation:    delegationLifecycle,
 		OwnerUsername: svc.OwnerUsername,
 		HubURL:        p.Client.Endpoint().URL(),
 		// The tab sockets close only after the service stopped, so a tunnel
@@ -721,12 +723,13 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID,
 	// keeps that attribution honest: without one we cannot tell whose file tabs
 	// these are, and reporting them anyway is how a foreign row would suppress a
 	// tombstone the real owner's tab was due.
-	if owner.IsZero() {
+	validatedOwner, ownerOK := userid.OwnerFilter(owner)
+	if !ownerOK {
 		return nil, errors.New("tab sync: no registered owner yet")
 	}
 
 	exclusions, err := queries.ListTabInventoryExclusions(ctx, db.ListTabInventoryExclusionsParams{
-		UserID: owner.String(), WorkerID: workerID,
+		UserID: validatedOwner, WorkerID: workerID,
 		CancelRequestedState: int64(leapmuxv1.TabCreationState_TAB_CREATION_STATE_CANCEL_REQUESTED),
 	})
 	if err != nil {

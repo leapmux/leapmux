@@ -197,11 +197,25 @@ func TestCreationOutcome_DistinguishesReplayReadFailureFromResourceClosure(t *te
 			require.Len(t, retry.rejections(), 1)
 			assert.Equal(t, int32(codes.Internal), retry.rejections()[0].code, "a database failure cannot prove that creation ended")
 			failRead.Store(false)
-			svc.closeTabForConvergence(kind, "user-1", "read-failure", dropWorktreeLink)
+			// The real CloseTab RPC proves the exact typed identity with the Hub
+			// before it tears the resource down.
+			tab := &leapmuxv1.TabIdent{TabType: kind, TabId: "read-failure"}
+			var proofs [][]*leapmuxv1.TabIdent
+			svc.CheckTabRetirement = func(_ context.Context, requested []*leapmuxv1.TabIdent) ([]*leapmuxv1.TabIdent, error) {
+				proofs = append(proofs, requested)
+				return requested, nil
+			}
+			result := closeTabThroughRPC(t, dispatcher, tab)
+			require.Equal(t, teardownConfirmed, result.GetTeardownState())
+			require.Len(t, proofs, 1, "the close must prove one identity with the Hub")
+			require.Len(t, proofs[0], 1)
+			assert.True(t, proto.Equal(tab, proofs[0][0]), "the proof must carry the exact typed identity")
 			closed := newTestWriter()
 			dispatch(dispatcher, method, request, closed)
 			require.Len(t, closed.rejections(), 1)
 			assert.Equal(t, int32(codes.Aborted), closed.rejections()[0].code)
+			assert.Equal(t, "the Worker no longer has the tab's resource", closed.rejections()[0].message,
+				"a closed resource is a definite outcome, unlike the read failure above")
 		})
 	}
 }

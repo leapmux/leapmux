@@ -1,12 +1,91 @@
+import type { Locator, Page } from '@playwright/test'
+import type { CLIConfigDir } from '../helpers/cli'
+import type { ManagedNativeScenarioContext } from '../helpers/nativeScenario'
 import { expect } from '@playwright/test'
 /** Test child tab identity and isolated transcripts. Preserve the completed span edge cases. */
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { claudeTest } from '../claude-fixtures'
+import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
+import { cssAttributeValue } from '../helpers/cssAttribute'
 import { nativeAgentById, selectedAgentTabId } from '../helpers/nativeScenario'
 import { spawnSubagentToolCall } from '../helpers/providerToolCalls'
 import { retryUntilPass } from '../helpers/retryUntilPass'
 import { backgroundTasksSection, expectNoRegistryRows, expectRowBecomesFinal, expectSectionPersists, openChildTabFromRow, requireRegistryRow } from '../helpers/subagentRegistry'
+import { tabIdSelector } from '../helpers/tabSelectors'
 import { ASSISTANT_BUBBLE_SELECTOR, expectAgentTabCount, sendMessage, tabById, waitForAgentIdle } from '../helpers/ui'
+
+/**
+ * Spawn one subagent through the script, wait until its row is final, and open
+ * its transcript beside the root. Returns the tab IDs of the root and the child
+ * and the registry row of the child.
+ *
+ * The subagent's job is to WRITE something, with no shell in it anywhere.
+ * Asking it to `echo` a marker gave the model a one-line shortcut it took
+ * every time -- it ran the echo itself as a background Bash, produced a
+ * SHELL row instead of a subagent one, and the spec skipped on every run
+ * while covering nothing. A task Bash cannot do removes the shortcut. The
+ * prompt is directive about the TOOL as well, since the outcome alone did
+ * not imply it.
+ */
+async function openScriptedTranscript(
+  context: Pick<ManagedNativeScenarioContext, 'page' | 'modelScript' | 'leapmuxServer'>,
+  subject: string,
+): Promise<{ parentTabId: string, childTabId: string, row: Locator }> {
+  const { page, modelScript } = context
+  // Precondition: no registry row yet.
+  await expectNoRegistryRows(page, context.leapmuxServer)
+  const parentTabId = await selectedAgentTabId(page)
+  // The CHILD's prompt carries the marker too, so the turns it runs on its own
+  // reach this script rather than the ambient scenario.
+  const marker = `SUBAGENT-MARKER-${subject.toUpperCase()}`
+  await modelScript.fallback({ text: `The subagent wrote about the ${subject} and ended with ${marker}.` })
+  const start = await modelScript.queue({
+    toolCalls: [
+      spawnSubagentToolCall(AgentProvider.CLAUDE_CODE, `spawn-${subject}`, {
+        description: `Write about the ${subject}`,
+        prompt: modelScript.prompt(`Write two sentences about the ${subject}, then end your reply with the token ${marker}.`),
+      }),
+    ],
+  })
+  await sendMessage(page, modelScript.prompt(`Spawn one general-purpose subagent to write about the ${subject}, then tell me what it wrote.`))
+  await modelScript.waitForSteps(start + 1)
+  await waitForAgentIdle(page)
+
+  // The spawn is scripted, so a missing row is a defect, and requireRegistryRow
+  // fails on it. `openChildTabFromRow` waits until the row links a child
+  // transcript: EnsureChildAgent runs at task_started, and the next broadcast
+  // carries the child agent ID. The helper requires exactly one new agent tab
+  // and returns its ID.
+  const row = await requireRegistryRow(page)
+  const childTabId = await openChildTabFromRow(page, row)
+  await expectRowBecomesFinal(page, row)
+  return { parentTabId, childTabId, row }
+}
+
+/** The tile of each tab of one workspace, as the Hub lists them. */
+async function tileOfEachTab(cli: CLIConfigDir, workspaceId: string): Promise<Record<string, string>> {
+  const listed = await runCLI(cli, [
+    'tab',
+    'list',
+    '--workspace',
+    workspaceId,
+  ]) as { tabs: { id: string, tile_id: string }[] }
+  return Object.fromEntries(listed.tabs.map(tab => [tab.id, tab.tile_id]))
+}
+
+/** The floating windows of one workspace, as the Hub lists them. */
+async function floatingWindowIds(cli: CLIConfigDir, workspaceId: string): Promise<string[]> {
+  const listed = await runCLI(cli, ['window', 'list', workspaceId]) as { windows: { id: string }[] }
+  return listed.windows.map(window => window.id)
+}
+
+/** Move one tab into a floating window through the menu of the tab itself. */
+async function popOutTab(page: Page, tabId: string): Promise<void> {
+  await tabById(page, tabId).click({ button: 'right' })
+  const menu = page.locator('[data-testid="tab-bar-tab-menu"]:popover-open')
+  await menu.locator('[data-testid="tab-menu-pop"]').click()
+  await expect(page.getByTestId('floating-window')).toBeVisible()
+}
 
 claudeTest.describe('subagent background tasks for Claude', () => {
   claudeTest('subagent spawn creates a registry row, a child tab, and isolates the transcript', async ({
@@ -15,40 +94,11 @@ claudeTest.describe('subagent background tasks for Claude', () => {
     leapmuxServer,
     modelScript,
   }) => {
-    void authenticatedWorkspace
+    // 1, 2 and 4. No registry row, one scripted spawn, and the first open of
+    // the child transcript from its row.
+    const { parentTabId, childTabId, row } = await openScriptedTranscript({ page, modelScript, leapmuxServer }, 'ocean')
 
-    // 1. Precondition: no registry section yet.
-    await expectNoRegistryRows(page, leapmuxServer)
-    const parentTabId = await selectedAgentTabId(page)
-
-    // 2. Spawn a subagent.
-    //
-    // The subagent's job is to WRITE something, with no shell in it anywhere.
-    // Asking it to `echo` a marker gave the model a one-line shortcut it took
-    // every time -- it ran the echo itself as a background Bash, produced a
-    // SHELL row instead of a subagent one, and the spec skipped on every run
-    // while covering nothing. A task Bash cannot do removes the shortcut. The
-    // prompt is directive about the TOOL as well, since the outcome alone did
-    // not imply it.
-    const MARKER = 'SUBAGENT-MARKER-1'
-    // The CHILD's prompt carries the marker too, so the turns it runs on its own
-    // reach this script rather than the ambient scenario.
-    await modelScript.fallback({ text: `The subagent wrote about the ocean and ended with ${MARKER}.` })
-    const start = await modelScript.queue({
-      toolCalls: [
-        spawnSubagentToolCall(AgentProvider.CLAUDE_CODE, 'spawn-ocean', {
-          description: 'Write about the ocean',
-          prompt: modelScript.prompt(`Write two sentences about the ocean, then end your reply with the token ${MARKER}.`),
-        }),
-      ],
-    })
-    await sendMessage(page, modelScript.prompt('Spawn one general-purpose subagent to write about the ocean, then tell me what it wrote.'))
-    await modelScript.waitForSteps(start + 1)
-    await waitForAgentIdle(page)
-
-    // 3. Sidebar: section + a subagent row. The spawn is scripted, so a
-    //    missing row is a defect, and requireRegistryRow fails on it.
-    const row = await requireRegistryRow(page)
+    // 3. Sidebar: the section and a subagent row are present.
     await expect(backgroundTasksSection(page)).toBeVisible()
 
     // A clickable row is a <button>, which Oat's base button rule renders at
@@ -56,12 +106,6 @@ claudeTest.describe('subagent background tasks for Claude', () => {
     // weight, so a subagent does not read as emphasized against the shell rows.
     // Only a real browser resolves the cascade, so no unit test can see this.
     await expect(row).toHaveCSS('font-weight', '400')
-
-    // 4. Open the tab from the sidebar row. `openChildTabFromRow` waits until
-    //    the row links a child transcript: EnsureChildAgent runs at
-    //    task_started, and the next broadcast carries the child agent ID. The
-    //    helper requires exactly one new agent tab and returns its ID.
-    const childTabId = await openChildTabFromRow(page, row)
 
     // 5. Worker-backed: the child agent exists, links its parent, and holds a
     //    spawn span ID. Query the worker directly for that tab ID.
@@ -74,8 +118,7 @@ claudeTest.describe('subagent background tasks for Claude', () => {
     expect(child.parentAgentId).toBe(parentTabId)
     expect(child.spawnSpanId).not.toBe('')
 
-    // 6. Completion: the row reaches a final status; the section persists.
-    await expectRowBecomesFinal(page, row)
+    // 6. The finished row survives a reload of the page.
     await tabById(page, parentTabId).click()
     await expectSectionPersists(page)
 
@@ -94,13 +137,31 @@ claudeTest.describe('subagent background tasks for Claude', () => {
 
     // 8. Closing the parent tab takes its subagent tab with it. The child is a
     //    transcript the parent's process feeds, so left behind it is a tab
-    //    nothing can add to. The worktree prompt is the parent's own and may or
-    //    may not appear here (it depends on the working dir's git state), so
-    //    answer it when it does.
-    await tabById(page, parentTabId).getByTestId('tab-close').click()
+    //    nothing can add to. A late child report can start a parent
+    //    continuation. Handle its busy confirmation as well as the worktree
+    //    confirmation, or a direct close.
+    //
+    //    The companion sits alone in a floating window, and a terminal stays
+    //    in the main layout. The close of the root must remove that window
+    //    too, and leave the terminal.
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const { workspaceId } = authenticatedWorkspace
+    const survivor = await runCLI(cli, [
+      'terminal',
+      'open',
+      '--workspace',
+      workspaceId,
+      '--worker',
+      leapmuxServer.workerId,
+      '--dir',
+      authenticatedWorkspace.workingDir ?? leapmuxServer.dataDir,
+      '--title',
+      'Surviving shell',
+    ]) as { id: string }
+    await popOutTab(page, childTabId)
+    await expect.poll(() => floatingWindowIds(cli, workspaceId)).toHaveLength(1)
 
-    // A late child report can start a parent continuation. Handle its busy
-    // confirmation as well as the worktree confirmation, or a direct close.
+    await tabById(page, parentTabId).getByTestId('tab-close').click()
     const closeDialog = page.getByRole('dialog').filter({
       has: page.getByRole('button', { name: 'Close anyway', exact: true }),
     })
@@ -114,6 +175,70 @@ claudeTest.describe('subagent background tasks for Claude', () => {
 
     await expect(tabById(page, childTabId)).toHaveCount(0)
     await expectAgentTabCount(page, 0)
+    await expect(tabById(page, survivor.id)).toBeVisible()
+    await expect(page.getByTestId('floating-window')).toHaveCount(0)
+    await expect.poll(() => floatingWindowIds(cli, workspaceId)).toEqual([])
+  })
+
+  claudeTest('closing a native transcript alone in a floating window removes the window', async ({ authenticatedWorkspace, page, leapmuxServer, modelScript }) => {
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const { workspaceId } = authenticatedWorkspace
+    const { parentTabId, childTabId } = await openScriptedTranscript({ page, modelScript, leapmuxServer }, 'window')
+    await popOutTab(page, childTabId)
+    await expect.poll(() => floatingWindowIds(cli, workspaceId)).toHaveLength(1)
+
+    await tabById(page, childTabId).getByTestId('tab-close').click()
+
+    // The Hub acknowledged the close of the native view. Its window held
+    // nothing else, so the window goes with it and the root stays.
+    await expect(tabById(page, childTabId)).toHaveCount(0)
+    await expect(page.getByTestId('floating-window')).toHaveCount(0)
+    await expect(tabById(page, parentTabId)).toBeVisible()
+    await expect.poll(() => floatingWindowIds(cli, workspaceId)).toEqual([])
+    expect(Object.keys(await tileOfEachTab(cli, workspaceId))).toEqual([parentTabId])
+  })
+
+  claudeTest('closing a native transcript alone in a split moves focus to the surviving tab', async ({ authenticatedWorkspace, page, leapmuxServer, modelScript }) => {
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const { workspaceId } = authenticatedWorkspace
+    const { parentTabId, childTabId } = await openScriptedTranscript({ page, modelScript, leapmuxServer }, 'split')
+    // The transcript moves into a split of its own. The root stays in the
+    // original tile, which keeps this split apart from the removal of a window.
+    await runCLI(cli, [
+      'tile',
+      'split',
+      (await tileOfEachTab(cli, workspaceId))[parentTabId]!,
+      '--direction',
+      'horizontal',
+    ])
+    const layout = await runCLI(cli, ['layout', 'get', workspaceId]) as { tree: { children: { node_id: string }[] } }
+    const rootTile = (await tileOfEachTab(cli, workspaceId))[parentTabId]!
+    const splitTile = layout.tree.children.find(tile => tile.node_id !== rootTile)!.node_id
+    await runCLI(cli, [
+      'tab',
+      'move',
+      childTabId,
+      '--tile',
+      splitTile,
+    ])
+    expect(await tileOfEachTab(cli, workspaceId)).toEqual({ [parentTabId]: rootTile, [childTabId]: splitTile })
+
+    const tile = (tileId: string) => page.locator(`[data-testid="tile"][data-tile-id=${cssAttributeValue(tileId)}]`)
+    const transcript = tile(splitTile).locator(tabIdSelector(childTabId))
+    await expect(transcript).toBeVisible()
+    await transcript.click()
+    await expect(tile(splitTile).and(page.locator('[class*="tileFocused"]'))).toHaveCount(1)
+
+    await transcript.getByTestId('tab-close').click()
+
+    // An empty split stays, as it does after the close of an ordinary tab. The
+    // root is the tab that the user returns to.
+    await expect(transcript).toHaveCount(0)
+    await expect(tile(splitTile)).toHaveCount(1)
+    await expect(tile(splitTile).and(page.locator('[class*="tileFocused"]'))).toHaveCount(0)
+    await expect(tile(rootTile).and(page.locator('[class*="tileFocused"]'))).toHaveCount(1)
+    await expect(tabById(page, parentTabId)).toHaveAttribute('aria-selected', 'true')
+    expect(await tileOfEachTab(cli, workspaceId)).toEqual({ [parentTabId]: rootTile })
   })
 })
 

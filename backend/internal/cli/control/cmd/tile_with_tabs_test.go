@@ -1017,6 +1017,9 @@ func TestStructuralClose_ReviewsExternalChildAndPinsPhysicalMembership(t *testin
 				require.Len(t, logical[0].GetDescendants(), 1)
 				assert.Equal(t, child, logical[0].GetDescendants()[0].GetTab().GetTabId())
 				assert.Equal(t, "worker-B", logical[0].GetDescendants()[0].GetWorkerId())
+				for _, op := range batch.GetOps() {
+					assert.NotEqual(t, child, op.GetSetTabRegister().GetTab().GetTabId(), "the same batch closes the child")
+				}
 			}
 			next := validateOpsAgainstMaterialized(t, state, submitted[2].GetOps())
 			assert.False(t, crdt.HLCIsZero(next.GetTabs()[parent].GetTombstoneAt()))

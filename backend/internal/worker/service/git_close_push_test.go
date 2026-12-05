@@ -17,10 +17,49 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 )
+
+func TestPushBranchRefusesAnExplicitEmptyReviewedSelection(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	source := initRepo(t)
+	remote := filepath.Join(t.TempDir(), "origin.git")
+	require.NoError(t, os.MkdirAll(remote, 0o755))
+	initBareRepo(t, remote)
+	run(t, source, "git", "checkout", "-b", "reviewed")
+	run(t, source, "git", "remote", "add", "origin", remote)
+	run(t, source, "git", "push", "-u", "origin", "reviewed")
+	createAgentForPath(t, svc, "reviewed-push-source", source)
+	require.NoError(t, os.WriteFile(filepath.Join(source, "unsigned.txt"), []byte("uncommitted work\n"), 0o600))
+	const destination = "refs/heads/reviewed"
+	before := run(t, source, "git", "rev-parse", "HEAD")
+	status := run(t, source, "git", "status", "--porcelain")
+	payload, err := proto.Marshal(&leapmuxv1.PushBranchRequest{WorkingDir: source})
+	require.NoError(t, err)
+	payload = protowire.AppendTag(payload, 2, protowire.BytesType)
+	payload = protowire.AppendString(payload, "")
+	writer := newTestWriter()
+	dispatchTestRequest(dispatcher, t.Context(), channel.LocalAgentCaller(svc.RegisteredBy()), &leapmuxv1.InnerRpcRequest{
+		Method: leapmuxv1connect.WorkerGitServicePushBranchProcedure, Payload: payload,
+	}, writer)
+	response := decodeResponse(t, writer, &leapmuxv1.PushBranchResponse{})
+	require.Equal(t, leapmuxv1.ReviewedPushOutcome_REVIEWED_PUSH_OUTCOME_REFUSED, response.GetReviewedOutcome())
+	require.Equal(t, before, run(t, source, "git", "rev-parse", "HEAD"))
+	require.Equal(t, status, run(t, source, "git", "status", "--porcelain"))
+	require.Equal(t, before, run(t, remote, "git", "rev-parse", destination))
+}
+
+func TestReviewedPushDetectsAnAlreadyPublishedDestination(t *testing.T) {
+	t.Parallel()
+	output := []byte("=\trefs/heads/main:refs/heads/main\t[up to date]\nDone\n")
+	require.True(t, reviewedPushAlreadyPublished(output, "refs/heads/main"))
+	require.False(t, reviewedPushAlreadyPublished(output, "refs/heads/other"))
+}
 
 func TestReviewedPushKeepsTheInspectedCommitAndHTTPSDestination(t *testing.T) {
 	t.Parallel()
@@ -118,7 +157,7 @@ func TestReviewedPushKeepsTheInspectedCommitAndHTTPSDestination(t *testing.T) {
 	push := func(selection *leapmuxv1.TabCloseReviewedPush) *leapmuxv1.PushBranchResponse {
 		w := newTestWriter()
 		dispatch(dispatcher, leapmuxv1connect.WorkerGitServicePushBranchProcedure, &leapmuxv1.PushBranchRequest{
-			WorkingDir: subdir, ReviewedPushSelectionId: selection.GetSelectionId(),
+			WorkingDir: subdir, ReviewedPushSelectionId: proto.String(selection.GetSelectionId()),
 		}, w)
 		require.Empty(t, w.errors)
 		require.Len(t, w.responses, 1)

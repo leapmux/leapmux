@@ -234,6 +234,11 @@ func (svc *Service) confirmCancellation(ctx context.Context, row db.TabCreation,
 }
 
 func setCreationCancel(ctx context.Context, q *db.Queries, row db.TabCreation, action leapmuxv1.WorktreeAction, mode leapmuxv1.TabPublicationCancellationMode, admitted bool) (db.TabCreation, error) {
+	ownerID, ownerOK := userid.New(row.UserID)
+	if !ownerOK {
+		return row, errCreationOwnerMissing
+	}
+	row.UserID = ownerID.String()
 	actionValue, modeValue := sql.NullInt64{Int64: int64(action), Valid: true}, sql.NullInt64{Int64: int64(mode), Valid: true}
 	changed, err := q.RequestTabCreationCancel(ctx, db.RequestTabCreationCancelParams{
 		State: creationCancelRequested, CancelAction: actionValue, CancelMode: modeValue, CancelAdmitted: admitted,
@@ -330,9 +335,11 @@ func (svc *Service) startCreationCancellation(row db.TabCreation) (*creationCanc
 // admitCreationCancellation records the exact Hub fence before any local
 // teardown. A lost-resource intent alone cannot exclude a tab from inventory.
 func (svc *Service) admitCreationCancellation(ctx context.Context, row db.TabCreation) error {
-	if row.WorkerID != svc.WorkerID || !svc.RegisteredBy().Matches(row.UserID) {
+	validatedOwner, ownerOK := userid.OwnerFilter(svc.RegisteredBy())
+	if !ownerOK || row.UserID != validatedOwner || row.WorkerID != svc.WorkerID {
 		return errors.New("tab cancellation has no matching Worker registration")
 	}
+	row.UserID = validatedOwner
 	if !row.CancelMode.Valid {
 		return errors.New("tab cancellation has no mode")
 	}

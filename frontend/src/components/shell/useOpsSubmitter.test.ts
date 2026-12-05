@@ -1088,6 +1088,78 @@ describe('createOpsSubmitter durable outbox', () => {
   })
 
   it.each([
+    {
+      name: 'a parent edit',
+      prepare: (pending: PendingOpsManager) => durableBatch(pending, 'parent-edit'),
+      // The edit shows at once. The failed reconnect must not take it away.
+      overlayAfterEnqueue: 42,
+      overlay: (pending: PendingOpsManager) => pending.state.speculativeState.floatingWindows['window-1']?.x?.value,
+    },
+    {
+      name: 'a guarded close',
+      prepare: (pending: PendingOpsManager) => prepareGuardedClose(pending),
+      // A close waits for the Hub's receipt and shows nothing before it.
+      overlayAfterEnqueue: undefined,
+      overlay: (pending: PendingOpsManager) => pending.state.speculativeState.tabs.root?.tombstoneAt,
+    },
+  ])('keeps $name pending when a sibling needs an epoch refresh and the reconnect fails', async ({ prepare, overlayAfterEnqueue, overlay }) => {
+    // The Hub answers with the stale sibling's rejection alone, and the reconnect
+    // that the rejection asks for fails. The batch without an answer keeps its
+    // transport retry, its durable copy and its waiter, because none of them
+    // depends on that reconnect.
+    const pending = pendingAtEpoch(7n)
+    const candidate = prepare(pending)
+    const stale = durableBatch(pending, 'stale-sibling', 'window-2')
+    stale.epoch = 6n
+    // Each body is read while its request is in flight. The pending manager
+    // writes the canonical HLC of a commit onto the operations of an ordinary
+    // batch, so a body that is read later differs from the body that was sent.
+    const bodies: Uint8Array[] = []
+    const submitOps = vi.fn()
+      .mockImplementationOnce(async ({ batches }: { batches: OpBatch[] }) => {
+        bodies.push(toBinary(OpBatchSchema, batches[0]!))
+        return rejectedResponse(stale.batchId, BatchRejectionReason.BATCH_REJECTION_STALE_EPOCH)
+      })
+      .mockImplementationOnce(async ({ batches }: { batches: OpBatch[] }) => {
+        bodies.push(toBinary(OpBatchSchema, batches[0]!))
+        return guardedCommit(batches[0]!)
+      })
+    const submitter = createOpsSubmitter({
+      pending: () => pending,
+      storageAccount: () => account,
+      client: { submitOps } as never,
+      reconnect: async () => {
+        throw new Error('reconnect failed')
+      },
+    })
+
+    const settled = vi.fn()
+    void submitter.enqueueAndWait(candidate).then(settled)
+    submitter.enqueue(stale)
+    expect(overlay(pending)).toBe(overlayAfterEnqueue)
+    await submitter.flush()
+    await flushStorageWrites()
+
+    expect(settled).not.toHaveBeenCalled()
+    expect(overlay(pending)).toBe(overlayAfterEnqueue)
+    expect(await loadCrdtOutbox()).toEqual([
+      expect.objectContaining({ batchId: candidate.batchId, epoch: 7n }),
+    ])
+
+    await vi.advanceTimersByTimeAsync(100)
+    await submitter.flush()
+    await flushStorageWrites()
+
+    expect(submitOps).toHaveBeenCalledTimes(2)
+    const resent = submitOps.mock.calls[1]![0].batches as OpBatch[]
+    expect(resent.map(batch => batch.batchId)).toEqual([candidate.batchId])
+    expect(bodies).toHaveLength(2)
+    expect(bodies[1]).toEqual(bodies[0])
+    expect(settled).toHaveBeenCalledExactlyOnceWith({ kind: 'committed' })
+    expect(await loadCrdtOutbox()).toEqual([])
+  })
+
+  it.each([
     { reason: BatchRejectionReason.BATCH_REJECTION_TAB_SUBTREE_CHANGED, unresolved: false },
     { reason: BatchRejectionReason.BATCH_REJECTION_STALE_EPOCH, unresolved: true },
   ])('correlates guarded refusal $reason and retains only an unresolved close', async ({ reason, unresolved }) => {

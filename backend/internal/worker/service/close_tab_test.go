@@ -361,7 +361,6 @@ func closeAgentRemoveDirect(svc *Service, agentID string) *leapmuxv1.CloseTabRes
 		agentID,
 		svc.RegisteredBy().String(),
 		leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
-		dropWorktreeLink,
 		func() {},
 		func() (bool, error) { return rowsAffected(svc.Queries.CloseAgent(bgCtx(), agentID)) },
 		nil,
@@ -562,25 +561,21 @@ func TestCleanupOrphanWorktreeLinks_SkipsWhenLiveRefRemains(t *testing.T) {
 func TestCloseWorktreeDispositionFor(t *testing.T) {
 	t.Parallel()
 
-	// The mapping every close-during-startup decision flows through. A
-	// convergence close pins the action to UNSPECIFIED, so the link policy --
-	// not the action -- is what separates "the workspace is gone, let the
-	// reconciler reclaim it" from "keep the directory".
+	// The mapping every close-during-startup decision flows through. Only
+	// REMOVE rolls the worktree back; KEEP and an unspecified action keep it.
 	tests := []struct {
 		name   string
 		action leapmuxv1.WorktreeAction
-		policy worktreeLinkPolicy
 		want   closeWorktreeDisposition
 	}{
-		{"user KEEP", leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, dropWorktreeLink, keepWorktreeOnClose},
-		{"user REMOVE", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink, removeWorktreeOnClose},
-		{"unspecified is keep", leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, dropWorktreeLink, keepWorktreeOnClose},
-		{"deleted workspace strands", leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, keepWorktreeLinkForReconciler, strandWorktreeOnClose},
+		{"user KEEP", leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, keepWorktreeOnClose},
+		{"user REMOVE", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, removeWorktreeOnClose},
+		{"unspecified is keep", leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, keepWorktreeOnClose},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, closeWorktreeDispositionFor(tt.action, tt.policy))
+			assert.Equal(t, tt.want, closeWorktreeDispositionFor(tt.action))
 		})
 	}
 }
@@ -590,9 +585,7 @@ func TestRegisterTabForWorktreeAfterClose(t *testing.T) {
 
 	// Pins the skip-vs-link decision shared by runAgentStartup /
 	// runTerminalStartup. A tab that survived startup is linked normally; a
-	// tab closed during startup is linked only when the close was a deleted
-	// workspace's, because there the strand is what makes the worktree an
-	// orphan-GC candidate.
+	// tab closed during startup is never linked.
 	svc, _, _ := setupTestService(t)
 	q := svc.Queries
 	ctx := context.Background()
@@ -613,25 +606,18 @@ func TestRegisterTabForWorktreeAfterClose(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), count, "a REMOVE close during startup must not link the tab")
 
-	// Closed during startup by a deleted workspace: link deliberately, so the
-	// orphan reconciler sees a candidate.
-	svc.registerTabForWorktreeAfterClose("wt-1", leapmuxv1.TabType_TAB_TYPE_AGENT, "a-strand", true, strandWorktreeOnClose)
-	count, err = q.CountWorktreeTabs(ctx, "wt-1")
-	require.NoError(t, err)
-	assert.Equal(t, int64(1), count, "a deleted workspace's close must strand the link for the reconciler")
-
 	// Not closed (the common case, and the transient-fetch-error
 	// fall-through): link the tab regardless of disposition.
 	svc.registerTabForWorktreeAfterClose("wt-1", leapmuxv1.TabType_TAB_TYPE_AGENT, "a-open", false, keepWorktreeOnClose)
 	count, err = q.CountWorktreeTabs(ctx, "wt-1")
 	require.NoError(t, err)
-	assert.Equal(t, int64(2), count, "a tab that survived startup must be linked")
+	assert.Equal(t, int64(1), count, "a tab that survived startup must be linked")
 
 	// Empty worktree id is a no-op, inherited from registerTabForWorktree.
 	svc.registerTabForWorktreeAfterClose("", leapmuxv1.TabType_TAB_TYPE_TERMINAL, "t-1", false, keepWorktreeOnClose)
 	count, err = q.CountWorktreeTabs(ctx, "wt-1")
 	require.NoError(t, err)
-	assert.Equal(t, int64(2), count, "an empty worktree id links nothing")
+	assert.Equal(t, int64(1), count, "an empty worktree id links nothing")
 }
 
 func TestEnsureTrackedWorktree_BackfillsExistingFileTab(t *testing.T) {
@@ -1252,7 +1238,7 @@ func TestCleanupWorkspace_PreservesWorktreeAndCleansLinks(t *testing.T) {
 }
 
 // TestOrphanReconciler_ClosesAnAgentThroughTheSharedTeardown pins that the
-// OFFLINE convergence path performs the same teardown as an online CloseTab.
+// reconciliation pass performs the same teardown as an online CloseTab.
 //
 // The reconciler used to run only the DB close plus StopAgent, skipping the
 // registered cleanups -- which is the spawnControlIPC teardown, so the tab's
@@ -1278,8 +1264,14 @@ func TestOrphanReconciler_ClosesAnAgentThroughTheSharedTeardown(t *testing.T) {
 	var cleanupRan atomic.Bool
 	svc.agentCleanups.register(agentID, func() { cleanupRan.Store(true) })
 
-	svc.CloseTabForReconcile(leapmuxv1.TabType_TAB_TYPE_AGENT, "", agentID)
+	// The pass that a reconciler reap takes. The Hub confirmed the tab, so the
+	// grace period is over.
+	pass := svc.BeginTabReconciliation()
+	defer pass.Done()
+	finished, closed := pass.ReapIf(leapmuxv1.TabType_TAB_TYPE_AGENT, "user-1", agentID, func() bool { return true })
 
+	assert.True(t, finished, "a confirmed tab must not leave the reap pending for a later pass")
+	assert.True(t, closed, "the pass must report a completed close")
 	assert.True(t, cleanupRan.Load(),
 		"the reconciler must run the tab's registered cleanups -- that is the remote-IPC teardown that closes its socket and revokes its delegation token")
 	row, err := svc.Queries.GetAgentByID(ctx, agentID)
@@ -1455,7 +1447,7 @@ func TestCloseTabCommon_RemoveOnAlreadyClosedTabDoesNotDiscardUnsavedWork(t *tes
 	require.NoError(t, closeErr(fx.svc.Queries.CloseAgent(ctx, fx.tabID)))
 
 	result := fx.svc.closeAgentTabCommon(fx.svc.RegisteredBy().String(), fx.tabID,
-		leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink, nil)
+		leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, nil)
 
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED,
 		result.GetWorktreeRemoval(),
@@ -1486,7 +1478,7 @@ func TestCloseTabCommon_RemoveOnLiveTabStillHonoursTheUsersDelete(t *testing.T) 
 
 	// Row is LIVE, so this close retires it: a user-confirmed delete.
 	result := fx.svc.closeAgentTabCommon(fx.svc.RegisteredBy().String(), fx.tabID,
-		leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink, nil)
+		leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, nil)
 
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED,
 		result.GetWorktreeRemoval(),
@@ -1575,18 +1567,18 @@ func TestNestedForcedRemovePreservesExistingCheckout(t *testing.T) {
 			case leapmuxv1.TabType_TAB_TYPE_AGENT:
 				createAgentForPath(t, svc, tabID, nested)
 				svc.registerTabForWorktree(wtID, tabType, tabID)
-				result = svc.closeAgentTabCommon(userID, tabID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink, nil)
+				result = svc.closeAgentTabCommon(userID, tabID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, nil)
 			case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 				createTerminalForPath(t, svc, tabID, nested)
 				svc.registerTabForWorktree(wtID, tabType, tabID)
-				result = svc.closeTerminalTabCommon(userID, tabID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink, nil)
+				result = svc.closeTerminalTabCommon(userID, tabID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, nil)
 			case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
 				payload := fileTabPayload(filepath.Join(nested, "committed.txt"), nested)
 				if tabType == leapmuxv1.TabType_TAB_TYPE_IMAGE {
 					payload = &leapmuxv1.TabPayload{WorkingDir: nested, Kind: &leapmuxv1.TabPayload_Image{Image: &leapmuxv1.ImageTabPayload{AgentId: "source", Seq: 1}}}
 				}
 				require.NoError(t, svc.TabPayloads.Register(context.Background(), RegisterTabPayloadParams{UserID: userID, TabID: tabID, Payload: payload}))
-				result = svc.closePayloadTabCommon(userID, tabID, tabType, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink)
+				result = svc.closePayloadTabCommon(userID, tabID, tabType, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE)
 			default:
 				t.Fatal("unexpected tab type")
 			}
@@ -1606,7 +1598,7 @@ func TestUnconfirmedStaleRemovePreservesCleanExistingCheckout(t *testing.T) {
 	createAgentForPath(t, svc, "closed", wt)
 	svc.registerTabForWorktree(wtID, leapmuxv1.TabType_TAB_TYPE_AGENT, "closed")
 	require.NoError(t, closeErr(svc.Queries.CloseAgent(context.Background(), "closed")))
-	result := svc.closeAgentTabCommon("user-1", "closed", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink, nil)
+	result := svc.closeAgentTabCommon("user-1", "closed", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, nil)
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, result.WorktreeRemoval)
 	checkout.assertPreserved(t)
 }
@@ -1616,7 +1608,7 @@ func TestCloseTabWithoutWorkingDirDoesNotInspectWorkerCheckout(t *testing.T) {
 	checkout := existingCheckoutForSafetyTest(t)
 	t.Chdir(checkout.worktree)
 	createAgentForPath(t, svc, "without-directory", "")
-	result := svc.closeAgentTabCommon("user-1", "without-directory", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink, nil)
+	result := svc.closeAgentTabCommon("user-1", "without-directory", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, nil)
 	assert.Empty(t, result.WorktreePath, "a missing tab directory must not select the Worker process directory")
 	checkout.assertPreserved(t)
 }

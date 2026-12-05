@@ -532,10 +532,28 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
     }
     if (!isCurrent())
       return
+    const retryableRejections: { batch: OpBatch, rejection: BatchRejection, needsEpochRefresh: boolean }[] = []
+    /** Report a batch's rejection as final: drop its optimistic ops, finish its outbox entry and settle its waiter. `message` reaches a caller that reports no rejection of its own. */
+    const rejectRetry = (batch: OpBatch, rejection: BatchRejection, message?: string) => {
+      pending.revertPendingBatch(batch.batchId)
+      dropRejectionRetryCounter(batch.batchId)
+      finishOutboxBatch(batch.batchId, account)
+      if (message && !settleBatchWaiter(batch.batchId, { kind: 'rejected', rejection }))
+        showWarnToast(message)
+    }
+    /** Park a rejected batch for one more attempt under the backoff, until it spends the retry cap. */
+    const parkRejectedRetry = (batch: OpBatch, rejection: BatchRejection) => {
+      const attempts = (rejectionRetries.get(batch.batchId) ?? 0) + 1
+      if (attempts > MAX_REJECTION_RETRIES) {
+        rejectRetry(batch, rejection, `Couldn't sync your change after ${MAX_REJECTION_RETRIES} attempts. Please retry the action manually.`)
+        return
+      }
+      rejectionRetries.set(batch.batchId, attempts)
+      scheduleParkedRetry(rejectionBackoff, batch)
+    }
     try {
       let anyCommitted = false
       let needsReconnect = false
-      const retryableRejections: { batch: OpBatch, rejection: BatchRejection, needsEpochRefresh: boolean }[] = []
       const requested = new Map(batches.map(batch => [batch.batchId, batch]))
       for (const result of resp.results) {
         const original = requested.get(result.batchId)
@@ -632,23 +650,10 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
       // serve): a response-wide OR here would silently drop it. A refresh-needing
       // batch has already had its reconnect() awaited above.
       for (const { batch, rejection, needsEpochRefresh } of retryableRejections) {
-        const attempts = (rejectionRetries.get(batch.batchId) ?? 0) + 1
-        const noReconnect = needsEpochRefresh && !opts.reconnect
-        if (noReconnect || attempts > MAX_REJECTION_RETRIES) {
-          // The last receipt explicitly rejected the batch. Remove its
-          // optimistic overlay and report that rejection to its caller.
-          pending.revertPendingBatch(batch.batchId)
-          dropRejectionRetryCounter(batch.batchId)
-          finishOutboxBatch(batch.batchId, account)
-          if (!settleBatchWaiter(batch.batchId, { kind: 'rejected', rejection })) {
-            showWarnToast(noReconnect
-              ? 'Couldn\'t sync your change (your view needs to reconnect). Please retry the action manually.'
-              : `Couldn't sync your change after ${MAX_REJECTION_RETRIES} attempts. Please retry the action manually.`)
-          }
-          continue
-        }
-        rejectionRetries.set(batch.batchId, attempts)
-        scheduleParkedRetry(rejectionBackoff, batch)
+        if (needsEpochRefresh && !opts.reconnect)
+          rejectRetry(batch, rejection, 'Couldn\'t sync your change (your view needs to reconnect). Please retry the action manually.')
+        else
+          parkRejectedRetry(batch, rejection)
       }
       // Surface a `leapmux:layout-saved` event when any batch commits,
       // so E2E tests waiting for persistence (e.g. workspace-tab moves)
@@ -659,9 +664,21 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
     catch (err) {
       if (!isCurrent())
         return
+      const retrying = new Set(retryableRejections.map(item => item.batch.batchId))
+      for (const { batch, rejection, needsEpochRefresh } of retryableRejections) {
+        if (needsEpochRefresh) {
+          // The next attempt of this batch needs the epoch that the failed
+          // reconnect did not refresh. Every other retry keeps its place.
+          rejectRetry(batch, rejection)
+          continue
+        }
+        parkRejectedRetry(batch, rejection)
+      }
       // A received response is authoritative. A local processing or reconnect
       // failure must not resend batches whose outcomes were already handled.
       for (const batch of batches) {
+        if (retrying.has(batch.batchId) || pending.state?.pendingBatches?.some(candidate => candidate.batchId === batch.batchId))
+          continue
         pending.revertPendingBatch(batch.batchId)
         dropTransportRetryCounter(batch.batchId)
         dropRejectionRetryCounter(batch.batchId)

@@ -90,8 +90,11 @@ export async function mouseDragOnto(page: Page, opts: {
  * which makes a stacking context that covers the leaf, so the press would hit the row. The sensor listens for its
  * moves and its release on `document`, and it starts the drag by travel, so synthetic events drive it the same way.
  * The press is 10px inside the leaf's left edge, where the label starts.
+ *
+ * `beforeRelease` runs after the pointer reaches the target and before the release. The button stays down until it
+ * returns, so a layout revision can land under a held drag. A failure in it still releases the button.
  */
-export async function dragSidebarLeafTo(leaf: Locator, target: ViewportPoint | Locator, cancel = false): Promise<void> {
+export async function dragSidebarLeafTo(leaf: Locator, target: ViewportPoint | Locator, cancel = false, beforeRelease?: () => Promise<void>): Promise<void> {
   const page = leaf.page()
   const origin = await leaf.evaluate((element, move) => {
     const rect = element.getBoundingClientRect()
@@ -146,6 +149,8 @@ export async function dragSidebarLeafTo(leaf: Locator, target: ViewportPoint | L
       if (cancel)
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
     }, { from: origin, to: destination, cancel })
+    // The button stays down until this returns, so a layout revision can land under a held drag.
+    await beforeRelease?.()
   }
   finally {
     await page.evaluate(({ x, y }) => {

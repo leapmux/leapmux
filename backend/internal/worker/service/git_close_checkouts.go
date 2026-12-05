@@ -21,9 +21,11 @@ const (
 )
 
 type closeCheckoutGroup struct {
-	info *gitPathInfo
-	row  *leapmuxv1.TabCloseCheckoutReview
-	dirs []string
+	info     *gitPathInfo
+	row      *leapmuxv1.TabCloseCheckoutReview
+	dirs     []string
+	seenTabs map[tabTypeIDKey]struct{}
+	seenDirs map[string]struct{}
 }
 
 type closeCheckoutInspection struct {
@@ -75,11 +77,16 @@ func (svc *Service) inspectCloseCheckouts(ctx context.Context, tabs []*leapmuxv1
 			continue
 		}
 		item.WorkingDir = location.workingDir
-		for _, dir := range []string{location.workingDir, location.linkDir} {
+		dirs := []string{location.workingDir}
+		if location.linkDir != location.workingDir {
+			dirs = append(dirs, location.linkDir)
+		}
+		for _, dir := range dirs {
 			if dir == "" {
 				continue
 			}
 			info, err := probe.lookup(ctx, dir)
+			_, err = svc.verifyGitCheckoutForClose(ctx, key, dir, info, err)
 			if errors.Is(err, errNotGitRepo) {
 				continue
 			}
@@ -91,7 +98,7 @@ func (svc *Service) inspectCloseCheckouts(ctx context.Context, tabs []*leapmuxv1
 				}
 			}
 			if err != nil {
-				item.ErrorHint = "The Worker could not read the checkout for this tab"
+				item.ErrorHint = "The Worker could not read the checkout for this tab" + truncateGitHint(err.Error(), maxDegradedHintDetail)
 				unmatched = true
 			}
 		}
@@ -108,8 +115,14 @@ func (svc *Service) inspectCloseCheckouts(ctx context.Context, tabs []*leapmuxv1
 	})
 	var survivorDirs []string
 	for _, tab := range live {
-		if !added[tab.key] && tab.workingDir != "" {
+		if added[tab.key] || (tab.key.userID != "" && !owner.Matches(tab.key.userID)) {
+			continue
+		}
+		if tab.workingDir != "" {
 			survivorDirs = append(survivorDirs, tab.workingDir)
+		}
+		if tab.linkDir != "" && tab.linkDir != tab.workingDir {
+			survivorDirs = append(survivorDirs, tab.linkDir)
 		}
 	}
 	inspection := closeCheckoutInspection{
@@ -149,15 +162,20 @@ func addCloseCheckoutGroup(ctx context.Context, groups map[worktreeDirectoryID]*
 	}
 	if group == nil {
 		group = &closeCheckoutGroup{
-			info: info, row: &leapmuxv1.TabCloseCheckoutReview{
-				Target: target, CheckoutPath: info.TopLevel, RepoRoot: info.RepoRoot, BranchName: branchOrShortSHA(info),
+			info: info, seenTabs: make(map[tabTypeIDKey]struct{}), seenDirs: make(map[string]struct{}),
+			row: &leapmuxv1.TabCloseCheckoutReview{
+				Target: target, CheckoutPath: info.TopLevel, RepoRoot: info.RepoRoot,
+				BranchName: branchOrShortSHA(info), HeadSha: info.HeadSHA,
 			},
 		}
 		groups[identity] = group
 	}
-	group.row.Tabs = appendCheckoutTab(group.row.Tabs, ident)
-	if dir == location.workingDir && !slices.Contains(group.dirs, dir) {
-		group.dirs = append(group.dirs, dir)
+	group.addTab(ident)
+	if dir == location.workingDir {
+		if _, seen := group.seenDirs[dir]; !seen {
+			group.seenDirs[dir] = struct{}{}
+			group.dirs = append(group.dirs, dir)
+		}
 	}
 	return group, nil
 }
@@ -205,7 +223,7 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 	row, info := group.row, group.info
 	block := func(err error) {
 		row.Disposition = checkoutUnverified
-		row.ErrorHint = err.Error()
+		row.ErrorHint = reviewedGitDiagnostic(err.Error())
 		if info.IsWorktree {
 			row.WorktreeRemovalBlockedReason = row.ErrorHint
 		}
@@ -249,7 +267,7 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 					continue
 				}
 				if ident := inspection.closing[tab.key]; ident != nil {
-					row.Tabs = appendCheckoutTab(row.Tabs, ident)
+					group.addTab(ident)
 				} else {
 					other = true
 				}
@@ -295,8 +313,9 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 		block(err)
 		return
 	}
-	row.WorktreeRemovalBlockedReason = blocked
+	row.WorktreeRemovalBlockedReason = reviewedGitDiagnostic(blocked)
 	if status == nil && blocked != "" {
+		block(errors.New(blocked))
 		return
 	}
 	snapshot, pushErr, err := reviewedCheckoutSnapshot(ctx, info, status)
@@ -341,7 +360,7 @@ func (svc *Service) prepareCloseCheckoutPush(ctx context.Context, owner userid.U
 		}
 		row.ReviewedPush, err = svc.prepareReviewedPush(ctx, owner, dir, group.info)
 		if err != nil {
-			row.ReviewedPushUnavailableReason = err.Error()
+			row.ReviewedPushUnavailableReason = reviewedGitDiagnostic(err.Error())
 			continue
 		}
 		row.ReviewedPushUnavailableReason = ""
@@ -349,13 +368,12 @@ func (svc *Service) prepareCloseCheckoutPush(ctx context.Context, owner userid.U
 	}
 }
 
-func appendCheckoutTab(tabs []*leapmuxv1.TabIdent, tab *leapmuxv1.TabIdent) []*leapmuxv1.TabIdent {
-	for _, current := range tabs {
-		if current.GetTabId() == tab.GetTabId() && current.GetTabType() == tab.GetTabType() {
-			return tabs
-		}
+func (g *closeCheckoutGroup) addTab(tab *leapmuxv1.TabIdent) {
+	key := tabTypeIDKey{tabType: tab.GetTabType(), tabID: tab.GetTabId()}
+	if _, seen := g.seenTabs[key]; !seen {
+		g.seenTabs[key] = struct{}{}
+		g.row.Tabs = append(g.row.Tabs, tab)
 	}
-	return append(tabs, tab)
 }
 
 func populateCloseCheckoutItems(items []*leapmuxv1.TabCloseInspection, workingGroups map[*leapmuxv1.TabCloseInspection]*closeCheckoutGroup) {

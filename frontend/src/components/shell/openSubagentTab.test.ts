@@ -48,9 +48,8 @@ function harness(tombstoned = false) {
       hasProjectedTile: () => true,
     } as OpenSubagentTabDeps['layoutStore'],
     selection: {
-      setActiveById: vi.fn(),
       activeKeyForTile: () => '1:parent',
-    } as unknown as OpenSubagentTabDeps['selection'],
+    },
     metadata: {
       patch: vi.fn(),
     } as unknown as OpenSubagentTabDeps['metadata'],
@@ -59,7 +58,7 @@ function harness(tombstoned = false) {
           child: { tombstoneAt: {} },
         }
       : {},
-    focusTileId: vi.fn(),
+    revealTab: vi.fn(),
   }
   return { deps, setChild }
 }
@@ -84,9 +83,50 @@ describe('openSubagentTab', () => {
     const { deps, setChild } = harness()
     setChild(agent('child'))
     await expect(openSubagentTab(deps, row)).resolves.toBe('activated')
-    expect(deps.selection.setActiveById).toHaveBeenCalledWith(TabType.AGENT, 'child')
-    expect(deps.focusTileId).toHaveBeenCalledWith('tile')
+    expect(deps.revealTab).toHaveBeenCalledWith(agent('child'))
     expect(workerTab.openNativeAgentTab).not.toHaveBeenCalled()
+  })
+
+  it('reveals an existing transcript in its current workspace', async () => {
+    const { deps, setChild } = harness()
+    const existing = {
+      ...agent('child'),
+      workspaceId: 'other',
+      tileId: 'other-tile',
+    }
+    const revealTab = vi.fn()
+    setChild(existing)
+    await expect(openSubagentTab({ ...deps, revealTab }, row)).resolves.toBe('activated')
+    expect(revealTab).toHaveBeenCalledExactlyOnceWith(existing)
+    expect(workerTab.openNativeAgentTab).not.toHaveBeenCalled()
+  })
+
+  it('places a nested transcript beside its moved parent using the root Worker', async () => {
+    const { deps, setChild } = harness()
+    const originalLookup = deps.view.getAgentTab
+    deps.view.getAgentTab = id => id === 'root'
+      ? {
+          ...agent(id),
+          workerId: 'root-worker',
+          workspaceId: 'original',
+          tileId: 'original-tile',
+        }
+      : originalLookup(id)
+    vi.mocked(workerTab.openNativeAgentTab).mockResolvedValue(publication())
+
+    await expect(openSubagentTab(deps, { ...row, rootAgentId: 'root' })).resolves.toBe('opened')
+    expect(workerTab.openNativeAgentTab).toHaveBeenCalledWith('root-worker', {
+      creation: {
+        tabId: 'child',
+        placement: {
+          workspaceId: 'workspace',
+          destination: { case: 'tileId', value: 'tile' },
+          insertion: TabInsertion.AFTER,
+          relativeTabId: 'parent',
+        },
+      },
+    })
+    setChild(agent('child'))
   })
 
   it('waits for authenticated placement and the canonical tab before selecting it', async () => {
@@ -106,13 +146,12 @@ describe('openSubagentTab', () => {
         },
       },
     })
-    expect(deps.selection.setActiveById).not.toHaveBeenCalled()
+    expect(deps.revealTab).not.toHaveBeenCalled()
     confirm(publication())
     await expect(completion).resolves.toBe('opened')
-    expect(deps.selection.setActiveById).not.toHaveBeenCalled()
+    expect(deps.revealTab).not.toHaveBeenCalled()
     setChild(agent('child'))
-    expect(deps.selection.setActiveById).toHaveBeenCalledWith(TabType.AGENT, 'child')
-    expect(deps.focusTileId).toHaveBeenCalledWith('tile')
+    expect(deps.revealTab).toHaveBeenCalledWith(agent('child'))
   })
 
   it('uses the same authenticated route when reopening a closed transcript', async () => {
@@ -121,7 +160,7 @@ describe('openSubagentTab', () => {
     await expect(openSubagentTab(deps, row)).resolves.toBe('revived')
     setChild(agent('child'))
     expect(workerTab.openNativeAgentTab).toHaveBeenCalledTimes(1)
-    expect(deps.focusTileId).toHaveBeenCalledWith('tile')
+    expect(deps.revealTab).toHaveBeenCalledWith(agent('child'))
   })
 
   it.each([false, true])('uses the hosted root for an unplaced native parent (revive %s)', async (revive) => {
@@ -162,9 +201,8 @@ describe('openSubagentTab', () => {
     const { deps } = harness()
     vi.mocked(workerTab.openNativeAgentTab).mockRejectedValue(new Error('The root has retired'))
     await expect(openSubagentTab(deps, row)).resolves.toBe('no-tile')
-    expect(deps.selection.setActiveById).not.toHaveBeenCalled()
+    expect(deps.revealTab).not.toHaveBeenCalled()
     expect(deps.metadata.patch).not.toHaveBeenCalled()
-    expect(deps.focusTileId).not.toHaveBeenCalled()
   })
 
   it('refuses a publication for another transcript', async () => {

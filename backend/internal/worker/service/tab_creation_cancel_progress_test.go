@@ -219,7 +219,7 @@ func TestCreationCancellation_OrdinaryCloseKeepsSuccessfulRemovalAfterTrackingFa
 	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{UserID: "user-1", TabID: tabID, Payload: &leapmuxv1.TabPayload{WorkingDir: worktree.WorkingDir, Kind: &leapmuxv1.TabPayload_File{File: &leapmuxv1.FileTabPayload{FilePath: filepath.Join(worktree.WorkingDir, "file.txt")}}}}))
 	_, err := svc.DB.ExecContext(t.Context(), `CREATE TRIGGER fail_tracking_cleanup BEFORE UPDATE OF deleted_at ON worktrees BEGIN SELECT RAISE(ABORT, 'tracking cleanup failed'); END`)
 	require.NoError(t, err)
-	result := svc.closePayloadTabCommon("user-1", tabID, leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink)
+	result := svc.closePayloadTabCommon("user-1", tabID, leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE)
 	_, err = os.Stat(worktree.WorkingDir)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, result.GetWorktreeRemoval())
@@ -264,7 +264,7 @@ func TestCreationCancellation_ReleasesMarkerAfterRefusedRemoval(t *testing.T) {
 				_, err = svc.runCreationCancellation(t.Context(), row)
 				require.NoError(t, err)
 			} else {
-				result := svc.closePayloadTabCommon(row.UserID, row.TabID, leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, dropWorktreeLink)
+				result := svc.closePayloadTabCommon(row.UserID, row.TabID, leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE)
 				assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, result.GetWorktreeRemoval())
 			}
 			files, err := filepath.Glob(filepath.Join(info.GitDir, "leapmux-removal-*"))

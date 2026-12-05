@@ -1,5 +1,5 @@
-import type { JSX } from 'solid-js'
-import { createSignal, onCleanup, useContext } from 'solid-js'
+import type { Accessor, JSX } from 'solid-js'
+import { createMemo, createSignal, onCleanup, useContext } from 'solid-js'
 import { createStableContext } from '~/lib/createStableContext'
 import { clippedText } from '~/styles/shared.css'
 import { dragPreviewTooltip } from './AppShell.css'
@@ -26,6 +26,23 @@ function parentDropTarget(id: string): { workspaceId: string, parentId: string }
         parentId: value.slice(separator + 1),
       }
     : null
+}
+
+export function createEligibleParentDropId(
+  rawDropId: Accessor<string | null>,
+  sourceWorkspaceId: Accessor<string | null>,
+  eligibility: Accessor<((parentId: string) => boolean) | undefined>,
+): Accessor<string | null> {
+  return createMemo(() => {
+    const raw = rawDropId()
+    const parent = raw
+      ? parentDropTarget(raw)
+      : null
+    const check = eligibility()
+    return parent && parent.workspaceId === sourceWorkspaceId() && check?.(parent.parentId)
+      ? raw
+      : null
+  })
 }
 
 /**
@@ -103,7 +120,7 @@ interface TabDragProviderProps {
   onCrossTileMove: (fromTileId: string, toTileId: string, tabKey: string, nearTabKey: string | null) => void
   onCrossWorkspaceMove?: (targetWorkspaceId: string, tabKey: string, sourceWorkspaceId?: string, targetTileId?: string) => void
   onReparent?: (workspaceId: string, tabKey: string, parentId: string) => void
-  canReparent?: (workspaceId: string, tabKey: string, parentId: string) => boolean
+  createReparentEligibility?: (workspaceId: string, tabKey: string) => ((parentId: string) => boolean) | undefined
   lookupTileIdForTab: (tabKey: string) => string | undefined
   renderDragOverlay: (tabKey: string) => JSX.Element
   children: JSX.Element
@@ -136,7 +153,15 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
   const [draggedTabKey, setDraggedTabKey] = createSignal<string | null>(null)
   /** Source workspace ID when dragging a sidebar tab from a non-active workspace. */
   const [dragSourceWorkspaceId, setDragSourceWorkspaceId] = createSignal<string | null>(null)
-  const [parentDropId, setParentDropId] = createSignal<string | null>(null)
+  const [rawParentDropId, setRawParentDropId] = createSignal<string | null>(null)
+  const reparentEligibility = createMemo(() => {
+    const workspaceId = dragSourceWorkspaceId()
+    const key = draggedTabKey()
+    return workspaceId && key
+      ? props.createReparentEligibility?.(workspaceId, key)
+      : undefined
+  })
+  const parentDropId = createEligibleParentDropId(rawParentDropId, dragSourceWorkspaceId, reparentEligibility)
 
   // eslint-disable-next-line solid/reactivity -- sectionDrag is a context value passed once, never changes
   const { addExternalDragHandler, addExternalDragStartHandler, addExternalDragOverHandler, addExternalOverlayRenderer } = props.sectionDrag
@@ -176,16 +201,12 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
       return
     if (!droppable) {
       setDragOverTileId(null)
-      setParentDropId(null)
+      setRawParentDropId(null)
       return
     }
     const droppableId = String(droppable.id)
     const parent = parentDropTarget(droppableId)
-    const key = draggedTabKey()
-    setParentDropId(parent && key && parent.workspaceId === dragSourceWorkspaceId()
-      && props.canReparent?.(parent.workspaceId, key, parent.parentId)
-      ? droppableId
-      : null)
+    setRawParentDropId(parent ? droppableId : null)
     if (droppableId.startsWith(TABBAR_ZONE_PREFIX)) {
       setDragOverTileId(droppableId.slice(TABBAR_ZONE_PREFIX.length))
     }
@@ -209,13 +230,14 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
     const tabKeyVal = draggedTabKey()
     const sourceTileId = dragSourceTileId()
     const sourceWsId = dragSourceWorkspaceId()
+    const canReparent = reparentEligibility()
 
     // Reset state
     setDraggedTabKey(null)
     setDragSourceTileId(null)
     setDragOverTileId(null)
     setDragSourceWorkspaceId(null)
-    setParentDropId(null)
+    setRawParentDropId(null)
 
     if (!draggable || !droppable || !tabKeyVal)
       return
@@ -223,7 +245,7 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
     const droppableId = String(droppable.id)
     const parent = parentDropTarget(droppableId)
     if (parent) {
-      if (sourceWsId === parent.workspaceId && props.canReparent?.(parent.workspaceId, tabKeyVal, parent.parentId))
+      if (sourceWsId === parent.workspaceId && canReparent?.(parent.parentId))
         props.onReparent?.(parent.workspaceId, tabKeyVal, parent.parentId)
       return
     }

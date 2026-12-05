@@ -890,7 +890,7 @@ func (svc *Service) registerTabForWorktree(worktreeID string, tabType leapmuxv1.
 
 // registerTabForWorktreeAfterClose links a tab after its Git startup phase.
 // A close can finish before startup writes this link.
-// KEEP and REMOVE skip a link for a closed tab. Workspace deletion leaves a dead link for database cleanup.
+// A KEEP or REMOVE close skips the link for a closed tab.
 // The caller combines the stored closed state with the startup close disposition.
 // A read failure can leave a dead link, which the reconciler removes without deleting Git artifacts.
 func (svc *Service) registerTabForWorktreeAfterClose(worktreeID string, tabType leapmuxv1.TabType, tabID string, closedDuringStartup bool, disposition closeWorktreeDisposition) {
@@ -898,11 +898,9 @@ func (svc *Service) registerTabForWorktreeAfterClose(worktreeID string, tabType 
 		svc.registerTabForWorktree(worktreeID, tabType, tabID)
 		return
 	}
-	// A switch with no default so `exhaustive` fails the build if a fourth
+	// A switch with no default so `exhaustive` fails the build if a third
 	// disposition is added without deciding whether it wants the link.
 	switch disposition {
-	case strandWorktreeOnClose:
-		svc.registerTabForWorktree(worktreeID, tabType, tabID)
 	case keepWorktreeOnClose, removeWorktreeOnClose:
 		slog.Info("tab closed during startup; skipping worktree link",
 			"tab_type", tabType, "tab_id", tabID, "worktree_id", worktreeID)
@@ -1187,12 +1185,12 @@ func rollbackBranchFromPathInfo(workingDir string, info *gitPathInfo) (*rollback
 
 // rollbackGitModeAfterClose applies a confirmed close to a worktree that this request created.
 // Detection of an existing worktree supplies no rollback ownership.
-// KEEP and workspace deletion preserve the artifact, even when they interrupt startup.
+// KEEP preserves the artifact, even when the close interrupts startup.
 // Recheck the directory and live references because the close can precede worktree registration.
 func (svc *Service) rollbackGitModeAfterClose(result gitModeResult, disposition closeWorktreeDisposition) {
-	// A switch with no default so `exhaustive` fails the build if a fourth
-	// disposition is added without deciding what it means here -- the two
-	// no-op cases are spelled out rather than defaulted for that reason.
+	// A switch with no default so `exhaustive` fails the build if a third
+	// disposition is added without deciding what it means here -- the no-op
+	// case is spelled out rather than defaulted for that reason.
 	switch disposition {
 	case removeWorktreeOnClose:
 		created := result.Rollback.CreatedWorktree
@@ -1218,8 +1216,8 @@ func (svc *Service) rollbackGitModeAfterClose(result gitModeResult, disposition 
 		if err := svc.removeWorktreeFromDisk(wt); err != nil {
 			slog.Warn("confirmed created-worktree removal failed", "worktree_path", created.WorktreePath, "error", err)
 		}
-	case keepWorktreeOnClose, strandWorktreeOnClose:
-		// Both dispositions preserve Git artifacts. The reconciler cleans dead links only.
+	case keepWorktreeOnClose:
+		// KEEP preserves Git artifacts.
 	}
 }
 

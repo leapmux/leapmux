@@ -116,7 +116,7 @@ Click **Make grid** to pick dimensions up to **20 × 20** using either the inter
 Drag any divider between panes to resize them; panes cannot shrink below **5%** of their container.
 
 - Closing an empty tile or grid removes it immediately.
-- Closing a tile or grid that contains tabs prompts you to either preserve the tabs (**Move tabs to neighbor** for a tile, **Convert to tile** for a grid) or **Close all tabs** (each tab goes through its normal close checks).
+- Closing a tile or grid that contains tabs opens the **Close tabs** dialog, which lists every tab that will close. **Move tabs** keeps them all: a tile's tabs move to the neighboring tile, and a grid's tabs move to a new tile that replaces the grid. **Close N tabs** closes them, and each tab goes through its normal close checks.
 - A workspace always keeps at least one tile; the last remaining tile in the main layout cannot be closed.
 
 ## Floating windows
@@ -130,7 +130,7 @@ Press `⇧⌘O` / `Ctrl+Shift+O` or click the pop-out button to lift the active 
 - **Resize:** Drag any edge or corner handle (minimum 5% of canvas width and height).
 - **Opacity:** Scroll the mouse wheel over the title bar to adjust transparency between 20% and 100% so you can read panes underneath.
 - **Nested layouts:** Floating windows support splits and grids inside them with no nesting limit.
-- **Close:** Clicking **×** on a non-empty floating window lets you **Move tabs to main** or **Close all tabs**.
+- **Close:** Clicking **×** on a non-empty floating window opens the **Close tabs** dialog. **Move tabs** moves every tab to the first tile of the main layout, and **Close N tabs** closes them.
 
 ## Empty tiles, sidebars, and mobile layout
 

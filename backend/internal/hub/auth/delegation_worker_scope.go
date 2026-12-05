@@ -213,7 +213,7 @@ func ResolveDelegationWorkerScope(ctx context.Context, st store.Store, user *Use
 // ResolveStampedWorkerScope resolves reach from an authenticated caller origin
 // that the hosting Worker captured before it persisted the request.
 func ResolveStampedWorkerScope(ctx context.Context, st store.Store, owner userid.UserID, minterID string) (DelegationWorkerScope, error) {
-	if owner.IsZero() || minterID == "" {
+	if minterID == "" {
 		return DenyAllScope(), ErrDelegationMinterUnknown
 	}
 	minter, err := st.Workers().GetByID(ctx, minterID)

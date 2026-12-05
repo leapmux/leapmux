@@ -451,6 +451,9 @@ leapmux file open <path> [flags]
 | `--last` | put the new tab last on the destination tile (default) |
 | `--before string` | put the new tab right before this tab |
 | `--after string` | put the new tab right after this tab |
+| `--child` | open under the tab that ran the command |
+| `--parent string` | open under this tab |
+| `--top-level` | open without a parent tab |
 | `--focus` | reveal and focus the new tab in open LeapMux windows |
 | `--no-focus` | keep the new tab in the background without focusing it |
 

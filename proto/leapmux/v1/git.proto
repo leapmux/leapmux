@@ -109,6 +109,13 @@ message GetGitInfoRequest {
   string path = 1;
 }
 
+enum GitCheckoutDiscovery {
+  GIT_CHECKOUT_DISCOVERY_UNSPECIFIED = 0;
+  GIT_CHECKOUT_DISCOVERY_WORKTREE_FOUND = 1;
+  GIT_CHECKOUT_DISCOVERY_NO_WORKTREE = 2;
+  GIT_CHECKOUT_DISCOVERY_INDETERMINATE = 3;
+}
+
 message GetGitInfoResponse {
   bool is_git_repo = 1;       // True if path is inside a git repo or worktree
   bool is_worktree = 2;       // True if path is a linked worktree (not the main repo)
@@ -125,6 +132,7 @@ message GetGitInfoResponse {
   string attached_branch = 10; // Actual attached local branch; empty when detached.
   string main_worktree_root = 11; // Empty when no main checkout is verified.
   string checkout_root = 12; // Top level of the checkout that contains the queried path.
+  GitCheckoutDiscovery checkout_discovery = 13; // Checkout determination independent from error_hint.
 }
 
 // GetGitWorkingTreeState reads the working tree of path with git status
@@ -304,6 +312,7 @@ message TabCloseCheckoutReview {
   TabCloseCheckoutDisposition disposition = 11;
   TabCloseReviewedPush reviewed_push = 12;
   string reviewed_push_unavailable_reason = 13;
+  string head_sha = 14; // Exact local checkout tip used by read-only confirmation.
 }
 
 message TabCloseReviewedPush {
@@ -338,7 +347,8 @@ message PushBranchRequest {
   // directory. The original tab's row may disappear if another live tab still
   // supplies that authorization.
   string working_dir = 1;
-  string reviewed_push_selection_id = 2;
+  // Presence selects the reviewed action. An empty selection is refused.
+  optional string reviewed_push_selection_id = 2;
 }
 
 message PushBranchResponse {
@@ -461,12 +471,16 @@ message GetGitWorktreeResponse {
 // want to see it.
 message InspectBranchDeletionRequest {
   string path = 1;             // working directory of the branch group
-  // Optional branch label the caller already knows (from the branch
-  // group row that opened the dialog). When set, the worker skips its
-  // own queryGitPathInfo rev-parse fork and uses this name directly,
-  // saving one round trip per dialog open. The diff/push probes still
-  // run against `path` regardless. Pass empty to fall back to a probe.
+  // Optional branch label the caller already holds, such as the branch
+  // argument of a CLI command. The Worker starts the status snapshot from
+  // this label in parallel with its own checkout probe, and replaces the
+  // snapshot when the probe reports a different branch or path. Pass
+  // empty to probe first. The browser sends no hint. A request with
+  // `prepare_worktree_removal` set ignores this field and reads the live
+  // branch.
   string branch_name_hint = 2;
+  // Reads the live checkout, and for a linked worktree prepares the
+  // selection that one later worktree removal can consume.
   bool prepare_worktree_removal = 3;
 }
 

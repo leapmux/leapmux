@@ -12,6 +12,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -32,6 +33,11 @@ config)
 symref)
     case " $* " in
         *" symbolic-ref --quiet HEAD "*) printf 'symbolic-ref read refused\n' >&2; exit 128 ;;
+    esac ;;
+snapshot)
+    case " $* " in
+        *" for-each-ref "*) printf 'branch list refused\n' >&2; exit 1 ;;
+        *" status --porcelain "*) sleep 1; printf 'status refused\n' >&2; exit 1 ;;
     esac ;;
 esac
 PATH="$LEAPMUX_TEST_REAL_GIT_PATH" exec "$LEAPMUX_TEST_NATIVE_GIT" "$@"
@@ -63,6 +69,18 @@ func TestUnbornSymbolicRefFailureIsNotSuccess(t *testing.T) {
 	require.ErrorContains(t, err, "symbolic-ref read refused")
 	assert.Nil(t, info)
 	assert.NotErrorIs(t, err, errNotGitRepo)
+}
+
+// A reviewed deletion of a primary checkout reads the snapshot and the branch
+// list at once. When both fail, the snapshot's failure names the cause. The
+// list fails first here, so the probe that ends first must not decide.
+func TestReviewedPrimaryDeletionKeepsTheSnapshotErrorBeforeTheBranchList(t *testing.T) {
+	repo := initRepo(t)
+	installGitFailureProgram(t, "snapshot")
+	svc, _, _ := setupTestService(t)
+	_, err := svc.inspectReviewedBranchDeletion(t.Context(), channel.LocalAgentCaller(svc.RegisteredBy()), repo)
+	require.ErrorContains(t, err, "status refused")
+	assert.NotContains(t, err.Error(), "branch list refused")
 }
 
 func TestBlobLookupKeepsWhitespaceRootAndSymlink(t *testing.T) {

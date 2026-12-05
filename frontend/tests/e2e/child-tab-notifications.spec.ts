@@ -6,13 +6,14 @@ import { createWorkspaceViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { askQuestions } from './helpers/nativeQuestion'
 import { backgroundTaskRows, expandBackgroundTasksSection } from './helpers/subagentRegistry'
+import { tabIdSelector } from './helpers/tabSelectors'
 import { armTurnEndSound, expectDoorbellCount, sendToolUsingTurn, waitForIdleSoundReceipt } from './helpers/turnEndSound'
 import { controlBanner, loginViaToken, openWorkspace, tabById, waitForControlBanner } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { createGitRepo } from './helpers/worktree'
 
 function sidebarTab(page: Page, id: string) {
-  return page.locator(`[data-testid="tab-tree-leaf"][data-tab-id="${id}"]:visible`).first()
+  return page.locator(`[data-testid="tab-tree-leaf"]${tabIdSelector(id)}:visible`).first()
 }
 
 test('keeps completion quiet for a hidden child and shows its input attention', async ({ page, leapmuxServer, modelScript }) => {

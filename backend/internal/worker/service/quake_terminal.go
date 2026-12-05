@@ -121,22 +121,16 @@ func openTabsInWorkingDirs(ctx context.Context, q *db.Queries, dirs []string) ([
 // directory and keep the shell alive for ever.
 //
 // Called from the ONE funnel every close passes through -- rootTeardown for an
-// agent and closeTerminalTabCommon's teardown for a terminal tab -- so the
-// online RPC, the orphan reap and the workspace cleanup cannot disagree. The
-// orphan reconciler's own pass is the backstop for the close this never sees
-// (a row the hub forgot, a worker that died mid-close).
+// agent, closeTerminalTabCommon's teardown for a terminal tab, and the stop
+// step of a File or Image tab -- so the online RPC, proof-aware reconciliation
+// and workspace cleanup cannot disagree. The orphan reconciler's own pass is
+// the backstop for the close this never sees (a row the hub forgot, a worker
+// that died mid-close).
 //
-// The action is pinned to UNSPECIFIED rather than forwarded: the user's choice
-// about the CLOSING TAB's worktree is not a choice about the shell, so a REMOVE
-// there must not reach this close.
-//
-// A quake terminal CAN hold a worktree link of its own, despite what that
-// pinning might suggest. OpenTerminal refuses only a git-mode MUTATION, so a
-// panel opened inside an existing linked worktree runs the use-current path,
-// attaches to it, and gets a worktree_tabs row like any tab. `linkPolicy` is
-// therefore still forwarded: it decides whether that row is dropped or left as
-// a strand for the reconciler, and a deleted workspace wants the strand.
-func (svc *Service) closeQuakeTerminalIfUnused(userID, workingDir string, closingKind leapmuxv1.TabType, closingTabID string, linkPolicy worktreeLinkPolicy) {
+// This close takes no worktree action. The user's choice about the CLOSING
+// TAB's worktree is not a choice about the shell, so a REMOVE there must not
+// reach this close.
+func (svc *Service) closeQuakeTerminalIfUnused(userID, workingDir string, closingKind leapmuxv1.TabType, closingTabID string) {
 	if workingDir == "" {
 		return
 	}

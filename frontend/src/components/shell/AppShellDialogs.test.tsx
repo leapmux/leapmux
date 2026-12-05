@@ -19,7 +19,7 @@ import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSectionStore } from '~/stores/section.store'
 import { emitAddTab } from '~/stores/tabOps'
 import { installTestBridge } from '~/test-support/crdtBridge'
-import { makeInspectResp, makeWorktreeRemovalResp } from '~/test-support/gitBranchFixtures'
+import { makeInspectResp } from '~/test-support/gitBranchFixtures'
 /// <reference types="vitest/globals" />
 import { testKeyPinHex } from '~/test-support/keyPins'
 import { pickMenuValue } from '~/test-support/menu'
@@ -256,10 +256,6 @@ describe('AppShellDialogs branch dialogs', () => {
     vi.clearAllMocks()
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp())
     vi.mocked(workerGit.deleteBranch).mockResolvedValue({ $typeName: 'leapmux.v1.DeleteBranchResponse' })
-    // The worktree delete path preflights the removal before it hands the
-    // tab closes off. Nothing here tests a refusal, so answer "no known
-    // refusal" and let the delete proceed.
-    vi.mocked(workerGit.inspectWorktreeRemoval).mockResolvedValue(makeWorktreeRemovalResp())
   })
 
   // Regression: a delete of the checked-out branch left the deleted branch's
@@ -277,7 +273,6 @@ describe('AppShellDialogs branch dialogs', () => {
     dialogs.deleteBranch.open({
       workerId: 'w1',
       gitToplevel: '/repo',
-      branchName: 'doomed',
       isWorktree: false,
       tabs: [
         makeTab(),
@@ -306,7 +301,6 @@ describe('AppShellDialogs branch dialogs', () => {
     dialogs.deleteBranch.open({
       workerId: 'w1',
       gitToplevel: '/repo-worktrees/doomed',
-      branchName: 'doomed',
       isWorktree: true,
       tabs: [
         makeTab(),
@@ -326,7 +320,6 @@ describe('AppShellDialogs branch dialogs', () => {
     dialogs.deleteBranch.open({
       workerId: 'w1',
       gitToplevel: '/repo',
-      branchName: 'doomed',
       isWorktree: false,
       tabs: [
         makeTab(),
@@ -338,7 +331,6 @@ describe('AppShellDialogs branch dialogs', () => {
     dialogs.deleteBranch.open({
       workerId: 'w9',
       gitToplevel: '/second-repo',
-      branchName: 'doomed',
       isWorktree: false,
       tabs: [
         makeTab(),
@@ -360,7 +352,6 @@ describe('AppShellDialogs branch dialogs', () => {
     dialogs.deleteBranch.open({
       workerId: 'w1',
       gitToplevel: '/repo',
-      branchName: 'doomed',
       isWorktree: false,
       tabs: [
         makeTab(),
@@ -372,7 +363,6 @@ describe('AppShellDialogs branch dialogs', () => {
     dialogs.deleteBranch.open({
       workerId: 'w9',
       gitToplevel: '/second-repo',
-      branchName: 'doomed',
       isWorktree: false,
       tabs: [
         makeTab(),
@@ -399,7 +389,6 @@ describe('AppShellDialogs branch dialogs', () => {
     dialogs.deleteBranch.open({
       workerId: 'w1',
       gitToplevel: '/repo',
-      branchName: 'doomed',
       isWorktree: true,
       tabs,
     })

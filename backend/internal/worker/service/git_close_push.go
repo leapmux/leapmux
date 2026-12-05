@@ -4,16 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/execfile"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
@@ -31,41 +31,26 @@ type reviewedPushSelection struct {
 	commit     string
 	remote     string
 	destRef    string
-	expiresAt  time.Time
 }
 
 type reviewedPushSelections struct {
-	mu      sync.Mutex
-	entries map[string]reviewedPushSelection
-}
-
-func (s *reviewedPushSelections) put(selection reviewedPushSelection, now time.Time) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.entries == nil {
-		s.entries = make(map[string]reviewedPushSelection)
-	}
-	for key, entry := range s.entries {
-		if !now.Before(entry.expiresAt) {
-			delete(s.entries, key)
-		}
-	}
-	key := id.Generate()
-	s.entries[key] = selection
-	return key
+	reviewedGitSelections[reviewedPushSelection]
 }
 
 func (s *reviewedPushSelections) read(selectionID string, owner userid.UserID, dir string, now time.Time, consume bool) (reviewedPushSelection, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	selection, exists := s.entries[selectionID]
-	if !exists || !owner.MatchesUser(selection.owner) || dir != selection.workingDir || !now.Before(selection.expiresAt) {
+	selection, ok := s.reviewedGitSelections.read(selectionID, owner, dir, now, consume)
+	if !ok {
 		return reviewedPushSelection{}, errors.New("review the commit and destination again before pushing")
 	}
-	if consume {
-		delete(s.entries, selectionID)
-	}
 	return selection, nil
+}
+
+func (selection reviewedPushSelection) reviewOwner() userid.UserID { return selection.owner }
+
+// matchesReviewPath accepts only the exact working directory string that the
+// review bound. The push authorizes the tab that asked for it, byte for byte.
+func (selection reviewedPushSelection) matchesReviewPath(dir string) bool {
+	return dir == selection.workingDir
 }
 
 func (svc *Service) prepareReviewedPush(ctx context.Context, owner userid.UserID, workingDir string, info *gitPathInfo) (*leapmuxv1.TabCloseReviewedPush, error) {
@@ -78,19 +63,21 @@ func (svc *Service) prepareReviewedPush(ctx context.Context, owner userid.UserID
 	if err != nil {
 		return nil, err
 	}
-	runPath, _, _, err := svc.prepareVerifiedPushTransport(ctx, selection)
+	runPath, _, _, alreadyPublished, err := svc.prepareVerifiedPushTransport(ctx, selection)
 	if runPath != "" {
 		defer func() { _ = os.RemoveAll(runPath) }()
 	}
 	if err != nil {
 		return nil, err
 	}
+	if alreadyPublished {
+		return nil, errors.New("the reviewed commit is already at the destination")
+	}
 	endpoint, err := url.Parse(selection.remote)
 	if err != nil {
 		return nil, errors.New("the Worker could not verify the destination label")
 	}
 	now := svc.Clock.Now()
-	selection.expiresAt = now.Add(checkoutSelectionLifetime)
 	token := svc.reviewedPushSelections.put(selection, now)
 	return &leapmuxv1.TabCloseReviewedPush{
 		SelectionId: token, WorkingDir: workingDir, SourceRef: selection.sourceRef,
@@ -224,6 +211,7 @@ func (svc *Service) pushReviewedCommit(ctx context.Context, caller channel.Calle
 	var runPath string
 	var args []string
 	var credentialEnv []string
+	var alreadyPublished bool
 	err = svc.withGitIndexLock(selection.commonDir, func() error {
 		allowed, err := svc.userOwnsLiveTabInDir(ctx, caller.UserID, selection.workingDir)
 		if err != nil || !allowed {
@@ -243,7 +231,7 @@ func (svc *Service) pushReviewedCommit(ctx context.Context, caller channel.Calle
 			current.remote != selection.remote || current.destRef != selection.destRef {
 			return errors.New("the checkout, commit, or push destination changed. Review it again")
 		}
-		runPath, args, credentialEnv, err = svc.prepareVerifiedPushTransport(ctx, selection)
+		runPath, args, credentialEnv, alreadyPublished, err = svc.prepareVerifiedPushTransport(ctx, selection)
 		if err != nil {
 			return err
 		}
@@ -255,6 +243,9 @@ func (svc *Service) pushReviewedCommit(ctx context.Context, caller channel.Calle
 	}
 	if err != nil {
 		return result(refused, err.Error())
+	}
+	if alreadyPublished {
+		return result(confirmed, "")
 	}
 	if svc.beforeReviewedPushLaunch != nil {
 		svc.beforeReviewedPushLaunch()
@@ -283,10 +274,10 @@ func (svc *Service) pushReviewedCommit(ctx context.Context, caller channel.Calle
 
 // A dry run asks the actual receive-pack endpoint to verify transport,
 // trust and credentials without updating the destination ref.
-func (svc *Service) prepareVerifiedPushTransport(ctx context.Context, selection reviewedPushSelection) (string, []string, []string, error) {
+func (svc *Service) prepareVerifiedPushTransport(ctx context.Context, selection reviewedPushSelection) (string, []string, []string, bool, error) {
 	path, args, err := svc.prepareReviewedPushTransport(ctx, selection)
 	if err != nil {
-		return path, nil, nil, err
+		return path, nil, nil, false, err
 	}
 	credentials, credentialErr := svc.prepareReviewedAskPass(ctx, path, selection)
 	probeArgs := make([]string, 0, len(args)+1)
@@ -295,13 +286,28 @@ func (svc *Service) prepareVerifiedPushTransport(ctx context.Context, selection 
 	probeArgs = append(probeArgs, args[len(args)-2:]...)
 	probe := gitutil.NewReviewedGitCmd(ctx, path, probeArgs...)
 	probe.Env = append(probe.Env, credentials...)
-	if _, _, err := gitutil.CaptureReviewed(probe); err != nil {
+	out, _, err := gitutil.CaptureReviewed(probe)
+	if err != nil {
 		if credentialErr != nil {
-			return path, nil, nil, errors.New("the Worker could not authenticate to the reviewed HTTPS destination")
+			return path, nil, nil, false, errors.New("the Worker could not authenticate to the reviewed HTTPS destination")
 		}
-		return path, nil, nil, errors.New("the Worker could not verify Push access to the reviewed HTTPS destination")
+		return path, nil, nil, false, errors.New("the Worker could not verify Push access to the reviewed HTTPS destination")
 	}
-	return path, args, credentials, nil
+	return path, args, credentials, reviewedPushAlreadyPublished(out, selection.destRef), nil
+}
+
+func reviewedPushAlreadyPublished(output []byte, destinationRef string) bool {
+	for _, line := range strings.Split(string(output), "\n") {
+		fields := strings.Split(line, "\t")
+		if len(fields) < 2 || fields[0] != "=" {
+			continue
+		}
+		_, destination, ok := strings.Cut(fields[1], ":")
+		if ok && destination == destinationRef {
+			return true
+		}
+	}
+	return false
 }
 
 func (svc *Service) prepareReviewedPushTransport(ctx context.Context, selection reviewedPushSelection) (string, []string, error) {
@@ -379,7 +385,10 @@ case "$1" in
 esac
 `
 	askpass := filepath.Join(path, "askpass.sh")
-	if err := os.WriteFile(askpass, []byte(script), 0o700); err != nil {
+	if err := execfile.CreateExclusive(askpass, 0o700, func(w io.Writer) error {
+		_, err := io.WriteString(w, script)
+		return err
+	}); err != nil {
 		return nil, errors.New("the Worker could not prepare the private AskPass program")
 	}
 	return []string{"GIT_ASKPASS=" + askpass, "LEAPMUX_REVIEWED_GIT_USER=" + username, "LEAPMUX_REVIEWED_GIT_PASSWORD=" + password}, nil

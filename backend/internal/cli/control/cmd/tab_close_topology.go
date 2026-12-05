@@ -16,6 +16,7 @@ import (
 )
 
 type tabCloseTopology struct {
+	requested  []crdt.TabRef
 	ordinary   []crdt.TabRef
 	native     []crdt.TabRef
 	plans      []*leapmuxv1.TabClosePlan
@@ -45,7 +46,7 @@ func identForTab(ref crdt.TabRef) *leapmuxv1.TabIdent {
 }
 
 func freezeTabClose(state *leapmuxv1.UserMaterialized, selected []crdt.TabRef, structures ...*leapmuxv1.StructuralTabClosePlan) tabCloseTopology {
-	topology := tabCloseTopology{structures: structures}
+	topology := tabCloseTopology{requested: selected, structures: structures}
 	tabs := state.GetTabs()
 	children := make(map[string][]string)
 	ids := make([]string, 0, len(tabs))
@@ -64,7 +65,9 @@ func freezeTabClose(state *leapmuxv1.UserMaterialized, selected []crdt.TabRef, s
 		selectedIDs[ref.TabID] = true
 	}
 	covered := make(map[string]bool)
+	ancestorBlocked := make(map[string]bool)
 	seenNative := make(map[string]bool)
+	workspaceByTile := make(map[string]string)
 	appendNative := func(ref crdt.TabRef) {
 		if !seenNative[ref.TabID] {
 			topology.native = append(topology.native, ref)
@@ -79,10 +82,10 @@ func freezeTabClose(state *leapmuxv1.UserMaterialized, selected []crdt.TabRef, s
 			appendNative(ref)
 			continue
 		}
-		if hasSelectedAncestor(tabs, record, selectedIDs) || covered[ref.TabID] {
+		if hasSelectedAncestor(tabs, record, selectedIDs, ancestorBlocked) || covered[ref.TabID] {
 			continue
 		}
-		plan := &leapmuxv1.TabClosePlan{Root: closeTarget(state, record)}
+		plan := &leapmuxv1.TabClosePlan{Root: closeTarget(state, record, workspaceByTile)}
 		queue := []string{ref.TabID}
 		for i := 0; i < len(queue); i++ {
 			tabID := queue[i]
@@ -93,7 +96,7 @@ func freezeTabClose(state *leapmuxv1.UserMaterialized, selected []crdt.TabRef, s
 			tab := tabs[tabID]
 			topology.ordinary = append(topology.ordinary, refForTab(tab))
 			if tabID != ref.TabID {
-				plan.Descendants = append(plan.Descendants, closeTarget(state, tab))
+				plan.Descendants = append(plan.Descendants, closeTarget(state, tab, workspaceByTile))
 			}
 			queue = append(queue, children[tabID]...)
 		}
@@ -112,20 +115,40 @@ func freezeTabClose(state *leapmuxv1.UserMaterialized, selected []crdt.TabRef, s
 	return topology
 }
 
-func hasSelectedAncestor(tabs map[string]*leapmuxv1.TabRecord, row *leapmuxv1.TabRecord, selected map[string]bool) bool {
-	for parent, hops := row.GetParentTabId().GetValue(), 0; parent != "" && hops < len(tabs); hops++ {
-		if selected[parent] {
-			return true
+func hasSelectedAncestor(tabs map[string]*leapmuxv1.TabRecord, row *leapmuxv1.TabRecord, selected, memo map[string]bool) bool {
+	path := []string{}
+	seen := map[string]bool{row.GetTabId(): true}
+	parent, blocked := row.GetParentTabId().GetValue(), false
+	for parent != "" {
+		if known, ok := memo[parent]; ok {
+			blocked = known
+			break
 		}
+		if selected[parent] || seen[parent] {
+			blocked = true
+			break
+		}
+		seen[parent] = true
+		path = append(path, parent)
 		parent = tabs[parent].GetParentTabId().GetValue()
 	}
-	return false
+	for _, id := range path {
+		memo[id] = blocked
+	}
+	memo[row.GetTabId()] = blocked
+	return blocked
 }
 
-func closeTarget(state *leapmuxv1.UserMaterialized, row *leapmuxv1.TabRecord) *leapmuxv1.TabCloseTarget {
+func closeTarget(state *leapmuxv1.UserMaterialized, row *leapmuxv1.TabRecord, workspaceByTile map[string]string) *leapmuxv1.TabCloseTarget {
+	tileID := row.GetTileId().GetValue()
+	workspaceID, ok := workspaceByTile[tileID]
+	if !ok {
+		workspaceID = nodeWorkspaceFromState(state, tileID)
+		workspaceByTile[tileID] = workspaceID
+	}
 	return &leapmuxv1.TabCloseTarget{
 		Tab: identForTab(refForTab(row)), ParentTabId: row.GetParentTabId().GetValue(),
-		WorkspaceId: nodeWorkspaceFromState(state, row.GetTileId().GetValue()),
+		WorkspaceId: workspaceID,
 		WorkerId:    row.GetWorkerId().GetValue(), ParentHlc: proto.CloneOf(row.GetParentTabId().GetHlc()),
 	}
 }
@@ -152,17 +175,25 @@ func tabIdentities(tabs []crdt.TabRef) []*leapmuxv1.TabIdent {
 
 func (t tabCloseTopology) batch(bs *CRDTBootstrap, layoutOps []*leapmuxv1.CrdtOp) *leapmuxv1.OpBatch {
 	ops := make([]*leapmuxv1.CrdtOp, 0, len(t.ordinary)+len(t.native)+len(layoutOps))
+	closed := make(map[string]bool, len(t.ordinary)+len(t.native))
 	for _, ref := range t.all() {
+		closed[ref.TabID] = true
 		ops = append(ops, opTombstoneTab(bs, ref.TabType, ref.TabID))
 	}
-	ops = append(ops, layoutOps...)
+	for _, op := range layoutOps {
+		// Only surviving tabs move when a split collapses around closed tabs.
+		if op.GetTombstoneTab() != nil || closed[op.GetSetTabRegister().GetTab().GetTabId()] || closed[op.GetReviveTab().GetTab().GetTabId()] {
+			continue
+		}
+		ops = append(ops, op)
+	}
 	batch := crdtNewBatch(ops)
 	batch.TabClosePlans = t.plans
 	batch.StructuralTabClosePlans = t.structures
 	return batch
 }
 
-func closePlannedTabs(s *session, cc *crdtCall, topology tabCloseTopology, action tabCloseWorktree, allowSelf, allowBusy bool) (any, error) {
+func closePlannedTabs(s *session, cc *crdtCall, topology tabCloseTopology, nativeHints map[string]string, action tabCloseWorktree, allowSelf, allowBusy bool) (any, error) {
 	for _, chosen := range topology.all() {
 		if err := guardTabClose(chosen.TabID, allowSelf); err != nil {
 			return nil, err
@@ -190,6 +221,9 @@ func closePlannedTabs(s *session, cc *crdtCall, topology tabCloseTopology, actio
 	}
 	results := finishPlannedTabClose(s.ctx, cc, topology, string(action), review.BusyOverride)
 	for _, row := range results {
+		if hint := nativeHints[row.ID]; hint != "" {
+			row.InspectHint = hint
+		}
 		s.invalidateLocatedTab(row.ID)
 	}
 	return tabCloseBatchResult{Closed: results, Checkouts: review.Checkouts, BusyOverride: review.BusyOverride}, nil
@@ -314,6 +348,36 @@ func nativeTranscriptDescendants(s *session, state *leapmuxv1.UserMaterialized, 
 	return descendants, nil
 }
 
+func addNativeCloseDescendants(s *session, state *leapmuxv1.UserMaterialized, selected []tabTarget, topology *tabCloseTopology) map[string]string {
+	ordinaryRoots := make(map[string]bool, len(topology.ordinary))
+	for _, tab := range topology.ordinary {
+		ordinaryRoots[tab.TabID] = true
+	}
+	seen := make(map[string]bool, len(topology.native))
+	for _, tab := range topology.native {
+		seen[tab.TabID] = true
+	}
+	hints := make(map[string]string)
+	for _, target := range selected {
+		root := state.GetTabs()[target.ID].GetNativeRootAgentId().GetValue()
+		if root == "" || ordinaryRoots[root] {
+			continue
+		}
+		descendants, err := nativeTranscriptDescendants(s, state, target)
+		if err != nil {
+			hints[target.ID] = "The Worker could not check for open descendant transcripts. " + err.Error()
+			continue
+		}
+		for _, id := range descendants {
+			if !seen[id] {
+				seen[id] = true
+				topology.native = append(topology.native, refForTab(state.GetTabs()[id]))
+			}
+		}
+	}
+	return hints
+}
+
 func finishPlannedTabClose(ctx context.Context, cc *crdtCall, topology tabCloseTopology, action string, busyOverride bool) []*tabCloseResult {
 	refs := topology.all()
 	out := make([]*tabCloseResult, 0, len(refs))
@@ -350,8 +414,13 @@ func finishPlannedTabClose(ctx context.Context, cc *crdtCall, topology tabCloseT
 	for _, tab := range topology.native {
 		results[tab.TabID] = &tabCloseResult{ID: tab.TabID, Type: resolve.TabTypeWireName(tab.TabType), Status: "ok", Tombstoned: true}
 	}
-	for _, tab := range refs {
-		out = append(out, results[tab.TabID])
+	native := slices.Clone(topology.native)
+	slices.SortFunc(native, func(a, b crdt.TabRef) int { return cmp.Compare(a.TabID, b.TabID) })
+	for _, tab := range slices.Concat(topology.requested, topology.ordinary, native) {
+		if result := results[tab.TabID]; result != nil {
+			out = append(out, result)
+			delete(results, tab.TabID)
+		}
 	}
 	return out
 }
@@ -373,10 +442,7 @@ func topologyCloseResult(tab crdt.TabRef, action string, busyOverride bool, resp
 }
 
 func submitStructuralTabClose(cc *crdtCall, topology tabCloseTopology, ops []*leapmuxv1.CrdtOp, busyOverride bool) ([]*tabCloseResult, error) {
-	layoutOps := slices.DeleteFunc(slices.Clone(ops), func(op *leapmuxv1.CrdtOp) bool {
-		return op.GetTombstoneTab() != nil
-	})
-	if err := cc.submitCloseBatch(topology.batch(cc.bs, layoutOps)); err != nil {
+	if err := cc.submitCloseBatch(topology.batch(cc.bs, ops)); err != nil {
 		return nil, err
 	}
 	return finishPlannedTabClose(cc.ctx, cc, topology, string(closeWorktreeKeep), busyOverride), nil

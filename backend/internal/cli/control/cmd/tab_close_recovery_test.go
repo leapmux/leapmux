@@ -124,6 +124,11 @@ func TestTabCloseSingleRequiresLaterCheckoutDecision(t *testing.T) {
 	assert.Empty(t, worker.closed())
 	assert.Empty(t, worker.recordedPushes())
 
+	failure = runControl(t, "tab", "close", "id:"+tab, "--worktree", "push").requireFailure(t, cli.CodeUsage)
+	assert.Contains(t, failure.Message, "cannot push")
+	assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+	assert.Empty(t, worker.recordedPushes())
+
 	data := runControl(t, "tab", "close", "id:"+tab, "--worktree", "keep").Data(t)
 	assert.Equal(t, "confirmed", data["worker_teardown"])
 }
@@ -358,4 +363,205 @@ func TestAgentCloseSingleNativeKeepsHostedLineage(t *testing.T) {
 	tabs = f.manager.Materialized(crdt.SubscriberFilter{}).GetTabs()
 	assert.Equal(t, root, tabs[tab].GetNativeRootAgentId().GetValue())
 	assert.Equal(t, root, tabs[child].GetNativeRootAgentId().GetValue())
+}
+
+// The Hub stores only the native root of a view. The provider's parent link
+// between two views lives on the Worker, so a selected native view closes its
+// own native descendants even while its ordinary root stays open.
+func TestAgentCloseExpandsSelectedNativeDescendants(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		selected []string
+	}{
+		{"a parent and a sibling", []string{"parent", "sibling"}},
+		{"a parent, a sibling and the parent's descendant", []string{"parent", "sibling", "child"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTabCloseJournalFixture(t)
+			workerID := storetest.SeedWorker(t, f.store, f.owner.String()).ID
+			root := fullTestID("native-root")
+			ids := map[string]string{
+				"parent": fullTestID("native-parent"), "child": fullTestID("native-child"),
+				"sibling": fullTestID("native-sibling"), "unselected": fullTestID("native-unselected"),
+			}
+			parent, child, sibling, unselected := ids["parent"], ids["child"], ids["sibling"], ids["unselected"]
+			f.publish(t, root, workerID, "", leapmuxv1.TabType_TAB_TYPE_AGENT)
+			place := func(id string) {
+				t.Helper()
+				published, err := f.manager.PlaceNativeAgentTab(t.Context(), workerID, &leapmuxv1.PlaceNativeAgentTabRequest{
+					Creation: f.creation(id, ""), RootAgentId: root,
+					InitiatingAuthority: &leapmuxv1.PlaceNativeAgentTabRequest_DirectClient{DirectClient: &emptypb.Empty{}},
+				}, allowTabCloseFixtureReach)
+				require.NoError(t, err)
+				require.Equal(t, id, published.GetTab().GetTabId())
+			}
+			for _, id := range []string{parent, child, sibling, unselected} {
+				place(id)
+			}
+			var tombstoned []string
+			hub := &recordingHub{
+				materialized: f.manager.Materialized(crdt.SubscriberFilter{}), canonicalPlacement: true, workers: workerRows(workerID),
+			}
+			hub.onSubmitBatch = func(batch *leapmuxv1.OpBatch) (*leapmuxv1.BatchResult, error) {
+				assert.Empty(t, batch.GetTabClosePlans())
+				for _, op := range batch.GetOps() {
+					tombstoned = append(tombstoned, op.GetTombstoneTab().GetTab().GetTabId())
+				}
+				return f.submit(t, auth.SessionCredential("native-owner-session"), batch)
+			}
+			worker := &childCloseWorker{agents: []*leapmuxv1.AgentInfo{
+				{Id: root},
+				{Id: parent, ParentAgentId: root}, {Id: child, ParentAgentId: parent},
+				{Id: sibling, ParentAgentId: root}, {Id: unselected, ParentAgentId: root},
+			}}
+			harness := startHubChannelHarness(t, hub, worker)
+			args := []string{"agent", "close"}
+			for _, id := range tc.selected {
+				args = append(args, "id:"+ids[id])
+			}
+			data := runControl(t, append(args, "--hub", harness.url)...).Data(t)
+
+			// The rows keep the selector's first-seen order. The descendant is last
+			// when the command adds it, and it keeps the selector's position when the
+			// caller selects it as well.
+			rows, ok := data["closed"].([]any)
+			require.True(t, ok)
+			require.Len(t, rows, 3)
+			for i, id := range []string{parent, sibling, child} {
+				row, ok := rows[i].(map[string]any)
+				require.True(t, ok)
+				assert.Equal(t, id, row["id"])
+				assert.Equal(t, "ok", row["status"])
+				assert.Equal(t, true, row["tombstoned"])
+			}
+			// One accepted batch closes each of the three views exactly once.
+			assert.ElementsMatch(t, []string{parent, child, sibling}, tombstoned)
+			assert.Empty(t, worker.closed())
+			assert.Empty(t, worker.reviewedTabs())
+			assert.Empty(t, worker.inspectBatchReqs)
+			tabs := f.manager.Materialized(crdt.SubscriberFilter{}).GetTabs()
+			for _, id := range []string{parent, child, sibling} {
+				assert.NotContains(t, tabs, id)
+			}
+			require.Contains(t, tabs, root)
+			require.Contains(t, tabs, unselected)
+
+			// The views reopen under the same root.
+			place(parent)
+			place(child)
+			place(sibling)
+			tabs = f.manager.Materialized(crdt.SubscriberFilter{}).GetTabs()
+			for _, id := range []string{parent, child, sibling} {
+				assert.Equal(t, root, tabs[id].GetNativeRootAgentId().GetValue())
+			}
+		})
+	}
+}
+
+// A tile close that takes a child from the sibling tile must satisfy the
+// Hub's validator, which refuses a register write on a tab that the same
+// batch tombstones. The CLI builds one batch with the exact tombstone set and
+// the layout writes of the surviving tabs.
+func TestTileCloseWithTabsSubmitsOneAdmittedBatch(t *testing.T) {
+	f := newTabCloseJournalFixture(t)
+	workerID := storetest.SeedWorker(t, f.store, f.owner.String()).ID
+	const left, right = "left", "right"
+	reg := func(opID string, set *leapmuxv1.SetNodeRegisterOp) *leapmuxv1.CrdtOp {
+		return &leapmuxv1.CrdtOp{OpId: opID, Body: &leapmuxv1.CrdtOp_SetNodeRegister{SetNodeRegister: set}}
+	}
+	split := []*leapmuxv1.CrdtOp{
+		reg("seed-split", &leapmuxv1.SetNodeRegisterOp{NodeId: "root", Field: &leapmuxv1.SetNodeRegisterOp_Kind{Kind: leapmuxv1.NodeKind_NODE_KIND_SPLIT}}),
+		reg("seed-direction", &leapmuxv1.SetNodeRegisterOp{NodeId: "root", Field: &leapmuxv1.SetNodeRegisterOp_Direction{Direction: leapmuxv1.SplitDirection_SPLIT_DIRECTION_HORIZONTAL}}),
+		reg("seed-ratios", &leapmuxv1.SetNodeRegisterOp{NodeId: "root", Field: &leapmuxv1.SetNodeRegisterOp_Ratios{Ratios: &leapmuxv1.DoubleList{Values: crdt.EqualRatios(2)}}}),
+	}
+	for i, leaf := range []string{left, right} {
+		split = append(split,
+			reg("seed-"+leaf+"-kind", &leapmuxv1.SetNodeRegisterOp{NodeId: leaf, Field: &leapmuxv1.SetNodeRegisterOp_Kind{Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF}}),
+			reg("seed-"+leaf+"-parent", &leapmuxv1.SetNodeRegisterOp{NodeId: leaf, Field: &leapmuxv1.SetNodeRegisterOp_ParentId{ParentId: "root"}}),
+			reg("seed-"+leaf+"-position", &leapmuxv1.SetNodeRegisterOp{NodeId: leaf, Field: &leapmuxv1.SetNodeRegisterOp_Position{Position: []string{"a0", "a1"}[i]}}),
+		)
+	}
+	results, err := f.manager.SubmitInternal(t.Context(), crdt.SubmitInput{Batches: []*leapmuxv1.OpBatch{{BatchId: "seed-split", Ops: split}}})
+	require.NoError(t, err)
+	for _, result := range results {
+		require.NotNil(t, result.GetCommitted(), result)
+	}
+	place := func(id, parent, tile string) {
+		t.Helper()
+		creation := f.creation(id, parent)
+		creation.Placement.Destination = &leapmuxv1.TabPlacement_TileId{TileId: tile}
+		published, err := f.manager.PublishTab(t.Context(), workerID, &leapmuxv1.TabPublication{
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, Creation: creation,
+			InitiatingAuthority: &leapmuxv1.TabPublication_DirectClient{DirectClient: &emptypb.Empty{}},
+		}, allowTabCloseFixtureReach)
+		require.NoError(t, err)
+		require.NotNil(t, published.GetPublished(), published)
+	}
+	parent, child, independent := fullTestID("split-parent"), fullTestID("split-child"), fullTestID("independent")
+	place(parent, "", left)
+	place(child, parent, right)
+	place(independent, "", right)
+
+	worker := &childCloseWorker{agents: []*leapmuxv1.AgentInfo{
+		{Id: parent, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
+		{Id: child, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
+		{Id: independent, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
+	}}
+	var submitted []*leapmuxv1.OpBatch
+	hub := &recordingHub{
+		materialized: f.manager.Materialized(crdt.SubscriberFilter{}), canonicalPlacement: true, workers: workerRows(workerID),
+	}
+	hub.onSubmitBatch = func(batch *leapmuxv1.OpBatch) (*leapmuxv1.BatchResult, error) {
+		assert.Empty(t, worker.closed(), "the Worker tears nothing down before the Hub acknowledges")
+		submitted = append(submitted, batch)
+		return f.submit(t, auth.SessionCredential("tile-owner-session"), batch)
+	}
+	harness := startHubChannelHarness(t, hub, worker)
+
+	data := runControl(t, "tile", "close", left, "--with-tabs", "close", "--hub", harness.url).Data(t)
+
+	assert.Equal(t, float64(2), data["tabs_closed"])
+	cleanup, ok := data["worker_cleanup"].([]any)
+	require.True(t, ok)
+	require.Len(t, cleanup, 2)
+	for _, row := range cleanup {
+		assert.Equal(t, "ok", row.(map[string]any)["status"])
+	}
+	require.Len(t, submitted, 1, "one batch holds the tombstones and the layout writes")
+	batch := submitted[0]
+	require.Len(t, batch.GetTabClosePlans(), 1)
+	assert.Equal(t, parent, batch.GetTabClosePlans()[0].GetRoot().GetTab().GetTabId())
+	require.Len(t, batch.GetTabClosePlans()[0].GetDescendants(), 1)
+	assert.Equal(t, child, batch.GetTabClosePlans()[0].GetDescendants()[0].GetTab().GetTabId())
+	require.Len(t, batch.GetStructuralTabClosePlans(), 1)
+	structural := batch.GetStructuralTabClosePlans()[0]
+	assert.Equal(t, left, structural.GetNodeId())
+	require.Len(t, structural.GetPhysicalTabs(), 1)
+	assert.Equal(t, parent, structural.GetPhysicalTabs()[0].GetTabId())
+	var tombstoned []string
+	for _, op := range batch.GetOps() {
+		if id := op.GetTombstoneTab().GetTab().GetTabId(); id != "" {
+			tombstoned = append(tombstoned, id)
+		}
+		// A closed tab takes no register write in the batch that closes it.
+		assert.NotContains(t, []string{parent, child}, op.GetSetTabRegister().GetTab().GetTabId(), "op %s", op.GetOpId())
+	}
+	assert.ElementsMatch(t, []string{parent, child}, tombstoned)
+
+	state := f.manager.Materialized(crdt.SubscriberFilter{})
+	tabs := state.GetTabs()
+	assert.NotContains(t, tabs, parent)
+	assert.NotContains(t, tabs, child)
+	require.Contains(t, tabs, independent)
+	// The two-leaf split collapses, so the surviving tab moves to the root leaf.
+	assert.Equal(t, "root", tabs[independent].GetTileId().GetValue())
+	assert.NotEmpty(t, tabs[independent].GetPosition().GetValue())
+	assert.Equal(t, leapmuxv1.NodeKind_NODE_KIND_LEAF, state.GetNodes()["root"].GetKind().GetValue())
+	for _, leaf := range []string{left, right} {
+		assert.False(t, state.GetNodes()[leaf] != nil && crdt.HLCIsZero(state.GetNodes()[leaf].GetTombstoneAt()), "leaf %s stays live", leaf)
+	}
+	assert.ElementsMatch(t, []string{parent, child}, worker.closed())
+	for _, close := range worker.recordedCloseReqs() {
+		assert.Equal(t, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, close.GetWorktreeAction())
+	}
 }

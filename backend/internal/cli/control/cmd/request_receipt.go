@@ -254,26 +254,45 @@ type launchReplayPlacement struct {
 }
 
 type agentLaunchReceipt struct {
-	attemptID    string
+	// attemptID is the tab id of the launch attempt. It stays empty until the
+	// CLI checks the request that it sends.
+	attemptID string
+	// workerID is the Worker that receives the attempt.
+	workerID     string
 	retryCommand string
 	hubURL       string
 	socketURL    string
+	// ephemeral is true when the session started a temporary Hub that closes
+	// when the command exits.
+	ephemeral bool
 }
 
-func newAgentLaunchReceipt(peer control.Peer) agentLaunchReceipt {
-	switch c := peer.(type) {
+// launchRouteEnded explains a receipt that names no recovery command.
+const launchRouteEnded = "this command started a temporary Hub and closes it when it exits, so no later command can check or replay this launch"
+
+// newAgentLaunchReceipt returns the receipt of a launch that session s owns.
+// The session states the transport that a recovery command must use, and
+// whether that transport survives the command.
+func newAgentLaunchReceipt(s *session) agentLaunchReceipt {
+	r := agentLaunchReceipt{ephemeral: s.ephemeral}
+	switch c := s.c.(type) {
 	case *control.HubClient:
-		return agentLaunchReceipt{hubURL: c.HubURL}
+		r.hubURL = c.HubURL
 	case *control.WorkerIPCClient:
-		return agentLaunchReceipt{socketURL: c.SocketURL}
-	default:
-		return agentLaunchReceipt{}
+		r.socketURL = c.SocketURL
 	}
+	return r
 }
 
-// Recovery uses the transport that sent the launch. An IPC command needs the
-// original tab's token in its environment. Never copy the token into a receipt.
+// routeCommand renders command so that it reaches the attempt again through
+// the transport that sent the launch. An IPC command needs the original tab's
+// token in its environment. Never copy the token into a receipt. The result is
+// empty when the route does not survive the command, because the temporary Hub
+// of an ephemeral session closes when the command exits.
 func (r agentLaunchReceipt) routeCommand(command string) string {
+	if r.ephemeral {
+		return ""
+	}
 	if r.hubURL != "" {
 		return "leapmux --hub " + shellquote.POSIX.Arg(r.hubURL) + " " + strings.TrimPrefix(command, "leapmux ")
 	}
@@ -283,18 +302,73 @@ func (r agentLaunchReceipt) routeCommand(command string) string {
 	return command
 }
 
+// withStatusHint adds to err the command that checks the status of the attempt
+// attemptID. An ephemeral session has no surviving route to that attempt, so
+// the error says why it gives no command.
+func (r agentLaunchReceipt) withStatusHint(err *cli.Error, attemptID string) *cli.Error {
+	if command := r.routeCommand(buildAgentLaunchStatusCmd(attemptID, r.workerID)); command != "" {
+		return err.WithHint("check status: %s", command)
+	}
+	return err.WithHint("%s", launchRouteEnded)
+}
+
+// finishLaunchError returns err with the receipt of a launch that failed. A
+// launch whose Worker confirmed the agent reports that agent. A launch that
+// sent its request without a confirmation reports the attempt. The Worker
+// confirms the agent under the attempted tab id, so one id names both.
+func (r agentLaunchReceipt) finishLaunchError(err error, stage retryStage, opened bool, flags *agentLaunchFlags) error {
+	failure := retryReceipt{
+		RequestID:    flags.requestID,
+		Explicit:     flags.explicitRequestID,
+		RetryCommand: r.retryCommand,
+	}
+	switch {
+	case opened:
+		failure.CreatedAgentID = r.attemptID
+		failure.QueryCommand = r.routeCommand(buildAgentRequestStatusCmd(r.attemptID, flags.requestID))
+	case stage == retryStageDuringSend:
+		failure.QueryCommand = r.routeCommand(buildAgentLaunchStatusCmd(r.attemptID, r.workerID))
+	}
+	return r.finishError(wrapRetryReceipt(err, stage, failure), opened)
+}
+
+// finishError returns err for a launch that failed in a session whose
+// temporary Hub closes when the command exits. No later command reaches that
+// Hub, so the receipt names no recovery command. When the receipt's
+// disposition calls for one, the error says why there is none. Until the
+// Worker confirms the agent, an uncertain outcome also names the attempted
+// agent ID, which the omitted status command would have carried. confirmed
+// reports whether the Worker confirmed the agent. Every other session, and a
+// launch that did not reach the Worker, returns err as it is.
+func (r agentLaunchReceipt) finishError(err error, confirmed bool) error {
+	var failed *retryReceiptError
+	if !r.ephemeral || !errors.As(err, &failed) || failed.receipt.Disposition == dispositionNotSent {
+		return err
+	}
+	explained := *failed
+	explained.hints = slices.Clone(failed.hints)
+	if !confirmed && r.attemptID != "" {
+		explained.hints = append(explained.hints, "the attempted agent ID was "+r.attemptID)
+	}
+	explained.hints = append(explained.hints, launchRouteEnded)
+	return &explained
+}
+
 // freeze checks a rendered replay before the Worker sees any
 // creation RPC. The hash covers the fully resolved launch, including the
 // inherited settings of a fork and the relative anchor's resolved tile.
 func (r *agentLaunchReceipt) freeze(inv *cli.Invocation, request *leapmuxv1.OpenAgentRequest, p placement, flags *agentLaunchFlags, sourceID string) error {
 	creation := request.GetCreation()
+	r.workerID = p.WorkerID
 	replay := inv.Changed(launchReplayHashFlag)
 	recoverable := agentLaunchCanReplay(inv)
 	if replay && !recoverable {
-		return cli.Usagef("a launch replay requires the original inline inputs").
-			WithHint("check status: %s", r.routeCommand(buildAgentLaunchStatusCmd(creation.GetTabId(), p.WorkerID)))
+		return r.withStatusHint(cli.Usagef("a launch replay requires the original inline inputs"), creation.GetTabId())
 	}
-	if recoverable {
+	// The retry command is the only reader of the hash. An ephemeral session
+	// renders no retry command, so it calculates the hash only when the caller
+	// supplies the hash of the original attempt and the launch must verify it.
+	if recoverable && (replay || !r.ephemeral) {
 		hash, err := tabcreation.Fingerprint(request)
 		if err != nil {
 			return err
@@ -309,8 +383,7 @@ func (r *agentLaunchReceipt) freeze(inv *cli.Invocation, request *leapmuxv1.Open
 			encodedHash += "." + hex.EncodeToString(inputHash)
 		}
 		if replay && encodedHash != stringFlag(inv, launchReplayHashFlag) {
-			return cli.Newf(cli.CodeConflict, "the launch inputs differ from the original attempt").
-				WithHint("check status: %s", r.routeCommand(buildAgentLaunchStatusCmd(creation.GetTabId(), p.WorkerID)))
+			return r.withStatusHint(cli.Newf(cli.CodeConflict, "the launch inputs differ from the original attempt"), creation.GetTabId())
 		}
 		p.TileID = creation.GetPlacement().GetTileId()
 		frozen := &launchReplayPlacement{

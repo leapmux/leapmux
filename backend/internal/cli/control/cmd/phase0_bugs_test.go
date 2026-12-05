@@ -105,6 +105,19 @@ type closeTabOutcomeDispatcher struct {
 
 func (d *closeTabOutcomeDispatcher) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
 	switch req.GetMethod() {
+	case leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure:
+		writeProtoResponse(rw, &leapmuxv1.InspectTabsCloseResponse{
+			Items: []*leapmuxv1.TabCloseInspection{{
+				Tab:        &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: d.tabID},
+				WorkingDir: "/tmp/wt-feature",
+			}},
+			Checkouts: []*leapmuxv1.TabCloseCheckoutReview{{
+				CheckoutPath: "/tmp/wt-feature",
+				Target:       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
+				Disposition:  leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED,
+				Tabs:         []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: d.tabID}},
+			}},
+		})
 	case leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure:
 		writeProtoResponse(rw, &leapmuxv1.InspectLastTabCloseResponse{
 			Target:       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,

@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"google.golang.org/protobuf/proto"
@@ -31,9 +32,11 @@ func (svc *Service) handleGetAgentLaunchStatus(ctx context.Context, caller chann
 
 func (svc *Service) agentLaunchStatus(ctx context.Context, owner, attemptedID string) (*leapmuxv1.GetAgentLaunchStatusResponse, error) {
 	unknown := &leapmuxv1.GetAgentLaunchStatusResponse{Status: leapmuxv1.AgentLaunchStatus_AGENT_LAUNCH_STATUS_UNKNOWN}
-	if !svc.RegisteredBy().Matches(owner) || svc.WorkerID == "" {
+	ownerID, ownerOK := userid.New(owner)
+	if !ownerOK || !svc.RegisteredBy().MatchesUser(ownerID) || svc.WorkerID == "" {
 		return unknown, nil
 	}
+	owner = ownerID.String()
 	const agentType = leapmuxv1.TabType_TAB_TYPE_AGENT
 	c := svc.creations
 	key := creationKey{owner: owner, tabID: attemptedID}

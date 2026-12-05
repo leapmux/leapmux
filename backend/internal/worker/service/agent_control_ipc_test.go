@@ -596,6 +596,25 @@ func TestRemintControlIPC_DoesNotClaimOwnershipOfARetiredSocket(t *testing.T) {
 	assert.Equal(t, []string{"mint:token-1", "cleanup:token-1"}, ipc.log())
 }
 
+type agentIPCWithoutDelegation struct{ *agentIPCRecorder }
+
+func (agentIPCWithoutDelegation) HoldDelegation(userid.UserID) func() { return nil }
+
+func TestRemintControlIPCAcceptsAnAbsentDelegationRelease(t *testing.T) {
+	t.Parallel()
+	ipc := agentIPCWithoutDelegation{agentIPCRecorder: &agentIPCRecorder{}}
+	svc, _, _ := setupTestService(t, withRemoteIPC(&ipc))
+	seedOpenAgent(t, svc, "agent-1", true)
+	_, owned, err := svc.remintControlIPC(tabKindAgent, "agent-1", "restart", svc.RegisteredBy(), func() ([]string, func(), error) {
+		return svc.ControlIPC.AgentSpawning(AgentSpawnInfo{
+			UserID: svc.RegisteredBy(), WorkerID: svc.WorkerID, TabID: "agent-1",
+		})
+	})
+	require.NoError(t, err)
+	require.True(t, owned)
+	assert.Equal(t, []string{"mint:token-1"}, ipc.log())
+}
+
 // TestRestartTerminal_RetiresTheOldTokenBeforeMinting pins the swap ORDER on the
 // TERMINAL path, which the agent tests above pin only for agents.
 //

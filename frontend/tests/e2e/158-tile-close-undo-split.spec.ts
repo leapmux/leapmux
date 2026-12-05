@@ -53,9 +53,9 @@ test.describe('Tile close undo-split', () => {
 
     // Close the empty (right) tile. Both children show a `close-tile`
     // button on a 2-child SPLIT; the second one (index 1) belongs to
-    // the right child. The empty tile takes the dialog-less path —
-    // `closeTileFlow.request` short-circuits to `finalize()` directly
-    // when the closeable holds zero tabs (see `closeFlow.ts`).
+    // the right child. The empty tile still takes the canonical guarded
+    // structural path. With no tabs to review, that path commits at once and
+    // opens no dialog.
     await page.locator('[data-testid="close-tile"]').nth(1).click()
 
     // Projection: collapse to a single leaf, original agent visible.

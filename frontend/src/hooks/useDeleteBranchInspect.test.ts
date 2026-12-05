@@ -46,7 +46,6 @@ describe('useDeleteBranchInspect', () => {
       const inspect = useDeleteBranchInspect({
         workerId: 'w1',
         gitToplevel: '/repo',
-        branchName: 'doomed',
         onError: () => {},
       })
       expect(inspect.info()).toBeNull()
@@ -58,13 +57,12 @@ describe('useDeleteBranchInspect', () => {
     })
   })
 
-  it('forwards props.branchName as the wire hint', async () => {
+  it('sends the path and asks the Worker to prepare the worktree removal', async () => {
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeResp())
     await createRoot(async (dispose) => {
       useDeleteBranchInspect({
         workerId: 'w1',
         gitToplevel: '/repo',
-        branchName: 'doomed',
         onError: () => {},
       })
       await flushMicrotasks()
@@ -72,29 +70,10 @@ describe('useDeleteBranchInspect', () => {
       expect(inspectCall).toBeDefined()
       const [workerId, req] = inspectCall ?? []
       // The worker id routes the call and stays out of the request body.
+      // The Worker reads the branch from the checkout itself, so the request
+      // carries no branch hint.
       expect(workerId).toBe('w1')
-      expect(req).toEqual({
-        path: '/repo',
-        branchNameHint: 'doomed',
-      })
-      dispose()
-    })
-  })
-
-  it('sends an empty branchNameHint when branchName is null (sidebar "(no branch)" group)', async () => {
-    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeResp())
-    await createRoot(async (dispose) => {
-      useDeleteBranchInspect({
-        workerId: 'w1',
-        gitToplevel: '/repo',
-        branchName: null,
-        onError: () => {},
-      })
-      await flushMicrotasks()
-      const inspectCall = vi.mocked(workerGit.inspectBranchDeletion).mock.calls[0]
-      expect(inspectCall).toBeDefined()
-      const [, req] = inspectCall ?? []
-      expect(req).toEqual({ path: '/repo', branchNameHint: '' })
+      expect(req).toEqual({ path: '/repo', prepareWorktreeRemoval: true })
       dispose()
     })
   })
@@ -109,7 +88,6 @@ describe('useDeleteBranchInspect', () => {
       const inspect = useDeleteBranchInspect({
         workerId: 'w1',
         gitToplevel: '/repo',
-        branchName: 'doomed',
         onError: () => {},
       })
       await flushMicrotasks()
@@ -129,7 +107,6 @@ describe('useDeleteBranchInspect', () => {
       const inspect = useDeleteBranchInspect({
         workerId: 'w1',
         gitToplevel: '/repo',
-        branchName: 'doomed',
         onError,
       })
       await flushMicrotasks()
@@ -153,7 +130,6 @@ describe('useDeleteBranchInspect', () => {
       const inspect = useDeleteBranchInspect({
         workerId: 'w1',
         gitToplevel: '',
-        branchName: 'doomed',
         onError,
       })
       await flushMicrotasks()

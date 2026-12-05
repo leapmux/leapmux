@@ -15,11 +15,11 @@ import { parseTabKey, resolveOptimisticGitInfo } from '~/stores/tab.helpers'
 export interface OpenSubagentTabDeps {
   view: Pick<TabView, 'getAgentTab'>
   layoutStore: Pick<ReturnType<typeof createLayoutStore>, 'focusedTileId' | 'hasProjectedTile'>
-  selection: Pick<TabSelectionStore, 'setActiveById' | 'activeKeyForTile'>
+  selection: Pick<TabSelectionStore, 'activeKeyForTile'>
   metadata: Pick<TabMetadataStore, 'patch'>
-  /** Revive-capable CRDT bridge accessor; null when unwired (tests). */
+  /** Layout snapshot used to report a reopen of a previously closed transcript. */
   speculativeTabs: () => Record<string, { tombstoneAt?: unknown } | undefined>
-  focusTileId?: (tileId: string) => void
+  revealTab: (tab: AgentTab) => void
 }
 
 export type OpenSubagentTabResult = 'activated' | 'opened' | 'revived' | 'no-tile'
@@ -41,12 +41,9 @@ export async function openSubagentTab(
 
   const { view, layoutStore, selection, metadata } = deps
 
-  // 1. Already open -> activate + focus.
   const existing = view.getAgentTab(childAgentId)
   if (existing) {
-    selection.setActiveById(TabType.AGENT, childAgentId)
-    if (existing.tileId)
-      deps.focusTileId?.(existing.tileId)
+    deps.revealTab(existing)
     return 'activated'
   }
 
@@ -66,7 +63,7 @@ export async function openSubagentTab(
     : undefined
   const owner = root ?? parent ?? activeAgent
   const workerId = owner?.workerId
-  const workspaceId = owner?.workspaceId ?? getCRDTBridge()?.workspaceId()
+  const workspaceId = anchor?.workspaceId ?? getCRDTBridge()?.workspaceId()
   if (!workerId || !workspaceId)
     return 'no-tile'
   const relativeTab = anchor ?? activeAgent
@@ -104,9 +101,8 @@ export async function openSubagentTab(
         const current = view.getAgentTab(childAgentId)
         if (!current)
           return
-        selection.setActiveById(TabType.AGENT, childAgentId)
-        if (current.tileId)
-          deps.focusTileId?.(current.tileId)
+        if (current.workspaceId === workspaceId)
+          deps.revealTab(current)
         clearTimeout(deadline)
         dispose()
       })
@@ -120,8 +116,7 @@ export async function openSubagentTab(
 }
 
 function buildMetadata(item: NativeTabPlacementItem, parent: AgentTab | undefined): TabMetadata {
-  // Seed the transcript’s parent before hydration so the composer and
-  // sidebar already treat the new view as a provider-native child.
+  // Seed the immediate parent for the sidebar until the Worker hydrates it.
   const parentAgentId = item.parentAgentId || item.rootAgentId || parent?.id
   const git = parent?.workingDir !== undefined
     ? resolveOptimisticGitInfo(parent, { workingDir: parent.workingDir })

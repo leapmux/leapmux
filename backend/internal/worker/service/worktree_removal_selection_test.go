@@ -537,9 +537,9 @@ func TestReviewedRemovalRejectsChangedIdentityAuthorityAndLateReferences(t *test
 				require.NoError(t, gitutil.Run(ctx, path, "switch", "-c", "different-branch"))
 			case "expired":
 				svc.worktreeRemovalSelections.mu.Lock()
-				selection := svc.worktreeRemovalSelections.entries[token]
-				selection.expiresAt = svc.Clock.Now()
-				svc.worktreeRemovalSelections.entries[token] = selection
+				entry := svc.worktreeRemovalSelections.entries[token]
+				entry.expiresAt = svc.Clock.Now()
+				svc.worktreeRemovalSelections.entries[token] = entry
 				svc.worktreeRemovalSelections.mu.Unlock()
 			case "locked":
 				require.NoError(t, gitutil.Run(ctx, repo, "worktree", "lock", path))

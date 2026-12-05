@@ -9,12 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -22,50 +20,32 @@ import (
 	"github.com/leapmux/leapmux/util/pathutil"
 )
 
-const checkoutSelectionLifetime = 5 * time.Minute
-
 type worktreeRemovalSelection struct {
-	owner     userid.UserID
-	identity  selectedWorktreeIdentity
-	commonID  worktreeDirectoryID
-	branch    string
-	head      string
-	expiresAt time.Time
+	owner    userid.UserID
+	identity selectedWorktreeIdentity
+	commonID worktreeDirectoryID
+	branch   string
+	head     string
 }
 
 type worktreeRemovalSelections struct {
-	mu      sync.Mutex
-	entries map[string]worktreeRemovalSelection
-}
-
-func (s *worktreeRemovalSelections) put(selection worktreeRemovalSelection, now time.Time) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.entries == nil {
-		s.entries = make(map[string]worktreeRemovalSelection)
-	}
-	for key, entry := range s.entries {
-		if !now.Before(entry.expiresAt) {
-			delete(s.entries, key)
-		}
-	}
-	selectionID := id.Generate()
-	s.entries[selectionID] = selection
-	return selectionID
+	reviewedGitSelections[worktreeRemovalSelection]
 }
 
 func (s *worktreeRemovalSelections) read(selectionID string, owner userid.UserID, path string, now time.Time, consume bool) (worktreeRemovalSelection, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	selection, exists := s.entries[selectionID]
-	if !exists || !owner.MatchesUser(selection.owner) || !now.Before(selection.expiresAt) ||
-		!pathutil.SamePath(path, selection.identity.Path) {
+	selection, ok := s.reviewedGitSelections.read(selectionID, owner, path, now, consume)
+	if !ok {
 		return worktreeRemovalSelection{}, errors.New("review the worktree again before deleting it")
 	}
-	if consume {
-		delete(s.entries, selectionID)
-	}
 	return selection, nil
+}
+
+func (selection worktreeRemovalSelection) reviewOwner() userid.UserID { return selection.owner }
+
+// matchesReviewPath accepts the recorded checkout top-level under the host's
+// path rules, so an equivalent spelling of the same directory still matches.
+func (selection worktreeRemovalSelection) matchesReviewPath(path string) bool {
+	return pathutil.SamePath(path, selection.identity.Path)
 }
 
 func captureRemovalSelection(owner userid.UserID, info *gitPathInfo) (worktreeRemovalSelection, error) {
@@ -89,9 +69,7 @@ func captureRemovalSelection(owner userid.UserID, info *gitPathInfo) (worktreeRe
 }
 
 func (svc *Service) storeRemovalSelection(selection worktreeRemovalSelection) string {
-	now := svc.Clock.Now()
-	selection.expiresAt = now.Add(checkoutSelectionLifetime)
-	return svc.worktreeRemovalSelections.put(selection, now)
+	return svc.worktreeRemovalSelections.put(selection, svc.Clock.Now())
 }
 
 func (selection worktreeRemovalSelection) verify(ctx context.Context) (*gitPathInfo, error) {
@@ -289,12 +267,7 @@ func reviewedGitDiagnostic(detail string) string {
 		}
 		return r
 	}, firstLine)
-	text, truncated := sanitizeUTF8TruncatedWithinBudget([]byte(firstLine), false, maxDegradedHintDetail)
-	if truncated {
-		text, _ = sanitizeUTF8TruncatedWithinBudget([]byte(text), false, maxDegradedHintDetail-int64(len("…")))
-		text += "…"
-	}
-	return text
+	return truncateGitDiagnostic(firstLine, maxDegradedHintDetail)
 }
 
 func (svc *Service) verifyReviewedRemovalEligibility(ctx context.Context, info *gitPathInfo, final bool) error {
@@ -386,7 +359,9 @@ func (svc *Service) inspectReviewedBranchDeletion(ctx context.Context, caller ch
 		return nil, err
 	}
 	if !info.IsWorktree {
-		return svc.inspectBranchDeletion(ctx, path, "")
+		// The first discovery is authoritative here. An empty hint keeps the
+		// ordinary inspection from starting a snapshot for a stale branch.
+		return svc.inspectBranchDeletionWithPathInfo(ctx, path, "", info)
 	}
 	response := &leapmuxv1.InspectBranchDeletionResponse{
 		IsWorktree: true, WorktreePath: info.TopLevel, BranchName: branchOrShortSHA(info),

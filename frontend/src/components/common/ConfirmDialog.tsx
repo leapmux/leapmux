@@ -10,15 +10,7 @@ import { Spinner } from './Spinner'
  * An action of the dialog that can start a request of the caller. Cancel is
  * one too: a caller's onCancel can send a decline and set `busy`.
  */
-type DialogAction = 'primary' | 'secondary' | 'cancel'
-
-interface SecondaryAction {
-  label: string
-  testId?: string
-  onClick: () => void
-  /** Wrap in ConfirmButton (two-click arming) when true. */
-  danger?: boolean
-}
+type DialogAction = 'primary' | 'cancel'
 
 interface ConfirmDialogProps {
   'title': string
@@ -37,12 +29,6 @@ interface ConfirmDialogProps {
   'data-testid'?: string
   'confirmTestId'?: string
   'cancelTestId'?: string
-  /**
-   * Optional third action between Cancel and the primary (e.g. "Close all
-   * tabs" in the close-grid/tile/window flow). When `danger` is true the
-   * label is wrapped in a ConfirmButton so the user has to click twice.
-   */
-  'secondary'?: SecondaryAction
 }
 
 export const ConfirmDialog: Component<ConfirmDialogProps> = (props) => {
@@ -102,40 +88,6 @@ export const ConfirmDialog: Component<ConfirmDialogProps> = (props) => {
             {busySpinner('cancel')}
             {props.cancelLabel ?? 'Cancel'}
           </button>
-          <Show when={props.secondary}>
-            {secondary => (
-              <Show
-                when={secondary().danger}
-                fallback={(
-                  <button
-                    type="button"
-                    disabled={props.busy}
-                    data-testid={secondary().testId}
-                    onClick={() => {
-                      setPressed('secondary')
-                      secondary().onClick()
-                    }}
-                  >
-                    {busySpinner('secondary')}
-                    {secondary().label}
-                  </button>
-                )}
-              >
-                <ConfirmButton
-                  data-variant="danger"
-                  disabled={props.busy}
-                  data-testid={secondary().testId}
-                  onClick={() => {
-                    setPressed('secondary')
-                    secondary().onClick()
-                  }}
-                >
-                  {busySpinner('secondary')}
-                  {secondary().label}
-                </ConfirmButton>
-              </Show>
-            )}
-          </Show>
           <Show
             when={props.danger}
             fallback={(

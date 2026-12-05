@@ -286,8 +286,8 @@ export function tombstoneTab(ctx: OpBuilderCtx, tabType: TabType, tabId: string)
  * Build a ReviveTabOp, which clears a tab tombstone so a closed subagent tab
  * can re-open. The revive is an LWW register write on the tombstone register:
  * it clears tombstoneAt only when its HLC is strictly newer. A revived tab
- * must be re-completed by the SAME batch (revive + setTabTileId +
- * setTabPosition + setTabWorkerId together) -- see emitReviveTab.
+ * must be re-completed by the SAME batch with its placement registers. Native
+ * transcript placement builds that authenticated batch on the Hub.
  */
 export function reviveTab(ctx: OpBuilderCtx, tabType: TabType, tabId: string): CrdtOp {
   return buildOp(ctx, {

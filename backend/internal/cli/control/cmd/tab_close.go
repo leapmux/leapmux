@@ -196,7 +196,8 @@ func runTabCloseFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
 			WithHint("pass --worktree keep and use the Git commands for individual checkouts")
 	}
 	if topology.cascade() || len(resolved) > 1 {
-		return closePlannedTabs(s, cc, topology, wt, allowSelf, allowBusy)
+		nativeHints := addNativeCloseDescendants(s, cc.bs.State, resolved, &topology)
+		return closePlannedTabs(s, cc, topology, nativeHints, wt, allowSelf, allowBusy)
 	}
 
 	target := resolved[0]
@@ -254,7 +255,6 @@ type tabCloseResult struct {
 	WorkerCloseFailure       string   `json:"worker_close_failure,omitempty"`
 	WorkerCloseFailureDetail string   `json:"worker_close_failure_detail,omitempty"`
 	ClosedSubagentIDs        []string `json:"closed_subagent_ids,omitempty"`
-	SubagentCloseError       string   `json:"subagent_close_error,omitempty"`
 }
 
 func (r *tabCloseResult) worktreeDiscardFailed() bool {
@@ -291,11 +291,6 @@ func (r *tabCloseResult) RenderText(w io.Writer) error {
 	}
 	if r.WorkerCloseError != "" {
 		if _, err := fmt.Fprintf(w, "warning: worker teardown error: %s\n", termsanitize.SingleLine(r.WorkerCloseError)); err != nil {
-			return err
-		}
-	}
-	if r.SubagentCloseError != "" {
-		if _, err := fmt.Fprintf(w, "warning: subagent teardown error: %s\n", termsanitize.SingleLine(r.SubagentCloseError)); err != nil {
 			return err
 		}
 	}
@@ -347,6 +342,25 @@ func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTa
 	if wt == closeWorktreeUnspecified && inspected.GetShouldPrompt() {
 		return nil, lastTabPromptError(inspected)
 	}
+	incomplete := func(review *leapmuxv1.InspectTabsCloseResponse) bool {
+		return slices.ContainsFunc(review.GetItems(), func(item *leapmuxv1.TabCloseInspection) bool {
+			return item.GetErrorHint() != ""
+		})
+	}
+	if wt == closeWorktreePush && inspected.GetShouldPrompt() && (checkout == nil || incomplete(review)) {
+		review, reviewErr = inspectTabsCloseOnChannel(ctx, w, topology.ordinary)
+		if reviewErr != nil {
+			return nil, cli.FromError(reviewErr).WithHint("the requested Git push did not run")
+		}
+		checkout, err = singleCloseCheckout(review, wt)
+		if err != nil {
+			return nil, err
+		}
+		if checkout == nil || incomplete(review) {
+			return nil, cli.Usagef("cannot push: the Worker could not verify the checkout references").
+				WithHint("pass --worktree keep to close the tab")
+		}
+	}
 	if err := checkLegacyCloseAction(wt, checkout, inspected); err != nil {
 		return nil, err
 	}
@@ -374,6 +388,9 @@ func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTa
 	var push string
 	if wt == closeWorktreePush {
 		push = "skipped"
+		if reviewErr != nil || ierr != nil || incomplete(review) {
+			push = "unavailable"
+		}
 		if checkout != nil {
 			decision := lastTabCheckoutDecision(checkout)
 			if !checkout.GetGitState().GetCanPush() {
@@ -396,9 +413,7 @@ func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTa
 		inspectHint = "The Worker could not review the tab's checkout references"
 	}
 
-	batch := crdtNewBatch(closeBatchOps(cc.bs, tt, got.ID, inspected.GetDescendantAgentIds()))
-	batch.TabClosePlans = topology.plans
-	if err := cc.submitCloseBatch(batch); err != nil {
+	if err := cc.submitCloseBatch(topology.batch(cc.bs, nil)); err != nil {
 		switch push {
 		case "confirmed":
 			return nil, cli.FromError(err).WithHint("the requested Git push completed before the layout close was checked")
@@ -415,27 +430,16 @@ func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTa
 	// fields so the user sees both the close success and the cleanup
 	// outcome.
 	closeResp, closeErr := dispatchWorkerClose(callWorker, got.WorkerID, got.ID, tt, worktreeAction)
-	subagents := closeResp.GetDescendantAgentIds()
-
-	// Anything the inspect did not already cover. The worker reads the tree
-	// again AFTER its teardown, so this catches a subagent the provider
-	// spawned while it drained -- which the inspect, taken before any of
-	// that, could not have seen.
-	//
-	// The ids the first batch carried are excluded: they are tombstoned
-	// already, and the hub rejects a tombstone for a record whose tile id a
-	// tombstone stripped -- which would fail this whole batch.
-	//
-	// Best-effort: the parent is already tombstoned and its worker-side
-	// teardown already ran, so a rejected batch here must not turn a
-	// completed close into a command failure. It is reported instead.
-	var subagentErr error
-	if ops := subagentTombstoneOps(cc.bs, exceptAlreadySubmitted(subagents, inspected.GetDescendantAgentIds())); len(ops) > 0 {
-		// The close already succeeded, so a failure here is a field of the
-		// result, not the command's error. trySubmitOps reports a rejection
-		// as an error too, so one branch covers both.
-		if _, _, err := cc.trySubmitOps(ops); err != nil {
-			subagentErr = err
+	// The Worker retires any late native views. Report its result alongside the
+	// native views already closed by the acknowledged layout batch.
+	subagents := slices.Clone(closeResp.GetDescendantAgentIds())
+	seen := make(map[string]bool, len(subagents)+len(topology.native))
+	for _, id := range subagents {
+		seen[id] = true
+	}
+	for _, view := range topology.native {
+		if !seen[view.TabID] {
+			subagents = append(subagents, view.TabID)
 		}
 	}
 
@@ -460,10 +464,7 @@ func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTa
 		out.WorkerCloseError = closeErr.Error()
 		out.Teardown = "pending"
 	}
-	if subagentErr != nil {
-		out.SubagentCloseError = subagentErr.Error()
-	}
-	if out.Teardown != "confirmed" || out.SubagentCloseError != "" || out.WorkerCloseFailure != "" || out.WorktreeRemoval == "failed" {
+	if out.Teardown != "confirmed" || out.WorkerCloseFailure != "" || out.WorktreeRemoval == "failed" {
 		out.Status = "partial_failure"
 	}
 	return out, nil
@@ -674,33 +675,6 @@ func pushBlockedReason(r *leapmuxv1.InspectLastTabCloseResponse) string {
 // the parent's own tombstone down with it.
 func closeBatchOps(bs *CRDTBootstrap, tt leapmuxv1.TabType, tabID string, descendantIDs []string) []*leapmuxv1.CrdtOp {
 	return append(subagentTombstoneOps(bs, descendantIDs), opTombstoneTab(bs, tt, tabID))
-}
-
-// exceptAlreadySubmitted returns the ids in `all` that `submitted` does not
-// hold, preserving order.
-//
-// A `tab close` learns the subtree twice: from the inspect, before the parent's
-// tombstone, and from CloseTab, after the teardown. The second answer is a
-// superset -- it also holds anything the provider spawned while it drained --
-// so only the difference belongs in the second batch. Re-tombstoning an id the
-// first batch already retired would fail the whole batch, because the hub
-// cannot resolve a workspace for a record whose tile id the first tombstone
-// stripped.
-func exceptAlreadySubmitted(all, submitted []string) []string {
-	if len(submitted) == 0 {
-		return all
-	}
-	seen := make(map[string]struct{}, len(submitted))
-	for _, id := range submitted {
-		seen[id] = struct{}{}
-	}
-	out := make([]string, 0, len(all))
-	for _, id := range all {
-		if _, ok := seen[id]; !ok {
-			out = append(out, id)
-		}
-	}
-	return out
 }
 
 // subagentTombstoneOps turns the worker's descendant-agent list into one

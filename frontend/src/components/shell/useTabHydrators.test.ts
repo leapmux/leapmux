@@ -7,6 +7,7 @@ import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentActivityState, AgentProvider, AgentStatus, AgentStatusChangeSchema, AvailableOptionGroupSchema, AvailableOptionSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitRepoStatusSchema, TabHydrationStatus, TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { GitCheckoutDiscovery } from '~/generated/proto/leapmux/v1/git_pb'
 import { TerminalStatus, TerminalStatusChangeSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { handleActivityChanged, handleAgentStatusChange } from '~/hooks/agentEvents'
 import { createLoadingSignal } from '~/hooks/createLoadingSignal'
@@ -54,7 +55,7 @@ beforeEach(() => {
   mockListTerminals.mockReset()
   mockListTerminals.mockResolvedValue({ terminals: [], verdicts: [] })
   mockGetGitInfo.mockReset()
-  mockGetGitInfo.mockResolvedValue({ isGitRepo: false })
+  mockGetGitInfo.mockResolvedValue({ isGitRepo: false, checkoutDiscovery: GitCheckoutDiscovery.NO_WORKTREE })
   mockGetTabPayload.mockReset()
   mockGetTabPayload.mockResolvedValue({
     payload: {
@@ -1523,7 +1524,12 @@ describe('useTabHydrators', () => {
 
     it('hydrates the working checkout from a file supplied by the private event stream', async () => {
       const s = setup()
-      mockGetGitInfo.mockResolvedValue({ isGitRepo: true, repoRoot: '/main', checkoutRoot: '/linked' })
+      mockGetGitInfo.mockResolvedValue({
+        isGitRepo: true,
+        checkoutDiscovery: GitCheckoutDiscovery.WORKTREE_FOUND,
+        repoRoot: '/main',
+        checkoutRoot: '/linked',
+      })
       const dispose = createRoot((dispose) => {
         s.add(TabType.FILE, 'f1')
         s.metadata.patch('f1', { hydrated: true, workingDir: '/linked/src', filePath: '/different-repo/file.ts' })

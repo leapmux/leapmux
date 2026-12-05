@@ -638,11 +638,7 @@ describe('createFloatingWindowStore (projection-driven)', () => {
         // `pendingMgr.submit` always bumps the version signal — so the
         // projection memo re-fires regardless of whether anything
         // material changed.
-        harness.pending.submit({
-          $typeName: 'leapmux.v1.OpBatch',
-          batchId: 'tick-1',
-          ops: [],
-        } as never)
+        harness.pending.submit(newBatch([], 'tick-1'))
         await new Promise<void>(queueMicrotask)
         const after = store.state.windows[0]!
         expect(after).toBe(before)

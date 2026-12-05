@@ -14,8 +14,10 @@ import { approvePlanDecision, permissionDecision } from '~/components/chat/contr
 import { useAgentOperations } from '~/components/shell/useAgentOperations'
 import { AgentActivityState, AgentInfoSchema, AgentProvider, AnswerControlResponseSchema, ControlResponseState, RecordControlResponseResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitRepoStatusSchema, TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
+import { CloseTabResponseSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { KEY_MRU_AGENT_PROVIDERS, localStorageClearForTests, localStorageGet, localStorageSet } from '~/lib/browserStorage'
 import { ChannelError, channelNotOpenError } from '~/lib/channelError'
+import { tombstoneTab } from '~/lib/crdt'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createControlStore } from '~/stores/control.store'
@@ -1331,6 +1333,183 @@ describe('useAgentOperations', () => {
           expect(view.getAgentTab('a-child2'), 'nothing said this tab should go').toBeDefined()
         }
         finally {
+          dispose()
+        }
+      })
+    })
+
+    /**
+     * An ordinary close that the Hub already acknowledged owns no second
+     * tombstone: the Worker's canonical native sweep retires a late view
+     * through its own layout event. That event can land before or after the
+     * Worker's reply, and the view's per-agent stores must go either way.
+     */
+    it.each(['reply', 'event'] as const)('reclaims a late native view when the %s arrives first', async (first) => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, add, view, harness, chatStore, agentInputQueueStore, controlStore, releaseAgentComposerActionState } = setup()
+          for (const id of ['a-root', 'a-late']) {
+            const agent = create(AgentInfoSchema, { id, workerId: 'w-1' })
+            add({
+              id,
+              ...protoToAgentTabFields(fixtureStore, agent.workerId, agent),
+            })
+            add({
+              id,
+              title: id,
+              workerId: 'w-1',
+              workingDir: '/tmp',
+            })
+          }
+          const clearAgent = vi.spyOn(controlStore, 'clearAgent')
+          const batches = harness.pending.state.pendingBatches.length
+          const reply = deferred<CloseTabResponse>()
+          mockCloseTab.mockReturnValueOnce(reply.promise)
+          // The Hub applies the native tombstone that the Worker's sweep published.
+          const sweep = () => publisher.deliver([
+            tombstoneTab(publisher.context, TabType.AGENT, 'a-late'),
+          ])
+
+          const closing = ops.handleAgentClose('a-root', WorktreeAction.KEEP, 'w-1')
+          if (first === 'event') {
+            sweep()
+            expect(view.getAgentTab('a-late')).toBeUndefined()
+          }
+          reply.resolve(create(CloseTabResponseSchema, {
+            teardownState: TabTeardownState.CONFIRMED,
+            descendantAgentIds: ['a-late'],
+          }))
+          await closing
+          await flush()
+
+          expect(chatStore.forgetAgent).toHaveBeenCalledWith('a-late')
+          expect(agentInputQueueStore.clearAgent).toHaveBeenCalledWith('a-late')
+          expect(clearAgent).toHaveBeenCalledWith('a-late')
+          expect(releaseAgentComposerActionState).toHaveBeenCalledWith('a-late')
+          // The client published nothing: the view leaves through the Hub event alone.
+          expect(harness.pending.state.pendingBatches.length).toBe(batches)
+          if (first === 'reply') {
+            expect(view.getAgentTab('a-late')).toBeDefined()
+            sweep()
+          }
+          expect(view.getAgentTab('a-late')).toBeUndefined()
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it.each([TabTeardownState.PENDING, TabTeardownState.FAILED])('keeps a late native view when the committed teardown is %s', async (teardownState) => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, add, view, harness, chatStore } = setup()
+          for (const id of ['a-root', 'a-late']) {
+            const agent = create(AgentInfoSchema, { id, workerId: 'w-1' })
+            add({
+              id,
+              ...protoToAgentTabFields(fixtureStore, agent.workerId, agent),
+            })
+            add({
+              id,
+              title: id,
+              workerId: 'w-1',
+              workingDir: '/tmp',
+            })
+          }
+          const batches = harness.pending.state.pendingBatches.length
+          mockCloseTab.mockResolvedValueOnce(create(CloseTabResponseSchema, {
+            teardownState,
+            descendantAgentIds: ['a-late'],
+          }))
+
+          await ops.handleAgentClose('a-root', WorktreeAction.KEEP, 'w-1')
+          await flush()
+
+          expect(view.getAgentTab('a-late')).toBeDefined()
+          expect(chatStore.forgetAgent).not.toHaveBeenCalledWith('a-late')
+          expect(harness.pending.state.pendingBatches.length).toBe(batches)
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it('surfaces a rejected committed close without touching the late native view', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, add, view, harness, chatStore } = setup()
+          for (const id of ['a-root', 'a-late']) {
+            const agent = create(AgentInfoSchema, { id, workerId: 'w-1' })
+            add({
+              id,
+              ...protoToAgentTabFields(fixtureStore, agent.workerId, agent),
+            })
+            add({
+              id,
+              title: id,
+              workerId: 'w-1',
+              workingDir: '/tmp',
+            })
+          }
+          const batches = harness.pending.state.pendingBatches.length
+          const err = new Error('network down')
+          mockShowWarnToast.mockClear()
+          mockCloseTab.mockRejectedValueOnce(err)
+
+          await ops.handleAgentClose('a-root', WorktreeAction.KEEP, 'w-1')
+          await flush()
+
+          expect(mockShowWarnToast).toHaveBeenCalledWith('Failed to close agent', err)
+          expect(view.getAgentTab('a-late')).toBeDefined()
+          expect(chatStore.forgetAgent).not.toHaveBeenCalledWith('a-late')
+          expect(harness.pending.state.pendingBatches.length).toBe(batches)
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it('ignores a committed reply that arrives after the account changed', async () => {
+      await createRoot(async (dispose) => {
+        let other: ReturnType<typeof installTestBridge> | undefined
+        try {
+          const { ops, add, harness, chatStore, releaseAgentComposerActionState } = setup()
+          for (const id of ['a-root', 'a-late']) {
+            const agent = create(AgentInfoSchema, { id, workerId: 'w-1' })
+            add({
+              id,
+              ...protoToAgentTabFields(fixtureStore, agent.workerId, agent),
+            })
+            add({
+              id,
+              title: id,
+              workerId: 'w-1',
+              workingDir: '/tmp',
+            })
+          }
+          const batches = harness.pending.state.pendingBatches.length
+          const reply = deferred<CloseTabResponse>()
+          mockCloseTab.mockReturnValueOnce(reply.promise)
+
+          const closing = ops.handleAgentClose('a-root', WorktreeAction.KEEP, 'w-1')
+          // A sign-in under another account installs another bridge.
+          other = installTestBridge({ workspaceId: 'ws-1' })
+          reply.resolve(create(CloseTabResponseSchema, {
+            teardownState: TabTeardownState.CONFIRMED,
+            descendantAgentIds: ['a-late'],
+          }))
+          await closing
+          await flush()
+
+          expect(chatStore.forgetAgent).not.toHaveBeenCalledWith('a-late')
+          expect(releaseAgentComposerActionState).not.toHaveBeenCalledWith('a-late')
+          expect(harness.pending.state.pendingBatches.length).toBe(batches)
+        }
+        finally {
+          other?.dispose()
           dispose()
         }
       })

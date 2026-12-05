@@ -28,7 +28,9 @@ import { showWarnToast } from '~/components/common/Toast'
 import { closeTabOnWorker } from '~/components/shell/closeTabOnWorker'
 import { AgentOptionSettlementState, AgentProvider, ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { createAvailableProvidersStore, useAvailableProviders } from '~/hooks/useAvailableProviders'
+import { getCRDTBridge } from '~/lib/crdt/bridge'
 import { getMruProviders, touchMruProvider } from '~/lib/mruAgentProviders'
 import { goalActionToProto } from '~/stores/chatGoal'
 import { setOptionValue } from '~/stores/tab.helpers'
@@ -515,6 +517,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
   // the UI or rolling back the local state — the tab is already gone.
   const handleAgentClose = (agentId: string, worktreeAction: WorktreeAction = WorktreeAction.KEEP, committedWorkerId?: string): Promise<CloseTabResponse | undefined> => {
     const workerId = committedWorkerId ?? getAgentWorkerId(agentId)
+    const bridge = getCRDTBridge()
 
     // Synchronous local cleanup: the tab disappears immediately.
     retireAgentTabLocally(agentId)
@@ -531,39 +534,32 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
     // delete-branch flow report the actual worktree outcome.
     const result = closeTabOnWorker(workerId, { type: TabType.AGENT, id: agentId }, worktreeAction, 'Failed to close agent')
 
-    // Retire the subagent tabs the worker reports underneath this one.
-    //
-    // `handleTabClose` already swept them optimistically from this client's own
-    // tabs, which is what makes the strip update on the click rather than a
-    // round-trip later. This is the AUTHORITATIVE pass behind it: the parent
-    // chain lives on the worker, and a subagent tab opened moments ago carries
-    // no `parentAgentId` until `listAgents` hydrates one -- so the optimistic
-    // sweep cannot see it, and the tab would outlive the agent that fed it.
-    // A tombstone is idempotent, so the two passes overlapping costs nothing.
-    //
-    // `closeTabOnWorker` already shows a failed RPC and resolves undefined for
-    // it, so the sweep runs on a response only. A throw from the sweep itself
-    // rejects this chain and surfaces, so a failure half way through cannot
-    // leave the remaining descendant tabs on screen without a console trace.
+    // Confirmed ordinary teardown includes the Worker's canonical native sweep.
+    // That sweep publishes the layout events which retire a late view, so this
+    // path only reclaims local state for the ids the Worker reports.
     void result.then((resp) => {
-      if (!resp)
+      if (!resp || getCRDTBridge() !== bridge)
         return
-      // Only the ids this client holds a LIVE tab record for. The worker answers
-      // from the `agents` table, where `EnsureChildAgent` creates a row on first
-      // sight of a spawn -- whether or not anyone ever opened that subagent's
-      // transcript. The hub rejects a tombstone for an id it has no record for,
-      // so an unfiltered list makes the hub reject the batch instead of retiring
-      // the tabs. Filtering on LIVE also drops the ids the optimistic sweep just
-      // tombstoned, which would otherwise be rejected the same way.
+      if (committedWorkerId !== undefined) {
+        // Confirmed ordinary teardown includes the Worker's canonical native
+        // sweep, which publishes its own layout events. This client publishes
+        // no second tombstone here. An event can land before this reply, so a
+        // reported view may be gone from the projection while its per-agent
+        // stores remain. Every reported id is reclaimed for that reason.
+        if (resp.teardownState === TabTeardownState.CONFIRMED) {
+          for (const id of resp.descendantAgentIds ?? [])
+            retireAgentTabLocally(id)
+        }
+        return
+      }
+      // The unacknowledged close publishes the descendant tombstones itself.
+      // The Hub rejects a tombstone for an id it has no record for, and that
+      // rejection fails the whole batch, so only live records are sent.
       const ids = (resp.descendantAgentIds ?? []).filter(hasLiveTabRecord)
-      if (ids.length === 0)
-        return
       for (const id of ids)
         retireAgentTabLocally(id)
-      // One batch, not one per id: the hub dedups, validates, journals and swaps
-      // state per BATCH, so a per-id loop pays all of that N times to say what
-      // one batch says.
-      emitRemoveTabs(TabType.AGENT, ids)
+      if (ids.length > 0)
+        emitRemoveTabs(TabType.AGENT, ids)
     })
 
     return result

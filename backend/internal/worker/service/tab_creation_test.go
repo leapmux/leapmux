@@ -83,12 +83,14 @@ func TestTabCreation_PreservesEveryResourceWhilePublicationWaits(t *testing.T) {
 			assert.True(t, envelope.Unscoped)
 
 			clock := time.Now()
+			logs := &reconcilerLog{}
 			reconciler := NewOrphanReconciler(svc.Queries, func(context.Context) (*leapmuxv1.ListOwnedTabsForWorkerResponse, error) {
 				return &leapmuxv1.ListOwnedTabsForWorkerResponse{OwnerUserId: "user-1"}, nil
-			}, OrphanReconcilerOptions{Now: func() time.Time { return clock }, BeginTabReconciliation: svc.BeginTabReconciliation, ResumeAgents: ignoreAgentResume})
+			}, OrphanReconcilerOptions{Now: func() time.Time { return clock }, BeginTabReconciliation: svc.BeginTabReconciliation, ResumeAgents: ignoreAgentResume, Logger: logs.logger()})
 			require.False(t, reconciler.reconcileOnce(t.Context()))
 			clock = clock.Add(11 * time.Second)
 			require.False(t, reconciler.reconcileOnce(t.Context()), "a protected creation prevents convergence")
+			assert.Empty(t, logs.recorded(), "a protected creation closes nothing, so no pass reports a closure")
 			switch kind {
 			case leapmuxv1.TabType_TAB_TYPE_AGENT:
 				row, err := svc.Queries.GetAgentByID(t.Context(), "pending")
@@ -377,7 +379,8 @@ func TestTabCreation_FinishesRecoveryForClosedPublishedResource(t *testing.T) {
 				writer := newTestWriter()
 				dispatch(dispatcher, method, request, writer)
 				require.Empty(t, writer.rejections())
-				svc.CloseTabForReconcile(kind, "", "closed")
+				result := closeTabThroughRPC(t, dispatcher, &leapmuxv1.TabIdent{TabType: kind, TabId: "closed"})
+				assert.Equal(t, teardownConfirmed, result.GetTeardownState())
 				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 				defer cancel()
 				err := svc.ResolvePendingTabCreations(ctx)

@@ -178,8 +178,14 @@ describe('mouseDragOnto', () => {
 })
 
 describe('dragSidebarLeafTo', () => {
-  /** Run the in-page body of the drag against a jsdom element, and record each pointer event it dispatches. */
-  async function runLeafDrag(target: { x: number, y: number }) {
+  interface Recorded { type: string, on: string, x: number, y: number, buttons: number }
+
+  /**
+   * Run the in-page body of the drag against a jsdom element, and record each pointer event it dispatches.
+   * `beforeRelease` receives the events recorded so far, so a test can assert where it ran. A drag that fails
+   * still returns its events, so a test can assert that the failure released the button.
+   */
+  async function runLeafDrag(target: { x: number, y: number }, beforeRelease?: (recorded: Recorded[]) => Promise<void>) {
     class FakePointerEvent extends MouseEvent {
       readonly pointerId: number
       readonly isPrimary: boolean
@@ -199,7 +205,7 @@ describe('dragSidebarLeafTo', () => {
       width: 200,
       height: 30,
     }) as DOMRect
-    const events: Array<{ type: string, on: string, x: number, y: number, buttons: number }> = []
+    const events: Recorded[] = []
     const record = (on: string) => (event: Event) => {
       const pointer = event as MouseEvent
       events.push({
@@ -213,20 +219,29 @@ describe('dragSidebarLeafTo', () => {
     element.addEventListener('pointerdown', record('leaf'))
     document.addEventListener('pointermove', record('document'))
     document.addEventListener('pointerup', record('document'))
+    const page = {
+      evaluate: async (body: (argument: unknown) => Promise<void>, argument: unknown) => body(argument),
+    } as unknown as Page
     const leaf = {
+      page: () => page,
       evaluate: async (body: (element: Element, argument: unknown) => Promise<void>, argument: unknown) => body(element, argument),
     } as unknown as Locator
+    let failure: unknown
     try {
-      await dragSidebarLeafTo(leaf, target)
+      await dragSidebarLeafTo(leaf, target, false, beforeRelease && (() => beforeRelease([...events])))
+    }
+    catch (error) {
+      failure = error
     }
     finally {
       element.remove()
     }
-    return events
+    return { events, failure }
   }
 
   it('presses the leaf, moves past the activation distance, moves to the target, and releases there', async () => {
-    const events = await runLeafDrag({ x: 330, y: 315 })
+    const { events, failure } = await runLeafDrag({ x: 330, y: 315 })
+    expect(failure).toBeUndefined()
     expect(events[0]).toEqual({
       type: 'pointerdown',
       on: 'leaf',
@@ -244,6 +259,44 @@ describe('dragSidebarLeafTo', () => {
     const moves = events.filter(event => event.type === 'pointermove')
     expect(moves).toHaveLength(11)
     expect(moves.at(-1)).toMatchObject({ x: 330, y: 315, buttons: 1 })
+    expect(events.at(-1)).toEqual({
+      type: 'pointerup',
+      on: 'document',
+      x: 330,
+      y: 315,
+      buttons: 0,
+    })
+  })
+
+  it('runs the check before the release, after the pointer reaches the target with the button down', async () => {
+    let held: Recorded[] = []
+    const { events, failure } = await runLeafDrag({ x: 330, y: 315 }, async (recorded) => {
+      held = recorded
+    })
+    expect(failure).toBeUndefined()
+    expect(held.filter(event => event.type === 'pointermove')).toHaveLength(11)
+    expect(held.at(-1)).toMatchObject({
+      type: 'pointermove',
+      x: 330,
+      y: 315,
+      buttons: 1,
+    })
+    expect(events.slice(0, held.length)).toEqual(held)
+    expect(events.at(-1)).toMatchObject({
+      type: 'pointerup',
+      x: 330,
+      y: 315,
+      buttons: 0,
+    })
+  })
+
+  it('releases the button at the target when the check fails, and reports that failure', async () => {
+    const sent = new Error('The held target lost its drop marker.')
+    const { events, failure } = await runLeafDrag({ x: 330, y: 315 }, async () => {
+      throw sent
+    })
+    expect(failure).toBe(sent)
+    expect(events.filter(event => event.type === 'pointermove')).toHaveLength(11)
     expect(events.at(-1)).toEqual({
       type: 'pointerup',
       on: 'document',

@@ -424,7 +424,7 @@ func TestInputRecoveryRechecksLifecycleAfterHeldPreparation(t *testing.T) {
 			}
 			switch change {
 			case "close":
-				svc.closeAgentTabCommon("", id, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, dropWorktreeLink, nil)
+				svc.closeAgentTabCommon("", id, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, nil)
 			case "archive":
 				_, err := svc.Queries.SetAgentWorkspaceArchived(ctx, db.SetAgentWorkspaceArchivedParams{ID: id, WorkspaceArchived: true})
 				require.NoError(t, err)

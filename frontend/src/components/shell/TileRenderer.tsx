@@ -1,10 +1,8 @@
-import type { Component, JSX } from 'solid-js'
+import type { Component } from 'solid-js'
 import type { NewTabTarget } from './AppShellDialogs'
-import type { CloseFlow, ClosePlan } from './closeFlow'
 import type { LocalLinkActivationSource } from './localLinkActivation'
 import type { createMobileOverlayState } from './MobileLayout'
 import type { mruAgentEditorDeps } from './mruAgentEditorDeps'
-import type { BusyTab } from './tabBusyProbe'
 import type { TileActions, TilePopAction } from './TileActionsMenu'
 import type { useAgentOperations } from './useAgentOperations'
 import type { StructuralClose } from './useTabOperations'
@@ -55,7 +53,6 @@ import { pluginFor } from '~/components/chat/providers/registry'
 import { readWorkerImage, readWorkerImageSize } from '~/components/chat/readWorkerImage'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
-import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { showWarnToast } from '~/components/common/Toast'
 import { FileViewer } from '~/components/fileviewer/FileViewer'
 import { pageScrollFocusedTerminal, TerminalView } from '~/components/terminal/TerminalView'
@@ -71,23 +68,19 @@ import { tabWorkspaces } from '~/lib/crdt/tabHierarchy'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { createStableKeys } from '~/lib/keyedRows'
 import { detectFlavor, parentDirectory, relativeUnder } from '~/lib/paths'
-import { pluralize } from '~/lib/plural'
 import { hasGoalSurface } from '~/stores/chatGoal'
 import { buildTilePredicateMap, CLOSE_MODE_NONE, getAllTileIds } from '~/stores/layout.store'
 import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab } from '~/stores/tab.helpers'
 import { emitMergeTabsIntoTile, emitReassignTabsToTile } from '~/stores/tabOps'
 import { buildCloseSubtreeOps, buildCloseTileOps } from '~/stores/tileOps'
 import { workerInfoStore } from '~/stores/workerInfo.store'
-import { warningText } from '~/styles/shared.css'
 import { createAgentInputQueueOperations } from './agentInputQueueOperations'
 import { createAgentInputRecoveryOperations } from './agentInputRecoveryOperations'
 import * as styles from './AppShell.css'
-import { closePlanWithDispose, createCloseFlow } from './closeFlow'
 import { EmptyTilePlaceholder } from './EmptyTilePlaceholder'
 import { renameTab } from './renameTab'
 import { createSelectionDestinationResolver } from './selectionDestination'
 import { TabBar } from './TabBar'
-import { TabBusyDetails } from './TabBusyDetails'
 import { Tile } from './Tile'
 import { cleanupAfterWindowDisposal, focusTile as focusTileShared } from './tileLifecycle'
 
@@ -159,9 +152,7 @@ interface TileRendererOpts {
   tab: {
     handleTabSelect: (tab: Tab) => void
     handleTabClose: (tab: Tab, opts?: { skipBusyConfirm?: boolean }) => Promise<boolean>
-    closeTabTree?: ((tabs: readonly Tab[], structure: StructuralClose) => Promise<boolean>) | undefined
-    /** Which of a set of tabs are running work; see tabBusyProbe. */
-    probeBusy: (tabs: readonly Tab[]) => Promise<BusyTab[]>
+    closeTabTree: (tabs: readonly Tab[], structure: StructuralClose) => Promise<boolean>
     setIsTabEditing: (tileId: string, fn: () => boolean) => () => void
     isTabEditing: () => boolean
     closingTabKeys: () => Set<string>
@@ -297,7 +288,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     }
     return tab.startupPrompt
   }
-  const { handleTabSelect, handleTabClose, probeBusy, setIsTabEditing, isTabEditing, closingTabKeys } = opts.tab
+  const { handleTabSelect, handleTabClose, setIsTabEditing, isTabEditing, closingTabKeys } = opts.tab
   const {
     newAgentLoadingProvider,
     newTerminalLoading,
@@ -514,9 +505,9 @@ export function createTileRenderer(opts: TileRendererOpts) {
     const fws = floatingWindowStore
     if (!fws)
       return
-    // No-op when the window has already been auto-disposed (e.g. by
-    // `useTabOperations.removeEmptyFloatingWindow` during a close-all
-    // loop). The tile-store records are already cleaned in that case.
+    // No-op when the window has already been auto-disposed, for example by
+    // `useTabOperations.removeEmptyFloatingWindow` after a tab close empties
+    // the window. The projection has already dropped the window in that case.
     if (!fws.getWindow(windowId)) {
       return
     }
@@ -564,128 +555,105 @@ export function createTileRenderer(opts: TileRendererOpts) {
     return layoutStore.owner().findHeirTile(tileId)
   }
 
-  // handleTabClose emits ops that land in `speculativeState` synchronously
-  // while we iterate, so the join re-derives mid-loop; snapshot the tab arrays
-  // once at request time and walk a stable list. Used by all three close flows
-  // (tile / window / grid).
+  // Snapshot the displayed tabs at request time. The canonical builder below
+  // derives destructive physical membership again from the confirmed CRDT
+  // state, including when this displayed list is empty.
   const collectTabsFromTiles = (tileIds: readonly string[]) =>
     tileIds.flatMap(id => [
       ...view.forTile(id),
     ])
 
-  const withReviewedClose = (plan: ClosePlan, kind: 'tile' | 'grid' | 'window', id: string): ClosePlan => {
-    if (!opts.tab.closeTabTree)
-      return plan
+  const requestReviewedClose = (
+    tabs: Tab[],
+    kind: 'tile' | 'grid' | 'window',
+    id: string,
+    onMove?: () => void,
+  ) => {
     const state = getCRDTBridge()?.speculativeState()
     const initialRoot = kind === 'window'
       ? state?.floatingWindows[id]?.rootNodeId
       : id
     const workspaceId = state && tabWorkspaces(state)(initialRoot ?? '')
-    if (!workspaceId)
-      return plan
-    return {
-      ...plan,
-      async reviewedClose() {
-        await opts.tab.closeTabTree?.(plan.tabs, {
-          workspaceId,
-          build: (ctx, state) => {
-            const floating = kind === 'window'
-              ? state.floatingWindows[id]
-              : kind === 'grid' && !state.nodes[id]?.parentId
-                ? Object.values(state.floatingWindows).find(window => window.rootNodeId === id && hlcIsZero(window.tombstoneAt))
-                : undefined
-            const root = floating?.rootNodeId ?? id
-            const node = state.nodes[root]
-            if (!node || !hlcIsZero(node.tombstoneAt) || tabWorkspaces(state)(root) !== workspaceId
-              || (kind === 'window' && (!floating || !hlcIsZero(floating.tombstoneAt)))
-              || (kind === 'grid' && node.kind?.value !== NodeKind.GRID)
-              || (kind === 'tile' && (node.kind?.value !== NodeKind.LEAF || !node.parentId))) {
-              return undefined
-            }
-            const keepMainRoot = kind === 'grid' && !node.parentId && !floating
-            const ops = kind === 'tile'
-              ? buildCloseTileOps(ctx, state, id)
-              : buildCloseSubtreeOps(ctx, state, root, { tombstoneRoot: !keepMainRoot })
-            if (floating) {
-              const tileIds = descendantsLeavesFirst(state, root)
-              ops.push(tombstoneFloatingWindow(ctx, floating.windowId))
-              return {
-                target: { case: 'floatingWindowId', value: floating.windowId },
-                ops,
-                onCommitted: () => cleanupAfterWindowDisposal(layoutStore, tileIds),
-              }
-            }
-            if (keepMainRoot)
-              ops.push(setNodeKind(ctx, root, NodeKind.LEAF))
-            return {
-              target: { case: 'nodeId', value: root },
-              ops,
-            }
-          },
-          ...(plan.tabs.length
-            ? { onMove: plan.preserve }
-            : {}),
-        })
-      },
+    if (!workspaceId) {
+      showWarnToast('The layout is unavailable. Reopen the close action to try again.')
+      return
     }
+    void opts.tab.closeTabTree(tabs, {
+      workspaceId,
+      build: (ctx, state) => {
+        const floating = kind === 'window'
+          ? state.floatingWindows[id]
+          : kind === 'grid' && !state.nodes[id]?.parentId
+            ? Object.values(state.floatingWindows).find(window => window.rootNodeId === id && hlcIsZero(window.tombstoneAt))
+            : undefined
+        const root = floating?.rootNodeId ?? id
+        const node = state.nodes[root]
+        if (!node || !hlcIsZero(node.tombstoneAt) || tabWorkspaces(state)(root) !== workspaceId
+          || (kind === 'window' && (!floating || !hlcIsZero(floating.tombstoneAt)))
+          || (kind === 'grid' && node.kind?.value !== NodeKind.GRID)
+          || (kind === 'tile' && (node.kind?.value !== NodeKind.LEAF || !node.parentId))) {
+          return undefined
+        }
+        const keepMainRoot = kind === 'grid' && !node.parentId && !floating
+        const ops = kind === 'tile'
+          ? buildCloseTileOps(ctx, state, id)
+          : buildCloseSubtreeOps(ctx, state, root, { tombstoneRoot: !keepMainRoot })
+        if (floating) {
+          const tileIds = descendantsLeavesFirst(state, root)
+          ops.push(tombstoneFloatingWindow(ctx, floating.windowId))
+          return {
+            target: { case: 'floatingWindowId', value: floating.windowId },
+            ops,
+            onCommitted: () => cleanupAfterWindowDisposal(layoutStore, tileIds),
+          }
+        }
+        if (keepMainRoot)
+          ops.push(setNodeKind(ctx, root, NodeKind.LEAF))
+        return {
+          target: { case: 'nodeId', value: root },
+          ops,
+        }
+      },
+      ...(tabs.length && onMove
+        ? { onMove }
+        : {}),
+    })
   }
 
-  // Tile-close flow.
-  interface ClosingTile {
-    tileId: string
+  const requestCloseTile = (tileId: string) => {
+    const originalWindowId = getWindowIdForTile(tileId)
+    const tabs = collectTabsFromTiles([tileId])
+    requestReviewedClose(tabs, 'tile', tileId, () => {
+      const heirId = findHeirForTile(tileId)
+      if (heirId) {
+        // Carry the source tile's selection to the heir when the heir has
+        // none of its own, so "move tabs" lands the user on the tab they
+        // were looking at rather than on the heir's first tab.
+        //
+        // `setActiveInTile`, NOT `setActiveById`: closing a tile does not
+        // move focus (the close control stops propagation, so the tile is
+        // never focused on its way out, and the heir is an adjacent
+        // sibling unrelated to focus). Claiming the workspace pointer here
+        // would hand it to a tab in a background tile while the user is
+        // still reading another one — badging what they are looking at and
+        // seeding the next agent from the wrong repo.
+        const sourceActive = selection.activeTabForTile(tileId)
+        emitMergeTabsIntoTile(view.forTile(tileId), view.forTile(heirId), heirId)
+        selection.claimTileIfUnclaimed(sourceActive, heirId)
+      }
+      removeTileFromLayout(tileId, originalWindowId)
+    })
   }
-  const closeTileFlow = createCloseFlow<ClosingTile>({
-    handleTabClose,
-    probeBusy,
-    plan: (ctx) => {
-      const originalWindowId = getWindowIdForTile(ctx.tileId)
-      // `removeTileFromWindow` is itself idempotent against an
-      // auto-disposed window (the close-all loop's
-      // `removeEmptyFloatingWindow` may dispose mid-iteration), so
-      // dispose serves both the preserve-and-discard-structure path and
-      // the bare finalize path without a re-entry guard.
-      return withReviewedClose(closePlanWithDispose({
-        tabs: collectTabsFromTiles([ctx.tileId]),
-        merge: () => {
-          const heirId = findHeirForTile(ctx.tileId)
-          if (heirId) {
-            // Carry the source tile's selection to the heir when the heir has
-            // none of its own, so "move tabs" lands the user on the tab they
-            // were looking at rather than on the heir's first tab.
-            //
-            // `setActiveInTile`, NOT `setActiveById`: closing a tile does not
-            // move focus (the close control stops propagation, so the tile is
-            // never focused on its way out, and the heir is an adjacent
-            // sibling unrelated to focus). Claiming the workspace pointer here
-            // would hand it to a tab in a background tile while the user is
-            // still reading another one — badging what they are looking at and
-            // seeding the next agent from the wrong repo.
-            const sourceActive = selection.activeTabForTile(ctx.tileId)
-            emitMergeTabsIntoTile(view.forTile(ctx.tileId), view.forTile(heirId), heirId)
-            selection.claimTileIfUnclaimed(sourceActive, heirId)
-          }
-        },
-        dispose: () => removeTileFromLayout(ctx.tileId, originalWindowId),
-      }), 'tile', ctx.tileId)
-    },
-  })
 
   // --- Close-floating-window flow ---
   //
   // Closing a floating window via the chrome close button has the same
   // "tabs at risk" question as closing a tile: ask the user whether to move
   // tabs back to the main layout or close them. Lives here (not in AppShell)
-  // because TileRenderer owns the close-tile / close-grid flows and the
-  // floating-window close path needs the same dependencies — handleTabClose,
-  // the tab view, selection and floatingWindowStore.
-  interface ClosingFloatingWindow {
-    windowId: string
-  }
-
+  // because TileRenderer owns the tile and grid structure, the tab view, the
+  // selection, and the floating-window store that the Move action needs.
   // Drop the floating window itself and migrate focus back to the main
-  // layout if it sat on the disposed window. Idempotent against an already-
-  // disposed window (useTabOperations.removeEmptyFloatingWindow may have
-  // dropped it during a close-all loop).
+  // layout if it sat on the disposed window.
   const finishCloseFloatingWindow = (windowId: string, tileIds: string[]) => {
     const fws = floatingWindowStore
     if (!fws || !fws.getWindow(windowId))
@@ -694,45 +662,33 @@ export function createTileRenderer(opts: TileRendererOpts) {
     cleanupAfterWindowDisposal(layoutStore, tileIds)
   }
 
-  const closeFloatingWindowFlow = createCloseFlow<ClosingFloatingWindow>({
-    handleTabClose,
-    probeBusy,
-    plan: (ctx) => {
-      const fws = floatingWindowStore
-      if (!fws) {
-        return {
-          tabs: [],
-          preserve: () => {},
-          finalize: () => {},
-        }
+  const requestCloseFloatingWindow = (windowId: string) => {
+    const fws = floatingWindowStore
+    if (!fws) {
+      showWarnToast('The layout is unavailable. Reopen the close action to try again.')
+      return
+    }
+    const tileIds = [
+      ...fws.getWindowTileIdSet(windowId) ?? [],
+    ]
+    const tabs = collectTabsFromTiles(tileIds)
+    requestReviewedClose(tabs, 'window', windowId, () => {
+      const targetTileId = layoutStore.owner().firstLeafId()
+      if (targetTileId) {
+        // The window's focused tile holds the tab the user was last on;
+        // carry that selection to the destination when it has none.
+        const focusedSourceTile = fws.getWindow(windowId)?.focusedTileId ?? tileIds[0]
+        const sourceActive = focusedSourceTile
+          ? selection.activeTabForTile(focusedSourceTile)
+          : undefined
+        for (const t of tileIds)
+          emitMergeTabsIntoTile(view.forTile(t), view.forTile(targetTileId), targetTileId)
+        if (sourceActive && !selection.state.activeByTile[targetTileId])
+          selection.setActiveById(sourceActive.type, sourceActive.id)
       }
-      // Snapshot the tile-id list — the source set is invalidated mid-loop
-      // by removeIfEmpty auto-cleanup inside handleTabClose.
-      const tileIds = [
-        ...fws.getWindowTileIdSet(ctx.windowId) ?? [],
-      ]
-      const tabs = collectTabsFromTiles(tileIds)
-      return withReviewedClose(closePlanWithDispose({
-        tabs,
-        merge: () => {
-          const targetTileId = layoutStore.owner().firstLeafId()
-          if (targetTileId) {
-            // The window's focused tile holds the tab the user was last on;
-            // carry that selection to the destination when it has none.
-            const focusedSourceTile = fws.getWindow(ctx.windowId)?.focusedTileId ?? tileIds[0]
-            const sourceActive = focusedSourceTile
-              ? selection.activeTabForTile(focusedSourceTile)
-              : undefined
-            for (const t of tileIds)
-              emitMergeTabsIntoTile(view.forTile(t), view.forTile(targetTileId), targetTileId)
-            if (sourceActive && !selection.state.activeByTile[targetTileId])
-              selection.setActiveById(sourceActive.type, sourceActive.id)
-          }
-        },
-        dispose: () => finishCloseFloatingWindow(ctx.windowId, tileIds),
-      }), 'window', ctx.windowId)
-    },
-  })
+      finishCloseFloatingWindow(windowId, tileIds)
+    })
+  }
 
   // Pick the owner (main layout vs. one floating window) for a tile and
   // dispatch through the LayoutOwner interface so we don't repeat the
@@ -777,69 +733,49 @@ export function createTileRenderer(opts: TileRendererOpts) {
     ownerOf(tileId).makeGrid(tileId, rows, cols)
   }
 
-  // Close-grid dialog state. `ownerTileId` is the tile that triggered the
-  // dialog — used to look the owner up when building the plan, so the grid's
-  // current tile ids are read once at request time.
-  interface ClosingGrid {
-    gridId: string
-    ownerTileId: string
+  const requestCloseGrid = (gridId: string, ownerTileId: string) => {
+    const owner = ownerOf(ownerTileId)
+    const tileIds = owner.collectTileIdsInGrid(gridId)
+    const tabs = collectTabsFromTiles(tileIds)
+    requestReviewedClose(tabs, 'grid', gridId, () => {
+      // Carry the selection of the cell the user was IN onto the
+      // replacement leaf, the same way the tile-merge path above does.
+      // `newTileId` is a fresh leaf (or the grid's own id) and so never
+      // has an `activeByTile` entry; without this the surviving tile falls
+      // through to `mruHead`, which right after a reload is plain position
+      // order — `mru` is client-local and never persisted — so the user
+      // lands on the leftmost merged tab instead of the one they had open.
+      //
+      // Prefer the FOCUSED cell, then the one whose close button was
+      // clicked, then any: "the tab I was looking at" is a specific cell's
+      // question, not the grid's.
+      const focused = layoutStore.focusedTileId()
+      const preferredOrder = [
+        ...(tileIds.includes(focused)
+          ? [focused]
+          : []),
+        ...(tileIds.includes(ownerTileId)
+          ? [ownerTileId]
+          : []),
+        ...tileIds,
+      ]
+      const sourceActive = preferredOrder
+        .map(id => selection.activeTabForTile(id))
+        .find(tab => tab !== undefined)
+      const newTileId = owner.replaceGridWithLeaf(gridId)
+      if (newTileId) {
+        emitReassignTabsToTile(view.all(), tileIds, newTileId)
+        selection.claimTileIfUnclaimed(sourceActive, newTileId)
+      }
+    })
   }
-  const closeGridFlow = createCloseFlow<ClosingGrid>({
-    handleTabClose,
-    probeBusy,
-    plan: (ctx) => {
-      // Capture owner + tile ids once: the dialog blocks UI while open, so
-      // capturing at request time is safe; the close-all loop's auto-
-      // cleanup may dispose a containing floating window, so finalize uses
-      // the captured owner rather than re-resolving.
-      const owner = ownerOf(ctx.ownerTileId)
-      const tileIds = owner.collectTileIdsInGrid(ctx.gridId)
-      return withReviewedClose({
-        tabs: collectTabsFromTiles(tileIds),
-        preserve: () => {
-          // Carry the selection of the cell the user was IN onto the
-          // replacement leaf, the same way the tile-merge path above does.
-          // `newTileId` is a fresh leaf (or the grid's own id) and so never
-          // has an `activeByTile` entry; without this the surviving tile falls
-          // through to `mruHead`, which right after a reload is plain position
-          // order — `mru` is client-local and never persisted — so the user
-          // lands on the leftmost merged tab instead of the one they had open.
-          //
-          // Prefer the FOCUSED cell, then the one whose close button was
-          // clicked, then any: "the tab I was looking at" is a specific cell's
-          // question, not the grid's.
-          const focused = layoutStore.focusedTileId()
-          const preferredOrder = [
-            ...(tileIds.includes(focused)
-              ? [focused]
-              : []),
-            ...(tileIds.includes(ctx.ownerTileId)
-              ? [ctx.ownerTileId]
-              : []),
-            ...tileIds,
-          ]
-          const sourceActive = preferredOrder
-            .map(id => selection.activeTabForTile(id))
-            .find(tab => tab !== undefined)
-          const newTileId = owner.replaceGridWithLeaf(ctx.gridId)
-          if (newTileId) {
-            emitReassignTabsToTile(view.all(), tileIds, newTileId)
-            selection.claimTileIfUnclaimed(sourceActive, newTileId)
-          }
-        },
-        finalize: () => {
-          owner.removeGrid(ctx.gridId)
-        },
-      }, 'grid', ctx.gridId)
-    },
-  })
 
   const handleTileClose = (tileId: string) => {
     const p = lookupPredicates(tileId)
     if (p?.closeMode.kind === 'grid')
-      void closeGridFlow.request({ gridId: p.closeMode.gridId, ownerTileId: tileId })
+      requestCloseGrid(p.closeMode.gridId, tileId)
     else
-      void closeTileFlow.request({ tileId })
+      requestCloseTile(tileId)
   }
 
   // Build the shared TileActions bag. Tile and the tile-level overflow menu
@@ -2071,117 +2007,6 @@ export function createTileRenderer(opts: TileRendererOpts) {
       // non-blocking question keeps the composer free.
       return controlStore.shownRequest(agentId) !== null
     },
-    requestCloseFloatingWindow: (windowId: string) => {
-      void closeFloatingWindowFlow.request({ windowId })
-    },
-    /**
-     * Render the close-grid / close-tile / close-floating-window confirmation
-     * dialogs. The parent layout component must include this in its tree so
-     * the dialogs appear when their respective close flows trigger.
-     */
-    CloseDialogs: () => (
-      <>
-        <CloseFlowDialog
-          flow={closeGridFlow}
-          title="Close grid"
-          testIdPrefix="close-grid"
-          confirmLabel="Convert to tile"
-          confirmTestIdSuffix="convert"
-          noun="grid"
-          tabCount={ctx => ownerOf(ctx.ownerTileId)
-            .collectTileIdsInGrid(ctx.gridId)
-            .reduce((n, id) => n + view.forTile(id).length, 0)}
-        />
-        <CloseFlowDialog
-          flow={closeTileFlow}
-          title="Close tile"
-          testIdPrefix="close-tile"
-          confirmLabel="Move tabs to neighbor"
-          confirmTestIdSuffix="move"
-          noun="tile"
-          tabCount={ctx => view.forTile(ctx.tileId).length}
-        />
-        <CloseFlowDialog
-          flow={closeFloatingWindowFlow}
-          title="Close floating window"
-          testIdPrefix="close-floating-window"
-          confirmLabel="Move tabs to main"
-          confirmTestIdSuffix="move"
-          noun="window"
-          tabCount={(ctx) => {
-            const fws = floatingWindowStore
-            if (!fws)
-              return 0
-            const set = fws.getWindowTileIdSet(ctx.windowId)
-            if (!set)
-              return 0
-            let n = 0
-            for (const t of set)
-              n += view.forTile(t).length
-            return n
-          }}
-        />
-      </>
-    ),
+    requestCloseFloatingWindow,
   }
-}
-
-/**
- * Renders one of the three close-confirmation dialogs (grid/tile/floating
- * window). Each flow's "preserve tabs" primary, "close all tabs" secondary,
- * and tab-count copy share the same shape — only the labels and the
- * tab-count accessor vary.
- */
-function CloseFlowDialog<Ctx>(props: {
-  flow: CloseFlow<Ctx>
-  title: string
-  testIdPrefix: string
-  confirmLabel: string
-  confirmTestIdSuffix: string
-  noun: string
-  tabCount: (ctx: Ctx) => number
-}): JSX.Element {
-  return (
-    <Show when={props.flow.signal()}>
-      {(ctx) => {
-        const count = createMemo(() => props.tabCount(ctx()))
-        return (
-          <ConfirmDialog
-            title={props.title}
-            data-testid={`${props.testIdPrefix}-dialog`}
-            cancelTestId={`${props.testIdPrefix}-cancel`}
-            confirmLabel={props.confirmLabel}
-            confirmTestId={`${props.testIdPrefix}-${props.confirmTestIdSuffix}`}
-            busy={props.flow.busy()}
-            onConfirm={() => props.flow.primary()}
-            onCancel={() => props.flow.cancel()}
-            secondary={{
-              label: 'Close all tabs',
-              testId: `${props.testIdPrefix}-close-all`,
-              onClick: () => { void props.flow.closeAll() },
-              danger: true,
-            }}
-          >
-            <p>{`This ${props.noun} contains ${pluralize(count(), 'tab')}. What would you like to do?`}</p>
-            {/* Attached to "Close all tabs", not to the whole dialog: moving the
-                tabs to a neighbour keeps every one of them running. Scanned
-                before the dialog opened, so it is complete on first paint. */}
-            <Show when={props.flow.busyTabs().length > 0}>
-              <p class={warningText} data-testid="close-flow-busy">
-                {`Closing them stops work in ${pluralize(props.flow.busyTabs().length, 'tab')}:`}
-              </p>
-              <For each={props.flow.busyTabs()}>
-                {busy => (
-                  <section>
-                    <p><strong>{busy.title}</strong></p>
-                    <TabBusyDetails reason={busy.reason} />
-                  </section>
-                )}
-              </For>
-            </Show>
-          </ConfirmDialog>
-        )
-      }}
-    </Show>
-  )
 }

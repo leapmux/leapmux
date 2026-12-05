@@ -14,7 +14,8 @@ func registerCleanupHandlers(d ownerOnlyRegistrar, svc *Service) {
 }
 
 // handleCleanupWorkspace stops the processes and closes the rows for a deleted workspace.
-// It preserves Git directories and branches. The reconciler removes the remaining dead links.
+// It preserves Git directories and branches: every close passes WORKTREE_ACTION_KEEP and
+// drops the tab's worktree_tabs link.
 // The Hub supplies its owned tab set from inside the workspace deletion transaction.
 // This includes tabs that the rendered projection hides and tabs created before deletion commits.
 // The tracked handler lets shutdown wait until teardown completes.
@@ -30,13 +31,17 @@ func handleCleanupWorkspace(svc *Service) func(_ context.Context, caller channel
 			if tabID == "" {
 				continue
 			}
+			if tab.GetTabType() == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+				// Inventory and workspace cleanup provide no artifact close proof.
+				continue
+			}
 			if tab.GetTabType() == leapmuxv1.TabType_TAB_TYPE_AGENT {
 				agent, err := svc.Queries.GetAgentByID(ctx, tabID)
 				if err == nil && agent.ParentAgentID.Valid {
 					continue
 				}
 			}
-			result := svc.closeRetiredTab(ctx, caller.UserID.String(), tab, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, dropWorktreeLink)
+			result := svc.closeRetiredTab(ctx, caller.UserID.String(), tab, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP)
 			switch result.GetTeardownState() {
 			case teardownConfirmed:
 			case teardownFailed:

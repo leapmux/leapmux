@@ -523,8 +523,8 @@ describe('buildCloseTileOps', () => {
   })
 
   it('tombstones the closing tile\'s own tabs while migrating sibling tabs up the chain', () => {
-    // Both tile sides hold tabs when the close fires (the close-tile
-    // dialog's "close all tabs" branch). The closing tile's tabs
+    // Both tile sides hold tabs when the close fires (the "Close N tabs"
+    // confirmation of a tile close). The closing tile's tabs
     // tombstone, the sibling's tabs migrate up the collapsed chain,
     // and the rendered leaf id matches the surviving tabs' tileId.
     const state = newState('user-1')

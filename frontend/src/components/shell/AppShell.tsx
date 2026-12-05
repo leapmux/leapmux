@@ -61,7 +61,7 @@ import { assertNever } from '~/lib/assertNever'
 import { BOOT_PHASE_READY, BOOT_SPLASH_ENTER_MS, setBootPhase, setBootShell } from '~/lib/bootSplashTheme'
 import { KEY_ACTIVE_WORKSPACE, localStorageGet, onStorageAccountChange } from '~/lib/browserStorage'
 import { getCRDTBridge } from '~/lib/crdt'
-import { canNotifyOnTabCompletion, canSetTabParent } from '~/lib/crdt/tabHierarchy'
+import { canNotifyOnTabCompletion, tabParentEligibility } from '~/lib/crdt/tabHierarchy'
 import { hasWorkspaceDesktopChrome } from '~/lib/desktopChrome'
 import { attachDismissSoftKeyboardOnTap } from '~/lib/dismissSoftKeyboardOnTap'
 import { hubOrigin } from '~/lib/hubSite'
@@ -1389,7 +1389,7 @@ export const AppShell: Component = () => {
         selection,
         metadata: tabMetadata,
         speculativeTabs: () => getCRDTBridge()?.speculativeState()?.tabs ?? {},
-        focusTileId: (tileId: string) => focusTile(tileId),
+        revealTab,
       },
       {
         ...item,
@@ -1591,7 +1591,6 @@ export const AppShell: Component = () => {
     onDeleteBranch: ref => deleteBranchDialog.open({
       workerId: ref.workerId,
       gitToplevel: ref.gitToplevel,
-      branchName: ref.branchName,
       isWorktree: ref.isWorktree,
       tabs: ref.tabs,
       ...(ref.isWorktree && {
@@ -1689,13 +1688,14 @@ export const AppShell: Component = () => {
   ) => {
     if (openChildFileDialog.value() !== draft)
       return Promise.resolve(false)
+    const { parentTabId, ...observation } = observer
     return tabOps.handleFileOpen(path, mode, {
       workerId,
       workingDir,
       workspaceId: draft.workspaceId,
-      parentTabId: observer.parentTabId,
+      parentTabId: parentTabId ?? '',
     }, undefined, {
-      ...observer,
+      ...observation,
       viewIdentity: openChildFileDialog.value,
       onObserved: () => openChildFileDialog.close(),
     })
@@ -1800,6 +1800,8 @@ export const AppShell: Component = () => {
 
   const [sidebarFocusRequest, setSidebarFocusRequest] = createSignal<TabItemOps['sidebarFocusRequest']>()
   const moveTabInSidebar = async (tab: Tab, parentId: string) => {
+    if (!isWorkspaceMutatableById(tab.workspaceId))
+      return false
     if (!await setTabParent(tab, parentId))
       return false
     const parent = parentId
@@ -1851,7 +1853,6 @@ export const AppShell: Component = () => {
       handleTabSelect: tabOps.handleTabSelect,
       handleTabClose: tabOps.handleTabClose,
       closeTabTree: tabOps.closeTabTree,
-      probeBusy: busyProbe.probeMany,
       setIsTabEditing: tabOps.setIsTabEditing,
       isTabEditing: tabOps.isTabEditing,
       closingTabKeys: tabOps.closingTabKeys,
@@ -2201,10 +2202,12 @@ export const AppShell: Component = () => {
             onIntraTileReorder={tileDrag.handleIntraTileReorder}
             onCrossTileMove={tileDrag.handleCrossTileMove}
             onCrossWorkspaceMove={handleCrossWorkspaceMove}
-            canReparent={(workspaceId, key, parentId) => {
+            createReparentEligibility={(workspaceId, key) => {
               const tab = tabView.get(key)
-              const state = getCRDTBridge()?.speculativeState()
-              return Boolean(tab && state && tab.workspaceId === workspaceId && canSetTabParent(state, tab.id, parentId))
+              const state = crdtState()
+              if (!tab || !state || !isWorkspaceMutatableById(workspaceId) || tab.workspaceId !== workspaceId)
+                return undefined
+              return tabParentEligibility(state, tab.id)
             }}
             onReparent={(workspaceId, key, parentId) => {
               const tab = tabView.get(key)
@@ -2282,7 +2285,6 @@ export const AppShell: Component = () => {
                     </button>
                   </Dialog>
                 </Show>
-                <tileRenderer.CloseDialogs />
                 <tileRenderer.RecoveryDialog />
                 <tileRenderer.StartupPromptDialog />
 
@@ -2316,9 +2318,10 @@ export const AppShell: Component = () => {
                       tab={tab}
                       tabs={() => {
                         const state = getCRDTBridge()?.speculativeState()
-                        return state
-                          ? tabView.forWorkspace(tab.workspaceId).filter(candidate => canSetTabParent(state, tab.id, candidate.id))
-                          : []
+                        if (!state)
+                          return []
+                        const canParent = tabParentEligibility(state, tab.id)
+                        return tabView.forWorkspace(tab.workspaceId).filter(candidate => canParent(candidate.id))
                       }}
                       onSet={parentId => moveTabInSidebar(tab, parentId)}
                       onCancel={() => reparentDialog.close()}
