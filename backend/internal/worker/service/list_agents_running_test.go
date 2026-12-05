@@ -13,10 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/testutil"
-	"github.com/leapmux/leapmux/internal/worker/agent"
-	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
@@ -35,6 +32,31 @@ func installBlockingGit(t *testing.T) (started, release string) {
 	return started, release
 }
 
+func listTabsDuringGit(t *testing.T, d testRPCDispatcher, procedure string, request proto.Message, change func()) *testResponseWriter {
+	t.Helper()
+	gitStarted, gitRelease := installBlockingGit(t)
+	writer := newTestWriter()
+	ctx, cancel := context.WithCancel(t.Context())
+	listed := make(chan struct{})
+	go func() {
+		defer close(listed)
+		dispatchWithContext(d, ctx, procedure, request, writer)
+	}()
+	defer func() {
+		cancel()
+		<-listed
+	}()
+	require.Eventually(t, func() bool { _, err := os.Stat(gitStarted); return err == nil }, inputQueueWait, 10*time.Millisecond,
+		"the list request must reach Git status")
+
+	change()
+	require.NoError(t, os.WriteFile(gitRelease, nil, 0o600))
+	<-listed
+	require.Empty(t, writer.errors)
+	require.Len(t, writer.responses, 1)
+	return writer
+}
+
 // A process that runs has stored its native session ID, because startup stores the ID
 // before the Manager registers the process. ListAgents reads the rows, runs git for
 // each working directory, asks whether the process runs, and then reads the rows of
@@ -45,40 +67,17 @@ func installBlockingGit(t *testing.T) (started, release string) {
 // process check, so it states the ID that the process owns.
 func TestListAgents_AnActiveAgentStatesTheSessionThatItsStartupStored(t *testing.T) {
 	ctx := testutil.DeadlineContext(t)
-	svc, d, w := setupTestService(t)
+	svc, d, _ := setupTestService(t)
 	const id = "agent-starting"
 	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
-		AgentProvider: provider, ID: id, WorkingDir: t.TempDir(),
+		AgentProvider: provider, ID: id, WorkingDir: initRepo(t),
 	}))
-	gitStarted, gitRelease := installBlockingGit(t)
-
-	listed := make(chan struct{})
-	go func() {
-		defer close(listed)
-		dispatch(d, leapmuxv1connect.WorkerAgentServiceListAgentsProcedure, &leapmuxv1.ListAgentsRequest{TabIds: []string{id}}, w)
-	}()
-	require.Eventually(t, func() bool { _, err := os.Stat(gitStarted); return err == nil }, inputQueueWait, 10*time.Millisecond,
-		"ListAgents must reach the git status of its row")
-
-	// The startup finishes now: the session ID reaches the row, then the process registers.
-	require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{ID: id, AgentSessionID: "session-1"}))
-	_, err := svc.Agents.StartAgentWith(ctx, agent.Options{AgentID: id, AgentProvider: provider, WorkingDir: t.TempDir()},
-		newTestRootOutputSink(t, svc.Output, id, provider),
-		func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
-			return agenttest.NewRunningAgent(id), nil
-		})
-	require.NoError(t, err)
-	t.Cleanup(func() { svc.Agents.StopAndWaitAgent(id) })
-	require.NoError(t, os.WriteFile(gitRelease, nil, 0o600))
-	<-listed
-
-	require.Len(t, w.responses, 1)
-	var resp leapmuxv1.ListAgentsResponse
-	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
-	require.Len(t, resp.GetAgents(), 1)
-	info := resp.GetAgents()[0]
-	if info.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE {
-		require.Equal(t, "session-1", info.GetAgentSessionId(), "an ACTIVE agent must state the session that its startup stored")
-	}
+	info := listAgentsDuringGit(t, d, id, func() {
+		// Startup stores the session ID before registering the process.
+		require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{ID: id, AgentSessionID: "session-1"}))
+		startRunningTestProcess(ctx, t, svc, id, provider)
+	})
+	require.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, info.GetStatus())
+	require.Equal(t, "session-1", info.GetAgentSessionId(), "an active agent must report the session that startup stored")
 }

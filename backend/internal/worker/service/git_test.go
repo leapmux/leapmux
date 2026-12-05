@@ -1448,11 +1448,18 @@ func TestInspectLastTabClose_WorktreeWithoutGitMetadataClosesWithoutPrompt(t *te
 	assert.False(t, resp.GetShouldPrompt())
 	assert.Nil(t, resp.GetGitState(), "path-probe failure must skip the snapshot")
 	assert.NotEmpty(t, resp.GetErrorHint(), "a degraded close must surface an error_hint so the user is warned")
+
+	batch, err := svc.inspectTabsClose(t.Context(), []*leapmuxv1.TabIdent{agentTabIdent(agentID)}, "user-1")
+	require.NoError(t, err)
+	require.Len(t, batch.GetItems(), 1)
+	assert.False(t, batch.GetItems()[0].GetShouldPrompt())
+	assert.Nil(t, batch.GetItems()[0].GetGitState())
+	assert.Contains(t, batch.GetItems()[0].GetErrorHint(), "the tracked worktree has no readable Git metadata")
 }
 
 // Regression guard for the shared-path tolerance: a NON-worktree tab whose
 // repo is valid enough for queryGitPathInfo's rev-parse probe (so
-// loadTabGitContext succeeds and the shared gatherBranchSnapshot call is
+// loadTabGitContextForClose succeeds and the shared gatherBranchSnapshot call is
 // reached) but broken enough that the heavier `git status` / `git diff`
 // forks fail. This is the case the commit message's "worktree-only"
 // framing missed: the snapshot tolerance lives on the shared path, so it
@@ -1541,32 +1548,93 @@ func TestInspectLastTabClose_SiblingCountFailureDoesNotBlockClose(t *testing.T) 
 	assert.Empty(t, resp.GetErrorHint(), "healthy closing repo must not carry a degraded hint")
 }
 
-// Regression guard for the loadTabGitContext-failure degraded branch: a
-// NON-worktree tab whose working dir is not (or is no longer) readable as a
-// git repository must close without a prompt AND surface an error_hint, so
-// the user is warned the uncommitted-work check was skipped. Before the fix
-// this branch returned a bare {Target: NONE} response with no hint — the
-// close proceeded silently. Both the initial Git probe and a later snapshot
-// must warn when their check fails. loadTabGitContext collapses both
-// errNotGitRepo and transient probe failures to one error, so this covers
-// the "agent whose dir was deleted out-of-band" case for a non-worktree tab.
-func TestInspectLastTabClose_NonWorktreeNonRepoDegradesWithHint(t *testing.T) {
+func TestNonRepositoryGitReadsSkipGit(t *testing.T) {
+	svc, dispatcher, _ := setupTestService(t)
+	plainDir := t.TempDir()
+	tab := agentTabIdent("agent-non-repo")
+	createAgentForPath(t, svc, tab.GetTabId(), plainDir)
+
+	// Verify that the installed Git records an invocation before relying on
+	// the absence of a trace file for the plain directory.
+	repo := initRepo(t)
+	traceDir := t.TempDir()
+	positiveTrace := filepath.Join(traceDir, "repository.json")
+	t.Setenv("GIT_TRACE2_EVENT", positiveTrace)
+	_, err := queryGitPathInfo(t.Context(), repo)
+	require.NoError(t, err)
+	trace, err := os.ReadFile(positiveTrace)
+	require.NoError(t, err)
+	require.Contains(t, string(trace), `"event":"start"`)
+	plainTrace := filepath.Join(traceDir, "plain.json")
+	t.Setenv("GIT_TRACE2_EVENT", plainTrace)
+
+	for _, test := range []struct {
+		procedure string
+		request   proto.Message
+		response  proto.Message
+		want      proto.Message
+	}{
+		{
+			leapmuxv1connect.WorkerGitServiceGetGitInfoProcedure,
+			&leapmuxv1.GetGitInfoRequest{Path: plainDir},
+			&leapmuxv1.GetGitInfoResponse{},
+			&leapmuxv1.GetGitInfoResponse{},
+		},
+		{
+			leapmuxv1connect.WorkerGitServiceGetGitFileStatusProcedure,
+			&leapmuxv1.GetGitFileStatusRequest{Path: plainDir},
+			&leapmuxv1.GetGitFileStatusResponse{},
+			&leapmuxv1.GetGitFileStatusResponse{},
+		},
+		{
+			leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure,
+			&leapmuxv1.InspectLastTabCloseRequest{Tab: tab},
+			&leapmuxv1.InspectLastTabCloseResponse{},
+			&leapmuxv1.InspectLastTabCloseResponse{Target: leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_NONE},
+		},
+		{
+			leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure,
+			&leapmuxv1.InspectTabsCloseRequest{Tabs: []*leapmuxv1.TabIdent{tab}},
+			&leapmuxv1.InspectTabsCloseResponse{},
+			&leapmuxv1.InspectTabsCloseResponse{Items: []*leapmuxv1.TabCloseInspection{{Tab: tab, WorkingDir: plainDir}}},
+		},
+	} {
+		t.Run(filepath.Base(test.procedure), func(t *testing.T) {
+			writer := newTestWriter()
+			dispatch(dispatcher, test.procedure, test.request, writer)
+			require.Empty(t, writer.errors)
+			require.Len(t, writer.responses, 1)
+			require.NoError(t, proto.Unmarshal(writer.responses[0].GetPayload(), test.response))
+			assert.True(t, proto.Equal(test.want, test.response), "want %v, got %v", test.want, test.response)
+		})
+	}
+	assert.Nil(t, gitutil.GetGitStatus(t.Context(), plainDir))
+	_, err = os.Stat(plainTrace)
+	assert.ErrorIs(t, err, os.ErrNotExist, "automatic Git reads launched a Git process")
+}
+
+func TestInspectCloseReportsDamagedRepository(t *testing.T) {
 	t.Parallel()
-
 	svc, _, _ := setupTestService(t)
-	// A plain temp dir with NO `git init` — queryGitPathInfo returns
-	// errNotGitRepo, so loadTabGitContext fails and the inspect hits the
-	// degraded branch.
-	nonRepoDir := t.TempDir()
-	createAgentForPath(t, svc, "agent-non-repo", nonRepoDir)
+	repo := initRepo(t)
+	tab := agentTabIdent("agent-damaged-repo")
+	createAgentForPath(t, svc, tab.GetTabId(), repo)
+	require.NoError(t, os.Remove(filepath.Join(repo, ".git", "HEAD")))
 
-	resp, err := svc.inspectLastTabClose(context.Background(), leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-non-repo", "")
-	require.NoError(t, err, "a non-repo working dir must not block the close")
-	assert.Equal(t, leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_NONE, resp.GetTarget(),
-		"non-repo tab must not fabricate a prompt target")
-	assert.False(t, resp.GetShouldPrompt(), "non-repo tab must not prompt")
-	assert.NotEmpty(t, resp.GetErrorHint(),
-		"degraded non-repo close must surface an error_hint — without it the user silently loses the uncommitted-work warning")
+	_, err := queryGitPathInfo(t.Context(), repo)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, errNotGitRepo)
+
+	single, err := svc.inspectLastTabClose(t.Context(), tab.GetTabType(), tab.GetTabId(), "user-1")
+	require.NoError(t, err)
+	assert.False(t, single.GetShouldPrompt())
+	assert.NotEmpty(t, single.GetErrorHint())
+
+	batch, err := svc.inspectTabsClose(t.Context(), []*leapmuxv1.TabIdent{tab}, "user-1")
+	require.NoError(t, err)
+	require.Len(t, batch.GetItems(), 1)
+	assert.False(t, batch.GetItems()[0].GetShouldPrompt())
+	assert.NotEmpty(t, batch.GetItems()[0].GetErrorHint())
 }
 
 // Regression guard for the partial-snapshot fix: when the DIFF half of the
@@ -7123,7 +7191,7 @@ func TestAnnotateFileStats_NoopWithoutATopLevel(t *testing.T) {
 // stores a blank one by design (see resolveTabPayloadWorkingDir). It never
 // touched a repository, so a close that inspects nothing skipped nothing.
 //
-// Every error from loadTabGitContext used to map to the same degraded-close
+// Every error from loading the tab's Git context used to map to the same degraded-close
 // hint, so closing such a tab warned that its "working directory is not
 // readable as a git repository" and that uncommitted changes went unchecked --
 // about a repository the tab never had. The frontend toasts that hint verbatim

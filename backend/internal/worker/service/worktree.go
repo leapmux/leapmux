@@ -1420,17 +1420,6 @@ func wrapNotGitRepo(underlying error) error {
 	return &notGitRepoErr{underlying: underlying}
 }
 
-// unwrappedDiagnostic returns the original diagnostic of verified native
-// absence. A plain errNotGitRepo carries none. Response builders forward the
-// diagnostic as error_hint.
-func unwrappedDiagnostic(err error) string {
-	var n *notGitRepoErr
-	if errors.As(err, &n) && n != nil && n.underlying != nil {
-		return n.underlying.Error()
-	}
-	return ""
-}
-
 // deleteUnusedBranchAtCommit retains branch -D's worktree guard and config cleanup,
 // while the atomic expected-value delete preserves a ref whose tip changed.
 func deleteUnusedBranchAtCommit(ctx context.Context, repository gitutil.Repository, branch, commit string) error {

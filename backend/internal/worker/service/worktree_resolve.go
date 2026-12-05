@@ -75,9 +75,9 @@ func (svc *Service) resolveGitWorktree(ctx context.Context, repoDir string, sele
 	if err != nil {
 		return nil, selected, fmt.Errorf("invalid repository directory: %w", err)
 	}
-	commonDir, err := gitutil.QueryCommonGitDir(ctx, repoDir)
+	commonDir, err := discoverGitRepository(ctx, repoDir, gitutil.QueryCommonGitDir)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) || isGitWorktreeAbsent(err) {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, errNotGitRepo) {
 			return nil, selected, fmt.Errorf("%w in repository %q", errGitWorktreeNotFound, repoDir)
 		}
 		return nil, selected, fmt.Errorf("%w: read the selected repository: %w", errGitWorktreeLookup, err)
@@ -164,9 +164,9 @@ func (svc *Service) resolveCallingWorktree(ctx context.Context, caller channel.C
 	if dir == "" {
 		return nil, fmt.Errorf("%w for the calling tab", errGitWorktreeNotFound)
 	}
-	root, err := gitutil.QueryToplevel(ctx, dir)
+	root, err := discoverGitRepository(ctx, dir, gitutil.QueryToplevel)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) || isGitWorktreeAbsent(err) {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, errNotGitRepo) {
 			return nil, fmt.Errorf("%w for the calling tab", errGitWorktreeNotFound)
 		}
 		return nil, fmt.Errorf("%w: read the calling tab's checkout: %w", errGitWorktreeLookup, err)

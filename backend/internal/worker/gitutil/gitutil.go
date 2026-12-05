@@ -212,6 +212,14 @@ var gitEnvPins = []string{"GIT_TERMINAL_PROMPT=0", "LC_ALL=C", GitOptionalLocksO
 // "Checking Git status…" phase) terminates the in-flight `git status`
 // subprocess instead of waiting for it to finish.
 func GetGitStatus(ctx context.Context, dir string) *leapmuxv1.GitRepoStatus {
+	absent, err := RepositoryDefinitelyAbsent(ctx, dir)
+	if err != nil {
+		slog.Debug("failed to inspect Git repository markers", "dir", dir, "error", err)
+		return nil
+	}
+	if absent {
+		return nil
+	}
 	status := &leapmuxv1.GitRepoStatus{}
 
 	// Try porcelain v2 first (git 2.13.2+).

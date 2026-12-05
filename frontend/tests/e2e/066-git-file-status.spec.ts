@@ -7,6 +7,7 @@ import { frontendRoot } from '~/test-support/sourceTree'
 import { test } from './fixtures'
 import { domSamplesDuring } from './helpers/domSamples'
 import { createTestDirectory } from './helpers/runDirectory'
+import { clearRecordedToasts, getRecordedToasts } from './helpers/toast'
 import { composerEditor, openFileInDiffMode, treeRow, visibleOnly, visibleText } from './helpers/ui'
 import { showWorkspaceWithAgents } from './helpers/workspace'
 import { commitFile, initGitRepo } from './helpers/worktree'
@@ -74,18 +75,35 @@ test.describe('Git File Status', () => {
     await expect(page.locator('[data-testid="files-filter-unstaged"]')).toBeVisible()
   })
 
-  test('tab bar hidden for non-git directory', async ({ page, leapmuxServer }) => {
+  test('browses and closes a file in a plain directory without git warnings', async ({ page, leapmuxServer }) => {
     // Use a private directory with no Git repository.
     const tempDir = createTestDirectory('leapmux-e2e-nongit-')
     writeFileSync(join(tempDir, 'hello.txt'), 'test')
     try {
       await showWorkspaceWithAgents(page, leapmuxServer, 'Non-Git Test', { workingDir: tempDir })
 
-      // Wait for the file tree to load.
-      await expect(page.locator('[data-testid="tree-root-node"]')).toBeVisible()
+      const file = treeRow(page, 'hello.txt')
+      const refresh = visibleOnly(page.getByTestId('files-refresh')).first()
+      const filters = visibleOnly(page.getByTestId('files-filter-tab-bar')).first()
+      await expect(file).toBeVisible()
+      await refresh.click()
+      // The refresh button stays disabled until the Worker status request finishes.
+      await expect(refresh).toBeEnabled()
+      await expect(filters).toHaveCount(0)
+      await expect(visibleOnly(page.getByTestId('files-git-error-hint'))).toHaveCount(0)
 
-      // Tab bar should NOT be visible.
-      await expect(page.locator('[data-testid="files-filter-tab-bar"]')).not.toBeVisible()
+      await file.click()
+      const fileTab = page.locator('[data-testid="tab"][data-tab-type="file"]')
+      await expect(fileTab).toHaveCount(1)
+      await clearRecordedToasts(page)
+      await fileTab.getByTestId('tab-close').click()
+      // Close inspection displays its warning before removing the tab.
+      await expect(fileTab).toHaveCount(0)
+      expect(await getRecordedToasts(page)).toEqual([])
+
+      initGitRepo(tempDir)
+      await refresh.click()
+      await expect(filters).toBeVisible()
     }
     finally {
       rmSync(tempDir, { recursive: true, force: true })

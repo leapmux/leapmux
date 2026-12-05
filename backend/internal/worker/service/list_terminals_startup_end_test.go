@@ -5,9 +5,7 @@ package service
 import (
 	"context"
 	"errors"
-	"os"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,22 +29,7 @@ import (
 // takes the older reply over it.
 func listTerminalsDuringGit(t *testing.T, d testRPCDispatcher, terminalID string, change func()) *leapmuxv1.TerminalInfo {
 	t.Helper()
-	gitStarted, gitRelease := installBlockingGit(t)
-	w := newTestWriter()
-	listed := make(chan struct{})
-	go func() {
-		defer close(listed)
-		dispatch(d, leapmuxv1connect.WorkerTerminalServiceListTerminalsProcedure, &leapmuxv1.ListTerminalsRequest{TabIds: []string{terminalID}}, w)
-	}()
-	require.Eventually(t, func() bool { _, err := os.Stat(gitStarted); return err == nil }, inputQueueWait, 10*time.Millisecond,
-		"ListTerminals must reach the git status of its terminal")
-
-	change()
-	require.NoError(t, os.WriteFile(gitRelease, nil, 0o600))
-	<-listed
-
-	require.Empty(t, w.errors)
-	require.Len(t, w.responses, 1)
+	w := listTabsDuringGit(t, d, leapmuxv1connect.WorkerTerminalServiceListTerminalsProcedure, &leapmuxv1.ListTerminalsRequest{TabIds: []string{terminalID}}, change)
 	var resp leapmuxv1.ListTerminalsResponse
 	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
 	require.Len(t, resp.GetTerminals(), 1)
@@ -57,7 +40,7 @@ func listTerminalsDuringGit(t *testing.T, d testRPCDispatcher, terminalID string
 // directory, as OpenTerminal does before its startup runs.
 func createTerminalRow(ctx context.Context, t *testing.T, svc *Service, id string) string {
 	t.Helper()
-	workingDir := t.TempDir()
+	workingDir := initRepo(t)
 	require.NoError(t, svc.Queries.UpsertTerminal(ctx, db.UpsertTerminalParams{
 		ID: id, WorkingDir: workingDir,
 		Cols: 80, Rows: 24, Screen: []byte{},
@@ -90,8 +73,7 @@ func TestListTerminals_ReportsReadyWhenTheStartupEndsWhileGitRuns(t *testing.T) 
 	svc, d, _ := setupTestService(t)
 	const id = "terminal-ending-startup"
 	workingDir := createTerminalRow(ctx, t, svc, id)
-	handle := svc.TerminalStartup.begin(id, func() {})
-	require.NotNil(t, handle)
+	handle := beginListingTestStartup(t, &svc.TerminalStartup.startupCore, id)
 
 	info := listTerminalsDuringGit(t, d, id, func() {
 		// The startup ends now, in the order of runTerminalStartup.
@@ -120,8 +102,7 @@ func TestListTerminals_ReportsReadyWhenARestartSucceedsWhileGitRuns(t *testing.T
 	row, err := svc.Queries.GetTerminal(ctx, id)
 	require.NoError(t, err)
 	require.Equal(t, "old failure", row.StartupError, "precondition: the row holds the old failure before the call")
-	handle := svc.TerminalStartup.begin(id, func() {})
-	require.NotNil(t, handle)
+	handle := beginListingTestStartup(t, &svc.TerminalStartup.startupCore, id)
 
 	info := listTerminalsDuringGit(t, d, id, func() {
 		// The restart ends now, in the order of runTerminalRestart.
@@ -142,9 +123,7 @@ func TestListTerminals_ReportsStartingWhenTheStartupStillRunsAfterGit(t *testing
 	svc, d, _ := setupTestService(t)
 	const id = "terminal-running-startup"
 	createTerminalRow(ctx, t, svc, id)
-	handle := svc.TerminalStartup.begin(id, func() {})
-	require.NotNil(t, handle)
-	t.Cleanup(func() { svc.TerminalStartup.abandon(handle) })
+	beginListingTestStartup(t, &svc.TerminalStartup.startupCore, id)
 	svc.TerminalStartup.setMessage(id, "Starting zsh…")
 
 	info := listTerminalsDuringGit(t, d, id, func() {})
@@ -163,8 +142,7 @@ func TestListTerminals_ReportsFailedWhenTheStartupFailsWhileGitRuns(t *testing.T
 	svc, d, _ := setupTestService(t)
 	const id = "terminal-failing-startup"
 	createTerminalRow(ctx, t, svc, id)
-	handle := svc.TerminalStartup.begin(id, func() {})
-	require.NotNil(t, handle)
+	handle := beginListingTestStartup(t, &svc.TerminalStartup.startupCore, id)
 
 	info := listTerminalsDuringGit(t, d, id, func() {
 		svc.failTerminalStartup(id, gitModeResult{}, errors.New("no such shell"), handle)
