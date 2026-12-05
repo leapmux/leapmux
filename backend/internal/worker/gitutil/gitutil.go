@@ -212,14 +212,32 @@ var gitEnvPins = []string{"GIT_TERMINAL_PROMPT=0", "LC_ALL=C", GitOptionalLocksO
 // "Checking Git status…" phase) terminates the in-flight `git status`
 // subprocess instead of waiting for it to finish.
 func GetGitStatus(ctx context.Context, dir string) *leapmuxv1.GitRepoStatus {
-	absent, err := RepositoryDefinitelyAbsent(ctx, dir)
+	probe, err := ProbeRepository(ctx, dir)
 	if err != nil {
 		slog.Debug("failed to inspect Git repository markers", "dir", dir, "error", err)
 		return nil
 	}
-	if absent {
+	if probe.Absent {
 		return nil
 	}
+	status := readGitStatus(ctx, dir)
+	if status != nil {
+		fanoutGitStatusProbes(ctx, dir, status)
+	}
+	return status
+}
+
+// GetWorktreeStatusSummary reads status and stash for a verified checkout.
+// The caller already has its checkout identity and origin.
+func GetWorktreeStatusSummary(ctx context.Context, dir string) *leapmuxv1.GitRepoStatus {
+	status := readGitStatus(ctx, dir)
+	if status != nil {
+		status.Stashed = hasStash(ctx, dir)
+	}
+	return status
+}
+
+func readGitStatus(ctx context.Context, dir string) *leapmuxv1.GitRepoStatus {
 	status := &leapmuxv1.GitRepoStatus{}
 
 	// Try porcelain v2 first (git 2.13.2+).
@@ -229,8 +247,6 @@ func GetGitStatus(ctx context.Context, dir string) *leapmuxv1.GitRepoStatus {
 		return getGitStatusV1(ctx, dir)
 	}
 	parseStatusV2(output, status)
-
-	fanoutGitStatusProbes(ctx, dir, status)
 	return status
 }
 
@@ -281,7 +297,7 @@ func fanoutGitStatusProbes(ctx context.Context, dir string, status *leapmuxv1.Gi
 		// so the sidebar's BranchGroup.isWorktree (consumed by
 		// ChangeBranchDialog for path-info seeding) can be derived
 		// without a separate probe.
-		info := GetToplevelInfo(ctx, dir)
+		info := readToplevelInfo(ctx, dir)
 		toplevel = info.Toplevel
 		isWorktree = info.IsWorktree
 	}()
@@ -425,7 +441,6 @@ func getGitStatusV1(ctx context.Context, dir string) *leapmuxv1.GitRepoStatus {
 	if status.Branch == "HEAD (no branch)" {
 		status.Branch = ""
 	}
-	fanoutGitStatusProbes(ctx, dir, status)
 	return status
 }
 
@@ -472,6 +487,14 @@ type ToplevelInfo struct {
 
 // GetToplevelInfo is best effort. Operational failures return its zero value.
 func GetToplevelInfo(ctx context.Context, dir string) ToplevelInfo {
+	probe, err := ProbeRepository(ctx, dir)
+	if err != nil || probe.Absent {
+		return ToplevelInfo{}
+	}
+	return readToplevelInfo(ctx, dir)
+}
+
+func readToplevelInfo(ctx context.Context, dir string) ToplevelInfo {
 	paths, err := QueryWorktreePaths(ctx, dir)
 	if err != nil {
 		return ToplevelInfo{}
@@ -530,12 +553,18 @@ func QueryCommonGitDir(ctx context.Context, dir string) (string, error) {
 
 // QueryWorktreePaths gives each unrestricted path its own output stream.
 func QueryWorktreePaths(ctx context.Context, dir string) (WorktreePaths, error) {
-	var paths WorktreePaths
-	var err error
-	paths.TopLevel, err = QueryToplevel(ctx, dir)
+	topLevel, err := QueryToplevel(ctx, dir)
 	if err != nil {
 		return WorktreePaths{}, err
 	}
+	return QueryWorktreePathsFromTopLevel(ctx, dir, topLevel)
+}
+
+// QueryWorktreePathsFromTopLevel reads administrative paths after Git has
+// resolved the checkout's top level.
+func QueryWorktreePathsFromTopLevel(ctx context.Context, dir, topLevel string) (WorktreePaths, error) {
+	paths := WorktreePaths{TopLevel: topLevel}
+	var err error
 	paths.GitDir, err = queryGitPath(ctx, dir, "--absolute-git-dir")
 	if err != nil {
 		return WorktreePaths{}, err

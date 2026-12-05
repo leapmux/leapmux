@@ -118,8 +118,9 @@ message GetGitInfoResponse {
   bool is_worktree_root = 6;  // True if the queried path IS a linked worktree root
   string current_branch = 7;  // Attached branch or detached short SHA for display.
   string origin_url = 8;      // Remote origin URL
-  // A diagnostic attached to verified native worktree absence. Operational,
-  // configuration, I/O and context failures fail the RPC instead.
+  // Git's diagnostic when it cannot identify a usable working tree. A confirmed
+  // plain directory has an empty hint. Configuration, I/O and context failures
+  // fail the RPC.
   string error_hint = 9;
   string attached_branch = 10; // Actual attached local branch; empty when detached.
   string main_worktree_root = 11; // Empty when no main checkout is verified.

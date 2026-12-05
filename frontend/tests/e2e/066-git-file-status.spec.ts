@@ -1,12 +1,16 @@
 import type { Page } from '@playwright/test'
+import type { RpcMark } from './helpers/timingFixture'
 import { execFileSync } from 'node:child_process'
-import { rmSync, writeFileSync } from 'node:fs'
+import { rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { frontendRoot } from '~/test-support/sourceTree'
+import { WorkerGitService } from '../../src/generated/proto/leapmux/v1/git_pb'
+import { procedureOf } from '../../src/lib/rpcProcedure'
 import { test } from './fixtures'
 import { domSamplesDuring } from './helpers/domSamples'
 import { createTestDirectory } from './helpers/runDirectory'
+import { installRpcListeners } from './helpers/timingFixture'
 import { clearRecordedToasts, getRecordedToasts } from './helpers/toast'
 import { composerEditor, openFileInDiffMode, treeRow, visibleOnly, visibleText } from './helpers/ui'
 import { showWorkspaceWithAgents } from './helpers/workspace'
@@ -39,6 +43,18 @@ function createTempGitRepo(): string {
   writeFileSync(join(dir, 'untracked.txt'), 'line1\nline2\nline3\nline4\n')
 
   return dir
+}
+
+async function refreshFilesGitStatus(page: Page): Promise<void> {
+  const refresh = visibleOnly(page.getByTestId('files-refresh')).first()
+  await expect(refresh).toBeEnabled()
+  await installRpcListeners(page)
+  await refresh.click()
+  await expect.poll(() => page.evaluate((procedure) => {
+    const browser = window as Window & { __rpcMarks?: RpcMark[] }
+    return browser.__rpcMarks?.some(mark => mark.type === 'rpc-recv' && mark.method === procedure && mark.ok === true)
+  }, procedureOf(WorkerGitService.method.getGitFileStatus))).toBe(true)
+  await expect(refresh).toBeEnabled()
 }
 
 test.describe('Git File Status', () => {
@@ -79,16 +95,14 @@ test.describe('Git File Status', () => {
     // Use a private directory with no Git repository.
     const tempDir = createTestDirectory('leapmux-e2e-nongit-')
     writeFileSync(join(tempDir, 'hello.txt'), 'test')
+    writeFileSync(join(tempDir, 'HEAD'), 'project notes')
     try {
       await showWorkspaceWithAgents(page, leapmuxServer, 'Non-Git Test', { workingDir: tempDir })
 
       const file = treeRow(page, 'hello.txt')
-      const refresh = visibleOnly(page.getByTestId('files-refresh')).first()
       const filters = visibleOnly(page.getByTestId('files-filter-tab-bar')).first()
       await expect(file).toBeVisible()
-      await refresh.click()
-      // The refresh button stays disabled until the Worker status request finishes.
-      await expect(refresh).toBeEnabled()
+      await refreshFilesGitStatus(page)
       await expect(filters).toHaveCount(0)
       await expect(visibleOnly(page.getByTestId('files-git-error-hint'))).toHaveCount(0)
 
@@ -101,9 +115,16 @@ test.describe('Git File Status', () => {
       await expect(fileTab).toHaveCount(0)
       expect(await getRecordedToasts(page)).toEqual([])
 
+      unlinkSync(join(tempDir, 'HEAD'))
       initGitRepo(tempDir)
-      await refresh.click()
+      await refreshFilesGitStatus(page)
       await expect(filters).toBeVisible()
+
+      unlinkSync(join(tempDir, '.git', 'HEAD'))
+      // The store retains the last successful status through one failed discovery.
+      await refreshFilesGitStatus(page)
+      await refreshFilesGitStatus(page)
+      await expect(visibleOnly(page.getByTestId('files-git-error-hint')).first()).toContainText('not a git repository')
     }
     finally {
       rmSync(tempDir, { recursive: true, force: true })

@@ -23,6 +23,7 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/validate"
@@ -31,12 +32,12 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// gitFileStatusProbe holds the GetGitStatus implementation for
+// gitFileStatusProbe holds the repository summary implementation for
 // GetGitFileStatus. Package tests may swap gitFileStatusProbe.status.
 var gitFileStatusProbe = struct {
 	status func(context.Context, string) *leapmuxv1.GitRepoStatus
 }{
-	status: gitutil.GetGitStatus,
+	status: gitutil.GetWorktreeStatusSummary,
 }
 
 // pushBranchTimeout caps the worker-side git push (and its preceding
@@ -234,15 +235,38 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		defer cancel()
 		resp := &leapmuxv1.GetGitInfoResponse{}
 
-		// Read refs and config only. Git status can execute a repository's
-		// clean filters while the user browses directories.
-		info, err := queryGitPathInfo(ctx, dirPath)
+		probe, err := preflightGitRepository(ctx, dirPath)
 		if err != nil {
-			if errors.Is(err, errNotGitRepo) {
+			if hint, report := gitDiscoveryHint(err); report {
+				resp.ErrorHint = hint
 				sendProtoResponse(sender, resp)
 				return
 			}
 			sendInternalError(sender, err.Error())
+			return
+		}
+		// Read refs and config concurrently. Git status can execute the
+		// repository's clean filters while the user browses directories.
+		var (
+			info    *gitPathInfo
+			infoErr error
+		)
+		g, gctx := errgroup.WithContext(ctx)
+		g.Go(func() error {
+			info, infoErr = readGitPathInfo(gctx, dirPath, probe)
+			return nil
+		})
+		g.Go(func() error {
+			resp.OriginUrl = gitutil.GetOriginURL(gctx, dirPath)
+			return nil
+		})
+		_ = g.Wait()
+		if infoErr != nil {
+			if hint, report := gitDiscoveryHint(infoErr); report {
+				sendProtoResponse(sender, &leapmuxv1.GetGitInfoResponse{ErrorHint: hint})
+				return
+			}
+			sendInternalError(sender, infoErr.Error())
 			return
 		}
 		canonDirPath := pathutil.Canonicalize(dirPath)
@@ -257,8 +281,6 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		resp.CurrentBranch = branchOrShortSHA(info)
 		resp.AttachedBranch = info.BranchName
 		resp.MainWorktreeRoot = info.MainWorktreeRoot
-		resp.OriginUrl = gitutil.GetOriginURL(ctx, dirPath)
-
 		sendProtoResponse(sender, resp)
 	})
 
@@ -293,25 +315,39 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
 		defer cancel()
 
-		info, err := queryGitPathInfo(ctx, dirPath)
+		probe, err := preflightGitRepository(ctx, dirPath)
+		var topLevel string
+		if err == nil {
+			topLevel, err = queryDiscoveredRepository(ctx, dirPath, probe, gitutil.QueryToplevel)
+		}
 		if err != nil {
-			if errors.Is(err, errNotGitRepo) {
-				sendProtoResponse(sender, &leapmuxv1.GetGitFileStatusResponse{})
+			if hint, report := gitDiscoveryHint(err); report {
+				sendProtoResponse(sender, &leapmuxv1.GetGitFileStatusResponse{ErrorHint: hint})
 				return
 			}
 			sendInternalError(sender, err.Error())
 			return
 		}
 
-		// Read file status, repository status and origin in parallel once
-		// discovery confirms a working tree.
+		// Git confirmed the checkout. Read its metadata and status concurrently.
 		var (
+			info      *gitPathInfo
+			infoErr   error
 			files     []*leapmuxv1.GitFileStatusEntry
 			filesErr  error
 			gitStatus *leapmuxv1.GitRepoStatus
 			originURL string
 		)
 		g, gctx := errgroup.WithContext(ctx)
+		g.Go(func() error {
+			paths, err := gitutil.QueryWorktreePathsFromTopLevel(gctx, dirPath, topLevel)
+			if err != nil {
+				infoErr = err
+				return nil
+			}
+			info, infoErr = buildGitPathInfo(gctx, dirPath, probe.Directory, paths)
+			return nil
+		})
 		g.Go(func() error {
 			files, filesErr = getGitFileStatusEntries(gctx, dirPath)
 			return nil
@@ -325,6 +361,10 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 			return nil
 		})
 		_ = g.Wait()
+		if infoErr != nil {
+			sendInternalError(sender, infoErr.Error())
+			return
+		}
 
 		// Stat the changed files here rather than inside
 		// getGitFileStatusEntries: only this handler knows the working-tree
@@ -786,7 +826,7 @@ func (svc *Service) inspectLastTabClose(ctx context.Context, tabType leapmuxv1.T
 
 	trace := func(phase string) { traceTabClosePhase("inspect", tabID, phase) }
 
-	tabCtx, err := svc.loadTabGitContextForClose(ctx, tabType, tabID, userID)
+	tabCtx, atTopLevel, err := svc.loadTabGitContextForClose(ctx, tabType, tabID, userID)
 	if err != nil {
 		resp := &leapmuxv1.InspectLastTabCloseResponse{Target: leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_NONE}
 		if !errors.Is(err, errNoTabWorkingDir) && !errors.Is(err, errNotGitRepo) {
@@ -794,7 +834,7 @@ func (svc *Service) inspectLastTabClose(ctx context.Context, tabType leapmuxv1.T
 		}
 		return resp, nil
 	}
-	if !isGitTopLevel(tabCtx.workingDir, tabCtx.pathInfo) {
+	if !atTopLevel {
 		return &leapmuxv1.InspectLastTabCloseResponse{
 			Target:   leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_NONE,
 			RepoRoot: tabCtx.repoRoot, BranchName: branchOrShortSHA(tabCtx.pathInfo), WorkingDir: tabCtx.workingDir,
@@ -1035,7 +1075,6 @@ func (svc *Service) inspectTabsClose(ctx context.Context, tabs []*leapmuxv1.TabI
 		}
 		info, err := pathProbe.lookup(ctx, dir)
 		if err != nil {
-			err = svc.verifyGitAbsenceForClose(ctx, dir, err)
 			pathErrCache[dir] = err
 			return nil, err
 		}
@@ -1087,6 +1126,7 @@ func (svc *Service) inspectTabsClose(ctx context.Context, tabs []*leapmuxv1.TabI
 		item.WorkingDir = workingDir
 
 		info, err := lookupPathInfo(workingDir)
+		atTopLevel, err := svc.verifyGitCheckoutForClose(ctx, newOwnedTabKey(tab.GetTabType(), tab.GetTabId(), userID), workingDir, info, err)
 		if err != nil {
 			if errors.Is(err, errNotGitRepo) {
 				continue
@@ -1097,7 +1137,7 @@ func (svc *Service) inspectTabsClose(ctx context.Context, tabs []*leapmuxv1.TabI
 		}
 		item.BranchName = branchOrShortSHA(info)
 
-		if !isGitTopLevel(workingDir, info) {
+		if !atTopLevel {
 			continue
 		}
 
@@ -2231,31 +2271,119 @@ func dirtyTreeForPush(ctx context.Context, dir string) (bool, error) {
 	return dirty, nil
 }
 
-// userID scopes the FILE-tab working-dir lookup; see getTabWorkingDir.
-func (svc *Service) loadTabGitContextForClose(ctx context.Context, tabType leapmuxv1.TabType, tabID, userID string) (*tabGitContext, error) {
+// userID scopes working-directory lookup for payload-backed tabs.
+func (svc *Service) loadTabGitContextForClose(ctx context.Context, tabType leapmuxv1.TabType, tabID, userID string) (*tabGitContext, bool, error) {
 	workingDir, err := svc.getTabWorkingDir(ctx, tabType, tabID, userID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	tabCtx, err := svc.loadGitContextForDir(ctx, workingDir)
-	return tabCtx, svc.verifyGitAbsenceForClose(ctx, workingDir, err)
+	var info *gitPathInfo
+	if tabCtx != nil {
+		info = tabCtx.pathInfo
+	}
+	atTopLevel, err := svc.verifyGitCheckoutForClose(ctx, newOwnedTabKey(tabType, tabID, userID), workingDir, info, err)
+	return tabCtx, atTopLevel, err
 }
 
-// verifyGitAbsenceForClose preserves warnings for a tracked checkout whose
-// Git metadata disappeared. The worktree record supplies that evidence
-// without launching Git on the directory.
-func (svc *Service) verifyGitAbsenceForClose(ctx context.Context, workingDir string, gitErr error) error {
-	if !errors.Is(gitErr, errNotGitRepo) {
-		return gitErr
+// verifyGitCheckoutForClose considers tracked worktree identity separately
+// from discovery, which can find an enclosing checkout after metadata disappears.
+func (svc *Service) verifyGitCheckoutForClose(ctx context.Context, key ownedTabKey, workingDir string, info *gitPathInfo, gitErr error) (bool, error) {
+	var directory, topLevel string
+	if gitErr != nil {
+		var absent *notGitRepoErr
+		if !errors.As(gitErr, &absent) {
+			return false, gitErr
+		}
+		if absent.underlying != nil {
+			return false, absent.underlying
+		}
+		directory = absent.directory
+	} else {
+		directory, topLevel = info.Directory, info.TopLevel
+		if directory == "" {
+			// The optional filesystem scan had no slot. Ask Git where it
+			// entered the working tree, including when the path is a symlink.
+			prefix, err := gitutil.Output(ctx, workingDir, "rev-parse", "--show-prefix")
+			return err == nil && prefix == "\n", err
+		}
+		atTop, err := sameDiscoveryDirectory(ctx, directory, topLevel)
+		if err != nil || atTop {
+			return atTop, err
+		}
 	}
-	_, err := svc.Queries.GetWorktreeByPath(ctx, pathutil.Canonicalize(workingDir))
+	candidates, err := closeCheckoutAncestors(ctx, directory, topLevel)
+	if err != nil {
+		return false, fmt.Errorf("check the Git checkout directory: %w", err)
+	}
+	if len(candidates) == 0 {
+		return false, gitErr
+	}
+	if _, err := svc.Queries.GetWorktreeByPaths(ctx, candidates); err == nil {
+		return false, errTrackedCheckoutMissingGit
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("look up the tracked worktree: %w", err)
+	}
+	// The tab link can identify a directory whose spelling differs from the
+	// stored path. A file tab can also link to a different checkout altogether.
+	tracked, err := svc.Queries.GetWorktreeForTab(ctx, db.GetWorktreeForTabParams{
+		TabType: key.tabType, TabID: key.tabID, UserID: key.userID,
+	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return gitErr
+		return false, gitErr
 	}
 	if err != nil {
-		return fmt.Errorf("look up the tracked worktree: %w", err)
+		return false, fmt.Errorf("look up the tab's worktree: %w", err)
 	}
-	return errors.New("the tracked worktree has no readable Git metadata")
+	for _, candidate := range candidates {
+		matches, err := sameDiscoveryDirectory(ctx, candidate, tracked.WorktreePath)
+		if err != nil {
+			return false, fmt.Errorf("check the tracked worktree directory: %w", err)
+		}
+		if matches {
+			return false, errTrackedCheckoutMissingGit
+		}
+	}
+	return false, gitErr
+}
+
+var errTrackedCheckoutMissingGit = errors.New("the tracked worktree has no readable Git metadata")
+
+// closeCheckoutAncestors stops at a verified Git root so a nested repository
+// keeps its own close behavior.
+func closeCheckoutAncestors(ctx context.Context, directory, topLevel string) ([]string, error) {
+	var candidates []string
+	for ancestor := directory; filepath.IsAbs(ancestor); ancestor = filepath.Dir(ancestor) {
+		atTop, err := sameDiscoveryDirectory(ctx, ancestor, topLevel)
+		if err != nil {
+			return nil, err
+		}
+		if atTop {
+			return candidates, nil
+		}
+		candidates = append(candidates, ancestor)
+		if filepath.Dir(ancestor) == ancestor {
+			break
+		}
+	}
+	if topLevel != "" {
+		return nil, nil
+	}
+	return candidates, nil
+}
+
+func sameDiscoveryDirectory(ctx context.Context, first, second string) (bool, error) {
+	if pathutil.SamePath(first, second) {
+		return true, nil
+	}
+	if !strings.EqualFold(first, second) {
+		return false, nil
+	}
+	same, err := gitutil.SameRepositoryDirectory(ctx, first, second)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return same, err
 }
 
 // loadGitContextForDir resolves the Git context for close inspection and push.
@@ -3166,6 +3294,40 @@ func isGitWorktreeAbsent(err error) bool {
 	return string(native.Stderr) == "fatal: this operation must be run in a work tree\n"
 }
 
+var gitFilesystemBoundaryAbsence = regexp.MustCompile(`\Afatal: not a git repository \(or any parent up to mount point [^\n]+\)\nStopping at filesystem boundary \(GIT_DISCOVERY_ACROSS_FILESYSTEM not set\)\.\n\z`)
+
+func isAmbiguousGitDiscoveryFailure(err error) bool {
+	native := nativeGitExit(err)
+	if native == nil || native.ExitCode() != 128 {
+		return false
+	}
+	diagnostic := string(native.Stderr)
+	return diagnostic == "fatal: not a git repository (or any of the parent directories): .git\n" ||
+		gitFilesystemBoundaryAbsence.MatchString(diagnostic)
+}
+
+// gitDiscoveryError carries a native diagnostic that can also indicate
+// damaged metadata. Close and mutation callers treat it as a failure.
+type gitDiscoveryError struct{ cause error }
+
+func (e *gitDiscoveryError) Error() string { return e.cause.Error() }
+func (e *gitDiscoveryError) Unwrap() error { return e.cause }
+
+func gitDiscoveryHint(err error) (hint string, report bool) {
+	var absent *notGitRepoErr
+	if errors.As(err, &absent) {
+		if absent.underlying != nil {
+			return absent.underlying.Error(), true
+		}
+		return "", true
+	}
+	var diagnostic *gitDiscoveryError
+	if errors.As(err, &diagnostic) {
+		return diagnostic.Error(), true
+	}
+	return "", errors.Is(err, errNotGitRepo)
+}
+
 // parseGitStatusCode converts a single character from git status --porcelain
 // into a GitFileStatusCode enum value.
 func parseGitStatusCode(c byte) leapmuxv1.GitFileStatusCode {
@@ -3354,6 +3516,7 @@ func applyNumstat(data []byte, fileMap map[string]*leapmuxv1.GitFileStatusEntry,
 }
 
 type gitPathInfo struct {
+	Directory        string // physical directory used for discovery
 	RepoRoot         string // placement anchor for new worktrees
 	TopLevel         string // selected checkout root
 	GitDir           string // selected checkout's administrative directory
@@ -3368,20 +3531,33 @@ const shortSHALen = 7
 
 func discoverGitRepository[T any](ctx context.Context, dirPath string, query func(context.Context, string) (T, error)) (T, error) {
 	var empty T
-	absent, err := gitutil.RepositoryDefinitelyAbsent(ctx, dirPath)
+	probe, err := preflightGitRepository(ctx, dirPath)
 	if err != nil {
 		return empty, err
 	}
-	if absent {
-		return empty, errNotGitRepo
+	return queryDiscoveredRepository(ctx, dirPath, probe, query)
+}
+
+func preflightGitRepository(ctx context.Context, dirPath string) (gitutil.RepositoryProbe, error) {
+	probe, err := gitutil.ProbeRepository(ctx, dirPath)
+	if err == nil && probe.Absent {
+		err = &notGitRepoErr{directory: probe.Directory}
 	}
+	return probe, err
+}
+
+func queryDiscoveredRepository[T any](ctx context.Context, dirPath string, probe gitutil.RepositoryProbe, query func(context.Context, string) (T, error)) (T, error) {
+	var empty T
 	result, err := query(ctx, dirPath)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return empty, errors.Join(ctxErr, err)
 		}
 		if isGitWorktreeAbsent(err) {
-			return empty, wrapNotGitRepo(err)
+			return empty, &notGitRepoErr{directory: probe.Directory, underlying: err}
+		}
+		if isAmbiguousGitDiscoveryFailure(err) {
+			return empty, &gitDiscoveryError{err}
 		}
 	}
 	return result, err
@@ -3389,15 +3565,27 @@ func discoverGitRepository[T any](ctx context.Context, dirPath string, query fun
 
 // queryGitPathInfo keeps checkout paths, repository context and branch identity separate.
 func queryGitPathInfo(ctx context.Context, dirPath string) (*gitPathInfo, error) {
-	paths, err := discoverGitRepository(ctx, dirPath, gitutil.QueryWorktreePaths)
+	probe, err := preflightGitRepository(ctx, dirPath)
 	if err != nil {
 		return nil, err
 	}
+	return readGitPathInfo(ctx, dirPath, probe)
+}
+
+func readGitPathInfo(ctx context.Context, dirPath string, probe gitutil.RepositoryProbe) (*gitPathInfo, error) {
+	paths, err := queryDiscoveredRepository(ctx, dirPath, probe, gitutil.QueryWorktreePaths)
+	if err != nil {
+		return nil, err
+	}
+	return buildGitPathInfo(ctx, dirPath, probe.Directory, paths)
+}
+
+func buildGitPathInfo(ctx context.Context, dirPath, directory string, paths gitutil.WorktreePaths) (*gitPathInfo, error) {
 	entries, err := (gitutil.Repository{GitDir: paths.CommonDir}).Worktrees(ctx)
 	if err != nil {
 		return nil, err
 	}
-	info := &gitPathInfo{TopLevel: paths.TopLevel, GitDir: paths.GitDir, CommonDir: paths.CommonDir,
+	info := &gitPathInfo{Directory: directory, TopLevel: paths.TopLevel, GitDir: paths.GitDir, CommonDir: paths.CommonDir,
 		IsWorktree: !pathutil.SamePath(paths.GitDir, paths.CommonDir)}
 	info.MainWorktreeRoot, err = verifiedMainWorktreeRoot(ctx, paths, entries)
 	if err != nil {
@@ -3602,6 +3790,9 @@ func listRepositoryBranches(ctx context.Context, repository gitutil.Repository) 
 
 // listGitWorktrees resolves a checkout before using explicit repository context.
 func listGitWorktrees(ctx context.Context, dirPath string) ([]*leapmuxv1.GitWorktreeEntry, error) {
+	if _, err := preflightGitRepository(ctx, dirPath); err != nil {
+		return nil, err
+	}
 	paths, err := gitutil.QueryWorktreePaths(ctx, dirPath)
 	if err != nil {
 		return nil, err

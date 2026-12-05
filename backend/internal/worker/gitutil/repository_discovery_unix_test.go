@@ -21,14 +21,14 @@ func TestRepositoryDiscoveryUsesPhysicalAncestors(t *testing.T) {
 	require.NoError(t, os.Symlink(nested, insideAlias))
 	require.NoError(t, os.Symlink(plainDir, outsideAlias))
 
-	absent, err := RepositoryDefinitelyAbsent(t.Context(), insideAlias)
+	probe, err := ProbeRepository(t.Context(), insideAlias)
 	require.NoError(t, err)
-	assert.False(t, absent)
+	assert.False(t, probe.Absent)
 	require.NotNil(t, GetGitStatus(t.Context(), insideAlias))
 
-	absent, err = RepositoryDefinitelyAbsent(t.Context(), outsideAlias)
+	probe, err = ProbeRepository(t.Context(), outsideAlias)
 	require.NoError(t, err)
-	assert.True(t, absent)
+	assert.True(t, probe.Absent)
 }
 
 func TestRepositoryDiscoveryReportsPermissionFailure(t *testing.T) {
@@ -39,7 +39,7 @@ func TestRepositoryDiscoveryReportsPermissionFailure(t *testing.T) {
 	require.NoError(t, os.Chmod(dir, 0o000))
 	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
 
-	absent, err := RepositoryDefinitelyAbsent(t.Context(), dir)
+	probe, err := ProbeRepository(t.Context(), dir)
 	assert.ErrorIs(t, err, os.ErrPermission)
-	assert.False(t, absent)
+	assert.False(t, probe.Absent)
 }
