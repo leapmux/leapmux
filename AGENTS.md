@@ -40,10 +40,9 @@ deletes `backend/internal/hub/generated/frontend/public` and copies
 a half-copied tree. It surfaces as about seventeen failures in `TestPolicy`,
 `TestResolveFrontend` and siblings reading `does not contain "'sha256-"`,
 because `hub` and `internal/hub/frontend` derive the Content Security Policy
-from the inline `<script>` tags of the EMBEDDED `index.html`. Chain suites in
-one command (`task test-backend; task test-frontend; task lint`). A starved run
-also looks exactly like a hang, so a stacked run sends you after a deadlock that
-is not there.
+from the inline `<script>` tags of the EMBEDDED `index.html`. Run each selected
+test or lint command after the previous command finishes. Concurrent
+pipelines can also exhaust resources and make a test appear to hang.
 
 ### Contracts: one source of truth across languages
 
@@ -109,17 +108,41 @@ the wrong line. Use `--` and ASCII punctuation, never `—` or smart quotes.
 
 - `task generate` — proto + sqlc generation
 - `task build` — full build (backend + frontend)
-- `task lint` — all linters (`task lint-backend` / `task lint-frontend` /
-  `task lint-desktop`)
-- `task test` — all tests (`task test-backend` / `task test-frontend`)
-- `task test-e2e -- <files>` — run the affected E2E specs in isolated shards.
-  Use `--workers=1` for serial execution.
+- [Selective local lint](#selective-local-lint)
+- [Selective local tests](#selective-local-tests)
+
+### Selective local lint
+
+Run the lint and type-check targets for the affected components. Use
+`task lint-backend`, `task lint-frontend`, or `task lint-desktop` as
+appropriate. Run the full `task lint` only when the user, a skill, or the
+build tool explicitly requires it. When a delivery workflow requires full
+lint before a push or publication, run it at that step.
 
 Lint Rust/desktop with `task lint-desktop`, never `cargo clippy` directly: the
 task first builds the Go sidecar that Tauri's bundle resources point at
 (`../go/bin/*`), and without it clippy fails with a misleading build error.
 It also runs `cargo fmt --check`, because nothing else checks the Rust format.
 `task lint-fix-desktop` fixes both, on a tree with changes too.
+
+### Selective local tests
+
+Run only the unit, integration, and E2E tests affected by the change. Start
+with the regression and each new or changed test. Select existing tests
+that exercise the changed behavior and its callers. For a shared helper,
+fixture, or contract, trace its consumers across packages and test runners
+and add the tests that exercise those paths.
+
+Use explicit package, file, or test filters. Run an unfiltered test suite,
+including `task test`, `task test-no-docker`, `task test-backend`,
+`task test-frontend`, or `task test-e2e`, only when the user requests that
+suite. If a task cannot filter its suite, run the required preparation tasks
+and select the tests with the runner.
+
+- Select Go packages and test names with
+  `task test-backend -- -run '^TestName$' ./path/to/package`.
+- Select Vitest files with `task test-frontend -- src/path/to/file.test.ts`.
+- Select Playwright specs with `task test-e2e -- tests/e2e/path/to/file.spec.ts`.
 
 ## Coding conventions
 
@@ -379,7 +402,7 @@ provider's reader to layer 1's extraction: the Worker's provider packages and
   (`TempDir RemoveAll cleanup: ... directory not empty`, blamed on the test).
   `testutil.NewGitRepo` does this; a new helper must too.
 - **Postgres/MySQL store suites need Docker:**
-  `cd backend && go test -run 'TestPostgresStore|TestMySQLStore' ./internal/hub/store/postgres/... ./internal/hub/store/mysql/...`
+  `task test-backend -- -run '^Test(PostgresStore|MySQLStore)$' ./internal/hub/store/postgres ./internal/hub/store/mysql`
   (MySQL takes about 85s). Under `LEAPMUX_TEST_SKIP_DOCKER=1` they skip, so
   `go test ./internal/hub/store/...` covers **sqlite alone**, missing the MySQL
   lock / REPEATABLE-READ and Postgres null-time divergences that the shared
@@ -428,9 +451,8 @@ Rerun selection and shard balancing:
   whose state lists no failure fails before the build starts. A parallel run
   that selects no test leaves the saved state unchanged.
 
-Prefer `task test-e2e -- <files>` during development.
 **CI does not run E2E**: neither `task test` nor `task test-no-docker` reaches `test-e2e`.
-Run E2E tests locally before claiming that an E2E change works.
+Run the affected specs locally before claiming that an E2E change works.
 
 - **Never start your own hub.** `startSuiteServer` (`helpers/suiteServer.ts`)
   owns it; the `leapmuxServer` fixture gives its URL, tokens and worker id. Take

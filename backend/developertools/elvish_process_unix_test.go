@@ -19,13 +19,16 @@ import (
 )
 
 func TestElvishVerificationReapsItsNativeChild(t *testing.T) {
+	// Read the command before replying, as Elvish does. Start the marker
+	// on a fresh line even if the editor left output on the current line.
+	const reply = "IFS= read -r probe || exit 2\nprintf 'elvish> \\n%s\\n' \"$LEAPMUX_SETUP_CHECK_MARK\"\n"
 	for _, tc := range []struct {
 		label  string
 		body   string
 		cancel bool
 	}{
-		{label: "success", body: "printf '%s\\n' \"$LEAPMUX_SETUP_CHECK_MARK\"\n"},
-		{label: "failure", body: "exit 7\n"},
+		{label: "success", body: reply},
+		{label: "failure", body: reply + "exit 7\n"},
 		{label: "cancellation", body: "read -r probe; read -r more\n", cancel: true},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
@@ -89,7 +92,7 @@ func TestElvishVerificationReapsItsNativeChild(t *testing.T) {
 			case tc.cancel:
 				require.ErrorIs(t, probeErr, context.Canceled)
 			case tc.label == "failure":
-				require.Error(t, probeErr)
+				require.EqualError(t, probeErr, "the interactive shell did not confirm command completion")
 			default:
 				require.NoError(t, probeErr)
 			}

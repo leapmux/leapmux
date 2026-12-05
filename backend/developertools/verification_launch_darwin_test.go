@@ -76,15 +76,19 @@ func runDarwinElvishVerificationFixture(mode string) int {
 	if err := os.WriteFile(filepath.Join(home, "pid"), fmt.Appendf(nil, "%d\n", os.Getpid()), 0o600); err != nil {
 		return 2
 	}
+	input := bufio.NewReader(os.Stdin)
 	switch mode {
-	case "success":
-		_, err := fmt.Fprintln(os.Stdout, os.Getenv("LEAPMUX_SETUP_CHECK_MARK"))
-		if err != nil {
+	case "success", "failure":
+		if _, err := input.ReadString('\n'); err != nil {
 			return 2
 		}
+		if _, err := fmt.Fprintf(os.Stdout, "elvish> \n%s\n", os.Getenv("LEAPMUX_SETUP_CHECK_MARK")); err != nil {
+			return 2
+		}
+		if mode == "failure" {
+			return 7
+		}
 		return 0
-	case "failure":
-		return 7
 	case "cancellation":
 		ready, err := os.OpenFile(filepath.Join(home, "ready"), os.O_WRONLY, 0)
 		if err != nil {
@@ -94,7 +98,6 @@ func runDarwinElvishVerificationFixture(mode string) int {
 		if closeErr := ready.Close(); err != nil || closeErr != nil {
 			return 2
 		}
-		input := bufio.NewReader(os.Stdin)
 		if _, err := input.ReadString('\n'); err != nil {
 			return 2
 		}
