@@ -266,15 +266,17 @@ func TestWindowsNewSkillFileRecordsOnlySafeFinalAccess(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			parent, user := newWindowsSkillACLFixture(t, tc.access)
 			path := filepath.Join(parent.Name(), "skill.md")
-			observed, err := inspectParent(path)
+			observed, err := observeRegular(t.Context(), path, false)
 			require.NoError(t, err)
-			step := &pb.SetupJournalStep{
-				Operation: pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_FILE, ChangeId: "skill",
-				Path: path, ParentIdentity: observed.ancestry, ReviewedPayload: []byte("fixture skill"),
+			resource := &fileResource{
+				file: observed, observed: true,
+				row: &pb.SetupResource{Id: "skill-file", Path: path, Key: skillKey("example")},
 			}
-			observed.close()
+			change := fileChange(resource, pb.SetupAction_SETUP_ACTION_INSTALL_SKILL, "Install the fixture skill.")
+			change.prepare(pb.SetupStepOperation_SETUP_STEP_OPERATION_PUBLISH_FILE, resource, []byte("fixture skill"), nil, "", "")
+			step := change.step
 			journal := &pb.SetupJournal{Receipt: &pb.SetupReceipt{OperationId: uuid.NewString(), Items: []*pb.SetupResultItem{{
-				ChangeId: step.ChangeId, Key: skillKey("example"),
+				ChangeId: step.ChangeId, Key: change.review.Key,
 			}}}}
 			writer := fileWriter{
 				journal: journal,
