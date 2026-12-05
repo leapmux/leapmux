@@ -2179,12 +2179,12 @@ func TestRegisterRefusesAnIncompleteKeySetWithoutConsumingTheKey(t *testing.T) {
 	}
 
 	for name, keys := range map[string]*leapmuxv1.WorkerPublicKeys{
-		"keys absent":        nil,
-		"a short x25519 key": cloneWith(func(k *leapmuxv1.WorkerPublicKeys) { k.X25519 = k.X25519[:16] }),
+		"keys absent":      nil,
+		"a short p521 key": cloneWith(func(k *leapmuxv1.WorkerPublicKeys) { k.P521 = k.P521[:16] }),
 		// The right size, but a low-order point: every handshake fails at its
 		// DH, so the pin would leave the worker unreachable.
-		"a low-order x25519 key": cloneWith(func(k *leapmuxv1.WorkerPublicKeys) {
-			k.X25519 = make([]byte, contracts.X25519PublicKeySize)
+		"a low-order p521 key": cloneWith(func(k *leapmuxv1.WorkerPublicKeys) {
+			k.P521 = make([]byte, contracts.P521PublicKeySize)
 		}),
 		"ML-KEM absent":  cloneWith(func(k *leapmuxv1.WorkerPublicKeys) { k.Mlkem = nil }),
 		"SLH-DSA absent": cloneWith(func(k *leapmuxv1.WorkerPublicKeys) { k.Slhdsa = nil }),

@@ -3,7 +3,8 @@ import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js'
 import { describe, expect, it, vi } from 'vitest'
 import { NOISE_HANDSHAKE_SIGNATURE_LABEL, SLHDSA_SIG_SIZE } from '~/generated/contracts/wire'
-import { allZero, entropy, expectHandshakeFrames, handshakeStateIsZero, handshakeVector, readNoiseVectors, vectorKeys } from '~/test-support/noiseVectors'
+import { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
+import { allZero, entropy, expectHandshakeFrames, handshakeStateIsZero, handshakeVector, handshakeVectors, readNoiseVectors, vectorKeys } from '~/test-support/noiseVectors'
 import { concatBytes } from './bytes'
 import {
   acceptRekeyPQ,
@@ -24,11 +25,11 @@ interface RekeyVector {
   pqSecretHex: string
 }
 
-const handshake = handshakeVector('post_quantum')
+const handshake = handshakeVector()
 const rekey = readNoiseVectors<{ exchanges: RekeyVector[] }>('noise_rekey_pq_vectors.json').exchanges
 
 function start(kept?: Uint8Array[], workerId = handshake.workerId, keys = vectorKeys(handshake)) {
-  return initiatorHandshake1WithEntropy(entropy(handshake.initiatorEntropy, kept), workerId, keys)
+  return initiatorHandshake1WithEntropy(entropy(handshake.initiatorEntropy, kept), workerId, EncryptionMode.POST_QUANTUM, keys)
 }
 
 function expectStateZero(state: ReturnType<typeof start>['handshakeState']): void {
@@ -47,17 +48,19 @@ describe('hybrid Noise handshake', () => {
     const kept: Uint8Array[] = []
     const { message1, handshakeState } = start(kept)
     expect(bytesToHex(message1)).toBe(handshake.message1Hex)
-    expect(message1).toHaveLength(3216)
+    expect(message1).toHaveLength(3321)
     expectKeptZero(kept.slice(1))
     clearHandshakeState(handshakeState)
     expectStateZero(handshakeState)
   })
 
-  it('derives the session keys and frame authentication of the Go vector', async () => {
-    const { handshakeState } = start()
-    const session = await initiatorHandshake2(handshakeState, hexToBytes(handshake.message2Hex), verifySlhDsaHere)
-    expectHandshakeFrames(session, handshake)
-    expectStateZero(handshakeState)
+  it.each(handshakeVectors())('replays the signed Go vector for $workerId', async (vector) => {
+    expect(vector.encryptionMode).toBe(EncryptionMode.POST_QUANTUM)
+    const started = initiatorHandshake1WithEntropy(entropy(vector.initiatorEntropy), vector.workerId, EncryptionMode.POST_QUANTUM, vectorKeys(vector))
+    expect(bytesToHex(started.message1)).toBe(vector.message1Hex)
+    const session = await initiatorHandshake2(started.handshakeState, hexToBytes(vector.message2Hex), verifySlhDsaHere)
+    expectHandshakeFrames(session, vector)
+    expectStateZero(started.handshakeState)
   })
 
   it('refuses another Worker id and zeroes the state', async () => {
@@ -69,7 +72,7 @@ describe('hybrid Noise handshake', () => {
   it('refuses a forged payload tag before the verifier and zeroes the state', async () => {
     const { handshakeState } = start()
     const message2 = hexToBytes(handshake.message2Hex)
-    message2[1616]! ^= 1
+    message2[1721]! ^= 1
     const verify = vi.fn(() => true)
     await expect(initiatorHandshake2(handshakeState, message2, verify)).rejects.toThrow('invalid tag')
     expect(verify).not.toHaveBeenCalled()
@@ -84,16 +87,31 @@ describe('hybrid Noise handshake', () => {
     expectStateZero(handshakeState)
   })
 
-  it.each([16, 51489])('refuses a message 2 of %i bytes and zeroes the state', async (size) => {
+  it.each([16, 51594])('refuses a message 2 of %i bytes and zeroes the state', async (size) => {
     const { handshakeState } = start()
-    await expect(initiatorHandshake2(handshakeState, new Uint8Array(size), verifySlhDsaHere)).rejects.toThrow('wrong size')
+    const message = new Uint8Array(size)
+    message[3] = EncryptionMode.POST_QUANTUM
+    await expect(initiatorHandshake2(handshakeState, message, verifySlhDsaHere)).rejects.toThrow('wrong size')
     expectStateZero(handshakeState)
   })
 
-  it('refuses a low-order responder ephemeral before the verifier and zeroes the state', async () => {
+  it('refuses an off-curve responder point before the verifier and zeroes the state', async () => {
     const { handshakeState } = start()
     const verify = vi.fn(() => true)
-    await expect(initiatorHandshake2(handshakeState, new Uint8Array(51488), verify)).rejects.toThrow('invalid private or public key received')
+    const message = new Uint8Array(51593)
+    message[3] = EncryptionMode.POST_QUANTUM
+    message[4] = 4
+    await expect(initiatorHandshake2(handshakeState, message, verify)).rejects.toThrow(/point|curve/i)
+    expect(verify).not.toHaveBeenCalled()
+    expectStateZero(handshakeState)
+  })
+
+  it.each([0, 2, 100, 0x8000_0000, 0xFFFF_FFFF])('refuses an invalid echoed mode %i', async (mode) => {
+    const { handshakeState } = start()
+    const message = hexToBytes(handshake.message2Hex)
+    new DataView(message.buffer, message.byteOffset).setUint32(0, mode)
+    const verify = vi.fn()
+    await expect(initiatorHandshake2(handshakeState, message, verify)).rejects.toThrow(/encryption mode/i)
     expect(verify).not.toHaveBeenCalled()
     expectStateZero(handshakeState)
   })
@@ -175,14 +193,12 @@ describe('post-quantum rekey exchange', () => {
     expectKeptZero(kept)
   })
 
-  it('refuses a malformed ciphertext and a non-empty ciphertext with a null offer', () => {
+  it('refuses a malformed ciphertext', () => {
     const offer = offerRekeyPQWithEntropy(entropy(rekey[0]!.initiatorEntropy), rekeyWorkerPublicKey(rekey[0]!))
     expect(() => acceptRekeyPQ(offer, new Uint8Array(1567))).toThrow('ciphertext')
     expect(allZero(offer!.staticCipherText)).toBe(true)
     expect(allZero(offer!.ephemeralPublicKey)).toBe(true)
     expect(allZero(offer!.staticSharedSecret)).toBe(true)
     expect(allZero(offer!.ephemeralSecretKey)).toBe(true)
-    expect(() => acceptRekeyPQ(null, new Uint8Array(1))).toThrow('classic')
-    expect(acceptRekeyPQ(null, new Uint8Array(0))).toBeNull()
   })
 })

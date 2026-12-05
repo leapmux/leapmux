@@ -59,7 +59,7 @@ func TestRegisteredAndUsableRegistration(t *testing.T) {
 	t.Run("a registered state with a broken keypair refuses, not regenerates", func(t *testing.T) {
 		cfg := registeredState(t, func(s *State) {
 			s.HubURL, s.WorkerID, s.AuthToken = "http://hub.example", "w1", "tok"
-			s.X25519PrivateKey = "not!valid!base64"
+			s.P521PrivateKey = "not!valid!base64"
 		})
 		_, err := cfg.UsableRegistration()
 		require.ErrorIs(t, err, ErrUnusableRegisteredKeypair)
@@ -112,7 +112,7 @@ func TestUsableKeypairRefusesIncompleteAndCorruptSnapshots(t *testing.T) {
 	complete, err := cfg.LoadState()
 	require.NoError(t, err)
 	for _, mutate := range []func(*State){
-		func(state *State) { state.X25519PrivateKey = "" },
+		func(state *State) { state.P521PrivateKey = "" },
 		func(state *State) { state.MlkemPrivateKey = "" },
 		func(state *State) { state.SlhdsaPrivateKey = "" },
 		func(state *State) {

@@ -106,7 +106,7 @@ func startTestHandshake(t *testing.T, ck *noiseutil.CompositeKeypair) (*noiseuti
 	t.Helper()
 	slhdsaPub, err := ck.SlhdsaPublicKeyBytes()
 	require.NoError(t, err)
-	return noiseutil.InitiatorHandshake1(testWorkerID, ck.X25519Public, ck.MlkemPublicKeyBytes(), slhdsaPub)
+	return noiseutil.InitiatorHandshake1(testWorkerID, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, ck.P521Public, ck.MlkemPublicKeyBytes(), slhdsaPub)
 }
 
 // performHandshake runs a full hybrid Noise_NK handshake between initiator and responder (Manager).
@@ -146,9 +146,10 @@ type rekeyInitiator struct {
 
 func initiatorStartRekey(t *testing.T, workerMlkemPub []byte) (*leapmuxv1.InnerMessage, *rekeyInitiator) {
 	t.Helper()
-	seed, err := noiseutil.GenerateEphemeralX25519Seed()
+	ephemeral, err := noiseutil.GenerateEphemeralP521Key()
 	require.NoError(t, err)
-	publicKey, err := noiseutil.X25519PublicFromSeed(seed)
+	seed := ephemeral.Bytes()
+	publicKey, err := noiseutil.P521PublicFromScalar(seed)
 	require.NoError(t, err)
 	offer, err := noiseutil.OfferRekeyPQ(workerMlkemPub)
 	require.NoError(t, err)
@@ -167,9 +168,13 @@ func initiatorApplyAck(t *testing.T, init *noiseutil.Session, ri *rekeyInitiator
 	pqSecret, err := ri.pq.Accept(ack.GetMlkemEphemeralCt())
 	require.NoError(t, err)
 	defer noiseutil.Zero(pqSecret)
+	local, err := noiseutil.ParseP521PrivateKey(ri.ephemeralSeed)
+	require.NoError(t, err)
+	peer, err := noiseutil.ParseP521PublicKey(ack.GetDhPub())
+	require.NoError(t, err)
 	dh, pq, err := noiseutil.DeriveRekeySecrets(noiseutil.RekeyMaterial{
-		LocalEphemeralPriv: ri.ephemeralSeed,
-		PeerEphemeralPub:   ack.GetDhPub(),
+		LocalEphemeralPriv: local,
+		PeerEphemeralPub:   peer,
 		PQSharedSecret:     pqSecret,
 	})
 	require.NoError(t, err)
@@ -177,28 +182,6 @@ func initiatorApplyAck(t *testing.T, init *noiseutil.Session, ri *rekeyInitiator
 	pq2 := append([]byte(nil), pq...)
 	init.RekeySendWithSecret(dh, pq)
 	init.RekeyReceiveWithSecret(dh2, pq2)
-}
-
-// performClassicalHandshake runs a classic handshake against a classic-mode
-// Manager. Its rekey uses X25519 and no ML-KEM exchange.
-func performClassicalHandshake(t *testing.T, mgr *Manager, ck *noiseutil.CompositeKeypair, channelID, userID string) *noiseutil.Session {
-	t.Helper()
-	slhdsaPub, err := ck.SlhdsaPublicKeyBytes()
-	require.NoError(t, err)
-	hs, msg1, err := noiseutil.ClassicalInitiatorHandshake1(testWorkerID, ck.X25519Public, ck.MlkemPublicKeyBytes(), slhdsaPub)
-	require.NoError(t, err)
-	resp := mgr.HandleOpen(&leapmuxv1.ChannelOpenRequest{
-		ChannelId:        channelID,
-		UserId:           userID,
-		HandshakePayload: msg1,
-		MaxMessageSize:   uint64(contracts.MaxMessageSize),
-		GrantedScopes:    testChannelGrant,
-	})
-	require.Empty(t, resp.GetError(), "classical handshake should succeed")
-	require.NotEmpty(t, resp.GetHandshakePayload())
-	initiator, err := hs.Finish(resp.GetHandshakePayload())
-	require.NoError(t, err)
-	return initiator
 }
 
 func TestHandleMessage_ClosesTheChannelOnAChangedEnvelope(t *testing.T) {
@@ -279,7 +262,7 @@ func TestHandleOpen_RefusesAHandshakeForAnotherWorker(t *testing.T) {
 
 	slhdsaPub, err := key.SlhdsaPublicKeyBytes()
 	require.NoError(t, err)
-	hs, message1, err := noiseutil.InitiatorHandshake1("worker-a", key.X25519Public, key.MlkemPublicKeyBytes(), slhdsaPub)
+	hs, message1, err := noiseutil.InitiatorHandshake1("worker-a", leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, key.P521Public, key.MlkemPublicKeyBytes(), slhdsaPub)
 	require.NoError(t, err)
 	defer hs.Clear()
 	resp := second.HandleOpen(&leapmuxv1.ChannelOpenRequest{
@@ -297,47 +280,22 @@ func TestHandleOpen_RefusesAHandshakeForAnotherWorker(t *testing.T) {
 	assert.False(t, exists)
 }
 
-func TestHandleOpen_RefusesAHandshakeOfTheOtherMode(t *testing.T) {
-	key, err := noiseutil.GenerateCompositeKeypair()
+func TestHandleOpen_RefusesAnUnsupportedModePrefix(t *testing.T) {
+	mgr, key, _ := setupTestManager(t)
+	state, message, err := startTestHandshake(t, key)
 	require.NoError(t, err)
-	slhdsaPub, err := key.SlhdsaPublicKeyBytes()
-	require.NoError(t, err)
-	for _, managerMode := range []leapmuxv1.EncryptionMode{
-		leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC,
-		leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
-	} {
-		t.Run(managerMode.String(), func(t *testing.T) {
-			sender := newCollectSender()
-			mgr := NewManager(testWorkerID, key, managerMode, sender.send, sender.trySend, 0, 0)
-			var hs *noiseutil.HandshakeState
-			var message1 []byte
-			if managerMode == leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC {
-				hs, message1, err = noiseutil.InitiatorHandshake1(testWorkerID, key.X25519Public, key.MlkemPublicKeyBytes(), slhdsaPub)
-			} else {
-				hs, message1, err = noiseutil.ClassicalInitiatorHandshake1(testWorkerID, key.X25519Public, key.MlkemPublicKeyBytes(), slhdsaPub)
-			}
-			require.NoError(t, err)
-			defer hs.Clear()
-			resp := mgr.HandleOpen(&leapmuxv1.ChannelOpenRequest{
-				ChannelId:        "ch-wrong-mode",
-				UserId:           "user-1",
-				HandshakePayload: message1,
-				MaxMessageSize:   uint64(contracts.MaxMessageSize),
-				GrantedScopes:    testChannelGrant,
-			})
-			assert.Equal(t, leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_HANDSHAKE_FAILED, resp.GetErrorCode())
-			mgr.mu.RLock()
-			_, exists := mgr.sessions["ch-wrong-mode"]
-			mgr.mu.RUnlock()
-			assert.False(t, exists)
-		})
-	}
-}
+	defer state.Clear()
+	message[contracts.HandshakeModeSize-1] = 2
+	clear(message[contracts.HandshakeModeSize:])
 
-// initiatorStartClassicalRekey builds a classic rekey with empty ML-KEM fields.
-func initiatorStartClassicalRekey(t *testing.T) (*leapmuxv1.InnerMessage, *rekeyInitiator) {
-	t.Helper()
-	return initiatorStartRekey(t, nil)
+	resp := mgr.HandleOpen(&leapmuxv1.ChannelOpenRequest{
+		ChannelId: "ch-wrong-mode", UserId: "user-1",
+		HandshakePayload: message, MaxMessageSize: uint64(contracts.MaxMessageSize), GrantedScopes: testChannelGrant,
+	})
+	assert.Equal(t, leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_HANDSHAKE_FAILED, resp.GetErrorCode())
+	assert.Contains(t, resp.GetError(), "encryption mode")
+	_, exists := mgr.getSession("ch-wrong-mode")
+	assert.False(t, exists)
 }
 
 func TestHandleOpen_NegotiatesMinOfHubAndWorker(t *testing.T) {
@@ -974,13 +932,13 @@ func TestHandleClose_WipesTransportKeysDuringAWrite(t *testing.T) {
 	releaseWriter := make(chan struct{})
 	unblockWriter := sync.OnceFunc(func() { close(releaseWriter) })
 	t.Cleanup(unblockWriter)
-	mgr := NewManager(testWorkerID, worker, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, func(*leapmuxv1.ConnectRequest) error {
+	mgr := NewManager(testWorkerID, worker, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(*leapmuxv1.ConnectRequest) error {
 		close(writerEntered)
 		<-releaseWriter
 		return nil
 	}, nil, 0, 0)
 	const channelID = "ch-close-during-write"
-	initiator := performClassicalHandshake(t, mgr, worker, channelID, "user-close-during-write")
+	initiator := performHandshake(t, mgr, worker, channelID, "user-close-during-write")
 	sess, ok := mgr.getSession(channelID)
 	require.True(t, ok)
 	completed := make(chan error, 1)
@@ -2593,7 +2551,7 @@ func TestHandleMessage_RekeyAcceptAndReject(t *testing.T) {
 }
 
 // TestHandleMessage_RekeyBadEphemeralCancels covers the worker's fail-closed
-// validation: a RekeyRequest whose dh_pub is not a 32-byte X25519 point must
+// validation: a RekeyRequest whose dh_pub is not a 32-byte P521 point must
 // cancel the session and send no Ack/Reject, rather than rotating onto a
 // derivation the peer could predict. The fresh-DH agreement is what closes the
 // #321 forward-secrecy gap, so a peer that did not run it must not advance keys.
@@ -2631,6 +2589,30 @@ func TestHandleMessage_RekeyBadEphemeralCancels(t *testing.T) {
 	assert.True(t, proto.Equal(channelwire.CloseNotification(channelID), msgs[msgsBefore].GetChannelMessageResp()))
 }
 
+func TestHandleMessage_RekeyMalformedPointClosesWhileRateLimited(t *testing.T) {
+	t.Parallel()
+	mgr, kp, sender := setupTestManager(t)
+	const channelID = "ch-malformed-point"
+	initiator := performHandshake(t, mgr, kp, channelID, "user")
+	sess, ok := mgr.getSession(channelID)
+	require.True(t, ok)
+
+	envelope, _ := initiatorStartRekey(t, kp.MlkemPublicKeyBytes())
+	request := envelope.GetRekeyRequest()
+	clear(request.DhPub)
+	request.DhPub[0] = 4
+	pt, err := proto.Marshal(envelope)
+	require.NoError(t, err)
+	ct := sealChannelPlaintext(t, initiator, channelID, 200, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED, pt)
+	msgsBefore := len(sender.messages())
+	mgr.HandleMessage(ct)
+
+	assert.ErrorIs(t, sess.ctx.Err(), context.Canceled)
+	msgs := sender.waitForMessages(msgsBefore + 1)
+	require.Len(t, msgs, msgsBefore+1)
+	assert.True(t, proto.Equal(channelwire.CloseNotification(channelID), msgs[msgsBefore].GetChannelMessageResp()))
+}
+
 func TestHandleMessage_RekeyBadMlkemCtCancels(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -2660,10 +2642,11 @@ func TestHandleMessage_RekeyBadMlkemCtCancels(t *testing.T) {
 			// Invalid setup is rejected even while a valid rekey would be rate-limited.
 			sess.lastRekeyAt = time.Now()
 
-			seed, err := noiseutil.GenerateEphemeralX25519Seed()
+			ephemeral, err := noiseutil.GenerateEphemeralP521Key()
 			require.NoError(t, err)
+			seed := ephemeral.Bytes()
 			defer noiseutil.Zero(seed)
-			publicKey, err := noiseutil.X25519PublicFromSeed(seed)
+			publicKey, err := noiseutil.P521PublicFromScalar(seed)
 			require.NoError(t, err)
 			offer, err := noiseutil.OfferRekeyPQ(kp.MlkemPublicKeyBytes())
 			require.NoError(t, err)
@@ -2688,67 +2671,6 @@ func TestHandleMessage_RekeyBadMlkemCtCancels(t *testing.T) {
 			assert.True(t, proto.Equal(channelwire.CloseNotification(channelID), sent[0].GetChannelMessageResp()))
 		})
 	}
-}
-
-// TestHandleMessage_RekeyClassicChannel covers the classic rekey's empty
-// ML-KEM fields, its fresh-DH-only ratchet, and traffic under the new keys.
-func TestHandleMessage_RekeyClassicChannel(t *testing.T) {
-	t.Parallel()
-
-	ck, err := noiseutil.GenerateCompositeKeypair()
-	require.NoError(t, err)
-	sender := newCollectSender()
-	mgr := NewManager(testWorkerID, ck, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, sender.send, sender.trySend, 0, 0)
-
-	const channelID = "ch-classic-rekey"
-	initiator := performClassicalHandshake(t, mgr, ck, channelID, "user-classic")
-
-	mgr.mu.RLock()
-	sess := mgr.sessions[channelID]
-	mgr.mu.RUnlock()
-	require.NotNil(t, sess)
-	sess.lastRekeyAt = time.Now().Add(-contracts.MinRekeyInterval - time.Second)
-
-	envelope, ri := initiatorStartClassicalRekey(t)
-	pt, err := proto.Marshal(envelope)
-	require.NoError(t, err)
-	ct := sealChannelPlaintext(t, initiator, channelID, 300, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED, pt)
-	msgsBefore := len(sender.messages())
-	mgr.HandleMessage(ct)
-
-	msgs := sender.waitForMessages(msgsBefore + 1)
-	chMsg := msgs[len(msgs)-1].GetChannelMessageResp()
-	require.NotNil(t, chMsg)
-	plain, err := channelwire.OpenChannelMessage(initiator, chMsg)
-	require.NoError(t, err)
-	var resp leapmuxv1.InnerMessage
-	require.NoError(t, proto.Unmarshal(plain, &resp))
-	ack, ok := resp.GetKind().(*leapmuxv1.InnerMessage_RekeyAck)
-	require.True(t, ok, "classic rekey must Ack, got %T", resp.GetKind())
-
-	// Both sides rotate onto the classic fresh-DH derivation.
-	initiatorApplyAck(t, initiator, ri, ack.RekeyAck)
-	assert.Equal(t, uint64(0), sess.Session.Send.Nonce())
-	assert.Equal(t, uint64(0), sess.Session.Receive.Nonce())
-	assert.Equal(t, uint64(0), initiator.Send.Nonce())
-	assert.Equal(t, uint64(0), initiator.Receive.Nonce())
-
-	// Post-rekey traffic round-trips both directions under the new classic key.
-	respFrame := sealChannelPlaintext(t, sess.Session, channelID, 300, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED, []byte("classic-after"))
-	respDec, err := channelwire.OpenChannelMessage(initiator, respFrame)
-	require.NoError(t, err)
-	assert.Equal(t, []byte("classic-after"), respDec)
-
-	sess.lastRekeyAt = time.Now().Add(-contracts.MinRekeyInterval - time.Second)
-	invalidEnvelope, invalidMaterial := initiatorStartClassicalRekey(t)
-	defer noiseutil.Zero(invalidMaterial.ephemeralSeed)
-	defer invalidMaterial.pq.Zero()
-	invalidEnvelope.GetRekeyRequest().MlkemStaticCt = []byte{1}
-	invalidPlaintext, err := proto.Marshal(invalidEnvelope)
-	require.NoError(t, err)
-	invalidFrame := sealChannelPlaintext(t, initiator, channelID, 301, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED, invalidPlaintext)
-	mgr.HandleMessage(invalidFrame)
-	require.Error(t, sess.ctx.Err(), "a classic channel must reject non-empty ML-KEM material")
 }
 
 func TestHandleMessage_RekeySoftNonceBypassesMinInterval(t *testing.T) {

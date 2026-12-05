@@ -4,6 +4,7 @@ import type { SessionHandshake } from './channelSessionClient'
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_MAX_MESSAGE_SIZE, MAX_CHUNK_SIZE, MAX_CONFIGURABLE_MESSAGE_SIZE } from '~/generated/contracts/wire'
 import { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
+import { testWorkerKeyBundle } from '~/test-support/keyPins'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { storageAccountId } from './browserStorage'
 import { ChannelError } from './channelError'
@@ -12,11 +13,7 @@ import { ChannelPool } from './channelPool'
 import { KeyPinStore } from './keyPinStore'
 import { maxReassembledMessageSize } from './reassembler'
 
-const keys = {
-  x25519PublicKey: new Uint8Array(32),
-  mlkemPublicKey: new Uint8Array(1568),
-  slhdsaPublicKey: new Uint8Array(64),
-}
+const keys = testWorkerKeyBundle()
 
 interface OpenResult {
   channelId: string
@@ -45,6 +42,7 @@ function openHarness(overrides?: {
     prepare: vi.fn(() => {
       steps.push('prepare')
     }),
+    validateWorkerPoint: vi.fn(async (_point: Uint8Array) => {}),
     beginHandshake: vi.fn(async () => {
       steps.push('beginHandshake')
       return handshake
@@ -91,7 +89,7 @@ function openHarness(overrides?: {
   const open = new ChannelOpen<OpeningChannel>({
     transport,
     keyPins: new KeyPinStore({
-      confirmKeyPin: async () => 'accept',
+      confirmKeyPin: async () => 'reject',
     }),
     session,
     relay,
@@ -193,6 +191,15 @@ describe('ChannelOpen openUncached', () => {
 
     expect(h.steps.indexOf('prepare')).toBe(0)
     expect(h.steps.indexOf('prepare')).toBeLessThan(h.steps.indexOf('getWorkerHandshakeParams'))
+  })
+
+  it('refuses an invalid curve point before beginning the handshake', async () => {
+    const h = openHarness()
+    h.session.validateWorkerPoint.mockRejectedValueOnce(new Error('invalid P-521 point'))
+    await expect(h.open.openUncached('w1', h.scope, 'ordinary')).rejects.toThrow('invalid P-521 point')
+    expect(h.session.validateWorkerPoint).toHaveBeenCalledExactlyOnceWith(keys.p521PublicKey)
+    expect(h.session.beginHandshake).not.toHaveBeenCalled()
+    expect(h.transport.openChannel).not.toHaveBeenCalled()
   })
 
   it('hands the handshake to finishHandshake, and does not abandon it on success', async () => {

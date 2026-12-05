@@ -17,9 +17,11 @@ import type { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
 import { MAX_CHUNK_SIZE, MAX_CONFIGURABLE_MESSAGE_SIZE } from '~/generated/contracts/wire'
 import { ChannelError } from './channelError'
 import { FIRST_REQUEST_ID } from './channelSessionProtocol'
+import { waitForResult } from './deferred'
 import { formatErrorMessage } from './errors'
 import { KeyPinMissingReviewError, KeyPinPresentFirstContactError, KeyPinRejectedError } from './keyPinStore'
 import { maxReassembledMessageSize } from './reassembler'
+import { validateWorkerHandshakeMode } from './workerKeyBundle'
 
 /** Transport slice the open path needs (matches ChannelTransport). */
 export interface ChannelOpenTransport {
@@ -36,6 +38,7 @@ export interface ChannelOpenTransport {
 export interface ChannelOpenSession {
   /** Start the session worker ahead of the handshake, so that it loads while the open waits for the Hub. */
   prepare: () => void
+  validateWorkerPoint: (point: Uint8Array) => Promise<void>
   beginHandshake: (workerId: string, mode: EncryptionMode, keys: WorkerKeyBundle) => Promise<SessionHandshake>
   finishHandshake: (handshake: SessionHandshake, params: FinishHandshakeParams) => Promise<void>
   abandonHandshake: (handshake: SessionHandshake) => void
@@ -88,7 +91,15 @@ export class ChannelOpen<T extends OpeningChannel = OpeningChannel> {
     // Load the session worker while the Hub round trips below run.
     this.deps.session.prepare()
     // 1. Get Worker's handshake params (keys + live encryption mode) in one RPC.
-    const { keys: keyBundle, encryptionMode } = await this.deps.transport.getWorkerHandshakeParams(workerId)
+    const { keys: announcedKeys, encryptionMode } = await this.deps.transport.getWorkerHandshakeParams(workerId)
+    scope.assertCurrent()
+    validateWorkerHandshakeMode(workerId, encryptionMode)
+    const keyBundle: WorkerKeyBundle = {
+      p521PublicKey: announcedKeys.p521PublicKey.slice(),
+      mlkemPublicKey: announcedKeys.mlkemPublicKey.slice(),
+      slhdsaPublicKey: announcedKeys.slhdsaPublicKey.slice(),
+    }
+    await waitForResult(this.deps.session.validateWorkerPoint(keyBundle.p521PublicKey), signal)
     scope.assertCurrent()
 
     // 2. Key pinning (TOFU model) — resolve the pin now, record it once the channel

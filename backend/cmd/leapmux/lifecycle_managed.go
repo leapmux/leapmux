@@ -8,7 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	internalconfig "github.com/leapmux/leapmux/internal/config"
+	hubconfig "github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/servicelaunch"
+	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/lifecycle"
 )
 
@@ -30,11 +33,7 @@ func managedRun(mode string, selection managedRunSelection) (*lifecycle.ServiceS
 	if err != nil {
 		return nil, nil, fmt.Errorf("managed launch cannot read its service specification: %w", err)
 	}
-	launch, err := servicelaunch.LaunchSpecFromService(spec)
-	if err != nil {
-		return nil, nil, fmt.Errorf("managed launch has an invalid specification: %w", err)
-	}
-	if _, err := launch.LoadEnvironment(); err != nil {
+	if _, err := servicelaunch.LaunchSpecFromService(spec); err != nil {
 		return nil, nil, fmt.Errorf("managed launch has an invalid specification: %w", err)
 	}
 	canonical, err := lifecycle.CanonicalDir(spec.DataDirectory)
@@ -55,23 +54,56 @@ func managedRun(mode string, selection managedRunSelection) (*lifecycle.ServiceS
 	if actualErr != nil || expectedErr != nil || !os.SameFile(actual, expected) {
 		return nil, nil, fmt.Errorf("managed launch executable differs from the saved specification")
 	}
-	effective := []string{"--config", spec.ConfigFile, "--data-dir", spec.DataDirectory}
-	effective = append(effective, spec.RuntimeArguments...)
 	if selection.dataDirectory != nil && *selection.dataDirectory != spec.DataDirectory {
 		return nil, nil, fmt.Errorf("managed launch data directory differs from the saved specification")
 	}
-	return &spec, effective, nil
+	return &spec, managedConfigArguments(spec), nil
 }
 
-func applyManagedEnvironment(spec lifecycle.ServiceSpec) (func() error, error) {
-	launch, err := servicelaunch.LaunchSpecFromService(spec)
-	if err != nil {
-		return nil, err
+func managedConfigArguments(spec lifecycle.ServiceSpec) []string {
+	return append([]string{"--config", spec.ConfigFile, "--data-dir", spec.DataDirectory}, spec.RuntimeArguments...)
+}
+
+func managedEncryptionModeInput(role lifecycle.Role, sources servicelaunch.EnvironmentSources) (*internalconfig.EnvironmentInput, error) {
+	var prefix string
+	switch role {
+	case lifecycle.RoleWorker:
+		prefix = workerconfig.EnvironmentPrefix
+	case lifecycle.RoleSolo, lifecycle.RoleDev:
+		prefix = hubconfig.EnvironmentPrefix
+	default:
+		return nil, nil
 	}
-	values, err := launch.LoadEnvironment()
-	if err != nil {
-		return nil, err
+
+	const key = "encryption_mode"
+	lookup := func(values map[string]string) (*string, error) {
+		var resolved *string
+		for name, value := range values {
+			if internalconfig.EnvKey(name, prefix) != key {
+				continue
+			}
+			if resolved != nil && *resolved != value {
+				return nil, errors.New("conflicting environment variables for the encryption mode")
+			}
+			resolved = new(value)
+		}
+		return resolved, nil
 	}
+	file, err := lookup(sources.File)
+	if err != nil {
+		return nil, fmt.Errorf("environment file: %w", err)
+	}
+	saved, err := lookup(sources.Saved)
+	if err != nil {
+		return nil, fmt.Errorf("saved environment: %w", err)
+	}
+	if saved != nil {
+		return &internalconfig.EnvironmentInput{Key: key, Value: saved}, nil
+	}
+	return &internalconfig.EnvironmentInput{Key: key, Value: file}, nil
+}
+
+func applyManagedEnvironment(spec lifecycle.ServiceSpec, values map[string]string) (func() error, error) {
 	account, err := user.Current()
 	if err != nil {
 		return nil, fmt.Errorf("managed launch cannot read its account: %w", err)

@@ -3,10 +3,12 @@ import type { SessionChannel } from './channelSession'
 import type { Session } from './noise'
 import type { LoggerCapture } from '~/test-support/loggerCapture'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
+import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MAX_INCOMPLETE_CHUNKED } from '~/generated/contracts/wire'
 import {
   ChannelMessageFlags,
+  EncryptionMode,
   InnerMessageSchema,
   InnerRpcResponseSchema,
   InnerStreamMessageSchema,
@@ -21,8 +23,8 @@ import { ChannelError } from './channelError'
 import { frameAssociatedData } from './channelFraming'
 import { ChannelSession, createSessionChannel, FIRST_REKEY_CORRELATION_ID } from './channelSession'
 import { ChannelSessionInbound } from './channelSessionInbound'
-import { CipherState } from './noise'
-import { generateRekeyEphemeral } from './noise-hybrid'
+import { CipherState, generateP521Ephemeral } from './noise'
+import { offerRekeyPQ } from './noise-hybrid'
 import { Reassembler } from './reassembler'
 
 /** A session record over an identity session, which uses each plaintext as its ciphertext. */
@@ -31,8 +33,9 @@ function makeChannel(overrides?: Partial<SessionChannel>): SessionChannel {
     ...createSessionChannel({
       channelId: 'ch-1',
       session: makeIdentitySession(),
-      maxReassembledMessageSize: 1024,
-      workerMlkemPub: new Uint8Array(0),
+      maxReassembledMessageSize: overrides?.maxReassembledMessageSize ?? 1024,
+      mode: EncryptionMode.POST_QUANTUM,
+      workerMlkemPub: new Uint8Array(1568),
     }),
     ...overrides,
   }
@@ -228,18 +231,27 @@ describe('ChannelSessionInbound handleInbound', () => {
     const wait = vi.fn()
     // Use a real ephemeral so the fresh-DH derivation in handleRekeyOutcome
     // succeeds (the session itself is an identity session; only the routing is under test).
-    const eph = generateRekeyEphemeral()
+    const eph = generateP521Ephemeral()
+    const pq = offerRekeyPQ(new Uint8Array(1568))
+    const ack = ml_kem1024.encapsulate(pq.ephemeralPublicKey)
     const ch = makeChannel({
+      maxReassembledMessageSize: 4096,
       rekeyWait: wait,
       rekeyRequestId: FIRST_REKEY_CORRELATION_ID,
-      rekeyMaterial: { ePriv: eph.privateKey, pq: null },
+      rekeyMaterial: {
+        ePriv: eph.privateKey,
+        pq,
+      },
     })
     const { inbound, delivered } = makeInbound()
 
     inbound.handleInbound(ch, BigInt(FIRST_REKEY_CORRELATION_ID), ChannelMessageFlags.UNSPECIFIED, envelopeBytes({
       kind: {
         case: 'rekeyAck',
-        value: create(RekeyAckSchema, { dhPub: eph.publicKey }),
+        value: create(RekeyAckSchema, {
+          dhPub: eph.publicKey,
+          mlkemEphemeralCt: ack.cipherText,
+        }),
       },
     }))
 

@@ -153,7 +153,7 @@ type crossWorkerPin struct {
 	WorkerID        string    `json:"worker_id" table:"WORKER ID"`
 	FirstSeenAt     time.Time `json:"first_seen_at" table:"FIRST SEEN,dim"`
 	LastUsedAt      time.Time `json:"last_used_at" table:"LAST USED,dim"`
-	X25519PublicKey string    `json:"x25519_public_key"`
+	P521PublicKey   string    `json:"p521_public_key"`
 	MlkemPublicKey  string    `json:"mlkem_public_key"`
 	SlhdsaPublicKey string    `json:"slhdsa_public_key"`
 }
@@ -167,7 +167,7 @@ func newCrossWorkerPin(id string, entry tofupins.Entry) crossWorkerPin {
 		WorkerID:        id,
 		FirstSeenAt:     entry.FirstSeenAt,
 		LastUsedAt:      entry.LastUsedAt,
-		X25519PublicKey: entry.X25519PublicKey,
+		P521PublicKey:   entry.P521PublicKey,
 		MlkemPublicKey:  entry.MlkemPublicKey,
 		SlhdsaPublicKey: entry.SlhdsaPublicKey,
 	}

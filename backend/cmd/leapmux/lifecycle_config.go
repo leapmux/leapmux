@@ -12,6 +12,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	internalconfig "github.com/leapmux/leapmux/internal/config"
 	hubconfig "github.com/leapmux/leapmux/internal/hub/config"
+	"github.com/leapmux/leapmux/internal/servicelaunch"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/solo"
@@ -82,6 +83,10 @@ func verbTimeout(verb string) (time.Duration, bool) {
 // registerLifecycleFlags adds the flags of `leapmux <mode> <verb>` to fs: the
 // mode's configuration flags that the verb accepts, and the verb's own.
 func registerLifecycleFlags(mode, verb string, fs *pflag.FlagSet) (*lifecycleFlags, error) {
+	return registerLifecycleFlagsWithEnvironment(mode, verb, fs, nil)
+}
+
+func registerLifecycleFlagsWithEnvironment(mode, verb string, fs *pflag.FlagSet, environment *internalconfig.EnvironmentInput) (*lifecycleFlags, error) {
 	role, err := lifecycle.ParseRole(mode)
 	if err != nil {
 		return nil, err
@@ -98,13 +103,13 @@ func registerLifecycleFlags(mode, verb string, fs *pflag.FlagSet) (*lifecycleFla
 	})
 	switch role {
 	case lifecycle.RoleHub:
-		f.hub = hubconfig.NewFlags(hubconfig.LoadOptions{CLIFlags: modeFlags})
+		f.hub = hubconfig.NewFlags(hubconfig.LoadOptions{CLIFlags: modeFlags, Environment: environment})
 		f.hub.Register(fs)
 	case lifecycle.RoleWorker:
-		f.worker = workerconfig.NewFlags(workerconfig.LoadOptions{CLIFlags: modeFlags})
+		f.worker = workerconfig.NewFlags(workerconfig.LoadOptions{CLIFlags: modeFlags, Environment: environment})
 		f.worker.Register(fs)
 	case lifecycle.RoleSolo, lifecycle.RoleDev:
-		f.soloConfig = solo.Config{DevMode: role == lifecycle.RoleDev, CLIFlags: modeFlags}
+		f.soloConfig = solo.Config{DevMode: role == lifecycle.RoleDev, CLIFlags: modeFlags, Environment: environment}
 		// Solo's worker-scoped extras are flags too. A command that only
 		// selects the instance registers none of them; only a starting
 		// instance reads their values.
@@ -161,10 +166,14 @@ func registerLifecycleFlags(mode, verb string, fs *pflag.FlagSet) (*lifecycleFla
 // line; this serves a command line that the program builds itself: the
 // arguments a service specification saved, and the proposal of a start.
 func loadLifecycleCommand(mode, verb string, args []string) (*lifecycleConfiguration, lifecycleOptions, error) {
+	return loadLifecycleCommandWithEnvironment(mode, verb, args, nil)
+}
+
+func loadLifecycleCommandWithEnvironment(mode, verb string, args []string, input *internalconfig.EnvironmentInput) (*lifecycleConfiguration, lifecycleOptions, error) {
 	var flags *lifecycleFlags
 	fs, err := internalconfig.ParseFlags("leapmux "+mode+" "+verb, args, func(fs *pflag.FlagSet) error {
 		var regErr error
-		flags, regErr = registerLifecycleFlags(mode, verb, fs)
+		flags, regErr = registerLifecycleFlagsWithEnvironment(mode, verb, fs, input)
 		return regErr
 	})
 	if err != nil {
@@ -257,6 +266,29 @@ func selectsOnly(verb string) bool {
 	}
 }
 
+// validateNativeEncryptionMode validates the configuration selected by the
+// merged service candidate. The managed child uses the same mode environment.
+func validateNativeEncryptionMode(launch servicelaunch.LaunchSpec) error {
+	switch launch.Mode {
+	case lifecycle.RoleWorker, lifecycle.RoleSolo, lifecycle.RoleDev:
+	default:
+		return nil
+	}
+	sources, err := launch.LoadEnvironmentSources()
+	if err != nil {
+		return err
+	}
+	input, err := managedEncryptionModeInput(launch.Mode, sources)
+	if err != nil {
+		return err
+	}
+	configuration, _, err := loadLifecycleCommandWithEnvironment(launch.Mode.String(), "run", managedConfigArguments(lifecycle.ServiceSpec(launch)), input)
+	if err != nil {
+		return err
+	}
+	return configuration.validateRuntime()
+}
+
 // loadConfiguration loads the mode's configuration from fs.
 func (f *lifecycleFlags) loadConfiguration(fs *pflag.FlagSet) (*lifecycleConfiguration, error) {
 	role := f.role
@@ -324,6 +356,13 @@ func (f *lifecycleFlags) loadConfiguration(fs *pflag.FlagSet) (*lifecycleConfigu
 			}, nil
 		}
 	case lifecycle.RoleSolo, lifecycle.RoleDev:
+		if f.verb != "run" {
+			configuration.dataDirectory, err = solo.SelectParsedDataDirectory(f.solo, fs)
+			if err != nil {
+				return nil, err
+			}
+			break
+		}
 		// Only a starting instance reads it: its Worker links this binary for
 		// the processes that it spawns.
 		f.soloConfig.ControlCLI = controlCLIExecutable()

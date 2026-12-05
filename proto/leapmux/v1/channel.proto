@@ -41,7 +41,7 @@ message GetWorkerHandshakeParamsRequest {
 // worker.proto), the hub pins it, and the worker repeats it in each
 // WorkerHello.
 message WorkerPublicKeys {
-  bytes x25519 = 1; // Static X25519 key for Noise_NK.
+  bytes p521 = 1;   // Static P-521 public point in uncompressed SEC 1 format (133 bytes).
   bytes mlkem = 2;  // ML-KEM-1024 key for handshake and rekey encapsulation.
   bytes slhdsa = 3; // SLH-DSA-SHAKE-256f key for post-quantum authentication.
 }
@@ -59,18 +59,17 @@ message GetWorkerHandshakeParamsResponse {
 // EncryptionMode specifies which E2EE handshake protocol the Worker uses.
 enum EncryptionMode {
   ENCRYPTION_MODE_UNSPECIFIED = 0;    // Never valid: the hub refuses a WorkerHello that carries it
-  ENCRYPTION_MODE_CLASSIC = 1;        // Classic Noise_NK with static ML-KEM authentication
-  ENCRYPTION_MODE_POST_QUANTUM = 2;   // Hybrid PQ Noise_NK (X25519 + ML-KEM + SLH-DSA)
+  ENCRYPTION_MODE_POST_QUANTUM = 1;   // Signed hybrid Noise_NK with P-521, ML-KEM-1024, and SLH-DSA.
 }
 
 message OpenChannelRequest {
   string worker_id = 1;
-  bytes handshake_payload = 2; // Noise_NK handshake message 1
+  bytes handshake_payload = 2; // Mode ID (uint32 big-endian) followed by Noise_NK message 1.
 }
 
 message OpenChannelResponse {
   string channel_id = 1;
-  bytes handshake_payload = 2; // Noise_NK handshake message 2
+  bytes handshake_payload = 2; // Echoed mode ID (uint32 big-endian) followed by Noise_NK message 2.
   string user_id = 3; // Authenticated identity the Worker received from the Hub
   // Negotiated application payload budget (bytes). Effective =
   // min(hub max_message_size, worker max_message_size). Clients adopt this
@@ -94,7 +93,7 @@ message CloseChannelResponse {}
 message ChannelOpenRequest {
   string channel_id = 1;
   string user_id = 2; // Hub tells Worker who opened the channel
-  bytes handshake_payload = 3;
+  bytes handshake_payload = 3; // Relayed unchanged, including the four-byte mode ID.
   // Hub's resolved max_message_size (application payload budget). Worker
   // takes min(this, its own config) as the effective per-channel budget.
   uint64 max_message_size = 4;
@@ -221,30 +220,28 @@ message InnerMessage {
 // RekeyRequest asks the peer to rotate receive keys after this frame. The
 // initiator keeps encrypting under the current key until RekeyAck or
 // RekeyReject arrives (the send barrier is released across the round trip, not
-// held across it), so traffic keeps flowing during the rekey. Both modes mix a
-// fresh X25519 secret into the next keys. Post-quantum channels also mix two
-// fresh ML-KEM secrets. The current cipher authenticates the InnerMessage
+// held across it), so traffic keeps flowing during the rekey. The signed hybrid
+// suite mixes fresh P-521 and two fresh ML-KEM secrets into the next keys.
+// The current cipher authenticates the InnerMessage
 // that contains this request.
 message RekeyRequest {
-  // Fresh X25519 ephemeral public key (32 bytes).
+  // Fresh uncompressed SEC 1 P-521 public point (133 bytes).
   bytes dh_pub = 1;
   // ML-KEM-1024 ciphertext for the Worker's static ML-KEM key (1568 bytes).
-  // Empty on a classic channel.
   bytes mlkem_static_ct = 2;
   // Fresh ML-KEM-1024 encapsulation key of the initiator (1568 bytes). The
-  // Worker encapsulates to it in RekeyAck. Empty on a classic channel.
+  // Worker encapsulates to it in RekeyAck.
   bytes mlkem_ephemeral_pub = 3;
 }
 
 // RekeyAck commits the rekey: sender rotated receive, will rotate send
 // after this frame; receiver rotates both directions on receipt. dh_pub carries
-// the responder's fresh ephemeral X25519 public key, which the initiator pairs
+// the responder's fresh P-521 public point, which the initiator pairs
 // with its own ephemeral private key to complete the DH agreement.
 message RekeyAck {
-  // Fresh X25519 ephemeral public key (32 bytes).
+  // Fresh uncompressed SEC 1 P-521 public point (133 bytes).
   bytes dh_pub = 1;
   // ML-KEM-1024 ciphertext for RekeyRequest.mlkem_ephemeral_pub (1568 bytes).
-  // Empty on a classic channel.
   bytes mlkem_ephemeral_ct = 2;
 }
 

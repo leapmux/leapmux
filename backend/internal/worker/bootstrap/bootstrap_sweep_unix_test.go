@@ -26,7 +26,7 @@ func TestNewControlIPCFactory_SweepsLeftoverSockets(t *testing.T) {
 	require.NoError(t, err)
 	listener.SetUnlinkOnClose(false)
 	require.NoError(t, listener.Close())
-	_, _, _ = wireForTestWithKeypair(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, func(p *Params) { p.DataDir = dataDir })
+	_, _, _ = wireForTestWithKeypair(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) { p.DataDir = dataDir })
 	_, err = os.Lstat(path)
 	assert.ErrorIs(t, err, os.ErrNotExist)
 }

@@ -1,5 +1,7 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { keyFingerprintHex } from '~/lib/fingerprint'
+import { testKeyPinHex } from '~/test-support/keyPins'
 import { KeyPinMismatchDialog } from './KeyPinMismatchDialog'
 
 // jsdom does not implement the native dialog methods. These spies keep the open
@@ -16,37 +18,25 @@ beforeEach(() => {
 })
 
 describe('KeyPinMismatchDialog', () => {
+  const expectedKey = testKeyPinHex('10')
+  const announcedKey = testKeyPinHex('11')
   const renderDialog = (resolve: (decision: 'accept' | 'reject') => void) =>
     render(() => (
       <KeyPinMismatchDialog
         workerId="w-1"
-        expectedFingerprint="deep-idea-obey-tack"
-        actualFingerprint="bold-cave-iron-moss"
+        expectedPublicKeyHex={expectedKey}
+        actualPublicKeyHex={announcedKey}
         resolve={resolve}
       />
     ))
 
-  it('states that a worker keeps its keys while it stays registered', () => {
+  it('shows both full key bundles and their SHA-256 digests', () => {
     renderDialog(() => {})
-    expect(screen.getByTestId('key-pin-mismatch-dialog')).toHaveTextContent(
-      'differs from the key pinned for it at an earlier connection',
-    )
-    expect(screen.getByTestId('key-pin-mismatch-dialog')).toHaveTextContent(
-      'A worker keeps its keys for as long as it stays registered',
-    )
-  })
-
-  it('tells the user to accept only against the fingerprint the worker logs', () => {
-    renderDialog(() => {})
-    expect(screen.getByTestId('key-pin-mismatch-dialog')).toHaveTextContent(
-      'Accept only after you confirm that the Actual fingerprint matches the one the worker logs when it starts',
-    )
-  })
-
-  it('shows both fingerprints', () => {
-    renderDialog(() => {})
-    expect(screen.getByTestId('expected-fingerprint')).toHaveTextContent('deep-idea-obey-tack')
-    expect(screen.getByTestId('actual-fingerprint')).toHaveTextContent('bold-cave-iron-moss')
+    expect(screen.getByTestId('key-pin-mismatch-dialog')).toHaveTextContent('Worker console')
+    expect(screen.getByTestId('expected-public-key')).toHaveTextContent(expectedKey)
+    expect(screen.getByTestId('actual-public-key')).toHaveTextContent(announcedKey)
+    expect(screen.getByTestId('expected-fingerprint')).toHaveTextContent(keyFingerprintHex(expectedKey))
+    expect(screen.getByTestId('actual-fingerprint')).toHaveTextContent(keyFingerprintHex(announcedKey))
   })
 
   it('resolves reject on a click', () => {

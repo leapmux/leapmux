@@ -317,7 +317,7 @@ describe('useWorkerSection', () => {
     }
     const stopped = {
       ...live,
-      keyMismatch: { expectedFingerprint: 'expected', presentedFingerprint: 'presented' },
+      keyMismatch: { expectedPublicKeyHex: 'expected', presentedPublicKeyHex: 'presented' },
     }
     mockListTunnels
       .mockResolvedValueOnce({

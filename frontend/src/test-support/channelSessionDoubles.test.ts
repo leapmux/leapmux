@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { X25519_PUBLIC_KEY_SIZE } from '~/generated/contracts/wire'
-import { blankClassicHandshakeState, blankHybridHandshakeState, createTestSession } from './channelSessionDoubles'
+import { P521_PRIVATE_KEY_SIZE } from '~/generated/contracts/wire'
+import { blankHybridHandshakeState, createTestSession } from './channelSessionDoubles'
 
 const EMPTY = new Uint8Array(0)
 
@@ -47,14 +47,14 @@ describe('createTestSession', () => {
     const { initiator, responder } = createTestSession()
     responder.receive.decrypt(EMPTY, initiator.send.encrypt(EMPTY, new Uint8Array([1])))
 
-    initiator.send.rekeyWithSecret(new Uint8Array(32), null, false)
+    initiator.send.rekeyWithSecret(new Uint8Array(32), new Uint8Array(64), false)
     expect(initiator.send.nonce()).toBe(0)
     const rekeyed = initiator.send.encrypt(EMPTY, new Uint8Array([5]))
     // The same plaintext at the same nonce under the key before the rekey.
     expect(rekeyed).not.toEqual(createTestSession().initiator.send.encrypt(EMPTY, new Uint8Array([5])))
     // A failed decrypt leaves the nonce, so the same frame decrypts after the rekey.
     expect(() => responder.receive.decrypt(EMPTY, rekeyed)).toThrow('invalid tag')
-    responder.receive.rekeyWithSecret(new Uint8Array(32), null, true)
+    responder.receive.rekeyWithSecret(new Uint8Array(32), new Uint8Array(64), true)
 
     expect(responder.receive.nonce()).toBe(0)
     expect(responder.receive.decrypt(EMPTY, rekeyed)).toEqual(new Uint8Array([5]))
@@ -65,19 +65,10 @@ describe('blankHybridHandshakeState', () => {
   it('holds zero secrets of the real sizes', () => {
     const state = blankHybridHandshakeState()
 
-    expect(state.e.privateKey).toEqual(new Uint8Array(X25519_PUBLIC_KEY_SIZE))
+    expect(state.e.privateKey).toEqual(new Uint8Array(P521_PRIVATE_KEY_SIZE))
     expect(state.mlkemEphemeralSecretKey.byteLength).toBe(3168)
     expect(state.slhdsaPublicKey.byteLength).toBe(64)
     expect(state.ss.k).toEqual(new Uint8Array(32))
     expect(() => state.ss.clear()).not.toThrow()
-  })
-})
-
-describe('blankClassicHandshakeState', () => {
-  it('holds zero secrets of the real sizes', () => {
-    const state = blankClassicHandshakeState()
-
-    expect(state.e.privateKey).toEqual(new Uint8Array(X25519_PUBLIC_KEY_SIZE))
-    expect(state.ss.ck.byteLength).toBe(64)
   })
 })

@@ -303,8 +303,8 @@ func TestHandleListTunnelsReportsStoppedKeyMismatchRows(t *testing.T) {
 			ID: "t-stopped", WorkerID: "w1", Type: "port_forward",
 			BindAddr: "127.0.0.1", BindPort: 1234,
 			KeyMismatch: &TunnelKeyMismatch{
-				ExpectedFingerprint:  "able-arch-bird-clay",
-				PresentedFingerprint: "fern-golf-harp-iris",
+				ExpectedPublicKeyHex:  "able-arch-bird-clay",
+				PresentedPublicKeyHex: "fern-golf-harp-iris",
 			},
 		},
 		expect: channelExpectation{userID: testTunnelOwner},
@@ -330,8 +330,8 @@ func TestHandleListTunnelsReportsStoppedKeyMismatchRows(t *testing.T) {
 	tunnels := resp.GetListTunnels().GetTunnels()
 	require.Len(t, tunnels, 1, "a listing only reports the requesting owner's rows")
 	require.NotNil(t, tunnels[0].GetKeyMismatch())
-	assert.Equal(t, "able-arch-bird-clay", tunnels[0].GetKeyMismatch().GetExpectedFingerprint())
-	assert.Equal(t, "fern-golf-harp-iris", tunnels[0].GetKeyMismatch().GetPresentedFingerprint())
+	assert.Equal(t, "able-arch-bird-clay", tunnels[0].GetKeyMismatch().GetExpectedPublicKeyHex())
+	assert.Equal(t, "fern-golf-harp-iris", tunnels[0].GetKeyMismatch().GetPresentedPublicKeyHex())
 
 	// A listing that specifies no user is refused rather than answered for one owner.
 	output.Reset()

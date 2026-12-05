@@ -465,7 +465,7 @@ func (h *sshGatewayHarness) managerForWorker(workerID string) *channel.Manager {
 	if m := h.managers[workerID]; m != nil {
 		return m
 	}
-	m := channel.NewManager(workerID, h.key, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, h.sendToClient, h.trySendToClient, 0, 0)
+	m := channel.NewManager(workerID, h.key, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, h.sendToClient, h.trySendToClient, 0, 0)
 	if gw, ok := h.gateways[workerID]; ok {
 		m.SetDispatcher(gw.buildDispatcherWithSysInfo(func(ctx context.Context) {
 			h.mu.Lock()
@@ -561,7 +561,7 @@ func (h *sshGatewayHarness) GetWorkerHandshakeParams(ctx context.Context, req *l
 	}
 	return &leapmuxv1.GetWorkerHandshakeParamsResponse{
 		Keys:           h.keys,
-		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC,
+		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
 	}, nil
 }
 
@@ -2079,7 +2079,7 @@ func TestListManagedSshHosts_ZeroGatewaySkipsDuplicateListWorkers(t *testing.T) 
 	assert.Equal(t, int32(1), h.listWorkersCalls.Load(), "zero-gateway ssh list must not paginate ListWorkers twice")
 }
 
-func TestCompleteSshTargets_LimitsProbesAndPrioritizesAutoRegistered(t *testing.T) {
+func TestSSHCompletionDiscoveryLimitsProbesAndPrioritizesAutoRegistered(t *testing.T) {
 	gwAuto := newDefaultGateway("gw-z-auto", "Auto GW", true, &leapmuxv1.SshHost{
 		Id:       "ssh-auto-1",
 		WorkerId: "wrk-auto-1",
@@ -2100,8 +2100,15 @@ func TestCompleteSshTargets_LimitsProbesAndPrioritizesAutoRegistered(t *testing.
 	require.NoError(t, err)
 	require.NoError(t, root.PersistentFlags().Set("hub", h.url))
 
-	cands, _ := completeSshTargets(cmd, "", false)
-	assert.Contains(t, strings.Join(cands, "\n"), "auto-box")
+	client, err := controlClientForCompletion(cmd)
+	require.NoError(t, err)
+	// Shell completion sets a short real-time budget. Use the same probe cap
+	// here with a test deadline so CPU load cannot decide the ranking result.
+	discovery, err := discoverSshGatewaysWithOptions(testutil.DeadlineContext(t), client, true,
+		sshCompletionMaxProbedWorkers, workerProbeOptions{limit: sshCompletionMaxProbedWorkers})
+	require.NoError(t, err)
+	require.Len(t, discovery.Hosts, 1)
+	assert.Equal(t, "auto-box", discovery.Hosts[0].Host.GetConfig().GetTarget())
 	assert.LessOrEqual(t, h.opens.Load(), int32(4), "interactive completion must cap probed Workers instead of dialing all 11")
 }
 

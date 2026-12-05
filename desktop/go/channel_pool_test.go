@@ -470,9 +470,9 @@ func TestChannelPool_KeyedByExpectation(t *testing.T) {
 	first, err := p.getOrOpen(context.Background(), p.currentEpoch(), hubURL, workerID, expectA)
 	require.NoError(t, err)
 	shared, err := p.getOrOpen(context.Background(), p.currentEpoch(), hubURL, workerID,
-		channelExpectation{userID: "user-a", keysHex: strings.ToUpper(testExpectedWorkerKeysHex)})
+		channelExpectation{userID: "user-a", keysHex: testExpectedWorkerKeysHex})
 	require.NoError(t, err)
-	assert.Same(t, first, shared, "identical key bytes with different hex case share one channel")
+	assert.Same(t, first, shared, "identical expectations share one channel")
 	assert.Equal(t, 1, openCalls)
 
 	otherUser, err := p.getOrOpen(context.Background(), p.currentEpoch(), hubURL, workerID,
@@ -488,7 +488,7 @@ func TestChannelPool_KeyedByExpectation(t *testing.T) {
 	assert.Equal(t, 3, openCalls)
 }
 
-func TestChannelPool_SharesOpeningAcrossHexCase(t *testing.T) {
+func TestChannelPool_SharesOpeningForIdenticalExpectations(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := newChannelPool(nil)
 		defer func() { p.rotate().close() }()
@@ -500,16 +500,16 @@ func TestChannelPool_SharesOpeningAcrossHexCase(t *testing.T) {
 			ch, _ := newTestManagedChannel()
 			return ch, nil
 		}
-		get := func(keysHex string, result chan<- *managedChannel) {
+		get := func(result chan<- *managedChannel) {
 			ch, err := p.getOrOpen(context.Background(), p.currentEpoch(), "http://hub", "worker",
-				channelExpectation{userID: "user-a", keysHex: keysHex})
+				channelExpectation{userID: "user-a", keysHex: testExpectedWorkerKeysHex})
 			assert.NoError(t, err)
 			result <- ch
 		}
 		first, second := make(chan *managedChannel, 1), make(chan *managedChannel, 1)
-		go get(testExpectedWorkerKeysHex, first)
+		go get(first)
 		synctest.Wait()
-		go get(strings.ToUpper(testExpectedWorkerKeysHex), second)
+		go get(second)
 		synctest.Wait()
 		assert.EqualValues(t, 1, opens.Load(), "identical key bytes must join the same open")
 		close(release)
@@ -539,7 +539,7 @@ func TestChannelPool_PassesExpectationOnEveryOpen(t *testing.T) {
 
 	// The pin accepts the expected set and refuses another.
 	commit, err := got.KeyPin.Resolve(context.Background(), "worker",
-		make([]byte, contracts.X25519PublicKeySize),
+		make([]byte, contracts.P521PublicKeySize),
 		make([]byte, contracts.MlkemPublicKeySize),
 		make([]byte, contracts.SlhdsaPublicKeySize))
 	require.Error(t, err, "a pin built from the expectation refuses other keys")
@@ -556,11 +556,22 @@ func TestChannelPool_RefusesInvalidExpectation(t *testing.T) {
 		return nil, errors.New("unexpected open")
 	}
 
-	_, err := p.getOrOpen(context.Background(), p.currentEpoch(), "http://hub", "worker",
-		channelExpectation{userID: "user-a", keysHex: "zz"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "decode the expected worker keys")
-	assert.Zero(t, openCalls.Load(), "an invalid expectation must fail before the open starts")
+	for _, tc := range []struct {
+		name    string
+		keysHex string
+		message string
+	}{
+		{"short", "zz", "the expected worker keys are 2 hexadecimal characters"},
+		{"malformed", testExpectedWorkerKeysHex[:len(testExpectedWorkerKeysHex)-2] + "zz", "the expected worker keys must use lowercase hexadecimal"},
+		{"uppercase", strings.ToUpper(testExpectedWorkerKeysHex), "the expected worker keys must use lowercase hexadecimal"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := p.getOrOpen(context.Background(), p.currentEpoch(), "http://hub", "worker",
+				channelExpectation{userID: "user-a", keysHex: tc.keysHex})
+			require.ErrorContains(t, err, tc.message)
+			assert.Zero(t, openCalls.Load(), "an invalid expectation must fail before the open starts")
+		})
+	}
 }
 
 // live compares the admitted epoch even on a cache HIT: a tunnel admitted

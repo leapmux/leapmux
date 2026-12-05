@@ -8,6 +8,7 @@ import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Alert } from '~/components/common/Alert'
 import { Dialog } from '~/components/common/Dialog'
 import { Icon } from '~/components/common/Icon'
+import { KeyMaterialValue } from '~/components/common/KeyMaterial'
 import { Spinner } from '~/components/common/Spinner'
 import { SshErrorCode } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { errorText } from '~/styles/shared.css'
@@ -82,9 +83,7 @@ export const SshHostKeyDialog: Component<SshHostKeyDialogProps> = (props) => {
                   {props.keyType || 'unknown'}
                 </span>
                 <span class={styles.detailLabel}>Fingerprint</span>
-                <code class={styles.detailValue} data-testid="ssh-host-key-fingerprint">
-                  {props.fingerprint}
-                </code>
+                <KeyMaterialValue class={styles.detailValue} testId="ssh-host-key-fingerprint" value={props.fingerprint} />
               </div>
             </>
           )}
@@ -103,9 +102,11 @@ export const SshHostKeyDialog: Component<SshHostKeyDialogProps> = (props) => {
           <Show when={presentedSummary()}>
             <div class={styles.detailsList}>
               <span class={styles.detailLabel}>Presented</span>
-              <code class={styles.detailValue} data-testid="ssh-host-key-presented">
-                {presentedSummary()}
-              </code>
+              <span class={styles.detailValue} data-testid="ssh-host-key-presented">
+                {props.keyType}
+                <Show when={props.keyType && props.fingerprint}>{' '}</Show>
+                <KeyMaterialValue value={props.fingerprint} />
+              </span>
             </div>
           </Show>
 

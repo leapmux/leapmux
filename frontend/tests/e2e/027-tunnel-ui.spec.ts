@@ -5,9 +5,10 @@ import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { decodeProxyResponse } from '~/api/platformBridge'
 import { TAURI_EVENT_TUNNELS_CHANGED } from '../../src/generated/contracts/desktop'
-import { MLKEM_PUBLIC_KEY_SIZE, SLHDSA_PUBLIC_KEY_SIZE, X25519_PUBLIC_KEY_SIZE } from '../../src/generated/contracts/wire'
+import { MLKEM_PUBLIC_KEY_SIZE, P521_PUBLIC_KEY_SIZE, SLHDSA_PUBLIC_KEY_SIZE } from '../../src/generated/contracts/wire'
 import { accountStorageKey, KEY_KEY_PINS, storageAccountFor } from '../../src/lib/browserStorage'
 import { keyFingerprintHex } from '../../src/lib/fingerprint'
+import { testKeyPinHex } from '../../src/test-support/keyPins'
 import { test } from './fixtures'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
@@ -23,7 +24,7 @@ import { expandSidebarSection, loginViaToken, openWorkspace, sidebarSectionHeade
 // load so the UI renders the tunnel entrypoints at initial render time.
 
 type NativeCreate = TunnelConfig & { expectedWorkerKeysHex: string, expectedUserId: string, channelEpoch: string }
-const EXPECTED_KEY_HEX_LENGTH = 2 * (X25519_PUBLIC_KEY_SIZE + MLKEM_PUBLIC_KEY_SIZE + SLHDSA_PUBLIC_KEY_SIZE)
+const EXPECTED_KEY_HEX_LENGTH = 2 * (P521_PUBLIC_KEY_SIZE + MLKEM_PUBLIC_KEY_SIZE + SLHDSA_PUBLIC_KEY_SIZE)
 
 interface DesktopTunnelHarness {
   creates: NativeCreate[]
@@ -322,20 +323,31 @@ test.describe('Tunnel UI', () => {
     await expect(dialog).toBeVisible()
   })
 
-  test('shows the native fingerprints when an initial creation is refused', async ({ page }) => {
-    await page.evaluate(() => {
+  test('keeps the footer reachable on a short viewport when a Worker key refuses Create', async ({ page }, testInfo) => {
+    const expected = testKeyPinHex('10')
+    const announced = testKeyPinHex('11')
+    await page.evaluate(({ expected, announced }) => {
       const { __desktopTunnels } = window as unknown as { __desktopTunnels: DesktopTunnelHarness }
-      __desktopTunnels.failNextCreate({ expectedFingerprint: 'able-arch-bird-clay', presentedFingerprint: 'fern-golf-harp-iris' })
-    })
+      __desktopTunnels.failNextCreate({ expectedPublicKeyHex: expected, presentedPublicKeyHex: announced })
+    }, { expected, announced })
     const { workersSection, dialog } = await openAddTunnelDialog(page)
     await dialog.getByTestId('target-port').fill('3000')
     await dialog.getByTestId('tunnel-create').click()
 
     await expect(dialog.getByTestId('tunnel-key-mismatch')).toContainText('The Hub reported a different Worker key.')
-    await expect(dialog.getByTestId('tunnel-expected-fingerprint')).toHaveText('able-arch-bird-clay')
-    await expect(dialog.getByTestId('tunnel-presented-fingerprint')).toHaveText('fern-golf-harp-iris')
-    await expect(dialog.getByTestId('tunnel-create')).toBeDisabled()
-    await expect(dialog.getByTestId('tunnel-verify-key')).toBeVisible()
+    await expect(dialog.getByTestId('tunnel-cancel')).toBeEnabled()
+    await dialog.screenshot({
+      path: testInfo.outputPath('add-tunnel-key-refusal-desktop.png'),
+    })
+    await page.setViewportSize({ width: 420, height: 430 })
+    await expect(dialog.getByTestId('tunnel-cancel')).toBeInViewport({ ratio: 1 })
+    await expect(dialog.getByTestId('tunnel-verify-key')).toBeInViewport({ ratio: 1 })
+    const scrollable = dialog.locator('form > section')
+    expect(await scrollable.evaluate(section => section.scrollHeight > section.clientHeight)).toBe(true)
+    await expect(dialog.getByTestId('tunnel-create')).toHaveCount(0)
+    await dialog.screenshot({
+      path: testInfo.outputPath('add-tunnel-key-refusal.png'),
+    })
     await expect(workersSection.getByText(/127\.0\.0\.1:3000/)).toHaveCount(0)
   })
 
@@ -352,10 +364,10 @@ test.describe('Tunnel UI', () => {
 
     const original = (await createArguments(page))[0]!
     const realFingerprint = keyFingerprintHex(original.expectedWorkerKeysHex)
-    const firstAnnouncedKey = 'aa'.repeat(original.expectedWorkerKeysHex.length / 2)
+    const firstAnnouncedKey = testKeyPinHex('17')
     const firstMismatch = {
-      expectedFingerprint: realFingerprint,
-      presentedFingerprint: keyFingerprintHex(firstAnnouncedKey),
+      expectedPublicKeyHex: original.expectedWorkerKeysHex,
+      presentedPublicKeyHex: firstAnnouncedKey,
     }
     await changePin(page, account, workerId, firstAnnouncedKey)
     await page.evaluate((mismatch) => {
@@ -364,12 +376,14 @@ test.describe('Tunnel UI', () => {
     }, firstMismatch)
 
     const stopped = workersSection.getByTestId('tunnel-stopped')
-    await expect(stopped.getByTestId('tunnel-expected-fingerprint')).toHaveText(firstMismatch.expectedFingerprint)
-    await expect(stopped.getByTestId('tunnel-presented-fingerprint')).toHaveText(firstMismatch.presentedFingerprint)
     const verify = stopped.getByTestId('tunnel-verify-key')
     const prompt = page.getByTestId('key-pin-mismatch-dialog')
     await verify.click()
     await expect(prompt).toBeVisible()
+    await expect(prompt.getByTestId('expected-public-key')).toHaveText(firstAnnouncedKey)
+    await expect(prompt.getByTestId('actual-public-key')).toHaveText(original.expectedWorkerKeysHex)
+    await expect(prompt.getByTestId('expected-fingerprint')).toHaveText(keyFingerprintHex(firstAnnouncedKey))
+    await expect(prompt.getByTestId('actual-fingerprint')).toHaveText(realFingerprint)
     await prompt.getByTestId('key-pin-reject').click()
     await expect(stopped.getByTestId('tunnel-verify-error')).toContainText('key was rejected')
     await verify.click()
@@ -383,11 +397,11 @@ test.describe('Tunnel UI', () => {
     expect(await createArguments(page)).toEqual([original])
     expect((await readPin(page, account, workerId))?.publicKeyHex).toBe(original.expectedWorkerKeysHex)
 
-    const changedAfterApproval = 'bb'.repeat(original.expectedWorkerKeysHex.length / 2)
+    const changedAfterApproval = testKeyPinHex('18')
     await changePin(page, account, workerId, changedAfterApproval)
     await dialog.getByTestId('tunnel-create').click()
     await expect(dialog.getByTestId('tunnel-create-error')).toHaveText('The approved Worker key changed or was removed. Verify the Worker key again.')
-    await expect(dialog.getByTestId('tunnel-create')).toBeDisabled()
+    await expect(dialog.getByTestId('tunnel-create')).toHaveCount(0)
     expect(await createArguments(page)).toEqual([original])
     expect((await readPin(page, account, workerId))?.publicKeyHex).toBe(changedAfterApproval)
 
@@ -402,22 +416,22 @@ test.describe('Tunnel UI', () => {
     expect(await createArguments(page)).toEqual([original, original])
     await expect(workersSection.getByText('[::1]:9443 → internal.example:8443', { exact: true })).toHaveCount(2)
 
-    const laterAnnouncedKey = 'cc'.repeat(original.expectedWorkerKeysHex.length / 2)
+    const laterAnnouncedKey = testKeyPinHex('19')
     const laterMismatch = {
-      expectedFingerprint: realFingerprint,
-      presentedFingerprint: keyFingerprintHex(laterAnnouncedKey),
+      expectedPublicKeyHex: original.expectedWorkerKeysHex,
+      presentedPublicKeyHex: laterAnnouncedKey,
     }
-    expect(laterMismatch.presentedFingerprint).not.toBe(firstMismatch.presentedFingerprint)
+    expect(laterMismatch.presentedPublicKeyHex).not.toBe(firstMismatch.presentedPublicKeyHex)
     await changePin(page, account, workerId, laterAnnouncedKey)
     await page.evaluate((mismatch) => {
       const { __desktopTunnels } = window as unknown as { __desktopTunnels: DesktopTunnelHarness }
       __desktopTunnels.stopTunnel('tunnel-2', mismatch)
     }, laterMismatch)
-    const laterStopped = workersSection.getByTestId('tunnel-stopped').filter({ hasText: laterMismatch.presentedFingerprint })
-    await expect(laterStopped.getByTestId('tunnel-expected-fingerprint')).toHaveText(realFingerprint)
-    await expect(laterStopped.getByTestId('tunnel-presented-fingerprint')).toHaveText(laterMismatch.presentedFingerprint)
+    const stoppedRows = workersSection.getByTestId('tunnel-stopped')
+    await expect(stoppedRows).toHaveCount(2)
+    const laterStopped = stoppedRows.last()
     await laterStopped.getByTestId('tunnel-verify-key').click()
-    await expect(prompt.getByTestId('expected-fingerprint')).toHaveText(laterMismatch.presentedFingerprint)
+    await expect(prompt.getByTestId('expected-fingerprint')).toHaveText(keyFingerprintHex(laterMismatch.presentedPublicKeyHex))
     await expect(prompt.getByTestId('actual-fingerprint')).toHaveText(realFingerprint)
     await acceptWorkerKeyReview(prompt)
     await expect(dialog.getByTestId('tunnel-create')).toBeEnabled()

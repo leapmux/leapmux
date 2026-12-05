@@ -31,6 +31,7 @@ import { Scope } from '../src/generated/proto/leapmux/v1/scope_pb'
 import { TabFileViewMode, TabInsertion } from '../src/generated/proto/leapmux/v1/tab_creation_pb'
 import { WorkerTerminalService } from '../src/generated/proto/leapmux/v1/terminal_pb'
 import { accountStorageKey, KEY_KEY_PINS, storageAccountFor } from '../src/lib/browserStorage'
+import { testKeyPinHex } from '../src/test-support/keyPins'
 import { agentOpenOptions } from '../tests/e2e/agentSettings'
 import { closeTestChannels, createWorkspaceViaAPI, deleteWorkspaceViaAPI, elevatedAdminSessionViaAPI, getTestChannel, listWorkersViaAPI, mintRegistrationKeyViaAPI, openAgentViaAPI, waitForNewOnlineWorkerViaAPI } from '../tests/e2e/helpers/api'
 import { EPISODE_HEADER, EPISODE_HEADER_BACK, EPISODE_HEADER_TOGGLE, OUTLINE, OUTLINE_CLOSE, OUTLINE_EPISODE, OUTLINE_EPISODE_TOGGLE, READ_DIVIDER, READ_MARKER_PILL } from '../tests/e2e/helpers/chatOutline'
@@ -1227,10 +1228,10 @@ async function captureSecurityAndLauncherViews(
       const existing = pins[workerId]
       if (!existing)
         throw new Error(`key-pin missing for worker ${workerId}`)
-      const flipped = (existing.publicKeyHex[0] === 'a'
-        ? 'b'
-        : 'a') + existing.publicKeyHex.slice(1)
-      pins[workerId] = { ...existing, publicKeyHex: flipped }
+      pins[workerId] = {
+        ...existing,
+        publicKeyHex: testKeyPinHex('17'),
+      }
       await writeEntry(mismatchPage, storedKey, pins, row.e)
 
       await mismatchPage.reload({ waitUntil: 'domcontentloaded' })

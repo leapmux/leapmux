@@ -25,6 +25,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/workermgr"
 	"github.com/leapmux/leapmux/internal/metrics"
+	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/sendq"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -911,11 +912,8 @@ func validateWorkerHello(msg *leapmuxv1.ConnectRequest) (*leapmuxv1.WorkerHello,
 	if err := workerkeys.Validate(hello.GetKeys()); err != nil {
 		return nil, err
 	}
-	switch mode := hello.GetEncryptionMode(); mode {
-	case leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
-		leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC:
-	default:
-		return nil, fmt.Errorf("hello encryption mode %s is not supported", mode)
+	if _, err := noiseutil.ProtocolNameForMode(hello.GetEncryptionMode()); err != nil {
+		return nil, fmt.Errorf("invalid Worker hello: %w", err)
 	}
 	return hello, nil
 }

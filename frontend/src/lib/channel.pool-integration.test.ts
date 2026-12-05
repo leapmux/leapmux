@@ -5,7 +5,7 @@ import { DEFAULT_MAX_MESSAGE_SIZE } from '~/generated/contracts/wire'
 import { InnerMessageSchema } from '~/generated/proto/leapmux/v1/channel_pb'
 import { WatchEventsRequestSchema } from '~/generated/proto/leapmux/v1/watch_pb'
 import { deferred } from '~/test-support/async'
-import { blankClassicHandshakeState } from '~/test-support/channelSessionDoubles'
+import { blankHybridHandshakeState } from '~/test-support/channelSessionDoubles'
 import { makeIdentitySession } from '~/test-support/identitySession'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { WorkerWatchService } from '../generated/proto/leapmux/v1/watch_pb'
@@ -411,11 +411,11 @@ describe('ChannelManager getOrOpenChannel deduplication', () => {
 
     const cm = newTestChannelManager(transport, {
       session: {
-        classicHandshake1: (_workerId: string, _keys: unknown) => ({
+        handshake1: () => ({
           message1: new Uint8Array(48),
-          handshakeState: blankClassicHandshakeState(),
+          handshakeState: blankHybridHandshakeState(),
         }),
-        classicHandshake2: () => makeIdentitySession(),
+        handshake2: async () => makeIdentitySession(),
       },
       keyPins: acceptingKeyPins(),
     })
@@ -456,11 +456,11 @@ describe('ChannelManager getOrOpenChannel deduplication', () => {
 
     const cm = newTestChannelManager(transport, {
       session: {
-        classicHandshake1: (_workerId: string, _keys: unknown) => ({
+        handshake1: () => ({
           message1: new Uint8Array(48),
-          handshakeState: blankClassicHandshakeState(),
+          handshakeState: blankHybridHandshakeState(),
         }),
-        classicHandshake2: () => makeIdentitySession(),
+        handshake2: async () => makeIdentitySession(),
       },
       keyPins: acceptingKeyPins(),
     })

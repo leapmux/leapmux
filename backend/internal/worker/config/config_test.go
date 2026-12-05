@@ -372,6 +372,15 @@ func helpSectionOf(t *testing.T, output, flagLine string) string {
 }
 
 func TestValidate(t *testing.T) {
+	t.Run("invalid encryption mode leaves no data directory", func(t *testing.T) {
+		for _, mode := range []string{"classic", "post-quantm", " "} {
+			dataDir := filepath.Join(t.TempDir(), "not-created")
+			cfg := &Config{DataDir: dataDir, EncryptionMode: mode}
+			assert.ErrorContains(t, cfg.Validate(), "encryption mode")
+			assert.NoDirExists(t, dataDir)
+		}
+	})
+
 	t.Run("valid config creates data dir", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		dataDir := filepath.Join(tmpDir, "data")

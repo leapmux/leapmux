@@ -1,7 +1,11 @@
 import type { Page } from '@playwright/test'
+import { Buffer } from 'node:buffer'
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { expect } from '@playwright/test'
-import { MLKEM_PUBLIC_KEY_SIZE, SLHDSA_PUBLIC_KEY_SIZE, X25519_PUBLIC_KEY_SIZE } from '../../src/generated/contracts/wire'
+import { MLKEM_PUBLIC_KEY_SIZE, P521_PUBLIC_KEY_SIZE, SLHDSA_PUBLIC_KEY_SIZE } from '../../src/generated/contracts/wire'
 import { accountStorageKey, KEY_KEY_PINS, storageAccountFor } from '../../src/lib/browserStorage'
+import { testKeyPinHex } from '../../src/test-support/keyPins'
 import { test } from './fixtures'
 import { readEntry, writeEntry } from './helpers/storage'
 import { loginViaToken, openWorkspace, waitForWorkspaceReady } from './helpers/ui'
@@ -31,7 +35,7 @@ async function getKeyPin(page: Page, account: string, workerId: string): Promise
   return pins?.[workerId] ?? null
 }
 
-/** Change one hex digit of the verified key, preserving its width and the row's expiration. */
+/** Replace the pin with a different valid bundle and preserve the row's expiration. */
 async function tamperKeyPin(page: Page, account: string, workerId: string): Promise<string> {
   const storedKey = keyPinsStorageKey(account)
   const row = await readEntry(page, storedKey)
@@ -41,10 +45,7 @@ async function tamperKeyPin(page: Page, account: string, workerId: string): Prom
   const existing = pins[workerId]
   if (existing === undefined)
     throw new Error('the Worker has no stored pin to tamper with')
-  const firstDigit = existing.publicKeyHex[0] === 'a'
-    ? 'b'
-    : 'a'
-  const publicKeyHex = firstDigit + existing.publicKeyHex.slice(1)
+  const publicKeyHex = testKeyPinHex('17')
   pins[workerId] = { ...existing, publicKeyHex }
   await writeEntry(page, storedKey, pins, row.e)
   return publicKeyHex
@@ -69,7 +70,7 @@ test.describe('Key Pinning', () => {
     expect(pin).not.toBeNull()
     expect(pin!.publicKeyHex).toBeTruthy()
     expect(typeof pin!.publicKeyHex).toBe('string')
-    expect(pin!.publicKeyHex).toHaveLength(2 * (X25519_PUBLIC_KEY_SIZE + MLKEM_PUBLIC_KEY_SIZE + SLHDSA_PUBLIC_KEY_SIZE))
+    expect(pin!.publicKeyHex).toHaveLength(2 * (P521_PUBLIC_KEY_SIZE + MLKEM_PUBLIC_KEY_SIZE + SLHDSA_PUBLIC_KEY_SIZE))
     expect(pin!.firstSeen).toBeGreaterThan(0)
   })
 
@@ -108,9 +109,12 @@ test.describe('Key Pinning', () => {
     await expect.poll(() => getKeyPin(page, account, workerId)).not.toBeNull()
     const verifiedKeyHex = (await getKeyPin(page, account, workerId))?.publicKeyHex
     expect(verifiedKeyHex).toBeDefined()
+    await expect(page.getByTestId('key-pin-mismatch-dialog')).toHaveCount(0)
+    const workerKeyLog = (await readFile(leapmuxServer.serverLogPath, 'utf8')).split('\n').slice(0, -1).filter(line => line.startsWith('{')).map(line => JSON.parse(line) as { msg?: string, worker_id?: string, public_key_hex?: string, key_sha256?: string }).find(record => record.msg === 'worker initialized' && record.worker_id === workerId)
+    expect(workerKeyLog?.public_key_hex).toBe(verifiedKeyHex)
 
     // Tamper with the pinned key to trigger a mismatch on next channel open.
-    await tamperKeyPin(page, account, workerId)
+    const oldPublicKey = await tamperKeyPin(page, account, workerId)
 
     // Reload the page to destroy the in-memory ChannelManager and force a new channel open.
     await page.reload()
@@ -119,17 +123,39 @@ test.describe('Key Pinning', () => {
     const dialog = page.locator('[data-testid="key-pin-mismatch-dialog"]')
     await expect(dialog).toBeVisible()
 
-    // The dialog states WHY a mismatch can only come from outside this worker,
-    // and what to check before accepting.
-    await expect(dialog).toContainText('A worker keeps its keys for as long as it stays registered')
-    await expect(dialog).toContainText('Accept only after you confirm')
-
-    // Verify the dialog shows different expected and actual fingerprints.
-    const expectedFp = await page.locator('[data-testid="expected-fingerprint"]').textContent()
-    const actualFp = await page.locator('[data-testid="actual-fingerprint"]').textContent()
-    expect(expectedFp).toBeTruthy()
-    expect(actualFp).toBeTruthy()
-    expect(expectedFp).not.toBe(actualFp)
+    await expect(dialog).toContainText('Worker console')
+    await expect(dialog.getByTestId('expected-public-key')).toHaveText(oldPublicKey)
+    await expect(dialog.getByTestId('expected-fingerprint')).toHaveText(createHash('sha256').update(Buffer.from(oldPublicKey, 'hex')).digest('hex'))
+    await expect(dialog.getByTestId('actual-public-key')).toHaveText(workerKeyLog!.public_key_hex!)
+    await expect(dialog.getByTestId('actual-fingerprint')).toHaveText(workerKeyLog!.key_sha256!)
+    const displayedKey = await dialog.getByTestId('actual-public-key').evaluate((code) => {
+      const groups = Array.from(code.querySelectorAll('span')).slice(0, 3).map((group) => {
+        const style = getComputedStyle(group)
+        return {
+          color: style.color,
+          gap: Number.parseFloat(style.marginInlineEnd),
+          text: group.textContent,
+        }
+      })
+      const selection = window.getSelection()!
+      const range = document.createRange()
+      range.selectNodeContents(code)
+      selection.removeAllRanges()
+      selection.addRange(range)
+      const value = selection.toString()
+      selection.removeAllRanges()
+      return { groups, selected: value }
+    })
+    expect(displayedKey.selected).toBe(workerKeyLog!.public_key_hex)
+    expect(displayedKey.groups.map(group => group.text)).toEqual(verifiedKeyHex!.slice(0, 12).match(/.{4}/g))
+    for (const group of displayedKey.groups) {
+      expect(group.gap).toBeGreaterThan(0)
+    }
+    expect(displayedKey.groups[0]!.color).not.toBe(displayedKey.groups[1]!.color)
+    expect(displayedKey.groups[0]!.color).toBe(displayedKey.groups[2]!.color)
+    await page.setViewportSize({ width: 360, height: 780 })
+    await expect(dialog).toBeVisible()
+    expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
 
     // Click "Accept" (ConfirmButton — requires two clicks).
     const acceptBtn = page.locator('[data-testid="key-pin-accept"]')
@@ -169,10 +195,7 @@ test.describe('Key Pinning', () => {
     const dialog = page.locator('[data-testid="key-pin-mismatch-dialog"]')
     await expect(dialog).toBeVisible()
 
-    // The dialog states WHY a mismatch can only come from outside this worker,
-    // and what to check before accepting.
-    await expect(dialog).toContainText('A worker keeps its keys for as long as it stays registered')
-    await expect(dialog).toContainText('Accept only after you confirm')
+    await expect(dialog).toContainText('Worker console')
 
     // Click "Reject".
     await page.locator('[data-testid="key-pin-reject"]').click()

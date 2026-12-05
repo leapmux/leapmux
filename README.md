@@ -126,7 +126,7 @@ Solo and dev register their embedded Worker automatically. A fresh dev instance 
 The connections use these protocols:
 
 - Frontend↔Hub uses ConnectRPC.
-- Frontend↔Worker uses hybrid post-quantum Noise_NK over one WebSocket that the Hub relays.
+- Frontend↔Worker uses signed hybrid post-quantum Noise_NK over one WebSocket that the Hub relays.
 - Worker↔Hub uses ConnectRPC for registration and one WebSocket for its stream.
 
 The Hub routes traffic but cannot read Frontend↔Worker content.
@@ -888,7 +888,7 @@ See [site/README.md](site/README.md) for the full site structure, media rules, a
 
 - **[Bun](https://bun.sh/)** - Runtime and package manager
 - **[ConnectRPC](https://connectrpc.com/)** - RPC client for browser
-- **[Noble](https://paulmillr.com/noble/)** - Cryptographic primitives for E2EE (X25519, ML-KEM-1024, SLH-DSA, ChaCha20-Poly1305, BLAKE2b)
+- **[Noble](https://paulmillr.com/noble/)** - Cryptographic primitives for E2EE (P-521, ML-KEM-1024, SLH-DSA, ChaCha20-Poly1305, BLAKE2b)
 - **[Lucide](https://lucide.dev/)** - Icon library
 - **[Milkdown](https://milkdown.dev/)** - Markdown editor
 - **[Nitro](https://nitro.build/)** - Static build output and prerendering

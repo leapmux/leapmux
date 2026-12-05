@@ -22,13 +22,14 @@ import (
 
 	"github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/util/tofupins"
+	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 )
 
 func openStore(t *testing.T, path string) *tofupins.Store {
 	t.Helper()
 	s, err := tofupins.Open(tofupins.Options{
 		Path:             path,
-		DirMode:          0o755,
+		DirMode:          0o700,
 		FileMode:         0o644,
 		MismatchHintTmpl: "clear with `test-cli pins remove --worker-id=%s`",
 	})
@@ -60,7 +61,7 @@ func openStoreAt(t *testing.T, path string, clock *time.Time) *tofupins.Store {
 	t.Helper()
 	s, err := tofupins.Open(tofupins.Options{
 		Path:             path,
-		DirMode:          0o755,
+		DirMode:          0o700,
 		FileMode:         0o644,
 		MismatchHintTmpl: "noop %s",
 		Now:              func() time.Time { return *clock },
@@ -101,7 +102,7 @@ func TestStore_OpenCreatesParentDirectoryWithRequestedMode(t *testing.T) {
 	})
 	require.NoError(t, err)
 	// The first commit triggers the file write.
-	require.NoError(t, resolveCommit(t.Context(), s, "worker-1", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), s, "worker-1", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 
 	info, err := os.Stat(dir)
 	require.NoError(t, err)
@@ -116,15 +117,15 @@ func TestStore_ResolveFirstContactRecordsBase64Keys(t *testing.T) {
 	dir := t.TempDir()
 	s := openStore(t, filepath.Join(dir, "pins.json"))
 
-	require.NoError(t, resolveCommit(t.Context(), s, "worker-A", []byte("xkey"), []byte("mkey"), []byte("slkey")))
+	require.NoError(t, resolveCommit(t.Context(), s, "worker-A", workerkeystest.LabeledKeys("xkey").P521, workerkeystest.LabeledKeys("mkey").Mlkem, workerkeystest.LabeledKeys("slkey").Slhdsa))
 
 	snap := snapshot(t, s)
 	require.Len(t, snap, 1)
 	entry, ok := snap["worker-A"]
 	require.True(t, ok)
-	assert.Equal(t, base64.StdEncoding.EncodeToString([]byte("xkey")), entry.X25519PublicKey)
-	assert.Equal(t, base64.StdEncoding.EncodeToString([]byte("mkey")), entry.MlkemPublicKey)
-	assert.Equal(t, base64.StdEncoding.EncodeToString([]byte("slkey")), entry.SlhdsaPublicKey)
+	assert.Equal(t, base64.StdEncoding.EncodeToString(workerkeystest.LabeledKeys("xkey").P521), entry.P521PublicKey)
+	assert.Equal(t, base64.StdEncoding.EncodeToString(workerkeystest.LabeledKeys("mkey").Mlkem), entry.MlkemPublicKey)
+	assert.Equal(t, base64.StdEncoding.EncodeToString(workerkeystest.LabeledKeys("slkey").Slhdsa), entry.SlhdsaPublicKey)
 	assert.False(t, entry.FirstSeenAt.IsZero())
 	assert.False(t, entry.LastUsedAt.IsZero())
 }
@@ -136,13 +137,13 @@ func TestStore_ResolveSecondContactWithMatchingKeysSucceedsAndBumpsLastUsedAt(t 
 	clock := start
 	s := openStoreAt(t, path, &clock)
 
-	require.NoError(t, resolveCommit(t.Context(), s, "w", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), s, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 	first := snapshot(t, s)["w"]
 
 	// Second contact with identical keys must succeed, preserve
 	// FirstSeenAt, and (past the throttle window) bump LastUsedAt.
 	clock = start.Add(20 * time.Minute)
-	require.NoError(t, resolveCommit(t.Context(), s, "w", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), s, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 	second := snapshot(t, s)["w"]
 	assertTime(t, first.FirstSeenAt, second.FirstSeenAt, "FirstSeenAt is immutable after first contact")
 	assertTime(t, start.Add(20*time.Minute), second.LastUsedAt, "LastUsedAt advances past the throttle window")
@@ -151,10 +152,10 @@ func TestStore_ResolveSecondContactWithMatchingKeysSucceedsAndBumpsLastUsedAt(t 
 func TestStore_ResolveMismatchReturnsHintWithWorkerID(t *testing.T) {
 	dir := t.TempDir()
 	s := openStore(t, filepath.Join(dir, "pins.json"))
-	require.NoError(t, resolveCommit(t.Context(), s, "w-A", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), s, "w-A", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 
-	// Different X25519 key for the same worker_id triggers mismatch.
-	err := resolveCommit(t.Context(), s, "w-A", []byte("x-NEW"), []byte("m"), []byte("sl"))
+	// Different P521 key for the same worker_id triggers mismatch.
+	err := resolveCommit(t.Context(), s, "w-A", workerkeystest.LabeledKeys("x-NEW").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "key mismatch")
 	assert.Contains(t, err.Error(), "w-A", "error must surface worker_id so user knows what to clear")
@@ -162,8 +163,8 @@ func TestStore_ResolveMismatchReturnsHintWithWorkerID(t *testing.T) {
 		"error must surface the configured clear-command hint")
 	// Both fingerprints, so an operator can compare them with the one the worker
 	// logs when it starts.
-	assert.Contains(t, err.Error(), "pinned "+noise.CompositeKeyFingerprint([]byte("x"), []byte("m"), []byte("sl")))
-	assert.Contains(t, err.Error(), "presented "+noise.CompositeKeyFingerprint([]byte("x-NEW"), []byte("m"), []byte("sl")))
+	assert.Contains(t, err.Error(), "pinned "+noise.CompositeKeyFingerprint(workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
+	assert.Contains(t, err.Error(), "presented "+noise.CompositeKeyFingerprint(workerkeystest.LabeledKeys("x-NEW").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 	assert.True(t, strings.HasPrefix(err.Error(), "worker w-A key mismatch"),
 		"the error still starts with the worker and the fact: %v", err)
 }
@@ -177,7 +178,7 @@ func TestStore_ResolveMismatchReportsAnUnreadablePinnedKey(t *testing.T) {
 	document := []byte(`{
   "pins": {
     "w-B": {
-      "x25519_public_key": "not!base64",
+      "p521_public_key": "not!base64",
       "mlkem_public_key": "bWxrZW0=",
       "slhdsa_public_key": "c2xoZHNh",
       "first_seen_at": "2024-01-01T00:00:00Z",
@@ -188,14 +189,14 @@ func TestStore_ResolveMismatchReportsAnUnreadablePinnedKey(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, document, 0o600))
 	s := openStore(t, path)
 
-	err := resolveCommit(t.Context(), s, "w-B", []byte("x"), []byte("m"), []byte("sl"))
+	err := resolveCommit(t.Context(), s, "w-B", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa)
 	require.ErrorContains(t, err, "parse pins")
-	assert.ErrorContains(t, err, "x25519_public_key")
+	assert.ErrorContains(t, err, "p521_public_key")
 	assert.ErrorContains(t, err, "Repair the pin file before retrying")
 	var cause base64.CorruptInputError
 	assert.ErrorAs(t, err, &cause)
 	assert.Contains(t, err.Error(), "pinned <unreadable>")
-	assert.Contains(t, err.Error(), "presented "+noise.CompositeKeyFingerprint([]byte("x"), []byte("m"), []byte("sl")))
+	assert.Contains(t, err.Error(), "presented "+noise.CompositeKeyFingerprint(workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 	assert.NotContains(t, err.Error(), "pins remove")
 	after, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -205,11 +206,11 @@ func TestStore_ResolveMismatchReportsAnUnreadablePinnedKey(t *testing.T) {
 func TestStore_ResolveMismatchOnSecondaryKeyTriggersError(t *testing.T) {
 	dir := t.TempDir()
 	s := openStore(t, filepath.Join(dir, "pins.json"))
-	require.NoError(t, resolveCommit(t.Context(), s, "w", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), s, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 
 	// Only the MLKEM key differs; mismatch must still fire (a partial
 	// re-key still indicates the worker's identity has shifted).
-	err := resolveCommit(t.Context(), s, "w", []byte("x"), []byte("m-NEW"), []byte("sl"))
+	err := resolveCommit(t.Context(), s, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m-NEW").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "key mismatch")
 }
@@ -218,7 +219,7 @@ func TestStore_ResolveRequiresWorkerID(t *testing.T) {
 	dir := t.TempDir()
 	s := openStore(t, filepath.Join(dir, "pins.json"))
 
-	_, err := s.Resolve(t.Context(), "", []byte("x"), []byte("m"), []byte("sl"))
+	_, err := s.Resolve(t.Context(), "", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "worker_id required")
 }
@@ -234,7 +235,7 @@ func TestStore_RemoveIsIdempotent(t *testing.T) {
 	assert.Equal(t, uint64(0), revision, "removing an absent pin must not advance the revision")
 
 	// Remove an existing entry, then double-remove.
-	require.NoError(t, resolveCommit(t.Context(), s, "w", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), s, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 	require.NoError(t, s.Remove(t.Context(), "w"))
 	revision, err = s.RemovalRevision(t.Context())
 	require.NoError(t, err)
@@ -250,13 +251,13 @@ func TestStore_RemoveAllowsRePinWithDifferentKeys(t *testing.T) {
 	dir := t.TempDir()
 	s := openStore(t, filepath.Join(dir, "pins.json"))
 
-	require.NoError(t, resolveCommit(t.Context(), s, "w", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), s, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 	require.NoError(t, s.Remove(t.Context(), "w"))
 
 	// After Remove, a TOFU re-pin with different keys must succeed.
-	require.NoError(t, resolveCommit(t.Context(), s, "w", []byte("x-NEW"), []byte("m-NEW"), []byte("sl-NEW")))
+	require.NoError(t, resolveCommit(t.Context(), s, "w", workerkeystest.LabeledKeys("x-NEW").P521, workerkeystest.LabeledKeys("m-NEW").Mlkem, workerkeystest.LabeledKeys("sl-NEW").Slhdsa))
 	entry := snapshot(t, s)["w"]
-	assert.Equal(t, base64.StdEncoding.EncodeToString([]byte("x-NEW")), entry.X25519PublicKey)
+	assert.Equal(t, base64.StdEncoding.EncodeToString(workerkeystest.LabeledKeys("x-NEW").P521), entry.P521PublicKey)
 }
 
 func TestStore_PersistsAcrossReopen(t *testing.T) {
@@ -264,20 +265,20 @@ func TestStore_PersistsAcrossReopen(t *testing.T) {
 	path := filepath.Join(dir, "pins.json")
 
 	first := openStore(t, path)
-	require.NoError(t, resolveCommit(t.Context(), first, "w-A", []byte("x"), []byte("m"), []byte("sl")))
-	require.NoError(t, resolveCommit(t.Context(), first, "w-B", []byte("x2"), []byte("m2"), []byte("sl2")))
+	require.NoError(t, resolveCommit(t.Context(), first, "w-A", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
+	require.NoError(t, resolveCommit(t.Context(), first, "w-B", workerkeystest.LabeledKeys("x2").P521, workerkeystest.LabeledKeys("m2").Mlkem, workerkeystest.LabeledKeys("sl2").Slhdsa))
 
 	// A second instance must read the same pins from disk.
 	second := openStore(t, path)
 	snap := snapshot(t, second)
 	require.Len(t, snap, 2)
-	assert.Equal(t, base64.StdEncoding.EncodeToString([]byte("x")), snap["w-A"].X25519PublicKey)
-	assert.Equal(t, base64.StdEncoding.EncodeToString([]byte("x2")), snap["w-B"].X25519PublicKey)
+	assert.Equal(t, base64.StdEncoding.EncodeToString(workerkeystest.LabeledKeys("x").P521), snap["w-A"].P521PublicKey)
+	assert.Equal(t, base64.StdEncoding.EncodeToString(workerkeystest.LabeledKeys("x2").P521), snap["w-B"].P521PublicKey)
 
 	// A later Resolve against the re-opened store must enforce the
 	// recorded keys — proving they came from disk, not from an empty
 	// store that would TOFU-record anything.
-	err := resolveCommit(t.Context(), second, "w-A", []byte("x-NEW"), []byte("m"), []byte("sl"))
+	err := resolveCommit(t.Context(), second, "w-A", workerkeystest.LabeledKeys("x-NEW").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "key mismatch")
 }
@@ -290,19 +291,19 @@ func TestStore_PersistsAsWrapperFormat(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "pins.json")
 	s := openStore(t, path)
-	require.NoError(t, resolveCommit(t.Context(), s, "w", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), s, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 
 	var parsed struct {
 		Pins map[string]struct {
-			X25519PublicKey string `json:"x25519_public_key"`
+			P521PublicKey string `json:"p521_public_key"`
 		} `json:"pins"`
 	}
 	require.NoError(t, json.Unmarshal(data, &parsed))
 	require.Contains(t, parsed.Pins, "w", "on-disk JSON must use the wrapper format {\"pins\": {...}}")
-	assert.Equal(t, base64.StdEncoding.EncodeToString([]byte("x")), parsed.Pins["w"].X25519PublicKey)
+	assert.Equal(t, base64.StdEncoding.EncodeToString(workerkeystest.LabeledKeys("x").P521), parsed.Pins["w"].P521PublicKey)
 }
 
 func TestStore_ResolveCommitIsConcurrencySafe(t *testing.T) {
@@ -324,7 +325,7 @@ func TestStore_ResolveCommitIsConcurrencySafe(t *testing.T) {
 			wg.Add(1)
 			go func(id string) {
 				defer wg.Done()
-				if err := resolveCommit(ctx, s, id, []byte("x"), []byte("m"), []byte("sl")); err != nil {
+				if err := resolveCommit(ctx, s, id, workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa); err != nil {
 					t.Errorf("resolveCommit(%s): %v", id, err)
 				}
 			}(id)
@@ -335,14 +336,13 @@ func TestStore_ResolveCommitIsConcurrencySafe(t *testing.T) {
 	snap := snapshot(t, s)
 	require.Len(t, snap, workers, "every worker keeps exactly one pin")
 	for id, entry := range snap {
-		assert.Equal(t, base64.StdEncoding.EncodeToString([]byte("x")), entry.X25519PublicKey, "worker %s", id)
+		assert.Equal(t, base64.StdEncoding.EncodeToString(workerkeystest.LabeledKeys("x").P521), entry.P521PublicKey, "worker %s", id)
 	}
 }
 
 func TestStore_OpenWithoutPathReturnsError(t *testing.T) {
 	_, err := tofupins.Open(tofupins.Options{
-		Path:    "",
-		DirMode: 0o755,
+		Path: "",
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Path required")
@@ -351,7 +351,7 @@ func TestStore_OpenWithoutPathReturnsError(t *testing.T) {
 func TestStore_SnapshotReturnsACopyNotALiveReference(t *testing.T) {
 	dir := t.TempDir()
 	s := openStore(t, filepath.Join(dir, "pins.json"))
-	require.NoError(t, resolveCommit(t.Context(), s, "w", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), s, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 
 	snap1 := snapshot(t, s)
 	require.Contains(t, snap1, "w")
@@ -376,7 +376,7 @@ func TestStore_CommitPersistsLastUsedAtJustBelowAndAtTenMinutes(t *testing.T) {
 	clock := start
 	s := openStoreAt(t, path, &clock)
 
-	require.NoError(t, resolveCommit(t.Context(), s, "w", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), s, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 	entry := snapshot(t, s)["w"]
 	assertTime(t, start, entry.FirstSeenAt, "first contact records the clock reading")
 	assertTime(t, start, entry.LastUsedAt, "first contact records the clock reading")
@@ -385,7 +385,7 @@ func TestStore_CommitPersistsLastUsedAtJustBelowAndAtTenMinutes(t *testing.T) {
 		clock = start.Add(elapsed)
 		before, err := os.ReadFile(path)
 		require.NoError(t, err)
-		require.NoError(t, resolveCommit(t.Context(), s, "w", []byte("x"), []byte("m"), []byte("sl")))
+		require.NoError(t, resolveCommit(t.Context(), s, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 		after, err := os.ReadFile(path)
 		require.NoError(t, err)
 		assert.Equal(t, before, after, "a matching call at +%s must not rewrite the file", elapsed)
@@ -394,7 +394,7 @@ func TestStore_CommitPersistsLastUsedAtJustBelowAndAtTenMinutes(t *testing.T) {
 	assertTime(t, start, entry.LastUsedAt, "the persisted stamp stays at the last write below the interval")
 
 	clock = start.Add(10 * time.Minute)
-	require.NoError(t, resolveCommit(t.Context(), s, "w", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), s, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 	entry = snapshot(t, s)["w"]
 	assertTime(t, start, entry.FirstSeenAt, "FirstSeenAt never moves")
 	assertTime(t, start.Add(10*time.Minute), entry.LastUsedAt, "the call at ten minutes persists the bump")
@@ -403,7 +403,7 @@ func TestStore_CommitPersistsLastUsedAtJustBelowAndAtTenMinutes(t *testing.T) {
 		clock = start.Add(elapsed)
 		before, err := os.ReadFile(path)
 		require.NoError(t, err)
-		require.NoError(t, resolveCommit(t.Context(), s, "w", []byte("x"), []byte("m"), []byte("sl")))
+		require.NoError(t, resolveCommit(t.Context(), s, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 		after, err := os.ReadFile(path)
 		require.NoError(t, err)
 		assert.Equal(t, before, after, "a matching call at +%s must not rewrite the file", elapsed)
@@ -412,7 +412,7 @@ func TestStore_CommitPersistsLastUsedAtJustBelowAndAtTenMinutes(t *testing.T) {
 	assertTime(t, start.Add(10*time.Minute), entry.LastUsedAt, "the interval measures from the persisted stamp")
 
 	clock = start.Add(20 * time.Minute)
-	require.NoError(t, resolveCommit(t.Context(), s, "w", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), s, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 	entry = snapshot(t, s)["w"]
 	assertTime(t, start.Add(20*time.Minute), entry.LastUsedAt, "the call at twenty minutes persists the next bump")
 }
@@ -425,7 +425,7 @@ func TestStore_AFreshHandleHonorsThePersistedLastUsedAtThrottle(t *testing.T) {
 	start := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
 	clock := start
 	first := openStoreAt(t, path, &clock)
-	require.NoError(t, resolveCommit(t.Context(), first, "w", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), first, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 
 	second := openStoreAt(t, path, &clock)
 	clock = start.Add(5 * time.Minute)
@@ -433,7 +433,7 @@ func TestStore_AFreshHandleHonorsThePersistedLastUsedAtThrottle(t *testing.T) {
 	require.NoError(t, err)
 	beforeInfo, err := os.Stat(path)
 	require.NoError(t, err)
-	require.NoError(t, resolveCommit(t.Context(), second, "w", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), second, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 	after, err := os.ReadFile(path)
 	require.NoError(t, err)
 	afterInfo, err := os.Stat(path)
@@ -442,7 +442,7 @@ func TestStore_AFreshHandleHonorsThePersistedLastUsedAtThrottle(t *testing.T) {
 	assert.True(t, os.SameFile(beforeInfo, afterInfo), "the throttled open must not atomically replace identical bytes")
 
 	clock = start.Add(10 * time.Minute)
-	require.NoError(t, resolveCommit(t.Context(), second, "w", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), second, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 	entry := snapshot(t, second)["w"]
 	assertTime(t, start.Add(10*time.Minute), entry.LastUsedAt, "the fresh handle flushes at the interval")
 }
@@ -452,21 +452,21 @@ func TestStore_BackwardClockMovementRepairsLastUsedAt(t *testing.T) {
 	start := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
 	clock := start.Add(time.Hour)
 	first := openStoreAt(t, path, &clock)
-	require.NoError(t, resolveCommit(t.Context(), first, "w", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), first, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 
 	clock = start
 	second := openStoreAt(t, path, &clock)
-	require.NoError(t, resolveCommit(t.Context(), second, "w", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), second, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 	assertTime(t, start, snapshot(t, second)["w"].LastUsedAt,
 		"a backward clock correction must not leave a future throttle baseline")
 
 	clock = start.Add(5 * time.Minute)
-	require.NoError(t, resolveCommit(t.Context(), second, "w", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), second, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 	assertTime(t, start, snapshot(t, second)["w"].LastUsedAt,
 		"the repaired timestamp starts the ordinary throttle interval")
 
 	clock = start.Add(10 * time.Minute)
-	require.NoError(t, resolveCommit(t.Context(), second, "w", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), second, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 	assertTime(t, clock, snapshot(t, second)["w"].LastUsedAt,
 		"the repaired throttle persists again at the normal interval")
 }
@@ -480,25 +480,24 @@ func TestStore_ResolveFlushesLastUsedAtPastThrottleWindow(t *testing.T) {
 	clock := start
 	s, err := tofupins.Open(tofupins.Options{
 		Path:                  path,
-		DirMode:               0o755,
 		FileMode:              0o644,
 		MismatchHintTmpl:      "noop %s",
 		LastUsedPersistMinGap: 5 * time.Minute,
 		Now:                   func() time.Time { return clock },
 	})
 	require.NoError(t, err)
-	require.NoError(t, resolveCommit(t.Context(), s, "w", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), s, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 
 	clock = start.Add(5*time.Minute - time.Second)
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
-	require.NoError(t, resolveCommit(t.Context(), s, "w", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), s, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 	after, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, before, after, "just below the custom gap the file must not change")
 
 	clock = start.Add(5 * time.Minute)
-	require.NoError(t, resolveCommit(t.Context(), s, "w", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), s, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 	entry := snapshot(t, s)["w"]
 	assertTime(t, start.Add(5*time.Minute), entry.LastUsedAt, "at the custom gap the bump is persisted")
 }
@@ -513,14 +512,13 @@ func TestStore_ResolveFirstContactAlwaysWritesEvenWithThrottle(t *testing.T) {
 	clock := start
 	s, err := tofupins.Open(tofupins.Options{
 		Path:                  path,
-		DirMode:               0o755,
 		FileMode:              0o644,
 		MismatchHintTmpl:      "noop %s",
 		LastUsedPersistMinGap: 24 * time.Hour, // very aggressive throttle
 		Now:                   func() time.Time { return clock },
 	})
 	require.NoError(t, err)
-	require.NoError(t, resolveCommit(t.Context(), s, "w", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), s, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 
 	// File must exist after first contact even under heavy throttle.
 	info, err := os.Stat(path)
@@ -537,17 +535,17 @@ func TestStore_CommitRefusesWhenTheMatchingPinIsRemovedDuringTheHeldOpen(t *test
 	start := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
 	clock := start
 	s := openStoreAt(t, path, &clock)
-	require.NoError(t, resolveCommit(t.Context(), s, "w", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), s, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 
 	clock = start.Add(time.Minute) // inside the throttle window
-	commit, err := s.Resolve(t.Context(), "w", []byte("x"), []byte("m"), []byte("sl"))
+	commit, err := s.Resolve(t.Context(), "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa)
 	require.NoError(t, err, "the resolve step sees the matching pin")
 
 	require.NoError(t, s.Remove(t.Context(), "w"))
 
 	err = commit(t.Context())
 	require.Error(t, err, "the commit must refuse the channel after the removal")
-	assert.Contains(t, err.Error(), "removal revision changed")
+	assert.Contains(t, err.Error(), "pin removal revision changed")
 	assert.Empty(t, snapshot(t, s), "the refused commit must not restore the removed pin")
 }
 
@@ -560,22 +558,22 @@ func TestStore_TwoHandlesDetectARemovalInsteadOfRestoringThePin(t *testing.T) {
 	first := openStore(t, path)
 	second := openStore(t, path)
 
-	require.NoError(t, resolveCommit(t.Context(), first, "w", []byte("x"), []byte("m"), []byte("sl")))
-	commit, err := first.Resolve(t.Context(), "w", []byte("x"), []byte("m"), []byte("sl"))
+	require.NoError(t, resolveCommit(t.Context(), first, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
+	commit, err := first.Resolve(t.Context(), "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa)
 	require.NoError(t, err)
 
 	require.NoError(t, second.Remove(t.Context(), "w"))
 
 	err = commit(t.Context())
 	require.Error(t, err, "the stale commit must detect the removal")
-	assert.Contains(t, err.Error(), "removal revision changed")
+	assert.Contains(t, err.Error(), "pin removal revision changed")
 	assert.NotContains(t, snapshot(t, first), "w", "the new store must not restore a removed pin")
 	assert.NotContains(t, snapshot(t, second), "w", "the second handle sees the same state")
 
 	// A fresh Resolve observes the removal and records a replacement
 	// pin through the normal TOFU path.
-	require.NoError(t, resolveCommit(t.Context(), first, "w", []byte("x-NEW"), []byte("m-NEW"), []byte("sl-NEW")))
-	assert.Equal(t, base64.StdEncoding.EncodeToString([]byte("x-NEW")), snapshot(t, first)["w"].X25519PublicKey)
+	require.NoError(t, resolveCommit(t.Context(), first, "w", workerkeystest.LabeledKeys("x-NEW").P521, workerkeystest.LabeledKeys("m-NEW").Mlkem, workerkeystest.LabeledKeys("sl-NEW").Slhdsa))
+	assert.Equal(t, base64.StdEncoding.EncodeToString(workerkeystest.LabeledKeys("x-NEW").P521), snapshot(t, first)["w"].P521PublicKey)
 }
 
 func TestStore_SecondFirstContactCommitWithTheSameKeysUsesThePersistedThrottle(t *testing.T) {
@@ -588,12 +586,12 @@ func TestStore_SecondFirstContactCommitWithTheSameKeysUsesThePersistedThrottle(t
 	first := openStoreAt(t, path, &clock)
 	second := openStoreAt(t, path, &clock)
 
-	commit1, err := first.Resolve(t.Context(), "w", []byte("x"), []byte("m"), []byte("sl"))
+	commit1, err := first.Resolve(t.Context(), "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa)
 	require.NoError(t, err)
-	commit2, err := second.Resolve(t.Context(), "w", []byte("x"), []byte("m"), []byte("sl"))
+	commit2, err := second.Resolve(t.Context(), "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa)
 	require.NoError(t, err)
 
-	commitAtInterval, err := second.Resolve(t.Context(), "w", []byte("x"), []byte("m"), []byte("sl"))
+	commitAtInterval, err := second.Resolve(t.Context(), "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa)
 	require.NoError(t, err)
 
 	require.NoError(t, commit1(t.Context()))
@@ -619,19 +617,19 @@ func TestStore_SecondFirstContactCommitWithDifferentKeysIsRefused(t *testing.T) 
 	first := openStore(t, path)
 	second := openStore(t, path)
 
-	commit1, err := first.Resolve(t.Context(), "w", []byte("x-1"), []byte("m-1"), []byte("sl-1"))
+	commit1, err := first.Resolve(t.Context(), "w", workerkeystest.LabeledKeys("x-1").P521, workerkeystest.LabeledKeys("m-1").Mlkem, workerkeystest.LabeledKeys("sl-1").Slhdsa)
 	require.NoError(t, err)
 
 	// A competing first contact installs different keys in between.
-	require.NoError(t, resolveCommit(t.Context(), second, "w", []byte("x-2"), []byte("m-2"), []byte("sl-2")))
+	require.NoError(t, resolveCommit(t.Context(), second, "w", workerkeystest.LabeledKeys("x-2").P521, workerkeystest.LabeledKeys("m-2").Mlkem, workerkeystest.LabeledKeys("sl-2").Slhdsa))
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
 
 	err = commit1(t.Context())
 	require.Error(t, err, "a different-key install during the held open must refuse the commit")
 	assert.Contains(t, err.Error(), "installed with different keys")
-	assert.Contains(t, err.Error(), "pinned "+noise.CompositeKeyFingerprint([]byte("x-2"), []byte("m-2"), []byte("sl-2")))
-	assert.Contains(t, err.Error(), "presented "+noise.CompositeKeyFingerprint([]byte("x-1"), []byte("m-1"), []byte("sl-1")))
+	assert.Contains(t, err.Error(), "pinned "+noise.CompositeKeyFingerprint(workerkeystest.LabeledKeys("x-2").P521, workerkeystest.LabeledKeys("m-2").Mlkem, workerkeystest.LabeledKeys("sl-2").Slhdsa))
+	assert.Contains(t, err.Error(), "presented "+noise.CompositeKeyFingerprint(workerkeystest.LabeledKeys("x-1").P521, workerkeystest.LabeledKeys("m-1").Mlkem, workerkeystest.LabeledKeys("sl-1").Slhdsa))
 	assert.Contains(t, err.Error(), "test-cli pins remove --worker-id=w")
 	after, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -644,8 +642,8 @@ func TestStore_CommitDetectsAPinThatDisappearedDuringTheHeldOpen(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "pins.json")
 	s := openStore(t, path)
-	require.NoError(t, resolveCommit(t.Context(), s, "w", []byte("x"), []byte("m"), []byte("sl")))
-	commit, err := s.Resolve(t.Context(), "w", []byte("x"), []byte("m"), []byte("sl"))
+	require.NoError(t, resolveCommit(t.Context(), s, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
+	commit, err := s.Resolve(t.Context(), "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa)
 	require.NoError(t, err)
 
 	require.NoError(t, os.WriteFile(path, []byte(`{"pins":{}}`), 0o644))
@@ -662,16 +660,16 @@ func TestStore_CommitDetectsAPinThatChangedDuringTheHeldOpen(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "pins.json")
 	s := openStore(t, path)
-	require.NoError(t, resolveCommit(t.Context(), s, "w", []byte("x"), []byte("m"), []byte("sl")))
-	commit, err := s.Resolve(t.Context(), "w", []byte("x"), []byte("m"), []byte("sl"))
+	require.NoError(t, resolveCommit(t.Context(), s, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
+	commit, err := s.Resolve(t.Context(), "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa)
 	require.NoError(t, err)
 
 	document := []byte(`{
   "pins": {
     "w": {
-      "x25519_public_key": "eC1ORVc=",
-      "mlkem_public_key": "bS1ORVc=",
-      "slhdsa_public_key": "c2wtTkVX",
+      "p521_public_key": "` + base64.StdEncoding.EncodeToString(workerkeystest.LabeledKeys("x-NEW").P521) + `",
+      "mlkem_public_key": "` + base64.StdEncoding.EncodeToString(workerkeystest.LabeledKeys("m-NEW").Mlkem) + `",
+      "slhdsa_public_key": "` + base64.StdEncoding.EncodeToString(workerkeystest.LabeledKeys("sl-NEW").Slhdsa) + `",
       "first_seen_at": "2026-11-20T00:00:00Z",
       "last_used_at": "2026-11-20T00:00:00Z"
     }
@@ -682,8 +680,8 @@ func TestStore_CommitDetectsAPinThatChangedDuringTheHeldOpen(t *testing.T) {
 	err = commit(t.Context())
 	require.Error(t, err, "the commit must detect that the observed pin changed")
 	assert.Contains(t, err.Error(), "changed during open")
-	assert.Contains(t, err.Error(), "pinned "+noise.CompositeKeyFingerprint([]byte("x-NEW"), []byte("m-NEW"), []byte("sl-NEW")))
-	assert.Contains(t, err.Error(), "presented "+noise.CompositeKeyFingerprint([]byte("x"), []byte("m"), []byte("sl")))
+	assert.Contains(t, err.Error(), "pinned "+noise.CompositeKeyFingerprint(workerkeystest.LabeledKeys("x-NEW").P521, workerkeystest.LabeledKeys("m-NEW").Mlkem, workerkeystest.LabeledKeys("sl-NEW").Slhdsa))
+	assert.Contains(t, err.Error(), "presented "+noise.CompositeKeyFingerprint(workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 	assert.Contains(t, err.Error(), "test-cli pins remove --worker-id=w")
 	after, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -700,7 +698,7 @@ func TestStore_OperationsFailOnAMalformedDocumentUntilItIsRepaired(t *testing.T)
 	// Open prepares the path; the document is only read per operation.
 	s := openStore(t, path)
 
-	_, err := s.Resolve(t.Context(), "w", []byte("x"), []byte("m"), []byte("sl"))
+	_, err := s.Resolve(t.Context(), "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "parse pins")
 	_, err = s.Snapshot(t.Context())
@@ -713,7 +711,7 @@ func TestStore_OperationsFailOnAMalformedDocumentUntilItIsRepaired(t *testing.T)
 	assert.Equal(t, "{not valid json", string(data), "a failed read must leave the file untouched")
 
 	require.NoError(t, os.WriteFile(path, []byte(`{"pins":{}}`), 0o644))
-	require.NoError(t, resolveCommit(t.Context(), s, "w", []byte("x"), []byte("m"), []byte("sl")),
+	require.NoError(t, resolveCommit(t.Context(), s, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa),
 		"a repaired document is usable by a later open")
 	assert.Contains(t, snapshot(t, s), "w")
 }
@@ -727,7 +725,7 @@ func TestStore_OperationsFailOnANullOrAbsentPinsObject(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte(document), 0o644))
 		s := openStore(t, path)
 
-		_, err := s.Resolve(t.Context(), "w", []byte("x"), []byte("m"), []byte("sl"))
+		_, err := s.Resolve(t.Context(), "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa)
 		require.Error(t, err, "document %s", document)
 		assert.Contains(t, err.Error(), `missing or null "pins"`, "document %s", document)
 		_, err = s.Snapshot(t.Context())
@@ -739,17 +737,17 @@ func TestStore_OperationsFailOnANullOrAbsentPinsObject(t *testing.T) {
 func TestStore_OperationsRejectDuplicateWorkerPins(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pins.json")
 	store := openStore(t, path)
-	require.NoError(t, resolveCommit(t.Context(), store, "worker-a", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), store, "worker-a", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 	pins, err := store.Snapshot(t.Context())
 	require.NoError(t, err)
 	validPin, err := json.Marshal(pins["worker-a"])
 	require.NoError(t, err)
-	pending, err := store.Resolve(t.Context(), "worker-b", []byte("x-b"), []byte("m-b"), []byte("sl-b"))
+	pending, err := store.Resolve(t.Context(), "worker-b", workerkeystest.LabeledKeys("x-b").P521, workerkeystest.LabeledKeys("m-b").Mlkem, workerkeystest.LabeledKeys("sl-b").Slhdsa)
 	require.NoError(t, err)
 	document := []byte(fmt.Sprintf(`{"pins":{"worker-a":null,"worker-a":%s}}`, validPin))
 	require.NoError(t, os.WriteFile(path, document, 0o644))
 
-	_, err = store.Resolve(t.Context(), "worker-a", []byte("x"), []byte("m"), []byte("sl"))
+	_, err = store.Resolve(t.Context(), "worker-a", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa)
 	assert.ErrorContains(t, err, "duplicate pin")
 	_, err = store.Snapshot(t.Context())
 	assert.ErrorContains(t, err, "duplicate pin")
@@ -770,11 +768,11 @@ func TestStore_OperationsRejectNullRevisionAndEntries(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "pins.json")
 			store := openStore(t, path)
-			commit, err := store.Resolve(t.Context(), "worker-b", []byte("x"), []byte("m"), []byte("sl"))
+			commit, err := store.Resolve(t.Context(), "worker-b", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa)
 			require.NoError(t, err)
 			require.NoError(t, os.WriteFile(path, []byte(test.document), 0o644))
 
-			_, err = store.Resolve(t.Context(), "worker-b", []byte("x"), []byte("m"), []byte("sl"))
+			_, err = store.Resolve(t.Context(), "worker-b", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa)
 			assert.ErrorContains(t, err, test.invalidField)
 			_, err = store.Snapshot(t.Context())
 			assert.ErrorContains(t, err, test.invalidField)
@@ -793,15 +791,15 @@ func TestStore_OperationsRejectMalformedFieldsInAnUnrelatedPin(t *testing.T) {
 		field string
 		value json.RawMessage
 	}{
-		{desc: "missing x25519 key", field: "x25519_public_key"},
+		{desc: "missing p521 key", field: "p521_public_key"},
 		{desc: "missing ML-KEM key", field: "mlkem_public_key"},
 		{desc: "missing SLH-DSA key", field: "slhdsa_public_key"},
-		{desc: "null x25519 key", field: "x25519_public_key", value: json.RawMessage(`null`)},
+		{desc: "null p521 key", field: "p521_public_key", value: json.RawMessage(`null`)},
 		{desc: "null ML-KEM key", field: "mlkem_public_key", value: json.RawMessage(`null`)},
 		{desc: "null SLH-DSA key", field: "slhdsa_public_key", value: json.RawMessage(`null`)},
 		{desc: "undecodable key", field: "mlkem_public_key", value: json.RawMessage(`"not!base64"`)},
 		{desc: "key with nonzero padding bits", field: "slhdsa_public_key", value: json.RawMessage(`"Ax=="`)},
-		{desc: "key with a line break", field: "x25519_public_key", value: json.RawMessage(`"eA==\n"`)},
+		{desc: "key with a line break", field: "p521_public_key", value: json.RawMessage(`"eA==\n"`)},
 		{desc: "numeric key", field: "mlkem_public_key", value: json.RawMessage(`3`)},
 		{desc: "missing first-seen timestamp", field: "first_seen_at"},
 		{desc: "missing last-used timestamp", field: "last_used_at"},
@@ -816,8 +814,8 @@ func TestStore_OperationsRejectMalformedFieldsInAnUnrelatedPin(t *testing.T) {
 		t.Run(test.desc, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "pins.json")
 			store := openStore(t, path)
-			require.NoError(t, resolveCommit(t.Context(), store, "worker-a", []byte("x"), []byte("m"), []byte("sl")))
-			commit, err := store.Resolve(t.Context(), "worker-new", []byte("x-new"), []byte("m-new"), []byte("sl-new"))
+			require.NoError(t, resolveCommit(t.Context(), store, "worker-a", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
+			commit, err := store.Resolve(t.Context(), "worker-new", workerkeystest.LabeledKeys("x-new").P521, workerkeystest.LabeledKeys("m-new").Mlkem, workerkeystest.LabeledKeys("sl-new").Slhdsa)
 			require.NoError(t, err)
 
 			pins, err := store.Snapshot(t.Context())
@@ -836,7 +834,7 @@ func TestStore_OperationsRejectMalformedFieldsInAnUnrelatedPin(t *testing.T) {
 			document := fmt.Appendf(nil, `{"pins":{"worker-a":%s,"worker-invalid":%s}}`, otherPin, invalidPin)
 			require.NoError(t, os.WriteFile(path, document, 0o644))
 
-			_, resolveErr := store.Resolve(t.Context(), "worker-a", []byte("x"), []byte("m"), []byte("sl"))
+			_, resolveErr := store.Resolve(t.Context(), "worker-a", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa)
 			_, snapshotErr := store.Snapshot(t.Context())
 			removeErr := store.Remove(t.Context(), "worker-a")
 			commitErr := commit(t.Context())
@@ -864,9 +862,9 @@ func TestStore_OperationsRejectMalformedFieldsInAnUnrelatedPin(t *testing.T) {
 func TestStore_SnapshotReadsRequiredRFC3339Timestamps(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pins.json")
 	document := []byte(`{"pins":{"w":{
-		"x25519_public_key":"eA==",
-		"mlkem_public_key":"bQ==",
-		"slhdsa_public_key":"c2w=",
+		"p521_public_key":"` + base64.StdEncoding.EncodeToString(workerkeystest.LabeledKeys("x").P521) + `",
+		"mlkem_public_key":"` + base64.StdEncoding.EncodeToString(workerkeystest.LabeledKeys("m").Mlkem) + `",
+		"slhdsa_public_key":"` + base64.StdEncoding.EncodeToString(workerkeystest.LabeledKeys("sl").Slhdsa) + `",
 		"first_seen_at":"0001-01-01t00:00:00z",
 		"last_used_at":"2026-11-20T01:02:03.456789+09:00"
 	}}}`)
@@ -886,9 +884,9 @@ func TestStore_RemoveRejectsARevisionOverflowBeforeChangingTheFile(t *testing.T)
 	document := fmt.Sprintf(`{
   "pins": {
     "w": {
-      "x25519_public_key": "eA==",
-      "mlkem_public_key": "bQ==",
-      "slhdsa_public_key": "c2w=",
+      "p521_public_key": "`+base64.StdEncoding.EncodeToString(workerkeystest.LabeledKeys("x").P521)+`",
+      "mlkem_public_key": "`+base64.StdEncoding.EncodeToString(workerkeystest.LabeledKeys("m").Mlkem)+`",
+      "slhdsa_public_key": "`+base64.StdEncoding.EncodeToString(workerkeystest.LabeledKeys("sl").Slhdsa)+`",
       "first_seen_at": "2026-11-20T00:00:00Z",
       "last_used_at": "2026-11-20T00:00:00Z"
     }
@@ -914,18 +912,18 @@ func TestStore_CommitRefusesWhenAnUnrelatedRemovalAdvancesTheRevision(t *testing
 	dir := t.TempDir()
 	path := filepath.Join(dir, "pins.json")
 	s := openStore(t, path)
-	require.NoError(t, resolveCommit(t.Context(), s, "w-A", []byte("x"), []byte("m"), []byte("sl")))
-	require.NoError(t, resolveCommit(t.Context(), s, "w-B", []byte("x2"), []byte("m2"), []byte("sl2")))
+	require.NoError(t, resolveCommit(t.Context(), s, "w-A", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
+	require.NoError(t, resolveCommit(t.Context(), s, "w-B", workerkeystest.LabeledKeys("x2").P521, workerkeystest.LabeledKeys("m2").Mlkem, workerkeystest.LabeledKeys("sl2").Slhdsa))
 	beforeA := snapshot(t, s)["w-A"]
 
-	commit, err := s.Resolve(t.Context(), "w-A", []byte("x"), []byte("m"), []byte("sl"))
+	commit, err := s.Resolve(t.Context(), "w-A", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa)
 	require.NoError(t, err)
 
 	require.NoError(t, s.Remove(t.Context(), "w-B"))
 
 	err = commit(t.Context())
 	require.Error(t, err, "an unrelated removal must invalidate the pending open")
-	assert.Contains(t, err.Error(), "removal revision changed")
+	assert.Contains(t, err.Error(), "pin removal revision changed")
 
 	snap := snapshot(t, s)
 	assert.NotContains(t, snap, "w-B", "the removal stands")
@@ -943,7 +941,7 @@ func TestStore_ACanceledCommitLeavesTheFileUnchanged(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	commit, err := s.Resolve(ctx, "w", []byte("x"), []byte("m"), []byte("sl"))
+	commit, err := s.Resolve(ctx, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa)
 	require.NoError(t, err)
 	cancel()
 
@@ -965,7 +963,7 @@ func TestStore_ACancellationBeforeTheAtomicWriteLeavesTheFileUnchanged(t *testin
 	clockReads := 0
 	s, err := tofupins.Open(tofupins.Options{
 		Path:             path,
-		DirMode:          0o755,
+		DirMode:          0o700,
 		FileMode:         0o644,
 		MismatchHintTmpl: "noop %s",
 		Now: func() time.Time {
@@ -976,7 +974,7 @@ func TestStore_ACancellationBeforeTheAtomicWriteLeavesTheFileUnchanged(t *testin
 	})
 	require.NoError(t, err)
 
-	commit, err := s.Resolve(ctx, "w", []byte("x"), []byte("m"), []byte("sl"))
+	commit, err := s.Resolve(ctx, "w", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa)
 	require.NoError(t, err)
 	require.Zero(t, clockReads, "Resolve must not read the clock")
 
@@ -997,7 +995,7 @@ func TestStore_AFailingReplacementLeavesThePreviousStateIntact(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "pins.json")
 	s := openStore(t, path)
-	require.NoError(t, resolveCommit(t.Context(), s, "w-A", []byte("x"), []byte("m"), []byte("sl")))
+	require.NoError(t, resolveCommit(t.Context(), s, "w-A", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
 
@@ -1006,7 +1004,7 @@ func TestStore_AFailingReplacementLeavesThePreviousStateIntact(t *testing.T) {
 	require.NoError(t, os.Chmod(dir, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 
-	commit, err := s.Resolve(t.Context(), "w-B", []byte("x2"), []byte("m2"), []byte("sl2"))
+	commit, err := s.Resolve(t.Context(), "w-B", workerkeystest.LabeledKeys("x2").P521, workerkeystest.LabeledKeys("m2").Mlkem, workerkeystest.LabeledKeys("sl2").Slhdsa)
 	require.NoError(t, err, "the decision step reads the intact file")
 	require.Error(t, commit(t.Context()), "the replacement cannot publish into a read-only directory")
 
@@ -1049,7 +1047,6 @@ func TestHelperProcessTofupinsStore(t *testing.T) {
 	}
 	options := tofupins.Options{
 		Path:             os.Getenv(helperPathEnv),
-		DirMode:          0o755,
 		FileMode:         0o644,
 		MismatchHintTmpl: "noop %s",
 	}
@@ -1064,9 +1061,9 @@ func TestHelperProcessTofupinsStore(t *testing.T) {
 	}
 	store, err := tofupins.Open(options)
 	require.NoError(t, err)
-	x := []byte(os.Getenv(helperXEnv))
-	m := []byte(os.Getenv(helperMEnv))
-	sl := []byte(os.Getenv(helperSLEnv))
+	x := workerkeystest.LabeledKeys(os.Getenv(helperXEnv)).P521
+	m := workerkeystest.LabeledKeys(os.Getenv(helperMEnv)).Mlkem
+	sl := workerkeystest.LabeledKeys(os.Getenv(helperSLEnv)).Slhdsa
 
 	switch mode {
 	case "hold":
@@ -1133,8 +1130,8 @@ func writeLine(w io.Writer, line string) error {
 func TestStore_HeldTransactionAcrossProcesses(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pins.json")
 	store := openStore(t, path)
-	require.NoError(t, resolveCommit(t.Context(), store, "worker-to-remove", []byte("x"), []byte("m"), []byte("sl")))
-	require.NoError(t, resolveCommit(t.Context(), store, "worker-to-keep", []byte("xk"), []byte("mk"), []byte("slk")))
+	require.NoError(t, resolveCommit(t.Context(), store, "worker-to-remove", workerkeystest.LabeledKeys("x").P521, workerkeystest.LabeledKeys("m").Mlkem, workerkeystest.LabeledKeys("sl").Slhdsa))
+	require.NoError(t, resolveCommit(t.Context(), store, "worker-to-keep", workerkeystest.LabeledKeys("xk").P521, workerkeystest.LabeledKeys("mk").Mlkem, workerkeystest.LabeledKeys("slk").Slhdsa))
 	keptPin := snapshot(t, store)["worker-to-keep"]
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -1183,8 +1180,8 @@ func TestStore_HeldTransactionAcrossProcesses(t *testing.T) {
 	assert.Len(t, pins, 3)
 	assert.Equal(t, keptPin, pins["worker-to-keep"])
 	assert.NotContains(t, pins, "worker-to-remove")
-	assert.Equal(t, base64.StdEncoding.EncodeToString([]byte("xf")), pins["worker-first"].X25519PublicKey)
-	assert.Equal(t, base64.StdEncoding.EncodeToString([]byte("xs")), pins["worker-second"].X25519PublicKey)
+	assert.Equal(t, base64.StdEncoding.EncodeToString(workerkeystest.LabeledKeys("xf").P521), pins["worker-first"].P521PublicKey)
+	assert.Equal(t, base64.StdEncoding.EncodeToString(workerkeystest.LabeledKeys("xs").P521), pins["worker-second"].P521PublicKey)
 	revision, err := store.RemovalRevision(t.Context())
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, revision)

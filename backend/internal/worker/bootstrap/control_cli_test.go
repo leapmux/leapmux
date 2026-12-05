@@ -44,7 +44,7 @@ func TestWire_LinksTheControlCLIForEverySpawn(t *testing.T) {
 	executable := filepath.Join(t.TempDir(), "leapmux")
 	testutil.WriteExecutable(t, executable, "#!/bin/sh\necho worker-cli\n")
 	var dataDir string
-	w, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, func(p *Params) {
+	w, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) {
 		p.ControlCLI = executable
 		dataDir = p.DataDir
 	})
@@ -67,7 +67,7 @@ func TestWire_LinksTheControlCLIForEverySpawn(t *testing.T) {
 // control without LEAPMUX_CONTROL_CLI.
 func TestWire_WithoutControlCLILinksNothing(t *testing.T) {
 	var dataDir string
-	w, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, func(p *Params) { dataDir = p.DataDir })
+	w, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) { dataDir = p.DataDir })
 
 	envs := spawnAgentEnv(t, w)
 
@@ -80,7 +80,7 @@ func TestWire_WithoutControlCLILinksNothing(t *testing.T) {
 // remote control.
 func TestWire_AnUnusableControlCLIKeepsRemoteControl(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing")
-	w, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, func(p *Params) { p.ControlCLI = missing })
+	w, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) { p.ControlCLI = missing })
 
 	envs := spawnAgentEnv(t, w)
 

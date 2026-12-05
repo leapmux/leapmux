@@ -22,7 +22,7 @@ import (
 func TestHello() *leapmuxv1.WorkerHello {
 	return &leapmuxv1.WorkerHello{
 		Keys:           workerkeystest.Keys(workerkeystest.SeededWorkerFill),
-		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC,
+		EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
 	}
 }
 

@@ -114,7 +114,7 @@ See [Coding Agents](/docs/using/coding-agents/), [Terminals](/docs/using/termina
 
 All Frontend-to-Worker traffic is **end-to-end encrypted** with a hybrid post-quantum handshake. The Hub relays ciphertext over WebSockets and cannot decrypt agent conversations, tool calls, terminal I/O, or file contents.
 
-Each Worker keeps a persistent static keypair that every client pins via **trust on first use (TOFU)**. If a Worker's presented key ever changes, the Frontend blocks the connection and displays a **Worker public key changed** dialog with four-word fingerprints so you can verify out of band before re-trusting it.
+Each Worker keeps a persistent public key bundle. Clients automatically pin it after the first proved channel. If an announcement differs, compare the full key and SHA-256 digest with the Worker console before accepting the change.
 
 For trust boundaries, authentication rules, handshake details, and Hub encryption at rest, see [Security & Authentication](/docs/admin/security-and-auth/), [Cryptography & Key Architecture](/docs/admin/cryptography/), and [Encryption & Data](/docs/admin/encryption-and-data/).
 

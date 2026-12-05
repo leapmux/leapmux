@@ -503,9 +503,9 @@ test.describe('control CLI daemons and recover commands', () => {
         leapmuxServer.workerId,
         '--data-dir',
         workerDir,
-      ]) as { worker_id: string, x25519_public_key: string }
+      ]) as { worker_id: string, p521_public_key: string }
       expect(pinGot.worker_id).toBe(leapmuxServer.workerId)
-      expect(pinGot.x25519_public_key).toBeTruthy()
+      expect(pinGot.p521_public_key).toBeTruthy()
 
       const pinRemoved = await runCLILocal([
         'daemon',

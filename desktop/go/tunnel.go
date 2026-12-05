@@ -143,14 +143,11 @@ type TunnelInfo struct {
 	KeyMismatch *TunnelKeyMismatch `json:"keyMismatch,omitempty"`
 }
 
-// TunnelKeyMismatch is the Worker key mismatch that refused a create or
-// stopped a tunnel: the fingerprints of the expected key set and of the set
-// the Hub announced. The fingerprints are the human-comparison form (the same
-// four-word fingerprint the Worker logs); the Worker's log is the comparison
-// source.
+// TunnelKeyMismatch holds the complete expected and announced Worker bundles
+// when the sidecar refuses or stops a tunnel.
 type TunnelKeyMismatch struct {
-	ExpectedFingerprint  string `json:"expectedFingerprint"`
-	PresentedFingerprint string `json:"presentedFingerprint"`
+	ExpectedPublicKeyHex  string `json:"expectedPublicKeyHex"`
+	PresentedPublicKeyHex string `json:"presentedPublicKeyHex"`
 }
 
 // keyMismatchOf returns the Worker key mismatch err reports, or nil when err
@@ -163,8 +160,8 @@ func keyMismatchOf(err error) *TunnelKeyMismatch {
 		return nil
 	}
 	return &TunnelKeyMismatch{
-		ExpectedFingerprint:  mismatch.ExpectedFingerprint,
-		PresentedFingerprint: mismatch.PresentedFingerprint,
+		ExpectedPublicKeyHex:  mismatch.ExpectedPublicKeyHex,
+		PresentedPublicKeyHex: mismatch.PresentedPublicKeyHex,
 	}
 }
 
@@ -753,8 +750,8 @@ func (m *TunnelManager) stopWithKeyMismatch(t *tunnel, mismatch *TunnelKeyMismat
 
 	slog.Error("tunnel stopped: the hub announced unexpected worker keys",
 		"tunnel_id", t.info.ID,
-		"expected_fingerprint", mismatch.ExpectedFingerprint,
-		"presented_fingerprint", mismatch.PresentedFingerprint)
+		"expected_public_key_hex", mismatch.ExpectedPublicKeyHex,
+		"presented_public_key_hex", mismatch.PresentedPublicKeyHex)
 	if m.onChanged != nil {
 		m.onChanged()
 	}

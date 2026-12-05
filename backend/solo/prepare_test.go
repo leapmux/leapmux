@@ -81,6 +81,21 @@ func TestPrepareResolvesWithoutWrites(t *testing.T) {
 		"preparation writes nothing into the data root")
 }
 
+func TestPrepareRejectsUnsupportedEncryptionModeWithoutWrites(t *testing.T) {
+	locallistentest.SandboxHome(t)
+	for _, mode := range []string{"classic", "post-quantm"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			before := snapshotTree(t, root)
+			_, err := Prepare(Config{Args: []string{
+				"--listen=" + uniqueTestListenURL(t), "--data-dir=" + root, "--encryption-mode=" + mode,
+			}})
+			assert.ErrorContains(t, err, "encryption mode")
+			assert.Equal(t, before, snapshotTree(t, root))
+		})
+	}
+}
+
 // TestStartPreparedRejectsInvalidRootLease pins the call boundary: a
 // nil preparation or any invalid root lease is rejected BEFORE any
 // component acquisition, state access, registration, or listener

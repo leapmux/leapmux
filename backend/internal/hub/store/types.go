@@ -216,7 +216,7 @@ func (s ActiveSession) PageCursor() (time.Time, string) { return s.LastActiveAt,
 // package: a *Worker holding a proto message would make assert.Equal run
 // reflect.DeepEqual over proto internal state.
 type WorkerPublicKeys struct {
-	X25519 []byte
+	P521   []byte
 	Mlkem  []byte
 	Slhdsa []byte
 }
@@ -224,7 +224,7 @@ type WorkerPublicKeys struct {
 // WorkerPublicKeysFromProto converts the wire form to the stored form.
 func WorkerPublicKeysFromProto(k *leapmuxv1.WorkerPublicKeys) WorkerPublicKeys {
 	return WorkerPublicKeys{
-		X25519: k.GetX25519(),
+		P521:   k.GetP521(),
 		Mlkem:  k.GetMlkem(),
 		Slhdsa: k.GetSlhdsa(),
 	}
@@ -232,7 +232,7 @@ func WorkerPublicKeysFromProto(k *leapmuxv1.WorkerPublicKeys) WorkerPublicKeys {
 
 // Proto converts the stored form to the wire form.
 func (k WorkerPublicKeys) Proto() *leapmuxv1.WorkerPublicKeys {
-	return &leapmuxv1.WorkerPublicKeys{X25519: k.X25519, Mlkem: k.Mlkem, Slhdsa: k.Slhdsa}
+	return &leapmuxv1.WorkerPublicKeys{P521: k.P521, Mlkem: k.Mlkem, Slhdsa: k.Slhdsa}
 }
 
 // WorkerInventorySnapshot is an atomic read of an owner's worker enrollment

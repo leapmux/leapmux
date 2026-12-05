@@ -1310,6 +1310,29 @@ func TestRemoteBridgePendingRefusalRetentionAndCanonicalHubURL(t *testing.T) {
 	})
 }
 
+func TestRunRemoteBridgeRejectsUnsupportedEncryptionModeBeforeReset(t *testing.T) {
+	isolatedRuntimeEnv(t)
+	dir := filepath.Join(t.TempDir(), "not-created")
+	env := BootstrapEnvelope{
+		HubKey: "1122334455667788", WorkerName: "worker", RegistrationKey: "reg-1",
+		TransportMode: BridgeTransportDirect, DirectHubURL: "https://hub.example.test",
+		RemoteDataDir: dir, EncryptionMode: "classic", ResetStaleRegistration: true,
+	}
+	encoded, err := json.Marshal(env)
+	require.NoError(t, err)
+	var out bytes.Buffer
+	registered := false
+	err = RunRemoteBridge(t.Context(), bytes.NewReader(append(encoded, '\n')), &out, RemoteBridgeOptions{
+		RegisterFunc: func(context.Context, *hubtransport.Endpoint, workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error) {
+			registered = true
+			return nil, errors.New("registration must not run")
+		},
+	})
+	assert.ErrorContains(t, err, "encryption mode")
+	assert.False(t, registered)
+	assert.NoDirExists(t, dir)
+}
+
 func TestRunRemoteBridgeRejectsEphemeralDirect(t *testing.T) {
 	isolatedRuntimeEnv(t)
 	home := t.TempDir()

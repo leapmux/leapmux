@@ -10,6 +10,9 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/workerkeys"
 )
 
 type pinMap map[string]*Entry
@@ -98,25 +101,32 @@ func decodePin(workerID string, data json.RawMessage) (*Entry, error) {
 	}
 
 	var entry Entry
+	keys := &leapmuxv1.WorkerPublicKeys{}
 	for _, key := range []struct {
 		field   string
 		encoded *string
 		value   *string
+		decoded *[]byte
 	}{
-		{"x25519_public_key", fields.X25519PublicKey, &entry.X25519PublicKey},
-		{"mlkem_public_key", fields.MlkemPublicKey, &entry.MlkemPublicKey},
-		{"slhdsa_public_key", fields.SlhdsaPublicKey, &entry.SlhdsaPublicKey},
+		{"p521_public_key", fields.P521PublicKey, &entry.P521PublicKey, &keys.P521},
+		{"mlkem_public_key", fields.MlkemPublicKey, &entry.MlkemPublicKey, &keys.Mlkem},
+		{"slhdsa_public_key", fields.SlhdsaPublicKey, &entry.SlhdsaPublicKey, &keys.Slhdsa},
 	} {
 		if key.encoded == nil {
 			return nil, fmt.Errorf("%s must be a nonnull string", key.field)
 		}
-		if _, err := decodeBase64Key(*key.encoded); err != nil {
+		decoded, err := decodeBase64Key(*key.encoded)
+		if err != nil {
 			return nil, &unreadablePinError{
 				workerID: workerID,
 				cause:    fmt.Errorf("%s must be standard Base64: %w", key.field, err),
 			}
 		}
 		*key.value = *key.encoded
+		*key.decoded = decoded
+	}
+	if err := workerkeys.Validate(keys); err != nil {
+		return nil, &unreadablePinError{workerID: workerID, cause: err}
 	}
 
 	var err error

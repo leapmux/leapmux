@@ -32,6 +32,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 	"github.com/leapmux/leapmux/internal/worker/crossworker"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -796,12 +797,11 @@ func payloadTabIDsByType(ctx context.Context, queries *db.Queries, owner userid.
 	return ids, nil
 }
 
-// encryptionModeString maps a proto EncryptionMode to the CLI flag value used
-// when spawning remote SSH Workers. Any mode other than classic stays on
-// post-quantum so an unspecified value never downgrades encryption.
+// encryptionModeString maps the validated Worker mode to the SSH launch flag.
 func encryptionModeString(mode leapmuxv1.EncryptionMode) string {
-	if mode == leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC {
-		return "classic"
+	name, err := workerconfig.EncryptionModeName(mode)
+	if err != nil {
+		panic(err)
 	}
-	return sshworker.DefaultEncryptionMode
+	return name
 }

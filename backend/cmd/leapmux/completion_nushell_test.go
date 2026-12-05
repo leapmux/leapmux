@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -75,7 +76,11 @@ func TestCompletionNushellUsesTheNativeCompleter(t *testing.T) {
 	require.NoError(t, control.SaveCredentials(hub.URL, control.CredentialFile{
 		HubURL: hub.URL, UserID: "test-owner", AccessToken: token, ExpiresAt: time.Now().Add(time.Hour),
 	}))
-	command := exec.CommandContext(testutil.DeadlineContext(t), nu, "-n", "-c", `
+	// Each completion starts a CLI process, so the script needs time for
+	// several child processes to load alongside the rest of the test suite.
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, nu, "-n", "-c", `
 $env.config.completions.external.completer = {|place| [previous-completer] }
 use leapmux-completion.nu *
 alias lm = leapmux
@@ -111,7 +116,7 @@ let outer_quoted_literal = $"leapmux tab list --hub ($env.LEAPMUX_TEST_HUB) \"--
 		"LEAPMUX_HUB=", controlenv.CLIVariable+"=", controlenv.SocketVariable+"=", controlenv.TokenVariable+"=",
 	)
 	output, err := command.CombinedOutput()
-	require.NoError(t, err, "%s", output)
+	require.NoError(t, err, "Nushell completion context: %v\n%s", ctx.Err(), output)
 	type candidate struct{ Value, Description string }
 	var result struct {
 		Shell, Commands, Flag, Enum, Files, Previous, Attachment []string

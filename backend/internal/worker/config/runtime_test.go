@@ -36,3 +36,12 @@ func TestValidateRuntime(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateRuntimeRejectsUnsupportedEncryptionMode(t *testing.T) {
+	for _, mode := range []string{"classic", "post-quantm", " "} {
+		t.Run(mode, func(t *testing.T) {
+			cfg := Config{EncryptionMode: mode}
+			require.ErrorContains(t, cfg.ValidateRuntime(), "encryption mode")
+		})
+	}
+}

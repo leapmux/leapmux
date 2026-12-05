@@ -47,6 +47,10 @@ func TestControlCommandSavesARotationBeforeAHangUpEndsIt(t *testing.T) {
 	refreshRequested := make(chan struct{}, 1)
 	answerRefresh := make(chan struct{})
 	mux := http.NewServeMux()
+	// Keep preflight and command RPCs from completing before delivery of the hang-up.
+	mux.HandleFunc("/", func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	})
 	mux.HandleFunc("/oauth/token", func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case refreshRequested <- struct{}{}:
@@ -125,6 +129,6 @@ func TestControlCommandSavesARotationBeforeAHangUpEndsIt(t *testing.T) {
 	require.True(t, errors.As(waitErr, &exitErr), "the command must end by the signal, got: %v\nstderr: %s", waitErr, stderr.String())
 	status, ok := exitErr.Sys().(syscall.WaitStatus)
 	require.True(t, ok)
-	require.True(t, status.Signaled(), "the command exited with code %d, not by a signal", status.ExitStatus())
+	require.True(t, status.Signaled(), "the command exited with code %d instead of a signal\nstderr: %s", status.ExitStatus(), stderr.String())
 	assert.Equal(t, syscall.SIGHUP, status.Signal())
 }

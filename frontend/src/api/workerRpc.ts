@@ -35,7 +35,7 @@ import { emitDevEvent } from '~/lib/devInstrument'
 import { readWorkerKeyPin } from '~/lib/keyPinStore'
 import { procedureOf } from '~/lib/rpcProcedure'
 import { sleep } from '~/lib/sleep'
-import { workerKeyBundleFromWire } from '~/lib/workerKeyBundle'
+import { validateWorkerHandshakeMode, workerKeyBundleFromWire } from '~/lib/workerKeyBundle'
 import { currentWorkerTrustScope, setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
 
 // ---- Browser-specific channel transport ----
@@ -65,6 +65,7 @@ export function getCurrentWorkerTrustScope(): WorkerTrustScope | undefined {
 class BrowserChannelTransport implements ChannelTransport {
   async getWorkerHandshakeParams(workerId: string): Promise<{ keys: WorkerKeyBundle, encryptionMode: EncryptionMode }> {
     const resp = await channelRpcClient.getWorkerHandshakeParams({ workerId })
+    validateWorkerHandshakeMode(workerId, resp.encryptionMode)
     return {
       // Refuses an absent key set and a key of the wrong size, before the
       // caller makes any pin decision.

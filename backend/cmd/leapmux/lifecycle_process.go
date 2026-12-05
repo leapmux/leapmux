@@ -61,6 +61,10 @@ func runWorkerForeground(ctx context.Context, runtime *lifecycle.Runtime, cfg *w
 	if err := cfg.ValidateRuntime(); err != nil {
 		return fmt.Errorf("validate runtime configuration: %w", err)
 	}
+	mode, err := cfg.EncryptionModeProto()
+	if err != nil {
+		return err
+	}
 	level, err := logging.ParseLevel(cfg.LogLevel)
 	if err != nil {
 		return fmt.Errorf("invalid log level: %w", err)
@@ -135,7 +139,7 @@ func runWorkerForeground(ctx context.Context, runtime *lifecycle.Runtime, cfg *w
 		AgentStartupTimeout:     cfg.AgentStartupTimeout,
 		APITimeout:              cfg.APITimeout,
 		AgentStartupConcurrency: cfg.AgentStartupConcurrency,
-		EncryptionMode:          cfg.EncryptionModeProto(),
+		EncryptionMode:          mode,
 		UseLoginShell:           cfg.UseLoginShell,
 		SshEnabled:              cfg.SshEnabled,
 		ControlCLI:              controlCLIExecutable(),

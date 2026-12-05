@@ -18,7 +18,7 @@ import (
 // socket paths built under this dir (e.g. <dir>/.../hub.sock) must stay
 // within the 104-byte AF_UNIX sun_path limit on macOS; t.TempDir() embeds
 // the full test name and routinely exceeds that limit.
-func shortTempDir(t *testing.T) string {
+func shortTempDir(t testing.TB) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "lm")
 	if err != nil {
@@ -50,7 +50,7 @@ var counter atomic.Uint64
 // npipe:<prefix>-<pid>-<nanos>-<counter>; named pipe names have no length
 // constraint, so the caller-supplied prefix is preserved to make failures
 // easier to attribute.
-func UniqueListenURL(t *testing.T, prefix string) string {
+func UniqueListenURL(t testing.TB, prefix string) string {
 	t.Helper()
 	n := counter.Add(1)
 	if runtime.GOOS == "windows" {

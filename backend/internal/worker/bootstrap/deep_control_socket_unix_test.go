@@ -29,7 +29,7 @@ func TestWireDeepDataDirectoryRetainsAgentAndTerminalControl(t *testing.T) {
 	ignoredTemp := t.TempDir()
 	t.Setenv("XDG_RUNTIME_DIR", ignoredTemp)
 	t.Setenv("TMPDIR", ignoredTemp)
-	wiring, _, _ := wireForTestWithKeypair(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, func(p *Params) { p.DataDir = dataDir })
+	wiring, _, _ := wireForTestWithKeypair(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) { p.DataDir = dataDir })
 	factory, ok := wiring.Service.ControlIPC.(*controlipc.Factory)
 	require.True(t, ok)
 	require.Greater(t, len(strings.TrimPrefix(controlipc.SocketURL(controlipc.SocketDir(dataDir), "worker-1", controlipc.SocketKindAgent, "12345678"), "unix:")), locallisten.MaxUnixSocketPathBytes())

@@ -51,7 +51,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "x25519SeedHex": { "$ref": "#/$defs/hex64" },
         "mlkemKeygenSeedHex": { "$ref": "#/$defs/hex128" },
         "mlkemEncapsulationSeedHex": { "$ref": "#/$defs/hex64" },
         "signRandomHex": { "$ref": "#/$defs/hex64" }

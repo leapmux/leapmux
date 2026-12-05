@@ -27,14 +27,16 @@ import (
 	"path/filepath"
 	"time"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/util/filelock"
+	"github.com/leapmux/leapmux/internal/workerkeys"
 	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
 // pinFields gives the persisted entry and its raw decoder the same JSON fields.
 type pinFields[Key, Timestamp any] struct {
-	X25519PublicKey Key       `json:"x25519_public_key"`
+	P521PublicKey   Key       `json:"p521_public_key"`
 	MlkemPublicKey  Key       `json:"mlkem_public_key"`
 	SlhdsaPublicKey Key       `json:"slhdsa_public_key"`
 	FirstSeenAt     Timestamp `json:"first_seen_at"`
@@ -261,8 +263,12 @@ func (s *Store) Resolve(ctx context.Context, workerID string, publicKey, mlkemPu
 	if workerID == "" {
 		return nil, errors.New("worker_id required")
 	}
+	keys := &leapmuxv1.WorkerPublicKeys{P521: publicKey, Mlkem: mlkemPublicKey, Slhdsa: slhdsaPublicKey}
+	if err := workerkeys.Validate(keys); err != nil {
+		return nil, err
+	}
 	presented := Entry{
-		X25519PublicKey: base64.StdEncoding.EncodeToString(publicKey),
+		P521PublicKey:   base64.StdEncoding.EncodeToString(publicKey),
 		MlkemPublicKey:  base64.StdEncoding.EncodeToString(mlkemPublicKey),
 		SlhdsaPublicKey: base64.StdEncoding.EncodeToString(slhdsaPublicKey),
 	}
@@ -302,17 +308,17 @@ func (s *Store) keyMismatchError(workerID, detail, pinnedFingerprint string, pre
 }
 
 func (e *Entry) fingerprint() string {
-	x25519, xErr := decodeBase64Key(e.X25519PublicKey)
+	p521, xErr := decodeBase64Key(e.P521PublicKey)
 	mlkem, mErr := decodeBase64Key(e.MlkemPublicKey)
 	slhdsa, sErr := decodeBase64Key(e.SlhdsaPublicKey)
 	if xErr != nil || mErr != nil || sErr != nil {
 		return "<unreadable>"
 	}
-	return noise.CompositeKeyFingerprint(x25519, mlkem, slhdsa)
+	return noise.CompositeKeyFingerprint(p521, mlkem, slhdsa)
 }
 
 func (e *Entry) matchesKeys(other Entry) bool {
-	return e.X25519PublicKey == other.X25519PublicKey &&
+	return e.P521PublicKey == other.P521PublicKey &&
 		e.MlkemPublicKey == other.MlkemPublicKey &&
 		e.SlhdsaPublicKey == other.SlhdsaPublicKey
 }

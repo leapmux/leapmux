@@ -1,8 +1,8 @@
 import type { CommandResult } from '../../../model/commandResult'
 import type { McpContentItem } from '../../../model/mcpToolCall'
 import type { ImageResultSource } from '~/lib/imageBlocks'
+import { stripAnsi } from '~/lib/ansiControls'
 import { isObject, pickObject, pickString } from '~/lib/jsonPick'
-import { stripAnsi } from '~/lib/renderAnsi'
 
 /** Read Gemini's complete native function response parts. */
 export function geminiResultParts(record: Record<string, unknown>): Record<string, unknown>[] {

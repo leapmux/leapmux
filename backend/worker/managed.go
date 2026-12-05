@@ -167,6 +167,9 @@ func startManaged(ctx context.Context, cfg ManagedConfig, deps managedDeps) (*Ma
 	if encMode == leapmuxv1.EncryptionMode_ENCRYPTION_MODE_UNSPECIFIED {
 		encMode = leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM
 	}
+	if _, err := noiseutil.ProtocolNameForMode(encMode); err != nil {
+		return nil, fmt.Errorf("worker: invalid ManagedConfig.EncryptionMode: %w", err)
+	}
 	if deps.registrationDeadline <= 0 {
 		deps.registrationDeadline = managedRegistrationTimeout
 	}

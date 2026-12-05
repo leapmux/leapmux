@@ -1,11 +1,12 @@
 import type { Component } from 'solid-js'
-import type { TunnelConfig, TunnelInfo, TunnelKeyMismatch } from '~/api/platformBridge'
+import type { TunnelConfig, TunnelInfo } from '~/api/platformBridge'
 import type { TunnelKeyApproval } from '~/api/workerRpc'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
-import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, Show, untrack } from 'solid-js'
 import { TunnelKeyApprovalExpiredError, TunnelKeyPinMissingError } from '~/api/workerRpc'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
+import { Alert } from '~/components/common/Alert'
 import { Dialog } from '~/components/common/Dialog'
 import { Spinner } from '~/components/common/Spinner'
 import { useTunnel } from '~/context/TunnelContext'
@@ -43,6 +44,7 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
   const target = untrack(() => props.target)
   const scope = target.scope
   const workerId = target.worker.id
+  const fieldId = createUniqueId()
   const original = target.replacement?.config
   const [tunnelType, setTunnelType] = createSignal<TunnelConfig['type']>(original?.type ?? 'port_forward')
   const [targetAddr, setTargetAddr] = createSignal(original?.targetAddr ?? '127.0.0.1')
@@ -59,7 +61,6 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
       ? { kind: 'approved', approval: target.replacement.approval }
       : { kind: 'ordinary' })
   const [submissionError, setSubmissionError] = createSignal<string | null>(null)
-  const [mismatch, setMismatch] = createSignal<TunnelKeyMismatch | null>(null)
   const [verifying, setVerifying] = createSignal(false)
   const scopeGuard = createTrustScopeGuard()
   const reviewLifetime = new AbortController()
@@ -125,8 +126,10 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
     return null
   })
 
+  const requiresReview = createMemo(() => trust().kind === 'needsReview' || trust().kind === 'needsFirstContact')
+
   const isDisabled = createMemo(() => {
-    if (submitting.loading() || verifying() || trust().kind === 'needsReview' || trust().kind === 'needsFirstContact')
+    if (submitting.loading() || verifying() || requiresReview())
       return true
     if (bindAddrError() || bindPortError())
       return true
@@ -148,7 +151,6 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
       if (!identityIsLive())
         return
       setTrust({ kind: 'approved', approval })
-      setMismatch(null)
     }
     catch (err) {
       if (identityIsLive()) {
@@ -197,7 +199,6 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
     if (!identityIsLive())
       return
     if (result.kind === 'workerKeyMismatch') {
-      setMismatch(result.keyMismatch)
       setTrust({ kind: 'needsReview' })
       return
     }
@@ -207,163 +208,147 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
   return (
     <Dialog title="Add tunnel" busy={submitting.loading()} data-testid="add-tunnel-dialog" onClose={() => props.onClose()}>
       <form onSubmit={handleSubmit}>
-        <div class={styles.typeSelector}>
-          <label class={styles.typeOption}>
-            <input
-              type="radio"
-              name="tunnel-type"
-              value="port_forward"
-              checked={tunnelType() === 'port_forward'}
-              onChange={() => setTunnelType('port_forward')}
-            />
-            Port forwarding
-          </label>
-          <label class={styles.typeOption}>
-            <input
-              type="radio"
-              name="tunnel-type"
-              value="socks5"
-              checked={tunnelType() === 'socks5'}
-              onChange={() => setTunnelType('socks5')}
-            />
-            SOCKS5
-          </label>
-        </div>
+        <section>
+          <div class={styles.typeSelector}>
+            <label class={styles.typeOption}>
+              <input
+                type="radio"
+                name="tunnel-type"
+                value="port_forward"
+                checked={tunnelType() === 'port_forward'}
+                onChange={() => setTunnelType('port_forward')}
+              />
+              Port forwarding
+            </label>
+            <label class={styles.typeOption}>
+              <input
+                type="radio"
+                name="tunnel-type"
+                value="socks5"
+                checked={tunnelType() === 'socks5'}
+                onChange={() => setTunnelType('socks5')}
+              />
+              SOCKS5
+            </label>
+          </div>
 
-        <Show when={tunnelType() === 'port_forward'}>
+          <Show when={tunnelType() === 'port_forward'}>
+            <div class={styles.fieldRow}>
+              <div>
+                <label for={`${fieldId}-target-addr`}>Target address</label>
+                <input
+                  type="text"
+                  value={targetAddr()}
+                  onInput={e => setTargetAddr(e.currentTarget.value)}
+                  placeholder="127.0.0.1"
+                  id={`${fieldId}-target-addr`}
+                  data-testid="target-addr"
+                />
+                <Show when={targetAddrError()}>
+                  <div class={errorText}>{targetAddrError()}</div>
+                </Show>
+              </div>
+              <div>
+                <label for={`${fieldId}-target-port`}>Target port</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={targetPort()}
+                  onInput={e => setTargetPort(e.currentTarget.value)}
+                  placeholder="e.g. 3000"
+                  id={`${fieldId}-target-port`}
+                  data-testid="target-port"
+                />
+                <Show when={targetPortError()}>
+                  <div class={errorText}>{targetPortError()}</div>
+                </Show>
+              </div>
+            </div>
+          </Show>
+
           <div class={styles.fieldRow}>
             <div>
-              <label>Target address</label>
+              <label for={`${fieldId}-bind-addr`}>Bind address</label>
               <input
                 type="text"
-                value={targetAddr()}
-                onInput={e => setTargetAddr(e.currentTarget.value)}
+                value={bindAddr()}
+                onInput={e => setBindAddr(e.currentTarget.value)}
                 placeholder="127.0.0.1"
-                data-testid="target-addr"
+                id={`${fieldId}-bind-addr`}
+                data-testid="bind-addr"
               />
-              <Show when={targetAddrError()}>
-                <div class={errorText}>{targetAddrError()}</div>
+              <Show when={bindAddrError()}>
+                <div class={errorText}>{bindAddrError()}</div>
               </Show>
             </div>
             <div>
-              <label>Target port</label>
+              <label for={`${fieldId}-bind-port`}>Bind port</label>
               <input
                 type="text"
                 inputMode="numeric"
-                value={targetPort()}
-                onInput={e => setTargetPort(e.currentTarget.value)}
-                placeholder="e.g. 3000"
-                data-testid="target-port"
+                value={bindPort()}
+                onInput={e => setBindPort(e.currentTarget.value)}
+                placeholder={tunnelType() === 'socks5'
+                  ? '1080'
+                  : targetPort() || 'Same as target'}
+                id={`${fieldId}-bind-port`}
+                data-testid="bind-port"
               />
-              <Show when={targetPortError()}>
-                <div class={errorText}>{targetPortError()}</div>
+              <Show when={bindPortError()}>
+                <div class={errorText}>{bindPortError()}</div>
               </Show>
             </div>
           </div>
-        </Show>
 
-        <div class={styles.fieldRow}>
-          <div>
-            <label>Bind address</label>
-            <input
-              type="text"
-              value={bindAddr()}
-              onInput={e => setBindAddr(e.currentTarget.value)}
-              placeholder="127.0.0.1"
-              data-testid="bind-addr"
-            />
-            <Show when={bindAddrError()}>
-              <div class={errorText}>{bindAddrError()}</div>
-            </Show>
-          </div>
-          <div>
-            <label>Bind port</label>
-            <input
-              type="text"
-              inputMode="numeric"
-              value={bindPort()}
-              onInput={e => setBindPort(e.currentTarget.value)}
-              placeholder={tunnelType() === 'socks5'
-                ? '1080'
-                : targetPort() || 'Same as target'}
-              data-testid="bind-port"
-            />
-            <Show when={bindPortError()}>
-              <div class={errorText}>{bindPortError()}</div>
-            </Show>
-          </div>
-        </div>
+          <Show when={trust().kind === 'needsReview' && submissionError() === null}>
+            <Alert variant="danger" class={styles.trustNotice} data-testid="tunnel-key-mismatch">
+              <div class={styles.trustNoticeContent}>
+                <strong>The Hub reported a different Worker key.</strong>
+                <div>Compare the announced key with the Worker console before creating this tunnel.</div>
+              </div>
+            </Alert>
+          </Show>
 
-        <Show when={mismatch()}>
-          {m => (
-            <div class={styles.keyMismatch} role="alert" data-testid="tunnel-key-mismatch">
-              <p>
-                The Hub reported a different Worker key.
-              </p>
-              <p>
-                <strong>Expected:</strong>
-                {' '}
-                <code data-testid="tunnel-expected-fingerprint">{m().expectedFingerprint}</code>
-              </p>
-              <p>
-                <strong>Presented:</strong>
-                {' '}
-                <code data-testid="tunnel-presented-fingerprint">{m().presentedFingerprint}</code>
-              </p>
-              <p>
-                Compare the presented fingerprint with the one the Worker logs when it starts.
-              </p>
-            </div>
-          )}
-        </Show>
+          <Show when={trust().kind === 'needsFirstContact' && submissionError() === null}>
+            <Alert variant="warning" class={styles.trustNotice}>
+              The saved Worker key was removed. Establish trust again before creating this tunnel.
+            </Alert>
+          </Show>
 
-        <Show when={submissionError()}>
-          <div class={errorText} role="alert" data-testid="tunnel-create-error">{submissionError()}</div>
-        </Show>
-
-        <Show when={trust().kind === 'needsReview'}>
-          <div class={styles.trustRow}>
-            <button
-              type="button"
-              class="outline"
-              disabled={verifying()}
-              onClick={handleVerify}
-              data-testid="tunnel-verify-key"
-            >
-              <Show when={verifying()}><Spinner /></Show>
-              Verify Worker key
-            </button>
-          </div>
-        </Show>
-
-        <Show when={trust().kind === 'needsFirstContact'}>
-          <div class={styles.trustRow}>
-            <p>
-              The stored Worker key was removed. Establish trust deliberately for the key in the Hub's first announcement. Create remains a separate action after the proof.
-            </p>
-            <button
-              type="button"
-              class="outline"
-              disabled={verifying()}
-              onClick={handleVerify}
-              data-testid="tunnel-trust-first-contact"
-            >
-              <Show when={verifying()}><Spinner /></Show>
-              Trust Worker on first contact
-            </button>
-          </div>
-        </Show>
+          <Show when={submissionError()}>
+            <div class={errorText} role="alert" data-testid="tunnel-create-error">{submissionError()}</div>
+          </Show>
+        </section>
 
         <footer class={actionsFooter}>
           <button type="button" class="outline" disabled={submitting.loading()} onClick={() => props.onClose()} data-testid="tunnel-cancel">
             Cancel
           </button>
-          <button type="submit" disabled={isDisabled()} data-testid="tunnel-create">
-            <Show when={submitting.loading()}><Spinner /></Show>
-            {submitting.loading()
-              ? 'Creating...'
-              : 'Create'}
-          </button>
+          <Show
+            when={requiresReview()}
+            fallback={(
+              <button type="submit" disabled={isDisabled()} data-testid="tunnel-create">
+                <Show when={submitting.loading()}><Spinner /></Show>
+                {submitting.loading()
+                  ? 'Creating...'
+                  : 'Create'}
+              </button>
+            )}
+          >
+            <button
+              type="button"
+              disabled={verifying()}
+              onClick={() => void handleVerify()}
+              data-testid={trust().kind === 'needsFirstContact'
+                ? 'tunnel-trust-first-contact'
+                : 'tunnel-verify-key'}
+            >
+              <Show when={verifying()}><Spinner /></Show>
+              {trust().kind === 'needsFirstContact'
+                ? 'Trust Worker on first contact'
+                : 'Verify Worker key'}
+            </button>
+          </Show>
         </footer>
       </form>
     </Dialog>

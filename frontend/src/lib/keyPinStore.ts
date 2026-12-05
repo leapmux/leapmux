@@ -30,15 +30,15 @@ import {
   storageAccountId,
   updateKeyPinState,
 } from './browserStorage'
-import { concatBytes } from './bytes'
+import { encodeWorkerKeyBundle } from './workerKeyBundle'
 
 export type KeyPinDecision = 'accept' | 'reject'
 
 /** Prompt invoked when a previously-pinned worker public key changes. */
 export type KeyPinConfirmFn = (
   workerId: string,
-  expectedFingerprint: string,
-  actualFingerprint: string,
+  expectedPublicKeyHex: string,
+  actualPublicKeyHex: string,
   signal: AbortSignal,
 ) => Promise<KeyPinDecision>
 
@@ -220,7 +220,7 @@ export class KeyPinStore {
       ? { accountId }
       : { accountId, signal }
     assertCurrent?.()
-    const compositeKeyBytes = concatBytes(keyBundle.x25519PublicKey, keyBundle.mlkemPublicKey, keyBundle.slhdsaPublicKey)
+    const compositeKeyBytes = encodeWorkerKeyBundle(keyBundle)
     const publicKeyHex = bytesToHex(compositeKeyBytes)
     const { pin, removalRevision } = await readWorkerKeyPin(workerId, storageScope)
     assertCurrent?.()
@@ -292,13 +292,12 @@ export class KeyPinStore {
     if (!review && rejectedWorkers.has(workerId))
       throw new KeyPinRejectedError()
 
-    const { keyFingerprintHex } = await waitForConfirmation(import('./fingerprint'), promptSignal)
     await this.enqueueConfirm(promptSignal, async () => {
       assertCurrent?.()
       if (!review && rejectedWorkers.has(workerId))
         throw new KeyPinRejectedError()
       const decision = await waitForConfirmation(
-        registration.confirm(workerId, keyFingerprintHex(pin.publicKeyHex), keyFingerprintHex(publicKeyHex), promptSignal),
+        registration.confirm(workerId, pin.publicKeyHex, publicKeyHex, promptSignal),
         promptSignal,
       )
       promptSignal.throwIfAborted()

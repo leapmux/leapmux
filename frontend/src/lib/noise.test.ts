@@ -1,76 +1,10 @@
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 import { describe, expect, it, vi } from 'vitest'
-import { allZero, entropy, expectHandshakeFrames, handshakeStateIsZero, handshakeVector, readNoiseVectors, vectorKeys } from '~/test-support/noiseVectors'
-import { CipherState, initiatorHandshake1WithEntropy, initiatorHandshake2, SymmetricState } from './noise'
+import { allZero, readNoiseVectors } from '~/test-support/noiseVectors'
+import { concatBytes } from './bytes'
+import { CipherState, p521SharedSecret, SymmetricState } from './noise'
 
-const classic = handshakeVector('classic')
 const EMPTY = new Uint8Array(0)
-
-function start(kept?: Uint8Array[], workerId = classic.workerId, keys = vectorKeys(classic)) {
-  return initiatorHandshake1WithEntropy(entropy(classic.initiatorEntropy, kept), workerId, keys)
-}
-
-function expectStateZero(state: ReturnType<typeof start>['handshakeState']): void {
-  expect(handshakeStateIsZero(state)).toBe(true)
-}
-
-describe('classic Noise handshake', () => {
-  it('matches message 1 of the Go vector and wipes the encapsulation seed', () => {
-    const kept: Uint8Array[] = []
-    const { handshakeState, message1 } = start(kept)
-    expect(message1).toHaveLength(1632)
-    expect(bytesToHex(message1)).toBe(classic.message1Hex)
-    expect(allZero(kept[0]!)).toBe(false)
-    expect(allZero(kept[1]!)).toBe(true)
-    initiatorHandshake2(handshakeState, hexToBytes(classic.message2Hex))
-    expectStateZero(handshakeState)
-  })
-
-  it('derives the session keys and frame authentication of the Go vector', () => {
-    const { handshakeState } = start()
-    const session = initiatorHandshake2(handshakeState, hexToBytes(classic.message2Hex))
-    expectHandshakeFrames(session, classic)
-    expectStateZero(handshakeState)
-  })
-
-  it('refuses another Worker id and zeroes the state', () => {
-    const { handshakeState } = start(undefined, 'worker-other')
-    expect(() => initiatorHandshake2(handshakeState, hexToBytes(classic.message2Hex))).toThrow('invalid tag')
-    expectStateZero(handshakeState)
-  })
-
-  it('refuses a forged payload tag and zeroes the state', () => {
-    const { handshakeState } = start()
-    const message2 = hexToBytes(classic.message2Hex)
-    message2[32] = (message2[32] ?? 0) ^ 1
-    expect(() => initiatorHandshake2(handshakeState, message2)).toThrow('invalid tag')
-    expectStateZero(handshakeState)
-  })
-
-  it.each([16, 49])('refuses a message 2 of %i bytes and zeroes the state', (size) => {
-    const { handshakeState } = start()
-    expect(() => initiatorHandshake2(handshakeState, new Uint8Array(size))).toThrow('wrong size')
-    expectStateZero(handshakeState)
-  })
-
-  it('refuses a low-order responder ephemeral and zeroes the state', () => {
-    const { handshakeState } = start()
-    expect(() => initiatorHandshake2(handshakeState, new Uint8Array(48))).toThrow('invalid private or public key received')
-    expectStateZero(handshakeState)
-  })
-
-  it('refuses an empty Worker id', () => {
-    expect(() => start(undefined, '')).toThrow('Worker id is required')
-  })
-
-  it('zeroes every seed when message 1 fails', () => {
-    const kept: Uint8Array[] = []
-    expect(() => start(kept, classic.workerId, vectorKeys(classic, new Uint8Array(1568).fill(0xFF)))).toThrow('wrong publicKey modulus')
-    expect(kept.length).toBe(2)
-    for (const bytes of kept)
-      expect(allZero(bytes)).toBe(true)
-  })
-})
 
 describe('SymmetricState', () => {
   it('replaces key material in the owned buffers and clears them together', () => {
@@ -99,7 +33,7 @@ describe('CipherState limits', () => {
     try {
       const oldKey = new Uint8Array(32).fill(1)
       const cipher = new CipherState(oldKey)
-      cipher.rekeyWithSecret(new Uint8Array(32).fill(2), null, true)
+      cipher.rekeyWithSecret(new Uint8Array(32).fill(2), new Uint8Array(64), true)
       expect(allZero(oldKey)).toBe(false)
       vi.advanceTimersByTime(10_000)
       expect(allZero(oldKey)).toBe(true)
@@ -127,7 +61,7 @@ describe('CipherState limits', () => {
   it('zeroes the key and previous key in destroy and refuses every later use', () => {
     const key = Uint8Array.from({ length: 32 }, (_, i) => i + 1)
     const cs = new CipherState(key)
-    cs.rekeyWithSecret(new Uint8Array(32).fill(0xA0), null, true)
+    cs.rekeyWithSecret(new Uint8Array(32).fill(0xA0), new Uint8Array(64), true)
     // @ts-expect-error access the private current key to verify its cleanup
     const current: Uint8Array = cs.k
     expect(allZero(current)).toBe(false)
@@ -161,25 +95,50 @@ describe('CipherState limits', () => {
     expect(cs.nonce()).toBe(1)
     const dh = new Uint8Array(32).fill(0xA0)
     const peerDH = dh.slice()
-    cs.rekeyWithSecret(dh, null, true)
-    peer.rekeyWithSecret(peerDH, null, true)
+    cs.rekeyWithSecret(dh, new Uint8Array(64), true)
+    peer.rekeyWithSecret(peerDH, new Uint8Array(64), true)
     expect(cs.nonce()).toBe(0)
     const ciphertext = cs.encrypt(EMPTY, new TextEncoder().encode('after'))
     expect(new TextDecoder().decode(peer.decrypt(EMPTY, ciphertext))).toBe('after')
   })
 
-  it('matches the Go rekey ratchet vectors', () => {
+  it('matches the Go rekey ratchet vectors in both directions', () => {
     const fixture = readNoiseVectors<{
-      vectors: { keyHex: string, dhSecretHex: string, pqSecretHex?: string, warmupPlaintext: string, plaintext: string, expectedCiphertextHex: string }[]
+      vectors: {
+        keyHex: string
+        dhSecretHex: string
+        initiator_scalar_hex: string
+        initiator_point_hex: string
+        responder_scalar_hex: string
+        responder_point_hex: string
+        static_secret_hex: string
+        ephemeral_secret_hex: string
+        oldFrameHex: string
+        warmupPlaintext: string
+        plaintext: string
+        expectedCiphertextHex: string
+      }[]
     }>('noise_rekey_vectors.json')
     for (const vector of fixture.vectors) {
+      const toBytes = new TextEncoder()
+      const fromBytes = new TextDecoder()
+      const initiator = p521SharedSecret(hexToBytes(vector.initiator_scalar_hex), hexToBytes(vector.responder_point_hex))
+      const responder = p521SharedSecret(hexToBytes(vector.responder_scalar_hex), hexToBytes(vector.initiator_point_hex))
+      expect(bytesToHex(initiator)).toBe(vector.dhSecretHex)
+      expect(responder).toEqual(initiator)
+
       const cs = new CipherState(hexToBytes(vector.keyHex))
-      cs.encrypt(EMPTY, new TextEncoder().encode(vector.warmupPlaintext))
-      cs.rekeyWithSecret(hexToBytes(vector.dhSecretHex), vector.pqSecretHex === undefined
-        ? null
-        : hexToBytes(vector.pqSecretHex), true)
-      const ciphertext = cs.encrypt(EMPTY, new TextEncoder().encode(vector.plaintext))
-      expect(bytesToHex(ciphertext)).toBe(vector.expectedCiphertextHex)
+      try {
+        cs.encrypt(EMPTY, toBytes.encode(vector.warmupPlaintext))
+        cs.rekeyWithSecret(initiator, concatBytes(hexToBytes(vector.static_secret_hex), hexToBytes(vector.ephemeral_secret_hex)), true)
+        expect(fromBytes.decode(cs.decrypt(EMPTY, hexToBytes(vector.oldFrameHex)))).toBe('in flight during rekey')
+        const ciphertext = cs.encrypt(EMPTY, toBytes.encode(vector.plaintext))
+        expect(bytesToHex(ciphertext)).toBe(vector.expectedCiphertextHex)
+      }
+      finally {
+        responder.fill(0)
+        cs.destroy()
+      }
     }
   })
 
@@ -187,7 +146,7 @@ describe('CipherState limits', () => {
     const key = new Uint8Array(32).fill(1)
     const cs = new CipherState(key)
     const oldKey = new CipherState(key)
-    cs.rekeyWithSecret(new Uint8Array(32).fill(0xA0), null, true)
+    cs.rekeyWithSecret(new Uint8Array(32).fill(0xA0), new Uint8Array(64), true)
     const ciphertext = oldKey.encrypt(EMPTY, new TextEncoder().encode('straddle'))
     expect(new TextDecoder().decode(cs.decrypt(EMPTY, ciphertext))).toBe('straddle')
   })
@@ -196,7 +155,7 @@ describe('CipherState limits', () => {
     const key = new Uint8Array(32).fill(1)
     const cs = new CipherState(key)
     const oldKey = new CipherState(key)
-    cs.rekeyWithSecret(new Uint8Array(32).fill(0xA0), null, true)
+    cs.rekeyWithSecret(new Uint8Array(32).fill(0xA0), new Uint8Array(64), true)
     // @ts-expect-error move the private deadline into the past
     cs.prevExpiresAt = -1
     const ciphertext = oldKey.encrypt(EMPTY, new TextEncoder().encode('straddle'))
@@ -207,7 +166,7 @@ describe('CipherState limits', () => {
     const key = new Uint8Array(32).fill(1)
     const cs = new CipherState(key)
     const oldKey = new CipherState(key)
-    cs.rekeyWithSecret(new Uint8Array(32).fill(0xA0), null, true)
+    cs.rekeyWithSecret(new Uint8Array(32).fill(0xA0), new Uint8Array(64), true)
     cs.clearPrev()
     const ciphertext = oldKey.encrypt(EMPTY, new TextEncoder().encode('straddle'))
     expect(() => cs.decrypt(EMPTY, ciphertext)).toThrow('invalid tag')
@@ -217,7 +176,7 @@ describe('CipherState limits', () => {
     const key = new Uint8Array(32).fill(1)
     const cs = new CipherState(key)
     const oldKey = new CipherState(key)
-    cs.rekeyWithSecret(new Uint8Array(32).fill(0xA0), null, false)
+    cs.rekeyWithSecret(new Uint8Array(32).fill(0xA0), new Uint8Array(64), false)
     // @ts-expect-error assert that send retained no previous key
     expect(cs.prev).toBeNull()
     const ciphertext = oldKey.encrypt(EMPTY, new TextEncoder().encode('straddle'))
@@ -228,7 +187,7 @@ describe('CipherState limits', () => {
     const key = new Uint8Array(32).fill(1)
     const cs = new CipherState(key)
     const oldKey = new CipherState(key)
-    cs.rekeyWithSecret(new Uint8Array(32).fill(0xA0), null, true)
+    cs.rekeyWithSecret(new Uint8Array(32).fill(0xA0), new Uint8Array(64), true)
     // @ts-expect-error move the private deadline into the past
     cs.prevExpiresAt = -1
     const ciphertext = oldKey.encrypt(EMPTY, new TextEncoder().encode('straddle'))
@@ -252,7 +211,7 @@ describe('CipherState associated data', () => {
     const previousKey = new Uint8Array(32).fill(4)
     const rotated = new CipherState(previousKey)
     const oldSender = new CipherState(previousKey)
-    rotated.rekeyWithSecret(new Uint8Array(32).fill(0xA0), null, true)
+    rotated.rekeyWithSecret(new Uint8Array(32).fill(0xA0), new Uint8Array(64), true)
     const oldCiphertext = oldSender.encrypt(ad, new TextEncoder().encode('old epoch'))
     expect(() => rotated.decrypt(new TextEncoder().encode('other'), oldCiphertext)).toThrow('invalid tag')
     expect(() => rotated.decrypt(EMPTY, oldCiphertext)).toThrow('invalid tag')

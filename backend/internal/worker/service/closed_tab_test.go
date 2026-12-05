@@ -338,14 +338,13 @@ func setupTestService(t *testing.T, opts ...setupOption) (*Service, *testService
 
 	// Set up a channel manager with a completed handshake so dispatched
 	// handlers see a real session.
-	// Classic mode and one shared keypair keep setupTestService cheap under -race.
 	ck := serviceTestKeys(t)
-	chmgr := channel.NewManager("worker-test", ck, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, func(*leapmuxv1.ConnectRequest) error { return nil }, nil, 0, 0)
+	chmgr := channel.NewManager("worker-test", ck, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(*leapmuxv1.ConnectRequest) error { return nil }, nil, 0, 0)
 	t.Cleanup(chmgr.CloseAll)
 
 	slhdsaPub, err := ck.SlhdsaPublicKeyBytes()
 	require.NoError(t, err)
-	hs, msg1, err := noiseutil.ClassicalInitiatorHandshake1("worker-test", ck.X25519Public, ck.MlkemPublicKeyBytes(), slhdsaPub)
+	hs, msg1, err := noiseutil.InitiatorHandshake1("worker-test", leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, ck.P521Public, ck.MlkemPublicKeyBytes(), slhdsaPub)
 	require.NoError(t, err)
 	chmgr.HandleOpen(&leapmuxv1.ChannelOpenRequest{
 		ChannelId:        testChannelID,

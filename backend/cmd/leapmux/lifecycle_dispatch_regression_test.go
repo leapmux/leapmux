@@ -13,6 +13,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/util/tofupins"
 	"github.com/leapmux/leapmux/internal/worker/crossworker"
+	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 )
 
 func TestWorkerPinListForwardsItsArguments(t *testing.T) {
@@ -24,7 +25,7 @@ func TestWorkerPinListForwardsItsArguments(t *testing.T) {
 	} {
 		store, err := crossworker.NewPinStore(directory)
 		require.NoError(t, err)
-		commit, err := store.Resolve(t.Context(), id, []byte{1}, []byte{2}, []byte{3})
+		commit, err := store.Resolve(t.Context(), id, workerkeystest.Keys(1).P521, workerkeystest.Keys(1).Mlkem, workerkeystest.Keys(1).Slhdsa)
 		require.NoError(t, err)
 		require.NoError(t, commit(t.Context()))
 	}
@@ -50,21 +51,21 @@ func TestWorkerPinRemoveUpdatesAnExistingHandle(t *testing.T) {
 	store, err := crossworker.NewPinStore(workerDir)
 	require.NoError(t, err)
 	for _, workerID := range []string{"worker-to-remove", "worker-to-keep"} {
-		commit, err := store.Resolve(t.Context(), workerID, []byte{1}, []byte{2}, []byte{3})
+		commit, err := store.Resolve(t.Context(), workerID, workerkeystest.Keys(1).P521, workerkeystest.Keys(1).Mlkem, workerkeystest.Keys(1).Slhdsa)
 		require.NoError(t, err)
 		require.NoError(t, commit(t.Context()))
 	}
 	before, err := store.Snapshot(t.Context())
 	require.NoError(t, err)
 	require.Len(t, before, 2)
-	waitingCommit, err := store.Resolve(t.Context(), "worker-to-remove", []byte{1}, []byte{2}, []byte{3})
+	waitingCommit, err := store.Resolve(t.Context(), "worker-to-remove", workerkeystest.Keys(1).P521, workerkeystest.Keys(1).Mlkem, workerkeystest.Keys(1).Slhdsa)
 	require.NoError(t, err)
 
 	result := invokeLifecycleCLI(t, home, "worker", "cross-worker-pins", "remove",
 		"worker-to-remove", "--data-dir="+workerDir, "--json")
 	require.Zero(t, result.exitCode, result.stderr)
 	assert.JSONEq(t, `{"data":{"removed":"worker-to-remove"}}`, result.stdout)
-	require.ErrorContains(t, waitingCommit(t.Context()), "removal revision changed")
+	require.ErrorContains(t, waitingCommit(t.Context()), "pin removal revision changed")
 	after, err := store.Snapshot(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, map[string]tofupins.Entry{"worker-to-keep": before["worker-to-keep"]}, after)

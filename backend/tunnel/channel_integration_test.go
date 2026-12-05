@@ -281,7 +281,7 @@ func awaitPinSignal(t *testing.T, waitCtx context.Context, signal <-chan struct{
 func openChannelPinStore(t *testing.T) (*tofupins.Store, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "pins.json")
-	pins, err := tofupins.Open(tofupins.Options{Path: path, DirMode: 0o700, FileMode: 0o600})
+	pins, err := tofupins.Open(tofupins.Options{Path: path, FileMode: 0o600})
 	require.NoError(t, err)
 	return pins, path
 }
@@ -296,7 +296,7 @@ func assertPublishedWorkerKeys(t *testing.T, hubURL string, httpClient *http.Cli
 	require.Len(t, snapshot, 1)
 	require.Contains(t, snapshot, workerID)
 	entry := snapshot[workerID]
-	assert.Equal(t, base64.StdEncoding.EncodeToString(params.GetKeys().GetX25519()), entry.X25519PublicKey)
+	assert.Equal(t, base64.StdEncoding.EncodeToString(params.GetKeys().GetP521()), entry.P521PublicKey)
 	assert.Equal(t, base64.StdEncoding.EncodeToString(params.GetKeys().GetMlkem()), entry.MlkemPublicKey)
 	assert.Equal(t, base64.StdEncoding.EncodeToString(params.GetKeys().GetSlhdsa()), entry.SlhdsaPublicKey)
 }

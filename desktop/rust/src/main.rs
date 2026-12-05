@@ -419,8 +419,8 @@ struct BuildInfoResponse {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TunnelKeyMismatchResponse {
-    expected_fingerprint: String,
-    presented_fingerprint: String,
+    expected_public_key_hex: String,
+    presented_public_key_hex: String,
 }
 
 #[derive(Serialize)]
@@ -2187,8 +2187,8 @@ fn proto_to_tunnel_info(info: proto::TunnelInfo) -> TunnelInfoResponse {
 
 fn proto_to_tunnel_mismatch(mismatch: proto::TunnelWorkerKeyMismatch) -> TunnelKeyMismatchResponse {
     TunnelKeyMismatchResponse {
-        expected_fingerprint: mismatch.expected_fingerprint,
-        presented_fingerprint: mismatch.presented_fingerprint,
+        expected_public_key_hex: mismatch.expected_public_key_hex,
+        presented_public_key_hex: mismatch.presented_public_key_hex,
     }
 }
 
@@ -4140,8 +4140,8 @@ mod tests {
 
     fn tunnel_mismatch() -> proto::TunnelWorkerKeyMismatch {
         proto::TunnelWorkerKeyMismatch {
-            expected_fingerprint: "able-arch-bird-clay".into(),
-            presented_fingerprint: "fern-golf-harp-iris".into(),
+            expected_public_key_hex: "04".repeat(1765),
+            presented_public_key_hex: "1b".repeat(1765),
         }
     }
 
@@ -4159,8 +4159,8 @@ mod tests {
 
     fn tunnel_mismatch_json() -> serde_json::Value {
         json!({
-            "expectedFingerprint": "able-arch-bird-clay",
-            "presentedFingerprint": "fern-golf-harp-iris"
+            "expectedPublicKeyHex": "04".repeat(1765),
+            "presentedPublicKeyHex": "1b".repeat(1765)
         })
     }
 

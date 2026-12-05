@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -690,18 +692,23 @@ func TestStopControlsForegroundProcess(t *testing.T) {
 	require.NoError(t, err)
 	keys, err := state.CompositeKeypair()
 	require.NoError(t, err)
+	signingKey, err := keys.SlhdsaPublicKeyBytes()
+	require.NoError(t, err)
+	bundle := bytes.Join([][]byte{keys.P521Public, keys.MlkemPublicKeyBytes(), signingKey}, nil)
+	digest := sha256.Sum256(bundle)
 	fingerprintLogs := 0
 	for _, line := range strings.Split(output.String(), "\n") {
 		var record map[string]any
 		if json.Unmarshal([]byte(line), &record) != nil {
 			continue
 		}
-		fingerprint, exists := record["key_fingerprint"]
+		fingerprint, exists := record["key_sha256"]
 		if !exists {
 			continue
 		}
 		fingerprintLogs++
-		assert.Equal(t, keys.Fingerprint(), fingerprint)
+		assert.Equal(t, hex.EncodeToString(digest[:]), fingerprint)
+		assert.Equal(t, hex.EncodeToString(bundle), record["public_key_hex"])
 		assert.Equal(t, state.WorkerID, record["worker_id"])
 	}
 	assert.Equal(t, 1, fingerprintLogs, "each worker runtime must log its actual key fingerprint once")

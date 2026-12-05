@@ -20,7 +20,7 @@ const active: TunnelInfo = { ...config, id: 'active' }
 const stopped: TunnelInfo = {
   ...config,
   id: 'stopped',
-  keyMismatch: { expectedFingerprint: 'expected', presentedFingerprint: 'presented' },
+  keyMismatch: { expectedPublicKeyHex: 'expected', presentedPublicKeyHex: 'presented' },
 }
 
 vi.mock('~/api/platformBridge', async (importOriginal) => {
@@ -85,7 +85,7 @@ describe('createTunnelStore', () => {
   it('returns a mismatch without synthesizing a stopped row', async () => {
     const result = {
       kind: 'workerKeyMismatch',
-      keyMismatch: { expectedFingerprint: 'expected', presentedFingerprint: 'presented' },
+      keyMismatch: { expectedPublicKeyHex: 'expected', presentedPublicKeyHex: 'presented' },
     } as const
     vi.mocked(platformBridge.createTunnel).mockResolvedValue(result)
     vi.mocked(platformBridge.listTunnels).mockResolvedValue(listing())
