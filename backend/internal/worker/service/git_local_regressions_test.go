@@ -632,5 +632,6 @@ func TestLoadGitContextForDirPreservesContextFailure(t *testing.T) {
 	}
 	info, err := svc.loadGitContextForDir(t.Context(), t.TempDir())
 	assert.Nil(t, info)
+	assert.ErrorIs(t, err, errNotGitRepo)
 	assert.EqualError(t, err, "tab is not in a git repository")
 }

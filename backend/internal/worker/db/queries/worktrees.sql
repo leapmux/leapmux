@@ -19,6 +19,9 @@ RETURNING *;
 -- name: GetWorktreeByPath :one
 SELECT * FROM worktrees WHERE worktree_path = ? AND deleted_at IS NULL;
 
+-- name: GetWorktreeByPaths :one
+SELECT id FROM worktrees WHERE worktree_path IN (sqlc.slice('paths')) AND deleted_at IS NULL LIMIT 1;
+
 -- name: GetWorktreeByID :one
 SELECT * FROM worktrees WHERE id = ?;
 

@@ -175,13 +175,13 @@ func TestGitAbsenceRejectsCleanupAndUnknownDiagnostics(t *testing.T) {
 	require.ErrorAs(t, failure, &command)
 	var native *exec.ExitError
 	require.ErrorAs(t, failure, &native)
-	valid := []byte("fatal: not a git repository (or any of the parent directories): .git\n")
+	valid := []byte("fatal: this operation must be run in a work tree\n")
 	for _, test := range []struct {
 		diagnostic string
 		absent     bool
 	}{
-		{string(valid), true}, {"fatal: this operation must be run in a work tree\n", true},
-		{"fatal: not a git repository (or any parent up to mount point /)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n", true},
+		{string(valid), true}, {"fatal: not a git repository (or any of the parent directories): .git\n", false},
+		{"fatal: not a git repository (or any parent up to mount point /)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n", false},
 		{"fatal: not a git repository: /broken/pointer\n", false}, {"fatal: bad config line 1 in file config\n", false},
 		{"unknown future Git diagnostic\n", false},
 	} {

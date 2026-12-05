@@ -1385,9 +1385,9 @@ func (svc *Service) removeTabFromWorktreeContext(ctx context.Context, tabType le
 
 var errNotGitRepo = errors.New("path is not inside a git repository")
 
-// notGitRepoErr retains the diagnostic for verified native worktree absence.
-// Config, I/O, policy and cleanup failures never receive this classification.
+// notGitRepoErr retains the directory and any diagnostic from verified absence.
 type notGitRepoErr struct {
+	directory  string
 	underlying error
 }
 
@@ -1407,28 +1407,6 @@ func (n *notGitRepoErr) Unwrap() error {
 		return nil
 	}
 	return n.underlying
-}
-
-// wrapNotGitRepo returns an error that satisfies
-// errors.Is(_, errNotGitRepo) but carries `underlying` for logging.
-// Pass nil to get the bare errNotGitRepo (callers without a stderr to
-// preserve still emit the cleaner sentinel).
-func wrapNotGitRepo(underlying error) error {
-	if underlying == nil {
-		return errNotGitRepo
-	}
-	return &notGitRepoErr{underlying: underlying}
-}
-
-// unwrappedDiagnostic returns the original diagnostic of verified native
-// absence. A plain errNotGitRepo carries none. Response builders forward the
-// diagnostic as error_hint.
-func unwrappedDiagnostic(err error) string {
-	var n *notGitRepoErr
-	if errors.As(err, &n) && n != nil && n.underlying != nil {
-		return n.underlying.Error()
-	}
-	return ""
 }
 
 // deleteUnusedBranchAtCommit retains branch -D's worktree guard and config cleanup,

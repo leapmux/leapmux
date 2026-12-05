@@ -1403,13 +1403,8 @@ func setupLastTabOnWorktree(t *testing.T, svc *Service, branch string) (repoDir,
 	return repoDir, wtDir, agentID
 }
 
-// Regression guard: when the last tab on a worktree points at a directory
-// that has been deleted out-of-band (manual `git worktree remove`, another
-// process, OS cleanup), inspectLastTabClose must NOT fail — it must let the
-// tab close without a prompt. Before the fix, the deleted dir made
-// gatherBranchSnapshot's `git -C <gone-dir> diff` exit 128 ("cannot change
-// to '<dir>'"), surfacing as "failed to inspect diff stats" and blocking
-// the close from both the frontend and the CLI.
+// If the directory disappears before inspection, discovery cannot read the
+// worktree. The tab closes without a prompt and the caller receives a warning.
 func TestInspectLastTabClose_WorktreeDirDeletedClosesWithoutPrompt(t *testing.T) {
 	t.Parallel()
 
@@ -1448,17 +1443,18 @@ func TestInspectLastTabClose_WorktreeWithoutGitMetadataClosesWithoutPrompt(t *te
 	assert.False(t, resp.GetShouldPrompt())
 	assert.Nil(t, resp.GetGitState(), "path-probe failure must skip the snapshot")
 	assert.NotEmpty(t, resp.GetErrorHint(), "a degraded close must surface an error_hint so the user is warned")
+
+	batch, err := svc.inspectTabsClose(t.Context(), []*leapmuxv1.TabIdent{agentTabIdent(agentID)}, "user-1")
+	require.NoError(t, err)
+	require.Len(t, batch.GetItems(), 1)
+	assert.False(t, batch.GetItems()[0].GetShouldPrompt())
+	assert.Nil(t, batch.GetItems()[0].GetGitState())
+	assert.Contains(t, batch.GetItems()[0].GetErrorHint(), "the tracked worktree has no readable Git metadata")
 }
 
-// Regression guard for the shared-path tolerance: a NON-worktree tab whose
-// repo is valid enough for queryGitPathInfo's rev-parse probe (so
-// loadTabGitContext succeeds and the shared gatherBranchSnapshot call is
-// reached) but broken enough that the heavier `git status` / `git diff`
-// forks fail. This is the case the commit message's "worktree-only"
-// framing missed: the snapshot tolerance lives on the shared path, so it
-// also governs the non-worktree safety dialog — whose sole purpose is to
-// warn about uncommitted/unpushed changes (should_prompt is decided
-// entirely from the snapshot at the bottom of inspectLastTabClose).
+// A regular checkout can report its branch while Git status and diff fail
+// during gatherCloseSnapshot. Close inspection reports that failure with a
+// warning so the caller knows the check for uncommitted work did not finish.
 //
 // The fix's contract: close still wins (no prompt, no error), but an
 // error_hint is populated so the frontend can warn the user that the
@@ -1541,32 +1537,244 @@ func TestInspectLastTabClose_SiblingCountFailureDoesNotBlockClose(t *testing.T) 
 	assert.Empty(t, resp.GetErrorHint(), "healthy closing repo must not carry a degraded hint")
 }
 
-// Regression guard for the loadTabGitContext-failure degraded branch: a
-// NON-worktree tab whose working dir is not (or is no longer) readable as a
-// git repository must close without a prompt AND surface an error_hint, so
-// the user is warned the uncommitted-work check was skipped. Before the fix
-// this branch returned a bare {Target: NONE} response with no hint — the
-// close proceeded silently. Both the initial Git probe and a later snapshot
-// must warn when their check fails. loadTabGitContext collapses both
-// errNotGitRepo and transient probe failures to one error, so this covers
-// the "agent whose dir was deleted out-of-band" case for a non-worktree tab.
-func TestInspectLastTabClose_NonWorktreeNonRepoDegradesWithHint(t *testing.T) {
+func TestNonRepositoryGitReadsSkipGit(t *testing.T) {
+	svc, dispatcher, _ := setupTestService(t)
+	plainDir := t.TempDir()
+	tab := agentTabIdent("agent-non-repo")
+	createAgentForPath(t, svc, tab.GetTabId(), plainDir)
+
+	// Verify that the installed Git records an invocation before relying on
+	// the absence of a trace file for the plain directory.
+	repo := initRepo(t)
+	traceDir := t.TempDir()
+	positiveTrace := filepath.Join(traceDir, "repository.json")
+	t.Setenv("GIT_TRACE2_EVENT", positiveTrace)
+	_, err := queryGitPathInfo(t.Context(), repo)
+	require.NoError(t, err)
+	trace, err := os.ReadFile(positiveTrace)
+	require.NoError(t, err)
+	require.Contains(t, string(trace), `"event":"start"`)
+	plainTrace := filepath.Join(traceDir, "plain.json")
+	t.Setenv("GIT_TRACE2_EVENT", plainTrace)
+
+	for _, test := range []struct {
+		procedure string
+		request   proto.Message
+		response  proto.Message
+		want      proto.Message
+	}{
+		{
+			leapmuxv1connect.WorkerGitServiceGetGitInfoProcedure,
+			&leapmuxv1.GetGitInfoRequest{Path: plainDir},
+			&leapmuxv1.GetGitInfoResponse{},
+			&leapmuxv1.GetGitInfoResponse{},
+		},
+		{
+			leapmuxv1connect.WorkerGitServiceGetGitFileStatusProcedure,
+			&leapmuxv1.GetGitFileStatusRequest{Path: plainDir},
+			&leapmuxv1.GetGitFileStatusResponse{},
+			&leapmuxv1.GetGitFileStatusResponse{},
+		},
+		{
+			leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure,
+			&leapmuxv1.InspectLastTabCloseRequest{Tab: tab},
+			&leapmuxv1.InspectLastTabCloseResponse{},
+			&leapmuxv1.InspectLastTabCloseResponse{Target: leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_NONE},
+		},
+		{
+			leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure,
+			&leapmuxv1.InspectTabsCloseRequest{Tabs: []*leapmuxv1.TabIdent{tab}},
+			&leapmuxv1.InspectTabsCloseResponse{},
+			&leapmuxv1.InspectTabsCloseResponse{Items: []*leapmuxv1.TabCloseInspection{{Tab: tab, WorkingDir: plainDir}}},
+		},
+	} {
+		t.Run(filepath.Base(test.procedure), func(t *testing.T) {
+			writer := newTestWriter()
+			dispatch(dispatcher, test.procedure, test.request, writer)
+			require.Empty(t, writer.errors)
+			require.Len(t, writer.responses, 1)
+			require.NoError(t, proto.Unmarshal(writer.responses[0].GetPayload(), test.response))
+			assert.True(t, proto.Equal(test.want, test.response), "want %v, got %v", test.want, test.response)
+		})
+	}
+	assert.Nil(t, gitutil.GetGitStatus(t.Context(), plainDir))
+	assert.Empty(t, gitutil.GetToplevel(t.Context(), plainDir))
+	writer := newTestWriter()
+	dispatch(dispatcher, leapmuxv1connect.WorkerGitServiceListGitWorktreesProcedure, &leapmuxv1.ListGitWorktreesRequest{Path: plainDir}, writer)
+	require.Len(t, writer.errors, 1)
+	assert.Equal(t, int32(codes.Internal), writer.errors[0].code, "listing worktrees requires a repository")
+	_, err = os.Stat(plainTrace)
+	assert.ErrorIs(t, err, os.ErrNotExist, "automatic Git reads launched a Git process")
+}
+
+func TestGitReadResponsesKeepDiscoveryDiagnostics(t *testing.T) {
 	t.Parallel()
+	_, dispatcher, _ := setupTestService(t)
+	broken := initRepo(t)
+	require.NoError(t, os.Remove(filepath.Join(broken, ".git", "HEAD")))
+	for _, test := range []struct {
+		label, dir, diagnostic string
+	}{
+		{"missing HEAD", broken, "not a git repository"},
+		{"administrative directory", filepath.Join(initRepo(t), ".git"), "this operation must be run in a work tree"},
+	} {
+		t.Run(test.label, func(t *testing.T) {
+			infoWriter := newTestWriter()
+			dispatch(dispatcher, leapmuxv1connect.WorkerGitServiceGetGitInfoProcedure, &leapmuxv1.GetGitInfoRequest{Path: test.dir}, infoWriter)
+			assert.Empty(t, infoWriter.errors)
+			if assert.Len(t, infoWriter.responses, 1) {
+				var response leapmuxv1.GetGitInfoResponse
+				require.NoError(t, proto.Unmarshal(infoWriter.responses[0].GetPayload(), &response))
+				assert.False(t, response.GetIsGitRepo())
+				assert.Contains(t, response.GetErrorHint(), test.diagnostic)
+			}
 
+			filesWriter := newTestWriter()
+			dispatch(dispatcher, leapmuxv1connect.WorkerGitServiceGetGitFileStatusProcedure, &leapmuxv1.GetGitFileStatusRequest{Path: test.dir}, filesWriter)
+			assert.Empty(t, filesWriter.errors)
+			if assert.Len(t, filesWriter.responses, 1) {
+				var response leapmuxv1.GetGitFileStatusResponse
+				require.NoError(t, proto.Unmarshal(filesWriter.responses[0].GetPayload(), &response))
+				assert.Nil(t, response.GetStatus())
+				assert.Contains(t, response.GetErrorHint(), test.diagnostic)
+			}
+		})
+	}
+}
+
+func TestInspectCloseReportsTrackedAncestorWithMissingGitMetadata(t *testing.T) {
+	t.Parallel()
+	for _, enclosing := range []bool{false, true} {
+		t.Run(fmt.Sprint(enclosing), func(t *testing.T) {
+			svc, _, _ := setupTestService(t)
+			repo := initRepo(t)
+			parent := t.TempDir()
+			if enclosing {
+				parent = repo
+			}
+			checkout := filepath.Join(parent, "linked")
+			run(t, repo, "git", "worktree", "add", "-b", "linked", checkout)
+			trackedID, err := svc.ensureTrackedWorktree(t.Context(), checkout)
+			require.NoError(t, err)
+			dir := filepath.Join(checkout, "nested")
+			require.NoError(t, os.Mkdir(dir, 0o700))
+			tab := agentTabIdent("nested-agent")
+			createAgentForPath(t, svc, tab.GetTabId(), dir)
+			svc.registerTabForWorktree(trackedID, tab.GetTabType(), tab.GetTabId())
+			require.NoError(t, os.Remove(filepath.Join(checkout, ".git")))
+
+			single, err := svc.inspectLastTabClose(t.Context(), tab.GetTabType(), tab.GetTabId(), "user-1")
+			require.NoError(t, err)
+			assert.False(t, single.GetShouldPrompt())
+			assert.NotEmpty(t, single.GetErrorHint())
+			batch, err := svc.inspectTabsClose(t.Context(), []*leapmuxv1.TabIdent{tab}, "user-1")
+			require.NoError(t, err)
+			require.Len(t, batch.GetItems(), 1)
+			assert.False(t, batch.GetItems()[0].GetShouldPrompt())
+			assert.Contains(t, batch.GetItems()[0].GetErrorHint(), "the tracked worktree has no readable Git metadata")
+
+			// A repository created inside the old worktree has its own Git state.
+			require.NoError(t, os.Rename(filepath.Join(initRepo(t), ".git"), filepath.Join(dir, ".git")))
+			info, err := queryGitPathInfo(t.Context(), dir)
+			require.NoError(t, err)
+			assert.Equal(t, pathutil.Canonicalize(dir), info.TopLevel)
+			single, err = svc.inspectLastTabClose(t.Context(), tab.GetTabType(), tab.GetTabId(), "user-1")
+			require.NoError(t, err)
+			assert.Empty(t, single.GetErrorHint())
+		})
+	}
+}
+
+func TestInspectCloseReportsTrackedWorktreeThroughPathAlias(t *testing.T) {
+	t.Parallel()
+	for _, aliasName := range []string{"CAFÉ", "Cafe\u0301"} {
+		t.Run(aliasName, func(t *testing.T) {
+			svc, _, _ := setupTestService(t)
+			repo := initRepo(t)
+			checkout := filepath.Join(t.TempDir(), "Café")
+			run(t, repo, "git", "worktree", "add", "-b", "alias", checkout)
+			alias := filepath.Join(filepath.Dir(checkout), aliasName)
+			info, err := os.Stat(alias)
+			if errors.Is(err, os.ErrNotExist) {
+				t.Skip("the filesystem does not support this alternate path spelling")
+			}
+			require.NoError(t, err)
+			original, err := os.Stat(checkout)
+			require.NoError(t, err)
+			require.True(t, os.SameFile(original, info))
+			trackedID, err := svc.ensureTrackedWorktree(t.Context(), checkout)
+			require.NoError(t, err)
+			tab := agentTabIdent("agent-path-alias")
+			createAgentForPath(t, svc, tab.GetTabId(), alias)
+			svc.registerTabForWorktree(trackedID, tab.GetTabType(), tab.GetTabId())
+			require.NoError(t, os.WriteFile(filepath.Join(checkout, "dirty.txt"), nil, 0o600))
+
+			single, err := svc.inspectLastTabClose(t.Context(), tab.GetTabType(), tab.GetTabId(), "user-1")
+			require.NoError(t, err)
+			assert.True(t, single.GetShouldPrompt())
+			assert.Equal(t, leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE, single.GetTarget())
+			require.NoError(t, os.Remove(filepath.Join(checkout, ".git")))
+
+			single, err = svc.inspectLastTabClose(t.Context(), tab.GetTabType(), tab.GetTabId(), "user-1")
+			require.NoError(t, err)
+			assert.NotEmpty(t, single.GetErrorHint())
+			batch, err := svc.inspectTabsClose(t.Context(), []*leapmuxv1.TabIdent{tab}, "user-1")
+			require.NoError(t, err)
+			require.Len(t, batch.GetItems(), 1)
+			assert.Contains(t, batch.GetItems()[0].GetErrorHint(), "the tracked worktree has no readable Git metadata")
+		})
+	}
+}
+
+func TestInspectCloseReportsTrackedAncestorForAnUnlinkedFileTab(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
-	// A plain temp dir with NO `git init` — queryGitPathInfo returns
-	// errNotGitRepo, so loadTabGitContext fails and the inspect hits the
-	// degraded branch.
-	nonRepoDir := t.TempDir()
-	createAgentForPath(t, svc, "agent-non-repo", nonRepoDir)
+	_, checkout, _ := setupLastTabOnWorktree(t, svc, "file-working-directory")
+	dir := filepath.Join(checkout, "nested")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	file := filepath.Join(t.TempDir(), "outside.txt")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	tab := &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabId: "outside-file"}
+	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{
+		UserID: "user-1", TabID: tab.GetTabId(), Payload: fileTabPayload(file, dir),
+	}))
+	_, err := svc.Queries.GetWorktreeForTab(t.Context(), db.GetWorktreeForTabParams{
+		TabType: tab.GetTabType(), TabID: tab.GetTabId(), UserID: "user-1",
+	})
+	require.ErrorIs(t, err, sql.ErrNoRows, "the file is stored outside the worktree")
+	require.NoError(t, os.Remove(filepath.Join(checkout, ".git")))
 
-	resp, err := svc.inspectLastTabClose(context.Background(), leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-non-repo", "")
-	require.NoError(t, err, "a non-repo working dir must not block the close")
-	assert.Equal(t, leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_NONE, resp.GetTarget(),
-		"non-repo tab must not fabricate a prompt target")
-	assert.False(t, resp.GetShouldPrompt(), "non-repo tab must not prompt")
-	assert.NotEmpty(t, resp.GetErrorHint(),
-		"degraded non-repo close must surface an error_hint — without it the user silently loses the uncommitted-work warning")
+	single, err := svc.inspectLastTabClose(t.Context(), tab.GetTabType(), tab.GetTabId(), "user-1")
+	require.NoError(t, err)
+	assert.NotEmpty(t, single.GetErrorHint())
+	batch, err := svc.inspectTabsClose(t.Context(), []*leapmuxv1.TabIdent{tab}, "user-1")
+	require.NoError(t, err)
+	require.Len(t, batch.GetItems(), 1)
+	assert.Contains(t, batch.GetItems()[0].GetErrorHint(), "the tracked worktree has no readable Git metadata")
+}
+
+func TestInspectCloseReportsDamagedRepository(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	repo := initRepo(t)
+	tab := agentTabIdent("agent-damaged-repo")
+	createAgentForPath(t, svc, tab.GetTabId(), repo)
+	require.NoError(t, os.Remove(filepath.Join(repo, ".git", "HEAD")))
+
+	_, err := queryGitPathInfo(t.Context(), repo)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, errNotGitRepo)
+
+	single, err := svc.inspectLastTabClose(t.Context(), tab.GetTabType(), tab.GetTabId(), "user-1")
+	require.NoError(t, err)
+	assert.False(t, single.GetShouldPrompt())
+	assert.NotEmpty(t, single.GetErrorHint())
+
+	batch, err := svc.inspectTabsClose(t.Context(), []*leapmuxv1.TabIdent{tab}, "user-1")
+	require.NoError(t, err)
+	require.Len(t, batch.GetItems(), 1)
+	assert.False(t, batch.GetItems()[0].GetShouldPrompt())
+	assert.NotEmpty(t, batch.GetItems()[0].GetErrorHint())
 }
 
 // Regression guard for the partial-snapshot fix: when the DIFF half of the
@@ -7123,7 +7331,7 @@ func TestAnnotateFileStats_NoopWithoutATopLevel(t *testing.T) {
 // stores a blank one by design (see resolveTabPayloadWorkingDir). It never
 // touched a repository, so a close that inspects nothing skipped nothing.
 //
-// Every error from loadTabGitContext used to map to the same degraded-close
+// Every error from loading the tab's Git context used to map to the same degraded-close
 // hint, so closing such a tab warned that its "working directory is not
 // readable as a git repository" and that uncommitted changes went unchecked --
 // about a repository the tab never had. The frontend toasts that hint verbatim

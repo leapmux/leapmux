@@ -6,7 +6,6 @@ import (
 	"context"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -44,35 +43,36 @@ func TestListAgentLineageSkipsGitStatus(t *testing.T) {
 
 // listAgentsDuringGit runs a ListAgents call for one agent and holds it inside
 // its git status. It calls change while git runs, then releases git and returns
-// the status of the reply.
+// the agent in the reply.
 //
 // The reply leaves the Worker after git ends. A browser takes the reply as the
 // state of the agent, so the status must describe the agent when the reply is
 // built. A status that the call read before git is older than every event that
 // the Worker broadcast during git, and a browser that applied such an event
 // then takes the older reply over it.
-func listAgentsDuringGit(t *testing.T, d testRPCDispatcher, agentID string, change func()) leapmuxv1.AgentStatus {
+func listAgentsDuringGit(t *testing.T, d testRPCDispatcher, agentID string, change func()) *leapmuxv1.AgentInfo {
 	t.Helper()
-	gitStarted, gitRelease := installBlockingGit(t)
-	w := newTestWriter()
-	listed := make(chan struct{})
-	go func() {
-		defer close(listed)
-		dispatch(d, leapmuxv1connect.WorkerAgentServiceListAgentsProcedure, &leapmuxv1.ListAgentsRequest{TabIds: []string{agentID}}, w)
-	}()
-	require.Eventually(t, func() bool { _, err := os.Stat(gitStarted); return err == nil }, inputQueueWait, 10*time.Millisecond,
-		"ListAgents must reach the git status of its row")
-
-	change()
-	require.NoError(t, os.WriteFile(gitRelease, nil, 0o600))
-	<-listed
-
-	require.Empty(t, w.errors)
-	require.Len(t, w.responses, 1)
+	w := listTabsDuringGit(t, d, leapmuxv1connect.WorkerAgentServiceListAgentsProcedure, &leapmuxv1.ListAgentsRequest{TabIds: []string{agentID}}, change)
 	var resp leapmuxv1.ListAgentsResponse
 	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
 	require.Len(t, resp.GetAgents(), 1)
-	return resp.GetAgents()[0].GetStatus()
+	return resp.GetAgents()[0]
+}
+
+// beginListingTestStartup registers a startup that the test completes itself.
+// Release it on failure so fixture shutdown can finish.
+func beginListingTestStartup(t *testing.T, core *startupCore, tabID string) *startupEntry {
+	t.Helper()
+	handle := core.begin(tabID, func() {})
+	require.NotNil(t, handle)
+	t.Cleanup(func() {
+		select {
+		case <-handle.finished:
+		default:
+			core.abandon(handle)
+		}
+	})
+	return handle
 }
 
 // startRunningTestProcess registers a process for agentID in the Manager, as the
@@ -104,19 +104,18 @@ func TestListAgents_ReportsActiveWhenTheStartupEndsWhileGitRuns(t *testing.T) {
 	const id = "agent-ending-startup"
 	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
-		AgentProvider: provider, ID: id, WorkingDir: t.TempDir(),
+		AgentProvider: provider, ID: id, WorkingDir: initRepo(t),
 	}))
-	handle := svc.AgentStartup.begin(id, func() {})
-	require.NotNil(t, handle)
+	handle := beginListingTestStartup(t, &svc.AgentStartup.startupCore, id)
 
-	status := listAgentsDuringGit(t, d, id, func() {
+	info := listAgentsDuringGit(t, d, id, func() {
 		// The startup ends now, in the order of runAgentStartup.
 		startRunningTestProcess(ctx, t, svc, id, provider)
 		svc.AgentStartup.succeed(id, handle)
 		svc.AgentStartup.finishEntry(handle)
 	})
 
-	assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, status,
+	assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, info.GetStatus(),
 		"an agent whose startup ended during the call is ACTIVE in the reply")
 }
 
@@ -127,15 +126,13 @@ func TestListAgents_ReportsStartingWhenTheStartupStillRunsAfterGit(t *testing.T)
 	svc, d, _ := setupTestService(t)
 	const id = "agent-running-startup"
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, ID: id, WorkingDir: t.TempDir(),
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, ID: id, WorkingDir: initRepo(t),
 	}))
-	handle := svc.AgentStartup.begin(id, func() {})
-	require.NotNil(t, handle)
-	t.Cleanup(func() { svc.AgentStartup.abandon(handle) })
+	beginListingTestStartup(t, &svc.AgentStartup.startupCore, id)
 
-	status := listAgentsDuringGit(t, d, id, func() {})
+	info := listAgentsDuringGit(t, d, id, func() {})
 
-	assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTING, status,
+	assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTING, info.GetStatus(),
 		"an agent whose startup still runs after git is STARTING in the reply")
 }
 
@@ -149,14 +146,14 @@ func TestListAgents_ReportsInactiveWhenTheProcessStopsWhileGitRuns(t *testing.T)
 	const id = "agent-stopping-process"
 	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
-		AgentProvider: provider, ID: id, WorkingDir: t.TempDir(),
+		AgentProvider: provider, ID: id, WorkingDir: initRepo(t),
 	}))
 	startRunningTestProcess(ctx, t, svc, id, provider)
 
-	status := listAgentsDuringGit(t, d, id, func() {
+	info := listAgentsDuringGit(t, d, id, func() {
 		svc.Agents.StopAndWaitAgent(id)
 	})
 
-	assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_INACTIVE, status,
+	assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_INACTIVE, info.GetStatus(),
 		"an agent whose process stopped during the call is INACTIVE in the reply")
 }
