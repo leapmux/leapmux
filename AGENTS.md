@@ -114,10 +114,10 @@ the wrong line. Use `--` and ASCII punctuation, never `—` or smart quotes.
 ### Selective local lint
 
 Run the lint and type-check targets for affected components. Use
-`task lint-backend`, `task lint-frontend`, or `task lint-desktop` as
-appropriate. Use file or package selectors where available and reuse
-checks that cover the same source state. Let build and test targets
-run any lint checks they require.
+`task lint-backend`, `task lint-frontend`, `task lint-proto`, or
+`task lint-desktop` as appropriate. Use file or package selectors where
+available and reuse checks that cover the same source state. Let build
+and test targets run any lint checks they require.
 
 Run full `task lint` before pushing or publishing. At other points,
 run it only when the user, an invoked skill, or the build tool
@@ -136,7 +136,8 @@ this scope during development, wrap-up, plan verification, rebases, and
 reviews. Start with the regression and each new or changed test. Select existing tests
 that exercise the changed behavior and its callers. For a shared helper,
 fixture, or contract, trace its consumers across packages and test runners
-and add the tests that exercise those paths.
+and add the tests that exercise those paths. Apply this rule when a plan
+or skill lists a full suite.
 
 Use explicit package, file, or test filters. Run an unfiltered test suite,
 including `task test`, `task test-no-docker`, `task test-backend`,
@@ -150,7 +151,8 @@ and select the tests with the runner.
 - Select Vitest files with `task test-frontend -- src/path/to/file.test.ts`.
   Use `-t` for a specific test name when appropriate.
 - Select Playwright specs with `task test-e2e -- tests/e2e/path/to/file.spec.ts`.
-  Use `--grep` for specific scenarios.
+  Use `--grep` for specific scenarios, and pass `--workers=1` for serial
+  execution.
 - Select script tests with `task test-scripts -- <test-files>`.
 
 Report the packages, files, or cases you ran and their results.
