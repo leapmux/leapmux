@@ -157,6 +157,18 @@ Report the packages, files, or cases you ran and their results.
 
 ## Coding conventions
 
+### Best-effort operations
+
+Keep failure handling as simple as the workflow allows. Use transactional
+coordination where it protects a required invariant or prevents serious data
+loss.
+
+Treat Git operations as best effort. Prefer the existing Git commands and their
+safety checks. If a command fails, tell the user what completed and what failed
+or remains uncertain. Continue independent work. Add stronger safeguards when
+a concrete failure could cause serious data loss, such as deleting uncommitted
+files or an unrelated checkout.
+
 ### Enum columns store proto enum ordinals
 
 A column whose values are a closed set is an enum: it takes its numbering from a
