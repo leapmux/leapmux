@@ -205,7 +205,9 @@ func (svc *Service) persistArchiveFlagsAndSuspendBrowsers(ctx context.Context, f
 		svc.browserTabs.cancelUses(ref.owner, ref.tabID, errBrowserArchived, func(use *browserUse) bool {
 			return use.scope != leapmuxv1.Scope_SCOPE_BROWSER_READ
 		})
-		svc.Browsers.SuspendSession(ref.tabID)
+		if svc.registeredBrowserSession(ref.owner, ref.tabID) != nil {
+			svc.Browsers.SuspendSession(ref.tabID)
+		}
 	}
 	return changed, nil
 }

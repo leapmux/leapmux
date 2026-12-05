@@ -1707,8 +1707,7 @@ describe('tabView', () => {
 
           expect(view.getAgentTab('a1')?.type).toBe(TabType.AGENT)
           expect(view.getTerminalTab('t1')?.type).toBe(TabType.TERMINAL)
-          // FILE has its own arm now, rather than being what every unknown
-          // kind fell into, so it still assembles as a FILE tab.
+          // The view assembles a FILE tab through its own case.
           expect(view.getFileTab('f1')?.type).toBe(TabType.FILE)
           expect(view.getImageTab('i1')?.type).toBe(TabType.IMAGE)
           expect(view.getBrowserTab('b1')?.type).toBe(TabType.BROWSER)

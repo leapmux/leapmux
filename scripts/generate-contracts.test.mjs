@@ -454,6 +454,13 @@ describe('checkBrowserProfile', () => {
     )
   })
 
+  it('rejects profile patterns that use JavaScript-only syntax', () => {
+    expectContractError(
+      () => checkBrowserProfile({ ...BROWSER_PROFILE, namePattern: '^(?=.{1,32}$)[a-z0-9]+$' }),
+      'namePattern must use the shared ASCII pattern syntax',
+    )
+  })
+
   it('rejects an empty or absent rule', () => {
     for (const nameRule of [' ', '', undefined, 1]) {
       expectContractError(
@@ -3238,6 +3245,12 @@ describe('checkScopes / checkTheme / checkValidate', () => {
         refused.light['--primary'] = primary
       expectContractError(() => emitGoTheme(refused), 'light --primary must be an rgb(R G B) color')
     }
+  })
+
+  it('emits decimal RGB channels when the CSS numbers have leading zeros', () => {
+    const theme = structuredClone(readContract('theme-default'))
+    theme.light['--primary'] = 'rgb(015 00118 0110)'
+    expect(emitGoTheme(theme)).toContain('var PrimaryLightRGB = [3]uint8{15, 118, 110}')
   })
 
   it('rejects an impliedBy cycle', () => {

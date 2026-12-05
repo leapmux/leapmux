@@ -70,8 +70,8 @@ func TestListWorkerTabPayloadsByUserAndType(t *testing.T) {
 func TestUpdateWorkerTabPayload(t *testing.T) {
 	t.Parallel()
 	_, queries := openMigratedWorkerDB(t)
-	insertTabPayload(t, queries, "user-1", "b-1", leapmuxv1.TabType_TAB_TYPE_BROWSER, "before")
-	insertTabPayload(t, queries, "user-2", "b-1", leapmuxv1.TabType_TAB_TYPE_BROWSER, "theirs")
+	insertTabPayload(t, queries, "user-1", "b-1", leapmuxv1.TabType_TAB_TYPE_FILE, "before")
+	insertTabPayload(t, queries, "user-2", "b-1", leapmuxv1.TabType_TAB_TYPE_FILE, "theirs")
 	before, err := queries.GetWorkerTabPayload(t.Context(), gendb.GetWorkerTabPayloadParams{UserID: "user-1", TabID: "b-1"})
 	require.NoError(t, err)
 

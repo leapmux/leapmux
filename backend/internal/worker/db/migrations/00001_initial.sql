@@ -755,6 +755,10 @@ CREATE TABLE worker_tab_payloads (
 -- through the tab_locations view. Same shape as the agents and terminals
 -- lookups it is unioned with there.
 CREATE INDEX idx_worker_tab_payloads_working_dir ON worker_tab_payloads(working_dir);
+-- Browser sessions and their directories use the tab ID across Worker owners.
+-- Distinct IDs that share a directory on a case-insensitive volume must fail.
+-- Other payload kinds use NULL, which a unique index allows in multiple rows.
+CREATE UNIQUE INDEX idx_worker_tab_payloads_browser_id ON worker_tab_payloads(CASE WHEN tab_type = 5 THEN lower(tab_id) END);
 
 -- Provider-neutral to-do rows. Populated incrementally by the worker
 -- output handler in response to Claude TodoWrite/Task*, Codex
@@ -918,6 +922,8 @@ CREATE TABLE tab_creations (
     PRIMARY KEY (user_id, worker_id, tab_id)
 );
 CREATE INDEX idx_tab_creations_pending ON tab_creations(worker_id, state);
+-- Keep the browser ID claim after the payload is retired.
+CREATE UNIQUE INDEX idx_tab_creations_browser_id ON tab_creations(CASE WHEN tab_type = 5 THEN lower(tab_id) END);
 
 -- One journal per Worker database. The append transaction maintains the counters.
 CREATE TABLE semantic_event_journal (

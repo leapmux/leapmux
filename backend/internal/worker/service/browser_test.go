@@ -24,6 +24,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/browser"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/util/drain"
 )
 
 const browserServicePrefix = "/leapmux.v1.WorkerBrowserService/"
@@ -325,6 +326,25 @@ func TestBrowserProfileInUseByAnyUser(t *testing.T) {
 	inUse, err = svc.browserProfileInUse(t.Context(), "home", "", "")
 	require.NoError(t, err)
 	assert.False(t, inUse)
+}
+
+func TestBrowserProfileDeletionSerializesTheUseCheckAndRemoval(t *testing.T) {
+	t.Parallel()
+	svc, d, fake := setupBrowserService(t)
+	fake.setProfiles("work")
+	checked := false
+	fake.afterProfileCheck = func() {
+		checked = true
+		if svc.browserTabs.profileRegistration.TryLock() {
+			svc.browserTabs.profileRegistration.Unlock()
+			t.Error("a tab can claim the profile after deletion checked whether it is in use")
+		}
+	}
+	w := callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure,
+		&leapmuxv1.DeleteBrowserProfileRequest{Profile: "work"})
+	requireBrowserAllowed(t, w, "delete the unused profile")
+	assert.True(t, checked)
+	assert.Equal(t, []string{"work"}, fake.deletedProfiles())
 }
 
 // setCreatedAt sets a payload row's created_at.
@@ -644,8 +664,11 @@ func TestBrowserAgentUploads(t *testing.T) {
 	require.Len(t, actions, 2)
 	uploads := filepath.Join(svc.DataDir, "browser", "uploads", "b-up", "agent")
 	first, second := actions[0].GetUpload().GetPaths()[0], actions[1].GetUpload().GetPaths()[0]
-	assert.Equal(t, filepath.Join(uploads, "1", "1", "a.png"), first, "Chromium receives the copy")
-	assert.Equal(t, filepath.Join(uploads, "2", "1", "a.png"), second)
+	assert.NotEqual(t, first, second, "each upload gets its own copy")
+	for _, staged := range []string{first, second} {
+		assert.Equal(t, uploads, filepath.Dir(filepath.Dir(filepath.Dir(staged))), "Chromium receives a staged copy")
+		assert.Equal(t, "a.png", filepath.Base(staged))
+	}
 	content, err := os.ReadFile(first)
 	require.NoError(t, err)
 	assert.Equal(t, "first", string(content), "a second upload of one name keeps the first copy")
@@ -942,10 +965,9 @@ func TestBrowserCallOfAnotherKindOfTabFindsNoTab(t *testing.T) {
 	assert.Empty(t, listBrowserTabs(t, d, browserUserCaller()), "a FILE tab is no browser tab")
 }
 
-// A BROWSER row whose payload does not decode fails the call that addresses
-// it, and every scan of the rows skips it: an agent's default tab, the list,
-// and the check of a profile's use.
-func TestBrowserUnreadableRowIsSkipped(t *testing.T) {
+// Discovery skips an unreadable row. Deleting a profile requires a complete
+// usage check, because the unreadable row could use that profile.
+func TestBrowserUnreadableRowBlocksProfileDeletion(t *testing.T) {
 	t.Parallel()
 	svc, d, fake := setupBrowserService(t)
 	registerStoredBrowserTab(t, svc, "b-good", "agent-tab")
@@ -964,9 +986,11 @@ func TestBrowserUnreadableRowIsSkipped(t *testing.T) {
 	require.Zero(t, refusal.code, refusal.message)
 	assert.Equal(t, "b-good", got, "the default tab skips the unreadable row")
 	assert.Equal(t, []string{"b-good"}, summaryIDs(listBrowserTabs(t, d, browserUserCaller())))
-	inUse, err := svc.browserProfileInUse(t.Context(), "work", "", "")
-	require.NoError(t, err)
-	assert.False(t, inUse)
+	fake.setProfiles("work")
+	w = callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure,
+		&leapmuxv1.DeleteBrowserProfileRequest{Profile: "work"})
+	requireBrowserCode(t, w, codes.Internal, "check profile usage in browser tab b-broken")
+	assert.Equal(t, []string{"work"}, listBrowserProfiles(t, d, browserUserCaller()))
 	for _, key := range fake.registrations() {
 		assert.Equal(t, "b-good", key.TabID, "no session registers for the unreadable row")
 	}
@@ -1082,7 +1106,9 @@ func TestBrowserBindEdgeCases(t *testing.T) {
 func TestBrowserListTabsSummarizesTheRowAndTheSession(t *testing.T) {
 	t.Parallel()
 	svc, d, fake := setupBrowserService(t)
-	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{UserID: "user-1", TabID: "b-owned", Payload: browserTabPayload("http://localhost:1/", "agent-tab", "")}))
+	ownedPayload := browserTabPayload("http://localhost:1/", "agent-tab", "")
+	ownedPayload.GetBrowser().Title = "Last saved page"
+	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{UserID: "user-1", TabID: "b-owned", Payload: ownedPayload}))
 	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{UserID: "user-1", TabID: "b-bound", Payload: browserTabPayload("http://localhost:2/", "", "agent-tab")}))
 	setCreatedAt(t, svc, "b-owned", "2026-12-01T10:00:00.000Z")
 	setCreatedAt(t, svc, "b-bound", "2026-12-02T10:00:00.000Z")
@@ -1102,6 +1128,7 @@ func TestBrowserListTabsSummarizesTheRowAndTheSession(t *testing.T) {
 		Status:     leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED,
 		Controller: leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT,
 		Url:        "http://localhost:1/",
+		Title:      "Last saved page",
 	}, tabs[1]), "a tab that an agent opened: %v", tabs[1])
 
 	// The live URL shows before its debounced rewrite reaches the row.
@@ -1261,6 +1288,66 @@ func TestBrowserWatchDropsAFrameLargerThanTheChannelBudget(t *testing.T) {
 	awaitWatchEnd(t, done)
 }
 
+func TestBrowserWatchKeepsAnEarlierDeliveredFrameUntilClientAck(t *testing.T) {
+	t.Parallel()
+	svc, d, fake := setupBrowserService(t)
+	const tabID = "b-budget-after-delivery"
+	registerStoredBrowserTab(t, svc, tabID, "")
+	w := newTestWriter()
+	done := startBrowserWatch(t, d, &budgetedWatchWriter{testResponseWriter: w, budget: 1024}, tabID)
+	defer func() {
+		w.deliverStreamRequest(nil, true)
+		awaitWatchEnd(t, done)
+	}()
+	viewer := watchViewer(t, w, fake, tabID)
+	viewer.frames <- &leapmuxv1.BrowserFrame{Seq: 1, Jpeg: []byte{0xff, 0xd8}}
+	viewer.frames <- &leapmuxv1.BrowserFrame{Seq: 2, Jpeg: make([]byte, 2048)}
+	viewer.frames <- &leapmuxv1.BrowserFrame{Seq: 3, Jpeg: []byte{0xff, 0xd8}}
+	eventuallyTrue(t, "the frame following the discard", func() bool { return len(streamedFrameSeqs(t, w)) == 2 })
+	assert.Equal(t, []uint64{1, 3}, streamedFrameSeqs(t, w))
+	_, acks, _ := viewer.snapshot()
+	require.Empty(t, acks, "the discard must not acknowledge the earlier delivery")
+
+	ack, err := proto.Marshal(&leapmuxv1.WatchBrowserRequest{AckFrameSeq: 1})
+	require.NoError(t, err)
+	w.deliverStreamRequest(ack, false)
+	eventuallyTrue(t, "the client acknowledgement and discard", func() bool {
+		_, acks, _ := viewer.snapshot()
+		return len(acks) > 0 && acks[len(acks)-1] == 2
+	})
+}
+
+func TestBrowserShutdownEndsAnOpenWatchBeforeDraining(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	svc, d, fake := setupBrowserService(t, withClock(clock))
+	svc.ShutdownDeadline = drain.NewDeadline(clock, time.Minute)
+	const tabID = "b-shutdown-watch"
+	registerStoredBrowserTab(t, svc, tabID, "")
+	w := newTestWriter()
+	watch := startBrowserWatch(t, d, w, tabID)
+	watchViewer(t, w, fake, tabID)
+	d.CloseAdmission()
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		svc.Shutdown()
+	}()
+	defer func() {
+		w.deliverStreamRequest(nil, true)
+		awaitWatchEnd(t, watch)
+		<-stopped
+	}()
+	ctx := testutil.DeadlineContext(t)
+	select {
+	case <-stopped:
+	case <-ctx.Done():
+		t.Fatal("shutdown is waiting for the open browser watch")
+	}
+	awaitWatchEnd(t, watch)
+	assert.Equal(t, []time.Duration{10 * time.Second}, fake.shutdownBudgets())
+}
+
 // A channel that cannot bind the stream refuses the watch before it opens a
 // viewer, and the call holds nothing after it.
 func TestBrowserWatchWithoutAStreamBinding(t *testing.T) {
@@ -1372,9 +1459,12 @@ func TestBrowserAgentUploadStagesEveryFileOfOneUpload(t *testing.T) {
 	actions := fake.session("b-many").actions()
 	require.Len(t, actions, 1)
 	staged := actions[0].GetUpload().GetPaths()
+	require.Len(t, staged, 2)
+	batch := filepath.Dir(filepath.Dir(staged[0]))
+	assert.Equal(t, staging, filepath.Dir(batch))
 	require.Equal(t, []string{
-		filepath.Join(staging, "1", "1", "a.txt"),
-		filepath.Join(staging, "1", "2", "b.txt"),
+		filepath.Join(batch, "1", "a.txt"),
+		filepath.Join(batch, "2", "b.txt"),
 	}, staged)
 	for i, want := range []string{"alpha", "beta"} {
 		content, err := os.ReadFile(staged[i])
@@ -1430,7 +1520,9 @@ func TestCopyAgentUploadBatchRemovesItsCopiesOnFailure(t *testing.T) {
 	paths, err := copyAgentUploadBatch(root, staging, []checkedUpload{firstChecked, secondChecked})
 	require.ErrorContains(t, err, "cannot be read")
 	assert.Empty(t, paths)
-	assert.NoDirExists(t, filepath.Join(staging, "2"), "the failed batch leaves no partial copies")
+	batches, err := os.ReadDir(staging)
+	require.NoError(t, err)
+	assert.Len(t, batches, 1, "the failed batch leaves no partial copies")
 	assert.FileExists(t, other[0], "the previous batch keeps its copy")
 }
 
@@ -1462,28 +1554,35 @@ func TestBrowserAgentUploadSizeLimit(t *testing.T) {
 	assert.EqualValues(t, maxAgentUploadBytes, info.Size(), "the copy holds the whole file")
 }
 
-// insideRelativePath compares path components, not string prefixes: a name that starts
-// with two dots lies inside, and a sibling whose name extends the root's does
-// not.
-func TestInsideRelativePathComparesPathComponents(t *testing.T) {
+func TestCheckUploadPathComparesPathComponents(t *testing.T) {
 	t.Parallel()
-	root := filepath.Join(t.TempDir(), "repo")
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	rootPath := filepath.Join(parent, "repo")
+	inside := writeUploadFile(t, filepath.Join(rootPath, "src", "a.go"), "inside")
+	hidden := writeUploadFile(t, filepath.Join(rootPath, "..hidden"), "inside")
+	sibling := writeUploadFile(t, filepath.Join(parent, "repo-sibling", "a.go"), "outside")
+	other := writeUploadFile(t, filepath.Join(parent, "x"), "outside")
+	root, err := os.OpenRoot(rootPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = root.Close() })
 	for _, tc := range []struct {
 		path string
-		want bool
+		want string
 	}{
-		{root, true},
-		{filepath.Join(root, "src", "a.go"), true},
-		{filepath.Join(root, "..hidden"), true},
-		{filepath.Join(root, "..", "repo", "a.go"), true},
-		{filepath.Dir(root), false},
-		{filepath.Join(filepath.Dir(root), "other", "a.go"), false},
-		{root + "-sibling", false},
-		{filepath.Join(root, "..", "x"), false},
+		{inside, filepath.Join("src", "a.go")},
+		{hidden, "..hidden"},
+		{sibling, ""},
+		{other, ""},
+		{parent, ""},
 	} {
-		relativePath, err := filepath.Rel(root, tc.path)
+		checked, err := checkUploadPath(root, tc.path)
+		if tc.want == "" {
+			require.ErrorContains(t, err, "outside the working directory", "%s", tc.path)
+			continue
+		}
 		require.NoError(t, err)
-		assert.Equal(t, tc.want, insideRelativePath(relativePath), "path %s", tc.path)
+		assert.Equal(t, tc.want, checked.relativePath)
 	}
 }
 

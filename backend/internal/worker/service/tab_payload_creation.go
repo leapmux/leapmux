@@ -5,7 +5,10 @@ import (
 	"database/sql"
 	"errors"
 
+	"google.golang.org/grpc/codes"
+
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"google.golang.org/protobuf/proto"
@@ -30,7 +33,7 @@ func (svc *Service) handleRegisterTabPayload(ctx context.Context, caller channel
 		return
 	}
 	if kind == leapmuxv1.TabType_TAB_TYPE_BROWSER {
-		if err := svc.authorizeBrowserPayload(ctx, caller, r.GetCreation().GetTabId(), r.GetPayload()); err != nil {
+		if err := svc.authorizeBrowserPayload(caller, r.GetPayload()); err != nil {
 			sendBrowserError(sender, err)
 			return
 		}
@@ -48,6 +51,22 @@ func (svc *Service) preparePayloadCreation(op *creationOperation, sender channel
 	if op.record == nil {
 		request := op.request.(*leapmuxv1.RegisterTabPayloadRequest)
 		stored := proto.CloneOf(request.GetPayload())
+		if payload := stored.GetBrowser(); payload != nil {
+			if !svc.BrowserEnabled {
+				sendFailedPrecondition(sender, msgBrowsersDisabled)
+				return
+			}
+			if svc.refuseAgentBrowsersOff(browserActor(op.caller), sender) {
+				return
+			}
+			if bound := payload.GetBoundAgentId(); bound != "" {
+				if err := svc.checkBrowserBinding(op.coordinator.ctx, "bound_agent_id", bound); err != nil {
+					sendBrowserError(sender, err)
+					return
+				}
+			}
+			payload.Revision = 1
+		}
 		workingDir, err := resolveTabPayloadWorkingDir(stored)
 		if err != nil {
 			sendInvalidArgument(sender, err.Error())
@@ -87,11 +106,8 @@ func (svc *Service) preparePayloadCreation(op *creationOperation, sender channel
 
 // persistPayloadCreation orders registration before cancellation can revoke the payload.
 //
-// A BROWSER payload that names a profile checks, in the transaction that
-// inserts its row, that no other tab's row names the profile. Every such
-// registration holds browserTabs.profileRegistration through the check and
-// the insert, so two tabs that name one profile can never both store a row,
-// whatever the check at the RPC entry saw.
+// The insert transaction checks that no other tab uses the profile. The
+// profile lock excludes competing claims and deletion through the commit.
 func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmuxv1.TabPayload) error {
 	blob, err := proto.Marshal(stored)
 	if err != nil {
@@ -99,6 +115,9 @@ func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmu
 	}
 	unlock := op.coordinator.lock(op.key())
 	defer unlock()
+	if stored.GetBrowser() != nil {
+		defer svc.browserTabs.lock(op.key().tabID)()
+	}
 	profile := stored.GetBrowser().GetProfile()
 	if profile != "" {
 		svc.browserTabs.profileRegistration.Lock()
@@ -121,6 +140,9 @@ func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmu
 		return nil
 	})
 	if err != nil {
+		if stored.GetBrowser() != nil && sqlitedb.IsUniqueConstraint(err) {
+			return browserRefusal(codes.FailedPrecondition, "the browser tab ID is already in use on this Worker")
+		}
 		return err
 	}
 	svc.TabPayloads.publishRegistered(op.caller.UserID, op.key().tabID, stored)

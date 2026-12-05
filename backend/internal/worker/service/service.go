@@ -1421,6 +1421,9 @@ func (svc *Service) shutdown() {
 	logShutdownStragglers("agent startup", agentStartups)
 	terminalStartups := svc.TerminalStartup.drainForShutdown(svc.ShutdownDeadline)
 	logShutdownStragglers("terminal startup", terminalStartups)
+	// Browser streams can outlive the shutdown request's transport. End them
+	// before waiting for tracked calls, while the browser can still stop cleanly.
+	svc.browserTabs.stopUses()
 	// Also drain in-flight close handlers. The frontend fires close RPCs
 	// as fire-and-forget, so a close can still be running on the
 	// dispatcher goroutine while the worker receives a deregister/SIGTERM.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"sync"
 	"time"
@@ -155,6 +156,35 @@ func (svc *Service) SetBrowserManager(m *browser.Manager) {
 	svc.Browsers = managerAdapter{m}
 }
 
+func browserSessionOwnedBy(session browserSession, owner userid.UserID) bool {
+	return session != nil && session.UserID().MatchesUser(owner)
+}
+
+func (svc *Service) registeredBrowserSession(owner userid.UserID, tabID string) browserSession {
+	if svc.Browsers == nil {
+		return nil
+	}
+	session, found := svc.Browsers.Registered(tabID)
+	if !found || !browserSessionOwnedBy(session, owner) {
+		return nil
+	}
+	return session
+}
+
+func (svc *Service) ownsBrowserResources(ctx context.Context, owner userid.UserID, tabID string) bool {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return false
+	}
+	if svc.registeredBrowserSession(owner, tabID) != nil {
+		return true
+	}
+	row, err := svc.Queries.GetTabCreation(ctx, db.GetTabCreationParams{
+		UserID: ownerID, WorkerID: svc.WorkerID, TabID: tabID,
+	})
+	return err == nil && leapmuxv1.TabType(row.TabType) == leapmuxv1.TabType_TAB_TYPE_BROWSER
+}
+
 // browserTabClosed releases what a closed BROWSER tab held. The caller
 // holds the tab's lock. The close cancels its pending URL rewrite and ends
 // its session, browser context, and recordings. CloseSession takes the
@@ -163,6 +193,11 @@ func (svc *Service) SetBrowserManager(m *browser.Manager) {
 // registered. applyTabCloseEffects calls it after the close committed, for
 // every path that closes a tab.
 func (svc *Service) browserTabClosed(userID userid.UserID, tabID string) {
+	if svc.Browsers != nil {
+		if session, found := svc.Browsers.Registered(tabID); found && !browserSessionOwnedBy(session, userID) {
+			return
+		}
+	}
 	svc.browserTabs.cancelUses(userID, tabID, errBrowserClosed, nil)
 	svc.browserTabs.cancelRewrite(tabID)
 	if svc.Browsers != nil {
@@ -227,27 +262,10 @@ func sendBrowserError(sender channel.ResponseWriter, err error) {
 	sendInternalError(sender, err.Error())
 }
 
-// authorizeBrowserPayload checks a BROWSER payload against its caller at the
-// RPC entry of RegisterTabPayload, which itself requires only
-// SCOPE_FILE_READ. It refuses, in this order:
-//   - a caller whose grant lacks SCOPE_BROWSER_WRITE: opening a page is a write
-//   - a profile in an agent's payload: a profile holds the user's persistent
-//     sign-ins, so only the user opens a tab with one, and may then bind an
-//     agent to it
-//   - an agent with no SourceTabID: it can own no tab
-//   - an agent under the agent policy OFF
-//   - a payload that states an owner: the Worker sets the owner, never a client
-//   - a network Worker that is this Worker: the field must be empty then
-//   - a profile that another tab's payload names: a profile backs one tab at
-//     a time. This check refuses early; the insert of the row checks again
-//     under a lock (persistPayloadCreation), so two registrations at once
-//     cannot both pass.
-//   - a binding that is no tab id, or that names a closed agent tab of this
-//     Worker (see checkBrowserBinding)
-//
-// It accepts any other network Worker: the Hub refuses the route's channel to
-// a Worker that the user does not own.
-func (svc *Service) authorizeBrowserPayload(ctx context.Context, caller channel.Caller, tabID string, payload *leapmuxv1.TabPayload) error {
+// authorizeBrowserPayload checks the grant and the unstamped request.
+// Mutable admission rules run only for a new creation, after the coordinator
+// checks for a saved result for the same request.
+func (svc *Service) authorizeBrowserPayload(caller channel.Caller, payload *leapmuxv1.TabPayload) error {
 	browserPayload := payload.GetBrowser()
 	if !caller.Allows(leapmuxv1.Scope_SCOPE_BROWSER_WRITE) {
 		return browserRefusal(codes.PermissionDenied, "opening a browser tab needs the browser:write permission")
@@ -257,32 +275,23 @@ func (svc *Service) authorizeBrowserPayload(ctx context.Context, caller channel.
 	if browserPayload.GetProfile() != "" && !callerIsBrowserUser(caller) {
 		return browserRefusal(codes.PermissionDenied, "only the user can open a browser profile")
 	}
+	if browserPayload.GetBoundAgentId() != "" && !callerIsBrowserUser(caller) {
+		return browserRefusal(codes.PermissionDenied, "binding an agent needs the browser:control permission")
+	}
 	if !callerIsBrowserUser(caller) && caller.SourceTabID == "" {
 		return browserRefusal(codes.FailedPrecondition, "open a browser tab from an agent or terminal tab, or as the user")
 	}
-	if svc.agentBrowsersOff(browserActor(caller)) {
-		return browserRefusal(codes.FailedPrecondition, browser.MsgAgentBrowsersOff)
-	}
 	if browserPayload.GetTitle() != "" {
 		return browserRefusal(codes.InvalidArgument, "title must be empty when opening a browser tab")
+	}
+	if browserPayload.GetRevision() != 0 {
+		return browserRefusal(codes.InvalidArgument, "the Worker sets the browser tab revision")
 	}
 	if browserPayload.GetOwnerTabId() != "" {
 		return browserRefusal(codes.InvalidArgument, "owner_tab_id must be empty: the Worker sets the owner")
 	}
 	if network := browserPayload.GetNetworkWorkerId(); network != "" && network == svc.WorkerID {
-		return browserRefusal(codes.InvalidArgument, "network_worker_id names this Worker; leave it empty to use this Worker's network")
-	}
-	if profile := browserPayload.GetProfile(); profile != "" {
-		inUse, err := svc.browserProfileInUse(ctx, profile, caller.UserID.String(), tabID)
-		if err != nil {
-			return err
-		}
-		if inUse {
-			return profileInUseRefusal(profile)
-		}
-	}
-	if bound := browserPayload.GetBoundAgentId(); bound != "" {
-		return svc.checkBrowserBinding(ctx, "bound_agent_id", bound)
+		return browserRefusal(codes.InvalidArgument, "network_worker_id identifies this Worker; leave it empty to use this Worker's network")
 	}
 	return nil
 }
@@ -296,8 +305,7 @@ func profileInUseRefusal(profile string) error {
 // browserProfileInUse reports whether a BROWSER tab's stored payload names
 // profile, of any user: a profile's directory belongs to the Worker. The row
 // of exceptTab of exceptUser does not count, so a retried registration of one
-// tab is not its own rival. A payload that does not decode is logged and
-// skipped.
+// tab is not its own rival. An unreadable row makes profile usage unknown.
 func (svc *Service) browserProfileInUse(ctx context.Context, profile, exceptUser, exceptTab string) (bool, error) {
 	return browserProfileInUseIn(ctx, svc.Queries, profile, exceptUser, exceptTab)
 }
@@ -315,8 +323,7 @@ func browserProfileInUseIn(ctx context.Context, q *db.Queries, profile, exceptUs
 		}
 		payload, err := decodeTabPayload(row.Payload)
 		if err != nil {
-			slog.Warn("browser: skip an unreadable tab row", "tab_id", row.TabID, "error", err)
-			continue
+			return false, fmt.Errorf("check profile usage in browser tab %s: %w", row.TabID, err)
 		}
 		if payload.GetBrowser().GetProfile() == profile {
 			return true, nil
@@ -380,13 +387,27 @@ func (svc *Service) refuseForeignBrowserClose(ctx context.Context, caller channe
 // tab that it owns, and not while a recording that the user started runs in
 // it.
 func (svc *Service) checkBrowserClose(ctx context.Context, caller channel.Caller, tabID string) error {
+	owner, ok := userid.OwnerFilter(caller.UserID)
+	if !ok {
+		return nil
+	}
+	row, err := svc.Queries.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: owner, TabID: tabID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if leapmuxv1.TabType(row.TabType) != leapmuxv1.TabType_TAB_TYPE_BROWSER {
+		return nil
+	}
+	if row.WorkspaceArchived {
+		return errBrowserArchived
+	}
 	if callerIsBrowserUser(caller) {
 		return nil
 	}
-	payload, err := svc.TabPayloads.Get(ctx, caller.UserID.String(), tabID)
-	if errors.Is(err, ErrTabPayloadNotFound) {
-		return nil
-	}
+	payload, err := decodeTabPayload(row.Payload)
 	if err != nil {
 		return err
 	}
@@ -398,7 +419,7 @@ func (svc *Service) checkBrowserClose(ctx context.Context, caller channel.Caller
 		return browserRefusal(codes.FailedPrecondition, errForeignBrowserTab)
 	}
 	if svc.Browsers != nil {
-		if session, registered := svc.Browsers.Registered(tabID); registered && session.UserIsRecording() {
+		if session := svc.registeredBrowserSession(caller.UserID, tabID); session != nil && session.UserIsRecording() {
 			return browserRefusal(codes.FailedPrecondition, errUserRecordingBrowserTab)
 		}
 	}
@@ -494,6 +515,7 @@ type browserTabState struct {
 	mu       sync.Mutex
 	locks    map[string]*browserTabLock
 	uses     map[string]map[*browserUse]struct{}
+	stopping bool
 	rewrites map[string]*browserPageRewrite // nil after shutdown stops scheduling
 	written  map[string]browser.TabPageMetadata
 	// profileRegistration serializes the registrations of the tabs that name
@@ -617,16 +639,21 @@ func (svc *Service) BrowserSessionChanged(tabID string) {
 func (svc *Service) flushBrowserPageRewrite(tabID string, rewrite *browserPageRewrite) {
 	b := svc.browserTabs
 	unlock := b.lock(tabID)
-	defer unlock()
 	b.mu.Lock()
 	if b.rewrites[tabID] != rewrite {
 		b.mu.Unlock()
+		unlock()
 		return
 	}
 	delete(b.rewrites, tabID)
 	b.mu.Unlock()
-	if session, ok := svc.Browsers.Registered(tabID); ok {
-		svc.rewriteBrowserPageLocked(bgCtx(), session)
+	session, ok := svc.Browsers.Registered(tabID)
+	wrote := ok && svc.rewriteBrowserPageLocked(bgCtx(), session)
+	unlock()
+	if wrote {
+		// A page can return to the previously stored URL before the write
+		// finishes. Its callback then sees the old value and skips scheduling.
+		svc.BrowserSessionChanged(tabID)
 	}
 }
 
@@ -666,13 +693,13 @@ func (svc *Service) stopBrowserPageRewrites() []browserSession {
 
 // rewriteBrowserPageLocked writes the session's URL and title. The caller
 // holds the tab's lock.
-func (svc *Service) rewriteBrowserPageLocked(ctx context.Context, session browserSession) {
+func (svc *Service) rewriteBrowserPageLocked(ctx context.Context, session browserSession) bool {
 	tabID := session.TabID()
 	written, known := svc.browserTabs.knownPage(tabID)
 	page, active := session.TabPage()
 	page = keepSuspendedPageTitle(page, active, written)
 	if !known || page == written || browser.URLAllowed(page.URL) != nil {
-		return
+		return false
 	}
 	err := svc.updateBrowserPayloadLocked(ctx, session.UserID(), tabID, func(p *leapmuxv1.BrowserTabPayload) bool {
 		if p.GetUrl() == page.URL && p.GetTitle() == page.Title {
@@ -686,9 +713,10 @@ func (svc *Service) rewriteBrowserPageLocked(ctx context.Context, session browse
 		if !errors.Is(err, errBrowserTabGone) {
 			slog.Warn("browser: save a tab's page metadata", "tab_id", tabID, "error", err)
 		}
-		return
+		return false
 	}
 	svc.browserTabs.rememberPage(tabID, page)
+	return true
 }
 
 // errBrowserTabGone is the outcome of a payload update for a tab whose row
@@ -723,6 +751,10 @@ func (svc *Service) updateBrowserPayloadLocked(ctx context.Context, userID useri
 	if !change(browserPayload) {
 		return nil
 	}
+	if browserPayload.Revision == math.MaxUint64 {
+		return errors.New("the browser tab revision has reached its limit")
+	}
+	browserPayload.Revision++
 	blob, err := proto.Marshal(payload)
 	if err != nil {
 		return err

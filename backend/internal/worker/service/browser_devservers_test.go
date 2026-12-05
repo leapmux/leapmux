@@ -522,13 +522,13 @@ func TestOnePerPortIgnoresTheInputOrder(t *testing.T) {
 	assert.Empty(t, onePerPort(nil))
 }
 
-// A socket serves http://localhost when it listens on a loopback or a
-// wildcard address of either family; anything that is no address does not.
+// The browser resolves localhost to 127.0.0.1 and ::1. A wildcard listener
+// accepts the loopback address of its family.
 func TestServesLocalhost(t *testing.T) {
 	t.Parallel()
 	for ip, want := range map[string]bool{
 		"127.0.0.1":        true,
-		"127.0.0.2":        true,
+		"127.0.0.2":        false,
 		"::1":              true,
 		"0.0.0.0":          true,
 		"::":               true,

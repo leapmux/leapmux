@@ -655,6 +655,11 @@ export function checkBrowserProfile(v) {
   }
   for (const name of BROWSER_PROFILE_REFUSED_NAMES)
     mustBe(!pattern.test(name), 'browser-profile.json', `namePattern must refuse ${JSON.stringify(name)}, which is no single path element of its own`)
+  // Both Go and JavaScript interpret these ASCII character classes and
+  // repetitions the same way. Go rejects some features JavaScript accepts.
+  const body = v.namePattern.slice(1, -1)
+  const elements = body.match(/(?:[a-z0-9-]|\[(?:[a-z]-[a-z]|\d-\d|[a-z0-9])+-?\])(?:\{(?:0|[1-9]\d{0,2})(?:,(?:0|[1-9]\d{0,2}))?\})?/g)
+  mustBe(elements?.join('') === body, 'browser-profile.json', 'namePattern must use the shared ASCII pattern syntax')
   mustBe(typeof v.nameRule === 'string' && v.nameRule.trim() !== '', 'browser-profile.json', 'nameRule must state the pattern to a person')
   return {}
 }
@@ -2000,8 +2005,8 @@ ${block('light')}
 ${block('dark')}
 \t}
 }`
-  const primary = /^rgb\((\d+) (\d+) (\d+)\)$/.exec(t.light['--primary'] ?? '')
-  mustBe(primary != null && primary.slice(1).every(c => Number(c) <= 255), 'theme-default.json', 'light --primary must be an rgb(R G B) color')
+  const primary = /^rgb\((\d+) (\d+) (\d+)\)$/.exec(t.light['--primary'] ?? '')?.slice(1).map(Number)
+  mustBe(primary != null && primary.every(channel => channel <= 255), 'theme-default.json', 'light --primary must be an rgb(R G B) color')
   return `${GO_HEADER('theme-default.json')}package contracts
 
 // OAuthPagePaletteCSS is the default palette's curated subset for the
@@ -2014,7 +2019,7 @@ const OAuthPagePaletteCSS = ${goRawString(css)}
 // PrimaryLightRGB is the light palette's --primary, the teal of primary
 // actions, as red, green, and blue. The Worker's element picker draws its
 // highlight in it.
-var PrimaryLightRGB = [3]uint8{${primary.slice(1).join(', ')}}
+var PrimaryLightRGB = [3]uint8{${primary.join(', ')}}
 `
 }
 

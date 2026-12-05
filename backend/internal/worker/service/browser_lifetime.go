@@ -37,6 +37,11 @@ func (b *browserTabState) beginUse(ctx context.Context, owner userid.UserID, act
 	ctx, cancel := context.WithCancelCause(ctx)
 	use := &browserUse{owner: owner, actor: actor, scope: scope, cancel: cancel}
 	b.mu.Lock()
+	if b.stopping {
+		b.mu.Unlock()
+		cancel(browser.ErrShutdown)
+		return ctx, func() { cancel(nil) }
+	}
 	if b.uses[tabID] == nil {
 		b.uses[tabID] = make(map[*browserUse]struct{})
 	}
@@ -50,6 +55,17 @@ func (b *browserTabState) beginUse(ctx context.Context, owner userid.UserID, act
 			delete(b.uses, tabID)
 		}
 		b.mu.Unlock()
+	}
+}
+
+func (b *browserTabState) stopUses() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.stopping = true
+	for _, uses := range b.uses {
+		for use := range uses {
+			use.cancel(browser.ErrShutdown)
+		}
 	}
 }
 
@@ -92,23 +108,10 @@ func (c *browserCall) respond(sender channel.ResponseWriter, response proto.Mess
 // lockBrowserMutation excludes archive and retirement while a resolved call
 // commits its write. A canceled creation refuses writes before retirement.
 func (svc *Service) lockBrowserMutation(call *browserCall, sender channel.ResponseWriter) (func(), bool) {
-	owner, ownerOK := userid.OwnerFilter(call.owner)
-	if !ownerOK {
-		call.sendError(sender, errCreationOwnerMissing)
-		return nil, false
-	}
 	unlock := svc.browserTabs.lock(call.tabID)
 	err := context.Cause(call.ctx)
 	if err == nil {
-		row, queryErr := svc.Queries.GetTabCreation(call.ctx, db.GetTabCreationParams{
-			UserID: owner, WorkerID: svc.WorkerID, TabID: call.tabID,
-		})
-		switch {
-		case queryErr == nil && (row.State == creationCancelRequested || row.State == creationCanceled):
-			err = errBrowserClosing
-		case queryErr != nil && !errors.Is(queryErr, sql.ErrNoRows):
-			err = queryErr
-		}
+		err = svc.checkBrowserClosing(call.ctx, call.owner, call.tabID)
 	}
 	if err != nil {
 		unlock()
@@ -116,6 +119,27 @@ func (svc *Service) lockBrowserMutation(call *browserCall, sender channel.Respon
 		return nil, false
 	}
 	return unlock, true
+}
+
+// checkBrowserClosing requires the caller to hold the tab lock.
+func (svc *Service) checkBrowserClosing(ctx context.Context, owner userid.UserID, tabID string) error {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return errCreationOwnerMissing
+	}
+	row, err := svc.Queries.GetTabCreation(ctx, db.GetTabCreationParams{
+		UserID: ownerID, WorkerID: svc.WorkerID, TabID: tabID,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if row.State == creationCancelRequested || row.State == creationCanceled {
+		return errBrowserClosing
+	}
+	return nil
 }
 
 // browserWatchSender suppresses all payloads after the caller loses access.

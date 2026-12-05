@@ -177,7 +177,7 @@ func TestCreationCancellation_RejectsWrongTypeBeforeResultReplay(t *testing.T) {
 	require.NoError(t, err)
 	w := newTestWriter()
 	caller := channel.NewCaller(userid.MustNew(row.UserID), mustScopes("worker:read file:read git:write"))
-	require.True(t, svc.cancelPendingCreation(t.Context(), caller, &leapmuxv1.CloseTabRequest{Tab: &leapmuxv1.TabIdent{TabId: row.TabID, TabType: leapmuxv1.TabType_TAB_TYPE_FILE}, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}, w))
+	svc.handleCloseTab(t.Context(), caller, &leapmuxv1.CloseTabRequest{Tab: &leapmuxv1.TabIdent{TabId: row.TabID, TabType: leapmuxv1.TabType_TAB_TYPE_FILE}, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}, w)
 	assert.Empty(t, w.responsesSnapshot())
 	require.Len(t, w.rejections(), 1)
 	assert.Equal(t, codeInvalidArgument, w.rejections()[0].code)

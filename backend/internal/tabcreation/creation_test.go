@@ -71,6 +71,7 @@ func TestValidTabID(t *testing.T) {
 		"a",
 		"tab",
 		"TAB_1-x",
+		"com42",
 		"0123456789",
 		"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-",
 		"-",
@@ -90,6 +91,7 @@ func TestValidTabID(t *testing.T) {
 		"tab ",
 		"tab\x00",
 		"tab\n",
+		"CoN", "PRN", "AuX", "nul", "COM1", "lPt9",
 		"t\u00e9",
 		string([]byte{0xff}),
 		// The characters just outside each allowed range.

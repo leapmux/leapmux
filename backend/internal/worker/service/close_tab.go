@@ -32,7 +32,7 @@ func registerCloseTabHandler(d ownerOnlyRegistrar, svc *Service) {
 // The method itself requires only worker:read, because the scope a close needs
 // depends on the tab type, which the method cannot state. Each case below
 // applies, in this order: the scopes (requireCloseScopes), the existence guard,
-// and (for AGENT and TERMINAL) the archived-workspace refusal.
+// and (for AGENT, TERMINAL, and BROWSER) the archived-workspace refusal.
 func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r *leapmuxv1.CloseTabRequest, sender channel.ResponseWriter) {
 	tabID := r.GetTab().GetTabId()
 	if tabID == "" {
@@ -46,13 +46,16 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 		sendInvalidArgument(sender, "tab.tab_id is not a valid tab id")
 		return
 	}
-	if svc.cancelPendingCreation(ctx, caller, r, sender) {
+	userID := caller.UserID.String()
+	unlockCreation := sync.OnceFunc(svc.creations.lock(creationKey{owner: userID, tabID: tabID}))
+	defer unlockCreation()
+	if svc.cancelPendingCreation(ctx, caller, r, sender, unlockCreation) {
 		return
 	}
-	userID := caller.UserID.String()
 	action := r.GetWorktreeAction()
 	switch tabType := r.GetTab().GetTabType(); tabType {
 	case leapmuxv1.TabType_TAB_TYPE_AGENT:
+		unlockCreation()
 		if !requireCloseScopes(sender, caller, leapmuxv1.Scope_SCOPE_AGENT_WRITE, action) {
 			return
 		}
@@ -62,6 +65,7 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 		}
 		sendProtoResponse(sender, svc.closeAgentTabCommon(userID, tabID, action, dropWorktreeLink))
 	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
+		unlockCreation()
 		if !requireCloseScopes(sender, caller, leapmuxv1.Scope_SCOPE_TERMINAL_WRITE, action) {
 			return
 		}
@@ -71,28 +75,27 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 		}
 		sendProtoResponse(sender, svc.closeTerminalTabCommon(userID, tabID, action, dropWorktreeLink))
 	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_BROWSER:
-		svc.closePayloadTab(ctx, caller, sender, tabID, tabType, action)
+		svc.closePayloadTab(caller, sender, tabID, tabType, action, unlockCreation)
 	default:
 		sendInvalidArgument(sender, "tab.tab_type must be AGENT, TERMINAL, FILE, IMAGE or BROWSER")
 	}
 }
 
-// closePayloadTab is handleCloseTab's FILE, IMAGE and BROWSER case. file:read
-// is the scope because the payload row is tab bookkeeping.
+// closePayloadTab closes a FILE, IMAGE, or BROWSER tab. The stored kind
+// determines the required scope and the resource to retire.
 //
-// No existence guard runs: the close is idempotent. A tab already closed (or
-// one this caller never owned) drops through RevokeRow's ErrTabPayloadNotFound
-// branch and still clears any worktree link.
+// Closing an absent row is idempotent and can still clear its worktree link.
 //
 // An agent may close only a BROWSER tab that it owns. The rule reads the
 // STORED kind, because the requested one comes from the client: a close that
 // states FILE for a BROWSER row is refused the same way. An absent row passes,
 // so a retried close of the agent's own tab still succeeds.
-func (svc *Service) closePayloadTab(ctx context.Context, caller channel.Caller, sender channel.ResponseWriter, tabID string, requested leapmuxv1.TabType, action leapmuxv1.WorktreeAction) {
-	if !requireCloseScopes(sender, caller, leapmuxv1.Scope_SCOPE_FILE_READ, action) {
-		return
-	}
-	unlock := sync.OnceFunc(svc.browserTabs.lock(tabID))
+func (svc *Service) closePayloadTab(caller channel.Caller, sender channel.ResponseWriter, tabID string, requested leapmuxv1.TabType, action leapmuxv1.WorktreeAction, unlockCreation func()) {
+	unlockBrowser := svc.browserTabs.lock(tabID)
+	unlock := sync.OnceFunc(func() {
+		unlockBrowser()
+		unlockCreation()
+	})
 	defer unlock()
 	// The STORED kind decides which worktree_tabs link to drop -- the link row
 	// carries the tab type, so closing an IMAGE tab as FILE would leave its link
@@ -112,7 +115,12 @@ func (svc *Service) closePayloadTab(ctx context.Context, caller channel.Caller, 
 			return
 		}
 		tabType = requested
-	} else if tabType == leapmuxv1.TabType_TAB_TYPE_BROWSER && svc.refuseForeignBrowserClose(ctx, caller, sender, tabID) {
+	}
+	scope, _ := tabCloseScope(tabType)
+	if !requireCloseScopes(sender, caller, scope, action) {
+		return
+	}
+	if tabType == leapmuxv1.TabType_TAB_TYPE_BROWSER && svc.refuseForeignBrowserClose(bgCtx(), caller, sender, tabID) {
 		return
 	}
 	sendProtoResponse(sender, svc.closePayloadTabWithLifetimeLock(userID, tabID, tabType, action, dropWorktreeLink, unlock))

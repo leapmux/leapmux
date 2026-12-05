@@ -224,6 +224,8 @@ export interface BrowserMeta {
   browserBoundAgentId?: string | undefined
   /** The network Worker, or `''` for the Worker that runs the browser. */
   browserNetworkWorkerId?: string | undefined
+  /** Revision of the complete browser payload that populated these fields. */
+  browserPayloadRevision?: bigint | undefined
 }
 
 /**
@@ -272,6 +274,7 @@ export function tabPayloadMetadata(payload: TabPayloadView): TabMetadata {
       shared.browserOwnerTabId = payload.ownerTabId
       shared.browserBoundAgentId = payload.boundAgentId
       shared.browserNetworkWorkerId = payload.networkWorkerId
+      assignDefined(shared, 'browserPayloadRevision', payload.revision)
       return shared
     default:
       return assertNever(payload)
@@ -531,6 +534,8 @@ export function createTabMetadataStore() {
   }
 
   const patch = (tabId: string, fields: TabMetadata) => {
+    if (fields.browserUrl !== undefined && (fields.browserPayloadRevision ?? 0n) < (state.byTabId[tabId]?.browserPayloadRevision ?? 0n))
+      return
     recordTitleWrite(tabId, fields)
     setState(produce((s) => {
       const existing = s.byTabId[tabId] ?? {}
@@ -644,13 +649,7 @@ export function createTabMetadataStore() {
     patchExisting(tabId: string, fields: TabMetadata) {
       if (state.byTabId[tabId] === undefined)
         return
-      recordTitleWrite(tabId, fields)
-      setState(produce((s) => {
-        const existing = s.byTabId[tabId]
-        if (!existing)
-          return
-        mergeDefined(existing, fields)
-      }))
+      patch(tabId, fields)
     },
 
     remove(tabId: string) {

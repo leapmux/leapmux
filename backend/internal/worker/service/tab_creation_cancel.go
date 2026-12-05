@@ -15,37 +15,24 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// cancelPendingCreation persists close admission before waiting for the Hub.
-// A pending close also changes canonical workspace state, so it requires write.
-func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Caller, request *leapmuxv1.CloseTabRequest, sender channel.ResponseWriter) bool {
+// cancelPendingCreation reads and writes the journal under the caller's
+// creation lock. It releases the lock before waiting for the Hub. When it
+// returns false, the caller still holds the lock for ordinary retirement.
+func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Caller, request *leapmuxv1.CloseTabRequest, sender channel.ResponseWriter, unlock func()) bool {
 	validatedOwner, ownerOK := userid.OwnerFilter(caller.UserID)
 	if !ownerOK {
 		sendFailedPrecondition(sender, errCreationOwnerMissing.Error())
 		return true
 	}
 	kind := request.GetTab().GetTabType()
-	var scope leapmuxv1.Scope
-	switch kind {
-	case leapmuxv1.TabType_TAB_TYPE_AGENT:
-		scope = leapmuxv1.Scope_SCOPE_AGENT_WRITE
-	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
-		scope = leapmuxv1.Scope_SCOPE_TERMINAL_WRITE
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
-		scope = leapmuxv1.Scope_SCOPE_FILE_READ
-	case leapmuxv1.TabType_TAB_TYPE_BROWSER:
-		scope = leapmuxv1.Scope_SCOPE_BROWSER_READ
-	default:
+	scope, supported := tabCloseScope(kind)
+	if !supported {
 		return false
-	}
-	if !requireCloseScopes(sender, caller, scope, request.GetWorktreeAction()) {
-		return true
 	}
 	key := creationKey{validatedOwner, request.GetTab().GetTabId()}
 	c := svc.creations
-	unlock := c.lock(key)
 	row, err := svc.Queries.GetTabCreation(c.ctx, db.GetTabCreationParams{UserID: key.owner, WorkerID: svc.WorkerID, TabID: key.tabID})
 	if errors.Is(err, sql.ErrNoRows) {
-		unlock()
 		return false
 	}
 	if err != nil {
@@ -54,12 +41,14 @@ func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Ca
 		return true
 	}
 	if row.State == creationCommitted || row.State == creationRejected || (row.State == creationCanceled && !row.CancelAction.Valid) {
-		unlock()
 		return false
 	}
 	if row.TabType != int64(kind) {
 		unlock()
 		sendInvalidArgument(sender, "the tab type does not match its creation")
+		return true
+	}
+	if !requireCloseScopes(sender, caller, scope, request.GetWorktreeAction()) {
 		return true
 	}
 	// Before both the replay of a recorded cancellation and the request of a
@@ -137,6 +126,21 @@ func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Ca
 	return true
 }
 
+func tabCloseScope(tabType leapmuxv1.TabType) (leapmuxv1.Scope, bool) {
+	switch tabType {
+	case leapmuxv1.TabType_TAB_TYPE_AGENT:
+		return leapmuxv1.Scope_SCOPE_AGENT_WRITE, true
+	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
+		return leapmuxv1.Scope_SCOPE_TERMINAL_WRITE, true
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE:
+		return leapmuxv1.Scope_SCOPE_FILE_READ, true
+	case leapmuxv1.TabType_TAB_TYPE_BROWSER:
+		return leapmuxv1.Scope_SCOPE_BROWSER_READ, true
+	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
+	}
+	return leapmuxv1.Scope_SCOPE_UNSPECIFIED, false
+}
+
 // requestPendingCreationCancellation checks recording protection in the
 // same critical section that admits a Browser cancellation. The journal
 // does the retirement and cleanup later, after the Hub reaches a decision.
@@ -160,6 +164,9 @@ func (svc *Service) requestPendingCreationCancellation(ctx context.Context, call
 	})
 	if err != nil || changed != 1 {
 		return errors.New("failed to persist tab creation cancellation")
+	}
+	if kind == leapmuxv1.TabType_TAB_TYPE_BROWSER {
+		svc.browserTabs.cancelUses(caller.UserID, row.TabID, errBrowserClosing, nil)
 	}
 	return nil
 }

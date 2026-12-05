@@ -1269,7 +1269,7 @@ describe('useMetadataSweep account reset generation', () => {
 })
 
 describe('tabPayloadMetadata', () => {
-  it('maps a browser payload to its three fields and marks the tab hydrated', () => {
+  it('maps the browser fields and marks the tab hydrated', () => {
     expect(tabPayloadMetadata({
       kind: 'browser',
       workingDir: '/repo',
@@ -1286,6 +1286,35 @@ describe('tabPayloadMetadata', () => {
       browserOwnerTabId: 'agent-1',
       browserBoundAgentId: 'agent-2',
       browserNetworkWorkerId: 'w-route',
+    })
+  })
+
+  it('keeps newer browser metadata when a stale payload arrives', () => {
+    const store = createTabMetadataStore()
+    const initial = {
+      kind: 'browser',
+      workingDir: '/repo',
+      url: 'http://localhost:5173/',
+      title: 'Home',
+      ownerTabId: '',
+      boundAgentId: 'old-agent',
+      networkWorkerId: '',
+    } as const
+    const live = tabPayloadMetadata({
+      ...initial,
+      url: 'http://localhost:5173/settings',
+      title: 'Settings',
+      boundAgentId: '',
+      revision: 2n,
+    })
+    const older = tabPayloadMetadata({ ...initial, revision: 1n })
+    store.patch('b1', live)
+    store.patch('b1', older)
+    expect(store.get('b1')).toMatchObject({
+      browserUrl: 'http://localhost:5173/settings',
+      browserTitle: 'Settings',
+      browserBoundAgentId: '',
+      browserPayloadRevision: 2n,
     })
   })
 

@@ -33,8 +33,9 @@ type fakeBrowserManager struct {
 	browserPIDs []int
 	// profiles are the names that ListProfiles lists; DeleteProfile removes
 	// one when inUse says that no tab uses it, and records it in deleted.
-	profiles []string
-	deleted  []string
+	profiles          []string
+	deleted           []string
+	afterProfileCheck func()
 	// cdpCloses records the reason of each CloseCDPEndpoints.
 	cdpCloses []string
 	// availability, when set, is what Availability returns.
@@ -152,6 +153,9 @@ func (f *fakeBrowserManager) DeleteProfile(name string, inUse func() (bool, erro
 	if used {
 		return &browser.RefusedError{Message: fmt.Sprintf("the profile %s is in use by a browser tab; close the tab first", name)}
 	}
+	if f.afterProfileCheck != nil {
+		f.afterProfileCheck()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	i := slices.Index(f.profiles, name)
@@ -225,8 +229,9 @@ func (f *fakeBrowserManager) registrations() []browser.SessionKey {
 // and applies the controller rule of Session.Act, so a test of the handlers
 // sees the refusals that the real session gives.
 type fakeBrowserSession struct {
-	key          browser.SessionKey
-	onEnsureOpen func()
+	key                browser.SessionKey
+	onEnsureOpen       func()
+	afterTabPageSample func(browser.TabPageMetadata)
 
 	mu          sync.Mutex
 	state       *leapmuxv1.BrowserState
@@ -309,15 +314,20 @@ func (s *fakeBrowserSession) URL() string {
 
 func (s *fakeBrowserSession) TabPage() (browser.TabPageMetadata, bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	metadata := browser.TabPageMetadata{URL: s.url}
+	active := false
 	for _, page := range s.state.GetPages() {
 		if page.GetPageId() == s.state.GetActivePageId() {
 			metadata.Title = page.GetTitle()
-			return metadata, true
+			active = true
+			break
 		}
 	}
-	return metadata, false
+	s.mu.Unlock()
+	if s.afterTabPageSample != nil {
+		s.afterTabPageSample(metadata)
+	}
+	return metadata, active
 }
 
 // navigate stands for a committed main-frame navigation: the URL moves and

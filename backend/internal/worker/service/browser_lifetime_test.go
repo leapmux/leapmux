@@ -55,7 +55,7 @@ func (s browserLifetimeSession) ProvideFiles(ctx context.Context, req *leapmuxv1
 	return s.provideFiles(ctx, req)
 }
 
-type gatedBrowserControls struct {
+type pausingBrowserControls struct {
 	browserSession
 	beforeChange func()
 }
@@ -87,12 +87,12 @@ func TestBrowserCancellationRequiresMatchingOwner(t *testing.T) {
 	require.NoError(t, context.Cause(unownedCall))
 }
 
-func (s gatedBrowserControls) SetController(controller leapmuxv1.BrowserController) {
+func (s pausingBrowserControls) SetController(controller leapmuxv1.BrowserController) {
 	s.beforeChange()
 	s.browserSession.SetController(controller)
 }
 
-func (s gatedBrowserControls) SetRawCDP(allowed bool) {
+func (s pausingBrowserControls) SetRawCDP(allowed bool) {
 	s.beforeChange()
 	s.browserSession.SetRawCDP(allowed)
 }
@@ -122,7 +122,7 @@ func TestBrowserControlCommitsBeforeAnArchiveCanSupersedeIt(t *testing.T) {
 			release := sync.OnceFunc(func() { close(resume) })
 			defer release()
 			svc.Browsers = browserLifetimeManager{fakeBrowserManager: fake, wrap: func(session browserSession) browserSession {
-				return gatedBrowserControls{browserSession: session, beforeChange: func() {
+				return pausingBrowserControls{browserSession: session, beforeChange: func() {
 					close(entering)
 					<-resume
 				}}
@@ -489,7 +489,7 @@ func TestBrowserPendingCloseRefusesRecordingBeforeItRetiresTheTab(t *testing.T) 
 	require.Equal(t, creationCancelRequested, row.State)
 	w := startLifetimeTestRecording(t, d, tabID)
 	requireBrowserCode(t, w, codes.FailedPrecondition, "the browser tab is closing")
-	require.Empty(t, fake.session(tabID).actions())
+	require.Nil(t, fake.session(tabID), "the refused request registers no session")
 	for _, dir := range dirs {
 		assert.FileExists(t, filepath.Join(dir, "1", "file"), "cancellation admission preserves files until retirement")
 	}

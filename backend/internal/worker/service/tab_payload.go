@@ -60,6 +60,9 @@ func (s *TabPayloadStore) Register(ctx context.Context, p RegisterTabPayloadPara
 		return fmt.Errorf("register tab payload: %w: %w", ErrInvalidTabPayload, err)
 	}
 	stored := proto.Clone(p.Payload).(*leapmuxv1.TabPayload)
+	if browserPayload := stored.GetBrowser(); browserPayload != nil {
+		browserPayload.Revision = 1
+	}
 	workingDir, err := resolveTabPayloadWorkingDir(stored)
 	if err != nil {
 		return fmt.Errorf("register tab payload: %w: %w", ErrInvalidTabPayload, err)

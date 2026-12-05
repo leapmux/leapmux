@@ -246,6 +246,9 @@ message BrowserTabPayload {
   // The title of the active page. Clients can label a background tab from
   // this payload before they open a WatchBrowser stream.
   string title = 6;
+  // The Worker starts at 1 and increments this on every payload edit.
+  // A creation request and its optimistic client state use 0.
+  uint64 revision = 7;
 }
 
 message TabPayloadRegistered {

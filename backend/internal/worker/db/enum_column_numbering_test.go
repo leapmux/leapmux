@@ -817,6 +817,17 @@ func TestWorkerTabPayloadTypesMatchThePayloadKinds(t *testing.T) {
 	assert.Equal(t, kinds, admitted, "the CHECK admits exactly the payload kinds")
 }
 
+func TestBrowserTabIDIndexesUseTheBrowserOrdinal(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile(workerMigration)
+	require.NoError(t, err)
+	for _, table := range []string{"worker_tab_payloads", "tab_creations"} {
+		assert.Contains(t, string(data), fmt.Sprintf(
+			"CREATE UNIQUE INDEX idx_%s_browser_id ON %s(CASE WHEN tab_type = %d THEN lower(tab_id) END);",
+			table, table, leapmuxv1.TabType_TAB_TYPE_BROWSER))
+	}
+}
+
 func TestSemanticEventEnumColumnsMatchProto(t *testing.T) {
 	t.Parallel()
 	data, err := os.ReadFile(workerMigration)

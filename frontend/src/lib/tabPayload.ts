@@ -39,6 +39,8 @@ export type TabPayloadView
       boundAgentId: string
       /** The network Worker, or empty to use the Worker that runs the browser. */
       networkWorkerId: string
+      /** The Worker's revision. An optimistic creation has no revision yet. */
+      revision?: bigint
     }
 
 /**
@@ -72,6 +74,9 @@ export function tabPayloadView(payload: TabPayload | undefined): TabPayloadView 
       ownerTabId: kind.value.ownerTabId,
       boundAgentId: kind.value.boundAgentId,
       networkWorkerId: kind.value.networkWorkerId,
+      ...(kind.value.revision > 0n
+        ? { revision: kind.value.revision }
+        : {}),
     }
   }
   return null

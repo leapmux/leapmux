@@ -2,6 +2,7 @@ import type { WorkerInfo } from '~/lib/workerInfoCache'
 import { createEffect, createRoot } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerProjectionsEqual } from '~/components/workspace/workspaceTabTree.model'
+import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { deferred, flush } from '~/test-support/async'
 import { useTestStorage } from '~/test-support/persistentStorage'
 
@@ -202,6 +203,36 @@ describe('workerInfoStore', () => {
     })
   })
 
+  it('clears cached browser facts when a fresh reply has no browser section', async () => {
+    await createRoot(async (dispose) => {
+      const id = uniqueWorkerId()
+      mockGetWorkerSystemInfo.mockResolvedValueOnce({
+        ...makeRespFor(id),
+        browser: {
+          available: false,
+          enabled: true,
+          reason: 'missing',
+          installCommand: 'install it',
+          executable: '',
+          version: '',
+        },
+      })
+      mockGetWorkerSystemInfo.mockResolvedValueOnce(makeRespFor(id))
+
+      const store = createWorkerInfoStore()
+      await store.fetchWorkerInfo(id)
+      expect(store.workerInfo(id)?.browserInstallCommand).toBe('install it')
+
+      const refreshed = await store.fetchWorkerInfo(id, { force: true })
+      expect(refreshed).not.toHaveProperty('browserAvailable')
+      expect(store.workerInfo(id)).toEqual(refreshed)
+      expect(await store.fetchWorkerInfo(id)).toEqual(refreshed)
+      expect(await getWorkerInfo(id)).toEqual(refreshed)
+      expect(mockGetWorkerSystemInfo).toHaveBeenCalledTimes(2)
+      dispose()
+    })
+  })
+
   it('asks again after a fetch that started before a forced call', async () => {
     await createRoot(async (dispose) => {
       const id = uniqueWorkerId()
@@ -289,6 +320,47 @@ describe('workerInfoStore', () => {
         browserInstallCommand: 'install it',
       })
       expect(await getWorkerInfo(id)).toMatchObject({ browserReason: 'missing' })
+      dispose()
+    })
+  })
+
+  it('discards an in-flight result when the storage account changes', async () => {
+    await createRoot(async (dispose) => {
+      const id = uniqueWorkerId()
+      const oldReply = deferred<ReturnType<typeof makeRespFor>>()
+      mockGetWorkerSystemInfo.mockReturnValueOnce(oldReply.promise)
+      const store = createWorkerInfoStore()
+      const old = store.fetchWorkerInfo(id, { force: true })
+      expect(mockGetWorkerSystemInfo).toHaveBeenCalledOnce()
+
+      setStorageAccountForTests('another-account')
+      oldReply.resolve(makeRespFor(id, { name: 'previous account worker' }))
+      await expect(old).resolves.toBeNull()
+      expect(store.workerInfo(id)).toBeNull()
+      expect(await getWorkerInfo(id)).toBeNull()
+
+      mockGetWorkerSystemInfo.mockResolvedValueOnce(makeRespFor(id, { name: 'current account worker' }))
+      expect((await store.fetchWorkerInfo(id))?.name).toBe('current account worker')
+      dispose()
+    })
+  })
+
+  it('keeps a forced refresh that completed before an older storage read', async () => {
+    await createRoot(async (dispose) => {
+      const id = uniqueWorkerId()
+      const oldRead = deferred<WorkerInfo | null>()
+      const persisted = vi.spyOn(workerInfoCache, 'getWorkerInfo').mockReturnValueOnce(oldRead.promise)
+      const store = createWorkerInfoStore()
+      const early = store.fetchWorkerInfo(id)
+      expect(persisted).toHaveBeenCalledWith(id)
+      mockGetWorkerSystemInfo.mockResolvedValueOnce(makeRespFor(id, { name: 'fresh' }))
+      const fresh = await store.fetchWorkerInfo(id, { force: true })
+      oldRead.resolve({ ...fresh!, updatedAt: fresh!.updatedAt - 1, name: 'old' })
+
+      expect(await early).toEqual(fresh)
+      expect(store.workerInfo(id)).toEqual(fresh)
+      expect(mockGetWorkerSystemInfo).toHaveBeenCalledOnce()
+      persisted.mockRestore()
       dispose()
     })
   })

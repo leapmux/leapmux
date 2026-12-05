@@ -127,11 +127,11 @@ func (svc *Service) applyTabCloseEffects(ctx context.Context, key ownedTabKey, r
 		svc.TabPayloads.publishRevoked(key.userID, key.tabID)
 	}
 	if key.tabType == leapmuxv1.TabType_TAB_TYPE_BROWSER {
-		// After the commit and outside every transaction: closing the
-		// session talks to Chromium and removes directories. It runs whether
-		// or not the close revoked a live row, so an earlier close that
-		// failed midway leaves nothing behind.
-		if owner, ok := userid.New(key.userID); ok {
+		// A retry can finish cleaning up a session or creation that belonged
+		// to this account. An absent row alone gives no authority over the
+		// session or directories, which use the tab ID across accounts.
+		if owner, ok := userid.New(key.userID); ok &&
+			(retirement.PayloadRevoked || svc.ownsBrowserResources(ctx, owner, key.tabID)) {
 			svc.browserTabClosed(owner, key.tabID)
 		}
 	}

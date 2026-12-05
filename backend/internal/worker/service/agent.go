@@ -1262,6 +1262,9 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 					if !privateEventVisible(caller, evt) {
 						return nil
 					}
+					if registered := evt.GetTabPayloadRegistered(); !svc.browserPayloadVisible(ctx, caller, registered.GetTabId(), registered.GetPayload().GetBrowser()) {
+						return nil
+					}
 					data, err := proto.Marshal(evt)
 					if err != nil {
 						return err
@@ -1304,7 +1307,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 		// withholds -- one route open and the other shut is not a gate.
 		// A payload this binary cannot parse fails closed, as it does there.
 		tabType, err := tabPayloadType(payload)
-		if err != nil || !callerReadsTabType(caller, tabType) {
+		if err != nil || !callerReadsTabType(caller, tabType) || !svc.browserPayloadVisible(ctx, caller, r.GetTabId(), payload.GetBrowser()) {
 			sendNotFoundError(sender, "tab payload not found")
 			return
 		}

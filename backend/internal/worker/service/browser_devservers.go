@@ -168,7 +168,11 @@ type devServerSources struct {
 func machineDevServerSources() devServerSources {
 	return devServerSources{
 		connections: func(ctx context.Context) ([]gopsnet.ConnectionStat, error) {
-			return gopsnet.ConnectionsWithContext(ctx, "tcp")
+			connections, err := gopsnet.ConnectionsWithContext(ctx, "tcp")
+			if ctx.Err() != nil {
+				return nil, context.Cause(ctx)
+			}
+			return connections, err
 		},
 		processes: procutil.SnapshotProcessTable,
 		workerPID: os.Getpid(),
@@ -254,8 +258,8 @@ func localListeners(connections []gopsnet.ConnectionStat, workerPID int) []gopsn
 	return out
 }
 
-// servesLocalhost reports whether a socket that listens on ip answers
-// http://localhost: ip is a loopback or a wildcard address.
+// servesLocalhost reports whether a listener accepts connections to the
+// addresses that browser egress uses for localhost.
 func servesLocalhost(ip string) bool {
 	if ip == lsofWildcard {
 		return true
@@ -265,7 +269,7 @@ func servesLocalhost(ip string) bool {
 		return false
 	}
 	addr = addr.Unmap()
-	return addr.IsLoopback() || addr.IsUnspecified()
+	return addr.IsUnspecified() || addr == netip.AddrFrom4([4]byte{127, 0, 0, 1}) || addr == netip.IPv6Loopback()
 }
 
 // listenAddress is the address that a listener states, with lsof's wildcard
