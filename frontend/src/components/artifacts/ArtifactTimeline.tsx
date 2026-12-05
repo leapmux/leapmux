@@ -5,6 +5,7 @@ import ListChecks from 'lucide-solid/icons/list-checks'
 import { createEffect, createUniqueId, onCleanup, Show } from 'solid-js'
 import { IconButton } from '~/components/common/IconButton'
 import { selectElement } from '~/components/common/selectionIntent'
+import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { artifactToolbar } from './artifacts.css'
 
 export function ArtifactTimeline(props: {
@@ -16,6 +17,8 @@ export function ArtifactTimeline(props: {
   onStep: (index: number) => void
 }): JSX.Element {
   const id = createUniqueId()
+  const documentVisible = useDocumentVisibility()
+  const visible = () => props.visible && documentVisible()
   const playing = () => props.playback.owns(id)
   const pause = () => props.playback.release(id)
   onCleanup(pause)
@@ -23,13 +26,13 @@ export function ArtifactTimeline(props: {
   let stepElement!: HTMLParagraphElement
 
   createEffect(() => {
-    if (!props.visible || props.reducedMotion)
+    if (!visible() || props.reducedMotion)
       pause()
     const current = step()
     if (!playing() || current === undefined)
       return
     const timer = globalThis.setTimeout(() => {
-      if (!playing())
+      if (!playing() || !visible() || props.reducedMotion)
         return
       if (props.index + 1 < props.steps.length)
         props.onStep(props.index + 1)
@@ -52,7 +55,7 @@ export function ArtifactTimeline(props: {
             <button type="button" disabled={props.index === 0} onClick={() => choose(props.index - 1)}>Previous</button>
             <button
               type="button"
-              disabled={props.reducedMotion}
+              disabled={props.reducedMotion || !visible()}
               onClick={() => {
                 if (playing()) {
                   pause()

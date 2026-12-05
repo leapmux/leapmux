@@ -24,6 +24,23 @@ interface FileImageDisplay {
   decodeError: boolean
 }
 
+function openImageResult(
+  source: ImageResultSource,
+  index: number | undefined,
+  title: string | undefined,
+  open: ImageRenderActions['openImage'],
+): void {
+  open?.({
+    index: index ?? 0,
+    ...(source.filePath === undefined
+      ? {}
+      : { filePath: source.filePath }),
+    ...(title === undefined
+      ? {}
+      : { title }),
+  })
+}
+
 /**
  * The shared renderer for an image a tool returned.
  *
@@ -324,21 +341,7 @@ export function ImageResultView(props: {
     },
   ))
 
-  const open = () => {
-    const opener = props.actions?.openImage
-    if (opener === undefined)
-      return
-    const src = source()
-    opener({
-      index: props.index ?? 0,
-      ...(src.filePath !== undefined
-        ? { filePath: src.filePath }
-        : {}),
-      ...(props.title !== undefined
-        ? { title: props.title }
-        : {}),
-    })
-  }
+  const open = () => openImageResult(source(), props.index, props.title, props.actions?.openImage)
   const openable = () => Boolean(props.actions?.openImage)
 
   // What the image is, for a reader who cannot see it.
@@ -490,11 +493,10 @@ export function ArtifactImageResultView(props: ComponentProps<typeof ImageResult
     const image = decodeImageBytes(props.source)
     if (!image || !isArtifactRasterMediaType(image.mimeType))
       return undefined
-    return inspectArtifactRaster(image.content, image.mimeType)?.animated !== false
-      ? image
-      : undefined
+    const inspected = inspectArtifactRaster(image.content, image.mimeType)
+    return inspected?.animated ? inspected : undefined
   })
-  const fallbackActions = () => {
+  const fallbackActions = (): ImageRenderActions | undefined => {
     const actions = props.actions
     if (actions === undefined || revisionId() === undefined)
       return actions
@@ -510,11 +512,13 @@ export function ArtifactImageResultView(props: ComponentProps<typeof ImageResult
           <Show when={useRasterViewer()} fallback={<ImageResultView {...props} actions={fallbackActions()} />}>
             {image => (
               <ArtifactRaster
-                bytes={image().content}
-                mediaType={image().mimeType}
+                source={image()}
                 title={props.source.description || props.title || 'Generated image'}
                 visible
                 view={playbackView()}
+                openImage={fallbackActions()?.openImage
+                  ? () => openImageResult(props.source, props.index, props.title, fallbackActions()?.openImage)
+                  : undefined}
               />
             )}
           </Show>

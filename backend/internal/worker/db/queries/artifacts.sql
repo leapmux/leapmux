@@ -22,6 +22,15 @@ JOIN artifact_snapshots ON artifact_snapshots.id = artifact_revisions.snapshot_i
 JOIN artifact_families ON artifact_families.id = artifact_revisions.artifact_id
 WHERE artifact_families.owner_user_id = ? AND artifact_revisions.id = ?;
 
+-- name: GetArtifactRevisionMetadata :one
+SELECT sqlc.embed(artifact_revisions), sqlc.embed(artifact_families), artifact_snapshots.kind,
+    artifact_snapshots.schema_version, artifact_snapshots.media_type, artifact_snapshots.file_name,
+    artifact_snapshots.uncompressed_size, artifact_snapshots.sha256
+FROM artifact_revisions
+JOIN artifact_snapshots ON artifact_snapshots.id = artifact_revisions.snapshot_id
+JOIN artifact_families ON artifact_families.id = artifact_revisions.artifact_id
+WHERE artifact_families.owner_user_id = ? AND artifact_revisions.id = ?;
+
 -- name: GetArtifactHead :one
 SELECT * FROM artifact_revisions WHERE artifact_id = ? ORDER BY ordinal DESC LIMIT 1;
 
@@ -33,7 +42,7 @@ INSERT INTO artifact_revision_links (base_revision_id, candidate_revision_id, ca
 VALUES (?, ?, ?, ?);
 
 -- name: GetArtifactMessageAccess :one
-SELECT sqlc.embed(artifact_message_refs), sqlc.embed(messages)
+SELECT messages.id, messages.agent_id, messages.seq, artifact_message_refs.observed_message_sha256
 FROM artifact_message_refs
 JOIN messages ON messages.id = artifact_message_refs.message_id
 JOIN artifact_revisions AS r ON r.id = artifact_message_refs.revision_id
@@ -134,5 +143,17 @@ JOIN messages AS m ON m.id = ref.message_id
 JOIN artifact_revisions AS r ON r.id = ref.revision_id
 JOIN artifact_families AS f ON f.id = r.artifact_id
 WHERE f.owner_user_id = sqlc.arg(owner_user_id) AND r.id = sqlc.arg(revision_id)
+ORDER BY m.created_at ASC, m.id ASC
+LIMIT 1;
+
+-- name: FindOwnArtifactRevisionOrigin :one
+SELECT m.id, m.agent_id, m.seq
+FROM artifact_message_refs AS ref
+JOIN messages AS m ON m.id = ref.message_id
+JOIN artifact_revisions AS r ON r.id = ref.revision_id
+JOIN artifact_families AS f ON f.id = r.artifact_id
+WHERE f.owner_user_id = sqlc.arg(owner_user_id) AND f.id = sqlc.arg(artifact_id)
+    AND r.id = sqlc.arg(revision_id) AND m.agent_id = sqlc.arg(agent_id)
+    AND (m.id = sqlc.arg(message_id) OR sqlc.arg(message_id) = '')
 ORDER BY m.created_at ASC, m.id ASC
 LIMIT 1;

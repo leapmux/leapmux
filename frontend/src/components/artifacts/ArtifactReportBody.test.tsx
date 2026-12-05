@@ -4,9 +4,23 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { ArtifactChartShape, ArtifactReportSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { ArtifactReportBody } from './ArtifactReportBody'
+import { compareArtifactCells } from './ArtifactTable'
 import { artifactViewState } from './artifactViewState'
 
 afterEach(cleanup)
+
+describe('compareArtifactCells', () => {
+  it('orders mixed numbers, strings, booleans and blanks consistently', () => {
+    const values = [2, 10, '11', false, true, undefined]
+    for (let index = 0; index < values.length; index++) {
+      const rotated = [
+        ...values.slice(index),
+        ...values.slice(0, index),
+      ]
+      expect(rotated.toSorted(compareArtifactCells)).toEqual(values)
+    }
+  })
+})
 
 describe('ArtifactReportBody', () => {
   it('keeps a linked chart and its source table on the same keyboard selection', () => {

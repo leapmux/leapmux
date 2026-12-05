@@ -79,9 +79,9 @@ func TestOpenAgentCopiesThePriorWorkerTranscript(t *testing.T) {
 	assert.Equal(t, []byte(`{"type":"assistant","text":"The answer contains HALIBUT."}`), rows[1].Content)
 }
 
-func transcriptResumeService(t *testing.T) (*Service, testRPCDispatcher) {
+func transcriptResumeService(t *testing.T, options ...setupOption) (*Service, testRPCDispatcher) {
 	t.Helper()
-	svc, dispatcher, _ := setupTestService(t)
+	svc, dispatcher, _ := setupTestService(t, options...)
 	t.Cleanup(func() { drainAllInFlight(svc) })
 	svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
 		return nil, nil

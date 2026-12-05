@@ -12,6 +12,7 @@ import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 
 import {
+  collectJsDeps,
   collectRustSpdxTexts,
   compareCrateVersions,
   createOverrideTracker,
@@ -28,6 +29,38 @@ import {
   staleSpdxTextErrors,
   toAnchor,
 } from './generate-notice.mjs'
+
+describe('collectJsDeps', () => {
+  it('uses the entities license from the parser’s installed dependency', () => {
+    const scratch = resolve(import.meta.dirname, '../.tmp')
+    mkdirSync(scratch, { recursive: true })
+    const frontend = mkdtempSync(join(scratch, 'preview-notice-'))
+    try {
+      writeFileSync(join(frontend, 'package.json'), JSON.stringify({ dependencies: { parse5: '8.1.1' } }))
+      const parser = join(frontend, 'node_modules/parse5')
+      const bundled = join(parser, 'node_modules/entities')
+      const unrelated = join(frontend, 'node_modules/entities')
+      const install = (directory, name, version, license, text, dependencies = {}) => {
+        mkdirSync(directory, { recursive: true })
+        writeFileSync(join(directory, 'package.json'), JSON.stringify({ name, version, license, dependencies }))
+        writeFileSync(join(directory, 'index.js'), '')
+        writeFileSync(join(directory, 'LICENSE'), text)
+      }
+      install(parser, 'parse5', '8.1.1', 'MIT', 'Parser license fixture', { entities: '9.0.0' })
+      install(unrelated, 'entities', '8.1.0', 'BSD-2-Clause', 'An unrelated installed license')
+      install(bundled, 'entities', '9.0.0', 'BSD-2-Clause', 'License for bundled entities')
+      const result = collectJsDeps(frontend, join(frontend, 'overrides'))
+      expect(result.errors).toEqual([])
+      expect(result.deps).toContainEqual({
+        name: 'entities', version: '9.0.0', license: 'BSD-2-Clause', licenseText: 'License for bundled entities',
+      })
+      expect(result.deps.some(dependency => dependency.version === '8.1.0')).toBe(false)
+    }
+    finally {
+      rmSync(frontend, { recursive: true, force: true })
+    }
+  })
+})
 
 describe('compareCrateVersions', () => {
   it('orders by numeric component, not lexically', () => {

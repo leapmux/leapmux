@@ -1,14 +1,20 @@
-import { create } from '@bufbuild/protobuf'
+import * as protobuf from '@bufbuild/protobuf'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { createComputed, createRoot } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import { toolCallRow } from '~/components/chat/model/row'
 import { prepareMessage } from '~/components/chat/rowPreparation'
-import { MAX_ARTIFACT_BATCH, MAX_ARTIFACT_BLOCKS } from '~/generated/contracts/artifacts'
+import { MAX_ARTIFACT_BATCH, MAX_ARTIFACT_BLOCKS, MAX_ARTIFACT_DISCOVERY_CHUNK_BYTES } from '~/generated/contracts/artifacts'
 import { AgentChatMessageSchema, AgentProvider, AssembledMessageKind, ContentCompression, MessageCompletion, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
-import { ArtifactDiscoveryBatchSchema, ArtifactKind, DiscoverArtifactsResponseSchema, DiscoveredArtifactRevisionSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ArtifactDiscoveryBatchSchema, ArtifactDiscoveryProgressSchema, ArtifactKind, DiscoverArtifactsRequestSchema, DiscoverArtifactsResponseSchema, DiscoveredArtifactRevisionSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { base64ToUint8Array } from '~/lib/base64'
 import { deferred } from '~/test-support/async'
 import { createArtifactDiscovery } from './artifactDiscovery'
+
+const { create, toBinary } = protobuf
+
+vi.mock('@bufbuild/protobuf', { spy: true })
 
 vi.mock('~/lib/renderMarkdown', async () => {
   const { renderPlainOrSource } = await import('~/lib/markdownProcessor')
@@ -38,6 +44,70 @@ function storedMarkdown(id: string, text: string) {
 }
 
 describe('createArtifactDiscovery', () => {
+  it.each([-1, 0, 1])('selects direct or staged discovery at %s byte relative to the inline limit', async (delta) => {
+    const limit = MAX_ARTIFACT_DISCOVERY_CHUNK_BYTES
+    const encoder = new TextEncoder()
+    const batchFor = (size: number) => create(ArtifactDiscoveryBatchSchema, {
+      messageId: 'capacity',
+      messageSha256: new Uint8Array(32).fill(19),
+      blocks: [
+        {
+          blockLocator: `md:v1:0:0:${size + 11}`,
+          kind: ArtifactKind.CSV,
+          title: 'CSV table',
+          source: encoder.encode('n'.repeat(size)),
+        },
+      ],
+    })
+    const inlineSize = (size: number) => toBinary(DiscoverArtifactsRequestSchema, create(DiscoverArtifactsRequestSchema, {
+      input: {
+        case: 'batch',
+        value: batchFor(size),
+      },
+    })).length
+    const sample = limit - 512
+    const size = sample + limit + delta - inlineSize(sample)
+    expect(inlineSize(size)).toBe(limit + delta)
+    const bytes = toBinary(ArtifactDiscoveryBatchSchema, batchFor(size))
+    const encoding = vi.mocked(protobuf.toBinary)
+    encoding.mockClear()
+    const discover = vi.spyOn(workerArtifact, 'discoverArtifacts').mockResolvedValue(create(DiscoverArtifactsResponseSchema))
+    const chunks: number[] = []
+    const stage = vi.spyOn(workerArtifact, 'stageArtifactDiscovery').mockImplementation(async (_worker, { action }) => {
+      if (action?.case === 'start') {
+        expect(action.value.size).toBe(BigInt(bytes.length))
+        expect(Array.from(action.value.sha256 ?? [])).toEqual(Array.from(sha256(bytes)))
+        return create(ArtifactDiscoveryProgressSchema, { transferId: 'prepared' })
+      }
+      if (action?.case !== 'append' || !action.value.data)
+        throw new Error('Expected a staged append.')
+      chunks.push(...action.value.data)
+      return create(ArtifactDiscoveryProgressSchema, {
+        transferId: 'prepared',
+        received: BigInt(chunks.length),
+      })
+    })
+    const queue = createArtifactDiscovery()
+    const message = storedMarkdown('capacity', `\`\`\`csv\n${'n'.repeat(size)}\n\`\`\``)
+    try {
+      queue.offer('worker', message)
+      await vi.waitFor(() => expect(queue.state('worker', message)?.status).toBe('complete'))
+      expect(discover.mock.calls[0]?.[1].input?.case).toBe(delta > 0
+        ? 'stagedTransferId'
+        : 'batch')
+      if (delta > 0) {
+        expect(chunks).toEqual(Array.from(bytes))
+        expect(encoding.mock.calls.filter(([schema]) => schema === DiscoverArtifactsRequestSchema)).toHaveLength(0)
+      }
+      else {
+        expect(stage).not.toHaveBeenCalled()
+      }
+    }
+    finally {
+      queue.dispose()
+    }
+  })
+
   it('saves embedded tool images in their rendered order and leaves live paths alone', async () => {
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aCgkAAAAASUVORK5CYII='
     const discover = vi.spyOn(workerArtifact, 'discoverArtifacts').mockResolvedValue(create(DiscoverArtifactsResponseSchema))
@@ -247,10 +317,21 @@ describe('createArtifactDiscovery', () => {
       queue.offer(worker, offscreen)
       await vi.waitFor(() => expect(queue.state(worker, offscreen)?.status).toBe('complete'))
       const release = queue.observe(worker, displayed)
+      const displayedUpdate = vi.fn()
+      const dispose = createRoot((dispose) => {
+        createComputed(() => displayedUpdate(queue.state(worker, displayed)))
+        return dispose
+      })
       const unrelated = Array.from({ length: 1030 }, (_, index) => storedMarkdown(`plain-${index}`, 'An ordinary message.'))
-      for (const message of unrelated)
-        queue.offer(worker, message)
-      await vi.waitFor(() => expect(queue.state(worker, unrelated.at(-1)!)?.status).toBe('complete'))
+      try {
+        for (const message of unrelated)
+          queue.offer(worker, message)
+        await vi.waitFor(() => expect(queue.state(worker, unrelated.at(-1)!)?.status).toBe('complete'))
+        expect(displayedUpdate.mock.calls).toHaveLength(1)
+      }
+      finally {
+        dispose()
+      }
       expect(queue.state(worker, displayed)?.blocks.values().next().value?.result).toMatchObject({
         case: 'revision',
         value: {

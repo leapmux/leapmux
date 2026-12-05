@@ -5610,11 +5610,6 @@ func TestReadGitFile_StagedReturnsIndexContent(t *testing.T) {
 	assert.Equal(t, int64(len("v2-staged\n")), resp.GetTotalSize())
 }
 
-// A path that isn't present at the requested ref must respond with a
-// successful response carrying Exists=false rather than surfacing the
-// blob-read failure as an RPC error — the frontend distinguishes
-// "file not in this ref" (collapse the diff view) from "transport
-// failed" (show an error banner).
 func TestReadGitFile_ValidatesEverySelectedRange(t *testing.T) {
 	t.Parallel()
 
@@ -5703,6 +5698,11 @@ func TestReadGitFile_ValidatesEverySelectedRange(t *testing.T) {
 	}
 }
 
+// A path that isn't present at the requested ref must respond with a
+// successful response carrying Exists=false rather than surfacing the
+// blob-read failure as an RPC error — the frontend distinguishes
+// "file not in this ref" (collapse the diff view) from "transport
+// failed" (show an error banner).
 func TestReadGitFile_MissingFileAtRefReturnsExistsFalse(t *testing.T) {
 	t.Parallel()
 
@@ -5796,7 +5796,7 @@ func TestReadGitBlob_ReportsAFailureOtherThanAMissingObjectAsAnError(t *testing.
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := readGitBlob(tc.ctx, tc.repoRoot(t), "HEAD:tracked.txt", 100)
+			_, err := readGitBlobRange(tc.ctx, tc.repoRoot(t), "HEAD:tracked.txt", gitBlobRange{limit: 100})
 
 			require.Error(t, err)
 			assert.NotErrorIs(t, err, errGitBlobNotFound)
@@ -5819,7 +5819,7 @@ func TestReadGitBlob_ReadsAPathThatHoldsANewline(t *testing.T) {
 	run(t, repoDir, "git", "add", "a", "a\nb.txt")
 	run(t, repoDir, "git", "commit", "-m", "add a file whose name holds a newline")
 
-	blob, err := readGitBlob(context.Background(), repoDir, "HEAD:a\nb.txt", 100)
+	blob, err := readGitBlobRange(context.Background(), repoDir, "HEAD:a\nb.txt", gitBlobRange{limit: 100})
 
 	require.NoError(t, err)
 	assert.Equal(t, "the file a, newline, b.txt\n", string(blob.content))
@@ -5925,13 +5925,13 @@ func readTrackedFilePrefix(t *testing.T, repoDir string) (gitBlob, error) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		blob, err = readGitBlob(context.Background(), repoDir, "HEAD:tracked.txt", 1000)
+		blob, err = readGitBlobRange(context.Background(), repoDir, "HEAD:tracked.txt", gitBlobRange{limit: 1000})
 	}()
 	select {
 	case <-done:
 		return blob, err
 	case <-time.After(30 * time.Second):
-		t.Fatal("readGitBlob did not return after it read the prefix of the blob")
+		t.Fatal("readGitBlobRange did not return after it read the requested range")
 		return gitBlob{}, nil
 	}
 }
@@ -5965,7 +5965,7 @@ func TestReadBatchBlob_ReadsAtMostTheLimitOfABlob(t *testing.T) {
 	const header = "94954abda49de8615a048f8d2e64b5de848e27a1 blob 1000000000\n"
 	source := &countingReader{r: io.MultiReader(strings.NewReader(header), endlessReader{})}
 
-	blob, err := readBatchBlob(source, 10)
+	blob, err := readBatchBlobRange(source, gitBlobRange{limit: 10})
 
 	require.NoError(t, err)
 	assert.Equal(t, "xxxxxxxxxx", string(blob.content))
@@ -5995,7 +5995,7 @@ func TestReadBatchBlob(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			blob, err := readBatchBlob(strings.NewReader(tc.answer), tc.limit)
+			blob, err := readBatchBlobRange(strings.NewReader(tc.answer), gitBlobRange{limit: tc.limit})
 
 			require.NoError(t, err)
 			assert.Equal(t, tc.content, string(blob.content))
@@ -6013,7 +6013,7 @@ func TestReadBatchBlob_AnswersNotFoundForAnObjectThatIsNoBlob(t *testing.T) {
 		oid + " ambiguous\n",
 		oid + " tree 33\n100644 f.txt\n",
 	} {
-		_, err := readBatchBlob(strings.NewReader(answer), 10)
+		_, err := readBatchBlobRange(strings.NewReader(answer), gitBlobRange{limit: 10})
 
 		assert.ErrorIs(t, err, errGitBlobNotFound, "answer %q", answer)
 	}
@@ -6040,7 +6040,7 @@ func TestReadBatchBlob_FailsOnABrokenAnswer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := readBatchBlob(strings.NewReader(tc.answer), tc.limit)
+			_, err := readBatchBlobRange(strings.NewReader(tc.answer), gitBlobRange{limit: tc.limit})
 
 			require.Error(t, err)
 			assert.NotErrorIs(t, err, errGitBlobNotFound)

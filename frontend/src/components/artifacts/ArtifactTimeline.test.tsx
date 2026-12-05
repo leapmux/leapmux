@@ -8,9 +8,33 @@ import { artifactViewState } from './artifactViewState'
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.restoreAllMocks()
 })
 
 describe('ArtifactTimeline', () => {
+  it('pauses a running timeline when the browser document becomes hidden', () => {
+    vi.useFakeTimers()
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const { playback } = artifactViewState('worker-1', 'timeline-document')
+    const steps = ['Queue', 'Run'].map((label, index) => create(ArtifactTimelineStepSchema, {
+      id: String(index),
+      label,
+      durationMs: 250,
+    }))
+    const [step, setStep] = createSignal(0)
+    render(() => (
+      <ArtifactTimeline steps={steps} index={step()} onStep={setStep} visible reducedMotion={false} playback={playback} />
+    ))
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }))
+    visibility.mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    vi.advanceTimersByTime(500)
+    visibility.mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(screen.getByRole('status')).toHaveTextContent('Queue')
+    expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled()
+  })
+
   it('shares playback between viewers and leaves both paused after hiding', () => {
     vi.useFakeTimers()
     const { playback } = artifactViewState('worker-1', 'timeline-test')

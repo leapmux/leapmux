@@ -16,7 +16,7 @@ import type { LinkConfirmState } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
-import type { ArtifactTab, Tab } from '~/stores/tab.types'
+import type { Tab } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
@@ -24,6 +24,7 @@ import { isTauriApp, localWorkerId } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { workerArtifact, workerFile, workerPrivate } from '~/api/workerRpc'
 import { artifactLinkAddress, clearArtifactContinuation, isArtifactLinkHash, parseArtifactLinkHash, takeArtifactContinuation } from '~/components/artifacts/artifactLinks'
+import { createOriginalArtifactViewers } from '~/components/artifacts/originalArtifactViewers'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import { pluginFor } from '~/components/chat/providers/registry'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
@@ -1399,7 +1400,7 @@ export const AppShell: Component = () => {
 
   const [artifactLinkFailure, setArtifactLinkFailure] = createSignal(false)
   const [artifactLinkAttempt, setArtifactLinkAttempt] = createSignal(0)
-  const [originalViewer, setOriginalViewer] = createSignal<{ link: ArtifactLink, owner: string }>()
+  const originalViewers = createOriginalArtifactViewers(hubUserId, tabOps.closeArtifactViewerById)
   // Each accepted bootstrap starts list refreshes, including after reconnect.
   // Resolve links only once those lists and the workspace layout are current.
   const artifactLinksReady = createMemo(() => userEvents.bootstrapped()
@@ -1412,26 +1413,6 @@ export const AppShell: Component = () => {
     if (isArtifactLinkHash(location.hash))
       navigate(location.pathname + location.search, { replace: true })
   }
-  const originalViewerCloseFor = (tab: ArtifactTab | undefined) => {
-    const initialViewer = originalViewer()
-    if (!tab || !initialViewer || initialViewer.owner !== hubUserId())
-      return undefined
-    const link = initialViewer.link
-    const ref = tab.artifactAddress?.ref
-    if (tab.id === link.sourceId || tab.workerId !== link.workerId || tab.workspaceId !== link.workspaceId
-      || ref?.artifactId !== link.artifactId || ref.revisionId !== link.revisionId) {
-      return undefined
-    }
-    return async () => {
-      if (originalViewer() !== initialViewer || hubUserId() !== initialViewer.owner)
-        return false
-      await tabOps.closeArtifactViewerById(link.workerId, link.sourceId)
-      if (originalViewer() === initialViewer)
-        setOriginalViewer(undefined)
-      return true
-    }
-  }
-
   createEffect(() => {
     const userId = hubUserId()
     const scope = auth.workerTrustScope()
@@ -1525,7 +1506,7 @@ export const AppShell: Component = () => {
           return
         setArtifactLinkFailure(false)
         if (link.sourceKind === 'tab' && !hasLiveTabRecord(link.sourceId))
-          setOriginalViewer({ link, owner: userId })
+          originalViewers.remember(link, userId)
         if (fromHash)
           navigate(location.pathname + location.search, { replace: true })
       }
@@ -1708,7 +1689,7 @@ export const AppShell: Component = () => {
 
   onCleanup(onStorageAccountChange(() => {
     setArtifactLinkFailure(false)
-    setOriginalViewer(undefined)
+    originalViewers.clear()
     localLinkActivator.cancelPending()
     localLinkActivator.clearCanonicalRootCache()
     setDirectoryReveal(undefined)
@@ -1797,7 +1778,7 @@ export const AppShell: Component = () => {
     onGoalAction: runGoalAction,
     onOpenChatImage: tabOps.handleChatImageOpen,
     onOpenArtifact: tabOps.handleArtifactOpen,
-    originalViewerCloseFor,
+    originalViewerCloseFor: originalViewers.closeFor,
     onRevealArtifactOrigin: revealTab,
     onActivateLocalLink: handleActivateLocalLink,
     branch: {

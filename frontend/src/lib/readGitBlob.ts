@@ -3,7 +3,6 @@ import { sha1 } from '@noble/hashes/legacy.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { workerGit } from '~/api/workerRpc'
-import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import { formatBytes } from '~/lib/formatBytes'
 
 export interface SelectedGitBlob {
@@ -38,7 +37,7 @@ export async function readSelectedGitBlob(options: {
   let confirmEmpty = total === 0 && firstChunk === undefined
   while (confirmEmpty || offset < total) {
     confirmEmpty = false
-    const limit = Math.max(1, Math.min(FILE_READ_LIMIT_BYTES, total - offset))
+    const limit = Math.max(1, total - offset)
     const reply = await workerGit.readGitFile(selection.workerId, {
       path: selection.path,
       ref: selection.ref,

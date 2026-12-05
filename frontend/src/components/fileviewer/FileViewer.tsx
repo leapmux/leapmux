@@ -8,6 +8,7 @@ import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
 import type { FileViewMode } from '~/lib/fileType'
 import type { SelectedGitBlob } from '~/lib/readGitBlob'
 import type { FileDiffBase, FileDisplayMode, FileViewMode as TabFileViewMode } from '~/stores/tab.types'
+import { Code } from '@connectrpc/connect'
 import { batch, createComputed, createEffect, createMemo, createSignal, Match, on, onCleanup, Show, Switch } from 'solid-js'
 import { isTauriApp } from '~/api/platformBridge'
 import { workerFile, workerGit } from '~/api/workerRpc'
@@ -22,7 +23,9 @@ import { MAX_ARTIFACT_MARKUP_BYTES, MAX_ARTIFACT_SOURCE_BYTES } from '~/generate
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitFileRef } from '~/generated/proto/leapmux/v1/git_pb'
+import { uint8ArrayToBase64 } from '~/lib/base64'
 import { PREFIX_FILE_SCROLL, sessionStorageGet, sessionStorageRemove, sessionStorageSet } from '~/lib/browserStorage'
+import { ChannelError } from '~/lib/channelError'
 import { formatErrorMessage } from '~/lib/errors'
 import { detectFileViewModeFromExt, isHtmlExt, isImageExt, isLikelyBinaryExt, isSvgExt } from '~/lib/fileType'
 import { formatBytes } from '~/lib/formatBytes'
@@ -213,6 +216,7 @@ export const FileViewer: Component<{
   const [loading, setLoading] = createSignal(true)
   const [error, setError] = createSignal<string | null>(null)
   const [content, setContent] = createSignal<Uint8Array | null>(null)
+  const [workingPreviewDigest, setWorkingPreviewDigest] = createSignal<string>()
   const [totalSize, setTotalSize] = createSignal(0)
   // Fed from the same response that supplies the bytes, so the three-dot menu's
   // Modified row costs no round trip of its own.
@@ -250,10 +254,6 @@ export const FileViewer: Component<{
   // `props.displayMode` on the next tick.
   const displayMode = (): FileDisplayMode => (props.displayMode as FileDisplayMode | undefined) ?? 'render'
 
-  // Shared save/download workflow — single instance backs both the
-  // floating FileActionsMenu and the UnsupportedFileView buttons so
-  // their busy state is unified (clicking "Save as" in either disables
-  // it in the other).
   // Derived: an image file (by extension or magic-byte sniffing) too large to
   // preview inline. For extension-identified images no bytes are fetched up
   // front; "Show anyway" triggers the first ReadFile call (or reuses the probe
@@ -339,6 +339,7 @@ export const FileViewer: Component<{
       setLoading(true)
       setError(null)
       setContent(null)
+      setWorkingPreviewDigest(undefined)
       // Cleared with the content: a stale modification time beside a different
       // file's bytes is worse than an absent row.
       setModTime('')
@@ -358,6 +359,7 @@ export const FileViewer: Component<{
       }
 
       const fileExt = extname(filePath)
+      const htmlFile = isHtmlExt(fileExt)
 
       try {
         // Known-binary: only need the size to populate the unsupported
@@ -378,17 +380,18 @@ export const FileViewer: Component<{
 
         // Images use the shared byte limit and paging helper. Text keeps its smaller preview limit.
         // Oversized images return metadata only, so the viewer does not fetch bytes that it cannot display.
-        let readResp = isImageExt(fileExt) || isHtmlExt(fileExt)
+        let readResp = isImageExt(fileExt) || htmlFile
           ? await readWorkerFile({
               workerId,
               path: filePath,
-              maxBytes: isHtmlExt(fileExt)
+              maxBytes: htmlFile
                 ? MAX_ARTIFACT_MARKUP_BYTES
                 : MAX_FILE_IMAGE_BYTES,
+              verifyPreview: htmlFile,
               signal: controller.signal,
             })
           : await fetchFirstChunk(workerId, filePath, controller.signal)
-        if (isHtmlExt(fileExt) && readResp.totalSize > BigInt(MAX_ARTIFACT_MARKUP_BYTES))
+        if (htmlFile && readResp.totalSize > BigInt(MAX_ARTIFACT_MARKUP_BYTES))
           readResp = await fetchFirstChunk(workerId, filePath, controller.signal)
         if (!active)
           return
@@ -453,6 +456,8 @@ export const FileViewer: Component<{
 
         batch(() => {
           setContent(bytes)
+          if (htmlFile && readResp.previewSha256.length > 0)
+            setWorkingPreviewDigest(uint8ArrayToBase64(readResp.previewSha256))
           setTotalSize(finalTotalSize)
           setModTime(finalModTime)
           setViewMode(detectedMode)
@@ -502,6 +507,7 @@ export const FileViewer: Component<{
       : {
           size: BigInt(totalSize()),
           modTime: modTime(),
+          digest: workingPreviewDigest(),
         }
     const controller = new AbortController()
     let nextCheck: ReturnType<typeof setTimeout>
@@ -509,13 +515,30 @@ export const FileViewer: Component<{
       nextCheck = setTimeout(() => void check(), WORKING_HTML_CHECK_INTERVAL_MS)
     }
     async function check() {
-      const result = await workerFile.statFile(workerId, { path }, { signal: controller.signal }).catch(() => undefined)
+      let changed: boolean
+      try {
+        if (snapshot?.digest !== undefined) {
+          const reply = await workerFile.readFile(workerId, {
+            path,
+            limit: 1n,
+            includePreviewDigest: true,
+          }, { signal: controller.signal })
+          changed = snapshot.digest !== uint8ArrayToBase64(reply.previewSha256)
+        }
+        else {
+          const { info } = await workerFile.statFile(workerId, { path }, { signal: controller.signal })
+          changed = info === undefined
+            ? snapshot !== undefined
+            : info.size !== snapshot?.size || info.modTime !== snapshot.modTime
+        }
+      }
+      catch (error) {
+        changed = snapshot !== undefined && error instanceof ChannelError && error.source === 'rpc'
+          && (error.code === Code.NotFound || error.code === Code.PermissionDenied || error.code === Code.Aborted)
+      }
       if (controller.signal.aborted)
         return
-      const info = result?.info
-      if (info === undefined
-        ? snapshot === undefined
-        : info.size === snapshot?.size && info.modTime === snapshot.modTime) {
+      if (!changed) {
         scheduleCheck()
         return
       }
@@ -544,6 +567,7 @@ export const FileViewer: Component<{
   })
   /** Whether a ref or diff mode waits for its versions. */
   const diffLoading = () => !isWorkingMode() && gitModeContent() === undefined
+  // The file menu and unsupported-file view share one save state.
   const saveActions = createFileSaveActions({
     workerId: workerIdValue,
     path: filePathValue,

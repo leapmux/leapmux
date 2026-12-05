@@ -538,16 +538,10 @@ func (s *WorkspaceService) DeleteWorkspace(
 			// owner's, and binding the owner keeps the read owner-scoped by
 			// its own WHERE clause.
 			//
-			// Read INSIDE this transaction, and read as ROWS rather than as a
-			// DISTINCT worker projection: the caller has to name the tabs it
-			// wants torn down (the Worker stores no workspace id), and taking
-			// both facts from one atomic read of the authoritative table is what
-			// stops a tab opened mid-delete from being missed.
-			//
-			// user.ID rather than ws.OwnerUserID: loadOwnedWorkspaceOr403 above
-			// already refused a non-owner (auth.IsOwner compares exactly these
-			// two), so they hold the same id and user.ID is the typed one --
-			// the same value SoftDelete binds a few lines below.
+			// The canonical layout supplies both the Worker and tab ID for teardown.
+			// Read it within the workspace lock so a new placement cannot escape
+			// the deletion. The ownership check above proves user.ID is the owner
+			// used by this read and by SoftDelete below.
 			tabs, err := tx.WorkspaceTabIndex().ListOwnedTabsByWorkspace(ctx, store.ListOwnedTabsByWorkspaceParams{
 				UserID:      user.ID,
 				WorkspaceID: workspaceID,

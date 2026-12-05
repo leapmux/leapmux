@@ -1,11 +1,11 @@
 import type { Download, Locator, Page } from '@playwright/test'
 import type { Buffer } from 'node:buffer'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, rename, stat, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import process from 'node:process'
 import { fromBinary, fromJson } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
-import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
+import { MAX_ARTIFACT_MARKUP_BYTES, MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
 import { MAX_CHUNK_SIZE, WS_CHANNEL_ROUTE } from '~/generated/contracts/wire'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ChannelMessageSchema, ChannelService, OpenChannelResponseSchema } from '~/generated/proto/leapmux/v1/channel_pb'
@@ -32,12 +32,13 @@ const interactiveSource = `<!doctype html>
 <h1>Queue simulation</h1>
 <p id="status">Static result</p>
 <svg viewBox="0 0 100 40" width="100" height="40"><circle id="dot" class="motion" cx="20" cy="20" r="5" fill="teal"></circle></svg>
-<button id="next">Advance queue</button>
+<button id="next"><span>Advance queue</span></button>
 <label>Queue target <input id="target" value="112" type="range" min="100" max="120" step="2"></label>
 <label>Queue volume <input id="volume" max="9" min="1" type="range"></label>
 <label>Queue size <input id="size" value="12" type="number" min="10" max="20"></label>
 <label>Queue name <input id="name" type="text"></label>
 <p id="defaults">Waiting for control values</p>
+<button id="clamp">Set the target above its range</button>
 <button id="profile">Check available features</button>
 <button id="schedule">Schedule a status update</button>
 <button id="unsupported">Apply unsupported formatting</button>
@@ -55,6 +56,10 @@ const interactiveSource = `<!doctype html>
   });
   const target = document.getElementById('target');
   target.addEventListener('input', () => { status.textContent = 'Queue target ' + target.value; });
+  document.getElementById('clamp').addEventListener('click', () => {
+    target.value = '200';
+    status.textContent = 'Normalized queue target ' + target.value + ' from ' + target.getAttribute('value');
+  });
   document.getElementById('profile').addEventListener('click', () => {
     const unavailable = [typeof fetch, typeof location, typeof localStorage, typeof Worker,
       typeof navigator, typeof clipboard, typeof target.ownerDocument].every(value => value === 'undefined');
@@ -161,7 +166,7 @@ const scheduledSource = `<p id="result">Static report</p>
     result.textContent = 'Sample complete: ' + sample;
   }
   document.getElementById('normal').addEventListener('click', () => setTimeout(() => calculate(16), 0));
-  document.getElementById('longer').addEventListener('click', () => setTimeout(() => calculate(4_000_000), 0));
+  document.getElementById('longer').addEventListener('click', () => setTimeout(() => calculate(512), 0));
   document.getElementById('updates').addEventListener('click', () => {
     for (let row = 1; row <= ${HTML_PREVIEW_LIMITS.timers}; row++)
       setTimeout(() => { result.textContent = 'Sample ' + row; }, 0);
@@ -207,9 +212,12 @@ async function runQueue(page: Page, reader: Locator) {
   await expect(preview.locator('circle')).toHaveCSS('animation-play-state', 'running')
   await preview.getByRole('slider', { name: 'Queue target' }).press('End')
   await expect(preview.getByText('Queue target 120')).toBeVisible()
-  await preview.getByRole('button', { name: 'Advance queue' }).click()
+  await preview.getByRole('button', { name: 'Advance queue' }).locator('span').click()
   await expect(preview.getByText('Queue advanced')).toBeVisible()
   await expect(preview.locator('circle')).toHaveAttribute('cx', '75')
+  await preview.getByRole('button', { name: 'Set the target above its range' }).click()
+  await expect(preview.getByRole('slider', { name: 'Queue target' })).toHaveValue('120')
+  await expect(preview.getByText('Normalized queue target 120 from 112')).toBeVisible()
 
   const outsideRequests: string[] = []
   await page.route('https://preview-test.invalid/**', async (route) => {
@@ -247,6 +255,10 @@ const test = base.extend({
 
 test('runs a local HTML preview only on request and retires a timer after a refused update', async ({ page, authenticatedWorkspace, modelScript }) => {
   const directory = reportDirectory(authenticatedWorkspace)
+  const queuePath = join(directory, 'queue.html')
+  const sourceTime = new Date('2025-01-03T12:30:00Z')
+  await utimes(queuePath, sourceTime, sourceTime)
+  const sourceFile = await stat(queuePath)
   const wasmRequests: string[] = []
   page.on('request', (request) => {
     const url = request.url()
@@ -287,9 +299,15 @@ test('runs a local HTML preview only on request and retires a timer after a refu
   await file.getByRole('button', { name: 'Run preview' }).click()
   await expect(preview.getByText('Isolated script is ready')).toBeVisible()
   const closedAfterReplacement = replaced.waitForEvent('close')
-  await writeFile(join(directory, 'queue.html'), '<h1>Replacement report</h1>')
-  await closedAfterReplacement
+  const replacementPath = join(directory, 'queue-next.html')
+  await writeFile(replacementPath, '<h1>Replacement report</h1>'.padEnd(sourceFile.size, ' '))
+  await utimes(replacementPath, sourceTime, sourceTime)
+  await rename(replacementPath, queuePath)
+  const replacement = await stat(queuePath)
+  expect(replacement.size).toBe(sourceFile.size)
+  expect(replacement.mtimeMs).toBe(sourceFile.mtimeMs)
   await expect(file.getByRole('radio', { name: 'Source', exact: true })).toHaveAttribute('aria-checked', 'true')
+  await closedAfterReplacement
   await expect(preview).toHaveCount(0)
   await file.getByRole('radio', { name: 'Preview', exact: true }).click()
   await expect(preview.getByRole('heading', { name: 'Replacement report' })).toBeVisible()
@@ -464,9 +482,18 @@ test('reads and downloads exact Working, HEAD, and Staged bytes from Git', async
   await expect(file.getByRole('status')).toContainText('HTML preview requires a complete file')
   await expect(mode('Preview')).toBeDisabled()
   expect(await readFile(await downloadFile(page), 'utf8')).toBe(largerSource)
+
+  commitFile(directory, 'oversize.html', '<p>Large report</p>'.padEnd(MAX_ARTIFACT_SOURCE_BYTES + 1, ' '), 'Add oversize report')
+  await open('oversize.html', 'head')
+  await expect(file.getByRole('status')).toContainText('HTML preview requires a complete file')
+  const downloadsBeforeRefusal = unexpectedDownloads.length
+  await visibleOnly(page.getByTestId('file-actions-trigger')).click()
+  await visibleOnly(page.getByTestId('file-actions-download-button')).click()
+  await expectToastRecorded(page, /selected git file exceeds the 4\.0 MB size limit/iu)
+  expect(unexpectedDownloads).toHaveLength(downloadsBeforeRefusal)
 })
 
-test('enforces packaged preview limits on bounded report operations', async ({ page, authenticatedWorkspace, modelScript }) => {
+test('enforces packaged preview limits while processing report controls', async ({ page, authenticatedWorkspace, modelScript }) => {
   void authenticatedWorkspace
   const pageErrors: string[] = []
   page.on('pageerror', error => pageErrors.push(error.message))
@@ -625,7 +652,7 @@ test('refuses a moved Git ref after the first downloaded page at the negotiated 
   })
 })
 
-test('interrupts the shipped Worker during a bounded timer calculation', async ({ page, authenticatedWorkspace, modelScript }) => {
+test('interrupts the shipped Worker when a timer calculation exceeds the time limit', async ({ page, authenticatedWorkspace, modelScript }) => {
   void authenticatedWorkspace
   await sendScriptedMarkdownTurn(page, modelScript, {
     prompt: 'Show the calculation report.',
@@ -641,6 +668,34 @@ test('interrupts the shipped Worker during a bounded timer calculation', async (
   await expect(file.getByText('Preview running.')).toBeVisible()
   await preview.getByRole('button', { name: 'Calculate a sample', exact: true }).click()
   await expect(preview.getByText(/^Sample complete: \d+$/u)).toBeVisible()
+  await worker.evaluate((elapsed) => {
+    const realNow = performance.now.bind(performance)
+    const postMessage = MessagePort.prototype.postMessage
+    let scheduled = false
+    let startTimerSlice = false
+    let sliceStart: number | undefined
+    MessagePort.prototype.postMessage = function (this: MessagePort, message: unknown, options?: Transferable[] | StructuredSerializeOptions) {
+      const frame = message as { type?: string } | undefined
+      if (frame?.type === 'timerScheduled')
+        scheduled = true
+      if (scheduled && frame?.type === 'done')
+        startTimerSlice = true
+      Reflect.apply(postMessage, this, options === undefined
+        ? [message]
+        : [message, options])
+    }
+    // Expire the next timer's slice without making the calculation depend on CPU speed.
+    Object.defineProperty(performance, 'now', {
+      value: () => {
+        if (!startTimerSlice)
+          return realNow()
+        if (sliceStart !== undefined)
+          return sliceStart + elapsed
+        sliceStart = realNow()
+        return sliceStart
+      },
+    })
+  }, HTML_PREVIEW_LIMITS.sliceMs + 1)
   const closed = worker.waitForEvent('close')
   await preview.getByRole('button', { name: 'Calculate the extended sample', exact: true }).click()
   await expect(file.getByRole('status')).toHaveText('The script exceeded its execution time limit.')

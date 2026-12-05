@@ -2,17 +2,10 @@ import { MAX_ARTIFACT_SOURCE_BYTES, MAX_ARTIFACT_SUMMARY_CHARS, MAX_ARTIFACT_TIT
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { isObject } from '~/lib/jsonPick'
 
-const kinds: Readonly<Record<string, ArtifactKind>> = {
-  report: ArtifactKind.REPORT,
-  html: ArtifactKind.HTML,
-  mermaid: ArtifactKind.MERMAID,
-  carousel: ArtifactKind.CAROUSEL,
-  table: ArtifactKind.TABLE,
-  chart: ArtifactKind.CHART,
-  image: ArtifactKind.IMAGE,
-  binary: ArtifactKind.BINARY,
-  csv: ArtifactKind.CSV,
-  tsv: ArtifactKind.TSV,
+const kinds = new Map<string, ArtifactKind>()
+for (const [name, kind] of Object.entries(ArtifactKind)) {
+  if (typeof kind === 'number' && kind !== ArtifactKind.UNSPECIFIED)
+    kinds.set(name.toLowerCase(), kind)
 }
 
 export interface ArtifactPublicationRow {
@@ -33,9 +26,11 @@ export function readArtifactPublication(value: unknown): ArtifactPublicationRow 
   if (!isObject(value) || !isObject(value.artifactPublication))
     return undefined
   const { artifactId, revisionId, ordinal, kind, title, summary, inline, mediaType, fileName, sourceSize } = value.artifactPublication
-  if (typeof kind !== 'string' || !Object.hasOwn(kinds, kind))
+  const artifactKind = typeof kind === 'string'
+    ? kinds.get(kind)
+    : undefined
+  if (artifactKind === undefined)
     return undefined
-  const artifactKind = kinds[kind]!
   if (typeof artifactId !== 'string' || !/^[\w-]{1,80}$/.test(artifactId)
     || typeof revisionId !== 'string' || !/^[\w-]{1,80}$/.test(revisionId)
     || typeof ordinal !== 'number' || ordinal < 1 || !Number.isSafeInteger(ordinal)

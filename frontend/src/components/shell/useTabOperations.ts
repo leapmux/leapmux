@@ -293,13 +293,15 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
   const closeArtifactTab = async (tab: Tab): Promise<void> => {
     if (!tab.workerId)
       throw new Error('The artifact viewer has no hosting Worker.')
-    if (!hasLiveTabRecord(tab.id)) {
+    const committed = hasLiveTabRecord(tab.id)
+      ? await removeArtifactTabConfirmed(tab.id)
+      : undefined
+    if (!committed) {
+      // A sibling client can close the viewer before this client sees its
+      // tombstone. Confirm the exact close against the durable viewer record.
       await closeArtifactViewerById(tab.workerId, tab.id)
       return
     }
-    const committed = await removeArtifactTabConfirmed(tab.id)
-    if (!committed)
-      throw new Error('The Hub refused to close the artifact viewer.')
     const placement = committed.closedArtifactPlacements[tab.id]
     if (!placement)
       return

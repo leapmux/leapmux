@@ -9,7 +9,7 @@ import {
 } from '~/lib/highlightsEngine'
 import { LOCAL_IMAGE_ATTRIBUTE, LOCAL_IMAGE_CLASS, LOCAL_LINK_ATTRIBUTE } from '~/lib/localLinks'
 import { createMarkdownProcessor, plainMarkdownProcessor, renderPlainOrSource, renderWithPlainFallback } from '~/lib/markdownProcessor'
-import { plainRenderedMarkdown, RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
+import { collectRenderedMarkdownHtml, plainRenderedMarkdown, RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
 import { MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE, MARKDOWN_SOURCE_FALLBACK_NOTICE } from '~/lib/markdownSourceFallback'
 import { BLOCKED_IMAGE_CHIP_TEXT } from '~/lib/rehypeBlockRemoteImages'
 import { _collectSyntaxStylesForTest } from '~/lib/syntaxStyleClass'
@@ -970,6 +970,47 @@ describe('rich blocks (mermaid and carousel)', () => {
 })
 
 describe('reviewable Markdown blocks', () => {
+  it.each(['flat', 'quoted'])('retains external table definitions in the %s saved preview', (placement) => {
+    const rows = ['| Check |', '| --- |', '| [Run results][ci] |']
+    const table = placement === 'quoted'
+      ? rows.map(line => `> ${line}`).join('\n')
+      : rows.join('\n')
+    const text = `${table}\n\n[unused]: https://example.com/unused\n[ci]: https://example.com/build`
+    const document = renderPlainOrSource(text, true).document
+    if (document.kind !== 'rich')
+      throw new Error('The reviewable table is missing.')
+    const segment = document.segments.flatMap(segment => segment.kind === 'html'
+      ? Object.values(segment.nestedSlots ?? {})
+      : [segment]).find(slot => slot.kind === 'table')
+    if (!segment)
+      throw new Error('The saved table source is missing.')
+    expect(segment.artifact.source).toBe(placement === 'quoted'
+      ? table.slice(2)
+      : table)
+    expect(segment.sourceHtml).toContain('https://example.com/build')
+    const preview = segment.artifact.markdownPreview ?? ''
+    expect(preview).not.toContain('https://example.com/unused')
+    expect(collectRenderedMarkdownHtml(renderPlainOrSource(preview).document).join('')).toContain('href="https://example.com/build"')
+  })
+
+  it.each([
+    ['csv', ' ', '\n'],
+    ['tsv', '\t\n\t', '\n'],
+    ['csv', 'Name,Time', '\r'],
+  ])('keeps valid %s data in a finalized fence', (kind, body, newline) => {
+    const text = [`\`\`\`${kind}`, body, '```'].join(newline)
+    const document = renderPlainOrSource(text, true).document
+    expect(document).toMatchObject({
+      kind: 'rich',
+      segments: [
+        {
+          kind: 'table',
+          artifact: { kind, source: body },
+        },
+      ],
+    })
+  })
+
   it('keeps exact UTF-8 offsets and creates independent slots for identical tables', () => {
     const table = '| Name | Time |\r\n| --- | --- |\r\n| A | 2 |'
     const text = `🙂\r\n\r\n${table}\r\n\r\n${table}`

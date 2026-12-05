@@ -1707,6 +1707,7 @@ func (o ownerOnlyRegistrar) withMetadataOnlyPayloadLogs() ownerOnlyRegistrar {
 // including detailed diagnostic errors, to the original writer.
 type metadataOnlyPayloadWriter struct {
 	channel.ResponseWriter
+	procedure string
 }
 
 // Register registers a plain owner-only handler.
@@ -1718,10 +1719,10 @@ func (o ownerOnlyRegistrar) Register(procedure string, handler channel.HandlerFu
 // a helper restricted to the owner can take the mode as a parameter instead of
 // existing twice. dispatchTracked makes Shutdown wait for the in-flight calls.
 func (o ownerOnlyRegistrar) RegisterMode(procedure string, mode dispatchMode, handler channel.HandlerFunc) {
-	if o.metadataOnlyPayloadLogs {
+	if o.metadataOnlyPayloadLogs || rpcaccess.MetadataOnlyLogging(procedure) {
 		handle := handler
 		handler = func(ctx context.Context, caller channel.Caller, request *leapmuxv1.InnerRpcRequest, sender channel.ResponseWriter) {
-			handle(ctx, caller, request, metadataOnlyPayloadWriter{ResponseWriter: sender})
+			handle(ctx, caller, request, metadataOnlyPayloadWriter{ResponseWriter: sender, procedure: procedure})
 		}
 	}
 	o.r.register(procedure, guardOwnerOnly, mode, handler)
@@ -2067,26 +2068,23 @@ func lazyProtoJSON(msg proto.Message) protoJSONValue {
 
 // sendProtoResponse is a helper that serializes a proto response and sends it.
 func sendProtoResponse(sender channel.ResponseWriter, msg proto.Message) {
-	if _, metadataOnly := sender.(metadataOnlyPayloadWriter); !metadataOnly {
+	private, metadataOnly := sender.(metadataOnlyPayloadWriter)
+	if !metadataOnly {
 		slog.Debug("response payload", "payload", lazyProtoJSON(msg))
 	}
 	data, err := proto.Marshal(msg)
 	if err != nil {
-		slog.Error("failed to marshal response", "error", err)
-		_ = sender.SendError(int32(codes.Internal), "internal: marshal response")
-		return
-	}
-	sendInnerResponse(sender, channelwire.NewPayloadResponse(data))
-}
-
-func sendMetadataProtoResponse(sender channel.ResponseWriter, method string, msg proto.Message) {
-	data, err := proto.Marshal(msg)
-	if err != nil {
-		slog.Error("marshal private response", "method", method, "status", codes.Internal)
+		if metadataOnly {
+			slog.Error("marshal private response", "method", private.procedure, "status", codes.Internal)
+		} else {
+			slog.Error("failed to marshal response", "error", err)
+		}
 		sendInternalError(sender, "internal: marshal response")
 		return
 	}
-	slog.Debug("private response", "method", method, "status", codes.OK, "bytes", len(data))
+	if metadataOnly {
+		slog.Debug("private response", "method", private.procedure, "status", codes.OK, "bytes", len(data))
+	}
 	sendInnerResponse(sender, channelwire.NewPayloadResponse(data))
 }
 

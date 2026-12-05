@@ -193,14 +193,14 @@ interface TileRendererOpts {
    */
   onOpenBackgroundTask?: (item: { childAgentId?: string, parentAgentId?: string, title?: string }) => void
   onGoalAction?: (agentId: string, action: GoalAction) => void
+  onOpenArtifact?: (address: ArtifactAddress, origin: { workerId: string, tileId: string, workspaceId: string }, mode?: ArtifactViewMode) => void
+  originalViewerCloseFor?: (tab: ArtifactTab | undefined) => (() => Promise<boolean>) | undefined
+  onRevealArtifactOrigin?: (tab: AgentTab | ArtifactTab) => void
   /**
    * Open an image an agent returned in its own tab. Receives the agent the row
    * belongs to plus the message identity the bubble stamped; the shell resolves
    * it to either a FILE tab (when the provider named a file) or an IMAGE tab.
    */
-  onOpenArtifact?: (address: ArtifactAddress, origin: { workerId: string, tileId: string, workspaceId: string }, mode?: ArtifactViewMode) => void
-  originalViewerCloseFor?: (tab: ArtifactTab | undefined) => (() => Promise<boolean>) | undefined
-  onRevealArtifactOrigin?: (tab: AgentTab | ArtifactTab) => void
   onOpenChatImage?: (image: {
     agentId: string
     seq: bigint

@@ -72,7 +72,7 @@ func artifactKindToken(kind leapmuxv1.ArtifactKind) string {
 }
 
 func (svc *Service) publishArtifactRevision(ctx context.Context, caller channel.Caller, req *leapmuxv1.PublishArtifactRequest, _ channel.ResponseWriter) (*leapmuxv1.ArtifactPublication, error) {
-	if !svc.matchesArtifactLaunch(caller) || !caller.UserID.MatchesUser(svc.RegisteredBy()) {
+	if svc.artifactLaunch(caller).agentID == "" || !caller.UserID.MatchesUser(svc.RegisteredBy()) {
 		return nil, errArtifactAccess
 	}
 	if len(req.GetRequestId()) == 0 || utf8.RuneCountInString(req.GetRequestId()) > 80 || strings.ContainsRune(req.GetRequestId(), 0) ||
@@ -88,7 +88,7 @@ func (svc *Service) publishArtifactRevision(ctx context.Context, caller channel.
 	err = func() error {
 		svc.agentCleanups.mu.Lock()
 		defer svc.agentCleanups.mu.Unlock()
-		if !svc.agentCleanups.matchesArtifactLaunchLocked(caller) {
+		if svc.agentCleanups.artifactLaunchLocked(caller).agentID == "" {
 			return errArtifactAccess
 		}
 		var err error
@@ -156,14 +156,14 @@ func (svc *Service) prepareArtifactPublication(
 		if err := svc.authorizeArtifactAddress(ctx, svc.Queries, caller, base); err != nil {
 			return preparedArtifactPublication{}, err
 		}
-		row, err := loadArtifactRevision(ctx, svc.Queries, caller.UserID.String(), base.GetRef())
+		row, err := loadArtifactRevisionMetadata(ctx, svc.Queries, caller.UserID.String(), base.GetRef())
 		if err != nil {
 			return preparedArtifactPublication{}, err
 		}
 		if kind == leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED {
-			kind = row.ArtifactSnapshot.Kind
+			kind = row.Kind
 		}
-		if kind != row.ArtifactSnapshot.Kind {
+		if kind != row.Kind {
 			return preparedArtifactPublication{}, artifactInvalid("a revision must preserve the artifact kind")
 		}
 		if row.ArtifactFamily.AuthorAgentID == agentRow.ID {
@@ -232,7 +232,8 @@ func (svc *Service) commitArtifactPublication(ctx context.Context, caller channe
 		defer turn.activity.mu.Unlock()
 		svc.agentCleanups.mu.Lock()
 		defer svc.agentCleanups.mu.Unlock()
-		if !svc.agentCleanups.matchesArtifactLaunchLocked(caller) || !caller.UserID.MatchesUser(svc.RegisteredBy()) {
+		launch := svc.agentCleanups.artifactLaunchLocked(caller)
+		if launch.agentID == "" || !caller.UserID.MatchesUser(svc.RegisteredBy()) {
 			return nil, errArtifactAccess
 		}
 		tx, err := svc.DB.BeginTx(ctx, nil)
@@ -251,7 +252,7 @@ func (svc *Service) commitArtifactPublication(ctx context.Context, caller channe
 		if _, err := openArtifactAgent(ctx, q, caller.SourceTabID); err != nil {
 			return nil, err
 		}
-		result, err := svc.persistArtifactPublication(ctx, q, caller, prepared)
+		result, err := svc.persistArtifactPublication(ctx, q, caller, launch, prepared)
 		if err != nil {
 			return nil, err
 		}
@@ -267,15 +268,15 @@ func (svc *Service) commitArtifactPublication(ctx context.Context, caller channe
 	return result, committed, err
 }
 
-func (svc *Service) persistArtifactPublication(ctx context.Context, q *db.Queries, caller channel.Caller, prepared preparedArtifactPublication) (*leapmuxv1.ArtifactPublication, error) {
+func (svc *Service) persistArtifactPublication(ctx context.Context, q *db.Queries, caller channel.Caller, launch artifactLaunch, prepared preparedArtifactPublication) (*leapmuxv1.ArtifactPublication, error) {
 	envelope := prepared.envelope
 	now := sqltime.NewSQLiteTime(svc.Clock.Now())
 	derivedFrom := ""
 	if base := prepared.base; base != nil {
-		if err := svc.authorizeArtifactAddressFor(ctx, q, caller, base, true); err != nil {
+		if _, err := svc.authorizeArtifactAddressFor(ctx, q, caller, base, launch); err != nil {
 			return nil, err
 		}
-		row, err := loadArtifactRevision(ctx, q, caller.UserID.String(), base.GetRef())
+		row, err := loadArtifactRevisionMetadata(ctx, q, caller.UserID.String(), base.GetRef())
 		if err != nil {
 			return nil, err
 		}
@@ -328,7 +329,7 @@ func (svc *Service) persistArtifactPublication(ctx context.Context, q *db.Querie
 	}); err != nil {
 		return nil, err
 	}
-	row, err := q.GetArtifactRevision(ctx, db.GetArtifactRevisionParams{OwnerUserID: caller.UserID.String(), ID: revision.ID})
+	row, err := q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: caller.UserID.String(), ID: revision.ID})
 	if err != nil {
 		return nil, err
 	}
@@ -350,7 +351,7 @@ func loadArtifactPublication(ctx context.Context, q *db.Queries, caller channel.
 	if !bytes.Equal(receipt.RequestSha256, digest) {
 		return nil, &artifactRequestError{code: codes.AlreadyExists, message: "the request ID already identifies a different publication"}
 	}
-	row, err := q.GetArtifactRevision(ctx, db.GetArtifactRevisionParams{OwnerUserID: caller.UserID.String(), ID: receipt.RevisionID})
+	row, err := q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: caller.UserID.String(), ID: receipt.RevisionID})
 	if err != nil {
 		return nil, err
 	}

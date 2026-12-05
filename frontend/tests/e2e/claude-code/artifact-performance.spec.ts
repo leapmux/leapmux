@@ -81,11 +81,11 @@ async function scrollToHistoricalArtifact(chat: Locator, title: string): Promise
   await expect.poll(() => chat.evaluate((element, title) => {
     const card = element.querySelector(`[data-artifact-title="${CSS.escape(title)}"]`)
     const viewport = element.getBoundingClientRect()
-    const bounds = card?.getBoundingClientRect()
-    if (bounds && bounds.top < viewport.bottom && bounds.bottom > viewport.top)
+    const cardRect = card?.getBoundingClientRect()
+    if (cardRect && cardRect.top < viewport.bottom && cardRect.bottom > viewport.top)
       return true
-    element.scrollTop += bounds
-      ? (bounds.top + bounds.bottom - viewport.top - viewport.bottom) / 2
+    element.scrollTop += cardRect
+      ? (cardRect.top + cardRect.bottom - viewport.top - viewport.bottom) / 2
       : -Math.max(1, element.clientHeight * 0.8)
     return false
   }, title), { message: `The chat scrolled to ${title}` }).toBe(true)
@@ -107,11 +107,11 @@ function returningChatFrames(page: Page, title: string) {
       )
       if (chat) {
         const card = chat.querySelector(`[data-artifact-title="${CSS.escape(title)}"]`)
-        const bounds = card?.getBoundingClientRect()
+        const cardRect = card?.getBoundingClientRect()
         const viewport = chat.getBoundingClientRect()
         samples.push({
-          offset: bounds && bounds.bottom > viewport.top && bounds.top < viewport.bottom
-            ? bounds.top - viewport.top
+          offset: cardRect && cardRect.bottom > viewport.top && cardRect.top < viewport.bottom
+            ? cardRect.top - viewport.top
             : null,
           scrollTop: chat.scrollTop,
         })

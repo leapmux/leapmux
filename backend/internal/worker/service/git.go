@@ -64,7 +64,7 @@ const branchMutationTimeout = 30 * time.Second
 // bounding the worst case.
 const gitReadTimeout = 30 * time.Second
 
-// gitBlobWaitDelay is the longest time that readGitBlob waits, after it kills
+// gitBlobWaitDelay is the longest time that readGitBlobRange waits, after it kills
 // `git cat-file`, for a process that still holds its pipes, such as a child of
 // git that hangs. Wait then closes the pipes and returns. The read has its
 // result by then, so an early close loses nothing that it answers.
@@ -122,7 +122,7 @@ var errGitBlobNotFound = errors.New("no file at the ref")
 var errGitBlobChanged = errors.New("the selected git file changed")
 var errGitBlobOffset = errors.New("offset exceeds the git file length")
 
-// gitBlob is the start of one blob, as readGitBlob reads it.
+// gitBlob holds the requested range and the identity of the complete blob.
 type gitBlob struct {
 	// content holds at most the limit that the read was given.
 	content []byte
@@ -137,21 +137,13 @@ type gitBlobRange struct {
 	expectedOID string
 }
 
-// readGitBlob reads at most the first `limit` bytes of the blob that spec
-// (`<ref>:<path>`) gives in the repository at repoRoot, and the size of the
-// whole blob. It answers errGitBlobNotFound when spec gives no blob.
+// readGitBlobRange reads the requested portion and the size of the blob that
+// spec identifies. It returns errGitBlobNotFound when spec gives no blob.
 //
-// It reads no more of the blob than it answers. `git show` writes the whole
-// blob, and a buffer of its output costs the full size of a generated or binary
-// file of hundreds of MB for a view of 256 KiB. The read resolves spec to an
-// object ID first, so the size and the content come from one object even when
-// the ref or the index changes between the two commands. The ID, not the spec,
-// goes to `git cat-file --batch`, because that command reads one name per line
-// and a path can hold a newline.
-func readGitBlob(ctx context.Context, repoRoot, spec string, limit int64) (gitBlob, error) {
-	return readGitBlobRange(ctx, repoRoot, spec, gitBlobRange{limit: limit})
-}
-
+// The read resolves spec to an object ID, so the size and content come from
+// one object even when the ref or index changes between Git commands. It sends
+// that ID to `git cat-file --batch`, which reads one name per line. A path can
+// contain a newline. The reader allocates only enough bytes for the range.
 func readGitBlobRange(ctx context.Context, repoRoot, spec string, req gitBlobRange) (gitBlob, error) {
 	oid, err := gitutil.Output(ctx, repoRoot, "--no-replace-objects", "rev-parse", "--verify", "--quiet", spec)
 	if err != nil {
@@ -211,16 +203,10 @@ func readGitBlobRange(ctx context.Context, repoRoot, spec string, req gitBlobRan
 	return gitBlob{}, readErr
 }
 
-// readBatchBlob reads one answer of `git cat-file --batch` from r: the header
-// `<oid> <type> <size>`, then the content. It reads at most `limit` bytes of the
-// content of a blob, and nothing after them. A limit of zero or less reads no
-// content, so the read never allocates more than limit bytes, whatever the
-// size of the blob. It answers errGitBlobNotFound for an object that is missing
-// or that is not a blob, such as the tree of a directory.
-func readBatchBlob(r io.Reader, limit int64) (gitBlob, error) {
-	return readBatchBlobRange(r, gitBlobRange{limit: limit})
-}
-
+// readBatchBlobRange reads the header from `git cat-file --batch`, skips to the
+// requested offset and reads the selected bytes. A limit of zero skips the
+// content read. A missing object or a tree returns errGitBlobNotFound unless
+// the request requires a particular object ID and the object changed.
 func readBatchBlobRange(r io.Reader, req gitBlobRange) (gitBlob, error) {
 	br := bufio.NewReader(r)
 	header, err := br.ReadString('\n')
@@ -508,7 +494,7 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 			return
 		}
 		if errors.Is(err, errGitBlobNotFound) {
-			sendMetadataProtoResponse(sender, leapmuxv1connect.WorkerGitServiceReadGitFileProcedure, &leapmuxv1.ReadGitFileResponse{
+			sendProtoResponse(sender, &leapmuxv1.ReadGitFileResponse{
 				Path:   absPath,
 				Exists: false,
 			})
@@ -519,7 +505,7 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 			sendInternalError(sender, "failed to read the file from git")
 			return
 		}
-		sendMetadataProtoResponse(sender, leapmuxv1connect.WorkerGitServiceReadGitFileProcedure, &leapmuxv1.ReadGitFileResponse{
+		sendProtoResponse(sender, &leapmuxv1.ReadGitFileResponse{
 			Path:      absPath,
 			Content:   blob.content,
 			Exists:    true,

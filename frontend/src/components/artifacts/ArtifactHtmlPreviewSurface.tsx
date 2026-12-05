@@ -70,6 +70,7 @@ export function ArtifactHtmlPreviewSurface(props: { bytes: Uint8Array, visible: 
         ].slice(-16)),
         onReady: () => setPhase('static'),
         onStarted() {
+          projection?.setPreparing(false)
           setPhase('running')
           projection?.setMotion(true, prefersReducedMotion())
         },
@@ -115,6 +116,7 @@ export function ArtifactHtmlPreviewSurface(props: { bytes: Uint8Array, visible: 
       return
     if (document.scripts) {
       setPhase('starting')
+      projection.setPreparing(true)
       client.start(projection.controlValues())
     }
     else if (hasMotionOrScripts()) {

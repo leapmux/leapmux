@@ -176,6 +176,9 @@ export function mountArtifactHtmlProjection(
   shadow.replaceChildren(stylesheet, motion, surface)
   return {
     imageUnavailable,
+    setPreparing(preparing: boolean) {
+      surface.toggleAttribute('inert', preparing)
+    },
     controlValues(): ProjectionControlValue[] {
       const controls: ProjectionControlValue[] = []
       for (const [nodeId, node] of nodes) {

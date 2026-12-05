@@ -12,6 +12,7 @@
     "maxArtifactRasterPixels",
     "maxArtifactBlocks",
     "maxArtifactBatch",
+    "maxArtifactDiscoveryChunkBytes",
     "maxArtifactRows",
     "maxArtifactDelimitedColumns",
     "maxArtifactDelimitedCells",
@@ -47,6 +48,10 @@
       "minimum": 1
     },
     "maxArtifactBatch": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactDiscoveryChunkBytes": {
       "type": "integer",
       "minimum": 1
     },

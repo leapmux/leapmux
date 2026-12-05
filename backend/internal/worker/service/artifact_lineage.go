@@ -26,11 +26,11 @@ func (svc *Service) linkArtifactRevision(ctx context.Context, caller channel.Cal
 	defer func() { _ = tx.Rollback() }()
 	q := svc.Queries.WithTx(tx)
 	base := req.GetBase()
-	if err := svc.authorizeArtifactAddressFor(ctx, q, caller, base, false); err != nil {
+	if _, err := svc.authorizeArtifactAddressFor(ctx, q, caller, base, artifactLaunch{}); err != nil {
 		return nil, err
 	}
 	owner := caller.UserID.String()
-	original, err := loadArtifactRevision(ctx, q, owner, base.GetRef())
+	original, err := loadArtifactRevisionMetadata(ctx, q, owner, base.GetRef())
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +38,7 @@ func (svc *Service) linkArtifactRevision(ctx context.Context, caller channel.Cal
 	if err != nil {
 		return nil, err
 	}
-	if original.ArtifactSnapshot.Kind != candidate.ArtifactSnapshot.Kind || original.ArtifactFamily.ID == candidate.ArtifactFamily.ID {
+	if original.Kind != candidate.Kind || original.ArtifactFamily.ID == candidate.ArtifactFamily.ID {
 		return nil, artifactInvalid("choose a different artifact of the same kind")
 	}
 	baseID := original.ArtifactRevision.ID
@@ -46,7 +46,7 @@ func (svc *Service) linkArtifactRevision(ctx context.Context, caller channel.Cal
 	replayed := err == nil
 	switch {
 	case replayed:
-		if link.CandidateRevisionID != candidate.ArtifactRevision.ID || link.CandidateMessageID != occurrence.Message.ID {
+		if link.CandidateRevisionID != candidate.ArtifactRevision.ID || link.CandidateMessageID != occurrence.ID {
 			return nil, artifactLinkConflict()
 		}
 	case errors.Is(err, sql.ErrNoRows):
@@ -63,7 +63,7 @@ func (svc *Service) linkArtifactRevision(ctx context.Context, caller channel.Cal
 	default:
 		return nil, err
 	}
-	row, err := q.GetArtifactRevision(ctx, db.GetArtifactRevisionParams{OwnerUserID: owner, ID: link.PromotedRevisionID})
+	row, err := q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: owner, ID: link.PromotedRevisionID})
 	if err != nil {
 		return nil, err
 	}
@@ -73,14 +73,13 @@ func (svc *Service) linkArtifactRevision(ctx context.Context, caller channel.Cal
 	if !replayed {
 		svc.PrivateEvents.PublishArtifactRevisionsChanged(caller.UserID, row.ArtifactFamily.ID)
 	}
-	message := occurrence.Message
-	meta := artifactMeta(row, artifactMessageSource(message.ID))
-	meta.OriginAgentId, meta.OriginMessageId, meta.OriginMessageSeq = message.AgentID, message.ID, message.Seq
+	meta := artifactMeta(row, artifactMessageSource(occurrence.ID))
+	meta.OriginAgentId, meta.OriginMessageId, meta.OriginMessageSeq = occurrence.AgentID, occurrence.ID, occurrence.Seq
 	return meta, nil
 }
 
-func loadLinkCandidateOccurrence(ctx context.Context, q *db.Queries, owner string, req *leapmuxv1.LinkArtifactRevisionRequest) (db.GetArtifactRevisionRow, db.GetArtifactMessageAccessRow, error) {
-	candidate, err := loadArtifactRevision(ctx, q, owner, req.GetCandidate())
+func loadLinkCandidateOccurrence(ctx context.Context, q *db.Queries, owner string, req *leapmuxv1.LinkArtifactRevisionRequest) (db.GetArtifactRevisionMetadataRow, db.GetArtifactMessageAccessRow, error) {
+	candidate, err := loadArtifactRevisionMetadata(ctx, q, owner, req.GetCandidate())
 	if err != nil {
 		return candidate, db.GetArtifactMessageAccessRow{}, err
 	}
@@ -95,18 +94,26 @@ func loadLinkCandidateOccurrence(ctx context.Context, q *db.Queries, owner strin
 }
 
 func checkLinkCandidateEligibility(ctx context.Context, q *db.Queries, occurrence db.GetArtifactMessageAccessRow) error {
-	fingerprint := occurrence.ArtifactMessageRef.ObservedMessageSha256
-	if len(fingerprint) != 0 && !bytes.Equal(fingerprint, storedArtifactFingerprint(occurrence.Message)) {
-		return errArtifactAccess
+	fingerprint := occurrence.ObservedMessageSha256
+	if len(fingerprint) != 0 {
+		message, err := q.GetMessageByAgentAndID(ctx, db.GetMessageByAgentAndIDParams{
+			AgentID: occurrence.AgentID, ID: occurrence.ID,
+		})
+		if err != nil {
+			return artifactSourceAccessError(err)
+		}
+		if !bytes.Equal(fingerprint, storedArtifactFingerprint(message)) {
+			return errArtifactAccess
+		}
 	}
-	agent, err := q.GetAgentByID(ctx, occurrence.Message.AgentID)
+	agent, err := q.GetAgentByID(ctx, occurrence.AgentID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && agent.WorkspaceArchived) {
 		return errArtifactAccess
 	}
 	return err
 }
 
-func (svc *Service) appendLinkedArtifactRevision(ctx context.Context, q *db.Queries, base, candidate db.GetArtifactRevisionRow, occurrence db.GetArtifactMessageAccessRow) (db.ArtifactRevisionLink, error) {
+func (svc *Service) appendLinkedArtifactRevision(ctx context.Context, q *db.Queries, base, candidate db.GetArtifactRevisionMetadataRow, occurrence db.GetArtifactMessageAccessRow) (db.ArtifactRevisionLink, error) {
 	family := base.ArtifactFamily
 	head, err := q.GetArtifactHead(ctx, family.ID)
 	if err != nil {
@@ -116,10 +123,10 @@ func (svc *Service) appendLinkedArtifactRevision(ctx context.Context, q *db.Quer
 		return db.ArtifactRevisionLink{}, artifactLinkConflict()
 	}
 	now := sqltime.NewSQLiteTime(svc.Clock.Now())
-	if occurrence.Message.AgentID != family.AuthorAgentID {
+	if occurrence.AgentID != family.AuthorAgentID {
 		family.ID = id.Generate()
 		if err := q.CreateArtifactFamily(ctx, db.CreateArtifactFamilyParams{
-			ID: family.ID, OwnerUserID: family.OwnerUserID, AuthorAgentID: occurrence.Message.AgentID,
+			ID: family.ID, OwnerUserID: family.OwnerUserID, AuthorAgentID: occurrence.AgentID,
 			DerivedFromRevisionID: head.ID, CreatedAt: now,
 		}); err != nil {
 			return db.ArtifactRevisionLink{}, err
@@ -133,14 +140,14 @@ func (svc *Service) appendLinkedArtifactRevision(ctx context.Context, q *db.Quer
 		return db.ArtifactRevisionLink{}, err
 	}
 	if err := q.BindArtifactMessage(ctx, db.BindArtifactMessageParams{
-		MessageID: occurrence.Message.ID, BlockLocator: "linked:" + head.ID, RevisionID: revision.ID,
-		ObservedMessageSha256: occurrence.ArtifactMessageRef.ObservedMessageSha256,
+		MessageID: occurrence.ID, BlockLocator: "linked:" + head.ID, RevisionID: revision.ID,
+		ObservedMessageSha256: occurrence.ObservedMessageSha256,
 	}); err != nil {
 		return db.ArtifactRevisionLink{}, err
 	}
 	link := db.ArtifactRevisionLink{
 		BaseRevisionID: head.ID, CandidateRevisionID: candidate.ArtifactRevision.ID,
-		CandidateMessageID: occurrence.Message.ID, PromotedRevisionID: revision.ID,
+		CandidateMessageID: occurrence.ID, PromotedRevisionID: revision.ID,
 	}
 	return link, q.CreateArtifactRevisionLink(ctx, db.CreateArtifactRevisionLinkParams(link))
 }

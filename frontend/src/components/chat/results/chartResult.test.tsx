@@ -136,9 +136,15 @@ describe('the chart body (ChartResultBody)', () => {
       },
     })
     const circle = container.querySelector('circle')
-    expect(circle).not.toBeNull()
-    for (const axis of ['cx', 'cy'])
-      expect(Number.isFinite(Number(circle?.getAttribute(axis)))).toBe(true)
+    const [horizontal, vertical] = Array.from(container.querySelectorAll('line'))
+    expect(horizontal).toHaveAttribute('x1')
+    expect(horizontal).toHaveAttribute('x2')
+    expect(circle).toHaveAttribute('cx', String((Number(horizontal?.getAttribute('x1')) + Number(horizontal?.getAttribute('x2'))) / 2))
+    const endpoint = vertical?.getAttribute(coordinate < 0
+      ? 'y2'
+      : 'y1')
+    expect(endpoint).toMatch(/^\d+$/u)
+    expect(circle).toHaveAttribute('cy', endpoint)
     expect(circle).toHaveAttribute('r', '0')
   })
 
@@ -155,6 +161,10 @@ describe('the chart body (ChartResultBody)', () => {
     })
     const points = Array.from(container.querySelectorAll('circle'))
     expect(points).toHaveLength(3)
+    for (const point of points) {
+      expect(point).toHaveAttribute('cx', expect.stringMatching(/^\d/u))
+      expect(point).toHaveAttribute('cy', expect.stringMatching(/^\d/u))
+    }
     const [left, center, right] = points.map(point => Number(point.getAttribute('cx')))
     const [bottom, middle, top] = points.map(point => Number(point.getAttribute('cy')))
     expect([left, center, right].every(Number.isFinite)).toBe(true)

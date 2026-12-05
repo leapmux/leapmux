@@ -7,6 +7,25 @@ import { collectRenderedMarkdownHtml } from '~/lib/markdownSegments'
 import { artifactDownloadName, artifactTableDownloadName, copyGfmTable, exportArtifactTableCsv } from './artifactExport'
 
 describe('copyGfmTable', () => {
+  it('keeps addresses as literal cell text without creating GFM links', () => {
+    const cells = ['https://example.com/path', 'www.example.com \\| label', ' status@example.com ']
+    const table = create(ArtifactReportTableSchema, {
+      columns: cells.map(label => create(ArtifactReportColumnSchema, { label })),
+      rows: [
+        {
+          cells: cells.map(value => create(ArtifactReportCellSchema, {
+            value: { case: 'text', value },
+          })),
+        },
+      ],
+    })
+    const html = collectRenderedMarkdownHtml(renderPlainOrSource(copyGfmTable(table)).document).join('')
+    const host = document.createElement('div')
+    host.innerHTML = html
+    expect(Array.from(host.querySelectorAll('td'), cell => cell.textContent)).toEqual(cells)
+    expect(host.querySelector('a')).toBeNull()
+  })
+
   it('keeps literal text in the correct cells when the Markdown is read back', () => {
     const table = create(ArtifactReportTableSchema, {
       columns: [

@@ -266,17 +266,17 @@ function ChartLegend(props: { source: ChartResult }): JSX.Element {
   )
 }
 
+interface ChartCategorySelection {
+  selectedIndex: number | undefined
+  select: (index: number) => void
+}
+
 /**
  * A bar, line, area, scatter or bubble chart.
  *
  * One plane serves all five, because they differ only in what they put at each
  * coordinate: a rectangle, a vertex, a filled polygon or a dot.
  */
-interface ChartCategorySelection {
-  selectedIndex: number | undefined
-  select: (index: number) => void
-}
-
 function CartesianChart(props: { source: ChartResult, selection?: ChartCategorySelection | undefined }): JSX.Element {
   // MEMOS, not plain functions. Every mark reads several of these, and a `<rect>`
   // read `valueRange` six times, `categories` three times and `barSeries` four times

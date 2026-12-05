@@ -148,7 +148,7 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
       process.stderr.write('Set LEAPMUX_ARTIFACT_ENGINES=1 to run an artifact preview browser project.\n')
       return 1
     }
-    if (options.passWithNoTests)
+    if (!options.inspectOnly && options.passWithNoTests)
       return missingQualificationTests('Remove --pass-with-no-tests.')
   }
   const cwd = join(projectRoot, 'frontend')
@@ -272,7 +272,7 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
     }
     const runSerial = async (setupSource?: string): Promise<number> => {
       runDirs.push(runDir)
-      const qualificationReport = artifactEngines.length > 0
+      const qualificationReport = !options.inspectOnly && artifactEngines.length > 0
         ? join(outputFileDir, 'report.json')
         : undefined
       const reporters = qualificationReport === undefined

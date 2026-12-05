@@ -23,6 +23,7 @@ function response(bytes = content, totalSize = BigInt(content.length), modTime =
     content: bytes,
     totalSize,
     modTime,
+    previewSha256: new Uint8Array(),
   }
 }
 beforeEach(() => {

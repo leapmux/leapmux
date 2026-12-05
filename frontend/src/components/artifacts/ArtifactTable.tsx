@@ -13,14 +13,28 @@ export interface ArtifactSort {
   direction: 'ascending' | 'descending'
 }
 
+function cellTypeOrder(value: ArtifactCellValue): number {
+  switch (typeof value) {
+    case 'number': return 0
+    case 'string': return 1
+    case 'boolean': return 2
+    default: return 3
+  }
+}
+
 export function artifactCellValue(cell: ArtifactReportCell | undefined): ArtifactCellValue {
   return cell?.value.value
 }
 
 export function compareArtifactCells(a: ArtifactCellValue, b: ArtifactCellValue): number {
+  const typeOrder = cellTypeOrder(a) - cellTypeOrder(b)
+  if (typeOrder !== 0)
+    return typeOrder
   if (typeof a === 'number' && typeof b === 'number')
     return a - b
-  return String(a ?? '').localeCompare(String(b ?? ''), undefined, { sensitivity: 'base' })
+  if (typeof a === 'string' && typeof b === 'string')
+    return a.localeCompare(b, undefined, { sensitivity: 'base' })
+  return Number(a === true) - Number(b === true)
 }
 
 export function ArtifactTable(props: {

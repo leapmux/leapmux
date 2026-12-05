@@ -40,7 +40,8 @@ func ParseDelimitedTable(kind leapmuxv1.ArtifactKind, data []byte) (*leapmuxv1.A
 		return nil, invalid("delimited header: %v", err)
 	}
 	if len(header) > contracts.MaxArtifactDelimitedColumns {
-		return nil, invalid("delimited header exceeds %d columns", contracts.MaxArtifactDelimitedColumns)
+		return nil, invalid("delimited record 1, field %d: header exceeds %d columns",
+			contracts.MaxArtifactDelimitedColumns+1, contracts.MaxArtifactDelimitedColumns)
 	}
 
 	table := &leapmuxv1.ArtifactReportTable{Id: "data", Title: "Data"}
@@ -63,10 +64,11 @@ func ParseDelimitedTable(kind leapmuxv1.ArtifactKind, data []byte) (*leapmuxv1.A
 			return nil, invalid("delimited record %d: %v", record+1, err)
 		}
 		if record > contracts.MaxArtifactRows {
-			return nil, invalid("delimited record %d exceeds the limit of %d data rows", record+1, contracts.MaxArtifactRows)
+			return nil, invalid("delimited record %d, field 1: exceeds the limit of %d data rows", record+1, contracts.MaxArtifactRows)
 		}
 		if record*len(header) > contracts.MaxArtifactDelimitedCells {
-			return nil, invalid("delimited record %d exceeds the limit of %d cells", record+1, contracts.MaxArtifactDelimitedCells)
+			field := contracts.MaxArtifactDelimitedCells - (record-1)*len(header) + 1
+			return nil, invalid("delimited record %d, field %d: exceeds the limit of %d cells", record+1, field, contracts.MaxArtifactDelimitedCells)
 		}
 		row := &leapmuxv1.ArtifactReportRow{
 			Id:    fmt.Sprintf("row-%d", record),

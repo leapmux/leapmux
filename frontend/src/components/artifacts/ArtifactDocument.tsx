@@ -1,7 +1,7 @@
 import type { JSX } from 'solid-js'
 import type { ArtifactBody } from './artifactData'
 import { fromBinary, fromJsonString } from '@bufbuild/protobuf'
-import { Match, Show, Switch } from 'solid-js'
+import { createMemo, Match, Show, Switch } from 'solid-js'
 import { MarkdownText } from '~/components/chat/MarkdownText'
 import { readArtifactChart } from '~/components/chat/model/artifactChart'
 import { chartHasData } from '~/components/chat/model/chartResult'
@@ -12,6 +12,7 @@ import { formatBytes } from '~/lib/formatBytes'
 import { ArtifactDelimitedTable } from './ArtifactDelimited'
 import { ArtifactHtmlPreview } from './ArtifactHtmlPreview'
 import { ArtifactRaster } from './ArtifactRaster'
+import { inspectArtifactRaster } from './artifactRasterSource'
 import { ArtifactReportBody } from './ArtifactReportBody'
 import { artifactReportHasData, fencedArtifactMarkdown } from './artifactReportModel'
 import { artifactMarkdownViewContext, artifactViewState } from './artifactViewState'
@@ -102,6 +103,9 @@ export function ArtifactDocument(props: {
 }): JSX.Element {
   const revisionId = () => props.body.revision.address?.ref?.revisionId ?? ''
   const view = () => artifactViewState(props.workerId, revisionId())
+  const raster = createMemo(() => props.visible && props.document?.kind === 'image'
+    ? inspectArtifactRaster(props.body.bytes, props.body.revision.mediaType)
+    : undefined)
   return (
     <Show when={props.document} keyed fallback={<p role="status">The saved artifact could not be read.</p>}>
       {document => (
@@ -136,8 +140,7 @@ export function ArtifactDocument(props: {
           </Match>
           <Match when={document.kind === 'image'}>
             <ArtifactRaster
-              bytes={props.body.bytes}
-              mediaType={props.body.revision.mediaType}
+              source={raster()}
               title={props.body.revision.title}
               visible={props.visible}
               view={view()}

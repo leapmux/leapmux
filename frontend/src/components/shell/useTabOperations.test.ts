@@ -3,12 +3,13 @@ import type { SavedViewportScroll } from '~/stores/chatTypes'
 import { create } from '@bufbuild/protobuf'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { userCRDTClient } from '~/api/clients'
 import { useTabOperations } from '~/components/shell/useTabOperations'
 import { MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType, WorktreeAction, WorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/common_pb'
 import { LastTabCloseTarget } from '~/generated/proto/leapmux/v1/git_pb'
 import { TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
-import { BatchCommittedSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import { BatchCommittedSchema, CloseArtifactViewerResponseSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { ChannelError } from '~/lib/channelError'
 import { getCRDTBridge } from '~/lib/crdt'
 import { createChatStore, MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
@@ -1897,6 +1898,38 @@ describe('useTabOperations.handleTabClose floating-window cleanup', () => {
     mockInspectLastTabClose.mockImplementation(() => Promise.resolve({ shouldPrompt: false } as unknown))
     mockCloseTab.mockReset()
     mockCloseTab.mockImplementation(() => Promise.resolve({}))
+  })
+
+  it('confirms an exact artifact close when the local tab record is stale', async () => {
+    const exactClose = vi.spyOn(userCRDTClient, 'closeArtifactViewer').mockResolvedValue(create(CloseArtifactViewerResponseSchema))
+    try {
+      await createRoot(async (dispose) => {
+        try {
+          const { mainTileId, ops, view } = setupWithFloatingWindow()
+          emitAddTab({
+            type: TabType.ARTIFACT,
+            id: 'stale-viewer',
+            tileId: mainTileId,
+            position: 'a',
+            workerId: 'w-1',
+          })
+          const viewer = view.getArtifactTab('stale-viewer')!
+          const submit = vi.fn().mockResolvedValue(undefined)
+          getCRDTBridge()!.submitConfirmed = submit
+
+          await expect(ops.handleTabClose(viewer)).resolves.toBe(true)
+          expect(submit).toHaveBeenCalledOnce()
+          expect(exactClose).toHaveBeenCalledExactlyOnceWith({ workerId: 'w-1', tabId: viewer.id })
+          expect(mockCloseTab).not.toHaveBeenCalled()
+        }
+        finally {
+          dispose()
+        }
+      })
+    }
+    finally {
+      exactClose.mockRestore()
+    }
   })
 
   it('cleans up the window from the committed close when a concurrent move has not reached this client', async () => {

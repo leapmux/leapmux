@@ -1,14 +1,117 @@
-import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { create, toBinary } from '@bufbuild/protobuf'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
-import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { MarkdownSegmentList } from '~/components/chat/MarkdownSegmentList'
+import { ArtifactAddressSchema, ArtifactKind, DiscoveredArtifactRevisionSchema, GetArtifactResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import { deferred, flush } from '~/test-support/async'
 import { ArtifactDelimited, ArtifactDelimitedTable } from './ArtifactDelimited'
 
 afterEach(() => vi.restoreAllMocks())
 
 describe('ArtifactDelimited', () => {
+  it('keeps selected fence text mounted through discovery and the table read', async () => {
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'selected-csv', revisionId: 'first' },
+      source: {
+        reference: { case: 'messageId', value: 'reply' },
+      },
+    })
+    const table = create(ArtifactReportTableSchema, {
+      id: 'table',
+      title: 'Timings',
+      columns: [
+        { id: 'job', label: 'Job' },
+      ],
+      rows: [
+        {
+          id: 'row-1',
+          cells: [
+            {
+              value: { case: 'text', value: 'Package' },
+            },
+          ],
+        },
+      ],
+    })
+    const bytes = toBinary(ArtifactReportTableSchema, table)
+    const response = create(GetArtifactResponseSchema, {
+      revision: {
+        address,
+        kind: ArtifactKind.CSV,
+        sha256: sha256(new TextEncoder().encode('Job,Seconds')),
+        sourceSize: 11n,
+      },
+      totalSize: BigInt(bytes.length),
+      representationSha256: sha256(bytes),
+      chunk: bytes,
+    })
+    const pending = deferred<typeof response>()
+    const get = vi.spyOn(workerArtifact, 'getArtifact').mockReturnValue(pending.promise)
+    const [observed, setObserved] = createSignal(false)
+    const [selecting, setSelecting] = createSignal(true)
+    const discovery = create(DiscoveredArtifactRevisionSchema, {
+      result: { case: 'revision', value: response.revision! },
+    })
+    render(() => (
+      <MarkdownSegmentList
+        blockKeyPrefix="reply"
+        segments={[
+          {
+            kind: 'table',
+            sourceHtml: '<pre>Job,Seconds</pre>',
+            artifact: {
+              kind: 'csv',
+              startByte: 0,
+              endByte: 11,
+              source: 'Job,Seconds',
+            },
+          },
+        ]}
+        context={{
+          textSelectionActive: selecting,
+          artifact: {
+            workerId: 'worker',
+            workspaceId: 'workspace',
+            messageId: 'reply',
+            messageSeq: 1n,
+            visible: () => true,
+            lookup: () => observed()
+              ? discovery
+              : undefined,
+            failed: () => false,
+            retry: vi.fn(),
+          },
+        }}
+      />
+    ))
+    const original = screen.getByText('Job,Seconds')
+    const range = document.createRange()
+    range.selectNodeContents(original)
+    const selection = document.getSelection()!
+    selection.addRange(range)
+    try {
+      setObserved(true)
+      await waitFor(() => expect(get).toHaveBeenCalledOnce())
+      pending.resolve(response)
+      await flush()
+      expect(screen.getByText('Job,Seconds')).toBe(original)
+      expect(selection.toString()).toBe('Job,Seconds')
+    }
+    finally {
+      selection.removeAllRanges()
+      setSelecting(false)
+    }
+    expect(await screen.findByRole('table', { name: 'Timings' })).toBeVisible()
+    const cell = screen.getByRole('cell', { name: 'Package' })
+    setSelecting(true)
+    setSelecting(false)
+    expect(screen.getByRole('cell', { name: 'Package' })).toBe(cell)
+  })
+
   it('keeps the original code and offers retry when the verified projection is unavailable', async () => {
     vi.spyOn(workerArtifact, 'getArtifact').mockRejectedValueOnce(new Error('Projection unavailable'))
     const address = create(ArtifactAddressSchema, {

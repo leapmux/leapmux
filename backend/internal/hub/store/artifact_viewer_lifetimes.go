@@ -31,6 +31,24 @@ type ArtifactViewerLifetimeStore interface {
 	ListRevoked(ctx context.Context, owner userid.UserID, workerID string, tabIDs []string) ([]string, error)
 }
 
+// RevokeLockedArtifactViewers returns the active viewers that the write revokes.
+// The caller must lock the supplied rows and revoke them in the same transaction.
+func RevokeLockedArtifactViewers[Row any](rows []Row, revoke func() error, lifetime func(Row) ArtifactViewerLifetime) ([]ArtifactViewerLifetime, error) {
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	if err := revoke(); err != nil {
+		return nil, err
+	}
+	result := make([]ArtifactViewerLifetime, 0, len(rows))
+	for _, row := range rows {
+		viewer := lifetime(row)
+		viewer.Revoked = true
+		result = append(result, viewer)
+	}
+	return result, nil
+}
+
 // LockArtifactViewerWorkspaces acquires the workspace locks in one order across
 // publication, moves, receipt-only closes and deletion. The caller must hold a
 // store transaction and check whether each locked workspace is still live.

@@ -1,3 +1,4 @@
+import { sha256 } from '@noble/hashes/sha2.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerFile } from '~/api/workerRpc'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
@@ -23,6 +24,7 @@ function response(content: Uint8Array, totalSize: bigint, modTime = MOD_TIME) {
     content,
     totalSize,
     modTime,
+    previewSha256: new Uint8Array(),
   }
 }
 
@@ -76,6 +78,28 @@ describe('readWorkerFile', () => {
     read.mockResolvedValue(response(bytes, BigInt(bytes.length)))
     expect((await readAll(bytes)).content).toEqual(bytes)
     expect(read).toHaveBeenCalledOnce()
+  })
+
+  it('verifies paged preview bytes even when a replacement keeps size and time', async () => {
+    const original = new TextEncoder().encode('<p>First report</p>')
+    const replacement = new TextEncoder().encode('<p>Other report</p>')
+    const size = BigInt(original.length)
+    const first = {
+      ...response(original.slice(0, 3), size),
+      previewSha256: sha256(original),
+    }
+    const open = () => readWorkerFile({
+      workerId: 'worker',
+      path: '/file.bin',
+      maxBytes: original.length,
+      verifyPreview: true,
+    })
+    read.mockResolvedValueOnce(first).mockResolvedValueOnce(response(original.slice(3), size))
+    expect(Array.from((await open()).content)).toEqual(Array.from(original))
+    expect(read.mock.calls[0]?.[1]).toMatchObject({ includePreviewDigest: true })
+
+    read.mockResolvedValueOnce(first).mockResolvedValueOnce(response(replacement.slice(3), size))
+    await expect(open()).rejects.toThrow('file changed while it was read')
   })
 
   it('reads the remaining pages in a bounded window and assembles them in order', async () => {

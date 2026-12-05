@@ -27,8 +27,9 @@ const CACHE_MAX_SIZE = 1024
 /**
  * The most characters (UTF-16 code units, as `String.length` counts them) that
  * the cached entries hold together, counting the source text (the key) and the
- * rendered document (the value) of each entry. Write every entry through
- * cacheMarkdownDocument, which keeps this limit.
+ * rendered document (the value) of each entry. The cache evicts old entries
+ * to keep this limit. It retains the entry it just wrote so a waiting row can
+ * pick up that render without sending another request.
  *
  * The entry count alone does not limit memory, because a body of any size
  * reaches this cache. A highlighted render measured about 9 times the length of
@@ -168,15 +169,7 @@ export function _getMarkdownCacheChars(): number {
   return markdownCache.totalCost
 }
 
-/**
- * Cache `doc` as the final render of `text`, at the most-recently-used end. Then
- * evict the least-recently-used entries until the cache keeps both of its limits.
- *
- * It never evicts the entry that it just wrote, even when that entry alone holds
- * more than MARKDOWN_CACHE_MAX_CHARS. A consumer waits for it and reads it after
- * the version bump. A miss there would dispatch the body again, and again after
- * each reply.
- */
+/** Use separate cache keys for ordinary Markdown and Markdown with artifact slots. */
 function markdownRenderKey(text: string, artifactBlocks: boolean): string {
   return `${artifactBlocks ? 'a' : 'm'}${text}`
 }

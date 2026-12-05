@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -14,6 +15,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/authscope"
+	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -120,6 +122,9 @@ func TestArtifactHistoryUsesOnlyTheAuthorizedReference(t *testing.T) {
 	require.NoError(t, tx.Commit())
 	forkFirst, err := svc.Queries.GetMessageByAgentIDAndSeq(t.Context(), db.GetMessageByAgentIDAndSeqParams{AgentID: "fork", Seq: first.GetOriginMessageSeq()})
 	require.NoError(t, err)
+	_, err = svc.DB.ExecContext(t.Context(), "UPDATE messages SET created_at = ? WHERE id = ?",
+		sqltime.NewSQLiteTime(time.Date(2024, time.January, 1, 0, 0, 0, 0, time.UTC)), forkFirst.ID)
+	require.NoError(t, err)
 
 	list := func(caller channel.Caller, address *leapmuxv1.ArtifactAddress) *leapmuxv1.ListArtifactRevisionsResponse {
 		t.Helper()
@@ -132,6 +137,13 @@ func TestArtifactHistoryUsesOnlyTheAuthorizedReference(t *testing.T) {
 	local := list(publisher, first.GetAddress()).GetRevisions()
 	require.Len(t, local, 1)
 	assert.EqualValues(t, 1, local[0].GetOrdinal())
+	localTab := list(publisher, pin).GetRevisions()
+	require.Len(t, localTab, 1)
+	assert.Equal(t, first.GetOriginMessageId(), localTab[0].GetOriginMessageId())
+	source := readArtifactTestSource(t, dispatcher, publisher, pin)
+	assert.True(t, proto.Equal(pin, source.GetRevision().GetAddress()))
+	assert.Equal(t, first.GetOriginMessageId(), source.GetOrigin().GetMessageId())
+	assert.Equal(t, publisher.SourceTabID, source.GetOrigin().GetAgentId())
 	forkAddress := &leapmuxv1.ArtifactAddress{Ref: first.GetAddress().GetRef(), Source: artifactMessageSource(forkFirst.ID)}
 	fromClone := list(reader, forkAddress).GetRevisions()
 	require.Len(t, fromClone, 2)
@@ -141,6 +153,8 @@ func TestArtifactHistoryUsesOnlyTheAuthorizedReference(t *testing.T) {
 
 	wrongFamily := &leapmuxv1.ArtifactAddress{Ref: other.GetAddress().GetRef(), Source: first.GetAddress().GetSource()}
 	otherVersion := &leapmuxv1.ArtifactAddress{Ref: second.GetAddress().GetRef(), Source: first.GetAddress().GetSource()}
+	otherPinnedVersion := &leapmuxv1.ArtifactAddress{Ref: second.GetAddress().GetRef(), Source: pin.GetSource()}
+	assert.Equal(t, []byte("update"), readArtifactTestSource(t, dispatcher, reader, otherPinnedVersion).GetChunk())
 	foreign := reader
 	foreign.UserID = userid.MustNew("other-owner")
 	noRead := reader
@@ -150,7 +164,7 @@ func TestArtifactHistoryUsesOnlyTheAuthorizedReference(t *testing.T) {
 		address *leapmuxv1.ArtifactAddress
 	}{
 		{reader, wrongFamily}, {publisher, forkAddress}, {publisher, otherVersion},
-		{publisher, pin}, {foreign, first.GetAddress()}, {noRead, first.GetAddress()},
+		{publisher, otherPinnedVersion}, {foreign, first.GetAddress()}, {noRead, first.GetAddress()},
 	} {
 		for _, rpc := range []struct {
 			procedure string

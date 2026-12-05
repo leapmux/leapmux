@@ -21,7 +21,6 @@ import (
 )
 
 const (
-	artifactDiscoveryChunkLimit    = 48 * 1024
 	artifactDiscoveryTransferLimit = contracts.MaxArtifactSourceBytes + 64*1024
 	maxArtifactDiscoveryTransfers  = 4
 	artifactDiscoveryIdleTimeout   = 60 * time.Second
@@ -119,7 +118,7 @@ func (svc *Service) stageArtifactDiscovery(ctx context.Context, caller channel.C
 		}
 		offset, data := chunk.GetOffset(), chunk.GetData()
 		received := uint64(len(stage.data))
-		if len(data) == 0 || len(data) > artifactDiscoveryChunkLimit || offset > received ||
+		if len(data) == 0 || len(data) > contracts.MaxArtifactDiscoveryChunkBytes || offset > received ||
 			uint64(len(data)) > uint64(cap(stage.data))-offset {
 			return nil, artifactInvalid("invalid artifact discovery chunk length or offset")
 		}
@@ -179,7 +178,7 @@ func (svc *Service) startArtifactDiscoveryTransfer(ctx context.Context, caller c
 func (svc *Service) loadDiscoveryBatch(caller channel.Caller, request *leapmuxv1.DiscoverArtifactsRequest) (*leapmuxv1.ArtifactDiscoveryBatch, func(), error) {
 	switch input := request.GetInput().(type) {
 	case *leapmuxv1.DiscoverArtifactsRequest_Batch:
-		if proto.Size(request) > artifactDiscoveryChunkLimit {
+		if proto.Size(request) > contracts.MaxArtifactDiscoveryChunkBytes {
 			return nil, nil, artifactInvalid("large discovery batches must use a staged transfer")
 		}
 		return input.Batch, func() {}, nil

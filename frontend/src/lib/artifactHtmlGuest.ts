@@ -1,12 +1,76 @@
 import type { QuickJSHandle, QuickJSRuntime } from 'quickjs-emscripten'
 import type { ParsedArtifactHtml } from './artifactHtmlParser'
-import type { PreviewDiagnostic, PreviewRequest, PreviewRequestIdentity, PreviewResponse, ProjectionControlValue, ProjectionPatch } from './artifactHtmlProtocol'
+import type { PreviewDiagnostic, PreviewRequest, PreviewRequestIdentity, PreviewResponse, ProjectionControlValue, ProjectionNode, ProjectionPatch } from './artifactHtmlProtocol'
 import { getQuickJS } from 'quickjs-emscripten'
 import { guestPrelude } from './artifactHtmlGuestPrelude'
 import { allowProjectionPatch, HTML_PREVIEW_LIMITS, projectionSelector, projectionUpdateTargets } from './artifactHtmlProtocol'
 
 const timerIdPattern = /^[1-9]\d{0,9}$/u
 const cleanDiagnostic = (value: string) => value.replaceAll(/[\r\n]+/gu, ' ').slice(0, 240)
+const inputNumber = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/iu
+
+function controlNumber(value: string | undefined): number | undefined {
+  if (value === undefined || !inputNumber.test(value))
+    return undefined
+  const number = Number(value)
+  return Number.isFinite(number)
+    ? number
+    : undefined
+}
+
+function fractionalDigits(value: number): number {
+  const [mantissa = '', exponent = '0'] = String(value).split('e')
+  const fraction = mantissa.split('.')[1] ?? ''
+  return Math.max(0, fraction.length - Number(exponent))
+}
+
+function normalizeInputValue(node: ProjectionNode, raw: string): string {
+  const attribute = (name: string) => node.attributes.find(item => item.name === name)?.value
+  const numberAttribute = (name: string) => {
+    const value = attribute(name)
+    return typeof value === 'string'
+      ? controlNumber(value.trim())
+      : undefined
+  }
+  const type = attribute('type')
+  if (type === 'number') {
+    return controlNumber(raw) === undefined
+      ? ''
+      : raw
+  }
+  if (type !== 'range') {
+    return type === 'checkbox'
+      ? raw
+      : raw.replaceAll(/[\r\n]/gu, '')
+  }
+
+  const minimum = numberAttribute('min')
+  const min = minimum ?? 0
+  const max = Math.max(min, numberAttribute('max') ?? 100)
+  const desired = Math.max(min, Math.min(max, controlNumber(raw) ?? (min / 2 + max / 2)))
+  const stepAttribute = attribute('step')
+  if (typeof stepAttribute === 'string' && stepAttribute.toLowerCase() === 'any')
+    return String(desired)
+
+  const stepValue = numberAttribute('step') ?? 1
+  const step = stepValue > 0
+    ? stepValue
+    : 1
+  const base = minimum ?? numberAttribute('value') ?? 0
+  const position = (desired - base) / step
+  if (!Number.isFinite(position))
+    return String(desired)
+  const precision = Math.min(100, Math.max(fractionalDigits(step), fractionalDigits(base)))
+  const atStep = (count: number) => Number((base + step * count).toFixed(precision))
+  let nearest = atStep(Math.round(position))
+  if (nearest > max)
+    nearest = atStep(Math.floor(position))
+  else if (nearest < min)
+    nearest = atStep(Math.ceil(position))
+  return String(nearest >= min && nearest <= max
+    ? nearest
+    : desired)
+}
 
 type GuestRequest = Extract<PreviewRequest, { type: 'start' | 'input' | 'timer' | 'motion' }>
 
@@ -25,6 +89,7 @@ export async function createArtifactHtmlGuest(
   runtime.setInterruptHandler(() => now() > deadline)
   const vm = runtime.newContext()
   const targets = projectionUpdateTargets(parsed.nodes)
+  const inputs = new Map(parsed.nodes.filter(node => node.tag === 'input').map(node => [node.id, node]))
   const waitingTimers = new Set<string>()
   let operation: PreviewRequestIdentity | undefined
   let patches: ProjectionPatch[] = []
@@ -82,6 +147,17 @@ export async function createArtifactHtmlGuest(
       if (target.acceptsText && text !== undefined) {
         patches.push({ nodeId, text })
         return vm.true
+      }
+    }
+    if (kind === 'input-value') {
+      const input = inputs.get(nodeId)
+      const raw = readGuestString(value, HTML_PREVIEW_LIMITS.stringLength)
+      if (input !== undefined && raw !== undefined) {
+        const normalized = normalizeInputValue(input, raw)
+        if (allowProjectionPatch(target.tag, 'value', normalized)) {
+          patches.push({ nodeId, attribute: 'value', value: normalized })
+          return vm.newString(normalized)
+        }
       }
     }
     if (kind === 'attribute') {
@@ -179,7 +255,7 @@ export async function createArtifactHtmlGuest(
       attributes: attributes.filter(attribute => attribute.name !== 'src'),
     }))
     // Construct the JSON value through the realm's own JSON parser before any
-    // authored code can replace it. No host object is visible to the guest.
+    // the document script can replace it. The guest receives plain JSON values.
     const json = vm.evalCode(`JSON.parse(${JSON.stringify(JSON.stringify(input))})`, 'preview-projection.js', { type: 'global' })
     if (json.error) {
       setup.value.dispose()
@@ -237,7 +313,7 @@ export async function createArtifactHtmlGuest(
     failure = undefined
     sourceLine = undefined
     // The host watchdog also covers initialization of the virtual document.
-    // Charge only the authored scripts and jobs to their evaluation slice.
+    // Charge scripts from the document and their jobs to the evaluation slice.
     deadline = request.type === 'start'
       ? Infinity
       : now() + HTML_PREVIEW_LIMITS.sliceMs

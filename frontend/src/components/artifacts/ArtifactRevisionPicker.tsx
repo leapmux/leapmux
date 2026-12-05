@@ -19,6 +19,15 @@ function describeRevisionCandidate(candidate: ArtifactRevisionCandidate): string
     : `${message}, block ${candidate.position}`
 }
 
+function addressForCandidate(candidate: ArtifactRevisionCandidate, ref = candidate.ref): ArtifactAddress {
+  return create(ArtifactAddressSchema, {
+    ref,
+    source: {
+      reference: { case: 'messageId', value: candidate.messageId },
+    },
+  })
+}
+
 export function ArtifactRevisionPicker(props: {
   target: { kind: 'base', revision: ArtifactRevision, address: ArtifactAddress } | { kind: 'candidate', candidate: ArtifactRevisionCandidate }
   workerId: string
@@ -30,6 +39,8 @@ export function ArtifactRevisionPicker(props: {
   const [selectedId, setSelectedId] = createSignal<string>()
   const [saving, setSaving] = createSignal(false)
   const [error, setError] = createSignal('')
+  const [head, setHead] = createSignal<ArtifactRevision>()
+  const [loadingBase, setLoadingBase] = createSignal(false)
   const queue = () => workspaceArtifactDiscovery(props.workspaceId)
   const choices = createMemo(() => {
     const target = props.target
@@ -63,27 +74,81 @@ export function ArtifactRevisionPicker(props: {
     return choices().filter(candidate => label(candidate).toLocaleLowerCase().includes(query)).slice(0, 50)
   })
   const selection = () => choices().find(candidate => candidate.ref.revisionId === selectedId())
+  const baseAddress = createMemo(() => {
+    if (props.target.kind === 'base')
+      return props.target.address
+    const choice = selection()
+    const ref = head()?.address?.ref
+    if (choice && ref?.revisionId && ref.artifactId === choice.ref.artifactId)
+      return addressForCandidate(choice, ref)
+    return undefined
+  })
+  const selectedLabel = () => {
+    const choice = selection()
+    if (!choice) {
+      return props.target.kind === 'base'
+        ? 'Choose a candidate'
+        : 'Choose a base revision'
+    }
+    const latest = head()
+    if (!latest || latest.address?.ref?.revisionId === choice.ref.revisionId)
+      return label(choice)
+    const title = `${latest.title} v${latest.ordinal}`
+    return latest.originMessageSeq > 0n
+      ? `${title} · message ${latest.originMessageSeq}`
+      : title
+  }
   const controller = new AbortController()
   let menu: HTMLElement | undefined
-  onCleanup(() => controller.abort())
+  let baseRequest: AbortController | undefined
+  onCleanup(() => {
+    controller.abort()
+    baseRequest?.abort()
+  })
+
+  async function choose(candidate: ArtifactRevisionCandidate) {
+    setSelectedId(candidate.ref.revisionId)
+    menu?.hidePopover()
+    setError('')
+    if (props.target.kind === 'base')
+      return
+    baseRequest?.abort()
+    const request = new AbortController()
+    baseRequest = request
+    setHead(undefined)
+    setLoadingBase(true)
+    try {
+      const response = await workerArtifact.listArtifactRevisions(props.workerId, {
+        address: addressForCandidate(candidate),
+        limit: 1,
+      }, { signal: request.signal })
+      if (request.signal.aborted)
+        return
+      const latest = response.revisions[0]
+      if (!latest?.address?.ref?.revisionId || latest.address.ref.artifactId !== candidate.ref.artifactId)
+        throw new Error('The current base revision is unavailable.')
+      setHead(latest)
+    }
+    catch {
+      if (!request.signal.aborted)
+        setError('Could not read the current base revision. Choose the base again to retry.')
+    }
+    finally {
+      if (!request.signal.aborted)
+        setLoadingBase(false)
+    }
+  }
 
   async function save() {
     const selected = selection()
-    if (selected === undefined || saving())
+    const base = baseAddress()
+    if (selected === undefined || base === undefined || saving())
       return
     const workerId = props.workerId
     const target = props.target
     const candidate = target.kind === 'candidate'
       ? target.candidate
       : selected
-    const base = target.kind === 'base'
-      ? target.address
-      : create(ArtifactAddressSchema, {
-          ref: selected.ref,
-          source: {
-            reference: { case: 'messageId', value: selected.messageId },
-          },
-        })
     setSaving(true)
     setError('')
     try {
@@ -123,11 +188,7 @@ export function ArtifactRevisionPicker(props: {
             popoverRef={(element) => { menu = element }}
             trigger={trigger => (
               <button type="button" class="outline" disabled={saving()} {...trigger}>
-                {selection()
-                  ? label(selection()!)
-                  : props.target.kind === 'base'
-                    ? 'Choose a candidate'
-                    : 'Choose a base revision'}
+                {selectedLabel()}
               </button>
             )}
           >
@@ -140,20 +201,18 @@ export function ArtifactRevisionPicker(props: {
                     label={label(candidate)}
                     revealClippedLabel
                     checked={selectedId() === candidate.ref.revisionId}
-                    onSelect={() => {
-                      setSelectedId(candidate.ref.revisionId)
-                      menu?.hidePopover()
-                    }}
+                    onSelect={() => void choose(candidate)}
                   />
                 )}
               </For>
             </div>
           </DropdownMenu>
         </Show>
+        <Show when={loadingBase()}><p role="status">Loading the current base revision…</p></Show>
         <Show when={error()}><p role="alert">{error()}</p></Show>
         <div class={artifactToolbar}>
           <button type="button" disabled={saving()} onClick={() => props.close()}>Cancel</button>
-          <button type="button" disabled={selection() === undefined || saving()} onClick={() => void save()}>Save revision</button>
+          <button type="button" disabled={selection() === undefined || baseAddress() === undefined || saving()} onClick={() => void save()}>Save revision</button>
         </div>
       </div>
     </Dialog>

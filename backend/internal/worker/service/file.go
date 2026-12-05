@@ -3,6 +3,7 @@ package service
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -162,6 +163,10 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 		offset := r.GetOffset()
 		limit := svc.readLimit(r.GetLimit(), sender)
+		if r.GetIncludePreviewDigest() {
+			sendFilePreviewSnapshot(sender, f, info, filePath, offset, limit)
+			return
+		}
 
 		// meta_only_if_truncated: when the file would be truncated by the
 		// read window, return total_size with an empty content payload so
@@ -169,7 +174,7 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 		// without paying for the bytes. Lets the file viewer collapse a
 		// StatFile + ReadFile pair into one round trip.
 		if r.GetMetaOnlyIfTruncated() && totalSize > offset+limit {
-			sendMetadataProtoResponse(sender, leapmuxv1connect.WorkerFileServiceReadFileProcedure, &leapmuxv1.ReadFileResponse{
+			sendProtoResponse(sender, &leapmuxv1.ReadFileResponse{
 				Path:      filePath,
 				Content:   nil,
 				TotalSize: totalSize,
@@ -192,7 +197,7 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 			return
 		}
 
-		sendMetadataProtoResponse(sender, leapmuxv1connect.WorkerFileServiceReadFileProcedure, &leapmuxv1.ReadFileResponse{
+		sendProtoResponse(sender, &leapmuxv1.ReadFileResponse{
 			Path:      filePath,
 			Content:   buf[:n],
 			TotalSize: totalSize,
@@ -222,7 +227,38 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerFileSearchHandlers(d, svc)
 }
 
-// sendFileError maps a filesystem open or stat error to its RPC error response.
+func sendFilePreviewSnapshot(sender channel.ResponseWriter, file *os.File, info fs.FileInfo, path string, offset, limit int64) {
+	if !info.Mode().IsRegular() {
+		sendInvalidArgument(sender, "file preview requires a regular file")
+		return
+	}
+	response := &leapmuxv1.ReadFileResponse{Path: path, TotalSize: info.Size(), ModTime: formatModTime(info.ModTime())}
+	if info.Size() > contracts.MaxArtifactMarkupBytes {
+		sendProtoResponse(sender, response)
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(file, contracts.MaxArtifactMarkupBytes+1))
+	if err != nil {
+		sendReadFileError(sender, "failed to read file", err)
+		return
+	}
+	current, err := file.Stat()
+	if err != nil {
+		sendReadFileError(sender, "failed to stat file", err)
+		return
+	}
+	if int64(len(data)) != info.Size() || current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) {
+		_ = sender.SendError(int32(codes.Aborted), "the file changed while it was read")
+		return
+	}
+	digest := sha256.Sum256(data)
+	start := min(max(offset, 0), int64(len(data)))
+	response.Content = data[start : start+min(limit, int64(len(data))-start)]
+	response.PreviewSha256 = digest[:]
+	sendProtoResponse(sender, response)
+}
+
+// sendReadFileError maps a filesystem error and logs only its operation and status.
 func sendReadFileError(sender channel.ResponseWriter, operation string, err error) {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -236,6 +272,7 @@ func sendReadFileError(sender channel.ResponseWriter, operation string, err erro
 	}
 }
 
+// sendFileError maps a filesystem open or stat error to its RPC error response.
 func sendFileError(sender channel.ResponseWriter, op, filePath string, err error) {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

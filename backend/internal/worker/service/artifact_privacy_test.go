@@ -49,6 +49,17 @@ func TestArtifactAndFileRPCLogsOmitDistinctPrivateData(t *testing.T) {
 	assert.Contains(t, malformed.errors[0].message, "invalid request")
 	fetched := readArtifactTestSource(t, dispatcher, reader, initial.GetRevision().GetAddress())
 	assert.Contains(t, string(fetched.GetChunk()), sourceMarker)
+	viewerID := "PrivateArtifactViewerMarker"
+	address := pinArtifactForTest(t, svc, dispatcher, reader, viewerID, initial.GetRevision().GetAddress())
+	var replay leapmuxv1.RegisterTabPayloadResponse
+	registerViewer := leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure
+	callArtifactRPC(t, dispatcher, reader, registerViewer,
+		artifactViewerTestRequest(viewerID, initial.GetRevision().GetAddress()), &replay)
+	require.Equal(t, viewerID, replay.GetPublication().GetTab().GetTabId())
+	var viewer leapmuxv1.GetTabPayloadResponse
+	getViewer := leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure
+	callArtifactRPC(t, dispatcher, reader, getViewer, &leapmuxv1.GetTabPayloadRequest{TabId: viewerID}, &viewer)
+	require.True(t, proto.Equal(address, viewer.GetPayload().GetArtifact()))
 
 	row := seedArtifactMessage(t, svc, publisher.SourceTabID, "discovery-source")
 	const blockMarker = "DirectDiscoveryDataMarker"
@@ -121,14 +132,17 @@ func TestArtifactAndFileRPCLogsOmitDistinctPrivateData(t *testing.T) {
 	assert.NotContains(t, gitFailure.errors[0].message, fileMarker)
 	output := logs.String()
 	for _, method := range []string{publish, staging, leapmuxv1connect.WorkerArtifactServiceGetArtifactProcedure,
-		leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure, fileRead, gitRead} {
+		leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure,
+		registerViewer, getViewer, fileRead, gitRead} {
 		assert.Contains(t, output, "method="+method)
 	}
 	assert.Contains(t, output, "private request")
 	assert.Contains(t, output, "private response")
 	assert.Contains(t, output, "read git file failed")
 	for _, marker := range []string{titleMarker, sourceMarker, reportFieldMarker, malformedMarker, blockMarker, stageMarker,
-		refusedStageMarker, fileMarker, headMarker, workingMarker, errorPathMarker} {
+		refusedStageMarker, fileMarker, headMarker, workingMarker, errorPathMarker, viewerID,
+		address.GetRef().GetArtifactId(), address.GetRef().GetRevisionId(), initial.GetRevision().GetOriginMessageId()} {
+		require.NotEmpty(t, marker)
 		assert.NotContains(t, output, marker)
 	}
 }

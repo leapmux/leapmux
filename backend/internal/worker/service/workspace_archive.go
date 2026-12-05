@@ -21,15 +21,14 @@ import (
 type archiveTabSet struct {
 	agents    []string
 	terminals []string
-	// payloads holds the FILE and IMAGE tabs, as (owner, id) pairs.
+	// payloads holds FILE, IMAGE and ARTIFACT tabs as (owner, id) pairs.
 	//
 	// worker_tab_payloads uses (user_id, tab_id) as its primary key, so both
 	// fields identify the row to exclude. An ID alone could match another
 	// account's payload. Agent and terminal tables use global ID primary keys.
 	//
-	// Such a tab owns no process, so nothing pauses or stops for it. The flag
-	// exists only so the quake reference count can tell a viewer the user can
-	// still reach from one nobody can open the panel from.
+	// The archive flag excludes file and image tabs from quake reference counts
+	// and disallows creating new artifact viewers from archived sources.
 	payloads []payloadTabRef
 }
 
@@ -307,14 +306,8 @@ func archiveTabIDs(owner userid.UserID, tabs []*leapmuxv1.TabIdent) (archiveTabS
 				set.terminals = append(set.terminals, tab.GetTabId())
 			}
 		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
-			// Payload-backed tabs own no process, so they take no teardown --
-			// but they DO take the flag, because they are references for the
-			// quake reference count and an archived tab is not a live one.
-			//
-			// REFUSED without an owner, rather than written with a blank one: a
-			// blank user_id matches no row on a write and another account's row
-			// on a read, so a caller that forgot the owner must hear about it
-			// rather than have its request half-applied.
+			// Payload-backed tabs take the archive flag. The payload row's
+			// composite key requires the owner on both reads and writes.
 			if owner.IsZero() {
 				return archiveTabSet{}, fmt.Errorf("tab %q is payload-backed and needs an owner", tab.GetTabId())
 			}

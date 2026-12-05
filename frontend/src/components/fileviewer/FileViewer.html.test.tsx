@@ -1,11 +1,14 @@
 import type { FileViewMode } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
+import { Code } from '@connectrpc/connect'
+import { sha256 } from '@noble/hashes/sha2.js'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal, onCleanup } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerFile, workerGit } from '~/api/workerRpc'
 import { FileInfoSchema, ReadFileResponseSchema, StatFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
 import { GitFileRef, ReadGitFileResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { ChannelError } from '~/lib/channelError'
 import { platformBridgeFileSaveStubs } from '~/test-support/saveActionsMocks'
 import { FileViewer } from './FileViewer'
 
@@ -44,66 +47,78 @@ vi.mock('~/components/artifacts/ArtifactHtmlPreview', () => ({
   },
 }))
 
+function workingPreview(markup: string, modTime: string) {
+  const content = new TextEncoder().encode(markup)
+  return create(ReadFileResponseSchema, {
+    content,
+    totalSize: BigInt(content.length),
+    modTime,
+    previewSha256: sha256(content),
+  })
+}
+
 describe('FileViewer HTML', () => {
   afterEach(() => {
     vi.resetAllMocks()
     vi.useRealTimers()
   })
 
+  it('keeps a running Working preview through a transient file check failure', async () => {
+    vi.useFakeTimers()
+    const markup = '<p>Current report</p>'
+    vi.mocked(workerFile.readFile)
+      .mockResolvedValueOnce(workingPreview(markup, 'current'))
+      .mockRejectedValueOnce(new ChannelError('rpc', 'Worker temporarily unavailable', { code: Code.Unavailable }))
+      .mockResolvedValue(workingPreview(markup, 'current'))
+    render(() => <FileViewer workerId="w1" filePath="/repo/index.html" visible />)
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Preview' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
+    const preview = screen.getByRole('status')
+
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(workerFile.readFile).toHaveBeenCalledTimes(3)
+    expect(retirePreview).not.toHaveBeenCalled()
+    expect(screen.getByRole('status')).toBe(preview)
+  })
+
   it('retires the old Working preview when the same path changes and opens the new bytes in Source', async () => {
     vi.useFakeTimers()
     const oldMarkup = '<p>old bytes</p>'
     const newMarkup = '<p>new bytes</p>'
-    const bytes = new TextEncoder()
     vi.mocked(workerFile.readFile)
-      .mockResolvedValueOnce(create(ReadFileResponseSchema, {
-        content: bytes.encode(oldMarkup),
-        totalSize: BigInt(oldMarkup.length),
-        modTime: 'old',
-      }))
-      .mockResolvedValueOnce(create(ReadFileResponseSchema, {
-        content: bytes.encode(newMarkup),
-        totalSize: BigInt(newMarkup.length),
-        modTime: 'new',
-      }))
-    vi.mocked(workerFile.statFile).mockResolvedValue(create(StatFileResponseSchema, {
-      info: create(FileInfoSchema, {
-        size: BigInt(newMarkup.length),
-        modTime: 'new',
-      }),
-    }))
+      .mockResolvedValueOnce(workingPreview(oldMarkup, 'same'))
+      .mockResolvedValue(workingPreview(newMarkup, 'same'))
     render(() => <FileViewer workerId="w1" filePath="/repo/index.html" visible />)
     await waitFor(() => expect(screen.getByRole('radio', { name: 'Preview' })).toBeEnabled())
     fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
     expect(screen.getByRole('status')).toHaveTextContent(oldMarkup)
 
     await vi.advanceTimersByTimeAsync(1000)
-    expect(workerFile.statFile).toHaveBeenCalledWith('w1', { path: '/repo/index.html' }, expect.objectContaining({
+    expect(workerFile.readFile).toHaveBeenNthCalledWith(2, 'w1', {
+      path: '/repo/index.html',
+      limit: 1n,
+      includePreviewDigest: true,
+    }, expect.objectContaining({
       signal: expect.any(AbortSignal),
     }))
     expect(retirePreview).toHaveBeenCalledOnce()
     await waitFor(() => expect(screen.getByRole('radio', { name: 'Source' })).toHaveAttribute('aria-checked', 'true'))
     fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
     expect(screen.getByRole('status')).toHaveTextContent(newMarkup)
-    expect(workerFile.readFile).toHaveBeenCalledTimes(2)
+    expect(workerFile.readFile).toHaveBeenCalledTimes(3)
   })
 
-  it('keeps checking a visible Working file after both a stat and its replacement read fail', async () => {
+  it('keeps checking a visible Working file after it disappears', async () => {
     vi.useFakeTimers()
     const oldMarkup = '<p>Before removal</p>'
     const newMarkup = '<p>After recovery</p>'
-    const encode = (markup: string, modTime: string) => create(ReadFileResponseSchema, {
-      content: new TextEncoder().encode(markup),
-      totalSize: BigInt(markup.length),
-      modTime,
-    })
     vi.mocked(workerFile.readFile)
-      .mockResolvedValueOnce(encode(oldMarkup, 'before'))
+      .mockResolvedValueOnce(workingPreview(oldMarkup, 'before'))
+      .mockRejectedValueOnce(new ChannelError('rpc', 'Working file is missing', { code: Code.NotFound }))
       .mockRejectedValueOnce(new Error('Working file is missing'))
-      .mockResolvedValueOnce(encode(newMarkup, 'after'))
+      .mockResolvedValueOnce(workingPreview(newMarkup, 'after'))
     vi.mocked(workerFile.statFile)
-      .mockRejectedValueOnce(new Error('Working stat failed'))
-      .mockRejectedValueOnce(new Error('Working stat failed again'))
+      .mockRejectedValueOnce(new ChannelError('rpc', 'Worker temporarily unavailable', { code: Code.Unavailable }))
       .mockResolvedValue(create(StatFileResponseSchema, {
         info: create(FileInfoSchema, {
           size: BigInt(newMarkup.length),
@@ -119,13 +134,13 @@ describe('FileViewer HTML', () => {
     expect(retirePreview).toHaveBeenCalledOnce()
     expect(screen.getByText('Working file is missing')).toBeVisible()
     await vi.advanceTimersByTimeAsync(1000)
-    expect(workerFile.readFile).toHaveBeenCalledTimes(2)
+    expect(workerFile.readFile).toHaveBeenCalledTimes(3)
     await vi.advanceTimersByTimeAsync(1000)
-    expect(workerFile.statFile).toHaveBeenCalledTimes(3)
+    expect(workerFile.statFile).toHaveBeenCalledTimes(2)
     expect(screen.getByRole('radio', { name: 'Source' })).toHaveAttribute('aria-checked', 'true')
     fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
     expect(screen.getByRole('status')).toHaveTextContent(newMarkup)
-    expect(workerFile.readFile).toHaveBeenCalledTimes(3)
+    expect(workerFile.readFile).toHaveBeenCalledTimes(4)
   })
 
   it('shows HEAD and Staged HTML while the Working copy is missing', async () => {

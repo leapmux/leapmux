@@ -246,12 +246,12 @@ export function detectFileViewModeFromExt(ext: string, content: Uint8Array): Fil
     return 'image'
   if (isMarkdownExt(ext))
     return 'markdown'
-  if (isHtmlExt(ext))
-    return 'html'
   if (sniffRasterImageMime(content) !== undefined)
     return 'image'
   if (isBinaryContent(content))
     return 'binary'
+  if (isHtmlExt(ext))
+    return 'html'
   return 'text'
 }
 

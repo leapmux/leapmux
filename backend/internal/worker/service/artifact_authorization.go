@@ -25,10 +25,10 @@ func (svc *Service) authorizeArtifactViewerCreation(ctx context.Context, q *db.Q
 	if !canWriteArtifactViewer(caller) {
 		return errArtifactAccess
 	}
-	if err := svc.authorizeArtifactAddressFor(ctx, q, caller, address, false); err != nil {
+	if _, err := svc.authorizeArtifactAddressFor(ctx, q, caller, address, artifactLaunch{}); err != nil {
 		return err
 	}
-	if _, err := loadArtifactRevision(ctx, q, caller.UserID.String(), address.GetRef()); err != nil {
+	if _, err := loadArtifactRevisionMetadata(ctx, q, caller.UserID.String(), address.GetRef()); err != nil {
 		return err
 	}
 	return checkArtifactViewerWorkspace(ctx, q, caller.UserID.String(), address)
@@ -52,7 +52,7 @@ func checkArtifactViewerWorkspace(ctx context.Context, q *db.Queries, owner stri
 	if err != nil {
 		return err
 	}
-	agent, err := q.GetAgentByID(ctx, row.Message.AgentID)
+	agent, err := q.GetAgentByID(ctx, row.AgentID)
 	if err != nil {
 		return err
 	}
@@ -62,15 +62,23 @@ func checkArtifactViewerWorkspace(ctx context.Context, q *db.Queries, owner stri
 	return nil
 }
 
-func (r *cleanupRegistry) matchesArtifactLaunchLocked(caller channel.Caller) bool {
-	return caller.LocalControl && caller.RelayWorkerID == "" && caller.SourceTabID != "" &&
-		caller.ControlLaunchID != "" && r.m[caller.SourceTabID].launchID == caller.ControlLaunchID
+type artifactLaunch struct{ agentID string }
+
+func (r *cleanupRegistry) artifactLaunchLocked(caller channel.Caller) artifactLaunch {
+	if caller.LocalControl && caller.RelayWorkerID == "" && caller.SourceTabID != "" &&
+		caller.ControlLaunchID != "" && r.m[caller.SourceTabID].launchID == caller.ControlLaunchID {
+		return artifactLaunch{agentID: caller.SourceTabID}
+	}
+	return artifactLaunch{}
 }
 
-func (svc *Service) matchesArtifactLaunch(caller channel.Caller) bool {
+func (svc *Service) artifactLaunch(caller channel.Caller) artifactLaunch {
+	if !caller.LocalControl {
+		return artifactLaunch{}
+	}
 	svc.agentCleanups.mu.Lock()
 	defer svc.agentCleanups.mu.Unlock()
-	return svc.agentCleanups.matchesArtifactLaunchLocked(caller)
+	return svc.agentCleanups.artifactLaunchLocked(caller)
 }
 
 // authorizeArtifactAddress checks the message or saved tab that supplies access
@@ -81,48 +89,68 @@ func (svc *Service) authorizeArtifactAddress(
 	caller channel.Caller,
 	address *leapmuxv1.ArtifactAddress,
 ) error {
-	local := caller.LocalControl && svc.matchesArtifactLaunch(caller)
-	return svc.authorizeArtifactAddressFor(ctx, q, caller, address, local)
+	_, err := svc.authorizeArtifactAddressFor(ctx, q, caller, address, svc.artifactLaunch(caller))
+	return err
 }
 
-// authorizeArtifactAddressFor lets publication provide a launch match while
-// its caller already holds the launch registry lock through the transaction.
+// authorizeArtifactAddressFor returns the exact transcript origin for local
+// agents. A direct owner proves access to the family through the selected source.
 func (svc *Service) authorizeArtifactAddressFor(
 	ctx context.Context,
 	q *db.Queries,
 	caller channel.Caller,
 	address *leapmuxv1.ArtifactAddress,
-	currentLocalLaunch bool,
-) error {
+	launch artifactLaunch,
+) (*leapmuxv1.ArtifactOrigin, error) {
 	ref, source := address.GetRef(), address.GetSource()
 	if caller.UserID.IsZero() || !caller.UserID.MatchesUser(svc.RegisteredBy()) ||
 		ref.GetArtifactId() == "" || ref.GetRevisionId() == "" {
-		return errArtifactAccess
+		return nil, errArtifactAccess
 	}
 	direct := isDirectArtifactCaller(caller)
-	if !direct && !currentLocalLaunch {
-		return errArtifactAccess
+	if !direct && (launch.agentID == "" || launch.agentID != caller.SourceTabID) {
+		return nil, errArtifactAccess
 	}
-	var err error
+	owner := caller.UserID.String()
+	var messageID string
 	switch path := source.GetReference().(type) {
 	case *leapmuxv1.ArtifactSource_MessageId:
-		check := db.GetArtifactMessageAccessParams{
-			OwnerUserID: caller.UserID.String(), ArtifactID: ref.ArtifactId, MessageID: path.MessageId,
+		if path.MessageId == "" {
+			return nil, errArtifactAccess
 		}
-		if !direct {
-			check.AgentID, check.RevisionID = caller.SourceTabID, ref.RevisionId
+		if direct {
+			_, err := q.GetArtifactMessageAccess(ctx, db.GetArtifactMessageAccessParams{
+				OwnerUserID: owner, ArtifactID: ref.ArtifactId, MessageID: path.MessageId,
+			})
+			return nil, artifactSourceAccessError(err)
 		}
-		_, err = q.GetArtifactMessageAccess(ctx, check)
+		messageID = path.MessageId
 	case *leapmuxv1.ArtifactSource_TabId:
-		if !direct {
-			return errArtifactAccess
-		}
-		_, err = q.GetArtifactTabAccess(ctx, db.GetArtifactTabAccessParams{
-			UserID: caller.UserID.String(), ArtifactID: ref.ArtifactId, TabID: path.TabId,
+		pin, err := q.GetArtifactTabAccess(ctx, db.GetArtifactTabAccessParams{
+			UserID: owner, ArtifactID: ref.ArtifactId, TabID: path.TabId,
 		})
+		if err != nil || direct {
+			return nil, artifactSourceAccessError(err)
+		}
+		// A saved tab identifies a candidate revision for local control. The
+		// launching agent must still have its own exact occurrence below.
+		if pin.RevisionID != ref.RevisionId {
+			return nil, errArtifactAccess
+		}
 	default:
-		return errArtifactAccess
+		return nil, errArtifactAccess
 	}
+	row, err := q.FindOwnArtifactRevisionOrigin(ctx, db.FindOwnArtifactRevisionOriginParams{
+		OwnerUserID: owner, ArtifactID: ref.ArtifactId, RevisionID: ref.RevisionId,
+		AgentID: launch.agentID, MessageID: messageID,
+	})
+	if err != nil {
+		return nil, artifactSourceAccessError(err)
+	}
+	return &leapmuxv1.ArtifactOrigin{AgentId: row.AgentID, MessageId: row.ID, MessageSeq: row.Seq}, nil
+}
+
+func artifactSourceAccessError(err error) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return errArtifactAccess
 	}
@@ -133,6 +161,14 @@ func loadArtifactRevision(ctx context.Context, q *db.Queries, owner string, ref 
 	row, err := q.GetArtifactRevision(ctx, db.GetArtifactRevisionParams{OwnerUserID: owner, ID: ref.GetRevisionId()})
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && row.ArtifactRevision.ArtifactID != ref.GetArtifactId()) {
 		return db.GetArtifactRevisionRow{}, errArtifactAccess
+	}
+	return row, err
+}
+
+func loadArtifactRevisionMetadata(ctx context.Context, q *db.Queries, owner string, ref *leapmuxv1.ArtifactRef) (db.GetArtifactRevisionMetadataRow, error) {
+	row, err := q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: owner, ID: ref.GetRevisionId()})
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && row.ArtifactRevision.ArtifactID != ref.GetArtifactId()) {
+		return db.GetArtifactRevisionMetadataRow{}, errArtifactAccess
 	}
 	return row, err
 }

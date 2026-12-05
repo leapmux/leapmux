@@ -70,8 +70,8 @@ func newArtifactReviseCommand() *cobra.Command {
 		Use: "revise <artifact>", Short: "Publish a revision from an exact base in the current agent turn", Mutates: true,
 		Long: `Pass exactly one of --source-message and --source-tab to identify the base.
 The Worker requires an exact source message from the current agent's
-transcript on this local route. The Worker accepts saved tabs only on
-direct owner reads.
+transcript on this local route. Use --source-tab to identify the exact base
+when the current agent also has that revision in its transcript.
 
 Run this command in an agent tab with LEAPMUX_ARTIFACTS=1. The command uses
 its local socket and token. It rejects --hub, --ssh, and --via-worker.
@@ -243,8 +243,10 @@ func newArtifactGetCommand() *cobra.Command {
 	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use: "get <artifact>", Short: "Download the original bytes of an exact artifact revision",
 		Long: `Pass exactly one of --source-message and --source-tab. A read from an agent
-tab requires an exact source message in that agent's transcript. A read
-using a saved tab requires a direct owner session to the Worker.
+tab requires an exact occurrence of the revision in that agent's transcript.
+Use --source-tab to select the exact saved revision when the agent has that
+occurrence. A direct owner session can use the saved tab to read any version
+in its artifact family.
 
 The command verifies the full download before writing any bytes. A successful
 --output path replaces that file. Use --output - for raw bytes on stdout.`,

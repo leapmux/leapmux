@@ -86,7 +86,7 @@ export function isCodeFenceClosed(source: string, node: Code, requireExplicit = 
     return !requireExplicit
 
   const slice = source.slice(startOffset, endOffset)
-  const lines = slice.split(/\r?\n/)
+  const lines = slice.split(/\r\n?|\n/u)
   const openingMatch = OPENING_FENCE_RE.exec(lines[0] ?? '')
   if (!openingMatch)
     return !requireExplicit
@@ -99,7 +99,7 @@ export function isCodeFenceClosed(source: string, node: Code, requireExplicit = 
   // 4-space-indented literal fence marker at EOF stays inside `node.value`.
   const valueLineCount = node.value === ''
     ? 0
-    : node.value.split(/\r?\n/).length
+    : node.value.split(/\r\n?|\n/u).length
   if (lines.length >= Math.max(2, valueLineCount + 2)) {
     const closingRe = new RegExp(`^[ \\t>]*${fenceChar}{${openingLen},}[ \\t]*$`)
     if (closingRe.test(lines[lines.length - 1]!))
@@ -118,7 +118,7 @@ export function isCodeFenceClosed(source: string, node: Code, requireExplicit = 
 
   const lineStart = startOffset === 0
     ? 0
-    : source.lastIndexOf('\n', startOffset - 1) + 1
+    : Math.max(source.lastIndexOf('\n', startOffset - 1), source.lastIndexOf('\r', startOffset - 1)) + 1
   const inBlockquote = source.slice(lineStart, startOffset).includes('>')
   if (!inBlockquote)
     return !/^[ \t\r\n]*$/.test(tail)

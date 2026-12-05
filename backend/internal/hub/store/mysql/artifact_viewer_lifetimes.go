@@ -83,21 +83,15 @@ func (s *artifactViewerLifetimeStore) RevokeWorkspace(ctx context.Context, owner
 	rows, err := s.conn.q.LockActiveArtifactViewersInWorkspace(ctx, gendb.LockActiveArtifactViewersInWorkspaceParams{
 		UserID: owner.String(), WorkspaceID: workspaceID,
 	})
-	if err != nil || len(rows) == 0 {
+	if err != nil {
 		return nil, s.conn.queryError(err)
 	}
-	if err := s.conn.q.RevokeArtifactViewersInWorkspace(ctx, gendb.RevokeArtifactViewersInWorkspaceParams{
-		UserID: owner.String(), WorkspaceID: workspaceID,
-	}); err != nil {
-		return nil, s.conn.queryError(err)
-	}
-	result := make([]store.ArtifactViewerLifetime, 0, len(rows))
-	for _, row := range rows {
-		viewer := artifactViewerLifetime(row)
-		viewer.Revoked = true
-		result = append(result, viewer)
-	}
-	return result, nil
+	viewers, err := store.RevokeLockedArtifactViewers(rows, func() error {
+		return s.conn.q.RevokeArtifactViewersInWorkspace(ctx, gendb.RevokeArtifactViewersInWorkspaceParams{
+			UserID: owner.String(), WorkspaceID: workspaceID,
+		})
+	}, artifactViewerLifetime)
+	return viewers, s.conn.queryError(err)
 }
 
 func (s *artifactViewerLifetimeStore) ListRevoked(ctx context.Context, owner userid.UserID, workerID string, tabIDs []string) ([]string, error) {

@@ -1,31 +1,35 @@
 import type { JSX } from 'solid-js'
+import type { InspectedArtifactRaster } from './artifactRasterSource'
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, Show } from 'solid-js'
-import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
-import { inspectArtifactRaster, withinRasterLimits } from './artifactRasterSource'
+import { useDocumentVisibility } from '~/lib/documentVisibility'
+import { usePrefersReducedMotion } from '~/lib/prefersReducedMotion'
+import { withinRasterLimits } from './artifactRasterSource'
 import { artifactImage, artifactScroll, artifactToolbar } from './artifacts.css'
 import { createArtifactViewState } from './artifactViewState'
 
 export function ArtifactRaster(props: {
-  bytes: Uint8Array
-  mediaType: string
+  source: InspectedArtifactRaster | undefined
   title: string
   visible: boolean
   view?: ReturnType<typeof createArtifactViewState> | undefined
+  openImage?: (() => void) | undefined
 }): JSX.Element {
   const localView = createArtifactViewState()
   const view = () => props.view ?? localView
   const owner = createUniqueId()
-  const visible = createMemo(() => props.visible)
+  const documentVisible = useDocumentVisibility()
+  const reducedMotion = usePrefersReducedMotion()
+  const visible = createMemo(() => props.visible && documentVisible())
   const preview = createMemo(() => visible()
-    ? inspectArtifactRaster(props.bytes, props.mediaType)
+    ? props.source
     : undefined)
   const animated = () => preview()?.animated === true
   const [url, setUrl] = createSignal<string>()
-  const playing = () => preview()?.canPlay === true && !prefersReducedMotion() && view().playback.owns(owner)
+  const playing = createMemo(() => preview()?.canPlay === true && !reducedMotion() && view().playback.owns(owner))
   createEffect(() => {
     const current = view().playback
     const source = preview()
-    if (!source?.canPlay || prefersReducedMotion())
+    if (!source?.canPlay || reducedMotion())
       current.release(owner)
     onCleanup(() => current.release(owner))
   })
@@ -38,7 +42,7 @@ export function ArtifactRaster(props: {
     setUrl(undefined)
     setFailed(false)
     if (source === undefined) {
-      setFailed(props.visible)
+      setFailed(visible())
       return
     }
     const bytes = source.bytes.buffer instanceof ArrayBuffer
@@ -122,13 +126,16 @@ export function ArtifactRaster(props: {
       <div class={artifactToolbar}>
         <button type="button" disabled={zoom() <= 1} onClick={() => setZoom(Math.max(1, zoom() - 0.5))}>Zoom out</button>
         <button type="button" disabled={zoom() >= 3} onClick={() => setZoom(Math.min(3, zoom() + 0.5))}>Zoom in</button>
+        <Show when={props.openImage}>
+          <button type="button" onClick={() => props.openImage?.()}>Open image</button>
+        </Show>
         <Show when={animated() && !preview()?.canPlay}>
           <p role="status">Animation exceeds the playback limit.</p>
         </Show>
         <Show when={animated()}>
           <button
             type="button"
-            disabled={!url() || failed() || !preview()?.canPlay || prefersReducedMotion()}
+            disabled={!url() || failed() || !preview()?.canPlay || reducedMotion()}
             onClick={() => {
               if (playing())
                 view().playback.release(owner)

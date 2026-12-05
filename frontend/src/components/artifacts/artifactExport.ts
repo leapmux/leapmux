@@ -78,6 +78,8 @@ function escapeGfmCell(text: string): string {
   return text
     .replace(/\r\n|\r|\n/gu, ' ↵ ')
     .replace(/[\\|`*_{}[\]<>~!&]/gu, token => `\\${token}`)
+    // GFM can turn decoded text into links even after a character escape.
+    .replace(/(?:https?:\/\/|www\.|@)+/giu, token => `\`${token}\``)
     // GFM trims raw edge whitespace before it decodes character references.
     // A literal vertical tab survives parsing, but its character reference becomes U+FFFD.
     .replace(/^\s+|\s+$/gu, edge => Array.from(edge, character => character === '\v'

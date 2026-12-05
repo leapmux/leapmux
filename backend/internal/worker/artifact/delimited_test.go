@@ -1,6 +1,7 @@
 package artifact
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -85,6 +86,26 @@ func TestParseDelimitedTableReportsFirstMismatchedField(t *testing.T) {
 					require.ErrorContains(t, err, test.want)
 				})
 			}
+		})
+	}
+}
+
+func TestParseDelimitedTableReportsTheFirstFieldBeyondCapacity(t *testing.T) {
+	t.Parallel()
+	columns := contracts.MaxArtifactDelimitedColumns
+	maxCells := contracts.MaxArtifactDelimitedCells
+	csv := leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV
+	for _, test := range []struct {
+		name, input, coordinate string
+	}{
+		{"header", strings.Repeat("c,", columns), fmt.Sprintf("record 1, field %d", columns+1)},
+		{"row", "c\n" + strings.Repeat("x\n", contracts.MaxArtifactRows+1), fmt.Sprintf("record %d, field 1", contracts.MaxArtifactRows+2)},
+		{"cell", strings.Repeat(strings.Repeat("c,", columns-1)+"c\n", maxCells/columns+2),
+			fmt.Sprintf("record %d, field %d", maxCells/columns+2, maxCells%columns+1)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := ParseDelimitedTable(csv, []byte(test.input))
+			require.ErrorContains(t, err, test.coordinate)
 		})
 	}
 }

@@ -212,6 +212,19 @@ test('opens inline visuals and quotes and promotes an exact CSV revision without
   await expect(agentTabs(page).first()).toHaveAttribute('aria-selected', 'true')
   await expect(bubble.locator('[data-artifact-title="CSV table"]').getByRole('button', { name: 'Open in tab' })).toBeVisible()
 
+  await sendScriptedMarkdownTurn(page, modelScript, {
+    prompt: 'Show the final package timing.',
+    answer: 'Final package timing.\n\n```csv\nTask,Seconds\nPackage,0045\n```',
+  })
+  const finalReply = assistantBubbles(page).filter({ hasText: 'Final package timing.' })
+  await finalReply.getByRole('button', { name: 'Save as revision' }).click()
+  await dialog.getByRole('button', { name: 'Choose a base revision' }).click()
+  await dialog.getByRole('menuitemradio', { name: /CSV table v1 · message \d+, block 4/u }).click()
+  await expect(dialog.getByRole('button', { name: /CSV table v2 · message \d+/u })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Save revision', exact: true }).click()
+  await finalReply.getByRole('button', { name: 'Open saved revision 3' }).click()
+  await expect(viewer.getByRole('cell', { name: '0045' })).toBeVisible()
+
   const closed = await runCLIText(cli, [
     'artifact',
     'close-view',
@@ -224,6 +237,21 @@ test('opens inline visuals and quotes and promotes an exact CSV revision without
   await expect(tabById(page, originalTabID)).toHaveCount(0)
   await tabById(page, promotedTabID).click()
   await expect(viewer.getByRole('cell', { name: '0044' })).toBeVisible()
+})
+
+test('keeps a table reference link in its saved viewer', async ({ page, authenticatedWorkspace, modelScript }) => {
+  void authenticatedWorkspace
+  await sendScriptedMarkdownTurn(page, modelScript, {
+    prompt: 'Show the referenced build status.',
+    answer: 'Build references\n\n| Check |\n| --- |\n| [Build status][ci] |\n\n[ci]: https://example.com/build',
+  })
+  const reply = assistantBubbles(page).filter({ hasText: 'Build references' })
+  const link = reply.getByRole('link', { name: 'Build status' })
+  await expect(link).toHaveAttribute('href', 'https://example.com/build')
+  await reply.getByRole('button', { name: 'Open in tab' }).click()
+  const savedLink = visibleOnly(page.getByRole('link', { name: 'Build status' }))
+  await expect(savedLink).toHaveAttribute('href', 'https://example.com/build')
+  await expect(reply).toBeHidden()
 })
 
 test('opens a nested diagram and copies the exact Markdown source', async ({ page, authenticatedWorkspace, modelScript }) => {

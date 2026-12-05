@@ -1,17 +1,22 @@
 package service
 
 import (
+	"context"
 	"database/sql"
+	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/artifact"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
@@ -58,6 +63,77 @@ func TestArtifactRetentionUsesTheSamePassAsTranscriptRetention(t *testing.T) {
 	require.ErrorIs(t, err, sql.ErrNoRows, "the artifact becomes eligible during the same pass")
 }
 
+func retentionDatabase(t *testing.T) setupOption {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "worker.db")
+	return func(config *setupConfig) { config.databasePath = path }
+}
+
+func expireArtifactTranscript(t *testing.T, svc *Service, agentID, revisionID string) sqltime.SQLiteNullTime {
+	t.Helper()
+	_, err := svc.Queries.CloseAgent(t.Context(), agentID)
+	require.NoError(t, err)
+	row, err := svc.Queries.GetAgentByID(t.Context(), agentID)
+	require.NoError(t, err)
+	require.True(t, row.ClosedAt.Valid)
+	_, err = svc.DB.ExecContext(t.Context(), "UPDATE artifact_revisions SET created_at = ? WHERE id = ?",
+		sqltime.NewSQLiteTime(row.ClosedAt.Time.Add(-time.Second)), revisionID)
+	require.NoError(t, err)
+	return sqltime.SQLiteNullTimeOf(row.ClosedAt.Time.Add(time.Second))
+}
+
+func collectDuringArtifactRequest(t *testing.T, svc *Service, cutoff sqltime.SQLiteNullTime, requestFirst bool, request func(*testResponseWriter)) *testResponseWriter {
+	t.Helper()
+	finished := make(chan *testResponseWriter, 1)
+	startRequest := func() {
+		go func() {
+			writer := newTestWriter()
+			request(writer)
+			finished <- writer
+		}()
+	}
+	ctx := testutil.DeadlineContext(t)
+	now := cutoff.Time.Add(cleanupRetention)
+	if requestFirst {
+		atPublish, resume := make(chan struct{}), make(chan struct{})
+		release := sync.OnceFunc(func() { close(resume) })
+		defer release()
+		published := sync.OnceFunc(func() { close(atPublish) })
+		publish := svc.PublishTab
+		svc.PublishTab = func(requestCtx context.Context, publication *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+			published()
+			select {
+			case <-resume:
+				return publish(requestCtx, publication)
+			case <-requestCtx.Done():
+				return nil, requestCtx.Err()
+			}
+		}
+		startRequest()
+		testutil.Receive(t, atPublish, "the local transaction to commit before Hub publication")
+		runCleanup(ctx, svc.DB, svc.InputQueue, now)
+		release()
+	} else {
+		// Hold the transcript cleanup's write transaction before launching the
+		// competing RPC. A second SQLite connection must wait for this writer.
+		tx, err := svc.DB.BeginTx(ctx, nil)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback() }()
+		startRequest()
+		require.Eventually(t, func() bool {
+			return svc.DB.Stats().InUse >= 2
+		}, 30*time.Second, 5*time.Millisecond, "the competing request must have a SQLite connection")
+		removed, err := svc.Queries.WithTx(tx).DeleteClosedAgentsBefore(ctx, cutoff)
+		require.NoError(t, err)
+		count, err := removed.RowsAffected()
+		require.NoError(t, err)
+		require.Positive(t, count, "the collector removes the retained source inside its transaction")
+		require.NoError(t, tx.Commit())
+		runCleanup(ctx, svc.DB, svc.InputQueue, now)
+	}
+	return testutil.Receive(t, finished, "the concurrent artifact request to finish")
+}
+
 func TestArtifactRetentionSerializesViewerPinsAndCollection(t *testing.T) {
 	t.Parallel()
 	for _, pinFirst := range []bool{true, false} {
@@ -67,31 +143,32 @@ func TestArtifactRetentionSerializesViewerPinsAndCollection(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			svc, dispatcher, _ := setupTestService(t)
+			svc, dispatcher, _ := setupTestService(t, retentionDatabase(t))
 			owner := artifactTestCaller(t, svc)
 			seedArtifactAgent(t, svc, "agent")
 			revision := observeCSV(t, svc, owner, "agent", "measurement", "Timing\n05")
-			cutoff := sqltime.NewSQLiteTime(svc.Clock.Now())
-			_, err := svc.DB.ExecContext(t.Context(), "UPDATE artifact_revisions SET created_at = ? WHERE id = ?",
-				sqltime.NewSQLiteTime(cutoff.Add(-time.Second)), revision.GetAddress().GetRef().GetRevisionId())
+			cutoff := expireArtifactTranscript(t, svc, "agent", revision.GetAddress().GetRef().GetRevisionId())
+			assert.Equal(t, []byte("Timing\n05"), readArtifactTestSource(t, dispatcher, owner, revision.GetAddress()).GetChunk())
+
+			request := artifactViewerTestRequest("viewer", revision.GetAddress())
+			payload, err := proto.Marshal(request)
 			require.NoError(t, err)
-			var saved *leapmuxv1.ArtifactAddress
+			reply := collectDuringArtifactRequest(t, svc, cutoff, pinFirst, func(writer *testResponseWriter) {
+				dispatcher.DispatchWith(t.Context(), owner, &leapmuxv1.InnerRpcRequest{
+					Method: leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure, Payload: payload,
+				}, writer)
+			})
 			if pinFirst {
-				saved = pinArtifactForTest(t, svc, dispatcher, owner, "viewer", revision.GetAddress())
-			}
-			_, err = svc.DB.ExecContext(t.Context(), "DELETE FROM messages WHERE id = ?", revision.GetOriginMessageId())
-			require.NoError(t, err)
-			_, err = removeExpiredArtifacts(t.Context(), svc.DB, svc.Queries, cutoff)
-			require.NoError(t, err)
-			if pinFirst {
-				assert.Equal(t, []byte("Timing\n05"), readArtifactTestSource(t, dispatcher, owner, saved).GetChunk())
+				require.Empty(t, reply.errors)
+				require.Len(t, reply.responses, 1)
+				stored, err := svc.TabPayloads.Get(t.Context(), owner.UserID.String(), "viewer")
+				require.NoError(t, err)
+				assert.Equal(t, []byte("Timing\n05"), readArtifactTestSource(t, dispatcher, owner, stored.GetArtifact()).GetChunk())
 				assertArtifactTableCounts(t, svc, map[string]int{"artifact_tab_refs": 1, "artifact_revisions": 1, "artifact_snapshots": 1})
 				return
 			}
-			refused := callArtifactRPC(t, dispatcher, owner, leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,
-				artifactViewerTestRequest("viewer", revision.GetAddress()), nil)
-			require.Len(t, refused.errors, 1)
-			assert.EqualValues(t, codes.PermissionDenied, refused.errors[0].code)
+			require.Len(t, reply.errors, 1)
+			assert.EqualValues(t, codes.PermissionDenied, reply.errors[0].code)
 			assertArtifactTableCounts(t, svc, map[string]int{"artifact_tab_refs": 0, "artifact_revisions": 0, "artifact_snapshots": 0})
 		})
 	}
@@ -106,29 +183,28 @@ func TestArtifactRetentionSerializesActualResumeAndCollection(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			svc, dispatcher := transcriptResumeService(t)
+			svc, dispatcher := transcriptResumeService(t, retentionDatabase(t))
 			owner := artifactTestCaller(t, svc)
 			workingDir := t.TempDir()
 			const sessionID = "session-a1"
 			provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC
 			seedTranscriptSource(t, svc, "agent", workingDir, sessionID, provider, false)
 			revision := observeCSV(t, svc, owner, "agent", "measurement", "Timing\n05")
-			_, err := svc.Queries.CloseAgent(t.Context(), "agent")
-			require.NoError(t, err)
-			row, err := svc.Queries.GetAgentByID(t.Context(), "agent")
-			require.NoError(t, err)
-			require.True(t, row.ClosedAt.Valid)
-			_, err = svc.DB.ExecContext(t.Context(), "UPDATE artifact_revisions SET created_at = ? WHERE id = ?",
-				sqltime.NewSQLiteTime(row.ClosedAt.Time.Add(-time.Second)), revision.GetAddress().GetRef().GetRevisionId())
-			require.NoError(t, err)
-			var resumedID string
-			if resumeFirst {
-				resumedID = openTranscriptResumeAgent(t, dispatcher, workingDir, sessionID, provider)
-			}
-			runCleanup(t.Context(), svc.DB, svc.InputQueue, row.ClosedAt.Time.Add(cleanupRetention+time.Second))
-			if !resumeFirst {
-				resumedID = openTranscriptResumeAgent(t, dispatcher, workingDir, sessionID, provider)
-			}
+			cutoff := expireArtifactTranscript(t, svc, "agent", revision.GetAddress().GetRef().GetRevisionId())
+			assert.Equal(t, []byte("Timing\n05"), readArtifactTestSource(t, dispatcher, owner, revision.GetAddress()).GetChunk())
+
+			reply := collectDuringArtifactRequest(t, svc, cutoff, resumeFirst, func(writer *testResponseWriter) {
+				dispatch(dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
+					WorkingDir: workingDir, AgentProvider: provider,
+					SessionSource: &leapmuxv1.OpenAgentRequest_ResumeSessionId{ResumeSessionId: sessionID},
+				}, writer)
+			})
+			require.Empty(t, reply.errors)
+			require.Len(t, reply.responses, 1)
+			var opened leapmuxv1.OpenAgentResponse
+			require.NoError(t, proto.Unmarshal(reply.responses[0].GetPayload(), &opened))
+			resumedID := opened.GetAgent().GetId()
+			require.NotEmpty(t, resumedID)
 			rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: resumedID})
 			require.NoError(t, err)
 			if resumeFirst {

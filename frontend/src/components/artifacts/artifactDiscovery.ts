@@ -12,13 +12,15 @@ import type {
 import type { ImageResultSource } from '~/lib/imageBlocks'
 import type { MarkdownArtifactCandidate, MarkdownSegment, RenderedMarkdown } from '~/lib/markdownSegments'
 import { create, toBinary, toJsonString } from '@bufbuild/protobuf'
+import { BinaryWriter, WireType } from '@bufbuild/protobuf/wire'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { createEffect, createRoot, createSignal, untrack } from 'solid-js'
+import { batch, createEffect, createRoot, createSignal, untrack } from 'solid-js'
+import { createStore } from 'solid-js/store'
 import { workerArtifact } from '~/api/workerRpc'
 import { snapshotChart } from '~/components/chat/model/artifactChart'
 import { imagesForRow } from '~/components/chat/results/rowImages'
 import { extractPreparedRow, prepareMessage } from '~/components/chat/rowPreparation'
-import { MAX_ARTIFACT_BATCH, MAX_ARTIFACT_SOURCE_BYTES, MAX_ARTIFACT_TITLE_CHARS } from '~/generated/contracts/artifacts'
+import { MAX_ARTIFACT_BATCH, MAX_ARTIFACT_DISCOVERY_CHUNK_BYTES, MAX_ARTIFACT_SOURCE_BYTES, MAX_ARTIFACT_TITLE_CHARS } from '~/generated/contracts/artifacts'
 import { MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import {
   ArtifactDiscoveryBatchSchema,
@@ -33,7 +35,6 @@ import { requestMarkdownDocument } from '~/lib/renderMarkdown'
 import { isArtifactRasterMediaType } from './artifactRasterSource'
 
 type Block = MessageInitShape<typeof DiscoveredArtifactSchema>
-const chunkSize = 48 * 1024
 const memoryEntries = 1024
 const encoder = new TextEncoder()
 
@@ -186,12 +187,18 @@ function* partitionDiscovery(batch: ArtifactDiscoveryBatch): Iterable<ArtifactDi
 }
 
 async function discoverBatch(workerId: string, batch: ArtifactDiscoveryBatch, signal: AbortSignal): Promise<DiscoveredArtifactRevision[]> {
-  const request = create(DiscoverArtifactsRequestSchema, {
-    input: { case: 'batch', value: batch },
-  })
-  if (toBinary(DiscoverArtifactsRequestSchema, request).length <= chunkSize)
-    return (await workerArtifact.discoverArtifacts(workerId, request, { signal })).blocks
   const bytes = toBinary(ArtifactDiscoveryBatchSchema, batch)
+  // The inline request wraps the encoded batch in one length-delimited field.
+  const prefix = new BinaryWriter()
+    .tag(DiscoverArtifactsRequestSchema.field.batch!.number, WireType.LengthDelimited)
+    .uint32(bytes.length)
+    .finish()
+  if (prefix.length + bytes.length <= MAX_ARTIFACT_DISCOVERY_CHUNK_BYTES) {
+    const request = {
+      input: { case: 'batch' as const, value: batch },
+    }
+    return (await workerArtifact.discoverArtifacts(workerId, request, { signal })).blocks
+  }
   const stage = await workerArtifact.stageArtifactDiscovery(workerId, {
     action: {
       case: 'start',
@@ -208,7 +215,7 @@ async function discoverBatch(workerId: string, batch: ArtifactDiscoveryBatch, si
   try {
     let offset = 0
     while (offset < bytes.length) {
-      const next = Math.min(offset + chunkSize, bytes.length)
+      const next = Math.min(offset + MAX_ARTIFACT_DISCOVERY_CHUNK_BYTES, bytes.length)
       const progress = await workerArtifact.stageArtifactDiscovery(workerId, {
         action: {
           case: 'append',
@@ -273,6 +280,7 @@ interface DiscoveryOptions {
 
 export function createArtifactDiscovery() {
   const [version, setVersion] = createSignal(0)
+  const [rowVersions, setRowVersion] = createStore<Record<string, number | undefined>>({})
   const states = new Map<string, DiscoveryState>()
   const inactive = new Set<string>()
   const observers = new Map<string, number>()
@@ -287,6 +295,7 @@ export function createArtifactDiscovery() {
         break
       inactive.delete(oldest)
       states.delete(oldest)
+      setRowVersion(oldest, undefined)
     }
   }
 
@@ -298,6 +307,7 @@ export function createArtifactDiscovery() {
       inactive.add(key)
       evictInactive()
     }
+    setRowVersion(key, current => (current ?? 0) + 1)
     setVersion(value => value + 1)
   }
 
@@ -370,6 +380,7 @@ export function createArtifactDiscovery() {
           return
         if (uint8ArrayToBase64(message.artifactDiscoveryFingerprint) !== fingerprint) {
           states.delete(key)
+          setRowVersion(key, undefined)
           setVersion(value => value + 1)
           return
         }
@@ -447,8 +458,10 @@ export function createArtifactDiscovery() {
       }
     },
     state(workerId: string, message: AgentChatMessage): DiscoveryState | undefined {
-      version()
-      const value = states.get(discoveryKey(workerId, message))
+      const key = discoveryKey(workerId, message)
+      // A row reads only its own version. The picker observes the full list.
+      void rowVersions[key]
+      const value = states.get(key)
       return value?.fingerprint === uint8ArrayToBase64(message.artifactDiscoveryFingerprint)
         ? value
         : undefined
@@ -470,10 +483,17 @@ export function createArtifactDiscovery() {
       lifetime.abort()
       lifetime = new AbortController()
       queue = Promise.resolve()
+      const keys = [
+        ...states.keys(),
+      ]
       states.clear()
       inactive.clear()
       observers.clear()
-      setVersion(value => value + 1)
+      batch(() => {
+        for (const key of keys)
+          setRowVersion(key, undefined)
+        setVersion(value => value + 1)
+      })
     },
   }
 }

@@ -43,7 +43,7 @@ leapmux artifact publish --kind csv --input timings.csv --request-id timings-1 -
 
 ### `leapmux artifact revise`
 
-Pass exactly one of `--source-message` and `--source-tab` to identify the base. The Worker requires an exact source message from the current agent's transcript on this local route. The Worker accepts saved tabs only on direct owner reads.
+Pass exactly one of `--source-message` and `--source-tab` to identify the base. The Worker requires an exact source message from the current agent's transcript on this local route. Use `--source-tab` to identify the exact base when the current agent also has that revision in its transcript.
 
 Run this command in an agent tab with LEAPMUX_ARTIFACTS=1. The command uses its local socket and token. It rejects `--hub`, `--ssh`, and `--via-worker`. `--kind` defines the source format and defaults to the base kind. `--format` defines how the command prints the publication receipt.
 
@@ -72,7 +72,7 @@ leapmux artifact revise a1 --base-revision r1 --source-message m1 --input report
 
 ### `leapmux artifact get`
 
-Pass exactly one of `--source-message` and `--source-tab`. A read from an agent tab requires an exact source message in that agent's transcript. A read using a saved tab requires a direct owner session to the Worker.
+Pass exactly one of `--source-message` and `--source-tab`. A read from an agent tab requires an exact occurrence of the revision in that agent's transcript. Use `--source-tab` to select the exact saved revision when the agent has that occurrence. A direct owner session can use the saved tab to read any version in its artifact family.
 
 The command verifies the full download before writing any bytes. A successful `--output` path replaces that file. Use `--output` - for raw bytes on stdout.
 

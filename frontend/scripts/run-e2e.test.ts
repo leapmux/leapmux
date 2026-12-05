@@ -1410,6 +1410,17 @@ describe('setup fixture discovery', () => {
     expect(calls.some(call => call.args.includes('build-setup-e2e'))).toBe(false)
   })
 
+  it.each(['--help', '--list'])('delegates %s without demanding engine execution evidence', async (option) => {
+    vi.stubEnv('LEAPMUX_ARTIFACT_ENGINES', '1')
+    processes()
+    expect(await runE2E([option, '--reporter=line', '--project=artifact-firefox'], projectRoot)).toBe(0)
+    const playwright = calls.filter(call => call.command === 'node')
+    expect(playwright).toHaveLength(1)
+    expect(playwright[0]?.args).toContain('--reporter=line')
+    expect(playwright[0]?.env.LEAPMUX_E2E_ARTIFACT_ENGINE).toBe('firefox')
+    expect(playwright[0]?.env.PLAYWRIGHT_JSON_OUTPUT_FILE).toBeUndefined()
+  })
+
   it('lists the same serial selection without starting the interactive UI in discovery', async () => {
     processes()
     expect(await runE2E([

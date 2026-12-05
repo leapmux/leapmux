@@ -180,6 +180,36 @@ func TestArtifactPublicationRevisionInheritsItsBaseKind(t *testing.T) {
 	assert.NotEqual(t, base.GetRef().GetRevisionId(), second.GetRevision().GetAddress().GetRef().GetRevisionId())
 }
 
+func TestArtifactPublicationRevisesAnOwnOccurrenceThroughItsSavedTab(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, caller, _ := artifactPublicationFixture(t)
+	reader := artifactTestCaller(t, svc)
+	procedure := leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure
+	var initial leapmuxv1.ArtifactPublication
+	callArtifactRPC(t, dispatcher, caller, procedure, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "initial", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV,
+		Title: "Build times", Source: []byte("seconds\n01"),
+	}, &initial)
+	base := pinArtifactForTest(t, svc, dispatcher, reader, "own-viewer", initial.GetRevision().GetAddress())
+
+	seedArtifactAgent(t, svc, "other-agent")
+	other := observeCSV(t, svc, reader, "other-agent", "other-table", "seconds\n05")
+	otherTab := pinArtifactForTest(t, svc, dispatcher, reader, "other-viewer", other.GetAddress())
+	refused := callArtifactRPC(t, dispatcher, caller, procedure, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "refused", Base: otherTab, Title: "Other timings", Source: []byte("seconds\n06"),
+	}, nil)
+	require.Len(t, refused.errors, 1)
+	assert.EqualValues(t, codes.PermissionDenied, refused.errors[0].code)
+
+	var revised leapmuxv1.ArtifactPublication
+	callArtifactRPC(t, dispatcher, caller, procedure, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "update", Base: base, Title: "Build times", Source: []byte("seconds\n02"),
+	}, &revised)
+	assert.EqualValues(t, 2, revised.GetRevision().GetOrdinal())
+	assert.Equal(t, base.GetRef().GetArtifactId(), revised.GetRevision().GetAddress().GetRef().GetArtifactId())
+	assert.Equal(t, []byte("seconds\n01"), readArtifactTestSource(t, dispatcher, caller, base).GetChunk())
+}
+
 func TestArtifactPublicationRefusesAnArchivedTurn(t *testing.T) {
 	t.Parallel()
 	svc, _, caller, _ := artifactPublicationFixture(t)
@@ -309,7 +339,7 @@ func TestArtifactPublicationRetiredByStopAndRemintCannotCommit(t *testing.T) {
 	old.SourceTabID, old.ControlLaunchID = agentID, "old-ipc"
 	turn := svc.Output.captureArtifactTurn(agentID)
 	require.NotNil(t, turn)
-	require.True(t, svc.matchesArtifactLaunch(old))
+	require.Equal(t, old.SourceTabID, svc.artifactLaunch(old).agentID)
 	request := &leapmuxv1.PublishArtifactRequest{RequestId: "retired-publication", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML,
 		Title: "Report", Source: []byte("<p>Report</p>")}
 	digest, err := artifactPublicationDigest(request)
@@ -331,7 +361,7 @@ func TestArtifactPublicationRetiredByStopAndRemintCannotCommit(t *testing.T) {
 	replacement.ControlLaunchID = svc.agentCleanups.m[agentID].launchID
 	svc.agentCleanups.mu.Unlock()
 	require.NotEqual(t, old.ControlLaunchID, replacement.ControlLaunchID)
-	require.True(t, svc.matchesArtifactLaunch(replacement))
+	require.Equal(t, replacement.SourceTabID, svc.artifactLaunch(replacement).agentID)
 	sink.SetTurnState(agent.TurnState{Active: true, TurnSequence: 2}, 2)
 
 	result, committed, err := svc.commitArtifactPublication(t.Context(), old, turn, prepared)

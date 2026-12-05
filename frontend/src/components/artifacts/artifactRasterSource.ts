@@ -132,3 +132,5 @@ export function inspectArtifactRaster(bytes: Uint8Array, mediaType: string) {
     canPlay: frames <= maxAnimationFrames && frames * dimensions.width * dimensions.height <= maxAnimationFramePixels,
   }
 }
+
+export type InspectedArtifactRaster = NonNullable<ReturnType<typeof inspectArtifactRaster>>

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -140,17 +141,21 @@ func (svc *Service) resumeTabCreation(ctx context.Context, row db.TabCreation) e
 	case *leapmuxv1.OpenTerminalRequest:
 		svc.handleOpenTerminal(ctx, caller, request, writer)
 	case *leapmuxv1.RegisterTabPayloadRequest:
+		private := metadataOnlyPayloadWriter{
+			ResponseWriter: writer,
+			procedure:      leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,
+		}
 		kind, err := tabPayloadType(request.GetPayload())
 		if err != nil || int64(kind) != row.TabType || request.GetCreation().GetTabId() != row.TabID {
 			return errors.New("pending tab payload does not match its creation record")
 		}
 		if kind != leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
-			svc.handleRegisterTabPayload(ctx, caller, request, writer)
+			svc.handleRegisterTabPayload(ctx, caller, request, private)
 			break
 		}
 		// The pending row, payload and pin committed together after direct
 		// owner admission. Replay publishes that exact row with no live channel.
-		svc.coordinateCreation(ctx, caller, request, request.GetCreation(), kind, writer, func(op *creationOperation, result channel.ResponseWriter) {
+		svc.coordinateCreation(ctx, caller, request, request.GetCreation(), kind, private, func(op *creationOperation, result channel.ResponseWriter) {
 			if op.record == nil {
 				sendFailedPrecondition(result, "the admitted artifact creation is missing")
 				return

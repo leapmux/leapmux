@@ -6,7 +6,7 @@ import { MarkdownText } from '~/components/chat/MarkdownText'
 import { ChartResultBody } from '~/components/chat/results/chartResult'
 import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
 import { saveBytesFile } from '~/lib/fileDownload'
-import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
+import { usePrefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { artifactTableDownloadName, exportArtifactTableCsv } from './artifactExport'
 import { ArtifactGraph } from './ArtifactGraph'
 import { ALL_FILTER_VALUES_LABEL, fencedArtifactMarkdown, filterCellKey, filterOptions, fixedReportChart, projectTableChart, reportDataChart } from './artifactReportModel'
@@ -23,6 +23,7 @@ export function ArtifactReportBody(props: {
   view: State
   dataOnly?: boolean
 }): JSX.Element {
+  const reducedMotion = usePrefersReducedMotion()
   const tables = createMemo(() => new Map(props.report.tables.map(table => [table.id, table])))
   const tableById = (id: string) => tables().get(id)
   const visibleRows = (table: ArtifactReportTable): readonly ArtifactReportRow[] => {
@@ -162,7 +163,7 @@ export function ArtifactReportBody(props: {
             graph={graph}
             title={block.title}
             visible={props.visible}
-            reducedMotion={prefersReducedMotion()}
+            reducedMotion={reducedMotion()}
             playback={props.view.playback}
             index={props.view.state.steps[artifactViewKey(block.id)] ?? 0}
             onStep={(index) => {

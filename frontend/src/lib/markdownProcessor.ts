@@ -1,6 +1,6 @@
 import type { Theme } from '@pierre/highlights/core'
 import type { Element, ElementContent, Root, RootContent } from 'hast'
-import type { Code, Content, Root as MdastRoot, Table } from 'mdast'
+import type { Code, Content, Definition, FootnoteDefinition, Root as MdastRoot, Table } from 'mdast'
 import type { Processor } from 'unified'
 import type { VFile } from 'vfile'
 import type {
@@ -161,6 +161,44 @@ function remarkRichBlocks(options: { getProcessor: () => { processSync: (input: 
     const encoder = new TextEncoder()
     let lastOffset = 0
     let lastByte = 0
+    let definitions: Map<string, Definition | FootnoteDefinition> | undefined
+
+    const definitionsForTable = (table: Table) => {
+      const used = new Map<string, Definition | FootnoteDefinition>()
+      const collect = (container: Table | FootnoteDefinition) => {
+        visit(container, (reference) => {
+          if (reference.type !== 'linkReference' && reference.type !== 'imageReference' && reference.type !== 'footnoteReference')
+            return
+          if (definitions === undefined) {
+            const found = new Map<string, Definition | FootnoteDefinition>()
+            visit(tree, (definition) => {
+              if (definition.type !== 'definition' && definition.type !== 'footnoteDefinition')
+                return
+              const key = `${definition.type}:${definition.identifier}`
+              if (!found.has(key))
+                found.set(key, definition)
+            })
+            definitions = found
+          }
+          const type = reference.type === 'footnoteReference'
+            ? 'footnoteDefinition'
+            : 'definition'
+          const key = `${type}:${reference.identifier}`
+          const definition = definitions.get(key)
+          if (definition !== undefined && !used.has(key))
+            used.set(key, definition)
+        })
+      }
+      collect(table)
+      // Footnotes can refer to definitions themselves. Each definition is visited once.
+      for (const definition of used.values()) {
+        if (definition.type === 'footnoteDefinition')
+          collect(definition)
+      }
+      return [
+        ...used.values(),
+      ]
+    }
 
     const candidateFor = (node: Code | Table, kind: MarkdownArtifactCandidate['kind'], delimitedSource?: string) => {
       const start = node.position?.start.offset
@@ -174,10 +212,13 @@ function remarkRichBlocks(options: { getProcessor: () => { processSync: (input: 
         return undefined
       // The exact slice starts at the block token. Container markers and indentation
       // remain on its later lines, so the preview serializes the already parsed block.
-      const markdownPreview = delimitedSource === undefined && node.position?.start.column !== 1
+      const usedDefinitions = node.type === 'table'
+        ? definitionsForTable(node)
+        : []
+      const markdownPreview = delimitedSource === undefined && (node.position?.start.column !== 1 || usedDefinitions.length > 0)
         ? artifactMarkdownStringifier.stringify({
             type: 'root',
-            children: [node],
+            children: [node, ...usedDefinitions],
           })
         : undefined
       if (markdownPreview !== undefined && encoder.encode(markdownPreview).length > MAX_ARTIFACT_MARKUP_BYTES)
@@ -279,7 +320,7 @@ function remarkRichBlocks(options: { getProcessor: () => { processSync: (input: 
       }
 
       if (data.artifactBlocks && (node.lang === 'csv' || node.lang === 'tsv') && isCodeFenceClosed(source, node, true)) {
-        const diagnostic = node.value.trim() === ''
+        const diagnostic = node.value === ''
           ? 'The table requires a header.'
           : encoder.encode(node.value).length > MAX_ARTIFACT_MARKUP_BYTES
             ? `The table exceeds the ${MAX_ARTIFACT_MARKUP_BYTES}-byte limit.`

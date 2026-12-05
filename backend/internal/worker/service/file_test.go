@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -486,6 +487,42 @@ func TestReadFile_CarriesModTime(t *testing.T) {
 		assert.Equal(t, statResp.GetInfo().GetModTime(), readModTime(t, false, 8192),
 			"a reader must not have to choose which RPC to trust")
 	})
+}
+
+func TestReadFilePreviewDigestCoversTheWholeSnapshot(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := setupTestService(t)
+	path := filepath.Join(svc.HomeDir, "preview.html")
+	read := func(offset int64) *leapmuxv1.ReadFileResponse {
+		t.Helper()
+		w := newTestWriter()
+		dispatch(d, leapmuxv1connect.WorkerFileServiceReadFileProcedure, &leapmuxv1.ReadFileRequest{
+			Path:                 path,
+			Offset:               offset,
+			Limit:                1,
+			IncludePreviewDigest: true,
+		}, w)
+		require.Empty(t, w.errors)
+		require.Len(t, w.responses, 1)
+		var response leapmuxv1.ReadFileResponse
+		require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &response))
+		return &response
+	}
+	data := repeatedByte(contracts.MaxArtifactMarkupBytes, 'a')
+	data[3] = 'b'
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	digest := sha256.Sum256(data)
+	response := read(3)
+	assert.Equal(t, []byte("b"), response.GetContent())
+	assert.Equal(t, digest[:], response.GetPreviewSha256())
+	assert.EqualValues(t, len(data), response.GetTotalSize())
+	assert.Empty(t, read(int64(len(data))).GetContent())
+
+	require.NoError(t, os.WriteFile(path, append(data, 'c'), 0o600))
+	oversize := read(0)
+	assert.EqualValues(t, len(data)+1, oversize.GetTotalSize())
+	assert.Empty(t, oversize.GetPreviewSha256())
+	assert.Empty(t, oversize.GetContent())
 }
 
 func TestStatFile_CanonicalPath(t *testing.T) {

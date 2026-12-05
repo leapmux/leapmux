@@ -8,6 +8,95 @@ import { HTML_PREVIEW_LIMITS } from './artifactHtmlProtocol'
 const identity: PreviewRequestIdentity = { previewId: 'preview-1', runGeneration: 1, requestId: 1 }
 
 describe('createArtifactHtmlGuest', () => {
+  it('dispatches a nested click to its projected button with the original target', async () => {
+    const parsed = parseArtifactHtml(`<button id="run"><span id="label">Run</span></button><p id="status">Waiting</p>
+      <script>
+        document.getElementById('run').addEventListener('click', function (event) {
+          document.getElementById('status').textContent = [event.target.id, event.currentTarget.id, this.id].join(',');
+        });
+      </script>`)
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
+        { type: 'done' },
+      ])
+      const nodeId = parsed.nodes.find(node => node.tag === 'span')!.id
+      expect(guest.run({
+        ...identity,
+        requestId: 2,
+        type: 'input',
+        nodeId,
+        event: 'click',
+      })).toMatchObject([
+        {
+          type: 'patch',
+          ops: [
+            { text: 'label,run,run' },
+          ],
+        },
+        { type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('normalizes live controls without changing their initial attributes', async () => {
+    const parsed = parseArtifactHtml(`<input id="range" type="range" min="1" max="9" step="2" value="5">
+      <input id="number" type="number" value="2"><p id="status">Waiting</p>
+      <script>
+        const range = document.getElementById('range');
+        const number = document.getElementById('number');
+        range.value = '20';
+        const maximum = range.value;
+        range.value = '4';
+        number.value = 'invalid';
+        const status = document.getElementById('status');
+        status.textContent = [maximum, range.value, range.getAttribute('value'), number.value, number.getAttribute('value')].join(',');
+        range.addEventListener('input', () => { status.textContent = [range.value, range.getAttribute('value')].join(','); });
+      </script>`)
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      const rangeId = parsed.nodes.find(node => node.tag === 'input')!.id
+      expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
+        {
+          type: 'patch',
+          ops: [
+            { attribute: 'value', nodeId: rangeId, value: '9' },
+            { attribute: 'value', nodeId: rangeId, value: '5' },
+            { attribute: 'value', value: '' },
+            { text: '9,5,5,,2' },
+          ],
+        },
+        { type: 'done' },
+      ])
+      expect(guest.run({
+        ...identity,
+        requestId: 2,
+        type: 'input',
+        nodeId: rangeId,
+        event: 'input',
+        value: '7',
+      })).toMatchObject([
+        {
+          type: 'patch',
+          ops: [
+            { text: '7,5' },
+          ],
+        },
+        { type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
   it('runs an explicit input and a Promise continuation inside the interpreter', async () => {
     const parsed = parseArtifactHtml(`
       <button id="run">Run</button><p id="status">Waiting</p>
@@ -260,7 +349,7 @@ describe('createArtifactHtmlGuest', () => {
     }
   })
 
-  it('reads the browser control value while retaining the authored value attribute', async () => {
+  it('reads the browser control value while retaining the original value attribute', async () => {
     const parsed = parseArtifactHtml(`<input id="scale" type="range" min="100" max="120">
       <input id="toggle" type="checkbox" checked><p id="result"></p><script>
         const scale = document.getElementById('scale');

@@ -257,3 +257,55 @@ test('reveals the exact pinned viewer from another workspace after archive witho
   ]) as { tabs: { id: string, type: string }[] }
   expect(listing.tabs.filter(tab => tab.type === 'artifact').map(tab => tab.id)).toEqual([viewerId])
 })
+
+test('confirms the exact viewer close when another client already closed it', async ({ page, browser, authenticatedWorkspace, leapmuxServer, modelScript }) => {
+  await sendScriptedMarkdownTurn(page, modelScript, {
+    prompt: 'Show the dock queue.',
+    answer: 'Dock queue\n\n```csv\nDock,Wait\nNorth,0012\n```',
+  })
+  await assistantBubbles(page).filter({ hasText: 'Dock queue' }).getByRole('button', { name: 'Open in tab' }).click()
+  const viewer = page.getByRole('tab', { name: 'CSV table Close tab', selected: true })
+  const viewerId = await viewer.getAttribute('data-tab-id')
+  if (!viewerId)
+    throw new Error('The opened viewer has no tab ID.')
+
+  await withExtraClients(browser, leapmuxServer, 1, async ([second]) => {
+    let pauseEvents = false
+    let releaseEvents = () => {}
+    await second.routeWebSocket(url => url.pathname === WS_USER_EVENTS_ROUTE, (route) => {
+      const server = route.connectToServer()
+      const held: Array<string | Buffer> = []
+      releaseEvents = () => {
+        pauseEvents = false
+        for (const message of held)
+          route.send(message)
+        held.length = 0
+      }
+      server.onMessage((message) => {
+        if (pauseEvents)
+          held.push(message)
+        else
+          route.send(message)
+      })
+    })
+    await loginViaToken(second, leapmuxServer.adminToken)
+    await openWorkspace(second, authenticatedWorkspace.workspaceId)
+    const staleViewer = tabById(second, viewerId)
+    await expect(staleViewer).toBeVisible()
+
+    pauseEvents = true
+    try {
+      await viewer.getByRole('button', { name: 'Close tab' }).click()
+      await expect(tabById(page, viewerId)).toHaveCount(0)
+      await expect(staleViewer).toBeVisible()
+
+      const confirmed = second.waitForResponse(response => new URL(response.url()).pathname.endsWith('/CloseArtifactViewer'))
+      await staleViewer.getByRole('button', { name: 'Close tab' }).click()
+      expect((await confirmed).ok()).toBe(true)
+    }
+    finally {
+      releaseEvents()
+    }
+    await expect(staleViewer).toHaveCount(0)
+  })
+})

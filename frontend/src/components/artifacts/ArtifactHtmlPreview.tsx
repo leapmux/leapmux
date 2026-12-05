@@ -1,6 +1,7 @@
 import type { Component } from 'solid-js'
-import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createSignal, Show } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
+import { useDocumentVisibility } from '~/lib/documentVisibility'
 
 interface HtmlPreviewProps {
   bytes: Uint8Array
@@ -21,14 +22,8 @@ function loadSurface() {
 
 export function ArtifactHtmlPreview(props: HtmlPreviewProps) {
   const [failed, setFailed] = createSignal(false)
-  const [pageVisible, setPageVisible] = createSignal(true)
+  const pageVisible = useDocumentVisibility()
   const isVisible = () => props.visible && pageVisible()
-  onMount(() => {
-    const update = () => setPageVisible(document.visibilityState !== 'hidden')
-    update()
-    document.addEventListener('visibilitychange', update)
-    onCleanup(() => document.removeEventListener('visibilitychange', update))
-  })
   createEffect(() => {
     if (isVisible() && surface() === undefined) {
       void loadSurface().catch(() => setFailed(true))

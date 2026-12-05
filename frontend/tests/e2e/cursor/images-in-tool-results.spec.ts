@@ -27,6 +27,7 @@ cursorTest('opens a path-only native GenerateImage result in the file viewer aft
   await expectToolRowImage(page, 'A teal square')
   const image = await toolResultImageForName(page, 'A teal square')
   await expect(image).toHaveAttribute('alt', 'A teal square')
+  await expect(visibleOnly(page.getByTestId('result-divider')).last()).toBeVisible()
   const result = messageBubbles(page).filter({
     has: page.getByRole('img', { name: 'A teal square', exact: true }),
   })

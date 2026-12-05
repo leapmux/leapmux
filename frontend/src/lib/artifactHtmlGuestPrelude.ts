@@ -1,4 +1,4 @@
-/** Evaluated in QuickJS before the authored scripts. The host retains the returned dispatch function. */
+/** QuickJS runs this before the document scripts. The host retains the returned dispatch function. */
 export const guestPrelude = String.raw`
 (input, emit, schedule, cancel, selectorSource) => {
   'use strict'
@@ -10,14 +10,18 @@ export const guestPrelude = String.raw`
   let nextTimer = 0
   const read = (node, name) => node.attributes.find(attr => attr.name === name)?.value
   const store = (node, name, value) => {
-    if (node.control && (name === 'value' || name === 'checked')) node.control[name] = value
     const existing = node.attributes.find(attr => attr.name === name)
     if (existing) existing.value = value
     else node.attributes.push({ name, value })
   }
   const write = (node, name, value) => {
-    emit('attribute', node.id, name, value)
-    store(node, name, value)
+    if (node.tag === 'input' && name === 'value') {
+      const applied = emit('input-value', node.id, name, value)
+      if (typeof applied === 'string') (node.control ??= {}).value = applied
+    } else if (emit('attribute', node.id, name, value)) {
+      if (node.tag === 'input' && name === 'checked') (node.control ??= {}).checked = value
+      else store(node, name, value)
+    }
   }
   const children = new Map()
   for (const node of input) {
@@ -144,11 +148,14 @@ export const guestPrelude = String.raw`
     const node = nodes.get(value)
     if (!node || !eventNames.has(event)) return
     for (const [name, change] of [['value', field], ['checked', checked]]) {
-      if (change !== undefined) store(node, name, change)
+      if (node.tag === 'input' && change !== undefined) (node.control ??= {})[name] = change
     }
     const target = element(node)
-    const message = Object.freeze({ type: event, target, currentTarget: target })
-    for (const listener of listeners.get(node.id + ':' + event) || []) listener.call(target, message)
+    for (let current = node; current; current = nodes.get(current.parentId)) {
+      const currentTarget = element(current)
+      const message = Object.freeze({ type: event, target, currentTarget })
+      for (const listener of listeners.get(current.id + ':' + event) || []) listener.call(currentTarget, message)
+    }
   }
 }
 `

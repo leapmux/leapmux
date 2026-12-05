@@ -83,7 +83,7 @@ Highlight any lines in a text or source view to reveal a floating toolbar with *
 
 ### HTML previews
 
-Open a `.html` or `.htm` file to read Source, then choose **Preview** for a static view. Select **Run preview** to start a supported script. Changing the file or Git version stops the preview and returns to Source. **Head** and **Staged** show the selected Git version and download its exact bytes. **Working** reads or downloads the current file.
+Open a `.html` or `.htm` file to read Source, then choose **Preview** for a static view. Select **Run preview** to start a supported script. Changing the file or Git version stops the preview and returns to Source. **Head** and **Staged** show the selected Git version. You can download its exact bytes when the HTML file is at most **4 MiB**. **Working** reads or downloads the current file.
 
 Use [Interactive Artifacts](/docs/using/interactive-artifacts/) to save a separate revision that can outlive changes to the file.
 

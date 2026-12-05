@@ -6,6 +6,7 @@
   "maxArtifactRasterPixels": 16777216,
   "maxArtifactBlocks": 40,
   "maxArtifactBatch": 32,
+  "maxArtifactDiscoveryChunkBytes": 49152,
   "maxArtifactRows": 2000,
   "maxArtifactDelimitedColumns": 128,
   "maxArtifactDelimitedCells": 20000,

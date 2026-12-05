@@ -2,7 +2,7 @@ import type { JSX } from 'solid-js'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { ArtifactReportTable } from '~/generated/proto/leapmux/v1/artifact_report_pb'
 import { fromBinary } from '@bufbuild/protobuf'
-import { createMemo, createSignal, Match, Show, Switch } from 'solid-js'
+import { createMemo, createSignal, Show } from 'solid-js'
 import { ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
 import { copyTextToClipboard } from '~/lib/clipboard'
@@ -49,8 +49,9 @@ export function ArtifactDelimitedTable(props: {
 
 export function ArtifactDelimited(props: {
   workerId: string
-  address: ArtifactAddress
+  address?: ArtifactAddress | undefined
   visible: boolean
+  displayHeld?: boolean | undefined
   fallback: JSX.Element
 }): JSX.Element {
   const { body, error, retry } = useArtifactBody(
@@ -69,18 +70,26 @@ export function ArtifactDelimited(props: {
       return undefined
     }
   })
+  const tableView = createMemo(() => {
+    const data = table()
+    if (data)
+      return { table: data, workerId: props.workerId, revisionId: props.address?.ref?.revisionId ?? '' }
+    return undefined
+  })
+  const shownTable = createMemo<ReturnType<typeof tableView>>(previous => props.displayHeld
+    ? previous
+    : tableView())
   return (
-    <Switch fallback={props.fallback}>
-      <Match when={table()} keyed>
+    <>
+      <Show when={shownTable()} keyed fallback={props.fallback}>
         {data => (
-          <ArtifactDelimitedTable table={data} workerId={props.workerId} revisionId={props.address.ref?.revisionId ?? ''} />
+          <ArtifactDelimitedTable table={data.table} workerId={data.workerId} revisionId={data.revisionId} />
         )}
-      </Match>
-      <Match when={error() !== undefined}>
-        {props.fallback}
+      </Show>
+      <Show when={!shownTable() && error() !== undefined}>
         <p role="status">The table preview is unavailable.</p>
         <button type="button" onClick={retry}>Retry</button>
-      </Match>
-    </Switch>
+      </Show>
+    </>
   )
 }

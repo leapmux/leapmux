@@ -12,6 +12,7 @@ export function ArtifactOccurrence(props: {
   part?: number | undefined
   locator?: string | undefined
   measure?: boolean | undefined
+  displayHeld?: boolean | undefined
   children: JSX.Element
 }): JSX.Element {
   const locator = () => {
@@ -65,15 +66,14 @@ export function ArtifactOccurrence(props: {
       data-artifact-title={revision()?.title}
       data-artifact-ordinal={revision()?.ordinal.toString()}
     >
-      <Show when={!props.measure && table() && revision()?.address} fallback={props.children}>
-        {address => (
-          <ArtifactDelimited
-            address={address()}
-            workerId={props.context?.workerId ?? ''}
-            visible={props.context?.visible() === true}
-            fallback={props.children}
-          />
-        )}
+      <Show when={!props.measure && table()} fallback={props.children}>
+        <ArtifactDelimited
+          address={revision()?.address}
+          workerId={props.context?.workerId ?? ''}
+          visible={props.context?.visible() === true}
+          displayHeld={props.displayHeld}
+          fallback={props.children}
+        />
       </Show>
       <Show when={!props.measure && diagnostic()}>{reason => <p role="status">{reason()}</p>}</Show>
       <Show when={!props.measure && locator() !== undefined && (revision()?.address !== undefined || props.context?.failed())}>

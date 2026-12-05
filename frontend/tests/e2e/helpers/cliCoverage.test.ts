@@ -16,6 +16,8 @@ describe('CLI E2E command coverage', () => {
       'events',
     ])
     const sample = `
+      const toString = () => 'fixture label'
+      toString()
       async function runVerbs(mode: 'hub') {
         for (const verb of ['enable', 'start'] as const) {
           await runCLILocal(['daemon', mode, verb, '--data-dir', '/tmp/x'])

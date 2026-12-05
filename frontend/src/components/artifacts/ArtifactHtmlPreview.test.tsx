@@ -19,7 +19,9 @@ interface PreviewFrame {
 
 class PreviewWorker {
   static instances: PreviewWorker[] = []
+  static holdPreparation = false
   port: MessagePort | undefined
+  finishPreparation?: () => void
   requests: PreviewFrame[] = []
   inputRequests: PreviewFrame[] = []
   terminate = vi.fn(() => this.port?.close())
@@ -43,7 +45,9 @@ class PreviewWorker {
         port.postMessage({ ...data, type: 'done' })
       }
       else if (data.type === 'prepare') {
-        port.postMessage({ ...data, type: 'prepared' })
+        this.finishPreparation = () => port.postMessage({ ...data, type: 'prepared' })
+        if (!PreviewWorker.holdPreparation)
+          this.finishPreparation()
       }
       else if (data.type === 'start') {
         port.postMessage({ ...data, type: 'done' })
@@ -63,7 +67,25 @@ function previewRoot(): ShadowRoot {
 describe('ArtifactHtmlPreview', () => {
   afterEach(() => {
     PreviewWorker.instances = []
+    PreviewWorker.holdPreparation = false
     vi.unstubAllGlobals()
+  })
+
+  it('keeps projected controls inert while startup reads their initial state', async () => {
+    PreviewWorker.holdPreparation = true
+    vi.stubGlobal('Worker', PreviewWorker)
+    render(() => <ArtifactHtmlPreviewSurface bytes={new TextEncoder().encode('<input value="Initial"><script>console.log("Report ready")</script>')} visible />)
+    const run = await screen.findByRole('button', { name: 'Run preview' })
+    const input = previewRoot().querySelector('input')!
+    expect(input.closest('[inert]')).toBeNull()
+
+    fireEvent.click(run)
+    await screen.findByText('Starting isolated preview…')
+    await waitFor(() => expect(PreviewWorker.instances[0]?.finishPreparation).toBeDefined())
+    expect(input.closest('[inert]')).not.toBeNull()
+    PreviewWorker.instances[0]!.finishPreparation!()
+    await screen.findByText('Preview running.')
+    expect(input.closest('[inert]')).toBeNull()
   })
 
   it('lets the user run and stop a standalone transition', async () => {

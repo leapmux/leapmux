@@ -232,6 +232,7 @@ func (w *testResponseWriter) streamsSnapshot() []*leapmuxv1.InnerStreamMessage {
 type setupOption func(*setupConfig)
 
 type setupConfig struct {
+	databasePath                 string
 	remoteIPC                    ControlIPCFactory
 	rewriteQuery                 func(string) string
 	clock                        quartz.Clock
@@ -330,12 +331,12 @@ func serviceTestKeys(t *testing.T) *noiseutil.CompositeKeypair {
 func setupTestService(t *testing.T, opts ...setupOption) (*Service, *testServiceDispatcher, *testResponseWriter) {
 	t.Helper()
 
-	var cfg setupConfig
+	cfg := setupConfig{databasePath: ":memory:"}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
 
-	sqlDB, err := workerdb.Open(":memory:", sqlitedb.Config{})
+	sqlDB, err := workerdb.Open(cfg.databasePath, sqlitedb.Config{})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	require.NoError(t, workerdb.Migrate(context.Background(), sqlDB))

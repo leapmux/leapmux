@@ -170,11 +170,17 @@ func (svc *Service) coordinateCreation(ctx context.Context, caller channel.Calle
 		c.flights[key] = flight
 		c.workers.Add(1)
 		op := &creationOperation{coordinator: c, caller: caller, request: captured, publication: &leapmuxv1.TabPublication{Creation: proto.CloneOf(creation), TabType: kind}, hash: hash}
+		privateWriter, _ := sender.(metadataOnlyPayloadWriter)
+		privateProcedure := privateWriter.procedure
 		go func() {
 			defer c.workers.Done()
 			defer func() {
 				if recovered := recover(); recovered != nil {
-					slog.Error("tab creation panicked", "tab_id", key.tabID, "panic", recovered)
+					if privateProcedure != "" {
+						slog.Error("tab creation panicked", "method", privateProcedure)
+					} else {
+						slog.Error("tab creation panicked", "tab_id", key.tabID, "panic", recovered)
+					}
 					flight.code = int32(codes.Internal)
 					flight.message = "Tab creation failed."
 				}
@@ -184,7 +190,7 @@ func (svc *Service) coordinateCreation(ctx context.Context, caller channel.Calle
 				close(flight.done)
 				c.mu.Unlock()
 			}()
-			c.runCreationFlight(op, flight, prepare)
+			c.runCreationFlight(op, flight, privateProcedure, prepare)
 		}()
 	}
 	c.mu.Unlock()
@@ -509,7 +515,7 @@ func (svc *Service) replyCommittedCreation(op *creationOperation, sender channel
 }
 
 // runCreationFlight retains ownership through transient reads after persistence.
-func (c *tabCreationCoordinator) runCreationFlight(op *creationOperation, flight *creationFlight, prepare func(*creationOperation, channel.ResponseWriter)) {
+func (c *tabCreationCoordinator) runCreationFlight(op *creationOperation, flight *creationFlight, privateProcedure string, prepare func(*creationOperation, channel.ResponseWriter)) {
 	validatedOwner, ownerOK := userid.OwnerFilter(op.caller.UserID)
 	if !ownerOK {
 		sendFailedPrecondition(creationResponse{flight}, errCreationOwnerMissing.Error())
@@ -518,8 +524,11 @@ func (c *tabCreationCoordinator) runCreationFlight(op *creationOperation, flight
 	queryKey := op.dbKey()
 	queryKey.UserID = validatedOwner
 	svc := c.svc
+	var writer channel.ResponseWriter = creationResponse{flight}
+	if privateProcedure != "" {
+		writer = metadataOnlyPayloadWriter{ResponseWriter: writer, procedure: privateProcedure}
+	}
 	for {
-		writer := creationResponse{flight}
 		if err := c.ctx.Err(); err != nil {
 			sendFailedPrecondition(writer, "the Worker stopped before creation finished")
 			return

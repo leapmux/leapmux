@@ -28,7 +28,9 @@ const Package protoreflect.FullName = "leapmux.v1"
 func MetadataOnlyLogging(procedure string) bool {
 	return strings.HasPrefix(procedure, "/"+leapmuxv1connect.WorkerArtifactServiceName+"/") ||
 		procedure == leapmuxv1connect.WorkerFileServiceReadFileProcedure ||
-		procedure == leapmuxv1connect.WorkerGitServiceReadGitFileProcedure
+		procedure == leapmuxv1connect.WorkerGitServiceReadGitFileProcedure ||
+		procedure == leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure ||
+		procedure == leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure
 }
 
 // Method is one declared leapmux.v1 method and its access options.

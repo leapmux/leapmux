@@ -311,15 +311,15 @@ func persistArtifactObservation(
 	lookup := db.GetArtifactDiscoveryIdentityParams{OriginalMessageID: originalMessageID, BlockLocator: candidate.locator}
 	identity, err := q.GetArtifactDiscoveryIdentity(ctx, lookup)
 	owner := caller.UserID.String()
-	var row db.GetArtifactRevisionRow
+	var row db.GetArtifactRevisionMetadataRow
 	switch {
 	case err == nil:
-		row, err = q.GetArtifactRevision(ctx, db.GetArtifactRevisionParams{OwnerUserID: owner, ID: identity.RevisionID})
+		row, err = q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: owner, ID: identity.RevisionID})
 		if err != nil {
 			return nil, err
 		}
-		if row.ArtifactSnapshot.Kind != candidate.input.GetKind() ||
-			!bytes.Equal(row.ArtifactSnapshot.Sha256, candidate.snapshot.SHA256[:]) {
+		if row.Kind != candidate.input.GetKind() ||
+			!bytes.Equal(row.Sha256, candidate.snapshot.SHA256[:]) {
 			return nil, errors.New("discovery identity does not match its snapshot")
 		}
 	case errors.Is(err, sql.ErrNoRows):
@@ -346,26 +346,26 @@ func persistArtifactObservation(
 func createArtifactObservation(
 	ctx context.Context, q *db.Queries, owner, originalMessageID, originalAgentID string,
 	candidate discoveryCandidate, now sqltime.SQLiteTime,
-) (db.GetArtifactRevisionRow, error) {
+) (db.GetArtifactRevisionMetadataRow, error) {
 	familyID, revisionID, snapshotID := id.Generate(), id.Generate(), id.Generate()
 	family := db.CreateArtifactFamilyParams{ID: familyID, OwnerUserID: owner, AuthorAgentID: originalAgentID, CreatedAt: now}
 	if err := q.CreateArtifactFamily(ctx, family); err != nil {
-		return db.GetArtifactRevisionRow{}, err
+		return db.GetArtifactRevisionMetadataRow{}, err
 	}
 	if err := createArtifactSnapshot(ctx, q, snapshotID, candidate.input.GetKind(), candidate.document, candidate.snapshot); err != nil {
-		return db.GetArtifactRevisionRow{}, err
+		return db.GetArtifactRevisionMetadataRow{}, err
 	}
 	if _, err := q.AppendArtifactRevision(ctx, db.AppendArtifactRevisionParams{
 		ID: revisionID, ArtifactID: familyID, SnapshotID: snapshotID, Title: candidate.input.GetTitle(), CreatedAt: now,
 	}); err != nil {
-		return db.GetArtifactRevisionRow{}, err
+		return db.GetArtifactRevisionMetadataRow{}, err
 	}
 	if err := q.CreateArtifactDiscoveryIdentity(ctx, db.CreateArtifactDiscoveryIdentityParams{
 		OriginalMessageID: originalMessageID, BlockLocator: candidate.locator, RevisionID: revisionID,
 	}); err != nil {
-		return db.GetArtifactRevisionRow{}, err
+		return db.GetArtifactRevisionMetadataRow{}, err
 	}
-	return q.GetArtifactRevision(ctx, db.GetArtifactRevisionParams{OwnerUserID: owner, ID: revisionID})
+	return q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: owner, ID: revisionID})
 }
 
 func artifactMessageSource(messageID string) *leapmuxv1.ArtifactSource {

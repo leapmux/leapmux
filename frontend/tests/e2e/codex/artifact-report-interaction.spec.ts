@@ -190,6 +190,15 @@ codexTest('reviews a native report with pointer and keyboard and pauses playback
   await tabById(page, reportTabId).click()
   await expect(graph.getByRole('status')).toContainText('Assign')
   await expect(graph.getByRole('button', { name: 'Play' })).toBeVisible()
+
+  await graph.getByRole('button', { name: 'Play' }).click()
+  await expect(graph.getByRole('button', { name: 'Pause' })).toBeVisible()
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(graph.getByRole('button', { name: 'Play' })).toBeDisabled()
+  await page.clock.runFor(11000)
+  await expect(graph.getByRole('status')).toContainText('Assign')
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await expect(graph.getByRole('button', { name: 'Play' })).toBeEnabled()
   await testInfo.attach('wide CI report', { body: await page.screenshot(), contentType: 'image/png' })
 
   await agentTabs(page).first().click()

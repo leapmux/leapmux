@@ -199,10 +199,6 @@ export interface ImageTab extends BaseTab {
   imageIndex?: number | undefined
 }
 
-/**
- * Discriminated union of every tab kind. Narrow with `switch (tab.type)`
- * or the per-kind guards below.
- */
 export type ArtifactViewMode = 'preview' | 'data' | 'source'
 
 export interface ArtifactTab extends BaseTab {
@@ -210,6 +206,7 @@ export interface ArtifactTab extends BaseTab {
   artifactAddress?: ArtifactAddress | undefined
 }
 
+/** A tab narrows by its type or through the per-kind guards below. */
 export type Tab = AgentTab | TerminalTab | FileTab | ImageTab | ArtifactTab
 
 export function isAgentTab(t: Tab): t is AgentTab {
@@ -228,10 +225,6 @@ export function isImageTab(t: Tab): t is ImageTab {
   return t.type === TabType.IMAGE
 }
 
-export function isArtifactTab(t: Tab): t is ArtifactTab {
-  return t.type === TabType.ARTIFACT
-}
-
 /**
  * True for the tab kinds whose contents live in a worker-side `TabPayload`
  * rather than in the CRDT.
@@ -239,7 +232,7 @@ export function isArtifactTab(t: Tab): t is ArtifactTab {
  * AGENT and TERMINAL metadata comes from their dedicated Worker RPCs,
  * ListAgents and ListTerminals. Ordinary creation supplies its identity in the
  * creation descriptor. The Hub must never receive a private payload in plaintext.
- * FILE and IMAGE resolve their private payloads through shared registration,
+ * FILE, IMAGE and ARTIFACT resolve their private payloads through shared registration,
  * replay, read, and revocation behavior. Consumers use this predicate to select
  * that behavior.
  *
@@ -248,9 +241,9 @@ export function isArtifactTab(t: Tab): t is ArtifactTab {
  * owns no process, so a close drops a viewer and stops nothing -- which is why
  * `LastTabCloseDialog` reads `willStop` from this predicate.
  *
- * useTabOperations requests CloseTab, and Worker teardown revokes the payload.
- * That operation can remove the worktree from disk. Archive state blocks the
- * close of every tab type, including a payload-backed tab.
+ * File and image closes call Worker CloseTab, which can also remove a worktree.
+ * Artifact closes use Hub confirmation for the exact viewer before the Worker
+ * releases its saved reference. The UI blocks tab closes in archived workspaces.
  */
 export function isPayloadBackedTabType(type: TabType): boolean {
   return type === TabType.FILE || type === TabType.IMAGE || type === TabType.ARTIFACT

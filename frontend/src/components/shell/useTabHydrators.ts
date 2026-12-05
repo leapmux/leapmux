@@ -617,13 +617,8 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
       // build still could not decode, so leaving the tab un-hydrated would only
       // spin the retry loop forever.
       //
-      // What the tab then shows is the open problem, not this early return.
-      // `tabView`'s assembly falls to its FILE branch for a kind it does not
-      // know, so such a tab renders as a file viewer with no path, which holds
-      // "Loading..." for the life of the session. The app has no
-      // unsupported-tab state to render instead. Do NOT restate this as "left
-      // un-hydrated on purpose" -- an earlier comment here claimed exactly
-      // that, and no such branch has ever existed.
+      // An artifact tab shows its missing-reference state after this response.
+      // An unknown tab kind still falls back to the file view.
       if (!payload || tabPayloadTypeForView(payload) !== tab.type)
         return
       // The patch is `tabPayloadMetadata`, shared with the private-event

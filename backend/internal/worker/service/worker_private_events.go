@@ -287,11 +287,10 @@ func sshHostsChangedEvent(hosts []*leapmuxv1.SshHost) *leapmuxv1.WorkerPrivateEv
 // the caller's `worker_tab_payloads` rows, and sends them as
 // `TabPayloadRegistered` events ahead of any live traffic.
 //
-// Register-then-snapshot, not snapshot-then-register: registering first means an
-// event published during the read is already queued for this subscriber, so the
-// window cannot drop one. The cost is that an event can appear in both the
-// snapshot and the live stream, which is harmless because the client's applies
-// are keyed by tab id and idempotent.
+// Register first so live events can queue while the snapshot reads. Events can
+// appear twice, and the client applies registrations and revocations by tab ID.
+// If its queue fills, a subscriber can miss a live event. An overflow on an
+// artifact revision change signals the client to subscribe again.
 //
 // Quake commands, notification events and tab reveals belong to the live
 // stream. Replaying them would change the client view on every reconnect.
@@ -299,12 +298,9 @@ func sshHostsChangedEvent(hosts []*leapmuxv1.SshHost) *leapmuxv1.WorkerPrivateEv
 // the production snapshotFn replays each status that is set, and the list of
 // the open tab tunnel sessions.
 //
-// snapshotFn receives the owner and returns the events that should be
-// sent before the live stream. It runs with the bus mutex RELEASED -- the
-// registration above is what makes that lossless, since any event published
-// meanwhile already lands in this subscriber's channel -- so it may do real
-// I/O; the production one queries SQLite. It
-// must not call back into the bus, which would re-enter the lock it just left.
+// snapshotFn receives the owner and returns the events that precede the live
+// stream. The bus releases its mutex before calling it so the SQLite read can
+// proceed while publishers fill the live queue.
 //
 // An unminted owner is refused rather than registered under a blank key: it
 // would receive nothing (publish refuses the same id) while still holding a
@@ -354,18 +350,8 @@ func (b *PrivateEventsBus) SnapshotAndSubscribe(
 		b.mu.Unlock()
 	}()
 
-	// Snapshot AFTER releasing the lock. The registration above is what makes
-	// that safe: every event published from here on lands in ch, so nothing can
-	// slip between the snapshot and the subscription -- at worst an event appears
-	// in both, and the client's applies are idempotent (register/revoke by tab id).
-	//
-	// It used to run under the WRITE lock, and the only production snapshotFn
-	// issues a SQLite query on a context with no deadline. Every publisher takes
-	// the read lock, so one subscriber's query stalled every other client's tab
-	// renames and file-tab events on that worker for its duration -- bounded only
-	// by the connection pool, because SQLite waits for a lock without a
-	// practical limit (`sqlitedb.Open`). The sibling decision in
-	// crdt.Manager backgrounds an analogous DB lookup for exactly this reason.
+	// Read the snapshot outside the lock so a slow SQLite query can overlap
+	// delivery to every subscriber.
 	var snapshot []*leapmuxv1.WorkerPrivateEvent
 	if snapshotFn != nil {
 		snapshot = snapshotFn(owner)
@@ -390,8 +376,7 @@ func (b *PrivateEventsBus) SnapshotAndSubscribe(
 		case <-ctx.Done():
 			return nil
 		case <-b.done:
-			// Bus stopped. Nothing closes `ch` -- see the note on the struct --
-			// so this is the only shutdown signal.
+			// The bus announces shutdown on done.
 			return nil
 		case <-subscriber.overflow:
 			return errPrivateEventOverflow

@@ -235,6 +235,13 @@ describe('detectFileViewMode', () => {
     expect(detectFileViewMode('data.bin', bytes)).toBe('binary')
   })
 
+  it('keeps raster and binary detection for a misleading HTML extension', () => {
+    const png = Uint8Array.of(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+    expect(detectFileViewMode('image.HTM', png)).toBe('image')
+    expect(detectFileViewMode('binary.html', Uint8Array.of(0, 1, 2))).toBe('binary')
+    expect(detectFileViewMode('report.html', new TextEncoder().encode('<p>Report</p>'))).toBe('html')
+  })
+
   it('prioritizes image extension over binary content', () => {
     const bytes = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x00])
     expect(detectFileViewMode('image.png', bytes)).toBe('image')

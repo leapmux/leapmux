@@ -12,6 +12,7 @@ import { Index, Match, Switch } from 'solid-js'
 import { ArtifactOccurrence } from '~/components/artifacts/ArtifactOccurrence'
 import { MarkdownHtmlBody, MarkdownHtmlSegmentView } from './markdownHtmlSegment'
 import { MermaidBlock } from './MermaidBlock'
+import { isDisplayHeld } from './renderContext'
 
 export interface MarkdownSegmentListProps {
   segments: readonly MarkdownSegment[]
@@ -40,6 +41,7 @@ export function MarkdownSegmentList(props: MarkdownSegmentListProps): JSX.Elemen
       candidate={seg().artifact}
       part={props.context?.artifactPart}
       measure={props.context?.premeasureMode}
+      displayHeld={isDisplayHeld(props.context)}
     >
       {children()}
     </ArtifactOccurrence>
