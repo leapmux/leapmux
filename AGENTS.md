@@ -40,10 +40,9 @@ deletes `backend/internal/hub/generated/frontend/public` and copies
 a half-copied tree. It surfaces as about seventeen failures in `TestPolicy`,
 `TestResolveFrontend` and siblings reading `does not contain "'sha256-"`,
 because `hub` and `internal/hub/frontend` derive the Content Security Policy
-from the inline `<script>` tags of the EMBEDDED `index.html`. Chain suites in
-one command (`task test-backend; task test-frontend; task lint`). A starved run
-also looks exactly like a hang, so a stacked run sends you after a deadlock that
-is not there.
+from the inline `<script>` tags of the EMBEDDED `index.html`. Run the selected
+test commands and lint in sequence. Concurrent pipelines can also starve one
+another and make a running test appear stuck.
 
 ### Contracts: one source of truth across languages
 
@@ -109,11 +108,8 @@ the wrong line. Use `--` and ASCII punctuation, never `—` or smart quotes.
 
 - `task generate` — proto + sqlc generation
 - `task build` — full build (backend + frontend)
-- `task lint` — all linters (`task lint-backend` / `task lint-frontend` /
-  `task lint-desktop`)
-- `task test` — all tests (`task test-backend` / `task test-frontend`)
-- `task test-e2e -- <files>` — run the affected E2E specs in isolated shards.
-  Use `--workers=1` for serial execution.
+- Run affected lint checks as described in [Selecting lint checks](#selecting-lint-checks).
+- Run affected tests through the commands in [Selecting tests](#selecting-tests).
 
 Lint Rust/desktop with `task lint-desktop`, never `cargo clippy` directly: the
 task first builds the Go sidecar that Tauri's bundle resources point at
@@ -322,6 +318,44 @@ run the browser's plugins. `testdata/reply_text_conformance.json` pins each
 provider's reader to layer 1's extraction: the Worker's provider packages and
 `replyTextConformance.test.ts` replay the same cases.
 
+### Selecting tests
+
+Always run tests selectively, including during final verification, review, and
+rebase. Apply this rule when a general runbook calls for a full suite. Read the
+diff and find the tests that exercise the changed behavior
+and its affected callers. Run every test you add or change. For shared code,
+include the affected consumers, and expand the selection only where a change
+or failure identifies more behavior to check.
+
+- **Go.** Pass specific packages to `task test-backend -- <packages>`. Add
+  `-run '<test or subtest pattern>'` before the package paths when only some
+  tests in those packages are affected.
+- **Frontend.** Pass affected `.test.ts` and `.test.tsx` paths relative to
+  `frontend/` to `task test-frontend -- <files>`. Add `-t '<test name pattern>'`
+  when only some cases in those files are affected.
+- **E2E.** Pass affected spec files to `task test-e2e -- <spec-files>`. Add
+  `--grep '<test title pattern>'` when only some cases in those specs are
+  affected. Use `--workers=1` for serial execution.
+- **Other runners.** Pass affected files to `task test-scripts -- <files>`.
+  If a task cannot express the selection, prepare its dependencies through
+  the project tasks and pass the filter to the runner.
+
+Run a full suite only when the user explicitly requests it. That includes
+`task test`, `task test-no-docker`, and test targets invoked without arguments
+when they default to every test. Check that the expected tests ran and report
+their selection and any relevant skips.
+
+### Selecting lint checks
+
+Run the narrowest lint checks that cover the changed files. Use the affected
+subsystem's task, such as `task lint-backend` or `task lint-frontend`, when the
+task has no file selector. Let build and test targets run the checks they require.
+Use the same selection before a local commit.
+
+Run repository-wide lint, such as `task lint`, only when the user, an applicable
+skill, or the build tool explicitly requires it. For example, run it when a push
+or publication workflow requires it.
+
 ### Tests
 
 - Backend: `testify/assert`, `testify/require`. Frontend: `vitest`.
@@ -428,7 +462,7 @@ Rerun selection and shard balancing:
   whose state lists no failure fails before the build starts. A parallel run
   that selects no test leaves the saved state unchanged.
 
-Prefer `task test-e2e -- <files>` during development.
+Select affected specs or cases as described in [Selecting tests](#selecting-tests).
 **CI does not run E2E**: neither `task test` nor `task test-no-docker` reaches `test-e2e`.
 Run E2E tests locally before claiming that an E2E change works.
 
