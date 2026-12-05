@@ -76,12 +76,12 @@ type ManagerConfig struct {
 	// OnHandoff runs when an agent handed control to the user, after the
 	// hand-off joined the session's state, outside every lock of the session.
 	// ctx is the agent's call's. The service notifies the user from it.
-	OnHandoff func(ctx context.Context, tabID string, handoff *leapmuxv1.BrowserHandoff)
+	OnHandoff func(ctx context.Context, tabID, handoffID string, handoff *leapmuxv1.BrowserHandoff)
 	// OnHandoffEnded runs once for each hand-off that OnHandoff announced,
 	// when it ends: the user's hand-back, or the tab's close. It states the
 	// tab's user, because a closed tab's session is no longer registered.
 	// The service clears the hand-off's notification from it.
-	OnHandoffEnded func(userID userid.UserID, tabID string)
+	OnHandoffEnded func(userID userid.UserID, tabID, handoffID string)
 	// Dialer is the one dial of the sessions' egress proxies. Nil selects a
 	// dialer with no environment proxy.
 	Dialer *EgressDialer

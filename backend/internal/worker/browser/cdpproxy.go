@@ -12,14 +12,12 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	cdpbrowser "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"
-	"github.com/chromedp/cdproto/input"
 	cdppage "github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/cdproto/target"
@@ -43,13 +41,11 @@ import (
 //     Browser.setDownloadBehavior, and the Target methods that a client needs
 //     to find, open, attach to, activate, and close the session's pages, and
 //     refuses every other method.
-//   - On a session that it attached, it forwards each message to the browser,
-//     except the methods that reach beyond the page (pageMethodRefusal).
-//     Chromium gives a page session of the pipe's client browser-wide Target
-//     and Browser access (its TargetHandler runs in kRegular mode for a
-//     trusted client), so that filter is the boundary. A session id that the
-//     proxy did not attach for the client is refused, so a client cannot use
-//     one that it guessed.
+//   - On a session that it attached, it forwards the methods that
+//     pageMethodRefusal allows and handles detachment of the session's own
+//     children. Chromium gives the pipe's client browser-wide access even
+//     from a page session. The proxy requires the client to own the session
+//     and checks each method before it forwards the call.
 //
 // The endpoint closes, and disconnects its clients, when the user takes
 // control, when the user forbids raw CDP for the tab, when the agent policy
@@ -842,8 +838,8 @@ func (c *cdpClient) handle(data []byte) {
 	c.handleBrowserMessage(id, msg)
 }
 
-// handleSessionMessage forwards a message on one of the client's sessions,
-// unless its method reaches beyond the page.
+// handleSessionMessage checks the client's ownership and the page method
+// allowlist before forwarding a call to Chromium.
 func (c *cdpClient) handleSessionMessage(id int64, msg cdpIncoming) {
 	c.mu.Lock()
 	_, owned := c.sessions[msg.SessionID]
@@ -853,11 +849,11 @@ func (c *cdpClient) handleSessionMessage(id int64, msg cdpIncoming) {
 		c.fail(id, msg.SessionID, errCDPSessionNotFound)
 		return
 	}
-	refusal := pageMethodRefusal(msg.Method, msg.Params)
+	var refusal error
 	if msg.Method == target.CommandDetachFromTarget {
-		// The filter cannot tell the client's children apart; the client's
-		// sessions can.
 		refusal = c.childDetachRefusal(msg.SessionID, msg.Params)
+	} else {
+		refusal = pageMethodRefusal(msg.Method, msg.Params)
 	}
 	if refusal != nil {
 		c.logCall(msg.Method, "", refusal)
@@ -908,54 +904,28 @@ func (c *cdpClient) targetOfClientSession(sessionID string) target.ID {
 	return targetID
 }
 
-// pageMethodRefusal refuses a method on a page session that reaches beyond
-// the page, or returns nil when the proxy forwards it. Chromium gives a page
-// session of the pipe's client browser-wide access to these, so this filter
-// is the boundary:
-//   - every Target method but Target.setAutoAttach, which attaches the
-//     page's own children and which the proxy follows (relaySessionEvent);
-//     Target.sendMessageToTarget is among them. Target.detachFromTarget is
-//     refused here too, and handleSessionMessage asks childDetachRefusal
-//     instead, which admits the detach of the session's own child
-//   - every Browser and SystemInfo method
-//   - every method of the domains that act across the browser from a page
-//     session: PWA (PWA.getOsAppState crashed the browser), Extensions,
-//     Tracing, Cast, Memory, and Tethering (Probe results → Raw CDP)
-//   - Page.setDownloadBehavior
-//   - every Storage method that specifies a browserContextId
-//   - a Page.navigate to a URL that URLAllowed refuses, such as file:// or
-//     chrome://, which a page's own script cannot load either
-//   - Input.setIgnoreInputEvents: the Worker owns the page's input guard
-//     (window.go), and a flag that a client left set would drop the user's
-//     input after the client left
+// pageMethodRefusal allows the page methods used by the pinned Playwright
+// Chromium adapter for connection setup, navigation, evaluation, input,
+// and console and network events. The Worker owns the page's input guard.
 func pageMethodRefusal(method string, params json.RawMessage) error {
-	const where = " on a page session"
-	switch {
-	case method == target.CommandSetAutoAttach:
-		return nil
-	case method == cdppage.CommandNavigate:
+	switch method {
+	case target.CommandSetAutoAttach:
+		_, err := decodeAutoAttach(params)
+		return err
+	case cdppage.CommandNavigate:
 		return navigateRefusal(params)
-	case strings.HasPrefix(method, "Target."),
-		hasBrowserWideDomain(method),
-		method == "Page.setDownloadBehavior",
-		method == input.CommandSetIgnoreInputEvents:
-		return cdpRefusal(method, where)
-	case strings.HasPrefix(method, "Storage.") && hasBrowserContextParam(params):
-		return cdpRefusal(method, where)
+	case "DOM.describeNode", "DOM.getContentQuads", "DOM.resolveNode", "DOM.scrollIntoViewIfNeeded",
+		"Emulation.setEmulatedMedia", "Emulation.setFocusEmulationEnabled",
+		"Input.dispatchKeyEvent", "Input.dispatchMouseEvent", "Input.insertText",
+		"Inspector.enable", "Log.enable",
+		"Network.enable", "Network.getResponseBody",
+		"Page.addScriptToEvaluateOnNewDocument", "Page.createIsolatedWorld", "Page.enable",
+		"Page.getFrameTree", "Page.setFontFamilies", "Page.setLifecycleEventsEnabled",
+		"Runtime.callFunctionOn", "Runtime.enable", "Runtime.evaluate", "Runtime.releaseObject", "Runtime.runIfWaitingForDebugger":
+		return nil
+	default:
+		return cdpRefusal(method, " on a page session")
 	}
-	return nil
-}
-
-// browserWideDomains are the CDP domains whose methods a page session of the
-// pipe's client reaches across the browser: their effect is not limited to
-// the page.
-var browserWideDomains = []string{"Browser", "SystemInfo", "PWA", "Extensions", "Tracing", "Cast", "Memory", "Tethering"}
-
-// hasBrowserWideDomain reports whether method belongs to one of
-// browserWideDomains.
-func hasBrowserWideDomain(method string) bool {
-	domain, _, found := strings.Cut(method, ".")
-	return found && slices.Contains(browserWideDomains, domain)
 }
 
 // navigateRefusal refuses a Page.navigate whose URL URLAllowed refuses, or
@@ -972,20 +942,6 @@ func navigateRefusal(params json.RawMessage) error {
 		return &cdpCallError{code: cdpCodeServerError, message: "LeapMux's CDP endpoint refuses Page.navigate: " + err.Error()}
 	}
 	return nil
-}
-
-// hasBrowserContextParam reports whether a call specifies a browserContextId
-// or presents malformed parameters that the proxy must refuse.
-func hasBrowserContextParam(params json.RawMessage) bool {
-	if len(params) == 0 {
-		return false
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(params, &fields); err != nil {
-		return true
-	}
-	_, present := fields["browserContextId"]
-	return present
 }
 
 // forward writes a message of the client to the browser on its session. The
@@ -1336,28 +1292,36 @@ func (c *cdpClient) announceLocked(targetID target.ID, params json.RawMessage) {
 	c.write(cdpOutEvent{Method: "Target.targetCreated", Params: params})
 }
 
+// decodeAutoAttach reads the auto-attach setting and requires flat sessions
+// when the client enables it.
+func decodeAutoAttach(params json.RawMessage) (bool, error) {
+	var settings struct {
+		AutoAttach bool  `json:"autoAttach"`
+		Flatten    *bool `json:"flatten"`
+	}
+	if err := decodeParams(params, &settings); err != nil {
+		return false, err
+	}
+	if settings.AutoAttach {
+		return true, requireFlatten(settings.Flatten)
+	}
+	return false, nil
+}
+
 // setAutoAttach implements the browser-level auto-attach for the session's
 // pages: turning it on attaches each page of the context before the answer,
 // as Chromium does, and the pump attaches each page that appears later. The
 // sessions never wait for the debugger: the proxy attaches a page after the
 // page started.
 func (c *cdpClient) setAutoAttach(ctx context.Context, params json.RawMessage) error {
-	var p struct {
-		AutoAttach bool  `json:"autoAttach"`
-		Flatten    *bool `json:"flatten"`
-	}
-	if err := decodeParams(params, &p); err != nil {
+	enabled, err := decodeAutoAttach(params)
+	if err != nil {
 		return err
 	}
-	if p.AutoAttach {
-		if err := requireFlatten(p.Flatten); err != nil {
-			return err
-		}
-	}
 	c.mu.Lock()
-	c.autoAttach = p.AutoAttach
+	c.autoAttach = enabled
 	c.mu.Unlock()
-	if !p.AutoAttach {
+	if !enabled {
 		return nil
 	}
 	// The flag is set before the list, as setDiscoverTargets sets its own.

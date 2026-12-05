@@ -1490,9 +1490,9 @@ export function createTileRenderer(opts: TileRendererOpts) {
                   }}
                   onOpenInSystemBrowser={openBrowserPage === undefined
                     ? undefined
-                    : url => openBrowserPage({
+                    : page => openBrowserPage({
                       workerId: networkWorkerId(),
-                      url,
+                      ...page,
                     })}
                 />
               </div>

@@ -186,9 +186,9 @@ The Browser tab can ask you to admit an agent or allow an action on an outside s
 - **Your app:** A site on `localhost`, on a `*.localhost` name, or on an address of the Worker's machine is your app. An agent acts there without asking.
 - **Other sites:** Every other site, a private network address included, is read-only for agents. An agent may navigate there, read the page, and take a screenshot. Its `click`, `dblclick`, `fill`, `type`, `press`, `select`, `check`, `uncheck`, `drag`, `upload`, or `eval` waits for your answer in a banner under the toolbar:
   - **Deny** refuses the action.
-  - **Allow once** runs it once.
+  - **Allow once** permits one action on the displayed origin. The element shown in the prompt describes the action and may change before it runs.
   - **Allow `<site>`** runs the action and lets agents with access act on that origin in this tab. An origin is the scheme, host, and port. The grant ends when the tab closes or the Worker restarts.
-- **Frames:** An action counts on the frame that holds its element, so a frame of another site inside your app, such as an embedded payment form, waits for your answer as that site's own page does. A frame whose site LeapMux cannot tell, such as a `data:` frame, offers only **Allow once** and **Deny**.
+- **Frames:** An action needs approval for the other sites it reaches, including a frame embedded in your app. Before sending text or keys, LeapMux also checks the frame where the focus ends. A frame whose site LeapMux cannot tell, such as a `data:` frame, offers only **Allow once** and **Deny**.
 - **The agent policy:** **Preferences → Chat & Composer → Agents and browsers** sets, for each Worker, whether agents may use its browsers:
   - **On** (the default) lets agents work.
   - **Ask** pauses each agent’s first command to read, act in, or wait on a browser tab. **Allow** admits that agent to the tab. Admission ends when the tab closes, the Worker restarts, or a binding change removes the agent’s access. Site approvals still apply.
@@ -230,9 +230,9 @@ In LeapMux Desktop, **More** (`⋯`) → **Open in system browser** opens the ac
 - **A Worker on this computer:** The page of Desktop's local Worker, or of the bundled Worker in Solo mode, opens at its own URL.
 - **A page on another host:** A page whose host is not `localhost`, a `*.localhost` name, or a loopback address opens at its own URL, from any Worker.
 - **A local page of a remote Worker:** LeapMux Desktop reaches the page through a port-forwarding tunnel to the tab’s network Worker (see [Tunnels (desktop app)](/docs/admin/managing-workers/#tunnels-desktop-app)):
-  1. It uses a running tunnel to the page's host and port, when one exists.
+  1. It uses a running tunnel to the loopback address and port that the Worker browser reached, when one exists.
   2. Otherwise, it adds a tunnel that binds the page's own port on this computer, so the page keeps its origin.
-  3. When that port does not bind, for example because another program uses it, it binds a port that the OS chooses, and a message states the new port. Sign-ins and CORS rules that state the old port may then fail.
+  3. When another listener occupies that port, Desktop tries a port that the OS chooses and tells you which one it used. Sign-ins and CORS rules that require the old port may fail.
   4. When the Worker's key differs from the key that you trust, it opens nothing, and it explains the mismatch as the **Add tunnel** dialog does.
 
   The opened URL keeps the scheme, path, query, and fragment. Desktop may change the port or use a different loopback address if the original address cannot bind. The tunnel stays in the Workers section of the left sidebar until you delete it.
@@ -281,7 +281,7 @@ An agent's own test runner can drive the page that you watch through the Chrome 
 
 What the endpoint allows:
 
-- **The tab alone:** A client reaches only the tab's browser context and pages. The endpoint refuses each method that reaches beyond the tab: another browser context, a browser-wide domain (`Browser`, `SystemInfo`, `PWA`, `Extensions`, `Tracing`, `Cast`, `Memory`, or `Tethering`), and a navigation to a URL that the address field refuses.
+- **The tab alone:** A client reaches only the tab's browser context and pages. The endpoint accepts the CDP methods verified for Playwright connection setup, navigation, evaluation, input, and console and network events. Other methods and URLs that the address field refuses are rejected.
 - **No approvals:** A client acts without the approvals and guards of [Approvals and sign-ins](#approvals-and-sign-ins). It does not ask before it acts on another site, and it can type into a password field. The page's connections still pass the checks of [The page's traffic leaves from the Worker](#the-pages-traffic-leaves-from-the-worker).
 - **Activity:** The **Activity** drawer lists **raw CDP client connected**, **raw CDP client disconnected**, and each `Target` call of the client, such as **raw CDP Target.createTarget**.
 - **The end:** The endpoint closes and disconnects its clients when you take control, turn **Allow raw CDP** off, set the agent policy to **Off**, archive the workspace, or close the tab. After you hand back, the agent runs `leapmux browser cdp` again for a new URL. When the browser stops by itself, the clients disconnect but the endpoint stays, so a client that connects again finds the reopened pages.

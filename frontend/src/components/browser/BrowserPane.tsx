@@ -8,7 +8,7 @@ import type { PickSend } from './BrowserPickPopover'
 import type { BrowserFrameDelivery, BrowserStreamHandle, BrowserViewSize } from './browserStream'
 import type { BrowserAction } from './BrowserToolbar'
 import type { BrowserViewportGeometry } from './BrowserViewport'
-import type { BrowserApprovalDecision, BrowserDevServer, BrowserDialog as BrowserDialogState, BrowserDownload, BrowserFileChooser, BrowserPick, BrowserRecording, BrowserRect, BrowserSelectPopup as BrowserSelectPopupState } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { BrowserApprovalDecision, BrowserDevServer, BrowserDialog as BrowserDialogState, BrowserDownload, BrowserFileChooser, BrowserPage, BrowserPick, BrowserRecording, BrowserRect, BrowserSelectPopup as BrowserSelectPopupState } from '~/generated/proto/leapmux/v1/browser_pb'
 import type { Tab } from '~/stores/tab.types'
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { workerBrowser } from '~/api/workerRpc'
@@ -85,7 +85,7 @@ export interface BrowserPaneProps {
    * The Desktop app supplies it; the web client does not, and the toolbar then
    * hides the item.
    */
-  onOpenInSystemBrowser?: ((url: string) => void) | undefined
+  onOpenInSystemBrowser?: ((page: Pick<BrowserPage, 'url' | 'loopbackAddress'>) => void) | undefined
 }
 
 /** The host of a page URL, for a dialog's title; empty when it has none. */
@@ -467,9 +467,9 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
   /** Open the active page in the system's browser, when the shell can. */
   const openInSystemBrowser = () => {
     const open = props.onOpenInSystemBrowser
-    const url = activePage()?.url
-    if (open && url)
-      open(url)
+    const page = activePage()
+    if (open && page?.url)
+      open({ url: page.url, loopbackAddress: page.loopbackAddress })
   }
 
   /**

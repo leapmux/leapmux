@@ -19,7 +19,7 @@ type Route interface {
 	// of the address that it reached. The session's proxy closes and refuses
 	// a connection whose class is ClassUnknown, so a network Worker that
 	// states no class never makes a remote origin an app origin.
-	Dial(ctx context.Context, host string, port uint16) (net.Conn, AddressClass, error)
+	Dial(ctx context.Context, host string, port uint16, pin EgressPin) (net.Conn, EgressPin, error)
 	// Done ends when the route can carry no more connections: after Close,
 	// and when the network Worker or the Hub ends it.
 	Done() <-chan struct{}
@@ -97,12 +97,12 @@ func newSessionRoute(s *Session, userID userid.UserID, networkWorkerID string, o
 
 // Dial is the DialFunc of the session's proxy: it dials through the current
 // route, and opens the route again first when it ended.
-func (r *sessionRoute) Dial(ctx context.Context, host string, port uint16) (net.Conn, AddressClass, error) {
+func (r *sessionRoute) Dial(ctx context.Context, host string, port uint16, pin EgressPin) (net.Conn, EgressPin, error) {
 	route, err := r.ensure(ctx)
 	if err != nil {
-		return nil, ClassUnknown, err
+		return nil, EgressPin{}, err
 	}
-	return route.Dial(ctx, host, port)
+	return route.Dial(ctx, host, port, pin)
 }
 
 // ensure returns a route that has not ended, and opens one when none has.
@@ -247,28 +247,19 @@ func (s *Session) openRoute(ctx context.Context, flight *sessionOpen) (*sessionR
 	return r, nil
 }
 
-// setRouteStatus states failure, the failure of the route r to open again, in
-// the status message of a ready session, or clears the message that the route
-// stated before when failure is nil. A session that suspended, closed, or
-// holds another route keeps its message.
+// setRouteStatus records an open failure for the route the session still
+// owns. BrowserState gives an active route failure precedence over other
+// status messages until the route recovers.
 func (s *Session) setRouteStatus(r *sessionRoute, failure *RouteError) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.route != r || r.ctx.Err() != nil {
 		return false
 	}
-	before := s.statusMessage
-	message := ""
-	if failure == nil {
-		s.statusRouteError = nil
-		if s.routeStatus != "" && s.statusMessage == s.routeStatus {
-			s.statusMessage = ""
-		}
-	} else {
-		message = failure.Error()
-		s.statusMessage = message
-		s.statusRouteError = failure
+	before := s.routeError
+	s.routeError = failure
+	if before == nil || failure == nil {
+		return before != failure
 	}
-	s.routeStatus = message
-	return s.statusMessage != before
+	return before.NetworkWorkerID != failure.NetworkWorkerID || before.Error() != failure.Error()
 }

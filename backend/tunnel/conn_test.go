@@ -660,14 +660,14 @@ func TestDialTunnelStatesBrowserEgressOnlyWhenAsked(t *testing.T) {
 		opts DialOptions
 		want bool
 	}{
-		"browser egress":   {opts: DialOptions{BrowserEgress: true}, want: true},
+		"browser egress":   {opts: DialOptions{BrowserEgress: &leapmuxv1.BrowserTunnelEgress{}}, want: true},
 		"the zero options": {opts: DialOptions{}, want: false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			t.Cleanup(cancel)
 			frame := openedFrame(t)
-			if tc.opts.BrowserEgress {
+			if tc.opts.BrowserEgress != nil {
 				frame = tunnelEventFrame(t, &leapmuxv1.TunnelConnEvent{
 					Event: &leapmuxv1.TunnelConnEvent_Opened{Opened: &leapmuxv1.TunnelConnOpened{
 						AddressClass: leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_PUBLIC,
@@ -679,7 +679,7 @@ func TestDialTunnelStatesBrowserEgressOnlyWhenAsked(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = conn.Close() })
 			req := ch.openRequest(t)
-			assert.Equal(t, tc.want, req.GetBrowserEgress())
+			assert.Equal(t, tc.want, req.GetBrowserEgress() != nil)
 			assert.Equal(t, "example.test", req.GetTargetAddr())
 			assert.Equal(t, uint32(443), req.GetTargetPort())
 		})
@@ -697,7 +697,7 @@ func TestBrowserEgressDialRejectsAnUnknownAddressClass(t *testing.T) {
 			})
 			ch := &scriptedOpenChannel{ctx: t.Context(), frames: []*leapmuxv1.InnerStreamMessage{frame}, sent: make(chan string, 8)}
 
-			conn, err := dialTunnelContext(t.Context(), ch, "example.test", 443, DialOptions{BrowserEgress: true})
+			conn, err := dialTunnelContext(t.Context(), ch, "example.test", 443, DialOptions{BrowserEgress: &leapmuxv1.BrowserTunnelEgress{}})
 			if conn != nil {
 				t.Cleanup(func() { _ = conn.Close() })
 			}

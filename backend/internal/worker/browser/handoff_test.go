@@ -27,6 +27,7 @@ type handoffFixture struct {
 
 type announcedHandoff struct {
 	tabID   string
+	id      string
 	handoff *leapmuxv1.BrowserHandoff
 	ctxErr  error
 }
@@ -36,8 +37,8 @@ func newHandoffFixture(t *testing.T) *handoffFixture {
 	announced := make(chan announcedHandoff, 4)
 	f := &handoffFixture{announced: announced}
 	f.sessionFixture = newSessionFixture(t, nil, func(cfg *ManagerConfig) {
-		cfg.OnHandoff = func(ctx context.Context, tabID string, handoff *leapmuxv1.BrowserHandoff) {
-			announced <- announcedHandoff{tabID: tabID, handoff: handoff, ctxErr: ctx.Err()}
+		cfg.OnHandoff = func(ctx context.Context, tabID, handoffID string, handoff *leapmuxv1.BrowserHandoff) {
+			announced <- announcedHandoff{tabID: tabID, id: handoffID, handoff: handoff, ctxErr: ctx.Err()}
 		}
 	})
 	f.s = f.session("tab-handoff", "agent-tab")
@@ -159,12 +160,13 @@ func TestHandoffEveryEndIsReportedOnce(t *testing.T) {
 	ended := make(chan string, 8)
 	f := &handoffFixture{announced: make(chan announcedHandoff, 4)}
 	f.sessionFixture = newSessionFixture(t, nil, func(cfg *ManagerConfig) {
-		cfg.OnHandoff = func(ctx context.Context, tabID string, handoff *leapmuxv1.BrowserHandoff) {
-			f.announced <- announcedHandoff{tabID: tabID, handoff: handoff, ctxErr: ctx.Err()}
+		cfg.OnHandoff = func(ctx context.Context, tabID, handoffID string, handoff *leapmuxv1.BrowserHandoff) {
+			f.announced <- announcedHandoff{tabID: tabID, id: handoffID, handoff: handoff, ctxErr: ctx.Err()}
 		}
-		cfg.OnHandoffEnded = func(userID userid.UserID, tabID string) {
+		cfg.OnHandoffEnded = func(userID userid.UserID, tabID, handoffID string) {
 			assert.Equal(t, "user-1", userID.String())
-			ended <- tabID
+			assert.Equal(t, "tab-handoff", tabID)
+			ended <- handoffID
 		}
 	})
 	f.s = f.session("tab-handoff", "agent-tab")
@@ -182,11 +184,12 @@ func TestHandoffEveryEndIsReportedOnce(t *testing.T) {
 
 	_, err := f.s.Act(t.Context(), agent, handoffRequest("Sign in"))
 	require.NoError(t, err)
-	<-f.announced
+	first := <-f.announced
+	require.NotEmpty(t, first.id)
 	f.s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
 	assert.Empty(t, ended, "the user still has the hand-off")
 	f.s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
-	assert.Equal(t, "tab-handoff", nextEnd("the hand-back"))
+	assert.Equal(t, first.id, nextEnd("the hand-back"))
 	// A take-over and a hand-back with no hand-off end nothing.
 	f.s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
 	f.s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
@@ -194,9 +197,10 @@ func TestHandoffEveryEndIsReportedOnce(t *testing.T) {
 
 	_, err = f.s.Act(t.Context(), agent, handoffRequest("Sign in again"))
 	require.NoError(t, err)
-	<-f.announced
+	second := <-f.announced
+	assert.NotEqual(t, first.id, second.id)
 	f.m.CloseSession(f.s.key.UserID, "tab-handoff")
-	assert.Equal(t, "tab-handoff", nextEnd("the tab's close"))
+	assert.Equal(t, second.id, nextEnd("the tab's close"))
 	assert.Empty(t, ended, "each hand-off ends once")
 }
 
@@ -208,12 +212,12 @@ func TestHandoffAnEndBeforeItsAnnouncementIsReportedAfterIt(t *testing.T) {
 	var order []string
 	f := &handoffFixture{announced: make(chan announcedHandoff, 4)}
 	f.sessionFixture = newSessionFixture(t, nil, func(cfg *ManagerConfig) {
-		cfg.OnHandoff = func(context.Context, string, *leapmuxv1.BrowserHandoff) {
+		cfg.OnHandoff = func(context.Context, string, string, *leapmuxv1.BrowserHandoff) {
 			// The user hands back before the announcement returns.
 			f.s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT)
 			order = append(order, "announced")
 		}
-		cfg.OnHandoffEnded = func(userid.UserID, string) {
+		cfg.OnHandoffEnded = func(userid.UserID, string, string) {
 			order = append(order, "ended")
 		}
 	})
@@ -253,7 +257,7 @@ func TestHandoffThatWasNeverAnnouncedReportsNoEnd(t *testing.T) {
 	t.Parallel()
 	ended := make(chan string, 4)
 	f := newSessionFixture(t, nil, func(cfg *ManagerConfig) {
-		cfg.OnHandoffEnded = func(_ userid.UserID, tabID string) { ended <- tabID }
+		cfg.OnHandoffEnded = func(_ userid.UserID, _ string, handoffID string) { ended <- handoffID }
 	})
 	s := f.session("tab-quiet", "agent-tab")
 	agent := Actor{AgentTabID: "agent-tab"}

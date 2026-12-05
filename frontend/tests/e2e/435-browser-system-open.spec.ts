@@ -10,11 +10,12 @@
 import type { Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { tunnelKeyMismatchMessage } from '~/components/workers/tunnelKeyMismatch'
+import { TunnelBindFailureReason } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
 import { test } from './fixtures'
 import { browserPane, openBrowserTabViaUI } from './helpers/browserTabs'
 import { desktopOpenedUrls, desktopTunnelCreates, desktopTunnels, failNextDesktopTunnelCreate, installDesktopTunnelMock, MOCK_EPHEMERAL_PORT_BASE } from './helpers/desktopTunnelMock'
 import { expectToastRecorded } from './helpers/toast'
-import { loginViaToken, openWorkspace } from './helpers/ui'
+import { loginViaToken, openWorkspace, tabById } from './helpers/ui'
 
 /** The page that each test opens, with a query and a fragment, which the opened URL keeps. */
 const PAGE_PATH = 'form.html?step=1#top'
@@ -89,12 +90,13 @@ test.describe('Open in system browser', () => {
     expect(await desktopTunnelCreates(page), 'the running tunnel carries the page again').toHaveLength(1)
   })
 
-  test('tunnels a fully qualified localhost page from a remote Worker', async ({ page, workspace, leapmuxServer, testPages }) => {
+  test('tunnels a fully qualified localhost page to the browser\'s peer', async ({ page, workspace, leapmuxServer, testPages }) => {
     await openDesktopWorkspace(page, leapmuxServer, workspace.workspaceId)
     const url = new URL(testPages.url(PAGE_PATH))
     url.hostname = 'localhost.'
     const port = portOf(url.href)
     const tabId = await openBrowserTabViaUI(page, url.href)
+    await expect(tabById(page, tabId)).toContainText('Test form')
 
     await openInSystemBrowser(page, tabId)
 
@@ -102,7 +104,7 @@ test.describe('Open in system browser', () => {
     expect(await desktopTunnelCreates(page)).toEqual([
       expect.objectContaining({
         workerId: leapmuxServer.workerId,
-        targetAddr: 'localhost',
+        targetAddr: '127.0.0.1',
         targetPort: port,
         bindAddr: 'localhost',
         bindPort: port,
@@ -115,7 +117,10 @@ test.describe('Open in system browser', () => {
     const url = testPages.url(PAGE_PATH)
     const port = portOf(url)
     const tabId = await openBrowserTabViaUI(page, url)
-    await failNextDesktopTunnelCreate(page, `bind 127.0.0.1:${port}: address already in use`)
+    await failNextDesktopTunnelCreate(page, {
+      kind: 'bindFailure',
+      bindFailure: { reason: TunnelBindFailureReason.ADDRESS_IN_USE, message: 'The requested port is busy.' },
+    })
 
     await openInSystemBrowser(page, tabId)
 
@@ -125,6 +130,44 @@ test.describe('Open in system browser', () => {
     expect((await desktopTunnelCreates(page)).map(create => create.bindPort), 'the second add asks the OS for a port').toEqual([port, 0])
     expect((await desktopTunnels(page)).map(tunnel => tunnel.bindPort)).toEqual([MOCK_EPHEMERAL_PORT_BASE])
     await expectToastRecorded(page, `The tunnel opens this page at port ${MOCK_EPHEMERAL_PORT_BASE} on this computer.`)
+  })
+
+  test('shows the second bind failure and opens nothing when no free port can be assigned', async ({ page, workspace, leapmuxServer, testPages }) => {
+    await openDesktopWorkspace(page, leapmuxServer, workspace.workspaceId)
+    const url = testPages.url(PAGE_PATH)
+    const tabId = await openBrowserTabViaUI(page, url)
+    const message = 'The OS could not bind a free port.'
+    await failNextDesktopTunnelCreate(page, {
+      kind: 'bindFailure',
+      bindFailure: { reason: TunnelBindFailureReason.ADDRESS_IN_USE, message: 'The requested port is busy.' },
+    })
+    await failNextDesktopTunnelCreate(page, {
+      kind: 'bindFailure',
+      bindFailure: { reason: TunnelBindFailureReason.ADDRESS_IN_USE, message },
+    })
+
+    await openInSystemBrowser(page, tabId)
+
+    await expectToastRecorded(page, message)
+    expect((await desktopTunnelCreates(page)).map(create => create.bindPort)).toEqual([
+      portOf(url),
+      0,
+    ])
+    expect(await desktopTunnels(page)).toEqual([])
+    expect(await desktopOpenedUrls(page)).toEqual([])
+  })
+
+  test('shows an ordinary create rejection after one request', async ({ page, workspace, leapmuxServer, testPages }) => {
+    await openDesktopWorkspace(page, leapmuxServer, workspace.workspaceId)
+    const tabId = await openBrowserTabViaUI(page, testPages.url(PAGE_PATH))
+    const message = 'The Worker is offline.'
+    await failNextDesktopTunnelCreate(page, message)
+
+    await openInSystemBrowser(page, tabId)
+
+    await expectToastRecorded(page, message)
+    expect(await desktopTunnelCreates(page)).toHaveLength(1)
+    expect(await desktopOpenedUrls(page)).toEqual([])
   })
 
   test('opens nothing and explains a Worker key mismatch', async ({ page, workspace, leapmuxServer, testPages }) => {

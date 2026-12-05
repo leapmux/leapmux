@@ -31,16 +31,19 @@ type loopbackRoute struct {
 	once sync.Once
 }
 
-func (r *loopbackRoute) Dial(ctx context.Context, host string, _ uint16) (net.Conn, browser.AddressClass, error) {
+func (r *loopbackRoute) Dial(ctx context.Context, host string, _ uint16, _ browser.EgressPin) (net.Conn, browser.EgressPin, error) {
 	r.mu.Lock()
 	r.hosts[host] = true
 	r.mu.Unlock()
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "tcp", r.serverAddr)
 	if err != nil {
-		return nil, browser.ClassUnknown, err
+		return nil, browser.EgressPin{}, err
 	}
-	return conn, browser.ClassLocal, nil
+	return conn, browser.EgressPin{
+		Class:           browser.ClassLocal,
+		LoopbackAddress: conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr(),
+	}, nil
 }
 
 func (r *loopbackRoute) Done() <-chan struct{} { return r.done }
@@ -143,6 +146,7 @@ self.addEventListener('message', (e) => {
 		return title == `"route:frame-payload,worker-payload,sw-payload"`
 	})
 	assert.True(t, route.dialed("127.0.0.1"), "the page and its workers came through the route")
+	assert.Equal(t, "127.0.0.1", activePage(s.State()).GetLoopbackAddress())
 	assert.True(t, route.dialed("localhost"), "the cross-site iframe came through the route")
 	assert.Equal(t, int32(1), opens.Load())
 	assert.Zero(t, localDials.Load(), "no request left from the session's own Worker")

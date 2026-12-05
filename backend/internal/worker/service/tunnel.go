@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -696,47 +697,63 @@ const msgNoBrowserEgress = "this Worker has no browser egress"
 // PermissionDenied with the policy's message for a destination that the
 // browser may not reach, and the refusal of dialTunnelTarget for a dial that
 // failed.
-func browserEgressDial(ctx context.Context, egress *browser.EgressDialer, targetAddr string, targetPort uint32) (net.Conn, leapmuxv1.TunnelAddressClass, error) {
-	unspecified := leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_UNSPECIFIED
+func browserEgressDial(ctx context.Context, egress *browser.EgressDialer, req *leapmuxv1.OpenTunnelConnRequest) (net.Conn, browser.EgressPin, error) {
+	targetAddr, targetPort := req.GetTargetAddr(), req.GetTargetPort()
 	if err := ValidateTunnelTarget(targetAddr, targetPort); err != nil {
-		return nil, unspecified, err
+		return nil, browser.EgressPin{}, err
 	}
 	if egress == nil {
-		return nil, unspecified, &channelwire.RPCError{Code: int32(codes.FailedPrecondition), Message: msgNoBrowserEgress}
+		return nil, browser.EgressPin{}, &channelwire.RPCError{Code: int32(codes.FailedPrecondition), Message: msgNoBrowserEgress}
+	}
+	pin, err := readBrowserEgressPin(req.GetBrowserEgress())
+	if err != nil {
+		return nil, browser.EgressPin{}, err
 	}
 	addr := TunnelTargetAddress(targetAddr, targetPort)
 	// ValidateTunnelTarget limits the port to 1-65535, so it fits.
-	conn, class, err := egress.Dial(ctx, targetAddr, uint16(targetPort))
+	conn, peer, err := egress.Dial(ctx, targetAddr, uint16(targetPort), pin)
 	if err != nil {
 		var refused *browser.EgressRefusedError
 		if errors.As(err, &refused) {
-			return nil, unspecified, &channelwire.RPCError{Code: int32(codes.PermissionDenied), Message: refused.Error()}
+			return nil, browser.EgressPin{}, &channelwire.RPCError{Code: int32(codes.PermissionDenied), Message: refused.Error()}
 		}
-		return nil, unspecified, tunnelDialFailure(ctx, addr, err)
+		return nil, browser.EgressPin{}, tunnelDialFailure(ctx, addr, err)
 	}
-	wire := class.TunnelAddressClass()
-	if wire == unspecified {
-		// The dialer never returns a connection with no class. A peer reads
-		// UNSPECIFIED as a refusal, so the connection would be useless anyway.
+	if peer.Class.TunnelAddressClass() == leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_UNSPECIFIED {
 		_ = conn.Close()
-		return nil, unspecified, tunnelDialFailure(ctx, addr, errors.New("the browser egress dial stated no address class"))
+		return nil, browser.EgressPin{}, tunnelDialFailure(ctx, addr, errors.New("the browser egress dial stated no address class"))
 	}
-	return conn, wire, nil
+	return conn, peer, nil
 }
 
-// dialTarget dials the target of an open: through the browser egress dialer
-// for a browser_egress open, and with the plain dial otherwise. It returns the
-// class that the `opened` event states, UNSPECIFIED for a plain dial.
-func (m *tunnelManager) dialTarget(ctx context.Context, r *leapmuxv1.OpenTunnelConnRequest) (net.Conn, leapmuxv1.TunnelAddressClass, error) {
-	if r.GetBrowserEgress() {
-		return browserEgressDial(ctx, m.egress, r.GetTargetAddr(), r.GetTargetPort())
+func readBrowserEgressPin(egress *leapmuxv1.BrowserTunnelEgress) (browser.EgressPin, error) {
+	class := egress.GetRequiredClass()
+	pin := browser.EgressPin{Class: browser.AddressClassOfTunnel(class)}
+	if pin.Class == browser.ClassUnknown && class != leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_UNSPECIFIED {
+		return browser.EgressPin{}, &channelwire.RPCError{Code: int32(codes.InvalidArgument), Message: "unknown required address class"}
+	}
+	if text := egress.GetRequiredLoopbackAddress(); text != "" {
+		address, err := netip.ParseAddr(text)
+		if err != nil || !address.Unmap().IsLoopback() || pin.Class != browser.ClassLocal {
+			return browser.EgressPin{}, &channelwire.RPCError{Code: int32(codes.InvalidArgument), Message: "invalid required loopback address"}
+		}
+		pin.LoopbackAddress = address.Unmap()
+	}
+	return pin, nil
+}
+
+// dialTarget applies browser policy and the session pin only for browser
+// egress. A plain dial reports no peer classification.
+func (m *tunnelManager) dialTarget(ctx context.Context, r *leapmuxv1.OpenTunnelConnRequest) (net.Conn, browser.EgressPin, error) {
+	if r.GetBrowserEgress() != nil {
+		return browserEgressDial(ctx, m.egress, r)
 	}
 	dial := m.dialPlain
 	if dial == nil {
 		dial = dialTunnelTarget
 	}
 	conn, err := dial(ctx, r.GetTargetAddr(), r.GetTargetPort())
-	return conn, leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_UNSPECIFIED, err
+	return conn, browser.EgressPin{}, err
 }
 
 // sendTunnelDialError answers a failure of dialTunnelTarget with the code and
@@ -808,7 +825,7 @@ func (m *tunnelManager) openConn(ctx context.Context, caller channel.Caller, r *
 		dialCancel()
 	}()
 
-	conn, class, err := m.dialTarget(dialCtx, r)
+	conn, peer, err := m.dialTarget(dialCtx, r)
 	if err != nil {
 		sendTunnelDialError(sender, err)
 		return
@@ -823,9 +840,9 @@ func (m *tunnelManager) openConn(ctx context.Context, caller channel.Caller, r *
 
 	slog.Info("tunnel connection opened", "conn_id", connID,
 		"target", TunnelTargetAddress(r.GetTargetAddr(), r.GetTargetPort()), "user_id", caller.UserID,
-		"browser_egress", r.GetBrowserEgress())
+		"browser_egress", r.GetBrowserEgress() != nil)
 
-	if err := sendTunnelOpened(sender, class); err != nil {
+	if err := sendTunnelOpened(sender, peer); err != nil {
 		// Close and evict tc unconditionally: the per-conn watcher may have
 		// already closed it (session/channel death mid-open), and gating the
 		// eviction on winning that race leaked the dead conn in m.conns.
@@ -1069,9 +1086,13 @@ func (tc *tunnelConn) close() bool {
 // OpenTunnelConn stream that reached its target, with the class of the address
 // that a browser_egress open dialed (UNSPECIFIED for every other open). The
 // client completes its dial on it.
-func sendTunnelOpened(sender channel.ResponseWriter, class leapmuxv1.TunnelAddressClass) error {
+func sendTunnelOpened(sender channel.ResponseWriter, peer browser.EgressPin) error {
+	opened := &leapmuxv1.TunnelConnOpened{AddressClass: peer.Class.TunnelAddressClass()}
+	if peer.LoopbackAddress.IsValid() {
+		opened.LoopbackAddress = peer.LoopbackAddress.String()
+	}
 	if err := sendTunnelEvent(sender, &leapmuxv1.TunnelConnEvent{
-		Event: &leapmuxv1.TunnelConnEvent_Opened{Opened: &leapmuxv1.TunnelConnOpened{AddressClass: class}},
+		Event: &leapmuxv1.TunnelConnEvent_Opened{Opened: opened},
 	}); err != nil {
 		return fmt.Errorf("send tunnel opened event: %w", err)
 	}

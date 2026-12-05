@@ -605,34 +605,23 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 			ExpectedWorkerKeysHex: cfg.ExpectedWorkerKeysHex,
 			ChannelEpoch:          cfg.ChannelEpoch,
 		})
-		if err != nil {
-			// A typed Worker key mismatch is a RESULT, not an error response:
-			// it carries the two fingerprints the caller compares and acts on.
-			if mismatch := keyMismatchOf(err); mismatch != nil {
-				s.writeResponse(&desktoppb.Response{
-					Id: id,
-					Result: &desktoppb.Response_CreateTunnel{
-						CreateTunnel: &desktoppb.CreateTunnelResponse{
-							Result: &desktoppb.CreateTunnelResponse_KeyMismatch{
-								KeyMismatch: tunnelKeyMismatchToProto(mismatch),
-							},
-						},
-					},
-				})
-				return
+		result := &desktoppb.CreateTunnelResponse{}
+		var bindErr *tunnelBindError
+		if err == nil {
+			result.Result = &desktoppb.CreateTunnelResponse_Info{Info: tunnelInfoToProto(info)}
+		} else if mismatch := keyMismatchOf(err); mismatch != nil {
+			result.Result = &desktoppb.CreateTunnelResponse_KeyMismatch{KeyMismatch: tunnelKeyMismatchToProto(mismatch)}
+		} else if errors.As(err, &bindErr) {
+			result.Result = &desktoppb.CreateTunnelResponse_BindFailure{
+				BindFailure: &desktoppb.TunnelBindFailure{Reason: bindErr.reason, Message: bindErr.Error()},
 			}
+		} else {
 			s.writeError(id, err)
 			return
 		}
 		s.writeResponse(&desktoppb.Response{
-			Id: id,
-			Result: &desktoppb.Response_CreateTunnel{
-				CreateTunnel: &desktoppb.CreateTunnelResponse{
-					Result: &desktoppb.CreateTunnelResponse_Info{
-						Info: tunnelInfoToProto(info),
-					},
-				},
-			},
+			Id:     id,
+			Result: &desktoppb.Response_CreateTunnel{CreateTunnel: result},
 		})
 
 	case *desktoppb.Request_DeleteTunnel:

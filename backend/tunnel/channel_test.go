@@ -1170,7 +1170,7 @@ func TestDialTunnelRejectsNilChannel(t *testing.T) {
 // that entry refuses a missing context or channel as the plain one does,
 // before it sends anything.
 func TestDialTunnelContextWithOptionsRejectsAMissingContextOrChannel(t *testing.T) {
-	opts := DialOptions{BrowserEgress: true}
+	opts := DialOptions{BrowserEgress: &leapmuxv1.BrowserTunnelEgress{}}
 	require.NotPanics(t, func() {
 		//nolint:staticcheck // SA1012: the nil context is the input under test.
 		conn, err := DialTunnelContextWithOptions(nil, &Channel{}, "example.test", 443, opts)

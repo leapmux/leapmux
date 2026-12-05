@@ -1,11 +1,16 @@
 import type { Page } from '@playwright/test'
-import type { TunnelConfig, TunnelInfo, TunnelKeyMismatch } from '../../../src/api/platformBridge'
+import type { CreateTunnelResult, TunnelConfig, TunnelInfo, TunnelKeyMismatch } from '../../../src/api/platformBridge'
 import { TAURI_EVENT_TUNNELS_CHANGED } from '../../../src/generated/contracts/desktop'
 import { MLKEM_PUBLIC_KEY_SIZE, SLHDSA_PUBLIC_KEY_SIZE, X25519_PUBLIC_KEY_SIZE } from '../../../src/generated/contracts/wire'
 import { installDesktopBridgeMock } from './desktopProxyMock'
 
 /** The arguments of one `create_tunnel` call: the tunnel's config and the admission that the native side checks. */
 export type NativeTunnelCreate = TunnelConfig & { expectedWorkerKeysHex: string, expectedUserId: string, channelEpoch: string }
+
+type DesktopTunnelCreateFailure
+  = | string
+    | TunnelKeyMismatch
+    | Extract<CreateTunnelResult, { kind: 'bindFailure' }>
 
 /** The length of a Worker's public keys in hex, which `create_tunnel` requires of `expectedWorkerKeysHex`. */
 export const WORKER_KEYS_HEX_LENGTH = 2 * (X25519_PUBLIC_KEY_SIZE + MLKEM_PUBLIC_KEY_SIZE + SLHDSA_PUBLIC_KEY_SIZE)
@@ -36,8 +41,8 @@ export interface DesktopTunnelHarness {
   tunnels: TunnelInfo[]
   /** Every URL that the app asked the opener to open in the system's browser, in order. */
   openedUrls: string[]
-  /** Fail the next `create_tunnel` call with an error, or answer it with a Worker key mismatch. */
-  failNextCreate: (failure: string | TunnelKeyMismatch) => void
+  /** Queue a rejection, key mismatch or bind failure for the next admitted create. */
+  failNextCreate: (failure: DesktopTunnelCreateFailure) => void
   /** Stop the running tunnel `tunnelId` with a Worker key mismatch, as the native side does when the Worker's key changes. */
   stopTunnel: (tunnelId: string, mismatch: TunnelKeyMismatch) => void
 }
@@ -63,7 +68,7 @@ export function installDesktopTunnelBackend(options: DesktopTunnelBackendOptions
   let localWorkerEpoch = 1
   let nextId = 1
   let nextEphemeralPort = ephemeralPortBase
-  let nextCreateFailure: string | TunnelKeyMismatch | undefined
+  const createFailures: DesktopTunnelCreateFailure[] = []
   const currentEpoch = () => `epoch-${epochNumber}`
   const localWorkerStatus = () => (localWorkerId === ''
     ? {
@@ -87,7 +92,7 @@ export function installDesktopTunnelBackend(options: DesktopTunnelBackendOptions
     },
     openedUrls: [],
     failNextCreate: (failure) => {
-      nextCreateFailure = failure
+      createFailures.push(failure)
     },
     stopTunnel: (tunnelId, mismatch) => {
       const entry = owned.find(tunnel => tunnel.info.id === tunnelId)
@@ -108,12 +113,14 @@ export function installDesktopTunnelBackend(options: DesktopTunnelBackendOptions
           || !new RegExp(`^[a-f0-9]{${workerKeysHexLength}}$`).test(config.expectedWorkerKeysHex)) {
           return Promise.reject(new Error('invalid tunnel admission'))
         }
-        const failure = nextCreateFailure
-        nextCreateFailure = undefined
+        const failure = createFailures.shift()
         if (typeof failure === 'string')
           return Promise.reject(failure)
-        if (failure)
-          return Promise.resolve({ kind: 'workerKeyMismatch', keyMismatch: failure })
+        if (failure) {
+          return Promise.resolve('kind' in failure
+            ? failure
+            : { kind: 'workerKeyMismatch', keyMismatch: failure })
+        }
         // Port 0 asks the OS for a free port, as the native side's bind does.
         const bindPort = config.bindPort === 0
           ? nextEphemeralPort++
@@ -234,8 +241,8 @@ export function desktopOpenedUrls(page: Page): Promise<string[]> {
   return page.evaluate(() => (window as unknown as DesktopTunnelWindow).__desktopTunnels!.openedUrls)
 }
 
-/** Fail the page's next `create_tunnel` call with an error, or answer it with a Worker key mismatch. */
-export async function failNextDesktopTunnelCreate(page: Page, failure: string | TunnelKeyMismatch): Promise<void> {
+/** Queue a rejection, key mismatch or bind failure for the page's next admitted create. */
+export async function failNextDesktopTunnelCreate(page: Page, failure: DesktopTunnelCreateFailure): Promise<void> {
   await page.evaluate((next) => {
     (window as unknown as DesktopTunnelWindow).__desktopTunnels!.failNextCreate(next)
   }, failure)

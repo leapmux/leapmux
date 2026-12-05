@@ -268,6 +268,36 @@ func TestTrustKeysIntoAFocusedFrameWaitForTheUser(t *testing.T) {
 	f.requireAsksFor(press, "https://pay.test", "keys follow the focus into the payment frame")
 	typing := &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Type{Type: &leapmuxv1.BrowserTypeAction{Text: "4242"}}}
 	f.requireAsksFor(typing, "https://pay.test", "typed text follows the focus too")
+
+	before := f.server.called("Input.dispatchKeyEvent")
+	done := f.actAsync(t.Context(), f.agent, press)
+	approval := f.approvalBeforeRun(done)
+	assert.Equal(t, "https://pay.test", approval.GetOrigin())
+	f.answer(approval.GetApprovalId(), leapmuxv1.BrowserApprovalDecision_BROWSER_APPROVAL_DECISION_ALLOW_ONCE)
+	require.NoError(t, f.result(done))
+	assert.Greater(t, f.server.called("Input.dispatchKeyEvent"), before)
+}
+
+func TestTrustChecksTheFrameThatReceivesKeysAfterFocus(t *testing.T) {
+	t.Parallel()
+	f := newFrameTrustFixture(t)
+	f.server.hook("DOM.focus", func(json.RawMessage) (any, error) {
+		f.mu.Lock()
+		f.focusInPay = true
+		f.mu.Unlock()
+		return nil, nil
+	})
+	req := &leapmuxv1.ActOnBrowserRequest{
+		Action: &leapmuxv1.ActOnBrowserRequest_Press{Press: &leapmuxv1.BrowserPressAction{
+			Keys:    "Enter",
+			Locator: f.refIn(appFrame, appButtonNode),
+		}},
+	}
+	_, err := f.s.Act(t.Context(), f.agent, req)
+	var refused *RefusedError
+	require.ErrorAs(t, err, &refused)
+	assert.Contains(t, refused.Message, "https://pay.test")
+	assert.Zero(t, f.server.called("Input.dispatchKeyEvent"))
 }
 
 func TestTrustADragAcrossTwoSitesAsksForEach(t *testing.T) {

@@ -8,6 +8,7 @@ import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TunnelKeyApprovalExpiredError, TunnelKeyPinMissingError } from '~/api/workerRpc'
 import { TunnelProvider } from '~/context/TunnelContext'
+import { TunnelBindFailureReason } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { deferred, settle } from '~/test-support/async'
 import { testTunnelKeyApproval as approve } from '~/test-support/workerTrust'
@@ -125,6 +126,48 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('AddTunnelDialog', () => {
+  it('shows a native bind failure beside Create and allows another submission', async () => {
+    vi.useFakeTimers()
+    const message = 'The address is already in use.'
+    const info = {
+      id: 't1',
+      workerId: 'w1',
+      type: 'port_forward' as const,
+      targetAddr: '127.0.0.1',
+      targetPort: 3000,
+      bindAddr: '127.0.0.1',
+      bindPort: 3001,
+    }
+    const add = vi.fn<TunnelStore['add']>()
+      .mockResolvedValueOnce({
+        kind: 'bindFailure',
+        bindFailure: { reason: TunnelBindFailureReason.ADDRESS_IN_USE, message },
+      })
+      .mockResolvedValueOnce({ kind: 'created', info })
+    const { onCreated } = renderDialog({
+      store: { add },
+    })
+    fillPortForward()
+    submit()
+
+    await vi.runOnlyPendingTimersAsync()
+    expect(screen.getByTestId('tunnel-create-error')).toHaveTextContent(message)
+    expect(screen.getByTestId('tunnel-create')).toBeEnabled()
+    expect(add).toHaveBeenCalledOnce()
+    expect(onCreated).not.toHaveBeenCalled()
+
+    fireEvent.input(screen.getByTestId('bind-port'), {
+      target: { value: '3001' },
+    })
+    submit()
+
+    await vi.runOnlyPendingTimersAsync()
+    expect(add).toHaveBeenCalledTimes(2)
+    expect(add).toHaveBeenLastCalledWith(expect.objectContaining({ bindPort: 3001 }), authState.scope!(), undefined)
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith(info)
+    expect(screen.queryByTestId('tunnel-create-error')).not.toBeInTheDocument()
+  })
+
   it('retires an open form when a new lifetime adopts the same user', () => {
     const { onClose } = renderDialog()
 

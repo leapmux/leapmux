@@ -79,7 +79,7 @@ func TestBrowserHandoffRequestedNotifiesTheUser(t *testing.T) {
 	t.Parallel()
 	svc := setupNotifyingBrowserTab(t)
 
-	svc.BrowserHandoffRequested(t.Context(), "b-1", &leapmuxv1.BrowserHandoff{Message: "Sign in to the staging dashboard, then hand back.", AgentId: "agent-tab"})
+	svc.BrowserHandoffRequested(t.Context(), "b-1", "handoff-1", &leapmuxv1.BrowserHandoff{Message: "Sign in to the staging dashboard, then hand back.", AgentId: "agent-tab"})
 	notices := recordedNotifications(svc)
 	require.Len(t, notices, 1)
 	assert.Equal(t, "Claude Code asks you to take over a browser tab", notices[0].GetTitle())
@@ -88,11 +88,25 @@ func TestBrowserHandoffRequestedNotifiesTheUser(t *testing.T) {
 	requireBrowserTabDestination(t, notices[0], "b-1")
 }
 
+func TestBrowserHandOffsHaveIndependentNotifications(t *testing.T) {
+	t.Parallel()
+	svc := setupNotifyingBrowserTab(t)
+	svc.BrowserHandoffRequested(t.Context(), "b-1", "handoff-1", &leapmuxv1.BrowserHandoff{Message: "Confirm the first operation", AgentId: "agent-tab"})
+	svc.BrowserHandoffRequested(t.Context(), "b-1", "handoff-2", &leapmuxv1.BrowserHandoff{Message: "Confirm the second operation", AgentId: "agent-tab"})
+	notices := recordedNotifications(svc)
+	require.Len(t, notices, 2)
+	assert.NotEqual(t, notices[0].GetId(), notices[1].GetId(), "the earlier notification can still be awaiting cleanup")
+	svc.BrowserHandoffEnded(userid.MustNew("user-1"), "b-1", "handoff-1")
+	notices = recordedNotifications(svc)
+	require.Len(t, notices, 1)
+	assert.Equal(t, browserHandoffNotificationID("b-1", "handoff-2"), notices[0].GetId())
+}
+
 func TestBrowserNotificationsOfATabWithNoSessionNotifyNobody(t *testing.T) {
 	t.Parallel()
 	svc, _, _ := setupBrowserService(t)
 	svc.BrowserApprovalRequested(t.Context(), "b-unregistered", &leapmuxv1.BrowserApproval{AgentId: "agent-tab", Summary: "click"})
-	svc.BrowserHandoffRequested(t.Context(), "b-unregistered", &leapmuxv1.BrowserHandoff{AgentId: "agent-tab", Message: "Sign in"})
+	svc.BrowserHandoffRequested(t.Context(), "b-unregistered", "handoff-1", &leapmuxv1.BrowserHandoff{AgentId: "agent-tab", Message: "Sign in"})
 	assert.Empty(t, recordedNotifications(svc))
 
 	svc.Browsers = nil
@@ -129,22 +143,21 @@ func TestBrowserApprovalEndedClearsItsNotification(t *testing.T) {
 	assert.Len(t, recordedNotifications(svc), 1)
 }
 
-// A tab has at most one hand-off, so its notification has a fixed id, which
-// BrowserHandoffEnded clears when the user hands back or the tab closes.
+// BrowserHandoffEnded clears the notification for the matching tab and hand-off.
 func TestBrowserHandoffEndedClearsItsNotification(t *testing.T) {
 	t.Parallel()
 	svc := setupNotifyingBrowserTab(t)
-	svc.BrowserHandoffRequested(t.Context(), "b-1", &leapmuxv1.BrowserHandoff{Message: "Sign in", AgentId: "agent-tab"})
+	svc.BrowserHandoffRequested(t.Context(), "b-1", "handoff-1", &leapmuxv1.BrowserHandoff{Message: "Sign in", AgentId: "agent-tab"})
 	notices := recordedNotifications(svc)
 	require.Len(t, notices, 1)
-	assert.Equal(t, browserHandoffNotificationID("b-1"), notices[0].GetId())
+	assert.Equal(t, browserHandoffNotificationID("b-1", "handoff-1"), notices[0].GetId())
 
 	// Another tab's end clears nothing.
-	svc.BrowserHandoffEnded(userid.MustNew("user-1"), "b-2")
+	svc.BrowserHandoffEnded(userid.MustNew("user-1"), "b-2", "handoff-1")
 	assert.Len(t, recordedNotifications(svc), 1)
-	svc.BrowserHandoffEnded(userid.MustNew("user-1"), "b-1")
+	svc.BrowserHandoffEnded(userid.MustNew("user-1"), "b-1", "handoff-1")
 	assert.Empty(t, recordedNotifications(svc))
 	// An end that comes twice clears nothing more.
-	svc.BrowserHandoffEnded(userid.MustNew("user-1"), "b-1")
+	svc.BrowserHandoffEnded(userid.MustNew("user-1"), "b-1", "handoff-1")
 	assert.Empty(t, recordedNotifications(svc))
 }

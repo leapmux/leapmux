@@ -75,35 +75,17 @@ const keyTargetFn = `function() {
 	return {password: isPasswordField(this), frame: tag === 'iframe' || tag === 'frame'};
 }`
 
-// refuseKeysIntoPassword refuses an agent's text or keys when the element
-// that has the focus, and so receives them, is a password field. The actions
-// call it after they focus their element and before they send anything, so a
-// focus that the element delegates or that a script moves is the one checked.
-// A script that moves the focus while a slow `type` runs is the page's own
-// doing, which this check cannot follow.
-func (p *Page) refuseKeysIntoPassword(ctx context.Context, actor Actor) error {
-	if actor.User {
-		return nil
-	}
-	password, err := p.focusIsInPassword(ctx)
-	if err != nil {
-		return err
-	}
-	if password {
-		return &RefusedError{Message: msgPasswordTyping}
-	}
-	return nil
-}
-
-// focusIsInPassword reports whether the focus ends in a password field. A
-// focus deeper than any frame that LeapMux reads counts as one: a field that
-// cannot be read is treated as a password.
-func (p *Page) focusIsInPassword(ctx context.Context) (bool, error) {
+// keyboardFocus reads the focused frame and refuses input to password fields.
+// Focus beyond the frame nesting limit also refuses input.
+func (p *Page) keyboardFocus(ctx context.Context) (focusTarget, error) {
 	focus, err := p.followFocus(ctx)
 	if err != nil {
-		return false, err
+		return focusTarget{}, err
 	}
-	return focus.password || focus.tooDeep, nil
+	if focus.password || focus.tooDeep {
+		return focus, &RefusedError{Message: msgPasswordTyping}
+	}
+	return focus, nil
 }
 
 // focusTarget is where the page's focus ends, and so where typed keys go.

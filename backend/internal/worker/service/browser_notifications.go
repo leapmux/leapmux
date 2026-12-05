@@ -36,23 +36,21 @@ func browserApprovalNotificationID(tabID, approvalID string) string {
 // BrowserHandoffRequested is the manager's OnHandoff: it tells the tab's user
 // that an agent handed control over and what the agent asks, with the tab as
 // the notification's destination.
-func (svc *Service) BrowserHandoffRequested(ctx context.Context, tabID string, handoff *leapmuxv1.BrowserHandoff) {
+func (svc *Service) BrowserHandoffRequested(ctx context.Context, tabID, handoffID string, handoff *leapmuxv1.BrowserHandoff) {
 	title := svc.browserSourceName(ctx, handoff.GetAgentId()) + " asks you to take over a browser tab"
-	svc.notifyBrowserUser(tabID, handoff.GetAgentId(), browserHandoffNotificationID(tabID), title, handoff.GetMessage())
+	svc.notifyBrowserUser(tabID, handoff.GetAgentId(), browserHandoffNotificationID(tabID, handoffID), title, handoff.GetMessage())
 }
 
 // BrowserHandoffEnded is the manager's OnHandoffEnded: it clears the
 // hand-off's notification, whose request the user answered or whose tab
 // closed.
-func (svc *Service) BrowserHandoffEnded(userID userid.UserID, tabID string) {
-	svc.clearNotification(userID, browserHandoffNotificationID(tabID))
+func (svc *Service) BrowserHandoffEnded(userID userid.UserID, tabID, handoffID string) {
+	svc.clearNotification(userID, browserHandoffNotificationID(tabID, handoffID))
 }
 
-// browserHandoffNotificationID is the id of a hand-off's notification. A tab
-// has at most one hand-off at a time, so the tab finds it again when the
-// hand-off ends.
-func browserHandoffNotificationID(tabID string) string {
-	return "browser-handoff-" + tabID
+// browserHandoffNotificationID identifies one hand-off on a browser tab.
+func browserHandoffNotificationID(tabID, handoffID string) string {
+	return "browser-handoff-" + tabID + "-" + handoffID
 }
 
 // notifyBrowserUser publishes the notification noticeID to the user of a

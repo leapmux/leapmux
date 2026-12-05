@@ -1,5 +1,6 @@
 import type { DescMessage, MessageInitShape } from '@bufbuild/protobuf'
 import type { WorkerTrustScope } from '~/context/AuthContext'
+import type { TunnelBindFailure } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
 import type { BuildInfo } from '~/lib/buildEnv'
 import type { TrailingDebounced } from '~/lib/debounce'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
@@ -62,6 +63,7 @@ import {
   BrowserAuthKind as ProtoBrowserAuthKind,
   ProxyHttpResponseSchema,
   RelayReadResponseSchema,
+  TunnelBindFailureReason,
 } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
 import * as setup from '~/generated/proto/leapmux/v1/setup_pb'
 import { arrayBufferToBase64 } from '~/lib/base64'
@@ -294,14 +296,13 @@ export interface TunnelInfo extends TunnelConfig {
 }
 
 /**
- * A create's outcome: the created row, or the Worker key mismatch that
- * refused it. A mismatch is a RESULT, not a failure — it carries the two
- * fingerprints the caller compares and acts on. Any other refusal rejects.
- * Mirrors the CreateTunnelResponse oneof.
+ * Mirrors the CreateTunnelResponse oneof. Worker key mismatches carry both
+ * fingerprints. Classified bind failures carry a reason and display text.
  */
 export type CreateTunnelResult
   = | { kind: 'created', info: TunnelInfo }
     | { kind: 'workerKeyMismatch', keyMismatch: TunnelKeyMismatch }
+    | { kind: 'bindFailure', bindFailure: Pick<TunnelBindFailure, 'reason' | 'message'> }
 
 /** One tunnel listing: the rows and the channel epoch they were read under. */
 export interface ListTunnelsResult {
@@ -2307,7 +2308,7 @@ export const platformBridge = {
       const expectedUserId = tunnelSession.requireAccount(scope)
       if (!expectedWorkerKeysHex)
         throw new Error('Could not read a verified Worker key. Try again.')
-      return invokeSidecar<CreateTunnelResult>(invoke, 'create_tunnel', {
+      const result = await invokeSidecar<CreateTunnelResult>(invoke, 'create_tunnel', {
         config: {
           ...config,
           expectedWorkerKeysHex,
@@ -2315,6 +2316,12 @@ export const platformBridge = {
           channelEpoch,
         },
       })
+      if (result.kind === 'bindFailure'
+        && result.bindFailure.reason !== TunnelBindFailureReason.ADDRESS_IN_USE
+        && result.bindFailure.reason !== TunnelBindFailureReason.ADDRESS_UNAVAILABLE) {
+        throw new Error('The desktop returned an unknown tunnel bind failure.')
+      }
+      return result
     })
   },
   deleteTunnel(tunnelId: string, scope: WorkerTrustScope): Promise<void> {

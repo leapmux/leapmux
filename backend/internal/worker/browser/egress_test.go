@@ -96,6 +96,12 @@ func newTestDialer(n *fakeNet) *EgressDialer {
 	}
 }
 
+// dialUnpinned exercises the dialer without a prior session constraint.
+func dialUnpinned(dialer *EgressDialer, ctx context.Context, host string, port uint16) (net.Conn, AddressClass, error) {
+	conn, peer, err := dialer.Dial(ctx, host, port, EgressPin{})
+	return conn, peer.Class, err
+}
+
 // requireRefused asserts that the egress dialer refused the dial.
 func requireRefused(t *testing.T, err error) {
 	t.Helper()
@@ -129,7 +135,7 @@ func TestEgressDialRefusesEachForbiddenRange(t *testing.T) {
 		"ff05::2":         "a multicast address",
 	} {
 		n := &fakeNet{}
-		_, _, err := newTestDialer(n).Dial(t.Context(), literal, 80)
+		_, _, err := dialUnpinned(newTestDialer(n), t.Context(), literal, 80)
 		refused := refusalOf(t, err)
 		assert.Equal(t, reason, refused.Reason, literal)
 		assert.Equal(t, literal, refused.Host, literal)
@@ -142,11 +148,11 @@ func TestEgressDialUnmapsBeforeItChecks(t *testing.T) {
 	for _, answer := range []string{"::ffff:169.254.169.254", "::ffff:0.0.0.0", "64:ff9b::a9fe:a9fe"} {
 		n := &fakeNet{}
 		n.setAnswer("sneaky.example", answer)
-		_, _, err := newTestDialer(n).Dial(t.Context(), "sneaky.example", 80)
+		_, _, err := dialUnpinned(newTestDialer(n), t.Context(), "sneaky.example", 80)
 		requireRefused(t, err)
 		assert.Empty(t, n.dialed(), answer)
 		// A literal in the same spelling is refused too.
-		_, _, err = newTestDialer(n).Dial(t.Context(), answer, 80)
+		_, _, err = dialUnpinned(newTestDialer(n), t.Context(), answer, 80)
 		requireRefused(t, err)
 	}
 }
@@ -155,7 +161,7 @@ func TestEgressDialRefusesAMetadataNameBeforeResolving(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"metadata.google.internal", "Metadata.Google.Internal.", "metadata", "instance-data"} {
 		n := &fakeNet{}
-		_, _, err := newTestDialer(n).Dial(t.Context(), name, 80)
+		_, _, err := dialUnpinned(newTestDialer(n), t.Context(), name, 80)
 		requireRefused(t, err)
 		assert.Empty(t, n.lookups, name)
 		assert.Empty(t, n.dialed(), name)
@@ -166,7 +172,7 @@ func TestEgressDialSkipsARefusedAddressOfAName(t *testing.T) {
 	t.Parallel()
 	n := &fakeNet{}
 	n.setAnswer("mixed.example", "169.254.169.254", "93.184.216.34")
-	conn, class, err := newTestDialer(n).Dial(t.Context(), "mixed.example", 443)
+	conn, class, err := dialUnpinned(newTestDialer(n), t.Context(), "mixed.example", 443)
 	require.NoError(t, err)
 	_ = conn.Close()
 	assert.Equal(t, ClassPublic, class)
@@ -177,13 +183,13 @@ func TestEgressDialRefusesANameWithOnlyRefusedAddresses(t *testing.T) {
 	t.Parallel()
 	n := &fakeNet{}
 	n.setAnswer("bad.example", "169.254.169.254", "fe80::1")
-	_, _, err := newTestDialer(n).Dial(t.Context(), "bad.example", 80)
+	_, _, err := dialUnpinned(newTestDialer(n), t.Context(), "bad.example", 80)
 	refused := refusalOf(t, err)
 	assert.Equal(t, "the browser may not reach bad.example (a link-local address)", refused.Error(), "the refusal states each reason once")
 	assert.Empty(t, n.dialed())
 
 	n.setAnswer("worse.example", "169.254.169.254", "224.0.0.1", "fe80::1")
-	_, _, err = newTestDialer(n).Dial(t.Context(), "worse.example", 80)
+	_, _, err = dialUnpinned(newTestDialer(n), t.Context(), "worse.example", 80)
 	assert.Equal(t, "a link-local address, a multicast address", refusalOf(t, err).Reason, "in the order of the answers")
 }
 
@@ -206,7 +212,7 @@ func TestEgressDialClassifiesLocalPrivateAndPublic(t *testing.T) {
 		{"100.64.1.1", ClassPrivate},
 		{"example.com", ClassPublic},
 	} {
-		conn, class, err := dialer.Dial(t.Context(), tc.host, 8080)
+		conn, class, err := dialUnpinned(dialer, t.Context(), tc.host, 8080)
 		require.NoError(t, err, tc.host)
 		_ = conn.Close()
 		assert.Equal(t, tc.want, class, tc.host)
@@ -219,8 +225,8 @@ func TestEgressProxyRefusesAnUnknownClass(t *testing.T) {
 	t.Parallel()
 	client, server := net.Pipe()
 	t.Cleanup(func() { _ = server.Close() })
-	p := NewEgressProxy(func(context.Context, string, uint16) (net.Conn, AddressClass, error) {
-		return client, ClassUnknown, nil
+	p := NewEgressProxy(func(context.Context, string, uint16, EgressPin) (net.Conn, EgressPin, error) {
+		return client, EgressPin{Class: ClassUnknown}, nil
 	})
 	t.Cleanup(func() { _ = p.Close() })
 	_, err := p.Dial(t.Context(), "peer.example", 443)
@@ -255,8 +261,8 @@ func TestEgressProxyPinsEachHostsClass(t *testing.T) {
 	assert.Contains(t, refused.Error(), "moved from a public to a local address")
 	class, _ = p.HostClass("REBIND.example.")
 	assert.Equal(t, ClassPublic, class, "a pin never changes")
-	// The dial happened, and its connection was closed before any byte.
-	assert.Len(t, n.dialed(), before+1)
+	// The pinned class excludes the address before the socket opens.
+	assert.Len(t, n.dialed(), before)
 
 	conn, err = p.Dial(t.Context(), "steady.example", 443)
 	require.NoError(t, err)
@@ -274,6 +280,48 @@ func TestEgressProxyPinsEachHostsClass(t *testing.T) {
 
 	_, ok = p.HostClass("never.example")
 	assert.False(t, ok)
+}
+
+func TestEgressProxyTriesReachableAddressesInThePinnedClass(t *testing.T) {
+	t.Parallel()
+	n := &fakeNet{}
+	n.setAnswer("mixed.example", "192.0.2.12")
+	p := NewEgressProxy(newTestDialer(n).Dial)
+	t.Cleanup(func() { _ = p.Close() })
+	first, err := p.Dial(t.Context(), "mixed.example", 443)
+	require.NoError(t, err)
+	_ = first.Close()
+
+	n.setAnswer("mixed.example", "10.2.3.4", "192.0.2.13")
+	reopened, err := p.Dial(t.Context(), "mixed.example", 443)
+	require.NoError(t, err)
+	_ = reopened.Close()
+	assert.Equal(t, []string{"192.0.2.12:443", "192.0.2.13:443"}, n.dialed())
+}
+
+func TestEgressProxyKeepsTheLoopbackPeerForAnAuthority(t *testing.T) {
+	t.Parallel()
+	n := &fakeNet{}
+	dialer := newTestDialer(n)
+	var ipv4Ready bool
+	dialer.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if strings.HasPrefix(address, "127.0.0.1:") && !ipv4Ready {
+			return nil, errors.New("the IPv4 web server is still starting")
+		}
+		return n.dial(ctx, network, address)
+	}
+	p := NewEgressProxy(dialer.Dial)
+	t.Cleanup(func() { _ = p.Close() })
+	for _, port := range []uint16{8080, 8080, 8081} {
+		conn, err := p.Dial(t.Context(), "app.localhost", port)
+		require.NoError(t, err)
+		_ = conn.Close()
+		ipv4Ready = true
+	}
+	assert.Equal(t, []string{"[::1]:8080", "[::1]:8080", "127.0.0.1:8081"}, n.dialed())
+	assert.Equal(t, "::1", p.LoopbackAddress("http://app.localhost.:8080/path"))
+	assert.Equal(t, "127.0.0.1", p.LoopbackAddress("http://app.localhost:8081"))
+	assert.Empty(t, p.LoopbackAddress("http://app.localhost:9000"))
 }
 
 func socksClient(t *testing.T, proxyURL string) proxy.ContextDialer {
@@ -367,8 +415,8 @@ func TestEgressProxyCloseEndsAnUpstreamRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		local, remote := net.Pipe()
 		defer func() { _ = remote.Close() }()
-		p := NewEgressProxy(func(context.Context, string, uint16) (net.Conn, AddressClass, error) {
-			return local, ClassLocal, nil
+		p := NewEgressProxy(func(context.Context, string, uint16, EgressPin) (net.Conn, EgressPin, error) {
+			return local, EgressPin{Class: ClassLocal}, nil
 		})
 		conn, err := p.dialForSOCKS(t.Context(), "tcp", "localhost:5173")
 		require.NoError(t, err)
@@ -489,7 +537,7 @@ func TestEgressDialRefusesAnEmptyDestination(t *testing.T) {
 	} {
 		n := &fakeNet{}
 		n.setAnswer("example.com", "93.184.216.34")
-		_, class, err := newTestDialer(n).Dial(t.Context(), tc.host, tc.port)
+		_, class, err := dialUnpinned(newTestDialer(n), t.Context(), tc.host, tc.port)
 		assert.Equal(t, "an empty destination", refusalOf(t, err).Reason, "%q:%d", tc.host, tc.port)
 		assert.Equal(t, ClassUnknown, class)
 		assert.Empty(t, n.lookups, "%q:%d", tc.host, tc.port)
@@ -516,7 +564,7 @@ func TestEgressDialNormalizesTheHost(t *testing.T) {
 		{"LOCALHOST.", "127.0.0.1:8080", ClassLocal},
 	} {
 		before := len(n.dialed())
-		conn, class, err := dialer.Dial(t.Context(), tc.host, 8080)
+		conn, class, err := dialUnpinned(dialer, t.Context(), tc.host, 8080)
 		require.NoError(t, err, tc.host)
 		_ = conn.Close()
 		assert.Equal(t, tc.class, class, tc.host)
@@ -529,7 +577,7 @@ func TestEgressDialRefusesANameWithNoAddress(t *testing.T) {
 	t.Parallel()
 	n := &fakeNet{}
 	n.setAnswer("empty.example")
-	_, class, err := newTestDialer(n).Dial(t.Context(), "empty.example", 443)
+	_, class, err := dialUnpinned(newTestDialer(n), t.Context(), "empty.example", 443)
 	assert.Equal(t, "no address of the host may be reached", refusalOf(t, err).Reason)
 	assert.Equal(t, ClassUnknown, class)
 	assert.Empty(t, n.dialed())
@@ -538,7 +586,7 @@ func TestEgressDialRefusesANameWithNoAddress(t *testing.T) {
 func TestEgressDialReportsAFailedLookup(t *testing.T) {
 	t.Parallel()
 	n := &fakeNet{}
-	_, class, err := newTestDialer(n).Dial(t.Context(), "missing.example", 443)
+	_, class, err := dialUnpinned(newTestDialer(n), t.Context(), "missing.example", 443)
 	require.Error(t, err)
 	var dnsErr *net.DNSError
 	require.ErrorAs(t, err, &dnsErr, "the resolver's error stays reachable")
@@ -563,13 +611,13 @@ func TestEgressDialSkipsAnAddressOfNoClass(t *testing.T) {
 		}
 		return classify(addr)
 	}
-	conn, class, err := dialer.Dial(t.Context(), "mixed.example", 443)
+	conn, class, err := dialUnpinned(dialer, t.Context(), "mixed.example", 443)
 	require.NoError(t, err)
 	_ = conn.Close()
 	assert.Equal(t, ClassPublic, class)
 	assert.Equal(t, []string{"93.184.216.34:443"}, n.dialed())
 
-	_, _, err = dialer.Dial(t.Context(), "unknown.example", 443)
+	_, _, err = dialUnpinned(dialer, t.Context(), "unknown.example", 443)
 	assert.Equal(t, "no address of the host may be reached", refusalOf(t, err).Reason)
 	assert.Equal(t, []string{"93.184.216.34:443"}, n.dialed(), "nothing more was dialed")
 }
@@ -595,14 +643,14 @@ func TestEgressDialTriesTheNextAddressAfterAFailedConnection(t *testing.T) {
 		}
 		return n.dial(ctx, network, address)
 	}
-	conn, class, err := dialer.Dial(t.Context(), "flaky.example", 443)
+	conn, class, err := dialUnpinned(dialer, t.Context(), "flaky.example", 443)
 	require.NoError(t, err)
 	_ = conn.Close()
 	assert.Equal(t, ClassPublic, class)
 	assert.Equal(t, []string{"93.184.216.34:443", "93.184.216.35:443"}, attempts)
 
 	attempts = nil
-	_, class, err = dialer.Dial(t.Context(), "down.example", 443)
+	_, class, err = dialUnpinned(dialer, t.Context(), "down.example", 443)
 	require.EqualError(t, err, "connection refused by .37")
 	assert.Equal(t, ClassUnknown, class)
 	assert.Equal(t, []string{"93.184.216.36:443", "93.184.216.37:443"}, attempts)
@@ -631,17 +679,17 @@ func TestEgressDialUsesItsOwnPolicy(t *testing.T) {
 	dialer := newTestDialer(n)
 	dialer.Policy = egressTestPolicy{}
 
-	_, _, err := dialer.Dial(t.Context(), "blocked.example", 443)
+	_, _, err := dialUnpinned(dialer, t.Context(), "blocked.example", 443)
 	assert.Equal(t, "blocked by the test", refusalOf(t, err).Reason)
 	assert.Empty(t, n.lookups, "the policy refuses the name before it resolves")
-	_, _, err = dialer.Dial(t.Context(), "bad-address.example", 443)
+	_, _, err = dialUnpinned(dialer, t.Context(), "bad-address.example", 443)
 	assert.Equal(t, "a blocked address", refusalOf(t, err).Reason)
-	_, _, err = dialer.Dial(t.Context(), "93.184.216.99", 443)
+	_, _, err = dialUnpinned(dialer, t.Context(), "93.184.216.99", 443)
 	assert.Equal(t, "a blocked address", refusalOf(t, err).Reason)
 	assert.Empty(t, n.dialed())
 
 	// The default policy no longer applies: the metadata address is dialed.
-	conn, _, err := dialer.Dial(t.Context(), "169.254.169.254", 80)
+	conn, _, err := dialUnpinned(dialer, t.Context(), "169.254.169.254", 80)
 	require.NoError(t, err)
 	_ = conn.Close()
 	assert.Equal(t, []string{"169.254.169.254:80"}, n.dialed())
@@ -732,9 +780,9 @@ func TestEgressProxyRecoversFromATemporaryAcceptFailure(t *testing.T) {
 func TestEgressProxyRefusesADestinationThatDoesNotParse(t *testing.T) {
 	t.Parallel()
 	var dials atomic.Int32
-	p := NewEgressProxy(func(context.Context, string, uint16) (net.Conn, AddressClass, error) {
+	p := NewEgressProxy(func(context.Context, string, uint16, EgressPin) (net.Conn, EgressPin, error) {
 		dials.Add(1)
-		return nil, ClassUnknown, errors.New("unreachable")
+		return nil, EgressPin{Class: ClassUnknown}, errors.New("unreachable")
 	})
 	t.Cleanup(func() { _ = p.Close() })
 	for address, message := range map[string]string{
@@ -765,16 +813,16 @@ func TestEgressProxyPinsOneClassUnderConcurrentFirstDials(t *testing.T) {
 	start := make(chan struct{})
 	var mu sync.Mutex
 	var served []net.Conn
-	p := NewEgressProxy(func(context.Context, string, uint16) (net.Conn, AddressClass, error) {
+	p := NewEgressProxy(func(context.Context, string, uint16, EgressPin) (net.Conn, EgressPin, error) {
 		<-start
 		client, server := net.Pipe()
 		mu.Lock()
 		served = append(served, server)
 		mu.Unlock()
 		if next.Add(1)%2 == 0 {
-			return client, ClassLocal, nil
+			return client, EgressPin{Class: ClassLocal}, nil
 		}
-		return client, ClassPublic, nil
+		return client, EgressPin{Class: ClassPublic}, nil
 	})
 	t.Cleanup(func() { _ = p.Close() })
 	type outcome struct {
@@ -834,7 +882,7 @@ func TestEgressDialReportsAProxyFunctionThatFails(t *testing.T) {
 		asked = append(asked, target.String())
 		return nil, broken
 	}
-	_, class, err := dialer.Dial(t.Context(), "example.com", 80)
+	_, class, err := dialUnpinned(dialer, t.Context(), "example.com", 80)
 	require.ErrorIs(t, err, broken)
 	assert.Contains(t, err.Error(), "pick the proxy of example.com:80")
 	assert.Equal(t, ClassUnknown, class)
@@ -844,7 +892,7 @@ func TestEgressDialReportsAProxyFunctionThatFails(t *testing.T) {
 
 	// A literal address and a function that picks no proxy dial directly.
 	dialer.ProxyFunc = func(*url.URL) (*url.URL, error) { return nil, nil }
-	conn, class, err := dialer.Dial(t.Context(), "[2001:db8::7]", 443)
+	conn, class, err := dialUnpinned(dialer, t.Context(), "[2001:db8::7]", 443)
 	require.NoError(t, err)
 	_ = conn.Close()
 	assert.Equal(t, ClassPublic, class)

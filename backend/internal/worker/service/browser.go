@@ -835,8 +835,13 @@ func (svc *Service) handleOpenBrowserCdpEndpoint(ctx context.Context, caller cha
 	resp, err := openThen(ctx, call.session, func() (*leapmuxv1.OpenBrowserCdpEndpointResponse, error) {
 		unlock := svc.browserTabs.lock(call.tabID)
 		defer unlock()
+		svc.browserPolicyMu.Lock()
+		defer svc.browserPolicyMu.Unlock()
 		if err := context.Cause(ctx); err != nil {
 			return nil, err
+		}
+		if svc.agentBrowsersOff(call.actor) {
+			return nil, &browser.RefusedError{Message: browser.MsgAgentBrowsersOff}
 		}
 		return call.session.OpenCDPEndpoint(call.actor)
 	})

@@ -159,6 +159,7 @@ claudeTest.describe('the user answers an agent that uses a Browser tab', () => {
     const approval = pane.getByTestId('browser-approval')
     await expect(approval).toHaveAttribute('data-kind', 'origin-write')
     await expect(approval.getByTestId('browser-approval-title')).toHaveText(`${agentLabel(AGENT_TITLE)} wants to act on a frame whose site is unknown`)
+    await expect(approval.getByTestId('browser-approval-scope')).toHaveText('Allow once approves this action on a frame whose site is unknown.')
     await expect(approval.getByRole('button')).toHaveText(['Deny', 'Allow once'])
     await approval.getByTestId('browser-approval-allow-once').click()
     await expect(approval).toHaveCount(0)

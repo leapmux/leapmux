@@ -243,7 +243,7 @@ func (s *Session) act(ctx context.Context, actor Actor, req *leapmuxv1.ActOnBrow
 		}
 	}
 	mark := p.markEffects()
-	evalJSON, err := s.runAction(ctx, actor, p, req)
+	evalJSON, err := s.runAction(ctx, actor, p, req, approval)
 	// errDialogOpen here means that the action opened a dialog, since the
 	// check above refused a page that had one: the action ran, and its
 	// effects report the dialog.
@@ -412,8 +412,8 @@ func validateViewport(v *leapmuxv1.BrowserViewport) error {
 }
 
 // runAction runs the action itself and returns an eval's JSON. The actor
-// decides the password guard of the actions that send text or keys.
-func (s *Session) runAction(ctx context.Context, actor Actor, p *Page, req *leapmuxv1.ActOnBrowserRequest) (string, error) {
+// and approval determine whether the focused document may receive input.
+func (s *Session) runAction(ctx context.Context, actor Actor, p *Page, req *leapmuxv1.ActOnBrowserRequest, approval writeApproval) (string, error) {
 	switch a := req.GetAction().(type) {
 	case *leapmuxv1.ActOnBrowserRequest_NavigateUrl:
 		return "", p.navigateAndWait(ctx, a.NavigateUrl, "DOMContentLoaded")
@@ -424,11 +424,11 @@ func (s *Session) runAction(ctx context.Context, actor Actor, p *Page, req *leap
 	case *leapmuxv1.ActOnBrowserRequest_Hover:
 		return "", p.pointer(ctx, a.Hover, false)
 	case *leapmuxv1.ActOnBrowserRequest_Fill:
-		return "", p.fill(ctx, actor, a.Fill)
+		return "", p.fill(ctx, actor, approval, a.Fill)
 	case *leapmuxv1.ActOnBrowserRequest_Type:
-		return "", p.typeText(ctx, actor, a.Type)
+		return "", p.typeText(ctx, actor, approval, a.Type)
 	case *leapmuxv1.ActOnBrowserRequest_Press:
-		return "", p.press(ctx, actor, a.Press)
+		return "", p.press(ctx, actor, approval, a.Press)
 	case *leapmuxv1.ActOnBrowserRequest_Select:
 		return "", p.selectOptions(ctx, a.Select)
 	case *leapmuxv1.ActOnBrowserRequest_Check:
@@ -903,7 +903,7 @@ func editableRefusal(state string) error {
 // fill focuses an editable element, selects its content, and inserts the
 // text; an empty text deletes the content. An agent's fill into a password
 // field is refused (password.go).
-func (p *Page) fill(ctx context.Context, actor Actor, a *leapmuxv1.BrowserFillAction) error {
+func (p *Page) fill(ctx context.Context, actor Actor, approval writeApproval, a *leapmuxv1.BrowserFillAction) error {
 	e, err := p.resolveElement(ctx, a.GetLocator())
 	if err != nil {
 		return err
@@ -918,7 +918,7 @@ func (p *Page) fill(ctx context.Context, actor Actor, a *leapmuxv1.BrowserFillAc
 	if err := e.focus(ctx); err != nil {
 		return err
 	}
-	if err := p.refuseKeysIntoPassword(ctx, actor); err != nil {
+	if err := p.checkKeyboardDestination(ctx, actor, approval); err != nil {
 		return err
 	}
 	if err := e.callOn(ctx, selectContentFn, nil); err != nil {
@@ -926,12 +926,22 @@ func (p *Page) fill(ctx context.Context, actor Actor, a *leapmuxv1.BrowserFillAc
 	}
 	if a.GetText() == "" {
 		c, _ := parseChord("Delete", goruntime.GOOS)
-		return p.sendKeys(ctx, c.keyEvents())
+		return p.sendKeys(ctx, actor, approval, c.keyEvents())
 	}
-	return p.call(ctx, input.CommandInsertText, &input.InsertTextParams{Text: a.GetText()}, nil)
+	return p.insertText(ctx, actor, approval, a.GetText())
 }
 
-func (p *Page) sendKeys(ctx context.Context, events []*input.DispatchKeyEventParams) error {
+func (p *Page) insertText(ctx context.Context, actor Actor, approval writeApproval, text string) error {
+	if err := p.checkKeyboardDestination(ctx, actor, approval); err != nil {
+		return err
+	}
+	return p.call(ctx, input.CommandInsertText, &input.InsertTextParams{Text: text}, nil)
+}
+
+func (p *Page) sendKeys(ctx context.Context, actor Actor, approval writeApproval, events []*input.DispatchKeyEventParams) error {
+	if err := p.checkKeyboardDestination(ctx, actor, approval); err != nil {
+		return err
+	}
 	for _, event := range events {
 		if err := p.dispatchActionInput(ctx, input.CommandDispatchKeyEvent, event); err != nil {
 			return err
@@ -955,11 +965,8 @@ func (p *Page) focusOptional(ctx context.Context, loc *leapmuxv1.BrowserLocator)
 // typeText types each character as key events, or inserts a character
 // outside the US layout as text. An agent's text into a password field is
 // refused (password.go).
-func (p *Page) typeText(ctx context.Context, actor Actor, a *leapmuxv1.BrowserTypeAction) error {
+func (p *Page) typeText(ctx context.Context, actor Actor, approval writeApproval, a *leapmuxv1.BrowserTypeAction) error {
 	if err := p.focusOptional(ctx, a.GetLocator()); err != nil {
-		return err
-	}
-	if err := p.refuseKeysIntoPassword(ctx, actor); err != nil {
 		return err
 	}
 	delay := time.Duration(a.GetDelayMs()) * time.Millisecond
@@ -972,12 +979,12 @@ func (p *Page) typeText(ctx context.Context, actor Actor, a *leapmuxv1.BrowserTy
 		}
 		first = false
 		if events := typeEvents(r); events != nil {
-			if err := p.sendKeys(ctx, events); err != nil {
+			if err := p.sendKeys(ctx, actor, approval, events); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := p.call(ctx, input.CommandInsertText, &input.InsertTextParams{Text: string(r)}, nil); err != nil {
+		if err := p.insertText(ctx, actor, approval, string(r)); err != nil {
 			return err
 		}
 	}
@@ -986,7 +993,7 @@ func (p *Page) typeText(ctx context.Context, actor Actor, a *leapmuxv1.BrowserTy
 
 // press presses one key or chord. An agent's key into a password field is
 // refused (password.go).
-func (p *Page) press(ctx context.Context, actor Actor, a *leapmuxv1.BrowserPressAction) error {
+func (p *Page) press(ctx context.Context, actor Actor, approval writeApproval, a *leapmuxv1.BrowserPressAction) error {
 	c, err := parseChord(a.GetKeys(), goruntime.GOOS)
 	if err != nil {
 		return err
@@ -994,10 +1001,7 @@ func (p *Page) press(ctx context.Context, actor Actor, a *leapmuxv1.BrowserPress
 	if err := p.focusOptional(ctx, a.GetLocator()); err != nil {
 		return err
 	}
-	if err := p.refuseKeysIntoPassword(ctx, actor); err != nil {
-		return err
-	}
-	return p.sendKeys(ctx, c.keyEvents())
+	return p.sendKeys(ctx, actor, approval, c.keyEvents())
 }
 
 // selectFn sets the options of a <select> whose value or label matches,

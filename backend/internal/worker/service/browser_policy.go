@@ -25,20 +25,28 @@ func (svc *Service) handleGetWorkerBrowserPolicy(_ context.Context, _ channel.Ca
 	sendProtoResponse(sender, &leapmuxv1.GetWorkerBrowserPolicyResponse{AgentPolicy: svc.browserPolicy.Get()})
 }
 
-// handleUpdateWorkerBrowserPolicy writes the policy. It applies to the next
-// call: a call that already waits for an approval keeps waiting. OFF also
-// closes every raw CDP endpoint and its clients before it answers, because a
-// raw client acts outside the calls that the policy refuses.
+// handleUpdateWorkerBrowserPolicy writes the policy. A call that already
+// waits for an approval keeps waiting. OFF closes every raw CDP endpoint
+// and refuses agents whose requests have yet to publish an endpoint.
 func (svc *Service) handleUpdateWorkerBrowserPolicy(_ context.Context, _ channel.Caller, req *leapmuxv1.UpdateWorkerBrowserPolicyRequest, sender channel.ResponseWriter) {
-	if err := svc.browserPolicy.Set(req.GetAgentPolicy()); err != nil {
+	policy := req.GetAgentPolicy()
+	if err := svc.updateBrowserPolicy(policy); err != nil {
 		sendBrowserSessionError(sender, err)
 		return
 	}
-	policy := svc.browserPolicy.Get()
+	sendProtoResponse(sender, &leapmuxv1.UpdateWorkerBrowserPolicyResponse{AgentPolicy: policy})
+}
+
+func (svc *Service) updateBrowserPolicy(policy leapmuxv1.WorkerBrowserAgentPolicy) error {
+	svc.browserPolicyMu.Lock()
+	defer svc.browserPolicyMu.Unlock()
+	if err := svc.browserPolicy.Set(policy); err != nil {
+		return err
+	}
 	if policy == leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_OFF && svc.Browsers != nil {
 		svc.Browsers.CloseCDPEndpoints(browser.MsgAgentBrowsersOff)
 	}
-	sendProtoResponse(sender, &leapmuxv1.UpdateWorkerBrowserPolicyResponse{AgentPolicy: policy})
+	return nil
 }
 
 // agentBrowsersOff reports whether the policy OFF refuses actor: an agent,

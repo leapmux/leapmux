@@ -37,16 +37,16 @@ type fakeRoute struct {
 	closeRuns atomic.Int32
 }
 
-func (r *fakeRoute) Dial(ctx context.Context, host string, _ uint16) (net.Conn, AddressClass, error) {
+func (r *fakeRoute) Dial(ctx context.Context, host string, _ uint16, _ EgressPin) (net.Conn, EgressPin, error) {
 	r.mu.Lock()
 	r.dialed = append(r.dialed, host)
 	r.mu.Unlock()
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "tcp", r.upstream)
 	if err != nil {
-		return nil, ClassUnknown, err
+		return nil, EgressPin{}, err
 	}
-	return conn, r.classes[host], nil
+	return conn, EgressPin{Class: r.classes[host]}, nil
 }
 
 func (r *fakeRoute) Done() <-chan struct{} { return r.done }
@@ -397,6 +397,27 @@ func TestRoutedSessionReopensAnEndedRouteOnItsNextUse(t *testing.T) {
 	assert.Equal(t, 3, router.openCount(), "one open at the start, one that failed, one that succeeded")
 }
 
+func TestRouteRecoveryPreservesAnIndependentStatusMessage(t *testing.T) {
+	t.Parallel()
+	router := newFakeRouter(t, nil)
+	f := routedFixture(t, router)
+	s := f.routedSession("tab-with-status")
+	f.open(s)
+	s.mu.Lock()
+	route := s.route
+	s.statusMessage = "The page was closed, so the tab opened it again."
+	s.mu.Unlock()
+	failure := &RouteError{NetworkWorkerID: routeTestWorker, Cause: errors.New("worker is offline")}
+	require.True(t, s.setRouteStatus(route, failure))
+	assert.Equal(t, failure.Error(), s.State().GetStatusMessage())
+	assert.Equal(t, routeTestWorker, s.State().GetUnreachableNetworkWorkerId())
+	assert.False(t, s.setRouteStatus(route, &RouteError{NetworkWorkerID: routeTestWorker, Cause: errors.New("worker is offline")}))
+
+	require.True(t, s.setRouteStatus(route, nil))
+	assert.Equal(t, "The page was closed, so the tab opened it again.", s.State().GetStatusMessage())
+	assert.Empty(t, s.State().GetUnreachableNetworkWorkerId())
+}
+
 // Concurrent dials that find the route ended share one open, and its outcome.
 func TestRoutedSessionSharesOneReopenAcrossConcurrentDials(t *testing.T) {
 	t.Parallel()
@@ -507,9 +528,9 @@ func TestRoutedSessionRouteRefusesADialAfterItsClose(t *testing.T) {
 	f.m.SuspendSession("tab-route-closed")
 	require.True(t, router.route(t, 0).closed())
 
-	_, class, err := r.Dial(t.Context(), "app.test", 80)
+	_, class, err := r.Dial(t.Context(), "app.test", 80, EgressPin{})
 	require.ErrorIs(t, err, errRouteClosed)
-	assert.Equal(t, ClassUnknown, class)
+	assert.Equal(t, ClassUnknown, class.Class)
 	assert.Equal(t, 1, router.openCount(), "a closed route opens nothing")
 	assert.Empty(t, router.route(t, 0).hosts())
 	r.close()
@@ -544,7 +565,7 @@ func TestRoutedSessionRouteOpenThatEndsAfterItsCloseClosesItsRoute(t *testing.T)
 
 			done := make(chan error, 1)
 			go func() {
-				_, _, err := r.Dial(t.Context(), "app.test", 80)
+				_, _, err := r.Dial(t.Context(), "app.test", 80, EgressPin{})
 				done <- err
 			}()
 			<-router.started
@@ -587,7 +608,7 @@ func TestRoutedSessionDialStopsWaitingForASharedOpenWithItsContext(t *testing.T)
 
 	opener := make(chan error, 1)
 	go func() {
-		conn, _, err := r.Dial(t.Context(), "app.test", 80)
+		conn, _, err := r.Dial(t.Context(), "app.test", 80, EgressPin{})
 		if conn != nil {
 			_ = conn.Close()
 		}
@@ -596,9 +617,9 @@ func TestRoutedSessionDialStopsWaitingForASharedOpenWithItsContext(t *testing.T)
 	<-router.started
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, class, err := r.Dial(ctx, "app.test", 80)
+	_, class, err := r.Dial(ctx, "app.test", 80, EgressPin{})
 	require.ErrorIs(t, err, context.Canceled)
-	assert.Equal(t, ClassUnknown, class)
+	assert.Equal(t, ClassUnknown, class.Class)
 
 	release()
 	require.NoError(t, <-opener)
@@ -646,41 +667,29 @@ func TestRouteOpenOutlivesTheCallerThatStartedIt(t *testing.T) {
 	assert.Equal(t, int32(1), opens.Load(), "the next caller uses the same open")
 }
 
-type heldRouteFailure struct {
-	publishing chan struct{}
-	release    chan struct{}
-}
-
-func (e heldRouteFailure) Error() string {
-	close(e.publishing)
-	<-e.release
-	return "route test failure"
-}
-
 func TestRouteKeepsReopenReservedUntilStatusPublishes(t *testing.T) {
 	t.Parallel()
 	s := newSessionFixture(t, nil).session("route-publish", "")
-	failure := heldRouteFailure{publishing: make(chan struct{}), release: make(chan struct{})}
-	var attempts atomic.Int32
-	r := newSessionRoute(s, userid.MustNew("user-1"), routeTestWorker, func(ctx context.Context, _ userid.UserID, _ string) (Route, error) {
-		if attempts.Add(1) == 1 {
-			return nil, failure
-		}
-		return nil, ctx.Err()
+	failure := errors.New("route test failure")
+	publishing := make(chan struct{})
+	r := newSessionRoute(s, userid.MustNew("user-1"), routeTestWorker, func(context.Context, userid.UserID, string) (Route, error) {
+		close(publishing)
+		return nil, failure
 	})
+	t.Cleanup(r.close)
+	s.mu.Lock()
 	s.route = r
 	first := make(chan error, 1)
 	go func() {
 		_, err := r.ensure(t.Context())
 		first <- err
 	}()
-	<-failure.publishing
+	<-publishing
 	r.mu.Lock()
 	stillReserved := r.flight != nil
 	r.mu.Unlock()
-	close(failure.release)
+	s.mu.Unlock()
 	assert.True(t, stillReserved, "the next attempt must wait for status publication")
-	assert.Equal(t, int32(1), attempts.Load())
-	var routeErr *RouteError
-	assert.ErrorAs(t, <-first, &routeErr)
+	assert.ErrorIs(t, <-first, failure)
+	assert.Equal(t, routeTestWorker, s.State().GetUnreachableNetworkWorkerId())
 }

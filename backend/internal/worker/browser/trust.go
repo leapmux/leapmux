@@ -243,16 +243,6 @@ func (p *Page) writeFrames(ctx context.Context, intent writeIntent) ([]reachedFr
 	if err != nil {
 		return nil, err
 	}
-	reached := func(id cdp.FrameID) reachedFrame {
-		f := reachedFrame{main: id != "" && id == frames.main}
-		if known := frames.byID[id]; known != nil {
-			if known.origin == "about:srcdoc" {
-				known.origin, known.host = p.readEffectiveFrameOrigin(ctx, known.ref)
-			}
-			f.origin, f.host = known.origin, known.host
-		}
-		return f
-	}
 	if intent.focus {
 		target, err := p.followFocus(ctx)
 		if err != nil {
@@ -260,10 +250,10 @@ func (p *Page) writeFrames(ctx context.Context, intent writeIntent) ([]reachedFr
 		}
 		// A focus deeper than LeapMux reads has no frame, so its site is
 		// unknown.
-		return []reachedFrame{reached(target.frameID)}, nil
+		return []reachedFrame{p.reachedFrame(ctx, frames, target.frameID)}, nil
 	}
 	if len(intent.locators) == 0 {
-		return []reachedFrame{reached(frames.main)}, nil
+		return []reachedFrame{p.reachedFrame(ctx, frames, frames.main)}, nil
 	}
 	var out []reachedFrame
 	for _, loc := range intent.locators {
@@ -271,18 +261,53 @@ func (p *Page) writeFrames(ctx context.Context, intent writeIntent) ([]reachedFr
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, reached(e.frameID))
+		out = append(out, p.reachedFrame(ctx, frames, e.frameID))
 		var desc cdpdom.DescribeNodeResult
 		if err := p.callOn(ctx, e.sessionID, cdpdom.CommandDescribeNode, &cdpdom.DescribeNodeParams{ObjectID: e.objectID}, &desc); err != nil {
 			return nil, fmt.Errorf("read the target element: %w", err)
 		}
 		if desc.Node != nil && desc.Node.FrameID != "" {
 			for _, id := range frames.subtree(desc.Node.FrameID) {
-				out = append(out, reached(id))
+				out = append(out, p.reachedFrame(ctx, frames, id))
 			}
 		}
 	}
 	return out, nil
+}
+
+func (p *Page) reachedFrame(ctx context.Context, frames *pageFrames, id cdp.FrameID) reachedFrame {
+	frame := reachedFrame{main: id != "" && id == frames.main}
+	if known := frames.byID[id]; known != nil {
+		frame.origin, frame.host = known.origin, known.host
+		if frame.origin == "about:srcdoc" {
+			frame.origin, frame.host = p.readEffectiveFrameOrigin(ctx, known.ref)
+		}
+	}
+	return frame
+}
+
+// checkKeyboardDestination checks the frame that will receive the input.
+// Focusing a locator can transfer focus to a different document.
+func (p *Page) checkKeyboardDestination(ctx context.Context, actor Actor, approval writeApproval) error {
+	if actor.User {
+		return nil
+	}
+	focus, err := p.keyboardFocus(ctx)
+	if err != nil {
+		return err
+	}
+	frames, err := p.readFrames(ctx)
+	if err != nil {
+		return err
+	}
+	if frames.byID[focus.frameID] == nil {
+		return &RefusedError{Message: "the focused frame could not be verified"}
+	}
+	frame := p.reachedFrame(ctx, frames, focus.frameID)
+	if p.s.needsApproval(frame.origin, frame.host) && !slices.Contains(approval.approved, frame.origin) {
+		return &RefusedError{Message: fmt.Sprintf("keyboard focus reached %s, which requires approval", siteText(frame.origin))}
+	}
+	return nil
 }
 
 // unapprovedOrigins lists, once each and in order, the origins of the frames

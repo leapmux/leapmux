@@ -445,8 +445,8 @@ struct TunnelInfoResponse {
     key_mismatch: Option<TunnelKeyMismatchResponse>,
 }
 
-/// A create's outcome: the created row, or the Worker key mismatch that
-/// refused it. Mirrors the CreateTunnelResponse oneof.
+/// The created row, Worker key mismatch or listener bind failure.
+/// Mirrors the CreateTunnelResponse oneof.
 #[derive(Serialize)]
 #[serde(tag = "kind")]
 enum CreateTunnelOutcome {
@@ -457,6 +457,17 @@ enum CreateTunnelOutcome {
         #[serde(rename = "keyMismatch")]
         key_mismatch: TunnelKeyMismatchResponse,
     },
+    #[serde(rename = "bindFailure")]
+    BindFailure {
+        #[serde(rename = "bindFailure")]
+        bind_failure: TunnelBindFailureResponse,
+    },
+}
+
+#[derive(Serialize)]
+struct TunnelBindFailureResponse {
+    reason: i32,
+    message: String,
 }
 
 /// One tunnel listing: the rows and the channel epoch they were read under.
@@ -2391,6 +2402,20 @@ fn create_tunnel_outcome(
                 Ok(CreateTunnelOutcome::KeyMismatch {
                     key_mismatch: proto_to_tunnel_mismatch(m),
                 })
+            }
+            Some(proto::create_tunnel_response::Result::BindFailure(failure)) => {
+                match proto::TunnelBindFailureReason::try_from(failure.reason) {
+                    Ok(
+                        proto::TunnelBindFailureReason::AddressInUse
+                        | proto::TunnelBindFailureReason::AddressUnavailable,
+                    ) => Ok(CreateTunnelOutcome::BindFailure {
+                        bind_failure: TunnelBindFailureResponse {
+                            reason: failure.reason,
+                            message: failure.message,
+                        },
+                    }),
+                    _ => Err("The desktop returned an unknown tunnel bind failure.".into()),
+                }
             }
             None => Err("missing result in create_tunnel response".to_string()),
         },
@@ -5027,6 +5052,44 @@ mod tests {
             )))
             .is_err()
         );
+    }
+
+    #[test]
+    fn create_tunnel_maps_only_known_bind_failure_reasons() {
+        let result_for = |reason| {
+            create_tunnel_outcome(Some(proto::response::Result::CreateTunnel(
+                proto::CreateTunnelResponse {
+                    result: Some(proto::create_tunnel_response::Result::BindFailure(
+                        proto::TunnelBindFailure {
+                            reason,
+                            message: "Could not listen on the requested address.".into(),
+                        },
+                    )),
+                },
+            )))
+        };
+        for reason in [
+            proto::TunnelBindFailureReason::AddressInUse,
+            proto::TunnelBindFailureReason::AddressUnavailable,
+        ] {
+            let result = result_for(reason as i32).expect("map the bind failure");
+            assert_eq!(
+                serde_json::to_value(result).expect("serialize the bind failure"),
+                json!({
+                    "kind": "bindFailure",
+                    "bindFailure": {
+                        "reason": reason as i32,
+                        "message": "Could not listen on the requested address."
+                    }
+                })
+            );
+        }
+        for reason in [proto::TunnelBindFailureReason::Unspecified as i32, 999] {
+            assert!(matches!(
+                result_for(reason),
+                Err(message) if message == "The desktop returned an unknown tunnel bind failure."
+            ));
+        }
     }
 
     #[test]

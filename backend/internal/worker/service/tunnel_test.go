@@ -1534,7 +1534,7 @@ func TestOpenTunnelConn_BrowserEgressRefusesTheMetadataAddress(t *testing.T) {
 		ConnId:        "egress-metadata",
 		TargetAddr:    "169.254.169.254",
 		TargetPort:    80,
-		BrowserEgress: true,
+		BrowserEgress: &leapmuxv1.BrowserTunnelEgress{},
 	}, w)
 
 	message := requireStreamRefusal(t, w, codes.PermissionDenied)
@@ -1553,7 +1553,7 @@ func TestOpenTunnelConn_BrowserEgressStatesTheClassOfTheAddress(t *testing.T) {
 		ConnId:        "egress-loopback",
 		TargetAddr:    "127.0.0.1",
 		TargetPort:    target.port(),
-		BrowserEgress: true,
+		BrowserEgress: &leapmuxv1.BrowserTunnelEgress{},
 	}, w)
 
 	assert.Equal(t, leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_LOCAL, requireTunnelOpened(t, w))
@@ -1600,7 +1600,7 @@ func TestOpenTunnelConn_BrowserEgressWithoutADialerIsRefused(t *testing.T) {
 		ConnId:        "egress-without-dialer",
 		TargetAddr:    "127.0.0.1",
 		TargetPort:    target.port(),
-		BrowserEgress: true,
+		BrowserEgress: &leapmuxv1.BrowserTunnelEgress{},
 	}, w)
 
 	assert.Equal(t, "this Worker has no browser egress", requireStreamRefusal(t, w, codes.FailedPrecondition))
@@ -1614,7 +1614,7 @@ func TestOpenTunnelConn_BrowserEgressRefusesAnInvalidTarget(t *testing.T) {
 		ConnId:        "egress-invalid",
 		TargetAddr:    "127.0.0.1",
 		TargetPort:    0,
-		BrowserEgress: true,
+		BrowserEgress: &leapmuxv1.BrowserTunnelEgress{},
 	}, w)
 
 	assert.Equal(t, "target_port must be 1-65535", requireStreamRefusal(t, w, codes.InvalidArgument))
@@ -1630,7 +1630,7 @@ func TestOpenTunnelConn_BrowserEgressReportsAFailedDial(t *testing.T) {
 		ConnId:        "egress-dial-fails",
 		TargetAddr:    "127.0.0.1",
 		TargetPort:    9,
-		BrowserEgress: true,
+		BrowserEgress: &leapmuxv1.BrowserTunnelEgress{},
 	}, w)
 
 	message := requireStreamRefusal(t, w, codes.Internal)

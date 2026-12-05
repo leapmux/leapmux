@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	tunnelpkg "github.com/leapmux/leapmux/tunnel"
 	"github.com/leapmux/leapmux/util/ctxutil"
 )
@@ -153,6 +154,15 @@ type TunnelKeyMismatch struct {
 	ExpectedFingerprint  string `json:"expectedFingerprint"`
 	PresentedFingerprint string `json:"presentedFingerprint"`
 }
+
+// tunnelBindError carries a classified listener failure and its underlying error.
+type tunnelBindError struct {
+	reason desktoppb.TunnelBindFailureReason
+	cause  error
+}
+
+func (e *tunnelBindError) Error() string { return e.cause.Error() }
+func (e *tunnelBindError) Unwrap() error { return e.cause }
 
 // keyMismatchOf returns the Worker key mismatch err reports, or nil when err
 // is an ordinary failure. It is the one conversion from the tunnel package's
@@ -404,21 +414,37 @@ func (m *TunnelManager) CreateTunnel(operationCtx, lifetimeCtx context.Context, 
 		m.mu.Unlock()
 		return nil, err
 	}
-	listener, additionalListener, err := m.listenForTunnel(cfg)
-	if err != nil {
-		m.mu.Unlock()
-		slog.Error("failed to bind tunnel listener", "bind_addr", bindAddr, "error", err)
-		return nil, fmt.Errorf("bind %s: %w", bindAddr, err)
-	}
+	listener, additionalListener, listenErr := m.listenForTunnel(cfg)
 	if err := m.checkAdmissionLocked(operationCtx, lifetimeCtx, admittedEpoch); err != nil {
 		// Cancellation can race the numeric bind. Close the unregistered
 		// listener before allowing reset or another create to proceed.
-		_ = listener.Close()
+		if listener != nil {
+			_ = listener.Close()
+		}
 		if additionalListener != nil {
 			_ = additionalListener.Close()
 		}
 		m.mu.Unlock()
 		return nil, err
+	}
+	if listenErr != nil {
+		m.mu.Unlock()
+		slog.Error("failed to bind tunnel listener", "bind_addr", bindAddr, "error", listenErr)
+		bindErr := fmt.Errorf("bind %s: %w", bindAddr, listenErr)
+		switch {
+		case listenAddressInUse(listenErr):
+			return nil, &tunnelBindError{
+				reason: desktoppb.TunnelBindFailureReason_TUNNEL_BIND_FAILURE_REASON_ADDRESS_IN_USE,
+				cause:  bindErr,
+			}
+		case loopbackFamilyUnavailable(listenErr):
+			return nil, &tunnelBindError{
+				reason: desktoppb.TunnelBindFailureReason_TUNNEL_BIND_FAILURE_REASON_ADDRESS_UNAVAILABLE,
+				cause:  bindErr,
+			}
+		default:
+			return nil, bindErr
+		}
 	}
 
 	actualAddr := listener.Addr().(*net.TCPAddr)
@@ -480,6 +506,10 @@ func loopbackFamilyUnavailable(err error) bool {
 		errors.Is(err, winsockFamilyUnsupported) || errors.Is(err, winsockAddressUnavailable)
 }
 
+func listenAddressInUse(err error) bool {
+	return errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, winsockAddressInUse)
+}
+
 func (m *TunnelManager) listenForTunnel(cfg TunnelConfig) (net.Listener, net.Listener, error) {
 	if cfg.BindAddr != dualLoopbackAddress {
 		listener, err := m.listen("tcp", net.JoinHostPort(cfg.BindAddr, strconv.Itoa(cfg.BindPort)))
@@ -491,8 +521,7 @@ func (m *TunnelManager) listenForTunnel(cfg TunnelConfig) (net.Listener, net.Lis
 	var lastErr error
 	for range maxAttempts {
 		listener, additional, err := m.listenOnLoopback(cfg.BindPort)
-		if err == nil || cfg.BindPort != 0 ||
-			(!errors.Is(err, syscall.EADDRINUSE) && !errors.Is(err, winsockAddressInUse)) {
+		if cfg.BindPort != 0 || !listenAddressInUse(err) {
 			return listener, additional, err
 		}
 		lastErr = err

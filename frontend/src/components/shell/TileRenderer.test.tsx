@@ -849,10 +849,11 @@ describe('TileRenderer browser panes', () => {
     const openInSystemBrowser = vi.fn()
     renderRenderer(s, tileId, { openInSystemBrowser })
     await screen.findByTestId('browser-pane-stub')
-    paneProps().onOpenInSystemBrowser?.('http://localhost:5173/settings')
+    paneProps().onOpenInSystemBrowser?.({ url: 'http://localhost:5173/settings', loopbackAddress: '127.0.0.1' })
     expect(openInSystemBrowser).toHaveBeenCalledExactlyOnceWith({
       workerId: 'worker-1',
       url: 'http://localhost:5173/settings',
+      loopbackAddress: '127.0.0.1',
     })
   })
 
@@ -865,10 +866,11 @@ describe('TileRenderer browser panes', () => {
     renderRenderer(s, tileId, { openInSystemBrowser })
     await screen.findByTestId('browser-pane-stub')
     expect(paneProps().networkWorkerId).toBe('worker-remote')
-    paneProps().onOpenInSystemBrowser?.('http://localhost:5173/settings')
+    paneProps().onOpenInSystemBrowser?.({ url: 'http://localhost:5173/settings', loopbackAddress: '::1' })
     expect(openInSystemBrowser).toHaveBeenCalledExactlyOnceWith({
       workerId: 'worker-remote',
       url: 'http://localhost:5173/settings',
+      loopbackAddress: '::1',
     })
   })
 

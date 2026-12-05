@@ -91,7 +91,7 @@ func TestEgressDialTunnelsAPublicNameThroughTheProxy(t *testing.T) {
 	dialer.DialContext = (&net.Dialer{}).DialContext
 	dialer.ProxyFunc = proxyFuncFor(t, fake.listener.Addr().String())
 
-	conn, class, err := dialer.Dial(t.Context(), "example.com", 443)
+	conn, class, err := dialUnpinned(dialer, t.Context(), "example.com", 443)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	assert.Equal(t, ClassPublic, class)
@@ -111,7 +111,7 @@ func TestEgressDialSkipsTheProxyForNoProxyHosts(t *testing.T) {
 	dialer := newTestDialer(n)
 	dialer.ProxyFunc = proxyFuncFor(t, fake.listener.Addr().String())
 
-	conn, class, err := dialer.Dial(t.Context(), "localhost", 5173)
+	conn, class, err := dialUnpinned(dialer, t.Context(), "localhost", 5173)
 	require.NoError(t, err)
 	_ = conn.Close()
 	assert.Equal(t, ClassLocal, class)
@@ -128,7 +128,7 @@ func TestEgressDialUsesAnHTTPOnlyProxy(t *testing.T) {
 	dialer.DialContext = (&net.Dialer{}).DialContext
 	dialer.ProxyFunc = (&httpproxy.Config{HTTPProxy: "http://" + fake.listener.Addr().String()}).ProxyFunc()
 
-	conn, class, err := dialer.Dial(t.Context(), "example.test", 80)
+	conn, class, err := dialUnpinned(dialer, t.Context(), "example.test", 80)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	assert.Equal(t, ClassPublic, class)
@@ -143,7 +143,7 @@ func TestEgressDialRefusesBeforeTheProxySeesAnything(t *testing.T) {
 	dialer := newTestDialer(&fakeNet{})
 	dialer.ProxyFunc = proxyFuncFor(t, fake.listener.Addr().String())
 	for _, host := range []string{"169.254.169.254", "metadata.google.internal"} {
-		_, _, err := dialer.Dial(t.Context(), host, 80)
+		_, _, err := dialUnpinned(dialer, t.Context(), host, 80)
 		requireRefused(t, err)
 	}
 	requests, _ := fake.seen()
@@ -157,7 +157,7 @@ func TestEgressDialReportsAProxyThatRefusesCONNECT(t *testing.T) {
 	dialer.DialContext = (&net.Dialer{}).DialContext
 	dialer.ProxyFunc = proxyFuncFor(t, fake.listener.Addr().String())
 
-	_, _, err := dialer.Dial(t.Context(), "example.com", 80)
+	_, _, err := dialUnpinned(dialer, t.Context(), "example.com", 80)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "403")
 	assert.Contains(t, err.Error(), "CONNECT example.com:80")
@@ -200,7 +200,7 @@ func TestEgressDialConnectEndsWithTheContext(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		conn, _, err := dialer.Dial(ctx, "example.com", 443)
+		conn, _, err := dialUnpinned(dialer, ctx, "example.com", 443)
 		if conn != nil {
 			_ = conn.Close()
 		}
@@ -234,7 +234,7 @@ func TestEgressDialConnectWithAnEndedContextReachesNoProxy(t *testing.T) {
 	dialer.ProxyFunc = proxyFuncFor(t, fake.listener.Addr().String())
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, _, err := dialer.Dial(ctx, "example.com", 443)
+	_, _, err := dialUnpinned(dialer, ctx, "example.com", 443)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Contains(t, err.Error(), "reach the proxy http://user:xxxxx@")
 	requests, _ := fake.seen()

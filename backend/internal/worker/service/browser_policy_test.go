@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,7 +15,9 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/browser"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 )
 
 // lastResponsePayload is the payload of the writer's last unary reply.
@@ -129,6 +132,83 @@ func TestBrowserPolicy_OffClosesEveryRawCdpEndpoint(t *testing.T) {
 	w := callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerSystemServiceUpdateWorkerBrowserPolicyProcedure, &leapmuxv1.UpdateWorkerBrowserPolicyRequest{})
 	requireBrowserCode(t, w, codes.InvalidArgument, "")
 	assert.Len(t, fake.cdpCloseReasons(), 1)
+}
+
+func TestBrowserPolicy_ChangesWhileAnEndpointWaitsForBrowserStartup(t *testing.T) {
+	t.Parallel()
+	const (
+		on  = leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ON
+		ask = leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_ASK
+		off = leapmuxv1.WorkerBrowserAgentPolicy_WORKER_BROWSER_AGENT_POLICY_OFF
+	)
+	for _, tc := range []struct {
+		name           string
+		caller         channel.Caller
+		initialPolicy  leapmuxv1.WorkerBrowserAgentPolicy
+		updatedPolicy  leapmuxv1.WorkerBrowserAgentPolicy
+		wantOpeners    []browser.Actor
+		wantAdmissions int
+	}{
+		{name: "OFF refuses an agent admitted under ON", caller: browserAgentCaller("agent-tab"), initialPolicy: on, updatedPolicy: off},
+		{name: "OFF refuses an agent approved under ASK", caller: browserAgentCaller("agent-tab"), initialPolicy: ask, updatedPolicy: off, wantAdmissions: 1},
+		{name: "ASK allows an agent admitted under ON", caller: browserAgentCaller("agent-tab"), initialPolicy: on, updatedPolicy: ask, wantOpeners: []browser.Actor{{AgentTabID: "agent-tab"}}},
+		{name: "OFF allows the user", caller: browserUserCaller(), initialPolicy: on, updatedPolicy: off, wantOpeners: []browser.Actor{{User: true}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const tabID = "b-cdp"
+			svc, d, fake := setupBrowserService(t)
+			registerStoredBrowserTab(t, svc, tabID, "agent-tab")
+			setRawCdp(t, d, tabID, true)
+			setBrowserPolicy(t, d, tc.initialPolicy)
+			session := fake.session(tabID)
+			startup, resume, requestDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			resumeStartup := sync.OnceFunc(func() { close(resume) })
+			defer func() {
+				resumeStartup()
+				testutil.Receive(t, requestDone, "the endpoint request to finish")
+			}()
+			session.onEnsureOpen = func() {
+				close(startup)
+				<-resume
+			}
+			endpointReply := newTestWriter()
+			go func() {
+				defer close(requestDone)
+				dispatchBrowserCaller(d, tc.caller, leapmuxv1connect.WorkerBrowserServiceOpenBrowserCdpEndpointProcedure,
+					&leapmuxv1.OpenBrowserCdpEndpointRequest{TabId: tabID}, endpointReply)
+			}()
+			testutil.Receive(t, startup, "the endpoint request to reach browser startup")
+			assert.Len(t, session.agentAdmissions(), tc.wantAdmissions)
+
+			policyReply := newTestWriter()
+			policyDone := make(chan struct{})
+			go func() {
+				defer close(policyDone)
+				dispatchBrowserCaller(d, browserUserCaller(), leapmuxv1connect.WorkerSystemServiceUpdateWorkerBrowserPolicyProcedure,
+					&leapmuxv1.UpdateWorkerBrowserPolicyRequest{AgentPolicy: tc.updatedPolicy}, policyReply)
+			}()
+			testutil.Receive(t, policyDone, "the policy update to finish while startup waits")
+			requireBrowserAllowed(t, policyReply, "update browser policy")
+			require.Equal(t, tc.updatedPolicy, readBrowserPolicy(t, d))
+			if tc.updatedPolicy == off {
+				require.Equal(t, []string{browser.MsgAgentBrowsersOff}, fake.cdpCloseReasons())
+			}
+			resumeStartup()
+			testutil.Receive(t, requestDone, "the endpoint request to finish after startup")
+			assert.Equal(t, tc.wantOpeners, session.cdpOpenerList())
+			assert.Len(t, session.agentAdmissions(), tc.wantAdmissions)
+			if len(tc.wantOpeners) == 0 {
+				requireBrowserCode(t, endpointReply, codes.FailedPrecondition, browser.MsgAgentBrowsersOff)
+				assert.Empty(t, endpointReply.responsesSnapshot())
+			} else {
+				requireBrowserAllowed(t, endpointReply, "open the CDP endpoint")
+				var resp leapmuxv1.OpenBrowserCdpEndpointResponse
+				require.NoError(t, proto.Unmarshal(lastResponsePayload(t, endpointReply), &resp))
+				assert.NotEmpty(t, resp.GetWsUrl())
+			}
+		})
+	}
 }
 
 func TestBrowserPolicy_AskAdmitsEachAgentCallThroughItsSession(t *testing.T) {

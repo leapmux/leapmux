@@ -114,6 +114,13 @@ const ApprovalAlert: Component<{
       <Show when={props.approval.summary}>
         {summary => <div class={styles.approvalSummary} data-testid="browser-approval-summary">{summary()}</div>}
       </Show>
+      <Show when={props.approval.kind === BrowserApprovalKind.ORIGIN_WRITE}>
+        <div class={styles.approvalSummary} data-testid="browser-approval-scope">
+          {props.approval.origin
+            ? `Allow once approves this action on ${props.approval.origin}. The element shown may change.`
+            : 'Allow once approves this action on a frame whose site is unknown.'}
+        </div>
+      </Show>
       <div class={styles.approvalActions}>
         <For each={choicesFor(props.approval)}>
           {choice => (

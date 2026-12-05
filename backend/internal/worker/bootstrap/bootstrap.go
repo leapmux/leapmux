@@ -923,14 +923,19 @@ type tunnelRoute struct {
 	session *crossworker.TunnelSession
 }
 
-func (r tunnelRoute) Dial(ctx context.Context, host string, port uint16) (net.Conn, browser.AddressClass, error) {
-	conn, err := r.session.DialWithOptions(ctx, host, uint32(port), tunnel.DialOptions{BrowserEgress: true})
-	if err != nil {
-		return nil, browser.ClassUnknown, err
+func (r tunnelRoute) Dial(ctx context.Context, host string, port uint16, pin browser.EgressPin) (net.Conn, browser.EgressPin, error) {
+	egress := &leapmuxv1.BrowserTunnelEgress{RequiredClass: pin.Class.TunnelAddressClass()}
+	if pin.LoopbackAddress.IsValid() {
+		egress.RequiredLoopbackAddress = pin.LoopbackAddress.String()
 	}
-	// UNSPECIFIED reads as ClassUnknown, which the session's proxy closes and
-	// refuses.
-	return conn, browser.AddressClassOfTunnel(conn.AddressClass()), nil
+	conn, err := r.session.DialWithOptions(ctx, host, uint32(port), tunnel.DialOptions{BrowserEgress: egress})
+	if err != nil {
+		return nil, browser.EgressPin{}, err
+	}
+	return conn, browser.EgressPin{
+		Class:           browser.AddressClassOfTunnel(conn.AddressClass()),
+		LoopbackAddress: conn.LoopbackAddress(),
+	}, nil
 }
 
 func (r tunnelRoute) Done() <-chan struct{} { return r.session.Done() }

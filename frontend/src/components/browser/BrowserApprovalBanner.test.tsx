@@ -95,6 +95,11 @@ describe('BrowserApprovalBanner', () => {
     expect(within(alert).getByTestId('browser-approval-summary')).toHaveTextContent('click button "Create pull request"')
   })
 
+  it('explains what a one-time approval covers', () => {
+    renderBanner()
+    expect(within(alertOf('approval-1')).getByText('Allow once approves this action on https://github.com. The element shown may change.')).toBeInTheDocument()
+  })
+
   it.each([
     ['browser-approval-deny', 'Deny', BrowserApprovalDecision.DENY],
     ['browser-approval-allow-once', 'Allow once', BrowserApprovalDecision.ALLOW_ONCE],

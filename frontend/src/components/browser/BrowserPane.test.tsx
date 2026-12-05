@@ -730,17 +730,17 @@ describe('BrowserPane', () => {
     })
 
     it('opens the active page in the system browser when the shell can', async () => {
-      const onOpenInSystemBrowser = vi.fn<(url: string) => void>()
+      const onOpenInSystemBrowser = vi.fn()
       await openedPane({
         controller: BrowserController.AGENT,
         activePageId: 'p1',
         pages: [
-          { pageId: 'p1', url: 'http://localhost:5173/settings' },
+          { pageId: 'p1', url: 'http://localhost:5173/settings', loopbackAddress: '::1' },
         ],
       }, { onOpenInSystemBrowser })
       fireEvent.click(screen.getByTestId('browser-more-menu-trigger'))
       fireEvent.click(screen.getByTestId('browser-open-in-system-browser'))
-      expect(onOpenInSystemBrowser).toHaveBeenCalledExactlyOnceWith('http://localhost:5173/settings')
+      expect(onOpenInSystemBrowser).toHaveBeenCalledExactlyOnceWith({ url: 'http://localhost:5173/settings', loopbackAddress: '::1' })
     })
 
     it('offers no system browser when the shell cannot open one', async () => {

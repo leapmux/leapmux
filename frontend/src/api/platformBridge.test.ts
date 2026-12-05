@@ -21,6 +21,7 @@ import {
   ProxyHttpResponseSchema,
   RelayCloseSchema,
   RelayReadResponseSchema,
+  TunnelBindFailureReason,
 } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
 import { RetireSetupRequestSchema, RetireSetupResponseSchema } from '~/generated/proto/leapmux/v1/setup_pb'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
@@ -969,6 +970,31 @@ describe('platformBridge tunnel operations', () => {
     })
     await expect(platformBridge.createTunnel(config, scope, async () => '')).rejects.toThrow('verified Worker key')
     expect(invocations).toEqual(['list_tunnels'])
+  })
+
+  it.each([TunnelBindFailureReason.ADDRESS_IN_USE, TunnelBindFailureReason.ADDRESS_UNAVAILABLE])('passes native bind failure reason %i to the caller', async (reason) => {
+    const outcome = {
+      kind: 'bindFailure',
+      bindFailure: { reason, message: 'The requested socket is unavailable.' },
+    }
+    mockIPC(cmd => cmd === 'create_tunnel'
+      ? outcome
+      : list)
+
+    await expect(platformBridge.createTunnel(config, scope, async () => 'verified-key')).resolves.toEqual(outcome)
+  })
+
+  it.each([TunnelBindFailureReason.UNSPECIFIED, 999])('rejects unknown native bind failure reason %i', async (reason) => {
+    mockIPC(cmd => cmd === 'create_tunnel'
+      ? {
+          kind: 'bindFailure',
+          bindFailure: { reason, message: 'The requested socket is unavailable.' },
+        }
+      : list)
+
+    await expect(platformBridge.createTunnel(config, scope, async () => 'verified-key'))
+      .rejects
+      .toThrow('The desktop returned an unknown tunnel bind failure.')
   })
 
   it('replays deletion natively and derives bulk targets from the scoped list', async () => {

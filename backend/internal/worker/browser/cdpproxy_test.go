@@ -600,6 +600,10 @@ func TestCdpProxyPageSessionFilter(t *testing.T) {
 		refuse bool
 	}{
 		{"Target.setAutoAttach", `{"autoAttach":true,"flatten":true}`, false},
+		{"Target.setAutoAttach", `{"autoAttach":true,"flatten":false}`, true},
+		{"Target.setAutoAttach", `{"autoAttach":true}`, true},
+		{"Target.setAutoAttach", `{"autoAttach":false}`, false},
+		{"Target.setAutoAttach", `[]`, true},
 		{"Target.getTargets", ``, true},
 		{"Target.attachToTarget", `{"targetId":"X"}`, true},
 		{"Target.closeTarget", `{"targetId":"X"}`, true},
@@ -611,12 +615,12 @@ func TestCdpProxyPageSessionFilter(t *testing.T) {
 		{"Browser.setDownloadBehavior", `{"behavior":"deny"}`, true},
 		{"SystemInfo.getProcessInfo", ``, true},
 		{"Page.setDownloadBehavior", `{"behavior":"deny"}`, true},
-		{"Storage.clearDataForOrigin", `{"origin":"https://a.example","storageTypes":"all"}`, false},
+		{"Storage.clearDataForOrigin", `{"origin":"https://a.example","storageTypes":"all"}`, true},
 		{"Storage.getCookies", `{"browserContextId":"ctx-other"}`, true},
 		{"Storage.getCookies", `{"browserContextId":""}`, true},
 		{"Storage.getCookies", `[1]`, true},
-		{"Storage.getCookies", `null`, false},
-		{"Storage.getCookies", ``, false},
+		{"Storage.getCookies", `null`, true},
+		{"Storage.getCookies", ``, true},
 		// Domains that a page session of the pipe's client reaches across the
 		// browser (Probe results: PWA.getOsAppState crashed the browser, and
 		// Extensions, Tracing, Cast and Memory answered).
@@ -626,11 +630,10 @@ func TestCdpProxyPageSessionFilter(t *testing.T) {
 		{"Cast.enable", `{}`, true},
 		{"Memory.getBrowserSamplingProfile", ``, true},
 		{"Tethering.bind", `{"port":9222}`, true},
-		// These stay with the page (Probe results).
-		{"Security.setIgnoreCertificateErrors", `{"ignore":true}`, false},
-		{"Storage.clearCookies", `{}`, false},
-		{"DeviceAccess.enable", ``, false},
-		{"Autofill.enable", ``, false},
+		{"Security.setIgnoreCertificateErrors", `{"ignore":true}`, true},
+		{"Storage.clearCookies", `{}`, true},
+		{"DeviceAccess.enable", ``, true},
+		{"Autofill.enable", ``, true},
 		{"Runtime.evaluate", `{"expression":"1"}`, false},
 		{"Page.navigate", `{"url":"http://localhost/"}`, false},
 		{"Page.navigate", `{"url":"https://example.com/a"}`, false},
@@ -679,6 +682,15 @@ func TestCdpProxyRefusesForbiddenMethodsOnAPageSession(t *testing.T) {
 		assert.Equal(t, result.SessionID, refused.SessionID)
 	}
 	assert.Zero(t, f.server.called("Browser.crash"), "a refused method never reaches the browser")
+
+	const unclassified = "Page.unclassifiedTestMethod"
+	refused := client.Call(result.SessionID, unclassified, nil)
+	assert.Zero(t, f.server.called(unclassified), "an unclassified method never reaches the browser")
+	if assert.NotNil(t, refused.Error) {
+		assert.Equal(t, int64(cdpCodeServerError), refused.Error.Code)
+		assert.Contains(t, refused.Error.Message, "on a page session")
+		assert.Equal(t, result.SessionID, refused.SessionID)
+	}
 
 	// A child that Chromium auto-attached to the page session becomes the
 	// client's, and its detach takes it away.

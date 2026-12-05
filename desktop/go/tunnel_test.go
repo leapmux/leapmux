@@ -976,6 +976,31 @@ func TestTunnelManager_LocalhostPortForwardClosesPartialBindOnCollision(t *testi
 	assert.ErrorIs(t, err, net.ErrClosed)
 }
 
+func TestTunnelManager_CreateReturnsCancellationDuringFailedBind(t *testing.T) {
+	m := NewTunnelManager()
+	t.Cleanup(m.CloseAll)
+	m.pool.openCh = func(context.Context, string, string, *tunnelpkg.OpenChannelOptions) (*managedChannel, error) {
+		channel, _ := newTestManagedChannel()
+		return channel, nil
+	}
+	operationCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	m.listen = func(_, _ string) (net.Listener, error) {
+		cancel()
+		return nil, syscall.EADDRINUSE
+	}
+	cfg := withTestExpectation(TunnelConfig{
+		WorkerID: "w1", Type: tunnelTypeSocks5, BindPort: 1080,
+	})
+	cfg.ChannelEpoch = m.currentEpoch()
+
+	info, err := m.CreateTunnel(operationCtx, t.Context(), cfg)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.NotErrorIs(t, err, syscall.EADDRINUSE)
+	assert.Nil(t, info)
+	assert.Empty(t, listTunnelRows(t, m, testTunnelOwner))
+}
+
 func TestTunnelManager_LocalhostPortForwardUsesTheAvailableFamily(t *testing.T) {
 	for _, unavailable := range []string{"tcp4", "tcp6"} {
 		t.Run(unavailable, func(t *testing.T) {

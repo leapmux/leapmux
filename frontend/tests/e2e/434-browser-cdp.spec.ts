@@ -49,8 +49,28 @@ test.describe('the raw CDP endpoint of a Browser tab', () => {
     try {
       const pages = remote.contexts().flatMap(context => context.pages())
       expect(pages, 'the client sees the tab\'s page alone').toHaveLength(1)
-      await pages[0]!.click('button[type=submit]')
+      const remotePage = pages[0]!
+      const formUrl = `${testPages.url('form.html')}?cdp=1`
+      const response = await remotePage.goto(formUrl)
+      expect(response?.status()).toBe(200)
+      expect(await response?.text()).toContain('<title>Test form</title>')
+      expect(await remotePage.evaluate(() => document.title)).toBe('Test form')
+
+      const email = remotePage.getByRole('textbox', { name: 'Email' })
+      await email.fill('cdp@example.test')
+      await email.press('End')
+      await email.press('Backspace')
+      await expect(email).toHaveValue('cdp@example.tes')
+      await remotePage.getByRole('button', { name: 'Save', exact: true }).click()
       await expect.poll(() => browserElementText(cli, tabId, 'region', 'Status'), 'the client clicked the page that the user watches').toBe('Saved')
+
+      const [consoleMessage] = await Promise.all([
+        remotePage.waitForEvent('console', {
+          predicate: message => message.type() === 'error',
+        }),
+        remotePage.getByRole('button', { name: 'Log an error' }).click(),
+      ])
+      expect(consoleMessage.text()).toBe('The test form logged an error')
 
       await pane.getByTestId('browser-activity-toggle').click()
       await expect(pane.getByTestId('browser-activity-panel').getByTestId('browser-activity-entry').filter({ hasText: 'raw CDP client connected' }))

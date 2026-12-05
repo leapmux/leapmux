@@ -37,7 +37,14 @@ message OpenTunnelConnRequest {
   // resolves target_addr: link-local, cloud metadata, unspecified and
   // multicast addresses are refused, and the Worker dials the address that
   // it checked.
-  bool browser_egress = 4;
+  BrowserTunnelEgress browser_egress = 4;
+}
+
+message BrowserTunnelEgress {
+  // A class previously observed by the browser session, if known.
+  TunnelAddressClass required_class = 1;
+  // For a pinned loopback authority, the numeric address it reached before.
+  string required_loopback_address = 2;
 }
 
 // Send data from local client to remote target. close_write half-closes the
@@ -104,6 +111,8 @@ message TunnelConnOpened {
   // For a browser_egress dial, the class of the address that the Worker
   // dialed; UNSPECIFIED for every other dial.
   TunnelAddressClass address_class = 1;
+  // The numeric loopback address reached by a browser egress dial, if any.
+  string loopback_address = 2;
 }
 
 // TunnelAddressClass is where the address that a browser_egress dial reached

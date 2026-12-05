@@ -129,21 +129,25 @@ func newPasswordFocusPage(t *testing.T) (*sessionFixture, *Page) {
 	return f, pageOf(t, s, "p1")
 }
 
-var passwordGuardAgent = Actor{AgentTabID: "agent-tab"}
+func keyboardFocusError(t *testing.T, p *Page) error {
+	t.Helper()
+	_, err := p.keyboardFocus(t.Context())
+	return err
+}
 
 // The guard follows the focus from the main frame through each frame that
 // holds it, in LeapMux's world of each frame, and refuses an agent's keys
 // when the focus ends in a password field. A user is never refused, and the
 // guard reads nothing for the user.
-func TestRefuseKeysIntoPasswordFollowsTheFocusThroughFrames(t *testing.T) {
+func TestKeyboardFocusFollowsTheFocusThroughFrames(t *testing.T) {
 	t.Parallel()
 	f, p := newPasswordFocusPage(t)
 	pf := scriptPasswordFocus(f, focusLevel{frame: true}, focusLevel{frame: true}, focusLevel{password: true})
 
-	require.NoError(t, p.refuseKeysIntoPassword(t.Context(), Actor{User: true}))
+	require.NoError(t, p.checkKeyboardDestination(t.Context(), Actor{User: true}, writeApproval{}))
 	assert.Empty(t, pf.reads(), "the guard reads nothing for the user")
 
-	err := p.refuseKeysIntoPassword(t.Context(), passwordGuardAgent)
+	err := keyboardFocusError(t, p)
 	var refused *RefusedError
 	require.ErrorAs(t, err, &refused)
 	assert.Equal(t, msgPasswordTyping, refused.Message)
@@ -176,7 +180,7 @@ func TestFollowFocusEndsWhereTheFocusEnds(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, focus)
 			assert.Equal(t, tc.reads, pf.reads())
-			err = p.refuseKeysIntoPassword(t.Context(), passwordGuardAgent)
+			err = keyboardFocusError(t, p)
 			if tc.want.password {
 				var refused *RefusedError
 				require.ErrorAs(t, err, &refused)
@@ -208,7 +212,7 @@ func TestFollowFocusTreatsAFocusDeeperThanItReadsAsAPassword(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, focusTarget{frameID: cdp.FrameID(fmt.Sprintf("level-%d", maxFrameNesting-1))}, focus)
 		assert.Len(t, pf.reads(), maxFrameNesting)
-		require.NoError(t, p.refuseKeysIntoPassword(t.Context(), passwordGuardAgent))
+		require.NoError(t, keyboardFocusError(t, p))
 	})
 	t.Run("a frame past it", func(t *testing.T) {
 		t.Parallel()
@@ -218,23 +222,23 @@ func TestFollowFocusTreatsAFocusDeeperThanItReadsAsAPassword(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, focusTarget{tooDeep: true}, focus, "a focus too deep has no frame")
 		assert.Len(t, pf.reads(), maxFrameNesting, "the guard stops reading at its limit")
-		password, err := p.focusIsInPassword(t.Context())
-		require.NoError(t, err)
-		assert.True(t, password)
+		focus, err = p.keyboardFocus(t.Context())
+		require.Error(t, err)
+		assert.True(t, focus.tooDeep)
 		var refused *RefusedError
-		require.ErrorAs(t, p.refuseKeysIntoPassword(t.Context(), passwordGuardAgent), &refused)
+		require.ErrorAs(t, keyboardFocusError(t, p), &refused)
 	})
 }
 
 // A read that fails fails the guard, and so the agent's action: the guard
 // never lets keys through a focus that it could not follow.
-func TestRefuseKeysIntoPasswordFailsWhenItCannotFollowTheFocus(t *testing.T) {
+func TestKeyboardFocusFailsWhenItCannotFollowTheFocus(t *testing.T) {
 	t.Parallel()
 	t.Run("the read of the focus throws", func(t *testing.T) {
 		t.Parallel()
 		f, p := newPasswordFocusPage(t)
 		scriptPasswordFocus(f, focusLevel{frame: true}, focusLevel{throws: true})
-		err := p.refuseKeysIntoPassword(t.Context(), passwordGuardAgent)
+		err := keyboardFocusError(t, p)
 		require.EqualError(t, err, "read the focused element: SecurityError: Blocked a frame")
 	})
 	t.Run("the frame owner cannot be described", func(t *testing.T) {
@@ -244,7 +248,7 @@ func TestRefuseKeysIntoPasswordFailsWhenItCannotFollowTheFocus(t *testing.T) {
 		f.server.hook("DOM.describeNode", func(json.RawMessage) (any, error) {
 			return nil, errors.New("Could not find node with given id")
 		})
-		err := p.refuseKeysIntoPassword(t.Context(), passwordGuardAgent)
+		err := keyboardFocusError(t, p)
 		require.ErrorContains(t, err, "read the focused frame: ")
 		assert.Contains(t, err.Error(), "Could not find node with given id")
 	})
@@ -255,7 +259,7 @@ func TestRefuseKeysIntoPasswordFailsWhenItCannotFollowTheFocus(t *testing.T) {
 		f.server.hook("DOM.describeNode", func(json.RawMessage) (any, error) {
 			return map[string]any{"node": map[string]any{"nodeId": 0, "backendNodeId": 7, "nodeType": 1, "nodeName": "IFRAME", "localName": "iframe", "nodeValue": "", "frameId": "no-world"}}, nil
 		})
-		err := p.refuseKeysIntoPassword(t.Context(), passwordGuardAgent)
+		err := keyboardFocusError(t, p)
 		require.EqualError(t, err, "read the focus in frame no-world: LeapMux has no world there")
 	})
 	t.Run("the main frame takes no world", func(t *testing.T) {
@@ -265,7 +269,7 @@ func TestRefuseKeysIntoPasswordFailsWhenItCannotFollowTheFocus(t *testing.T) {
 		f.server.hook("Page.createIsolatedWorld", func(json.RawMessage) (any, error) {
 			return nil, errors.New("Frame is detached")
 		})
-		err := p.refuseKeysIntoPassword(t.Context(), passwordGuardAgent)
+		err := keyboardFocusError(t, p)
 		require.ErrorContains(t, err, "create LeapMux's world in the page")
 	})
 }

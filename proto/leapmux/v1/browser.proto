@@ -133,6 +133,8 @@ message BrowserPage {
   bool loading = 4;
   bool can_go_back = 5;
   bool can_go_forward = 6;
+  // The numeric loopback address reached for the current URL, if known.
+  string loopback_address = 7;
 }
 
 enum BrowserController {

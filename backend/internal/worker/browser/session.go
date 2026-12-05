@@ -81,21 +81,17 @@ type Session struct {
 	proxy     *EgressProxy
 	// route carries the proxy's connections through the network Worker of a
 	// routed session; nil for a session that dials from this Worker.
-	// routeStatus is the status message that the route stated while it could
-	// not open again (route.go). statusRouteError is the route error whose
-	// text a status message took, so the state identifies its network Worker while
-	// that text is still the message. Guarded by mu.
-	route            *sessionRoute
-	routeStatus      string
-	statusRouteError *RouteError
-	pages            map[string]*Page
-	pageOpenings     map[*pageOpening]struct{}
-	active           string
-	activeRevision   uint64
-	nextPage         int
-	opening          chan struct{}
-	openingLoss      *pageLoss
-	openFlight       *sessionOpen
+	route *sessionRoute
+	// routeError is projected into BrowserState independently of session messages.
+	routeError     *RouteError
+	pages          map[string]*Page
+	pageOpenings   map[*pageOpening]struct{}
+	active         string
+	activeRevision uint64
+	nextPage       int
+	opening        chan struct{}
+	openingLoss    *pageLoss
+	openFlight     *sessionOpen
 
 	openInvalidated chan struct{}
 	subscribers     map[chan struct{}]struct{}
@@ -147,14 +143,10 @@ type Session struct {
 	// control calls it with errUserTookControl. Guarded by mu.
 	agentCancel context.CancelCauseFunc
 
-	// trust holds the approvals that wait and the origins that the user
-	// allowed (trust.go); handoff is the agent's open hand-off request, nil
-	// when none is open, and announcedHandoff is the same request once
-	// OnHandoff announced it, so only its end is reported (handoff.go).
-	// Guarded by mu.
-	trust            trustState
-	handoff          *leapmuxv1.BrowserHandoff
-	announcedHandoff *leapmuxv1.BrowserHandoff
+	// trust holds pending approvals and granted origins. handoff is the
+	// current hand-off request, if any. Both are guarded by mu.
+	trust   trustState
+	handoff *handoffOccurrence
 
 	// viewers watch the screencast; cast is what Chromium streams, and
 	// castTimer debounces its restart. Guarded by mu; castMu serializes the
@@ -392,14 +384,17 @@ func (s *Session) State() *leapmuxv1.BrowserState {
 	}
 	state.ActivitySeq = s.activity.lastSeq()
 	state.DownloadsSeq = s.downloadsSeq
-	if e := s.statusRouteError; e != nil && s.statusMessage != "" && s.statusMessage == e.Error() {
+	if e := s.routeError; e != nil {
+		state.StatusMessage = e.Error()
 		state.UnreachableNetworkWorkerId = e.NetworkWorkerID
 	}
 	if s.recording != nil {
 		state.RecordingId = s.recording.id
 	}
 	state.Approvals = s.trust.approvalsLocked()
-	state.Handoff = cloneHandoff(s.handoff)
+	if s.handoff != nil {
+		state.Handoff = cloneHandoff(s.handoff.request)
+	}
 	state.RawCdpAllowed = s.rawCDPAllowed
 	state.WindowSupported = s.windowSupportedLocked()
 	state.WindowShown = s.shownPage != nil
@@ -586,11 +581,13 @@ func (s *Session) EnsureOpen(ctx context.Context) error {
 			}
 		} else if err != nil {
 			s.status = sessionStatusOf(err)
-			s.statusMessage = err.Error()
-			s.statusRouteError = nil
-			var routeErr *RouteError
-			if errors.As(err, &routeErr) {
-				s.statusRouteError = routeErr
+			var failure *RouteError
+			if errors.As(err, &failure) {
+				s.routeError = failure
+				s.statusMessage = ""
+			} else {
+				s.routeError = nil
+				s.statusMessage = err.Error()
 			}
 		}
 		s.openFlight = nil
@@ -731,7 +728,7 @@ func (s *Session) open(ctx context.Context, flight *sessionOpen) (err error) {
 	s.profile = profile
 	s.proxy = proxy
 	s.route = route
-	s.routeStatus = ""
+	s.routeError = nil
 	s.setActivePageLocked(first.id)
 	s.status = leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY
 	s.statusMessage = ""
@@ -1143,11 +1140,11 @@ func (s *Session) closeAt(deadline time.Time) {
 	s.closed = true
 	held := s.detachLocked()
 	s.withdrawAllApprovalsLocked(errSessionClosed)
-	handoffEnded := s.endHandoffLocked()
+	endedHandoffID := s.endHandoffLocked()
 	closeCDP := s.detachCDPLocked(cdpReasonTabClosed)
 	s.mu.Unlock()
-	if handoffEnded {
-		s.reportHandoffEnded()
+	if endedHandoffID != "" {
+		s.reportHandoffEnded(endedHandoffID)
 	}
 	closeCDP()
 	s.closeViewers()
@@ -1204,10 +1201,7 @@ func (s *Session) detachLocked() openResources {
 	s.shownPage = nil
 	s.windowHold = nil
 	s.reopened = nil
-	if s.routeStatus != "" && s.statusMessage == s.routeStatus {
-		s.statusMessage = ""
-	}
-	s.routeStatus = ""
+	s.routeError = nil
 	s.clearReopenStatusLocked()
 	return held
 }
@@ -1699,7 +1693,7 @@ func (s *Session) setControllerLocked(controller leapmuxv1.BrowserController) fu
 		// before the new controller is published.
 		s.agentCancel(errUserTookControl)
 	}
-	handoffEnded := false
+	endedHandoffID := ""
 	closeCDP := func() {}
 	if controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER {
 		// So do the agents' actions that wait for an approval, and a raw CDP
@@ -1710,11 +1704,11 @@ func (s *Session) setControllerLocked(controller leapmuxv1.BrowserController) fu
 		// A popup is the user's: it closes when the agents take over, and
 		// the hand-back answers the agent's hand-off.
 		s.popup = nil
-		handoffEnded = s.endHandoffLocked()
+		endedHandoffID = s.endHandoffLocked()
 	}
 	return func() {
-		if handoffEnded {
-			s.reportHandoffEnded()
+		if endedHandoffID != "" {
+			s.reportHandoffEnded(endedHandoffID)
 		}
 		// Before the control change returns, so no raw CDP message reaches the
 		// browser after the caller sees USER.

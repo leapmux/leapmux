@@ -334,7 +334,7 @@ func (p *Page) retireLocked() func() {
 
 // infoLocked is the page as BrowserState and the CLI list it.
 func (p *Page) infoLocked() *leapmuxv1.BrowserPage {
-	return &leapmuxv1.BrowserPage{
+	page := &leapmuxv1.BrowserPage{
 		PageId:       p.id,
 		Url:          p.url,
 		Title:        p.title,
@@ -342,6 +342,10 @@ func (p *Page) infoLocked() *leapmuxv1.BrowserPage {
 		CanGoBack:    p.canGoBack,
 		CanGoForward: p.canGoForward,
 	}
+	if p.s.proxy != nil {
+		page.LoopbackAddress = p.s.proxy.LoopbackAddress(p.url)
+	}
+	return page
 }
 
 // loop handles the page's events in order until the page stops.

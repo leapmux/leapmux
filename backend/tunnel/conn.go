@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -83,7 +84,8 @@ type connRead struct {
 	// callback writes it before it sends the open's outcome on openResult, and
 	// the dial returns the conn only after it received that outcome, so a
 	// reader of a returned conn needs no lock.
-	addressClass leapmuxv1.TunnelAddressClass
+	addressClass    leapmuxv1.TunnelAddressClass
+	loopbackAddress netip.Addr
 }
 
 // connWrite holds the outbound half: the write-seq gate, the send-window, the
@@ -190,7 +192,7 @@ type DialOptions struct {
 	// BrowserEgress asks the Worker to apply the browser egress policy to the
 	// target and to report the class of the address that it dialed (see
 	// Conn.AddressClass). A routed browser session sets it.
-	BrowserEgress bool
+	BrowserEgress *leapmuxv1.BrowserTunnelEgress
 }
 
 // DialTunnelContext opens a tunnel connection owned by ctx.
@@ -279,7 +281,7 @@ func dialTunnelContext(ctx context.Context, ch tunnelRPCChannel, targetAddr stri
 			tc.cancelRemoteOpen()
 			return nil, err
 		}
-		if opts.BrowserEgress {
+		if opts.BrowserEgress != nil {
 			class := tc.addressClass
 			if _, known := leapmuxv1.TunnelAddressClass_name[int32(class)]; !known ||
 				class == leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_UNSPECIFIED {
@@ -523,8 +525,18 @@ func (tc *Conn) onStreamMessage(msg *leapmuxv1.InnerStreamMessage) {
 			tc.endStream(errors.New("tunnel protocol error: a second opened event"))
 			return
 		}
+		opened := event.GetOpened()
+		class := opened.GetAddressClass()
+		if text := opened.GetLoopbackAddress(); text != "" {
+			address, err := netip.ParseAddr(text)
+			if err != nil || !address.Unmap().IsLoopback() || class != leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_LOCAL {
+				tc.endStream(errors.New("tunnel protocol error: invalid loopback address"))
+				return
+			}
+			tc.loopbackAddress = address.Unmap()
+		}
 		tc.openSettled = true
-		tc.addressClass = event.GetOpened().GetAddressClass()
+		tc.addressClass = class
 		tc.openResult <- nil
 		return
 	case *leapmuxv1.TunnelConnEvent_Eof:
@@ -1029,6 +1041,9 @@ func (tc *Conn) CloseWrite() error {
 // DialOptions.BrowserEgress, and TUNNEL_ADDRESS_CLASS_UNSPECIFIED for every
 // other dial, and for a Worker that states none.
 func (tc *Conn) AddressClass() leapmuxv1.TunnelAddressClass { return tc.addressClass }
+
+// LoopbackAddress returns the loopback peer reported by a browser egress dial.
+func (tc *Conn) LoopbackAddress() netip.Addr { return tc.loopbackAddress }
 
 func (tc *Conn) LocalAddr() net.Addr  { return tc.localAddr }
 func (tc *Conn) RemoteAddr() net.Addr { return tc.remoteAddr }

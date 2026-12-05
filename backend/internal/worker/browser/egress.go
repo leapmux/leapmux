@@ -228,9 +228,26 @@ func isLocalhostName(host string) bool {
 	return name == "localhost" || strings.HasSuffix(name, ".localhost")
 }
 
-// DialFunc dials one destination for the browser and states the class of the
-// address that it reached.
-type DialFunc func(ctx context.Context, host string, port uint16) (net.Conn, AddressClass, error)
+// EgressPin describes the address a browser dial reached. A later dial can
+// require the same class and, for a loopback authority, the same address.
+type EgressPin struct {
+	Class           AddressClass
+	LoopbackAddress netip.Addr
+}
+
+func (pin EgressPin) refusal(host string, peer EgressPin) *EgressRefusedError {
+	if pin.Class != ClassUnknown && pin.Class != peer.Class {
+		return &EgressRefusedError{Host: host, Reason: fmt.Sprintf("%s moved from a %s to a %s address", host, pin.Class, peer.Class)}
+	}
+	if pin.LoopbackAddress.IsValid() && pin.LoopbackAddress != peer.LoopbackAddress {
+		return &EgressRefusedError{Host: host, Reason: fmt.Sprintf("the browser uses the loopback address %s for %s", pin.LoopbackAddress, host)}
+	}
+	return nil
+}
+
+// DialFunc dials a browser destination within its session's pin and reports
+// the address class and any loopback address it reached.
+type DialFunc func(ctx context.Context, host string, port uint16, pin EgressPin) (net.Conn, EgressPin, error)
 
 // EgressDialer dials for each session's SOCKS5 proxy and for a routed session's
 // network Worker. Direct dials use an address the dialer checked. For a
@@ -290,30 +307,30 @@ func (d *EgressDialer) dialTCP(ctx context.Context, address string) (net.Conn, e
 	return dialer.DialContext(ctx, "tcp", address)
 }
 
-// Dial reaches host:port for the browser and returns the class of the address
-// that it reached.
+// Dial reaches host:port within the session's pin and reports the class and
+// loopback address that it reached.
 //
 //   - It refuses a host name or a literal address that the policy refuses,
 //     before it resolves or connects anything.
 //   - When the proxy function specifies an HTTP proxy for the destination, it
 //     tunnels through that proxy with CONNECT. The proxy resolves the name, so
 //     the class is PUBLIC.
-//   - Otherwise it resolves the name (localhost and *.localhost to loopback,
-//     by name), checks every address, and dials the first address that passes.
-func (d *EgressDialer) Dial(ctx context.Context, host string, port uint16) (net.Conn, AddressClass, error) {
+//   - Otherwise it resolves the name, checks the addresses, and dials the
+//     first address that meets both the policy and the pin.
+func (d *EgressDialer) Dial(ctx context.Context, host string, port uint16, pin EgressPin) (net.Conn, EgressPin, error) {
 	dnsHost := strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
 	host = strings.TrimSuffix(dnsHost, ".")
 	if host == "" || port == 0 {
-		return nil, ClassUnknown, &EgressRefusedError{Host: host, Reason: "an empty destination"}
+		return nil, EgressPin{}, &EgressRefusedError{Host: host, Reason: "an empty destination"}
 	}
 	literal, literalErr := netip.ParseAddr(host)
 	isLiteral := literalErr == nil
 	if isLiteral {
 		if err := d.policy().Check(host, literal); err != nil {
-			return nil, ClassUnknown, err
+			return nil, EgressPin{}, err
 		}
 	} else if err := d.policy().Check(host, netip.Addr{}); err != nil {
-		return nil, ClassUnknown, err
+		return nil, EgressPin{}, err
 	}
 
 	if !isLocalhostName(host) && d.ProxyFunc != nil {
@@ -323,18 +340,22 @@ func (d *EgressDialer) Dial(ctx context.Context, host string, port uint16) (net.
 			proxyURL, err = d.ProxyFunc(&url.URL{Scheme: "http", Host: target.Host})
 		}
 		if err != nil {
-			return nil, ClassUnknown, fmt.Errorf("pick the proxy of %s: %w", target.Host, err)
+			return nil, EgressPin{}, fmt.Errorf("pick the proxy of %s: %w", target.Host, err)
 		}
 		if proxyURL != nil {
+			peer := EgressPin{Class: ClassPublic}
+			if refusal := pin.refusal(host, peer); refusal != nil {
+				return nil, EgressPin{}, refusal
+			}
 			connectHost := dnsHost
 			if isLiteral {
 				connectHost = host
 			}
 			conn, err := dialConnect(ctx, d.dialTCP, proxyURL, connectHost, port)
 			if err != nil {
-				return nil, ClassUnknown, err
+				return nil, EgressPin{}, err
 			}
-			return conn, ClassPublic, nil
+			return conn, peer, nil
 		}
 	}
 
@@ -347,7 +368,7 @@ func (d *EgressDialer) Dial(ctx context.Context, host string, port uint16) (net.
 	default:
 		resolved, err := d.lookup(ctx, dnsHost)
 		if err != nil {
-			return nil, ClassUnknown, fmt.Errorf("resolve %s: %w", host, err)
+			return nil, EgressPin{}, fmt.Errorf("resolve %s: %w", host, err)
 		}
 		addrs = resolved
 	}
@@ -366,21 +387,30 @@ func (d *EgressDialer) Dial(ctx context.Context, host string, port uint16) (net.
 		if class == ClassUnknown {
 			continue
 		}
-		conn, err := d.dialTCP(ctx, net.JoinHostPort(addr.WithZone("").String(), strconv.Itoa(int(port))))
+		dialAddress := addr.WithZone("")
+		peer := EgressPin{Class: class}
+		if address := dialAddress.Unmap(); address.IsLoopback() {
+			peer.LoopbackAddress = address
+		}
+		if refusal := pin.refusal(host, peer); refusal != nil {
+			reasons = append(reasons, refusal.Reason)
+			continue
+		}
+		conn, err := d.dialTCP(ctx, net.JoinHostPort(dialAddress.String(), strconv.Itoa(int(port))))
 		if err != nil {
 			lastErr = err
 			continue
 		}
-		return conn, class, nil
+		return conn, peer, nil
 	}
 	if lastErr != nil {
-		return nil, ClassUnknown, lastErr
+		return nil, EgressPin{}, lastErr
 	}
 	reason := "no address of the host may be reached"
 	if len(reasons) > 0 {
 		reason = strings.Join(dedupe(reasons), ", ")
 	}
-	return nil, ClassUnknown, &EgressRefusedError{Host: host, Reason: reason}
+	return nil, EgressPin{}, &EgressRefusedError{Host: host, Reason: reason}
 }
 
 func dedupe(values []string) []string {
@@ -404,6 +434,7 @@ type EgressProxy struct {
 
 	mu       sync.Mutex
 	pins     map[string]AddressClass
+	loopback map[egressAuthority]netip.Addr
 	listener net.Listener
 	conns    map[net.Conn]struct{}
 	closed   bool
@@ -414,15 +445,21 @@ type EgressProxy struct {
 	server *socks5.Server
 }
 
+type egressAuthority struct {
+	host string
+	port uint16
+}
+
 // NewEgressProxy returns a proxy that reaches every destination through dial.
 func NewEgressProxy(dial DialFunc) *EgressProxy {
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &EgressProxy{
-		dial:   dial,
-		pins:   map[string]AddressClass{},
-		conns:  map[net.Conn]struct{}{},
-		ctx:    ctx,
-		cancel: cancel,
+		dial:     dial,
+		pins:     map[string]AddressClass{},
+		loopback: map[egressAuthority]netip.Addr{},
+		conns:    map[net.Conn]struct{}{},
+		ctx:      ctx,
+		cancel:   cancel,
 	}
 	p.server = socks5.NewServer(
 		socks5.WithDial(p.dialForSOCKS),
@@ -567,6 +604,55 @@ func pinKey(host string) string {
 	return strings.TrimSuffix(strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")), ".")
 }
 
+func (p *EgressProxy) pinLocked(authority egressAuthority) EgressPin {
+	return EgressPin{Class: p.pins[authority.host], LoopbackAddress: p.loopback[authority]}
+}
+
+func loopbackAuthorityHost(host string) bool {
+	if isLocalhostName(host) {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.Unmap().IsLoopback()
+}
+
+// LoopbackAddress reports the address used for the URL's loopback authority
+// during this session. A URL without a verified loopback peer has no address.
+func (p *EgressProxy) LoopbackAddress(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	host := pinKey(u.Hostname())
+	if !loopbackAuthorityHost(host) {
+		return ""
+	}
+	var defaultPort uint16
+	switch u.Scheme {
+	case "http":
+		defaultPort = 80
+	case "https":
+		defaultPort = 443
+	default:
+		return ""
+	}
+	port := defaultPort
+	if text := u.Port(); text != "" {
+		value, err := strconv.ParseUint(text, 10, 16)
+		if err != nil || value == 0 {
+			return ""
+		}
+		port = uint16(value)
+	}
+	p.mu.Lock()
+	address := p.loopback[egressAuthority{host: host, port: port}]
+	p.mu.Unlock()
+	if !address.IsValid() {
+		return ""
+	}
+	return address.String()
+}
+
 // dialForSOCKS is the SOCKS5 server's dial. It ignores the server's context,
 // which never ends, and dials on the proxy's own, which Close ends.
 func (p *EgressProxy) dialForSOCKS(_ context.Context, _, address string) (net.Conn, error) {
@@ -602,34 +688,37 @@ func (c *egressTargetConn) Close() error {
 
 func (c *egressTargetConn) CloseWrite() error { return closeEgressWrite(c.Conn) }
 
-// Dial reaches host:port through the proxy's dial function and applies the
-// session's pins: the first dial of a host records its class, and a later dial
-// whose class differs is closed before a byte passes and refused.
+// Dial passes the current pin to the dialer and checks it again before
+// recording the peer, so concurrent first connections cannot diverge.
 func (p *EgressProxy) Dial(ctx context.Context, host string, port uint16) (net.Conn, error) {
+	authority := egressAuthority{host: pinKey(host), port: port}
 	p.mu.Lock()
 	observe := p.observe
+	pin := p.pinLocked(authority)
 	p.mu.Unlock()
 	if observe != nil {
 		observe(host, port)
 	}
-	conn, class, err := p.dial(ctx, host, port)
+	conn, peer, err := p.dial(ctx, host, port, pin)
 	if err != nil {
 		return nil, err
 	}
-	if class == ClassUnknown {
+	if peer.Class == ClassUnknown {
 		_ = conn.Close()
 		return nil, &EgressRefusedError{Host: host, Reason: "the dial stated no address class"}
 	}
-	key := pinKey(host)
 	p.mu.Lock()
-	pinned, ok := p.pins[key]
-	if !ok {
-		p.pins[key] = class
+	refusal := p.pinLocked(authority).refusal(host, peer)
+	if refusal == nil {
+		p.pins[authority.host] = peer.Class
+		if peer.LoopbackAddress.IsValid() && loopbackAuthorityHost(authority.host) {
+			p.loopback[authority] = peer.LoopbackAddress
+		}
 	}
 	p.mu.Unlock()
-	if ok && pinned != class {
+	if refusal != nil {
 		_ = conn.Close()
-		return nil, &EgressRefusedError{Host: host, Reason: fmt.Sprintf("%s moved from a %s to a %s address", host, pinned, class)}
+		return nil, refusal
 	}
 	return conn, nil
 }

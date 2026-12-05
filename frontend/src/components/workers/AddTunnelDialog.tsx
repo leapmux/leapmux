@@ -199,6 +199,10 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
       : undefined)
     if (!identityIsLive())
       return
+    if (result.kind === 'bindFailure') {
+      setSubmissionError(result.bindFailure.message)
+      return
+    }
     if (result.kind === 'workerKeyMismatch') {
       setMismatch(result.keyMismatch)
       setTrust({ kind: 'needsReview' })

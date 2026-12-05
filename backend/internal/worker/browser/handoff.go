@@ -7,7 +7,14 @@ import (
 	"unicode/utf8"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/id"
 )
+
+type handoffOccurrence struct {
+	id        string
+	request   *leapmuxv1.BrowserHandoff
+	announced bool
+}
 
 // maxHandoffMessageBytes caps a hand-off's message: the state carries it to
 // every viewer, and the user's notification carries it as its body, whose
@@ -36,7 +43,10 @@ func (s *Session) handOff(ctx context.Context, actor Actor, h *leapmuxv1.Browser
 	if actor.User {
 		return nil, &ArgumentError{Message: "a hand-off is an agent's request to the user; take control instead"}
 	}
-	handoff := &leapmuxv1.BrowserHandoff{Message: strings.TrimSpace(h.GetMessage()), AgentId: actor.AgentTabID}
+	handoff := &handoffOccurrence{
+		id:      id.Generate(),
+		request: &leapmuxv1.BrowserHandoff{Message: strings.TrimSpace(h.GetMessage()), AgentId: actor.AgentTabID},
+	}
 	s.mu.Lock()
 	s.handoff = handoff
 	// The hand-off is the agent's action in flight, the one that holds the
@@ -46,18 +56,18 @@ func (s *Session) handOff(ctx context.Context, actor Actor, h *leapmuxv1.Browser
 	s.mu.Unlock()
 	s.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
 	if fn := s.m.cfg.OnHandoff; fn != nil {
-		fn(ctx, s.tabID, cloneHandoff(handoff))
+		fn(ctx, s.tabID, handoff.id, cloneHandoff(handoff.request))
 		// The user can hand back, or the tab can close, before the
 		// announcement lands. That end reported nothing, because nothing
 		// was announced yet, so report it now.
 		s.mu.Lock()
 		current := s.handoff == handoff
 		if current {
-			s.announcedHandoff = handoff
+			handoff.announced = true
 		}
 		s.mu.Unlock()
 		if !current {
-			s.reportHandoffEnded()
+			s.reportHandoffEnded(handoff.id)
 		}
 	}
 	target := &leapmuxv1.BrowserTargetInfo{TabId: s.tabID}
@@ -67,21 +77,22 @@ func (s *Session) handOff(ctx context.Context, actor Actor, h *leapmuxv1.Browser
 	return &leapmuxv1.ActOnBrowserResponse{Target: target}, nil
 }
 
-// endHandoffLocked clears the session's hand-off, and reports whether
-// OnHandoff announced the hand-off that ended, which reportHandoffEnded then
-// reports. s.mu must be held.
-func (s *Session) endHandoffLocked() bool {
-	announced := s.handoff != nil && s.announcedHandoff == s.handoff
+// endHandoffLocked clears the session's hand-off and returns the ID of its
+// published notification, if any. s.mu must be held.
+func (s *Session) endHandoffLocked() string {
+	handoff := s.handoff
 	s.handoff = nil
-	s.announcedHandoff = nil
-	return announced
+	if handoff != nil && handoff.announced {
+		return handoff.id
+	}
+	return ""
 }
 
 // reportHandoffEnded tells OnHandoffEnded that the session's hand-off ended.
 // It runs outside every lock of the session.
-func (s *Session) reportHandoffEnded() {
+func (s *Session) reportHandoffEnded(handoffID string) {
 	if fn := s.m.cfg.OnHandoffEnded; fn != nil {
-		fn(s.UserID(), s.tabID)
+		fn(s.UserID(), s.tabID, handoffID)
 	}
 }
 

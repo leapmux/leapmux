@@ -182,13 +182,16 @@ func TestTunnelSession_DialWithBrowserEgressAppliesThePolicy(t *testing.T) {
 	session := fixture.openSession(t)
 	host, port := testutil.ParseAddr(testutil.StartEchoServer(t))
 
-	conn, err := session.DialWithOptions(testutil.DeadlineContext(t), host, port, tunnel.DialOptions{BrowserEgress: true})
+	conn, err := session.DialWithOptions(testutil.DeadlineContext(t), host, port, tunnel.DialOptions{BrowserEgress: &leapmuxv1.BrowserTunnelEgress{
+		RequiredClass: leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_LOCAL, RequiredLoopbackAddress: host,
+	}})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	assert.Equal(t, leapmuxv1.TunnelAddressClass_TUNNEL_ADDRESS_CLASS_LOCAL, conn.AddressClass())
+	assert.Equal(t, host, conn.LoopbackAddress().String())
 	requireEcho(t, conn, []byte("routed"))
 
-	refused, err := session.DialWithOptions(testutil.DeadlineContext(t), "169.254.169.254", 80, tunnel.DialOptions{BrowserEgress: true})
+	refused, err := session.DialWithOptions(testutil.DeadlineContext(t), "169.254.169.254", 80, tunnel.DialOptions{BrowserEgress: &leapmuxv1.BrowserTunnelEgress{}})
 	require.Error(t, err)
 	assert.Nil(t, refused)
 	var rpcErr *channelwire.RPCError

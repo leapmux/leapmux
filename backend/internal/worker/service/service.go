@@ -214,6 +214,9 @@ type Service struct {
 	// browserPolicy is the agent policy of this Worker's browsers, kept in
 	// <DataDir>/browser-policy.json. Always non-nil after New.
 	browserPolicy *browser.PolicyStore
+	// browserPolicyMu serializes policy updates and endpoint revocation with
+	// raw CDP endpoint publication. Acquire any per-tab lock first.
+	browserPolicyMu sync.Mutex
 
 	// TabStatuses holds the status entries for each hosted tab in memory.
 	// Always non-nil after New.
